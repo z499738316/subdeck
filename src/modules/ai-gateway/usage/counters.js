@@ -15,6 +15,7 @@ import {
   usageFromRow,
 } from './budget.js';
 import { estimateRequestCost, unitUsageOf } from './estimate.js';
+import { aiModelRows } from '../../../shared/ai/models.js';
 
 function upsertCounter({
   scopeType,
@@ -73,7 +74,7 @@ function upsertCounter({
   );
 }
 
-function usageScopes({ aggregate, resource }) {
+function usageScopes({ aggregate, resource, model, row }) {
   const scopes = [];
   if (aggregate?.id) {
     scopes.push({
@@ -90,7 +91,8 @@ function usageScopes({ aggregate, resource }) {
       scopeId: resource.id,
       name: resource.name,
       budget: resource.ai?.budget || null,
-      tokenBudget: tokenBudgetAppliesToModel(resource),
+      // token 预算适用性按命中行有效类型/有效 pricing；未命中回退资源级。
+      tokenBudget: tokenBudgetAppliesToModel(resource, model, row),
     });
   }
   return scopes;
@@ -145,7 +147,8 @@ function recordScopePeriod({
 
 /**
  * 响应完成后计数聚合与模型两个作用域、日与月两个周期。
- * 返回计数结果供测试/日志使用；内部异常由调用方吸收，不影响响应。
+ * model 为命中条目的对外名（映射）：按映射找行，再按行有效类型/价格计费；
+ * 不新增计数器维度。返回计数结果供测试/日志使用；内部异常由调用方吸收，不影响响应。
  */
 export function recordAiUsage({
   aggregate,
@@ -153,12 +156,24 @@ export function recordAiUsage({
   usage = {},
   protocol,
   path,
+  model = '',
+  row: explicitRow = null,
   now = Date.now(),
 } = {}) {
   const createdAt = new Date(now).toISOString();
+  const requested = String(model || '').trim();
+  // 命中目标行优先（同一对外名可映射到多行，价格按实际使用行计费）。
+  const row =
+    explicitRow ||
+    (requested
+      ? aiModelRows(resource?.ai).find(
+          (item) => item.mappings.includes(requested) || item.model === requested,
+        ) || null
+      : null);
   const costInfo = estimateRequestCost({
     resource,
     usage,
+    row,
     createdAt,
     protocol,
     path,
@@ -166,7 +181,7 @@ export function recordAiUsage({
   const tokensIn = finiteNonNegative(usage.inputTokens);
   const tokensOut = finiteNonNegative(usage.outputTokens);
   const units = unitUsageOf(usage);
-  const scopes = usageScopes({ aggregate, resource });
+  const scopes = usageScopes({ aggregate, resource, model: requested, row });
   const enforcement = readAiBudgetEnforcement();
   for (const scope of scopes) {
     for (const periodType of ['day', 'month']) {

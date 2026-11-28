@@ -11,6 +11,7 @@ const { db, setSubscriptionAccessToken, setSubscriptionEnabled } = await import(
 const profile = await import('../src/profile.js');
 const aggregates = await import('../src/aggregates.js');
 const versions = await import('../src/aggregate-versions.js');
+const { aggregateProviderKey } = await import('../src/shared/aggregate-provider-key.js');
 
 function insertRule({ slug, name, behavior = 'classical', format = 'text', enabled = 1 }) {
   const now = new Date().toISOString();
@@ -18,7 +19,7 @@ function insertRule({ slug, name, behavior = 'classical', format = 'text', enabl
     .prepare(
       `INSERT INTO resources
         (slug, name, kind, behavior, format, content, enabled, created_at, updated_at)
-       VALUES (?, ?, 'rules', ?, ?, 'DOMAIN,example.com,REJECT', ?, ?, ?)`
+       VALUES (?, ?, 'rules', ?, ?, 'DOMAIN,example.com,REJECT', ?, ?, ?)`,
     )
     .run(slug, name, behavior, format, enabled ? 1 : 0, now, now);
   return Number(result.lastInsertRowid);
@@ -81,12 +82,10 @@ test.after(() => {
 
 test('D1 默认模板与白名单设置', () => {
   const { config } = profile.normalizeProfileConfig({});
-  assert.deepEqual(config.groups.map((group) => group.name), [
-    'PROXY',
-    'AUTO',
-    'DIRECT',
-    'REJECT',
-  ]);
+  assert.deepEqual(
+    config.groups.map((group) => group.name),
+    ['PROXY', 'AUTO', 'DIRECT', 'REJECT'],
+  );
   assert.equal(config.groups[0].type, 'select');
   assert.equal(config.groups[1].type, 'url-test');
   assert.equal(config.final, 'PROXY');
@@ -113,16 +112,13 @@ function assertProfileDuplicateAndPortErrors() {
         { name: 'A', type: 'select', members: [] },
       ],
     },
-    duplicate
+    duplicate,
   );
   assert.match(duplicate.errors.join('\n'), /重复/);
   assert.ok(duplicate.fieldErrors.some((item) => item.field === 'groups.1.name'));
 
   const port = { errors: [], warnings: [], fieldErrors: [] };
-  profile.normalizeProfileConfig(
-    { ...baseConfig(), settings: { 'mixed-port': 70000 } },
-    port
-  );
+  profile.normalizeProfileConfig({ ...baseConfig(), settings: { 'mixed-port': 70000 } }, port);
   assert.ok(port.fieldErrors.some((item) => item.field === 'settings.mixed-port'));
 
   const final = { errors: [], warnings: [], fieldErrors: [] };
@@ -143,15 +139,12 @@ function assertProfileReferenceAndCycleErrors() {
         },
       ],
     },
-    missingRef
+    missingRef,
   );
   assert.match(missingRef.errors.join('\n'), /GHOST/);
 
   const missingRule = { errors: [], warnings: [], fieldErrors: [] };
-  profile.normalizeProfileConfig(
-    { ...baseConfig([999999]) },
-    missingRule
-  );
+  profile.normalizeProfileConfig({ ...baseConfig([999999]) }, missingRule);
   assert.ok(missingRule.fieldErrors.some((item) => item.field === 'rules.0.id'));
 
   const cycle = { errors: [], warnings: [], fieldErrors: [] };
@@ -166,7 +159,7 @@ function assertProfileReferenceAndCycleErrors() {
       ],
       final: 'A',
     },
-    cycle
+    cycle,
   );
   assert.match(cycle.errors.join('\n'), /循环引用：A → B → A/);
 }
@@ -209,14 +202,30 @@ test('AC-D1-01 生成四段 YAML、组引用/最终规则/规则顺序正确且�
   assert.match(content, /- name: "AUTO"/);
   assert.match(content, /- name: "RELAY"/);
   assert.match(content, /- "MATCH,RELAY"/);
-  const rulesBlock = content.slice(content.indexOf('rules:'));
-  const i2 = rulesBlock.indexOf('RULE-SET,rules_profile-r2');
-  const i1 = rulesBlock.indexOf('RULE-SET,rules_profile-r1');
+  const rulesBlock = content.slice(content.indexOf('\nrules:'));
+  // provider 名称使用不透明 key（不含资源 slug/id），RULE-SET 顺序仍与用户选择一致。
+  const key2 = aggregateProviderKey(created.id, 'resource', r2);
+  const key1 = aggregateProviderKey(created.id, 'resource', r1);
+  assert.match(key2, /^[0-9a-f]{16}$/);
+  const name2 = `rules_${key2}`;
+  const name1 = `rules_${key1}`;
+  const i2 = rulesBlock.indexOf(`RULE-SET,${name2}`);
+  const i1 = rulesBlock.indexOf(`RULE-SET,${name1}`);
   assert.ok(i2 > 0 && i1 > i2, 'RULE-SET 应与用户顺序一致：r2 先、r1 后');
+  assert.match(
+    content,
+    /url: "https:\/\/deck\.example\/profile\/home-profile\/rule\/[0-9a-f]{16}\.list(\?token=\*\*\*\*)?"/,
+  );
+  assert.ok(!content.includes('/rules/proxy/'), '不得再出现资源直链');
+  assert.ok(
+    !content.includes('profile-r1') && !content.includes('profile-r2'),
+    '不得出现资源 slug',
+  );
   assert.match(content, /token=\*\*\*\*/);
   assert.ok(!content.includes('sub-secret-token'));
   assert.equal(first.stats.subscriptions, 1);
   assert.equal(first.stats.rules, 2);
+  assert.equal(first.stats.enabledRules, 2);
   assert.equal(first.stats.groups, 5);
 });
 
@@ -256,7 +265,7 @@ test('AC-D1-05 成员停用跳过 / 全部停用 409', () => {
   try {
     assert.throws(
       () => profile.buildProfileContent(created, { maskTokens: true }),
-      (err) => err.status === 409
+      (err) => err.status === 409,
     );
   } finally {
     setSubscriptionEnabled('主订阅', true);
@@ -289,7 +298,7 @@ function createVersionedProfile() {
     const current = aggregates.findAggregateById(created.id);
     const normalized = aggregates.normalizeAggregateInput(
       { config: { ...current.config, ...configPatch } },
-      current
+      current,
     );
     assert.deepEqual(normalized.errors, []);
     created = aggregates.updateAggregate(current.id, normalized.value);
@@ -305,7 +314,7 @@ function createVersionedProfile() {
     groups: created.config.groups.map((group) =>
       group.name === 'PROXY'
         ? { ...group, members: [...group.members, { type: 'builtin', name: 'REJECT' }] }
-        : group
+        : group,
     ),
   });
   return { r1, created, originalSlug, originalToken };
@@ -378,8 +387,15 @@ test('S3-6a 聚合版本写入/清理失败走注入 logger：warn 级、只带�
   let result;
   try {
     const current = aggregates.findAggregateById(created.id);
-    const changed = { ...current, config: { ...current.config, settings: { ...current.config.settings, 'mixed-port': 7999 } } };
-    result = versions.recordAggregateVersionSafe(changed, { source: 'manual', actor: 'test', logger });
+    const changed = {
+      ...current,
+      config: { ...current.config, settings: { ...current.config.settings, 'mixed-port': 7999 } },
+    };
+    result = versions.recordAggregateVersionSafe(changed, {
+      source: 'manual',
+      actor: 'test',
+      logger,
+    });
   } finally {
     db.exec('DROP TRIGGER IF EXISTS s36a_block_version;');
   }
@@ -401,7 +417,9 @@ test('S3-6a 聚合版本写入/清理失败走注入 logger：warn 级、只带�
   assert.deepEqual(write.context, { aggregateId: created.id, error: 'Error' });
   const cleanup = records.filter((record) => record.message === '聚合版本清理失败');
   assert.equal(cleanup.length, cleaned.failed);
-  assert.ok(cleanup.every((record) => record.level === 'warn' && record.module === 'aggregate-versions'));
+  assert.ok(
+    cleanup.every((record) => record.level === 'warn' && record.module === 'aggregate-versions'),
+  );
   assert.ok(cleanup.some((record) => record.context.aggregateId === created.id));
   const joined = lines.join('\n');
   for (const leaked of ['tok-path-s36a', 'tok-query-s36a', 'evil.example', 's36a-profile']) {

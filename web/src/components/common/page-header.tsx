@@ -3,196 +3,71 @@ import { ArrowLeft } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 
+/**
+ * 统一页头（02-ui §4.2）：H1 30/34 + 一行说明 15 + 右侧操作 40/44。
+ * 删除章节号/eyebrow/场景头；编辑器/详情用 back；面包屑由壳顶栏统一承担。
+ */
 export interface PageHeaderProps {
-  index?: string;
-  eyebrow?: string;
-  title: string;
+  title: React.ReactNode;
   description?: React.ReactNode;
   actions?: React.ReactNode;
   back?: { to: string; label: string };
-  /** 返回链接位置：block（默认，独立一行）或 inline（与章节号/eyebrow 同排，压缩固定高度场景头）。 */
-  backPlacement?: 'block' | 'inline';
-  breadcrumb?: { label: string; to?: string }[];
-  variant?: 'page' | 'compact';
-  /** 章节号/eyebrow 同一行右侧附加内容（场景头状态胶囊）；计入空判断并 shrink-0。 */
-  metaExtra?: React.ReactNode;
-  /** 章节号额外类名（B 方案场景头用于挂 `sd-scene-parallax` 视差层）。 */
-  indexClassName?: string;
-  /** 说明/操作额外类名（场景头用于 390 密度压缩）。 */
-  descriptionClassName?: string;
-  actionsClassName?: string;
+  /** 标题旁的类型徽标/状态灯（详情/编辑器）。 */
+  titleAddon?: React.ReactNode;
   className?: string;
-}
-
-function HeaderMeta({
-  index,
-  eyebrow,
-  indexClassName,
-  back,
-  metaExtra,
-}: {
-  index?: string;
-  eyebrow?: string;
-  indexClassName?: string;
-  back?: { to: string; label: string };
-  metaExtra?: React.ReactNode;
-}) {
-  if (!index && !eyebrow && !back && !metaExtra) return null;
-  return (
-    <div className="mb-1 flex flex-wrap items-center gap-2">
-      {back ? (
-        <Link
-          to={back.to}
-          className="inline-flex items-center gap-1 text-label text-muted hover:text-text"
-        >
-          <ArrowLeft aria-hidden className="size-3.5" />
-          {back.label}
-        </Link>
-      ) : null}
-      {back && (index || eyebrow) ? (
-        <span aria-hidden className="text-dim">
-          /
-        </span>
-      ) : null}
-      {index ? (
-        <span
-          className={cn(
-            'font-mono text-meta font-semibold tracking-label text-accent',
-            indexClassName,
-          )}
-        >
-          {index}
-        </span>
-      ) : null}
-      {eyebrow ? <span className="eyebrow">{eyebrow}</span> : null}
-      {metaExtra ? <span className="ml-auto shrink-0">{metaExtra}</span> : null}
-    </div>
-  );
-}
-
-function BreadcrumbNav({ items }: { items: { label: string; to?: string }[] }) {
-  return (
-    <nav
-      aria-label="面包屑"
-      className="mb-2 flex flex-wrap items-center gap-1.5 text-meta text-muted"
-    >
-      {items.map((item, itemIndex) => (
-        <React.Fragment key={`${item.label}-${itemIndex}`}>
-          {itemIndex > 0 ? <span aria-hidden>/</span> : null}
-          {item.to ? (
-            <Link className="hover:text-text" to={item.to}>
-              {item.label}
-            </Link>
-          ) : (
-            <span>{item.label}</span>
-          )}
-        </React.Fragment>
-      ))}
-    </nav>
-  );
-}
-
-interface HeaderRowProps {
-  index?: string;
-  eyebrow?: string;
-  title: string;
-  description?: React.ReactNode;
-  actions?: React.ReactNode;
-  back?: { to: string; label: string };
-  backPlacement: 'block' | 'inline';
-  variant: 'page' | 'compact';
-  indexClassName?: string;
-  descriptionClassName?: string;
   actionsClassName?: string;
-  metaExtra?: React.ReactNode;
 }
 
-function renderHeaderRow(props: HeaderRowProps) {
+function BackLink({ back }: { back: { to: string; label: string } }) {
   return (
-    <div
-      className={cn(
-        'sd-header-row flex flex-wrap items-end justify-between gap-3',
-        props.variant === 'compact' && 'items-center',
-      )}
+    <Link
+      to={back.to}
+      className="mb-2 inline-flex min-h-10 items-center gap-1.5 text-label text-muted hover:text-text"
     >
-      <div className="min-w-0">
-        <HeaderMeta
-          index={props.index}
-          eyebrow={props.eyebrow}
-          indexClassName={props.indexClassName}
-          back={props.backPlacement === 'inline' ? props.back : undefined}
-          metaExtra={props.metaExtra}
-        />
-        <h1
-          className={cn(
-            'font-bold text-text',
-            props.variant === 'page' ? 'text-title-lg' : 'text-title',
-          )}
-        >
-          {props.title}
-        </h1>
-        {props.description ? (
-          <p className={cn('mt-1 max-w-[760px] text-body text-muted', props.descriptionClassName)}>
-            {props.description}
-          </p>
-        ) : null}
-      </div>
-      {props.actions ? (
-        <div
-          className={cn(
-            'flex shrink-0 flex-wrap items-center gap-2 max-lg:w-full',
-            props.actionsClassName,
-          )}
-        >
-          {props.actions}
-        </div>
-      ) : null}
-    </div>
+      <ArrowLeft aria-hidden className="size-4" />
+      {back.label}
+    </Link>
   );
 }
 
 export function PageHeader({
-  index,
-  eyebrow,
   title,
   description,
   actions,
   back,
-  backPlacement = 'block',
-  breadcrumb,
-  variant = 'page',
-  indexClassName,
-  descriptionClassName,
-  actionsClassName,
-  metaExtra,
+  titleAddon,
   className,
+  actionsClassName,
 }: PageHeaderProps) {
   return (
-    <header className={cn('mb-5', className)}>
-      {breadcrumb?.length ? <BreadcrumbNav items={breadcrumb} /> : null}
-      {back && backPlacement === 'block' ? (
-        <Link
-          to={back.to}
-          className="mb-2 inline-flex h-10 items-center gap-1.5 text-label text-muted hover:text-text"
+    <div className={cn('mb-6', className)}>
+      {back ? <BackLink back={back} /> : null}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <h1 className="min-w-0 truncate text-title-lg font-semibold text-text">{title}</h1>
+          {titleAddon ? (
+            <span className="flex shrink-0 items-center gap-1.5">{titleAddon}</span>
+          ) : null}
+        </div>
+        {actions ? (
+          <div
+            className={cn(
+              'flex shrink-0 flex-wrap items-center gap-2 max-md:w-full max-md:justify-end',
+              actionsClassName,
+            )}
+          >
+            {actions}
+          </div>
+        ) : null}
+      </div>
+      {description ? (
+        <p
+          className="mt-1.5 max-w-[var(--layout-prose)] text-body text-muted [display:-webkit-box] [-webkit-line-clamp:2] [-webkit-box-orient:vertical] overflow-hidden"
+          title={typeof description === 'string' ? description : undefined}
         >
-          <ArrowLeft aria-hidden className="size-4" />
-          {back.label}
-        </Link>
+          {description}
+        </p>
       ) : null}
-      {renderHeaderRow({
-        index,
-        eyebrow,
-        title,
-        description,
-        actions,
-        back,
-        backPlacement,
-        variant,
-        indexClassName,
-        descriptionClassName,
-        actionsClassName,
-        metaExtra,
-      })}
-    </header>
+    </div>
   );
 }

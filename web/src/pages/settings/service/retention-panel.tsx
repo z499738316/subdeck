@@ -63,7 +63,13 @@ function RetentionActions({ saving, onReset }: { saving: boolean; onReset: () =>
       >
         恢复默认
       </Button>
-      <Button type="submit" variant="primary" loading={saving} data-testid="action-save-retention">
+      <Button
+        type="submit"
+        variant="primary"
+        size="lg"
+        loading={saving}
+        data-testid="action-save-retention"
+      >
         保存
       </Button>
     </div>

@@ -45,11 +45,11 @@ export const AI_ENDPOINT_MAX = 16;
 // 便于在 JSON、URL 和界面里安全展示的字符。
 export const AI_ENDPOINT_TYPE_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 
-/** 老资源只有 protocol 时，按协议派生一条默认端点。 */
+/** 老资源只有 protocol 时，按协议派生一条默认端点（含展示名）。 */
 export function defaultAiEndpoints(protocol = 'anthropic') {
   const type = protocol === 'openai' ? 'openai' : 'anthropic';
   const info = aiEndpointInfo(type);
-  return [{ type, path: info.defaultPath, method: info.defaultMethod }];
+  return [{ name: info.short, type, path: info.defaultPath, method: info.defaultMethod }];
 }
 
 /**
@@ -63,6 +63,7 @@ export function defaultAiEndpointsForModelType(modelType, protocol = 'anthropic'
   const endpointInfo = aiEndpointInfo(info.defaultEndpointType);
   return [
     {
+      name: endpointInfo.short,
       type: info.defaultEndpointType,
       path: endpointInfo.defaultPath,
       method: endpointInfo.defaultMethod,
@@ -146,6 +147,7 @@ export {
   AI_ENDPOINT_INFO,
   aiEndpointInfo,
   aiEndpointSemantic,
+  aiEndpointTypeFromPath,
 } from './catalog-endpoint-info.js';
 
 export {

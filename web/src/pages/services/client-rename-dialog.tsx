@@ -76,12 +76,7 @@ export function ClientRenameDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        size="sm"
-        className="max-w-[480px]"
-        data-testid="dialog-client-rename"
-        aria-describedby={undefined}
-      >
+      <DialogContent size="md" data-testid="dialog-client-rename" aria-describedby={undefined}>
         <form
           className="flex min-h-0 flex-1 flex-col"
           onSubmit={(event) => {

@@ -1,3 +1,6 @@
+import { RefreshCw } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { PageToolbar } from '@/components/common/page-toolbar';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
@@ -21,6 +24,41 @@ import type { TrafficAi } from './traffic-model';
 const SCOPES = ['aggregate', 'model'] as const;
 const PERIODS = ['day', 'month'] as const;
 
+function AiUsageToolbar({
+  range,
+  requests,
+  fetching,
+  onRange,
+  onRefresh,
+}: {
+  range: string;
+  requests: number | null;
+  fetching: boolean;
+  onRange: (value: string) => void;
+  onRefresh: () => void;
+}) {
+  return (
+    <PageToolbar ariaLabel="AI 用量筛选">
+      <RangeChips value={range} options={TRAFFIC_RANGES} onChange={onRange} />
+      <span className="text-meta text-muted">
+        {requests === null ? '正在读取' : `共 ${requests.toLocaleString('zh-CN')} 次调用`}
+      </span>
+      <div className="flex-1" />
+      <Button
+        variant="secondary"
+        size="lg"
+        loading={fetching}
+        disabled={fetching}
+        onClick={onRefresh}
+        aria-label="刷新 AI 用量"
+      >
+        <RefreshCw aria-hidden className="size-4" />
+        刷新
+      </Button>
+    </PageToolbar>
+  );
+}
+
 export function AiUsageTab() {
   const { params, patch } = useLogsSearch();
   const range = enumParam(params, 'range', TRAFFIC_RANGES, '24h');
@@ -36,11 +74,13 @@ export function AiUsageTab() {
     patch({ budgetPeriod: value === 'day' ? null : value });
 
   return (
-    <div className="flex flex-col gap-3" data-testid="tab-ai">
-      <RangeChips
-        value={range}
-        options={TRAFFIC_RANGES}
-        onChange={(value) => patch({ range: value === '24h' ? null : value })}
+    <div className="flex flex-col gap-6" data-testid="tab-ai">
+      <AiUsageToolbar
+        range={range}
+        requests={traffic.data ? traffic.data.ai.requests : null}
+        fetching={traffic.isFetching}
+        onRange={(value) => patch({ range: value === '24h' ? null : value })}
+        onRefresh={() => void traffic.refetch()}
       />
       <AiBudgetPanel
         data={usage.data}
@@ -84,14 +124,14 @@ function AiUsageContent({
     return (
       <EmptyState
         icon={<SearchX aria-hidden className="size-6" />}
-        title="还没有 AI 网关调用"
+        title="还没有 AI 聚合调用"
         description={`${range}内没有记录到 AI 请求，切换时间范围或稍后再看。`}
       />
     );
   }
   return (
-    <div className="flex flex-col gap-3">
-      <div className="grid gap-3 xl:grid-cols-2">
+    <div className="flex flex-col gap-6">
+      <div className="grid gap-4 xl:grid-cols-2">
         <AiCostCard ai={ai} />
         <AiCallCards ai={ai} />
       </div>

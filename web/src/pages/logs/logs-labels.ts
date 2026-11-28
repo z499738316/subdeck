@@ -31,7 +31,7 @@ const ACCESS_KIND_LABELS: Record<string, string> = {
   tvbox: 'TVBox',
   booksource: '书源合集',
   raw: '通用文件',
-  ai: 'AI 网关',
+  ai: 'AI 聚合',
   family: '状态页',
 };
 
@@ -43,7 +43,7 @@ export const ACCESS_KIND_OPTIONS = [
   ['tocrule', '书源目录规则'],
   ['tvbox', 'TVBox'],
   ['booksource', '书源合集'],
-  ['ai', 'AI 网关'],
+  ['ai', 'AI 聚合'],
   ['family', '状态页'],
   ['raw', '通用文件'],
 ] as const;

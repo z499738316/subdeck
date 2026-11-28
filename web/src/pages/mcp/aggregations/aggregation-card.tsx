@@ -1,10 +1,12 @@
-import { ExternalLink, Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { ExternalLink, Pencil, RefreshCw, Server, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { CopyButton } from '@/components/common/copy-button';
-import { StatusLamp } from '@/components/common/status-lamp';
+import { StatusChip } from '@/components/common/status-chip';
+import { IconPod } from '@/components/common/icon-pod';
+import { CardFacts } from '@/components/common/card-facts';
 import {
   CardActions,
   CardDescLines,
@@ -23,7 +25,6 @@ import {
   aggregationStatus,
   checkTimeLabel,
   errorText,
-  healthLamp,
 } from './aggregation-model';
 
 export interface AggregationCallbacks {
@@ -157,31 +158,21 @@ function McpCardActions({
   );
 }
 
-/** MCP 聚合卡（2.4.0）：与普通聚合同一外框，内容按 MCP 定制；Token/成员/工具只在详情页。 */
-export function AggregationCard({
+function McpAggregateCardBody({
   aggregation,
-  checking,
-  updating,
   callbacks,
+  updating,
 }: {
   aggregation: McpAggregation;
-  checking: boolean;
-  updating: boolean;
   callbacks: AggregationCallbacks;
+  updating: boolean;
 }) {
-  const status = aggregationStatus(aggregation);
-  const link = aggregationLink(aggregation);
   const error = errorText(aggregationError(aggregation));
   const secondLine = error || aggregation.description || '';
-  const displayPath = link.display || '暂无公开路径';
+  const displayPath = aggregationLink(aggregation).display || '暂无公开路径';
   const membersLine = `成员 ${formatNumber(aggregation.enabledServerCount)}/${formatNumber(aggregation.serverCount)} · 工具 ${formatNumber(aggregation.toolCount)} · Token ${formatNumber(aggregation.activeTokenCount)}/${formatNumber(aggregation.tokenCount)}`;
-  const checkText = `最近检查 ${checkTimeLabel(aggregation.health?.lastCheckAt)}`;
   return (
-    <CardShell
-      label={`${aggregation.name} MCP 聚合`}
-      testId={`card-mcp-${aggregation.id}`}
-      kind="mcp"
-    >
+    <>
       <CardHead
         left={<Badge tone="accent">MCP 聚合</Badge>}
         right={
@@ -195,8 +186,13 @@ export function AggregationCard({
           />
         }
       />
-      <CardTitle title={aggregation.name}>{aggregation.name}</CardTitle>
-      <CardPath title={displayPath}>{displayPath}</CardPath>
+      <div className="flex min-w-0 items-start gap-3">
+        <IconPod kind="mcp" size={40} icon={Server} />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <CardTitle title={aggregation.name}>{aggregation.name}</CardTitle>
+          <CardPath title={displayPath}>{displayPath}</CardPath>
+        </div>
+      </div>
       <CardDescLines title={[membersLine, secondLine].filter(Boolean).join('\n')}>
         <span className="block truncate">{membersLine}</span>
         {secondLine ? (
@@ -205,11 +201,59 @@ export function AggregationCard({
           </span>
         ) : null}
       </CardDescLines>
+      <CardFacts
+        items={[
+          {
+            label: '成员',
+            value: `${formatNumber(aggregation.enabledServerCount)}/${formatNumber(aggregation.serverCount)}`,
+          },
+          { label: '工具', value: formatNumber(aggregation.toolCount) },
+          {
+            label: 'Token',
+            value: `${formatNumber(aggregation.activeTokenCount)}/${formatNumber(aggregation.tokenCount)}`,
+          },
+        ]}
+        testId={`card-facts-${aggregation.id}`}
+      />
+    </>
+  );
+}
+
+/** MCP 聚合卡（2.4.0）：与普通聚合同一外框，内容按 MCP 定制；Token/成员/工具只在详情页。 */
+export function AggregationCard({
+  aggregation,
+  checking,
+  updating,
+  callbacks,
+}: {
+  aggregation: McpAggregation;
+  checking: boolean;
+  updating: boolean;
+  callbacks: AggregationCallbacks;
+}) {
+  const status = aggregationStatus(aggregation);
+  const checkText = `最近检查 ${checkTimeLabel(aggregation.health?.lastCheckAt)}`;
+  return (
+    <CardShell
+      label={`${aggregation.name} MCP 聚合`}
+      testId={`card-mcp-${aggregation.id}`}
+      kind="mcp"
+    >
+      <McpAggregateCardBody aggregation={aggregation} callbacks={callbacks} updating={updating} />
       <CardMeta title={`${status.label} · ${checkText}`}>
-        <StatusLamp
-          status={aggregation.enabled ? healthLamp(aggregation.health?.status) : 'idle'}
-          label={status.label}
-        />
+        <StatusChip
+          tone={
+            aggregation.enabled
+              ? status.tone === 'ok'
+                ? 'success'
+                : status.tone === 'error'
+                  ? 'danger'
+                  : 'warn'
+              : 'neutral'
+          }
+        >
+          {status.label}
+        </StatusChip>
         <span className="truncate">{checkText}</span>
       </CardMeta>
       <McpCardActions aggregation={aggregation} checking={checking} callbacks={callbacks} />

@@ -43,8 +43,6 @@ function useDialogState() {
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [versionsOpen, setVersionsOpen] = React.useState(false);
   const [ruleFormatOpen, setRuleFormatOpen] = React.useState(false);
-  const [tvboxOpen, setTvboxOpen] = React.useState(true);
-  const [bookSourceOpen, setBookSourceOpen] = React.useState(true);
   return {
     settingsOpen,
     setSettingsOpen,
@@ -52,10 +50,6 @@ function useDialogState() {
     setVersionsOpen,
     ruleFormatOpen,
     setRuleFormatOpen,
-    tvboxOpen,
-    setTvboxOpen,
-    bookSourceOpen,
-    setBookSourceOpen,
   };
 }
 

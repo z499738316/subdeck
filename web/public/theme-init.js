@@ -35,6 +35,6 @@
   root.setAttribute('data-theme-mode', mode);
   var meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
-    meta.setAttribute('content', resolved === 'light' ? '#dfeaf6' : '#0e1013');
+    meta.setAttribute('content', resolved === 'light' ? '#dbe8f2' : '#050913');
   }
 })();

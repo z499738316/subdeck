@@ -5,7 +5,7 @@ import { StatReadout } from '@/components/common/stat-readout';
 import { formatNumber } from '@/lib/format';
 import { formatPrice } from '../constants';
 import { formulaText } from '../form-mapping';
-import type { AiModelEditor } from '../use-ai-model-editor';
+import type { PricingEditorView } from './types';
 import type { PricingPreviewState, PreviewResult } from '../use-pricing-preview';
 
 function variableEntries(result: PreviewResult): [string, string][] {
@@ -116,7 +116,7 @@ function ExpressionPreview({
   editor,
   preview,
 }: {
-  editor: AiModelEditor;
+  editor: PricingEditorView;
   preview: PricingPreviewState;
 }) {
   return (
@@ -149,7 +149,7 @@ function ExpressionPreview({
             </span>
           ) : null}
           <ErrorSnippet
-            expression={editor.values.pricingExpression}
+            expression={editor.values.expression}
             index={preview.error.index}
             length={preview.error.length}
           />
@@ -164,10 +164,10 @@ export function PricingPreviewPanel({
   editor,
   preview,
 }: {
-  editor: AiModelEditor;
+  editor: PricingEditorView;
   preview: PricingPreviewState;
 }) {
-  if (editor.values.pricingMode === 'expression') {
+  if (editor.values.mode === 'expression') {
     return <ExpressionPreview editor={editor} preview={preview} />;
   }
   return (

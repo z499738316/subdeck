@@ -39,6 +39,7 @@ function NotifyPolicyActions({ saving }: { saving: boolean }) {
       <Button
         type="submit"
         variant="primary"
+        size="lg"
         loading={saving}
         data-testid="action-save-notify-policy"
       >
@@ -67,7 +68,7 @@ export function NotifyPolicyPanel({ defaultDedupe }: { defaultDedupe: number }) 
         <FormField
           label="去重窗口"
           htmlFor="notify-dedupe"
-          hint="范围 1–60 分钟。订阅阈值另受每订阅 24 小时限制，来源同步失败另受每资源 24 小时限制，AI 网关批量报错另受每聚合/模型 30 分钟限制。"
+          hint="范围 1–60 分钟。订阅阈值另受每订阅 24 小时限制，来源同步失败另受每资源 24 小时限制，AI 聚合批量报错另受每聚合/模型 30 分钟限制。"
           error={form.formState.errors.dedupe?.message}
         >
           <div className="flex items-center gap-2">

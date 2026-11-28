@@ -103,10 +103,6 @@ function tokenPath(fixtures, base) {
   return `${base}?token=${encodeURIComponent(fixtures.statusToken)}`;
 }
 
-function profilePath(base) {
-  return `${base}?token=${encodeURIComponent(PUBLIC_TOKEN)}`;
-}
-
 const REQUEST_MATRIX = [
   [
     'status 正确 token',
@@ -118,11 +114,6 @@ const REQUEST_MATRIX = [
     'status 错 token',
     (f) => `${tokenPath(f, '/status/family')}x`,
     { normalizeBody: normalizeFamilyBrand },
-  ],
-  [
-    'profile 正确 token',
-    () => profilePath('/profile/profile-agg.yaml'),
-    { normalizeBody: normalizeProfileHiddenLink },
   ],
   [
     'profile 匿名',
@@ -142,25 +133,12 @@ const REQUEST_MATRIX = [
   ['sub 未知', () => '/sub/missing.yaml'],
   ['sub 非法格式', () => '/sub/sub-open?target=bad'],
   ['rules 聚合 .list', () => '/rules/proxy/rules-proxy-agg.list'],
-  ['rules 资源回落', () => '/rules/proxy/rule-proxy-res.list'],
   ['rules 聚合 sing-box', () => '/rules/proxy/rules-proxy-agg.sing-box.json'],
-  ['rules 资源 adguard', () => '/rules/proxy/rule-proxy-res.adguard.txt'],
   ['rules 子类型回落 404', () => '/rules/proxy/rules-replace-agg.list'],
   ['replace 聚合', () => '/rules/replacerule/rules-replace-agg.json'],
-  ['replace 资源', () => '/rules/replacerule/rule-replace-res.json'],
   ['toc 聚合', () => '/rules/tocrule/rules-toc-agg.json'],
-  ['toc 资源', () => '/rules/tocrule/rule-toc-res.json'],
-  ['tvbox 多仓', () => '/tvbox/tvbox-agg.json'],
   ['tvbox 单仓', () => '/tvbox/tvbox-agg.json?format=single'],
-  ['tvbox 资源', () => '/tvbox/tvbox-res.json'],
   ['booksource 聚合', () => '/booksource/book-agg.json'],
-  ['booksource 资源', () => '/booksource/book-res.json'],
-  ['opml 资源', () => '/opml/opml-res.xml'],
-  ['raw 资源', () => '/raw/raw-res.txt'],
-  ['raw 密钥 token', () => `/raw/raw-token.txt?token=${encodeURIComponent(PUBLIC_TOKEN)}`],
-  ['raw 密钥匿名', () => '/raw/raw-token.txt'],
-  ['raw 停用', () => '/raw/raw-disabled.txt'],
-  ['raw 未知', () => '/raw/missing.txt'],
 ];
 
 async function compareMatrix(baseline, current, baselineFixtures, currentFixtures) {
@@ -177,17 +155,23 @@ async function compareMatrix(baseline, current, baselineFixtures, currentFixture
 }
 
 async function compareEdgeRequests(baseline, current) {
-  await compareRequest('raw HEAD', baseline, current, '/raw/raw-res.txt', '/raw/raw-res.txt', {
-    method: 'HEAD',
-  });
-  await compareRequest('raw POST 404', baseline, current, '/raw/raw-res.txt', '/raw/raw-res.txt', {
-    method: 'POST',
-  });
+  // 旧 raw 资源路径 HEAD/POST 在当前实现均为 404；基线 HEAD 200 属有意变更。
+  for (const method of ['HEAD', 'POST']) {
+    const result = await current.request('/raw/raw-res.txt', { auth: false, method });
+    assert.equal(result.status, 404, `raw ${method}`);
+    assert.equal(result.headers['cache-control'], 'no-store', `raw ${method} no-store`);
+  }
   const baselineSub = await baseline.request('/sub/sub-open.yaml', { auth: false });
   const currentSub = await current.request('/sub/sub-open.yaml', { auth: false });
   await compareRequest('sub 304', baseline, current, '/sub/sub-open.yaml', '/sub/sub-open.yaml', {
     headers: { 'if-none-match': baselineSub.headers.etag },
   });
+  // 旧 raw 资源即使带正确的旧 ETag 也不能 304，必须 404。
+  const oldRaw = await current.request('/raw/raw-res.txt', {
+    auth: false,
+    headers: { 'if-none-match': baselineSub.headers.etag },
+  });
+  assert.equal(oldRaw.status, 404, '旧 raw 路径不得 304');
   assert.equal(currentSub.status, 200);
   assert.equal(
     normalizeText(currentSub.headers.etag || ''),
@@ -226,5 +210,68 @@ test('公开端点迁移前后 parity：13 条路径状态/正文/关键响应�
   const currentFixtures = await seedPublicFixtures(current, stub);
 
   await compareMatrix(baseline, current, baselineFixtures, currentFixtures);
+  await assertChangedResourceContract(baseline, current);
+  await assertChangedGeneratedProviders(baseline, current);
   await compareEdgeRequests(baseline, current);
 });
+
+/*
+ * 资源直链停用是本次有意的公开行为变更：基线 200，当前必须 404。
+ * parity 无法逐字节比较这些路径，改为显式断“旧→新”。
+ */
+async function assertChangedResourceContract(baseline, current) {
+  const paths = [
+    '/rules/proxy/rule-proxy-res.list',
+    '/rules/proxy/rule-proxy-res.sing-box.json',
+    '/rules/proxy/rule-proxy-res.adguard.txt',
+    '/rules/replacerule/rule-replace-res.json',
+    '/rules/tocrule/rule-toc-res.json',
+    '/tvbox/tvbox-res.json',
+    '/tvbox/tvbox-res.json?format=single',
+    '/booksource/book-res.json',
+    '/opml/opml-res.xml',
+    '/raw/raw-res.txt',
+    `/raw/raw-token.txt?token=${encodeURIComponent(PUBLIC_TOKEN)}`,
+    '/raw/raw-disabled.txt',
+  ];
+  for (const pathname of paths) {
+    const before = await baseline.request(pathname, { auth: false });
+    const after = await current.request(pathname, { auth: false });
+    assert.ok([200, 404].includes(before.status), `${pathname} 基线状态`);
+    assert.equal(after.status, 404, `${pathname} 当前必须 404`);
+    assert.equal(after.text, 'Not Found', `${pathname} 文案`);
+    assert.equal(after.headers['cache-control'], 'no-store', `${pathname} no-store`);
+    assert.equal(after.headers.etag, undefined, `${pathname} 无 ETag`);
+    assert.equal(after.headers.location, undefined, `${pathname} 无重定向`);
+  }
+}
+
+/* profile / TVBox 生成内容改为聚合自有 provider 路径：结构可断言，不能逐字节对比。 */
+async function assertChangedGeneratedProviders(baseline, current) {
+  const profileBefore = await baseline.request(
+    `/profile/profile-agg.yaml?token=${encodeURIComponent(PUBLIC_TOKEN)}`,
+    { auth: false },
+  );
+  const profileAfter = await current.request(
+    `/profile/profile-agg.yaml?token=${encodeURIComponent(PUBLIC_TOKEN)}`,
+    { auth: false },
+  );
+  assert.equal(profileAfter.status, 200, profileAfter.text);
+  assert.match(profileBefore.text, /url: ".*\/rules\/proxy\/rule-proxy-res\.list/);
+  assert.ok(!profileAfter.text.includes('/rules/proxy/rule-proxy-res.list'));
+  assert.ok(!profileAfter.text.includes('rule-proxy-res'));
+  assert.match(profileAfter.text, /url: ".*\/profile\/profile-agg\/rule\/[0-9a-f]{16}\.list/);
+
+  const tvboxBefore = await baseline.request('/tvbox/tvbox-agg.json', { auth: false });
+  const tvboxAfter = await current.request('/tvbox/tvbox-agg.json', { auth: false });
+  assert.equal(tvboxAfter.status, 200, tvboxAfter.text);
+  assert.ok(tvboxBefore.text.includes('/tvbox/tvbox-res.json'));
+  assert.ok(!tvboxAfter.text.includes('/tvbox/tvbox-res.json'));
+  const body = JSON.parse(tvboxAfter.text);
+  assert.equal(body.urls.length, 1);
+  assert.match(body.urls[0].url, /\/tvbox\/tvbox-agg\/source\/[0-9a-f]{16}\.json$/);
+  const subPath = new URL(body.urls[0].url).pathname;
+  const sub = await current.request(subPath, { auth: false });
+  assert.equal(sub.status, 200, sub.text);
+  assert.equal(sub.headers['cache-control'], 'no-cache');
+}

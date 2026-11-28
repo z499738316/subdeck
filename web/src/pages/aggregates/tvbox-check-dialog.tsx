@@ -157,7 +157,12 @@ export function TvboxCheckDialog({
   const runner = useTvboxRun(open, aggregate);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="md" data-testid="dialog-tvbox-check" aria-describedby={undefined}>
+      <DialogContent
+        size="md"
+        className="max-w-[840px]"
+        data-testid="dialog-tvbox-check"
+        aria-describedby={undefined}
+      >
         <DialogHeader>
           <DialogTitle>TVBox 体检</DialogTitle>
           <DialogDescription>{aggregate?.name || 'TVBox 聚合'}</DialogDescription>

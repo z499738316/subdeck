@@ -142,7 +142,12 @@ export function ProfileVersionDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent size="xl" data-testid="dialog-version-history" aria-describedby={undefined}>
+        <DialogContent
+          size="xl"
+          className="max-w-[1080px]"
+          data-testid="dialog-version-history"
+          aria-describedby={undefined}
+        >
           <DialogHeader>
             <DialogTitle>整包配置版本历史</DialogTitle>
             <DialogDescription>

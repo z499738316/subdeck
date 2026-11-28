@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { McpServer } from '@/lib/api-types';
+import { RESOURCE_CARD_GRID_CLASS } from '@/components/common/resource-card-grid';
 import type { CheckOutcome } from '@/components/mcp/check-model';
 import ResourcesPage from '@/pages/resources/resources-page';
 import { renderWithProviders } from '@/test/utils';
@@ -134,11 +135,15 @@ describe('MCP 资源子视图·壳层', () => {
     expect(screen.getByTestId('page-resources')).toBeInTheDocument();
     expect(screen.getByTestId('page-mcp')).toBeInTheDocument();
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('资源配置');
-    expect(screen.queryByRole('heading', { name: 'MCP 服务' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('MCP 服务');
+    expect(screen.queryByRole('heading', { name: '资源配置' })).toBeNull();
     expect(screen.queryByRole('link', { name: '返回资源' })).toBeNull();
-    expect(screen.getByText(/集中管理规则.*MCP 服务/)).toBeInTheDocument();
-    expect(screen.getByText('3 个 MCP · 2 个外部')).toBeInTheDocument();
+    expect(
+      screen.queryByText('内置与外部 MCP 服务；工具、Token、导出与检查在卡片中完成。'),
+    ).toBeNull();
+    // 页头不再显示计数摘要；结果数只在工具栏。
+    expect(document.querySelector('.sd-scene-pill')).toBeNull();
+    expect(screen.queryByText(/个 MCP · \d+ 个外部/)).toBeNull();
     expect(screen.getByTestId('filter-mcp').closest('button')).toHaveAttribute(
       'aria-pressed',
       'true',
@@ -148,13 +153,13 @@ describe('MCP 资源子视图·壳层', () => {
       'false',
     );
 
-    // 「全部」= 资源(1) + 代理订阅(1)，不含 MCP；MCP = 内置 + 外部(2)。
+    // 「全部」= 资源(1) + 代理订阅(1) + MCP(3，含内置)；MCP = 内置 + 外部(2)。
     const expected: Record<string, string> = {
-      'filter-all': '全部2',
+      'filter-all': '全部5',
       'filter-rules': '规则1',
       'filter-tvbox_json': 'TVBox0',
       'filter-legado_book_source': '书源0',
-      'filter-opml': '订阅清单0',
+      'filter-opml': 'OPML0',
       'filter-ai_model': 'AI 模型0',
       'filter-subscriptions': '代理订阅1',
       'filter-raw': '通用0',
@@ -169,19 +174,23 @@ describe('MCP 资源子视图·壳层', () => {
 describe('MCP 资源子视图·页头与工具栏', () => {
   beforeEach(resetDefaults);
 
-  it('keeps only 新建 MCP as the create action and hides AI generation', async () => {
+  it('keeps only the unified 新建 MCP 服务 action and hides AI generation', async () => {
     const user = userEvent.setup();
     renderWithProviders(<ResourcesPage />, { route: '/mcp' });
     await screen.findByTestId('mcp-builtin-card');
 
     expect(screen.queryByRole('link', { name: 'AI 生成' })).toBeNull();
-    expect(screen.queryByTestId('action-new-resource')).toBeNull();
-    const create = screen.getByRole('button', { name: '新建 MCP' });
-    expect(create).toHaveClass('h-[28px]');
+    expect(screen.queryByTestId('action-new-mcp')).toBeNull();
+    const create = screen.getByRole('button', { name: '新建 MCP 服务' });
+    expect(create).toHaveAttribute('data-testid', 'action-new-resource');
+    expect(create.textContent).toBe('');
+    expect(create).toHaveAttribute('title', '新建 MCP 服务');
 
     await user.click(create);
     expect(await screen.findByTestId('dialog-mcp-editor')).toBeInTheDocument();
-    expect(screen.getByText('新建 MCP 服务器')).toBeInTheDocument();
+    expect(screen.getAllByText('新建 MCP 服务').length).toBeGreaterThan(0);
+    // 类型页直达本类型创建：不出现资源类型选择器。
+    expect(screen.queryByTestId('dialog-type-picker')).toBeNull();
   });
 
   it('uses the resource toolbar slots with MCP search copy and no view toggle', async () => {
@@ -194,6 +203,8 @@ describe('MCP 资源子视图·页头与工具栏', () => {
     expect(summary).toHaveAttribute('aria-live', 'polite');
     expect(screen.queryByTestId('view-grid')).toBeNull();
     expect(screen.queryByTestId('view-table')).toBeNull();
+    expect(screen.getByTestId('action-refresh-toolbar')).toBeInTheDocument();
+    expect(screen.queryByTestId('action-refresh-resources')).toBeNull();
     expect(screen.queryByTestId('validation-banner')).toBeNull();
     expect(apiMocks.validateResources).not.toHaveBeenCalled();
   });
@@ -235,7 +246,7 @@ describe('MCP 资源子视图·计数与状态', () => {
     expect(await screen.findByText('重试')).toBeInTheDocument();
     await waitFor(() => expect(buttonText('filter-mcp')).toBe('MCP—'));
     expect(buttonText('filter-rules')).toBe('规则1');
-    expect(buttonText('filter-all')).toBe('全部2');
+    expect(buttonText('filter-all')).toBe('全部—');
     expect(screen.queryByText(/个 MCP · \d+ 个外部/)).toBeNull();
 
     apiMocks.mcpServers.mockResolvedValue(listPayload);
@@ -295,11 +306,30 @@ describe('MCP 资源子视图·搜索空态与导航', () => {
 
     await user.click(screen.getByTestId('filter-mcp').closest('button') as HTMLElement);
     expect(await screen.findByTestId('page-mcp')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('资源配置');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('MCP 服务');
     expect(screen.getByTestId('filter-mcp').closest('button')).toHaveAttribute(
       'aria-pressed',
       'true',
     );
+  });
+});
+
+describe('MCP 资源子视图·卡片外框', () => {
+  beforeEach(resetDefaults);
+
+  it('内置与外部 MCP 卡共用资源卡片栅格与 CardShell 外框', async () => {
+    renderWithProviders(<ResourcesPage />, { route: '/mcp' });
+    await screen.findByTestId('mcp-builtin-card');
+    const grid = screen.getByTestId('mcp-servers-grid');
+    for (const token of RESOURCE_CARD_GRID_CLASS.split(' ')) {
+      expect(grid.classList.contains(token), `栅格包含共享类 ${token}`).toBe(true);
+    }
+    for (const testId of ['mcp-builtin-card', 'mcp-server-card-2']) {
+      const card = screen.getByTestId(testId);
+      expect(card.tagName, testId).toBe('ARTICLE');
+      expect(card.classList.contains('sd-card'), testId).toBe(true);
+      expect(card).toHaveAttribute('data-kind', 'mcp');
+    }
   });
 });
 
@@ -331,14 +361,14 @@ describe('MCP 资源子视图·列表与操作', () => {
   it('keeps a single primary create action when the external list is empty', async () => {
     apiMocks.mcpServers.mockResolvedValue({ ...listPayload, items: [builtin], builtin });
     renderWithProviders(<ResourcesPage />, { route: '/mcp' });
-    expect(await screen.findByText('还没有外部 MCP')).toBeInTheDocument();
-    const headerCreate = screen.getAllByRole('button', { name: '新建 MCP' });
+    expect(await screen.findByText('还没有外部 MCP。')).toBeInTheDocument();
+    expect(screen.getByText('点击右上角 + 新建 MCP 服务。')).toBeInTheDocument();
+    expect(screen.queryByText('还没有外部 MCP')).toBeNull();
+    const headerCreate = screen.getAllByRole('button', { name: '新建 MCP 服务' });
     expect(headerCreate).toHaveLength(1);
-    expect(headerCreate[0]).toHaveAttribute('data-testid', 'action-new-mcp');
-    expect(screen.getByRole('button', { name: '新建外部 MCP' })).not.toHaveAttribute(
-      'data-testid',
-      'action-new-mcp',
-    );
+    expect(headerCreate[0]).toHaveAttribute('data-testid', 'action-new-resource');
+    // 空态不再提供第二个创建按钮。
+    expect(screen.queryByRole('button', { name: '新建外部 MCP' })).toBeNull();
   });
 
   it('shows the retry error state when the list request fails', async () => {
@@ -401,6 +431,9 @@ describe('MCP 服务器卡片·键盘编辑入口', () => {
     expect(card.className).not.toContain('cursor-pointer');
 
     const edit = within(card).getByRole('button', { name: '编辑' });
+    expect(edit).toHaveAttribute('title', '编辑 GitHub MCP');
+    expect(edit.textContent).toBe('');
+    expect(edit.querySelector('svg')?.getAttribute('class')).toContain('size-4');
     await user.click(edit);
     expect(actions.onEdit).toHaveBeenCalledTimes(1);
 

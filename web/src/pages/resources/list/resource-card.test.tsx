@@ -1,20 +1,9 @@
 import { MemoryRouter } from 'react-router-dom';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Resource } from '@/lib/api-types';
-import { api } from '@/lib/api';
-import { copyText } from '@/lib/copy';
-import { resourceSecretKey, secretVault } from '@/lib/secret-vault';
 import { ResourceCard, type ResourceCardHandlers } from './resource-card';
-
-vi.mock('@/lib/api', () => ({ api: { resources: vi.fn() } }));
-vi.mock('@/lib/copy', () => ({ copyText: vi.fn() }));
-vi.mock('@/lib/toast', () => ({
-  toast: { success: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn(), dismissAll: vi.fn() },
-}));
-
-const READ_ERROR = '无法读取访问密钥；请重试或先轮换';
 
 const baseResource = {
   id: 101,
@@ -32,7 +21,6 @@ const baseResource = {
   revision: 1,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-02T00:00:00.000Z',
-  publicPath: '/raw/demo-deck.txt',
   stats: {},
 } as unknown as Resource;
 
@@ -42,18 +30,47 @@ const aiResource = {
   slug: 'demo-ai',
   name: 'AI 模型 A',
   kind: 'ai_model',
-  publicPath: '',
   ai: {
     protocol: 'anthropic',
     endpoints: [
-      { type: 'anthropic', path: '/v1/messages', method: 'POST' },
-      { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
-      { type: 'openai-response', path: '/v1/responses', method: 'POST' },
-      { type: 'openai-response-compact', path: '/v1/responses/compact', method: 'POST' },
-      { type: 'demo-long-endpoint', path: '/v1/demo', method: 'POST' },
+      { name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' },
+      { name: 'OpenAI', type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+      { name: 'Responses', type: 'openai-response', path: '/v1/responses', method: 'POST' },
+      {
+        name: 'Responses Compact',
+        type: 'openai-response-compact',
+        path: '/v1/responses/compact',
+        method: 'POST',
+      },
+      { name: 'demo-long-endpoint', type: 'demo-long-endpoint', path: '/v1/demo', method: 'POST' },
     ],
     baseUrl: 'https://api.example.com',
     model: 'demo-model',
+    models: [
+      {
+        model: 'demo-model-upstream',
+        mappings: ['demo-model'],
+        enabled: true,
+        type: '',
+        endpoints: [
+          { name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' },
+          { name: 'OpenAI', type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+          { name: 'Responses', type: 'openai-response', path: '/v1/responses', method: 'POST' },
+          {
+            name: 'Responses Compact',
+            type: 'openai-response-compact',
+            path: '/v1/responses/compact',
+            method: 'POST',
+          },
+          {
+            name: 'demo-long-endpoint',
+            type: 'demo-long-endpoint',
+            path: '/v1/demo',
+            method: 'POST',
+          },
+        ],
+      },
+    ],
     modelType: 'chat',
     capabilities: ['text', 'vision'],
     typeConfig: {},
@@ -84,7 +101,6 @@ function makeHandlers(): ResourceCardHandlers {
     onSync: vi.fn(),
     onDelete: vi.fn(),
     onAvailability: vi.fn(),
-    onAccess: vi.fn(),
   };
 }
 
@@ -94,135 +110,56 @@ function renderCard(
 ) {
   const view = render(
     <MemoryRouter>
-      <ResourceCard resource={resource} baseUrl="https://example.com" handlers={handlers} />
+      <ResourceCard resource={resource} handlers={handlers} />
     </MemoryRouter>,
   );
   return { ...view, handlers };
 }
 
-afterEach(() => {
-  secretVault.clear();
-  vi.mocked(api.resources).mockReset();
-  vi.mocked(copyText).mockReset();
-});
+describe('ResourceCard 不再提供资源发布操作', () => {
+  it('没有复制公开/受保护链接、接入与受保护/密钥徽标', () => {
+    renderCard(aiResource);
+    expect(screen.queryByTestId('action-copy-link-202')).toBeNull();
+    expect(screen.queryByTestId('action-access-202')).toBeNull();
+    expect(screen.queryByRole('button', { name: /复制公开链接|复制受保护链接/ })).toBeNull();
+    expect(screen.queryByText('受保护')).toBeNull();
+    expect(screen.queryByText('密钥已配置')).toBeNull();
+    expect(document.body.textContent).not.toContain('复制链接');
+  });
 
-describe('ResourceCard 受保护复制', () => {
-  it('vault 为空时先 refetch 列表；仍无 token 才复制公开链接', async () => {
-    vi.mocked(api.resources).mockResolvedValue({ items: [] } as never);
-    vi.mocked(copyText).mockResolvedValue({ ok: true });
-    const user = userEvent.setup();
+  it('列表卡不再提供「去聚合发布」入口', () => {
     renderCard();
-
-    const button = screen.getByRole('button', { name: '复制公开链接：资源 A' });
-    expect(button.className).toContain('h-[28px]');
-    expect(button.className).toContain('w-[28px]');
-    expect(button.className).toContain('max-lg:h-[var(--tap-min)]');
-    expect(button.className).toContain('max-lg:w-[var(--tap-min)]');
-    expect(button.className).not.toContain('h-[32px]');
-    await user.click(button);
-
-    await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
-    expect(api.resources).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(copyText).mock.calls[0][0]).toBe('https://example.com/raw/demo-deck.txt');
-    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-  });
-});
-
-describe('ResourceCard 受保护复制确认', () => {
-  it('refetch 找到 token 时二次确认，写入受保护 URL 且 DOM 不含明文', async () => {
-    const token = 'fetched-resource-token';
-    vi.mocked(api.resources).mockImplementation(async () => {
-      secretVault.set(resourceSecretKey(baseResource.id), token);
-      return { items: [] } as never;
-    });
-    vi.mocked(copyText).mockResolvedValue({ ok: true });
-    const user = userEvent.setup();
-    const { container } = renderCard();
-
-    await user.click(screen.getByRole('button', { name: '复制公开链接：资源 A' }));
-    const dialog = await screen.findByRole('alertdialog', { name: '复制受保护的链接？' });
-    expect(dialog.textContent).toContain('链接包含访问密钥，请勿公开分享；完整值只写入剪贴板。');
-    expect(container.innerHTML).not.toContain(token);
-
-    await user.click(screen.getByRole('button', { name: '复制链接' }));
-    await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(copyText).mock.calls[0][0]).toBe(
-      `https://example.com/raw/demo-deck.txt?token=${token}`,
-    );
-    expect(container.innerHTML).not.toContain(token);
+    expect(screen.queryByTestId('action-aggregate-101')).toBeNull();
+    expect(screen.queryByRole('link', { name: /去聚合发布/ })).toBeNull();
   });
 
-  it('vault 已有 token 时直接确认，不再发起 refetch', async () => {
-    secretVault.set(resourceSecretKey(baseResource.id), 'vault-token');
-    vi.mocked(api.resources).mockResolvedValue({ items: [] } as never);
-    vi.mocked(copyText).mockResolvedValue({ ok: true });
-    const user = userEvent.setup();
-    const { container } = renderCard();
-
-    await user.click(screen.getByRole('button', { name: '复制受保护链接：资源 A' }));
-    expect(await screen.findByRole('alertdialog', { name: '复制受保护的链接？' })).toBeVisible();
-    expect(api.resources).not.toHaveBeenCalled();
-    expect(container.innerHTML).not.toContain('vault-token');
-
-    await user.click(screen.getByRole('button', { name: '复制链接' }));
-    await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(copyText).mock.calls[0][0]).toBe(
-      'https://example.com/raw/demo-deck.txt?token=vault-token',
-    );
+  it('非 AI 卡的副标题显示来源与类型，不展示资源公开路径', () => {
+    renderCard();
+    const path = screen.getByTitle('自定义 · RAW');
+    expect(path.tagName).toBe('P');
+    expect(path.textContent).toBe('自定义 · RAW');
+    expect(document.body.textContent).not.toContain('/raw/demo-deck.txt');
   });
-});
 
-describe('ResourceCard 复制失败降级', () => {
-  it('按钮保持可点，原因只进 title 与 sr-only，再点一次会重新 refetch', async () => {
-    vi.mocked(api.resources).mockRejectedValue(new Error('network down'));
-    vi.mocked(copyText).mockResolvedValue({ ok: true });
-    const user = userEvent.setup();
-    const { container } = renderCard();
-
-    const button = screen.getByRole('button', { name: '复制公开链接：资源 A' });
-    await user.click(button);
-
-    await waitFor(() => expect(button).not.toBeDisabled());
-    expect(api.resources).toHaveBeenCalledTimes(1);
-    expect(button.getAttribute('title')).toContain(READ_ERROR);
-    const describedBy = button.getAttribute('aria-describedby');
-    expect(describedBy).toBeTruthy();
-    const reason = document.getElementById(describedBy as string);
-    expect(reason).not.toBeNull();
-    expect(reason?.className).toContain('sr-only');
-    expect(reason?.textContent).toContain(READ_ERROR);
-    expect(reason?.textContent).toContain('点击可重试');
-    expect(screen.queryByRole('button', { name: '重试' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-    expect(copyText).not.toHaveBeenCalled();
-    // 原因只存在于 sr-only 元素中，卡片正文没有可见失败文案或警告行。
-    expect(screen.getAllByText(READ_ERROR, { exact: false })).toHaveLength(1);
-    expect(container.querySelector('.text-warn')).toBeNull();
-
-    await user.click(button);
-    await waitFor(() => expect(api.resources).toHaveBeenCalledTimes(2));
-    expect(copyText).not.toHaveBeenCalled();
-    await waitFor(() => expect(button).not.toBeDisabled());
-    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  it('AI 卡路径槽仍显示上游接口地址（不是公开链接）', () => {
+    renderCard(aiResource);
+    expect(screen.getByText('https://api.example.com/v1/messages')).not.toBeNull();
+    expect(screen.queryByText('公开链接请在聚合中创建')).toBeNull();
   });
 });
 
 describe('ResourceCard 统一卡外框与槽位', () => {
-  it('使用 CardShell 固定外框：article / sd-card / 无旧高度类 / 标题非链接', () => {
+  it('使用 CardShell 固定外框：article / sd-card / 自动高度 / 标题非链接', () => {
     renderCard();
     const card = screen.getByTestId('card-raw-101');
     expect(card.tagName).toBe('ARTICLE');
     expect(card.getAttribute('aria-label')).toBe('资源 A 资源');
-    for (const expected of [
-      'sd-card',
-      'sd-card-paper',
-      'rounded-lg',
-      'border-border-soft',
-      'bg-surface',
-      'shadow-panel',
-    ]) {
+    expect(card.getAttribute('data-kind')).toBe('raw');
+    for (const expected of ['sd-card', 'sd-card-paper', 'rounded-md', 'border-border-soft']) {
       expect(card.className, expected).toContain(expected);
     }
+    expect(card.className).not.toContain('rounded-lg');
+    expect(card.className).not.toContain('shadow-panel');
     expect(card.className).not.toContain('min-h-[180px]');
     expect(card.className).not.toContain('md:min-h-[200px]');
     expect(card.className).not.toContain('p-3');
@@ -233,33 +170,49 @@ describe('ResourceCard 统一卡外框与槽位', () => {
     expect(title.getAttribute('title')).toBe('资源 A');
     expect(title.querySelector('a')).toBeNull();
 
-    const path = screen.getByTitle('/raw/demo-deck.txt');
-    expect(path.tagName).toBe('P');
-    expect(path.className).toContain('truncate');
-    expect(path.className).toContain('font-mono');
-    expect(path.textContent).toBe('/raw/demo-deck.txt');
-
-    const desc = screen.getByText('演示用通用文件');
-    expect(desc.className).toContain('sd-card-desc');
+    const desc = screen.getByText(/演示用通用文件/);
+    expect(desc.closest('.sd-card-desc')?.className).toContain('sd-card-desc');
 
     const meta = card.querySelector('.sd-card-meta') as HTMLElement;
     expect(meta).not.toBeNull();
     expect(meta.className).toContain('sd-card-meta');
-    expect(meta.textContent).toContain('已发布');
-    expect(meta.textContent).toContain('0 行');
+    expect(meta.textContent).toContain('已启用');
+    expect(meta.textContent).not.toContain('已发布');
+    expect(card.textContent).toContain('0 行');
+    const facts = screen.getByTestId('card-facts-101');
+    expect(facts.textContent).toContain('行');
+    expect(facts.textContent).toContain('0');
+  });
+
+  it('类型徽标显示中文类型，规则子类型用独立 Badge（不再显示大写代码）', () => {
+    const ruleResource = {
+      ...baseResource,
+      id: 404,
+      slug: 'demo-rule',
+      name: '代理规则 A',
+      kind: 'rules',
+      ruleType: 'proxy',
+    } as unknown as Resource;
+    renderCard(ruleResource);
+    const card = screen.getByTestId('card-rules-404');
+    const head = card.firstElementChild as HTMLElement;
+    const badges = Array.from(head.firstElementChild?.children ?? []);
+    expect(badges.map((node) => node.textContent)).toEqual(['规则', '代理规则']);
+    expect(head.textContent).not.toContain('RULE');
+    expect(head.textContent).not.toContain('PROXY');
+    expect(badges[0].getAttribute('title')).toBe('rules');
   });
 });
 
 describe('ResourceCard 头部与操作区', () => {
   it('开关在头部右侧，顶部徽标不超过 3 个', async () => {
-    secretVault.set(resourceSecretKey(aiResource.id), 'vault-token');
     const handlers = makeHandlers();
     const user = userEvent.setup();
     renderCard(aiResource, handlers);
 
     const card = screen.getByTestId('card-ai_model-202');
     const head = card.firstElementChild as HTMLElement;
-    expect(head.className).toContain('h-10');
+    expect(head.className).toContain('h-11');
     const toggle = screen.getByTestId('action-toggle-202');
     expect(toggle).toHaveAttribute('aria-checked', 'true');
     expect(toggle).toHaveAttribute('aria-label', '停用资源 AI 模型 A');
@@ -272,22 +225,26 @@ describe('ResourceCard 头部与操作区', () => {
     const badges = Array.from(leftSlot.children);
     expect(badges.length).toBeGreaterThan(0);
     expect(badges.length).toBeLessThanOrEqual(3);
-    expect(leftSlot.textContent).toContain('受保护');
-    expect(leftSlot.textContent).toContain('未配置密钥');
+    expect(leftSlot.textContent).toContain('AI 模型');
+    expect(leftSlot.textContent).not.toContain('AI/CHAT');
+    expect(leftSlot.textContent).not.toContain('受保护');
+    expect(leftSlot.textContent).not.toContain('密钥已配置');
 
     await user.click(toggle);
     expect(handlers.onToggle).toHaveBeenCalledWith(aiResource);
   });
 
-  it('操作区左内容、右删除与编辑，编辑最右且在窄屏只显示图标', () => {
+  it('操作区左内容、右删除与编辑，编辑为 icon-only 且最右', () => {
     renderCard();
     const actions = screen.getByTestId('card-actions-101');
+    expect(actions.className).toContain('sd-card-actions');
     const left = actions.querySelector('.sd-card-actions-left') as HTMLElement;
     const right = actions.querySelector('.sd-card-actions-right') as HTMLElement;
     expect(left).not.toBeNull();
     expect(right).not.toBeNull();
-    expect(left.contains(screen.getByTestId('action-copy-link-101'))).toBe(true);
     expect(left.contains(screen.getByTestId('action-more-resource-101'))).toBe(true);
+    expect(left.querySelector('[data-testid="action-aggregate-101"]')).toBeNull();
+    expect(left.querySelector('[data-testid="action-copy-link-101"]')).toBeNull();
     expect(left.querySelector('[data-testid="action-access-101"]')).toBeNull();
     expect(left.querySelector('[data-testid="action-availability-101"]')).toBeNull();
 
@@ -298,12 +255,13 @@ describe('ResourceCard 头部与操作区', () => {
     expect(right.lastElementChild).toBe(edit);
     expect(edit.getAttribute('href')).toBe('/r/101');
     expect(edit.getAttribute('aria-label')).toBe('编辑资源 资源 A');
-    expect(edit.textContent).toBe('编辑');
-    const editText = edit.querySelector('span') as HTMLElement;
-    expect(editText.className).toContain('max-lg:sr-only');
-    expect(edit.className).toContain('max-lg:w-10');
-    expect(edit.className).toContain('max-lg:h-10');
-    expect(edit.className).toContain('max-lg:justify-center');
+    expect(edit.getAttribute('title')).toBe('编辑资源 资源 A');
+    expect(edit.textContent).toBe('');
+    const icon = edit.querySelector('svg') as SVGElement;
+    expect(icon).not.toBeNull();
+    expect(icon.getAttribute('class')).toContain('size-4');
+    expect(edit.className).toContain('max-lg:w-[var(--tap-min)]');
+    expect(edit.className).toContain('max-lg:h-[var(--tap-min)]');
   });
 });
 
@@ -314,8 +272,8 @@ describe('ResourceCard 触控目标', () => {
     expect(toggle).toHaveAttribute('role', 'switch');
     expect(toggle.className).toContain('size-[var(--tap-min)]');
     const track = toggle.firstElementChild as HTMLElement;
-    expect(track.className).toContain('h-[20px]');
-    expect(track.className).toContain('w-[36px]');
+    expect(track.className).toContain('h-[22px]');
+    expect(track.className).toContain('w-[40px]');
   });
 
   it('启停 pending 时 Switch 禁用并标记 aria-busy，命中区仍为 40', () => {
@@ -325,31 +283,34 @@ describe('ResourceCard 触控目标', () => {
     expect(toggle).toHaveAttribute('aria-busy', 'true');
     expect(toggle.className).toContain('size-[var(--tap-min)]');
     const track = toggle.firstElementChild as HTMLElement;
-    expect(track.className).toContain('h-[20px]');
-    expect(track.className).toContain('w-[36px]');
+    expect(track.className).toContain('h-[22px]');
+    expect(track.className).toContain('w-[40px]');
   });
 });
 
 describe('ResourceCard 类型操作', () => {
-  it('AI 卡提供可用性与接入，raw 卡只有复制与更多', () => {
+  it('AI 卡提供可用性，raw 卡只有更多；列表卡都没有聚合发布', () => {
     renderCard(aiResource);
     const actions = screen.getByTestId('card-actions-202');
     const left = actions.querySelector('.sd-card-actions-left') as HTMLElement;
     expect(left.querySelector('[data-testid="action-availability-202"]')).not.toBeNull();
-    expect(left.querySelector('[data-testid="action-access-202"]')).not.toBeNull();
+    expect(left.querySelector('[data-testid="action-aggregate-202"]')).toBeNull();
+    expect(left.querySelector('[data-testid="action-access-202"]')).toBeNull();
     expect(screen.getByTestId('action-availability-202').getAttribute('aria-label')).toBe(
       '查看可用性 AI 模型 A',
     );
-    expect(screen.getByTestId('action-access-202').getAttribute('aria-label')).toBe(
-      '接入资源 AI 模型 A',
-    );
   });
 
-  it('复制/删除/编辑/开关/更多的可访问名都包含对象名', () => {
+  it('raw 卡左侧只保留更多菜单，没有聚合发布', () => {
     renderCard();
-    expect(screen.getByTestId('action-copy-link-101').getAttribute('aria-label')).toBe(
-      '复制公开链接：资源 A',
-    );
+    const actions = screen.getByTestId('card-actions-101');
+    const left = actions.querySelector('.sd-card-actions-left') as HTMLElement;
+    expect(left.children).toHaveLength(1);
+    expect(left.firstElementChild).toBe(screen.getByTestId('action-more-resource-101'));
+  });
+
+  it('删除/编辑/开关/更多的可访问名都包含对象名或目标', () => {
+    renderCard();
     expect(screen.getByTestId('action-delete-101').getAttribute('aria-label')).toBe(
       '删除资源 资源 A',
     );
@@ -362,6 +323,7 @@ describe('ResourceCard 类型操作', () => {
     expect(screen.getByTestId('action-more-resource-101').getAttribute('aria-label')).toBe(
       '更多操作：资源 A',
     );
+    expect(screen.queryByTestId('action-aggregate-101')).toBeNull();
   });
 });
 
@@ -393,19 +355,144 @@ describe('ResourceCard 更多菜单', () => {
   });
 });
 
+function aiWith(ai: Record<string, unknown>, overrides: Partial<Resource> = {}): Resource {
+  return {
+    ...aiResource,
+    ...overrides,
+    ai: { ...(aiResource.ai as object), ...ai },
+  } as unknown as Resource;
+}
+
+function cardMeta(resource: Resource): HTMLElement {
+  renderCard(resource);
+  return screen.getByTestId(`card-ai_model-${resource.id}`);
+}
+
 describe('ResourceCard 元信息', () => {
   it('长端点并入单行元信息，不再有旧徽标 testid', () => {
     renderCard(aiResource);
     expect(screen.queryByTestId('endpoint-badge-202')).not.toBeInTheDocument();
-    const meta = screen
-      .getByTestId('card-ai_model-202')
-      .querySelector('.sd-card-meta') as HTMLElement;
-    expect(meta.textContent).toContain(
-      'Anthropic / Chat / Responses / Responses Compact / demo-long-endpoint',
+    const card = screen.getByTestId('card-ai_model-202') as HTMLElement;
+    expect(card.textContent).toContain(
+      'Anthropic / OpenAI / Responses / Responses Compact / demo-long-endpoint',
     );
-    expect(meta.textContent).toContain('demo-model');
-    expect(meta.textContent).toContain('对话');
-    expect(meta.textContent).toContain('能力 文本、视觉');
+    expect(card.textContent).toContain('1 个模型 · 1 个对外名');
+    expect(card.textContent).toContain('对话');
+    expect(card.textContent).not.toContain('能力');
+    const facts = screen.getByTestId('card-facts-202');
+    expect(facts.textContent).toContain('模型');
+    expect(facts.textContent).toContain('对外名');
+    expect(facts.textContent).toContain('端点');
+  });
+
+  it('N=1 显示模型数与对外名数，端点只出现一次且统计在元信息最前', () => {
+    const resource = aiWith({});
+    const meta = cardMeta(resource);
+    expect(meta.textContent).toContain('1 个模型 · 1 个对外名');
+    expect(meta.textContent).not.toContain('demo-model-upstream');
+    expect(
+      meta.textContent?.split(
+        'Anthropic / OpenAI / Responses / Responses Compact / demo-long-endpoint',
+      ),
+    ).toHaveLength(2);
+    expect(screen.getByTestId('card-facts-202').textContent).toContain('1');
+  });
+});
+
+describe('ResourceCard AI 多模型元信息', () => {
+  it('N=2 显示模型数与对外名数，类型摘要显示多种类型', () => {
+    const meta = cardMeta(
+      aiWith({
+        models: [
+          { model: 'glm-up', mappings: ['glm-4.6'], type: 'chat', enabled: true },
+          { model: 'embed-up', mappings: ['embed'], type: 'embedding', enabled: true },
+        ],
+      }),
+    );
+    expect(meta.textContent).toContain('2 个模型 · 2 个对外名');
+    expect(meta.textContent).not.toContain('glm-4.6');
+    expect(meta.textContent).toContain('对话 / 向量');
+  });
+
+  it('全部停用时追加标记，未配置模型时不显示 0 个模型', () => {
+    const disabled = cardMeta(
+      aiWith({
+        models: [
+          { model: 'a', mappings: ['a1'], type: 'chat', enabled: false },
+          { model: 'b', mappings: ['b1'], type: 'embedding', enabled: false },
+        ],
+      }),
+    );
+    expect(disabled.textContent).toContain('2 个模型 · 2 个对外名（全部停用）');
+
+    const empty = cardMeta(aiWith({ model: '', models: [] }, { id: 203 }));
+    expect(empty.textContent).toContain('未配置模型');
+    expect(empty.textContent).not.toContain('0 个模型');
+  });
+
+  it('不显示能力与资源级计费', () => {
+    const meta = cardMeta(aiWith({ capabilities: ['text', 'vision'] }));
+    expect(meta.textContent).not.toContain('能力');
+    expect(meta.textContent).not.toContain('计费');
+  });
+});
+
+describe('ResourceCard 事实区按类型 3 项', () => {
+  it('代理规则/书源/TVBox/OPML 都渲染 3 项真实事实', () => {
+    const proxy = {
+      ...baseResource,
+      id: 501,
+      name: '代理规则 A',
+      kind: 'rules',
+      ruleType: 'proxy',
+      format: 'yaml',
+      stats: { entries: 3, bytes: 1024 },
+    } as unknown as Resource;
+    const proxyView = renderCard(proxy);
+    expect(proxyView.getByTestId('card-facts-501').textContent).toContain('条目');
+    expect(proxyView.getByTestId('card-facts-501').textContent).toContain('3');
+    expect(proxyView.getByTestId('card-facts-501').textContent).toContain('YAML');
+    expect(proxyView.getByTestId('card-facts-501').textContent).toContain('大小');
+    proxyView.unmount();
+
+    const book = {
+      ...baseResource,
+      id: 502,
+      name: '书源合集 A',
+      kind: 'legado_book_source',
+      stats: { bookSources: 8, duplicates: 0, bytes: 2048 },
+    } as unknown as Resource;
+    const bookView = renderCard(book);
+    for (const text of ['书源', '8', '重复', '0', '大小']) {
+      expect(bookView.getByTestId('card-facts-502').textContent).toContain(text);
+    }
+    bookView.unmount();
+
+    const tvbox = {
+      ...baseResource,
+      id: 503,
+      name: 'TVBox A',
+      kind: 'tvbox_json',
+      stats: { sites: 4, lives: 0, bytes: 100 },
+    } as unknown as Resource;
+    const tvboxView = renderCard(tvbox);
+    for (const text of ['站点', '4', '直播', '0', '大小']) {
+      expect(tvboxView.getByTestId('card-facts-503').textContent).toContain(text);
+    }
+    tvboxView.unmount();
+
+    const opml = {
+      ...baseResource,
+      id: 504,
+      name: 'OPML A',
+      kind: 'opml',
+      stats: { feeds: 5, categories: 0, bytes: 100 },
+    } as unknown as Resource;
+    const opmlView = renderCard(opml);
+    for (const text of ['订阅', '5', '分类', '0', '大小']) {
+      expect(opmlView.getByTestId('card-facts-504').textContent).toContain(text);
+    }
+    opmlView.unmount();
   });
 });
 

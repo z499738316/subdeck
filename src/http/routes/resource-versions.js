@@ -2,8 +2,8 @@ import { authRoute } from './route.js';
 
 // 资源版本、同步、AI 预算/上游密钥与资源明细路由。
 // 顺序是外部契约的一部分：只能追加，不能重排。
-export function createResourceVersionRoutes(handlers) {
-  const { resourcesHandlers } = handlers;
+// 额外密钥排序的 `order` 不是数字，不会被 :keyId 路由吞掉，仍放在同域末尾。
+export function createResourceVersionRoutes({ resourcesHandlers }) {
   return [
     authRoute(
       'GET',
@@ -55,6 +55,11 @@ export function createResourceVersionRoutes(handlers) {
       'DELETE',
       /^\/api\/resources\/(\d+)\/ai-upstream-keys\/(\d+)$/,
       resourcesHandlers.handleDeleteResourceUpstreamKey,
+    ),
+    authRoute(
+      'PUT',
+      /^\/api\/resources\/(\d+)\/ai-upstream-keys\/order$/,
+      resourcesHandlers.handleReorderResourceUpstreamKeys,
     ),
   ];
 }

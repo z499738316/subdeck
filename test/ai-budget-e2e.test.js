@@ -132,6 +132,7 @@ async function createModel(slug, key) {
         protocol: 'anthropic',
         baseUrl: `http://127.0.0.1:${mockPort}`,
         model: 'mock-model',
+        models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
         auth: 'x-api-key',
         allowPrivate: true,
         apiKey: key,
@@ -283,7 +284,7 @@ async function seedBudgetE2eEntities() {
   for (const key of ['sk-bad-key-2', 'sk-bad-key-3']) {
     const created = await api(`/api/resources/${allBad.id}/ai-upstream-keys`, {
       method: 'POST',
-      body: { name: key, key, weight: 10, enabled: true },
+      body: { name: key, key },
     });
     assert.equal(created.response.status, 201, created.text);
   }
@@ -416,36 +417,20 @@ async function assertBudgetEnforcementToggle() {
   assert.equal(upstreamRequests.length, 2);
 }
 
-test('模型预算 API：非法值 400，0 额度可保存并回读', async () => {
-  const invalid = await api(`/api/resources/${plain.id}/ai-budget`, {
+test('资源级预算 API：1a 起停止配置（PUT 400），GET 只读保留', async () => {
+  const put = await api(`/api/resources/${plain.id}/ai-budget`, {
     method: 'PUT',
-    body: { budget: { enabled: true, dailyTokens: -1 } },
+    body: { budget: { enabled: true, dailyTokens: 0 } },
   });
-  assert.equal(invalid.response.status, 400, invalid.text);
-  assert.match(invalid.text, /Token|预算/);
-
-  const saved = await api(`/api/resources/${plain.id}/ai-budget`, {
-    method: 'PUT',
-    body: { budget: { enabled: true, dailyTokens: 0 }, keyStrategy: 'first' },
-  });
-  assert.equal(saved.response.status, 200, saved.text);
-  assert.equal(saved.json.budget.dailyTokens, 0);
-  assert.equal(saved.json.keyStrategy, 'first');
+  assert.equal(put.response.status, 400, put.text);
+  assert.equal(put.json.error.code, 'ai_resource_budget_disabled');
 
   const read = await api(`/api/resources/${plain.id}/ai-budget`);
   assert.equal(read.response.status, 200, read.text);
-  assert.equal(read.json.budget.dailyTokens, 0);
-  assert.equal(read.json.keyStrategy, 'first');
+  assert.equal(read.json.budget, null);
+  assert.equal(read.json.readOnly, true);
   assert.ok(read.json.usage.day.periodKey);
   assert.ok(read.json.usage.month.periodKey);
-
-  // 清理，避免影响其他用例。
-  const cleared = await api(`/api/resources/${plain.id}/ai-budget`, {
-    method: 'PUT',
-    body: { budget: null, keyStrategy: 'rotate' },
-  });
-  assert.equal(cleared.response.status, 200, cleared.text);
-  assert.equal(cleared.json.budget, null);
 });
 
 test('warn 模式：达到硬限额仍返回 200，仅告警', async () => {
@@ -535,15 +520,9 @@ test('上游多 key：默认 key 失败后自动切备用；冷却期内不再�
 });
 
 async function assertMultiKeyFailover() {
-  const strategy = await api(`/api/resources/${multi.id}/ai-budget`, {
-    method: 'PUT',
-    body: { budget: null, keyStrategy: 'first' },
-  });
-  assert.equal(strategy.response.status, 200, strategy.text);
-
   const created = await api(`/api/resources/${multi.id}/ai-upstream-keys`, {
     method: 'POST',
-    body: { name: '备用 key', key: 'sk-good-extra-key', weight: 10, enabled: true },
+    body: { name: '备用 key', key: 'sk-good-extra-key' },
   });
   assert.equal(created.response.status, 201, created.text);
   assert.ok(!created.text.includes('sk-good-extra-key'));
@@ -551,10 +530,11 @@ async function assertMultiKeyFailover() {
   const list = await api(`/api/resources/${multi.id}/ai-upstream-keys`);
   assert.equal(list.response.status, 200, list.text);
   assert.equal(list.json.count, 2);
-  assert.equal(list.json.strategy, 'first');
+  assert.equal(list.json.enabledCount, 2);
+  assert.equal(list.json.strategy, undefined);
+  assert.equal(list.json.defaultKey, undefined);
   assert.ok(!list.text.includes('sk-good-extra-key'));
   assert.ok(!list.text.includes('sk-bad-default-key'));
-  assert.ok(list.json.defaultKey.mask.includes('…'));
   assert.ok(list.json.items[0].mask.includes('…'));
 
   const first = await gateway('d8-multi', '/v1/messages', {

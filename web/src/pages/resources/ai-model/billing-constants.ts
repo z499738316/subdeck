@@ -1,4 +1,4 @@
-import { modelTypeInfo } from './model-catalog';
+import { AI_MODEL_TYPES, AI_TYPE_DEFAULT_UNIT, type AiBillingUnit } from '@/lib/ai-models';
 
 export const BILLING_MODES = [
   { value: 'usage', label: '按量', hint: '按 token 与请求附加费计费' },
@@ -71,13 +71,14 @@ export const BUDGET_HARD_ACTIONS = [
 export const BUDGET_DEFAULT_SOFT_PERCENT = 80;
 
 export function defaultBillingUnit(modelType: string): BillingUnit {
-  return modelTypeInfo(modelType)?.defaultUnit ?? 'tokens';
+  const type = (AI_MODEL_TYPES as readonly string[]).includes(modelType) ? modelType : 'chat';
+  return (AI_TYPE_DEFAULT_UNIT[type] ?? 'tokens') as BillingUnit;
 }
 
 export function billingUnitsFor(modelType: string): readonly BillingUnit[] {
-  const info = modelTypeInfo(modelType);
-  if (!info || info.value === 'chat') return ['tokens'];
-  return info.defaultUnit === 'requests' ? ['requests'] : [info.defaultUnit, 'requests'];
+  const unit: AiBillingUnit = defaultBillingUnit(modelType);
+  if (modelType === 'chat') return ['tokens'];
+  return unit === 'requests' ? ['requests'] : [unit, 'requests'];
 }
 
 export function defaultUnitSize(unit: string): number {

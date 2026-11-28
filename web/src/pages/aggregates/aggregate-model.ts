@@ -1,13 +1,36 @@
 import type { Aggregate, AggregateKind, JsonObject, Resource } from '@/lib/api-types';
 import {
-  AI_SCENES,
+  aiModelRows,
+  enabledModelCountOf,
+  modelCountOf,
+  modelTypesOf,
+  typeSummaryOf,
+} from '@/lib/ai-models';
+import {
+  FILE_FORMAT_LABELS,
+  FILE_FORMAT_VALUES,
   KIND_LABELS,
   RULE_TYPE_LABELS,
   type AggregateFilter,
+  type FileFormat,
 } from './aggregate-options';
+import {
+  aiTargetsPayload,
+  createAiTargets,
+  normalizeAiMode,
+  validateAiTargets,
+  type AiAggregateMode,
+  type AiTargetForm,
+} from './ai-aggregate-model';
 import { aggregateHasStoredToken, tokenFormErrors } from './aggregate-token';
+import { tvboxMemberStats } from './aggregate-member-stats';
+import { formatBytes } from '@/lib/format';
 
 export * from './aggregate-options';
+export * from './ai-aggregate-model';
+export { bookSourceMemberCount, tvboxMemberStats } from './aggregate-member-stats';
+// 聚合选择器与单测统一从本模块取多模型派生函数，避免页面重复实现。
+export { aiModelRows, enabledModelCountOf, modelCountOf, modelTypesOf, typeSummaryOf };
 
 export interface BudgetForm {
   enabled: boolean;
@@ -43,11 +66,12 @@ export interface AggregateFormState {
   bookSourceMode: 'all' | 'selected';
   bookSourceIds: number[];
   bookSourceHealth: 'all' | 'reachable';
-  aiScene: string;
-  aiModelIds: number[];
-  aiStrategy: string;
-  aiFailover: boolean;
-  aiWeights: Record<string, string>;
+  /** 文件聚合：opml / raw；与规则聚合的 format 独立。 */
+  fileFormat: FileFormat;
+  fileResourceIds: number[];
+  /** AI 聚合：模式 + 目标池（targets 顺序即同 priority 的先后）。 */
+  aiMode: AiAggregateMode;
+  aiTargets: AiTargetForm[];
   budget: BudgetForm;
   profileConfig: JsonObject;
 }
@@ -82,6 +106,84 @@ export function defaultBudget(): BudgetForm {
   };
 }
 
+/** 文件编辑器的资源查询状态：仅文件类型使用，其他类型行为不变。 */
+export interface AggregateResourcesState {
+  loading: boolean;
+  error: boolean;
+  retry: () => void;
+}
+
+/** 文件格式回读：非法/缺失回退 opml（与后端默认一致）。 */
+export function fileFormatOf(value: unknown): FileFormat {
+  return value === 'raw' ? 'raw' : 'opml';
+}
+
+/** 格式对应的资源 kind：opml ↔ 订阅清单，raw ↔ 通用。 */
+export function fileResourceKind(format: FileFormat): 'opml' | 'raw' {
+  return format === 'opml' ? 'opml' : 'raw';
+}
+
+/** 卡片格式徽标：OPML / RAW。 */
+export function fileFormatBadge(format: FileFormat): 'OPML' | 'RAW' {
+  return format === 'raw' ? 'RAW' : 'OPML';
+}
+
+export function fileSelectionError(format: FileFormat): string {
+  return `请至少选择一个 ${format === 'raw' ? 'raw' : 'OPML'} 资源`;
+}
+
+export interface FileFieldErrors {
+  format?: string;
+  resources?: string;
+}
+
+/**
+ * 文件字段行内错误：格式合法性、资源非空、已选资源被删除/格式不匹配。
+ * resources 为 null 表示资源列表未加载，无法判断删除/不匹配，交给服务端校验。
+ */
+export function fileFieldErrors(
+  form: AggregateFormState,
+  resources?: Resource[] | null,
+): FileFieldErrors {
+  if (form.kind !== 'file') return {};
+  const errors: FileFieldErrors = {};
+  if (!FILE_FORMAT_VALUES.includes(form.fileFormat)) {
+    errors.format = '文件格式无效';
+  }
+  const ids = asNumberArray(form.fileResourceIds);
+  if (!ids.length) {
+    errors.resources = fileSelectionError(form.fileFormat);
+    return errors;
+  }
+  if (!resources) return errors;
+  const byId = new Map(resources.map((resource) => [resource.id, resource]));
+  const expected = fileResourceKind(form.fileFormat);
+  for (const id of ids) {
+    const resource = byId.get(id);
+    if (!resource) {
+      errors.resources = '该资源已删除，保存前请移除。';
+      continue;
+    }
+    if (resource.kind !== expected) {
+      errors.resources = '所选资源与当前格式不匹配，请重新选择。';
+    }
+  }
+  return errors;
+}
+
+/** 新建聚合默认类型跟随当前具体筛选；全部/MCP 回退代理订阅。 */
+export function defaultCreateKind(filter: AggregateFilter): AggregateKind {
+  if (filter === 'all' || filter === 'mcp') return 'substore';
+  return filter;
+}
+
+/** 删除确认文案：文件聚合没有隐藏订阅链接。 */
+export function aggregateDeleteDescription(kind?: AggregateKind): string {
+  return kind === 'file'
+    ? '公开链接会立即失效，配置与缓存会被删除，且不可恢复。'
+    : '公开链接会立即失效，配置、缓存和隐藏订阅链接都会被删除，且不可恢复。';
+}
+
 export function budgetFromConfig(raw: unknown): BudgetForm {
   const budget = asRecord(raw);
   const text = (value: unknown) => (typeof value === 'number' ? String(value) : '');
@@ -96,7 +198,10 @@ export function budgetFromConfig(raw: unknown): BudgetForm {
   };
 }
 
-export function createAggregateForm(existing?: Aggregate | null): AggregateFormState {
+export function createAggregateForm(
+  existing?: Aggregate | null,
+  createKind?: AggregateKind,
+): AggregateFormState {
   const config = asRecord(existing?.config);
   const sources: TvboxSourceForm[] = Array.isArray(config.sources)
     ? config.sources.map((item) => {
@@ -109,17 +214,15 @@ export function createAggregateForm(existing?: Aggregate | null): AggregateFormS
       })
     : [];
   const weights = asRecord(config.modelWeights);
-  const aiWeights: Record<string, string> = {};
-  for (const id of asNumberArray(config.modelIds)) {
-    aiWeights[String(id)] = String(weights[String(id)] ?? 10);
-  }
+  void weights;
   return {
-    kind: existing?.kind ?? 'substore',
+    kind: existing?.kind ?? createKind ?? 'substore',
     name: existing?.name ?? '',
     enabled: existing ? existing.enabled : true,
-    tokenEnabled: aggregateHasStoredToken(existing),
-    tokenKind: 'keep',
-    tokenValue: '',
+    // 新建聚合默认启用访问密钥并生成一把；编辑保持已存状态。
+    tokenEnabled: existing ? aggregateHasStoredToken(existing) : true,
+    tokenKind: existing ? 'keep' : 'set',
+    tokenValue: existing ? '' : generateAccessToken(),
     subscriptions: asStringArray(existing?.subscriptions),
     ruleType: toText(config.ruleType, 'proxy') || 'proxy',
     behavior: toText(config.behavior, 'classical') || 'classical',
@@ -131,13 +234,11 @@ export function createAggregateForm(existing?: Aggregate | null): AggregateFormS
     bookSourceMode: config.mode === 'all' ? 'all' : 'selected',
     bookSourceIds: asNumberArray(config.resourceIds),
     bookSourceHealth: config.healthFilter === 'reachable' ? 'reachable' : 'all',
-    aiScene: toText(config.scene, 'chat') || 'chat',
-    aiModelIds: asNumberArray(config.modelIds),
-    aiStrategy: ['first', 'weighted', 'normal'].includes(toText(config.strategy))
-      ? toText(config.strategy)
-      : 'weighted',
-    aiFailover: config.failover !== false,
-    aiWeights,
+    fileFormat: fileFormatOf(config.format),
+    // 加载时去重保序；保存前再次去重，重复 id 不提交。
+    fileResourceIds: asNumberArray(config.resourceIds),
+    aiMode: normalizeAiMode(config.mode),
+    aiTargets: createAiTargets(config),
     budget: budgetFromConfig(config.budget),
     profileConfig: existing?.kind === 'profile' ? config : {},
   };
@@ -185,19 +286,17 @@ function kindConfig(form: AggregateFormState, existing?: Aggregate | null): Json
           healthFilter: form.bookSourceHealth,
         };
   }
-  if (form.kind === 'ai') {
-    const modelWeights: Record<string, number> = {};
-    for (const id of form.aiModelIds) {
-      const parsed = Number(form.aiWeights[String(id)] ?? 10);
-      modelWeights[String(id)] =
-        Number.isInteger(parsed) && parsed >= 1 && parsed <= 100 ? parsed : 10;
-    }
+  if (form.kind === 'file') {
     return {
-      scene: form.aiScene,
-      modelIds: form.aiModelIds,
-      strategy: form.aiStrategy,
-      failover: form.aiFailover,
-      modelWeights,
+      format: form.fileFormat,
+      // 保存前去重并保持首次出现顺序；顺序即 OPML 合并 / raw 拼接顺序。
+      resourceIds: asNumberArray(form.fileResourceIds),
+    };
+  }
+  if (form.kind === 'ai') {
+    return {
+      mode: form.aiMode,
+      targets: aiTargetsPayload(form.aiTargets),
       budget: budgetPayload(form.budget),
     };
   }
@@ -228,9 +327,30 @@ export function buildAggregatePayload(
   return payload;
 }
 
+function fileValidationErrors(form: AggregateFormState, resources?: Resource[] | null): string[] {
+  const fieldErrors = fileFieldErrors(form, resources);
+  return [fieldErrors.format, fieldErrors.resources].filter((message): message is string =>
+    Boolean(message),
+  );
+}
+
+function tvboxValidationErrors(form: AggregateFormState): string[] {
+  const errors: string[] = [];
+  const enabledSources = form.tvboxSources.filter((source) => source.enabled && source.url.trim());
+  if (!enabledSources.length && !form.tvboxResourceIds.length) {
+    errors.push('请至少启用一个 TVBox 源或勾选一个 TVBox 资源');
+  }
+  for (const source of form.tvboxSources) {
+    if (source.enabled && !source.url.trim())
+      errors.push(`源「${source.name || '未命名'}」缺少 URL`);
+  }
+  return errors;
+}
+
 export function validateAggregateForm(
   form: AggregateFormState,
   existing?: Aggregate | null,
+  resources?: Resource[] | null,
 ): string[] {
   const errors: string[] = [];
   const name = form.name.trim();
@@ -239,21 +359,11 @@ export function validateAggregateForm(
   if (form.kind === 'substore' && !form.subscriptions.length) {
     errors.push('请至少选择一个代理订阅');
   }
+  if (form.kind === 'file') errors.push(...fileValidationErrors(form, resources));
   if (form.kind === 'rules' && !form.ruleIds.length) {
     errors.push(`请至少选择一个${RULE_TYPE_LABELS[form.ruleType] || '规则'}资源`);
   }
-  if (form.kind === 'tvbox') {
-    const enabledSources = form.tvboxSources.filter(
-      (source) => source.enabled && source.url.trim(),
-    );
-    if (!enabledSources.length && !form.tvboxResourceIds.length) {
-      errors.push('请至少启用一个 TVBox 源或勾选一个 TVBox 资源');
-    }
-    for (const source of form.tvboxSources) {
-      if (source.enabled && !source.url.trim())
-        errors.push(`源「${source.name || '未命名'}」缺少 URL`);
-    }
-  }
+  if (form.kind === 'tvbox') errors.push(...tvboxValidationErrors(form));
   if (
     form.kind === 'book_source' &&
     form.bookSourceMode === 'selected' &&
@@ -262,19 +372,10 @@ export function validateAggregateForm(
     errors.push('请至少选择一个书源合集');
   }
   if (form.kind === 'ai') {
-    if (!form.aiModelIds.length) errors.push('请至少选择一个 AI 模型');
-    if (form.aiStrategy !== 'normal') {
-      for (const id of form.aiModelIds) {
-        const weight = Number(form.aiWeights[String(id)] ?? 10);
-        if (!Number.isInteger(weight) || weight < 1 || weight > 100) {
-          errors.push('模型权重必须是 1–100 的整数');
-          break;
-        }
-      }
-    }
+    errors.push(...validateAiTargets(form.aiTargets, resources));
   }
   if (!existing && (form.kind === 'ai' || form.kind === 'profile') && form.tokenKind === 'clear') {
-    errors.push('AI 网关与整包配置必须启用访问密钥');
+    errors.push('AI 聚合与整包配置必须启用访问密钥');
   }
   errors.push(...tokenFormErrors(form, existing));
   return errors;
@@ -306,7 +407,21 @@ export function aggregateMatches(
   return haystack.includes(query);
 }
 
-export function aggregateMeta(aggregate: Aggregate): string[] {
+function fileAggregateMeta(aggregate: Aggregate, stats: Record<string, unknown>): string[] {
+  const format = fileFormatOf(aggregate.config?.format);
+  const ids = Array.isArray(aggregate.config?.resourceIds) ? aggregate.config.resourceIds : [];
+  const parts = [FILE_FORMAT_LABELS[format], `${ids.length} 个资源`];
+  // stats 缺失时省略该段，不显示假 0。
+  if (format === 'opml' && typeof stats.feeds === 'number') {
+    parts.push(`合并后 ${stats.feeds} 个订阅`);
+  } else if (format === 'raw' && typeof stats.bytes === 'number') {
+    parts.push(formatBytes(stats.bytes));
+  }
+  return parts;
+}
+
+/** 聚合卡描述项；TVBox 有成员统计时改用站点/直播/资源，其余 kind 与旧文案一致。 */
+export function aggregateMeta(aggregate: Aggregate, resources?: Resource[] | null): string[] {
   const stats = asRecord(aggregate.stats);
   if (aggregate.kind === 'substore') {
     return [`${aggregate.subscriptions.length} 个订阅`, `${Number(stats.formats) || 0} 种格式`];
@@ -319,6 +434,10 @@ export function aggregateMeta(aggregate: Aggregate): string[] {
     ];
   }
   if (aggregate.kind === 'tvbox') {
+    const members = tvboxMemberStats(aggregate, resources);
+    if (members) {
+      return [`${members.sites} 个站点`, `${members.lives} 个直播`, `${members.resources} 个资源`];
+    }
     return [
       `${Number(stats.sources) || 0} 个源`,
       `${Number(stats.customResources) || 0} 个资源`,
@@ -332,14 +451,17 @@ export function aggregateMeta(aggregate: Aggregate): string[] {
     ];
   }
   if (aggregate.kind === 'ai') {
-    const scene = AI_SCENES.find((item) => item.value === aggregate.config?.scene) || AI_SCENES[0];
+    const targets = Number(stats.targets) || 0;
+    const names = Number(stats.names) || 0;
+    const healthy = Number(stats.healthy) || 0;
     return [
-      `${Number(stats.models) || 0} 个模型`,
-      scene.label,
-      `${Number(stats.readyModels) || 0} 个可用`,
-      aggregate.config?.failover === false ? '不故障转移' : '故障转移',
+      `${targets} 个目标`,
+      `${names} 个对外名`,
+      aggregate.config?.mode === 'regular' ? '常规' : '主备',
+      targets > 0 ? `健康 ${healthy}/${targets}` : '健康 —',
     ];
   }
+  if (aggregate.kind === 'file') return fileAggregateMeta(aggregate, stats);
   const config = asRecord(aggregate.config);
   return [
     `${Array.isArray(config.subscriptions) ? config.subscriptions.length : 0} 个订阅`,
@@ -369,12 +491,57 @@ export function maskTokenUrl(url: string): string {
   return url.replace(/([?&]token=)[^&]*/i, '$1****');
 }
 
+/** 仅用于旧单模型标签：首个条目的有效类型；无模型时回退资源级类型。 */
 export function modelTypeOf(resource: Resource): string {
-  const ai = asRecord(resource.ai);
-  return toText(ai.modelType, 'chat') || 'chat';
+  const row = aiModelRows(resource.ai)[0];
+  return row?.effectiveType || toText(asRecord(resource.ai).modelType, 'chat') || 'chat';
 }
 
-export function sceneAccepts(scene: string, modelType: string): boolean {
-  const info = AI_SCENES.find((item) => item.value === scene);
-  return Boolean(info?.types.includes(modelType));
+/** 未编辑的旧单模型资源：只有 1 行且只有 1 个有效类型，选项标签保持旧样式。 */
+export function isSingleModelResource(resource: Resource): boolean {
+  return modelCountOf(resource) === 1 && modelTypesOf(resource).length === 1;
+}
+
+function singleModelLabel(resource: Resource): string {
+  const row = aiModelRows(resource.ai)[0];
+  const clientName = row?.mappings[0] || row?.model || '';
+  return [row?.effectiveType || modelTypeOf(resource), clientName].filter(Boolean).join(' · ');
+}
+
+/** 多模型摘要：`chat / embedding · 2 个模型（1 启用）`；全部启用时不显示启用数。 */
+export function modelSummaryMeta(resource: Resource): string {
+  const count = modelCountOf(resource);
+  const enabled = enabledModelCountOf(resource);
+  const summary = [typeSummaryOf(resource, 'raw'), `${count} 个模型`].filter(Boolean).join(' · ');
+  return enabled < count ? `${summary}（${enabled} 启用）` : summary;
+}
+
+/** 聚合选项 meta：单模型保持 `chat · model` 旧标签，多模型显示类型/模型数。 */
+export function aggregateModelOptionMeta(resource: Resource): string {
+  return isSingleModelResource(resource) ? singleModelLabel(resource) : modelSummaryMeta(resource);
+}
+
+/** 已选行 meta：单模型只显示有效类型；多模型显示类型/模型数/启用数。 */
+export function aggregateSelectedModelMeta(resource: Resource): string {
+  return isSingleModelResource(resource) ? modelTypeOf(resource) : modelSummaryMeta(resource);
+}
+
+function modelRowLabel(row: ReturnType<typeof aiModelRows>[number]): string {
+  // 对外名是客户端可见名；无映射时回退上游名便于定位。
+  const name = row.mappings.join('、') || row.model || '未填写模型';
+  return `${name}（${row.effectiveType}${row.enabled ? '' : '，停用'}）`;
+}
+
+/** 模型明细：`模型：a（chat）、b（embedding，停用）`，最多 3 个 + `等 N 个`。 */
+export function modelDetailText(resource: Resource, limit = 3): string {
+  const rows = aiModelRows(resource.ai);
+  if (!rows.length) return '未配置模型';
+  const listed = rows.slice(0, limit).map(modelRowLabel).join('、');
+  return `模型：${listed}${rows.length > limit ? ` 等 ${rows.length} 个` : ''}`;
+}
+
+/** 完整模型列表（已选行 title），不限条数。 */
+export function modelListTitle(resource: Resource): string {
+  const rows = aiModelRows(resource.ai);
+  return rows.length ? `模型：${rows.map(modelRowLabel).join('、')}` : '未配置模型';
 }

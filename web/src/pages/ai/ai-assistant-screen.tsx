@@ -1,6 +1,7 @@
 import { Settings2, Trash2 } from 'lucide-react';
-import { SceneHeader } from '@/components/effects/scene-header';
-import { StatusLamp, type LampStatus } from '@/components/common/status-lamp';
+import { PageHeader } from '@/components/common/page-header';
+import { StatusChip, type StatusChipTone } from '@/components/common/status-chip';
+import type { LampStatus } from '@/components/common/status-lamp';
 import { LoadingState } from '@/components/common/loading-state';
 import { ErrorState } from '@/components/common/error-state';
 import { SectionPanel } from '@/components/common/section-panel';
@@ -9,6 +10,14 @@ import { Button } from '@/components/ui/button';
 import { AiChatWorkspace } from './ai-chat-workspace';
 import { AiSettingsDialog } from './ai-settings-dialog';
 import { useAiAssistant } from './use-ai-assistant';
+
+const STATUS_TONE: Record<LampStatus, StatusChipTone> = {
+  ok: 'success',
+  warn: 'warn',
+  error: 'danger',
+  busy: 'info',
+  idle: 'neutral',
+};
 
 function AiHeaderActions({
   status,
@@ -27,33 +36,31 @@ function AiHeaderActions({
 }) {
   return (
     <>
-      {/* <720 隐藏长模型名 detail（title 仍保留），避免把 compact 场景头 88px 撑破。 */}
-      <StatusLamp
-        status={status.status}
-        label={status.label}
-        detail={status.detail}
-        detailClassName="max-md:hidden"
-      />
+      <StatusChip tone={STATUS_TONE[status.status]} testId="ai-status-chip" title={status.detail}>
+        {status.label}
+      </StatusChip>
       <Button
         variant="ghost"
+        size="lg"
         onClick={onClear}
         disabled={!hasHistory}
         aria-label="清空对话"
         title={hasHistory ? '清空当前对话' : '还没有对话记录'}
         data-testid="action-ai-clear"
       >
-        <Trash2 aria-hidden className="size-3.5" />
+        <Trash2 aria-hidden className="size-4" />
         <span className="max-md:sr-only">清空对话</span>
       </Button>
       <Button
         variant={configured ? 'secondary' : 'primary'}
+        size="lg"
         onClick={onOpenSettings}
         disabled={!settingsLoaded}
         aria-label="AI 设置"
         title={settingsLoaded ? '打开 AI 设置' : 'AI 配置加载中'}
         data-testid="action-ai-settings"
       >
-        <Settings2 aria-hidden className="size-3.5" />
+        <Settings2 aria-hidden className="size-4" />
         <span className="max-md:sr-only">AI 设置</span>
       </Button>
     </>
@@ -66,11 +73,7 @@ export function AiAssistantScreen() {
 
   return (
     <div className="flex flex-col gap-1" data-testid="page-ai">
-      <SceneHeader
-        variant="compact"
-        compactSize="ai"
-        index="03"
-        eyebrow="AI 助手"
+      <PageHeader
         title="AI 助手"
         description="问答、诊断与生成资源；提案确认后才会写入。历史仅保存在当前页面内存。"
         actions={

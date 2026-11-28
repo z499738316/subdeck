@@ -26,6 +26,7 @@ const {
   recordAiUsage,
 } = await import('../src/modules/ai-gateway/usage/index.js');
 const { normalizeAiBudget } = await import('../src/shared/ai/budget-config.js');
+const { aiModelRows } = await import('../src/shared/ai/models.js');
 const {
   createChannel,
   waitForNotificationsIdle,
@@ -39,8 +40,21 @@ function modelBudget(overrides = {}) {
   return normalizeAiBudget({ enabled: true, ...overrides }).value;
 }
 
-function makeModel({ budget = null, pricing = null, name = '预算模型' } = {}) {
+function makeModel({ budget = null, pricing = null, rowPricing = null, name = '预算模型' } = {}) {
   sequence += 1;
+  const mapping = `budget-model-${sequence}`;
+  const models = rowPricing
+    ? [
+        {
+          model: 'claude-test',
+          mappings: [mapping],
+          enabled: true,
+          type: 'chat',
+          endpoints: [{ name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' }],
+          pricing: rowPricing,
+        },
+      ]
+    : undefined;
   return insertResource({
     slug: `budget-model-${sequence}`,
     name,
@@ -53,12 +67,13 @@ function makeModel({ budget = null, pricing = null, name = '预算模型' } = {}
     ai: {
       protocol: 'anthropic',
       baseUrl: 'https://api.anthropic.com',
-      model: 'claude-test',
+      model: mapping,
       auth: 'bearer',
       allowPrivate: false,
       keyStrategy: 'rotate',
       budget,
       pricing,
+      models,
     },
     aiKeyCipher: encryptSecret(MODEL_KEY),
     enabled: true,
@@ -435,17 +450,25 @@ test('费用估算：未配置计费为未知；按次/表达式失败也标记�
   });
 
   const perRequest = makeModel({
-    pricing: { configured: true, mode: 'per_request', request: 0.01 },
+    rowPricing: { configured: true, mode: 'per_request', request: 0.01 },
   });
   assert.equal(
-    estimateRequestCost({ resource: perRequest, usage: usage() }).cost,
+    estimateRequestCost({
+      resource: perRequest,
+      row: aiModelRows(perRequest.ai)[0],
+      usage: usage(),
+    }).cost,
     0.01
   );
 
   const brokenExpression = makeModel({
-    pricing: { configured: true, mode: 'expression', expression: 'input *' },
+    rowPricing: { configured: true, mode: 'expression', expression: 'input *' },
   });
-  const broken = estimateRequestCost({ resource: brokenExpression, usage: usage() });
+  const broken = estimateRequestCost({
+    resource: brokenExpression,
+    row: aiModelRows(brokenExpression.ai)[0],
+    usage: usage(),
+  });
   assert.equal(broken.cost, null);
   assert.equal(broken.billable, true);
   assert.equal(broken.costUnknown, true);

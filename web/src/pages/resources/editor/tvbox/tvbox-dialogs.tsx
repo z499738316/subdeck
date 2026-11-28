@@ -193,7 +193,7 @@ export function TvboxHistoryDialog({
   const runs = useTvboxRuns(open);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="xl" data-testid="dialog-tvbox-history">
+      <DialogContent size="xl" className="max-w-[1080px]" data-testid="dialog-tvbox-history">
         <DialogHeader>
           <DialogTitle>TVBox 体检历史</DialogTitle>
         </DialogHeader>

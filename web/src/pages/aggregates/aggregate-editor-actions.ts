@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { NavigateFunction } from 'react-router-dom';
-import type { Aggregate, JsonObject } from '@/lib/api-types';
+import type { Aggregate, JsonObject, Resource } from '@/lib/api-types';
 import { api } from '@/lib/api';
 import { ApiError, errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
@@ -24,11 +24,13 @@ interface SaveOptions {
   setErrors: (errors: string[]) => void;
   setDirty: (dirty: boolean) => void;
   setConflictOpen: (open: boolean) => void;
+  /** 已加载资源；文件聚合用于删除/不匹配校验，null/缺失表示未加载。 */
+  resources?: Resource[] | null;
 }
 
 export async function saveAggregateEditor(options: SaveOptions) {
   const { form, existing, force, queryClient, navigate, onOpenChange, onSaved } = options;
-  const found = validateAggregateForm(form, existing);
+  const found = validateAggregateForm(form, existing, options.resources);
   if (found.length) return options.setErrors(found);
   options.setSaving(true);
   options.setErrors([]);

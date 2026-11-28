@@ -202,16 +202,7 @@ test('T3 AI 全字段成功，旧鉴权归一只影响资源和新快照，当�
   const result = restore(current, targetId);
   const after = findResourceById(resource.id);
   assert.equal(resourceAiRow(resource.id).ai_key, beforeKey);
-  assert.deepEqual(
-    [after.ai.model, after.ai.protocol, after.ai.auth, after.ai.allowPrivate],
-    ['s414-A02', 'anthropic', 'auto', true],
-  );
-  assert.deepEqual(
-    [after.ai.modelType, after.ai.thinkingPolicy, after.ai.pricing.unit, after.ai.pricing.unitSize],
-    ['tts', 'manual', 'characters', 1000],
-  );
-  assert.deepEqual(after.ai.typeConfig, { voice: 's414-A02' });
-  assert.deepEqual(after.ai.limits, { maxTokens: 200 });
+  assertRestoredLegacyAiState(after);
   assert.equal(storedPayload(resource, result.version.id).ai.auth, 'auto');
   assert.equal(storedPayload(resource, targetId).ai.auth, 'bearer');
   assert.equal(
@@ -220,6 +211,27 @@ test('T3 AI 全字段成功，旧鉴权归一只影响资源和新快照，当�
   );
   expectSnapshot('t3/ai-all-fields', safeSuccess(resource, result, beforeRows));
 });
+
+/* 旧快照（无 models）恢复后的模型/镜像/行价状态：单行单映射 + 旧价复制 + 行端点物化。 */
+function assertRestoredLegacyAiState(after) {
+  // 行端点按命中行类型物化（tts → audio-speech），ai_protocol 由镜像端点派生。
+  assert.deepEqual(
+    [after.ai.model, after.ai.protocol, after.ai.auth, after.ai.allowPrivate],
+    ['s414-A02', 'openai', 'auto', true],
+  );
+  assert.deepEqual(
+    [after.ai.modelType, after.ai.thinkingPolicy, after.ai.pricing.unit, after.ai.pricing.unitSize],
+    ['tts', 'manual', 'characters', 1000],
+  );
+  assert.deepEqual(after.ai.typeConfig, { voice: 's414-A02' });
+  assert.deepEqual(after.ai.limits, { maxTokens: 200 });
+  assert.deepEqual(after.ai.models[0].mappings, ['s414-A02']);
+  assert.equal(after.ai.models[0].pricing.configured, true);
+  assert.equal(after.ai.models[0].pricing.input, 10);
+  assert.equal(after.ai.models[0].pricing.unitPrice, 0.25);
+  assert.equal(after.ai.models[0].endpoints[0].type, 'audio-speech');
+  assert.ok(after.ai.models[0].endpoints[0].name);
+}
 
 function legacyAiPayload(auth, overrides = {}) {
   const config = aiConfig('s414-A01', overrides);
@@ -341,6 +353,9 @@ test('T6 CAS 前后边界、no_change 和旧 auth 原值不同仍恢复', (t) =>
   const legacyId = seedPayload(ai, legacyAiPayload('bearer'));
   const beforeRows = versionRows(ai.id);
   const result = restore(ai, legacyId);
+  const restoredAi = findResourceById(ai.id).ai;
+  assert.equal(restoredAi.models[0].pricing.configured, true, '旧资源级配置价复制到迁移行');
+  assert.equal(restoredAi.models[0].pricing.input, 1);
   expectSnapshot('t6/legacy-auth-valid-restore', safeSuccess(ai, result, beforeRows));
 });
 

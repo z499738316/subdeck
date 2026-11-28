@@ -70,9 +70,22 @@ function customResourceSignature(spec) {
   });
 }
 
-export function cacheSignature(spec, publicBaseUrl) {
+// 生成器版本：旧缓存 body 可能含资源直链/旧 token，升级签名后旧行一律不命中；
+// 迁移同时清空 aggregate_tvbox_cache，双保险（S-15）。
+const TVBOX_INDEX_GENERATOR = 'tvbox-index-v2';
+
+export function cacheSignature(spec, publicBaseUrl, aggregate = null) {
   return sha1(
     JSON.stringify({
+      generator: TVBOX_INDEX_GENERATOR,
+      aggregate: aggregate
+        ? {
+            id: Number(aggregate.id) || 0,
+            slug: String(aggregate.slug || ''),
+            accessToken: String(aggregate.accessToken || ''),
+            revision: Number(aggregate.revision) || 0,
+          }
+        : null,
       spec: spec.value,
       customResources: customResourceSignature(spec.value),
       publicBaseUrl: String(publicBaseUrl || '').replace(/\/+$/, ''),

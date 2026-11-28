@@ -1,47 +1,59 @@
-import { NavLink } from 'react-router-dom';
-import { AccountMenu } from './account-menu';
+import { cn } from '@/lib/utils';
 import { ShellNav, type ShellCounts } from './shell-nav';
-import { ThemeMenu } from './theme-menu';
 
+/** 品牌标：顶栏品牌胶囊与移动顶栏/登录页共用图形（纯 CSS，不引外部图标库）。 */
+export function BrandMark({ size = 'md' }: { size?: 'sm' | 'md' }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'grid shrink-0 grid-cols-3 items-end rounded-xs border border-sidebar-accent/40 bg-sidebar-active',
+        size === 'sm' ? 'size-7 gap-[2px] p-1' : 'size-8 gap-[3px] p-1',
+        'max-lg:group-focus-visible/hit:outline-2 max-lg:group-focus-visible/hit:outline-offset-2 max-lg:group-focus-visible/hit:outline-focus',
+      )}
+    >
+      <span className="h-1.5 w-full bg-sidebar-accent" />
+      <span className="h-3.5 w-full bg-sidebar-accent" />
+      <span className="h-2.5 w-full bg-sidebar-accent" />
+    </span>
+  );
+}
+
+/**
+ * 浮动玻璃菜单卡（02-ui §15.3）：≥900 显示；900–1199 恒 rail、≥1200 可收起。
+ * 卡片从顶栏 + 标签条下方开始，不再全高贴边；品牌在顶栏胶囊，卡内只放导航与版本。
+ */
 export function ShellSidebar({
   counts,
-  username,
   version,
+  expanded,
 }: {
   counts: ShellCounts;
-  username: string;
   version: string;
+  expanded: boolean;
 }) {
   return (
-    <aside className="fixed inset-y-0 left-0 z-[var(--z-sidebar)] hidden w-[var(--layout-rail)] flex-col border-r border-border-soft bg-surface-sunken lg:flex xl:w-[var(--layout-sidebar)]">
-      <NavLink
-        to="/"
-        end
-        className="flex h-[var(--layout-appbar)] shrink-0 items-center gap-2.5 border-b border-border-soft px-3 xl:px-4"
-        aria-label="订阅控制台 Sub-Deck 首页"
+    <aside
+      id="shell-sidebar"
+      data-testid="shell-sidebar"
+      className={cn('sd-shell-card hidden lg:flex', expanded ? 'p-3' : 'p-2.5')}
+    >
+      <ShellNav counts={counts} expanded={expanded} />
+
+      <div
+        className={cn(
+          'mt-2 flex shrink-0 items-center border-t border-sidebar-border',
+          expanded ? 'min-h-10 px-2' : 'min-h-10 justify-center',
+        )}
       >
-        <span
-          aria-hidden
-          className="grid size-7 shrink-0 grid-cols-3 items-end gap-[3px] rounded-sm border border-accent-border bg-accent-soft p-1"
-        >
-          <span className="h-1.5 w-full bg-accent" />
-          <span className="h-3.5 w-full bg-accent" />
-          <span className="h-2.5 w-full bg-accent" />
-        </span>
-        <span className="min-w-0 max-xl:hidden">
-          <span className="block text-sm font-semibold text-text">订阅控制台</span>
-          <span className="block font-mono text-[10px] tracking-label text-muted">Sub-Deck</span>
-        </span>
-      </NavLink>
-
-      <ShellNav counts={counts} />
-
-      <div className="mt-auto border-t border-border-soft p-3">
-        <div className="mb-2 font-mono text-meta text-dim max-xl:hidden">v{version || '—'}</div>
-        <div className="flex items-center justify-between gap-1 max-xl:flex-col">
-          <ThemeMenu compact={false} />
-          <AccountMenu username={username} />
-        </div>
+        {expanded ? (
+          <div className="flex min-w-0 flex-col">
+            <span className="font-mono text-nav-group text-sidebar-muted">v{version || '—'}</span>
+            <span className="truncate text-nav-group text-sidebar-muted">本地部署</span>
+          </div>
+        ) : (
+          <span className="font-mono text-[10px] text-sidebar-muted">v{version || '—'}</span>
+        )}
       </div>
     </aside>
   );

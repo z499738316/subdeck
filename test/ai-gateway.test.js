@@ -37,16 +37,13 @@ const {
   upstreamSecretCandidates,
   validateAnthropicMessagesBody,
 } = await import('../src/modules/ai-gateway/service.js');
-const { estimateAnthropicTokens, hasMeaningfulUpstreamError } = await import('../src/shared/ai/protocol/index.js');
+const { estimateAnthropicTokens, hasMeaningfulUpstreamError } =
+  await import('../src/shared/ai/protocol/index.js');
 const { normalizeAggregateInput, insertAggregate } = await import('../src/aggregates.js');
 const { normalizeAiBudget } = await import('../src/shared/ai/budget-config.js');
 const { recordAiUsage } = await import('../src/modules/ai-gateway/usage/index.js');
-const {
-  createUpstreamKey,
-  markUpstreamKeyFailure,
-  resetUpstreamKeyState,
-  selectUpstreamKeys,
-} = await import('../src/modules/ai-gateway/upstream-keys.js');
+const { createUpstreamKey, markUpstreamKeyFailure, resetUpstreamKeyState, selectUpstreamKeys } =
+  await import('../src/modules/ai-gateway/upstream-keys.js');
 const { db, findResourceById, insertResource, setSetting } = await import('../src/db.js');
 const { encryptSecret } = await import('../src/infra/crypto.js');
 const { HttpError } = await import('../src/errors.js');
@@ -76,6 +73,10 @@ test.after(() => {
 });
 test.beforeEach(() => {
   resetAiGatewayState();
+  // 1a：密钥冷却持久化在 ai_upstream_keys；测试间重置，避免跨用例串扰。
+  db.exec(
+    "UPDATE ai_upstream_keys SET cooldown_until = NULL, failure_count = 0, last_error_code = ''",
+  );
   globalThis.fetch = originalFetch;
 });
 
@@ -93,6 +94,7 @@ function addAiResource({
   budget,
 } = {}) {
   counter += 1;
+  const upstreamModel = model || `model-${counter}`;
   return insertResource({
     slug: `ai-${counter}`,
     name: `AI ${counter}`,
@@ -109,7 +111,17 @@ function addAiResource({
       protocol,
       ...(endpoints ? { endpoints } : {}),
       baseUrl,
-      model: model || `model-${counter}`,
+      model: upstreamModel,
+      // 2.6.0 起客户端 model 必须精确命中 mappings；测试资源统一暴露公共别名，
+      // 让多目标权重/故障转移用例仍可按同一对外名路由到不同上游模型。
+      models: [
+        {
+          model: upstreamModel,
+          mappings: [upstreamModel, 'client-model', 'x'],
+          enabled: true,
+          type: 'chat',
+        },
+      ],
       auth: protocol === 'openai' ? 'bearer' : 'x-api-key',
       allowPrivate,
       thinkingPolicy,
@@ -172,7 +184,7 @@ function jsonResponse(value, status = 200) {
   });
 }
 
-test('orderCandidates 过滤停用与未配置密钥的资源，旧策略统一按权重抽样', () => {
+test('orderCandidates 过滤停用与未配置密钥的目标，旧策略按 §4 派生模式', () => {
   const a = addAiResource();
   const b = addAiResource();
   const disabled = addAiResource({ enabled: false });
@@ -180,29 +192,34 @@ test('orderCandidates 过滤停用与未配置密钥的资源，旧策略统一�
   const resources = [a, b, disabled, noKey];
   setAiGatewayRandomSource(() => 0);
   try {
-    const first = orderCandidates(aiAggregateConfig([a.id, b.id]), resources).map((item) => item.id);
-    const second = orderCandidates(aiAggregateConfig([a.id, b.id]), resources).map((item) => item.id);
+    const first = orderCandidates(
+      aiAggregateConfig([a.id, b.id], { strategy: 'weighted' }),
+      resources,
+    ).map((item) => item.id);
+    const second = orderCandidates(
+      aiAggregateConfig([a.id, b.id], { strategy: 'weighted' }),
+      resources,
+    ).map((item) => item.id);
     assert.deepEqual(first, [a.id, b.id]);
     assert.deepEqual(second, [a.id, b.id], '同一随机源下可复现，且不存在跨请求游标');
     assert.ok(!first.includes(disabled.id));
     assert.ok(!first.includes(noKey.id));
 
-    // 旧 random / round_robin 以及未知、缺失策略全部按权重处理，不再有轮询状态。
-    for (const strategy of ['random', 'round_robin', 'unknown', undefined]) {
-      const ordered = orderCandidates(
-        aiAggregateConfig([a.id, b.id], { strategy }),
-        resources
-      ).map((item) => item.id);
-      assert.deepEqual(ordered, [a.id, b.id], `策略 ${strategy} 应按权重抽样`);
+    // first → primary_backup（按 modelIds 顺序，priority 递减）；权重不参与。
+    for (const strategy of ['first', undefined]) {
+      const ordered = orderCandidates(aiAggregateConfig([a.id, b.id], { strategy }), resources).map(
+        (item) => item.id,
+      );
+      assert.deepEqual(ordered, [a.id, b.id], `策略 ${strategy} 应按目标顺序`);
     }
 
     assert.throws(
       () => orderCandidates(aiAggregateConfig([]), [disabled]),
-      (err) => err instanceof HttpError && err.status === 503 && /没有可用的 AI 模型/.test(err.message)
+      (err) => err instanceof HttpError && err.status === 404 && /未配置对话模型/.test(err.message),
     );
     assert.throws(
-      () => orderCandidates(aiAggregateConfig([]), [noKey]),
-      (err) => err instanceof HttpError && err.status === 503 && /API Key/.test(err.message)
+      () => orderCandidates(aiAggregateConfig([disabled.id, noKey.id]), [disabled, noKey]),
+      (err) => err instanceof HttpError && err.status === 503 && /当前均不可用/.test(err.message),
     );
   } finally {
     setAiGatewayRandomSource(null);
@@ -232,7 +249,10 @@ test('weighted 按权重不放回抽样：70/30 边界、单模型 100% 与越�
     const single = aiAggregateConfig([b.id], { modelWeights: { [b.id]: 1 } });
     for (const random of [0, 0.5, 0.999]) {
       setAiGatewayRandomSource(() => random);
-      assert.deepEqual(orderCandidates(single, [b]).map((item) => item.id), [b.id]);
+      assert.deepEqual(
+        orderCandidates(single, [b]).map((item) => item.id),
+        [b.id],
+      );
     }
   } finally {
     setAiGatewayRandomSource(null);
@@ -263,7 +283,7 @@ test('weighted 等权 3 模型可复现且不放回、不重复', () => {
     setAiGatewayRandomSource(() => 0);
     assert.deepEqual(
       orderCandidates(aggregate, resources, Date.now(), { advance: false }).map((item) => item.id),
-      orderCandidates(aggregate, resources, Date.now(), { advance: true }).map((item) => item.id)
+      orderCandidates(aggregate, resources, Date.now(), { advance: true }).map((item) => item.id),
     );
   } finally {
     setAiGatewayRandomSource(null);
@@ -287,7 +307,11 @@ test('weighted 统计：70/20/10 的首个候选占比在容差内（固定种�
   try {
     for (let index = 0; index < 2000; index += 1) {
       const { resource } = await requestWithFailover(aggregate, {
-        body: { model: 'client-model', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
+        body: {
+          model: 'client-model',
+          max_tokens: 16,
+          messages: [{ role: 'user', content: 'hi' }],
+        },
         stream: false,
       });
       assert.equal(resource.ai.model, calls[calls.length - 1]);
@@ -316,7 +340,11 @@ test('weighted 统计：等权 3 模型各约 1/3（固定种子）', async () =
   try {
     for (let index = 0; index < 1000; index += 1) {
       await requestWithFailover(aggregate, {
-        body: { model: 'client-model', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
+        body: {
+          model: 'client-model',
+          max_tokens: 16,
+          messages: [{ role: 'user', content: 'hi' }],
+        },
         stream: false,
       });
     }
@@ -325,7 +353,10 @@ test('weighted 统计：等权 3 模型各约 1/3（固定种子）', async () =
   }
   const ratio = (model) => calls.filter((item) => item === model).length / calls.length;
   for (const resource of [a, b, c]) {
-    assert.ok(Math.abs(ratio(resource.ai.model) - 1 / 3) <= 0.05, `实际 ${ratio(resource.ai.model)}`);
+    assert.ok(
+      Math.abs(ratio(resource.ai.model) - 1 / 3) <= 0.05,
+      `实际 ${ratio(resource.ai.model)}`,
+    );
   }
 });
 
@@ -365,17 +396,18 @@ async function runWeightedFailoverAbortCase(a, b) {
   const controller = new AbortController();
   controller.abort();
   await assert.rejects(
-    () => requestWithFailover(aborted, {
-      body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
-      stream: false,
-      signal: controller.signal,
-    }),
-    (err) => err instanceof HttpError && err.status === 499
+    () =>
+      requestWithFailover(aborted, {
+        body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
+        stream: false,
+        signal: controller.signal,
+      }),
+    (err) => err instanceof HttpError && err.status === 499,
   );
   assert.equal(abortedCalls, 0);
 }
 
-test('weighted 故障转移：400/422、关闭故障转移与 499 立即停止', async () => {
+test('weighted 故障转移：400/422 立即停止；旧 failover=false 已忽略仍会切换', async () => {
   const a = addAiResource();
   const b = addAiResource();
   try {
@@ -389,13 +421,14 @@ test('weighted 故障转移：400/422、关闭故障转移与 499 立即停止',
       };
       setAiGatewayRandomSource(() => 0);
       await assert.rejects(
-        () => requestWithFailover(aggregate, {
-          body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
-          stream: false,
-        }),
-        (err) => err instanceof AiUpstreamError && err.status === 400 && err.retryable === false
+        () =>
+          requestWithFailover(aggregate, {
+            body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
+            stream: false,
+          }),
+        (err) => err instanceof AiUpstreamError && err.status === 400 && err.retryable === false,
       );
-      assert.equal(calls, 1, `HTTP ${status} 不应继续尝试下一个模型`);
+      assert.equal(calls, 1, `HTTP ${status} 不应继续尝试下一个目标`);
     }
 
     resetAiGatewayState();
@@ -407,20 +440,22 @@ test('weighted 故障转移：400/422、关闭故障转移与 499 立即停止',
     };
     setAiGatewayRandomSource(() => 0);
     await assert.rejects(
-      () => requestWithFailover(closed, {
-        body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
-        stream: false,
-      }),
-      (err) => err instanceof AiUpstreamError && err.status === 502
+      () =>
+        requestWithFailover(closed, {
+          body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
+          stream: false,
+        }),
+      (err) => err instanceof AiUpstreamError && err.status === 502,
     );
-    assert.equal(closedCalls, 1, 'failover=false 只尝试抽样第 1 个');
+    // 2.6.0 不兼容变更 #14：failover=false 被忽略，两种模式都内含故障转移。
+    assert.equal(closedCalls, 2, 'failover=false 不再限制切换');
     await runWeightedFailoverAbortCase(a, b);
   } finally {
     setAiGatewayRandomSource(null);
   }
 });
 
-test('weighted 冷却：优先非冷却池，池内按权重重新归一化', async () => {
+test('weighted 冷却：冷却目标严格排除，池内按权重重新归一化', async () => {
   const a = addAiResource();
   const b = addAiResource();
   const c = addAiResource();
@@ -443,25 +478,25 @@ test('weighted 冷却：优先非冷却池，池内按权重重新归一化', as
     assert.equal(resource.id, b.id);
     const now = Date.now();
 
-    // 非冷却池 [B(20), C(10)]：0.65 * 30 = 19.5 → B；0.67 * 30 = 20.1 → C。
+    // A 冷却后不再进入候选池；剩余 [B(20), C(10)] 重新归一化。
     setAiGatewayRandomSource(() => 0.65);
     assert.deepEqual(
       orderCandidates(weighted, [a, b, c], now).map((item) => item.id),
-      [b.id, c.id, a.id],
-      '冷却池只排在非冷却池之后'
+      [b.id, c.id],
+      '冷却目标被严格排除',
     );
     setAiGatewayRandomSource(() => 0.67);
     assert.deepEqual(
       orderCandidates(weighted, [a, b, c], now).map((item) => item.id),
-      [c.id, b.id, a.id],
-      '池内按剩余权重重新归一化'
+      [c.id, b.id],
+      '池内按剩余权重重新归一化',
     );
   } finally {
     setAiGatewayRandomSource(null);
   }
 });
 
-test('weighted 全部冷却时仍回退冷却池，并保持不放回', async () => {
+test('weighted 全部冷却时直接 503，不再降级尝试冷却目标', async () => {
   const a = addAiResource();
   const b = addAiResource();
   const c = addAiResource();
@@ -474,16 +509,24 @@ test('weighted 全部冷却时仍回退冷却池，并保持不放回', async ()
   setAiGatewayRandomSource(() => 0);
   try {
     await assert.rejects(
-      () => requestWithFailover(aggregate, {
-        body: { model: 'x', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
-        stream: false,
-      }),
-      (err) => err instanceof AiUpstreamError && err.status === 502
+      () =>
+        requestWithFailover(aggregate, {
+          body: { model: 'x', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
+          stream: false,
+        }),
+      (err) => err instanceof AiUpstreamError && err.status === 502,
     );
     assert.equal(calls.length, 3, '故障转移耗尽全部候选');
-    const ordered = orderCandidates(aggregate, [a, b, c], Date.now()).map((item) => item.id);
-    assert.deepEqual(ordered, [a.id, b.id, c.id], '全部冷却时回退冷却池抽样');
-    assert.equal(new Set(ordered).size, 3);
+    await assert.rejects(
+      () =>
+        requestWithFailover(aggregate, {
+          body: { model: 'x', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
+          stream: false,
+        }),
+      (err) =>
+        err instanceof HttpError && err.status === 503 && /当前没有可用上游/.test(err.message),
+    );
+    assert.equal(calls.length, 3, '全部冷却时 0 次上游请求');
   } finally {
     setAiGatewayRandomSource(null);
   }
@@ -502,15 +545,21 @@ test('停用/缺密钥模型不参与抽样，其权重不影响其余模型相�
     // 仅 A(100) 与 D(10) 进入候选池，阈值 100/110 ≈ 0.9091。
     // 若停用/缺密钥的权重被计入（总和 112），0.9 会错误命中 D。
     setAiGatewayRandomSource(() => 0.9);
-    assert.deepEqual(orderCandidates(aggregate, resources).map((item) => item.id), [a.id, d.id]);
+    assert.deepEqual(
+      orderCandidates(aggregate, resources).map((item) => item.id),
+      [a.id, d.id],
+    );
     setAiGatewayRandomSource(() => 0.91);
-    assert.deepEqual(orderCandidates(aggregate, resources).map((item) => item.id), [d.id, a.id]);
+    assert.deepEqual(
+      orderCandidates(aggregate, resources).map((item) => item.id),
+      [d.id, a.id],
+    );
   } finally {
     setAiGatewayRandomSource(null);
   }
 });
 
-test('listAiAggregateModels 为每个已选模型返回有效权重（1–100，缺省 10）', () => {
+test('listAiAggregateModels 从旧权重派生目标权重（clamp 1–100，缺省 10）', () => {
   const a = addAiResource();
   const b = addAiResource();
   const c = addAiResource();
@@ -525,13 +574,13 @@ test('listAiAggregateModels 为每个已选模型返回有效权重（1–100，
   });
   const byId = new Map(listAiAggregateModels(aggregate).map((item) => [item.id, item]));
   assert.equal(byId.get(a.id).weight, 50, '数字字符串按整数生效');
-  assert.equal(byId.get(b.id).weight, 10, '越界值回退默认 10');
-  assert.equal(byId.get(c.id).weight, 10, '小数回退默认 10');
-  assert.equal(byId.get(disabled.id).weight, 7, '停用模型仍展示权重');
+  assert.equal(byId.get(b.id).weight, 100, '越界值 clamp 到 100');
+  assert.equal(byId.get(c.id).weight, 2, '小数四舍五入后 clamp');
+  assert.equal(byId.get(disabled.id).weight, 7, '停用目标仍展示权重');
   assert.equal(listAiAggregateModels(aiAggregateConfig([a.id]))[0].weight, 10);
 });
 
-test('weighted 不按入站协议预过滤：故障转移开时跳过不支持模型，关时返回 400', async () => {
+test('目标按入站协议过滤：不兼容目标跳过，全部不兼容返回 400', async () => {
   const anthropic = addAiResource();
   const responsesModel = addAiResource({
     protocol: 'openai',
@@ -554,43 +603,58 @@ test('weighted 不按入站协议预过滤：故障转移开时跳过不支持�
     assert.equal(calls.length, 1);
     assert.match(calls[0], /\/v1\/responses$/);
 
+    // failover=false 已被忽略，仍会跳过不兼容目标切到可用目标。
     resetAiGatewayState();
     const closed = aiAggregateConfig([anthropic.id, responsesModel.id], { failover: false });
     setAiGatewayRandomSource(() => 0);
+    const second = await requestWithFailover(closed, {
+      inbound: 'responses',
+      stream: false,
+      body: { model: 'x', input: 'hi' },
+    });
+    assert.equal(second.resource.id, responsesModel.id);
+    assert.equal(calls.length, 2);
+
+    // 只有 Anthropic 目标时 Responses 入站全部端点不兼容 → 400。
+    const anthropicOnly = aiAggregateConfig([anthropic.id]);
     await assert.rejects(
-      () => requestWithFailover(closed, {
-        inbound: 'responses',
-        stream: false,
-        body: { model: 'x', input: 'hi' },
-      }),
-      (err) => err instanceof HttpError && err.status === 400 &&
-        /未配置 OpenAI Responses 端点/.test(err.message)
+      () =>
+        requestWithFailover(anthropicOnly, {
+          inbound: 'responses',
+          stream: false,
+          body: { model: 'x', input: 'hi' },
+        }),
+      (err) =>
+        err instanceof HttpError &&
+        err.status === 400 &&
+        /未配置 OpenAI Responses 端点/.test(err.message),
     );
-    assert.equal(calls.length, 1, 'failover=false 只尝试抽样第 1 个');
   } finally {
     setAiGatewayRandomSource(null);
   }
 });
 
-test('orderCandidates 的 first 策略按勾选顺序返回全部可用模型', () => {
+test('orderCandidates 的 primary_backup 按 priority 降序和 targets 顺序返回可用目标', () => {
   const first = addAiResource();
   const second = addAiResource();
   const disabled = addAiResource({ enabled: false });
   const noKey = addAiResource({ key: '' });
-  const aggregate = { id: 1500, config: { strategy: 'first' } };
+  const aggregate = aiAggregateConfig([first.id, second.id, disabled.id, noKey.id], {
+    strategy: 'first',
+  });
   const resources = [disabled, noKey, second, first];
 
   assert.deepEqual(
     orderCandidates(aggregate, resources).map((item) => item.id),
-    [second.id, first.id]
+    [first.id, second.id],
   );
   assert.deepEqual(
     orderCandidates(aggregate, resources).map((item) => item.id),
-    [second.id, first.id]
+    [first.id, second.id],
   );
 });
 
-test('first 策略关闭故障转移时不会切换到其他模型', async () => {
+test('旧 failover=false 被忽略：主备模式仍会按顺序切换', async () => {
   const first = addAiResource({ key: 'key-first' });
   const second = addAiResource({ key: 'key-second' });
   const aggregate = addAiAggregate([first.id, second.id], {
@@ -605,14 +669,17 @@ test('first 策略关闭故障转移时不会切换到其他模型', async () =>
   };
 
   await assert.rejects(
-    () => requestWithFailover(aggregate, {
-      body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
-      stream: false,
-    }),
-    (err) => err instanceof AiUpstreamError && err.status === 502 &&
-      /AI 上游暂时不可用/.test(err.message)
+    () =>
+      requestWithFailover(aggregate, {
+        body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
+        stream: false,
+      }),
+    (err) =>
+      err instanceof AiUpstreamError &&
+      err.status === 502 &&
+      /所有 AI 模型上游均失败/.test(err.message),
   );
-  assert.equal(calls, 1);
+  assert.equal(calls, 2, '两种模式都内含故障转移');
 });
 
 test('first 策略开启故障转移时按勾选顺序切换到下一个模型', async () => {
@@ -648,14 +715,13 @@ test('first 策略开启故障转移时按勾选顺序切换到下一个模型',
   assert.equal(calls[2].body.model, third.ai.model);
 });
 
-test('first 策略冷却不改变起点，运行时忽略权重', async () => {
+test('主备模式冷却目标严格排除，权重不参与排序', async () => {
   const a = addAiResource();
   const b = addAiResource();
   const c = addAiResource();
-  // 权重故意设为 b 最高，验证 first 不按权重改变顺序。
+  // 权重故意设为 b 最高，验证 primary_backup 不按权重改变顺序。
   const aggregate = aiAggregateConfig([a.id, b.id, c.id], {
     strategy: 'first',
-    failover: true,
     modelWeights: { [a.id]: 1, [b.id]: 100, [c.id]: 1 },
   });
   let calls = 0;
@@ -673,18 +739,19 @@ test('first 策略冷却不改变起点，运行时忽略权重', async () => {
   assert.equal(calls, 2);
   const now = Date.now();
 
-  // A 已进入冷却，但 first 的起点仍是 A；资源传入顺序也故意打乱。
+  // A 已进入冷却：严格排除，不再作为起点；资源传入顺序也不影响 targets 顺序。
   assert.deepEqual(
     orderCandidates(aggregate, [c, b, a], now).map((item) => item.id),
-    [a.id, b.id, c.id]
+    [b.id, c.id],
   );
 
+  // 旧 failover=false 已忽略：当前只有 B/C 健康，仍会正常选中 B。
   const closed = aiAggregateConfig([a.id, b.id, c.id], { strategy: 'first', failover: false });
-  const closedOut = await requestWithFailover(closed, {
+  const next = await requestWithFailover(closed, {
     body: { model: 'x', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
     stream: false,
   });
-  assert.equal(closedOut.resource.id, a.id, 'failover=false 时即便 A 冷却也只尝试 A');
+  assert.equal(next.resource.id, b.id);
   assert.equal(calls, 3);
 });
 
@@ -784,24 +851,22 @@ test('failover=false 时只尝试第一个模型并返回清理后的错误', as
   let calls = 0;
   globalThis.fetch = async () => {
     calls += 1;
-    return jsonResponse(
-      { error: { message: 'invalid key sk-secret-key-123456' } },
-      401
-    );
+    return jsonResponse({ error: { message: 'invalid key sk-secret-key-123456' } }, 401);
   };
 
   await assert.rejects(
-    () => requestWithFailover(aggregate, {
-      body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
-      stream: false,
-    }),
+    () =>
+      requestWithFailover(aggregate, {
+        body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
+        stream: false,
+      }),
     (err) => {
       assert.ok(err instanceof AiUpstreamError);
       assert.equal(err.status, 502);
       assert.match(err.message, /认证或接口地址配置有误/);
       assert.doesNotMatch(err.message, /sk-secret-key-123456/);
       return true;
-    }
+    },
   );
   assert.equal(calls, 1);
 });
@@ -812,11 +877,12 @@ test('requestWithFailover 在全部失败时保留最后一个错误状态', asy
   const aggregate = addAiAggregate([first.id, second.id]);
   globalThis.fetch = async () => jsonResponse({ error: 'rate limited' }, 429);
   await assert.rejects(
-    () => requestWithFailover(aggregate, {
-      body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
-      stream: false,
-    }),
-    (err) => err instanceof AiUpstreamError && err.status === 429
+    () =>
+      requestWithFailover(aggregate, {
+        body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
+        stream: false,
+      }),
+    (err) => err instanceof AiUpstreamError && err.status === 429,
   );
 });
 
@@ -833,10 +899,11 @@ test('上游 400/422 返回 400、不泄漏详情并停止故障转移', async (
     };
 
     await assert.rejects(
-      () => requestWithFailover(aggregate, {
-        body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
-        stream: false,
-      }),
+      () =>
+        requestWithFailover(aggregate, {
+          body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
+          stream: false,
+        }),
       (err) => {
         assert.ok(err instanceof AiUpstreamError);
         assert.equal(err.status, 400);
@@ -846,7 +913,7 @@ test('上游 400/422 返回 400、不泄漏详情并停止故障转移', async (
         assert.match(err.detail, /invalid field/);
         assert.doesNotMatch(err.detail, /sk-secret/);
         return true;
-      }
+      },
     );
     assert.equal(calls, 1);
   }
@@ -885,12 +952,12 @@ test('上游 408/504 统一映射为 504', async () => {
     const aggregate = addAiAggregate([resource.id], { strategy: 'first', failover: false });
     globalThis.fetch = async () => jsonResponse({ error: 'timeout' }, status);
     await assert.rejects(
-      () => requestWithFailover(aggregate, {
-        body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
-        stream: false,
-      }),
-      (err) => err instanceof AiUpstreamError && err.status === 504 &&
-        /请求超时/.test(err.message)
+      () =>
+        requestWithFailover(aggregate, {
+          body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
+          stream: false,
+        }),
+      (err) => err instanceof AiUpstreamError && err.status === 504 && /请求超时/.test(err.message),
     );
   }
 });
@@ -914,14 +981,14 @@ test('validateAnthropicMessagesBody 校验最小 Anthropic 请求结构', () => 
         { role: 'assistant', content: 'ok' },
       ],
     }),
-    null
+    null,
   );
   assert.match(
     validateAnthropicMessagesBody({
       ...base,
       messages: [{ role: 'tool', content: 'x' }],
     }),
-    /role/
+    /role/,
   );
   // system 只能在顶层或对话中段，作为首条消息必须拒绝，避免上游错误渲染。
   assert.match(
@@ -929,32 +996,30 @@ test('validateAnthropicMessagesBody 校验最小 Anthropic 请求结构', () => 
       ...base,
       messages: [{ role: 'system', content: '系统提示' }],
     }),
-    /首条消息不能是 system/
+    /首条消息不能是 system/,
   );
-  assert.match(
-    validateAnthropicMessagesBody({ ...base, messages: [{ role: 'user' }] }),
-    /content/
-  );
+  assert.match(validateAnthropicMessagesBody({ ...base, messages: [{ role: 'user' }] }), /content/);
   for (const maxTokens of [undefined, 0, -1, 1.5, 200001, '100']) {
-    assert.match(
-      validateAnthropicMessagesBody({ ...base, max_tokens: maxTokens }),
-      /max_tokens/
-    );
+    assert.match(validateAnthropicMessagesBody({ ...base, max_tokens: maxTokens }), /max_tokens/);
   }
   assert.equal(validateAnthropicMessagesBody({ ...base, max_tokens: 200000 }), null);
   // count_tokens 不要求 max_tokens。
   assert.equal(
     validateAnthropicMessagesBody(
       { model: 'claude-test', messages: base.messages },
-      { requireMaxTokens: false }
+      { requireMaxTokens: false },
     ),
-    null
+    null,
   );
 });
 
 function assertThinkingPassthroughVariants(base) {
   // Claude 4.6+ 使用 adaptive，Sonnet 5.5 使用 between_tools；网关原样透传。
-  for (const thinking of [{ type: 'adaptive' }, { type: 'adaptive', display: 'summarized' }, { type: 'between_tools' }]) {
+  for (const thinking of [
+    { type: 'adaptive' },
+    { type: 'adaptive', display: 'summarized' },
+    { type: 'between_tools' },
+  ]) {
     assert.equal(validateAnthropicMessagesBody({ ...base, thinking }), null);
   }
   // adaptive 不受旧式 budget_tokens 与强制工具选择的组合限制，交给上游判断。
@@ -964,7 +1029,7 @@ function assertThinkingPassthroughVariants(base) {
       thinking: { type: 'adaptive' },
       tool_choice: { type: 'any' },
     }),
-    null
+    null,
   );
   for (const toolChoice of [{ type: 'any' }, { type: 'tool', name: 'lookup' }]) {
     assert.match(
@@ -973,7 +1038,7 @@ function assertThinkingPassthroughVariants(base) {
         thinking: { type: 'enabled', budget_tokens: 512 },
         tool_choice: toolChoice,
       }),
-      /tool_choice/
+      /tool_choice/,
     );
   }
   assert.equal(
@@ -982,7 +1047,7 @@ function assertThinkingPassthroughVariants(base) {
       thinking: { type: 'enabled', budget_tokens: 512 },
       tool_choice: { type: 'auto' },
     }),
-    null
+    null,
   );
   // count_tokens 不生成内容，不需要拦截 thinking 与强制工具选择的组合。
   assert.equal(
@@ -993,9 +1058,9 @@ function assertThinkingPassthroughVariants(base) {
         thinking: { type: 'enabled', budget_tokens: 512 },
         tool_choice: { type: 'any' },
       },
-      { requireMaxTokens: false }
+      { requireMaxTokens: false },
     ),
-    null
+    null,
   );
 }
 
@@ -1007,41 +1072,38 @@ test('validateAnthropicMessagesBody 校验 thinking 与 tool_choice 冲突', () 
   };
   assert.match(
     validateAnthropicMessagesBody({ ...base, thinking: 'enabled' }),
-    /thinking 必须是对象/
+    /thinking 必须是对象/,
   );
   assert.match(
     validateAnthropicMessagesBody({ ...base, thinking: { type: 'auto' } }),
-    /thinking\.type/
+    /thinking\.type/,
   );
   assert.match(
     validateAnthropicMessagesBody({ ...base, thinking: { type: 'enabled' } }),
-    /budget_tokens/
+    /budget_tokens/,
   );
   assert.match(
     validateAnthropicMessagesBody({
       ...base,
       thinking: { type: 'enabled', budget_tokens: 0 },
     }),
-    /budget_tokens/
+    /budget_tokens/,
   );
   assert.match(
     validateAnthropicMessagesBody({
       ...base,
       thinking: { type: 'enabled', budget_tokens: 1024 },
     }),
-    /小于 max_tokens/
+    /小于 max_tokens/,
   );
   assert.equal(
     validateAnthropicMessagesBody({
       ...base,
       thinking: { type: 'enabled', budget_tokens: 512 },
     }),
-    null
+    null,
   );
-  assert.equal(
-    validateAnthropicMessagesBody({ ...base, thinking: { type: 'disabled' } }),
-    null
-  );
+  assert.equal(validateAnthropicMessagesBody({ ...base, thinking: { type: 'disabled' } }), null);
   assertThinkingPassthroughVariants(base);
 });
 
@@ -1165,7 +1227,6 @@ async function runThinkingOpenAiInboundChecks(send, aggregate, captured, lastThi
   });
   assert.equal(lastThinking(), undefined);
   assert.equal(captured.at(-1).body.max_tokens, 4096);
-
   // OpenAI 入站的 tool_choice:"required" 会被映射成 Anthropic 的 {type:"any"}，
   // 于是即使补出来的 4096 达到阈值，仍然按「强制工具选择」注入 disabled。
   await requestWithFailover(aggregate, {
@@ -1174,7 +1235,12 @@ async function runThinkingOpenAiInboundChecks(send, aggregate, captured, lastThi
       model: 'client-model',
       messages: [{ role: 'user', content: 'hi' }],
       tool_choice: 'required',
-      tools: [{ type: 'function', function: { name: 'lookup', parameters: { type: 'object', properties: {} } } }],
+      tools: [
+        {
+          type: 'function',
+          function: { name: 'lookup', parameters: { type: 'object', properties: {} } },
+        },
+      ],
     },
     stream: false,
   });
@@ -1187,11 +1253,26 @@ async function runThinkingOpenAiInboundChecks(send, aggregate, captured, lastThi
   const replayedThinking = { type: 'thinking', thinking: '先查一下天气', signature: '' };
   await send({
     max_tokens: 32000,
-    tools: [{ name: 'get_weather', description: '查询天气', input_schema: { type: 'object', properties: {} } }],
+    tools: [
+      {
+        name: 'get_weather',
+        description: '查询天气',
+        input_schema: { type: 'object', properties: {} },
+      },
+    ],
     messages: [
       { role: 'user', content: '北京天气怎么样？' },
-      { role: 'assistant', content: [replayedThinking, { type: 'tool_use', id: 'toolu_1', name: 'get_weather', input: { city: '北京' } }] },
-      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: '晴，12℃' }] },
+      {
+        role: 'assistant',
+        content: [
+          replayedThinking,
+          { type: 'tool_use', id: 'toolu_1', name: 'get_weather', input: { city: '北京' } },
+        ],
+      },
+      {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: '晴，12℃' }],
+      },
     ],
   });
   assert.equal(lastThinking(), undefined);
@@ -1213,7 +1294,11 @@ async function runCountTokensInjectionChecks(aggregate, captured) {
     await handleCountTokensRequest({
       res,
       aggregate,
-      body: { model: 'client-model', max_tokens: 32000, messages: [{ role: 'user', content: 'hi' }] },
+      body: {
+        model: 'client-model',
+        max_tokens: 32000,
+        messages: [{ role: 'user', content: 'hi' }],
+      },
       clientHeaders: {},
     });
     assert.equal(res.statusCode, 200);
@@ -1226,7 +1311,13 @@ async function runCountTokensInjectionChecks(aggregate, captured) {
   return { messageFetch, sendCountTokens };
 }
 
-async function runThinkingEnvThresholdChecks(send, lastThinking, messageFetch, sendCountTokens, captured) {
+async function runThinkingEnvThresholdChecks(
+  send,
+  lastThinking,
+  messageFetch,
+  sendCountTokens,
+  captured,
+) {
   // 阈值可配置：调高后原本放行的预算重新注入；0 表示从不注入；非法值回落默认。
   process.env.AI_THINKING_MIN_MAX_TOKENS = '4096';
   try {
@@ -1319,7 +1410,10 @@ async function runThinkingInjectionTest() {
   const lastThinking = () => captured.at(-1).body.thinking;
   await runThinkingDefaultBudgetChecks(send, lastThinking);
   await runThinkingOpenAiInboundChecks(send, aggregate, captured, lastThinking);
-  const { messageFetch, sendCountTokens } = await runCountTokensInjectionChecks(aggregate, captured);
+  const { messageFetch, sendCountTokens } = await runCountTokensInjectionChecks(
+    aggregate,
+    captured,
+  );
   await runThinkingEnvThresholdChecks(send, lastThinking, messageFetch, sendCountTokens, captured);
   await runThinkingEnvInvalidChecks(send, lastThinking);
   await runThinkingOpenAiUpstreamCheck(lastThinking);
@@ -1484,7 +1578,11 @@ test('count_tokens 路径同样遵守全局 override 与 per-resource never', as
     await handleCountTokensRequest({
       res,
       aggregate,
-      body: { model: 'client-model', max_tokens: 32000, messages: [{ role: 'user', content: 'hi' }] },
+      body: {
+        model: 'client-model',
+        max_tokens: 32000,
+        messages: [{ role: 'user', content: 'hi' }],
+      },
       clientHeaders: {},
     });
     assert.equal(res.statusCode, 200);
@@ -1710,23 +1808,26 @@ test('anthropic-beta / anthropic-version 客户端头转发给 Anthropic 上游�
   assert.equal(last().body.thinking, undefined);
 
   // 显式 thinking + beta 头：两者都原样透传，网关不改写。
-  await send(
-    { model: 'client-model', max_tokens: 2048, thinking: { type: 'enabled', budget_tokens: 1024 }, messages },
-    { 'anthropic-beta': interleaved },
-  );
+  await send({ model: 'client-model', max_tokens: 2048, thinking: { type: 'enabled', budget_tokens: 1024 }, messages }, { 'anthropic-beta': interleaved });
   assert.deepEqual(last().body.thinking, { type: 'enabled', budget_tokens: 1024 });
   assert.equal(last().headers['anthropic-beta'], interleaved);
 
   // 小预算 + beta 头：仍然注入 disabled（beta 头不是「客户端想要思考」的表达）。
-  await send({ model: 'client-model', max_tokens: 32, messages }, { 'anthropic-beta': interleaved });
+  await send(
+    { model: 'client-model', max_tokens: 32, messages },
+    { 'anthropic-beta': interleaved },
+  );
   assert.deepEqual(last().body.thinking, { type: 'disabled' });
   assert.equal(last().headers['anthropic-beta'], interleaved);
 
   // 客户端没给 anthropic-version 时由网关补默认值；超长 beta 头按 2048 字符截断，
   // 避免把任意长度的客户端输入原样拼进上游请求头。
-  await send({ model: 'client-model', max_tokens: 32000, messages }, {
-    'anthropic-beta': 'a'.repeat(3000),
-  });
+  await send(
+    { model: 'client-model', max_tokens: 32000, messages },
+    {
+      'anthropic-beta': 'a'.repeat(3000),
+    },
+  );
   assert.equal(last().headers['anthropic-beta'].length, 2048);
   assert.ok(last().headers['anthropic-version'], '缺省时应补 anthropic-version');
 
@@ -1751,7 +1852,7 @@ test('网关补的 thinking.disabled 被上游 400 拒绝时去掉字段重试�
     if (bodies.length === 1) {
       return jsonResponse(
         { error: { message: 'thinking.type.disabled is not supported for this model' } },
-        400
+        400,
       );
     }
     return jsonResponse({ type: 'message', content: [] });
@@ -1781,7 +1882,7 @@ test('强制工具选择触发的注入被上游 400 拒绝时同样去掉字段
     if (bodies.length === 1) {
       return jsonResponse(
         { error: { message: 'thinking.type.disabled is not supported for this model' } },
-        400
+        400,
       );
     }
     return jsonResponse({ type: 'message', content: [] });
@@ -1794,7 +1895,9 @@ test('强制工具选择触发的注入被上游 400 拒绝时同样去掉字段
       model: 'client-model',
       max_tokens: 4096,
       messages: [{ role: 'user', content: 'hi' }],
-      tools: [{ name: 'lookup', description: '查询', input_schema: { type: 'object', properties: {} } }],
+      tools: [
+        { name: 'lookup', description: '查询', input_schema: { type: 'object', properties: {} } },
+      ],
       tool_choice: { type: 'any' },
     },
     stream: false,
@@ -1816,15 +1919,16 @@ async function runNoInjectionRetryCheck(aggregate, bodies) {
   // 去字段重试往返（删不掉任何东西，上游照样 400）。
   bodies.length = 0;
   await assert.rejects(
-    () => requestWithFailover(aggregate, {
-      body: {
-        model: 'client-model',
-        max_tokens: 32000,
-        messages: [{ role: 'user', content: 'hi' }],
-      },
-      stream: false,
-    }),
-    (err) => err instanceof AiUpstreamError && err.status === 400
+    () =>
+      requestWithFailover(aggregate, {
+        body: {
+          model: 'client-model',
+          max_tokens: 32000,
+          messages: [{ role: 'user', content: 'hi' }],
+        },
+        stream: false,
+      }),
+    (err) => err instanceof AiUpstreamError && err.status === 400,
   );
   assert.equal(bodies.length, 1, '未注入时不应触发去字段重试');
   assert.equal(bodies[0].thinking, undefined, '大预算且未显式提供时上游体不该有 thinking');
@@ -1840,15 +1944,16 @@ test('客户端显式 thinking 或无关 400 不会触发去掉 thinking 的重�
   };
 
   await assert.rejects(
-    () => requestWithFailover(aggregate, {
-      body: {
-        model: 'client-model',
-        max_tokens: 100,
-        messages: [{ role: 'user', content: 'hi' }],
-      },
-      stream: false,
-    }),
-    (err) => err instanceof AiUpstreamError && err.status === 400
+    () =>
+      requestWithFailover(aggregate, {
+        body: {
+          model: 'client-model',
+          max_tokens: 100,
+          messages: [{ role: 'user', content: 'hi' }],
+        },
+        stream: false,
+      }),
+    (err) => err instanceof AiUpstreamError && err.status === 400,
   );
   assert.equal(bodies.length, 1);
 
@@ -1857,20 +1962,21 @@ test('客户端显式 thinking 或无关 400 不会触发去掉 thinking 的重�
     bodies.push(JSON.parse(init.body));
     return jsonResponse(
       { error: { message: 'thinking.type.disabled is not supported for this model' } },
-      400
+      400,
     );
   };
   await assert.rejects(
-    () => requestWithFailover(aggregate, {
-      body: {
-        model: 'client-model',
-        max_tokens: 100,
-        messages: [{ role: 'user', content: 'hi' }],
-        thinking: { type: 'disabled' },
-      },
-      stream: false,
-    }),
-    (err) => err instanceof AiUpstreamError && err.status === 400
+    () =>
+      requestWithFailover(aggregate, {
+        body: {
+          model: 'client-model',
+          max_tokens: 100,
+          messages: [{ role: 'user', content: 'hi' }],
+          thinking: { type: 'disabled' },
+        },
+        stream: false,
+      }),
+    (err) => err instanceof AiUpstreamError && err.status === 400,
   );
   assert.equal(bodies.length, 1);
   assert.deepEqual(bodies[0].thinking, { type: 'disabled' });
@@ -1924,7 +2030,7 @@ test('count_tokens 在 thinking.disabled 被拒绝时去掉该字段重试', asy
     if (bodies.length === 1) {
       return jsonResponse(
         { error: { message: 'thinking.type.disabled is not supported for this model' } },
-        400
+        400,
       );
     }
     return jsonResponse({ input_tokens: 42 });
@@ -2031,7 +2137,11 @@ test('count_tokens 每次独立抽样、不推进任何游标', async () => {
     // 消息请求同样独立抽样，仍固定第 2 个；不存在 count_tokens 推进的游标。
     for (let index = 0; index < 2; index += 1) {
       const { resource } = await requestWithFailover(aggregate, {
-        body: { model: 'client-model', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
+        body: {
+          model: 'client-model',
+          max_tokens: 16,
+          messages: [{ role: 'user', content: 'hi' }],
+        },
         stream: false,
       });
       assert.equal(resource.id, b.id);
@@ -2042,12 +2152,11 @@ test('count_tokens 每次独立抽样、不推进任何游标', async () => {
   assert.deepEqual(calls, Array(5).fill(b.ai.model));
 });
 
-test('count_tokens failover=false 时只取抽样第 1 个，非 Anthropic 端点回退本地估算', async () => {
+test('count_tokens 跳过非 Anthropic 端点目标，仍会在 Anthropic 目标上计数', async () => {
   const openai = addAiResource({ protocol: 'openai' });
   const anthropic = addAiResource();
   const aggregate = aiAggregateConfig([openai.id, anthropic.id], { failover: false });
   const body = { model: 'client-model', messages: [{ role: 'user', content: 'hello' }] };
-  const expected = estimateAnthropicTokens(body);
   let calls = 0;
   globalThis.fetch = async () => {
     calls += 1;
@@ -2059,9 +2168,9 @@ test('count_tokens failover=false 时只取抽样第 1 个，非 Anthropic 端�
     const res = mockResponse();
     await handleCountTokensRequest({ res, aggregate, body, clientHeaders: {} });
     assert.equal(res.statusCode, 200);
-    assert.equal(JSON.parse(res.body).input_tokens, expected);
-    assert.equal(res.headers['x-subdeck-token-estimate'], '1');
-    assert.equal(calls, 0, '抽中的是非 Anthropic 端点时不调用上游');
+    assert.equal(JSON.parse(res.body).input_tokens, 42);
+    assert.equal(res.headers['x-subdeck-token-estimate'], undefined);
+    assert.equal(calls, 1, '非 Anthropic 目标被过滤，Anthropic 目标正常计数');
   } finally {
     setAiGatewayRandomSource(null);
   }
@@ -2071,10 +2180,9 @@ test('count_tokens failover=true 时在 Anthropic 端点中按抽样顺序尝试
   const openai = addAiResource({ protocol: 'openai' });
   const firstAnthropic = addAiResource();
   const secondAnthropic = addAiResource();
-  const aggregate = aiAggregateConfig(
-    [openai.id, firstAnthropic.id, secondAnthropic.id],
-    { failover: true }
-  );
+  const aggregate = aiAggregateConfig([openai.id, firstAnthropic.id, secondAnthropic.id], {
+    failover: true,
+  });
   const body = { model: 'client-model', messages: [{ role: 'user', content: 'hello' }] };
   const calls = [];
   globalThis.fetch = async (url) => {
@@ -2103,7 +2211,7 @@ test('readResponseText 在响应体停顿时按超时中止', async () => {
       start() {
         /* 不产生任何数据，模拟上游只回了响应头 */
       },
-    })
+    }),
   );
   const started = Date.now();
   // 超时定时器是 unref 的；测试里保留一个 ref 定时器，避免事件循环提前退出。
@@ -2111,8 +2219,7 @@ test('readResponseText 在响应体停顿时按超时中止', async () => {
   try {
     await assert.rejects(
       () => readResponseText(stalled, undefined, { timeoutMs: 30 }),
-      (err) => err instanceof AiUpstreamError && err.status === 504 &&
-        /读取超时/.test(err.message)
+      (err) => err instanceof AiUpstreamError && err.status === 504 && /读取超时/.test(err.message),
     );
   } finally {
     clearTimeout(keepAlive);
@@ -2133,23 +2240,21 @@ test('上游 HTTP 200 返回错误体时统一映射为 502 且不泄漏详情',
           baseUrl,
           allowPrivate: true,
         });
-        const aggregate = addAiAggregate([resource.id], {
-          strategy: 'first',
-          failover: false,
-        });
-        const payload = protocol === 'anthropic'
-          ? {
-              type: 'error',
-              error: {
-                type: 'api_error',
-                message: `bad ${key} at ${baseUrl}/v1/messages`,
-              },
-            }
-          : {
-              error: {
-                message: `bad ${key} at ${baseUrl}/v1/chat/completions`,
-              },
-            };
+        const aggregate = addAiAggregate([resource.id], { strategy: 'first', failover: false });
+        const payload =
+          protocol === 'anthropic'
+            ? {
+                type: 'error',
+                error: {
+                  type: 'api_error',
+                  message: `bad ${key} at ${baseUrl}/v1/messages`,
+                },
+              }
+            : {
+                error: {
+                  message: `bad ${key} at ${baseUrl}/v1/chat/completions`,
+                },
+              };
         globalThis.fetch = async () => jsonResponse(payload);
         const res = mockResponse();
         const body = {
@@ -2158,9 +2263,10 @@ test('上游 HTTP 200 返回错误体时统一映射为 502 且不泄漏详情',
           ...(inbound === 'anthropic' ? { max_tokens: 100 } : {}),
           stream,
         };
-        const call = inbound === 'anthropic'
-          ? handleMessagesRequest({ res, aggregate, body, clientHeaders: {} })
-          : handleChatCompletionsRequest({ res, aggregate, body, clientHeaders: {} });
+        const call =
+          inbound === 'anthropic'
+            ? handleMessagesRequest({ res, aggregate, body, clientHeaders: {} })
+            : handleChatCompletionsRequest({ res, aggregate, body, clientHeaders: {} });
         await assert.rejects(
           () => call,
           (err) => {
@@ -2172,7 +2278,7 @@ test('上游 HTTP 200 返回错误体时统一映射为 502 且不泄漏详情',
             assert.match(err.detail, /bad/);
             assert.doesNotMatch(err.detail, /sk-secret|127\.0\.0\.1/);
             return true;
-          }
+          },
         );
         assert.equal(res.statusCode, 0);
       }
@@ -2188,9 +2294,9 @@ test('collectGatewayTokens 收集多个认证头并去重', () => {
         authorization: 'Bearer right',
         'x-access-token': 'header-token',
       },
-      'right'
+      'right',
     ),
-    ['wrong', 'right', 'header-token']
+    ['wrong', 'right', 'header-token'],
   );
   assert.deepEqual(collectGatewayTokens({ authorization: 'Basic abc' }, ''), []);
   assert.deepEqual(collectGatewayTokens({}, '  spaced  '), ['spaced']);
@@ -2224,9 +2330,12 @@ test('sendModels 与 sendModel 共用过滤逻辑并支持 URL 解码', () => {
   const listRes = mockResponse();
   sendModels(listRes, aggregate);
   const list = JSON.parse(listRes.body);
-  assert.equal(list.data.length, 1);
-  const model = list.data[0];
-  assert.equal(model.id, resource.ai.model);
+  // 2.6.0：/v1/models 列出目标行的全部 mappings（测试资源含公共别名）。
+  assert.deepEqual(
+    list.data.map((item) => item.id).sort(),
+    [resource.ai.model, 'client-model', 'x'].sort(),
+  );
+  const model = list.data.find((item) => item.id === resource.ai.model);
   assert.equal(model.type, 'model');
   assert.equal(model.object, 'model');
 
@@ -2268,16 +2377,14 @@ test('testAiUpstream 使用已保存的密钥并校验响应格式', async () =>
   globalThis.fetch = async () => jsonResponse({ unexpected: true });
   await assert.rejects(
     () => testAiUpstream({ resource, ai: resource.ai }),
-    (err) => err instanceof HttpError && err.status === 502
+    (err) => err instanceof HttpError && err.status === 502,
   );
 });
 
 test('testAiUpstream 返回脱敏后的上游详情，供管理端排障', async () => {
   const resource = findResourceById(addAiResource({ key: 'sk-secret-key-123456' }).id);
-  globalThis.fetch = async () => jsonResponse(
-    { error: { message: 'invalid key sk-secret-key-123456' } },
-    401
-  );
+  globalThis.fetch = async () =>
+    jsonResponse({ error: { message: 'invalid key sk-secret-key-123456' } }, 401);
   await assert.rejects(
     () => testAiUpstream({ resource, ai: resource.ai }),
     (err) => {
@@ -2286,14 +2393,14 @@ test('testAiUpstream 返回脱敏后的上游详情，供管理端排障', async
       assert.match(err.message, /invalid key/);
       assert.doesNotMatch(err.message, /sk-secret-key-123456/);
       return true;
-    }
+    },
   );
 });
 
 test('sanitizeUpstreamError 移除密钥与 Bearer token', () => {
   const text = sanitizeUpstreamError(
     'Authorization: Bearer abc.def.ghi api_key="sk-abcdef123456" sk-ant-api03-secret',
-    ['sk-ant-api03-secret']
+    ['sk-ant-api03-secret'],
   );
   assert.doesNotMatch(text, /abc\.def\.ghi/);
   assert.doesNotMatch(text, /sk-abcdef123456/);
@@ -2305,7 +2412,7 @@ test('sanitizeUpstreamError 覆盖 Bearer; / x-api-access-key / app.token / toke
   const text = sanitizeUpstreamError(
     'Authorization: Bearer;tok.abc x-api-access-key: access-secret x-api-app-id: app-123 ' +
       'app.token: app-tok-token {"token":"json-tok-123"} {"access_token":"access-tok-456"} ' +
-      'Bearer; lone'
+      'Bearer; lone',
   );
   for (const leaked of [
     'tok.abc',
@@ -2327,7 +2434,7 @@ test('sanitizeUpstreamError 覆盖 Bearer; / x-api-access-key / app.token / toke
 test('sanitizeUpstreamError 组合 Key 的 appid 与 token 片段全部脱敏', () => {
   const text = sanitizeUpstreamError(
     'invalid token: token-test appid=appid-test full=appid-test|token-test',
-    upstreamSecretCandidates('appid-test|token-test')
+    upstreamSecretCandidates('appid-test|token-test'),
   );
   assert.equal(text.includes('token-test'), false);
   assert.equal(text.includes('appid-test'), false);
@@ -2341,7 +2448,7 @@ test('sanitizeUpstreamError 按长度优先移除上游地址、host 与端口',
   const text = sanitizeUpstreamError(
     `failed ${baseUrl}/v1/messages api_key="sk-secret-123456" Authorization: Bearer tok.abc`,
     ['sk-secret-123456'],
-    [baseUrl, '127.0.0.1:4567', '127.0.0.1']
+    [baseUrl, '127.0.0.1:4567', '127.0.0.1'],
   );
   assert.doesNotMatch(text, /127\.0\.0\.1/);
   assert.doesNotMatch(text, /4567/);
@@ -2355,23 +2462,19 @@ test('sanitizeUpstreamError 大小写不敏感脱敏主机、端口与完整 URL
   const hostPort = sanitizeUpstreamError(
     'dial tcp API.EXAMPLE.COM:443: connect failed',
     [],
-    candidates
+    candidates,
   );
   assert.doesNotMatch(hostPort, /example\.com/i);
   assert.equal(hostPort, 'dial tcp [redacted-upstream]: connect failed');
 
-  const mixedCase = sanitizeUpstreamError(
-    'Error at Api.Example.Com/v1/messages',
-    [],
-    candidates
-  );
+  const mixedCase = sanitizeUpstreamError('Error at Api.Example.Com/v1/messages', [], candidates);
   assert.doesNotMatch(mixedCase, /example\.com/i);
   assert.equal(mixedCase, 'Error at [redacted-upstream]/v1/messages');
 
   const upperUrl = sanitizeUpstreamError(
     'POST HTTPS://API.EXAMPLE.COM/V1/MESSAGES failed',
     [],
-    ['https://api.example.com/v1/messages']
+    ['https://api.example.com/v1/messages'],
   );
   assert.doesNotMatch(upperUrl, /example\.com/i);
   assert.equal(upperUrl, 'POST [redacted-upstream] failed');
@@ -2380,7 +2483,7 @@ test('sanitizeUpstreamError 大小写不敏感脱敏主机、端口与完整 URL
 test('sanitizeUpstreamError 极短主机名按主机名标签边界匹配', () => {
   assert.equal(
     sanitizeUpstreamError('failure in main ai chain', [], ['ai']),
-    'failure in main [redacted-upstream] chain'
+    'failure in main [redacted-upstream] chain',
   );
 });
 
@@ -2388,7 +2491,7 @@ test('sanitizeUpstreamError 保留 IPv6 脱敏与先脱敏后截断的顺序', (
   const ipv6 = sanitizeUpstreamError(
     '源地址 [::1]:9 指向本地网络，已阻止',
     [],
-    ['http://[::1]:9', '[::1]:9', '[::1]', '::1']
+    ['http://[::1]:9', '[::1]:9', '[::1]', '::1'],
   );
   assert.doesNotMatch(ipv6, /::1/);
   assert.equal(ipv6, '源地址 [redacted-upstream] 指向本地网络，已阻止');
@@ -2400,41 +2503,40 @@ test('sanitizeUpstreamError 保留 IPv6 脱敏与先脱敏后截断的顺序', (
 });
 
 test('sanitizeUpstreamError 密钥替换保持区分大小写', () => {
-  const text = sanitizeUpstreamError(
-    'TopSecretValue and TOPSECRETVALUE',
-    ['TopSecretValue']
-  );
+  const text = sanitizeUpstreamError('TopSecretValue and TOPSECRETVALUE', ['TopSecretValue']);
   assert.equal(text, '[redacted] and TOPSECRETVALUE');
 });
 
-test('requestWithFailover 脱敏 SSRF 阻止消息中的上游主机且不发起请求', async () => {
-  const blocked = addAiResource({
-    key: 'key-blocked',
+test('requestWithFailover 放行私网上游并脱敏错误中的上游主机', async () => {
+  // 2026-11-26 用户口径：AI 上游 allowPrivate 恒 true，私网/本机地址不再被 SSRF 拦截。
+  const allowed = addAiResource({
+    key: 'key-private-allowed',
     baseUrl: 'http://127.0.0.1:9',
     allowPrivate: false,
   });
-  const aggregate = addAiAggregate([blocked.id], { failover: false });
+  const aggregate = addAiAggregate([allowed.id], { failover: false });
 
   let calls = 0;
   globalThis.fetch = async () => {
     calls += 1;
-    throw new Error('不应该发起请求');
+    throw new Error('connect ECONNREFUSED 127.0.0.1:9');
   };
 
   await assert.rejects(
-    () => requestWithFailover(aggregate, {
-      body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
-      stream: false,
-    }),
+    () =>
+      requestWithFailover(aggregate, {
+        body: { model: 'x', messages: [{ role: 'user', content: 'hi' }] },
+        stream: false,
+      }),
     (err) => {
       assert.ok(err instanceof AiUpstreamError);
       assert.equal(err.status, 502);
       assert.doesNotMatch(err.message, /127\.0\.0\.1/);
-      assert.match(err.message, /已阻止/);
+      assert.doesNotMatch(err.message, /已阻止/);
       return true;
-    }
+    },
   );
-  assert.equal(calls, 0);
+  assert.equal(calls, 1, '私网上游应实际发起一次请求');
 });
 
 function mockResponse() {
@@ -2464,68 +2566,39 @@ test('sendAnthropicError 保留 405 与 502 状态码', () => {
   }
 });
 
-test('sendGatewayInfo 返回配置中的 failover 值', () => {
-  const res = mockResponse();
-  sendGatewayInfo(res, {
-    id: 1,
-    name: '只跑第一个',
-    slug: 'first-only',
-    kind: 'ai',
-    enabled: true,
-    config: { modelIds: [], strategy: 'first', failover: true },
-  });
-  const info = JSON.parse(res.body);
-  assert.equal(info.strategy, 'first');
-  assert.equal(info.failover, true);
-  assert.deepEqual(info.inbound_protocols, ['anthropic', 'openai', 'openai-responses']);
-  assert.equal(info.endpoints.chat_completions, '/cc/first-only/v1/chat/completions');
-  assert.equal(info.endpoints.responses, '/cc/first-only/v1/responses');
-  assert.equal(info.endpoints.responses_compact, '/cc/first-only/v1/responses/compact');
-});
-
-test('sendGatewayInfo 归一化策略并为 models[] 增加有效权重且不泄漏密钥', () => {
+test('sendGatewayInfo 返回 mode/targets/endpoints 且不泄露内部字段', () => {
   const a = addAiResource();
-  const b = addAiResource({ key: '' });
-  const base = {
-    id: 1,
-    name: '权重聚合',
-    slug: 'weighted-info',
-    kind: 'ai',
-    enabled: true,
-    config: {
-      modelIds: [a.id, b.id],
-      failover: true,
-      modelWeights: { [a.id]: 30, [b.id]: 0 },
-    },
-  };
-  for (const strategy of ['random', 'round_robin', 'weighted', 'unknown', undefined]) {
-    const res = mockResponse();
-    sendGatewayInfo(res, { ...base, config: { ...base.config, strategy } });
-    const info = JSON.parse(res.body);
-    assert.equal(info.strategy, 'weighted', `策略 ${strategy} 应归一化为 weighted`);
-    const byId = new Map(info.models.map((item) => [item.id, item]));
-    assert.equal(byId.get(a.id).weight, 30);
-    assert.equal(byId.get(b.id).weight, 10, '非法权重回退默认 10');
-    assert.equal(byId.get(a.id).hasKey, true);
-    assert.equal(byId.get(b.id).hasKey, false);
-    for (const model of info.models) {
-      assert.equal(Object.hasOwn(model, 'apiKey'), false);
-      assert.equal(Object.hasOwn(model, 'baseUrl'), false);
-      assert.equal(Object.hasOwn(model, 'key'), false);
-    }
-    assert.doesNotMatch(res.body, /test-key/);
+  const aggregate = aiAggregateConfig([a.id], { strategy: 'first' });
+  const res = mockResponse();
+  sendGatewayInfo(res, aggregate);
+  const info = JSON.parse(res.body);
+  assert.equal(info.kind, 'ai');
+  assert.equal(info.mode, 'primary_backup');
+  assert.equal(Object.hasOwn(info, 'scene'), false, '旧 scene 不再出现在公开 info');
+  assert.equal(info.enabled, true);
+  assert.deepEqual(
+    info.targets,
+    a.ai.models[0].mappings.map((name) => ({ name, type: 'chat' })),
+    '目标摘要按对外名逐条列出',
+  );
+  assert.deepEqual(info.inbound_protocols, ['anthropic', 'openai', 'openai-responses']);
+  assert.equal(info.endpoints.messages, `/cc/${aggregate.slug}/v1/messages`);
+  assert.equal(info.endpoints.chat_completions, `/cc/${aggregate.slug}/v1/chat/completions`);
+  assert.equal(info.endpoints.responses, `/cc/${aggregate.slug}/v1/responses`);
+  assert.equal(info.endpoints.responses_compact, `/cc/${aggregate.slug}/v1/responses/compact`);
+  assert.equal(info.endpoints.count_tokens, `/cc/${aggregate.slug}/v1/messages/count_tokens`);
+  assert.equal(info.endpoints.models, `/cc/${aggregate.slug}/v1/models`);
+  // 不泄露 priority/weight/健康/冷却/内部资源 id/token。
+  for (const key of ['priority', 'weight', 'healthy', 'cooldown', 'id', 'strategy', 'failover']) {
+    assert.equal(Object.hasOwn(info, key), false, key);
   }
-
-  const firstRes = mockResponse();
-  sendGatewayInfo(firstRes, { ...base, config: { ...base.config, strategy: 'first' } });
-  assert.equal(JSON.parse(firstRes.body).strategy, 'first');
-
-  const normalRes = mockResponse();
-  sendGatewayInfo(normalRes, { ...base, config: { ...base.config, strategy: 'normal' } });
-  assert.equal(JSON.parse(normalRes.body).strategy, 'normal');
+  for (const target of info.targets) {
+    assert.deepEqual(Object.keys(target).sort(), ['name', 'type']);
+  }
+  assert.doesNotMatch(res.body, /test-key|baseUrl|apiKey/);
 });
 
-test('sendModels 的 /v1/models 输出保持现状，不新增 weight 字段', () => {
+test('sendModels 的 /v1/models 输出不新增 weight 字段', () => {
   const resource = addAiResource();
   const aggregate = aiAggregateConfig([resource.id], {
     modelWeights: { [resource.id]: 77 },
@@ -2533,18 +2606,19 @@ test('sendModels 的 /v1/models 输出保持现状，不新增 weight 字段', (
   const res = mockResponse();
   sendModels(res, aggregate);
   const list = JSON.parse(res.body);
-  assert.equal(list.data.length, 1);
+  assert.ok(list.data.length >= 1);
   assert.equal(Object.hasOwn(list.data[0], 'weight'), false);
-  assert.equal(list.data[0].id, resource.ai.model);
+  assert.ok(list.data.some((item) => item.id === resource.ai.model));
 });
 
 test('sanitizeSseErrorBlock 脱敏流式 error 事件中的密钥与上游地址', () => {
-  const block = 'event: error\ndata: {"type":"error","error":{"type":"api_error","message":"upstream sk-instream-secret-9a7b6c5d and custom-secret-xyz at http://127.0.0.1:4567/v1/messages?token=sk-instream-secret-9a7b6c5d"}}';
-  const out = sanitizeSseErrorBlock(block, [
-    'http://127.0.0.1:4567/v1/messages',
-    '127.0.0.1:4567',
-    '127.0.0.1',
-  ], ['custom-secret-xyz']);
+  const block =
+    'event: error\ndata: {"type":"error","error":{"type":"api_error","message":"upstream sk-instream-secret-9a7b6c5d and custom-secret-xyz at http://127.0.0.1:4567/v1/messages?token=sk-instream-secret-9a7b6c5d"}}';
+  const out = sanitizeSseErrorBlock(
+    block,
+    ['http://127.0.0.1:4567/v1/messages', '127.0.0.1:4567', '127.0.0.1'],
+    ['custom-secret-xyz'],
+  );
   assert.ok(out.startsWith('event: error\n'));
   const payload = JSON.parse(out.split('data: ')[1]);
   assert.equal(payload.type, 'error');
@@ -2560,7 +2634,7 @@ test('sanitizeSseErrorBlock 忽略非 error 事件，非法 JSON 回退为通用
   const fallback = sanitizeSseErrorBlock(
     'event: error\ndata: {not json custom-secret-xyz at 127.0.0.1',
     ['127.0.0.1'],
-    ['custom-secret-xyz']
+    ['custom-secret-xyz'],
   );
   const payload = JSON.parse(fallback.split('data: ')[1]);
   assert.equal(payload.type, 'error');
@@ -2592,7 +2666,10 @@ test('sanitizeSseErrorBlock 重建错误对象，丢弃未知字段并处理数�
   const secrets = ['custom-secret-xyz'];
   const redactions = ['http://127.0.0.1:4567', '127.0.0.1:4567'];
   const cases = [
-    ['{"type":"error","error":["custom-secret-xyz","http://127.0.0.1:4567"]}', '上游流式响应返回错误'],
+    [
+      '{"type":"error","error":["custom-secret-xyz","http://127.0.0.1:4567"]}',
+      '上游流式响应返回错误',
+    ],
     [
       '{"type":"error","error":{"type":"api_error","message":"boom custom-secret-xyz at http://127.0.0.1:4567","upstream":"http://127.0.0.1:4567","token":"custom-secret-xyz"}}',
       'boom',
@@ -2618,7 +2695,7 @@ test('sanitizeSseErrorBlock 识别缺少 event 行的错误 data，未带 type �
   const out = sanitizeSseErrorBlock(
     'data: {"type":"error","error":{"type":"api_error","message":"secret custom-secret-xyz"}}',
     [],
-    ['custom-secret-xyz']
+    ['custom-secret-xyz'],
   );
   assert.ok(out);
   assert.doesNotMatch(out, /custom-secret-xyz/);
@@ -2647,7 +2724,7 @@ test('sanitizeSseErrorBlock 拦截无 event 行的标量/数组与大小写错�
   const mixedCase = sanitizeSseErrorBlock(
     'event: Error\ndata: {"type":"Error","message":"custom-secret-xyz at http://127.0.0.1:4567"}',
     redactions,
-    secrets
+    secrets,
   );
   assert.ok(mixedCase);
   assert.doesNotMatch(mixedCase, /custom-secret|127\.0\.0\.1/);
@@ -2667,7 +2744,7 @@ test('sanitizeSseErrorBlock 不把 error:null/false/0/"" 占位当成错误', ()
   const out = sanitizeSseErrorBlock(
     'event: message_delta\ndata: {"type":"message_delta","error":{"type":"api_error","message":"boom custom-secret-xyz"}}',
     [],
-    ['custom-secret-xyz']
+    ['custom-secret-xyz'],
   );
   assert.ok(out);
   assert.doesNotMatch(out, /custom-secret-xyz/);
@@ -2718,11 +2795,7 @@ test('sanitizeSseErrorBlock 不原样转发无 data 行的未知文本', () => {
   assert.doesNotMatch(comment, /custom-secret|127\.0\.0\.1/);
   // [DONE] 本身保持透传，但夹带未知行时仍要按合法字段重建。
   assert.equal(sanitizeSseErrorBlock('data: [DONE]'), null);
-  const done = sanitizeSseErrorBlock(
-    `data: [DONE]\nX-Secret: ${secret}`,
-    [origin],
-    [secret]
-  );
+  const done = sanitizeSseErrorBlock(`data: [DONE]\nX-Secret: ${secret}`, [origin], [secret]);
   assert.ok(done);
   assert.match(done, /data: \[DONE\]/);
   assert.doesNotMatch(done, /custom-secret|X-Secret/);
@@ -2763,10 +2836,7 @@ test('sanitizeSseErrorBlock 拦截 event 名夹带敏感值与非法 data', () =
     assert.doesNotMatch(out, /custom-secret|127\.0\.0\.1/, block);
   }
   // 裸事件名 + 正常 data 仍按纯中继透传。
-  assert.equal(
-    sanitizeSseErrorBlock('event: message_start\ndata: {"type":"message_start"}'),
-    null
-  );
+  assert.equal(sanitizeSseErrorBlock('event: message_start\ndata: {"type":"message_start"}'), null);
 });
 
 function assertSseDonePassThroughTail(secret, origin) {
@@ -2776,7 +2846,7 @@ function assertSseDonePassThroughTail(secret, origin) {
   const pingBlock = sanitizeSseErrorBlock(
     `data: keep-alive\nX-Secret: ${secret} at ${origin}`,
     [origin],
-    [secret]
+    [secret],
   );
   assert.ok(pingBlock);
   assert.match(pingBlock, /^data: keep-alive/m);
@@ -2786,43 +2856,37 @@ function assertSseDonePassThroughTail(secret, origin) {
     const secretEvent = sanitizeSseErrorBlock(
       `event: ${secret}\ndata: ${doneData}`,
       [origin],
-      [secret]
+      [secret],
     );
     assert.ok(secretEvent, doneData);
     assert.doesNotMatch(secretEvent, /custom-secret|127\.0\.0\.1/, doneData);
   }
   // 心跳必须整串匹配；近似文本仍按非 JSON data 降级，不能借心跳放行敏感文本。
-  const nearPing = sanitizeSseErrorBlock(
-    `data: ping ${secret} at ${origin}`,
-    [origin],
-    [secret]
-  );
+  const nearPing = sanitizeSseErrorBlock(`data: ping ${secret} at ${origin}`, [origin], [secret]);
   assert.match(nearPing, /^event: error/);
   assert.match(nearPing, /上游流式响应返回错误/);
   assert.doesNotMatch(nearPing, /custom-secret|127\.0\.0\.1/);
   // 错误事件下的纯文本 data 仍按错误脱敏，不能当心跳跳过。
-  const pingError = sanitizeSseErrorBlock(`event: error\ndata: ping ${secret} at ${origin}`, [origin], [secret]);
+  const pingError = sanitizeSseErrorBlock(
+    `event: error\ndata: ping ${secret} at ${origin}`,
+    [origin],
+    [secret],
+  );
   assert.match(pingError, /^event: error/);
   assert.match(pingError, /上游流式响应返回错误/);
 }
 
 test('sanitizeSseErrorBlock 任何非 error 事件下的 [DONE] 都按结束标记透传', () => {
   // 与其他流式路径保持一致：具名但非 error 的事件 + [DONE] 不是错误。
-  assert.equal(
-    sanitizeSseErrorBlock('event: message\ndata: [DONE]'),
-    null
-  );
-  assert.equal(
-    sanitizeSseErrorBlock('event: message_start\ndata: [DONE]\n\n'),
-    null
-  );
+  assert.equal(sanitizeSseErrorBlock('event: message\ndata: [DONE]'), null);
+  assert.equal(sanitizeSseErrorBlock('event: message_start\ndata: [DONE]\n\n'), null);
   // 块内夹带未知行时仍按合法字段重建，并丢弃敏感行。
   const secret = 'custom-secret-xyz';
   const origin = 'http://127.0.0.1:4567';
   const out = sanitizeSseErrorBlock(
     `event: message\ndata: [DONE]\nX-Secret: ${secret} at ${origin}`,
     [origin],
-    [secret]
+    [secret],
   );
   assert.ok(out);
   assert.match(out, /^event: message/);
@@ -2867,7 +2931,7 @@ test('sanitizeSseErrorBlock 兼容 CR 与 CRLF 行终止符', () => {
         '',
       ].join(eol),
       ['http://127.0.0.1:4567'],
-      secrets
+      secrets,
     );
     assert.ok(out, `eol=${JSON.stringify(eol)}`);
     assert.match(out, /boom/);
@@ -2876,7 +2940,7 @@ test('sanitizeSseErrorBlock 兼容 CR 与 CRLF 行终止符', () => {
   // 正常的 CR-only 事件仍然原样透传（返回 null 表示不重写）。
   assert.equal(
     sanitizeSseErrorBlock('event: message_delta\rdata: {"type":"message_delta"}\r\r'),
-    null
+    null,
   );
 });
 
@@ -2884,7 +2948,7 @@ test('error:true 被当作真实错误并脱敏', () => {
   const block = sanitizeSseErrorBlock(
     'event: message\ndata: {"type":"message","error":true,"token":"custom-secret-xyz","upstream":"http://127.0.0.1:4567"}',
     ['http://127.0.0.1:4567'],
-    ['custom-secret-xyz']
+    ['custom-secret-xyz'],
   );
   assert.ok(block);
   assert.match(block, /event: error/);
@@ -2893,7 +2957,7 @@ test('error:true 被当作真实错误并脱敏', () => {
   const chunk = sanitizeOpenAiErrorChunk(
     { choices: [], error: true, token: 'custom-secret-xyz', upstream: 'http://127.0.0.1:4567' },
     ['http://127.0.0.1:4567'],
-    ['custom-secret-xyz']
+    ['custom-secret-xyz'],
   );
   assert.deepEqual(Object.keys(chunk), ['error']);
   assert.doesNotMatch(JSON.stringify(chunk), /custom-secret|127\.0\.0\.1|"token"|"upstream"/);
@@ -2902,15 +2966,19 @@ test('error:true 被当作真实错误并脱敏', () => {
 test('sanitizeOpenAiErrorChunk 丢弃未知字段并降级无 message 的对象', () => {
   const secrets = ['custom-secret-xyz'];
   const redactions = ['http://127.0.0.1:4567'];
-  const nested = sanitizeOpenAiErrorChunk({
-    id: 'chunk-1',
-    error: {
-      type: 'api_error',
-      message: 'boom custom-secret-xyz at http://127.0.0.1:4567',
-      upstream: 'http://127.0.0.1:4567',
-      token: 'custom-secret-xyz',
+  const nested = sanitizeOpenAiErrorChunk(
+    {
+      id: 'chunk-1',
+      error: {
+        type: 'api_error',
+        message: 'boom custom-secret-xyz at http://127.0.0.1:4567',
+        upstream: 'http://127.0.0.1:4567',
+        token: 'custom-secret-xyz',
+      },
     },
-  }, redactions, secrets);
+    redactions,
+    secrets,
+  );
   assert.deepEqual(Object.keys(nested), ['error']);
   assert.deepEqual(Object.keys(nested.error).sort(), ['message', 'type']);
   assert.doesNotMatch(JSON.stringify(nested), /custom-secret|127\.0\.0\.1|"upstream"|"token"/);
@@ -2925,15 +2993,23 @@ test('sanitizeOpenAiErrorChunk 丢弃未知字段并降级无 message 的对象'
 
 test('sanitizeOpenAiErrorChunk 脱敏对象与字符串错误', () => {
   const redactions = ['http://127.0.0.1:4567/v1/chat/completions', '127.0.0.1:4567'];
-  const objectChunk = sanitizeOpenAiErrorChunk({
-    error: { type: 'upstream_error', message: 'key sk-secret-123456 and custom-secret-xyz at http://127.0.0.1:4567/v1/chat/completions' },
-  }, redactions, ['custom-secret-xyz']);
+  const objectChunk = sanitizeOpenAiErrorChunk(
+    {
+      error: {
+        type: 'upstream_error',
+        message:
+          'key sk-secret-123456 and custom-secret-xyz at http://127.0.0.1:4567/v1/chat/completions',
+      },
+    },
+    redactions,
+    ['custom-secret-xyz'],
+  );
   assert.equal(objectChunk.error.type, 'upstream_error');
   assert.doesNotMatch(objectChunk.error.message, /sk-secret|custom-secret-xyz|127\.0\.0\.1/);
 
   const stringChunk = sanitizeOpenAiErrorChunk(
     { error: 'Bearer abc.def.ghi at http://127.0.0.1:4567' },
-    redactions
+    redactions,
   );
   assert.doesNotMatch(stringChunk.error, /abc\.def\.ghi|127\.0\.0\.1/);
 
@@ -2952,7 +3028,7 @@ test('sanitizeOpenAiErrorChunk 识别 event: error 帧中的无 error 字段对�
     },
     redactions,
     secrets,
-    ' Error '
+    ' Error ',
   );
   assert.deepEqual(Object.keys(eventChunk), ['error']);
   assert.equal(eventChunk.error.type, 'api_error');
@@ -2962,7 +3038,7 @@ test('sanitizeOpenAiErrorChunk 识别 event: error 帧中的无 error 字段对�
     { code: 'rate_limited', message: 'slow down custom-secret-xyz' },
     redactions,
     secrets,
-    'error'
+    'error',
   );
   assert.equal(withCode.error.code, 'rate_limited');
   assert.doesNotMatch(withCode.error.message, /custom-secret-xyz/);
@@ -2978,7 +3054,7 @@ test('sanitizeOpenAiErrorChunk 识别 event: error 帧中的无 error 字段对�
     'Bearer abc.def.ghi custom-secret-xyz',
     redactions,
     secrets,
-    'error'
+    'error',
   );
   assert.deepEqual(Object.keys(scalar), ['error']);
   assert.doesNotMatch(JSON.stringify(scalar), /abc\.def\.ghi|custom-secret-xyz/);
@@ -3001,7 +3077,7 @@ test('sanitizeOpenAiErrorChunk 拦截 error 为 null/false/空串且无 choices 
         upstream: 'http://127.0.0.1:4567',
       },
       redactions,
-      secrets
+      secrets,
     );
     assert.deepEqual(Object.keys(chunk), ['error']);
     assert.doesNotMatch(JSON.stringify(chunk), /custom-secret|127\.0\.0\.1|"token"|"upstream"/);
@@ -3030,7 +3106,7 @@ test('sanitizeOpenAiErrorChunk 不把 error:{} / [] / {code:0} 占位当成错�
   const err = sanitizeOpenAiErrorChunk(
     { error: { message: 'boom custom-secret-xyz', token: 'custom-secret-xyz' } },
     [],
-    ['custom-secret-xyz']
+    ['custom-secret-xyz'],
   );
   assert.deepEqual(Object.keys(err), ['error']);
   assert.doesNotMatch(JSON.stringify(err), /custom-secret-xyz/);
@@ -3063,7 +3139,7 @@ test('sanitizeOpenAiErrorChunk 空字符串 error 保留顶层 message', () => {
   const chunk = sanitizeOpenAiErrorChunk(
     { error: '', message: 'boom custom-secret-xyz at http://127.0.0.1:4567' },
     ['http://127.0.0.1:4567'],
-    ['custom-secret-xyz']
+    ['custom-secret-xyz'],
   );
   assert.deepEqual(Object.keys(chunk), ['error']);
   assert.match(String(chunk.error), /boom/);
@@ -3080,7 +3156,7 @@ test('sanitizeOpenAiErrorChunk 识别顶层 object:"error"', () => {
       token: 'custom-secret-xyz',
     },
     ['http://127.0.0.1:4567'],
-    ['custom-secret-xyz']
+    ['custom-secret-xyz'],
   );
   assert.deepEqual(Object.keys(chunk), ['error']);
   assert.equal(chunk.error.type, 'BadRequestError');
@@ -3116,9 +3192,7 @@ function assertNormalCandidatesInboundErrors(aggregate, resources) {
         err instanceof HttpError &&
         err.status === 400 &&
         err.message === 'model 必须是非空字符串' &&
-        (inbound === 'anthropic'
-          ? !err.extra?.error
-          : err.extra?.error?.param === 'model')
+        (inbound === 'anthropic' ? !err.extra?.error : err.extra?.error?.param === 'model'),
     );
   }
 
@@ -3128,14 +3202,15 @@ function assertNormalCandidatesInboundErrors(aggregate, resources) {
       err instanceof HttpError &&
       err.status === 404 &&
       /模型「missing-model」不在该聚合的模型池中/.test(err.message) &&
-      !Object.hasOwn(err.extra || {}, 'error')
+      !Object.hasOwn(err.extra || {}, 'error'),
   );
   assert.throws(
-    () => normalCandidates(aggregate, resources, 'missing-model', Date.now(), { inbound: 'openai' }),
+    () =>
+      normalCandidates(aggregate, resources, 'missing-model', Date.now(), { inbound: 'openai' }),
     (err) =>
       err instanceof HttpError &&
       err.status === 404 &&
-      err.extra?.error?.code === 'model_not_found'
+      err.extra?.error?.code === 'model_not_found',
   );
 }
 
@@ -3143,11 +3218,16 @@ function assertNormalCandidatesUnavailable(a, blank, disabled, noKey) {
   // 空 modelIds / 只有空模型资源：都按无匹配返回 404。
   assert.throws(
     () => normalCandidates(aiAggregateConfig([], { strategy: 'normal' }), [a], 'gpt-normal'),
-    (err) => err instanceof HttpError && err.status === 404
+    (err) => err instanceof HttpError && err.status === 404,
   );
   assert.throws(
-    () => normalCandidates(aiAggregateConfig([blank.id], { strategy: 'normal' }), [blank], 'gpt-normal'),
-    (err) => err instanceof HttpError && err.status === 404
+    () =>
+      normalCandidates(
+        aiAggregateConfig([blank.id], { strategy: 'normal' }),
+        [blank],
+        'gpt-normal',
+      ),
+    (err) => err instanceof HttpError && err.status === 404,
   );
 
   // 同名资源存在但全部停用 / 无 Key：503，而不是 404。
@@ -3160,7 +3240,7 @@ function assertNormalCandidatesUnavailable(a, blank, disabled, noKey) {
     (err) =>
       err instanceof HttpError &&
       err.status === 503 &&
-      err.message === '模型「gpt-normal」当前没有可用上游'
+      err.message === '模型「gpt-normal」当前没有可用上游',
   );
 }
 
@@ -3178,32 +3258,36 @@ test('normalizeClientModel 与 normalCandidates：严格模型池、trim、区�
   const blank = addAiResource({ model: '' });
   const disabled = addAiResource({ model: 'gpt-normal', enabled: false });
   const noKey = addAiResource({ model: 'gpt-normal', key: '' });
-  const aggregate = aiAggregateConfig(
-    [b.id, a.id, caseDiff.id, blank.id],
-    { strategy: 'normal', failover: true }
-  );
+  const aggregate = aiAggregateConfig([b.id, a.id, caseDiff.id, blank.id], {
+    strategy: 'normal',
+    failover: true,
+  });
   const resources = [a, b, outside, caseDiff, blank, disabled, noKey];
   assert.equal(isNormalStrategy(aggregate), true);
-  assert.equal(isNormalStrategy(aiAggregateConfig([a.id], { strategy: 'weighted' })), false);
+  assert.equal(
+    isNormalStrategy(aiAggregateConfig([a.id], { strategy: 'weighted' })),
+    true,
+    '旧 weighted 按 §4 派生为 regular',
+  );
 
   assert.deepEqual(
     normalCandidates(aggregate, resources, 'gpt-normal').map((item) => item.id),
     [b.id, a.id],
-    '顺序按 modelIds，聚合外的同名资源不参与'
+    '顺序按 modelIds，聚合外的同名资源不参与',
   );
   assert.deepEqual(
     normalCandidates(aggregate, resources, '  gpt-normal  ').map((item) => item.id),
     [b.id, a.id],
-    '客户端模型名去首尾空白'
+    '客户端模型名去首尾空白',
   );
   assert.deepEqual(
     normalCandidates(aggregate, resources, 'GPT-NORMAL').map((item) => item.id),
     [caseDiff.id],
-    '大小写完全一致才匹配'
+    '大小写完全一致才匹配',
   );
   assert.ok(
     !normalCandidates(aggregate, resources, 'gpt-normal').some((item) => item.id === outside.id),
-    '聚合 modelIds 外的资源永远不参与'
+    '聚合 modelIds 外的资源永远不参与',
   );
   assertNormalCandidatesInboundErrors(aggregate, resources);
   assertNormalCandidatesUnavailable(a, blank, disabled, noKey);
@@ -3228,50 +3312,50 @@ test('normal：冷却资源排到同名候选末尾但仍会被尝试', async ()
   assert.equal(resource.id, b.id);
   assert.equal(calls.length, 2, 'A 失败后切到同名 B');
 
-  // A 已进入冷却：仍在候选里，但排在未冷却的 B 之后。
+  // A 已进入冷却：目标严格排除，不再出现在候选里。
   const ordered = normalCandidates(aggregate, [a, b], 'cool-model').map((item) => item.id);
-  assert.deepEqual(ordered, [b.id, a.id]);
+  assert.deepEqual(ordered, [b.id]);
 });
 
 async function runNormalFailoverSwitchCase(a, b, other, body, calls) {
-calls.length = 0;
-resetAiGatewayState();
-globalThis.fetch = async (url) => {
-  calls.push(String(url));
-  if (String(url).includes('a.example.com')) {
-    return jsonResponse({ error: { message: 'upstream boom' } }, 500);
-  }
-  return jsonResponse({ type: 'message', content: [] });
-};
-const failoverAggregate = aiAggregateConfig([a.id, b.id, other.id], {
-  strategy: 'normal',
-  failover: true,
-});
-const switched = await requestWithFailover(failoverAggregate, { body, stream: false });
-assert.equal(switched.resource.id, b.id);
-assert.equal(calls.length, 2);
-assert.ok(
-  calls.every((url) => !url.includes('other.example.com')),
-  '不会跨模型名回退'
-);
+  calls.length = 0;
+  resetAiGatewayState();
+  db.exec(
+    "UPDATE ai_upstream_keys SET cooldown_until = NULL, failure_count = 0, last_error_code = ''",
+  );
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    if (String(url).includes('a.example.com')) {
+      return jsonResponse({ error: { message: 'upstream boom' } }, 500);
+    }
+    return jsonResponse({ type: 'message', content: [] });
+  };
+  const failoverAggregate = aiAggregateConfig([a.id, b.id, other.id], {
+    strategy: 'normal',
+    failover: true,
+  });
+  const switched = await requestWithFailover(failoverAggregate, { body, stream: false });
+  assert.equal(switched.resource.id, b.id);
+  assert.equal(calls.length, 2);
+  assert.ok(
+    calls.every((url) => !url.includes('other.example.com')),
+    '不会跨模型名回退',
+  );
 
-calls.length = 0;
-resetAiGatewayState();
-globalThis.fetch = async (url) => {
-  calls.push(String(url));
-  return jsonResponse({ error: { message: 'bad params' } }, 400);
-};
-await assert.rejects(
-  requestWithFailover(failoverAggregate, { body, stream: false }),
-  (err) =>
-    err instanceof AiUpstreamError &&
-    err.status === 400 &&
-    err.retryable === false
-);
-assert.equal(calls.length, 1, '上游 400 立即返回，不切换同名资源');
+  calls.length = 0;
+  resetAiGatewayState();
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    return jsonResponse({ error: { message: 'bad params' } }, 400);
+  };
+  await assert.rejects(
+    requestWithFailover(failoverAggregate, { body, stream: false }),
+    (err) => err instanceof AiUpstreamError && err.status === 400 && err.retryable === false,
+  );
+  assert.equal(calls.length, 1, '上游 400 立即返回，不切换同名资源');
 }
 
-test('normal：只调用同名资源，failover=false 只尝试第一个，400 不切换', async () => {
+test('所有模式都只调用同名目标，400 不切换，其余失败继续切换', async () => {
   const a = addAiResource({ model: 'same-model', baseUrl: 'https://a.example.com' });
   const b = addAiResource({ model: 'same-model', baseUrl: 'https://b.example.com' });
   const other = addAiResource({ model: 'other-model', baseUrl: 'https://other.example.com' });
@@ -3288,7 +3372,7 @@ test('normal：只调用同名资源，failover=false 只尝试第一个，400 �
   });
   const ok = await requestWithFailover(noFailover, { body, stream: false });
   assert.equal(ok.resource.id, a.id);
-  assert.deepEqual(calls, ['https://a.example.com/v1/messages'], '成功后不再尝试下一个同名资源');
+  assert.deepEqual(calls, ['https://a.example.com/v1/messages'], '成功后不再尝试下一个同名目标');
 
   calls.length = 0;
   globalThis.fetch = async (url) => {
@@ -3297,13 +3381,17 @@ test('normal：只调用同名资源，failover=false 只尝试第一个，400 �
   };
   await assert.rejects(
     requestWithFailover(noFailover, { body, stream: false }),
-    (err) => err instanceof AiUpstreamError && err.status === 502
+    (err) => err instanceof AiUpstreamError && err.status === 502,
   );
-  assert.deepEqual(calls, ['https://a.example.com/v1/messages'], 'failover=false 只尝试第一个');
+  assert.deepEqual(
+    calls,
+    ['https://a.example.com/v1/messages', 'https://b.example.com/v1/messages'],
+    '旧 failover=false 已被忽略，仍按目标顺序切换',
+  );
   await runNormalFailoverSwitchCase(a, b, other, body, calls);
 });
 
-test('normal：failover=false 先按入站过滤端点，再取第一个同名资源', async () => {
+test('目标先按入站过滤端点，再按模式排序尝试', async () => {
   const responsesOnly = addAiResource({
     model: 'endpoint-model',
     baseUrl: 'https://responses.example.com',
@@ -3341,9 +3429,7 @@ test('normal：failover=false 先按入站过滤端点，再取第一个同名�
       inbound: 'anthropic',
     }),
     (err) =>
-      err instanceof HttpError &&
-      err.status === 400 &&
-      /Anthropic Messages 端点/.test(err.message)
+      err instanceof HttpError && err.status === 400 && /Anthropic Messages 端点/.test(err.message),
   );
   assert.equal(calls.length, 1, '没有可用端点时不请求上游');
 });
@@ -3374,10 +3460,11 @@ test('normal：聚合预算先于候选返回 429，全部模型预算阻断返�
       body: { model: 'budget-normal' },
       stream: false,
     }),
-    (err) => err instanceof HttpError && err.status === 429
+    (err) => err instanceof HttpError && err.status === 429,
   );
   assert.equal(calls, 0, '聚合预算阻断时不请求上游');
 
+  // 1a：资源级预算停止执行；同名资源仍会请求上游。
   const c = addAiResource({ model: 'budget-model-normal', budget });
   const d = addAiResource({ model: 'budget-model-normal', budget });
   const modelAggregate = aiAggregateConfig([c.id, d.id], {
@@ -3391,14 +3478,12 @@ test('normal：聚合预算先于候选返回 429，全部模型预算阻断返�
       usage: { inputTokens: 10, outputTokens: 0 },
     });
   }
-  await assert.rejects(
-    requestWithFailover(modelAggregate, {
-      body: { model: 'budget-model-normal' },
-      stream: false,
-    }),
-    (err) => err instanceof HttpError && err.status === 429
-  );
-  assert.equal(calls, 0, '同名资源全部被模型预算阻断时不跨模型');
+  const out = await requestWithFailover(modelAggregate, {
+    body: { model: 'budget-model-normal' },
+    stream: false,
+  });
+  assert.ok([c.id, d.id].includes(out.resource.id));
+  assert.equal(calls, 1, '资源级预算不再拦截');
 });
 
 test('normal：同名资源所有上游 Key 冷却时返回 503', async () => {
@@ -3425,9 +3510,9 @@ test('normal：同名资源所有上游 Key 冷却时返回 503', async () => {
         stream: false,
       }),
       (err) =>
-        err instanceof HttpError &&
+        err instanceof AiUpstreamError &&
         err.status === 503 &&
-        err.message === '模型「key-cool-model」当前没有可用上游'
+        err.message === '模型「key-cool-model」当前没有可用上游',
     );
     assert.equal(calls, 0);
   } finally {
@@ -3435,10 +3520,15 @@ test('normal：同名资源所有上游 Key 冷却时返回 503', async () => {
   }
 });
 
-test('orderCandidates 在 normal 下显式报错，避免静默按权重抽样', () => {
+test('isNormalStrategy 按派生 mode 判定：旧 normal 与 weighted 都是 regular', () => {
   const a = addAiResource();
-  assert.throws(
-    () => orderCandidates(aiAggregateConfig([a.id], { strategy: 'normal' }), [a]),
-    (err) => err instanceof HttpError && err.status === 400
+  assert.equal(isNormalStrategy(aiAggregateConfig([a.id], { strategy: 'normal' })), true);
+  assert.equal(isNormalStrategy(aiAggregateConfig([a.id], { strategy: 'weighted' })), true);
+  assert.equal(isNormalStrategy(aiAggregateConfig([a.id], { strategy: 'first' })), false);
+  assert.equal(
+    isNormalStrategy({ config: { mode: 'regular', targets: [] } }),
+    true,
+    '新 config 直接读 mode',
   );
+  assert.equal(isNormalStrategy({ config: { mode: 'primary_backup', targets: [] } }), false);
 });

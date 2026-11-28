@@ -33,7 +33,7 @@ function TaskButton({
       disabled={busy}
       onClick={onSelect}
       className={cn(
-        'flex w-full flex-col gap-0.5 rounded-sm border px-2.5 py-2 text-left transition-colors',
+        'flex min-h-11 w-full flex-col justify-center gap-0.5 rounded-sm border px-3 py-2 text-left transition-colors',
         active
           ? 'border-accent bg-accent-soft'
           : 'border-border bg-surface hover:border-border-control-hover hover:bg-surface-hover',
@@ -82,7 +82,7 @@ export function AiContextPanel({
                 key={suggestion}
                 type="button"
                 onClick={() => onSuggestion(suggestion)}
-                className="rounded-sm border border-border bg-surface-sunken px-2 py-1.5 text-left text-meta text-text-soft hover:border-border-control-hover hover:bg-surface-hover hover:text-text"
+                className="min-h-11 rounded-sm border border-border bg-surface-sunken px-3 py-2 text-left text-meta text-text-soft hover:border-border-control-hover hover:bg-surface-hover hover:text-text"
               >
                 {suggestion}
               </button>
@@ -99,9 +99,10 @@ export function AiContextPanel({
       <Button
         variant={configured ? 'secondary' : 'primary'}
         onClick={onOpenSettings}
+        size="lg"
         className="w-full"
       >
-        <Settings2 aria-hidden className="size-3.5" />
+        <Settings2 aria-hidden className="size-4" />
         AI 设置
       </Button>
     </aside>

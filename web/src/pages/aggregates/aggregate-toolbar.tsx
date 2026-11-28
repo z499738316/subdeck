@@ -1,20 +1,22 @@
-import { Plus, RefreshCw } from 'lucide-react';
-import { ConsoleBand } from '@/components/common/console-band';
+import type { ReactNode } from 'react';
+import { CheckCircle2, Database, KeyRound, Layers, RefreshCw } from 'lucide-react';
 import { FilterChip } from '@/components/common/filter-bar';
+import { PageHero } from '@/components/common/page-hero';
 import { SearchInput } from '@/components/common/search-input';
-import { StatReadout } from '@/components/common/stat-readout';
-import { SceneHeader } from '@/components/effects/scene-header';
+import { PageToolbar, StatStrip } from '@/components/common/page-toolbar';
 import { Button } from '@/components/ui/button';
-import { KIND_LABELS, type AggregateFilter } from './aggregate-model';
+import { ResourceCreateAction } from '@/pages/resources/list/resource-create-action';
+import { aggregateTypeName, KIND_LABELS, type AggregateFilter } from './aggregate-model';
 
 const FILTERS: { key: AggregateFilter; label: string }[] = [
   { key: 'all', label: '全部' },
-  { key: 'substore', label: KIND_LABELS.substore },
   { key: 'rules', label: KIND_LABELS.rules },
   { key: 'tvbox', label: KIND_LABELS.tvbox },
   { key: 'book_source', label: KIND_LABELS.book_source },
   { key: 'ai', label: KIND_LABELS.ai },
   { key: 'profile', label: KIND_LABELS.profile },
+  { key: 'file', label: KIND_LABELS.file },
+  { key: 'substore', label: KIND_LABELS.substore },
   { key: 'mcp', label: 'MCP 聚合' },
 ];
 
@@ -42,7 +44,7 @@ function KindChips({
     <div
       role="group"
       aria-label="聚合类型筛选"
-      className="sd-scroll-x flex min-w-0 gap-1 overflow-x-auto border-b border-border-soft pb-2"
+      className="sd-page-tabs mb-4 mt-0 flex min-w-0 gap-1 overflow-x-auto pb-2"
     >
       {FILTERS.map((filter) => {
         const isMcp = filter.key === 'mcp';
@@ -80,6 +82,34 @@ function statsNotice(normalState: SourceState, mcpState: SourceState): string {
   return '';
 }
 
+function statsItems(stats: AggregateStats, normalState: SourceState, mcpState: SourceState) {
+  const unavailable = normalState !== 'ready' && mcpState !== 'ready';
+  const loading = unavailable && (normalState === 'loading' || mcpState === 'loading');
+  const value = (count: number) => (loading ? '—' : unavailable ? '—' : count);
+  const hint = loading ? '加载中' : unavailable ? '统计不可用' : undefined;
+  // 有缓存只统计普通聚合：普通源未就绪时必须显示 —，不能显示假 0。
+  const cached = normalState === 'ready' ? stats.cached : '—';
+  return [
+    { key: 'aggregate-total', label: '聚合总数', icon: Layers, value: value(stats.total), hint },
+    {
+      key: 'aggregate-enabled',
+      label: '已发布',
+      icon: CheckCircle2,
+      tone: 'success' as const,
+      value: value(stats.enabled),
+      hint,
+    },
+    {
+      key: 'aggregate-protected',
+      label: '受保护',
+      icon: KeyRound,
+      value: value(stats.protected),
+      hint,
+    },
+    { key: 'aggregate-cached', label: '有缓存', icon: Database, value: cached, hint },
+  ];
+}
+
 function Stats({
   stats,
   normalState,
@@ -89,29 +119,73 @@ function Stats({
   normalState: SourceState;
   mcpState: SourceState;
 }) {
-  const unavailable = normalState !== 'ready' && mcpState !== 'ready';
-  const loading = unavailable && (normalState === 'loading' || mcpState === 'loading');
-  const value = (count: number) => (loading ? '加载中' : unavailable ? '不可用' : count);
-  // 有缓存只统计普通聚合：普通源未就绪时必须显示加载/不可用，不能显示假 0。
-  const cached =
-    normalState === 'ready' ? stats.cached : normalState === 'loading' ? '加载中' : '不可用';
   const notice = statsNotice(normalState, mcpState);
   return (
-    <div>
-      <div className="grid grid-cols-2 gap-x-4 gap-y-2 md:grid-cols-4">
-        <StatReadout label="聚合总数" value={value(stats.total)} />
-        <StatReadout label="已发布" value={value(stats.enabled)} tone="success" />
-        <StatReadout label="受保护" value={value(stats.protected)} />
-        <StatReadout label="有缓存" value={cached} />
-      </div>
-      <p className="mt-2 text-meta text-muted">
+    <div className="flex flex-col gap-2">
+      <StatStrip items={statsItems(stats, normalState, mcpState)} />
+      <p className="text-hint text-dim">
         受保护：普通聚合按已保存密钥、MCP 按有效 Token；有缓存只统计普通聚合。
       </p>
       {notice ? (
-        <p role="status" aria-live="polite" className="mt-1 text-meta text-warn">
+        <p role="status" aria-live="polite" className="text-meta text-warn">
           {notice}
         </p>
       ) : null}
+    </div>
+  );
+}
+
+function createLabel(kind: AggregateFilter): string {
+  if (kind === 'all') return '新建';
+  if (kind === 'mcp') return '新建 MCP 聚合';
+  if (kind === 'ai') return '新建 AI 聚合';
+  return `新建${aggregateTypeName(kind)}`;
+}
+
+function SearchRow({
+  kind,
+  search,
+  resultCount,
+  refreshing,
+  onSearchChange,
+  onRefresh,
+  onCreate,
+}: Pick<
+  AggregateToolbarProps,
+  'kind' | 'search' | 'resultCount' | 'refreshing' | 'onSearchChange' | 'onRefresh' | 'onCreate'
+>) {
+  return (
+    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+      <SearchInput
+        id="aggregate-search"
+        value={search}
+        onChange={onSearchChange}
+        placeholder={kind === 'ai' ? '搜索名称、slug 或说明' : '搜索名称、slug、说明或订阅'}
+      />
+      <span className="text-meta text-muted" aria-live="polite">
+        {resultCount === 'loading' ? '加载中…' : `${resultCount} 个结果`}
+      </span>
+      {kind === 'ai' ? null : (
+        <span className="text-hint text-dim">筛选与搜索会写入 URL，可直接分享。</span>
+      )}
+      <div className="ml-auto flex flex-wrap items-center gap-2 max-md:w-full max-md:justify-end">
+        <Button
+          variant="ghost"
+          size="icon-lg"
+          loading={refreshing}
+          aria-label="刷新"
+          title="刷新"
+          onClick={onRefresh}
+          data-testid="action-refresh-aggregates"
+        >
+          {refreshing ? null : <RefreshCw aria-hidden className="size-4" />}
+        </Button>
+        <ResourceCreateAction
+          onClick={onCreate}
+          label={createLabel(kind)}
+          testId="action-new-aggregate"
+        />
+      </div>
     </div>
   );
 }
@@ -125,6 +199,8 @@ export interface AggregateToolbarProps {
   resultCount: number | 'loading';
   search: string;
   refreshing: boolean;
+  /** kind=ai 时替代通用统计条；其他 kind 不渲染。 */
+  overview?: ReactNode;
   onKindChange: (kind: AggregateFilter) => void;
   onSearchChange: (value: string) => void;
   onRefresh: () => void;
@@ -140,48 +216,33 @@ export function AggregateToolbar({
   resultCount,
   search,
   refreshing,
+  overview,
   onKindChange,
   onSearchChange,
   onRefresh,
   onCreate,
 }: AggregateToolbarProps) {
+  const ai = kind === 'ai';
   return (
     <div className="flex flex-col">
-      <SceneHeader
-        variant="full"
-        index="02"
-        eyebrow="聚合配置"
-        title="聚合配置"
-        description="把资源组合成固定公开链接；密钥、缓存、发布状态与 MCP 聚合集中管理。"
-        actions={
-          <>
-            <Button variant="secondary" loading={refreshing} onClick={onRefresh}>
-              <RefreshCw aria-hidden className="size-4" />
-              刷新
-            </Button>
-            <Button variant="primary" onClick={onCreate}>
-              <Plus aria-hidden className="size-4" />
-              新建聚合
-            </Button>
-          </>
-        }
-      />
-      <ConsoleBand aria-label="聚合筛选与统计" className="flex flex-col gap-3">
-        <Stats stats={stats} normalState={normalState} mcpState={mcpState} />
-        <KindChips kind={kind} counts={counts} mcpState={mcpState} onChange={onKindChange} />
-        <div className="flex flex-wrap items-center gap-2">
-          <SearchInput
-            id="aggregate-search"
-            value={search}
-            onChange={onSearchChange}
-            placeholder="搜索名称、slug、说明或订阅"
-          />
-          <span className="text-meta text-muted" aria-live="polite">
-            {resultCount === 'loading' ? '加载中…' : `${resultCount} 个结果`}
-          </span>
-          <span className="text-meta text-muted">筛选与搜索会写入 URL，可直接分享。</span>
+      <PageHero title={ai ? 'AI 聚合' : '聚合'} />
+      <div role="toolbar" aria-label="聚合筛选与统计" className="flex flex-col">
+        <div className="mb-8">
+          {ai ? overview : <Stats stats={stats} normalState={normalState} mcpState={mcpState} />}
         </div>
-      </ConsoleBand>
+        <KindChips kind={kind} counts={counts} mcpState={mcpState} onChange={onKindChange} />
+        <PageToolbar ariaLabel="聚合搜索" className="mb-6">
+          <SearchRow
+            kind={kind}
+            search={search}
+            resultCount={resultCount}
+            refreshing={refreshing}
+            onSearchChange={onSearchChange}
+            onRefresh={onRefresh}
+            onCreate={onCreate}
+          />
+        </PageToolbar>
+      </div>
     </div>
   );
 }

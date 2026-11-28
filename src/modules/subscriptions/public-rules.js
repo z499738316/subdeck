@@ -36,24 +36,19 @@ export function createPublicRulesHandlers({
     }
   }
 
-  function sendRuleFormatContent(
-    req,
-    res,
-    { resource = null, aggregate = null, format, strategy },
-  ) {
-    const collected = aggregate ? collectRuleFormatSourcesForAggregate(aggregate) : null;
-    const sources = aggregate
-      ? collected.sources
-      : [{ content: resource.content, behavior: resource.behavior }];
-    const result = convertRuleSources(sources, { format, strategy });
+  // 规则格式只由 rules 聚合生成；资源直链已停用，不再接受资源兜底。
+  function sendRuleFormatContent(req, res, { aggregate, format, strategy }) {
+    const collected = collectRuleFormatSourcesForAggregate(aggregate);
+    const result = convertRuleSources(collected.sources, { format, strategy });
     const headers = {
-      'X-SubDeck-Mode': aggregate ? 'rules-aggregate' : 'resource',
+      'X-SubDeck-Mode': 'rules-aggregate',
       'X-SubDeck-Format': format,
       'X-SubDeck-Converted': String(result.stats.converted),
       'X-SubDeck-Skipped': String(result.stats.skipped),
     };
-    const lastModified = aggregate ? collected.lastModified : resource.updatedAt;
-    if (lastModified) headers['Last-Modified'] = new Date(lastModified).toUTCString();
+    if (collected.lastModified) {
+      headers['Last-Modified'] = new Date(collected.lastModified).toUTCString();
+    }
     sendPublicContent(req, res, result.body, result.contentType, headers);
   }
 

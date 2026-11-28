@@ -94,7 +94,7 @@ export function CheckResultDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="lg" data-testid="dialog-check-results">
+      <DialogContent size="lg" className="max-w-[840px]" data-testid="dialog-check-results">
         <DialogHeader>
           <DialogTitle>聚合检查结果 · {aggregationName}</DialogTitle>
           <DialogDescription>

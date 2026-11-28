@@ -2,16 +2,10 @@ import { HttpError } from '../../../errors.js';
 import { errText, moduleLogger } from '../../../infra/logger.js';
 import { createRunState, pruneRuns, publicRunState, runs } from './state.js';
 
-function selectRunAllCandidates(deps, subscriptions, now) {
+function selectRunAllCandidates(subscriptions) {
   const items = [];
-  let skippedRecent = 0;
   for (const subscription of subscriptions) {
     if (subscription.source === 'local' || !subscription.enabled) continue;
-    const manualAt = deps.latestUserManualCheckAt(subscription.name);
-    if (manualAt && now - Date.parse(manualAt) < deps.MANUAL_COOLDOWN_MS) {
-      skippedRecent += 1;
-      continue;
-    }
     items.push({
       name: subscription.name,
       displayName: subscription.displayName || subscription.name,
@@ -21,34 +15,27 @@ function selectRunAllCandidates(deps, subscriptions, now) {
       reason: '',
     });
   }
-  return { items, skippedRecent };
+  return { items, skippedRecent: 0 };
 }
 
-/** 手动“全部体检”：立即返回 runId，后台并发 3、总预算 90s。 */
+/**
+ * 手动“全部体检”：立即返回 runId，后台并发 3、总预算 90s。
+ * 手动不限频（2026-11-28 用户反馈）：连续发起都接受；同一订阅正在体检时由单条
+ * activeNames 409 保护，本批次会把该项记为 skipped。
+ */
 export async function startRunAllWithDeps(
   deps,
   runBatch,
   { now = Date.now(), logger = deps.notifyLogger } = {},
 ) {
-  const limit = deps.runAllLimitState(now);
-  if (limit.limited) {
-    throw new HttpError(429, '全部体检 5 分钟内只能发起一次', {
-      retryAfterSeconds: limit.retryAfterSeconds,
-      nextAllowedAt: limit.nextAllowedAt,
-    });
-  }
-  // 先写入 5 分钟限频键再 await，避免并发请求同时通过检查。
-  deps.setSetting(deps.LAST_RUN_ALL_KEY, new Date(now).toISOString());
   let subscriptions;
   try {
     subscriptions = await deps.listSubscriptionDetails();
   } catch {
-    // 引擎不可用不算一次成功发起，恢复原值允许用户重试。
-    deps.setSetting(deps.LAST_RUN_ALL_KEY, limit.lastRunAt || '');
     throw new HttpError(503, '订阅引擎未就绪，无法发起体检');
   }
 
-  const { items, skippedRecent } = selectRunAllCandidates(deps, subscriptions, now);
+  const { items, skippedRecent } = selectRunAllCandidates(subscriptions);
   pruneRuns(deps, now);
   const state = createRunState(deps, 'all', items.length, { skippedRecent, items });
   runs.set(state.runId, state);

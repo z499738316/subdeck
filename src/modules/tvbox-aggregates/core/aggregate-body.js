@@ -35,7 +35,7 @@ export async function buildTvboxAggregateBody(
       warnings: spec.warnings,
     });
   }
-  const signature = cacheSignature(spec, publicBaseUrl);
+  const signature = cacheSignature(spec, publicBaseUrl, aggregate);
   const ttlMs = spec.value.options.cacheTtl * 1000;
   const now = Date.now();
 
@@ -85,6 +85,7 @@ async function buildAggregateEntry({ aggregate, spec, signature, force, publicBa
     const result = buildTvboxIndex(spec.value, {
       resolveResource: findResourceById,
       publicBaseUrl,
+      aggregate,
     });
 
     const previous = readCache(aggregate.id);

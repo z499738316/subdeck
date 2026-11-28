@@ -1,9 +1,22 @@
+import type { CSSProperties } from 'react';
 import { ExternalLink, KeyRound, Link2, Pencil, Radar, Trash2 } from 'lucide-react';
 import type { JsonObject } from '@/lib/api-types';
-import { TypeBadge } from '@/components/common/type-badge';
-import { StatusLamp } from '@/components/common/status-lamp';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
+import { StatusLamp } from '@/components/common/status-lamp';
+import { TypeBadge } from '@/components/common/type-badge';
+import {
+  CardActions,
+  CardDesc,
+  CardHead,
+  CardMeta,
+  CardPath,
+  CardShell,
+  CardTitle,
+} from '@/components/common/card-frame';
+import { ResourceCardGrid } from '@/components/common/resource-card-grid';
+import { cardEntryStyle } from '@/components/common/card-entry';
 import {
   asCheckItem,
   checkTone,
@@ -22,113 +35,140 @@ export interface SubscriptionRowProps {
   onToggle: (subscription: SubscriptionSummary, enabled: boolean) => void;
 }
 
-function SubscriptionMeta({ subscription }: { subscription: SubscriptionSummary }) {
+/** 头部徽标 ≤3：远程/本地 → 受保护 → 停用。 */
+function SubscriptionBadges({ subscription }: { subscription: SubscriptionSummary }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta text-muted">
-      {subscription.host ? <span className="break-all">{subscription.host}</span> : null}
-      <span>流程 {subscription.processCount}</span>
-      {subscription.tag.map((tag) => (
-        <span key={tag} className="rounded-xs bg-surface-sunken px-1.5 py-0.5">
-          {tag}
-        </span>
-      ))}
-      {subscription.remark ? <span className="break-all">{subscription.remark}</span> : null}
-    </div>
+    <>
+      <TypeBadge
+        code={subscription.source === 'local' ? 'local' : 'remote'}
+        className="shrink-0 overflow-hidden"
+      />
+      {subscription.hasAccessToken ? (
+        <Badge tone="success" className="shrink-0">
+          <KeyRound aria-hidden className="size-3" />
+          受保护
+        </Badge>
+      ) : null}
+      {!subscription.enabled ? (
+        <Badge tone="neutral" className="shrink-0">
+          已停用
+        </Badge>
+      ) : null}
+    </>
   );
 }
 
-function SubscriptionActions({
+function subscriptionDesc(subscription: SubscriptionSummary): string {
+  return [
+    subscription.host,
+    `流程 ${subscription.processCount}`,
+    ...subscription.tag,
+    subscription.remark,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+function SubscriptionMeta({ check }: { check?: JsonObject }) {
+  const state = asCheckItem(check);
+  const detail = `${
+    state.latest.ttfbMs ? `TTFB ${Number(state.latest.ttfbMs)}ms` : '暂无响应记录'
+  }${state.attention.any ? ' · 需关注' : ''}`;
+  return (
+    <CardMeta title={`${state.label} · ${detail}`}>
+      <StatusLamp status={checkTone(state.status)} label={state.label} />
+      <span className="truncate">{detail}</span>
+    </CardMeta>
+  );
+}
+
+function subscriptionPath(subscription: SubscriptionSummary): string {
+  return subscription.host || (subscription.source === 'local' ? '本地订阅' : '远程订阅');
+}
+
+function SubscriptionContentActions({
   subscription,
   busy,
-  onEdit,
   onLink,
   onCheck,
-  onDelete,
 }: {
   subscription: SubscriptionSummary;
   busy: boolean;
-  onEdit: (subscription: SubscriptionSummary) => void;
   onLink: (subscription: SubscriptionSummary) => void;
   onCheck: (subscription: SubscriptionSummary) => void;
-  onDelete: (subscription: SubscriptionSummary) => void;
 }) {
+  const name = subscription.name;
   return (
-    <div className="flex flex-wrap gap-1.5 border-t border-border-soft pt-2">
-      <Button variant="ghost" size="sm" onClick={() => onEdit(subscription)}>
-        <Pencil aria-hidden className="size-3.5" />
-        编辑
+    <>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label={`链接订阅 ${name}`}
+        title="订阅链接"
+        onClick={() => onLink(subscription)}
+      >
+        <Link2 aria-hidden className="size-4" />
       </Button>
-      <Button variant="ghost" size="sm" onClick={() => onLink(subscription)}>
-        <Link2 aria-hidden className="size-3.5" />
-        链接
-      </Button>
-      <Button variant="ghost" size="sm" disabled={busy} onClick={() => onCheck(subscription)}>
-        <Radar aria-hidden className="size-3.5" />
-        体检
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label={`体检订阅 ${name}`}
+        title="体检"
+        disabled={busy}
+        onClick={() => onCheck(subscription)}
+      >
+        <Radar aria-hidden className="size-4" />
       </Button>
       {subscription.link ? (
-        <Button asChild variant="ghost" size="sm">
+        <Button asChild size="icon-sm" variant="ghost">
           <a
             href={`/sub/${String(subscription.link.slug || '')}.yaml`}
             target="_blank"
             rel="noopener noreferrer"
+            aria-label={`打开订阅 ${name}`}
+            title="打开"
           >
-            <ExternalLink aria-hidden className="size-3.5" />
-            打开
+            <ExternalLink aria-hidden className="size-4" />
           </a>
         </Button>
       ) : null}
-      <Button
-        variant="danger-outline"
-        size="sm"
-        className="sm:ml-auto"
-        onClick={() => onDelete(subscription)}
-      >
-        <Trash2 aria-hidden className="size-3.5" />
-        删除
-      </Button>
-    </div>
+    </>
   );
 }
 
-function SubscriptionRowHeader({
+function SubscriptionDangerActions({
   subscription,
-  busy,
-  onToggle,
+  onEdit,
+  onDelete,
 }: {
   subscription: SubscriptionSummary;
-  busy: boolean;
-  onToggle: (subscription: SubscriptionSummary, enabled: boolean) => void;
+  onEdit: (subscription: SubscriptionSummary) => void;
+  onDelete: (subscription: SubscriptionSummary) => void;
 }) {
+  const visibleName = summaryTitle(subscription);
   return (
-    <div className="flex items-start justify-between gap-2">
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <TypeBadge code={subscription.source === 'local' ? 'local' : 'remote'} />
-          {subscription.hasAccessToken ? (
-            <span className="inline-flex items-center gap-1 text-meta text-success">
-              <KeyRound aria-hidden className="size-3" />
-              受保护
-            </span>
-          ) : null}
-          {!subscription.enabled ? (
-            <span className="rounded-xs border border-border-strong px-1 text-meta text-muted">
-              已停用
-            </span>
-          ) : null}
-        </div>
-        <h3 className="mt-1 truncate text-body font-semibold text-text">
-          {summaryTitle(subscription)}
-        </h3>
-        <p className="break-all font-mono text-meta text-muted">{subscription.name}</p>
-      </div>
-      <Switch
-        checked={subscription.enabled}
-        disabled={busy}
-        aria-label={subscription.enabled ? '停用订阅' : '启用订阅'}
-        onCheckedChange={(checked) => onToggle(subscription, checked === true)}
-      />
-    </div>
+    <>
+      <Button
+        variant="danger-outline"
+        size="icon-sm"
+        aria-label={`删除订阅 ${subscription.name}`}
+        title={`删除订阅 ${visibleName}`}
+        onClick={() => onDelete(subscription)}
+      >
+        <Trash2 aria-hidden className="size-4" />
+      </Button>
+      <Button
+        variant="secondary"
+        size="sm"
+        className="max-xl:w-10 max-xl:px-0"
+        aria-label={`编辑订阅 ${subscription.name}`}
+        title={`编辑订阅 ${visibleName}`}
+        onClick={() => onEdit(subscription)}
+      >
+        <Pencil aria-hidden className="size-3.5" />
+        <span className="max-xl:sr-only">编辑</span>
+      </Button>
+    </>
   );
 }
 
@@ -141,31 +181,52 @@ function SubscriptionRow({
   onCheck,
   onDelete,
   onToggle,
-}: SubscriptionRowProps) {
-  const state = asCheckItem(check);
+  style,
+}: SubscriptionRowProps & { style?: CSSProperties }) {
+  const title = summaryTitle(subscription);
+  const desc = subscriptionDesc(subscription);
   return (
-    <article
-      className="flex min-w-0 flex-col gap-2 rounded-sm border border-border-soft bg-surface p-3"
-      aria-label={`订阅 ${subscription.name}`}
+    <CardShell
+      label={`订阅 ${subscription.name}`}
+      testId={`subscription-card-${subscription.name}`}
+      kind="subscription"
+      style={style}
+      container
     >
-      <SubscriptionRowHeader subscription={subscription} busy={busy} onToggle={onToggle} />
-      <SubscriptionMeta subscription={subscription} />
-      <div className="flex flex-wrap items-center justify-between gap-2 text-meta text-muted">
-        <StatusLamp status={checkTone(state.status)} label={state.label} />
-        <span>
-          {state.latest.ttfbMs ? `TTFB ${Number(state.latest.ttfbMs)}ms` : '暂无响应记录'}
-          {state.attention.any ? ' · 需关注' : ''}
-        </span>
-      </div>
-      <SubscriptionActions
-        subscription={subscription}
-        busy={busy}
-        onEdit={onEdit}
-        onLink={onLink}
-        onCheck={onCheck}
-        onDelete={onDelete}
+      <CardHead
+        left={<SubscriptionBadges subscription={subscription} />}
+        right={
+          <Switch
+            hitArea="card"
+            checked={subscription.enabled}
+            disabled={busy}
+            aria-label={subscription.enabled ? '停用订阅' : '启用订阅'}
+            onCheckedChange={(checked) => onToggle(subscription, checked === true)}
+          />
+        }
       />
-    </article>
+      <CardTitle title={title}>{title}</CardTitle>
+      <CardPath title={subscriptionPath(subscription)}>{subscriptionPath(subscription)}</CardPath>
+      <CardDesc title={desc || undefined}>{desc || '暂无来源信息'}</CardDesc>
+      <SubscriptionMeta check={check} />
+      <CardActions
+        left={
+          <SubscriptionContentActions
+            subscription={subscription}
+            busy={busy}
+            onLink={onLink}
+            onCheck={onCheck}
+          />
+        }
+        right={
+          <SubscriptionDangerActions
+            subscription={subscription}
+            onEdit={onEdit}
+            onDelete={onDelete}
+          />
+        }
+      />
+    </CardShell>
   );
 }
 
@@ -189,8 +250,8 @@ export function SubscriptionList({
   onToggle: (subscription: SubscriptionSummary, enabled: boolean) => void;
 }) {
   return (
-    <div className="flex flex-col gap-2">
-      {items.map((subscription) => (
+    <ResourceCardGrid testId="subscriptions-grid">
+      {items.map((subscription, index) => (
         <SubscriptionRow
           key={subscription.name}
           subscription={subscription}
@@ -201,8 +262,9 @@ export function SubscriptionList({
           onCheck={onCheck}
           onDelete={onDelete}
           onToggle={onToggle}
+          style={cardEntryStyle(index)}
         />
       ))}
-    </div>
+    </ResourceCardGrid>
   );
 }

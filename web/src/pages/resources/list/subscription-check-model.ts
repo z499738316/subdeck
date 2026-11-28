@@ -15,6 +15,8 @@ export interface SubscriptionExpireView {
   daysLeft: number | null;
   noExpiry: boolean;
   stale: boolean;
+  /** API 的到期时间戳（毫秒）；0/未知时为 null 或 0。 */
+  value: number | null;
 }
 
 export interface SubscriptionLatestView {
@@ -142,6 +144,7 @@ function itemOf(raw: unknown): SubscriptionCheckView {
       daysLeft: numOrNull(expire.daysLeft),
       noExpiry: bool(expire.noExpiry),
       stale: bool(expire.stale),
+      value: numOrNull(expire.value),
     },
     attention: {
       any: bool(attention.any),
@@ -199,8 +202,31 @@ export function expireText(item: SubscriptionCheckView): string {
   return `${expire.daysLeft} 天后到期`;
 }
 
+function pad2(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+/** 卡片事实区用的本地到期日期（YYYY/MM/DD）；title 用 expireText 给相对天数。 */
+export function expireDateText(item: SubscriptionCheckView): string {
+  const { expire } = item;
+  if (expire.noExpiry) return '永久有效';
+  if (expire.value === null || expire.value <= 0) return '未知';
+  const date = new Date(expire.value);
+  if (Number.isNaN(date.getTime())) return '未知';
+  return `${date.getFullYear()}/${pad2(date.getMonth() + 1)}/${pad2(date.getDate())}`;
+}
+
 export function ttfbText(item: SubscriptionCheckView): string {
   const value = item.ttfb.median ?? item.ttfb.recent;
   if (value === null || value <= 0) return '—';
   return `${Math.round(value)} ms`;
+}
+
+/** 「全部」列表搜索：同时匹配可见名称、内部标识与 host（不区分大小写）；内部标识不展示。 */
+export function subscriptionMatchesQuery(item: SubscriptionCheckView, query: string): boolean {
+  const keyword = query.trim().toLowerCase();
+  if (!keyword) return true;
+  return [item.displayName, item.name, item.host].some((value) =>
+    value.toLowerCase().includes(keyword),
+  );
 }

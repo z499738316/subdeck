@@ -43,7 +43,7 @@ export function TvboxDetailDialog({
   const detail = useTvboxDetail(open ? runId : null);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="xl" data-testid="dialog-tvbox-detail">
+      <DialogContent size="xl" className="max-w-[1080px]" data-testid="dialog-tvbox-detail">
         <DialogHeader>
           <DialogTitle>TVBox 体检详情</DialogTitle>
           <DialogDescription>批次 {runId || '—'} · 进行中会自动刷新</DialogDescription>

@@ -1,4 +1,8 @@
-import { createAggregateMembers, createAggregateMemberChanges } from './members.js';
+import {
+  aiAggregateModeLabel,
+  createAggregateMembers,
+  createAggregateMemberChanges,
+} from './members.js';
 import { createAggregateConfigSnapshots, createAggregateOptionsSnapshot } from './snapshots.js';
 import { aggregateUpdateAudit } from './update.js';
 
@@ -117,6 +121,7 @@ export function createAggregateAudit(deps) {
     ...deps,
     membersFor,
     aggregateModelWeights,
+    aiAggregateModeLabel,
     ...createAggregateMemberChanges(deps),
     ...createAggregateConfigSnapshots({ ...deps, aggregateModelWeights }),
     ...createAggregateOptionsSnapshot(),

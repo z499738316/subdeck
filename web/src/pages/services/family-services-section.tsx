@@ -25,6 +25,47 @@ function FamilyStatusPagePanel({ data }: { data: ReturnType<typeof useFamilyData
   );
 }
 
+function FamilyReadouts({
+  ready,
+  summary,
+}: {
+  ready: boolean;
+  summary: ReturnType<typeof useFamilyData>['summary'];
+}) {
+  const items = [
+    { key: 'total', label: '家庭服务', value: summary.total, tone: 'text-text' },
+    { key: 'online', label: '在线', value: summary.counts.online, tone: 'text-success' },
+    {
+      key: 'error',
+      label: '异常',
+      value: summary.counts.error,
+      hint: `离线 ${summary.counts.offline}`,
+      tone: 'text-danger',
+    },
+    { key: 'disabled', label: '停用', value: summary.counts.disabled, tone: 'text-text' },
+  ];
+  return (
+    <dl
+      aria-label="家庭服务读数"
+      className="mb-4 grid grid-cols-2 gap-px overflow-hidden rounded-sm border border-border-soft bg-border-soft lg:grid-cols-4"
+    >
+      {items.map((item) => (
+        <div key={item.key} className="min-w-0 bg-surface p-3">
+          <dt className="truncate text-hint text-muted">{item.label}</dt>
+          <dd
+            className={`mt-1 truncate font-mono text-[28px] font-semibold leading-[1.1] tabular-nums lg:text-[32px] ${item.tone}`}
+          >
+            {ready ? item.value : '—'}
+          </dd>
+          {item.hint && ready ? (
+            <dd className="mt-0.5 truncate text-hint text-dim">{item.hint}</dd>
+          ) : null}
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 export function FamilyServicesSection() {
   const data = useFamilyData();
   const dialogs = useFamilyDialogs();
@@ -51,10 +92,11 @@ export function FamilyServicesSection() {
     ? (updateMutation.variables?.service.id ?? null)
     : null;
 
+  const summaryReady = Boolean(data.statusQuery.data);
+  const summary = data.summary;
   return (
-    <div className="flex flex-col gap-3" data-testid="family-services">
-      <FamilyStatusPagePanel data={data} />
-      <SectionPanel title="家庭服务" meta={familySummaryMeta(data.summary)}>
+    <div className="flex flex-col gap-6" data-testid="family-services">
+      <SectionPanel title="家庭服务" meta={familySummaryMeta(summary)}>
         <FamilyToolbar
           probeEnabled={probeEnabled}
           probePending={probeMutation.isPending}
@@ -64,6 +106,7 @@ export function FamilyServicesSection() {
           onCheckAll={() => checkAllMutation.mutate()}
           onCreate={() => dialogs.openEditor(null)}
         />
+        <FamilyReadouts ready={summaryReady} summary={summary} />
         <FamilyServiceList
           items={data.list.items}
           loading={data.listQuery.isPending}
@@ -73,6 +116,7 @@ export function FamilyServicesSection() {
           actions={actions}
         />
       </SectionPanel>
+      <FamilyStatusPagePanel data={data} />
       <FamilyOverlays
         dialogs={dialogs}
         deleting={deleteMutation.isPending}

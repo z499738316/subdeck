@@ -4,7 +4,9 @@
  */
 export const DEFAULT_SUBSCRIPTION_UA = 'clash.meta/v1.19.33';
 export const PROBE_TIMEOUT_MS = 10 * 1000;
-export const MANUAL_COOLDOWN_MS = 5 * 60 * 1000;
+// 手动体检不限频（2026-11-28 用户反馈）；同一订阅仍由 activeNames 409 并发保护。
+// 自动体检按 intervalHours 独立调度，不读该值。
+export const MANUAL_COOLDOWN_MS = 0;
 export const RUN_ALL_BUDGET_MS = 90 * 1000;
 export const AUTO_INITIAL_DELAY_MS = 60 * 1000;
 export const AUTO_TICK_MS = 60 * 1000;
@@ -12,6 +14,7 @@ export const CONCURRENCY = 3;
 export const HISTORY_LIMIT = 100;
 export const HISTORY_DAYS = 90;
 export const RUN_STATE_TTL_MS = 10 * 60 * 1000;
+/** 历史设置键：手动限频已移除（2026-11-28），仅保留键名供旧数据识别。 */
 export const LAST_RUN_ALL_KEY = 'subscription_check_all_started_at';
 export const LAST_AUTO_KEY = 'subscription_check_auto_last_at';
 

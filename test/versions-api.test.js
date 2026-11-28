@@ -17,12 +17,16 @@ let base = '';
 let cookie = '';
 let serverLog = '';
 let rawResource = null;
+let rawFileAggregateId = 0;
 let syncResource = null;
 let aiResource = null;
 let retentionResource = null;
 
 const USERNAME = 'versionstest';
 const PASSWORD = 'versions-password-123';
+// 公开出口是 file 聚合（资源直链已停用），路径在创建聚合时固定 slug。
+const RAW_FILE_PATH = '/raw/api-raw-file.txt';
+const RETENTION_FILE_PATH = '/raw/api-retention-file.txt';
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -96,7 +100,10 @@ async function login() {
     body: { username: USERNAME, password: PASSWORD },
   });
   assert.equal(result.response.status, 200, result.text);
-  cookie = result.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
+  cookie = result.response.headers
+    .getSetCookie()
+    .map((item) => item.split(';')[0])
+    .join('; ');
 }
 
 async function api(pathname, { method = 'GET', body, auth = true } = {}) {
@@ -144,7 +151,10 @@ test.before(async () => {
     body: { username: USERNAME, password: PASSWORD },
   });
   assert.equal(setup.response.status, 201, setup.text);
-  cookie = setup.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
+  cookie = setup.response.headers
+    .getSetCookie()
+    .map((item) => item.split(';')[0])
+    .join('; ');
 });
 
 test.after(async () => {
@@ -214,10 +224,28 @@ async function assertRawVersionCreateAndPublicLink() {
   assert.deepEqual(created.data.warnings, []);
   rawResource = created.data.resource;
   assert.equal(rawResource.revision, 1);
+  assert.equal(Object.hasOwn(rawResource, 'publicPath'), false);
+  assert.equal(Object.hasOwn(rawResource, 'accessToken'), false);
 
-  const noToken = await publicGet('/raw/api-raw.txt');
+  // 资源不再直接发布：通过 file 聚合观察版本变化对公开内容的影响。
+  const aggregate = await api('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: 'API 通用文件聚合',
+      slug: 'api-raw-file',
+      kind: 'file',
+      config: { format: 'raw', resourceIds: [rawResource.id] },
+      accessToken: 'raw-access-secret',
+    },
+  });
+  assert.equal(aggregate.response.status, 201, aggregate.text);
+  rawFileAggregateId = aggregate.data.aggregate.id;
+
+  const oldResourcePath = await publicGet('/raw/api-raw.txt?token=raw-access-secret');
+  assert.equal(oldResourcePath.response.status, 404, '资源直链必须 404');
+  const noToken = await publicGet(RAW_FILE_PATH);
   assert.equal(noToken.response.status, 404);
-  const firstPublic = await publicGet('/raw/api-raw.txt?token=raw-access-secret');
+  const firstPublic = await publicGet(`${RAW_FILE_PATH}?token=raw-access-secret`);
   assert.equal(firstPublic.response.status, 200);
   assert.equal(firstPublic.text, 'alpha\nbeta\n');
   const etag1 = firstPublic.response.headers.get('etag');
@@ -279,12 +307,12 @@ async function assertRawVersionChangedSave(same, etag1) {
   assert.equal(list2.data.currentVersionNo, 2);
   assert.equal(list2.data.items[0].source, 'manual');
   const v2 = list2.data.items[0];
-  const secondPublic = await publicGet('/raw/api-raw.txt?token=raw-access-secret');
+  const secondPublic = await publicGet(`${RAW_FILE_PATH}?token=raw-access-secret`);
   assert.equal(secondPublic.text, 'alpha\nGamma\n');
   const etag2 = secondPublic.response.headers.get('etag');
   assert.notEqual(etag2, etag1);
   // 未变化时 ETag/304 仍按现有公开契约工作。
-  const notModified = await fetch(`${base}/raw/api-raw.txt?token=raw-access-secret`, {
+  const notModified = await fetch(`${base}${RAW_FILE_PATH}?token=raw-access-secret`, {
     headers: { 'if-none-match': etag2 },
   });
   assert.equal(notModified.status, 304);
@@ -293,7 +321,7 @@ async function assertRawVersionChangedSave(same, etag1) {
 
 async function assertRawVersionDiff(v1, v2) {
   const diff = await api(
-    `/api/resources/${rawResource.id}/versions/diff?from=${v1.id}&to=${v2.id}`
+    `/api/resources/${rawResource.id}/versions/diff?from=${v1.id}&to=${v2.id}`,
   );
   assert.equal(diff.response.status, 200, diff.text);
   assert.equal(diff.data.identical, false);
@@ -304,13 +332,13 @@ async function assertRawVersionDiff(v1, v2) {
   assert.equal(diff.response.headers.get('cache-control'), 'no-store');
 
   const reverse = await api(
-    `/api/resources/${rawResource.id}/versions/diff?from=${v2.id}&to=${v1.id}`
+    `/api/resources/${rawResource.id}/versions/diff?from=${v2.id}&to=${v1.id}`,
   );
   assert.equal(reverse.response.status, 400);
   assert.equal(reverse.data.error.code, 'invalid_range');
 
   const crossDiff = await api(
-    `/api/resources/${rawResource.id}/versions/diff?from=${v1.id}&to=999999`
+    `/api/resources/${rawResource.id}/versions/diff?from=${v1.id}&to=999999`,
   );
   assert.equal(crossDiff.response.status, 404);
   assert.equal(crossDiff.data.error.code, 'version_not_found');
@@ -349,10 +377,10 @@ async function assertRawVersionRestoreFlow(v1, changed) {
 }
 
 async function assertRawVersionRestoredPublicAndNoChange(v1, restored, etag1) {
-  const restoredPublic = await publicGet('/raw/api-raw.txt?token=raw-access-secret');
+  const restoredPublic = await publicGet(`${RAW_FILE_PATH}?token=raw-access-secret`);
   assert.equal(restoredPublic.text, 'alpha\nbeta\n');
   assert.equal(restoredPublic.response.headers.get('etag'), etag1);
-  const stillProtected = await publicGet('/raw/api-raw.txt');
+  const stillProtected = await publicGet(RAW_FILE_PATH);
   assert.equal(stillProtected.response.status, 404);
 
   const noChange = await api(`/api/resources/${rawResource.id}/versions/${v1.id}/restore`, {
@@ -375,7 +403,12 @@ async function assertRawVersionFinalListAndDelete() {
   assert.equal(deleted.response.status, 200, deleted.text);
   const afterDelete = await api(`/api/resources/${rawResource.id}/versions`);
   assert.equal(afterDelete.response.status, 404);
+  // 旧资源直链 404；资源删除后 file 聚合全部成员不可用 → 502（聚合本身仍存在）。
   assert.equal((await publicGet('/raw/api-raw.txt?token=raw-access-secret')).response.status, 404);
+  assert.equal((await publicGet(`${RAW_FILE_PATH}?token=raw-access-secret`)).response.status, 502);
+  assert.equal((await publicGet(RAW_FILE_PATH)).response.status, 404);
+  const aggregate = await api(`/api/aggregates/${rawFileAggregateId}`);
+  assert.equal(aggregate.response.status, 200);
 }
 
 test('AC-D6-02 手动同步接口：冲突/无来源/不存在均不产生版本，伪造来源按 manual', async () => {
@@ -515,7 +548,7 @@ async function createAiResourceFixture() {
   const list1 = await api(`/api/resources/${aiResource.id}/versions`);
   assert.equal(list1.data.total, 1);
   assert.equal(list1.data.items[0].source, 'ai');
-  assert.deepEqual(list1.data.items[0].aiFlags, { allowPrivate: false, requiresAuth: true });
+  assert.deepEqual(list1.data.items[0].aiFlags, { allowPrivate: true, requiresAuth: true });
   assert.equal(list1.text.includes('sk-api-secret-key'), false);
   assert.equal(list1.text.includes('x-api-key'), false);
 }
@@ -558,10 +591,18 @@ async function assertNonAiOriginSaveStaysManual(saved) {
 
 async function assertAiOriginDiff(list2, list3) {
   const diff = await api(
-    `/api/resources/${aiResource.id}/versions/diff?from=${list2.data.items[1].id}&to=${list3.data.items[0].id}`
+    `/api/resources/${aiResource.id}/versions/diff?from=${list2.data.items[1].id}&to=${list3.data.items[0].id}`,
   );
   assert.equal(diff.response.status, 200, diff.text);
-  assert.deepEqual(diff.data.fields.map((field) => field.key), ['model']);
+  // 2026-11-26 契约：model 是上游名、mappings 是对外名；旧客户端只提交 model 时
+  // 映射默认同名，因此兼容镜像 model 与模型列表都变化，不再抑制改名 diff。
+  assert.deepEqual(
+    diff.data.fields.map((field) => field.key),
+    ['model', 'models'],
+  );
+  const modelsField = diff.data.fields.find((field) => field.key === 'models');
+  assert.equal(modelsField.oldValue, '1 个：gpt-4o → gpt-4o（Chat）');
+  assert.equal(modelsField.newValue, '1 个：gpt-4.2 → gpt-4.2（Chat）');
   assert.deepEqual(diff.data.lines, []);
   assert.equal(diff.data.redaction.applied, false);
 }
@@ -573,7 +614,7 @@ test('AC-D6-01 版本写入失败时保存仍成功并返回 warning，日志无
        BEFORE INSERT ON resource_versions
      BEGIN
        SELECT RAISE(ABORT, 'TEST_SECRET_SQL_MESSAGE');
-     END;`
+     END;`,
   );
   conn.close();
   const versionsBefore = await api(`/api/resources/${syncResource.id}/versions`);
@@ -634,12 +675,15 @@ async function runUrlUserInfoRedactionTest() {
         },
       ],
       null,
-      2
+      2,
     );
   }
   const allSecrets = Object.values(secrets);
 
-  const { resourceId, updated, v1, v2 } = await createUserInfoResourceFixture(bookContent, allSecrets);
+  const { resourceId, updated, v1, v2 } = await createUserInfoResourceFixture(
+    bookContent,
+    allSecrets,
+  );
   await assertUserInfoDiffRedacted(resourceId, v1, v2, allSecrets);
   await assertUserInfoRestoreConflictRedacted(resourceId, v1, updated, allSecrets);
   await assertUserInfoRestoreMissingRedacted(resourceId, updated, allSecrets);
@@ -677,17 +721,12 @@ async function createUserInfoResourceFixture(bookContent, allSecrets) {
 }
 
 async function assertUserInfoDiffRedacted(resourceId, v1, v2, allSecrets) {
-  const diff = await api(
-    `/api/resources/${resourceId}/versions/diff?from=${v1.id}&to=${v2.id}`
-  );
+  const diff = await api(`/api/resources/${resourceId}/versions/diff?from=${v1.id}&to=${v2.id}`);
   assert.equal(diff.response.status, 200, diff.text);
   for (const secret of allSecrets) {
     assert.equal(diff.text.includes(secret), false, `diff 原始响应泄漏 ${secret}`);
   }
-  assert.ok(
-    diff.text.includes('https://••••@example.com/api?token=••••&api_key=••••'),
-    diff.text
-  );
+  assert.ok(diff.text.includes('https://••••@example.com/api?token=••••&api_key=••••'), diff.text);
   assert.ok(diff.text.includes('https://••••@second.example.com/feed?key=••••'), diff.text);
 }
 
@@ -719,7 +758,9 @@ async function assertUserInfoRestoreMissingRedacted(resourceId, updated, allSecr
 async function assertUserInfoCorruptPayloadRedacted(resourceId, v1, updated, allSecrets) {
   // 密文损坏：422 响应同样不得回显 payload 中的 URL。
   const conn = new Database(dbPath);
-  conn.prepare('UPDATE resource_versions SET payload_encrypted = ? WHERE id = ?').run('broken', v1.id);
+  conn
+    .prepare('UPDATE resource_versions SET payload_encrypted = ? WHERE id = ?')
+    .run('broken', v1.id);
   conn.close();
   const corrupt = await api(`/api/resources/${resourceId}/versions/${v1.id}/restore`, {
     method: 'POST',
@@ -757,9 +798,7 @@ test('AC-D6-06 非数字资源/版本 ID 返回 400 invalid_parameter，数字�
   const missingResource = await api('/api/resources/999999/versions');
   assert.equal(missingResource.response.status, 404);
   assert.equal(missingResource.data.error.code, 'resource_not_found');
-  const missingDiff = await api(
-    `/api/resources/${resourceId}/versions/diff?from=1&to=999999`
-  );
+  const missingDiff = await api(`/api/resources/${resourceId}/versions/diff?from=1&to=999999`);
   assert.equal(missingDiff.response.status, 404);
   assert.equal(missingDiff.data.error.code, 'version_not_found');
   const missingRestore = await api(`/api/resources/${resourceId}/versions/999999/restore`, {
@@ -796,7 +835,7 @@ async function assertFailedVersionSaveKeepsContent(resourceId, revision) {
        BEFORE INSERT ON resource_versions
      BEGIN
        SELECT RAISE(ABORT, 'revert version failure');
-     END;`
+     END;`,
   );
   conn.close();
   let savedB;
@@ -925,6 +964,16 @@ async function createRetentionResourceWithVersions() {
   });
   assert.equal(created.response.status, 201, created.text);
   retentionResource = created.data.resource;
+  const aggregate = await api('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: 'API 保留策略文件聚合',
+      slug: 'api-retention-file',
+      kind: 'file',
+      config: { format: 'raw', resourceIds: [retentionResource.id] },
+    },
+  });
+  assert.equal(aggregate.response.status, 201, aggregate.text);
   let revision = retentionResource.revision;
   for (let i = 2; i <= 16; i += 1) {
     const save = await api(`/api/resources/${retentionResource.id}`, {
@@ -951,8 +1000,11 @@ async function assertRetentionCleanupAfterLowering() {
   assert.equal(cleaned.data.total, 10);
   assert.equal(cleaned.data.items[0].versionNo, 16);
   assert.equal(cleaned.data.currentVersionNo, 16);
-  assert.equal(cleaned.data.items.every((item) => item.versionNo > 6), true);
-  const publicContent = await publicGet('/raw/api-retention.txt');
+  assert.equal(
+    cleaned.data.items.every((item) => item.versionNo > 6),
+    true,
+  );
+  const publicContent = await publicGet(RETENTION_FILE_PATH);
   assert.equal(publicContent.response.status, 200);
   assert.equal(publicContent.text, 'content-16\n');
 }
@@ -980,9 +1032,9 @@ test('AC-D6-08 重复启动幂等，版本与保留设置保留', async () => {
   assert.equal(aiAfter.data.currentVersionNo, aiBefore.data.currentVersionNo);
   assert.deepEqual(
     aiAfter.data.items.map((item) => item.versionNo),
-    aiBefore.data.items.map((item) => item.versionNo)
+    aiBefore.data.items.map((item) => item.versionNo),
   );
-  assert.deepEqual(aiAfter.data.items[0].aiFlags, { allowPrivate: false, requiresAuth: true });
+  assert.deepEqual(aiAfter.data.items[0].aiFlags, { allowPrivate: true, requiresAuth: true });
 
   const settings = await api('/api/settings');
   assert.equal(settings.data.settings.versionRetentionCount, 50);
@@ -998,6 +1050,6 @@ test('AC-D6-08 重复启动幂等，版本与保留设置保留', async () => {
   const list = await api(`/api/resources/${retentionResource.id}/versions?pageSize=200`);
   assert.equal(list.data.currentVersionNo, 17);
   assert.equal(list.data.items[0].summary.mode, 'lines');
-  const publicContent = await publicGet('/raw/api-retention.txt');
+  const publicContent = await publicGet(RETENTION_FILE_PATH);
   assert.equal(publicContent.text, 'after-restart\n');
 });

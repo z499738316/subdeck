@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { renderWithProviders } from '@/test/utils';
 import SettingsPage from './settings-page';
 import { makeSettingsResponse } from './settings-fixtures';
 
-const apiMocks = vi.hoisted(() => ({ settings: vi.fn() }));
+const apiMocks = vi.hoisted(() => ({ settings: vi.fn(), me: vi.fn() }));
 
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
 vi.mock('./settings-section-content', () => ({
@@ -35,10 +35,18 @@ beforeEach(() => {
   vi.clearAllMocks();
   sessionStorage.clear();
   apiMocks.settings.mockResolvedValue(makeSettingsResponse());
+  apiMocks.me.mockResolvedValue({
+    authenticated: true,
+    initialized: true,
+    version: '2.6.0-test',
+    username: 'admin',
+    icpNumber: '',
+    policeNumber: '',
+  });
 });
 
 describe('设置页分区导航', () => {
-  it('默认打开 01 服务与集成，并支持 6 个分区导航', async () => {
+  it('默认打开服务与集成，并支持 6 个无序号的分区导航', async () => {
     const user = userEvent.setup();
     renderWithProviders(
       <>
@@ -50,17 +58,24 @@ describe('设置页分区导航', () => {
 
     expect(await screen.findByTestId('section-mock')).toHaveTextContent('service');
     expect(screen.getByTestId('location')).toHaveTextContent('/settings');
+    expect(screen.getByRole('heading', { level: 1, name: '设置' })).toBeInTheDocument();
     const cases = [
-      ['02 通知', 'notify'],
-      ['03 AI 计费', 'ai-billing'],
-      ['04 AI 预算', 'ai-budget'],
-      ['05 外观与安全', 'appearance'],
-      ['06 关于', 'about'],
-      ['01 服务与集成', 'service'],
+      ['通知', 'notify'],
+      ['AI 计费', 'ai-billing'],
+      ['AI 预算', 'ai-budget'],
+      ['外观与安全', 'appearance'],
+      ['关于', 'about'],
+      ['服务与集成', 'service'],
     ] as const;
     for (const [label, section] of cases) {
-      await user.click(screen.getByRole('button', { name: new RegExp(label) }));
+      await user.click(screen.getByRole('button', { name: new RegExp(`^${label}`) }));
       await waitFor(() => expect(screen.getByTestId('section-mock')).toHaveTextContent(section));
+    }
+
+    // 2.6.0 §7.10：分区导航标签不再带「01 」序号。
+    const nav = screen.getByTestId('settings-nav');
+    for (const button of within(nav).getAllByRole('button')) {
+      expect(button.textContent).not.toMatch(/^0[1-6]\s/);
     }
   });
 
@@ -79,28 +94,30 @@ describe('设置页分区导航', () => {
 });
 
 describe('设置页双栏滚动', () => {
-  it('渲染独立滚动的右栏与固定左菜单，切换分区只回顶右栏', async () => {
+  it('≥1200 才双栏；右栏独立滚动、左菜单满高，切换分区只回顶右栏', async () => {
     const user = userEvent.setup();
     renderWithProviders(<SettingsPage />, { route: '/settings' });
     expect(await screen.findByTestId('section-mock')).toHaveTextContent('service');
 
     const pane = screen.getByTestId('settings-pane');
     const nav = screen.getByTestId('settings-nav');
-    expect(pane.className).toContain('min-[1024px]:overflow-y-auto');
-    expect(pane.className).toContain('min-[1024px]:overscroll-contain');
+    expect(pane.className).toContain('min-[1200px]:overflow-y-auto');
+    expect(pane.className).toContain('min-[1200px]:overscroll-contain');
     expect(pane.className).toContain('[scrollbar-gutter:stable]');
-    expect(nav.className).toContain('sticky');
-    expect(nav.className).toContain('min-[1024px]:h-full');
-    expect(nav.className).toContain('min-[1024px]:overflow-y-auto');
+    expect(pane.className).not.toContain('min-[1024px]');
+    expect(nav.className).toContain('min-[1200px]:static');
+    expect(nav.className).toContain('min-[1200px]:h-full');
+    expect(nav.className).toContain('min-[1200px]:overflow-y-auto');
+    expect(nav.className).not.toContain('min-[1024px]');
 
     pane.scrollTop = 320;
-    await user.click(screen.getByRole('button', { name: /02 通知/ }));
+    await user.click(screen.getByRole('button', { name: /^通知/ }));
     await waitFor(() => expect(screen.getByTestId('section-mock')).toHaveTextContent('notify'));
     expect(pane.scrollTop, '切换分区后右栏回顶，窗口位置不变').toBe(0);
     expect(screen.getByTestId('settings-workspace').className).toContain(
-      'min-[1024px]:grid-cols-[208px_minmax(0,1fr)]',
+      'min-[1200px]:grid-cols-[240px_minmax(0,1fr)]',
     );
-    expect(screen.getByTestId('page-settings').className).toContain('min-[1024px]:overflow-hidden');
+    expect(screen.getByTestId('page-settings').className).toContain('min-[1200px]:overflow-hidden');
   });
 });
 
@@ -116,7 +133,7 @@ describe('设置页历史导航与回落', () => {
     );
 
     expect(await screen.findByTestId('section-mock')).toHaveTextContent('service');
-    await user.click(screen.getByRole('button', { name: /02 通知/ }));
+    await user.click(screen.getByRole('button', { name: /^通知/ }));
     await waitFor(() => expect(screen.getByTestId('section-mock')).toHaveTextContent('notify'));
     expect(screen.getByTestId('location')).toHaveTextContent('?section=notify');
 

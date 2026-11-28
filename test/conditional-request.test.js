@@ -100,7 +100,10 @@ test.before(async () => {
     body: { username: 'condtest', password: 'cond-password-123' },
   });
   assert.equal(setup.response.status, 201, setup.text);
-  cookie = setup.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
+  cookie = setup.response.headers
+    .getSetCookie()
+    .map((item) => item.split(';')[0])
+    .join('; ');
 });
 
 test.after(async () => {
@@ -175,8 +178,21 @@ async function createConditionalRequestResource() {
     content: 'DOMAIN-SUFFIX,cond.example,PROXY\n',
     enabled: true,
   });
-  assert.equal(resource.publicPath, '/rules/proxy/cond-rules.list');
-  const publicPath = resource.publicPath;
+  // 资源直链已停用：条件请求行为在规则聚合公开路径上验证。
+  assert.equal(Object.hasOwn(resource, 'publicPath'), false);
+  assert.equal((await publicGet('/rules/proxy/cond-rules.list')).status, 404);
+  const aggregate = await api('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: '条件请求规则聚合',
+      slug: 'cond-rules-agg',
+      kind: 'rules',
+      config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
+      ruleIds: [resource.id],
+    },
+  });
+  assert.equal(aggregate.response.status, 201, aggregate.text);
+  const publicPath = '/rules/proxy/cond-rules-agg.list';
 
   const first = await publicGet(publicPath);
   assert.equal(first.status, 200);
@@ -234,12 +250,12 @@ async function assertConditionalRequestBehavior(resource, publicPath, etag) {
   assert.equal((await publicGet(publicPath, { 'if-none-match': newEtag })).status, 304);
 }
 
-test('公开资源：弱 ETag/多值/通配 304，错误值 200，内容变化新 ETag，304 头完整', async () => {
+test('公开聚合：弱 ETag/多值/通配 304，错误值 200，内容变化新 ETag，304 头完整', async () => {
   const { resource, publicPath, etag } = await createConditionalRequestResource();
   await assertConditionalRequestBehavior(resource, publicPath, etag);
 });
 
-test('鉴权与 404 优先于 304：错误 token、停用资源、未知路径均 404', async () => {
+async function createSecretAggregateFixture() {
   const secret = await createResource({
     name: '条件请求密钥规则',
     slug: 'cond-secret',
@@ -249,10 +265,30 @@ test('鉴权与 404 优先于 304：错误 token、停用资源、未知路径�
     format: 'text',
     interval: 86400,
     content: 'DOMAIN-SUFFIX,secret.example,PROXY\n',
+    // 资源 accessToken 输入被忽略；token 只配置在聚合上。
     accessToken: 'cond-secret-value',
     enabled: true,
   });
-  const publicPath = secret.publicPath;
+  const aggregate = await api('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: '条件请求密钥聚合',
+      slug: 'cond-secret-agg',
+      kind: 'rules',
+      config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
+      ruleIds: [secret.id],
+      accessToken: 'cond-secret-value',
+    },
+  });
+  assert.equal(aggregate.response.status, 201, aggregate.text);
+  return { aggregate, publicPath: '/rules/proxy/cond-secret-agg.list' };
+}
+
+async function assertSecretAggregateAccess(publicPath, aggregate) {
+  // 旧资源直链即使带旧 token 也 404。
+  for (const query of ['', '?token=cond-secret-value', '?token=wrong-token']) {
+    assert.equal((await publicGet(`/rules/proxy/cond-secret.list${query}`)).status, 404, query);
+  }
 
   assert.equal((await publicGet(publicPath)).status, 404);
   const authorized = await publicGet(`${publicPath}?token=cond-secret-value`);
@@ -263,32 +299,38 @@ test('鉴权与 404 优先于 304：错误 token、停用资源、未知路径�
 
   assert.equal(
     (await publicGet(`${publicPath}?token=wrong-token`, { 'if-none-match': etag })).status,
-    404
+    404,
   );
   assert.equal((await publicGet(publicPath, { 'if-none-match': etag })).status, 404);
 
-  const disabled = await api(`/api/resources/${secret.id}`, {
-    method: 'PUT',
-    body: { enabled: false },
+  const disabled = await api(`/api/aggregates/${aggregate.json.aggregate.id}/enabled`, {
+    method: 'PATCH',
+    body: { enabled: false, revision: aggregate.json.aggregate.revision },
   });
   assert.equal(disabled.response.status, 200, disabled.text);
   assert.equal(
     (await publicGet(`${publicPath}?token=cond-secret-value`, { 'if-none-match': etag })).status,
-    404
+    404,
   );
+}
 
+async function assertNoConditionalForUnknownAndApi() {
   assert.equal(
     (await publicGet('/rules/proxy/no-such-resource.list', { 'if-none-match': '*' })).status,
-    404
+    404,
   );
-
-  // /api/* 不引入 ETag/304。
   const apiResponse = await fetch(`${base}/api/auth/me`, {
     headers: { 'if-none-match': '*' },
   });
   assert.notEqual(apiResponse.status, 304);
   assert.match(apiResponse.headers.get('cache-control') || '', /no-store/);
   await apiResponse.text();
+}
+
+test('鉴权与 404 优先于 304：错误 token、停用聚合、旧资源路径均 404', async () => {
+  const { aggregate, publicPath } = await createSecretAggregateFixture();
+  await assertSecretAggregateAccess(publicPath, aggregate);
+  await assertNoConditionalForUnknownAndApi();
 });
 
 async function createConditionalStatusPage() {
@@ -342,10 +384,13 @@ async function assertConditionalStatusPageHeaders({ serviceId, token, publicPath
   // 错误/缺失 token 即使 ETag 正确也必须 404。
   assert.equal(
     (await publicGet('/status/cond-status?token=wrong-token', { 'if-none-match': etag })).status,
-    404
+    404,
   );
   assert.equal((await publicGet('/status/cond-status', { 'if-none-match': etag })).status, 404);
-  assert.equal((await publicGet('/status/other-status?token=x', { 'if-none-match': etag })).status, 404);
+  assert.equal(
+    (await publicGet('/status/other-status?token=x', { 'if-none-match': etag })).status,
+    404,
+  );
 
   const head = await publicGet(publicPath, { 'if-none-match': `W/${etag}` }, 'HEAD');
   assert.equal(head.status, 304);

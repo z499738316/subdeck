@@ -1,43 +1,44 @@
 ---
 version: alpha
 name: Subdeck
-description: Subdeck 订阅聚合与 AI 网关管理台的设计契约；深色 Graphite & Copper 为默认，浅色 Steel 为第二主题。
+description: Subdeck 订阅聚合与 AI 聚合管理台的设计契约；深色 Graphite Cyan 为默认，浅色 Steel Cyan 为第二主题；2.6.0 起采用参考 FastNet 的浮动玻璃菜单卡 + 顶栏品牌胶囊 + 会话 pill 标签 + 右侧大面板内容壳。
 status: current
 owner: ui
-updated: 2026-11-13
+updated: 2026-11-27
 canonical_for: ["design"]
 supersedes: []
 colors:
-  primary: "#e2915f"
-  primary-strong: "#f3b58f"
-  on-primary: "#1b120c"
+  primary: "#35e4ff"
+  primary-strong: "#7defff"
+  on-primary: "#04161e"
   on-danger: "#1b120c"
-  bg: "#0e1013"
-  surface: "#15181c"
-  surface-raised: "#1c2025"
-  surface-sunken: "#090b0d"
-  text: "#eceef0"
-  text-soft: "#c6cbd1"
-  muted: "#99a1aa"
-  border-soft: "#717b86"
-  border-control: "#8b95a2"
-  info: "#7cb7e8"
+  bg: "#050913"
+  surface: "#0a1524"
+  surface-raised: "#0e1c2e"
+  surface-sunken: "#040a12"
+  text: "#eff7ff"
+  text-soft: "#bdc9d9"
+  muted: "#8fa3bc"
+  border-soft: "#223a58"
+  border-control: "#56718f"
+  info: "#6cb6ff"
   success: "#63d29a"
   warn: "#efc25c"
   danger: "#f2777f"
   danger-strong: "#ff5c66"
-  focus: "#f5b489"
+  focus: "#7defff"
   particle: "transparent"
   spotlight: "transparent"
 typography:
-  body: { fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif", fontSize: 13px, fontWeight: 400, lineHeight: 1.55 }
-  body-lg: { fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif", fontSize: 14px, fontWeight: 400, lineHeight: 1.5 }
-  title-sm: { fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif", fontSize: 16px, fontWeight: 600, lineHeight: 1.35 }
-  meta: { fontFamily: "ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace", fontSize: 11px, fontWeight: 400, lineHeight: 1.35 }
+  body: { fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif", fontSize: 15px, fontWeight: 400, lineHeight: 1.6 }
+  body-lg: { fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif", fontSize: 16px, fontWeight: 400, lineHeight: 1.55 }
+  title-sm: { fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif", fontSize: 18px, fontWeight: 600, lineHeight: 1.35 }
+  meta: { fontFamily: "ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace", fontSize: 13px, fontWeight: 400, lineHeight: 1.4 }
 rounded:
-  sm: 8px
-  lg: 14px
-  xl: 18px
+  sm: 10px
+  md: 12px
+  lg: 18px
+  xl: 20px
 spacing:
   breakpoint-sm: 390px
   breakpoint-md: 720px
@@ -47,33 +48,33 @@ spacing:
   space-2: 8px
   space-3: 12px
   space-4: 16px
-  control-sm: 28px
-  control-md: 34px
-  control-lg: 40px
+  control-sm: 32px
+  control-md: 36px
+  control-lg: 44px
   control-mobile: 44px
-  card-h: 232px
-  card-h-md: 240px
-  card-desc-h: 42px
-  card-actions-h: 49px
-  card-actions-h-lg: 45px
-  band-overlap: 16px
-  band-overlap-md: 24px
+  card-min-h: 260px
+  card-min-h-md: 280px
+  card-pad: 16px
+  card-pad-md: 24px
+  card-actions-h: 48px
+  layout-sidebar: 260px
+  layout-rail: 76px
 components:
-  card:
+  page-hero:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.text}"
-    rounded: "{rounded.lg}"
-    padding: "{spacing.space-3}"
-    height: "{spacing.card-h}"
-  card-head:
+    rounded: "{rounded.sm}"
     height: "{spacing.control-lg}"
-  card-title:
+    padding: "{spacing.space-3}"
+  page-header:
     typography: "{typography.title-sm}"
     textColor: "{colors.text}"
-  card-desc:
-    typography: "{typography.body}"
-    textColor: "{colors.muted}"
-    height: "{spacing.card-desc-h}"
+    rounded: "{rounded.sm}"
+  card:
+    backgroundColor: "{colors.surface-raised}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.md}"
+    padding: "{spacing.card-pad}"
   card-actions:
     height: "{spacing.card-actions-h}"
   button-primary:
@@ -91,7 +92,7 @@ components:
   badge:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.primary}"
-    rounded: 6px
+    rounded: "{rounded.md}"
     padding: 6px
   dialog:
     backgroundColor: "{colors.surface-raised}"
@@ -108,17 +109,19 @@ components:
 
 ## Overview
 
-Subdeck 是给技术用户长期使用的自托管控制台：信息密度高、操作明确、状态可信。视觉气质是冷静的钢蓝/石墨底加克制的铜色强调，不是营销页。默认深色（Graphite & Copper），浅色（Steel）为第二主题；两套主题共用语义 token。
+Subdeck 是给技术用户长期使用的自托管订阅与 AI 聚合控制台：信息密度高、操作明确、状态可信。2.6.0 壳层 v3 参考 FastNet Stream Console 的「左侧浮动菜单卡 + 右侧大面板」：深色蓝黑画布 + 青蓝主色，浅色浅钢蓝画布 + 近白玻璃；菜单卡、顶栏、标签条、页脚使用玻璃 chrome，内容卡用渐变 + 描边 + 阴影。颜色、字体、圆角、阴影、组件全部由 Subdeck 自有 token 与 React 19 + shadcn/Radix 实现；不引入 Vue/Element/若依/Yudao 的代码、组件、CSS、类名、iframe 或运行时依赖。
 
-界面应让人感到整齐、安静、可预期：卡片外框尺寸统一，内容按类型差异化；动效只做氛围和反馈，不承载信息；窄屏优先保证可读和可点。
+界面应让人感到整齐、安静、可预期：菜单卡固定位置、内容列宽度可预期、卡片同行等高；动效只做反馈，不承载信息；窄屏优先保证可读和可点。参考优秀后台的版式与密度，不做逐像素复刻。
 
 ## Colors
 
-- **Primary**：深色铜色 `#e2915f`，浅色钢蓝 `#1f5c96`；只用于主操作、当前选中、关键强调。`primary-strong` 用于 hover/强调，`on-primary` 用于主色实底上的文字。
-- **Info / Success / Warn / Danger**：语义状态色；`danger` 用于文字/描边，`danger-strong` 只用于实底危险按钮。状态不得只靠颜色，必须配文字或图标。
-- **Surface 层级**：`bg` → `surface` → `surface-raised` → `surface-sunken` 用明度区分层级，不靠重阴影。
-- **Border**：`border-soft` 用于普通分隔，`border-control` 用于输入/按钮边框；深浅语义不对称是已接受设计，同一层级必须同 token。
-- **Theme-only**：`particle`/`spotlight` 深色为 `transparent`（不启用特效），浅色为半透明色调；`--color-bg-grid`、`--sd-border-card` 只按用途引用，不进入 token 映射。
+- **Primary**：深色青蓝 `#35e4ff`，浅色深青 `#0a5f75`；只用于主操作、当前选中、关键强调。`primary-strong` 用于 hover/强调，`on-primary` 用于主色实底上的文字。主色实底按钮用 `accent-fill`（深 `#1fc8e6` / 浅 `#0e7490`）。
+- **Info / Success / Warn / Danger**：语义状态色；`danger` 用于文字/描边，`danger-strong` 只用于实底危险按钮。`warn` 保留琥珀，只作语义警示，不得当作品牌色。状态不得只靠颜色，必须配文字或图标。
+- **Surface 层级**：深色画布 `bg` 更深、卡片 `surface` 提亮、`surface-raised` 再提亮、`surface-sunken` 为凹层；浅色为浅钢蓝画布 + 近白卡片，不使用纯白大表面。
+- **Border**：`border-soft`（深色=卡片细边、浅色=装饰边）用于普通分隔，`border-control` 用于输入/按钮边框；同一层级必须同 token。
+- **侧栏玻璃卡**：`--color-sidebar-bg/border/text/muted/hover/active/active-text/accent` 两套主题各自定义；深色 `rgba(8,16,30,.88)`、浅色 `rgba(250,253,255,.80)`；文字/弱文字对实底 ≥4.5:1。
+- **铜色禁用**：`#e2915f`/`#f3b58f`/`#9a6244`/`#fff3e8`/`rgba(226,145,95)` 不得出现在主题、组件、首帧。
+- **旧特效 token**：`particle`/`spotlight` 深色与浅色均为 `transparent`，只作兼容保留；壳与页面不再消费。
 
 ### Theme Mapping
 
@@ -126,121 +129,119 @@ YAML `colors` 记录默认深色值；浅色覆盖如下，`docs:check` 校验�
 
 | token | dark | light |
 | --- | --- | --- |
-| primary | #e2915f | #1f5c96 |
-| primary-strong | #f3b58f | #174a7a |
-| on-primary | #1b120c | #f4f9ff |
+| primary | #35e4ff | #0a5f75 |
+| primary-strong | #7defff | #074c5e |
+| on-primary | #04161e | #f2fdff |
 | on-danger | #1b120c | #f4f9ff |
-| bg | #0e1013 | #dfeaf6 |
-| surface | #15181c | #e9f1f9 |
-| surface-raised | #1c2025 | #eef4fb |
-| surface-sunken | #090b0d | #d4e2ef |
-| text | #eceef0 | #17222e |
-| text-soft | #c6cbd1 | #2b3a4a |
-| muted | #99a1aa | #43566b |
-| border-soft | #717b86 | #cfdce9 |
-| border-control | #8b95a2 | #5d748b |
-| info | #7cb7e8 | #0b6b70 |
+| bg | #050913 | #dbe8f2 |
+| surface | #0a1524 | #f0f8ff |
+| surface-raised | #0e1c2e | #f5faff |
+| surface-sunken | #040a12 | #cfe0ee |
+| text | #eff7ff | #10222f |
+| text-soft | #bdc9d9 | #2a3f52 |
+| muted | #8fa3bc | #435a6e |
+| border-soft | #223a58 | #cfdfec |
+| border-control | #56718f | #5d748b |
+| info | #6cb6ff | #1d5f9e |
 | success | #63d29a | #176743 |
 | warn | #efc25c | #7a5200 |
 | danger | #f2777f | #ae1f2d |
 | danger-strong | #ff5c66 | #8d1622 |
-| focus | #f5b489 | #174a7a |
-| particle | transparent | rgba(40, 96, 160, 0.22) |
-| spotlight | transparent | rgba(205, 230, 255, 0.12) |
+| focus | #7defff | #0a5f75 |
+| particle | transparent | transparent |
+| spotlight | transparent | transparent |
 
 ## Typography
 
-系统 UI 字体优先，中文回退 PingFang SC / Microsoft YaHei / Noto Sans CJK SC；等宽只用于路径、slug、标签和大写元信息。字号阶梯 11–32px，正文 13px，大正文 14px，标题 16px，元信息 11px。
+系统 UI 字体优先，中文回退 PingFang SC / Microsoft YaHei / Noto Sans CJK SC；等宽只用于路径、slug、标签和元信息。字号阶梯 10–36px：正文 15px/1.6，大正文 16px，卡片标题 18px/600，分区标题 22px/600，统计数值 32px（≥1200 36px）/600，元信息 13px，弱提示 12px；菜单标题 14px/600、描述 12px、分组标题 11px mono、品牌副行 10px mono。
 
-- 正文 400；标签 500；标题 600；仅页面主标题/展示数字可用 700。同一视图最多 3 种字重，不用字重替代层级。
-- 路径、公开地址、slug 单行截断并保留 `title`；11px 小字若不用 mono，使用 `--text-meta` + `--font-sans`，不新增 token。
+- 字重只保留 400/500/600；数字用 600，不用 700 装饰。同一视图最多 3 种字重。
+- 页面只允许一个 `h1`；列表页 `h1` 仅 sr-only，编辑器/详情用可见 `PageHeader`。不恢复大号 PageHero 标题。
+- 路径、公开地址、slug 单行截断并保留 `title`；描述最多 2 行。
 
 ## Layout
 
-- 内容最大宽 1280px，编辑器 1680px，正文 760px；侧栏 236px、收起栏 72px、顶栏 52px；移动底部导航 60px。
-- 断点固定 `390 / 720 / 900 / 1200`；1440 是宽屏验收视口，不新增断点。390 单列，720 起双列，900 起三列/侧栏，1200 起四列；用 `minmax` + `gap`，不写死列宽。
-- 间距基数 4px，半档 2px；页面 gutter 32/24/16px；卡片内边距 12px（<720）/16px（≥720）。
-- 卡片：<720 高 232px，≥720 高 240px；头部 40px、描述槽 42px、操作槽 49px（<900）/45px（≥900）；场景带叠压 16px（<720）/24px（≥720）。上述几何只允许用 `--sd-*` token。
-- 控件：桌面 28/34/40px，移动 44px；40/44px 是命中区验收底线。`--tap-min: 40px` 由 Button/Switch 消费（`<900` 的 40px 命中区）；命中区必须是可点击元素自身的盒子（伪元素不算），增大部分用等量负 margin 抵消，视觉、悬停底色与焦点环留在内层本体上。
-- `z-sticky: 10`；`z-dialog: 60`。
+- 应用壳（≥1200）：浮动菜单卡 `left 24 / top 120 / bottom 64`、宽 260（收起 76）、圆角 16；顶栏 64、标签条 40、内容左偏移 292/108；固定页脚 48 从内容左缘开始。
+- 900–1199：恒 rail 76 浮动卡（left 16、top 120、bottom 64），内容左偏移 100；<900 无菜单卡：顶栏 64 + 标签条 48 + 底部导航 64 + 内容末尾静态页脚（最小高 56）。
+- 内容最大宽 1600px，编辑器 1760px，正文 820px；页面 gutter 与上下 padding 统一 16px（390–1440）。
+- 断点固定 `390 / 720 / 900 / 1200`；1440 是宽屏验收视口，不新增断点。390 单列，720 起双列，900 起三列/rail，1200 起三列封顶（不出现第 4 列）。
+- 卡片：自动高度 + 最小高 260（<720）/280（≥720），内边距 16/24，槽位间距 16/24，操作条 48；同行等高由 grid `items-stretch` 保证，骨架同最小高。
+- 控件：桌面 32/36/44px，移动 44px；40/44px 是命中区验收底线。`--tap-min: 40px` 由 Button/Switch 消费（`<900` 的 40px 命中区）；命中区必须是可点击元素自身的盒子（伪元素不算），增大部分用等量负 margin 抵消。
+- 界面间距只用 8 的倍数：8/16/24/32/40/48；12 只用于控件内部（图标与文字）。
+- `z-sticky: 10`，页脚 15，菜单卡 20，标签条 25，顶栏 30，弹窗 60。
+- 壳层几何由 `--layout-shell-inset/-width/-gap` 与 `--layout-shell`（三者之和）驱动；内容、顶栏、标签条、桌面页脚、整包保存条统一用 `--layout-shell`，不写死 76/260。菜单卡开合瞬时切换，不做宽度动画。
 
 ## Elevation & Depth
 
-用层叠表面 + 克制阴影表达层级，不用大面积玻璃/发光。`surface-sunken` 是凹层（页面底、输入框），`surface` 是普通卡片，`surface-raised` 是弹窗/浮层。边框始终存在，不能只靠阴影分层。
+用层叠表面 + 克制阴影表达层级；玻璃（backdrop blur）只用于壳层 chrome（菜单卡 18px、顶栏/标签条/页脚 12px），内容卡不使用模糊。`surface-sunken` 是凹层（表头/输入/代码），壳面板 18px 用渐变 + 1px 描边 + `shadow-panel-deep`，内容卡 12px 用顶光渐变 + `shadow-card`，内嵌井 10px 用半透明底 + 细边、无阴影。卡片 hover 上浮 2px 并换 `shadow-card-hover`；下拉/气泡用 `shadow-pop`，弹窗用 `shadow-modal`。
 
-shadow-panel: inset 0 1px 0 rgba(236,238,240,.04), 0 1px 2px rgba(0,0,0,.36)
-shadow-modal: 0 24px 64px rgba(0,0,0,.6)
+shadow-panel: inset 0 1px 0 rgba(236, 245, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.45)
+shadow-modal: 0 32px 88px rgba(0, 0, 0, 0.7)
 
-浅色覆盖：`shadow-panel` = `inset 0 1px 0 rgba(255,255,255,.32), 0 1px 2px rgba(23,42,64,.07), 0 2px 8px rgba(23,42,64,.05)`；`shadow-modal` = `0 28px 72px rgba(15,32,52,.18), 0 8px 24px rgba(15,32,52,.1)`。深色更黑、更扩散；浅色更淡、带冷色。
+浅色覆盖：`shadow-panel` = `inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 1px 2px rgba(20, 55, 85, 0.06)`；`shadow-modal` = `0 32px 88px rgba(15, 32, 52, 0.22), 0 10px 28px rgba(15, 32, 52, 0.12)`。
+
+- 菜单卡使用 `shadow-shell`；页面左上青蓝 `--sd-halo` 与右上蓝 `--sd-glow` 双径向光晕为静态背景。
+- 不使用发光、彩色阴影、大面积 accent 渐变；悬停只在 `@media (hover:hover)` 生效，`prefers-reduced-motion` 关闭位移与过渡。
+- 不支持 `backdrop-filter` 时菜单卡用 `--sd-shell-solid`、chrome 用 `--sd-chrome-solid`，阴影保留、模糊关闭。
 
 ## Shapes
 
-- 卡片 14px（`radius-lg`），弹窗 18px（`radius-xl`），输入/按钮 8px（`radius-sm`），Badge 6px 方角 mono 标签（不是胶囊），pill 才用 999px。
-- 同一视图最多两种圆角语义（容器大圆角 + 控件小圆角）；不要在同一层级混用 6/8/12/14。
-- 场景头与内容之间的 16/24px 叠压由 `--sd-band-overlap` 控制，不得在页面写死。
+- 控件/Badge 小圆角 8–10px（`radius-xs`/`radius-sm`），卡片/筛选卡 12px（`radius-md`），壳面板/空态 18px（`radius-lg`），弹窗 20px（`radius-xl`），浮动菜单卡 16px（`radius-shell`），内嵌井 10px。
+- 同一视图最多三种圆角语义：壳卡/面板大圆角、内容卡中圆角、控件/井小圆角。
 
 ## Components
 
-- **CardShell**：资源/聚合/MCP 列表卡唯一外框，固定高度、固定槽位、固定操作区；内部结构为 `CardHead` / `CardTitle` / `CardPath` / `CardDesc` / `CardMeta` / `CardActions`。内容可按类型替换，但不得撑高外框；长文本单行/两行截断。
-- **Button**：主按钮实底 `primary`；次按钮表面底 + 边框；危险操作默认红字/红边，实底危险按钮用 `danger-strong`。高度 28/34/40/44 四档，默认 `md` 34px；`<900` 的 sm/md 抬到 40px，lg 为 44px。
-- **Switch**：轨道 36×20；根节点 = 命中区，默认形态 `<900` 为 40×40（负 margin 抵消，≥900 贴合轨道），卡片内 `hitArea="card"` 在所有宽度为 40×40；焦点环画在轨道上；视觉尺寸与命中区分离，不得只靠视觉尺寸。
-- **Input**：凹面底、1px 边框；聚焦用 `focus` 色 2px 轮廓；错误态用 danger 边框 + 文本，不只变色。
-- **Badge**：6px 方角、mono、uppercase、`text-meta`；用于状态/类型，不堆叠超过 3 个。
-- **Dialog**：raised 面、18px 圆角、modal 阴影；header/body 内边距 20×16，footer 20×12；移动端全宽 + 安全区。
-- **EmptyState**：实底 `surface` 面板；空态粒子必须在其四周可见（宿主提升到页面/列表层，面板 `max-w-[640px] mx-auto`）。
-- **例外**：`AiCardShell` 是 AI 助手内嵌套卡（12px 圆角、左侧 2px accent、自动高度），不复用列表卡外框；MCP server 卡是独立 `CARD_SHELL` 体系，不与资源/聚合卡强行统一。
+- **浮动菜单卡（ShellCard）**：`fixed`、inset/宽/圆角/内边距走 token，玻璃 18 + `shadow-shell`；内含导航滚动区与 40 高版本条。品牌不在卡内。
+- **菜单项（NavItem）**：56 高、10 圆角、图标方块 34、标题 14/600 + 描述 12、计数 chip 22×18；激活为渐变底 + 1px 青边 + 3px 左侧青条 + 图标/文字变色；rail 只留 34 图标与计数圆点 + tooltip。
+- **顶栏**：64 高玻璃头，底部 1px 渐变淡出分隔；左侧品牌胶囊 44 高（28 BrandMark + 两行），随后折叠、面包屑、主题/账号（40 命中）。移动顶栏保留品牌标记/返回与当前页名。
+- **会话标签**：容器通栏透明、无底边；与内容同列的 pill（32 / 移动 40）、激活 accent-soft + 青边 + 字重；切换/关闭/键盘/上限行为不变。
+- **PageHero**：紧凑操作栏（2026-11-27 用户反馈）。不渲染 eyebrow、IconPod、大标题、描述或 `sd-hero` 背景卡；保留 sr-only `h1#page-title`，右侧放操作（新建/刷新）与可选 meta（版本 chip）。
+- **PageHeader**：30/34 标题 + 一行说明 + 右侧操作；详情/编辑器用 `back` 返回链接，类型徽标与状态 chip 放 `titleAddon`。
+- **CardShell**：资源/聚合/MCP 列表卡唯一外框，12 圆角 + 顶光渐变 + `shadow-card`，自动高度 + 最小高 260/280 + 同行等高；内部槽位 `CardHead` / `CardTitle` / `CardPath` / `CardDesc` / `CardFacts` / `CardMeta` / `CardActions`；图标座 28–56、状态 chip 28、事实区 2–3 项（缺项省略，每项为 10 井）。
+- **StatStrip**：4 卡（390 2×2）；tile 为 10 井 + 顶部 2px tone 线 + label 13 + 数值 32/36 + hint 12；`variant="plain"` 置于面板内去边去阴影。
+- **PageToolbar / FilterBar**：12 卡、顶光渐变、1px 边框、16 padding，收拢搜索/筛选 chips/视图切换/刷新/结果数。
+- **PageTabs**：路由类型页签（`nav` + `aria-current`），44 高、项 40、图标 18、计数 chip；390 横向滚动。
+- **DataTable**：18 壳面板、表头 48 sunken、行 48（dense 44）、正文 15（dense 14）、单元格 12×16；<900 卡片化或横滚；`caption`/`aria-sort`。
+- **SectionPanel / SectionNav**：18 壳面板（渐变 + `sd-panel-border` + 深阴影）、header 64（dense 52）用 `sd-panel-header`、标题 22、body 24（dense 16）；SectionNav ≥1200 竖排 240、项 44。
+- **Button**：主按钮实底 `accent-fill` + `on-accent`；次按钮表面底 + 边框；危险操作默认红字/红边，实底危险按钮用 `danger-strong`。高度 32/36/44/44 四档。
+- **Switch**：轨道 40×22；根节点 = 命中区；卡片内 `hitArea="card"` 在所有宽度为 40×40；焦点环画在轨道上。
+- **Input**：凹面底、1px 边框、10 圆角；聚焦用 `focus` 色 2px 轮廓；错误态用 danger 边框 + 文字，不只变色。
+- **Badge / StatusChip**：Badge 8px 方角、`text-meta`、中文类型名；StatusChip 28 高、dot 6、soft 底 + 28% 边、文本必填；单卡徽标 ≤2，单行胶囊 ≤3。
+- **Dialog**：raised 面、20px 圆角、modal 阴影；sm 480 / md 640 / lg 840 / xl 1080 / full 1240；header/body/footer 72/24/72；移动端全屏 + 安全区。
+- **空态**：18 面板 max 560、padding 48/32、IconPod 56 + 标题 20 + 一句说明 + 一个动作；列表空态不再放新建按钮，创建入口统一在页头。
+- **例外**：AI 助手内嵌 `AiCardShell`（14 圆角、左侧 2px accent）与 MCP server 卡不复用列表卡外框；内容卡不套内容卡。
 
-## Do's and Don'ts
+## Motion & Effects
 
-- Do 用语义 token；除 `tokens.css` 与首屏兜底外不写 hex。
-- Do 保持卡片外框等高；长文本截断并保留 `title`。
-- Do 在浅色 + ≥900px + 非 reduced-motion + 非低端设备才启用粒子/聚光/漂移/视差；深色只保留静态铜光晕。
-- Do 保证 WCAG AA；状态同时用文字/图标表达；保留 40/44px 命中区、可见 focus、键盘可达。
-- Don't 用动效承载信息或无限循环干扰阅读。
-- Don't 在页面/组件写死 16/24/232/240 等卡片几何；用 `--sd-*` token。
-- Don't 混用多套圆角/阴影/字重制造层级；先调表面和间距。
-- Don't 把 `AiCardShell` 当列表卡复用，也不要把列表卡塞进 AI 助手卡内。
-- Don't 导出 DESIGN 替换 `tokens.css`；`tokens.css` 是运行时唯一值来源。
+- 壳与页面不再运行粒子、聚光、漂移、视差、canvas、rAF 循环；背景光晕与玻璃为静态。
+- 保留：press 100ms、hover/fast 120ms、base 160ms、enter 200ms、exit 160ms、route-progress 320ms；只动 `transform`/`opacity`。
+- 菜单 hover/激活 120–160ms 背景/边框/颜色，不做位移；侧栏展开/收起瞬时；卡片 hover 160ms；页面进入 `sd-page-enter` 200ms（<720 160ms）；弹窗/Toast 200/160ms。
+- `prefers-reduced-motion: reduce`：所有过渡/动画 0ms；卡片不位移；骨架改为静态色块。
 
-## Motion & Effects (Extension)
+## Accessibility
 
-- 时长：press 100ms、fast 120ms、base 160ms、enter 200ms、exit 160ms、route-progress 320ms；只动 `transform`/`opacity`。
-- 缓动：`ease-out` / `ease-enter` / `ease-exit` / `ease-in-out`；环境循环只允许 `sd-scene-drift` 28s alternate。
-- 四道门槛：浅色 + `min-width: 900px` + `prefers-reduced-motion: no-preference` + 非低端（`hardwareConcurrency<=4`、`deviceMemory<=4`、`saveData` 任一命中即关闭）。
-- 粒子：最多 48，30fps 上限，DPR≤2，页面隐藏暂停，canvas `aria-hidden`，卸载取消 rAF/observer；运行时颜色唯一来源是 `--sd-particle`（`warm-particles.tsx` 只读该 token）。
-- 聚光：仅 fine pointer；事件委托 + rAF 写 CSS 变量，不 setState；指针离开/滚动后不得残留干扰阅读的光斑。
-- 深色：不跑粒子/聚光/漂移/视差，只保留静态铜光晕；reduced-motion/低端：全部关闭，保留静态暖色背景，不得出现 canvas 或持续 rAF。
+- 正文对比度 ≥4.5:1，大字 ≥3:1；两套主题都测。深色实底 danger 按钮用 `--color-on-danger`。
+- 所有图标按钮有 `aria-label`（含对象名）；卡片用 `article` + `aria-label`；错误 `role="alert"`；骨架 `role="status"`/`aria-busy`。
+- 键盘顺序与视觉一致：Skip → 顶栏品牌 → 折叠（≥1200）→ 面包屑 → 主题 → 账号 → 会话标签 → 菜单项 → 主内容；焦点环 ≥2px、不被裁切；`<900` 命中区 ≥40×40，桌面图标按钮 ≥28×28。
+- 状态不只靠颜色：状态 chip 有文字，健康条旁有“健康 X/Y”，菜单激活有左条 + 底色 + 图标 + 文字。
+- 动效不承载信息；`prefers-reduced-motion` 下无环境循环；闪烁不超过 3Hz。
 
 ## Breakpoints & Viewports (Extension)
 
-| 视口 | 列数/布局 | 场景头 | 卡片高 | 操作槽 | gutter |
-| --- | --- | --- | --- | --- | --- |
-| 390 | 单列、底部导航 | 128/88 | 232 | 49 | 16 |
-| 720 | 双列 | 144/96 | 240 | 49 | 16 |
-| 900 | 三列/侧栏 | 144/96 | 240 | 45 | 24 |
-| 1200 | 三列、内容最大宽生效 | 144/96 | 240 | 45 | 24 |
-| 1440 | 内容 1280 居中 | 144/96 | 240 | 45 | 24 |
+| 视口 | 壳 | 列表 | 编辑器/表单 | 弹窗/表格 |
+| --- | --- | --- | --- | --- |
+| 390 | 顶栏 64 + 标签条 48 + 底栏 64；静态页脚 56；无菜单卡 | 单列；卡片 260；统计 2×2 | 全屏；单列 | 全屏；footer 固定 |
+| 720 | 同 390；gutter 16 | 2 列；卡片 280 | 全屏或近全屏；字段 2 列 | 居中弹窗；表格可横滚 |
+| 900 | rail 卡 76（left 16、top 120、bottom 64）+ 顶栏 64 + 标签条 40；内容左 100 | 2 列；统计 4 列 | sticky 头 | 弹窗 840/1080 |
+| 1200 | 菜单卡 260（可收起 76，left 24）；内容左 292/108；gutter 16 | 3 列；数值 36 | 两栏字段；设置双栏 | full 1240；编辑器 1760 |
+| 1440 | 同 1200，内容居中；面板 308→1424（1116） | 3 列（不出现第 4 列） | 编辑器 max 1760 | full 1240 |
 
 1440 不是断点，是宽屏验收视口；1200 与 1440 信息密度一致，不出现横向溢出。
-
-## Card Anatomy (Extension)
-
-- 六个固定槽位：头部（40px，标题 + 类型/状态）、路径（mono 单行）、描述（42px，两行截断）、元信息、操作区（贴底）、可选进度/错误条。
-- 同一网格内卡片等高、等宽；骨架与真实卡同高；卡片高度 232（<720）/240（≥720）。
-- 操作区左右分组：左侧危险/次要操作，右侧主操作/Switch；`flex-wrap: nowrap`，右组贴右边缘；左组使用 `flex: 0 0 auto`，不得被右组挤压缩。
-- `overflow: clip` 用于裁切内容，但必须保证 focus-visible 轮廓不被裁掉；`AiCardShell` 与 MCP server 卡不适用本解剖。
-
-## Accessibility (Extension)
-
-- 正文对比度 ≥4.5:1，大字 ≥3:1；两套主题都测。深色实底 danger 按钮用 `--color-on-danger`（#1b120c），两主题四组对比度单测均 ≥4.5:1。
-- 所有图标按钮有 `aria-label`；卡片用 `article` + `aria-label`；错误 `role="alert"`；骨架 `aria-hidden` 或 `role="status"`。
-- 键盘顺序与视觉一致；焦点环用 `focus` token、≥2px，不被 `overflow` 裁掉；`<900` 命中区 ≥40×40，桌面图标按钮 ≥28×28。
-- 动效不承载信息；`prefers-reduced-motion` 下无环境循环；闪烁不超过 3Hz。
 
 ## Tooling & Limitations (Extension)
 
 - 用 `@google/design.md@0.4.0` lint；alpha 工具不进入 `dependencies`/`devDependencies`，只通过 `npx` 运行；离线时显式 skipped，不伪装通过。
 - 能表达：颜色/字体/字号/间距/圆角/组件 token、实色对比度警告、结构 lint。
-- 不能表达：双主题（深色 YAML + 本节外的 Theme Mapping 表）、阴影/层级（单行 `shadow-*`）、断点（`spacing` + 视口表）、粒子/聚光/漂移/视差/30fps/DPR、卡片等高/槽位/`overflow: clip`、半透明对比度、主题切换首帧/canvas 泄漏。
-- 本地规则：`docs:check` 校验 DESIGN 声明的 token 映射与 `tokens.css` 零差异；`npx @google/design.md@0.4.0 lint DESIGN.md` 必须 0 errors；`orphaned-tokens`/`token-summary` 警告需在任务产物逐条说明。
+- 不能表达：双主题（深色 YAML + 本节外的 Theme Mapping 表）、阴影/层级（单行 `shadow-*`）、断点（`spacing` + 视口表）、侧栏/玻璃/表面分级变量、卡片自动高度/同行等高/`overflow: clip`。
+- 本地规则：`docs:check` 校验 DESIGN 声明的 token 映射与 `tokens.css` 零差异；`npx @google/design.md@0.4.0 lint DESIGN.md` 必须 0 errors。
 - 不运行 `export` 生成 Tailwind/CSS 变量替换 `tokens.css`；DESIGN 是契约子集，不是运行时值来源。

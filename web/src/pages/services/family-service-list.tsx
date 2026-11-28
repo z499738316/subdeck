@@ -1,9 +1,10 @@
-import { History, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { History, Pencil, Plus, RefreshCw, Server, Trash2 } from 'lucide-react';
 import { formatRelative } from '@/lib/format';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
+import { IconPod } from '@/components/common/icon-pod';
 import { LoadingState } from '@/components/common/loading-state';
-import { StatusLamp } from '@/components/common/status-lamp';
+import { StatusChip, type StatusChipTone } from '@/components/common/status-chip';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -26,6 +27,14 @@ export interface FamilyServiceActions {
   onCreate: () => void;
   onRetry: () => void;
 }
+
+const LAMP_TONE: Record<string, StatusChipTone> = {
+  ok: 'success',
+  warn: 'warn',
+  error: 'danger',
+  idle: 'neutral',
+  busy: 'info',
+};
 
 function FamilyServiceEmpty({ onCreate }: { onCreate: () => void }) {
   return (
@@ -80,16 +89,16 @@ export function FamilyServiceList({
   }
   const groups = groupFamilyServices(items);
   return (
-    <div className="flex flex-col gap-4 pt-3" data-testid="family-service-groups">
+    <div className="flex flex-col gap-6 pt-3" data-testid="family-service-groups">
       {groups.map((group) => (
-        <div key={group.name}>
-          <div className="mb-1 flex items-center gap-2 border-b border-border-soft pb-1">
-            <h3 className="text-label font-semibold text-text-soft">{group.name}</h3>
-            <span className="font-mono text-meta text-dim">{group.rows.length}</span>
+        <section key={group.name} aria-label={`${group.name} 服务`}>
+          <div className="mb-3 flex items-center gap-2 border-b border-border-soft pb-2">
+            <h3 className="text-title-sm font-semibold text-text-soft">{group.name}</h3>
+            <span className="font-mono text-meta text-dim num">{group.rows.length}</span>
           </div>
-          <div className="divide-y divide-border-soft">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {group.rows.map((service) => (
-              <FamilyServiceRowView
+              <FamilyServiceCard
                 key={service.id}
                 service={service}
                 checking={checkingId === service.id}
@@ -98,13 +107,169 @@ export function FamilyServiceList({
               />
             ))}
           </div>
-        </div>
+        </section>
       ))}
     </div>
   );
 }
 
-function FamilyServiceRowView({
+function FamilyServiceCardHeader({
+  service,
+  toggling,
+  actions,
+}: {
+  service: FamilyServiceRow;
+  toggling: boolean;
+  actions: FamilyServiceActions;
+}) {
+  return (
+    <div className="flex items-start gap-3">
+      <IconPod kind="mcp" size={40} icon={Server} />
+      <div className="min-w-0 flex-1">
+        <h4 className="truncate text-title-sm font-semibold text-text" title={service.name}>
+          {service.name}
+        </h4>
+        <p
+          className="truncate font-mono text-meta text-muted"
+          title={familyHostLabel(service.host)}
+        >
+          {familyHostLabel(service.host)}
+        </p>
+      </div>
+      <Switch
+        checked={service.enabled}
+        disabled={toggling}
+        aria-label={`启用 ${service.name}`}
+        onCheckedChange={(checked) => actions.onToggle(service, checked === true)}
+      />
+    </div>
+  );
+}
+
+function FamilyServiceChips({ service }: { service: FamilyServiceRow }) {
+  const status = familyStatusInfo(service.lastStatus);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <StatusChip tone={LAMP_TONE[status.lamp] ?? 'neutral'}>{status.label}</StatusChip>
+      {service.group ? <Badge>{service.group}</Badge> : null}
+      {service.enabled ? null : (
+        <Badge tone="neutral" data-testid="service-disabled-badge">
+          已停用
+        </Badge>
+      )}
+      {service.lastErrorCode ? (
+        <Badge tone="danger">{familyErrorText(service.lastErrorCode)}</Badge>
+      ) : null}
+    </div>
+  );
+}
+
+function FamilyServiceStats({ service }: { service: FamilyServiceRow }) {
+  return (
+    <dl className="grid grid-cols-3 gap-2 border-t border-border-soft pt-3">
+      <div className="min-w-0">
+        <dt className="text-hint text-dim">延迟</dt>
+        <dd className="truncate font-mono text-display font-semibold leading-tight text-text tabular-nums">
+          {familyElapsedText(service.lastElapsedMs)}
+        </dd>
+      </div>
+      <div className="min-w-0">
+        <dt className="text-hint text-dim">最近检查</dt>
+        <dd className="truncate text-meta text-text-soft">
+          {formatRelative(service.lastCheckedAt)}
+        </dd>
+      </div>
+      <div className="min-w-0">
+        <dt className="text-hint text-dim">间隔</dt>
+        <dd className="truncate text-meta text-text-soft">
+          {familyIntervalText(service.intervalSeconds)}
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
+function ServiceAction({
+  label,
+  hint,
+  testId,
+  icon: Icon,
+  danger,
+  loading,
+  onClick,
+}: {
+  label: string;
+  hint: string;
+  testId: string;
+  icon: typeof RefreshCw;
+  danger?: boolean;
+  loading?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <Button
+      size="icon-lg"
+      variant="ghost"
+      aria-label={label}
+      title={hint}
+      data-testid={testId}
+      loading={loading}
+      onClick={onClick}
+      className={danger ? 'text-danger hover:text-danger' : undefined}
+    >
+      <Icon aria-hidden className="size-4" />
+    </Button>
+  );
+}
+
+function FamilyServiceCardActions({
+  service,
+  checking,
+  actions,
+}: {
+  service: FamilyServiceRow;
+  checking: boolean;
+  actions: FamilyServiceActions;
+}) {
+  return (
+    <div className="mt-auto flex items-center justify-between gap-1 border-t border-border-soft pt-2">
+      <ServiceAction
+        label={`检查 ${service.name}`}
+        hint="立即检查"
+        testId={`action-check-service-${service.id}`}
+        icon={RefreshCw}
+        loading={checking}
+        onClick={() => actions.onCheck(service)}
+      />
+      <div className="flex items-center gap-1">
+        <ServiceAction
+          label={`历史 ${service.name}`}
+          hint="检查历史"
+          testId={`action-history-service-${service.id}`}
+          icon={History}
+          onClick={() => actions.onHistory(service)}
+        />
+        <ServiceAction
+          label={`编辑 ${service.name}`}
+          hint="编辑"
+          testId={`action-edit-service-${service.id}`}
+          icon={Pencil}
+          onClick={() => actions.onEdit(service)}
+        />
+        <ServiceAction
+          label={`删除 ${service.name}`}
+          hint="删除"
+          testId={`action-delete-service-${service.id}`}
+          icon={Trash2}
+          danger
+          onClick={() => actions.onDelete(service)}
+        />
+      </div>
+    </div>
+  );
+}
+
+function FamilyServiceCard({
   service,
   checking,
   toggling,
@@ -115,111 +280,18 @@ function FamilyServiceRowView({
   toggling: boolean;
   actions: FamilyServiceActions;
 }) {
-  const status = familyStatusInfo(service.lastStatus);
   return (
-    <div
+    <article
       data-testid={`family-service-${service.id}`}
-      className={`flex flex-col gap-2 py-2.5 lg:flex-row lg:items-center lg:gap-4 ${
-        service.enabled ? '' : 'opacity-70'
+      aria-label={`家庭服务 ${service.name}`}
+      className={`flex min-h-[280px] min-w-0 flex-col gap-3 overflow-clip rounded-md border border-border-soft bg-surface p-4 shadow-card transition-colors hover:border-border-control ${
+        service.enabled ? '' : 'opacity-80'
       }`}
     >
-      <ServiceRowMain service={service} />
-      <div className="flex flex-wrap items-center gap-3">
-        <StatusLamp
-          status={status.lamp}
-          label={status.label}
-          detail={service.lastErrorCode ? familyErrorText(service.lastErrorCode) : undefined}
-        />
-        <Switch
-          checked={service.enabled}
-          disabled={toggling}
-          aria-label={`启用 ${service.name}`}
-          onCheckedChange={(checked) => actions.onToggle(service, checked === true)}
-        />
-        <ServiceRowActions service={service} checking={checking} actions={actions} />
-      </div>
-    </div>
-  );
-}
-
-function ServiceRowMain({ service }: { service: FamilyServiceRow }) {
-  return (
-    <div className="min-w-0 flex-1">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="truncate text-body font-medium text-text">{service.name}</span>
-        {service.group ? <Badge>{service.group}</Badge> : null}
-        {service.enabled ? null : (
-          <Badge tone="neutral" data-testid="service-disabled-badge">
-            已停用
-          </Badge>
-        )}
-      </div>
-      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-muted">
-        <code className="font-mono text-text-soft">{familyHostLabel(service.host)}</code>
-        <span>最近 {formatRelative(service.lastCheckedAt)}</span>
-        <span>耗时 {familyElapsedText(service.lastElapsedMs)}</span>
-        <span>间隔 {familyIntervalText(service.intervalSeconds)}</span>
-        {service.lastErrorCode ? (
-          <Badge tone="danger">{familyErrorText(service.lastErrorCode)}</Badge>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-function ServiceRowActions({
-  service,
-  checking,
-  actions,
-}: {
-  service: FamilyServiceRow;
-  checking: boolean;
-  actions: FamilyServiceActions;
-}) {
-  return (
-    <div className="flex items-center gap-1 max-[390px]:w-full max-[390px]:flex-wrap">
-      <Button
-        size="icon-sm"
-        variant="ghost"
-        aria-label={`检查 ${service.name}`}
-        title="立即检查"
-        data-testid={`action-check-service-${service.id}`}
-        loading={checking}
-        onClick={() => actions.onCheck(service)}
-      >
-        <RefreshCw aria-hidden className="size-3.5" />
-      </Button>
-      <Button
-        size="icon-sm"
-        variant="ghost"
-        aria-label={`历史 ${service.name}`}
-        title="检查历史"
-        data-testid={`action-history-service-${service.id}`}
-        onClick={() => actions.onHistory(service)}
-      >
-        <History aria-hidden className="size-3.5" />
-      </Button>
-      <Button
-        size="icon-sm"
-        variant="ghost"
-        aria-label={`编辑 ${service.name}`}
-        title="编辑"
-        data-testid={`action-edit-service-${service.id}`}
-        onClick={() => actions.onEdit(service)}
-      >
-        <Pencil aria-hidden className="size-3.5" />
-      </Button>
-      <Button
-        size="icon-sm"
-        variant="ghost"
-        aria-label={`删除 ${service.name}`}
-        title="删除"
-        data-testid={`action-delete-service-${service.id}`}
-        className="text-danger hover:text-danger"
-        onClick={() => actions.onDelete(service)}
-      >
-        <Trash2 aria-hidden className="size-3.5" />
-      </Button>
-    </div>
+      <FamilyServiceCardHeader service={service} toggling={toggling} actions={actions} />
+      <FamilyServiceChips service={service} />
+      <FamilyServiceStats service={service} />
+      <FamilyServiceCardActions service={service} checking={checking} actions={actions} />
+    </article>
   );
 }

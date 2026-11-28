@@ -1,11 +1,24 @@
 import { Link } from 'react-router-dom';
-import { Blocks, Copy, KeyRound, Pencil, Radar, ScrollText, Sparkles, Trash2 } from 'lucide-react';
-import type { Aggregate } from '@/lib/api-types';
+import {
+  Blocks,
+  Copy,
+  FileText,
+  KeyRound,
+  Pencil,
+  Radar,
+  ScrollText,
+  Trash2,
+  Waypoints,
+  type LucideIcon,
+} from 'lucide-react';
+import type { Aggregate, Resource } from '@/lib/api-types';
 import { api } from '@/lib/api';
 import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
 import { Badge } from '@/components/ui/badge';
 import { TypeBadge } from '@/components/common/type-badge';
-import { StatusLamp } from '@/components/common/status-lamp';
+import { StatusChip } from '@/components/common/status-chip';
+import { IconPod, type IconPodKind } from '@/components/common/icon-pod';
+import { CardFacts, type CardFact } from '@/components/common/card-facts';
 import { ProtectedCopyButton } from '@/components/common/copy-button';
 import { useProtectedCopy } from '@/components/common/use-protected-copy';
 import { Button } from '@/components/ui/button';
@@ -19,12 +32,26 @@ import {
   CardShell,
   CardTitle,
 } from '@/components/common/card-frame';
-import { formatRelative } from '@/lib/format';
-import { aggregateMeta, aggregateUrl, withToken } from './aggregate-model';
+import { formatBytes, formatRelative } from '@/lib/format';
+import {
+  aggregateMeta,
+  aggregateUrl,
+  bookSourceMemberCount,
+  fileFormatBadge,
+  fileFormatOf,
+  FILE_FORMAT_LABELS,
+  tvboxMemberStats,
+  withToken,
+  type AggregateResourcesState,
+} from './aggregate-model';
 import { aggregateHasStoredToken } from './aggregate-token';
+import { AiCardContent } from './ai-card-content';
 
 export interface AggregateCardProps {
   aggregate: Aggregate;
+  /** AI 卡静态健康/对外名派生使用；其他 kind 不读取。 */
+  resources?: Resource[] | null;
+  resourcesState?: AggregateResourcesState;
   onEdit: (aggregate: Aggregate) => void;
   onWizard: (aggregate: Aggregate) => void;
   onFormats: (aggregate: Aggregate) => void;
@@ -35,12 +62,20 @@ export interface AggregateCardProps {
   toggling?: boolean;
 }
 
-/** 顶部徽标：类型 → 受保护（最多 3 个，超出由槽位裁掉）。 */
+/** 顶部徽标：类型 + 保护/格式（最多 2 个，超出由槽位裁掉）。 */
 function CardTags({ aggregate }: { aggregate: Aggregate }) {
   return (
     <>
       <TypeBadge code={aggregate.kind} />
-      {aggregateHasStoredToken(aggregate) ? (
+      {aggregate.kind === 'file' ? (
+        <Badge
+          tone="neutral"
+          data-testid={`card-format-${aggregate.id}`}
+          title={fileFormatBadge(fileFormatOf(aggregate.config?.format))}
+        >
+          {fileFormatBadge(fileFormatOf(aggregate.config?.format))}
+        </Badge>
+      ) : aggregateHasStoredToken(aggregate) ? (
         <Badge tone="success">
           <KeyRound aria-hidden className="size-3" />
           受保护
@@ -48,6 +83,114 @@ function CardTags({ aggregate }: { aggregate: Aggregate }) {
       ) : null}
     </>
   );
+}
+
+const AGGREGATE_ICON: Record<string, { icon: LucideIcon; kind: IconPodKind }> = {
+  rules: { icon: ScrollText, kind: 'rules' },
+  tvbox: { icon: Blocks, kind: 'tvbox' },
+  book_source: { icon: Blocks, kind: 'book-source' },
+  ai: { icon: Waypoints, kind: 'ai' },
+  profile: { icon: Blocks, kind: 'profile' },
+  file: { icon: FileText, kind: 'file' },
+  substore: { icon: Blocks, kind: 'substore' },
+  mcp: { icon: Blocks, kind: 'mcp' },
+};
+
+function aggregateIcon(aggregate: Aggregate) {
+  return AGGREGATE_ICON[aggregate.kind] ?? { icon: Blocks, kind: 'generic' as const };
+}
+
+function numberStat(aggregate: Aggregate, key: string): number | null {
+  const value = aggregate.stats?.[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function aggregateRuleCount(aggregate: Aggregate): number {
+  if (typeof aggregate.ruleCount === 'number' && Number.isFinite(aggregate.ruleCount)) {
+    return aggregate.ruleCount;
+  }
+  return numberStat(aggregate, 'rules') ?? 0;
+}
+
+function fileFacts(aggregate: Aggregate): CardFact[] {
+  const config = aggregate.config || {};
+  const format = fileFormatOf(config.format);
+  const ids = Array.isArray(config.resourceIds) ? config.resourceIds : [];
+  const feeds = numberStat(aggregate, 'feeds');
+  const bytes = numberStat(aggregate, 'bytes');
+  const merged =
+    format === 'opml'
+      ? feeds !== null
+        ? `${feeds} 个订阅`
+        : null
+      : bytes !== null
+        ? formatBytes(bytes)
+        : null;
+  return [
+    { label: '格式', value: FILE_FORMAT_LABELS[format] },
+    { label: '资源数', value: String(ids.length) },
+    { label: '合并结果', value: merged },
+  ].filter((item) => item.value !== null && item.value !== undefined);
+}
+
+function tvboxFacts(aggregate: Aggregate, resources?: Resource[] | null): CardFact[] {
+  const members = tvboxMemberStats(aggregate, resources);
+  if (members) {
+    return [
+      { label: '站点', value: String(members.sites) },
+      { label: '直播', value: String(members.lives) },
+      { label: '资源', value: String(members.resources) },
+    ];
+  }
+  return [
+    { label: '源', value: String(numberStat(aggregate, 'sources') ?? 0) },
+    { label: '资源', value: String(numberStat(aggregate, 'customResources') ?? 0) },
+    { label: '缓存', value: aggregate.cachedAt ? '正常' : '待刷新' },
+  ];
+}
+
+function bookSourceFacts(aggregate: Aggregate, resources?: Resource[] | null): CardFact[] {
+  const facts: CardFact[] = [
+    { label: '合集', value: String(numberStat(aggregate, 'resources') ?? 0) },
+  ];
+  const memberBookSources = bookSourceMemberCount(aggregate, resources);
+  if (memberBookSources !== null) {
+    facts.push({ label: '书源', value: String(memberBookSources) });
+  }
+  facts.push({
+    label: '过滤',
+    value: aggregate.config?.healthFilter === 'reachable' ? '排除疑似失效' : '全部书源',
+  });
+  return facts;
+}
+
+/** 卡片事实区（02-ui §5.5）：按 kind 给 3 项真实统计；缺数据整项省略。 */
+function aggregateFacts(aggregate: Aggregate, resources?: Resource[] | null): CardFact[] {
+  const config = aggregate.config || {};
+  if (aggregate.kind === 'file') return fileFacts(aggregate);
+  if (aggregate.kind === 'substore') {
+    return [
+      { label: '订阅', value: String(aggregate.subscriptions.length) },
+      { label: '格式', value: String(numberStat(aggregate, 'formats') ?? 0) },
+      { label: '缓存', value: aggregate.cachedAt ? '正常' : '待刷新' },
+    ];
+  }
+  if (aggregate.kind === 'rules') {
+    return [
+      { label: '资源数', value: String(aggregate.ruleIds.length) },
+      { label: '规则数', value: String(aggregateRuleCount(aggregate)) },
+      { label: '缓存', value: aggregate.cachedAt ? '正常' : '待刷新' },
+    ];
+  }
+  if (aggregate.kind === 'tvbox') return tvboxFacts(aggregate, resources);
+  if (aggregate.kind === 'book_source') return bookSourceFacts(aggregate, resources);
+  const count = (key: string) =>
+    Array.isArray(config[key]) ? (config[key] as unknown[]).length : 0;
+  return [
+    { label: '订阅', value: String(count('subscriptions')) },
+    { label: '规则集', value: String(count('rules')) },
+    { label: '策略组', value: String(count('groups')) },
+  ];
 }
 
 function aggregateStatus(aggregate: Aggregate): {
@@ -108,8 +251,7 @@ function AggregateTypeAction({
   aggregate,
   onFormats,
   onTvboxCheck,
-  onAiInfo,
-}: Pick<AggregateCardProps, 'aggregate' | 'onFormats' | 'onTvboxCheck' | 'onAiInfo'>) {
+}: Pick<AggregateCardProps, 'aggregate' | 'onFormats' | 'onTvboxCheck'>) {
   if (aggregate.kind === 'profile') {
     return profileEditorAction(aggregate);
   }
@@ -144,20 +286,6 @@ function AggregateTypeAction({
       </Button>
     );
   }
-  if (aggregate.kind === 'ai') {
-    return (
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label={`查看网关信息 ${aggregate.name}`}
-        title="网关信息"
-        onClick={() => onAiInfo(aggregate)}
-        data-testid={`action-gateway-${aggregate.id}`}
-      >
-        <Sparkles aria-hidden className="size-4" />
-      </Button>
-    );
-  }
   return null;
 }
 
@@ -166,8 +294,7 @@ function CardContentActions({
   onWizard,
   onFormats,
   onTvboxCheck,
-  onAiInfo,
-}: Omit<AggregateCardProps, 'onEdit' | 'onDelete' | 'onToggle' | 'toggling'>) {
+}: Pick<AggregateCardProps, 'aggregate' | 'onWizard' | 'onFormats' | 'onTvboxCheck'>) {
   const copy = useCardCopy(aggregate);
   return (
     <>
@@ -182,21 +309,22 @@ function CardContentActions({
         size="icon-sm"
         data-testid={`action-copy-${aggregate.id}`}
       />
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label={`接入聚合 ${aggregate.name}`}
-        title="接入"
-        onClick={() => onWizard(aggregate)}
-        data-testid={`action-connect-${aggregate.id}`}
-      >
-        <Blocks aria-hidden className="size-4" />
-      </Button>
+      {aggregate.kind === 'file' ? null : (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`接入聚合 ${aggregate.name}`}
+          title="接入"
+          onClick={() => onWizard(aggregate)}
+          data-testid={`action-connect-${aggregate.id}`}
+        >
+          <Blocks aria-hidden className="size-4" />
+        </Button>
+      )}
       <AggregateTypeAction
         aggregate={aggregate}
         onFormats={onFormats}
         onTvboxCheck={onTvboxCheck}
-        onAiInfo={onAiInfo}
       />
     </>
   );
@@ -253,38 +381,57 @@ function CardDangerActions({
   );
 }
 
-/** 聚合卡：普通 6 类共用固定外框，内容操作 ≤3，删除/编辑固定在底部右。 */
-export function AggregateCard({
+function AggregateTitleRow({ aggregate }: { aggregate: Aggregate }) {
+  const icon = aggregateIcon(aggregate);
+  return (
+    <div className="flex min-w-0 items-start gap-3">
+      <IconPod kind={icon.kind} size={40} icon={icon.icon} />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <CardTitle title={aggregate.name}>{aggregate.name}</CardTitle>
+        <CardPath title={aggregate.publicPath || '暂无公开路径'}>
+          {aggregate.publicPath || '暂无公开路径'}
+        </CardPath>
+      </div>
+    </div>
+  );
+}
+
+function GenericCardContent({
   aggregate,
+  resources,
   onEdit,
   onWizard,
   onFormats,
   onTvboxCheck,
-  onAiInfo,
   onDelete,
   onToggle,
   toggling,
-}: AggregateCardProps) {
+}: Omit<AggregateCardProps, 'resourcesState' | 'onAiInfo'>) {
   const status = aggregateStatus(aggregate);
-  const desc = aggregateMeta(aggregate).join(' · ');
+  const desc = aggregateMeta(aggregate, resources).join(' · ');
   const meta = `更新于 ${formatRelative(aggregate.updatedAt)} · ${status.cache}`;
+  const chipTone =
+    status.status === 'ok' ? 'success' : status.status === 'warn' ? 'warn' : 'neutral';
   return (
-    <CardShell
-      label={`${aggregate.name} 聚合`}
-      testId={`card-${aggregate.kind}-${aggregate.id}`}
-      kind={aggregate.kind}
-    >
+    <>
       <CardHead
         left={<CardTags aggregate={aggregate} />}
         right={<AggregateToggle aggregate={aggregate} onToggle={onToggle} toggling={toggling} />}
       />
-      <CardTitle title={aggregate.name}>{aggregate.name}</CardTitle>
-      <CardPath title={aggregate.publicPath || '暂无公开路径'}>
-        {aggregate.publicPath || '暂无公开路径'}
-      </CardPath>
+      <AggregateTitleRow aggregate={aggregate} />
       <CardDesc title={desc}>{desc}</CardDesc>
+      <CardFacts
+        items={aggregateFacts(aggregate, resources)}
+        testId={`card-facts-${aggregate.id}`}
+      />
       <CardMeta title={`${status.label} · ${meta}`}>
-        <StatusLamp status={status.status} label={status.label} />
+        <StatusChip tone={chipTone}>{status.label}</StatusChip>
+        {aggregate.kind === 'file' && aggregateHasStoredToken(aggregate) ? (
+          <Badge tone="success">
+            <KeyRound aria-hidden className="size-3" />
+            受保护
+          </Badge>
+        ) : null}
         <span className="truncate">{meta}</span>
       </CardMeta>
       <CardActions
@@ -295,10 +442,64 @@ export function AggregateCard({
             onWizard={onWizard}
             onFormats={onFormats}
             onTvboxCheck={onTvboxCheck}
-            onAiInfo={onAiInfo}
           />
         }
         right={<CardDangerActions aggregate={aggregate} onDelete={onDelete} onEdit={onEdit} />}
+      />
+    </>
+  );
+}
+
+/** 聚合卡：普通 6 类共用固定外框，内容操作 ≤3，删除/编辑固定在底部右。 */
+export function AggregateCard({
+  aggregate,
+  resources,
+  resourcesState,
+  onEdit,
+  onWizard,
+  onFormats,
+  onTvboxCheck,
+  onAiInfo,
+  onDelete,
+  onToggle,
+  toggling,
+}: AggregateCardProps) {
+  if (aggregate.kind === 'ai') {
+    return (
+      <CardShell
+        label={`${aggregate.name} 聚合`}
+        testId={`card-ai-${aggregate.id}`}
+        kind={aggregate.kind}
+      >
+        <AiCardContent
+          aggregate={aggregate}
+          resources={resources}
+          resourcesState={resourcesState}
+          onAccess={onAiInfo}
+          onDelete={onDelete}
+          onEdit={onEdit}
+          onToggle={onToggle}
+          toggling={toggling}
+        />
+      </CardShell>
+    );
+  }
+  return (
+    <CardShell
+      label={`${aggregate.name} 聚合`}
+      testId={`card-${aggregate.kind}-${aggregate.id}`}
+      kind={aggregate.kind}
+    >
+      <GenericCardContent
+        aggregate={aggregate}
+        resources={resources}
+        onEdit={onEdit}
+        onWizard={onWizard}
+        onFormats={onFormats}
+        onTvboxCheck={onTvboxCheck}
+        onDelete={onDelete}
+        onToggle={onToggle}
+        toggling={toggling}
       />
     </CardShell>
   );

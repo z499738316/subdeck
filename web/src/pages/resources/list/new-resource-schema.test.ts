@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { JsonObject } from '@/lib/api-types';
 import {
   buildCreateInput,
-  endpointForValues,
   NEW_RESOURCE_DEFAULTS,
   newResourceSchema,
   type NewResourceValues,
@@ -15,8 +13,7 @@ function values(overrides: Partial<NewResourceValues> = {}): NewResourceValues {
 function ai(overrides: Partial<NewResourceValues> = {}): NewResourceValues {
   return values({
     kind: 'ai_model',
-    name: '测试模型',
-    model: 'gpt-4.1',
+    name: '测试集群',
     baseUrl: 'https://api.example.com',
     apiKey: 'sk-test',
     ...overrides,
@@ -25,6 +22,10 @@ function ai(overrides: Partial<NewResourceValues> = {}): NewResourceValues {
 
 function issuePaths(result: ReturnType<typeof newResourceSchema.safeParse>): string[] {
   return result.success ? [] : result.error.issues.map((issue) => String(issue.path[0] ?? ''));
+}
+
+function issueMessages(result: ReturnType<typeof newResourceSchema.safeParse>): string[] {
+  return result.success ? [] : result.error.issues.map((issue) => issue.message);
 }
 
 describe('newResourceSchema', () => {
@@ -52,9 +53,8 @@ describe('newResourceSchema', () => {
     ).toBe(false);
   });
 
-  it('requires model, base URL and key for chat models', () => {
+  it('新建只需基础信息：名称、base URL 与密钥', () => {
     expect(newResourceSchema.safeParse(ai()).success).toBe(true);
-    expect(issuePaths(newResourceSchema.safeParse(ai({ model: '' })))).toContain('model');
     expect(issuePaths(newResourceSchema.safeParse(ai({ baseUrl: '' })))).toContain('baseUrl');
     expect(issuePaths(newResourceSchema.safeParse(ai({ baseUrl: 'not a url' })))).toContain(
       'baseUrl',
@@ -62,118 +62,51 @@ describe('newResourceSchema', () => {
     expect(issuePaths(newResourceSchema.safeParse(ai({ apiKey: '   ' })))).toContain('apiKey');
   });
 
-  it('allows keyless models only when noAuth is checked', () => {
+  it('密钥文案统一，不再提交旧字段文案', () => {
+    const emptyKey = issueMessages(newResourceSchema.safeParse(ai({ apiKey: '' })));
+    expect(emptyKey).toContain('请填写密钥，或勾选「上游不需要鉴权」');
+    expect(emptyKey.join('\n')).not.toContain('默认密钥');
+    expect(issueMessages(newResourceSchema.safeParse(ai({ apiKey: 'x'.repeat(4097) })))).toContain(
+      '密钥不能超过 4096 个字符',
+    );
+  });
+});
+
+describe('newResourceSchema · 无鉴权', () => {
+  it('allows keyless clusters only when noAuth is checked', () => {
     expect(newResourceSchema.safeParse(ai({ noAuth: true, apiKey: '' })).success).toBe(true);
   });
 
-  it('lets non-azure TTS providers omit baseUrl but requires it for azure', () => {
-    expect(
-      newResourceSchema.safeParse(ai({ modelType: 'tts', ttsProvider: 'openai', baseUrl: '' }))
-        .success,
-    ).toBe(true);
-    expect(
-      newResourceSchema.safeParse(ai({ modelType: 'tts', ttsProvider: 'azure', baseUrl: '' }))
-        .success,
-    ).toBe(false);
+  it('不再要求首个模型/类型字段', () => {
+    const parsed = newResourceSchema.parse(ai());
+    expect(parsed).not.toHaveProperty('model');
+    expect(parsed).not.toHaveProperty('mapping');
+    expect(parsed).not.toHaveProperty('modelType');
   });
 });
 
-describe('endpointForValues', () => {
-  it('uses the selected chat endpoint path', () => {
-    expect(endpointForValues(values({ modelType: 'chat', endpointType: 'openai' }))).toEqual({
-      type: 'openai',
-      path: '/v1/chat/completions',
-      method: 'POST',
-    });
-    expect(endpointForValues(values({ modelType: 'chat', endpointType: 'anthropic' }))).toEqual({
-      type: 'anthropic',
-      path: '/v1/messages',
-      method: 'POST',
-    });
+describe('buildCreateInput · 0 模型集群', () => {
+  it('创建 payload 只落基础信息：models=[]、model 空、无端点/价格', () => {
+    const payload = buildCreateInput(ai()).ai as Record<string, unknown>;
+    expect(payload.baseUrl).toBe('https://api.example.com');
+    expect(payload.model).toBe('');
+    expect(payload.modelType).toBe('chat');
+    expect(payload.models).toEqual([]);
+    expect(payload.endpoints).toEqual([]);
+    expect(payload.auth).toBe('auto');
+    expect(payload).not.toHaveProperty('allowPrivate');
+    expect(payload.capabilities).toEqual([]);
+    expect(payload).not.toHaveProperty('pricing');
+    expect(payload).not.toHaveProperty('typeConfig');
+    expect(payload).not.toHaveProperty('thinkingPolicy');
   });
 
-  it('uses catalog presets for non-chat model types', () => {
-    expect(endpointForValues(values({ modelType: 'embedding' }))).toEqual({
-      type: 'embeddings',
-      path: '/v1/embeddings',
-      method: 'POST',
-    });
-    expect(endpointForValues(values({ modelType: 'image' }))).toEqual({
-      type: 'image-generation',
-      path: '/v1/images/generations',
-      method: 'POST',
-    });
-  });
-});
-
-describe('buildCreateInput', () => {
-  it('builds a rules payload with template content and no slug', () => {
-    const input = buildCreateInput(values({ name: ' 我的规则 ', ruleType: 'proxy' }));
-    expect(input).toMatchObject({
-      name: '我的规则',
-      kind: 'rules',
-      ruleType: 'proxy',
-      enabled: true,
-    });
-    expect(String(input.content)).toContain('代理规则');
-    expect(input.slug).toBeUndefined();
-  });
-
-  it('prefers imported content and hides source for OPML', () => {
-    const imported = buildCreateInput(
-      values({ kind: 'raw', sourceUrl: 'https://example.com/a.txt' }),
-      'imported-body',
-    );
-    expect(imported.content).toBe('imported-body');
-    expect(imported.sourceUrl).toBe('https://example.com/a.txt');
-    const opml = buildCreateInput(
-      values({ kind: 'opml', sourceUrl: 'https://example.com/feeds.opml' }),
-      '{"feeds":[]}',
-    );
-    expect(opml.sourceUrl).toBe('');
-    expect(opml.ruleType).toBe('');
-  });
-});
-
-describe('buildCreateInput for AI models', () => {
-  it('builds the AI payload with endpoint, auth and thinking policy', () => {
-    const input = buildCreateInput(
-      ai({ endpointType: 'openai-response', allowPrivate: true, thinkingPolicy: 'always' }),
-    );
-    expect(input).toMatchObject({ name: '测试模型', kind: 'ai_model', enabled: true });
-    expect(input.ai).toMatchObject({
-      modelType: 'chat',
-      model: 'gpt-4.1',
-      baseUrl: 'https://api.example.com',
-      auth: 'auto',
-      allowPrivate: true,
-      thinkingPolicy: 'always',
-      endpoints: [{ type: 'openai-response', path: '/v1/responses', method: 'POST' }],
-      capabilities: [],
-      limits: {},
-    });
-    expect((input.ai as JsonObject).apiKey).toBe('sk-test');
-  });
-
-  it('omits the key and uses auth none for keyless models', () => {
-    const input = buildCreateInput(ai({ noAuth: true, apiKey: '' }));
-    const aiPayload = input.ai as JsonObject;
-    expect(aiPayload.auth).toBe('none');
-    expect(aiPayload.apiKey).toBeUndefined();
-  });
-
-  it('adds TTS typeConfig with provider and default voice', () => {
-    const input = buildCreateInput(
-      ai({
-        modelType: 'tts',
-        ttsProvider: 'azure',
-        ttsVoice: 'alloy',
-        baseUrl: 'https://tts.example.com',
-      }),
-    );
-    expect((input.ai as JsonObject).typeConfig).toEqual({
-      provider: 'azure',
-      defaultVoice: 'alloy',
-    });
+  it('noAuth 不提交 apiKey；自动鉴权把密钥作为 apiKey 提交', () => {
+    const noAuth = buildCreateInput(ai({ noAuth: true })).ai as Record<string, unknown>;
+    expect(noAuth.auth).toBe('none');
+    expect(noAuth).not.toHaveProperty('apiKey');
+    const auto = buildCreateInput(ai()).ai as Record<string, unknown>;
+    expect(auto.apiKey).toBe('sk-test');
+    expect(auto.auth).toBe('auto');
   });
 });

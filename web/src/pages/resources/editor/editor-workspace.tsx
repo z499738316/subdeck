@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useMediaQuery } from '@/hooks/use-ui';
 import { CodeEditor } from '@/components/common/code-editor';
 import { EditorInspector } from './editor-inspector';
 import { OpmlEditor } from './opml-editor';
@@ -19,8 +20,6 @@ export function EditorWorkspace({
   content,
   setContent,
   stats,
-  hasStoredToken,
-  onOpenSettings,
   onOpenVersions,
   onSave,
 }: {
@@ -28,13 +27,12 @@ export function EditorWorkspace({
   content: string;
   setContent: (value: string) => void;
   stats: ContentStats;
-  hasStoredToken: boolean;
-  onOpenSettings: () => void;
   onOpenVersions: () => void;
   onSave: () => void;
 }) {
+  const wide = useMediaQuery('(min-width: 1200px)');
   return (
-    <div className="grid grid-cols-1 gap-3 min-[1200px]:grid-cols-[minmax(0,1fr)_300px]">
+    <div className="grid grid-cols-1 gap-3 min-[1200px]:grid-cols-[minmax(0,1fr)_340px]">
       <div className="flex min-w-0 flex-col">
         {isOpmlResource(resource) ? (
           <OpmlWorkspace resource={resource} content={content} setContent={setContent} />
@@ -45,21 +43,26 @@ export function EditorWorkspace({
               value={content}
               onChange={setContent}
               onSave={onSave}
-              height="clamp(320px, 64dvh, 720px)"
+              height="clamp(480px, 64dvh, 720px)"
               ariaLabel={`${resource.name} 内容`}
             />
           </div>
         )}
       </div>
-      <div className="hidden min-[1200px]:block">
-        <EditorInspector
-          resource={resource}
-          stats={stats}
-          hasStoredToken={hasStoredToken}
-          onOpenSettings={onOpenSettings}
-          onOpenVersions={onOpenVersions}
-        />
-      </div>
+      {wide ? (
+        <div>
+          <EditorInspector resource={resource} stats={stats} onOpenVersions={onOpenVersions} />
+        </div>
+      ) : (
+        <details data-testid="editor-inspector-collapsed">
+          <summary className="cursor-pointer text-label font-medium text-text-soft">
+            检查器 · {stats.lines} 行 · {stats.entries} 条目
+          </summary>
+          <div className="mt-3">
+            <EditorInspector resource={resource} stats={stats} onOpenVersions={onOpenVersions} />
+          </div>
+        </details>
+      )}
     </div>
   );
 }

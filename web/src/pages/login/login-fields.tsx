@@ -52,7 +52,7 @@ function passwordVisibilityToggle(visible: boolean, onToggle: () => void) {
       type="button"
       variant="ghost"
       size="icon-lg"
-      className="absolute right-0 top-1/2 -translate-y-1/2 text-muted hover:text-text max-lg:size-11"
+      className="absolute right-0 top-1/2 size-11 -translate-y-1/2 text-muted hover:text-text"
       aria-label={visible ? '隐藏密码' : '显示密码'}
       aria-pressed={visible}
       onClick={onToggle}
@@ -105,7 +105,7 @@ export function PasswordField({
           autoComplete={autoComplete}
           aria-describedby={describedBy}
           aria-invalid={Boolean(error) || undefined}
-          className="h-10 pr-12 max-lg:h-11"
+          className="h-11 pr-12"
           {...registration}
         />
         {passwordVisibilityToggle(visible, () => setVisible((value) => !value))}

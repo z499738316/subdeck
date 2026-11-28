@@ -132,7 +132,7 @@ function OmplTitle({
         value={doc.title}
         maxLength={OPML_TITLE_MAX}
         onChange={(event) => onChange({ title: event.target.value })}
-        placeholder="我的订阅清单"
+        placeholder="我的 OPML"
         data-testid="field-opml-title"
       />
     </FormField>

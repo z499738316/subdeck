@@ -89,38 +89,63 @@ function pushModelWeightChanges(
   }
 }
 
-function pushAiAggregateChanges(changes, beforeAggregate, afterAggregate, members, deps) {
-  const { memberChange, pushValue, aiSceneLabel } = deps;
+function hasLegacyAiKeys(config) {
+  return (
+    config &&
+    typeof config === 'object' &&
+    ['modelIds', 'strategy', 'failover', 'modelWeights'].some((key) => Object.hasOwn(config, key))
+  );
+}
+
+function pushLegacyAiChanges(changes, beforeAggregate, afterAggregate, members, deps) {
+  const { memberChange, pushValue } = deps;
+  const beforeConfig = beforeAggregate?.config || {};
+  const afterConfig = afterAggregate?.config || {};
   memberChange(changes, {
     field: 'config.modelIds',
-    label: 'AI 模型成员',
+    label: 'AI 模型成员（旧配置）',
     beforeList: members.before.modelNames,
     afterList: members.after.modelNames,
   });
-  const beforeConfig = beforeAggregate?.config || {};
-  const afterConfig = afterAggregate?.config || {};
-  pushValue(changes, {
-    field: 'config.scene',
-    label: '网关场景',
-    type: 'enum',
-    from: aiSceneLabel(beforeConfig.scene),
-    to: aiSceneLabel(afterConfig.scene),
-  });
   pushValue(changes, {
     field: 'config.strategy',
-    label: '切换策略',
+    label: '切换策略（旧配置）',
     type: 'enum',
     from: String(beforeConfig.strategy || ''),
     to: String(afterConfig.strategy || ''),
   });
   pushValue(changes, {
     field: 'config.failover',
-    label: '故障转移',
+    label: '故障转移（旧配置）',
     type: 'bool',
     from: Boolean(beforeConfig.failover),
     to: Boolean(afterConfig.failover),
   });
   pushModelWeightChanges(changes, beforeAggregate, afterAggregate, deps);
+}
+
+function pushAiAggregateChanges(changes, beforeAggregate, afterAggregate, members, deps) {
+  const { memberChange, pushValue, aiAggregateModeLabel } = deps;
+  const beforeConfig = beforeAggregate?.config || {};
+  const afterConfig = afterAggregate?.config || {};
+  pushValue(changes, {
+    field: 'config.mode',
+    label: '聚合模式',
+    type: 'enum',
+    from: aiAggregateModeLabel(beforeConfig.mode),
+    to: aiAggregateModeLabel(afterConfig.mode),
+  });
+  memberChange(changes, {
+    field: 'config.targets',
+    label: 'AI 目标',
+    beforeList: members.before.aiTargets,
+    afterList: members.after.aiTargets,
+  });
+  // scene 已从 AI 聚合配置移除：旧值只兼容读取，不再作为审计字段输出。
+  // 旧键只在旧配置确实存在时输出，迁移后的新聚合不产生噪音。
+  if (hasLegacyAiKeys(beforeConfig) || hasLegacyAiKeys(afterConfig)) {
+    pushLegacyAiChanges(changes, beforeAggregate, afterAggregate, members, deps);
+  }
 }
 
 function pushBookSourceChanges(changes, beforeAggregate, afterAggregate, members, deps) {

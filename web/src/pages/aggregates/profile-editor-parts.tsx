@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Aggregate, AggregateDetail, Resource } from '@/lib/api-types';
 import { History, KeyRound, Save, Sparkles, Wifi } from 'lucide-react';
+import { IconPod } from '@/components/common/icon-pod';
 import { PageHeader } from '@/components/common/page-header';
 import { ProtectedCopyButton } from '@/components/common/copy-button';
 import { useProtectedCopy } from '@/components/common/use-protected-copy';
@@ -104,9 +105,12 @@ export function ProfileEditorHeader({
   });
   return (
     <PageHeader
-      index="02 / 整包"
-      eyebrow="Profile 编辑器"
-      title={draft.name || aggregate.name}
+      title={
+        <span className="flex items-center gap-3">
+          <IconPod kind="profile" size={40} icon={Sparkles} />
+          <span className="min-w-0 truncate">{draft.name || aggregate.name}</span>
+        </span>
+      }
       description={
         <span className="flex flex-wrap items-center gap-2">
           <code className="font-mono">{aggregate.publicPath}</code>
@@ -275,12 +279,13 @@ export function ProfileEditorGrid({
 }) {
   const stats = profileStats(draft.config);
   return (
-    <div className="grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
+    <div className="grid gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
       <SectionNav
         items={profileSectionNavItems(stats)}
         value={section}
         onChange={(key) => onSectionChange(key as ProfileSection)}
         sticky
+        layout="xl"
         ariaLabel="整包配置分区"
       />
       <div className="min-w-0">
@@ -329,7 +334,7 @@ export function ProfileEditorFooter({
   return createPortal(
     <div
       data-testid="profile-save-bar"
-      className="fixed inset-x-0 bottom-[calc(var(--layout-bottomnav)+var(--layout-footer-mobile)+env(safe-area-inset-bottom))] z-[var(--z-sticky)] border-t border-border-soft bg-bg/95 px-4 py-2 lg:bottom-[calc(var(--layout-footer)+env(safe-area-inset-bottom))] lg:left-[var(--layout-rail)] xl:left-[var(--layout-sidebar)]"
+      className="fixed inset-x-0 bottom-[calc(var(--layout-bottomnav)+var(--layout-footer-mobile)+env(safe-area-inset-bottom))] z-[var(--z-sticky)] min-h-[72px] border-t border-border-soft bg-surface px-4 py-2 lg:bottom-[calc(var(--layout-footer)+env(safe-area-inset-bottom))] lg:left-[var(--layout-shell)] lg:min-h-16"
     >
       <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-2">
         <span className="text-meta text-muted">
@@ -338,6 +343,8 @@ export function ProfileEditorFooter({
         </span>
         <Button
           variant="primary"
+          size="lg"
+          className="h-11 max-lg:h-11"
           loading={saving}
           disabled={!dirty && !errors.length}
           onClick={onSave}

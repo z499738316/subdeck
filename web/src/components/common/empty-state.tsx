@@ -26,24 +26,40 @@ export function EmptyState({
     <div
       data-testid={testId}
       className={cn(
-        'flex flex-col items-center justify-center rounded-lg border border-dashed border-border-strong bg-surface text-center',
-        compact ? 'gap-1 px-4 py-5' : 'gap-2 px-6 py-10',
+        'sd-panel mx-auto flex w-full flex-col items-center justify-center text-center',
+        compact ? 'max-w-[420px] gap-1 px-4 py-5' : 'max-w-[560px] gap-3 px-8 py-12',
         className,
       )}
     >
-      {icon ? <div className="mb-1 text-dim">{icon}</div> : null}
-      {compact ? (
-        <h3 className="text-body font-semibold text-text-soft">{title}</h3>
-      ) : (
-        <h2 className="text-title font-semibold text-text">{title}</h2>
-      )}
+      {icon ? (
+        compact ? (
+          <div className="mb-1 text-dim">{icon}</div>
+        ) : (
+          <div
+            aria-hidden
+            className="mb-2 flex size-14 items-center justify-center rounded-md border border-border-soft bg-surface-sunken text-dim [&_svg]:size-7"
+          >
+            {icon}
+          </div>
+        )
+      ) : null}
+      <h3
+        className={cn('font-semibold', compact ? 'text-body text-text-soft' : 'text-xl text-text')}
+      >
+        {title}
+      </h3>
       {description ? (
-        <div className={cn('max-w-[520px] text-muted', compact ? 'text-meta' : 'text-body')}>
+        <div className={cn('text-muted', compact ? 'text-meta' : 'max-w-[460px] text-body')}>
           {description}
         </div>
       ) : null}
       {primary || secondary ? (
-        <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+        <div
+          className={cn(
+            'flex flex-wrap items-center justify-center gap-2',
+            compact ? 'mt-2' : 'mt-3',
+          )}
+        >
           {primary}
           {secondary}
         </div>

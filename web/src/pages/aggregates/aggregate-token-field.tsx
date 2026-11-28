@@ -160,7 +160,7 @@ export function AggregateTokenField({
           访问密钥
           <span className="block text-meta text-muted">
             {forced
-              ? `${form.kind === 'profile' ? '整包配置' : 'AI 网关'}必须启用；保存后可轮换。`
+              ? `${form.kind === 'profile' ? '整包配置' : 'AI 聚合'}必须启用；保存后可轮换。`
               : '启用后公开链接需要追加 ?token=密钥。'}
           </span>
         </span>

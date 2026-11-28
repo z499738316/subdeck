@@ -243,7 +243,9 @@ test('本地启动后 /health 与 Vite 前端入口可加载', async () => {
   assert.ok(fs.existsSync(indexFile), '缺少 public/index.html，请先运行 npm run build:web');
   const indexHtml = fs.readFileSync(indexFile, 'utf8');
   assert.match(indexHtml, /<div id="root"><\/div>/, 'index.html 缺少 React 挂载点');
-  assert.match(indexHtml, /\/deck\/theme-init\.js/, 'index.html 缺少 theme-init');
+  // 首屏主题脚本使用相对路径，兼容 Vite dev 的 base 前缀（构建产物由 /deck/ 提供，
+  // 浏览器解析为 /deck/theme-init.js）；生产服务仍直接提供该文件。
+  assert.match(indexHtml, /src="(?:\.\/|\/deck\/)?theme-init\.js"/, 'index.html 缺少 theme-init');
   const entry = indexHtml.match(/src="(\/deck\/assets\/[^"]+\.js)"/);
   assert.ok(entry, 'index.html 缺少 Vite 入口 bundle');
   const stylesheet = indexHtml.match(/href="(\/deck\/assets\/[^"]+\.css)"/);

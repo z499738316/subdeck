@@ -1,3 +1,5 @@
+import { aiModelTypeInfo } from '../../../shared/ai/protocol/index.js';
+import { AI_AGGREGATE_MODE_LABELS } from '../../../shared/ai/aggregate-targets.js';
 import { db } from '../../../db.js';
 
 function resourceNameResolver(ids) {
@@ -36,10 +38,30 @@ function emptyMemberLists() {
     ruleIds: [],
     sourceNames: [],
     modelNames: [],
+    aiTargets: [],
     bookNames: [],
     tvSources: [],
     tvCustom: [],
   };
+}
+
+/** AI 目标展示文本（审计用）：资源名 · 上游模型 · 类型 · 优先级/权重。 */
+function aiTargetLabel(target, nameOf) {
+  const type = String(target?.type || 'chat').toLowerCase();
+  const typeLabel = aiModelTypeInfo(type)?.short || type;
+  const priority = Number(target?.priority) || 10;
+  const weight = Number(target?.weight) || 10;
+  return `${nameOf(target?.resourceId)} · ${String(target?.model || '')} · ${typeLabel} · 优先级 ${priority} / 权重 ${weight}`;
+}
+
+function aiTargetEntityList(aggregate, nameOf) {
+  const config = aggregate?.config && typeof aggregate.config === 'object' ? aggregate.config : {};
+  const targets = Array.isArray(config.targets) ? config.targets : [];
+  return targets.map((target) => aiTargetLabel(target, nameOf));
+}
+
+export function aiAggregateModeLabel(value) {
+  return AI_AGGREGATE_MODE_LABELS[value] || AI_AGGREGATE_MODE_LABELS.primary_backup;
 }
 
 function resourceMemberLists(ids) {
@@ -62,7 +84,15 @@ function aggregateMemberLists(aggregate, { memberIdentityList, maskHost }) {
   }
   if (kind === 'ai') {
     const ids = Array.isArray(config.modelIds) ? config.modelIds : [];
-    return { ...emptyMemberLists(), modelNames: resourceMemberLists(ids) };
+    const targetIds = (Array.isArray(config.targets) ? config.targets : [])
+      .map((target) => Number(target?.resourceId))
+      .filter((id) => Number.isInteger(id) && id > 0);
+    const nameOf = resourceNameResolver([...ids, ...targetIds]);
+    return {
+      ...emptyMemberLists(),
+      modelNames: ids.map((id) => nameOf(id)),
+      aiTargets: aiTargetEntityList(aggregate, nameOf),
+    };
   }
   if (kind === 'book_source') {
     const ids = Array.isArray(config.resourceIds) ? config.resourceIds : [];
@@ -176,9 +206,9 @@ function pushAggregateMemberChanges(memberChange, changes, aggregate, members, o
     pushAggregateMemberChange(
       memberChange,
       changes,
-      'config.modelIds',
-      'AI 模型成员',
-      members.modelNames,
+      'config.targets',
+      'AI 目标',
+      members.aiTargets,
       options,
     );
     return;

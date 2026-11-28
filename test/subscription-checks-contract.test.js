@@ -48,7 +48,7 @@ test('AC01 公共导出顺序、20 项 typeof/arity、__test 和值快照不可�
   );
 });
 
-test('AC01 纯函数、错误与限频快照', () => {
+test('AC01 纯函数、错误与体检限制快照', () => {
   assert.deepEqual(checks.parseSubscriptionUserInfo(''), fixture.parseEmpty);
   assert.deepEqual(
     checks.classifyProbeError(Object.assign(new Error('s421'), { code: 'ECONNREFUSED' })),

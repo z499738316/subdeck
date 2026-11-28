@@ -11,7 +11,7 @@ import {
 } from '../helpers/e2e-helpers';
 
 /*
- * P8-R2 AC-R2-01/02/03/04：登录单列结构、壳高度对齐、sticky 与路由滚动。
+ * P8-R2 AC-R2-01/02/03/04（2.6.0 视觉 v2）：登录双栏结构、壳高度对齐、sticky 与路由滚动。
  * 使用真实后端 + 临时 DATA_DIR；只创建/清理 R2-T-L- 前缀对象。
  */
 
@@ -114,17 +114,17 @@ function expectAtLeastCssPx(actual: number | undefined, minimum: number, label: 
   ).toBeGreaterThanOrEqual(minimum - 0.01);
 }
 
-// AC-R2-01 登录单列居中结构
-test('AC-R2-01 1440x900 深色：卡片 392px、信息顺序、无双栏', async ({ page }) => {
+// AC-R2-01 登录双栏结构（02-ui §4.12）
+test('AC-R2-01 1440x900 深色：表单卡 440px、品牌面板、信息顺序', async ({ page }) => {
   await openLogin(page, { width: 1440, height: 900 }, 'dark');
   const cards = page.locator('main > section');
   await expect(cards).toHaveCount(1);
   const box = await cards.first().boundingBox();
   expect(box, '登录卡片可见').toBeTruthy();
-  expect(Math.abs((box?.width ?? 0) - 392)).toBeLessThanOrEqual(8);
+  expect(Math.abs((box?.width ?? 0) - 440)).toBeLessThanOrEqual(8);
 
-  const heading = page.getByRole('heading', { name: '订阅控制台', exact: true });
-  const subtitle = page.getByText('登录以管理你的发布配置');
+  const heading = page.getByRole('heading', { name: '登录', exact: true });
+  const subtitle = page.getByText('使用管理员账号登录。');
   const username = page.getByLabel('账号');
   const password = page.locator('#login-password');
   const submit = page.getByRole('button', { name: '登录', exact: true });
@@ -141,6 +141,9 @@ test('AC-R2-01 1440x900 深色：卡片 392px、信息顺序、无双栏', async
   }
   await expect(page.getByText('订阅控制台 · 安全登录')).toBeVisible();
   await expect(page.getByText('© 2026 订阅控制台')).toBeVisible();
+  await expect(page.getByTestId('login-brand-panel')).toBeVisible();
+  await expect(page.getByText('自托管订阅聚合与 AI 聚合管理台。')).toBeVisible();
+  await expect(page.getByText('本地部署')).toBeVisible();
 });
 
 test('390x844：无横向滚动、输入 16px、主按钮 >=44', async ({ page }) => {
@@ -177,11 +180,11 @@ test('已存 neon：首帧回落深色、改写存储且不白屏', async ({ pag
   expect(await page.evaluate(() => localStorage.getItem('subdeck:theme'))).toBe('dark');
   const scheme = await html.evaluate((element) => getComputedStyle(element).colorScheme);
   expect(scheme).toContain('dark');
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#0e1013');
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#050913');
   const background = await page
     .locator('body')
     .evaluate((element) => getComputedStyle(element).backgroundColor);
-  expect(background).toBe('rgb(14, 16, 19)');
+  expect(background).toBe('rgb(5, 9, 19)');
 });
 
 test('密码显隐只作用于当前输入并在失焦后复位', async ({ page }) => {
@@ -233,14 +236,17 @@ for (const viewport of [
   { width: 1440, height: 900 },
   { width: 1366, height: 768 },
 ] as const) {
-  test(`桌面 ${viewport.width}x${viewport.height} 短页面整页不超出视口、页脚贴底`, async ({
-    page,
-  }) => {
+  test(`桌面 ${viewport.width}x${viewport.height} 短页面页脚贴底、无横向溢出`, async ({ page }) => {
     await openShortPage(page, viewport);
     const metrics = await readMetrics(page);
-    expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.innerHeight + 1);
-    expect(metrics.sidebarBottom ?? 0).toBeGreaterThanOrEqual(metrics.innerHeight - 1);
-    expect(metrics.sidebarBottom ?? 0).toBeLessThanOrEqual(metrics.innerHeight + 1);
+    // 视觉 v2 页头/统计/筛选卡更高：1366×768 允许纵向滚动，1440×900 仍要求整页可见。
+    if (viewport.height >= 900) {
+      expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.innerHeight + 1);
+    }
+    expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
+    // 壳层 v3：浮动卡 top 120、bottom 64（距视口底），高度 = 视口 − 184。
+    expect(metrics.sidebarBottom ?? 0).toBeCloseTo(metrics.innerHeight - 64, 0);
+    expect(metrics.sidebarHeight ?? 0).toBeCloseTo(metrics.innerHeight - 184, 0);
     expect(
       Math.abs((metrics.footerBottom ?? 0) - metrics.innerHeight),
       '桌面页脚底边贴视口底边',
@@ -250,49 +256,58 @@ for (const viewport of [
   });
 }
 
-test('390x844 短页面：无横向滚动，页脚紧贴底部导航上方', async ({ page }) => {
+test('390x844 短页面：无横向滚动，页脚为内容末尾静态块（不固定）', async ({ page }) => {
   await openShortPage(page, { width: 390, height: 844 });
   const metrics = await readMetrics(page);
   expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
-  expect(
-    Math.abs((metrics.footerBottom ?? 0) - (metrics.innerHeight - 60)),
-    '页脚底边 = 视口底边 − 底部导航 60px',
-  ).toBeLessThanOrEqual(1);
-  const footer = await page.getByTestId('shell-footer').boundingBox();
-  expect(footer?.height ?? 999, '390 页脚高度 ≤72px').toBeLessThanOrEqual(72);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const footer = await page.getByTestId('shell-footer').evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    return {
+      position: getComputedStyle(element).position,
+      height: rect.height,
+      bottom: rect.bottom,
+    };
+  });
+  expect(footer.position).toBe('static');
+  expect(footer.height, '390 静态页脚最小高 56').toBeGreaterThanOrEqual(55);
+  expect(footer.height).toBeLessThanOrEqual(72);
   const nav = await page.getByRole('navigation', { name: '移动主导航' }).boundingBox();
   expect(nav, '底部导航可见').toBeTruthy();
-  const footerBottom = (footer?.y ?? 0) + (footer?.height ?? 0);
-  expect(footerBottom, '页脚不压底部导航（重叠面积 0）').toBeLessThanOrEqual((nav?.y ?? 0) + 1);
+  expect(footer.bottom, '页脚不压底部导航').toBeLessThanOrEqual((nav?.y ?? 0) + 1);
 });
 
-test('长编辑器：窗口滚动、侧栏全高、sticky bar 顶边 52', async ({ page }) => {
+test('长编辑器：窗口滚动、浮动卡高度、sticky header 顶边 104', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginApi(page.request);
   await gotoHash(page, `#/r/${fixtures.ruleProxy.id}`);
-  await expect(page.getByTestId('editor-bar')).toBeVisible();
+  const header = page.getByTestId('resource-editor-header');
+  await expect(header).toBeVisible();
+  const headerClass = (await header.getAttribute('class')) ?? '';
+  expect(headerClass).toContain('top-[calc(var(--layout-appbar)+var(--layout-tabbar))]');
+  expect(headerClass).not.toMatch(/\btop-0\b/);
   await page.evaluate(() => window.scrollTo(0, 600));
-  await expect(page.getByTestId('editor-bar')).toBeVisible();
+  await expect(header).toBeVisible();
   const metrics = await page.evaluate(() => {
     const sidebar = document.querySelector('aside');
-    const bar = document.querySelector('[data-testid="editor-bar"]');
+    const header = document.querySelector('[data-testid="resource-editor-header"]');
     const main = document.querySelector('main');
     return {
       sidebarHeight: sidebar?.getBoundingClientRect().height ?? 0,
       sidebarBottom: sidebar?.getBoundingClientRect().bottom ?? 0,
-      barTop: bar?.getBoundingClientRect().top ?? -1,
+      headerTop: header?.getBoundingClientRect().top ?? -1,
       mainOverflowY: main ? getComputedStyle(main).overflowY : 'missing',
       innerHeight: window.innerHeight,
     };
   });
-  expect(metrics.sidebarHeight).toBeGreaterThanOrEqual(metrics.innerHeight - 1);
-  expect(metrics.sidebarBottom).toBeLessThanOrEqual(metrics.innerHeight + 1);
-  expect(Math.abs(metrics.barTop - 52)).toBeLessThanOrEqual(1);
+  expect(metrics.sidebarHeight).toBeCloseTo(metrics.innerHeight - 184, 0);
+  expect(metrics.sidebarBottom).toBeCloseTo(metrics.innerHeight - 64, 0);
+  expect(Math.abs(metrics.headerTop - 104)).toBeLessThanOrEqual(1);
   expect(metrics.mainOverflowY).not.toBe('auto');
   expect(metrics.mainOverflowY).not.toBe('scroll');
 });
 
-test('移动长页面滚到底：页脚仍固定可见且不被底栏遮挡', async ({ page }) => {
+test('移动长页面滚到底：静态页脚位于内容末尾且不被底栏遮挡', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await loginApi(page.request);
   await gotoHash(page, `#/r/${fixtures.ruleProxy.id}`);
@@ -300,10 +315,6 @@ test('移动长页面滚到底：页脚仍固定可见且不被底栏遮挡', as
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   const metrics = await readMetrics(page);
   expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
-  expect(
-    Math.abs((metrics.footerBottom ?? 0) - (metrics.innerHeight - 60)),
-    '滚到底页脚仍固定于底栏上方',
-  ).toBeLessThanOrEqual(1);
   const footer = page.getByTestId('shell-footer');
   await expect(footer).toBeVisible();
   const footerBox = await footer.boundingBox();

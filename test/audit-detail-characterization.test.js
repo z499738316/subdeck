@@ -2,6 +2,7 @@
  * S4-16 C1：全审计对象完整 JSON、键序、AI Key 状态与安全投影。
  * 只调用 src/audit-detail.js 的 base 公共入口，不导入未来私有实现。
  */
+import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   aggregate,
@@ -462,6 +463,44 @@ test('A1 AI 全字段、六计费单位与空状态', () => {
   }
 });
 
+test('A1b 单行多映射展示「上游名 → 对外名」，不含行能力/typeConfig/upstream', () => {
+  const item = aiResource({
+    id: 340,
+    name: 's416-ai-multi-mapping',
+    ai: aiConfig({
+      model: 'up-embed',
+      models: [
+        {
+          model: 'up-embed',
+          mappings: ['alias-a', 'alias-b'],
+          enabled: true,
+          type: 'embedding',
+          endpoints: [
+            { name: 'Embeddings', type: 'embeddings', path: '/v1/embeddings', method: 'POST' },
+          ],
+          pricing: {
+            mode: 'per_unit',
+            unit: 'tokens',
+            unitSize: 1000000,
+            unitPrice: 0.02,
+            multiplier: 1,
+            configured: true,
+          },
+        },
+      ],
+    }),
+  });
+  const detail = captureDetail('a1/multi-mapping-row-price', resourceCreateAudit(item), [item]);
+  const modelsChange = detail.changes.find((change) => change.field === 'ai.models');
+  assert.ok(modelsChange, '有模型行即展示模型列表');
+  assert.equal(modelsChange.to, '1 个：up-embed → alias-a/alias-b（Embeddings）（行价）');
+  const modelsText = JSON.stringify(modelsChange);
+  assert.equal(modelsText.includes('upstream'), false);
+  assert.equal(modelsText.includes('capabilities'), false);
+  assert.equal(modelsText.includes('typeConfig'), false);
+  assert.equal(modelsText.includes('0.02'), false, '审计只标行价状态，不输出价格明细');
+});
+
 test('A2 aiKeyStatus 与 aiKeyChanged 独立组合及位置', () => {
   const before = aiResource({ ai: aiConfig({ hasKey: false }) });
   const after = aiResource({ ai: aiConfig({ hasKey: true }) });
@@ -580,6 +619,36 @@ test('A4 AI 全字段更新、重排集合及同掩码 URL', () => {
     resourceUpdateAudit(aiResource(), aiResource({ ai: { ...aiConfig(), pricing: undefined } })),
   );
   captureDetail('a4/missing-ai', resourceUpdateAudit(aiResource(), aiResource({ ai: null })));
+});
+
+test('A4b 单行多映射变化展示模型列表（不新增能力/typeConfig/upstream 行）', () => {
+  const row = (mappings) => ({
+    model: 'up-base',
+    mappings,
+    enabled: true,
+    type: 'chat',
+    endpoints: [{ name: 'Chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
+  });
+  const before = aiResource({ ai: aiConfig({ models: [row(['alias-a'])] }) });
+  const after = aiResource({ ai: aiConfig({ models: [row(['alias-a', 'alias-b'])] }) });
+  const detail = captureDetail('a4/mappings-only', resourceUpdateAudit(before, after), [
+    before,
+    after,
+  ]);
+  const modelsChange = detail.changes.find((change) => change.field === 'ai.models');
+  assert.ok(modelsChange, '单行多映射变化也必须展示');
+  assert.equal(modelsChange.from, '1 个：up-base → alias-a（Chat）（未计费）');
+  assert.equal(modelsChange.to, '1 个：up-base → alias-a/alias-b（Chat）（未计费）');
+  assert.equal(
+    detail.changes.some((change) => change.field === 'ai.capabilities'),
+    false,
+  );
+  assert.equal(
+    detail.changes.some((change) => change.field === 'ai.typeConfig'),
+    false,
+  );
+  const payload = JSON.stringify(detail);
+  assert.equal(payload.includes('"upstream"'), false);
 });
 
 test('A5 typeConfig/limits 通用对象只刻画 base 文本序列化', () => {

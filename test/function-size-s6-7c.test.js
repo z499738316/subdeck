@@ -24,13 +24,19 @@ const MAX_FUNCTION_LINES = 60;
 const MAX_ABSOLUTE_LINES = 190;
 
 // R-08/§0.7 口径：git ls-files 枚举受版本控制的源码（与 check:size 同源）。
-// git 不可用/命令失败时 execFileSync 抛错 → 用例失败，不静默跳过。
+// 同时并入 untracked（check-size --all 同样计入），工作区已删除但仍在索引里的文件
+// 跳过，避免前端批量删除时 ENOENT；git 不可用/命令失败时 execFileSync 抛错 →
+// 用例失败，不静默跳过。
 function listRepoFiles() {
-  const output = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' });
-  return output
-    .split('\0')
-    .filter((rel) => REPO_FILE_RE.test(rel))
+  const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' });
+  const untracked = execFileSync('git', ['ls-files', '-z', '--others', '--exclude-standard'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  });
+  return [...new Set(`${tracked}\0${untracked}`.split('\0'))]
+    .filter((rel) => rel && REPO_FILE_RE.test(rel))
     .map((rel) => path.join(ROOT, rel))
+    .filter((file) => fs.existsSync(file))
     .sort();
 }
 

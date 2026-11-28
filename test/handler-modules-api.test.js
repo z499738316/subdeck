@@ -653,7 +653,52 @@ test('通知域：启停/更新/删除/列表审计与非法启用值 400', asyn
   }
 });
 
-test('客户端域：guide copy 保留手动响应头与审计 kind', async () => {
+async function assertResourceGuideCopyDenied(resourceId) {
+  const guide = await api(`/api/clients/guide?type=resource&id=${resourceId}`);
+  assert.equal(guide.response.status, 200, guide.text);
+  assert.equal(guide.json.guide.available, false);
+  assert.equal(guide.json.guide.publicPath, '');
+
+  const denied = await api('/api/clients/guide/copy', {
+    method: 'POST',
+    body: { type: 'resource', id: resourceId, kind: 'link' },
+  });
+  assert.equal(denied.response.status, 400, denied.text);
+  assert.equal(denied.json.error.message, '资源不直接发布，请在聚合中创建。');
+  assert.equal(denied.text.includes('smoke-copy-token-123'), false);
+}
+
+async function assertAggregateGuideCopy(resourceId) {
+  const aggregate = await api('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: '冒烟规则聚合',
+      slug: 'smoke-rules-agg',
+      kind: 'rules',
+      config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
+      ruleIds: [resourceId],
+      accessToken: 'smoke-agg-token-456',
+    },
+  });
+  assert.equal(aggregate.response.status, 201, aggregate.text);
+
+  const copy = await api('/api/clients/guide/copy', {
+    method: 'POST',
+    body: { type: 'aggregate', id: aggregate.json.aggregate.id, kind: 'link' },
+  });
+  assert.equal(copy.response.status, 200, copy.text);
+  assert.equal(copy.response.headers.get('pragma'), 'no-cache');
+  assert.equal(copy.response.headers.get('expires'), '0');
+  assert.ok(copy.json.value.includes('smoke-agg-token-456'));
+
+  const copyAudit = latestAudit('client.guide_copy');
+  assert.ok(copyAudit);
+  assert.equal(copyAudit.target_type, 'aggregate');
+  assert.equal(JSON.parse(copyAudit.detail).kind, 'link');
+  assert.equal(copyAudit.detail.includes('smoke-agg-token-456'), false);
+}
+
+test('客户端域：资源 guide copy 400，聚合 copy 保留手动响应头与审计 kind', async () => {
   const status = await api('/api/clients/status?days=7');
   assert.equal(status.response.status, 200, status.text);
   assert.ok(Array.isArray(status.json.entries));
@@ -673,25 +718,8 @@ test('客户端域：guide copy 保留手动响应头与审计 kind', async () =
   });
   assert.equal(created.response.status, 201, created.text);
   const resourceId = created.json.resource.id;
-
-  const guide = await api(`/api/clients/guide?type=resource&id=${resourceId}`);
-  assert.equal(guide.response.status, 200, guide.text);
-  assert.ok(guide.json.guide);
-
-  const copy = await api('/api/clients/guide/copy', {
-    method: 'POST',
-    body: { type: 'resource', id: resourceId, kind: 'link' },
-  });
-  assert.equal(copy.response.status, 200, copy.text);
-  assert.equal(copy.response.headers.get('pragma'), 'no-cache');
-  assert.equal(copy.response.headers.get('expires'), '0');
-  assert.ok(copy.json.value.includes('smoke-copy-token-123'));
-
-  const copyAudit = latestAudit('client.guide_copy');
-  assert.ok(copyAudit);
-  assert.equal(copyAudit.target_type, 'resource');
-  assert.equal(JSON.parse(copyAudit.detail).kind, 'link');
-  assert.equal(copyAudit.detail.includes('smoke-copy-token-123'), false);
+  await assertResourceGuideCopyDenied(resourceId);
+  await assertAggregateGuideCopy(resourceId);
 });
 
 test('客户端域：labels 审计 families/count，非法 guide 参数 400', async () => {

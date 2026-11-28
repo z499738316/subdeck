@@ -88,6 +88,13 @@ function addResource({ modelType = 'tts', model, endpoints, typeConfig = {}, key
       endpoints,
       baseUrl: 'https://1.1.1.1',
       model: model || PROVIDER_MODELS[typeConfig.provider] || 'tts-model',
+      models: [
+        {
+          model: model || PROVIDER_MODELS[typeConfig.provider] || 'tts-model',
+          mappings: [model || PROVIDER_MODELS[typeConfig.provider] || 'tts-model', 'client-model'],
+          type: modelType,
+        },
+      ],
       auth,
       allowPrivate: false,
       capabilities: ['text'],
@@ -210,6 +217,10 @@ function ndjsonLine(buffer) {
 const V3_END = JSON.stringify({ code: 20000000, data: null });
 
 async function speechRequest({ agg, body = {}, onUsage, res = fakeRes(), signal }) {
+  // 1a：本文件验证 provider 映射，不验证密钥冷却；每次请求前清冷却。
+  db.exec(
+    "UPDATE ai_upstream_keys SET cooldown_until = NULL, failure_count = 0, last_error_code = ''",
+  );
   await handleAudioSpeechRequest({
     res,
     aggregate: agg,
@@ -474,6 +485,7 @@ test('volcengine-v1：非法 Key、未配置 voice 与业务错误映射', async
     [{ code: 50000000, message: 'internal error' }, 502],
   ];
   for (const [payload, status] of cases) {
+    resetAiGatewayState();
     stubFetch(() => textResponse(payload));
     const usage = [];
     const res = fakeRes();
@@ -858,6 +870,7 @@ async function assertMinimaxUrlRejected() {
     'ftp://cdn.example.com/audio/4.mp3',
     'https://cdn.example.com/\nset-cookie: x=1',
   ]) {
+    resetAiGatewayState();
     stubFetch(() => textResponse({ data: { audio: badUrl } }));
     await assert.rejects(
       speechRequest({ agg: aggregate([resource]), body: { input: 'hi' } }),
@@ -877,6 +890,7 @@ async function assertMinimaxErrorCodeMapping(resource) {
     [{ data: {} }, 502],
   ];
   for (const [payload, status] of cases) {
+    resetAiGatewayState();
     stubFetch(() => textResponse(payload));
     const failureUsage = [];
     const failureRes = fakeRes();
@@ -907,6 +921,7 @@ test('volcengine-v3：NDJSON 失败、错误码与 HTTP 错误均不返回半截
     ['服务端', [JSON.stringify({ code: 55000000, message: 'internal' })], 502],
   ];
   for (const [label, lines, status] of cases) {
+    resetAiGatewayState();
     stubFetch(() => ndjson(lines));
     const usage = [];
     const res = fakeRes();
@@ -926,6 +941,7 @@ test('volcengine-v3：NDJSON 失败、错误码与 HTTP 错误均不返回半截
   }
 
   for (const [upstreamStatus, status] of [[401, 502], [403, 502], [404, 502], [429, 429], [500, 502]]) {
+    resetAiGatewayState();
     stubFetch(() =>
       textResponse({ error: `upstream rejected ${VOLC_KEY}` }, upstreamStatus, {
         ...(upstreamStatus === 429 ? { 'retry-after': '3' } : {}),
@@ -988,6 +1004,7 @@ test('AC-10/H-1：组合 Key 的 token、Bearer; 与 x-api-access-key 回显必�
   for (const [name, resource] of Object.entries(resources)) {
     const agg = aggregate([resource]);
     for (const [label, upstreamBody] of leaks) {
+      resetAiGatewayState();
       stubFetch(() => textResponse(upstreamBody, 401));
       const usage = [];
       const res = fakeRes();

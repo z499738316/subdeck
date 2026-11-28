@@ -1,70 +1,131 @@
-import { NavLink } from 'react-router-dom';
+import { ArrowLeft, PanelLeft, PanelLeftClose } from 'lucide-react';
+import { Link, NavLink, useLocation } from 'react-router-dom';
+import { Button } from '@/components/ui/button';
+import { currentPageLabel } from './navigation';
 import { AccountMenu } from './account-menu';
+import { BrandMark } from './shell-sidebar';
+import { ShellBreadcrumb } from './breadcrumb';
 import { ThemeMenu } from './theme-menu';
-import type { NAV_ITEMS } from './navigation';
 
-export function DesktopTopBar({
-  username,
-  version,
-  navItem,
-  pageLabel,
-}: {
-  username: string;
-  version: string;
-  navItem: (typeof NAV_ITEMS)[number] | undefined;
-  pageLabel: string;
-}) {
+function CollapseButton({ expanded, onToggle }: { expanded: boolean; onToggle: () => void }) {
   return (
-    <div className="sticky top-0 z-[var(--z-appbar)] hidden h-[var(--layout-appbar)] items-center gap-3 border-b border-border-soft bg-bg/95 px-[var(--layout-gutter-md)] backdrop-blur lg:flex xl:px-[var(--layout-gutter)]">
-      <div className="min-w-0 truncate font-mono text-label text-muted">
-        {navItem ? (
-          <>
-            <span className="text-accent">{navItem.index}</span>
-            <span className="mx-1.5 text-dim">/</span>
-            <span className="text-text-soft">{pageLabel}</span>
-          </>
-        ) : (
-          pageLabel
-        )}
-      </div>
-      <div className="ml-auto flex items-center gap-1">
-        <span className="mr-1 font-mono text-meta text-dim">v{version || '—'}</span>
-        <ThemeMenu compact />
-        <AccountMenu username={username} compact />
-      </div>
-    </div>
+    <Button
+      variant="ghost"
+      size="icon"
+      onClick={onToggle}
+      aria-expanded={expanded}
+      aria-controls="shell-sidebar"
+      aria-label={expanded ? '收起侧栏' : '展开侧栏'}
+      title={expanded ? '收起侧栏' : '展开侧栏'}
+      data-testid="sidebar-collapse"
+      className="hidden size-10 xl:inline-flex"
+    >
+      {expanded ? (
+        <PanelLeftClose aria-hidden className="size-4" />
+      ) : (
+        <PanelLeft aria-hidden className="size-4" />
+      )}
+    </Button>
   );
 }
 
-export function MobileTopBar({ pageLabel, username }: { pageLabel: string; username: string }) {
+/** 顶栏品牌胶囊（02-ui §15.5.1）：28 标记 + 两行文字；侧栏不再放品牌。 */
+function BrandPill() {
   return (
-    <div className="fixed inset-x-0 top-0 z-[var(--z-appbar)] flex h-[calc(var(--layout-appbar)+env(safe-area-inset-top))] items-end border-b border-border-soft bg-bg/95 pb-0 backdrop-blur lg:hidden">
-      <div className="flex h-[var(--layout-appbar)] w-full items-center gap-2.5 px-4">
-        {/* 命中区 = 链接本身（<900 抬到 --tap-min，在 52px 顶栏内居中，不影响布局）；焦点环画在内层品牌标上。 */}
-        <NavLink
-          to="/"
-          end
-          aria-label="订阅控制台 Sub-Deck 首页"
-          className="group/hit flex items-center max-lg:focus-visible:outline-none! max-lg:min-h-[var(--tap-min)]"
-        >
-          <span className="flex items-center gap-2 max-lg:group-focus-visible/hit:outline-2 max-lg:group-focus-visible/hit:outline-offset-2 max-lg:group-focus-visible/hit:outline-focus">
-            <span
-              aria-hidden
-              className="grid size-6 grid-cols-3 items-end gap-[2px] rounded-xs border border-accent-border bg-accent-soft p-1"
-            >
-              <span className="h-1 w-full bg-accent" />
-              <span className="h-3 w-full bg-accent" />
-              <span className="h-2 w-full bg-accent" />
-            </span>
-            <span className="text-[13px] font-semibold text-text">订阅控制台</span>
-          </span>
-        </NavLink>
-        <span className="ml-1 truncate text-label text-muted">{pageLabel}</span>
+    <NavLink
+      to="/"
+      end
+      aria-label="订阅控制台 Sub-Deck 首页"
+      className="flex min-h-[var(--layout-brand-pill)] shrink-0 items-center gap-2 rounded-full border border-accent-border bg-accent-soft py-1.5 pl-1.5 pr-3.5 lg:-ml-[var(--layout-shell)]"
+    >
+      <BrandMark size="sm" />
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate text-nav font-semibold leading-tight text-text">订阅控制台</span>
+        <span className="truncate font-mono text-brand-sub font-medium tracking-[0.12em] text-muted">
+          SUB-DECK
+        </span>
+      </span>
+    </NavLink>
+  );
+}
+
+/** ≥900 顶栏：品牌胶囊 + 折叠 + 面包屑 + 主题/账号；玻璃头、无实底边框。 */
+export function DesktopTopBar({
+  username,
+  expanded,
+  onToggle,
+}: {
+  username: string;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <header
+      data-testid="shell-topbar"
+      className="sd-chrome sd-chrome-topbar sticky top-0 z-[var(--z-appbar)] hidden h-[var(--layout-appbar)] shrink-0 items-center gap-3 px-4 lg:flex xl:px-6"
+    >
+      <BrandPill />
+      <CollapseButton expanded={expanded} onToggle={onToggle} />
+      <ShellBreadcrumb />
+      <div className="ml-auto flex items-center gap-2">
+        <ThemeMenu compact />
+        <AccountMenu username={username} />
+      </div>
+    </header>
+  );
+}
+
+function isDetailRoute(pathname: string): boolean {
+  return (
+    pathname.startsWith('/r/') ||
+    pathname.startsWith('/subscriptions/') ||
+    pathname.startsWith('/profile/') ||
+    pathname.startsWith('/aggregates/mcp/')
+  );
+}
+
+/** <900 顶栏：返回/品牌 + 当前页 + 主题/账号；玻璃头、无实底边框。 */
+export function MobileTopBar({ username }: { username: string }) {
+  const { pathname } = useLocation();
+  const detail = isDetailRoute(pathname);
+  const label = currentPageLabel(pathname);
+  return (
+    <header
+      data-testid="mobile-topbar"
+      className="sd-chrome sd-chrome-topbar sticky top-0 z-[var(--z-appbar)] flex h-[calc(var(--layout-appbar)+env(safe-area-inset-top))] items-end pt-[env(safe-area-inset-top)] lg:hidden"
+    >
+      <div className="flex h-[var(--layout-appbar)] w-full items-center gap-2 px-3.5">
+        {detail ? (
+          <Link
+            to={
+              pathname.startsWith('/profile/')
+                ? '/aggregates'
+                : pathname.startsWith('/aggregates/mcp/')
+                  ? '/aggregates?kind=mcp'
+                  : pathname.startsWith('/subscriptions/')
+                    ? '/subscriptions'
+                    : '/'
+            }
+            aria-label="返回"
+            className="grid size-10 shrink-0 place-items-center rounded-sm text-muted hover:bg-surface-hover hover:text-text"
+          >
+            <ArrowLeft aria-hidden className="size-4" />
+          </Link>
+        ) : (
+          <Link
+            to="/"
+            aria-label="订阅控制台 Sub-Deck 首页"
+            className="group/hit flex shrink-0 items-center max-lg:min-h-[var(--tap-min)] max-lg:w-[var(--tap-min)] max-lg:justify-center max-lg:focus-visible:outline-none!"
+          >
+            <BrandMark size="sm" />
+          </Link>
+        )}
+        <span className="min-w-0 truncate text-body font-medium text-text">{label}</span>
         <div className="ml-auto flex items-center gap-0.5">
           <ThemeMenu compact />
-          <AccountMenu username={username} compact />
+          <AccountMenu username={username} />
         </div>
       </div>
-    </div>
+    </header>
   );
 }

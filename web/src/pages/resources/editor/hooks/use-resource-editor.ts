@@ -1,19 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { ResourceDetail } from '@/lib/api-types';
 import { api } from '@/lib/api';
 import { ApiError, errorMessage } from '@/lib/errors';
-import { resourceSecretKey, secretVault } from '@/lib/secret-vault';
 import {
   buildUpdatePayload,
   mergeForm,
-  tokenErrorMessage,
   validateEditorForm,
   type EditorFieldErrors,
   type EditorForm,
   type EditorSaveOptions,
-  type TokenAction,
 } from '../editor-schema';
-import { isTokenKnownCleared, markTokenCleared, markTokenSet } from '../token-state';
 import { useEditorForm, useResourceContent } from './use-editor-form';
 
 export interface SaveConflict {
@@ -26,7 +22,6 @@ interface EditorState {
   content: string;
   patch: (next: Partial<EditorForm>) => void;
   setContent: (value: string) => void;
-  setHasStoredToken: (value: boolean) => void;
 }
 
 function readConflictResource(error: ApiError): ResourceDetail | null {
@@ -34,38 +29,11 @@ function readConflictResource(error: ApiError): ResourceDetail | null {
   return data?.error?.resource ?? null;
 }
 
-/**
- * 是否已有访问密钥：服务端下发的非敏感标记、内存 vault 与“已确认清除”三者的并集。
- * 标记来自 sanitize（本次响应带非空 accessToken 时为 true），因此路由往返命中
- * Query 缓存、vault 已清空时仍能识别；显式清除后标记变 false 且 known-cleared 优先。
- */
-function hasStoredTokenFor(resourceId: number, marked: boolean | undefined): boolean {
-  if (isTokenKnownCleared(resourceId)) return false;
-  return marked === true || secretVault.has(resourceSecretKey(resourceId));
-}
-
 export function useResourceEditor(resource: ResourceDetail, reload: () => Promise<unknown>) {
   const { form, patch } = useEditorForm(resource);
   const { content, setContent } = useResourceContent(resource);
-  const resourceId = resource.id;
-  const hasAccessTokenMark = resource.stats?.hasAccessToken;
-  const [hasStoredToken, setHasStoredToken] = useState(() =>
-    hasStoredTokenFor(resourceId, hasAccessTokenMark),
-  );
-
-  // 后台 refetch / 路由命中缓存时，用资源标记重算，避免把有密钥的资源当成公开。
-  useEffect(() => {
-    setHasStoredToken(hasStoredTokenFor(resourceId, hasAccessTokenMark));
-  }, [resourceId, hasAccessTokenMark]);
-
-  const save = useResourceSave(resource, reload, {
-    form,
-    content,
-    patch,
-    setContent,
-    setHasStoredToken,
-  });
-  return { form, patch, content, setContent, hasStoredToken, ...save };
+  const save = useResourceSave(resource, reload, { form, content, patch, setContent });
+  return { form, patch, content, setContent, ...save };
 }
 
 function useResourceSave(
@@ -74,7 +42,7 @@ function useResourceSave(
   state: EditorState,
 ) {
   const request = useSaveRequest();
-  const commitSaved = useSavedCommitter(resource.id, state);
+  const commitSaved = useSavedCommitter(state);
   const runner = useSaveRunner(resource, reload, state, request, commitSaved);
   const overwrite = useCallback(
     () =>
@@ -83,7 +51,7 @@ function useResourceSave(
         : Promise.resolve(false),
     [request.conflict, runner],
   );
-  const reloadConflict = useReloadConflict(resource, reload, state, request);
+  const reloadConflict = useReloadConflict(reload, state, request);
   return { ...request, save: runner.save, overwrite, reloadConflict };
 }
 
@@ -92,7 +60,6 @@ function useSaveRequest() {
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<EditorFieldErrors>({});
   const [conflict, setConflict] = useState<SaveConflict | null>(null);
-  const [oneTimeToken, setOneTimeToken] = useState<{ value: string; label: string } | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   return {
     saving,
@@ -103,9 +70,6 @@ function useSaveRequest() {
     setFieldErrors,
     conflict,
     setConflict,
-    oneTimeToken,
-    setOneTimeToken,
-    dismissOneTimeToken: () => setOneTimeToken(null),
     warnings,
     setWarnings,
     clearWarnings: () => setWarnings([]),
@@ -114,9 +78,9 @@ function useSaveRequest() {
   };
 }
 
-function useSavedCommitter(resourceId: number, state: EditorState) {
+function useSavedCommitter(state: EditorState) {
   return useCallback(
-    (next: ResourceDetail, tokenAction: TokenAction) => {
+    (next: ResourceDetail) => {
       state.patch({
         name: next.name,
         description: next.description || '',
@@ -129,25 +93,16 @@ function useSavedCommitter(resourceId: number, state: EditorState) {
         enabled: next.enabled !== false,
       });
       state.setContent(next.content ?? '');
-      if (tokenAction.kind === 'clear') {
-        state.setHasStoredToken(false);
-        markTokenCleared(resourceId);
-      } else if (tokenAction.kind === 'set') {
-        state.setHasStoredToken(true);
-        markTokenSet(resourceId);
-      }
     },
-    [resourceId, state],
+    [state],
   );
 }
 
 function prepareSave(form: EditorForm, options: EditorSaveOptions) {
   const nextForm = mergeForm(form, options.patch);
   const fieldErrors = validateEditorForm(nextForm);
-  const tokenAction = options.tokenAction ?? { kind: 'keep' };
-  const tokenError = tokenAction.kind === 'set' ? tokenErrorMessage(tokenAction.value) : null;
-  const error = tokenError || (Object.keys(fieldErrors).length ? '请先修正表单中的输入错误' : null);
-  return { nextForm, fieldErrors, tokenAction, error };
+  const error = Object.keys(fieldErrors).length ? '请先修正表单中的输入错误' : null;
+  return { nextForm, fieldErrors, error };
 }
 
 function useSaveRunner(
@@ -155,7 +110,7 @@ function useSaveRunner(
   reload: () => Promise<unknown>,
   state: EditorState,
   request: ReturnType<typeof useSaveRequest>,
-  commitSaved: (next: ResourceDetail, tokenAction: TokenAction) => void,
+  commitSaved: (next: ResourceDetail) => void,
 ) {
   const save = useCallback(
     async (options: EditorSaveOptions = {}) => {
@@ -176,20 +131,11 @@ function useSaveRunner(
             resource,
             form: prepared.nextForm,
             content: state.content,
-            tokenAction: prepared.tokenAction,
             force: options.force,
           }),
         );
-        commitSaved(response.resource, prepared.tokenAction);
+        commitSaved(response.resource);
         request.setWarnings(response.warnings || []);
-        if (prepared.tokenAction.kind === 'set') {
-          request.setOneTimeToken({
-            value: prepared.tokenAction.value.trim(),
-            label: '访问密钥（新值）',
-          });
-        } else if (prepared.tokenAction.kind === 'clear') {
-          request.setOneTimeToken(null);
-        }
         await reload();
         return true;
       } catch (error) {
@@ -209,7 +155,6 @@ function useSaveRunner(
 }
 
 function useReloadConflict(
-  resource: ResourceDetail,
   reload: () => Promise<unknown>,
   state: EditorState,
   request: ReturnType<typeof useSaveRequest>,
@@ -224,9 +169,8 @@ function useReloadConflict(
         enabled: server.enabled !== false,
       });
       state.setContent(server.content ?? '');
-      state.setHasStoredToken(hasStoredTokenFor(resource.id, resource.stats?.hasAccessToken));
     }
     request.setConflict(null);
     await reload();
-  }, [reload, request, resource.id, resource.stats?.hasAccessToken, state]);
+  }, [reload, request, state]);
 }

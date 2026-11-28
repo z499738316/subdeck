@@ -3,19 +3,14 @@ import {
   normalizeAiAuthMode,
   openAiToAnthropicRequest,
 } from '../../../shared/ai/protocol/index.js';
+import { matchedMappingOf } from '../../../shared/ai/models.js';
 import { HttpError } from '../../../errors.js';
 import { activeAbortTracker, markCandidateSelected } from '../abort-tracker.js';
 import { AiUpstreamError } from '../errors.js';
-import {
-  fetchAiUpstream,
-  resourceKey,
-  sanitizeUpstreamError,
-  upstreamRedactValues,
-} from '../http.js';
+import { fetchAiUpstream, sanitizeUpstreamError, upstreamRedactValues } from '../http.js';
 import { withDefaultThinkingDisabled } from '../protocol/validate.js';
 import { clearCooldown, markCooldown } from '../state.js';
 import {
-  hasEnabledExtraKeys,
   markUpstreamKeyFailure,
   markUpstreamKeySuccess,
   selectUpstreamKeys,
@@ -24,16 +19,12 @@ import {
   budgetHttpError,
   checkBudgetScope,
   tokenBudgetAppliesToAggregate,
-  tokenBudgetAppliesToModel,
 } from '../usage/index.js';
 import {
+  buildChatCandidates,
   clientModelLabel,
-  enabledAiResources,
-  isNormalStrategy,
   missingEndpointMessage,
-  normalCandidates,
   normalizeClientModel,
-  orderCandidates,
   selectUpstreamEndpoint,
 } from './candidates.js';
 
@@ -51,72 +42,34 @@ function isInjectedThinkingRejection(err) {
 }
 
 /**
- * 选出本次请求的候选列表。
- * 常规策略（normal）：候选严格限定为客户端 model 在聚合 modelIds 内精确同名的资源；
- * 不可用（停用 / 无 Key）直接 503、池内无同名直接 404，均在发起上游前返回。
- * failover=false 时先按当前入站过滤，再取第一个能服务该入站的同名资源。
- */
-function collectCandidates(aggregate, body, inbound) {
-  const failover = aggregate?.config?.failover !== false;
-  if (isNormalStrategy(aggregate)) {
-    const candidates = normalCandidates(
-      aggregate,
-      enabledAiResources(aggregate),
-      body?.model,
-      Date.now(),
-      { inbound },
-    );
-    const capable = candidates.filter((resource) => selectUpstreamEndpoint(resource.ai, inbound));
-    if (!capable.length) throw new HttpError(400, missingEndpointMessage(inbound));
-    return failover ? capable : capable.slice(0, 1);
-  }
-  const candidates = orderCandidates(aggregate, enabledAiResources(aggregate));
-  return failover ? candidates : candidates.slice(0, 1);
-}
-
-/**
- * 上游多 key：没有额外 key 时完全走 1.29.1 的单 key 路径
- * （保留 resourceKey 的解密错误文案与原有冷却行为）。
- * 返回 null 表示该模型本次跳过（所有 key 冷却 / key 读取失败），错误写入 state。
+ * 上游密钥有序列表（01 §3.4）：auth=none 不发送密钥；auto 按 sort 取第一个启用，
+ * 单请求最多 3 个。返回 null 表示该目标本次跳过（没有启用密钥/全部冷却）。
  */
 function resolveResourceKeys(resource, ai, state) {
-  const useMultiKey = normalizeAiAuthMode(ai?.auth) !== 'none' && hasEnabledExtraKeys(resource.id);
-  if (useMultiKey) {
-    const keyEntries = selectUpstreamKeys(resource);
-    if (!keyEntries.length) {
-      // 所有 key 都在冷却：跳过该模型，交给既有故障转移。
-      state.lastError = new AiUpstreamError(`AI 模型「${resource.name}」的所有上游密钥均在冷却中`, {
-        status: 503,
-        retryable: true,
-      });
-      return null;
-    }
-    return { keyEntries, useMultiKey };
+  if (normalizeAiAuthMode(ai?.auth) === 'none') {
+    return { keyEntries: [{ id: 'none', key: '' }], useMultiKey: false };
   }
-  let apiKey;
-  try {
-    apiKey = resourceKey(resource);
-  } catch (err) {
-    state.lastError =
-      err instanceof HttpError
-        ? new AiUpstreamError(err.message, { status: 502, retryable: true })
-        : new AiUpstreamError('无法读取上游 API Key', { status: 502, retryable: true });
+  const keyEntries = selectUpstreamKeys(resource);
+  if (!keyEntries.length) {
+    state.lastError = new AiUpstreamError(
+      `AI 模型「${resource.name}」没有可用的上游密钥（未配置、已停用或全部冷却）`,
+      { status: 503, retryable: true },
+    );
     return null;
   }
-  return { keyEntries: [{ id: 'default', key: apiKey, isDefault: true }], useMultiKey };
+  return { keyEntries, useMultiKey: true };
 }
 
 /** 按入站协议生成上游请求体，并应用默认 thinking.disabled 兼容注入。 */
-function buildUpstreamBody({ body, stream, ai, inbound, wire }) {
+function buildUpstreamBody({ body, stream, ai, inbound, wire, upstreamModel }) {
+  const model = upstreamModel || ai.model;
   let upstreamBody;
   if (inbound === 'openai') {
-    upstreamBody =
-      wire === 'openai' ? { ...body, model: ai.model } : openAiToAnthropicRequest(body, ai.model);
+    upstreamBody = wire === 'openai' ? { ...body, model } : openAiToAnthropicRequest(body, model);
   } else if (inbound === 'responses' || inbound === 'responses-compact') {
-    upstreamBody = { ...body, model: ai.model };
+    upstreamBody = { ...body, model };
   } else {
-    upstreamBody =
-      wire === 'openai' ? anthropicToOpenAiRequest(body, ai.model) : { ...body, model: ai.model };
+    upstreamBody = wire === 'openai' ? anthropicToOpenAiRequest(body, model) : { ...body, model };
     // Anthropic 入站 → OpenAI 上游的流式转换路径主动补 include_usage（1.13.0
     // 协议审查 minor-1）：Anthropic 客户端协议要求 message_delta 带 usage，
     // 而 OpenAI 上游默认流式不回 usage 帧，不请求就永远采不到 token 指标。
@@ -146,10 +99,21 @@ async function fetchKeyWithThinkingRetry(fetchUpstream, upstreamBody, injectedTh
 }
 
 /** 访问日志回调失败不能影响网关响应。 */
-function notifyUpstream(onUpstream, { resource, ai, wire, endpoint }) {
+function notifyUpstream(onUpstream, { candidate, model, upstreamModel, wire, endpoint }) {
   if (typeof onUpstream !== 'function') return;
   try {
-    onUpstream({ resource, model: ai.model, protocol: wire, endpointType: endpoint.type });
+    onUpstream({
+      resource: candidate.resource,
+      row: candidate.row,
+      model,
+      upstreamModel,
+      protocol: wire,
+      endpointType: endpoint.type,
+      targetType: candidate.target.type,
+      mode: candidate.mode,
+      priority: candidate.target.priority,
+      weight: candidate.target.weight,
+    });
   } catch {
     /* 访问日志失败不能影响网关响应 */
   }
@@ -158,7 +122,7 @@ function notifyUpstream(onUpstream, { resource, ai, wire, endpoint }) {
 /**
  * 归类一次 key 尝试的失败并更新 state。
  * 返回 stopModel=true 表示不再换 key（配置/地址错误），stopAll=true 表示
- * 400/422 等客户端参数问题，换 key 或换模型都不会成功，立即停止全部候选。
+ * 400/422 等客户端参数问题，换 key 或换目标都不会成功，立即停止全部候选。
  */
 function handleKeyFailure(err, { signal, ai, resource, keyEntry, useMultiKey, state }) {
   if (signal?.aborted) throw err;
@@ -181,12 +145,14 @@ function handleKeyFailure(err, { signal, ai, resource, keyEntry, useMultiKey, st
 }
 
 /**
- * 依次尝试该模型的全部 key；成功时返回 { response, apiKey }。
- * 失败返回 { modelFailed, stopAll }，由调用方决定是否切换模型。
+ * 依次尝试该目标的全部 key；成功时返回 { response, apiKey }。
+ * 失败返回 { modelFailed, stopAll }，由调用方决定是否切换目标。
  */
-async function attemptResourceKeys(context) {
-  const { resource, ai, keyEntries, useMultiKey, upstreamBody, injectedThinking } = context;
+async function attemptTargetKeys(context) {
+  const { candidate, ai, keyEntries, useMultiKey, upstreamBody, injectedThinking } = context;
   const { endpoint, wire, stream, clientHeaders, signal, onUpstream, state } = context;
+  const { model, upstreamModel } = context;
+  const resource = candidate.resource;
   let modelFailed = false;
   for (const keyEntry of keyEntries) {
     const apiKey = keyEntry.key;
@@ -211,7 +177,7 @@ async function attemptResourceKeys(context) {
       );
       clearCooldown(resource.id);
       if (useMultiKey) markUpstreamKeySuccess(resource.id, keyEntry);
-      notifyUpstream(onUpstream, { resource, ai, wire, endpoint });
+      notifyUpstream(onUpstream, { candidate, model, upstreamModel, wire, endpoint });
       return { response, apiKey };
     } catch (err) {
       const outcome = handleKeyFailure(err, {
@@ -230,32 +196,26 @@ async function attemptResourceKeys(context) {
   return { modelFailed, stopAll: false };
 }
 
-/**
- * 与 candidates.js 内部 normalModelUnavailableError 同文案的 503；
- * 该 helper 目前未从 candidates.js 导出，这里只做同名同语义的最小副本。
- */
-function normalModelUnavailableError(model) {
-  return new HttpError(503, `模型「${clientModelLabel(model)}」当前没有可用上游`);
-}
-
-/** 模型级冷却：网络错误与 5xx/429 的时长由 markCooldown 统一决定。 */
-function markModelFailover(resourceId, lastError, modelFailed) {
+/** 目标级冷却：网络错误与 5xx/429 的时长由 markCooldown 统一决定。 */
+function markTargetFailover(resourceId, lastError, modelFailed) {
   if (!modelFailed) return;
   const status = lastError instanceof AiUpstreamError ? lastError.upstreamStatus : 0;
   markCooldown(resourceId, status);
 }
 
-/** 全部候选耗尽后的错误归并；顺序与旧实现完全一致。 */
-function throwFailoverExhausted({ body, inbound, normal, list, state }) {
+/** 全部候选耗尽后的错误归并；顺序与旧实现一致。 */
+function throwFailoverExhausted({ body, inbound, list, state }) {
   const { lastError, budgetBlock, sawSupported, attemptedUpstream } = state;
   if (!sawSupported && list.length) {
     throw new HttpError(400, missingEndpointMessage(inbound));
   }
-  if (normal && !attemptedUpstream) {
-    // 全部同名资源都没能真正发出请求（例如所有上游 Key 都在冷却、Key 读取失败）：
-    // 统一按“存在但当前不可用”返回 503，不暴露其他模型名。
+  if (!attemptedUpstream) {
     if (budgetBlock) throw budgetHttpError(budgetBlock);
-    throw normalModelUnavailableError(normalizeClientModel(body?.model));
+    const model = normalizeClientModel(body?.model);
+    const message = model
+      ? `模型「${clientModelLabel(model)}」当前没有可用上游`
+      : '该聚合的对话模型当前均不可用';
+    throw new AiUpstreamError(message, { status: 503, retryable: true });
   }
   if (budgetBlock && !(lastError instanceof AiUpstreamError)) {
     throw budgetHttpError(budgetBlock);
@@ -273,6 +233,7 @@ function throwFailoverExhausted({ body, inbound, normal, list, state }) {
     });
   }
   if (budgetBlock) throw budgetHttpError(budgetBlock);
+  void body;
   throw new AiUpstreamError('所有 AI 模型上游均不可用', { status: 502, retryable: true });
 }
 
@@ -291,35 +252,19 @@ function checkAggregateBudget(aggregate) {
   if (block) throw budgetHttpError(block);
 }
 
-/*
- * 模型级预算：命中硬限额时跳过该模型；若所有候选都被预算拦住，
- * 最后返回 429（而不是 502）。warn 模式不会走到这里。
- */
-function modelBudgetBlock(resource) {
-  return checkBudgetScope({
-    scopeType: 'model',
-    scopeId: resource.id,
-    name: resource.name,
-    budget: resource.ai.budget,
-    tokenBudget: tokenBudgetAppliesToModel(resource),
-  });
-}
-
-/** 尝试单个资源；返回 null 表示跳过，否则返回 key 尝试结果 + 命中信息。 */
-async function attemptResource(resource, context) {
+/** 尝试单个目标；返回 null 表示跳过，否则返回 key 尝试结果 + 命中信息。 */
+async function attemptTarget(candidate, context) {
   const { body, stream, clientHeaders, signal, inbound, onUpstream, state, candidateIndex } =
     context;
   if (signal?.aborted) throw new HttpError(499, '客户端已断开');
-  const selection = selectUpstreamEndpoint(resource.ai, inbound);
+  const { resource, row } = candidate;
+  const selection = selectUpstreamEndpoint(resource.ai, inbound, row);
   if (!selection) return null;
   state.sawSupported = true;
   const { endpoint, wire } = selection;
-
-  const modelBlock = modelBudgetBlock(resource);
-  if (modelBlock) {
-    state.budgetBlock = state.budgetBlock || modelBlock;
-    return null;
-  }
+  // 客户端可见名=命中映射；实际发往上游=目标行 model。
+  const model = matchedMappingOf(row, body?.model);
+  const upstreamModel = row.model;
 
   const keys = resolveResourceKeys(resource, resource.ai, state);
   if (!keys) return null;
@@ -329,18 +274,24 @@ async function attemptResource(resource, context) {
     ai: resource.ai,
     inbound,
     wire,
+    upstreamModel,
   });
-  // 候选即将发请求：先补 model/资源归属，让失败/断开的 499 行也能定位上游。
+  // 候选即将发请求：先补 model/资源/目标归属，让失败/断开的 499 行也能定位上游。
   markCandidateSelected(activeAbortTracker(), {
     candidateIndex,
-    model: resource.ai.model,
+    model,
+    upstreamModel,
     resource,
     protocol: wire,
     endpointType: endpoint.type,
     includeEndpointType: inbound !== 'anthropic',
+    targetType: candidate.target.type,
+    mode: candidate.mode,
+    priority: candidate.target.priority,
+    weight: candidate.target.weight,
   });
-  const outcome = await attemptResourceKeys({
-    resource,
+  const outcome = await attemptTargetKeys({
+    candidate,
     ai: resource.ai,
     keyEntries: keys.keyEntries,
     useMultiKey: keys.useMultiKey,
@@ -353,21 +304,22 @@ async function attemptResource(resource, context) {
     signal,
     onUpstream,
     state,
+    model,
+    upstreamModel,
   });
-  return { ...outcome, endpoint, wire };
+  return { ...outcome, endpoint, wire, model, upstreamModel };
 }
 
 /**
- * 按聚合策略依次尝试上游；成功时返回 { response, resource, apiKey, endpoint, wire }。
- * failover=false 时只尝试第一个候选。
+ * 按目标顺序尝试上游；成功时返回 { response, resource, row, target, ... }。
+ * 所有模式都按 mode 排序，冷却目标在候选阶段严格排除（不会降级尝试）。
  */
 export async function requestWithFailover(
   aggregate,
   { body, stream, clientHeaders = {}, signal, inbound = 'anthropic', onUpstream } = {},
 ) {
   checkAggregateBudget(aggregate);
-  const normal = isNormalStrategy(aggregate);
-  const list = collectCandidates(aggregate, body, inbound);
+  const list = buildChatCandidates(aggregate, { clientModel: body?.model, inbound });
   const state = {
     lastError: null,
     budgetBlock: null,
@@ -376,22 +328,27 @@ export async function requestWithFailover(
   };
   const context = { body, stream, clientHeaders, signal, inbound, onUpstream, state };
 
-  for (const [index, resource] of list.entries()) {
-    const outcome = await attemptResource(resource, { ...context, candidateIndex: index + 1 });
+  for (const [index, candidate] of list.entries()) {
+    const outcome = await attemptTarget(candidate, { ...context, candidateIndex: index + 1 });
     if (outcome?.response) {
       return {
         response: outcome.response,
-        resource,
+        resource: candidate.resource,
+        row: candidate.row,
+        target: candidate.target,
+        mode: candidate.mode,
         apiKey: outcome.apiKey,
         endpoint: outcome.endpoint,
         wire: outcome.wire,
+        model: outcome.model,
+        upstreamModel: outcome.upstreamModel,
       };
     }
     if (outcome?.stopAll) break;
-    if (outcome) markModelFailover(resource.id, state.lastError, outcome.modelFailed);
+    if (outcome) markTargetFailover(candidate.resource.id, state.lastError, outcome.modelFailed);
   }
 
-  throwFailoverExhausted({ body, inbound, normal, list, state });
+  throwFailoverExhausted({ body, inbound, list, state });
 }
 
 export { isInjectedThinkingRejection };

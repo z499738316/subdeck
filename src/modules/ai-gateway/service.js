@@ -72,6 +72,8 @@ export {
   DEFAULT_MODEL_WEIGHT,
   MAX_MODEL_WEIGHT,
   MIN_MODEL_WEIGHT,
+  buildChatCandidates,
+  buildNonChatCandidates,
   clientModelLabel,
   enabledAiResources,
   findEndpointByTypes,
@@ -85,6 +87,7 @@ export {
   resolveNonChatCandidates,
   resourceModelType,
   selectUpstreamEndpoint,
+  targetPool,
 } from './routing/candidates.js';
 export { requestWithFailover } from './routing/failover.js';
 export { assertTtsResavePreflight, requestNonChatWithFailover } from './routing/nonchat.js';
@@ -168,20 +171,22 @@ export {
   AI_UPSTREAM_KEY_MAX_ATTEMPTS,
   AI_UPSTREAM_KEY_MAX_LENGTH,
   AI_UPSTREAM_KEY_NAME_MAX,
-  AI_UPSTREAM_KEY_WEIGHT_DEFAULT,
-  AI_UPSTREAM_KEY_WEIGHT_MAX,
-  AI_UPSTREAM_KEY_WEIGHT_MIN,
   UPSTREAM_KEY_COOLDOWNS,
+  countKeys,
   createUpstreamKey,
   deleteUpstreamKey,
-  hasEnabledExtraKeys,
+  enabledKeyCount,
+  firstEnabledKey,
+  hasEnabledKey,
   listUpstreamKeys,
   markUpstreamKeyFailure,
   markUpstreamKeySuccess,
   normalizeUpstreamKeyInput,
+  orderUpstreamKeys,
   resetUpstreamKeyState,
   selectUpstreamKeys,
   updateUpstreamKey,
   upstreamKeyErrorCode,
 } from './upstream-keys.js';
 export { createAiGatewayHandler } from './public/dispatch.js';
+export { fetchAiModels } from './fetch-models.js';

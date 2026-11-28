@@ -50,33 +50,38 @@ async function focusedInfo(page: Page) {
   });
 }
 
-test('K-01 首 Tab 进入壳控件且焦点可见，导航可达', async ({ page }) => {
+test('K-01 首 Tab 为跳过链接，随后进入侧栏品牌与导航', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginApi(page.request);
   await gotoHash(page, '#/');
   await expect(page.getByTestId('page-resources')).toBeVisible();
   await page.keyboard.press('Tab');
-  const info = await focusedInfo(page);
-  expect(info.label, '首 Tab 应落在壳控件').toContain('切换主题');
-  expect(info.outlineStyle).not.toBe('none');
-  expect(info.outlineWidth).toBeGreaterThan(0);
+  const skip = await focusedInfo(page);
+  expect(skip.text, '首 Tab 是跳到主内容').toContain('跳到主内容');
+  expect(skip.outlineStyle).not.toBe('none');
+
+  await page.keyboard.press('Tab');
+  const brand = await focusedInfo(page);
+  expect(brand.label, '第二 Tab 落在侧栏品牌').toBe('订阅控制台 Sub-Deck 首页');
   let reachedNav = false;
   for (let index = 0; index < 10; index += 1) {
     await page.keyboard.press('Tab');
     const focused = await focusedInfo(page);
-    if (focused.label === '订阅控制台 Sub-Deck 首页') {
+    if (focused.testId === 'sidebar-resources') {
       reachedNav = true;
       break;
     }
   }
-  expect(reachedNav, 'Tab 应能到达品牌/导航').toBe(true);
+  expect(reachedNav, 'Tab 应能到达一级导航').toBe(true);
 });
 
-test('K-02 390 首 Tab 到品牌，底栏 6 项可达', async ({ page }) => {
+test('K-02 390 跳过链接后到移动品牌，底栏 6 项可达', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await loginApi(page.request);
   await gotoHash(page, '#/');
   await expect(page.getByTestId('page-resources')).toBeVisible();
+  await page.keyboard.press('Tab');
+  expect((await focusedInfo(page)).text).toContain('跳到主内容');
   await page.keyboard.press('Tab');
   expect((await focusedInfo(page)).label).toBe('订阅控制台 Sub-Deck 首页');
   let reachedMobileNav = false;
@@ -137,8 +142,9 @@ test('K-05 Dialog focus trap、Esc 关闭并回焦', async ({ page }) => {
   await loginApi(page.request);
   await gotoHash(page, '#/aggregates');
   await expect(page.getByTestId('page-aggregates')).toBeVisible();
-  const trigger = page.getByRole('button', { name: '新建聚合' }).first();
+  const trigger = page.getByTestId('action-new-aggregate');
   await trigger.click();
+  await page.getByTestId('type-option-rules').click();
   const dialog = page.getByTestId('dialog-aggregate');
   await expect(dialog).toBeVisible();
   expect(
@@ -170,7 +176,7 @@ test('K-06 危险确认默认取消、Esc 不执行', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginApi(page.request);
   await gotoHash(page, `#/r/${fixtures.ruleProxy.id}`);
-  await expect(page.getByTestId('editor-bar')).toBeVisible();
+  await expect(page.getByTestId('resource-editor-header')).toBeVisible();
   await page.getByTestId('action-more').click();
   await page.getByRole('menuitem', { name: '删除资源' }).click();
   const alert = page.getByRole('alertdialog');
@@ -182,53 +188,41 @@ test('K-06 危险确认默认取消、Esc 不执行', async ({ page }) => {
   expect(still.status(), 'Esc 取消后资源仍存在').toBe(200);
 });
 
-test('K-07 SecretField 已存值不回显、轮换/清除/复制均确认', async ({ page }) => {
+test('K-07 资源设置不再提供访问密钥/公开地址，去聚合发布可键盘触发', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginApi(page.request);
   await gotoHash(page, `#/r/${fixtures.ruleProxy.id}`);
-  await expect(page.getByTestId('editor-bar')).toBeVisible();
+  await expect(page.getByTestId('resource-editor-header')).toBeVisible();
   await page.getByTestId('action-more').click();
   await page.getByRole('menuitem', { name: '资源设置' }).click();
   const dialog = page.getByTestId('dialog-resource-settings');
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByText('服务端已保存密钥，值不会回显。')).toBeVisible();
-  await expect(dialog.getByLabel('访问密钥已设置，已隐藏')).toBeVisible();
-  const html = await dialog.evaluate((element) => element.outerHTML);
-  expect(html).not.toContain(fixtures.ruleProxy.accessToken);
+  await expect(dialog.getByRole('switch', { name: '启用访问密钥' })).toHaveCount(0);
+  await expect(dialog.getByTestId('field-access-token')).toHaveCount(0);
+  await expect(dialog.getByTestId('field-public-address')).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: /复制公开地址|复制受保护链接/ })).toHaveCount(0);
+  await expect(dialog).toContainText('公开链接与访问密钥请在聚合页创建');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
 
-  await dialog.getByRole('button', { name: '轮换', exact: true }).click();
-  const rotateConfirm = page.getByRole('alertdialog');
-  await expect(rotateConfirm).toBeVisible();
-  await expect(rotateConfirm).toContainText('旧密钥立即失效');
-  // 这里用“取消”撤销确认，验证确认框文案与父弹窗存活；Esc 关闭弹窗的语义由 K-05/K-06 覆盖。
-  await rotateConfirm.getByRole('button', { name: '取消', exact: true }).click();
-  await expect(rotateConfirm).toBeHidden();
-  await expect(dialog).toBeVisible();
-
-  await dialog.getByRole('button', { name: '清除', exact: true }).click();
-  const clearConfirm = page.getByRole('alertdialog');
-  await expect(clearConfirm).toBeVisible();
-  await expect(clearConfirm).toContainText('清除访问密钥？');
-  await clearConfirm.getByRole('button', { name: '取消', exact: true }).click();
-  await expect(clearConfirm).toBeHidden();
-  await expect(dialog).toBeVisible();
-
-  await dialog.getByRole('button', { name: '复制受保护链接' }).click();
-  const copyConfirm = page.getByRole('alertdialog');
-  await expect(copyConfirm).toContainText('复制受保护的链接？');
-  await expect(copyConfirm).toContainText('链接包含访问密钥，请勿公开分享；完整值只写入剪贴板。');
-  await copyConfirm.getByRole('button', { name: '取消', exact: true }).click();
-  await expect(copyConfirm).toBeHidden();
-  await expect(dialog).toBeVisible();
+  const aggregate = page.getByTestId('action-editor-aggregate');
+  await expect(aggregate).toBeVisible();
+  await aggregate.focus();
+  await expect(aggregate).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('page-aggregates')).toBeVisible();
 });
 
 test('K-08 表单错误聚焦首个字段并播报', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginApi(page.request);
-  await gotoHash(page, '#/');
+  await gotoHash(page, '#/rules');
   await expect(page.getByTestId('page-resources')).toBeVisible();
   await page.getByTestId('action-new-resource').click();
-  await expect(page.getByTestId('dialog-new-resource')).toBeVisible();
+  const dialog = page.getByTestId('dialog-new-resource');
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('新建规则');
+  await expect(dialog.getByTestId('field-kind')).toHaveCount(0);
   await page.getByRole('button', { name: '创建并编辑' }).click();
   const name = page.getByTestId('field-name');
   await expect(name).toBeFocused();
@@ -328,8 +322,8 @@ test('K-11 数据 API 401 回登录并保留 returnHash，登录后返回原页'
 test('K-12 图表有摘要且数据表可键盘打开', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginApi(page.request);
-  const publicUrl = `/rules/proxy/${fixtures.ruleProxy.slug}.list?token=${encodeURIComponent(
-    fixtures.ruleProxy.accessToken,
+  const publicUrl = `/rules/proxy/${fixtures.aggRules.slug}.list?token=${encodeURIComponent(
+    fixtures.aggRules.accessToken,
   )}`;
   const access = await api.get(publicUrl);
   expect(access.status(), '公开链接应可访问以生成流量记录').toBe(200);

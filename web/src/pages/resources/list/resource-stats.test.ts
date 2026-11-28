@@ -1,14 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import type { Resource, ResourceAi, ResourceKind } from '@/lib/api-types';
+import type { AiModelEntry, Resource, ResourceAi, ResourceKind } from '@/lib/api-types';
 import {
   aiDisplayPath,
-  capabilityLabels,
+  aiModelCountText,
+  aiModelTypeLabel,
   endpointShortList,
   formatResourceStats,
   kindCode,
-  pricingLabel,
-  protectedUrl,
-  publicUrl,
+  resourceFacts,
   sourceSummary,
 } from './resource-stats';
 
@@ -33,24 +32,23 @@ function makeResource(partial: Partial<Resource> & { id: number; kind: ResourceK
     revision: 1,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
-    publicPath: '/raw/x.txt',
     stats: {},
     ...partial,
-  };
+  } as Resource;
 }
 
 function ai(partial: Partial<ResourceAi>): ResourceAi {
   return {
     protocol: 'anthropic',
-    endpoints: [{ type: 'anthropic', path: '/v1/messages', method: 'POST' }],
+    endpoints: [{ name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' }],
     baseUrl: 'https://api.example.com',
-    model: 'claude-test',
+    model: 'legacy-model',
     modelType: 'chat',
-    capabilities: ['text', 'tool_call'],
+    capabilities: ['text'],
     typeConfig: {},
     limits: {},
     auth: 'auto',
-    allowPrivate: false,
+    allowPrivate: true,
     thinkingPolicy: 'auto',
     hasKey: true,
     budget: undefined as unknown as ResourceAi['budget'],
@@ -68,6 +66,16 @@ function ai(partial: Partial<ResourceAi>): ResourceAi {
     },
     ...partial,
   };
+}
+
+function models(entries: Array<Partial<AiModelEntry>>): AiModelEntry[] {
+  return entries.map((entry) => ({
+    model: 'up',
+    mappings: ['up'],
+    enabled: true,
+    type: '',
+    ...entry,
+  }));
 }
 
 describe('kindCode', () => {
@@ -115,54 +123,283 @@ describe('formatResourceStats', () => {
       formatResourceStats(
         makeResource({ id: 5, kind: 'ai_model', ai: ai({ model: 'm1', hasKey: false }) }),
       ),
-    ).toBe('Anthropic · m1 · 未配置密钥');
+    ).toBe('1 个模型 · 1 个对外名 · Anthropic · 未配置密钥');
+  });
+});
+
+describe('formatResourceStats AI · 模型与对外名', () => {
+  it('N 个模型 · M 个对外名；全停用标记；无行显示未配置模型', () => {
+    const twoModels = makeResource({
+      id: 10,
+      kind: 'ai_model',
+      ai: ai({
+        models: models([
+          { model: 'glm-up', mappings: ['glm-4.6', 'glm-4.6-alias'] },
+          { model: 'text-embedding-3', mappings: ['embed'], type: 'embedding' },
+        ]),
+      }),
+    });
+    expect(formatResourceStats(twoModels)).toBe(
+      '2 个模型 · 3 个对外名 · Anthropic / Embeddings · 已配置密钥',
+    );
+    expect(aiModelCountText(twoModels)).toBe('2 个模型 · 3 个对外名');
+
+    const allDisabled = makeResource({
+      id: 11,
+      kind: 'ai_model',
+      ai: ai({
+        hasKey: false,
+        models: models([
+          { model: 'a', mappings: ['a1'], enabled: false },
+          { model: 'b', mappings: ['b1'], enabled: false },
+        ]),
+      }),
+    });
+    expect(formatResourceStats(allDisabled)).toBe(
+      '2 个模型 · 2 个对外名（全部停用） · Anthropic · 未配置密钥',
+    );
+
+    const empty = makeResource({
+      id: 14,
+      kind: 'ai_model',
+      ai: ai({ model: '', models: [], hasKey: false }),
+    });
+    expect(formatResourceStats(empty)).toBe('未配置模型 · Anthropic · 未配置密钥');
+  });
+});
+
+describe('aiModelTypeLabel', () => {
+  it('keeps the single-type label and summarizes multiple types', () => {
+    expect(aiModelTypeLabel(makeResource({ id: 20, kind: 'ai_model', ai: ai({}) }))).toBe('对话');
+    expect(
+      aiModelTypeLabel(
+        makeResource({
+          id: 21,
+          kind: 'ai_model',
+          ai: ai({ models: models([{ model: 'a' }, { model: 'b', type: 'embedding' }]) }),
+        }),
+      ),
+    ).toBe('对话 / 向量');
+    expect(
+      aiModelTypeLabel(
+        makeResource({
+          id: 22,
+          kind: 'ai_model',
+          ai: ai({
+            models: models([
+              { model: 'a' },
+              { model: 'b', type: 'embedding' },
+              { model: 'c', type: 'tts' },
+              { model: 'd', type: 'image' },
+            ]),
+          }),
+        }),
+      ),
+    ).toBe('多类型（4）');
+    // 没有模型行时回退资源级类型，保持旧行为。
+    expect(
+      aiModelTypeLabel(
+        makeResource({ id: 23, kind: 'ai_model', ai: ai({ model: '', models: [] }) }),
+      ),
+    ).toBe('对话');
   });
 });
 
 describe('AI helpers', () => {
-  it('lists endpoint shorts and display path', () => {
-    expect(endpointShortList(ai({}))).toBe('Anthropic');
+  it('lists endpoint shorts from row endpoints and display path', () => {
+    expect(endpointShortList(ai({ model: '', endpoints: [] }))).toBe('Anthropic');
+    expect(
+      endpointShortList(
+        ai({
+          model: '',
+          models: models([
+            {
+              model: 'chat-a',
+              mappings: ['a'],
+              endpoints: [
+                { name: 'Chat', type: 'anthropic', path: '/v1/messages', method: 'POST' },
+              ],
+            },
+            {
+              model: 'chat-b',
+              mappings: ['b'],
+              endpoints: [
+                { name: 'OpenAI', type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+              ],
+            },
+          ]),
+          endpoints: [],
+        }),
+      ),
+    ).toBe('Anthropic / OpenAI');
     expect(
       endpointShortList(
         ai({
           endpoints: [
-            { type: 'anthropic', path: '/v1/messages', method: 'POST' },
-            { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+            { name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' },
+            { name: 'Embeddings', type: 'embeddings', path: '/v1/embeddings', method: 'POST' },
           ],
-          protocol: 'openai',
+          models: models([
+            { model: 'chat-a', mappings: ['a'] },
+            { model: 'embed', mappings: ['e'], type: 'embedding' },
+          ]),
         }),
       ),
-    ).toBe('Anthropic / Chat');
-    expect(aiDisplayPath(makeResource({ id: 6, kind: 'ai_model', ai: ai({}) }))).toBe(
-      'https://api.example.com/v1/messages',
-    );
-  });
-
-  it('maps capabilities and pricing', () => {
-    const resource = makeResource({ id: 7, kind: 'ai_model', ai: ai({}) });
-    expect(capabilityLabels(resource)).toEqual(['文本', '工具调用']);
-    expect(pricingLabel(resource)).toBe('按量计费');
+    ).toBe('Anthropic / Embeddings');
   });
 });
 
-describe('URLs and source summary', () => {
-  const resource = makeResource({ id: 8, kind: 'tvbox_json', publicPath: '/tvbox/demo.json' });
+describe('aiDisplayPath 从接口地址派生', () => {
+  it('使用 baseUrl + 首个端点路径，不回落公开路径', () => {
+    expect(aiDisplayPath(makeResource({ id: 6, kind: 'ai_model', ai: ai({}) }))).toBe(
+      'https://api.example.com/v1/messages',
+    );
+    const rowPath = makeResource({
+      id: 8,
+      kind: 'ai_model',
+      ai: ai({
+        models: models([
+          {
+            model: 'chat-a',
+            mappings: ['a'],
+            endpoints: [{ name: 'Chat', type: 'openai', path: '/custom/chat', method: 'POST' }],
+          },
+        ]),
+      }),
+    });
+    expect(aiDisplayPath(rowPath)).toBe('https://api.example.com/custom/chat');
+    expect(aiDisplayPath(makeResource({ id: 9, kind: 'raw' }))).toBe('');
+    expect(aiDisplayPath(makeResource({ id: 10, kind: 'opml' }))).toBe('');
+  });
+});
 
-  it('joins base URL and path', () => {
-    expect(publicUrl(resource, 'https://deck.example.com/')).toBe(
-      'https://deck.example.com/tvbox/demo.json',
-    );
-    expect(publicUrl(resource, 'https://deck.example.com')).toBe(
-      'https://deck.example.com/tvbox/demo.json',
-    );
+describe('resourceFacts 规则事实', () => {
+  it('代理规则：条目/格式/大小，格式按 resource.format 大写', () => {
+    const text = makeResource({
+      id: 30,
+      kind: 'rules',
+      ruleType: 'proxy',
+      format: 'text',
+      stats: { entries: 12, bytes: 2048 },
+    });
+    expect(resourceFacts(text)).toEqual([
+      { label: '条目', value: '12' },
+      { label: '格式', value: 'TEXT' },
+      { label: '大小', value: '2.0 KB' },
+    ]);
+    const yaml = makeResource({
+      id: 31,
+      kind: 'rules',
+      ruleType: 'proxy',
+      format: 'yaml',
+      stats: { entries: 3, bytes: 512 },
+    });
+    expect(resourceFacts(yaml).map((fact) => fact.value)).toEqual(['3', 'YAML', '512 B']);
   });
 
-  it('appends encoded token only for protected links', () => {
-    expect(protectedUrl(resource, 'https://x.test', null)).toBe('https://x.test/tvbox/demo.json');
-    expect(protectedUrl(resource, 'https://x.test', 'a b')).toBe(
-      'https://x.test/tvbox/demo.json?token=a%20b',
-    );
+  it('净化/目录规则：规则/重复（0 也显示）/大小', () => {
+    for (const ruleType of ['replace', 'toc'] as const) {
+      expect(
+        resourceFacts(
+          makeResource({
+            id: 32,
+            kind: 'rules',
+            ruleType,
+            stats: { rules: 2, duplicates: 0, bytes: 512 },
+          }),
+        ),
+      ).toEqual([
+        { label: '规则', value: '2' },
+        { label: '重复', value: '0' },
+        { label: '大小', value: '512 B' },
+      ]);
+    }
   });
+});
+
+describe('resourceFacts TVBox/书源/OPML/通用事实', () => {
+  it('TVBox：站点/直播（0 也显示）/大小；多仓：多仓/资源/大小', () => {
+    expect(
+      resourceFacts(
+        makeResource({ id: 33, kind: 'tvbox_json', stats: { sites: 4, lives: 0, bytes: 100 } }),
+      ),
+    ).toEqual([
+      { label: '站点', value: '4' },
+      { label: '直播', value: '0' },
+      { label: '大小', value: '100 B' },
+    ]);
+    expect(
+      resourceFacts(
+        makeResource({
+          id: 34,
+          kind: 'tvbox_json',
+          stats: { multiRepo: true, urls: 3, entries: 3, bytes: 100 },
+        }),
+      ),
+    ).toEqual([
+      { label: '多仓', value: '3' },
+      { label: '资源', value: '3' },
+      { label: '大小', value: '100 B' },
+    ]);
+  });
+
+  it('书源/OPML/通用：重复与分类为 0 时也显示，通用格式为 TEXT', () => {
+    expect(
+      resourceFacts(
+        makeResource({
+          id: 35,
+          kind: 'legado_book_source',
+          stats: { bookSources: 8, duplicates: 0, bytes: 4096 },
+        }),
+      ),
+    ).toEqual([
+      { label: '书源', value: '8' },
+      { label: '重复', value: '0' },
+      { label: '大小', value: '4.0 KB' },
+    ]);
+    expect(
+      resourceFacts(
+        makeResource({ id: 36, kind: 'opml', stats: { feeds: 5, categories: 0, bytes: 2048 } }),
+      ),
+    ).toEqual([
+      { label: '订阅', value: '5' },
+      { label: '分类', value: '0' },
+      { label: '大小', value: '2.0 KB' },
+    ]);
+    expect(
+      resourceFacts(makeResource({ id: 37, kind: 'raw', format: 'text', stats: { entries: 7 } })),
+    ).toEqual([
+      { label: '行', value: '7' },
+      { label: '格式', value: 'TEXT' },
+    ]);
+  });
+});
+
+describe('resourceFacts AI 模型事实', () => {
+  it('AI 模型保持 模型/对外名/端点，且每卡最多 3 项', () => {
+    const facts = resourceFacts(
+      makeResource({
+        id: 38,
+        kind: 'ai_model',
+        ai: ai({
+          models: models([
+            { model: 'chat-a', mappings: ['a', 'b'] },
+            { model: 'emb', mappings: ['e'], type: 'embedding' },
+          ]),
+        }),
+      }),
+    );
+    expect(facts).toEqual([
+      { label: '模型', value: '2' },
+      { label: '对外名', value: '3' },
+      { label: '端点', value: '2' },
+    ]);
+    expect(facts.length).toBeLessThanOrEqual(3);
+  });
+});
+
+describe('source summary', () => {
+  const resource = makeResource({ id: 8, kind: 'tvbox_json' });
 
   it('summarizes source state', () => {
     expect(sourceSummary(resource)).toBe('');

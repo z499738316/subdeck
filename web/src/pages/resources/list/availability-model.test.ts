@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import type { ResourceAi } from '@/lib/api-types';
 import {
+  AVAILABILITY_ALL_MODELS,
   availabilityChartData,
+  availabilityModelOptions,
+  defaultAvailabilityModel,
   latencyChartData,
   latencyReadout,
   normalizeAvailability,
@@ -86,6 +90,57 @@ describe('normalizeAvailability', () => {
     expect(data.current.requests).toBe(0);
     expect(data.current.availability).toBeNull();
     expect(data.labels).toEqual([]);
+  });
+});
+
+describe('availabilityModelOptions', () => {
+  const ai = {
+    model: '',
+    modelType: 'chat',
+    models: [
+      {
+        model: 'glm-5',
+        mappings: ['glm-5', 'glm-5-latest'],
+        enabled: true,
+        type: 'chat',
+        endpoints: [],
+      },
+      {
+        model: 'bge-m3',
+        mappings: ['bge-m3'],
+        enabled: false,
+        type: 'embedding',
+        endpoints: [],
+      },
+    ],
+  } as unknown as ResourceAi;
+
+  it('提供「全部模型」+ 资源内每个映射（含停用行），默认首个映射', () => {
+    expect(availabilityModelOptions(ai)).toEqual([
+      { value: AVAILABILITY_ALL_MODELS, label: '全部模型' },
+      { value: 'glm-5', label: 'glm-5' },
+      { value: 'glm-5-latest', label: 'glm-5-latest' },
+      { value: 'bge-m3', label: 'bge-m3' },
+    ]);
+    expect(defaultAvailabilityModel(ai)).toBe('glm-5');
+  });
+
+  it('旧单模型（仅 ai.model）回退为单映射', () => {
+    const legacy = { model: 'legacy-model' } as unknown as ResourceAi;
+    expect(availabilityModelOptions(legacy)).toEqual([
+      { value: AVAILABILITY_ALL_MODELS, label: '全部模型' },
+      { value: 'legacy-model', label: 'legacy-model' },
+    ]);
+    expect(defaultAvailabilityModel(legacy)).toBe('legacy-model');
+  });
+
+  it('没有模型时只有「全部模型」', () => {
+    const empty = { model: '', models: [] } as unknown as ResourceAi;
+    expect(availabilityModelOptions(empty)).toEqual([
+      { value: AVAILABILITY_ALL_MODELS, label: '全部模型' },
+    ]);
+    expect(defaultAvailabilityModel(empty)).toBe(AVAILABILITY_ALL_MODELS);
+    expect(defaultAvailabilityModel(null)).toBe(AVAILABILITY_ALL_MODELS);
   });
 });
 

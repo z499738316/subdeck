@@ -985,6 +985,74 @@ test('getResourceAvailability 跟随 7d 窗口并兼容空资源', () => {
 });
 
 
+test('getResourceAvailability 按对外名（映射）过滤 totals/current/buckets，响应 model 为选中值', () => {
+  const { now, resource } = seedAvailabilityRows();
+  const base = {
+    kind: 'ai',
+    targetType: 'aggregate',
+    targetId: 1,
+    targetName: 'AI 聚合',
+    slug: 'ai-avail-agg',
+    variant: '/v1/messages',
+    path: '/cc/ai-avail-agg/v1/messages',
+  };
+  // 同资源（resource_id=9）另一对外名的调用：汇总包含它，按 model-a 过滤时排除。
+  recordAccessLog(accessRow({ ...base, createdAt: '2026-11-04T19:45:00.000Z', model: 'model-b', status: 200, detail: { resource_id: 9 } }));
+  const window = { resource, range: '24h', now, tzMinutes: 480 };
+
+  // 未指定 model：「全部模型」保持资源汇总口径，响应沿用镜像 ai.model。
+  const all = getResourceAvailability(window);
+  assert.equal(all.model, 'model-a');
+  assert.equal(all.totals.requests, 10);
+  assert.equal(all.totals.ok, 4);
+  assert.equal(all.current.requests, 5, 'model-b 的 19:45Z 调用落在最近一小时');
+
+  // 指定 model-a：totals/current/buckets 都只含该对外名，命中行口径不变。
+  const onlyA = getResourceAvailability({ ...window, model: 'model-a' });
+  assert.equal(onlyA.model, 'model-a');
+  assert.equal(onlyA.totals.requests, 9);
+  assert.equal(onlyA.totals.ok, 3);
+  assert.equal(onlyA.totals.fail, 4);
+  assert.equal(onlyA.current.requests, 4);
+  const bucketA = onlyA.buckets.find((point) => point.bucket === '2026-11-05T03');
+  assert.deepEqual({ requests: bucketA.requests, ok: bucketA.ok, fail: bucketA.fail }, { requests: 4, ok: 1, fail: 1 });
+
+  // 指定 model-b：只保留另一对外名的调用，验证桶也按模型过滤。
+  const onlyB = getResourceAvailability({ ...window, model: 'model-b' });
+  assert.equal(onlyB.model, 'model-b');
+  assert.equal(onlyB.totals.requests, 1);
+  assert.equal(onlyB.totals.ok, 1);
+  assert.equal(onlyB.totals.availability, 1);
+  assert.equal(onlyB.current.requests, 1);
+  const bucketB = onlyB.buckets.find((point) => point.requests > 0);
+  assert.equal(bucketB.bucket, '2026-11-05T03');
+  assert.equal(bucketB.requests, 1);
+});
+
+test('getResourceAvailability 模型过滤：未知/空白 model 与 7d/30d 窗口参数顺序', () => {
+  const { now, resource } = seedAvailabilityRows();
+  const window = { resource, range: '24h', now, tzMinutes: 480 };
+
+  // 不存在的模型：空结果而不是回退全部，响应回显查询值。
+  const unknown = getResourceAvailability({ ...window, model: 'nope' });
+  assert.equal(unknown.model, 'nope');
+  assert.equal(unknown.totals.requests, 0);
+  assert.equal(unknown.totals.availability, null);
+  assert.equal(unknown.current.requests, 0);
+
+  // 空白 model 等同未指定。
+  const blank = getResourceAvailability({ ...window, model: '   ' });
+  assert.equal(blank.model, 'model-a');
+  assert.equal(blank.totals.requests, 9);
+
+  // 参数顺序：带模型过滤的 7d/30d 窗口同样可执行（created_at 与 model 占位符绑定一致）。
+  for (const range of ['7d', '30d']) {
+    const filtered = getResourceAvailability({ ...window, range, model: 'model-b' });
+    assert.equal(filtered.range, range);
+    assert.equal(filtered.totals.requests, 0, '本用例未写入 model-b 行');
+  }
+});
+
 test('访问日志保留期跟随设置：默认 90、合法值生效、非法值静默忽略', () => {
   resetLogs();
   const now = Date.now();

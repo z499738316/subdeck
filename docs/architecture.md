@@ -12,7 +12,7 @@ supersedes: []
 
 ## 1. 形态
 
-Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vite 构建的静态前端、公开资源/聚合端点、内置 MCP 与 AI 网关；SQLite 持久化，无外部数据库、消息队列或 npm 运行时依赖。单 Docker 镜像、单容器，适合个人/小团队。
+Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vite 构建的静态前端、公开资源/聚合端点、内置 MCP 与 AI 聚合；SQLite 持久化，无外部数据库、消息队列或 npm 运行时依赖。单 Docker 镜像、单容器，适合个人/小团队。
 
 ## 2. 进程与端口
 
@@ -40,9 +40,9 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 ## 4. 数据流
 
 1. 管理端（React）通过 `/deck/api/*` 读写资源、聚合、设置、MCP、AI 管理接口；认证用 Cookie 会话。
-2. 资源/聚合写入 SQLite；公开端点按 slug 读取并实时转换（规则、TVBox、书源、订阅、整包、AI 网关、MCP）。
+2. 资源/聚合写入 SQLite；公开端点按 slug 读取并实时转换（规则、TVBox、书源、文件、订阅、整包、聚合内 provider、AI 聚合、MCP）。资源本身不再对外发布，公开链接只属于聚合。
 3. 订阅聚合读取 `DATA_DIR/substore/` 的内置引擎；引擎不可用时返回 502。
-4. AI 网关按模型候选排序、冷却、故障转移与 Key 轮换，入站支持 Anthropic Messages 与 OpenAI Chat/Responses，出站可到 Anthropic 或 OpenAI 兼容上游。
+4. AI 聚合按目标（模型行）的 priority/权重排序，叠加冷却、故障转移与 Key 轮换；一个 `/cc/<slug>` 可混合 chat/embedding/rerank/tts/asr/image/video/moderation，入站路径决定类型，客户端 `model` 选对外名；出站可到 Anthropic 或 OpenAI 兼容上游。
 5. MCP 端点 `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` 使用端点绑定的 Bearer Token 与工具白名单，独立于管理 API。
 6. 审计、访问、通知、体检记录写 SQLite；日志只写非敏感字段。
 
@@ -83,7 +83,8 @@ src/modules/              领域模块：resources/aggregates/mcp/ai-gateway/ai-
 src/shared/               跨模块共享的纯函数/类型
 src/*.js                  30 个 legacy 根模块（S6-6b-3 起全部为 ≤100 行纯 re-export 门面）；新代码优先进 modules
 web/src/                  React 19 + Vite + TypeScript + Tailwind v4
-  app/ pages/ components/ lib/ hooks/ styles/
+  app/                    应用壳：浮动玻璃菜单卡、顶栏品牌/面包屑、会话 pill 标签、移动顶栏/底栏、页脚
+  pages/ components/ lib/ hooks/ styles/
 test/                     node:test 后端测试（文件数由脚本发现）
 web/src/**/*.test.*       Vitest/RTL 前端测试
 e2e/                      Playwright（真实 Chromium、临时 DATA_DIR）
@@ -127,19 +128,21 @@ npm run docs:check          # 文档治理校验
 
 ## 8. 公开端点摘要
 
-仅已发布且启用的资源/聚合可访问；访问密钥通过 `?token=`、`X-Access-Token`（AI 网关另接受 `x-api-key`/`Bearer`）校验。
+仅已发布且启用的**聚合**可访问；**资源不直接发布**，资源级旧路径（`/rules/...`、`/tvbox/<resource-slug>.json`、`/booksource/...`、`/opml/<resource-slug>.xml`、`/raw/<resource-slug>.txt`）统一 404，不回落、不重定向、不返回 ETag。访问密钥通过 `?token=`、`X-Access-Token`（AI 网关另接受 `x-api-key`/`Bearer`）校验。
 
 | 路径形态 | 内容 |
 | --- | --- |
-| `/rules/proxy/<slug>.list`、`.sing-box.json`、`.adguard.txt` | 代理规则聚合/资源 |
-| `/rules/replacerule/<slug>.json`、`/rules/tocrule/<slug>.json` | Legado 净化/目录规则 |
-| `/tvbox/<slug>.json`（`?format=single`） | TVBox 多仓/单仓索引 |
-| `/booksource/<slug>.json` | Legado 书源数组 |
-| `/sub/<slug>.yaml`、`/sub/<slug>?target=<格式>` | 订阅聚合 |
+| `/rules/proxy/<aggregate-slug>.list`、`.sing-box.json`、`.adguard.txt` | 代理规则聚合 |
+| `/rules/replacerule/<aggregate-slug>.json`、`/rules/tocrule/<aggregate-slug>.json` | Legado 净化/目录规则聚合 |
+| `/tvbox/<aggregate-slug>.json`（`?format=single`） | TVBox 多仓/单仓索引 |
+| `/tvbox/<aggregate-slug>/source/<key>.json` | TVBox 聚合内单配置子源（聚合自身 token，仅限已声明成员） |
+| `/booksource/<aggregate-slug>.json` | Legado 书源数组 |
+| `/sub/<slug>.yaml`、`/sub/<slug>?target=<格式>` | 订阅聚合（Sub-Store 透传） |
 | `/profile/<slug>.yaml` | 整包 mihomo/Nikki 配置（强制密钥） |
-| `/raw/<slug>.txt`、`/opml/<slug>.xml` | 通用文本、OPML |
+| `/profile/<slug>/rule/<key>.list` | 整包规则 provider（profile 自身 token，仅限配置内规则源） |
+| `/opml/<file-slug>.xml`、`/raw/<file-slug>.txt` | 文件聚合（OPML / raw；`file-` 前缀 slug） |
 | `/status/<slug>` | 家庭服务只读状态页（强制 token，默认关闭） |
-| `/cc/<slug>`、`/cc/<slug>/v1/messages`、`/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`、`/v1/models`、`/v1/messages/count_tokens` | AI 网关（Anthropic/OpenAI 协议） |
+| `/cc/<slug>`、`/cc/<slug>/v1/messages`、`/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`、`/v1/models`、`/v1/messages/count_tokens` | AI 聚合（Anthropic/OpenAI 协议） |
 | `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` | MCP 端点（独立 Bearer Token、端点绑定、限流） |
 
-公开端点支持 ETag/304、CORS 与 `Last-Modified`（按类型）；AI 网关不缓存，响应带 `request-id`；TVBox/规则/书源聚合带 `X-SubDeck-*` 元数据头。不要把真实生产域名或 slug 写入文档、截图或日志。
+公开聚合端点支持 ETag/304、CORS 与 `Last-Modified`（按类型）；停用/不存在/token 错误统一 404 `Cache-Control: no-store`。AI 聚合不缓存，响应带 `request-id`；TVBox/规则/书源/文件聚合带 `X-SubDeck-*` 元数据头；provider 子路径的 key 不透明，只按生成方聚合的配置映射。不要把真实生产域名或 slug 写入文档、截图或日志。

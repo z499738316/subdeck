@@ -1,61 +1,114 @@
-import { EditorBar } from './editor-bar';
-import { DraftBanner, EditorMessages, OneTimeTokenBanner } from './editor-banners';
+import { DraftBanner, EditorMessages } from './editor-banners';
 import {
   EditorDangerDialogs,
   EditorSaveDialogs,
   EditorSettingsDialogs,
 } from './editor-page-dialogs';
-import { EditorStatusBar } from './editor-status-bar';
+import { EditorPageHeader } from './editor-page-header';
 import { EditorToolbar } from './editor-toolbar';
 import { EditorWorkspace } from './editor-workspace';
-import type { useEditorPage } from './hooks/use-editor-page';
 import { supportsJsonFormat } from './editor-stats';
-import { TvboxCheckPanel } from '../tvbox-check-panel';
+import type { useEditorPage } from './hooks/use-editor-page';
 import { BookSourceCheckPanel } from '../book-source-check-panel';
+import { TvboxCheckPanel } from '../tvbox-check-panel';
+import { ResourceEditorShell, type ResourceEditorSection } from '../shell/resource-editor-shell';
+import { useEditorSection } from '../shell/use-editor-section';
 import type { ResourceDetail } from '@/lib/api-types';
 
 export type EditorPageState = ReturnType<typeof useEditorPage>;
 
-function editorWorkspaceSection({
-  resource,
-  page,
-}: {
-  resource: ResourceDetail;
-  page: EditorPageState;
-}) {
-  const { dialogs, actions, guard } = page;
+const CONTENT_ONLY = ['content'] as const;
+const CONTENT_AND_CHECKS = ['content', 'checks'] as const;
+
+function isChecksKind(resource: ResourceDetail): boolean {
+  return resource.kind === 'tvbox_json' || resource.kind === 'legado_book_source';
+}
+
+function isProxyRules(resource: ResourceDetail): boolean {
+  return resource.kind === 'rules' && resource.ruleType === 'proxy';
+}
+
+function pageBanners(page: EditorPageState) {
+  const { actions, draft } = page;
   return (
     <>
-      <EditorWorkspace
-        resource={resource}
-        content={page.content}
-        setContent={page.setContent}
-        stats={page.stats}
-        hasStoredToken={page.hasStoredToken}
-        onOpenSettings={() => dialogs.setSettingsOpen(true)}
-        onOpenVersions={() => dialogs.setVersionsOpen(true)}
-        onSave={() => void page.save()}
-      />
-      <EditorStatusBar
-        resource={resource}
-        stats={page.stats}
-        dirty={page.dirty}
+      {draft.draft ? (
+        <DraftBanner
+          savedAt={draft.draft.savedAt}
+          onRestore={draft.restore}
+          onDiscard={draft.discard}
+        />
+      ) : null}
+      <EditorMessages
+        error={page.error}
+        warnings={page.warnings}
         validationMessage={actions.validationMessage}
-      />
-      <EditorSaveDialogs
-        resource={resource}
-        conflict={page.conflict}
-        saving={page.saving}
-        onDismissConflict={page.dismissConflict}
-        onReloadConflict={() => void page.reloadConflict()}
-        onOverwrite={() => void page.overwrite()}
-        guard={guard}
+        onClear={page.clearError}
       />
     </>
   );
 }
 
-export function EditorPageView({
+function contentRender(resource: ResourceDetail, page: EditorPageState, onOpenChecks: () => void) {
+  const { dialogs, actions } = page;
+  const checks = isChecksKind(resource) ? onOpenChecks : undefined;
+  const openSettings = () => dialogs.setSettingsOpen(true);
+  const openVersions = () => dialogs.setVersionsOpen(true);
+  return (
+    <>
+      <EditorToolbar
+        resource={resource}
+        content={page.content}
+        canFormat={supportsJsonFormat(resource)}
+        onValidate={actions.validate}
+        onFormat={actions.format}
+        onImport={actions.importContent}
+        onDownload={actions.download}
+        onOpenVersions={openVersions}
+        onOpenSettings={openSettings}
+        onOpenRuleFormat={
+          isProxyRules(resource) ? () => dialogs.setRuleFormatOpen(true) : undefined
+        }
+        onOpenTvboxChecks={resource.kind === 'tvbox_json' ? checks : undefined}
+        onOpenBookSourceChecks={resource.kind === 'legado_book_source' ? checks : undefined}
+      />
+      <EditorWorkspace
+        resource={resource}
+        content={page.content}
+        setContent={page.setContent}
+        stats={page.stats}
+        onOpenVersions={openVersions}
+        onSave={() => void page.save()}
+      />
+    </>
+  );
+}
+
+function editorSections(
+  resource: ResourceDetail,
+  page: EditorPageState,
+  onOpenChecks: () => void,
+): ResourceEditorSection[] {
+  const sections: ResourceEditorSection[] = [
+    { id: 'content', label: '内容', render: () => contentRender(resource, page, onOpenChecks) },
+  ];
+  if (resource.kind === 'tvbox_json') {
+    sections.push({
+      id: 'checks',
+      label: '体检',
+      render: () => <TvboxCheckPanel resource={resource} />,
+    });
+  } else if (resource.kind === 'legado_book_source') {
+    sections.push({
+      id: 'checks',
+      label: '体检',
+      render: () => <BookSourceCheckPanel resource={resource} />,
+    });
+  }
+  return sections;
+}
+
+function EditorPageDialogs({
   resource,
   reload,
   page,
@@ -66,20 +119,23 @@ export function EditorPageView({
 }) {
   const { dialogs } = page;
   return (
-    <div
-      data-testid={resource.kind === 'opml' ? 'page-opml' : 'page-editor'}
-      className="flex flex-col"
-    >
-      <EditorPageChrome resource={resource} page={page} />
-      {editorWorkspaceSection({ resource, page })}
+    <>
+      <EditorSaveDialogs
+        resource={resource}
+        conflict={page.conflict}
+        saving={page.saving}
+        onDismissConflict={page.dismissConflict}
+        onReloadConflict={() => void page.reloadConflict()}
+        onOverwrite={() => void page.overwrite()}
+        guard={page.guard}
+      />
       <EditorSettingsDialogs
         resource={resource}
         form={page.form}
-        hasStoredToken={page.hasStoredToken}
         saving={page.saving}
         submitError={page.error}
         fieldErrors={page.fieldErrors}
-        onSubmit={(patch, tokenAction) => page.save({ patch, tokenAction })}
+        onSubmit={(patch) => page.save({ patch })}
         onSynced={reload}
         settingsOpen={dialogs.settingsOpen}
         onSettingsOpenChange={dialogs.setSettingsOpen}
@@ -99,92 +155,57 @@ export function EditorPageView({
         deleting={page.nav.deleting}
         onConfirmDelete={page.nav.confirmDelete}
       />
-    </div>
-  );
-}
-
-function pageBanners({ page }: { page: EditorPageState }) {
-  const { actions, draft } = page;
-  return (
-    <>
-      {draft.draft ? (
-        <DraftBanner
-          savedAt={draft.draft.savedAt}
-          onRestore={draft.restore}
-          onDiscard={draft.discard}
-        />
-      ) : null}
-      <OneTimeTokenBanner token={page.oneTimeToken} onDismiss={page.dismissOneTimeToken} />
-      <EditorMessages
-        error={page.error}
-        warnings={page.warnings}
-        validationMessage={actions.validationMessage}
-        onClear={page.clearError}
-      />
     </>
   );
 }
 
-function checkPanels({ resource, page }: { resource: ResourceDetail; page: EditorPageState }) {
+export function EditorPageView({
+  resource,
+  reload,
+  page,
+}: {
+  resource: ResourceDetail;
+  reload: () => Promise<unknown>;
+  page: EditorPageState;
+}) {
   const { dialogs } = page;
+  const sectionIds = isChecksKind(resource) ? CONTENT_AND_CHECKS : CONTENT_ONLY;
+  const [activeSection, changeSection] = useEditorSection(sectionIds, 'content', page.dirty);
+  const onOpenChecks = () => changeSection('checks');
   return (
     <>
-      {resource.kind === 'tvbox_json' && dialogs.tvboxOpen ? (
-        <div className="mb-3">
-          <TvboxCheckPanel resource={resource} />
-        </div>
-      ) : null}
-      {resource.kind === 'legado_book_source' && dialogs.bookSourceOpen ? (
-        <div className="mb-3">
-          <BookSourceCheckPanel resource={resource} />
-        </div>
-      ) : null}
-    </>
-  );
-}
-
-function EditorPageChrome({ resource, page }: { resource: ResourceDetail; page: EditorPageState }) {
-  const { dialogs, nav, actions } = page;
-  const isTvbox = resource.kind === 'tvbox_json';
-  const isBookSource = resource.kind === 'legado_book_source';
-  const isProxyRules = resource.kind === 'rules' && resource.ruleType === 'proxy';
-  return (
-    <>
-      <EditorBar
-        resource={resource}
-        dirty={page.dirty}
-        saving={page.saving}
-        enabled={page.form.enabled}
-        onSave={() => void page.save()}
-        onToggleEnabled={(enabled) => page.patch({ enabled })}
-        onOpenVersions={() => dialogs.setVersionsOpen(true)}
-        onOpenSettings={() => dialogs.setSettingsOpen(true)}
-        onOpenRuleFormat={isProxyRules ? () => dialogs.setRuleFormatOpen(true) : undefined}
-        onOpenTvboxChecks={isTvbox ? () => dialogs.setTvboxOpen(!dialogs.tvboxOpen) : undefined}
-        onOpenBookSourceChecks={
-          isBookSource ? () => dialogs.setBookSourceOpen(!dialogs.bookSourceOpen) : undefined
+      <ResourceEditorShell
+        variant="page"
+        testId={resource.kind === 'opml' ? 'page-opml' : 'page-editor'}
+        header={
+          <EditorPageHeader
+            resource={resource}
+            dirty={page.dirty}
+            saving={page.saving}
+            enabled={page.form.enabled}
+            stats={page.stats}
+            onSave={() => void page.save()}
+            onToggleEnabled={(enabled) => page.patch({ enabled })}
+            onOpenVersions={() => dialogs.setVersionsOpen(true)}
+            onOpenSettings={() => dialogs.setSettingsOpen(true)}
+            onOpenRuleFormat={
+              isProxyRules(resource) ? () => dialogs.setRuleFormatOpen(true) : undefined
+            }
+            onOpenTvboxChecks={resource.kind === 'tvbox_json' ? onOpenChecks : undefined}
+            onOpenBookSourceChecks={
+              resource.kind === 'legado_book_source' ? onOpenChecks : undefined
+            }
+            onDuplicate={page.nav.requestDuplicate}
+            onDelete={page.nav.requestDelete}
+          />
         }
-        onDuplicate={nav.requestDuplicate}
-        onDelete={nav.requestDelete}
+        messages={pageBanners(page)}
+        navLabel="资源编辑分区"
+        sections={editorSections(resource, page, onOpenChecks)}
+        activeSection={activeSection}
+        onSectionChange={changeSection}
       />
-      <EditorToolbar
-        resource={resource}
-        content={page.content}
-        canFormat={supportsJsonFormat(resource)}
-        onValidate={actions.validate}
-        onFormat={actions.format}
-        onImport={actions.importContent}
-        onDownload={actions.download}
-        onOpenVersions={() => dialogs.setVersionsOpen(true)}
-        onOpenSettings={() => dialogs.setSettingsOpen(true)}
-        onOpenRuleFormat={isProxyRules ? () => dialogs.setRuleFormatOpen(true) : undefined}
-        onOpenTvboxChecks={isTvbox ? () => dialogs.setTvboxOpen(!dialogs.tvboxOpen) : undefined}
-        onOpenBookSourceChecks={
-          isBookSource ? () => dialogs.setBookSourceOpen(!dialogs.bookSourceOpen) : undefined
-        }
-      />
-      {pageBanners({ page })}
-      {checkPanels({ resource, page })}
+      <EditorPageDialogs resource={resource} reload={reload} page={page} />
     </>
   );
 }

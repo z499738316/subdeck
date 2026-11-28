@@ -1,6 +1,13 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   Dialog,
   DialogBody,
@@ -22,7 +29,15 @@ import {
   AVAILABILITY_RANGES,
   type AvailabilityRange,
 } from './constants';
-import { latencyReadout, normalizeAvailability, type AvailabilityData } from './availability-model';
+import {
+  AVAILABILITY_ALL_MODELS,
+  availabilityModelOptions,
+  defaultAvailabilityModel,
+  latencyReadout,
+  normalizeAvailability,
+  type AvailabilityData,
+  type AvailabilityModelOption,
+} from './availability-model';
 import { latencyText, percentText } from './resource-stats';
 
 /*
@@ -79,6 +94,40 @@ function AvailabilityRangePicker({
   );
 }
 
+function AvailabilityModelPicker({
+  options,
+  value,
+  onChange,
+}: {
+  options: readonly AvailabilityModelOption[];
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const noModels = options.length <= 1;
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <Select value={value} onValueChange={onChange} disabled={noModels}>
+        <SelectTrigger
+          aria-label="可用性模型"
+          title={noModels ? '该集群还没有模型，按资源汇总' : '按对外名（映射）过滤可用性'}
+          data-testid="availability-model"
+          className="h-8 w-[min(56vw,220px)] min-w-[150px]"
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map((option) => (
+            <SelectItem key={option.value} value={option.value}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {noModels ? <span className="text-meta text-muted">该集群还没有模型，按资源汇总</span> : null}
+    </div>
+  );
+}
+
 function AvailabilitySummary({ data }: { data: AvailabilityData }) {
   const latency = latencyReadout(data.current);
   return (
@@ -114,17 +163,23 @@ function availabilityBody({
   data,
   isPending,
   hasError,
+  model,
 }: {
   data: AvailabilityData | null;
   isPending: boolean;
   hasError: boolean;
+  model: string;
 }) {
   if (!data || isPending || hasError) return null;
   return data.totals.attempted === 0 ? (
     <div data-testid="availability-empty">
       <EmptyState
-        title="所选范围内没有调用记录"
-        description="只有经过 AI 聚合网关且能识别到该模型的请求才会计入；直接访问上游不会出现在这里。"
+        title={model ? `模型 ${model} 在所选范围内没有调用记录` : '所选范围内没有调用记录'}
+        description={
+          model
+            ? '只统计经过 AI 聚合网关且命中该对外名的请求；切换到「全部模型」可查看资源汇总。'
+            : '只有经过 AI 聚合网关且能识别到该模型的请求才会计入；直接访问上游不会出现在这里。'
+        }
       />
     </div>
   ) : (
@@ -135,6 +190,42 @@ function availabilityBody({
       </Suspense>
     </>
   );
+}
+
+/** 模型选择状态：默认首个映射；关闭时清空手选，下次打开重新回到默认值。 */
+function useAvailabilityModelSelection(resource: Resource | null, open: boolean) {
+  const options = useMemo(() => availabilityModelOptions(resource?.ai), [resource]);
+  const fallback = useMemo(() => defaultAvailabilityModel(resource?.ai), [resource]);
+  const [picked, setPicked] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open) setPicked(null);
+  }, [open]);
+  const selected = picked && options.some((option) => option.value === picked) ? picked : fallback;
+  return {
+    options,
+    selected,
+    setPicked,
+    model: selected === AVAILABILITY_ALL_MODELS ? '' : selected,
+  };
+}
+
+function useAvailabilityQuery(
+  resource: Resource | null,
+  range: AvailabilityRange,
+  model: string,
+  open: boolean,
+) {
+  return useQuery({
+    queryKey: queryKeys.resourceAvailability(resource?.id ?? 'none', range, model),
+    queryFn: () =>
+      api.availability(resource?.id ?? 0, {
+        range,
+        tz: -new Date().getTimezoneOffset(),
+        ...(model ? { model } : {}),
+      }),
+    enabled: open && Boolean(resource?.id),
+    retry: false,
+  });
 }
 
 export function AvailabilityDialog({
@@ -150,28 +241,27 @@ export function AvailabilityDialog({
   range: AvailabilityRange;
   onRangeChange: (range: AvailabilityRange) => void;
 }) {
-  const query = useQuery({
-    queryKey: queryKeys.resourceAvailability(resource?.id ?? 'none', range),
-    queryFn: () =>
-      api.availability(resource?.id ?? 0, {
-        range,
-        tz: -new Date().getTimezoneOffset(),
-      }),
-    enabled: open && Boolean(resource?.id),
-    retry: false,
-  });
+  const selection = useAvailabilityModelSelection(resource, open);
+  const query = useAvailabilityQuery(resource, range, selection.model, open);
   const data = query.data ? normalizeAvailability(query.data) : null;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="lg" data-testid="availability-dialog">
+      <DialogContent size="lg" className="max-w-[840px]" data-testid="availability-dialog">
         <DialogHeader>
           <DialogTitle>模型可用性</DialogTitle>
-          <DialogDescription>
-            {resource ? `${resource.name} · ${resource.ai?.model || '未填写模型'}` : 'AI 模型'}
+          <DialogDescription data-testid="availability-scope">
+            {resource ? `${resource.name} · ${selection.model || '全部模型'}` : 'AI 模型'}
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="flex flex-col gap-3">
-          <AvailabilityRangePicker range={range} onChange={onRangeChange} />
+          <div className="flex flex-wrap items-center gap-2">
+            <AvailabilityRangePicker range={range} onChange={onRangeChange} />
+            <AvailabilityModelPicker
+              options={selection.options}
+              value={selection.selected}
+              onChange={selection.setPicked}
+            />
+          </div>
           {query.isPending ? <LoadingState variant="chart" label="正在加载可用性" /> : null}
           {query.error ? (
             <div data-testid="availability-retry">
@@ -186,6 +276,7 @@ export function AvailabilityDialog({
             data,
             isPending: query.isPending,
             hasError: Boolean(query.error),
+            model: selection.model,
           })}
         </DialogBody>
       </DialogContent>

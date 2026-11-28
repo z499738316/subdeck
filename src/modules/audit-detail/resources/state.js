@@ -1,3 +1,6 @@
+import { aiModelRows } from '../../../shared/ai/models.js';
+import { budgetHasConfig } from '../../../shared/ai/budget-config.js';
+
 function pricingModeValue(pricing) {
   const mode = pricing?.mode;
   if (mode === 'per_request' || mode === 'per_unit' || mode === 'expression') return mode;
@@ -25,11 +28,62 @@ function stringList(value) {
   return Array.isArray(value) ? value.map((item) => String(item)) : [];
 }
 
+/*
+ * 端点类型列表：真实端点对象取 type；旧测试/旧数据里的字符串端点按类型名处理。
+ * 去重不区分大小写并保留首次顺序，避免多行并集重复。
+ */
+function endpointTypeList(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of value) {
+    const type = typeof item === 'string' ? item.trim() : String(item?.type ?? '').trim();
+    if (!type || seen.has(type.toLowerCase())) continue;
+    seen.add(type.toLowerCase());
+    out.push(type);
+  }
+  return out;
+}
+
+/* 行端点类型：优先原始行端点；旧行没有行端点时取读取回退的 effective 端点。 */
+function aiModelEndpointTypes(row) {
+  const raw = endpointTypeList(row.endpoints);
+  return raw.length ? raw : endpointTypeList(row.effectiveEndpoints);
+}
+
+/* 审计状态里的模型列表：上游名/对外名/启用/类型与有效类型/原始行端点/是否计费，
+   不含密钥与价格明细。 */
+function aiModelsState(ai, auditPlainObject) {
+  void auditPlainObject;
+  return aiModelRows(ai).map((row) => ({
+    model: row.model,
+    mappings: [...row.mappings],
+    enabled: row.enabled,
+    type: row.type,
+    effectiveType: row.effectiveType,
+    endpoints: aiModelEndpointTypes(row),
+    pricing: { configured: row.pricing?.configured === true },
+    // 模型预算本轮只保存/版本/审计，不执行；这里只标记是否配置，不展示金额。
+    budget: {
+      enabled: row.budget?.enabled === true,
+      configured: budgetHasConfig(row.budget),
+    },
+  }));
+}
+
+/* 顶层端点摘要 = 所有行端点的类型并集（旧单模型与镜像端点等价）。 */
+function aiEndpointTypes(ai) {
+  const rows = aiModelRows(ai);
+  if (!rows.length) return endpointTypeList(ai.endpoints);
+  return endpointTypeList(rows.flatMap((row) => row.effectiveEndpoints));
+}
+
 function resourceAiState(ai, { auditPlainObject, normalizeAiModelType }) {
   return {
     protocol: String(ai.protocol || ''),
     baseUrl: String(ai.baseUrl || ''),
     model: String(ai.model || ''),
+    models: aiModelsState(ai, auditPlainObject),
     modelType: normalizeAiModelType(ai.modelType),
     capabilities: stringList(ai.capabilities),
     typeConfig: auditPlainObject(ai.typeConfig),
@@ -37,7 +91,7 @@ function resourceAiState(ai, { auditPlainObject, normalizeAiModelType }) {
     auth: String(ai.auth || ''),
     thinkingPolicy: String(ai.thinkingPolicy || ''),
     allowPrivate: Boolean(ai.allowPrivate),
-    endpoints: stringList(ai.endpoints),
+    endpoints: aiEndpointTypes(ai),
     pricing: pricingState(ai.pricing),
     hasKey: Boolean(ai.hasKey),
   };

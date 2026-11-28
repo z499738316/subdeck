@@ -155,24 +155,10 @@ pre {
   outline-offset: 2px;
 }
 
-/* ---------- 页面 gutter：与安全区取大值，横屏刘海不裁内容 ---------- */
+/* ---------- 页面 gutter：390–1440 统一 16，与安全区取大值 ---------- */
 .sd-page-gutter {
-  padding-left: max(var(--layout-gutter-sm), env(safe-area-inset-left, 0px));
-  padding-right: max(var(--layout-gutter-sm), env(safe-area-inset-right, 0px));
-}
-
-@media (width >= 720px) {
-  .sd-page-gutter {
-    padding-left: max(var(--layout-gutter-md), env(safe-area-inset-left, 0px));
-    padding-right: max(var(--layout-gutter-md), env(safe-area-inset-right, 0px));
-  }
-}
-
-@media (width >= 1200px) {
-  .sd-page-gutter {
-    padding-left: max(var(--layout-gutter), env(safe-area-inset-left, 0px));
-    padding-right: max(var(--layout-gutter), env(safe-area-inset-right, 0px));
-  }
+  padding-left: max(var(--layout-gutter), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--layout-gutter), env(safe-area-inset-right, 0px));
 }
 
 /* ---------- 网格背景：背景，不是装饰 ---------- */
@@ -205,9 +191,9 @@ pre {
 
 .eyebrow {
   font-family: var(--font-mono);
-  font-size: var(--text-label);
-  line-height: var(--text-label-line);
-  font-weight: var(--weight-medium);
+  font-size: var(--text-hint);
+  line-height: var(--text-hint-line);
+  font-weight: var(--weight-semibold);
   letter-spacing: var(--tracking-label);
   text-transform: uppercase;
   color: var(--color-muted);
@@ -362,7 +348,63 @@ pre {
 .sd-chart .recharts-text {
   fill: var(--color-chart-axis);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 12px;
+}
+
+/* ---------- 2.6.0 视觉 v2 共享材质：IconPod / StatusChip ---------- */
+
+@layer components {
+  .sd-icon-pod {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-md);
+    border: 1px solid
+      color-mix(in srgb, var(--pod-tone, var(--color-muted)) 28%, var(--sd-border-soft));
+    background: color-mix(in srgb, var(--pod-tone, var(--color-muted)) 12%, var(--color-surface));
+    color: var(--pod-tone, var(--color-muted));
+  }
+
+  .sd-status-chip {
+    display: inline-flex;
+    height: 28px;
+    max-width: 100%;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+    overflow: hidden;
+    border-radius: var(--radius-full);
+    border: 1px solid color-mix(in srgb, var(--chip-tone, var(--color-muted)) 28%, transparent);
+    background: color-mix(in srgb, var(--chip-tone, var(--color-muted)) 12%, var(--color-surface));
+    padding: 0 var(--space-2-5);
+    font-size: var(--text-meta);
+    line-height: 1;
+    white-space: nowrap;
+    color: var(--chip-tone, var(--color-muted));
+  }
+
+  .sd-status-chip > .sd-chip-dot {
+    width: 6px;
+    height: 6px;
+    flex: 0 0 auto;
+    border-radius: var(--radius-full);
+    background: currentColor;
+  }
+
+  .sd-page-tabs {
+    display: flex;
+    gap: var(--space-1);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    border-bottom: 1px solid var(--sd-border-soft);
+    padding-bottom: var(--space-2);
+  }
+
+  .sd-page-tabs::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 /* ---------- 登录页：静态网格 + 静态铜光晕（无循环动画） ---------- */
@@ -579,62 +621,6 @@ pre {
   }
 }
 
-/* ---------- 动效：列表 / 卡片入场（02-ui §6.4） ---------- */
-
-@keyframes sd-list-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-.sd-list-enter > * {
-  --sd-list-index: min(var(--sd-i, 0), 5);
-
-  /* 02-ui §6.4：每条 180ms，延迟 index*24ms，最多 6 条（总 300ms）。 */
-  animation: sd-list-in 180ms var(--ease-enter) both;
-  animation-delay: calc(var(--sd-list-index) * var(--duration-stagger));
-}
-
-@media (width < 720px) {
-  .sd-list-enter > * {
-    animation-duration: 140ms;
-    animation-delay: calc(min(var(--sd-i, 0), 4) * 16ms);
-  }
-}
-
-/* ---------- 动效：hover / 顶部铜线（02-ui §6.5） ---------- */
-
-.sd-hover-line {
-  position: relative;
-}
-
-@media (hover: hover) {
-  .sd-hover-line::after {
-    content: '';
-    position: absolute;
-    top: 0;
-    right: 14px;
-    left: 14px;
-    height: 1px;
-    pointer-events: none;
-    background: var(--color-accent);
-    transform: scaleX(0);
-    transform-origin: left;
-    transition: transform var(--duration-base) var(--ease-out);
-  }
-
-  .sd-hover-line:hover::after,
-  .sd-hover-line:focus-within::after {
-    transform: scaleX(1);
-  }
-}
-
 /* ---------- 动效：骨架屏（02-ui §6.9） ---------- */
 
 @keyframes sd-skeleton-pulse {
@@ -673,37 +659,18 @@ pre {
 
   .sd-page-enter,
   .sd-auth-card,
-  .sd-list-enter > *,
   .sd-route-progress,
   .sd-dialog-content[data-state='open'],
   .sd-dialog-content[data-state='closed'],
   .sd-dialog-overlay[data-state='open'],
-  .sd-dialog-overlay[data-state='closed'],
-  .sd-scene-drift::before,
-  .sd-scene-parallax {
+  .sd-dialog-overlay[data-state='closed'] {
     animation: none;
-  }
-
-  .sd-card-paper {
-    translate: none;
-  }
-
-  .sd-card-paper::before {
-    display: none;
-  }
-
-  .sd-particles {
-    display: none;
   }
 
   .sd-pressable,
   .sd-pressable:active {
     transform: none;
     transition: none;
-  }
-
-  .sd-hover-line::after {
-    display: none;
   }
 
   .sd-skeleton {
@@ -715,7 +682,6 @@ pre {
 
 :root[data-document-hidden] .sd-skeleton,
 :root[data-document-hidden] .sd-route-progress,
-:root[data-document-hidden][data-sd-motion='full'] .sd-scene-drift::before,
 :root[data-document-hidden] #boot .boot-line::after {
   animation-play-state: paused;
 }
@@ -726,4 +692,9 @@ pre {
   .sd-no-print {
     display: none !important;
   }
+}
+
+/* 右侧编辑 Sheet 打开时隐藏壳页脚，避免固定页脚从 Sheet 底部缝隙穿出。 */
+body:has([data-testid='sheet-subscription']) [data-testid='shell-footer'] {
+  visibility: hidden;
 }

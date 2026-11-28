@@ -105,7 +105,10 @@ test.before(async () => {
     body: { username: 'w2test', password: 'w2-remaining-password-123' },
   });
   assert.equal(setup.response.status, 201, setup.text);
-  cookie = setup.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
+  cookie = setup.response.headers
+    .getSetCookie()
+    .map((item) => item.split(';')[0])
+    .join('; ');
 });
 
 test.after(async () => {
@@ -138,6 +141,26 @@ const RULE_CONTENT = [
   'MATCH,REJECT',
 ].join('\n');
 
+async function createRulesAggregate(
+  slug,
+  resourceIds,
+  { accessToken, format = 'text', behavior = 'classical' } = {},
+) {
+  const result = await api('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: `D12 聚合 ${slug}`,
+      slug,
+      kind: 'rules',
+      config: { ruleType: 'proxy', behavior, format },
+      ruleIds: resourceIds,
+      ...(accessToken ? { accessToken } : {}),
+    },
+  });
+  assert.equal(result.response.status, 201, result.text);
+  return result.json.aggregate;
+}
+
 async function assertConvertedRuleFormats() {
   const resource = await createResource({
     name: 'D12 规则',
@@ -148,9 +171,12 @@ async function assertConvertedRuleFormats() {
     format: 'text',
     content: RULE_CONTENT,
   });
-  assert.equal(resource.publicPath, '/rules/proxy/d12-rules.list');
+  // 资源不再直接发布：转换格式的公开出口是规则聚合。
+  assert.equal(Object.hasOwn(resource, 'publicPath'), false);
+  const aggregate = await createRulesAggregate('d12-rules-agg', [resource.id]);
+  const aggregatePath = '/rules/proxy/d12-rules-agg';
 
-  const sing = await publicGet('/rules/proxy/d12-rules.sing-box.json');
+  const sing = await publicGet(`${aggregatePath}.sing-box.json`);
   assert.equal(sing.response.status, 200);
   assert.match(sing.response.headers.get('content-type'), /application\/json/);
   assert.equal(sing.response.headers.get('cache-control'), 'no-cache');
@@ -167,16 +193,16 @@ async function assertConvertedRuleFormats() {
 
   const etag = sing.response.headers.get('etag');
   assert.ok(etag);
-  const notModified = await publicGet('/rules/proxy/d12-rules.sing-box.json', {
+  const notModified = await publicGet(`${aggregatePath}.sing-box.json`, {
     'if-none-match': etag,
   });
   assert.equal(notModified.response.status, 304);
 
-  const head = await fetch(`${base}/rules/proxy/d12-rules.sing-box.json`, { method: 'HEAD' });
+  const head = await fetch(`${base}${aggregatePath}.sing-box.json`, { method: 'HEAD' });
   assert.equal(head.status, 200);
   assert.equal(await head.text(), '');
 
-  const adg = await publicGet('/rules/proxy/d12-rules.adguard.txt?strategy=REJECT');
+  const adg = await publicGet(`${aggregatePath}.adguard.txt?strategy=REJECT`);
   assert.equal(adg.response.status, 200);
   assert.match(adg.response.headers.get('content-type'), /text\/plain/);
   assert.match(adg.text, /^\|exact\.example\^$/m);
@@ -185,17 +211,19 @@ async function assertConvertedRuleFormats() {
   assert.ok(!adg.text.includes('10.0.0.0/8'));
   assert.match(adg.text, /策略：REJECT/);
 
-  const directOnly = await publicGet('/rules/proxy/d12-rules.adguard.txt?strategy=DIRECT');
+  const directOnly = await publicGet(`${aggregatePath}.adguard.txt?strategy=DIRECT`);
   assert.equal(directOnly.response.status, 200);
   assert.match(directOnly.text, /合法的空过滤器/);
-  return resource;
+  return { resource, aggregate };
 }
 
 async function assertLegacyListFormats() {
-  // 旧 .list text / yaml 输出保持既有契约（输出格式由资源自身 format 决定）。
-  const text = await publicGet('/rules/proxy/d12-rules.list');
+  // 旧 .list text / yaml 输出保持聚合内容级合并契约（格式由聚合自身 config 决定）。
+  const text = await publicGet('/rules/proxy/d12-rules-agg.list');
   assert.equal(text.response.status, 200);
-  assert.equal(text.text, `${RULE_CONTENT}\n`);
+  assert.ok(text.text.startsWith('# Sub-Deck 代理规则聚合\n'));
+  const bodyLines = text.text.split('\n').filter((line) => line && !line.startsWith('#'));
+  assert.deepEqual(bodyLines, RULE_CONTENT.split('\n'));
   const yamlResource = await createResource({
     name: 'D12 规则 YAML',
     slug: 'd12-rules-yaml',
@@ -205,14 +233,15 @@ async function assertLegacyListFormats() {
     format: 'yaml',
     content: RULE_CONTENT,
   });
-  const yaml = await publicGet('/rules/proxy/d12-rules-yaml.list');
+  await createRulesAggregate('d12-rules-yaml-agg', [yamlResource.id], {
+    format: 'yaml',
+  });
+  const yaml = await publicGet('/rules/proxy/d12-rules-yaml-agg.list');
   assert.equal(yaml.response.status, 200);
-  assert.equal(
-    yaml.text,
-    `payload:\n${RULE_CONTENT.split('\n')
-      .map((line) => `  - ${JSON.stringify(line)}`)
-      .join('\n')}\n`
-  );
+  assert.ok(yaml.text.includes('payload:\n'));
+  for (const line of RULE_CONTENT.split('\n')) {
+    assert.ok(yaml.text.includes(`  - ${JSON.stringify(line)}`), line);
+  }
   assert.equal(yamlResource.format, 'yaml');
   return yaml;
 }
@@ -220,7 +249,7 @@ async function assertLegacyListFormats() {
 async function assertRuleFormatPreview(resource, yaml) {
   // 预览 API：统计与跳过行号/原因，旧格式也可预览。
   const preview = await api(
-    `/api/rule-formats/preview?resourceId=${resource.id}&format=adguard&strategy=REJECT`
+    `/api/rule-formats/preview?resourceId=${resource.id}&format=adguard&strategy=REJECT`,
   );
   assert.equal(preview.response.status, 200, preview.text);
   assert.equal(preview.json.stats.format, 'adguard');
@@ -228,14 +257,22 @@ async function assertRuleFormatPreview(resource, yaml) {
   assert.match(preview.json.skipped.map((item) => item.reason).join(' '), /GEOIP/);
 
   const oldPreview = await api(
-    `/api/rule-formats/preview?resourceId=${resource.id}&format=mihomo-yaml`
+    `/api/rule-formats/preview?resourceId=${resource.id}&format=mihomo-yaml`,
   );
   assert.equal(oldPreview.response.status, 200, oldPreview.text);
-  assert.equal(oldPreview.json.content, yaml.text);
+  // 资源预览只含 payload 转换结果；聚合公开输出还带来源/数量注释。
+  const previewLines = oldPreview.json.content
+    .split('\n')
+    .filter((line) => line.startsWith('  - '));
+  assert.deepEqual(
+    previewLines,
+    RULE_CONTENT.split('\n').map((line) => `  - ${JSON.stringify(line)}`),
+  );
+  assert.ok(yaml.text.includes(oldPreview.json.content), '聚合输出包含同源 payload');
 }
 
 test('D12 公开新格式：sing-box / AdGuard、ETag/304、HEAD 与旧 .list 不变', async () => {
-  const resource = await assertConvertedRuleFormats();
+  const { resource } = await assertConvertedRuleFormats();
   const yaml = await assertLegacyListFormats();
   await assertRuleFormatPreview(resource, yaml);
 });
@@ -249,19 +286,23 @@ async function assertProtectedRuleAccess() {
     content: 'DOMAIN,token.example,REJECT\n',
     accessToken: 'd12-secret-token',
   });
-  assert.equal(
-    (await publicGet('/rules/proxy/d12-token.sing-box.json')).response.status,
-    404
-  );
-  assert.equal(
-    (await publicGet('/rules/proxy/d12-token.sing-box.json?token=wrong')).response.status,
-    404
-  );
-  const withToken = await publicGet(
-    '/rules/proxy/d12-token.sing-box.json?token=d12-secret-token'
-  );
+  // 资源提交的 accessToken 被忽略：旧资源直链始终 404（带 token 也一样）。
+  for (const query of ['', '?token=d12-secret-token', '?token=wrong']) {
+    assert.equal(
+      (await publicGet(`/rules/proxy/d12-token.sing-box.json${query}`)).response.status,
+      404,
+      query,
+    );
+  }
+  await createRulesAggregate('d12-token-agg', [protectedRule.id], {
+    accessToken: 'd12-secret-token',
+  });
+  const base = '/rules/proxy/d12-token-agg';
+  assert.equal((await publicGet(`${base}.sing-box.json`)).response.status, 404);
+  assert.equal((await publicGet(`${base}.sing-box.json?token=wrong`)).response.status, 404);
+  const withToken = await publicGet(`${base}.sing-box.json?token=d12-secret-token`);
   assert.equal(withToken.response.status, 200);
-  const withHeader = await publicGet('/rules/proxy/d12-token.adguard.txt', {
+  const withHeader = await publicGet(`${base}.adguard.txt`, {
     'x-access-token': 'd12-secret-token',
   });
   assert.equal(withHeader.response.status, 200);
@@ -276,17 +317,29 @@ async function assertEmptyRuleSet() {
     ruleType: 'proxy',
     content: '# empty\n',
   });
-  const emptySing = await publicGet('/rules/proxy/d12-empty.sing-box.json');
+  // 旧资源直链 404；空成员聚合没有可用规则 → 502（不是 404，暴露聚合存在）。
+  assert.equal((await publicGet('/rules/proxy/d12-empty.sing-box.json')).response.status, 404);
+  await createRulesAggregate('d12-empty-agg', [empty.id]);
+  // 格式转换对空规则集返回合法空输出（与既有公开契约一致）；.list 内容级合并没有
+  // 任何可用规则时按 502 处理，避免客户端把空聚合误当有效规则。
+  const emptySing = await publicGet('/rules/proxy/d12-empty-agg.sing-box.json');
   assert.equal(emptySing.response.status, 200);
   assert.deepEqual(JSON.parse(emptySing.text), { version: 1, rules: [] });
-  const emptyAdg = await publicGet('/rules/proxy/d12-empty.adguard.txt');
+  const emptyAdg = await publicGet('/rules/proxy/d12-empty-agg.adguard.txt');
   assert.equal(emptyAdg.response.status, 200);
   assert.match(emptyAdg.text, /合法的空过滤器/);
+  const emptyList = await publicGet('/rules/proxy/d12-empty-agg.list');
+  assert.equal(emptyList.response.status, 502, emptyList.text);
+  assert.equal(emptyList.response.headers.get('cache-control'), 'no-store');
+  // 空规则的格式转换仍可按资源预览（200，空规则集），这是编辑期能力不是发布出口。
+  const preview = await api(`/api/rule-formats/preview?resourceId=${empty.id}&format=sing-box`);
+  assert.equal(preview.response.status, 200, preview.text);
+  assert.deepEqual(JSON.parse(preview.json.content), { version: 1, rules: [] });
   return empty;
 }
 
 async function assertRuleAggregate(protectedRule, empty) {
-  const aggregate = await api('/api/aggregates', {
+  const aggregateResponse = await api('/api/aggregates', {
     method: 'POST',
     body: {
       name: 'D12 聚合',
@@ -298,18 +351,13 @@ async function assertRuleAggregate(protectedRule, empty) {
       enabled: true,
     },
   });
-  assert.equal(aggregate.response.status, 201, aggregate.text);
-  const aggSing = await publicGet(
-    '/rules/proxy/d12-agg.sing-box.json?token=d12-secret-token'
-  );
+  assert.equal(aggregateResponse.response.status, 201, aggregateResponse.text);
+  const aggSing = await publicGet('/rules/proxy/d12-agg.sing-box.json?token=d12-secret-token');
   assert.equal(aggSing.response.status, 200, aggSing.text);
   assert.deepEqual(JSON.parse(aggSing.text).rules, [{ domain: ['token.example'] }]);
-  assert.equal(
-    (await publicGet('/rules/proxy/d12-agg.sing-box.json')).response.status,
-    404
-  );
+  assert.equal((await publicGet('/rules/proxy/d12-agg.sing-box.json')).response.status, 404);
   const aggPreview = await api(
-    `/api/rule-formats/preview?aggregateId=${aggregate.json.aggregate.id}&format=sing-box`
+    `/api/rule-formats/preview?aggregateId=${aggregateResponse.json.aggregate.id}&format=sing-box`,
   );
   assert.equal(aggPreview.response.status, 200, aggPreview.text);
   assert.equal(aggPreview.json.stats.converted, 1);
@@ -321,18 +369,23 @@ async function assertDisabledRuleAccess(protectedRule) {
     body: { enabled: false },
   });
   assert.equal(disabled.response.status, 200, disabled.text);
-  assert.equal(
-    (
-      await publicGet('/rules/proxy/d12-token.sing-box.json?token=d12-secret-token')
-    ).response.status,
-    404
+  // 资源停用后聚合成员被跳过：格式转换返回合法空输出，.list 内容级合并 502；
+  // 旧资源路径（带旧 token）仍 404。
+  const aggSing = await publicGet(
+    '/rules/proxy/d12-token-agg.sing-box.json?token=d12-secret-token',
   );
-  assert.equal(
-    (
-      await publicGet('/rules/proxy/d12-token.list?token=d12-secret-token')
-    ).response.status,
-    404
-  );
+  assert.equal(aggSing.response.status, 200);
+  assert.deepEqual(JSON.parse(aggSing.text), { version: 1, rules: [] });
+  const aggList = await publicGet('/rules/proxy/d12-token-agg.list?token=d12-secret-token');
+  assert.equal(aggList.response.status, 502);
+  assert.equal(aggList.response.headers.get('cache-control'), 'no-store');
+  for (const suffix of ['.sing-box.json', '.list']) {
+    assert.equal(
+      (await publicGet(`/rules/proxy/d12-token${suffix}?token=d12-secret-token`)).response.status,
+      404,
+      suffix,
+    );
+  }
 }
 
 test('D12 访问密钥、停用 404、空规则集 200 与聚合来源', async () => {
@@ -370,27 +423,47 @@ async function createOpmlResource() {
       feeds: OPML_CONTENT.feeds.slice(0, 3),
     }),
   });
-  assert.equal(resource.publicPath, '/opml/home-opml.xml');
+  assert.equal(Object.hasOwn(resource, 'publicPath'), false);
   assert.equal(resource.stats.feeds, 3);
   assert.equal(resource.stats.categories, 2);
   assert.match(resource.content, /^\{/);
-  return resource;
+  const aggregate = await api('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: '家庭订阅发布',
+      slug: 'home-opml-file',
+      kind: 'file',
+      config: { format: 'opml', resourceIds: [resource.id] },
+      accessToken: 'opml-secret-token',
+    },
+  });
+  assert.equal(aggregate.response.status, 201, aggregate.text);
+  return { resource, aggregate: aggregate.json.aggregate };
 }
 
 async function assertOpmlPublicXml() {
-  const pub = await publicGet('/opml/home-opml.xml');
-  assert.equal(pub.response.status, 200);
+  const pub = await publicGet('/opml/home-opml-file.xml?token=opml-secret-token');
+  assert.equal(pub.response.status, 200, pub.text);
   assert.match(pub.response.headers.get('content-type'), /application\/xml/);
   assert.equal(pub.response.headers.get('cache-control'), 'no-cache');
   assert.match(pub.text, /<opml version="2\.0">/);
-  assert.match(pub.text, /<title>家庭订阅 &amp; &lt;测试&gt;<\/title>/);
+  // 文件聚合输出使用聚合名作为 <title>；feed 标题仍保留源值。
+  assert.match(pub.text, /<title>家庭订阅发布<\/title>/);
   assert.match(pub.text, /xmlUrl="https:\/\/sspai\.com\/feed"/);
   assert.match(pub.text, /<outline text="科技" title="科技">/);
   assert.match(pub.text, /type="rss"/);
   assert.ok(!pub.text.includes('重复'));
+  // 旧资源直链（带旧 token）一律 404，不回落。
+  for (const path of ['/opml/home-opml.xml', '/opml/home-opml.xml?token=opml-secret-token']) {
+    const denied = await publicGet(path);
+    assert.equal(denied.response.status, 404, path);
+    assert.equal(denied.response.headers.get('cache-control'), 'no-store', path);
+  }
 
   const etag = pub.response.headers.get('etag');
-  const notModified = await publicGet('/opml/home-opml.xml', { 'if-none-match': etag });
+  const notModified = await publicGet('/opml/home-opml-file.xml?token=opml-secret-token', {
+    'if-none-match': etag,
+  });
   assert.equal(notModified.response.status, 304);
 }
 
@@ -401,10 +474,7 @@ async function assertOpmlValidationWarnings(resource) {
     body: {
       content: JSON.stringify({
         ...OPML_CONTENT,
-        feeds: [
-          ...OPML_CONTENT.feeds,
-          { title: '重复', xmlUrl: 'https://sspai.com/feed' },
-        ],
+        feeds: [...OPML_CONTENT.feeds, { title: '重复', xmlUrl: 'https://sspai.com/feed' }],
       }),
     },
   });
@@ -433,15 +503,17 @@ async function assertOpmlValidationWarnings(resource) {
 }
 
 async function assertOpmlTokenAndVersions(resource) {
+  // 资源提交 accessToken 被忽略：响应无该字段，公开行为只由聚合 token 决定。
   const tokenUpdated = await api(`/api/resources/${resource.id}`, {
     method: 'PUT',
     body: { accessToken: 'opml-secret-token' },
   });
   assert.equal(tokenUpdated.response.status, 200, tokenUpdated.text);
-  assert.equal((await publicGet('/opml/home-opml.xml')).response.status, 404);
+  assert.equal(Object.hasOwn(tokenUpdated.json.resource, 'accessToken'), false);
+  assert.equal((await publicGet('/opml/home-opml-file.xml')).response.status, 404);
   assert.equal(
-    (await publicGet('/opml/home-opml.xml?token=opml-secret-token')).response.status,
-    200
+    (await publicGet('/opml/home-opml-file.xml?token=opml-secret-token')).response.status,
+    200,
   );
 
   const versions = await api(`/api/resources/${resource.id}/versions?page=1&pageSize=50`);
@@ -452,20 +524,18 @@ async function assertOpmlTokenAndVersions(resource) {
   const current = tokenUpdated.json.resource;
   const firstVersion = versions.json.items.find((item) => item.versionNo === 1);
   assert.ok(firstVersion);
-  const restored = await api(
-    `/api/resources/${resource.id}/versions/${firstVersion.id}/restore`,
-    { method: 'POST', body: { revision: current.revision } }
-  );
+  const restored = await api(`/api/resources/${resource.id}/versions/${firstVersion.id}/restore`, {
+    method: 'POST',
+    body: { revision: current.revision },
+  });
   assert.equal(restored.response.status, 200, restored.text);
   const afterRestore = await api(`/api/resources/${resource.id}`);
   assert.equal(afterRestore.response.status, 200);
   assert.equal(afterRestore.json.resource.slug, 'home-opml');
-  assert.equal(afterRestore.json.resource.accessToken, 'opml-secret-token');
+  assert.equal(Object.hasOwn(afterRestore.json.resource, 'accessToken'), false);
   assert.equal(afterRestore.json.resource.kind, 'opml');
   assert.equal(afterRestore.json.resource.stats.feeds, 3);
-  const restoredPublic = await publicGet(
-    '/opml/home-opml.xml?token=opml-secret-token'
-  );
+  const restoredPublic = await publicGet('/opml/home-opml-file.xml?token=opml-secret-token');
   assert.equal(restoredPublic.response.status, 200);
   assert.ok(!restoredPublic.text.includes('无分类'));
 }
@@ -476,14 +546,18 @@ async function assertOpmlDisabled(resource) {
     body: { enabled: false },
   });
   assert.equal(disabled.response.status, 200);
+  // 停用资源被聚合跳过；全部成员不可用 → 502，旧资源直链仍 404。
+  const aggregate = await publicGet('/opml/home-opml-file.xml?token=opml-secret-token');
+  assert.equal(aggregate.response.status, 502);
+  assert.equal(aggregate.response.headers.get('cache-control'), 'no-store');
   assert.equal(
     (await publicGet('/opml/home-opml.xml?token=opml-secret-token')).response.status,
-    404
+    404,
   );
 }
 
 test('D10 创建、去重、公开 XML、ETag/304、访问密钥与停用', async () => {
-  const resource = await createOpmlResource();
+  const { resource } = await createOpmlResource();
   await assertOpmlPublicXml();
   await assertOpmlValidationWarnings(resource);
   await assertOpmlTokenAndVersions(resource);
@@ -521,10 +595,22 @@ test('D10 非法清单在创建时返回 400，空内容允许进入编辑器', 
     kind: 'opml',
     content: '',
   });
-  assert.equal(emptyCreate.publicPath, '/opml/empty-opml.xml');
-  const pub = await publicGet('/opml/empty-opml.xml');
-  assert.equal(pub.response.status, 200);
-  assert.match(pub.text, /<title>空清单<\/title>/);
+  assert.equal(Object.hasOwn(emptyCreate, 'publicPath'), false);
+  // 空内容在编辑期允许保存，但不构成有效 OPML；文件聚合全部成员不可用 → 502。
+  const aggregate = await api('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: '空清单发布',
+      slug: 'empty-opml-file',
+      kind: 'file',
+      config: { format: 'opml', resourceIds: [emptyCreate.id] },
+    },
+  });
+  assert.equal(aggregate.response.status, 201, aggregate.text);
+  const pub = await publicGet('/opml/empty-opml-file.xml');
+  assert.equal(pub.response.status, 502);
+  assert.equal(pub.response.headers.get('cache-control'), 'no-store');
+  assert.equal((await publicGet('/opml/empty-opml.xml')).response.status, 404);
 });
 
 /* ------------------------------- D9 MCP ------------------------------- */
@@ -635,13 +721,13 @@ async function assertMcpListAndClaudeExport() {
   assert.equal(claudeConfig['family-files'].type, undefined);
   assert.match(
     claudeConfig['family-files'].env.FS_TOKEN,
-    /^\$\{SUB_DECK_MCP_FAMILY_FILES_FS_TOKEN\}$/
+    /^\$\{SUB_DECK_MCP_FAMILY_FILES_FS_TOKEN\}$/,
   );
   assert.equal(claudeConfig.search.type, 'http');
   assert.equal(claudeConfig.search.url, 'https://search.example/mcp');
   assert.match(
     claudeConfig.search.headers.Authorization,
-    /^\$\{SUB_DECK_MCP_SEARCH_AUTHORIZATION\}$/
+    /^\$\{SUB_DECK_MCP_SEARCH_AUTHORIZATION\}$/,
   );
   assert.equal(claude.json.variables.length, 6);
   assert.ok(!claude.text.includes('stdio-secret-value'));
@@ -664,7 +750,7 @@ async function assertMcpPlaintextExportAndAudit() {
   assert.equal(plain.json.config.mcpServers['family-files'].env.FS_TOKEN, 'stdio-secret-value');
   assert.equal(
     plain.json.config.mcpServers.search.headers.Authorization,
-    'Bearer header-secret-value'
+    'Bearer header-secret-value',
   );
 
   const audit = await api('/api/logs/audit?range=30d&pageSize=100');
@@ -678,18 +764,17 @@ async function assertMcpEnvKeepAndRemove(stdio) {
   // 已有值留空保持不变，显式 remove 才删除。
   const keep = await api(`/api/mcp/servers/${stdio.json.server.id}`, {
     method: 'PUT',
-    body: { env: [{ key: 'FS_TOKEN', value: '' }, { key: 'EMPTY_KEEP', value: '' }] },
+    body: {
+      env: [
+        { key: 'FS_TOKEN', value: '' },
+        { key: 'EMPTY_KEEP', value: '' },
+      ],
+    },
   });
   assert.equal(keep.response.status, 200, keep.text);
   const keepPlain = await api('/api/mcp/export?format=claude&plaintext=1&confirm=1');
-  assert.equal(
-    keepPlain.json.config.mcpServers['family-files'].env.FS_TOKEN,
-    'stdio-secret-value'
-  );
-  assert.equal(
-    keepPlain.json.config.mcpServers['family-files'].env.EMPTY_KEEP,
-    'keep-me'
-  );
+  assert.equal(keepPlain.json.config.mcpServers['family-files'].env.FS_TOKEN, 'stdio-secret-value');
+  assert.equal(keepPlain.json.config.mcpServers['family-files'].env.EMPTY_KEEP, 'keep-me');
   const removed = await api(`/api/mcp/servers/${stdio.json.server.id}`, {
     method: 'PUT',
     body: { env: [{ key: 'FS_TOKEN', remove: true }] },

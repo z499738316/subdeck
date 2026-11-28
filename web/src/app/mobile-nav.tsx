@@ -19,15 +19,19 @@ export function MobileNav() {
             to={item.to}
             aria-current={active ? 'page' : undefined}
             className={cn(
-              'sd-pressable relative flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] leading-none text-muted',
+              'sd-pressable relative flex min-h-11 flex-1 flex-col items-center justify-center gap-1 text-[11px] leading-none text-muted',
               active && 'font-semibold text-accent',
             )}
           >
-            {active ? (
-              <span aria-hidden className="absolute inset-x-3 top-0 h-0.5 bg-accent" />
-            ) : null}
-            <Icon aria-hidden className="size-5" />
-            <span>{item.shortLabel}</span>
+            <span
+              className={cn(
+                'grid h-[18px] w-8 place-items-center rounded-full',
+                active && 'bg-accent-soft',
+              )}
+            >
+              <Icon aria-hidden className="size-[22px]" />
+            </span>
+            <span className="truncate">{item.shortLabel}</span>
           </Link>
         );
       })}

@@ -64,7 +64,7 @@ export function ClientTable({ data, loading, error, onRetry, onRename }: ClientT
 function ClientIdentity({ row }: { row: ClientRow }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-      <span className="truncate text-body font-medium text-text">{row.displayName}</span>
+      <span className="truncate text-body font-semibold text-text">{row.displayName}</span>
       <span className="font-mono text-meta text-dim">{row.family}</span>
       {row.confirmed ? <Badge tone="success">已确认</Badge> : null}
     </div>
@@ -111,6 +111,52 @@ function RenameButton({ row, onRename }: { row: ClientRow; onRename: (row: Clien
   );
 }
 
+function ClientLedgerHead() {
+  return (
+    <thead className="h-12 bg-surface-sunken text-meta uppercase tracking-label text-muted">
+      <tr>
+        {['客户端', '最近访问', '请求数', '最近状态', '目标类型'].map((label) => (
+          <th key={label} scope="col" className="px-4 py-3 font-medium">
+            {label}
+          </th>
+        ))}
+        <th scope="col" className="px-4 py-3 text-right font-medium">
+          操作
+        </th>
+      </tr>
+    </thead>
+  );
+}
+
+function ClientLedgerRow({
+  row,
+  onRename,
+}: {
+  row: ClientRow;
+  onRename: (row: ClientRow) => void;
+}) {
+  return (
+    <tr className="h-12 border-t border-border-soft align-middle hover:bg-surface-hover">
+      <td className="px-4 py-3">
+        <ClientIdentity row={row} />
+      </td>
+      <td className="px-4 py-3 text-text-soft">{formatRelative(row.latestAt)}</td>
+      <td className="px-4 py-3 font-mono text-text-soft tabular-nums">
+        {formatNumber(row.requestCount)}
+      </td>
+      <td className="px-4 py-3">
+        <ClientStatusCell row={row} />
+      </td>
+      <td className="px-4 py-3">
+        <ClientTargets row={row} />
+      </td>
+      <td className="px-4 py-3 text-right">
+        <RenameButton row={row} onRename={onRename} />
+      </td>
+    </tr>
+  );
+}
+
 function ClientLedgerTable({
   rows,
   onRename,
@@ -119,38 +165,13 @@ function ClientLedgerTable({
   onRename: (row: ClientRow) => void;
 }) {
   return (
-    <div className="hidden overflow-hidden rounded-sm border border-border-soft min-[900px]:block">
-      <table className="w-full text-left text-meta">
-        <thead className="bg-surface-sunken text-muted">
-          <tr>
-            <th className="px-3 py-2 font-medium">客户端</th>
-            <th className="px-3 py-2 font-medium">最近访问</th>
-            <th className="px-3 py-2 font-medium">请求数</th>
-            <th className="px-3 py-2 font-medium">最近状态</th>
-            <th className="px-3 py-2 font-medium">目标类型</th>
-            <th className="px-3 py-2 font-medium">操作</th>
-          </tr>
-        </thead>
+    <div className="hidden overflow-hidden rounded-lg border border-border-soft min-[900px]:block">
+      <table className="w-full text-left text-body">
+        <caption className="sr-only">客户端接入台账</caption>
+        <ClientLedgerHead />
         <tbody>
           {rows.map((row) => (
-            <tr key={row.family} className="border-t border-border-soft align-top">
-              <td className="px-3 py-2">
-                <ClientIdentity row={row} />
-              </td>
-              <td className="px-3 py-2 text-text-soft">{formatRelative(row.latestAt)}</td>
-              <td className="px-3 py-2 font-mono text-text-soft">
-                {formatNumber(row.requestCount)}
-              </td>
-              <td className="px-3 py-2">
-                <ClientStatusCell row={row} />
-              </td>
-              <td className="px-3 py-2">
-                <ClientTargets row={row} />
-              </td>
-              <td className="px-3 py-2">
-                <RenameButton row={row} onRename={onRename} />
-              </td>
-            </tr>
+            <ClientLedgerRow key={row.family} row={row} onRename={onRename} />
           ))}
         </tbody>
       </table>
@@ -166,34 +187,34 @@ function ClientLedgerCards({
   onRename: (row: ClientRow) => void;
 }) {
   return (
-    <div className="flex flex-col gap-2 min-[900px]:hidden">
+    <div className="flex flex-col gap-3 min-[900px]:hidden">
       {rows.map((row) => (
         <div
           key={row.family}
           data-testid={`client-card-${row.family}`}
-          className="rounded-md border border-border-soft bg-surface p-3"
+          className="rounded-md border border-border-soft bg-surface p-4 shadow-card"
         >
           <div className="flex items-start justify-between gap-2">
             <ClientIdentity row={row} />
             <RenameButton row={row} onRename={onRename} />
           </div>
-          <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-meta">
+          <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-meta">
             <div>
-              <dt className="text-dim">最近访问</dt>
+              <dt className="text-hint text-dim">最近访问</dt>
               <dd className="text-text-soft">{formatRelative(row.latestAt)}</dd>
             </div>
             <div>
-              <dt className="text-dim">请求数</dt>
+              <dt className="text-hint text-dim">请求数</dt>
               <dd className="font-mono text-text-soft">{formatNumber(row.requestCount)}</dd>
             </div>
             <div>
-              <dt className="text-dim">最近状态</dt>
+              <dt className="text-hint text-dim">最近状态</dt>
               <dd>
                 <ClientStatusCell row={row} />
               </dd>
             </div>
             <div>
-              <dt className="text-dim">目标类型</dt>
+              <dt className="text-hint text-dim">目标类型</dt>
               <dd className="mt-0.5">
                 <ClientTargets row={row} />
               </dd>

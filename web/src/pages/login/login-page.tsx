@@ -1,16 +1,27 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
+import { Database, Server, Tag } from 'lucide-react';
 import { useForm, type UseFormReturn } from 'react-hook-form';
 import { Navigate, useNavigate } from 'react-router-dom';
-import { WarmParticles } from '@/components/effects/warm-particles';
 import { useMe } from '@/hooks/use-data';
 import { readReturnHash } from '@/lib/return-hash';
 import { BootSplash } from '@/app/boot-splash';
-import { AuthFooter, AuthUnavailable } from './login-brand';
+import { ThemeMenu } from '@/app/theme-menu';
+import { AuthFooter, AuthMark, AuthUnavailable } from './login-brand';
 import { LoginPanel } from './login-forms';
 import { loginSchema, setupSchema, type LoginValues, type SetupValues } from './login-schemas';
 import { toPath, useAuthMutations } from './use-auth-mutations';
+
+/*
+ * 仅开发环境的一键登录凭据：生产构建中 `import.meta.env.DEV` 为 false，
+ * 该常量（含密码字符串）会被静态替换并 tree-shake 掉；生产登录表单仍为空。
+ * 凭据只对应本地自查服务（ADMIN_PASSWORD），不得用于生产；UI 不回显密码。
+ */
+const DEV_LOGIN: LoginValues | null = import.meta.env.DEV
+  ? { username: 'admin', password: 'subdeck-dev-2026' }
+  : null;
+const EMPTY_LOGIN: LoginValues = { username: '', password: '' };
 
 export default function LoginPage() {
   const me = useMe();
@@ -24,7 +35,7 @@ export default function LoginPage() {
   const isSetup = setupMode || (!initialized && !me.data?.authenticated);
   const loginForm = useForm<LoginValues>({
     resolver: zodResolver(loginSchema),
-    defaultValues: { username: '', password: '' },
+    defaultValues: { ...(DEV_LOGIN ?? EMPTY_LOGIN) },
   });
   const setupForm = useForm<SetupValues>({
     resolver: zodResolver(setupSchema),
@@ -57,6 +68,7 @@ export default function LoginPage() {
     busy: loginMutation.isPending || setupMutation.isPending,
     loginForm,
     setupForm,
+    devLogin: DEV_LOGIN,
     icpNumber: me.data?.icpNumber ?? '',
     policeNumber: me.data?.policeNumber ?? '',
     version: me.data?.version ?? '',
@@ -76,6 +88,7 @@ interface LoginScreenElementProps {
   busy: boolean;
   loginForm: UseFormReturn<LoginValues>;
   setupForm: UseFormReturn<SetupValues>;
+  devLogin: LoginValues | null;
   icpNumber: string;
   policeNumber: string;
   version: string;
@@ -96,6 +109,7 @@ function loginScreenElement(props: LoginScreenElementProps) {
       busy={props.busy}
       loginForm={props.loginForm}
       setupForm={props.setupForm}
+      devLogin={props.devLogin}
       icpNumber={props.icpNumber}
       policeNumber={props.policeNumber}
       version={props.version}
@@ -125,6 +139,7 @@ interface LoginScreenProps {
   busy: boolean;
   loginForm: UseFormReturn<LoginValues>;
   setupForm: UseFormReturn<SetupValues>;
+  devLogin: LoginValues | null;
   icpNumber: string;
   policeNumber: string;
   version: string;
@@ -133,34 +148,112 @@ interface LoginScreenProps {
   onSetup: (values: SetupValues) => void;
 }
 
+const BRAND_FACTS = [
+  { icon: 'server', title: '本地部署', detail: '单机运行，无外部依赖' },
+  { icon: 'database', title: '数据只在服务器', detail: 'SQLite 保存在本机' },
+  { icon: 'tag', title: '当前版本', detail: 'SUB-DECK 自托管' },
+] as const;
+
+function BrandFact({ icon, title, detail }: (typeof BRAND_FACTS)[number]) {
+  return (
+    <div className="flex items-start gap-3">
+      <span
+        className="sd-icon-pod size-8"
+        style={{ '--pod-tone': 'var(--color-accent)' } as CSSProperties}
+      >
+        {icon === 'server' ? (
+          <Server aria-hidden className="size-4" />
+        ) : icon === 'database' ? (
+          <Database aria-hidden className="size-4" />
+        ) : (
+          <Tag aria-hidden className="size-4" />
+        )}
+      </span>
+      <div className="min-w-0">
+        <p className="text-[14px] font-medium leading-5 text-brand-text">{title}</p>
+        <p className="text-hint text-brand-text/60">{detail}</p>
+      </div>
+    </div>
+  );
+}
+
+function BrandPanel({ version }: { version: string }) {
+  return (
+    <aside
+      data-testid="login-brand-panel"
+      className="relative hidden min-h-full w-full min-w-[380px] max-w-[720px] flex-col justify-between overflow-hidden border-r border-brand-accent/20 bg-brand-bg px-10 py-12 text-brand-text lg:flex xl:px-14"
+    >
+      <div aria-hidden className="sd-auth-grid absolute inset-0 opacity-70" />
+      <div aria-hidden className="sd-auth-halo absolute inset-0 opacity-70" />
+      <div className="relative z-10">
+        <div className="flex items-center gap-3">
+          <AuthMark className="size-9 p-2" />
+          <div>
+            <p className="text-[28px] font-semibold leading-tight">订阅控制台</p>
+            <p className="font-mono text-hint tracking-label text-brand-text/70">SUB-DECK</p>
+          </div>
+        </div>
+        <p className="mt-10 max-w-[420px] text-body-lg text-brand-text/85">
+          自托管订阅聚合与 AI 聚合管理台。
+        </p>
+        <div className="mt-10 flex max-w-[420px] flex-col gap-5">
+          {BRAND_FACTS.map((fact) => (
+            <BrandFact key={fact.title} {...fact} />
+          ))}
+        </div>
+      </div>
+      <div className="relative z-10 font-mono text-hint text-brand-text/60">v{version || '—'}</div>
+    </aside>
+  );
+}
+
+function MobileBrandBar({ version }: { version: string }) {
+  return (
+    <header className="relative z-10 flex min-h-14 items-center gap-3 border-b border-brand-accent/20 bg-brand-bg py-2 pl-4 pr-16 text-brand-text lg:hidden">
+      <AuthMark className="size-8 p-1.5" />
+      <div className="min-w-0">
+        <p className="truncate text-body font-semibold leading-tight">订阅控制台</p>
+        <p className="font-mono text-[10px] tracking-label text-brand-text/70">SUB-DECK</p>
+      </div>
+      <span className="ml-auto shrink-0 font-mono text-hint text-brand-text/60">
+        v{version || '—'}
+      </span>
+    </header>
+  );
+}
+
 function LoginScreen(props: LoginScreenProps) {
   return (
     <div className="relative flex min-h-dvh flex-col bg-bg">
-      <div aria-hidden className="sd-auth-grid pointer-events-none absolute inset-0" />
-      <div aria-hidden className="sd-auth-halo" />
-      <WarmParticles />
-      <main className="relative z-10 grid flex-1 place-items-center px-4 pb-8 pt-8 sm:pt-12">
+      <div className="fixed right-3 top-3 z-[var(--z-appbar)]">
+        <ThemeMenu compact />
+      </div>
+      <MobileBrandBar version={props.version} />
+      <main className="relative z-10 grid flex-1 lg:grid-cols-[minmax(380px,min(46%,720px))_minmax(0,1fr)]">
+        <BrandPanel version={props.version} />
         <section
-          className="sd-auth-card relative w-full overflow-hidden rounded-lg border border-border-card bg-surface-raised px-6 pb-5 pt-7 shadow-pop sm:px-8 sm:pb-6 sm:pt-8"
+          className="mx-auto flex w-[calc(100%-2rem)] max-w-[var(--layout-auth-card)] flex-col justify-center py-6 lg:w-full lg:py-10"
           style={{
             maxWidth: props.isSetup
-              ? 'var(--layout-auth-card-setup, 420px)'
-              : 'var(--layout-auth-card, 392px)',
+              ? 'var(--layout-auth-card-setup, 480px)'
+              : 'var(--layout-auth-card, 440px)',
           }}
         >
-          <div aria-hidden className="sd-auth-signal absolute inset-x-6 top-0 h-0.5" />
-          <LoginPanel
-            isSetup={props.isSetup}
-            initialized={props.initialized}
-            formError={props.formError}
-            notice={props.notice}
-            busy={props.busy}
-            loginForm={props.loginForm}
-            setupForm={props.setupForm}
-            onSwitch={props.onSwitch}
-            onLogin={props.onLogin}
-            onSetup={props.onSetup}
-          />
+          <div className="w-full rounded-xl border border-border-soft bg-surface p-5 shadow-modal lg:p-8">
+            <LoginPanel
+              isSetup={props.isSetup}
+              initialized={props.initialized}
+              formError={props.formError}
+              notice={props.notice}
+              busy={props.busy}
+              loginForm={props.loginForm}
+              setupForm={props.setupForm}
+              devLogin={props.devLogin}
+              onSwitch={props.onSwitch}
+              onLogin={props.onLogin}
+              onSetup={props.onSetup}
+            />
+          </div>
         </section>
       </main>
       <AuthFooter

@@ -1,16 +1,19 @@
 import type { RefObject } from 'react';
 import type {
   Aggregate,
+  AggregateKind,
   JsonObject,
   Resource,
   RuleFormat,
   SubStoreOverview,
 } from '@/lib/api-types';
+import type { AggregateResourcesState } from './aggregate-model';
+import { aggregateDeleteDescription } from './aggregate-model';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { AccessWizard } from '@/components/access/access-wizard';
 import { AggregateEditorDialog } from './aggregate-editor-dialog';
 import { AggregateLinkDialog } from './aggregate-link-dialog';
-import { AiGatewayDialog } from './ai-gateway-dialog';
+import { AiAccessDialog } from './ai-access-dialog';
 import { TvboxCheckDialog } from './tvbox-check-dialog';
 import { SubscriptionsDialog } from './subscriptions-dialog';
 
@@ -19,7 +22,9 @@ export interface AggregateDialogsProps {
   onEditorOpenChange: (open: boolean) => void;
   returnFocusRef?: RefObject<HTMLElement | null>;
   editing: Aggregate | null;
+  defaultKind?: AggregateKind;
   resources: Resource[];
+  resourcesState?: AggregateResourcesState;
   subscriptions: JsonObject[];
   overview?: SubStoreOverview;
   onSaved: () => void;
@@ -41,6 +46,29 @@ export interface AggregateDialogsProps {
   onDeleteConfirm: () => void;
 }
 
+function DeleteConfirmLayer({
+  props,
+}: {
+  props: Pick<
+    AggregateDialogsProps,
+    'deleteTarget' | 'onDeleteClose' | 'deleting' | 'onDeleteConfirm'
+  >;
+}) {
+  return (
+    <ConfirmDialog
+      open={Boolean(props.deleteTarget)}
+      onOpenChange={(open) => (open ? undefined : props.onDeleteClose())}
+      title={`删除聚合「${props.deleteTarget?.name || ''}」？`}
+      description={aggregateDeleteDescription(props.deleteTarget?.kind)}
+      tone="danger"
+      confirmLabel="删除聚合"
+      requireCheckbox="我了解该聚合的公开链接将立即失效且不可恢复"
+      loading={props.deleting}
+      onConfirm={props.onDeleteConfirm}
+    />
+  );
+}
+
 export function AggregateDialogs(props: AggregateDialogsProps) {
   return (
     <>
@@ -49,7 +77,9 @@ export function AggregateDialogs(props: AggregateDialogsProps) {
         onOpenChange={props.onEditorOpenChange}
         returnFocusRef={props.returnFocusRef}
         existing={props.editing}
+        defaultKind={props.defaultKind}
         resources={props.resources}
+        resourcesState={props.resourcesState}
         subscriptions={props.subscriptions}
         overview={props.overview}
         onSaved={props.onSaved}
@@ -74,27 +104,19 @@ export function AggregateDialogs(props: AggregateDialogsProps) {
         onOpenChange={(open) => (open ? undefined : props.onChecksClose())}
         aggregate={props.checksTarget}
       />
-      <AiGatewayDialog
+      <AiAccessDialog
         open={Boolean(props.aiTarget)}
         onOpenChange={(open) => (open ? undefined : props.onAiClose())}
         aggregate={props.aiTarget}
+        resources={props.resources}
+        resourcesState={props.resourcesState}
       />
       <SubscriptionsDialog
         open={props.subscriptionsOpen}
         onOpenChange={(open) => (open ? undefined : props.onSubscriptionsClose())}
         formats={props.formats}
       />
-      <ConfirmDialog
-        open={Boolean(props.deleteTarget)}
-        onOpenChange={(open) => (open ? undefined : props.onDeleteClose())}
-        title={`删除聚合「${props.deleteTarget?.name || ''}」？`}
-        description="公开链接会立即失效，配置、缓存和隐藏订阅链接都会被删除，且不可恢复。"
-        tone="danger"
-        confirmLabel="删除聚合"
-        requireCheckbox="我了解该聚合的公开链接将立即失效且不可恢复"
-        loading={props.deleting}
-        onConfirm={props.onDeleteConfirm}
-      />
+      <DeleteConfirmLayer props={props} />
     </>
   );
 }

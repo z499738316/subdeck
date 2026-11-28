@@ -148,7 +148,10 @@ test.before(async () => {
     body: { username: 'profiletest', password: 'profile-test-password-123' },
   });
   assert.equal(setup.response.status, 201, setup.text);
-  cookie = setup.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
+  cookie = setup.response.headers
+    .getSetCookie()
+    .map((item) => item.split(';')[0])
+    .join('; ');
 });
 
 test.after(async () => {
@@ -231,7 +234,7 @@ async function assertProfilePreviewAndDownload(aggregate) {
   assert.match(download.response.headers.get('content-type'), /text\/yaml/);
   assert.match(
     download.response.headers.get('content-disposition'),
-    new RegExp(`${PROFILE_SLUG}\\.yaml`)
+    new RegExp(`${PROFILE_SLUG}\\.yaml`),
   );
   assert.equal(download.response.headers.get('cache-control'), 'no-store');
   assert.ok(download.text.includes(SUBSCRIPTION_TOKEN));
@@ -244,7 +247,9 @@ async function assertProfilePublicAccess(aggregate) {
   const wrong = await publicGet(`${publicPath}?token=wrong-token`);
   assert.equal(wrong.response.status, 404);
 
-  const authed = await publicGet(`${publicPath}?token=${encodeURIComponent(aggregate.accessToken)}`);
+  const authed = await publicGet(
+    `${publicPath}?token=${encodeURIComponent(aggregate.accessToken)}`,
+  );
   assert.equal(authed.response.status, 200, authed.text);
   assert.match(authed.response.headers.get('content-type'), /^text\/yaml/);
   assert.equal(authed.response.headers.get('access-control-allow-origin'), '*');
@@ -252,14 +257,17 @@ async function assertProfilePublicAccess(aggregate) {
   assert.ok(authed.text.includes(SUBSCRIPTION_TOKEN));
   const etag = authed.response.headers.get('etag');
   assert.ok(etag);
-  const cached = await publicGet(`${publicPath}?token=${encodeURIComponent(aggregate.accessToken)}`, {
-    'if-none-match': etag,
-  });
+  const cached = await publicGet(
+    `${publicPath}?token=${encodeURIComponent(aggregate.accessToken)}`,
+    {
+      'if-none-match': etag,
+    },
+  );
   assert.equal(cached.response.status, 304);
   const head = await publicGet(
     `${publicPath}?token=${encodeURIComponent(aggregate.accessToken)}`,
     {},
-    'HEAD'
+    'HEAD',
   );
   assert.equal(head.response.status, 200);
   const headerAuth = await publicGet(publicPath, {
@@ -279,7 +287,7 @@ async function assertProfileEnabledToggle(aggregate) {
   });
   assert.equal(disabled.response.status, 200, disabled.text);
   const disabledPublic = await publicGet(
-    `${publicPath}?token=${encodeURIComponent(aggregate.accessToken)}`
+    `${publicPath}?token=${encodeURIComponent(aggregate.accessToken)}`,
   );
   assert.equal(disabledPublic.response.status, 404);
   await api(`/api/aggregates/${aggregate.id}/enabled`, {
@@ -339,7 +347,7 @@ async function updateProfileVersions(r1, r2, aggregate) {
 
 async function assertProfileVersionDiffAndRestore(aggregate, oldest, newest, updateTwo) {
   const diff = await api(
-    `/api/aggregates/${aggregate.id}/profile/versions/diff?from=${oldest.id}&to=${newest.id}`
+    `/api/aggregates/${aggregate.id}/profile/versions/diff?from=${oldest.id}&to=${newest.id}`,
   );
   assert.equal(diff.response.status, 200, diff.text);
   assert.equal(diff.json.identical, false);
@@ -352,7 +360,7 @@ async function assertProfileVersionDiffAndRestore(aggregate, oldest, newest, upd
     {
       method: 'POST',
       body: { revision: updateTwo.json.aggregate.revision },
-    }
+    },
   );
   assert.equal(restored.response.status, 200, restored.text);
   assert.equal(restored.json.aggregate.slug, PROFILE_SLUG);
@@ -371,12 +379,12 @@ async function assertProfileVersionAfterMemberDelete(r1, aggregate, oldest, newe
   assert.equal(afterDelete.response.status, 200, afterDelete.text);
   assert.equal(afterDelete.json.total, 4);
   const diffAfterDelete = await api(
-    `/api/aggregates/${aggregate.id}/profile/versions/diff?from=${oldest.id}&to=${newest.id}`
+    `/api/aggregates/${aggregate.id}/profile/versions/diff?from=${oldest.id}&to=${newest.id}`,
   );
   assert.equal(diffAfterDelete.response.status, 200, diffAfterDelete.text);
   const restoreAfterDelete = await api(
     `/api/aggregates/${aggregate.id}/profile/versions/${oldest.id}/restore`,
-    { method: 'POST', body: {} }
+    { method: 'POST', body: {} },
   );
   assert.equal(restoreAfterDelete.response.status, 200, restoreAfterDelete.text);
   assert.equal(restoreAfterDelete.json.version.restoredFromVersionNo, 1);
@@ -490,7 +498,7 @@ async function assertProfileValidationRejects(id, revision, before, cases) {
     assert.ok(
       Array.isArray(result.json.error.fieldErrors) &&
         result.json.error.fieldErrors.some((field) => field.field === item.field),
-      `${item.name}: ${result.text}`
+      `${item.name}: ${result.text}`,
     );
     const after = await api(`/api/aggregates/${id}`);
     assert.equal(after.json.aggregate.revision, revision, `${item.name} 不应写库`);
@@ -504,7 +512,7 @@ test('AC-D1-04 非法配置 400、字段错误且不写库', async () => {
   await assertProfileValidationRejects(id, revision, before, cases);
 });
 
-test('AC-D1-07 旧规则公开链接保持原样', async () => {
+test('AC-D1-07 旧规则资源直链停止发布，聚合链接仍可用', async () => {
   const rule = await createResource({
     name: '旧规则兼容',
     slug: 'legacy-rule-stable',
@@ -514,9 +522,29 @@ test('AC-D1-07 旧规则公开链接保持原样', async () => {
     format: 'text',
     content: 'DOMAIN,legacy.example,REJECT',
   });
-  assert.equal(rule.publicPath, '/rules/proxy/legacy-rule-stable.list');
-  const response = await publicGet('/rules/proxy/legacy-rule-stable.list');
+  // 资源 API 不再下发公开路径；同名资源路径直接 404，不回落、不重定向、无缓存。
+  assert.equal(Object.hasOwn(rule, 'publicPath'), false);
+  const denied = await publicGet('/rules/proxy/legacy-rule-stable.list');
+  assert.equal(denied.response.status, 404);
+  assert.equal(denied.text, 'Not Found');
+  assert.equal(denied.response.headers.get('cache-control'), 'no-store');
+  assert.equal(denied.response.headers.get('etag'), null);
+  assert.equal(denied.response.headers.get('location'), null);
+
+  // 发布出口只在聚合：同内容规则聚合路径 200 且带公开响应头。
+  const aggregate = await api('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: '旧规则聚合',
+      slug: 'legacy-rule-agg',
+      kind: 'rules',
+      config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
+      ruleIds: [rule.id],
+    },
+  });
+  assert.equal(aggregate.response.status, 201, aggregate.text);
+  const response = await publicGet('/rules/proxy/legacy-rule-agg.list');
   assert.equal(response.response.status, 200);
-  assert.equal(response.text, 'DOMAIN,legacy.example,REJECT\n');
+  assert.match(response.text, /DOMAIN,legacy\.example,REJECT/);
   assert.equal(response.response.headers.get('access-control-allow-origin'), '*');
 });

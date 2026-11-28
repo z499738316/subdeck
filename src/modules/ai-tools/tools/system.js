@@ -4,7 +4,7 @@ import { ACCESS_KINDS, flushAccessLogs } from '../../../logs.js';
 const APP_HELP_SECTIONS = [
   {
     topic: '资源',
-    body: '资源分为规则、TVBox 源、书源合集、通用文件和 AI 模型。规则按子类型发布：代理规则 /rules/proxy/<slug>.list、书源净化规则 /rules/replacerule/<slug>.json、书源目录规则 /rules/tocrule/<slug>.json；此外 TVBox /tvbox/<slug>.json、书源 /booksource/<slug>.json、通用文件 /raw/<slug>.txt。AI 模型不提供公开文件，需要在 AI 聚合中发布网关。AI 助手只能创建或修改前四种资源，不能修改 AI 模型资源。',
+    body: '资源分为规则、TVBox 源、书源合集、OPML 订阅清单、通用文件和 AI 模型。资源不再直接发布，没有资源级公开链接或访问密钥；公开链接只在聚合中创建。规则、TVBox、书源、OPML、通用文件分别通过对应聚合发布，AI 模型通过 AI 聚合发布网关。AI 助手只能创建或修改前五种资源，不能修改 AI 模型资源。',
   },
   {
     topic: 'TVBox',
@@ -16,7 +16,7 @@ const APP_HELP_SECTIONS = [
   },
   {
     topic: '聚合',
-    body: '聚合有五类：substore（把 Sub-Store 订阅合成一个代理配置，/sub/<slug>.yaml）、rules（规则聚合）、tvbox（TVBox 多仓）、book_source（书源订阅，自动合并全部启用中的书源合集或手动选择指定合集，/booksource/<slug>.json）、ai（AI 模型网关，/cc/<slug>）。聚合配置有启停、公开路径和访问密钥；AI 助手只读聚合结构，不会读取访问密钥。',
+    body: '聚合有七类：substore（把 Sub-Store 订阅合成一个代理配置，/sub/<slug>.yaml）、rules（规则聚合）、tvbox（TVBox 多仓）、book_source（书源订阅，自动合并全部启用中的书源合集或手动选择指定合集，/booksource/<slug>.json）、file（OPML/raw 文件聚合，/opml/<slug>.xml 或 /raw/<slug>.txt）、ai（AI 模型网关，/cc/<slug>）、profile（整包配置）。聚合配置有启停、公开路径和访问密钥；AI 助手只读聚合结构，不会读取访问密钥。',
   },
   {
     topic: 'AI 网关',

@@ -4,9 +4,6 @@ import {
   buildUpdatePayload,
   formFromResource,
   isEditorDirty,
-  tokenActionFor,
-  tokenEnabledError,
-  tokenErrorMessage,
   validateEditorForm,
 } from './editor-schema';
 
@@ -33,7 +30,6 @@ function detail(partial: Partial<ResourceDetail> = {}): ResourceDetail {
     revision: 3,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
-    publicPath: '/raw/demo.txt',
     stats: {},
     content: 'abc\n',
     ...partial,
@@ -98,53 +94,8 @@ describe('validateEditorForm', () => {
   });
 });
 
-describe('tokenErrorMessage 与 tokenActionFor', () => {
-  it('校验新密钥长度与空白', () => {
-    expect(tokenErrorMessage('')).toBe('请输入新的访问密钥');
-    expect(tokenErrorMessage('12345')).toBe('访问密钥至少需要 6 个字符');
-    expect(tokenErrorMessage('abc def')).toBe('访问密钥不能包含空白字符');
-    expect(tokenErrorMessage('abcdef')).toBeNull();
-  });
-
-  it('D-1：开关关闭时清除已存密钥，否则保持', () => {
-    expect(tokenActionFor(false, true, '')).toEqual({ kind: 'clear' });
-    expect(tokenActionFor(false, false, 'anything')).toEqual({ kind: 'keep' });
-    expect(tokenActionFor(true, true, '')).toEqual({ kind: 'keep' });
-    expect(tokenActionFor(true, true, '  new-secret  ')).toEqual({
-      kind: 'set',
-      value: 'new-secret',
-    });
-  });
-
-  it('D-1：开关开启但既无已存密钥也无新密钥时阻止保存', () => {
-    expect(
-      tokenEnabledError({ enabled: true, hasStored: false, newToken: '', rotating: false }),
-    ).toBe('已启用访问密钥，请填写密钥或关闭开关');
-    expect(
-      tokenEnabledError({ enabled: true, hasStored: true, newToken: '', rotating: false }),
-    ).toBeNull();
-    expect(
-      tokenEnabledError({
-        enabled: true,
-        hasStored: true,
-        newToken: 'new-secret',
-        rotating: false,
-      }),
-    ).toBeNull();
-    expect(
-      tokenEnabledError({ enabled: false, hasStored: false, newToken: '', rotating: false }),
-    ).toBeNull();
-    expect(
-      tokenEnabledError({ enabled: true, hasStored: true, newToken: '', rotating: true }),
-    ).toBe('请输入新的访问密钥');
-    expect(
-      tokenEnabledError({ enabled: true, hasStored: false, newToken: '12345', rotating: false }),
-    ).toBe('访问密钥至少需要 6 个字符');
-  });
-});
-
 describe('buildUpdatePayload', () => {
-  it('keep 时不携带 accessToken，来源间隔按秒提交', () => {
+  it('资源保存不再提交 accessToken，来源间隔按秒提交', () => {
     const payload = buildUpdatePayload({
       resource: detail(),
       form: formFromResource(detail({ sourceInterval: 3600 })),
@@ -153,16 +104,9 @@ describe('buildUpdatePayload', () => {
     expect(payload.revision).toBe(3);
     expect(payload.sourceInterval).toBe(3600);
     expect(payload).not.toHaveProperty('accessToken');
+    expect(payload).not.toHaveProperty('tokenAction');
     expect(payload).not.toHaveProperty('force');
     expect(payload.content).toBe('abc');
-  });
-
-  it('clear 写空字符串，set 写入去掉首尾空白的值', () => {
-    const base = { resource: detail(), form: formFromResource(detail()), content: '' };
-    expect(buildUpdatePayload({ ...base, tokenAction: { kind: 'clear' } }).accessToken).toBe('');
-    expect(
-      buildUpdatePayload({ ...base, tokenAction: { kind: 'set', value: '  s3cret ' } }).accessToken,
-    ).toBe('s3cret');
   });
 
   it('force 只显式开启时附加', () => {

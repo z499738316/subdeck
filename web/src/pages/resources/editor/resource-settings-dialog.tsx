@@ -17,16 +17,8 @@ import type { ResourceDetail } from '@/lib/api-types';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
 import { toast } from '@/lib/toast';
-import {
-  tokenEnabledError,
-  validateEditorForm,
-  type EditorFieldErrors,
-  type EditorForm,
-  type TokenAction,
-} from './editor-schema';
-import { PublicAddressField } from './public-address-field';
+import { validateEditorForm, type EditorFieldErrors, type EditorForm } from './editor-schema';
 import { RuleShapeFields } from './rule-shape-fields';
-import { SecretSettingsSection } from './secret-settings-section';
 import { SwitchRow } from './settings-switch-row';
 
 export interface ResourceSettingsDialogProps {
@@ -34,139 +26,50 @@ export interface ResourceSettingsDialogProps {
   onOpenChange: (open: boolean) => void;
   resource: ResourceDetail;
   form: EditorForm;
-  hasStoredToken: boolean;
   saving: boolean;
   submitError: string | null;
   fieldErrors: EditorFieldErrors;
-  onSubmit: (patch: Partial<EditorForm>, tokenAction: TokenAction) => Promise<boolean>;
+  onSubmit: (patch: Partial<EditorForm>) => Promise<boolean>;
   onSynced: () => Promise<unknown>;
 }
 
 function useSettingsDialogState(props: ResourceSettingsDialogProps) {
   const [local, setLocal] = React.useState<EditorForm>(props.form);
   const [attempted, setAttempted] = React.useState(false);
-  const [secretEnabled, setSecretEnabled] = React.useState(props.hasStoredToken);
-  const [newToken, setNewToken] = React.useState('');
-  const [rotating, setRotating] = React.useState(false);
 
   React.useEffect(() => {
     if (!props.open) return;
     setLocal(props.form);
-    setSecretEnabled(props.hasStoredToken);
-    setNewToken('');
-    setRotating(false);
     setAttempted(false);
-  }, [props.open, props.form, props.hasStoredToken]);
+  }, [props.open, props.form]);
 
   const update = (patch: Partial<EditorForm>) => setLocal((current) => ({ ...current, ...patch }));
   const localErrors = attempted ? validateEditorForm(local) : {};
   const errors = { ...localErrors, ...props.fieldErrors };
-  const computeTokenError = () =>
-    tokenEnabledError({
-      enabled: secretEnabled,
-      hasStored: props.hasStoredToken,
-      newToken,
-      rotating,
-    });
-  const tokenError = attempted ? computeTokenError() : null;
-  const tokenAction: TokenAction = !secretEnabled
-    ? props.hasStoredToken
-      ? { kind: 'clear' }
-      : { kind: 'keep' }
-    : newToken.trim() || rotating
-      ? { kind: 'set', value: newToken.trim() }
-      : { kind: 'keep' };
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     setAttempted(true);
-    // 用本次渲染的即时值校验，不能依赖 setAttempted 之前的旧 tokenError。
-    if (Object.keys(validateEditorForm(local)).length || computeTokenError()) return;
-    if (await props.onSubmit(local, tokenAction)) props.onOpenChange(false);
+    if (Object.keys(validateEditorForm(local)).length) return;
+    if (await props.onSubmit(local)) props.onOpenChange(false);
   };
-  return {
-    local,
-    update,
-    errors,
-    tokenError,
-    submit,
-    secret: {
-      enabled: secretEnabled,
-      setEnabled: setSecretEnabled,
-      newToken,
-      setNewToken,
-      rotating,
-      setRotating,
-    },
-  };
-}
-
-function dialogSecretSection({
-  secret,
-  tokenError,
-  hasStoredToken,
-  submitError,
-}: {
-  secret: ReturnType<typeof useSettingsDialogState>['secret'];
-  tokenError: string | null;
-  hasStoredToken: boolean;
-  submitError: string | null;
-}) {
-  return (
-    <>
-      <section className="flex flex-col gap-2">
-        <h3 className="text-title-sm font-semibold text-text">访问密钥</h3>
-        <SecretSettingsSection
-          enabled={secret.enabled}
-          hasStoredToken={hasStoredToken}
-          newToken={secret.newToken}
-          rotating={secret.rotating}
-          tokenError={tokenError}
-          onEnabledChange={secret.setEnabled}
-          onNewTokenChange={secret.setNewToken}
-          onRotate={() => secret.setRotating(true)}
-          onCancelRotate={() => secret.setRotating(false)}
-          onClear={() => {
-            secret.setEnabled(false);
-            secret.setNewToken('');
-            secret.setRotating(false);
-          }}
-        />
-      </section>
-      {submitError ? (
-        <p
-          role="alert"
-          className="rounded-sm border border-danger/40 bg-danger-soft px-3 py-2 text-body text-danger"
-        >
-          {submitError}
-        </p>
-      ) : null}
-    </>
-  );
+  return { local, update, errors, submit };
 }
 
 export function ResourceSettingsDialog(props: ResourceSettingsDialogProps) {
   const state = useSettingsDialogState(props);
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent size="lg" data-testid="dialog-resource-settings">
+      <DialogContent size="lg" className="max-w-[840px]" data-testid="dialog-resource-settings">
         <form
           onSubmit={(event) => void state.submit(event)}
           className="flex min-h-0 flex-1 flex-col"
         >
           <DialogHeader>
             <DialogTitle>资源设置</DialogTitle>
-            <DialogDescription>
-              保存设置会同时保存编辑区内容；访问密钥保存后不可回显。
-            </DialogDescription>
+            <DialogDescription>保存设置会同时保存编辑区内容。</DialogDescription>
           </DialogHeader>
           <DialogBody className="flex flex-col gap-5">
-            <SettingsBasics
-              resource={props.resource}
-              hasStoredToken={props.hasStoredToken}
-              local={state.local}
-              errors={state.errors}
-              update={state.update}
-            />
+            <SettingsBasics local={state.local} errors={state.errors} update={state.update} />
             <SettingsSource
               resource={props.resource}
               local={state.local}
@@ -174,12 +77,14 @@ export function ResourceSettingsDialog(props: ResourceSettingsDialogProps) {
               update={state.update}
               onSynced={props.onSynced}
             />
-            {dialogSecretSection({
-              secret: state.secret,
-              tokenError: state.tokenError,
-              hasStoredToken: props.hasStoredToken,
-              submitError: props.submitError,
-            })}
+            {props.submitError ? (
+              <p
+                role="alert"
+                className="rounded-sm border border-danger/40 bg-danger-soft px-3 py-2 text-body text-danger"
+              >
+                {props.submitError}
+              </p>
+            ) : null}
           </DialogBody>
           <DialogFooter>
             <Button variant="secondary" onClick={() => props.onOpenChange(false)}>
@@ -196,14 +101,10 @@ export function ResourceSettingsDialog(props: ResourceSettingsDialogProps) {
 }
 
 function SettingsBasics({
-  resource,
-  hasStoredToken,
   local,
   errors,
   update,
 }: {
-  resource: ResourceDetail;
-  hasStoredToken: boolean;
   local: EditorForm;
   errors: EditorFieldErrors;
   update: (patch: Partial<EditorForm>) => void;
@@ -234,13 +135,13 @@ function SettingsBasics({
       <SwitchRow
         id="field-enabled"
         title="启用资源"
-        description="停用后公开链接返回 404，编辑不受影响。"
+        description="停用后资源不参与聚合，编辑不受影响。"
         checked={local.enabled}
         onCheckedChange={(checked) => update({ enabled: checked })}
       />
-      <div className="lg:col-span-2">
-        <PublicAddressField resource={resource} hasStoredToken={hasStoredToken} />
-      </div>
+      <p className="rounded-sm border border-border-soft bg-surface-sunken px-2.5 py-2 text-meta text-muted lg:col-span-2">
+        资源只作为聚合来源；公开链接与访问密钥请在聚合页创建。
+      </p>
     </section>
   );
 }

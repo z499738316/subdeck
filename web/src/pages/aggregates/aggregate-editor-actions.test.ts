@@ -137,3 +137,94 @@ describe('deleteAggregateEditor 密钥 vault 生命周期（N4）', () => {
     expect(secretVault.has(aggregateSecretKey(existing.id))).toBe(false);
   });
 });
+
+describe('saveAggregateEditor 文件聚合校验', () => {
+  function fileForm() {
+    const form = createAggregateForm(null, 'file');
+    form.name = '文件聚合';
+    return form;
+  }
+
+  it('空选择被本地校验拦截且不发请求', async () => {
+    const options = saveOptions(fileForm(), aggregate({ kind: 'file' }));
+    await saveAggregateEditor(options);
+    expect(options.setErrors).toHaveBeenCalledWith(
+      expect.arrayContaining(['请至少选择一个 OPML 资源']),
+    );
+    expect(mocks.updateAggregate).not.toHaveBeenCalled();
+    expect(mocks.createAggregate).not.toHaveBeenCalled();
+  });
+
+  it('已删除资源阻断保存；缺失 resources 时不误判', async () => {
+    const form = fileForm();
+    form.fileResourceIds = [404];
+    const blocked = saveOptions(form, aggregate({ kind: 'file' }), { resources: [] });
+    await saveAggregateEditor(blocked);
+    expect(blocked.setErrors).toHaveBeenCalledWith(
+      expect.arrayContaining(['该资源已删除，保存前请移除。']),
+    );
+    expect(mocks.updateAggregate).not.toHaveBeenCalled();
+
+    const unknown = saveOptions(form, aggregate({ kind: 'file' }), { resources: null });
+    mocks.updateAggregate.mockResolvedValue({
+      aggregate: { ...aggregate({ kind: 'file' }), config: { format: 'opml', resourceIds: [404] } },
+    });
+    await saveAggregateEditor(unknown);
+    expect(mocks.updateAggregate).toHaveBeenCalledTimes(1);
+  });
+
+  it('保存载荷使用去重保序的 resourceIds 与文件 format', async () => {
+    const form = fileForm();
+    form.fileResourceIds = [5, 2, 5];
+    mocks.updateAggregate.mockResolvedValue({
+      aggregate: {
+        ...aggregate({ kind: 'file' }),
+        config: { format: 'opml', resourceIds: [5, 2] },
+      },
+    });
+    await saveAggregateEditor(saveOptions(form, aggregate({ kind: 'file' })));
+    const payload = mocks.updateAggregate.mock.calls[0][1] as JsonObject;
+    expect(payload.config).toEqual({ format: 'opml', resourceIds: [5, 2] });
+  });
+});
+
+describe('saveAggregateEditor AI 聚合校验', () => {
+  function aiForm() {
+    const form = createAggregateForm(null, 'ai');
+    form.name = 'AI 聚合';
+    return form;
+  }
+
+  it('无目标时本地阻断且不发请求', async () => {
+    const options = saveOptions(aiForm(), aggregate({ kind: 'ai' }));
+    await saveAggregateEditor(options);
+    expect(options.setErrors).toHaveBeenCalledWith(expect.arrayContaining(['请至少添加一个目标']));
+    expect(mocks.updateAggregate).not.toHaveBeenCalled();
+  });
+
+  it('已加载资源中目标失效时阻断并给出序号', async () => {
+    const form = aiForm();
+    form.aiTargets = [
+      { resourceId: 61, model: 'chat-a', type: 'chat', priority: '10', weight: '10' },
+    ];
+    const options = saveOptions(form, aggregate({ kind: 'ai' }), { resources: [] });
+    await saveAggregateEditor(options);
+    expect(options.setErrors).toHaveBeenCalledWith(
+      expect.arrayContaining(['目标 #1：资源已删除或不是 AI 模型，保存前请移除或修复']),
+    );
+    expect(mocks.updateAggregate).not.toHaveBeenCalled();
+  });
+
+  it('资源未加载时只做形状校验，交给服务端终检', async () => {
+    const form = aiForm();
+    form.aiTargets = [
+      { resourceId: 61, model: 'chat-a', type: 'chat', priority: '10', weight: '10' },
+    ];
+    mocks.updateAggregate.mockResolvedValue({
+      aggregate: { ...aggregate({ kind: 'ai' }), config: { mode: 'primary_backup', targets: [] } },
+    });
+    const options = saveOptions(form, aggregate({ kind: 'ai' }), { resources: null });
+    await saveAggregateEditor(options);
+    expect(mocks.updateAggregate).toHaveBeenCalledTimes(1);
+  });
+});

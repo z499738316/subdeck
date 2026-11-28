@@ -18,7 +18,6 @@ import { fileURLToPath } from 'node:url';
 import {
   FAKE_BASE_URL,
   FAKE_CIPHER,
-  FAKE_UPSTREAM_MODEL,
   RES_TOKEN,
   TOKENS,
   classifyToken,
@@ -60,7 +59,6 @@ const VALUE_KEYS = [
   'enabled',
   'hidden',
 ];
-const AI_CONFIG_KEYS = ['scene', 'modelIds', 'strategy', 'failover', 'modelWeights', 'budget'];
 
 const result = (id) => RESULTS.get(id).result;
 
@@ -110,15 +108,17 @@ test('公共校验：错误顺序与文案（C 系列）', () => {
   assert.equal(result('S4-link-shape').value.hidden, true);
 });
 
-test('existing 合并语义：rules 不回落 config，ai 部分 config 重置（怪异行为 2/3/6）', () => {
+test('existing 合并语义：rules 不回落 config，ai 升级为 targets 并保留旧键', () => {
   assert.deepEqual(result('R1-update-no-config').value.config, {
     ruleType: 'proxy',
     behavior: 'classical',
     format: 'text',
   });
   const partial = result('A7-update-partial-config').value.config;
-  assert.equal(partial.strategy, 'weighted');
-  assert.equal(partial.failover, true);
+  assert.equal(partial.mode, 'regular');
+  assert.ok(Array.isArray(partial.targets));
+  assert.equal(partial.strategy, 'first');
+  assert.equal(partial.failover, false);
   assert.deepEqual(partial.budget, { enabled: true, dailyTokens: 1000 });
   assert.equal(result('A7-update-no-config').value.config.strategy, 'first');
   const unknown = result('C2-existing-unknown').value;
@@ -148,7 +148,7 @@ function expectedKeyClass(kind, token, state) {
 }
 
 const KEY_WARNINGS = {
-  ai: 'AI 网关必须启用访问密钥，已自动生成',
+  ai: 'AI 聚合必须启用访问密钥，已自动生成',
   profile: '整包配置必须启用访问密钥，已自动生成',
 };
 
@@ -177,19 +177,31 @@ test('自动生成的访问密钥为 randomToken(24) 形状且互不相同', () 
   for (const token of tokens) assert.match(token, /^[A-Za-z0-9_-]{32}$/);
 });
 
-test('AI 结果只含约定字段，不带出上游 key / baseUrl / model / 资源 token', () => {
+test('AI 结果只含约定字段，不带出上游 key / baseUrl / 资源 token', () => {
   for (const [id, item] of RESULTS) {
     const text = JSON.stringify(item.rawResult);
-    for (const secret of [FAKE_CIPHER, FAKE_BASE_URL, FAKE_UPSTREAM_MODEL, RES_TOKEN]) {
+    // 上游模型名是 targets.model 的合法内容（不是密钥）；其余敏感字段不得出现。
+    for (const secret of [FAKE_CIPHER, FAKE_BASE_URL, RES_TOKEN]) {
       assert.equal(text.includes(secret), false, `${id} 带出了资源敏感字段`);
     }
     if (item.result.value.kind !== 'ai' || !id.startsWith('A')) continue;
     const keys = Object.keys(item.result.value.config);
-    assert.deepEqual(keys, AI_CONFIG_KEYS.slice(0, keys.length), id);
+    assert.deepEqual(keys.slice(0, 2), ['mode', 'targets'], id);
+    assert.equal(keys.includes('scene'), false, `${id} 不应写旧 scene`);
+    for (const extra of keys.slice(2)) {
+      assert.ok(
+        ['budget', 'modelIds', 'strategy', 'failover', 'modelWeights'].includes(extra),
+        `${id} 额外键只允许 budget/旧键：${extra}`,
+      );
+    }
+    for (const target of item.result.value.config.targets || []) {
+      assert.deepEqual(Object.keys(target), ['resourceId', 'model', 'type', 'priority', 'weight']);
+    }
   }
-  assert.deepEqual(
-    Object.keys(result('A8-extra-config-keys').value.config),
-    AI_CONFIG_KEYS.slice(0, 5),
+  assert.equal(
+    Object.hasOwn(result('A8-extra-config-keys').value.config, 'modelIds'),
+    false,
+    '新写入不保存旧键',
   );
   assert.deepEqual(Object.keys(result('B5-extra-config-keys').value.config), [
     'mode',
@@ -204,11 +216,10 @@ test('AI 结果只含约定字段，不带出上游 key / baseUrl / model / 资�
 });
 
 test('分支警告文案：策略升级、书源空合集、profile 非对象配置', () => {
-  assert.deepEqual(result('A3-strategy-random').warnings, ['切换策略「随机切换」已升级为「权重」']);
-  assert.deepEqual(result('A3-strategy-round-robin').warnings, [
-    '切换策略「轮询」已升级为「权重」',
-  ]);
-  assert.deepEqual(result('A3-strategy-bogus').warnings, ['切换策略不合法，已使用权重']);
+  // 旧策略名不再告警：first→主备、normal/weighted/random/round_robin→常规按 §4 静默派生。
+  assert.deepEqual(result('A3-strategy-random').warnings, []);
+  assert.deepEqual(result('A3-strategy-round-robin').warnings, []);
+  assert.deepEqual(result('A3-strategy-bogus').warnings, []);
   assert.deepEqual(result('A5-weights-normal-silent').warnings, []);
   assert.deepEqual(result('B0-all-no-sources').warnings, [
     '当前还没有书源合集，添加后会自动加入订阅',

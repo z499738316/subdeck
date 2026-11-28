@@ -141,7 +141,7 @@ export function SubscriptionLinkDialog({
   const url = String(link.result?.url || '');
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="lg" aria-describedby={undefined}>
+      <DialogContent size="lg" className="max-w-[640px]" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>订阅公开链接</DialogTitle>
           <DialogDescription>

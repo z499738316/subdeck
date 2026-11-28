@@ -66,7 +66,9 @@ test('AC-07 输出已存在拒绝覆盖，--force 后可重建', () => {
     (err) => err instanceof FixtureError && err.exitCode === 2,
   );
   assert.equal(fileDigest(path.join(out, 'subdeck.db')).sha256, dbSha);
-  assert.equal(first.manifest.output.db.row_counts.settings, 13);
+  // 发布口径转换与 AI 资源 base URL 合并在启动迁移时各写入一次性 marker，
+  // 因此当前 schema 建库后的 settings 行数比迁移前多 2。
+  assert.equal(first.manifest.output.db.row_counts.settings, 15);
   generateFixture({ source: ctx.source, out, force: true, quiet: true, logger: () => {} });
   const manifest = JSON.parse(fs.readFileSync(path.join(out, 'manifest.json'), 'utf8'));
   assert.equal(manifest.output.db.table_count, TABLE_NAMES.length);

@@ -1,109 +1,41 @@
-import type { CSSProperties } from 'react';
+import type { ReactNode } from 'react';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
-import { CardSkeleton } from '@/components/common/card-frame';
-import { WarmParticles } from '@/components/effects/warm-particles';
+import { ResourceCardGrid, ResourceCardSkeletons } from '@/components/common/resource-card-grid';
+import { cardEntryStyle } from '@/components/common/card-entry';
 import { Button } from '@/components/ui/button';
+import { useMediaQuery } from '@/hooks/use-ui';
 import type { Resource } from '@/lib/api-types';
-import { cn } from '@/lib/utils';
 import type { ResourceView } from './constants';
-import type { CreateKind } from './new-resource-kind-picker';
+import type { ResourceListMcpSection } from './resource-list-types';
 import { ResourceCard, type ResourceCardHandlers } from './resource-card';
 import { ResourceTable } from './resource-table';
 import { hasActiveFilter, type AiTypeFilter, type FilterKey } from './resource-filters';
-import { SubscriptionChecksPanel } from './subscription-checks-panel';
+import type { ResourceListSubscriptionSection } from './subscription-cards';
 
-/** 资源网格：<720 1 列 / 720–1199 2 列 / ≥1200 3 列，等宽 + 同排等高（02-ui §1.1）。 */
-const GRID_CLASS = 'grid items-stretch gap-3 md:grid-cols-2 xl:grid-cols-3';
-
-function ResourceSkeletons() {
-  return (
-    <div
-      role="status"
-      aria-busy="true"
-      aria-label="正在加载资源"
-      className={GRID_CLASS}
-      data-testid="state-loading"
-    >
-      {Array.from({ length: 6 }, (_, index) => (
-        <CardSkeleton key={index} />
-      ))}
-    </div>
-  );
-}
-
-function aiEmptyState({
-  filtered,
-  onClear,
-  onCreate,
-}: {
-  filtered: boolean;
-  onClear: () => void;
-  onCreate: (kind?: CreateKind) => void;
-}) {
+function filteredEmptyState({ onClear }: { onClear: () => void }) {
   return (
     <EmptyState
-      title="还没有 AI 模型"
-      description="新建模型后可在聚合配置中发布为 AI 网关，供客户端与 AI 助手使用。"
-      primary={
-        <Button size="sm" onClick={() => onCreate('ai_model')} data-testid="action-new-ai-model">
-          新建 AI 模型
-        </Button>
-      }
-      secondary={
-        filtered ? (
-          <Button size="sm" variant="ghost" onClick={onClear}>
-            清除筛选
-          </Button>
-        ) : null
-      }
-    />
-  );
-}
-
-function filteredEmptyState({
-  onClear,
-  onCreate,
-}: {
-  onClear: () => void;
-  onCreate: (kind?: CreateKind) => void;
-}) {
-  return (
-    <EmptyState
-      title="没有匹配的资源"
-      description="换个关键词，或清除筛选与搜索条件后查看全部资源。"
+      compact
+      title="没有匹配的结果。"
+      description="换个关键词，或清除筛选与搜索条件。"
       primary={
         <Button size="sm" variant="secondary" onClick={onClear}>
           清除筛选
         </Button>
       }
-      secondary={
-        <Button size="sm" variant="ghost" onClick={() => onCreate()}>
-          新建资源
-        </Button>
-      }
     />
   );
 }
 
-function noResourcesEmptyState({ onCreate }: { onCreate: (kind?: CreateKind) => void }) {
+/** 空态只留说明，创建入口统一在搜索行右侧的 `+`（02-ui §5.1）。 */
+function noResourcesEmptyState() {
   return (
-    <div className="relative isolate">
-      <WarmParticles />
-      <div className="relative z-[1] flex justify-center py-6 lg:px-16 xl:px-[120px]">
-        <EmptyState
-          className="mx-auto w-full max-w-[640px]"
-          testId="empty-state-panel"
-          title="还没有资源"
-          description="从规则、TVBox 源、书源、订阅清单、AI 模型或通用文件开始。"
-          primary={
-            <Button size="sm" onClick={() => onCreate()} data-testid="action-create-first-resource">
-              新建第一条资源
-            </Button>
-          }
-        />
-      </div>
-    </div>
+    <EmptyState
+      testId="empty-state-panel"
+      title="还没有资源。"
+      description="点击右上角 + 新建资源。"
+    />
   );
 }
 
@@ -112,48 +44,81 @@ function ResourcesEmptyState({
   query,
   aiType,
   onClear,
-  onCreate,
 }: {
   filter: FilterKey;
   query: string;
   aiType: AiTypeFilter;
   onClear: () => void;
-  onCreate: (kind?: CreateKind) => void;
 }) {
   const filtered = hasActiveFilter(filter, query, aiType);
   return (
     <div data-testid="state-empty">
-      {filter === 'ai_model' && !query
-        ? aiEmptyState({ filtered, onClear, onCreate })
-        : filtered
-          ? filteredEmptyState({ onClear, onCreate })
-          : noResourcesEmptyState({ onCreate })}
+      {filtered ? filteredEmptyState({ onClear }) : noResourcesEmptyState()}
     </div>
   );
 }
 
 function resourcesGrid({
   items,
-  baseUrl,
   handlers,
+  extraCards,
 }: {
   items: Resource[];
-  baseUrl: string;
   handlers: ResourceCardHandlers;
+  extraCards?: ReactNode;
 }) {
   return (
-    <div className={cn(GRID_CLASS, 'sd-list-enter')} data-testid="resources-grid">
+    <ResourceCardGrid testId="resources-grid">
       {items.map((resource, index) => (
         <ResourceCard
           key={resource.id}
           resource={resource}
-          baseUrl={baseUrl}
           handlers={handlers}
-          style={{ '--sd-i': index } as CSSProperties}
+          style={cardEntryStyle(index)}
         />
       ))}
-    </div>
+      {extraCards}
+    </ResourceCardGrid>
   );
+}
+
+/** 表格视图下订阅/MCP 仍以同一卡片栅格显示在表格下方，保证结果数与可见内容一致。 */
+function tableWithExtras({
+  items,
+  handlers,
+  extraCards,
+  hasExtras,
+}: {
+  items: Resource[];
+  handlers: ResourceCardHandlers;
+  extraCards?: ReactNode;
+  hasExtras: boolean;
+}) {
+  return (
+    <>
+      <ResourceTable resources={items} handlers={handlers} />
+      {hasExtras ? (
+        <ResourceCardGrid testId="resources-extra-grid" className="mt-3">
+          {extraCards}
+        </ResourceCardGrid>
+      ) : null}
+    </>
+  );
+}
+
+export interface ResourcesPageListProps {
+  filter: FilterKey;
+  query: string;
+  aiType: AiTypeFilter;
+  items: Resource[];
+  loading: boolean;
+  error: unknown;
+  view: ResourceView;
+  handlers: ResourceCardHandlers;
+  onRetry: () => void;
+  onClear: () => void;
+  mcp?: ResourceListMcpSection;
+  subscriptions?: ResourceListSubscriptionSection;
 }
 
 export function ResourcesPageList({
@@ -164,31 +129,26 @@ export function ResourcesPageList({
   loading,
   error,
   view,
-  baseUrl,
   handlers,
   onRetry,
   onClear,
-  onCreate,
-}: {
-  filter: FilterKey;
-  query: string;
-  aiType: AiTypeFilter;
-  items: Resource[];
-  loading: boolean;
-  error: unknown;
-  view: ResourceView;
-  baseUrl: string;
-  handlers: ResourceCardHandlers;
-  onRetry: () => void;
-  onClear: () => void;
-  onCreate: (kind?: CreateKind) => void;
-}) {
-  if (filter === 'subscriptions') return <SubscriptionChecksPanel />;
+  mcp,
+  subscriptions,
+}: ResourcesPageListProps) {
+  // ≥900 才提供表格视图；<900 即使深链 view=table 也强制卡片栅格（02-ui §3.4.1）。
+  const desktop = useMediaQuery('(min-width: 900px)');
+  const hasExtras = Boolean(mcp?.count || subscriptions?.count);
+  const extraCards = (
+    <>
+      {subscriptions?.cards}
+      {mcp?.cards}
+    </>
+  );
   if (loading) {
-    return view === 'table' ? (
+    return view === 'table' && desktop ? (
       <ResourceTable resources={[]} handlers={handlers} loading />
     ) : (
-      <ResourceSkeletons />
+      <ResourceCardSkeletons />
     );
   }
   if (error) {
@@ -198,17 +158,11 @@ export function ResourcesPageList({
       </div>
     );
   }
-  if (!items.length) {
-    return (
-      <ResourcesEmptyState
-        filter={filter}
-        query={query}
-        aiType={aiType}
-        onClear={onClear}
-        onCreate={onCreate}
-      />
-    );
+  if (!items.length && !mcp?.hasExternal && !subscriptions?.hasItems) {
+    return <ResourcesEmptyState filter={filter} query={query} aiType={aiType} onClear={onClear} />;
   }
-  if (view === 'table') return <ResourceTable resources={items} handlers={handlers} />;
-  return resourcesGrid({ items, baseUrl, handlers });
+  if (view === 'table' && desktop) {
+    return tableWithExtras({ items, handlers, extraCards, hasExtras });
+  }
+  return resourcesGrid({ items, handlers, extraCards });
 }

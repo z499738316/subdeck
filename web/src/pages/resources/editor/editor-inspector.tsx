@@ -1,59 +1,33 @@
-import { CopyButton } from '@/components/common/copy-button';
+import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { SectionPanel } from '@/components/common/section-panel';
-import { StatReadout } from '@/components/common/stat-readout';
-import { StatusLamp, statusFromString } from '@/components/common/status-lamp';
+import { StatusChip } from '@/components/common/status-chip';
 import { Button } from '@/components/ui/button';
 import { formatDuration, formatRelative } from '@/lib/format';
 import type { ResourceDetail } from '@/lib/api-types';
 import type { ContentStats } from './editor-stats';
-import { publicAbsoluteUrl } from './editor-utils';
 
 export interface EditorInspectorProps {
   resource: ResourceDetail;
   stats: ContentStats;
-  hasStoredToken: boolean;
-  onOpenSettings: () => void;
   onOpenVersions: () => void;
 }
 
-function publishPanel({
-  resource,
-  hasStoredToken,
-  onOpenSettings,
-}: {
-  resource: ResourceDetail;
-  hasStoredToken: boolean;
-  onOpenSettings: () => void;
-}) {
+function publishPanel({ resource }: { resource: ResourceDetail }) {
   return (
     <SectionPanel title="发布" dense>
       <div className="flex flex-col gap-2 text-meta">
         <div className="flex items-center gap-2">
-          <StatusLamp
-            status={statusFromString(resource.enabled ? 'enabled' : 'disabled')}
-            label={resource.enabled ? '公开可访问' : '停用，公开地址返回 404'}
-          />
+          <StatusChip tone={resource.enabled ? 'success' : 'neutral'}>
+            {resource.enabled ? '已启用' : '已停用'}
+          </StatusChip>
         </div>
-        <code className="break-all rounded-xs bg-surface-sunken px-2 py-1 text-text-soft">
-          {resource.publicPath}
-        </code>
-        <div className="flex flex-wrap gap-1.5">
-          <CopyButton
-            value={publicAbsoluteUrl(resource.publicPath)}
-            label="复制链接"
-            size="sm"
-            variant="secondary"
-          />
-          <Button variant="ghost" size="sm" onClick={onOpenSettings}>
-            访问设置
-          </Button>
-        </div>
-        <div className="flex items-center gap-1.5 text-muted">
-          <StatusLamp
-            status={hasStoredToken ? 'ok' : 'idle'}
-            label={hasStoredToken ? '访问密钥已设置' : '无访问密钥'}
-          />
-        </div>
+        <p className="text-muted">
+          资源只作为聚合来源，公开链接请在聚合页创建；资源本身不提供公开链接。
+        </p>
+        <Button asChild variant="secondary" size="sm" className="self-start">
+          <Link to="/aggregates">去聚合发布</Link>
+        </Button>
       </div>
     </SectionPanel>
   );
@@ -83,24 +57,45 @@ function sourcePanel({ resource }: { resource: ResourceDetail }) {
   );
 }
 
-export function EditorInspector({
-  resource,
-  stats,
-  hasStoredToken,
-  onOpenSettings,
-  onOpenVersions,
-}: EditorInspectorProps) {
+function Readout({
+  label,
+  value,
+  hint,
+  tone,
+}: {
+  label: string;
+  value: ReactNode;
+  hint?: string;
+  tone?: 'accent' | 'success';
+}) {
+  return (
+    <div className="min-w-0 rounded-sm bg-surface-sunken px-3 py-2">
+      <div className="truncate text-hint text-dim">{label}</div>
+      <div
+        className={[
+          'mt-0.5 truncate font-mono text-[28px] font-semibold leading-[1.1] tabular-nums',
+          tone === 'accent' ? 'text-accent' : tone === 'success' ? 'text-success' : 'text-text',
+        ].join(' ')}
+      >
+        {value}
+      </div>
+      {hint ? <div className="mt-0.5 truncate text-hint text-muted">{hint}</div> : null}
+    </div>
+  );
+}
+
+export function EditorInspector({ resource, stats, onOpenVersions }: EditorInspectorProps) {
   return (
     <aside className="flex min-w-0 flex-col gap-3" aria-label="资源检查器">
       <SectionPanel title="内容统计" dense>
-        <div className="grid grid-cols-2 gap-3">
-          <StatReadout label="行数" value={stats.lines} />
-          <StatReadout label="字节" value={stats.bytes} />
-          <StatReadout label="条目" value={stats.entries} />
-          <StatReadout label="版本" value={resource.revision} hint="当前修订号" />
+        <div className="grid grid-cols-2 gap-2">
+          <Readout label="行数" value={stats.lines} />
+          <Readout label="字节" value={stats.bytes} />
+          <Readout label="条目" value={stats.entries} />
+          <Readout label="版本" value={resource.revision} hint="当前修订号" />
         </div>
       </SectionPanel>
-      {publishPanel({ resource, hasStoredToken, onOpenSettings })}
+      {publishPanel({ resource })}
       {sourcePanel({ resource })}
       <SectionPanel title="历史" dense>
         <p className="text-meta text-muted">版本保留策略由服务端统一管理，不提供删除版本。</p>

@@ -8,8 +8,8 @@ export const queryKeys = {
     ['resource', String(id), 'versions', page] as const,
   resourceVersionDiff: (id: number | string, from: number, to: number) =>
     ['resource', String(id), 'versions', from, to, 'diff'] as const,
-  resourceAvailability: (id: number | string, range: string) =>
-    ['resource', String(id), 'availability', range] as const,
+  resourceAvailability: (id: number | string, range: string, model = '') =>
+    ['resource', String(id), 'availability', range, model] as const,
   resourceAiBudget: (id: number | string) => ['resource', String(id), 'ai-budget'] as const,
   resourceUpstreamKeys: (id: number | string) => ['resource', String(id), 'upstream-keys'] as const,
   validation: ['resources', 'validation'] as const,

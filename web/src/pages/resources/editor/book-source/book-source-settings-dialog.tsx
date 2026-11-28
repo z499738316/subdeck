@@ -23,7 +23,7 @@ export function BookSourceSettingsDialog({
   const settings = useBookSourceSettings(open, () => onOpenChange(false));
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="md" data-testid="dialog-book-source-settings">
+      <DialogContent size="md" className="max-w-[840px]" data-testid="dialog-book-source-settings">
         <DialogHeader>
           <DialogTitle>书源体检设置</DialogTitle>
           <DialogDescription>自动体检按间隔执行；手动体检另有限速。</DialogDescription>

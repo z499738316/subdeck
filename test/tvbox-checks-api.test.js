@@ -86,7 +86,7 @@ function insertTvbox(content, { name = 'API TVBox', slug = '', templates = {} } 
          access_token, enabled, revision, tvbox_epg_template, tvbox_logo_template,
          created_at, updated_at)
        VALUES (?, ?, 'tvbox_json', 'classical', 'json', 86400, '', ?,
-         '', 1, 1, ?, ?, ?, ?)`
+         '', 1, 1, ?, ?, ?, ?)`,
     )
     .run(
       finalSlug,
@@ -95,7 +95,7 @@ function insertTvbox(content, { name = 'API TVBox', slug = '', templates = {} } 
       templates.epgTemplate || '',
       templates.logoTemplate || '',
       now,
-      now
+      now,
     );
   return { id: Number(info.lastInsertRowid), slug: finalSlug, name };
 }
@@ -142,7 +142,10 @@ test.before(async () => {
     body: { username: 'tvboxchecktest', password: 'tvbox-check-test-password-123' },
   });
   assert.equal(setup.response.status, 201, setup.text);
-  cookie = setup.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
+  cookie = setup.response.headers
+    .getSetCookie()
+    .map((item) => item.split(';')[0])
+    .join('; ');
   assert.ok(cookie);
 
   db = new Database(path.join(dataDir, 'subdeck.db'));
@@ -172,16 +175,37 @@ test.after(async () => {
 });
 
 async function createTvboxPublicOutputResource() {
-  const content = `{\n  "sites": [\n    {"name": "站点", "api": "https://api.example/config"}\n  ],\n  "lives": [\n    {"name": "CCTV1", "url": "https://live.example/1.m3u8", "epg": "", "logo": ""},\n    {"name": "CCTV2", "url": "https://live.example/2.m3u8", "epg": "https://old.example/epg.xml"}\n  ]\n}`;
+  const content = `{\n  "sites": [\n    {"key": "site", "name": "站点", "api": "https://api.example/config"}\n  ],\n  "lives": [\n    {"name": "CCTV1", "url": "https://live.example/1.m3u8", "epg": "", "logo": ""},\n    {"name": "CCTV2", "url": "https://live.example/2.m3u8", "epg": "https://old.example/epg.xml"}\n  ]\n}`;
   const resource = insertTvbox(content, { name: '公开输出测试' });
+  const aggregate = await createTvboxAggregate('api-tvbox-pub', [resource.id]);
+  // 资源直链已停用；公开出口是 TVBox 聚合的兼容单仓输出。
+  assert.equal((await publicGet(`/tvbox/${resource.slug}.json`)).response.status, 404);
 
-  const first = await publicGet(`/tvbox/${resource.slug}.json`);
-  assert.equal(first.response.status, 200);
-  assert.equal(first.text, content);
+  const first = await publicGet(`/tvbox/${aggregate.slug}.json?format=single`);
+  assert.equal(first.response.status, 200, first.text);
+  const firstConfig = JSON.parse(first.text);
+  assert.deepEqual(firstConfig, JSON.parse(content));
   const etag1 = first.response.headers.get('etag');
   assert.ok(etag1);
-  assert.equal(etag1, `"${sha1(content)}"`);
-  return { resource, etag1 };
+  assert.equal(etag1, `"${sha1(first.text)}"`);
+
+  const repeat = await publicGet(`/tvbox/${aggregate.slug}.json?format=single`);
+  assert.equal(repeat.text, first.text, '无模板时同一聚合输出逐字节一致');
+  return { resource, aggregate, etag1 };
+}
+
+async function createTvboxAggregate(slug, resourceIds) {
+  const result = await api('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: `TVBox 公开聚合 ${slug}`,
+      slug,
+      kind: 'tvbox',
+      config: { customResourceIds: resourceIds },
+    },
+  });
+  assert.equal(result.response.status, 201, result.text);
+  return result.json.aggregate;
 }
 
 async function assertTvboxTemplateValidationAndSave(resource) {
@@ -208,12 +232,15 @@ async function assertTvboxTemplateValidationAndSave(resource) {
     },
   });
   assert.equal(saved.response.status, 200, saved.text);
-  assert.equal(saved.json.resource.tvbox.epgTemplate, 'https://epg.example/{name}.xml?token=secret');
+  assert.equal(
+    saved.json.resource.tvbox.epgTemplate,
+    'https://epg.example/{name}.xml?token=secret',
+  );
   assert.equal(saved.json.resource.tvbox.logoTemplate, 'https://logo.example/{name}.png');
 }
 
-async function assertTvboxTemplateApplied(resource, etag1) {
-  const second = await publicGet(`/tvbox/${resource.slug}.json`);
+async function assertTvboxTemplateApplied(resource, aggregate, etag1) {
+  const second = await publicGet(`/tvbox/${aggregate.slug}.json?format=single`);
   assert.equal(second.response.status, 200);
   const parsed = JSON.parse(second.text);
   assert.equal(parsed.sites[0].api, 'https://api.example/config');
@@ -225,7 +252,7 @@ async function assertTvboxTemplateApplied(resource, etag1) {
   assert.ok(etag2);
   assert.notEqual(etag2, etag1);
 
-  const notModified = await publicGet(`/tvbox/${resource.slug}.json`, {
+  const notModified = await publicGet(`/tvbox/${aggregate.slug}.json?format=single`, {
     'if-none-match': etag2,
   });
   assert.equal(notModified.response.status, 304);
@@ -235,7 +262,7 @@ async function assertTvboxTemplateApplied(resource, etag1) {
       `INSERT INTO resources
         (slug, name, kind, behavior, format, interval, description, content,
          access_token, enabled, revision, created_at, updated_at)
-       VALUES ('api-raw', '普通资源', 'raw', 'classical', 'text', 86400, '', 'raw', '', 1, 1, ?, ?)`
+       VALUES ('api-raw', '普通资源', 'raw', 'classical', 'text', 86400, '', 'raw', '', 1, 1, ?, ?)`,
     )
     .run(new Date().toISOString(), new Date().toISOString());
   const wrong = await api(`/api/resources/${Number(nonTvbox.lastInsertRowid)}/tvbox-templates`, {
@@ -246,20 +273,26 @@ async function assertTvboxTemplateApplied(resource, etag1) {
 }
 
 test('未设置模板时公开 JSON 逐字节一致，模板保存后 ETag 变化', async () => {
-  const { resource, etag1 } = await createTvboxPublicOutputResource();
+  const { resource, aggregate, etag1 } = await createTvboxPublicOutputResource();
   await assertTvboxTemplateValidationAndSave(resource);
-  await assertTvboxTemplateApplied(resource, etag1);
+  await assertTvboxTemplateApplied(resource, aggregate, etag1);
 });
 
 test('多仓索引设置模板后公开内容不变', async () => {
   const content = `{\n  "urls": [\n    {"name": "A", "url": "https://a.example/tvbox.json"}\n  ]\n}`;
   const resource = insertTvbox(content, { name: '多仓公开' });
+  const aggregate = await createTvboxAggregate('api-tvbox-multi', [resource.id]);
+  const before = await publicGet(`/tvbox/${aggregate.slug}.json`);
+  assert.equal(before.response.status, 200, before.text);
+  assert.deepEqual(JSON.parse(before.text), JSON.parse(content));
   await api(`/api/resources/${resource.id}/tvbox-templates`, {
     method: 'PUT',
     body: { epgTemplate: 'https://epg.example/{name}.xml' },
   });
-  const result = await publicGet(`/tvbox/${resource.slug}.json`);
-  assert.equal(result.text, content);
+  const result = await publicGet(`/tvbox/${aggregate.slug}.json`);
+  assert.equal(result.response.status, 200);
+  assert.equal(result.text, before.text, '多仓索引只透传外部 urls，不受资源模板影响');
+  assert.equal((await publicGet(`/tvbox/${resource.slug}.json`)).response.status, 404);
 });
 
 test('体检 API：summary、启动、取消与详情', async () => {
@@ -308,7 +341,7 @@ test('体检 API：summary、启动、取消与详情', async () => {
 
   const cancelFinished = await api(
     `/api/tvbox-checks/runs/${encodeURIComponent(run.runId)}/cancel`,
-    { method: 'POST' }
+    { method: 'POST' },
   );
   assert.equal(cancelFinished.response.status, 409);
   const cancelMissing = await api('/api/tvbox-checks/runs/not-exists/cancel', { method: 'POST' });
@@ -332,7 +365,7 @@ async function seedTvboxChannelCache() {
     `INSERT INTO tvbox_check_runs
       (run_id, started_at, finished_at, total, checked, passed, suspect, unknown,
        live_lists, channels, bad_lines, duration_ms, created_at)
-     VALUES (?, ?, ?, 1, 1, 1, 0, 0, 1, 25, 0, 20, ?)`
+     VALUES (?, ?, ?, 1, 1, 1, 0, 0, 1, 25, 0, 20, ?)`,
   ).run(runId, now, now, now);
   db.prepare(
     `INSERT INTO tvbox_checks
@@ -340,13 +373,13 @@ async function seedTvboxChannelCache() {
        host, status, reason_code, http_status, elapsed_ms, channel_count,
        group_count, bad_line_count, parse_status, checked_at, created_at)
      VALUES (?, ?, ?, 'cache-target', 'live', '直播', 'live.example', 'pass', '',
-             200, 12, 25, 2, 0, 'ok', ?, ?)`
+             200, 12, 25, 2, 0, 'ok', ?, ?)`,
   ).run(runId, resource.id, resource.name, now, now);
   const stmt = db.prepare(
     `INSERT INTO tvbox_live_channels
       (resource_id, target_hash, run_id, channel_index, channel_name, group_name,
        tvg_id, host, reachable, checked_at, created_at)
-     VALUES (?, 'cache-target', ?, ?, ?, '测试', ?, 'live.example', 'pass', ?, ?)`
+     VALUES (?, 'cache-target', ?, ?, ?, '测试', ?, 'live.example', 'pass', ?, ?)`,
   );
   for (let index = 0; index < 25; index += 1) {
     stmt.run(resource.id, runId, index, `频道${index + 1}`, `c${index + 1}`, now, now);
@@ -361,9 +394,7 @@ async function assertTvboxDetailUsesChannelCache(resource, runId) {
   assert.equal(detail.json.liveLists[0].channels.length, 25);
   assert.equal(detail.json.templates.length, 1);
   assert.equal(detail.json.templates[0].preview.length, 20);
-  assert.ok(
-    detail.json.templates[0].preview.every((row) => row.epg.includes('epg.example'))
-  );
+  assert.ok(detail.json.templates[0].preview.every((row) => row.epg.includes('epg.example')));
 
   const preview = await api(`/api/resources/${resource.id}/tvbox-templates/preview`, {
     method: 'POST',

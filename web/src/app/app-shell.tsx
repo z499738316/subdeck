@@ -1,62 +1,114 @@
-import { useRef, type RefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
-import { useSceneRuntime } from '@/components/effects/use-scene-effects';
+import { useMediaQuery } from '@/hooks/use-ui';
 import { useAggregates, useMe, useResources } from '@/hooks/use-data';
 import { cn } from '@/lib/utils';
 import { BootSplash } from './boot-splash';
 import { MobileNav } from './mobile-nav';
-import { NAV_ITEMS, currentNavKey, currentPageLabel } from './navigation';
+import { currentPageLabel } from './navigation';
 import { RouteEffects } from './route-effects';
+import { toggleSidebar, useShellStore } from './shell-store';
 import { ShellFooter } from './shell-footer';
 import { ShellSidebar } from './shell-sidebar';
 import { DesktopTopBar, MobileTopBar } from './shell-topbars';
+import { TabsBar } from './tabs-bar';
 
-/** 设置页 ≥1024 双栏独立滚动：壳高度锁到视口，body 不产生设置页整页滚动（02-ui §3.2）。 */
-function shellContentClass(isSettings: boolean): string {
-  return cn(
-    'flex flex-col pt-[calc(var(--layout-appbar)+env(safe-area-inset-top))] pb-[calc(var(--layout-footer-mobile)+var(--layout-bottomnav)+env(safe-area-inset-bottom))] lg:pt-0 lg:pb-[calc(var(--layout-footer)+env(safe-area-inset-bottom))]',
-    isSettings
-      ? 'max-[1023px]:min-h-dvh min-[1024px]:h-[calc(100dvh-var(--layout-appbar))] min-[1024px]:min-h-0'
-      : 'min-h-dvh lg:min-h-[calc(100dvh-var(--layout-appbar))]',
+/** 宽屏（≥1200）才允许手动收起；900–1199 恒为 rail。 */
+function useExpandedSidebar(): boolean {
+  const wide = useMediaQuery('(min-width: 1200px)');
+  const { sidebar } = useShellStore();
+  return wide && sidebar === 'expanded';
+}
+
+function useSidebarAttribute(expanded: boolean): void {
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.sidebar = expanded ? 'expanded' : 'rail';
+    return () => {
+      delete root.dataset.sidebar;
+    };
+  }, [expanded]);
+}
+
+function SkipLink({ mainRef }: { mainRef: RefObject<HTMLElement | null> }) {
+  const focusMain = () => mainRef.current?.focus();
+  return (
+    <nav aria-label="跳到主内容">
+      <a
+        href="#main-content"
+        onClick={(event) => {
+          event.preventDefault();
+          focusMain();
+        }}
+        className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-[var(--z-toast)] focus:rounded-sm focus:border focus:border-accent-border focus:bg-surface-raised focus:px-3 focus:py-2 focus:text-label focus:text-text"
+      >
+        跳到主内容
+      </a>
+    </nav>
   );
 }
 
-function pageWrapperClass(isEditor: boolean, isSettings: boolean): string {
-  return cn(
-    'sd-page-gutter mx-auto flex w-full flex-1 flex-col pt-4 lg:pt-5',
-    isEditor ? 'max-w-[var(--layout-editor-max)]' : 'max-w-[var(--layout-content-max)]',
-    isSettings && 'min-[1024px]:min-h-0',
+function isEditorRoute(pathname: string): boolean {
+  return (
+    pathname.startsWith('/r/') ||
+    pathname.startsWith('/subscriptions/') ||
+    pathname.startsWith('/profile/') ||
+    pathname.startsWith('/aggregates/mcp/')
   );
 }
 
-function shellContentRegion({
-  isEditor,
-  isSettings,
+function shellCounts(
+  resources: ReturnType<typeof useResources>,
+  aggregates: ReturnType<typeof useAggregates>,
+) {
+  return {
+    resources:
+      resources.isPending || resources.isError ? '—' : String(resources.data?.items.length ?? '—'),
+    aggregates:
+      aggregates.isPending || aggregates.isError
+        ? '—'
+        : String(aggregates.data?.items.length ?? '—'),
+    resourcesFailed: resources.isError,
+    aggregatesFailed: aggregates.isError,
+  };
+}
+
+function ShellContent({
   mainRef,
+  isEditor,
   pathname,
+  tabTitle,
 }: {
-  isEditor: boolean;
-  isSettings: boolean;
   mainRef: RefObject<HTMLElement | null>;
+  isEditor: boolean;
   pathname: string;
+  tabTitle: string;
 }) {
   return (
-    <div data-testid="shell-content" className={shellContentClass(isSettings)}>
-      <main
-        ref={mainRef}
-        id="main-content"
-        tabIndex={-1}
-        className="flex min-h-0 flex-1 flex-col pb-4 outline-none lg:pb-3"
-      >
-        <div className={pageWrapperClass(isEditor, isSettings)}>
+    <div
+      data-testid="shell-content"
+      className="flex flex-1 flex-col lg:pb-[calc(var(--layout-footer)+env(safe-area-inset-bottom))]"
+    >
+      <main className="flex min-h-0 flex-1 flex-col">
+        <div
+          ref={(node) => {
+            mainRef.current = node;
+          }}
+          id="main-content"
+          role="tabpanel"
+          tabIndex={-1}
+          aria-label={tabTitle}
+          className="flex min-h-0 flex-1 flex-col outline-none"
+        >
           <div
-            key={pathname}
             className={cn(
-              'sd-page-enter flex-1',
-              isSettings && 'min-[1024px]:flex min-[1024px]:min-h-0',
+              'sd-page-gutter mx-auto flex w-full flex-1 flex-col py-4',
+              isEditor ? 'max-w-[var(--layout-editor-max)]' : 'max-w-[var(--layout-content-max)]',
             )}
           >
-            <Outlet />
+            <div key={pathname} className="sd-page-enter flex flex-1 flex-col">
+              <Outlet />
+            </div>
           </div>
         </div>
       </main>
@@ -70,46 +122,39 @@ export function AppShell() {
   const aggregates = useAggregates();
   const location = useLocation();
   const mainRef = useRef<HTMLElement | null>(null);
-  useSceneRuntime();
+  const expanded = useExpandedSidebar();
+  const { activeKey, tabs } = useShellStore();
+  useSidebarAttribute(expanded);
 
   if (me.isPending) return <BootSplash />;
 
-  const counts = {
-    resources:
-      resources.isPending || resources.isError ? '—' : String(resources.data?.items.length ?? '—'),
-    aggregates:
-      aggregates.isPending || aggregates.isError
-        ? '—'
-        : String(aggregates.data?.items.length ?? '—'),
-    resourcesFailed: resources.isError,
-    aggregatesFailed: aggregates.isError,
-  };
-  const navItem = NAV_ITEMS.find((item) => item.key === currentNavKey(location.pathname));
-  const pageLabel = currentPageLabel(location.pathname);
-  const isEditor = location.pathname.startsWith('/r/') || location.pathname.startsWith('/profile/');
-  const isSettings = location.pathname.startsWith('/settings');
+  const activeTab = tabs.find((tab) => tab.key === activeKey);
+  const tabTitle = activeTab?.title ?? currentPageLabel(location.pathname);
+  const isEditor = isEditorRoute(location.pathname);
 
   return (
-    <div className="sd-app-ambient min-h-dvh bg-bg lg:pl-[var(--layout-rail)] xl:pl-[var(--layout-sidebar)]">
+    <div className="sd-shell-backdrop flex min-h-dvh flex-col bg-bg pb-[calc(var(--layout-bottomnav)+env(safe-area-inset-bottom))] lg:pb-0 lg:pl-[var(--layout-shell)]">
+      <SkipLink mainRef={mainRef} />
       <RouteEffects mainRef={mainRef} />
+      {/* DOM 顺序 = 视觉/键盘顺序：顶栏 → 会话标签 → 浮动菜单卡 → 内容。 */}
       <DesktopTopBar
         username={me.data?.username ?? ''}
-        version={me.data?.version ?? ''}
-        navItem={navItem}
-        pageLabel={pageLabel}
+        expanded={expanded}
+        onToggle={toggleSidebar}
       />
-      <MobileTopBar pageLabel={pageLabel} username={me.data?.username ?? ''} />
+      <MobileTopBar username={me.data?.username ?? ''} />
+      <TabsBar />
       <ShellSidebar
-        counts={counts}
-        username={me.data?.username ?? ''}
+        counts={shellCounts(resources, aggregates)}
         version={me.data?.version ?? ''}
+        expanded={expanded}
       />
-      {shellContentRegion({
-        isEditor,
-        isSettings,
-        mainRef,
-        pathname: location.pathname,
-      })}
+      <ShellContent
+        mainRef={mainRef}
+        isEditor={isEditor}
+        pathname={location.pathname}
+        tabTitle={tabTitle}
+      />
       <MobileNav />
       <ShellFooter
         icpNumber={me.data?.icpNumber ?? ''}

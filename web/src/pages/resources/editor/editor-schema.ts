@@ -15,11 +15,8 @@ export interface EditorForm {
 export type EditorField = keyof EditorForm;
 export type EditorFieldErrors = Partial<Record<EditorField, string>>;
 
-export type TokenAction = { kind: 'keep' } | { kind: 'clear' } | { kind: 'set'; value: string };
-
 export interface EditorSaveOptions {
   patch?: Partial<EditorForm>;
-  tokenAction?: TokenAction;
   force?: boolean;
 }
 
@@ -88,47 +85,15 @@ export function validateEditorForm(form: EditorForm): EditorFieldErrors {
   return errors;
 }
 
-export function tokenErrorMessage(value: string): string | null {
-  const token = value.trim();
-  if (!token) return '请输入新的访问密钥';
-  if (token.length < 6) return '访问密钥至少需要 6 个字符';
-  if (/\s/.test(token)) return '访问密钥不能包含空白字符';
-  return null;
-}
-
-/**
- * D-1：后端没有独立的启用字段，密钥存在与否就是唯一保护开关。
- * 开关打开时必须已有已存密钥或填写新密钥，否则阻止保存，避免静默保存为未保护。
- */
-export function tokenEnabledError({
-  enabled,
-  hasStored,
-  newToken,
-  rotating,
-}: {
-  enabled: boolean;
-  hasStored: boolean;
-  newToken: string;
-  rotating: boolean;
-}): string | null {
-  if (!enabled) return null;
-  if (newToken.trim()) return tokenErrorMessage(newToken);
-  if (rotating) return '请输入新的访问密钥';
-  if (!hasStored) return '已启用访问密钥，请填写密钥或关闭开关';
-  return null;
-}
-
 export function buildUpdatePayload({
   resource,
   form,
   content,
-  tokenAction = { kind: 'keep' },
   force,
 }: {
   resource: ResourceDetail;
   form: EditorForm;
   content: string;
-  tokenAction?: TokenAction;
   force?: boolean;
 }): JsonObject {
   const payload: JsonObject = {
@@ -145,8 +110,6 @@ export function buildUpdatePayload({
     content,
   };
   if (force) payload.force = true;
-  if (tokenAction.kind === 'clear') payload.accessToken = '';
-  if (tokenAction.kind === 'set') payload.accessToken = tokenAction.value.trim();
   return payload;
 }
 
@@ -158,13 +121,4 @@ export function isEditorDirty(
   const base = formFromResource(resource);
   const keys = Object.keys(base) as EditorField[];
   return keys.some((key) => form[key] !== base[key]) || content !== (resource.content ?? '');
-}
-
-export function tokenActionFor(
-  enabled: boolean,
-  hasStored: boolean,
-  newToken: string,
-): TokenAction {
-  if (!enabled) return hasStored ? { kind: 'clear' } : { kind: 'keep' };
-  return newToken.trim() ? { kind: 'set', value: newToken.trim() } : { kind: 'keep' };
 }

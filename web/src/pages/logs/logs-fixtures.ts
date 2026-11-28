@@ -34,7 +34,7 @@ export function makeAiAccessLog(overrides: Record<string, unknown> = {}): Record
     id: 102,
     kind: 'ai',
     targetType: 'ai_model',
-    targetName: 'AI 网关',
+    targetName: 'AI 聚合',
     slug: '',
     model: 'gpt-4o-mini',
     upstreamModel: 'gpt-4o-mini-2024',

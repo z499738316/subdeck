@@ -1,4 +1,4 @@
-import { aiDefaultBillingUnit } from '../../../shared/ai/protocol/index.js';
+import { aiBillingScopeForRow, aiEffectivePricingForRow } from '../../../shared/ai/models.js';
 import { NONCHAT_TIMEOUTS } from '../constants.js';
 import { readResponseText } from '../http.js';
 import { NONCHAT_ENTRIES } from '../routing/candidates.js';
@@ -25,13 +25,15 @@ function parseJsonObject(text) {
  * 只有成功响应才会调用；单位用量与用量估算标记都写入访问日志 detail。
  * 非对话请求一律进入计数：即使无法取得精确用量，也记录 requests/未知费用，
  * 不能静默丢弃（否则报表与预算会低估调用量）。
+ * 计费只按命中行 pricing（无集群默认）：行 configured=true 才可能已知费用。
  */
-export function nonChatCostUnknown(resource, unit, quantity) {
-  const pricing = resource?.ai?.pricing;
-  if (pricing?.configured) {
+export function nonChatCostUnknown(resource, unit, quantity, row = null) {
+  if (!row) return !(Number(quantity) > 0);
+  const pricing = aiEffectivePricingForRow(resource?.ai, row);
+  if (pricing.configured) {
     if (pricing.mode === 'per_request') return false;
     if (pricing.mode === 'per_unit') {
-      const billingUnit = pricing.unit || aiDefaultBillingUnit(resource?.ai?.modelType || 'chat');
+      const billingUnit = aiBillingScopeForRow(resource?.ai, row).unit;
       // 按次兜底时永远可算，不产生未知费用。
       if (billingUnit === 'requests') return false;
       if (billingUnit !== unit) return true;
@@ -45,6 +47,7 @@ export function reportNonChatUsage({
   requestType,
   resource,
   model,
+  upstreamModel = '',
   payload,
   units = null,
   estimated = false,
@@ -66,13 +69,17 @@ export function reportNonChatUsage({
   const detail = { request_type: requestType, units: unitDetail };
   if (estimated) detail.usage_estimated = true;
   if (costUnknown) detail.cost_unknown = true;
+  // 上游响应体回显的模型名只进 detail，不覆盖 upstream_model 的「实际发送名」语义。
+  const sentModel = String(upstreamModel || resource?.ai?.model || '').slice(0, 120);
+  const responseModel =
+    typeof payload?.model === 'string' ? payload.model.trim().slice(0, 120) : '';
+  if (responseModel && responseModel !== sentModel) {
+    detail.upstream_response_model = responseModel;
+  }
   try {
     onUsage({
       model,
-      upstreamModel:
-        typeof payload?.model === 'string'
-          ? payload.model.slice(0, 120)
-          : String(resource?.ai?.model || '').slice(0, 120),
+      upstreamModel: sentModel,
       inputTokens,
       outputTokens: 0,
       isStream: false,
@@ -145,29 +152,33 @@ export async function handleEmbeddingsRequest({
   onUpstream,
   onUsage,
 }) {
-  const { response, resource } = await requestNonChatWithFailover(aggregate, {
-    model: body?.model,
-    modelTypes: NONCHAT_ENTRIES.embeddings.modelTypes,
-    endpointType: NONCHAT_ENTRIES.embeddings.endpointType,
-    entryLabel: NONCHAT_ENTRIES.embeddings.label,
-    body,
-    contentType: 'application/json',
-    timeoutMs: NONCHAT_TIMEOUTS.embeddings,
-    signal,
-    clientHeaders,
-    onUpstream,
-  });
+  const { response, resource, model, upstreamModel, row } = await requestNonChatWithFailover(
+    aggregate,
+    {
+      model: body?.model,
+      modelTypes: NONCHAT_ENTRIES.embeddings.modelTypes,
+      endpointType: NONCHAT_ENTRIES.embeddings.endpointType,
+      entryLabel: NONCHAT_ENTRIES.embeddings.label,
+      body,
+      contentType: 'application/json',
+      timeoutMs: NONCHAT_TIMEOUTS.embeddings,
+      signal,
+      clientHeaders,
+      onUpstream,
+    },
+  );
   const { text, payload } = await readJsonUpstream(response);
   const promptTokens = Math.max(0, Number(payload?.usage?.prompt_tokens) || 0);
   reportNonChatUsage({
     onUsage,
     requestType: 'embeddings',
     resource,
-    model: body?.model,
+    model,
+    upstreamModel,
     payload,
     units: promptTokens > 0 ? { tokens: promptTokens } : null,
     estimated: promptTokens <= 0,
-    costUnknown: nonChatCostUnknown(resource, 'tokens', promptTokens),
+    costUnknown: nonChatCostUnknown(resource, 'tokens', promptTokens, row),
   });
   sendJsonText(res, response.status, text, upstreamJsonContentType(response));
 }
@@ -181,29 +192,33 @@ export async function handleRerankRequest({
   onUpstream,
   onUsage,
 }) {
-  const { response, resource } = await requestNonChatWithFailover(aggregate, {
-    model: body?.model,
-    modelTypes: NONCHAT_ENTRIES.rerank.modelTypes,
-    endpointType: NONCHAT_ENTRIES.rerank.endpointType,
-    entryLabel: NONCHAT_ENTRIES.rerank.label,
-    body,
-    contentType: 'application/json',
-    timeoutMs: NONCHAT_TIMEOUTS.rerank,
-    signal,
-    clientHeaders,
-    onUpstream,
-  });
+  const { response, resource, model, upstreamModel, row } = await requestNonChatWithFailover(
+    aggregate,
+    {
+      model: body?.model,
+      modelTypes: NONCHAT_ENTRIES.rerank.modelTypes,
+      endpointType: NONCHAT_ENTRIES.rerank.endpointType,
+      entryLabel: NONCHAT_ENTRIES.rerank.label,
+      body,
+      contentType: 'application/json',
+      timeoutMs: NONCHAT_TIMEOUTS.rerank,
+      signal,
+      clientHeaders,
+      onUpstream,
+    },
+  );
   const { text, payload } = await readJsonUpstream(response);
   const promptTokens = Math.max(0, Number(payload?.usage?.prompt_tokens) || 0);
   reportNonChatUsage({
     onUsage,
     requestType: 'rerank',
     resource,
-    model: body?.model,
+    model,
+    upstreamModel,
     payload,
     units: promptTokens > 0 ? { tokens: promptTokens } : null,
     estimated: promptTokens <= 0,
-    costUnknown: nonChatCostUnknown(resource, 'tokens', promptTokens),
+    costUnknown: nonChatCostUnknown(resource, 'tokens', promptTokens, row),
   });
   sendJsonText(res, response.status, text, upstreamJsonContentType(response));
 }

@@ -43,7 +43,6 @@ function detail(partial: Partial<ResourceDetail> = {}): ResourceDetail {
     revision: 1,
     createdAt: '',
     updatedAt: '',
-    publicPath: '/raw/demo.txt',
     stats: {},
     ...partial,
   };

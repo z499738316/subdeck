@@ -45,7 +45,7 @@ export function ToolsDialogView(props: ToolsDialogViewProps) {
       open={props.open}
       onOpenChange={(next) => (next ? props.onOpenChange(true) : props.onRequestClose())}
     >
-      <DialogContent size="xl" data-testid="dialog-mcp-tools">
+      <DialogContent size="xl" className="max-w-[840px]" data-testid="dialog-mcp-tools">
         <ToolsDialogHeader name={props.name} />
         <ToolsDialogBody
           loading={props.loading}

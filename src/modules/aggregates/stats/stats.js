@@ -8,6 +8,8 @@
  */
 import { findResourceById, isSubscriptionEnabled } from '../../../db.js';
 import { RULE_TYPE_PROXY, legadoRuleLabel, normalizeRuleType } from '../../../legado-rules.js';
+import { OPML_KIND, parseOpmlContent } from '../../../shared/opml.js';
+import { resolveAggregateTargets, resolveTargetRow } from '../../../shared/ai/aggregate-targets.js';
 import { AGGREGATE_FORMATS } from './formats.js';
 
 function profileStats(aggregate, deps) {
@@ -107,26 +109,74 @@ function bookSourceStats(aggregate, deps) {
   };
 }
 
-function aiStats(aggregate, deps) {
-  const modelIds = Array.isArray(aggregate.config?.modelIds) ? aggregate.config.modelIds : [];
-  let enabledModels = 0;
-  let readyModels = 0;
-  for (const id of modelIds) {
-    const resource = findResourceById(id);
-    if (!resource || resource.kind !== 'ai_model') continue;
-    if (resource.enabled) {
-      enabledModels += 1;
-      if (resource.ai?.auth === 'none' || resource.ai?.hasKey) readyModels += 1;
-    }
+/*
+ * AI 聚合统计（目标视角）：
+ * - targets：配置中全部目标（含失效目标）；
+ * - names：可解析目标的对外名（mappings）去重；
+ * - enabledTargets：可解析且资源/行启用；
+ * - healthy：enabledTargets 且资源有可用密钥（auth=none 视为可用）；
+ * - mode：读取归一后的模式；scene 不再读取/输出。
+ */
+function aiStats(aggregate) {
+  const resolved = resolveAggregateTargets(aggregate.config || {}, findResourceById);
+  const names = new Set();
+  let enabledTargets = 0;
+  let healthy = 0;
+  for (const target of resolved.targets) {
+    const resource = findResourceById(target.resourceId);
+    const hit = resolveTargetRow(target, resource);
+    if (!hit.ok) continue;
+    for (const mapping of hit.row.mappings) names.add(mapping);
+    if (!resource.enabled || !hit.row.enabled) continue;
+    enabledTargets += 1;
+    if (resource.ai?.auth === 'none' || resource.ai?.hasKey) healthy += 1;
   }
-  const strategy = deps.normalizeAiStrategy(aggregate.config?.strategy);
   return {
-    models: modelIds.length,
-    enabledModels,
-    readyModels,
-    strategy,
-    failover: aggregate.config?.failover !== false,
+    targets: resolved.targets.length,
+    names: names.size,
+    healthy,
+    enabledTargets,
+    mode: resolved.mode,
   };
+}
+
+function fileStats(aggregate) {
+  const format =
+    aggregate.config?.format === 'opml' || aggregate.config?.format === 'raw'
+      ? aggregate.config.format
+      : '';
+  const ids = Array.isArray(aggregate.config?.resourceIds) ? aggregate.config.resourceIds : [];
+  const expectedKind = format === 'opml' ? OPML_KIND : format === 'raw' ? 'raw' : '';
+  let enabledResources = 0;
+  let feeds = 0;
+  let bytes = 0;
+  if (format === 'opml') {
+    const seen = new Set();
+    for (const id of ids) {
+      const resource = findResourceById(id);
+      if (!resource || resource.kind !== expectedKind) continue;
+      if (!resource.enabled) continue;
+      enabledResources += 1;
+      const parsed = parseOpmlContent(resource.content);
+      for (const feed of Array.isArray(parsed?.feeds) ? parsed.feeds : []) {
+        const xmlUrl = String(feed?.xmlUrl ?? '').trim();
+        if (!xmlUrl || seen.has(xmlUrl)) continue;
+        seen.add(xmlUrl);
+        feeds += 1;
+      }
+    }
+    return { format, resources: ids.length, enabledResources, feeds };
+  }
+  if (format === 'raw') {
+    for (const id of ids) {
+      const resource = findResourceById(id);
+      if (!resource || resource.kind !== expectedKind || !resource.enabled) continue;
+      enabledResources += 1;
+      bytes += Buffer.byteLength(String(resource.content ?? ''), 'utf8');
+    }
+    return { format, resources: ids.length, enabledResources, bytes };
+  }
+  return { format: '', resources: ids.length, enabledResources: 0 };
 }
 
 export function aggregateStats(aggregate, deps) {
@@ -143,7 +193,10 @@ export function aggregateStats(aggregate, deps) {
     return bookSourceStats(aggregate, deps);
   }
   if (aggregate.kind === 'ai') {
-    return aiStats(aggregate, deps);
+    return aiStats(aggregate);
+  }
+  if (aggregate.kind === 'file') {
+    return fileStats(aggregate);
   }
   return {
     formats: AGGREGATE_FORMATS.length,

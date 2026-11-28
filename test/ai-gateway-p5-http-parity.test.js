@@ -338,10 +338,31 @@ async function capture(instance, run) {
   return { result: normalizeResult(result), seen: hits.splice(0).map(normalizeHit) };
 }
 
+/**
+ * /info 在 2.6.0 有意改版（mode/targets 取代 strategy/failover，scene 仅默认筛选），
+ * 与基线只比较不变契约：身份、启用状态、入口、鉴权与协议集合。
+ */
+function stableResponse(result) {
+  const body = result.body;
+  if (!body || typeof body !== 'object' || body.kind !== 'ai' || !body.auth) return result;
+  return {
+    ...result,
+    body: {
+      name: body.name,
+      slug: body.slug,
+      kind: body.kind,
+      enabled: body.enabled,
+      endpoints: body.endpoints,
+      inbound_protocols: body.inbound_protocols,
+      auth: body.auth,
+    },
+  };
+}
+
 async function compareRequest(label, request) {
   const left = await capture(base, request);
   const right = await capture(current, request);
-  assert.deepEqual(right.result, left.result, `${label}（响应）`);
+  assert.deepEqual(stableResponse(right.result), stableResponse(left.result), `${label}（响应）`);
   assert.deepEqual(right.seen, left.seen, `${label}（上游请求）`);
   return right;
 }

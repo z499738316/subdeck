@@ -26,7 +26,7 @@ export function FamilyToolbar({
     <Toolbar className="max-[390px]:flex-col max-[390px]:items-stretch">
       <label
         htmlFor="family-global-probe"
-        className="flex h-10 items-center gap-2 text-label text-text-soft max-[390px]:justify-between"
+        className="flex h-11 items-center gap-2 text-label text-text-soft max-[390px]:justify-between"
       >
         <span>全局探测</span>
         <Switch
@@ -39,24 +39,24 @@ export function FamilyToolbar({
       </label>
       <Button
         variant="secondary"
-        size="sm"
+        size="lg"
         data-testid="action-check-all-family"
         disabled={cooling || checkingAll}
         loading={checkingAll}
         title={cooling ? `冷却中，${cooldownRemaining} 秒后可再次检查` : undefined}
         onClick={onCheckAll}
       >
-        <RefreshCw aria-hidden className="size-3.5" />
+        <RefreshCw aria-hidden className="size-4" />
         {checkingAll ? '检查中…' : familyCheckAllLabel(cooldownRemaining)}
       </Button>
       <ToolbarSpacer />
       <Button
         variant="primary"
-        size="sm"
+        size="lg"
         data-testid="action-create-family-service"
         onClick={onCreate}
       >
-        <Plus aria-hidden className="size-3.5" />
+        <Plus aria-hidden className="size-4" />
         新建服务
       </Button>
     </Toolbar>

@@ -75,3 +75,121 @@ describe('SelectorList 搜索、空状态与响应式', () => {
     expect(rowLabel?.className).toContain('flex-wrap');
   });
 });
+
+function reorderCheckbox(testId: string, id: number): HTMLInputElement {
+  return document.getElementById(`selector-${testId}-${id}`) as HTMLInputElement;
+}
+
+describe('SelectorList reorderable 默认行为', () => {
+  it('已选 chip 仍是列表外，全选重置为全部可用', () => {
+    const onChange = vi.fn();
+    const withDisabled = [
+      { id: 201, label: '甲' },
+      { id: 202, label: '乙' },
+      { id: 203, label: '丙', disabledReason: '资源已停用' },
+    ];
+    render(
+      <SelectorList options={withDisabled} selected={[203]} onChange={onChange} testId="rules" />,
+    );
+    expect(screen.getByTestId('rules-selected').tagName).toBe('DIV');
+    expect(screen.queryByRole('list', { name: '已选资源顺序' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '全选可用' }));
+    expect(onChange).toHaveBeenCalledWith([201, 202]);
+  });
+});
+
+describe('SelectorList reorderable 有序操作', () => {
+  it('上下移动、移除、边界禁用与播报', () => {
+    const onChange = vi.fn();
+    render(
+      <SelectorList
+        options={options()}
+        selected={[101, 103]}
+        onChange={onChange}
+        testId="rules"
+        reorderable
+      />,
+    );
+    const list = screen.getByRole('list', { name: '已选资源顺序' });
+    expect(list.tagName).toBe('OL');
+    expect(list.textContent).toContain('规则1');
+    expect(list.textContent).toContain('#101');
+    expect(list.textContent).toContain('规则3');
+
+    const up = screen.getByRole('button', { name: '上移「规则1」' });
+    expect(up).toBeDisabled();
+    expect(up.getAttribute('title')).toBe('已经是第一位');
+    const down = screen.getByRole('button', { name: '下移「规则3」' });
+    expect(down).toBeDisabled();
+    expect(down.getAttribute('title')).toBe('已经是最后一位');
+
+    fireEvent.click(screen.getByRole('button', { name: '下移「规则1」' }));
+    expect(onChange).toHaveBeenCalledWith([103, 101]);
+    expect(screen.getByText('规则1 已移到第 2 位')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '移除「规则3」' }));
+    expect(onChange).toHaveBeenCalledWith([101]);
+  });
+});
+
+describe('SelectorList reorderable 追加与移除', () => {
+  it('单资源显示列表，勾选追加末尾、取消移除、全选只追加', () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <SelectorList
+        options={options()}
+        selected={[101]}
+        onChange={onChange}
+        testId="rules"
+        reorderable
+      />,
+    );
+    expect(screen.getByRole('list', { name: '已选资源顺序' }).textContent).toContain('规则1');
+    fireEvent.click(reorderCheckbox('rules', 105));
+    expect(onChange).toHaveBeenCalledWith([101, 105]);
+
+    fireEvent.click(screen.getByRole('button', { name: '全选可用' }));
+    expect(onChange).toHaveBeenCalledWith([101, 102, 103, 104, 105, 106, 107, 108]);
+
+    rerender(
+      <SelectorList
+        options={options()}
+        selected={[101, 105]}
+        onChange={onChange}
+        testId="rules"
+        reorderable
+      />,
+    );
+    fireEvent.click(reorderCheckbox('rules', 101));
+    expect(onChange).toHaveBeenCalledWith([105]);
+  });
+});
+
+describe('SelectorList reorderable 异常行', () => {
+  it('只在有序列表出现，不进入候选勾选区', () => {
+    const onChange = vi.fn();
+    const optionsWithHidden = [
+      ...options(),
+      {
+        id: 999,
+        label: '已删除资源',
+        selectedStatus: '已移除',
+        selectedTone: 'danger' as const,
+        hideInList: true,
+      },
+    ];
+    render(
+      <SelectorList
+        options={optionsWithHidden}
+        selected={[101, 999]}
+        onChange={onChange}
+        testId="rules"
+        reorderable
+      />,
+    );
+    const list = screen.getByRole('list', { name: '已选资源顺序' });
+    expect(list.textContent).toContain('已删除资源');
+    expect(list.textContent).toContain('已移除');
+    expect(document.getElementById('selector-rules-999')).toBeNull();
+    expect(screen.getByTestId('rules').textContent).toContain('已选 2 / 8');
+  });
+});

@@ -2,6 +2,7 @@ import * as React from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Badge, type BadgeProps } from '@/components/ui/badge';
 import { DataTable, type dataTableFeatures } from '@/components/common/data-table';
+import { PageToolbar } from '@/components/common/page-toolbar';
 import { SearchInput } from '@/components/common/search-input';
 import type { JsonObject } from '@/lib/api-types';
 import { formatDateTime } from '@/lib/format';
@@ -112,14 +113,16 @@ const auditColumns: AuditColumn[] = [
 function auditFilterRow({
   range,
   q,
+  total,
   patch,
 }: {
   range: AuditRange;
   q: string;
+  total?: number;
   patch: LogsSearch['patch'];
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <PageToolbar ariaLabel="操作日志筛选">
       <RangeChips
         value={range}
         options={AUDIT_RANGES}
@@ -134,7 +137,10 @@ function auditFilterRow({
         label="搜索操作日志"
         className="min-w-[220px] lg:max-w-[360px]"
       />
-    </div>
+      {typeof total === 'number' ? (
+        <span className="text-meta text-muted">结果 {total} 条</span>
+      ) : null}
+    </PageToolbar>
   );
 }
 
@@ -151,8 +157,8 @@ export function AuditLogsTab() {
 
   return (
     <div className="flex flex-col gap-3" data-testid="tab-audit">
-      {auditFilterRow({ range, q, patch })}
-      <div className="rounded-md border border-border-soft bg-surface p-3">
+      {auditFilterRow({ range, q, total: data?.total, patch })}
+      <div className="rounded-lg border border-border-soft bg-surface p-3">
         <DataTable
           columns={auditColumns}
           data={data?.items ?? []}

@@ -5,6 +5,10 @@
 import { findResourceById, isSubscriptionEnabled } from '../../../db.js';
 import { normalizeRuleType, RULE_TYPE_PROXY } from '../../../legado-rules.js';
 import { normalizeInterval } from '../../../resources.js';
+import {
+  aggregateProviderKey,
+  aggregateProviderName,
+} from '../../../shared/aggregate-provider-key.js';
 import { readAggregateRow } from '../aggregate-row.js';
 import { publicUrl, sanitizeFilePart } from './format.js';
 import { subscriptionLinkInfo } from './links.js';
@@ -22,10 +26,8 @@ function resolveRuleSource(entry) {
     return {
       enabled: Boolean(aggregate.enabled),
       name: aggregate.name,
-      slug: aggregate.slug,
       behavior: aggregate.config?.behavior || 'classical',
       format: aggregate.config?.format || 'text',
-      accessToken: aggregate.accessToken || '',
       interval: entry.interval,
     };
   }
@@ -40,10 +42,8 @@ function resolveRuleSource(entry) {
   return {
     enabled: Boolean(resource.enabled),
     name: resource.name,
-    slug: resource.slug,
     behavior: resource.behavior || 'classical',
     format: resource.format || 'text',
-    accessToken: resource.accessToken || '',
     interval: entry.interval,
   };
 }
@@ -98,12 +98,13 @@ function skipRuleSource(entry, source, { warnings, skipped }) {
   return false;
 }
 
-/** provider 名称与落盘路径去重：名称按 _N 后缀递增，路径与订阅路径共享占用表。 */
-function allocateRuleProviderName(entry, source, usedProviderNames, usedPaths) {
-  let providerName = sanitizeFilePart(`rules_${source.slug}`, `rules_${entry.id}`);
+/** provider 名称与落盘路径：key 不透明（不含资源 slug/id），名称按 _N 后缀去重。 */
+function allocateRuleProviderName(key, usedProviderNames, usedPaths) {
+  const base = aggregateProviderName(key) || 'rules_provider';
+  let providerName = base;
   let suffix = 2;
   while (usedProviderNames.has(providerName)) {
-    providerName = sanitizeFilePart(`rules_${source.slug}_${suffix}`, `rules_${entry.id}`);
+    providerName = `${base}_${suffix}`;
     suffix += 1;
   }
   usedProviderNames.add(providerName);
@@ -117,19 +118,30 @@ function allocateRuleProviderName(entry, source, usedProviderNames, usedPaths) {
   return { providerName, path };
 }
 
-export function buildRuleProviders(config, usedProviderPaths, { baseUrl, maskTokens }, report) {
+export function buildRuleProviders(
+  config,
+  usedProviderPaths,
+  { baseUrl, maskTokens, aggregate },
+  report,
+) {
   const ruleProviders = [];
   const usedProviderNames = new Set();
   const usedPaths = new Set(usedProviderPaths);
+  // 预览态（未保存）没有 id，用 slug 作为稳定 scope，仅用于展示同一路径形态；
+  // 正式保存后 id 固定，生成与公开路由使用同一 id scope。
+  const profileScope =
+    Number(aggregate?.id) > 0 ? Number(aggregate.id) : String(aggregate?.slug || '');
+  const profileSlug = String(aggregate?.slug || '');
+  const profileToken = aggregate?.accessToken || '';
   for (const entry of config.rules || []) {
     const source = resolveRuleSource(entry);
     if (skipRuleSource(entry, source, report)) continue;
-    const { providerName, path } = allocateRuleProviderName(
-      entry,
-      source,
-      usedProviderNames,
-      usedPaths,
-    );
+    const key =
+      entry && (entry.type === 'resource' || entry.type === 'aggregate')
+        ? aggregateProviderKey(profileScope, entry.type, entry.id)
+        : '';
+    if (!key) continue;
+    const { providerName, path } = allocateRuleProviderName(key, usedProviderNames, usedPaths);
     const behavior = ['classical', 'domain', 'ipcidr'].includes(source.behavior)
       ? source.behavior
       : 'classical';
@@ -140,7 +152,8 @@ export function buildRuleProviders(config, usedProviderPaths, { baseUrl, maskTok
       format,
       interval: normalizeInterval(source.interval, 86400),
       path,
-      url: publicUrl(baseUrl, `/rules/proxy/${source.slug}.list`, source.accessToken, maskTokens),
+      // 生成方 profile 自身路径 + profile token；不引用成员资源直链/token。
+      url: publicUrl(baseUrl, `/profile/${profileSlug}/rule/${key}.list`, profileToken, maskTokens),
     });
   }
   return ruleProviders;

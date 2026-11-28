@@ -152,7 +152,7 @@ supersedes: []
 3. **工具开关互不影响。**
    - MCP 的 Profile / 分类 / 单工具开关只影响 `/mcp*` 的 `tools/list` 与 `tools/call`；网页 AI 助手始终按 `AI_TOOL_SPECS` 使用 26 个工具（受任务预算约束）。
 4. **密钥不进入模型与前端。**
-   - MCP Token、AI 上游 Key、资源访问密钥均不出现在工具参数 schema（`additionalProperties: false`）或工具结果中；审计只写摘要。
+   - MCP Token、AI 上游 Key、聚合访问密钥均不出现在工具参数 schema（`additionalProperties: false`）或工具结果中；资源不再有访问密钥与公开路径，资源工具只返回内部 slug/摘要；审计只写摘要。
 
 ## 6.1 MCP 工具治理（2.5.0）
 

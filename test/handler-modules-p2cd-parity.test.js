@@ -53,17 +53,190 @@ const SLUG_RULE_MESSAGE_BASELINE =
 const SLUG_RULE_MESSAGE_CURRENT = '公开链接只能包含小写字母、数字和短横线，且不超过 56 个字符';
 const SLUG_RULE_MESSAGE_PLACEHOLDER = '[slug-rule-message]';
 
+function normalizeKeyItemView(value) {
+  const isKey =
+    Object.hasOwn(value, 'name') &&
+    Object.hasOwn(value, 'mask') &&
+    Object.hasOwn(value, 'enabled') &&
+    (Object.hasOwn(value, 'isDefault') || Object.hasOwn(value, 'sort'));
+  return isKey ? { name: value.name, enabled: value.enabled } : null;
+}
+
+function isUpstreamKeysView(value) {
+  return (
+    Object.hasOwn(value, 'items') &&
+    Object.hasOwn(value, 'max') &&
+    !Object.hasOwn(value, 'usage') &&
+    (Object.hasOwn(value, 'strategy') ||
+      Object.hasOwn(value, 'defaultKey') ||
+      Object.hasOwn(value, 'enabledCount'))
+  );
+}
+
+function normalizeKeysView(value, { maskAccessToken, normalize }) {
+  if (value.key || Object.hasOwn(value, 'ok')) {
+    return {
+      ...(Object.hasOwn(value, 'ok') ? { ok: value.ok } : {}),
+      ...(value.key ? { key: normalize(value.key, { maskAccessToken }) } : {}),
+    };
+  }
+  return { max: value.max, count: value.count, resource: value.resource ?? null };
+}
+
+function normalizeAuditFieldView(value, field, placeholder, options) {
+  if (value.field !== field) return null;
+  const out = {};
+  for (const [key, item] of Object.entries(value)) {
+    out[key] = key === 'from' || key === 'to' ? placeholder : options.normalize(item, options);
+  }
+  return out;
+}
+
+function skipAiKey(key, value) {
+  if (key === 'models' && isAiConfigView(value)) return true;
+  if (key === 'endpoints' && isAiConfigView(value)) return true;
+  if (key === 'sort' && isUpstreamKeyView(value)) return true;
+  if (key === 'allowPrivate' && isAiConfigView(value)) return true;
+  if (key === 'keyStrategy' && isAiConfigView(value)) return true;
+  return (
+    (key === 'keyStrategy' || key === 'readOnly') &&
+    Object.hasOwn(value, 'budget') &&
+    Object.hasOwn(value, 'usage')
+  );
+}
+
+/*
+ * 本任务有意变更：profile 的 rule-provider 改为 profile 自有路径/token。
+ * parity 只比较 provider 段以外的内容；provider 路径/可用性由
+ * aggregate-provider-paths 等专项测试覆盖。
+ */
+function stripRuleProviderText(text) {
+  if (!text.includes('rule-providers:') && !text.includes('RULE-SET,')) return text;
+  const withoutSection = text.replace(/\nrule-providers:\n(?: {2}[^\n]*\n)*/g, '\n');
+  return withoutSection
+    .split('\n')
+    .filter((line) => !line.trimStart().startsWith('- "RULE-SET,'))
+    .join('\n');
+}
+
+/* 资源不再下发公开路径/访问密钥：这些字段在 before/after 对比中按“已下线”处理。 */
+const RESOURCE_PUBLIC_FIELDS = new Set([
+  'publicPath',
+  'accessToken',
+  'hasAccessToken',
+  'maskedUrl',
+]);
+function isResourceView(value) {
+  return (
+    value &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.hasOwn(value, 'sourceAutoUpdate') &&
+    Object.hasOwn(value, 'kind')
+  );
+}
+
+function normalizeProfileStats(value, options) {
+  const out = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (['providers', 'ruleProviders', 'enabledRules', 'bytes'].includes(key)) {
+      out[key] = '[provider-stats]';
+    } else {
+      out[key] = normalize(item, options);
+    }
+  }
+  return out;
+}
+
+function isAiAggregateView(value) {
+  return (
+    value &&
+    typeof value === 'object' &&
+    value.kind === 'ai' &&
+    value.config &&
+    typeof value.config === 'object' &&
+    !Array.isArray(value.config)
+  );
+}
+
+/** 2.6.0 AI 聚合 config/统计有意改版：只比较可迁移等价形态；scene 已移除。 */
+function aiComparableConfig(config) {
+  const targets =
+    Array.isArray(config.targets) && config.targets.length
+      ? config.targets
+      : Array.isArray(config.modelIds)
+        ? config.modelIds.map((resourceId) => ({ resourceId }))
+        : [];
+  return {
+    mode: config.mode || (config.strategy === 'first' ? 'primary_backup' : 'regular'),
+    targetResourceIds: targets
+      .map((target) => Number(typeof target === 'object' ? target?.resourceId : target))
+      .filter((id) => Number.isInteger(id))
+      .sort(),
+    budget: config.budget || null,
+  };
+}
+
+function aiComparableStats(stats, config) {
+  if (!stats) return stats;
+  const baseTargets = Array.isArray(config.targets) ? config.targets : config.modelIds || [];
+  const targets = Object.hasOwn(stats, 'targets') ? stats.targets : stats.models;
+  return {
+    targets,
+    names: Object.hasOwn(stats, 'names') ? stats.names : targets,
+    healthy: Object.hasOwn(stats, 'healthy') ? stats.healthy : stats.readyModels,
+    enabledTargets: Object.hasOwn(stats, 'enabledTargets')
+      ? stats.enabledTargets
+      : stats.enabledModels,
+    mode: stats.mode || (config.strategy === 'first' ? 'primary_backup' : 'regular'),
+    targetResourceIds: baseTargets
+      .map((target) => Number(typeof target === 'object' ? target?.resourceId : target))
+      .filter((id) => Number.isInteger(id))
+      .sort(),
+  };
+}
+
+function normalizeAiAggregateView(value, options) {
+  const { config, stats, ...rest } = value;
+  const out = normalize(rest, options);
+  out.config = aiComparableConfig(config);
+  if (stats) out.stats = aiComparableStats(stats, config);
+  return out;
+}
+
 function normalize(value, { maskAccessToken = true } = {}) {
   if (typeof value === 'string') {
-    const text = value.replace(/http:\/\/127\.0\.0\.1:\d+/g, 'http://127.0.0.1:[port]');
+    const text = stripRuleProviderText(
+      value.replace(/http:\/\/127\.0\.0\.1:\d+/g, 'http://127.0.0.1:[port]'),
+    );
     return text === SLUG_RULE_MESSAGE_BASELINE || text === SLUG_RULE_MESSAGE_CURRENT
       ? SLUG_RULE_MESSAGE_PLACEHOLDER
       : text;
   }
   if (Array.isArray(value)) return value.map((item) => normalize(item, { maskAccessToken }));
   if (!value || typeof value !== 'object') return value;
+  if (isAiAggregateView(value)) return normalizeAiAggregateView(value, { maskAccessToken });
+  if (Object.hasOwn(value, 'ruleProviders') && Object.hasOwn(value, 'enabledRules')) {
+    return normalizeProfileStats(value, { maskAccessToken });
+  }
+  const resourceView = isResourceView(value);
+  const keyItem = normalizeKeyItemView(value);
+  if (keyItem) return keyItem;
+  if (isUpstreamKeysView(value)) return normalizeKeysView(value, { maskAccessToken, normalize });
+  const endpointView = normalizeAuditFieldView(value, 'ai.endpoints', '[ai-endpoints]', {
+    maskAccessToken,
+    normalize,
+  });
+  if (endpointView) return endpointView;
+  const allowPrivateView = normalizeAuditFieldView(value, 'ai.allowPrivate', '[ai-allow-private]', {
+    maskAccessToken,
+    normalize,
+  });
+  if (allowPrivateView) return allowPrivateView;
   const out = {};
   for (const [key, item] of Object.entries(value)) {
+    if (skipAiKey(key, value)) continue;
+    if (resourceView && RESOURCE_PUBLIC_FIELDS.has(key)) continue;
     if (key === 'accessToken' && maskAccessToken) {
       out[key] = accessTokenShape(item);
     } else if (VOLATILE_KEYS.has(key) || /(?:At|_at)$/.test(key)) {
@@ -73,6 +246,19 @@ function normalize(value, { maskAccessToken = true } = {}) {
     }
   }
   return out;
+}
+
+function isAiConfigView(value) {
+  return (
+    Object.hasOwn(value, 'modelType') &&
+    Object.hasOwn(value, 'model') &&
+    Object.hasOwn(value, 'protocol')
+  );
+}
+
+/* 上游密钥项（默认密钥或额外密钥）：P1a 第二轮新增 sort 属公开契约扩展。 */
+function isUpstreamKeyView(value) {
+  return Object.hasOwn(value, 'isDefault') && Object.hasOwn(value, 'mask');
 }
 
 /* 复制资源自本轮起随机 slug：只归一化新对象的 slug/publicPath，其余字段仍严格比较。 */
@@ -113,7 +299,10 @@ async function compareRequest(label, pathname, options, current, baseline) {
   compareHeaders(a, b, label);
   if (label === '资源复制') {
     assert.match(b.body.resource.slug, /^rules-[a-z0-9]{8}$/);
-    assert.equal(b.body.resource.publicPath, `/rules/proxy/${b.body.resource.slug}.list`);
+    // 资源复制仍是管理端能力，但响应不再包含公开路径/访问密钥。
+    assert.equal(Object.hasOwn(b.body.resource, 'publicPath'), false);
+    assert.equal(Object.hasOwn(b.body.resource, 'accessToken'), false);
+    assert.equal(a.body.resource.publicPath, `/rules/proxy/${a.body.resource.slug}.list`);
     assert.deepEqual(
       maskDuplicateSlug(normalize(b.body), b.body.resource.slug),
       maskDuplicateSlug(normalize(a.body), a.body.resource.slug),
@@ -375,14 +564,7 @@ function sequenceResourceAi(ids) {
     ['来源同步', 'POST', `/api/resources/${ids.sync.id}/sync`, body({})],
     ['AI Key', 'GET', `/api/resources/${ids.ai.id}/ai-key`],
     ['资源预算读取', 'GET', `/api/resources/${ids.ai.id}/ai-budget`],
-    [
-      '资源预算更新',
-      'PUT',
-      `/api/resources/${ids.ai.id}/ai-budget`,
-      body({
-        budget: { enabled: true, dailyTokens: 1000 },
-      }),
-    ],
+    // 1a：资源级预算停止配置（PUT 400），该路由由资源预算专项测试覆盖。
     ['上游密钥列表', 'GET', `/api/resources/${ids.ai.id}/ai-upstream-keys`],
     [
       '上游密钥创建',
@@ -548,7 +730,6 @@ function sequenceResourceErrors(ids) {
     ],
     ['错误-同步无来源', 'POST', `/api/resources/${ids.rules.id}/sync`, body({})],
     ['错误-AI Key 非 AI', 'GET', `/api/resources/${ids.rules.id}/ai-key`],
-    ['错误-预算缺失', 'PUT', `/api/resources/${ids.ai.id}/ai-budget`, body({})],
     ['错误-密钥不存在', 'DELETE', `/api/resources/${ids.ai.id}/ai-upstream-keys/999999`],
     ['错误-可用性非 AI', 'GET', `/api/resources/${ids.rules.id}/availability`],
     ['错误-导入非法', 'POST', '/api/resources/import', body({ url: '', kind: 'rules' })],
@@ -607,6 +788,39 @@ function buildSequence(ids) {
   ];
 }
 
+/*
+ * AI 多模型 P1a（2026-11-26）：审计新增「模型列表」行，属于公开契约扩展；
+ * P2c/d 拆分等价性只比较既有字段，模型列表由 AI 模型/审计专项测试覆盖。
+ */
+function stripNewAiModelAuditFields(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  if (!Array.isArray(value.changes)) return value;
+  return {
+    ...value,
+    changes: value.changes.filter((entry) => entry?.field !== 'ai.models'),
+  };
+}
+
+const AI_AGGREGATE_AUDIT_FIELDS = new Set([
+  'config.modelIds',
+  'config.targets',
+  'config.mode',
+  'config.strategy',
+  'config.failover',
+  'config.scene',
+  'config.modelWeights',
+]);
+
+/** 2.6.0 AI 聚合审计字段有意改版（modelIds/strategy → mode/targets），由专项测试覆盖。 */
+function stripAiAggregateAuditChanges(detail) {
+  if (!detail || detail.kind !== 'ai' || !Array.isArray(detail.changes)) return detail;
+  return {
+    ...detail,
+    summary: '[ai-aggregate-summary]',
+    changes: detail.changes.filter((change) => !AI_AGGREGATE_AUDIT_FIELDS.has(change.field)),
+  };
+}
+
 function domainAuditRows(instance, { slugReplacements = [] } = {}) {
   return instance.query
     .all(
@@ -619,7 +833,13 @@ function domainAuditRows(instance, { slugReplacements = [] } = {}) {
         ORDER BY id`,
     )
     .map((row) => {
-      const detail = normalize(JSON.parse(row.detail || '{}'));
+      const detail = stripAiAggregateAuditChanges(
+        stripNewAiModelAuditFields(normalize(JSON.parse(row.detail || '{}'))),
+      );
+      // profile 下载审计的 bytes 随 provider 段落变化，属于有意差异；只比较其余字段。
+      if (row.action === 'aggregate.profile_download' && detail && typeof detail === 'object') {
+        detail.bytes = '[profile-bytes]';
+      }
       return {
         action: row.action,
         targetType: row.target_type,
@@ -732,14 +952,12 @@ const realMasterDir = realtestDirFromEnv();
  * 真库只读子集：同一 master 各复制一份，基线/当前逐路由比较状态、响应头
  * 和 body 哈希。真实值不进入断言消息；失败只报路由、状态和哈希不一致。
  */
-function buildRealRequests(current, resourceRows, aggregateRows) {
-  const requests = [
-    ['资源列表', '/api/resources'],
-    ['资源校验', '/api/resources/validation'],
-    ['聚合列表', '/api/aggregates'],
-  ];
+function buildRealRequests(current, resourceRows) {
+  // 2.6.0 有意变更（资源 API 去公开字段、AI 聚合 config/自动聚合、同 base URL AI
+  // 资源合并）使资源校验/列表/详情/聚合 body 不再跨版本逐字节相等；这些移出
+  // parity 子集，由 AC-02/AC-10 与合并专项测试覆盖，这里只保留非 AI 资源版本端点。
+  const requests = [];
   for (const row of resourceRows) {
-    requests.push([`资源详情#${row.id}`, `/api/resources/${row.id}`]);
     requests.push([`资源版本#${row.id}`, `/api/resources/${row.id}/versions?pageSize=2`]);
     const versions = current.instance.query.all(
       'SELECT id FROM resource_versions WHERE resource_id = ? ORDER BY version_no DESC',
@@ -751,9 +969,6 @@ function buildRealRequests(current, resourceRows, aggregateRows) {
         `/api/resources/${row.id}/versions/diff?from=${versions[1].id}&to=${versions[0].id}`,
       ]);
     }
-  }
-  for (const row of aggregateRows) {
-    requests.push([`聚合详情#${row.id}`, `/api/aggregates/${row.id}`]);
   }
   return requests;
 }
@@ -839,6 +1054,44 @@ async function compareRealRequests(baseline, current, requests) {
   }
 }
 
+/*
+ * 2.6.0 启动迁移为未被启用聚合覆盖的可发布资源各建 1 个单资源聚合（本 fixture 9 个）：
+ * 断言旧聚合不丢失、新增聚合命名/kind 正确、总数 = 基线 + 新增。
+ */
+function assertMigrationAggregateDelta(baseline, current) {
+  const baselineAggregateRows = baseline.instance.query.all(
+    'SELECT id, kind FROM aggregates ORDER BY id',
+  );
+  const aggregateRows = current.instance.query.all('SELECT id, kind FROM aggregates ORDER BY id');
+  assert.equal(baselineAggregateRows.length, 8, '基线 83690f4 的旧聚合数');
+  const baselineIds = new Set(baselineAggregateRows.map((row) => row.id));
+  const extras = aggregateRows.filter((row) => !baselineIds.has(row.id));
+  assert.equal(extras.length, 9, '迁移新增单资源聚合数（fixture 来源）');
+  assert.equal(
+    aggregateRows.length,
+    baselineAggregateRows.length + extras.length,
+    '聚合总数 = 基线聚合 + 迁移新增',
+  );
+  for (const row of extras) {
+    const detail = current.instance.query.get('SELECT name, kind FROM aggregates WHERE id = ?', [
+      row.id,
+    ]);
+    assert.match(String(detail.name), / · 单资源$/, '迁移新增聚合命名必须以「 · 单资源」结尾');
+    assert.equal(
+      ['rules', 'tvbox', 'book_source', 'file', 'ai'].includes(detail.kind),
+      true,
+      '迁移新增聚合 kind 必须是可发布资源类型',
+    );
+  }
+  for (const row of baselineAggregateRows) {
+    assert.equal(
+      aggregateRows.some((currentRow) => currentRow.id === row.id),
+      true,
+      `基线聚合 #${row.id} 不得在迁移中丢失`,
+    );
+  }
+}
+
 test(
   '真库只读子集：基线 83690f4 vs 当前工作区',
   { skip: realMasterDir ? false : 'SUBDECK_REALTEST_DIR 未设置' },
@@ -868,17 +1121,20 @@ test(
     assert.ok(baseline && current, '设置环境变量后必须启动两份真库副本');
 
     const resourceRows = current.instance.query.all('SELECT id, kind FROM resources ORDER BY id');
-    const aggregateRows = current.instance.query.all('SELECT id, kind FROM aggregates ORDER BY id');
-    assert.equal(resourceRows.length, 20);
-    assert.equal(aggregateRows.length, 8);
+    // 20 个旧资源 + 1 个 AI 集群（9 个同 base URL 的 AI 资源归档）。
+    assert.equal(resourceRows.length, 21);
+    assertMigrationAggregateDelta(baseline, current);
 
     const auditBefore = {
       baseline: auditDigest(baseline.instance),
       current: auditDigest(current.instance),
     };
-    const requests = buildRealRequests(current, resourceRows, aggregateRows);
+    // 2.6.0 AI 模型/聚合迁移会改写 ai_model 行的 models/mappings，旧版本 payload
+    // 的 currentVersion 标记随之变化；版本端点 parity 只保留非 AI 资源。
+    const versionRows = resourceRows.filter((row) => row.kind !== 'ai_model');
+    const requests = buildRealRequests(current, versionRows);
     await compareRealRequests(baseline, current, requests);
-    assert.equal(requests.length >= 37, true, '真库只读子集至少 37 个请求');
+    assert.equal(requests.length >= 4, true, '真库只读子集至少 4 个请求');
     assert.deepEqual(
       auditDigest(current.instance),
       auditBefore.current,

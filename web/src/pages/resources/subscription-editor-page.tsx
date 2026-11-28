@@ -1,0 +1,216 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { RadioTower } from 'lucide-react';
+import type { JsonObject } from '@/lib/api-types';
+import { ApiError } from '@/lib/errors';
+import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/common/confirm-dialog';
+import { DirtyGuardDialog } from '@/components/common/dirty-guard-dialog';
+import { IconPod } from '@/components/common/icon-pod';
+import { useDirtyGuard, type DirtyGuard } from '@/hooks/use-dirty-guard';
+import {
+  ResourceEditorHeader,
+  type ResourceEditorSaveState,
+} from '@/pages/resources/shell/resource-editor-header';
+import { ResourceEditorShell } from '@/pages/resources/shell/resource-editor-shell';
+import { ResourceEditorErrorState } from '@/pages/resources/shell/resource-editor-state';
+import { useEditorSection } from '@/pages/resources/shell/use-editor-section';
+import {
+  asSubscriptionSummary,
+  type SubscriptionSummary,
+} from '@/pages/aggregates/subscription-model';
+import {
+  SubscriptionEditorDialogs,
+  useSubscriptionEditor,
+} from '@/components/subscription-editor/use-subscription-editor';
+import {
+  SubscriptionEditorBadges,
+  SubscriptionEditorStatus,
+  subscriptionEditorSummary,
+  subscriptionMessages,
+  subscriptionSaveState,
+  subscriptionSections,
+} from '@/components/subscription-editor/subscription-editor-view';
+
+const SUBSCRIPTION_SECTIONS = ['basic', 'source', 'advanced'] as const;
+
+function invalidName(name: string): boolean {
+  return !name.trim() || name.includes('/') || name.length > 128;
+}
+
+function DetailErrorState({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  const notFound = error instanceof ApiError && error.status === 404;
+  return (
+    <ResourceEditorErrorState
+      title={notFound ? '代理订阅不存在' : '代理订阅加载失败'}
+      error={error}
+      onRetry={onRetry}
+      retryLabel={notFound ? '返回代理订阅' : '重试'}
+    />
+  );
+}
+
+function SubscriptionPageHeader({
+  editor,
+  isNew,
+  enabled,
+  saveState,
+}: {
+  editor: ReturnType<typeof useSubscriptionEditor>;
+  isNew: boolean;
+  enabled: boolean;
+  saveState: ResourceEditorSaveState;
+}) {
+  const { form } = editor.state;
+  return (
+    <ResourceEditorHeader
+      backTo="/subscriptions"
+      backLabel="返回代理订阅"
+      title={isNew ? '新建代理订阅' : '编辑代理订阅'}
+      titleTestId="subscription-editor-title"
+      titleIcon={<IconPod kind="substore" size={40} icon={RadioTower} />}
+      badges={<SubscriptionEditorBadges source={form.source} />}
+      status={<SubscriptionEditorStatus enabled={enabled} />}
+      saveState={saveState}
+      summary={subscriptionEditorSummary(editor)}
+      save={{
+        onClick: editor.save,
+        disabled: !isNew && !editor.state.dirty,
+        loading: editor.saving,
+        label: isNew ? '创建订阅' : '保存订阅',
+        testId: 'action-save-subscription',
+      }}
+      more={
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={editor.saving}
+          onClick={editor.requestClose}
+          data-testid="action-cancel-subscription"
+        >
+          取消
+        </Button>
+      }
+    />
+  );
+}
+
+function LeaveDialogs({ guard, oneTimeLink }: { guard: DirtyGuard; oneTimeLink: string }) {
+  if (oneTimeLink && guard.open) {
+    return (
+      <ConfirmDialog
+        open
+        onOpenChange={(open) => (!open ? guard.stay() : undefined)}
+        title="一次性链接尚未复制，确定离开？"
+        description="离开后链接会从内存清除，无法再次查看；未保存的修改也会丢失。"
+        tone="danger"
+        confirmLabel="仍然离开"
+        onConfirm={guard.discard}
+      />
+    );
+  }
+  return <DirtyGuardDialog open={guard.open} onStay={guard.stay} onDiscard={guard.discard} />;
+}
+
+function useLeaveToListOnSave(leaveSignal: boolean, dirty: boolean, backToList: () => void): void {
+  useEffect(() => {
+    if (!leaveSignal || dirty) return;
+    backToList();
+  }, [leaveSignal, dirty, backToList]);
+}
+
+function subscriptionErrorView(
+  editor: ReturnType<typeof useSubscriptionEditor>,
+  summary: SubscriptionSummary | null,
+  backToList: () => void,
+) {
+  if (!summary || !editor.error) return null;
+  const notFound = editor.error instanceof ApiError && editor.error.status === 404;
+  return (
+    <DetailErrorState
+      error={editor.error}
+      onRetry={notFound ? backToList : () => void editor.refetch()}
+    />
+  );
+}
+
+function SubscriptionEditorScreen({ summary }: { summary: SubscriptionSummary | null }) {
+  const navigate = useNavigate();
+  const [leaveSignal, setLeaveSignal] = useState(false);
+  const backToList = () => navigate('/subscriptions', { replace: true });
+  const editor = useSubscriptionEditor(
+    true,
+    (open) => {
+      if (!open) setLeaveSignal(true);
+    },
+    summary,
+    () => undefined,
+  );
+  const [activeSection, changeSection] = useEditorSection(
+    SUBSCRIPTION_SECTIONS,
+    'basic',
+    editor.state.dirty,
+  );
+  const guard = useDirtyGuard(editor.state.dirty || Boolean(editor.oneTimeLink));
+  const { dirty } = editor.state;
+  const isNew = summary === null;
+  useLeaveToListOnSave(leaveSignal, dirty, backToList);
+
+  const errorView = subscriptionErrorView(editor, summary, backToList);
+  if (errorView) return errorView;
+
+  const enabled = (editor.detail ?? summary)?.enabled ?? true;
+  return (
+    <>
+      <ResourceEditorShell
+        variant="page"
+        testId="page-subscription"
+        header={
+          <SubscriptionPageHeader
+            editor={editor}
+            isNew={isNew}
+            enabled={enabled}
+            saveState={subscriptionSaveState(editor.saving, dirty, isNew)}
+          />
+        }
+        messages={subscriptionMessages(editor)}
+        navLabel="订阅编辑分区"
+        sections={subscriptionSections(editor, 'page')}
+        activeSection={activeSection}
+        onSectionChange={changeSection}
+      />
+      <SubscriptionEditorDialogs
+        editor={editor}
+        onOpenChange={(open) => {
+          if (!open) setLeaveSignal(true);
+        }}
+      />
+      <LeaveDialogs guard={guard} oneTimeLink={editor.oneTimeLink} />
+    </>
+  );
+}
+
+/**
+ * 代理订阅编辑/新建独立页（2026-11-28 用户反馈：与其他资源编辑器一致，不再用 Sheet）。
+ * `/subscriptions/new` 为空表单；`/subscriptions/:name` 用路由名称加载详情。
+ */
+export default function SubscriptionEditorPage() {
+  const { name } = useParams<{ name?: string }>();
+  const navigate = useNavigate();
+  const valid = name === undefined || !invalidName(name);
+  const summary = useMemo<SubscriptionSummary | null>(
+    () => (name && valid ? asSubscriptionSummary({ name } as JsonObject) : null),
+    [name, valid],
+  );
+  if (name !== undefined && !valid) {
+    return (
+      <ResourceEditorErrorState
+        title="订阅链接无效"
+        message="请从代理订阅列表重新进入。"
+        onRetry={() => navigate('/subscriptions', { replace: true })}
+        retryLabel="返回代理订阅"
+      />
+    );
+  }
+  return <SubscriptionEditorScreen summary={summary} />;
+}

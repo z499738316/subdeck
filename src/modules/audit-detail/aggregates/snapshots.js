@@ -1,35 +1,47 @@
-function pushAiAggregateSnapshot(
-  changes,
-  aggregate,
-  config,
-  side,
-  { aiSceneLabel, aggregateModelWeights },
-) {
-  changes.push({
-    field: 'config.scene',
-    label: '网关场景',
-    type: 'enum',
-    [side]: aiSceneLabel(config.scene),
-  });
+import { aiAggregateModeLabel } from './members.js';
+
+function hasLegacyAiKeys(config) {
+  return (
+    config &&
+    typeof config === 'object' &&
+    ['modelIds', 'strategy', 'failover', 'modelWeights'].some((key) => Object.hasOwn(config, key))
+  );
+}
+
+function pushAiLegacySnapshot(changes, aggregate, config, side, { aggregateModelWeights }) {
   changes.push({
     field: 'config.strategy',
-    label: '切换策略',
+    label: '切换策略（旧配置）',
     type: 'enum',
     [side]: String(config.strategy || ''),
   });
   changes.push({
     field: 'config.failover',
-    label: '故障转移',
+    label: '故障转移（旧配置）',
     type: 'bool',
     [side]: Boolean(config.failover),
   });
   for (const model of aggregateModelWeights(aggregate)) {
     changes.push({
       field: 'config.modelWeights',
-      label: `模型权重 · ${model.name}`,
+      label: `模型权重（旧配置） · ${model.name}`,
       type: 'number',
       [side]: model.weight,
     });
+  }
+}
+
+function pushAiAggregateSnapshot(changes, aggregate, config, side, { aggregateModelWeights }) {
+  changes.push({
+    field: 'config.mode',
+    label: '聚合模式',
+    type: 'enum',
+    [side]: aiAggregateModeLabel(config.mode),
+  });
+  // scene 已从 AI 聚合配置移除：快照不输出默认筛选。
+  // 旧键只在旧配置确实存在时输出；新聚合快照不出现旧字段。
+  if (hasLegacyAiKeys(config)) {
+    pushAiLegacySnapshot(changes, aggregate, config, side, { aggregateModelWeights });
   }
 }
 

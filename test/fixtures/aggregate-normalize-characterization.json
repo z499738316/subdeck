@@ -1293,7 +1293,7 @@
   },
   "C7-ai-bad-subscriptions": {
     "errors": ["代理订阅名称不能包含 /"],
-    "warnings": ["AI 网关必须启用访问密钥，已自动生成"],
+    "warnings": ["AI 聚合必须启用访问密钥，已自动生成"],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-c7b",
@@ -1301,13 +1301,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -3678,13 +3681,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -3704,13 +3710,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -3730,13 +3739,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -3756,13 +3768,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -3773,7 +3788,7 @@
     }
   },
   "A1-modelids-not-array": {
-    "errors": ["AI 模型列表格式不正确", "请至少选择一个 AI 模型"],
+    "errors": ["请至少添加一个目标"],
     "warnings": [],
     "fieldErrors": [],
     "value": {
@@ -3782,11 +3797,8 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {}
+        "mode": "regular",
+        "targets": []
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -3797,7 +3809,7 @@
     }
   },
   "A1-modelids-empty": {
-    "errors": ["请至少选择一个 AI 模型"],
+    "errors": ["请至少添加一个目标"],
     "warnings": [],
     "fieldErrors": [],
     "value": {
@@ -3806,11 +3818,8 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {}
+        "mode": "regular",
+        "targets": []
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -3821,7 +3830,7 @@
     }
   },
   "A1-modelids-missing": {
-    "errors": ["请至少选择一个 AI 模型"],
+    "errors": ["请至少添加一个目标"],
     "warnings": [],
     "fieldErrors": [],
     "value": {
@@ -3830,11 +3839,8 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {}
+        "mode": "regular",
+        "targets": []
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -3854,13 +3860,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [9],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "9": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 9,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -3880,13 +3889,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [9],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "9": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 9,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -3906,13 +3918,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -3925,9 +3940,7 @@
   "A1-model-warnings": {
     "errors": [],
     "warnings": [
-      "AI 模型 #999 不存在，已忽略",
-      "「s43c-ruleOn」不是 AI 模型资源，已忽略",
-      "「s43c-aiOff」已停用，暂不参与网关",
+      "「s43c-aiOff」已停用，请求时会跳过",
       "「s43c-aiNoKey」还没有配置 API Key，请求时会跳过"
     ],
     "fieldErrors": [],
@@ -3937,16 +3950,37 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [10, 8, 9, 7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10,
-          "8": 10,
-          "9": 10,
-          "10": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 10,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          },
+          {
+            "resourceId": 8,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          },
+          {
+            "resourceId": 9,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          },
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -3957,8 +3991,8 @@
     }
   },
   "A1-none-valid": {
-    "errors": ["请至少选择一个 AI 模型"],
-    "warnings": ["AI 模型 #999 不存在，已忽略", "「s43c-ruleOn」不是 AI 模型资源，已忽略"],
+    "errors": ["请至少添加一个目标"],
+    "warnings": [],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-a1l",
@@ -3966,11 +4000,8 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {}
+        "mode": "regular",
+        "targets": []
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -3981,10 +4012,7 @@
     }
   },
   "A2-scene-tts": {
-    "errors": [
-      "网关场景必须是 chat / embedding / rerank / speech / image / video / moderation 之一",
-      "模型「s43c-aiTts」是「语音合成 / TTS」，不能加入对话网关"
-    ],
+    "errors": [],
     "warnings": [],
     "fieldErrors": [],
     "value": {
@@ -3993,13 +4021,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [11],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "11": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 11,
+            "model": "s43c-upstream-model",
+            "type": "tts",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4010,9 +4041,7 @@
     }
   },
   "A2-scene-bogus": {
-    "errors": [
-      "网关场景必须是 chat / embedding / rerank / speech / image / video / moderation 之一"
-    ],
+    "errors": [],
     "warnings": [],
     "fieldErrors": [],
     "value": {
@@ -4021,13 +4050,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4047,13 +4079,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4073,13 +4108,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4099,14 +4137,23 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "speech",
-        "modelIds": [11, 12],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "11": 10,
-          "12": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 11,
+            "model": "s43c-upstream-model",
+            "type": "tts",
+            "priority": 10,
+            "weight": 10
+          },
+          {
+            "resourceId": 12,
+            "model": "s43c-upstream-model",
+            "type": "asr",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4117,11 +4164,8 @@
     }
   },
   "A2-scene-mismatch": {
-    "errors": [
-      "模型「s43c-aiTts」是「语音合成 / TTS」，不能加入对话网关",
-      "模型「s43c-aiImage」是「图像生成」，不能加入对话网关"
-    ],
-    "warnings": ["「s43c-aiOff」已停用，暂不参与网关"],
+    "errors": [],
+    "warnings": ["「s43c-aiOff」已停用，请求时会跳过"],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-a2f",
@@ -4129,16 +4173,37 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [11, 7, 13, 10],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10,
-          "10": 10,
-          "11": 10,
-          "13": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 11,
+            "model": "s43c-upstream-model",
+            "type": "tts",
+            "priority": 10,
+            "weight": 10
+          },
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          },
+          {
+            "resourceId": 13,
+            "model": "s43c-upstream-model",
+            "type": "image",
+            "priority": 10,
+            "weight": 10
+          },
+          {
+            "resourceId": 10,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4149,7 +4214,7 @@
     }
   },
   "A2-scene-mismatch-embedding": {
-    "errors": ["模型「s43c-aiKey」是「对话 / LLM」，不能加入向量网关"],
+    "errors": [],
     "warnings": [],
     "fieldErrors": [],
     "value": {
@@ -4158,14 +4223,23 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "embedding",
-        "modelIds": [14, 7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10,
-          "14": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 14,
+            "model": "s43c-upstream-model",
+            "type": "embedding",
+            "priority": 10,
+            "weight": 10
+          },
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4185,13 +4259,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "image",
-        "modelIds": [13],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "13": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 13,
+            "model": "s43c-upstream-model",
+            "type": "image",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4202,11 +4279,8 @@
     }
   },
   "A2-scene-bogus-and-mismatch": {
-    "errors": [
-      "网关场景必须是 chat / embedding / rerank / speech / image / video / moderation 之一",
-      "模型「s43c-aiTts」是「语音合成 / TTS」，不能加入对话网关"
-    ],
-    "warnings": ["AI 模型 #999 不存在，已忽略"],
+    "errors": [],
+    "warnings": [],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-a2i",
@@ -4214,13 +4288,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [11],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "11": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 11,
+            "model": "s43c-upstream-model",
+            "type": "tts",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4240,13 +4317,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "first",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "primary_backup",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 100,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4266,13 +4346,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4292,13 +4375,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "normal",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 100,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4310,7 +4396,7 @@
   },
   "A3-strategy-random": {
     "errors": [],
-    "warnings": ["切换策略「随机切换」已升级为「权重」"],
+    "warnings": [],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-a3d",
@@ -4318,13 +4404,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4336,7 +4425,7 @@
   },
   "A3-strategy-round-robin": {
     "errors": [],
-    "warnings": ["切换策略「轮询」已升级为「权重」"],
+    "warnings": [],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-a3e",
@@ -4344,13 +4433,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4362,7 +4454,7 @@
   },
   "A3-strategy-bogus": {
     "errors": [],
-    "warnings": ["切换策略不合法，已使用权重"],
+    "warnings": [],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-a3f",
@@ -4370,13 +4462,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4396,13 +4491,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4422,13 +4520,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": false,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4448,13 +4549,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": false,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4474,13 +4578,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4500,15 +4607,30 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7, 9, 8],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 20,
-          "8": 10,
-          "9": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 20
+          },
+          {
+            "resourceId": 9,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 1
+          },
+          {
+            "resourceId": 8,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4519,20 +4641,10 @@
     }
   },
   "A5-weights-invalid": {
-    "errors": [
-      "模型「s43c-aiTts」是「语音合成 / TTS」，不能加入对话网关",
-      "模型「s43c-aiAsr」是「语音识别 / ASR」，不能加入对话网关"
-    ],
+    "errors": [],
     "warnings": [
       "「s43c-aiNoKey」还没有配置 API Key，请求时会跳过",
-      "「s43c-aiOff」已停用，暂不参与网关",
-      "切换策略「随机切换」已升级为「权重」",
-      "「s43c-aiKey」的权重不合法，已使用默认权重 10",
-      "「s43c-aiNone」的权重不合法，已使用默认权重 10",
-      "「s43c-aiNoKey」的权重不合法，已使用默认权重 10",
-      "「s43c-aiOff」的权重不合法，已使用默认权重 10",
-      "「s43c-aiTts」的权重不合法，已使用默认权重 10",
-      "「s43c-aiAsr」的权重不合法，已使用默认权重 10"
+      "「s43c-aiOff」已停用，请求时会跳过"
     ],
     "fieldErrors": [],
     "value": {
@@ -4541,18 +4653,51 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7, 9, 8, 10, 11, 12],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10,
-          "8": 10,
-          "9": 10,
-          "10": 10,
-          "11": 10,
-          "12": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 1
+          },
+          {
+            "resourceId": 9,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 100
+          },
+          {
+            "resourceId": 8,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 2
+          },
+          {
+            "resourceId": 10,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 1
+          },
+          {
+            "resourceId": 11,
+            "model": "s43c-upstream-model",
+            "type": "tts",
+            "priority": 10,
+            "weight": 10
+          },
+          {
+            "resourceId": 12,
+            "model": "s43c-upstream-model",
+            "type": "asr",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4564,7 +4709,7 @@
   },
   "A5-weights-missing-model-name": {
     "errors": [],
-    "warnings": ["AI 模型 #999 不存在，已忽略", "「s43c-aiKey」的权重不合法，已使用默认权重 10"],
+    "warnings": [],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-a5c",
@@ -4572,13 +4717,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 1
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4590,7 +4738,7 @@
   },
   "A5-weights-array": {
     "errors": [],
-    "warnings": ["模型权重格式不正确，已使用默认权重 10"],
+    "warnings": [],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-a5d",
@@ -4598,13 +4746,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4616,7 +4767,7 @@
   },
   "A5-weights-string": {
     "errors": [],
-    "warnings": ["模型权重格式不正确，已使用默认权重 10"],
+    "warnings": [],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-a5e",
@@ -4624,13 +4775,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4650,13 +4804,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "normal",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 100,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4676,13 +4833,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "normal",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 100,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4702,13 +4862,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        },
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ],
         "budget": {
           "enabled": true,
           "dailyTokens": 5000,
@@ -4737,13 +4900,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4763,13 +4929,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4789,13 +4958,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4815,13 +4987,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4841,13 +5016,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -4858,12 +5036,8 @@
     }
   },
   "A6-budget-invalid": {
-    "errors": [
-      "网关场景必须是 chat / embedding / rerank / speech / image / video / moderation 之一",
-      "Token 限额不能为负数",
-      "软阈值必须是 50–95 的整数"
-    ],
-    "warnings": ["切换策略不合法，已使用权重"],
+    "errors": ["Token 限额不能为负数", "软阈值必须是 50–95 的整数"],
+    "warnings": [],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-a6g",
@@ -4871,13 +5045,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        },
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ],
         "budget": {
           "enabled": false,
           "dailyTokens": null,
@@ -4906,17 +5083,33 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7, 9],
-        "strategy": "first",
-        "failover": true,
-        "modelWeights": {
-          "7": 10,
-          "9": 10
-        },
+        "mode": "primary_backup",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 100,
+            "weight": 10
+          },
+          {
+            "resourceId": 9,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 99,
+            "weight": 10
+          }
+        ],
         "budget": {
           "enabled": true,
           "dailyTokens": 1000
+        },
+        "modelIds": [7, 9],
+        "strategy": "first",
+        "failover": false,
+        "modelWeights": {
+          "7": 30,
+          "9": 40
         }
       },
       "ruleIds": [],
@@ -4937,13 +5130,29 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          },
+          {
+            "resourceId": 9,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ],
         "modelIds": [7, 9],
-        "strategy": "weighted",
-        "failover": true,
+        "strategy": "first",
+        "failover": false,
         "modelWeights": {
-          "7": 10,
-          "9": 10
+          "7": 30,
+          "9": 40
         }
       },
       "ruleIds": [],
@@ -4964,7 +5173,23 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
+        "mode": "primary_backup",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 100,
+            "weight": 10
+          },
+          {
+            "resourceId": 9,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 99,
+            "weight": 10
+          }
+        ],
         "modelIds": [7, 9],
         "strategy": "first",
         "failover": false,
@@ -4991,16 +5216,26 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        },
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ],
         "budget": {
           "enabled": true,
           "dailyTokens": 1000
+        },
+        "modelIds": [7, 9],
+        "strategy": "first",
+        "failover": false,
+        "modelWeights": {
+          "7": 30,
+          "9": 40
         }
       },
       "ruleIds": [],
@@ -5021,14 +5256,23 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7, 9],
-        "strategy": "first",
-        "failover": false,
-        "modelWeights": {
-          "7": 30,
-          "9": 40
-        },
+        "mode": "primary_backup",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 100,
+            "weight": 10
+          },
+          {
+            "resourceId": 9,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 99,
+            "weight": 10
+          }
+        ],
         "budget": {
           "enabled": true,
           "dailyTokens": 1000,
@@ -5037,6 +5281,13 @@
           "monthlyCost": null,
           "softPercent": 80,
           "hardAction": "reject"
+        },
+        "modelIds": [7, 9],
+        "strategy": "first",
+        "failover": false,
+        "modelWeights": {
+          "7": 30,
+          "9": 40
         }
       },
       "ruleIds": [],
@@ -5057,13 +5308,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [9],
-        "strategy": "first",
-        "failover": false,
-        "modelWeights": {
-          "9": 40
-        },
+        "mode": "primary_backup",
+        "targets": [
+          {
+            "resourceId": 9,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 100,
+            "weight": 10
+          }
+        ],
         "budget": {
           "enabled": true,
           "dailyTokens": 1000,
@@ -5072,6 +5326,13 @@
           "monthlyCost": null,
           "softPercent": 80,
           "hardAction": "reject"
+        },
+        "modelIds": [7, 9],
+        "strategy": "first",
+        "failover": false,
+        "modelWeights": {
+          "7": 30,
+          "9": 40
         }
       },
       "ruleIds": [],
@@ -5092,16 +5353,26 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "speech",
-        "modelIds": [11],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "11": 10
-        },
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 11,
+            "model": "s43c-upstream-model",
+            "type": "tts",
+            "priority": 10,
+            "weight": 10
+          }
+        ],
         "budget": {
           "enabled": true,
           "dailyTokens": 1000
+        },
+        "modelIds": [7, 9],
+        "strategy": "first",
+        "failover": false,
+        "modelWeights": {
+          "7": 30,
+          "9": 40
         }
       },
       "ruleIds": [],
@@ -5114,7 +5385,7 @@
   },
   "A7-update-existing-legacy-strategy": {
     "errors": [],
-    "warnings": ["切换策略「轮询」已升级为「权重」"],
+    "warnings": [],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-ex-ai",
@@ -5122,14 +5393,23 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7, 9],
-        "strategy": "weighted",
-        "failover": false,
-        "modelWeights": {
-          "7": 30,
-          "9": 40
-        },
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 30
+          },
+          {
+            "resourceId": 9,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 40
+          }
+        ],
         "budget": {
           "enabled": true,
           "dailyTokens": 1000,
@@ -5138,6 +5418,13 @@
           "monthlyCost": null,
           "softPercent": 80,
           "hardAction": "reject"
+        },
+        "modelIds": [7, 9],
+        "strategy": "round_robin",
+        "failover": false,
+        "modelWeights": {
+          "7": 30,
+          "9": 40
         }
       },
       "ruleIds": [],
@@ -5187,13 +5474,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "first",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "primary_backup",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 100,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -5213,13 +5503,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -7671,7 +7964,7 @@
   },
   "K-ai-absent-new": {
     "errors": [],
-    "warnings": ["AI 网关必须启用访问密钥，已自动生成"],
+    "warnings": ["AI 聚合必须启用访问密钥，已自动生成"],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-k",
@@ -7679,13 +7972,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -7705,13 +8001,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -7723,7 +8022,7 @@
   },
   "K-ai-absent-no-token": {
     "errors": [],
-    "warnings": ["AI 网关必须启用访问密钥，已自动生成"],
+    "warnings": ["AI 聚合必须启用访问密钥，已自动生成"],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-ex-ai",
@@ -7731,13 +8030,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -7749,7 +8051,7 @@
   },
   "K-ai-null-new": {
     "errors": [],
-    "warnings": ["AI 网关必须启用访问密钥，已自动生成"],
+    "warnings": ["AI 聚合必须启用访问密钥，已自动生成"],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-k",
@@ -7757,13 +8059,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -7783,13 +8088,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -7801,7 +8109,7 @@
   },
   "K-ai-null-no-token": {
     "errors": [],
-    "warnings": ["AI 网关必须启用访问密钥，已自动生成"],
+    "warnings": ["AI 聚合必须启用访问密钥，已自动生成"],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-ex-ai",
@@ -7809,13 +8117,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -7827,7 +8138,7 @@
   },
   "K-ai-empty-new": {
     "errors": [],
-    "warnings": ["AI 网关必须启用访问密钥，已自动生成"],
+    "warnings": ["AI 聚合必须启用访问密钥，已自动生成"],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-k",
@@ -7835,13 +8146,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -7853,7 +8167,7 @@
   },
   "K-ai-empty-has-token": {
     "errors": [],
-    "warnings": ["AI 网关必须启用访问密钥，已自动生成"],
+    "warnings": ["AI 聚合必须启用访问密钥，已自动生成"],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-ex-ai",
@@ -7861,13 +8175,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -7879,7 +8196,7 @@
   },
   "K-ai-empty-no-token": {
     "errors": [],
-    "warnings": ["AI 网关必须启用访问密钥，已自动生成"],
+    "warnings": ["AI 聚合必须启用访问密钥，已自动生成"],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-ex-ai",
@@ -7887,13 +8204,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -7905,7 +8225,7 @@
   },
   "K-ai-blank-new": {
     "errors": [],
-    "warnings": ["AI 网关必须启用访问密钥，已自动生成"],
+    "warnings": ["AI 聚合必须启用访问密钥，已自动生成"],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-k",
@@ -7913,13 +8233,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -7931,7 +8254,7 @@
   },
   "K-ai-blank-has-token": {
     "errors": [],
-    "warnings": ["AI 网关必须启用访问密钥，已自动生成"],
+    "warnings": ["AI 聚合必须启用访问密钥，已自动生成"],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-ex-ai",
@@ -7939,13 +8262,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -7957,7 +8283,7 @@
   },
   "K-ai-blank-no-token": {
     "errors": [],
-    "warnings": ["AI 网关必须启用访问密钥，已自动生成"],
+    "warnings": ["AI 聚合必须启用访问密钥，已自动生成"],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-ex-ai",
@@ -7965,13 +8291,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -7991,13 +8320,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -8017,13 +8349,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},
@@ -8043,13 +8378,16 @@
       "kind": "ai",
       "collection": "",
       "config": {
-        "scene": "chat",
-        "modelIds": [7],
-        "strategy": "weighted",
-        "failover": true,
-        "modelWeights": {
-          "7": 10
-        }
+        "mode": "regular",
+        "targets": [
+          {
+            "resourceId": 7,
+            "model": "s43c-upstream-model",
+            "type": "chat",
+            "priority": 10,
+            "weight": 10
+          }
+        ]
       },
       "ruleIds": [],
       "rulePolicies": {},

@@ -77,11 +77,14 @@ function transcriptionFailoverOptions({
     contentType,
     /*
      * first/weighted 路由不校验客户端 model；必须把 multipart 里的 model
-     * 原位改写为选中资源的上游模型，否则客户端可以指定任意（更贵的）模型，
+     * 原位改写为命中条目的上游模型名，否则客户端可以指定任意（更贵的）模型，
      * 而计费仍按被选中资源的单价。客户端省略 model 时注入同一个字段，
      * 不能把上游默认模型留给计费资源。文件字节、boundary 与其他字段保持不变。
      */
-    prepareRawBody: (resolved) => applyAsrModelField(rawBody, multipart, resolved?.ai?.model),
+    prepareRawBody: (resolved, row) => {
+      void resolved;
+      return applyAsrModelField(rawBody, multipart, row?.model || '');
+    },
     timeoutMs: NONCHAT_TIMEOUTS.asr,
     signal,
     clientHeaders,
@@ -103,7 +106,7 @@ export async function handleAudioTranscriptionRequest({
     rawBody,
     contentType,
   );
-  const { response, resource } = await requestNonChatWithFailover(
+  const { response, resource, model, upstreamModel, row } = await requestNonChatWithFailover(
     aggregate,
     transcriptionFailoverOptions({
       rawBody,
@@ -122,11 +125,12 @@ export async function handleAudioTranscriptionRequest({
     onUsage,
     requestType: 'audio_transcription',
     resource,
-    model: clientModel || resource?.ai?.model,
+    model: model || clientModel,
+    upstreamModel,
     payload,
     units: audioSeconds > 0 ? { audio_seconds: audioSeconds } : null,
     estimated,
-    costUnknown: nonChatCostUnknown(resource, 'audio_seconds', audioSeconds),
+    costUnknown: nonChatCostUnknown(resource, 'audio_seconds', audioSeconds, row),
   });
   sendJsonText(res, response.status, text, upstreamJsonContentType(response));
 }

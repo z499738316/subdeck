@@ -2,12 +2,13 @@ import { buildAiEndpointUrl } from '../../../shared/ai/protocol/index.js';
 import { sendOpenAiError } from '../errors.js';
 import { upstreamRedactValues } from '../http.js';
 import { captureUpstreamRequestId, createUsageMetrics, reportUsage } from '../protocol/metrics.js';
-import { isNormalStrategy, normalizeClientModel } from '../routing/candidates.js';
+import { normalizeClientModel } from '../routing/candidates.js';
 import { requestWithFailover } from '../routing/failover.js';
 import { sendResponsesNonStreaming, streamResponsesPassthrough } from '../stream/responses.js';
 
 /** 入站校验：失败时已写出 OpenAI 错误响应，返回 false。 */
 function validateResponsesRequest(res, aggregate, body) {
+  void aggregate;
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     sendOpenAiError(res, 400, '请求体必须是 JSON 对象');
     return false;
@@ -16,8 +17,8 @@ function validateResponsesRequest(res, aggregate, body) {
     sendOpenAiError(res, 400, '请求体必须包含 input 字段');
     return false;
   }
-  // 常规策略必须靠客户端 model 选上游；first / weighted 仍忽略客户端 model。
-  if (isNormalStrategy(aggregate) && !normalizeClientModel(body.model)) {
+  // Responses 协议要求 model；所有模式都按客户端 model 精确匹配 mappings。
+  if (!normalizeClientModel(body.model)) {
     sendOpenAiError(res, 400, 'model 必须是非空字符串', {}, { param: 'model' });
     return false;
   }
@@ -45,14 +46,17 @@ export async function handleResponsesRequest({
     isStream: stream,
     requestType: compact ? 'responses_compact' : 'responses',
   });
-  const { response, resource, apiKey, endpoint } = await requestWithFailover(aggregate, {
-    body,
-    stream,
-    clientHeaders,
-    signal,
-    inbound,
-    onUpstream,
-  });
+  const { response, resource, apiKey, endpoint, model, upstreamModel } = await requestWithFailover(
+    aggregate,
+    {
+      body,
+      stream,
+      clientHeaders,
+      signal,
+      inbound,
+      onUpstream,
+    },
+  );
   captureUpstreamRequestId(response, metrics);
   const redactValues = upstreamRedactValues(
     resource.ai,
@@ -70,5 +74,5 @@ export async function handleResponsesRequest({
   } else {
     await sendResponsesNonStreaming(response, res, { redactValues, secrets, metrics });
   }
-  reportUsage(onUsage, metrics, { model: resource.ai.model });
+  reportUsage(onUsage, metrics, { model, upstreamModel });
 }

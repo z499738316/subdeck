@@ -111,6 +111,25 @@ export const AI_ENDPOINT_INFO = {
 };
 
 /**
+ * 端点路径后缀 → 内置端点类型（长后缀优先）。
+ * 与 aiEndpointSemantic 的路径识别保持一致，并补上 count_tokens 等可显式保存的路径。
+ */
+const ENDPOINT_PATH_TYPES = [
+  ['/responses/compact', 'openai-response-compact'],
+  ['/messages/count_tokens', 'anthropic'],
+  ['/audio/transcriptions', 'audio-transcription'],
+  ['/images/generations', 'image-generation'],
+  ['/chat/completions', 'openai'],
+  ['/audio/speech', 'audio-speech'],
+  ['/responses', 'openai-response'],
+  ['/embeddings', 'embeddings'],
+  ['/moderations', 'moderation'],
+  ['/messages', 'anthropic'],
+  ['/rerank', 'jina-rerank'],
+  ['/videos', 'openai-video'],
+];
+
+/**
  * 取内置端点信息。只认对象自身的键，避免自定义类型名恰好是
  * constructor / __proto__ 时命中原型属性。
  */
@@ -135,6 +154,21 @@ export function aiEndpointSemantic(endpoint) {
   // audio-speech，绕过“保存拒绝 + 重存提示”的契约。
   if (type.toLowerCase() === 'volc-tts') return null;
   return semanticFromPath(path) || semanticFromName(type.toLowerCase());
+}
+
+/**
+ * 路径后缀 → 端点类型（01 §3.3.2 冻结顺序：从长到短）。
+ * 任意自定义前缀均可；无法识别返回 null，由调用方提示在 JSON 中补 type。
+ * 不区分大小写，忽略查询串/锚点后的纯路径比较。
+ */
+export function aiEndpointTypeFromPath(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return null;
+  const path = `/${raw.replace(/^\/+/, '').split(/[?#]/)[0].replace(/\/+$/, '')}`.toLowerCase();
+  for (const [suffix, type] of ENDPOINT_PATH_TYPES) {
+    if (path.endsWith(suffix)) return type;
+  }
+  return null;
 }
 
 function semanticFromPath(path) {

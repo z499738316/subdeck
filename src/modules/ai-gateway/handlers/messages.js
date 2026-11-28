@@ -9,10 +9,10 @@ import { sendNonStreaming } from '../stream/nonstream.js';
 
 /** 按上游协议选择流式实现；Anthropic 入站始终输出 Anthropic Messages 事件。 */
 async function streamMessagesResponse(context) {
-  const { response, res, resource, body, signal, redactValues, secrets, metrics, wire } = context;
+  const { response, res, model, body, signal, redactValues, secrets, metrics, wire } = context;
   if (wire === 'openai') {
     await streamOpenAiUpstream(response, res, {
-      model: resource.ai.model,
+      model,
       inputTokens: estimateAnthropicTokens(body),
       signal,
       redactValues,
@@ -22,6 +22,59 @@ async function streamMessagesResponse(context) {
     return;
   }
   await streamAnthropicUpstream(response, res, { signal, redactValues, secrets, metrics });
+}
+
+/** 上游已就绪：按协议转换/直通并把客户端可见模型名回填为命中条目的逻辑名。 */
+async function forwardMessagesUpstream(context) {
+  const { res, aggregate, body, clientHeaders, signal, onUpstream, onUsage } = context;
+  const stream = body.stream === true;
+  const metrics = createUsageMetrics({ isStream: stream, requestType: 'messages' });
+  const {
+    response,
+    resource,
+    apiKey,
+    endpoint,
+    wire,
+    model: hitModel,
+    upstreamModel,
+  } = await requestWithFailover(aggregate, {
+    body,
+    stream,
+    clientHeaders,
+    signal,
+    onUpstream,
+  });
+  captureUpstreamRequestId(response, metrics);
+  const redactValues = upstreamRedactValues(
+    resource.ai,
+    buildAiEndpointUrl(resource.ai.baseUrl, endpoint.path),
+  );
+  const secrets = apiKey ? [apiKey] : [];
+  // 客户端可见名是命中条目的对外名（映射）；上游已按命中行 model 发送。
+  const model = hitModel || resource.ai.model;
+
+  if (stream) {
+    await streamMessagesResponse({
+      response,
+      res,
+      model,
+      body,
+      signal,
+      redactValues,
+      secrets,
+      metrics,
+      wire,
+    });
+  } else {
+    await sendNonStreaming(response, resource, res, {
+      model,
+      redactValues,
+      secrets,
+      metrics,
+      upstreamWire: wire,
+    });
+  }
+  reportUsage(onUsage, metrics, { model, upstreamModel });
 }
 
 /**
@@ -42,44 +95,13 @@ export async function handleMessagesRequest({
     sendAnthropicError(res, 400, validationError);
     return;
   }
-  const stream = body.stream === true;
-  const metrics = createUsageMetrics({ isStream: stream, requestType: 'messages' });
-  const { response, resource, apiKey, endpoint, wire } = await requestWithFailover(aggregate, {
+  await forwardMessagesUpstream({
+    res,
+    aggregate,
     body,
-    stream,
     clientHeaders,
     signal,
     onUpstream,
+    onUsage,
   });
-  captureUpstreamRequestId(response, metrics);
-  const redactValues = upstreamRedactValues(
-    resource.ai,
-    buildAiEndpointUrl(resource.ai.baseUrl, endpoint.path),
-  );
-  const secrets = apiKey ? [apiKey] : [];
-
-  if (stream) {
-    await streamMessagesResponse({
-      response,
-      res,
-      resource,
-      body,
-      signal,
-      redactValues,
-      secrets,
-      metrics,
-      wire,
-    });
-    reportUsage(onUsage, metrics, { model: resource.ai.model });
-    return;
-  }
-
-  await sendNonStreaming(response, resource, res, {
-    model: resource.ai.model,
-    redactValues,
-    secrets,
-    metrics,
-    upstreamWire: wire,
-  });
-  reportUsage(onUsage, metrics, { model: resource.ai.model });
 }

@@ -197,7 +197,21 @@ test('R04 /cc 信息与模型列表结构合法、未知模型 404、不含访�
   assert.equal(typeof info.body.slug, 'string', '信息响应 slug 字段类型不合法');
   assertSameWithoutValue(info.body.slug, aiAggregate.slug, '信息响应 slug 与公开聚合不一致');
   assert.equal(typeof info.body.endpoints?.models, 'string');
-  assert.equal(Array.isArray(info.body.models), true);
+  // 2.6.0 /info 契约：mode + targets（对外名/类型）；不再返回 models 或 priority/weight。
+  assert.equal(Object.hasOwn(info.body, 'models'), false, '信息响应不应再返回 models');
+  assert.equal(
+    info.body.mode === 'primary_backup' || info.body.mode === 'regular',
+    true,
+    '信息响应 mode 不合法',
+  );
+  assert.equal(Array.isArray(info.body.targets), true, '信息响应 targets 必须是数组');
+  for (const target of info.body.targets) {
+    assert.equal(typeof target.name, 'string', '信息 targets 对外名类型不合法');
+    assert.equal(typeof target.type, 'string', '信息 targets 类型不合法');
+    assert.equal(Object.hasOwn(target, 'resourceId'), false, '信息响应泄露内部资源 id');
+    assert.equal(Object.hasOwn(target, 'priority'), false, '信息响应泄露 priority');
+    assert.equal(Object.hasOwn(target, 'weight'), false, '信息响应泄露 weight');
+  }
   assert.equal(info.text.includes(token()), false, '信息响应泄露访问密钥');
   const models = await gateway(slugPath('/v1/models'), { headers: { 'x-api-key': token() } });
   expectJson(models, '模型列表');
@@ -269,8 +283,20 @@ test('R06 管理端读取：资源仅 hasKey、聚合与预算可读、上游 Ke
     }
     const keys = await instance.request(`/api/resources/${resourceWithKey.id}/ai-upstream-keys`);
     expectJson(keys, '上游 Key 列表');
-    assert.equal(typeof keys.body.defaultKey?.mask, 'string');
+    // 2.6.0 去掉默认密钥概念：只返回有序密钥列表（sort ASC, id ASC）与计数。
+    assert.equal(Object.hasOwn(keys.body, 'defaultKey'), false, '上游 Key 列表不应再有默认密钥');
     assert.equal(Array.isArray(keys.body.items), true);
+    assert.equal(keys.body.count, keys.body.items.length, '上游 Key 列表计数与条目数一致');
+    const sorts = keys.body.items.map((item) => item.sort);
+    assert.deepEqual(
+      sorts,
+      [...sorts].sort((a, b) => a - b),
+      '上游 Key 列表必须按 sort 升序',
+    );
+    for (const item of keys.body.items) {
+      assert.equal(typeof item.mask, 'string', '上游 Key 掩码字段类型不合法');
+      assert.equal(Object.hasOwn(item, 'key_cipher'), false, '上游 Key 条目泄露密文');
+    }
     assert.equal(keys.text.includes('key_cipher'), false, '上游 Key 列表泄露密文');
   } else {
     gaps.push('resources:no-resource-for-budget');

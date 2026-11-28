@@ -4,24 +4,20 @@ import {
   defaultAnthropicVersion,
   normalizeAiAuthMode,
 } from '../../../shared/ai/protocol/index.js';
-import { decryptSecret } from '../../../infra/crypto.js';
-import { findResourceRowById } from '../../../db.js';
 import { HttpError } from '../../../errors.js';
 import { assertSafeUrl } from '../../../tvbox.js';
+import { firstEnabledKey } from '../upstream-keys.js';
 import { AiUpstreamError } from '../errors.js';
 import { ERROR_BODY_LIMIT, GATEWAY_USER_AGENT, MAX_UPSTREAM_BYTES } from '../constants.js';
 
+/** 第一个启用密钥（有序列表）；auth=none 返回空串。 */
 export function resourceKey(resource) {
   if (normalizeAiAuthMode(resource.ai?.auth) === 'none') return '';
-  const row = findResourceRowById(resource.id);
-  if (!row?.ai_key) {
-    throw new HttpError(503, `AI 模型「${resource.name}」还没有配置 API Key`);
+  const entry = firstEnabledKey(resource.id);
+  if (!entry) {
+    throw new HttpError(503, `AI 模型「${resource.name}」还没有配置可用的上游密钥`);
   }
-  try {
-    return decryptSecret(row.ai_key);
-  } catch {
-    throw new HttpError(503, `AI 模型「${resource.name}」的 API Key 无法解密，请重新保存`);
-  }
+  return entry.key;
 }
 
 export function requestHeaders(
@@ -306,7 +302,11 @@ export function buildUpstreamUrl(ai, endpoint, endpointPath) {
     : buildAiEndpoint(ai.baseUrl, ai.protocol, endpoint);
 }
 
-/** 校验 URL 目标地址（SSRF 防护），策略与旧网关一致。 */
+/**
+ * 校验 URL 目标地址（SSRF 防护）。
+ * 2026-11-26 用户口径：AI 上游恒允许本机/局域网（allowPrivate 恒 true）；
+ * 协议仅 http/https、禁止 userinfo 等非私网校验仍由 assertSafeUrl 执行。
+ */
 export async function guardUpstreamUrl(ai, url) {
-  await assertSafeUrl(url, { allowPrivate: Boolean(ai.allowPrivate) });
+  await assertSafeUrl(url, { allowPrivate: true });
 }

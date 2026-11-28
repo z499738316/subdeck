@@ -25,7 +25,7 @@ export function OpmlPreviewDialog({
   const xml = opmlToXml(doc);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="xl" data-testid="dialog-opml-preview">
+      <DialogContent size="xl" className="max-w-[1080px]" data-testid="dialog-opml-preview">
         <DialogHeader>
           <DialogTitle>OPML 预览</DialogTitle>
         </DialogHeader>

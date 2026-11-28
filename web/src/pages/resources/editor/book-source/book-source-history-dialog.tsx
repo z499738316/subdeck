@@ -67,7 +67,7 @@ export function BookSourceHistoryDialog({
   const runs = useBookSourceRuns(open);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="xl" data-testid="dialog-book-source-history">
+      <DialogContent size="xl" className="max-w-[1080px]" data-testid="dialog-book-source-history">
         <DialogHeader>
           <DialogTitle>书源体检历史</DialogTitle>
         </DialogHeader>

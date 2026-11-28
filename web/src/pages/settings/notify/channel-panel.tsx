@@ -30,7 +30,11 @@ function ChannelList({
   onEdit: (channel: NotificationChannel) => void;
 }) {
   return (
-    <div className="flex flex-col gap-2">
+    <div className="overflow-hidden rounded-lg border border-border-soft bg-surface">
+      <div className="flex items-center justify-between gap-3 border-b border-border-soft bg-surface-sunken px-4 py-3 text-meta uppercase tracking-label text-muted">
+        <span>渠道</span>
+        <span>状态与操作</span>
+      </div>
       {channels.map((channel) => (
         <ChannelRow key={String(channel.id)} channel={channel} onEdit={() => onEdit(channel)} />
       ))}

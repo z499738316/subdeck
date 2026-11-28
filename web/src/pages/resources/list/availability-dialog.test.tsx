@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { Resource } from '@/lib/api-types';
 import { api } from '@/lib/api';
+import { queryKeys } from '@/lib/query-keys';
 import { renderWithProviders } from '@/test/utils';
 import { AvailabilityChartsFallback, AvailabilityDialog } from './availability-dialog';
 
@@ -17,7 +19,34 @@ const RESOURCE = {
   slug: 'demo-ai',
   name: 'AI 模型 A',
   kind: 'ai_model',
-  ai: { model: 'demo-model' },
+  ai: {
+    model: 'demo-model',
+    modelType: 'chat',
+    models: [
+      {
+        model: 'demo-model',
+        mappings: ['demo-model', 'demo-alias'],
+        enabled: true,
+        type: 'chat',
+        endpoints: [],
+      },
+      {
+        model: 'demo-embed',
+        mappings: ['demo-embed'],
+        enabled: true,
+        type: 'embedding',
+        endpoints: [],
+      },
+    ],
+  },
+} as unknown as Resource;
+
+const EMPTY_RESOURCE = {
+  ...RESOURCE,
+  id: 8,
+  slug: 'empty-ai',
+  name: '空集群',
+  ai: { model: '', modelType: 'chat', models: [] },
 } as unknown as Resource;
 
 function totals(attempted: number) {
@@ -48,10 +77,10 @@ function payload(attempted: number) {
   };
 }
 
-function renderDialog() {
+function renderDialog(resource: Resource = RESOURCE) {
   return renderWithProviders(
     <AvailabilityDialog
-      resource={RESOURCE}
+      resource={resource}
       open
       onOpenChange={() => {}}
       range="24h"
@@ -80,5 +109,78 @@ describe('AvailabilityDialog 懒加载', () => {
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent('可用性图表加载失败');
     expect(alert).toHaveTextContent('列表与其他操作不受影响');
+  });
+});
+
+describe('AvailabilityDialog 按对外名过滤', () => {
+  it('默认首个映射：请求与 query key 带 model，描述显示选中映射', async () => {
+    vi.mocked(api.availability).mockResolvedValue(payload(1));
+    const { queryClient } = renderDialog();
+    await waitFor(() =>
+      expect(api.availability).toHaveBeenCalledWith(
+        7,
+        expect.objectContaining({ range: '24h', model: 'demo-model' }),
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryData(queryKeys.resourceAvailability(7, '24h', 'demo-model')),
+      ).toBeTruthy(),
+    );
+    expect(screen.getByTestId('availability-scope')).toHaveTextContent('AI 模型 A · demo-model');
+    expect(screen.getByRole('combobox', { name: '可用性模型' })).toHaveTextContent('demo-model');
+  });
+
+  it('切换映射/全部模型后重新查询，请求参数与 query key 同步', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.availability).mockResolvedValue(payload(1));
+    const { queryClient } = renderDialog();
+    await waitFor(() => expect(api.availability).toHaveBeenCalled());
+
+    await user.click(screen.getByRole('combobox', { name: '可用性模型' }));
+    await user.click(await screen.findByRole('option', { name: 'demo-embed' }));
+    await waitFor(() =>
+      expect(api.availability).toHaveBeenLastCalledWith(
+        7,
+        expect.objectContaining({ model: 'demo-embed' }),
+      ),
+    );
+    expect(screen.getByTestId('availability-scope')).toHaveTextContent('AI 模型 A · demo-embed');
+
+    await user.click(screen.getByRole('combobox', { name: '可用性模型' }));
+    await user.click(await screen.findByRole('option', { name: '全部模型' }));
+    await waitFor(() => {
+      const last = vi.mocked(api.availability).mock.calls.at(-1);
+      expect(last?.[1]).not.toHaveProperty('model');
+    });
+    await waitFor(() =>
+      expect(queryClient.getQueryData(queryKeys.resourceAvailability(7, '24h', ''))).toBeTruthy(),
+    );
+    expect(screen.getByTestId('availability-scope')).toHaveTextContent('AI 模型 A · 全部模型');
+  });
+});
+
+describe('AvailabilityDialog 按对外名过滤 · 空态与无模型', () => {
+  it('没有模型时只有「全部模型」并给出提示，请求不带 model', async () => {
+    vi.mocked(api.availability).mockResolvedValue(payload(0));
+    const { queryClient } = renderDialog(EMPTY_RESOURCE);
+    expect(screen.getByRole('combobox', { name: '可用性模型' })).toBeDisabled();
+    expect(screen.getByText('该集群还没有模型，按资源汇总')).toBeInTheDocument();
+    expect(screen.getByTestId('availability-scope')).toHaveTextContent('空集群 · 全部模型');
+    await waitFor(() => {
+      const last = vi.mocked(api.availability).mock.calls.at(-1);
+      expect(last?.[1]).not.toHaveProperty('model');
+    });
+    await waitFor(() =>
+      expect(queryClient.getQueryData(queryKeys.resourceAvailability(8, '24h', ''))).toBeTruthy(),
+    );
+  });
+
+  it('选中模型无调用时空态文案带模型名', async () => {
+    vi.mocked(api.availability).mockResolvedValue(payload(0));
+    renderDialog();
+    expect(await screen.findByTestId('availability-empty')).toHaveTextContent(
+      '模型 demo-model 在所选范围内没有调用记录',
+    );
   });
 });

@@ -5,7 +5,7 @@ import { api } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 import { formatNumber, formatRelative } from '@/lib/format';
 import { Button } from '@/components/ui/button';
-import { Toolbar, ToolbarSpacer } from '@/components/common/toolbar';
+import { PageToolbar } from '@/components/common/page-toolbar';
 import { ClientRenameDialog } from './client-rename-dialog';
 import { ClientTable } from './client-table';
 import {
@@ -32,12 +32,12 @@ function ClientsToolbar({
   onRefresh: () => void;
 }) {
   return (
-    <Toolbar className="max-[390px]:flex-col max-[390px]:items-stretch">
+    <PageToolbar className="max-[390px]:flex-col max-[390px]:items-stretch">
       <div className="flex items-center gap-1" role="group" aria-label="统计范围">
         {DAY_OPTIONS.map((option) => (
           <Button
             key={option.value}
-            size="sm"
+            size="lg"
             variant={days === option.value ? 'primary' : 'secondary'}
             aria-pressed={days === option.value}
             onClick={() => onDaysChange(option.value)}
@@ -46,12 +46,11 @@ function ClientsToolbar({
           </Button>
         ))}
       </div>
-      <Button variant="secondary" size="sm" loading={fetching} onClick={onRefresh}>
+      <Button variant="secondary" size="lg" loading={fetching} onClick={onRefresh}>
         <RefreshCw aria-hidden className="size-3.5" />
         刷新
       </Button>
-      <ToolbarSpacer />
-    </Toolbar>
+    </PageToolbar>
   );
 }
 
@@ -79,7 +78,7 @@ export function ClientsSection() {
       queryClient.invalidateQueries({ queryKey: queryKeys.clientLabels }),
     ]);
   return (
-    <div className="flex flex-col gap-3" data-testid="clients-section">
+    <div className="flex flex-col gap-4" data-testid="clients-section">
       <ClientsToolbar
         days={days}
         onDaysChange={setDays}
@@ -116,7 +115,7 @@ function ClientSummary({ days, data }: { days: number; data: ClientStatusData })
   return (
     <div
       data-testid="client-summary"
-      className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-sm border border-border-soft bg-surface-sunken px-3 py-2 text-meta text-muted"
+      className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-md border border-border-soft bg-surface px-4 py-3 text-label text-muted"
     >
       <span>
         近 {days} 天请求{' '}

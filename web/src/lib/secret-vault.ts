@@ -26,10 +26,6 @@ export const secretVault = {
   },
 };
 
-export function resourceSecretKey(id: number | string): string {
-  return `resource:${id}`;
-}
-
 export function aggregateSecretKey(id: number | string): string {
   return `aggregate:${id}`;
 }

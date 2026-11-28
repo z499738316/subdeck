@@ -1,9 +1,13 @@
 import { createMcpSchema, migrateMcpSchema } from './mcp-schema.js';
 import { migrateAiEndpoints } from './ai-endpoints.js';
 import { migrateAiModelTypes } from './ai-model-types.js';
+import { migrateAiModels } from './ai-models.js';
+import { migrateAiUpstreamKeys } from './ai-upstream-keys.js';
 import { migrateTtsResources } from './tts-resources.js';
 import { migrateLegacyTvboxAggregates } from './legacy-aggregates.js';
 import { migrateAutoSubscriptionLinks } from './auto-subscription-links.js';
+import { runPublishConversionMigration } from './publish-conversion.js';
+import { runAiBaseUrlMergeMigration } from './ai-base-url-merge.js';
 import {
   run_ensureMcpServersLastErrorCodeColumn,
   run_ensureMcpAggregationServersLastErrorCodeColumn,
@@ -18,6 +22,7 @@ import {
   run_ensureResourcesSourceCheckedAtColumn,
   run_ensureResourcesSourceErrorColumn,
   run_ensureResourcesRuleTypeColumn,
+  run_ensureResourcesMergedIntoColumn,
   run_updateLegacyRulesKind,
 } from './schema-updates.js';
 import {
@@ -47,6 +52,8 @@ import {
   run_ensureResourcesAiCapabilitiesColumn,
   run_ensureResourcesAiTypeConfigColumn,
   run_ensureResourcesAiLimitsColumn,
+  run_ensureResourcesAiModelsColumn,
+  run_ensureAiUpstreamKeysSortColumn,
 } from './schema-ai-updates.js';
 import {
   run_ensureAiUsageCountersCharactersColumn,
@@ -66,23 +73,8 @@ import {
   run_upgradeAccessLogsSortIndexes,
 } from './schema-runtime-updates.js';
 
-function runSchemaMigrations() {
-  migrateMcpSchema();
-  createMcpSchema();
-  run_ensureMcpServersLastErrorCodeColumn();
-  run_ensureMcpAggregationServersLastErrorCodeColumn();
-  run_ensureSubscriptionChecksErrorCodeColumn();
-  run_ensureAggregatesKindColumn();
-  run_ensureAggregatesConfigColumn();
-  run_ensureAggregatesHiddenColumn();
-  run_ensureResourcesSourceUrlColumn();
-  run_ensureResourcesSourceAutoUpdateColumn();
-  run_ensureResourcesSourceIntervalColumn();
-  run_ensureResourcesSourceSyncedAtColumn();
-  run_ensureResourcesSourceCheckedAtColumn();
-  run_ensureResourcesSourceErrorColumn();
-  run_ensureResourcesRuleTypeColumn();
-  run_updateLegacyRulesKind();
+/* AI 资源增量列/多模型/上游密钥排序：按历史顺序补齐，幂等。 */
+function runResourceAiSchemaUpdates() {
   run_ensureResourcesAiProtocolColumn();
   run_ensureResourcesAiBaseUrlColumn();
   run_ensureResourcesAiModelColumn();
@@ -109,6 +101,28 @@ function runSchemaMigrations() {
   run_ensureResourcesAiCapabilitiesColumn();
   run_ensureResourcesAiTypeConfigColumn();
   run_ensureResourcesAiLimitsColumn();
+  run_ensureResourcesAiModelsColumn();
+  run_ensureAiUpstreamKeysSortColumn();
+}
+
+function runSchemaMigrations() {
+  migrateMcpSchema();
+  createMcpSchema();
+  run_ensureMcpServersLastErrorCodeColumn();
+  run_ensureMcpAggregationServersLastErrorCodeColumn();
+  run_ensureSubscriptionChecksErrorCodeColumn();
+  run_ensureAggregatesKindColumn();
+  run_ensureAggregatesConfigColumn();
+  run_ensureAggregatesHiddenColumn();
+  run_ensureResourcesSourceUrlColumn();
+  run_ensureResourcesSourceAutoUpdateColumn();
+  run_ensureResourcesSourceIntervalColumn();
+  run_ensureResourcesSourceSyncedAtColumn();
+  run_ensureResourcesSourceCheckedAtColumn();
+  run_ensureResourcesSourceErrorColumn();
+  run_ensureResourcesRuleTypeColumn();
+  run_updateLegacyRulesKind();
+  runResourceAiSchemaUpdates();
   run_ensureAiUsageCountersCharactersColumn();
   run_ensureAiUsageCountersAudioSecondsColumn();
   run_ensureAiUsageCountersImagesColumn();
@@ -116,6 +130,7 @@ function runSchemaMigrations() {
   run_ensureAiUsageCountersEstimatedRequestsColumn();
   run_ensureResourcesTvboxEpgTemplateColumn();
   run_ensureResourcesTvboxLogoTemplateColumn();
+  run_ensureResourcesMergedIntoColumn();
   run_ensureAccessLogsModelColumn();
   run_ensureAccessLogsUpstreamModelColumn();
   run_ensureAccessLogsInputTokensColumn();
@@ -130,7 +145,13 @@ export function runMigrations({ parseAiEndpointList }) {
   runSchemaMigrations();
   migrateAiEndpoints();
   migrateAiModelTypes({ parseAiEndpointList });
+  migrateAiModels();
+  migrateAiUpstreamKeys();
   migrateTtsResources();
   migrateLegacyTvboxAggregates();
   migrateAutoSubscriptionLinks();
+  // 发布口径转换最后执行：此时 AI 模型/密钥与旧聚合迁移已完成，覆盖判定能看到全部聚合。
+  runPublishConversionMigration();
+  // 一次性合并同 base URL 的 AI 资源（方案 2）；必须在发布转换之后，复用其备份。
+  runAiBaseUrlMergeMigration();
 }

@@ -117,8 +117,28 @@ const INSERTED_ROUTE = {
   auth: true,
   handler: 'handleTestCallMcpServer',
 };
-const currentRouteIndex = (baseIndex) =>
-  baseIndex >= INSERTED_ROUTE_INDEX ? baseIndex + 1 : baseIndex;
+// P1a 第二轮在资源版本域末尾追加额外密钥排序路由（基线 #74 之后），#75 起再后移 1 位。
+const APPENDED_ROUTE_INDEX = 76;
+// P1a 1a：新增 POST /api/ai/models/fetch（当前 #84），其后路由再后移 1 位。
+const FETCH_ROUTE_INDEX = 84;
+const APPENDED_ROUTE = {
+  method: 'PUT',
+  path: 're:^\\/api\\/resources\\/(\\d+)\\/ai-upstream-keys\\/order$',
+  auth: true,
+  handler: 'resourcesHandlers.handleReorderResourceUpstreamKeys',
+};
+const FETCH_ROUTE = {
+  method: 'POST',
+  path: '/api/ai/models/fetch',
+  auth: true,
+  handler: 'handleFetchAiModels',
+};
+const currentRouteIndex = (baseIndex) => {
+  let shifted = baseIndex >= INSERTED_ROUTE_INDEX ? baseIndex + 1 : baseIndex;
+  if (shifted >= APPENDED_ROUTE_INDEX) shifted += 1;
+  if (shifted >= FETCH_ROUTE_INDEX) shifted += 1;
+  return shifted;
+};
 
 const DOMAIN_ROUTES = [
   [4, 'GET', '/api/resources', 'resourcesHandlers', 'handleListResources'],
@@ -428,9 +448,9 @@ const appSource = fs.readFileSync(path.join(root, 'src/composition/app.js'), 'ut
 const baselineRoutes = parseApiRoutes(baselineSource);
 const routes = parseRegisteredRoutes(root);
 
-test('153 条注册表与基线逐条一致：method/path/auth/绝对索引', () => {
+test('155 条注册表与基线逐条一致：method/path/auth/绝对索引', () => {
   assert.equal(baselineRoutes.length, 152);
-  assert.equal(routes.length, 153);
+  assert.equal(routes.length, 155);
   assert.equal(baselineRoutes.filter((route) => route.auth === false).length, 4);
   assert.equal(routes.filter((route) => route.auth === false).length, 4);
   assert.deepEqual(
@@ -442,6 +462,16 @@ test('153 条注册表与基线逐条一致：method/path/auth/绝对索引', ()
   assert.equal(inserted.path, INSERTED_ROUTE.path, '新增路由 path');
   assert.equal(inserted.auth, INSERTED_ROUTE.auth, '新增路由 auth');
   assert.equal(inserted.handler, INSERTED_ROUTE.handler, '新增路由 handler');
+  const appended = routes[APPENDED_ROUTE_INDEX];
+  assert.equal(appended.method, APPENDED_ROUTE.method, '追加路由 method');
+  assert.equal(appended.path, APPENDED_ROUTE.path, '追加路由 path');
+  assert.equal(appended.auth, APPENDED_ROUTE.auth, '追加路由 auth');
+  assert.equal(appended.handler, APPENDED_ROUTE.handler, '追加路由 handler');
+  const fetchRoute = routes[FETCH_ROUTE_INDEX];
+  assert.equal(fetchRoute.method, FETCH_ROUTE.method, 'FetchModels method');
+  assert.equal(fetchRoute.path, FETCH_ROUTE.path, 'FetchModels path');
+  assert.equal(fetchRoute.auth, FETCH_ROUTE.auth, 'FetchModels auth');
+  assert.equal(fetchRoute.handler, FETCH_ROUTE.handler, 'FetchModels handler');
   for (let index = 0; index < baselineRoutes.length; index += 1) {
     const expected = baselineRoutes[index];
     const actual = routes[currentRouteIndex(index)];
@@ -511,6 +541,14 @@ test('三个域工厂各构造一次，模块导出全部 46 个 handler', async
     for (const [index, , , routePrefix, handler] of DOMAIN_ROUTES) {
       if (routePrefix !== prefix) continue;
       assert.equal(typeof built[handler], 'function', `#${index} ${prefix}.${handler} 未导出`);
+    }
+    // P1a 第二轮追加路由的 handler 也必须由对应工厂导出。
+    if (prefix === 'resourcesHandlers') {
+      assert.equal(
+        typeof built.handleReorderResourceUpstreamKeys,
+        'function',
+        `${prefix}.handleReorderResourceUpstreamKeys 未导出`,
+      );
     }
   }
 });

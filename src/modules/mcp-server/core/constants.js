@@ -7,7 +7,7 @@ const packageInfo = JSON.parse(
 );
 
 export const MCP_SERVER_NAME = 'subdeck';
-export const MCP_SERVER_VERSION = packageInfo.version || '2.5.14';
+export const MCP_SERVER_VERSION = packageInfo.version || '2.6.0';
 export const MCP_PROTOCOL_VERSION = '2025-06-18';
 export const MCP_TOOLS_PAGE_SIZE = 100;
 export const MCP_TOOL_CALL_TIMEOUT_MS = 60_000;

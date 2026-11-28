@@ -339,7 +339,7 @@ export function AggregateLinkDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="lg" aria-describedby={undefined}>
+      <DialogContent size="lg" className="max-w-[1080px]" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{aggregate?.kind === 'rules' ? '规则格式预览' : '订阅链接'}</DialogTitle>
           <DialogDescription>{aggregate?.name}</DialogDescription>

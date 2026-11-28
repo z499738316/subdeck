@@ -202,7 +202,7 @@ function StoredSecretActions({
       {onCopyLink ? (
         <Button
           variant="secondary"
-          size="sm"
+          size="md"
           onClick={onCopyLink}
           disabled={copyDisabled}
           title={reasonText}
@@ -214,7 +214,7 @@ function StoredSecretActions({
       ) : null}
       <Button
         variant="danger-outline"
-        size="sm"
+        size="md"
         onClick={onRotate}
         disabled={disabled}
         title={reasonText}
@@ -225,7 +225,7 @@ function StoredSecretActions({
       {onClear ? (
         <Button
           variant="danger-outline"
-          size="sm"
+          size="md"
           onClick={onClear}
           disabled={disabled}
           title={reasonText}

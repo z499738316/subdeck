@@ -9,7 +9,7 @@ import { buildTvboxIndex } from './shared-deps.js';
  */
 
 /** “预览多仓”：只构建，不写缓存，不改公开链接。 */
-export function previewTvboxAggregate(input, publicBaseUrl = '') {
+export function previewTvboxAggregate(input, publicBaseUrl = '', aggregate = null) {
   let parsed;
   if (typeof input === 'string') {
     parsed = parseTvboxSpecContent(input);
@@ -26,6 +26,7 @@ export function previewTvboxAggregate(input, publicBaseUrl = '') {
   const result = buildTvboxIndex(parsed.value, {
     resolveResource: findResourceById,
     publicBaseUrl,
+    aggregate,
   });
   return {
     config: result.config,

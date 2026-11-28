@@ -6,19 +6,20 @@ import {
 import { sendOpenAiError } from '../errors.js';
 import { upstreamRedactValues } from '../http.js';
 import { captureUpstreamRequestId, createUsageMetrics, reportUsage } from '../protocol/metrics.js';
-import { isNormalStrategy, normalizeClientModel } from '../routing/candidates.js';
+import { normalizeClientModel } from '../routing/candidates.js';
 import { requestWithFailover } from '../routing/failover.js';
 import { sendOpenAiNonStreaming } from '../stream/nonstream.js';
 import { streamAnthropicToOpenAi, streamOpenAiPassthrough } from '../stream/openai.js';
 
 /** 入站校验：失败时已写出 OpenAI 错误响应，返回 false。 */
 function validateChatRequest(res, aggregate, body) {
+  void aggregate;
   if (!body || typeof body !== 'object' || !Array.isArray(body.messages) || !body.messages.length) {
     sendOpenAiError(res, 400, '请求体必须包含非空的 messages 数组');
     return false;
   }
-  // 常规策略必须靠客户端 model 选上游；first / weighted 仍忽略客户端 model。
-  if (isNormalStrategy(aggregate) && !normalizeClientModel(body.model)) {
+  // Chat Completions 协议要求 model；所有模式都按客户端 model 精确匹配 mappings。
+  if (!normalizeClientModel(body.model)) {
     sendOpenAiError(res, 400, 'model 必须是非空字符串', {}, { param: 'model' });
     return false;
   }
@@ -50,25 +51,22 @@ async function streamChatResponse(context) {
   });
 }
 
-/**
- * 处理 POST /cc/<slug>/v1/chat/completions。
- * 客户端始终收到 OpenAI Chat Completions 格式；上游可以是两种协议。
- */
-export async function handleChatCompletionsRequest({
-  res,
-  aggregate,
-  body,
-  clientHeaders = {},
-  signal,
-  onUpstream,
-  onUsage,
-}) {
-  if (!validateChatRequest(res, aggregate, body)) return;
+/** 上游已就绪：流式/非流式回写客户端，日志用逻辑模型名 + 实际发送的上游名。 */
+async function forwardChatUpstream(context) {
+  const { res, aggregate, body, clientHeaders, signal, onUpstream, onUsage } = context;
   const stream = body.stream === true;
   const requestedModel = typeof body.model === 'string' ? body.model : '';
   // request_type 用 'chat_completions' 标识 OpenAI 入站（路径尾段 completions 单独看有歧义）。
   const metrics = createUsageMetrics({ isStream: stream, requestType: 'chat_completions' });
-  const { response, resource, apiKey, endpoint, wire } = await requestWithFailover(aggregate, {
+  const {
+    response,
+    resource,
+    apiKey,
+    endpoint,
+    wire,
+    model: hitModel,
+    upstreamModel,
+  } = await requestWithFailover(aggregate, {
     body,
     stream,
     clientHeaders,
@@ -78,7 +76,8 @@ export async function handleChatCompletionsRequest({
   });
   captureUpstreamRequestId(response, metrics);
   const ai = resource.ai;
-  const model = ai.model || requestedModel;
+  // 客户端可见名是命中条目的对外名（映射）；上游已按命中行 model 发送。
+  const model = hitModel || requestedModel;
   const redactValues = upstreamRedactValues(ai, buildAiEndpointUrl(ai.baseUrl, endpoint.path));
   const secrets = apiKey ? [apiKey] : [];
   const includeUsage = body.stream_options?.include_usage === true;
@@ -96,16 +95,31 @@ export async function handleChatCompletionsRequest({
       metrics,
       wire,
     });
-    reportUsage(onUsage, metrics, { model });
-    return;
+  } else {
+    await sendOpenAiNonStreaming(response, resource, res, {
+      model,
+      redactValues,
+      secrets,
+      metrics,
+      upstreamWire: wire,
+    });
   }
+  reportUsage(onUsage, metrics, { model, upstreamModel });
+}
 
-  await sendOpenAiNonStreaming(response, resource, res, {
-    model,
-    redactValues,
-    secrets,
-    metrics,
-    upstreamWire: wire,
-  });
-  reportUsage(onUsage, metrics, { model });
+/**
+ * 处理 POST /cc/<slug>/v1/chat/completions。
+ * 客户端始终收到 OpenAI Chat Completions 格式；上游可以是两种协议。
+ */
+export async function handleChatCompletionsRequest({
+  res,
+  aggregate,
+  body,
+  clientHeaders = {},
+  signal,
+  onUpstream,
+  onUsage,
+}) {
+  if (!validateChatRequest(res, aggregate, body)) return;
+  await forwardChatUpstream({ res, aggregate, body, clientHeaders, signal, onUpstream, onUsage });
 }

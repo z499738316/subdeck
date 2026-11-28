@@ -5,11 +5,16 @@
  * 门面与 normalize/ 私有目录，由 src/aggregates.js 以冻结 deps 注入（S4-7 先例）。
  * 本目录只允许 src/aggregates.js 引用。
  */
+import { findResourceById } from '../../../db.js';
 import { normalizeProfileConfig } from '../../../profile.js';
 import { isLegadoRuleType, normalizeRuleType } from '../../../legado-rules.js';
 import { BEHAVIORS, FORMATS } from '../../../resources.js';
 import { budgetHasConfig, normalizeAiBudget } from '../../../shared/ai/budget-config.js';
-import { normalizeAiScene } from '../../../shared/ai/protocol/index.js';
+import {
+  legacyAiConfigKeys,
+  normalizeTarget,
+  resolveAggregateTargets,
+} from '../../../shared/ai/aggregate-targets.js';
 
 function parseJson(value, fallback) {
   try {
@@ -21,21 +26,37 @@ function parseJson(value, fallback) {
 }
 
 function normalizeAiRowConfig(config, deps) {
+  // 读取路径只读不写：未迁移旧 config 用共享派生函数补 mode/targets，
+  // 旧键仍按现状归一保留（供旧代码/回滚与展示），新代码不以旧键为事实源。
+  const resolved = resolveAggregateTargets(config, findResourceById);
+  const targets = Array.isArray(resolved.targets)
+    ? resolved.targets.map((item) => normalizeTarget(item).target)
+    : [];
+  // D8：只有确实配置过预算时才输出 budget，未配置的旧聚合返回结构保持 1.29.1。
+  const budget = normalizeAiBudget(config.budget || {}, { strict: false }).value;
+  const budgetKey = budgetHasConfig(budget) ? { budget } : {};
+  if (!resolved.legacy) {
+    // 已迁移配置若仍带旧键（原值保留），读取时一并回显，避免下一次保存把它们丢掉。
+    // scene 不再输出：旧 scene 只兼容读取，不进入管理端/公开读。
+    return {
+      mode: resolved.mode,
+      targets,
+      ...budgetKey,
+      ...legacyAiConfigKeys(config),
+    };
+  }
   const modelIds = Array.isArray(config.modelIds)
     ? [...new Set(config.modelIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))]
     : [];
-  // 读取时静默归一化：旧 random / round_robin 统一为 weighted，
-  // 权重缺失或非法按 10 返回；这里不写库，也不触碰任何密钥字段。
-  const budget = normalizeAiBudget(config.budget || {}, { strict: false }).value;
   return {
-    // 1.33.0 新增网关场景；旧聚合缺失或未知值按 chat，行为与 1.32.2 一致。
-    scene: normalizeAiScene(config.scene),
+    mode: resolved.mode,
+    targets,
+    // 旧键：读取时静默归一（random/round_robin → weighted，权重缺省 10）。
     modelIds,
     strategy: deps.normalizeAiStrategy(config.strategy),
     failover: config.failover !== false,
     modelWeights: deps.normalizeAiModelWeights(modelIds, config.modelWeights),
-    // D8：只有确实配置过预算时才输出 budget，未配置的旧聚合返回结构保持 1.29.1。
-    ...(budgetHasConfig(budget) ? { budget } : {}),
+    ...budgetKey,
   };
 }
 
@@ -63,6 +84,14 @@ function normalizeRowConfig(kind, configRaw, deps) {
         ? [...new Set(config.resourceIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))]
         : [],
       healthFilter: config.healthFilter === 'reachable' ? 'reachable' : 'all',
+    };
+  } else if (kind === 'file') {
+    // 读取侧只做形状归一，不静默修复非法格式：损坏配置保持不可发布（公开路由 404）。
+    config = {
+      format: config.format === 'opml' || config.format === 'raw' ? config.format : '',
+      resourceIds: Array.isArray(config.resourceIds)
+        ? [...new Set(config.resourceIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))]
+        : [],
     };
   }
   return config;

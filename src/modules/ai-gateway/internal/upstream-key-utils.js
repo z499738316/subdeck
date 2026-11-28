@@ -1,13 +1,17 @@
 import { decryptSecret, maskSecret } from '../../../infra/crypto.js';
-import { db, findResourceRowById } from '../../../db.js';
+import { db } from '../../../db.js';
 import { TTS_CONTROL_RE } from '../constants.js';
 
+/*
+ * 上游密钥有序列表（P1a 1a，01 §3.4）：
+ * - ai_upstream_keys 是唯一密钥列表（原默认密钥启动迁移为第一行）；
+ * - 按 sort ASC, id ASC 使用，第一个启用的密钥优先；
+ * - 无默认密钥/权重/轮换策略；启用状态显式保存在 enabled；
+ * - 单请求最多尝试 3 个密钥；失败只冷却，不自动禁用（第二批）。
+ */
 export const AI_UPSTREAM_KEY_MAX = 10;
 export const AI_UPSTREAM_KEY_MAX_ATTEMPTS = 3;
 export const AI_UPSTREAM_KEY_NAME_MAX = 60;
-export const AI_UPSTREAM_KEY_WEIGHT_MIN = 1;
-export const AI_UPSTREAM_KEY_WEIGHT_MAX = 100;
-export const AI_UPSTREAM_KEY_WEIGHT_DEFAULT = 10;
 export const AI_UPSTREAM_KEY_MAX_LENGTH = 4096;
 
 export const UPSTREAM_KEY_COOLDOWNS = Object.freeze({
@@ -15,9 +19,6 @@ export const UPSTREAM_KEY_COOLDOWNS = Object.freeze({
   rateLimit: 30_000,
   unavailable: 15_000,
 });
-
-const defaultKeyStates = new Map();
-const rotateCursors = new Map();
 
 export function nowIso(now) {
   return new Date(now).toISOString();
@@ -31,19 +32,6 @@ export function safeName(value) {
   return text;
 }
 
-export function normalizeWeight(value, fallback = AI_UPSTREAM_KEY_WEIGHT_DEFAULT) {
-  if (value === undefined || value === null || value === '') return fallback;
-  const number = Number(value);
-  if (
-    !Number.isInteger(number) ||
-    number < AI_UPSTREAM_KEY_WEIGHT_MIN ||
-    number > AI_UPSTREAM_KEY_WEIGHT_MAX
-  ) {
-    return null;
-  }
-  return number;
-}
-
 export function normalizeKey(value) {
   const key = String(value ?? '').trim();
   if (!key) return { error: '密钥不能为空' };
@@ -54,15 +42,19 @@ export function normalizeKey(value) {
   return { key };
 }
 
+function resourceIdOf(resourceOrId) {
+  return Number(resourceOrId && typeof resourceOrId === 'object' ? resourceOrId.id : resourceOrId);
+}
+
 export function rowToKey(row, now = Date.now()) {
   const cooling = row.cooldown_until ? Date.parse(row.cooldown_until) > now : false;
+  const sort = Number(row.sort);
   return {
     id: Number(row.id),
     name: row.name,
     mask: row.key_prefix || '****',
     enabled: Boolean(row.enabled),
-    weight: Number(row.weight) || AI_UPSTREAM_KEY_WEIGHT_DEFAULT,
-    isDefault: false,
+    sort: Number.isSafeInteger(sort) && sort >= 0 ? sort : 0,
     createdAt: row.created_at,
     lastUsedAt: row.last_used_at || '',
     cooldownUntil: cooling ? row.cooldown_until : '',
@@ -72,88 +64,74 @@ export function rowToKey(row, now = Date.now()) {
   };
 }
 
-export function countKeys(resource) {
-  const extra = db
+export function countKeys(resourceOrId) {
+  const row = db
     .prepare('SELECT COUNT(*) AS count FROM ai_upstream_keys WHERE resource_id = ?')
-    .get(Number(resource.id));
-  return Number(extra?.count || 0) + (resource.ai?.hasKey ? 1 : 0);
+    .get(resourceIdOf(resourceOrId));
+  return Number(row?.count || 0);
 }
 
-export function getDefaultKeyState(resourceId) {
-  return defaultKeyStates.get(Number(resourceId)) || {};
+export function enabledKeyCount(resourceOrId) {
+  const row = db
+    .prepare('SELECT COUNT(*) AS count FROM ai_upstream_keys WHERE resource_id = ? AND enabled = 1')
+    .get(resourceIdOf(resourceOrId));
+  return Number(row?.count || 0);
 }
 
-export function setDefaultKeyState(resourceId, state) {
-  defaultKeyStates.set(Number(resourceId), state);
+export function hasEnabledKey(resourceOrId) {
+  return enabledKeyCount(resourceOrId) > 0;
 }
 
-export function nextRotateCursor(resourceId) {
-  const cursor = rotateCursors.get(Number(resourceId)) || 0;
-  rotateCursors.set(Number(resourceId), cursor + 1);
-  return cursor;
+/** 新密钥追加到末尾：MAX(sort)+1；空列表从 0 开始。 */
+export function nextKeySort(resourceOrId) {
+  const next = Number(
+    db
+      .prepare(
+        'SELECT COALESCE(MAX(sort), -1) + 1 AS next FROM ai_upstream_keys WHERE resource_id = ?',
+      )
+      .get(resourceIdOf(resourceOrId))?.next,
+  );
+  return Number.isSafeInteger(next) && next >= 0 ? next : 0;
 }
 
-export function resetUpstreamKeyCaches() {
-  defaultKeyStates.clear();
-  rotateCursors.clear();
-}
-
-export function keyEntries(resource, now) {
+/** 启用密钥条目（按 sort ASC, id ASC）；解密失败的键跳过，不抛错。 */
+export function keyEntries(resourceOrId, now = Date.now()) {
+  void now;
+  const rows = db
+    .prepare(
+      `SELECT * FROM ai_upstream_keys
+       WHERE resource_id = ? AND enabled = 1
+       ORDER BY sort ASC, id ASC`,
+    )
+    .all(resourceIdOf(resourceOrId));
   const entries = [];
-  const row = findResourceRowById(resource.id);
-  const state = getDefaultKeyState(resource.id);
-  if (row?.ai_key) {
-    const key = decryptSecret(row.ai_key);
-    if (key != null) {
-      entries.push({
-        id: 'default',
-        key,
-        mask: maskSecret(key),
-        isDefault: true,
-        weight: AI_UPSTREAM_KEY_WEIGHT_DEFAULT,
-        enabled: true,
-        cooldownUntil: Number(state.cooldownUntil) || 0,
-      });
-    }
-  }
-  const extras = db
-    .prepare('SELECT * FROM ai_upstream_keys WHERE resource_id = ? AND enabled = 1 ORDER BY id ASC')
-    .all(Number(resource.id));
-  for (const extra of extras) {
-    const key = decryptSecret(extra.key_cipher);
+  for (const row of rows) {
+    const key = decryptSecret(row.key_cipher);
     if (key == null) continue;
     entries.push({
-      id: Number(extra.id),
+      id: Number(row.id),
       key,
-      mask: extra.key_prefix || maskSecret(key),
-      isDefault: false,
-      weight: Number(extra.weight) || AI_UPSTREAM_KEY_WEIGHT_DEFAULT,
+      mask: row.key_prefix || maskSecret(key),
       enabled: true,
-      cooldownUntil: extra.cooldown_until ? Date.parse(extra.cooldown_until) || 0 : 0,
+      cooldownUntil: row.cooldown_until ? Date.parse(row.cooldown_until) || 0 : 0,
     });
   }
-  void now;
   return entries;
 }
 
-export function orderByWeight(entries) {
-  /*
-   * 权重决定失败后的尝试顺序，同等权重保持配置顺序（默认 key 在前，
-   * 其余按 id 升序）。用稳定排序而不是随机抽取，避免同一请求重试时
-   * 顺序抖动，也让测试与审计可预测。
-   */
-  return entries
-    .map((entry, index) => ({ entry, index }))
-    .sort((a, b) => {
-      const diff = (Number(b.entry.weight) || 0) - (Number(a.entry.weight) || 0);
-      return diff || a.index - b.index;
-    })
-    .map((item) => item.entry);
+/** 第一个启用密钥（测试连接/FetchModels/无重试路径使用）。 */
+export function firstEnabledKey(resourceOrId) {
+  return keyEntries(resourceOrId)[0] || null;
 }
 
+/** 测试使用：清空内存缓存（有序列表无内存状态，保留导出以兼容调用方）。 */
+export function resetUpstreamKeyCaches() {}
+
+/** 只有鉴权失败/限流/5xx/网络错误进入冷却；其他 4xx 是请求问题，不冷却密钥。 */
 export function cooldownFor(status) {
   const code = Number(status) || 0;
   if (code === 401 || code === 403) return UPSTREAM_KEY_COOLDOWNS.auth;
   if (code === 429) return UPSTREAM_KEY_COOLDOWNS.rateLimit;
-  return UPSTREAM_KEY_COOLDOWNS.unavailable;
+  if (code === 0 || code >= 500) return UPSTREAM_KEY_COOLDOWNS.unavailable;
+  return 0;
 }

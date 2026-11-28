@@ -13,6 +13,12 @@ export function aggregatePublicPath(aggregate) {
   if (aggregate?.kind === 'tvbox') return `/tvbox/${aggregate.slug}.json`;
   if (aggregate?.kind === 'book_source') return `/booksource/${aggregate.slug}.json`;
   if (aggregate?.kind === 'ai') return `/cc/${aggregate.slug}`;
+  if (aggregate?.kind === 'file') {
+    if (aggregate.config?.format === 'opml') return `/opml/${aggregate.slug}.xml`;
+    if (aggregate.config?.format === 'raw') return `/raw/${aggregate.slug}.txt`;
+    // 已存格式损坏时不下发可命中的路径（fail-closed：公开路由按路径校验格式 → 404）。
+    return '';
+  }
   return `/sub/${aggregate?.slug || ''}.yaml`;
 }
 

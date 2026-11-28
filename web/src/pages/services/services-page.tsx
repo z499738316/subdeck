@@ -1,19 +1,81 @@
 import * as React from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Activity, AlertTriangle, Monitor, Server } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { PageHeader } from '@/components/common/page-header';
+import { PageHero } from '@/components/common/page-hero';
+import { StatStrip } from '@/components/common/page-toolbar';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { api } from '@/lib/api';
+import { queryKeys } from '@/lib/query-keys';
 import { ClientsSection } from './clients-section';
 import { FamilyServicesSection } from './family-services-section';
+import { normalizeClientStatus, normalizeFamilySummary } from './services-model';
 
-const TABS = [
-  { value: 'family', label: '家庭服务' },
-  { value: 'clients', label: '客户端接入' },
-] as const;
-
-type ServicesTab = (typeof TABS)[number]['value'];
+type ServicesTab = 'family' | 'clients';
 
 function tabFromPath(pathname: string): ServicesTab {
   return pathname.replace(/\/+$/, '').endsWith('/clients') ? 'clients' : 'family';
+}
+
+function useServicesOverview() {
+  const family = useQuery({
+    queryKey: queryKeys.familyStatus,
+    queryFn: () => api.familyStatus(),
+  });
+  const clients = useQuery({
+    queryKey: queryKeys.clientStatus(7),
+    queryFn: () => api.clientStatus(7),
+  });
+  const summary = React.useMemo(() => normalizeFamilySummary(family.data), [family.data]);
+  const clientData = React.useMemo(() => normalizeClientStatus(clients.data), [clients.data]);
+  return {
+    familyReady: Boolean(family.data),
+    clientsReady: Boolean(clients.data),
+    summary,
+    clients: clientData,
+  };
+}
+
+function ServicesStats() {
+  const overview = useServicesOverview();
+  return (
+    <StatStrip
+      ariaLabel="接入与状态总览"
+      items={[
+        {
+          key: 'family',
+          label: '家庭服务',
+          value: overview.familyReady ? overview.summary.total : '—',
+          hint: overview.familyReady ? `未检查 ${overview.summary.counts.unknown}` : undefined,
+          icon: Server,
+        },
+        {
+          key: 'online',
+          label: '在线',
+          value: overview.familyReady ? overview.summary.counts.online : '—',
+          tone: 'success',
+          icon: Activity,
+        },
+        {
+          key: 'error',
+          label: '异常',
+          value: overview.familyReady ? overview.summary.counts.error : '—',
+          hint: overview.familyReady
+            ? `离线 ${overview.summary.counts.offline} · 需登录 ${overview.summary.counts.auth}`
+            : undefined,
+          tone: 'danger',
+          icon: AlertTriangle,
+        },
+        {
+          key: 'clients',
+          label: '客户端',
+          value: overview.clientsReady ? overview.clients.entries.length : '—',
+          hint: overview.clientsReady ? `近 7 天请求 ${overview.clients.totalRequests}` : undefined,
+          icon: Monitor,
+        },
+      ]}
+    />
+  );
 }
 
 export default function ServicesPage() {
@@ -33,20 +95,19 @@ export default function ServicesPage() {
   };
 
   return (
-    <div data-testid="page-services" className="flex flex-col gap-3">
-      <PageHeader
-        index="04"
-        eyebrow="接入与状态"
-        title="接入与状态"
-        description="家庭服务探测、公开状态页与客户端接入情况。"
-      />
+    <div data-testid="page-services" className="flex flex-col gap-6">
+      <PageHero title="接入与状态" />
+      <ServicesStats />
       <Tabs value={tab} onValueChange={changeTab}>
-        <TabsList aria-label="接入与状态分区">
-          {TABS.map((item) => (
-            <TabsTrigger key={item.value} value={item.value}>
-              {item.label}
-            </TabsTrigger>
-          ))}
+        <TabsList aria-label="接入与状态分区" className="h-11">
+          <TabsTrigger key="family" value="family" className="gap-2">
+            <Server aria-hidden className="size-[18px]" />
+            家庭服务
+          </TabsTrigger>
+          <TabsTrigger key="clients" value="clients" className="gap-2">
+            <Monitor aria-hidden className="size-[18px]" />
+            客户端接入
+          </TabsTrigger>
         </TabsList>
       </Tabs>
       {tab === 'clients' ? <ClientsSection /> : <FamilyServicesSection />}

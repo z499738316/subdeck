@@ -25,7 +25,7 @@ async function loadTheme() {
   return import('@/lib/theme');
 }
 
-function addThemeMeta(content = '#0e1013'): HTMLMetaElement {
+function addThemeMeta(content = '#050913'): HTMLMetaElement {
   const meta = document.createElement('meta');
   meta.name = 'theme-color';
   meta.content = content;
@@ -92,17 +92,17 @@ describe('主题应用与持久化', () => {
     expect(localStorage.getItem(THEME_KEY)).toBe('dark');
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     expect(document.documentElement.getAttribute('data-theme-mode')).toBe('dark');
-    expect(meta.getAttribute('content')).toBe('#0e1013');
+    expect(meta.getAttribute('content')).toBe('#050913');
   });
 
-  it('setThemeMode(light)：meta 兜底色为冷雾蓝', async () => {
+  it('setThemeMode(light)：meta 兜底色为浅钢蓝', async () => {
     const meta = addThemeMeta();
     const { setThemeMode } = await loadTheme();
 
     setThemeMode('light');
 
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
-    expect(meta.getAttribute('content')).toBe('#dfeaf6');
+    expect(meta.getAttribute('content')).toBe('#dbe8f2');
   });
 
   it('visibilitychange 只注册一个监听并同步 data-document-hidden', async () => {
@@ -156,7 +156,7 @@ describe('theme-init 首帧脚本', () => {
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     expect(document.documentElement.getAttribute('data-theme-mode')).toBe('dark');
     expect(localStorage.getItem(THEME_KEY)).toBe('dark');
-    expect(meta.getAttribute('content')).toBe('#0e1013');
+    expect(meta.getAttribute('content')).toBe('#050913');
   });
 
   it('旧值 system：归一化为 auto 并回写存储', () => {

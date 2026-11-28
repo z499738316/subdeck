@@ -91,13 +91,21 @@ const MODULES = {
   },
 };
 
-const EXPECTED_TOTAL_ROUTES = 153;
+const EXPECTED_TOTAL_ROUTES = 155;
 
 // 历史版本 2.5.0 在 MCP server 块 #21 追加 POST /api/mcp/servers/:id/test-call，
-// 基线 #21 起的迁移路由整体后移 1 位；其余相对顺序不变。
+// 基线 #21 起的迁移路由整体后移 1 位；P1a 第二轮在资源版本域末尾追加
+// PUT /api/resources/:id/ai-upstream-keys/order（当前 #76），其后路由再后移 1 位。
 const ROUTE_INSERT_INDEX = 21;
-const currentRouteIndex = (baseIndex) =>
-  baseIndex >= ROUTE_INSERT_INDEX ? baseIndex + 1 : baseIndex;
+const APPENDED_ROUTE_INDEX = 76;
+// P1a 1a：新增 POST /api/ai/models/fetch（当前 #84），其后路由再后移 1 位。
+const FETCH_ROUTE_INDEX = 84;
+const currentRouteIndex = (baseIndex) => {
+  let shifted = baseIndex >= ROUTE_INSERT_INDEX ? baseIndex + 1 : baseIndex;
+  if (shifted >= APPENDED_ROUTE_INDEX) shifted += 1;
+  if (shifted >= FETCH_ROUTE_INDEX) shifted += 1;
+  return shifted;
+};
 
 // 相对 base commit 29c737f 的绝对位置快照：37 条迁移路由不得移动。
 const EXPECTED_ROUTES = [
@@ -401,7 +409,7 @@ function listScriptFiles(dir) {
 
 const routes = parseApiRoutes(root);
 
-test('apiRoutes 快照：总数 153，37 条迁移路由的 method/path/auth/绝对顺序不变', () => {
+test('apiRoutes 快照：总数 155，37 条迁移路由的 method/path/auth/绝对顺序不变', () => {
   assert.equal(routes.length, EXPECTED_TOTAL_ROUTES);
   for (const expected of EXPECTED_ROUTES) {
     const index = currentRouteIndex(expected.index);

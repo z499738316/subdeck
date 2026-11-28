@@ -11,6 +11,8 @@ interface TestResource {
   name: string;
   slug: string;
   token: string;
+  aggregateId: number;
+  aggregateSlug: string;
 }
 
 let api: APIRequestContext;
@@ -45,29 +47,52 @@ test.beforeAll(async ({ playwright, baseURL }) => {
       behavior: 'classical',
       format: 'text',
       content: 'DOMAIN-SUFFIX,example.com,PROXY\nDOMAIN,example.org,DIRECT\n',
-      accessToken: token,
       enabled: true,
     },
   });
   const created = await expectCreated(response);
+  // 资源不再直发：公开出口由聚合承载。
+  const aggregateResponse = await api.post('/deck/api/aggregates', {
+    data: {
+      name: `R1-E2E-聚合-${stamp}`,
+      kind: 'rules',
+      config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
+      ruleIds: [created.id],
+      accessToken: token,
+      enabled: true,
+    },
+  });
+  expect(aggregateResponse.status(), await aggregateResponse.text()).toBe(201);
+  const aggregate = (await aggregateResponse.json()).aggregate as {
+    id: number;
+    slug: string;
+  };
   resource = {
     id: created.id,
     name: created.name,
     slug: created.slug,
     token,
+    aggregateId: aggregate.id,
+    aggregateSlug: aggregate.slug,
   };
   fs.mkdirSync(screenshotDir, { recursive: true });
 });
 
 test.afterAll(async () => {
   if (resource && api) {
+    const deletedAggregate = await api.delete(`/deck/api/aggregates/${resource.aggregateId}`);
+    expect([200, 204, 404]).toContain(deletedAggregate.status());
     const deleted = await api.delete(`/deck/api/resources/${resource.id}`);
     expect([200, 204, 404]).toContain(deleted.status());
   }
   await api?.dispose();
 });
 
-test('登录、返回地址、资源列表与公开链接（真实后端）', async ({ page, playwright, baseURL }) => {
+test('登录、返回地址、资源列表与聚合公开链接（真实后端）', async ({
+  page,
+  playwright,
+  baseURL,
+}) => {
   await page.goto('/deck/#/settings');
   await expect(page).toHaveURL(/#\/login/);
   expect(await page.evaluate(() => sessionStorage.getItem('subdeck:return-hash'))).toBe(
@@ -85,10 +110,14 @@ test('登录、返回地址、资源列表与公开链接（真实后端）', as
 
   const anon = await playwright.request.newContext({ baseURL });
   try {
-    const publicPath = `/rules/proxy/${resource.slug}.list`;
-    const denied = await anon.get(publicPath);
+    const directPath = `/rules/proxy/${resource.slug}.list`;
+    const direct = await anon.get(directPath, { maxRedirects: 0 });
+    expect(direct.status(), '资源直链应 404').toBe(404);
+
+    const aggregatePath = `/rules/proxy/${resource.aggregateSlug}.list`;
+    const denied = await anon.get(aggregatePath, { maxRedirects: 0 });
     expect(denied.status()).toBe(404);
-    const allowed = await anon.get(`${publicPath}?token=${encodeURIComponent(resource.token)}`);
+    const allowed = await anon.get(`${aggregatePath}?token=${encodeURIComponent(resource.token)}`);
     expect(allowed.status()).toBe(200);
     expect(await allowed.text()).toContain('example.com');
   } finally {

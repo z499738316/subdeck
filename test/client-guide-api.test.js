@@ -73,18 +73,21 @@ function openDb() {
   return database;
 }
 
-function insertAccessLog(db, {
-  at = new Date().toISOString(),
-  kind = 'subscription',
-  targetType = 'aggregate',
-  status = 200,
-  userAgent,
-  ip = '203.0.113.77',
-}) {
+function insertAccessLog(
+  db,
+  {
+    at = new Date().toISOString(),
+    kind = 'subscription',
+    targetType = 'aggregate',
+    status = 200,
+    userAgent,
+    ip = '203.0.113.77',
+  },
+) {
   db.prepare(
     `INSERT INTO access_logs
       (created_at, kind, target_type, status, ip, user_agent)
-     VALUES (?, ?, ?, ?, ?, ?)`
+     VALUES (?, ?, ?, ?, ?, ?)`,
   ).run(at, kind, targetType, status, ip, userAgent);
 }
 
@@ -119,7 +122,10 @@ test.before(async () => {
     body: { username: 'clienttest', password: 'client-password-123' },
   });
   assert.equal(setup.response.status, 201, setup.text);
-  cookie = setup.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
+  cookie = setup.response.headers
+    .getSetCookie()
+    .map((item) => item.split(';')[0])
+    .join('; ');
 });
 
 test.after(async () => {
@@ -178,7 +184,10 @@ test('D7 客户端状态只返回 UA 家族，不返回 IP / 完整 UA / 查询�
   assert.equal(mihomo.statusClass, 'auth');
   assert.ok(mihomo.targetTypes.length <= 5);
   assert.ok(mihomo.targetTypes.length >= 5);
-  assert.ok(!week.json.entries.some((item) => item.family === 'singbox'), '7 天应排除 20 天前的记录');
+  assert.ok(
+    !week.json.entries.some((item) => item.family === 'singbox'),
+    '7 天应排除 20 天前的记录',
+  );
   assert.ok(week.json.entries.some((item) => item.family === 'tvbox'));
   assert.ok(week.json.entries.some((item) => item.family === 'claude'));
 
@@ -218,7 +227,10 @@ test('D7 客户端显示名可配置，数量与长度受限，审计不记录�
   assert.equal(mihomo.confirmed, true);
 
   const status = await api('/api/clients/status?days=30');
-  assert.equal(status.json.entries.find((item) => item.family === 'mihomo').displayName, '客厅路由');
+  assert.equal(
+    status.json.entries.find((item) => item.family === 'mihomo').displayName,
+    '客厅路由',
+  );
 
   const cleared = await api('/api/clients/labels', { method: 'PUT', body: { labels: [] } });
   assert.equal(cleared.response.status, 200, cleared.text);
@@ -290,26 +302,54 @@ async function createClientGuideFixtures() {
   return { rules, raw, model };
 }
 
-async function assertClientGuideResponses(rules, raw, model) {
-  const rulesGuide = await api(`/api/clients/guide?type=resource&id=${rules.id}`);
-  assert.equal(rulesGuide.response.status, 200, rulesGuide.text);
-  assert.equal(rulesGuide.json.guide.clientType, 'mihomo');
-  assert.equal(rulesGuide.json.guide.publicPath, '/rules/proxy/guide-rules.list');
-  assert.equal(rulesGuide.json.guide.hasAccessToken, true);
-  assert.ok(rulesGuide.json.guide.maskedUrl.endsWith('token=****'));
-  assert.ok(!rulesGuide.text.includes('rule-secret-token-123'));
-  assert.ok(!rulesGuide.json.guide.snippetMasked.includes('rule-secret-token-123'));
-  assert.ok(rulesGuide.json.guide.steps.length === 5);
+const RESOURCE_NOTICE = '资源不直接发布，请在聚合中创建。';
 
-  const rawGuide = await api(`/api/clients/guide?type=resource&id=${raw.id}`);
-  assert.equal(rawGuide.response.status, 400, rawGuide.text);
+function assertResourceGuideClosed(guide, label) {
+  assert.equal(guide.available, false, `${label} available`);
+  assert.equal(guide.notice, RESOURCE_NOTICE, label);
+  assert.equal(guide.clientType, '', `${label} clientType`);
+  assert.equal(guide.publicPath, '', `${label} publicPath`);
+  assert.equal(guide.hasAccessToken, false, `${label} hasAccessToken`);
+  assert.equal(guide.maskedUrl, '', `${label} maskedUrl`);
+  assert.equal(guide.snippetMasked, '', `${label} snippetMasked`);
+  assert.deepEqual(guide.steps, [], `${label} steps`);
+}
 
-  const modelGuide = await api(`/api/clients/guide?type=resource&id=${model.id}`);
-  assert.equal(modelGuide.response.status, 200, modelGuide.text);
-  assert.equal(modelGuide.json.guide.available, false);
-  assert.match(modelGuide.json.guide.notice, /AI 聚合/);
-  assert.equal(modelGuide.json.guide.clientType, 'claude');
+async function assertResourceGuides(rules, raw, model) {
+  const cases = [
+    [rules, 'rules', 'rule-secret-token-123'],
+    [raw, 'raw', null],
+    [model, 'ai_model', 'model-secret-key-123'],
+  ];
+  for (const [resource, label, secret] of cases) {
+    const guide = await api(`/api/clients/guide?type=resource&id=${resource.id}`);
+    assert.equal(guide.response.status, 200, guide.text);
+    assertResourceGuideClosed(guide.json.guide, label);
+    assert.ok(!guide.text.includes('/rules/proxy/'), label);
+    if (secret) assert.ok(!guide.text.includes(secret), label);
+  }
+}
 
+async function assertRulesAggregateGuide(rules) {
+  const rulesAggregate = await createAggregate({
+    name: '规则聚合',
+    slug: 'guide-rules-agg',
+    kind: 'rules',
+    config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
+    ruleIds: [rules.id],
+    accessToken: 'guide-agg-token-123',
+  });
+  const guide = await api(`/api/clients/guide?type=aggregate&id=${rulesAggregate.id}`);
+  assert.equal(guide.response.status, 200, guide.text);
+  assert.equal(guide.json.guide.clientType, 'mihomo');
+  assert.equal(guide.json.guide.publicPath, '/rules/proxy/guide-rules-agg.list');
+  assert.equal(guide.json.guide.hasAccessToken, true);
+  assert.ok(guide.json.guide.maskedUrl.endsWith('token=****'));
+  assert.ok(!guide.text.includes('guide-agg-token-123'));
+  assert.ok(!guide.text.includes('/rules/proxy/guide-rules.list'));
+}
+
+async function assertAiAndBookGuides(model) {
   const aiAggregate = await createAggregate({
     name: 'AI 聚合',
     slug: 'guide-ai',
@@ -333,6 +373,13 @@ async function assertClientGuideResponses(rules, raw, model) {
   assert.equal(bookGuide.response.status, 200, bookGuide.text);
   assert.equal(bookGuide.json.guide.clientType, 'legado');
   assert.equal(bookGuide.json.guide.publicPath, '/booksource/guide-books.json');
+}
+
+async function assertClientGuideResponses(rules, raw, model) {
+  // 资源实体不再有客户端接入：所有 kind 都返回 available=false 的提示，无路径/token。
+  await assertResourceGuides(rules, raw, model);
+  await assertRulesAggregateGuide(rules);
+  await assertAiAndBookGuides(model);
 
   const missing = await api('/api/clients/guide?type=resource&id=999999');
   assert.equal(missing.response.status, 404, missing.text);
@@ -345,7 +392,81 @@ test('D7 接入向导按实体类型映射客户端，地址掩码且 token 不�
   await assertClientGuideResponses(rules, raw, model);
 });
 
-test('D7 一次性复制返回完整链接 / token / 片段，且不进入审计', async () => {
+async function assertResourceCopyDenied(rules) {
+  for (const kind of ['link', 'token', 'snippet']) {
+    const denied = await api('/api/clients/guide/copy', {
+      method: 'POST',
+      body: { type: 'resource', id: rules.id, kind },
+    });
+    assert.equal(denied.response.status, 400, `${kind}: ${denied.text}`);
+    assert.equal(denied.json.error.message, RESOURCE_NOTICE, kind);
+    assert.ok(!denied.text.includes('copy-secret-token-123'), kind);
+    assert.ok(!denied.text.includes('/rules/proxy/'), kind);
+  }
+}
+
+async function createCopyAggregate(rules) {
+  return createAggregate({
+    name: '复制规则聚合',
+    slug: 'copy-rules-agg',
+    kind: 'rules',
+    config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
+    ruleIds: [rules.id],
+    accessToken: 'copy-agg-token-456',
+  });
+}
+
+async function assertAggregateCopyValues(aggregate) {
+  const link = await api('/api/clients/guide/copy', {
+    method: 'POST',
+    body: { type: 'aggregate', id: aggregate.id, kind: 'link' },
+  });
+  assert.equal(link.response.status, 200, link.text);
+  assert.match(link.response.headers.get('cache-control') || '', /no-store/);
+  assert.ok(
+    link.json.value.endsWith('/rules/proxy/copy-rules-agg.list?token=copy-agg-token-456'),
+    link.json.value,
+  );
+
+  const token = await api('/api/clients/guide/copy', {
+    method: 'POST',
+    body: { type: 'aggregate', id: aggregate.id, kind: 'token' },
+  });
+  assert.equal(token.response.status, 200, token.text);
+  assert.equal(token.json.value, 'copy-agg-token-456');
+
+  const snippet = await api('/api/clients/guide/copy', {
+    method: 'POST',
+    body: { type: 'aggregate', id: aggregate.id, kind: 'snippet' },
+  });
+  assert.equal(snippet.response.status, 200, snippet.text);
+  assert.ok(snippet.json.value.includes('copy-agg-token-456'));
+
+  const audit = await api('/api/logs/audit?range=7d&q=guide_copy');
+  assert.equal(audit.response.status, 200, audit.text);
+  assert.ok(audit.text.includes('client.guide_copy'));
+  assert.ok(!audit.text.includes('copy-agg-token-456'));
+  assert.ok(!audit.text.includes('/rules/proxy/'));
+}
+
+async function assertDisabledAggregateCopy(rules) {
+  const disabledAggregate = await createAggregate({
+    name: '停用规则聚合',
+    slug: 'copy-disabled-agg',
+    kind: 'rules',
+    config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
+    ruleIds: [rules.id],
+    enabled: false,
+  });
+  const disabled = await api('/api/clients/guide/copy', {
+    method: 'POST',
+    body: { type: 'aggregate', id: disabledAggregate.id, kind: 'link' },
+  });
+  assert.equal(disabled.response.status, 400, disabled.text);
+  assert.match(disabled.text, /已停用/);
+}
+
+test('D7 资源复制拒绝，聚合一次性复制返回完整链接 / token / 片段且不进入审计', async () => {
   const rules = await createResource({
     name: '复制规则',
     slug: 'copy-rules',
@@ -354,53 +475,11 @@ test('D7 一次性复制返回完整链接 / token / 片段，且不进入审计
     behavior: 'classical',
     format: 'text',
     content: 'DOMAIN,example.com,REJECT',
+    // 提交的资源 accessToken 会被忽略；资源不再可直接复制发布。
     accessToken: 'copy-secret-token-123',
   });
-
-  const link = await api('/api/clients/guide/copy', {
-    method: 'POST',
-    body: { type: 'resource', id: rules.id, kind: 'link' },
-  });
-  assert.equal(link.response.status, 200, link.text);
-  assert.match(link.response.headers.get('cache-control') || '', /no-store/);
-  assert.ok(link.json.value.includes('/rules/proxy/copy-rules.list'));
-  assert.ok(link.json.value.includes('token=copy-secret-token-123'));
-
-  const token = await api('/api/clients/guide/copy', {
-    method: 'POST',
-    body: { type: 'resource', id: rules.id, kind: 'token' },
-  });
-  assert.equal(token.response.status, 200, token.text);
-  assert.equal(token.json.value, 'copy-secret-token-123');
-
-  const snippet = await api('/api/clients/guide/copy', {
-    method: 'POST',
-    body: { type: 'resource', id: rules.id, kind: 'snippet' },
-  });
-  assert.equal(snippet.response.status, 200, snippet.text);
-  assert.ok(snippet.json.value.includes('copy-secret-token-123'));
-
-  const audit = await api('/api/logs/audit?range=7d&q=guide_copy');
-  assert.equal(audit.response.status, 200, audit.text);
-  assert.ok(audit.text.includes('client.guide_copy'));
-  assert.ok(!audit.text.includes('copy-secret-token-123'));
-  assert.ok(!audit.text.includes('/rules/proxy/'));
-
-  const disabledResource = await createResource({
-    name: '禁用规则',
-    slug: 'copy-disabled',
-    kind: 'rules',
-    ruleType: 'proxy',
-    behavior: 'classical',
-    format: 'text',
-    content: 'DOMAIN,disabled.example,REJECT',
-    accessToken: 'disabled-secret-token',
-    enabled: false,
-  });
-  const disabled = await api('/api/clients/guide/copy', {
-    method: 'POST',
-    body: { type: 'resource', id: disabledResource.id, kind: 'link' },
-  });
-  assert.equal(disabled.response.status, 400, disabled.text);
-  assert.match(disabled.text, /已停用/);
+  await assertResourceCopyDenied(rules);
+  const aggregate = await createCopyAggregate(rules);
+  await assertAggregateCopyValues(aggregate);
+  await assertDisabledAggregateCopy(rules);
 });

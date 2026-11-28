@@ -1,7 +1,7 @@
 import type { Resource } from '@/lib/api-types';
-import { AccessWizard } from '@/components/access/access-wizard';
 import { AvailabilityDialog } from './availability-dialog';
 import { NewResourceDialog } from './new-resource-dialog';
+import { NewAiClusterDialog } from '@/pages/resources/ai-models/new-ai-cluster-dialog';
 import type { CreateKind } from './new-resource-kind-picker';
 import type { AvailabilityRange } from './constants';
 import { ResourceActionDialogs } from './resource-action-dialogs';
@@ -11,12 +11,13 @@ export function ResourcesPageDialogs({
   newOpen,
   onNewOpenChange,
   newKind,
+  initialRuleType,
+  aiOpen,
+  onAiOpenChange,
   availability,
   onAvailabilityChange,
   range,
   onRangeChange,
-  access,
-  onAccessChange,
   pending,
   actionBusy,
   actionError,
@@ -26,12 +27,13 @@ export function ResourcesPageDialogs({
   newOpen: boolean;
   onNewOpenChange: (open: boolean) => void;
   newKind: CreateKind;
+  initialRuleType?: 'proxy' | 'replace' | 'toc';
+  aiOpen: boolean;
+  onAiOpenChange: (open: boolean) => void;
   availability: Resource | null;
   onAvailabilityChange: (open: boolean) => void;
   range: AvailabilityRange;
   onRangeChange: (range: AvailabilityRange) => void;
-  access: Resource | null;
-  onAccessChange: (open: boolean) => void;
   pending: PendingResourceAction | null;
   actionBusy: boolean;
   actionError: string | null;
@@ -40,7 +42,13 @@ export function ResourcesPageDialogs({
 }) {
   return (
     <>
-      <NewResourceDialog open={newOpen} onOpenChange={onNewOpenChange} initialKind={newKind} />
+      <NewResourceDialog
+        open={newOpen}
+        onOpenChange={onNewOpenChange}
+        kind={newKind}
+        initialRuleType={initialRuleType}
+      />
+      <NewAiClusterDialog open={aiOpen} onOpenChange={onAiOpenChange} />
       <AvailabilityDialog
         resource={availability}
         open={availability !== null}
@@ -54,14 +62,6 @@ export function ResourcesPageDialogs({
         error={actionError}
         onOpenChange={onActionOpenChange}
         onConfirm={onActionConfirm}
-      />
-      <AccessWizard
-        open={access !== null}
-        onOpenChange={onAccessChange}
-        targetType={access?.kind ?? 'raw'}
-        targetId={access?.id ?? 0}
-        targetName={access?.name ?? ''}
-        publicPath={access?.publicPath}
       />
     </>
   );

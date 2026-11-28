@@ -1,5 +1,7 @@
 import {
   AI_CAPABILITY_INFO,
+  aiEndpointInfo,
+  aiEndpointSemantic,
   aiSceneInfo,
   normalizeAiModelType,
   normalizeAiScene,
@@ -88,9 +90,60 @@ function aiCapabilityLabelList(values) {
   return values.map((item) => AI_CAPABILITY_INFO[item]?.label || String(item));
 }
 
+function hasMultipleModels(models) {
+  // 单行多映射也属于模型列表变化，必须展示；有模型行即视为需要快照。
+  return Array.isArray(models) && models.length > 0;
+}
+
+/* 端点类型短标签：内置/可识别类型用目录短名（Chat/Responses…），其余用原始类型名。 */
+function endpointTypeLabels(values) {
+  if (!Array.isArray(values)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const value of values) {
+    const type = String(value ?? '').trim();
+    if (!type || seen.has(type.toLowerCase())) continue;
+    seen.add(type.toLowerCase());
+    out.push(aiEndpointInfo(aiEndpointSemantic({ type }) || type)?.short || type);
+  }
+  return out;
+}
+
+/* 模型列表最小展示：数量 + 上游名 + 对外名 + 行端点类型 + 停用标记 + 行价状态；
+   超长只展示前 10 条。端点类型沿用 state 的端点类型列表，不新增重复审计行。 */
+function aiModelsSummary(models) {
+  if (!Array.isArray(models) || !models.length) return '';
+  const parts = models.map((row) => {
+    const name = String(row?.model || '未命名').slice(0, 80);
+    const mappings = Array.isArray(row?.mappings)
+      ? row.mappings.map((mapping) => String(mapping)).filter(Boolean)
+      : [name].filter(Boolean);
+    let label = mappings.length ? `${name} → ${mappings.join('/')}` : name;
+    const types = endpointTypeLabels(row?.endpoints);
+    if (types.length) label += `（${types.join('/')}）`;
+    if (row?.enabled === false) label += '（停用）';
+    label += row?.pricing?.configured === true ? '（行价）' : '（未计费）';
+    if (row?.budget?.configured === true) label += '（预算）';
+    return label;
+  });
+  const shown = parts.slice(0, 10).join('、');
+  const suffix = parts.length > 10 ? ' 等' : '';
+  return `${models.length} 个：${shown}${suffix}`;
+}
+
 function aiSceneLabel(value) {
   const info = aiSceneInfo(value);
   return info ? info.label : normalizeAiScene(value);
+}
+
+function pushAiModelsSnapshot(changes, ai, side) {
+  if (!hasMultipleModels(ai.models)) return;
+  changes.push({
+    field: 'ai.models',
+    label: '模型列表',
+    type: 'text',
+    [side]: aiModelsSummary(ai.models),
+  });
 }
 
 function pushAiConnectionSnapshot(changes, ai, side, { maskUrl }) {
@@ -104,6 +157,7 @@ function pushAiConnectionSnapshot(changes, ai, side, { maskUrl }) {
     });
   }
   changes.push({ field: 'ai.model', label: '模型', type: 'text', [side]: ai.model });
+  pushAiModelsSnapshot(changes, ai, side);
   changes.push({
     field: 'ai.modelType',
     label: '模型类型',
@@ -252,6 +306,15 @@ function pushAiIdentityChanges(changes, before, after, deps) {
     afterRaw: after.baseUrl,
   });
   pushValue(changes, { field: 'ai.model', label: '模型', from: before.model, to: after.model });
+  if (hasMultipleModels(before.models) || hasMultipleModels(after.models)) {
+    pushValue(changes, {
+      field: 'ai.models',
+      label: '模型列表',
+      type: 'text',
+      from: aiModelsSummary(before.models),
+      to: aiModelsSummary(after.models),
+    });
+  }
   pushValue(changes, {
     field: 'ai.modelType',
     label: '模型类型',

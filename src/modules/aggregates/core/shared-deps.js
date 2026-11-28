@@ -20,6 +20,7 @@ export {
   renderAggregateContent,
 } from '../config-build/yaml.js';
 export { buildRulesAggregateContent } from '../config-build/rules-content.js';
+export { buildFileAggregateContent } from '../config-build/file-content.js';
 export { AGGREGATE_FORMATS } from '../stats/formats.js';
 export { mapRowToAggregate } from '../stats/rows.js';
 export { aggregateStats } from '../stats/stats.js';

@@ -2,17 +2,18 @@ import * as React from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Aggregate, McpAggregation } from '@/lib/api-types';
+import type { Aggregate, JsonObject, McpAggregation } from '@/lib/api-types';
+import { RESOURCE_CARD_GRID_CLASS } from '@/components/common/resource-card-grid';
 import { api } from '@/lib/api';
 import { copyText } from '@/lib/copy';
 import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
 import { AggregateToolbar } from './aggregate-toolbar';
 import { AggregateGrid } from './aggregate-grid';
 import { AggregateCard } from './aggregate-card';
-import { AiGatewayDialog } from './ai-gateway-dialog';
+import { SubscriptionList } from './subscription-list';
+import type { SubscriptionSummary } from './subscription-model';
 import { createAggregateForm } from './aggregate-model';
 import { AggregateTokenField } from './aggregate-token-field';
 import { BudgetFields } from './budget-fields';
@@ -90,11 +91,11 @@ async function findDialog(title: string) {
 }
 
 function statValue(container: ParentNode, label: string): string {
-  const node = [...container.querySelectorAll<HTMLElement>('.eyebrow')].find(
-    (candidate) => candidate.textContent === label,
+  const node = [...container.querySelectorAll<HTMLElement>('dt, div')].find(
+    (candidate) => candidate.children.length === 0 && candidate.textContent === label,
   );
   if (!node) throw new Error(`missing stat: ${label}`);
-  return node.nextElementSibling?.querySelector('span')?.textContent ?? '';
+  return node.nextElementSibling?.textContent ?? '';
 }
 
 function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
@@ -183,6 +184,7 @@ function toolbarProps(
       rules: 1,
       tvbox: 0,
       book_source: 0,
+      file: 0,
       ai: 1,
       profile: 0,
       mcp: 2,
@@ -202,7 +204,7 @@ function toolbarProps(
 }
 
 describe('AggregateToolbar 筛选芯片', () => {
-  it('renders eight aria-pressed chips in one filter group and reports kind changes', () => {
+  it('renders nine aria-pressed chips with the new labels and reports kind changes', () => {
     const onKindChange = vi.fn();
     const container = mount(
       <AggregateToolbar {...toolbarProps({ kind: 'rules', onKindChange })} />,
@@ -210,28 +212,40 @@ describe('AggregateToolbar 筛选芯片', () => {
     const group = container.querySelector('[role="group"][aria-label="聚合类型筛选"]');
     expect(group).not.toBeNull();
     const chips = [...group!.querySelectorAll('button[data-testid^="filter-"]')];
-    expect(chips).toHaveLength(8);
-    expect(chips.map((chip) => chip.getAttribute('data-testid'))).toEqual([
-      'filter-all',
-      'filter-substore',
-      'filter-rules',
-      'filter-tvbox',
-      'filter-book_source',
-      'filter-ai',
-      'filter-profile',
-      'filter-mcp',
-    ]);
-    for (const chip of chips) {
+    expect(chips).toHaveLength(9);
+    const expected: [string, string][] = [
+      ['filter-all', '全部'],
+      ['filter-rules', '规则'],
+      ['filter-tvbox', 'TVBox'],
+      ['filter-book_source', '书源'],
+      ['filter-ai', 'AI 聚合'],
+      ['filter-profile', '整包配置'],
+      ['filter-file', '文件'],
+      ['filter-substore', '代理订阅'],
+      ['filter-mcp', 'MCP 聚合'],
+    ];
+    expect(chips.map((chip) => chip.getAttribute('data-testid')).sort()).toEqual(
+      expected.map(([testId]) => testId).sort(),
+    );
+    for (const [testId, label] of expected) {
+      const chip = group!.querySelector(`[data-testid="${testId}"]`)!;
       expect(chip.hasAttribute('aria-pressed')).toBe(true);
+      expect(chip.textContent).toContain(label);
     }
-    expect(chips[2].getAttribute('aria-pressed')).toBe('true');
-    expect(chips[0].getAttribute('aria-pressed')).toBe('false');
+    expect(group!.querySelector('[data-testid="filter-rules"]')!.getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+    expect(group!.querySelector('[data-testid="filter-all"]')!.getAttribute('aria-pressed')).toBe(
+      'false',
+    );
     expect(container.querySelectorAll('[role="tab"], [role="tablist"]')).toHaveLength(0);
     expect(container.textContent).toContain('6 个结果');
-    expect(chips[0].textContent).toContain('6');
-    expect(chips[7].textContent).toContain('2');
+    expect(group!.querySelector('[data-testid="filter-all"]')!.textContent).toContain('6');
+    expect(group!.querySelector('[data-testid="filter-mcp"]')!.textContent).toContain('2');
+    expect(container.textContent).not.toContain('AI 网关');
+    expect(container.textContent).not.toContain('网关场景');
 
-    click(chips[7]);
+    click(group!.querySelector('[data-testid="filter-mcp"]')!);
     expect(onKindChange).toHaveBeenCalledWith('mcp');
   });
 });
@@ -279,9 +293,49 @@ describe('AggregateToolbar 筛选芯片交互', () => {
   });
 });
 
+describe('AggregateToolbar 操作位置', () => {
+  it('moves refresh/create into the search toolbar and keeps the page hero action-free', () => {
+    const onRefresh = vi.fn();
+    const onCreate = vi.fn();
+    const container = mount(<AggregateToolbar {...toolbarProps({ onRefresh, onCreate })} />);
+    const hero = container.querySelector('[data-testid="page-hero"]')!;
+    expect(hero.querySelectorAll('button')).toHaveLength(0);
+
+    const searchToolbar = container.querySelector('[role="toolbar"][aria-label="聚合搜索"]')!;
+    const refresh = searchToolbar.querySelector('[data-testid="action-refresh-aggregates"]')!;
+    const create = searchToolbar.querySelector('[data-testid="action-new-aggregate"]')!;
+    expect(refresh).not.toBeNull();
+    expect(create).not.toBeNull();
+    expect(create.textContent).toBe('');
+    expect(create.getAttribute('aria-label')).toBe('新建');
+    expect(create.getAttribute('title')).toBe('新建');
+    expect(
+      refresh.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING,
+      '刷新在新建之前',
+    ).toBeTruthy();
+
+    click(refresh);
+    click(create);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(onCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the refresh loading state in the toolbar', () => {
+    const container = mount(
+      <AggregateToolbar {...toolbarProps({ kind: 'ai', refreshing: true })} />,
+    );
+    const refresh = container.querySelector('[data-testid="action-refresh-aggregates"]')!;
+    expect(refresh).toHaveAttribute('aria-busy', 'true');
+    expect(refresh).toBeDisabled();
+  });
+});
+
 describe('AggregateToolbar 统计口径', () => {
   it('renders four stats and the fixed explanation without a header pill', () => {
     const container = mount(<AggregateToolbar {...toolbarProps()} />);
+    expect(container.querySelector('h1')?.textContent).toBe('聚合');
+    expect(container.textContent).not.toContain('公开链接与访问密钥在此创建。');
+    expect(container.querySelector('[role="toolbar"][aria-label="聚合筛选与统计"]')).not.toBeNull();
     expect(statValue(container, '聚合总数')).toBe('6');
     expect(statValue(container, '已发布')).toBe('3');
     expect(statValue(container, '受保护')).toBe('2');
@@ -325,7 +379,7 @@ describe('AggregateToolbar 统计口径与降级', () => {
       />,
     );
     expect(statValue(loading, '聚合总数')).toBe('2');
-    expect(statValue(loading, '有缓存')).toBe('加载中');
+    expect(statValue(loading, '有缓存')).toBe('—');
     expect(loading.querySelector('[role="status"]')?.textContent).toBe(
       '普通聚合加载中，统计仅含 MCP',
     );
@@ -340,7 +394,7 @@ describe('AggregateToolbar 统计口径与降级', () => {
       />,
     );
     expect(statValue(failed, '聚合总数')).toBe('2');
-    expect(statValue(failed, '有缓存')).toBe('不可用');
+    expect(statValue(failed, '有缓存')).toBe('—');
     expect(failed.querySelector('[role="status"]')?.textContent).toBe(
       '普通聚合不可用，统计仅含 MCP',
     );
@@ -358,10 +412,47 @@ describe('AggregateToolbar 统计口径与降级', () => {
       />,
     );
     for (const label of ['聚合总数', '已发布', '受保护', '有缓存']) {
-      expect(statValue(container, label)).toBe('不可用');
+      expect(statValue(container, label)).toBe('—');
     }
     expect(container.querySelector('[role="status"]')?.textContent).toBe('统计不可用');
     expect(container.querySelector('.sd-scene-pill')).toBeNull();
+  });
+});
+
+describe('AggregateToolbar AI 分支', () => {
+  it('uses the AI header/create label and swaps generic stats for the overview slot', () => {
+    const container = mount(
+      <AggregateToolbar
+        {...toolbarProps({
+          kind: 'ai',
+          overview: <div data-testid="overview-slot">概览槽</div>,
+        })}
+      />,
+    );
+    expect(container.querySelector('h1')?.textContent).toBe('AI 聚合');
+    expect(container.textContent).not.toContain('一个地址接入多类模型；用 model 选择。');
+    expect(
+      container.querySelector('[data-testid="action-new-aggregate"]')?.getAttribute('aria-label'),
+    ).toBe('新建 AI 聚合');
+    expect(container.querySelector('[data-testid="overview-slot"]')).not.toBeNull();
+    expect(container.textContent).not.toContain('筛选与搜索会写入 URL');
+    expect(container.textContent).not.toContain('聚合总数');
+    expect(container.textContent).not.toContain('AI 网关');
+  });
+
+  it('keeps the generic header, stats and URL note for non-AI kinds', () => {
+    const container = mount(
+      <AggregateToolbar
+        {...toolbarProps({
+          kind: 'rules',
+          overview: <div data-testid="overview-slot">概览槽</div>,
+        })}
+      />,
+    );
+    expect(container.querySelector('h1')?.textContent).toBe('聚合');
+    expect(container.querySelector('[data-testid="overview-slot"]')).toBeNull();
+    expect(container.textContent).toContain('聚合总数');
+    expect(container.textContent).toContain('筛选与搜索会写入 URL，可直接分享。');
   });
 });
 
@@ -554,13 +645,14 @@ describe('AggregateCard 统一标准卡细节', () => {
     expect(path.className).toContain('truncate');
     expect(path.className).not.toContain('break-all');
     const desc = container.querySelector('.sd-card-desc')!;
-    expect(desc.textContent).toContain('个模型');
+    expect(desc.textContent).toContain('个目标');
+    expect(desc.textContent).toContain('主备');
     expect(desc.className).not.toContain('line-clamp-2');
     const meta = container.querySelector('.sd-card-meta')!;
-    expect(meta.textContent).toContain('·');
+    expect(container.textContent).toContain('健康');
     expect(meta.getAttribute('title')).toContain('已发布');
     expect(meta.getAttribute('title')).toContain('更新于');
-    expect(meta.getAttribute('title')).toContain('暂无缓存');
+    expect(container.querySelector('[data-testid="card-facts-12"]')?.textContent).toContain('—');
     expect(meta.className).toContain('sd-card-meta');
     expect(meta.className).not.toContain('line-clamp-2');
   });
@@ -571,7 +663,7 @@ describe('AggregateCard 类型操作完整性', () => {
     ['substore', {}, 'action-formats-12'],
     ['rules', { ruleType: 'proxy' }, 'action-formats-12'],
     ['tvbox', {}, 'action-check-12'],
-    ['ai', {}, 'action-gateway-12'],
+    ['ai', {}, 'action-access-ai-12'],
     ['profile', {}, 'action-edit-profile-12'],
   ] as const)('shows the %s type action %s', (kind, config, testId) => {
     const container = mountCard({ kind, config });
@@ -623,8 +715,6 @@ function gridProps(
     onMcpDelete: vi.fn(),
     onMcpCheck: vi.fn(),
     onMcpToggle: vi.fn(),
-    onCreate: vi.fn(),
-    onCreateMcp: vi.fn(),
     ...overrides,
   };
 }
@@ -648,7 +738,9 @@ describe('AggregateGrid 统一网格', () => {
       </MemoryRouter>,
     );
     const grid = container.querySelector('[data-testid="aggregates-grid"]')!;
-    expect(grid.className).toBe('grid items-stretch gap-3 md:grid-cols-2 xl:grid-cols-3');
+    for (const token of RESOURCE_CARD_GRID_CLASS.split(' ')) {
+      expect(grid.classList.contains(token), `栅格包含共享类 ${token}`).toBe(true);
+    }
     expect(grid.children).toHaveLength(6);
     const classes = new Set<string>();
     for (const card of Array.from(grid.children)) {
@@ -742,21 +834,23 @@ describe('AggregateGrid 合并视图', () => {
 });
 
 describe('AggregateGrid 状态', () => {
-  it('shows six fixed-height skeletons in the real grid while loading', () => {
+  it('shows six skeletons at the shared card min height while loading', () => {
     const container = mount(
       <MemoryRouter>
         <AggregateGrid {...gridProps({ loading: true })} />
       </MemoryRouter>,
     );
     const loading = container.querySelector('[data-testid="state-loading"]')!;
-    expect(loading.className).toBe('grid items-stretch gap-3 md:grid-cols-2 xl:grid-cols-3');
+    expect(loading.className).toBe(RESOURCE_CARD_GRID_CLASS);
     expect(loading.getAttribute('role')).toBe('status');
     expect(loading.getAttribute('aria-busy')).toBe('true');
     expect(loading.children).toHaveLength(6);
     for (const block of Array.from(loading.children)) {
-      expect(block.className).toContain('h-[var(--sd-card-h)]');
+      expect(block.className).toContain('min-h-[var(--sd-card-min-h)]');
+      expect(block.className).not.toContain('h-[var(--sd-card-h)]');
       expect(block.className).not.toContain('min-h-[180px]');
       expect(block.className).not.toContain('md:min-h-[200px]');
+      expect(block.className).not.toMatch(/h-\[(232|240)px\]/);
     }
     expect(container.querySelector('[data-testid="aggregates-grid"]')).toBeNull();
   });
@@ -849,36 +943,37 @@ describe('AggregateGrid 合并视图错误', () => {
   });
 });
 
-it('shows empty and filtered empty states with their own actions', () => {
-  const onCreate = vi.fn();
+it('shows empty and filtered empty states without duplicate create buttons', () => {
   const empty = mount(
     <MemoryRouter>
-      <AggregateGrid {...gridProps({ onCreate })} />
+      <AggregateGrid {...gridProps()} />
     </MemoryRouter>,
   );
-  expect(empty.querySelector('[data-testid="state-empty"]')).not.toBeNull();
-  click(findButton('新建聚合', empty)!);
-  expect(onCreate).toHaveBeenCalledTimes(1);
-  const onCreateMcp = vi.fn();
+  const emptyState = empty.querySelector('[data-testid="state-empty"]')!;
+  expect(emptyState).not.toBeNull();
+  expect(emptyState.textContent).toContain('还没有聚合。');
+  expect(emptyState.textContent).toContain('点击右上角 +，先选择类型再创建。');
+  expect(emptyState.querySelectorAll('button')).toHaveLength(0);
+  expect(empty.querySelector('[data-testid="action-new-aggregate"]')).toBeNull();
+
   const mcpEmpty = mount(
     <MemoryRouter>
-      <AggregateGrid {...gridProps({ kind: 'mcp', onCreateMcp })} />
+      <AggregateGrid {...gridProps({ kind: 'mcp' })} />
     </MemoryRouter>,
   );
-  expect(mcpEmpty.querySelector('[data-testid="state-mcp-empty"]')?.textContent).toContain(
-    '还没有 MCP 聚合',
-  );
-  click(findButton('新建聚合', mcpEmpty)!);
-  expect(onCreateMcp).toHaveBeenCalledTimes(1);
+  const mcpEmptyState = mcpEmpty.querySelector('[data-testid="state-mcp-empty"]')!;
+  expect(mcpEmptyState.textContent).toContain('还没有 MCP 聚合。');
+  expect(mcpEmptyState.textContent).toContain('点击右上角 + 新建 MCP 聚合。');
+  expect(mcpEmptyState.querySelectorAll('button')).toHaveLength(0);
+  expect(mcpEmpty.querySelector('[data-testid="action-new-aggregate"]')).toBeNull();
+
   const onClearFilters = vi.fn();
   const panel = empty.querySelector('[data-testid="empty-state-panel"]');
   expect(panel).not.toBeNull();
-  expect(panel?.className).toContain('max-w-[640px]');
+  expect(panel?.className).toContain('max-w-[560px]');
   expect(panel?.className).toContain('mx-auto');
-  expect(panel?.parentElement?.className).toContain('justify-center');
-  expect(empty.querySelector('[data-testid="state-empty"] .sd-particles')).not.toBeNull();
-  expect(mcpEmpty.querySelector('[data-testid="empty-state-panel"]')).not.toBeNull();
-  expect(mcpEmpty.querySelector('[data-testid="state-mcp-empty"] .sd-particles')).not.toBeNull();
+  expect(empty.querySelector('.sd-particles')).toBeNull();
+  expect(mcpEmpty.querySelector('.sd-particles')).toBeNull();
 
   const searchedMcp = mount(
     <MemoryRouter>
@@ -886,7 +981,7 @@ it('shows empty and filtered empty states with their own actions', () => {
     </MemoryRouter>,
   );
   expect(searchedMcp.querySelector('[data-testid="empty-state-panel"]')).not.toBeNull();
-  expect(searchedMcp.querySelector('[data-testid="state-mcp-empty"] .sd-particles')).toBeNull();
+  expect(searchedMcp.querySelector('.sd-particles')).toBeNull();
 
   const filtered = mount(
     <MemoryRouter>
@@ -894,7 +989,7 @@ it('shows empty and filtered empty states with their own actions', () => {
     </MemoryRouter>,
   );
   const filteredEmpty = filtered.querySelector('[data-testid="state-filtered-empty"]')!;
-  expect(filteredEmpty.textContent).toContain('没有匹配的聚合');
+  expect(filteredEmpty.textContent).toContain('没有匹配的结果。');
   click(findButton('清除筛选', filtered)!);
   expect(onClearFilters).toHaveBeenCalledTimes(1);
   expect(filteredEmpty.querySelector('a[href="/aggregates"]')?.textContent).toContain(
@@ -1187,63 +1282,6 @@ describe('AggregateCard 复制受保护链接', () => {
   });
 });
 
-describe('AiGatewayDialog 轮换与复制拆分', () => {
-  function aiAggregate(): Aggregate {
-    return aggregate({
-      id: 46,
-      kind: 'ai',
-      slug: 'demo',
-      publicPath: '/cc/demo',
-      config: {},
-      stats: { hasAccessToken: true },
-    });
-  }
-
-  it('只提供复制受保护链接与轮换；轮换不自动复制并显示一次性面板', async () => {
-    secretVault.set(aggregateSecretKey(46), 'old-gateway-token');
-    vi.mocked(api.updateAggregate).mockResolvedValue({} as never);
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    mount(
-      <QueryClientProvider client={queryClient}>
-        <AiGatewayDialog open onOpenChange={vi.fn()} aggregate={aiAggregate()} />
-      </QueryClientProvider>,
-    );
-
-    expect(findButton('复制受保护链接')).toBeTruthy();
-    expect(findButton('轮换并复制')).toBeUndefined();
-    expect(findButton('复制公开地址（不含密钥）')).toBeUndefined();
-
-    click(findButton('轮换')!);
-    const rotateDialog = await findDialog('轮换网关密钥？');
-    expect(rotateDialog.textContent).toContain(
-      '旧密钥立即失效，已分发链接和客户端需要更新；新密钥只显示一次。',
-    );
-    click(findButton('轮换密钥', rotateDialog)!);
-    await waitFor(() => expect(api.updateAggregate).toHaveBeenCalledTimes(1));
-    expect(copyText).not.toHaveBeenCalled();
-
-    const newToken = String(
-      (vi.mocked(api.updateAggregate).mock.calls[0][1] as { accessToken?: string }).accessToken ||
-        '',
-    );
-    expect(newToken).not.toBe('');
-    expect(document.body.innerHTML).not.toContain(newToken);
-    expect(document.body.textContent).not.toContain(newToken);
-    expect(document.body.textContent).toContain('新网关密钥（仅显示一次）');
-    expect(findButton('复制密钥')).toBeTruthy();
-    expect(findButton('复制受保护链接')).toBeTruthy();
-
-    click(findButton('完成')!);
-    const closeDialog = await findDialog('尚未复制，确定关闭？');
-    click(findButton('仍然关闭', closeDialog)!);
-    await waitFor(() => {
-      expect(document.body.textContent).not.toContain('新网关密钥（仅显示一次）');
-    });
-  });
-});
-
 describe('ProfileBaseSection', () => {
   it('keeps the slug read-only and exposes the public path without a token', () => {
     const onName = vi.fn();
@@ -1292,5 +1330,118 @@ describe('BudgetFields label 关联', () => {
     );
     expect(within(container).getByLabelText('启用预算')).toHaveAttribute('id', 'budget-enabled');
     expect(within(container).getByLabelText('硬上限动作')).toHaveAttribute('id', 'budget-hard');
+  });
+});
+
+const subscriptionSummary: SubscriptionSummary = {
+  name: 'sub-a',
+  displayName: '主要订阅',
+  remark: '备注 A',
+  source: 'remote',
+  host: 'example.com',
+  tag: ['标签一'],
+  noCache: false,
+  noFlow: false,
+  mergeSources: '',
+  processCount: 2,
+  enabled: true,
+  hasAccessToken: true,
+  link: { slug: 'sub-a' },
+};
+
+function mountSubscriptionList(
+  overrides: { busyName?: string; link?: JsonObject | null; checks?: JsonObject[] } = {},
+) {
+  const noop = vi.fn();
+  return mount(
+    <SubscriptionList
+      items={[
+        {
+          ...subscriptionSummary,
+          link: overrides.link === undefined ? subscriptionSummary.link : overrides.link,
+        },
+      ]}
+      checks={overrides.checks ?? []}
+      busyName={overrides.busyName ?? ''}
+      onEdit={noop}
+      onLink={noop}
+      onCheck={noop}
+      onDelete={noop}
+      onToggle={noop}
+    />,
+  );
+}
+
+function expectSubscriptionCardSlots(card: HTMLElement): void {
+  expect(card.tagName).toBe('ARTICLE');
+  expect(card.className).toContain('sd-card-paper');
+  for (const text of ['主要订阅', 'example.com', '流程 2', '标签一', '备注 A']) {
+    expect(card.textContent).toContain(text);
+  }
+  // 内部标识只作为路由/回调参数，不在卡片可见文字中出现。
+  expect(card.textContent).not.toContain('sub-a');
+  expect(card.textContent).toContain('正常');
+  expect(card.textContent).toContain('TTFB 120ms');
+  expect(card.querySelector('[role="switch"]')).not.toBeNull();
+  for (const label of ['链接订阅 sub-a', '体检订阅 sub-a', '删除订阅 sub-a', '编辑订阅 sub-a']) {
+    expect(within(card).getByRole('button', { name: label })).toBeTruthy();
+  }
+  expect(within(card).getByRole('link', { name: '打开订阅 sub-a' })).toHaveAttribute(
+    'href',
+    '/sub/sub-a.yaml',
+  );
+}
+
+describe('SubscriptionList 统一卡片', () => {
+  it('uses the shared grid and CardShell slots with named actions', () => {
+    const container = mountSubscriptionList({
+      checks: [{ name: 'sub-a', status: 'ok', statusLabel: '正常', latest: { ttfbMs: 120 } }],
+    });
+    const grid = container.querySelector('[data-testid="subscriptions-grid"]')!;
+    for (const token of RESOURCE_CARD_GRID_CLASS.split(' ')) {
+      expect(grid.classList.contains(token), `栅格包含共享类 ${token}`).toBe(true);
+    }
+    expectSubscriptionCardSlots(
+      container.querySelector<HTMLElement>('[data-testid="subscription-card-sub-a"]')!,
+    );
+  });
+
+  it('disables 体检 while busy and hides 打开 without a public link', () => {
+    const container = mountSubscriptionList({ busyName: 'sub-a', link: null });
+    const card = container.querySelector<HTMLElement>('[data-testid="subscription-card-sub-a"]')!;
+    expect(within(card).getByRole('button', { name: '体检订阅 sub-a' })).toBeDisabled();
+    expect(within(card).queryByRole('link', { name: '打开订阅 sub-a' })).toBeNull();
+    expect(card.textContent).toContain('受保护');
+  });
+
+  it('本地订阅无 host 时显示「本地订阅」，不把内部标识当路径', () => {
+    const noop = vi.fn();
+    const container = mount(
+      <SubscriptionList
+        items={[
+          {
+            ...subscriptionSummary,
+            name: 'sub-local-secret',
+            displayName: '本地节点',
+            source: 'local',
+            host: '',
+            link: null,
+          },
+        ]}
+        checks={[]}
+        busyName=""
+        onEdit={noop}
+        onLink={noop}
+        onCheck={noop}
+        onDelete={noop}
+        onToggle={noop}
+      />,
+    );
+    const card = container.querySelector<HTMLElement>(
+      '[data-testid="subscription-card-sub-local-secret"]',
+    )!;
+    expect(card.textContent).toContain('本地节点');
+    expect(card.textContent).toContain('本地订阅');
+    expect(card.textContent).not.toContain('sub-local-secret');
   });
 });

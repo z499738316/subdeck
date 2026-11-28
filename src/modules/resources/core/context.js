@@ -1,7 +1,39 @@
 // AI 资源上下文（S6-6b-1 自 src/resources.js 搬入）。
 import { aiEndpointInfo, defaultAiEndpoints } from '../../../shared/ai/protocol/index.js';
+import { aiEndpointUnion, aiModelRows } from '../../../shared/ai/models.js';
 import { RULE_TYPE_PROXY, legadoRuleLabel, normalizeRuleType } from '../../../legado-rules.js';
 import { KIND_INFO } from './kind-info.js';
+
+/* 模型摘要：对外名（映射）优先；多模型列「上游名 → 对外名」与总数。 */
+function aiModelSummary(ai) {
+  const rows = aiModelRows(ai);
+  if (rows.length <= 1) return rows[0]?.mappings[0] || ai.model || '未填写';
+  return `${rows
+    .map((row) =>
+      row.mappings.length ? `${row.model || '未命名'} → ${row.mappings.join('/')}` : '未命名',
+    )
+    .join('、')}（共 ${rows.length} 个）`;
+}
+
+/* 端点展示文本：保持旧格式（类型 label + 方法 + 路径），字符串端点按类型名兜底。 */
+function aiEndpointText(item) {
+  if (typeof item === 'string') return item;
+  return `${aiEndpointInfo(item.type)?.label || item.type}（${item.method} ${item.path}）`;
+}
+
+/*
+ * 端点类型行：所有行端点并集（多类型资源不因镜像只含首行而丢类型）；
+ * 无模型时保持旧镜像/协议回退，单模型输出与改造前等价。
+ */
+function aiEndpointSummary(ai) {
+  const union = aiEndpointUnion(ai);
+  if (union.length || aiModelRows(ai).length) return union.map(aiEndpointText).join('、');
+  const endpoints =
+    Array.isArray(ai.endpoints) && ai.endpoints.length
+      ? ai.endpoints
+      : defaultAiEndpoints(ai.protocol);
+  return endpoints.map(aiEndpointText).join('、');
+}
 
 /** 提供给 AI 的当前资源上下文（超长时截断）。 */
 export function buildResourceContext(resource, content, maxChars = 60000) {
@@ -18,18 +50,9 @@ export function buildResourceContext(resource, content, maxChars = 60000) {
     }
   }
   if (resource.kind === 'ai_model' && resource.ai) {
-    const endpoints =
-      Array.isArray(resource.ai.endpoints) && resource.ai.endpoints.length
-        ? resource.ai.endpoints
-        : defaultAiEndpoints(resource.ai.protocol);
     meta.push(
-      `端点类型：${endpoints
-        .map(
-          (item) =>
-            `${aiEndpointInfo(item.type)?.label || item.type}（${item.method} ${item.path}）`,
-        )
-        .join('、')}`,
-      `模型：${resource.ai.model || '未填写'}`,
+      `端点类型：${aiEndpointSummary(resource.ai)}`,
+      `模型：${aiModelSummary(resource.ai)}`,
       `接口地址：${resource.ai.baseUrl || '未填写'}`,
     );
   }

@@ -1,8 +1,10 @@
+import { db as database } from './connection.js';
 import { isPlainObject } from '../shared/object.js';
 import {
   aiBillingUnitCompatible,
   aiDefaultBillingUnit,
   aiDefaultBillingUnitSize,
+  aiEndpointInfo,
   defaultAiEndpoints,
   inferAiModelType,
   normalizeAiAuthMode,
@@ -13,6 +15,7 @@ import {
   ttsResaveReasons,
 } from '../shared/ai/protocol/index.js';
 import { parseAiBudget } from '../shared/ai/budget-config.js';
+import { normalizeAiModelEntry, parseAiModelsColumn } from '../shared/ai/models.js';
 
 /**
  * 解析 ai_endpoints 列。老数据或损坏的 JSON 都按旧 protocol 派生默认端点，
@@ -23,6 +26,7 @@ export function parseAiEndpointList(value) {
   try {
     const list = JSON.parse(value);
     if (!Array.isArray(list) || !list.length) return [];
+    const seenName = new Set();
     return list
       .map((item) => {
         if (!item || typeof item !== 'object') return null;
@@ -30,7 +34,16 @@ export function parseAiEndpointList(value) {
         if (typeResult.error) return null;
         const path = String(item.path ?? '').trim();
         if (!path) return null;
+        const info = aiEndpointInfo(typeResult.value);
+        let name = String(item.name ?? '').trim() || info?.short || typeResult.value;
+        if (seenName.has(name)) {
+          let suffix = 2;
+          while (seenName.has(`${name}-${suffix}`)) suffix += 1;
+          name = `${name}-${suffix}`;
+        }
+        seenName.add(name);
         return {
+          name,
           type: typeResult.value,
           path,
           method: String(item.method || 'POST').toUpperCase(),
@@ -107,6 +120,22 @@ function serializeAiBillingUnitSize(pricing, modelType, unit) {
   return Number.isSafeInteger(size) && size > 0 ? size : aiDefaultBillingUnitSize(modelType, unit);
 }
 
+/*
+ * 持久化 ai_models 列：只写 6 个条目标量字段，不写有效值。
+ * - 提交了 models：按提交值保存（含显式空数组，校验层会拒绝真正提交的空列表）；
+ * - 未提交 models：用旧单模型 ai.model 生成单条，保证新建/旧调用不留空列；
+ * - 都没有：'[]'。
+ */
+export function serializeAiModelsColumn(ai) {
+  if (!ai || typeof ai !== 'object') return '[]';
+  if (Array.isArray(ai.models)) {
+    if (!ai.models.length) return '[]';
+    return JSON.stringify(ai.models.map((item) => normalizeAiModelEntry(item)));
+  }
+  const model = String(ai.model || '').trim();
+  return model ? JSON.stringify([normalizeAiModelEntry({ model })]) : '[]';
+}
+
 function aiRowDerivedFields(row, aiProtocol) {
   const endpoints = parseAiEndpoints(row.ai_endpoints, aiProtocol);
   const storedType = String(row.ai_model_type || '').trim();
@@ -125,12 +154,38 @@ function aiRowDerivedFields(row, aiProtocol) {
   return { endpoints, modelType, unit, unitSize };
 }
 
+/*
+ * 读取 ai_models：按原始条目返回（空字段=继承）。列空/损坏时回退到 ai_model 单条，
+ * 保证未迁移的旧库与旧测试库读取等价；两者都空返回空数组。
+ */
+function parseAiModelsView(row) {
+  const parsed = parseAiModelsColumn(row.ai_models);
+  if (parsed) return parsed;
+  const model = String(row.ai_model || '').trim();
+  return model ? [normalizeAiModelEntry({ model })] : [];
+}
+
+/** 启用密钥计数：1a 起 ai_upstream_keys 是唯一密钥列表（旧 ai_key 仅供回滚）。 */
+function hasEnabledAiKey(resourceId) {
+  try {
+    const row = database
+      .prepare(
+        'SELECT COUNT(*) AS count FROM ai_upstream_keys WHERE resource_id = ? AND enabled = 1',
+      )
+      .get(Number(resourceId));
+    return Number(row?.count || 0) > 0;
+  } catch {
+    return false;
+  }
+}
+
 function aiRowFields(row, aiProtocol, { endpoints, modelType, unit, unitSize }) {
   return {
     protocol: aiProtocol,
     endpoints,
     baseUrl: row.ai_base_url || '',
     model: row.ai_model || '',
+    models: parseAiModelsView(row),
     modelType,
     capabilities: parseAiCapabilities(row.ai_capabilities),
     typeConfig: parseAiJsonObject(row.ai_type_config),
@@ -138,12 +193,13 @@ function aiRowFields(row, aiProtocol, { endpoints, modelType, unit, unitSize }) 
     // 旧库可能残留 x-api-key / bearer / 空值；读取视图统一归一为 auto，
     // 不要求回写数据库，none 保持不变。
     auth: normalizeAiAuthMode(row.ai_auth),
-    allowPrivate: Boolean(row.ai_allow_private),
+    // 2026-11-26 用户口径：AI 上游恒允许本机/局域网；保留列供旧代码/回滚读取，
+    // 读取视图与网关行为不再受历史 ai_allow_private=0 影响。
+    allowPrivate: true,
     thinkingPolicy: row.ai_thinking_policy || 'auto',
-    hasKey: Boolean(row.ai_key),
-    /* D8：预算配置与上游 key 策略只返回管理端；公开网关响应不包含。 */
+    hasKey: hasEnabledAiKey(row.id),
+    /* 资源级预算只读保留（旧数据/回滚）；模型预算随模型行返回。 */
     budget: parseAiBudget(row.ai_budget || ''),
-    keyStrategy: row.ai_key_strategy === 'first' ? 'first' : 'rotate',
     /* 旧行没有列时按未配置读取；这里是唯一返回计费字段的位置，仅管理端使用。 */
     pricing: {
       mode: normalizeBillingMode(row.ai_billing_mode),

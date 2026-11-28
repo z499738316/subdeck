@@ -11,9 +11,9 @@ export function Toolbar({
     <div
       role="toolbar"
       className={cn(
-        'sd-scroll-x flex flex-wrap items-center gap-2 max-lg:flex-nowrap',
+        'sd-scroll-x flex flex-wrap items-center gap-3 max-lg:flex-nowrap',
         sticky &&
-          'sticky top-[calc(var(--layout-appbar)+env(safe-area-inset-top))] z-[var(--z-sticky)] border-b border-border-soft bg-bg/95 py-2 backdrop-blur-none lg:top-[var(--layout-appbar)]',
+          'sticky top-[calc(var(--layout-appbar)+var(--layout-tabbar))] z-[var(--z-sticky)] border-b border-border-soft bg-surface py-2',
         className,
       )}
       {...props}

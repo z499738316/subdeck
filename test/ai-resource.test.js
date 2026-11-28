@@ -188,7 +188,7 @@ test('更新 AI 模型时留空保留密钥，清除密钥必须先选择不需�
   assert.equal(clearWithoutAuth.value.ai.clearKey, true);
 });
 
-test('AI 模型忽略文本内容、来源链接与访问密钥，并警告私网地址', () => {
+test('AI 模型忽略文本内容、来源链接与访问密钥，私网地址不再告警且 allowPrivate 恒 true', () => {
   const normalized = normalizeResourceInput({
     ...baseResource,
     content: 'should be dropped',
@@ -207,7 +207,32 @@ test('AI 模型忽略文本内容、来源链接与访问密钥，并警告私�
   assert.equal(normalized.value.sourceUrl, '');
   assert.equal(normalized.value.accessToken, '');
   assert.equal(normalized.value.sourceAutoUpdate, false);
-  assert.ok(normalized.warnings.some((message) => message.includes('允许访问本机与局域网')));
+  assert.equal(normalized.value.ai.allowPrivate, true);
+  assert.ok(
+    !normalized.warnings.some((message) => message.includes('允许访问本机与局域网')),
+    '不应再提示开启局域网访问',
+  );
+});
+
+test('新建 AI 集群允许 0 模型：models 空数组通过，镜像 model 为空', () => {
+  const normalized = normalizeResourceInput({
+    name: '空模型集群',
+    slug: 'empty-model-cluster',
+    kind: 'ai_model',
+    ai: {
+      baseUrl: 'https://api.example.com/v1',
+      auth: 'auto',
+      apiKey: 'sk-test',
+      models: [],
+    },
+  });
+
+  assert.deepEqual(normalized.errors, []);
+  assert.deepEqual(normalized.value.ai.models, []);
+  assert.equal(normalized.value.ai.model, '');
+  assert.deepEqual(normalized.value.ai.endpoints, []);
+  assert.equal(normalized.value.ai.auth, 'auto');
+  assert.equal(normalized.value.ai.baseUrl, 'https://api.example.com/v1');
 });
 
 test('非 AI 资源不返回 AI 上游配置', () => {
@@ -272,13 +297,16 @@ test('thinkingPolicy 白名单校验，非法值回落 auto 并报错，未提�
 test('端点配置自动填默认路径与方法，并按端点推导协议', () => {
   const result = normalizeAiModelConfig({
     ...baseAi,
-    endpoints: [{ type: 'anthropic' }, { type: 'openai', method: 'get' }],
+    endpoints: [
+      { type: 'anthropic', path: '/v1/messages' },
+      { type: 'openai', method: 'get', path: '/v1/chat/completions' },
+    ],
     apiKey: 'sk-test',
   });
   assert.deepEqual(result.errors, []);
   assert.deepEqual(result.value.endpoints, [
-    { type: 'anthropic', path: '/v1/messages', method: 'POST' },
-    { type: 'openai', path: '/v1/chat/completions', method: 'GET' },
+    { name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' },
+    { name: 'Chat', type: 'openai', path: '/v1/chat/completions', method: 'GET' },
   ]);
   assert.equal(result.value.protocol, 'anthropic');
 
@@ -297,7 +325,7 @@ test('端点配置自动填默认路径与方法，并按端点推导协议', ()
 test('未提供端点时按旧 protocol 派生默认端点', () => {
   const anthropic = normalizeAiModelConfig({ ...baseAi, apiKey: 'sk-test' });
   assert.deepEqual(anthropic.value.endpoints, [
-    { type: 'anthropic', path: '/v1/messages', method: 'POST' },
+    { name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' },
   ]);
 
   const openai = normalizeAiModelConfig({
@@ -307,7 +335,7 @@ test('未提供端点时按旧 protocol 派生默认端点', () => {
     apiKey: 'sk-test',
   });
   assert.deepEqual(openai.value.endpoints, [
-    { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+    { name: 'Chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' },
   ]);
   assert.equal(openai.value.protocol, 'openai');
   assert.equal(openai.value.auth, 'auto');
@@ -318,8 +346,8 @@ test('更新时未提供 endpoints 保留已保存的端点配置', () => {
     ...baseAi,
     hasKey: true,
     endpoints: [
-      { type: 'anthropic', path: '/anthropic/v1/messages', method: 'POST' },
-      { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+      { name: 'Anthropic', type: 'anthropic', path: '/anthropic/v1/messages', method: 'POST' },
+      { name: 'Chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' },
     ],
   };
   const kept = normalizeAiModelConfig({ ...baseAi }, existing);
@@ -333,35 +361,43 @@ function assertEndpointBasicRules() {
     endpoints: [],
     apiKey: 'sk-test',
   });
-  assert.ok(empty.errors.some((message) => message.includes('至少添加一个端点')));
+  // 端点可选（2026-11-26 用户按 new-api 印证）：空数组保存成功，镜像用类型默认端点。
+  assert.deepEqual(empty.errors, []);
+  assert.deepEqual(empty.value.models[0].endpoints, []);
+  assert.deepEqual(empty.value.endpoints, [
+    { name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' },
+  ]);
 
   const duplicated = normalizeAiModelConfig({
     ...baseAi,
-    endpoints: [{ type: 'anthropic' }, { type: 'anthropic', path: '/v1/other' }],
+    endpoints: [
+      { type: 'anthropic', path: '/v1/messages' },
+      { type: 'anthropic', path: '/v1/other' },
+    ],
     apiKey: 'sk-test',
   });
   assert.ok(duplicated.errors.some((message) => message.includes('重复')));
   assert.equal(duplicated.value.endpoints.length, 1);
 
-  // 与 new-api 一致：path 可以写成 anthropic/v1/messages 这样的相对路径。
+  // 1a：路径必须以 / 开头，相对路径拒绝。
   const relative = normalizeAiModelConfig({
     ...baseAi,
     endpoints: [{ type: 'anthropic', path: 'anthropic/v1/messages' }],
     apiKey: 'sk-test',
   });
-  assert.deepEqual(relative.errors, []);
-  assert.equal(relative.value.endpoints[0].path, 'anthropic/v1/messages');
+  assert.ok(relative.errors.includes('端点路径必须以 / 开头'));
 
-  // 自定义类型按路径推导协议：deepseek + anthropic/v1/messages 走 Anthropic。
+  // 自定义路径 + 显式自定义类型可保存（按类型语义走 Anthropic）。
   const custom = normalizeAiModelConfig({
     ...baseAi,
-    endpoints: [{ type: 'deepseek', path: 'anthropic/v1/messages' }],
+    endpoints: [{ type: 'deepseek', path: '/anthropic/v1/messages' }],
     apiKey: 'sk-test',
   });
   assert.deepEqual(custom.errors, []);
   assert.deepEqual(custom.value.endpoints[0], {
+    name: 'deepseek',
     type: 'deepseek',
-    path: 'anthropic/v1/messages',
+    path: '/anthropic/v1/messages',
     method: 'POST',
   });
   assert.equal(custom.value.protocol, 'anthropic');
@@ -400,14 +436,14 @@ function assertEndpointRejectionRules() {
     endpoints: [{ type: 'gemini', path: '/v1beta/models/gemini:generateContent' }],
     apiKey: 'sk-test',
   });
-  assert.ok(unknown.errors.some((message) => message.includes('无法判断协议')));
+  assert.ok(unknown.errors.some((message) => message.includes('未知端点类型')))
 
   const absolute = normalizeAiModelConfig({
     ...baseAi,
     endpoints: [{ type: 'anthropic', path: 'https://api.deepseek.com/anthropic/v1/messages' }],
     apiKey: 'sk-test',
   });
-  assert.ok(absolute.errors.some((message) => message.includes('协议')));
+  assert.ok(absolute.errors.some((message) => message.includes('路径必须以 / 开头')));
 
   const protocolRelative = normalizeAiModelConfig({
     ...baseAi,
@@ -431,7 +467,7 @@ function assertEndpointRejectionRules() {
   assert.ok(query.errors.some((message) => message.includes('查询串')));
 }
 
-test('端点配置接受相对路径与自定义类型，拒绝空数组、重复类型与非法路径', () => {
+test('端点配置接受相对路径、自定义类型与空数组，拒绝重复类型与非法路径', () => {
   assertEndpointBasicRules();
   assertEndpointRejectionRules();
 });
@@ -439,7 +475,7 @@ test('端点配置接受相对路径与自定义类型，拒绝空数组、重�
 test('端点请求方法只接受 POST / GET，非法值回落默认值', () => {
   const result = normalizeAiModelConfig({
     ...baseAi,
-    endpoints: [{ type: 'anthropic', method: 'delete' }],
+    endpoints: [{ type: 'anthropic', path: '/v1/messages', method: 'delete' }],
     apiKey: 'sk-test',
   });
   assert.ok(result.errors.some((message) => message.includes('POST / GET')));
@@ -500,19 +536,24 @@ function assertLegacyEndpointMigration({ legacy, explicit, explicitBefore }) {
     .get(legacy.id);
   assert.equal(row.ai_base_url, 'https://api.deepseek.com');
   assert.deepEqual(JSON.parse(row.ai_endpoints), [
-    { type: 'anthropic', path: '/anthropic/v1/messages', method: 'POST' },
+    { name: 'Anthropic', type: 'anthropic', path: '/anthropic/v1/messages', method: 'POST' },
   ]);
+  // 显式端点保留 path/method；新的端点契约要求 name，迁移时按内置短名补齐一次。
   assert.deepEqual(
-    db.prepare('SELECT ai_endpoints, ai_base_url FROM resources WHERE id = ?').get(explicit.id),
-    explicitBefore
+    JSON.parse(
+      db.prepare('SELECT ai_endpoints FROM resources WHERE id = ?').get(explicit.id).ai_endpoints,
+    ),
+    [{ name: 'Anthropic', type: 'anthropic', path: 'anthropic/v1/messages', method: 'POST' }],
   );
+  assert.equal(explicitBefore.ai_base_url, 'https://api.deepseek.com');
 
-  // 幂等：路径已完整时再次执行不改变结果。
+  // 幂等：第二次启动不得再改写 baseUrl 或剥离端点 name。
   migrateAiEndpoints();
   const again = db
     .prepare('SELECT ai_endpoints, ai_base_url FROM resources WHERE id = ?')
     .get(legacy.id);
-  assert.deepEqual(again, row);
+  assert.equal(again.ai_base_url, row.ai_base_url);
+  assert.deepEqual(JSON.parse(again.ai_endpoints), JSON.parse(row.ai_endpoints));
 }
 
 test('启动迁移把旧 base 路径折进端点，base 收敛为 origin', () => {
@@ -521,8 +562,8 @@ test('启动迁移把旧 base 路径折进端点，base 收敛为 origin', () =>
 
 test('启动迁移保留自定义端点类型', () => {
   const endpoints = [
-    { type: 'deepseek', path: 'anthropic/v1/messages', method: 'POST' },
-    { type: 'openrouter', path: '/v1/chat/completions', method: 'POST' },
+    { name: 'deepseek', type: 'deepseek', path: 'anthropic/v1/messages', method: 'POST' },
+    { name: 'openrouter', type: 'openrouter', path: '/v1/chat/completions', method: 'POST' },
   ];
   const custom = insertResource({
     name: '自定义端点上游',
@@ -552,7 +593,15 @@ test('启动迁移保留自定义端点类型', () => {
     .prepare('SELECT ai_endpoints, ai_base_url FROM resources WHERE id = ?')
     .get(custom.id);
   assert.equal(row.ai_base_url, 'https://api.deepseek.com');
-  assert.deepEqual(JSON.parse(row.ai_endpoints), endpoints);
+  // 该迁移只折路径，name 由 migrateAiModels 在启动序列中补齐（见 ai-models-data 迁移用例）。
+  assert.deepEqual(
+    JSON.parse(row.ai_endpoints).map((item) => item.type),
+    ['deepseek', 'openrouter']
+  );
+  assert.deepEqual(
+    JSON.parse(row.ai_endpoints).map((item) => item.path),
+    ['anthropic/v1/messages', '/v1/chat/completions']
+  );
 });
 
 test('归一化后的端点会随资源一起写入 value.ai', () => {
@@ -569,8 +618,8 @@ test('归一化后的端点会随资源一起写入 value.ai', () => {
   });
   assert.deepEqual(resource.errors, []);
   assert.deepEqual(resource.value.ai.endpoints, [
-    { type: 'anthropic', path: '/anthropic/v1/messages', method: 'POST' },
-    { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+    { name: 'Anthropic', type: 'anthropic', path: '/anthropic/v1/messages', method: 'POST' },
+    { name: 'Chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' },
   ]);
 });
 
@@ -692,7 +741,7 @@ test('读取归一：库中旧值 / 空值 / NULL / 未知值返回 auto，none 
   assert.equal(read.ai.pricing.request, 0.5);
   assert.equal(read.ai.pricing.multiplier, 2);
   assert.deepEqual(read.ai.endpoints, [
-    { type: 'anthropic', path: '/v1/messages', method: 'POST' },
+    { name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' },
   ]);
   assert.equal(rawAiAuth(resource.id), 'bearer', '读取归一不应回写数据库');
 });

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { CardIconAction } from '@/components/common/card-frame';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
@@ -55,10 +56,10 @@ function SubscriptionContent({ data }: { data: SubscriptionChecksView }) {
         <SubscriptionCheckTable items={data.items} />
       ) : (
         <EmptyState
-          title="暂无代理订阅"
-          description="代理订阅在聚合配置中维护；这里只展示体检结果和健康概览。"
+          title="暂无代理订阅。"
+          description="点击右上角 + 新建代理订阅；编辑在聚合配置中维护。"
           primary={
-            <Button asChild size="sm">
+            <Button asChild size="sm" variant="secondary">
               <Link to="/aggregates?kind=substore">前往聚合配置</Link>
             </Button>
           }
@@ -73,6 +74,8 @@ export function SubscriptionChecksPanel() {
     queryKey: queryKeys.subscriptionChecks,
     queryFn: () => api.subscriptionChecks(),
     retry: false,
+    // 与资源页订阅 Query 同缓存；避免面板挂载时把刚取到的数据判为过期再请求一次。
+    staleTime: 60_000,
   });
   const data = query.data ? normalizeSubscriptionChecks(query.data) : null;
   return (
@@ -84,17 +87,15 @@ export function SubscriptionChecksPanel() {
           : '只读概览'
       }
       actions={
-        <Button
-          size="sm"
+        <CardIconAction
+          label="刷新代理订阅体检"
+          hint="刷新"
+          icon={RefreshCw}
           variant="secondary"
-          data-testid="action-refresh-subscription-checks"
           loading={query.isFetching}
-          loadingLabel="刷新中…"
           onClick={() => void query.refetch()}
-        >
-          <RefreshCw aria-hidden className="size-3.5" />
-          刷新
-        </Button>
+          testId="action-refresh-subscription-checks"
+        />
       }
     >
       <div data-testid="subscription-checks-panel">

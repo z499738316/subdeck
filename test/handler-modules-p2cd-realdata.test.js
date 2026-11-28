@@ -73,6 +73,9 @@ function dbCounts() {
   const count = (table) => Number(instance.query.get(`SELECT COUNT(*) AS n FROM ${table}`).n);
   return {
     resources: count('resources'),
+    visibleResources: Number(
+      instance.query.get('SELECT COUNT(*) AS n FROM resources WHERE merged_into IS NULL').n,
+    ),
     aggregates: count('aggregates'),
     resourceVersions: count('resource_versions'),
     aggregateVersions: count('aggregate_versions'),
@@ -124,8 +127,20 @@ before(async () => {
   real = await startRealCopyInstance();
   assert.ok(real, '设置环境变量后必须能启动真库副本');
   instance = real.instance;
-  initial = real.initialCounts;
+  initial = { ...real.initialCounts };
   tempDataDir = instance.dataDir;
+  // 2.6.0 启动迁移：旧聚合 8 → 自动单资源聚合后 17；同 base URL 的 AI 资源合并为 1 个集群；
+  // settings 写入 publish_conversion_v1 与 ai_base_url_merge_v1 各 1 行。隔离/CRUD 基线必须
+  // 取迁移后的实库计数（母本预迁移形状由 real.initialCounts 断言）。
+  Object.assign(initial, {
+    resources: dbCounts().resources,
+    visibleResources: dbCounts().visibleResources,
+    aggregates: dbCounts().aggregates,
+    visibleAggregates: Number(
+      instance.query.get('SELECT COUNT(*) AS n FROM aggregates WHERE hidden = 0').n,
+    ),
+    settings: dbCounts().settings,
+  });
 });
 
 after(async () => {
@@ -162,23 +177,36 @@ test('真库基线分布与 master 只读约束', { skip }, () => {
   assert.ok(real.adminUsername.length >= 3, '管理员用户名必须从临时 DB 读取');
 
   const counts = dbCounts();
-  assert.equal(counts.resources, 20);
+  const autoSingle = Number(
+    instance.query.get("SELECT COUNT(*) AS n FROM aggregates WHERE name LIKE '% · 单资源'").n,
+  );
+  // 20 个旧资源 + 1 个 AI 集群（fixture 中 9 个同 base URL 的 AI 资源合并）；旧资源归档不删。
+  assert.equal(counts.resources, 21);
+  assert.equal(
+    Number(
+      instance.query.get('SELECT COUNT(*) AS n FROM resources WHERE merged_into IS NOT NULL').n,
+    ),
+    9,
+    '合并后归档的旧 AI 资源数',
+  );
   assert.equal(counts.resourceVersions, 7);
   assert.equal(counts.aggregateVersions, 0);
-  assert.equal(counts.settings, 17);
-  assert.equal(initial.resources, 20);
+  // 17 行设置 + 发布转换 marker + AI base URL 合并 marker（2.6.0 启动迁移各写 1 行）。
+  assert.equal(counts.settings, 19);
+  assert.equal(real.initialCounts.aggregates, 8, '母本预迁移聚合数（fixture p0-2026-11-09）');
+  assert.equal(autoSingle, 9, '迁移自动创建的单资源聚合数（fixture 来源）');
+  assert.equal(counts.aggregates, real.initialCounts.aggregates + autoSingle);
+  assert.equal(initial.resources, 21);
   assert.equal(initial.resourceVersions, 7);
   assert.equal(initial.aggregateVersions, 0);
-  assert.equal(initial.settings, 17);
+  assert.equal(initial.settings, counts.settings);
+  assert.equal(initial.aggregates, counts.aggregates, '聚合基线必须取启动迁移后的实库计数');
   assert.ok(initial.visibleAggregates <= initial.aggregates);
   assert.equal(
     initial.visibleAggregates,
     Number(instance.query.get('SELECT COUNT(*) AS n FROM aggregates WHERE hidden = 0').n),
     'visibleAggregates 与临时库 hidden=0 计数一致',
   );
-  if (initial.aggregates === initial.visibleAggregates) {
-    assert.equal(initial.visibleAggregates, 8, '无隐藏行时聚合列表为 8');
-  }
 });
 
 test('真库副本启动前已关闭资源自动同步与通知渠道', { skip }, (t) => {
@@ -196,7 +224,11 @@ test('真库副本启动前已关闭资源自动同步与通知渠道', { skip }
     'notification_channels.enabled 必须全部为 0',
   );
   assert.equal(isolation.familyServices.writes, 0, 'family_services 只记录计数，不做写入');
-  assert.equal(dbCounts().settings, 17, 'settings 行数保持 17（不新增/修改 settings 行）');
+  assert.equal(
+    dbCounts().settings,
+    initial.settings,
+    'settings 行数保持启动迁移后基线（隔离写不得新增/修改 settings 行）',
+  );
   t.diagnostic(
     `隔离写证据：resources ${isolation.resources.updated} 行 source_auto_update=0（剩余启用 ${isolation.resources.autoUpdateEnabledAfter}）；` +
       `notification_channels ${isolation.notificationChannels.updated}/${isolation.notificationChannels.total} 行 enabled=0；` +
@@ -243,15 +275,20 @@ async function expectResourceVersionPagination(row) {
   return firstPageItems;
 }
 
-test('20 个真实资源逐个详情与版本分页一致', { skip }, async () => {
+test('21 个真实资源（含归档）逐个详情一致，列表只含未归档资源', { skip }, async () => {
   const rows = instance.query.all('SELECT id, slug, name, kind FROM resources ORDER BY id');
-  assert.equal(rows.length, 20);
+  assert.equal(rows.length, 21);
+  const visible = instance.query.all(
+    'SELECT id, slug, name, kind FROM resources WHERE merged_into IS NULL ORDER BY id',
+  );
+  assert.equal(visible.length, 12);
   const list = await instance.request('/api/resources');
   expectJson(list, 200, 'GET /api/resources');
   const listed = list.body.items.map((item) => item.id).sort((a, b) => a - b);
   assert.deepEqual(
     listed,
-    rows.map((row) => row.id).sort((a, b) => a - b),
+    visible.map((row) => row.id).sort((a, b) => a - b),
+    '列表只含未归档资源',
   );
 
   let diffProbe = null;
@@ -272,7 +309,7 @@ test('20 个真实资源逐个详情与版本分页一致', { skip }, async () =
   assert.equal(diff.body.to.id, newer.id);
 });
 
-test('复制真实资源后列表 21、版本 +1，删除后 20/7 且真实行不变', { skip }, async () => {
+test('复制真实资源后列表 13、版本 +1，删除后 12/7 且真实行不变', { skip }, async () => {
   const row = instance.query.get(
     "SELECT id, kind FROM resources WHERE kind = 'rules' ORDER BY id LIMIT 1",
   );
@@ -295,7 +332,7 @@ test('复制真实资源后列表 21、版本 +1，删除后 20/7 且真实行�
 
   const listAfter = await instance.request('/api/resources');
   expectJson(listAfter, 200, 'GET /api/resources 复制后');
-  assert.equal(listAfter.body.items.length, 21);
+  assert.equal(listAfter.body.items.length, 13);
   assert.equal(dbCounts().resourceVersions, versionsBefore + 1);
 
   const readCopy = await instance.request(`/api/resources/${copyId}`);
@@ -307,14 +344,19 @@ test('复制真实资源后列表 21、版本 +1，删除后 20/7 且真实行�
 
   const listRestored = await instance.request('/api/resources');
   expectJson(listRestored, 200, 'GET /api/resources 删除复制体后');
-  assert.equal(listRestored.body.items.length, 20);
+  assert.equal(listRestored.body.items.length, 12);
   assert.equal(dbCounts().resourceVersions, versionsBefore);
   assert.equal(rowFingerprint(row.id), fingerprint, '真实资源行哈希必须不变');
 });
 
 test('聚合列表排除 hidden、详情按 ID 可读；无 profile 时记录限制', { skip }, async (t) => {
-  const rows = instance.query.all('SELECT id, hidden, kind, config FROM aggregates ORDER BY id');
-  assert.equal(rows.length, 8);
+  const rows = instance.query.all(
+    'SELECT id, name, hidden, kind, config FROM aggregates ORDER BY id',
+  );
+  // 2.6.0 启动迁移：8 个旧聚合 + 9 个自动单资源聚合（见「真库基线分布」），不得丢失旧聚合。
+  const autoSingle = rows.filter((row) => String(row.name).endsWith(' · 单资源')).length;
+  assert.equal(autoSingle, 9, '自动单资源聚合数');
+  assert.equal(rows.length, real.initialCounts.aggregates + autoSingle);
   const visibleIds = rows.filter((row) => Number(row.hidden) === 0).map((row) => row.id);
 
   const list = await instance.request('/api/aggregates');
@@ -471,7 +513,12 @@ async function readAndUpdateProfile(resourceId, profileId, revision) {
     new RegExp(`attachment; filename="${prefix}profile\\.yaml"`),
   );
   assert.equal(Number(download.headers['content-length']), download.buffer.length);
-  assert.ok(download.text.includes(`${prefix}rules`), '合成下载内容必须引用合成资源');
+  // 2.6.0 profile rule-provider 使用 profile 自有路径/token，不再拼接资源直链。
+  assert.ok(
+    download.text.includes(`/profile/${prefix}profile/rule/`),
+    '合成下载内容必须引用 profile 自有 provider 路径',
+  );
+  assert.equal(download.text.includes(`${prefix}rules`), false, '下载内容不得出现资源直链/slug');
 
   const versions1 = await instance.request(`/api/aggregates/${profileId}/profile/versions`);
   expectJson(versions1, 200, 'GET profile/versions 初版');
@@ -530,7 +577,10 @@ async function deleteSyntheticResourceAndVerify(resourceId, baseline) {
   createdResources.delete(resourceId);
 
   expectBaseline(dbCounts(), '恢复后');
-  assert.equal((await instance.request('/api/resources')).body.items.length, baseline.resources);
+  assert.equal(
+    (await instance.request('/api/resources')).body.items.length,
+    baseline.visibleResources,
+  );
   const leftovers = prefixLeftovers();
   assert.equal(leftovers.resources, 0);
   assert.equal(leftovers.aggregates, 0);

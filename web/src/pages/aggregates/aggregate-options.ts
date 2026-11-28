@@ -7,6 +7,7 @@ export const AGGREGATE_KINDS: AggregateKind[] = [
   'rules',
   'tvbox',
   'book_source',
+  'file',
   'ai',
   'profile',
 ];
@@ -16,7 +17,8 @@ export const KIND_LABELS: Record<AggregateKind, string> = {
   rules: '规则',
   tvbox: 'TVBox',
   book_source: '书源',
-  ai: 'AI 网关',
+  file: '文件',
+  ai: 'AI 聚合',
   profile: '整包配置',
 };
 
@@ -25,9 +27,29 @@ export const KIND_DESCRIPTIONS: Record<AggregateKind, string> = {
   rules: '把规则资源合并成 mihomo / sing-box / AdGuard 规则集。',
   tvbox: '合并 TVBox 多仓与单配置，输出统一配置。',
   book_source: '合并书源合集，按健康状态过滤后输出 Legado 订阅。',
-  ai: '把 AI 模型组合成带密钥、故障转移与预算的网关。',
+  file: '把 OPML 或 raw 资源发布成一个公开文件。',
+  ai: '一个地址接入多类 AI 模型，带密钥、故障转移与预算。',
   profile: '生成完整 mihomo / Nikki 配置，含订阅、规则集、策略组。',
 };
+
+/** 用户可见类型名：AI/文件/整包不再叠加「聚合」后缀。 */
+export function aggregateTypeName(kind: AggregateKind): string {
+  if (kind === 'ai') return 'AI 聚合';
+  if (kind === 'file') return '文件聚合';
+  if (kind === 'tvbox') return 'TVBox 聚合';
+  if (kind === 'profile') return '整包配置';
+  return `${KIND_LABELS[kind]}聚合`;
+}
+
+/** 文件聚合格式；与资源 kind 的映射见 fileResourceKind。 */
+export const FILE_FORMATS = [
+  { value: 'opml', label: 'OPML', description: '合并 OPML 订阅，输出 .xml' },
+  { value: 'raw', label: 'raw', description: '拼接通用文本，输出 .txt' },
+] as const;
+
+export type FileFormat = (typeof FILE_FORMATS)[number]['value'];
+export const FILE_FORMAT_VALUES: FileFormat[] = FILE_FORMATS.map((item) => item.value);
+export const FILE_FORMAT_LABELS: Record<FileFormat, string> = { opml: 'OPML', raw: 'raw' };
 
 export const RULE_TYPE_LABELS: Record<string, string> = {
   proxy: '代理规则',
@@ -40,22 +62,6 @@ export const BEHAVIOR_LABELS: Record<string, string> = {
   domain: 'domain',
   ipcidr: 'ipcidr',
 };
-
-export const AI_SCENES = [
-  { value: 'chat', label: '对话网关', types: ['chat'] },
-  { value: 'embedding', label: '向量网关', types: ['embedding'] },
-  { value: 'rerank', label: '重排网关', types: ['rerank'] },
-  { value: 'speech', label: '语音网关', types: ['tts', 'asr'] },
-  { value: 'image', label: '图像网关', types: ['image'] },
-  { value: 'video', label: '视频网关', types: ['video'] },
-  { value: 'moderation', label: '审核网关', types: ['moderation'] },
-];
-
-export const AI_STRATEGIES = [
-  { value: 'first', label: '首个生效', hint: '优先第 1 个模型，失败后按顺序切换。' },
-  { value: 'weighted', label: '权重', hint: '按权重随机分配请求。' },
-  { value: 'normal', label: '常规', hint: '按客户端请求的模型名精确匹配。' },
-];
 
 export const AGGREGATE_POLICIES = ['🚀 节点选择', '♻️ 自动选择', '🎯 全球直连', 'DIRECT', 'REJECT'];
 

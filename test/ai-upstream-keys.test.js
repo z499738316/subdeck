@@ -1,3 +1,9 @@
+/*
+ * P1a 1a 上游密钥有序列表（01 §3.4 / AC-1a-06）：
+ * - ai_upstream_keys 是唯一密钥列表；原默认密钥迁移为第一行；
+ * - sort ASC, id ASC 取第一个启用；最多尝试 3 个；冷却跳过；
+ * - 启停/增删改/排序；上限 10；最后一个启用密钥保护；无默认/权重/策略。
+ */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,32 +13,28 @@ import test from 'node:test';
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-upstream-keys-test-'));
 process.env.DATA_DIR = dataDir;
 
-const {
-  db,
-  findResourceById,
-  insertResource,
-} = await import('../src/db.js');
-const { encryptSecret } = await import('../src/infra/crypto.js');
+const { db, insertResource } = await import('../src/db.js');
+const { encryptSecret, decryptSecret } = await import('../src/infra/crypto.js');
 const {
   AI_UPSTREAM_KEY_MAX,
   AI_UPSTREAM_KEY_MAX_ATTEMPTS,
-  UPSTREAM_KEY_COOLDOWNS,
   createUpstreamKey,
   deleteUpstreamKey,
-  hasEnabledExtraKeys,
+  hasEnabledKey,
   listUpstreamKeys,
   markUpstreamKeyFailure,
   markUpstreamKeySuccess,
+  orderUpstreamKeys,
   resetUpstreamKeyState,
   selectUpstreamKeys,
   updateUpstreamKey,
 } = await import('../src/modules/ai-gateway/upstream-keys.js');
+const { migrateAiUpstreamKeys } = await import('../src/db/migrations/ai-upstream-keys.js');
 
-const DEFAULT_KEY = 'sk-default-upstream-key-0001';
 let sequence = 0;
 let keyCounter = 0;
 
-function makeModel(name = '多 key 模型') {
+function makeModel({ withKey = true, name = '有序密钥模型' } = {}) {
   sequence += 1;
   return insertResource({
     slug: `upstream-key-model-${sequence}`,
@@ -47,18 +49,11 @@ function makeModel(name = '多 key 模型') {
       protocol: 'anthropic',
       baseUrl: 'https://api.anthropic.com',
       model: 'claude-test',
-      auth: 'bearer',
-      allowPrivate: false,
+      auth: 'auto',
     },
-    aiKeyCipher: encryptSecret(DEFAULT_KEY),
+    ...(withKey ? { aiKeyCipher: encryptSecret(`sk-default-${sequence}-0001`) } : {}),
     enabled: true,
   });
-}
-
-function makeModelWithoutDefaultKey(name = '仅额外 key 模型') {
-  const model = makeModel(name);
-  db.prepare('UPDATE resources SET ai_key = ? WHERE id = ?').run('', model.id);
-  return findResourceById(model.id);
 }
 
 function addKey(model, name, overrides = {}) {
@@ -66,9 +61,18 @@ function addKey(model, name, overrides = {}) {
   return createUpstreamKey(model.id, {
     name,
     key: `sk-extra-key-${keyCounter}-0002`,
-    weight: 10,
     ...overrides,
   });
+}
+
+function expectHttpError(fn, status, label) {
+  try {
+    fn();
+  } catch (error) {
+    assert.equal(error.status, status, label);
+    return error;
+  }
+  assert.fail(`${label} 未抛错`);
 }
 
 test.beforeEach(() => {
@@ -86,226 +90,129 @@ test.after(() => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-test('新增/列表：密钥加密落库，接口只返回掩码和前缀', () => {
+test('新资源提交的密钥同步为第一行：加密落库、列表只返回掩码、无默认/权重/策略', () => {
   const model = makeModel();
-  const created = addKey(model, '主备用');
-
-  const raw = db
-    .prepare('SELECT * FROM ai_upstream_keys WHERE id = ?')
-    .get(created.id);
-  assert.ok(raw.key_cipher);
-  assert.ok(!raw.key_cipher.includes('sk-extra-主备用'));
-  assert.ok(raw.key_prefix.startsWith('sk-'));
-  assert.ok(raw.key_prefix.includes('…'));
-
   const list = listUpstreamKeys(model.id);
   assert.equal(list.max, AI_UPSTREAM_KEY_MAX);
-  assert.equal(list.strategy, 'rotate');
-  assert.equal(list.count, 2);
-  assert.equal(list.defaultKey.set, true);
-  assert.equal(list.defaultKey.isDefault, true);
-  assert.ok(list.defaultKey.mask.includes('…'));
+  assert.equal(list.count, 1);
+  assert.equal(list.enabledCount, 1);
   assert.equal(list.items.length, 1);
-  assert.equal(list.items[0].name, '主备用');
+  assert.equal(list.items[0].name, '密钥 1');
   assert.equal(list.items[0].enabled, true);
-  assert.equal(list.items[0].weight, 10);
+  assert.equal(list.items[0].sort, 0);
+  assert.equal(list.defaultKey, undefined);
+  assert.equal(list.strategy, undefined);
+  assert.equal(list.items[0].weight, undefined);
   assert.ok(list.items[0].mask.includes('…'));
-
-  const serialized = JSON.stringify(list);
-  assert.ok(!serialized.includes(DEFAULT_KEY));
-  assert.ok(!serialized.includes('sk-extra-主备用'));
-  assert.ok(!serialized.includes(raw.key_cipher.split(':').pop()));
-
-  // 没有额外 key 时，列表只返回默认 key，且 hasEnabledExtraKeys=false。
-  assert.equal(hasEnabledExtraKeys(model.id), true);
-  deleteUpstreamKey(model.id, created.id);
-  assert.equal(hasEnabledExtraKeys(model.id), false);
-  assert.equal(listUpstreamKeys(model.id).items.length, 0);
-  assert.equal(listUpstreamKeys(model.id).count, 1);
+  const raw = db.prepare('SELECT * FROM ai_upstream_keys WHERE id = ?').get(list.items[0].id);
+  assert.ok(raw.key_cipher);
+  assert.ok(!raw.key_cipher.includes('sk-default'));
+  assert.ok(decryptSecret(raw.key_cipher).startsWith('sk-default'));
 });
 
-test('上限 10 个（含默认 key），第 11 个拒绝；名称/密钥校验', () => {
+test('新增追加到末尾；上限 10；超出拒绝', () => {
   const model = makeModel();
-  for (let index = 0; index < AI_UPSTREAM_KEY_MAX - 1; index += 1) {
-    addKey(model, `key-${index}`);
-  }
+  const first = addKey(model, 'a');
+  const second = addKey(model, 'b');
+  assert.deepEqual([first.sort, second.sort], [1, 2]);
+  for (let index = 3; index <= AI_UPSTREAM_KEY_MAX - 1; index += 1) addKey(model, `k${index}`);
   assert.equal(listUpstreamKeys(model.id).count, AI_UPSTREAM_KEY_MAX);
-
-  assert.throws(
-    () => addKey(model, 'overflow'),
-    (error) => error.status === 400 && error.extra?.code === 'too_many_upstream_keys'
-  );
-
-  assert.throws(
-    () => createUpstreamKey(model.id, { name: '', key: 'sk-x' }),
-    (error) => error.status === 400 && error.extra?.code === 'invalid_upstream_key'
-  );
-  assert.throws(
-    () => createUpstreamKey(model.id, { name: '空白 key', key: 'sk has space' }),
-    (error) => error.status === 400
-  );
-  assert.throws(
-    () => createUpstreamKey(model.id, { name: '无 key' }),
-    (error) => error.status === 400
-  );
-  assert.throws(
-    () => createUpstreamKey(99999, { name: '不存在', key: 'sk-x' }),
-    (error) => error.status === 404
-  );
+  expectHttpError(() => addKey(model, 'over'), 400, '超过上限');
 });
 
-test('编辑：可改名称/权重/启停，留空 key 保留旧密钥；换 key 清除冷却', () => {
+test('选择顺序：sort ASC, id ASC 第一个启用优先；停用跳过；最多 3 个', () => {
   const model = makeModel();
-  const key = addKey(model, '待编辑');
-
-  // 先制造一次冷却，验证换 key 后冷却/失败计数清零。
-  const entries = selectUpstreamKeys(findResourceById(model.id));
-  const target = entries.find((entry) => entry.id === key.id);
-  markUpstreamKeyFailure(model.id, target, 401);
-  const coolingRow = db
-    .prepare('SELECT * FROM ai_upstream_keys WHERE id = ?')
-    .get(key.id);
-  assert.ok(coolingRow.cooldown_until);
-  assert.equal(coolingRow.last_error_code, '401');
-
-  const updated = updateUpstreamKey(model.id, key.id, {
-    name: '已改名',
-    weight: 5,
-    enabled: false,
-  });
-  assert.equal(updated.name, '已改名');
-  assert.equal(updated.weight, 5);
-  assert.equal(updated.enabled, false);
-
-  // 禁用后不再参与选择。
-  const afterDisable = selectUpstreamKeys(findResourceById(model.id));
-  assert.ok(!afterDisable.some((entry) => entry.id === key.id));
-
-  const newKey = 'sk-extra-replaced-0003';
-  const replaced = updateUpstreamKey(model.id, key.id, {
-    key: newKey,
-    enabled: true,
-    name: '换 key',
-  });
-  assert.equal(replaced.failureCount, 0);
-  assert.equal(replaced.cooldownUntil, '');
-  const rawAfter = db
-    .prepare('SELECT * FROM ai_upstream_keys WHERE id = ?')
-    .get(key.id);
-  assert.ok(!rawAfter.key_cipher.includes(newKey));
-  assert.ok(rawAfter.key_prefix.includes('…'));
-  assert.ok(hasEnabledExtraKeys(model.id));
-
-  assert.throws(
-    () => updateUpstreamKey(model.id, 99999, { name: '不存在' }),
-    (error) => error.status === 404
-  );
-  assert.throws(
-    () => updateUpstreamKey(model.id, key.id, { weight: 0 }),
-    (error) => error.status === 400
-  );
-});
-
-test('选择策略：rotate 连续请求首个 key 不同，first 固定默认 key，最多尝试 3 个', () => {
-  const model = makeModel();
-  addKey(model, 'A');
-  addKey(model, 'B');
-  addKey(model, 'C');
-  addKey(model, 'D');
-  const resource = findResourceById(model.id);
-
-  const first = selectUpstreamKeys(resource);
-  const second = selectUpstreamKeys(resource);
-  const third = selectUpstreamKeys(resource);
-  assert.notEqual(first[0].id, second[0].id);
-  assert.notEqual(second[0].id, third[0].id);
-  assert.equal(first.length, AI_UPSTREAM_KEY_MAX_ATTEMPTS);
-
-  // first：默认 key 永远第一（存在且未冷却）。
-  const firstPolicy = selectUpstreamKeys(
-    findResourceById(model.id),
-    { strategy: 'first' }
-  );
-  assert.equal(firstPolicy[0].id, 'default');
-  assert.equal(firstPolicy.length, AI_UPSTREAM_KEY_MAX_ATTEMPTS);
-
-  // 所有 key 都进入候选，但每次最多 3 个。
-  const selected = new Set(first.map((entry) => entry.id));
-  assert.ok(selected.has('default'));
-});
-
-test('冷却时长：401/403 300s、429 30s、5xx/超时 15s；全部冷却返回空', () => {
-  const model = makeModel();
-  const authKey = addKey(model, 'auth');
-  const rateKey = addKey(model, 'rate');
-  const serverKey = addKey(model, 'server');
-
-  const started = Date.parse('2026-11-07T00:00:00Z');
-  markUpstreamKeyFailure(model.id, { id: authKey.id }, 401, started);
-  markUpstreamKeyFailure(model.id, { id: rateKey.id }, 429, started);
-  markUpstreamKeyFailure(model.id, { id: serverKey.id }, 500, started);
-  markUpstreamKeyFailure(model.id, { id: 'default', isDefault: true }, 0, started);
-
-  const rowOf = (id) =>
-    db
-      .prepare('SELECT cooldown_until FROM ai_upstream_keys WHERE id = ?')
-      .get(id);
-  assert.equal(
-    Date.parse(rowOf(authKey.id).cooldown_until) - started,
-    UPSTREAM_KEY_COOLDOWNS.auth
-  );
-  assert.equal(
-    Date.parse(rowOf(rateKey.id).cooldown_until) - started,
-    UPSTREAM_KEY_COOLDOWNS.rateLimit
-  );
-  assert.equal(
-    Date.parse(rowOf(serverKey.id).cooldown_until) - started,
-    UPSTREAM_KEY_COOLDOWNS.unavailable
-  );
-
-  // 全部冷却：返回 []，由网关跳过该模型走既有故障转移。
+  const a = addKey(model, 'a');
+  const b = addKey(model, 'b');
+  const c = addKey(model, 'c');
+  const d = addKey(model, 'd');
+  let entries = selectUpstreamKeys(model);
+  assert.equal(entries.length, AI_UPSTREAM_KEY_MAX_ATTEMPTS);
   assert.deepEqual(
-    selectUpstreamKeys(findResourceById(model.id), { now: started + 1 }),
-    []
+    entries.map((item) => item.id),
+    [listUpstreamKeys(model.id).items[0].id, a.id, b.id],
   );
-
-  // 15s 后 5xx/超时 key 恢复，401/429 仍冷却。
-  const after15 = selectUpstreamKeys(findResourceById(model.id), {
-    now: started + UPSTREAM_KEY_COOLDOWNS.unavailable + 1,
-    strategy: 'first',
-  });
-  assert.ok(after15.some((entry) => entry.id === serverKey.id));
-  assert.ok(!after15.some((entry) => entry.id === authKey.id));
-  assert.ok(!after15.some((entry) => entry.id === rateKey.id));
-
-  // 300s 后全部恢复；成功会清除冷却。
-  const after300 = selectUpstreamKeys(findResourceById(model.id), {
-    now: started + UPSTREAM_KEY_COOLDOWNS.auth + 1,
-    strategy: 'first',
-  });
-  assert.equal(after300.length, AI_UPSTREAM_KEY_MAX_ATTEMPTS);
-  markUpstreamKeySuccess(model.id, { id: 'default', isDefault: true }, started);
-  for (const key of [authKey, rateKey, serverKey]) {
-    markUpstreamKeySuccess(model.id, { id: key.id }, started);
-  }
-  const recovered = listUpstreamKeys(model.id, started);
-  assert.equal(recovered.defaultKey.cooling, false);
-  assert.equal(recovered.items.every((item) => !item.cooling), true);
+  updateUpstreamKey(model.id, listUpstreamKeys(model.id).items[0].id, { enabled: false });
+  entries = selectUpstreamKeys(model);
+  assert.equal(entries[0].id, a.id);
+  assert.equal(entries.length, 3);
+  void c;
+  void d;
 });
 
-test('只有额外 key 没有默认 key 时也可用；禁用额外 key 后回落到默认路径', () => {
-  const model = makeModelWithoutDefaultKey();
-  assert.equal(listUpstreamKeys(model.id).defaultKey.set, false);
-  assert.equal(hasEnabledExtraKeys(model.id), false);
+test('冷却中的密钥跳过；全部冷却返回空；成功清理冷却', () => {
+  const model = makeModel();
+  let list = listUpstreamKeys(model.id);
+  const firstId = list.items[0].id;
+  markUpstreamKeyFailure(model.id, { id: firstId }, 401);
+  list = listUpstreamKeys(model.id);
+  assert.equal(list.items[0].cooling, true);
+  assert.equal(selectUpstreamKeys(model).some((item) => item.id === firstId), false);
+  markUpstreamKeySuccess(model.id, { id: firstId });
+  assert.equal(selectUpstreamKeys(model)[0].id, firstId);
+  const only = makeModel({ withKey: true });
+  db.prepare('DELETE FROM ai_upstream_keys WHERE resource_id = ? AND id <> ?').run(
+    only.id,
+    listUpstreamKeys(only.id).items[0].id,
+  );
+  const onlyId = listUpstreamKeys(only.id).items[0].id;
+  markUpstreamKeyFailure(only.id, { id: onlyId }, 429);
+  assert.deepEqual(selectUpstreamKeys(only), []);
+});
 
-  const key = addKey(model, '唯一 key');
-  assert.equal(hasEnabledExtraKeys(model.id), true);
-  const entries = selectUpstreamKeys(findResourceById(model.id));
-  assert.equal(entries.length, 1);
-  assert.equal(entries[0].id, key.id);
-  assert.equal(entries[0].isDefault, false);
+test('最后一个启用密钥禁止禁用/删除；可先新增再禁用', () => {
+  const model = makeModel();
+  const firstId = listUpstreamKeys(model.id).items[0].id;
+  expectHttpError(
+    () => updateUpstreamKey(model.id, firstId, { enabled: false }),
+    400,
+    '最后一个启用禁用',
+  );
+  expectHttpError(() => deleteUpstreamKey(model.id, firstId), 400, '最后一个启用删除');
+  addKey(model, '备用');
+  updateUpstreamKey(model.id, firstId, { enabled: false });
+  assert.equal(listUpstreamKeys(model.id).enabledCount, 1);
+  deleteUpstreamKey(model.id, firstId);
+  assert.equal(listUpstreamKeys(model.id).count, 1);
+  assert.equal(hasEnabledKey(model.id), true);
+});
 
-  updateUpstreamKey(model.id, key.id, { enabled: false });
-  assert.equal(hasEnabledExtraKeys(model.id), false);
-  assert.deepEqual(selectUpstreamKeys(findResourceById(model.id)), []);
+test('排序覆盖全部密钥：写 sort=0..n-1；缺项/重复/外资源拒绝', () => {
+  const model = makeModel();
+  const a = addKey(model, 'a');
+  addKey(model, 'b');
+  const ids = listUpstreamKeys(model.id).items.map((item) => item.id);
+  const reversed = [...ids].reverse();
+  const ordered = orderUpstreamKeys(model.id, reversed);
+  assert.deepEqual(
+    ordered.items.map((item) => item.id),
+    reversed,
+  );
+  assert.deepEqual(
+    ordered.items.map((item) => item.sort),
+    [0, 1, 2],
+  );
+  expectHttpError(() => orderUpstreamKeys(model.id, [ids[0]]), 400, '缺项');
+  expectHttpError(() => orderUpstreamKeys(model.id, [...ids, ids[0]]), 400, '重复');
+  expectHttpError(() => orderUpstreamKeys(model.id, [...ids, a.id + 9999]), 404, '未知 id');
+});
+
+test('迁移：旧 ai_key 变成第一行（密钥 1），额外密钥顺延；幂等且保留 ai_key', () => {
+  const model = makeModel({ withKey: false });
+  const defaultCipher = encryptSecret('sk-legacy-default-0001');
+  db.prepare('UPDATE resources SET ai_key = ? WHERE id = ?').run(defaultCipher, model.id);
+  const extra = addKey(model, '额外');
+  assert.equal(extra.sort, 0);
+  migrateAiUpstreamKeys();
+  let list = listUpstreamKeys(model.id);
+  assert.equal(list.count, 2);
+  assert.equal(list.items[0].name, '密钥 1');
+  assert.equal(list.items[0].sort, 0);
+  assert.equal(list.items[1].name, '额外');
+  assert.equal(list.items[1].sort, 1);
+  migrateAiUpstreamKeys();
+  list = listUpstreamKeys(model.id);
+  assert.equal(list.count, 2, '重复启动不重复插入');
+  const row = db.prepare('SELECT ai_key FROM resources WHERE id = ?').get(model.id);
+  assert.equal(row.ai_key, defaultCipher, 'ai_key 保留供回滚读取');
 });

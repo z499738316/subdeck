@@ -64,6 +64,7 @@ export const FIELD_LABELS = {
   'ai.protocol': '协议',
   'ai.baseUrl': '接口地址',
   'ai.model': '模型',
+  'ai.models': '模型列表',
   'ai.modelType': '模型类型',
   'ai.capabilities': '能力',
   'ai.typeConfig': '类型专属配置',

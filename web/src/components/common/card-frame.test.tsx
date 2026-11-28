@@ -1,9 +1,12 @@
 import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { Pencil, Trash2 } from 'lucide-react';
 import { describe, expect, it } from 'vitest';
 import {
   CardActions,
   CardDesc,
   CardHead,
+  CardIconAction,
   CardMeta,
   CardPath,
   CardSkeleton,
@@ -12,7 +15,7 @@ import {
 } from './card-frame';
 
 describe('CardShell 统一外框', () => {
-  it('渲染 article + testid/aria-label/kind 与共用外框类，不再带旧高度/内边距类', () => {
+  it('渲染 article + testid/aria-label/kind 与 v2 外框类（顶光/阴影由 sd-card 材质承担）', () => {
     render(
       <CardShell label="资源 A 资源" testId="card-demo-1" kind="raw">
         <span>卡片内容</span>
@@ -26,14 +29,18 @@ describe('CardShell 统一外框', () => {
     for (const expected of [
       'sd-card',
       'sd-card-paper',
-      'rounded-lg',
+      'rounded-md',
       'border',
       'border-border-soft',
-      'bg-surface',
-      'shadow-panel',
+      'hover:border-border-control',
+      '@container',
     ]) {
       expect(card.className, expected).toContain(expected);
     }
+    // 2.6.0 v2：材质（渐变/阴影/内边距）由 sd-card 承担，不在组件里写死。
+    expect(card.className).not.toContain('shadow-panel');
+    expect(card.className).not.toContain('rounded-lg');
+    expect(card.className).not.toContain('h-[var(--sd-card-h)]');
     expect(card.className).not.toContain('min-h-[180px]');
     expect(card.className).not.toContain('md:min-h-[200px]');
     expect(card.className).not.toContain('p-3');
@@ -42,15 +49,9 @@ describe('CardShell 统一外框', () => {
     expect(card.getAttribute('tabindex')).toBeNull();
   });
 
-  it('只有 container 时追加 @container，普通卡不追加', () => {
-    const { container, rerender } = render(
+  it('普通卡也作为容器查询容器（CardFacts 2/3 列自适应）', () => {
+    const { container } = render(
       <CardShell label="资源 A 资源" testId="card-demo-2" kind="raw">
-        <span>内容</span>
-      </CardShell>,
-    );
-    expect(screen.getByTestId('card-demo-2').className).not.toContain('@container');
-    rerender(
-      <CardShell label="资源 A 资源" testId="card-demo-2" kind="raw" container>
         <span>内容</span>
       </CardShell>,
     );
@@ -60,12 +61,12 @@ describe('CardShell 统一外框', () => {
 });
 
 describe('CardHead 头部槽位', () => {
-  it('左侧徽标槽 + 右侧 40×40 开关槽，头部 40 高', () => {
+  it('左侧徽标槽 + 右侧 40×40 开关槽，头部 44 高', () => {
     render(<CardHead left={<span>类型徽标</span>} right={<button type="button">启停</button>} />);
     const leftSlot = screen.getByText('类型徽标').parentElement as HTMLElement;
     const rightSlot = screen.getByText('启停').parentElement as HTMLElement;
     const head = leftSlot.parentElement as HTMLElement;
-    expect(head.className).toContain('h-10');
+    expect(head.className).toContain('h-11');
     expect(head.className).toContain('shrink-0');
     expect(head.className).toContain('justify-between');
     expect(leftSlot.className).toContain('flex-1');
@@ -108,7 +109,7 @@ describe('CardTitle / CardPath 单行截断', () => {
 });
 
 describe('CardDesc / CardMeta 内容槽位', () => {
-  it('描述使用 sd-card-desc 固定槽，title 可选', () => {
+  it('描述使用 sd-card-desc 两行截断槽，title 可选', () => {
     render(<CardDesc title="完整描述">两行描述</CardDesc>);
     const desc = screen.getByText('两行描述');
     expect(desc.className).toContain('sd-card-desc');
@@ -154,14 +155,58 @@ describe('CardActions 操作区', () => {
   });
 });
 
+describe('CardIconAction 统一图标操作', () => {
+  it('icon-only + aria-label/title + size-4；危险操作用 danger-outline', () => {
+    render(
+      <>
+        <CardIconAction label="编辑资源 A" icon={Pencil} testId="icon-edit" />
+        <CardIconAction danger label="删除资源 A" icon={Trash2} testId="icon-delete" />
+      </>,
+    );
+    const edit = screen.getByTestId('icon-edit');
+    expect(edit.tagName).toBe('BUTTON');
+    expect(edit.getAttribute('aria-label')).toBe('编辑资源 A');
+    expect(edit.getAttribute('title')).toBe('编辑资源 A');
+    expect(edit.textContent).toBe('');
+    expect(edit.className).toContain('h-8');
+    expect(edit.className).toContain('max-lg:h-[var(--tap-min)]');
+    expect(edit.querySelector('svg')?.getAttribute('class')).toContain('size-4');
+
+    const remove = screen.getByTestId('icon-delete');
+    expect(remove.className).toContain('text-danger');
+    expect(remove.className).toContain('border-danger');
+    expect(remove.className).not.toContain('bg-danger-strong');
+  });
+
+  it('to 渲染为链接；loading 用旋转图标并标记 aria-busy', () => {
+    render(
+      <MemoryRouter>
+        <CardIconAction label="管理模型 A" icon={Pencil} to="/r/7" testId="icon-link" />
+        <CardIconAction label="检查 A" icon={Pencil} loading testId="icon-loading" />
+      </MemoryRouter>,
+    );
+    const link = screen.getByTestId('icon-link');
+    expect(link.tagName).toBe('A');
+    expect(link.getAttribute('href')).toBe('/r/7');
+    expect(link.getAttribute('aria-label')).toBe('管理模型 A');
+    expect(link.querySelector('svg')?.getAttribute('class')).toContain('size-4');
+
+    const loading = screen.getByTestId('icon-loading');
+    expect(loading).toBeDisabled();
+    expect(loading.getAttribute('aria-busy')).toBe('true');
+    expect(loading.querySelector('svg')?.getAttribute('class')).toContain('animate-spin');
+  });
+});
+
 describe('CardSkeleton 骨架', () => {
-  it('与真实卡同高、aria-hidden 且无 tabindex', () => {
+  it('与真实卡同最小高（自动高度 token）、aria-hidden 且无 tabindex', () => {
     const { container } = render(<CardSkeleton />);
     const skeleton = container.firstElementChild as HTMLElement;
     expect(skeleton.getAttribute('aria-hidden')).toBe('true');
-    expect(skeleton.className).toContain('h-[var(--sd-card-h)]');
-    expect(skeleton.className).toContain('rounded-lg');
+    expect(skeleton.className).toContain('min-h-[var(--sd-card-min-h)]');
+    expect(skeleton.className).toContain('rounded-md');
     expect(skeleton.className).toContain('border-border-soft');
+    expect(skeleton.className).not.toContain('h-[var(--sd-card-h)]');
     expect(skeleton.className).not.toContain('min-h-[180px]');
     expect(skeleton.className).not.toContain('md:min-h-[200px]');
     expect(skeleton.getAttribute('tabindex')).toBeNull();

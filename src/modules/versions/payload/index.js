@@ -4,6 +4,12 @@
  */
 import crypto from 'node:crypto';
 import { normalizeAiAuthMode, normalizeAiModelType } from '../../../shared/ai/protocol/index.js';
+import {
+  aiModelRows,
+  aiStoredRowPricing,
+  normalizeAiModelBudgetValue,
+  normalizeAiModelEndpoints,
+} from '../../../shared/ai/models.js';
 import { stableStringify, VERSION_PAYLOAD_VERSION } from '../shared.js';
 
 const AI_FIELD_KEYS = [
@@ -15,6 +21,7 @@ const AI_FIELD_KEYS = [
   'limits',
   'baseUrl',
   'model',
+  'models',
   'auth',
   'thinkingPolicy',
   'allowPrivate',
@@ -39,6 +46,31 @@ export function clonePlainObject(value) {
   } catch {
     return {};
   }
+}
+
+/*
+ * 版本快照的模型列表：只保留模型行字段（model=上游名、mappings=对外名、enabled、
+ * type、行端点、行 pricing），不含 effective* 派生值/回退端点/密钥。
+ * 旧快照/旧资源没有 models 时按 ai.model 单条生成（mappings=[model]）。
+ */
+function modelsForPayload(ai = {}) {
+  return aiModelRows(ai).map((row) => {
+    const entry = {
+      model: row.model,
+      mappings: [...row.mappings],
+      enabled: row.enabled,
+      type: row.type,
+      // 端点属于模型行：快照只存原始行端点（含 name），不存 effective/资源级回退值。
+      endpoints: normalizeAiModelEndpoints(row.endpoints),
+    };
+    // 行级 pricing：只在存储存在时保留原始 12 键；无则不写（未计费）。
+    const pricing = aiStoredRowPricing(row.pricing);
+    if (pricing) entry.pricing = pricing;
+    // 模型预算：只保存/回读/版本，不执行；无配置不写。
+    const budget = normalizeAiModelBudgetValue(row.budget);
+    if (budget) entry.budget = budget;
+    return entry;
+  });
 }
 
 function normalizeAiForPayload(ai = {}) {
@@ -70,6 +102,7 @@ function normalizeAiForPayload(ai = {}) {
     protocol: String(ai.protocol || 'anthropic'),
     endpoints: Array.isArray(ai.endpoints)
       ? ai.endpoints.map((item) => ({
+          name: String(item?.name || item?.type || ''),
           type: String(item?.type || ''),
           path: String(item?.path || ''),
           method: String(item?.method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST',
@@ -84,6 +117,7 @@ function normalizeAiForPayload(ai = {}) {
     limits: clonePlainObject(ai.limits),
     baseUrl: String(ai.baseUrl || ''),
     model: String(ai.model || ''),
+    models: modelsForPayload(ai),
     // 新快照只写 auto / none；历史旧值在写入前归一，旧版本行保持原样。
     auth: normalizeAiAuthMode(ai.auth),
     thinkingPolicy: String(ai.thinkingPolicy || 'auto'),
@@ -165,9 +199,21 @@ export function payloadFieldValue(payload, key) {
     return Array.isArray(ai.capabilities) ? ai.capabilities.map((item) => String(item)) : [];
   }
   if (key === 'typeConfig' || key === 'limits') return clonePlainObject(ai[key]);
+  // 旧快照没有 models：按 model 单条比较/展示，单模型资源的 diff 结果与改造前一致。
+  if (key === 'models') return modelsForPayload(ai);
   return ai[key];
 }
 
+/** 快照原始 ai.models 是否非空：新版快照才有 models 字段，旧快照没有。 */
+function payloadHasModelRows(payload) {
+  const models = payload?.ai?.models;
+  return Array.isArray(models) && models.length > 0;
+}
+
+/*
+ * 模型名已是上游名、映射是对外名，改名有真实业务含义（客户端可见名变化），
+ * 不再抑制「只改模型名」的 diff；单行多映射变化同样展示。
+ */
 export function changedFieldKeys(fromPayload, toPayload) {
   if (!fromPayload || !toPayload || fromPayload.kind !== toPayload.kind) return [];
   const keys =
@@ -181,8 +227,12 @@ export function changedFieldKeys(fromPayload, toPayload) {
       : toPayload.kind === 'rules'
         ? RULE_FIELD_KEYS
         : [];
+  // 行端点是真源：两侧快照都有模型列表时，顶层 endpoints 只是兼容镜像，
+  // 端点变化已由「模型列表」摘要（含端点类型）表达，不再重复输出「端点」行。
+  const skipEndpointMirror = payloadHasModelRows(fromPayload) && payloadHasModelRows(toPayload);
   const changed = [];
   for (const key of keys) {
+    if (key === 'endpoints' && skipEndpointMirror) continue;
     const from = payloadFieldValue(fromPayload, key);
     const to = payloadFieldValue(toPayload, key);
     if (stableStringify(from ?? null) !== stableStringify(to ?? null)) changed.push(key);

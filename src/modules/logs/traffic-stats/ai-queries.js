@@ -145,7 +145,7 @@ export function queryAiResources() {
   return db
     .prepare(
       `SELECT id, slug, name,
-              ai_model_type,
+              ai_model, ai_models, ai_model_type,
               ai_price_input, ai_price_output, ai_price_cache_write, ai_price_cache_read,
               ai_price_request, ai_multiplier, ai_pricing_configured,
               ai_billing_mode, ai_billing_expression,

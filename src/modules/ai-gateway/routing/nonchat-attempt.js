@@ -3,79 +3,57 @@ import { normalizeAiAuthMode } from '../../../shared/ai/protocol/index.js';
 import { activeAbortTracker, markCandidateSelected } from '../abort-tracker.js';
 import { UPSTREAM_TIMEOUT_MS } from '../constants.js';
 import { AiUpstreamError } from '../errors.js';
-import {
-  fetchAiUpstreamRaw,
-  resourceKey,
-  sanitizeUpstreamError,
-  upstreamRedactValues,
-} from '../http.js';
+import { fetchAiUpstreamRaw, sanitizeUpstreamError, upstreamRedactValues } from '../http.js';
 import { clearCooldown, markCooldown } from '../state.js';
 import {
-  hasEnabledExtraKeys,
   markUpstreamKeyFailure,
   markUpstreamKeySuccess,
   selectUpstreamKeys,
 } from '../upstream-keys.js';
-import { checkBudgetScope, tokenBudgetAppliesToModel } from '../usage/index.js';
 import { findEndpointByTypes } from './candidates.js';
+import { aiWithRowOverrides, matchedMappingOf } from '../../../shared/ai/models.js';
 
 function resourceKeyEntries(resource) {
   const ai = resource.ai;
-  const useMultiKey = normalizeAiAuthMode(ai?.auth) !== 'none' && hasEnabledExtraKeys(resource.id);
-  if (!useMultiKey) {
-    return {
-      useMultiKey: false,
-      keyEntries: [{ id: 'default', key: resourceKey(resource), isDefault: true }],
-    };
+  if (normalizeAiAuthMode(ai?.auth) === 'none') {
+    return { useMultiKey: false, keyEntries: [{ id: 'none', key: '' }] };
   }
   const keyEntries = selectUpstreamKeys(resource);
   if (!keyEntries.length) {
-    throw new AiUpstreamError(`AI 模型「${resource.name}」的所有上游密钥均在冷却中`, {
-      status: 503,
-      retryable: true,
-    });
+    throw new AiUpstreamError(
+      `AI 模型「${resource.name}」没有可用的上游密钥（未配置、已停用或全部冷却）`,
+      { status: 503, retryable: true },
+    );
   }
   return { useMultiKey: true, keyEntries };
-}
-
-function passesNonChatModelBudget(ctx, resource, ai) {
-  if (!ctx.checkBudget) return true;
-  const modelBlock = checkBudgetScope({
-    scopeType: 'model',
-    scopeId: resource.id,
-    name: resource.name,
-    budget: ai.budget,
-    tokenBudget: tokenBudgetAppliesToModel(resource),
-  });
-  if (!modelBlock) return true;
-  ctx.budgetBlock = ctx.budgetBlock || modelBlock;
-  return false;
 }
 
 /*
  * 原始字节入口（ASR multipart）按选中资源准备请求体：
  * first/weighted 下客户端 model 可能只是任意字符串，不能原样透传给上游；
- * JSON 入口则统一覆盖 model 为所选资源的 ai.model。
+ * JSON 入口则统一覆盖 model 为命中条目的上游模型名。
  */
-function resolveNonChatBody(ctx, resource) {
+function resolveNonChatBody(ctx, resource, row) {
+  const upstreamModel = row?.model || '';
   const resolvedRawBody =
-    typeof ctx.prepareRawBody === 'function' ? ctx.prepareRawBody(resource) : ctx.rawBody;
+    typeof ctx.prepareRawBody === 'function' ? ctx.prepareRawBody(resource, row) : ctx.rawBody;
   const body = ctx.body;
   const upstreamBody =
     resolvedRawBody != null
       ? resolvedRawBody
       : body && typeof body === 'object'
-        ? JSON.stringify({ ...body, model: resource.ai.model })
+        ? JSON.stringify({ ...body, model: upstreamModel })
         : body;
   return { resolvedRawBody, upstreamBody };
 }
 
-function resolveNonChatAttemptRequest(ctx, resource, endpoint, apiKey, payload) {
+function resolveNonChatAttemptRequest(ctx, resource, row, endpoint, apiKey, payload) {
   // 火山 TTS 需要按端点重建请求体与鉴权头（X-Api-Key，无 Authorization）；
-  // 其他入口保持原有透传逻辑。
+  // 其他入口保持原有透传逻辑。ai 取命中条目的有效视图（上游名/typeConfig）。
+  const ai = aiWithRowOverrides(resource.ai, row);
   const prepared =
     typeof ctx.prepareUpstreamRequest === 'function'
-      ? ctx.prepareUpstreamRequest({ resource, endpoint, ai: resource.ai, apiKey })
+      ? ctx.prepareUpstreamRequest({ resource, endpoint, ai, apiKey, row })
       : null;
   const requestBody =
     prepared && prepared.body !== undefined ? prepared.body : payload.upstreamBody;
@@ -119,16 +97,23 @@ function nonChatFetchArguments(
   };
 }
 
-function reportNonChatAttemptSuccess(ctx, resource, endpoint, keyInfo, keyEntry) {
+function reportNonChatAttemptSuccess(ctx, candidate, endpoint, keyInfo, keyEntry) {
+  const { resource, row, target, mode } = candidate;
   clearCooldown(resource.id);
   if (keyInfo.useMultiKey) markUpstreamKeySuccess(resource.id, keyEntry);
   if (typeof ctx.onUpstream === 'function') {
     try {
       ctx.onUpstream({
         resource,
-        model: resource.ai.model,
+        row,
+        model: matchedMappingOf(row, ctx.model),
+        upstreamModel: row?.model || '',
         protocol: 'openai',
         endpointType: endpoint.type,
+        targetType: target?.type || row?.effectiveType || '',
+        mode,
+        priority: target?.priority,
+        weight: target?.weight,
       });
     } catch {
       /* 访问日志失败不能影响网关响应 */
@@ -136,12 +121,13 @@ function reportNonChatAttemptSuccess(ctx, resource, endpoint, keyInfo, keyEntry)
   }
 }
 
-async function performNonChatAttempt(ctx, resource, endpoint, keyInfo, keyEntry, payload) {
+async function performNonChatAttempt(ctx, candidate, keyEntry, payload) {
+  const { resource, row, endpoint, keyInfo } = candidate;
   const apiKey = keyEntry.key;
   ctx.attemptedUpstream = true;
   const attemptStartedAt = Date.now();
   const attemptTimeoutMs = ctx.timeoutMs || UPSTREAM_TIMEOUT_MS;
-  const request = resolveNonChatAttemptRequest(ctx, resource, endpoint, apiKey, payload);
+  const request = resolveNonChatAttemptRequest(ctx, resource, row, endpoint, apiKey, payload);
   const response = await fetchAiUpstreamRaw(
     nonChatFetchArguments(ctx, resource, endpoint, keyEntry, {
       ...request,
@@ -155,36 +141,36 @@ async function performNonChatAttempt(ctx, resource, endpoint, keyInfo, keyEntry,
           response,
           resource,
           endpoint,
-          ai: resource.ai,
+          ai: aiWithRowOverrides(resource.ai, row),
+          row,
           apiKey,
           signal: ctx.signal,
           // 响应体读取与上游请求共用同一个总超时，避免只限制响应头。
           timeoutMs: remainingAttemptMs(attemptStartedAt, attemptTimeoutMs),
         })
       : undefined;
-  reportNonChatAttemptSuccess(ctx, resource, endpoint, keyInfo, keyEntry);
+  reportNonChatAttemptSuccess(ctx, candidate, endpoint, keyInfo, keyEntry);
   return {
     response,
     resource,
     apiKey,
     endpoint,
+    row,
+    target: candidate.target,
+    mode: candidate.mode,
     upstreamBody: payload.upstreamBody,
+    model: matchedMappingOf(row, ctx.model),
+    upstreamModel: row?.model || '',
     result,
   };
 }
 
-async function runNonChatKeyAttempts(ctx, resource, endpoint, keyInfo, payload) {
+async function runNonChatKeyAttempts(ctx, target, payload) {
+  const { resource, keyInfo } = target;
   let modelFailed = false;
   for (const keyEntry of keyInfo.keyEntries) {
     try {
-      const outcome = await performNonChatAttempt(
-        ctx,
-        resource,
-        endpoint,
-        keyInfo,
-        keyEntry,
-        payload,
-      );
+      const outcome = await performNonChatAttempt(ctx, target, keyEntry, payload);
       return { outcome, modelFailed: false };
     } catch (err) {
       if (ctx.signal?.aborted) throw err;
@@ -218,16 +204,15 @@ async function runNonChatKeyAttempts(ctx, resource, endpoint, keyInfo, payload) 
   return { outcome: null, modelFailed };
 }
 
-export async function attemptNonChatResource(ctx, resource, candidateIndex = 1) {
+export async function attemptNonChatResource(ctx, candidate, candidateIndex = 1) {
   if (ctx.signal?.aborted) throw new HttpError(499, '客户端已断开');
+  const { resource, row } = candidate;
   const ai = resource.ai;
-  const endpoint = findEndpointByTypes(ai, ctx.acceptedEndpointTypes);
+  const endpoint = findEndpointByTypes(ai, ctx.acceptedEndpointTypes, row);
   if (!endpoint) return null;
 
-  if (!passesNonChatModelBudget(ctx, resource, ai)) return null;
-
   if (typeof ctx.validateResource === 'function') {
-    ctx.validateResource(resource);
+    ctx.validateResource(resource, row);
   }
 
   let keyInfo;
@@ -238,23 +223,23 @@ export async function attemptNonChatResource(ctx, resource, candidateIndex = 1) 
     return null;
   }
 
-  // 候选即将发请求：先补 model/资源归属，失败/断开的 499 行也能定位上游。
+  // 候选即将发请求：先补 model/资源/目标归属，失败/断开的 499 行也能定位上游。
   markCandidateSelected(activeAbortTracker(), {
     candidateIndex,
-    model: ai.model,
+    model: matchedMappingOf(row, ctx.model),
+    upstreamModel: row.model,
     resource,
     protocol: 'openai',
     endpointType: endpoint.type,
     includeEndpointType: true,
+    targetType: candidate.target?.type || row.effectiveType || '',
+    mode: candidate.mode,
+    priority: candidate.target?.priority,
+    weight: candidate.target?.weight,
   });
-  const payload = resolveNonChatBody(ctx, resource);
-  const { outcome, modelFailed } = await runNonChatKeyAttempts(
-    ctx,
-    resource,
-    endpoint,
-    keyInfo,
-    payload,
-  );
+  const payload = resolveNonChatBody(ctx, resource, row);
+  const target = { ...candidate, endpoint, keyInfo };
+  const { outcome, modelFailed } = await runNonChatKeyAttempts(ctx, target, payload);
   if (outcome) return outcome;
   if (ctx.stopAll) return null;
   if (modelFailed) {

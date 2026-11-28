@@ -1,4 +1,5 @@
 import { db } from './connection.js';
+import { decryptSecret, maskSecret } from '../infra/crypto.js';
 import {
   parseAiCapabilities,
   parseAiJsonObject,
@@ -7,21 +8,28 @@ import {
   normalizeBillingMode,
   serializeAiBillingUnit,
   serializeAiBillingUnitSize,
+  serializeAiModelsColumn,
   rowToResource,
 } from './ai-mapping.js';
 import { normalizeAiAuthMode } from '../shared/ai/protocol/index.js';
 import { serializeAiBudget } from '../shared/ai/budget-config.js';
+import { aiModelMirror } from '../shared/ai/models.js';
 
 export function listResourceRows({ withContent = true } = {}) {
   const cols = withContent
     ? '*'
-    : 'id, slug, name, kind, rule_type, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_model_type, ai_capabilities, ai_type_config, ai_limits, ai_auth, ai_key, ai_allow_private, ai_thinking_policy, ai_price_input, ai_price_output, ai_price_cache_write, ai_price_cache_read, ai_price_request, ai_multiplier, ai_pricing_configured, ai_billing_mode, ai_billing_expression, ai_billing_unit, ai_billing_unit_size, ai_billing_unit_price, ai_budget, ai_key_strategy, tvbox_epg_template, tvbox_logo_template, created_at, updated_at, length(content) AS content_length';
-  return db.prepare(`SELECT ${cols} FROM resources ORDER BY updated_at DESC, id DESC`).all();
+    : 'id, slug, name, kind, rule_type, behavior, format, interval, description, access_token, enabled, revision, source_url, source_auto_update, source_interval, source_synced_at, source_checked_at, source_error, ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_models, ai_model_type, ai_capabilities, ai_type_config, ai_limits, ai_auth, ai_key, ai_allow_private, ai_thinking_policy, ai_price_input, ai_price_output, ai_price_cache_write, ai_price_cache_read, ai_price_request, ai_multiplier, ai_pricing_configured, ai_billing_mode, ai_billing_expression, ai_billing_unit, ai_billing_unit_size, ai_billing_unit_price, ai_budget, ai_key_strategy, tvbox_epg_template, tvbox_logo_template, created_at, updated_at, length(content) AS content_length';
+  // 合并进 AI 集群的旧资源只在归档列保留，列表/计数不展示；详情仍可按 id 读取。
+  return db
+    .prepare(
+      `SELECT ${cols} FROM resources WHERE merged_into IS NULL ORDER BY updated_at DESC, id DESC`,
+    )
+    .all();
 }
 
 export function listResourcesByKind(kind) {
   return db
-    .prepare('SELECT * FROM resources WHERE kind = ? ORDER BY id ASC')
+    .prepare('SELECT * FROM resources WHERE kind = ? AND merged_into IS NULL ORDER BY id ASC')
     .all(String(kind))
     .map(rowToResource);
 }
@@ -58,13 +66,21 @@ function resourceBaseValues(resource, sourceUrl, now) {
   ];
 }
 
-/** INSERT 中段 12 个绑定值：AI 协议/端点/模型与鉴权、密钥、私有地址策略。 */
+/** ai_model 兼容镜像：提交了非空模型列表时取首个启用条目，否则保持旧单模型语义。 */
+function aiModelColumnValue(resource, ai) {
+  if (resource.kind !== 'ai_model') return ai.model || '';
+  if (Array.isArray(ai.models) && ai.models.length) return aiModelMirror(ai);
+  return ai.model || '';
+}
+
+/** INSERT 中段 13 个绑定值：AI 协议/端点/模型列表与鉴权、密钥、私有地址策略。 */
 function resourceAiValues(resource, ai, aiModelType) {
   return [
     ai.protocol || '',
     JSON.stringify(Array.isArray(ai.endpoints) && ai.endpoints.length ? ai.endpoints : []),
     ai.baseUrl || '',
-    ai.model || '',
+    aiModelColumnValue(resource, ai),
+    resource.kind === 'ai_model' ? serializeAiModelsColumn(ai) : '[]',
     aiModelType,
     resource.kind === 'ai_model'
       ? JSON.stringify(Array.isArray(ai.capabilities) ? ai.capabilities : [])
@@ -120,6 +136,35 @@ function insertResourceValues(resource, fields) {
   );
 }
 
+/*
+ * 1a：resources.ai_key 仅保留作回滚/旧数据读取；新提交的密钥同步到有序列表，
+ * 否则网关（只读 ai_upstream_keys）在重启前拿不到新密钥。按密文幂等去重。
+ */
+function syncAiKeyRow(resourceId, keyCipher) {
+  const cipher = String(keyCipher || '');
+  if (!cipher) return;
+  const rows = db
+    .prepare(
+      'SELECT key_cipher FROM ai_upstream_keys WHERE resource_id = ? ORDER BY sort ASC, id ASC',
+    )
+    .all(Number(resourceId));
+  if (rows.some((row) => row.key_cipher === cipher)) return;
+  const plain = decryptSecret(cipher);
+  const prefix = plain ? maskSecret(plain) : '';
+  db.prepare(
+    `INSERT INTO ai_upstream_keys
+       (resource_id, name, key_cipher, key_prefix, enabled, weight, sort, created_at)
+     VALUES (?, ?, ?, ?, 1, 10, ?, ?)`,
+  ).run(
+    Number(resourceId),
+    rows.length ? `密钥 ${rows.length + 1}` : '密钥 1',
+    cipher,
+    prefix,
+    rows.length,
+    new Date().toISOString(),
+  );
+}
+
 export function insertResource(resource) {
   const now = new Date().toISOString();
   const sourceUrl = resource.sourceUrl || '';
@@ -133,7 +178,7 @@ export function insertResource(resource) {
       `INSERT INTO resources
         (slug, name, kind, rule_type, behavior, format, interval, description, content, source_url,
          source_auto_update, source_interval, source_synced_at, source_checked_at, source_error,
-         ai_protocol, ai_endpoints, ai_base_url, ai_model,
+         ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_models,
          ai_model_type, ai_capabilities, ai_type_config, ai_limits,
          ai_auth, ai_key, ai_allow_private,
          ai_thinking_policy, ai_price_input, ai_price_output, ai_price_cache_write,
@@ -143,7 +188,7 @@ export function insertResource(resource) {
          access_token, enabled, revision, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                ?, ?, ?, ?, '',
-               ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+               ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                ?, ?, ?, ?,
                ?, ?, ?, ?,
                ?, ?, ?, ?, ?, ?, ?,
@@ -160,6 +205,7 @@ export function insertResource(resource) {
         billingUnitSize,
       }),
     );
+  syncAiKeyRow(result.lastInsertRowid, resource.aiKeyCipher);
   return findResourceById(result.lastInsertRowid);
 }
 
@@ -195,10 +241,11 @@ function preservedResourceFields(id, resource) {
     ai.modelType === undefined ||
     ai.capabilities === undefined ||
     ai.typeConfig === undefined ||
-    ai.limits === undefined
+    ai.limits === undefined ||
+    ai.models === undefined
       ? db
           .prepare(
-            'SELECT ai_model_type, ai_capabilities, ai_type_config, ai_limits FROM resources WHERE id = ?',
+            'SELECT ai_model_type, ai_capabilities, ai_type_config, ai_limits, ai_models FROM resources WHERE id = ?',
           )
           .get(Number(id)) || {}
       : {};
@@ -212,7 +259,22 @@ function preservedResourceFields(id, resource) {
   };
 }
 
-function nextResourceAiColumns(resource, { ai, pricing, existingAiTypeColumns }) {
+/*
+ * ai_models 与 ai_model 镜像：未提交 models 时保留旧列（toggle/旧调用不清空）；
+ * 提交了 models 时写新值，并按首个启用条目同步 ai_model 兼容镜像。
+ */
+function nextAiModelColumns(resource, ai, existingAiTypeColumns) {
+  if (resource.kind !== 'ai_model') return { nextAiModel: ai.model || '', nextAiModels: '[]' };
+  const nextAiModels =
+    ai.models === undefined
+      ? String(existingAiTypeColumns.ai_models ?? '[]')
+      : serializeAiModelsColumn(ai);
+  const nextAiModel = ai.models === undefined ? ai.model || '' : aiModelMirror(ai);
+  return { nextAiModel, nextAiModels };
+}
+
+/* 类型列：未提交时保留旧值（toggle/旧调用不清空），提交了按归一值写入。 */
+function nextAiTypeColumns(resource, ai, existingAiTypeColumns) {
   const nextModelType =
     resource.kind === 'ai_model'
       ? ai.modelType === undefined
@@ -247,6 +309,16 @@ function nextResourceAiColumns(resource, { ai, pricing, existingAiTypeColumns })
               : {},
         )
       : '{}';
+  return { nextModelType, nextCapabilities, nextTypeConfig, nextLimits };
+}
+
+function nextResourceAiColumns(resource, { ai, pricing, existingAiTypeColumns }) {
+  const { nextModelType, nextCapabilities, nextTypeConfig, nextLimits } = nextAiTypeColumns(
+    resource,
+    ai,
+    existingAiTypeColumns,
+  );
+  const { nextAiModel, nextAiModels } = nextAiModelColumns(resource, ai, existingAiTypeColumns);
   const nextBillingUnit = serializeAiBillingUnit(pricing, nextModelType || 'chat');
   const nextBillingUnitSize = serializeAiBillingUnitSize(
     pricing,
@@ -254,6 +326,8 @@ function nextResourceAiColumns(resource, { ai, pricing, existingAiTypeColumns })
     nextBillingUnit,
   );
   return {
+    nextAiModel,
+    nextAiModels,
     nextModelType,
     nextCapabilities,
     nextTypeConfig,
@@ -263,20 +337,7 @@ function nextResourceAiColumns(resource, { ai, pricing, existingAiTypeColumns })
   };
 }
 
-function updateResourceValues(
-  resource,
-  now,
-  id,
-  { ai, pricing, aiKeyCipher, existingAiBudget, existingKeyStrategy },
-  {
-    nextModelType,
-    nextCapabilities,
-    nextTypeConfig,
-    nextLimits,
-    nextBillingUnit,
-    nextBillingUnitSize,
-  },
-) {
+function updateResourceBaseValues(resource) {
   return [
     resource.slug,
     resource.name,
@@ -290,18 +351,29 @@ function updateResourceValues(
     resource.sourceUrl || '',
     resource.sourceAutoUpdate === false ? 0 : 1,
     Number(resource.sourceInterval) || 21600,
+  ];
+}
+
+function updateResourceAiValues(resource, ai, aiKeyCipher, next) {
+  return [
     ai.protocol || '',
     JSON.stringify(Array.isArray(ai.endpoints) && ai.endpoints.length ? ai.endpoints : []),
     ai.baseUrl || '',
-    ai.model || '',
-    nextModelType,
-    nextCapabilities,
-    nextTypeConfig,
-    nextLimits,
+    next.nextAiModel,
+    next.nextAiModels,
+    next.nextModelType,
+    next.nextCapabilities,
+    next.nextTypeConfig,
+    next.nextLimits,
     resource.kind === 'ai_model' ? normalizeAiAuthMode(ai.auth) : ai.auth || '',
     aiKeyCipher || '',
     ai.allowPrivate ? 1 : 0,
     ai.thinkingPolicy || 'auto',
+  ];
+}
+
+function updateResourcePricingValues(pricing, next) {
+  return [
     Number(pricing.input) || 0,
     Number(pricing.output) || 0,
     Number(pricing.cacheWrite) || 0,
@@ -311,9 +383,18 @@ function updateResourceValues(
     pricing.configured ? 1 : 0,
     normalizeBillingMode(pricing.mode),
     typeof pricing.expression === 'string' ? pricing.expression : '',
-    nextBillingUnit,
-    nextBillingUnitSize,
+    next.nextBillingUnit,
+    next.nextBillingUnitSize,
     Number(pricing.unitPrice) || 0,
+  ];
+}
+
+function updateResourceValues(resource, now, id, preserved, next) {
+  const { ai, pricing, aiKeyCipher, existingAiBudget, existingKeyStrategy } = preserved;
+  return [
+    ...updateResourceBaseValues(resource),
+    ...updateResourceAiValues(resource, ai, aiKeyCipher, next),
+    ...updateResourcePricingValues(pricing, next),
     existingAiBudget,
     existingKeyStrategy,
     resource.accessToken || null,
@@ -337,7 +418,7 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
     `UPDATE resources SET
       slug = ?, name = ?, kind = ?, rule_type = ?, behavior = ?, format = ?, interval = ?,
       description = ?, content = ?, source_url = ?, source_auto_update = ?, source_interval = ?,
-      ai_protocol = ?, ai_endpoints = ?, ai_base_url = ?, ai_model = ?,
+      ai_protocol = ?, ai_endpoints = ?, ai_base_url = ?, ai_model = ?, ai_models = ?,
       ai_model_type = ?, ai_capabilities = ?, ai_type_config = ?, ai_limits = ?,
       ai_auth = ?, ai_key = ?,
       ai_allow_private = ?, ai_thinking_policy = ?,
@@ -349,6 +430,11 @@ export function updateResource(id, resource, { resetSourceSync = false } = {}) {
       revision = revision + 1, updated_at = ?
      WHERE id = ?`,
   ).run(...updateResourceValues(resource, now, id, preserved, next));
+  if (resource.aiKeyChanged !== false && resource.aiKeyCipher !== undefined) {
+    // 显式清空旧 Key（旧 API clearKey/迁移脚本）同步清空有序列表；普通保存不会走到这里。
+    if (String(resource.aiKeyCipher || '')) syncAiKeyRow(id, resource.aiKeyCipher);
+    else db.prepare('DELETE FROM ai_upstream_keys WHERE resource_id = ?').run(Number(id));
+  }
   return findResourceById(id);
 }
 

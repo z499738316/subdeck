@@ -41,7 +41,7 @@ const TYPE_MAP = pairs(
   'body:--text-body:--text-body-line:--weight-regular:--font-sans;body-lg:--text-body-lg:--text-body-lg-line:--weight-regular:--font-sans;title-sm:--text-title-sm:--text-title-sm-line:--weight-semibold:--font-sans;meta:--text-meta:--text-meta-line:--weight-regular:--font-mono',
 );
 const SPACE_MAP = pairs(
-  'space-1:--space-1:0;space-2:--space-2:0;space-3:--space-3:0;space-4:--space-4:0;control-sm:--control-sm:0;control-md:--control-md:0;control-lg:--control-lg:0;control-mobile:--control-mobile:0;card-h:--sd-card-h:0;card-h-md:--sd-card-h:720;card-desc-h:--sd-card-desc-h:0;card-actions-h:--sd-card-actions-h:0;card-actions-h-lg:--sd-card-actions-h:900;band-overlap:--sd-band-overlap:0;band-overlap-md:--sd-band-overlap:720',
+  'space-1:--space-1:0;space-2:--space-2:0;space-3:--space-3:0;space-4:--space-4:0;control-sm:--control-sm:0;control-md:--control-md:0;control-lg:--control-lg:0;control-mobile:--control-mobile:0;card-min-h:--sd-card-min-h:0;card-min-h-md:--sd-card-min-h:720;card-pad:--sd-card-pad:0;card-pad-md:--sd-card-pad:720;card-actions-h:--sd-card-actions-h:0;layout-sidebar:--layout-sidebar:0;layout-rail:--layout-rail:0',
 ).map(([a, b, c]) => [a, b, Number(c)]);
 // 50 个语义 token（02-ui.md §2.2）：21 colors + 4 typography + 15 spacing + 3 radius
 // + 2 shadow + 1 z + 4 breakpoint；z-dialog 不在映射内，仅保留在 DESIGN 正文。

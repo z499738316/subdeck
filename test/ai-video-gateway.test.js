@@ -67,6 +67,52 @@ function addVideoResource(typeConfig = {}) {
   });
 }
 
+/** 两行 video 模型：不同路径，用于验证签名行标识固定查询/下载端点。 */
+function addMultiVideoResource() {
+  counter += 1;
+  return insertResource({
+    slug: `video-multi-${counter}`,
+    name: `视频多行 ${counter}`,
+    kind: 'ai_model',
+    behavior: 'classical',
+    format: 'text',
+    interval: 86400,
+    description: '',
+    content: '',
+    accessToken: '',
+    enabled: true,
+    aiKeyCipher: encryptSecret('video-upstream-key'),
+    ai: {
+      protocol: 'openai',
+      modelType: 'video',
+      model: 'sora-a',
+      models: [
+        {
+          model: 'sora-a',
+          upstream: 'sora-a-up',
+          enabled: true,
+          type: 'video',
+          endpoints: [{ type: 'openai-video', path: '/v1/videos', method: 'POST' }],
+        },
+        {
+          model: 'sora-b',
+          upstream: 'sora-b-up',
+          enabled: true,
+          type: 'video',
+          endpoints: [{ type: 'openai-video', path: '/v2/videos', method: 'POST' }],
+        },
+      ],
+      endpoints: [{ type: 'openai-video', path: '/v1/videos', method: 'POST' }],
+      baseUrl: 'https://1.1.1.1',
+      auth: 'auto',
+      allowPrivate: false,
+      capabilities: ['text', 'video_out'],
+      typeConfig: {},
+      limits: {},
+    },
+  });
+}
+
 function aggregate(resources, slug = 'video-gw') {
   return {
     id: 700 + counter,
@@ -162,6 +208,65 @@ test('视频创建：id 改为 sdv1 签名串，url/content_url/video_url 全部
   }
   assert.equal(usage[0].detail.units.video_seconds, 5);
   assert.equal(usage[0].record, true);
+});
+
+test('视频多行：创建签名携带命中行，查询/下载用创建行端点；旧 ID 回退首行', async () => {
+  const resource = addMultiVideoResource();
+  const agg = aggregate([resource], 'video-multi-row');
+  const createCalls = stubFetch(() => jsonResponse({ id: 'upstream-multi', status: 'queued' }));
+  const createRes = fakeRes();
+  await handleVideoCreateRequest({
+    res: createRes,
+    aggregate: agg,
+    body: { model: 'sora-b', prompt: '海边', seconds: 3 },
+    clientHeaders: {},
+  });
+  assert.equal(createCalls.length, 1);
+  assert.equal(createCalls[0].url, 'https://1.1.1.1/v2/videos');
+  const created = JSON.parse(Buffer.concat(createRes.chunks).toString('utf8'));
+  const decoded = decodeVideoId(created.id);
+  assert.equal(decoded.m, 1, '签名应携带命中的第 2 个 video 行');
+  assert.equal(decoded.u, 'upstream-multi');
+
+  const queryCalls = stubFetch(() => jsonResponse({ id: 'upstream-multi', status: 'completed' }));
+  await handleVideoQueryRequest({
+    res: fakeRes(),
+    aggregate: agg,
+    token: created.id,
+    clientHeaders: {},
+  });
+  assert.equal(queryCalls.length, 1);
+  assert.equal(queryCalls[0].init.method, 'GET');
+  assert.equal(queryCalls[0].url, 'https://1.1.1.1/v2/videos/upstream-multi');
+
+  const contentCalls = stubFetch(
+    () =>
+      new Response(Buffer.from([9, 8]), {
+        status: 200,
+        headers: { 'content-type': 'video/mp4' },
+      })
+  );
+  await handleVideoContentRequest({
+    res: fakeRes(),
+    aggregate: agg,
+    token: created.id,
+    clientHeaders: {},
+  });
+  assert.equal(contentCalls.length, 1);
+  assert.equal(contentCalls[0].url, 'https://1.1.1.1/v2/videos/upstream-multi/content');
+
+  // 旧 ID 无行标识：保持旧行为回退首个启用 video 行（第 1 行 /v1/videos）。
+  const legacyToken = signVideoId(resource.id, 'upstream-legacy');
+  assert.deepEqual(Object.keys(decodeVideoId(legacyToken)).sort(), ['r', 't', 'u']);
+  const legacyCalls = stubFetch(() => jsonResponse({ id: 'upstream-legacy', status: 'completed' }));
+  await handleVideoQueryRequest({
+    res: fakeRes(),
+    aggregate: agg,
+    token: legacyToken,
+    clientHeaders: {},
+  });
+  assert.equal(legacyCalls.length, 1);
+  assert.equal(legacyCalls[0].url, 'https://1.1.1.1/v1/videos/upstream-legacy');
 });
 
 test('视频查询：GET 上游 /v1/videos/{id}，返回同一个签名 id 并再次改写 URL', async () => {

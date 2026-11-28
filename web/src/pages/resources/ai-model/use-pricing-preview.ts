@@ -3,7 +3,7 @@ import type { JsonObject } from '@/lib/api-types';
 import { api } from '@/lib/api';
 import { ApiError, errorMessage } from '@/lib/errors';
 import { parseOptionalInteger, sampleUsage } from './form-mapping';
-import type { AiModelFormValues } from './schema';
+import type { PricingFieldValues } from './billing/pricing-values';
 import { usePricingSamples, type PricingSamplesState } from './use-pricing-samples';
 
 export interface PreviewVariable {
@@ -65,7 +65,7 @@ function unitSamples(unit: string, unitSize: number): JsonObject {
   return samples;
 }
 
-export function usePricingPreview(values: AiModelFormValues): PricingPreviewState {
+export function usePricingPreview(values: PricingFieldValues): PricingPreviewState {
   const samples = usePricingSamples(values);
   const [result, setResult] = useState<PreviewResult | null>(null);
   const [error, setError] = useState<PreviewError | null>(null);
@@ -77,7 +77,7 @@ export function usePricingPreview(values: AiModelFormValues): PricingPreviewStat
   }, []);
 
   const run = useCallback(async () => {
-    const expression = values.pricingExpression.trim();
+    const expression = values.expression.trim();
     if (!expression) {
       setError({ message: '请先填写计费表达式' });
       setResult(null);
@@ -91,7 +91,7 @@ export function usePricingPreview(values: AiModelFormValues): PricingPreviewStat
         output: parseOptionalInteger(samples.sampleOutput, 0),
         cacheRead: 0,
         cacheWrite: 0,
-        ...unitSamples(values.pricingUnit, samples.unitSize),
+        ...unitSamples(values.unit, samples.unitSize),
       };
       const response = (await api.previewAiPricing({
         expression,
@@ -105,7 +105,7 @@ export function usePricingPreview(values: AiModelFormValues): PricingPreviewStat
     } finally {
       setLoading(false);
     }
-  }, [samples, values.pricingExpression, values.pricingUnit]);
+  }, [samples, values.expression, values.unit]);
 
   return {
     ...samples,

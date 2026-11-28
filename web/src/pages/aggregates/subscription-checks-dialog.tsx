@@ -187,13 +187,14 @@ export function SubscriptionChecksDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         size="lg"
+        className="max-w-[840px]"
         data-testid="dialog-subscription-checks"
         aria-describedby={undefined}
       >
         <DialogHeader>
           <DialogTitle>代理订阅体检</DialogTitle>
           <DialogDescription>
-            只探测订阅首个远程地址；结果不保存完整 URL。全部体检 5 分钟内限一次。
+            只探测订阅首个远程地址；结果不保存完整 URL。手动体检不限频，同一订阅同时只允许一次体检。
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="flex flex-col gap-3">

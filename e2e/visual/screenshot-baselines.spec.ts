@@ -131,20 +131,21 @@ test.describe('截图基线 B（G07-G13）', () => {
       await expect(page.getByTestId('page-aggregates')).toBeVisible();
     },
     prepare: async (page) => {
-      await page.getByRole('button', { name: '新建聚合' }).click();
+      await page.getByTestId('action-new-aggregate').click();
+      await page.getByTestId('type-option-ai').click();
       await expect(page.getByTestId('dialog-aggregate')).toBeVisible();
-      await page.getByRole('radio', { name: /AI 网关/ }).click();
+      await expect(page.getByTestId('dialog-aggregate')).toContainText('新建 AI 聚合');
     },
   });
-  visualGroup('G08', 'AI 网关掩码态', {
+  visualGroup('G08', 'AI 聚合接入信息（掩码态）', {
     route: () => '#/aggregates?kind=ai',
     ready: async (page) => {
       await expect(page.getByTestId('page-aggregates')).toBeVisible();
     },
     prepare: async (page, fx) => {
       const card = page.getByTestId(`card-ai-${fx.aggAi.id}`);
-      await card.getByRole('button', { name: '网关信息' }).click();
-      const gateway = page.getByRole('dialog').filter({ hasText: '网关 Base URL' });
+      await card.getByRole('button', { name: /接入信息/ }).click();
+      const gateway = page.getByRole('dialog').filter({ hasText: 'Base URL' });
       await expect(gateway).toBeVisible();
       await expect(gateway).not.toContainText(fx.aggAi.accessToken);
     },
@@ -184,7 +185,7 @@ test.describe('截图基线 C（G11-G13）', () => {
       await expect(page.getByTestId('page-logs')).toBeVisible();
     },
   });
-  visualGroup('G13', '日志/AI 消耗', {
+  visualGroup('G13', '日志/AI 用量', {
     route: () => '#/logs?tab=ai',
     ready: async (page) => {
       await expect(page.getByTestId('page-logs')).toBeVisible();
@@ -296,7 +297,7 @@ for (const viewport of VIEWPORTS) {
           route: `#/r/${fixtures.aiModel.id}`,
           name: 'ai-editor',
           fixture: 'AI 编辑器',
-          testId: 'page-ai-editor',
+          testId: 'page-ai-cluster-editor',
         },
         { route: '#/ai', name: 'ai-assistant', fixture: 'AI 助手', testId: 'page-ai' },
       ];
@@ -319,6 +320,49 @@ for (const viewport of VIEWPORTS) {
     });
   }
 }
+
+test('G02/G07 类型选择器：资源 8 项（390 深色全屏）与聚合 6 项（1440 深色）', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(themeInitScript('dark'));
+  await loginApi(page.request);
+  await gotoHash(page, '#/');
+  await expect(page.getByTestId('page-resources')).toBeVisible();
+  await page.getByTestId('action-new-resource').click();
+  await expect(page.getByTestId('dialog-type-picker')).toBeVisible();
+  await page.waitForTimeout(260);
+  await captureShot(
+    page,
+    {
+      group: 'G02',
+      theme: 'dark',
+      viewport: { width: 390, height: 844 },
+      route: '#/',
+      fixture: '资源类型选择',
+      browserVersion: version,
+    },
+    'g02-type-picker-dark-390',
+  );
+  await page.keyboard.press('Escape');
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await gotoHash(page, '#/aggregates');
+  await expect(page.getByTestId('page-aggregates')).toBeVisible();
+  await page.getByTestId('action-new-aggregate').click();
+  await expect(page.getByTestId('dialog-type-picker')).toBeVisible();
+  await page.waitForTimeout(260);
+  await captureShot(
+    page,
+    {
+      group: 'G07',
+      theme: 'dark',
+      viewport: { width: 1440, height: 900 },
+      route: '#/aggregates',
+      fixture: '聚合类型选择',
+      browserVersion: version,
+    },
+    'g07-type-picker-dark-1440',
+  );
+});
 
 const settingsSections = [
   ['notify', '通知', 'section-notify'],

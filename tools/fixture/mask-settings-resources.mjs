@@ -5,6 +5,7 @@ import { looksLikeV1Ciphertext } from './crypto.mjs';
 import {
   isPublicModelName,
   mapName,
+  mapModelName,
   mapSecret,
   mapToken,
   sanitizeApiPath,
@@ -252,6 +253,101 @@ function maskAiModel(row, out, ctx) {
   setColumn(row, out, 'ai_model', mapName(`resource-ai-model:${row.id}`, value.length), 'M');
 }
 
+const AI_MODEL_TYPES = new Set([
+  'chat',
+  'embedding',
+  'rerank',
+  'tts',
+  'asr',
+  'image',
+  'video',
+  'moderation',
+]);
+const AI_MODEL_CAPABILITIES = new Set([
+  'text',
+  'vision',
+  'audio_in',
+  'video_in',
+  'audio_out',
+  'image_out',
+  'video_out',
+  'tool_call',
+  'json',
+  'stream',
+  'reasoning',
+  'search',
+  'voice_clone',
+]);
+const AI_MODEL_ENTRY_FIELDS = new Set([
+  'model',
+  'upstream',
+  'enabled',
+  'type',
+  'capabilities',
+  'typeConfig',
+]);
+
+/*
+ * 资源内模型列表（AI 多模型 P1a）：model/upstream 是用户自定义模型名，按公开
+ * 模型名白名单保留、其余映射；type/capabilities 只保留合法枚举；typeConfig 走
+ * 通用 JSON 清洗；未知字段丢弃。空值写 []，损坏 fail-closed 清空并计数。
+ */
+function maskAiModels(row, out, ctx) {
+  const raw = String(row.ai_models ?? '');
+  if (!raw.trim()) {
+    setColumn(row, out, 'ai_models', '[]', 'S');
+    return;
+  }
+  const parsed = parseJson(raw);
+  if (!Array.isArray(parsed)) {
+    setColumn(row, out, 'ai_models', '[]', 'C');
+    ctx.note('resources', 'ai_models 解析失败，已清空');
+    ctx.allowedClear('resources.ai_models');
+    return;
+  }
+  let dropped = 0;
+  const entries = parsed.map((item, index) => {
+    const entry = item && typeof item === 'object' && !Array.isArray(item) ? item : {};
+    for (const key of Object.keys(entry)) {
+      if (!AI_MODEL_ENTRY_FIELDS.has(key)) dropped += 1;
+    }
+    const model = String(entry.model ?? '').trim();
+    const upstream = String(entry.upstream ?? '').trim();
+    const type = String(entry.type ?? '')
+      .trim()
+      .toLowerCase();
+    const capabilities = Array.isArray(entry.capabilities)
+      ? entry.capabilities
+          .map((value) => String(value ?? '').trim())
+          .filter((value) => AI_MODEL_CAPABILITIES.has(value))
+      : [];
+    const typeConfigSource =
+      entry.typeConfig && typeof entry.typeConfig === 'object' && !Array.isArray(entry.typeConfig)
+        ? JSON.stringify(entry.typeConfig)
+        : '{}';
+    const typeConfigResult = sanitizeJsonText(
+      typeConfigSource,
+      `resource-ai-models:${row.id}:${index}:typeConfig`,
+      ctx,
+      '{}',
+    );
+    const typeConfig = typeConfigResult.parsed ? JSON.parse(typeConfigResult.value) : {};
+    return {
+      model: mapModelName(model, `resource-ai-model:${row.id}:${index}:model`),
+      upstream: mapModelName(upstream, `resource-ai-model:${row.id}:${index}:upstream`),
+      enabled: entry.enabled !== false,
+      type: AI_MODEL_TYPES.has(type) ? type : '',
+      capabilities,
+      typeConfig,
+    };
+  });
+  if (dropped) {
+    ctx.note('resources', 'ai_models 仅保留声明字段，其余字段已丢弃');
+    ctx.allowedClear('resources.ai_models');
+  }
+  setColumn(row, out, 'ai_models', JSON.stringify(entries), 'S');
+}
+
 function maskAiEndpoints(row, out, ctx) {
   const value = String(row.ai_endpoints ?? '');
   if (!value) return;
@@ -373,6 +469,7 @@ export function maskResources(row, ctx) {
   mapNameColumn(row, out, 'name', `resource-name:${row.id}`, ctx);
   mapNameColumn(row, out, 'description', `resource-description:${row.id}`, ctx);
   maskAiModel(row, out, ctx);
+  maskAiModels(row, out, ctx);
   maskContent(row, out, ctx);
   maskResourceContentColumns(row, out, ctx);
   return out;

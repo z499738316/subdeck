@@ -95,7 +95,7 @@ function attributionFilters(resource) {
   };
 }
 
-function availabilityTotalsSql(attribution) {
+function availabilityTotalsSql(where) {
   return `
       SELECT COUNT(*) AS requests,
              COALESCE(SUM(CASE WHEN ${AI_OK_EXPR} THEN 1 ELSE 0 END), 0) AS ok,
@@ -105,7 +105,18 @@ function availabilityTotalsSql(attribution) {
              COALESCE(SUM(CASE WHEN first_byte_ms > 0 THEN 1 ELSE 0 END), 0) AS latency_samples,
              MAX(created_at) AS last_seen_at
         FROM access_logs
-       WHERE kind = 'ai' AND created_at >= ? AND ${attribution}`;
+       WHERE ${where}`;
+}
+
+/*
+ * 对外模型（映射）过滤：access_logs.model 存客户端可见名（映射名）。
+ * 空/非字符串/纯空白 = 不按模型过滤（「全部模型」）。
+ */
+function availabilityModelFilter(rawModel) {
+  const model = typeof rawModel === 'string' ? rawModel.trim() : '';
+  return model
+    ? { clause: ' AND model = ?', params: [model], model }
+    : { clause: '', params: [], model: '' };
 }
 
 function availabilitySeries(buckets, byBucket) {
@@ -128,12 +139,15 @@ function availabilitySeries(buckets, byBucket) {
  * 单个 AI 模型资源的可用性（1.13.2）：资源卡片「可用性」按钮使用。
  * current 固定取最近 1 小时（与所选历史窗口无关），用于卡片上的「当前可用性
  * 和延迟」；buckets/totals 跟随 range（24h/7d/30d），供历史趋势图使用。
+ * `model`（可选）= 对外名称（映射），非空时 totals/current/buckets 都追加
+ * `AND model = ?`；响应 model 为选中值，未选时回退资源镜像 ai.model。
  */
 export function queryResourceAvailability({
   resource,
   range: rawRange = '24h',
   now = Date.now(),
   tzMinutes = 0,
+  model: rawModel = '',
 } = {}) {
   const range = normalizeRange(rawRange, TRAFFIC_RANGES, '24h');
   const tz = normalizeTzMinutes(tzMinutes);
@@ -141,12 +155,13 @@ export function queryResourceAvailability({
   const since = windowStart(range, now, tz).toISOString();
   const currentSince = new Date(now - 60 * 60 * 1000).toISOString();
   const attribution = attributionFilters(resource);
+  const modelFilter = availabilityModelFilter(rawModel);
+  const where = `kind = 'ai' AND created_at >= ? AND ${attribution.attribution}${modelFilter.clause}`;
+  const params = [...attribution.params, ...modelFilter.params];
 
-  const totalsSql = availabilityTotalsSql(attribution.attribution);
-  const totals = availabilityTotalsRow(db.prepare(totalsSql).get(since, ...attribution.params));
-  const current = availabilityTotalsRow(
-    db.prepare(totalsSql).get(currentSince, ...attribution.params),
-  );
+  const totalsSql = availabilityTotalsSql(where);
+  const totals = availabilityTotalsRow(db.prepare(totalsSql).get(since, ...params));
+  const current = availabilityTotalsRow(db.prepare(totalsSql).get(currentSince, ...params));
 
   // 逐桶可用率与延迟。attempted=0 的桶 availability 为 null，前端折线在此处断开。
   const bucketExpr = bucketExpression(range, tz);
@@ -159,17 +174,17 @@ export function queryResourceAvailability({
               COALESCE(AVG(CASE WHEN first_byte_ms > 0 THEN first_byte_ms END), 0) AS avg_first_byte_ms,
               COALESCE(SUM(CASE WHEN first_byte_ms > 0 THEN 1 ELSE 0 END), 0) AS latency_samples
          FROM access_logs
-        WHERE kind = 'ai' AND created_at >= ? AND ${attribution.attribution}
+        WHERE ${where}
         GROUP BY bucket`,
     )
-    .all(since, ...attribution.params);
+    .all(since, ...params);
   const byBucket = new Map(rows.map((row) => [row.bucket, row]));
   const series = availabilitySeries(buckets, byBucket);
 
   return {
     resourceId: Number.isInteger(attribution.id) && attribution.id > 0 ? attribution.id : null,
     resourceName: attribution.name,
-    model: attribution.model,
+    model: modelFilter.model || attribution.model,
     range,
     since,
     labels: buckets.map((bucket) => bucket.label),

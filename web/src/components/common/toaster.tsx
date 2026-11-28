@@ -17,8 +17,8 @@ export function Toaster() {
       toastOptions={{
         duration: 4200,
         classNames: {
-          toast: 'font-sans text-body !rounded-md',
-          description: 'text-meta',
+          toast: 'font-sans text-label !rounded-md !shadow-pop',
+          description: 'text-hint',
         },
       }}
     />

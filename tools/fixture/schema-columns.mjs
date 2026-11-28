@@ -28,6 +28,7 @@ export const EXPECTED_COLUMNS = {
     'ai_protocol',
     'ai_base_url',
     'ai_model',
+    'ai_models',
     'ai_auth',
     'ai_key',
     'ai_allow_private',
@@ -53,6 +54,7 @@ export const EXPECTED_COLUMNS = {
     'ai_limits',
     'tvbox_epg_template',
     'tvbox_logo_template',
+    'merged_into',
   ],
   resource_versions: [
     'id',
@@ -109,6 +111,7 @@ export const EXPECTED_COLUMNS = {
     'key_prefix',
     'enabled',
     'weight',
+    'sort',
     'created_at',
     'last_used_at',
     'cooldown_until',

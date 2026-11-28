@@ -29,7 +29,7 @@ export const NOTIFICATION_EVENT_LABELS: Record<string, string> = {
   source_sync_failed: '来源同步失败',
   subscription_threshold: '订阅流量/到期',
   book_source_check_failed: '书源大面积失效',
-  ai_gateway_error_burst: 'AI 网关批量报错',
+  ai_gateway_error_burst: 'AI 聚合批量报错',
   tvbox_check_failed: 'TVBox 体检失败',
   mcp_check_failed: 'MCP 巡检失败',
   mcp_tools_changed: 'MCP 工具变更',

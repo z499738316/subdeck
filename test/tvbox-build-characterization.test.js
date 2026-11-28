@@ -788,26 +788,32 @@ test('I-2 多仓索引：相对子地址按 sourceUrl 解析，子项警告透�
   expectSnapshot('I-2', result);
 });
 
-test('I-3 单配置本机源 + publicBaseUrl：去尾斜杠，accessToken 追加到 URL 并告警', () => {
+test('I-3 单配置本机源 + publicBaseUrl：聚合自有子地址、聚合 token、不泄露资源 token', () => {
   const plain = resource(31, single('i3a'), { slug: 's47c-i3 a' });
   const token = resource(32, single('i3b'), {
     slug: 's47c-i3b',
-    accessToken: 's47-fake-token-0001&x=1',
+    accessToken: 's47-resource-token-0001',
   });
+  const aggregate = { id: 0, slug: 's47c-agg', accessToken: 's47-agg-token&x=1' };
   const result = indexOutcome(
     { customResourceIds: [31, 32] },
-    { resolveResource: resolverOf(plain, token), publicBaseUrl: `${PUBLIC_BASE}/` },
+    {
+      resolveResource: resolverOf(plain, token),
+      publicBaseUrl: `${PUBLIC_BASE}/`,
+      aggregate,
+    },
   );
-  assert.deepEqual(
-    result.value.entries.map((entry) => entry.url),
-    [
-      'https://pub-s47.example.test/tvbox/s47c-i3%20a.json',
-      'https://pub-s47.example.test/tvbox/s47c-i3b.json?token=s47-fake-token-0001%26x%3D1',
-    ],
-  );
-  assert.ok(
-    result.value.warnings.includes(`「${token.name}」启用了访问密钥，多仓地址中会包含该密钥`),
-  );
+  const urls = result.value.entries.map((entry) => entry.url);
+  assert.equal(urls.length, 2);
+  for (const url of urls) {
+    assert.match(
+      url,
+      /^https:\/\/pub-s47\.example\.test\/tvbox\/s47c-agg\/source\/[0-9a-f]{16}\.json\?token=s47-agg-token%26x%3D1$/,
+    );
+    assert.ok(!url.includes('s47c-i3'), `子地址不得包含资源 slug: ${url}`);
+  }
+  assert.ok(!result.value.body.includes('s47-resource-token-0001'), '不得泄露资源 token');
+  assert.ok(!result.value.warnings.some((item) => item.includes('会包含该密钥')));
   expectSnapshot('I-3', result);
 });
 
@@ -818,7 +824,11 @@ test('I-4 publicBaseUrl 为空：单配置源计入无法生成公开地址，�
     customResourceIds: [41, 42],
     sources: [{ name: 'I4 远程', url: 'https://remote-s47.example.test/i4.json' }],
   };
-  const result = indexOutcome(spec, { resolveResource: resolverOf(plain, multi) });
+  const result = indexOutcome(spec, {
+    resolveResource: resolverOf(plain, multi),
+    // 已保存聚合但未配置公开地址：子地址只能是相对路径，按无法生成公开地址处理。
+    aggregate: { id: 0, slug: 's47c-agg4' },
+  });
   assert.deepEqual(result.value.sourceErrors, [
     { name: plain.name, message: '无法生成公开地址，请先配置公开访问地址' },
   ]);
@@ -884,7 +894,8 @@ test('I-7 URL 校验、去重、名称截断与空名称兜底', () => {
     sources: [{ name: 'I7 重复', url: 'https://cdn-s47.example.test/i7.json#x' }],
   };
   const resolveResource = resolverOf(long, blank, multi);
-  const named = indexOutcome(spec, { resolveResource, publicBaseUrl: PUBLIC_BASE });
+  const aggregate = { id: 0, slug: 's47c-agg7' };
+  const named = indexOutcome(spec, { resolveResource, publicBaseUrl: PUBLIC_BASE, aggregate });
   assert.deepEqual(
     named.value.entries.map((entry) => entry.name),
     ['长'.repeat(80), 'TVBox 源', 'i7'],
@@ -897,10 +908,12 @@ test('I-7 URL 校验、去重、名称截断与空名称兜底', () => {
   const credential = indexOutcome(spec, {
     resolveResource,
     publicBaseUrl: 'https://u:p@pub-s47.example.test',
+    aggregate,
   });
   const invalid = indexOutcome(spec, {
     resolveResource,
     publicBaseUrl: 'https://bad host-s47.example.test',
+    aggregate,
   });
   assert.equal(
     credential.value.sourceErrors[0].message,

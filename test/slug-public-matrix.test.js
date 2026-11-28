@@ -457,24 +457,39 @@ async function expectMatrix(matrix, resolver) {
   }
 }
 
-async function assertResourceTokenMatrix() {
-  const tokenResource = oldNewResource('ruleToken', 'text/plain');
-  expectNotFound(await publicGet(tokenResource.oldPath), '资源 Token 旧链接');
-  expectNotFound(await publicGet(tokenResource.newPath), '资源 Token 缺失');
-  expectNotFound(await publicGet(`${tokenResource.newPath}?token=wrong-token`), '资源 Token 错误');
-  expectPublicOk(
-    await publicGet(`${tokenResource.newPath}?token=${encodeURIComponent(PUBLIC_TOKEN)}`),
-    '资源 Token 正确',
-    'text/plain',
-  );
+/* 资源直链全部停用：旧 slug、新 slug、带旧 token 一律 404，且不区分资源状态。 */
+async function expectResourceMatrix(matrix, resolver) {
+  for (const [key] of matrix) {
+    const item = resolver(key, '');
+    expectNotFound(await publicGet(item.oldPath), `${key} 旧资源链接`);
+    expectNotFound(await publicGet(item.newPath), `${key} 新资源链接`);
+    expectNotFound(
+      await publicGet(
+        `${item.newPath}${item.newPath.includes('?') ? '&' : '?'}token=${encodeURIComponent(PUBLIC_TOKEN)}`,
+      ),
+      `${key} 新资源链接旧 token`,
+    );
+    const head = await publicGet(item.oldPath, { method: 'HEAD' });
+    expectStatus404(head, `${key} 旧资源链接 HEAD`);
+    assert.equal(head.headers['cache-control'], 'no-store', `${key} HEAD no-store`);
+  }
+}
 
-  const rawToken = oldNewResource('rawToken', 'text/plain');
-  expectNotFound(await publicGet(rawToken.newPath), 'raw Token 缺失');
-  expectPublicOk(
-    await publicGet(`${rawToken.newPath}?token=${encodeURIComponent(PUBLIC_TOKEN)}`),
-    'raw Token 正确',
-    'text/plain',
-  );
+async function assertResourceTokenMatrix() {
+  // 资源 token 不再被公开路由读取：缺失/错误/正确 token 都是 404。
+  for (const key of ['ruleToken', 'rawToken']) {
+    const tokenResource = oldNewResource(key, 'text/plain');
+    expectNotFound(await publicGet(tokenResource.oldPath), `${key} 旧链接`);
+    expectNotFound(await publicGet(tokenResource.newPath), `${key} 缺失 token`);
+    expectNotFound(
+      await publicGet(`${tokenResource.newPath}?token=wrong-token`),
+      `${key} 错误 token`,
+    );
+    expectNotFound(
+      await publicGet(`${tokenResource.newPath}?token=${encodeURIComponent(PUBLIC_TOKEN)}`),
+      `${key} 旧 token`,
+    );
+  }
 
   for (const key of ['ruleDisabled', 'rawDisabled']) {
     const item = oldNewResource(key, 'text/plain');
@@ -526,8 +541,8 @@ async function assertAiAndUnknownSlugs() {
   expectNotFound(await publicGet(`/rules/proxy/unknown-slug.list`), '未知资源');
 }
 
-test('资源与聚合：旧链接 404、新链接 200/401/404，停用与错误 Token 404', async () => {
-  await expectMatrix(RESOURCE_MATRIX, oldNewResource);
+test('资源直链全部 404；聚合旧链接 404、新链接 200/401/404，停用与错误 Token 404', async () => {
+  await expectResourceMatrix(RESOURCE_MATRIX, oldNewResource);
   await assertResourceTokenMatrix();
   await expectMatrix(AGGREGATE_MATRIX, oldNewAggregate);
   await assertAggregateTokenMatrix();
@@ -535,10 +550,15 @@ test('资源与聚合：旧链接 404、新链接 200/401/404，停用与错误 
 });
 
 test('HEAD/家庭状态页：旧 404、新 200，CSP/缓存头与长度一致', async () => {
+  // 资源直链 HEAD 也 404；公开内容的 HEAD 语义用聚合（book_source）验证。
   const raw = oldNewResource('rawResource', 'text/plain');
-  const get = await publicGet(raw.newPath);
-  expectPublicOk(get, 'raw GET', 'text/plain');
-  const head = await publicGet(raw.newPath, { method: 'HEAD' });
+  const rawHead = await publicGet(raw.newPath, { method: 'HEAD' });
+  expectStatus404(rawHead, 'raw 资源 HEAD');
+  assert.equal(rawHead.headers['cache-control'], 'no-store', 'raw HEAD no-store');
+  const book = oldNewAggregate('bookAgg', 'application/json');
+  const get = await publicGet(book.newPath);
+  expectPublicOk(get, 'book GET', 'application/json');
+  const head = await publicGet(book.newPath, { method: 'HEAD' });
   assert.equal(head.status, 200);
   assert.equal(head.buffer.length, 0);
   assert.equal(Number(head.headers['content-length']), get.buffer.length);

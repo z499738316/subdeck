@@ -674,7 +674,7 @@ test('探测：.invalid 域名归 dns，非法地址归 invalid_url', async () =
   assert.equal(blocked.errorCode, '');
 });
 
-test('体检落库成功结果并执行 5 分钟手动限频', async () => {
+test('体检落库成功结果；手动体检不限频可连续执行', async () => {
   subscriptions = [subscription()];
   probe = async () =>
     responseOk('', {
@@ -688,15 +688,16 @@ test('体检落库成功结果并执行 5 分钟手动限频', async () => {
   assert.equal(first.check.total, 8192);
   assert.equal(countRows(), 1);
 
-  await assert.rejects(() => runSubscriptionCheck('sub-a'), (err) => {
-    assert.equal(err.status, 429);
-    assert.ok(err.extra.retryAfterSeconds > 0);
-    return true;
-  });
-  // 自动体检不占用手动额度。
+  // 手动体检不限频（2026-11-28 用户反馈）：连续调用直接执行并落库。
+  const second = await runSubscriptionCheck('sub-a');
+  assert.equal(second.ok, true);
+  assert.equal(second.check.trigger, 'manual');
+  assert.equal(countRows(), 2);
+  // 自动体检仍按自身调度执行，不受手动触发次数影响。
   const auto = await runSubscriptionCheck('sub-a', { trigger: 'auto' });
   assert.equal(auto.ok, true);
-  assert.equal(countRows(), 2);
+  assert.equal(auto.check.trigger, 'auto');
+  assert.equal(countRows(), 3);
 });
 
 test('失败落库只保存白名单 errorCode，不保存异常原文/URL/token', async () => {
@@ -981,29 +982,34 @@ test('重命名迁移体检历史，删除清理历史与事件状态', () => {
   assert.equal(remaining.count, 0);
 });
 
-test('全部体检并发发起只允许一个', async () => {
+async function waitRunFinished(runId) {
+  let state = getRun(runId);
+  for (let index = 0; index < 100 && !state.finished; index += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    state = getRun(runId);
+  }
+  return state;
+}
+
+test('全部体检可连续发起（手动不限频）', async () => {
   subscriptions = [subscription()];
   probe = async () => responseOk('');
 
-  const first = startRunAll();
-  await assert.rejects(
-    () => startRunAll(),
-    (err) => {
-      assert.equal(err.status, 429);
-      return true;
-    }
-  );
-  const run = await first;
-  let state = getRun(run.runId);
-  for (let index = 0; index < 100 && !state.finished; index += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    state = getRun(run.runId);
-  }
+  const first = await startRunAll();
+  const state = await waitRunFinished(first.runId);
   assert.equal(state.finished, true);
   assert.equal(state.done, 1);
+
+  const second = await startRunAll();
+  assert.ok(second.runId);
+  assert.notEqual(second.runId, first.runId);
+  const secondState = await waitRunFinished(second.runId);
+  assert.equal(secondState.finished, true);
+  assert.equal(secondState.done, 1);
+  assert.equal(secondState.skippedRecent, 0);
 });
 
-test('全部体检异步执行、跳过本地/停用/刚手动体检的订阅', async () => {
+test('全部体检异步执行、跳过本地/停用，近期手动体检不再跳过', async () => {
   subscriptions = [
     subscription({ name: 'remote-ok', displayName: '远程正常' }),
     subscription({ name: 'remote-b', displayName: '远程二' }),
@@ -1017,22 +1023,18 @@ test('全部体检异步执行、跳过本地/停用/刚手动体检的订阅', 
 
   const run = await startRunAll();
   assert.ok(run.runId);
-  assert.equal(run.total, 1);
-  assert.equal(run.skippedRecent, 1);
-  let state = getRun(run.runId);
-  for (let index = 0; index < 100 && !state.finished; index += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    state = getRun(run.runId);
-  }
+  assert.equal(run.total, 2);
+  assert.equal(run.skippedRecent, 0);
+  const state = await waitRunFinished(run.runId);
   assert.equal(state.finished, true);
-  assert.equal(state.done, 1);
-  assert.equal(state.ok, 1);
+  assert.equal(state.done, 2);
+  assert.equal(state.ok, 2);
   assert.equal(state.incomplete, 0);
 
-  await assert.rejects(() => startRunAll(), (err) => {
-    assert.equal(err.status, 429);
-    return true;
-  });
+  // 连续发起不再返回 429。
+  const again = await startRunAll();
+  assert.ok(again.runId);
+  await waitRunFinished(again.runId);
   setSubscriptionEnabled('disabled-one', true);
 });
 

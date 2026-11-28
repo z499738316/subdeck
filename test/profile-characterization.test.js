@@ -23,7 +23,8 @@ import {
   seedData,
 } from './fixtures/profile-characterization.js';
 import { NORMALIZE_CASES } from './fixtures/profile-characterization-normalize.js';
-import { BUILD_CASES } from './fixtures/profile-characterization-build.js';
+import { BUILD_CASES, PROFILE_SCOPE } from './fixtures/profile-characterization-build.js';
+import { aggregateProviderKey } from '../src/shared/aggregate-provider-key.js';
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-profile-char-'));
 process.env.DATA_DIR = dataDir;
@@ -67,6 +68,7 @@ function assertSame(actual, expected, label) {
 
 const normalized = new Map();
 const built = new Map();
+const providerName = (type, id) => `rules_${aggregateProviderKey(PROFILE_SCOPE.slug, type, id)}`;
 
 test('用例矩阵与期望文件一一对应', () => {
   const ids = [...NORMALIZE_CASES, ...BUILD_CASES].map((item) => item.id);
@@ -138,27 +140,41 @@ test('build 语义：token 掩码、baseUrl、链接、规则策略', () => {
   for (const token of Object.values(TOKENS)) {
     assert.ok(!masked.includes(token) && !masked.includes(encodeURIComponent(token)));
   }
+  const unmasked = built.get('B2-mask-false').content;
+  assert.ok(unmasked.includes(`token=${encodeURIComponent(TOKENS.main)}`));
+  // rule-provider 使用 profile 自身 token（不是成员资源 token），正式输出完整值。
+  assert.ok(unmasked.includes(`token=${encodeURIComponent(TOKENS.ruleAgg)}`));
+  assert.ok(!unmasked.includes('token=****'));
+  assert.ok(!masked.includes('/rules/proxy/'), 'provider 路径不得指向资源直链');
   assert.ok(
-    built.get('B2-mask-false').content.includes(`token=${encodeURIComponent(TOKENS.main)}`),
+    unmasked.includes(`/profile/${PROFILE_SCOPE.slug}/rule/`),
+    'provider 使用 profile 自有路径',
   );
+  assert.ok(!unmasked.includes('/rules/proxy/'), 'profile 生成内容不得出现资源直链');
   assert.ok(built.get('B3-base-0').content.includes('"{{BASE}}/sub/subchar00001.yaml'));
   assert.ok(built.get('B3-base-2').content.includes('"https://deck.example/sub/subchar00001.yaml'));
   assert.equal(
     built.get('B4-links-exist-create-true').content,
     built.get('B4-links-exist-create-false').content,
   );
+  const classicProvider = providerName('resource', 9002);
   assert.match(
     built.get('B11-policy-proxy').content,
-    /"RULE-SET,rules_r-classic,PROXY"\n {2}- "MATCH,DIRECT"/,
+    new RegExp(`"RULE-SET,${classicProvider},PROXY"\\n {2}- "MATCH,DIRECT"`),
   );
   assert.match(
     built.get('B11-policy-final').content,
-    /"RULE-SET,rules_r-classic,G"\n {2}- "MATCH,G"/,
+    new RegExp(`"RULE-SET,${classicProvider},G"\\n {2}- "MATCH,G"`),
   );
   assert.match(
     built.get('B11-policy-direct').content,
-    /"RULE-SET,rules_r-classic,DIRECT"\n {2}- "MATCH,REJECT"/,
+    new RegExp(`"RULE-SET,${classicProvider},DIRECT"\\n {2}- "MATCH,REJECT"`),
   );
+  // provider 名称/路径不含资源 slug/id 明文，只有不透明 key。
+  const b1 = built.get('B1-typical').content;
+  assert.ok(!b1.includes('r-classic') && !b1.includes('r-domain') && !b1.includes('ragg-a'));
+  assert.equal(built.get('B1-typical').stats.ruleProviders, 3);
+  assert.equal(built.get('B1-typical').stats.enabledRules, 3);
   const subsOnly = built.get('B6-subscriptions-only').content;
   assert.ok(!subsOnly.includes('rule-providers:'));
   assert.ok(subsOnly.endsWith('rules:\n  - "MATCH,PROXY"\n'));

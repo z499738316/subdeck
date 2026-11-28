@@ -25,20 +25,11 @@ const {
 } = await import('../src/shared/ai/protocol/index.js');
 const { aiEndpointSemantic } = await import('../src/shared/ai/protocol/index.js');
 const { normalizeAiModelConfig } = await import('../src/resources.js');
-const {
-  db,
-  findResourceById,
-  insertResource,
-  migrateAiModelTypes,
-  rowToResource,
-  updateResource,
-} = await import('../src/db.js');
+const { db, findResourceById, insertResource, migrateAiModelTypes, rowToResource, updateResource } =
+  await import('../src/db.js');
 const { normalizeAggregateInput } = await import('../src/aggregates.js');
-const {
-  gatewayModelList,
-  listAiAggregateModels,
-  sendGatewayInfo,
-} = await import('../src/modules/ai-gateway/service.js');
+const { gatewayModelList, listAiAggregateModels, sendGatewayInfo } =
+  await import('../src/modules/ai-gateway/service.js');
 const {
   buildVersionPayload,
   recordResourceVersion,
@@ -89,18 +80,26 @@ function addAiResource(aiOverrides = {}, overrides = {}) {
 }
 
 function aiAggregate(models, config = {}) {
+  const targets = models.flatMap((resource) => {
+    const rows =
+      Array.isArray(resource.ai?.models) && resource.ai.models.length
+        ? resource.ai.models
+        : [{ model: resource.ai?.model, type: resource.ai?.modelType }];
+    return rows.map((row) => ({
+      resourceId: resource.id,
+      model: row.model,
+      type: row.type || resource.ai?.modelType,
+      priority: 10,
+      weight: 10,
+    }));
+  });
   return {
     id: 1,
     name: 'AI 聚合',
     slug: 'ai-agg',
     kind: 'ai',
     enabled: true,
-    config: {
-      modelIds: models.map((item) => item.id),
-      strategy: 'weighted',
-      failover: true,
-      ...config,
-    },
+    config: { mode: 'primary_backup', targets, ...config },
   };
 }
 
@@ -175,14 +174,14 @@ test('旧资源类型推断：端点语义优先，其次模型名关键词，�
       model: 'whisper-1',
     }),
     'embedding',
-    '端点语义应优先于模型名'
+    '端点语义应优先于模型名',
   );
   assert.equal(
     inferAiModelType({
       endpoints: [{ type: 'custom', path: '/v1/rerank', method: 'POST' }],
       model: 'bge-m3',
     }),
-    'rerank'
+    'rerank',
   );
   // 1.32.2 旧资源常见形态：对话端点 + 带 embedding 关键词的模型名。
   // 对话端点语义必须优先，不能被 bge-m3 推断成 embedding（AC-08）。
@@ -191,14 +190,14 @@ test('旧资源类型推断：端点语义优先，其次模型名关键词，�
       endpoints: [{ type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
       model: 'bge-m3',
     }),
-    'chat'
+    'chat',
   );
   assert.equal(
     inferAiModelType({
       endpoints: [{ type: 'anthropic', path: '/v1/messages', method: 'POST' }],
       model: 'whisper-large-v3',
     }),
-    'chat'
+    'chat',
   );
   assert.equal(
     inferAiModelType({
@@ -207,7 +206,7 @@ test('旧资源类型推断：端点语义优先，其次模型名关键词，�
         { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
       ],
     }),
-    'chat'
+    'chat',
   );
   assert.equal(inferAiModelType({ endpoints: [], model: 'bge-reranker-v2-m3' }), 'rerank');
   assert.equal(inferAiModelType({ endpoints: [], model: 'bge-m3' }), 'embedding');
@@ -222,16 +221,16 @@ test('旧资源类型推断：端点语义优先，其次模型名关键词，�
 
 test('默认端点：chat 沿用协议，非对话固定单端点且返回新数组', () => {
   assert.deepEqual(defaultAiEndpointsForModelType('chat', 'openai'), [
-    { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+    { name: 'Chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' },
   ]);
   assert.deepEqual(defaultAiEndpointsForModelType('embedding'), [
-    { type: 'embeddings', path: '/v1/embeddings', method: 'POST' },
+    { name: 'Embeddings', type: 'embeddings', path: '/v1/embeddings', method: 'POST' },
   ]);
   const first = defaultAiEndpointsForModelType('tts');
   first[0].path = '/changed';
   assert.equal(defaultAiEndpointsForModelType('tts')[0].path, '/v1/audio/speech');
   assert.deepEqual(defaultAiEndpointsForModelType('video'), [
-    { type: 'openai-video', path: '/v1/videos', method: 'POST' },
+    { name: 'Video', type: 'openai-video', path: '/v1/videos', method: 'POST' },
   ]);
 });
 
@@ -256,11 +255,11 @@ test('端点兼容矩阵：非对话只接受对应语义，chat 接受四种对
       path: '/v1/embeddings',
       method: 'POST',
     }),
-    true
+    true,
   );
 });
 
-test('normalizeAiModelConfig：旧调用默认 chat，新类型写入默认端点', () => {
+test('normalizeAiModelConfig：旧调用默认 chat，新类型写入默认端点（含 name 与映射）', () => {
   const legacy = normalizeAiModelConfig({
     protocol: 'anthropic',
     baseUrl: 'https://api.example.com',
@@ -272,6 +271,10 @@ test('normalizeAiModelConfig：旧调用默认 chat，新类型写入默认端�
   assert.deepEqual(legacy.value.capabilities, []);
   assert.deepEqual(legacy.value.typeConfig, {});
   assert.deepEqual(legacy.value.limits, {});
+  assert.deepEqual(legacy.value.models[0].mappings, ['claude-sonnet-5']);
+  assert.deepEqual(legacy.value.models[0].endpoints, [
+    { name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' },
+  ]);
   assert.equal(legacy.value.endpoints[0].path, '/v1/messages');
 
   const embedding = normalizeAiModelConfig({
@@ -284,7 +287,7 @@ test('normalizeAiModelConfig：旧调用默认 chat，新类型写入默认端�
   assert.deepEqual(embedding.errors, []);
   assert.equal(embedding.value.modelType, 'embedding');
   assert.deepEqual(embedding.value.endpoints, [
-    { type: 'embeddings', path: '/v1/embeddings', method: 'POST' },
+    { name: 'Embeddings', type: 'embeddings', path: '/v1/embeddings', method: 'POST' },
   ]);
 
   const invalid = normalizeAiModelConfig({
@@ -296,11 +299,11 @@ test('normalizeAiModelConfig：旧调用默认 chat，新类型写入默认端�
   assert.ok(invalid.errors.some((message) => message.includes('模型类型')));
   assert.ok(
     invalid.errorDetails.some((item) => item.field === 'ai.modelType'),
-    JSON.stringify(invalid.errorDetails)
+    JSON.stringify(invalid.errorDetails),
   );
 });
 
-test('非对话只允许 1 个端点，且端点必须匹配类型', () => {
+test('非对话只能有 1 条端点，且端点必须匹配类型', () => {
   const extra = normalizeAiModelConfig({
     modelType: 'embedding',
     baseUrl: 'https://api.example.com',
@@ -311,8 +314,8 @@ test('非对话只允许 1 个端点，且端点必须匹配类型', () => {
       { type: 'my-embed', path: '/v1/embeddings', method: 'POST' },
     ],
   });
-  assert.ok(extra.errors.some((message) => message.includes('只允许 1 个端点')));
-  assert.ok(extra.errorDetails.some((item) => item.field === 'ai.endpoints'));
+  assert.ok(extra.errors.some((message) => message.includes('只能有 1 条端点')));
+  assert.ok(extra.errorDetails.some((item) => item.field === 'ai.models.0.endpoints'));
 
   const wrong = normalizeAiModelConfig({
     modelType: 'tts',
@@ -321,8 +324,8 @@ test('非对话只允许 1 个端点，且端点必须匹配类型', () => {
     apiKey: 'sk-test',
     endpoints: [{ type: 'anthropic', path: '/v1/messages', method: 'POST' }],
   });
-  assert.ok(wrong.errors.some((message) => message.includes('不允许端点')));
-  assert.ok(wrong.errorDetails.some((item) => item.field === 'ai.endpoints.0'));
+  assert.ok(wrong.errors.some((message) => message.includes('不支持')));
+  assert.ok(wrong.errorDetails.some((item) => item.field === 'ai.models.0.endpoints.0.type'));
 
   const chat = normalizeAiModelConfig({
     modelType: 'chat',
@@ -338,27 +341,42 @@ test('非对话只允许 1 个端点，且端点必须匹配类型', () => {
   assert.equal(chat.value.endpoints.length, 2);
 });
 
-test('能力白名单：非法能力拒绝保存并返回字段级错误，重复能力去重', () => {
-  const ok = normalizeAiModelConfig({
+test('资源级能力/typeConfig 冻结：提交值忽略，既有旧值原样保留', () => {
+  const ignored = normalizeAiModelConfig({
     modelType: 'tts',
     baseUrl: 'https://api.example.com',
     model: 'qwen3-tts-flash',
     apiKey: 'sk-test',
-    capabilities: ['text', 'audio_out', 'text', 'voice_clone'],
+    capabilities: ['text', 'nope'],
+    typeConfig: { provider: 'openai', bogus: true },
   });
-  assert.deepEqual(ok.errors, []);
-  assert.deepEqual(ok.value.capabilities, ['text', 'audio_out', 'voice_clone']);
+  assert.deepEqual(ignored.errors, []);
+  assert.deepEqual(ignored.value.capabilities, [], '新保存不写资源级能力');
+  assert.deepEqual(ignored.value.typeConfig, {}, '新保存不写资源级 typeConfig');
 
-  const bad = normalizeAiModelConfig({
-    modelType: 'embedding',
+  const existing = {
+    model: 'old-tts',
     baseUrl: 'https://api.example.com',
-    model: 'bge-m3',
-    apiKey: 'sk-test',
-    capabilities: ['text', 'tool_call', 'json'],
-  });
-  assert.ok(bad.errors.some((message) => message.includes('不支持能力')));
-  assert.ok(bad.errorDetails.some((item) => item.field === 'ai.capabilities'));
-  assert.deepEqual(bad.value.capabilities, ['text', 'tool_call', 'json'], 'Q2：不得静默过滤');
+    modelType: 'tts',
+    protocol: 'anthropic',
+    auth: 'auto',
+    capabilities: ['text', 'audio_out'],
+    typeConfig: { provider: 'openai', voices: ['serena'] },
+    limits: {},
+    hasKey: true,
+  };
+  const preserved = normalizeAiModelConfig(
+    {
+      baseUrl: 'https://api.example.com',
+      model: 'qwen3-tts-flash',
+      capabilities: ['tool_call'],
+      typeConfig: { provider: 'azure' },
+    },
+    existing,
+  );
+  assert.deepEqual(preserved.errors, []);
+  assert.deepEqual(preserved.value.capabilities, ['text', 'audio_out']);
+  assert.deepEqual(preserved.value.typeConfig, { provider: 'openai', voices: ['serena'] });
 });
 
 test('TTS 端点契约：统一 audio-speech，旧 volc-tts 不再归一而是拒绝', () => {
@@ -374,7 +392,7 @@ test('TTS 端点契约：统一 audio-speech，旧 volc-tts 不再归一而是�
   });
   assert.deepEqual(AI_MODEL_TYPE_INFO.tts.allowedEndpointTypes, ['audio-speech']);
   assert.deepEqual(defaultAiEndpointsForModelType('tts'), [
-    { type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' },
+    { name: 'Speech', type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' },
   ]);
 
   // 1.34.0 起旧 volc-tts 端点不做读取归一，保存/读取都直接拒绝。
@@ -383,211 +401,76 @@ test('TTS 端点契约：统一 audio-speech，旧 volc-tts 不再归一而是�
   assert.equal(
     aiEndpointSemantic({ type: 'my-router', path: '/api/v3/tts/unidirectional' }),
     null,
-    '火山 v3 路径必须配合 audio-speech 端点，不能再按路径猜语义'
+    '火山 v3 路径必须配合 audio-speech 端点，不能再按路径猜语义',
   );
   assert.equal(aiEndpointSemantic({ type: 'my-router', path: '/proxy' }), null);
   assert.equal(aiEndpointSemantic({ type: 'custom', path: '/v1/audio/speech' }), 'audio-speech');
 
   assert.equal(
-    aiEndpointCompatibleWithModelType('tts', { type: 'volc-tts', path: '/api/v3/tts/unidirectional' }),
-    false
+    aiEndpointCompatibleWithModelType('tts', {
+      type: 'volc-tts',
+      path: '/api/v3/tts/unidirectional',
+    }),
+    false,
   );
   assert.equal(
     aiEndpointCompatibleWithModelType('tts', { type: 'audio-speech', path: '/v1/audio/speech' }),
-    true
+    true,
   );
   assert.equal(
     aiEndpointCompatibleWithModelType('tts', {
       type: 'audio-transcription',
       path: '/v1/audio/transcriptions',
     }),
-    false
+    false,
   );
   assert.equal(
     inferAiModelType({
       endpoints: [{ type: 'volc-tts', path: '/api/v3/tts/unidirectional', method: 'POST' }],
     }),
-    'chat'
+    'chat',
   );
 });
 
-test('typeConfig 范围校验、去重与旧 TTS 字段拒绝', () => {
-  // 旧 TTS 字段不再静默丢弃：保存请求必须字段级 400，避免“保存成功但没生效”。
-  const legacy = normalizeAiModelConfig({
+test('TTS 旧资源级 typeConfig：仅用于 baseUrl 默认回退，提交值忽略', () => {
+  const existing = {
+    model: 'old-tts',
+    baseUrl: '',
     modelType: 'tts',
-    baseUrl: 'https://api.example.com',
-    model: 'qwen3-tts-flash',
-    apiKey: 'sk-test',
-    typeConfig: {
-      provider: 'openai',
-      voices: ['serena'],
-      formats: ['mp3'],
-      sampleRates: [16000],
-      strictVoices: true,
-      speaker: 'zh_male_custom_bigtts',
-    },
-  });
-  assert.ok(legacy.errors.length >= 5);
-  for (const key of ['voices', 'formats', 'sampleRates', 'strictVoices', 'speaker']) {
-    assert.ok(
-      legacy.errorDetails.some((item) => item.field === `ai.typeConfig.${key}`),
-      `缺少旧字段错误 ${key}`
-    );
-  }
-
-  const bad = normalizeAiModelConfig({
-    modelType: 'embedding',
-    baseUrl: 'https://api.example.com',
-    model: 'bge-m3',
-    apiKey: 'sk-test',
-    typeConfig: { dimensions: 70000, maxInputTokens: 1.5 },
-  });
-  assert.ok(bad.errors.some((message) => message.includes('向量维度必须在 1–65536 之间')));
-  assert.ok(bad.errors.some((message) => message.includes('最大输入 tokens必须是整数')));
-  assert.ok(bad.errorDetails.some((item) => item.field === 'ai.typeConfig.dimensions'));
-
-  const asr = normalizeAiModelConfig({
-    modelType: 'asr',
-    baseUrl: 'https://api.example.com',
-    model: 'fun-asr',
-    apiKey: 'sk-test',
-    typeConfig: { formats: ['mp3', 'exe'] },
-  });
-  assert.ok(asr.errors.some((message) => message.includes('音频格式「exe」不支持')));
-
-  // provider 是唯一事实来源：缺省不再默认 openai，必须显式选择。
-  const missingProvider = normalizeAiModelConfig({
-    modelType: 'tts',
-    baseUrl: 'https://api.example.com',
-    model: 'qwen3-tts-flash',
-    apiKey: 'sk-test',
-    typeConfig: {},
-  });
-  assert.ok(missingProvider.errors.some((message) => message.includes('请选择上游供应商')));
-});
-
-function createTtsConfigNormalizer() {
-  const speechEndpoints = [
-    { type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' },
-  ];
-  const normalizeTts = (typeConfig, endpoints = speechEndpoints) =>
-    normalizeAiModelConfig({
-      modelType: 'tts',
-      baseUrl: 'https://openspeech.bytedance.com',
-      model: 'seed-tts-2.0',
-      apiKey: 'sk-test',
-      endpoints,
-      typeConfig,
-    });
-  return normalizeTts;
-}
-
-function assertTtsProviderDefaults(normalizeTts) {
-  // 每个 provider 只补自己的默认值；不再注入 strictVoices。
-  const expectedDefaults = {
-    openai: { provider: 'openai', format: 'mp3' },
-    azure: {
-      provider: 'azure',
-      format: 'mp3',
-      apiVersion: '2024-02-15-preview',
-    },
-    'volcengine-v1': {
-      provider: 'volcengine-v1',
-      format: 'mp3',
-      sampleRate: 24000,
-      cluster: 'volcano_tts',
-    },
-    'volcengine-v3': {
-      provider: 'volcengine-v3',
-      defaultVoice: 'zh_female_xiaohe_uranus_bigtts',
-      format: 'mp3',
-      sampleRate: 24000,
-      authMode: 'new-console',
-      resourceId: 'seed-tts-2.0',
-      protocol: 'http-chunked',
-    },
-    minimax: {
-      provider: 'minimax',
-      format: 'mp3',
-      sampleRate: 24000,
-    },
+    protocol: 'anthropic',
+    auth: 'auto',
+    capabilities: ['text', 'audio_out'],
+    typeConfig: { provider: 'openai', voices: ['serena'] },
+    limits: {},
+    hasKey: true,
   };
-  for (const [provider, expected] of Object.entries(expectedDefaults)) {
-    const result = normalizeTts({ provider });
-    assert.deepEqual(result.errors, [], `${provider} 不应有校验错误`);
-    assert.deepEqual(result.value.typeConfig, expected, `${provider} 默认值不正确`);
-  }
-}
-
-function assertTtsCustomAndUnknown(normalizeTts) {
-  const custom = normalizeTts({
-    provider: 'volcengine-v3',
-    defaultVoice: 'zh_male_custom_bigtts',
-    resourceId: 'seed-tts-custom',
-    format: 'ogg_opus',
-    sampleRate: 16000,
-    authMode: 'legacy',
-    protocol: 'sse',
-    unknownField: 'ignored',
-  });
-  assert.deepEqual(custom.errors, []);
-  assert.deepEqual(custom.value.typeConfig, {
-    provider: 'volcengine-v3',
-    defaultVoice: 'zh_male_custom_bigtts',
-    format: 'ogg_opus',
-    sampleRate: 16000,
-    authMode: 'legacy',
-    resourceId: 'seed-tts-custom',
-    protocol: 'sse',
+  const withDefaultBase = normalizeAiModelConfig({ model: 'qwen3-tts-flash' }, existing);
+  assert.deepEqual(withDefaultBase.errors, []);
+  assert.equal(withDefaultBase.value.baseUrl, 'https://api.openai.com/');
+  assert.deepEqual(withDefaultBase.value.typeConfig, {
+    provider: 'openai',
+    voices: ['serena'],
   });
 
-  const bad = normalizeTts({
-    provider: 'volcengine-v3',
-    defaultVoice: 'x'.repeat(129),
-    resourceId: 'bad id',
-    format: 'wav',
-    sampleRate: 12345,
-    authMode: 'bad',
+  const volcExisting = {
+    ...existing,
+    typeConfig: { provider: 'volcengine-v3', defaultVoice: 'zh_female_xiaohe_uranus_bigtts' },
+  };
+  const volc = normalizeAiModelConfig({ model: 'seed-tts-2.0' }, volcExisting);
+  assert.deepEqual(volc.errors, []);
+  assert.equal(volc.value.baseUrl, 'https://openspeech.bytedance.com/');
+
+  // 新提交的 typeConfig 不落库、不参与默认 baseUrl；旧 volc-tts 端点仍拒绝。
+  const rawIgnored = normalizeAiModelConfig({
+    modelType: 'tts',
+    baseUrl: 'https://api.example.com',
+    model: 'seed-tts-2.0',
+    apiKey: 'sk-test',
+    typeConfig: { provider: 'openai' },
+    endpoints: [{ type: 'volc-tts', path: '/api/v3/tts/unidirectional', method: 'POST' }],
   });
-  const fields = bad.errorDetails.map((item) => item.field);
-  for (const field of [
-    'ai.typeConfig.defaultVoice',
-    'ai.typeConfig.resourceId',
-    'ai.typeConfig.format',
-    'ai.typeConfig.sampleRate',
-    'ai.typeConfig.authMode',
-  ]) {
-    assert.ok(fields.includes(field), `缺少字段级错误 ${field}`);
-  }
-  assert.ok(bad.errors.some((message) => message.includes('不受当前上游供应商支持')));
-
-  const unknown = normalizeTts({ provider: 'unknown-vendor' });
-  assert.ok(unknown.errors.some((message) => message.includes('不受支持')));
-  assert.deepEqual(unknown.value.typeConfig, {});
-}
-
-function assertTtsLegacyRejected(normalizeTts) {
-  // 旧单厂商 volc-tts/speaker 资源不做保存归一：必须由启动迁移处理，
-  // 未迁移时保存请求同时报旧字段 + 旧端点错误，不能悄悄转成 v3。
-  const legacy = normalizeTts(
-    {
-      speaker: 'zh_male_custom_bigtts',
-      resourceId: 'seed-tts-custom',
-      format: 'ogg_opus',
-      sampleRate: 16000,
-    },
-    [{ type: 'volc-tts', path: '/api/v3/tts/unidirectional', method: 'POST' }]
-  );
-  assert.ok(legacy.errors.some((message) => message.includes('已停用')));
-  assert.ok(legacy.errors.some((message) => message.includes('已废弃')));
-  assert.ok(!legacy.value.typeConfig.provider);
-}
-
-test('typeConfig 多 provider TTS：默认值、字段级校验与旧资源拒绝', () => {
-  const normalizeTts = createTtsConfigNormalizer();
-  assertTtsProviderDefaults(normalizeTts);
-  assertTtsCustomAndUnknown(normalizeTts);
-  assertTtsLegacyRejected(normalizeTts);
+  assert.deepEqual(rawIgnored.value.typeConfig, {});
+  assert.ok(rawIgnored.errors.some((message) => message.includes('已停用')));
 });
 
 test('limits 只接受非负整数并返回字段级错误', () => {
@@ -614,15 +497,19 @@ test('limits 只接受非负整数并返回字段级错误', () => {
 test('数据库迁移：端点语义 → 模型名 → chat，重复执行幂等且损坏 JSON 不阻塞', () => {
   const byEndpoint = addAiResource(
     { endpoints: [{ type: 'embeddings', path: '/v1/embeddings', method: 'POST' }], model: 'm1' },
-    { slug: 'mig-endpoint' }
+    { slug: 'mig-endpoint' },
   );
   const byName = addAiResource({ endpoints: [], model: 'whisper-large-v3' }, { slug: 'mig-name' });
   const chat = addAiResource({ endpoints: [], model: 'claude-sonnet-5' }, { slug: 'mig-chat' });
   const broken = addAiResource({ endpoints: [], model: 'x' }, { slug: 'mig-broken' });
   const rawSet = db.prepare(
-    'UPDATE resources SET ai_model_type = ?, ai_endpoints = ? WHERE id = ?'
+    'UPDATE resources SET ai_model_type = ?, ai_endpoints = ? WHERE id = ?',
   );
-  rawSet.run('', JSON.stringify([{ type: 'embeddings', path: '/v1/embeddings', method: 'POST' }]), byEndpoint.id);
+  rawSet.run(
+    '',
+    JSON.stringify([{ type: 'embeddings', path: '/v1/embeddings', method: 'POST' }]),
+    byEndpoint.id,
+  );
   rawSet.run('', '[]', byName.id);
   rawSet.run('', '[]', chat.id);
   rawSet.run('', '{not-json', broken.id);
@@ -641,19 +528,27 @@ test('数据库迁移：端点语义 → 模型名 → chat，重复执行幂等
     .map((row) => ({ ...row }));
   migrateAiModelTypes();
   assert.deepEqual(
-    db.prepare('SELECT id, ai_model_type FROM resources ORDER BY id').all().map((row) => ({ ...row })),
+    db
+      .prepare('SELECT id, ai_model_type FROM resources ORDER BY id')
+      .all()
+      .map((row) => ({ ...row })),
     snapshot,
-    '重复迁移不应改变任何行'
+    '重复迁移不应改变任何行',
   );
 });
 
 test('rowToResource：类型空值兜底推断，损坏 JSON 回退为空值', () => {
   const resource = addAiResource(
-    { modelType: 'tts', capabilities: ['text'], typeConfig: { strictVoices: true }, limits: { contextWindow: 4096 } },
-    { slug: 'read-fallback' }
+    {
+      modelType: 'tts',
+      capabilities: ['text'],
+      typeConfig: { strictVoices: true },
+      limits: { contextWindow: 4096 },
+    },
+    { slug: 'read-fallback' },
   );
   db.prepare(
-    'UPDATE resources SET ai_model_type = ?, ai_capabilities = ?, ai_type_config = ?, ai_limits = ? WHERE id = ?'
+    'UPDATE resources SET ai_model_type = ?, ai_capabilities = ?, ai_type_config = ?, ai_limits = ? WHERE id = ?',
   ).run('', '{bad-json', '[]', 'oops', resource.id);
   const row = db.prepare('SELECT * FROM resources WHERE id = ?').get(resource.id);
   const parsed = rowToResource(row);
@@ -679,7 +574,13 @@ test('插入与更新：4 个新字段可写入、可局部保留、可显式清
   const toggled = updateResource(created.id, {
     ...created,
     name: '改名',
-    ai: { ...created.ai, modelType: undefined, capabilities: undefined, typeConfig: undefined, limits: undefined },
+    ai: {
+      ...created.ai,
+      modelType: undefined,
+      capabilities: undefined,
+      typeConfig: undefined,
+      limits: undefined,
+    },
   });
   assert.equal(toggled.name, '改名');
   assert.equal(toggled.ai.modelType, 'embedding');
@@ -695,17 +596,23 @@ test('插入与更新：4 个新字段可写入、可局部保留、可显式清
   assert.deepEqual(cleared.ai.limits, {});
 });
 
-test('聚合场景：默认 chat，非法场景与不兼容模型被服务端拒绝，语音接受 TTS/ASR', () => {
-  const chatModel = addAiResource({ modelType: 'chat' });
-  const tts = addAiResource({
-    modelType: 'tts',
-    endpoints: [{ type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
-  });
-  const asr = addAiResource({
-    modelType: 'asr',
-    endpoints: [{ type: 'audio-transcription', path: '/v1/audio/transcriptions', method: 'POST' }],
-  });
+function createSceneFixtures() {
+  return {
+    chatModel: addAiResource({ modelType: 'chat' }),
+    tts: addAiResource({
+      modelType: 'tts',
+      endpoints: [{ type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
+    }),
+    asr: addAiResource({
+      modelType: 'asr',
+      endpoints: [
+        { type: 'audio-transcription', path: '/v1/audio/transcriptions', method: 'POST' },
+      ],
+    }),
+  };
+}
 
+function assertSceneLegacyAndUnknown(chatModel) {
   const legacy = normalizeAggregateInput({
     name: '旧聚合',
     slug: 'agg-legacy',
@@ -713,7 +620,12 @@ test('聚合场景：默认 chat，非法场景与不兼容模型被服务端拒
     modelIds: [chatModel.id],
   });
   assert.deepEqual(legacy.errors, []);
-  assert.equal(legacy.value.config.scene, 'chat');
+  assert.equal(Object.hasOwn(legacy.value.config, 'scene'), false, '旧 scene 不写入新配置');
+  // 旧配置 scene 缺失：目标池展开该资源全部模型行。
+  assert.deepEqual(
+    legacy.value.config.targets.map((target) => target.resourceId),
+    [chatModel.id],
+  );
 
   const unknown = normalizeAggregateInput({
     name: '未知场景',
@@ -722,18 +634,26 @@ test('聚合场景：默认 chat，非法场景与不兼容模型被服务端拒
     scene: 'unknown',
     modelIds: [chatModel.id],
   });
-  assert.ok(unknown.errors.some((message) => message.includes('网关场景必须是')));
+  assert.deepEqual(unknown.errors, []);
+  assert.equal(Object.hasOwn(unknown.value.config, 'scene'), false, '任意旧 scene 均忽略');
+}
 
-  const mismatch = normalizeAggregateInput({
+function assertSceneSpeechTargets(chatModel, tts, asr) {
+  const speechOnly = normalizeAggregateInput({
     name: '语音聚合',
     slug: 'agg-speech-bad',
     kind: 'ai',
     scene: 'speech',
     modelIds: [chatModel.id, tts.id],
   });
-  assert.ok(
-    mismatch.errors.some((message) => message.includes('不能加入语音网关')),
-    JSON.stringify(mismatch.errors)
+  assert.deepEqual(speechOnly.errors, []);
+  // 旧 scene=speech 不再过滤目标类型：两个资源的全部模型行都展开。
+  assert.deepEqual(
+    speechOnly.value.config.targets.map((target) => [target.resourceId, target.type]),
+    [
+      [chatModel.id, 'chat'],
+      [tts.id, 'tts'],
+    ],
   );
 
   const speech = normalizeAggregateInput({
@@ -744,53 +664,163 @@ test('聚合场景：默认 chat，非法场景与不兼容模型被服务端拒
     modelIds: [tts.id, asr.id],
   });
   assert.deepEqual(speech.errors, []);
-  assert.equal(speech.value.config.scene, 'speech');
+  assert.equal(Object.hasOwn(speech.value.config, 'scene'), false);
+  assert.deepEqual(
+    speech.value.config.targets.map((target) => target.type),
+    ['tts', 'asr'],
+  );
+}
+
+test('旧配置 scene 忽略：缺失/任意值等价 all，目标池展开全部模型行', () => {
+  const { chatModel, tts, asr } = createSceneFixtures();
+  assertSceneLegacyAndUnknown(chatModel);
+  assertSceneSpeechTargets(chatModel, tts, asr);
 });
 
-test('网关模型列表：新增类型/能力/计费单位，按场景过滤，同名模型能力取并集', () => {
-  const embeddingA = addAiResource({
-    modelType: 'embedding',
-    model: 'bge-m3',
-    capabilities: ['text'],
-    endpoints: [{ type: 'embeddings', path: '/v1/embeddings', method: 'POST' }],
-  });
-  const embeddingB = addAiResource({
-    modelType: 'embedding',
-    model: 'bge-m3',
-    capabilities: ['text'],
-    endpoints: [{ type: 'embeddings', path: '/v1/embeddings', method: 'POST' }],
-  });
-  const chat = addAiResource({ modelType: 'chat', model: 'claude-sonnet-5' });
-  const aggregate = aiAggregate([embeddingA, embeddingB, chat], { scene: 'embedding' });
+let gwListSeq = 0;
 
+const GW_CHAT_ENDPOINT = {
+  name: 'Chat',
+  type: 'openai',
+  path: '/v1/chat/completions',
+  method: 'POST',
+};
+const GW_ANTHROPIC_ENDPOINT = {
+  name: 'Anthropic',
+  type: 'anthropic',
+  path: '/v1/messages',
+  method: 'POST',
+};
+const GW_EMBEDDING_ENDPOINT = {
+  name: 'Embeddings',
+  type: 'embeddings',
+  path: '/v1/embeddings',
+  method: 'POST',
+};
+
+function gatewayRow(model, mappings, type, endpoints, enabled = true) {
+  return { model, mappings, enabled, type, endpoints };
+}
+
+function createGatewayListResources() {
+  gwListSeq += 1;
+  const suffix = gwListSeq;
+  const chatMulti = addAiResource(
+    {
+      modelType: 'chat',
+      model: 'up-a',
+      models: [gatewayRow('up-a', ['chat-alias-a', 'chat-alias-b'], 'chat', [GW_CHAT_ENDPOINT])],
+    },
+    { slug: `gw-chat-multi-${suffix}` },
+  );
+  const sharedAnthropic = addAiResource(
+    {
+      modelType: 'chat',
+      model: 'up-b',
+      models: [gatewayRow('up-b', ['shared'], 'chat', [GW_ANTHROPIC_ENDPOINT])],
+    },
+    { slug: `gw-chat-b-${suffix}` },
+  );
+  const sharedOpenAi = addAiResource(
+    {
+      modelType: 'chat',
+      model: 'up-c',
+      models: [
+        gatewayRow('up-c', ['shared', 'off-alias'], 'chat', [GW_CHAT_ENDPOINT]),
+        gatewayRow('up-disabled', ['disabled-alias'], 'chat', [GW_CHAT_ENDPOINT], false),
+      ],
+    },
+    { slug: `gw-chat-c-${suffix}` },
+  );
+  const embedding = addAiResource(
+    {
+      modelType: 'embedding',
+      model: 'up-e',
+      models: [gatewayRow('up-e', ['embed-alias'], 'embedding', [GW_EMBEDDING_ENDPOINT])],
+    },
+    { slug: `gw-embedding-${suffix}` },
+  );
+  return { chatMulti, sharedAnthropic, sharedOpenAi, embedding };
+}
+
+test('聚合模型列表：每个映射一条、capabilities 恒空、上游名不外泄', () => {
+  const resources = createGatewayListResources();
+  const aggregate = aiAggregate(
+    [resources.chatMulti, resources.sharedAnthropic, resources.sharedOpenAi, resources.embedding],
+    { scene: 'chat' },
+  );
   const listed = listAiAggregateModels(aggregate);
-  const byId = new Map(listed.map((item) => [item.id, item]));
-  assert.equal(byId.get(embeddingA.id).modelType, 'embedding');
-  assert.deepEqual(byId.get(embeddingA.id).capabilities, ['text']);
-  assert.equal(byId.get(embeddingA.id).pricingUnit, 'tokens');
-
-  const models = gatewayModelList(aggregate);
-  assert.equal(models.length, 1, '场景外模型不应出现在 /v1/models');
-  assert.equal(models[0].id, 'bge-m3');
-  assert.equal(models[0].model_type, 'embedding');
-  assert.deepEqual(models[0].capabilities, ['text']);
-  assert.deepEqual(models[0].supported_endpoint_types, ['embeddings']);
-  assert.ok(models[0].owned_by === 'sub-deck');
-
-  // 旧聚合没有 scene 时保持 chat 行为，新字段是增量。
-  const chatOnly = aiAggregate([chat]);
-  const chatModels = gatewayModelList(chatOnly);
-  assert.equal(chatModels.length, 1);
-  assert.equal(chatModels[0].model_type, 'chat');
-  assert.deepEqual(chatModels[0].capabilities, []);
+  const byModel = new Map(listed.map((item) => [item.model, item]));
+  assert.deepEqual([...byModel.keys()].sort(), [
+    'chat-alias-a',
+    'chat-alias-b',
+    'disabled-alias',
+    'embed-alias',
+    'off-alias',
+    'shared',
+  ]);
+  assert.equal(
+    listed.filter((item) => item.model === 'shared').length,
+    2,
+    '同一映射跨资源时每条资源各出一条',
+  );
+  assert.equal(byModel.get('chat-alias-a').modelType, 'chat');
+  assert.deepEqual(byModel.get('chat-alias-a').capabilities, []);
+  assert.equal(byModel.get('chat-alias-a').pricingUnit, 'tokens');
+  assert.equal(
+    listed.some((item) => item.model === 'up-a'),
+    false,
+    '上游名不得作为公开 id',
+  );
 });
 
-test('sendGatewayInfo：chat 输出不变，非对话按场景给入口且不回显密钥', () => {
+test('网关模型列表：按映射去重、同名映射合并端点、停用过滤', () => {
+  const resources = createGatewayListResources();
+  const aggregate = aiAggregate(
+    [resources.chatMulti, resources.sharedAnthropic, resources.sharedOpenAi, resources.embedding],
+    { scene: 'chat' },
+  );
+  const models = gatewayModelList(aggregate);
+  const ids = models.map((item) => item.id).sort();
+  assert.deepEqual(ids, ['chat-alias-a', 'chat-alias-b', 'embed-alias', 'off-alias', 'shared']);
+  assert.equal(
+    models.some((item) => item.id === 'disabled-alias'),
+    false,
+    '停用行不出现',
+  );
+  assert.equal(
+    models.some((item) => item.id === 'up-a'),
+    false,
+    '上游名不出现在 /v1/models',
+  );
+  const shared = models.find((item) => item.id === 'shared');
+  assert.deepEqual([...shared.supported_endpoint_types].sort(), ['anthropic', 'openai']);
+  for (const model of models) {
+    assert.deepEqual(model.capabilities, []);
+    assert.equal(model.owned_by, 'sub-deck');
+  }
+
+  // 旧 scene 只兼容读取，不参与 /v1/models 过滤。
+  const embedModels = gatewayModelList(
+    aiAggregate([resources.chatMulti, resources.embedding], { scene: 'embedding' }),
+  );
+  assert.deepEqual(embedModels.map((item) => item.id).sort(), [
+    'chat-alias-a',
+    'chat-alias-b',
+    'embed-alias',
+  ]);
+  const chatOnly = gatewayModelList(aiAggregate([resources.chatMulti]));
+  assert.deepEqual(chatOnly.map((item) => item.id).sort(), ['chat-alias-a', 'chat-alias-b']);
+  assert.equal(chatOnly[0].model_type, 'chat');
+});
+
+test('sendGatewayInfo：chat 输出不变，非对话按目标类型给入口且不回显密钥', () => {
   const chatModel = addAiResource({ modelType: 'chat' });
   const chatRes = mockResponse();
   sendGatewayInfo(chatRes, aiAggregate([chatModel]));
   const chatInfo = JSON.parse(chatRes.body);
-  assert.equal(chatInfo.scene, 'chat');
+  assert.equal(Object.hasOwn(chatInfo, 'scene'), false, '公开 info 不输出旧 scene');
+  assert.equal(chatInfo.mode, 'primary_backup');
   assert.deepEqual(chatInfo.inbound_protocols, ['anthropic', 'openai', 'openai-responses']);
   assert.equal(chatInfo.endpoints.chat_completions, '/cc/ai-agg/v1/chat/completions');
   assert.equal(chatInfo.endpoints.responses, '/cc/ai-agg/v1/responses');
@@ -810,7 +840,7 @@ test('sendGatewayInfo：chat 输出不变，非对话按场景给入口且不回
   const speechRes = mockResponse();
   sendGatewayInfo(speechRes, aiAggregate([tts, asr], { scene: 'speech' }));
   const speechInfo = JSON.parse(speechRes.body);
-  assert.equal(speechInfo.scene, 'speech');
+  assert.equal(Object.hasOwn(speechInfo, 'scene'), false, '旧 scene 不出现在公开 info');
   assert.deepEqual(speechInfo.inbound_protocols, ['openai']);
   assert.deepEqual(Object.keys(speechInfo.endpoints).sort(), [
     'audio_speech',
@@ -907,7 +937,7 @@ function insertLegacyAiVersion(resourceId, aiOverrides = {}) {
       `INSERT INTO resource_versions
         (resource_id, version_no, created_at, actor, source, content_bytes, content_hash,
          summary, restored_from_version_no, payload_version, ai_flags, payload_encrypted)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?)`,
     )
     .run(
       Number(resourceId),
@@ -919,7 +949,7 @@ function insertLegacyAiVersion(resourceId, aiOverrides = {}) {
       versionPayloadHash(payload),
       JSON.stringify({ mode: 'initial' }),
       JSON.stringify(aiFlagsForPayload(payload)),
-      encryptSecret(JSON.stringify(payload))
+      encryptSecret(JSON.stringify(payload)),
     );
   return { id: Number(result.lastInsertRowid), payload };
 }

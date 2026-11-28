@@ -7,7 +7,8 @@ export type ResourceFormat = 'text' | 'yaml';
 export type AiProtocol = 'openai' | 'anthropic';
 export type AiAuthMode = 'auto' | 'none';
 export type AiThinkingPolicy = 'auto' | 'always' | 'never';
-export type AggregateKind = 'substore' | 'rules' | 'tvbox' | 'ai' | 'book_source' | 'profile';
+export type AggregateKind =
+  'substore' | 'rules' | 'tvbox' | 'ai' | 'book_source' | 'profile' | 'file';
 
 export interface AuthMe {
   authenticated: boolean;

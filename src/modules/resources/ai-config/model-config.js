@@ -3,27 +3,20 @@
  * src/resources.js 以同名再导出 normalizeAiModelConfig；本目录只供 src/resources.js 引用。
  *
  * 顺序约定（errors[0] 决定 400 的 message，必须保持）：端点 → baseUrl → 模型名称 →
- * thinking 策略 → 计费 → 类型类错误（延后合并）→ 预算 → keyStrategy → API Key。
- * 上游密钥：existing 只读 hasKey；value.apiKey 只在本次提交时等于提交值，否则为 undefined。
+ * thinking 策略 → 计费 → 类型类错误（延后合并）→ API Key。
+ * 上游密钥：existing 只读 hasKey（启用密钥列表）；value.apiKey 只在本次提交时保留。
+ * 资源级预算/key 策略不再由保存请求配置（模型预算随 models.<i>.budget）。
  */
-import net from 'node:net';
 import {
   AI_MODEL_TYPES,
   aiEndpointProtocol,
-  defaultAiEndpointsForModelType,
   normalizeAiAuthMode,
 } from '../../../shared/ai/protocol/index.js';
-import { normalizeAiBudget } from '../../../shared/ai/budget-config.js';
-import { isBlockedHostname, isPrivateIp } from '../../../tvbox.js';
-import { AI_MAX_KEY_LENGTH, AI_THINKING_POLICIES } from './common.js';
-import {
-  normalizeAiBaseUrl,
-  normalizeAiEndpoints,
-  validateAiModelTypeEndpoints,
-} from './endpoints.js';
-import { normalizeAiCapabilities, normalizeAiLimits } from './model-fields.js';
+import { AI_MAX_KEY_LENGTH, AI_PROTOCOLS, AI_THINKING_POLICIES } from './common.js';
+import { normalizeAiBaseUrl } from './endpoints.js';
+import { normalizeAiLimits } from './model-fields.js';
+import { normalizeAiModels, resolveAiModelsInput } from './models.js';
 import { normalizeAiPricing } from './pricing.js';
-import { normalizeAiTypeConfig } from './type-config.js';
 import { TTS_PROVIDER_BASE_URLS } from './type-config-specs.js';
 
 /*
@@ -45,29 +38,66 @@ function resolveAiModelType(raw, existingAi, addTypeError) {
   return modelType;
 }
 
-function resolveAiModelShape(raw, existingAi, errors, addTypeError) {
+function resolveAiModelShape(raw, existingAi, ctx, addTypeError) {
+  const { validatePricing } = ctx;
   const modelType = resolveAiModelType(raw, existingAi, addTypeError);
-  const endpointResult = normalizeAiEndpoints(
-    raw.endpoints,
-    existingAi,
-    raw.protocol ?? existingAi?.protocol,
-    modelType,
-  );
-  errors.push(...endpointResult.errors);
-  const endpoints = endpointResult.endpoints.length
-    ? endpointResult.endpoints
-    : defaultAiEndpointsForModelType(modelType, existingAi?.protocol);
-  validateAiModelTypeEndpoints(modelType, endpoints, addTypeError);
-  const protocol = aiEndpointProtocol(endpoints, existingAi?.protocol);
-  const capabilities = normalizeAiCapabilities(
-    raw.capabilities,
-    existingAi,
-    modelType,
-    addTypeError,
-  );
-  const typeConfig = normalizeAiTypeConfig(raw.typeConfig, existingAi, modelType, addTypeError);
+  const modelsInput = resolveAiModelsInput(raw, existingAi);
+  // 端点属于模型行：顶层 endpoints 只在旧客户端（未提交 models）时写入单行；
+  // 行缺端点时的物化回退仍按资源级 protocol 选择 chat 默认协议。
+  if (raw.protocol !== undefined && raw.protocol !== null && raw.protocol !== '') {
+    const protocol = String(raw.protocol).trim();
+    if (!AI_PROTOCOLS.includes(protocol)) ctx.errors.push('未知的上游协议');
+  }
+  const protocolFallback = String(raw.protocol ?? existingAi?.protocol ?? 'anthropic').trim();
+  const fallbackAi = { ...(existingAi || {}), protocol: protocolFallback || 'anthropic' };
+  // 能力/行 typeConfig 已冻结移除：资源级旧 capabilities/typeConfig 只保留读取回退，
+  // 新保存不写新值（由 DB 层保留旧列）；limits 仍按旧字段透传。
+  const capabilities = Array.isArray(existingAi?.capabilities) ? existingAi.capabilities : [];
+  const typeConfig = isPlainObjectValue(existingAi?.typeConfig) ? existingAi.typeConfig : {};
   const limits = normalizeAiLimits(raw.limits, existingAi, addTypeError);
-  return { modelType, endpoints, protocol, capabilities, typeConfig, limits };
+  /*
+   * 错误顺序保持：端点错误先于 baseUrl，模型名/类型等错误留在原位
+   * （baseUrl 之后）。因此这里一次归一，把端点类错误提前、其余延后合并。
+   * 旧客户端只提交单模型时，把资源级已配置价格复制到迁移行（01 §3.4）。
+   */
+  const legacyPricing =
+    modelsInput.legacyInput && existingAi?.pricing?.configured === true ? existingAi.pricing : null;
+  const modelErrors = [];
+  const modelsResult = normalizeAiModels(
+    modelsInput,
+    {
+      modelType,
+      typeConfig,
+      fallbackAi,
+      existingModels: existingAi?.models,
+      validatePricing,
+      copyLegacyPricing: modelsInput.legacyInput,
+      legacyPricing,
+    },
+    (message, field, extra) => {
+      if (String(field).includes('.endpoints')) {
+        ctx.errors.push(message);
+        ctx.errorDetails.push({ field, message, ...(extra || {}) });
+      } else {
+        modelErrors.push({ field, message, ...(extra || {}) });
+      }
+    },
+  );
+  return {
+    modelType,
+    modelsInput,
+    modelsResult,
+    modelErrors,
+    protocolFallback: fallbackAi.protocol,
+    fallbackAi,
+    capabilities,
+    typeConfig,
+    limits,
+  };
+}
+
+function isPlainObjectValue(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 function resolveAiBaseUrl(raw, existingAi, modelType, typeConfig, errors) {
@@ -86,21 +116,6 @@ function resolveAiBaseUrl(raw, existingAi, modelType, typeConfig, errors) {
   return baseResult;
 }
 
-function resolveAiModelName(raw, existingAi, errors) {
-  const model = String(raw.model ?? existingAi?.model ?? '').trim();
-  if (!model) {
-    errors.push('模型名称不能为空');
-  } else if (model.length > 200) {
-    errors.push('模型名称不能超过 200 个字符');
-  } else if (
-    // eslint-disable-next-line no-control-regex -- 有意拒绝模型名中的 C0 控制字符和 DEL
-    /[\u0000-\u001f\u007f]/.test(model)
-  ) {
-    errors.push('模型名称不能包含换行或控制字符');
-  }
-  return model;
-}
-
 function resolveAiThinkingPolicy(raw, existingAi, errors) {
   let thinkingPolicy = String(raw.thinkingPolicy ?? existingAi?.thinkingPolicy ?? 'auto').trim();
   if (!AI_THINKING_POLICIES.includes(thinkingPolicy)) {
@@ -111,39 +126,9 @@ function resolveAiThinkingPolicy(raw, existingAi, errors) {
 }
 
 /*
- * D8 预算与上游 key 策略：budget 未提交时保留旧值（普通保存不清空预算）；
- * 显式提交空对象/空值视为清空。只做字段级校验，不读取数据库。
+ * 资源级预算与 key 策略自 1a 起停止配置（01 §3.7）：请求里的 `budget`/`keyStrategy`
+ * 被忽略，DB 层保留旧值（旧数据/回滚读取）；模型预算随 models.<i>.budget 保存。
  */
-function resolveAiBudget(raw, existingAi, errors, errorDetails) {
-  let budget = existingAi?.budget || null;
-  if (raw.budget !== undefined) {
-    if (raw.budget === null || raw.budget === '') {
-      budget = null;
-    } else if (typeof raw.budget !== 'object' || Array.isArray(raw.budget)) {
-      errors.push('预算配置格式不正确');
-    } else {
-      const budgetResult = normalizeAiBudget(raw.budget);
-      errors.push(...budgetResult.errors);
-      errorDetails.push(...(budgetResult.errorDetails || []));
-      budget = budgetResult.value;
-    }
-  }
-  return budget;
-}
-
-function resolveAiKeyStrategy(raw, existingAi, errors) {
-  let keyStrategy = existingAi?.keyStrategy === 'first' ? 'first' : 'rotate';
-  if (raw.keyStrategy !== undefined && raw.keyStrategy !== null && raw.keyStrategy !== '') {
-    const value = String(raw.keyStrategy).trim();
-    if (value !== 'rotate' && value !== 'first') {
-      errors.push('上游密钥策略必须是 rotate 或 first');
-    } else {
-      keyStrategy = value;
-    }
-  }
-  return keyStrategy;
-}
-
 function readAiKeyInput(raw, existingAi, auth, requireKey) {
   const existingHasKey = Boolean(existingAi?.hasKey);
   const clearKey = Boolean(raw.clearKey);
@@ -177,20 +162,17 @@ function resolveAiApiKey(keyInput, errors, warnings) {
   return apiKey;
 }
 
-function warnPrivateBaseUrl(baseResult, allowPrivate, warnings) {
-  if (baseResult.parsed && !allowPrivate) {
-    const host = baseResult.parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-    if (isBlockedHostname(host) || (net.isIP(host) > 0 && isPrivateIp(host))) {
-      warnings.push(
-        '接口地址指向本机或局域网；如需连接 Ollama、LM Studio 等服务，请开启「允许访问本机与局域网」',
-      );
-    }
-  }
-}
-
-function resolveAiConnection(raw, existingAi, shape, errors) {
+function resolveAiConnection(raw, existingAi, shape, errors, errorDetails) {
   const baseResult = resolveAiBaseUrl(raw, existingAi, shape.modelType, shape.typeConfig, errors);
-  const model = resolveAiModelName(raw, existingAi, errors);
+  // 模型名/上游/类型等错误保持在 baseUrl 之后；端点类错误已在 shape 阶段提前。
+  for (const item of shape.modelErrors) {
+    errors.push(item.message);
+    errorDetails.push(item);
+  }
+  const modelsResult = shape.modelsResult;
+  // ai_endpoints / ai_protocol 兼容镜像：首个启用行的端点，旧代码/回滚可读。
+  const endpoints = modelsResult.endpoints;
+  const protocol = aiEndpointProtocol(endpoints, shape.protocolFallback);
   /*
    * 可写入的鉴权方式收敛为 auto / none：旧值（x-api-key / bearer）、空值与
    * 未知值静默归一为 auto，不再报错；编辑未携带 auth 时继承当前生效值
@@ -198,9 +180,18 @@ function resolveAiConnection(raw, existingAi, shape, errors) {
    */
   const auth = normalizeAiAuthMode(raw.auth, existingAi?.auth);
   const thinkingPolicy = resolveAiThinkingPolicy(raw, existingAi, errors);
-  const allowPrivate =
-    raw.allowPrivate === undefined ? Boolean(existingAi?.allowPrivate) : Boolean(raw.allowPrivate);
-  return { baseResult, model, auth, thinkingPolicy, allowPrivate };
+  // 2026-11-26 用户口径：AI 上游恒允许本机/局域网，不再因缺省/历史/显式值回落为 false。
+  const allowPrivate = true;
+  return {
+    baseResult,
+    models: modelsResult.models,
+    model: modelsResult.model,
+    endpoints,
+    protocol,
+    auth,
+    thinkingPolicy,
+    allowPrivate,
+  };
 }
 
 /**
@@ -221,9 +212,9 @@ export function normalizeAiModelConfig(
     typeErrors.push(message);
     errorDetails.push({ field, message });
   };
-
-  const shape = resolveAiModelShape(raw, existingAi, errors, addTypeError);
-  const conn = resolveAiConnection(raw, existingAi, shape, errors);
+  const errorTarget = { errors, errorDetails, validatePricing };
+  const shape = resolveAiModelShape(raw, existingAi, errorTarget, addTypeError);
+  const conn = resolveAiConnection(raw, existingAi, shape, errors, errorDetails);
   // 测试连接只关心上游连接，计费输错不阻止测试；保存时才执行同样校验。
   const pricingResult = normalizeAiPricing(raw, existingAi, {
     validate: validatePricing,
@@ -235,21 +226,18 @@ export function normalizeAiModelConfig(
   // 类型/能力/端点/typeConfig/limits 的错误统一并回 errors，保持原有顺序。
   errors.push(...typeErrors);
   const keyInput = readAiKeyInput(raw, existingAi, conn.auth, requireKey);
-
-  const budget = resolveAiBudget(raw, existingAi, errors, errorDetails);
-  const keyStrategy = resolveAiKeyStrategy(raw, existingAi, errors);
   const apiKey = resolveAiApiKey(keyInput, errors, warnings);
-  warnPrivateBaseUrl(conn.baseResult, conn.allowPrivate, warnings);
 
   return {
     errors,
     errorDetails,
     warnings,
     value: {
-      protocol: shape.protocol,
-      endpoints: shape.endpoints,
+      protocol: conn.protocol,
+      endpoints: conn.endpoints,
       baseUrl: conn.baseResult.value || '',
       model: conn.model,
+      models: conn.models,
       modelType: shape.modelType,
       capabilities: shape.capabilities,
       typeConfig: shape.typeConfig,
@@ -260,8 +248,6 @@ export function normalizeAiModelConfig(
       apiKey,
       clearKey: keyInput.clearKey,
       pricing: pricingResult.value,
-      budget,
-      keyStrategy,
     },
   };
 }

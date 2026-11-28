@@ -13,6 +13,7 @@ export {
   aggregatePublicPath,
   aggregateSubscriptionNames,
   buildBookSourceAggregateContent,
+  buildFileAggregateContent,
   buildRulesAggregateContent,
   deleteAggregate,
   fetchAggregateFormat,

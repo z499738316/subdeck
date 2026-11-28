@@ -215,3 +215,78 @@ export function normalizeAiTypeConfig(rawTypeConfig, existingAi, modelType, addE
   checkTtsTypeConfig(out, modelType, field, addError);
   return out;
 }
+
+/**
+ * 多类型资源的资源级 typeConfig（AI 多模型 P1a）：
+ * 资源级 typeConfig 是「新行与留空字段」的继承来源，必须能同时保存资源内出现的
+ * 各类型字段（例如资源级类型为 chat、含一行 tts 时的 provider/voice）。
+ * - 只有一个有效类型时与 normalizeAiTypeConfig 逐字等价；
+ * - 多类型时按资源级类型 + 条目有效类型的规格并集归一，只保留已定义字段；
+ * - TTS 必填/格式校验：资源级类型为 tts 时沿用原规则；其他类型下仅在显式提供
+ *   provider 时校验格式，继承 TTS 行的 provider 缺失由行级校验兜底。
+ */
+export function normalizeAiTypeConfigForTypes(
+  rawTypeConfig,
+  existingAi,
+  modelTypes,
+  resourceType,
+  addError,
+) {
+  const types = [...new Set((Array.isArray(modelTypes) ? modelTypes : []).filter(Boolean))];
+  if (types.length <= 1) {
+    return normalizeAiTypeConfig(rawTypeConfig, existingAi, resourceType, addError);
+  }
+  const field = 'ai.typeConfig';
+  const source = rawTypeConfig === undefined ? existingAi?.typeConfig : rawTypeConfig;
+  if (source === undefined || source === null) return {};
+  if (!isPlainObject(source)) {
+    addError('类型专属配置必须是 JSON 对象', field);
+    return {};
+  }
+  if (types.includes('tts') && isPlainObject(rawTypeConfig)) {
+    checkTtsLegacyKeys(rawTypeConfig, field, addError);
+  }
+  const out = {};
+  for (const type of types) {
+    const spec = Object.hasOwn(AI_TYPE_CONFIG_SPECS, type) ? AI_TYPE_CONFIG_SPECS[type] : {};
+    const defaults = type === 'tts' ? ttsTypeConfigDefaults(source) : {};
+    for (const [key, rule] of Object.entries(spec)) {
+      const itemField = `${field}.${key}`;
+      normalizeTypeConfigItem({
+        out,
+        key,
+        rule,
+        value: source[key],
+        itemField,
+        defaults,
+        addError,
+      });
+    }
+  }
+  if (resourceType === 'tts' || out.provider) checkTtsTypeConfig(out, 'tts', field, addError);
+  return out;
+}
+
+/** typeConfig 为空：undefined/null 或空普通对象（继承资源级）。 */
+export function emptyTypeConfig(value) {
+  if (value === undefined || value === null) return true;
+  return isPlainObject(value) && Object.keys(value).length === 0;
+}
+
+/*
+ * 继承资源级 typeConfig 的 tts 行必须有 provider；资源级类型自身为 tts 时
+ * 由资源级校验负责。prefix 为行级 typeConfig 字段前缀。
+ */
+export function checkInheritedTtsProvider(
+  raw,
+  effectiveType,
+  resourceType,
+  resourceTypeConfig,
+  prefix,
+  addError,
+) {
+  if (effectiveType !== 'tts' || resourceType === 'tts') return;
+  if (!emptyTypeConfig(raw.typeConfig)) return;
+  if (resourceTypeConfig && resourceTypeConfig.provider) return;
+  addError('请选择上游供应商（provider）', `${prefix}.provider`);
+}

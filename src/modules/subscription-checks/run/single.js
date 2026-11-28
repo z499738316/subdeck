@@ -3,25 +3,9 @@ import { HttpError } from '../../../errors.js';
 import { errText, moduleLogger } from '../../../infra/logger.js';
 import { activeNames } from './state.js';
 
-function manualLimitError(deps, name, now) {
-  const at = deps.latestManualCheckAt(name);
-  if (!at) return null;
-  const remaining = deps.MANUAL_COOLDOWN_MS - (now - Date.parse(at));
-  if (remaining <= 0) return null;
-  return new HttpError(429, '该订阅 5 分钟内只能手动体检一次', {
-    retryAfterSeconds: Math.ceil(remaining / 1000),
-    nextAllowedAt: new Date(Date.parse(at) + deps.MANUAL_COOLDOWN_MS).toISOString(),
-  });
-}
-
-function reserveSubscriptionRun(deps, name, trigger) {
+function reserveSubscriptionRun(name) {
   const key = String(name || '').trim();
   if (!key) throw new HttpError(400, '订阅名称不能为空');
-  const now = Date.now();
-  if (trigger === 'manual' || trigger === 'all') {
-    const limited = manualLimitError(deps, key, now);
-    if (limited) throw limited;
-  }
   if (activeNames.has(key)) {
     throw new HttpError(409, `订阅「${key}」正在体检中，请稍后再试`);
   }
@@ -106,7 +90,7 @@ function notifyProbeResult(
 
 /**
  * 执行一次体检并落库。trigger: manual | all | auto。
- * 手动 5 分钟限频只对 manual/all 生效；自动不占用手动额度。
+ * 手动不限频（2026-11-28 用户反馈）；同一订阅同时只允许一次体检（409）。
  */
 export async function runSubscriptionCheckWithDeps(
   deps,
@@ -121,7 +105,7 @@ export async function runSubscriptionCheckWithDeps(
     logger = deps.notifyLogger,
   } = {},
 ) {
-  const key = reserveSubscriptionRun(deps, name, trigger);
+  const key = reserveSubscriptionRun(name);
   try {
     const subscription = await readSubscriptionForRun(deps, key);
     const probed = await probeSubscription(deps, subscription, { allowPrivate, timeoutMs });

@@ -45,11 +45,16 @@ function listSrcFiles() {
     cwd: ROOT,
     encoding: 'utf8',
   });
-  return output
-    .split('\0')
-    .filter((rel) => SRC_FILE_RE.test(rel))
-    .map((rel) => path.join(ROOT, rel))
-    .sort();
+  return (
+    output
+      .split('\0')
+      .filter((rel) => SRC_FILE_RE.test(rel))
+      .map((rel) => path.join(ROOT, rel))
+      // 工作区已删除但仍在索引里的文件跳过（删除随任务提交生效，避免 ENOENT）；
+      // 最终 diff 仍由 gate/check-size 覆盖。
+      .filter((file) => fs.existsSync(file))
+      .sort()
+  );
 }
 
 function scanSourceFile(file) {

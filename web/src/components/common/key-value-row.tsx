@@ -83,7 +83,7 @@ function MaskedValueCell({
   onClear?: (key: string) => void;
 }) {
   return (
-    <div className="flex h-[34px] items-center justify-between gap-2 rounded-sm border border-border-soft bg-surface px-2.5 text-meta text-muted max-lg:h-11">
+    <div className="flex h-9 items-center justify-between gap-2 rounded-sm border border-border-soft bg-surface px-2.5 text-meta text-muted max-lg:h-11">
       <span>已设置（不显示）</span>
       <div className="flex gap-1">
         {onReplace ? (

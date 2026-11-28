@@ -1,29 +1,31 @@
 import type { CSSProperties } from 'react';
-import { Link } from 'react-router-dom';
 import {
   BarChart3,
-  Copy,
-  Link2,
+  BookOpen,
+  Cpu,
+  FileCode2,
+  FileText,
   MoreHorizontal,
   Pencil,
   Plus,
   RefreshCw,
+  Rss,
   Trash2,
+  Tv,
+  type LucideIcon,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
-import { ProtectedCopyConfirm } from '@/components/common/copy-button';
-import {
-  useProtectedCopy,
-  type ProtectedCopyController,
-} from '@/components/common/use-protected-copy';
-import { StatusLamp } from '@/components/common/status-lamp';
-import { TypeBadge } from '@/components/common/type-badge';
+import { StatusChip } from '@/components/common/status-chip';
+import { IconPod, type IconPodKind } from '@/components/common/icon-pod';
+import { CardFacts } from '@/components/common/card-facts';
+import { RULE_TYPE_LABELS, TypeBadge } from '@/components/common/type-badge';
 import {
   CardActions,
   CardDesc,
   CardHead,
+  CardIconAction,
   CardMeta,
   CardPath,
   CardShell,
@@ -36,17 +38,12 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import type { Resource } from '@/lib/api-types';
-import { api } from '@/lib/api';
-import { resourceSecretKey, secretVault } from '@/lib/secret-vault';
 import {
   aiDisplayPath,
   aiModelTypeLabel,
-  capabilityLabels,
-  endpointShortList,
   formatResourceStats,
-  kindCode,
-  pricingLabel,
-  protectedUrl,
+  resourceFacts,
+  resourceSubtitle,
   sourceSummary,
   updatedText,
 } from './resource-stats';
@@ -57,32 +54,39 @@ export interface ResourceCardHandlers {
   onSync: (resource: Resource) => void;
   onDelete: (resource: Resource) => void;
   onAvailability: (resource: Resource) => void;
-  onAccess: (resource: Resource) => void;
   /** 正在执行启停的资源 id；该卡 Switch 进入 pending。 */
   togglingId?: number | null;
 }
 
+const KIND_ICON: Record<string, LucideIcon> = {
+  rules: FileCode2,
+  tvbox_json: Tv,
+  legado_book_source: BookOpen,
+  opml: Rss,
+  raw: FileText,
+  ai_model: Cpu,
+};
+
+const KIND_TONE: Record<string, IconPodKind> = {
+  rules: 'rules',
+  tvbox_json: 'tvbox',
+  legado_book_source: 'book-source',
+  opml: 'file',
+  raw: 'file',
+  ai_model: 'ai',
+};
+
 /**
- * 顶部徽标 ≤3：类型 → 受保护 → 密钥/来源状态；AI 端点、类型与定价并入元信息。
+ * 顶部徽标 ≤2：类型 + 子类型/来源。资源不再对外发布，因此不显示公开链接/访问密钥相关徽标。
  */
 function ResourceCardBadges({ resource }: { resource: Resource }) {
-  const protectedLink = secretVault.has(resourceSecretKey(resource.id));
-  const isAi = resource.kind === 'ai_model';
+  const hasSubtype = resource.kind === 'rules' && Boolean(resource.ruleType);
   return (
     <>
-      <TypeBadge
-        code={kindCode(resource)}
-        label={kindCode(resource)}
-        className="shrink-0 overflow-hidden"
-      />
-      {protectedLink ? (
-        <Badge tone="warn" className="shrink-0">
-          受保护
-        </Badge>
-      ) : null}
-      {isAi ? (
-        <Badge tone={resource.ai?.hasKey ? 'success' : 'neutral'} className="shrink-0">
-          {resource.ai?.hasKey ? '密钥已配置' : '未配置密钥'}
+      <TypeBadge code={resource.kind} className="shrink-0 overflow-hidden" />
+      {hasSubtype ? (
+        <Badge tone="neutral" className="shrink-0">
+          {RULE_TYPE_LABELS[resource.ruleType] ?? resource.ruleType}
         </Badge>
       ) : (
         <Badge tone={resource.sourceUrl ? 'info' : 'neutral'} className="shrink-0">
@@ -90,36 +94,6 @@ function ResourceCardBadges({ resource }: { resource: Resource }) {
         </Badge>
       )}
     </>
-  );
-}
-
-function metaText(resource: Resource): string {
-  const capabilities = capabilityLabels(resource);
-  const summary = sourceSummary(resource);
-  const isAi = resource.kind === 'ai_model';
-  return [
-    formatResourceStats(resource),
-    updatedText(resource),
-    isAi ? endpointShortList(resource.ai) : '',
-    isAi ? aiModelTypeLabel(resource) : '',
-    isAi && pricingLabel(resource) ? pricingLabel(resource) : '',
-    capabilities.length ? `能力 ${capabilities.join('、')}` : '',
-    summary,
-  ]
-    .filter(Boolean)
-    .join(' · ');
-}
-
-function ResourceCardMeta({ resource }: { resource: Resource }) {
-  const text = metaText(resource);
-  return (
-    <CardMeta title={text}>
-      <StatusLamp
-        status={resource.enabled ? 'ok' : 'idle'}
-        label={resource.enabled ? '已发布' : '已停用'}
-      />
-      <span className="truncate">{text}</span>
-    </CardMeta>
   );
 }
 
@@ -159,92 +133,23 @@ function ResourceCardMenu({
   );
 }
 
-function useResourceCopy(resource: Resource, baseUrl: string) {
-  const key = resourceSecretKey(resource.id);
-  return useProtectedCopy({
-    objectKey: key,
-    getToken: () => secretVault.get(key),
-    refresh: async () => {
-      await api.resources();
-    },
-    buildUrl: (token) => protectedUrl(resource, baseUrl, token),
-  });
-}
-
-function ResourceCopyButton({
-  resource,
-  copy,
-}: {
-  resource: Resource;
-  copy: ProtectedCopyController;
-}) {
-  const copyLabel = copy.protectedMode ? '复制受保护链接' : '复制公开链接';
-  // 读取密钥失败时按钮保留可点：点击即重试；原因只进 title + sr-only，不撑卡片。
-  const retryable = Boolean(copy.error) && !copy.loading;
-  return (
-    <>
-      <Button
-        size="icon-sm"
-        variant="ghost"
-        aria-label={`${copyLabel}：${resource.name}`}
-        aria-describedby={copy.disabledReason ? copy.reasonId : undefined}
-        title={copy.disabledReason || copyLabel}
-        disabled={copy.disabled && !retryable}
-        onClick={retryable ? copy.retry : copy.requestCopy}
-        data-testid={`action-copy-link-${resource.id}`}
-      >
-        <Copy aria-hidden className="size-4" />
-      </Button>
-      {copy.disabledReason ? (
-        <span id={copy.reasonId} className="sr-only">
-          {copy.disabledReason}
-          {retryable ? '；点击可重试' : ''}
-        </span>
-      ) : null}
-      <ProtectedCopyConfirm
-        open={copy.confirmOpen}
-        onOpenChange={copy.setConfirmOpen}
-        onConfirm={copy.confirmCopy}
-      />
-    </>
-  );
-}
-
 function ResourceContentActions({
   resource,
   handlers,
-  copy,
 }: {
   resource: Resource;
   handlers: ResourceCardHandlers;
-  copy: ProtectedCopyController;
 }) {
   return (
     <>
-      <ResourceCopyButton resource={resource} copy={copy} />
       {resource.kind === 'ai_model' ? (
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label={`查看可用性 ${resource.name}`}
-          title="可用性"
+        <CardIconAction
+          label={`查看可用性 ${resource.name}`}
+          hint="可用性"
+          icon={BarChart3}
           onClick={() => handlers.onAvailability(resource)}
-          data-testid={`action-availability-${resource.id}`}
-        >
-          <BarChart3 aria-hidden className="size-4" />
-        </Button>
-      ) : null}
-      {resource.kind !== 'raw' ? (
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label={`接入资源 ${resource.name}`}
-          title="接入"
-          onClick={() => handlers.onAccess(resource)}
-          data-testid={`action-access-${resource.id}`}
-        >
-          <Link2 aria-hidden className="size-4" />
-        </Button>
+          testId={`action-availability-${resource.id}`}
+        />
       ) : null}
       <ResourceCardMenu resource={resource} handlers={handlers} />
     </>
@@ -254,63 +159,83 @@ function ResourceContentActions({
 function resourceCardActions({
   resource,
   handlers,
-  copy,
 }: {
   resource: Resource;
   handlers: ResourceCardHandlers;
-  copy: ProtectedCopyController;
 }) {
   return (
     <CardActions
       testId={`card-actions-${resource.id}`}
-      left={<ResourceContentActions resource={resource} handlers={handlers} copy={copy} />}
+      left={<ResourceContentActions resource={resource} handlers={handlers} />}
       right={
         <>
-          <Button
-            variant="danger-outline"
-            size="icon-sm"
-            aria-label={`删除资源 ${resource.name}`}
-            title={`删除资源 ${resource.name}`}
+          <CardIconAction
+            danger
+            label={`删除资源 ${resource.name}`}
+            icon={Trash2}
             onClick={() => handlers.onDelete(resource)}
-            data-testid={`action-delete-${resource.id}`}
-          >
-            <Trash2 aria-hidden className="size-4" />
-          </Button>
-          <Link
+            testId={`action-delete-${resource.id}`}
+          />
+          <CardIconAction
+            label={`编辑资源 ${resource.name}`}
+            icon={Pencil}
             to={`/r/${resource.id}`}
-            className="inline-flex h-[28px] items-center gap-1 whitespace-nowrap rounded-sm border border-border-control bg-surface-raised px-2.5 text-label font-semibold text-text hover:border-border-control-hover hover:bg-surface-hover max-lg:h-10 max-lg:w-10 max-lg:justify-center max-lg:px-0"
-            aria-label={`编辑资源 ${resource.name}`}
-            title={`编辑资源 ${resource.name}`}
-            data-testid={`action-edit-resource-${resource.id}`}
-          >
-            <Pencil aria-hidden className="size-3.5" />
-            <span className="max-lg:sr-only">编辑</span>
-          </Link>
+            variant="secondary"
+            testId={`action-edit-resource-${resource.id}`}
+          />
         </>
       }
     />
   );
 }
 
-/** 资源卡：固定外框 + 顶部启停 + 底部左内容操作、右删除/编辑（编辑最右）。 */
+function cardSubtitle(resource: Resource): { text: string; title: string } {
+  if (resource.kind === 'ai_model') {
+    const path = aiDisplayPath(resource);
+    return { text: path, title: path };
+  }
+  const text = resourceSubtitle(resource);
+  return { text, title: text };
+}
+
+function CardTitleRow({ resource }: { resource: Resource }) {
+  const Icon = KIND_ICON[resource.kind] ?? FileText;
+  const kind = KIND_TONE[resource.kind] ?? 'generic';
+  const subtitle = cardSubtitle(resource);
+  return (
+    <div className="flex min-w-0 items-start gap-3">
+      <IconPod kind={kind} size={40} icon={Icon} />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <CardTitle title={resource.name}>{resource.name}</CardTitle>
+        <CardPath title={subtitle.title}>{subtitle.text}</CardPath>
+      </div>
+    </div>
+  );
+}
+
+/** 资源卡：IconPod 40 + 事实区 + 状态 chip + 更新于；操作条左内容、右删除/编辑。 */
 export function ResourceCard({
   resource,
-  baseUrl,
   handlers,
   style,
 }: {
   resource: Resource;
-  baseUrl: string;
   handlers: ResourceCardHandlers;
   style?: CSSProperties;
 }) {
-  const copy = useResourceCopy(resource, baseUrl);
   const toggling = handlers.togglingId === resource.id;
-  const path = aiDisplayPath(resource);
+  const facts = resourceFacts(resource);
   const description = resource.sourceError ? (
     <span className="text-warn">{resource.sourceError}</span>
   ) : (
-    resource.description || '暂无描述'
+    [
+      formatResourceStats(resource),
+      resource.kind === 'ai_model' ? aiModelTypeLabel(resource) : '',
+      sourceSummary(resource),
+      resource.description,
+    ]
+      .filter(Boolean)
+      .join(' · ') || '暂无描述'
   );
   return (
     <CardShell
@@ -334,13 +259,18 @@ export function ResourceCard({
           />
         }
       />
-      <CardTitle title={resource.name}>{resource.name}</CardTitle>
-      <CardPath title={path || '暂无公开路径'}>{path || '暂无公开路径'}</CardPath>
-      <CardDesc title={resource.sourceError || resource.description || undefined}>
-        {description}
-      </CardDesc>
-      <ResourceCardMeta resource={resource} />
-      {resourceCardActions({ resource, handlers, copy })}
+      <CardTitleRow resource={resource} />
+      <CardDesc title={resource.sourceError || String(description)}>{description}</CardDesc>
+      {facts.length ? <CardFacts items={facts} testId={`card-facts-${resource.id}`} /> : null}
+      <CardMeta
+        title={`${resource.enabled ? '已启用' : '已停用'} · 更新于 ${updatedText(resource)}`}
+      >
+        <StatusChip tone={resource.enabled ? 'success' : 'neutral'}>
+          {resource.enabled ? '已启用' : '已停用'}
+        </StatusChip>
+        <span className="truncate">更新于 {updatedText(resource)}</span>
+      </CardMeta>
+      {resourceCardActions({ resource, handlers })}
     </CardShell>
   );
 }

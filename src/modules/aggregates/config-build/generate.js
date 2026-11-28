@@ -5,20 +5,9 @@
  * aggregateSubscriptionNames / DEFAULT_AGGREGATE_OPTIONS 以冻结 deps 注入本函数；
  * 本目录只允许 src/aggregates.js 引用。
  */
-import { findResourceById } from '../../../db.js';
-import { resourcePublicPath, normalizeInterval } from '../../../resources.js';
-import { normalizeRuleType, RULE_TYPE_PROXY } from '../../../legado-rules.js';
 import { fetchCollectionProxies } from '../../../substore.js';
 import { HttpError } from '../../../errors.js';
-import {
-  AGGREGATE_GROUPS,
-  AGGREGATE_POLICIES,
-  comment,
-  pushGroup,
-  quote,
-  sanitizeProviderName,
-  uniqueNodeName,
-} from './yaml.js';
+import { AGGREGATE_GROUPS, comment, pushGroup, quote, uniqueNodeName } from './yaml.js';
 import { resolveAggregateCollection } from './collection.js';
 
 function collectProxyNodes(proxies, aggregate) {
@@ -98,79 +87,14 @@ function pushProxyGroups(lines, nodeNames) {
   pushGroup(lines, AGGREGATE_GROUPS.match, 'select', [AGGREGATE_GROUPS.proxy, 'DIRECT']);
 }
 
-function collectRuleProviders(aggregate) {
-  const providerLines = [];
-  const ruleLines = [];
-  const usedProviders = new Set();
-  const skipped = [];
-  let providerCount = 0;
-
-  for (const id of aggregate.ruleIds || []) {
-    const resource = findResourceById(id);
-    if (
-      !resource ||
-      resource.kind !== 'rules' ||
-      normalizeRuleType(resource.ruleType) !== RULE_TYPE_PROXY
-    ) {
-      continue;
-    }
-    if (!resource.enabled) {
-      skipped.push(resource.name);
-      continue;
-    }
-
-    let providerName = sanitizeProviderName(`rules_${resource.slug}`);
-    let suffix = 2;
-    while (usedProviders.has(providerName)) {
-      providerName = sanitizeProviderName(`rules_${resource.slug}_${suffix}`);
-      suffix += 1;
-    }
-    usedProviders.add(providerName);
-
-    const tokenQuery = resource.accessToken
-      ? `?token=${encodeURIComponent(resource.accessToken)}`
-      : '';
-    const publicPath = resourcePublicPath(resource) || `/rules/proxy/${resource.slug}.list`;
-    const url = `{{BASE}}${publicPath}${tokenQuery}`;
-    const behavior = ['classical', 'domain', 'ipcidr'].includes(resource.behavior)
-      ? resource.behavior
-      : 'classical';
-    const format = resource.format === 'yaml' ? 'yaml' : 'text';
-    const policy = AGGREGATE_POLICIES.includes(aggregate.rulePolicies?.[String(id)])
-      ? aggregate.rulePolicies[String(id)]
-      : AGGREGATE_GROUPS.proxy;
-
-    providerLines.push(`  ${quote(providerName)}:`);
-    providerLines.push('    type: http');
-    providerLines.push(`    behavior: ${behavior}`);
-    providerLines.push(`    format: ${format}`);
-    providerLines.push(`    url: ${quote(url)}`);
-    providerLines.push(`    interval: ${normalizeInterval(resource.interval)}`);
-    providerLines.push(`    path: ${quote(`./rules/${providerName}.yaml`)}`);
-    ruleLines.push(`RULE-SET,${providerName},${policy}`);
-    providerCount += 1;
-  }
-
-  return { providerLines, ruleLines, skipped, providerCount };
-}
-
-function appendRuleSections(lines, { providerLines, ruleLines, skipped }) {
-  if (skipped.length) {
-    lines.push('');
-    for (const name of skipped) {
-      lines.push(`# 规则集「${comment(name)}」未发布，已跳过`);
-    }
-  }
-
-  if (providerLines.length) {
-    lines.push('');
-    lines.push('rule-providers:');
-    lines.push(...providerLines);
-  }
-
+/*
+ * 订阅聚合的公开输出是 Sub-Store 透传（`/sub/<slug>.yaml` 走 fetchAggregateFormat），
+ * 本生成器只服务预览。资源直链停用后不再生成 rule-providers：订阅聚合没有
+ * ruleIds 成员语义，预览中保持只有策略组与 MATCH，避免输出资源直链/资源 token。
+ */
+function appendRuleSection(lines) {
   lines.push('');
   lines.push('rules:');
-  for (const rule of ruleLines) lines.push(`  - ${quote(rule)}`);
   lines.push(`  - ${quote(`MATCH,${AGGREGATE_GROUPS.match}`)}`);
   lines.push('');
 }
@@ -189,16 +113,15 @@ export async function buildAggregateConfig(aggregate, deps) {
   const subscriptions = deps.aggregateSubscriptionNames(aggregate);
   pushConfigHeader(lines, { aggregate, nodes, subscriptions, options });
   pushProxyGroups(lines, nodeNames);
-  const providers = collectRuleProviders(aggregate);
-  appendRuleSections(lines, providers);
+  appendRuleSection(lines);
 
   return {
     content: lines.join('\n'),
     stats: {
       proxies: nodes.length,
-      providers: providers.providerCount,
-      rules: providers.ruleLines.length + 1,
-      skipped: providers.skipped.length,
+      providers: 0,
+      rules: 1,
+      skipped: 0,
     },
   };
 }

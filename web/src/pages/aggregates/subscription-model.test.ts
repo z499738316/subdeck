@@ -5,6 +5,7 @@ import {
   asSubscriptionSummary,
   buildSubscriptionPayload,
   checkTone,
+  generateSubscriptionInternalName,
   newSubscriptionForm,
   subscriptionEngineError,
   subscriptionForm,
@@ -16,32 +17,57 @@ import {
 
 function remoteForm() {
   const form = newSubscriptionForm();
-  form.name = 'team-a';
   form.displayName = '团队 A';
   form.source = 'remote';
   form.url = 'https://example.com/sub';
   return form;
 }
 
+describe('新建代理订阅内部标识', () => {
+  it('随机生成 URL 安全的内部标识，不含 /', () => {
+    const first = generateSubscriptionInternalName();
+    const second = generateSubscriptionInternalName();
+    expect(first).toMatch(/^sub-[A-Za-z0-9_-]{12,16}$/);
+    expect(first).not.toContain('/');
+    expect(first.length).toBeLessThanOrEqual(128);
+    expect(second).not.toBe(first);
+    expect(newSubscriptionForm().name).toMatch(/^sub-[A-Za-z0-9_-]{12,16}$/);
+    expect(newSubscriptionForm().displayName).toBe('');
+  });
+});
+
+describe('新建代理订阅访问密钥默认', () => {
+  it('默认启用并生成访问密钥', () => {
+    const form = newSubscriptionForm();
+    expect(form.tokenEnabled).toBe(true);
+    expect(form.tokenKind).toBe('set');
+    expect(form.tokenValue.trim().length).toBeGreaterThanOrEqual(6);
+    expect(buildSubscriptionPayload(form)).toHaveProperty('accessToken');
+  });
+});
+
 describe('subscription form validation', () => {
-  it('requires a name and a valid remote URL', () => {
+  it('requires a visible name and a valid remote URL', () => {
     const form = remoteForm();
-    form.name = ' ';
-    expect(validateSubscriptionForm(form, false)).toContain('订阅名称不能为空');
-    form.name = 'team-a';
+    form.displayName = ' ';
+    expect(validateSubscriptionForm(form, false)).toContain('名称不能为空');
+    form.displayName = '团队 A';
     form.url = 'ftp://example.com';
     expect(validateSubscriptionForm(form, false)).toEqual(
       expect.arrayContaining([expect.stringContaining('http/https')]),
     );
   });
 
-  it('rejects slash in name and invalid process JSON', () => {
+  it('rejects control chars in the visible name and a broken internal id', () => {
     const form = remoteForm();
-    form.name = 'a/b';
+    form.displayName = 'a\nb';
     form.process = '{bad json';
     const errors = validateSubscriptionForm(form, false);
-    expect(errors.some((item) => item.includes('名称'))).toBe(true);
+    expect(errors).toContain('名称不能包含控制字符');
     expect(errors).toContain('处理流程不是合法 JSON');
+    form.displayName = '合法名称';
+    form.name = 'a/b';
+    expect(validateSubscriptionForm(form, false)).toContain('订阅标识生成失败，请刷新重试');
   });
 
   it('enforces token length and clear/enable combination', () => {
@@ -68,15 +94,18 @@ describe('subscription form validation', () => {
 });
 
 describe('buildSubscriptionPayload', () => {
-  it('sends remote fields and tags but no token by default', () => {
+  it('sends remote fields, tags and a default generated token', () => {
     const form = remoteForm();
     form.tags = '团队, 香港，备用\n第二个';
     const payload = buildSubscriptionPayload(form);
-    expect(payload.name).toBe('team-a');
+    expect(payload.name).toBe(form.name);
+    expect(String(payload.name)).toMatch(/^sub-[A-Za-z0-9_-]{12,16}$/);
+    expect(payload.displayName).toBe('团队 A');
     expect(payload.url).toBe('https://example.com/sub');
     expect(payload.tag).toEqual(['团队', '香港', '备用', '第二个']);
-    expect(payload).not.toHaveProperty('accessToken');
-    expect(payload.clearAccessToken).toBe(true);
+    expect(typeof payload.accessToken).toBe('string');
+    expect(String(payload.accessToken).length).toBeGreaterThanOrEqual(6);
+    expect(payload).not.toHaveProperty('clearAccessToken');
   });
 
   it('sets accessToken only when token kind is set and enabled', () => {
@@ -110,7 +139,7 @@ describe('buildSubscriptionPayload', () => {
   });
 });
 
-describe('subscription summaries and checks', () => {
+describe('subscription form hydration', () => {
   it('hydrates an existing subscription form into tri-state token mode', () => {
     const detail = {
       name: 'existing',
@@ -122,12 +151,32 @@ describe('subscription summaries and checks', () => {
       process: [],
     } as unknown as SubscriptionDetail;
     const form = subscriptionForm(detail);
+    expect(form.name).toBe('existing');
+    expect(form.displayName).toBe('existing');
     expect(form.tokenEnabled).toBe(true);
     expect(form.tokenKind).toBe('keep');
     expect(form.tokenValue).toBe('');
     expect(form.tags).toBe('a, b');
   });
 
+  it('keeps the existing internal name when the visible name changes', () => {
+    const detail = {
+      name: 'existing',
+      displayName: '旧名称',
+      source: 'remote',
+      url: 'https://example.com/a',
+      enabled: true,
+      tag: [],
+      process: [],
+    } as unknown as SubscriptionDetail;
+    const form = subscriptionForm(detail);
+    form.displayName = '新名称';
+    expect(buildSubscriptionPayload(form).name).toBe('existing');
+    expect(buildSubscriptionPayload(form).displayName).toBe('新名称');
+  });
+});
+
+describe('subscription summaries and checks', () => {
   it('normalizes list summaries and link names', () => {
     const summary = asSubscriptionSummary({
       name: 'one',

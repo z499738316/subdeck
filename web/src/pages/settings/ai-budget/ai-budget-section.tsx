@@ -75,6 +75,7 @@ export function AiBudgetSection({ defaultEnabled }: { defaultEnabled: boolean })
           <Button
             type="button"
             variant="primary"
+            size="lg"
             loading={saving}
             onClick={() => void save()}
             data-testid="action-save-ai-budget"

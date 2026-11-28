@@ -1,10 +1,12 @@
 import type { ColumnDef } from '@tanstack/react-table';
+import { Activity, AlertTriangle, ArrowDownUp, Gauge, RefreshCw } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { ChartPanel } from '@/components/common/chart-panel';
 import { DataTable, type dataTableFeatures } from '@/components/common/data-table';
 import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
+import { PageToolbar, StatStrip } from '@/components/common/page-toolbar';
 import { SectionPanel } from '@/components/common/section-panel';
-import { StatReadout } from '@/components/common/stat-readout';
 import { TypeBadge } from '@/components/common/type-badge';
 import { formatBytes, formatDateTime, formatNumber, formatPercent } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -27,29 +29,42 @@ function peakOf(points: TrafficPoint[], key: 'requests' | 'bytes'): TrafficPoint
 function TrafficStats({ data }: { data: TrafficData }) {
   const { totals } = data;
   const failRate = totals.requests ? totals.errors / totals.requests : 0;
+  const avgBytes = totals.requests ? totals.bytes / totals.requests : 0;
   return (
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-      <SectionPanel dense>
-        <StatReadout
-          label="请求总数"
-          value={formatNumber(totals.requests)}
-          unit="次"
-          hint={`覆盖 ${formatNumber(totals.targets)} 个目标`}
-        />
-      </SectionPanel>
-      <SectionPanel dense>
-        <StatReadout label="总流量" value={formatBytes(totals.bytes)} hint="响应内容估算" />
-      </SectionPanel>
-      <SectionPanel dense className="col-span-2 lg:col-span-1">
-        <StatReadout
-          label="失败请求"
-          value={formatNumber(totals.errors)}
-          unit="次"
-          tone={totals.errors ? 'danger' : 'success'}
-          hint={`失败率 ${formatPercent(failRate * 100)}`}
-        />
-      </SectionPanel>
-    </div>
+    <StatStrip
+      ariaLabel="流量统计读数"
+      items={[
+        {
+          key: 'requests',
+          label: '请求总数',
+          value: formatNumber(totals.requests),
+          hint: `覆盖 ${formatNumber(totals.targets)} 个目标`,
+          icon: Activity,
+        },
+        {
+          key: 'bytes',
+          label: '总流量',
+          value: formatBytes(totals.bytes),
+          hint: '响应内容估算',
+          icon: ArrowDownUp,
+        },
+        {
+          key: 'errors',
+          label: '失败请求',
+          value: formatNumber(totals.errors),
+          hint: `失败率 ${formatPercent(failRate * 100)}`,
+          tone: totals.errors ? 'danger' : 'success',
+          icon: AlertTriangle,
+        },
+        {
+          key: 'avg',
+          label: '平均流量',
+          value: formatBytes(avgBytes),
+          hint: '每次请求',
+          icon: Gauge,
+        },
+      ]}
+    />
   );
 }
 
@@ -64,6 +79,7 @@ function TrafficCharts({ data }: { data: TrafficData }) {
       <ChartPanel
         title="请求趋势"
         testId="chart-requests"
+        className="p-4 md:p-6"
         data={requests}
         series={[{ key: 'requests', label: '请求' }]}
         summary={
@@ -76,11 +92,12 @@ function TrafficCharts({ data }: { data: TrafficData }) {
         }
         range={range}
         empty={`${range}内没有公开入口请求。`}
-        height={200}
+        height={300}
       />
       <ChartPanel
         title="流量趋势"
         testId="chart-traffic"
+        className="p-4 md:p-6"
         data={traffic}
         series={[{ key: 'bytes', label: '流量' }]}
         type="bar"
@@ -92,7 +109,7 @@ function TrafficCharts({ data }: { data: TrafficData }) {
         }
         range={range}
         empty={`${range}内没有流量记录。`}
-        height={200}
+        height={300}
       />
     </div>
   );
@@ -241,7 +258,7 @@ function TargetTable({ targets }: { targets: TrafficTarget[] }) {
 
 function TrafficDataView({ data }: { data: TrafficData }) {
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-6">
       <TrafficStats data={data} />
       <TrafficCharts data={data} />
       <TrafficBreakdowns data={data} />
@@ -261,8 +278,25 @@ export function TrafficTab() {
     patch(filterPatch({ range: next === '24h' ? null : next }));
 
   return (
-    <div className="flex flex-col gap-3" data-testid="tab-traffic">
-      <RangeChips value={range} options={TRAFFIC_RANGES} onChange={onRange} />
+    <div className="flex flex-col gap-6" data-testid="tab-traffic">
+      <PageToolbar ariaLabel="流量筛选">
+        <RangeChips value={range} options={TRAFFIC_RANGES} onChange={onRange} />
+        <span className="text-meta text-muted">
+          {query.data ? `共 ${formatNumber(query.data.totals.requests)} 次请求` : '正在读取'}
+        </span>
+        <div className="flex-1" />
+        <Button
+          variant="secondary"
+          size="lg"
+          loading={query.isFetching}
+          disabled={query.isFetching}
+          onClick={() => void query.refetch()}
+          aria-label="刷新流量统计"
+        >
+          <RefreshCw aria-hidden className="size-4" />
+          刷新
+        </Button>
+      </PageToolbar>
       {query.isLoading ? <LoadingState variant="chart" label="正在读取流量统计" /> : null}
       {query.isError ? (
         <ErrorState

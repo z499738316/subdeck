@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { MessageSquare, Settings2, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { EmptyState } from '@/components/common/empty-state';
+import { IconPod } from '@/components/common/icon-pod';
 import { AiMessageItem } from './ai-message-item';
 import type { ChatMessage } from './ai-model';
 import type { AiActionsState } from './use-ai-actions';
@@ -38,7 +38,7 @@ export function AiMessageList({
       aria-live="polite"
       aria-label="AI 对话记录"
       data-testid="ai-message-list"
-      className="flex min-h-[280px] flex-1 flex-col gap-4 overflow-y-auto px-1 py-2"
+      className="flex min-h-[320px] flex-1 flex-col gap-6 overflow-y-auto px-1 py-2"
     >
       {!messages.length ? (
         <AiEmptyState configured={configured} onOpenSettings={onOpenSettings} />
@@ -68,26 +68,28 @@ function AiEmptyState({
   configured: boolean;
   onOpenSettings: () => void;
 }) {
-  if (!configured) {
-    return (
-      <EmptyState
-        icon={<Settings2 aria-hidden className="size-6" />}
-        title="AI 尚未配置"
-        description="先在 AI 设置中填写接口地址、模型与 API Key，然后就可以开始对话。"
-        primary={
-          <Button variant="primary" onClick={onOpenSettings}>
-            AI 设置
-          </Button>
-        }
-      />
-    );
-  }
   return (
-    <EmptyState
-      icon={<MessageSquare aria-hidden className="size-6" />}
-      title="描述你需要的配置"
-      description="可以问配置问题、诊断资源，或让 AI 生成新的规则、TVBox 源与书源合集。提案确认后才会写入。"
-    />
+    <div className="mx-auto flex w-full max-w-[560px] flex-col items-center justify-center gap-3 rounded-lg border border-border-soft bg-surface px-6 py-10 text-center">
+      <IconPod
+        kind="ai"
+        size={56}
+        icon={configured ? MessageSquare : Settings2}
+        tone="var(--color-accent)"
+      />
+      <h2 className="text-[20px] font-semibold leading-tight text-text">
+        {configured ? '描述你需要的配置' : 'AI 尚未配置'}
+      </h2>
+      <p className="max-w-[440px] text-body text-muted">
+        {configured
+          ? '可以查资源、聚合或日志；提案确认后才会写入。'
+          : '先在 AI 设置中填写接口地址、模型与 API Key，然后就可以开始对话。'}
+      </p>
+      {configured ? null : (
+        <Button variant="primary" size="lg" onClick={onOpenSettings}>
+          AI 设置
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -100,11 +102,11 @@ function AiTyping() {
     >
       <span
         aria-hidden
-        className="inline-flex size-6 items-center justify-center rounded-sm border border-border-soft bg-surface-sunken text-accent"
+        className="inline-flex size-8 items-center justify-center rounded-md border border-border-soft bg-surface-sunken text-accent"
       >
-        <Sparkles className="size-3.5" />
+        <Sparkles className="size-4" />
       </span>
-      <span className="inline-flex items-center gap-1 rounded-md border border-border-soft bg-surface px-2.5 py-2">
+      <span className="inline-flex items-center gap-1 rounded-lg border border-border-soft bg-surface px-3 py-2.5">
         <span className="size-1.5 animate-pulse rounded-full bg-dim" />
         <span className="size-1.5 animate-pulse rounded-full bg-dim [animation-delay:150ms]" />
         <span className="size-1.5 animate-pulse rounded-full bg-dim [animation-delay:300ms]" />

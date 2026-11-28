@@ -14,31 +14,18 @@ function Bar({ className, style }: { className?: string; style?: CSSProperties }
   );
 }
 
-/* 与列表 5/4/3 节奏一致：3 栅走紧凑高度，5/4 栅走标准高度，加载不跳版。 */
-const CARD_SPANS = [
-  'xl:col-span-5 xl:h-[214px]',
-  'xl:col-span-4 xl:h-[214px]',
-  'xl:col-span-3 xl:h-[184px]',
-  'xl:col-span-3 xl:h-[184px]',
-  'xl:col-span-5 xl:h-[214px]',
-  'xl:col-span-4 xl:h-[214px]',
-];
-
 function renderCardSkeleton(rows: number) {
   return (
-    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-12">
+    <div className="grid grid-cols-1 gap-[var(--sd-card-gap)] md:grid-cols-2 xl:grid-cols-3">
       {Array.from({ length: Math.max(1, rows) }).map((_, index) => (
         <div
           key={index}
-          className={cn(
-            'flex flex-col gap-2 rounded-lg border border-border-soft bg-surface p-4',
-            CARD_SPANS[index % CARD_SPANS.length],
-          )}
+          className="flex min-h-[var(--sd-card-min-h)] flex-col gap-2 rounded-md border border-border-soft bg-surface p-[var(--sd-card-pad)]"
         >
           <Bar className="h-4 w-1/2" />
           <Bar className="h-3 w-full" />
           <Bar className="h-3 w-2/3" />
-          <Bar className="h-6 w-24" />
+          <Bar className="mt-auto h-6 w-24" />
         </div>
       ))}
     </div>
@@ -47,12 +34,12 @@ function renderCardSkeleton(rows: number) {
 
 function renderTableSkeleton(rows: number) {
   return (
-    <div className="overflow-hidden rounded-md border border-border-soft">
-      <div className="h-9 border-b border-border-soft bg-surface-sunken" />
+    <div className="overflow-hidden rounded-lg border border-border-soft">
+      <div className="h-12 border-b border-border-soft bg-surface-sunken" />
       {Array.from({ length: Math.max(1, rows) }).map((_, index) => (
         <div
           key={index}
-          className="flex gap-3 border-b border-border-soft px-3 py-3 last:border-b-0"
+          className="flex h-12 items-center gap-3 border-b border-border-soft px-4 last:border-b-0"
         >
           <Bar className="h-4 w-1/4" />
           <Bar className="h-4 w-1/5" />
@@ -65,11 +52,11 @@ function renderTableSkeleton(rows: number) {
 
 function renderFormSkeleton(rows: number) {
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-6">
       {Array.from({ length: Math.max(1, rows) }).map((_, index) => (
-        <div key={index} className="flex flex-col gap-1.5">
+        <div key={index} className="flex flex-col gap-2">
           <Bar className="h-3 w-24" />
-          <Bar className="h-9 w-full" />
+          <Bar className="h-9 w-full max-lg:h-11" />
         </div>
       ))}
     </div>
@@ -78,7 +65,7 @@ function renderFormSkeleton(rows: number) {
 
 function renderChartSkeleton() {
   return (
-    <div className="flex h-40 items-end gap-2 rounded-md border border-border-soft bg-surface p-4">
+    <div className="sd-panel flex h-[300px] items-end gap-2 p-6 max-md:h-[220px] max-md:p-4">
       {Array.from({ length: 12 }).map((_, index) => (
         <Bar key={index} className="flex-1" style={{ height: `${20 + ((index * 37) % 70)}%` }} />
       ))}

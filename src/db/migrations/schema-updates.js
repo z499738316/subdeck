@@ -58,6 +58,16 @@ function ensureResourcesRuleTypeColumn() {
   ensureColumn('resources', 'rule_type', "TEXT NOT NULL DEFAULT 'proxy'");
 }
 
+/*
+ * AI 资源按规范化 base URL 合并后的归档指针（2.6.0 一次性合并）。
+ * NULL = 当前资源；非 NULL = 已合并进该 id 的新集群，列表/计数隐藏，
+ * 行与版本历史保留，findResourceById 仍可读。
+ */
+function ensureResourcesMergedIntoColumn() {
+  ensureColumn('resources', 'merged_into', 'INTEGER');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_resources_merged_into ON resources(merged_into)');
+}
+
 /* 旧版单独的「代理规则」资源统一并入「规则」+ proxy。 */
 function updateLegacyRulesKind() {
   db.exec("UPDATE resources SET kind = 'rules', rule_type = 'proxy' WHERE kind = 'mihomo_rules'");
@@ -113,6 +123,10 @@ export function run_ensureResourcesSourceErrorColumn() {
 
 export function run_ensureResourcesRuleTypeColumn() {
   ensureResourcesRuleTypeColumn();
+}
+
+export function run_ensureResourcesMergedIntoColumn() {
+  ensureResourcesMergedIntoColumn();
 }
 
 export function run_updateLegacyRulesKind() {

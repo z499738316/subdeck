@@ -5,7 +5,8 @@
  * - 只 import base（03818ae）上已有的 src/resources.js 与 Node 内置模块，保证同一文件能在
  *   拆分前后跑通；不联网（函数本身无 I/O），随机 slug 只断言格式。
  * - 期望值 test/fixtures/resource-normalize-characterization.json 由 base 实现生成，本文件
- *   不提供重新生成开关；每组同时做 deepStrictEqual 与编码字符串比较。
+ *   不提供重新生成开关；每组同时做 deepStrictEqual 与编码字符串比较。AI 多模型 P1a
+ *   扩展 ai.models 并为模型名错误补行级 errorDetails 后，期望文件随契约同步更新。
  * - 另附手写语义断言：错误顺序、kind/ruleType 不可变、访问密钥保留/清除、来源链接四项校验、
  *   TVBox 多仓私网子地址按现状保留、名称控制字符原样保留、AI 模型衔接、4 MB 上限、入参不被修改。
  */
@@ -58,8 +59,6 @@ const VALUE_KEYS = [
   'enabled',
   'ai',
 ];
-const TOKEN_ERROR = '访问密钥至少需要 6 个字符';
-
 const result = (id) => RESULTS.get(id).result;
 const raw = (id) => RESULTS.get(id).raw;
 const idsWith = (prefix) => [...RESULTS.keys()].filter((id) => id.startsWith(prefix));
@@ -97,22 +96,22 @@ test('返回结构：四键顺序固定、value 15 键顺序固定、不抛异�
   }
 });
 
-test('错误顺序：名称 → slug → 未知类型 → 访问密钥 → 来源链接；未知类型不提前返回', () => {
+test('错误顺序：名称 → slug → 未知类型 → 来源链接；未知类型不提前返回', () => {
   assert.deepEqual(result('R-order-name-slug-kind').errors, [
     '名称不能为空',
     '公开链接只能包含小写字母、数字和短横线，且不超过 56 个字符',
     '未知的资源类型',
   ]);
+  // 资源不再有访问密钥：提交 accessToken 不产生错误、也不进入归一化结果。
   assert.deepEqual(result('R-unknown-kind-continues').errors, [
     '未知的资源类型',
-    TOKEN_ERROR,
     '来源链接只支持 http/https 地址',
   ]);
   assert.deepEqual(result('S-multi-errors').errors, [
-    TOKEN_ERROR,
     '来源链接只支持 http/https 地址',
     '来源链接不能包含账号密码',
   ]);
+  assert.ok(!/访问密钥/.test(JSON.stringify(result('U-new-token-5').errors)));
   assert.deepEqual(result('R-name-81').errors, ['名称不能超过 80 个字符']);
   assert.deepEqual(result('R-name-emoji-80').errors, []);
   assert.deepEqual(result('R-name-emoji-81').errors, ['名称不能超过 80 个字符']);
@@ -142,21 +141,32 @@ test('existing：kind/ruleType 不可变、mihomo_rules 迁移、slug 与字段�
   assert.deepEqual(result('K6-opml-empty-new').errors, []);
 });
 
-test('访问密钥：保留、显式空串清除、trim、5 字符报错、6 字符通过、ai_model 下清空', () => {
-  assert.equal(result('U-keep').value.accessToken, TOKEN);
-  assert.equal(result('U-null-fallback').value.accessToken, TOKEN);
-  for (const id of ['U-clear-empty', 'U-clear-spaces']) {
+test('访问密钥：任何输入都被忽略（含旧值回落）、ai_model 下清空', () => {
+  // 资源不再直接发布：新建/更新提交的任何 accessToken（短/长/空白/数字）都不保存、
+  // 不报错、不回显；existing 的旧 token 也不会被读回。
+  const tokenCases = [
+    'U-keep',
+    'U-null-fallback',
+    'U-clear-empty',
+    'U-clear-spaces',
+    'U-new-token',
+    'U-new-token-spaced',
+    'U-new-token-5',
+    'U-new-token-6',
+    'U-new-token-emoji',
+    'U-new-token-1',
+    'U-new-token-number',
+    'U-replace-5',
+  ];
+  for (const id of tokenCases) {
     assert.equal(result(id).value.accessToken, '', id);
     assert.deepEqual(result(id).errors, [], id);
   }
-  assert.equal(result('U-new-token-spaced').value.accessToken, 'abcdef');
-  assert.deepEqual(result('U-new-token-5').errors, [TOKEN_ERROR]);
-  assert.deepEqual(result('U-replace-5').errors, [TOKEN_ERROR]);
-  assert.deepEqual(result('U-new-token-6').errors, []);
-  assert.deepEqual(result('U-new-token-emoji').errors, []);
+  // ai_model 用例本身还有接口/模型校验错误，这里只验证 token 被清空且不产生 token 错误。
   const ai = result('U-ai-model-short');
   assert.equal(ai.value.accessToken, '');
-  assert.ok(!ai.errors.includes(TOKEN_ERROR));
+  assert.ok(!ai.errors.some((message) => message.includes('访问密钥')));
+  assert.ok(!JSON.stringify(ai.errorDetails).includes('accessToken'));
 });
 
 test('来源链接四项校验：长度、解析、协议、账号密码；原文保留；ai_model 下清空', () => {
@@ -235,7 +245,9 @@ test('ai_model 衔接：requireKey 取 !existing.ai.hasKey，ai-config 结果透
   assert.deepEqual(result('A-existing-has-key').errors, []);
   assert.deepEqual(result('A-existing-no-key').errors, result('A-new-no-key').errors);
   assert.ok(result('A-new-no-key').errors.length > 0);
-  assert.ok(result('A-new-private-warn').warnings.length > 0);
+  // AI 上游 allowPrivate 恒 true（2026-11-26 用户口径）：私网 baseUrl 不再告警。
+  assert.deepEqual(result('A-new-private-warn').warnings, []);
+  assert.equal(result('A-new-private-warn').value.ai.allowPrivate, true);
   const reset = result('A-new-reset-fields');
   assert.deepEqual(reset.errors, []);
   const { content, sourceUrl, accessToken, behavior, format, interval } = reset.value;

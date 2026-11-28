@@ -74,6 +74,8 @@ function createResourceQueryHandlers({ sendJson, sendError }) {
         resource,
         range: query?.get('range') || '24h',
         tzMinutes: query?.get('tz'),
+        // 可选对外名（映射）过滤；空值表示全部模型，保持既有资源汇总口径。
+        model: query?.get('model') || '',
       }),
     );
   }
@@ -205,6 +207,8 @@ function createResourceDeleteHandlers({ sendJson, audit }) {
         ruleType: existing.ruleType,
       }),
       name: `${existing.name} 副本`,
+      // 资源不再有访问密钥：复制不继承旧 token。
+      accessToken: '',
       aiKeyCipher: existingRow?.ai_key || '',
     };
     const created = insertResource(copy);
@@ -252,10 +256,15 @@ function applyAiKeyCipher(value, existing) {
   const previousAiKeyCipher = existingRow?.ai_key || '';
   if (value.ai.clearKey) {
     value.aiKeyCipher = '';
+    value.aiKeyChanged = true;
   } else if (value.ai.apiKey) {
     value.aiKeyCipher = encryptSecret(value.ai.apiKey);
+    // 1a：只有显式提交密钥时才同步有序列表，避免旧密文被重新插回。
+    value.aiKeyChanged = true;
   } else {
     value.aiKeyCipher = previousAiKeyCipher;
+    // 普通保存不把旧密文重新同步进有序列表（用户可能已删除该行）。
+    value.aiKeyChanged = false;
   }
   return previousAiKeyCipher;
 }

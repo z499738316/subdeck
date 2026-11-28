@@ -23,7 +23,7 @@ function nameColumn(): CheckColumn {
           {row.original.displayName}
         </div>
         <div className="truncate font-mono text-meta text-muted">
-          {row.original.host || row.original.name}
+          {row.original.host || (row.original.source === 'local' ? '本地订阅' : '远程订阅')}
         </div>
       </div>
     ),

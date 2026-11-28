@@ -53,8 +53,8 @@ export function getThemeMode(): ThemeMode {
 }
 
 const THEME_COLOR_FALLBACK: Record<ResolvedTheme, string> = {
-  light: '#dfeaf6',
-  dark: '#0e1013',
+  light: '#dbe8f2',
+  dark: '#050913',
 };
 
 /** 主题色以 tokens.css 的 --color-bg 为准；CSS 尚未加载（如首屏初始化）时才用常量兜底。 */

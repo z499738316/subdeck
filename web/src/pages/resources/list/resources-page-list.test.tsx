@@ -1,11 +1,45 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Resource } from '@/lib/api-types';
+import { RESOURCE_CARD_GRID_CLASS } from '@/components/common/resource-card-grid';
 import { ResourcesPageList } from './resources-page-list';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let desktopMatches = true;
+
+function mediaQueryList(query: string, matches: boolean): MediaQueryList {
+  return {
+    matches,
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  } as unknown as MediaQueryList;
+}
+
+function setViewport(desktop: boolean): void {
+  desktopMatches = desktop;
+}
+
+beforeEach(() => {
+  desktopMatches = true;
+  vi.spyOn(window, 'matchMedia').mockImplementation((query: string) =>
+    mediaQueryList(query, query === '(min-width: 900px)' ? desktopMatches : false),
+  );
+});
+
+function expectSharedGridClass(element: Element | null): void {
+  expect(element).not.toBeNull();
+  for (const token of RESOURCE_CARD_GRID_CLASS.split(' ')) {
+    expect(element?.classList.contains(token), `栅格包含共享类 ${token}`).toBe(true);
+  }
+}
 
 type ListProps = Parameters<typeof ResourcesPageList>[0];
 
@@ -25,7 +59,6 @@ const resource = {
   revision: 1,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-02T00:00:00.000Z',
-  publicPath: '/raw/demo.txt',
   stats: {},
 } as unknown as Resource;
 
@@ -38,18 +71,15 @@ function baseProps(): ListProps {
     loading: false,
     error: null,
     view: 'grid',
-    baseUrl: 'https://example.com',
     handlers: {
       onToggle: vi.fn(),
       onDuplicate: vi.fn(),
       onSync: vi.fn(),
       onDelete: vi.fn(),
       onAvailability: vi.fn(),
-      onAccess: vi.fn(),
     },
     onRetry: vi.fn(),
     onClear: vi.fn(),
-    onCreate: vi.fn(),
   };
 }
 
@@ -82,6 +112,7 @@ it('renders six uniform skeleton cards while loading', async () => {
   const loading = container.querySelector('[data-testid="state-loading"]');
   expect(loading).not.toBeNull();
   expect(loading?.children).toHaveLength(6);
+  expectSharedGridClass(loading);
   expect(loading?.className).toContain('md:grid-cols-2');
   expect(loading?.className).toContain('xl:grid-cols-3');
   expect(loading?.className).not.toContain('grid-cols-12');
@@ -89,7 +120,8 @@ it('renders six uniform skeleton cards while loading', async () => {
   expect(loading?.getAttribute('aria-busy')).toBe('true');
   expect(loading?.getAttribute('aria-label')).toBe('正在加载资源');
   for (const skeleton of Array.from(loading?.children ?? [])) {
-    expect(skeleton.className).toContain('h-[var(--sd-card-h)]');
+    expect(skeleton.className).toContain('min-h-[var(--sd-card-min-h)]');
+    expect(skeleton.className).not.toContain('h-[var(--sd-card-h)]');
     expect(skeleton.className).not.toContain('min-h-[180px]');
     expect(skeleton.className).not.toContain('md:min-h-[200px]');
     expect(skeleton.getAttribute('aria-hidden')).toBe('true');
@@ -107,17 +139,18 @@ it('renders the segmented error state with retry', async () => {
   expect(container.textContent).toContain('boom');
 });
 
-it('renders the first-resource empty state when nothing exists', async () => {
+it('renders the first-resource empty state without a duplicate create button', async () => {
   const container = await renderList();
   expect(container.querySelector('[data-testid="state-empty"]')).not.toBeNull();
-  expect(container.textContent).toContain('还没有资源');
-  expect(container.querySelector('[data-testid="action-create-first-resource"]')).not.toBeNull();
-  expect(container.querySelector('[data-testid="state-empty"] .sd-particles')).not.toBeNull();
+  expect(container.textContent).toContain('还没有资源。');
+  expect(container.textContent).toContain('点击右上角 + 新建资源。');
+  expect(container.querySelector('[data-testid="action-create-first-resource"]')).toBeNull();
+  expect(container.querySelector('[data-testid="state-empty"] .sd-particles')).toBeNull();
   const panel = container.querySelector('[data-testid="empty-state-panel"]');
   expect(panel).not.toBeNull();
-  expect(panel?.className).toContain('max-w-[640px]');
+  expect(panel?.className).toContain('max-w-[560px]');
   expect(panel?.className).toContain('mx-auto');
-  expect(panel?.parentElement?.className).toContain('justify-center');
+  expect(panel?.parentElement?.getAttribute('data-testid')).toBe('state-empty');
 });
 
 it('renders a table skeleton instead of grid skeletons in table view', async () => {
@@ -138,8 +171,33 @@ it('renders a table skeleton instead of grid skeletons in table view', async () 
 
 it('renders the filtered empty state with clear action', async () => {
   const container = await renderList({ query: 'zzz' });
-  expect(container.textContent).toContain('没有匹配的资源');
+  expect(container.textContent).toContain('没有匹配的结果。');
   expect(container.textContent).toContain('清除筛选');
+});
+
+it('空态不渲染重复新建入口，指引右上角 + 新建', async () => {
+  const container = await renderList();
+  expect(container.querySelector('[data-testid="action-create-first-resource"]')).toBeNull();
+  expect(container.textContent).not.toContain('新建第一条资源');
+  expect(container.textContent).toContain('点击右上角 + 新建资源。');
+
+  const filtered = await renderList({ query: 'zzz' });
+  expect(filtered.textContent).toContain('清除筛选');
+  expect(filtered.querySelector('[data-testid="action-create-first-resource"]')).toBeNull();
+});
+
+it('只有订阅卡命中时仍渲染共享栅格而不是空态', async () => {
+  const container = await renderList({
+    items: [],
+    subscriptions: {
+      cards: <article data-testid="sub-card-stub" className="sd-card" />,
+      count: 1,
+      hasItems: true,
+    },
+  });
+  expect(container.querySelector('[data-testid="state-empty"]')).toBeNull();
+  expect(container.querySelector('[data-testid="resources-grid"]')).not.toBeNull();
+  expect(container.querySelector('[data-testid="sub-card-stub"]')).not.toBeNull();
 });
 
 describe('ResourcesPageList views', () => {
@@ -148,7 +206,8 @@ describe('ResourcesPageList views', () => {
     const card = container.querySelector('[data-testid="card-raw-101"]');
     expect(card).not.toBeNull();
     expect(card?.textContent).toContain('演示配置');
-    expect(card?.textContent).toContain('/raw/demo.txt');
+    expect(card?.textContent).toContain('自定义 · RAW');
+    expect(card?.textContent).not.toContain('/raw/demo.txt');
   });
 
   it('uses an equal-width 1/2/3 column grid and renders every card as an article', async () => {
@@ -163,6 +222,7 @@ describe('ResourcesPageList views', () => {
       });
       const grid = container.querySelector('[data-testid="resources-grid"]');
       expect(grid).not.toBeNull();
+      expectSharedGridClass(grid);
       expect(grid?.className).toContain('grid');
       expect(grid?.className).toContain('items-stretch');
       expect(grid?.className).toContain('md:grid-cols-2');
@@ -185,5 +245,75 @@ describe('ResourcesPageList views', () => {
     const container = await renderList({ items: [resource], view: 'table' });
     expect(container.querySelector('[data-testid="resource-table"]')).not.toBeNull();
     expect(container.textContent).toContain('演示配置');
+  });
+});
+
+describe('ResourcesPageList <900 强制卡片栅格', () => {
+  it('forces the card grid when view=table below 900px', async () => {
+    setViewport(false);
+    const container = await renderList({ items: [resource], view: 'table' });
+    expect(container.querySelector('[data-testid="resource-table"]')).toBeNull();
+    const grid = container.querySelector('[data-testid="resources-grid"]');
+    expectSharedGridClass(grid);
+    expect(container.querySelector('[data-testid="card-raw-101"]')).not.toBeNull();
+  });
+
+  it('uses the grid skeleton below 900px even when view=table', async () => {
+    setViewport(false);
+    const container = await renderList({ loading: true, view: 'table' });
+    const loading = container.querySelector('[data-testid="state-loading"]');
+    expect(loading).not.toBeNull();
+    expect(loading?.children).toHaveLength(6);
+    expectSharedGridClass(loading);
+    expect(container.querySelector('[data-testid="resources-table-skeleton"]')).toBeNull();
+    expect(container.querySelector('[data-testid="resource-table"]')).toBeNull();
+  });
+});
+
+describe('ResourcesPageList AI 卡片统计', () => {
+  it('renders AI model and mapping counts on list cards', async () => {
+    const aiBase = {
+      ...resource,
+      kind: 'ai_model',
+      id: 201,
+      slug: 'ai-one',
+      name: 'AI 单模型',
+      ai: {
+        protocol: 'anthropic',
+        endpoints: [{ type: 'anthropic', path: '/v1/messages', method: 'POST' }],
+        baseUrl: 'https://api.example.com',
+        model: 'glm-4.6',
+        modelType: 'chat',
+        capabilities: ['text'],
+        typeConfig: {},
+        limits: {},
+        auth: 'auto',
+        allowPrivate: false,
+        thinkingPolicy: '',
+        hasKey: true,
+        budget: {},
+        keyStrategy: '',
+        pricing: {},
+      },
+    };
+    const multi = {
+      ...aiBase,
+      id: 202,
+      slug: 'ai-multi',
+      name: 'AI 多模型',
+      ai: {
+        ...aiBase.ai,
+        models: [
+          { model: 'glm-4.6', type: 'chat', enabled: true },
+          { model: 'text-embedding-3', type: 'embedding', enabled: true },
+        ],
+      },
+    };
+    const container = await renderList({ items: [aiBase, multi] as never });
+    const one = container.querySelector('[data-testid="card-ai_model-201"]');
+    expect(one?.textContent).toContain('1 个模型 · 1 个对外名');
+    const two = container.querySelector('[data-testid="card-ai_model-202"]');
+    expect(two?.textContent).toContain('2 个模型 · 2 个对外名');
+    expect(two?.textContent).not.toContain('0 个模型');
   });
 });

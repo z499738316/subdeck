@@ -46,8 +46,10 @@ export function createAggregateCrudHandlers(deps) {
 }
 
 function createAggregateQueryHandlers({ sendJson, readJson, publicBaseFor }) {
-  async function handleListAggregates(req, res) {
-    const aggregates = await enrichLegacyAggregateSubscriptions(listAggregates());
+  async function handleListAggregates(req, res, { query } = {}) {
+    const kind = String(query?.get?.('kind') || '').trim();
+    let aggregates = await enrichLegacyAggregateSubscriptions(listAggregates());
+    if (kind) aggregates = aggregates.filter((aggregate) => aggregate.kind === kind);
     sendJson(res, 200, {
       items: aggregates.map(serializeAggregate),
       formats: getAggregateFormats(),

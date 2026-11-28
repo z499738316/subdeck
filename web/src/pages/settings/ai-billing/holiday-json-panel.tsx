@@ -78,6 +78,7 @@ function HolidayJsonControls({
         <Button
           type="button"
           variant="primary"
+          size="lg"
           loading={draft.saving}
           disabled={draft.busy}
           onClick={() => void save()}

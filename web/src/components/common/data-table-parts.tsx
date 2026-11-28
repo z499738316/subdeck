@@ -39,7 +39,7 @@ export function TableHead<T extends RowData>({
                 key={header.id}
                 scope="col"
                 className={cn(
-                  'px-3 py-2 text-left font-mono text-meta font-medium uppercase tracking-label text-muted',
+                  'h-12 px-4 text-left font-mono text-meta font-semibold uppercase tracking-label text-muted',
                   meta?.align && alignClass[meta.align],
                   meta?.className,
                 )}
@@ -53,7 +53,7 @@ export function TableHead<T extends RowData>({
           {showAction ? (
             <th
               scope="col"
-              className="px-3 py-2 text-right font-mono text-meta uppercase tracking-label text-muted"
+              className="h-12 px-4 text-right font-mono text-meta font-semibold uppercase tracking-label text-muted"
             >
               操作
             </th>
@@ -83,8 +83,8 @@ function SkeletonRows<T extends RowData>({
               <td
                 key={column.id}
                 className={cn(
-                  'px-3',
-                  dense ? 'py-1.5' : 'py-2.5',
+                  'h-12 px-4 py-1.5',
+                  dense && 'h-11 py-1',
                   meta?.align && alignClass[meta.align],
                   meta?.className,
                 )}
@@ -94,7 +94,7 @@ function SkeletonRows<T extends RowData>({
             );
           })}
           {columns.length < columnCount ? (
-            <td className={cn('px-3', dense ? 'py-1.5' : 'py-2.5')}>
+            <td className={cn('h-12 px-4 py-1.5', dense && 'h-11 py-1')}>
               <SkeletonCell meta={{ skeleton: 'actions' }} />
             </td>
           ) : null}
@@ -123,8 +123,8 @@ function renderBodyRows<T extends RowData>({
           <td
             key={cell.id}
             className={cn(
-              'px-3 align-middle text-text-soft',
-              dense ? 'py-1.5' : 'py-2.5',
+              'h-12 px-4 py-3 align-middle text-body text-text-soft',
+              dense && 'h-11 py-2.5 text-sm',
               meta?.align && alignClass[meta.align],
               meta?.className,
             )}
@@ -134,7 +134,7 @@ function renderBodyRows<T extends RowData>({
         );
       })}
       {onRowOpen ? (
-        <td className={cn('px-3 text-right', dense ? 'py-1' : 'py-2')}>
+        <td className={cn('h-12 px-4 py-3 text-right', dense && 'h-11 py-2.5')}>
           <RowAction row={row.original} rowLabel={rowLabel} onRowOpen={onRowOpen} />
         </td>
       ) : null}
@@ -171,13 +171,13 @@ export function TableBody<T extends RowData>({
         <SkeletonRows columns={columns} columnCount={columnCount} dense={dense} />
       ) : error ? (
         <tr>
-          <td colSpan={columnCount} className="px-3 py-3">
+          <td colSpan={columnCount} className="p-4">
             <ErrorState compact error={error} onRetry={onRetry} />
           </td>
         </tr>
       ) : rows.length === 0 ? (
         <tr>
-          <td colSpan={columnCount} className="px-3 py-3">
+          <td colSpan={columnCount} className="p-4">
             {empty || <EmptyState compact title="暂无数据" />}
           </td>
         </tr>
@@ -200,7 +200,7 @@ function RowAction<T>({
   return (
     <Button
       variant="ghost"
-      size="sm"
+      size="md"
       onClick={() => onRowOpen(row)}
       aria-label={`查看${rowLabel ? rowLabel(row) : ''}`}
     >
@@ -231,13 +231,13 @@ export function MobileCards<T extends RowData>({
   if (isLoading) return <MobileSkeletons columns={columns} />;
   if (error) {
     return (
-      <div className="p-3">
+      <div className="p-4">
         <ErrorState compact error={error} onRetry={onRetry} />
       </div>
     );
   }
   if (rows.length === 0) {
-    return <div className="p-3">{empty || <EmptyState compact title="暂无数据" />}</div>;
+    return <div className="p-4">{empty || <EmptyState compact title="暂无数据" />}</div>;
   }
   return <>{rows.map((row) => renderMobileCard(row, onRowOpen, rowLabel))}</>;
 }
@@ -259,7 +259,7 @@ function SkeletonCell({ meta }: { meta?: DataTableColumnMeta }) {
   }
   if (meta?.skeleton === 'actions') {
     return (
-      <span aria-hidden className="flex h-[28px] items-center justify-end gap-1">
+      <span aria-hidden className="flex h-9 items-center justify-end gap-1">
         <SkeletonBar className="w-12" />
         <SkeletonBar className="w-8" />
       </span>
@@ -277,8 +277,8 @@ function MobileSkeletons<T extends RowData>({ columns }: { columns: Column<Featu
   return (
     <div aria-hidden="true">
       {Array.from({ length: 3 }).map((_, index) => (
-        <div key={index} className="p-3" data-testid="mobile-skeleton-card">
-          <dl className="grid grid-cols-[96px_1fr] gap-x-2 gap-y-1">
+        <div key={index} className="p-4" data-testid="mobile-skeleton-card">
+          <dl className="grid grid-cols-[96px_1fr] gap-x-2 gap-y-1.5">
             {visible.map((column) => {
               const meta = column.columnDef.meta;
               return (
@@ -310,8 +310,8 @@ function renderMobileCard<T extends RowData>(
   rowLabel?: (row: T) => string,
 ) {
   return (
-    <div key={row.id} className="p-3" data-testid="mobile-card">
-      <dl className="grid grid-cols-[96px_1fr] gap-x-2 gap-y-1">
+    <div key={row.id} className="p-4" data-testid="mobile-card">
+      <dl className="grid grid-cols-[96px_1fr] gap-x-2 gap-y-1.5">
         {row
           .getAllCells()
           .filter((cell) => !cell.column.columnDef.meta?.hideOnMobile)
@@ -328,7 +328,7 @@ function renderMobileCard<T extends RowData>(
           })}
       </dl>
       {onRowOpen ? (
-        <div className="mt-2 flex justify-end">
+        <div className="mt-3 flex justify-end">
           <Button
             variant="secondary"
             size="sm"
@@ -355,7 +355,7 @@ export function TablePagination({
   onPageChange: (page: number) => void;
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="flex min-h-14 flex-wrap items-center justify-between gap-2">
       <span className="text-meta text-muted">
         共 {count} 条{pageCount > 1 ? ` · 第 ${page}/${pageCount} 页` : ''}
       </span>
@@ -363,24 +363,24 @@ export function TablePagination({
         <div className="flex items-center gap-1">
           <Button
             variant="secondary"
-            size="sm"
+            size="md"
             onClick={() => onPageChange(page - 1)}
             disabled={page <= 1}
             aria-label="上一页"
           >
-            <ChevronLeft aria-hidden className="size-3.5" />
+            <ChevronLeft aria-hidden className="size-4" />
           </Button>
           <span className="min-w-16 text-center font-mono text-meta text-muted num">
             {page} / {pageCount}
           </span>
           <Button
             variant="secondary"
-            size="sm"
+            size="md"
             onClick={() => onPageChange(page + 1)}
             disabled={page >= pageCount}
             aria-label="下一页"
           >
-            <ChevronRight aria-hidden className="size-3.5" />
+            <ChevronRight aria-hidden className="size-4" />
           </Button>
         </div>
       ) : null}

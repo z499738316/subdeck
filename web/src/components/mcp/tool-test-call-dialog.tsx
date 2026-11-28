@@ -173,7 +173,7 @@ function renderTestCallDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
-        <DialogContent size="lg" data-testid="dialog-mcp-test-call">
+        <DialogContent size="lg" className="max-w-[840px]" data-testid="dialog-mcp-test-call">
           <DialogHeader>
             <DialogTitle>试调用 · {tool.title || tool.name}</DialogTitle>
             <DialogDescription>

@@ -1,35 +1,30 @@
-import {
-  findResourceById,
-  findResourceRowById,
-  updateResourceAiBudget,
-  updateResourceAiKeyStrategy,
-} from '../../db.js';
+import { findResourceById, findResourceRowById } from '../../db.js';
 import { decryptSecret } from '../../infra/crypto.js';
-import { budgetHasConfig, normalizeAiBudget } from '../../shared/ai/budget-config.js';
 import {
   AI_UPSTREAM_KEY_MAX,
   createUpstreamKey,
   deleteUpstreamKey,
   listUpstreamKeys,
+  orderUpstreamKeys,
   updateUpstreamKey,
 } from '../ai-gateway/service.js';
 import { HttpError } from '../../errors.js';
 import { budgetUsagePreview, requireAiModelResource } from './helpers.js';
 
 /*
- * resources 的 AI 模型端点：Key 揭示、预算读写、上游多 Key CRUD。
+ * resources 的 AI 模型端点：Key 揭示、预算只读、上游密钥有序列表 CRUD。
  *
- * Key 解密失败固定 500 且不写审计；预算在 key strategy 非法时允许先写入预算
- * （保持迁移前的部分写入顺序）；审计只记录状态与数量，绝不包含 Key 值。
- * 工厂按 Key / 预算 / 上游 Key 拆分，避免单个工厂函数超出门禁上限。
+ * Key 解密失败固定 500 且不写审计；资源级预算自 1a 起只读；审计只记录状态与数量，
+ * 绝不包含 Key 值。工厂按 Key / 预算 / 上游 Key 拆分，避免单个工厂函数超出门禁上限。
  */
 export function createResourceAiHandlers(deps) {
   return {
     ...createResourceAiKeyHandlers(deps),
     ...createResourceAiBudgetHandlers(deps),
-    ...createResourceAiBudgetUpdateHandlers(deps),
+    ...createResourceAiBudgetUpdateHandlers(),
     ...createResourceAiUpstreamKeyCreateHandlers(deps),
     ...createResourceAiUpstreamKeyMutationHandlers(deps),
+    ...createResourceAiUpstreamKeyOrderHandlers(deps),
   };
 }
 
@@ -68,65 +63,27 @@ function createResourceAiKeyHandlers({ sendJson, audit }) {
   return { handleRevealResourceAiKey, handleListResourceUpstreamKeys };
 }
 
+/*
+ * 资源级预算自 P1a 1a 起停止配置与执行（01 §3.7）：
+ * GET 保留旧值只读（旧数据/回滚）；PUT 停用并返回 400；仅聚合预算继续执行。
+ */
 function createResourceAiBudgetHandlers({ sendJson, budgetPayload }) {
   function handleGetResourceAiBudget(req, res, { params }) {
     const resource = requireAiModelResource(params[0]);
     sendJson(res, 200, {
       budget: budgetPayload(resource.ai?.budget),
-      keyStrategy: resource.ai?.keyStrategy === 'first' ? 'first' : 'rotate',
       usage: budgetUsagePreview(resource),
+      readOnly: true,
     });
   }
 
   return { handleGetResourceAiBudget };
 }
 
-function createResourceAiBudgetUpdateHandlers({ sendJson, readJson, audit, budgetPayload }) {
-  async function handleUpdateResourceAiBudget(req, res, { params }) {
-    const resource = requireAiModelResource(params[0]);
-    const body = await readJson(req);
-    if (!Object.prototype.hasOwnProperty.call(body, 'budget')) {
-      throw new HttpError(400, '缺少预算配置');
-    }
-    const normalized = normalizeAiBudget(body.budget || {});
-    if (normalized.errors.length) {
-      throw new HttpError(400, normalized.errors[0], {
-        errors: normalized.errors,
-        errorDetails: normalized.errorDetails,
-        code: 'invalid_ai_budget',
-      });
-    }
-    const updatedBudget =
-      body.budget === null || !budgetHasConfig(normalized.value)
-        ? updateResourceAiBudget(resource.id, null)
-        : updateResourceAiBudget(resource.id, normalized.value);
-    let updated = updatedBudget;
-    let strategyChanged = false;
-    if (typeof body.keyStrategy === 'string' && body.keyStrategy.trim()) {
-      const strategy = body.keyStrategy.trim();
-      if (strategy !== 'rotate' && strategy !== 'first') {
-        throw new HttpError(400, '上游密钥策略必须是 rotate 或 first', {
-          code: 'invalid_ai_key_strategy',
-        });
-      }
-      if (strategy !== (resource.ai?.keyStrategy || 'rotate')) {
-        updated = updateResourceAiKeyStrategy(resource.id, strategy);
-        strategyChanged = true;
-      }
-    }
-    audit(req, 'resource.ai_budget_update', {
-      targetType: 'resource',
-      targetId: resource.id,
-      targetName: resource.name,
-      detail: {
-        budget: budgetPayload(updated.ai?.budget),
-        keyStrategyChanged: strategyChanged,
-      },
-    });
-    sendJson(res, 200, {
-      budget: budgetPayload(updated.ai?.budget),
-      keyStrategy: updated.ai?.keyStrategy === 'first' ? 'first' : 'rotate',
-      usage: budgetUsagePreview(updated),
+function createResourceAiBudgetUpdateHandlers() {
+  async function handleUpdateResourceAiBudget() {
+    throw new HttpError(400, '资源级预算已停止配置，请改为配置每个模型的预算（仅保存，暂不执行）', {
+      code: 'ai_resource_budget_disabled',
     });
   }
 
@@ -149,7 +106,7 @@ function createResourceAiUpstreamKeyCreateHandlers({ sendJson, readJson, audit }
         count: list?.count || 0,
       },
     });
-    sendJson(res, 201, { key });
+    sendJson(res, 201, { ...list, max: AI_UPSTREAM_KEY_MAX, key });
   }
 
   return { handleCreateResourceUpstreamKey };
@@ -174,7 +131,7 @@ function createResourceAiUpstreamKeyMutationHandlers({ sendJson, readJson, audit
         count: list?.count || 0,
       },
     });
-    sendJson(res, 200, { key });
+    sendJson(res, 200, { ...list, max: AI_UPSTREAM_KEY_MAX, key });
   }
 
   function handleDeleteResourceUpstreamKey(req, res, { params }) {
@@ -193,10 +150,32 @@ function createResourceAiUpstreamKeyMutationHandlers({ sendJson, readJson, audit
         count: list?.count || 0,
       },
     });
-    sendJson(res, 200, { ok: true });
+    sendJson(res, 200, { ok: true, ...list, max: AI_UPSTREAM_KEY_MAX });
   }
 
   return { handleUpdateResourceUpstreamKey, handleDeleteResourceUpstreamKey };
+}
+
+function createResourceAiUpstreamKeyOrderHandlers({ sendJson, readJson, audit }) {
+  async function handleReorderResourceUpstreamKeys(req, res, { params }) {
+    const resource = requireAiModelResource(params[0]);
+    const body = await readJson(req);
+    const list = orderUpstreamKeys(resource.id, body?.ids);
+    const payload = {
+      ...list,
+      max: AI_UPSTREAM_KEY_MAX,
+      resource: { id: resource.id, name: resource.name },
+    };
+    audit(req, 'resource.ai_upstream_keys_reorder', {
+      targetType: 'resource',
+      targetId: resource.id,
+      targetName: resource.name,
+      detail: { count: payload.count || 0 },
+    });
+    sendJson(res, 200, payload);
+  }
+
+  return { handleReorderResourceUpstreamKeys };
 }
 
 function findUpstreamKey(resourceId, keyId) {

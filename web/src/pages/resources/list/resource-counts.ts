@@ -12,7 +12,7 @@ export interface FilterCountInput {
 }
 
 /**
- * 主筛选计数：订阅与 MCP 用各自 Query；「全部」= 资源 + 订阅，不含 MCP。
+ * 主筛选计数：订阅与 MCP 用各自 Query；「全部」= 资源 + 订阅 + MCP（含内置）。
  * 数据未就绪时返回 `—`，不让一个段失败阻塞其它计数。
  */
 export function buildFilterCounts(input: FilterCountInput): FilterCounts {
@@ -25,7 +25,9 @@ export function buildFilterCounts(input: FilterCountInput): FilterCounts {
     else counts[item.key] = countResources(resources, item.key);
   }
   counts.all =
-    resourceFailed || subscriptionTotal === null ? '—' : resources.length + subscriptionTotal;
+    resourceFailed || subscriptionTotal === null || mcpTotal === null
+      ? '—'
+      : resources.length + subscriptionTotal + mcpTotal;
   return counts;
 }
 

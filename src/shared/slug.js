@@ -54,7 +54,7 @@ export const RESERVED_SLUGS = Object.freeze([
   'favicon.ico',
 ]);
 
-/** 计划 §7.2 的 16 个公开对象前缀，顺序固定。 */
+/** 公开对象前缀，顺序固定（16 → 17：新增文件聚合 `file`）。 */
 export const SLUG_PREFIXES = Object.freeze([
   'rules',
   'rules-replace',
@@ -72,6 +72,7 @@ export const SLUG_PREFIXES = Object.freeze([
   'mcp',
   'mcp-agg',
   'status',
+  'file',
 ]);
 
 const DEFAULT_RESERVED_SLUGS = new Set(RESERVED_SLUGS);
@@ -299,6 +300,8 @@ export function aggregateSlugPrefix(kind, ruleType) {
       return 'profile';
     case 'ai':
       return 'cc';
+    case 'file':
+      return 'file';
     default:
       throw new TypeError(`未知的聚合类型：${String(kind)}`);
   }

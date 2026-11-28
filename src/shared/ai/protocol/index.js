@@ -39,6 +39,7 @@ export {
   aiModelTypeAllowsMultipleEndpoints,
   normalizeAiEndpointType,
   aiEndpointSemantic,
+  aiEndpointTypeFromPath,
   aiEndpointProtocol,
   aiEndpointsOf,
   findAiEndpoint,

@@ -9,11 +9,12 @@ import { useResourcePageQueries, type ResourcePageParams } from './use-resources
 const EMPTY_RESOURCES: Resource[] = [];
 
 export function useResourcePageData(params: ResourcePageParams) {
-  const { resources, settings, subscriptions, mcp } = useResourcePageQueries();
+  const { resources, subscriptions, mcp } = useResourcePageQueries();
   const items = resources.data?.items ?? EMPTY_RESOURCES;
-  const subscriptionTotal = subscriptions.data
-    ? normalizeSubscriptionChecks(subscriptions.data).summary.total
+  const subscriptionView = subscriptions.data
+    ? normalizeSubscriptionChecks(subscriptions.data)
     : null;
+  const subscriptionTotal = subscriptionView ? subscriptionView.summary.total : null;
   // MCP 计数与列表同源：内置 + 外部；加载中/失败时该段显示 `—`，不阻塞其它计数。
   const mcpParts = mcpServerParts(mcp.data);
   const mcpTotal = mcp.data && !mcp.isError ? mcpParts.total : null;
@@ -23,8 +24,9 @@ export function useResourcePageData(params: ResourcePageParams) {
         filter: params.filter,
         query: params.query,
         aiType: params.aiType,
+        aiEnabled: params.aiEnabled,
       }),
-    [items, params.filter, params.query, params.aiType],
+    [items, params.filter, params.query, params.aiType, params.aiEnabled],
   );
   const counts = useMemo(
     () =>
@@ -40,16 +42,21 @@ export function useResourcePageData(params: ResourcePageParams) {
     () => aiCountDisplays(aiTypeCounts(items), resources.isError),
     [items, resources.isError],
   );
+  const sourceState: 'ready' | 'loading' | 'error' = resources.isPending
+    ? 'loading'
+    : resources.isError
+      ? 'error'
+      : 'ready';
   return {
     resources,
-    settings,
     subscriptions,
+    subscriptionView,
     mcp,
     mcpParts,
     items,
     filtered,
     counts,
     aiCounts,
-    baseUrl: settings.data?.baseUrl || window.location.origin,
+    sourceState,
   };
 }

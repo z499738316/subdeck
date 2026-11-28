@@ -73,7 +73,13 @@ export function FilingPanel({ settings }: { settings: Settings }) {
           </p>
         ) : null}
         <div>
-          <Button type="submit" variant="primary" loading={saving} data-testid="action-save-filing">
+          <Button
+            type="submit"
+            variant="primary"
+            size="lg"
+            loading={saving}
+            data-testid="action-save-filing"
+          >
             保存
           </Button>
         </div>

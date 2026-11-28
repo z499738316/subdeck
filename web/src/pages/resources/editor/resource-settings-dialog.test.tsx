@@ -1,16 +1,11 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ResourceDetail } from '@/lib/api-types';
-import { api } from '@/lib/api';
-import { resourceSecretKey, secretVault } from '@/lib/secret-vault';
-import { protectedAbsoluteUrl, publicAbsoluteUrl } from './editor-utils';
-import { formFromResource } from './editor-schema';
+import { formFromResource, type EditorForm } from './editor-schema';
 import {
   ResourceSettingsDialog,
   type ResourceSettingsDialogProps,
 } from './resource-settings-dialog';
-
-const TOKEN = 'stored-secret-token-value';
 
 const resource = {
   id: 7,
@@ -34,8 +29,7 @@ const resource = {
   revision: 1,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-02T00:00:00.000Z',
-  publicPath: '/raw/raw-7k2m9q1x.txt',
-  stats: {},
+  stats: { hasAccessToken: true },
 } as ResourceDetail;
 
 function dialogProps(
@@ -46,7 +40,6 @@ function dialogProps(
     onOpenChange: vi.fn(),
     resource,
     form: formFromResource(resource),
-    hasStoredToken: false,
     saving: false,
     submitError: null,
     fieldErrors: {},
@@ -57,117 +50,47 @@ function dialogProps(
 }
 
 afterEach(() => {
-  secretVault.clear();
   vi.restoreAllMocks();
-  Reflect.deleteProperty(navigator, 'clipboard');
 });
 
-function stubClipboard() {
-  const writeText = vi.fn(async (_value: string) => undefined);
-  Object.defineProperty(navigator, 'clipboard', {
-    configurable: true,
-    value: { writeText },
-  });
-  return writeText;
-}
-
-describe('ResourceSettingsDialog 公开地址', () => {
-  it('删除了只读 slug 输入框', () => {
+describe('ResourceSettingsDialog 不再提供资源发布控件', () => {
+  it('没有公开地址、复制链接与访问密钥区，并提示公开链接在聚合页创建', () => {
     render(<ResourceSettingsDialog {...dialogProps()} />);
-    expect(screen.queryByTestId('field-slug')).toBeNull();
-    expect(screen.queryByText('Slug（只读）')).toBeNull();
-  });
 
-  it('显示只读公开地址、随机生成说明与不含密钥提示', () => {
-    render(<ResourceSettingsDialog {...dialogProps()} />);
-    expect(screen.getByTestId('field-public-address').textContent).toBe(
-      publicAbsoluteUrl(resource.publicPath),
-    );
-    expect(screen.getByText(/链接标识由系统随机生成，创建后固定，改名不改链接/)).not.toBeNull();
-    expect(screen.getByText('公开地址不含访问密钥。')).not.toBeNull();
-    expect(screen.getByRole('button', { name: '复制公开地址' })).not.toBeNull();
+    expect(screen.queryByTestId('field-public-address')).toBeNull();
+    expect(screen.queryByTestId('action-copy-public-address')).toBeNull();
+    expect(screen.queryByRole('button', { name: '复制公开地址' })).toBeNull();
     expect(screen.queryByRole('button', { name: '复制受保护链接' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: '启用访问密钥' })).toBeNull();
+    expect(screen.queryByTestId('field-access-token')).toBeNull();
+    expect(document.body.querySelector('input[type="password"]')).toBeNull();
+    expect(screen.queryByText(/公开地址/)).toBeNull();
+    expect(screen.getByText(/公开链接与访问密钥请在聚合页创建/)).not.toBeNull();
+    expect(document.body.innerHTML).not.toContain('/raw/');
   });
 
-  it('无 token 资源点击复制公开地址，写入不含 token 的公开 URL（P2-1）', async () => {
-    const writeText = stubClipboard();
-    render(<ResourceSettingsDialog {...dialogProps()} />);
+  it('保存设置只提交表单字段，不携带访问密钥动作', async () => {
+    const onSubmit = vi.fn(async (_patch: Partial<EditorForm>) => true);
+    const onOpenChange = vi.fn();
+    render(<ResourceSettingsDialog {...dialogProps({ onSubmit, onOpenChange })} />);
 
-    fireEvent.click(screen.getByTestId('action-copy-public-address'));
+    fireEvent.change(screen.getByTestId('field-name'), { target: { value: '新名称' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
 
-    await waitFor(() => {
-      expect(writeText).toHaveBeenCalledWith(publicAbsoluteUrl(resource.publicPath));
-    });
-    expect(String(writeText.mock.calls[0][0])).not.toContain('token=');
-    expect(document.body.innerHTML).not.toContain('token=');
-  });
-});
-
-describe('ResourceSettingsDialog 受保护链接', () => {
-  it('受保护标记滞后但 vault 有密钥时仍走受保护确认，不复制公开地址', () => {
-    const writeText = stubClipboard();
-    secretVault.set(resourceSecretKey(resource.id), TOKEN);
-    render(<ResourceSettingsDialog {...dialogProps({ hasStoredToken: false })} />);
-
-    fireEvent.click(screen.getByTestId('action-copy-public-address'));
-
-    expect(screen.getByRole('alertdialog')).not.toBeNull();
-    expect(writeText).not.toHaveBeenCalled();
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ name: '新名称' });
+    expect(onSubmit.mock.calls[0]).toHaveLength(1);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it('有已存密钥时按钮改为复制受保护链接，且不回显明文', () => {
-    secretVault.set(resourceSecretKey(resource.id), TOKEN);
-    render(<ResourceSettingsDialog {...dialogProps({ hasStoredToken: true })} />);
-    const button = screen.getByTestId('action-copy-public-address');
-    expect(button.textContent).toContain('复制受保护链接');
-    expect(screen.getByText(/公开地址不含访问密钥；复制受保护链接时才会拼接密钥/)).not.toBeNull();
-    expect(document.body.innerHTML).not.toContain(TOKEN);
-    for (const element of Array.from(document.body.querySelectorAll('*'))) {
-      for (const { name, value } of Array.from(element.attributes)) {
-        expect(value).not.toContain(TOKEN);
-        expect(name).not.toContain(TOKEN);
-      }
-    }
-  });
+  it('名称清空时阻止提交并显示字段错误', async () => {
+    const onSubmit = vi.fn(async () => true);
+    render(<ResourceSettingsDialog {...dialogProps({ onSubmit })} />);
 
-  it('复制受保护链接前弹出确认且不把 token 写入 DOM', () => {
-    secretVault.set(resourceSecretKey(resource.id), TOKEN);
-    render(<ResourceSettingsDialog {...dialogProps({ hasStoredToken: true })} />);
-    fireEvent.click(screen.getByTestId('action-copy-public-address'));
-    const confirm = screen.getByRole('alertdialog');
-    expect(confirm.textContent).toContain('复制受保护的链接？');
-    expect(confirm.textContent).toContain('链接包含访问密钥，请勿公开分享；完整值只写入剪贴板。');
-    expect(document.body.innerHTML).not.toContain(TOKEN);
-  });
-});
+    fireEvent.change(screen.getByTestId('field-name'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
 
-describe('ResourceSettingsDialog 受保护复制与 vault 刷新', () => {
-  it('vault 空：refetch 一次仍无 token 时禁用并显示原因，不复制无 token 链接', async () => {
-    const writeText = stubClipboard();
-    const refresh = vi.spyOn(api, 'resource').mockResolvedValue({ resource } as never);
-    render(<ResourceSettingsDialog {...dialogProps({ hasStoredToken: true })} />);
-    fireEvent.click(screen.getByTestId('action-copy-public-address'));
-    await waitFor(() => {
-      expect(screen.getByText('无法读取访问密钥；请重试或先轮换')).not.toBeNull();
-    });
-    expect(refresh).toHaveBeenCalledTimes(1);
-    expect(writeText).not.toHaveBeenCalled();
-    expect(screen.getByTestId('action-copy-public-address')).toBeDisabled();
-    expect(document.body.innerHTML).not.toContain('?token=');
-  });
-
-  it('vault 空：refetch 拿到 token 后确认并复制完整受保护 URL', async () => {
-    const writeText = stubClipboard();
-    vi.spyOn(api, 'resource').mockImplementation(async () => {
-      secretVault.set(resourceSecretKey(resource.id), TOKEN);
-      return { resource } as never;
-    });
-    render(<ResourceSettingsDialog {...dialogProps({ hasStoredToken: true })} />);
-    fireEvent.click(screen.getByTestId('action-copy-public-address'));
-    await waitFor(() => expect(screen.getByRole('alertdialog')).not.toBeNull());
-    fireEvent.click(screen.getByRole('button', { name: '复制链接' }));
-    await waitFor(() =>
-      expect(writeText).toHaveBeenCalledWith(protectedAbsoluteUrl(resource.publicPath, TOKEN)),
-    );
+    expect(await screen.findByText('名称不能为空')).not.toBeNull();
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 });

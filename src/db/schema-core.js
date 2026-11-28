@@ -103,8 +103,9 @@ export const MAIN_SCHEMA_CORE_SQL = `
     ON aggregate_versions(created_at);
 
   /*
-   * D8 上游多 key（1.30.0）。默认密钥仍保存在 resources.ai_key；
-   * 本表只保存额外密钥，避免复制/同步默认密钥。key_cipher 使用
+   * 上游密钥有序列表（P1a 1a）：本表是唯一密钥列表（原 resources.ai_key
+   * 启动迁移为第一行，旧列保留供回滚）。按 sort ASC, id ASC 使用第一个启用密钥；
+   * weight 保留但不再参与选择，无 is_default 列。key_cipher 使用
    * DATA_DIR/secret.key 的 AES-256-GCM 加密，key_prefix 只保存掩码。
    * cooldown_until 为 ISO 时间；last_error_code 只保存状态码或稳定枚举，
    * 不保存上游错误原文。删除资源时级联删除。
@@ -117,6 +118,7 @@ export const MAIN_SCHEMA_CORE_SQL = `
     key_prefix      TEXT NOT NULL DEFAULT '',
     enabled         INTEGER NOT NULL DEFAULT 1,
     weight          INTEGER NOT NULL DEFAULT 10,
+    sort            INTEGER NOT NULL DEFAULT 0,
     created_at      TEXT NOT NULL,
     last_used_at    TEXT,
     cooldown_until  TEXT,
@@ -127,6 +129,12 @@ export const MAIN_SCHEMA_CORE_SQL = `
 
   CREATE INDEX IF NOT EXISTS idx_ai_upstream_keys_resource
     ON ai_upstream_keys(resource_id, id ASC);
+
+  /*
+   * P1a 第二轮：sort（额外密钥顺序）由本表列 + 启动迁移补列/回填；
+   * (resource_id, sort, id) 索引也在迁移里创建——旧库表没有 sort 列时，
+   * 这里直接 CREATE INDEX 会在补列前失败，因此不在 schema SQL 里创建。
+   */
 
   /*
    * D8 预算用量计数（1.30.0）。主键为作用域 + 周期四元组，

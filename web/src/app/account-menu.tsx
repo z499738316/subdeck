@@ -34,12 +34,13 @@ export function AccountMenu({ username, compact }: { username: string; compact?:
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
-          size={compact ? 'icon' : 'sm'}
+          size={compact ? 'icon' : 'md'}
+          className={compact ? 'size-10' : 'size-10 gap-2 px-0 xl:w-auto xl:px-2'}
           aria-label={`账号 ${username}`}
           title={`账号 ${username}`}
         >
           <User aria-hidden className="size-4" />
-          {compact ? null : <span className="max-xl:hidden">{username || '账号'}</span>}
+          {compact ? null : <span className="max-xl:hidden text-label">{username || '账号'}</span>}
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-[200px]">

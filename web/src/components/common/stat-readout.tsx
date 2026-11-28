@@ -33,7 +33,7 @@ export function StatReadout({
         <span className="truncate">{value}</span>
         {unit ? <span className="text-meta font-normal text-muted">{unit}</span> : null}
       </div>
-      {hint ? <div className="mt-0.5 text-meta text-muted">{hint}</div> : null}
+      {hint ? <div className="mt-1 text-hint text-dim">{hint}</div> : null}
     </div>
   );
 }

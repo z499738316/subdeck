@@ -253,7 +253,7 @@ function handleMockResponses(req, res) {
         'event: response.completed',
         'data: {"type":"response.completed","response":{"id":"resp_sse","status":"completed","model":"resp-upstream-model","usage":{"input_tokens":12,"output_tokens":3,"total_tokens":15},"output":[]}}',
         '',
-      ].join('\n')
+      ].join('\n'),
     );
     return;
   }
@@ -331,16 +331,14 @@ function handleMockMessagesPart1(res, body) {
     const origin = `http://127.0.0.1:${mockPort}`;
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     res.end(
-      `data: ${JSON.stringify([{ error: { message: `sk-should-not-leak at ${origin}` } }])}\n\n`
+      `data: ${JSON.stringify([{ error: { message: `sk-should-not-leak at ${origin}` } }])}\n\n`,
     );
     return;
   }
   if (upstreamMode === 'sse-error-data-only-object') {
     const origin = `http://127.0.0.1:${mockPort}`;
     res.writeHead(200, { 'content-type': 'text/event-stream' });
-    res.end(
-      `data: ${JSON.stringify({ delta: `sk-should-not-leak at ${origin}` })}\n\n`
-    );
+    res.end(`data: ${JSON.stringify({ delta: `sk-should-not-leak at ${origin}` })}\n\n`);
     return;
   }
   handleMockMessagesPart2(res);
@@ -357,7 +355,7 @@ function handleMockMessagesPart2(res) {
           message: `data-only-error sk-should-not-leak at ${origin}`,
           token: 'sk-should-not-leak',
         },
-      })}\n\n`
+      })}\n\n`,
     );
     return;
   }
@@ -370,7 +368,7 @@ function handleMockMessagesPart2(res) {
         error: null,
         message: `placeholder-typed sk-should-not-leak at ${origin}`,
         token: 'sk-should-not-leak',
-      })}\n\n`
+      })}\n\n`,
     );
     return;
   }
@@ -385,7 +383,7 @@ function handleMockMessagesPart2(res) {
         ` data: {"type":"message_start","message":"sk-should-not-leak at ${origin}"}`,
         `{"error":"sk-should-not-leak at ${origin}"}`,
         '',
-      ].join('\n\n')
+      ].join('\n\n'),
     );
     return;
   }
@@ -414,7 +412,7 @@ function handleMockMessagesPart3(res) {
         'event: sk-should-not-leak',
         'data: {"type":"ping"}',
         '',
-      ].join('\n')
+      ].join('\n'),
     );
     return;
   }
@@ -429,7 +427,7 @@ function handleMockMessagesPart3(res) {
         'event: message',
         `data: upstream proxy error sk-should-not-leak at ${origin}`,
         '',
-      ].join('\n')
+      ].join('\n'),
     );
     return;
   }
@@ -444,7 +442,7 @@ function handleMockMessagesPart3(res) {
           message: `mislabeled sk-should-not-leak at ${origin}`,
         },
         token: 'sk-should-not-leak',
-      })
+      }),
     );
     return;
   }
@@ -472,7 +470,7 @@ function handleMockMessagesPart4(res) {
         'event: message_stop',
         'data: {"type":"message_stop"}',
         '',
-      ].join('\n')
+      ].join('\n'),
     );
     return;
   }
@@ -492,7 +490,7 @@ function handleMockMessagesPart4(res) {
         'event: message_stop',
         'data: {"type":"message_stop"}',
         '',
-      ].join('\n')
+      ].join('\n'),
     );
     return;
   }
@@ -501,7 +499,7 @@ function handleMockMessagesPart4(res) {
     res.end(
       'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_done","type":"message","role":"assistant","model":"mock-model","content":[],"usage":{"input_tokens":5,"output_tokens":0}}}\n\n' +
         'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}\n\n' +
-        'event: message\ndata: [DONE]'
+        'event: message\ndata: [DONE]',
     );
     return;
   }
@@ -590,7 +588,7 @@ function handleMockMessagesPart6(res) {
     res.end(
       upstreamMode === 'sse-error-plain-event'
         ? 'event: error\ndata: plain boom sk-should-not-leak\n\n'
-        : 'event: error\n\n'
+        : 'event: error\n\n',
     );
     return;
   }
@@ -602,7 +600,7 @@ function handleMockMessagesPart6(res) {
         type: 'Error',
         message: `mixed-case sk-should-not-leak at ${origin}`,
         token: 'sk-should-not-leak',
-      })}\n\n`
+      })}\n\n`,
     );
     return;
   }
@@ -631,7 +629,7 @@ function handleMockMessagesPart7(res) {
         'event: message_stop',
         'data: {"type":"message_stop"}',
         '',
-      ].join('\n')
+      ].join('\n'),
     );
     return;
   }
@@ -645,7 +643,7 @@ function handleMockMessagesPart7(res) {
     res.end(
       'event: message_start\rdata: {"type":"message_start","message":{"id":"msg_cr","type":"message","role":"assistant","model":"mock-model","content":[],"usage":{"input_tokens":5,"output_tokens":0}}}\r\r' +
         'event: content_block_delta\rdata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}\r\r' +
-        'event: message_stop\rdata: {"type":"message_stop"}\r\r'
+        'event: message_stop\rdata: {"type":"message_stop"}\r\r',
     );
     return;
   }
@@ -660,7 +658,7 @@ function handleMockMessagesPart7(res) {
           message: `cr-only sk-should-not-leak at ${origin}`,
           token: 'sk-should-not-leak',
         },
-      })}\r\r`
+      })}\r\r`,
     );
     return;
   }
@@ -668,7 +666,11 @@ function handleMockMessagesPart7(res) {
 }
 
 function handleMockMessagesPart8(res) {
-  if (upstreamMode === 'sse-error-array' || upstreamMode === 'sse-error-nested' || upstreamMode === 'sse-error-data-only') {
+  if (
+    upstreamMode === 'sse-error-array' ||
+    upstreamMode === 'sse-error-nested' ||
+    upstreamMode === 'sse-error-data-only'
+  ) {
     const origin = `http://127.0.0.1:${mockPort}`;
     let block;
     if (upstreamMode === 'sse-error-array') {
@@ -719,7 +721,7 @@ function handleMockChatPart1(res, origin) {
       `event: error\ndata: ${JSON.stringify({
         message: `event-only sk-should-not-leak at ${origin}`,
         token: 'sk-should-not-leak',
-      })}\n\n`
+      })}\n\n`,
     );
     return;
   }
@@ -735,7 +737,7 @@ function handleMockChatPart1(res, origin) {
         error: null,
         message: `null-error sk-should-not-leak at ${origin}`,
         token: 'sk-should-not-leak',
-      })}\n\n`
+      })}\n\n`,
     );
     return;
   }
@@ -752,7 +754,7 @@ function handleMockChatPart1(res, origin) {
         error: true,
         token: 'sk-should-not-leak',
         upstream: origin,
-      })}\n\n`
+      })}\n\n`,
     );
     return;
   }
@@ -761,7 +763,7 @@ function handleMockChatPart1(res, origin) {
     res.end(
       upstreamMode === 'chat-sse-error-plain'
         ? 'event: error\ndata: plain boom sk-should-not-leak\n\n'
-        : 'event: error\n\n'
+        : 'event: error\n\n',
     );
     return;
   }
@@ -792,7 +794,7 @@ function handleMockChatPart2(res, origin) {
           choices: [{ index: 0, delta: { content: 'E' } }],
           error: { code: 0, detail: false },
         })}\n\n` +
-        'data: [DONE]\n\n'
+        'data: [DONE]\n\n',
     );
     return;
   }
@@ -866,7 +868,7 @@ function handleMockChatPart3(res, origin) {
         type: 'error',
         message: `type-only sk-should-not-leak at ${origin}`,
         upstream: origin,
-      })}\n\n`
+      })}\n\n`,
     );
     return;
   }
@@ -878,15 +880,13 @@ function handleMockChatPart4(res, origin) {
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     res.end(
       `event: message\ndata: ["sk-should-not-leak","${origin}"]\n\n` +
-        `event: message\ndata: upstream proxy error sk-should-not-leak at ${origin}\n\n`
+        `event: message\ndata: upstream proxy error sk-should-not-leak at ${origin}\n\n`,
     );
     return;
   }
   if (upstreamMode === 'chat-sse-named-nonjson') {
     res.writeHead(200, { 'content-type': 'text/event-stream' });
-    res.end(
-      `event: message\ndata: upstream proxy error sk-should-not-leak at ${origin}\n\n`
-    );
+    res.end(`event: message\ndata: upstream proxy error sk-should-not-leak at ${origin}\n\n`);
     return;
   }
   if (upstreamMode === 'chat-sse-mislabeled-json') {
@@ -897,7 +897,7 @@ function handleMockChatPart4(res, origin) {
           message: `mislabeled sk-should-not-leak at ${origin}`,
         },
         token: 'sk-should-not-leak',
-      })
+      }),
     );
     return;
   }
@@ -920,7 +920,7 @@ function handleMockChatPart4(res, origin) {
           object: 'chat.completion.chunk',
           choices: [{ index: 0, delta: { content: 'second' }, finish_reason: null }],
         })}\n\n` +
-        'data: [DONE]\n\n'
+        'data: [DONE]\n\n',
     );
     return;
   }
@@ -935,13 +935,13 @@ function handleMockChatPart5(res, origin) {
         id: 'chatcmpl-done',
         object: 'chat.completion.chunk',
         choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: null }],
-      })}\n\n` + 'event: message\ndata: [DONE]'
+      })}\n\n` + 'event: message\ndata: [DONE]',
     );
     return;
   }
   if (upstreamMode === 'chat-usage-ok') {
     // AI 日志 e2e 专用：非流式 OpenAI 成功响应带 usage。model 故意与资源
-    // 配置的 mock-model 不同，验证 upstream_model 在协议转换前采集。
+    // 配置的 mock-model 不同，验证响应体模型只进 detail、不覆盖 upstream_model。
     sendJson(res, 200, {
       id: 'chatcmpl-usage',
       object: 'chat.completion',
@@ -978,7 +978,7 @@ function handleMockChatPart5(res, origin) {
           object: 'chat.completion.chunk',
           choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
         })}\n\n` +
-        'data: [DONE]\n\n'
+        'data: [DONE]\n\n',
     );
     return;
   }
@@ -1009,7 +1009,7 @@ function handleMockChatPart6(res, origin) {
       id: 'chatcmpl-mock',
       object: 'chat.completion.chunk',
       choices: [{ index: 0, delta: { content: 'pong' }, finish_reason: null }],
-    })}\n\ndata: [DONE]\n\n`
+    })}\n\ndata: [DONE]\n\n`,
   );
   return;
 }
@@ -1047,7 +1047,10 @@ async function startHttpGateway() {
     body: { username: 'httptest', password: 'http-test-password-123' },
   });
   assert.equal(setup.response.status, 201, setup.text);
-  cookie = setup.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
+  cookie = setup.response.headers
+    .getSetCookie()
+    .map((item) => item.split(';')[0])
+    .join('; ');
   assert.ok(cookie);
 }
 
@@ -1063,6 +1066,7 @@ async function createAnthropicResources() {
         protocol: 'anthropic',
         baseUrl: `http://127.0.0.1:${mockPort}`,
         model: 'mock-model',
+        models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
         auth: 'x-api-key',
         allowPrivate: true,
         apiKey: UPSTREAM_KEY,
@@ -1099,6 +1103,7 @@ async function createOpenAiResources() {
         protocol: 'openai',
         baseUrl: `http://127.0.0.1:${mockPort}`,
         model: 'mock-model',
+        models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
         auth: 'bearer',
         allowPrivate: true,
         apiKey: UPSTREAM_KEY,
@@ -1136,6 +1141,21 @@ async function createResponsesResources() {
       ai: {
         baseUrl: `http://127.0.0.1:${mockPort}`,
         model: 'resp-model',
+        models: [
+          {
+            model: 'resp-model',
+            mappings: ['resp-model', 'client-model'],
+            type: 'chat',
+            endpoints: [
+              { type: 'openai-response', path: '/v1/responses', method: 'POST' },
+              {
+                type: 'openai-response-compact',
+                path: '/v1/responses/compact',
+                method: 'POST',
+              },
+            ],
+          },
+        ],
         auth: 'bearer',
         allowPrivate: true,
         apiKey: UPSTREAM_KEY,
@@ -1149,7 +1169,7 @@ async function createResponsesResources() {
   assert.equal(responsesResource.response.status, 201, responsesResource.text);
   assert.deepEqual(
     responsesResource.json.resource.ai.endpoints.map((item) => item.type),
-    ['openai-response', 'openai-response-compact']
+    ['openai-response', 'openai-response-compact'],
   );
 
   const responsesAggregate = await api('/api/aggregates', {
@@ -1300,7 +1320,7 @@ test('HTTP 网关：未认证请求也带 request-id', async () => {
   assert.ok(result.response.headers.get('request-id'));
   assert.equal(
     result.response.headers.get('x-request-id'),
-    result.response.headers.get('request-id')
+    result.response.headers.get('request-id'),
   );
 });
 
@@ -1309,18 +1329,15 @@ test('HTTP 网关：多认证头任一匹配，模型列表与详情可用', asy
     headers: { 'x-api-key': 'wrong-key', authorization: `Bearer ${TOKEN}` },
   });
   assert.equal(models.response.status, 200, models.text);
-  assert.equal(models.json.data.length, 1);
-  assert.equal(models.json.data[0].id, 'mock-model');
-  assert.match(
-    models.response.headers.get('access-control-expose-headers') || '',
-    /request-id/
-  );
+  assert.deepEqual(models.json.data.map((item) => item.id).sort(), ['client-model', 'mock-model']);
+  const listed = models.json.data.find((item) => item.id === 'mock-model');
+  assert.match(models.response.headers.get('access-control-expose-headers') || '', /request-id/);
 
   const detail = await gateway(`/v1/models/${encodeURIComponent('mock-model')}`, {
     headers: { 'x-access-token': TOKEN },
   });
   assert.equal(detail.response.status, 200, detail.text);
-  assert.deepEqual(detail.json, models.json.data[0]);
+  assert.deepEqual(detail.json, listed);
 
   const missing = await gateway('/v1/models/missing-model', {
     headers: { 'x-access-token': TOKEN },
@@ -1329,7 +1346,7 @@ test('HTTP 网关：多认证头任一匹配，模型列表与详情可用', asy
   assert.ok(missing.response.headers.get('request-id'));
   assert.equal(
     missing.response.headers.get('x-request-id'),
-    missing.response.headers.get('request-id')
+    missing.response.headers.get('request-id'),
   );
 
   const malformed = await gateway('/v1/models/%E0%A4%A', {
@@ -1361,7 +1378,7 @@ test('HTTP 网关：405 响应也带 request-id', async () => {
   assert.ok(result.response.headers.get('request-id'));
   assert.equal(
     result.response.headers.get('x-request-id'),
-    result.response.headers.get('request-id')
+    result.response.headers.get('request-id'),
   );
 });
 
@@ -1471,12 +1488,20 @@ test('HTTP 网关：预算足够大时不注入 thinking，强制工具选择仍
     gateway('/v1/messages', { method: 'POST', headers: { 'x-api-key': TOKEN }, body });
 
   // max_tokens 100 < 默认阈值 1024 → 补 disabled（上一条测试已覆盖，这里作为对照）。
-  const small = await post({ model: 'client-model', max_tokens: 100, messages: [{ role: 'user', content: 'hello' }] });
+  const small = await post({
+    model: 'client-model',
+    max_tokens: 100,
+    messages: [{ role: 'user', content: 'hello' }],
+  });
   assert.equal(small.response.status, 200, small.text);
   assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
 
   // max_tokens 达到阈值 → 不注入，保留上游默认（客户端才能看到思考流）。
-  const large = await post({ model: 'client-model', max_tokens: 1024, messages: [{ role: 'user', content: 'hello' }] });
+  const large = await post({
+    model: 'client-model',
+    max_tokens: 1024,
+    messages: [{ role: 'user', content: 'hello' }],
+  });
   assert.equal(large.response.status, 200, large.text);
   assert.equal(requests.at(-1).body.thinking, undefined);
 
@@ -1969,7 +1994,11 @@ test('HTTP 网关：Anthropic 透传拦截无 event 行标量/数组与大小写
     stream: true,
   };
 
-  for (const mode of ['sse-error-data-only-raw', 'sse-error-data-only-array', 'sse-error-data-only-object']) {
+  for (const mode of [
+    'sse-error-data-only-raw',
+    'sse-error-data-only-array',
+    'sse-error-data-only-object',
+  ]) {
     upstreamMode = mode;
     const result = await gateway('/v1/messages', {
       method: 'POST',
@@ -2083,10 +2112,7 @@ test('HTTP 网关：event 名与非法 data 不会原样回显', async () => {
   assert.equal(result.response.status, 200, result.text);
   // 数组与纯文本 data 两块降级为错误；具名事件 + [DONE] 与其他流式路径
   // 一致，按结束标记重建（丢弃夹带的未知行），不再计为错误。
-  assert.ok(
-    (result.text.match(/event: error/g) || []).length >= 2,
-    result.text
-  );
+  assert.ok((result.text.match(/event: error/g) || []).length >= 2, result.text);
   assert.match(result.text, /event: message_start\ndata: \[DONE\]/);
   assert.doesNotMatch(result.text, /should-not-leak|127\.0\.0\.1/);
 });
@@ -2096,18 +2122,8 @@ async function assertStreamTypeRealErrorCases(anthropicBody, openaiBody, assertS
   const streamCases = [
     ['success-type-real-error', '/v1/messages', anthropicBody, 'http-ai'],
     ['success-type-real-error', '/v1/chat/completions', openaiBody, 'http-ai'],
-    [
-      'chat-success-type-real-error',
-      '/v1/chat/completions',
-      openaiBody,
-      'http-ai-openai',
-    ],
-    [
-      'chat-success-type-real-error',
-      '/v1/messages',
-      anthropicBody,
-      'http-ai-openai',
-    ],
+    ['chat-success-type-real-error', '/v1/chat/completions', openaiBody, 'http-ai-openai'],
+    ['chat-success-type-real-error', '/v1/messages', anthropicBody, 'http-ai-openai'],
   ];
   for (const [mode, pathname, body, slug] of streamCases) {
     upstreamMode = mode;
@@ -2118,7 +2134,7 @@ async function assertStreamTypeRealErrorCases(anthropicBody, openaiBody, assertS
         body: { ...body, stream: true },
         slug,
       }),
-      `stream ${mode} ${pathname}`
+      `stream ${mode} ${pathname}`,
     );
   }
 }
@@ -2151,7 +2167,7 @@ test('HTTP 网关：成功 type 附带真实 error 仍按 502 处理且不泄漏
         headers: { 'x-api-key': TOKEN },
         body,
       }),
-      `anthropic upstream ${pathname}`
+      `anthropic upstream ${pathname}`,
     );
   }
 
@@ -2168,7 +2184,7 @@ test('HTTP 网关：成功 type 附带真实 error 仍按 502 处理且不泄漏
         body,
         slug: 'http-ai-openai',
       }),
-      `openai upstream ${pathname}`
+      `openai upstream ${pathname}`,
     );
   }
   await assertStreamTypeRealErrorCases(anthropicBody, openaiBody, assertSafe502);
@@ -2523,7 +2539,7 @@ test('HTTP 网关：HTTP 200 的 object:"error" 与对象 message 错误体返�
         body,
         slug,
       }),
-      `${mode} ${pathname}`
+      `${mode} ${pathname}`,
     );
   }
 });
@@ -2566,8 +2582,8 @@ test('HTTP 网关：并发错误登录最多 6 个进入校验，其余直接 42
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
         body: JSON.stringify({ username: 'httptest', password: 'wrong-password-123' }),
-      })
-    )
+      }),
+    ),
   );
   const statuses = responses.map((response) => response.status).sort();
   assert.deepEqual(statuses, [401, 401, 401, 401, 401, 401, 429, 429, 429, 429]);
@@ -2596,7 +2612,7 @@ test('HTTP 网关：访问日志按可信代理链记录右起第一个未受信
     const listed = await api('/api/logs/access?kind=ai&range=24h&pageSize=50');
     assert.equal(listed.response.status, 200, listed.text);
     item = (listed.json?.items || []).find(
-      (entry) => entry.path === '/cc/http-ai/v1/models/ip-probe'
+      (entry) => entry.path === '/cc/http-ai/v1/models/ip-probe',
     );
     if (!item) await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -2706,6 +2722,7 @@ async function createThinkingModeResources() {
           protocol: 'anthropic',
           baseUrl: `http://127.0.0.1:${mockPort}`,
           model: 'mock-model',
+          models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
           auth: 'x-api-key',
           allowPrivate: true,
           apiKey: UPSTREAM_KEY,
@@ -2737,7 +2754,10 @@ async function createThinkingModeResources() {
 async function runThinkingModeChecksA(post, putSettings, largeBody, smallBody) {
   let r;
   // 模式 passthrough：小预算也不注入（DB 压过 env=off）。
-  assert.equal((await putSettings({ aiThinkingMode: 'passthrough' })).aiThinkingMode, 'passthrough');
+  assert.equal(
+    (await putSettings({ aiThinkingMode: 'passthrough' })).aiThinkingMode,
+    'passthrough',
+  );
   r = await post(smallBody);
   assert.equal(r.response.status, 200, r.text);
   assert.equal(requests.at(-1).body.thinking, undefined, 'passthrough 下小预算不该注入');
@@ -2756,14 +2776,23 @@ async function runThinkingModeChecksA(post, putSettings, largeBody, smallBody) {
   assert.equal((await putSettings({ aiThinkingMode: '' })).aiThinkingMode, '');
 
   // 阈值 999999：大预算（4096 < 999999）也注入（DB 压过默认 1024）。
-  assert.equal((await putSettings({ aiThinkingMinMaxTokens: '999999' })).aiThinkingMinMaxTokens, '999999');
+  assert.equal(
+    (await putSettings({ aiThinkingMinMaxTokens: '999999' })).aiThinkingMinMaxTokens,
+    '999999',
+  );
   await post(largeBody);
   assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' }, '大阈值下大预算应注入');
 
   // 非法阈值被忽略，不写坏现有设置（仍是 999999）。
-  assert.equal((await putSettings({ aiThinkingMinMaxTokens: 'abc' })).aiThinkingMinMaxTokens, '999999');
+  assert.equal(
+    (await putSettings({ aiThinkingMinMaxTokens: 'abc' })).aiThinkingMinMaxTokens,
+    '999999',
+  );
   // 溢出安全整数的数字串同样被忽略（仍是 999999）。
-  assert.equal((await putSettings({ aiThinkingMinMaxTokens: '99999999999999999999' })).aiThinkingMinMaxTokens, '999999');
+  assert.equal(
+    (await putSettings({ aiThinkingMinMaxTokens: '99999999999999999999' })).aiThinkingMinMaxTokens,
+    '999999',
+  );
 
   // 阈值 0：小预算也从不注入。
   assert.equal((await putSettings({ aiThinkingMinMaxTokens: '0' })).aiThinkingMinMaxTokens, '0');
@@ -2782,7 +2811,14 @@ async function runThinkingModeChecksA(post, putSettings, largeBody, smallBody) {
   assert.equal((await putSettings({ aiThinkingMinMaxTokens: '' })).aiThinkingMinMaxTokens, '');
 }
 
-async function runThinkingModeChecksB(post, putSettings, largeBody, smallBody, neverSlug, alwaysSlug) {
+async function runThinkingModeChecksB(
+  post,
+  putSettings,
+  largeBody,
+  smallBody,
+  neverSlug,
+  alwaysSlug,
+) {
   let r;
   // 紧急覆盖压过设置页阈值：阈值 999999 下 override=never → 大预算也不注入。
   await putSettings({ aiThinkingMinMaxTokens: '999999' });
@@ -2804,7 +2840,11 @@ async function runThinkingModeChecksB(post, putSettings, largeBody, smallBody, n
   await putSettings({ aiThinkingMode: 'passthrough' });
   r = await post(largeBody, alwaysSlug);
   assert.equal(r.response.status, 200, r.text);
-  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' }, 'per-resource always 应压过 DB passthrough');
+  assert.deepEqual(
+    requests.at(-1).body.thinking,
+    { type: 'disabled' },
+    'per-resource always 应压过 DB passthrough',
+  );
   // auto 资源在 passthrough 下不注入，佐证差异来自 per-resource 策略。
   await post(smallBody);
   assert.equal(requests.at(-1).body.thinking, undefined);
@@ -2822,8 +2862,16 @@ async function runThinkingModeSettingsTest() {
     return saved.json.settings;
   };
 
-  const largeBody = { model: 'client-model', max_tokens: 4096, messages: [{ role: 'user', content: 'hello' }] };
-  const smallBody = { model: 'client-model', max_tokens: 100, messages: [{ role: 'user', content: 'hello' }] };
+  const largeBody = {
+    model: 'client-model',
+    max_tokens: 4096,
+    messages: [{ role: 'user', content: 'hello' }],
+  };
+  const smallBody = {
+    model: 'client-model',
+    max_tokens: 100,
+    messages: [{ role: 'user', content: 'hello' }],
+  };
 
   // 起点：DB 三个键都未设置（回显空串），基线跟随 env=off + 默认阈值 1024。
   const initial = await api('/api/settings');
@@ -2841,7 +2889,11 @@ async function runThinkingModeSettingsTest() {
     await runThinkingModeChecksA(post, putSettings, largeBody, smallBody);
     await runThinkingModeChecksB(post, putSettings, largeBody, smallBody, neverSlug, alwaysSlug);
   } finally {
-    await putSettings({ aiThinkingOverride: 'none', aiThinkingMode: '', aiThinkingMinMaxTokens: '' });
+    await putSettings({
+      aiThinkingOverride: 'none',
+      aiThinkingMode: '',
+      aiThinkingMinMaxTokens: '',
+    });
   }
   // 恢复现场：清空三个键后，基线阈值行为完全回来（小预算注入、大预算不注入）。
   r = await post(smallBody);
@@ -2872,7 +2924,7 @@ async function findAccessRow(pathname, predicate = () => true, attempts = 20) {
     const listed = await api('/api/logs/access?kind=ai&range=24h&pageSize=50');
     assert.equal(listed.response.status, 200, listed.text);
     const row = (listed.json?.items || []).find(
-      (entry) => entry.path === pathname && predicate(entry)
+      (entry) => entry.path === pathname && predicate(entry),
     );
     if (row) return row;
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -2898,14 +2950,14 @@ async function runAiLogUsagePlainAndStream(resource, messagesPath, postMessages)
   assert.equal(plain.response.status, 200, plain.text);
   const plainRow = await findAccessRow(messagesPath, (entry) => !entry.isStream);
   assert.ok(plainRow, '非流式成功请求应写入带指标的访问日志');
-  assert.equal(plainRow.model, 'mock-model');
+  assert.equal(plainRow.model, 'client-model');
   assert.equal(plainRow.upstreamModel, 'mock-model');
   assert.equal(plainRow.inputTokens, 5);
   assert.equal(plainRow.outputTokens, 1);
   assert.equal(plainRow.isStream, false);
   assert.ok(
     Number.isInteger(plainRow.firstByteMs) && plainRow.firstByteMs >= 0,
-    `firstByteMs 应是非负整数，实际 ${plainRow.firstByteMs}`
+    `firstByteMs 应是非负整数，实际 ${plainRow.firstByteMs}`,
   );
   assert.equal(plainRow.status, 200);
   assert.equal(plainRow.detail.request_type, 'messages');
@@ -2913,15 +2965,15 @@ async function runAiLogUsagePlainAndStream(resource, messagesPath, postMessages)
   assert.equal(
     plainRow.detail.request_id,
     plain.response.headers.get('request-id'),
-    '访问日志 detail.request_id 应与响应 request-id 头一致'
+    '访问日志 detail.request_id 应与响应 request-id 头一致',
   );
   const byRequestId = await api(
-    `/api/logs/access?kind=ai&range=24h&pageSize=50&q=${encodeURIComponent(plainRow.detail.request_id)}`
+    `/api/logs/access?kind=ai&range=24h&pageSize=50&q=${encodeURIComponent(plainRow.detail.request_id)}`,
   );
   assert.equal(byRequestId.response.status, 200, byRequestId.text);
   assert.ok(
     (byRequestId.json?.items || []).some((entry) => entry.id === plainRow.id),
-    '访问日志应支持按请求 ID 搜索'
+    '访问日志应支持按请求 ID 搜索',
   );
   assert.equal(plainRow.detail.upstream_resource, 'HTTP Mock Usage');
   // 1.13.2 起 detail 记录稳定归属键，供资源卡片按 ID/slug 统计可用性。
@@ -2935,7 +2987,7 @@ async function runAiLogUsagePlainAndStream(resource, messagesPath, postMessages)
   assert.equal(streamed.response.status, 200, streamed.text);
   const streamRow = await findAccessRow(messagesPath, (entry) => entry.isStream);
   assert.ok(streamRow, '流式成功请求应写入带指标的访问日志');
-  assert.equal(streamRow.model, 'mock-model');
+  assert.equal(streamRow.model, 'client-model');
   assert.equal(streamRow.upstreamModel, 'mock-model');
   assert.equal(streamRow.inputTokens, 11);
   assert.equal(streamRow.outputTokens, 7, 'output_tokens 应取 message_delta 最后一帧');
@@ -2948,10 +3000,12 @@ async function runAiLogUsagePlainAndStream(resource, messagesPath, postMessages)
 
 async function runAiLogUsageFiltersAndCount(messagesPath, countPath) {
   // ③ 查询过滤：model 精确匹配 + 只看流式。
-  const filtered = await api('/api/logs/access?kind=ai&range=24h&pageSize=50&model=mock-model&stream=1');
+  const filtered = await api(
+    '/api/logs/access?kind=ai&range=24h&pageSize=50&model=client-model&stream=1',
+  );
   assert.equal(filtered.response.status, 200, filtered.text);
   const streamKeys = new Set(
-    (filtered.json?.items || []).map((entry) => `${entry.path}|${entry.isStream}`)
+    (filtered.json?.items || []).map((entry) => `${entry.path}|${entry.isStream}`),
   );
   assert.ok(streamKeys.has(`${messagesPath}|true`), 'stream=1 应命中流式行');
   assert.ok(!streamKeys.has(`${messagesPath}|false`), 'stream=1 不应命中非流式行');
@@ -2973,7 +3027,7 @@ async function runAiLogUsageFiltersAndCount(messagesPath, countPath) {
   assert.equal(countRow.detail.request_type, 'count_tokens');
   assert.equal(countRow.outputTokens, 0);
   assert.equal(countRow.isStream, false);
-  assert.equal(countRow.model, 'mock-model');
+  assert.equal(countRow.model, 'client-model');
   assertNoSecrets(countRow);
 
   // ⑤ count_tokens 本地估算回退：估算值不写 input_tokens 列（避免虚增总量），
@@ -2988,7 +3042,7 @@ async function runAiLogUsageFiltersAndCount(messagesPath, countPath) {
   assert.equal(fallback.response.status, 200, fallback.text);
   const fallbackRow = await findAccessRow(
     countPath,
-    (entry) => entry.detail?.no_usage_from_upstream === true
+    (entry) => entry.detail?.no_usage_from_upstream === true,
   );
   assert.ok(fallbackRow, '本地估算回退也应写入访问日志');
   assert.equal(fallbackRow.inputTokens, 0, '本地估算值不应写进 token 列');
@@ -3029,10 +3083,7 @@ async function runAiLogUsageErrors(messagesPath, postMessages) {
   upstreamMode = 'upstream-500';
   const failed = await postMessages();
   assert.ok(failed.response.status >= 500, failed.text);
-  const failRow = await findAccessRow(
-    messagesPath,
-    (entry) => entry.detail?.error?.code === 500
-  );
+  const failRow = await findAccessRow(messagesPath, (entry) => entry.detail?.error?.code === 500);
   assert.ok(failRow, '上游 500 应写入访问日志');
   assert.equal(failRow.detail.error.type, 'upstream_error');
   assert.equal(failRow.detail.error.status_code, failed.response.status);
@@ -3051,6 +3102,7 @@ test('HTTP 网关：AI 日志记录消耗指标与 error 三件套且不泄漏�
         protocol: 'anthropic',
         baseUrl: `http://127.0.0.1:${mockPort}`,
         model: 'mock-model',
+        models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
         auth: 'x-api-key',
         allowPrivate: true,
         apiKey: UPSTREAM_KEY,
@@ -3133,6 +3185,27 @@ async function runAvailabilityRecordedCall(resourceId) {
   assert.equal(result.json.current.availability, 1, '刚发生的调用应计入最近一小时');
   assert.ok(result.json.totals.avgFirstByteMs >= 0);
   assert.equal(typeof result.json.buckets[0].label, 'string');
+  await assertAvailabilityModelFilter(resourceId);
+}
+
+/* 按对外名（映射）过滤：query 参数透传到 totals/current/buckets，响应回显选中值。 */
+async function assertAvailabilityModelFilter(resourceId) {
+  const filtered = await api(
+    `/api/resources/${resourceId}/availability?range=7d&tz=480&model=client-model`,
+  );
+  assert.equal(filtered.response.status, 200, filtered.text);
+  assert.equal(filtered.json.model, 'client-model');
+  assert.equal(filtered.json.totals.requests, 1);
+  assert.equal(filtered.json.totals.availability, 1);
+  assert.equal(filtered.json.current.requests, 1);
+
+  const other = await api(
+    `/api/resources/${resourceId}/availability?range=7d&tz=480&model=not-called-model`,
+  );
+  assert.equal(other.response.status, 200, other.text);
+  assert.equal(other.json.model, 'not-called-model');
+  assert.equal(other.json.totals.requests, 0);
+  assert.equal(other.json.current.requests, 0);
 }
 
 test('HTTP 管理端：模型可用性接口鉴权、404 与按资源归属返回当前/历史数据', async () => {
@@ -3168,6 +3241,7 @@ test('HTTP 管理端：模型可用性接口鉴权、404 与按资源归属返�
         protocol: 'anthropic',
         baseUrl: `http://127.0.0.1:${mockPort}`,
         model: 'mock-model',
+        models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
         auth: 'x-api-key',
         allowPrivate: true,
         apiKey: UPSTREAM_KEY,
@@ -3192,14 +3266,20 @@ test('HTTP 管理端：模型可用性接口鉴权、404 与按资源归属返�
 
 async function runOpenAiUsageLogChecks(chatPath, postChat) {
   // ① 非流式：prompt/completion_tokens 映射 input/output，prompt_tokens_details
-  //    的 cached_tokens 进 detail.cache；upstream_model 取上游返回的实际模型名。
+  //    的 cached_tokens 进 detail.cache；upstream_model 是实际发往上游的模型名，
+  //    上游响应体回显的模型名只进 detail.upstream_response_model。
   upstreamMode = 'chat-usage-ok';
   const plain = await postChat();
   assert.equal(plain.response.status, 200, plain.text);
   const plainRow = await findAccessRow(chatPath, (entry) => !entry.isStream);
   assert.ok(plainRow, 'OpenAI 非流式请求应写入访问日志');
-  assert.equal(plainRow.model, 'mock-model');
-  assert.equal(plainRow.upstreamModel, 'gpt-mock-real', 'upstream_model 应在协议转换前采集');
+  assert.equal(plainRow.model, 'client-model');
+  assert.equal(plainRow.upstreamModel, 'mock-model', 'upstream_model = 实际发往上游的模型名');
+  assert.equal(
+    plainRow.detail.upstream_response_model,
+    'gpt-mock-real',
+    '上游响应体回显模型只进 detail',
+  );
   assert.equal(plainRow.inputTokens, 42);
   assert.equal(plainRow.outputTokens, 8);
   assert.equal(plainRow.detail.request_type, 'chat_completions');
@@ -3232,6 +3312,7 @@ test('HTTP 网关：OpenAI 协议日志映射 usage 并采集上游实际模型'
         protocol: 'openai',
         baseUrl: `http://127.0.0.1:${mockPort}`,
         model: 'mock-model',
+        models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
         auth: 'bearer',
         allowPrivate: true,
         apiKey: UPSTREAM_KEY,
@@ -3279,6 +3360,7 @@ async function createXUsageResources() {
         protocol: 'openai',
         baseUrl: `http://127.0.0.1:${mockPort}`,
         model: 'mock-model',
+        models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
         auth: 'bearer',
         allowPrivate: true,
         apiKey: UPSTREAM_KEY,
@@ -3357,7 +3439,7 @@ test('HTTP 网关：Anthropic→OpenAI 流式转换主动请求 usage，透传�
   assert.deepEqual(
     requests.at(-1).body.stream_options,
     { include_usage: true },
-    '转换路径流式应注入 include_usage'
+    '转换路径流式应注入 include_usage',
   );
   // usage 帧（choices:[]）被转换器内部消化：不泄漏 OpenAI 形状给 Anthropic 客户端。
   assert.ok(!streamed.text.includes('prompt_tokens'), 'OpenAI usage 帧不得透传给客户端');
@@ -3383,6 +3465,7 @@ async function createObsResources() {
         protocol: 'anthropic',
         baseUrl: `http://127.0.0.1:${mockPort}`,
         model: 'mock-model',
+        models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
         auth: 'x-api-key',
         allowPrivate: true,
         apiKey: UPSTREAM_KEY,
@@ -3428,10 +3511,11 @@ async function runObsClientModelChecks(messagesPath, postMessages) {
   assert.equal(plain.response.status, 200, plain.text);
   const plainRow = await findAccessRow(
     messagesPath,
-    (entry) => !entry.isStream && entry.status === 200 && entry.detail?.client_model === 'client-model'
+    (entry) =>
+      !entry.isStream && entry.status === 200 && entry.detail?.client_model === 'client-model',
   );
   assert.ok(plainRow, 'messages 请求应写入带 client_model 的访问日志');
-  assert.equal(plainRow.model, 'mock-model', '列 model 是映射后模型');
+  assert.equal(plainRow.model, 'client-model', '列 model 是命中 mapping');
   assert.equal(plainRow.detail.client_model, 'client-model');
   assert.ok(!('has_safeguards' in plainRow.detail), '无 safeguards 时不写键（缺键即无）');
   assertNoSecrets(plainRow);
@@ -3442,7 +3526,10 @@ async function runObsClientModelChecks(messagesPath, postMessages) {
     safeguards: { mode: 'strict-marker', plan_summary: 'secret-plan-marker' },
   });
   assert.equal(guarded.response.status, 200, guarded.text);
-  const guardRow = await findAccessRow(messagesPath, (entry) => entry.detail?.has_safeguards === true);
+  const guardRow = await findAccessRow(
+    messagesPath,
+    (entry) => entry.detail?.has_safeguards === true,
+  );
   assert.ok(guardRow, '带 safeguards 的请求应标记 has_safeguards=true');
   const guardDump = JSON.stringify(guardRow);
   assert.ok(!guardDump.includes('strict-marker'), 'safeguards 内容不得落库');
@@ -3450,13 +3537,19 @@ async function runObsClientModelChecks(messagesPath, postMessages) {
   assert.ok(!guardDump.includes('plan_summary'), 'safeguards 键名不得落库');
   assertNoSecrets(guardRow);
 
-  // ③ 超长 model 截断到 120（修订测试 d）。
+  // ③ 超长 model 截断到 120（修订测试 d）：2.6.0 起未知 model 返回 404，
+  //    但入站 client_model 观测字段仍必须落库并截断。
   const longModel = 'x'.repeat(121);
   const truncated = await postMessages({ model: longModel });
-  assert.equal(truncated.response.status, 200, truncated.text);
+  assert.equal(truncated.response.status, 404, truncated.text);
+  assert.equal(
+    Object.hasOwn(truncated.json.error, 'code'),
+    false,
+    'Anthropic 错误体不带 model_not_found code',
+  );
   const truncRow = await findAccessRow(
     messagesPath,
-    (entry) => entry.detail?.client_model?.length === 120
+    (entry) => entry.detail?.client_model?.length === 120,
   );
   assert.ok(truncRow, '121 字符 model 应写入访问日志');
   assert.equal(truncRow.detail.client_model, 'x'.repeat(120), 'client_model 应截断到 120');
@@ -3474,7 +3567,7 @@ async function runObsCountAndChatChecks(countPath) {
   assert.equal(counted.response.status, 200, counted.text);
   const countRow = await findAccessRow(
     countPath,
-    (entry) => entry.detail?.client_model === 'client-model'
+    (entry) => entry.detail?.client_model === 'client-model',
   );
   assert.ok(countRow, 'count_tokens 请求应写入带 client_model 的访问日志');
   assert.equal(countRow.detail.request_type, 'count_tokens');
@@ -3493,7 +3586,7 @@ async function runObsCountAndChatChecks(countPath) {
   assert.equal(chat.response.status, 200, chat.text);
   const chatRow = await findAccessRow(
     '/cc/http-ai-openai-usage/v1/chat/completions',
-    (entry) => !entry.isStream && entry.detail?.client_model === 'client-model'
+    (entry) => !entry.isStream && entry.detail?.client_model === 'client-model',
   );
   assert.ok(chatRow, 'chat_completions 请求应写入带 client_model 的访问日志');
   assert.equal(chatRow.detail.request_type, 'chat_completions');
@@ -3512,7 +3605,7 @@ async function runObsHandlerErrorChecks(messagesPath, postMessages) {
   assert.equal(invalid.response.status, 400, invalid.text);
   const invalidRow = await findAccessRow(
     messagesPath,
-    (entry) => entry.status === 400 && entry.detail?.client_model === 'client-model'
+    (entry) => entry.status === 400 && entry.detail?.client_model === 'client-model',
   );
   assert.ok(invalidRow, 'handler 内 400 直接返回也应留下 client_model');
   assert.equal(invalidRow.detail.error, undefined, '校验 400 不走 recordGatewayError');
@@ -3524,7 +3617,7 @@ async function runObsHandlerErrorChecks(messagesPath, postMessages) {
   assert.equal(errored.response.status, 200, errored.text);
   const errRow = await findAccessRow(
     messagesPath,
-    (entry) => entry.isStream && entry.detail?.stream_error === true
+    (entry) => entry.isStream && entry.detail?.stream_error === true,
   );
   assert.ok(errRow, '透传路径中途错误帧应打 detail.stream_error 标记');
   assert.equal(errRow.detail.error, undefined, '未 throw 的中途错误不该记 error 三件套');
@@ -3541,7 +3634,7 @@ async function runObsFailureChecks(messagesPath, postMessages) {
   assert.ok(failed.response.status >= 500, failed.text);
   const failRow = await findAccessRow(
     messagesPath,
-    (entry) => entry.detail?.error?.code === 500 && entry.detail?.client_model === 'client-model'
+    (entry) => entry.detail?.error?.code === 500 && entry.detail?.client_model === 'client-model',
   );
   assert.ok(failRow, '上游 500 throw 路径应保留 client_model');
   assert.equal(failRow.detail.has_safeguards, true, 'throw 路径也应保留 has_safeguards');
@@ -3563,7 +3656,7 @@ async function runObsFailureChecks(messagesPath, postMessages) {
   assert.equal(chatErr.response.status, 200, chatErr.text);
   const chatErrRow = await findAccessRow(
     '/cc/http-ai-openai-usage/v1/chat/completions',
-    (entry) => entry.isStream && entry.detail?.stream_error === true
+    (entry) => entry.isStream && entry.detail?.stream_error === true,
   );
   assert.ok(chatErrRow, 'OpenAI 透传路径中途错误帧也应打标');
   assertNoSecrets(chatErrRow);
@@ -3689,7 +3782,7 @@ test('HTTP 网关：/v1/responses 流式原样转发 SSE', async () => {
     method: 'POST',
     slug: 'http-ai-responses',
     headers: { 'x-api-key': TOKEN },
-    body: { input: 'hi', stream: true },
+    body: { model: 'client-model', input: 'hi', stream: true },
   });
   assert.equal(result.response.status, 200, result.text);
   assert.match(result.response.headers.get('content-type') || '', /text\/event-stream/);
@@ -3703,7 +3796,7 @@ test('HTTP 网关：/v1/responses/compact 只在配置该端点时可用', async
     method: 'POST',
     slug: 'http-ai-responses',
     headers: { 'x-api-key': TOKEN },
-    body: { input: 'compact please' },
+    body: { model: 'client-model', input: 'compact please' },
   });
   assert.equal(compact.response.status, 200, compact.text);
   assert.equal(compact.json.id, 'resp_compact_mock');
@@ -3713,7 +3806,7 @@ test('HTTP 网关：/v1/responses/compact 只在配置该端点时可用', async
     method: 'POST',
     slug: 'http-ai',
     headers: { 'x-api-key': TOKEN },
-    body: { input: 'compact please' },
+    body: { model: 'client-model', input: 'compact please' },
   });
   assert.equal(missing.response.status, 400, missing.text);
   assert.match(missing.json.error.message, /Responses Compact/);
@@ -3724,7 +3817,7 @@ test('HTTP 网关：模型没有对应 Responses 端点时返回明确 400', asy
     method: 'POST',
     slug: 'http-ai',
     headers: { 'x-api-key': TOKEN },
-    body: { input: 'hello' },
+    body: { model: 'client-model', input: 'hello' },
   });
   assert.equal(result.response.status, 400, result.text);
   assert.match(result.json.error.message, /未配置 OpenAI Responses 端点/);
@@ -3746,7 +3839,7 @@ test('HTTP 网关：/v1/responses 校验请求体并脱敏上游错误', async (
     method: 'POST',
     slug: 'http-ai-responses',
     headers: { 'x-api-key': TOKEN },
-    body: { input: 'hello' },
+    body: { model: 'client-model', input: 'hello' },
   });
   assert.equal(failed.response.status, 400, failed.text);
   // 上游 400 的原始文案不回显给网关客户端，只保留脱敏后的通用提示。
@@ -3792,253 +3885,255 @@ test('HTTP 网关：代理共享密钥与客户端 XFF 不会转发给上游', a
 });
 
 async function runLegacyAuthCreateCases() {
-    // 创建时提交旧值 / 空值 / 未知值：成功且响应归一为 auto。
-    const legacyCases = ['x-api-key', 'bearer', '', 'foo'];
-    for (const legacy of legacyCases) {
-      const slug = `http-auth-${legacy.replace(/[^a-z0-9]/gi, 'x') || 'empty'}-${Date.now().toString(36)}`;
-      const created = await api('/api/resources', {
-        method: 'POST',
-        body: {
-          name: `鉴权归一 ${legacy || 'empty'}`,
-          slug,
-          kind: 'ai_model',
-          enabled: true,
-          ai: {
-            protocol: 'anthropic',
-            baseUrl: 'https://api.example.com',
-            model: 'auth-model',
-            auth: legacy,
-            allowPrivate: false,
-            apiKey: 'sk-http-legacy-auth',
-          },
+  // 创建时提交旧值 / 空值 / 未知值：成功且响应归一为 auto。
+  const legacyCases = ['x-api-key', 'bearer', '', 'foo'];
+  for (const legacy of legacyCases) {
+    const slug = `http-auth-${legacy.replace(/[^a-z0-9]/gi, 'x') || 'empty'}-${Date.now().toString(36)}`;
+    const created = await api('/api/resources', {
+      method: 'POST',
+      body: {
+        name: `鉴权归一 ${legacy || 'empty'}`,
+        slug,
+        kind: 'ai_model',
+        enabled: true,
+        ai: {
+          protocol: 'anthropic',
+          baseUrl: 'https://api.example.com',
+          model: 'auth-model',
+          auth: legacy,
+          allowPrivate: false,
+          apiKey: 'sk-http-legacy-auth',
         },
-      });
-      assert.equal(created.response.status, 201, created.text);
-      assert.equal(created.json.resource.ai.auth, 'auto', `auth=${JSON.stringify(legacy)}`);
-      assert.equal(created.json.resource.ai.hasKey, true);
-      assert.doesNotMatch(created.text, /未知的鉴权方式/);
-    }
+      },
+    });
+    assert.equal(created.response.status, 201, created.text);
+    assert.equal(created.json.resource.ai.auth, 'auto', `auth=${JSON.stringify(legacy)}`);
+    assert.equal(created.json.resource.ai.hasKey, true);
+    assert.doesNotMatch(created.text, /未知的鉴权方式/);
+  }
 }
 
 async function runAuthMissingCase() {
-    // 不携带 auth 的新建默认 auto。
-    const missing = await api('/api/resources', {
-      method: 'POST',
-      body: {
-        name: '鉴权缺省',
-        slug: 'http-auth-missing',
-        kind: 'ai_model',
-        enabled: true,
-        ai: {
-          protocol: 'anthropic',
-          baseUrl: 'https://api.example.com',
-          model: 'auth-model',
-          allowPrivate: false,
-          apiKey: 'sk-http-missing-auth',
-        },
+  // 不携带 auth 的新建默认 auto。
+  const missing = await api('/api/resources', {
+    method: 'POST',
+    body: {
+      name: '鉴权缺省',
+      slug: 'http-auth-missing',
+      kind: 'ai_model',
+      enabled: true,
+      ai: {
+        protocol: 'anthropic',
+        baseUrl: 'https://api.example.com',
+        model: 'auth-model',
+        allowPrivate: false,
+        apiKey: 'sk-http-missing-auth',
       },
-    });
-    assert.equal(missing.response.status, 201, missing.text);
-    assert.equal(missing.json.resource.ai.auth, 'auto');
+    },
+  });
+  assert.equal(missing.response.status, 201, missing.text);
+  assert.equal(missing.json.resource.ai.auth, 'auto');
 }
 
 async function runAuthNoKeyCase() {
-    // 新建 auto 且无 Key 仍是原有 400 文案，不因归一新增错误。
-    const noKey = await api('/api/resources', {
-      method: 'POST',
-      body: {
-        name: '鉴权无 Key',
-        slug: 'http-auth-no-key',
-        kind: 'ai_model',
-        enabled: true,
-        ai: {
-          protocol: 'anthropic',
-          baseUrl: 'https://api.example.com',
-          model: 'auth-model',
-          auth: 'bearer',
-          allowPrivate: false,
-        },
+  // 新建 auto 且无 Key 仍是原有 400 文案，不因归一新增错误。
+  const noKey = await api('/api/resources', {
+    method: 'POST',
+    body: {
+      name: '鉴权无 Key',
+      slug: 'http-auth-no-key',
+      kind: 'ai_model',
+      enabled: true,
+      ai: {
+        protocol: 'anthropic',
+        baseUrl: 'https://api.example.com',
+        model: 'auth-model',
+        auth: 'bearer',
+        allowPrivate: false,
       },
-    });
-    assert.equal(noKey.response.status, 400, noKey.text);
-    assert.match(noKey.text, /API Key/);
-    assert.doesNotMatch(noKey.text, /未知的鉴权方式/);
+    },
+  });
+  assert.equal(noKey.response.status, 400, noKey.text);
+  assert.match(noKey.text, /API Key/);
+  assert.doesNotMatch(noKey.text, /未知的鉴权方式/);
 }
 
 async function runAuthNoneCases() {
-    // none 保持；编辑不带 auth 仍是 none；显式空字符串变为 auto。
-    const none = await api('/api/resources', {
-      method: 'POST',
-      body: {
-        name: '鉴权 none',
-        slug: 'http-auth-none',
-        kind: 'ai_model',
-        enabled: true,
-        ai: {
-          protocol: 'anthropic',
-          baseUrl: 'https://api.example.com',
-          model: 'none-model',
-          auth: 'none',
-          allowPrivate: false,
-        },
+  // none 保持；编辑不带 auth 仍是 none；显式空字符串变为 auto。
+  const none = await api('/api/resources', {
+    method: 'POST',
+    body: {
+      name: '鉴权 none',
+      slug: 'http-auth-none',
+      kind: 'ai_model',
+      enabled: true,
+      ai: {
+        protocol: 'anthropic',
+        baseUrl: 'https://api.example.com',
+        model: 'none-model',
+        auth: 'none',
+        allowPrivate: false,
       },
-    });
-    assert.equal(none.response.status, 201, none.text);
-    assert.equal(none.json.resource.ai.auth, 'none');
+    },
+  });
+  assert.equal(none.response.status, 201, none.text);
+  assert.equal(none.json.resource.ai.auth, 'none');
 
-    const keepNone = await api(`/api/resources/${none.json.resource.id}`, {
-      method: 'PUT',
-      body: {
-        revision: none.json.resource.revision,
-        ai: { model: 'none-model-2' },
-      },
-    });
-    assert.equal(keepNone.response.status, 200, keepNone.text);
-    assert.equal(keepNone.json.resource.ai.auth, 'none');
+  const keepNone = await api(`/api/resources/${none.json.resource.id}`, {
+    method: 'PUT',
+    body: {
+      revision: none.json.resource.revision,
+      ai: { model: 'none-model-2' },
+    },
+  });
+  assert.equal(keepNone.response.status, 200, keepNone.text);
+  assert.equal(keepNone.json.resource.ai.auth, 'none');
 
-    const clearNone = await api(`/api/resources/${none.json.resource.id}`, {
-      method: 'PUT',
-      body: {
-        revision: keepNone.json.resource.revision,
-        ai: { model: 'none-model-2', auth: '', apiKey: 'sk-http-none-now-auto' },
-      },
-    });
-    assert.equal(clearNone.response.status, 200, clearNone.text);
-    assert.equal(clearNone.json.resource.ai.auth, 'auto');
+  const clearNone = await api(`/api/resources/${none.json.resource.id}`, {
+    method: 'PUT',
+    body: {
+      revision: keepNone.json.resource.revision,
+      ai: { model: 'none-model-2', auth: '', apiKey: 'sk-http-none-now-auto' },
+    },
+  });
+  assert.equal(clearNone.response.status, 200, clearNone.text);
+  assert.equal(clearNone.json.resource.ai.auth, 'auto');
 }
 
 async function runLegacyAuthReadCase(childDb) {
-    // 直接写入旧值模拟旧库；读取 API 归一到 auto，且不回写数据库。
-    const readLegacy = await api('/api/resources', {
-      method: 'POST',
-      body: {
-        name: '旧库鉴权读取',
-        slug: 'http-auth-read-legacy',
-        kind: 'ai_model',
-        enabled: true,
-        ai: {
-          protocol: 'anthropic',
-          baseUrl: `http://127.0.0.1:${mockPort}`,
-          model: 'mock-model',
-          auth: 'auto',
-          allowPrivate: true,
-          apiKey: UPSTREAM_KEY,
-        },
+  // 直接写入旧值模拟旧库；读取 API 归一到 auto，且不回写数据库。
+  const readLegacy = await api('/api/resources', {
+    method: 'POST',
+    body: {
+      name: '旧库鉴权读取',
+      slug: 'http-auth-read-legacy',
+      kind: 'ai_model',
+      enabled: true,
+      ai: {
+        protocol: 'anthropic',
+        baseUrl: `http://127.0.0.1:${mockPort}`,
+        model: 'mock-model',
+        models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
+        auth: 'auto',
+        allowPrivate: true,
+        apiKey: UPSTREAM_KEY,
       },
-    });
-    assert.equal(readLegacy.response.status, 201, readLegacy.text);
-    const readLegacyId = readLegacy.json.resource.id;
-    childDb.prepare('UPDATE resources SET ai_auth = ? WHERE id = ?').run('bearer', readLegacyId);
-    const fetched = await api(`/api/resources/${readLegacyId}`);
-    assert.equal(fetched.response.status, 200, fetched.text);
-    assert.equal(fetched.json.resource.ai.auth, 'auto');
-    assert.equal(
-      childDb.prepare('SELECT ai_auth FROM resources WHERE id = ?').get(readLegacyId).ai_auth,
-      'bearer',
-      '读取归一不应回写数据库'
-    );
+    },
+  });
+  assert.equal(readLegacy.response.status, 201, readLegacy.text);
+  const readLegacyId = readLegacy.json.resource.id;
+  childDb.prepare('UPDATE resources SET ai_auth = ? WHERE id = ?').run('bearer', readLegacyId);
+  const fetched = await api(`/api/resources/${readLegacyId}`);
+  assert.equal(fetched.response.status, 200, fetched.text);
+  assert.equal(fetched.json.resource.ai.auth, 'auto');
+  assert.equal(
+    childDb.prepare('SELECT ai_auth FROM resources WHERE id = ?').get(readLegacyId).ai_auth,
+    'bearer',
+    '读取归一不应回写数据库',
+  );
   return readLegacyId;
 }
 
 async function runLegacyAuthGatewayCase(childDb, readLegacyId) {
-    // 旧行进入网关时按实际端点协议发送（Anthropic → x-api-key）。
-    const readAggregate = await api('/api/aggregates', {
-      method: 'POST',
-      body: {
-        name: '旧库鉴权聚合',
-        slug: 'http-ai-auth-legacy',
-        kind: 'ai',
-        enabled: true,
-        accessToken: TOKEN,
-        config: { modelIds: [readLegacyId], strategy: 'first', failover: false },
-      },
-    });
-    assert.equal(readAggregate.response.status, 201, readAggregate.text);
-    const legacyCall = await gateway('/v1/messages', {
-      method: 'POST',
-      headers: { 'x-api-key': TOKEN },
+  // 旧行进入网关时按实际端点协议发送（Anthropic → x-api-key）。
+  const readAggregate = await api('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: '旧库鉴权聚合',
       slug: 'http-ai-auth-legacy',
-      body: {
-        model: 'client-model',
-        max_tokens: 100,
-        messages: [{ role: 'user', content: 'hello' }],
-      },
-    });
-    assert.equal(legacyCall.response.status, 200, legacyCall.text);
-    const legacyUpstream = requests.at(-1);
-    assert.equal(legacyUpstream.headers['x-api-key'], UPSTREAM_KEY);
-    assert.equal(legacyUpstream.headers.authorization, undefined);
-    // 验证完旧行行为后恢复，便于最后检查“通过 API 保存的值”集合。
-    childDb.prepare('UPDATE resources SET ai_auth = ? WHERE id = ?').run('auto', readLegacyId);
+      kind: 'ai',
+      enabled: true,
+      accessToken: TOKEN,
+      config: { modelIds: [readLegacyId], strategy: 'first', failover: false },
+    },
+  });
+  assert.equal(readAggregate.response.status, 201, readAggregate.text);
+  const legacyCall = await gateway('/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': TOKEN },
+    slug: 'http-ai-auth-legacy',
+    body: {
+      model: 'client-model',
+      max_tokens: 100,
+      messages: [{ role: 'user', content: 'hello' }],
+    },
+  });
+  assert.equal(legacyCall.response.status, 200, legacyCall.text);
+  const legacyUpstream = requests.at(-1);
+  assert.equal(legacyUpstream.headers['x-api-key'], UPSTREAM_KEY);
+  assert.equal(legacyUpstream.headers.authorization, undefined);
+  // 验证完旧行行为后恢复，便于最后检查“通过 API 保存的值”集合。
+  childDb.prepare('UPDATE resources SET ai_auth = ? WHERE id = ?').run('auto', readLegacyId);
 }
 
 async function runNoneWithKeyResourceCase(childDb, readLegacyId) {
-    // none 即使库中存在 Key 也不发送鉴权头。
-    const noneCall = await api('/api/resources', {
-      method: 'POST',
-      body: {
-        name: '免鉴权有 Key',
-        slug: 'http-auth-none-with-key',
-        kind: 'ai_model',
-        enabled: true,
-        ai: {
-          protocol: 'anthropic',
-          baseUrl: `http://127.0.0.1:${mockPort}`,
-          model: 'mock-model',
-          auth: 'none',
-          allowPrivate: true,
-        },
+  // none 即使库中存在 Key 也不发送鉴权头。
+  const noneCall = await api('/api/resources', {
+    method: 'POST',
+    body: {
+      name: '免鉴权有 Key',
+      slug: 'http-auth-none-with-key',
+      kind: 'ai_model',
+      enabled: true,
+      ai: {
+        protocol: 'anthropic',
+        baseUrl: `http://127.0.0.1:${mockPort}`,
+        model: 'mock-model',
+        models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
+        auth: 'none',
+        allowPrivate: true,
       },
-    });
-    assert.equal(noneCall.response.status, 201, noneCall.text);
-    // 直接把上一条资源的加密 Key 复制到 none 行，模拟“库里有 Key 但选择免鉴权”。
-    childDb
-      .prepare(
-        `UPDATE resources SET ai_key = (SELECT ai_key FROM resources WHERE id = ?) WHERE id = ?`
-      )
-      .run(readLegacyId, noneCall.json.resource.id);
+    },
+  });
+  assert.equal(noneCall.response.status, 201, noneCall.text);
+  // 直接把上一条资源的加密 Key 复制到 none 行，模拟“库里有 Key 但选择免鉴权”。
+  childDb
+    .prepare(
+      `UPDATE resources SET ai_key = (SELECT ai_key FROM resources WHERE id = ?) WHERE id = ?`,
+    )
+    .run(readLegacyId, noneCall.json.resource.id);
   return noneCall.json.resource.id;
 }
 
 async function runNoneAuthGatewayCase(noneResourceId) {
-    const noneAggregate = await api('/api/aggregates', {
-      method: 'POST',
-      body: {
-        name: '免鉴权聚合',
-        slug: 'http-ai-auth-none',
-        kind: 'ai',
-        enabled: true,
-        accessToken: TOKEN,
-        config: { modelIds: [noneResourceId], strategy: 'first', failover: false },
-      },
-    });
-    assert.equal(noneAggregate.response.status, 201, noneAggregate.text);
-    const noneGateway = await gateway('/v1/messages', {
-      method: 'POST',
-      headers: { 'x-api-key': TOKEN },
+  const noneAggregate = await api('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: '免鉴权聚合',
       slug: 'http-ai-auth-none',
-      body: {
-        model: 'client-model',
-        max_tokens: 100,
-        messages: [{ role: 'user', content: 'hello' }],
-      },
-    });
-    assert.equal(noneGateway.response.status, 200, noneGateway.text);
-    const noneUpstream = requests.at(-1);
-    assert.equal(noneUpstream.headers['x-api-key'], undefined);
-    assert.equal(noneUpstream.headers.authorization, undefined);
-    assert.equal(noneGateway.text.includes(UPSTREAM_KEY), false);
+      kind: 'ai',
+      enabled: true,
+      accessToken: TOKEN,
+      config: { modelIds: [noneResourceId], strategy: 'first', failover: false },
+    },
+  });
+  assert.equal(noneAggregate.response.status, 201, noneAggregate.text);
+  const noneGateway = await gateway('/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': TOKEN },
+    slug: 'http-ai-auth-none',
+    body: {
+      model: 'client-model',
+      max_tokens: 100,
+      messages: [{ role: 'user', content: 'hello' }],
+    },
+  });
+  assert.equal(noneGateway.response.status, 200, noneGateway.text);
+  const noneUpstream = requests.at(-1);
+  assert.equal(noneUpstream.headers['x-api-key'], undefined);
+  assert.equal(noneUpstream.headers.authorization, undefined);
+  assert.equal(noneGateway.text.includes(UPSTREAM_KEY), false);
 }
 
 function assertAuthValuesConverged(childDb) {
-    // 所有通过 API 保存的 AI 模型，库里只出现 auto / none。
-    const rawAuths = childDb
-      .prepare(`SELECT DISTINCT ai_auth FROM resources WHERE kind = 'ai_model'`)
-      .all()
-      .map((row) => row.ai_auth);
-    for (const value of rawAuths) {
-      assert.ok(value === 'auto' || value === 'none', `库中出现非收敛值：${value}`);
-    }
+  // 所有通过 API 保存的 AI 模型，库里只出现 auto / none。
+  const rawAuths = childDb
+    .prepare(`SELECT DISTINCT ai_auth FROM resources WHERE kind = 'ai_model'`)
+    .all()
+    .map((row) => row.ai_auth);
+  for (const value of rawAuths) {
+    assert.ok(value === 'auto' || value === 'none', `库中出现非收敛值：${value}`);
+  }
 }
 
 async function runAuthNormalizationTest() {
@@ -4079,30 +4174,33 @@ const normalAnthropicBody = (model = 'normal-model') => ({
 const normalUpstreamUrls = () =>
   requests.filter((entry) => entry.url.startsWith('/normal/')).map((entry) => entry.url);
 
-test('HTTP 常规策略：网关信息返回 normal，/v1/models 字段不变', async () => {
+test('HTTP 常规策略：网关信息返回 regular，/v1/models 字段不变', async () => {
   const info = await gateway('', { slug: 'http-ai-normal-main', headers: normalHeaders });
   assert.equal(info.response.status, 200, info.text);
-  assert.equal(info.json.strategy, 'normal');
-  assert.equal(info.json.failover, true);
+  assert.equal(info.json.mode, 'regular');
+  assert.equal(Object.hasOwn(info.json, 'scene'), false, '旧 scene 不再出现在公开 info');
+  assert.equal(Object.hasOwn(info.json, 'strategy'), false);
+  assert.equal(Object.hasOwn(info.json, 'failover'), false);
   assert.equal(info.json.kind, 'ai');
+  assert.deepEqual(info.json.targets.map((target) => target.name).sort(), [
+    'normal-model',
+    'normal-model',
+    'other-model',
+  ]);
 
   const models = await gateway('/v1/models', {
     slug: 'http-ai-normal-main',
     headers: normalHeaders,
   });
   assert.equal(models.response.status, 200, models.text);
-  assert.deepEqual(
-    models.json.data.map((item) => item.id).sort(),
-    ['normal-model', 'other-model']
-  );
+  assert.deepEqual(models.json.data.map((item) => item.id).sort(), ['normal-model', 'other-model']);
   for (const model of models.json.data) {
     assert.equal(Object.hasOwn(model, 'weight'), false, '/v1/models 不新增 weight 字段');
     assert.equal(Object.hasOwn(model, 'apiKey'), false);
   }
 
   const soloInfo = await gateway('', { slug: 'http-ai-normal-solo', headers: normalHeaders });
-  assert.equal(soloInfo.json.strategy, 'normal');
-  assert.equal(soloInfo.json.failover, false);
+  assert.equal(soloInfo.json.mode, 'regular');
 });
 
 test('HTTP 常规策略：同名资源间故障转移，不跨模型名', async () => {
@@ -4114,17 +4212,14 @@ test('HTTP 常规策略：同名资源间故障转移，不跨模型名', async 
   });
   assert.equal(result.response.status, 200, result.text);
   assert.equal(result.json.type, 'message');
-  assert.deepEqual(normalUpstreamUrls(), [
-    '/normal/a/v1/messages',
-    '/normal/b/v1/messages',
-  ]);
+  assert.deepEqual(normalUpstreamUrls(), ['/normal/a/v1/messages', '/normal/b/v1/messages']);
   assert.ok(
     !normalUpstreamUrls().some((url) => url.includes('/normal/other/')),
-    '不得跨模型名回退到 other-model'
+    '不得跨模型名回退到 other-model',
   );
 });
 
-test('HTTP 常规策略：failover=false 只尝试第一个可服务的同名资源', async () => {
+test('HTTP 常规策略：旧 failover=false 已忽略，仍会切到可服务的同名目标', async () => {
   requests.length = 0;
   const solo = await gateway('/v1/messages', {
     slug: 'http-ai-normal-solo',
@@ -4142,8 +4237,12 @@ test('HTTP 常规策略：failover=false 只尝试第一个可服务的同名资
     headers: normalHeaders,
     body: normalAnthropicBody(),
   });
-  assert.equal(nofail.response.status, 502, nofail.text);
-  assert.deepEqual(normalUpstreamUrls(), ['/normal/f/v1/messages'], '失败后不尝试同名 B');
+  assert.equal(nofail.response.status, 200, nofail.text);
+  assert.deepEqual(
+    normalUpstreamUrls(),
+    ['/normal/f/v1/messages', '/normal/b/v1/messages'],
+    '旧 failover=false 不再限制切换',
+  );
 });
 
 test('HTTP 常规策略：failover=false 先过滤入站端点，再取第一个同名资源', async () => {
@@ -4155,7 +4254,11 @@ test('HTTP 常规策略：failover=false 先过滤入站端点，再取第一个
     body: normalAnthropicBody(),
   });
   assert.equal(converted.response.status, 200, converted.text);
-  assert.deepEqual(normalUpstreamUrls(), ['/normal/b/v1/messages'], '跳过只支持 Responses 的同名资源');
+  assert.deepEqual(
+    normalUpstreamUrls(),
+    ['/normal/b/v1/messages'],
+    '跳过只支持 Responses 的同名资源',
+  );
 
   const anthropicMissing = await gateway('/v1/messages', {
     slug: 'http-ai-normal-resp',
@@ -4255,7 +4358,10 @@ test('HTTP 常规策略：同名资源全部停用返回 503，不跨模型名',
   assert.equal(anthropic.json.error.message, '模型「normal-model」当前没有可用上游');
 
   for (const [pathname, body] of [
-    ['/v1/chat/completions', { model: 'normal-model', messages: [{ role: 'user', content: 'hi' }] }],
+    [
+      '/v1/chat/completions',
+      { model: 'normal-model', messages: [{ role: 'user', content: 'hi' }] },
+    ],
     ['/v1/responses', { model: 'normal-model', input: 'hi' }],
     ['/v1/responses/compact', { model: 'normal-model', input: 'hi' }],
   ]) {
@@ -4356,8 +4462,7 @@ test('HTTP 常规策略：访问日志记录 client_model，404 不写 upstream_
   assert.equal(missing.response.status, 404, missing.text);
   const missingRow = await findAccessRow(
     path,
-    (entry) =>
-      entry.status === 404 && entry.detail?.client_model === 'ghost-log-model'
+    (entry) => entry.status === 404 && entry.detail?.client_model === 'ghost-log-model',
   );
   assert.ok(missingRow, '404 路径应写入访问日志');
   assert.ok(!missingRow.upstreamModel, '404 不写 upstream_model');
@@ -4372,7 +4477,7 @@ test('HTTP 常规策略：访问日志记录 client_model，404 不写 upstream_
   assert.equal(success.response.status, 200, success.text);
   const successRow = await findAccessRow(
     path,
-    (entry) => entry.status === 200 && entry.detail?.client_model === 'normal-model'
+    (entry) => entry.status === 200 && entry.detail?.client_model === 'normal-model',
   );
   assert.ok(successRow, '成功路径应写入访问日志');
   assert.equal(successRow.model, 'normal-model');

@@ -58,7 +58,7 @@ describe('AI 消耗空状态与错误', () => {
     );
     renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
 
-    expect(await screen.findByText('还没有 AI 网关调用')).toBeInTheDocument();
+    expect(await screen.findByText('还没有 AI 聚合调用')).toBeInTheDocument();
     expect(screen.getByText('预算与限额')).toBeInTheDocument();
     expect(screen.queryByText('Token 用量')).not.toBeInTheDocument();
   });

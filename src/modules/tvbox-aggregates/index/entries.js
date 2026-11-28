@@ -4,12 +4,20 @@
  * 不访问任何上游地址。
  */
 
-export function publicResourceUrl(resource, publicBaseUrl) {
+import { aggregateProviderKey } from '../../../shared/aggregate-provider-key.js';
+
+/**
+ * 聚合内单配置子地址：只使用 TVBox 聚合自身 slug/token，key 不暴露资源
+ * slug/id。预览态（未保存）用 slug 作为 scope。
+ */
+export function aggregateResourceUrl(aggregate, resource, publicBaseUrl) {
   const base = String(publicBaseUrl || '').replace(/\/+$/, '');
-  const path = `/tvbox/${encodeURIComponent(resource.slug)}.json`;
+  const scope = Number(aggregate?.id) > 0 ? Number(aggregate.id) : String(aggregate?.slug || '');
+  const key = aggregateProviderKey(scope, 'resource', resource.id);
+  const path = `/tvbox/${encodeURIComponent(String(aggregate?.slug || ''))}/source/${key}.json`;
   const url = base ? `${base}${path}` : path;
-  if (!resource.accessToken) return url;
-  return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(resource.accessToken)}`;
+  if (!aggregate?.accessToken) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(aggregate.accessToken)}`;
 }
 
 function normalizeEntryUrl(rawUrl, name) {
@@ -29,7 +37,7 @@ function normalizeEntryUrl(rawUrl, name) {
   return parsed.href;
 }
 
-export function createIndexContext(normalized, resolveResource, publicBaseUrl) {
+export function createIndexContext(normalized, resolveResource, publicBaseUrl, aggregate) {
   const value = normalized.value;
   const warnings = [...normalized.warnings];
   const sourceErrors = [];
@@ -53,6 +61,7 @@ export function createIndexContext(normalized, resolveResource, publicBaseUrl) {
     counts,
     resolveResource,
     publicBaseUrl,
+    aggregate,
   };
 }
 

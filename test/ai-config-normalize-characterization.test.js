@@ -6,7 +6,10 @@
  *   与 Node 内置模块，保证同一文件能在拆分前后跑通；不联网、不依赖进程 TZ。
  * - 期望值 test/fixtures/ai-config-normalize-characterization.json 由 base 实现生成，本文件
  *   不提供重新生成开关；每组同时做 deepStrictEqual 与编码字符串比较（锁住 key 顺序、
- *   undefined 键是否存在）。
+ *   undefined 键是否存在）。AI 多模型 P1a 扩展 value.models 并给模型名错误补
+ *   ai.models.<i>.model 的 errorDetails；2026-11-26 契约后资源级 capabilities/typeConfig
+ *   新保存忽略（只保留 existing 读取回退，旧行 upstream/capabilities/typeConfig 不落库），
+ *   期望文件随契约同步更新。
  * - 另附手写语义断言：上游密钥矩阵、密钥不进错误/警告、错误顺序、价格错误的
  *   errorDetails 归属、模型名控制字符码点集、existing 不被修改、原型不被污染。
  */
@@ -43,6 +46,8 @@ const VALUE_KEYS = [
   'endpoints',
   'baseUrl',
   'model',
+  // AI 多模型 P1a：value.models 为原始条目数组，快照随契约扩展同步更新。
+  'models',
   'modelType',
   'capabilities',
   'typeConfig',
@@ -53,8 +58,6 @@ const VALUE_KEYS = [
   'apiKey',
   'clearKey',
   'pricing',
-  'budget',
-  'keyStrategy',
 ];
 const KEY_MARK = 'sk-s44';
 const CONTROL_MESSAGE = '模型名称不能包含换行或控制字符';
@@ -139,19 +142,16 @@ test('密钥不进 errors / errorDetails / warnings；value 只在提交时带 k
   assert.ok(result('K-auto-spaced-keep-none-req').errors.includes('API Key 不能包含空白字符'));
 });
 
-test('错误顺序：端点→地址→名称→thinking→计费→类型类→预算→keyStrategy→API Key', () => {
+test('错误顺序：端点→地址→名称→thinking→计费→类型类→API Key', () => {
   const { errors } = result('O-everything');
   const order = [
-    'OpenAI Chat Completions：端点路径不能以 // 开头',
+    '端点路径不能以 // 开头',
     '接口地址只支持 http/https',
     '模型名称不能为空',
     '未知的 thinking 策略',
     '对话模型不支持按单位计费，请使用按量、按次或表达式',
     '输入价格不能为负数',
     '单位价格请输入半角数字，例如 2 或 0.5',
-    '类型专属配置必须是 JSON 对象',
-    'Token 限额不能为负数',
-    '上游密钥策略必须是 rotate 或 first',
     '不能同时保存并清除 API Key',
   ];
   const positions = order.map((message) => errors.indexOf(message));
@@ -165,7 +165,9 @@ test('错误顺序：端点→地址→名称→thinking→计费→类型类→
   );
   const second = result('O-type-before-budget').errors;
   assert.equal(second[0], '单位数量必须是大于 0 的整数');
-  assert.ok(second.indexOf('请选择上游供应商（provider）') < second.indexOf('预算配置格式不正确'));
+  assert.ok(
+    second.indexOf('倍率不能为负数') < second.indexOf('请填写 API Key，或勾选「上游不需要鉴权」'),
+  );
 });
 
 test('价格类错误只进 errors，单位价格同时进 errorDetails', () => {
@@ -218,10 +220,53 @@ test('经 normalizeResourceInput 的 ai_model 新建与更新与直接调用一�
   assert.deepEqual(created.errors, []);
   assert.equal(encode(created.value.ai), encode(result('M-tts-new').value));
   const existing = { kind: 'ai_model', name: 's44c ai', slug: 's44c-ai-model', enabled: true };
-  existing.ai = { ...created.value.ai, apiKey: undefined, hasKey: true };
+  // 资源级旧 capabilities/typeConfig 只作为读取回退：existing 有值时保留，不因提交而改写。
+  existing.ai = {
+    ...created.value.ai,
+    apiKey: undefined,
+    hasKey: true,
+    capabilities: ['text'],
+    typeConfig: { provider: 'openai' },
+  };
   const updated = normalizeResourceInput({ ai: { model: 'renamed' } }, existing);
   assert.deepEqual(updated.errors, []);
   assert.equal(updated.value.ai.apiKey, undefined);
   assert.equal(updated.value.ai.model, 'renamed');
   assert.equal(updated.value.ai.typeConfig.provider, 'openai');
+  assert.deepEqual(updated.value.ai.capabilities, ['text']);
+});
+
+test('资源级 capabilities/typeConfig：新保存忽略提交值，existing 保留为读取回退', () => {
+  const created = normalizeAiModelConfig({
+    modelType: 'chat',
+    baseUrl: 'https://api.example.test/v1',
+    model: 's44-ai-ignore',
+    apiKey: 'sk-s44-fake-ignore',
+    capabilities: ['text', 'nope'],
+    typeConfig: { provider: 'openai' },
+  });
+  assert.deepEqual(created.errors, []);
+  assert.deepEqual(created.value.capabilities, []);
+  assert.deepEqual(created.value.typeConfig, {});
+
+  const existing = {
+    protocol: 'openai',
+    baseUrl: 'https://api.example.test/v1',
+    endpoints: [{ name: 'Chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
+    model: 's44-ai-old',
+    modelType: 'chat',
+    capabilities: ['text', 'vision'],
+    typeConfig: { provider: 'minimax' },
+    hasKey: true,
+  };
+  const kept = normalizeAiModelConfig({ model: 's44-ai-new' }, existing);
+  assert.deepEqual(kept.errors, []);
+  assert.deepEqual(kept.value.capabilities, ['text', 'vision']);
+  assert.deepEqual(kept.value.typeConfig, { provider: 'minimax' });
+  // 行内旧 upstream/capabilities/typeConfig 不再落库。
+  const row = kept.value.models[0];
+  assert.equal(Object.hasOwn(row, 'upstream'), false);
+  assert.equal(Object.hasOwn(row, 'capabilities'), false);
+  assert.equal(Object.hasOwn(row, 'typeConfig'), false);
+  assert.deepEqual(row.mappings, ['s44-ai-new']);
 });

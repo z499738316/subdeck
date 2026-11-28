@@ -62,7 +62,7 @@ export function buildProfileContent(
   const ruleProviders = buildRuleProviders(
     config,
     usedProviderPaths,
-    { baseUrl, maskTokens },
+    { baseUrl, maskTokens, aggregate },
     report,
   );
   assertHasMembers(configuredMembers, report);

@@ -3,9 +3,10 @@ import { RefreshCw } from 'lucide-react';
 import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
 import { SectionNav } from '@/components/common/section-nav';
-import { SceneHeader } from '@/components/effects/scene-header';
+import { PageHero } from '@/components/common/page-hero';
+import { StatusChip } from '@/components/common/status-chip';
 import { Button } from '@/components/ui/button';
-import { useSettings } from '@/hooks/use-data';
+import { useMe, useSettings } from '@/hooks/use-data';
 import { useEnumParam } from '@/hooks/use-url-state';
 import { errorMessage } from '@/lib/errors';
 import { SettingsSectionContent } from './settings-section-content';
@@ -19,7 +20,7 @@ import { SettingsMigrationNotice } from './settings-migration-notice';
 
 const NAV_ITEMS = SETTINGS_SECTION_NAV.map((item) => ({
   key: item.key,
-  label: `${item.index} ${item.label}`,
+  label: item.label,
   description: item.description,
 }));
 
@@ -67,11 +68,58 @@ function SettingsPaneBody({
   return settings.data ? <SettingsSectionContent section={section} data={settings.data} /> : null;
 }
 
+function SettingsWorkspace({
+  section,
+  settings,
+  onChange,
+  paneRef,
+}: {
+  section: SettingsSection;
+  settings: SettingsQuery;
+  onChange: (key: SettingsSection) => void;
+  paneRef: React.RefObject<HTMLElement | null>;
+}) {
+  return (
+    <div
+      data-testid="settings-workspace"
+      className="grid min-h-0 flex-1 grid-cols-1 gap-4 min-[1200px]:grid-cols-[240px_minmax(0,1fr)] min-[1200px]:gap-8"
+    >
+      <SectionNav
+        ariaLabel="设置分区"
+        items={NAV_ITEMS}
+        value={section}
+        onChange={(key) => onChange(key as SettingsSection)}
+        layout="xl"
+        testId="settings-nav"
+        className="min-[1200px]:static min-[1200px]:h-full min-[1200px]:overflow-y-auto min-[1200px]:overscroll-contain min-[1200px]:bg-transparent min-[1200px]:py-0"
+      />
+      <section
+        key={section}
+        ref={paneRef}
+        aria-label={sectionLabel(section)}
+        data-testid="settings-pane"
+        className="min-w-0 [overflow-anchor:none] [scrollbar-gutter:stable] min-[1200px]:min-h-0 min-[1200px]:overflow-y-auto min-[1200px]:overscroll-contain min-[1200px]:pb-4 min-[1200px]:pl-0.5 min-[1200px]:pr-2"
+      >
+        <div className="mx-auto w-full max-w-[1120px]">
+          <SettingsPaneBody section={section} settings={settings} />
+        </div>
+      </section>
+    </div>
+  );
+}
+
 export default function SettingsPage() {
   const [section, setSection] = useEnumParam('section', SETTINGS_SECTIONS, 'service');
   const settings = useSettings();
+  const me = useMe();
+  const version = typeof me.data?.version === 'string' && me.data.version ? me.data.version : '—';
   const cachedError = settings.isError && Boolean(settings.data);
   const paneRef = useRef<HTMLElement | null>(null);
+  const changeSection = (key: SettingsSection) => {
+    // 切区同步回顶右栏；异步内容加载不再用 scroll anchoring 改回旧位置。
+    if (paneRef.current) paneRef.current.scrollTop = 0;
+    setSection(key);
+  };
 
   // 桌面双栏：切换分区只回顶右栏，窗口位置与左侧菜单保持不动（02-ui §3.4）。
   useEffect(() => {
@@ -81,43 +129,28 @@ export default function SettingsPage() {
   return (
     <div
       data-testid="page-settings"
-      className="flex flex-col gap-3 min-[1024px]:min-h-0 min-[1024px]:flex-1 min-[1024px]:overflow-hidden"
+      className="flex flex-col gap-3 min-[1200px]:h-[calc(100dvh-var(--layout-appbar)-var(--layout-tabbar)-var(--layout-footer)-2*var(--space-8))] min-[1200px]:overflow-hidden"
     >
       <div className="shrink-0">
-        <SceneHeader
-          variant="compact"
-          index="06"
-          eyebrow="控制台"
+        <PageHero
           title="设置"
-          description="服务与集成、通知、AI 计费与预算、外观与安全。"
+          meta={
+            <StatusChip tone="neutral" testId="settings-version">
+              v{version}
+            </StatusChip>
+          }
         />
       </div>
       <div className="shrink-0 empty:hidden">
         <SettingsMigrationNotice />
       </div>
       {cachedError ? <SettingsCachedError settings={settings} /> : null}
-      <div
-        data-testid="settings-workspace"
-        className="grid min-h-0 flex-1 grid-cols-1 gap-4 min-[1024px]:grid-cols-[208px_minmax(0,1fr)]"
-      >
-        <SectionNav
-          ariaLabel="设置分区"
-          items={NAV_ITEMS}
-          value={section}
-          onChange={(key) => setSection(key as SettingsSection)}
-          layout="1024"
-          testId="settings-nav"
-          className="sticky top-[calc(var(--layout-appbar)+env(safe-area-inset-top))] z-[var(--z-sticky)] bg-bg/95 py-2 backdrop-blur min-[1024px]:static min-[1024px]:h-full min-[1024px]:overflow-y-auto min-[1024px]:overscroll-contain min-[1024px]:bg-transparent min-[1024px]:py-0"
-        />
-        <section
-          ref={paneRef}
-          aria-label={sectionLabel(section)}
-          data-testid="settings-pane"
-          className="min-w-0 [scrollbar-gutter:stable] min-[1024px]:min-h-0 min-[1024px]:overflow-y-auto min-[1024px]:overscroll-contain min-[1024px]:pb-4 min-[1024px]:pl-0.5 min-[1024px]:pr-2"
-        >
-          <SettingsPaneBody section={section} settings={settings} />
-        </section>
-      </div>
+      <SettingsWorkspace
+        section={section}
+        settings={settings}
+        onChange={changeSection}
+        paneRef={paneRef}
+      />
     </div>
   );
 }

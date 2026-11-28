@@ -49,9 +49,13 @@ describe('图表“数据表”按钮', () => {
 
 describe('调用点命中区（源码契约）', () => {
   it('移动顶栏品牌链接：<900 链接本身 ≥ --tap-min，焦点环在内层品牌标', () => {
+    // 2.6.0：品牌标抽到 shell-sidebar 的 BrandMark，命中区仍应落在链接本身、焦点环画在内层。
     const source = readWeb('src/app/shell-topbars.tsx');
+    expect(source).toContain('<BrandMark size="sm"');
     expect(source).toContain('max-lg:min-h-[var(--tap-min)]');
-    expect(source).toContain(INNER_RING);
+    expect(source).toContain('group/hit');
+    const brandSource = readWeb('src/app/shell-sidebar.tsx');
+    expect(brandSource).toContain(INNER_RING);
   });
 
   it('聚合页文字按钮：按一行行高等量负 margin 抵消', () => {
@@ -62,14 +66,16 @@ describe('调用点命中区（源码契约）', () => {
     expect(source).toContain(INNER_RING);
   });
 
-  it('MCP 服务卡删除按钮：<900 宽抬到 --tap-min，悬停底色与焦点环在内层 36px 视觉块', () => {
+  it('MCP 服务卡删除按钮：共享 CardIconAction 的 danger icon，<900 由共享 Button 抬到 --tap-min', () => {
     const source = readWeb('src/pages/mcp/servers/server-cards.tsx');
-    expect(source).toContain(
-      'max-lg:-mx-[calc((var(--tap-min)-36px)/2)] max-lg:w-[var(--tap-min)]',
-    );
-    expect(source).toContain('max-lg:hover:bg-transparent!');
-    expect(source).toContain('max-lg:w-[36px]');
-    expect(source).toContain('max-lg:group-hover/hit:bg-surface-hover');
-    expect(source).toContain('max-lg:group-focus-visible/hit:outline-2');
+    expect(source).toContain('label={`删除 ${server.name}`}');
+    expect(source).toContain('danger');
+    const frameSource = readWeb('src/components/common/card-frame.tsx');
+    expect(frameSource).toContain("danger ? 'danger-outline'");
+    expect(frameSource).toContain("size: 'icon' as const");
+    expect(frameSource).toContain('className="size-4"');
+    // 命中区契约来自共享 Button：icon 在 <900 自身 40×40，不再用自定义负 margin 包装。
+    const buttonSource = readWeb('src/components/ui/button.tsx');
+    expect(buttonSource).toContain('max-lg:h-[var(--tap-min)] max-lg:w-[var(--tap-min)]');
   });
 });

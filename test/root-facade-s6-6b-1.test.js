@@ -312,6 +312,15 @@ const BASE_EXPORTS = {
   },
 };
 
+/*
+ * 发布口径收口任务新增的门面导出（名 → 函数 arity）：文件聚合公开响应需要
+ * 与预览共用同一生成函数，由 src/aggregates.js 门面新增
+ * buildFileAggregateContent。除此外各根门面仍不得出现新增导出。
+ */
+const FACADE_ADDED_EXPORTS = {
+  aggregates: { buildFileAggregateContent: 1 },
+};
+
 // src/db.js 本批唯一允许新增的 re-export（名 → 函数 arity）；不得与 base 重名。
 const DB_AGGREGATE_EXPORTS = {
   listAggregateRows: 0,
@@ -453,7 +462,13 @@ test('AC-02：8 根导出面保留 base 名称/typeof/arity；db.js 仅新增 7 
           assert.ok(!(name in expected), `db.${name} 与 base 导出重名`);
         }
       } else {
-        assert.deepEqual(extra, [], `${rel} 出现新增导出`);
+        const allowed = Object.keys(FACADE_ADDED_EXPORTS[rel] || {});
+        assert.deepEqual([...extra].sort(), [...allowed].sort(), `${rel} 出现未登记的新增导出`);
+        for (const [name, arity] of Object.entries(FACADE_ADDED_EXPORTS[rel] || {})) {
+          assert.equal(typeof mod[name], 'function', `${rel}.${name} typeof`);
+          assert.equal(mod[name].length, arity, `${rel}.${name} arity`);
+          assert.ok(!(name in expected), `${rel}.${name} 与 base 导出重名`);
+        }
       }
     }
   } finally {

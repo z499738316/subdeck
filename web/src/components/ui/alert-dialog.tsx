@@ -14,7 +14,7 @@ export const AlertDialogContent = React.forwardRef<
       <AlertDialogPrimitive.Content
         ref={ref}
         className={cn(
-          'sd-dialog-content fixed left-1/2 top-1/2 z-[var(--z-dialog)] flex w-[calc(100vw-32px)] max-w-[480px] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-xl border border-border-strong bg-surface-raised p-5 text-text shadow-modal max-md:inset-0 max-md:top-0 max-md:h-dvh max-md:max-h-dvh max-md:w-screen max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none',
+          'sd-dialog-content fixed left-1/2 top-1/2 z-[var(--z-dialog)] flex w-[calc(100vw-32px)] max-w-[520px] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-xl border border-border-strong bg-surface-raised p-6 text-text shadow-modal max-md:inset-0 max-md:top-0 max-md:h-dvh max-md:max-h-dvh max-md:w-screen max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none',
           className,
         )}
         {...props}
@@ -30,7 +30,7 @@ export const AlertDialogTitle = React.forwardRef<
   return (
     <AlertDialogPrimitive.Title
       ref={ref}
-      className={cn('text-title-sm font-semibold text-text', className)}
+      className={cn('text-xl font-semibold leading-tight text-text', className)}
       {...props}
     />
   );
@@ -43,7 +43,7 @@ export const AlertDialogDescription = React.forwardRef<
   return (
     <AlertDialogPrimitive.Description
       ref={ref}
-      className={cn('text-body text-muted', className)}
+      className={cn('text-sm text-muted', className)}
       {...props}
     />
   );

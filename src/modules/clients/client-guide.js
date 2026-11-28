@@ -8,7 +8,6 @@
 import { db, findResourceById, getSetting, setSetting } from '../../db.js';
 import { HttpError } from '../../errors.js';
 import { aggregatePublicPath, findAggregateById } from '../../aggregates.js';
-import { resourcePublicPath } from '../../resources.js';
 import { flushAccessLogs } from '../../logs.js';
 
 const CLIENT_FAMILIES = [
@@ -103,15 +102,6 @@ const GUIDE_TABS = {
       '检查分组与条目数量是否正确。',
     ],
   },
-};
-
-const RESOURCE_GUIDE_KIND = {
-  rules: 'mihomo',
-  tvbox_json: 'tvbox',
-  legado_book_source: 'legado',
-  opml: 'opml',
-  ai_model: 'claude',
-  raw: '',
 };
 
 const AGGREGATE_GUIDE_KIND = {
@@ -267,7 +257,7 @@ function queryClientStatusRows(cutoff) {
       `SELECT user_agent, COUNT(*) AS request_count, MAX(created_at) AS latest_at
          FROM access_logs
         WHERE created_at >= ?
-        GROUP BY user_agent`
+        GROUP BY user_agent`,
     )
     .all(cutoff);
   const latest = db
@@ -282,7 +272,7 @@ function queryClientStatusRows(cutoff) {
              FROM access_logs
             WHERE created_at >= ?
          )
-        WHERE rn = 1`
+        WHERE rn = 1`,
     )
     .all(cutoff);
   const targets = db
@@ -290,7 +280,7 @@ function queryClientStatusRows(cutoff) {
       `SELECT user_agent, target_type, COUNT(*) AS target_count
          FROM access_logs
         WHERE created_at >= ?
-        GROUP BY user_agent, target_type`
+        GROUP BY user_agent, target_type`,
     )
     .all(cutoff);
   return { counts, latest, targets };
@@ -362,8 +352,7 @@ function buildClientStatusEntries(aggregated) {
     })
     .sort(
       (a, b) =>
-        (b.latestAt || '').localeCompare(a.latestAt || '') ||
-        b.requestCount - a.requestCount
+        (b.latestAt || '').localeCompare(a.latestAt || '') || b.requestCount - a.requestCount,
     );
 }
 
@@ -406,14 +395,35 @@ function resolveEntity(type, id) {
   throw new HttpError(400, 'type 只支持 resource 或 aggregate', { field: 'type' });
 }
 
-function publicPathFor(entityType, entity) {
-  if (entityType === 'aggregate') return aggregatePublicPath(entity);
-  return resourcePublicPath(entity);
+function publicPathFor(entity) {
+  return aggregatePublicPath(entity);
 }
 
-function guideKindFor(entityType, entity) {
-  if (entityType === 'aggregate') return AGGREGATE_GUIDE_KIND[entity.kind] || '';
-  return RESOURCE_GUIDE_KIND[entity.kind] || '';
+function guideKindFor(entity) {
+  return AGGREGATE_GUIDE_KIND[entity.kind] || '';
+}
+
+const RESOURCE_GUIDE_NOTICE = '资源不直接发布，请在聚合中创建。';
+
+/** 资源实体不再有客户端接入：不返回公开地址、掩码地址或复制片段。 */
+function resourceGuide(entity) {
+  return {
+    entityType: 'resource',
+    entityId: Number(entity.id),
+    entityKind: entity.kind,
+    name: entity.name,
+    enabled: Boolean(entity.enabled),
+    available: false,
+    notice: RESOURCE_GUIDE_NOTICE,
+    clientType: '',
+    tabLabel: '',
+    scenario: '',
+    steps: [],
+    publicPath: '',
+    hasAccessToken: false,
+    maskedUrl: '',
+    snippetMasked: '',
+  };
 }
 
 function joinPublicUrl(baseUrl, path) {
@@ -456,31 +466,24 @@ function buildSnippet(kind, url, token) {
  */
 export function buildClientGuide({ type, id, baseUrl }) {
   const { entityType, entity } = resolveEntity(type, id);
-  const kind = guideKindFor(entityType, entity);
+  if (entityType === 'resource') return resourceGuide(entity);
+  const kind = guideKindFor(entity);
   if (!kind) {
+    // 文件聚合没有客户端接入向导，只通过公开链接发布。
     throw new HttpError(400, '该对象没有可用的客户端接入方式');
   }
-  const path = publicPathFor(entityType, entity);
+  const path = publicPathFor(entity);
   const tab = GUIDE_TABS[kind];
   const hasAccessToken = Boolean(entity.accessToken);
-  const unavailableReason =
-    entity.kind === 'ai_model'
-      ? 'AI 模型资源不直接对外，请先创建 AI 聚合后再接入 Claude Code / CC Switch。'
-      : entity.kind === 'raw'
-        ? '通用文件没有对应的客户端接入方式。'
-        : '';
-  const available = Boolean(path) && !unavailableReason;
-  const maskedUrl = available
-    ? maskedPublicUrl(baseUrl, path, hasAccessToken)
-    : '';
+  const maskedUrl = maskedPublicUrl(baseUrl, path, hasAccessToken);
   return {
     entityType,
     entityId: Number(entity.id),
     entityKind: entity.kind,
     name: entity.name,
     enabled: Boolean(entity.enabled),
-    available,
-    notice: unavailableReason,
+    available: true,
+    notice: '',
     clientType: kind,
     tabLabel: tab.label,
     scenario: tab.scenario,
@@ -488,9 +491,7 @@ export function buildClientGuide({ type, id, baseUrl }) {
     publicPath: path,
     hasAccessToken,
     maskedUrl,
-    snippetMasked: available
-      ? buildSnippet(kind, joinPublicUrl(baseUrl, path), hasAccessToken ? '****' : '')
-      : '',
+    snippetMasked: buildSnippet(kind, joinPublicUrl(baseUrl, path), hasAccessToken ? '****' : ''),
   };
 }
 
@@ -500,12 +501,10 @@ export function buildClientGuide({ type, id, baseUrl }) {
  */
 export function copyClientGuideValue({ type, id, kind: copyKind, baseUrl }) {
   const { entityType, entity } = resolveEntity(type, id);
-  const kind = guideKindFor(entityType, entity);
+  if (entityType === 'resource') throw new HttpError(400, RESOURCE_GUIDE_NOTICE);
+  const kind = guideKindFor(entity);
   if (!kind) throw new HttpError(400, '该对象没有可用的客户端接入方式');
-  if (entity.kind === 'ai_model') {
-    throw new HttpError(400, 'AI 模型资源请先聚合后再接入');
-  }
-  const path = publicPathFor(entityType, entity);
+  const path = publicPathFor(entity);
   if (!path) throw new HttpError(400, '该对象没有公开地址');
   if (!entity.enabled) throw new HttpError(400, '对象已停用，请先启用');
   const token = entity.accessToken || '';

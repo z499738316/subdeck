@@ -53,22 +53,22 @@ function YearRow({ row }: { row: HolidayYearRow }) {
   const meta = holidayStatusMeta(row.status);
   return (
     <tr data-testid={`holiday-year-${row.year}`}>
-      <td className="px-2 py-2 font-semibold text-text">{row.year}</td>
-      <td className="px-2 py-2 text-text">
+      <td className="px-3 py-3 font-semibold text-text">{row.year}</td>
+      <td className="px-3 py-3 text-text">
         {row.sourceLabel}
         {row.remoteCovered ? (
           <span className="block text-meta text-muted">远程缓存已保留（被覆盖）</span>
         ) : null}
       </td>
-      <td className="px-2 py-2 text-right tabular-nums text-text">{row.holidays}</td>
-      <td className="px-2 py-2 text-right tabular-nums text-text">{row.workdays}</td>
-      <td className="px-2 py-2 text-meta text-muted">
+      <td className="px-3 py-3 text-right tabular-nums text-text">{row.holidays}</td>
+      <td className="px-3 py-3 text-right tabular-nums text-text">{row.workdays}</td>
+      <td className="px-3 py-3 text-meta text-muted">
         {row.fetchedAt ? formatDateTime(row.fetchedAt) : '—'}
         {row.lastError ? (
           <span className="block text-danger">{row.lastError.code || 'error'}</span>
         ) : null}
       </td>
-      <td className="px-2 py-2">
+      <td className="px-3 py-3">
         <StatusLamp status={meta.tone} label={meta.label} />
       </td>
     </tr>
@@ -84,12 +84,12 @@ export function HolidayYearTable({ calendar }: { calendar: HolidayCalendar }) {
         <table className="w-full min-w-[620px] border-collapse text-meta">
           <thead>
             <tr className="border-b border-border-soft text-left text-muted">
-              <th className="px-2 py-1.5 font-medium">年份</th>
-              <th className="px-2 py-1.5 font-medium">生效来源</th>
-              <th className="px-2 py-1.5 text-right font-medium">放假</th>
-              <th className="px-2 py-1.5 text-right font-medium">补班</th>
-              <th className="px-2 py-1.5 font-medium">最近更新</th>
-              <th className="px-2 py-1.5 font-medium">状态</th>
+              <th className="px-3 py-3 font-medium">年份</th>
+              <th className="px-3 py-3 font-medium">生效来源</th>
+              <th className="px-3 py-3 text-right font-medium">放假</th>
+              <th className="px-3 py-3 text-right font-medium">补班</th>
+              <th className="px-3 py-3 font-medium">最近更新</th>
+              <th className="px-3 py-3 font-medium">状态</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border-soft">
@@ -97,7 +97,7 @@ export function HolidayYearTable({ calendar }: { calendar: HolidayCalendar }) {
               rows.map((row) => <YearRow key={row.year} row={row} />)
             ) : (
               <tr>
-                <td colSpan={6} className="px-2 py-4 text-center text-muted">
+                <td colSpan={6} className="px-3 py-6 text-center text-muted">
                   尚无远程数据，当前使用内置表。
                 </td>
               </tr>

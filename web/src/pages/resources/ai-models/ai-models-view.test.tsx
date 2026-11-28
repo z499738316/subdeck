@@ -1,0 +1,641 @@
+import { useEffect, useMemo, useState } from 'react';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Resource, ResourceAi } from '@/lib/api-types';
+import type { FilterCounts } from '@/lib/resource-type-filters';
+import { RESOURCE_CARD_GRID_CLASS } from '@/components/common/resource-card-grid';
+import type { AiEnabledFilter, AiTypeFilter } from '../list/resource-filters';
+import type { ResourceCardHandlers } from '../list/resource-card';
+import type { ResourceView } from '../list/constants';
+import { AiModelsView } from './ai-models-view';
+
+const apiMocks = vi.hoisted(() => ({
+  createResource: vi.fn(),
+}));
+
+const toastMocks = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  warn: vi.fn(),
+}));
+
+vi.mock('@/lib/api', () => ({ api: apiMocks }));
+vi.mock('@/lib/toast', () => ({ toast: toastMocks }));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function ai(partial: Partial<ResourceAi> = {}): ResourceAi {
+  return {
+    protocol: 'openai',
+    endpoints: [],
+    baseUrl: 'https://api.example.com/v1',
+    model: '',
+    models: [],
+    modelType: 'chat',
+    capabilities: [],
+    typeConfig: {},
+    limits: {},
+    auth: 'auto',
+    allowPrivate: false,
+    thinkingPolicy: 'auto',
+    hasKey: true,
+    budget: {
+      enabled: false,
+      dailyTokens: null,
+      monthlyTokens: null,
+      dailyCost: null,
+      monthlyCost: null,
+      softPercent: 80,
+      hardAction: 'reject',
+    },
+    keyStrategy: 'rotate',
+    pricing: {
+      mode: 'usage',
+      expression: '',
+      input: 0,
+      output: 0,
+      cacheWrite: 0,
+      cacheRead: 0,
+      request: 0,
+      multiplier: 1,
+      configured: false,
+    },
+    ...partial,
+  } as ResourceAi;
+}
+
+function resource(partial: Partial<Resource> = {}): Resource {
+  return {
+    id: 1,
+    slug: 'demo',
+    name: '演示集群',
+    kind: 'ai_model',
+    ruleType: '',
+    behavior: 'classical',
+    format: 'text',
+    interval: 86400,
+    description: '',
+    sourceUrl: '',
+    sourceAutoUpdate: false,
+    sourceInterval: 21600,
+    sourceSyncedAt: '',
+    sourceCheckedAt: '',
+    sourceError: '',
+    ai: ai(),
+    tvbox: null,
+    enabled: true,
+    revision: 1,
+    createdAt: '2026-11-01T00:00:00.000Z',
+    updatedAt: '2026-11-20T12:30:00.000Z',
+    stats: {},
+    ...partial,
+  } as Resource;
+}
+
+const chatRow = {
+  model: 'gpt-4o-2024',
+  mappings: ['gpt-4o', 'gpt-4o-alias'],
+  enabled: true,
+  type: 'chat',
+  endpoints: [{ name: 'Chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
+};
+
+const embeddingRow = {
+  model: 'text-embedding-3-large',
+  mappings: ['embed-large'],
+  enabled: false,
+  type: 'embedding',
+  endpoints: [{ name: 'Embeddings', type: 'embeddings', path: '/v1/embeddings', method: 'POST' }],
+};
+
+const clusterA = resource({
+  id: 11,
+  slug: 'demo-cluster',
+  name: 'demo-cluster',
+  ai: ai({
+    baseUrl: 'https://api.example.com/v1',
+    hasKey: true,
+    models: [chatRow, embeddingRow],
+  }),
+});
+
+const clusterB = resource({
+  id: 12,
+  slug: 'backup-cluster',
+  name: '备用集群',
+  enabled: false,
+  ai: ai({
+    baseUrl: 'https://backup.example.com',
+    hasKey: false,
+    models: [
+      {
+        model: 'glm-4.6-upstream',
+        mappings: ['glm-4.6'],
+        enabled: true,
+        type: 'chat',
+        endpoints: [{ name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' }],
+      },
+    ],
+  }),
+});
+
+interface HarnessProps {
+  resources: Resource[];
+  counts?: FilterCounts;
+  loading?: boolean;
+  error?: unknown;
+  initialType?: AiTypeFilter;
+  initialEnabled?: AiEnabledFilter;
+  initialQuery?: string;
+  initialView?: ResourceView;
+  onRetry?: () => void;
+  onClearFilters?: () => void;
+}
+
+let lastPath = '';
+
+function LocationProbe() {
+  const location = useLocation();
+  useEffect(() => {
+    lastPath = location.pathname;
+  }, [location.pathname]);
+  return null;
+}
+
+function Harness({
+  resources,
+  counts = { all: 2, rules: '—', ai_model: 2, subscriptions: 0, mcp: 3, raw: 0 },
+  loading = false,
+  error = null,
+  initialType = 'all',
+  initialEnabled = 'all',
+  initialQuery = '',
+  initialView = 'grid',
+  onRetry = () => {},
+  onClearFilters = () => {},
+}: HarnessProps) {
+  const [typeFilter, setTypeFilter] = useState<AiTypeFilter>(initialType);
+  const [enabledFilter, setEnabledFilter] = useState<AiEnabledFilter>(initialEnabled);
+  const [query, setQuery] = useState(initialQuery);
+  const [view, setView] = useState<ResourceView>(initialView);
+  const handlers = useMemo<ResourceCardHandlers>(
+    () => ({
+      onToggle: vi.fn(),
+      onDuplicate: vi.fn(),
+      onSync: vi.fn(),
+      onDelete: vi.fn(),
+      onAvailability: vi.fn(),
+    }),
+    [],
+  );
+  return (
+    <>
+      <LocationProbe />
+      <AiModelsView
+        resources={resources}
+        counts={counts}
+        loading={loading}
+        error={error}
+        onRetry={onRetry}
+        handlers={handlers}
+        typeFilter={typeFilter}
+        enabledFilter={enabledFilter}
+        query={query}
+        onTypeFilterChange={setTypeFilter}
+        onEnabledFilterChange={setEnabledFilter}
+        onQueryChange={setQuery}
+        onClearFilters={() => {
+          onClearFilters();
+          setTypeFilter('all');
+          setEnabledFilter('all');
+          setQuery('');
+        }}
+        view={view}
+        onViewChange={setView}
+      />
+    </>
+  );
+}
+
+let desktopMatches = true;
+let container: HTMLDivElement;
+let root: Root;
+
+function mediaQueryList(query: string, matches: boolean): MediaQueryList {
+  return {
+    matches,
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  } as unknown as MediaQueryList;
+}
+
+function setViewport(desktop: boolean): void {
+  desktopMatches = desktop;
+}
+
+async function flush(delay = 0): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, delay));
+  });
+}
+
+async function waitFor(check: () => boolean, label: string): Promise<void> {
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    await flush();
+    if (check()) return;
+  }
+  throw new Error(`等待超时：${label}`);
+}
+
+async function renderView(props: HarnessProps): Promise<void> {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+  });
+  await act(async () => {
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/ai-models']}>
+          <Harness {...props} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  });
+  await waitFor(
+    () => Boolean(container.querySelector('[data-testid="ai-models-view"]')),
+    '列表页渲染',
+  );
+}
+
+function element<T extends Element = HTMLElement>(testId: string): T {
+  const found = container.querySelector<T>(`[data-testid="${testId}"]`);
+  if (!found) throw new Error(`缺少元素：${testId}`);
+  return found;
+}
+
+function query<T extends Element = HTMLElement>(testId: string): T | null {
+  return container.querySelector<T>(`[data-testid="${testId}"]`);
+}
+
+function chipText(testId: string): string {
+  return element(testId).closest('button')?.textContent ?? '';
+}
+
+function expectSharedGridClass(element: Element | null): void {
+  expect(element).not.toBeNull();
+  for (const token of RESOURCE_CARD_GRID_CLASS.split(' ')) {
+    expect(element?.classList.contains(token), `栅格包含共享类 ${token}`).toBe(true);
+  }
+}
+
+function expectToolbarActions(): void {
+  const hero = element('page-hero');
+  expect(hero.querySelectorAll('button')).toHaveLength(0);
+  const toolbar = container.querySelector('[role="toolbar"]')!;
+  expect(toolbar.getAttribute('aria-label')).toBe('AI 模型筛选与工具');
+  const refresh = toolbar.querySelector('[data-testid="action-refresh-toolbar"]');
+  const grid = toolbar.querySelector('[data-testid="view-grid"]');
+  const create = toolbar.querySelector('[data-testid="action-new-resource"]');
+  expect(refresh).not.toBeNull();
+  expect(grid).not.toBeNull();
+  expect(create).not.toBeNull();
+  expect(toolbar.querySelector('[data-testid="action-refresh-resources"]')).toBeNull();
+  expect(grid?.getAttribute('aria-label')).toBe('卡片视图');
+  expect(create?.getAttribute('aria-label')).toBe('新建 AI 模型');
+  expect(
+    refresh!.compareDocumentPosition(grid!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    '刷新在视图切换之前',
+  ).toBeTruthy();
+  expect(
+    grid!.compareDocumentPosition(create!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    '视图切换在新建之前',
+  ).toBeTruthy();
+}
+
+function bodyElement<T extends Element = HTMLElement>(testId: string): T | null {
+  return container.ownerDocument.querySelector<T>(`[data-testid="${testId}"]`);
+}
+
+async function click(target: Element): Promise<void> {
+  await act(async () => {
+    target.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  });
+  await flush();
+}
+
+async function setInput(input: HTMLInputElement, value: string): Promise<void> {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  await act(async () => {
+    setter?.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await flush();
+}
+
+function cardIds(): string[] {
+  return Array.from(container.querySelectorAll('[data-testid^="ai-cluster-card-"]')).map(
+    (node) => node.getAttribute('data-testid') ?? '',
+  );
+}
+
+beforeEach(() => {
+  desktopMatches = true;
+  lastPath = '';
+  vi.spyOn(window, 'matchMedia').mockImplementation((query: string) =>
+    mediaQueryList(query, query === '(min-width: 900px)' ? desktopMatches : false),
+  );
+  apiMocks.createResource.mockReset();
+  toastMocks.success.mockReset();
+  toastMocks.error.mockReset();
+  toastMocks.warn.mockReset();
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(async () => {
+    root.unmount();
+  });
+  container.remove();
+  container.ownerDocument.body
+    .querySelectorAll('[data-testid="dialog-new-ai-cluster"]')
+    .forEach((node) => node.parentElement?.remove());
+});
+
+describe('AiModelsView · AI 模型卡片', () => {
+  it('展示模型名、base host、模型数、类型 chips、Key 与更新时间', async () => {
+    await renderView({ resources: [clusterA] });
+    const card = element('ai-cluster-card-11');
+    expect(card.tagName).toBe('ARTICLE');
+    expect(card.getAttribute('aria-label')).toBe('demo-cluster AI 模型');
+    expect(card.textContent).toContain('demo-cluster');
+    expect(card.textContent).toContain('AI 模型');
+    expect(card.textContent).toContain('api.example.com/v1');
+    expect(card.textContent).toContain('2 个模型（1 启用） · 3 个对外名');
+    expect(card.textContent).toContain('对话');
+    expect(card.textContent).toContain('向量');
+    expect(card.textContent).toContain('密钥已配置');
+    expect(card.textContent).toContain('更新');
+    expect(element('ai-clusters-grid')).toBeTruthy();
+    expectSharedGridClass(query('ai-clusters-grid'));
+    expect(container.textContent).toContain('1 个模型');
+    const heading = container.querySelector('h1');
+    expect(heading?.textContent).toBe('AI 模型');
+    expect(container.textContent).not.toContain('AI 集群');
+    // 页头不再有计数/摘要胶囊，摘要只在工具栏展示结果数。
+    expect(container.querySelector('.sd-scene-pill')).toBeNull();
+  });
+
+  it('类型导航常驻显示全部类型计数（未就绪段用 —）', async () => {
+    await renderView({ resources: [clusterA] });
+    expect(chipText('filter-all')).toBe('全部2');
+    expect(chipText('filter-rules')).toBe('规则—');
+    expect(chipText('filter-ai_model')).toBe('AI 模型2');
+    expect(chipText('filter-subscriptions')).toBe('代理订阅0');
+    expect(chipText('filter-mcp')).toBe('MCP3');
+  });
+
+  it('未配置密钥与无需鉴权的 Key 文案', async () => {
+    const noKey = resource({ id: 21, name: '无 Key 模型', ai: ai({ hasKey: false }) });
+    const noAuth = resource({
+      id: 22,
+      name: '免鉴权模型',
+      ai: ai({ hasKey: true, auth: 'none' }),
+    });
+    await renderView({ resources: [noKey, noAuth] });
+    expect(element('ai-cluster-card-21').textContent).toContain('未配置密钥');
+    expect(element('ai-cluster-card-22').textContent).toContain('无需鉴权');
+  });
+
+  it('搜索上游模型名时显示「匹配上游模型：…」', async () => {
+    await renderView({ resources: [clusterA, clusterB], initialQuery: 'embedding-3' });
+    expect(cardIds()).toEqual(['ai-cluster-card-11']);
+    expect(element('ai-cluster-card-11').textContent).toContain(
+      '匹配上游模型：text-embedding-3-large',
+    );
+    expect(container.textContent).toContain('1 个模型');
+  });
+
+  it('搜索对外名时显示「匹配对外名：…」', async () => {
+    await renderView({ resources: [clusterA, clusterB], initialQuery: 'gpt-4o-alias' });
+    expect(cardIds()).toEqual(['ai-cluster-card-11']);
+    expect(element('ai-cluster-card-11').textContent).toContain('匹配对外名：gpt-4o-alias');
+  });
+});
+
+describe('AiModelsView · 筛选与搜索', () => {
+  it('类型筛选按集群内模型类型（含停用行）保留集群', async () => {
+    await renderView({ resources: [clusterA, clusterB] });
+    expect(cardIds()).toHaveLength(2);
+    await click(element('filter-ai-type-embedding'));
+    expect(cardIds()).toEqual(['ai-cluster-card-11']);
+    expect(container.textContent).toContain('1 个模型');
+    await click(element('filter-ai-type-all'));
+    expect(cardIds()).toHaveLength(2);
+  });
+
+  it('启用状态筛选只保留停用集群', async () => {
+    await renderView({ resources: [clusterA, clusterB] });
+    await click(element('filter-ai-enabled-off'));
+    expect(cardIds()).toEqual(['ai-cluster-card-12']);
+    await click(element('filter-ai-enabled-on'));
+    expect(cardIds()).toEqual(['ai-cluster-card-11']);
+  });
+
+  it('搜索上游模型名/对外名并更新结果计数', async () => {
+    await renderView({ resources: [clusterA, clusterB] });
+    const search = container.querySelector<HTMLInputElement>('#ai-cluster-search');
+    expect(search).not.toBeNull();
+    await setInput(search as HTMLInputElement, 'gpt-4o-2024');
+    await flush(260);
+    await waitFor(() => cardIds().length === 1, '搜索结果');
+    expect(cardIds()).toEqual(['ai-cluster-card-11']);
+    expect(container.textContent).toContain('匹配上游模型：gpt-4o-2024');
+    expect(container.textContent).toContain('1 个模型');
+    await setInput(search as HTMLInputElement, 'glm-4.6');
+    await flush(260);
+    await waitFor(
+      () => cardIds().length === 1 && cardIds()[0] === 'ai-cluster-card-12',
+      '对外名搜索',
+    );
+    expect(container.textContent).toContain('匹配对外名：glm-4.6');
+  });
+
+  it('清除筛选留在 AI 模型页并恢复全部模型', async () => {
+    const onClearFilters = vi.fn();
+    await renderView({ resources: [clusterA, clusterB], initialType: 'image', onClearFilters });
+    expect(container.textContent).toContain('没有匹配的结果。');
+    await click(element('action-clear-ai-filters'));
+    expect(onClearFilters).toHaveBeenCalledTimes(1);
+    expect(cardIds()).toHaveLength(2);
+    expect(lastPath).toBe('/ai-models');
+  });
+});
+
+describe('AiModelsView · 空/错/加载态', () => {
+  it('无任何 AI 模型时显示空态，空态不放开建按钮', async () => {
+    await renderView({ resources: [] });
+    const empty = element('state-empty');
+    expect(empty.textContent).toContain('还没有 AI 模型。');
+    expect(empty.textContent).toContain('点击右上角 + 新建 AI 模型，配置上游地址与密钥。');
+    expect(query('action-new-ai-cluster-empty')).toBeNull();
+    expect(query('action-new-resource')).not.toBeNull();
+  });
+
+  it('只有非 AI 资源时同样进入空态', async () => {
+    const raw = resource({ id: 90, kind: 'raw', name: '普通资源', ai: null });
+    await renderView({ resources: [raw] });
+    expect(element('state-empty').textContent).toContain('还没有 AI 模型。');
+    expect(query('ai-cluster-card-90')).toBeNull();
+  });
+
+  it('筛选无结果显示「没有匹配的结果。」与清除筛选', async () => {
+    await renderView({ resources: [clusterA], initialQuery: 'not-found-keyword' });
+    expect(element('state-empty').textContent).toContain('没有匹配的结果。');
+    expect(element('state-empty').textContent).not.toContain('还没有 AI 模型。');
+    expect(element('action-clear-ai-filters').textContent).toContain('清除筛选');
+  });
+
+  it('错误态显示「AI 模型加载失败」并可重试', async () => {
+    const onRetry = vi.fn();
+    await renderView({ resources: [], error: new Error('boom'), onRetry });
+    const state = element('state-error');
+    expect(state.textContent).toContain('AI 模型加载失败');
+    expect(state.textContent).not.toContain('AI 集群加载失败');
+    expect(state.textContent).toContain('boom');
+    const retry = Array.from(state.querySelectorAll('button')).find((node) =>
+      node.textContent?.includes('重试'),
+    );
+    expect(retry).not.toBeUndefined();
+    await click(retry as HTMLButtonElement);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('加载态显示骨架与 aria-busy', async () => {
+    await renderView({ resources: [], loading: true });
+    const loading = element('state-loading');
+    expect(loading.getAttribute('role')).toBe('status');
+    expect(loading.getAttribute('aria-busy')).toBe('true');
+    expect(loading.getAttribute('aria-label')).toBe('正在加载 AI 模型');
+    expect(loading.children).toHaveLength(6);
+    expectSharedGridClass(loading);
+    expect(container.textContent).toContain('正在加载 AI 模型');
+  });
+});
+
+describe('AiModelsView · 视图切换与新建入口', () => {
+  it('默认渲染卡片；≥900 且 view=table 时渲染表格', async () => {
+    await renderView({ resources: [clusterA], initialView: 'table' });
+    expect(query('ai-clusters-table')).not.toBeNull();
+    expect(query('ai-clusters-grid')).toBeNull();
+    const table = element('ai-clusters-table');
+    expect(table.textContent).toContain('demo-cluster');
+    expect(table.textContent).toContain('3 个对外名');
+    expect(table.textContent).toContain('模型');
+    expect(table.textContent).not.toContain('AI 集群');
+  });
+
+  it('<900 深链 view=table 仍回卡片、不渲染表格', async () => {
+    setViewport(false);
+    await renderView({ resources: [clusterA], initialView: 'table' });
+    expect(query('ai-clusters-table')).toBeNull();
+    expect(query('ai-clusters-grid')).not.toBeNull();
+    expect(query('ai-cluster-card-11')).not.toBeNull();
+  });
+
+  it('keeps refresh/view toggle/create in the search toolbar, page hero action-free', async () => {
+    await renderView({ resources: [clusterA] });
+    expectToolbarActions();
+  });
+
+  it('点击统一的新建打开新建 AI 模型对话框，只含基础信息', async () => {
+    await renderView({ resources: [clusterA] });
+    const create = element('action-new-resource');
+    expect(create.textContent).toBe('');
+    expect(create).toHaveAttribute('aria-label', '新建 AI 模型');
+    expect(create).toHaveAttribute('title', '新建 AI 模型');
+    await click(create);
+    await waitFor(() => Boolean(bodyElement('dialog-new-ai-cluster')), '新建 AI 模型对话框');
+    const dialog = bodyElement('dialog-new-ai-cluster')!;
+    expect(dialog.textContent).toContain('新建 AI 模型');
+    expect(dialog.textContent).not.toContain('新建 AI 集群');
+    expect(dialog.textContent).toContain('连接');
+    expect(dialog.textContent).toContain('名称');
+    expect(dialog.textContent).not.toContain('集群名称');
+    expect(dialog.textContent).toContain('接口地址');
+    expect(dialog.textContent).toContain('鉴权方式');
+    expect(dialog.textContent).not.toContain('首个模型');
+    expect(dialog.textContent).not.toContain('上游模型名');
+    expect(dialog.textContent).not.toContain('原始模型');
+    expect(bodyElement('field-cluster-model')).toBeNull();
+    expect(bodyElement('field-cluster-mapping')).toBeNull();
+    expect(bodyElement('field-cluster-modelType-chat')).toBeNull();
+    expect(apiMocks.createResource).not.toHaveBeenCalled();
+  });
+});
+
+async function fillAndSubmitNewModel(): Promise<Record<string, unknown>> {
+  apiMocks.createResource.mockResolvedValue({ resource: { id: 42 } });
+  await renderView({ resources: [clusterA] });
+  await click(element('action-new-resource'));
+  await waitFor(() => Boolean(bodyElement('dialog-new-ai-cluster')), '新建 AI 模型对话框');
+  await setInput(bodyElement<HTMLInputElement>('field-cluster-name')!, '空模型配置');
+  await setInput(
+    bodyElement<HTMLInputElement>('field-cluster-baseUrl')!,
+    'https://api.example.com/v1',
+  );
+  const keyInput =
+    bodyElement('field-cluster-apiKey')?.querySelector<HTMLInputElement>('input') ?? null;
+  expect(keyInput).not.toBeNull();
+  await setInput(keyInput!, 'sk-test');
+  const submit = Array.from(bodyElement('dialog-new-ai-cluster')!.querySelectorAll('button')).find(
+    (button) => button.textContent?.includes('创建并编辑'),
+  ) as HTMLButtonElement;
+  await click(submit);
+  await waitFor(() => apiMocks.createResource.mock.calls.length === 1, '创建请求');
+  return apiMocks.createResource.mock.calls[0][0] as Record<string, unknown>;
+}
+
+describe('AiModelsView · 0 模型 AI 模型与卡片 footer', () => {
+  it('创建 0 模型 AI 模型：提交基础信息后进入编辑器', async () => {
+    const payload = (await fillAndSubmitNewModel()) as {
+      name: string;
+      kind: string;
+      ai: Record<string, unknown>;
+    };
+    expect(payload.name).toBe('空模型配置');
+    expect(payload.kind).toBe('ai_model');
+    expect(payload.ai.baseUrl).toBe('https://api.example.com/v1');
+    expect(payload.ai.models).toEqual([]);
+    expect(payload.ai.model).toBe('');
+    expect(payload.ai.endpoints).toEqual([]);
+    expect(payload.ai.apiKey).toBe('sk-test');
+    await waitFor(() => lastPath === '/r/42', '进入编辑器');
+  });
+
+  it('卡片 footer 右侧删除/管理为 icon-only，管理最右', async () => {
+    await renderView({ resources: [clusterA] });
+    const right = element('card-actions-11').querySelector('.sd-card-actions-right') as HTMLElement;
+    const remove = element('action-delete-11');
+    const manage = element('action-manage-cluster-11');
+    expect(right.children).toHaveLength(2);
+    expect(right.firstElementChild).toBe(remove);
+    expect(right.lastElementChild).toBe(manage);
+    expect(manage.getAttribute('aria-label')).toBe('管理模型 demo-cluster');
+    expect(manage.getAttribute('title')).toBe('管理模型 demo-cluster');
+    expect(manage.textContent).toBe('');
+    expect(manage.querySelector('svg')?.getAttribute('class')).toContain('size-4');
+    expect(remove.getAttribute('aria-label')).toBe('删除模型 demo-cluster');
+    expect(remove.getAttribute('aria-label')).not.toContain('删除集群');
+    expect(remove.textContent).toBe('');
+  });
+});

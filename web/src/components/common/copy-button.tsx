@@ -56,6 +56,8 @@ function renderCopyButton({
   doCopy,
   onConfirm,
 }: CopyButtonRenderProps) {
+  // 复制入口图标统一 16；图标按钮与卡片操作槽同尺寸。
+  const iconSize = 'size-4';
   return (
     <>
       <Button
@@ -68,9 +70,9 @@ function renderCopyButton({
         {...buttonProps}
       >
         {copied ? (
-          <Check aria-hidden className="size-3.5 text-success" />
+          <Check aria-hidden className={`${iconSize} text-success`} />
         ) : (
-          <Copy aria-hidden className="size-3.5" />
+          <Copy aria-hidden className={iconSize} />
         )}
         {children ?? (String(size ?? 'sm').startsWith('icon') ? null : label)}
       </Button>
@@ -99,7 +101,7 @@ export function CopyButton({
   protectedLink,
   objectLabel,
   onConfirm,
-  size = 'sm',
+  size = 'md',
   variant = 'ghost',
   className,
   stopPropagation,
@@ -242,7 +244,7 @@ export function ProtectedCopyButton({
         aria-describedby={copy.disabledReason ? copy.reasonId : undefined}
         title={copy.disabledReason || props.title}
       >
-        <Copy aria-hidden className="size-3.5" />
+        <Copy aria-hidden className="size-4" />
         {iconOnly ? null : label}
       </Button>
       {hideReason ? (

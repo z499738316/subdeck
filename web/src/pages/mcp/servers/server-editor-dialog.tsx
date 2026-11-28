@@ -70,9 +70,9 @@ export function McpServerEditorDialog({
       open={open}
       onOpenChange={(next) => (next ? onOpenChange(true) : editor.requestClose())}
     >
-      <DialogContent size="lg" data-testid="dialog-mcp-editor">
+      <DialogContent size="lg" className="max-w-[640px]" data-testid="dialog-mcp-editor">
         <DialogHeader>
-          <DialogTitle>{server ? `编辑 MCP · ${server.name}` : '新建 MCP 服务器'}</DialogTitle>
+          <DialogTitle>{server ? `编辑 MCP · ${server.name}` : '新建 MCP 服务'}</DialogTitle>
           <DialogDescription>
             env/headers 加密保存且不回显；留空表示保持原值，填写才替换。slug 修改会改变公开路径。
           </DialogDescription>

@@ -37,7 +37,7 @@ function AccessLogTable({
   onPageChange: (page: number) => void;
 }) {
   return (
-    <div className="rounded-md border border-border-soft bg-surface p-3">
+    <div className="rounded-lg border border-border-soft bg-surface p-3">
       <DataTable
         columns={accessColumns}
         data={data?.items ?? []}
@@ -75,6 +75,7 @@ function AccessFiltersSection({
   stream,
   comboItems,
   patch,
+  total,
 }: {
   range: AccessRange;
   kind: (typeof KIND_VALUES)[number];
@@ -84,6 +85,7 @@ function AccessFiltersSection({
   stream: boolean;
   comboItems: AiAccessChannel[];
   patch: (changes: LogsPatch, options?: { replace?: boolean }) => void;
+  total?: number;
 }) {
   const activeCount = [
     range !== '7d',
@@ -103,6 +105,7 @@ function AccessFiltersSection({
       stream={stream}
       comboItems={comboItems}
       activeCount={activeCount}
+      total={total}
       onRange={(value) => patch({ range: value === '7d' ? null : value, page: null })}
       onKind={(value) => patch({ kind: value === 'all' ? null : value, page: null })}
       onStatus={(value) => patch({ status: value === 'all' ? null : value, page: null })}
@@ -161,6 +164,7 @@ export function AccessLogsTab() {
         stream={stream}
         comboItems={stats.data?.ai.accessChannels ?? []}
         patch={patch}
+        total={data?.total}
       />
       <AccessLogTable
         data={data}

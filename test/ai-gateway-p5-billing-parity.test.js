@@ -76,8 +76,11 @@ const CASES = [
   },
   {
     id: 'B06',
+    // 2026-11-26 契约：chat 仅支持 tokens；按次单位改用非对话类型验证
+    // 「requests」兜底（旧基线此时读资源级 pricing，语义一致）。
     pricing: { mode: 'per_unit', unit: 'requests', unitPrice: 0.05, configured: true },
     usage: {},
+    modelType: 'tts',
   },
   {
     id: 'B07',
@@ -188,8 +191,18 @@ const CASES = [
   { id: 'B16-empty', pricing: { mode: 'usage', input: 1, output: 1, configured: true }, usage: {} },
   {
     id: 'B16-unknown-unit',
+    // 2026-11-26 契约：行 unit 为空/与类型不兼容时取该行类型默认单位；
+    // 旧基线保留未知单位并记 costUnknown。当前实现按 chat 默认 tokens 计费。
     pricing: { mode: 'per_unit', unit: 'widgets', unitPrice: 1, configured: true },
     usage: { inputTokens: 10 },
+    currentOnly: {
+      cost: 0.00001,
+      billable: true,
+      costUnknown: false,
+      estimated: false,
+      unit: 'tokens',
+      unitsQuantity: 10,
+    },
   },
   {
     id: 'B16-bad-expression',
@@ -204,18 +217,54 @@ function normalizeGeneratedIds(value) {
   );
 }
 
-function resourceFor(item) {
-  return { id: 0, name: 'p5', ai: { modelType: item.modelType || 'chat', pricing: item.pricing } };
+/*
+ * 2026-11-26 契约：计费只读命中模型行 pricing；基线 39f523c 读资源级 ai.pricing。
+ * 同一份价格同时放进 row 与资源级字段，保证两侧输入等价；旧实现忽略 row。
+ */
+function rowFor(item) {
+  return {
+    model: 'p5-upstream',
+    mappings: ['p5'],
+    enabled: true,
+    type: item.modelType || 'chat',
+    endpoints: [],
+    pricing: item.pricing,
+  };
 }
 
-function compareEstimate(item) {
-  const input = {
+function resourceFor(item) {
+  return {
+    id: 0,
+    name: 'p5',
+    ai: {
+      modelType: item.modelType || 'chat',
+      pricing: item.pricing,
+      models: [rowFor(item)],
+    },
+  };
+}
+
+function estimateInput(item) {
+  return {
     resource: resourceFor(item),
+    row: rowFor(item),
     usage: item.usage,
     protocol: item.protocol,
     path: item.path,
     createdAt: item.createdAt,
   };
+}
+
+function compareEstimate(item) {
+  const input = estimateInput(item);
+  if (item.currentOnly) {
+    assert.deepEqual(
+      current.estimateRequestCost(input),
+      item.currentOnly,
+      `当前契约差异：${item.id}`,
+    );
+    return;
+  }
   assert.deepEqual(
     current.estimateRequestCost(input),
     old.estimateRequestCost(input),
@@ -244,11 +293,25 @@ const BUDGET = {
   softPercent: 80,
   hardAction: 'reject',
 };
+const RECORD_PRICING = { mode: 'per_request', request: 0.01, configured: true };
 const RECORD_RESOURCE = {
   id: 11,
   name: 'p5-model',
   modelType: 'chat',
-  ai: { pricing: { mode: 'per_request', price: 0.01, configured: true } },
+  ai: {
+    // 基线读资源级价格；当前实现按 usage.model 命中行价格。
+    pricing: RECORD_PRICING,
+    models: [
+      {
+        model: 'p5-upstream',
+        mappings: ['p5-model'],
+        enabled: true,
+        type: 'chat',
+        endpoints: [],
+        pricing: RECORD_PRICING,
+      },
+    ],
+  },
 };
 const RECORD_AGGREGATE = {
   id: 7,
@@ -268,6 +331,7 @@ function recordBoth(times, now = NOW) {
     current.recordAiUsage({
       aggregate: RECORD_AGGREGATE,
       resource: RECORD_RESOURCE,
+      model: 'p5-model',
       usage: {},
       now,
     });
@@ -308,8 +372,14 @@ after(() => {
   }
 });
 
-test('P5 协议：导出名与 39f523c 完全一致', () => {
-  assert.deepEqual(Object.keys(current.protocol).sort(), Object.keys(old.protocol).sort());
+test('P5 协议：导出名与 39f523c 完全一致（新增 aiEndpointTypeFromPath 除外）', () => {
+  const currentKeys = Object.keys(current.protocol).sort();
+  const oldKeys = Object.keys(old.protocol).sort();
+  assert.deepEqual(
+    currentKeys.filter((key) => key !== 'aiEndpointTypeFromPath'),
+    oldKeys,
+  );
+  assert.ok(currentKeys.includes('aiEndpointTypeFromPath'));
 });
 
 const ANTHROPIC_REQUESTS = [
@@ -409,13 +479,7 @@ test('P5 计费 B01-B16：金额、计费标记与未知费用零差异', () => 
     compareEstimate(item);
     if (item.expected !== undefined) {
       assert.equal(
-        current.estimateRequestCost({
-          resource: resourceFor(item),
-          usage: item.usage,
-          protocol: item.protocol,
-          path: item.path,
-          createdAt: item.createdAt,
-        }).cost,
+        current.estimateRequestCost(estimateInput(item)).cost,
         item.expected,
         `金额差异：${item.id}`,
       );

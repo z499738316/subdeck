@@ -121,8 +121,9 @@ function resolveTtsVoice({ provider, config, requestedVoice, defaultVoice }) {
 }
 
 function resolveTtsModel(ai, body, provider) {
-  const model =
-    String(ai.model || '').trim() || (typeof body?.model === 'string' ? body.model.trim() : '');
+  void body;
+  // 上游模型名只取命中行的 model（由 aiWithRowOverrides 注入），不再回退客户端 model。
+  const model = String(ai.model || '').trim();
   if ((provider === 'azure' || provider === 'minimax') && !model) {
     throw new HttpError(
       400,
@@ -136,10 +137,16 @@ function resolveTtsModel(ai, body, provider) {
 
 /**
  * 解析统一入站参数并做 provider 相关校验。
+ * effectiveAi 为命中条目的有效视图（上游映射名/行级 typeConfig），缺省用资源级配置。
  * 客户端参数错误抛 HttpError(400)；资源配置错误抛 HttpError(502)；两者都不触达上游。
  */
-export function resolveTtsRequest(resource, body) {
-  const ai = resource?.ai && typeof resource.ai === 'object' ? resource.ai : {};
+export function resolveTtsRequest(resource, body, effectiveAi = null) {
+  const ai =
+    effectiveAi && typeof effectiveAi === 'object'
+      ? effectiveAi
+      : resource?.ai && typeof resource.ai === 'object'
+        ? resource.ai
+        : {};
   const config = ttsTypeConfig(ai);
   const provider = resolveTtsProvider(ai);
 

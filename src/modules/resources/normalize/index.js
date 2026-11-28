@@ -13,7 +13,7 @@ import { RULE_TYPE_PROXY, isLegadoRuleType } from '../../../legado-rules.js';
 import { OPML_KIND } from '../../../shared/opml.js';
 import { resolveResourceSlugInput } from '../../slug/service.js';
 import { applyAiModel } from './ai-model.js';
-import { checkAccessToken, checkSourceUrl } from './checks.js';
+import { checkSourceUrl } from './checks.js';
 import { applyBookSource, applyLegadoRules, applyOpml, applyProxyRules } from './documents.js';
 import { resolveBehaviorFormat, resolveCommonFields, resolveKindAndRuleType } from './fields.js';
 import { applyTvbox } from './tvbox.js';
@@ -21,7 +21,6 @@ import { applyTvbox } from './tvbox.js';
 function applyKindBranches(state, input, existing, ctx, deps) {
   const { kind, ruleType } = state;
   if (kind === 'ai_model') applyAiModel(state, input, existing, ctx, deps);
-  if (kind !== 'ai_model') checkAccessToken(state.accessToken, ctx.errors);
   if (kind !== 'ai_model' && state.sourceUrl) checkSourceUrl(state.sourceUrl, ctx.errors);
   if (kind === 'tvbox_json' && state.content.trim()) applyTvbox(state, ctx);
   if (kind === LEGADO_BOOK_SOURCE_KIND) applyBookSource(state, ctx);

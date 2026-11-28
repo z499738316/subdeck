@@ -12,7 +12,10 @@ import { addIndexResource } from './resources.js';
  *
  * @returns {{ config: { urls: Array<{ name: string, url: string }> }, entries: Array<object>, stats: object, warnings: string[], sourceErrors: object[], sources: object[] }}
  */
-export function buildTvboxIndex(spec, { resolveResource, publicBaseUrl = '' } = {}) {
+export function buildTvboxIndex(
+  spec,
+  { resolveResource, publicBaseUrl = '', aggregate = null } = {},
+) {
   const normalized = normalizeTvboxSpec(spec);
   if (normalized.errors.length) {
     throw new HttpError(400, normalized.errors[0], {
@@ -21,7 +24,7 @@ export function buildTvboxIndex(spec, { resolveResource, publicBaseUrl = '' } = 
     });
   }
 
-  const ctx = createIndexContext(normalized, resolveResource, publicBaseUrl);
+  const ctx = createIndexContext(normalized, resolveResource, publicBaseUrl, aggregate);
   for (const id of ctx.value.customResourceIds) {
     addIndexResource(ctx, id);
   }

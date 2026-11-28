@@ -52,7 +52,7 @@ export function TokenCreateDialog({
   const state = useTokenCreateController({ open, endpoint, profiles, onCreated, onOpenChange });
   return (
     <Dialog open={open} onOpenChange={(next) => !state.mutation.isPending && onOpenChange(next)}>
-      <DialogContent size="md" data-testid="dialog-mcp-token-create">
+      <DialogContent size="md" className="max-w-[640px]" data-testid="dialog-mcp-token-create">
         <DialogHeader>
           <DialogTitle>新建 MCP Token</DialogTitle>
           <DialogDescription>

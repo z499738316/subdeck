@@ -4,7 +4,7 @@ const RESOURCE_KIND_LABELS: Record<string, string> = {
   rules: '规则',
   tvbox_json: 'TVBox',
   legado_book_source: '书源',
-  opml: '订阅清单',
+  opml: 'OPML',
   raw: '通用',
   ai_model: 'AI 模型',
 };
@@ -19,19 +19,21 @@ const AGGREGATE_KIND_LABELS: Record<string, string> = {
   substore: '代理订阅',
   rules: '规则',
   tvbox: 'TVBox',
-  ai: 'AI 网关',
+  ai: 'AI 聚合',
   book_source: '书源',
+  file: '文件',
   profile: '整包配置',
 };
 
 export function TypeBadge({
   code,
   label,
-  mono = true,
+  mono,
   className,
 }: {
   code?: string;
   label?: string;
+  /** 兼容保留：2.6.0 类型徽标统一中文，不再用大写 mono 代码。 */
   mono?: boolean;
   className?: string;
 }) {
@@ -40,8 +42,8 @@ export function TypeBadge({
   return (
     <span
       className={cn(
-        'inline-flex items-center rounded-xs border border-border-strong bg-surface-sunken px-1.5 py-0.5 text-meta text-text-soft',
-        mono && 'font-mono uppercase tracking-label',
+        'inline-flex h-7 items-center rounded-xs border border-border-strong bg-surface-sunken px-2 text-hint text-text-soft',
+        mono && 'font-mono',
         className,
       )}
       title={code}

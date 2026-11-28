@@ -24,7 +24,7 @@ const resources = [
 ];
 
 describe('buildFilterCounts', () => {
-  it('counts resources, subscriptions and MCP separately', () => {
+  it('counts resources, subscriptions and MCP; all includes MCP', () => {
     const counts = buildFilterCounts({
       resources,
       resourceFailed: false,
@@ -32,7 +32,7 @@ describe('buildFilterCounts', () => {
       mcpTotal: 3,
     });
     expect(counts).toMatchObject({
-      all: 8,
+      all: 11,
       rules: 1,
       ai_model: 1,
       raw: 1,
@@ -55,7 +55,7 @@ describe('buildFilterCounts', () => {
     expect(counts.mcp).toBe(3);
   });
 
-  it('shows a dash for all and subscriptions when checks are unavailable', () => {
+  it('shows a dash for all when any segment (subscriptions or MCP) is unavailable', () => {
     const counts = buildFilterCounts({
       resources,
       resourceFailed: false,
@@ -66,6 +66,19 @@ describe('buildFilterCounts', () => {
     expect(counts.subscriptions).toBe('—');
     expect(counts.mcp).toBe('—');
     expect(counts.rules).toBe(1);
+  });
+
+  it('does not block rules counts when only MCP is unavailable', () => {
+    const counts = buildFilterCounts({
+      resources,
+      resourceFailed: false,
+      subscriptionTotal: 5,
+      mcpTotal: null,
+    });
+    expect(counts.all).toBe('—');
+    expect(counts.mcp).toBe('—');
+    expect(counts.rules).toBe(1);
+    expect(counts.subscriptions).toBe(5);
   });
 });
 

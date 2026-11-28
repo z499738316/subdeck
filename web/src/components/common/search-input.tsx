@@ -36,9 +36,9 @@ function renderClearButton({
         onChange('');
         onClear?.();
       }}
-      className="absolute right-1 top-1/2 inline-flex size-8 -translate-y-1/2 items-center justify-center rounded-xs text-dim hover:bg-surface-hover hover:text-text max-lg:size-9"
+      className="absolute right-1 top-1/2 inline-flex size-9 -translate-y-1/2 items-center justify-center rounded-xs text-dim hover:bg-surface-hover hover:text-text max-lg:size-10"
     >
-      <X aria-hidden className="size-3.5" />
+      <X aria-hidden className="size-4" />
     </button>
   );
 }
@@ -75,7 +75,7 @@ export function SearchInput({
     <div className={cn('relative min-w-[180px] flex-1', className)}>
       <Search
         aria-hidden
-        className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-dim"
+        className="pointer-events-none absolute left-3 top-1/2 size-[18px] -translate-y-1/2 text-dim"
       />
       <label htmlFor={id} className="sr-only">
         {label || placeholder}
@@ -87,7 +87,7 @@ export function SearchInput({
         value={draft}
         placeholder={placeholder}
         onChange={(event) => setDraft(event.target.value)}
-        className="pl-8 pr-8"
+        className="h-10 pl-10 pr-11 max-lg:h-11"
       />
       {draft ? renderClearButton({ setDraft, lastPushed, onChange, onClear }) : null}
     </div>

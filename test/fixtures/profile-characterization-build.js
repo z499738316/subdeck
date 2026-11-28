@@ -3,9 +3,16 @@
  * 每个用例：{ id, aggregate, options }；所有启用订阅都已预建固定 slug 的隐藏链接，
  * 输出逐字节确定。无隐藏链接的 createLinks 路径不在这里，由测试文件单独占位比对。
  */
-import { SUB } from './profile-characterization.js';
+import { SUB, TOKENS } from './profile-characterization.js';
 
 const BASE = 'https://deck.example';
+
+/*
+ * 发布口径收口后，profile 的 rule-provider 使用 profile 自身 slug + token；
+ * 预览/特征用例的聚合对象需要携带稳定身份，否则生成器无法给出 provider 路径。
+ * 这里固定一个合成 slug 与假 token，保证输出逐字节确定。
+ */
+export const PROFILE_SCOPE = { slug: 'char-profile', accessToken: TOKENS.ruleAgg };
 
 function typicalConfig() {
   return {
@@ -258,6 +265,11 @@ function commentCases() {
   return list;
 }
 
+function withProfileScope(item) {
+  if (!item.aggregate) return item;
+  return { ...item, aggregate: { ...item.aggregate, ...PROFILE_SCOPE } };
+}
+
 export const BUILD_CASES = [
   ...typicalCases(),
   ...rawConfigCases(),
@@ -267,4 +279,4 @@ export const BUILD_CASES = [
   ...policyCases(),
   ...namingCases(),
   ...commentCases(),
-];
+].map(withProfileScope);

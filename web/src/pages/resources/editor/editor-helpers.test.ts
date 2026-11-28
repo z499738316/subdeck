@@ -8,13 +8,10 @@ import {
   type VersionDiffPayload,
 } from './version-diff';
 import {
-  copyAbsoluteUrl,
   errorMessageOf,
   extensionForRuleFormat,
-  filenameFromPath,
+  filenameForResource,
   languageForResource,
-  protectedAbsoluteUrl,
-  publicAbsoluteUrl,
 } from './editor-utils';
 import { runDurationMs, runProgress, runScopeLabel, runStatusLabel } from './tvbox/types';
 import { rateLimitLabel, statusTone, summaryStats } from './book-source/types';
@@ -42,7 +39,6 @@ function detail(partial: Partial<ResourceDetail> = {}): ResourceDetail {
     revision: 1,
     createdAt: '',
     updatedAt: '',
-    publicPath: '/raw/demo.txt',
     stats: {},
     ...partial,
   };
@@ -97,32 +93,17 @@ describe('编辑器工具', () => {
     expect(extensionForRuleFormat('mihomo-text')).toBe('list');
   });
 
-  it('文件名解析去掉查询串并回退', () => {
-    expect(filenameFromPath('/rules/proxy/demo.sing-box.json?strategy=REJECT', 'fallback')).toBe(
-      'demo.sing-box.json',
+  it('下载文件名用 slug/名称 + 格式后缀，不读公开路径', () => {
+    expect(filenameForResource(detail({ kind: 'opml' }))).toBe('demo.xml');
+    expect(filenameForResource(detail({ kind: 'tvbox_json' }))).toBe('demo.json');
+    expect(filenameForResource(detail({ kind: 'legado_book_source' }))).toBe('demo.json');
+    expect(filenameForResource(detail({ kind: 'ai_model' }))).toBe('demo.json');
+    expect(filenameForResource(detail({ kind: 'rules', format: 'yaml' }))).toBe('demo.yaml');
+    expect(filenameForResource(detail({ kind: 'rules', format: 'text' }))).toBe('demo.txt');
+    expect(filenameForResource(detail({ kind: 'raw' }))).toBe('demo.txt');
+    expect(filenameForResource(detail({ slug: '', name: '未命名资源', kind: 'raw' }))).toBe(
+      '未命名资源.txt',
     );
-    expect(filenameFromPath('/rules/proxy/', 'fallback')).toBe('fallback');
-    expect(filenameFromPath('/rules/proxy/demo', 'fallback')).toBe('fallback');
-  });
-
-  it('公开与受保护链接：token 只在复制时拼接并编码', () => {
-    const origin = window.location.origin;
-    expect(publicAbsoluteUrl('/raw/demo.txt')).toBe(`${origin}/raw/demo.txt`);
-    const plain = protectedAbsoluteUrl('/raw/demo.txt', 'a b');
-    expect(plain).toBe(`${origin}/raw/demo.txt?token=a%20b`);
-    const withQuery = protectedAbsoluteUrl('/rules/proxy/demo.adguard.txt?strategy=REJECT', 'tok');
-    expect(withQuery).toBe(`${origin}/rules/proxy/demo.adguard.txt?strategy=REJECT&token=tok`);
-    expect(protectedAbsoluteUrl('/raw/demo.txt', null)).toBe('');
-  });
-
-  it('复制地址：无 token 时复制公开地址，不返回空串（P2-1）', () => {
-    const origin = window.location.origin;
-    expect(copyAbsoluteUrl('/raw/demo.txt', null)).toBe(`${origin}/raw/demo.txt`);
-    expect(copyAbsoluteUrl('/rules/proxy/demo.adguard.txt?strategy=REJECT', null)).toBe(
-      `${origin}/rules/proxy/demo.adguard.txt?strategy=REJECT`,
-    );
-    expect(copyAbsoluteUrl('/raw/demo.txt', 'tok')).toBe(`${origin}/raw/demo.txt?token=tok`);
-    expect(copyAbsoluteUrl('/raw/demo.txt', null)).not.toContain('token=');
   });
 
   it('errorMessageOf 兜底', () => {

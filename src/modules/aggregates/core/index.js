@@ -8,6 +8,7 @@ export {
   DEFAULT_RULES_AGGREGATE_CONFIG,
   normalizeAggregateInput,
   normalizeAiStrategy,
+  buildFileAggregateContent,
   buildRulesAggregateContent,
   renderAggregateContent,
 } from './shared-deps.js';

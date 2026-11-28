@@ -14,7 +14,10 @@ export function LogsPager({
   onPageChange: (page: number) => void;
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2" data-testid="logs-pager">
+    <div
+      className="flex min-h-14 flex-wrap items-center justify-between gap-2"
+      data-testid="logs-pager"
+    >
       <span className="text-meta text-muted">
         共 {formatNumber(total)} 条{pageCount > 1 ? ` · 第 ${page}/${pageCount} 页` : ''}
       </span>
@@ -22,7 +25,7 @@ export function LogsPager({
         <div className="flex items-center gap-1">
           <Button
             variant="secondary"
-            size="sm"
+            size="lg"
             onClick={() => onPageChange(page - 1)}
             disabled={page <= 1}
             aria-label="上一页"
@@ -32,7 +35,7 @@ export function LogsPager({
           </Button>
           <Button
             variant="secondary"
-            size="sm"
+            size="lg"
             onClick={() => onPageChange(page + 1)}
             disabled={page >= pageCount}
             aria-label="下一页"

@@ -10,7 +10,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { SceneHeader } from '@/components/effects/scene-header';
+import { PageHeader } from '@/components/common/page-header';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AccessLogsTab } from './access-logs-tab';
 import { AiUsageTab } from './ai-tab';
@@ -22,36 +22,31 @@ import { useLogsSearch, type LogsSearch } from './logs-url';
 import { NotificationLogsTab } from './notification-logs-tab';
 import { TrafficTab } from './traffic-tab';
 
-const TAB_META: { value: LogTab; index: string; label: string; icon: React.ReactNode }[] = [
+const TAB_META: { value: LogTab; label: string; icon: React.ReactNode }[] = [
   {
     value: 'traffic',
-    index: '01',
-    label: '流量统计',
-    icon: <Activity aria-hidden className="size-3.5" />,
+    label: '流量',
+    icon: <Activity aria-hidden className="size-[18px]" />,
   },
   {
     value: 'ai',
-    index: '02',
-    label: 'AI 消耗',
-    icon: <Sparkles aria-hidden className="size-3.5" />,
+    label: 'AI 用量',
+    icon: <Sparkles aria-hidden className="size-[18px]" />,
   },
   {
     value: 'access',
-    index: '03',
     label: '访问日志',
-    icon: <ScrollText aria-hidden className="size-3.5" />,
+    icon: <ScrollText aria-hidden className="size-[18px]" />,
   },
   {
     value: 'audit',
-    index: '04',
     label: '操作日志',
-    icon: <ShieldCheck aria-hidden className="size-3.5" />,
+    icon: <ShieldCheck aria-hidden className="size-[18px]" />,
   },
   {
     value: 'notify',
-    index: '05',
     label: '通知记录',
-    icon: <Bell aria-hidden className="size-3.5" />,
+    icon: <Bell aria-hidden className="size-[18px]" />,
   },
 ];
 
@@ -75,19 +70,20 @@ function LogsHeaderActions({
 }) {
   return (
     <>
-      <Button variant="secondary" onClick={onSettings}>
-        <SlidersHorizontal aria-hidden className="size-3.5" />
+      <Button variant="secondary" size="lg" onClick={onSettings}>
+        <SlidersHorizontal aria-hidden className="size-4" />
         日志设置
       </Button>
       <Button
         variant="secondary"
+        size="lg"
         onClick={onRefresh}
         disabled={fetching > 0}
         loading={fetching > 0}
         loadingLabel="刷新中"
         data-testid="logs-refresh"
       >
-        <RefreshCw aria-hidden className="size-3.5" />
+        <RefreshCw aria-hidden className="size-4" />
         刷新
       </Button>
     </>
@@ -105,10 +101,9 @@ function logsTabs({
 }) {
   return (
     <Tabs value={tab} onValueChange={(value) => patch(tabPatch(value as LogTab))}>
-      <TabsList aria-label="统计与日志分区">
+      <TabsList aria-label="统计与日志分区" className="h-11">
         {TAB_META.map((item) => (
           <TabsTrigger key={item.value} value={item.value} data-testid={`logs-tab-${item.value}`}>
-            <span className="font-mono text-meta text-dim">{item.index}</span>
             {item.icon}
             {item.label}
           </TabsTrigger>
@@ -155,12 +150,9 @@ export default function LogsPage() {
 
   return (
     <div className="flex flex-col" data-testid="page-logs">
-      <SceneHeader
-        variant="compact"
-        index="05"
-        eyebrow="统计与日志"
+      <PageHeader
         title="统计与日志"
-        description="公开入口流量、AI 消耗、访问与操作记录，统一在订阅控制台里查看。"
+        description="流量、AI 用量与访问/操作日志。"
         actions={
           <LogsHeaderActions
             fetching={fetching}

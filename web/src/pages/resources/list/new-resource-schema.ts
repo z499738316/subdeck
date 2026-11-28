@@ -1,12 +1,6 @@
 import { z } from 'zod';
 import type { JsonObject } from '@/lib/api-types';
-import {
-  AI_MODEL_ENDPOINTS,
-  AI_MODEL_TYPES,
-  AI_TTS_PROVIDERS,
-  CHAT_ENDPOINT_OPTIONS,
-  templateFor,
-} from './constants';
+import { templateFor } from './constants';
 
 const CREATE_KINDS = [
   'rules',
@@ -17,8 +11,8 @@ const CREATE_KINDS = [
   'raw',
 ] as const;
 const RULE_TYPES = ['proxy', 'replace', 'toc'] as const;
-const THINKING_POLICIES = ['auto', 'always', 'never'] as const;
-const CHAT_ENDPOINT_TYPES = CHAT_ENDPOINT_OPTIONS.map((item) => item.type);
+const RULE_BEHAVIORS = ['classical', 'domain', 'ipcidr'] as const;
+const RULE_FORMATS = ['text', 'yaml'] as const;
 
 function isHttpUrl(value: string): boolean {
   try {
@@ -41,28 +35,18 @@ export const newResourceSchema = z
   .object({
     kind: z.enum(CREATE_KINDS),
     ruleType: z.enum(RULE_TYPES),
+    behavior: z.enum(RULE_BEHAVIORS),
+    format: z.enum(RULE_FORMATS),
     name: z.string().trim().min(1, '请填写名称').max(80, '名称不能超过 80 个字符'),
     sourceUrl: optionalSource,
-    modelType: z.enum(AI_MODEL_TYPES),
-    model: z.string().trim().max(200, '模型名称不能超过 200 个字符'),
-    endpointType: z.enum(CHAT_ENDPOINT_TYPES as [string, ...string[]]),
     baseUrl: z.string().trim().max(2048, '接口地址过长'),
-    apiKey: z.string().max(4096, 'API Key 不能超过 4096 个字符'),
+    apiKey: z.string().max(4096, '密钥不能超过 4096 个字符'),
     noAuth: z.boolean(),
-    allowPrivate: z.boolean(),
-    thinkingPolicy: z.enum(THINKING_POLICIES),
-    ttsProvider: z.enum(AI_TTS_PROVIDERS),
-    ttsVoice: z.string().trim().max(128, '默认音色不能超过 128 个字符'),
   })
   .superRefine((value, ctx) => {
     if (value.kind !== 'ai_model') return;
-    if (!value.model) {
-      ctx.addIssue({ code: 'custom', path: ['model'], message: '请填写模型名称' });
-    }
     if (!value.baseUrl) {
-      if (value.modelType !== 'tts' || value.ttsProvider === 'azure') {
-        ctx.addIssue({ code: 'custom', path: ['baseUrl'], message: '请填写接口地址' });
-      }
+      ctx.addIssue({ code: 'custom', path: ['baseUrl'], message: '请填写接口地址' });
     } else if (!isHttpUrl(value.baseUrl)) {
       ctx.addIssue({
         code: 'custom',
@@ -74,7 +58,7 @@ export const newResourceSchema = z
       ctx.addIssue({
         code: 'custom',
         path: ['apiKey'],
-        message: '请填写 API Key，或勾选「上游不需要鉴权」',
+        message: '请填写密钥，或勾选「上游不需要鉴权」',
       });
     }
   });
@@ -84,55 +68,28 @@ export type NewResourceValues = z.infer<typeof newResourceSchema>;
 export const NEW_RESOURCE_DEFAULTS: NewResourceValues = {
   kind: 'rules',
   ruleType: 'proxy',
+  behavior: 'classical',
+  format: 'text',
   name: '',
   sourceUrl: '',
-  modelType: 'chat',
-  model: '',
-  endpointType: 'anthropic',
   baseUrl: '',
   apiKey: '',
   noAuth: false,
-  allowPrivate: false,
-  thinkingPolicy: 'auto',
-  ttsProvider: 'openai',
-  ttsVoice: '',
 };
-
-const CHAT_ENDPOINT_PATHS: Record<string, string> = {
-  anthropic: '/v1/messages',
-  openai: '/v1/chat/completions',
-  'openai-response': '/v1/responses',
-  'openai-response-compact': '/v1/responses/compact',
-};
-
-export function endpointForValues(values: NewResourceValues): JsonObject {
-  const type =
-    values.modelType === 'chat' ? values.endpointType : AI_MODEL_ENDPOINTS[values.modelType].type;
-  const path =
-    values.modelType === 'chat'
-      ? CHAT_ENDPOINT_PATHS[type] || '/v1/messages'
-      : AI_MODEL_ENDPOINTS[values.modelType].path;
-  return { type, path, method: 'POST' };
-}
 
 function aiPayload(values: NewResourceValues): JsonObject {
   const ai: JsonObject = {
-    modelType: values.modelType,
-    model: values.model.trim(),
+    // 新建只落基础信息：0 模型集群，模型/映射/端点/价格由编辑器补。
+    modelType: 'chat',
+    model: '',
     baseUrl: values.baseUrl.trim(),
-    endpoints: [endpointForValues(values)],
+    endpoints: [],
+    models: [],
     auth: values.noAuth ? 'none' : 'auto',
-    allowPrivate: values.allowPrivate,
-    thinkingPolicy: values.modelType === 'chat' ? values.thinkingPolicy : 'auto',
     capabilities: [],
     limits: {},
   };
-  if (values.kind === 'ai_model' && !values.noAuth) ai.apiKey = values.apiKey.trim();
-  if (values.modelType === 'tts') {
-    ai.typeConfig = values.ttsVoice.trim()
-      ? { provider: values.ttsProvider, defaultVoice: values.ttsVoice.trim() }
-      : { provider: values.ttsProvider };
-  }
+  if (!values.noAuth) ai.apiKey = values.apiKey.trim();
   return ai;
 }
 
@@ -141,10 +98,13 @@ export function buildCreateInput(values: NewResourceValues, importedContent?: st
     return { name: values.name.trim(), kind: 'ai_model', enabled: true, ai: aiPayload(values) };
   }
   const hideSource = values.kind === 'opml';
+  const proxy = values.kind === 'rules' && values.ruleType === 'proxy';
   return {
     name: values.name.trim(),
     kind: values.kind,
     ruleType: values.kind === 'rules' ? values.ruleType : '',
+    behavior: proxy ? values.behavior : 'classical',
+    format: proxy ? values.format : 'text',
     content: importedContent ?? templateFor(values.kind, values.ruleType),
     sourceUrl: hideSource ? '' : values.sourceUrl.trim(),
     description: '',

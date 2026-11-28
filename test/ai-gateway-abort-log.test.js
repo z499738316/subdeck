@@ -728,6 +728,13 @@ function addAiResource({ modelType, protocol = 'anthropic', endpoints } = {}) {
       ...(modelType ? { modelType } : {}),
       baseUrl: 'https://1.1.1.1',
       model: `abort-model-${resourceSeq}`,
+      models: [
+        {
+          model: `abort-model-${resourceSeq}`,
+          mappings: [`abort-model-${resourceSeq}`, 'client-model'],
+          type: modelType || 'chat',
+        },
+      ],
       auth: protocol === 'openai' ? 'bearer' : 'x-api-key',
       allowPrivate: false,
     },
@@ -814,7 +821,7 @@ test('里程碑接线：count_tokens 候选上下文与上游状态', async () =
   );
   assert.equal(res.statusCode, 200);
   assert.equal(candidates.length, 1);
-  assert.equal(candidates[0].model, resource.ai.model);
+  assert.equal(candidates[0].model, 'client-model');
   assert.equal(candidates[0].endpointType, 'anthropic');
   assert.equal(candidates[0].includeEndpointType, false);
   const snapshot = tracker.snapshot();
@@ -831,13 +838,13 @@ test('里程碑接线：非对话入口（embeddings）候选与状态', async (
     modelType: 'embedding',
     endpoints: [{ type: 'embeddings', path: '/v1/embeddings', method: 'POST' }],
   });
-  const aggregate = aiAggregate([resource.id], { failover: false });
+  const aggregate = aiAggregate([resource.id], { failover: false, scene: 'embedding' });
   globalThis.fetch = async () => jsonResponse({ data: [], usage: { prompt_tokens: 2 } });
   const candidates = [];
   const tracker = createAbortTracker({ onCandidate: (candidate) => candidates.push(candidate) });
   await runWithAbortTracker(tracker, () =>
     requestNonChatWithFailover(aggregate, {
-      model: 'embed-model',
+      model: '',
       modelTypes: ['embedding'],
       endpointType: 'embeddings',
       entryLabel: '向量',

@@ -1,10 +1,26 @@
 import type { ColumnDef } from '@tanstack/react-table';
 import { Link } from 'react-router-dom';
-import { BarChart3, MoreHorizontal, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import {
+  BarChart3,
+  BookOpen,
+  Cpu,
+  FileCode2,
+  FileText,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Rss,
+  Trash2,
+  Tv,
+  type LucideIcon,
+} from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { CardIconAction } from '@/components/common/card-frame';
 import { DataTable, type dataTableFeatures } from '@/components/common/data-table';
-import { StatusLamp } from '@/components/common/status-lamp';
+import { IconPod, type IconPodKind } from '@/components/common/icon-pod';
+import { StatusChip } from '@/components/common/status-chip';
 import { TypeBadge } from '@/components/common/type-badge';
 import {
   DropdownMenu,
@@ -19,6 +35,47 @@ import { aiDisplayPath, formatResourceStats, kindCode, updatedText } from './res
 
 type ResourceColumn = ColumnDef<typeof dataTableFeatures, Resource>;
 
+function TableRowMenu({
+  resource,
+  handlers,
+}: {
+  resource: Resource;
+  handlers: ResourceCardHandlers;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="icon-sm" variant="ghost" aria-label={`更多操作：${resource.name}`}>
+          <MoreHorizontal aria-hidden className="size-4" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem onSelect={() => handlers.onToggle(resource)}>
+          {resource.enabled ? '停用资源' : '启用资源'}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => handlers.onDuplicate(resource)}>
+          <Plus aria-hidden className="size-3.5" />
+          创建副本
+        </DropdownMenuItem>
+        {resource.sourceUrl ? (
+          <DropdownMenuItem onSelect={() => handlers.onSync(resource)}>
+            <RefreshCw aria-hidden className="size-3.5" />
+            从来源更新
+          </DropdownMenuItem>
+        ) : null}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          className="text-danger focus:bg-danger-soft focus:text-danger"
+          onSelect={() => handlers.onDelete(resource)}
+        >
+          <Trash2 aria-hidden className="size-3.5" />
+          删除资源
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 function TableRowActions({
   resource,
   handlers,
@@ -29,72 +86,54 @@ function TableRowActions({
   return (
     <div className="flex items-center justify-end gap-1">
       {resource.kind === 'ai_model' ? (
-        <Button
-          size="sm"
-          variant="ghost"
+        <CardIconAction
+          label={`查看 ${resource.name} 的可用性`}
+          hint="可用性"
+          icon={BarChart3}
           onClick={() => handlers.onAvailability(resource)}
-          aria-label={`查看 ${resource.name} 的可用性`}
-        >
-          <BarChart3 aria-hidden className="size-3.5" />
-          可用性
-        </Button>
+        />
       ) : null}
-      <Button size="sm" variant="ghost" asChild>
-        <Link to={`/r/${resource.id}`} aria-label={`编辑 ${resource.name}`}>
-          <Pencil aria-hidden className="size-3.5" />
-          编辑
-        </Link>
-      </Button>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button size="icon-sm" variant="ghost" aria-label={`更多操作：${resource.name}`}>
-            <MoreHorizontal aria-hidden className="size-4" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem onSelect={() => handlers.onAccess(resource)}>接入</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => handlers.onToggle(resource)}>
-            {resource.enabled ? '停用资源' : '启用资源'}
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => handlers.onDuplicate(resource)}>
-            <Plus aria-hidden className="size-3.5" />
-            创建副本
-          </DropdownMenuItem>
-          {resource.sourceUrl ? (
-            <DropdownMenuItem onSelect={() => handlers.onSync(resource)}>
-              <RefreshCw aria-hidden className="size-3.5" />
-              从来源更新
-            </DropdownMenuItem>
-          ) : null}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            className="text-danger focus:bg-danger-soft focus:text-danger"
-            onSelect={() => handlers.onDelete(resource)}
-          >
-            <Trash2 aria-hidden className="size-3.5" />
-            删除资源
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <CardIconAction
+        label={`编辑 ${resource.name}`}
+        icon={Pencil}
+        to={`/r/${resource.id}`}
+        variant="secondary"
+      />
+      <TableRowMenu resource={resource} handlers={handlers} />
     </div>
   );
 }
 
+const TABLE_ICONS: Record<string, { icon: LucideIcon; kind: IconPodKind }> = {
+  rules: { icon: FileCode2, kind: 'rules' },
+  tvbox_json: { icon: Tv, kind: 'tvbox' },
+  legado_book_source: { icon: BookOpen, kind: 'book-source' },
+  opml: { icon: Rss, kind: 'file' },
+  raw: { icon: FileText, kind: 'file' },
+  ai_model: { icon: Cpu, kind: 'ai' },
+};
+
 function nameColumn(): ResourceColumn {
   return {
     header: '名称',
-    meta: { mobileLabel: '名称', className: 'w-[14%]', skeleton: 'two-line' },
-    cell: ({ row }) => (
-      <div className="flex h-[35px] min-w-0 flex-col justify-center">
-        <Link
-          to={`/r/${row.original.id}`}
-          className="block truncate text-label font-semibold text-text hover:text-accent"
-        >
-          {row.original.name}
-        </Link>
-        <div className="truncate font-mono text-meta text-muted">{row.original.slug}</div>
-      </div>
-    ),
+    meta: { mobileLabel: '名称', className: 'w-[18%]', skeleton: 'two-line' },
+    cell: ({ row }) => {
+      const icon = TABLE_ICONS[row.original.kind] ?? { icon: FileText, kind: 'generic' as const };
+      return (
+        <div className="flex min-w-0 items-center gap-2.5 py-1">
+          <IconPod kind={icon.kind} size={28} icon={icon.icon} />
+          <div className="flex min-w-0 flex-col justify-center">
+            <Link
+              to={`/r/${row.original.id}`}
+              className="block truncate text-body font-medium text-text hover:text-accent"
+            >
+              {row.original.name}
+            </Link>
+            <div className="truncate font-mono text-meta text-muted">{row.original.slug}</div>
+          </div>
+        </div>
+      );
+    },
   };
 }
 
@@ -110,18 +149,25 @@ function typeColumn(): ResourceColumn {
   };
 }
 
-function pathColumn(): ResourceColumn {
+function addressColumn(): ResourceColumn {
   return {
-    header: '公开地址',
-    meta: { mobileLabel: '公开地址', className: 'w-[22%]', skeleton: 'line' },
-    cell: ({ row }) => (
-      <span
-        className="block h-5 max-w-[260px] truncate font-mono text-meta leading-5 text-text-soft"
-        title={aiDisplayPath(row.original) || '—'}
-      >
-        {aiDisplayPath(row.original) || '—'}
-      </span>
-    ),
+    header: '地址',
+    meta: { mobileLabel: '地址', className: 'w-[22%]', skeleton: 'line' },
+    cell: ({ row }) => {
+      const isAi = row.original.kind === 'ai_model';
+      const text = isAi ? aiDisplayPath(row.original) || '—' : '聚合页创建';
+      const title = isAi
+        ? aiDisplayPath(row.original) || '未填写接口地址'
+        : '资源只作为聚合来源；公开链接在聚合页创建后生成。';
+      return (
+        <span
+          className="block h-5 max-w-[260px] truncate font-mono text-meta leading-5 text-text-soft"
+          title={title}
+        >
+          {text}
+        </span>
+      );
+    },
   };
 }
 
@@ -152,10 +198,9 @@ function statusColumn(): ResourceColumn {
     meta: { mobileLabel: '状态', className: 'w-[13%]', skeleton: 'line', skeletonWidth: 'w-16' },
     cell: ({ row }) => (
       <div className="flex h-5 flex-nowrap items-center gap-1.5">
-        <StatusLamp
-          status={row.original.enabled ? 'ok' : 'idle'}
-          label={row.original.enabled ? '已发布' : '已停用'}
-        />
+        <StatusChip tone={row.original.enabled ? 'success' : 'neutral'}>
+          {row.original.enabled ? '已启用' : '已停用'}
+        </StatusChip>
         {row.original.sourceError ? <Badge tone="warn">来源异常</Badge> : null}
       </div>
     ),
@@ -192,7 +237,7 @@ function resourceColumns(handlers: ResourceCardHandlers): ResourceColumn[] {
   return [
     nameColumn(),
     typeColumn(),
-    pathColumn(),
+    addressColumn(),
     statsColumn(),
     statusColumn(),
     updatedColumn(),
@@ -217,7 +262,7 @@ export function ResourceTable({
       getRowId={(row) => String(row.id)}
       empty={<span className="text-meta text-muted">没有可展示的资源。</span>}
       ariaLabel="资源列表"
-      caption="资源列表，包含类型、公开地址、统计、状态与操作"
+      caption="资源列表，包含类型、地址、统计、状态与操作"
       tableClassName="table-fixed min-w-[70rem]"
       testId="resource-table"
     />

@@ -8,6 +8,7 @@ import {
   usageModeCost,
 } from '../../../shared/ai/pricing/index.js';
 import { AI_BILLING_UNIT_INFO, aiDefaultBillingUnit } from '../../../shared/ai/protocol/index.js';
+import { aiBillingScopeForRow, aiEffectivePricingForRow } from '../../../shared/ai/models.js';
 import { loadHolidayCalendar } from '../../holidays/service.js';
 import { finiteNonNegative } from './budget.js';
 
@@ -50,8 +51,12 @@ function perRequestEstimate(pricing) {
   };
 }
 
-function perUnitEstimate({ pricing, resource, units, billableInput, output, estimated }) {
-  const unit = pricing.unit || aiDefaultBillingUnit(resource?.ai?.modelType || 'chat');
+function perUnitEstimate({ pricing, resource, row, units, billableInput, output, estimated }) {
+  // 只按命中行：行单位/类型默认单位；无行时沿用传入 pricing 的单位（旧调用）。
+  const scope = aiBillingScopeForRow(resource?.ai, row);
+  const unit = row
+    ? scope.unit
+    : pricing.unit || aiDefaultBillingUnit(resource?.ai?.modelType || 'chat');
   if (!Object.hasOwn(AI_BILLING_UNIT_INFO, unit)) {
     return { cost: null, billable: true, costUnknown: true };
   }
@@ -60,7 +65,8 @@ function perUnitEstimate({ pricing, resource, units, billableInput, output, esti
   if (unit !== 'requests' && !(quantity > 0)) {
     return { cost: null, billable: true, costUnknown: true };
   }
-  const cost = perUnitModeCost(pricing, quantity);
+  const unitPricing = row ? { ...pricing, unit, unitSize: scope.unitSize } : pricing;
+  const cost = perUnitModeCost(unitPricing, quantity);
   if (cost == null) {
     // 非 finite/超上限的用量或费用：按未知处理，绝不能写坏预算。
     return {
@@ -160,14 +166,26 @@ function usageEstimate({
   };
 }
 
+/** 只按命中行计费：行 configured=true 用行内价格；无行/未配置=未计费（无集群默认）。 */
+function requestPricing(resource, row) {
+  return row ? aiEffectivePricingForRow(resource?.ai, row) : null;
+}
+
 /**
  * 估算单次请求费用。返回 { cost, billable, costUnknown }：
  * - 未配置计费 => cost=null、billable=false、costUnknown=true；
  * - 表达式求值失败 / 缺少必要用量 => cost=null、billable=true、costUnknown=true；
  * - 其他模式 => 数字费用。
  */
-export function estimateRequestCost({ resource, usage = {}, createdAt, protocol, path } = {}) {
-  const pricing = resource?.ai?.pricing;
+export function estimateRequestCost({
+  resource,
+  usage = {},
+  row = null,
+  createdAt,
+  protocol,
+  path,
+} = {}) {
+  const pricing = requestPricing(resource, row);
   if (!pricing || !pricing.configured) {
     return { cost: null, billable: false, costUnknown: true };
   }
@@ -187,6 +205,7 @@ export function estimateRequestCost({ resource, usage = {}, createdAt, protocol,
       return perUnitEstimate({
         pricing,
         resource,
+        row,
         units,
         billableInput,
         output,

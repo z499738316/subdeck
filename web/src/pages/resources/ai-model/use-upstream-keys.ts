@@ -21,17 +21,17 @@ export interface UpstreamKeysEditor {
   update: (item: UpstreamKeyItem, input: UpstreamKeyInput) => Promise<boolean>;
   toggle: (item: UpstreamKeyItem) => Promise<boolean>;
   remove: (item: UpstreamKeyItem) => Promise<boolean>;
+  reorder: (ids: Array<number | string>) => Promise<boolean>;
 }
 
 export function useUpstreamKeys(resource: ResourceDetail): UpstreamKeysEditor {
-  const hasKey = Boolean(resource.ai?.hasKey);
   const query = useQuery({
     queryKey: queryKeys.resourceUpstreamKeys(resource.id),
     queryFn: () => api.resourceUpstreamKeys(resource.id),
   });
   const data = useMemo(
-    () => (query.data === undefined ? null : normalizeUpstreamKeysResponse(query.data, hasKey)),
-    [query.data, hasKey],
+    () => (query.data === undefined ? null : normalizeUpstreamKeysResponse(query.data)),
+    [query.data],
   );
   const mutations = useUpstreamKeyMutations(resource.id, query.refetch);
 

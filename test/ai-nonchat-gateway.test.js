@@ -14,6 +14,7 @@ const {
   handleModerationRequest,
   handleRerankRequest,
   resetAiGatewayState,
+  resetUpstreamKeyState,
   resolveNonChatCandidates,
   signVideoId,
   decodeVideoId,
@@ -83,9 +84,15 @@ function aggregate(resources, config = {}) {
     kind: 'ai',
     enabled: true,
     config: {
-      modelIds: resources.map((item) => item.id),
-      strategy: 'normal',
-      failover: true,
+      mode: 'primary_backup',
+      targets: resources.map((item) => ({
+        resourceId: item.id,
+        model: item.ai.model,
+        type: item.ai.modelType,
+        priority: 10,
+        weight: 10,
+      })),
+      scene: 'all',
       ...config,
     },
   };
@@ -277,7 +284,7 @@ test('moderation：有 usage 记 token，无 usage 记 1 次并标估算', async
   assert.equal(usage[1].record, true);
 });
 
-test('模型解析：normal 缺 model 400、类型不匹配 400、不在聚合 404', () => {
+test('模型解析：省略 model 用该类型全部目标；跨类型/未知 model 404', () => {
   const chat = addResource({
     modelType: 'chat',
     model: 'chat-model',
@@ -295,13 +302,14 @@ test('模型解析：normal 缺 model 400、类型不匹配 400、不在聚合 4
     entryLabel: '向量',
   };
 
-  assert.throws(
-    () => resolveNonChatCandidates(agg, { ...args, model: '' }),
-    (err) => err instanceof HttpError && err.status === 400
-  );
+  // 非 chat 入口允许省略 model：使用该入站类型的全部目标。
+  const all = resolveNonChatCandidates(agg, { ...args, model: '' });
+  assert.deepEqual(all.map((item) => item.id), [embedding.id]);
+
+  // 不跨类型回退：chat 目标的名字在向量入口下按未命中 404。
   assert.throws(
     () => resolveNonChatCandidates(agg, { ...args, model: 'chat-model' }),
-    (err) => err instanceof HttpError && err.status === 400 && /不是向量模型/.test(err.message)
+    (err) => err instanceof HttpError && err.status === 404 && /不在该聚合的模型池中/.test(err.message)
   );
   assert.throws(
     () => resolveNonChatCandidates(agg, { ...args, model: 'not-in-pool' }),
@@ -311,7 +319,7 @@ test('模型解析：normal 缺 model 400、类型不匹配 400、不在聚合 4
   assert.deepEqual(list.map((item) => item.id), [embedding.id]);
 });
 
-test('模型解析：first/weighted 忽略 model，无兼容模型 404', () => {
+test('模型解析：所有模式都按客户端 model 精确过滤，无该类型目标 404', () => {
   const embedding = addResource({
     modelType: 'embedding',
     model: 'bge-m3',
@@ -322,16 +330,27 @@ test('模型解析：first/weighted 忽略 model，无兼容模型 404', () => {
     model: 'chat-model',
     endpoints: [{ type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
   });
-  const first = aggregate([embedding], { strategy: 'first' });
+  const first = aggregate([embedding], { mode: 'primary_backup' });
   const list = resolveNonChatCandidates(first, {
-    model: '任意值',
+    model: '',
     modelTypes: ['embedding'],
     endpointType: 'embeddings',
     entryLabel: '向量',
   });
   assert.deepEqual(list.map((item) => item.id), [embedding.id]);
 
-  const noCompatible = aggregate([chat], { strategy: 'first' });
+  assert.throws(
+    () =>
+      resolveNonChatCandidates(first, {
+        model: '任意值',
+        modelTypes: ['embedding'],
+        endpointType: 'embeddings',
+        entryLabel: '向量',
+      }),
+    (err) => err instanceof HttpError && err.status === 404
+  );
+
+  const noCompatible = aggregate([chat], { mode: 'primary_backup' });
   assert.throws(
     () =>
       resolveNonChatCandidates(noCompatible, {
@@ -361,6 +380,10 @@ async function runEmbeddingsUpstream500And429(agg) {
     (err) => err instanceof AiUpstreamError && err.status === 502 && err.upstreamStatus === 500
   );
 
+  // 1a：5xx 会让目标/唯一密钥冷却 15s；本用例只验证状态映射，先清冷却。
+  db.exec("UPDATE ai_upstream_keys SET cooldown_until = NULL, failure_count = 0, last_error_code = ''");
+  resetUpstreamKeyState();
+  resetAiGatewayState();
   stubFetch(() =>
     new Response(JSON.stringify({ error: { message: 'rate' } }), {
       status: 429,
@@ -408,6 +431,10 @@ test('上游错误：保留 4xx 状态码与脱敏错误体，5xx 统一 502', a
     }
   );
 
+  // 404 也会让目标/密钥进入短冷却；本用例只验证状态映射，先清冷却。
+  db.exec("UPDATE ai_upstream_keys SET cooldown_until = NULL, failure_count = 0, last_error_code = ''");
+  resetUpstreamKeyState();
+  resetAiGatewayState();
   await runEmbeddingsUpstream500And429(agg);
 });
 
@@ -435,7 +462,7 @@ test('视频签名 ID：可解码、篡改与跨聚合/停用/旧前缀均无效
   assert.equal(decodeVideoId('sdv1'), null);
 
   assert.ok(verifyVideoId(token, agg));
-  assert.equal(verifyVideoId(token, { ...agg, config: { ...agg.config, modelIds: [] } }), null);
+  assert.equal(verifyVideoId(token, { ...agg, config: { ...agg.config, targets: [] } }), null);
 
   db.prepare('UPDATE resources SET enabled = 0 WHERE id = ?').run(video.id);
   assert.equal(verifyVideoId(token, agg), null);

@@ -35,7 +35,7 @@ export function ChartPanel({
   range,
   empty,
   table = true,
-  height = 220,
+  height,
   className,
   xKey = 'label',
   testId,
@@ -46,10 +46,7 @@ export function ChartPanel({
   return (
     <section
       aria-label={title}
-      className={cn(
-        'min-w-0 rounded-lg border border-border-soft bg-surface p-3 shadow-panel',
-        className,
-      )}
+      className={cn('sd-panel min-w-0 p-6 max-md:p-4', className)}
       data-testid={testId}
     >
       <ChartHeader title={title} summary={summary} range={range} />
@@ -64,8 +61,8 @@ export function ChartPanel({
       ) : (
         <>
           <div
-            className="sd-chart"
-            style={{ height }}
+            className={cn('sd-chart', !height && 'h-[300px] max-md:h-[220px]')}
+            style={height ? { height } : undefined}
             data-testid={testId ? `${testId}-canvas` : undefined}
           >
             <ChartBody data={chartData} series={series} type={type} xKey={xKey} />
@@ -87,7 +84,7 @@ function ChartHeader({
   range?: string;
 }) {
   return (
-    <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+    <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
       <div>
         <h3 className="text-title-sm font-semibold text-text">{title}</h3>
         {summary ? <div className="mt-0.5 text-meta text-muted">{summary}</div> : null}

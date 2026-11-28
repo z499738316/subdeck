@@ -98,24 +98,6 @@ async function animationStyle(
     });
 }
 
-async function pseudoAnimationStyle(
-  page: Page,
-  selector: string,
-  pseudo: string,
-): Promise<{ name: string; duration: string; playState: string }> {
-  return page
-    .locator(selector)
-    .first()
-    .evaluate((element, pseudoElement) => {
-      const style = getComputedStyle(element, pseudoElement);
-      return {
-        name: style.animationName,
-        duration: style.animationDuration,
-        playState: style.animationPlayState,
-      };
-    }, pseudo);
-}
-
 /** 装饰 canvas 只允许存在于粒子层；返回越界 canvas 数量。 */
 async function strayCanvasCount(page: Page): Promise<number> {
   return page.evaluate(
@@ -134,7 +116,7 @@ async function collectPerf(page: Page): Promise<{ cls: number; maxLongTask: numb
   });
 }
 
-test('页面切换 200ms、导航可按压、弹窗 200/160ms', async ({ page }) => {
+test('页面切换 200ms、菜单过渡 160ms（无位移）、弹窗 200/160ms', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginApi(page.request);
   await gotoHash(page, '#/');
@@ -145,16 +127,30 @@ test('页面切换 200ms、导航可按压、弹窗 200/160ms', async ({ page })
   expect(pageEnter.duration).toBe('0.2s');
 
   const aggregateNav = page.locator('nav[aria-label="主导航"] a', { hasText: '聚合' }).first();
-  expect(await aggregateNav.evaluate((element) => element.classList.contains('sd-pressable'))).toBe(
-    true,
-  );
+  // 壳层 v3（02-ui §15.7.1）：菜单只用背景/边框/颜色过渡，不做位移动画；旧 sd-pressable 不再适用。
+  const navMotion = await aggregateNav.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return {
+      className: element.getAttribute('class') ?? '',
+      transitionProperty: style.transitionProperty,
+      transitionDuration: style.transitionDuration,
+      transform: style.transform,
+    };
+  });
+  expect(navMotion.className).toContain('sd-nav-item');
+  expect(navMotion.className).not.toContain('sd-pressable');
+  expect(navMotion.transitionProperty).toContain('background-color');
+  expect(navMotion.transitionProperty).toContain('border-color');
+  expect(navMotion.transitionProperty).toContain('color');
+  expect(navMotion.transitionDuration).toContain('0.16s');
+  expect(navMotion.transform).toBe('none');
   await aggregateNav.click();
   await expect(page.getByTestId('page-aggregates')).toBeVisible();
   expect((await animationStyle(page, '.sd-page-enter')).name).toBe('sd-page-in');
 
   await gotoHash(page, '#/mcp');
   await expect(page.getByTestId('page-mcp')).toBeVisible();
-  await page.getByRole('button', { name: '新建 MCP' }).click();
+  await page.getByRole('button', { name: '新建 MCP 服务' }).click();
   await expect(page.getByTestId('dialog-mcp-editor')).toBeVisible();
   const dialog = await animationStyle(page, '.sd-dialog-content');
   expect(dialog.name).toBe('sd-dialog-in');
@@ -171,7 +167,7 @@ test('390px：页面切换 160ms、全屏弹窗 180ms 且不缩放', async ({ pa
   await expect(page.getByTestId('page-mcp')).toBeVisible();
   expect((await animationStyle(page, '.sd-page-enter')).duration).toBe('0.16s');
   await expect(page.getByTestId('page-resources')).toBeVisible();
-  await expect(page.getByRole('heading', { name: '资源配置', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'MCP 服务', exact: true })).toBeVisible();
   await expect(page.locator('button:has([data-testid="filter-mcp"])')).toHaveAttribute(
     'aria-pressed',
     'true',
@@ -186,7 +182,7 @@ test('390px：页面切换 160ms、全屏弹窗 180ms 且不缩放', async ({ pa
   }));
   expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
 
-  await page.getByRole('button', { name: '新建 MCP' }).click();
+  await page.getByRole('button', { name: '新建 MCP 服务' }).click();
   await expect(page.getByTestId('dialog-mcp-editor')).toBeVisible();
   const dialog = await animationStyle(page, '.sd-dialog-content');
   expect(dialog.name).toBe('sd-dialog-in-mobile');
@@ -208,8 +204,8 @@ test('Toast 只过渡 transform/opacity：enter 200ms、exit 160ms', async ({ pa
   try {
     await gotoHash(page, `#/r/${resource.id}`);
     await expect(page.getByTestId('page-editor')).toBeVisible();
-    // 编辑器工具栏「复制链接」必定产生 Toast（成功或剪贴板失败都走 toast）。
-    await page.getByTestId('action-copy-public-link').click();
+    // 编辑器工具栏「复制内容」必定产生 Toast（成功或剪贴板失败都走 toast）。
+    await page.getByTestId('action-copy-content').click();
     const toast = page.locator('[data-sonner-toast]').first();
     await expect(toast).toBeVisible();
 
@@ -253,18 +249,12 @@ test('reduced-motion：页面、弹窗、按压过渡全部关闭', async ({ pag
   await gotoHash(page, '#/');
   await expect(page.getByTestId('page-resources')).toBeVisible();
   expect((await animationStyle(page, '.sd-page-enter')).name).toBe('none');
-  // 2.2.0 B 方案：reduced-motion 下漂移、视差、聚光、粒子全部关闭。
-  expect((await pseudoAnimationStyle(page, '.sd-scene-drift', '::before')).name).toBe('none');
-  await expect(page.locator('html')).toHaveAttribute('data-sd-motion', 'static');
-  await expect(page.locator('html')).toHaveAttribute('data-sd-spotlight', 'off');
+  // 2.6.0：环境特效已移除；reduced-motion 下只剩微过渡关闭。
+  await expect(page.locator('[data-scene-header]')).toHaveCount(0);
+  await expect(page.locator('canvas')).toHaveCount(0);
 
   await gotoHash(page, '#/mcp');
-  await expect(page.locator('[data-sd-particle-state]').first()).toHaveAttribute(
-    'data-sd-particle-state',
-    'off',
-  );
-  expect(await page.locator('[data-sd-particle-state] canvas').count()).toBe(0);
-  await page.getByRole('button', { name: '新建 MCP' }).click();
+  await page.getByRole('button', { name: '新建 MCP 服务' }).click();
   await expect(page.getByTestId('dialog-mcp-editor')).toBeVisible();
   expect((await animationStyle(page, '.sd-dialog-content')).name).toBe('none');
   expect((await animationStyle(page, '.sd-dialog-overlay')).name).toBe('none');
@@ -276,7 +266,7 @@ test('reduced-motion：页面、弹窗、按压过渡全部关闭', async ({ pag
   expect(pressDuration, '按压过渡关闭').toBeLessThanOrEqual(0.00002);
 });
 
-test('无装饰 canvas / 无限动画，CLS 与长任务在预算内', async ({ page }) => {
+test('无装饰 canvas / 无环境无限动画，CLS 与长任务在预算内', async ({ page }) => {
   await page.addInitScript(() => {
     const state = window as unknown as Record<string, number>;
     state.__r3Cls = 0;
@@ -300,8 +290,8 @@ test('无装饰 canvas / 无限动画，CLS 与长任务在预算内', async ({ 
   await expect(page.getByTestId('page-mcp')).toBeVisible();
   await page.waitForTimeout(600);
 
-  // 2.2.0 B 方案：canvas 只允许出现在粒子层（登录 / 空状态），不得有第二类装饰 canvas。
-  expect(await strayCanvasCount(page), '装饰 canvas 只允许存在于粒子层').toBe(0);
+  // 2.6.0：不再有粒子/聚光/漂移 canvas；无限动画只允许骨架脉冲。
+  expect(await strayCanvasCount(page), '不得有装饰 canvas').toBe(0);
   const infinite = await page.evaluate(() =>
     document
       .getAnimations()
@@ -311,24 +301,7 @@ test('无装饰 canvas / 无限动画，CLS 与长任务在预算内', async ({ 
       })
       .map((animation) => (animation as CSSAnimation).animationName ?? ''),
   );
-  expect(
-    infinite.filter((name) => name !== 'sd-scene-drift'),
-    '无限动画只允许场景暖光漂移',
-  ).toEqual([]);
-
-  // 浅色桌面启用漂移，页面隐藏时暂停（02-ui §2.9 / §2.10）。
-  const drift = await pseudoAnimationStyle(page, '.sd-scene-drift', '::before');
-  expect(drift.name, '浅色桌面启用暖光漂移').toBe('sd-scene-drift');
-  expect(drift.duration).toBe('28s');
-  expect(drift.playState).toBe('running');
-  const pausedDrift = await page.evaluate(() => {
-    document.documentElement.setAttribute('data-document-hidden', '');
-    const glow = document.querySelector('.sd-scene-drift');
-    const state = glow ? getComputedStyle(glow, '::before').animationPlayState : 'none';
-    document.documentElement.removeAttribute('data-document-hidden');
-    return state;
-  });
-  expect(pausedDrift, '页面隐藏时暂停漂移').toBe('paused');
+  expect(infinite.filter((name) => name !== 'sd-skeleton-pulse')).toEqual([]);
 
   const perf = await collectPerf(page);
   expect(perf.cls, 'CLS 预算 0.05').toBeLessThanOrEqual(0.05);

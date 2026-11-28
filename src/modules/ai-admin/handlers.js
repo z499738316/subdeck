@@ -16,7 +16,8 @@ import {
 import { findResourceById } from '../../db.js';
 import { normalizeAiModelConfig } from '../../resources.js';
 import { runAiChat, testAiConnection } from '../ai-assistant/service.js';
-import { testAiUpstream } from '../ai-gateway/service.js';
+import { fetchAiModels, hasEnabledKey, testAiUpstream } from '../ai-gateway/service.js';
+import { normalizeAiAuthMode } from '../../shared/ai/protocol/index.js';
 import { HttpError } from '../../errors.js';
 import { getAiUsageReport, pruneAiUsageCounters } from '../ai-gateway/service.js';
 
@@ -179,17 +180,28 @@ function createAiTestHandlers({ sendJson, readJson }) {
     sendJson(res, 200, result);
   }
 
+  function requireAiModel(id) {
+    if (id === undefined || id === null || id === '') return null;
+    const resource = findResourceById(id);
+    if (!resource) throw new HttpError(404, 'AI 模型不存在');
+    if (resource.kind !== 'ai_model') throw new HttpError(400, '该资源不是 AI 模型');
+    return resource;
+  }
+
+  /** 测试连接密钥要求：auto 且未提交密钥且无启用密钥时才要求填写。 */
+  function testRequiresKey(aiInput, resource) {
+    const auth = normalizeAiAuthMode(aiInput.auth ?? resource?.ai?.auth);
+    if (auth === 'none') return false;
+    if (String(aiInput.apiKey || '').trim()) return false;
+    return !(resource?.id && hasEnabledKey(resource.id));
+  }
+
   async function handleTestAiModel(req, res) {
     const body = await readJson(req);
-    let resource = null;
-    if (body.resourceId !== undefined && body.resourceId !== null && body.resourceId !== '') {
-      resource = findResourceById(body.resourceId);
-      if (!resource) throw new HttpError(404, 'AI 模型不存在');
-      if (resource.kind !== 'ai_model') throw new HttpError(400, '该资源不是 AI 模型');
-    }
+    const resource = requireAiModel(body.resourceId);
     const aiInput = body.ai && typeof body.ai === 'object' ? body.ai : {};
     const { errors, warnings, value } = normalizeAiModelConfig(aiInput, resource?.ai, {
-      requireKey: !resource?.ai?.hasKey,
+      requireKey: testRequiresKey(aiInput, resource),
       /* 测试连接不校验计费，保证计费输入有误时仍可验证上游。 */
       validatePricing: false,
     });
@@ -198,7 +210,19 @@ function createAiTestHandlers({ sendJson, readJson }) {
     sendJson(res, 200, { result, warnings });
   }
 
-  return { handleTestAi, handleTestAiModel };
+  async function handleFetchAiModels(req, res) {
+    const body = await readJson(req);
+    const resource = requireAiModel(body.resourceId);
+    const result = await fetchAiModels({
+      resource,
+      baseUrl: body.baseUrl,
+      auth: body.auth,
+      apiKey: body.apiKey,
+    });
+    sendJson(res, 200, result);
+  }
+
+  return { handleTestAi, handleTestAiModel, handleFetchAiModels };
 }
 
 function createAiChatHandlers({ sendJson, readJson, audit }) {

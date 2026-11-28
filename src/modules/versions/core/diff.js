@@ -1,4 +1,5 @@
 import { db } from '../../../db.js';
+import { aiEndpointInfo, aiEndpointSemantic } from '../../../shared/ai/protocol/index.js';
 import { parsePositiveInt, splitLines, versionError } from '../shared.js';
 import { changedFieldKeys, payloadFieldValue, versionPayloadHash } from '../payload/index.js';
 import { buildLineDisplay, collectSensitiveKeys, redactDeepWithFlag } from '../redact/index.js';
@@ -22,6 +23,7 @@ const FIELD_LABELS = {
   limits: '通用限制',
   baseUrl: '接口地址',
   model: '模型',
+  models: '模型列表',
   auth: '鉴权方式',
   thinkingPolicy: 'thinking 策略',
   allowPrivate: '允许局域网',
@@ -45,13 +47,56 @@ function versionMetaForDiff(row) {
   };
 }
 
+/* 端点类型短标签：内置/可识别类型用目录短名（Chat/Responses…），其余用原始类型名。 */
+function endpointTypeLabel(type) {
+  const text = String(type ?? '').trim();
+  if (!text) return '';
+  return aiEndpointInfo(aiEndpointSemantic({ type: text }) || text)?.short || text;
+}
+
+/** 模型行的端点类型（原始行端点，按类型去重、保留首次顺序）。 */
+function rowEndpointTypes(item) {
+  const endpoints = Array.isArray(item?.endpoints) ? item.endpoints : [];
+  const types = [];
+  const seen = new Set();
+  for (const endpoint of endpoints) {
+    const type = String(endpoint?.type ?? '').trim();
+    if (!type || seen.has(type.toLowerCase())) continue;
+    seen.add(type.toLowerCase());
+    types.push(type);
+  }
+  return types;
+}
+
+/* 模型列表 diff 的最小可读摘要：数量 + 上游名 + 对外名 + 行端点类型 + 停用标注。
+   端点类型让单模型端点变化可见，且不新增重复的「端点」行。 */
+function aiModelsSummary(value) {
+  if (!Array.isArray(value)) return value;
+  const parts = value.map((item) => {
+    const name = String(item?.model ?? '');
+    const mappings = Array.isArray(item?.mappings)
+      ? item.mappings.map((mapping) => String(mapping)).filter(Boolean)
+      : [name].filter(Boolean);
+    const mappingText = mappings.length ? ` → ${mappings.join('/')}` : '';
+    let label = `${name || '未命名'}${mappingText}`;
+    const types = rowEndpointTypes(item).map(endpointTypeLabel).filter(Boolean);
+    if (types.length) label += `（${types.join('/')}）`;
+    return item?.enabled === false ? `${label}（停用）` : label;
+  });
+  return `${value.length} 个：${parts.join('、')}`;
+}
+
+function fieldValueForDiff(key, value) {
+  return key === 'models' ? aiModelsSummary(value) : value;
+}
+
 function buildFieldDiff(fromPayload, toPayload) {
   const keys = changedFieldKeys(fromPayload, toPayload);
   const fields = [];
   let redacted = false;
   for (const key of keys) {
-    const fromValue = payloadFieldValue(fromPayload, key);
-    const toValue = payloadFieldValue(toPayload, key);
+    const fromValue = fieldValueForDiff(key, payloadFieldValue(fromPayload, key));
+    const toValue = fieldValueForDiff(key, payloadFieldValue(toPayload, key));
     const oldResult = redactDeepWithFlag(fromValue ?? null);
     const newResult = redactDeepWithFlag(toValue ?? null);
     redacted = redacted || oldResult.changed || newResult.changed;

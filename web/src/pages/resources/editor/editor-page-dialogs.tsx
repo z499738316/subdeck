@@ -2,7 +2,7 @@ import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { DirtyGuardDialog } from '@/components/common/dirty-guard-dialog';
 import type { ResourceDetail } from '@/lib/api-types';
 import type { DirtyGuard } from '@/hooks/use-dirty-guard';
-import type { EditorFieldErrors, EditorForm, TokenAction } from './editor-schema';
+import type { EditorFieldErrors, EditorForm } from './editor-schema';
 import type { SaveConflict } from './hooks/use-resource-editor';
 import { ResourceSettingsDialog } from './resource-settings-dialog';
 import { RuleFormatDialog } from '../rule-format-dialog';
@@ -46,7 +46,6 @@ function settingsSecondaryDialogs({
 export function EditorSettingsDialogs({
   resource,
   form,
-  hasStoredToken,
   saving,
   submitError,
   fieldErrors,
@@ -61,11 +60,10 @@ export function EditorSettingsDialogs({
 }: {
   resource: ResourceDetail;
   form: EditorForm;
-  hasStoredToken: boolean;
   saving: boolean;
   submitError: string | null;
   fieldErrors: EditorFieldErrors;
-  onSubmit: (patch: Partial<EditorForm>, tokenAction: TokenAction) => Promise<boolean>;
+  onSubmit: (patch: Partial<EditorForm>) => Promise<boolean>;
   onSynced: () => Promise<unknown>;
   settingsOpen: boolean;
   onSettingsOpenChange: (open: boolean) => void;
@@ -81,7 +79,6 @@ export function EditorSettingsDialogs({
         onOpenChange={onSettingsOpenChange}
         resource={resource}
         form={form}
-        hasStoredToken={hasStoredToken}
         saving={saving}
         submitError={submitError}
         fieldErrors={fieldErrors}
@@ -168,7 +165,7 @@ export function EditorDangerDialogs({
         open={deleteOpen}
         onOpenChange={onDeleteOpenChange}
         title={`删除资源「${resource.name}」？`}
-        description="公开链接会立即失效，版本历史一并删除，此操作不可恢复。"
+        description="该资源会从引用它的聚合中移除，版本历史一并删除，此操作不可恢复。"
         tone="danger"
         confirmLabel="删除资源"
         requireCheckbox="我已确认删除，且知道无法恢复"

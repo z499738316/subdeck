@@ -4,8 +4,8 @@ import {
   findAggregateById,
   findAggregateBySlug,
   listAggregates,
-  normalizeAiStrategy,
 } from '../../../aggregates.js';
+import { resolveAggregateTargets, resolveTargetRow } from '../../../shared/ai/aggregate-targets.js';
 import { testAiUpstream } from '../../ai-gateway/service.js';
 import { findResourceById } from '../../../db.js';
 import { normalizeRuleType } from '../../../legado-rules.js';
@@ -49,9 +49,12 @@ function aggregateSummary(aggregate) {
   } else if (aggregate.kind === 'book_source') {
     item.resourceCount = Array.isArray(config.resourceIds) ? config.resourceIds.length : 0;
   } else if (aggregate.kind === 'ai') {
-    item.modelCount = Array.isArray(config.modelIds) ? config.modelIds.length : 0;
-    item.strategy = normalizeAiStrategy(config.strategy);
-    item.failover = config.failover !== false;
+    const resolved = resolveAggregateTargets(config, findResourceById);
+    item.modelCount = resolved.targets.length;
+    item.mode = resolved.mode;
+    // 兼容旧工具字段：first ≈ 主备，weighted ≈ 常规；两种模式都内含故障转移。
+    item.strategy = resolved.mode === 'primary_backup' ? 'first' : 'weighted';
+    item.failover = true;
   }
   return item;
 }
@@ -204,37 +207,49 @@ function appendBookSource(result, config, warnings) {
 }
 
 function appendAi(result, config, warnings) {
-  const modelIds = Array.isArray(config.modelIds) ? config.modelIds : [];
-  result.modelsTruncated = modelIds.length > MAX_RESOURCE_REFS;
+  const resolved = resolveAggregateTargets(config, findResourceById);
+  result.modelsTruncated = resolved.targets.length > MAX_RESOURCE_REFS;
   if (result.modelsTruncated) {
-    warnings.push(`AI 模型成员超过 ${MAX_RESOURCE_REFS} 个，只展示前 ${MAX_RESOURCE_REFS} 个`);
+    warnings.push(`AI 聚合目标超过 ${MAX_RESOURCE_REFS} 个，只展示前 ${MAX_RESOURCE_REFS} 个`);
   }
-  result.models = resolvedResourceRefs(config.modelIds, 'ai_model').map((ref) => {
-    if (ref.missing) {
-      warnings.push(`AI 模型 #${ref.id} 不存在`);
-      return ref;
+  result.models = resolved.targets.slice(0, MAX_RESOURCE_REFS).map((target) => {
+    const resource = findResourceById(target.resourceId);
+    const hit = resolveTargetRow(target, resource);
+    if (!hit.ok) {
+      warnings.push(`AI 目标 #${target.resourceId} 已失效，请到聚合编辑器修复`);
+      return {
+        id: Number(target.resourceId),
+        missing: true,
+        model: target.model,
+        type: target.type,
+        priority: target.priority,
+        weight: target.weight,
+      };
     }
-    if (ref.wrongKind) {
-      warnings.push(`「${ref.name}」不是 AI 模型资源`);
-      return ref;
-    }
-    const resource = findResourceById(ref.id);
-    if (!resource.enabled) warnings.push(`AI 模型「${ref.name}」已停用，不参与网关`);
+    if (!resource.enabled) warnings.push(`AI 模型「${resource.name}」已停用，不参与聚合`);
+    if (!hit.row.enabled) warnings.push(`AI 目标「${resource.name} · ${hit.row.model}」已停用`);
     if (resource.ai?.auth !== 'none' && !resource.ai?.hasKey) {
-      warnings.push(`AI 模型「${ref.name}」没有配置 API Key，请求时会跳过`);
+      warnings.push(`AI 模型「${resource.name}」没有配置 API Key，请求时会跳过`);
     }
     return {
-      ...ref,
+      id: resource.id,
+      name: resource.name,
+      slug: resource.slug,
+      enabled: Boolean(resource.enabled),
+      model: hit.row.model,
+      mappings: [...hit.row.mappings],
+      type: hit.row.effectiveType,
+      priority: target.priority,
+      weight: target.weight,
       protocol: resource.ai?.protocol || 'anthropic',
-      model: resource.ai?.model || '',
-      endpoints: (resource.ai?.endpoints || []).map((endpoint) => endpoint.type),
-      weight: config.modelWeights?.[String(ref.id)] ?? 10,
+      endpoints: (hit.row.effectiveEndpoints || []).map((endpoint) => endpoint.type),
       hasKey: Boolean(resource.ai?.hasKey),
       ready: resource.ai?.auth === 'none' || Boolean(resource.ai?.hasKey),
     };
   });
-  result.strategy = normalizeAiStrategy(config.strategy);
-  result.failover = config.failover !== false;
+  result.mode = resolved.mode;
+  result.strategy = resolved.mode === 'primary_backup' ? 'first' : 'weighted';
+  result.failover = true;
 }
 
 function resolveAggregate(args) {
@@ -306,7 +321,8 @@ export async function toolTestAiModel(args) {
     baseUrlHost: safeHost(target.ai?.baseUrl),
     auth: target.ai?.auth || '',
     hasKey: Boolean(target.ai?.hasKey),
-    allowPrivate: Boolean(target.ai?.allowPrivate),
+    // AI 上游恒允许本机/局域网（2026-11-26 用户口径）。
+    allowPrivate: true,
   };
   try {
     const result = await testAiUpstream({ resource: target, ai: target.ai });

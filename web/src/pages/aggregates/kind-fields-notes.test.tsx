@@ -31,7 +31,6 @@ function resource(overrides: Partial<Resource>): Resource {
     revision: 1,
     createdAt: '',
     updatedAt: '',
-    publicPath: '/raw/demo.txt',
     stats: {},
     ...overrides,
   } as Resource;
@@ -99,37 +98,33 @@ describe('资源选择器关联说明与 #id', () => {
 });
 
 describe('AI 与 Sub-Store 关联说明', () => {
-  it('AI：按内部 ID 关联，模型改名不影响引用', () => {
-    const form = createAggregateForm(null);
-    form.aiScene = 'chat';
-    form.aiModelIds = [41];
+  it('AI：目标到模型行，不再按资源内部 ID 多选', () => {
+    const form = createAggregateForm(null, 'ai');
     render(<AiFields form={form} patch={vi.fn()} resources={[aiModel]} />);
-    expect(screen.getByText('按资源内部 ID 关联；模型改名不影响引用。')).not.toBeNull();
-    expect(screen.getByTestId('aggregate-ai-models').textContent).toContain('#41');
-    expect(screen.getByLabelText('权重')).toHaveAttribute('id', 'ai-model-weight-41');
-    expect(screen.getByLabelText(/失败时按顺序故障转移/)).toHaveAttribute(
-      'id',
-      'ai-failover-enabled',
-    );
+    expect(screen.getByTestId('ai-targets-empty').textContent).toContain('还没有目标。');
+    expect(screen.queryByTestId('aggregate-ai-models')).toBeNull();
+    expect(screen.queryByText('按资源内部 ID 关联；对外名改名不影响引用。')).toBeNull();
+    expect(screen.getByRole('radiogroup', { name: '模式' })).not.toBeNull();
   });
 
-  it('Sub-Store：按名称关联，chip 不显示内部 ID', () => {
+  it('Sub-Store：按内部标识关联，界面只显示名称', () => {
     const form = createAggregateForm(null);
-    form.subscriptions = ['订阅甲'];
+    form.subscriptions = ['sub-internal-1'];
     render(
       <SubstoreFields
         form={form}
         patch={vi.fn()}
         subscriptions={[
-          { name: '订阅甲', displayName: '订阅甲', enabled: true, host: 'sub.local' },
+          { name: 'sub-internal-1', displayName: '订阅甲', enabled: true, host: 'sub.local' },
         ]}
       />,
     );
     expect(
-      screen.getByText('Sub-Store 订阅没有内部 ID，按名称关联；重命名后需重新选择。'),
+      screen.getByText('订阅按内部标识关联，界面只显示名称；修改名称不会影响聚合。'),
     ).not.toBeNull();
     const selected = screen.getByTestId('aggregate-subscriptions-selected');
     expect(selected.textContent).toContain('订阅甲');
+    expect(selected.textContent).not.toContain('sub-internal-1');
     expect(selected.textContent).not.toContain('#');
   });
 

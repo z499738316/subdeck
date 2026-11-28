@@ -8,6 +8,7 @@
 import { normalizeAi } from './ai.js';
 import { normalizeBookSource } from './book-source.js';
 import { buildNormalizeResult, createNormalizeContext } from './common.js';
+import { normalizeFile } from './file.js';
 import { normalizeProfile } from './profile.js';
 import { normalizeRules } from './rules.js';
 import { normalizeSubstore } from './substore.js';
@@ -29,6 +30,8 @@ export function normalizeAggregateInput(input = {}, existing = null) {
     normalizeBookSource(input, existing, ctx);
   } else if (kind === 'profile') {
     normalizeProfile(input, existing, ctx);
+  } else if (kind === 'file') {
+    normalizeFile(input, existing, ctx);
   }
 
   return buildNormalizeResult(ctx);

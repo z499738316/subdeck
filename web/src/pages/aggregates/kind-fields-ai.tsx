@@ -1,296 +1,358 @@
-import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
-import type { Resource } from '@/lib/api-types';
-import type { AggregateFormState } from './aggregate-model';
-import { AI_SCENES, AI_STRATEGIES, modelTypeOf, sceneAccepts } from './aggregate-model';
-import { BudgetFields } from './budget-fields';
+import * as React from 'react';
+import { Target } from 'lucide-react';
+import type { Aggregate, Resource } from '@/lib/api-types';
 import { Button } from '@/components/ui/button';
-import { FormField } from '@/components/common/form-field';
-import { Input, NativeSelect } from '@/components/ui/input';
-import { Switch } from '@/components/ui/switch';
-import { SelectorList, type SelectorOption } from './selector-list';
-import { Alert, InlineNote } from './ui-bits';
+import { LoadingState } from '@/components/common/loading-state';
+import { SectionPanel } from '@/components/common/section-panel';
+import { Alert } from './ui-bits';
+import { AiErrorSummary, useAiErrorFocus, useFirstErrorFocus } from './ai-editor-errors';
+import {
+  aiAggregateSummary,
+  aiHealthText,
+  type AiAggregateSummary,
+  type AiTargetForm,
+  type AiTargetResolution,
+} from './ai-aggregate-model';
+import type { AggregateFormState, AggregateResourcesState } from './aggregate-model';
+import {
+  AiBaseFields,
+  AiBudgetSection,
+  AiPublishSection,
+  AiTokenSection,
+  SectionHeading,
+} from './ai-aggregate-fields';
+import { AiTargetList, aiEditorResolutions } from './ai-target-list';
+import { AiTargetPicker } from './ai-target-picker';
+import { AiLegacyNote } from './ai-legacy-note';
 
 type Patch = (next: Partial<AggregateFormState>) => void;
 
-function move(list: number[], index: number, offset: number): number[] {
-  const target = index + offset;
-  if (target < 0 || target >= list.length) return list;
-  const next = [...list];
-  [next[index], next[target]] = [next[target], next[index]];
-  return next;
+export interface AiFieldsProps {
+  form: AggregateFormState;
+  patch: Patch;
+  existing?: Aggregate | null;
+  resources: Resource[];
+  resourcesState?: AggregateResourcesState;
+  errors?: string[];
+  showErrors?: boolean;
 }
 
-function AiSceneFields({ form, patch }: { form: AggregateFormState; patch: Patch }) {
-  return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      <FormField label="网关场景" htmlFor="agg-ai-scene" hint="场景决定可加入的模型类型">
-        <NativeSelect
-          id="agg-ai-scene"
-          value={form.aiScene}
-          onChange={(event) =>
-            patch({ aiScene: event.target.value, aiModelIds: [], aiWeights: {} })
-          }
-        >
-          {AI_SCENES.map((scene) => (
-            <option key={scene.value} value={scene.value}>
-              {scene.label}
-            </option>
-          ))}
-        </NativeSelect>
-      </FormField>
-      <FormField label="切换策略" htmlFor="agg-ai-strategy">
-        <NativeSelect
-          id="agg-ai-strategy"
-          value={form.aiStrategy}
-          onChange={(event) => patch({ aiStrategy: event.target.value })}
-        >
-          {AI_STRATEGIES.map((strategy) => (
-            <option key={strategy.value} value={strategy.value}>
-              {strategy.label}
-            </option>
-          ))}
-        </NativeSelect>
-      </FormField>
-    </div>
-  );
+function targetMetaText(summary: AiAggregateSummary, known: boolean): string {
+  const names = known ? `${summary.names} 个对外名` : '对外名 —';
+  const health = known ? `健康 ${aiHealthText(summary)}` : '健康 —';
+  return `${summary.targets} 个目标 · ${names} · ${health}`;
 }
 
-function AiWeightField({
-  id,
-  index,
-  weight,
-  weightsDisabled,
-  onWeight,
+function AiTargetAlerts({
+  resourcesState,
+  invalidCount,
+  allUnavailable,
+  onRemoveInvalid,
 }: {
-  id: number;
-  index: number;
-  weight: string;
-  weightsDisabled: boolean;
-  onWeight: (value: string) => void;
+  resourcesState?: AggregateResourcesState;
+  invalidCount: number;
+  allUnavailable: boolean;
+  onRemoveInvalid: () => void;
 }) {
-  return (
-    <label
-      htmlFor={`ai-model-weight-${id}`}
-      className="flex items-center gap-1 text-meta text-muted"
-    >
-      权重
-      <Input
-        id={`ai-model-weight-${id}`}
-        aria-label={`模型 ${index + 1} 权重`}
-        className="w-16"
-        inputMode="numeric"
-        value={weight}
-        disabled={weightsDisabled}
-        onChange={(event) => onWeight(event.target.value)}
-      />
-    </label>
-  );
+  if (resourcesState?.error) {
+    return (
+      <Alert tone="warn" title="模型资源未加载，无法校验目标。">
+        <Button variant="secondary" size="sm" onClick={resourcesState.retry}>
+          重试
+        </Button>
+      </Alert>
+    );
+  }
+  if (invalidCount) {
+    return (
+      <Alert tone="danger" title={`有 ${invalidCount} 个目标需要处理`}>
+        <div className="flex flex-wrap items-center gap-2">
+          <span>保存前请移除或修复。</span>
+          <Button variant="danger-outline" size="sm" onClick={onRemoveInvalid}>
+            移除全部失效目标
+          </Button>
+        </div>
+      </Alert>
+    );
+  }
+  if (allUnavailable) {
+    return <Alert tone="warn" title="所有目标当前不可用，请求会返回 503。" />;
+  }
+  return null;
 }
 
-function AiOrderActions({
-  index,
-  count,
-  onMove,
-  onRemove,
-}: {
-  index: number;
-  count: number;
-  onMove: (offset: number) => void;
-  onRemove: () => void;
-}) {
-  return (
-    <>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="上移"
-        disabled={index === 0}
-        onClick={() => onMove(-1)}
-      >
-        <ArrowUp aria-hidden className="size-3.5" />
-      </Button>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="下移"
-        disabled={index === count - 1}
-        onClick={() => onMove(1)}
-      >
-        <ArrowDown aria-hidden className="size-3.5" />
-      </Button>
-      <Button variant="danger-outline" size="icon-sm" aria-label="移除模型" onClick={onRemove}>
-        <Trash2 aria-hidden className="size-3.5" />
-      </Button>
-    </>
-  );
-}
-
-function AiModelRow({
-  id,
-  index,
-  count,
-  resource,
-  weight,
-  weightsDisabled,
-  onWeight,
-  onMove,
-  onRemove,
-}: {
-  id: number;
-  index: number;
-  count: number;
-  resource?: Resource;
-  weight: string;
-  weightsDisabled: boolean;
-  onWeight: (value: string) => void;
-  onMove: (offset: number) => void;
-  onRemove: () => void;
-}) {
-  return (
-    <div className="grid gap-2 rounded-sm border border-border-soft bg-surface-sunken p-2 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto_auto] sm:items-center">
-      <span className="font-mono text-meta text-muted">#{index + 1}</span>
-      <span className="min-w-0 truncate text-body text-text">
-        {resource?.name || `#${id}`}
-        <span className="ml-2 font-mono text-meta text-muted">
-          {resource ? modelTypeOf(resource) : 'chat'}
-        </span>
-      </span>
-      <AiWeightField
-        id={id}
-        index={index}
-        weight={weight}
-        weightsDisabled={weightsDisabled}
-        onWeight={onWeight}
-      />
-      <AiOrderActions index={index} count={count} onMove={onMove} onRemove={onRemove} />
-    </div>
-  );
-}
-
-function AiAlerts({
-  duplicates,
-  readyCount,
-  count,
-}: {
-  duplicates: string[];
-  readyCount: number;
-  count: number;
-}) {
-  return (
-    <>
-      {duplicates.length ? (
-        <Alert tone="warn" title="存在同名模型">
-          {duplicates.join('、')} 可能让客户端无法区分，请调整权重或移除重复项。
-        </Alert>
-      ) : null}
-      {count > 20 ? (
-        <Alert tone="warn" title="模型数量较多">
-          建议聚合内不超过 20 个模型。
-        </Alert>
-      ) : null}
-      {readyCount === 0 && count ? (
-        <Alert tone="warn" title="暂无可用模型">
-          已选模型都缺少 Key 或已停用，网关请求会失败。
-        </Alert>
-      ) : null}
-    </>
-  );
-}
-
-function buildOptions(compatible: Resource[]): SelectorOption[] {
-  return compatible.map((resource) => {
-    const reasons = [
-      resource.enabled ? '' : '模型已停用，暂不参与网关',
-      resource.ai?.hasKey || resource.ai?.auth === 'none' ? '' : '缺少 API Key，请求时会跳过',
-    ].filter(Boolean);
-    return {
-      id: resource.id,
-      label: resource.name,
-      meta: [modelTypeOf(resource), resource.ai?.model].filter(Boolean).join(' · '),
-      disabledReason: resource.enabled ? undefined : reasons[0],
-      detail: reasons.length ? (
-        <span className="block text-meta text-warn">{reasons.join('；')}</span>
-      ) : undefined,
-    };
-  });
-}
-
-function AiFailoverField({ form, patch }: { form: AggregateFormState; patch: Patch }) {
-  return (
-    <label
-      htmlFor="ai-failover-enabled"
-      className="flex min-h-10 items-center justify-between gap-3 text-body text-text"
-    >
-      <span>
-        失败时按顺序故障转移
-        <span className="block text-meta text-muted">
-          {AI_STRATEGIES.find((item) => item.value === form.aiStrategy)?.hint}
-        </span>
-      </span>
-      <Switch
-        id="ai-failover-enabled"
-        checked={form.aiFailover}
-        onCheckedChange={(checked) => patch({ aiFailover: checked === true })}
-        aria-label="启用故障转移"
-      />
-    </label>
-  );
-}
-
-function AiModelSelection({ count, onAddAll }: { count: number; onAddAll: () => void }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="text-label font-semibold text-text">
-        模型选择
-        <span className="ml-1 font-normal text-muted">（已选 {count}）</span>
-      </div>
-      <Button variant="secondary" size="sm" onClick={onAddAll}>
-        添加全部可用
-      </Button>
-    </div>
-  );
-}
-
-function AiBudgetSection({ form, patch }: { form: AggregateFormState; patch: Patch }) {
-  return (
-    <details className="rounded-sm border border-border-soft p-3">
-      <summary className="cursor-pointer text-label font-semibold text-text">预算与用量</summary>
-      <div className="mt-3">
-        <BudgetFields
-          value={form.budget}
-          onChange={(budget) => patch({ budget })}
-          idPrefix="agg-ai-budget"
-        />
-      </div>
-    </details>
-  );
-}
-
-function AiModelList({
+function AiTargetBody({
   form,
-  modelMap,
   patch,
+  resolutions,
+  known,
+  showErrors,
+  addRef,
+  onAnnounce,
 }: {
   form: AggregateFormState;
-  modelMap: Map<Resource['id'], Resource>;
   patch: Patch;
+  resolutions: AiTargetResolution[];
+  known: boolean;
+  showErrors: boolean;
+  addRef: React.RefObject<HTMLButtonElement | null>;
+  onAnnounce: (message: string) => void;
 }) {
   return (
-    <div className="flex flex-col gap-1">
-      {form.aiModelIds.map((id, index) => (
-        <AiModelRow
-          key={id}
-          id={id}
-          index={index}
-          count={form.aiModelIds.length}
-          resource={modelMap.get(id)}
-          weight={form.aiWeights[String(id)] ?? '10'}
-          weightsDisabled={form.aiStrategy === 'normal'}
-          onWeight={(value) => patch({ aiWeights: { ...form.aiWeights, [String(id)]: value } })}
-          onMove={(offset) => patch({ aiModelIds: move(form.aiModelIds, index, offset) })}
-          onRemove={() => patch({ aiModelIds: form.aiModelIds.filter((item) => item !== id) })}
+    <AiTargetList
+      form={form}
+      patch={patch}
+      resolutions={resolutions}
+      known={known}
+      loading={false}
+      showErrors={showErrors}
+      onAnnounce={onAnnounce}
+      addButtonRef={addRef}
+    />
+  );
+}
+
+function useTargetAdd(
+  form: AggregateFormState,
+  patch: Patch,
+  resolutions: AiTargetResolution[],
+  onAnnounce: (message: string) => void,
+) {
+  const [pickerOpen, setPickerOpen] = React.useState(false);
+  const removeInvalid = () => {
+    const next = form.aiTargets.filter((_, index) => !resolutions[index]?.issue);
+    patch({ aiTargets: next });
+    onAnnounce(`已移除 ${form.aiTargets.length - next.length} 个失效目标`);
+  };
+  const addTargets = (targets: AiTargetForm[]) => {
+    patch({ aiTargets: [...form.aiTargets, ...targets] });
+    setPickerOpen(false);
+    onAnnounce(`已添加 ${targets.length} 个目标`);
+  };
+  return { pickerOpen, setPickerOpen, removeInvalid, addTargets };
+}
+
+function AddTargetButton({
+  addRef,
+  disabled,
+  onClick,
+}: {
+  addRef: React.RefObject<HTMLButtonElement | null>;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <Button
+      ref={addRef}
+      variant="primary"
+      size="lg"
+      className="h-11"
+      disabled={disabled}
+      onClick={onClick}
+    >
+      添加目标
+    </Button>
+  );
+}
+
+function AiTargetPanelBody({
+  form,
+  patch,
+  resolutions,
+  known,
+  showErrors,
+  addRef,
+  onAnnounce,
+  loading,
+}: {
+  form: AggregateFormState;
+  patch: Patch;
+  resolutions: AiTargetResolution[];
+  known: boolean;
+  showErrors: boolean;
+  addRef: React.RefObject<HTMLButtonElement | null>;
+  onAnnounce: (message: string) => void;
+  loading: boolean;
+}) {
+  if (loading) return <LoadingState variant="table" rows={3} label="正在加载模型资源" />;
+  return (
+    <AiTargetBody
+      form={form}
+      patch={patch}
+      resolutions={resolutions}
+      known={known}
+      showErrors={showErrors}
+      addRef={addRef}
+      onAnnounce={onAnnounce}
+    />
+  );
+}
+
+function AiTargetPanel({
+  form,
+  patch,
+  resolutions,
+  summary,
+  known,
+  resourcesState,
+  showErrors,
+  addRef,
+  onAnnounce,
+  onAddInvalid,
+  onOpenPicker,
+}: {
+  form: AggregateFormState;
+  patch: Patch;
+  resolutions: AiTargetResolution[];
+  summary: AiAggregateSummary;
+  known: boolean;
+  resourcesState?: AggregateResourcesState;
+  showErrors: boolean;
+  addRef: React.RefObject<HTMLButtonElement | null>;
+  onAnnounce: (message: string) => void;
+  onAddInvalid: () => void;
+  onOpenPicker: () => void;
+}) {
+  const loading = Boolean(resourcesState?.loading);
+  return (
+    <SectionPanel
+      data-testid="ai-target-section"
+      title={<SectionHeading icon={Target}>目标</SectionHeading>}
+      meta={targetMetaText(summary, known)}
+      actions={
+        <AddTargetButton
+          addRef={addRef}
+          disabled={loading || Boolean(resourcesState?.error)}
+          onClick={onOpenPicker}
         />
-      ))}
+      }
+      bodyClassName="flex flex-col gap-3"
+    >
+      <AiTargetAlerts
+        resourcesState={resourcesState}
+        invalidCount={known ? summary.invalid : 0}
+        allUnavailable={known && summary.targets > 0 && summary.available === 0 && !summary.invalid}
+        onRemoveInvalid={onAddInvalid}
+      />
+      <AiTargetPanelBody
+        form={form}
+        patch={patch}
+        resolutions={resolutions}
+        known={known}
+        showErrors={showErrors}
+        addRef={addRef}
+        onAnnounce={onAnnounce}
+        loading={loading}
+      />
+    </SectionPanel>
+  );
+}
+
+function AiTargetSection({
+  form,
+  patch,
+  resolutions,
+  summary,
+  known,
+  resources,
+  resourcesState,
+  showErrors,
+  addRef,
+  onAnnounce,
+}: {
+  form: AggregateFormState;
+  patch: Patch;
+  resolutions: AiTargetResolution[];
+  summary: AiAggregateSummary;
+  known: boolean;
+  resources: Resource[];
+  resourcesState?: AggregateResourcesState;
+  showErrors: boolean;
+  addRef: React.RefObject<HTMLButtonElement | null>;
+  onAnnounce: (message: string) => void;
+}) {
+  const add = useTargetAdd(form, patch, resolutions, onAnnounce);
+  return (
+    <>
+      <AiTargetPanel
+        form={form}
+        patch={patch}
+        resolutions={resolutions}
+        summary={summary}
+        known={known}
+        resourcesState={resourcesState}
+        showErrors={showErrors}
+        addRef={addRef}
+        onAnnounce={onAnnounce}
+        onAddInvalid={add.removeInvalid}
+        onOpenPicker={() => add.setPickerOpen(true)}
+      />
+      <AiTargetPicker
+        open={add.pickerOpen}
+        onOpenChange={add.setPickerOpen}
+        targets={form.aiTargets}
+        resources={resources}
+        resourcesState={resourcesState}
+        returnFocusRef={addRef}
+        onAdd={add.addTargets}
+      />
+    </>
+  );
+}
+
+function AiFieldsBody({
+  form,
+  patch,
+  existing,
+  resources,
+  resourcesState,
+  errors,
+  showErrors,
+  known,
+  resolutions,
+  summary,
+  containerRef,
+  nameRef,
+  addRef,
+  tokenRef,
+  focusError,
+  onAnnounce,
+}: AiFieldsProps & {
+  known: boolean;
+  resolutions: AiTargetResolution[];
+  summary: AiAggregateSummary;
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  nameRef: React.RefObject<HTMLInputElement | null>;
+  addRef: React.RefObject<HTMLButtonElement | null>;
+  tokenRef: React.RefObject<HTMLDivElement | null>;
+  focusError: (message: string) => void;
+  onAnnounce: (message: string) => void;
+}) {
+  return (
+    <div ref={containerRef} className="flex flex-col gap-4">
+      {errors?.length ? <AiErrorSummary errors={errors} onFocus={focusError} /> : null}
+      <AiBaseFields
+        form={form}
+        patch={patch}
+        existing={existing}
+        showErrors={showErrors ?? false}
+        nameRef={nameRef}
+      />
+      <AiTargetSection
+        form={form}
+        patch={patch}
+        resolutions={resolutions}
+        summary={summary}
+        known={known}
+        resources={resources}
+        resourcesState={resourcesState}
+        showErrors={showErrors ?? false}
+        addRef={addRef}
+        onAnnounce={onAnnounce}
+      />
+      <AiTokenSection form={form} patch={patch} existing={existing} sectionRef={tokenRef} />
+      <AiBudgetSection form={form} patch={patch} />
+      <AiPublishSection form={form} patch={patch} />
     </div>
   );
 }
@@ -298,49 +360,55 @@ function AiModelList({
 export function AiFields({
   form,
   patch,
+  existing,
   resources,
-}: {
-  form: AggregateFormState;
-  patch: Patch;
-  resources: Resource[];
-}) {
-  const models = resources.filter((resource) => resource.kind === 'ai_model');
-  const compatible = models.filter((resource) => sceneAccepts(form.aiScene, modelTypeOf(resource)));
-  const options = buildOptions(compatible);
-  const modelMap = new Map(models.map((resource) => [resource.id, resource]));
-  const names = form.aiModelIds.map(
-    (id) => modelMap.get(id)?.ai?.model || modelMap.get(id)?.name || '',
-  );
-  const duplicates = names.filter((name, index) => name && names.indexOf(name) !== index);
-  const readyCount = form.aiModelIds.filter((id) => {
-    const resource = modelMap.get(id);
-    return resource?.enabled && (resource.ai?.hasKey || resource.ai?.auth === 'none');
-  }).length;
+  resourcesState,
+  errors = [],
+  showErrors = false,
+}: AiFieldsProps) {
+  const known = !resourcesState || (!resourcesState.loading && !resourcesState.error);
+  const resolutions = aiEditorResolutions(form.aiTargets, resources, known);
+  const summary = aiAggregateSummary(resolutions);
+  const [announcement, setAnnouncement] = React.useState('');
+  const containerRef = React.useRef<HTMLDivElement>(null);
+  const nameRef = React.useRef<HTMLInputElement>(null);
+  const addRef = React.useRef<HTMLButtonElement>(null);
+  const tokenRef = React.useRef<HTMLDivElement>(null);
+  const { focusError } = useAiErrorFocus({
+    form,
+    patch,
+    containerRef,
+    nameRef,
+    addRef,
+    tokenRef,
+  });
+  useFirstErrorFocus(errors, showErrors, focusError);
   return (
-    <div className="flex flex-col gap-4">
-      <AiSceneFields form={form} patch={patch} />
-      <AiFailoverField form={form} patch={patch} />
-      <AiModelSelection
-        count={form.aiModelIds.length}
-        onAddAll={() =>
-          patch({
-            aiModelIds: [...new Set([...form.aiModelIds, ...compatible.map((item) => item.id)])],
-          })
-        }
+    <>
+      <AiFieldsBody
+        form={form}
+        patch={patch}
+        existing={existing}
+        resources={resources}
+        resourcesState={resourcesState}
+        errors={errors}
+        showErrors={showErrors}
+        known={known}
+        resolutions={resolutions}
+        summary={summary}
+        containerRef={containerRef}
+        nameRef={nameRef}
+        addRef={addRef}
+        tokenRef={tokenRef}
+        focusError={focusError}
+        onAnnounce={setAnnouncement}
       />
-      <AiAlerts duplicates={duplicates} readyCount={readyCount} count={form.aiModelIds.length} />
-      <SelectorList
-        options={options}
-        selected={form.aiModelIds}
-        onChange={(next) => patch({ aiModelIds: next.map(Number) })}
-        testId="aggregate-ai-models"
-      />
-      <InlineNote>按资源内部 ID 关联；模型改名不影响引用。</InlineNote>
-      <AiModelList form={form} modelMap={modelMap} patch={patch} />
-      <InlineNote>
-        「常规」策略不使用权重；权重按相对比例分配，缺省为 10。服务端会再次校验场景兼容性。
-      </InlineNote>
-      <AiBudgetSection form={form} patch={patch} />
-    </div>
+      {existing ? (
+        <AiLegacyNote existing={existing} hasTargets={form.aiTargets.length > 0} />
+      ) : null}
+      <p data-testid="ai-announcer" className="sr-only" role="status" aria-live="polite">
+        {announcement}
+      </p>
+    </>
   );
 }

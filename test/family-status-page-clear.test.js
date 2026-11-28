@@ -132,7 +132,10 @@ test.before(async () => {
     body: { username: 'familyclear', password: 'family-clear-password-123' },
   });
   assert.equal(setup.response.status, 201, setup.text);
-  cookie = setup.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
+  cookie = setup.response.headers
+    .getSetCookie()
+    .map((item) => item.split(';')[0])
+    .join('; ');
 });
 
 test.after(async () => {
@@ -150,6 +153,28 @@ test.after(async () => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
+async function createOtherPublicAggregate(resourceId) {
+  // 其他公开链接用规则聚合承载：资源直链已停用，聚合是唯一发布出口。
+  const aggregateCreated = await api('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: '清除测试规则聚合',
+      slug: 'clear-check-agg',
+      kind: 'rules',
+      config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
+      ruleIds: [resourceId],
+    },
+  });
+  assert.equal(aggregateCreated.response.status, 201, aggregateCreated.text);
+  const otherPublicPath = aggregateCreated.json.aggregate.publicPath;
+  const otherFirst = await fetch(`${base}${otherPublicPath}`);
+  assert.equal(otherFirst.status, 200);
+  const otherBody = await otherFirst.text();
+  const otherEtag = otherFirst.headers.get('etag');
+  assert.ok(otherEtag);
+  return { otherPublicPath, otherBody, otherEtag };
+}
+
 async function prepareStatusPageClearScenario() {
   const serviceA = await createService({ name: '家庭服务 A', group: '家里' });
   const serviceB = await createService({ name: '家庭服务 B', group: '办公室' });
@@ -159,7 +184,6 @@ async function prepareStatusPageClearScenario() {
   const historyBefore = await api(`/api/family/services/${serviceA.id}/checks`);
   const historyBeforeCount = historyBefore.json.items.length;
 
-  // 其他公开资源用于验证清除不影响既有链接。
   const resourceCreated = await api('/api/resources', {
     method: 'POST',
     body: {
@@ -175,12 +199,8 @@ async function prepareStatusPageClearScenario() {
     },
   });
   assert.equal(resourceCreated.response.status, 201, resourceCreated.text);
-  const otherPublicPath = resourceCreated.json.resource.publicPath;
-  const otherFirst = await fetch(`${base}${otherPublicPath}`);
-  assert.equal(otherFirst.status, 200);
-  const otherBody = await otherFirst.text();
-  const otherEtag = otherFirst.headers.get('etag');
-  assert.ok(otherEtag);
+  assert.equal(Object.hasOwn(resourceCreated.json.resource, 'publicPath'), false);
+  const other = await createOtherPublicAggregate(resourceCreated.json.resource.id);
 
   const enabled = await api('/api/family/status-page', {
     method: 'PUT',
@@ -194,15 +214,12 @@ async function prepareStatusPageClearScenario() {
   assert.equal(enabled.json.statusPage.slug, 'home-status');
 
   const updatesBefore = await updateAuditCount();
-
   return {
     serviceA,
     serviceB,
     serviceIdsBefore,
     historyBeforeCount,
-    otherPublicPath,
-    otherBody,
-    otherEtag,
+    ...other,
     oldToken,
     oldMask,
     updatesBefore,
@@ -283,7 +300,7 @@ async function assertStatusPageClearIdempotent({
   assert.notEqual(newToken, oldToken);
   assert.equal(
     (await fetch(`${base}/status/home-status?token=${encodeURIComponent(oldToken)}`)).status,
-    404
+    404,
   );
   const newPage = await fetch(`${base}/status/home-status?token=${encodeURIComponent(newToken)}`);
   assert.equal(newPage.status, 200);
@@ -350,7 +367,7 @@ test('停用状态下清除：cleared=true，审计记录清除前已停用，�
 
   assert.equal(
     (await fetch(`${base}/status/home-status-off?token=${encodeURIComponent(token)}`)).status,
-    404
+    404,
   );
 });
 
@@ -360,13 +377,13 @@ test('密文损坏时清除仍成功并删除设置项', async () => {
     database
       .prepare(
         `INSERT INTO settings (key, value) VALUES (?, ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
       )
       .run('family_status_page_token_cipher', 'v1.corrupted-not-a-valid-cipher');
     database
       .prepare(
         `INSERT INTO settings (key, value) VALUES (?, ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
       )
       .run('family_status_page_enabled', '1');
 

@@ -198,7 +198,7 @@ export function ChannelRow({
 
   return (
     <div
-      className="rounded-sm border border-border-soft bg-surface px-3 py-2.5"
+      className="border-b border-border-soft px-4 py-3 last:border-b-0"
       data-testid={`channel-row-${view.id}`}
     >
       <ChannelSummary view={view} toggling={toggling} note={note} onToggle={toggle} />

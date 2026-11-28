@@ -130,7 +130,8 @@
     "kind": "ai",
     "collection": "s410c-col",
     "config": {
-      "scene": "chat",
+      "mode": "regular",
+      "targets": [],
       "modelIds": [5, 6],
       "strategy": "weighted",
       "failover": false,
@@ -163,7 +164,8 @@
     "kind": "ai",
     "collection": "s410c-col",
     "config": {
-      "scene": "chat",
+      "mode": "primary_backup",
+      "targets": [],
       "modelIds": [5],
       "strategy": "first",
       "failover": true,
@@ -605,7 +607,37 @@
     "kind": "ai",
     "collection": "",
     "config": {
-      "scene": "chat",
+      "mode": "regular",
+      "targets": [
+        {
+          "resourceId": 7,
+          "model": "s410c-upstream-model",
+          "type": "chat",
+          "priority": 10,
+          "weight": 10
+        },
+        {
+          "resourceId": 8,
+          "model": "s410c-upstream-model",
+          "type": "chat",
+          "priority": 10,
+          "weight": 10
+        },
+        {
+          "resourceId": 9,
+          "model": "s410c-upstream-model",
+          "type": "chat",
+          "priority": 10,
+          "weight": 10
+        },
+        {
+          "resourceId": 10,
+          "model": "s410c-upstream-model",
+          "type": "chat",
+          "priority": 10,
+          "weight": 10
+        }
+      ],
       "modelIds": [7, 8, 9, 10, 1],
       "strategy": "weighted",
       "failover": true,
@@ -635,11 +667,11 @@
     "subscriptions": [],
     "publicPath": "/cc/s410c-stat-ai",
     "stats": {
-      "models": 5,
-      "enabledModels": 3,
-      "readyModels": 2,
-      "strategy": "weighted",
-      "failover": true
+      "targets": 4,
+      "names": 1,
+      "healthy": 2,
+      "enabledTargets": 3,
+      "mode": "regular"
     },
     "ruleCount": 0,
     "cachedBytes": 0

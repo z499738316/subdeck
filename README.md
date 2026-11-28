@@ -8,13 +8,13 @@ supersedes: []
 
 # 订阅控制台（Sub-Deck）
 
-Sub-Deck 是自托管的订阅聚合与 AI 网关管理台：集中管理规则、TVBox 源、Legado 书源、代理订阅和 AI 模型，保存后立即得到公开地址；客户端按最新地址接入 Nikki/mihomo、TVBox、Legado/阅读、Claude Code/CC Switch。
+Sub-Deck 是自托管的订阅聚合与 AI 聚合管理台：集中管理规则、TVBox 源、Legado 书源、代理订阅和 AI 模型，在聚合中创建固定公开地址；客户端按最新聚合地址接入 Nikki/mihomo、TVBox、Legado/阅读、Claude Code/CC Switch。
 
-当前版本：**2.5.14**（以 `package.json` 为准）
+当前版本：**2.6.0**（以 `package.json` 为准）
 
 - 单实例、单镜像、SQLite，后端零 npm 运行时依赖。
 - 前端 React 19 + Vite + Tailwind CSS v4，深色/浅色主题，390px 移动端可用。
-- 内置 MCP server 与 AI 网关（Anthropic Messages / OpenAI Chat Completions / OpenAI Responses）。
+- 内置 MCP server 与 AI 聚合（Anthropic Messages / OpenAI Chat Completions / OpenAI Responses）。
 
 ## 快速开始
 
@@ -60,9 +60,9 @@ npm run dev:web
 
 ## 功能概览
 
-- **资源**：代理规则、书源净化/目录规则、TVBox 源、书源合集（Legado/阅读）、OPML、AI 模型、通用文件；支持第三方链接导入、定时同步、在线编辑、版本历史与一键恢复。
-- **聚合**：订阅、规则、TVBox、书源订阅、AI 模型网关、整包配置（profile），以及独立的 MCP 聚合；固定公开地址，支持启停、访问密钥、ETag/304。
-- **AI 网关**：`/cc/<slug>` 对客户端提供 Anthropic Messages / OpenAI Chat Completions / OpenAI Responses；支持权重/首个生效、故障转移、冷却、SSE、工具调用、`/v1/models`、`count_tokens`、预算与用量日志。
+- **资源**：代理规则、书源净化/目录规则、TVBox 源、书源合集（Legado/阅读）、OPML、AI 模型、通用文件；支持第三方链接导入、定时同步、在线编辑、版本历史与一键恢复。资源只作为聚合来源，不再直接发布，没有资源级公开地址或访问密钥。
+- **聚合**：订阅、规则、TVBox、书源订阅、文件（OPML/raw）、AI 聚合（一地址多类型）、整包配置（profile），以及独立的 MCP 聚合；固定公开地址，支持启停、访问密钥、ETag/304。整包与 TVBox 的规则/子源 provider 使用聚合自身路径与 token。
+- **AI 聚合**：`/cc/<slug>` 一个地址接入对话/向量/重排/语音/图像/视频/审核；目标到模型行，主备/常规两种模式（priority 大优先、同层权重）、故障转移、冷却、SSE、工具调用、`/v1/models`、`count_tokens`、预算与用量日志。
 - **MCP**：资源层 `/mcp/s/<slug>`、聚合层 `/mcp/g/<slug>`、内置 `subdeck`；Token 绑定端点，支持工具开关与四维限流。
 - **AI 助手**：网页内置，兼容 OpenAI Chat Completions；工具可抓取、探测、诊断资源/聚合/TVBox/规则/AI 端点/日志，写入先生成提案。它不走 MCP transport，只与 MCP 共用工具注册表/执行器，详见 [`docs/ai-assistant-mcp.md`](docs/ai-assistant-mcp.md)。
 - **可观测**：流量统计、AI 消耗、访问日志、操作日志、通知记录；通知支持飞书群机器人、PushPlus、通用 Webhook、ntfy、Bark、Gotify。
@@ -70,7 +70,7 @@ npm run dev:web
 
 ## 界面与设计
 
-管理端为 React 界面：左侧导航分为资源、聚合、AI 助手、接入与状态、统计与日志、设置。资源与聚合以卡片展示公开路径、启停、类型、密钥与缓存状态；深浅色与 390px 移动端可用。
+管理端为 React 界面：左侧导航分为资源、聚合、AI 助手、接入与状态、统计与日志、设置。聚合卡片展示公开路径、启停、类型、密钥与缓存状态；资源卡片只展示启用状态与内容来源，发布入口统一为「去聚合发布」。深浅色与 390px 移动端可用。
 
 ![资源列表](docs/screenshots/resources.png)
 
@@ -119,13 +119,13 @@ npm run docs:check  # 文档/规范/链接/版本/密钥检查
 
 | 类型 | 路径 |
 | --- | --- |
-| 资源 | `/rules/<slug>.*`、`/tvbox/<slug>.json`、`/booksource/<slug>.json`、`/sub/<slug>.yaml`、`/profile/<slug>.yaml`、`/opml/<slug>.xml`、`/file/<slug>` |
-| 聚合 | `/rules/...`、`/tvbox/...`、`/booksource/...`、`/sub/...`、`/profile/...` |
-| AI 网关 | `/cc/<slug>`、`/cc/<slug>/v1/models`、`/cc/<slug>/v1/messages`、`/cc/<slug>/v1/chat/completions`、`/cc/<slug>/v1/responses` |
+| 聚合 | `/rules/proxy|replacerule|tocrule/<slug>`、`/tvbox/<slug>.json`、`/booksource/<slug>.json`、`/sub/<slug>.yaml`、`/profile/<slug>.yaml`、`/opml/<file-slug>.xml`、`/raw/<file-slug>.txt` |
+| 聚合内 provider | `/profile/<slug>/rule/<key>.list`、`/tvbox/<slug>/source/<key>.json` |
+| AI 聚合 | `/cc/<slug>`、`/cc/<slug>/v1/models`、`/cc/<slug>/v1/messages`、`/cc/<slug>/v1/chat/completions`、`/cc/<slug>/v1/responses` |
 | MCP | `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` |
 | 健康检查 | `/health` → `{"status":"ok","version":"..."}` |
 
-公开地址由站点根路径 + 公开路径组成；是否启用、访问密钥与具体 slug 以页面为准。公共链接不承诺永久稳定，变更时会在任务产物中列「旧 → 新」。
+资源不直接发布：资源级旧路径（`/rules/...`、`/tvbox/<资源slug>.json`、`/booksource/...`、`/opml/<资源slug>.xml`、`/raw/<资源slug>.txt`）返回 404；公开地址由站点根路径 + 聚合公开路径组成，是否启用、访问密钥与具体 slug 以页面为准。公共链接不承诺永久稳定，变更时会在任务产物中列「旧 → 新」。
 
 ## 限制
 

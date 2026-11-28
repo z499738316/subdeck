@@ -29,6 +29,7 @@ const UNAUTH_CASES = [
   ['POST', '/api/resources/1/ai-upstream-keys'],
   ['PUT', '/api/resources/1/ai-upstream-keys/1'],
   ['DELETE', '/api/resources/1/ai-upstream-keys/1'],
+  ['PUT', '/api/resources/1/ai-upstream-keys/order'],
   ['GET', '/api/resources/1'],
   ['PUT', '/api/resources/1'],
   ['DELETE', '/api/resources/1'],
@@ -214,7 +215,7 @@ test.after(async () => {
 });
 
 test('37 条迁移路由未登录一律 401，且不写业务数据与审计', async () => {
-  assert.equal(UNAUTH_CASES.length, 37);
+  assert.equal(UNAUTH_CASES.length, 38);
   const tables = [
     'audit_logs',
     'resources',
@@ -409,30 +410,23 @@ async function expectAiKeyAndBudget() {
   const budget = await instance.request(`/api/resources/${ids.ai.id}/ai-budget`);
   expectJson(budget, 200, '读取资源预算');
   assert.equal(budget.body.budget, null);
-  assert.ok(['rotate', 'first'].includes(budget.body.keyStrategy));
+  assert.equal(budget.body.readOnly, true);
 
   const updateBudget = await instance.request(`/api/resources/${ids.ai.id}/ai-budget`, {
     method: 'PUT',
     body: { budget: { enabled: true, dailyTokens: 1000 } },
   });
-  expectJson(updateBudget, 200, '更新资源预算');
-  assert.equal(updateBudget.body.budget.dailyTokens, 1000);
+  expectJson(updateBudget, 400, '资源预算已停止配置');
+  assert.equal(updateBudget.body.error.code, 'ai_resource_budget_disabled');
 }
 
 async function expectBudgetInvalidPayloads() {
-  const invalidBudget = await instance.request(`/api/resources/${ids.ai.id}/ai-budget`, {
-    method: 'PUT',
-    body: { budget: { enabled: true, dailyTokens: -1 } },
-  });
-  expectJson(invalidBudget, 400, '非法预算');
-  assert.equal(invalidBudget.body.error.code, 'invalid_ai_budget');
-
-  const missingBudget = await instance.request(`/api/resources/${ids.ai.id}/ai-budget`, {
+  const put = await instance.request(`/api/resources/${ids.ai.id}/ai-budget`, {
     method: 'PUT',
     body: {},
   });
-  expectJson(missingBudget, 400, '缺少预算');
-  assert.equal(missingBudget.body.error.message, '缺少预算配置');
+  expectJson(put, 400, '资源预算 PUT 停用');
+  assert.equal(put.body.error.code, 'ai_resource_budget_disabled');
 }
 
 async function expectUpstreamKeyCrud() {
@@ -462,7 +456,8 @@ async function expectUpstreamKeyCrud() {
     { method: 'DELETE' },
   );
   expectJson(deleteKey, 200, '删除上游密钥');
-  assert.deepEqual(deleteKey.body, { ok: true });
+  assert.equal(deleteKey.body.ok, true);
+  assert.ok(Array.isArray(deleteKey.body.items));
 
   const missingKey = await instance.request(`/api/resources/${ids.ai.id}/ai-upstream-keys/999999`, {
     method: 'DELETE',
@@ -877,10 +872,10 @@ async function expectBudgetPartialWrite() {
     method: 'PUT',
     body: { budget: { enabled: true, dailyTokens: 4321 }, keyStrategy: 'invalid' },
   });
-  expectJson(partial, 400, '非法密钥策略');
-  assert.equal(partial.body.error.code, 'invalid_ai_key_strategy');
+  expectJson(partial, 400, '资源预算已停止配置');
+  assert.equal(partial.body.error.code, 'ai_resource_budget_disabled');
   const afterPartial = await instance.request(`/api/resources/${ids.ai.id}/ai-budget`);
-  assert.equal(afterPartial.body.budget.dailyTokens, 4321, '预算应先于策略校验写入');
+  assert.equal(afterPartial.body.budget, null, '资源预算不再写入');
   return revealBefore;
 }
 
@@ -953,7 +948,7 @@ async function expectOversizedBody() {
   assert.equal(tooLarge.body.error.message, '请求体过大');
 }
 
-test('异步/部分写入：预算先写后报策略错误；Key 损坏 500 不审计；422 版本损坏', async () => {
+test('异步/部分写入：资源预算停用；Key 损坏 500 不审计；422 版本损坏', async () => {
   const revealBefore = await expectBudgetPartialWrite();
   const brokenAiId = await expectBrokenKeyNoAudit();
   const brokenRulesId = await expectCorruptVersionRestore();
@@ -964,7 +959,7 @@ test('异步/部分写入：预算先写后报策略错误；Key 损坏 500 不�
   assert.equal(revealBefore >= 1, true);
 });
 
-test('22 个审计 action 全部产生，detail 不含密钥值', async () => {
+test('21 个审计 action 全部产生，detail 不含密钥值', async () => {
   const expected = [
     'resource.create',
     'resource.import',
@@ -974,7 +969,6 @@ test('22 个审计 action 全部产生，detail 不含密钥值', async () => {
     'resource.restore',
     'resource.sync',
     'ai.key_reveal',
-    'resource.ai_budget_update',
     'resource.ai_upstream_key_create',
     'resource.ai_upstream_key_update',
     'resource.ai_upstream_key_delete',
@@ -996,7 +990,7 @@ test('22 个审计 action 全部产生，detail 不含密钥值', async () => {
   for (const action of expected) {
     assert.ok(actions.has(action), `缺少审计 action ${action}`);
   }
-  assert.equal(expected.length, 22);
+  assert.equal(expected.length, 21);
   const joined = rows.map((row) => row.detail).join('\n');
   assert.equal(joined.includes('sk-test-p2cd'), false, '审计不得包含 API Key');
   assert.equal(joined.includes('sk-backup-p2cd'), false, '审计不得包含上游密钥');

@@ -90,7 +90,7 @@ export function BookSourceDetailDialog({
   const limited = Boolean(item?.singleRateLimit?.limited);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="xl" data-testid="dialog-book-source-detail">
+      <DialogContent size="xl" className="max-w-[1080px]" data-testid="dialog-book-source-detail">
         <DialogHeader>
           <DialogTitle>{item?.name || '书源详情'}</DialogTitle>
           <DialogDescription>

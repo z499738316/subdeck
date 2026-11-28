@@ -258,7 +258,7 @@ test('requestWithFailover 按端点路径直通 Responses 请求并透传端点�
   };
 
   const result = await requestWithFailover(aggregate, {
-    body: { model: 'ignored-by-gateway', input: 'hello' },
+    body: { model: resource.ai.model, input: 'hello' },
     stream: false,
     inbound: 'responses',
     onUpstream: (info) => {
@@ -654,4 +654,40 @@ test('testAiUpstream 对无法判断协议的自定义端点给出明确错误',
       /gemini/.test(err.message)
   );
   assert.equal(calls, 0);
+});
+
+test('行端点为空：网关/端点匹配按有效类型默认端点', async () => {
+  const { aiModelRows } = await import('../src/shared/ai/models.js');
+  const { findEndpointByTypes } = await import('../src/modules/ai-gateway/routing/candidates.js');
+  const ai = {
+    modelType: 'chat',
+    protocol: 'openai',
+    models: [
+      { model: 'chat-up', mappings: ['chat'], enabled: true, type: 'chat', endpoints: [] },
+      { model: 'emb-up', mappings: ['emb'], enabled: true, type: 'embedding', endpoints: [] },
+    ],
+  };
+  const rows = aiModelRows(ai);
+  assert.equal(rows[0].endpoints.length, 0);
+  assert.equal(selectUpstreamEndpoint(ai, 'openai', rows[0]).endpoint.path, '/v1/chat/completions');
+  assert.equal(findEndpointByTypes(ai, ['embeddings'], rows[1]).path, '/v1/embeddings');
+});
+
+test('testAiUpstream 在端点为空的 embedding 行使用类型默认端点', async () => {
+  const resource = addAiResource({ baseUrl: 'https://1.1.1.1', endpoints: [] });
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), headers: init.headers });
+    return jsonResponse({ data: [{ embedding: [0.1, 0.2] }] });
+  };
+
+  const result = await testAiUpstream({
+    resource,
+    ai: { ...resource.ai, modelType: 'embedding', endpoints: [] },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.protocol, 'embeddings');
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].url.endsWith('/v1/embeddings'));
+  assert.equal(calls[0].headers.authorization, 'Bearer test-key');
 });

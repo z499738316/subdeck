@@ -79,7 +79,7 @@ src/
     subscriptions/        # Sub-Store 对接与订阅检查
     ai-gateway/
       protocol/           # openai-chat / responses / anthropic / gemini
-      routing/            # weighted / first / normal / fallback
+      routing/            # targets / primary_backup / regular / failover
       billing/            # 价格、预算、表达式
       usage/              # token / 字符 / 秒 / 张
       stream/             # SSE 与分块转换

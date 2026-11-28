@@ -7,7 +7,7 @@ import test from 'node:test';
 /*
  * S3-4a 控制字符匹配语义冻结（no-control-regex 加行尾 disable 后行为不变）：
  * - 拒绝型：notifications（通用密钥/ntfy tag/PushPlus Token）、resources（端点路径/
- *   typeConfig 文本/模型名称）、profile（名称禁用字符）；
+ *   上游模型名/对外名）、profile（名称禁用字符）；旧资源级 typeConfig 不再校验；
  * - 剥离型：audit-detail normalizeText、profile commentText、opml stripXmlControlCharacters；
  * - 只走已导出入口，遍历 BMP 全部 65536 个码元，字符放在字符串中间（多处先 trim）；
  * - 仅使用临时 DATA_DIR，不触碰仓库 data/。
@@ -99,18 +99,25 @@ test('notifications BMP 遍历：拒绝集合 = C0+DEL（tag）/ C0+DEL+\\s（to
 
 /* ------------------------------- resources ------------------------------- */
 
-const PATH_MESSAGE_SUFFIX = '：端点路径不能包含空白或控制字符';
+const PATH_MESSAGE_SUFFIX = '端点路径不能包含空白或控制字符';
 const MODEL_MESSAGE = '模型名称不能包含换行或控制字符';
-const VOICE_MESSAGE = '默认音色不能包含控制字符';
+const MAPPING_MESSAGE = '对外名不能包含换行或控制字符';
 
 function resourceResult(code) {
   return normalizeAiModelConfig({
     baseUrl: 'https://api.example.com',
     apiKey: 'cc-key',
-    model: `m${ch(code)}x`,
     modelType: 'tts',
-    endpoints: [{ type: 'openai', path: `/v1/a${ch(code)}b` }],
-    typeConfig: { provider: 'openai', defaultVoice: `v${ch(code)}w` },
+    models: [
+      {
+        model: `m${ch(code)}x`,
+        mappings: [`a${ch(code)}b`],
+        type: 'tts',
+        endpoints: [{ name: 'Speech', type: 'audio-speech', path: `/v1/a${ch(code)}b` }],
+        // 行/资源级 typeConfig 已冻结移除：控制字符不再校验、不报错。
+        typeConfig: { provider: 'openai', defaultVoice: `v${ch(code)}w` },
+      },
+    ],
   });
 }
 
@@ -119,37 +126,37 @@ function resourceFlags(code) {
   return {
     path: errors.some((item) => item.endsWith(PATH_MESSAGE_SUFFIX)),
     model: errors.includes(MODEL_MESSAGE),
-    voice: errors.includes(VOICE_MESSAGE),
+    mapping: errors.includes(MAPPING_MESSAGE),
   };
 }
 
-test('resources 边界：端点路径含空格也拒绝，typeConfig/模型名只拒 C0+DEL', () => {
+test('resources 边界：端点路径含空格也拒绝，模型名/对外名只拒 C0+DEL', () => {
   for (const code of BOUNDARY) {
     const flags = resourceFlags(code);
     const control = isC0OrDel(code);
     assert.equal(flags.path, control || code === 0x20, `endpoint path ${hex(code)}`);
     assert.equal(flags.model, control, `model ${hex(code)}`);
-    assert.equal(flags.voice, control, `typeConfig ${hex(code)}`);
+    assert.equal(flags.mapping, control, `mapping ${hex(code)}`);
   }
-  const voiceDetail = resourceResult(0x00).errorDetails.find(
-    (item) => item.message === VOICE_MESSAGE,
+  const mappingDetail = resourceResult(0x00).errorDetails.find(
+    (item) => item.message === MAPPING_MESSAGE,
   );
-  assert.equal(voiceDetail?.field, 'ai.typeConfig.defaultVoice');
+  assert.equal(mappingDetail?.field, 'ai.models.0.mappings.0');
 });
 
-test('resources BMP 遍历：端点路径 = C0+空格+DEL，typeConfig/模型名 = C0+DEL', () => {
+test('resources BMP 遍历：端点路径 = C0+空格+DEL，模型名/对外名 = C0+DEL', () => {
   const pathRejected = [];
   const modelRejected = [];
-  const voiceRejected = [];
+  const mappingRejected = [];
   for (const code of BMP) {
     const flags = resourceFlags(code);
     if (flags.path) pathRejected.push(code);
     if (flags.model) modelRejected.push(code);
-    if (flags.voice) voiceRejected.push(code);
+    if (flags.mapping) mappingRejected.push(code);
   }
   assertSameSet(pathRejected, (c) => c <= 0x20 || c === 0x7f, 'endpoint path');
   assertSameSet(modelRejected, isC0OrDel, 'model');
-  assertSameSet(voiceRejected, isC0OrDel, 'typeConfig text');
+  assertSameSet(mappingRejected, isC0OrDel, 'mapping');
 });
 
 /* -------------------------------- profile -------------------------------- */

@@ -1,11 +1,13 @@
-import { Download, KeyRound, Pencil, RefreshCw } from 'lucide-react';
+import { Download, HeartPulse, KeyRound, Pencil, RefreshCw, Users, Wrench } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { CopyButton } from '@/components/common/copy-button';
 import { PageHeader } from '@/components/common/page-header';
 import { SectionPanel } from '@/components/common/section-panel';
-import { StatReadout } from '@/components/common/stat-readout';
-import { StatusLamp } from '@/components/common/status-lamp';
+import { StatStrip } from '@/components/common/page-toolbar';
+import { StatusChip } from '@/components/common/status-chip';
+import { IconPod } from '@/components/common/icon-pod';
 import { formatNumber } from '@/lib/format';
 import { warningText } from '@/lib/warning-text';
 import type { McpAggregation } from '@/lib/api-types';
@@ -15,7 +17,6 @@ import {
   aggregationStatus,
   checkTimeLabel,
   errorText,
-  healthLamp,
   publicEndpoint,
   type AggregationMember,
 } from './aggregation-model';
@@ -84,9 +85,12 @@ function AggregationHeaderActions({
 export function AggregationDetailHeader(props: HeaderActionsProps & { backTo: string }) {
   return (
     <PageHeader
-      index="02"
-      eyebrow="MCP 聚合"
-      title={props.aggregation.name}
+      title={
+        <span className="flex items-center gap-3">
+          <IconPod kind="mcp" size={40} icon={Wrench} />
+          <span className="min-w-0 truncate">{props.aggregation.name}</span>
+        </span>
+      }
       description={props.aggregation.description || '聚合多个自建 MCP，统一暴露一个端点。'}
       back={{ to: props.backTo, label: '返回聚合' }}
       actions={<AggregationHeaderActions {...props} />}
@@ -102,12 +106,29 @@ export function AggregationEndpointPanel({ aggregation }: { aggregation: McpAggr
   return (
     <SectionPanel
       title="端点"
-      meta={<StatusLamp status={healthLamp(aggregation.health?.status)} label={status.label} />}
+      meta={
+        <StatusChip
+          tone={
+            status.tone === 'ok'
+              ? 'success'
+              : status.tone === 'error'
+                ? 'danger'
+                : status.tone === 'warn'
+                  ? 'warn'
+                  : 'neutral'
+          }
+        >
+          {status.label}
+        </StatusChip>
+      }
       className="mb-3"
     >
       <div className="flex min-w-0 flex-col gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <code className="min-w-0 break-all font-mono text-body text-text">
+          <Badge tone="neutral" className="font-mono">
+            POST
+          </Badge>
+          <code className="min-w-0 break-all font-mono text-meta text-text">
             {publicEndpoint(aggregation) || '对外地址未配置'}
           </code>
           <CopyButton
@@ -151,26 +172,40 @@ export function AggregationStatsPanel({
   const toolCount = members.reduce((total, member) => total + Number(member.toolCount || 0), 0);
   const status = aggregationStatus(aggregation);
   return (
-    <SectionPanel title="摘要" className="mb-3">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <StatReadout
-          label="MCP 成员"
-          value={formatNumber(members.length)}
-          hint={`启用 ${formatNumber(aggregation.enabledServerCount)} 个`}
-        />
-        <StatReadout label="工具" value={formatNumber(toolCount)} hint="来自成员缓存" />
-        <StatReadout
-          label="Token"
-          value={formatNumber(aggregation.activeTokenCount)}
-          hint={`总计 ${formatNumber(aggregation.tokenCount)}`}
-        />
-        <StatReadout
-          label="健康"
-          value={status.label}
-          tone={statTone(status.tone)}
-          hint={checkTimeLabel(aggregation.health?.lastCheckAt)}
-        />
-      </div>
-    </SectionPanel>
+    <StatStrip
+      className="mb-6"
+      ariaLabel="MCP 聚合摘要"
+      items={[
+        {
+          key: 'mcp-members',
+          label: 'MCP 成员',
+          icon: Users,
+          value: formatNumber(members.length),
+          hint: `启用 ${formatNumber(aggregation.enabledServerCount)} 个`,
+        },
+        {
+          key: 'mcp-tools',
+          label: '工具',
+          icon: Wrench,
+          value: formatNumber(toolCount),
+          hint: '来自成员缓存',
+        },
+        {
+          key: 'mcp-tokens',
+          label: 'Token',
+          icon: KeyRound,
+          value: formatNumber(aggregation.activeTokenCount),
+          hint: `总计 ${formatNumber(aggregation.tokenCount)}`,
+        },
+        {
+          key: 'mcp-health',
+          label: '健康',
+          icon: HeartPulse,
+          value: status.label,
+          tone: statTone(status.tone),
+          hint: checkTimeLabel(aggregation.health?.lastCheckAt),
+        },
+      ]}
+    />
   );
 }

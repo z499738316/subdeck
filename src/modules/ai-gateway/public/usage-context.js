@@ -65,6 +65,12 @@ export function setUpstreamContext(res, upstream, setAccessContext, includeEndpo
     resource_slug: upstream.resource?.slug || '',
     protocol: upstream.protocol,
   };
+  if (upstream.targetType) detail.target_type = upstream.targetType;
+  if (upstream.mode) detail.mode = upstream.mode;
+  if (upstream.priority !== undefined && upstream.priority !== null) {
+    detail.priority = upstream.priority;
+  }
+  if (upstream.weight !== undefined && upstream.weight !== null) detail.weight = upstream.weight;
   if (includeEndpointType) detail.endpoint_type = upstream.endpointType || '';
   setAccessContext(res, { detail });
 }
@@ -87,6 +93,8 @@ export function recordGatewayUsage({ aggregate, upstreamInfo, usage, path }) {
       },
       protocol: upstreamInfo.protocol,
       path,
+      model: upstreamInfo.model || '',
+      row: upstreamInfo.row || null,
     });
   } catch {
     /* 计数失败不影响响应 */
@@ -170,11 +178,16 @@ export function recordGatewayRequestBody(res, body, setAccessContext, { stream }
 
 /**
  * 候选项选定即写映射模型与资源归属（499/失败行也能看到“本来要用哪个上游”）。
+ * access_logs.model 是命中条目的对外名（映射），upstream_model 是实际发往上游的
+ * 模型名（row.model，未触达上游时也保留「本来要用哪个」）。
  * 字段与 onUpstream 一致；messages/count_tokens 入口不写 endpoint_type。
  * 只使用候选对象上已有的模型/资源键，不读取上游地址或凭据。
  */
 export function recordGatewayCandidate(res, candidate, setAccessContext) {
   if (!candidate?.model) return;
-  setAccessContext(res, { model: candidate.model });
+  setAccessContext(res, {
+    model: candidate.model,
+    ...(candidate.upstreamModel ? { upstreamModel: candidate.upstreamModel } : {}),
+  });
   setUpstreamContext(res, candidate, setAccessContext, candidate.includeEndpointType !== false);
 }

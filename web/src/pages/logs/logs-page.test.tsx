@@ -68,17 +68,17 @@ beforeEach(() => {
 });
 
 describe('统计与日志默认 tab', () => {
-  it('默认进入流量统计且不带 tab 参数', async () => {
+  it('默认进入流量且不带 tab 参数', async () => {
     renderPage();
     expect(screen.getByTestId('page-logs')).toBeInTheDocument();
-    expect(tab(/流量统计/)).toHaveAttribute('aria-selected', 'true');
+    expect(tab(/流量/)).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByTestId('tab-traffic')).toBeInTheDocument();
     expect(screen.getByTestId('location').textContent).toBe('');
   });
 
   it('五个 tab 均可直达并从 URL 恢复', async () => {
     const { unmount } = renderPage('/logs?tab=ai');
-    expect(tab(/AI 消耗/)).toHaveAttribute('aria-selected', 'true');
+    expect(tab(/AI 用量/)).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByTestId('tab-ai')).toBeInTheDocument();
     unmount();
 
@@ -99,7 +99,7 @@ describe('统计与日志默认 tab', () => {
 });
 
 describe('统计与日志 tab URL 同步', () => {
-  it('点击 tab 写入 URL，切回流量统计时移除 tab', async () => {
+  it('点击 tab 写入 URL，切回流量时移除 tab', async () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByTestId('tab-traffic');
@@ -108,15 +108,15 @@ describe('统计与日志 tab URL 同步', () => {
     expect(await screen.findByTestId('tab-audit')).toBeInTheDocument();
     expect(screen.getByTestId('location').textContent).toContain('tab=audit');
 
-    await user.click(tab(/流量统计/));
+    await user.click(tab(/流量/));
     expect(await screen.findByTestId('tab-traffic')).toBeInTheDocument();
     expect(screen.getByTestId('location').textContent).not.toContain('tab=');
   });
 
-  it('非法 tab 用 replace 归一到流量统计', async () => {
+  it('非法 tab 用 replace 归一到流量', async () => {
     renderPage('/logs?tab=export');
     await waitFor(() => expect(screen.getByTestId('location').textContent).not.toContain('tab='));
-    expect(tab(/流量统计/)).toHaveAttribute('aria-selected', 'true');
+    expect(tab(/流量/)).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByTestId('page-logs')).toBeInTheDocument();
   });
 });
@@ -131,7 +131,7 @@ describe('统计与日志历史与操作', () => {
     expect(await screen.findByTestId('tab-audit')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: '后退' }));
-    await waitFor(() => expect(tab(/流量统计/)).toHaveAttribute('aria-selected', 'true'));
+    await waitFor(() => expect(tab(/流量/)).toHaveAttribute('aria-selected', 'true'));
     expect(await screen.findByTestId('tab-traffic')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: '前进' }));

@@ -29,6 +29,7 @@ const EXPECTED_INDEXES = [
   'idx_aggregate_versions_created',
   'idx_aggregates_updated',
   'idx_ai_upstream_keys_resource',
+  'idx_ai_upstream_keys_resource_sort',
   'idx_ai_usage_counters_period',
   'idx_audit_logs_action_created',
   'idx_audit_logs_created',
@@ -49,6 +50,7 @@ const EXPECTED_INDEXES = [
   'idx_resource_versions_hash',
   'idx_resource_versions_resource',
   'idx_resources_kind',
+  'idx_resources_merged_into',
   'idx_subscription_checks_checked',
   'idx_subscription_checks_name',
   'idx_tvbox_check_runs_started',
@@ -129,6 +131,7 @@ const EXPECTED_COLUMNS = {
     key_prefix: ['TEXT', 1, "''", 0],
     enabled: ['INTEGER', 1, '1', 0],
     weight: ['INTEGER', 1, '10', 0],
+    sort: ['INTEGER', 1, '0', 0],
     created_at: ['TEXT', 1, null, 0],
     last_used_at: ['TEXT', 0, null, 0],
     cooldown_until: ['TEXT', 0, null, 0],
@@ -449,8 +452,12 @@ const EXPECTED_COLUMNS = {
     ai_capabilities: ['TEXT', 1, "'[]'", 0],
     ai_type_config: ['TEXT', 1, "'{}'", 0],
     ai_limits: ['TEXT', 1, "'{}'", 0],
+    // AI 多模型 P1a：JSON 数组，旧行默认 '[]'，启动回填单条。
+    ai_models: ['TEXT', 1, "'[]'", 0],
     tvbox_epg_template: ['TEXT', 1, "''", 0],
     tvbox_logo_template: ['TEXT', 1, "''", 0],
+    // 2.6.0 一次性合并：旧 AI 资源归档指针；NULL = 当前资源。
+    merged_into: ['INTEGER', 0, null, 0],
   },
   settings: {
     key: ['TEXT', 0, null, 1],
@@ -562,6 +569,8 @@ const EXPECTED_COLUMNS = {
 const AI_MIGRATION_CHILD = `
   const module = await import('./src/db.js');
   const { db, migrateAiEndpoints, migrateAiModelTypes, migrateTtsResources } = module;
+  // 新迁移尚未经 db.js 门面导出；启动序列由 runMigrations 直接调用，测试同路径导入。
+  const { migrateAiModels } = await import('./src/db/migrations/ai-models.js');
   const insert = db.prepare(\`INSERT INTO resources
     (slug, name, kind, behavior, format, interval, description, content,
      ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_model_type,
@@ -576,16 +585,20 @@ const AI_MIGRATION_CHILD = `
     JSON.stringify([{ type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }]),
     'https://s48boot.example.test', 's48boot-tts', 'tts',
     JSON.stringify({ voices: ['s48boot-voice'], formats: ['mp3'] }), 's48boot-cipher', 'auto');
+  // 旧资源级 configured=true 价格：迁移应复制到被转换的模型行。
+  db.prepare(\`UPDATE resources SET ai_pricing_configured = 1, ai_billing_mode = 'usage',
+    ai_price_input = 4, ai_billing_unit = 'tokens', ai_billing_unit_size = 1000000
+    WHERE slug = 's48boot-type'\`).run();
   const snapshots = () => Object.fromEntries(['s48boot-endpoints', 's48boot-type', 's48boot-tts'].map((slug) => [
     slug,
-    db.prepare('SELECT ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_model_type, ai_type_config FROM resources WHERE slug = ?').get(slug),
+    db.prepare('SELECT ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_models, ai_model_type, ai_type_config, ai_pricing_configured, ai_price_input FROM resources WHERE slug = ?').get(slug),
   ]));
   const backupCount = () => fs.readdirSync(process.env.DATA_DIR).filter((name) => name.startsWith('subdeck.db.bak-tts-')).length;
   try {
-    const first = [migrateAiEndpoints(), migrateAiModelTypes(), migrateTtsResources()];
+    const first = [migrateAiEndpoints(), migrateAiModelTypes(), migrateAiModels(), migrateTtsResources()];
     const before = snapshots();
     const backups = backupCount();
-    const second = [migrateAiEndpoints(), migrateAiModelTypes(), migrateTtsResources()];
+    const second = [migrateAiEndpoints(), migrateAiModelTypes(), migrateAiModels(), migrateTtsResources()];
     process.stdout.write(${JSON.stringify(RESULT_PREFIX)} + JSON.stringify({ first, before, second, after: snapshots(), backupsBefore: backups, backupsAfter: backupCount() }));
   } finally {
     db.close();
@@ -957,24 +970,42 @@ test('旧 MCP 缺 slug：九表重建、版本标记，重复启动结构不变'
   });
 });
 
-test('AI endpoints、model types、TTS：按序迁移且第二轮零变化', () => {
+test('AI endpoints、model types、模型列表、TTS：按序迁移且第二轮零变化', () => {
   withTempDir((dataDir) => {
     const result = runChild(dataDir, `import fs from 'node:fs';\n${AI_MIGRATION_CHILD}`);
     assert.equal(result.first[0], null);
     assert.equal(result.first[1], null);
-    assert.deepEqual(result.first[2], { total: 1, migrated: 1, skipped: 0, failed: 0 });
+    assert.equal(result.first[2], null);
+    assert.deepEqual(result.first[3], { total: 1, migrated: 1, skipped: 0, failed: 0 });
     const endpoints = JSON.parse(result.before['s48boot-endpoints'].ai_endpoints);
     assert.equal(endpoints[0].path, '/v1/chat/completions');
     assert.equal(result.before['s48boot-endpoints'].ai_base_url, 'https://s48boot.example.test');
     assert.equal(result.before['s48boot-type'].ai_model_type, 'embedding');
+    // 多模型迁移：旧 ai_model 生成单行单映射，镜像 ai_model = 首映射；
+    // 旧资源级 configured=true 价格复制到被转换行。
+    const chatModels = JSON.parse(result.before['s48boot-endpoints'].ai_models);
+    assert.deepEqual(chatModels[0].model, 's48boot-chat');
+    assert.deepEqual(chatModels[0].mappings, ['s48boot-chat']);
+    assert.equal(Object.hasOwn(chatModels[0], 'upstream'), false);
+    assert.equal(result.before['s48boot-endpoints'].ai_model, 's48boot-chat');
+    const embedModels = JSON.parse(result.before['s48boot-type'].ai_models);
+    assert.equal(embedModels[0].model, 's48boot-embedding');
+    assert.equal(embedModels[0].pricing.configured, true);
+    assert.equal(embedModels[0].pricing.input, 4);
+    assert.equal(result.before['s48boot-type'].ai_model, 's48boot-embedding');
+    // 镜像 ai_endpoints = 首启用行端点（含 name）；第二次启动不得被旧端点迁移剥离。
+    const ttsRow = JSON.parse(result.before['s48boot-tts'].ai_models)[0];
+    assert.deepEqual(JSON.parse(result.before['s48boot-tts'].ai_endpoints), ttsRow.endpoints);
     assert.deepEqual(JSON.parse(result.before['s48boot-tts'].ai_type_config), {
       defaultVoice: 's48boot-voice',
       provider: 'openai',
     });
+    // 第二轮启动必须零变化：包含 ai_endpoints 镜像 = 首启用行端点（name 不能丢）。
     assert.deepEqual(result.after, result.before);
     assert.equal(result.second[0], null);
     assert.equal(result.second[1], null);
-    assert.deepEqual(result.second[2], { total: 1, migrated: 0, skipped: 1, failed: 0 });
+    assert.equal(result.second[2], null);
+    assert.deepEqual(result.second[3], { total: 1, migrated: 0, skipped: 1, failed: 0 });
     assert.ok(result.backupsBefore > 0);
     assert.equal(result.backupsAfter, result.backupsBefore);
     assertIntegrity(dataDir);

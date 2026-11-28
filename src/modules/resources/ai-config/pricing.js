@@ -16,6 +16,7 @@ import {
   isValidBillingMode,
   validateExpression,
 } from '../../../shared/ai/pricing/index.js';
+import { AI_ROW_PRICING_KEYS, aiStoredRowPricing } from '../../../shared/ai/models.js';
 import { loadHolidayCalendar } from '../../holidays/service.js';
 import {
   AI_MULTIPLIER_MAX,
@@ -88,7 +89,15 @@ function buildPricingFallback(existingAi, modelType) {
   return { fallback, defaultUnit };
 }
 
-function createPricingContext(source) {
+function mapPricingField(field, fieldPrefix) {
+  if (!fieldPrefix) return field;
+  if (typeof field !== 'string' || !field) return fieldPrefix;
+  if (field === 'ai.pricing') return fieldPrefix;
+  if (field.startsWith('ai.pricing.')) return `${fieldPrefix}${field.slice('ai.pricing'.length)}`;
+  return field;
+}
+
+function createPricingContext(source, fieldPrefix = '') {
   const errors = [];
   const errorDetails = [];
   const warnings = [];
@@ -100,9 +109,9 @@ function createPricingContext(source) {
   };
   const addError = (message, field, extra = {}) => {
     errors.push(message);
-    errorDetails.push({ field, message, ...extra });
+    errorDetails.push({ field: mapPricingField(field, fieldPrefix), message, ...extra });
   };
-  return { errors, errorDetails, warnings, pick, addError };
+  return { errors, errorDetails, warnings, pick, addError, fieldPrefix };
 }
 
 function resolvePricingMode({ pick, addError }, fallback, modelType) {
@@ -217,7 +226,7 @@ function resolvePricingUnitSize({ pick, addError }, { fallback, modelType, unit,
   return unitSize;
 }
 
-function applyPricingNumbers({ errors, pick, addError }, fallback, pricing) {
+function applyPricingNumbers({ errors, pick, addError, fieldPrefix }, fallback, pricing) {
   const fields = [
     ['input', ['inputPrice', 'input'], '输入价格', AI_PRICE_MAX, AI_PRICE_MAX_DECIMALS],
     ['output', ['outputPrice', 'output'], '输出价格', AI_PRICE_MAX, AI_PRICE_MAX_DECIMALS],
@@ -259,7 +268,8 @@ function applyPricingNumbers({ errors, pick, addError }, fallback, pricing) {
       fallback: key === 'multiplier' ? 1 : 0,
     });
     if (result.error) {
-      if (key === 'unitPrice') addError(result.error, 'ai.pricing.unitPrice');
+      // 行级计费（fieldPrefix）需要字段级定位；资源级保持既有「只进 errors」。
+      if (key === 'unitPrice' || fieldPrefix) addError(result.error, `ai.pricing.${key}`);
       else errors.push(result.error);
     } else {
       pricing[key] = result.value;
@@ -293,7 +303,7 @@ function finishPricing({ errors, errorDetails, warnings, pick, addError }, fallb
 export function normalizeAiPricing(
   rawAi,
   existingAi,
-  { validate = true, modelType = 'chat' } = {},
+  { validate = true, modelType = 'chat', fieldPrefix = '' } = {},
 ) {
   const source = resolvePricingSource(rawAi);
   const { fallback, defaultUnit } = buildPricingFallback(existingAi, modelType);
@@ -301,7 +311,7 @@ export function normalizeAiPricing(
   if (!source) return { errors: [], errorDetails: [], warnings: [], value: fallback };
   if (!validate) return { errors: [], errorDetails: [], warnings: [], value: fallback };
 
-  const ctx = createPricingContext(source);
+  const ctx = createPricingContext(source, fieldPrefix);
   const mode = resolvePricingMode(ctx, fallback, modelType);
   const expression = resolvePricingExpression(ctx, fallback);
   const { unit, rawUnit } = resolvePricingUnit(ctx, { fallback, defaultUnit, modelType, mode });
@@ -309,4 +319,53 @@ export function normalizeAiPricing(
   const pricing = { ...fallback, mode, expression, unit, unitSize };
   applyPricingNumbers(ctx, fallback, pricing);
   return finishPricing(ctx, fallback, pricing);
+}
+
+/**
+ * 行级 pricing 保存归一（01 §3.3.1 冻结）：
+ * - undefined：保留既有行 pricing（旧客户端/旧编辑器不丢行价格）；
+ * - null / {}：显式继承（删除行 pricing）；
+ * - 非对象：对象级错误；
+ * - 其他对象：按行有效类型归一为 12 键（未知键丢弃），configured=false 带值也原样保留。
+ * 错误 field 为 `${fieldPrefix}.<field>`；validate=false（测试连接）不校验、不报错。
+ */
+export function normalizeAiRowPricingInput(
+  rawPricing,
+  {
+    existingPricing = undefined,
+    modelType = 'chat',
+    fieldPrefix = 'ai.pricing',
+    validate = true,
+  } = {},
+) {
+  if (!validate) {
+    const kept = aiStoredRowPricing(rawPricing) || aiStoredRowPricing(existingPricing);
+    return { value: kept || undefined, errors: [], errorDetails: [], warnings: [] };
+  }
+  if (rawPricing === undefined) {
+    return {
+      value: aiStoredRowPricing(existingPricing) || undefined,
+      errors: [],
+      errorDetails: [],
+      warnings: [],
+    };
+  }
+  if (rawPricing === null) return { value: undefined, errors: [], errorDetails: [], warnings: [] };
+  if (typeof rawPricing !== 'object' || Array.isArray(rawPricing)) {
+    const message = '价格配置必须是对象';
+    return { value: undefined, errors: [message], errorDetails: [{ field: fieldPrefix, message }] };
+  }
+  if (!Object.keys(rawPricing).length) {
+    return { value: undefined, errors: [], errorDetails: [], warnings: [] };
+  }
+  const result = normalizeAiPricing({ pricing: rawPricing }, null, {
+    validate: true,
+    modelType,
+    fieldPrefix,
+  });
+  const value = {};
+  for (const key of AI_ROW_PRICING_KEYS) {
+    if (result.value[key] !== undefined) value[key] = result.value[key];
+  }
+  return { ...result, value };
 }

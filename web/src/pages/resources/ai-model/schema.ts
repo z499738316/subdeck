@@ -1,90 +1,18 @@
 import { z } from 'zod';
 import {
-  AI_MODEL_TYPE_VALUES,
-  BILLING_UNIT_VALUES,
+  AI_MODEL_TYPES,
   BUDGET_COST_MAX,
   BUDGET_TOKEN_MAX,
   DESCRIPTION_MAX,
-  ENDPOINT_MAX,
-  ENDPOINT_PATH_MAX,
-  ENDPOINT_TYPE_MAX,
-  EXPRESSION_MAX,
-  KEY_MAX_LENGTH,
-  MODEL_NAME_MAX,
-  MULTIPLIER_MAX,
   NAME_MAX,
-  PRICE_MAX,
-  UNIT_SIZE_MAX,
-  parseTypeConfigText,
 } from './constants';
-import {
-  validateCapabilities,
-  validateEndpoints,
-  validateKeyState,
-  validatePricing,
-  validateTtsConfig,
-} from './validation';
+import { modelRowsSchema } from './schema-models';
+import { validateModelRows } from './validation';
 
 export interface KeyIssue {
   path: string;
   message: string;
 }
-
-const endpointPathSchema = z
-  .string()
-  .trim()
-  .min(1, '端点路径不能为空')
-  .max(ENDPOINT_PATH_MAX, `端点路径不能超过 ${ENDPOINT_PATH_MAX} 个字符`)
-  .superRefine((value, ctx) => {
-    if (value.startsWith('//')) {
-      ctx.addIssue({ code: 'custom', message: '端点路径不能以 // 开头' });
-      return;
-    }
-    if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(value)) {
-      ctx.addIssue({ code: 'custom', message: '端点路径不能包含协议' });
-      return;
-    }
-    if (/[\p{Cc}\s]/u.test(value)) {
-      ctx.addIssue({ code: 'custom', message: '端点路径不能包含空白或控制字符' });
-      return;
-    }
-    if (value.includes('?') || value.includes('#')) {
-      ctx.addIssue({ code: 'custom', message: '端点路径不能包含查询串或锚点' });
-      return;
-    }
-    if (value.includes('\\')) {
-      ctx.addIssue({ code: 'custom', message: '端点路径不能包含反斜杠' });
-      return;
-    }
-    if (value.split('/').some((segment) => segment === '..')) {
-      ctx.addIssue({ code: 'custom', message: '端点路径不能包含 ..' });
-    }
-  });
-
-const endpointTypeSchema = z
-  .string()
-  .trim()
-  .min(1, '端点类型不能为空')
-  .max(ENDPOINT_TYPE_MAX, `端点类型不能超过 ${ENDPOINT_TYPE_MAX} 个字符`)
-  .regex(
-    /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/,
-    '端点类型只能包含字母、数字、点、下划线、冒号与连字符',
-  )
-  .refine(
-    (value) => value.toLowerCase() !== 'volc-tts',
-    '端点类型 volc-tts 已停用；TTS 统一使用 audio-speech，并用 typeConfig.provider 选择供应商',
-  );
-
-const endpointSchema = z.object({
-  type: endpointTypeSchema,
-  path: endpointPathSchema,
-  method: z.enum(['POST', 'GET']),
-});
-
-const keySchema = z
-  .string()
-  .max(KEY_MAX_LENGTH, `API Key 不能超过 ${KEY_MAX_LENGTH} 个字符`)
-  .refine((value) => !/\s/.test(value), 'API Key 不能包含空白字符');
 
 function baseUrlError(value: string): string | null {
   const raw = value.trim();
@@ -114,161 +42,68 @@ const baseUrlSchema = z
     if (error) ctx.addIssue({ code: 'custom', message: error });
   });
 
-function decimalTextSchema(label: string, max: number, decimals: number, message?: string) {
-  return z.string().superRefine((value, ctx) => {
-    const text = value.trim();
-    if (!text) return;
-    const number = Number(text);
-    if (!Number.isFinite(number)) {
-      ctx.addIssue({ code: 'custom', message: message ?? `${label}必须是数字` });
-      return;
-    }
-    if (number < 0) {
-      ctx.addIssue({ code: 'custom', message: `${label}不能为负数` });
-      return;
-    }
-    if (number > max) {
-      ctx.addIssue({ code: 'custom', message: `${label}不能超过 ${max}` });
-      return;
-    }
-    const fraction = text.includes('.') ? (text.split('.')[1] ?? '') : '';
-    if (fraction.replace(/0+$/, '').length > decimals) {
-      ctx.addIssue({ code: 'custom', message: `${label}最多 ${decimals} 位小数` });
-    }
-  });
-}
-
-function integerTextSchema(label: string, max: number) {
-  return z.string().superRefine((value, ctx) => {
-    const text = value.trim();
-    if (!text) return;
-    const number = Number(text);
-    if (!Number.isInteger(number)) {
-      ctx.addIssue({ code: 'custom', message: `${label}必须是整数` });
-      return;
-    }
-    if (number < 0) {
-      ctx.addIssue({ code: 'custom', message: `${label}不能为负数` });
-      return;
-    }
-    if (number > max) {
-      ctx.addIssue({ code: 'custom', message: `${label}不能超过 ${max}` });
-    }
-  });
-}
-
-const typeConfigTextSchema = z
-  .string()
-  .max(20_000, '类型专属配置不能超过 20,000 个字符')
-  .superRefine((value, ctx) => {
-    const parsed = parseTypeConfigText(value);
-    if (!parsed.ok) {
-      ctx.addIssue({ code: 'custom', message: parsed.error });
-    }
-  });
-
+/** 表单值（P1a 1a）：连接 + 模型行；密钥在独立有序列表中即时保存，不进入表单。 */
 export const aiModelFormSchema = z
   .object({
     name: z.string().trim().min(1, '名称不能为空').max(NAME_MAX, `名称不能超过 ${NAME_MAX} 个字符`),
     description: z.string().max(DESCRIPTION_MAX, `描述不能超过 ${DESCRIPTION_MAX} 个字符`),
     enabled: z.boolean(),
-    modelType: z.enum(AI_MODEL_TYPE_VALUES),
-    capabilities: z.array(
-      z.enum([
-        'text',
-        'vision',
-        'audio_in',
-        'video_in',
-        'audio_out',
-        'image_out',
-        'video_out',
-        'tool_call',
-        'json',
-        'stream',
-        'reasoning',
-        'search',
-        'voice_clone',
-      ]),
-    ),
-    endpoints: z
-      .array(endpointSchema)
-      .min(1, '请至少添加一个端点')
-      .max(ENDPOINT_MAX, `最多只能配置 ${ENDPOINT_MAX} 个端点`),
+    modelType: z.enum(AI_MODEL_TYPES),
+    /** 资源级旧 protocol（只用于空端点 chat 的默认端点推导，不单独展示）。 */
+    protocol: z.enum(['anthropic', 'openai']).optional(),
     baseUrl: baseUrlSchema,
-    model: z
-      .string()
-      .trim()
-      .min(1, '模型名称不能为空')
-      .max(MODEL_NAME_MAX, `模型名称不能超过 ${MODEL_NAME_MAX} 个字符`)
-      .refine((value) => !/\p{Cc}/u.test(value), '模型名称不能包含换行或控制字符'),
+    models: modelRowsSchema,
     auth: z.enum(['auto', 'none']),
-    allowPrivate: z.boolean(),
-    thinkingPolicy: z.enum(['auto', 'always', 'never']),
-    apiKey: keySchema,
-    clearKey: z.boolean(),
-    typeConfigText: typeConfigTextSchema,
-    pricingMode: z.enum(['usage', 'per_request', 'per_unit', 'expression']),
-    pricingExpression: z.string().max(EXPRESSION_MAX, `表达式不能超过 ${EXPRESSION_MAX} 个字符`),
-    pricingInput: decimalTextSchema('输入价格', PRICE_MAX, 6),
-    pricingOutput: decimalTextSchema('输出价格', PRICE_MAX, 6),
-    pricingCacheWrite: decimalTextSchema('缓存写入价格', PRICE_MAX, 6),
-    pricingCacheRead: decimalTextSchema('缓存读取价格', PRICE_MAX, 6),
-    pricingRequest: decimalTextSchema('每次请求价格', PRICE_MAX, 6),
-    pricingMultiplier: decimalTextSchema('倍率', MULTIPLIER_MAX, 4),
-    pricingUnit: z.enum(BILLING_UNIT_VALUES),
-    pricingUnitSize: integerTextSchema('单位数量', UNIT_SIZE_MAX),
-    pricingUnitPrice: decimalTextSchema('单位价格', PRICE_MAX, 6),
-    pricingConfigured: z.boolean(),
   })
   .superRefine((values, ctx) => {
-    validateCapabilities(values, ctx);
-    validateEndpoints(values, ctx);
-    validateTtsConfig(values, ctx);
-    validatePricing(values, ctx);
-    validateKeyState(values, ctx);
+    validateModelRows(values, ctx);
   });
 
 export type AiModelFormValues = z.infer<typeof aiModelFormSchema>;
 
-const CONNECTION_FIELDS = new Set([
-  'modelType',
-  'capabilities',
-  'endpoints',
-  'baseUrl',
-  'model',
-  'auth',
-  'allowPrivate',
-  'thinkingPolicy',
-  'apiKey',
-  'clearKey',
-  'typeConfigText',
-]);
+export {
+  emptyModelRow,
+  emptyRowPricing,
+  endpointNameSchema,
+  endpointPathSchema,
+  endpointTypeSchema,
+  endpointValueSchema,
+  mappingValueSchema,
+  modelRowSchema,
+  modelRowsSchema,
+  rowPricingSchema,
+} from './schema-models';
+export type { AiModelRowValues, AiRowPricingValues } from './schema-models';
 
-/** 测试连接只校验上游连接字段，计费错误不阻止测试（与后端一致）。 */
-export function validateConnectionFields(values: AiModelFormValues, hasKey: boolean): KeyIssue[] {
+const CONNECTION_FIELDS = new Set(['modelType', 'baseUrl', 'auth']);
+
+const ROW_CONNECTION_FIELDS = new Set(['model', 'type', 'endpoints']);
+
+/**
+ * 测试连接只校验上游连接字段 + 指定行的模型字段；映射/计费/预算错误不阻止测试。
+ * 密钥可用性由密钥列表/卡片按钮前置判断，不在表单校验内。
+ */
+export function validateConnectionFields(values: AiModelFormValues, modelIndex = 0): KeyIssue[] {
   const result = aiModelFormSchema.safeParse(values);
   const issues: KeyIssue[] = [];
   if (!result.success) {
     for (const issue of result.error.issues) {
-      const path = String(issue.path[0] ?? '');
-      if (CONNECTION_FIELDS.has(path)) {
-        issues.push({ path: issue.path.map(String).join('.'), message: issue.message });
+      const head = String(issue.path[0] ?? '');
+      const path = issue.path.map(String).join('.');
+      if (CONNECTION_FIELDS.has(head)) {
+        issues.push({ path, message: issue.message });
+        continue;
+      }
+      if (
+        head === 'models' &&
+        Number(issue.path[1]) === modelIndex &&
+        ROW_CONNECTION_FIELDS.has(String(issue.path[2] ?? ''))
+      ) {
+        issues.push({ path, message: issue.message });
       }
     }
   }
-  issues.push(...validateKeyRequirement(values, hasKey));
   return issues;
-}
-
-export function validateKeyRequirement(values: AiModelFormValues, hasKey: boolean): KeyIssue[] {
-  if (values.auth === 'none') return [];
-  if (values.clearKey) {
-    return [{ path: 'clearKey', message: '清除 API Key 前请先选择「上游不需要鉴权」' }];
-  }
-  if (!hasKey && !values.apiKey.trim()) {
-    return [{ path: 'apiKey', message: '请填写 API Key，或选择「上游不需要鉴权」' }];
-  }
-  return [];
 }
 
 export interface BudgetFormValues {

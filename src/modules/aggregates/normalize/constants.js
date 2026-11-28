@@ -4,7 +4,36 @@
  */
 import { RULE_TYPE_PROXY } from '../../../legado-rules.js';
 
-export const AGGREGATE_KINDS = ['substore', 'rules', 'tvbox', 'ai', 'book_source', 'profile'];
+/*
+ * AI 聚合新目标模型（2.6.0）：唯一事实源在 shared/ai/aggregate-targets.js。
+ * 这里只 re-export，保留旧常量（AI_STRATEGIES / 权重边界）以免其它模块环依赖；
+ * 旧值仅用于读取未迁移配置与兼容导出，新写入不读取。
+ */
+export {
+  AI_AGGREGATE_MODES,
+  AI_AGGREGATE_MODE_LABELS,
+  AI_AGGREGATE_TARGET_TYPES,
+  AI_TARGET_MODEL_MAX,
+  AI_TARGET_PRIORITY_DEFAULT,
+  AI_TARGET_PRIORITY_MAX,
+  AI_TARGET_PRIORITY_MIN,
+  AI_TARGET_WEIGHT_DEFAULT,
+  AI_TARGET_WEIGHT_MAX,
+  AI_TARGET_WEIGHT_MIN,
+} from '../../../shared/ai/aggregate-targets.js';
+
+export const AGGREGATE_KINDS = [
+  'substore',
+  'rules',
+  'tvbox',
+  'ai',
+  'book_source',
+  'profile',
+  'file',
+];
+
+// 文件聚合格式：决定可选资源 kind 与公开路径后缀。
+export const FILE_FORMATS = new Set(['opml', 'raw']);
 
 // 切换策略保留「首个生效」「权重」「常规」三个值；random / round_robin 仅用于
 // 兼容旧数据，读取和写入都会归一化为 weighted。

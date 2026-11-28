@@ -5,6 +5,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { Database } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -97,7 +98,21 @@ async function api(pathname, { method = 'GET', body } = {}) {
   return { response, text, json };
 }
 
+/** 1a：5xx 会让唯一密钥冷却 15s；本文件只验证告警阈值，请求前清冷却。 */
+function resetKeyCooldown() {
+  try {
+    const db = new Database(path.join(dataDir, 'subdeck.db'));
+    db.exec(
+      "UPDATE ai_upstream_keys SET cooldown_until = NULL, failure_count = 0, last_error_code = ''",
+    );
+    db.close();
+  } catch {
+    /* 服务尚未建库时忽略 */
+  }
+}
+
 async function postMessages(body) {
+  resetKeyCooldown();
   const response = await fetch(`${base}/cc/e2e-ai-alerts/v1/messages`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': TOKEN },
@@ -136,6 +151,15 @@ function handleAlertsUpstream(req, res) {
       return;
     }
     if (req.url === '/v1/messages') {
+      if (upstreamMode === 'error400') {
+        sendJson(res, 400, {
+          error: {
+            type: 'invalid_request_error',
+            message: `${SECRET_MARKER} upstream rejected at http://127.0.0.1:${upstreamPort}`,
+          },
+        });
+        return;
+      }
       if (upstreamMode === 'error500') {
         sendJson(res, 500, {
           error: {
@@ -231,18 +255,30 @@ async function startAlertsE2eServer() {
   cookie = setup.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
 }
 
-async function createAlertsFixtures() {
+const ALERT_MAPPINGS = [
+  'mock-model',
+  'e2e-burst-1',
+  'e2e-quiet-4',
+  'e2e-mixed',
+  'e2e-stream',
+  'e2e-count',
+  'e2e-local-400',
+  'e2e-blocked-channel',
+];
+
+async function createAlertModel(index) {
   const resource = await api('/api/resources', {
     method: 'POST',
     body: {
-      name: 'E2E Alerts Model',
-      slug: 'e2e-alerts-model',
+      name: `E2E Alerts Model ${index}`,
+      slug: `e2e-alerts-model-${index}`,
       kind: 'ai_model',
       enabled: true,
       ai: {
         protocol: 'anthropic',
         baseUrl: `http://127.0.0.1:${upstreamPort}`,
         model: 'mock-model',
+        models: [{ model: 'mock-model', mappings: ALERT_MAPPINGS, type: 'chat' }],
         auth: 'x-api-key',
         allowPrivate: true,
         apiKey: UPSTREAM_KEY,
@@ -250,7 +286,10 @@ async function createAlertsFixtures() {
     },
   });
   assert.equal(resource.response.status, 201, resource.text);
+  return resource.json.resource.id;
+}
 
+async function createAlertsAggregate(resourceIds) {
   const aggregate = await api('/api/aggregates', {
     method: 'POST',
     body: {
@@ -259,11 +298,13 @@ async function createAlertsFixtures() {
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: { modelIds: [resource.json.resource.id], strategy: 'first', failover: false },
+      config: { modelIds: resourceIds, strategy: 'first', failover: false },
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
+}
 
+async function createAlertsChannel() {
   const channel = await api('/api/notification-channels', {
     method: 'POST',
     body: {
@@ -276,6 +317,16 @@ async function createAlertsFixtures() {
     },
   });
   assert.equal(channel.response.status, 201, channel.text);
+}
+
+async function createAlertsFixtures() {
+  // 冷却目标严格排除：告警阈值用例需要按目标轮换，单个目标无法在 15s 内累计 5 次失败。
+  const resourceIds = [];
+  for (let index = 1; index <= 8; index += 1) {
+    resourceIds.push(await createAlertModel(index));
+  }
+  await createAlertsAggregate(resourceIds);
+  await createAlertsChannel();
 }
 
 test.before(async () => {
@@ -301,13 +352,14 @@ test.beforeEach(async () => {
 });
 
 test('5 次最终失败只发 1 条，响应不变且敏感信息不泄漏', async () => {
-  upstreamMode = 'error500';
+  // 400 不触达冷却（failover 立即停止），可让同一目标在告警窗口内累计 5 次失败。
+  upstreamMode = 'error400';
   const responses = [];
   for (let index = 0; index < 5; index += 1) {
     responses.push(await postMessages(messageBody('e2e-burst-1')));
   }
   for (const item of responses) {
-    assert.equal(item.response.status, 502, item.text);
+    assert.equal(item.response.status, 400, item.text);
   }
   assert.equal(responses[0].text, responses[4].text, '通知接入不得改变 AI 错误响应');
 
@@ -319,7 +371,7 @@ test('5 次最终失败只发 1 条，响应不变且敏感信息不泄漏', asy
   assert.equal(payload.event, 'ai_gateway_error_burst');
   assert.equal(payload.object, 'E2E AI Alerts / e2e-burst-1');
   assert.match(payload.message, /失败次数：5 次/);
-  assert.match(payload.message, /最近状态：HTTP 502（上游 500）/);
+  assert.match(payload.message, /最近状态：HTTP 400（上游 400）/);
   const serialized = JSON.stringify(payload);
   assert.ok(!serialized.includes(SECRET_MARKER));
   assert.ok(!serialized.includes(UPSTREAM_KEY));
@@ -330,24 +382,24 @@ test('5 次最终失败只发 1 条，响应不变且敏感信息不泄漏', asy
 });
 
 test('4 次失败不触发', async () => {
-  upstreamMode = 'error500';
+  upstreamMode = 'error400';
   for (let index = 0; index < 4; index += 1) {
     const result = await postMessages(messageBody('e2e-quiet-4'));
-    assert.equal(result.response.status, 502);
+    assert.equal(result.response.status, 400);
   }
   await sleep(600);
   assert.equal(received.length, 0);
 });
 
 test('4 次失败 + 1 次成功 + 1 次失败触发（成功不清零）', async () => {
-  upstreamMode = 'error500';
+  upstreamMode = 'error400';
   for (let index = 0; index < 4; index += 1) {
-    assert.equal((await postMessages(messageBody('e2e-mixed'))).response.status, 502);
+    assert.equal((await postMessages(messageBody('e2e-mixed'))).response.status, 400);
   }
   upstreamMode = 'ok';
   assert.equal((await postMessages(messageBody('e2e-mixed'))).response.status, 200);
-  upstreamMode = 'error500';
-  assert.equal((await postMessages(messageBody('e2e-mixed'))).response.status, 502);
+  upstreamMode = 'error400';
+  assert.equal((await postMessages(messageBody('e2e-mixed'))).response.status, 400);
   assert.equal(await waitForReceived(1), 1);
   const payload = JSON.parse(received[0].body);
   assert.match(payload.message, /失败次数：5 次/);
@@ -413,10 +465,10 @@ test('通知投递失败只写发送记录，不影响 AI 响应', async () => {
   });
   assert.equal(blocked.response.status, 201, blocked.text);
 
-  upstreamMode = 'error500';
+  upstreamMode = 'error400';
   for (let index = 0; index < 5; index += 1) {
     const result = await postMessages(messageBody('e2e-blocked-channel'));
-    assert.equal(result.response.status, 502);
+    assert.equal(result.response.status, 400);
   }
 
   const deadline = Date.now() + 5000;
@@ -435,6 +487,6 @@ test('通知投递失败只写发送记录，不影响 AI 响应', async () => {
   assert.ok(failed, '通知投递失败应写入发送记录');
   assert.equal(failed.eventLabel, 'AI 网关批量报错');
   assert.match(failed.reason, /安全策略/);
-  // 正常渠道仍然收到；AI 响应不受阻断渠道影响（上面 5 次均为 502）。
+  // 正常渠道仍然收到；AI 响应不受阻断渠道影响（上面 5 次均为 400）。
   await waitForReceived(1);
 });

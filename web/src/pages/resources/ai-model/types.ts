@@ -37,28 +37,26 @@ export interface UpstreamKeyItem {
   name: string;
   mask: string;
   enabled: boolean;
-  weight: number;
-  isDefault: boolean;
+  /** 有序列表位置（sort ASC, id ASC）；#1 即第一个启用优先。 */
+  sort: number;
   createdAt: string;
   lastUsedAt: string;
   cooldownUntil: string;
   cooling: boolean;
   failureCount: number;
   lastErrorCode: string;
-  set?: boolean;
 }
 
 export interface UpstreamKeysData {
-  strategy: 'rotate' | 'first';
   max: number;
   count: number;
-  defaultKey: UpstreamKeyItem;
+  enabledCount: number;
   items: UpstreamKeyItem[];
 }
 
 export interface UpstreamKeyInput {
   name: string;
   key?: string;
-  weight: number;
-  enabled: boolean;
+  /** 新密钥默认启用；行内 Switch 负责启停。 */
+  enabled?: boolean;
 }

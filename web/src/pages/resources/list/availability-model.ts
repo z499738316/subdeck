@@ -1,4 +1,5 @@
-import type { JsonObject } from '@/lib/api-types';
+import type { JsonObject, ResourceAi } from '@/lib/api-types';
+import { aiModelRows } from '@/lib/ai-models';
 
 export interface AvailabilityTotals {
   requests: number;
@@ -27,6 +28,40 @@ export interface AvailabilityData {
   buckets: AvailabilityBucket[];
   current: AvailabilityTotals;
   totals: AvailabilityTotals;
+}
+
+/** 「全部模型」选中值（Radix Select 不接受空字符串 value，请求时再映射回空）。 */
+export const AVAILABILITY_ALL_MODELS = '__all__';
+
+export interface AvailabilityModelOption {
+  value: string;
+  label: string;
+}
+
+/**
+ * 可用性模型选择器选项：全部模型 + 资源内全部对外名（映射，含停用行）。
+ * 对外名来源与资源列表/映射 Tab 一致（aiModelRows → mappings），去重保序。
+ */
+export function availabilityModelOptions(
+  ai: ResourceAi | null | undefined,
+): AvailabilityModelOption[] {
+  const options: AvailabilityModelOption[] = [
+    { value: AVAILABILITY_ALL_MODELS, label: '全部模型' },
+  ];
+  const seen = new Set<string>();
+  for (const row of aiModelRows(ai)) {
+    for (const mapping of row.mappings) {
+      if (seen.has(mapping)) continue;
+      seen.add(mapping);
+      options.push({ value: mapping, label: mapping });
+    }
+  }
+  return options;
+}
+
+/** 默认选中：首个映射；没有模型时回退「全部模型」。 */
+export function defaultAvailabilityModel(ai: ResourceAi | null | undefined): string {
+  return aiModelRows(ai)[0]?.mappings[0] || AVAILABILITY_ALL_MODELS;
 }
 
 function num(value: unknown): number {

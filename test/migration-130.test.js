@@ -21,7 +21,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const helper = path.join(root, 'test', 'helpers', 'db-schema-probe.mjs');
 const legacySchema = fs.readFileSync(
   path.join(root, 'test', 'fixtures', 'legacy-1.29.1-schema.sql'),
-  'utf8'
+  'utf8',
 );
 
 /** 1.30.0 新增、1.29.1 不存在的表。 */
@@ -206,7 +206,7 @@ function assertLegacyIntegrityAndResource(db) {
         `SELECT slug, name, content, revision, enabled, rule_type, ai_key,
                     ai_billing_mode, ai_budget, ai_key_strategy,
                     tvbox_epg_template, tvbox_logo_template
-               FROM resources WHERE id = 1`
+               FROM resources WHERE id = 1`,
       )
       .get(),
   };
@@ -250,41 +250,63 @@ function assertLegacyAggregateAndSettings(db) {
 
   assert.equal(
     db.prepare("SELECT value FROM settings WHERE key = 'legacy_setting'").get().value,
-    'legacy-value'
+    'legacy-value',
   );
   assert.equal(
     db.prepare("SELECT enabled FROM subscription_states WHERE name = '旧订阅'").get().enabled,
-    0
+    0,
   );
   assert.equal(
     db.prepare("SELECT model FROM access_logs WHERE slug = 'legacy-rule'").get().model,
-    ''
+    '',
   );
   assert.equal(countRows(db, 'resources'), 1);
   assert.equal(countRows(db, 'resource_versions'), 1);
-  assert.equal(countRows(db, 'aggregates'), 1);
-  // 1.32.0 的 MCP schema 迁移会写入 marker，settings 从 1 行变 2 行；
-  // 旧键 legacy_setting 已在上方断言仍然保留。
+  // 发布口径转换会为未覆盖的旧规则资源自动建 1 个单资源聚合（不删除旧聚合）。
+  assert.equal(countRows(db, 'aggregates'), 2);
+  const auto = db
+    .prepare(
+      "SELECT slug, name, kind, access_token, enabled, hidden FROM aggregates WHERE name LIKE '% · 单资源'",
+    )
+    .get();
+  assert.equal(auto.name, '旧版规则 · 单资源');
+  assert.equal(auto.kind, 'rules');
+  assert.equal(auto.enabled, 1);
+  assert.equal(auto.hidden, 0);
+  assert.equal(
+    db.prepare('SELECT access_token FROM resources WHERE id = 1').get().access_token,
+    null,
+  );
+  // 1.32.0 的 MCP schema 迁移、发布口径转换与 AI 资源 base URL 合并各写入一个 marker，
+  // settings 从 1 行变 4 行；旧键 legacy_setting 已在上方断言仍然保留。
   assert.equal(
     db.prepare("SELECT value FROM settings WHERE key = 'mcp_schema_version'").get().value,
-    '2'
+    '2',
   );
-  assert.equal(countRows(db, 'settings'), 2);
+  assert.ok(
+    db.prepare("SELECT value FROM settings WHERE key = 'publish_conversion_v1'").get(),
+    '发布口径转换 marker 应存在',
+  );
+  assert.ok(
+    db.prepare("SELECT value FROM settings WHERE key = 'ai_base_url_merge_v1'").get(),
+    'AI 资源 base URL 合并 marker 应存在',
+  );
+  assert.equal(countRows(db, 'settings'), 4);
 }
 
 function assertPostUpgradeDataStable(dataDir) {
   withDb(dataDir, (db) => {
     assert.equal(countRows(db, 'resources'), 1);
     assert.equal(countRows(db, 'resource_versions'), 1);
-    assert.equal(countRows(db, 'aggregates'), 1);
-    assert.equal(countRows(db, 'settings'), 2);
+    assert.equal(countRows(db, 'aggregates'), 2);
+    assert.equal(countRows(db, 'settings'), 4);
     assert.equal(
       db.prepare("SELECT value FROM settings WHERE key = 'legacy_setting'").get().value,
-      'legacy-value'
+      'legacy-value',
     );
     assert.equal(
       db.prepare("SELECT value FROM settings WHERE key = 'mcp_schema_version'").get().value,
-      '2'
+      '2',
     );
     assert.equal(countRows(db, 'subscription_states'), 1);
     assert.equal(countRows(db, 'access_logs'), 1);
@@ -313,14 +335,14 @@ test('空库初始化：1.30.0 表/列完整，连续两次加载 schema 一致'
       db.prepare(
         `INSERT INTO resources (slug, name, kind, created_at, updated_at)
          VALUES ('empty-db', '空库资源', 'rules', '2026-11-07T00:00:00.000Z',
-                 '2026-11-07T00:00:00.000Z')`
+                 '2026-11-07T00:00:00.000Z')`,
       ).run();
       const row = {
         ...db
           .prepare(
             `SELECT ai_budget, ai_key_strategy, tvbox_epg_template,
                     tvbox_logo_template, behavior, format, interval
-               FROM resources WHERE slug = 'empty-db'`
+               FROM resources WHERE slug = 'empty-db'`,
           )
           .get(),
       };

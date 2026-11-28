@@ -7,6 +7,7 @@ import { RouteFallback } from './route-fallback';
 const LoginPage = lazy(() => import('@/pages/login/login-page'));
 const ResourcesPage = lazy(() => import('@/pages/resources/resources-page'));
 const ResourceEditorRoute = lazy(() => import('@/pages/resources/resource-editor-route'));
+const SubscriptionEditorPage = lazy(() => import('@/pages/resources/subscription-editor-page'));
 const AggregatesPage = lazy(() => import('@/pages/aggregates/aggregates-page'));
 const ProfileEditorPage = lazy(() => import('@/pages/aggregates/profile-editor-page'));
 const McpAggregationDetailPage = lazy(() => import('@/pages/mcp/mcp-aggregation-detail-page'));
@@ -38,6 +39,8 @@ export const router = createHashRouter([
       { path: 'opml', element: page(<ResourcesPage />) },
       { path: 'ai-models', element: page(<ResourcesPage />) },
       { path: 'subscriptions', element: page(<ResourcesPage />) },
+      { path: 'subscriptions/new', element: page(<SubscriptionEditorPage />) },
+      { path: 'subscriptions/:name', element: page(<SubscriptionEditorPage />) },
       { path: 'generic', element: page(<ResourcesPage />) },
       { path: 'mcp', element: page(<ResourcesPage />) },
       { path: 'r/:id', element: page(<ResourceEditorRoute />) },

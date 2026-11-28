@@ -111,13 +111,21 @@ const EXPECTED_ROUTES = [
 
 const routes = parseApiRoutes(root);
 
-// 历史版本 2.5.0 在 MCP server 块 #21 追加试调用路由，基线 #21 起的路由后移 1 位。
+// 历史版本 2.5.0 在 MCP server 块 #21 追加试调用路由，基线 #21 起的路由后移 1 位；
+// P1a 第二轮在资源版本域末尾追加密钥排序路由（当前 #76），其后路由再后移 1 位。
 const ROUTE_INSERT_INDEX = 21;
-const currentRouteIndex = (baseIndex) =>
-  baseIndex >= ROUTE_INSERT_INDEX ? baseIndex + 1 : baseIndex;
+const APPENDED_ROUTE_INDEX = 76;
+// P1a 1a：新增 POST /api/ai/models/fetch（当前 #84），其后路由再后移 1 位。
+const FETCH_ROUTE_INDEX = 84;
+const currentRouteIndex = (baseIndex) => {
+  let shifted = baseIndex >= ROUTE_INSERT_INDEX ? baseIndex + 1 : baseIndex;
+  if (shifted >= APPENDED_ROUTE_INDEX) shifted += 1;
+  if (shifted >= FETCH_ROUTE_INDEX) shifted += 1;
+  return shifted;
+};
 
-test('apiRoutes 快照：总数 153，15 条迁移路由的 method/path/auth/绝对顺序不变', () => {
-  assert.equal(routes.length, 153);
+test('apiRoutes 快照：总数 155，15 条迁移路由的 method/path/auth/绝对顺序不变', () => {
+  assert.equal(routes.length, 155);
   assert.equal(EXPECTED_ROUTES.length, 15);
   assert.equal(routes.filter((route) => route.auth === false).length, 4);
   for (const expected of EXPECTED_ROUTES) {
@@ -130,7 +138,7 @@ test('apiRoutes 快照：总数 153，15 条迁移路由的 method/path/auth/绝
     const prefix = expected.index < 100 ? 'familyHandlers' : 'settingsHandlers';
     assert.equal(actual.handler, `${prefix}.${expected.handler}`, `#${index} handler`);
   }
-  // family 12 条连续占据 48-59，settings 3 条连续占据 137-139。
+  // family 12 条连续占据 48-59，settings 3 条连续占据 138-140。
   assert.deepEqual(
     routes.slice(48, 60).map((route) => route.method),
     ['GET', 'POST', 'GET', 'POST', 'PUT', 'POST', 'POST', 'PUT', 'GET', 'POST', 'PUT', 'DELETE'],

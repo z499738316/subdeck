@@ -48,32 +48,26 @@ test('R01/R04 空名、不存在、本地和引擎错误精确且释放互斥', 
   assert.equal((await runSubscriptionCheck(local.name, { trigger: 'auto' })).ok, true);
 });
 
-test('R02 限频先于互斥；manual/all 限频，auto 不占额度且 details 键序固定', async () => {
+test('R02 手动/全部体检不限频，auto 触发不变且 details 键序固定', async () => {
   const target = subscription();
-  const other = subscription();
-  world.subscriptions = [target, other];
-  await runSubscriptionCheck(target.name);
-  const engineGate = deferred();
-  world.engineHandler = async () => {
-    await engineGate.promise;
-    return response({
-      body: JSON.stringify({ status: 'success', data: world.subscriptions }),
-      headers: { 'content-type': 'application/json' },
-    });
-  };
-  const active = runSubscriptionCheck(other.name, { trigger: 'auto' });
-  await flush();
-  await expectHttp(runSubscriptionCheck(target.name), 429, '该订阅 5 分钟内只能手动体检一次', [
-    'retryAfterSeconds',
-    'nextAllowedAt',
-  ]);
-  engineGate.resolve();
-  await active;
-  assert.equal(
-    (await runSubscriptionCheck(target.name, { trigger: 'auto' })).check.trigger,
-    'auto',
-  );
-  await expectHttp(runSubscriptionCheck(target.name, { trigger: 'all' }), 429);
+  world.subscriptions = [target];
+  const first = await runSubscriptionCheck(target.name);
+  assert.equal(first.ok, true);
+  // 连续手动体检不再 429，直接执行并落库。
+  const second = await runSubscriptionCheck(target.name);
+  assert.equal(second.ok, true);
+  assert.equal(rowCount(target.name), 2);
+  const allTrigger = await runSubscriptionCheck(target.name, { trigger: 'all' });
+  assert.equal(allTrigger.check.trigger, 'all');
+  const auto = await runSubscriptionCheck(target.name, { trigger: 'auto' });
+  assert.equal(auto.check.trigger, 'auto');
+  const overview = await checks.getSubscriptionCheckOverview();
+  assert.deepEqual(overview.items[0].rateLimit, {
+    limited: false,
+    retryAfterSeconds: 0,
+    nextAllowedAt: '',
+  });
+  assert.equal(overview.runAllLimit.limited, false);
 });
 
 test('R03/R04 首个 await 前占位；概览/详情同一 running，list 挂起时第二调用 409', async () => {
@@ -257,9 +251,14 @@ test('R10 调用方预算收敛到 1..10000；配置签名保持首地址/trim/n
     observedSignals.push(options.signal);
     return response();
   };
-  for (const timeoutMs of [0, -1, 1, 50_000]) {
-    await runSubscriptionCheck(target.name, { trigger: 'auto', timeoutMs });
-  }
+  // 冻结 Date.now：probe 的 deadline 由 Date.now() 计算，机器调度让 1ms 流逝就会把
+  // 10000 预算压成 9999，导致 setTimeout 桩匹配不到精确值（R10 既有 flake）。
+  // 断言值不变，只消除调度抖动。
+  await withDateNow(Date.now(), async () => {
+    for (const timeoutMs of [0, -1, 1, 50_000]) {
+      await runSubscriptionCheck(target.name, { trigger: 'auto', timeoutMs });
+    }
+  });
   assert.equal(observedSignals.length, 4);
   assert.deepEqual(
     probeTimers.map((entry) => entry.ms),
@@ -282,7 +281,7 @@ test('R10 调用方预算收敛到 1..10000；配置签名保持首地址/trim/n
   assert.match(baseSignature, /^[a-f0-9]{40}$/);
 });
 
-test('B01/B02 空 run 有效、公开键序固定；全局写限频先于 list await', async () => {
+test('B01/B02 空 run 有效、公开键序固定；全部体检可连续发起', async () => {
   const now = Date.now();
   const run = await startRunAll({ now });
   assert.deepEqual(Object.keys(run), RUN_KEYS);
@@ -290,40 +289,32 @@ test('B01/B02 空 run 有效、公开键序固定；全局写限频先于 list a
   assert.equal(run.done, 0);
   const finished = await waitRun(run.runId);
   assert.equal(finished.finished, true);
-  const gate = deferred();
-  world.engineHandler = async () => {
-    await gate.promise;
-    world.engineHandler = null;
-    return new Response(JSON.stringify({ status: 'success', data: [] }));
-  };
-  await expectHttp(startRunAll({ now: now + 299_999 }), 429, '全部体检 5 分钟内只能发起一次', [
-    'retryAfterSeconds',
-    'nextAllowedAt',
-  ]);
-  gate.resolve();
-  const allowed = await startRunAll({ now: now + 300_000 });
-  await waitRun(allowed.runId);
-  assert.equal(
-    getSettingForTest('subscription_check_all_started_at'),
-    new Date(now + 300_000).toISOString(),
-  );
+  const second = await startRunAll({ now: now + 1 });
+  assert.ok(second.runId);
+  assert.notEqual(second.runId, run.runId);
+  assert.equal((await waitRun(second.runId)).finished, true);
+  const overview = await checks.getSubscriptionCheckOverview({ now });
+  assert.deepEqual(overview.runAllLimit, {
+    limited: false,
+    retryAfterSeconds: 0,
+    nextAllowedAt: '',
+    lastRunAt: '',
+  });
 });
 
-test('B03 引擎列举失败恢复原全局限频值并返回 503', async () => {
-  const previous = '2025-12-31T00:00:00.000Z';
-  setSetting('subscription_check_all_started_at', previous);
+test('B03 引擎列举失败返回 503 且不产生运行状态', async () => {
   const now = Date.parse('2026-06-01T00:00:00.000Z');
   const activeBefore = (await checks.getSubscriptionCheckOverview({ now })).activeRun;
   world.engineHandler = async () => {
     throw new Error('s421 engine failure');
   };
-  assert.equal(getSettingForTest('subscription_check_all_started_at'), previous);
+  await expectHttp(startRunAll({ now }), 503, '订阅引擎未就绪，无法发起体检');
   world.engineHandler = null;
   const overview = await checks.getSubscriptionCheckOverview({ now });
   assert.equal(overview.activeRun?.runId, activeBefore?.runId);
 });
 
-test('B04/B05/B06 筛选近期 manual，浅拷贝中间态与并发峰值 3', async () => {
+test('B04/B05/B06 不再过滤近期 manual，浅拷贝中间态与并发峰值 3', async () => {
   const names = Array.from({ length: 7 }, (_, index) => `s421-batch-${index}`);
   world.subscriptions = names.map((name) => subscription({ name }));
   world.subscriptions.push(subscription({ name: 's421-local', url: '' }));
@@ -343,8 +334,8 @@ test('B04/B05/B06 筛选近期 manual，浅拷贝中间态与并发峰值 3', as
     return response();
   };
   const run = await startRunAll();
-  assert.equal(run.total, 6);
-  assert.equal(run.skippedRecent, 1);
+  assert.equal(run.total, 7);
+  assert.equal(run.skippedRecent, 0);
   run.items[0].status = 's421-mutated-copy';
   await waitFor(() => maxActive === 3, 'B05 并发峰值未达到 3');
   assert.equal(
@@ -355,8 +346,8 @@ test('B04/B05/B06 筛选近期 manual，浅拷贝中间态与并发峰值 3', as
   gate.resolve();
   const finished = await waitRun(run.runId);
   assert.equal(maxActive, 3);
-  assert.equal(finished.done, 6);
-  assert.equal(finished.ok, 6);
+  assert.equal(finished.done, 7);
+  assert.equal(finished.ok, 7);
   assert.equal(finished.finishedAt !== '', true);
 });
 

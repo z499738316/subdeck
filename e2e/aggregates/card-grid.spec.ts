@@ -19,7 +19,7 @@ import {
  * - 1/2/3 列等宽、同排等高、操作区底边对齐、390 不溢出、按钮点击目标 ≥40px；
  * - 单一标准卡（CardShell，无 compact / 无「更多」）、长文本截断 + title、类型操作齐全；
  * - 类型筛选为 role=group + aria-pressed；MCP 计数为真实 items.length、加载/失败不显示假 0；
- * - MCP 卡与普通聚合卡同网格，固定高度 232/240、overflow: clip；#/aggregates?kind=mcp 只显示 MCP；
+ * - MCP 卡与普通聚合卡同网格，最小高 260/280、overflow: clip；#/aggregates?kind=mcp 只显示 MCP；
  * - 状态（骨架/错误/筛选无命中）、深浅色、键盘 Tab 顺序。
  * 只使用临时 DATA_DIR 与 R6-T- 前缀虚构夹具，结束后删除自建对象。
  * 注：E2E 用 SUBSTORE_EMBEDDED=false 且无订阅引擎，substore 聚合必须用旧版
@@ -329,10 +329,12 @@ async function unrouteMcpList(page: Page): Promise<void> {
   await page.unroute(MCP_AGGREGATIONS_ROUTE);
 }
 
-/** 2.4.0 卡片固定高度来自 `--sd-card-h`：≥720 240、<720 232。 */
+/** 2.6.0 卡片自动高度，最小高来自 `--sd-card-min-h`：≥720 280、<720 260。 */
 function cardHeightToken(page: Page): Promise<number> {
   return page.evaluate(() =>
-    Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sd-card-h')),
+    Number.parseFloat(
+      getComputedStyle(document.documentElement).getPropertyValue('--sd-card-min-h'),
+    ),
   );
 }
 
@@ -389,7 +391,7 @@ test('3 张夹具：1/2/3 列等宽、行内等高、390 第 2 张露出', async
   }
 });
 
-test('720/800/1024/1200/1440 同排等高、操作区底边对齐且固定高度 240', async ({ page }) => {
+test('720/800/1024/1200/1440 同排等高、操作区底边对齐且不小于最小高 280', async ({ page }) => {
   for (const viewport of [
     { width: 720, height: 900 },
     { width: 800, height: 900 },
@@ -400,7 +402,7 @@ test('720/800/1024/1200/1440 同排等高、操作区底边对齐且固定高度
     await openList(page, viewport, CORE);
     await expect(page.locator(CARD_SELECTOR)).toHaveCount(6);
     const fixedHeight = await cardHeightToken(page);
-    expect(fixedHeight, `${viewport.width} --sd-card-h`).toBeCloseTo(240, 1);
+    expect(fixedHeight, `${viewport.width} 最小高`).toBeCloseTo(280, 1);
     const cards = await readCards(page);
     for (const row of rows(cards)) {
       expect(spread(row.map((card) => card.top)), `${viewport.width} 行内 top`).toBeLessThanOrEqual(
@@ -416,7 +418,7 @@ test('720/800/1024/1200/1440 同排等高、操作区底边对齐且固定高度
       ).toBeLessThanOrEqual(1);
     }
     for (const card of cards) {
-      expect(card.height, `${viewport.width} 固定高度`).toBeCloseTo(fixedHeight, 1);
+      expect(card.height, `${viewport.width} 不小于最小高`).toBeGreaterThanOrEqual(fixedHeight - 1);
     }
     await expectNoPageOverflow(page);
   }
@@ -440,10 +442,10 @@ test('1440 单一标准卡：无「更多」、类名一致、固定高度且 ov
   const overflow = await firstCard.evaluate((element) => getComputedStyle(element).overflow);
   expect(overflow, '卡片溢出由 overflow: clip 裁切').toBe('clip');
   const fixedHeight = await cardHeightToken(page);
-  expect(fixedHeight, '≥720 固定高度 240').toBeCloseTo(240, 1);
+  expect(fixedHeight, '≥720 最小高 280').toBeCloseTo(280, 1);
   const metrics = await readCards(page);
   for (const card of metrics) {
-    expect(card.height, '卡片固定高度').toBeCloseTo(fixedHeight, 1);
+    expect(card.height, '卡片不小于最小高').toBeGreaterThanOrEqual(fixedHeight - 1);
   }
   const rightActions = await firstCard
     .locator('.sd-card-actions-right [data-testid]')
@@ -479,11 +481,11 @@ test('hover 与 focus-visible 只改样式，不改变卡片宽高', async ({ pa
   await expectNoPageOverflow(page);
 });
 
-test('390 操作区不换行不溢出、固定高度 232、按钮点击目标 ≥40px', async ({ page }) => {
+test('390 操作区不换行不溢出、最小高 260、按钮点击目标 ≥40px', async ({ page }) => {
   await openList(page, { width: 390, height: 844 }, CORE);
   await expect(page.locator(CARD_SELECTOR)).toHaveCount(6);
   const fixedHeight = await cardHeightToken(page);
-  expect(fixedHeight, '<720 固定高度 232').toBeCloseTo(232, 1);
+  expect(fixedHeight, '<720 最小高 260').toBeCloseTo(260, 1);
   const cards = await page.locator(CARD_SELECTOR).evaluateAll((elements) =>
     elements.map((element) => {
       const rect = element.getBoundingClientRect();
@@ -506,7 +508,7 @@ test('390 操作区不换行不溢出、固定高度 232、按钮点击目标 �
     }),
   );
   for (const card of cards) {
-    expect(card.height, '390 固定高度').toBeCloseTo(fixedHeight, 1);
+    expect(card.height, '390 固定高度').toBeGreaterThanOrEqual(fixedHeight - 1);
     expect(card.actionFlexWrap, '390 操作区不换行').toBe('nowrap');
     expect(card.scrollWidth, '卡片不横向溢出').toBeLessThanOrEqual(card.clientWidth + 1);
     expect(card.actionScrollWidth, '操作区不横向溢出').toBeLessThanOrEqual(
@@ -539,7 +541,7 @@ test('类型操作齐全、可访问名含聚合名称、profile 编辑器入口
     { key: 'rulesProxy', action: '规则格式' },
     { key: 'rulesReplace', action: null },
     { key: 'tvbox', action: '体检' },
-    { key: 'ai', action: '网关信息' },
+    { key: 'ai', action: /接入信息/ },
     { key: 'profile', action: null },
     { key: 'bookSource', action: null },
   ] as const;
@@ -552,7 +554,13 @@ test('类型操作齐全、可访问名含聚合名称、profile 编辑器入口
       const fixture = core[item.key];
       const card = page.getByTestId(cardTestId(item.key));
       await expect(card, `${item.key} 卡片可见`).toBeVisible();
-      await expect(card.getByRole('button', { name: '接入' })).toBeVisible();
+      if (item.key === 'ai') {
+        // AI 卡按 02 §3.4 不再有通用「接入」；接入信息为 AI 专属入口。
+        await expect(card.getByTestId(`action-connect-${fixture.id}`)).toHaveCount(0);
+        await expect(card.getByTestId(`action-access-ai-${fixture.id}`)).toBeVisible();
+      } else {
+        await expect(card.getByTestId(`action-connect-${fixture.id}`)).toBeVisible();
+      }
       await expect(card.getByRole('button', { name: `删除聚合 ${fixture.name}` })).toBeVisible();
       await expect(card.getByRole('button', { name: `编辑聚合 ${fixture.name}` })).toBeVisible();
       await expect(card.getByRole('switch', { name: fixture.name })).toBeVisible();
@@ -597,11 +605,11 @@ test('substore：collection 夹具下为同一标准卡，格式操作打开订�
     expect(className).not.toContain('md:min-h-[200px]');
     expect(className).not.toContain('col-span');
     const fixedHeight = await cardHeightToken(page);
-    expect(fixedHeight, '<720 固定高度 232').toBeCloseTo(232, 1);
-    expect((await card.boundingBox())?.height ?? 0, 'substore 卡固定高度').toBeCloseTo(
-      fixedHeight,
-      1,
-    );
+    expect(fixedHeight, '<720 最小高 260').toBeCloseTo(260, 1);
+    expect(
+      (await card.boundingBox())?.height ?? 0,
+      'substore 卡不小于最小高',
+    ).toBeGreaterThanOrEqual(fixedHeight - 1);
     const controlHeights = await card
       .locator('[data-testid^="card-actions-"] button, [data-testid^="card-actions-"] a')
       .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height));
@@ -728,8 +736,10 @@ async function assertMcpCardStandardChrome(page: Page, fixture: { id: number }):
   expect(new Set(classes).size, 'MCP 与普通聚合同一标准卡').toBe(1);
   for (const value of classes) expect(value).toContain('sd-card');
   const fixedHeight = await cardHeightToken(page);
-  expect(fixedHeight, '≥720 固定高度 240').toBeCloseTo(240, 1);
-  expect((await mcpCard.boundingBox())?.height ?? 0, 'MCP 卡固定高度').toBeCloseTo(fixedHeight, 1);
+  expect(fixedHeight, '≥720 最小高 280').toBeCloseTo(280, 1);
+  expect((await mcpCard.boundingBox())?.height ?? 0, 'MCP 卡不小于最小高').toBeGreaterThanOrEqual(
+    fixedHeight - 1,
+  );
   expect(
     await mcpCard.evaluate((element) => getComputedStyle(element).overflow),
     'MCP 卡 overflow: clip',
@@ -753,13 +763,13 @@ async function assertMcpCardPhoneGeometry(page: Page, fixture: { id: number }): 
   await page.reload();
   const mcpCard = page.getByTestId(`card-mcp-${fixture.id}`);
   const phoneHeight = await cardHeightToken(page);
-  expect(phoneHeight, '<720 固定高度 232').toBeCloseTo(232, 1);
+  expect(phoneHeight, '<720 最小高 260').toBeCloseTo(260, 1);
   await expect(page.getByTestId('page-aggregates')).toBeVisible();
   await expect(mcpCard).toBeVisible();
-  expect((await mcpCard.boundingBox())?.height ?? 0, '390 MCP 卡固定高度').toBeCloseTo(
-    phoneHeight,
-    1,
-  );
+  expect(
+    (await mcpCard.boundingBox())?.height ?? 0,
+    '390 MCP 卡不小于最小高',
+  ).toBeGreaterThanOrEqual(phoneHeight - 1);
   const actions = mcpCard.getByTestId(`card-actions-${fixture.id}`);
   await expect(actions).toBeVisible();
   expect(await actions.evaluate((element) => getComputedStyle(element).flexWrap)).toBe('nowrap');
@@ -782,7 +792,7 @@ test('MCP 并入聚合页：真实计数、同一标准网格、kind=mcp 只显�
   await openList(page, { width: 1440, height: 900 }, CORE);
   const group = page.getByRole('group', { name: '聚合类型筛选' });
   await expect(group).toBeVisible();
-  await expect(page.getByRole('tablist')).toHaveCount(0);
+  await expect(page.getByRole('radiogroup', { name: '聚合类型' })).toHaveCount(0);
   const chip = page.getByTestId('filter-mcp');
   await expect(chip).toHaveAttribute('aria-pressed', 'false');
   await expect(chip).not.toHaveText(/—/);
@@ -935,7 +945,7 @@ test('状态：骨架与真实网格同列、错误态可重试', async ({ page 
   const skeletons = loading.locator(':scope > div');
   await expect(skeletons).toHaveCount(6);
   const fixedHeight = await cardHeightToken(page);
-  expect(fixedHeight, '≥720 骨架固定高度 240').toBeCloseTo(240, 1);
+  expect(fixedHeight, '≥720 骨架最小高 280').toBeCloseTo(280, 1);
   const skeletonMetrics = await skeletons.evaluateAll((elements) =>
     elements.map((element) => {
       const rect = element.getBoundingClientRect();
@@ -944,7 +954,7 @@ test('状态：骨架与真实网格同列、错误态可重试', async ({ page 
   );
   expect(spread(skeletonMetrics.map((item) => item.width)), '骨架等宽').toBeLessThanOrEqual(1);
   for (const skeleton of skeletonMetrics) {
-    expect(skeleton.height, '骨架与真实卡同高').toBeCloseTo(fixedHeight, 1);
+    expect(skeleton.height, '骨架不小于最小高').toBeGreaterThanOrEqual(fixedHeight - 1);
   }
   await expect(page.locator(CARD_SELECTOR)).toHaveCount(6);
 
@@ -977,10 +987,11 @@ test('状态：筛选无命中与页面空态', async ({ page }) => {
   await gotoHash(page, '#/aggregates');
   await page.reload();
   await expect(page.getByTestId('state-empty')).toBeVisible();
-  await expect(page.getByTestId('state-empty')).toContainText('还没有聚合配置');
+  await expect(page.getByTestId('state-empty')).toContainText('还没有聚合。');
   await expect(
     page.getByTestId('state-empty').getByRole('button', { name: '新建聚合' }),
-  ).toBeVisible();
+  ).toHaveCount(0);
+  await expect(page.getByTestId('state-empty')).toContainText('点击右上角 +，先选择类型再创建。');
   await expectNoPageOverflow(page);
   await unrouteMcpList(page);
   await unrouteAggregateList(page);
@@ -1065,7 +1076,7 @@ test('20 张卡（含旧 compact 索引）保持同一标准卡与三列等宽',
   await expect(page.locator(CARD_SELECTOR)).toHaveCount(20);
   expect(await gridColumns(page), '20 张三列').toBe(3);
   const fixedHeight = await cardHeightToken(page);
-  expect(fixedHeight, '≥720 固定高度 240').toBeCloseTo(240, 1);
+  expect(fixedHeight, '≥720 最小高 280').toBeCloseTo(280, 1);
   const cards = await readCards(page);
   expect(spread(cards.map((card) => card.width)), '20 张等宽').toBeLessThanOrEqual(1);
   for (const row of rows(cards)) {
@@ -1076,7 +1087,7 @@ test('20 张卡（含旧 compact 索引）保持同一标准卡与三列等宽',
     );
   }
   for (const card of cards) {
-    expect(card.height, '20 张固定高度').toBeCloseTo(fixedHeight, 1);
+    expect(card.height, '20 张不小于最小高').toBeGreaterThanOrEqual(fixedHeight - 1);
   }
   const classes = await page
     .locator(CARD_SELECTOR)

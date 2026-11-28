@@ -2,7 +2,7 @@ import {
   aiEndpointInfo,
   aiEndpointSemantic,
   aiModelTypeInfo,
-  defaultAiEndpoints,
+  defaultAiEndpointsForModelType,
   inferAiModelType,
   normalizeAiAuthMode,
   normalizeAiModelType,
@@ -14,9 +14,8 @@ import {
   resolveTtsRequest,
 } from './providers/tts/index.js';
 import { ttsContentTypeForProvider } from './providers/tts/request.js';
-import { decryptSecret } from '../../infra/crypto.js';
-import { findResourceRowById } from '../../db.js';
 import { HttpError } from '../../errors.js';
+import { firstEnabledKey } from './upstream-keys.js';
 import { TEST_TIMEOUT_MS, TTS_TEST_AUDIO_MAX_BYTES, TTS_TEST_AUDIO_TEXT } from './constants.js';
 import { AiUpstreamError } from './errors.js';
 import {
@@ -39,29 +38,29 @@ import { endpointWire } from './routing/candidates.js';
 
 const CHAT_SEMANTICS = ['openai', 'anthropic', 'openai-response', 'openai-response-compact'];
 
-async function resolveTestKey(resource, config, apiKey) {
-  let key = String(apiKey || '');
-  if (!key && normalizeAiAuthMode(config.auth) !== 'none') {
-    if (!resource?.id) throw new HttpError(400, '请填写 API Key');
-    const row = findResourceRowById(resource.id);
-    if (!row?.ai_key) throw new HttpError(400, '请填写 API Key');
-    try {
-      key = decryptSecret(row.ai_key);
-    } catch {
-      throw new HttpError(500, '已保存的 API Key 无法解密，请重新填写');
-    }
+/** 测试密钥：提交的 apiKey 优先，否则第一个启用密钥；auth=none 不发送。 */
+function resolveTestKey(resource, config, apiKey) {
+  const submitted = String(apiKey || '');
+  if (submitted || normalizeAiAuthMode(config.auth) === 'none') return submitted;
+  if (!resource?.id) {
+    throw new HttpError(400, '请先新增并启用一个密钥，或选择「上游不需要鉴权」');
   }
-  return key;
+  const entry = firstEnabledKey(resource.id);
+  if (!entry) {
+    throw new HttpError(400, '请先新增并启用一个密钥，或选择「上游不需要鉴权」');
+  }
+  return entry.key;
 }
 
 function testModelType(config) {
   return config.modelType ? normalizeAiModelType(config.modelType) : inferAiModelType(config);
 }
 
-function testEndpoints(config) {
+/** 端点可选：未配置时按行有效类型+资源 protocol 派生默认端点（与网关/保存回退一致）。 */
+function testEndpoints(config, modelType) {
   return Array.isArray(config.endpoints) && config.endpoints.length
     ? config.endpoints
-    : defaultAiEndpoints(config.protocol);
+    : defaultAiEndpointsForModelType(modelType, config.protocol);
 }
 
 function assertEndpointMatchesModelType(semantic, label, modelType) {
@@ -316,7 +315,7 @@ export async function testAiUpstream({ resource, ai, apiKey, signal }) {
     throw new HttpError(400, '视频类型暂不支持连接测试；请用 /v1/videos 创建任务验证');
   }
 
-  const endpoints = testEndpoints(config);
+  const endpoints = testEndpoints(config, modelType);
   const results = [];
   // 仅管理员 TTS 测试：保存首个端点的本次音频，供 test 响应直接试听，不二次合成。
   let testAudio = null;

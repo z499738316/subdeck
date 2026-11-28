@@ -27,6 +27,7 @@ const {
   resetAiGatewayState,
 } = await import('../src/modules/ai-gateway/service.js');
 const { db, findResourceById, insertResource } = await import('../src/db.js');
+const { createUpstreamKey } = await import('../src/modules/ai-gateway/upstream-keys.js');
 const { encryptSecret } = await import('../src/infra/crypto.js');
 const { HttpError } = await import('../src/errors.js');
 
@@ -50,6 +51,7 @@ function addResource({
   modelType,
   model,
   endpoints,
+  models,
   typeConfig = {},
   key = 'speech-upstream-key',
   auth = 'auto',
@@ -73,6 +75,18 @@ function addResource({
       protocol: 'openai',
       modelType,
       endpoints,
+      ...((models || (modelType === 'asr' && model))
+        ? {
+            models:
+              models || [
+                {
+                  model,
+                  mappings: [model, 'client-claimed-model', 'client-model'],
+                  type: 'asr',
+                },
+              ],
+          }
+        : {}),
       baseUrl,
       model,
       auth,
@@ -85,18 +99,26 @@ function addResource({
 }
 
 function aggregate(resources, config = {}) {
+  const targets = resources.flatMap((resource) => {
+    const rows =
+      Array.isArray(resource.ai.models) && resource.ai.models.length
+        ? resource.ai.models
+        : [{ model: resource.ai.model, type: resource.ai.modelType }];
+    return rows.map((row) => ({
+      resourceId: resource.id,
+      model: row.model,
+      type: row.type || resource.ai.modelType,
+      priority: 10,
+      weight: 10,
+    }));
+  });
   return {
     id: 800 + counter,
     name: '语音聚合',
     slug: 'speech-gw',
     kind: 'ai',
     enabled: true,
-    config: {
-      modelIds: resources.map((item) => item.id),
-      strategy: 'first',
-      failover: true,
-      ...config,
-    },
+    config: { mode: 'primary_backup', targets, scene: 'all', ...config },
   };
 }
 
@@ -279,18 +301,72 @@ test('TTS：只有旧 volc-tts 端点的失败资源 502 重存，而不是 404 
   const resource = addResource({
     modelType: 'tts',
     model: 'qwen3-tts-volc-legacy',
-    endpoints: [{ type: 'volc-tts', path: '/api/v3/tts/unidirectional', method: 'POST' }],
+    endpoints: [{ type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
     typeConfig: { provider: 'volcengine-v3', resourceId: 'seed-tts-2.0' },
   });
+  // 模拟已入库的旧单厂商数据（插入接口会归一掉 volc-tts，直接写回 models 列）。
+  const legacy = { name: 'Volc', type: 'volc-tts', path: '/api/v3/tts/unidirectional', method: 'POST' };
+  db.prepare('UPDATE resources SET ai_models = ? WHERE id = ?').run(
+    JSON.stringify([
+      {
+        model: 'qwen3-tts-volc-legacy',
+        mappings: ['qwen3-tts-volc-legacy'],
+        enabled: true,
+        type: 'tts',
+        endpoints: [legacy],
+      },
+    ]),
+    resource.id,
+  );
   await expectTtsResaveError(resource);
 });
 
-test('TTS：缺少 audio-speech 端点的失败资源 502 重存，而不是 404 未配置模型', async () => {
+test('TTS：端点为空的模型按类型默认 audio-speech 路由，不再要求重存', async () => {
+  const resource = addResource({
+    modelType: 'tts',
+    model: 'qwen3-tts-auto-endpoint',
+    endpoints: [],
+    typeConfig: { provider: 'openai' },
+  });
+  const audio = Buffer.from([7, 8, 9]);
+  const calls = stubFetch(
+    () =>
+      new Response(audio, {
+        status: 200,
+        headers: { 'content-type': 'audio/mpeg', 'content-length': String(audio.length) },
+      })
+  );
+  const res = fakeRes();
+  await handleAudioSpeechRequest({
+    res,
+    aggregate: aggregate([resource]),
+    body: { model: 'qwen3-tts-auto-endpoint', input: 'hi', voice: 'alloy' },
+    clientHeaders: {},
+  });
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://1.1.1.1/v1/audio/speech');
+  assert.equal(res.status, 200);
+  assert.deepEqual(Buffer.concat(res.chunks), audio);
+});
+
+test('TTS：行端点显式缺少 audio-speech 的失败资源 502 重存，而不是 404 未配置模型', async () => {
   const resource = addResource({
     modelType: 'tts',
     model: 'qwen3-tts-no-endpoint',
     endpoints: [
       { type: 'audio-transcription', path: '/v1/audio/transcriptions', method: 'POST' },
+    ],
+    models: [
+      {
+        model: 'qwen3-tts-no-endpoint',
+        mappings: ['qwen3-tts-no-endpoint'],
+        enabled: true,
+        type: 'tts',
+        endpoints: [
+          { name: 'Transcriptions', type: 'audio-transcription', path: '/v1/audio/transcriptions', method: 'POST' },
+        ],
+      },
     ],
     typeConfig: { provider: 'openai' },
   });
@@ -406,6 +482,8 @@ test('TTS：补全并保存后同一资源恢复 200 并计费，不再 502', as
     'https://1.1.1.1',
     resource.id
   );
+  // 1a：网关只读有序密钥列表；直接改 ai_key 的测试需要同步第一行。
+  createUpstreamKey(resource.id, { name: '密钥 1', key: 'recovered-key' });
   const updated = findResourceById(resource.id);
   assert.equal(updated.ai.ttsResave.needed, false, '保存后重存标记必须清零');
 
@@ -682,7 +760,8 @@ test('ASR：first 策略把 multipart model 改写为选中资源的上游模型
     ],
   });
   const agg = aggregate([first, second]);
-  assert.equal(agg.config.strategy, 'first');
+  assert.equal(agg.config.mode, 'primary_backup');
+  assert.equal(agg.config.targets.length, 2);
   const boundary = '----subdeck-model-rewrite';
   const wav = buildSilentWav(2, 8000);
   const rawBody = buildMultipartWithModelFields({

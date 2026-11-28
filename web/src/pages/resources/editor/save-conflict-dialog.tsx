@@ -41,7 +41,7 @@ export function SaveConflictDialog({
             <span className="font-mono text-text">{serverResource?.revision ?? '未知'}</span>。
           </p>
           <div className="rounded-sm border border-warn/50 bg-warn-soft px-3 py-2 text-meta text-warn">
-            覆盖保存会丢弃服务端的新修改；重新加载会丢弃你当前的未保存修改。访问密钥新值不会回显。
+            覆盖保存会丢弃服务端的新修改；重新加载会丢弃你当前的未保存修改。
           </div>
         </DialogBody>
         <DialogFooter>

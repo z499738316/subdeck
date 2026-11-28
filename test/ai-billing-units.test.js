@@ -1,3 +1,8 @@
+/*
+ * AI 多模型 P1a（2026-11-26 契约）：计费只按模型行 pricing，无集群默认/继承。
+ * 覆盖行价归一、单位默认/兼容、per_unit/expression 估算、用量入账、预算适用性、
+ * 版本快照行价恢复与非法值防御；全部使用临时 DATA_DIR 与合成模型名。
+ */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,11 +12,7 @@ import test from 'node:test';
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-billing-units-'));
 process.env.DATA_DIR = dataDir;
 
-const {
-  db,
-  findResourceById,
-  insertResource,
-} = await import('../src/db.js');
+const { db, findResourceById, insertResource } = await import('../src/db.js');
 const {
   checkBudgetScope,
   estimateRequestCost,
@@ -22,17 +23,13 @@ const {
   tokenBudgetAppliesToModel,
 } = await import('../src/modules/ai-gateway/usage/index.js');
 const { normalizeAiBudget } = await import('../src/shared/ai/budget-config.js');
-const {
-  buildRequestVariables,
-  perUnitModeCost,
-  previewPricingExpression,
-} = await import('../src/shared/ai/pricing/index.js');
+const { buildRequestVariables, perUnitModeCost, previewPricingExpression } =
+  await import('../src/shared/ai/pricing/index.js');
+const { aiModelRows } = await import('../src/shared/ai/models.js');
 const { normalizeAiModelConfig } = await import('../src/resources.js');
-const {
-  buildVersionPayload,
-  recordResourceVersion,
-  restoreResourceVersion,
-} = await import('../src/versions.js');
+const { migrateAiModels } = await import('../src/db/migrations/ai-models.js');
+const { buildVersionPayload, recordResourceVersion, restoreResourceVersion } =
+  await import('../src/versions.js');
 const { encryptSecret } = await import('../src/infra/crypto.js');
 
 const MODEL_KEY = 'sk-billing-units-test-key-0001';
@@ -48,19 +45,28 @@ test.after(() => {
 });
 
 const ENDPOINTS = {
-  chat: [{ type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
-  embedding: [{ type: 'embeddings', path: '/v1/embeddings', method: 'POST' }],
-  rerank: [{ type: 'jina-rerank', path: '/v1/rerank', method: 'POST' }],
-  tts: [{ type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
-  asr: [{ type: 'audio-transcription', path: '/v1/audio/transcriptions', method: 'POST' }],
-  image: [{ type: 'image-generation', path: '/v1/images/generations', method: 'POST' }],
-  video: [{ type: 'openai-video', path: '/v1/videos', method: 'POST' }],
-  moderation: [{ type: 'moderation', path: '/v1/moderations', method: 'POST' }],
+  chat: [{ name: 'Chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
+  embedding: [{ name: 'Embeddings', type: 'embeddings', path: '/v1/embeddings', method: 'POST' }],
+  rerank: [{ name: 'Rerank', type: 'jina-rerank', path: '/v1/rerank', method: 'POST' }],
+  tts: [{ name: 'Speech', type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
+  asr: [
+    {
+      name: 'Transcriptions',
+      type: 'audio-transcription',
+      path: '/v1/audio/transcriptions',
+      method: 'POST',
+    },
+  ],
+  image: [
+    { name: 'Images', type: 'image-generation', path: '/v1/images/generations', method: 'POST' },
+  ],
+  video: [{ name: 'Video', type: 'openai-video', path: '/v1/videos', method: 'POST' }],
+  moderation: [{ name: 'Moderation', type: 'moderation', path: '/v1/moderations', method: 'POST' }],
 };
 
 let sequence = 0;
 
-function pricing(overrides = {}) {
+function rowPricing(overrides = {}) {
   return {
     mode: 'per_unit',
     expression: '',
@@ -83,8 +89,11 @@ function addModel({
   pricing: pricingValue = null,
   budget = null,
   name = '计量模型',
+  mappings = null,
 } = {}) {
   sequence += 1;
+  const model = `up-${modelType}-${sequence}`;
+  const mapping = `model-${modelType}-${sequence}`;
   return insertResource({
     slug: `billing-unit-${sequence}`,
     name,
@@ -99,7 +108,7 @@ function addModel({
       modelType,
       endpoints: ENDPOINTS[modelType],
       baseUrl: 'https://api.example.com',
-      model: `model-${modelType}`,
+      model: mapping,
       auth: 'bearer',
       allowPrivate: false,
       capabilities: [],
@@ -107,49 +116,73 @@ function addModel({
       limits: {},
       keyStrategy: 'rotate',
       budget,
-      pricing: pricingValue || pricing(),
+      models: [
+        {
+          model,
+          mappings: mappings || [mapping],
+          enabled: true,
+          type: modelType,
+          endpoints: ENDPOINTS[modelType],
+          ...(pricingValue === null ? {} : { pricing: pricingValue }),
+        },
+      ],
     },
     aiKeyCipher: encryptSecret(MODEL_KEY),
     enabled: true,
   });
 }
 
+function rowOf(resource) {
+  return aiModelRows(resource.ai)[0];
+}
+
+function mappingOf(resource) {
+  return rowOf(resource).mappings[0];
+}
+
 function configFor(modelType, pricingInput, extra = {}) {
   return normalizeAiModelConfig(
     {
       modelType,
-      endpoints: ENDPOINTS[modelType],
       baseUrl: 'https://api.example.com',
-      model: `model-${modelType}`,
       auth: 'none',
-      pricing: { enabled: true, mode: 'per_unit', ...pricingInput },
+      models: [
+        {
+          model: `up-${modelType}`,
+          mappings: [`model-${modelType}`],
+          type: modelType,
+          endpoints: ENDPOINTS[modelType],
+          pricing: { enabled: true, mode: 'per_unit', ...pricingInput },
+        },
+      ],
       ...extra,
     },
     null,
-    { requireKey: false }
+    { requireKey: false },
   );
 }
 
-test('配置归一：tts 按字符、默认 unitSize 与字段级错误', () => {
+test('配置归一：行价按类型给默认单位与 unitSize', () => {
   const ok = configFor('tts', { unit: 'characters', unitPrice: '0.015' });
   assert.deepEqual(ok.errors, []);
   assert.deepEqual(ok.warnings, []);
-  assert.equal(ok.value.pricing.mode, 'per_unit');
-  assert.equal(ok.value.pricing.unit, 'characters');
-  assert.equal(ok.value.pricing.unitSize, 10_000);
-  assert.equal(ok.value.pricing.unitPrice, 0.015);
-  assert.equal(ok.value.pricing.multiplier, 1);
-  assert.equal(ok.value.pricing.configured, true);
+  const pricing = ok.value.models[0].pricing;
+  assert.equal(pricing.mode, 'per_unit');
+  assert.equal(pricing.unit, 'characters');
+  assert.equal(pricing.unitSize, 10_000);
+  assert.equal(pricing.unitPrice, 0.015);
+  assert.equal(pricing.multiplier, 1);
+  assert.equal(pricing.configured, true);
 
   // requests 是全部非对话类型的兜底单位。
   for (const type of ['embedding', 'rerank', 'tts', 'asr', 'image', 'video', 'moderation']) {
     const requests = configFor(type, { unit: 'requests', unitSize: '1', unitPrice: '0.5' });
     assert.deepEqual(requests.errors, [], `${type} 应允许 requests 单位`);
-    assert.equal(requests.value.pricing.unit, 'requests');
-    assert.equal(requests.value.pricing.unitSize, 1);
+    assert.equal(requests.value.models[0].pricing.unit, 'requests');
+    assert.equal(requests.value.models[0].pricing.unitSize, 1);
   }
 
-  // 不传 unit 时用类型默认单位与推荐 unitSize。
+  // 不传 unit 时用行类型的默认单位与推荐 unitSize。
   const defaults = {
     embedding: ['tokens', 1_000_000],
     tts: ['characters', 10_000],
@@ -161,15 +194,15 @@ test('配置归一：tts 按字符、默认 unitSize 与字段级错误', () => 
   for (const [type, [unit, size]] of Object.entries(defaults)) {
     const result = configFor(type, { unitPrice: '1' });
     assert.deepEqual(result.errors, [], `${type} 默认单位不应报错`);
-    assert.equal(result.value.pricing.unit, unit, `${type} 默认单位`);
-    assert.equal(result.value.pricing.unitSize, size, `${type} 默认 unitSize`);
+    assert.equal(result.value.models[0].pricing.unit, unit, `${type} 默认单位`);
+    assert.equal(result.value.models[0].pricing.unitSize, size, `${type} 默认 unitSize`);
   }
 });
 
-test('单位兼容与边界：chat 拒绝按单位，非法单位/数量/单价/倍率给出字段错误', () => {
+test('单位兼容与边界：chat 拒绝按单位，非法单位/数量/单价/倍率给出行字段错误', () => {
   const chat = configFor('chat', { unit: 'tokens', unitPrice: '1' });
   assert.ok(chat.errors.includes('对话模型不支持按单位计费，请使用按量、按次或表达式'));
-  assert.ok(chat.errorDetails.some((item) => item.field === 'ai.pricing.mode'));
+  assert.ok(chat.errorDetails.some((item) => item.field === 'ai.models.0.pricing.mode'));
 
   for (const [type, unit] of [
     ['tts', 'images'],
@@ -181,7 +214,7 @@ test('单位兼容与边界：chat 拒绝按单位，非法单位/数量/单价/
   ]) {
     const result = configFor(type, { unit, unitPrice: '1' });
     assert.ok(result.errors.includes('计费单位与模型类型不兼容'), `${type}+${unit} 应拒绝`);
-    assert.ok(result.errorDetails.some((item) => item.field === 'ai.pricing.unit'));
+    assert.ok(result.errorDetails.some((item) => item.field === 'ai.models.0.pricing.unit'));
   }
 
   for (const [raw, message] of [
@@ -192,27 +225,35 @@ test('单位兼容与边界：chat 拒绝按单位，非法单位/数量/单价/
   ]) {
     const result = configFor('tts', { unit: 'characters', unitSize: raw, unitPrice: '1' });
     assert.ok(result.errors.includes(message), `unitSize=${raw} 应提示「${message}」`);
-    assert.ok(result.errorDetails.some((item) => item.field === 'ai.pricing.unitSize'));
+    assert.ok(result.errorDetails.some((item) => item.field === 'ai.models.0.pricing.unitSize'));
   }
 
   const negativePrice = configFor('tts', { unitPrice: '-0.1' });
   assert.ok(negativePrice.errors.includes('单位价格不能为负数'));
-  assert.ok(negativePrice.errorDetails.some((item) => item.field === 'ai.pricing.unitPrice'));
+  assert.ok(
+    negativePrice.errorDetails.some((item) => item.field === 'ai.models.0.pricing.unitPrice'),
+  );
   const hugePrice = configFor('tts', { unitPrice: '1000001' });
   assert.ok(hugePrice.errors.includes('单位价格不能超过 1,000,000'));
-  assert.ok(hugePrice.errors.some((message) => message === '倍率不能超过 100') === false);
   const hugeMultiplier = configFor('tts', { unitPrice: '1', multiplier: '101' });
   assert.ok(hugeMultiplier.errors.includes('倍率不能超过 100'));
 
   const zeroPrice = configFor('tts', { unitPrice: '0' });
-  assert.ok(zeroPrice.warnings.includes('按单位计费已启用，但单位价格为 0，费用将始终为 0'));
+  assert.deepEqual(zeroPrice.errors, []);
+  assert.equal(zeroPrice.value.models[0].pricing.unitPrice, 0);
+  assert.equal(zeroPrice.value.models[0].pricing.configured, true);
 
   const invalidMode = configFor('tts', { mode: 'unknown' });
-  assert.ok(invalidMode.errors.includes('计费方式必须是 usage / per_request / per_unit / expression 之一'));
+  assert.ok(
+    invalidMode.errors.includes('计费方式必须是 usage / per_request / per_unit / expression 之一'),
+  );
 });
 
-test('数据库迁移：资源 3 列 + 计数 5 列；非对话保留单位，旧 chat 形状不变', () => {
-  const resourceColumns = db.prepare('PRAGMA table_info(resources)').all().map((row) => row.name);
+test('数据库列与读取：行 pricing 原样回读，资源级旧列不参与', () => {
+  const resourceColumns = db
+    .prepare('PRAGMA table_info(resources)')
+    .all()
+    .map((row) => row.name);
   for (const column of ['ai_billing_unit', 'ai_billing_unit_size', 'ai_billing_unit_price']) {
     assert.ok(resourceColumns.includes(column), `resources 缺少 ${column}`);
   }
@@ -231,9 +272,10 @@ test('数据库迁移：资源 3 列 + 计数 5 列；非对话保留单位，�
   }
 
   const tts = addModel({
-    pricing: pricing({ unit: 'characters', unitSize: 10_000, unitPrice: 0.015 }),
+    pricing: rowPricing({ unit: 'characters', unitSize: 10_000, unitPrice: 0.015 }),
   });
-  assert.deepEqual(tts.ai.pricing, {
+  const read = findResourceById(tts.id);
+  assert.deepEqual(read.ai.models[0].pricing, {
     mode: 'per_unit',
     expression: '',
     input: 0,
@@ -247,22 +289,7 @@ test('数据库迁移：资源 3 列 + 计数 5 列；非对话保留单位，�
     unitPrice: 0.015,
     configured: true,
   });
-
-  const chat = addModel({
-    modelType: 'chat',
-    pricing: pricing({ mode: 'usage', unit: 'tokens', unitSize: 1_000_000, unitPrice: 0.02 }),
-  });
-  assert.deepEqual(chat.ai.pricing, {
-    mode: 'usage',
-    expression: '',
-    input: 0,
-    output: 0,
-    cacheWrite: 0,
-    cacheRead: 0,
-    request: 0,
-    multiplier: 1,
-    configured: true,
-  });
+  assert.equal(read.ai.pricing.configured, false, '资源级旧列不因行价变化');
 });
 
 test('per_unit 费用公式：单位除法、倍率与 6 位小数', () => {
@@ -280,9 +307,10 @@ function assertPerUnitCostFormula() {
   assert.equal(perUnitModeCost({ unitSize: 0, unitPrice: 2, multiplier: 1 }, 3), 6);
   assert.equal(perUnitModeCost({ unitSize: 1, unitPrice: 2, multiplier: 0 }, 3), 0);
 
-  const tts = addModel({ pricing: pricing({ unitPrice: 0.015 }) });
+  const tts = addModel({ pricing: rowPricing({ unitPrice: 0.015 }) });
   const handled = estimateRequestCost({
     resource: tts,
+    row: rowOf(tts),
     usage: { units: { characters: 15_000 } },
     createdAt: new Date(NOW).toISOString(),
   });
@@ -299,30 +327,34 @@ function assertPerUnitCostFormula() {
 
 function assertEstimateRequestUnits(tts) {
   // 字符缺失：费用未知，不能当成 0。
-  const unknown = estimateRequestCost({ resource: tts, usage: {} });
+  const unknown = estimateRequestCost({ resource: tts, row: rowOf(tts), usage: {} });
   assert.deepEqual(unknown, { cost: null, billable: true, costUnknown: true });
 
   // requests 兜底：没有用量也按 1 次可算。
   const videoRequests = addModel({
     modelType: 'video',
-    pricing: pricing({ unit: 'requests', unitSize: 1, unitPrice: 0.5 }),
+    pricing: rowPricing({ unit: 'requests', unitSize: 1, unitPrice: 0.5 }),
   });
-  assert.deepEqual(estimateRequestCost({ resource: videoRequests, usage: {} }), {
-    cost: 0.5,
-    billable: true,
-    costUnknown: false,
-    estimated: false,
-    unit: 'requests',
-    unitsQuantity: 1,
-  });
+  assert.deepEqual(
+    estimateRequestCost({ resource: videoRequests, row: rowOf(videoRequests), usage: {} }),
+    {
+      cost: 0.5,
+      billable: true,
+      costUnknown: false,
+      estimated: false,
+      unit: 'requests',
+      unitsQuantity: 1,
+    },
+  );
 
   // tokens 单位沿用计费输入 token。
   const embedding = addModel({
     modelType: 'embedding',
-    pricing: pricing({ unit: 'tokens', unitSize: 1_000_000, unitPrice: 0.02 }),
+    pricing: rowPricing({ unit: 'tokens', unitSize: 1_000_000, unitPrice: 0.02 }),
   });
   const tokenCost = estimateRequestCost({
     resource: embedding,
+    row: rowOf(embedding),
     usage: { inputTokens: 1_000, outputTokens: 500 },
   });
   assert.equal(tokenCost.cost, 0.00003);
@@ -331,7 +363,7 @@ function assertEstimateRequestUnits(tts) {
   assert.equal(tokenCost.unitsQuantity, 1_500);
 
   // 非对话 token 缺 usage 时也未知；不能按 0 费用入账。
-  assert.deepEqual(estimateRequestCost({ resource: embedding, usage: {} }), {
+  assert.deepEqual(estimateRequestCost({ resource: embedding, row: rowOf(embedding), usage: {} }), {
     cost: null,
     billable: true,
     costUnknown: true,
@@ -357,7 +389,7 @@ function assertBillingExpressionVariables() {
       billingUnit: 'characters',
       billingUnits: 6,
     },
-    createdAt
+    createdAt,
   );
   assert.equal(built.variables.chars, 6);
   assert.equal(built.variables.audioSeconds, 3.5);
@@ -370,8 +402,7 @@ function assertBillingExpressionVariables() {
   assert.equal(built.variables.len, 0);
 
   const preview = previewPricingExpression({
-    expression:
-      'chars * 0.01 + audioSeconds + images + videoSeconds + units + requests',
+    expression: 'chars * 0.01 + audioSeconds + images + videoSeconds + units + requests',
     usage: {
       characters: 10,
       audioSeconds: 2,
@@ -414,7 +445,7 @@ function assertBillingExpressionLegacyAndForced() {
 
   const asrExpression = addModel({
     modelType: 'asr',
-    pricing: pricing({
+    pricing: rowPricing({
       mode: 'expression',
       expression: 'chars * 0.01 + audioSeconds',
       unit: 'audio_seconds',
@@ -424,6 +455,7 @@ function assertBillingExpressionLegacyAndForced() {
   });
   const cost = estimateRequestCost({
     resource: asrExpression,
+    row: rowOf(asrExpression),
     usage: { units: { characters: 100, audio_seconds: 2 } },
     createdAt: new Date(NOW).toISOString(),
   });
@@ -433,12 +465,13 @@ function assertBillingExpressionLegacyAndForced() {
   // 明确未知的费用不能按表达式算成 0。
   const forced = estimateRequestCost({
     resource: asrExpression,
+    row: rowOf(asrExpression),
     usage: { units: { characters: 100 }, costUnknown: true },
   });
   assert.deepEqual(forced, { cost: null, billable: true, costUnknown: true });
 }
 
-test('计量入账：五种单位、估算与未知计数', () => {
+test('计量入账：五种单位、估算与未知计数（按命中映射找行）', () => {
   assertUsageAccountingCases();
   assertUsageAccountingUnknownAndFree();
 });
@@ -447,38 +480,38 @@ function assertUsageAccountingCases() {
   const cases = [
     {
       modelType: 'tts',
-      pricing: pricing({ unit: 'characters', unitSize: 10_000, unitPrice: 0.015 }),
+      pricing: rowPricing({ unit: 'characters', unitSize: 10_000, unitPrice: 0.015 }),
       usage: { units: { characters: 15_000 } },
       expected: { characters: 15_000, cost: 0.0225, estimated: 0 },
     },
     {
       modelType: 'asr',
-      pricing: pricing({ unit: 'audio_seconds', unitSize: 60, unitPrice: 0.006 }),
+      pricing: rowPricing({ unit: 'audio_seconds', unitSize: 60, unitPrice: 0.006 }),
       usage: { units: { audio_seconds: 30 }, estimated: true },
       expected: { audioSeconds: 30, cost: 0.003, estimated: 1 },
     },
     {
       modelType: 'image',
-      pricing: pricing({ unit: 'images', unitSize: 1, unitPrice: 0.04 }),
+      pricing: rowPricing({ unit: 'images', unitSize: 1, unitPrice: 0.04 }),
       usage: { units: { images: 2 } },
       expected: { images: 2, cost: 0.08, estimated: 0 },
     },
     {
       modelType: 'video',
-      pricing: pricing({ unit: 'video_seconds', unitSize: 1, unitPrice: 0.2 }),
+      pricing: rowPricing({ unit: 'video_seconds', unitSize: 1, unitPrice: 0.2 }),
       usage: { units: { video_seconds: 4 } },
       expected: { videoSeconds: 4, cost: 0.8, estimated: 0 },
     },
     {
       modelType: 'moderation',
-      pricing: pricing({ unit: 'tokens', unitSize: 1_000_000, unitPrice: 0.02 }),
+      pricing: rowPricing({ unit: 'tokens', unitSize: 1_000_000, unitPrice: 0.02 }),
       usage: { units: { tokens: 5_000 } },
       expected: { cost: 0.0001, estimated: 0 },
     },
   ];
   for (const item of cases) {
     const resource = addModel({ modelType: item.modelType, pricing: item.pricing });
-    recordAiUsage({ resource, usage: item.usage, now: NOW });
+    recordAiUsage({ resource, model: mappingOf(resource), usage: item.usage, now: NOW });
     const usage = getBudgetUsage('model', resource.id, 'day', NOW);
     for (const [key, value] of Object.entries(item.expected)) {
       if (key === 'estimated') assert.equal(usage.estimatedRequests, value);
@@ -492,10 +525,11 @@ function assertUsageAccountingUnknownAndFree() {
   // 未知用量：requests 仍 +1、估算 +1、cost_unknown +1，费用保持 0。
   const asr = addModel({
     modelType: 'asr',
-    pricing: pricing({ unit: 'audio_seconds', unitSize: 60, unitPrice: 0.006 }),
+    pricing: rowPricing({ unit: 'audio_seconds', unitSize: 60, unitPrice: 0.006 }),
   });
   recordAiUsage({
     resource: asr,
+    model: mappingOf(asr),
     usage: { estimated: true, costUnknown: true },
     now: NOW,
   });
@@ -507,20 +541,26 @@ function assertUsageAccountingUnknownAndFree() {
   assert.equal(unknown.cost, 0);
   assert.equal(unknown.audioSeconds, 0);
 
-  // 未配置计费的请求：仍记录请求数与单位，但不计费。
-  const plain = addModel({
-    modelType: 'tts',
-    pricing: { mode: 'usage', configured: false },
+  // 未配置计费的行：仍记录请求数与单位，但不计费。
+  const plain = addModel({ modelType: 'tts' });
+  recordAiUsage({
+    resource: plain,
+    model: mappingOf(plain),
+    usage: { units: { characters: 10 } },
+    now: NOW,
   });
-  recordAiUsage({ resource: plain, usage: { units: { characters: 10 } }, now: NOW });
   const free = getBudgetUsage('model', plain.id, 'day', NOW);
   assert.equal(free.characters, 10);
   assert.equal(free.billableRequests, 0);
   assert.equal(free.cost, 0);
   assert.equal(free.costUnknown, 1, '未配置计费沿用旧口径：费用未知但不可计费');
+  assert.equal(
+    estimateRequestCost({ resource: plain, row: rowOf(plain), usage: {} }).billable,
+    false,
+  );
 }
 
-test('预算：token 预算只对 tokens 生效，费用预算含估算、未知不计入', () => {
+test('预算：token 预算按命中行类型/单位判断，费用预算含估算、未知不计入', () => {
   assertTokenBudgetApplicability();
   const tts = assertTokenBudgetScopeChecks();
   assertUsageReportTokenLimits(tts);
@@ -535,38 +575,40 @@ function assertTokenBudgetApplicability() {
   }
   for (const modelType of ['tts', 'asr', 'image', 'video']) {
     assert.equal(tokenBudgetAppliesToModel({ ai: { modelType } }), false, modelType);
+    const perRequest = addModel({
+      modelType,
+      pricing: rowPricing({ mode: 'per_request', request: 0.1, unit: 'requests', unitSize: 1 }),
+    });
     assert.equal(
-      tokenBudgetAppliesToModel({
-        ai: { modelType, pricing: { configured: true, mode: 'per_request' } },
-      }),
+      tokenBudgetAppliesToModel(perRequest, mappingOf(perRequest), rowOf(perRequest)),
       false,
-      `${modelType} per_request`
+      `${modelType} per_request`,
     );
+    const requests = addModel({
+      modelType,
+      pricing: rowPricing({ mode: 'per_unit', unit: 'requests', unitSize: 1, unitPrice: 0.1 }),
+    });
     assert.equal(
-      tokenBudgetAppliesToModel({
-        ai: {
-          modelType,
-          pricing: { configured: true, mode: 'per_unit', unit: 'requests' },
-        },
-      }),
+      tokenBudgetAppliesToModel(requests, mappingOf(requests), rowOf(requests)),
       false,
-      `${modelType} requests`
+      `${modelType} requests`,
     );
   }
+  const embeddingTokens = addModel({
+    modelType: 'embedding',
+    pricing: rowPricing({ mode: 'per_unit', unit: 'tokens', unitSize: 1_000_000, unitPrice: 0.02 }),
+  });
   assert.equal(
-    tokenBudgetAppliesToModel({
-      ai: { modelType: 'embedding', pricing: { configured: true, mode: 'per_unit', unit: 'tokens' } },
-    }),
-    true
+    tokenBudgetAppliesToModel(embeddingTokens, mappingOf(embeddingTokens), rowOf(embeddingTokens)),
+    true,
   );
 }
 
 function assertTokenBudgetScopeChecks() {
-  assert.equal(tokenBudgetAppliesToAggregate({ config: { scene: 'chat' } }), true);
-  assert.equal(tokenBudgetAppliesToAggregate({ config: { scene: 'embedding' } }), true);
-  assert.equal(tokenBudgetAppliesToAggregate({ config: { scene: 'speech' } }), false);
-  assert.equal(tokenBudgetAppliesToAggregate({ config: { scene: 'image' } }), false);
-  assert.equal(tokenBudgetAppliesToAggregate({ config: { scene: 'video' } }), false);
+  // scene 已从 AI 聚合移除：无论旧配置 scene 为什么值，聚合 token 预算都参与判定。
+  for (const scene of ['chat', 'embedding', 'speech', 'image', 'video', 'bogus']) {
+    assert.equal(tokenBudgetAppliesToAggregate({ config: { scene } }), true, scene);
+  }
   assert.equal(tokenBudgetAppliesToAggregate({ config: {} }), true);
 
   const budget = normalizeAiBudget({
@@ -578,10 +620,11 @@ function assertTokenBudgetScopeChecks() {
   }).value;
   const tts = addModel({
     budget,
-    pricing: pricing({ unit: 'characters', unitSize: 10_000, unitPrice: 0.015 }),
+    pricing: rowPricing({ unit: 'characters', unitSize: 10_000, unitPrice: 0.015 }),
   });
   recordAiUsage({
     resource: tts,
+    model: mappingOf(tts),
     usage: { inputTokens: 1_000_000, outputTokens: 1_000_000, units: { characters: 1 } },
     now: NOW,
   });
@@ -595,7 +638,7 @@ function assertTokenBudgetScopeChecks() {
       now: NOW,
       tokenBudget: false,
     }),
-    null
+    null,
   );
   const blocked = checkBudgetScope({
     scopeType: 'model',
@@ -632,15 +675,16 @@ function assertEstimatedCostBudgetBlock() {
   const asr = addModel({
     modelType: 'asr',
     budget: asrBudget,
-    pricing: pricing({ unit: 'audio_seconds', unitSize: 60, unitPrice: 0.006 }),
+    pricing: rowPricing({ unit: 'audio_seconds', unitSize: 60, unitPrice: 0.006 }),
   });
   recordAiUsage({
     resource: asr,
+    model: mappingOf(asr),
     usage: { units: { audio_seconds: 30 }, estimated: true },
     now: NOW,
   });
   const asrReport = getAiUsageReport({ scope: 'model', period: 'day', now: NOW }).items.find(
-    (entry) => entry.scopeId === asr.id
+    (entry) => entry.scopeId === asr.id,
   );
   assert.equal(asrReport.cost, 0.003);
   assert.equal(asrReport.estimatedRequests, 1);
@@ -661,10 +705,11 @@ function assertUnknownCostBudget() {
   const unknownAsr = addModel({
     modelType: 'asr',
     budget: normalizeAiBudget({ enabled: true, dailyCost: 0.001, hardAction: 'block' }).value,
-    pricing: pricing({ unit: 'audio_seconds', unitSize: 60, unitPrice: 0.006 }),
+    pricing: rowPricing({ unit: 'audio_seconds', unitSize: 60, unitPrice: 0.006 }),
   });
   recordAiUsage({
     resource: unknownAsr,
+    model: mappingOf(unknownAsr),
     usage: { estimated: true, costUnknown: true },
     now: NOW,
   });
@@ -681,55 +726,102 @@ function assertUnknownCostBudget() {
       now: NOW,
       tokenBudget: false,
     }),
-    null
+    null,
   );
   const unknownReport = getAiUsageReport({ scope: 'model', period: 'day', now: NOW }).items.find(
-    (entry) => entry.scopeId === unknownAsr.id
+    (entry) => entry.scopeId === unknownAsr.id,
   );
   assert.equal(unknownReport.cost, 0);
   assert.equal(unknownReport.costUnknown, 1);
   assert.equal(unknownReport.estimatedRequests, 1);
 }
 
-test('版本快照包含单位字段，恢复写回单位/数量/单价；旧 chat 快照无单位键', () => {
+test('旧单模型迁移：资源级 configured=true 价格复制到行，费用与升级前等价', () => {
+  sequence += 1;
+  const legacy = insertResource({
+    slug: `billing-legacy-${sequence}`,
+    name: '旧单模型计费',
+    kind: 'ai_model',
+    behavior: 'classical',
+    format: 'text',
+    interval: 86400,
+    description: '',
+    content: '',
+    enabled: true,
+    aiKeyCipher: encryptSecret(MODEL_KEY),
+    ai: {
+      protocol: 'openai',
+      baseUrl: 'https://api.example.com',
+      model: 'legacy-model',
+      modelType: 'chat',
+      endpoints: ENDPOINTS.chat,
+      auth: 'auto',
+      pricing: { mode: 'per_request', request: 0.02, multiplier: 1.5, configured: true },
+    },
+  });
+  // 模拟升级前只有 ai_model、没有模型行。
+  db.prepare('UPDATE resources SET ai_models = ? WHERE id = ?').run('[]', legacy.id);
+  migrateAiModels();
+  const migrated = findResourceById(legacy.id);
+  const row = rowOf(migrated);
+  assert.deepEqual(row.mappings, ['legacy-model']);
+  assert.equal(row.pricing.configured, true);
+  assert.equal(row.pricing.mode, 'per_request');
+  assert.equal(row.pricing.request, 0.02);
+  assert.equal(row.pricing.multiplier, 1.5);
+  assert.deepEqual(
+    estimateRequestCost({ resource: migrated, row, usage: { inputTokens: 100, outputTokens: 50 } }),
+    { cost: 0.02, billable: true, costUnknown: false },
+  );
+});
+
+test('版本快照包含行 pricing，恢复写回行价；资源级旧价不复活', () => {
   const tts = addModel({
-    pricing: pricing({ unit: 'characters', unitSize: 10_000, unitPrice: 0.015, multiplier: 2 }),
+    pricing: rowPricing({ unit: 'characters', unitSize: 10_000, unitPrice: 0.015, multiplier: 2 }),
   });
   const payload = buildVersionPayload(tts);
-  assert.equal(payload.ai.pricing.mode, 'per_unit');
-  assert.equal(payload.ai.pricing.unit, 'characters');
-  assert.equal(payload.ai.pricing.unitSize, 10_000);
-  assert.equal(payload.ai.pricing.unitPrice, 0.015);
-  assert.equal(payload.ai.pricing.multiplier, 2);
+  assert.equal(payload.ai.models[0].pricing.mode, 'per_unit');
+  assert.equal(payload.ai.models[0].pricing.unit, 'characters');
+  assert.equal(payload.ai.models[0].pricing.unitSize, 10_000);
+  assert.equal(payload.ai.models[0].pricing.unitPrice, 0.015);
+  assert.equal(payload.ai.models[0].pricing.multiplier, 2);
+  assert.equal('pricing' in payload.ai.pricing, false, '资源级 pricing 只是旧列，不含行价');
 
-  const chat = addModel({
-    modelType: 'chat',
-    pricing: pricing({ mode: 'usage', unit: 'tokens', unitSize: 1_000_000, unitPrice: 0 }),
+  const snapshot = recordResourceVersion(tts, {
+    source: 'manual',
+    now: new Date(NOW).toISOString(),
   });
-  const chatPayload = buildVersionPayload(chat);
-  assert.equal('unit' in chatPayload.ai.pricing, false);
-  assert.equal('unitSize' in chatPayload.ai.pricing, false);
-  assert.equal('unitPrice' in chatPayload.ai.pricing, false);
-
-  const snapshot = recordResourceVersion(tts, { source: 'manual', now: new Date(NOW).toISOString() });
   assert.equal(snapshot.created, true);
 
-  db.prepare(
-    `UPDATE resources SET ai_billing_unit = 'requests', ai_billing_unit_size = 1,
-       ai_billing_unit_price = 0.5, ai_billing_mode = 'per_unit'
-     WHERE id = ?`
-  ).run(tts.id);
+  db.prepare('UPDATE resources SET ai_models = ? WHERE id = ?').run(
+    JSON.stringify([
+      {
+        model: 'up-replaced',
+        mappings: ['replaced'],
+        enabled: true,
+        type: 'tts',
+        endpoints: ENDPOINTS.tts,
+        pricing: {
+          configured: true,
+          mode: 'per_unit',
+          unit: 'requests',
+          unitSize: 1,
+          unitPrice: 0.5,
+        },
+      },
+    ]),
+    tts.id,
+  );
   const current = findResourceById(tts.id);
-  assert.equal(current.ai.pricing.unit, 'requests');
-  assert.equal(current.ai.pricing.unitPrice, 0.5);
+  assert.equal(current.ai.models[0].pricing.unit, 'requests');
 
   restoreResourceVersion(tts.id, snapshot.version.id, { revision: current.revision });
   const restored = findResourceById(tts.id);
-  assert.equal(restored.ai.pricing.mode, 'per_unit');
-  assert.equal(restored.ai.pricing.unit, 'characters');
-  assert.equal(restored.ai.pricing.unitSize, 10_000);
-  assert.equal(restored.ai.pricing.unitPrice, 0.015);
-  assert.equal(restored.ai.pricing.multiplier, 2);
+  assert.equal(restored.ai.models[0].pricing.mode, 'per_unit');
+  assert.equal(restored.ai.models[0].pricing.unit, 'characters');
+  assert.equal(restored.ai.models[0].pricing.unitSize, 10_000);
+  assert.equal(restored.ai.models[0].pricing.unitPrice, 0.015);
+  assert.equal(restored.ai.models[0].pricing.multiplier, 2);
 });
 
 test('per_unit 费用与计数拒绝 NaN/Infinity/负数/超上限，预算计数保持有限值', () => {
@@ -740,26 +832,28 @@ test('per_unit 费用与计数拒绝 NaN/Infinity/负数/超上限，预算计�
   assert.equal(
     perUnitModeCost({ unitSize: 1, unitPrice: 1_000_000, multiplier: 100 }, 1_000_000_000),
     null,
-    '超过单次可信费用上限必须降级为未知'
+    '超过单次可信费用上限必须降级为未知',
   );
 
-  const tts = addModel({ pricing: pricing({ unitPrice: 0.015 }) });
+  const tts = addModel({ pricing: rowPricing({ unitPrice: 0.015 }) });
   for (const value of [Number.NaN, Number.POSITIVE_INFINITY, -5]) {
     assert.deepEqual(
       estimateRequestCost({
         resource: tts,
+        row: rowOf(tts),
         usage: { units: { characters: value } },
         createdAt: new Date(NOW).toISOString(),
       }),
-      { cost: null, billable: true, costUnknown: true }
+      { cost: null, billable: true, costUnknown: true },
     );
   }
 
   const capped = addModel({
-    pricing: pricing({ unitSize: 1, unitPrice: 1_000_000, multiplier: 100 }),
+    pricing: rowPricing({ unitSize: 1, unitPrice: 1_000_000, multiplier: 100 }),
   });
   const cappedCost = estimateRequestCost({
     resource: capped,
+    row: rowOf(capped),
     usage: { units: { characters: 1_000_000_000 } },
     createdAt: new Date(NOW).toISOString(),
   });
@@ -768,6 +862,7 @@ test('per_unit 费用与计数拒绝 NaN/Infinity/负数/超上限，预算计�
 
   recordAiUsage({
     resource: tts,
+    model: mappingOf(tts),
     usage: {
       units: {
         characters: Number.POSITIVE_INFINITY,

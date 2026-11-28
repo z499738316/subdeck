@@ -18,14 +18,14 @@ export const RadioGroupItem = React.forwardRef<
     <RadioGroupPrimitive.Item
       ref={ref}
       className={cn(
-        'aspect-square size-4 rounded-full border border-border-control bg-surface-sunken text-accent disabled:cursor-not-allowed disabled:border-border disabled:bg-surface-active',
+        'aspect-square size-5 rounded-full border border-border-control bg-surface-sunken text-accent disabled:cursor-not-allowed disabled:border-border disabled:bg-surface-active',
         'data-[state=checked]:border-accent data-[state=checked]:bg-accent-soft',
         className,
       )}
       {...props}
     >
       <RadioGroupPrimitive.Indicator className="flex items-center justify-center">
-        <Circle aria-hidden className="size-2 fill-accent text-accent" />
+        <Circle aria-hidden className="size-2.5 fill-accent text-accent" />
       </RadioGroupPrimitive.Indicator>
     </RadioGroupPrimitive.Item>
   );

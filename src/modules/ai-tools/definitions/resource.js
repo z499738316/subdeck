@@ -65,7 +65,7 @@ export const RESOURCE_DEFINITIONS = [
     function: {
       name: 'list_resources',
       description:
-        '列出 Sub-Deck 中的资源（id、名称、slug、类型、启停、统计、公开路径摘要）。可按 kind 过滤。不会返回资源内容、访问密钥或 AI API Key。用户问“我有哪些资源”、需要确定目标资源或做整体体检时使用。',
+        '列出 Sub-Deck 中的资源（id、名称、slug、类型、启停、统计）。可按 kind 过滤。资源不直接发布，公开链接只在聚合中创建。不会返回资源内容、访问密钥或 AI API Key。用户问“我有哪些资源”、需要确定目标资源或做整体体检时使用。',
       parameters: {
         type: 'object',
         properties: {
@@ -90,7 +90,7 @@ export const RESOURCE_DEFINITIONS = [
           resource_id: { type: 'integer', description: '资源 id' },
           slug: {
             type: 'string',
-            description: '资源公开路径 slug；resource_id 和 slug 至少填一个',
+            description: '资源 slug（内部标识，不是公开地址）；resource_id 和 slug 至少填一个',
           },
           max_chars: {
             type: 'integer',

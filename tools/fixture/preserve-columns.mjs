@@ -42,8 +42,10 @@ export const PRESERVE_COLUMNS = {
       'ai_key_strategy',
       'ai_model_type',
       'ai_capabilities',
+      'merged_into',
     ],
-    reason: '主键/枚举/时间戳/计费与能力配置；按产品定义不承载第三方隐私',
+    reason:
+      '主键/枚举/时间戳/计费与能力配置；merged_into 为内部归档指针；按产品定义不承载第三方隐私',
   },
   resource_versions: {
     columns: [
@@ -92,6 +94,7 @@ export const PRESERVE_COLUMNS = {
       'resource_id',
       'enabled',
       'weight',
+      'sort',
       'created_at',
       'last_used_at',
       'cooldown_until',

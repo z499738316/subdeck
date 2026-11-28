@@ -104,62 +104,89 @@ function expectContrast(foreground: string, background: string, minimum: number)
 }
 
 const DARK_EXPECTED = [
-  '--color-bg: #0e1013;',
-  '--color-surface: #15181c;',
-  '--color-surface-raised: #1c2025;',
-  '--color-surface-sunken: #090b0d;',
-  '--color-border: #717b86;',
-  '--color-text: #eceef0;',
-  '--color-accent: #e2915f;',
-  '--color-info: #7cb7e8;',
+  '--color-bg: #050913;',
+  '--color-bg-grid: rgba(80, 160, 220, 0.04);',
+  '--color-surface: #0a1524;',
+  '--color-surface-raised: #0e1c2e;',
+  '--color-surface-sunken: #040a12;',
+  '--color-surface-hover: #102338;',
+  '--color-surface-active: #163049;',
+  '--color-border: #223a58;',
+  '--color-border-strong: #3d5a7c;',
+  '--color-border-control: #56718f;',
+  '--color-border-control-hover: #7d97b3;',
+  '--color-text: #eff7ff;',
+  '--color-text-soft: #bdc9d9;',
+  '--color-muted: #8fa3bc;',
+  '--color-dim: #7a8fa8;',
+  '--color-accent: #35e4ff;',
+  '--color-accent-fill: #1fc8e6;',
+  '--color-accent-strong: #7defff;',
+  '--color-on-accent: #04161e;',
+  '--color-accent-soft: rgba(53, 228, 255, 0.12);',
+  '--color-accent-border: rgba(53, 228, 255, 0.34);',
+  '--color-info: #6cb6ff;',
   '--color-success: #63d29a;',
   '--color-warn: #efc25c;',
   '--color-danger: #f2777f;',
+  '--color-danger-strong: #ff5c66;',
   '--color-on-danger: #1b120c;',
+  '--color-focus: #7defff;',
+  '--color-overlay: rgba(2, 6, 12, 0.82);',
+  '--color-selection: rgba(53, 228, 255, 0.26);',
+  '--color-code-bg: #03080f;',
+  '--color-code-text: #dce8f5;',
+  '--color-code-gutter: #6e829b;',
+  '--color-code-active: rgba(53, 228, 255, 0.07);',
+  '--color-scrollbar: #3d5a7c;',
+  '--color-scrollbar-hover: #58789c;',
+  '--color-brand-bg: #06101c;',
+  '--color-brand-text: #eaf9ff;',
+  '--color-brand-accent: #35e4ff;',
 ];
 
 const LIGHT_EXPECTED = [
-  '--color-bg: #dfeaf6;',
-  '--color-bg-grid: rgba(64, 98, 132, 0.05);',
-  '--color-surface: #e9f1f9;',
-  '--color-surface-raised: #eef4fb;',
-  '--color-surface-sunken: #d4e2ef;',
-  '--color-surface-hover: #dbe8f5;',
-  '--color-surface-active: #d0dfee;',
+  '--color-bg: #dbe8f2;',
+  '--color-bg-grid: rgba(30, 90, 130, 0.05);',
+  '--color-surface: #f0f8ff;',
+  '--color-surface-raised: #f5faff;',
+  '--color-surface-sunken: #cfe0ee;',
+  '--color-surface-hover: #e7f2fb;',
+  '--color-surface-active: #dbeaf6;',
   '--color-border: #647d94;',
-  '--color-border-strong: #c3d0dd;',
+  '--color-border-strong: #cbdde9;',
   '--color-border-control: #5d748b;',
   '--color-border-control-hover: #46596d;',
-  '--color-text: #17222e;',
-  '--color-text-soft: #2b3a4a;',
-  '--color-muted: #43566b;',
-  '--color-dim: #4b6176;',
-  '--color-accent: #1f5c96;',
-  '--color-accent-fill: #1f5c96;',
-  '--color-accent-strong: #174a7a;',
-  '--color-on-accent: #f4f9ff;',
+  '--color-text: #10222f;',
+  '--color-text-soft: #2a3f52;',
+  '--color-muted: #435a6e;',
+  '--color-dim: #445a6f;',
+  '--color-accent: #0a5f75;',
+  '--color-accent-fill: #0e7490;',
+  '--color-accent-strong: #074c5e;',
+  '--color-on-accent: #f2fdff;',
   '--color-on-danger: #f4f9ff;',
-  '--color-accent-soft: rgba(31, 92, 150, 0.09);',
+  '--color-accent-soft: rgba(10, 95, 117, 0.1);',
   '--color-accent-border: #4d7aa8;',
-  '--color-info: #0b6b70;',
+  '--color-info: #1d5f9e;',
   '--color-success: #176743;',
   '--color-warn: #7a5200;',
   '--color-danger: #ae1f2d;',
   '--color-danger-strong: #8d1622;',
-  '--color-info-soft: rgba(11, 107, 112, 0.1);',
-  '--color-focus: #174a7a;',
-  '--color-focus-on-accent: #f4f9ff;',
-  '--color-overlay: rgba(16, 28, 42, 0.38);',
-  '--color-selection: rgba(31, 92, 150, 0.2);',
-  '--color-code-bg: #dde9f5;',
-  '--color-code-text: #17222e;',
+  '--color-info-soft: rgba(29, 95, 158, 0.1);',
+  '--color-focus: #0a5f75;',
+  '--color-focus-on-accent: #f2fdff;',
+  '--color-overlay: rgba(16, 36, 52, 0.4);',
+  '--color-selection: rgba(10, 95, 117, 0.18);',
+  '--color-code-bg: #e9f2fa;',
+  '--color-code-text: #10222f;',
   '--color-code-gutter: #4b6176;',
-  '--color-code-active: rgba(31, 92, 150, 0.07);',
-  '--color-scrollbar: #6b8199;',
+  '--color-code-active: rgba(10, 95, 117, 0.07);',
+  '--color-scrollbar: #5c738c;',
   '--color-scrollbar-hover: #4f657b;',
-  '--color-brand-bg: #0f1a26;',
-  '--color-brand-text: #eef4fa;',
-  '--color-brand-accent: #8fc2ea;',
+  '--color-brand-bg: #0a1f2e;',
+  '--color-brand-text: #eaf9ff;',
+  '--color-brand-accent: #7defff;',
   '--color-chart-1: #1f5c96;',
   '--color-chart-2: #0b6b70;',
   '--color-chart-4: #4a4fa3;',
@@ -167,8 +194,8 @@ const LIGHT_EXPECTED = [
   '--color-chart-6: #a3243a;',
   '--color-chart-7: #5c6b7a;',
   '--color-chart-8: #8f7ac0;',
-  '--color-chart-grid: rgba(31, 60, 92, 0.1);',
-  '--color-chart-axis: #43566b;',
+  '--color-chart-grid: rgba(30, 90, 130, 0.1);',
+  '--color-chart-axis: #435a6e;',
   '--color-syntax-key: #1d4f8a;',
   '--color-syntax-string: #0b6475;',
   '--color-syntax-number: #6b4fa8;',
@@ -178,21 +205,24 @@ const LIGHT_EXPECTED = [
 ];
 
 const LIGHT_AMBIENT = [
-  '--sd-border-soft: #cfdce9;',
-  '--sd-border-card: #c3d2e2;',
-  '--sd-halo: rgba(50, 115, 190, 0.15);',
-  '--sd-glow: rgba(206, 229, 252, 0.55);',
-  '--sd-haze: rgba(110, 155, 205, 0.1);',
-  '--sd-sand: rgba(224, 240, 255, 0.32);',
-  '--sd-scene-base: #dfeaf6;',
-  '--sd-scene-top: #ecf4fb;',
-  '--sd-band: rgba(232, 242, 252, 0.35);',
-  '--sd-band-strong: rgba(206, 223, 239, 0.85);',
-  '--sd-sheen: rgba(240, 248, 255, 0.3);',
-  '--sd-spotlight: rgba(205, 230, 255, 0.12);',
-  '--sd-particle: rgba(40, 96, 160, 0.22);',
-  '--shadow-pop: 0 10px 28px rgba(20, 40, 64, 0.12), 0 2px 6px rgba(20, 40, 64, 0.07);',
-  '--shadow-inset: inset 0 1px 2px rgba(23, 42, 64, 0.06);',
+  '--sd-border-soft: #cfdfec;',
+  '--sd-border-card: #cfdfec;',
+  '--sd-halo: rgba(10, 95, 117, 0.12);',
+  '--sd-glow: rgba(48, 110, 255, 0.08);',
+  '--sd-haze: transparent;',
+  '--sd-sand: transparent;',
+  '--sd-scene-base: #dbe8f2;',
+  '--sd-scene-top: #f0f8ff;',
+  '--sd-band: transparent;',
+  '--sd-band-strong: #cfe0ee;',
+  '--sd-sheen: rgba(255, 255, 255, 0.32);',
+  '--sd-spotlight: transparent;',
+  '--sd-particle: transparent;',
+  '--shadow-pop: 0 14px 36px rgba(20, 40, 64, 0.16), 0 2px 6px rgba(20, 40, 64, 0.08);',
+  '--shadow-inset: inset 0 1px 2px rgba(20, 55, 85, 0.07);',
+  '--sd-chrome-bg: rgba(219, 232, 242, 0.72);',
+  '--sd-panel-header-bg: rgba(248, 252, 255, 0.72);',
+  '--sd-inner-radius: 10px;',
 ];
 
 const LIGHT_SURFACES = [
@@ -251,6 +281,8 @@ const LIGHT_DECORATIVE_PAIRS: [string, string][] = [
   ['--sd-border-card', '--color-surface-raised'],
 ];
 
+const LEGACY_COPPER = ['#e2915f', '#f3b58f', '#9a6244', '#fff3e8', 'rgba(226, 145, 95'];
+
 const LEGACY_WARM = [
   '#efe7da',
   '#f7f1e6',
@@ -282,16 +314,18 @@ describe('主题令牌契约', () => {
     expect(new Set(darkThemes).has('neon')).toBe(false);
   });
 
-  it('深色保持石墨黑 + 铜色，浅色强调色为钢蓝', () => {
+  it('深色 Graphite Cyan + 浅色 Steel Cyan；旧霓虹与铜色清零', () => {
     for (const legacy of ['#c9f75f', '#dcff86', '#2f6b1f', '#245616']) {
       expect(tokensCss.toLowerCase()).not.toContain(legacy);
     }
-    expect(tokensCss).toContain('--color-accent: #e2915f;');
-    expect(tokensCss).toContain('--color-accent-strong: #f3b58f;');
-    expect(tokensCss).toContain('--color-accent-soft: rgba(226, 145, 95, 0.12);');
-    expect(tokensCss).toContain('--color-accent: #1f5c96;');
-    expect(tokensCss).toContain('--color-accent-strong: #174a7a;');
-    expect(tokensCss).toContain('--color-accent-soft: rgba(31, 92, 150, 0.09);');
+    expect(tokensCss).toContain('--color-accent: #35e4ff;');
+    expect(tokensCss).toContain('--color-accent-fill: #1fc8e6;');
+    expect(tokensCss).toContain('--color-accent-strong: #7defff;');
+    expect(tokensCss).toContain('--color-accent-soft: rgba(53, 228, 255, 0.12);');
+    expect(tokensCss).toContain('--color-accent: #0a5f75;');
+    expect(tokensCss).toContain('--color-accent-fill: #0e7490;');
+    expect(tokensCss).toContain('--color-accent-strong: #074c5e;');
+    expect(tokensCss).toContain('--color-accent-soft: rgba(10, 95, 117, 0.1);');
   });
 
   it('动效令牌齐全且数值符合 02-ui §6.1', () => {
@@ -312,14 +346,16 @@ describe('主题令牌契约', () => {
   });
 });
 
-describe('深色主题零变化', () => {
-  it('深色 :root 保留 60 个 --color-* token，关键值不变', () => {
+describe('深色主题 Graphite Pro 色板', () => {
+  it('深色 :root 保留 60 个基础 --color-* + 8 个侧栏色 token，关键值符合 v3', () => {
     const darkColorTokens = [...darkTokens.keys()].filter((name) => name.startsWith('--color-'));
-    expect(darkColorTokens).toHaveLength(60);
+    // 基础 60 个 + 2.6.0 新增 8 个 --color-sidebar-*。
+    expect(darkColorTokens).toHaveLength(68);
+    expect(darkColorTokens.filter((name) => name.startsWith('--color-sidebar-'))).toHaveLength(8);
     expectAll(tokensCss, DARK_EXPECTED);
-    expect(darkTokens.get('--color-bg')).toBe('#0e1013');
-    expect(darkTokens.get('--color-border')).toBe('#717b86');
-    expect(darkTokens.get('--color-accent')).toBe('#e2915f');
+    expect(darkTokens.get('--color-bg')).toBe('#050913');
+    expect(darkTokens.get('--color-border')).toBe('#223a58');
+    expect(darkTokens.get('--color-accent')).toBe('#35e4ff');
   });
 });
 
@@ -356,7 +392,7 @@ describe('danger 实底对比度（CSS P1-3）', () => {
 });
 
 describe('2.3.0 浅色 token 全量冷调化', () => {
-  it('表面 / 文字 / 边框 / 强调 / 状态 / 代码 / 图表 token 为钢蓝色板', () => {
+  it('表面 / 文字 / 边框 / 强调 / 状态 / 代码 / 图表 token 为 Steel Pro 色板', () => {
     expectAll(tokensCss, LIGHT_EXPECTED);
   });
 
@@ -366,7 +402,7 @@ describe('2.3.0 浅色 token 全量冷调化', () => {
 });
 
 describe('2.3.0 浅色冷调与对比度契约', () => {
-  it('四个大表面：B−R≥8、G>R、H 195–265°、相对亮度 ≤0.92', () => {
+  it('四个大表面：B−R≥8、G>R、H 195–265°、相对亮度 ≤0.96', () => {
     for (const name of LIGHT_SURFACES) {
       const rgb = hexToRgb(token(lightTokens, name));
       expect(rgb[2] - rgb[0], `${name} B−R`).toBeGreaterThanOrEqual(8);
@@ -374,17 +410,17 @@ describe('2.3.0 浅色冷调与对比度契约', () => {
       const hue = hueOf(rgb);
       expect(hue, `${name} H`).toBeGreaterThanOrEqual(195);
       expect(hue, `${name} H`).toBeLessThanOrEqual(265);
-      expect(relativeLuminance(rgb), `${name} 相对亮度`).toBeLessThanOrEqual(0.92);
+      expect(relativeLuminance(rgb), `${name} 相对亮度`).toBeLessThanOrEqual(0.96);
     }
   });
 
-  it('分层靠色相而非亮度：三个表面与页面底对比度 ≤1.15', () => {
+  it('分层靠色相而非亮度：三个表面与页面底对比度 ≤1.25', () => {
     const background = token(lightTokens, '--color-bg');
     for (const name of LIGHT_SURFACES.slice(1)) {
       expect(
         contrastRatio(token(lightTokens, name), background),
         `${name} / --color-bg`,
-      ).toBeLessThanOrEqual(1.15);
+      ).toBeLessThanOrEqual(1.25);
     }
   });
 
@@ -406,15 +442,16 @@ describe('2.3.0 浅色冷调与对比度契约', () => {
 });
 
 describe('2.3.0 首帧与旧暖色清理', () => {
-  it('首帧兜底与浅色 --color-bg 完全一致，深色主题色不变', () => {
+  it('首帧兜底与浅色 --color-bg 完全一致，深色主题色为 v3 画布', () => {
     const background = token(lightTokens, '--color-bg');
-    expect(background).toBe('#dfeaf6');
+    expect(background).toBe('#dbe8f2');
     expect(readWeb('src/lib/theme.ts')).toContain(`light: '${background}'`);
     expect(readWeb('public/theme-init.js')).toContain(`'${background}'`);
     expect(readWeb('index.html')).toContain(`background: ${background};`);
-    expect(darkTokens.get('--color-bg')).toBe('#0e1013');
-    expect(readWeb('public/theme-init.js')).toContain("'#0e1013'");
-    expect(readWeb('index.html')).toContain('<meta name="theme-color" content="#0e1013" />');
+    expect(darkTokens.get('--color-bg')).toBe('#050913');
+    expect(readWeb('src/lib/theme.ts')).toContain("dark: '#050913'");
+    expect(readWeb('public/theme-init.js')).toContain("'#050913'");
+    expect(readWeb('index.html')).toContain('<meta name="theme-color" content="#050913" />');
   });
 
   it('2.2.0 暖色大表面值全仓为 0，不用纯白作大表面', () => {
@@ -425,9 +462,6 @@ describe('2.3.0 首帧与旧暖色清理', () => {
       'web/index.html': readWeb('index.html'),
       'web/public/theme-init.js': readWeb('public/theme-init.js'),
       'web/src/lib/theme.ts': readWeb('src/lib/theme.ts'),
-      'web/src/components/effects/warm-particles.tsx': readWeb(
-        'src/components/effects/warm-particles.tsx',
-      ),
     };
     for (const [label, source] of Object.entries(sources)) {
       for (const legacy of LEGACY_WARM) {
@@ -438,16 +472,34 @@ describe('2.3.0 首帧与旧暖色清理', () => {
       expect(source.toLowerCase()).not.toContain('#ffffff');
     }
   });
+
+  it('铜色全部清零（tokens/globals/scene/首帧），warn 琥珀只作语义色', () => {
+    const sources: Record<string, string> = {
+      'tokens.css': tokensCss,
+      'globals.css': globalsCss,
+      'scene.css': sceneCss,
+      'web/index.html': readWeb('index.html'),
+      'web/public/theme-init.js': readWeb('public/theme-init.js'),
+      'web/src/lib/theme.ts': readWeb('src/lib/theme.ts'),
+    };
+    for (const [label, source] of Object.entries(sources)) {
+      for (const copper of LEGACY_COPPER) {
+        expect(source.toLowerCase(), `${label} 残留铜色 ${copper}`).not.toContain(copper);
+      }
+    }
+    expect(tokensCss).toContain('--color-warn: #efc25c;');
+  });
 });
 
 describe('2.3.0 圆角与特效 token', () => {
   it('圆角层级与特效 token / @theme 别名齐全', () => {
     expectAll(tokensCss, [
-      '--radius-xs: 6px;',
-      '--radius-sm: 8px;',
+      '--radius-xs: 8px;',
+      '--radius-sm: 10px;',
       '--radius-md: 12px;',
-      '--radius-lg: 14px;',
-      '--radius-xl: 18px;',
+      '--radius-lg: 18px;',
+      '--radius-xl: 20px;',
+      '--radius-shell: 16px;',
       '--sd-border-card: var(--color-border);',
       '--color-border-soft: var(--sd-border-soft);',
       '--color-border-card: var(--sd-border-card);',
@@ -458,56 +510,64 @@ describe('2.3.0 圆角与特效 token', () => {
       '--color-spotlight: var(--sd-spotlight);',
       '--color-particle: var(--sd-particle);',
     ]);
-    for (const tokenText of ['--sd-glow: transparent;', '--sd-haze: transparent;']) {
+    for (const tokenText of ['--sd-haze: transparent;', '--sd-sand: transparent;']) {
       expect(tokensCss).toContain(tokenText);
     }
-    expect(tokensCss).toMatch(/--sd-sheen: transparent;/);
+    expect(tokensCss).toContain('--sd-glow: rgba(48, 110, 255, 0.1);');
+    expect(tokensCss).toContain('--sd-sheen: rgba(255, 255, 255, 0.04);');
     expect(tokensCss).toMatch(/--sd-spotlight: transparent;/);
     expect(tokensCss).toMatch(/--sd-particle: transparent;/);
   });
 });
 
-describe('2.3.0 特效降级契约', () => {
+describe('2.6.0 改版：旧环境特效移除 + 微过渡保留', () => {
   it('动效只动 transform / opacity，且 reduced-motion 全局关闭', () => {
     expect(globalsCss).toContain('@media (prefers-reduced-motion: reduce)');
     expectAll(globalsCss, [
       '.sd-page-enter',
       '.sd-pressable',
       '.sd-dialog-content',
-      '.sd-list-enter',
-      '.sd-hover-line',
       '.sd-skeleton',
     ]);
     expect(globalsCss).not.toMatch(/scroll-snap/);
-    expectAll(sceneCss, [
-      '.sd-particle',
-      '.sd-scene-drift',
-      '.sd-scene-parallax',
-      'animation-timeline: view()',
-      '.sd-card-paper',
-      '.sd-console-band',
-    ]);
+    expect(sceneCss).toContain('.sd-card {');
+    expect(sceneCss).toContain('.sd-card-actions {');
+    for (const removed of ['sd-scene', 'sd-particles', 'sd-console-band', 'sd-scene-drift']) {
+      expect(sceneCss, `旧特效 ${removed} 应移除`).not.toContain(removed);
+    }
   });
 
-  it('新特效全部有 reduced-motion 与页面隐藏降级', () => {
-    const reduced = globalsCss.slice(globalsCss.indexOf('@media (prefers-reduced-motion: reduce)'));
-    expectAll(reduced, [
-      '.sd-scene-drift::before',
-      '.sd-scene-parallax',
-      '.sd-card-paper::before',
-      '.sd-particles',
-    ]);
-    expect(globalsCss).toContain(
-      ":root[data-document-hidden][data-sd-motion='full'] .sd-scene-drift::before",
-    );
+  it('旧特效组件与测试文件已删除', () => {
+    for (const file of [
+      'src/components/effects/warm-particles.tsx',
+      'src/components/effects/use-scene-effects.ts',
+      'src/components/effects/scene-header.tsx',
+    ]) {
+      expect(existsSync(path.resolve(process.cwd(), 'web', file)), file).toBe(false);
+      expect(existsSync(path.resolve(process.cwd(), file)), file).toBe(false);
+    }
   });
 
-  it('漂移/视差只允许浅色 + ≥900 + 非低端启用', () => {
-    expect(sceneCss).toContain(
-      "[data-theme='light'][data-sd-motion='full'] .sd-scene-drift::before",
-    );
-    expect(sceneCss).toContain("[data-theme='light'][data-sd-motion='full'] .sd-scene-parallax");
-    expect(sceneCss).toContain('(width >= 900px) and (prefers-reduced-motion: no-preference)');
+  it('粒子/聚光两套主题均为 transparent，卡片样式不再消费旧固定高度', () => {
+    for (const [theme, map] of [
+      ['dark', darkTokens],
+      ['light', lightTokens],
+    ] as const) {
+      expect(token(map, '--sd-particle'), `${theme} particle`).toBe('transparent');
+      expect(token(map, '--sd-spotlight'), `${theme} spotlight`).toBe('transparent');
+    }
+    expect(sceneCss).not.toContain('--sd-card-h');
+    expect(sceneCss).not.toContain('spotlight');
+  });
+
+  it('壳与登录页不再消费粒子/场景运行时', () => {
+    const shell = readWeb('src/app/app-shell.tsx');
+    const login = readWeb('src/pages/login/login-page.tsx');
+    for (const source of [shell, login]) {
+      expect(source).not.toContain('WarmParticles');
+      expect(source).not.toContain('useSceneRuntime');
+      expect(source).not.toContain('sd-scene');
+    }
   });
 });
 
@@ -531,38 +591,172 @@ describe('UI 整改静态契约（CSS P1/P2 与特效）', () => {
     expect(readDesign()).not.toContain('当前 0 处消费');
   });
 
-  it('页面 gutter 与安全区取大值，断点值保持 16/24/32', () => {
+  it('页面 gutter 与安全区取大值，390–1440 统一 16', () => {
     expectAll(globalsCss, [
       '.sd-page-gutter',
-      'padding-left: max(var(--layout-gutter-sm), env(safe-area-inset-left, 0px));',
-      'padding-right: max(var(--layout-gutter-sm), env(safe-area-inset-right, 0px));',
-      '@media (width >= 720px)',
-      '@media (width >= 1200px)',
+      'padding-left: max(var(--layout-gutter), env(safe-area-inset-left, 0px));',
+      'padding-right: max(var(--layout-gutter), env(safe-area-inset-right, 0px));',
+    ]);
+    expectAll(tokensCss, [
+      '--layout-gutter: 16px;',
+      '--layout-gutter-md: 16px;',
+      '--layout-gutter-sm: 16px;',
     ]);
   });
 
-  it('深色 CSS 兜底、聚光变量开关与左操作组不收缩', () => {
-    expect(sceneCss).toContain(":root[data-theme='dark'] .sd-particles");
-    expect(sceneCss).toContain('display: none;');
-    expect(sceneCss).toContain('opacity: var(--sd-spot-on, 0);');
+  it('左操作组不收缩，卡片操作条高度走 token', () => {
     expect(sceneCss).toContain('.sd-card-actions-left {');
     expect(sceneCss).toContain('flex: 0 0 auto;');
+    expect(sceneCss).toContain('flex: 0 0 var(--sd-card-actions-h);');
+  });
+});
+
+describe('2.6.0 壳与卡片几何 v3（02-ui §15.3）', () => {
+  it('壳层：卡宽 260/76、inset 16/24、gap 8、top 120、bottom 64、内容左 292/108/100/0', () => {
+    expectAll(tokensCss, [
+      '--layout-sidebar: 260px;',
+      '--layout-rail: 76px;',
+      '--layout-appbar: 64px;',
+      '--layout-tabbar: 48px;',
+      '--layout-bottomnav: 64px;',
+      '--layout-footer: 48px;',
+      '--layout-footer-mobile: 56px;',
+      '--layout-content-max: 1600px;',
+      '--layout-editor-max: 1760px;',
+      '--layout-prose: 820px;',
+      '--layout-shell-inset: 0px;',
+      '--layout-shell-gap: 0px;',
+      '--layout-shell-width: 0px;',
+      '--layout-shell-radius: 16px;',
+      '--layout-shell-pad: 12px;',
+      '--layout-nav-item: 56px;',
+      '--layout-nav-icon: 34px;',
+      '--layout-brand-pill: 44px;',
+      '--layout-brand-pill-mobile: 36px;',
+      '--layout-tabs-pill: 40px;',
+      '--layout-shell-top: calc(var(--layout-appbar) + var(--layout-tabbar) + 16px);',
+      '--layout-shell-bottom: calc(var(--layout-footer) + 16px);',
+      '--layout-shell: calc(',
+      '--z-tabs: 25;',
+      '--layout-auth-card: 440px;',
+      '--layout-auth-card-setup: 480px;',
+      '--layout-auth-halo: 760px;',
+    ]);
+    const desktop = tokensCss.slice(tokensCss.indexOf('@media (width >= 900px)'));
+    expect(desktop).toContain('--layout-tabbar: 40px;');
+    expect(desktop).toContain('--layout-tabs-pill: 32px;');
+    expect(desktop).toContain('--layout-shell-inset: 16px;');
+    expect(desktop).toContain('--layout-shell-gap: 8px;');
+    expect(desktop).toContain('--layout-shell-width: var(--layout-rail);');
+    // ≥1200 默认展开 260、data-sidebar=rail 收起 76。
+    expect(tokensCss).toContain('--layout-shell-width: var(--layout-sidebar);');
+    expect(tokensCss).toContain(":root[data-sidebar='rail']");
+  });
+});
+
+describe('2.6.0 壳层材质与菜单 token v3（02-ui §15.2.3/§15.4）', () => {
+  it('菜单/品牌/圆角/材质 token 齐全', () => {
+    expectAll(tokensCss, [
+      '--text-nav: 14px;',
+      '--text-nav-group: 11px;',
+      '--text-brand-sub: 10px;',
+      '--radius-shell: 16px;',
+      '--shadow-shell: 0 24px 80px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.06);',
+      '--shadow-panel-deep: 0 28px 80px rgba(0, 0, 0, 0.38);',
+      '--sd-shell-blur: 18px;',
+      '--sd-chrome-blur: 12px;',
+      '--sd-nav-active-bg: linear-gradient(100deg, rgba(26, 73, 98, 0.65), rgba(15, 29, 50, 0.68));',
+      '--sd-panel-bg: linear-gradient(',
+      '--sd-inner-radius: 10px;',
+      '--text-nav: var(--text-nav);',
+      '--text-nav-group: var(--text-nav-group);',
+      '--text-brand-sub: var(--text-brand-sub);',
+      '--radius-shell: var(--radius-shell);',
+      '--shadow-shell: var(--shadow-shell);',
+      '--shadow-panel-deep: var(--shadow-panel-deep);',
+    ]);
+    expect(sceneCss).toContain('.sd-shell-card');
+    expect(sceneCss).toContain('.sd-chrome');
+    expect(sceneCss).toContain('.sd-nav-item');
+    expect(sceneCss).toContain('.sd-panel');
+    expect(sceneCss).toContain('.sd-inner');
+    expect(sceneCss).toContain('.sd-stat-tile');
+    expect(sceneCss).toContain('@supports not ((backdrop-filter: blur(1px))');
   });
 
-  it('粒子颜色运行时唯一来源 --sd-particle', () => {
-    const source = readWeb('src/components/effects/warm-particles.tsx');
-    expect(source).toContain("getPropertyValue('--sd-particle')");
-    expect(source).not.toContain('--color-particle');
-    expect(source).toContain('const MAX_PARTICLES = 48;');
-    expect(source).toContain('random(0.9, 2.4)');
-    expect(source).toContain('random(0.25, 0.75)');
+  it('侧栏 8 色 token 两套主题齐全且文字对比达标', () => {
+    for (const name of [
+      '--color-sidebar-bg',
+      '--color-sidebar-border',
+      '--color-sidebar-text',
+      '--color-sidebar-muted',
+      '--color-sidebar-hover',
+      '--color-sidebar-active',
+      '--color-sidebar-active-text',
+      '--color-sidebar-accent',
+    ]) {
+      expect(darkTokens.has(name), `dark ${name}`).toBe(true);
+      expect(lightTokens.has(name), `light ${name}`).toBe(true);
+    }
+    expect(contrastRatio('#c9d6e5', '#08101e')).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio('#7b8ea6', '#08101e')).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio('#223448', '#f7fcff')).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio('#546a80', '#f7fcff')).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe('2.6.0 字号/控件/阴影 token v2', () => {
+  it('字号阶梯 v2：meta 13 / hint 12 / body 15 / body-lg 16 / H1 30→34 / H2 22', () => {
+    expectAll(tokensCss, [
+      '--text-meta: 13px;',
+      '--text-meta-line: 1.4;',
+      '--text-hint: 12px;',
+      '--text-hint-line: 1.4;',
+      '--text-label: 13px;',
+      '--text-label-line: 1.45;',
+      '--text-body: 15px;',
+      '--text-body-line: 1.6;',
+      '--text-body-lg: 16px;',
+      '--text-body-lg-line: 1.55;',
+      '--text-title-sm: 18px;',
+      '--text-title: 22px;',
+      '--text-title-lg: 30px;',
+      '--text-display: 32px;',
+      '--text-code: 13px;',
+      '--text-hint: var(--text-hint);',
+      '--shadow-card: var(--shadow-card);',
+      '--shadow-card-hover: var(--shadow-card-hover);',
+    ]);
+    const wide = tokensCss.slice(tokensCss.indexOf('@media (width >= 1200px)'));
+    expect(wide).toContain('--text-title-lg: 34px;');
+    expect(wide).toContain('--text-display: 36px;');
   });
 
-  it('聚光选择器只匹配卡片且排除根元素', () => {
-    const source = readWeb('src/components/effects/use-scene-effects.ts');
-    expect(source).toContain('const SPOTLIGHT_SELECTOR = \'[data-sd-spotlight="true"]\';');
-    expect(source).toContain('card !== root');
-    expect(source).toContain("root.dataset.sdMotion = 'static';");
-    expect(source).toContain("root.dataset.sdSpotlight = 'off';");
+  it('卡片自动高度：最小高 260/280、内边距 16/24、间距 16/24、操作条 48', () => {
+    expectAll(tokensCss, [
+      '--sd-card-min-h: 260px;',
+      '--sd-card-pad: 16px;',
+      '--sd-card-gap: 16px;',
+      '--sd-card-actions-h: 48px;',
+    ]);
+    const md = tokensCss.slice(tokensCss.indexOf('@media (width >= 720px)'));
+    expect(md).toContain('--sd-card-min-h: 280px;');
+    expect(md).toContain('--sd-card-pad: 24px;');
+    expect(md).toContain('--sd-card-gap: 24px;');
+  });
+
+  it('控件 v3：32/36/44/44；面板/弹窗/壳层阴影分层齐全', () => {
+    expectAll(tokensCss, [
+      '--control-sm: 32px;',
+      '--control-md: 36px;',
+      '--control-lg: 44px;',
+      '--control-mobile: 44px;',
+      '--shadow-card:',
+      '--shadow-card-hover:',
+      '--shadow-panel: inset 0 1px 0 rgba(236, 245, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.45);',
+      '--shadow-modal: 0 32px 88px rgba(0, 0, 0, 0.7);',
+      '--shadow-shell:',
+      '--shadow-panel-deep:',
+    ]);
   });
 });

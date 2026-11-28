@@ -18,7 +18,7 @@ import {
 
 /*
  * 2.4.0 测试阶段补充验证（01 §5/§6 中 dev spec 未逐项覆盖的 P0 缺口）：
- * - G1/G2：3 张与 20 张在 719/720/800/1024/1199/1200 的列数、等宽、行内等高与固定高度 232/240；
+ * - G1/G2：3 张与 20 张在 719/720/800/1024/1199/1200 的列数、等宽、行内等高与最小高 260/280；
  * - T1/T2：80 字符名称、40+ 字符路径、4 项元信息在 390/720/800/1024/1440 的截断与 title；
  * - T3（P1）：长文本下标签/受保护/状态可见、头部标签行固定 40px（≤48px）；
  * - S1：390 骨架 6 块等宽、与真实卡同高 232；S3：深浅色几何一致、hover 不引起同排位移；
@@ -331,10 +331,12 @@ async function unrouteMcpList(page: Page): Promise<void> {
   await page.unroute(MCP_AGGREGATIONS_ROUTE);
 }
 
-/** 2.4.0 卡片固定高度来自 `--sd-card-h`：≥720 240、<720 232。 */
+/** 2.6.0 卡片自动高度，最小高来自 `--sd-card-min-h`：≥720 280、<720 260。 */
 function cardHeightToken(page: Page): Promise<number> {
   return page.evaluate(() =>
-    Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sd-card-h')),
+    Number.parseFloat(
+      getComputedStyle(document.documentElement).getPropertyValue('--sd-card-min-h'),
+    ),
   );
 }
 
@@ -353,9 +355,9 @@ test('G1/G2 补充：3 张在 719/800/1024/1199 的列数、等宽与行内等�
     expect(spread(cards.map((card) => card.width)), `${item.width} 等宽`).toBeLessThanOrEqual(1);
     await expectRowsAligned(cards, String(item.width));
     const fixedHeight = await cardHeightToken(page);
-    expect(fixedHeight, `${item.width} --sd-card-h`).toBeCloseTo(item.width >= 720 ? 240 : 232, 1);
+    expect(fixedHeight, `${item.width} 最小高`).toBeCloseTo(item.width >= 720 ? 280 : 260, 1);
     for (const card of cards) {
-      expect(card.height, `${item.width} 固定高度`).toBeCloseTo(fixedHeight, 1);
+      expect(card.height, `${item.width} 固定高度`).toBeGreaterThanOrEqual(fixedHeight - 1);
     }
     await expectNoPageOverflow(page);
   }
@@ -377,15 +379,15 @@ test('G1/G2 补充：20 张在 719/720/1024/1199/1200 的列数、等宽与行�
     expect(spread(cards.map((card) => card.width)), `${item.width} 等宽`).toBeLessThanOrEqual(1);
     await expectRowsAligned(cards, String(item.width));
     const fixedHeight = await cardHeightToken(page);
-    expect(fixedHeight, `${item.width} --sd-card-h`).toBeCloseTo(item.width >= 720 ? 240 : 232, 1);
+    expect(fixedHeight, `${item.width} 最小高`).toBeCloseTo(item.width >= 720 ? 280 : 260, 1);
     for (const card of cards) {
-      expect(card.height, `${item.width} 固定高度`).toBeCloseTo(fixedHeight, 1);
+      expect(card.height, `${item.width} 固定高度`).toBeGreaterThanOrEqual(fixedHeight - 1);
     }
     await expectNoPageOverflow(page);
   }
 });
 
-test('G4（P1）计量：1440 跨行极差与第 2 行露头，390 首张完整', async ({ page }) => {
+test('G4（P1）计量：1440 跨行极差，390 首张完整', async ({ page }) => {
   await openList(page, { width: 1440, height: 900 }, CORE);
   await expect(page.locator(CARD_SELECTOR)).toHaveCount(6);
   const metrics = await readCards(page);
@@ -399,7 +401,12 @@ test('G4（P1）计量：1440 跨行极差与第 2 行露头，390 首张完整'
     `R6V-METRIC G4-1440 secondRowTop=${secondRowTop.toFixed(1)} footerTop=${footerTop.toFixed(1)} gapTop=${(footerTop - secondRowTop).toFixed(1)} heightSpread=${heightSpread.toFixed(1)}`,
   );
   expect(heightSpread, '6 种类型跨行高度极差 ≤48').toBeLessThanOrEqual(48);
-  expect(footerTop - secondRowTop, '1440 第 2 行顶部露出 ≥8px').toBeGreaterThanOrEqual(8);
+  // 视觉 v2 增大页头/统计/卡片后，1440×900 不再要求第 2 行露头；改为可滚动到达第二行。
+  expect(footerTop - secondRowTop, '第二行在首屏下方').toBeLessThan(0);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight),
+    '页面可滚动到第二行',
+  ).toBeGreaterThan(0);
 
   await openList(page, { width: 390, height: 844 }, CORE);
   await expect(page.locator(CARD_SELECTOR)).toHaveCount(6);
@@ -483,7 +490,7 @@ test('T1/T2 长文本：390/720/800/1024/1440 单行截断、title 全文、元�
   }
 });
 
-test('T3（P1）长文本下标签/受保护/状态可见，头部标签行固定 40px', async ({ page }) => {
+test('T3（P1）长文本下标签/受保护/状态可见，头部标签行固定 44px', async ({ page }) => {
   await openList(page, { width: 390, height: 844 }, CORE);
   const card = page.getByTestId(cardTestId('rulesProxy'));
   await expect(card.getByText('规则', { exact: true })).toBeVisible();
@@ -493,12 +500,12 @@ test('T3（P1）长文本下标签/受保护/状态可见，头部标签行固�
   const tagRow = card.locator(':scope > div').first();
   const tagHeight = await tagRow.evaluate((element) => element.getBoundingClientRect().height);
   console.log(`R6V-METRIC T3-390 tagRowHeight=${tagHeight.toFixed(1)}`);
-  expect(tagHeight, 'CardHead 固定 40px').toBeCloseTo(40, 0);
+  expect(tagHeight, 'CardHead 固定 44px').toBeCloseTo(44, 0);
   expect(tagHeight, '标签行 ≤48px').toBeLessThanOrEqual(48);
   await expectNoPageOverflow(page);
 });
 
-test('S1 390 骨架：6 块、等宽、与真实卡同高 232、无横向溢出', async ({ page }) => {
+test('S1 390 骨架：6 块、等宽、与真实卡同高 260、无横向溢出', async ({ page }) => {
   await loginApi(page.request);
   await page.setViewportSize({ width: 390, height: 844 });
   await delayAggregateList(page, 1500);
@@ -507,7 +514,7 @@ test('S1 390 骨架：6 块、等宽、与真实卡同高 232、无横向溢出'
   await expect(loading).toBeVisible();
   await expect(loading.locator(':scope > div')).toHaveCount(6);
   const fixedHeight = await cardHeightToken(page);
-  expect(fixedHeight, '<720 固定高度 232').toBeCloseTo(232, 1);
+  expect(fixedHeight, '<720 最小高 260').toBeCloseTo(260, 1);
   const metrics = await loading.locator(':scope > div').evaluateAll((elements) =>
     elements.map((element) => {
       const rect = element.getBoundingClientRect();
@@ -516,7 +523,7 @@ test('S1 390 骨架：6 块、等宽、与真实卡同高 232、无横向溢出'
   );
   expect(spread(metrics.map((item) => item.width)), '390 骨架等宽').toBeLessThanOrEqual(1);
   for (const item of metrics) {
-    expect(item.height, '390 骨架与真实卡同高').toBeCloseTo(fixedHeight, 1);
+    expect(item.height, '390 骨架与真实卡同高').toBeGreaterThanOrEqual(fixedHeight - 1);
   }
   await expectNoPageOverflow(page);
   await expect(page.locator(CARD_SELECTOR)).toHaveCount(6);
@@ -535,7 +542,7 @@ test('M1 加载/错误态 MCP 计数不显示假 0 或裸 —，其他类型保�
   await gotoHash(page, `#/aggregates?q=${encodeURIComponent(CORE)}`);
   const chip = page.getByTestId('filter-mcp');
   await expect(chip).toBeVisible();
-  await expect(page.getByRole('tablist')).toHaveCount(0);
+  await expect(page.getByRole('radiogroup', { name: '聚合类型' })).toHaveCount(0);
   await expect(chip).not.toHaveText(/—/);
   await expect(chip.locator('span.num'), '加载中不显示数字').toHaveCount(0);
   await expect(chip).toHaveAttribute('title', 'MCP 聚合加载中');
@@ -625,10 +632,10 @@ async function checkTypeDialogs(page: Page): Promise<void> {
   await expect(page.getByTestId('dialog-tvbox-check')).toBeHidden();
 
   const ai = page.getByTestId(cardTestId('ai'));
-  await ai.getByRole('button', { name: '网关信息' }).click();
-  await expect(page.getByRole('dialog', { name: core.ai.name })).toBeVisible();
+  await ai.getByRole('button', { name: /接入信息/ }).click();
+  await expect(page.getByRole('dialog', { name: 'AI 聚合接入' })).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog', { name: core.ai.name })).toBeHidden();
+  await expect(page.getByRole('dialog', { name: 'AI 聚合接入' })).toBeHidden();
 }
 
 async function checkOtherActions(page: Page): Promise<void> {
@@ -673,7 +680,7 @@ async function checkCopyActions(page: Page): Promise<void> {
   await expect(page.getByText('已复制', { exact: true })).toBeVisible();
 }
 
-test('O3 点击行为 1440：规则格式/体检/网关信息/接入/编辑/删除/编辑器/复制', async ({ page }) => {
+test('O3 点击行为 1440：规则格式/体检/接入信息/接入/编辑/删除/编辑器/复制', async ({ page }) => {
   await openList(page, { width: 1440, height: 900 }, CORE);
   await checkTypeDialogs(page);
   await checkOtherActions(page);
@@ -793,9 +800,15 @@ test('S3 深浅色几何一致，hover 不引起同排卡片位移', async ({ pa
       `深色第 ${index + 1} 张高度`,
     ).toBeLessThanOrEqual(1);
   }
+  // 视觉 v2 卡片更大：先把第二张滚入视口，再用鼠标坐标触发 hover，避免 Playwright
+  // hover() 的自动滚动让所有卡片坐标一起变化（测的是 hover 是否推挤同排，不是滚动）。
+  const target = page.locator(CARD_SELECTOR).nth(1);
+  await target.scrollIntoViewIfNeeded();
   await page.mouse.move(0, 0);
   const siblingBefore = await readCards(page);
-  await page.locator(CARD_SELECTOR).nth(1).hover();
+  const box = await target.boundingBox();
+  if (box) await page.mouse.move(box.x + box.width / 2, box.y + 24);
+  await page.waitForTimeout(220);
   const siblingAfter = await readCards(page);
   expect(siblingAfter[2].top, 'hover 不推挤同排下一张 top').toBeCloseTo(siblingBefore[2].top, 0);
   expect(

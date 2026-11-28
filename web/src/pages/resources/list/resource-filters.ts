@@ -1,4 +1,5 @@
 import type { Resource, RuleType } from '@/lib/api-types';
+import { clusterHasType, clusterMatchesQuery, clusterTypeCounts } from '@/lib/ai-cluster';
 import type { ResourceFilterKey } from '@/lib/resource-type-filters';
 import { AI_MODEL_TYPES, type AiModelType } from './constants';
 
@@ -17,6 +18,10 @@ export type FilterKey =
   | 'mcp';
 
 export type AiTypeFilter = 'all' | AiModelType;
+
+/** 集群启用状态筛选（`enabled` URL 参数）；`all` 不按集群 enabled 过滤。 */
+export const AI_ENABLED_FILTER_VALUES = ['all', 'on', 'off'] as const;
+export type AiEnabledFilter = (typeof AI_ENABLED_FILTER_VALUES)[number];
 
 const PATH_FILTERS: Record<string, FilterKey> = {
   '/': 'all',
@@ -71,11 +76,13 @@ export function normalizeAiType(value: unknown): AiModelType {
 export function searchResources(resources: readonly Resource[], query: string): Resource[] {
   const keyword = query.trim().toLowerCase();
   if (!keyword) return [...resources];
-  return resources.filter(
-    (resource) =>
-      resource.name.toLowerCase().includes(keyword) ||
-      resource.slug.toLowerCase().includes(keyword) ||
-      (resource.description || '').toLowerCase().includes(keyword),
+  return resources.filter((resource) =>
+    resource.kind === 'ai_model'
+      ? // AI 集群额外匹配 baseUrl/上游模型名/全部对外名；非 AI 资源行为不变。
+        clusterMatchesQuery(resource, keyword)
+      : resource.name.toLowerCase().includes(keyword) ||
+        resource.slug.toLowerCase().includes(keyword) ||
+        (resource.description || '').toLowerCase().includes(keyword),
   );
 }
 
@@ -83,18 +90,22 @@ export interface ApplyFilterInput {
   filter: FilterKey;
   query: string;
   aiType: AiTypeFilter;
+  /** 可选：AI 集群启用状态；缺省视为 all（保持既有调用兼容）。 */
+  aiEnabled?: AiEnabledFilter;
+}
+
+function matchesAiFilters(resource: Resource, input: ApplyFilterInput): boolean {
+  if (input.aiType !== 'all' && !clusterHasType(resource.ai, input.aiType)) return false;
+  if (input.aiEnabled && input.aiEnabled !== 'all') {
+    return Boolean(resource.enabled) === (input.aiEnabled === 'on');
+  }
+  return true;
 }
 
 export function applyFilters(resources: readonly Resource[], input: ApplyFilterInput): Resource[] {
   const filtered = resources.filter((resource) => {
     if (!matchesFilter(resource, input.filter)) return false;
-    if (
-      input.filter === 'ai_model' &&
-      input.aiType !== 'all' &&
-      normalizeAiType(resource.ai?.modelType) !== input.aiType
-    ) {
-      return false;
-    }
+    if (input.filter === 'ai_model' && !matchesAiFilters(resource, input)) return false;
     return true;
   });
   return searchResources(filtered, input.query);
@@ -106,13 +117,14 @@ export function countResources(resources: readonly Resource[], filter: FilterKey
   return resources.filter((resource) => matchesFilter(resource, filter)).length;
 }
 
+/** 类型 chips 计数：按集群内「存在」的有效类型计数（同一集群可计入多个类型），all=集群数。 */
 export function aiTypeCounts(resources: readonly Resource[]): Record<AiTypeFilter, number> {
   const counts: Record<string, number> = { all: 0 };
   for (const type of AI_MODEL_TYPES) counts[type] = 0;
   for (const resource of resources) {
     if (resource.kind !== 'ai_model') continue;
     counts.all += 1;
-    counts[normalizeAiType(resource.ai?.modelType)] += 1;
+    for (const item of clusterTypeCounts(resource.ai)) counts[item.type] += 1;
   }
   return counts as Record<AiTypeFilter, number>;
 }
@@ -120,10 +132,10 @@ export function aiTypeCounts(resources: readonly Resource[]): Record<AiTypeFilte
 export function searchPlaceholder(filter: FilterKey): string {
   const main = mainFilterOf(filter);
   if (main === 'rules') return '搜索规则名称、标识或描述';
-  if (main === 'ai_model') return '搜索模型名称、标识或描述';
+  if (main === 'ai_model') return '搜索集群名称、接口地址、上游模型或对外名';
   if (main === 'tvbox_json') return '搜索 TVBox 源名称、标识或描述';
   if (main === 'legado_book_source') return '搜索书源名称、标识或描述';
-  if (main === 'opml') return '搜索订阅清单名称、标识或描述';
+  if (main === 'opml') return '搜索 OPML 名称、标识或描述';
   if (main === 'raw') return '搜索通用资源名称、标识或描述';
   return '搜索名称、标识或描述';
 }

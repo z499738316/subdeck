@@ -10,7 +10,7 @@ export const AI_DEFINITIONS = [
     function: {
       name: 'list_aggregates',
       description:
-        '列出全部聚合配置（substore、rules、tvbox、book_source、ai）的名称、类型、启停、公开路径和引用数量。用于回答“我有哪些聚合”或在诊断 TVBox 多仓、规则聚合、书源订阅、AI 网关前定位目标。不会返回访问密钥或缓存内容。',
+        '列出全部聚合配置（substore、rules、tvbox、book_source、file、ai、profile）的名称、类型、启停、公开路径和引用数量。用于回答“我有哪些聚合”或在诊断 TVBox 多仓、规则聚合、书源订阅、文件聚合、AI 网关前定位目标。不会返回访问密钥或缓存内容。',
       parameters: { type: 'object', properties: {} },
     },
   },

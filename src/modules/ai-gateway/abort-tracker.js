@@ -123,9 +123,14 @@ export function markCandidateSelected(tracker, selection) {
   if (!tracker) return;
   tracker.candidateSelected(selection.candidateIndex, {
     model: selection.model,
+    upstreamModel: selection.upstreamModel || '',
     resource: selection.resource,
     protocol: selection.protocol,
     endpointType: selection.endpointType,
     includeEndpointType: selection.includeEndpointType !== false,
+    targetType: selection.targetType || '',
+    mode: selection.mode || '',
+    priority: selection.priority,
+    weight: selection.weight,
   });
 }

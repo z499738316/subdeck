@@ -14,6 +14,11 @@ import {
   parseAiBudget,
 } from '../../../shared/ai/budget-config.js';
 import { aiDefaultBillingUnit } from '../../../shared/ai/protocol/index.js';
+import {
+  aiBillingScopeForRow,
+  aiEffectivePricingForRow,
+  aiModelRows,
+} from '../../../shared/ai/models.js';
 
 /** 计数与报表只接受有限非负数；NaN/Infinity/负数一律归零。 */
 export function finiteNonNegative(value) {
@@ -75,36 +80,39 @@ export function readAiBudgetEnforcement() {
   return getSetting('ai_budget_enforcement', '1') !== '0';
 }
 
-const TOKEN_SCENE_TYPES = new Set(['chat', 'embedding', 'rerank', 'moderation']);
-const NON_CHAT_SCENES = new Set(['embedding', 'rerank', 'speech', 'image', 'video', 'moderation']);
-
 /**
  * token 预算只对 token 计费语义生效：
- * - chat 始终保留旧行为；
- * - 非对话按模型类型的默认单位判断（embedding/rerank/moderation 为 tokens）；
- * - 配置了 per_unit 时以实际单位为准；per_request / expression 不参与 token 拦截。
+ * - chat 仍恒适用（沿用改造前语义）；
+ * - 非对话按命中行有效类型/有效 pricing 判断（只有行价，无集群默认）：
+ *   embedding/rerank/moderation 默认单位为 tokens；
+ *   per_unit 时以命中行单位为准；per_request / expression 不参与 token 拦截；
+ * - 未传行且模型名未命中时按资源级类型默认（旧调用等价）。
  */
-export function tokenBudgetAppliesToModel(resource) {
+export function tokenBudgetAppliesToModel(resource, model = '', row = null) {
   const ai = resource?.ai || {};
-  const modelType = ai.modelType || 'chat';
+  const name = String(model ?? '').trim();
+  const target =
+    row ||
+    (name
+      ? aiModelRows(ai).find((item) => item.mappings.includes(name) || item.model === name)
+      : null) ||
+    null;
+  const modelType = target ? target.effectiveType : ai.modelType || 'chat';
   if (modelType === 'chat') return true;
-  const pricing = ai.pricing;
+  const pricing = target ? aiEffectivePricingForRow(ai, target) : null;
   if (pricing?.configured) {
     if (pricing.mode === 'per_request' || pricing.mode === 'expression') return false;
     if (pricing.mode === 'per_unit') {
-      return (pricing.unit || aiDefaultBillingUnit(modelType)) === 'tokens';
+      const scope = aiBillingScopeForRow(ai, target);
+      return scope.unit === 'tokens';
     }
   }
   return aiDefaultBillingUnit(modelType) === 'tokens';
 }
 
-/** 聚合按场景判断：只有对话/向量/重排/审核场景沿用 token 预算。 */
-export function tokenBudgetAppliesToAggregate(aggregate) {
-  const scene = aggregate?.config?.scene || 'chat';
-  if (scene === 'chat') return true;
-  if (!NON_CHAT_SCENES.has(scene)) return true;
-  if (scene === 'speech' || scene === 'image' || scene === 'video') return false;
-  return TOKEN_SCENE_TYPES.has(scene);
+/** 聚合 token 预算恒参与判定：混合类型聚合没有 scene；非 token 类型 usage.tokens 为 0。 */
+export function tokenBudgetAppliesToAggregate() {
+  return true;
 }
 
 export function getBudgetUsage(scopeType, scopeId, periodType, now = Date.now()) {

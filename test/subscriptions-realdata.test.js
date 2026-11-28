@@ -236,10 +236,17 @@ test.before(async () => {
   });
   assert.ok(real, '设置环境变量后必须能启动真库副本');
   instance = real.instance;
-  initial = real.initialCounts;
+  initial = { ...real.initialCounts };
   tempDataDir = instance.dataDir;
   baselineRows = tableFingerprint();
+  // 2.6.0 启动迁移会为未被启用聚合覆盖的可发布资源自动创建单资源聚合，并写入
+  // publish_conversion_v1 设置；清理/链路恢复的基线必须取迁移后的实库计数，
+  // 否则会把迁移结果误判为测试残留（迁移前的母本形状由 real.initialCounts 断言）。
   Object.assign(initial, {
+    resources: dbCounts().resources,
+    aggregates: dbCounts().aggregates,
+    visibleAggregates: dbCounts().visibleAggregates,
+    settings: dbCounts().settings,
     hiddenAggregates: dbCounts().hiddenAggregates,
     subscriptionTokens: dbCounts().subscriptionTokens,
     subscriptionStates: dbCounts().subscriptionStates,
@@ -291,8 +298,15 @@ test('真库基线约束：master 只读、副本隔离、隐藏链接与订阅�
   assert.equal(real.masterBefore.dbSha256, EXPECTED_DB_SHA256);
   assert.ok(/^[0-9a-f]{64}$/.test(real.masterBefore.keySha256), 'master key 摘要格式');
   assert.equal(real.masterBefore.keyBytes, 32);
-  assert.equal(initial.resources, 20);
-  assert.equal(initial.aggregates, 8);
+  assert.equal(initial.resources, 21);
+  assert.equal(real.initialCounts.aggregates, 8, '母本预迁移聚合数（fixture p0-2026-11-09）');
+  // 2.6.0 发布口径转换：本 fixture（20 资源 / 8 旧聚合）中迁移创建 9 个单资源聚合，
+  // 迁移后聚合数 = 8 + 9 = 17（与生产只读快照 11→24 同一转换路径，非测试新增）。
+  const autoSingle = Number(
+    instance.query.get("SELECT COUNT(*) AS n FROM aggregates WHERE name LIKE '% · 单资源'").n,
+  );
+  assert.equal(autoSingle, 9, '迁移自动创建的单资源聚合数（fixture 来源）');
+  assert.equal(initial.aggregates, real.initialCounts.aggregates + autoSingle);
   assert.equal(initial.hiddenAggregates, 2);
   assert.equal(real.isolation.resources.autoUpdateEnabledAfter, 0, '副本资源自动同步必须全部关闭');
   assert.equal(real.isolation.notificationChannels.enabledAfter, 0, '副本通知渠道必须全部关闭');
@@ -300,63 +314,61 @@ test('真库基线约束：master 只读、副本隔离、隐藏链接与订阅�
   assert.equal(dbCounts().subscriptionStates, 1, '真实订阅启停状态行数');
 });
 
-test(
-  '真实资源/聚合公开端点只读矩阵：无 token 200、有 token 匿名/错 token 404',
-  { skip },
-  async (t) => {
-    const aggregates = instance.query.all(
-      'SELECT id, slug, kind, hidden, enabled, access_token, config FROM aggregates ORDER BY id',
-    );
-    let publicAggregates = 0;
-    for (const row of aggregates) {
-      const hasToken = Boolean(row.access_token);
-      const enabled = Number(row.enabled) === 1;
-      let pathname;
-      if (row.kind === 'substore') {
-        pathname = `/sub/${row.slug}.yaml`;
-      } else if (row.kind === 'tvbox') {
-        pathname = `/tvbox/${row.slug}.json`;
-      } else if (row.kind === 'book_source') {
-        pathname = `/booksource/${row.slug}.json`;
-      } else if (row.kind === 'rules') {
-        const config = JSON.parse(row.config || '{}');
-        pathname = `/rules/${config.ruleType || 'proxy'}/${row.slug}.list`;
-      } else {
-        continue;
-      }
-      publicAggregates += 1;
-      const label = `真实聚合公开矩阵（${row.kind}${row.hidden ? ' hidden' : ''}）`;
-      const anonymous = await publicGet(pathname);
-      if (hasToken || !enabled) expectNotFound(anonymous, label);
-      else expectPublicOk(anonymous, label);
-      if (hasToken) {
-        expectNotFound(await publicGet(`${pathname}?token=wrong-real-token`), `${label} 错 token`);
-      }
-      const wrong = await publicGet(`${pathname}?token=wrong-real-token`, { method: 'POST' });
-      assert.equal(wrong.status, 404, `${label} POST 必须 404`);
+test('真实资源/聚合公开端点只读矩阵：聚合按原口径、资源直链一律 404', { skip }, async (t) => {
+  const aggregates = instance.query.all(
+    'SELECT id, slug, kind, hidden, enabled, access_token, config FROM aggregates ORDER BY id',
+  );
+  let publicAggregates = 0;
+  for (const row of aggregates) {
+    const hasToken = Boolean(row.access_token);
+    const enabled = Number(row.enabled) === 1;
+    let pathname;
+    if (row.kind === 'substore') {
+      pathname = `/sub/${row.slug}.yaml`;
+    } else if (row.kind === 'tvbox') {
+      pathname = `/tvbox/${row.slug}.json`;
+    } else if (row.kind === 'book_source') {
+      pathname = `/booksource/${row.slug}.json`;
+    } else if (row.kind === 'rules') {
+      const config = JSON.parse(row.config || '{}');
+      pathname = `/rules/${config.ruleType || 'proxy'}/${row.slug}.list`;
+    } else {
+      continue;
     }
-    assert.ok(publicAggregates >= 6, '至少 6 个真实聚合可做公开矩阵');
+    publicAggregates += 1;
+    const label = `真实聚合公开矩阵（${row.kind}${row.hidden ? ' hidden' : ''}）`;
+    const anonymous = await publicGet(pathname);
+    if (hasToken || !enabled) expectNotFound(anonymous, label);
+    else expectPublicOk(anonymous, label);
+    if (hasToken) {
+      expectNotFound(await publicGet(`${pathname}?token=wrong-real-token`), `${label} 错 token`);
+    }
+    const wrong = await publicGet(`${pathname}?token=wrong-real-token`, { method: 'POST' });
+    assert.equal(wrong.status, 404, `${label} POST 必须 404`);
+  }
+  assert.ok(publicAggregates >= 6, '至少 6 个真实聚合可做公开矩阵');
 
-    const resources = instance.query.all(
-      'SELECT id, slug, kind, rule_type, enabled, access_token FROM resources ORDER BY id',
-    );
-    let publicResources = 0;
-    for (const row of resources) {
-      let pathname;
-      if (row.kind === 'rules') pathname = `/rules/${row.rule_type || 'proxy'}/${row.slug}.list`;
-      else if (row.kind === 'tvbox_json') pathname = `/tvbox/${row.slug}.json`;
-      else if (row.kind === 'legado_book_source') pathname = `/booksource/${row.slug}.json`;
-      else continue;
-      publicResources += 1;
-      const label = `真实资源公开矩阵（${row.kind}）`;
-      const result = await publicGet(pathname);
-      if (Number(row.enabled) === 1 && !row.access_token) expectPublicOk(result, label);
-      else expectNotFound(result, label);
+  const resources = instance.query.all(
+    'SELECT id, slug, kind, rule_type, enabled, access_token FROM resources ORDER BY id',
+  );
+  let publicResources = 0;
+  for (const row of resources) {
+    let pathname;
+    if (row.kind === 'rules') pathname = `/rules/${row.rule_type || 'proxy'}/${row.slug}.list`;
+    else if (row.kind === 'tvbox_json') pathname = `/tvbox/${row.slug}.json`;
+    else if (row.kind === 'legado_book_source') pathname = `/booksource/${row.slug}.json`;
+    else continue;
+    publicResources += 1;
+    const label = `真实资源公开矩阵（${row.kind}）`;
+    // 2.6.0 资源直链停用：启用/停用、有无 token 一律 404 no-store，无 301/401/403/ETag。
+    expectNotFound(await publicGet(pathname), label);
+    if (row.access_token) {
+      expectNotFound(await publicGet(`${pathname}?token=wrong-real-token`), `${label} 错 token`);
     }
-    assert.ok(publicResources >= 6, '至少 6 个真实资源可做公开矩阵');
-    t.diagnostic(`真实公开矩阵：聚合 ${publicAggregates} 个、资源 ${publicResources} 个`);
-  },
-);
+  }
+  assert.ok(publicResources >= 6, '至少 6 个真实资源可做公开矩阵');
+  t.diagnostic(`真实公开矩阵：聚合 ${publicAggregates} 个、资源 ${publicResources} 个`);
+});
 
 test('真实隐藏链接与订阅密钥：管理列表掩码、公开路径匿名/错 token 404', { skip }, async (t) => {
   const tokenRows = instance.query.all(

@@ -55,7 +55,7 @@ export function BookSourceStartDialog({
   const form = useBookSourceStart(open, resource, onStart, () => onOpenChange(false));
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="md" data-testid="dialog-book-source-start">
+      <DialogContent size="md" className="max-w-[640px]" data-testid="dialog-book-source-start">
         <DialogHeader>
           <DialogTitle>开始书源体检</DialogTitle>
           <DialogDescription>

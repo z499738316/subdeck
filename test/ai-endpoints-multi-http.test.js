@@ -135,8 +135,8 @@ test.after(async () => {
 
 test('HTTP：创建含 2 个端点的对话模型并读取校验', async () => {
   const endpoints = [
-    { type: 'anthropic', path: '/v1/messages', method: 'POST' },
-    { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+    { name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' },
+    { name: 'Chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' },
   ];
   const created = await api('/api/resources', {
     method: 'POST',
@@ -185,14 +185,14 @@ test('HTTP：非对话模型仍只允许 1 个端点', async () => {
         modelType: 'embedding',
         model: 'bge-m3',
         endpoints: [
-          { type: 'embeddings', path: '/v1/embeddings', method: 'POST' },
-          { type: 'jina-rerank', path: '/v1/rerank', method: 'POST' },
+          { name: 'Embeddings', type: 'embeddings', path: '/v1/embeddings', method: 'POST' },
+          { name: 'Rerank', type: 'jina-rerank', path: '/v1/rerank', method: 'POST' },
         ],
       }),
     },
   });
   assert.equal(created.response.status, 400, created.text);
-  assert.match(created.json.error.message, /只允许 1 个端点/);
+  assert.match(created.json.error.message, /只能有 1 条端点/);
 });
 
 test('HTTP：重复端点类型被拒绝', async () => {
@@ -205,8 +205,8 @@ test('HTTP：重复端点类型被拒绝', async () => {
       enabled: true,
       ai: baseAi({
         endpoints: [
-          { type: 'anthropic', path: '/v1/messages', method: 'POST' },
-          { type: 'anthropic', path: '/v1/messages', method: 'POST' },
+          { name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' },
+          { name: 'Anthropic 2', type: 'anthropic', path: '/v1/messages', method: 'POST' },
         ],
       }),
     },
@@ -216,7 +216,9 @@ test('HTTP：重复端点类型被拒绝', async () => {
 });
 
 test('HTTP：单端点对话模型创建与读取不回归', async () => {
-  const endpoints = [{ type: 'anthropic', path: '/v1/messages', method: 'POST' }];
+  const endpoints = [
+    { name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' },
+  ];
   const created = await api('/api/resources', {
     method: 'POST',
     body: {

@@ -72,7 +72,8 @@ export function summaryTitle(subscription: SubscriptionSummary): string {
 export function subscriptionForm(data?: SubscriptionDetail | null): SubscriptionFormState {
   return {
     name: data?.name ?? '',
-    displayName: data?.displayName ?? '',
+    // 现有订阅没有 displayName 时，用内部标识初始化可见名称；表单不再暴露内部字段。
+    displayName: data ? data.displayName || data.name : '',
     remark: data?.remark ?? '',
     source: data?.source === 'local' ? 'local' : 'remote',
     url: data?.url ?? '',
@@ -94,11 +95,30 @@ export function subscriptionForm(data?: SubscriptionDetail | null): Subscription
 }
 
 export function newSubscriptionForm(): SubscriptionFormState {
-  return { ...subscriptionForm(null), tokenKind: 'keep' };
+  return {
+    ...subscriptionForm(null),
+    name: generateSubscriptionInternalName(),
+    tokenEnabled: true,
+    tokenKind: 'set',
+    tokenValue: generateSubscriptionAccessToken(),
+  };
+}
+
+/** 新建订阅的内部标识：随机、URL 安全、不含 `/`，用户界面不展示。 */
+export function generateSubscriptionInternalName(): string {
+  return `sub-${generateAccessToken().slice(0, 16)}`;
 }
 
 export function generateSubscriptionAccessToken(): string {
   return generateAccessToken().slice(0, 64);
+}
+
+function hasControlChars(value: string): boolean {
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
 }
 
 export function validateSubscriptionForm(
@@ -108,10 +128,14 @@ export function validateSubscriptionForm(
 ): string[] {
   const errors: string[] = [];
   const name = form.name.trim();
-  if (!name) errors.push('订阅名称不能为空');
-  if (name.length > 128) errors.push('订阅名称不能超过 128 个字符');
-  if (name.includes('/')) errors.push('订阅名称不能包含 /');
-  if (form.displayName.length > 200) errors.push('显示名称不能超过 200 个字符');
+  // 内部标识由系统生成/沿用，不向用户暴露字段；只有生成结果不完整时才提示刷新。
+  if (!name || name.length > 128 || name.includes('/')) {
+    errors.push('订阅标识生成失败，请刷新重试');
+  }
+  const displayName = form.displayName.trim();
+  if (!displayName) errors.push('名称不能为空');
+  if (displayName.length > 200) errors.push('名称不能超过 200 个字符');
+  if (hasControlChars(form.displayName)) errors.push('名称不能包含控制字符');
   if (form.remark.length > 2000) errors.push('备注不能超过 2000 个字符');
   if (form.source === 'remote' && !form.url.trim() && !form.mergeSources) {
     errors.push('远程订阅必须填写订阅地址');

@@ -1,13 +1,15 @@
 import type { Resource, ResourceAi, ResourceStats } from '@/lib/api-types';
-import { formatBytes, formatDateTime } from '@/lib/format';
+import { AI_ENDPOINT_SHORT } from '@/lib/ai-endpoints';
 import {
-  AI_CAPABILITY_LABELS,
-  AI_MODEL_ENDPOINTS,
-  AI_MODEL_TYPE_LABELS,
-  AI_PRICING_MODE_LABELS,
-  AI_PROTOCOL_LABELS,
-  KIND_CODES,
-} from './constants';
+  aiModelRows,
+  endpointUnionOfAi,
+  firstDisplayEndpointPath,
+  modelTypesOf,
+  typeSummaryOf,
+} from '@/lib/ai-models';
+import { formatBytes, formatDateTime } from '@/lib/format';
+import { RULE_TYPE_LABELS } from '@/components/common/type-badge';
+import { AI_MODEL_TYPE_LABELS, KIND_CODES } from './constants';
 import { normalizeAiType } from './resource-filters';
 
 function readNumber(stats: ResourceStats, key: string): number {
@@ -31,8 +33,22 @@ export function kindCode(resource: Resource): string {
 }
 
 export function aiModelTypeLabel(resource: Resource): string {
-  const type = normalizeAiType(resource.ai?.modelType);
-  return AI_MODEL_TYPE_LABELS[type]?.short || type;
+  const types = modelTypesOf(resource);
+  if (!types.length) {
+    const type = normalizeAiType(resource.ai?.modelType);
+    return AI_MODEL_TYPE_LABELS[type]?.short || type;
+  }
+  // 单类型与旧行为一致；多类型走共享 short 摘要（≤3 用 / 连接，>3 多类型（N））。
+  return typeSummaryOf(resource, 'label');
+}
+
+/** AI 模型统计段：`N 个模型 · M 个对外名` / `未配置模型`，全部停用时追加标记。 */
+export function aiModelCountText(resource: Resource): string {
+  const rows = aiModelRows(resource.ai);
+  if (!rows.length) return '未配置模型';
+  const mappings = rows.reduce((sum, row) => sum + row.mappings.length, 0);
+  const disabled = rows.every((row) => !row.enabled) ? '（全部停用）' : '';
+  return `${rows.length} 个模型 · ${mappings} 个对外名${disabled}`;
 }
 
 export function formatResourceStats(resource: Resource): string {
@@ -76,73 +92,34 @@ export function formatResourceStats(resource: Resource): string {
   }
   if (resource.kind === 'ai_model') {
     const endpoints = endpointShortList(resource.ai);
-    const model = String(resource.ai?.model || stats.model || '未填写模型');
     const hasKey = Boolean(resource.ai?.hasKey || stats.hasKey);
-    return `${endpoints} · ${model} · ${hasKey ? '已配置密钥' : '未配置密钥'}`;
+    return `${aiModelCountText(resource)} · ${endpoints} · ${hasKey ? '已配置密钥' : '未配置密钥'}`;
   }
   return `${readNumber(stats, 'entries')} 行 · ${formatBytes(readNumber(stats, 'bytes'))}`;
 }
 
-const CHAT_ENDPOINT_SHORTS: Record<string, string> = {
-  anthropic: 'Anthropic',
-  openai: 'Chat',
-  'openai-response': 'Responses',
-  'openai-response-compact': 'Responses Compact',
-};
-
-function endpointShort(type: string): string {
-  if (CHAT_ENDPOINT_SHORTS[type]) return CHAT_ENDPOINT_SHORTS[type];
-  for (const preset of Object.values(AI_MODEL_ENDPOINTS)) {
-    if (preset.type === type) return preset.short;
-  }
-  return type;
+/** 卡片短名：统一用 lib 端点短名，`openai` 固定显示 OpenAI（与行摘要的 Chat 区分）。 */
+function endpointCardShort(type: string): string {
+  const key = String(type ?? '').trim();
+  if (key.toLowerCase() === 'openai') return 'OpenAI';
+  return AI_ENDPOINT_SHORT[key] ?? key;
 }
 
+/** 卡片端点摘要：所有行端点并集；无行/无端点回退镜像协议；同类型只显示一次。 */
 export function endpointShortList(ai: ResourceAi | null | undefined): string {
-  const endpoints = Array.isArray(ai?.endpoints) ? ai.endpoints : [];
-  if (!endpoints.length)
-    return AI_PROTOCOL_LABELS[String(ai?.protocol || 'anthropic')] || 'Anthropic';
-  const names = endpoints.map((endpoint) => endpointShort(String(endpoint?.type || '')));
-  return [...new Set(names)].join(' / ');
-}
-
-function endpointPaths(ai: ResourceAi | null | undefined): string[] {
-  const endpoints = Array.isArray(ai?.endpoints) ? ai.endpoints : [];
-  return endpoints.map((endpoint) => String(endpoint?.path || '')).filter(Boolean);
+  const union = endpointUnionOfAi(ai);
+  if (!union.length) {
+    return String(ai?.protocol ?? '').toLowerCase() === 'openai' ? 'OpenAI' : 'Anthropic';
+  }
+  return [...new Set(union.map((endpoint) => endpointCardShort(endpoint.type)))].join(' / ');
 }
 
 export function aiDisplayPath(resource: Resource): string {
-  if (resource.kind !== 'ai_model') return resource.publicPath;
+  if (resource.kind !== 'ai_model') return '';
   const base = String(resource.ai?.baseUrl || '').trim();
-  const firstPath = endpointPaths(resource.ai)[0] || '';
+  const firstPath = firstDisplayEndpointPath(resource.ai) || '';
   if (!base) return '未填写接口地址';
   return `${base.replace(/\/+$/, '')}${firstPath.startsWith('/') ? firstPath : `/${firstPath}`}`;
-}
-
-export function publicUrl(resource: Resource, baseUrl: string): string {
-  if (!resource.publicPath) return '';
-  const base = baseUrl.replace(/\/+$/, '');
-  const path = resource.publicPath.startsWith('/')
-    ? resource.publicPath
-    : `/${resource.publicPath}`;
-  return `${base}${path}`;
-}
-
-export function protectedUrl(resource: Resource, baseUrl: string, token: string | null): string {
-  const url = publicUrl(resource, baseUrl);
-  if (!url || !token) return url;
-  return `${url}?token=${encodeURIComponent(token)}`;
-}
-
-export function capabilityLabels(resource: Resource): string[] {
-  const list = Array.isArray(resource.ai?.capabilities) ? resource.ai?.capabilities : [];
-  return (list || []).slice(0, 3).map((item) => AI_CAPABILITY_LABELS[String(item)] || String(item));
-}
-
-export function pricingLabel(resource: Resource): string {
-  const pricing = resource.ai?.pricing;
-  if (!pricing?.configured) return '';
-  return AI_PRICING_MODE_LABELS[pricing.mode] || '按量计费';
 }
 
 export function sourceSummary(resource: Resource): string {
@@ -155,6 +132,123 @@ export function sourceSummary(resource: Resource): string {
 export function updatedText(resource: Resource): string {
   if (!resource.updatedAt) return '—';
   return formatDateTime(resource.updatedAt);
+}
+
+export interface ResourceFact {
+  label: string;
+  value: string;
+  title?: string;
+}
+
+function hasStat(stats: ResourceStats, key: string): boolean {
+  return typeof stats[key] === 'number' && Number.isFinite(stats[key]);
+}
+
+function readStat(stats: ResourceStats, key: string): number {
+  return hasStat(stats, key) ? Number(stats[key]) : 0;
+}
+
+/** 规则/通用卡的格式事实：resource.format 大写（TEXT/YAML），缺失按 TEXT。 */
+function formatFact(resource: Resource): ResourceFact {
+  return { label: '格式', value: String(resource.format || 'text').toUpperCase() };
+}
+
+function present(items: Array<ResourceFact | null>): ResourceFact[] {
+  return items.filter((item): item is ResourceFact => item !== null);
+}
+
+function sizeFactOf(stats: ResourceStats): ResourceFact | null {
+  return hasStat(stats, 'bytes')
+    ? { label: '大小', value: formatBytes(readStat(stats, 'bytes')) }
+    : null;
+}
+
+/** 代理规则逐行计数；净化/目录规则是 JSON 条目，展示规则数与重复数。 */
+function ruleFacts(
+  resource: Resource,
+  stats: ResourceStats,
+  sizeFact: ResourceFact | null,
+): ResourceFact[] {
+  if (resource.ruleType && resource.ruleType !== 'proxy') {
+    return present([
+      { label: '规则', value: String(readStat(stats, 'rules')) },
+      { label: '重复', value: String(readStat(stats, 'duplicates')) },
+      sizeFact,
+    ]);
+  }
+  return present([
+    { label: '条目', value: String(readStat(stats, 'entries')) },
+    formatFact(resource),
+    sizeFact,
+  ]);
+}
+
+function tvboxFacts(stats: ResourceStats, sizeFact: ResourceFact | null): ResourceFact[] {
+  if (readBoolean(stats, 'multiRepo')) {
+    const resources = hasStat(stats, 'entries')
+      ? readStat(stats, 'entries')
+      : readStat(stats, 'urls');
+    return present([
+      { label: '多仓', value: String(readStat(stats, 'urls')) },
+      { label: '资源', value: String(resources) },
+      sizeFact,
+    ]);
+  }
+  return present([
+    { label: '站点', value: String(readStat(stats, 'sites')) },
+    { label: '直播', value: String(readStat(stats, 'lives')) },
+    sizeFact,
+  ]);
+}
+
+function aiFacts(resource: Resource): ResourceFact[] {
+  const rows = aiModelRows(resource.ai);
+  return [
+    { label: '模型', value: String(rows.length) },
+    { label: '对外名', value: String(rows.reduce((sum, row) => sum + row.mappings.length, 0)) },
+    { label: '端点', value: String(endpointUnionOfAi(resource.ai).length) },
+  ];
+}
+
+/** 卡片事实区（02-ui §5.2）：按类型给 3 项真实统计，缺项由调用方省略。 */
+export function resourceFacts(resource: Resource): ResourceFact[] {
+  const stats = resource.stats || {};
+  const sizeFact = sizeFactOf(stats);
+  if (resource.kind === 'rules') return ruleFacts(resource, stats, sizeFact);
+  if (resource.kind === 'tvbox_json') return tvboxFacts(stats, sizeFact);
+  if (resource.kind === 'legado_book_source') {
+    return present([
+      { label: '书源', value: String(readStat(stats, 'bookSources')) },
+      { label: '重复', value: String(readStat(stats, 'duplicates')) },
+      sizeFact,
+    ]);
+  }
+  if (resource.kind === 'opml') {
+    return present([
+      { label: '订阅', value: String(readStat(stats, 'feeds')) },
+      { label: '分类', value: String(readStat(stats, 'categories')) },
+      sizeFact,
+    ]);
+  }
+  if (resource.kind === 'ai_model') return aiFacts(resource);
+  return present([
+    { label: '行', value: String(readStat(stats, 'entries')) },
+    formatFact(resource),
+    sizeFact,
+  ]);
+}
+
+/** 标题区副标题：AI 显示上游 base host，其他类型显示来源与子类型。 */
+export function resourceSubtitle(resource: Resource): string {
+  if (resource.kind === 'ai_model') {
+    const host = String(resource.ai?.baseUrl ?? '').trim();
+    return host || '未填写接口地址';
+  }
+  const source = resource.sourceUrl ? '第三方来源' : '自定义';
+  if (resource.kind === 'rules' && resource.ruleType) {
+    return `${source} · ${RULE_TYPE_LABELS[resource.ruleType] ?? resource.ruleType}`;
+  }
+  return `${source} · ${KIND_CODES[resource.kind] || resource.kind}`;
 }
 
 export function percentText(value: number | null | undefined): string {

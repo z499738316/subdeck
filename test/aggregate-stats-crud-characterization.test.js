@@ -111,11 +111,11 @@ test('S3 统计口径关键语义', () => {
     enabledCustomResources: 1,
   });
   assert.deepEqual(EXPECTED['S3-stats-ai'].stats, {
-    models: 5,
-    enabledModels: 3,
-    readyModels: 2,
-    strategy: 'weighted',
-    failover: true,
+    targets: 4,
+    names: 1,
+    healthy: 2,
+    enabledTargets: 3,
+    mode: 'regular',
   });
   assert.deepEqual(EXPECTED['S3-stats-substore'].stats, { formats: 14, subscriptions: 2 });
   assert.equal(EXPECTED['S3-stats-substore'].subscriptions.length, 2);

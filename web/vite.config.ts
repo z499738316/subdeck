@@ -23,6 +23,19 @@ export default defineConfig({
         target: 'http://127.0.0.1:8787',
         changeOrigin: false,
       },
+      // 本地开发时公开链接（状态页/聚合订阅/MCP 等）由后端根路径提供；
+      // 生产由 Nginx 反代，本地 Vite 需要显式转发，否则新窗口打开会 404。
+      '/status': { target: 'http://127.0.0.1:8787', changeOrigin: false },
+      '/cc': { target: 'http://127.0.0.1:8787', changeOrigin: false },
+      '/sub': { target: 'http://127.0.0.1:8787', changeOrigin: false },
+      '/opml': { target: 'http://127.0.0.1:8787', changeOrigin: false },
+      '/raw': { target: 'http://127.0.0.1:8787', changeOrigin: false },
+      '/profile': { target: 'http://127.0.0.1:8787', changeOrigin: false },
+      '/rules': { target: 'http://127.0.0.1:8787', changeOrigin: false },
+      '/tvbox': { target: 'http://127.0.0.1:8787', changeOrigin: false },
+      '/booksource': { target: 'http://127.0.0.1:8787', changeOrigin: false },
+      '/mcp': { target: 'http://127.0.0.1:8787', changeOrigin: false },
+      '/health': { target: 'http://127.0.0.1:8787', changeOrigin: false },
     },
   },
   build: {

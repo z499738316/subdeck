@@ -59,13 +59,16 @@ function resolveSourceAutoUpdate(input, existing) {
     : Boolean(input.sourceAutoUpdate);
 }
 
-/** 按原顺序取 interval / description / content / accessToken / sourceUrl / 来源同步 / enabled。 */
+/**
+ * 按原顺序取 interval / description / content / sourceUrl / 来源同步 / enabled。
+ * 资源不再有访问密钥：任何入口提交的 accessToken 都忽略，写库固定为空。
+ */
 export function resolveCommonFields(input, existing, deps) {
   const { normalizeInterval, normalizeSourceInterval, SOURCE_SYNC_DEFAULT_INTERVAL } = deps;
   const interval = normalizeInterval(input.interval ?? existing?.interval ?? 86400);
   const description = String(input.description ?? existing?.description ?? '').slice(0, 500);
   const content = String(input.content ?? existing?.content ?? '');
-  const accessToken = String(input.accessToken ?? existing?.accessToken ?? '').trim();
+  const accessToken = '';
   const sourceUrl = String(input.sourceUrl ?? existing?.sourceUrl ?? '').trim();
   const sourceAutoUpdate = resolveSourceAutoUpdate(input, existing);
   const sourceInterval = normalizeSourceInterval(

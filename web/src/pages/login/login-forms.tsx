@@ -3,7 +3,6 @@ import { useState } from 'react';
 import type { UseFormReturn } from 'react-hook-form';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { AuthMark } from './login-brand';
 import { Field, PasswordField } from './login-fields';
 import type { LoginValues, SetupValues } from './login-schemas';
 
@@ -31,7 +30,7 @@ function setupAccountField({
       {(id, describedBy) => (
         <Input
           id={id}
-          className="h-10 max-lg:h-11"
+          className="h-11"
           autoComplete="username"
           // eslint-disable-next-line jsx-a11y/no-autofocus -- 有意行为：桌面精细指针（pointer:fine）进入初始化页即聚焦管理员账号；移动/粗指针不聚焦（useDesktopAutoFocus）。去掉 autoFocus 会丢失该行为。
           autoFocus={autoFocus}
@@ -60,7 +59,7 @@ function authSubmitButton({
       size="lg"
       loading={busy}
       loadingLabel={loadingLabel}
-      className="mt-1 w-full"
+      className="mt-1 h-11 w-full"
     >
       {busy ? null : <LogIn aria-hidden className="size-4" />}
       {busy ? loadingLabel : idleLabel}
@@ -76,6 +75,7 @@ export function LoginPanel({
   busy,
   loginForm,
   setupForm,
+  devLogin,
   onSwitch,
   onLogin,
   onSetup,
@@ -87,6 +87,7 @@ export function LoginPanel({
   busy: boolean;
   loginForm: UseFormReturn<LoginValues>;
   setupForm: UseFormReturn<SetupValues>;
+  devLogin?: LoginValues | null;
   onSwitch: (setup: boolean) => void;
   onLogin: (values: LoginValues) => void;
   onSetup: (values: SetupValues) => void;
@@ -111,6 +112,7 @@ export function LoginPanel({
           initialized={initialized}
           notice={notice}
           formError={formError}
+          devLogin={devLogin}
           onSwitch={() => onSwitch(true)}
           onSubmit={onLogin}
         />
@@ -121,12 +123,12 @@ export function LoginPanel({
 
 function AuthHeading({ isSetup }: { isSetup: boolean }) {
   return (
-    <div className="flex flex-col items-center text-center">
-      <AuthMark />
-      <div className="mt-4 font-mono text-[10px] tracking-label text-muted">Sub-Deck</div>
-      <h1 className="mt-1 text-2xl font-semibold leading-7 text-text">订阅控制台</h1>
-      <p className="mt-1 text-[13px] leading-5 text-muted">
-        {isSetup ? '首次部署，请创建管理员账号' : '登录以管理你的发布配置'}
+    <div className="flex flex-col text-left">
+      <h1 className="text-[28px] font-semibold leading-[1.15] text-text lg:text-[32px]">
+        {isSetup ? '初始化管理员' : '登录'}
+      </h1>
+      <p className="mt-2 text-body text-muted">
+        {isSetup ? '首次部署，请创建管理员账号。' : '使用管理员账号登录。'}
       </p>
     </div>
   );
@@ -137,7 +139,7 @@ function InfoNotice({ message }: { message: string | null }) {
   return (
     <div
       role="status"
-      className="mt-4 rounded-sm border border-info/40 bg-info-soft px-3 py-2 text-[13px] leading-5 text-info"
+      className="mt-4 rounded-sm border border-info/40 bg-info-soft px-3 py-2 text-[14px] leading-5 text-info"
     >
       {message}
     </div>
@@ -149,7 +151,7 @@ function FormErrorBanner({ message }: { message: string | null }) {
   return (
     <div
       role="alert"
-      className="mt-3 border-l-2 border-danger bg-danger-soft px-3 py-2 text-[13px] leading-5 text-danger"
+      className="mt-3 rounded-sm border border-danger/40 bg-danger-soft px-3 py-2 text-[14px] leading-5 text-danger"
     >
       {message}
     </div>
@@ -158,7 +160,7 @@ function FormErrorBanner({ message }: { message: string | null }) {
 
 function SecurityLine() {
   return (
-    <p className="mt-3 flex items-center justify-center gap-1.5 font-mono text-[11px] leading-4 text-dim">
+    <p className="mt-3 flex items-center justify-center gap-1.5 font-mono text-hint leading-4 text-dim">
       <svg
         aria-hidden
         viewBox="0 0 24 24"
@@ -187,12 +189,39 @@ function SwitchLink({ isSetup, onClick }: { isSetup: boolean; onClick: () => voi
   );
 }
 
+function DevLoginButton({
+  devLogin,
+  busy,
+  onSubmit,
+}: {
+  devLogin: LoginValues;
+  busy: boolean;
+  onSubmit: (values: LoginValues) => void;
+}) {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="lg"
+      className="h-11 w-full gap-2"
+      disabled={busy}
+      onClick={() => onSubmit(devLogin)}
+    >
+      <span className="rounded-sm border border-warn/40 bg-warn-soft px-1.5 py-0.5 font-mono text-meta leading-none tracking-label text-warn">
+        DEV
+      </span>
+      开发环境一键登录
+    </Button>
+  );
+}
+
 export function LoginForm({
   form,
   busy,
   initialized,
   notice,
   formError,
+  devLogin,
   onSwitch,
   onSubmit,
 }: {
@@ -201,10 +230,16 @@ export function LoginForm({
   initialized: boolean;
   notice: string | null;
   formError: string | null;
+  devLogin?: LoginValues | null;
   onSwitch: () => void;
   onSubmit: (values: LoginValues) => void;
 }) {
   const autoFocus = useDesktopAutoFocus();
+  // `import.meta.env.DEV` 为 false 时整个分支被静态移除，生产构建不包含该按钮。
+  const devLoginAction =
+    import.meta.env.DEV && devLogin ? (
+      <DevLoginButton devLogin={devLogin} busy={busy} onSubmit={onSubmit} />
+    ) : null;
   return (
     <form className="mt-6 flex flex-col gap-4" noValidate onSubmit={form.handleSubmit(onSubmit)}>
       <InfoNotice message={notice} />
@@ -212,7 +247,7 @@ export function LoginForm({
         {(id, describedBy) => (
           <Input
             id={id}
-            className="h-10 max-lg:h-11"
+            className="h-11"
             autoComplete="username"
             // eslint-disable-next-line jsx-a11y/no-autofocus -- 有意行为：桌面精细指针（pointer:fine）进入登录页即聚焦账号输入；移动/粗指针不聚焦（useDesktopAutoFocus）。去掉 autoFocus 会丢失该行为。
             autoFocus={autoFocus}
@@ -231,6 +266,7 @@ export function LoginForm({
         registration={form.register('password')}
       />
       {authSubmitButton({ busy, loadingLabel: '登录中…', idleLabel: '登录' })}
+      {devLoginAction}
       <FormErrorBanner message={formError} />
       <SecurityLine />
       {!initialized ? <SwitchLink isSetup={false} onClick={onSwitch} /> : null}

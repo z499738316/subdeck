@@ -16,7 +16,11 @@ function normalizeEndpoint(item) {
   const path = String(item.path || info?.defaultPath || '').trim();
   if (!path) return null;
   const method = String(item.method || info?.defaultMethod || 'POST').toUpperCase();
+  // 端点属于模型行后新增展示名：迁移/镜像必须保留已有 name，缺失时按内置短名补齐，
+  // 否则每次启动都会把 ai_endpoints 镜像里的 name 剥掉（二次启动不幂等）。
+  const name = String(item.name || info?.short || type).trim();
   return {
+    name,
     type,
     path,
     method: method === 'GET' ? 'GET' : 'POST',

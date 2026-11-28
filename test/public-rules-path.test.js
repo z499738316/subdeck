@@ -95,7 +95,10 @@ test.before(async () => {
     body: { username: 'rulespathtest', password: 'rules-path-password-123' },
   });
   assert.equal(setup.response.status, 201, setup.text);
-  cookie = setup.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
+  cookie = setup.response.headers
+    .getSetCookie()
+    .map((item) => item.split(';')[0])
+    .join('; ');
   assert.ok(cookie);
 });
 
@@ -139,12 +142,20 @@ test('代理规则只发布在 /rules/proxy/ 下，旧 /rules/<slug>.list 返回
   assert.equal(aggNew.status, 200);
   assert.match(await aggNew.text(), /DOMAIN-SUFFIX,path\.example,PROXY/);
 
-  const resNew = await fetch(`${base}/rules/proxy/path-check-rule.list`);
-  assert.equal(resNew.status, 200);
-  assert.match(await resNew.text(), /DOMAIN-SUFFIX,path\.example,PROXY/);
+  // 资源不再直接发布：即使 slug 与聚合同形，也只查聚合表，资源路径一律 404。
+  const resOld = await fetch(`${base}/rules/proxy/path-check-rule.list`);
+  assert.equal(resOld.status, 404);
+  assert.equal(await resOld.text(), 'Not Found');
+  assert.equal(resOld.headers.get('cache-control'), 'no-store');
+  assert.equal(resOld.headers.get('etag'), null);
 
-  for (const legacy of ['/rules/path-check-agg.list', '/rules/path-check-rule.list']) {
+  for (const legacy of [
+    '/rules/path-check-agg.list',
+    '/rules/path-check-rule.list',
+    '/rules/proxy/path-check-rule.list?token=any',
+  ]) {
     const response = await fetch(`${base}${legacy}`);
-    assert.equal(response.status, 404, `${legacy} 不应再作为兼容别名返回 200`);
+    assert.equal(response.status, 404, `${legacy} 不应再作为兼容别名/资源直链返回 200`);
+    assert.equal(response.headers.get('cache-control'), 'no-store', legacy);
   }
 });

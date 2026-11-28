@@ -166,7 +166,7 @@ export function McpAggregationEditorDialog({
       open={open}
       onOpenChange={(next) => (next ? onOpenChange(true) : editor.requestClose())}
     >
-      <DialogContent size="lg" data-testid="dialog-mcp-aggregate-editor">
+      <DialogContent size="lg" className="max-w-[840px]" data-testid="dialog-mcp-aggregate-editor">
         <DialogHeader>
           <DialogTitle>
             {aggregation ? `编辑聚合 · ${aggregation.name}` : '新建 MCP 聚合'}

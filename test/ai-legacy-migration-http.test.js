@@ -128,6 +128,10 @@ async function login(base) {
 }
 
 const legacyEndpoints = [{ type: 'openai', path: '/v1/chat/completions', method: 'POST' }];
+/* 读取层会给端点补内置短名；DB 镜像列可能仍是无 name 的旧形状。 */
+const expectedEndpoints = [
+  { name: 'Chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+];
 
 function legacyAi(model, apiKey) {
   return {
@@ -138,9 +142,7 @@ function legacyAi(model, apiKey) {
     auth: 'bearer',
     apiKey,
     allowPrivate: true,
-    keyStrategy: 'first',
     pricing: { mode: 'per_request', request: 0.02, multiplier: 1.5 },
-    budget: { enabled: true, monthlyCost: 12.5, softPercent: 80 },
   };
 }
 
@@ -161,7 +163,6 @@ function aiSnapshot(resource) {
     hasKey: ai.hasKey,
     pricing: ai.pricing,
     budget: ai.budget,
-    keyStrategy: ai.keyStrategy,
   };
 }
 
@@ -251,14 +252,17 @@ async function migrateLegacyChatResource(ctx) {
     'chat',
     `对话端点必须优先于模型名推断：${JSON.stringify(firstAi.endpoints)} model=${firstAi.model}`
   );
-  assert.deepEqual(firstAi.endpoints, legacyEndpoints, '迁移不得改端点');
+  assert.deepEqual(firstAi.endpoints, expectedEndpoints, '迁移不得改端点 path/method，只补 name');
   assert.equal(firstAi.model, 'bge-m3');
+  assert.equal(firstAi.models.length, 1);
+  assert.equal(firstAi.models[0].model, 'bge-m3');
+  assert.deepEqual(firstAi.models[0].mappings, ['bge-m3']);
+  assert.deepEqual(firstAi.models[0].endpoints, expectedEndpoints);
   assert.equal(firstAi.hasKey, true);
   assert.equal(firstAi.pricing.mode, 'per_request');
   assert.equal(firstAi.pricing.request, 0.02);
   assert.equal(firstAi.pricing.multiplier, 1.5);
-  assert.equal(firstAi.budget.monthlyCost, 12.5);
-  assert.equal(firstAi.keyStrategy, 'first');
+  assert.equal(firstAi.budget.enabled, false, '资源级预算不再由保存配置');
 
   // 第二次启动：迁移幂等，字段完全不变。
   await stopServer(ctx.handle);
@@ -317,7 +321,6 @@ async function assertFullPayloadSave(ctx) {
       limits: before.ai.limits,
       pricing: before.ai.pricing,
       budget: before.ai.budget,
-      keyStrategy: before.ai.keyStrategy,
       thinkingPolicy: before.ai.thinkingPolicy,
     },
     revision: before.revision,
@@ -365,7 +368,7 @@ async function assertLegacyControlAndDatabase(ctx) {
     assert.equal(row.ai_model_type, 'chat');
     assert.equal(row.ai_model, 'bge-m3');
     assert.ok(row.ai_key, 'Key 密文不得被保存流程清空');
-    assert.deepEqual(JSON.parse(row.ai_endpoints), legacyEndpoints);
+    assert.deepEqual(JSON.parse(row.ai_endpoints), expectedEndpoints);
   } finally {
     verifyDb.close();
   }

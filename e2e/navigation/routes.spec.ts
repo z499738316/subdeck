@@ -11,7 +11,7 @@ import {
 } from '../helpers/e2e-helpers';
 
 /*
- * 02 §9.3 路由矩阵：26 种形态 + 未知 hash。
+ * 02 §9.3 路由矩阵：27 种形态 + 未知 hash。
  * 每条断言：页面渲染、导航 active、document.title、URL 规范化、刷新恢复、前进/后退。
  */
 
@@ -70,7 +70,7 @@ const routeCases: RouteCase[] = [
     hash: '#/rules',
     expectedHash: '#/rules',
     pageTestId: 'page-resources',
-    titleLabel: '规则资源',
+    titleLabel: '规则',
     navKey: '资源',
   },
   {
@@ -86,7 +86,7 @@ const routeCases: RouteCase[] = [
     hash: '#/rules/replace',
     expectedHash: '#/rules/replace',
     pageTestId: 'page-resources',
-    titleLabel: '替换规则',
+    titleLabel: '书源净化',
     navKey: '资源',
   },
   {
@@ -94,7 +94,7 @@ const routeCases: RouteCase[] = [
     hash: '#/rules/toc',
     expectedHash: '#/rules/toc',
     pageTestId: 'page-resources',
-    titleLabel: 'TOC 规则',
+    titleLabel: '书源目录',
     navKey: '资源',
   },
   {
@@ -102,7 +102,7 @@ const routeCases: RouteCase[] = [
     hash: '#/tvbox',
     expectedHash: '#/tvbox',
     pageTestId: 'page-resources',
-    titleLabel: 'TVBox 资源',
+    titleLabel: 'TVBox',
     navKey: '资源',
   },
   {
@@ -118,7 +118,7 @@ const routeCases: RouteCase[] = [
     hash: '#/opml',
     expectedHash: '#/opml',
     pageTestId: 'page-resources',
-    titleLabel: 'OPML 订阅',
+    titleLabel: 'OPML',
     navKey: '资源',
   },
   {
@@ -134,7 +134,15 @@ const routeCases: RouteCase[] = [
     hash: '#/subscriptions',
     expectedHash: '#/subscriptions',
     pageTestId: 'page-resources',
-    titleLabel: '订阅集合',
+    titleLabel: '代理订阅',
+    navKey: '资源',
+  },
+  {
+    name: '订阅新建页',
+    hash: '#/subscriptions/new',
+    expectedHash: '#/subscriptions/new',
+    pageTestId: 'page-subscription',
+    titleLabel: '代理订阅',
     navKey: '资源',
   },
   {
@@ -142,7 +150,7 @@ const routeCases: RouteCase[] = [
     hash: '#/generic',
     expectedHash: '#/generic',
     pageTestId: 'page-resources',
-    titleLabel: '其他资源',
+    titleLabel: '通用',
     navKey: '资源',
   },
   {
@@ -173,7 +181,7 @@ const routeCases: RouteCase[] = [
     name: 'AI 模型编辑器',
     hash: `#/r/${aiId}`,
     expectedHash: `#/r/${aiId}`,
-    pageTestId: 'page-ai-editor',
+    pageTestId: 'page-ai-cluster-editor',
     titleLabel: '资源编辑器',
     navKey: '资源',
   },
@@ -238,7 +246,7 @@ const routeCases: RouteCase[] = [
     hash: '#/services/clients',
     expectedHash: '#/services/clients',
     pageTestId: 'page-services',
-    titleLabel: '客户端',
+    titleLabel: '客户端接入',
     navKey: '接入与状态',
   },
   {
@@ -338,6 +346,33 @@ test.describe('路由矩阵', () => {
   }
 });
 
+test.describe('资源新建入口', () => {
+  test('「全部」先选类型（8 项）；类型页直接打开本类型创建（无类型选择器）', async ({ page }) => {
+    await loginApi(page.request);
+    await gotoHash(page, '#/');
+    await expect(page.getByTestId('page-resources')).toBeVisible();
+    const create = page.getByTestId('action-new-resource');
+    await expect(create).toHaveCount(1);
+    await create.click();
+    const picker = page.getByTestId('dialog-type-picker');
+    await expect(picker).toBeVisible();
+    await expect(picker.getByTestId(/^type-option-/)).toHaveCount(8);
+    await expect(picker.getByRole('link', { name: 'AI 生成' })).toHaveCount(0);
+    await picker.getByTestId('type-option-tvbox_json').click();
+    const dialog = page.getByTestId('dialog-new-resource');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('新建 TVBox');
+    await expect(dialog.getByTestId('field-kind')).toHaveCount(0);
+
+    await page.keyboard.press('Escape');
+    await gotoHash(page, '#/tvbox');
+    await expect(page.getByTestId('page-resources')).toBeVisible();
+    await page.getByTestId('action-new-resource').click();
+    await expect(page.getByTestId('dialog-new-resource')).toContainText('新建 TVBox');
+    await expect(page.getByTestId('dialog-type-picker')).toHaveCount(0);
+  });
+});
+
 test.describe('路由矩阵 · 回落与 canonical', () => {
   test('未知 hash replace 回 #/ 且不新增历史', async ({ page }) => {
     await loginApi(page.request);
@@ -369,6 +404,21 @@ test.describe('路由矩阵 · 回落与 canonical', () => {
     await expect(page).toHaveURL(/#\/aggregates$/);
   });
 
+  test('AI 编辑器旧 Tab 深链回退模型 Tab，新 Tab 直达', async ({ page }) => {
+    await loginApi(page.request);
+    for (const legacy of ['connection', 'billing', 'unknown']) {
+      await gotoHash(page, `#/r/${aiId}?tab=${legacy}`);
+      await expect(page.getByTestId('page-ai-cluster-editor')).toBeVisible();
+      await expect(page.getByTestId('model-card-grid')).toBeVisible();
+      await expect(page).not.toHaveURL(/tab=/);
+    }
+    await gotoHash(page, `#/r/${aiId}?tab=mappings`);
+    await expect(page.getByTestId('mapping-tab')).toBeVisible();
+    await gotoHash(page, `#/r/${aiId}?tab=test`);
+    await expect(page.getByTestId('model-card-grid')).toBeVisible();
+    await expect(page).not.toHaveURL(/tab=/);
+  });
+
   test('已登录访问 #/login replace 回默认页', async ({ page }) => {
     await loginApi(page.request);
     await gotoHash(page, '#/login');
@@ -382,7 +432,7 @@ async function assertMcpSubviewBasics(page: Page): Promise<void> {
   await gotoHash(page, '#/mcp');
   await expect(page.getByTestId('page-mcp')).toBeVisible();
   await expect(page.getByTestId('page-resources')).toBeVisible();
-  await expect(page.getByRole('heading', { name: '资源配置', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'MCP 服务', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: '返回资源' })).toHaveCount(0);
   await expect(page.getByRole('group', { name: '资源类型筛选' })).toHaveCount(1);
   const mcpChip = page.locator('button:has([data-testid="filter-mcp"])');
@@ -393,10 +443,11 @@ async function assertMcpSubviewBasics(page: Page): Promise<void> {
   );
   // MCP 与其他类型共用类型标签：数据加载后 9 个 chip 均有计数。
   await expect(mcpChip).toContainText(/MCP\d+/);
-  await expect(page.getByRole('button', { name: '新建 MCP', exact: true })).toHaveAttribute(
+  await expect(page.getByRole('button', { name: '新建 MCP 服务', exact: true })).toHaveAttribute(
     'data-testid',
-    'action-new-mcp',
+    'action-new-resource',
   );
+  await expect(page.getByTestId('action-new-mcp')).toHaveCount(0);
 
   await page.locator('button:has([data-testid="filter-rules"])').click();
   await expect(page).toHaveURL(/#\/rules$/);
@@ -418,13 +469,18 @@ test.describe('MCP 资源子视图', () => {
     await loginApi(page.request);
     await gotoHash(page, '#/ai-models');
     await expect(page.getByTestId('page-resources')).toBeVisible();
+    // 1b 反馈：AI 页的类型导航也显示全部类型计数，不因切到 AI 而消失。
+    await expect(page.locator('button:has([data-testid="filter-all"])')).toContainText(/全部\d+/);
+    await expect(page.locator('button:has([data-testid="filter-rules"])')).toContainText(/规则\d+/);
+    await expect(page.locator('button:has([data-testid="filter-mcp"])')).toContainText(/MCP\d+/);
+    await expect(page.locator('.sd-scene-pill')).toHaveCount(0);
     await page.locator('button:has([data-testid="filter-mcp"])').click();
     await expect(page.getByTestId('page-mcp')).toBeVisible();
     await expect(page.locator('button:has([data-testid="filter-mcp"])')).toHaveAttribute(
       'aria-pressed',
       'true',
     );
-    await expect(page.getByRole('heading', { name: '资源配置', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'MCP 服务', exact: true })).toBeVisible();
 
     await page.goBack();
     await expect(page).toHaveURL(/#\/ai-models$/);
@@ -448,7 +504,7 @@ test.describe('MCP 资源子视图', () => {
       route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }),
     );
     await gotoHash(page, '#/mcp');
-    await expect(page.getByRole('heading', { name: '资源配置', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'MCP 服务', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: '返回资源' })).toHaveCount(0);
     await expect(page.getByRole('group', { name: '资源类型筛选' })).toBeVisible();
     await expect(page.getByText('重试')).toBeVisible();

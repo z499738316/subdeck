@@ -1,13 +1,17 @@
 import * as React from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import type { Aggregate, AggregateKind } from '@/lib/api-types';
+import type { Aggregate, AggregateKind, Resource } from '@/lib/api-types';
 import { createAggregateForm, type AggregateFormState } from './aggregate-model';
 import { deleteAggregateEditor, saveAggregateEditor } from './aggregate-editor-actions';
 import { newFormForKind } from './aggregate-editor-parts';
 
-export function useAggregateEditorState(open: boolean, existing?: Aggregate | null) {
-  const [form, setForm] = React.useState(() => createAggregateForm(existing));
+export function useAggregateEditorState(
+  open: boolean,
+  existing?: Aggregate | null,
+  createKind?: AggregateKind,
+) {
+  const [form, setForm] = React.useState(() => createAggregateForm(existing, createKind));
   const [errors, setErrors] = React.useState<string[]>([]);
   const [saving, setSaving] = React.useState(false);
   const [conflictOpen, setConflictOpen] = React.useState(false);
@@ -17,11 +21,11 @@ export function useAggregateEditorState(open: boolean, existing?: Aggregate | nu
   const [deleting, setDeleting] = React.useState(false);
   React.useEffect(() => {
     if (!open) return;
-    setForm(createAggregateForm(existing));
+    setForm(createAggregateForm(existing, createKind));
     setErrors([]);
     setDirty(false);
     setConflictOpen(false);
-  }, [open, existing]);
+  }, [open, existing, createKind]);
   const patch = (next: Partial<AggregateFormState>) => {
     setForm((current) => ({ ...current, ...next }));
     setDirty(true);
@@ -59,8 +63,10 @@ export function useAggregateEditorActions(options: {
   onSaved?: (aggregate: Aggregate, warnings: string[]) => void;
   /** 类型选择器选中「MCP 聚合」：就地切换 MCP 编辑器，不跳路由（2.4.0）。 */
   onSwitchToMcp?: () => void;
+  /** 已加载的资源；文件聚合用于删除/格式不匹配校验，null 表示未加载。 */
+  resources?: Resource[] | null;
 }) {
-  const { state, existing, onOpenChange, onSaved, onSwitchToMcp } = options;
+  const { state, existing, onOpenChange, onSaved, onSwitchToMcp, resources } = options;
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const save = (force = false) =>
@@ -76,6 +82,7 @@ export function useAggregateEditorActions(options: {
       setErrors: state.setErrors,
       setDirty: state.setDirty,
       setConflictOpen: state.setConflictOpen,
+      resources,
     });
   const remove = () =>
     void deleteAggregateEditor({

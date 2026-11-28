@@ -218,6 +218,13 @@ async function setupAggregate() {
         // 上游地址路径段带 canary，验证 detail 不落上游 URL/host/path。
         baseUrl: `http://127.0.0.1:${mockPort}${PATH_CANARY}`,
         model: `mock-model-${RUN}`,
+        models: [
+          {
+            model: `mock-model-${RUN}`,
+            mappings: [`mock-model-${RUN}`, 'client-model'],
+            type: 'chat',
+          },
+        ],
         auth: 'x-api-key',
         allowPrivate: true,
         apiKey: UPSTREAM_KEY,

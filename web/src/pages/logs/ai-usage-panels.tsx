@@ -167,7 +167,8 @@ export function AiTokenTrend({ ai, range }: { ai: TrafficAi; range: string }) {
         </>
       }
       empty="当前范围没有 AI Token 记录。"
-      height={200}
+      height={300}
+      className="p-4 md:p-6"
     />
   );
 }

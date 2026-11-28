@@ -82,7 +82,7 @@ test('S01 资源空态', async ({ page }) => {
   await preparePage(page);
   await gotoHash(page, '#/?q=R1-T-S-no-match');
   await expect(page.getByTestId('state-empty')).toBeVisible();
-  await expect(page.getByText('没有匹配的资源')).toBeVisible();
+  await expect(page.getByText('没有匹配的结果。')).toBeVisible();
   await shot(page, 'S01', '资源空态', '#/?q=R1-T-S-no-match', 's01-resources-empty');
 });
 
@@ -98,7 +98,7 @@ test('S02 资源错误态', async ({ page }) => {
 test('S03 聚合空态', async ({ page }) => {
   await preparePage(page);
   await gotoHash(page, '#/aggregates?kind=substore');
-  await expect(page.getByText('没有匹配的聚合')).toBeVisible();
+  await expect(page.getByText('没有匹配的结果。')).toBeVisible();
   await shot(page, 'S03', '聚合空态', '#/aggregates?kind=substore', 's03-aggregates-empty');
 });
 

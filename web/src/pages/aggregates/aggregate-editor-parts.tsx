@@ -5,16 +5,33 @@ import type {
   Resource,
   SubStoreOverview,
 } from '@/lib/api-types';
-import { DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+  DialogBody,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { FormField } from '@/components/common/form-field';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
+import { Waypoints } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { Alert, InlineNote } from './ui-bits';
-import { AggregateKindPicker } from './aggregate-kind-picker';
 import { AggregateKindFields } from './aggregate-kind-fields';
 import { AggregateTokenField } from './aggregate-token-field';
-import { createAggregateForm, type AggregateFormState } from './aggregate-model';
+import { FilePublicLinkNote } from './kind-fields-file';
+import {
+  aggregateDeleteDescription,
+  createAggregateForm,
+  aggregateTypeName,
+  type AggregateFormState,
+  type AggregateResourcesState,
+} from './aggregate-model';
+import { aiAggregateSummary, aiHealthText, aiModeLabel } from './ai-aggregate-model';
+import { aiEditorResolutions } from './ai-target-list';
+import { TypeBadge } from '@/components/common/type-badge';
 
 type Patch = (next: Partial<AggregateFormState>) => void;
 
@@ -26,8 +43,7 @@ export interface EditorBodyProps {
   subscriptions: JsonObject[];
   overview?: SubStoreOverview;
   errors: string[];
-  onKindChange: (kind: AggregateKind) => void;
-  onMcp: () => void;
+  resourcesState?: AggregateResourcesState;
 }
 
 function editorErrorList(errors: string[]) {
@@ -63,7 +79,18 @@ function editorNameField(form: AggregateFormState, patch: Patch) {
   );
 }
 
-export function EditorBody({
+function editorExistingNote(form: AggregateFormState, existing?: Aggregate | null) {
+  if (!existing) return null;
+  if (form.kind === 'file') return <FilePublicLinkNote existing={existing} form={form} />;
+  return (
+    <InlineNote>
+      公开地址 <code className="break-all">{existing.publicPath}</code>{' '}
+      创建后固定，重命名和成员调整不会改变。
+    </InlineNote>
+  );
+}
+
+function AiEditorBody({
   form,
   patch,
   existing,
@@ -71,26 +98,47 @@ export function EditorBody({
   subscriptions,
   overview,
   errors,
-  onKindChange,
-  onMcp,
+  resourcesState,
 }: EditorBodyProps) {
   return (
-    <DialogBody className="flex flex-col gap-4 lg:flex-row">
-      <AggregateKindPicker
-        kind={form.kind}
-        locked={Boolean(existing)}
-        onChange={onKindChange}
-        onMcp={onMcp}
+    <DialogBody className="flex flex-col gap-4 px-6 py-6">
+      <AggregateKindFields
+        form={form}
+        patch={patch}
+        resources={resources}
+        subscriptions={subscriptions}
+        overview={overview}
+        existing={existing}
+        resourcesState={resourcesState}
+        showErrors={errors.length > 0}
+        errors={errors}
       />
+    </DialogBody>
+  );
+}
+
+function GenericEditorBody({
+  form,
+  patch,
+  existing,
+  resources,
+  subscriptions,
+  overview,
+  errors,
+  resourcesState,
+}: EditorBodyProps) {
+  return (
+    <DialogBody className="flex flex-col gap-4 px-6 py-6">
+      <div className="flex flex-wrap items-center gap-2 rounded-sm border border-border-soft bg-surface px-3 py-2">
+        <TypeBadge code={form.kind} label={aggregateTypeName(form.kind)} />
+        <span className="text-meta text-muted">
+          类型创建后不可更改；如需换类型请取消后重新新建。
+        </span>
+      </div>
       <div className="flex min-w-0 flex-1 flex-col gap-4">
         {errors.length ? editorErrorList(errors) : null}
         {editorNameField(form, patch)}
-        {existing ? (
-          <InlineNote>
-            公开地址 <code className="break-all">{existing.publicPath}</code>{' '}
-            创建后固定，重命名和成员调整不会改变。
-          </InlineNote>
-        ) : null}
+        {editorExistingNote(form, existing)}
         <AggregateKindFields
           form={form}
           patch={patch}
@@ -98,6 +146,8 @@ export function EditorBody({
           subscriptions={subscriptions}
           overview={overview}
           existing={existing}
+          resourcesState={resourcesState}
+          showErrors={errors.length > 0}
         />
         <AggregateTokenField form={form} patch={patch} existing={existing} />
         <label className="flex min-h-10 items-center justify-between gap-3 text-body text-text">
@@ -118,14 +168,133 @@ export function EditorBody({
   );
 }
 
-export function EditorHeader({ editing }: { editing: boolean }) {
+function AiEditorSummary({
+  form,
+  existing,
+  resources,
+  resourcesState,
+}: {
+  form: AggregateFormState;
+  existing?: Aggregate | null;
+  resources: Resource[];
+  resourcesState?: AggregateResourcesState;
+}) {
+  const known = !resourcesState || (!resourcesState.loading && !resourcesState.error);
+  const resolutions = aiEditorResolutions(form.aiTargets, resources, known);
+  const summary = aiAggregateSummary(resolutions);
+  const ratio = summary.targets ? summary.healthy / summary.targets : 0;
+  const tone = !summary.targets || ratio === 1 ? 'bg-success' : ratio > 0 ? 'bg-warn' : 'bg-danger';
   return (
-    <DialogHeader>
-      <DialogTitle>{editing ? '编辑聚合配置' : '新建聚合配置'}</DialogTitle>
+    <div
+      data-testid="ai-editor-summary"
+      className="flex flex-wrap items-center gap-x-2 gap-y-1 text-label text-muted"
+    >
+      <span className="font-medium text-text-soft">{aiModeLabel(form.aiMode)}</span>
+      <span aria-hidden>·</span>
+      <span className="font-mono num">{summary.targets} 个目标</span>
+      <span aria-hidden>·</span>
+      <span className="font-mono num">{known ? `${summary.names} 个对外名` : '对外名 —'}</span>
+      <span aria-hidden>·</span>
+      <span>健康 {known ? aiHealthText(summary) : '—'}</span>
+      {known ? (
+        <span
+          aria-hidden
+          className="inline-flex h-1 w-16 overflow-hidden rounded-full bg-surface-active"
+        >
+          <span
+            className={cn('block h-full', tone)}
+            style={{ width: `${Math.round(ratio * 100)}%` }}
+          />
+        </span>
+      ) : null}
+      {existing ? (
+        <span className="min-w-0 truncate font-mono text-meta text-dim" title={existing.publicPath}>
+          {existing.publicPath}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function AiEditorHeader({
+  form,
+  existing,
+  resources,
+  resourcesState,
+}: {
+  form: AggregateFormState;
+  existing?: Aggregate | null;
+  resources: Resource[];
+  resourcesState?: AggregateResourcesState;
+}) {
+  const title = existing ? existing.name || '编辑 AI 聚合' : '新建 AI 聚合';
+  return (
+    <DialogHeader className="min-h-[72px] justify-center gap-1 px-6 py-3">
+      <div className="flex items-start gap-3">
+        <span
+          aria-hidden
+          className="flex size-12 shrink-0 items-center justify-center rounded-md border border-accent-border bg-accent-soft text-accent"
+        >
+          <Waypoints className="size-6" />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <DialogTitle className="truncate text-[24px] leading-tight" title={title}>
+            {title}
+          </DialogTitle>
+          <DialogDescription>一个地址接入多类模型；客户端用 model 选择。</DialogDescription>
+          <AiEditorSummary
+            form={form}
+            existing={existing}
+            resources={resources}
+            resourcesState={resourcesState}
+          />
+        </div>
+      </div>
+    </DialogHeader>
+  );
+}
+
+export interface EditorHeaderProps {
+  editing: boolean;
+  kind: AggregateKind;
+  form?: AggregateFormState;
+  existing?: Aggregate | null;
+  resources?: Resource[];
+  resourcesState?: AggregateResourcesState;
+}
+
+export function EditorBody(props: EditorBodyProps) {
+  if (props.form.kind === 'ai') return <AiEditorBody {...props} />;
+  return <GenericEditorBody {...props} />;
+}
+
+export function EditorHeader({
+  editing,
+  kind,
+  form,
+  existing,
+  resources = [],
+  resourcesState,
+}: EditorHeaderProps) {
+  if (kind === 'ai' && form) {
+    return (
+      <AiEditorHeader
+        form={form}
+        existing={existing}
+        resources={resources}
+        resourcesState={resourcesState}
+      />
+    );
+  }
+  const typeName = aggregateTypeName(kind);
+  const gap = /^[A-Za-z]/.test(typeName) ? ' ' : '';
+  return (
+    <DialogHeader className="min-h-[72px] justify-center px-6 py-3">
+      <DialogTitle className="text-[24px] leading-tight">{`${editing ? '编辑' : '新建'}${gap}${typeName}`}</DialogTitle>
       <p className="text-meta text-muted">
         {editing
           ? '保存后立即生效，公开链接与客户端无需修改。'
-          : '选择聚合类型并配置来源；保存后自动生成公开地址。'}
+          : '配置来源与访问密钥；保存后自动生成公开地址。'}
       </p>
     </DialogHeader>
   );
@@ -145,7 +314,7 @@ export function EditorFooter({
   onSave: () => void;
 }) {
   return (
-    <DialogFooter>
+    <DialogFooter className="sticky bottom-0 min-h-[72px] items-center bg-surface-raised px-6 py-3">
       {editing ? (
         <Button variant="danger-outline" onClick={onDelete} className="sm:mr-auto">
           删除
@@ -154,7 +323,7 @@ export function EditorFooter({
       <Button variant="secondary" onClick={onCancel} disabled={saving}>
         取消
       </Button>
-      <Button variant="primary" loading={saving} onClick={onSave}>
+      <Button variant="primary" size="lg" loading={saving} onClick={onSave}>
         {editing ? '保存并发布' : '创建聚合'}
       </Button>
     </DialogFooter>
@@ -179,7 +348,7 @@ function deleteAggregateConfirm({
       open={deleteOpen}
       onOpenChange={onDeleteOpenChange}
       title={`删除聚合「${existing?.name || ''}」？`}
-      description="公开链接会立即失效，配置、缓存和隐藏订阅链接都会被删除且不可恢复。"
+      description={aggregateDeleteDescription(existing?.kind)}
       tone="danger"
       confirmLabel="删除聚合"
       requireCheckbox="我了解该聚合的公开链接将立即失效且不可恢复"

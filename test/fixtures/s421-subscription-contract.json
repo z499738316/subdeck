@@ -57,7 +57,7 @@
   ],
   "testValues": {
     "CONCURRENCY": 3,
-    "MANUAL_COOLDOWN_MS": 300000,
+    "MANUAL_COOLDOWN_MS": 0,
     "RUN_ALL_BUDGET_MS": 90000,
     "HISTORY_LIMIT": 100,
     "HISTORY_DAYS": 90,

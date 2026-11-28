@@ -6,11 +6,12 @@ import test from 'node:test';
 
 /*
  * S4-9 C1 特征测试（真实缺口，prep/test-plan §3.2）：
- * - Q1 insertResource 的 SQL 字面量与 44 个参数绑定顺序快照；
+ * - Q1 insertResource 的 SQL 字面量与 45 个参数绑定顺序快照；
  * - Q2 updateResource 普通/保留/resetSourceSync 三路径的语句序列与参数快照；
  * - Q3 rowToResource 读路径对损坏 ai_endpoints / ai_budget 的兜底回落。
- * 期望值全部从拆分前 src/db.js（BASE）逐字抄录冻结，不得运行时从实现生成；
- * 拆分后本文件必须逐字不变仍全绿。数据均为 s49q-* 合成哨兵。
+ * 期望值从拆分前 src/db.js（BASE）逐字抄录冻结，不得运行时从实现生成。
+ * AI 多模型 P1a 增加 ai_models 列/参数槽位，快照按新契约同步扩展。
+ * 数据均为 s49q-* 合成哨兵。
  */
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-s49-query-'));
 process.env.DATA_DIR = dataDir;
@@ -34,7 +35,7 @@ const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const INSERT_SQL = `INSERT INTO resources
         (slug, name, kind, rule_type, behavior, format, interval, description, content, source_url,
          source_auto_update, source_interval, source_synced_at, source_checked_at, source_error,
-         ai_protocol, ai_endpoints, ai_base_url, ai_model,
+         ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_models,
          ai_model_type, ai_capabilities, ai_type_config, ai_limits,
          ai_auth, ai_key, ai_allow_private,
          ai_thinking_policy, ai_price_input, ai_price_output, ai_price_cache_write,
@@ -44,7 +45,7 @@ const INSERT_SQL = `INSERT INTO resources
          access_token, enabled, revision, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                ?, ?, ?, ?, '',
-               ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+               ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                ?, ?, ?, ?,
                ?, ?, ?, ?,
                ?, ?, ?, ?, ?, ?, ?,
@@ -53,7 +54,7 @@ const INSERT_SQL = `INSERT INTO resources
 const UPDATE_SQL = `UPDATE resources SET
       slug = ?, name = ?, kind = ?, rule_type = ?, behavior = ?, format = ?, interval = ?,
       description = ?, content = ?, source_url = ?, source_auto_update = ?, source_interval = ?,
-      ai_protocol = ?, ai_endpoints = ?, ai_base_url = ?, ai_model = ?,
+      ai_protocol = ?, ai_endpoints = ?, ai_base_url = ?, ai_model = ?, ai_models = ?,
       ai_model_type = ?, ai_capabilities = ?, ai_type_config = ?, ai_limits = ?,
       ai_auth = ?, ai_key = ?,
       ai_allow_private = ?, ai_thinking_policy = ?,
@@ -75,7 +76,7 @@ const PRESERVE_SELECTS = [
   'SELECT ai_key FROM resources WHERE id = ?',
   'SELECT ai_budget FROM resources WHERE id = ?',
   'SELECT ai_key_strategy FROM resources WHERE id = ?',
-  'SELECT ai_model_type, ai_capabilities, ai_type_config, ai_limits FROM resources WHERE id = ?',
+  'SELECT ai_model_type, ai_capabilities, ai_type_config, ai_limits, ai_models FROM resources WHERE id = ?',
 ];
 
 /* ---------------- Q1：insert 快照（哨兵输入 + 冻结期望） ---------------- */
@@ -132,6 +133,13 @@ const INSERT_ENDPOINTS_JSON =
   '[{"type":"openai","path":"/s49q/a","method":"POST"},{"type":"openai-response","path":"/s49q/b","method":"GET"}]';
 const INSERT_BUDGET_JSON =
   '{"enabled":true,"dailyTokens":12345,"monthlyTokens":null,"dailyCost":null,"monthlyCost":null,"softPercent":55,"hardAction":"warn"}';
+// 未提交 models 时 insert 用单模型 ai.model 回填单条；update 未提交 models 时保留旧列。
+// 2026-11-26 契约：行内只有 model/mappings/enabled/type/endpoints（+可选 pricing），
+// 旧 upstream/capabilities/typeConfig 不落库；此处未提交行端点，落库为空数组。
+const INSERT_MODELS_JSON =
+  '[{"model":"s49q-model","mappings":["s49q-model"],"enabled":true,"type":"","endpoints":[]}]';
+const FIXTURE_MODELS_JSON =
+  '[{"model":"fixture-model","mappings":["fixture-model"],"enabled":true,"type":"","endpoints":[]}]';
 
 const EXPECTED_INSERT_ARGS = [
   's49q-insert',
@@ -152,6 +160,7 @@ const EXPECTED_INSERT_ARGS = [
   INSERT_ENDPOINTS_JSON,
   'https://s49q.example.test/base',
   's49q-model',
+  INSERT_MODELS_JSON,
   'chat',
   '["s49q-cap-a","s49q-cap-b"]',
   '{"s49qType":"tv"}',
@@ -214,6 +223,7 @@ const EXPECTED_INSERT_ROW = {
   ai_protocol: 'openai',
   ai_base_url: 'https://s49q.example.test/base',
   ai_model: 's49q-model',
+  ai_models: INSERT_MODELS_JSON,
   ai_auth: 'none',
   ai_key: 'S49Q-FAKE-CIPHER',
   ai_allow_private: 1,
@@ -239,6 +249,7 @@ const EXPECTED_INSERT_ROW = {
   ai_limits: '{"s49qLimit":9}',
   tvbox_epg_template: '',
   tvbox_logo_template: '',
+  merged_into: null,
 };
 
 /* ---------------- Q2：update 三路径快照 ---------------- */
@@ -345,6 +356,7 @@ const EXPECTED_NORMAL_ARGS = [
   NORMAL_ENDPOINTS_JSON,
   'https://s49q.example.test/normal-base',
   'normal-model',
+  FIXTURE_MODELS_JSON,
   'chat',
   '["normal-cap-1","normal-cap-2"]',
   '{"normalType":3}',
@@ -398,6 +410,7 @@ const EXPECTED_NORMAL_ROW = {
   ai_protocol: 'openai',
   ai_base_url: 'https://s49q.example.test/normal-base',
   ai_model: 'normal-model',
+  ai_models: FIXTURE_MODELS_JSON,
   ai_auth: 'none',
   ai_key: 'S49Q-NORMAL-CIPHER',
   ai_allow_private: 1,
@@ -423,6 +436,7 @@ const EXPECTED_NORMAL_ROW = {
   ai_limits: '{"normalLimit":4}',
   tvbox_epg_template: '',
   tvbox_logo_template: '',
+  merged_into: null,
 };
 
 function toggleInput(slug, name, token) {
@@ -461,6 +475,7 @@ const EXPECTED_PRESERVE_ARGS = [
   '[]',
   '',
   '',
+  FIXTURE_MODELS_JSON,
   'chat',
   '["fixture-cap"]',
   '{"fixtureType":1}',
@@ -514,6 +529,7 @@ const EXPECTED_PRESERVE_ROW = {
   ai_protocol: '',
   ai_base_url: '',
   ai_model: '',
+  ai_models: FIXTURE_MODELS_JSON,
   ai_auth: 'auto',
   ai_key: 'S49Q-FIXTURE-CIPHER',
   ai_allow_private: 0,
@@ -539,6 +555,7 @@ const EXPECTED_PRESERVE_ROW = {
   ai_limits: '{"fixtureLimit":2}',
   tvbox_epg_template: '',
   tvbox_logo_template: '',
+  merged_into: null,
 };
 
 /* ---------------- 公共捕获与断言 helper ---------------- */
@@ -602,8 +619,8 @@ test('Q1 insertResource：INSERT SQL 字面量、参数绑定顺序与落库行�
     calls.map((call) => call.sql),
     [INSERT_SQL, SELECT_ALL_SQL],
   );
-  assert.equal(calls[0].runArgs.length, 44, 'INSERT 参数槽位总数');
-  assertArgsFrozen(calls[0].runArgs, EXPECTED_INSERT_ARGS, [12, 13, 42, 43]);
+  assert.equal(calls[0].runArgs.length, 45, 'INSERT 参数槽位总数');
+  assertArgsFrozen(calls[0].runArgs, EXPECTED_INSERT_ARGS, [12, 13, 43, 44]);
   const row = rawRow(inserted.id);
   assert.deepEqual(normalizeRow(row), EXPECTED_INSERT_ROW);
   assert.equal(row.revision, 1);
@@ -616,7 +633,7 @@ test('Q1 insertResource：INSERT SQL 字面量、参数绑定顺序与落库行�
 
 /* ---------------- Q2 ---------------- */
 
-test('Q2a updateResource 普通路径：语句序列恰为 [主 UPDATE, SELECT *]，参数全槽快照', () => {
+test('Q2a updateResource 普通路径：未提交 models 时先取旧 ai_models，再主 UPDATE + SELECT *', () => {
   const id = insertUpdateFixture('s49q-normal');
   let updated;
   const calls = captureResourceStatements(() => {
@@ -624,11 +641,12 @@ test('Q2a updateResource 普通路径：语句序列恰为 [主 UPDATE, SELECT *
   });
   assert.deepEqual(
     calls.map((call) => call.sql),
-    [UPDATE_SQL, SELECT_ALL_SQL],
+    [PRESERVE_SELECTS[3], UPDATE_SQL, SELECT_ALL_SQL],
   );
-  assert.equal(calls[0].runArgs.length, 42, '主 UPDATE 参数槽位总数');
-  assertArgsFrozen(calls[0].runArgs, EXPECTED_NORMAL_ARGS, [40], [41]);
-  assert.equal(calls[0].runArgs[41], id, '末槽绑定 id');
+  assert.deepEqual(calls[0].getArgs, [id]);
+  assert.equal(calls[1].runArgs.length, 43, '主 UPDATE 参数槽位总数');
+  assertArgsFrozen(calls[1].runArgs, EXPECTED_NORMAL_ARGS, [41], [42]);
+  assert.equal(calls[1].runArgs[42], id, '末槽绑定 id');
   const row = rawRow(id);
   assert.deepEqual(normalizeRow(row), EXPECTED_NORMAL_ROW);
   assert.equal(row.revision, 2, 'revision 由 SQL 表达式自增');
@@ -645,9 +663,9 @@ test('Q2b updateResource 保留路径：四个保留 SELECT 先于主 UPDATE，�
     [...PRESERVE_SELECTS, UPDATE_SQL, SELECT_ALL_SQL],
   );
   for (const select of calls.slice(0, 4)) assert.deepEqual(select.getArgs, [id]);
-  assert.equal(calls[4].runArgs.length, 42);
-  assertArgsFrozen(calls[4].runArgs, EXPECTED_PRESERVE_ARGS, [40], [41]);
-  assert.equal(calls[4].runArgs[41], id);
+  assert.equal(calls[4].runArgs.length, 43);
+  assertArgsFrozen(calls[4].runArgs, EXPECTED_PRESERVE_ARGS, [41], [42]);
+  assert.equal(calls[4].runArgs[42], id);
   const row = rawRow(id);
   assert.deepEqual(normalizeRow(row), EXPECTED_PRESERVE_ROW);
   assert.equal(row.revision, 2);
@@ -713,7 +731,9 @@ function insertBrokenFixture(slug) {
   }).id;
 }
 
-const DEFAULT_ANTHROPIC_ENDPOINTS = [{ type: 'anthropic', path: '/v1/messages', method: 'POST' }];
+const DEFAULT_ANTHROPIC_ENDPOINTS = [
+  { name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' },
+];
 const DISABLED_BUDGET = {
   enabled: false,
   dailyTokens: null,

@@ -5,6 +5,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { Database } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -448,6 +449,19 @@ async function createResource(key, modelType, model, endpoints, extraAi = {}) {
   return created.json.resource;
 }
 
+/* 行/资源级 typeConfig 已冻结：新保存不再写资源级 TTS 配置；这里直接写旧列模拟升级前 TTS 资源。 */
+function setLegacyTypeConfig(key, typeConfig) {
+  const database = new Database(path.join(dataDir, 'subdeck.db'));
+  try {
+    database.exec('PRAGMA busy_timeout = 5000');
+    database
+      .prepare('UPDATE resources SET ai_type_config = ? WHERE id = ?')
+      .run(JSON.stringify(typeConfig), ids[key]);
+  } finally {
+    database.close();
+  }
+}
+
 async function createNonChatResources() {
   await createResource('embedding', 'embedding', 'embedding-model', [
     { type: 'embeddings', path: '/v1/embeddings', method: 'POST' },
@@ -455,16 +469,17 @@ async function createNonChatResources() {
   await createResource('rerank', 'rerank', 'rerank-model', [
     { type: 'jina-rerank', path: '/v1/rerank', method: 'POST' },
   ]);
-  await createResource(
-    'tts',
-    'tts',
-    'tts-model',
-    [{ type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
-    { typeConfig: { provider: 'openai', defaultVoice: 'alloy' } }
-  );
-  await createResource('asr', 'asr', 'asr-model', [
-    { type: 'audio-transcription', path: '/v1/audio/transcriptions', method: 'POST' },
+  await createResource('tts', 'tts', 'tts-model', [
+    { type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' },
   ]);
+  setLegacyTypeConfig('tts', { provider: 'openai', defaultVoice: 'alloy' });
+  await createResource(
+    'asr',
+    'asr',
+    'asr-model',
+    [{ type: 'audio-transcription', path: '/v1/audio/transcriptions', method: 'POST' }],
+    { models: [{ model: 'asr-model', mappings: ['asr-model', 'asr-public'], type: 'asr' }] },
+  );
   await createResource('image', 'image', 'image-model', [
     { type: 'image-generation', path: '/v1/images/generations', method: 'POST' },
   ]);
@@ -477,20 +492,14 @@ async function createNonChatResources() {
   await createResource('chat', 'chat', 'chat-model', [
     { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
   ]);
-  await createResource(
-    'azure',
-    'tts',
-    'azure-deploy',
-    [{ type: 'audio-speech', path: '/openai/deployments/azure-deploy/audio/speech', method: 'POST' }],
-    { typeConfig: { provider: 'azure', defaultVoice: 'alloy' } }
-  );
-  await createResource(
-    'azureslow',
-    'tts',
-    'azure-slow',
-    [{ type: 'audio-speech', path: '/openai/deployments/azure-slow/audio/speech', method: 'POST' }],
-    { typeConfig: { provider: 'azure', defaultVoice: 'alloy' } }
-  );
+  await createResource('azure', 'tts', 'azure-deploy', [
+    { type: 'audio-speech', path: '/openai/deployments/azure-deploy/audio/speech', method: 'POST' },
+  ]);
+  setLegacyTypeConfig('azure', { provider: 'azure', defaultVoice: 'alloy' });
+  await createResource('azureslow', 'tts', 'azure-slow', [
+    { type: 'audio-speech', path: '/openai/deployments/azure-slow/audio/speech', method: 'POST' },
+  ]);
+  setLegacyTypeConfig('azureslow', { provider: 'azure', defaultVoice: 'alloy' });
 }
 
 async function createNonChatVolcResource() {
@@ -511,18 +520,18 @@ async function createNonChatVolcResource() {
         allowPrivate: true,
         apiKey: 'appid-test|token-test',
         endpoints: [{ type: 'audio-speech', path: '/api/v1/tts', method: 'POST' }],
-        typeConfig: {
-          provider: 'volcengine-v1',
-          defaultVoice: 'zh_male_custom_bigtts',
-          format: 'mp3',
-          sampleRate: 24000,
-          cluster: 'volcano_tts',
-        },
       },
     },
   });
   assert.equal(volcTts.response.status, 201, volcTts.text);
   ids.volcTts = volcTts.json.resource.id;
+  setLegacyTypeConfig('volcTts', {
+    provider: 'volcengine-v1',
+    defaultVoice: 'zh_male_custom_bigtts',
+    format: 'mp3',
+    sampleRate: 24000,
+    cluster: 'volcano_tts',
+  });
 }
 
 async function createNonChatAggregates() {
@@ -734,14 +743,14 @@ test('ASR：first 策略把客户端 model 改写为选中上游模型，重复 
   const wav = buildWav(1);
   const rewritten = await gateway('nonchat-speech', '/v1/audio/transcriptions', {
     headers: auth,
-    rawBody: buildMultipartAudio(wav, 'attacker-supplied-model'),
+    rawBody: buildMultipartAudio(wav, 'asr-public'),
     contentType: `multipart/form-data; boundary=${BOUNDARY}`,
   });
   assert.equal(rewritten.response.status, 200, rewritten.text);
   assert.equal(mock.requests.length, baseline + 1);
   const upstream = mock.requests.at(-1);
   assert.match(upstream.headers['content-type'], new RegExp(`boundary=${BOUNDARY}`));
-  assert.ok(!upstream.rawBody.includes(Buffer.from('attacker-supplied-model')));
+  assert.ok(!upstream.rawBody.includes(Buffer.from('asr-public')));
   const modelPart = upstream.rawBody.indexOf(Buffer.from('name="model"'));
   assert.ok(modelPart > 0);
   const valueStart = upstream.rawBody.indexOf('\r\n\r\n', modelPart) + 4;
@@ -770,7 +779,7 @@ test('ASR：HTTP 层头块歧义不能绕过 model 改写，省略 model 时由�
   const attacked = buildRawMultipart([
     {
       headers: ['Content-Disposition: form-data; name="model"', 'X-Note: filename="evil"'],
-      body: 'attacker-supplied-model',
+      body: 'asr-public',
     },
     filePart,
   ]);
@@ -783,7 +792,7 @@ test('ASR：HTTP 层头块歧义不能绕过 model 改写，省略 model 时由�
   assert.equal(mock.requests.length, baseline + 1);
   const upstream = mock.requests.at(-1);
   assert.equal(upstreamModelValue(upstream.rawBody), 'asr-model');
-  assert.ok(!upstream.rawBody.includes(Buffer.from('attacker-supplied-model')));
+  assert.ok(!upstream.rawBody.includes(Buffer.from('asr-public')));
   assert.ok(upstream.rawBody.includes(AUDIO_MARKER));
 
   const injected = buildRawMultipart([
@@ -894,7 +903,7 @@ async function runAsrCanonicalContentTypeCase(rawWith) {
     '上游必须收到重建后的 canonical Content-Type'
   );
   assert.equal(upstreamModelValue(upstream.rawBody), 'asr-model');
-  assert.ok(!upstream.rawBody.includes(Buffer.from('attacker-supplied-model')));
+  assert.ok(!upstream.rawBody.includes(Buffer.from('asr-public')));
   assert.ok(upstream.rawBody.includes(AUDIO_MARKER));
 }
 
@@ -904,7 +913,7 @@ test('ASR：Content-Type 歧义 400/415，body 与 boundary 不匹配 400，合�
     Buffer.concat([
       Buffer.from(preamble),
       Buffer.from(
-        `--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\nattacker-supplied-model\r\n`
+        `--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\nasr-public\r\n`
       ),
       Buffer.from(
         `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="sample.wav"\r\nContent-Type: audio/wav\r\n\r\n`

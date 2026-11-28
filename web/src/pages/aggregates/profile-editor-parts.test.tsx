@@ -43,8 +43,7 @@ describe('整包固定保存条 portal', () => {
     expect(bar.className).toContain(
       'lg:bottom-[calc(var(--layout-footer)+env(safe-area-inset-bottom))]',
     );
-    expect(bar.className).toContain('lg:left-[var(--layout-rail)]');
-    expect(bar.className).toContain('xl:left-[var(--layout-sidebar)]');
+    expect(bar.className).toContain('lg:left-[var(--layout-shell)]');
     expect(bar.className, '不提高层级掩盖包含块问题').not.toContain('z-[var(--z-footer)]');
     expect(screen.getByText(/所有修改已保存/)).toBeTruthy();
     expect(screen.getByText(/订阅 1 · 规则集 0 · 策略组 1/)).toBeTruthy();

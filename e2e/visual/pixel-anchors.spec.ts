@@ -2,7 +2,8 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { gotoHash, loginApi, themeInitScript } from '../helpers/e2e-helpers';
 
 /*
- * S5-4 像素锚点（视觉回归最小锚点）：2 页 × 2 视口 × 2 主题 = 8 张入库基线。
+ * S5-4 像素锚点（视觉回归最小锚点）：2 页 × 2 视口 × 2 主题 = 8 张入库基线；
+ * 另有 AI 聚合列表 4 张（ai-aggregates-anchors.spec.ts），共 12 张（02-ui §10.2）。
  *
  * 口径（01-requirements §4.1–§4.5 / docs/coding-standards.md §24.3）：
  * - viewport 截图（fullPage: false），视口严格 1280×800 / 390×844，CSS 像素（PNG 尺寸=视口）。
@@ -76,10 +77,6 @@ async function prepareLogin(page: Page, theme: Theme, viewport: Viewport): Promi
     return document.activeElement?.tagName ?? '';
   });
   expect(['INPUT', 'TEXTAREA', 'SELECT'], '截图时不应聚焦输入框').not.toContain(activeTag);
-  await expect(
-    page.locator('[data-sd-particle-state="off"]'),
-    'reduced-motion 下粒子效果已关闭',
-  ).toHaveCount(1);
   const masks: Locator[] = [];
   for (const mask of LOGIN_MASKS) {
     const locator = page.locator(mask.selector);
@@ -108,7 +105,7 @@ async function prepareSettings(page: Page, theme: Theme, viewport: Viewport): Pr
   // RouteEffects 导航后约 400ms 显示顶部进度条；等它移除，避免截图随机包含/遗漏。
   await expect(page.locator('.sd-route-progress')).toHaveCount(0);
   await expectStableFrame(page, theme, viewport);
-  // ≥1024 时 settings-pane 是内部滚动容器，单独回顶并断言。
+  // ≥1200 时 settings-pane 是内部滚动容器，单独回顶并断言。
   await page.evaluate(() => {
     const pane = document.querySelector('[data-testid="settings-pane"]');
     if (pane instanceof HTMLElement) pane.scrollTop = 0;

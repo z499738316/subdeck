@@ -15,7 +15,7 @@ export const WIZARD_TABS: WizardTab[] = [
   { id: 'tvbox', label: 'TVBox', scenario: 'TVBox 影视配置' },
   { id: 'legado', label: 'Legado', scenario: '书源合集与阅读订阅' },
   { id: 'claude', label: 'Claude Code / CC Switch', scenario: 'AI 聚合网关' },
-  { id: 'opml', label: 'FreshRSS / AntennaPod', scenario: 'OPML 订阅清单' },
+  { id: 'opml', label: 'FreshRSS / AntennaPod', scenario: 'OPML 订阅' },
 ];
 
 export interface ClientGuideData {

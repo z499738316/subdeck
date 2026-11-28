@@ -11,6 +11,8 @@ import { previewBookSourceHealthAggregate } from '../../../book-source-checks.js
 import { previewTvboxAggregate } from '../../../tvbox-aggregates.js';
 import { buildProfileContent } from '../../../profile.js';
 import { HttpError } from '../../../errors.js';
+import { resolveAggregateTargets, resolveTargetRow } from '../../../shared/ai/aggregate-targets.js';
+import { buildFileAggregateContent } from './file-content.js';
 import { buildRulesAggregateContent } from './rules-content.js';
 import { buildAggregateConfig } from './generate.js';
 import { renderAggregateContent } from './yaml.js';
@@ -64,52 +66,61 @@ function previewBookSourceConfig(value, warnings, deps) {
   };
 }
 
-function previewAiModels(value, deps) {
-  const models = [];
-  const modelWeights = value.config.modelWeights || {};
-  for (const id of value.config.modelIds) {
-    const resource = findResourceById(id);
-    if (!resource || resource.kind !== 'ai_model') continue;
-    models.push({
+function previewAiTargets(value) {
+  const resolved = resolveAggregateTargets(value.config, findResourceById);
+  const targets = [];
+  for (const target of resolved.targets) {
+    const resource = findResourceById(target.resourceId);
+    const hit = resolveTargetRow(target, resource);
+    if (!hit.ok) continue;
+    targets.push({
       id: resource.id,
       name: resource.name,
-      model: resource.ai?.model || '',
+      // 上游名与对外名分开：编辑/预览面板据此展示目标与可用 model。
+      model: hit.row.model,
+      mappings: [...hit.row.mappings],
+      type: hit.row.effectiveType,
+      priority: target.priority,
+      weight: target.weight,
       protocol: resource.ai?.protocol || 'anthropic',
-      endpointTypes: (resource.ai?.endpoints || []).map((item) => item.type),
-      enabled: Boolean(resource.enabled),
+      endpointTypes: [
+        ...new Set((hit.row.effectiveEndpoints || []).map((endpoint) => endpoint.type)),
+      ],
+      enabled: Boolean(resource.enabled) && Boolean(hit.row.enabled),
       hasKey: Boolean(resource.ai?.hasKey),
       auth: resource.ai?.auth || 'auto',
-      // 权重不是密钥，可明文展示；缺省按 10，与读接口口径一致。
-      weight: modelWeights[String(resource.id)] ?? deps.DEFAULT_AI_MODEL_WEIGHT,
     });
   }
-  return models;
+  return { mode: resolved.mode, targets };
 }
 
 function previewAiConfig(value, warnings, deps, baseUrl) {
-  const models = previewAiModels(value, deps);
+  void deps;
+  const preview = previewAiTargets(value);
+  const models = preview.targets.flatMap((target) =>
+    target.mappings.map((mapping) => ({ ...target, model: mapping })),
+  );
   const gateway = `${String(baseUrl || '').replace(/\/+$/, '')}/cc/${value.slug}`;
   return {
     kind: 'ai',
     content: JSON.stringify(
       {
         gateway,
-        strategy: value.config.strategy,
-        failover: value.config.failover,
-        models,
+        mode: preview.mode,
+        targets: preview.targets,
       },
       null,
       2,
     ),
     contentType: 'application/json; charset=utf-8',
     stats: {
-      models: models.length,
-      enabledModels: models.filter((model) => model.enabled).length,
-      readyModels: models.filter(
-        (model) => model.enabled && (model.hasKey || model.auth === 'none'),
+      targets: preview.targets.length,
+      names: new Set(models.map((model) => model.model)).size,
+      healthy: preview.targets.filter(
+        (target) => target.enabled && (target.hasKey || target.auth === 'none'),
       ).length,
-      strategy: value.config.strategy,
-      failover: value.config.failover,
+      enabledTargets: preview.targets.filter((target) => target.enabled).length,
+      mode: preview.mode,
     },
     warnings,
   };
@@ -129,6 +140,29 @@ function previewProfileConfig(value, warnings, baseUrl) {
     warnings: [...warnings, ...generated.warnings],
     tokensMasked: true,
   };
+}
+
+function previewFileConfig(value, warnings) {
+  try {
+    const built = buildFileAggregateContent(value);
+    return {
+      kind: 'file',
+      content: built.content,
+      contentType: built.contentType,
+      stats: built.stats,
+      skipped: built.skipped,
+      warnings: built.partial ? [...warnings, '部分成员不可用，生成时会跳过'] : warnings,
+    };
+  } catch (err) {
+    return {
+      kind: 'file',
+      content: '',
+      contentType: 'text/plain; charset=utf-8',
+      stats: { format: value.config?.format || '', resources: 0, enabledResources: 0 },
+      skipped: [],
+      warnings: [...warnings, err?.message || '当前没有可用成员'],
+    };
+  }
 }
 
 async function previewSubstoreConfig(value, warnings, baseUrl, deps) {
@@ -152,7 +186,12 @@ export async function previewConfigFromInput(input, baseUrl, deps) {
     return previewBookSourceConfig(value, warnings, deps);
   }
   if (value.kind === 'tvbox') {
-    const preview = previewTvboxAggregate(value.config, baseUrl);
+    // 预览中的聚合 token 一律掩码；正式公开输出才使用完整 token（S-14）。
+    const previewAggregate = {
+      ...value,
+      accessToken: value.accessToken ? '****' : '',
+    };
+    const preview = previewTvboxAggregate(value.config, baseUrl, previewAggregate);
     return { kind: 'tvbox', ...preview, warnings: [...warnings, ...preview.warnings] };
   }
   if (value.kind === 'ai') {
@@ -160,6 +199,9 @@ export async function previewConfigFromInput(input, baseUrl, deps) {
   }
   if (value.kind === 'profile') {
     return previewProfileConfig(value, warnings, baseUrl);
+  }
+  if (value.kind === 'file') {
+    return previewFileConfig(value, warnings);
   }
   return previewSubstoreConfig(value, warnings, baseUrl, deps);
 }

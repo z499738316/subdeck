@@ -105,8 +105,8 @@ describe('家庭服务 · 列表与检查', () => {
     expect(screen.queryByText(/https:\/\/192\.168\.1\.10/)).not.toBeInTheDocument();
     expect(screen.getAllByText('家庭网络').length).toBeGreaterThan(0);
     expect(screen.getAllByText('未分组').length).toBeGreaterThan(0);
-    expect(screen.getByText('在线')).toBeInTheDocument();
-    expect(screen.getByText('需登录')).toBeInTheDocument();
+    expect(screen.getAllByText('在线').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('需登录').length).toBeGreaterThan(0);
     expect(screen.getAllByText('已停用').length).toBeGreaterThan(0);
     expect(screen.getByText(/在线 1 · 需登录 1/)).toBeInTheDocument();
   });

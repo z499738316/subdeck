@@ -5,7 +5,6 @@ import {
   RULE_TYPE_PROXY,
   computeStats,
   normalizeResourceInput,
-  resourcePublicPath,
 } from '../../../resources.js';
 import { parseTvboxJson, validateTvboxConfig } from '../../../tvbox.js';
 import {
@@ -287,7 +286,8 @@ function resourceSummaryStats(resource, stats) {
       endpoints: stats.endpointTypes,
       hasKey: stats.hasKey,
       auth: resource.ai?.auth || '',
-      allowPrivate: Boolean(resource.ai?.allowPrivate),
+      // AI 上游恒允许本机/局域网（2026-11-26 用户口径）；AI 工具自身公网抓取 SSRF 不变。
+      allowPrivate: true,
       baseUrlHost: safeHost(resource.ai?.baseUrl),
       thinkingPolicy: resource.ai?.thinkingPolicy || 'auto',
     };
@@ -308,7 +308,6 @@ function resourceListItem(row) {
     revision: resource.revision,
     description: clipText(resource.description, 120),
     bytes: stats.bytes,
-    publicPath: resource.kind === 'ai_model' ? '' : resourcePublicPath(resource),
     stats: resourceSummaryStats(resource, stats),
   };
   if (resource.sourceUrl) {
@@ -324,7 +323,8 @@ function resourceListItem(row) {
 
 export function toolListResources(args, ctx) {
   const kind = KINDS.includes(args.kind) ? args.kind : '';
-  const where = kind ? 'WHERE kind = ?' : '';
+  // 已合并进 AI 集群的旧资源只在归档列保留，资源列表/计数不再展示。
+  const where = kind ? 'WHERE merged_into IS NULL AND kind = ?' : 'WHERE merged_into IS NULL';
   const whereParams = kind ? [kind] : [];
   const total =
     Number(db.prepare(`SELECT COUNT(*) AS n FROM resources ${where}`).get(...whereParams)?.n) || 0;

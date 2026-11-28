@@ -40,7 +40,7 @@ function renderFieldLabel({
           </span>
         ) : null}
       </label>
-      {counter ? <span className="font-mono text-meta text-dim num">{counter}</span> : null}
+      {counter ? <span className="font-mono text-hint text-dim num">{counter}</span> : null}
     </div>
   );
 }
@@ -75,15 +75,15 @@ export function FormField({
   }
 
   return (
-    <div className={cn('flex min-w-0 flex-col gap-1', className)}>
+    <div className={cn('flex min-w-0 flex-col gap-2', className)}>
       {renderFieldLabel({ id, label, hideLabel, required, counter })}
       {control}
       {disabledReason ? (
-        <p id={hintId} className="text-meta text-warn">
+        <p id={hintId} className="text-hint text-warn">
           {disabledReason}
         </p>
       ) : hint ? (
-        <p id={hintId} className="text-meta text-muted">
+        <p id={hintId} className="text-hint text-dim">
           {hint}
         </p>
       ) : null}

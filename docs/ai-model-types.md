@@ -16,27 +16,27 @@ supersedes: []
 
 - **模型类型 `modelType`**：这个模型「做什么任务」。固定 8 类，创建后不可修改：
   `chat`、`embedding`、`rerank`、`tts`、`asr`、`image`、`video`、`moderation`。
-- **端点类型 `endpoints[].type`**：这个上游「说什么协议」。非对话类型只允许 1 条兼容端点；chat 保留 4 种对话端点并允许自定义路径。
-- 类型决定：端点候选、留空时的默认端点、`typeConfig` 表单、`capabilities` 白名单、默认计费单位、可加入的聚合场景。
+- **端点 `endpoints[]`**：这个上游「说什么协议」。端点属于模型行（`resources.ai_models[i].endpoints`），存储为 `{name, type, path, method}`；编辑器每行两列「名称 + 单行 JSON」，JSON 只含 `path`/`method`/可选 `type`，无预览/无独立 type 输入；内置预设自带 `type`（全量 11 种，按模型类型禁用不兼容项）。端点可选：留空表示未配置、按有效类型+协议自动使用默认端点；非空时非对话最多 1 条、chat ≤16 条。资源级 `ai_endpoints` 仅保留为旧数据读取回退与保存镜像（首启用行有效端点），界面不再单独配置。
+- 类型只决定：端点兼容矩阵、默认端点与默认计费单位；能力（capabilities）与行 `typeConfig` 已冻结移除，旧字段仅后端读取回退，不展示/不写新值。
 
-### 1.1 类型、能力与默认单位
+### 1.1 类型与默认单位
 
-| 类型 | 中文 | 允许能力（摘要） | 默认计费单位 | 聚合场景 |
-|---|---|---|---|---|
-| `chat` | 对话 / LLM | 13 项全部能力 | `tokens` | 对话 |
-| `embedding` | 向量 / Embedding | `text` | `tokens` | 向量 |
-| `rerank` | 重排 / Rerank | `text` | `tokens` | 重排 |
-| `tts` | 语音合成 | `text`、`audio_out`、`voice_clone` | `characters` | 语音 |
-| `asr` | 语音识别 | `audio_in`、`text` | `audio_seconds` | 语音 |
-| `image` | 图像生成 | `text`、`image_out` | `images` | 图像 |
-| `video` | 视频生成 | `text`、`image_out`、`video_out` | `video_seconds` | 视频 |
-| `moderation` | 内容审核 | `text` | `tokens` | 审核 |
+| 类型 | 中文 | 默认计费单位 |
+|---|---|---|
+| `chat` | 对话 / LLM | `tokens` |
+| `embedding` | 向量 / Embedding | `tokens` |
+| `rerank` | 重排 / Rerank | `tokens` |
+| `tts` | 语音合成 | `characters` |
+| `asr` | 语音识别 | `audio_seconds` |
+| `image` | 图像生成 | `images` |
+| `video` | 视频生成 | `video_seconds` |
+| `moderation` | 内容审核 | `tokens` |
 
-能力共 13 项：`text`、`vision`、`audio_in`、`video_in`、`audio_out`、`image_out`、`video_out`、`tool_call`、`json`、`stream`、`reasoning`、`search`、`voice_clone`。「多模态」是根据输入/输出模态计算出的展示标签，不是持久化字段。能力只用于展示、回显、审计与聚合筛选，不参与路由或请求改写。
+模型行只保留 `type`（8 类之一）；旧 `capabilities`/行 `typeConfig` 不再读写、不参与路由/端点/聚合/计费。公开 `/v1/models`、`/info` 的 `capabilities` 字段保留但恒为 `[]`，避免旧客户端解析失败。
 
 ### 1.2 端点兼容矩阵
 
-| 类型 | 默认端点 | 允许端点 |
+| 类型 | 默认端点（`name` 取内置短名） | 允许端点 |
 |---|---|---|
 | `chat` | `anthropic` | `openai`、`openai-response`、`openai-response-compact`、`anthropic` |
 | `embedding` | `embeddings` | `embeddings` |
@@ -47,21 +47,26 @@ supersedes: []
 | `video` | `openai-video` | `openai-video` |
 | `moderation` | `moderation` | `moderation` |
 
-非对话类型出现第二条端点、端点类型不兼容、能力不属于该类型，保存时拒绝并指向具体字段；不会静默过滤后保存成功。
+端点可选：空数组=未配置，网关/测试连接/卡片摘要按该模型有效类型与资源 protocol 自动使用上表默认端点（与 new-api 常规渠道一致）；非空时 chat ≤16 条、非对话恰好 1 条；`name` 必填且模型内唯一（区分大小写）；`path` 必须是安全 `/...` 路径（以 `/` 开头，禁止协议/主机/userinfo/空白/控制字符/`..`/查询串，不要求标准后缀）；`method` 只允许 GET/POST（缺省 POST）；`type` 解析顺序为 **JSON 显式 type > path 后缀推导 > 拒绝并要求补 type**，显式/推导 type 必须合法且与模型类型兼容、模型内唯一（不区分大小写）。非法输入保存时拒绝并指向具体字段（`ai.models.<i>.endpoints.<j>.<field>`）；同一资源内不同行允许相同端点类型/路径。旧端点缺 `name` 时读取/迁移按内置类型短名补齐；path 可推导时保存以推导值为准，无法推导时需在 JSON 补 `type`。
 
-## 2. 聚合场景
+旧单模型资源升级时启动迁移把资源级 `ai_endpoints` 复制到首模型行（幂等、不覆盖已有行端点、不阻塞启动）；网关按命中模型行自己的端点选择；行端点为空的模型统一回退：旧数据先取资源级兼容子集，再回退该类型默认端点（新数据空端点同样适用，空数组原样保存/读取）。旧代码仍可读取 `ai_model` / `ai_endpoints` 镜像回滚。
 
-聚合配置新增 `scene`，固定 7 个：`chat`（对话）、`embedding`（向量）、`rerank`（重排）、`speech`（语音）、`image`（图像）、`video`（视频）、`moderation`（审核）。
+## 2. AI 聚合目标
 
-- 旧聚合读取为 `chat`；新聚合默认 `chat`。
-- 场景只接受兼容类型的模型：对话 = chat，向量 = embedding，重排 = rerank，语音 = tts + asr，图像 / 视频 / 审核各自对应。
-- UI 过滤模型选择器并置灰不兼容项；绕过 UI 提交会被服务端拒绝。
-- 语音场景同时接受 tts 与 asr：`/v1/audio/speech` 只命中 tts，`/v1/audio/transcriptions` 只命中 asr。
-- 场景内没有兼容模型时显示空态，不显示空白下拉。
+AI 聚合 `config = { mode, targets[], budget? }`：
+
+- `mode`：`primary_backup`（主备）或 `regular`（常规）；创建后可在编辑器中切换，切换保留 targets。
+- `targets[] = { resourceId, model, type, priority, weight }`：指向具体模型行；`model` 是上游模型名，`type` 是 8 类之一；目标身份 `resourceId + model + type` 在聚合内唯一且必须唯一定位模型行。
+- `priority` / `weight` 为 1–100 整数，默认 10；**priority 数字越大越优先**；weight 只在常规模式的同 priority 层参与。主备模式不使用 weight（界面隐藏、值保留）。
+- 目标池覆盖全部模型类型；一个聚合地址按客户端 `model` 与入站接口选行，不再有「类型/默认筛选」。旧配置中的 `scene` 只兼容读取（缺失或任意值等价 all，不参与校验/路由/公开输出），新保存不写 `scene`。
+
+路由按入站路径决定类型：`/v1/messages`、`/v1/chat/completions`、`/v1/responses*`、`count_tokens` = chat；`embeddings` = embedding；`rerank` = rerank；`audio/speech` = tts；`audio/transcriptions` = asr；`images/generations` = image；`videos*` = video；`moderations` = moderation。一个 `/cc/<slug>` 可同时包含多类目标。
+
+客户端 `model` 在所有模式下都精确匹配目标行的 mappings（trim、区分大小写），未命中返回 404；不带 `model` 的入站（协议允许时）使用该类型全部兼容目标。资源停用、行停用、无可用密钥、冷却中或端点不兼容的目标会被排除；该类型没有目标返回 404，有目标但全部不可用返回 503。主备按 priority 降序、同 priority 按 `targets[]` 顺序尝试；常规按 priority 降序分层、同层按权重比例不放回抽样。
 
 ## 3. 公开网关入口
 
-非对话入口统一使用 `POST` + `Authorization: Bearer $SUBDECK_KEY`，直通上游并保留上游状态码与响应体（JSON 或二进制）；客户端 `model` 在 `normal` 策略下按名称匹配，`first` / `weighted` 忽略。错误方法返回 405 + `Allow: POST, OPTIONS`；`OPTIONS` 204；未知路径 JSON 404。
+非对话入口统一使用 `POST` + `Authorization: Bearer $SUBDECK_KEY`，直通上游并保留上游状态码与响应体（JSON 或二进制）；客户端 `model` 在所有模式下按目标行 mappings 精确匹配，未命中返回 404。错误方法返回 405 + `Allow: POST, OPTIONS`；`OPTIONS` 204；未知路径 JSON 404。
 
 | 入口 | 类型 | 说明 |
 |---|---|---|
@@ -73,11 +78,11 @@ supersedes: []
 | `/v1/videos` | video | 创建任务；响应中的 `url` / `content_url` / `video_url` 改写为 Sub-Deck 下载地址 |
 | `/v1/moderations` | moderation | JSON 原样透传；`usage.prompt_tokens` 入账 |
 
-鉴权、停用、预算与 SSRF 检查在触达上游前完成：未鉴权 401 + `WWW-Authenticate`；模型未启用 / 无可用上游 404；预算硬限额 429 + `ai_budget_exceeded` + `Retry-After`。上游 3xx 不跟随，映射 502；私网地址需显式开启「允许访问本机与局域网」。
+鉴权、停用、聚合预算与上游 URL 检查在触达上游前完成：未鉴权 401 + `WWW-Authenticate`；模型未启用 / 无可用上游 404；预算硬限额 429 + `ai_budget_exceeded` + `Retry-After`。上游 3xx 不跟随，映射 502；AI 上游目标地址恒允许本机/局域网（`allowPrivate` 恒 true，UI 不提供开关，2026-11-26 用户口径），仍只接受 http/https 且禁止 userinfo。
 
 ### 3.1 视频三段式与 HMAC ID
 
-- 创建：`POST /v1/videos` 成功后返回 `id = sdv1.<base64url(payload)>.<base64url(sig)>`。`payload` 含资源 ID `r`、上游任务 ID `u`、签发时间 `t`；签名密钥由 `secret.key` 派生并截断，使用 HMAC-SHA256。
+- 创建：`POST /v1/videos` 成功后返回 `id = sdv1.<base64url(payload)>.<base64url(sig)>`。`payload` 含资源 ID `r`、上游任务 ID `u`、签发时间 `t`、命中模型行 `m` 与创建时的对外名 `n`；签名密钥由 `secret.key` 派生并截断，使用 HMAC-SHA256。查询/下载从签名取映射名写日志（旧签名无 `n` 回退 `mappings[0]`），上游名不变。
 - 查询：`GET /v1/videos/{id}`；下载：`GET /v1/videos/{id}/content`。
 - 只接受 `GET`；`HEAD` 返回 405 + `Allow: GET, OPTIONS`；不支持 `Range`。
 - 下载流式转发，不缓存、不落盘，单次上限 512MB；保留上游 `content-type`。
@@ -101,6 +106,8 @@ supersedes: []
 ## 4. 按单位计量与计费
 
 ### 4.1 模式与单位
+
+计费只属于模型行：`ai_models[i].pricing` 可选，`configured === true` 才生效；缺省 / `{}` / `configured !== true` 视为**未计费**（仍记录请求与单位用量，不产生费用）。没有集群默认计费、没有继承；资源级 `ai_pricing_*` 仅保留旧数据/回滚读取，不参与新模型计价。计费模式、单价与计费单位都按**命中模型行**解析。
 
 `per_unit` 仅对非对话类型开放；chat 继续使用 `usage` / `per_request` / `expression`，提交 `per_unit` 会被拒绝。
 
@@ -156,7 +163,9 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
   - embedding / rerank / moderation 的 tokens 模式；
   - 非 token 类型在预算编辑器中隐藏 token 输入，已保存的 token 限额保留但不参与拦截 / 告警；
   - `per_request`、`expression`、非 tokens 的 `per_unit` 不参与 token 预算。
-- 硬限额 `block` 返回 429；`warn` 只告警不拒绝；全局执行关闭后只计数不拦截。
+- 资源级预算自 P1a 1a 起停止配置与执行：`GET /api/resources/:id/ai-budget` 只读保留旧值，`PUT` 返回 400；UI 不提供资源级预算入口，网关不按资源预算拦截。
+- 模型级预算 `ai_models[i].budget` 本轮只保存/回读/版本/审计，**不执行**；`ai_usage_counters` 结构不变。
+- 聚合预算继续执行：硬限额 429、`warn` 只告警、全局执行开关不变。
 
 ### 4.6 统计与报表
 
@@ -165,17 +174,53 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
 - 统计页新增独立「按单位用量（非对话模型）」卡片与 10 列明细表（渠道、模型、类型、字符、音频秒、图片、视频秒、请求、估算·未知、预估费用），支持按渠道 · 模型筛选；原有 Token 表保持 10 列与旧汇总不变。
 - 单位用量只统计非对话推理 `POST` 且 2xx 的记录；GET 查询 / 下载、非 2xx、`stream_error` 不计入。
 
+### 4.7 模型级计费（无集群默认）
+
+- 行 `pricing` 只允许 `mode`、`unit`、`unitSize`、`unitPrice`、`input`、`output`、`cacheWrite`、`cacheRead`、`request`、`multiplier`、`configured`、`expression` 12 个键；未知键丢弃。
+- `configured === true`：使用行内值，缺省按行有效类型补齐（`mode=usage`、单位按类型默认、价格 0、倍率 1）；`configured !== true`：未计费，行内旧值原样保留但不生效。
+- 计费单位：只按行有效类型；行 `unit` 为空/不兼容时取类型默认单位（chat/embedding/rerank/moderation→tokens；tts→characters；asr→audio_seconds；image→images；video→video_seconds）。
+- 保存校验按行有效类型执行：chat 不能 `per_unit`、单位必须与该行类型兼容、`unitSize` 为正整数、价格/倍率范围与表达式语法同资源级；错误路径 `ai.models.<i>.pricing.<field>`。
+- 计费、日志费用回算、统计与预算判定都使用命中行的有效 pricing；`ai_usage_counters` 仍是集群/聚合级汇总，**不新增 model 维度**，费用为各命中模型费用之和。
+- 读取视图只返回存储的原始行 `pricing`（没有则不返回），不写回默认值；公开 `/v1/models`、`/info` 不暴露价格字段。
+- 旧资源级 `configured=true` 的 pricing 在启动迁移与旧单模型保存时复制到迁移行（行覆盖优先），旧单模型费用与升级前一致；新 UI 不再写资源级计费。
+
+### 4.8 上游密钥有序列表
+
+- `ai_upstream_keys` 是唯一密钥列表（含原 `resources.ai_key` 迁移的第一行）；按 `sort ASC, id ASC` 展示与选择，**第一个启用密钥优先**；无默认密钥、无权重、无 rotate/first 策略。
+- 启动迁移：`ai_key` 非空且表中无相同明文时插入第一行「密钥 1」并顺延既有 `sort`；按明文比对幂等，`ai_key` 保留供回滚读取。
+- 支持启用/禁用、上移/下移（`PUT /api/resources/:id/ai-upstream-keys/order`，body `{ids}` 必须覆盖全部密钥）、新增/编辑/删除；上限 10；`auth=auto` 时最后一个启用密钥禁止禁用/删除（400）。
+- 失败只进入短期冷却（401/403 300s、429 30s、5xx/超时 15s），不自动禁用；单请求最多尝试 3 个；全部冷却/无启用密钥时跳过该模型。其他 4xx 不冷却密钥。
+- 密钥仍加密存储，列表只返回掩码；测试连接/FetchModels 使用第一个启用密钥。
+
+### 4.9 FetchModels
+
+- `POST /api/ai/models/fetch`（仅登录管理端）：按当前草稿 `baseUrl`/`auth` 与提交 `apiKey` 或第一个启用密钥，`GET {baseUrl}/v1/models`（base 以 `/v1` 结尾不重复）；只读，不写资源/用量/计费，不跟随重定向，`allowPrivate` 恒 true。
+- 响应从 `data[].id`（兼容顶层数组）读取，去重/trim；401/403、非 JSON、网络/超时、缺 baseUrl/密钥返回可读错误。UI 勾选后只新增 `model=id,mappings=[id],type=chat,endpoints=[]`，端点/类型需手动补。
+
+### 4.10 同 base URL 资源合并（2.6.0 一次性）
+
+- 启动迁移 `ai_base_url_merge_v1` 在发布口径转换之后执行；按规范化 base URL（trim、去末尾 `/`、host 小写，`https://host` 与 `https://host/` 同组）分组，组内 >1 才合并；单资源与无效 URL 不动。
+- 新资源名称 `AI 集群 · <host>`，slug 由 host 派生并在资源/聚合命名空间内查重；`enabled` 取组内任一，`description` 记录合并资源数。
+- 模型行按 `model + 有效类型` 去重：mappings 取并集、端点优先第一条非空、pricing 优先第一条已配置、enabled 为任一行；每行写显式 `type`。不同上游模型的同名 mapping（含跨类型）按资源内唯一保留第一处并记录，不改名。
+- 密钥池：组内 `ai_upstream_keys` 按旧资源 id、旧 sort/id 排序，按 `key_cipher` 去重后写入新资源，`sort` 从 1 递增，保留 enabled/weight/冷却等列语义；`resources.ai_key` 镜像第一把密文。
+- 旧资源写 `merged_into = 新资源 id` 归档，不物理删除；资源列表/计数与 AI 工具列表隐藏归档行，按 id 的详情/版本历史仍可读。
+- 所有 `kind='ai'` 聚合的 `config.targets` 直接重映射旧 resourceId→新 id，按 `(resourceId, model, type)` 去重并保留 max priority / max weight；`mode`/`budget`/旧 `modelIds/strategy/failover/modelWeights` 原样保留。
+- 全部写入同一事务；失败回滚且不写 marker，下次启动重试；二次启动零变化。备份沿用发布口径转换在同一次启动中生成的备份，不重复大备份。
+
 ## 5. 资源字段与版本快照
 
-资源增量列：`ai_model_type`、`ai_capabilities`、`ai_type_config`、`ai_limits`、`ai_billing_unit`、`ai_billing_unit_size`、`ai_billing_unit_price`。
+`ai_models` 每项：`{model(上游名), mappings(原始/对外名数组≥1，资源内唯一，默认[model]), enabled, type, endpoints:[{name,type,path,method}], pricing?, budget?}`；无 `upstream`/`capabilities`/行 `typeConfig`。资源级 `ai_model_type`/`ai_capabilities`/`ai_type_config`/`ai_limits`/`ai_pricing_*`/`ai_budget`/`ai_key_strategy` 列保留为旧数据回退；`ai_upstream_keys.sort` 列保留。
 
-- 1.32.2 旧资源启动时幂等回填为 `chat` / `[]` / `{}` / `{}`，旧 ID、名称、端点、Key、计费、预算与聚合不变；迁移失败不阻塞启动（损坏 JSON 按 chat / 空能力读取）。
-- 版本快照包含 4 个类型字段与 `unit` / `unitSize` / `unitPrice`；恢复旧快照时缺字段按 `chat` / 空能力 / 默认单位处理，不报错。
-- 审计详情使用中文字段标签，不包含 Key、媒体字节或声纹。
+- 旧资源启动迁移：旧条目 `{model:逻辑名, upstream}` → `{model: upstream||逻辑名, mappings:[逻辑名], ...}`；空列用 `ai_model` 回填单行单映射；旧资源级端点复制到首行并补 `name`；旧资源级 `configured=true` 价格复制到迁移行；`ai_model` 镜像=首启用行首映射、`ai_endpoints` 镜像=首启用行端点；连续两次启动结果一致。
+- 版本快照的 `ai.models[]` 含 `model/mappings/enabled/type/endpoints(name)/pricing?/budget?`；恢复旧快照按同一迁移规则转换并复制旧价，无 budget 补空；恢复新快照不丢映射/行价/预算；模型改名/单行多映射变化都会出现在 diff。
+- 模型预算随模型行保存/回读/版本/审计；本轮不执行，缺失/空=未配置。
+- `ai_upstream_keys.sort` 只在首次加列时按 `id ASC` 回填，重启不重置；旧代码回滚后忽略 `sort` 与行 `pricing`（按资源级计费/首映射单模型）。
+- 审计详情使用中文字段标签，不包含 Key、媒体字节或声纹；模型摘要显示「上游名 → 对外名」与行端点类型、行价/未计费，不出现行能力/行 typeConfig/上游映射旧字段。
 
 ## 6. 兼容与回滚
 
-- 旧公开链接、旧 6 个对话入口、`/v1/models` 旧字段、`/info`、旧计费、旧预算、旧聚合与旧快照保持兼容；chat 资源计费返回形状与 1.32.2 一致。
+- 旧公开链接、旧 6 个对话入口、`/v1/models` 旧字段、`/info`、旧计费、旧聚合与旧快照保持兼容；chat 资源计费返回形状与 1.32.2 一致。
+- 旧密钥回滚：2.5.14 仍只读 `resources.ai_key` 单模型；有序列表/多映射不生效。资源级预算旧值可读但新版本不配置/不执行。
 - 视频旧前缀 ID 未上线使用，本期直接 404，不提供迁移。
 - 所有 schema 变更均为增量列、幂等；回滚到 1.32.2 时新列保留但不读取，旧对话能力继续可用；非对话入口与按单位计费在旧版本不可用。
 - 无新增运行时依赖；默认自动化测试不访问真实外网或真实付费上游。

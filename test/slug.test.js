@@ -76,7 +76,7 @@ test('RESERVED_SLUGS 与方案 §7.2 一致且被冻结', () => {
   assert.deepEqual([...RESERVED_SLUGS].sort(), [...DEFAULT_RESERVED_SLUGS].sort());
 });
 
-test('SLUG_PREFIXES 固定 16 个前缀、顺序稳定且被冻结', () => {
+test('SLUG_PREFIXES 固定 17 个前缀、顺序稳定且被冻结', () => {
   assert.equal(Object.isFrozen(SLUG_PREFIXES), true);
   assert.deepEqual(
     [...SLUG_PREFIXES],
@@ -97,9 +97,11 @@ test('SLUG_PREFIXES 固定 16 个前缀、顺序稳定且被冻结', () => {
       'mcp',
       'mcp-agg',
       'status',
+      // 文件聚合（OPML/raw）使用独立前缀，避免命中旧 opml-*/raw-* 资源 slug。
+      'file',
     ],
   );
-  assert.equal(SLUG_PREFIXES.length, 16);
+  assert.equal(SLUG_PREFIXES.length, 17);
 });
 
 test('isReservedSlug：精确匹配保留字', () => {

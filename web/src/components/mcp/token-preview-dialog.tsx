@@ -36,7 +36,7 @@ export function TokenPreviewDialog({ open, onOpenChange, token }: TokenPreviewDi
   const tools = (query.data?.tools as PreviewTool[] | undefined) ?? [];
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="md" data-testid="dialog-mcp-token-preview">
+      <DialogContent size="md" className="max-w-[640px]" data-testid="dialog-mcp-token-preview">
         <DialogHeader>
           <DialogTitle>Token 可见工具</DialogTitle>
           <DialogDescription>

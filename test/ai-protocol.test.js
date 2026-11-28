@@ -1088,10 +1088,10 @@ test('buildCountTokensEndpointPath 从 Anthropic Messages 路径派生', () => {
 
 test('defaultAiEndpoints、aiEndpointProtocol 与 findAiEndpoint 兼容旧协议字段', () => {
   assert.deepEqual(defaultAiEndpoints('anthropic'), [
-    { type: 'anthropic', path: '/v1/messages', method: 'POST' },
+    { name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' },
   ]);
   assert.deepEqual(defaultAiEndpoints('openai'), [
-    { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+    { name: 'Chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' },
   ]);
 
   const mixed = [
@@ -1104,6 +1104,7 @@ test('defaultAiEndpoints、aiEndpointProtocol 与 findAiEndpoint 兼容旧协议
 
   const ai = { protocol: 'openai' };
   assert.deepEqual(findAiEndpoint(ai, 'openai'), {
+    name: 'Chat',
     type: 'openai',
     path: '/v1/chat/completions',
     method: 'POST',

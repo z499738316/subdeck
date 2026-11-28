@@ -31,20 +31,33 @@ export function ErrorState({
       role="alert"
       className={cn(
         'flex flex-col items-center justify-center rounded-lg border border-danger/40 bg-danger-soft text-center',
-        compact ? 'gap-1 px-4 py-5' : 'gap-2 px-6 py-10',
+        compact ? 'gap-1 px-4 py-5' : 'gap-3 px-6 py-10',
         className,
       )}
     >
-      <AlertTriangle aria-hidden className={cn('text-danger', compact ? 'size-5' : 'size-7')} />
-      <h3 className={cn('font-semibold text-text', compact ? 'text-body' : 'text-title-sm')}>
+      <span
+        aria-hidden
+        className={cn(
+          'flex items-center justify-center rounded-md border border-danger/30 bg-surface text-danger',
+          compact ? 'size-8' : 'size-12',
+        )}
+      >
+        <AlertTriangle className={compact ? 'size-4' : 'size-6'} />
+      </span>
+      <h3 className={cn('font-semibold text-text', compact ? 'text-body' : 'text-xl')}>
         {finalTitle}
       </h3>
       <p className={cn('max-w-[560px] text-muted', compact ? 'text-meta' : 'text-body')}>
         {finalMessage}
       </p>
       {!noRetry && onRetry ? (
-        <Button variant="secondary" size={compact ? 'sm' : 'md'} onClick={onRetry} className="mt-1">
-          <RefreshCw aria-hidden className="size-3.5" />
+        <Button
+          variant="secondary"
+          size={compact ? 'sm' : 'md'}
+          onClick={onRetry}
+          className={compact ? 'mt-1' : 'mt-1 h-10 max-lg:h-11'}
+        >
+          <RefreshCw aria-hidden className="size-4" />
           {retryLabel}
         </Button>
       ) : null}

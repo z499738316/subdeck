@@ -31,7 +31,6 @@ function makeResource(partial: Partial<Resource> & { id: number; kind: ResourceK
     revision: 1,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
-    publicPath: '/raw/x.txt',
     stats: {},
     ...partial,
   };

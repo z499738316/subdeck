@@ -52,8 +52,8 @@ const pageGroups = [
 async function seedAccessLog(): Promise<void> {
   // 造一条真实访问记录，确保移动端卡片/表格有数据行可验证。
   await api.get(
-    `/rules/proxy/${fixtures.ruleProxy.slug}.list?token=${encodeURIComponent(
-      fixtures.ruleProxy.accessToken,
+    `/rules/proxy/${fixtures.aggRules.slug}.list?token=${encodeURIComponent(
+      fixtures.aggRules.accessToken,
     )}`,
   );
 }
@@ -61,6 +61,8 @@ async function seedAccessLog(): Promise<void> {
 async function assertMobileShell(page: Page): Promise<void> {
   const mobileNav = page.locator('nav[aria-label="移动主导航"]');
   await expect(mobileNav).toBeVisible();
+  const navHeight = await mobileNav.evaluate((element) => element.getBoundingClientRect().height);
+  expect(navHeight, '移动底栏高度 64').toBeCloseTo(64, 0);
   const links = mobileNav.getByRole('link');
   await expect(links).toHaveCount(6);
   for (const link of await links.all()) {
@@ -71,13 +73,18 @@ async function assertMobileShell(page: Page): Promise<void> {
       expect(box.width, '触控宽度应 >= 40').toBeGreaterThanOrEqual(40);
     }
   }
-  // P8-R2 02 §2.2.2：底栏留白移到壳内层，main 只保留页面级 16px。
+  // 2.6.0：底栏留白在壳根节点（footer 静态块之后的 padding），内容区不再重复。
+  const rootPaddingBottom = await page.evaluate(() => {
+    const root = document.querySelector('#root > div');
+    return root ? getComputedStyle(root).paddingBottom : '0px';
+  });
+  expect(Number.parseFloat(rootPaddingBottom), '壳根节点应给底栏留出空间').toBeGreaterThanOrEqual(
+    63.5,
+  );
   const shellPaddingBottom = await page
     .getByTestId('shell-content')
     .evaluate((element) => getComputedStyle(element).paddingBottom);
-  expect(Number.parseFloat(shellPaddingBottom), '壳内层应给底栏留出空间').toBeGreaterThanOrEqual(
-    60,
-  );
+  expect(Number.parseFloat(shellPaddingBottom), '移动内容区不重复底栏留白').toBeLessThanOrEqual(1);
   // F-A 补充：移动底栏按真实路由高亮，当前一级项恰好 1 个 aria-current="page"。
   await expect(mobileNav.locator('a[aria-current="page"]'), '移动底栏应恰好 1 项高亮').toHaveCount(
     1,
@@ -91,7 +98,7 @@ async function assertDesktopShell(page: Page): Promise<void> {
     .locator('aside')
     .first()
     .evaluate((element) => element.getBoundingClientRect().width);
-  expect(asideWidth, '900 断点应显示 72px 图标轨').toBeGreaterThanOrEqual(70);
+  expect(asideWidth, '900 断点应显示 76px 图标轨').toBeCloseTo(76, 0);
 }
 
 async function assertLogsRegion(page: Page, width: number): Promise<void> {
@@ -114,9 +121,15 @@ async function assertNewResourceDialog(
   page: Page,
   viewport: { width: number; height: number },
 ): Promise<void> {
+  // 类型页的按钮直接打开本类型创建，不再出现资源类型选择器。
+  await gotoHash(page, '#/rules');
+  await expect(page.getByTestId('page-resources')).toBeVisible();
   await page.getByTestId('action-new-resource').click();
   const dialog = page.getByTestId('dialog-new-resource');
   await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('新建规则');
+  await expect(dialog.getByTestId('field-kind')).toHaveCount(0);
+  await expect(dialog.getByTestId('field-ruleType-proxy')).toBeVisible();
   const box = await dialog.boundingBox();
   expect(box).not.toBeNull();
   if (box) {

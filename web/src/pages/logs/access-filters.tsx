@@ -5,6 +5,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { PageToolbar } from '@/components/common/page-toolbar';
 import { SearchInput } from '@/components/common/search-input';
 import {
   ACCESS_KIND_OPTIONS,
@@ -126,6 +127,7 @@ export interface AccessFiltersProps {
   stream: boolean;
   comboItems: AiAccessChannel[];
   activeCount: number;
+  total?: number;
   onRange: (value: AccessRange) => void;
   onKind: (value: string) => void;
   onStatus: (value: string) => void;
@@ -144,6 +146,7 @@ export function AccessFilters({
   stream,
   comboItems,
   activeCount,
+  total,
   onRange,
   onKind,
   onStatus,
@@ -154,10 +157,13 @@ export function AccessFilters({
 }: AccessFiltersProps) {
   const isAi = kind === 'ai';
   return (
-    <div className="flex flex-col gap-2" data-testid="access-filters">
-      <div className="flex flex-wrap items-center gap-2">
+    <PageToolbar ariaLabel="访问日志筛选" className="flex-col items-stretch md:flex-col">
+      <div className="flex flex-wrap items-center gap-2" data-testid="access-filters">
         <RangeChips value={range} options={ACCESS_RANGES} onChange={onRange} />
         <span className="text-meta text-dim">范围 {rangeLabel(range)}</span>
+        {typeof total === 'number' ? (
+          <span className="text-meta text-muted">结果 {total} 条</span>
+        ) : null}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <FilterSelect
@@ -183,6 +189,6 @@ export function AccessFilters({
         ) : null}
         {accessSearchClear({ q, activeCount, onQuery, onClear })}
       </div>
-    </div>
+    </PageToolbar>
   );
 }

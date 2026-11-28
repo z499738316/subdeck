@@ -115,17 +115,17 @@ test('统一结构：无变化时 changes 为空、摘要为无字段变化', ()
 test('URL 与订阅来源掩码：去掉账号、查询、片段，疑似 token 路径段替换', () => {
   assert.equal(
     maskUrl('https://user:pass@example.com:8443/path/to/list?token=abc#frag'),
-    'https://example.com:8443/path/to/list'
+    'https://example.com:8443/path/to/list',
   );
   const tokenPath = 'a'.repeat(32);
   assert.equal(
     maskUrl(`https://example.com/rules/${tokenPath}/list`),
-    'https://example.com/rules/***/list'
+    'https://example.com/rules/***/list',
   );
   assert.equal(maskUrl('file:///etc/passwd'), '');
   assert.equal(
     maskHostList('https://a.example/sub?token=one\nhttps://b.example:8443/x\nhttps://a.example/y'),
-    'a.example、b.example:8443'
+    'a.example、b.example:8443',
   );
   assert.equal(maskHostList('not-a-url'), '');
 });
@@ -192,10 +192,14 @@ function assertAiKeyUnchangedAudit() {
       hasKey: true,
     },
   });
-  const detail = resourceUpdateAudit(before, { ...before }, {
-    aiKeyStatus: '',
-    aiKeyChanged: true,
-  });
+  const detail = resourceUpdateAudit(
+    before,
+    { ...before },
+    {
+      aiKeyStatus: '',
+      aiKeyChanged: true,
+    },
+  );
   assert.equal(changeOf(detail, 'ai.apiKey'), undefined);
   assert.deepEqual(detail.changes, []);
   assert.equal(detail.aiKeyChanged, true, '旧版 aiKeyChanged 保留请求语义');
@@ -214,7 +218,7 @@ function assertAiPricingAuditChanges(before) {
         pricing: { ...before.ai.pricing, input: 2.5, request: 0.75 },
       },
     },
-    { aiKeyStatus: 'updated', aiKeyChanged: true }
+    { aiKeyStatus: 'updated', aiKeyChanged: true },
   );
   assert.equal(changeOf(aiChanged, 'ai.model').from, 'm');
   assert.equal(changeOf(aiChanged, 'ai.model').to, 'new-model');
@@ -233,7 +237,7 @@ function assertAiPricingAuditChanges(before) {
       kind: 'ai_model',
       content: '',
       ai: { ...before.ai, pricing: { ...before.ai.pricing, request: 0.75 } },
-    })
+    }),
   );
   assert.equal(changeOf(aiSnapshot, 'ai.pricing.request').label, '每次请求价格');
   assert.equal(changeOf(aiSnapshot, 'ai.pricing.request').to, 0.75);
@@ -243,7 +247,7 @@ function assertSettingsNoChangeAudit() {
   const settings = settingsUpdateAudit(
     { publicBaseUrl: 'https://same.example.com' },
     { publicBaseUrl: 'https://same.example.com' },
-    { input: { publicBaseUrl: 'https://same.example.com' } }
+    { input: { publicBaseUrl: 'https://same.example.com' } },
   );
   assert.deepEqual(settings.changes, []);
 }
@@ -304,10 +308,7 @@ function assertPricingModeAudit(before, after) {
 
   const snapshot = resourceCreateAudit(after);
   assert.equal(changeOf(snapshot, 'ai.pricing.mode').to, '表达式');
-  assert.equal(
-    changeOf(snapshot, 'ai.pricing.expression').to,
-    'tier("peak", fixed(0.01))'
-  );
+  assert.equal(changeOf(snapshot, 'ai.pricing.expression').to, 'tier("peak", fixed(0.01))');
 
   const duplicate = resourceDuplicateAudit({ ...after, id: 2, name: '副本' }, after);
   assert.equal(changeOf(duplicate, 'ai.pricing.mode').to, '表达式');
@@ -323,7 +324,7 @@ function assertLongExpressionAudit(aiPricing) {
       kind: 'ai_model',
       content: '',
       ai: aiPricing({ mode: 'expression', expression: longExpression }),
-    })
+    }),
   );
   assert.ok(Buffer.byteLength(JSON.stringify(longDetail), 'utf8') <= AUDIT_DETAIL_MAX);
   assert.equal(changeOf(longDetail, 'ai.pricing.mode').to, '表达式');
@@ -376,10 +377,7 @@ function assertLegacyAuthSnapshot() {
   const rows = listAuditLogs({ pageSize: 10, range: 'all' });
   const stored = rows.items.find((row) => row.targetName === '历史鉴权记录');
   assert.ok(stored, '历史审计记录应可读取');
-  assert.equal(
-    stored.detail.changes.find((entry) => entry.field === 'ai.auth').to,
-    'bearer'
-  );
+  assert.equal(stored.detail.changes.find((entry) => entry.field === 'ai.auth').to, 'bearer');
   return legacy;
 }
 
@@ -437,7 +435,7 @@ test('书源请求头只记录键名/状态，绝不记录 header 值', () => {
       kind: 'legado_book_source',
       content: JSON.stringify([{ name: '源', header: JSON.stringify({ 'X-New': 'v' }) }]),
     }),
-    { version: versionFor('x') }
+    { version: versionFor('x') },
   );
   const keys = changeOf(renamed, 'bookSourceHeaders');
   assert.equal(keys.type, 'headers');
@@ -467,7 +465,7 @@ test('资源创建/删除/复制/导入/恢复/同步生成快照与安全摘要
   const copy = resourceDuplicateAudit(
     resource({ id: 9, name: '旧名称 副本', slug: 'old-slug-copy' }),
     item,
-    { version: versionFor(item.content, 1) }
+    { version: versionFor(item.content, 1) },
   );
   assert.equal(copy.snapshot, true);
   assert.equal(copy.copiedFrom, 1);
@@ -475,7 +473,7 @@ test('资源创建/删除/复制/导入/恢复/同步生成快照与安全摘要
 
   const imported = resourceImportAudit(
     { kind: 'rules', ruleType: 'proxy', bytes: 1234 },
-    { sourceUrl: 'https://import.example.com/list?token=IMPORT_SECRET' }
+    { sourceUrl: 'https://import.example.com/list?token=IMPORT_SECRET' },
   );
   assert.equal(imported.kind, 'rules');
   assert.equal(imported.rule_type, 'proxy');
@@ -486,7 +484,7 @@ test('资源创建/删除/复制/导入/恢复/同步生成快照与安全摘要
   const restored = resourceRestoreAudit(
     resource({ content: 'before' }),
     resource({ content: 'after', enabled: false }),
-    { version: { ...versionFor('after', 3), restoredFromVersionNo: 1 } }
+    { version: { ...versionFor('after', 3), restoredFromVersionNo: 1 } },
   );
   assert.equal(restored.targetVersionNo, 1);
   assert.equal(restored.newVersionNo, 3);
@@ -495,7 +493,7 @@ test('资源创建/删除/复制/导入/恢复/同步生成快照与安全摘要
   const synced = resourceSyncAudit(
     resource({ sourceUrl: 'https://sync.example.com/a?token=SYNC_SECRET' }),
     resource({ content: 'synced', sourceUrl: 'https://sync.example.com/a?token=SYNC_SECRET' }),
-    { version: versionFor('synced', 4) }
+    { version: versionFor('synced', 4) },
   );
   assert.equal(synced.changed, true);
   assert.equal(synced.content.sourceHost, 'sync.example.com');
@@ -621,6 +619,20 @@ function seedAuditAiModelC() {
   return modelC;
 }
 
+function aiTarget(resource, model, priority, weight) {
+  return {
+    resourceId: resource.id,
+    model,
+    type: 'chat',
+    priority,
+    weight,
+  };
+}
+
+function aiTargetLabel(resource, model, priority, weight) {
+  return `${resource.name} · ${model} · 对话 · 优先级 ${priority} / 权重 ${weight}`;
+}
+
 function buildAiAggregateAuditBefore(modelA, modelB) {
   const before = {
     id: 21,
@@ -630,10 +642,12 @@ function buildAiAggregateAuditBefore(modelA, modelB) {
     enabled: true,
     accessToken: 'AI_AGG_TOKEN_SECRET',
     config: {
-      modelIds: [modelA.id, modelB.id],
-      strategy: 'first',
-      failover: true,
-      modelWeights: { [modelA.id]: 30, [modelB.id]: 10 },
+      mode: 'primary_backup',
+      targets: [
+        aiTarget(modelA, 'audit-model-a', 100, 30),
+        aiTarget(modelB, 'audit-model-b', 99, 10),
+      ],
+      scene: 'all',
       apiKey: 'CONFIG_API_KEY_SECRET',
       baseUrl: 'https://secret-upstream.example/v1?token=SECRET',
     },
@@ -644,12 +658,26 @@ function buildAiAggregateAuditBefore(modelA, modelB) {
 function assertAiAggregateCreateAudit(before) {
   const created = aggregateCreateAudit(before);
   assertValidDetail(created);
-  const createdWeights = changesOf(created, 'config.modelWeights');
-  assert.equal(createdWeights.length, 2);
-  assert.ok(createdWeights.some((entry) => entry.label === '模型权重 · 审计模型 A' && entry.to === 30));
-  assert.ok(createdWeights.some((entry) => entry.label === '模型权重 · 审计模型 B' && entry.to === 10));
-  // 权重不是密钥，明文记录；配置里的密钥和上游地址不能进入明细。
-  assert.ok(JSON.stringify(created).includes('"to":30'));
+  const mode = changeOf(created, 'config.mode');
+  assert.equal(mode.to, '主备');
+  assert.equal(changesOf(created, 'config.scene').length, 0, '旧 scene 不输出审计字段');
+  const targets = changeOf(created, 'config.targets');
+  assert.ok(targets, '新 config 必须记录目标快照');
+  assert.equal(targets.label, 'AI 目标');
+  assert.equal(targets.to, 2);
+  assert.deepEqual(targets.added, [
+    aiTargetLabel(assertAiModelName(before, 0), 'audit-model-a', 100, 30),
+    aiTargetLabel(assertAiModelName(before, 1), 'audit-model-b', 99, 10),
+  ]);
+  // 新 config 不输出旧键字段。
+  for (const field of [
+    'config.modelIds',
+    'config.strategy',
+    'config.failover',
+    'config.modelWeights',
+  ]) {
+    assert.equal(changesOf(created, field).length, 0, field);
+  }
   const createdText = JSON.stringify(created);
   assert.ok(!createdText.includes('CONFIG_API_KEY_SECRET'));
   assert.ok(!createdText.includes('AI_AGG_TOKEN_SECRET'));
@@ -657,55 +685,83 @@ function assertAiAggregateCreateAudit(before) {
   assert.ok(!createdText.includes('SECRET'));
 }
 
+function assertAiModelName(before, index) {
+  const resourceId = before.config.targets[index].resourceId;
+  return { id: resourceId, name: index === 0 ? '审计模型 A' : '审计模型 B' };
+}
+
 function assertAiAggregateUpdateAudit(before, modelA, modelC) {
   const after = {
     ...before,
     config: {
-      modelIds: [modelA.id, modelC.id],
-      strategy: 'weighted',
-      failover: false,
-      modelWeights: { [modelA.id]: 50, [modelC.id]: 10 },
+      mode: 'regular',
+      targets: [
+        aiTarget(modelA, 'audit-model-a', 10, 50),
+        aiTarget(modelC, 'audit-model-c', 10, 10),
+      ],
+      scene: 'embedding',
     },
   };
   const updated = aggregateUpdateAudit(before, after);
   assertValidDetail(updated);
-  const updatedWeights = changesOf(updated, 'config.modelWeights');
-  assert.equal(updatedWeights.length, 3);
-  const byLabel = new Map(updatedWeights.map((entry) => [entry.label, entry]));
-  assert.equal(byLabel.get('模型权重 · 审计模型 A').from, 30);
-  assert.equal(byLabel.get('模型权重 · 审计模型 A').to, 50);
-  assert.equal(byLabel.get('模型权重 · 审计模型 B').from, 10);
-  assert.equal(byLabel.get('模型权重 · 审计模型 B').to, undefined);
-  assert.equal(byLabel.get('模型权重 · 审计模型 C').from, undefined);
-  assert.equal(byLabel.get('模型权重 · 审计模型 C').to, 10);
-  const strategy = changeOf(updated, 'config.strategy');
-  assert.equal(strategy.from, 'first');
-  assert.equal(strategy.to, 'weighted');
-  assert.equal(changeOf(updated, 'config.failover').to, false);
+  assert.deepEqual(
+    { from: changeOf(updated, 'config.mode').from, to: changeOf(updated, 'config.mode').to },
+    { from: '主备', to: '常规' },
+  );
+  assert.equal(changesOf(updated, 'config.scene').length, 0, '旧 scene 不输出审计字段');
+  const targets = changeOf(updated, 'config.targets');
+  assert.equal(targets.from, 2);
+  assert.equal(targets.to, 2);
+  assert.deepEqual(targets.added, [
+    aiTargetLabel({ id: modelA.id, name: '审计模型 A' }, 'audit-model-a', 10, 50),
+    aiTargetLabel({ id: modelC.id, name: '审计模型 C' }, 'audit-model-c', 10, 10),
+  ]);
+  assert.deepEqual(targets.removed, [
+    aiTargetLabel({ id: modelA.id, name: '审计模型 A' }, 'audit-model-a', 100, 30),
+    aiTargetLabel(
+      { id: before.config.targets[1].resourceId, name: '审计模型 B' },
+      'audit-model-b',
+      99,
+      10,
+    ),
+  ]);
+  // 新 config 不输出旧键字段。
+  for (const field of [
+    'config.modelIds',
+    'config.strategy',
+    'config.failover',
+    'config.modelWeights',
+  ]) {
+    assert.equal(changesOf(updated, field).length, 0, field);
+  }
   assert.ok(!JSON.stringify(updated).includes('CONFIG_API_KEY_SECRET'));
 }
 
 function assertAiAggregateDeleteAndLegacyAudit(before, modelA) {
   const deleted = aggregateDeleteAudit(before);
-  const deletedWeights = changesOf(deleted, 'config.modelWeights');
-  assert.equal(deletedWeights.length, 2);
-  assert.ok(deletedWeights.every((entry) => entry.from >= 1 && entry.from <= 100));
+  assert.equal(changeOf(deleted, 'config.mode').from, '主备');
+  const deletedTargets = changeOf(deleted, 'config.targets');
+  assert.equal(deletedTargets.from, 2);
+  assert.ok(deletedTargets.removed.some((label) => label.includes('audit-model-a')));
 
-  // 旧数据缺少 modelWeights：快照按默认 10 记录。
+  // 旧数据只有 modelIds/strategy：仍输出旧键（带“旧配置”后缀）与默认权重 10。
   const legacy = {
     ...before,
     config: { modelIds: [modelA.id], strategy: 'random', failover: true },
   };
   const legacyCreated = aggregateCreateAudit(legacy);
+  assert.equal(changesOf(legacyCreated, 'config.targets').length, 0);
+  assert.equal(changeOf(legacyCreated, 'config.mode').to, '主备');
+  assert.equal(changeOf(legacyCreated, 'config.strategy').to, 'random');
+  assert.equal(changeOf(legacyCreated, 'config.strategy').label, '切换策略（旧配置）');
   const legacyWeights = changesOf(legacyCreated, 'config.modelWeights');
   assert.equal(legacyWeights.length, 1);
-  assert.equal(legacyWeights[0].label, '模型权重 · 审计模型 A');
+  assert.equal(legacyWeights[0].label, '模型权重（旧配置） · 审计模型 A');
   assert.equal(legacyWeights[0].to, 10);
-  assert.equal(changeOf(legacyCreated, 'config.strategy').to, 'random');
 }
 
 function assertAiAggregateWeightBudget(before) {
-  // 权重条目很多时仍按现有 8KB 预算裁剪，结构合法且不报错。
+  // 旧键权重条目很多时仍按现有 8KB 预算裁剪，结构合法且不报错。
   const manyIds = Array.from({ length: 400 }, (_, index) => 10000 + index);
   const many = aggregateCreateAudit({
     ...before,
@@ -787,7 +843,12 @@ function assertSubscriptionUpdateAudit(before, after) {
   assert.equal(detail.renamed, true);
   assert.equal(detail.accessTokenChanged, true);
   const serialized = JSON.stringify(detail);
-  for (const marker of ['SUB_URL_SECRET_ONE', 'SUB_URL_SECRET_TWO', 'UA_SECRET_ONE', 'SUBINFO_SECRET_ONE']) {
+  for (const marker of [
+    'SUB_URL_SECRET_ONE',
+    'SUB_URL_SECRET_TWO',
+    'UA_SECRET_ONE',
+    'SUBINFO_SECRET_ONE',
+  ]) {
     assert.ok(!serialized.includes(marker));
   }
 }
@@ -803,7 +864,7 @@ function assertSubscriptionCreateToggleDeleteAudit() {
       tag: ['a'],
       content: 'abc',
     },
-    { enabled: true, hasAccessToken: true }
+    { enabled: true, hasAccessToken: true },
   );
   assert.equal(created.snapshot, true);
   assert.equal(changeOf(created, 'sourceHost').to, 'create.example.com');
@@ -817,7 +878,7 @@ function assertSubscriptionCreateToggleDeleteAudit() {
 
   const deleted = subscriptionDeleteAudit(
     { name: '新订阅', source: 'remote', url: 'https://create.example.com/sub?token=DELETE_SECRET' },
-    { enabled: true, hasAccessToken: true }
+    { enabled: true, hasAccessToken: true },
   );
   assert.equal(deleted.snapshot, true);
   assert.equal(changeOf(deleted, 'accessToken').change, 'set');
@@ -928,12 +989,16 @@ test('系统设置旧值→新值、AI Key 仅状态、URL 掩码', () => {
   const cleared = settingsUpdateAudit(
     { ...after, aiApiKeySet: true },
     { ...after, aiApiKeySet: false },
-    { input: { aiApiKey: '' }, beforeApiKey: 'sk-OLD', afterApiKey: '' }
+    { input: { aiApiKey: '' }, beforeApiKey: 'sk-OLD', afterApiKey: '' },
   );
   assert.equal(changeOf(cleared, 'aiApiKey').change, 'cleared');
   assert.equal(cleared.aiKeyChanged, true);
 
-  const unchanged = settingsUpdateAudit(before, before, { input: { aiApiKey: 'sk-SAME' }, beforeApiKey: 'sk-SAME', afterApiKey: 'sk-SAME' });
+  const unchanged = settingsUpdateAudit(before, before, {
+    input: { aiApiKey: 'sk-SAME' },
+    beforeApiKey: 'sk-SAME',
+    afterApiKey: 'sk-SAME',
+  });
   assert.equal(changeOf(unchanged, 'aiApiKey'), undefined);
   assert.equal(unchanged.aiKeyChanged, true, '旧版 aiKeyChanged 保留请求语义');
 });
@@ -957,7 +1022,7 @@ function assertCheckKeyNormalization() {
         checkFlowThreshold: 90,
         checkExpireDays: 5,
       },
-    }
+    },
   );
   assertValidDetail(detail);
   const auto = changeOf(detail, 'checkAutoEnabled');
@@ -988,7 +1053,7 @@ function assertCanonicalAndPartialCheckKeys(before) {
   const canonical = settingsUpdateAudit(
     { checkAutoEnabled: true, checkIntervalHours: 6, checkFlowThreshold: 80, checkExpireDays: 7 },
     { checkAutoEnabled: false, checkIntervalHours: 24, checkFlowThreshold: 85, checkExpireDays: 3 },
-    { input: {} }
+    { input: {} },
   );
   assert.equal(changeOf(canonical, 'checkIntervalHours').to, 24);
 
@@ -998,10 +1063,17 @@ function assertCanonicalAndPartialCheckKeys(before) {
   assert.equal(unchanged.summary, '无字段变化');
 
   // 只有到期提醒天数变化时只写这一条。
-  const partial = settingsUpdateAudit(before, { ...before, expireDays: 3 }, {
-    input: { checkExpireDays: 3 },
-  });
-  assert.deepEqual(partial.changes.map((entry) => entry.field), ['checkExpireDays']);
+  const partial = settingsUpdateAudit(
+    before,
+    { ...before, expireDays: 3 },
+    {
+      input: { checkExpireDays: 3 },
+    },
+  );
+  assert.deepEqual(
+    partial.changes.map((entry) => entry.field),
+    ['checkExpireDays'],
+  );
 }
 
 test('订阅体检短键名在审计侧归一化为 check*，未变化不写条目', () => {

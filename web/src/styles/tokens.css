@@ -1,73 +1,73 @@
 /*
  * 订阅控制台设计 tokens — 全仓唯一来源。
- * 深色为 Graphite & Copper（默认）；2.3.0 浅色为「钢蓝冷雾」（Steel）。
+ * 深色 Graphite Cyan（默认，02-ui §15.2）；浅色 Steel Cyan（浅钢蓝画布 + 近白玻璃 + 深青主色）。
  * :root[data-theme="light"] 覆盖浅色，主题只有 light/dark 两套。
  * 组件/页面只能使用主题类或 var(--color-*)；除本文件与首屏兜底（theme.ts / theme-init / index.html）外禁止 hex。
  */
 :root {
   color-scheme: dark;
 
-  --color-bg: #0e1013;
-  --color-bg-grid: rgba(236, 238, 240, 0.035);
-  --color-surface: #15181c;
-  --color-surface-raised: #1c2025;
-  --color-surface-sunken: #090b0d;
-  --color-surface-hover: #22272d;
-  --color-surface-active: #2a3037;
-  --color-border: #717b86;
-  --color-border-strong: #8b95a2;
-  --color-border-control: #8b95a2;
-  --color-border-control-hover: #a3adba;
-  --color-text: #eceef0;
-  --color-text-soft: #c6cbd1;
-  --color-muted: #99a1aa;
-  --color-dim: #7d8590;
-  --color-accent: #e2915f;
-  --color-accent-fill: #e2915f;
-  --color-accent-strong: #f3b58f;
-  --color-on-accent: #1b120c;
+  --color-bg: #050913;
+  --color-bg-grid: rgba(80, 160, 220, 0.04);
+  --color-surface: #0a1524;
+  --color-surface-raised: #0e1c2e;
+  --color-surface-sunken: #040a12;
+  --color-surface-hover: #102338;
+  --color-surface-active: #163049;
+  --color-border: #223a58;
+  --color-border-strong: #3d5a7c;
+  --color-border-control: #56718f;
+  --color-border-control-hover: #7d97b3;
+  --color-text: #eff7ff;
+  --color-text-soft: #bdc9d9;
+  --color-muted: #8fa3bc;
+  --color-dim: #7a8fa8;
+  --color-accent: #35e4ff;
+  --color-accent-fill: #1fc8e6;
+  --color-accent-strong: #7defff;
+  --color-on-accent: #04161e;
   --color-on-danger: #1b120c;
-  --color-accent-soft: rgba(226, 145, 95, 0.12);
-  --color-accent-border: #9a6244;
-  --color-info: #7cb7e8;
+  --color-accent-soft: rgba(53, 228, 255, 0.12);
+  --color-accent-border: rgba(53, 228, 255, 0.34);
+  --color-info: #6cb6ff;
   --color-success: #63d29a;
   --color-warn: #efc25c;
   --color-danger: #f2777f;
   --color-danger-strong: #ff5c66;
-  --color-info-soft: rgba(124, 183, 232, 0.12);
+  --color-info-soft: rgba(108, 182, 255, 0.12);
   --color-success-soft: rgba(99, 210, 154, 0.12);
   --color-warn-soft: rgba(239, 194, 92, 0.12);
   --color-danger-soft: rgba(242, 119, 127, 0.12);
-  --color-focus: #f5b489;
-  --color-focus-on-accent: #1b120c;
-  --color-overlay: rgba(6, 7, 9, 0.78);
-  --color-selection: rgba(226, 145, 95, 0.3);
-  --color-code-bg: #0b0d10;
-  --color-code-text: #dde2e7;
-  --color-code-gutter: #7d8590;
-  --color-code-active: rgba(226, 145, 95, 0.07);
-  --color-scrollbar: #717b86;
-  --color-scrollbar-hover: #8b95a2;
-  --color-brand-bg: #14100d;
-  --color-brand-text: #f6efe8;
-  --color-brand-accent: #e2915f;
+  --color-focus: #7defff;
+  --color-focus-on-accent: #04161e;
+  --color-overlay: rgba(2, 6, 12, 0.82);
+  --color-selection: rgba(53, 228, 255, 0.26);
+  --color-code-bg: #03080f;
+  --color-code-text: #dce8f5;
+  --color-code-gutter: #6e829b;
+  --color-code-active: rgba(53, 228, 255, 0.07);
+  --color-scrollbar: #3d5a7c;
+  --color-scrollbar-hover: #58789c;
+  --color-brand-bg: #06101c;
+  --color-brand-text: #eaf9ff;
+  --color-brand-accent: #35e4ff;
 
-  --color-chart-1: #e2915f;
-  --color-chart-2: #7cb7e8;
+  --color-chart-1: #35e4ff;
+  --color-chart-2: #6c8cff;
   --color-chart-3: #63d29a;
-  --color-chart-4: #e8c46a;
+  --color-chart-4: #efc25c;
   --color-chart-5: #c9a2f5;
   --color-chart-6: #5fc9c0;
   --color-chart-7: #f08a8f;
   --color-chart-8: #a8b2bd;
-  --color-chart-grid: rgba(236, 238, 240, 0.08);
-  --color-chart-axis: #99a1aa;
-  --color-syntax-key: #f0a46f;
-  --color-syntax-string: #8fc7f0;
-  --color-syntax-number: #e8c46a;
+  --color-chart-grid: rgba(160, 190, 220, 0.1);
+  --color-chart-axis: #8fa3bc;
+  --color-syntax-key: #7dd3fc;
+  --color-syntax-string: #8fe3c0;
+  --color-syntax-number: #f2c46a;
   --color-syntax-literal: #c9a2f5;
-  --color-syntax-comment: #8a929c;
-  --color-syntax-punct: #c6cbd1;
+  --color-syntax-comment: #7a8fa8;
+  --color-syntax-punct: #bdc9d9;
 
   --font-sans:
     -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
@@ -75,24 +75,33 @@
   --font-mono:
     ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
 
-  --text-meta: 11px;
-  --text-meta-line: 1.35;
-  --text-label: 12px;
-  --text-label-line: 1.4;
-  --text-body: 13px;
-  --text-body-line: 1.55;
-  --text-body-lg: 14px;
-  --text-body-lg-line: 1.5;
-  --text-title-sm: 16px;
+  --text-meta: 13px;
+  --text-meta-line: 1.4;
+  --text-hint: 12px;
+  --text-hint-line: 1.4;
+  --text-label: 13px;
+  --text-label-line: 1.45;
+  --text-body: 15px;
+  --text-body-line: 1.6;
+  --text-body-lg: 16px;
+  --text-body-lg-line: 1.55;
+  --text-title-sm: 18px;
   --text-title-sm-line: 1.35;
-  --text-title: 20px;
+  --text-title: 22px;
   --text-title-line: 1.3;
-  --text-title-lg: 26px;
+  --text-title-lg: 30px;
   --text-title-lg-line: 1.2;
   --text-display: 32px;
   --text-display-line: 1.1;
-  --text-code: 12.5px;
-  --text-code-line: 1.55;
+  --text-code: 13px;
+  --text-code-line: 1.6;
+  /* 壳层导航/品牌（02-ui §15.3.1）。 */
+  --text-nav: 14px;
+  --text-nav-line: 1.3;
+  --text-nav-group: 11px;
+  --text-nav-group-line: 1.2;
+  --text-brand-sub: 10px;
+  --text-brand-sub-line: 1.2;
 
   --weight-regular: 400;
   --weight-medium: 500;
@@ -115,50 +124,85 @@
   --space-12: 48px;
   --space-16: 64px;
 
-  --radius-xs: 6px;
-  --radius-sm: 8px;
+  --radius-xs: 8px;
+  --radius-sm: 10px;
   --radius-md: 12px;
-  --radius-lg: 14px;
-  --radius-xl: 18px;
+  --radius-lg: 18px;
+  --radius-xl: 20px;
+  /* 壳层浮动菜单卡圆角（02-ui §15.3.1）。 */
+  --radius-shell: 16px;
   --radius-full: 999px;
 
-  --shadow-panel: inset 0 1px 0 rgba(236, 238, 240, 0.04), 0 1px 2px rgba(0, 0, 0, 0.36);
-  --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.46);
-  --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.6);
-  --shadow-inset: inset 0 1px 3px rgba(0, 0, 0, 0.4);
+  --shadow-panel: inset 0 1px 0 rgba(236, 245, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.45);
+  --shadow-card:
+    inset 0 1px 0 rgba(236, 245, 255, 0.05), 0 2px 6px rgba(0, 0, 0, 0.36),
+    0 16px 40px rgba(0, 0, 0, 0.26);
+  --shadow-card-hover:
+    inset 0 1px 0 rgba(236, 245, 255, 0.08), 0 8px 16px rgba(0, 0, 0, 0.4),
+    0 24px 56px rgba(0, 0, 0, 0.32);
+  --shadow-pop: 0 16px 40px rgba(0, 0, 0, 0.55);
+  --shadow-modal: 0 32px 88px rgba(0, 0, 0, 0.7);
+  --shadow-inset: inset 0 1px 3px rgba(0, 0, 0, 0.5);
+  /* 壳层材质（02-ui §15.2.3）：仅 chrome 使用玻璃。 */
+  --shadow-shell: 0 24px 80px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-panel-deep: 0 28px 80px rgba(0, 0, 0, 0.38);
 
   /*
-   * 2.4.0 列表卡片外框与场景头叠压（02-ui §1.1/§2.1）：
-   * 资源/聚合/MCP 三页共用；页面与卡组件不得自行写 16/24/232/240。
+   * 列表卡片几何（2.6.0 视觉升级）：自动高度 + 同行等高，只约束最小高与操作条。
+   * 资源/聚合/MCP 三页共用；页面与卡组件不得自行写 16/24/260/280。
+   * 旧固定高度 token（--sd-card-h/--sd-card-desc-h/--sd-band-overlap）已停止消费，
+   * 仅保留变量以兼容仍引用旧变量的样式，不在新代码中使用。
    */
-  --sd-band-overlap: 16px;
+  --sd-card-min-h: 260px;
+  --sd-card-pad: 16px;
+  --sd-card-gap: 16px;
+  --sd-card-actions-h: 48px;
   --sd-card-h: 232px;
-  --sd-card-pad: 12px;
   --sd-card-desc-h: 42px;
-  --sd-card-actions-h: 49px;
+  --sd-band-overlap: 16px;
 
   /*
-   * 场景/氛围变量（2.2.0 引入）：深色为默认，既有 --color-* 一行不改；
-   * 深色只保留 2.1.0 的铜光晕，其余氛围层透明，不跑特效。
+   * 场景/表面变量（02-ui §15.2.2–15.2.3）：
+   * 深色只保留静态青蓝光晕；粒子/聚光/沙尘全部 transparent，不跑特效。
    */
   --sd-border-soft: var(--color-border);
-  /* 登录卡等「柔和浮层卡」边框：浅色专用冷调柔边；深色沿用 --color-border（2.1.0 computed #717b86）。 */
   --sd-border-card: var(--color-border);
-  --sd-halo: rgba(226, 145, 95, 0.1);
-  --sd-glow: transparent;
+  --sd-halo: rgba(53, 228, 255, 0.1);
+  --sd-glow: rgba(48, 110, 255, 0.1);
   --sd-haze: transparent;
   --sd-sand: transparent;
-  --sd-scene-base: var(--color-bg);
-  --sd-scene-top: var(--color-bg);
+  --sd-scene-base: #050913;
+  --sd-scene-top: #0a1524;
   --sd-band: transparent;
-  --sd-band-strong: var(--color-surface-sunken);
-  --sd-sheen: transparent;
+  --sd-band-strong: #040a12;
+  --sd-sheen: rgba(255, 255, 255, 0.04);
   --sd-spotlight: transparent;
   --sd-particle: transparent;
+
+  --sd-shell-shadow: var(--shadow-shell);
+  --sd-shell-blur: 18px;
+  --sd-shell-solid: #08101e;
+  --sd-chrome-bg: rgba(5, 9, 19, 0.78);
+  --sd-chrome-border: rgba(76, 113, 158, 0.26);
+  --sd-chrome-blur: 12px;
+  --sd-chrome-solid: #060b15;
+  --sd-nav-active-bg: linear-gradient(100deg, rgba(26, 73, 98, 0.65), rgba(15, 29, 50, 0.68));
+  --sd-nav-active-border: rgba(53, 228, 255, 0.34);
+  --sd-nav-active-shadow: 0 12px 30px rgba(0, 0, 0, 0.24);
+  --sd-icon-bg: rgba(17, 30, 50, 0.92);
+  --sd-icon-border: rgba(115, 145, 190, 0.18);
+  --sd-panel-bg: linear-gradient(180deg, rgba(13, 29, 48, 0.94) 0%, rgba(7, 16, 28, 0.96) 100%);
+  --sd-panel-border: rgba(76, 113, 158, 0.3);
+  --sd-panel-shadow: var(--shadow-panel-deep);
+  --sd-panel-header-bg: rgba(14, 30, 50, 0.72);
+  --sd-inner-bg: rgba(9, 19, 34, 0.72);
+  --sd-inner-border: rgba(98, 125, 162, 0.18);
+  --sd-inner-radius: 10px;
 
   --z-sticky: 10;
   --z-footer: 15;
   --z-sidebar: 20;
+  --z-tabs: 25;
   --z-appbar: 30;
   --z-backdrop: 40;
   --z-sheet: 50;
@@ -167,7 +211,7 @@
   --z-toast: 80;
   --z-tooltip: 90;
 
-  /* 动效 token（02-ui §5.3）：一次性、只动 transform/opacity，无环境循环。 */
+  /* 动效 token（02-ui §2.7）：一次性、只动 transform/opacity，无环境循环。 */
   --duration-instant: 0ms;
   --duration-press: 100ms;
   --duration-fast: 120ms;
@@ -181,81 +225,112 @@
   --ease-exit: cubic-bezier(0.3, 0, 0.8, 0.15);
   --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
 
-  --layout-sidebar: 236px;
-  --layout-rail: 72px;
-  --layout-appbar: 52px;
-  --layout-bottomnav: 60px;
-  --layout-content-max: 1280px;
-  --layout-editor-max: 1680px;
-  --layout-prose: 760px;
-  --layout-gutter: 32px;
-  --layout-gutter-md: 24px;
+  --layout-sidebar: 260px;
+  --layout-rail: 76px;
+  --layout-appbar: 64px;
+  --layout-tabbar: 48px;
+  --layout-bottomnav: 64px;
+  --layout-content-max: 1600px;
+  --layout-editor-max: 1760px;
+  --layout-prose: 820px;
+  /* 02-ui §15.3.1：390–1440 统一 gutter 16；兼容别名同值。 */
+  --layout-gutter: 16px;
+  --layout-gutter-md: 16px;
   --layout-gutter-sm: 16px;
-  --layout-footer: 40px;
+  --layout-footer: 48px;
   --layout-footer-mobile: 56px;
-  /* Toast 底距：避开固定页脚，<900 再加底部导航与安全区（02-ui §2.5）。 */
+  /*
+   * 壳层几何：浮动菜单卡 inset + width + gap = 内容左偏移。
+   * <900 无卡（全部 0）；900–1199 恒 rail；≥1200 由 data-sidebar 切换展开/收起。
+   */
+  --layout-shell-inset: 0px;
+  --layout-shell-gap: 0px;
+  --layout-shell-width: 0px;
+  --layout-shell: calc(
+    var(--layout-shell-inset) + var(--layout-shell-width) + var(--layout-shell-gap)
+  );
+  --layout-shell-top: calc(var(--layout-appbar) + var(--layout-tabbar) + 16px);
+  --layout-shell-bottom: calc(var(--layout-footer) + 16px);
+  --layout-shell-radius: 16px;
+  --layout-shell-pad: 12px;
+  --layout-nav-item: 56px;
+  --layout-nav-icon: 34px;
+  --layout-brand-pill: 44px;
+  --layout-brand-pill-mobile: 36px;
+  --layout-tabs-pill: 40px;
+
+  /* 侧栏玻璃卡：文字/弱文字对实底 ≥4.5:1（02-ui §15.2.2）。 */
+  --color-sidebar-bg: rgba(8, 16, 30, 0.88);
+  --color-sidebar-border: rgba(115, 145, 190, 0.22);
+  --color-sidebar-text: #c9d6e5;
+  --color-sidebar-muted: #7b8ea6;
+  --color-sidebar-hover: rgba(120, 200, 255, 0.07);
+  --color-sidebar-active: rgba(20, 60, 85, 0.62);
+  --color-sidebar-active-text: #f2fcff;
+  --color-sidebar-accent: #35e4ff;
+  /* Toast 底距：避开固定页脚，<900 再加底部导航与安全区。 */
   --toast-offset: calc(
     var(--layout-footer-mobile) + var(--layout-bottomnav) + env(safe-area-inset-bottom) + 12px
   );
-  --layout-auth-card: 392px;
-  --layout-auth-card-setup: 420px;
-  --layout-auth-halo: 680px;
+  --layout-auth-card: 440px;
+  --layout-auth-card-setup: 480px;
+  --layout-auth-halo: 760px;
   --tap-min: 40px;
 
-  --control-sm: 28px;
-  --control-md: 34px;
-  --control-lg: 40px;
+  --control-sm: 32px;
+  --control-md: 36px;
+  --control-lg: 44px;
   --control-mobile: 44px;
 }
 
 :root[data-theme='light'] {
   color-scheme: light;
 
-  /* 2.3.0「钢蓝冷雾」：浅色全量 token；深色 :root 60 个 --color-* 一行不改。 */
-  --color-bg: #dfeaf6;
-  --color-bg-grid: rgba(64, 98, 132, 0.05);
-  --color-surface: #e9f1f9;
-  --color-surface-raised: #eef4fb;
-  --color-surface-sunken: #d4e2ef;
-  --color-surface-hover: #dbe8f5;
-  --color-surface-active: #d0dfee;
+  /* Steel Cyan：浅钢蓝画布 + 近白玻璃 + 深青主色；浅色不再深海军蓝侧栏。 */
+  --color-bg: #dbe8f2;
+  --color-bg-grid: rgba(30, 90, 130, 0.05);
+  --color-surface: #f0f8ff;
+  --color-surface-raised: #f5faff;
+  --color-surface-sunken: #cfe0ee;
+  --color-surface-hover: #e7f2fb;
+  --color-surface-active: #dbeaf6;
   --color-border: #647d94;
-  --color-border-strong: #c3d0dd;
+  --color-border-strong: #cbdde9;
   --color-border-control: #5d748b;
   --color-border-control-hover: #46596d;
-  --color-text: #17222e;
-  --color-text-soft: #2b3a4a;
-  --color-muted: #43566b;
-  --color-dim: #4b6176;
-  --color-accent: #1f5c96;
-  --color-accent-fill: #1f5c96;
-  --color-accent-strong: #174a7a;
-  --color-on-accent: #f4f9ff;
+  --color-text: #10222f;
+  --color-text-soft: #2a3f52;
+  --color-muted: #435a6e;
+  --color-dim: #445a6f;
+  --color-accent: #0a5f75;
+  --color-accent-fill: #0e7490;
+  --color-accent-strong: #074c5e;
+  --color-on-accent: #f2fdff;
   --color-on-danger: #f4f9ff;
-  --color-accent-soft: rgba(31, 92, 150, 0.09);
+  --color-accent-soft: rgba(10, 95, 117, 0.1);
   --color-accent-border: #4d7aa8;
-  --color-info: #0b6b70;
+  --color-info: #1d5f9e;
   --color-success: #176743;
   --color-warn: #7a5200;
   --color-danger: #ae1f2d;
   --color-danger-strong: #8d1622;
-  --color-info-soft: rgba(11, 107, 112, 0.1);
+  --color-info-soft: rgba(29, 95, 158, 0.1);
   --color-success-soft: rgba(23, 103, 67, 0.1);
   --color-warn-soft: rgba(122, 82, 0, 0.1);
   --color-danger-soft: rgba(174, 31, 45, 0.1);
-  --color-focus: #174a7a;
-  --color-focus-on-accent: #f4f9ff;
-  --color-overlay: rgba(16, 28, 42, 0.38);
-  --color-selection: rgba(31, 92, 150, 0.2);
-  --color-code-bg: #dde9f5;
-  --color-code-text: #17222e;
+  --color-focus: #0a5f75;
+  --color-focus-on-accent: #f2fdff;
+  --color-overlay: rgba(16, 36, 52, 0.4);
+  --color-selection: rgba(10, 95, 117, 0.18);
+  --color-code-bg: #e9f2fa;
+  --color-code-text: #10222f;
   --color-code-gutter: #4b6176;
-  --color-code-active: rgba(31, 92, 150, 0.07);
-  --color-scrollbar: #6b8199;
+  --color-code-active: rgba(10, 95, 117, 0.07);
+  --color-scrollbar: #5c738c;
   --color-scrollbar-hover: #4f657b;
-  --color-brand-bg: #0f1a26;
-  --color-brand-text: #eef4fa;
-  --color-brand-accent: #8fc2ea;
+  --color-brand-bg: #0a1f2e;
+  --color-brand-text: #eaf9ff;
+  --color-brand-accent: #7defff;
 
   --color-chart-1: #1f5c96;
   --color-chart-2: #0b6b70;
@@ -265,8 +340,8 @@
   --color-chart-6: #a3243a;
   --color-chart-7: #5c6b7a;
   --color-chart-8: #8f7ac0;
-  --color-chart-grid: rgba(31, 60, 92, 0.1);
-  --color-chart-axis: #43566b;
+  --color-chart-grid: rgba(30, 90, 130, 0.1);
+  --color-chart-axis: #435a6e;
   --color-syntax-key: #1d4f8a;
   --color-syntax-string: #0b6475;
   --color-syntax-number: #6b4fa8;
@@ -274,47 +349,108 @@
   --color-syntax-comment: #4b6176;
   --color-syntax-punct: #2b3a4a;
 
-  --shadow-panel:
-    inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 1px 2px rgba(23, 42, 64, 0.07),
-    0 2px 8px rgba(23, 42, 64, 0.05);
-  --shadow-pop: 0 10px 28px rgba(20, 40, 64, 0.12), 0 2px 6px rgba(20, 40, 64, 0.07);
-  --shadow-modal: 0 28px 72px rgba(15, 32, 52, 0.18), 0 8px 24px rgba(15, 32, 52, 0.1);
-  --shadow-inset: inset 0 1px 2px rgba(23, 42, 64, 0.06);
+  --shadow-panel: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 1px 2px rgba(20, 55, 85, 0.06);
+  --shadow-card: 0 1px 2px rgba(20, 55, 85, 0.05), 0 8px 24px rgba(20, 55, 85, 0.08);
+  --shadow-card-hover: 0 2px 4px rgba(20, 55, 85, 0.06), 0 18px 44px rgba(20, 55, 85, 0.14);
+  --shadow-pop: 0 14px 36px rgba(20, 40, 64, 0.16), 0 2px 6px rgba(20, 40, 64, 0.08);
+  --shadow-modal: 0 32px 88px rgba(15, 32, 52, 0.22), 0 10px 28px rgba(15, 32, 52, 0.12);
+  --shadow-inset: inset 0 1px 2px rgba(20, 55, 85, 0.07);
+  --shadow-shell: 0 18px 50px rgba(20, 55, 85, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  --shadow-panel-deep: 0 24px 60px rgba(20, 55, 85, 0.1);
 
-  --sd-border-soft: #cfdce9;
-  --sd-border-card: #c3d2e2;
-  --sd-halo: rgba(50, 115, 190, 0.15);
-  --sd-glow: rgba(206, 229, 252, 0.55);
-  --sd-haze: rgba(110, 155, 205, 0.1);
-  --sd-sand: rgba(224, 240, 255, 0.32);
-  --sd-scene-base: #dfeaf6;
-  --sd-scene-top: #ecf4fb;
-  --sd-band: rgba(232, 242, 252, 0.35);
-  --sd-band-strong: rgba(206, 223, 239, 0.85);
-  --sd-sheen: rgba(240, 248, 255, 0.3);
-  --sd-spotlight: rgba(205, 230, 255, 0.12);
-  --sd-particle: rgba(40, 96, 160, 0.22);
+  --sd-border-soft: #cfdfec;
+  --sd-border-card: #cfdfec;
+  --sd-halo: rgba(10, 95, 117, 0.12);
+  --sd-glow: rgba(48, 110, 255, 0.08);
+  --sd-haze: transparent;
+  --sd-sand: transparent;
+  --sd-scene-base: #dbe8f2;
+  --sd-scene-top: #f0f8ff;
+  --sd-band: transparent;
+  --sd-band-strong: #cfe0ee;
+  --sd-sheen: rgba(255, 255, 255, 0.32);
+  --sd-spotlight: transparent;
+  --sd-particle: transparent;
 
-  --layout-auth-card: 392px;
-  --layout-auth-card-setup: 420px;
-  --layout-auth-halo: 680px;
+  --sd-shell-shadow: var(--shadow-shell);
+  --sd-shell-blur: 18px;
+  --sd-shell-solid: #f7fcff;
+  --sd-chrome-bg: rgba(219, 232, 242, 0.72);
+  --sd-chrome-border: rgba(80, 115, 150, 0.22);
+  --sd-chrome-blur: 12px;
+  --sd-chrome-solid: #e3eef7;
+  --sd-nav-active-bg: linear-gradient(100deg, rgba(10, 95, 117, 0.14), rgba(240, 248, 255, 0.65));
+  --sd-nav-active-border: rgba(10, 95, 117, 0.38);
+  --sd-nav-active-shadow: 0 10px 24px rgba(20, 60, 90, 0.1);
+  --sd-icon-bg: rgba(230, 243, 252, 0.9);
+  --sd-icon-border: rgba(80, 115, 150, 0.2);
+  --sd-panel-bg: linear-gradient(
+    180deg,
+    rgba(248, 252, 255, 0.94) 0%,
+    rgba(240, 248, 255, 0.94) 100%
+  );
+  --sd-panel-border: rgba(80, 115, 150, 0.26);
+  --sd-panel-shadow: var(--shadow-panel-deep);
+  --sd-panel-header-bg: rgba(248, 252, 255, 0.72);
+  --sd-inner-bg: rgba(250, 253, 255, 0.82);
+  --sd-inner-border: rgba(80, 115, 150, 0.18);
+  --sd-inner-radius: 10px;
+
+  --layout-auth-card: 440px;
+  --layout-auth-card-setup: 480px;
+  --layout-auth-halo: 760px;
+
+  --color-sidebar-bg: rgba(250, 253, 255, 0.8);
+  --color-sidebar-border: rgba(80, 115, 150, 0.24);
+  --color-sidebar-text: #223448;
+  --color-sidebar-muted: #546a80;
+  --color-sidebar-hover: rgba(10, 95, 117, 0.06);
+  --color-sidebar-active: rgba(10, 95, 117, 0.1);
+  --color-sidebar-active-text: #0b2c3a;
+  --color-sidebar-accent: #0a5f75;
 }
 
-/* 卡片外框几何（与主题无关）：720 起卡片 240、内边距 16、叠压 24。 */
+/* 卡片外框几何（与主题无关）：自动高度 + 最小高；720 起最小高 280、内边距/间距 24。 */
 @media (width >= 720px) {
   :root {
+    --sd-card-min-h: 280px;
+    --sd-card-pad: 24px;
+    --sd-card-gap: 24px;
     --sd-band-overlap: 24px;
     --sd-card-h: 240px;
-    --sd-card-pad: 16px;
   }
 }
 
-/* 桌面页脚贴底单行 40px：Toast 只需避让页脚本身（与底部导航断点一致，lg=900）。 */
+/* 壳层几何：<900 无卡；900–1199 恒 rail；≥1200 展开/收起由 data-sidebar 决定。 */
+@media (width >= 900px) {
+  :root {
+    --layout-shell-inset: 16px;
+    --layout-shell-gap: 8px;
+    --layout-shell-width: var(--layout-rail);
+    --layout-tabbar: 40px;
+    --layout-tabs-pill: 32px;
+  }
+}
+
+@media (width >= 1200px) {
+  :root {
+    --layout-shell-inset: 24px;
+    --layout-shell-width: var(--layout-sidebar);
+    --text-title-lg: 34px;
+    --text-title-lg-line: 1.15;
+    --text-display: 36px;
+  }
+
+  :root[data-sidebar='rail'] {
+    --layout-shell-width: var(--layout-rail);
+  }
+}
+
+/* 桌面页脚贴底单行 48px：Toast 只需避让页脚本身（与底部导航断点一致，lg=900）。 */
 @media (width >= 900px) {
   :root {
     --toast-offset: calc(var(--layout-footer) + env(safe-area-inset-bottom) + 12px);
-    /* ≥900 按钮高 28，操作槽随之下调。 */
-    --sd-card-actions-h: 45px;
+    --sd-card-actions-h: 48px;
   }
 }
 
@@ -372,6 +508,15 @@
   --color-brand-text: var(--color-brand-text);
   --color-brand-accent: var(--color-brand-accent);
 
+  --color-sidebar-bg: var(--color-sidebar-bg);
+  --color-sidebar-border: var(--color-sidebar-border);
+  --color-sidebar-text: var(--color-sidebar-text);
+  --color-sidebar-muted: var(--color-sidebar-muted);
+  --color-sidebar-hover: var(--color-sidebar-hover);
+  --color-sidebar-active: var(--color-sidebar-active);
+  --color-sidebar-active-text: var(--color-sidebar-active-text);
+  --color-sidebar-accent: var(--color-sidebar-accent);
+
   --color-chart-1: var(--color-chart-1);
   --color-chart-2: var(--color-chart-2);
   --color-chart-3: var(--color-chart-3);
@@ -394,6 +539,8 @@
 
   --text-meta: var(--text-meta);
   --text-meta--line-height: var(--text-meta-line);
+  --text-hint: var(--text-hint);
+  --text-hint--line-height: var(--text-hint-line);
   --text-label: var(--text-label);
   --text-label--line-height: var(--text-label-line);
   --text-body: var(--text-body);
@@ -410,6 +557,12 @@
   --text-display--line-height: var(--text-display-line);
   --text-code: var(--text-code);
   --text-code--line-height: var(--text-code-line);
+  --text-nav: var(--text-nav);
+  --text-nav--line-height: var(--text-nav-line);
+  --text-nav-group: var(--text-nav-group);
+  --text-nav-group--line-height: var(--text-nav-group-line);
+  --text-brand-sub: var(--text-brand-sub);
+  --text-brand-sub--line-height: var(--text-brand-sub-line);
 
   --font-weight-regular: var(--weight-regular);
   --font-weight-medium: var(--weight-medium);
@@ -423,12 +576,17 @@
   --radius-md: var(--radius-md);
   --radius-lg: var(--radius-lg);
   --radius-xl: var(--radius-xl);
+  --radius-shell: var(--radius-shell);
   --radius-full: var(--radius-full);
 
   --shadow-panel: var(--shadow-panel);
+  --shadow-card: var(--shadow-card);
+  --shadow-card-hover: var(--shadow-card-hover);
   --shadow-pop: var(--shadow-pop);
   --shadow-modal: var(--shadow-modal);
   --shadow-inset: var(--shadow-inset);
+  --shadow-shell: var(--shadow-shell);
+  --shadow-panel-deep: var(--shadow-panel-deep);
 
   --breakpoint-sm: 390px;
   --breakpoint-md: 720px;

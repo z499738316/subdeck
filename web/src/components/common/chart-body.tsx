@@ -56,11 +56,11 @@ function ChartAxis({ xKey }: { xKey: string }) {
       <CartesianGrid strokeDasharray="3 3" stroke="var(--color-chart-grid)" vertical={false} />
       <XAxis
         dataKey={xKey}
-        tick={{ fontSize: 10 }}
+        tick={{ fontSize: 12 }}
         tickLine={false}
         axisLine={{ stroke: 'var(--color-border)' }}
       />
-      <YAxis tick={{ fontSize: 10 }} tickLine={false} axisLine={false} width={48} />
+      <YAxis tick={{ fontSize: 12 }} tickLine={false} axisLine={false} width={48} />
       <Tooltip content={<ChartTooltip />} cursor={{ fill: 'var(--color-surface-hover)' }} />
     </>
   );
@@ -82,7 +82,7 @@ export function ChartBody({
       {type === 'line' ? (
         <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
           <ChartAxis xKey={xKey} />
-          {series.length > 1 ? <Legend wrapperStyle={{ fontSize: 11 }} /> : null}
+          {series.length > 1 ? <Legend wrapperStyle={{ fontSize: 13 }} /> : null}
           {series.map((item, index) => (
             <Line
               key={item.key}
@@ -99,7 +99,7 @@ export function ChartBody({
       ) : (
         <BarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
           <ChartAxis xKey={xKey} />
-          {series.length > 1 ? <Legend wrapperStyle={{ fontSize: 11 }} /> : null}
+          {series.length > 1 ? <Legend wrapperStyle={{ fontSize: 13 }} /> : null}
           {series.map((item, index) => (
             <Bar
               key={item.key}

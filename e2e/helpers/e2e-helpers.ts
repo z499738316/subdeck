@@ -60,7 +60,8 @@ export interface ResourceFixture {
   id: number;
   name: string;
   slug: string;
-  accessToken: string;
+  /** 资源不再对外发布：API 不再返回 accessToken，字段仅为兼容旧夹具保留可选。 */
+  accessToken?: string;
 }
 
 export interface AggregateFixture {
@@ -68,7 +69,9 @@ export interface AggregateFixture {
   name: string;
   slug: string;
   kind: string;
+  /** 聚合访问密钥由服务端在创建响应中回显（仅测试内存使用，不写日志）。 */
   accessToken: string;
+  publicPath: string;
 }
 
 export interface McpFixture {
@@ -145,9 +148,8 @@ type ProfileAggregateSeeds = Pick<Fixtures, 'aggBookSource' | 'aggProfile'>;
 async function seedRuleResources(
   request: APIRequestContext,
   prefix: string,
-  token: (label: string) => string,
-  secrets: string[],
 ): Promise<ResourceSeeds> {
+  // 资源不再提交 accessToken：公开链接与访问密钥只由聚合创建。
   const ruleProxy = await createResource(request, {
     name: `${prefix}代理规则`,
     slug: `${prefix.toLowerCase()}rule-proxy`,
@@ -156,10 +158,8 @@ async function seedRuleResources(
     behavior: 'classical',
     format: 'text',
     content: 'DOMAIN-SUFFIX,r1-example.com,PROXY\nDOMAIN,r1-direct.example,DIRECT\n',
-    accessToken: token('proxy'),
     enabled: true,
   });
-  secrets.push(ruleProxy.accessToken);
 
   const ruleReplace = await createResource(request, {
     name: `${prefix}净化规则`,
@@ -168,10 +168,8 @@ async function seedRuleResources(
     ruleType: 'replace',
     content:
       '[{"id":1,"name":"R1-T-替换","pattern":"r1-example","replacement":"r1-replaced","isRegex":false,"enable":true}]',
-    accessToken: token('replace'),
     enabled: true,
   });
-  secrets.push(ruleReplace.accessToken);
 
   const tvbox = await createResource(request, {
     name: `${prefix}TVBox源`,
@@ -428,7 +426,7 @@ export async function seedFixtures(
 ): Promise<Fixtures> {
   const token = (label: string) => makeSeedToken(label);
   const secrets: string[] = [];
-  const resources = await seedRuleResources(request, prefix, token, secrets);
+  const resources = await seedRuleResources(request, prefix);
   const bookSource = await seedBookSource(request, prefix);
   const other = await seedOtherResources(request, prefix);
   const aggsA = await seedRuleAggregates(request, prefix, token, secrets, {

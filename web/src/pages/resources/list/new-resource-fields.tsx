@@ -1,10 +1,8 @@
 import type { UseFormReturn } from 'react-hook-form';
-import { Input } from '@/components/ui/input';
+import { Input, NativeSelect } from '@/components/ui/input';
 import { FormField } from '@/components/common/form-field';
-import { NewResourceAiFields } from './new-resource-ai-fields';
 import { RuleTypePicker, type CreateKind } from './new-resource-kind-picker';
 import type { NewResourceValues } from './new-resource-schema';
-import { publicPathHint } from './slug-preview';
 
 function sourceUrlField({ form }: { form: UseFormReturn<NewResourceValues> }) {
   return (
@@ -22,6 +20,34 @@ function sourceUrlField({ form }: { form: UseFormReturn<NewResourceValues> }) {
         placeholder="https://example.com/config.json"
       />
     </FormField>
+  );
+}
+
+function RuleShapeFields({ form }: { form: UseFormReturn<NewResourceValues> }) {
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      <FormField label="行为" hint="代理规则的分组方式">
+        <NativeSelect
+          {...form.register('behavior')}
+          data-testid="field-behavior"
+          aria-label="规则行为"
+        >
+          <option value="classical">classical</option>
+          <option value="domain">domain</option>
+          <option value="ipcidr">ipcidr</option>
+        </NativeSelect>
+      </FormField>
+      <FormField label="输出格式" hint="规则文件内容格式">
+        <NativeSelect
+          {...form.register('format')}
+          data-testid="field-format"
+          aria-label="规则输出格式"
+        >
+          <option value="text">text</option>
+          <option value="yaml">yaml</option>
+        </NativeSelect>
+      </FormField>
+    </div>
   );
 }
 
@@ -53,28 +79,33 @@ export function NewResourceFields({
           placeholder="例如：私人代理规则"
         />
       </FormField>
-      <div className="-mt-1 flex flex-col gap-0.5" data-testid="field-slugPreview">
-        <span className="text-label font-medium text-text">公开地址</span>
-        <span className="break-all text-meta text-muted">{publicPathHint(kind, ruleType)}</span>
+      <div className="-mt-1 flex flex-col gap-0.5" data-testid="field-publishHint">
+        <span className="text-label font-medium text-text">发布方式</span>
+        <span className="break-all text-meta text-muted">
+          资源只作为聚合来源；公开链接在聚合页创建后生成。
+        </span>
       </div>
       {kind === 'rules' ? (
-        <RuleTypePicker
-          value={ruleType}
-          onChange={(value) =>
-            form.setValue('ruleType', value as NewResourceValues['ruleType'], {
-              shouldValidate: true,
-            })
-          }
-        />
+        <>
+          <RuleTypePicker
+            value={ruleType}
+            onChange={(value) => {
+              form.setValue('ruleType', value as NewResourceValues['ruleType'], {
+                shouldValidate: true,
+              });
+              if (value !== 'proxy') {
+                form.setValue('behavior', 'classical');
+                form.setValue('format', 'text');
+              }
+            }}
+          />
+          {ruleType === 'proxy' ? <RuleShapeFields form={form} /> : null}
+        </>
       ) : null}
       {showSource ? sourceUrlField({ form }) : null}
-      {kind === 'ai_model' ? (
-        <NewResourceAiFields form={form} />
-      ) : (
-        <p className="rounded-sm border border-border-soft bg-surface-sunken px-2.5 py-2 text-meta text-muted">
-          创建后会按所选类型填入示例模板并进入编辑器；订阅清单创建后进入 OPML 编辑器。
-        </p>
-      )}
+      <p className="rounded-sm border border-border-soft bg-surface-sunken px-2.5 py-2 text-meta text-muted">
+        创建后会按当前类型填入示例模板并进入编辑器；OPML 创建后进入 OPML 编辑器。
+      </p>
     </div>
   );
 }

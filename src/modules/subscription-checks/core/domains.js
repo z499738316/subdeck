@@ -10,7 +10,6 @@ import {
   HISTORY_DAYS,
   HISTORY_LIMIT,
   LAST_AUTO_KEY,
-  LAST_RUN_ALL_KEY,
   MANUAL_COOLDOWN_MS,
   PROBE_TIMEOUT_MS,
   RUN_ALL_BUDGET_MS,
@@ -59,15 +58,13 @@ const {
   latestRow,
   latestOkRow,
   recentOkRows,
-  latestManualCheckAt,
-  latestUserManualCheckAt,
   latestRowsByName,
   latestOkRowsByName,
   latestAnyCheckAt,
   recentCheckRows,
 } = rows;
 
-const itemDeps = Object.freeze({ rowToCheck, recentOkRows, latestManualCheckAt });
+const itemDeps = Object.freeze({ rowToCheck, recentOkRows });
 const buildItemWithDeps = (input) => buildItem(input, itemDeps);
 
 function probeSubscriptionUrl(url, options = {}) {
@@ -80,15 +77,13 @@ export { probeSubscriptionUrl };
 /* 概览 / 详情                                                         */
 /* ------------------------------------------------------------------ */
 
-export function runAllLimitState(now = Date.now()) {
-  const stored = String(getSetting(LAST_RUN_ALL_KEY, '') || '');
-  const last = Date.parse(stored) || 0;
-  const remaining = last ? MANUAL_COOLDOWN_MS - (now - last) : 0;
+/** 手动体检不限频；保留该字段让概览响应形状稳定，不再读 5 分钟冷却设置。 */
+export function runAllLimitState() {
   return {
-    limited: remaining > 0,
-    retryAfterSeconds: remaining > 0 ? Math.ceil(remaining / 1000) : 0,
-    nextAllowedAt: remaining > 0 ? new Date(last + MANUAL_COOLDOWN_MS).toISOString() : '',
-    lastRunAt: stored,
+    limited: false,
+    retryAfterSeconds: 0,
+    nextAllowedAt: '',
+    lastRunAt: '',
   };
 }
 
@@ -98,8 +93,6 @@ const runDomain = createSubscriptionRunDomain(
     firstUrlLine,
     hostOf,
     signatureOf,
-    latestManualCheckAt,
-    latestUserManualCheckAt,
     insertCheckRow,
     latestRowsByName,
     readCheckSettings,
@@ -114,13 +107,11 @@ const runDomain = createSubscriptionRunDomain(
     LOG_MODULE,
     CHECK_INTERVAL_HOURS,
     PROBE_TIMEOUT_MS,
-    MANUAL_COOLDOWN_MS,
     RUN_ALL_BUDGET_MS,
     AUTO_INITIAL_DELAY_MS,
     AUTO_TICK_MS,
     CONCURRENCY,
     RUN_STATE_TTL_MS,
-    LAST_RUN_ALL_KEY,
     LAST_AUTO_KEY,
     runAllLimitState,
   }),

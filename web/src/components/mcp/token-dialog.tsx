@@ -286,7 +286,7 @@ function renderTokenDialog(props: TokenDialogRenderProps) {
       open={props.open}
       onOpenChange={(next) => (next ? props.onOpenChange(true) : props.close())}
     >
-      <DialogContent size="xl" data-testid="dialog-mcp-token">
+      <DialogContent size="xl" className="max-w-[840px]" data-testid="dialog-mcp-token">
         <TokenDialogHeader name={props.endpoint.name} />
         <TokenDialogBody
           loading={props.tokensQuery.isPending}

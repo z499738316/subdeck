@@ -119,6 +119,7 @@ export function PasswordPanel({ currentUsername }: { currentUsername: string }) 
           <Button
             type="submit"
             variant="primary"
+            size="lg"
             loading={saving}
             data-testid="action-save-password"
           >

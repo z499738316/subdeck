@@ -1,0 +1,284 @@
+import { MemoryRouter } from 'react-router-dom';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Aggregate, AiModelEntry, Resource } from '@/lib/api-types';
+import { copyText } from '@/lib/copy';
+import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
+import { AggregateCard } from './aggregate-card';
+
+vi.mock('@/lib/api', () => ({
+  api: { aggregate: vi.fn() },
+}));
+vi.mock('@/lib/copy', () => ({ copyText: vi.fn() }));
+vi.mock('@/lib/toast', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn() },
+}));
+
+function entry(partial: Partial<AiModelEntry>): AiModelEntry {
+  const model = partial.model ?? 'gpt-4o';
+  return { model, mappings: [model], enabled: true, type: 'chat', ...partial };
+}
+
+function aiResource(
+  id: number,
+  models: AiModelEntry[],
+  overrides: Partial<Resource> = {},
+): Resource {
+  return {
+    id,
+    slug: `ai-${id}`,
+    name: `AI 资源 ${id}`,
+    kind: 'ai_model',
+    ruleType: '',
+    behavior: 'classical',
+    format: 'text',
+    interval: 0,
+    description: '',
+    sourceUrl: '',
+    sourceAutoUpdate: false,
+    sourceInterval: 0,
+    sourceSyncedAt: '',
+    sourceCheckedAt: '',
+    sourceError: '',
+    ai: {
+      protocol: 'openai',
+      endpoints: [],
+      baseUrl: 'https://api.example.com',
+      model: models[0]?.model ?? '',
+      models,
+      modelType: 'chat',
+      capabilities: [],
+      typeConfig: {},
+      limits: {},
+      auth: 'bearer',
+      allowPrivate: false,
+      thinkingPolicy: '',
+      hasKey: true,
+      budget: {},
+      pricing: {},
+    },
+    tvbox: null,
+    enabled: true,
+    revision: 1,
+    createdAt: '',
+    updatedAt: '',
+    stats: {},
+    ...overrides,
+  } as unknown as Resource;
+}
+
+function target(resourceId: number, model: string, type: string) {
+  return { resourceId, model, type, priority: 10, weight: 10 };
+}
+
+function aiAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
+  return {
+    id: 51,
+    slug: 'demo-ai',
+    name: '家庭 AI 聚合',
+    kind: 'ai',
+    collection: 'default',
+    config: {
+      mode: 'primary_backup',
+      scene: 'all',
+      targets: [target(1, 'gpt-4o', 'chat'), target(1, 'text-embedding-3', 'embedding')],
+    },
+    ruleIds: [],
+    rulePolicies: {},
+    options: {},
+    enabled: true,
+    hidden: false,
+    revision: 1,
+    cachedAt: '',
+    createdAt: '2026-11-01T00:00:00Z',
+    updatedAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+    subscriptions: [],
+    publicPath: '/cc/demo-ai',
+    stats: { hasAccessToken: true },
+    ...overrides,
+  };
+}
+
+const chatResource = aiResource(1, [
+  entry({ model: 'gpt-4o', mappings: ['gpt-4o', 'chat-fast'], type: 'chat' }),
+  entry({ model: 'text-embedding-3', mappings: ['emb-small'], type: 'embedding' }),
+]);
+const disabledResource = aiResource(
+  2,
+  [entry({ model: 'gpt-4o-mini', mappings: ['chat-mini'], type: 'chat' })],
+  { enabled: false },
+);
+
+function cardElement(aggregate: Aggregate, resources?: Resource[] | null) {
+  return render(
+    <MemoryRouter>
+      <AggregateCard
+        aggregate={aggregate}
+        resources={resources}
+        onEdit={vi.fn()}
+        onWizard={vi.fn()}
+        onFormats={vi.fn()}
+        onTvboxCheck={vi.fn()}
+        onAiInfo={vi.fn()}
+        onDelete={vi.fn()}
+        onToggle={vi.fn()}
+      />
+    </MemoryRouter>,
+  );
+}
+
+function findDialog(title: string) {
+  return waitFor(() => {
+    const dialog = [...document.querySelectorAll<HTMLElement>('[role="alertdialog"]')].find(
+      (candidate) => candidate.textContent?.includes(title),
+    );
+    expect(dialog).toBeTruthy();
+    return dialog!;
+  });
+}
+
+beforeEach(() => {
+  vi.mocked(copyText).mockReset();
+  vi.mocked(copyText).mockResolvedValue({ ok: true });
+  secretVault.clear();
+});
+
+describe('AI 聚合卡片内容', () => {
+  it('shows the four-part description, health bar and AI-only actions', () => {
+    cardElement(aiAggregate(), [chatResource]);
+    const card = screen.getByTestId('card-ai-51');
+    expect(card.getAttribute('aria-label')).toBe('家庭 AI 聚合 聚合');
+    expect(card.textContent).toContain('AI 聚合');
+    expect(card.textContent).toContain('受保护');
+    expect(card.textContent).toContain('家庭 AI 聚合');
+    expect(card.textContent).toContain('/cc/demo-ai');
+    expect(card.textContent).toContain('2 个目标 · 3 个对外名 · 主备 · 健康 2/2');
+    expect(card.querySelector('[title="/cc/demo-ai"]')).not.toBeNull();
+    expect(within(card).getByTestId('ai-card-health-51')).toBeInTheDocument();
+    expect(card.textContent).toContain('健康 2/2');
+    expect(card.textContent).not.toContain('权重');
+    expect(card.textContent).not.toContain('gpt-4o');
+    expect(card.textContent).not.toContain('text-embedding-3');
+  });
+
+  it('keeps exactly copy + access on the left and delete/edit on the right', () => {
+    const onAiInfo = vi.fn();
+    render(
+      <MemoryRouter>
+        <AggregateCard
+          aggregate={aiAggregate()}
+          resources={[chatResource]}
+          onEdit={vi.fn()}
+          onWizard={vi.fn()}
+          onFormats={vi.fn()}
+          onTvboxCheck={vi.fn()}
+          onAiInfo={onAiInfo}
+          onDelete={vi.fn()}
+          onToggle={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    const card = screen.getByTestId('card-ai-51');
+    const actions = within(card).getByTestId('card-actions-51');
+    const left = actions.querySelector('.sd-card-actions-left')!;
+    const right = actions.querySelector('.sd-card-actions-right')!;
+    expect(
+      [...left.querySelectorAll('[data-testid]')].map((node) => node.getAttribute('data-testid')),
+    ).toEqual(['action-copy-51', 'action-access-ai-51']);
+    expect([...right.children].map((node) => node.getAttribute('data-testid'))).toEqual([
+      'action-delete-51',
+      'action-edit-51',
+    ]);
+    expect(card.querySelector('[data-testid^="action-connect-"]')).toBeNull();
+    expect(card.querySelector('[data-testid^="action-gateway-"]')).toBeNull();
+    within(card).getByTestId('action-access-ai-51').click();
+    expect(onAiInfo).toHaveBeenCalledWith(expect.objectContaining({ id: 51 }));
+  });
+
+  it('uses 常规 in the description when the aggregate is regular', () => {
+    cardElement(aiAggregate({ config: { ...aiAggregate().config, mode: 'regular' } }), [
+      chatResource,
+    ]);
+    expect(screen.getByTestId('card-ai-51').textContent).toContain('常规');
+  });
+});
+
+describe('AI 聚合卡片资源状态', () => {
+  it('shows — for names/health while resources are not ready and explains why', () => {
+    cardElement(aiAggregate());
+    const card = screen.getByTestId('card-ai-51');
+    const desc = card.querySelector('.sd-card-desc')!;
+    expect(desc.textContent).toContain('2 个目标 · 对外名 — · 主备 · 健康 —');
+    expect(desc.getAttribute('title')).toContain('模型资源加载中');
+    expect(within(card).queryByTestId('ai-card-health-51')).toBeNull();
+  });
+
+  it('does not fake statistics when resources fail to load', () => {
+    render(
+      <MemoryRouter>
+        <AggregateCard
+          aggregate={aiAggregate()}
+          resources={null}
+          resourcesState={{ loading: false, error: true, retry: vi.fn() }}
+          onEdit={vi.fn()}
+          onWizard={vi.fn()}
+          onFormats={vi.fn()}
+          onTvboxCheck={vi.fn()}
+          onAiInfo={vi.fn()}
+          onDelete={vi.fn()}
+          onToggle={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    const desc = screen.getByTestId('card-ai-51').querySelector('.sd-card-desc')!;
+    expect(desc.textContent).toContain('健康 —');
+    expect(desc.getAttribute('title')).toContain('模型资源加载失败');
+  });
+
+  it('shows no targets and 无可用目标 for an empty target list', () => {
+    cardElement(aiAggregate({ config: { mode: 'primary_backup', targets: [] } }), [chatResource]);
+    const card = screen.getByTestId('card-ai-51');
+    expect(card.textContent).toContain('0 个目标 · 0 个对外名 · 主备 · 健康 —');
+    expect(card.textContent).toContain('无可用目标');
+    expect(within(card).queryByTestId('ai-card-health-51')).toBeNull();
+  });
+
+  it('marks all unavailable targets with 0/N and 无可用目标', () => {
+    cardElement(
+      aiAggregate({
+        config: { mode: 'primary_backup', targets: [target(2, 'gpt-4o-mini', 'chat')] },
+      }),
+      [disabledResource],
+    );
+    const card = screen.getByTestId('card-ai-51');
+    expect(card.textContent).toContain('健康 0/1');
+    expect(card.textContent).toContain('无可用目标');
+    const bar = within(card).getByTestId('ai-card-health-51');
+    expect(bar.className).toContain('bg-surface-active');
+  });
+});
+
+describe('AI 聚合卡片停用与复制', () => {
+  it('shows 已停用 / 链接不可用 without hiding the card', () => {
+    cardElement(aiAggregate({ enabled: false }), [chatResource]);
+    const card = screen.getByTestId('card-ai-51');
+    expect(card.textContent).toContain('已停用');
+    expect(card.textContent).toContain('链接不可用');
+    expect(within(card).getByRole('switch')).toHaveAttribute('aria-label', '启用聚合 家庭 AI 聚合');
+  });
+
+  it('confirms before copying a protected link and never renders the token', async () => {
+    secretVault.set(aggregateSecretKey(51), 'card-token');
+    cardElement(aiAggregate(), [chatResource]);
+    const card = screen.getByTestId('card-ai-51');
+    within(card).getByTestId('action-copy-51').click();
+    const dialog = await findDialog('复制受保护的链接？');
+    expect(card.innerHTML).not.toContain('card-token');
+    const confirm = [...dialog.querySelectorAll('button')].find((button) =>
+      button.textContent?.includes('复制链接'),
+    )!;
+    confirm.click();
+    await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(copyText).mock.calls[0][0]).toContain('/cc/demo-ai?token=card-token');
+  });
+});

@@ -1,8 +1,6 @@
 import { Eye, EyeOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
 import { FormField } from '@/components/common/form-field';
 import {
   Dialog,
@@ -57,32 +55,6 @@ function KeySecretInput({
   );
 }
 
-function KeyMetaFields({ state }: { state: ReturnType<typeof useKeyDialog> }) {
-  return (
-    <div className="grid grid-cols-2 items-end gap-3">
-      <FormField label="权重" hint="1–100，越高越常被选中">
-        <Input
-          value={state.weight}
-          inputMode="numeric"
-          onChange={(event) => state.setWeight(event.target.value)}
-          data-testid="field-upstream-key-weight"
-        />
-      </FormField>
-      <div className="flex items-center justify-between gap-2 rounded-sm border border-border-soft bg-surface-sunken p-2.5">
-        <Label htmlFor="upstream-key-enabled" className="text-label text-text-soft">
-          启用
-        </Label>
-        <Switch
-          id="upstream-key-enabled"
-          checked={state.enabled}
-          onCheckedChange={state.setEnabled}
-          data-testid="field-upstream-key-enabled"
-        />
-      </div>
-    </div>
-  );
-}
-
 export function UpstreamKeyDialog({
   open,
   mode,
@@ -108,7 +80,7 @@ export function UpstreamKeyDialog({
     >
       <DialogContent size="md" data-testid="dialog-upstream-key">
         <DialogHeader>
-          <DialogTitle>{mode === 'create' ? '新增上游密钥' : '编辑上游密钥'}</DialogTitle>
+          <DialogTitle>{mode === 'create' ? '新增密钥' : '编辑密钥'}</DialogTitle>
         </DialogHeader>
         <DialogBody className="flex flex-col gap-3">
           <FormField label="名称" required error={state.error}>
@@ -121,7 +93,6 @@ export function UpstreamKeyDialog({
             />
           </FormField>
           <KeySecretInput mode={mode} state={state} />
-          <KeyMetaFields state={state} />
           {actionError ? (
             <p
               role="alert"

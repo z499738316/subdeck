@@ -1,12 +1,12 @@
-export function AuthMark() {
+export function AuthMark({ className = 'size-8 p-1.5' }: { className?: string }) {
   return (
     <span
       aria-hidden
-      className="grid size-11 shrink-0 grid-cols-3 items-end gap-[3px] rounded-sm border border-accent/40 bg-accent/10 p-2 sm:size-12 sm:gap-1 sm:p-3"
+      className={`grid shrink-0 grid-cols-3 items-end gap-[2px] rounded-xs border border-accent/40 bg-accent/10 ${className}`}
     >
-      <span className="h-2.5 w-full bg-accent sm:h-5" />
-      <span className="h-5 w-full bg-accent sm:h-9" />
-      <span className="h-3.5 w-full bg-accent sm:h-6" />
+      <span className="h-1.5 w-full bg-accent" />
+      <span className="h-3 w-full bg-accent" />
+      <span className="h-2 w-full bg-accent" />
     </span>
   );
 }
@@ -21,7 +21,7 @@ export function AuthFooter({
   version: string;
 }) {
   return (
-    <footer className="relative z-10 flex min-h-[var(--layout-footer)] flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 py-2 text-[11px] leading-4 text-dim">
+    <footer className="relative z-10 flex min-h-[var(--layout-footer-mobile)] flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 py-2 text-hint leading-4 text-dim lg:min-h-[var(--layout-footer)]">
       <span>© 2026 订阅控制台</span>
       {icpNumber ? (
         <>
@@ -65,12 +65,12 @@ export function AuthUnavailable({ onRetry }: { onRetry: () => void }) {
   return (
     <div className="relative flex min-h-dvh flex-col items-center justify-center gap-4 bg-bg px-4">
       <div aria-hidden className="sd-auth-grid pointer-events-none absolute inset-0 opacity-70" />
-      <div className="sd-auth-card relative w-full max-w-[420px] overflow-hidden rounded-md border border-danger/40 bg-surface-raised p-5 shadow-pop">
-        <h1 className="text-title font-semibold text-text">无法连接订阅控制台</h1>
+      <div className="sd-auth-card relative w-full max-w-[480px] overflow-hidden rounded-xl border border-danger/40 bg-surface p-6 shadow-modal">
+        <h1 className="text-title-lg font-semibold text-text">无法连接订阅控制台</h1>
         <p className="mt-2 text-body text-muted">请确认订阅控制台已启动，然后重试。</p>
         <button
           type="button"
-          className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-sm border border-accent bg-accent px-3 text-label font-medium text-on-accent hover:bg-accent-strong"
+          className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-sm border border-accent bg-accent px-3 text-label font-medium text-on-accent hover:bg-accent-strong"
           onClick={onRetry}
         >
           重试

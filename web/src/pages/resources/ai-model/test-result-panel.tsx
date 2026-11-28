@@ -1,15 +1,30 @@
+/*
+ * 测试连接结果：成功/失败、HTTP/延迟、逐端点结果、warnings、TTS 试听。
+ * 旧编辑器/集群结果面板（TestResultPanel）与卡片测试弹窗（TestResultSummary）共用同一渲染。
+ */
 import { useEffect, useState } from 'react';
 import { Volume2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { LoadingState } from '@/components/common/loading-state';
 import { StatusLamp } from '@/components/common/status-lamp';
 import { formatNumber } from '@/lib/format';
-import type { AiModelEditor } from './use-ai-model-editor';
-import type { TestEndpointResult } from './types';
+import type { TestEndpointResult, TestResultPayload } from './types';
+
+/** 结构最小视图：旧编辑器与集群编辑器都按此传入测试状态。 */
+export interface TestResultEditorView {
+  testing: boolean;
+  testError: string | null;
+  testResult: TestResultPayload | null;
+  testWarnings: string[];
+  testTargetLabel: string | null;
+  testedAt: string | null;
+  clearTest: () => void;
+  test: () => Promise<void>;
+}
 
 const AUDIO_LIMIT = 2 * 1024 * 1024;
 
-function AudioPreview({
+export function TestAudioPreview({
   base64,
   contentType,
   bytes,
@@ -67,54 +82,94 @@ function AudioPreview({
   );
 }
 
-function endpointResults(results: TestEndpointResult[]) {
+function textOf(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function endpointName(item: TestEndpointResult, index: number): string {
+  const label = textOf(item.label).trim();
+  if (label) return label;
+  const type = textOf(item.type).trim();
+  return type || `端点 ${index + 1}`;
+}
+
+function endpointMethodPath(item: TestEndpointResult): string {
+  const method = textOf(item.method).trim().toUpperCase();
+  const path = textOf(item.path).trim();
+  if (method && path) return `${method} ${path}`;
+  if (method) return method;
+  return path;
+}
+
+function endpointOutcome(item: TestEndpointResult): string {
+  if (item.error) return `失败：${item.error}`;
+  const status = typeof item.status === 'number' ? `HTTP ${item.status}` : '通过';
+  const latency = typeof item.latencyMs === 'number' ? ` · ${item.latencyMs}ms` : '';
+  return `${status}${latency}`;
+}
+
+function EndpointResults({ results }: { results: TestEndpointResult[] }) {
   return (
-    <ul className="flex flex-col gap-1">
-      {results.map((item, index) => (
-        <li
-          key={`${item.type ?? 'endpoint'}-${index}`}
-          className="flex flex-wrap items-center gap-2 rounded-sm border border-border-soft bg-surface-sunken px-2 py-1.5 text-meta"
-        >
-          <span className="font-mono text-text-soft">{item.type ?? item.label ?? '端点'}</span>
-          <StatusLamp status={item.error ? 'error' : 'ok'} label={item.error ? '失败' : '通过'} />
-          {typeof item.status === 'number' ? (
-            <span className="text-muted">HTTP {item.status}</span>
-          ) : null}
-          {typeof item.latencyMs === 'number' ? (
-            <span className="text-muted">{item.latencyMs} ms</span>
-          ) : null}
-          {item.error ? <span className="text-danger">{item.error}</span> : null}
-        </li>
-      ))}
+    <ul className="flex flex-col gap-1" data-testid="test-endpoint-results">
+      {results.map((item, index) => {
+        const methodPath = endpointMethodPath(item);
+        return (
+          <li
+            key={`${item.type ?? 'endpoint'}-${index}`}
+            data-testid={`test-endpoint-result-${index}`}
+            className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-sm border border-border-soft bg-surface-sunken px-2 py-1.5 text-meta"
+          >
+            <span className="text-text-soft">
+              端点 {index + 1}/{results.length}：
+            </span>
+            <span className="min-w-0 break-words font-mono text-text-soft">
+              {endpointName(item, index)}
+            </span>
+            {methodPath ? <span className="text-muted">{methodPath}</span> : null}
+            <StatusLamp status={item.error ? 'error' : 'ok'} label={item.error ? '失败' : '通过'} />
+            <span className={item.error ? 'text-danger' : 'text-muted'}>
+              {endpointOutcome(item)}
+            </span>
+          </li>
+        );
+      })}
     </ul>
   );
 }
 
-function ResultSummary({ editor }: { editor: AiModelEditor }) {
-  const result = editor.testResult;
-  if (!result) return null;
-  const warnings = editor.testWarnings;
+function resultMeta(result: TestResultPayload): string[] {
+  const meta: string[] = [];
+  if (typeof result.status === 'number') meta.push(`HTTP ${result.status}`);
+  if (typeof result.latencyMs === 'number') meta.push(`${result.latencyMs}ms`);
+  return meta;
+}
+
+export function TestResultSummary({
+  result,
+  warnings,
+  testedAt,
+}: {
+  result: TestResultPayload;
+  warnings: string[];
+  testedAt?: string | null;
+}) {
+  const meta = resultMeta(result);
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-3">
+    <div className="flex flex-col gap-2" data-testid="test-result-summary">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <StatusLamp
           status={result.ok ? 'ok' : 'error'}
           label={result.ok ? '连接成功' : '连接失败'}
         />
         {result.model ? (
-          <span className="font-mono text-meta text-text-soft">{result.model}</span>
+          <span className="text-meta text-text-soft">
+            上游模型：<span className="font-mono">{result.model}</span>
+          </span>
         ) : null}
-        {result.protocol ? (
-          <span className="text-meta text-muted">协议：{result.protocol}</span>
-        ) : null}
-        {typeof result.latencyMs === 'number' ? (
-          <span className="text-meta text-muted">延迟：{result.latencyMs} ms</span>
-        ) : null}
-        {typeof result.status === 'number' ? (
-          <span className="text-meta text-muted">HTTP {result.status}</span>
-        ) : null}
+        {meta.length ? <span className="text-meta text-muted">{meta.join(' · ')}</span> : null}
+        {testedAt ? <span className="text-meta text-muted">测试于 {testedAt}</span> : null}
       </div>
-      {result.results?.length ? endpointResults(result.results) : null}
+      {result.results?.length ? <EndpointResults results={result.results} /> : null}
       {warnings.length ? (
         <ul className="list-disc space-y-0.5 pl-5 text-meta text-warn">
           {warnings.map((warning) => (
@@ -123,7 +178,7 @@ function ResultSummary({ editor }: { editor: AiModelEditor }) {
         </ul>
       ) : null}
       {result.audio ? (
-        <AudioPreview
+        <TestAudioPreview
           base64={result.audio}
           contentType={result.audioContentType ?? 'audio/mpeg'}
           bytes={result.audioBytes}
@@ -136,7 +191,7 @@ function ResultSummary({ editor }: { editor: AiModelEditor }) {
   );
 }
 
-export function TestResultPanel({ editor }: { editor: AiModelEditor }) {
+export function TestResultPanel({ editor }: { editor: TestResultEditorView }) {
   const active = editor.testing || Boolean(editor.testError) || Boolean(editor.testResult);
   if (!active) return null;
   return (
@@ -147,9 +202,27 @@ export function TestResultPanel({ editor }: { editor: AiModelEditor }) {
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-label font-medium text-text-soft">测试连接结果</span>
-        <Button variant="ghost" size="sm" onClick={editor.clearTest}>
-          关闭结果
-        </Button>
+        {editor.testTargetLabel ? (
+          <span className="text-meta text-muted">测试对象：{editor.testTargetLabel}</span>
+        ) : null}
+        {editor.testedAt ? (
+          <span className="text-meta text-muted">测试于 {editor.testedAt}</span>
+        ) : null}
+        <div className="ml-auto flex flex-wrap gap-1.5">
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={editor.testing}
+            disabled={editor.testing}
+            onClick={() => void editor.test()}
+            data-testid="test-retry"
+          >
+            重新测试
+          </Button>
+          <Button variant="ghost" size="sm" onClick={editor.clearTest} data-testid="test-close">
+            关闭结果
+          </Button>
+        </div>
       </div>
       {editor.testing ? <LoadingState variant="line" label="正在测试连接" /> : null}
       {editor.testError ? (
@@ -160,7 +233,13 @@ export function TestResultPanel({ editor }: { editor: AiModelEditor }) {
           {editor.testError}
         </p>
       ) : null}
-      <ResultSummary editor={editor} />
+      {editor.testResult ? (
+        <TestResultSummary
+          result={editor.testResult}
+          warnings={editor.testWarnings}
+          testedAt={editor.testedAt}
+        />
+      ) : null}
     </div>
   );
 }

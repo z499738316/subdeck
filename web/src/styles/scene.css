@@ -1,282 +1,24 @@
-/* ---------- B 方案：场景头 / 控制台带 / 纸感卡 / 粒子（02-ui §2） ---------- */
-
-/* 浅色全站静态暖光；深色两层都是 transparent，不新增观感。 */
-.sd-app-ambient {
-  background-color: var(--color-bg);
-  background-image:
-    radial-gradient(58% 42% at 10% 0%, var(--sd-sand), transparent 72%),
-    radial-gradient(48% 36% at 92% 2%, var(--sd-haze), transparent 74%);
-}
-
-@layer components {
-  .sd-scene {
-    position: relative;
-    isolation: isolate;
-    overflow: visible;
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-    background: var(--sd-scene-base);
-  }
-
-  .sd-scene-full {
-    height: 128px;
-  }
-
-  .sd-scene-compact {
-    height: 88px;
-  }
-
-  .sd-scene-glow {
-    position: absolute;
-    inset: 0;
-    overflow: hidden;
-    border-radius: inherit;
-    pointer-events: none;
-  }
-
-  .sd-scene-glow::before {
-    content: '';
-    position: absolute;
-    inset: -45% -6% -12%;
-    background:
-      radial-gradient(58% 70% at 16% 30%, var(--sd-glow), transparent 62%),
-      radial-gradient(52% 64% at 84% 22%, var(--sd-haze), transparent 60%),
-      linear-gradient(180deg, var(--sd-scene-top), transparent 78%);
-  }
-
-  .sd-scene-pill {
-    position: static;
-    flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: var(--radius-full);
-    background: var(--color-surface-raised);
-    box-shadow: var(--shadow-pop);
-    padding: 4px 10px;
-    color: var(--color-muted);
-    font-size: var(--text-meta);
-    pointer-events: none;
-  }
-}
-
-@media (width >= 720px) {
-  .sd-scene-full {
-    height: 144px;
-  }
-
-  .sd-scene-compact {
-    height: 96px;
-  }
-
-  /* AI 助手操作多，单独 112；其余 compact 96（02-ui §2.2）。 */
-  .sd-scene-compact[data-scene-size='ai'] {
-    height: 112px;
-  }
-}
-
-@media (width >= 900px) {
-  .sd-scene-full {
-    height: 152px;
-  }
-}
-
-@media (width >= 1200px) {
-  .sd-scene-full {
-    height: 144px;
-  }
-}
-
-@media (width < 720px) {
-  .sd-scene-pill {
-    display: none;
-  }
-}
-
-/* 暖光漂移：只动 transform，仅浅色 + ≥900 + 非 reduced-motion + 非低端。 */
-@keyframes sd-scene-drift {
-  from {
-    transform: translate3d(-1.5%, -1%, 0) scale(1);
-  }
-
-  to {
-    transform: translate3d(1.5%, 1%, 0) scale(1.05);
-  }
-}
-
-@media (width >= 900px) and (prefers-reduced-motion: no-preference) {
-  :root[data-theme='light'][data-sd-motion='full'] .sd-scene-drift::before {
-    animation: sd-scene-drift 28s ease-in-out infinite alternate;
-    will-change: transform;
-  }
-}
-
-/* 控制台带：叠场景头底边，收拢筛选/搜索/结果数/视图切换。 */
-.sd-console-band {
-  position: relative;
-  z-index: 1;
-  margin-top: calc(-1 * var(--sd-band-overlap));
-  border: 1px solid var(--sd-border-soft);
-  border-radius: var(--radius-md);
-  background: var(--sd-band-strong);
-  box-shadow: var(--shadow-panel);
-  padding: 12px;
-}
-
-/* 纸感卡：顶部 96px 高光 + 指针聚光 + hover 抬升 1px（不动 transform，避免和入场动画冲突）。 */
-.sd-card-paper {
-  position: relative;
-  isolation: isolate;
-  background-image: linear-gradient(180deg, var(--sd-sheen), transparent 96px);
-  transition:
-    translate var(--duration-base) var(--ease-out),
-    box-shadow var(--duration-base) var(--ease-out);
-}
-
-.sd-card-paper::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  pointer-events: none;
-  opacity: 0;
-  background: radial-gradient(
-    240px circle at var(--sd-spot-x, 50%) var(--sd-spot-y, 0%),
-    var(--sd-spotlight),
-    transparent 60%
-  );
-  transition: opacity var(--duration-base) var(--ease-out);
-}
-
-@media (hover: hover) {
-  .sd-card-paper:hover {
-    translate: 0 -1px;
-  }
-
-  :root[data-theme='light'][data-sd-spotlight='on'] .sd-card-paper:hover::before {
-    opacity: var(--sd-spot-on, 0);
-  }
-}
-
-/* 登录/空态粒子画布容器：只作背景层，不拦事件。 */
-.sd-particles {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-}
-
-.sd-particles canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-/* 深色零特效 CSS 兜底：即使运行时属性缺失也不显示粒子画布。 */
-:root[data-theme='dark'] .sd-particles {
-  display: none;
-}
-
-/* 章节号 8px 视差：原生 scroll-driven，不劫持滚动；不支持则静态。 */
-@keyframes sd-scene-parallax {
-  from {
-    transform: translateY(0);
-  }
-
-  to {
-    transform: translateY(8px);
-  }
-}
-
-@supports (animation-timeline: view()) {
-  @media (width >= 900px) and (prefers-reduced-motion: no-preference) {
-    :root[data-theme='light'][data-sd-motion='full'] .sd-scene-parallax {
-      animation: sd-scene-parallax linear both;
-      animation-timeline: view();
-      animation-range: entry 0% exit 100%;
-    }
-  }
-}
-
 /*
- * 固定高度内容约束（00-request 返工决策 F2/F3）：
- * - 场景头高度固定（full 128/144/152/144，compact 88/96/112），内容必须真正放得下；
- * - 说明是次要信息：full 最多 2 行、<720 压到 1 行；compact 按 02-ui §2.2 只留章节号/标题/操作；
- * - 操作容器不再在 <1024 强制整行（否则撑破固定高度）；full 行内不换行，标题块自行收缩。
- * 这些规则不放进 @layer，才能盖过 PageHeader 的 utility（pt-4/pb-5/max-lg:w-full）。
+ * 2.6.0 壳层 v3 + 表面材质：浮动玻璃菜单卡 / chrome / 导航 / 面板/井/统计 tile，
+ * 以及列表卡片的材质与布局骨架；颜色/字号/间距全部来自 tokens.css。
+ * 场景头/粒子/聚光/漂移/视差/控制台带全部移除。
  */
-.sd-scene .sd-scene-inner {
-  min-height: 0;
-}
-
-.sd-scene .sd-scene-actions {
-  width: auto;
-}
-
-.sd-scene-full .sd-header-row {
-  flex-wrap: nowrap;
-}
-
-.sd-scene-full .sd-scene-desc {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 1;
-  overflow: hidden;
-}
-
-.sd-scene-compact .sd-scene-desc {
-  display: none;
-}
-
-@media (width < 720px) {
-  .sd-scene .sd-scene-inner {
-    padding-top: 8px;
-    padding-bottom: 8px;
-  }
-
-  .sd-scene .sd-header-row {
-    gap: 4px;
-  }
-
-  /* compact 390 统一 88：操作与标题同排。 */
-  .sd-scene-compact .sd-header-row {
-    flex-wrap: nowrap;
-  }
-
-  /*
-   * F-UI-1：操作多（状态灯 + 2 个按钮）时标题列会被压窄，中文逐字换行并向上
-   * 溢出 88px 场景头。标题必须单行完整显示；窄屏压缩由操作区负责（AI 页在
-   * <720 隐藏状态 detail 并把按钮图标化），不得靠缩小字号/行高。
-   */
-  .sd-scene-compact .sd-header-row h1 {
-    white-space: nowrap;
-  }
-
-  .sd-scene .eyebrow {
-    display: none;
-  }
-}
-
-/*
- * 叠压留白（02-ui §1.2）：full 场景头底部预留 overlap + 8，操作按钮底边
- * 始终高出控制台带上沿 8px。`.sd-scene.sd-scene-full` 特异性高于下面
- * <720 的 `.sd-scene .sd-scene-inner`（8px），不依赖书写顺序。
- */
-.sd-scene.sd-scene-full .sd-scene-inner {
-  padding-bottom: calc(var(--sd-band-overlap) + var(--space-2));
-}
-
-/* ---------- 2.4.0 统一卡片外框（资源/聚合/MCP 共用；内容按类型差异化） ---------- */
 
 .sd-card {
-  height: var(--sd-card-h);
+  min-height: var(--sd-card-min-h);
   min-width: 0;
   overflow: clip;
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-2);
   padding: var(--sd-card-pad);
+  border-radius: var(--radius-md);
+  background: linear-gradient(180deg, var(--color-surface-raised) 0%, var(--color-surface) 120px);
+  box-shadow: var(--shadow-card);
+  transition:
+    transform var(--duration-base) var(--ease-out),
+    box-shadow var(--duration-base) var(--ease-out),
+    border-color var(--duration-base) var(--ease-out);
 }
 
 .sd-card > * {
@@ -284,8 +26,14 @@
   min-width: 0;
 }
 
+@media (hover: hover) {
+  .sd-card:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-card-hover);
+  }
+}
+
 .sd-card-desc {
-  height: var(--sd-card-desc-h);
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -299,6 +47,32 @@
   gap: var(--space-2);
   overflow: hidden;
   white-space: nowrap;
+}
+
+.sd-card-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+/*
+ * 三列事实：仅 3 项时启用（2 项保持两列，避免第三列空槽）。
+ * 1440 资源/聚合卡内容宽实测 306px（356 卡宽 - 24×2 内边距 - 1×2 边框），
+ * 容器查询按内容盒计算，320px 不会命中，故取 300px 留 6px 余量。
+ */
+@container (width >= 300px) {
+  .sd-card-facts:has(> div:nth-child(3)) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.sd-card-facts > div {
+  min-width: 0;
+  border-radius: var(--sd-inner-radius);
+  border: 1px solid var(--sd-inner-border);
+  background: var(--sd-inner-bg);
+  padding: var(--space-2) var(--space-2-5);
 }
 
 .sd-card-actions {
@@ -318,7 +92,7 @@
 .sd-card-actions-right {
   display: flex;
   align-items: center;
-  gap: var(--space-0-5);
+  gap: var(--space-1);
   min-width: 0;
 }
 
@@ -329,4 +103,203 @@
 .sd-card-actions-right {
   margin-left: auto;
   flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sd-card,
+  .sd-card:hover {
+    transform: none;
+    transition: none;
+  }
+}
+
+/* ---------- 壳层 v3（02-ui §15）：浮动玻璃菜单卡 / chrome / 导航 / 表面分级 ---------- */
+
+@layer components {
+  /*
+   * 画布：深蓝黑底 + 左上青蓝/右上蓝双径向光晕，静态、无动画；
+   * 直接在根节点做多层背景，避免额外 fixed 层和 z-index 竞争。
+   */
+  .sd-shell-backdrop {
+    background-color: var(--color-bg);
+    background-image:
+      radial-gradient(ellipse 900px 520px at 18% -8%, var(--sd-halo), transparent 70%),
+      radial-gradient(ellipse 1100px 640px at 92% 0%, var(--sd-glow), transparent 72%);
+    background-repeat: no-repeat;
+  }
+
+  /* 浮动菜单卡：inset/top/bottom/width 全部走 token；<900 由调用方 hidden。 */
+  .sd-shell-card {
+    position: fixed;
+    left: var(--layout-shell-inset);
+    top: var(--layout-shell-top);
+    bottom: var(--layout-shell-bottom);
+    width: var(--layout-shell-width);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: var(--radius-shell);
+    border: 1px solid var(--color-sidebar-border);
+    background: var(--color-sidebar-bg);
+    box-shadow: var(--sd-shell-shadow);
+    backdrop-filter: blur(var(--sd-shell-blur));
+    color: var(--color-sidebar-text);
+    z-index: var(--z-sidebar);
+  }
+
+  /* 玻璃 chrome：只给顶栏/标签条/页脚，内容卡不使用模糊。 */
+  .sd-chrome {
+    background: var(--sd-chrome-bg);
+    backdrop-filter: blur(var(--sd-chrome-blur));
+  }
+
+  /* 顶栏底部一条渐变淡出的分隔线（不是实底边框）。 */
+  .sd-chrome-topbar {
+    position: relative;
+  }
+
+  .sd-chrome-topbar::after {
+    content: '';
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: 1px;
+    pointer-events: none;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      var(--sd-chrome-border) 12%,
+      var(--sd-chrome-border) 88%,
+      transparent
+    );
+  }
+
+  /* 菜单项：56 高、10 圆角；激活 = 渐变底 + 青条 + 图标 + 文字多通道。 */
+  .sd-nav-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    height: var(--layout-nav-item);
+    min-width: 0;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    padding: 0 10px;
+    color: var(--color-sidebar-text);
+    transition:
+      background-color var(--duration-base) var(--ease-out),
+      border-color var(--duration-base) var(--ease-out),
+      color var(--duration-base) var(--ease-out);
+  }
+
+  .sd-nav-item[data-active='true'] {
+    border-color: var(--sd-nav-active-border);
+    background: var(--sd-nav-active-bg);
+    box-shadow:
+      inset 3px 0 0 var(--color-sidebar-accent),
+      var(--sd-nav-active-shadow);
+    color: var(--color-sidebar-active-text);
+  }
+
+  .sd-nav-icon {
+    display: grid;
+    flex: 0 0 auto;
+    place-items: center;
+    width: var(--layout-nav-icon);
+    height: var(--layout-nav-icon);
+    border-radius: var(--radius-xs);
+    border: 1px solid var(--sd-icon-border);
+    background: var(--sd-icon-bg);
+    color: var(--color-sidebar-text);
+    transition:
+      background-color var(--duration-base) var(--ease-out),
+      border-color var(--duration-base) var(--ease-out),
+      color var(--duration-base) var(--ease-out);
+  }
+
+  .sd-nav-item[data-active='true'] .sd-nav-icon {
+    border-color: var(--color-accent-border);
+    background: var(--color-accent-soft);
+    color: var(--color-sidebar-accent);
+  }
+
+  .sd-nav-item[data-active='true'] .sd-nav-desc {
+    color: var(--color-text-soft);
+  }
+
+  .sd-nav-item[data-active='true'] .sd-nav-count {
+    color: var(--color-sidebar-accent);
+  }
+
+  /* 壳面板 18：渐变 + 描边 + 深阴影（02-ui §15.6.1）。 */
+  .sd-panel {
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--sd-panel-border);
+    background: var(--sd-panel-bg);
+    box-shadow: var(--sd-panel-shadow);
+  }
+
+  .sd-panel-header {
+    background: var(--sd-panel-header-bg);
+  }
+
+  /* 内容卡 12：顶光渐变 + 细边 + shadow-card（02-ui §15.6.1）。 */
+  .sd-surface-card {
+    border-radius: var(--radius-md);
+    border: 1px solid var(--sd-border-soft);
+    background: linear-gradient(180deg, var(--color-surface-raised) 0%, var(--color-surface) 120px);
+    box-shadow: var(--shadow-card);
+  }
+
+  /* 内嵌井 10：无阴影、无模糊。 */
+  .sd-inner {
+    border-radius: var(--sd-inner-radius);
+    border: 1px solid var(--sd-inner-border);
+    background: var(--sd-inner-bg);
+  }
+
+  /* 统计 tile：内嵌井 + 顶部 2px tone 线。 */
+  .sd-stat-tile {
+    position: relative;
+    overflow: hidden;
+    border-radius: var(--sd-inner-radius);
+    border: 1px solid var(--sd-inner-border);
+    background: var(--sd-inner-bg);
+  }
+
+  .sd-stat-tile::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 2px;
+    background: var(--pod-tone, var(--color-accent));
+    opacity: 0.8;
+  }
+}
+
+@media (hover: hover) {
+  .sd-nav-item:hover:not([data-active='true']) {
+    background: var(--color-sidebar-hover);
+    border-color: var(--color-sidebar-border);
+    color: var(--color-sidebar-active-text);
+  }
+}
+
+/*
+ * 玻璃降级：不支持 backdrop-filter 时一律用实底 token，文字不得叠在内容上。
+ * 阴影保留，模糊与透明关闭。
+ */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .sd-shell-card {
+    background: var(--sd-shell-solid);
+    backdrop-filter: none;
+  }
+
+  .sd-chrome {
+    background: var(--sd-chrome-solid);
+    backdrop-filter: none;
+  }
 }

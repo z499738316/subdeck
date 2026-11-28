@@ -353,7 +353,7 @@ export function McpExportDialog({ open, onOpenChange, endpoint }: McpExportDialo
   };
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
-      <DialogContent size="lg" data-testid="dialog-mcp-export">
+      <DialogContent size="lg" className="max-w-[840px]" data-testid="dialog-mcp-export">
         <ExportDialogHeader name={endpoint.name} />
         <DialogBody className="flex flex-col gap-3">
           {renderExportDialogBody({

@@ -18,7 +18,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
-import { LoadingState } from '@/components/common/loading-state';
+import { ResourceCardSkeletons } from '@/components/common/resource-card-grid';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import {
   asSubscriptionSummary,
@@ -61,7 +61,7 @@ function SubscriptionsBody({
   onDelete: (subscription: SubscriptionSummary) => void;
   onToggle: (subscription: SubscriptionSummary, enabled: boolean) => void;
 }) {
-  if (loading) return <LoadingState variant="form" rows={5} />;
+  if (loading) return <ResourceCardSkeletons label="正在加载代理订阅" />;
   if (error) return <ErrorState error={error} onRetry={onRetry} />;
   if (engineError) return <ErrorState message={engineError} noRetry onRetry={onRetry} />;
   if (items.length === 0) {
@@ -276,6 +276,44 @@ function SubscriptionRelatedDialogs({
   );
 }
 
+function SubscriptionsDialogBody({
+  manager,
+}: {
+  manager: ReturnType<typeof useSubscriptionsManager>;
+}) {
+  const data = manager.data;
+  const actions = manager.actions;
+  return (
+    <DialogBody className="flex flex-col gap-3">
+      <SubscriptionsToolbar
+        count={data.items.length}
+        refreshing={data.subscriptions.isFetching}
+        onCreate={() => manager.openEditor(null)}
+        onChecks={() => manager.setChecksOpen(true)}
+        onRefresh={() => void data.subscriptions.refetch()}
+      />
+      <SubscriptionsBody
+        loading={data.subscriptions.isPending || data.overview.isPending}
+        error={data.subscriptions.error || data.overview.error}
+        engineError={subscriptionEngineError(data.overview.data)}
+        items={data.items}
+        checks={(data.checks.data?.items || []) as unknown as JsonObject[]}
+        busyName={actions.busyName}
+        onRetry={() => {
+          void data.subscriptions.refetch();
+          void data.overview.refetch();
+        }}
+        onCreate={() => manager.openEditor(null)}
+        onEdit={manager.openEditor}
+        onLink={manager.setLinkTarget}
+        onCheck={(subscription) => void actions.runCheck(subscription)}
+        onDelete={manager.setDeleteTarget}
+        onToggle={(subscription, enabled) => void actions.toggle(subscription, enabled)}
+      />
+    </DialogBody>
+  );
+}
+
 export function SubscriptionsDialog({
   open,
   onOpenChange,
@@ -286,45 +324,22 @@ export function SubscriptionsDialog({
   formats: RuleFormat[];
 }) {
   const manager = useSubscriptionsManager(open);
-  const data = manager.data;
-  const actions = manager.actions;
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent size="lg" data-testid="dialog-subscriptions" aria-describedby={undefined}>
+        <DialogContent
+          size="xl"
+          className="max-w-[840px]"
+          data-testid="dialog-subscriptions"
+          aria-describedby={undefined}
+        >
           <DialogHeader>
             <DialogTitle>代理订阅</DialogTitle>
             <DialogDescription>
               Sub-Store 订阅读写、访问密钥与体检；编辑后聚合和整包配置自动使用新值。
             </DialogDescription>
           </DialogHeader>
-          <DialogBody className="flex flex-col gap-3">
-            <SubscriptionsToolbar
-              count={data.items.length}
-              refreshing={data.subscriptions.isFetching}
-              onCreate={() => manager.openEditor(null)}
-              onChecks={() => manager.setChecksOpen(true)}
-              onRefresh={() => void data.subscriptions.refetch()}
-            />
-            <SubscriptionsBody
-              loading={data.subscriptions.isPending || data.overview.isPending}
-              error={data.subscriptions.error || data.overview.error}
-              engineError={subscriptionEngineError(data.overview.data)}
-              items={data.items}
-              checks={(data.checks.data?.items || []) as unknown as JsonObject[]}
-              busyName={actions.busyName}
-              onRetry={() => {
-                void data.subscriptions.refetch();
-                void data.overview.refetch();
-              }}
-              onCreate={() => manager.openEditor(null)}
-              onEdit={manager.openEditor}
-              onLink={manager.setLinkTarget}
-              onCheck={(subscription) => void actions.runCheck(subscription)}
-              onDelete={manager.setDeleteTarget}
-              onToggle={(subscription, enabled) => void actions.toggle(subscription, enabled)}
-            />
-          </DialogBody>
+          <SubscriptionsDialogBody manager={manager} />
           <DialogFooter>
             <Button variant="secondary" onClick={() => onOpenChange(false)}>
               关闭

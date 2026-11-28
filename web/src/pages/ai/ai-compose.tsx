@@ -38,7 +38,7 @@ function AiTargetKindSelect({
         value={value}
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
-        className="max-w-[260px]"
+        className="h-11 max-w-[260px]"
       >
         {DESIRED_KIND_OPTIONS.map((option) => (
           <option key={option.value} value={option.value}>
@@ -82,20 +82,27 @@ function AiComposeFooter({
         ) : null}
       </p>
       {busy ? (
-        <Button variant="danger" size="md" onClick={onStop} data-testid="action-stop-ai">
-          <Square aria-hidden className="size-3.5" />
+        <Button
+          variant="danger"
+          size="lg"
+          className="h-11"
+          onClick={onStop}
+          data-testid="action-stop-ai"
+        >
+          <Square aria-hidden className="size-4" />
           停止
         </Button>
       ) : (
         <Button
           variant="primary"
-          size="md"
+          size="lg"
+          className="h-11"
           onClick={onSend}
           disabled={!configured || !canSend}
           data-testid="action-send-ai"
           title={!configured ? '先在 AI 设置中完成配置' : !canSend ? '请输入要发送的内容' : '发送'}
         >
-          <Send aria-hidden className="size-3.5" />
+          <Send aria-hidden className="size-4" />
           发送
         </Button>
       )}
@@ -133,7 +140,7 @@ export function AiCompose({
     const element = textareaRef.current;
     if (!element) return;
     element.style.height = 'auto';
-    element.style.height = `${Math.min(element.scrollHeight, 140)}px`;
+    element.style.height = `${Math.min(element.scrollHeight, 160)}px`;
   }, [value, textareaRef]);
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -141,7 +148,7 @@ export function AiCompose({
   }
 
   return (
-    <div className="sticky bottom-[calc(var(--layout-bottomnav)+var(--layout-footer-mobile)+env(safe-area-inset-bottom))] z-[var(--z-sticky)] mt-2 flex flex-col gap-2 rounded-md border border-border-soft bg-surface p-2 shadow-panel lg:bottom-[calc(var(--layout-footer)+env(safe-area-inset-bottom))] xl:static xl:mt-3 xl:shadow-none">
+    <div className="sticky bottom-[calc(var(--layout-bottomnav)+var(--layout-footer-mobile)+env(safe-area-inset-bottom))] z-[var(--z-sticky)] mt-3 flex flex-col gap-3 rounded-lg border border-border-soft bg-surface p-3 shadow-panel lg:bottom-[calc(var(--layout-footer)+env(safe-area-inset-bottom))] xl:static xl:shadow-none">
       {task === 'generate_source' ? (
         <AiTargetKindSelect value={desiredKind} disabled={busy} onChange={onDesiredKindChange} />
       ) : null}
@@ -159,7 +166,7 @@ export function AiCompose({
         }
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={handleKeyDown}
-        className="min-h-[72px] max-h-[140px] resize-none"
+        className="min-h-12 max-h-[160px] resize-none"
         aria-describedby="ai-compose-hint"
       />
       <AiComposeFooter

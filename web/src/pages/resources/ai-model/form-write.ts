@@ -1,26 +1,9 @@
-import type { JsonObject, ResourceAi, ResourceDetail } from '@/lib/api-types';
-import {
-  defaultBillingUnit,
-  defaultUnitSize,
-  deriveProtocol,
-  modelTypeAllowsMultiple,
-  parseTypeConfigText,
-} from './constants';
-import type { AiModelFormValues, BudgetFormValues } from './schema';
-import { emptyBudgetForm, readPricing, type PricingView } from './form-read';
-
-const PRICE_FIELDS: {
-  form: keyof AiModelFormValues;
-  pricing: keyof PricingView;
-  label: string;
-}[] = [
-  { form: 'pricingInput', pricing: 'input', label: '输入价格' },
-  { form: 'pricingOutput', pricing: 'output', label: '输出价格' },
-  { form: 'pricingCacheWrite', pricing: 'cacheWrite', label: '缓存写入价格' },
-  { form: 'pricingCacheRead', pricing: 'cacheRead', label: '缓存读取价格' },
-  { form: 'pricingRequest', pricing: 'request', label: '每次请求价格' },
-  { form: 'pricingUnitPrice', pricing: 'unitPrice', label: '单位价格' },
-];
+import type { JsonObject, ResourceDetail } from '@/lib/api-types';
+import { primaryMappingOfRows } from '@/lib/ai-models';
+import { hasRowBudgetValues, rowBudgetToPayload } from '@/lib/ai-model-budget';
+import { defaultBillingUnit, defaultUnitSize, deriveProtocol } from './constants';
+import { formModelRows } from './form-models';
+import type { AiModelFormValues, AiRowPricingValues, BudgetFormValues } from './schema';
 
 export function parseOptionalNumber(text: string, fallback = 0): number {
   const raw = String(text ?? '').trim();
@@ -32,25 +15,6 @@ export function parseOptionalNumber(text: string, fallback = 0): number {
 export function parseOptionalInteger(text: string, fallback = 0): number {
   const value = parseOptionalNumber(text, fallback);
   return Number.isSafeInteger(value) ? value : fallback;
-}
-
-export function pricingToPayload(values: AiModelFormValues): JsonObject {
-  const unit = values.pricingUnit;
-  const unitSize = parseOptionalInteger(values.pricingUnitSize, defaultUnitSize(unit));
-  return {
-    mode: values.pricingMode,
-    expression: values.pricingExpression.trim(),
-    input: parseOptionalNumber(values.pricingInput),
-    output: parseOptionalNumber(values.pricingOutput),
-    cacheWrite: parseOptionalNumber(values.pricingCacheWrite),
-    cacheRead: parseOptionalNumber(values.pricingCacheRead),
-    request: parseOptionalNumber(values.pricingRequest),
-    multiplier: parseOptionalNumber(values.pricingMultiplier, 1),
-    unit,
-    unitSize: unitSize > 0 ? unitSize : defaultUnitSize(unit),
-    unitPrice: parseOptionalNumber(values.pricingUnitPrice),
-    configured: values.pricingConfigured,
-  };
 }
 
 export function budgetToPayload(budget: BudgetFormValues): JsonObject {
@@ -77,59 +41,121 @@ function nullableNumber(text: string): number | null {
   return parseOptionalNumber(raw, 0);
 }
 
-export function typeConfigObject(values: AiModelFormValues): JsonObject {
-  const parsed = parseTypeConfigText(values.typeConfigText);
-  return parsed.ok ? parsed.value : {};
+/** 行价格 → 12 键 payload（仅 configured||stored 时输出；否则未计费）。 */
+export function rowPricingToPayload(pricing: AiRowPricingValues): JsonObject {
+  const unit = pricing.unit;
+  const unitSize = parseOptionalInteger(pricing.unitSize, defaultUnitSize(unit));
+  return {
+    mode: pricing.mode,
+    expression: pricing.expression.trim(),
+    input: parseOptionalNumber(pricing.input),
+    output: parseOptionalNumber(pricing.output),
+    cacheWrite: parseOptionalNumber(pricing.cacheWrite),
+    cacheRead: parseOptionalNumber(pricing.cacheRead),
+    request: parseOptionalNumber(pricing.request),
+    multiplier: parseOptionalNumber(pricing.multiplier, 1),
+    unit,
+    unitSize: unitSize > 0 ? unitSize : defaultUnitSize(unit),
+    unitPrice: parseOptionalNumber(pricing.unitPrice),
+    configured: pricing.configured,
+  };
 }
 
-export function buildAiPayload(values: AiModelFormValues, budget: BudgetFormValues): JsonObject {
-  const endpoints = values.endpoints.map((endpoint) => ({
-    type: endpoint.type.trim(),
-    path: endpoint.path.trim(),
-    method: endpoint.method,
-  }));
-  const ai: JsonObject = {
-    protocol: deriveProtocol(endpoints),
-    endpoints,
-    baseUrl: normalizeBaseUrlValue(values.baseUrl),
-    model: values.model.trim(),
-    modelType: values.modelType,
-    capabilities: [...new Set(values.capabilities)],
-    typeConfig: typeConfigObject(values),
-    auth: values.auth,
-    thinkingPolicy: values.thinkingPolicy,
-    allowPrivate: values.allowPrivate,
-    pricing: pricingToPayload(values),
-    budget: budgetToPayload(budget),
-  };
-  if (values.auth === 'auto') {
-    if (values.clearKey) ai.clearKey = true;
-    else if (values.apiKey.trim()) ai.apiKey = values.apiKey.trim();
-  } else if (values.clearKey) {
-    ai.clearKey = true;
+function rowMappings(row: AiModelFormValues['models'][number]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of row.mappings ?? []) {
+    const name = String(item ?? '').trim();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    out.push(name);
   }
-  return ai;
+  return out;
+}
+
+/** 行内原始值：model=上游名、mappings=对外名；不写 upstream/capabilities/typeConfig。 */
+export function modelRowsPayload(values: AiModelFormValues): JsonObject[] {
+  return (values.models ?? []).map((row) => {
+    const payload: JsonObject = {
+      model: row.model.trim(),
+      mappings: rowMappings(row),
+      enabled: row.enabled,
+      type: row.type,
+      endpoints: (row.endpoints ?? []).map((endpoint) => ({
+        name: endpoint.name.trim(),
+        type: endpoint.type.trim(),
+        path: endpoint.path.trim(),
+        method: endpoint.method.toUpperCase() === 'GET' ? 'GET' : 'POST',
+      })),
+    };
+    // 未计费行不写 pricing；启用计费或保留旧值才输出完整 12 键。
+    if (row.pricing && (row.pricing.configured || row.pricing.stored)) {
+      payload.pricing = rowPricingToPayload(row.pricing);
+    }
+    // 模型预算只保存/回读（本轮不执行）；全空且未启用 = 未配置。
+    if (row.budget && hasRowBudgetValues(row.budget)) {
+      payload.budget = rowBudgetToPayload(row.budget);
+    }
+    return payload;
+  });
+}
+
+/** 保存 payload：模型行（含行预算）、连接与密钥；不写资源级预算/key 策略。 */
+export function buildAiPayload(values: AiModelFormValues): JsonObject {
+  const models = modelRowsPayload(values);
+  return {
+    baseUrl: normalizeBaseUrlValue(values.baseUrl),
+    models,
+    model: primaryMappingOfRows(values.models),
+    auth: values.auth,
+  };
 }
 
 export function buildUpdatePayload(
   resource: ResourceDetail,
   values: AiModelFormValues,
-  budget: BudgetFormValues,
-  keyStrategy: 'rotate' | 'first',
 ): JsonObject {
   return {
     name: values.name.trim(),
     description: values.description,
     enabled: values.enabled,
     revision: resource.revision,
-    ai: { ...buildAiPayload(values, budget), keyStrategy },
+    ai: buildAiPayload(values),
   };
 }
 
-export function buildTestPayload(resource: ResourceDetail, values: AiModelFormValues): JsonObject {
-  const ai = buildAiPayload(values, emptyBudgetForm());
-  delete ai.pricing;
-  delete ai.budget;
+/**
+ * 测试连接：后端仍是单模型契约，前端按选中行合成单模型请求。
+ * - ai.model = 选中行 model（上游模型名）；
+ * - ai.modelType = 行有效类型；ai.endpoints = 行有效端点（带 name）；
+ * - 不发 mappings/pricing/budget/capabilities/typeConfig。
+ */
+export function buildTestPayload(
+  resource: ResourceDetail,
+  values: AiModelFormValues,
+  modelIndex = 0,
+): JsonObject {
+  const ai: JsonObject = {
+    baseUrl: normalizeBaseUrlValue(values.baseUrl),
+    auth: values.auth,
+  };
+  const rows = formModelRows(values);
+  const index =
+    Number.isInteger(modelIndex) && modelIndex >= 0 && modelIndex < rows.length ? modelIndex : 0;
+  const row = rows[index];
+  if (!row) {
+    ai.model = '';
+    return { resourceId: resource.id, ai };
+  }
+  ai.model = row.model;
+  ai.modelType = row.effectiveType;
+  ai.endpoints = row.effectiveEndpoints.map((endpoint) => ({
+    name: endpoint.name,
+    type: endpoint.type.trim(),
+    path: endpoint.path.trim(),
+    method: endpoint.method.toUpperCase() === 'GET' ? 'GET' : 'POST',
+  }));
+  ai.protocol = deriveProtocol(row.effectiveEndpoints);
   return { resourceId: resource.id, ai };
 }
 
@@ -147,20 +173,6 @@ export function normalizeBaseUrlValue(value: string): string {
   } catch {
     return raw;
   }
-}
-
-export function pricingZeroTransitions(
-  values: AiModelFormValues,
-  ai: ResourceAi | null | undefined,
-): string[] {
-  const baseline = readPricing(ai);
-  const fields: string[] = [];
-  for (const field of PRICE_FIELDS) {
-    const before = Number(baseline[field.pricing]);
-    const after = parseOptionalNumber(String(values[field.form] ?? ''));
-    if (before > 0 && after === 0) fields.push(field.label);
-  }
-  return fields;
 }
 
 export function budgetZeroTransitions(
@@ -183,14 +195,9 @@ export function budgetZeroTransitions(
   return fields;
 }
 
+/** 供价格字段组判断单位是否与类型兼容（chat 只允许 tokens）。 */
 export function isBillingUnitCompatible(modelType: string, unit: string): boolean {
-  const allowed = modelTypeAllowsMultiple(modelType)
-    ? ['tokens']
-    : [defaultBillingUnit(modelType), 'requests'];
+  if (modelType === 'chat') return unit === 'tokens';
+  const allowed = [defaultBillingUnit(modelType), 'requests'];
   return allowed.includes(unit);
-}
-
-export function clampUnitSize(value: string): string {
-  const number = parseOptionalInteger(value, 0);
-  return number > 0 ? String(number) : '';
 }

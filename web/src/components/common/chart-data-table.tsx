@@ -17,11 +17,11 @@ function renderDataTable({
       <table className="w-full min-w-[480px] text-meta">
         <thead>
           <tr className="border-b border-border-soft text-left text-muted">
-            <th scope="col" className="py-1 pr-2 font-medium">
+            <th scope="col" className="py-1.5 pr-2 font-medium">
               {xKey}
             </th>
             {series.map((item) => (
-              <th key={item.key} scope="col" className="py-1 pr-2 text-right font-medium">
+              <th key={item.key} scope="col" className="py-1.5 pr-2 text-right font-medium">
                 {item.label}
               </th>
             ))}
@@ -30,9 +30,9 @@ function renderDataTable({
         <tbody>
           {data.map((row, rowIndex) => (
             <tr key={rowIndex} className="border-b border-border-soft last:border-b-0">
-              <td className="py-1 pr-2 font-mono text-text-soft">{String(row[xKey] ?? '—')}</td>
+              <td className="py-1.5 pr-2 font-mono text-text-soft">{String(row[xKey] ?? '—')}</td>
               {series.map((item) => (
-                <td key={item.key} className="py-1 pr-2 text-right font-mono text-text num">
+                <td key={item.key} className="py-1.5 pr-2 text-right font-mono text-text num">
                   {String(row[item.key] ?? '—')}
                 </td>
               ))}

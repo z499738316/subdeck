@@ -329,3 +329,34 @@ test('手动检查 diff：卡片显示新增/删除，关闭后面板消失', as
   await panel.getByRole('button', { name: '关闭检查结果' }).click();
   await expect(panel).toHaveCount(0);
 });
+
+test('「全部」资源列表包含 MCP 卡：内置 + 外部同栅格、同卡高、计数包含 MCP', async ({ page }) => {
+  await loginApi(page.request);
+  await gotoHash(page, '#/');
+  await expect(page.getByTestId('page-resources')).toBeVisible();
+
+  const grid = page.getByTestId('resources-grid');
+  const builtinCard = grid.getByTestId('mcp-builtin-card');
+  const externalCard = grid.getByTestId(`mcp-server-card-${serverId}`);
+  await expect(builtinCard).toBeVisible();
+  await expect(externalCard).toBeVisible();
+
+  const fixedHeight = await page.evaluate(() =>
+    Number.parseFloat(
+      getComputedStyle(document.documentElement).getPropertyValue('--sd-card-min-h') || '0',
+    ),
+  );
+  const builtinBox = await builtinCard.boundingBox();
+  const externalBox = await externalCard.boundingBox();
+  expect(builtinBox, '内置 MCP 卡可量测').toBeTruthy();
+  expect(externalBox, '外部 MCP 卡可量测').toBeTruthy();
+  expect(Math.abs((builtinBox?.height ?? 0) - (externalBox?.height ?? 0))).toBeLessThanOrEqual(1);
+  expect(Math.abs((builtinBox?.width ?? 0) - (externalBox?.width ?? 0))).toBeLessThanOrEqual(1);
+  expect(builtinBox?.height ?? 0, '与资源卡同最小高').toBeGreaterThanOrEqual(fixedHeight - 1);
+
+  // 计数与结果数包含 MCP；页头不再显示摘要胶囊。
+  await expect(page.locator('button:has([data-testid="filter-all"])')).toContainText(/全部\d+/);
+  await expect(page.locator('button:has([data-testid="filter-mcp"])')).toContainText(/MCP\d+/);
+  await expect(page.getByText(/\d+ 个结果/)).toBeVisible();
+  await expect(page.locator('.sd-scene-pill')).toHaveCount(0);
+});

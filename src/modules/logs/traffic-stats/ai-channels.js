@@ -6,6 +6,11 @@
  * pricingById 内部使用，不出现在返回值中。
  */
 import { aiDefaultBillingUnitSize } from '../../../shared/ai/protocol/index.js';
+import {
+  aiEffectivePricingForRow,
+  aiModelRows,
+  parseAiModelsColumn,
+} from '../../../shared/ai/models.js';
 import { loadHolidayCalendar } from '../../holidays/service.js';
 import {
   EXPRESSION_MAX_ROWS_ENV,
@@ -16,6 +21,8 @@ import {
 
 /* 费用按当前资源价格回算；找不到当前资源的分组无法定价。 */
 function pricingFromRow(row) {
+  const modelType = String(row.ai_model_type || 'chat');
+  const models = parseAiModelsColumn(row.ai_models) || [];
   return {
     slug: String(row.slug || ''),
     configured: Boolean(row.ai_pricing_configured),
@@ -32,16 +39,53 @@ function pricingFromRow(row) {
     cacheRead: Number(row.ai_price_cache_read) || 0,
     request: Number(row.ai_price_request) || 0,
     multiplier: Number(row.ai_multiplier) || 0,
-    modelType: String(row.ai_model_type || 'chat'),
+    modelType,
+    models,
+    modelMirror: String(row.ai_model || ''),
     unit: String(row.ai_billing_unit || ''),
     unitSize:
       Number.isSafeInteger(Number(row.ai_billing_unit_size)) && Number(row.ai_billing_unit_size) > 0
         ? Number(row.ai_billing_unit_size)
-        : aiDefaultBillingUnitSize(
-            String(row.ai_model_type || 'chat'),
-            String(row.ai_billing_unit || ''),
-          ),
+        : aiDefaultBillingUnitSize(modelType, String(row.ai_billing_unit || '')),
     unitPrice: Number(row.ai_billing_unit_price) || 0,
+  };
+}
+
+/**
+ * 按分组的对外名（映射）解析命中行的有效定价（2026-11-26 契约）：
+ * 行 configured=true 整份使用行内价格/单位；否则未计费；单位按行类型默认。
+ * 找不到条目时沿用资源级旧口径回算（仅历史日志/迁移前数据）。
+ */
+function pricingForGroupModel(pricing, model) {
+  if (!pricing) return pricing;
+  const ai = {
+    modelType: pricing.modelType,
+    models: pricing.models,
+    model: pricing.modelMirror,
+    pricing,
+  };
+  const name = String(model ?? '').trim();
+  const row = name
+    ? aiModelRows(ai).find((item) => item.mappings.includes(name) || item.model === name) || null
+    : null;
+  const effective = row
+    ? aiEffectivePricingForRow(ai, row)
+    : { ...pricing, configured: Boolean(pricing.configured) };
+  return {
+    ...pricing,
+    modelType: row ? row.effectiveType : pricing.modelType,
+    configured: effective.configured,
+    mode: effective.mode,
+    expression: effective.expression,
+    input: effective.input,
+    output: effective.output,
+    cacheWrite: effective.cacheWrite,
+    cacheRead: effective.cacheRead,
+    request: effective.request,
+    multiplier: effective.multiplier,
+    unit: effective.unit,
+    unitSize: effective.unitSize,
+    unitPrice: effective.unitPrice,
   };
 }
 
@@ -199,7 +243,8 @@ export function buildAiChannelRows(channelGroups, pricingById, since) {
   let expressionCalendar = null;
   return [...channelGroups.values()]
     .map((group) => {
-      const pricing = group.resourceId == null ? null : pricingById.get(group.resourceId);
+      const basePricing = group.resourceId == null ? null : pricingById.get(group.resourceId);
+      const pricing = basePricing ? pricingForGroupModel(basePricing, group.model) : null;
       if (pricing?.configured && pricing.mode === 'expression' && !expressionCalendar) {
         expressionCalendar = loadHolidayCalendar();
       }

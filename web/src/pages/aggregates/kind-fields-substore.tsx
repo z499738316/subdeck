@@ -24,7 +24,7 @@ export function SubstoreFields({
     return {
       id: name,
       label: displayName,
-      meta: name !== displayName ? name : host,
+      meta: host || undefined,
       disabledReason: item.enabled === false ? '订阅已停用，启用后才能用于聚合' : undefined,
       detail:
         tags || host ? (
@@ -57,7 +57,7 @@ export function SubstoreFields({
         showId={false}
         testId="aggregate-subscriptions"
       />
-      <InlineNote>Sub-Store 订阅没有内部 ID，按名称关联；重命名后需重新选择。</InlineNote>
+      <InlineNote>订阅按内部标识关联，界面只显示名称；修改名称不会影响聚合。</InlineNote>
       <InlineNote>停用的订阅会被排除在聚合输出之外。</InlineNote>
     </div>
   );

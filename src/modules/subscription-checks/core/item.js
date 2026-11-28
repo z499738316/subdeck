@@ -1,4 +1,3 @@
-import { MANUAL_COOLDOWN_MS } from './constants.js';
 import { expireInfo, flowPercent, median, signatureOf, usedBytes } from './helpers.js';
 import { statusLabel } from './labels.js';
 import { evaluateThreshold } from './threshold.js';
@@ -6,7 +5,7 @@ import { evaluateThreshold } from './threshold.js';
 /*
  * 订阅体检条目组装（S6-6b-2 自 src/subscription-checks.js 移出）。
  * base buildItem#0 113 行分段为 context/流量/到期/阈值/TTFB/状态/限频 + 返回组装，
- * 求值顺序与返回键序不变（DB 读取仅 latestManualCheckAt 与 recentOkRows，顺序保持）。
+ * 求值顺序与返回键序不变（DB 读取仅 recentOkRows，顺序保持）。
  */
 
 function buildItemContext(input, deps) {
@@ -120,16 +119,12 @@ function buildItemState(ctx) {
   return { status, checkState };
 }
 
-function buildItemRateLimit(name, now, deps) {
-  const manualAt = deps.latestManualCheckAt(name);
-  const manualRemainingMs = manualAt ? MANUAL_COOLDOWN_MS - (now - Date.parse(manualAt)) : 0;
+function buildItemRateLimit() {
+  // 手动体检不限频（2026-11-28 用户反馈）；字段保留以稳定接口形状。
   return {
-    limited: manualRemainingMs > 0,
-    retryAfterSeconds: manualRemainingMs > 0 ? Math.ceil(manualRemainingMs / 1000) : 0,
-    nextAllowedAt:
-      manualRemainingMs > 0
-        ? new Date(Date.parse(manualAt) + MANUAL_COOLDOWN_MS).toISOString()
-        : '',
+    limited: false,
+    retryAfterSeconds: 0,
+    nextAllowedAt: '',
   };
 }
 
@@ -186,7 +181,7 @@ function buildItem(input, deps) {
   const threshold = buildItemThreshold(ctx);
   const ttfb = buildItemTtfb(ctx);
   const { status, checkState } = buildItemState(ctx);
-  const rateLimit = buildItemRateLimit(ctx.name, input.now, deps);
+  const rateLimit = buildItemRateLimit();
   return assembleItem(ctx, { status, checkState, ttfb, traffic, expire, threshold, rateLimit });
 }
 

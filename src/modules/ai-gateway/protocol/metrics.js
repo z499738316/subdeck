@@ -59,8 +59,14 @@ function captureResponsesUsage(metrics, usage) {
   if (cached != null) metrics.cacheReadTokens = Math.max(0, Number(cached) || 0);
 }
 
+/**
+ * 上游响应体里的模型名（可能带日期后缀）只放 detail.upstream_response_model；
+ * access_logs.upstream_model 统一为实际发往上游的模型名（映射后，见 reportUsage）。
+ */
 function captureUpstreamModel(metrics, value) {
-  if (typeof value === 'string' && value.trim()) metrics.upstreamModel = value.trim().slice(0, 120);
+  if (typeof value === 'string' && value.trim()) {
+    metrics.upstreamResponseModel = value.trim().slice(0, 120);
+  }
 }
 
 function createUsageMetrics({ isStream = false, requestType = 'messages' } = {}) {
@@ -69,7 +75,7 @@ function createUsageMetrics({ isStream = false, requestType = 'messages' } = {})
     firstByteAt: 0,
     isStream,
     requestType,
-    upstreamModel: '',
+    upstreamResponseModel: '',
     upstreamRequestId: '',
     inputTokens: 0,
     outputTokens: 0,
@@ -139,10 +145,12 @@ function captureUpstreamRequestId(response, metrics) {
 
 /**
  * 响应写完后把指标经 onUsage 回调上报给 server.js（setAccessContext）。
+ * upstreamModel 是调用方传入的实际发往上游的模型名（命中行 model）；上游响应体
+ * 回显的模型名只进 detail.upstream_response_model，不覆盖列语义。
  * detail 只放非敏感的补充字段；cache 仅在非零时写入，避免每条日志都带两个 0 键。
  * 上报失败静默吞掉，绝不影响网关响应。
  */
-function reportUsage(onUsage, metrics, { model = '' } = {}) {
+function reportUsage(onUsage, metrics, { model = '', upstreamModel = '' } = {}) {
   if (typeof onUsage !== 'function' || !metrics) return;
   try {
     const detail = { request_type: metrics.requestType };
@@ -152,12 +160,16 @@ function reportUsage(onUsage, metrics, { model = '' } = {}) {
         creation_tokens: metrics.cacheCreationTokens,
       };
     }
+    const sentModel = String(upstreamModel || '').slice(0, 120);
+    if (metrics.upstreamResponseModel && metrics.upstreamResponseModel !== sentModel) {
+      detail.upstream_response_model = metrics.upstreamResponseModel;
+    }
     if (metrics.upstreamRequestId) detail.upstream_request_id = metrics.upstreamRequestId;
     if (metrics.noUsageFromUpstream) detail.no_usage_from_upstream = true;
     if (metrics.streamError) detail.stream_error = true;
     onUsage({
       model,
-      upstreamModel: metrics.upstreamModel,
+      upstreamModel: sentModel,
       inputTokens: metrics.inputTokens,
       outputTokens: metrics.outputTokens,
       isStream: metrics.isStream,

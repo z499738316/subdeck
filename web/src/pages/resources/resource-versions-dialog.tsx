@@ -41,7 +41,7 @@ export function ResourceVersionsDialog({
   );
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="full" data-testid="dialog-version-history">
+      <DialogContent size="full" className="max-w-[1080px]" data-testid="dialog-version-history">
         <DialogHeader>
           <DialogTitle>历史版本</DialogTitle>
           <DialogDescription>

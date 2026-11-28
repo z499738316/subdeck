@@ -29,16 +29,16 @@ export function FilterChip({
       data-active={active || undefined}
       data-testid={testId}
       className={cn(
-        'sd-pressable relative inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-sm border px-2.5 text-label transition-colors max-lg:min-h-10',
+        'sd-pressable relative inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-sm border px-3 text-label transition-colors max-lg:min-h-10',
         active
-          ? 'border-accent-border bg-accent-soft text-text after:absolute after:inset-x-1.5 after:bottom-0 after:h-0.5 after:rounded-full after:bg-accent'
+          ? 'border-accent-border bg-accent-soft font-medium text-accent after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-accent'
           : 'border-border bg-surface text-muted hover:border-border-control hover:text-text',
         disabledReason && 'border-border text-dim',
       )}
     >
       {children}
       {count !== undefined ? (
-        <span className="font-mono text-meta text-muted num">{count}</span>
+        <span className="font-mono text-hint text-muted num">{count}</span>
       ) : null}
     </button>
   );

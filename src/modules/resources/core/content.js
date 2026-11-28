@@ -1,5 +1,6 @@
 // 资源统计与公开内容渲染（S6-6b-1 自 src/resources.js 搬入；按原求值顺序分段）。
 import { defaultAiEndpoints } from '../../../shared/ai/protocol/index.js';
+import { aiEndpointTypeUnion, aiModelCount, aiModelRows } from '../../../shared/ai/models.js';
 import {
   LEGADO_BOOK_SOURCE_CONTENT_TYPE,
   LEGADO_BOOK_SOURCE_KIND,
@@ -29,14 +30,30 @@ export function isRuleLine(line) {
   return Boolean(t) && !t.startsWith('#') && !t.startsWith('//') && !t.startsWith(';');
 }
 
-function aiModelStats(stats, ai) {
-  const endpointTypes =
+function endpointTypeOf(item) {
+  return typeof item === 'string' ? item : String(item?.type || '');
+}
+
+/*
+ * 端点类型摘要：所有行端点的类型并集（多类型资源不因镜像只含首行而丢类型）；
+ * 无模型时保持旧镜像/协议回退，单模型与改造前一致。
+ */
+function aiEndpointTypes(ai) {
+  const types = aiEndpointTypeUnion(ai);
+  if (types.length || aiModelRows(ai).length) return types;
+  const endpoints =
     Array.isArray(ai.endpoints) && ai.endpoints.length
-      ? ai.endpoints.map((item) => item.type)
-      : defaultAiEndpoints(ai.protocol).map((item) => item.type);
+      ? ai.endpoints
+      : defaultAiEndpoints(ai.protocol);
+  return [...new Set(endpoints.map(endpointTypeOf).filter(Boolean))];
+}
+
+function aiModelStats(stats, ai) {
+  const endpointTypes = aiEndpointTypes(ai);
   return {
     ...stats,
-    entries: 1,
+    // entries = 模型条目数（含停用）；无模型为 0，单模型资源与改造前一致。
+    entries: aiModelCount(ai),
     protocol: ai.protocol || 'anthropic',
     endpointTypes,
     model: ai.model || '',

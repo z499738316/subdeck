@@ -19,6 +19,7 @@ const MCP_PROFILE_KEYS = new Set(['readonly', 'builder', 'full', 'admin']);
 const SETTINGS_KEYS = new Set([
   'admin_username',
   'ai_api_key',
+  'ai_base_url_merge_v1',
   'ai_base_url',
   'ai_budget_enforcement',
   'ai_holiday_last_manual_refresh_at',
@@ -46,6 +47,7 @@ const SETTINGS_KEYS = new Set([
   'password_hash',
   'police_number',
   'public_base_url',
+  'publish_conversion_v1',
   'subscription_check_all_started_at',
   'subscription_check_auto',
   'subscription_check_auto_last_at',

@@ -73,16 +73,37 @@ function normalizeBody(body) {
   };
 }
 
+/*
+ * 工具描述属于有意演进的文案（资源不直接发布、新增 file 聚合等），parity 只比较
+ * 协议/工具注册表形状；描述文案由本文件末尾的显式断言与 MCP 特征测试覆盖。
+ */
+function normalizeToolDescriptions(value) {
+  if (Array.isArray(value)) return value.map(normalizeToolDescriptions);
+  if (!value || typeof value !== 'object') return value;
+  const out = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (key === 'description' && typeof item === 'string') {
+      out[key] = '[description]';
+    } else {
+      out[key] = normalizeToolDescriptions(item);
+    }
+  }
+  return out;
+}
+
 function normalize(result) {
   return {
     status: result.status,
     headers: pickHeaders(result),
-    body: normalizeBrand(normalizeBody(result.body)),
+    body: normalizeToolDescriptions(normalizeBrand(normalizeBody(result.body))),
   };
 }
 
 function scrub(value, origin) {
-  return String(value).split(origin).join('[BASE]');
+  if (typeof value === 'string') return value.split(origin).join('[BASE]');
+  if (Array.isArray(value)) return value.map((item) => scrub(item, origin));
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrub(item, origin)]));
 }
 
 async function seedObjects(instance) {
@@ -399,15 +420,20 @@ test('内置启停与删除保护的管理端响应 0 差异', async () => {
   await enable(current);
 });
 
-test('管理端工具注册表与 Profile 响应 0 差异（归一化端口）', async () => {
+test('管理端工具注册表与 Profile 响应 0 差异（归一化端口，描述文案除外）', async () => {
   const baseTools = await base.request('/api/mcp/tools');
   const currentTools = await current.request('/api/mcp/tools');
   assert.equal(baseTools.status, 200);
   assert.equal(currentTools.status, 200);
-  assert.equal(
-    normalizeBrand(scrub(currentTools.text, current.baseUrl)),
-    normalizeBrand(scrub(baseTools.text, base.baseUrl)),
+  assert.deepEqual(
+    normalizeToolDescriptions(normalizeBrand(scrub(currentTools.body, current.baseUrl))),
+    normalizeToolDescriptions(normalizeBrand(scrub(baseTools.body, base.baseUrl))),
   );
+  // 当前实现的工具描述按新发布口径更新：资源不再宣称有公开路径，聚合列表含 file。
+  const byName = new Map(currentTools.body.tools.map((tool) => [tool.name, tool]));
+  assert.match(byName.get('list_resources').description, /资源不直接发布/);
+  assert.ok(!byName.get('list_resources').description.includes('公开路径摘要'));
+  assert.match(byName.get('list_aggregates').description, /file/);
   const baseProfiles = await base.request('/api/mcp/profiles');
   const currentProfiles = await current.request('/api/mcp/profiles');
   assert.deepEqual(normalize(currentProfiles), normalize(baseProfiles));

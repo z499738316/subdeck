@@ -23,6 +23,7 @@ export function PublicBaseActions({ note, saving }: { note: PublicBaseNote; savi
         <Button
           type="submit"
           variant="primary"
+          size="lg"
           loading={saving}
           data-testid="action-save-public-base"
         >

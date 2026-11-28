@@ -67,13 +67,14 @@ function renderDialogActions({
   return (
     <div className="mt-1 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
       <AlertDialogCancel asChild>
-        <Button variant="secondary" disabled={loading}>
+        <Button variant="secondary" className="h-10 max-lg:h-11" disabled={loading}>
           {cancelLabel}
         </Button>
       </AlertDialogCancel>
       <AlertDialogAction asChild>
         <Button
           variant={tone === 'danger' ? 'danger' : 'primary'}
+          className="h-10 max-lg:h-11"
           onClick={(event) => {
             event.preventDefault();
             onConfirm();
@@ -120,7 +121,7 @@ export function ConfirmDialog({
         {error ? (
           <p
             role="alert"
-            className="rounded-sm border border-danger/40 bg-danger-soft px-2.5 py-2 text-body text-danger"
+            className="rounded-sm border border-danger/40 bg-danger-soft px-3 py-2 text-meta text-danger"
           >
             {error}
           </p>

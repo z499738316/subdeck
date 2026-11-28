@@ -78,10 +78,15 @@ test('G1 生成快照关键语义（人工复核锚点）', () => {
   assert.ok(!g1.content.includes('_substore_meta'), '下划线私有字段剔除');
   assert.ok(g1.content.includes('"s410c-node-a 2"'), '重名节点追加序号');
   assert.ok(g1.content.includes('"🚀 节点选择 (节点)"'), '保留名改写');
-  assert.ok(g1.content.includes('?token=s410c-restok'), 'token 查询参数');
-  assert.ok(g1.content.includes('# 规则集「s410c 停用规则」未发布，已跳过'), '停用跳过注释');
-  assert.ok(g1.content.includes('url: "{{BASE}}/rules/proxy/'), '生成原文保留 {{BASE}} 占位');
-  assert.deepEqual(g1.stats, { proxies: 5, providers: 5, rules: 6, skipped: 1 });
+  // 资源直链停用后订阅聚合预览不再生成 rule-providers/RULE-SET：
+  // 不再出现资源路径、资源 slug、资源 token 或旧告警注释。
+  assert.ok(!g1.content.includes('rule-providers:'), '预览不应生成 rule-providers');
+  assert.ok(!g1.content.includes('/rules/proxy/'), '预览不得出现资源直链');
+  assert.ok(!g1.content.includes('s410c-restok'), '预览不得出现资源 token');
+  assert.ok(!g1.content.includes('s410c-rules'), '预览不得出现资源 slug');
+  assert.ok(!g1.content.includes('规则集'), '不应再有规则集跳过注释');
+  assert.ok(g1.content.includes(`rules:\n  - "MATCH,🐟 漏网之鱼"\n`), '规则段只保留 MATCH');
+  assert.deepEqual(g1.stats, { proxies: 5, providers: 0, rules: 1, skipped: 0 });
   const post = g1.requests.find((item) => item.method === 'POST');
   assert.ok(post.body.name.startsWith('__subdeck_agg_'), '内部集合命名');
   assert.deepEqual(post.body.subscriptions, ['s410c-sub-a', 's410c-sub-b']);
@@ -156,10 +161,26 @@ test('G8 预览关键语义（{{BASE}} 已替换、书源降级、导出面）',
   assert.ok(substore.content.includes(BASE_URL), 'baseUrl 已写入节点');
   const tvbox = EXPECTED['G8-preview-tvbox'];
   assert.ok(JSON.stringify(tvbox).includes(BASE_URL), 'tvbox 预览带 baseUrl');
+  assert.match(
+    JSON.stringify(tvbox),
+    /\/tvbox\/s410c-prev-tvbox\/source\/[0-9a-f]{16}\.json/,
+    'tvbox 预览使用聚合自有子地址',
+  );
+  assert.ok(!JSON.stringify(tvbox).includes('/tvbox/s410c-tv.json'), 'tvbox 预览不得指向资源直链');
+  const profile = EXPECTED['G8-preview-profile'];
+  assert.ok(
+    profile.content.includes('/profile/s410c-prev-profile/rule/'),
+    'profile provider 自有路径',
+  );
+  assert.ok(!profile.content.includes('/rules/proxy/'), 'profile 预览不得出现资源直链');
+  assert.ok(!profile.content.includes('s410c-rules.alpha'), 'profile 预览不得出现资源 slug');
+  assert.ok(profile.content.includes('token=****'), 'profile 预览 token 掩码');
+  assert.ok(!profile.content.includes('s410c-proftok'), 'profile 预览不得回显完整 token');
   const degraded = EXPECTED['G8-preview-book-source-degraded'];
   assert.equal(degraded.content, '[]\n');
   assert.ok(degraded.warnings.length >= 1, '降级分支给出 warning');
   const exports = EXPECTED['G11-export-names'];
-  assert.equal(exports.length, 27, `导出数应为 27，实际 ${exports.length}`);
+  assert.equal(exports.length, 28, `导出数应为 28，实际 ${exports.length}`);
+  assert.ok(exports.includes('buildFileAggregateContent'), '文件聚合生成入口已导出');
   assert.deepEqual(exports, [...exports].sort(), '导出面已排序');
 });

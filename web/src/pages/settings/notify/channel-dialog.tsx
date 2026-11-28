@@ -98,6 +98,7 @@ function ChannelDialogFooter({
       <Button
         type="submit"
         variant="primary"
+        size="lg"
         loading={saving}
         disabled={testing}
         data-testid="action-save-channel"

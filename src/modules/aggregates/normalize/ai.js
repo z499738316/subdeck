@@ -1,112 +1,136 @@
 /*
- * AI 聚合归一化分支（S4-3 从 src/aggregates.js 搬移）。
- * 顺序：config 格式 → 模型过滤与警告 → 场景校验 → 场景/模型类型 → 策略 → 权重 → 预算 →
- * 访问密钥自动生成。资源对象只在局部读取 name / kind / enabled / ai.auth / ai.hasKey /
- * ai.modelType，不进入返回值。
+ * AI 聚合归一化分支（2.6.0，目标到模型行）。
+ *
+ * 新写入只接受/产出 `{ mode, targets, budget? }`：
+ * - 目标身份 resourceId + 上游 model + type 在聚合内唯一，必须唯一定位模型行；
+ * - 目标池覆盖全部模型类型；旧 scene 只按旧键读取并忽略，不参与校验/路由/展示；
+ * - 旧 payload（无 targets、有 modelIds）按 §4 一次性派生 targets，只写新键；
+ *   已有聚合保存时旧键原值原样保留（只读、不更新）；
+ * - 旧聚合零目标 → `请至少添加一个目标`，需人工添加。
+ * 资源对象只在局部读取 name / kind / enabled / ai.auth / ai.hasKey，不进入返回值。
  */
 import { randomToken } from '../../../infra/crypto.js';
 import { findResourceById } from '../../../db.js';
 import { normalizeAiBudget } from '../../../shared/ai/budget-config.js';
 import {
-  AI_AGGREGATE_SCENES,
-  aiModelTypeInfo,
-  aiSceneAcceptsModelType,
-  aiSceneInfo,
-  normalizeAiScene,
-} from '../../../shared/ai/protocol/index.js';
-import { isLegacyAiStrategy, normalizeAiModelWeights } from './ai-weights.js';
-import { AI_STRATEGIES, LEGACY_AI_STRATEGY_LABELS } from './constants.js';
+  deriveTargetsFromLegacyConfig,
+  isAiAggregateMode,
+  legacyAiConfigKeys,
+  normalizeAiAggregateMode,
+  normalizeTarget,
+  resolveTargetRow,
+  targetKeyOf,
+} from '../../../shared/ai/aggregate-targets.js';
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
 
 function readAiSourceConfig(input, existing, errors) {
   const rawConfig = input.config ?? (existing?.kind === 'ai' ? existing.config : {});
-  if (rawConfig && (typeof rawConfig !== 'object' || Array.isArray(rawConfig))) {
+  if (rawConfig && !isPlainObject(rawConfig)) {
     errors.push('AI 聚合配置格式不正确');
   }
-  return rawConfig && typeof rawConfig === 'object' && !Array.isArray(rawConfig) ? rawConfig : {};
+  return isPlainObject(rawConfig) ? rawConfig : {};
 }
 
-function collectAiModels(input, existing, sourceConfig, ctx) {
-  const { errors, warnings } = ctx;
-  const rawModelIds =
+function legacyIdsOf(input, sourceConfig, existing) {
+  const rawIds =
     input.modelIds ??
     sourceConfig.modelIds ??
     (existing?.kind === 'ai' ? existing.config?.modelIds : []);
-  if (!Array.isArray(rawModelIds)) errors.push('AI 模型列表格式不正确');
-  const seenModels = new Set();
-  const modelIds = [];
-  const modelNames = new Map();
-  for (const raw of Array.isArray(rawModelIds) ? rawModelIds : []) {
-    const id = Number(raw);
-    if (!Number.isInteger(id) || id <= 0 || seenModels.has(id)) continue;
-    seenModels.add(id);
-    const resource = findResourceById(id);
-    if (!resource) {
-      warnings.push(`AI 模型 #${id} 不存在，已忽略`);
-      continue;
-    }
-    if (resource.kind !== 'ai_model') {
-      warnings.push(`「${resource.name}」不是 AI 模型资源，已忽略`);
-      continue;
-    }
+  if (rawIds !== undefined && !Array.isArray(rawIds)) return { invalid: true, ids: [] };
+  return { invalid: false, ids: Array.isArray(rawIds) ? rawIds : [] };
+}
+
+const TARGET_REASON_LABELS = {
+  'resource-missing': '资源不存在或不是 AI 模型',
+  'row-missing': '模型行不存在或类型不匹配',
+  ambiguous: '存在多条同模型同类型行，无法唯一定位',
+};
+
+function targetInvalidMessage(index, reasons) {
+  const text = reasons.map((reason) => TARGET_REASON_LABELS[reason] || reason).join('，');
+  return `目标 #${index + 1} 已失效，请移除或修复${text ? `（${text}）` : ''}`;
+}
+
+function collectTargetWarnings(targets, warnings) {
+  const resourceWarned = new Set();
+  const disabledRowWarned = new Set();
+  let enabledTargets = 0;
+  for (const target of targets) {
+    const resource = findResourceById(target.resourceId);
+    const resolved = resolveTargetRow(target, resource);
+    if (!resolved.ok) continue;
     if (!resource.enabled) {
-      warnings.push(`「${resource.name}」已停用，暂不参与网关`);
-    } else if (resource.ai?.auth !== 'none' && !resource.ai?.hasKey) {
-      warnings.push(`「${resource.name}」还没有配置 API Key，请求时会跳过`);
+      if (!resourceWarned.has(resource.id)) {
+        resourceWarned.add(resource.id);
+        warnings.push(`「${resource.name}」已停用，请求时会跳过`);
+      }
+      continue;
     }
-    modelNames.set(id, resource.name);
-    modelIds.push(id);
+    if (!resolved.row.enabled) {
+      const key = targetKeyOf(target);
+      if (!disabledRowWarned.has(key)) {
+        disabledRowWarned.add(key);
+        warnings.push(`「${resource.name} · ${resolved.row.model}」已停用，请求时会跳过`);
+      }
+      continue;
+    }
+    if (resource.ai?.auth !== 'none' && !resource.ai?.hasKey) {
+      if (!resourceWarned.has(resource.id)) {
+        resourceWarned.add(resource.id);
+        warnings.push(`「${resource.name}」还没有配置 API Key，请求时会跳过`);
+      }
+      continue;
+    }
+    enabledTargets += 1;
   }
-  if (!modelIds.length) errors.push('请至少选择一个 AI 模型');
-  return { modelIds, modelNames };
+  if (targets.length && !enabledTargets) {
+    warnings.push('全部目标当前不可用，请求时会返回 503');
+  }
 }
 
-/*
- * 网关场景（1.33.0）：新建默认 chat，旧聚合缺失按 chat。服务端强校验，
- * 不依赖前端过滤；语音场景同时接受 TTS 与 ASR，其余场景只接受对应类型。
+/**
+ * 校验/归一 targets。返回 { targets, errors }；errors 顺序与输入顺序一致。
+ * 结构性失效目标不进入 targets（保存前必须移除或修复）。
  */
-function resolveAiScene(input, existing, sourceConfig, errors) {
-  const rawScene =
-    input.scene ??
-    sourceConfig.scene ??
-    (existing?.kind === 'ai' ? existing.config?.scene : undefined);
-  let scene = normalizeAiScene(rawScene);
-  if (rawScene !== undefined && rawScene !== null && rawScene !== '') {
-    const candidate = String(rawScene).trim().toLowerCase();
-    if (!AI_AGGREGATE_SCENES.includes(candidate)) {
-      errors.push(`网关场景必须是 ${AI_AGGREGATE_SCENES.join(' / ')} 之一`);
-    } else {
-      scene = candidate;
+function normalizeNewTargets(rawTargets, errors, warnings) {
+  const targets = [];
+  const seen = new Set();
+  rawTargets.forEach((raw, index) => {
+    const { target, errors: fieldErrors, reasons } = normalizeTarget(raw);
+    errors.push(...fieldErrors);
+    if (reasons.length) {
+      errors.push(targetInvalidMessage(index, reasons));
+      return;
     }
-  }
-  return scene;
+    const key = targetKeyOf(target);
+    if (seen.has(key)) {
+      errors.push('同一目标不能重复添加');
+      return;
+    }
+    const resource = findResourceById(target.resourceId);
+    const resolved = resolveTargetRow(target, resource);
+    if (!resolved.ok) {
+      errors.push(targetInvalidMessage(index, [resolved.reason]));
+      return;
+    }
+    seen.add(key);
+    targets.push(target);
+  });
+  if (targets.length) collectTargetWarnings(targets, warnings);
+  return targets;
 }
 
-function checkAiSceneModels(scene, modelIds, modelNames, errors) {
-  for (const id of modelIds) {
-    const resource = findResourceById(id);
-    const modelType = resource?.ai?.modelType || 'chat';
-    if (aiSceneAcceptsModelType(scene, modelType)) continue;
-    const typeLabel = aiModelTypeInfo(modelType)?.label || modelType;
-    const sceneLabel = aiSceneInfo(scene)?.label || scene;
-    errors.push(
-      `模型「${modelNames.get(id) || resource?.name || `#${id}`}」是「${typeLabel}」，不能加入${sceneLabel}`,
-    );
+function resolveMode(input, sourceConfig, fallback, errors) {
+  const rawMode = input.mode ?? sourceConfig.mode ?? fallback;
+  if (rawMode === undefined || rawMode === null || rawMode === '') return 'primary_backup';
+  if (!isAiAggregateMode(rawMode)) {
+    errors.push('聚合模式不合法');
+    return 'primary_backup';
   }
-}
-
-// 新写入产生 first / weighted / normal；旧 random / round_robin 升级为 weighted 并提示，
-// 未知值同样回退 weighted，但不让已有脚本直接 400。
-function resolveAiStrategy(sourceConfig, warnings) {
-  const rawStrategy = sourceConfig.strategy;
-  let strategy = 'weighted';
-  if (AI_STRATEGIES.has(rawStrategy)) {
-    strategy = rawStrategy;
-  } else if (isLegacyAiStrategy(rawStrategy)) {
-    warnings.push(`切换策略「${LEGACY_AI_STRATEGY_LABELS[rawStrategy]}」已升级为「权重」`);
-  } else if (rawStrategy !== undefined && rawStrategy !== null) {
-    warnings.push('切换策略不合法，已使用权重');
-  }
-  return strategy;
+  return rawMode;
 }
 
 // D8：预算未提交时保留已有配置；提交空对象视为清空。
@@ -116,12 +140,10 @@ function resolveAiBudget(existing, sourceConfig, errors) {
     if (
       sourceConfig.budget === null ||
       sourceConfig.budget === '' ||
-      (typeof sourceConfig.budget === 'object' &&
-        !Array.isArray(sourceConfig.budget) &&
-        Object.keys(sourceConfig.budget).length === 0)
+      (isPlainObject(sourceConfig.budget) && Object.keys(sourceConfig.budget).length === 0)
     ) {
       budget = null;
-    } else if (typeof sourceConfig.budget !== 'object' || Array.isArray(sourceConfig.budget)) {
+    } else if (!isPlainObject(sourceConfig.budget)) {
       errors.push('预算配置格式不正确');
     } else {
       const budgetResult = normalizeAiBudget(sourceConfig.budget);
@@ -132,38 +154,55 @@ function resolveAiBudget(existing, sourceConfig, errors) {
   return budget;
 }
 
+function legacyTargetsPath(input, existing, sourceConfig, errors, warnings) {
+  const ids = legacyIdsOf(input, sourceConfig, existing);
+  const derived = deriveTargetsFromLegacyConfig(
+    { ...sourceConfig, modelIds: ids.ids },
+    findResourceById,
+  );
+  if (!derived.targets.length) {
+    errors.push('请至少添加一个目标');
+    return { mode: derived.mode, targets: [] };
+  }
+  collectTargetWarnings(derived.targets, warnings);
+  return { mode: derived.mode, targets: derived.targets };
+}
+
 export function normalizeAi(input, existing, ctx) {
   const { errors, warnings } = ctx;
   const sourceConfig = readAiSourceConfig(input, existing, errors);
-  const { modelIds, modelNames } = collectAiModels(input, existing, sourceConfig, ctx);
-  const scene = resolveAiScene(input, existing, sourceConfig, errors);
-  checkAiSceneModels(scene, modelIds, modelNames, errors);
-  const strategy = resolveAiStrategy(sourceConfig, warnings);
-  // 「首个生效」也可以开启故障转移：正常从第 1 个开始，失败后按顺序尝试下一个。
-  const failover = sourceConfig.failover === undefined ? true : Boolean(sourceConfig.failover);
-  const modelWeights = normalizeAiModelWeights(modelIds, sourceConfig.modelWeights, {
-    modelNames,
-    // 常规策略不使用权重：权重错误既不阻塞保存也不提示；值仍按 modelIds
-    // 归一化后原样保存，切回「权重」后继续使用。
-    warn: strategy === 'normal' ? null : (message) => warnings.push(message),
-  });
+  const submittedTargets = input.targets ?? sourceConfig.targets;
+  let mode;
+  let targets;
+  if (Array.isArray(submittedTargets)) {
+    mode = resolveMode(input, sourceConfig, 'primary_backup', errors);
+    if (!submittedTargets.length) {
+      errors.push('请至少添加一个目标');
+      targets = [];
+    } else {
+      targets = normalizeNewTargets(submittedTargets, errors, warnings);
+    }
+  } else {
+    // 旧 payload（无 targets、有 modelIds）：一次性派生；零目标必须人工添加。
+    const legacy = legacyTargetsPath(input, existing, sourceConfig, errors, warnings);
+    mode = legacy.mode;
+    targets = legacy.targets;
+  }
   const budget = resolveAiBudget(existing, sourceConfig, errors);
-
   ctx.collection = '';
   ctx.ruleIds = [];
   ctx.rulePolicies = {};
   ctx.options = {};
   ctx.config = {
-    scene,
-    modelIds,
-    strategy,
-    failover,
-    modelWeights,
+    mode: normalizeAiAggregateMode(mode),
+    targets,
     ...(budget ? { budget } : {}),
+    // 已有聚合的旧键原值保留（只读、不更新）；新建聚合不写旧键。
+    ...(existing?.kind === 'ai' ? legacyAiConfigKeys(existing.config) : {}),
   };
-  // 网关 token 与上游 API Key 分开；AI 聚合必须鉴权，未填写时自动生成。
+  // 访问密钥与上游 API Key 分开；AI 聚合必须鉴权，未填写时自动生成。
   if (!ctx.accessToken) {
     ctx.accessToken = randomToken(24);
-    warnings.push('AI 网关必须启用访问密钥，已自动生成');
+    warnings.push('AI 聚合必须启用访问密钥，已自动生成');
   }
 }

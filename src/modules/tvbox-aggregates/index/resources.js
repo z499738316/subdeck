@@ -8,7 +8,7 @@ import {
   parseTvboxJson,
   validateTvboxConfig,
 } from '../../../tvbox.js';
-import { addEntry, publicResourceUrl } from './entries.js';
+import { addEntry, aggregateResourceUrl } from './entries.js';
 
 /** 读取一个本机资源；不可用或已停用时记录错误/警告并返回 undefined。 */
 function resolveIndexResource(ctx, id) {
@@ -103,7 +103,14 @@ function addSingleResource(ctx, resource, parsed, bytes) {
   }
 
   ctx.counts.singleResources += 1;
-  const url = publicResourceUrl(resource, ctx.publicBaseUrl);
+  if (!ctx.aggregate?.slug) {
+    ctx.sourceErrors.push({
+      name: resource.name,
+      message: '无法生成聚合内地址，请先保存聚合',
+    });
+    return;
+  }
+  const url = aggregateResourceUrl(ctx.aggregate, resource, ctx.publicBaseUrl);
   if (!/^https?:\/\//i.test(url)) {
     ctx.sourceErrors.push({
       name: resource.name,
@@ -111,18 +118,12 @@ function addSingleResource(ctx, resource, parsed, bytes) {
     });
     return;
   }
-  if (
-    addEntry(ctx, resource.name, url, {
-      kind: 'resource',
-      resourceId: resource.id,
-      resourceName: resource.name,
-      multiRepo: false,
-    })
-  ) {
-    if (resource.accessToken) {
-      ctx.warnings.push(`「${resource.name}」启用了访问密钥，多仓地址中会包含该密钥`);
-    }
-  }
+  addEntry(ctx, resource.name, url, {
+    kind: 'resource',
+    resourceId: resource.id,
+    resourceName: resource.name,
+    multiRepo: false,
+  });
   ctx.sources.push({
     name: resource.name,
     kind: 'resource',

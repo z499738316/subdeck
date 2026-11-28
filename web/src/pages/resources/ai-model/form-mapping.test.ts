@@ -1,37 +1,36 @@
 import { describe, expect, it } from 'vitest';
-import type { ResourceAi, ResourceDetail } from '@/lib/api-types';
+import type { AiModelEntry, ResourceAi, ResourceDetail } from '@/lib/api-types';
 import {
-  applyModelTypeChange,
   budgetFromAi,
   budgetZeroTransitions,
+  buildAiPayload,
   buildTestPayload,
   buildUpdatePayload,
-  computeLocalCost,
   emptyBudgetForm,
-  formulaText,
   normalizeBaseUrlValue,
   parseOptionalInteger,
-  pricingZeroTransitions,
+  parseOptionalNumber,
+  readRowPricing,
   resourceToForm,
-  sampleUsage,
 } from './form-mapping';
-import { normalizeUpstreamKeysResponse } from './upstream-keys-normalize';
+import { emptyRowPricing } from './schema';
+import { emptyRowBudget } from '@/lib/ai-model-budget';
+import type { AiModelFormValues, AiModelRowValues } from './schema';
 
-function fixture(): ResourceDetail {
+function legacyFixture(): ResourceDetail {
   return {
     id: 7,
     revision: 3,
     name: ' Demo ',
     description: '说明',
     enabled: true,
-    publicPath: '/ai/demo',
     ai: {
       protocol: 'anthropic',
-      endpoints: [{ type: 'anthropic', path: '/v1/messages', method: 'POST' }],
+      endpoints: [{ name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' }],
       baseUrl: 'https://api.example.com',
-      model: 'claude-sonnet',
+      model: 'legacy-model',
       modelType: 'chat',
-      capabilities: ['text', 'vision'],
+      capabilities: ['text'],
       typeConfig: { foo: 'bar' },
       limits: {},
       auth: 'auto',
@@ -66,182 +65,299 @@ function fixture(): ResourceDetail {
   } as unknown as ResourceDetail;
 }
 
-describe('resourceToForm 与 payload', () => {
-  it('把资源映射成表单，已存 Key 不回填', () => {
-    const values = resourceToForm(fixture());
+function multiRows(): AiModelEntry[] {
+  return [
+    {
+      model: 'glm-4.6-upstream',
+      mappings: ['glm-4.6', 'glm-4.6-alias'],
+      enabled: false,
+      type: '',
+      endpoints: [{ name: '主端点', type: 'anthropic', path: '/v1/messages', method: 'POST' }],
+    },
+    {
+      model: 'text-embedding-3',
+      mappings: ['embed'],
+      enabled: true,
+      type: 'embedding',
+      endpoints: [
+        { name: 'Embeddings', type: 'embeddings', path: '/v1/embeddings', method: 'POST' },
+      ],
+      pricing: {
+        configured: true,
+        mode: 'per_unit',
+        unit: 'characters',
+        unitSize: 10_000,
+        unitPrice: 0.01,
+        multiplier: 1,
+      },
+    },
+  ];
+}
+
+function multiFixture(): ResourceDetail {
+  return {
+    ...legacyFixture(),
+    ai: { ...legacyFixture().ai, models: multiRows(), model: 'glm-4.6' } as ResourceAi,
+  } as ResourceDetail;
+}
+
+function formRow(overrides: Partial<AiModelRowValues> = {}): AiModelRowValues {
+  return {
+    model: 'glm-4.6-upstream',
+    mappings: ['glm-4.6'],
+    enabled: true,
+    type: '',
+    pricing: emptyRowPricing(),
+    budget: emptyRowBudget(),
+    endpoints: [{ name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' }],
+    ...overrides,
+  };
+}
+
+function baseValues(overrides: Partial<AiModelFormValues> = {}): AiModelFormValues {
+  return {
+    name: 'GPT 主力',
+    description: '',
+    enabled: true,
+    modelType: 'chat',
+    baseUrl: 'https://api.example.com',
+    models: [formRow()],
+    auth: 'auto',
+    ...overrides,
+  };
+}
+
+describe('resourceToForm', () => {
+  it('旧单模型资源回退 1 行 1 映射；旧端点补齐 name；不回填 Key', () => {
+    const values = resourceToForm(legacyFixture());
     expect(values.name).toBe(' Demo ');
-    expect(values.apiKey).toBe('');
-    expect(values.clearKey).toBe(false);
-    expect(values.endpoints).toEqual([{ type: 'anthropic', path: '/v1/messages', method: 'POST' }]);
-    expect(values.capabilities).toEqual(['text', 'vision']);
-    expect(values.pricingInput).toBe('2');
-    expect(values.pricingUnit).toBe('tokens');
-    expect(values.pricingUnitSize).toBe('1000000');
-    expect(values.typeConfigText).toContain('"foo": "bar"');
+    expect(values.modelType).toBe('chat');
+    expect(values.models).toHaveLength(1);
+    expect(values.models[0]).toMatchObject({
+      model: 'legacy-model',
+      mappings: ['legacy-model'],
+      enabled: true,
+      type: '',
+    });
+    expect(values.models[0].endpoints).toEqual([
+      { name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' },
+    ]);
+    // 旧资源级 pricing 不进入表单行价格：未配置=未计费。
+    expect(values.models[0].pricing.configured).toBe(false);
+    expect(values.models[0].pricing.stored).toBe(false);
   });
 
-  it('chat 的 per_unit 计费回落为 usage，未知单位回落默认值', () => {
-    const resource = fixture();
-    const pricing = {
-      ...resource.ai!.pricing,
+  it('多模型行保留 mappings/type/端点/仅行价', () => {
+    const values = resourceToForm(multiFixture());
+    expect(values.models.map((row) => row.model)).toEqual(['glm-4.6-upstream', 'text-embedding-3']);
+    expect(values.models[0].mappings).toEqual(['glm-4.6', 'glm-4.6-alias']);
+    expect(values.models[0].type).toBe('');
+    expect(values.models[1].type).toBe('embedding');
+    expect(values.models[1].pricing).toMatchObject({
+      configured: true,
+      stored: true,
       mode: 'per_unit',
-      unit: 'images',
-    } as unknown as ResourceAi['pricing'];
-    resource.ai = { ...resource.ai!, pricing };
-    const values = resourceToForm(resource);
-    expect(values.pricingMode).toBe('usage');
-    expect(values.pricingUnit).toBe('tokens');
+      unit: 'tokens',
+    });
+    expect(values.models[0].pricing.configured).toBe(false);
   });
 
-  it('更新 payload 带 revision、规整名称与 baseUrl，并附带 keyStrategy', () => {
-    const resource = fixture();
-    const values = {
-      ...resourceToForm(resource),
-      name: '  新名称  ',
-      baseUrl: 'api.example.com/v1/',
-      apiKey: ' sk-test-key ',
-    };
-    const payload = buildUpdatePayload(resource, values, budgetFromAi(resource.ai), 'first');
-    expect(payload.name).toBe('新名称');
-    expect(payload.revision).toBe(3);
-    const ai = payload.ai as Record<string, unknown>;
-    expect(ai.baseUrl).toBe('https://api.example.com/v1');
-    expect(ai.apiKey).toBe('sk-test-key');
-    expect(ai.keyStrategy).toBe('first');
-    expect(ai.pricing).toMatchObject({ mode: 'usage', input: 2, output: 8 });
+  it('旧端点带 name 保留，缺 name 按短名补齐', () => {
+    const fixture = legacyFixture();
+    fixture.ai!.endpoints = [
+      { name: '自定义', type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+    ] as never;
+    expect(resourceToForm(fixture).models[0].endpoints[0].name).toBe('自定义');
+    const unnamed = legacyFixture();
+    unnamed.ai!.endpoints = [
+      { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+    ] as never;
+    expect(resourceToForm(unnamed).models[0].endpoints[0].name).toBe('Chat');
+  });
+
+  it('无 models 且无 ai.model 保持 0 行', () => {
+    const fixture = legacyFixture();
+    fixture.ai!.model = '';
+    expect(resourceToForm(fixture).models).toEqual([]);
   });
 });
 
-describe('resourceToForm 与 payload · 鉴权与试连', () => {
-  it('鉴权 none + clearKey 时只提交 clearKey，不提交 apiKey', () => {
-    const resource = fixture();
-    const values = {
-      ...resourceToForm(resource),
-      auth: 'none' as const,
-      clearKey: true,
-      apiKey: 'should-not-send',
-    };
-    const ai = buildUpdatePayload(resource, values, budgetFromAi(resource.ai), 'rotate')
-      .ai as Record<string, unknown>;
-    expect(ai.clearKey).toBe(true);
-    expect(ai.apiKey).toBeUndefined();
+describe('readRowPricing', () => {
+  it('无行价 = 未计费并带类型默认单位；有行价按行读取', () => {
+    expect(readRowPricing(null, 'tts')).toMatchObject({
+      configured: false,
+      stored: false,
+      unit: 'characters',
+      unitSize: '10000',
+    });
+    expect(
+      readRowPricing(
+        { configured: true, mode: 'per_request', request: 0.01, unit: 'tokens', unitSize: 1 },
+        'chat',
+      ),
+    ).toMatchObject({ configured: true, stored: true, mode: 'per_request', request: '0.01' });
   });
 
-  it('测试 payload 不包含计费与预算', () => {
-    const resource = fixture();
-    const payload = buildTestPayload(resource, resourceToForm(resource));
-    expect(payload.resourceId).toBe(7);
-    const ai = payload.ai as Record<string, unknown>;
-    expect(ai.pricing).toBeUndefined();
-    expect(ai.budget).toBeUndefined();
-    expect(ai.model).toBe('claude-sonnet');
-  });
-
-  it('规整 baseUrl：补协议、去末尾斜杠与锚点', () => {
-    expect(normalizeBaseUrlValue('')).toBe('');
-    expect(normalizeBaseUrlValue('api.example.com/v1/')).toBe('https://api.example.com/v1');
-    expect(normalizeBaseUrlValue('http://host:8080/base/#x')).toBe('http://host:8080/base');
+  it('不兼容单位按行类型默认；chat 的 per_unit 归为 usage', () => {
+    expect(
+      readRowPricing(
+        { configured: true, mode: 'per_unit', unit: 'images', unitSize: 1 },
+        'embedding',
+      ),
+    ).toMatchObject({ mode: 'per_unit', unit: 'tokens' });
+    expect(readRowPricing({ configured: true, mode: 'per_unit', unit: 'chars' }, 'chat').mode).toBe(
+      'usage',
+    );
   });
 });
 
-describe('计费与预算转换', () => {
-  it('非 0 价格变为 0 时列出字段', () => {
-    const resource = fixture();
-    const values = { ...resourceToForm(resource), pricingInput: '0' };
-    expect(pricingZeroTransitions(values, resource.ai)).toEqual(['输入价格']);
+describe('buildAiPayload / buildUpdatePayload', () => {
+  it('只写连接、models、镜像 model 与预算；不写资源级计费/能力/typeConfig/thinking/allowPrivate', () => {
+    const payload = buildUpdatePayload(legacyFixture(), baseValues());
+    expect(payload).toMatchObject({ name: 'GPT 主力', enabled: true, revision: 3 });
+    const ai = payload.ai as Record<string, unknown>;
+    expect(Object.keys(ai).sort()).toEqual(['auth', 'baseUrl', 'model', 'models'].sort());
+    expect(ai.model).toBe('glm-4.6');
+    expect(ai).not.toHaveProperty('pricing');
+    expect(ai).not.toHaveProperty('capabilities');
+    expect(ai).not.toHaveProperty('typeConfig');
+    expect(ai).not.toHaveProperty('thinkingPolicy');
+    expect(ai).not.toHaveProperty('allowPrivate');
+    expect(ai).not.toHaveProperty('modelType');
+  });
+});
+
+describe('buildAiPayload · 行结构', () => {
+  it('模型行只含 model/mappings/enabled/type/endpoints，pricing 仅 configured||stored', () => {
+    const payload = buildAiPayload(
+      baseValues({
+        models: [
+          formRow({ model: ' up-a ', mappings: [' alias-a ', 'alias-a', 'alias-b'] }),
+          formRow({
+            model: 'up-b',
+            mappings: ['alias-b2'],
+            type: 'embedding',
+            endpoints: [{ name: 'E', type: 'embeddings', path: '/v1/embeddings', method: 'POST' }],
+            pricing: {
+              ...emptyRowPricing('embedding'),
+              configured: true,
+              mode: 'per_request',
+              request: '0.01',
+            },
+          }),
+          formRow({
+            model: 'up-c',
+            mappings: ['alias-c'],
+            pricing: { ...emptyRowPricing('chat'), stored: true, input: '1' },
+          }),
+        ],
+      }),
+    );
+    const models = payload.models as Record<string, unknown>[];
+    expect(models[0]).toEqual({
+      model: 'up-a',
+      mappings: ['alias-a', 'alias-b'],
+      enabled: true,
+      type: '',
+      endpoints: [{ name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' }],
+    });
+    expect(models[1]).toHaveProperty('pricing');
+    expect((models[1].pricing as Record<string, unknown>).configured).toBe(true);
+    expect(models[2]).toHaveProperty('pricing');
+    expect(models[0]).not.toHaveProperty('upstream');
+    expect(models[0]).not.toHaveProperty('capabilities');
+    expect(models[0]).not.toHaveProperty('typeConfig');
+  });
+});
+
+describe('buildAiPayload · 镜像与密钥', () => {
+  it('兼容镜像 ai.model：首启用行首个映射；全停用取首行', () => {
+    expect(
+      buildAiPayload(
+        baseValues({
+          models: [
+            formRow({ mappings: ['a1'], enabled: false }),
+            formRow({ model: 'b', mappings: ['b1', 'b2'], enabled: true }),
+          ],
+        }),
+      ).model,
+    ).toBe('b1');
+    expect(
+      buildAiPayload(baseValues({ models: [formRow({ mappings: ['only'], enabled: false })] }))
+        .model,
+    ).toBe('only');
   });
 
-  it('预算额度变为 0 时列出字段，清空不触发', () => {
-    const baseline = budgetFromAi(fixture().ai);
+  it('不写资源级预算/key 策略/密钥字段（密钥走独立接口）', () => {
+    const ai = buildAiPayload(baseValues()) as Record<string, unknown>;
+    expect(ai).not.toHaveProperty('budget');
+    expect(ai).not.toHaveProperty('keyStrategy');
+    expect(ai).not.toHaveProperty('apiKey');
+    expect(ai).not.toHaveProperty('clearKey');
+  });
+});
+
+describe('buildTestPayload', () => {
+  it('按选中行发送上游 model/有效类型/端点；不发 mappings/价格/预算/能力/typeConfig', () => {
+    const payload = buildTestPayload(
+      multiFixture(),
+      baseValues({
+        baseUrl: 'https://api.example.com',
+        models: [
+          formRow({ model: 'glm-up', mappings: ['alias-glm'] }),
+          formRow({
+            model: 'embed-up',
+            mappings: ['alias-embed'],
+            type: 'embedding',
+            endpoints: [{ name: 'E', type: 'embeddings', path: '/v1/embeddings', method: 'POST' }],
+            pricing: { ...emptyRowPricing('embedding'), configured: true, unitPrice: '1' },
+          }),
+        ],
+      }),
+      1,
+    );
+    const ai = payload.ai as Record<string, unknown>;
+    expect(ai.model).toBe('embed-up');
+    expect(ai.modelType).toBe('embedding');
+    expect(ai.endpoints).toEqual([
+      { name: 'E', type: 'embeddings', path: '/v1/embeddings', method: 'POST' },
+    ]);
+    expect(ai.protocol).toBe('openai');
+    expect(ai).not.toHaveProperty('mappings');
+    expect(ai).not.toHaveProperty('pricing');
+    expect(ai).not.toHaveProperty('budget');
+    expect(ai).not.toHaveProperty('capabilities');
+    expect(ai).not.toHaveProperty('typeConfig');
+    expect(ai).not.toHaveProperty('models');
+  });
+
+  it('行 type 为空时用资源级类型，测试按上游名；越界索引回退 0', () => {
+    const ai = buildTestPayload(
+      legacyFixture(),
+      baseValues({ modelType: 'chat', models: [formRow({ model: 'up-x' })] }),
+      9,
+    ).ai as Record<string, unknown>;
+    expect(ai.model).toBe('up-x');
+    expect(ai.modelType).toBe('chat');
+    expect(ai.protocol).toBe('anthropic');
+  });
+});
+
+describe('预算与数值工具', () => {
+  it('budgetFromAi/emptyBudgetForm/zero transitions', () => {
+    const budget = budgetFromAi(legacyFixture().ai);
+    expect(budget).toMatchObject({ enabled: true, dailyTokens: '100', dailyCost: '1.5' });
+    expect(emptyBudgetForm().softPercent).toBe('80');
+    const baseline = budgetFromAi(legacyFixture().ai);
     expect(budgetZeroTransitions({ ...baseline, dailyTokens: '0' }, baseline)).toEqual([
       '每日 Token',
     ]);
     expect(budgetZeroTransitions({ ...baseline, dailyTokens: '' }, baseline)).toEqual([]);
   });
 
-  it('本地试算按量/按次/按单位', () => {
-    const resource = fixture();
-    const values = resourceToForm(resource);
-    const sample = sampleUsage('tokens', 1_000_000);
-    expect(computeLocalCost(values, sample)).toBeCloseTo(1.02, 10);
-    expect(computeLocalCost({ ...values, pricingMode: 'per_request' }, sample)).toBeCloseTo(
-      0.5,
-      10,
-    );
-    const perUnit = {
-      ...values,
-      pricingMode: 'per_unit' as const,
-      pricingUnit: 'characters' as const,
-      pricingUnitSize: '1000',
-      pricingUnitPrice: '3',
-      pricingMultiplier: '1',
-    };
-    expect(computeLocalCost(perUnit, { ...sample, units: 500 })).toBeCloseTo(1.5, 10);
-    expect(formulaText(values)).toContain('1,000,000');
-  });
-
-  it('解析整数失败时使用兜底值', () => {
-    expect(parseOptionalInteger('12', 0)).toBe(12);
+  it('normalizeBaseUrlValue/parse helpers', () => {
+    expect(normalizeBaseUrlValue('api.example.com/v1/')).toBe('https://api.example.com/v1');
+    expect(parseOptionalNumber('', 7)).toBe(7);
     expect(parseOptionalInteger('1.5', 7)).toBe(7);
-    expect(emptyBudgetForm().softPercent).toBe('80');
-  });
-});
-
-describe('切换模型类型', () => {
-  it('切到 TTS 时初始化供应商配置、能力与计费单位', () => {
-    const values = resourceToForm(fixture());
-    const patch = applyModelTypeChange(values, 'tts');
-    expect(patch.endpoints).toEqual([
-      { type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' },
-    ]);
-    expect(patch.capabilities).toEqual(['text']);
-    expect(patch.pricingUnit).toBe('characters');
-    expect(patch.pricingUnitSize).toBe('10000');
-    expect(JSON.parse(patch.typeConfigText ?? '{}')).toMatchObject({ provider: 'openai' });
-  });
-
-  it('切离 TTS 时移除供应商专属字段', () => {
-    const values = {
-      ...resourceToForm(fixture()),
-      modelType: 'tts' as const,
-      typeConfigText: JSON.stringify({
-        provider: 'volcengine-v3',
-        format: 'mp3',
-        sampleRate: 24000,
-        keep: true,
-      }),
-    };
-    const patch = applyModelTypeChange(values, 'embedding');
-    const config = JSON.parse(patch.typeConfigText ?? '{}') as Record<string, unknown>;
-    expect(config).toEqual({ keep: true });
-    expect(patch.pricingUnit).toBe('tokens');
-    expect(patch.baseUrl).toBe('https://api.example.com');
-  });
-});
-
-describe('上游密钥响应归一化', () => {
-  it('过滤无效项、生成默认密钥并计算上限', () => {
-    const data = normalizeUpstreamKeysResponse(
-      {
-        strategy: 'first',
-        max: 5,
-        count: 2,
-        items: [{ id: 1, name: 'A', mask: '****', enabled: false, weight: 20 }, { name: '无 id' }],
-      },
-      true,
-    );
-    expect(data.items).toHaveLength(1);
-    expect(data.items[0]).toMatchObject({ id: 1, name: 'A', enabled: false, weight: 20 });
-    expect(data.max).toBe(5);
-    expect(data.strategy).toBe('first');
-    expect(data.defaultKey).toMatchObject({ isDefault: true, set: true });
-  });
-
-  it('空响应回落 10 个上限并标记未设置 Key', () => {
-    const data = normalizeUpstreamKeysResponse({}, false);
-    expect(data.max).toBe(10);
-    expect(data.count).toBe(0);
-    expect(data.defaultKey.set).toBe(false);
-    expect(data.defaultKey.mask).toBe('');
   });
 });

@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  expireDateText,
   expireText,
   lampStatusOf,
   normalizeSubscriptionChecks,
+  subscriptionMatchesQuery,
   trafficText,
   ttfbText,
   type SubscriptionCheckView,
 } from './subscription-check-model';
+
+/** 本地 2027-03-15 中午，避免时区把日期推到前后一天。 */
+const EXPIRE_MS = new Date(2027, 2, 15, 12, 0, 0).getTime();
 
 function rawItem(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -19,7 +24,14 @@ function rawItem(overrides: Record<string, unknown> = {}): Record<string, unknow
     statusLabel: '正常',
     checkState: 'checked',
     traffic: { noFlow: false, present: true, used: 1024, total: 2048, percent: 50, stale: false },
-    expire: { known: true, expired: false, daysLeft: 12, noExpiry: false, stale: false },
+    expire: {
+      known: true,
+      expired: false,
+      daysLeft: 12,
+      noExpiry: false,
+      stale: false,
+      value: EXPIRE_MS,
+    },
     attention: { any: true, flowHit: true, expireHit: false, reasons: ['流量已用 50.0%'] },
     ttfb: { recent: 210, median: 180, sampleCount: 10 },
     lastSuccessAt: '2026-11-10T10:00:00.000Z',
@@ -81,6 +93,7 @@ describe('normalizeSubscriptionChecks', () => {
       stale: false,
     });
     expect(item.expire.daysLeft).toBe(12);
+    expect(item.expire.value).toBe(EXPIRE_MS);
     expect(item.attention.reasons).toEqual(['流量已用 50.0%']);
     expect(item.latest?.httpStatus).toBe(200);
   });
@@ -123,9 +136,30 @@ describe('display helpers', () => {
     expect(expireText(view({ expire: {} }))).toBe('未知');
   });
 
+  it('formats expiry date for the facts row', () => {
+    expect(expireDateText(view())).toBe('2027/03/15');
+    expect(expireDateText(view({ expire: { value: EXPIRE_MS, expired: true } }))).toBe(
+      '2027/03/15',
+    );
+    expect(expireDateText(view({ expire: { noExpiry: true, value: 0 } }))).toBe('永久有效');
+    expect(expireDateText(view({ expire: { known: false } }))).toBe('未知');
+    expect(expireDateText(view({ expire: { value: null } }))).toBe('未知');
+  });
+
   it('formats latency with median, recent fallback and none', () => {
     expect(ttfbText(view())).toBe('180 ms');
     expect(ttfbText(view({ ttfb: { median: null, recent: 95.4, sampleCount: 2 } }))).toBe('95 ms');
     expect(ttfbText(view({ ttfb: {} }))).toBe('—');
+  });
+});
+
+describe('subscriptionMatchesQuery', () => {
+  it('matches display name, internal name and host case-insensitively', () => {
+    const item = view();
+    expect(subscriptionMatchesQuery(item, '')).toBe(true);
+    expect(subscriptionMatchesQuery(item, '主订阅')).toBe(true);
+    expect(subscriptionMatchesQuery(item, 'MAIN')).toBe(true);
+    expect(subscriptionMatchesQuery(item, 'example.com')).toBe(true);
+    expect(subscriptionMatchesQuery(item, 'no-such')).toBe(false);
   });
 });

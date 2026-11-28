@@ -12,6 +12,19 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
+### 2.6.0（2026-11-28）
+
+用户可见的大版本：资源发布口径收敛为「资源不再直发、统一走聚合」，旧规则/TVBox/书源/OPML/raw 直链全部停用为 404，新增 OPML/raw 文件聚合；AI 聚合支持一地址多类型，同 base URL 的 AI 资源启动时自动合并为集群并归档旧资源；全站切换 v3 壳层视觉；代理订阅改为独立编辑页、内部标识随机生成并隐藏；手动体检移除限频。首次启动自动执行发布转换与 AI 合并迁移（幂等、单事务、失败不写标记可重试），升级前必须停服备份 `data/`（含 `secret.key`）与 `substore-data/`。
+
+- **资源发布口径与文件聚合**：资源直链全部停用（`/rules/<资源slug>`、`/tvbox/<资源slug>.json`（含 `?format=single`）、`/booksource/<资源slug>.json`、`/opml/<资源slug>.xml`、`/raw/<资源slug>.txt` 均为 404，无 301/别名/旧 token 直链）；资源 `access_token` 清空，token 只在聚合；资源 API/指南/AI 工具不再返回 `publicPath`/`accessToken`/遮蔽 URL；新增文件聚合（`file-` 新 slug，多资源合并、`ETag`/`HEAD`/`304`、部分成员不可用时 `X-SubDeck-Partial: 1`、全部不可用 502）；profile/TVBox 子资源改走聚合内路径与聚合 token。
+- **生产数据转换（启动自动迁移）**：未入任何启用聚合的旧资源自动创建 `{名称} · 单资源` 聚合（沿用旧 token 后再清空资源 token），写成 `settings.publish_conversion_v1`；AI 聚合 config 由旧 `modelIds/strategy/failover/modelWeights` 转为 `mode/targets`（`first`→主备、`normal`/`weighted`→常规，旧键只读保留）；写库前自动生成 `subdeck.db.bak-publish-<时间戳>` 与配套 `secret.key` 副本并做 `integrity_check`；单资源事务、失败回滚且不写标记、下次启动重试，已转换库二次启动零变更。
+- **AI 聚合与同 base URL 合并**：`/cc/<slug>` 按入站路径（Anthropic/OpenAI 等）决定模型类型，一个地址可服务多类型，未知 model 返回 404，客户端以 `/v1/models` 的对外名为准；同一规范化 base URL 的 AI 资源自动合并为 `AI 集群 · <host>`：模型行按 model+有效类型去重、mappings 并集、密钥按密文去重并保留启停/权重/冷却，旧资源写 `merged_into` 归档（不物理删除）、聚合 targets 重映射，写成 `settings.ai_base_url_merge_v1`；归档资源不出现在资源列表/AI 工具，按 id 详情仍可读。
+- **全站视觉 v3 与创建流程**：侧栏 + 顶栏 + 标签页 + 面包屑新壳层，深浅色与 390/900/1440 响应式，像素锚点 12 张重新生成；通用聚合/资源页先选类型、类型页直达，聚合新建器 6 类（substore/MCP 走类型页），创建页不再有类型选择器、编辑时类型只读；「AI 网关/网关信息/网关场景」文案改为「AI 聚合/接入信息/默认筛选」，`/cc` 与 `/v1/*` 路径不变。
+- **代理订阅**：编辑/新建改为独立页（`/subscriptions/new`、`/subscriptions/<内部标识>`，无 Sheet）；新建只填「名称」，内部标识由系统随机生成（`sub-` + 16 位 base64url）并隐藏，改名不影响链接/聚合引用；列表/卡片/选择器不再显示内部键，无 host 显示「本地订阅」/「远程订阅」；手动体检移除限频（连续体检不再 429，同一订阅并发仍 409）；新建订阅/聚合默认开启访问密钥。
+- **不兼容变更（旧 → 新）**：资源规则/TVBox/书源/OPML/raw 直链「可访问」→「404，无 301/别名」，客户端必须改用聚合或文件聚合；资源 token/公开链接/复制入口「可设置可复制」→「清空并由聚合承载」，旧受保护资源链接失效；未入聚合资源的旧直链「自动可用」→「自动建单资源聚合（新 slug），旧链接 404」；profile/TVBox provider「资源直链 + 资源 token」→「`/profile/<slug>/rule/<key>`、`/tvbox/<聚合slug>/source/<key>.json` + 聚合 token」，需重新拉取；AI 聚合 config「`modelIds/strategy/failover/modelWeights`」→「`mode/targets`（旧键只读保留）」，无 `failover=false` 独立开关（两模式均含故障转移）；AI 选行「first/weighted 忽略客户端 model、normal 精确匹配」→「所有模式按客户端 model 选行，必须使用 `/v1/models` 对外名，未知 model 404」；AI 聚合类型「scene 参与路由/过滤」→「scene 仅编辑器默认筛选，一个 `/cc` 多类型」；新建入口「创建页带类型选择器、默认 substore」→「通用页先选类型、类型页直达、编辑类型只读」；全站布局「旧顶栏单行壳」→「侧栏+顶栏+标签页+面包屑新视觉」，URL/深链不变，旧截图与像素锚点失效；订阅「用户输入内部名称、显示两个字段」→「内部键随机隐藏、只填名称，卡片显示 host/本地/远程」，URL 仍含内部标识；版本 `2.5.14 → 2.6.0`。
+- **已知限制**：旧 AI 列与旧 AI 聚合 config 键只读保留，不物理清空；`failover=false` 被忽略；模型级预算仍只保存不执行（仅聚合预算执行）；订阅编辑 URL、网络面板与审计详情仍含内部标识；合并后集群密钥池在组内可互换（原属不同账号的 key 可能被任一模型使用）；现有无 `displayName` 的订阅首次显示旧内部键作为名称，保存一次后更新；迁移后的首个 TVBox/订阅生成可能因缓存清空略慢。
+- **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.js` 兜底、README 统一为 2.6.0；`/health` 返回 `{"status":"ok","version":"2.6.0"}`，MCP `serverInfo.version` 同步。
+
 ### 2.5.14（2026-11-25）
 
 内部质量与安全版本：SSRF-1 两处重定向 SSRF 缺口修复（AI 助手与 searxng 网页搜索）与 S6-补漏 1-4（project-profile、role-cards、结构 lint 规则、Hooks 依赖告警清零）、S6-补漏 5（28 条 complexity/max-params 债务清零的等价重构）合班，无新功能。公开链接、路由、API 字段、鉴权/会话、MCP 工具暴露、订阅输出、数据 schema、配置项默认值与运行时依赖都没有变化，也没有数据迁移，客户端不需要改动；使用 AI 助手或网页搜索并依赖上游 3xx 跳转的配置需按下方「不兼容变更」调整。

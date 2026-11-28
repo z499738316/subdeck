@@ -118,7 +118,7 @@ export function WizardSurface({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         size="lg"
-        className="max-w-[820px]"
+        className="max-w-[840px]"
         data-testid="dialog-access-wizard"
         aria-describedby={undefined}
       >

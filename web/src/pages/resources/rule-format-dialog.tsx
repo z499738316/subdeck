@@ -21,13 +21,7 @@ import { Input } from '@/components/ui/input';
 import { FormField } from '@/components/common/form-field';
 import type { ResourceDetail } from '@/lib/api-types';
 import { api } from '@/lib/api';
-import { resourceSecretKey, secretVault } from '@/lib/secret-vault';
-import {
-  downloadText,
-  extensionForRuleFormat,
-  filenameFromPath,
-  publicAbsoluteUrl,
-} from './editor/editor-utils';
+import { downloadText, extensionForRuleFormat } from './editor/editor-utils';
 
 type RuleFormatId = 'mihomo-text' | 'mihomo-yaml' | 'sing-box' | 'adguard';
 
@@ -46,22 +40,10 @@ const FORMATS: { id: RuleFormatId; label: string }[] = [
   { id: 'adguard', label: 'AdGuard DNS' },
 ];
 
-function formatPublicPath(resource: ResourceDetail, format: RuleFormatId): string | null {
-  if (format === 'mihomo-yaml') return null;
-  if (format === 'sing-box') return `/rules/proxy/${resource.slug}.sing-box.json`;
-  if (format === 'adguard') return `/rules/proxy/${resource.slug}.adguard.txt`;
-  return resource.publicPath;
-}
-
 function languageFor(format: RuleFormatId): 'json' | 'yaml' | 'text' {
   if (format === 'sing-box') return 'json';
   if (format === 'mihomo-yaml') return 'yaml';
   return 'text';
-}
-
-function appendStrategy(path: string, format: RuleFormatId, strategy: string): string {
-  if (format !== 'adguard' || !strategy.trim()) return path;
-  return `${path}${path.includes('?') ? '&' : '?'}strategy=${encodeURIComponent(strategy.trim())}`;
 }
 
 export function RuleFormatDialog({
@@ -88,11 +70,11 @@ export function RuleFormatDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="xl" data-testid="dialog-rule-format">
+      <DialogContent size="xl" className="max-w-[1080px]" data-testid="dialog-rule-format">
         <DialogHeader>
           <DialogTitle>规则格式预览</DialogTitle>
           <DialogDescription>
-            预览公开转换结果；mihomo YAML 没有独立公开链接，其余格式可直接复制。
+            预览转换结果；资源不提供公开链接，发布请在聚合页创建。
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="flex min-h-0 flex-col gap-3">
@@ -106,7 +88,6 @@ export function RuleFormatDialog({
           <PreviewBody preview={preview} format={format} resource={resource} />
         </DialogBody>
         <DialogFooter>
-          <PublicLinkActions resource={resource} format={format} strategy={strategy} />
           <Button variant="secondary" onClick={() => onOpenChange(false)}>
             关闭
           </Button>
@@ -142,7 +123,7 @@ function FormatOptions({
       </Tabs>
       {enabled ? null : (
         <p className="rounded-sm border border-warn/50 bg-warn-soft px-3 py-2 text-meta text-warn">
-          资源已停用，公开链接会返回 404；预览和下载仍可用。
+          资源已停用；预览和下载仍可用。
         </p>
       )}
       {format === 'adguard' ? (
@@ -156,47 +137,6 @@ function FormatOptions({
         </FormField>
       ) : null}
     </>
-  );
-}
-
-function PublicLinkActions({
-  resource,
-  format,
-  strategy,
-}: {
-  resource: ResourceDetail;
-  format: RuleFormatId;
-  strategy: string;
-}) {
-  const path = formatPublicPath(resource, format);
-  const publicPath = path ? appendStrategy(path, format, strategy) : null;
-  return (
-    <div className="mr-auto flex flex-wrap gap-1.5">
-      {publicPath ? (
-        <>
-          <CopyButton
-            value={publicAbsoluteUrl(publicPath)}
-            label="复制链接"
-            objectLabel="规则格式链接"
-            variant="secondary"
-          />
-          <CopyButton
-            getValue={() => {
-              const token = secretVault.get(resourceSecretKey(resource.id));
-              if (!token) return null;
-              const url = publicAbsoluteUrl(publicPath);
-              return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`;
-            }}
-            label="复制受保护链接"
-            protectedLink
-            objectLabel="规则格式受保护链接"
-            variant="secondary"
-          />
-        </>
-      ) : (
-        <span className="self-center text-meta text-muted">该格式没有独立公开链接</span>
-      )}
-    </div>
   );
 }
 
@@ -233,7 +173,7 @@ function PreviewBody({
               variant="secondary"
               size="sm"
               onClick={() =>
-                downloadText(filenameFromPath(resource.publicPath, `rules.${ext}`), content)
+                downloadText(`${resource.slug || resource.name || 'resource'}.${ext}`, content)
               }
             >
               <Download aria-hidden className="size-3.5" />

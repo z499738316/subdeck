@@ -24,7 +24,7 @@ export const RESOURCE_FILTERS: readonly ResourceFilterDef[] = [
   { key: 'rules', label: '规则', to: '/rules' },
   { key: 'tvbox_json', label: 'TVBox', to: '/tvbox' },
   { key: 'legado_book_source', label: '书源', to: '/booksources' },
-  { key: 'opml', label: '订阅清单', to: '/opml' },
+  { key: 'opml', label: 'OPML', to: '/opml' },
   { key: 'ai_model', label: 'AI 模型', to: '/ai-models' },
   { key: 'subscriptions', label: '代理订阅', to: '/subscriptions' },
   { key: 'raw', label: '通用', to: '/generic' },

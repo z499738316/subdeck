@@ -1,0 +1,331 @@
+/*
+ * AI 聚合路由候选（2.6.0）：直接按 config.targets 解析到模型行。
+ *
+ * 入站路径决定类型；客户端 model 只做 mappings 精确过滤；资源/行/key/冷却/
+ * 端点兼容逐层过滤；priority 数字越大越优先，regular 同层按 weight 不放回抽样。
+ * 该类型没有任何目标 → 404；有目标但全部不可用/冷却 → 503（冷却严格排除）；
+ * 端点全不兼容 → 沿用现有 400 文案；model 未命中 → 404（OpenAI 风格带 code）。
+ */
+import { aiEndpointSemantic, aiEndpointsOf } from '../../../shared/ai/protocol/index.js';
+import { aiEndpointsForModelType } from '../../../shared/ai/models.js';
+import { resolveAggregateTargets, resolveTargetRow } from '../../../shared/ai/aggregate-targets.js';
+import { findResourceById } from '../../../db.js';
+import { HttpError } from '../../../errors.js';
+import { getCooldownUntil, nextRandom } from '../state.js';
+import {
+  clientModelLabel,
+  endpointWire,
+  findEndpointByTypes,
+  isAiResourceReady,
+  missingEndpointMessage,
+  normalizeClientModel,
+} from '../internal/candidates-common.js';
+
+/** chat 入站 → 类型；非 chat 入口由 handler 显式传 types。 */
+export const CHAT_INBOUNDS = ['anthropic', 'openai', 'responses', 'responses-compact'];
+const CHAT_TYPE = 'chat';
+
+function scopedEndpointsOf(ai, rowOrModelType) {
+  if (rowOrModelType && typeof rowOrModelType === 'object') {
+    return Array.isArray(rowOrModelType.effectiveEndpoints)
+      ? rowOrModelType.effectiveEndpoints
+      : [];
+  }
+  if (typeof rowOrModelType === 'string' && rowOrModelType) {
+    return aiEndpointsForModelType(ai, rowOrModelType);
+  }
+  return aiEndpointsOf(ai);
+}
+
+function findScopedEndpoint(ai, type, rowOrModelType) {
+  const endpoints = scopedEndpointsOf(ai, rowOrModelType);
+  const exact = endpoints.find((item) => item?.type === type);
+  if (exact) return exact;
+  return endpoints.find((item) => aiEndpointSemantic(item) === type) || null;
+}
+
+/**
+ * 根据客户端入站接口选择上游端点（chat 入站）。
+ * 传命中模型行时只在该行有效端点内选择；传类型字符串/缺省时保持旧资源级行为。
+ * 返回 null 表示没有可服务这个入站接口的端点。
+ */
+export function selectUpstreamEndpoint(ai, inbound, rowOrModelType = null) {
+  if (inbound === 'responses') {
+    const endpoint = findScopedEndpoint(ai, 'openai-response', rowOrModelType);
+    return endpoint ? { endpoint, wire: endpointWire(endpoint) } : null;
+  }
+  if (inbound === 'responses-compact') {
+    const endpoint = findScopedEndpoint(ai, 'openai-response-compact', rowOrModelType);
+    return endpoint ? { endpoint, wire: endpointWire(endpoint) } : null;
+  }
+  if (inbound === 'openai') {
+    const direct = findScopedEndpoint(ai, 'openai', rowOrModelType);
+    if (direct) return { endpoint: direct, wire: endpointWire(direct) };
+    const converted = findScopedEndpoint(ai, 'anthropic', rowOrModelType);
+    return converted ? { endpoint: converted, wire: endpointWire(converted) } : null;
+  }
+  const direct = findScopedEndpoint(ai, 'anthropic', rowOrModelType);
+  if (direct) return { endpoint: direct, wire: endpointWire(direct) };
+  const converted = findScopedEndpoint(ai, 'openai', rowOrModelType);
+  return converted ? { endpoint: converted, wire: endpointWire(converted) } : null;
+}
+
+/** 聚合目标池：逐项目标解析到 {resource,row}；失效目标保留 valid=false 供计数。 */
+export function targetPool(aggregate, lookupResource = findResourceById) {
+  const resolved = resolveAggregateTargets(aggregate?.config, lookupResource);
+  const entries = resolved.targets.map((target) => {
+    const resource = lookupResource(target.resourceId);
+    const hit = resolveTargetRow(target, resource);
+    return {
+      target,
+      resource: hit.ok ? resource : resource || null,
+      row: hit.ok ? hit.row : null,
+      valid: hit.ok,
+      invalidReason: hit.ok ? '' : hit.reason,
+      mode: resolved.mode,
+    };
+  });
+  return { mode: resolved.mode, targets: resolved.targets, entries };
+}
+
+/** 聚合引用的全部 AI 资源（目标顺序、去重；含停用资源）。 */
+export function enabledAiResources(aggregate) {
+  const out = [];
+  const seen = new Set();
+  for (const target of resolveAggregateTargets(aggregate?.config, findResourceById).targets) {
+    const resource = findResourceById(target.resourceId);
+    if (!resource || resource.kind !== 'ai_model' || seen.has(resource.id)) continue;
+    seen.add(resource.id);
+    out.push(resource);
+  }
+  return out;
+}
+
+/** 按模式排序：primary_backup priority 降序+targets 顺序；regular 同层按 weight 抽样。 */
+export function orderCandidatesByMode(candidates, mode) {
+  const layers = new Map();
+  candidates.forEach((candidate, index) => {
+    const priority = Number(candidate.target?.priority) || 10;
+    if (!layers.has(priority)) layers.set(priority, []);
+    layers.get(priority).push({ candidate, index });
+  });
+  const priorities = [...layers.keys()].sort((a, b) => b - a);
+  const ordered = [];
+  for (const priority of priorities) {
+    const layer = layers.get(priority);
+    if (mode === 'regular') {
+      ordered.push(...weightedLayer(layer).map((item) => item.candidate));
+    } else {
+      ordered.push(...layer.sort((a, b) => a.index - b.index).map((item) => item.candidate));
+    }
+  }
+  return ordered;
+}
+
+/** 同一优先级层按 weight 比例不放回抽样；weight 来自目标，缺省 10。 */
+function weightedLayer(items) {
+  const remaining = items.map((item) => ({
+    ...item,
+    weight: Number(item.candidate.target?.weight) || 10,
+  }));
+  const ordered = [];
+  while (remaining.length) {
+    const total = remaining.reduce((sum, item) => sum + item.weight, 0);
+    let target = nextRandom() * total;
+    let picked = remaining.length - 1;
+    for (let index = 0; index < remaining.length; index += 1) {
+      target -= remaining[index].weight;
+      if (target < 0) {
+        picked = index;
+        break;
+      }
+    }
+    ordered.push(remaining[picked]);
+    remaining.splice(picked, 1);
+  }
+  return ordered;
+}
+
+function modelNotFoundError(model, inbound, { openAiStyle = false } = {}) {
+  const message = `模型「${clientModelLabel(model)}」不在该聚合的模型池中`;
+  const code = openAiStyle || inbound === 'openai' || inbound.startsWith('responses');
+  return new HttpError(404, message, code ? { error: { code: 'model_not_found' } } : {});
+}
+
+function unavailableError(model, entryLabel) {
+  const message = model
+    ? `模型「${clientModelLabel(model)}」当前没有可用上游`
+    : `该聚合的${entryLabel}模型当前均不可用`;
+  return new HttpError(503, message);
+}
+
+function noTypeTargetsError(entryLabel) {
+  return new HttpError(404, `该聚合未配置${entryLabel}模型`);
+}
+
+function endpointMissingError(model, entryLabel, endpointTypes) {
+  if (model) {
+    return new HttpError(
+      400,
+      `模型「${clientModelLabel(model)}」未配置${entryLabel}端点（${endpointTypes.join(' / ')}）`,
+    );
+  }
+  return new HttpError(
+    400,
+    `该聚合的${entryLabel}模型均未配置可用端点（${endpointTypes.join(' / ')}）`,
+  );
+}
+
+function isAvailable(entry) {
+  return (
+    Boolean(entry.resource?.enabled) &&
+    Boolean(entry.row?.enabled) &&
+    isAiResourceReady(entry.resource)
+  );
+}
+
+function notCooling(entry, now) {
+  return getCooldownUntil(entry.resource.id) <= now;
+}
+
+function eligibleOrThrow(entries, model, entryLabel, now) {
+  const eligible = entries.filter(isAvailable);
+  if (!eligible.length) throw unavailableError(model, entryLabel);
+  const available = eligible.filter((entry) => notCooling(entry, now));
+  if (!available.length) throw unavailableError(model, entryLabel);
+  return available;
+}
+
+/** 对话入站候选：目标类型固定 chat，端点按入站协议兼容。 */
+export function buildChatCandidates(
+  aggregate,
+  {
+    clientModel = '',
+    inbound = 'anthropic',
+    now = Date.now(),
+    lookupResource = findResourceById,
+  } = {},
+) {
+  const pool = targetPool(aggregate, lookupResource);
+  const typed = pool.entries.filter((entry) => entry.target.type === CHAT_TYPE);
+  if (!typed.length) throw noTypeTargetsError('对话');
+  const model = normalizeClientModel(clientModel);
+  let named = typed.filter((entry) => entry.valid);
+  if (model) {
+    named = named.filter((entry) => entry.row.mappings.includes(model));
+    if (!named.length) throw modelNotFoundError(model, inbound);
+  }
+  const available = eligibleOrThrow(named, model, '对话', now);
+  const endpointOk = available.filter((entry) =>
+    Boolean(selectUpstreamEndpoint(entry.resource.ai, inbound, entry.row)),
+  );
+  if (!endpointOk.length) throw new HttpError(400, missingEndpointMessage(inbound));
+  return orderCandidatesByMode(endpointOk, pool.mode);
+}
+
+/** 非对话入口候选：types 由 handler 声明，端点类型由入口声明。 */
+export function buildNonChatCandidates(
+  aggregate,
+  {
+    model = '',
+    types = [],
+    endpointTypes = [],
+    entryLabel = '该入口',
+    now = Date.now(),
+    lookupResource = findResourceById,
+  } = {},
+) {
+  const pool = targetPool(aggregate, lookupResource);
+  const acceptedTypes = Array.isArray(types) && types.length ? types : [];
+  const typed = pool.entries.filter((entry) => acceptedTypes.includes(entry.target.type));
+  if (!typed.length) throw noTypeTargetsError(entryLabel);
+  const clientModel = normalizeClientModel(model);
+  let named = typed.filter((entry) => entry.valid);
+  if (clientModel) {
+    named = named.filter((entry) => entry.row.mappings.includes(clientModel));
+    if (!named.length) throw modelNotFoundError(clientModel, 'openai', { openAiStyle: true });
+  }
+  const acceptedEndpoints = (
+    Array.isArray(endpointTypes) && endpointTypes.length ? endpointTypes : []
+  ).filter(Boolean);
+  const available = eligibleOrThrow(named, clientModel, entryLabel, now);
+  const endpointOk = available.filter((entry) =>
+    Boolean(findEndpointByTypes(entry.resource.ai, acceptedEndpoints, entry.row)),
+  );
+  if (!endpointOk.length) {
+    throw endpointMissingError(clientModel, entryLabel, acceptedEndpoints);
+  }
+  return orderCandidatesByMode(endpointOk, pool.mode);
+}
+
+/** 兼容导出：旧调用方拿资源列表，新代码应使用 candidate 的 {resource,row}。 */
+export function resolveNonChatCandidates(aggregate, options = {}) {
+  const endpointTypes =
+    Array.isArray(options.endpointTypes) && options.endpointTypes.length
+      ? options.endpointTypes
+      : [options.endpointType].filter(Boolean);
+  return dedupeResources(
+    buildNonChatCandidates(aggregate, {
+      model: options.model,
+      types: options.modelTypes,
+      endpointTypes,
+      entryLabel: options.entryLabel,
+    }),
+  );
+}
+
+/** 兼容导出：旧调用方拿资源列表；传入的 resources 作为资源查找覆盖。 */
+export function orderCandidates(aggregate, resources, now = Date.now()) {
+  return dedupeResources(
+    buildChatCandidates(aggregate, { now, lookupResource: lookupFromResources(resources) }),
+  );
+}
+
+function lookupFromResources(resources) {
+  const map = new Map(
+    (Array.isArray(resources) ? resources : [])
+      .filter((resource) => resource && Number.isInteger(Number(resource.id)))
+      .map((resource) => [Number(resource.id), resource]),
+  );
+  return (id) => map.get(Number(id)) || findResourceById(id);
+}
+
+/** 兼容导出：normal「同名模型」语义已并入所有模式；空 model 仍按 400 处理。 */
+export function normalCandidates(
+  aggregate,
+  resources,
+  clientModel,
+  now = Date.now(),
+  { inbound = 'anthropic' } = {},
+) {
+  const model = normalizeClientModel(clientModel);
+  if (!model) {
+    const extra =
+      inbound === 'openai' || inbound.startsWith('responses') ? { param: 'model' } : null;
+    throw new HttpError(400, 'model 必须是非空字符串', extra ? { error: extra } : {});
+  }
+  return dedupeResources(
+    buildChatCandidates(aggregate, {
+      clientModel: model,
+      inbound,
+      now,
+      lookupResource: lookupFromResources(resources),
+    }),
+  );
+}
+
+function dedupeResources(candidates) {
+  const seen = new Set();
+  const out = [];
+  for (const candidate of candidates) {
+    if (seen.has(candidate.resource.id)) continue;
+    seen.add(candidate.resource.id);
+    out.push(candidate.resource);
+  }
+  return out;
+}
+
+/** 兼容导出：模式是否为 regular（经共享旧配置派生，不直接读 strategy）。 */
+export function isNormalStrategy(aggregate) {
+  return resolveAggregateTargets(aggregate?.config, findResourceById).mode === 'regular';
+}

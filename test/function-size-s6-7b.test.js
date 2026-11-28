@@ -49,11 +49,18 @@ function isRenderLike(rel, name) {
 }
 
 function listWebFiles() {
-  const output = execFileSync('git', ['ls-files', '-z', 'web'], { cwd: ROOT, encoding: 'utf8' });
-  return output
-    .split('\0')
-    .filter((rel) => WEB_FILE_RE.test(rel))
+  // 与 scripts/check-size.js 同源：tracked + untracked；工作区已删除但仍在索引里的
+  // 文件（前端重写会批量删旧组件）不参与扫描，避免 ENOENT。
+  const tracked = execFileSync('git', ['ls-files', '-z', 'web'], { cwd: ROOT, encoding: 'utf8' });
+  const untracked = execFileSync(
+    'git',
+    ['ls-files', '-z', '--others', '--exclude-standard', 'web'],
+    { cwd: ROOT, encoding: 'utf8' },
+  );
+  return [...new Set(`${tracked}\0${untracked}`.split('\0'))]
+    .filter((rel) => rel && WEB_FILE_RE.test(rel))
     .map((rel) => path.join(ROOT, rel))
+    .filter((file) => fs.existsSync(file))
     .sort();
 }
 

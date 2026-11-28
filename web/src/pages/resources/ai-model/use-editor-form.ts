@@ -10,8 +10,6 @@ import { useEditorFormSync } from './use-editor-form-sync';
 export interface EditorFormState {
   form: ReturnType<typeof useForm<AiModelFormValues>>;
   values: AiModelFormValues;
-  hasKey: boolean;
-  setHasKey: (value: boolean) => void;
   submitAttempted: boolean;
   setSubmitAttempted: (value: boolean) => void;
   summaryErrors: ReturnType<typeof flattenFormErrors>;
@@ -19,7 +17,7 @@ export interface EditorFormState {
   resetForm: (next?: ResourceDetail) => void;
 }
 
-export function useEditorForm(resource: ResourceDetail, externalDirty: boolean): EditorFormState {
+export function useEditorForm(resource: ResourceDetail): EditorFormState {
   const form = useForm<AiModelFormValues>({
     defaultValues: resourceToForm(resource),
     resolver: zodResolver(aiModelFormSchema),
@@ -27,8 +25,7 @@ export function useEditorForm(resource: ResourceDetail, externalDirty: boolean):
   });
   const values = useWatch({ control: form.control }) as AiModelFormValues;
   const [submitAttempted, setSubmitAttempted] = useState(false);
-  const dirty = externalDirty || form.formState.isDirty;
-  const { hasKey, setHasKey } = useEditorFormSync(form, resource, values, dirty);
+  useEditorFormSync(form, resource, form.formState.isDirty);
 
   const applyIssues = useCallback(
     (issues: { path: string; message: string }[]) => {
@@ -58,8 +55,6 @@ export function useEditorForm(resource: ResourceDetail, externalDirty: boolean):
   return {
     form,
     values,
-    hasKey,
-    setHasKey,
     submitAttempted,
     setSubmitAttempted,
     summaryErrors,

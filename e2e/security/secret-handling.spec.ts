@@ -65,41 +65,33 @@ async function expectNoLeak(page: Page, where: string): Promise<void> {
   expect(result.hits, `${where} 不应出现测试密钥`).toEqual([]);
 }
 
-async function expectResourceKeyRequired(
+async function expectResourcePublishRemoved(
   page: Page,
   raw: { id: number; slug: string },
 ): Promise<void> {
-  const token = `R1-T-res-${uniqueSuffix()}`;
-  fixtures.secrets.push(token);
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginApi(page.request);
   await gotoHash(page, `#/r/${raw.id}`);
-  await expect(page.getByTestId('editor-bar')).toBeVisible();
+  await expect(page.getByTestId('resource-editor-header')).toBeVisible();
+  await expect(page.getByTestId('action-copy-public-link')).toHaveCount(0);
+  await expect(page.getByTestId('action-editor-aggregate')).toBeVisible();
   await page.getByTestId('action-more').click();
   await page.getByRole('menuitem', { name: '资源设置' }).click();
   const settings = page.getByTestId('dialog-resource-settings');
   await expect(settings).toBeVisible();
-  const toggle = settings.getByRole('switch', { name: '启用访问密钥' });
-  await expect(toggle).not.toBeChecked();
-  await toggle.click();
-  await expect(settings.getByTestId('field-access-key-enabled')).toBeChecked();
-
-  // D-1：开关开启但既无已存密钥也未填新密钥，保存必须被阻止。
-  await settings.getByRole('button', { name: '保存设置' }).click();
-  await expect(settings).toBeVisible();
-  await expect(settings.getByRole('alert')).toContainText('已启用访问密钥，请填写密钥或关闭开关');
-  const resourcePublic = `/raw/${raw.slug}.txt`;
-  expect((await api.get(resourcePublic)).status(), '未保存时资源仍保持无密钥状态').toBe(200);
-
-  await settings.locator('input[type="password"]').fill(token);
-  await settings.getByRole('button', { name: '保存设置' }).click();
+  await expect(settings.getByRole('switch', { name: '启用访问密钥' })).toHaveCount(0);
+  await expect(settings.getByTestId('field-access-token')).toHaveCount(0);
+  await expect(settings.getByTestId('field-public-address')).toHaveCount(0);
+  await expect(settings).toContainText('公开链接与访问密钥请在聚合页创建');
+  await settings.getByRole('button', { name: '取消' }).click();
   await expect(settings).toBeHidden();
-  expect([401, 403, 404], '启用密钥后公开链接必须鉴权').toContain(
-    (await api.get(resourcePublic)).status(),
-  );
-  expect((await api.get(`${resourcePublic}?token=${encodeURIComponent(token)}`)).status()).toBe(
-    200,
-  );
+
+  // 资源直链已停用：旧路径统一 404、不可缓存，不泄露资源是否存在。
+  const resourcePublic = `/raw/${raw.slug}.txt`;
+  const direct = await api.get(resourcePublic, { maxRedirects: 0 });
+  expect(direct.status(), '资源直链应 404').toBe(404);
+  expect(direct.headers()['cache-control']).toBe('no-store');
+  expect((await direct.text()).trim()).toBe('Not Found');
 }
 
 async function expectAggregateKeyRequired(
@@ -139,11 +131,12 @@ test('SEC-01 已存密钥不出现在 DOM / 属性 / aria / title', async ({ pag
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginApi(page.request);
   await gotoHash(page, `#/r/${fixtures.ruleProxy.id}`);
-  await expect(page.getByTestId('editor-bar')).toBeVisible();
+  await expect(page.getByTestId('resource-editor-header')).toBeVisible();
   await page.getByTestId('action-more').click();
   await page.getByRole('menuitem', { name: '资源设置' }).click();
   await expect(page.getByTestId('dialog-resource-settings')).toBeVisible();
-  await expect(page.getByLabel('访问密钥已设置，已隐藏')).toBeVisible();
+  await expect(page.getByTestId('field-access-token')).toHaveCount(0);
+  await expect(page.getByTestId('field-public-address')).toHaveCount(0);
   await expectNoLeak(page, '资源设置弹窗');
 
   await page.keyboard.press('Escape');
@@ -151,19 +144,19 @@ test('SEC-01 已存密钥不出现在 DOM / 属性 / aria / title', async ({ pag
   await expect(page.getByTestId('page-aggregates')).toBeVisible();
   await page
     .getByTestId(`card-ai-${fixtures.aggAi.id}`)
-    .getByRole('button', { name: '网关信息' })
+    .getByRole('button', { name: /接入信息/ })
     .click();
-  const gateway = page.getByRole('dialog').filter({ hasText: '网关 Base URL' });
+  const gateway = page.getByRole('dialog').filter({ hasText: 'Base URL' });
   await expect(gateway).toBeVisible();
-  await expect(gateway).toContainText('网关 Base URL');
-  await expectNoLeak(page, 'AI 网关弹窗');
+  await expect(gateway).toContainText('Base URL');
+  await expectNoLeak(page, 'AI 聚合接入弹窗');
 
   await page.keyboard.press('Escape');
   await gotoHash(page, `#/r/${extraResourceId}`);
-  await expect(page.getByTestId('page-ai-editor')).toBeVisible();
-  await page.getByRole('button', { name: /预算与密钥/ }).click();
-  await expect(page.getByTestId('upstream-keys-panel')).toBeVisible();
-  await expectNoLeak(page, 'AI 模型编辑器的上游密钥面板');
+  await expect(page.getByTestId('page-ai-cluster-editor')).toBeVisible();
+  await page.getByTestId('tab-basic').click();
+  await expect(page.getByTestId('key-panel')).toBeVisible();
+  await expectNoLeak(page, 'AI 集群编辑器的上游密钥面板');
 });
 
 test('SEC-02 localStorage / sessionStorage / URL 无密钥', async ({ page }) => {
@@ -199,7 +192,7 @@ test('SEC-03 console 无明文密钥', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginApi(page.request);
   await gotoHash(page, `#/r/${fixtures.ruleProxy.id}`);
-  await expect(page.getByTestId('editor-bar')).toBeVisible();
+  await expect(page.getByTestId('resource-editor-header')).toBeVisible();
   await gotoHash(page, '#/aggregates');
   await expect(page.getByTestId('page-aggregates')).toBeVisible();
   await gotoHash(page, '#/mcp');
@@ -210,62 +203,58 @@ test('SEC-03 console 无明文密钥', async ({ page }) => {
   }
 });
 
-test('SEC-04 轮换后旧 token 立即失效', async ({ page }) => {
+test('SEC-04 聚合轮换后旧 token 立即失效', async ({ page }) => {
   await loginApi(page.request);
-  const current = await api.get(`/deck/api/resources/${fixtures.ruleProxy.id}`);
-  const payload = (await current.json()) as { resource: { revision: number } };
+  const current = await api.get(`/deck/api/aggregates/${fixtures.aggRules.id}`);
+  const payload = (await current.json()) as { aggregate: { revision: number } };
   const newToken = `R1-T-rotated-${uniqueSuffix()}`;
   fixtures.secrets.push(newToken);
-  const updated = await api.put(`/deck/api/resources/${fixtures.ruleProxy.id}`, {
-    data: { revision: payload.resource.revision, accessToken: newToken },
+  const updated = await api.put(`/deck/api/aggregates/${fixtures.aggRules.id}`, {
+    data: { revision: payload.aggregate.revision, accessToken: newToken },
   });
   expect(updated.status(), await updated.text()).toBe(200);
 
-  const publicPath = `/rules/proxy/${fixtures.ruleProxy.slug}.list`;
+  const publicPath = `/rules/proxy/${fixtures.aggRules.slug}.list`;
   const oldAccess = await api.get(
-    `${publicPath}?token=${encodeURIComponent(fixtures.ruleProxy.accessToken)}`,
+    `${publicPath}?token=${encodeURIComponent(fixtures.aggRules.accessToken)}`,
   );
-  expect([401, 403, 404], '旧 token 应失效').toContain(oldAccess.status());
+  expect(oldAccess.status(), '旧 token 应失效').toBe(404);
   const newAccess = await api.get(`${publicPath}?token=${encodeURIComponent(newToken)}`);
   expect(newAccess.status(), '新 token 应可访问').toBe(200);
-  await page.goto(publicPath);
-  await expect(page.locator('body')).toBeVisible();
 });
 
-test('SEC-05 复制受保护链接需二次确认', async ({ page }) => {
+test('SEC-05 资源不再提供复制公开/受保护链接入口', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginApi(page.request);
   await gotoHash(page, `#/r/${fixtures.ruleProxy.id}`);
-  await expect(page.getByTestId('editor-bar')).toBeVisible();
+  await expect(page.getByTestId('resource-editor-header')).toBeVisible();
+  await expect(page.getByTestId('action-copy-public-link')).toHaveCount(0);
   await page.getByTestId('action-more').click();
   await page.getByRole('menuitem', { name: '资源设置' }).click();
   const dialog = page.getByTestId('dialog-resource-settings');
   await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', { name: '复制受保护链接' }).click();
-  const confirm = page.getByRole('alertdialog');
-  await expect(confirm).toContainText('复制受保护的链接？');
-  await expect(confirm).toContainText('链接包含访问密钥，请勿公开分享；完整值只写入剪贴板。');
-  await expectNoLeak(page, '复制确认弹窗');
-  await page.keyboard.press('Escape');
-  await expect(confirm).toBeHidden();
+  await expect(dialog.getByRole('button', { name: '复制受保护链接' })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: '复制公开地址' })).toHaveCount(0);
+  await expect(dialog.getByTestId('action-copy-public-address')).toHaveCount(0);
+  await expectNoLeak(page, '资源设置弹窗');
 });
 
-test('SEC-06 AI 网关默认掩码且关闭即清空', async ({ page }) => {
+test('SEC-06 AI 聚合默认掩码且关闭即清空', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginApi(page.request);
   await gotoHash(page, '#/aggregates?kind=ai');
   await expect(page.getByTestId('page-aggregates')).toBeVisible();
   await page
     .getByTestId(`card-ai-${fixtures.aggAi.id}`)
-    .getByRole('button', { name: '网关信息' })
+    .getByRole('button', { name: /接入信息/ })
     .click();
-  const gateway = page.getByRole('dialog').filter({ hasText: '网关 Base URL' });
+  const gateway = page.getByRole('dialog').filter({ hasText: 'Base URL' });
   await expect(gateway).toBeVisible();
   await expect(gateway).not.toContainText(fixtures.aggAi.accessToken);
-  await expectNoLeak(page, 'AI 网关弹窗');
+  await expectNoLeak(page, 'AI 聚合接入弹窗');
   await page.keyboard.press('Escape');
   await expect(gateway).toBeHidden();
-  await expectNoLeak(page, '关闭 AI 网关弹窗后');
+  await expectNoLeak(page, '关闭 AI 聚合接入弹窗后');
 });
 
 test('SEC-07 MCP Token 明文只显示一次', async ({ page }) => {
@@ -409,7 +398,7 @@ test('SEC-10 管理端地址与页面无 token 参数', async ({ page }) => {
   }
 });
 
-test('SEC-11 D-1：启用访问密钥但未填密钥时阻止保存，填写后可正常保护链接', async ({ page }) => {
+test('SEC-11 资源发布控件移除；聚合访问密钥仍按 D-1 校验', async ({ page }) => {
   const postfix = uniqueSuffix();
   const raw = await createResource(api, {
     name: `${PREFIX}无密钥资源-${postfix}`,
@@ -427,7 +416,7 @@ test('SEC-11 D-1：启用访问密钥但未填密钥时阻止保存，填写后�
     enabled: true,
   });
   try {
-    await expectResourceKeyRequired(page, raw);
+    await expectResourcePublishRemoved(page, raw);
     await expectAggregateKeyRequired(page, aggregate);
   } finally {
     const removedAgg = await api.delete(`${BASE_PATH}/api/aggregates/${aggregate.id}`);

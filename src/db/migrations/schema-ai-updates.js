@@ -1,3 +1,5 @@
+import { db, LOG_MODULE, dbLogger } from '../connection.js';
+import { errText, moduleLogger } from '../../infra/logger.js';
 import { ensureColumn } from './mcp-schema.js';
 
 /* AI 模型资源：单模型上游配置，密钥单独使用 AES-256-GCM 加密存储。 */
@@ -133,6 +135,42 @@ function ensureResourcesAiLimitsColumn() {
   ensureColumn('resources', 'ai_limits', "TEXT NOT NULL DEFAULT '{}'");
 }
 
+/*
+ * 资源内多模型（AI 多模型 P1a）：JSON 数组 [{model,upstream,enabled,type,capabilities,typeConfig}]。
+ * 旧行默认 '[]'，启动迁移按 ai_model 回填单条；保留 ai_model 列作为兼容镜像。
+ * 旧版本代码不读新列，回滚安全。
+ */
+function ensureResourcesAiModelsColumn() {
+  ensureColumn('resources', 'ai_models', "TEXT NOT NULL DEFAULT '[]'");
+}
+
+/*
+ * P1a 第二轮：ai_upstream_keys 增加 sort（额外密钥顺序；默认密钥固定第一）。
+ * - 幂等加列：只在新加列时按 id ASC 回填 sort=id，保证升级后顺序与现状一致；
+ * - 列已存在时不重置用户排序（重启/二次启动零写入）；
+ * - 索引 (resource_id, sort, id)；迁移失败不阻塞启动，只记 warn。
+ */
+const AI_UPSTREAM_KEYS_SORT_INDEX = 'idx_ai_upstream_keys_resource_sort';
+
+function ensureAiUpstreamKeysSortColumn() {
+  try {
+    const columns = db.prepare('PRAGMA table_info(ai_upstream_keys)').all();
+    if (!columns.length) return;
+    if (!columns.some((item) => item.name === 'sort')) {
+      db.exec('ALTER TABLE ai_upstream_keys ADD COLUMN sort INTEGER NOT NULL DEFAULT 0');
+      db.exec('UPDATE ai_upstream_keys SET sort = id');
+    }
+    db.exec(
+      `CREATE INDEX IF NOT EXISTS ${AI_UPSTREAM_KEYS_SORT_INDEX}
+         ON ai_upstream_keys(resource_id, sort ASC, id ASC)`,
+    );
+  } catch (error) {
+    moduleLogger(LOG_MODULE, dbLogger).warn('ai_upstream_keys.sort 迁移跳过', {
+      error: errText(error),
+    });
+  }
+}
+
 export function run_ensureResourcesAiProtocolColumn() {
   ensureResourcesAiProtocolColumn();
 }
@@ -235,4 +273,12 @@ export function run_ensureResourcesAiTypeConfigColumn() {
 
 export function run_ensureResourcesAiLimitsColumn() {
   ensureResourcesAiLimitsColumn();
+}
+
+export function run_ensureResourcesAiModelsColumn() {
+  ensureResourcesAiModelsColumn();
+}
+
+export function run_ensureAiUpstreamKeysSortColumn() {
+  ensureAiUpstreamKeysSortColumn();
 }

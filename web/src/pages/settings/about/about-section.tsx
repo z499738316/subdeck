@@ -1,5 +1,6 @@
-import { Database, Shield, Sparkles, Tv } from 'lucide-react';
+import { Database, HardDrive, Shield, Sparkles, Tag, Tv } from 'lucide-react';
 import { SectionPanel } from '@/components/common/section-panel';
+import { StatStrip } from '@/components/common/page-toolbar';
 import { Badge } from '@/components/ui/badge';
 import { useMe } from '@/hooks/use-data';
 
@@ -20,9 +21,19 @@ export function AboutSection() {
         data-testid="panel-about"
       >
         <p className="text-body text-text">
-          自托管配置管理：统一管理规则、订阅、MCP、通知与 AI 网关。所有配置保存在本机 SQLite
+          自托管配置管理：统一管理规则、订阅、MCP、通知与 AI 聚合。所有配置保存在本机 SQLite
           数据库，不依赖任何外部服务。
         </p>
+        <StatStrip
+          variant="plain"
+          ariaLabel="版本与部署信息"
+          className="mt-4 lg:grid-cols-3"
+          items={[
+            { key: 'version', label: '版本', value: `v${version}`, icon: Tag },
+            { key: 'data', label: '数据', value: 'SQLite', hint: '保存在本机', icon: HardDrive },
+            { key: 'deploy', label: '部署', value: '单机', hint: '自托管', icon: Database },
+          ]}
+        />
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {TAGS.map((tag) => {
             const Icon = tag.icon;

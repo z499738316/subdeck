@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { Badge, type BadgeProps } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DataTable, type dataTableFeatures } from '@/components/common/data-table';
+import { PageToolbar } from '@/components/common/page-toolbar';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
 import { formatDateTime } from '@/lib/format';
@@ -110,6 +111,34 @@ function notifyListFooter({
   );
 }
 
+function NotifyToolbar({
+  count,
+  fetching,
+  onRefresh,
+}: {
+  count: number;
+  fetching: boolean;
+  onRefresh: () => void;
+}) {
+  return (
+    <PageToolbar ariaLabel="通知记录筛选">
+      <p className="min-w-0 flex-1 text-meta text-muted">
+        最近 30 天的通知发送结果，首屏显示 20 条；删除渠道不会删除历史记录。
+      </p>
+      <span className="text-meta text-muted">共 {count} 条</span>
+      <Button
+        variant="secondary"
+        size="lg"
+        loading={fetching}
+        disabled={fetching}
+        onClick={onRefresh}
+      >
+        刷新
+      </Button>
+    </PageToolbar>
+  );
+}
+
 export function NotificationLogsTab({ refreshToken = 0 }: { refreshToken?: number }) {
   const query = useNotificationDeliveries();
   const [limit, setLimit] = React.useState(20);
@@ -124,10 +153,12 @@ export function NotificationLogsTab({ refreshToken = 0 }: { refreshToken?: numbe
   const canShowMore = !maxReached && rows.length > limit;
 
   return (
-    <div className="flex flex-col gap-3" data-testid="tab-notify">
-      <p className="text-meta text-muted">
-        最近 30 天的通知发送结果，首屏显示 20 条；删除渠道不会删除历史记录。
-      </p>
+    <div className="flex flex-col gap-6" data-testid="tab-notify">
+      <NotifyToolbar
+        count={rows.length}
+        fetching={query.isFetching}
+        onRefresh={() => void query.refetch()}
+      />
       {query.isError && !query.data ? (
         <ErrorState
           title="无法读取通知记录"
@@ -135,7 +166,7 @@ export function NotificationLogsTab({ refreshToken = 0 }: { refreshToken?: numbe
           onRetry={() => void query.refetch()}
         />
       ) : (
-        <div className="rounded-md border border-border-soft bg-surface p-3">
+        <div className="rounded-lg border border-border-soft bg-surface p-3">
           <DataTable
             columns={notifyColumns}
             data={visible}
