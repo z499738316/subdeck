@@ -291,7 +291,10 @@ function PickerResults({
 }) {
   if (!filtered.length) return <PickerEmpty kind="filter" onClear={onClear} />;
   return (
-    <div className="overflow-hidden rounded-md border border-border-soft bg-surface">
+    <div
+      data-testid="ai-target-picker-list"
+      className="min-h-0 overflow-y-auto overscroll-contain rounded-md border border-border-soft bg-surface"
+    >
       {filtered.map((group) => (
         <PickerGroupView
           key={group.resource.id}

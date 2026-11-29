@@ -334,9 +334,9 @@ export function ProfileEditorFooter({
   return createPortal(
     <div
       data-testid="profile-save-bar"
-      className="fixed inset-x-0 bottom-[calc(var(--layout-bottomnav)+var(--layout-footer-mobile)+env(safe-area-inset-bottom))] z-[var(--z-sticky)] min-h-[72px] border-t border-border-soft bg-surface px-4 py-2 lg:bottom-[calc(var(--layout-footer)+env(safe-area-inset-bottom))] lg:left-[var(--layout-shell)] lg:min-h-16"
+      className="fixed inset-x-0 bottom-[calc(var(--layout-bottomnav)+var(--layout-footer-mobile)+env(safe-area-inset-bottom))] z-[var(--z-sticky)] min-h-[72px] border-t border-border-soft bg-surface px-4 py-2 lg:bottom-[calc(var(--layout-footer)+env(safe-area-inset-bottom))] lg:left-[var(--layout-shell-content-left)] lg:right-[var(--layout-shell-content-right)] lg:min-h-16"
     >
-      <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-meta text-muted">
           {dirty ? '有未保存的修改' : '所有修改已保存'} · 订阅 {stats.subscriptions} · 规则集{' '}
           {stats.rules} · 策略组 {stats.groups}

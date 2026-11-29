@@ -4,6 +4,7 @@ import {
   expectNoFixtureResidue,
   gotoHash,
   loginApi,
+  readContentFrame,
   seedFixtures,
   themeInitScript,
   uniqueSuffix,
@@ -139,8 +140,8 @@ test('AC-R2-01 1440x900 深色：表单卡 440px、品牌面板、信息顺序',
   for (let index = 1; index < order.length; index += 1) {
     expect(order[index] ?? 0, '信息顺序自上而下').toBeGreaterThan(order[index - 1] ?? 0);
   }
-  await expect(page.getByText('订阅控制台 · 安全登录')).toBeVisible();
-  await expect(page.getByText('© 2026 订阅控制台')).toBeVisible();
+  await expect(page.getByText('subdeck · 安全登录')).toBeVisible();
+  await expect(page.getByText('© 2026 subdeck')).toBeVisible();
   await expect(page.getByTestId('login-brand-panel')).toBeVisible();
   await expect(page.getByText('自托管订阅聚合与 AI 聚合管理台。')).toBeVisible();
   await expect(page.getByText('本地部署')).toBeVisible();
@@ -180,11 +181,11 @@ test('已存 neon：首帧回落深色、改写存储且不白屏', async ({ pag
   expect(await page.evaluate(() => localStorage.getItem('subdeck:theme'))).toBe('dark');
   const scheme = await html.evaluate((element) => getComputedStyle(element).colorScheme);
   expect(scheme).toContain('dark');
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#050913');
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#0a1220');
   const background = await page
     .locator('body')
     .evaluate((element) => getComputedStyle(element).backgroundColor);
-  expect(background).toBe('rgb(5, 9, 19)');
+  expect(background).toBe('rgb(10, 18, 32)');
 });
 
 test('密码显隐只作用于当前输入并在失焦后复位', async ({ page }) => {
@@ -244,9 +245,9 @@ for (const viewport of [
       expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.innerHeight + 1);
     }
     expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
-    // 壳层 v3：浮动卡 top 120、bottom 64（距视口底），高度 = 视口 − 184。
+    // 壳层 v4：body 内 sticky 卡 top 80、bottom 64（距视口底），高度 = 视口 − 144。
     expect(metrics.sidebarBottom ?? 0).toBeCloseTo(metrics.innerHeight - 64, 0);
-    expect(metrics.sidebarHeight ?? 0).toBeCloseTo(metrics.innerHeight - 184, 0);
+    expect(metrics.sidebarHeight ?? 0).toBeCloseTo(metrics.innerHeight - 144, 0);
     expect(
       Math.abs((metrics.footerBottom ?? 0) - metrics.innerHeight),
       '桌面页脚底边贴视口底边',
@@ -277,15 +278,24 @@ test('390x844 短页面：无横向滚动，页脚为内容末尾静态块（不
   expect(footer.bottom, '页脚不压底部导航').toBeLessThanOrEqual((nav?.y ?? 0) + 1);
 });
 
-test('长编辑器：窗口滚动、浮动卡高度、sticky header 顶边 104', async ({ page }) => {
+test('长编辑器：窗口滚动、sticky 菜单卡高度、子页 header 贴顶栏 64', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginApi(page.request);
   await gotoHash(page, `#/r/${fixtures.ruleProxy.id}`);
   const header = page.getByTestId('resource-editor-header');
   await expect(header).toBeVisible();
   const headerClass = (await header.getAttribute('class')) ?? '';
-  expect(headerClass).toContain('top-[calc(var(--layout-appbar)+var(--layout-tabbar))]');
+  expect(headerClass).toContain('top-[var(--layout-sticky-top)]');
+  expect(headerClass).not.toContain('layout-tabbar');
   expect(headerClass).not.toMatch(/\btop-0\b/);
+  // 2.6.6：内容列在玻璃框内，框不裁剪 sticky 页头。
+  const frame = await readContentFrame(page);
+  expect(frame.overflow).toBe('visible');
+  expect(frame.mainOverflowY).not.toBe('auto');
+  expect(frame.mainOverflowY).not.toBe('scroll');
+  expect(frame.contentLeft).toBeCloseTo(312, 0);
+  expect(frame.contentRight).toBeCloseTo(1400, 0);
+  expect(frame.height, '长内容框随内容增长').toBeGreaterThan(756);
   await page.evaluate(() => window.scrollTo(0, 600));
   await expect(header).toBeVisible();
   const metrics = await page.evaluate(() => {
@@ -300,12 +310,125 @@ test('长编辑器：窗口滚动、浮动卡高度、sticky header 顶边 104',
       innerHeight: window.innerHeight,
     };
   });
-  expect(metrics.sidebarHeight).toBeCloseTo(metrics.innerHeight - 184, 0);
+  expect(metrics.sidebarHeight).toBeCloseTo(metrics.innerHeight - 144, 0);
   expect(metrics.sidebarBottom).toBeCloseTo(metrics.innerHeight - 64, 0);
-  expect(Math.abs(metrics.headerTop - 104)).toBeLessThanOrEqual(1);
+  expect(Math.abs(metrics.headerTop - 64)).toBeLessThanOrEqual(1);
   expect(metrics.mainOverflowY).not.toBe('auto');
   expect(metrics.mainOverflowY).not.toBe('scroll');
 });
+
+/*
+ * 2.6.3 AC-01/02：编辑器页头 page 变体与内容卡片同宽对齐。
+ * 2.6.6：页面 16px 内边距由壳层内容框（border 1 + padding 15）承担，页头与卡片仍在框内缘
+ * （x 相同）；三档视口均无横向滚动，滚动后页头仍吸在顶栏 64 下且可见。
+ */
+interface EditorAlignRect {
+  x: number;
+  right: number;
+  width: number;
+  top: number;
+}
+
+interface EditorAlignMetrics {
+  header: EditorAlignRect;
+  panel: EditorAlignRect;
+  scrollWidth: number;
+  clientWidth: number;
+  scrollY: number;
+  scrollHeight: number;
+  innerHeight: number;
+  headerPosition: string;
+  headerStickyTop: string;
+}
+
+async function readEditorAlign(page: Page): Promise<EditorAlignMetrics> {
+  return page.evaluate(() => {
+    const root = document.querySelector('[data-testid="page-ai-cluster-editor"]');
+    const header = root?.querySelector('[data-editor-header="page"]');
+    const panel = root?.querySelector('.sd-panel');
+    if (!header || !panel) throw new Error('编辑器页头或内容卡片缺失');
+    const read = (element: Element): EditorAlignRect => {
+      const rect = element.getBoundingClientRect();
+      return { x: rect.x, right: rect.right, width: rect.width, top: rect.top };
+    };
+    const headerStyle = getComputedStyle(header);
+    return {
+      header: read(header),
+      panel: read(panel),
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+      scrollY: window.scrollY,
+      scrollHeight: document.documentElement.scrollHeight,
+      innerHeight: window.innerHeight,
+      headerPosition: headerStyle.position,
+      headerStickyTop: headerStyle.top,
+    };
+  });
+}
+
+function expectEditorAligned(metrics: EditorAlignMetrics, label: string): void {
+  expect(Math.abs(metrics.header.x - metrics.panel.x), `${label} 左缘对齐`).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(metrics.header.right - metrics.panel.right),
+    `${label} 右缘对齐`,
+  ).toBeLessThanOrEqual(1);
+  expect(Math.abs(metrics.header.width - metrics.panel.width), `${label} 等宽`).toBeLessThanOrEqual(
+    1,
+  );
+}
+
+for (const { viewport, theme } of [
+  { viewport: { width: 2636, height: 1083 }, theme: 'light' },
+  { viewport: { width: 1440, height: 900 }, theme: 'dark' },
+  { viewport: { width: 390, height: 844 }, theme: 'light' },
+] as const) {
+  test(`编辑器页头与内容卡片等宽对齐 ${viewport.width}x${viewport.height}（${theme}）`, async ({
+    page,
+  }) => {
+    const label = `${viewport.width}x${viewport.height}`;
+    await page.setViewportSize(viewport);
+    await page.addInitScript(themeInitScript(theme));
+    await loginApi(page.request);
+    await gotoHash(page, `#/r/${fixtures.aiModel.id}`);
+    const header = page.locator(
+      '[data-testid="page-ai-cluster-editor"] [data-editor-header="page"]',
+    );
+    const panel = page.locator('[data-testid="page-ai-cluster-editor"] .sd-panel').first();
+    await expect(header).toBeVisible();
+    await expect(panel).toBeVisible();
+
+    const before = await readEditorAlign(page);
+    expectEditorAligned(before, label);
+    const frame = await readContentFrame(page);
+    expect(frame.overflow, `${label} 框不裁剪 sticky 页头`).toBe('visible');
+    expect(
+      Math.abs(frame.contentLeft - before.header.x),
+      `${label} 框内缘 = 页头左缘`,
+    ).toBeLessThanOrEqual(1);
+    expect(before.scrollWidth, `${label} 初始无横向滚动`).toBeLessThanOrEqual(
+      before.clientWidth + 1,
+    );
+    expect(before.headerPosition, `${label} 页头 sticky`).toBe('sticky');
+    expect(before.headerStickyTop, `${label} sticky 偏移为顶栏 64`).toBe('64px');
+
+    await page.evaluate(() => window.scrollTo(0, 600));
+    const after = await readEditorAlign(page);
+    await expect(header).toBeVisible();
+    if (after.scrollY >= 100) {
+      expect(Math.abs(after.header.top - 64), `${label} 滚动后页头贴顶栏 64`).toBeLessThanOrEqual(
+        1,
+      );
+    } else {
+      // 2636/1440 下基础信息页不足一屏、scrollTo(600) 被夹到 0：只要求仍可见且不被顶栏遮挡。
+      expect(after.header.top, `${label} 页头不被顶栏遮挡`).toBeGreaterThanOrEqual(63);
+      expect(after.header.top, `${label} 页头在视口内`).toBeLessThanOrEqual(after.innerHeight);
+    }
+    expectEditorAligned(after, `${label} 滚动后`);
+    expect(after.scrollWidth, `${label} 滚动后无横向滚动`).toBeLessThanOrEqual(
+      after.clientWidth + 1,
+    );
+  });
+}
 
 test('移动长页面滚到底：静态页脚位于内容末尾且不被底栏遮挡', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

@@ -211,7 +211,7 @@ function PageHeader({
     <div
       data-testid={testId}
       data-editor-header="page"
-      className="sticky top-[calc(var(--layout-appbar)+var(--layout-tabbar))] z-[var(--z-sticky)] -mx-3 mb-4 flex min-h-16 min-w-0 flex-col justify-center gap-1 border-b border-border-soft bg-surface px-3 py-2 lg:-mx-4 lg:px-4"
+      className="sticky top-[var(--layout-sticky-top)] z-[var(--z-sticky)] mb-4 flex min-h-16 min-w-0 flex-col justify-center gap-1 border-b border-border-soft bg-surface px-3 py-2 lg:px-4"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         {backTo ? (

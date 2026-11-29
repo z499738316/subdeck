@@ -396,13 +396,16 @@ test('G4（P1）计量：1440 跨行极差，390 首张完整', async ({ page })
   const footerTop = await page
     .getByTestId('shell-footer')
     .evaluate((element) => element.getBoundingClientRect().top);
+  const firstRowBottom = Math.max(...rowGroups[0].map((card) => card.bottom));
   const secondRowTop = Math.min(...rowGroups[1].map((card) => card.top));
   console.log(
-    `R6V-METRIC G4-1440 secondRowTop=${secondRowTop.toFixed(1)} footerTop=${footerTop.toFixed(1)} gapTop=${(footerTop - secondRowTop).toFixed(1)} heightSpread=${heightSpread.toFixed(1)}`,
+    `R6V-METRIC G4-1440 firstRowBottom=${firstRowBottom.toFixed(1)} secondRowTop=${secondRowTop.toFixed(1)} footerTop=${footerTop.toFixed(1)} gapTop=${(footerTop - secondRowTop).toFixed(1)} heightSpread=${heightSpread.toFixed(1)}`,
   );
   expect(heightSpread, '6 种类型跨行高度极差 ≤48').toBeLessThanOrEqual(48);
-  // 视觉 v2 增大页头/统计/卡片后，1440×900 不再要求第 2 行露头；改为可滚动到达第二行。
-  expect(footerTop - secondRowTop, '第二行在首屏下方').toBeLessThan(0);
+  // 2.6.1 壳层回收了顶部会话标签栏约 40px（内容顶到顶栏下 16），1440×900 第二行顶部
+  // 上移到固定页脚上方约 21px，属 01 AC-02 / 02 §2.1 预期的壳层几何，不再要求整行下移。
+  // 回归口径改为：第一行完整可见 + 页面可滚动到第二行，不为凑旧断言回补页面/壳层布局。
+  expect(firstRowBottom, '1440 第一行完整可见（bottom ≤ 页脚顶）').toBeLessThanOrEqual(footerTop);
   expect(
     await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight),
     '页面可滚动到第二行',
@@ -836,5 +839,5 @@ test('R4 版本链路运行时：/health、/api/auth/me、页脚、侧栏与关�
   await gotoHash(page, '#/settings?section=about');
   const about = page.getByTestId('panel-about');
   await expect(about).toBeVisible();
-  await expect(about).toContainText(`Sub-Deck v${APP_VERSION}`);
+  await expect(about).toContainText(`v${APP_VERSION}`);
 });

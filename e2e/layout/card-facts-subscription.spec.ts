@@ -4,7 +4,7 @@ import { expectNoPageOverflow, gotoHash, loginApi } from '../helpers/e2e-helpers
 /*
  * 卡片事实区三列收尾（2026-11-28）：
  * - 订阅卡 390/900/1440 下 3 项事实三列同一行；
- * - 长流量值在窄格内换行、不横向溢出（`.sd-card-facts` 容器查询 300px 起三列）。
+ * - 长流量值在窄格内换行、不横向溢出（`.sd-card-facts` 容器查询 290px 起三列）。
  * 本机无 Sub-Store 引擎，订阅体检数据用只读路由桩；不写库、不新增夹具。
  */
 

@@ -155,12 +155,6 @@ pre {
   outline-offset: 2px;
 }
 
-/* ---------- 页面 gutter：390–1440 统一 16，与安全区取大值 ---------- */
-.sd-page-gutter {
-  padding-left: max(var(--layout-gutter), env(safe-area-inset-left, 0px));
-  padding-right: max(var(--layout-gutter), env(safe-area-inset-right, 0px));
-}
-
 /* ---------- 网格背景：背景，不是装饰 ---------- */
 
 .sd-grid-bg {
@@ -177,6 +171,102 @@ pre {
     linear-gradient(to bottom, var(--color-bg-grid) 1px, transparent 1px);
   background-size: 24px 24px;
   mask-image: linear-gradient(to bottom, black 0%, transparent 85%);
+}
+
+/* ---------- 品牌：logo 与 subdeck 渐变字标（2.6.5 / 02-ui §1） ---------- */
+
+/* SVG 自带深色圆角卡片（rx=44/200），只对齐裁切圆角，不加边框/背景/阴影。 */
+.sd-brand-logo {
+  display: block;
+  flex: 0 0 auto;
+  border-radius: 22%;
+  object-fit: contain;
+}
+
+.sd-wordmark {
+  display: inline-flex;
+  align-items: baseline;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-family: var(--font-sans);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-wordmark);
+  line-height: 1;
+}
+
+.sd-wordmark[data-size='xs'] {
+  font-size: var(--text-wordmark-xs);
+}
+
+.sd-wordmark[data-size='sm'] {
+  font-size: var(--text-wordmark-sm);
+}
+
+.sd-wordmark[data-size='md'] {
+  font-size: var(--text-wordmark-md);
+}
+
+.sd-wordmark[data-size='lg'] {
+  font-size: var(--text-wordmark-lg);
+}
+
+.sd-wordmark[data-size='xl'] {
+  font-size: var(--text-wordmark-xl);
+}
+
+.sd-wordmark[data-size='2xl'] {
+  font-size: var(--text-wordmark-2xl);
+}
+
+/* 不支持 background-clip:text 时降级为段末实色，不出现透明字。 */
+.sd-wordmark-sub {
+  color: var(--sd-wordmark-sub-to);
+}
+
+.sd-wordmark-deck {
+  color: var(--sd-wordmark-deck-to);
+}
+
+@supports ((background-clip: text) or (-webkit-background-clip: text)) {
+  .sd-wordmark-sub,
+  .sd-wordmark-deck {
+    background-color: transparent;
+    background-clip: text;
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .sd-wordmark-sub {
+    background-image: linear-gradient(
+      90deg,
+      var(--sd-wordmark-sub-from),
+      var(--sd-wordmark-sub-to)
+    );
+  }
+
+  .sd-wordmark-deck {
+    background-image: linear-gradient(
+      90deg,
+      var(--sd-wordmark-deck-from),
+      var(--sd-wordmark-deck-to)
+    );
+  }
+}
+
+/* 选中时恢复实色，避免 text-fill-color 透明导致文字消失。 */
+.sd-wordmark-sub::selection,
+.sd-wordmark-deck::selection {
+  background: var(--color-selection);
+  -webkit-text-fill-color: var(--color-text);
+}
+
+@media (forced-colors: active) {
+  .sd-wordmark-sub,
+  .sd-wordmark-deck {
+    background-image: none;
+    color: CanvasText;
+    -webkit-text-fill-color: CanvasText;
+  }
 }
 
 /* ---------- 数字与等宽 ---------- */

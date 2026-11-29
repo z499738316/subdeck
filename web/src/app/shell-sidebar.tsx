@@ -1,27 +1,10 @@
 import { cn } from '@/lib/utils';
 import { ShellNav, type ShellCounts } from './shell-nav';
 
-/** 品牌标：顶栏品牌胶囊与移动顶栏/登录页共用图形（纯 CSS，不引外部图标库）。 */
-export function BrandMark({ size = 'md' }: { size?: 'sm' | 'md' }) {
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        'grid shrink-0 grid-cols-3 items-end rounded-xs border border-sidebar-accent/40 bg-sidebar-active',
-        size === 'sm' ? 'size-7 gap-[2px] p-1' : 'size-8 gap-[3px] p-1',
-        'max-lg:group-focus-visible/hit:outline-2 max-lg:group-focus-visible/hit:outline-offset-2 max-lg:group-focus-visible/hit:outline-focus',
-      )}
-    >
-      <span className="h-1.5 w-full bg-sidebar-accent" />
-      <span className="h-3.5 w-full bg-sidebar-accent" />
-      <span className="h-2.5 w-full bg-sidebar-accent" />
-    </span>
-  );
-}
-
 /**
- * 浮动玻璃菜单卡（02-ui §15.3）：≥900 显示；900–1199 恒 rail、≥1200 可收起。
- * 卡片从顶栏 + 标签条下方开始，不再全高贴边；品牌在顶栏胶囊，卡内只放导航与版本。
+ * 浮动玻璃菜单卡（2.6.1 壳层 v4）：≥900 显示；900–1199 恒 rail、≥1200 可收起。
+ * 卡在居中 body 内 sticky（top = 顶栏 + 16），随窗口滚动保持但不贴视口左缘；
+ * 品牌在顶栏胶囊（2.6.5 共享 BrandLogo/BrandWordmark），卡内只放导航与版本。
  */
 export function ShellSidebar({
   counts,

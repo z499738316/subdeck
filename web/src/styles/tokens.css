@@ -7,7 +7,7 @@
 :root {
   color-scheme: dark;
 
-  --color-bg: #050913;
+  --color-bg: #0a1220;
   --color-bg-grid: rgba(80, 160, 220, 0.04);
   --color-surface: #0a1524;
   --color-surface-raised: #0e1c2e;
@@ -51,6 +51,23 @@
   --color-brand-bg: #06101c;
   --color-brand-text: #eaf9ff;
   --color-brand-accent: #35e4ff;
+
+  /*
+   * 品牌字标（2.6.5 / 02-ui §2.1）：sub / deck 两段渐变，色相取自 logo 的 cyan→blue→purple。
+   * 源色阶与主题无关；使用层默认深色，浅色在下方覆盖，深底品牌面用 [data-tone='dark'] 指回。
+   */
+  --sd-wordmark-dark-sub-from: #5ee7ff;
+  --sd-wordmark-dark-sub-to: #5c9cff;
+  --sd-wordmark-dark-deck-from: #5c9cff;
+  --sd-wordmark-dark-deck-to: #b49bff;
+  --sd-wordmark-light-sub-from: #00566a;
+  --sd-wordmark-light-sub-to: #1b46c8;
+  --sd-wordmark-light-deck-from: #1b46c8;
+  --sd-wordmark-light-deck-to: #5b21b6;
+  --sd-wordmark-sub-from: var(--sd-wordmark-dark-sub-from);
+  --sd-wordmark-sub-to: var(--sd-wordmark-dark-sub-to);
+  --sd-wordmark-deck-from: var(--sd-wordmark-dark-deck-from);
+  --sd-wordmark-deck-to: var(--sd-wordmark-dark-deck-to);
 
   --color-chart-1: #35e4ff;
   --color-chart-2: #6c8cff;
@@ -102,6 +119,14 @@
   --text-nav-group-line: 1.2;
   --text-brand-sub: 10px;
   --text-brand-sub-line: 1.2;
+  /* 品牌字标字号（2.6.5 / 02-ui §2.2）：固定值，不随 1200 的 --text-title-lg 放大。 */
+  --text-wordmark-xs: 13px;
+  --text-wordmark-sm: 14px;
+  --text-wordmark-md: 15px;
+  --text-wordmark-lg: 18px;
+  --text-wordmark-xl: 20px;
+  --text-wordmark-2xl: 30px;
+  --tracking-wordmark: -0.02em;
 
   --weight-regular: 400;
   --weight-medium: 500;
@@ -171,7 +196,7 @@
   --sd-glow: rgba(48, 110, 255, 0.1);
   --sd-haze: transparent;
   --sd-sand: transparent;
-  --sd-scene-base: #050913;
+  --sd-scene-base: #0a1220;
   --sd-scene-top: #0a1524;
   --sd-band: transparent;
   --sd-band-strong: #040a12;
@@ -198,11 +223,20 @@
   --sd-inner-bg: rgba(9, 19, 34, 0.72);
   --sd-inner-border: rgba(98, 125, 162, 0.18);
   --sd-inner-radius: 10px;
+  /*
+   * 内容列框（2.6.6）：与菜单卡同语言的表面玻璃卡。surface 档（比画布略亮、
+   * 比内容卡更淡），18 圆角，边框与 --color-sidebar-border 同值，阴影弱于内容卡；
+   * --sd-content-solid 供不支持 backdrop-filter 时实底降级。
+   */
+  --sd-content-bg: rgba(10, 21, 36, 0.6);
+  --sd-content-border: rgba(115, 145, 190, 0.22);
+  --sd-content-shadow: 0 18px 48px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --sd-content-solid: #0a1422;
+  --sd-content-radius: var(--radius-lg);
 
   --z-sticky: 10;
   --z-footer: 15;
   --z-sidebar: 20;
-  --z-tabs: 25;
   --z-appbar: 30;
   --z-backdrop: 40;
   --z-sheet: 50;
@@ -228,7 +262,6 @@
   --layout-sidebar: 260px;
   --layout-rail: 76px;
   --layout-appbar: 64px;
-  --layout-tabbar: 48px;
   --layout-bottomnav: 64px;
   --layout-content-max: 1600px;
   --layout-editor-max: 1760px;
@@ -240,24 +273,37 @@
   --layout-footer: 48px;
   --layout-footer-mobile: 56px;
   /*
-   * 壳层几何：浮动菜单卡 inset + width + gap = 内容左偏移。
+   * 壳层几何 v4（2.6.1）：浮动菜单卡 + 内容列作为一个整体居中。
+   * body-max = inset×2 + width + gap + 内容最大宽；顶栏/页脚内部 frame 共用同一宽度。
+   * 菜单/内容间距 12 是「8 倍数间距」的唯一布局例外（DESIGN.md Layout）。
    * <900 无卡（全部 0）；900–1199 恒 rail；≥1200 由 data-sidebar 切换展开/收起。
    */
   --layout-shell-inset: 0px;
   --layout-shell-gap: 0px;
   --layout-shell-width: 0px;
-  --layout-shell: calc(
-    var(--layout-shell-inset) + var(--layout-shell-width) + var(--layout-shell-gap)
+  --layout-shell-body-top: 16px;
+  --layout-shell-body-max: calc(
+    var(--layout-shell-inset) * 2 + var(--layout-shell-width) + var(--layout-shell-gap) +
+      var(--layout-content-max)
   );
-  --layout-shell-top: calc(var(--layout-appbar) + var(--layout-tabbar) + 16px);
-  --layout-shell-bottom: calc(var(--layout-footer) + 16px);
-  --layout-shell-radius: 16px;
-  --layout-shell-pad: 12px;
+  /* 子页 sticky 头：顶栏 + 安全区（无会话标签条）。 */
+  --layout-sticky-top: calc(var(--layout-appbar) + env(safe-area-inset-top));
+  /* 整包保存条（portal 到 body）左/右缘：百分比按 fixed 包含块解析。 */
+  --layout-shell-content-left: max(
+    calc(var(--layout-shell-inset) + var(--layout-shell-width) + var(--layout-shell-gap)),
+    calc(
+      (100% - var(--layout-shell-body-max)) / 2 + var(--layout-shell-inset) +
+        var(--layout-shell-width) + var(--layout-shell-gap)
+    )
+  );
+  --layout-shell-content-right: max(
+    var(--layout-shell-inset),
+    calc((100% - var(--layout-shell-body-max)) / 2 + var(--layout-shell-inset))
+  );
   --layout-nav-item: 56px;
   --layout-nav-icon: 34px;
   --layout-brand-pill: 44px;
   --layout-brand-pill-mobile: 36px;
-  --layout-tabs-pill: 40px;
 
   /* 侧栏玻璃卡：文字/弱文字对实底 ≥4.5:1（02-ui §15.2.2）。 */
   --color-sidebar-bg: rgba(8, 16, 30, 0.88);
@@ -332,6 +378,12 @@
   --color-brand-text: #eaf9ff;
   --color-brand-accent: #7defff;
 
+  /* 浅色字标压深：不用低对比亮青（02-ui §2.3）。 */
+  --sd-wordmark-sub-from: var(--sd-wordmark-light-sub-from);
+  --sd-wordmark-sub-to: var(--sd-wordmark-light-sub-to);
+  --sd-wordmark-deck-from: var(--sd-wordmark-light-deck-from);
+  --sd-wordmark-deck-to: var(--sd-wordmark-light-deck-to);
+
   --color-chart-1: #1f5c96;
   --color-chart-2: #0b6b70;
   --color-chart-3: #176743;
@@ -395,6 +447,10 @@
   --sd-inner-bg: rgba(250, 253, 255, 0.82);
   --sd-inner-border: rgba(80, 115, 150, 0.18);
   --sd-inner-radius: 10px;
+  --sd-content-bg: rgba(245, 251, 255, 0.6);
+  --sd-content-border: rgba(80, 115, 150, 0.24);
+  --sd-content-shadow: 0 16px 40px rgba(15, 32, 52, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  --sd-content-solid: #ebf3fa;
 
   --layout-auth-card: 440px;
   --layout-auth-card-setup: 480px;
@@ -408,6 +464,14 @@
   --color-sidebar-active: rgba(10, 95, 117, 0.1);
   --color-sidebar-active-text: #0b2c3a;
   --color-sidebar-accent: #0a5f75;
+}
+
+/* 始终深底的品牌面（登录桌面面板 / 移动品牌条）用 data-tone="dark" 指回深色源色阶，不随主题。 */
+[data-tone='dark'] {
+  --sd-wordmark-sub-from: var(--sd-wordmark-dark-sub-from);
+  --sd-wordmark-sub-to: var(--sd-wordmark-dark-sub-to);
+  --sd-wordmark-deck-from: var(--sd-wordmark-dark-deck-from);
+  --sd-wordmark-deck-to: var(--sd-wordmark-dark-deck-to);
 }
 
 /* 卡片外框几何（与主题无关）：自动高度 + 最小高；720 起最小高 280、内边距/间距 24。 */
@@ -425,10 +489,8 @@
 @media (width >= 900px) {
   :root {
     --layout-shell-inset: 16px;
-    --layout-shell-gap: 8px;
+    --layout-shell-gap: 12px;
     --layout-shell-width: var(--layout-rail);
-    --layout-tabbar: 40px;
-    --layout-tabs-pill: 32px;
   }
 }
 
@@ -444,6 +506,14 @@
   :root[data-sidebar='rail'] {
     --layout-shell-width: var(--layout-rail);
   }
+}
+
+/* 编辑器路由：body/frame 宽度改用编辑器上限（1760），由 html[data-shell-editor='true'] 切换。 */
+:root[data-shell-editor='true'] {
+  --layout-shell-body-max: calc(
+    var(--layout-shell-inset) * 2 + var(--layout-shell-width) + var(--layout-shell-gap) +
+      var(--layout-editor-max)
+  );
 }
 
 /* 桌面页脚贴底单行 48px：Toast 只需避让页脚本身（与底部导航断点一致，lg=900）。 */

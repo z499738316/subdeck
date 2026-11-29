@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import {
   BASE_PATH,
   createAggregate,
@@ -22,6 +22,7 @@ const PREFIX = `R1-T-AI2-${uniqueSuffix()}-`;
 let api: APIRequestContext;
 let chatA: ResourceFixture;
 let chatB: ResourceFixture;
+let longList: ResourceFixture;
 let primary: AggregateFixture;
 let regular: AggregateFixture;
 
@@ -41,9 +42,30 @@ function aiResourceBody(name: string, slug: string, models: unknown[]) {
   };
 }
 
+/**
+ * 长列表夹具的 24 条 chat 模型行。先于 chatA/chatB 创建（id 最小、updated_at 最早），
+ * 使其在选择器分组中排最后，滚到底部时最后一行就是 mock-long-24；
+ * 不改动 chatA/chatB 的模型列表。
+ */
+function longListModels() {
+  return Array.from({ length: 24 }, (_, index) => {
+    const serial = String(index + 1).padStart(2, '0');
+    return {
+      model: `mock-long-${serial}`,
+      mappings: [`long-chat-${serial}`],
+      type: 'chat',
+      enabled: true,
+    };
+  });
+}
+
 test.beforeAll(async ({ playwright, baseURL }) => {
   api = await playwright.request.newContext({ baseURL });
   await loginApi(api);
+  longList = await createResource(
+    api,
+    aiResourceBody(`${PREFIX}L 长列表`, `${PREFIX.toLowerCase()}ai-long`, longListModels()),
+  );
   chatA = await createResource(
     api,
     aiResourceBody(`${PREFIX}A 多模型`, `${PREFIX.toLowerCase()}ai-a`, [
@@ -98,7 +120,7 @@ test.afterAll(async () => {
     const response = await api.delete(`${BASE_PATH}/api/aggregates/${aggregate.id}`);
     expect([200, 204, 404], `清理 AI 聚合 #${aggregate.id}`).toContain(response.status());
   }
-  for (const resource of [chatA, chatB]) {
+  for (const resource of [chatA, chatB, longList]) {
     if (!resource) continue;
     const response = await api.delete(`${BASE_PATH}/api/resources/${resource.id}`);
     expect([200, 204, 404], `清理 AI 模型 #${resource.id}`).toContain(response.status());
@@ -136,6 +158,48 @@ async function noElementOverflow(locator: import('@playwright/test').Locator, la
   expect(overflow.scroll, `${label}无横向溢出`).toBeLessThanOrEqual(overflow.client + 1);
 }
 
+/** 等作用域内有限时长动效结束；无限动画（如 spinner）跳过，避免挂起。 */
+async function waitForAnimations(scope: Locator): Promise<void> {
+  await scope.evaluate(async (element) => {
+    const animations = element.getAnimations({ subtree: true }).filter((animation) => {
+      const timing = animation.effect?.getComputedTiming();
+      return timing?.iterations !== Infinity;
+    });
+    await Promise.all(animations.map((animation) => animation.finished.catch(() => undefined)));
+  });
+}
+
+/*
+ * 2.6.4：编辑器底栏主/次按钮统一 lg 档（44px）。删除、取消与保存并发布
+ * 必须等高、垂直中心对齐，底栏本身不横向溢出。
+ * 弹窗入场动画会平移内容，先等动效结束再量盒子，避免把动画位移算成错位。
+ */
+async function expectEditorFooterAligned(dialog: Locator, label: string): Promise<void> {
+  await waitForAnimations(dialog);
+  const buttons = [
+    dialog.getByRole('button', { name: '保存并发布', exact: true }),
+    dialog.getByRole('button', { name: '删除', exact: true }),
+    dialog.getByRole('button', { name: '取消', exact: true }),
+  ];
+  for (const button of buttons) await expect(button).toBeVisible();
+  const [saveBox, ...otherBoxes] = await Promise.all(buttons.map((button) => button.boundingBox()));
+  expect(saveBox, `${label}：保存按钮应有布局盒`).not.toBeNull();
+  if (!saveBox) return;
+  for (const [index, box] of otherBoxes.entries()) {
+    const name = ['删除', '取消'][index];
+    expect(box, `${label}：${name}按钮应有布局盒`).not.toBeNull();
+    if (!box) continue;
+    expect(Math.abs(box.height - 44), `${label}：${name}高度应为 44±1`).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs(box.height - saveBox.height),
+      `${label}：${name}与保存按钮高度差 ≤1px`,
+    ).toBeLessThanOrEqual(1);
+    const centerDelta = Math.abs(box.y + box.height / 2 - (saveBox.y + saveBox.height / 2));
+    expect(centerDelta, `${label}：${name}与保存按钮垂直中心差 ≤1px`).toBeLessThanOrEqual(1);
+  }
+  await noElementOverflow(buttons[0].locator('..'), `${label}底栏`);
+}
+
 test('AI 列表：概览/四段卡片/接入信息，1440 与 390', async ({ page }) => {
   for (const viewport of [
     { width: 1440, height: 900 },
@@ -170,6 +234,7 @@ test('AI 编辑器：分组/顺序、权重、添加目标并保存', async ({ p
   await openAiPage(page, 1440, 900);
   const dialog = await openEditor(page, regular.id);
   await noElementOverflow(dialog, '编辑器弹窗');
+  await expectEditorFooterAligned(dialog, 'AI 编辑器 1440');
   await expect(dialog).toContainText('常规');
   await expect(dialog).toContainText('2 个目标');
   await expect(dialog).toContainText('3 个对外名');
@@ -223,6 +288,60 @@ test('AI 编辑器：分组/顺序、权重、添加目标并保存', async ({ p
   });
 });
 
+test('AI 添加目标：长列表自身滚动到最后一行并勾选', async ({ page }) => {
+  await openAiPage(page, 1568, 1226);
+  const dialog = await openEditor(page, regular.id);
+  await dialog.getByRole('button', { name: '添加目标' }).click();
+  const picker = page.getByTestId('ai-target-picker');
+  await expect(picker).toBeVisible();
+
+  const list = picker.getByTestId('ai-target-picker-list');
+  await expect(list).toBeVisible();
+  const geometry = await list.evaluate((element) => ({
+    scrollHeight: element.scrollHeight,
+    clientHeight: element.clientHeight,
+  }));
+  expect(geometry.scrollHeight, '长列表内容应超过列表可见高度').toBeGreaterThan(
+    geometry.clientHeight,
+  );
+
+  await list.hover();
+  await page.mouse.wheel(0, 5000);
+  await expect
+    .poll(() => list.evaluate((element) => element.scrollTop), {
+      message: '滚轮应让列表自身向下滚动',
+    })
+    .toBeGreaterThan(0);
+
+  const lastOption = picker.getByTestId(`ai-target-option-${longList.id}-mock-long-24-chat`);
+  await expect(lastOption).toBeInViewport();
+  await expect(lastOption).toBeEnabled();
+  // 列表滚动时搜索框与底栏固定可见。
+  await expect(picker.getByLabel('搜索模型行')).toBeVisible();
+  await expect(picker.getByRole('button', { name: '添加 0 个目标' })).toBeVisible();
+
+  await lastOption.click();
+  await expect(picker).toContainText('已选 1 个');
+  await expect(picker.getByRole('button', { name: '添加 1 个目标' })).toBeVisible();
+
+  // 过滤到唯一一行：短列表按内容高度收缩，不被 flex 拉满弹窗、无空白边框。
+  await picker.getByLabel('搜索模型行').fill('mock-long-24');
+  await expect(picker.locator('[data-testid^="ai-target-option-"]')).toHaveCount(1);
+  const collapsed = await list.evaluate((element) => ({
+    scrollHeight: element.scrollHeight,
+    clientHeight: element.clientHeight,
+    height: element.getBoundingClientRect().height,
+  }));
+  expect(collapsed.scrollHeight, '短列表不应出现可滚动溢出').toBeLessThanOrEqual(
+    collapsed.clientHeight + 1,
+  );
+  expect(collapsed.height, '短列表按内容高度收缩，不被拉满弹窗').toBeLessThan(200);
+
+  await page.keyboard.press('Escape');
+  await expect(picker).toBeHidden();
+  await noPageOverflow(page);
+});
+
 test('AI 编辑器：主备隐藏权重，390/900 可操作且无横向溢出', async ({ page }) => {
   for (const viewport of [
     { width: 390, height: 844 },
@@ -232,6 +351,7 @@ test('AI 编辑器：主备隐藏权重，390/900 可操作且无横向溢出', 
     const dialog = await openEditor(page, primary.id);
     await expect(dialog).toContainText('主备');
     await expect(dialog).toContainText('2 个目标');
+    await expectEditorFooterAligned(dialog, `AI 编辑器 ${viewport.width}`);
     await expect(dialog.locator('[data-testid^="ai-weight-"]')).toHaveCount(0);
     await dialog.locator('label').filter({ hasText: '按顺序' }).first().click();
     await expect(dialog.locator('[data-testid^="ai-target-row-ordered-"]')).toHaveCount(2);

@@ -62,7 +62,7 @@ test('K-01 首 Tab 为跳过链接，随后进入侧栏品牌与导航', async (
 
   await page.keyboard.press('Tab');
   const brand = await focusedInfo(page);
-  expect(brand.label, '第二 Tab 落在侧栏品牌').toBe('订阅控制台 Sub-Deck 首页');
+  expect(brand.label, '第二 Tab 落在顶栏品牌').toBe('subdeck 首页');
   let reachedNav = false;
   for (let index = 0; index < 10; index += 1) {
     await page.keyboard.press('Tab');
@@ -83,7 +83,7 @@ test('K-02 390 跳过链接后到移动品牌，底栏 6 项可达', async ({ pa
   await page.keyboard.press('Tab');
   expect((await focusedInfo(page)).text).toContain('跳到主内容');
   await page.keyboard.press('Tab');
-  expect((await focusedInfo(page)).label).toBe('订阅控制台 Sub-Deck 首页');
+  expect((await focusedInfo(page)).label).toBe('subdeck 首页');
   let reachedMobileNav = false;
   for (let index = 0; index < 200; index += 1) {
     await page.keyboard.press('Tab');
@@ -113,7 +113,7 @@ test('K-03 导航 Enter 激活、aria-current 与主区域聚焦', async ({ page
   await expect(current).toHaveCount(1);
   await expect(current).toContainText('聚合');
   expect(await page.evaluate(() => document.activeElement?.id ?? '')).toBe('main-content');
-  await expect(page).toHaveTitle(/聚合 · 订阅控制台/);
+  await expect(page).toHaveTitle(/聚合 · subdeck/);
 });
 
 test('K-04 Tabs 方向键 / Home / End', async ({ page }) => {

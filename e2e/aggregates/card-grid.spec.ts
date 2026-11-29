@@ -860,7 +860,7 @@ test('M9：warning 对象不崩溃、卡片无 [object Object]、相对地址禁
     await loginApi(page.request);
     await gotoHash(page, '#/aggregates?kind=mcp');
     await expect(page.getByTestId('page-aggregates')).toBeVisible();
-    await expect(page.getByTestId('page-aggregates')).not.toContainText('订阅控制台遇到问题');
+    await expect(page.getByTestId('page-aggregates')).not.toContainText('遇到问题');
 
     const banners = page.getByTestId('mcp-warning');
     await expect(banners).toHaveCount(1);
@@ -916,7 +916,7 @@ test('M9 详情：warning 对象不崩溃、相对地址复制禁用', async ({ 
     await expect(detailPage).toBeVisible();
     await expect(detailPage).toContainText(warning.message);
     await expect(detailPage).not.toContainText('[object Object]');
-    await expect(detailPage).not.toContainText('订阅控制台遇到问题');
+    await expect(detailPage).not.toContainText('遇到问题');
     const copies = page.getByRole('button', { name: /复制聚合地址/ });
     const copyCount = await copies.count();
     expect(copyCount).toBeGreaterThan(0);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { useMediaQuery } from '@/hooks/use-ui';
 import { useAggregates, useMe, useResources } from '@/hooks/use-data';
@@ -11,7 +11,6 @@ import { toggleSidebar, useShellStore } from './shell-store';
 import { ShellFooter } from './shell-footer';
 import { ShellSidebar } from './shell-sidebar';
 import { DesktopTopBar, MobileTopBar } from './shell-topbars';
-import { TabsBar } from './tabs-bar';
 
 /** 宽屏（≥1200）才允许手动收起；900–1199 恒为 rail。 */
 function useExpandedSidebar(): boolean {
@@ -77,43 +76,56 @@ function ShellContent({
   mainRef,
   isEditor,
   pathname,
-  tabTitle,
+  pageLabel,
 }: {
   mainRef: RefObject<HTMLElement | null>;
   isEditor: boolean;
   pathname: string;
-  tabTitle: string;
+  pageLabel: string;
 }) {
   return (
     <div
       data-testid="shell-content"
-      className="flex flex-1 flex-col lg:pb-[calc(var(--layout-footer)+env(safe-area-inset-bottom))]"
+      className="flex min-w-0 flex-1 flex-col lg:pb-[calc(var(--layout-footer)+env(safe-area-inset-bottom))]"
     >
-      <main className="flex min-h-0 flex-1 flex-col">
+      <main
+        ref={(node) => {
+          mainRef.current = node;
+        }}
+        id="main-content"
+        tabIndex={-1}
+        aria-label={pageLabel}
+        className="flex min-h-0 flex-1 flex-col outline-none"
+      >
         <div
-          ref={(node) => {
-            mainRef.current = node;
-          }}
-          id="main-content"
-          role="tabpanel"
-          tabIndex={-1}
-          aria-label={tabTitle}
-          className="flex min-h-0 flex-1 flex-col outline-none"
+          data-testid="shell-content-frame"
+          className={cn(
+            'sd-shell-content-frame',
+            isEditor ? 'max-w-[var(--layout-editor-max)]' : 'max-w-[var(--layout-content-max)]',
+          )}
         >
-          <div
-            className={cn(
-              'sd-page-gutter mx-auto flex w-full flex-1 flex-col py-4',
-              isEditor ? 'max-w-[var(--layout-editor-max)]' : 'max-w-[var(--layout-content-max)]',
-            )}
-          >
-            <div key={pathname} className="sd-page-enter flex flex-1 flex-col">
-              <Outlet />
-            </div>
+          <div key={pathname} className="sd-page-enter flex flex-1 flex-col">
+            <Outlet />
           </div>
         </div>
       </main>
     </div>
   );
+}
+
+/**
+ * 编辑器路由把 html[data-shell-editor] 切到 true：tokens 据此把 body/frame 宽度
+ * 扩到 --layout-editor-max（整包保存条也靠它对齐内容列）。首帧前写入避免宽度闪动。
+ */
+function useShellEditorAttribute(isEditor: boolean): void {
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    if (!isEditor) return;
+    root.dataset.shellEditor = 'true';
+    return () => {
+      delete root.dataset.shellEditor;
+    };
+  }, [isEditor]);
 }
 
 export function AppShell() {
@@ -123,38 +135,38 @@ export function AppShell() {
   const location = useLocation();
   const mainRef = useRef<HTMLElement | null>(null);
   const expanded = useExpandedSidebar();
-  const { activeKey, tabs } = useShellStore();
   useSidebarAttribute(expanded);
+  const isEditor = isEditorRoute(location.pathname);
+  useShellEditorAttribute(isEditor);
 
   if (me.isPending) return <BootSplash />;
 
-  const activeTab = tabs.find((tab) => tab.key === activeKey);
-  const tabTitle = activeTab?.title ?? currentPageLabel(location.pathname);
-  const isEditor = isEditorRoute(location.pathname);
+  const pageLabel = currentPageLabel(location.pathname);
 
   return (
-    <div className="sd-shell-backdrop flex min-h-dvh flex-col bg-bg pb-[calc(var(--layout-bottomnav)+env(safe-area-inset-bottom))] lg:pb-0 lg:pl-[var(--layout-shell)]">
+    <div className="sd-shell-backdrop flex min-h-dvh flex-col bg-bg pb-[calc(var(--layout-bottomnav)+env(safe-area-inset-bottom))] lg:pb-0">
       <SkipLink mainRef={mainRef} />
       <RouteEffects mainRef={mainRef} />
-      {/* DOM 顺序 = 视觉/键盘顺序：顶栏 → 会话标签 → 浮动菜单卡 → 内容。 */}
+      {/* DOM 顺序 = 视觉/键盘顺序：顶栏 → 居中 body（菜单卡 → 内容）。 */}
       <DesktopTopBar
         username={me.data?.username ?? ''}
         expanded={expanded}
         onToggle={toggleSidebar}
       />
       <MobileTopBar username={me.data?.username ?? ''} />
-      <TabsBar />
-      <ShellSidebar
-        counts={shellCounts(resources, aggregates)}
-        version={me.data?.version ?? ''}
-        expanded={expanded}
-      />
-      <ShellContent
-        mainRef={mainRef}
-        isEditor={isEditor}
-        pathname={location.pathname}
-        tabTitle={tabTitle}
-      />
+      <div data-testid="shell-body" className="sd-shell-body">
+        <ShellSidebar
+          counts={shellCounts(resources, aggregates)}
+          version={me.data?.version ?? ''}
+          expanded={expanded}
+        />
+        <ShellContent
+          mainRef={mainRef}
+          isEditor={isEditor}
+          pathname={location.pathname}
+          pageLabel={pageLabel}
+        />
+      </div>
       <MobileNav />
       <ShellFooter
         icpNumber={me.data?.icpNumber ?? ''}

@@ -1,7 +1,7 @@
 ---
 version: alpha
 name: Subdeck
-description: Subdeck 订阅聚合与 AI 聚合管理台的设计契约；深色 Graphite Cyan 为默认，浅色 Steel Cyan 为第二主题；2.6.0 起采用参考 FastNet 的浮动玻璃菜单卡 + 顶栏品牌胶囊 + 会话 pill 标签 + 右侧大面板内容壳。
+description: Subdeck 订阅聚合与 AI 聚合管理台的设计契约；深色 Graphite Cyan 为默认，浅色 Steel Cyan 为第二主题；2.6.1 起采用参考 FastNet 的居中双栏壳：浮动玻璃菜单卡（body 内 sticky）+ 通栏顶栏品牌胶囊 + 右侧大面板，无会话标签条。
 status: current
 owner: ui
 updated: 2026-11-27
@@ -12,7 +12,7 @@ colors:
   primary-strong: "#7defff"
   on-primary: "#04161e"
   on-danger: "#1b120c"
-  bg: "#050913"
+  bg: "#0a1220"
   surface: "#0a1524"
   surface-raised: "#0e1c2e"
   surface-sunken: "#040a12"
@@ -109,7 +109,7 @@ components:
 
 ## Overview
 
-Subdeck 是给技术用户长期使用的自托管订阅与 AI 聚合控制台：信息密度高、操作明确、状态可信。2.6.0 壳层 v3 参考 FastNet Stream Console 的「左侧浮动菜单卡 + 右侧大面板」：深色蓝黑画布 + 青蓝主色，浅色浅钢蓝画布 + 近白玻璃；菜单卡、顶栏、标签条、页脚使用玻璃 chrome，内容卡用渐变 + 描边 + 阴影。颜色、字体、圆角、阴影、组件全部由 Subdeck 自有 token 与 React 19 + shadcn/Radix 实现；不引入 Vue/Element/若依/Yudao 的代码、组件、CSS、类名、iframe 或运行时依赖。
+Subdeck 是给技术用户长期使用的自托管订阅与 AI 聚合控制台：信息密度高、操作明确、状态可信。2.6.1 壳层 v4 参考 FastNet Stream Console 的「浮动菜单卡 + 右侧大面板，两者整体居中」：深色蓝黑画布 + 青蓝主色，浅色浅钢蓝画布 + 近白玻璃；菜单卡、顶栏、页脚使用玻璃 chrome，内容卡用渐变 + 描边 + 阴影；无会话标签条。颜色、字体、圆角、阴影、组件全部由 Subdeck 自有 token 与 React 19 + shadcn/Radix 实现；不引入 Vue/Element/若依/Yudao 的代码、组件、CSS、类名、iframe 或运行时依赖。
 
 界面应让人感到整齐、安静、可预期：菜单卡固定位置、内容列宽度可预期、卡片同行等高；动效只做反馈，不承载信息；窄屏优先保证可读和可点。参考优秀后台的版式与密度，不做逐像素复刻。
 
@@ -133,7 +133,7 @@ YAML `colors` 记录默认深色值；浅色覆盖如下，`docs:check` 校验�
 | primary-strong | #7defff | #074c5e |
 | on-primary | #04161e | #f2fdff |
 | on-danger | #1b120c | #f4f9ff |
-| bg | #050913 | #dbe8f2 |
+| bg | #0a1220 | #dbe8f2 |
 | surface | #0a1524 | #f0f8ff |
 | surface-raised | #0e1c2e | #f5faff |
 | surface-sunken | #040a12 | #cfe0ee |
@@ -151,9 +151,17 @@ YAML `colors` 记录默认深色值；浅色覆盖如下，`docs:check` 校验�
 | particle | transparent | transparent |
 | spotlight | transparent | transparent |
 
+## Branding
+
+- **唯一图形源**：`web/public/favicon.svg`（200×200 卡片 + 播放缩略图，cyan→blue→purple）；`public/favicon.svg` 由 `npm run build:web` 复制，不手改。应用内一律 `<img src="import.meta.env.BASE_URL + 'favicon.svg'">` 引用同一资产，不内联、不重绘、不出现第二套图形；旧 CSS 三竖条标记（BrandMark/AuthMark/boot-mark）已移除，不保留兼容层；`BrandLogo` 只设 22% 圆角，不加边框/背景/阴影。
+- **共享组件**：`BrandLogo` 五档 20/24/28/32/40（页脚 / 关于 / 顶栏·移动顶栏·错误·登录不可用 / 登录移动条·启动 / 登录桌面），固定宽高、`alt=""` + `aria-hidden`，可访问名来自链接 `subdeck 首页` 或相邻字标；`BrandWordmark` 六档 13/14/15/18/20/30，`sub`/`deck` 两段 span、无空白文本节点、可复制为 `subdeck`。
+- **字标渐变**：深色 `#5ee7ff→#5c9cff` + `#5c9cff→#b49bff`；浅色 `#00566a→#1b46c8` + `#1b46c8→#5b21b6`；token `--sd-wordmark-*`，始终深底的登录品牌面用 `data-tone="dark"` 指回深色源色阶。正文级对比 ≥4.5:1（最差浅色顶栏胶囊约 5.3:1）；`::selection` 恢复实色，`forced-colors` 降级 `CanvasText`；不支持 `background-clip:text` 时降级段末实色。
+- **浏览器层**：favicon 同 `favicon.svg`；窗口标题 `subdeck` / `${页面} · subdeck`（登录页 `登录 · subdeck`）；`application-name`/description 为 subdeck；`theme-color` 深 `#0a1220`、浅 `#dbe8f2`，静态 meta、首屏脚本、运行时切换三处一致。
+- **品牌名**：UI 可见名统一小写 `subdeck`；包名、API、数据库、`subdeck:` 存储键、CSS 类名、header/env、公开链接与技术提示词不随品牌名改。
+
 ## Typography
 
-系统 UI 字体优先，中文回退 PingFang SC / Microsoft YaHei / Noto Sans CJK SC；等宽只用于路径、slug、标签和元信息。字号阶梯 10–36px：正文 15px/1.6，大正文 16px，卡片标题 18px/600，分区标题 22px/600，统计数值 32px（≥1200 36px）/600，元信息 13px，弱提示 12px；菜单标题 14px/600、描述 12px、分组标题 11px mono、品牌副行 10px mono。
+系统 UI 字体优先，中文回退 PingFang SC / Microsoft YaHei / Noto Sans CJK SC；等宽只用于路径、slug、标签和元信息。字号阶梯 10–36px：正文 15px/1.6，大正文 16px，卡片标题 18px/600，分区标题 22px/600，统计数值 32px（≥1200 36px）/600，元信息 13px，弱提示 12px；菜单标题 14px/600、描述 12px、分组标题 11px mono；品牌字标 `subdeck` 13–30px/600、字距 -0.02em、单行。
 
 - 字重只保留 400/500/600；数字用 600，不用 700 装饰。同一视图最多 3 种字重。
 - 页面只允许一个 `h1`；列表页 `h1` 仅 sr-only，编辑器/详情用可见 `PageHeader`。不恢复大号 PageHero 标题。
@@ -161,40 +169,43 @@ YAML `colors` 记录默认深色值；浅色覆盖如下，`docs:check` 校验�
 
 ## Layout
 
-- 应用壳（≥1200）：浮动菜单卡 `left 24 / top 120 / bottom 64`、宽 260（收起 76）、圆角 16；顶栏 64、标签条 40、内容左偏移 292/108；固定页脚 48 从内容左缘开始。
-- 900–1199：恒 rail 76 浮动卡（left 16、top 120、bottom 64），内容左偏移 100；<900 无菜单卡：顶栏 64 + 标签条 48 + 底部导航 64 + 内容末尾静态页脚（最小高 56）。
+- 应用壳（≥900）：`sd-shell-body` 把浮动菜单卡与内容列作为一个整体水平居中，`body-max = inset×2 + 卡宽 + gap 12 + 内容最大宽`（1920 / 收起 1736 / 编辑器 2080），视口更宽时左右留白均分；顶栏 64 与固定页脚 48 通栏，内部 `sd-shell-frame` 与 body 同宽同 inset。
+- 菜单卡：body 内 `sticky`，top = 顶栏 + 16、高 = 100dvh − 64 − 16 − 48 − 16，宽 260（收起 76，≥1200 可收起；900–1199 恒 rail）、圆角 16；内容列顶到顶栏下 16，无会话标签条。
+- ≥1200：inset 24，菜单卡 260/76，内容左 296/112；900–1199：inset 16，恒 rail 76，内容左 104；<900：无菜单卡，body 无水平 padding，顶栏 64 + 底部导航 64 + 内容末尾静态页脚（最小高 56）。
+- 内容列包一层同语言内容框：桌面与菜单卡同顶底（1440：296–1416 × 80–836；2636：654–2254 × 80–1019），1px 边框 + 18 圆角 + 表面玻璃 + 软阴影；内边距 16 含 1px 边框（border 1 + padding 15），内容左右内缘与顶部 96 不变；<900 横向外留 8、内边距 8（含边框），内容仍从 16 开始。框不裁剪、不产生内部滚动：短页由 flex 填满 main，长页随内容增长。
 - 内容最大宽 1600px，编辑器 1760px，正文 820px；页面 gutter 与上下 padding 统一 16px（390–1440）。
 - 断点固定 `390 / 720 / 900 / 1200`；1440 是宽屏验收视口，不新增断点。390 单列，720 起双列，900 起三列/rail，1200 起三列封顶（不出现第 4 列）。
 - 卡片：自动高度 + 最小高 260（<720）/280（≥720），内边距 16/24，槽位间距 16/24，操作条 48；同行等高由 grid `items-stretch` 保证，骨架同最小高。
 - 控件：桌面 32/36/44px，移动 44px；40/44px 是命中区验收底线。`--tap-min: 40px` 由 Button/Switch 消费（`<900` 的 40px 命中区）；命中区必须是可点击元素自身的盒子（伪元素不算），增大部分用等量负 margin 抵消。
-- 界面间距只用 8 的倍数：8/16/24/32/40/48；12 只用于控件内部（图标与文字）。
-- `z-sticky: 10`，页脚 15，菜单卡 20，标签条 25，顶栏 30，弹窗 60。
-- 壳层几何由 `--layout-shell-inset/-width/-gap` 与 `--layout-shell`（三者之和）驱动；内容、顶栏、标签条、桌面页脚、整包保存条统一用 `--layout-shell`，不写死 76/260。菜单卡开合瞬时切换，不做宽度动画。
+- 界面间距只用 8 的倍数：8/16/24/32/40/48；12 只用于控件内部（图标与文字）。唯一布局例外：菜单卡与内容列栏间距 12（`--layout-shell-gap`，2.6.1 居中双栏贴合目标）。
+- `z-sticky: 10`，页脚 15，菜单卡 20，顶栏 30，弹窗 60。
+- 壳层几何由 `--layout-shell-inset/-width/-gap/-body-top/-body-max/-content-left/-content-right` 驱动；`sd-shell-body` 与顶栏/页脚 `sd-shell-frame` 共用 `--layout-shell-body-max`，子页 sticky 头用 `--layout-sticky-top`（顶栏 + 安全区），整包保存条用 content-left/right 对齐内容列；不写死 76/260。编辑器路由由 `html[data-shell-editor]` 切到 1760 上限。菜单卡开合瞬时切换，不做宽度动画。
 
 ## Elevation & Depth
 
-用层叠表面 + 克制阴影表达层级；玻璃（backdrop blur）只用于壳层 chrome（菜单卡 18px、顶栏/标签条/页脚 12px），内容卡不使用模糊。`surface-sunken` 是凹层（表头/输入/代码），壳面板 18px 用渐变 + 1px 描边 + `shadow-panel-deep`，内容卡 12px 用顶光渐变 + `shadow-card`，内嵌井 10px 用半透明底 + 细边、无阴影。卡片 hover 上浮 2px 并换 `shadow-card-hover`；下拉/气泡用 `shadow-pop`，弹窗用 `shadow-modal`。
+用层叠表面 + 克制阴影表达层级；玻璃（backdrop blur）只用于壳层 chrome（菜单卡 18px、内容框 18px、顶栏/页脚 12px），内容卡不使用模糊。`surface-sunken` 是凹层（表头/输入/代码），壳面板 18px 用渐变 + 1px 描边 + `shadow-panel-deep`，内容卡 12px 用顶光渐变 + `shadow-card`，内嵌井 10px 用半透明底 + 细边、无阴影。卡片 hover 上浮 2px 并换 `shadow-card-hover`；下拉/气泡用 `shadow-pop`，弹窗用 `shadow-modal`。
 
 shadow-panel: inset 0 1px 0 rgba(236, 245, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.45)
 shadow-modal: 0 32px 88px rgba(0, 0, 0, 0.7)
 
 浅色覆盖：`shadow-panel` = `inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 1px 2px rgba(20, 55, 85, 0.06)`；`shadow-modal` = `0 32px 88px rgba(15, 32, 52, 0.22), 0 10px 28px rgba(15, 32, 52, 0.12)`。
 
-- 菜单卡使用 `shadow-shell`；页面左上青蓝 `--sd-halo` 与右上蓝 `--sd-glow` 双径向光晕为静态背景。
+- 菜单卡使用 `shadow-shell`；内容框用 `--sd-content-shadow`（大半径、低 alpha，弱于内容卡）；页面左上青蓝 `--sd-halo` 与右上蓝 `--sd-glow` 双径向光晕为静态背景。
 - 不使用发光、彩色阴影、大面积 accent 渐变；悬停只在 `@media (hover:hover)` 生效，`prefers-reduced-motion` 关闭位移与过渡。
-- 不支持 `backdrop-filter` 时菜单卡用 `--sd-shell-solid`、chrome 用 `--sd-chrome-solid`，阴影保留、模糊关闭。
+- 不支持 `backdrop-filter` 时菜单卡用 `--sd-shell-solid`、内容框用 `--sd-content-solid`、chrome 用 `--sd-chrome-solid`，阴影保留、模糊关闭。
 
 ## Shapes
 
-- 控件/Badge 小圆角 8–10px（`radius-xs`/`radius-sm`），卡片/筛选卡 12px（`radius-md`），壳面板/空态 18px（`radius-lg`），弹窗 20px（`radius-xl`），浮动菜单卡 16px（`radius-shell`），内嵌井 10px。
+- 控件/Badge 小圆角 8–10px（`radius-xs`/`radius-sm`），卡片/筛选卡 12px（`radius-md`），壳面板/内容框/空态 18px（`radius-lg`），弹窗 20px（`radius-xl`），浮动菜单卡 16px（`radius-shell`），内嵌井 10px。
 - 同一视图最多三种圆角语义：壳卡/面板大圆角、内容卡中圆角、控件/井小圆角。
 
 ## Components
 
-- **浮动菜单卡（ShellCard）**：`fixed`、inset/宽/圆角/内边距走 token，玻璃 18 + `shadow-shell`；内含导航滚动区与 40 高版本条。品牌不在卡内。
+- **浮动菜单卡（ShellCard）**：`sticky`（body 内，top = 顶栏 + 16）、宽/高/圆角/内边距走 token，玻璃 18 + `shadow-shell`；内含导航滚动区与 40 高版本条。品牌不在卡内。
 - **菜单项（NavItem）**：56 高、10 圆角、图标方块 34、标题 14/600 + 描述 12、计数 chip 22×18；激活为渐变底 + 1px 青边 + 3px 左侧青条 + 图标/文字变色；rail 只留 34 图标与计数圆点 + tooltip。
-- **顶栏**：64 高玻璃头，底部 1px 渐变淡出分隔；左侧品牌胶囊 44 高（28 BrandMark + 两行），随后折叠、面包屑、主题/账号（40 命中）。移动顶栏保留品牌标记/返回与当前页名。
-- **会话标签**：容器通栏透明、无底边；与内容同列的 pill（32 / 移动 40）、激活 accent-soft + 青边 + 字重；切换/关闭/键盘/上限行为不变。
+- **顶栏**：64 高通栏玻璃头 + 内部居中 `sd-shell-frame`，底部 1px 渐变淡出分隔；左侧品牌胶囊 44 高（28 `BrandLogo` + 15 单行渐变 `subdeck`，与菜单卡同左缘，`aria-label="subdeck 首页"`），随后折叠、面包屑、主题/账号（40 命中）。移动顶栏为 28 logo + 当前页名（40×40 命中区、无字标）。
+- **页脚**：≥900 固定 48 通栏玻璃底 + 内部 `sd-shell-frame`（20 logo + 13 渐变字标 + 版本 + 本地部署说明左、备案右，与 body 同 inset）；<900 内容末尾静态块（最小高 56），说明 `truncate`、字标不压缩。
+- **ContentFrame（内容列框）**：包住右内容列的唯一壳层装饰容器；1px 边框 + 18 圆角 + 表面玻璃（`--sd-content-bg/-border/-shadow/-solid`，blur 18）+ 软阴影。桌面与菜单卡同顶底、内边距 16 含边框；<900 横向外留 8 + 内边距 8 含边框。不设 overflow/position，不新增 landmark、焦点或滚动条；max-w 由壳层给（内容 1600 / 编辑器 1760），框不参与路由入场动画。
 - **PageHero**：紧凑操作栏（2026-11-27 用户反馈）。不渲染 eyebrow、IconPod、大标题、描述或 `sd-hero` 背景卡；保留 sr-only `h1#page-title`，右侧放操作（新建/刷新）与可选 meta（版本 chip）。
 - **PageHeader**：30/34 标题 + 一行说明 + 右侧操作；详情/编辑器用 `back` 返回链接，类型徽标与状态 chip 放 `titleAddon`。
 - **CardShell**：资源/聚合/MCP 列表卡唯一外框，12 圆角 + 顶光渐变 + `shadow-card`，自动高度 + 最小高 260/280 + 同行等高；内部槽位 `CardHead` / `CardTitle` / `CardPath` / `CardDesc` / `CardFacts` / `CardMeta` / `CardActions`；图标座 28–56、状态 chip 28、事实区 2–3 项（缺项省略，每项为 10 井）。
@@ -222,7 +233,7 @@ shadow-modal: 0 32px 88px rgba(0, 0, 0, 0.7)
 
 - 正文对比度 ≥4.5:1，大字 ≥3:1；两套主题都测。深色实底 danger 按钮用 `--color-on-danger`。
 - 所有图标按钮有 `aria-label`（含对象名）；卡片用 `article` + `aria-label`；错误 `role="alert"`；骨架 `role="status"`/`aria-busy`。
-- 键盘顺序与视觉一致：Skip → 顶栏品牌 → 折叠（≥1200）→ 面包屑 → 主题 → 账号 → 会话标签 → 菜单项 → 主内容；焦点环 ≥2px、不被裁切；`<900` 命中区 ≥40×40，桌面图标按钮 ≥28×28。
+- 键盘顺序与视觉一致：Skip → 顶栏品牌（`subdeck 首页`）→ 折叠（≥1200）→ 面包屑 → 主题 → 账号 → 菜单项 → 主内容（`main#main-content`，`aria-label`=页面名）→ 页脚；焦点环 ≥2px、不被裁切；`<900` 命中区 ≥40×40，桌面图标按钮 ≥28×28。内容框仅装饰：不产生 landmark、焦点或键盘顺序变化。
 - 状态不只靠颜色：状态 chip 有文字，健康条旁有“健康 X/Y”，菜单激活有左条 + 底色 + 图标 + 文字。
 - 动效不承载信息；`prefers-reduced-motion` 下无环境循环；闪烁不超过 3Hz。
 
@@ -230,11 +241,11 @@ shadow-modal: 0 32px 88px rgba(0, 0, 0, 0.7)
 
 | 视口 | 壳 | 列表 | 编辑器/表单 | 弹窗/表格 |
 | --- | --- | --- | --- | --- |
-| 390 | 顶栏 64 + 标签条 48 + 底栏 64；静态页脚 56；无菜单卡 | 单列；卡片 260；统计 2×2 | 全屏；单列 | 全屏；footer 固定 |
-| 720 | 同 390；gutter 16 | 2 列；卡片 280 | 全屏或近全屏；字段 2 列 | 居中弹窗；表格可横滚 |
-| 900 | rail 卡 76（left 16、top 120、bottom 64）+ 顶栏 64 + 标签条 40；内容左 100 | 2 列；统计 4 列 | sticky 头 | 弹窗 840/1080 |
-| 1200 | 菜单卡 260（可收起 76，left 24）；内容左 292/108；gutter 16 | 3 列；数值 36 | 两栏字段；设置双栏 | full 1240；编辑器 1760 |
-| 1440 | 同 1200，内容居中；面板 308→1424（1116） | 3 列（不出现第 4 列） | 编辑器 max 1760 | full 1240 |
+| 390 | 顶栏 64 + body-top 16 + 底栏 64；静态页脚 56；无菜单卡；内容框 8 外留、内容 16 | 单列；卡片 260；统计 2×2 | 全屏；单列 | 全屏；footer 固定 |
+| 720 | 同 390；内容框 8 外留、内容 16 | 2 列；卡片 280 | 全屏或近全屏；字段 2 列 | 居中弹窗；表格可横滚 |
+| 900 | body 居中（inset 16、gap 12）：rail 卡 76（x=16、top 80、h=视口−144）+ 内容左 104；内容框 104–884、与 rail 卡同顶底；顶栏 64 | 2 列；统计 4 列 | sticky 头（top 64） | 弹窗 840/1080 |
+| 1200 | 菜单卡 260（可收起 76，x=24）；内容左 296/112；内容框与菜单卡同顶底；编辑器上限 1760 | 3 列；数值 36 | 两栏字段；设置双栏 | full 1240；编辑器 1760 |
+| 1440 | 同 1200，双栏整体居中；内容 296→1416（1120），内容框 296–1416 × 80–836，卡片 312–1400（1088） | 3 列（不出现第 4 列） | 编辑器 max 1760 | full 1240 |
 
 1440 不是断点，是宽屏验收视口；1200 与 1440 信息密度一致，不出现横向溢出。
 

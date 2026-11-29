@@ -1,9 +1,9 @@
 import { ArrowLeft, PanelLeft, PanelLeftClose } from 'lucide-react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
+import { BrandLogo, BrandWordmark } from '@/components/common/brand';
 import { currentPageLabel } from './navigation';
 import { AccountMenu } from './account-menu';
-import { BrandMark } from './shell-sidebar';
 import { ShellBreadcrumb } from './breadcrumb';
 import { ThemeMenu } from './theme-menu';
 
@@ -29,27 +29,22 @@ function CollapseButton({ expanded, onToggle }: { expanded: boolean; onToggle: (
   );
 }
 
-/** 顶栏品牌胶囊（02-ui §15.5.1）：28 标记 + 两行文字；侧栏不再放品牌。 */
+/** 顶栏品牌胶囊（2.6.5）：28 logo + 15 单行渐变字标；高度 44、左缘 24/16 不变。 */
 function BrandPill() {
   return (
     <NavLink
       to="/"
       end
-      aria-label="订阅控制台 Sub-Deck 首页"
-      className="flex min-h-[var(--layout-brand-pill)] shrink-0 items-center gap-2 rounded-full border border-accent-border bg-accent-soft py-1.5 pl-1.5 pr-3.5 lg:-ml-[var(--layout-shell)]"
+      aria-label="subdeck 首页"
+      className="flex min-h-[var(--layout-brand-pill)] shrink-0 items-center gap-2 rounded-full border border-accent-border bg-accent-soft py-1.5 pl-1.5 pr-3.5"
     >
-      <BrandMark size="sm" />
-      <span className="flex min-w-0 flex-col">
-        <span className="truncate text-nav font-semibold leading-tight text-text">订阅控制台</span>
-        <span className="truncate font-mono text-brand-sub font-medium tracking-[0.12em] text-muted">
-          SUB-DECK
-        </span>
-      </span>
+      <BrandLogo size="sm" />
+      <BrandWordmark size="md" />
     </NavLink>
   );
 }
 
-/** ≥900 顶栏：品牌胶囊 + 折叠 + 面包屑 + 主题/账号；玻璃头、无实底边框。 */
+/** ≥900 顶栏：通栏玻璃头 + 居中 frame；品牌胶囊 + 折叠 + 面包屑 + 主题/账号。 */
 export function DesktopTopBar({
   username,
   expanded,
@@ -62,14 +57,16 @@ export function DesktopTopBar({
   return (
     <header
       data-testid="shell-topbar"
-      className="sd-chrome sd-chrome-topbar sticky top-0 z-[var(--z-appbar)] hidden h-[var(--layout-appbar)] shrink-0 items-center gap-3 px-4 lg:flex xl:px-6"
+      className="sd-chrome sd-chrome-topbar sticky top-0 z-[var(--z-appbar)] hidden h-[var(--layout-appbar)] shrink-0 lg:flex"
     >
-      <BrandPill />
-      <CollapseButton expanded={expanded} onToggle={onToggle} />
-      <ShellBreadcrumb />
-      <div className="ml-auto flex items-center gap-2">
-        <ThemeMenu compact />
-        <AccountMenu username={username} />
+      <div className="sd-shell-frame flex h-full items-center gap-3">
+        <BrandPill />
+        <CollapseButton expanded={expanded} onToggle={onToggle} />
+        <ShellBreadcrumb />
+        <div className="ml-auto flex items-center gap-2">
+          <ThemeMenu compact />
+          <AccountMenu username={username} />
+        </div>
       </div>
     </header>
   );
@@ -114,10 +111,10 @@ export function MobileTopBar({ username }: { username: string }) {
         ) : (
           <Link
             to="/"
-            aria-label="订阅控制台 Sub-Deck 首页"
-            className="group/hit flex shrink-0 items-center max-lg:min-h-[var(--tap-min)] max-lg:w-[var(--tap-min)] max-lg:justify-center max-lg:focus-visible:outline-none!"
+            aria-label="subdeck 首页"
+            className="flex shrink-0 items-center justify-center rounded-sm max-lg:min-h-[var(--tap-min)] max-lg:w-[var(--tap-min)]"
           >
-            <BrandMark size="sm" />
+            <BrandLogo size="sm" />
           </Link>
         )}
         <span className="min-w-0 truncate text-body font-medium text-text">{label}</span>

@@ -68,11 +68,15 @@ describe('登录页 2.6.0 分栏壳与静态品牌', () => {
     expect(brand.className).toContain('hidden');
     expect(brand.className).toContain('lg:flex');
     expect(brand.className).toContain('bg-brand-bg');
-    expect(within(brand).getByText('订阅控制台')).toBeInTheDocument();
-    expect(within(brand).getByText('SUB-DECK')).toBeInTheDocument();
+    expect(brand).toHaveAttribute('data-tone', 'dark');
+    expect(within(brand).getByTestId('brand-wordmark')).toHaveTextContent('subdeck');
+    expect(within(brand).getByTestId('brand-wordmark')).toHaveAttribute('data-size', '2xl');
+    expect(within(brand).getByTestId('brand-logo')).toHaveAttribute('width', '40');
+    expect(within(brand).queryByText('SUB-DECK')).toBeNull();
     expect(within(brand).getByText('v0.0.0-test')).toBeInTheDocument();
     expect(within(brand).getByText('本地部署')).toBeInTheDocument();
     expect(within(brand).getByText('数据只在服务器')).toBeInTheDocument();
+    expect(within(brand).getByText('subdeck 自托管')).toBeInTheDocument();
 
     const main = screen.getByRole('main');
     expect(main.className).toContain('lg:grid-cols-[minmax(380px,min(46%,720px))_minmax(0,1fr)]');
@@ -86,7 +90,7 @@ describe('登录页 2.6.0 分栏壳与静态品牌', () => {
     expect(heading.closest('section')?.className).toContain('max-w-[var(--layout-auth-card)]');
     // 品牌说明 16px 只出现在桌面品牌面板，不再在表单卡里重复品牌。
     expect(document.querySelectorAll('.text-body-lg')).toHaveLength(1);
-    expect(within(card).queryByText('SUB-DECK')).toBeNull();
+    expect(within(card).queryByTestId('brand-wordmark')).toBeNull();
   });
 
   it('不套应用壳：主题菜单在右上角，页脚静态保留版本与备案', () => {
@@ -109,6 +113,27 @@ describe('登录页 2.6.0 分栏壳与静态品牌', () => {
       'href',
       'https://beian.mps.gov.cn/',
     );
+  });
+});
+
+describe('登录页品牌面与标题（2.6.5）', () => {
+  it('登录页挂载时窗口标题为 登录 · subdeck', () => {
+    renderPage();
+    expect(document.title).toBe('登录 · subdeck');
+  });
+
+  it('移动品牌条：32 logo + 18 字标、dark tone，无旧副行', () => {
+    renderPage();
+    const bars = screen
+      .getAllByTestId('brand-wordmark')
+      .map((node) => node.closest('header'))
+      .filter((node): node is HTMLElement => node !== null);
+    expect(bars).toHaveLength(1);
+    expect(bars[0]).toHaveAttribute('data-tone', 'dark');
+    expect(bars[0].className).toContain('lg:hidden');
+    expect(within(bars[0]).getByTestId('brand-logo')).toHaveAttribute('width', '32');
+    expect(within(bars[0]).getByTestId('brand-wordmark')).toHaveAttribute('data-size', 'lg');
+    expect(within(bars[0]).queryByText('SUB-DECK')).toBeNull();
   });
 
   it('不再渲染粒子/canvas 等环境特效', () => {

@@ -83,12 +83,13 @@ function ChannelDialogFooter({
 }) {
   return (
     <DialogFooter>
-      <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
+      <Button type="button" variant="ghost" size="lg" onClick={onClose} disabled={saving}>
         取消
       </Button>
       <Button
         type="button"
         variant="secondary"
+        size="lg"
         onClick={onTest}
         loading={testing}
         data-testid="action-test-draft-channel"

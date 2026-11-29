@@ -25,7 +25,7 @@ async function loadTheme() {
   return import('@/lib/theme');
 }
 
-function addThemeMeta(content = '#050913'): HTMLMetaElement {
+function addThemeMeta(content = '#0a1220'): HTMLMetaElement {
   const meta = document.createElement('meta');
   meta.name = 'theme-color';
   meta.content = content;
@@ -92,7 +92,7 @@ describe('主题应用与持久化', () => {
     expect(localStorage.getItem(THEME_KEY)).toBe('dark');
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     expect(document.documentElement.getAttribute('data-theme-mode')).toBe('dark');
-    expect(meta.getAttribute('content')).toBe('#050913');
+    expect(meta.getAttribute('content')).toBe('#0a1220');
   });
 
   it('setThemeMode(light)：meta 兜底色为浅钢蓝', async () => {
@@ -156,7 +156,7 @@ describe('theme-init 首帧脚本', () => {
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     expect(document.documentElement.getAttribute('data-theme-mode')).toBe('dark');
     expect(localStorage.getItem(THEME_KEY)).toBe('dark');
-    expect(meta.getAttribute('content')).toBe('#050913');
+    expect(meta.getAttribute('content')).toBe('#0a1220');
   });
 
   it('旧值 system：归一化为 auto 并回写存储', () => {

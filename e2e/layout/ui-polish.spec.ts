@@ -5,7 +5,7 @@ import { gotoHash, loginApi, themeInitScript, uniqueSuffix } from '../helpers/e2
  * 2.6.0 全站视觉/交互回归（替换旧粒子/聚光/场景头契约）：
  * - 空态：紧凑面板 max 560、无 canvas/粒子、无第二个创建按钮；
  * - 主题切换：light/dark 往返，无旧场景属性/canvas；
- * - 390 命中区、页面 gutter、卡片左操作组不收缩；
+ * - 390 命中区、内容框内缘（原页面 gutter）、卡片左操作组不收缩；
  * - 资源卡 Switch pending 双点只发一次；
  * - danger 实底按钮对比度 ≥4.5:1（light/dark）；
  * - 360 近似 200% 缩放无横向滚动。
@@ -132,7 +132,7 @@ test('主题切换：light/dark 往返，无旧场景属性/粒子 canvas', asyn
   await expect(page.locator('canvas')).toHaveCount(0);
 });
 
-test('390/1440：--tap-min 命中区、页面 gutter 与左操作组', async ({ page }) => {
+test('390/1440：--tap-min 命中区、内容框内缘与左操作组', async ({ page }) => {
   const resources: { id: number }[] = [];
   try {
     await loginApi(page.request);
@@ -171,22 +171,21 @@ test('390/1440：--tap-min 命中区、页面 gutter 与左操作组', async ({ 
       ),
     ).toBeLessThanOrEqual(1);
 
-    const gutters: [number, number][] = [
-      [390, 16],
-      [720, 16],
-      [900, 16],
-      [1200, 16],
-      [1440, 16],
-    ];
-    for (const [width, expected] of gutters) {
+    // 2.6.6：16px gutter 由壳层内容框承担。390/720 = margin 8 + border 1 + padding 7；
+    // 900+ = margin 0 + border 1 + padding 15；左右内容内缘相对 shell-content 仍为 16。
+    for (const width of [390, 720, 900, 1200, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       const padding = await page.evaluate(() => {
-        const gutter = document.querySelector<HTMLElement>('.sd-page-gutter');
-        if (!gutter) return null;
-        const style = getComputedStyle(gutter);
-        return [Number.parseFloat(style.paddingLeft), Number.parseFloat(style.paddingRight)];
+        const frame = document.querySelector<HTMLElement>('[data-testid="shell-content-frame"]');
+        if (!frame) return null;
+        const style = getComputedStyle(frame);
+        const px = (value: string) => Number.parseFloat(value) || 0;
+        return [
+          px(style.marginLeft) + px(style.borderLeftWidth) + px(style.paddingLeft),
+          px(style.marginRight) + px(style.borderRightWidth) + px(style.paddingRight),
+        ];
       });
-      expect(padding, `${width} gutter`).toEqual([expected, expected]);
+      expect(padding, `${width} 内容框内缘`).toEqual([16, 16]);
     }
   } finally {
     await cleanup(page.request, resources);

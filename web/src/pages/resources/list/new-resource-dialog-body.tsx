@@ -50,7 +50,7 @@ export function NewResourceDialogFooter({
 }) {
   return (
     <DialogFooter>
-      <Button variant="secondary" onClick={onCancel} disabled={busy}>
+      <Button variant="secondary" size="lg" onClick={onCancel} disabled={busy}>
         取消
       </Button>
       <Button

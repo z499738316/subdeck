@@ -1,7 +1,8 @@
 /*
- * 2.6.0 壳层 v3 + 表面材质：浮动玻璃菜单卡 / chrome / 导航 / 面板/井/统计 tile，
- * 以及列表卡片的材质与布局骨架；颜色/字号/间距全部来自 tokens.css。
- * 场景头/粒子/聚光/漂移/视差/控制台带全部移除。
+ * 2.6.1 壳层 v4 + 表面材质：居中 body frame / body 内 sticky 玻璃菜单卡 / chrome / 导航 /
+ * 面板/井/统计 tile，以及列表卡片的材质与布局骨架；颜色/字号/间距全部来自 tokens.css。
+ * 2.6.6：右内容列包一层与菜单卡同语言的表面玻璃框（sd-shell-content-frame）。
+ * 无会话标签条；场景头/粒子/聚光/漂移/视差/控制台带全部移除。
  */
 
 .sd-card {
@@ -58,10 +59,10 @@
 
 /*
  * 三列事实：仅 3 项时启用（2 项保持两列，避免第三列空槽）。
- * 1440 资源/聚合卡内容宽实测 306px（356 卡宽 - 24×2 内边距 - 1×2 边框），
- * 容器查询按内容盒计算，320px 不会命中，故取 300px 留 6px 余量。
+ * 2.6.1 壳层 v4：1440 资源/聚合卡内容盒 296.7px（346.7 卡宽 - 24×2 内边距 - 1×2 边框；
+ * 2.6.0 为 306），容器查询按内容盒计算，取 290px 留 6px 余量，三事实边界约 1420px。
  */
-@container (width >= 300px) {
+@container (width >= 290px) {
   .sd-card-facts:has(> div:nth-child(3)) {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -128,13 +129,81 @@
     background-repeat: no-repeat;
   }
 
-  /* 浮动菜单卡：inset/top/bottom/width 全部走 token；<900 由调用方 hidden。 */
+  /* ---------- 壳层 v4（2.6.1）：居中 body frame + body 内 sticky 菜单卡 ---------- */
+
+  /*
+   * 居中双栏体：菜单卡 + 内容列作为一个整体水平居中；宽度 = body-max，
+   * 视口更宽时左右留白均分。stretch 让内容短时也撑满视口高度。
+   */
+  .sd-shell-body {
+    display: flex;
+    align-items: stretch;
+    gap: var(--layout-shell-gap);
+    flex: 1 1 auto;
+    width: 100%;
+    max-width: var(--layout-shell-body-max);
+    min-width: 0;
+    margin-inline: auto;
+    padding: var(--layout-shell-body-top) var(--layout-shell-inset) 0;
+    box-sizing: border-box;
+  }
+
+  /* 顶栏/页脚内部 frame：与 body 同一宽度、同一左/右 inset，保证品牌/操作/备案对齐。 */
+  .sd-shell-frame {
+    width: 100%;
+    max-width: var(--layout-shell-body-max);
+    margin-inline: auto;
+    padding-inline: max(var(--layout-shell-inset), var(--space-4));
+    box-sizing: border-box;
+  }
+
+  /*
+   * 2.6.6 内容列框：包住右内容列，与菜单卡同语言（1px 边 + 18 圆角 + 玻璃底 + 软阴影）。
+   * 只做视觉容器：不设 overflow/contain/position，长内容随内容增长、短内容由 flex 填满 main，
+   * sticky 页头与保存条不被裁剪，框内不产生滚动条。
+   * 1px 边框补偿：桌面 border 1 + padding 15 = 内容内缘 16；<900 margin 8 + border 1 +
+   * padding 7 = 16。max-w 类由 React 提供；这里不写 width:100% 之类的 definite 宽度，
+   * 避免 flex stretch 叠加横向 margin 后溢出（390 会横滚）。
+   */
+  .sd-shell-content-frame {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-width: 0;
+    margin-bottom: var(--layout-gutter);
+    padding: calc(var(--layout-gutter) - 1px);
+    padding-left: max(calc(var(--layout-gutter) - 1px), env(safe-area-inset-left, 0px));
+    padding-right: max(calc(var(--layout-gutter) - 1px), env(safe-area-inset-right, 0px));
+    border: 1px solid var(--sd-content-border);
+    border-radius: var(--sd-content-radius);
+    background: var(--sd-content-bg);
+    box-shadow: var(--sd-content-shadow);
+    backdrop-filter: blur(var(--sd-shell-blur));
+  }
+
+  /* <900：框左右外留 8、内边距左右 7（+1px 边框 = 内容仍从 16 开始）；底边留 8 接静态页脚。 */
+  @media (width < 900px) {
+    .sd-shell-content-frame {
+      width: auto;
+      margin: 0 var(--space-2) var(--space-2);
+      padding-top: calc(var(--layout-gutter) - 1px);
+      padding-bottom: calc(var(--layout-gutter) - 1px);
+      padding-left: max(calc(var(--space-2) - 1px), env(safe-area-inset-left, 0px));
+      padding-right: max(calc(var(--space-2) - 1px), env(safe-area-inset-right, 0px));
+    }
+  }
+
+  /* 菜单卡：body 内 sticky（top = 顶栏 + body-top），随窗口滚动保持、不贴视口左缘。 */
   .sd-shell-card {
-    position: fixed;
-    left: var(--layout-shell-inset);
-    top: var(--layout-shell-top);
-    bottom: var(--layout-shell-bottom);
+    position: sticky;
+    top: calc(var(--layout-appbar) + var(--layout-shell-body-top));
+    align-self: flex-start;
     width: var(--layout-shell-width);
+    flex: 0 0 var(--layout-shell-width);
+    height: calc(
+      100dvh - var(--layout-appbar) - var(--layout-shell-body-top) - var(--layout-footer) -
+        env(safe-area-inset-bottom, 0px) - var(--space-4)
+    );
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -147,7 +216,7 @@
     z-index: var(--z-sidebar);
   }
 
-  /* 玻璃 chrome：只给顶栏/标签条/页脚，内容卡不使用模糊。 */
+  /* 玻璃 chrome：只给顶栏/页脚，内容卡不使用模糊。 */
   .sd-chrome {
     background: var(--sd-chrome-bg);
     backdrop-filter: blur(var(--sd-chrome-blur));
@@ -295,6 +364,11 @@
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .sd-shell-card {
     background: var(--sd-shell-solid);
+    backdrop-filter: none;
+  }
+
+  .sd-shell-content-frame {
+    background: var(--sd-content-solid);
     backdrop-filter: none;
   }
 

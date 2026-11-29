@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '@/test/utils';
 import { AboutSection } from './about-section';
 
@@ -23,8 +23,15 @@ describe('关于面板', () => {
   it('展示版本、简介与 Nikki/TVBox/AI 标签，不出现敏感路径', async () => {
     renderWithProviders(<AboutSection />);
 
-    expect(await screen.findByText('Sub-Deck v1.32.1')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: '订阅控制台' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('about-version')).toHaveTextContent('v1.32.1'));
+    const heading = screen.getByRole('heading', { name: 'subdeck' });
+    expect(heading).toBeInTheDocument();
+    expect(heading.querySelector('[data-testid="brand-logo"]')).toHaveAttribute('width', '24');
+    expect(heading.querySelector('[data-testid="brand-wordmark"]')).toHaveAttribute(
+      'data-size',
+      'xl',
+    );
+    expect(screen.queryByText('Sub-Deck v1.32.1')).toBeNull();
     expect(screen.getByText(/自托管配置管理/)).toBeInTheDocument();
     expect(screen.getByText('Nikki')).toBeInTheDocument();
     expect(screen.getByText('TVBox')).toBeInTheDocument();

@@ -45,7 +45,7 @@ const SUGGESTIONS: Record<AiTask, readonly string[]> = {
     '看看我有哪些资源和聚合',
     '最近 24 小时有哪些报错',
     '检查我的 AI 模型端点是否可用',
-    '订阅控制台有哪些功能？',
+    'subdeck 有哪些功能？',
     '规则、聚合和资源应该怎么组织？',
   ],
   diagnose: [

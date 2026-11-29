@@ -1,6 +1,7 @@
 import { Database, HardDrive, Shield, Sparkles, Tag, Tv } from 'lucide-react';
 import { SectionPanel } from '@/components/common/section-panel';
 import { StatStrip } from '@/components/common/page-toolbar';
+import { BrandLogo, BrandWordmark } from '@/components/common/brand';
 import { Badge } from '@/components/ui/badge';
 import { useMe } from '@/hooks/use-data';
 
@@ -16,8 +17,17 @@ export function AboutSection() {
   return (
     <div data-testid="section-about" className="flex flex-col gap-4">
       <SectionPanel
-        title="订阅控制台"
-        meta={<span className="font-mono">Sub-Deck v{version}</span>}
+        title={
+          <span className="inline-flex items-center gap-2">
+            <BrandLogo size="xs" />
+            <BrandWordmark size="xl" />
+          </span>
+        }
+        meta={
+          <span className="font-mono" data-testid="about-version">
+            v{version}
+          </span>
+        }
         data-testid="panel-about"
       >
         <p className="text-body text-text">

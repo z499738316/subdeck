@@ -316,11 +316,11 @@ export function EditorFooter({
   return (
     <DialogFooter className="sticky bottom-0 min-h-[72px] items-center bg-surface-raised px-6 py-3">
       {editing ? (
-        <Button variant="danger-outline" onClick={onDelete} className="sm:mr-auto">
+        <Button variant="danger-outline" size="lg" onClick={onDelete} className="sm:mr-auto">
           删除
         </Button>
       ) : null}
-      <Button variant="secondary" onClick={onCancel} disabled={saving}>
+      <Button variant="secondary" size="lg" onClick={onCancel} disabled={saving}>
         取消
       </Button>
       <Button variant="primary" size="lg" loading={saving} onClick={onSave}>

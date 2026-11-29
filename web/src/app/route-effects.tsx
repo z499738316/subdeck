@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useLocation, useNavigationType } from 'react-router-dom';
 import { secretVault } from '@/lib/secret-vault';
 import { currentPageLabel } from './navigation';
-import { syncShellTab } from './shell-store';
 
 const scrollPositions = new Map<string, number>();
 const SCROLL_CACHE_LIMIT = 20;
@@ -52,8 +51,7 @@ export function RouteEffects({ mainRef }: { mainRef: RefObject<HTMLElement | nul
     previousKey.current = key;
 
     const label = currentPageLabel(location.pathname);
-    document.title = `${label} · 订阅控制台`;
-    syncShellTab(location.pathname, location.search, label);
+    document.title = `${label} · subdeck`;
     setProgressKey(location.key);
     const timer = window.setTimeout(() => setProgressKey(null), 400);
     return () => window.clearTimeout(timer);

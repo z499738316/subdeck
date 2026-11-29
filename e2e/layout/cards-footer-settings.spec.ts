@@ -15,7 +15,7 @@ import {
 /*
  * 2.6.0 布局回归（替换旧固定卡高/固定移动页脚/1024 设置双栏契约）：
  * - 资源卡：自动高度 + 最小高 260/280，同行等高；390 单列、720+ 双列、1200+ 三列；
- * - 页脚：≥900 fixed 48 且从内容左缘 292 开始；<900 内容末尾静态块（最小高 56）；
+ * - 页脚：≥900 fixed 48 通栏，内部 sd-shell-frame 与居中 body 同 inset；<900 内容末尾静态块（最小高 56）；
  * - 设置：≥1200 双栏（导航 240）+ 右栏独立滚动；<1200 单列页面滚动，分区导航不吸顶；
  * - 备案号超长单行省略且 title/aria-label 保留全文。
  * 只使用临时 DATA_DIR 与 R5-T- 前缀夹具；备案号写占位文本并在 afterAll 还原。
@@ -231,7 +231,7 @@ test('1024 两列 / 390 单列：最小高 280/260 且无横向溢出', async ({
   await expectNoPageOverflow(page);
 });
 
-test('≥900 桌面页脚：fixed 48、贴底、从内容左缘开始、层级低于浮动卡', async ({ page }) => {
+test('≥900 桌面页脚：fixed 48 通栏、内层 frame 同 body inset、层级低于菜单卡', async ({ page }) => {
   await openList(page, { width: 1440, height: 900 }, 'dark');
   const footer = await page.getByTestId('shell-footer').evaluate((element) => {
     const rect = element.getBoundingClientRect();
@@ -250,7 +250,7 @@ test('≥900 桌面页脚：fixed 48、贴底、从内容左缘开始、层级�
   expect(footer.height).toBeCloseTo(48, 0);
   expect(footer.bottom).toBeCloseTo(900, 0);
   expect(footer.right).toBeCloseTo(1440, 0);
-  expect(footer.left, '页脚从内容左缘 292 开始').toBeCloseTo(292, 0);
+  expect(footer.left, '页脚通栏从 0 开始').toBeCloseTo(0, 0);
   expect(footer.z).toBe(15);
   expect(footer.z).toBeLessThan(
     Number(
@@ -261,6 +261,13 @@ test('≥900 桌面页脚：fixed 48、贴底、从内容左缘开始、层级�
       ),
     ),
   );
+  // 内层 frame 与居中 body 同 inset 24：品牌 24 起、备案右缘 1416。
+  const inner = page.getByTestId('shell-footer').locator('.sd-shell-frame');
+  await expect(inner).toHaveCount(1);
+  const brand = await inner.getByTestId('brand-logo').boundingBox();
+  expect(brand?.x ?? -1, '页脚品牌 x=24').toBeCloseTo(24, 0);
+  const police = await page.getByTestId('shell-footer-police').boundingBox();
+  expect((police?.x ?? 0) + (police?.width ?? 0), '最右备案链接右缘 1416').toBeCloseTo(1416, 0);
 });
 
 test('<900 页脚：内容末尾静态块（最小高 56），滚到底时位于底栏上方', async ({ page }) => {
@@ -293,9 +300,7 @@ test('页脚备案号：完整 title/aria-label，超长单行省略', async ({ 
     await expect(link).toHaveAttribute('target', '_blank');
   }
   await expect(page.getByTestId('shell-footer-version')).toHaveText(`v${APP_VERSION}`);
-  await expect(
-    page.getByTestId('shell-footer').getByText('订阅控制台', { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByTestId('shell-footer').getByTestId('brand-wordmark')).toBeVisible();
 });
 
 test('设置 ≥1200：240 双栏、右栏独立滚动、切换分区只回顶右栏', async ({ page }) => {

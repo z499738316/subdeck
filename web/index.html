@@ -4,10 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark light" />
-    <meta name="theme-color" content="#050913" />
-    <meta name="description" content="订阅控制台（Sub-Deck）— 代理订阅、规则与配置管理" />
-    <title>订阅控制台</title>
-    <link rel="icon" href="/deck/favicon.svg" type="image/svg+xml" />
+    <meta name="theme-color" content="#0a1220" />
+    <meta name="description" content="subdeck：自托管订阅聚合、规则与 AI 网关管理台。" />
+    <meta name="application-name" content="subdeck" />
+    <title>subdeck</title>
+    <link rel="icon" type="image/svg+xml" href="%BASE_URL%favicon.svg" sizes="any" />
     <script src="theme-init.js"></script>
     <style>
       #boot {
@@ -18,7 +19,7 @@
         align-items: center;
         justify-content: center;
         gap: 14px;
-        background: var(--color-bg, #050913);
+        background: var(--color-bg, #0a1220);
         color: var(--color-text, #eff7ff);
         font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         font-size: 12px;
@@ -29,33 +30,44 @@
         align-items: center;
         gap: 10px;
       }
-      #boot .boot-mark {
-        display: grid;
-        grid-template-columns: repeat(3, 3px);
-        align-items: end;
-        gap: 3px;
-        width: 30px;
-        height: 30px;
-        padding: 7px;
-        border: 1px solid rgba(53, 228, 255, 0.3);
-        border-radius: 6px;
-      }
-      #boot .boot-mark span {
+      #boot .boot-logo {
         display: block;
-        width: 3px;
-        background: #35e4ff;
+        width: 32px;
+        height: 32px;
+        border-radius: 22%;
       }
-      #boot .boot-mark span:nth-child(1) { height: 7px; }
-      #boot .boot-mark span:nth-child(2) { height: 15px; }
-      #boot .boot-mark span:nth-child(3) { height: 11px; }
-      #boot .boot-name {
+      #boot .boot-word {
+        display: inline-flex;
+        align-items: baseline;
+        white-space: nowrap;
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif;
         font-size: 14px;
         font-weight: 600;
-        letter-spacing: 0;
-        color: #eff7ff;
+        letter-spacing: -0.02em;
+        line-height: 1;
       }
-      #boot .boot-sub { font-size: 9px; color: #8fa3bc; }
+      /* 不支持 background-clip:text 时保留段末实色；浅色由下方覆盖。 */
+      #boot .boot-word-sub {
+        color: #5c9cff;
+      }
+      #boot .boot-word-deck {
+        color: #b49bff;
+      }
+      @supports ((background-clip: text) or (-webkit-background-clip: text)) {
+        #boot .boot-word-sub,
+        #boot .boot-word-deck {
+          background-clip: text;
+          -webkit-background-clip: text;
+          -webkit-text-fill-color: transparent;
+          color: transparent;
+        }
+        #boot .boot-word-sub {
+          background-image: linear-gradient(90deg, #5ee7ff, #5c9cff);
+        }
+        #boot .boot-word-deck {
+          background-image: linear-gradient(90deg, #5c9cff, #b49bff);
+        }
+      }
       #boot .boot-line {
         width: 160px;
         height: 1px;
@@ -73,7 +85,8 @@
       #boot .boot-hint {
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif;
         color: #8fa3bc;
-        font-size: 11px;
+        font-size: 13px;
+        line-height: 1.4;
         letter-spacing: 0;
       }
       /* 浅色首帧兜底：tokens.css 加载前也不闪深色或旧暖色。 */
@@ -81,13 +94,29 @@
         background: #dbe8f2;
         color: #10222f;
       }
-      :root[data-theme='light'] #boot .boot-mark { border-color: rgba(10, 95, 117, 0.3); }
-      :root[data-theme='light'] #boot .boot-mark span { background: #0a5f75; }
-      :root[data-theme='light'] #boot .boot-name { color: #10222f; }
-      :root[data-theme='light'] #boot .boot-sub,
-      :root[data-theme='light'] #boot .boot-hint { color: #435a6e; }
-      :root[data-theme='light'] #boot .boot-line { background: #cfdfec; }
-      :root[data-theme='light'] #boot .boot-line::after { background: #0a5f75; }
+      :root[data-theme='light'] #boot .boot-word-sub {
+        color: #1b46c8;
+      }
+      :root[data-theme='light'] #boot .boot-word-deck {
+        color: #5b21b6;
+      }
+      @supports ((background-clip: text) or (-webkit-background-clip: text)) {
+        :root[data-theme='light'] #boot .boot-word-sub {
+          background-image: linear-gradient(90deg, #00566a, #1b46c8);
+        }
+        :root[data-theme='light'] #boot .boot-word-deck {
+          background-image: linear-gradient(90deg, #1b46c8, #5b21b6);
+        }
+      }
+      :root[data-theme='light'] #boot .boot-hint {
+        color: #435a6e;
+      }
+      :root[data-theme='light'] #boot .boot-line {
+        background: #cfdfec;
+      }
+      :root[data-theme='light'] #boot .boot-line::after {
+        background: #0a5f75;
+      }
       @keyframes boot-sweep {
         0% { transform: translateX(-100%); }
         100% { transform: translateX(200%); }
@@ -101,14 +130,11 @@
     <div id="root"></div>
     <div id="boot" aria-hidden="true">
       <div class="boot-brand">
-        <div class="boot-mark"><span></span><span></span><span></span></div>
-        <div>
-          <div class="boot-name">订阅控制台</div>
-          <div class="boot-sub">Sub-Deck</div>
-        </div>
+        <img class="boot-logo" src="%BASE_URL%favicon.svg" width="32" height="32" alt="" />
+        <span class="boot-word"><span class="boot-word-sub">sub</span><span class="boot-word-deck">deck</span></span>
       </div>
       <div class="boot-line"></div>
-      <div class="boot-hint">正在启动订阅控制台</div>
+      <div class="boot-hint">正在启动 subdeck</div>
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

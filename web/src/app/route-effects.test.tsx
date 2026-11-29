@@ -81,3 +81,14 @@ describe('RouteEffects 焦点管理', () => {
     expect(button).toHaveFocus();
   });
 });
+
+describe('RouteEffects 窗口标题（2.6.5 品牌）', () => {
+  beforeEach(() => {
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  });
+
+  it('路由标题为 `${页面} · subdeck`', () => {
+    renderShell();
+    expect(document.title).toBe('资源 · subdeck');
+  });
+});

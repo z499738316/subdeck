@@ -104,7 +104,7 @@ function expectContrast(foreground: string, background: string, minimum: number)
 }
 
 const DARK_EXPECTED = [
-  '--color-bg: #050913;',
+  '--color-bg: #0a1220;',
   '--color-bg-grid: rgba(80, 160, 220, 0.04);',
   '--color-surface: #0a1524;',
   '--color-surface-raised: #0e1c2e;',
@@ -353,7 +353,7 @@ describe('深色主题 Graphite Pro 色板', () => {
     expect(darkColorTokens).toHaveLength(68);
     expect(darkColorTokens.filter((name) => name.startsWith('--color-sidebar-'))).toHaveLength(8);
     expectAll(tokensCss, DARK_EXPECTED);
-    expect(darkTokens.get('--color-bg')).toBe('#050913');
+    expect(darkTokens.get('--color-bg')).toBe('#0a1220');
     expect(darkTokens.get('--color-border')).toBe('#223a58');
     expect(darkTokens.get('--color-accent')).toBe('#35e4ff');
   });
@@ -448,10 +448,10 @@ describe('2.3.0 首帧与旧暖色清理', () => {
     expect(readWeb('src/lib/theme.ts')).toContain(`light: '${background}'`);
     expect(readWeb('public/theme-init.js')).toContain(`'${background}'`);
     expect(readWeb('index.html')).toContain(`background: ${background};`);
-    expect(darkTokens.get('--color-bg')).toBe('#050913');
-    expect(readWeb('src/lib/theme.ts')).toContain("dark: '#050913'");
-    expect(readWeb('public/theme-init.js')).toContain("'#050913'");
-    expect(readWeb('index.html')).toContain('<meta name="theme-color" content="#050913" />');
+    expect(darkTokens.get('--color-bg')).toBe('#0a1220');
+    expect(readWeb('src/lib/theme.ts')).toContain("dark: '#0a1220'");
+    expect(readWeb('public/theme-init.js')).toContain("'#0a1220'");
+    expect(readWeb('index.html')).toContain('<meta name="theme-color" content="#0a1220" />');
   });
 
   it('2.2.0 暖色大表面值全仓为 0，不用纯白作大表面', () => {
@@ -591,16 +591,18 @@ describe('UI 整改静态契约（CSS P1/P2 与特效）', () => {
     expect(readDesign()).not.toContain('当前 0 处消费');
   });
 
-  it('页面 gutter 与安全区取大值，390–1440 统一 16', () => {
-    expectAll(globalsCss, [
-      '.sd-page-gutter',
-      'padding-left: max(var(--layout-gutter), env(safe-area-inset-left, 0px));',
-      'padding-right: max(var(--layout-gutter), env(safe-area-inset-right, 0px));',
-    ]);
+  it('内容列框承担 gutter：--layout-gutter 16 由 frame 内边距消费，旧 gutter 类已删除', () => {
     expectAll(tokensCss, [
       '--layout-gutter: 16px;',
       '--layout-gutter-md: 16px;',
       '--layout-gutter-sm: 16px;',
+    ]);
+    expect(globalsCss).not.toContain('.sd-page-gutter');
+    expectAll(sceneCss, [
+      '.sd-shell-content-frame {',
+      'padding: calc(var(--layout-gutter) - 1px);',
+      'padding-left: max(calc(var(--layout-gutter) - 1px), env(safe-area-inset-left, 0px));',
+      'padding-right: max(calc(var(--layout-gutter) - 1px), env(safe-area-inset-right, 0px));',
     ]);
   });
 
@@ -611,13 +613,12 @@ describe('UI 整改静态契约（CSS P1/P2 与特效）', () => {
   });
 });
 
-describe('2.6.0 壳与卡片几何 v3（02-ui §15.3）', () => {
-  it('壳层：卡宽 260/76、inset 16/24、gap 8、top 120、bottom 64、内容左 292/108/100/0', () => {
+describe('2.6.1 壳与卡片几何 v4（居中双栏，无会话标签条）', () => {
+  it('壳层：卡宽 260/76、inset 16/24、gap 12、body-top 16、body-max 与 sticky-top 公式', () => {
     expectAll(tokensCss, [
       '--layout-sidebar: 260px;',
       '--layout-rail: 76px;',
       '--layout-appbar: 64px;',
-      '--layout-tabbar: 48px;',
       '--layout-bottomnav: 64px;',
       '--layout-footer: 48px;',
       '--layout-footer-mobile: 56px;',
@@ -627,30 +628,60 @@ describe('2.6.0 壳与卡片几何 v3（02-ui §15.3）', () => {
       '--layout-shell-inset: 0px;',
       '--layout-shell-gap: 0px;',
       '--layout-shell-width: 0px;',
-      '--layout-shell-radius: 16px;',
-      '--layout-shell-pad: 12px;',
+      '--layout-shell-body-top: 16px;',
+      '--layout-shell-body-max: calc(',
+      '--layout-sticky-top: calc(var(--layout-appbar) + env(safe-area-inset-top));',
+      '--layout-shell-content-left: max(',
+      '--layout-shell-content-right: max(',
       '--layout-nav-item: 56px;',
       '--layout-nav-icon: 34px;',
       '--layout-brand-pill: 44px;',
       '--layout-brand-pill-mobile: 36px;',
-      '--layout-tabs-pill: 40px;',
-      '--layout-shell-top: calc(var(--layout-appbar) + var(--layout-tabbar) + 16px);',
-      '--layout-shell-bottom: calc(var(--layout-footer) + 16px);',
-      '--layout-shell: calc(',
-      '--z-tabs: 25;',
       '--layout-auth-card: 440px;',
       '--layout-auth-card-setup: 480px;',
       '--layout-auth-halo: 760px;',
     ]);
+    // 会话标签条与旧壳层组合 token 已删除，不得回流。
+    for (const removed of [
+      '--layout-tabbar',
+      '--layout-tabs-pill',
+      '--z-tabs',
+      '--layout-shell:',
+      '--layout-shell-top',
+      '--layout-shell-bottom',
+      '--layout-shell-radius',
+      '--layout-shell-pad',
+    ]) {
+      expect(tokensCss, removed).not.toContain(removed);
+    }
+    // body-max = inset×2 + width + gap + 内容最大宽；编辑器路由改用 editor-max。
+    expect(tokensCss).toContain(
+      'var(--layout-shell-inset) * 2 + var(--layout-shell-width) + var(--layout-shell-gap) +\n      var(--layout-content-max)',
+    );
+    expect(tokensCss).toContain(":root[data-shell-editor='true']");
+    expect(tokensCss).toContain('var(--layout-editor-max)');
     const desktop = tokensCss.slice(tokensCss.indexOf('@media (width >= 900px)'));
-    expect(desktop).toContain('--layout-tabbar: 40px;');
-    expect(desktop).toContain('--layout-tabs-pill: 32px;');
     expect(desktop).toContain('--layout-shell-inset: 16px;');
-    expect(desktop).toContain('--layout-shell-gap: 8px;');
+    expect(desktop).toContain('--layout-shell-gap: 12px;');
     expect(desktop).toContain('--layout-shell-width: var(--layout-rail);');
+    expect(desktop).not.toContain('--layout-tabbar');
     // ≥1200 默认展开 260、data-sidebar=rail 收起 76。
     expect(tokensCss).toContain('--layout-shell-width: var(--layout-sidebar);');
     expect(tokensCss).toContain(":root[data-sidebar='rail']");
+  });
+});
+
+describe('2.6.1 壳层 CSS v4（居中 body/frame、sticky 菜单卡、容器查询 290）', () => {
+  it('壳层 CSS：居中 body/frame，菜单卡 body 内 sticky，事实区容器查询 290', () => {
+    expect(sceneCss).toContain('.sd-shell-body');
+    expect(sceneCss).toContain('.sd-shell-frame');
+    const card = sceneCss.slice(sceneCss.indexOf('.sd-shell-card'));
+    expect(card).toContain('position: sticky;');
+    expect(card).toContain('top: calc(var(--layout-appbar) + var(--layout-shell-body-top));');
+    expect(card).toContain('align-self: flex-start;');
+    expect(card).not.toContain('position: fixed;');
+    expect(sceneCss).toContain('@container (width >= 290px)');
+    expect(sceneCss).not.toContain('@container (width >= 300px)');
   });
 });
 
@@ -758,5 +789,131 @@ describe('2.6.0 字号/控件/阴影 token v2', () => {
       '--shadow-shell:',
       '--shadow-panel-deep:',
     ]);
+  });
+});
+
+/** 取 scene.css 中带缩进的选择器块（含 @layer/@media 内规则）。 */
+function sceneBlockOf(selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const block = sceneCss.match(new RegExp(`${escaped}\\s*\\{([\\s\\S]*?)\\n\\s*\\}`))?.[1];
+  if (!block) throw new Error(`scene.css 缺少 ${selector} 块`);
+  return block;
+}
+
+describe('2.6.6 内容列框（与菜单卡同卡）', () => {
+  it('深/浅两套内容框材质 token 齐全，圆角走壳面板档 radius-lg', () => {
+    expect(token(darkTokens, '--sd-content-bg')).toBe('rgba(10, 21, 36, 0.6)');
+    expect(token(darkTokens, '--sd-content-border')).toBe('rgba(115, 145, 190, 0.22)');
+    expect(token(darkTokens, '--sd-content-shadow')).toBe(
+      '0 18px 48px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.04)',
+    );
+    expect(token(darkTokens, '--sd-content-solid')).toBe('#0a1422');
+    expect(token(darkTokens, '--sd-content-radius')).toBe('var(--radius-lg)');
+    expect(token(lightTokens, '--sd-content-bg')).toBe('rgba(245, 251, 255, 0.6)');
+    expect(token(lightTokens, '--sd-content-border')).toBe('rgba(80, 115, 150, 0.24)');
+    expect(token(lightTokens, '--sd-content-shadow')).toBe(
+      '0 16px 40px rgba(15, 32, 52, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.6)',
+    );
+    expect(token(lightTokens, '--sd-content-solid')).toBe('#ebf3fa');
+    // 圆角与主题无关，只在 :root 声明一次。
+    expect(tokensCss).toContain('--sd-content-radius: var(--radius-lg);');
+  });
+});
+
+describe('2.6.6 内容列框几何与玻璃降级', () => {
+  it('frame 几何/材质齐全，且不裁剪、不产生内部滚动、不新增定位', () => {
+    const block = sceneBlockOf('.sd-shell-content-frame');
+    expectAll(block, [
+      'display: flex;',
+      'flex-direction: column;',
+      'flex: 1 1 auto;',
+      'min-width: 0;',
+      'margin-bottom: var(--layout-gutter);',
+      'border: 1px solid var(--sd-content-border);',
+      'border-radius: var(--sd-content-radius);',
+      'background: var(--sd-content-bg);',
+      'box-shadow: var(--sd-content-shadow);',
+      'backdrop-filter: blur(var(--sd-shell-blur));',
+    ]);
+    expect(block).not.toMatch(/overflow|clip|contain|position\s*:|z-index|transform/i);
+    // React 只给 max-w 类，宽度靠 flex stretch；不得出现 w-full/mx-auto 导致移动横滚。
+    const shell = readWeb('src/app/app-shell.tsx');
+    expect(shell).toContain('data-testid="shell-content-frame"');
+    expect(shell).toContain('sd-shell-content-frame');
+    expect(shell).toContain('max-w-[var(--layout-content-max)]');
+    expect(shell).toContain('max-w-[var(--layout-editor-max)]');
+    expect(shell).not.toContain('sd-page-gutter');
+    expect(shell).not.toContain('w-full flex-1 flex-col py-4');
+  });
+
+  it('<900 移动：外留 8 + 内边距 7（+1 边框 = 内容仍从 16 开始）', () => {
+    const mobile = sceneCss.match(/@media \(width < 900px\) \{([\s\S]*?)\n {2}\}/)?.[1] ?? '';
+    expectAll(mobile, [
+      '.sd-shell-content-frame {',
+      'width: auto;',
+      'margin: 0 var(--space-2) var(--space-2);',
+      'padding-top: calc(var(--layout-gutter) - 1px);',
+      'padding-bottom: calc(var(--layout-gutter) - 1px);',
+      'padding-left: max(calc(var(--space-2) - 1px), env(safe-area-inset-left, 0px));',
+      'padding-right: max(calc(var(--space-2) - 1px), env(safe-area-inset-right, 0px));',
+    ]);
+  });
+
+  it('不支持 backdrop-filter 时用 --sd-content-solid 实底降级', () => {
+    const supports = sceneCss.slice(
+      sceneCss.indexOf('@supports not ((backdrop-filter: blur(1px))'),
+    );
+    expect(supports).toContain('.sd-shell-content-frame {');
+    expect(supports).toContain('background: var(--sd-content-solid);');
+    expect(supports).toContain('backdrop-filter: none;');
+  });
+});
+
+describe('2.6.5 品牌字标与画布 token', () => {
+  it('深色画布与 --sd-scene-base 同步为 #0a1220，浅色画布不变', () => {
+    expect(darkTokens.get('--sd-scene-base')).toBe('#0a1220');
+    expect(lightTokens.get('--color-bg')).toBe('#dbe8f2');
+    expect(lightTokens.get('--sd-scene-base')).toBe('#dbe8f2');
+  });
+
+  it('字标字号与渐变 token 两套主题齐全，深底品牌面有 data-tone 回指', () => {
+    expectAll(tokensCss, [
+      '--text-wordmark-xs: 13px;',
+      '--text-wordmark-sm: 14px;',
+      '--text-wordmark-md: 15px;',
+      '--text-wordmark-lg: 18px;',
+      '--text-wordmark-xl: 20px;',
+      '--text-wordmark-2xl: 30px;',
+      '--tracking-wordmark: -0.02em;',
+      '--sd-wordmark-dark-sub-from: #5ee7ff;',
+      '--sd-wordmark-dark-sub-to: #5c9cff;',
+      '--sd-wordmark-dark-deck-from: #5c9cff;',
+      '--sd-wordmark-dark-deck-to: #b49bff;',
+      '--sd-wordmark-light-sub-from: #00566a;',
+      '--sd-wordmark-light-sub-to: #1b46c8;',
+      '--sd-wordmark-light-deck-from: #1b46c8;',
+      '--sd-wordmark-light-deck-to: #5b21b6;',
+      "[data-tone='dark'] {",
+    ]);
+    expect(darkTokens.get('--sd-wordmark-sub-from')).toBe('var(--sd-wordmark-dark-sub-from)');
+    expect(darkTokens.get('--sd-wordmark-deck-to')).toBe('var(--sd-wordmark-dark-deck-to)');
+    expect(lightTokens.get('--sd-wordmark-sub-from')).toBe('var(--sd-wordmark-light-sub-from)');
+    expect(lightTokens.get('--sd-wordmark-deck-to')).toBe('var(--sd-wordmark-light-deck-to)');
+  });
+
+  it('首帧 index.html：标题/描述/应用名/图标/theme-color 同步为 subdeck 品牌', () => {
+    const html = readWeb('index.html');
+    expect(html).toContain('<title>subdeck</title>');
+    expect(html).toContain('<meta name="application-name" content="subdeck" />');
+    expect(html).toContain(
+      '<meta name="description" content="subdeck：自托管订阅聚合、规则与 AI 网关管理台。" />',
+    );
+    expect(html).toContain('<meta name="theme-color" content="#0a1220" />');
+    expect(html).toContain('<link rel="icon" type="image/svg+xml" href="%BASE_URL%favicon.svg"');
+    expect(html).toContain('src="%BASE_URL%favicon.svg"');
+    expect(html).toContain('正在启动 subdeck');
+    expect(html).not.toContain('boot-mark');
+    expect(html).not.toContain('订阅控制台');
+    expect(html).not.toContain('SUB-DECK');
   });
 });

@@ -8,7 +8,8 @@ import { useMe } from '@/hooks/use-data';
 import { readReturnHash } from '@/lib/return-hash';
 import { BootSplash } from '@/app/boot-splash';
 import { ThemeMenu } from '@/app/theme-menu';
-import { AuthFooter, AuthMark, AuthUnavailable } from './login-brand';
+import { BrandLogo, BrandWordmark } from '@/components/common/brand';
+import { AuthFooter, AuthUnavailable } from './login-brand';
 import { LoginPanel } from './login-forms';
 import { loginSchema, setupSchema, type LoginValues, type SetupValues } from './login-schemas';
 import { toPath, useAuthMutations } from './use-auth-mutations';
@@ -23,6 +24,13 @@ const DEV_LOGIN: LoginValues | null = import.meta.env.DEV
   : null;
 const EMPTY_LOGIN: LoginValues = { username: '', password: '' };
 
+/** 登录页不走 RouteEffects：挂载即固定窗口标题（初始化/登录模式同标题）。 */
+function useLoginTitle(): void {
+  useEffect(() => {
+    document.title = '登录 · subdeck';
+  }, []);
+}
+
 export default function LoginPage() {
   const me = useMe();
   const navigate = useNavigate();
@@ -30,6 +38,7 @@ export default function LoginPage() {
   const [setupMode, setSetupMode] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  useLoginTitle();
 
   const initialized = me.data?.initialized ?? true;
   const isSetup = setupMode || (!initialized && !me.data?.authenticated);
@@ -151,7 +160,7 @@ interface LoginScreenProps {
 const BRAND_FACTS = [
   { icon: 'server', title: '本地部署', detail: '单机运行，无外部依赖' },
   { icon: 'database', title: '数据只在服务器', detail: 'SQLite 保存在本机' },
-  { icon: 'tag', title: '当前版本', detail: 'SUB-DECK 自托管' },
+  { icon: 'tag', title: '当前版本', detail: 'subdeck 自托管' },
 ] as const;
 
 function BrandFact({ icon, title, detail }: (typeof BRAND_FACTS)[number]) {
@@ -181,17 +190,15 @@ function BrandPanel({ version }: { version: string }) {
   return (
     <aside
       data-testid="login-brand-panel"
+      data-tone="dark"
       className="relative hidden min-h-full w-full min-w-[380px] max-w-[720px] flex-col justify-between overflow-hidden border-r border-brand-accent/20 bg-brand-bg px-10 py-12 text-brand-text lg:flex xl:px-14"
     >
       <div aria-hidden className="sd-auth-grid absolute inset-0 opacity-70" />
       <div aria-hidden className="sd-auth-halo absolute inset-0 opacity-70" />
       <div className="relative z-10">
         <div className="flex items-center gap-3">
-          <AuthMark className="size-9 p-2" />
-          <div>
-            <p className="text-[28px] font-semibold leading-tight">订阅控制台</p>
-            <p className="font-mono text-hint tracking-label text-brand-text/70">SUB-DECK</p>
-          </div>
+          <BrandLogo size="lg" />
+          <BrandWordmark size="2xl" />
         </div>
         <p className="mt-10 max-w-[420px] text-body-lg text-brand-text/85">
           自托管订阅聚合与 AI 聚合管理台。
@@ -209,13 +216,13 @@ function BrandPanel({ version }: { version: string }) {
 
 function MobileBrandBar({ version }: { version: string }) {
   return (
-    <header className="relative z-10 flex min-h-14 items-center gap-3 border-b border-brand-accent/20 bg-brand-bg py-2 pl-4 pr-16 text-brand-text lg:hidden">
-      <AuthMark className="size-8 p-1.5" />
-      <div className="min-w-0">
-        <p className="truncate text-body font-semibold leading-tight">订阅控制台</p>
-        <p className="font-mono text-[10px] tracking-label text-brand-text/70">SUB-DECK</p>
-      </div>
-      <span className="ml-auto shrink-0 font-mono text-hint text-brand-text/60">
+    <header
+      data-tone="dark"
+      className="relative z-10 flex min-h-14 items-center gap-2.5 border-b border-brand-accent/20 bg-brand-bg py-2 pl-4 pr-16 text-brand-text lg:hidden"
+    >
+      <BrandLogo size="md" />
+      <BrandWordmark size="lg" />
+      <span className="ml-auto shrink-0 font-mono text-meta text-brand-text/60">
         v{version || '—'}
       </span>
     </header>

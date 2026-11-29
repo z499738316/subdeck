@@ -718,6 +718,98 @@ export async function expectNoPageOverflow(page: Page): Promise<void> {
   expect(overflow, '页面级横向溢出 应 <= 1px').toBeLessThanOrEqual(1);
 }
 
+export interface ContentFrameMetrics {
+  count: number;
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  width: number;
+  height: number;
+  /** 内容内缘（border box 去掉 border + padding）。 */
+  contentLeft: number;
+  contentRight: number;
+  contentTop: number;
+  contentBottom: number;
+  borderLeft: number;
+  borderTop: number;
+  paddingLeft: number;
+  paddingTop: number;
+  marginLeft: number;
+  marginBottom: number;
+  radius: number;
+  blur: string;
+  overflow: string;
+  maxWidth: string;
+  boxShadow: string;
+  background: string;
+  mainTop: number;
+  mainBottom: number;
+  mainOverflowY: string;
+  sidebarLeft: number | null;
+  sidebarTop: number | null;
+  sidebarBottom: number | null;
+  scrollWidth: number;
+  clientWidth: number;
+}
+
+/**
+ * 2.6.6 内容列框几何/材质：读 frame 的 border box、1px 边框与内边距换算的内容内缘，
+ * 同时读 main 的滚动属性、侧栏卡四边与页面级横向溢出。隐藏的侧栏返回 null。
+ */
+export async function readContentFrame(page: Page): Promise<ContentFrameMetrics> {
+  return page.evaluate(() => {
+    const frames = document.querySelectorAll<HTMLElement>('[data-testid="shell-content-frame"]');
+    const frame = frames[0];
+    if (!frame) throw new Error('缺少 shell-content-frame');
+    const rect = frame.getBoundingClientRect();
+    const style = getComputedStyle(frame);
+    const px = (value: string) => Number.parseFloat(value) || 0;
+    const borderLeft = px(style.borderLeftWidth);
+    const borderTop = px(style.borderTopWidth);
+    const paddingLeft = px(style.paddingLeft);
+    const paddingTop = px(style.paddingTop);
+    const main = document.querySelector('main');
+    const mainRect = main?.getBoundingClientRect();
+    const sidebar = document.querySelector<HTMLElement>('[data-testid="shell-sidebar"]');
+    const sidebarRect = sidebar?.getBoundingClientRect();
+    const sidebarVisible = Boolean(sidebarRect && sidebarRect.width > 0);
+    return {
+      count: frames.length,
+      left: rect.left,
+      right: rect.right,
+      top: rect.top,
+      bottom: rect.bottom,
+      width: rect.width,
+      height: rect.height,
+      contentLeft: rect.left + borderLeft + paddingLeft,
+      contentRight: rect.right - px(style.borderRightWidth) - px(style.paddingRight),
+      contentTop: rect.top + borderTop + paddingTop,
+      contentBottom: rect.bottom - px(style.borderBottomWidth) - px(style.paddingBottom),
+      borderLeft,
+      borderTop,
+      paddingLeft,
+      paddingTop,
+      marginLeft: px(style.marginLeft),
+      marginBottom: px(style.marginBottom),
+      radius: Number.parseFloat(style.borderTopLeftRadius),
+      blur: style.backdropFilter,
+      overflow: style.overflow,
+      maxWidth: style.maxWidth,
+      boxShadow: style.boxShadow,
+      background: style.backgroundColor,
+      mainTop: mainRect?.top ?? Number.NaN,
+      mainBottom: mainRect?.bottom ?? Number.NaN,
+      mainOverflowY: main ? getComputedStyle(main).overflowY : 'missing',
+      sidebarLeft: sidebarVisible ? (sidebarRect?.left ?? null) : null,
+      sidebarTop: sidebarVisible ? (sidebarRect?.top ?? null) : null,
+      sidebarBottom: sidebarVisible ? (sidebarRect?.bottom ?? null) : null,
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+    };
+  });
+}
+
 export function hashOfUrl(page: Page): Promise<string> {
   return page.evaluate(() => location.hash);
 }

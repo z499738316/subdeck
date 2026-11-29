@@ -99,7 +99,22 @@ async function assertHealthAndFrontend(base, entry, stylesheet) {
   assert.equal(page.status, 200);
   const html = await page.text();
   assert.match(html, /<div id="root"><\/div>/);
+  // 2.6.5 品牌：构建产物的浏览器层与静态首帧同步为 subdeck，无旧品牌残留。
+  assert.match(html, /<title>subdeck<\/title>/);
+  assert.match(html, /<meta name="application-name" content="subdeck" \/>/);
+  assert.match(html, /<meta name="description" content="subdeck：[^"]*" \/>/);
+  assert.match(html, /<meta name="theme-color" content="#0a1220" \/>/);
+  assert.match(html, /<link rel="icon" type="image\/svg\+xml" href="\/deck\/favicon\.svg"/);
+  assert.match(html, /src="\/deck\/favicon\.svg"/);
+  assert.match(html, /正在启动 subdeck/);
+  assert.doesNotMatch(html, /订阅控制台|SUB-DECK|Sub-Deck/);
+  assert.doesNotMatch(html, /boot-mark/);
   assert.match(page.headers.get('content-security-policy') || '', /script-src 'self'/);
+
+  const favicon = await fetch(`${base}/deck/favicon.svg`);
+  assert.equal(favicon.status, 200);
+  assert.match(favicon.headers.get('content-type') || '', /^image\/svg\+xml/);
+  assert.match(await favicon.text(), /viewBox="0 0 200 200"/);
 
   const script = await fetch(`${base}${entry}`);
   assert.equal(script.status, 200, entry);

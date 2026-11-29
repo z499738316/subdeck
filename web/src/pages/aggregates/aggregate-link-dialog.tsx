@@ -179,7 +179,7 @@ function SubstoreFormats({ aggregate, formats }: { aggregate: Aggregate; formats
   return (
     <div className="flex flex-col gap-3">
       <p className="text-body text-muted">
-        所有格式由订阅引擎原样输出，订阅控制台不额外注入规则或代理组。
+        所有格式由订阅引擎原样输出，subdeck 不额外注入规则或代理组。
         {aggregate.enabled ? '' : ' 当前聚合已停用，链接暂时不可用。'}
       </p>
       <SubstoreOptionToggles options={options} onChange={setOptions} />

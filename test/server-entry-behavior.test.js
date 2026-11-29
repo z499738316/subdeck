@@ -136,8 +136,15 @@ test('未登录访问管理 API 统一 401，未知 API 404', async () => {
 test('/deck 静态资源可访问且带 CSP，未命中路径回 404', async () => {
   const page = await request('/deck', { auth: false });
   assert.equal(page.response.status, 200);
-  assert.match(page.text, /订阅控制台/);
+  assert.match(page.text, /<title>subdeck<\/title>/);
   assert.match(page.text, /<div id="root"><\/div>/);
+  // 2.6.5 品牌：新 favicon 与静态首帧引用同一构建资产（200×200 卡片 logo）。
+  const favicon = await request('/deck/favicon.svg', { auth: false });
+  assert.equal(favicon.response.status, 200);
+  assert.match(favicon.response.headers.get('content-type') ?? '', /^image\/svg\+xml/);
+  assert.match(favicon.text, /viewBox="0 0 200 200"/);
+  assert.doesNotMatch(favicon.text, /viewBox="0 0 48 48"/);
+  assert.match(page.text, /src="\/deck\/favicon\.svg"/);
   const csp = page.response.headers.get('content-security-policy') || '';
   assert.match(csp, /frame-ancestors 'none'/);
   assert.match(csp, /default-src 'self'/);

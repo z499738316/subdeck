@@ -1,23 +1,72 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" role="img" aria-label="subdeck icon">
   <defs>
-    <linearGradient id="sd-bg" x1="6" y1="3" x2="42" y2="46" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#16294b"/><stop offset="1" stop-color="#070c16"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0A1220"/>
+      <stop offset="1" stop-color="#141B38"/>
     </linearGradient>
-    <linearGradient id="sd-top" x1="10" y1="10" x2="38" y2="25" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#a9e7ff"/><stop offset=".55" stop-color="#5fa7ff"/><stop offset="1" stop-color="#3d7bf0"/>
+    <linearGradient id="front" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#123A66"/>
+      <stop offset="1" stop-color="#0A1B33"/>
     </linearGradient>
-    <linearGradient id="sd-mid" x1="9" y1="14" x2="39" y2="30" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#4f8ef5"/><stop offset="1" stop-color="#2b55b8"/>
+    <linearGradient id="thumb" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#26D9FF"/>
+      <stop offset="0.55" stop-color="#3E7BFF"/>
+      <stop offset="1" stop-color="#7C5CFF"/>
     </linearGradient>
-    <linearGradient id="sd-bottom" x1="8" y1="19" x2="40" y2="36" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#2c55a8"/><stop offset="1" stop-color="#162f63"/>
+    <linearGradient id="ear" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#26D9FF"/>
+      <stop offset="1" stop-color="#7C5CFF"/>
     </linearGradient>
+    <pattern id="back" width="10" height="10" patternUnits="userSpaceOnUse">
+      <rect width="10" height="10" fill="#0E2440"/>
+      <path d="M5 1.5 L8.5 5 L5 8.5 L1.5 5 Z" fill="none"
+            stroke="#5EE7FF" stroke-opacity="0.16" stroke-width="0.8"/>
+    </pattern>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="7" stdDeviation="9" flood-color="#000" flood-opacity="0.5"/>
+    </filter>
   </defs>
-  <rect x="1" y="1" width="46" height="46" rx="13" fill="url(#sd-bg)" stroke="#2a4468"/>
-  <path d="M24 38 41 28.5 24 19 7 28.5Z" fill="url(#sd-bottom)"/>
-  <path d="M24 33 41 23.5 24 14 7 23.5Z" fill="url(#sd-mid)"/>
-  <path d="M24 28 41 18.5 24 9 7 18.5Z" fill="url(#sd-top)"/>
-  <path d="M24 28 41 18.5 24 9 7 18.5Z" stroke="#c9efff" stroke-opacity=".35" stroke-width=".8"/>
-  <circle cx="24" cy="18.5" r="4.2" fill="#081120" fill-opacity=".72"/>
-  <circle cx="24" cy="18.5" r="1.5" fill="#eaf7ff"/>
+
+  <rect width="200" height="200" rx="44" fill="url(#bg)"/>
+
+  <!-- 后两张牌：只露左上窄边 -->
+  <g transform="rotate(-18 100 100)">
+    <rect x="42" y="26" width="128" height="148" rx="20"
+          fill="url(#back)" stroke="#5EE7FF" stroke-opacity="0.16" stroke-width="1"/>
+  </g>
+  <g transform="rotate(-9 100 100)">
+    <rect x="38" y="22" width="128" height="148" rx="20"
+          fill="url(#back)" stroke="#5EE7FF" stroke-opacity="0.30" stroke-width="1"/>
+  </g>
+
+  <!-- 前牌：大、端正、内容占满，右下折角 -->
+  <g filter="url(#shadow)">
+    <path d="M48 26 H152 Q164 26 164 38 V146 L136 174 H48 Q36 174 36 162 V38 Q36 26 48 26 Z"
+          fill="url(#front)" stroke="#5EE7FF" stroke-opacity="0.7" stroke-width="1.5"/>
+
+    <!-- 内框 -->
+    <path d="M52 34 H148 Q156 34 156 42 V142 L132 166 H52 Q44 166 44 158 V42 Q44 34 52 34 Z"
+          fill="none" stroke="#5EE7FF" stroke-opacity="0.10" stroke-width="1"/>
+
+    <!-- 缩略图：100×52，接近满宽 -->
+    <rect x="50" y="42" width="100" height="52" rx="8" fill="url(#thumb)"/>
+    <rect x="50" y="42" width="100" height="52" rx="8" fill="none"
+          stroke="#E6FFFF" stroke-opacity="0.35" stroke-width="1"/>
+    <!-- 播放三角：24×20 -->
+    <path d="M90 58 L114 68 L90 78 Z" fill="#FFFFFF" opacity="0.92"/>
+
+    <!-- 标题：92×12 -->
+    <rect x="50" y="106" width="92" height="12" rx="6" fill="#B7FFFF" opacity="0.93"/>
+    <!-- 摘要两行：78×9 / 56×9 -->
+    <rect x="50" y="126" width="78" height="9" rx="4.5" fill="#5EE7FF" opacity="0.48"/>
+    <rect x="50" y="140" width="56" height="9" rx="4.5" fill="#5EE7FF" opacity="0.34"/>
+
+    <!-- 折角 -->
+    <path d="M136 174 L164 146 L136 146 Z" fill="url(#ear)" filter="url(#glow)"/>
+    <path d="M136 174 L164 146" stroke="#FFFFFF" stroke-opacity="0.5" stroke-width="1"/>
+  </g>
 </svg>

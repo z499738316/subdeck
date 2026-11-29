@@ -264,7 +264,7 @@ function TrafficDataView({ data }: { data: TrafficData }) {
       <TrafficBreakdowns data={data} />
       <TargetTable targets={data.targets} />
       <p className="text-meta text-muted">
-        只统计公开入口，不含订阅控制台操作；AI Token 请看「AI 消耗」。
+        只统计公开入口，不含 subdeck 操作；AI Token 请看「AI 消耗」。
       </p>
     </div>
   );

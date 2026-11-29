@@ -293,7 +293,7 @@ function syncDynamicRoutes(): void {
 async function assertRouteBasics(page: Page, route: RouteCase): Promise<void> {
   await expect(page.getByTestId(route.pageTestId)).toBeVisible();
   await expect(page).toHaveURL(new RegExp(route.expectedHash.replace(/[?]/g, '\\?')));
-  await expect(page).toHaveTitle(new RegExp(`${route.titleLabel} · 订阅控制台`));
+  await expect(page).toHaveTitle(new RegExp(`${route.titleLabel} · subdeck`));
   const h1Count = await page.locator('main h1, h1').count();
   expect(h1Count, '每页恰好一个 h1').toBe(1);
   if (route.navKey) {
@@ -333,7 +333,7 @@ test.describe('路由矩阵', () => {
     await page.getByRole('button', { name: '登录', exact: true }).click();
     await expect(page).toHaveURL(/#\/settings/);
     await expect(page.getByTestId('page-settings')).toBeVisible();
-    await expect(page).toHaveTitle(/订阅控制台/);
+    await expect(page).toHaveTitle(/subdeck/);
   });
 
   for (const route of routeCases) {
@@ -394,7 +394,7 @@ test.describe('路由矩阵 · 回落与 canonical', () => {
     // 2.4.0 起 MCP 聚合并入 #/aggregates?kind=mcp，旧列表路由按未知路由处理。
     await expect(page.getByTestId('page-resources')).toBeVisible();
     expect(await page.evaluate(() => location.hash)).toBe('#/');
-    await expect(page).toHaveTitle(/资源 · 订阅控制台/);
+    await expect(page).toHaveTitle(/资源 · subdeck/);
   });
 
   test('聚合非法 kind 静默 canonical 回默认列表', async ({ page }) => {

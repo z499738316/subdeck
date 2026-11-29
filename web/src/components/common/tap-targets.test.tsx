@@ -48,14 +48,15 @@ describe('图表“数据表”按钮', () => {
 });
 
 describe('调用点命中区（源码契约）', () => {
-  it('移动顶栏品牌链接：<900 链接本身 ≥ --tap-min，焦点环在内层品牌标', () => {
-    // 2.6.0：品牌标抽到 shell-sidebar 的 BrandMark，命中区仍应落在链接本身、焦点环画在内层。
+  it('移动顶栏品牌链接：<900 链接本身 ≥ --tap-min，焦点环直接画在 40×40 链接上', () => {
+    // 2.6.5：品牌标改为共享 BrandLogo；不再用 group/hit 内层环，命中区与焦点环都在链接自身。
     const source = readWeb('src/app/shell-topbars.tsx');
-    expect(source).toContain('<BrandMark size="sm"');
+    expect(source).toContain('<BrandLogo size="sm"');
     expect(source).toContain('max-lg:min-h-[var(--tap-min)]');
-    expect(source).toContain('group/hit');
-    const brandSource = readWeb('src/app/shell-sidebar.tsx');
-    expect(brandSource).toContain(INNER_RING);
+    expect(source).toContain('max-lg:w-[var(--tap-min)]');
+    expect(source).toContain('rounded-sm');
+    expect(source).not.toContain('group/hit');
+    expect(source).not.toContain('focus-visible:outline-none');
   });
 
   it('聚合页文字按钮：按一行行高等量负 margin 抵消', () => {
