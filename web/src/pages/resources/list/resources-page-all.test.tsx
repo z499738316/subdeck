@@ -375,3 +375,32 @@ describe('「全部」列表·跳转型创建与内联状态', () => {
     expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument();
   });
 });
+
+describe('「全部」列表·R6 AI 卡密钥不外露', () => {
+  beforeEach(resetDefaults);
+
+  it('AI 卡在 baseUrl 带 ?key=SECRET 时 HTML/title/aria-label 都不带出密钥', async () => {
+    const secretResource = {
+      ...aiResource,
+      id: 22,
+      slug: 'ai-secret',
+      name: 'AI 密钥卡',
+      ai: { ...aiResource.ai, baseUrl: 'https://api.example.test/v1?key=SECRET' },
+    };
+    apiMocks.resources.mockResolvedValue({ items: [secretResource] });
+    renderWithProviders(<ResourcesPage />, { route: '/' });
+    const card = await screen.findByTestId('ai-cluster-card-22');
+    expect(card.textContent).toContain('api.example.test/v1');
+    expect(card.textContent).not.toContain('key=');
+    expect(card.innerHTML).not.toContain('SECRET');
+    const titles = Array.from(card.querySelectorAll('[title]')).map((node) =>
+      node.getAttribute('title'),
+    );
+    expect(titles.length).toBeGreaterThan(0);
+    for (const title of titles) expect(title).not.toContain('SECRET');
+    const labels = Array.from(card.querySelectorAll('[aria-label]')).map((node) =>
+      node.getAttribute('aria-label'),
+    );
+    for (const label of labels) expect(label).not.toContain('SECRET');
+  });
+});

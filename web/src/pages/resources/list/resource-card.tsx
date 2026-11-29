@@ -38,8 +38,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import type { Resource } from '@/lib/api-types';
+import { clusterBaseHost } from '@/lib/ai-cluster';
 import {
-  aiDisplayPath,
   aiModelTypeLabel,
   formatResourceStats,
   resourceFacts,
@@ -200,9 +200,10 @@ function resourceCardActions({
 }
 
 function cardSubtitle(resource: Resource): { text: string; title: string } {
+  // R6：卡片路径只显示 base host（host+path，无 query），不带完整 baseUrl。
   if (resource.kind === 'ai_model') {
-    const path = aiDisplayPath(resource);
-    return { text: path, title: path };
+    const host = clusterBaseHost(resource.ai);
+    return { text: host, title: host };
   }
   const text = resourceSubtitle(resource);
   return { text, title: text };

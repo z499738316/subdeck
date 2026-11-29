@@ -1,9 +1,12 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import {
   createMemoryRouter,
   RouterProvider,
+  useLocation,
   useNavigationType,
   type InitialEntry,
 } from 'react-router-dom';
@@ -21,6 +24,8 @@ const apiMocks = vi.hoisted(() => ({
   updateResource: vi.fn(),
   testAiResource: vi.fn(),
   fetchAiModels: vi.fn(),
+  deleteResource: vi.fn(),
+  duplicateResource: vi.fn(),
 }));
 
 const toastMocks = vi.hoisted(() => ({
@@ -236,6 +241,16 @@ function ListProbe() {
   );
 }
 
+/** 路由探针：副本编辑器收到的 location.state（应只带列表来路）。 */
+function CopyProbe() {
+  const location = useLocation();
+  return (
+    <div data-testid="copy-destination" data-navigation-type={useNavigationType()}>
+      {JSON.stringify(location.state ?? null)}
+    </div>
+  );
+}
+
 async function renderPage(
   resource: ResourceDetail = fixture(),
   initialEntry: InitialEntry | InitialEntry[] = '/',
@@ -259,6 +274,7 @@ async function renderPage(
         ),
       },
       { path: '/ai-models', element: <ListProbe /> },
+      { path: '/r/:id', element: <CopyProbe /> },
     ],
     {
       initialEntries: entries,
@@ -387,6 +403,8 @@ beforeEach(() => {
   apiMocks.deleteResourceUpstreamKey.mockResolvedValue({ deleted: true });
   apiMocks.reorderResourceUpstreamKeys.mockResolvedValue({ keys: [] });
   apiMocks.updateResource.mockResolvedValue({ resource: fixture(), warnings: [] });
+  apiMocks.deleteResource.mockResolvedValue({ ok: true });
+  apiMocks.duplicateResource.mockResolvedValue({ resource: { ...fixture(), id: 99 } });
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -461,6 +479,55 @@ describe('统一编辑器壳·设置与返回', () => {
       '[data-testid="list-destination"]',
     );
     expect(list?.getAttribute('data-navigation-type')).toBe('POP');
+  });
+});
+
+describe('集群删除/副本导航不被残留守卫拦截（R2）', () => {
+  it('脏表单删除后落 /ai-models，不出现未保存守卫', async () => {
+    const user = userEvent.setup();
+    const router = await renderPage();
+    // 切换启用开关让 RHF 变为 dirty。
+    await click(element('cluster-enabled'));
+    expect(element('editor-dirty').textContent).toBe('dirty');
+
+    await user.click(element('action-cluster-more'));
+    await user.click(await screen.findByRole('menuitem', { name: '删除模型' }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('checkbox'));
+    await user.click(within(dialog).getByRole('button', { name: '删除 AI 模型' }));
+    await waitFor(() => Boolean(query('list-destination')), '删除后回 AI 模型列表');
+    expect(apiMocks.deleteResource).toHaveBeenCalledWith(2);
+    expect(router.state.location.pathname).toBe('/ai-models');
+    expect(query('list-destination')?.getAttribute('data-navigation-type')).toBe('REPLACE');
+    expect(container.ownerDocument.body.textContent).not.toContain('有未保存的修改');
+  });
+
+  it('脏表单创建副本后打开副本编辑器，带回原来路且不出现守卫', async () => {
+    const user = userEvent.setup();
+    const router = await renderPage(
+      fixture(),
+      [
+        '/ai-models?q=demo',
+        { pathname: '/', state: { from: { pathname: '/ai-models', search: '?q=demo' } } },
+      ],
+      1,
+    );
+    await click(element('cluster-enabled'));
+    expect(element('editor-dirty').textContent).toBe('dirty');
+
+    await user.click(element('action-cluster-more'));
+    await user.click(await screen.findByRole('menuitem', { name: '创建模型副本' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('创建后将打开副本编辑器');
+    await user.click(within(dialog).getByRole('button', { name: '创建副本' }));
+
+    await waitFor(() => Boolean(query('copy-destination')), '打开副本编辑器');
+    expect(apiMocks.duplicateResource).toHaveBeenCalledWith(2);
+    expect(router.state.location.pathname).toBe('/r/99');
+    expect(JSON.parse(query('copy-destination')?.textContent ?? 'null')).toEqual({
+      from: { pathname: '/ai-models', search: '?q=demo' },
+    });
+    expect(container.ownerDocument.body.textContent).not.toContain('有未保存的修改');
   });
 });
 

@@ -2,8 +2,8 @@
  * AI 集群编辑器页壳：统一 ResourceEditorShell（页头 + 消息 + 三分区导航）。
  * 保存只在页头；保存错误/冲突在页头下消息区；所有编辑共用同一份 RHF 草稿。
  */
-import { useState, type ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Cpu, Copy, History, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
 import { DirtyGuardDialog } from '@/components/common/dirty-guard-dialog';
 import { FormErrorSummary } from '@/components/common/form-error-summary';
@@ -301,9 +301,44 @@ function editorSections(
 
 type ClusterDialog = 'history' | 'duplicate' | 'delete' | 'reload';
 
+interface ClusterRedirect {
+  path: string;
+  state?: { from: unknown };
+}
+
+/**
+ * 删除/副本成功后的离开导航（R2）：先 resetAll() 清掉本地 dirty，等守卫不再拦截再 REPLACE 跳转，
+ * 与资源编辑器 `use-editor-navigation.ts` 同口径；返回按钮不走这里。
+ */
+function useClusterRedirect(dirty: boolean, resetAll: () => void) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  // 只把列表页写入的 state.from 原样带到副本编辑器（R3：不新增任何来路数据）。
+  const originState = useMemo(() => {
+    const from = (location.state as { from?: unknown } | null)?.from;
+    return from ? { from } : undefined;
+  }, [location.state]);
+  const [redirect, setRedirect] = useState<ClusterRedirect | null>(null);
+  useEffect(() => {
+    if (!redirect || dirty) return;
+    navigate(redirect.path, {
+      replace: true,
+      ...(redirect.state ? { state: redirect.state } : {}),
+    });
+    setRedirect(null);
+  }, [dirty, navigate, redirect]);
+  const go = (path: string, state?: { from: unknown }) => {
+    resetAll();
+    setRedirect({ path, state });
+  };
+  return { go, originState };
+}
+
 interface ClusterOverlaysProps {
   editor: ClusterEditor;
   reload: () => Promise<unknown>;
+  onDeleted: () => void;
+  onDuplicated: (id: number | string) => void;
   dialog: ClusterDialog | null;
   setDialog: (dialog: ClusterDialog | null) => void;
   deleteIndex: number | null;
@@ -314,14 +349,13 @@ interface ClusterOverlaysProps {
 function ClusterOverlays({
   editor,
   reload,
+  onDeleted,
+  onDuplicated,
   dialog,
   setDialog,
   deleteIndex,
   setDeleteIndex,
 }: ClusterOverlaysProps) {
-  const navigate = useNavigate();
-  // 删除后回 AI 模型类型页顶部（REPLACE，编辑页不留在历史里）。
-  const onDeleted = () => navigate('/ai-models', { replace: true });
   const open = (name: ClusterDialog) => dialog === name;
   const onOpenChange = (name: ClusterDialog) => (value: boolean) => setDialog(value ? name : null);
   return (
@@ -342,7 +376,7 @@ function ClusterOverlays({
       <ClusterLifecycleDialogs
         editor={editor}
         reload={reload}
-        onDeleted={onDeleted}
+        onDuplicated={onDuplicated}
         historyOpen={open('history')}
         setHistoryOpen={onOpenChange('history')}
         duplicateOpen={open('duplicate')}
@@ -364,6 +398,8 @@ function ClusterOverlays({
 
 export default function AiClusterEditorPage({ resource, reload }: ResourceEditorPageProps) {
   const editor = useClusterEditor(resource, reload);
+  // 必须在 useDirtyGuard 之后声明：同一次提交里守卫先拿到最新 dirty，再执行离开导航（R2）。
+  const { go, originState } = useClusterRedirect(editor.dirty, editor.resetAll);
   const [deleteIndex, setDeleteIndex] = useState<number | null>(null);
   const [dialog, setDialog] = useState<ClusterDialog | null>(null);
   return (
@@ -396,6 +432,10 @@ export default function AiClusterEditorPage({ resource, reload }: ResourceEditor
       <ClusterOverlays
         editor={editor}
         reload={reload}
+        // 删除后回 AI 模型类型页顶部（REPLACE，编辑页不留在历史里），不被残留 dirty 守卫拦住。
+        onDeleted={() => go('/ai-models')}
+        // 副本编辑器带原来路，返回可回同一列表（与「创建后将打开副本编辑器」文案一致）。
+        onDuplicated={(id) => go(`/r/${id}`, originState)}
         dialog={dialog}
         setDialog={setDialog}
         deleteIndex={deleteIndex}

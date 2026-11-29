@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   createMemoryRouter,
@@ -253,5 +253,35 @@ describe('代理订阅编辑页返回', () => {
     expect(router.state.location.pathname).toBe('/subscriptions');
     // 来路被白名单拒绝后不 POP（否则会回到不可信的上一条），按无来路 REPLACE 回静态 fallback。
     expect(list).toHaveAttribute('data-navigation-type', 'REPLACE');
+  });
+});
+
+describe('代理订阅编辑页一次性链接返回守卫', () => {
+  it('一次性链接未复制时点返回：先出现一次性链接警告，确认后才离开', async () => {
+    const user = userEvent.setup();
+    apiMocks.createSubscription.mockResolvedValue({
+      subscription: { name: 'new-sub' },
+      oneTimeLink: 'https://deck.example.com/sub/new-sub?token=one-time',
+    });
+    const router = renderPage('/subscriptions/new');
+    await screen.findByTestId('page-subscription');
+    await user.type(visibleNameInput(), 'new-sub');
+    await user.click(screen.getByRole('tab', { name: '来源' }));
+    await user.type(screen.getByLabelText(/订阅地址/), 'https://example.com/sub');
+    await user.click(screen.getByTestId('action-save-subscription'));
+    expect(await screen.findByText('一次性订阅链接')).toBeInTheDocument();
+
+    // 保存后分区 URL 收敛触发的内部导航也会被一次性链接守卫拦下；先选择留下，再单独验证返回按钮。
+    const autoGuard = await screen.findByRole('alertdialog');
+    expect(autoGuard.textContent).toContain('一次性链接尚未复制，确定离开？');
+    await user.click(within(autoGuard).getByRole('button', { name: '取消' }));
+    expect(router.state.location.pathname).toBe('/subscriptions/new');
+
+    await user.click(screen.getByTestId('action-back'));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('一次性链接尚未复制，确定离开？');
+    expect(router.state.location.pathname).toBe('/subscriptions/new');
+    await user.click(within(dialog).getByRole('button', { name: '仍然离开' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/subscriptions'));
   });
 });

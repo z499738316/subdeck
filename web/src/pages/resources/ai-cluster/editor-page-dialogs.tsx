@@ -38,7 +38,7 @@ function DeleteModelConfirm({
 export function ClusterLifecycleDialogs({
   editor,
   reload,
-  onDeleted,
+  onDuplicated,
   historyOpen,
   setHistoryOpen,
   duplicateOpen,
@@ -48,7 +48,8 @@ export function ClusterLifecycleDialogs({
 }: {
   editor: ClusterEditor;
   reload: () => Promise<unknown>;
-  onDeleted: () => void;
+  /** 副本创建成功后打开副本编辑器（带回原来路）。 */
+  onDuplicated: (id: number | string) => void;
   historyOpen: boolean;
   setHistoryOpen: (open: boolean) => void;
   duplicateOpen: boolean;
@@ -85,7 +86,7 @@ export function ClusterLifecycleDialogs({
         open={duplicateOpen}
         onOpenChange={setDuplicateOpen}
         resourceId={editor.resource.id}
-        onDuplicated={onDeleted}
+        onDuplicated={onDuplicated}
       />
     </>
   );

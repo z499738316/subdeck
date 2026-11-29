@@ -236,7 +236,6 @@ export function AiClusterCard({
   style?: CSSProperties;
 }) {
   const host = clusterBaseHost(resource.ai);
-  const baseUrl = String(resource.ai?.baseUrl ?? '').trim();
   const backState = useListBackState();
   return (
     <CardShell
@@ -251,7 +250,6 @@ export function AiClusterCard({
         icon={<IconPod kind="ai" size={40} icon={Cpu} />}
         title={resource.name}
         path={host}
-        pathTitle={baseUrl || '未填写接口地址'}
       />
       <ClusterCardDesc resource={resource} query={query} />
       <ClusterFacts resource={resource} />

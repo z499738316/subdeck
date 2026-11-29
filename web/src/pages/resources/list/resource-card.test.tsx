@@ -141,10 +141,25 @@ describe('ResourceCard 不再提供资源发布操作', () => {
     expect(document.body.textContent).not.toContain('/raw/demo-deck.txt');
   });
 
-  it('AI 卡路径槽仍显示上游接口地址（不是公开链接）', () => {
-    renderCard(aiResource);
-    expect(screen.getByText('https://api.example.com/v1/messages')).not.toBeNull();
+  it('AI 卡路径槽只显示 base host（host+path、无 query），不是公开链接', () => {
+    const first = renderCard(aiResource);
+    const path = screen.getByTitle('api.example.com');
+    expect(path.textContent).toBe('api.example.com');
     expect(screen.queryByText('公开链接请在聚合中创建')).toBeNull();
+    first.unmount();
+
+    // R6：完整 baseUrl 的 query（?key=SECRET）不得进入卡片文本或 title。
+    const secret = aiWith({ baseUrl: 'https://api.example.test/v1?key=SECRET' });
+    renderCard(secret);
+    const card = screen.getByTestId('card-ai_model-202');
+    expect(card.textContent).toContain('api.example.test/v1');
+    expect(card.textContent).not.toContain('key=');
+    expect(card.innerHTML).not.toContain('SECRET');
+    const titles = Array.from(card.querySelectorAll('[title]')).map((node) =>
+      node.getAttribute('title'),
+    );
+    expect(titles.length).toBeGreaterThan(0);
+    for (const title of titles) expect(title).not.toContain('SECRET');
   });
 });
 

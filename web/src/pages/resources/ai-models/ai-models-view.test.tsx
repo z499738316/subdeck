@@ -385,7 +385,7 @@ describe('AiModelsView · AI 模型卡片', () => {
     expect(card.textContent).toContain('向量');
     expect(card.textContent).toContain('密钥已配置');
     expect(card.textContent).toContain('更新');
-    // 统一 6 槽位 + CardIdentity（标题 h2、路径 title 给完整 baseUrl）。
+    // 统一 6 槽位 + CardIdentity（标题 h2；路径 title 只给 host+path，不带完整 baseUrl）。
     expect(
       Array.from(card.children)
         .filter((node) => node.hasAttribute('data-slot'))
@@ -396,7 +396,7 @@ describe('AiModelsView · AI 模型卡片', () => {
     expect(heading).toHaveAttribute('title', 'demo-cluster');
     expect(card.querySelector('[data-slot="identity"] p')).toHaveAttribute(
       'title',
-      'https://api.example.com/v1',
+      'api.example.com/v1',
     );
     expect(card.querySelector('[data-testid="icon-pod-ai"]')).toHaveClass('size-10');
     // 去「已」：状态 chip 为「启用」。
@@ -657,5 +657,38 @@ describe('AiModelsView · 0 模型 AI 模型与卡片 footer', () => {
     expect(remove.getAttribute('aria-label')).toBe('删除模型 demo-cluster');
     expect(remove.getAttribute('aria-label')).not.toContain('删除集群');
     expect(remove.textContent).toBe('');
+  });
+});
+
+describe('AiModelsView · R6 卡片密钥', () => {
+  it('baseUrl 带 ?key=SECRET 时卡片内 HTML/title/aria-label 都不带出密钥', async () => {
+    const secretCluster = resource({
+      id: 21,
+      slug: 'secret-cluster',
+      name: '密钥集群',
+      ai: ai({
+        baseUrl: 'https://api.example.test/v1?key=SECRET',
+        hasKey: true,
+        models: [chatRow],
+      }),
+    });
+    await renderView({
+      resources: [secretCluster],
+      counts: { all: 1, rules: '—', ai_model: 1, subscriptions: 0, mcp: 0, raw: 0 },
+    });
+    const card = element('ai-cluster-card-21');
+    // 可见路径与 title 只到 host+path，不含 query。
+    expect(card.textContent).toContain('api.example.test/v1');
+    expect(card.textContent).not.toContain('key=');
+    expect(card.innerHTML).not.toContain('SECRET');
+    const titles = Array.from(card.querySelectorAll('[title]')).map((node) =>
+      node.getAttribute('title'),
+    );
+    expect(titles.length).toBeGreaterThan(0);
+    for (const title of titles) expect(title).not.toContain('SECRET');
+    const labels = Array.from(card.querySelectorAll('[aria-label]')).map((node) =>
+      node.getAttribute('aria-label'),
+    );
+    for (const label of labels) expect(label).not.toContain('SECRET');
   });
 });

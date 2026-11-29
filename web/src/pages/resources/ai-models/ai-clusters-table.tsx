@@ -79,27 +79,27 @@ function clusterNameColumn(): ClusterColumn {
   return {
     header: '名称',
     meta: { mobileLabel: '名称', className: 'w-[26%]', skeleton: 'two-line' },
-    cell: ({ row }) => (
-      <div className="flex min-w-0 items-center gap-2.5 py-1">
-        <IconPod kind="ai" size={28} icon={Cpu} />
-        <div className="flex min-w-0 flex-col justify-center">
-          <Link
-            to={`/r/${row.original.id}`}
-            className="block truncate text-body font-medium text-text hover:text-accent"
-            title={row.original.name}
-            data-testid={`cluster-link-${row.original.id}`}
-          >
-            {row.original.name}
-          </Link>
-          <span
-            className="truncate font-mono text-meta text-muted"
-            title={String(row.original.ai?.baseUrl ?? '') || '未填写接口地址'}
-          >
-            {clusterBaseHost(row.original.ai)}
-          </span>
+    cell: ({ row }) => {
+      const host = clusterBaseHost(row.original.ai);
+      return (
+        <div className="flex min-w-0 items-center gap-2.5 py-1">
+          <IconPod kind="ai" size={28} icon={Cpu} />
+          <div className="flex min-w-0 flex-col justify-center">
+            <Link
+              to={`/r/${row.original.id}`}
+              className="block truncate text-body font-medium text-text hover:text-accent"
+              title={row.original.name}
+              data-testid={`cluster-link-${row.original.id}`}
+            >
+              {row.original.name}
+            </Link>
+            <span className="truncate font-mono text-meta text-muted" title={host}>
+              {host}
+            </span>
+          </div>
         </div>
-      </div>
-    ),
+      );
+    },
   };
 }
 
