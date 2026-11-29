@@ -3,7 +3,7 @@ import type { JsonObject } from '@/lib/api-types';
 const STEP_ERROR_LABELS: Record<string, string> = {
   timeout: '超时',
   rate_limited: '限流',
-  tool_disabled: '已禁用',
+  tool_disabled: '禁用',
   unsupported_rule: '不支持',
   unsupported_type: '不支持',
   unsupported_spider: '不支持',

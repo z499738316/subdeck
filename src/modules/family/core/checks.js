@@ -42,7 +42,7 @@ async function checkServiceRow(row) {
 export async function checkFamilyService(id) {
   const row = getFamilyServiceRow(id);
   if (!row) throw new HttpError(404, '家庭服务不存在');
-  if (!row.enabled) throw new HttpError(400, '家庭服务已停用，请先启用');
+  if (!row.enabled) throw new HttpError(400, '家庭服务停用，请先启用');
   return checkServiceRow(row);
 }
 

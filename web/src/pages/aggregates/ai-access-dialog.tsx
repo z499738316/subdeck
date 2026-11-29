@@ -360,9 +360,7 @@ export function AiAccessDialog({
         <DialogBody className="flex flex-col gap-4">
           {aggregate && data ? (
             <>
-              {!aggregate.enabled ? (
-                <Alert tone="warn">聚合已停用，公开地址返回 404。</Alert>
-              ) : null}
+              {!aggregate.enabled ? <Alert tone="warn">聚合停用，公开地址返回 404。</Alert> : null}
               <AddressSection aggregate={aggregate} />
               <ModelSection data={data} state={resourcesState} disabled={!aggregate.enabled} />
               <section className="flex flex-col gap-2">

@@ -60,7 +60,7 @@ export function SubscriptionEditorStatus({ enabled }: { enabled: boolean }) {
   return (
     <StatusLamp
       status={statusFromString(enabled ? 'enabled' : 'disabled')}
-      label={enabled ? '已启用' : '已停用'}
+      label={enabled ? '启用' : '停用'}
     />
   );
 }

@@ -14,10 +14,8 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import type { ResourceDetail } from '@/lib/api-types';
-import { api } from '@/lib/api';
-import { errorMessage } from '@/lib/errors';
-import { toast } from '@/lib/toast';
 import { validateEditorForm, type EditorFieldErrors, type EditorForm } from './editor-schema';
+import type { SourceSync } from './hooks/use-source-sync';
 import { RuleShapeFields } from './rule-shape-fields';
 import { SwitchRow } from './settings-switch-row';
 
@@ -30,7 +28,8 @@ export interface ResourceSettingsDialogProps {
   submitError: string | null;
   fieldErrors: EditorFieldErrors;
   onSubmit: (patch: Partial<EditorForm>) => Promise<boolean>;
-  onSynced: () => Promise<unknown>;
+  /** 与编辑器工具栏共用同一份同步状态（确认弹窗、进行中与错误）。 */
+  sync: SourceSync;
 }
 
 function useSettingsDialogState(props: ResourceSettingsDialogProps) {
@@ -58,45 +57,57 @@ function useSettingsDialogState(props: ResourceSettingsDialogProps) {
 export function ResourceSettingsDialog(props: ResourceSettingsDialogProps) {
   const state = useSettingsDialogState(props);
   return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent size="lg" className="max-w-[840px]" data-testid="dialog-resource-settings">
-        <form
-          onSubmit={(event) => void state.submit(event)}
-          className="flex min-h-0 flex-1 flex-col"
-        >
-          <DialogHeader>
-            <DialogTitle>资源设置</DialogTitle>
-            <DialogDescription>保存设置会同时保存编辑区内容。</DialogDescription>
-          </DialogHeader>
-          <DialogBody className="flex flex-col gap-5">
-            <SettingsBasics local={state.local} errors={state.errors} update={state.update} />
-            <SettingsSource
-              resource={props.resource}
-              local={state.local}
-              errors={state.errors}
-              update={state.update}
-              onSynced={props.onSynced}
-            />
-            {props.submitError ? (
-              <p
-                role="alert"
-                className="rounded-sm border border-danger/40 bg-danger-soft px-3 py-2 text-body text-danger"
-              >
-                {props.submitError}
-              </p>
-            ) : null}
-          </DialogBody>
-          <DialogFooter>
-            <Button variant="secondary" onClick={() => props.onOpenChange(false)}>
-              取消
-            </Button>
-            <Button type="submit" variant="primary" loading={props.saving}>
-              保存设置
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <>
+      <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+        <DialogContent size="lg" className="max-w-[840px]" data-testid="dialog-resource-settings">
+          <form
+            onSubmit={(event) => void state.submit(event)}
+            className="flex min-h-0 flex-1 flex-col"
+          >
+            <DialogHeader>
+              <DialogTitle>资源设置</DialogTitle>
+              <DialogDescription>保存设置会同时保存编辑区内容。</DialogDescription>
+            </DialogHeader>
+            <DialogBody className="flex flex-col gap-5">
+              <SettingsBasics local={state.local} errors={state.errors} update={state.update} />
+              <SettingsSource
+                resource={props.resource}
+                local={state.local}
+                errors={state.errors}
+                update={state.update}
+                sync={props.sync}
+              />
+              {props.submitError ? (
+                <p
+                  role="alert"
+                  className="rounded-sm border border-danger/40 bg-danger-soft px-3 py-2 text-body text-danger"
+                >
+                  {props.submitError}
+                </p>
+              ) : null}
+            </DialogBody>
+            <DialogFooter>
+              <Button variant="secondary" onClick={() => props.onOpenChange(false)}>
+                取消
+              </Button>
+              <Button type="submit" variant="primary" loading={props.saving}>
+                保存设置
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+      {/* 确认弹窗与工具栏共享：放在设置弹窗外，设置关闭时也能从工具栏触发。 */}
+      <ConfirmDialog
+        open={props.sync.confirmOpen}
+        onOpenChange={props.sync.setConfirmOpen}
+        title="立即从来源同步？"
+        description="会用来源内容覆盖当前编辑内容并生成新版本；未保存修改会丢失。"
+        tone="danger"
+        confirmLabel="开始同步"
+        onConfirm={props.sync.run}
+      />
+    </>
   );
 }
 
@@ -151,15 +162,14 @@ function SettingsSource({
   local,
   errors,
   update,
-  onSynced,
+  sync,
 }: {
   resource: ResourceDetail;
   local: EditorForm;
   errors: EditorFieldErrors;
   update: (patch: Partial<EditorForm>) => void;
-  onSynced: () => Promise<unknown>;
+  sync: SourceSync;
 }) {
-  const sync = useSourceSync(resource, onSynced);
   const isProxyRules = resource.kind === 'rules' && resource.ruleType === 'proxy';
   return (
     <section className="grid grid-cols-1 gap-3 lg:grid-cols-2">
@@ -170,40 +180,8 @@ function SettingsSource({
           同步失败：{sync.error}
         </p>
       ) : null}
-      <ConfirmDialog
-        open={sync.confirmOpen}
-        onOpenChange={sync.setConfirmOpen}
-        title="立即从来源同步？"
-        description="会用来源内容覆盖当前编辑内容并生成新版本；未保存修改会丢失。"
-        tone="danger"
-        confirmLabel="开始同步"
-        onConfirm={sync.run}
-      />
     </section>
   );
-}
-
-function useSourceSync(resource: ResourceDetail, onSynced: () => Promise<unknown>) {
-  const [confirmOpen, setConfirmOpen] = React.useState(false);
-  const [syncing, setSyncing] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
-  const run = async () => {
-    setConfirmOpen(false);
-    setSyncing(true);
-    setError(null);
-    try {
-      const result = (await api.syncResource(resource.id, { revision: resource.revision })) as {
-        changed?: boolean;
-      };
-      toast.success(result.changed ? '来源已同步并生成新版本' : '来源已检查，内容无变化');
-      await onSynced();
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setSyncing(false);
-    }
-  };
-  return { confirmOpen, setConfirmOpen, syncing, error, run };
 }
 
 function sourceUrlField({
@@ -276,13 +254,7 @@ function sourceIntervalFields({
   );
 }
 
-function sourceSyncAction({
-  resource,
-  sync,
-}: {
-  resource: ResourceDetail;
-  sync: ReturnType<typeof useSourceSync>;
-}) {
+function sourceSyncAction({ resource, sync }: { resource: ResourceDetail; sync: SourceSync }) {
   return (
     <div className="flex flex-wrap items-end gap-2">
       <Button
@@ -311,7 +283,7 @@ function SourceFields({
   local: EditorForm;
   errors: EditorFieldErrors;
   update: (patch: Partial<EditorForm>) => void;
-  sync: ReturnType<typeof useSourceSync>;
+  sync: SourceSync;
 }) {
   return (
     <>

@@ -75,7 +75,7 @@ const GUIDE_TABS = {
       '点击右上角菜单，选择「网络导入」。',
       '粘贴下方复制得到的书源地址或导入链接。',
       '确认导入并等待解析完成。',
-      '回到书架，确认书源已启用且可以搜索。',
+      '回到书架，确认书源启用且可以搜索。',
     ],
   },
   claude: {
@@ -506,7 +506,7 @@ export function copyClientGuideValue({ type, id, kind: copyKind, baseUrl }) {
   if (!kind) throw new HttpError(400, '该对象没有可用的客户端接入方式');
   const path = publicPathFor(entity);
   if (!path) throw new HttpError(400, '该对象没有公开地址');
-  if (!entity.enabled) throw new HttpError(400, '对象已停用，请先启用');
+  if (!entity.enabled) throw new HttpError(400, '对象停用，请先启用');
   const token = entity.accessToken || '';
   const fullUrl = joinPublicUrl(baseUrl, path);
   const value = String(copyKind || 'link');

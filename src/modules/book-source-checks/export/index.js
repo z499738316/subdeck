@@ -99,7 +99,7 @@ function exportRowCells(deps, item) {
     collectionNames.length ? collectionNames.join('、') : item.group || '',
     item.name || '',
     exportHost(item.host),
-    item.disabled ? '已停用' : item.statusLabel || deps.statusLabel(item.status),
+    item.disabled ? '停用' : item.statusLabel || deps.statusLabel(item.status),
     item.reasonCode || '',
     item.reasonLabel || '',
     item.probeLevel === 'site_search' ? '站点+搜索' : '仅站点',

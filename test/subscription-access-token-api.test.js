@@ -605,7 +605,7 @@ test('复制链接错误顺序：订阅不存在 404、停用 400 先于格式�
   assert.equal(disabled.response.status, 200, disabled.text);
   const off = await copyLink('fmt-off', { target: 'nope' });
   assert.equal(off.response.status, 400, off.text);
-  assert.match(off.data.error.message, /已停用/);
+  assert.match(off.data.error.message, /代理订阅停用，请先启用后再创建公开链接/);
   assert.equal(hiddenAggregatesFor('fmt-off').length, 0, '停用订阅不得创建隐藏链接');
 
   const unauth = await fetch(`${base}/api/substore/subscriptions/fmt-a/link`, {

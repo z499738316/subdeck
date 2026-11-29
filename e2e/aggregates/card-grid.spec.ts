@@ -638,7 +638,7 @@ test('启停开关调用真实接口，请求前后卡片几何不变', async ({
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
-  await expect(card).toContainText('已停用');
+  await expect(card).toContainText('停用');
   const after = await card.boundingBox();
   expect(
     Math.abs((after?.width ?? 0) - (before?.width ?? 0)),
@@ -681,7 +681,7 @@ test('启停请求中：开关禁用可见、文案与卡片几何不变，成�
     '启停中高度不变',
   ).toBeLessThanOrEqual(1);
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
-  await expect(card).toContainText('已停用');
+  await expect(card).toContainText('停用');
   await page.unroute(/\/deck\/api\/aggregates\/\d+\/enabled$/);
   await toggle.focus();
   await page.keyboard.press('Space');

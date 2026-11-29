@@ -141,7 +141,7 @@ export interface StatusView {
 }
 
 export function aggregationStatus(aggregation: McpAggregation): StatusView {
-  if (!aggregation.enabled) return { label: '已停用', tone: 'idle' };
+  if (!aggregation.enabled) return { label: '停用', tone: 'idle' };
   const status = aggregation.health?.status;
   if (status === 'on') return { label: '可用', tone: 'ok' };
   if (status === 'warn') return { label: '部分异常', tone: 'warn' };
@@ -150,7 +150,7 @@ export function aggregationStatus(aggregation: McpAggregation): StatusView {
 }
 
 export function memberStatus(member: AggregationMember): StatusView {
-  if (!member.enabled) return { label: '已停用', tone: 'idle' };
+  if (!member.enabled) return { label: '停用', tone: 'idle' };
   const status = member.health?.status || member.lastCheckStatus;
   if (status === 'on') return { label: '可用', tone: 'ok' };
   if (status === 'warn') return { label: '有警告', tone: 'warn' };

@@ -12,6 +12,8 @@ import { IconPod } from '@/components/common/icon-pod';
 import { StatusChip } from '@/components/common/status-chip';
 import { TypeBadge } from '@/components/common/type-badge';
 import { Button } from '@/components/ui/button';
+import { shouldInterceptBackClick } from '@/components/common/page-header';
+import { useEditorBack } from '@/app/use-editor-back';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -188,10 +190,16 @@ function ClusterEditorHeader({
   const connection = clusterConnectionView(editor);
   const save = saveStateOf(editor);
   const keyAi = { auth: editor.values.auth, hasKey: editor.hasEnabledKey } as ResourceAi;
+  const back = useEditorBack('/ai-models');
   return (
     <ResourceEditorHeader
       backTo="/ai-models"
       backLabel="返回 AI 模型"
+      onBack={(event) => {
+        if (!shouldInterceptBackClick(event)) return;
+        event.preventDefault();
+        back.go();
+      }}
       title={<ClusterTitle editor={editor} />}
       titleTestId="cluster-name"
       titleIcon={<IconPod kind="ai" size={40} icon={Cpu} />}
@@ -236,7 +244,7 @@ function ClusterBanners({ editor }: { editor: ClusterEditor }) {
       role="status"
       className="rounded-sm border border-warn/40 bg-warn-soft px-3 py-2 text-meta text-warn"
     >
-      所有模型均已停用：网关不会转发任何模型；保存后生效。
+      所有模型均停用：网关不会转发任何模型；保存后生效。
     </p>
   );
 }
@@ -312,7 +320,8 @@ function ClusterOverlays({
   setDeleteIndex,
 }: ClusterOverlaysProps) {
   const navigate = useNavigate();
-  const onDeleted = () => navigate('/ai-models');
+  // 删除后回 AI 模型类型页顶部（REPLACE，编辑页不留在历史里）。
+  const onDeleted = () => navigate('/ai-models', { replace: true });
   const open = (name: ClusterDialog) => dialog === name;
   const onOpenChange = (name: ClusterDialog) => (value: boolean) => setDialog(value ? name : null);
   return (
@@ -358,10 +367,7 @@ export default function AiClusterEditorPage({ resource, reload }: ResourceEditor
   const [deleteIndex, setDeleteIndex] = useState<number | null>(null);
   const [dialog, setDialog] = useState<ClusterDialog | null>(null);
   return (
-    <div
-      data-testid="page-ai-cluster-editor"
-      className="mx-auto w-full max-w-[var(--layout-editor-max)]"
-    >
+    <div data-testid="page-ai-cluster-editor" className="w-full">
       <ResourceEditorShell
         testId="cluster-editor-shell"
         header={

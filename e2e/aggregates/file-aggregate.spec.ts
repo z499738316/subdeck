@@ -871,7 +871,7 @@ test('文件聚合：停用后公开链接 404，启用恢复', async ({ page })
     const card = page.getByTestId(`card-file-${opmlAggregate.id}`);
     await expect(card).toBeVisible();
     await card.getByRole('switch', { name: `停用聚合 ${opmlAggregate.name}` }).click();
-    await expect(card).toContainText('已停用');
+    await expect(card).toContainText('停用');
     await expectNotFound(
       `${opmlAggregate.publicPath}?token=${encodeURIComponent(token)}`,
       '停用聚合',

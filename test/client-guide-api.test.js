@@ -373,6 +373,10 @@ async function assertAiAndBookGuides(model) {
   assert.equal(bookGuide.response.status, 200, bookGuide.text);
   assert.equal(bookGuide.json.guide.clientType, 'legado');
   assert.equal(bookGuide.json.guide.publicPath, '/booksource/guide-books.json');
+  assert.ok(
+    bookGuide.json.guide.steps.includes('回到书架，确认书源启用且可以搜索。'),
+    '书源接入步骤使用「启用」口径',
+  );
 }
 
 async function assertClientGuideResponses(rules, raw, model) {
@@ -463,7 +467,7 @@ async function assertDisabledAggregateCopy(rules) {
     body: { type: 'aggregate', id: disabledAggregate.id, kind: 'link' },
   });
   assert.equal(disabled.response.status, 400, disabled.text);
-  assert.match(disabled.text, /已停用/);
+  assert.match(disabled.text, /对象停用，请先启用/);
 }
 
 test('D7 资源复制拒绝，聚合一次性复制返回完整链接 / token / 片段且不进入审计', async () => {

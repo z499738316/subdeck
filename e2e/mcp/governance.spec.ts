@@ -266,7 +266,7 @@ test('非只读试调用：确认前 0 次请求，确认后 1 次；结果 HTML
   expect(await page.evaluate(() => (window as { __xss?: number }).__xss)).toBeUndefined();
 });
 
-test('旧 Token 空范围：展示全部已启用与 Profile 不适用，无 Profile 列', async ({ page }) => {
+test('旧 Token 空范围：展示全部启用与 Profile 不适用，无 Profile 列', async ({ page }) => {
   await loginApi(page.request);
   const writes = await mockLegacyEmptyScopeTokenApi(page);
 
@@ -282,10 +282,10 @@ test('旧 Token 空范围：展示全部已启用与 Profile 不适用，无 Pro
   const tokenTable = tokenDialog.getByRole('table');
   await expect(tokenTable.getByText('E2E 旧范围 Token', { exact: true })).toBeVisible();
 
-  await expect(tokenTable.getByText('全部已启用', { exact: true })).toBeVisible();
-  await expect(tokenTable.getByText('可调用全部已启用工具', { exact: true })).toBeVisible();
+  await expect(tokenTable.getByText('全部启用', { exact: true })).toBeVisible();
+  await expect(tokenTable.getByText('可调用全部启用的工具', { exact: true })).toBeVisible();
   await expect(
-    tokenTable.getByText('该 Token 可调用全部已启用工具；Profile 不适用于外部端点。', {
+    tokenTable.getByText('该 Token 可调用全部启用的工具；Profile 不适用于外部端点。', {
       exact: true,
     }),
   ).toBeVisible();

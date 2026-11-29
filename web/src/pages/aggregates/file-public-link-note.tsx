@@ -47,7 +47,7 @@ export function FilePublicLinkNote({
           size="sm"
         />
       </div>
-      {existing.enabled ? null : <p className="text-meta text-warn">当前已停用，链接返回 404。</p>}
+      {existing.enabled ? null : <p className="text-meta text-warn">当前停用，链接返回 404。</p>}
       <InlineNote>创建后固定，重命名和成员调整不会改变。</InlineNote>
     </div>
   );

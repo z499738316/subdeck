@@ -2,7 +2,7 @@ import type { Aggregate } from '@/lib/api-types';
 import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
 import type { AggregateFormState } from './aggregate-model';
 
-const TOKEN_REQUIRED = '已启用访问密钥，请填写密钥或关闭开关';
+const TOKEN_REQUIRED = '访问密钥已开启，请填写密钥或关闭开关';
 const TOKEN_MIN_LENGTH = '访问密钥至少需要 6 个字符';
 
 // AI 网关与整包配置由服务端自动生成密钥，不适用“必须填写”。

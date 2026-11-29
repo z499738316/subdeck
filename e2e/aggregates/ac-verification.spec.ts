@@ -486,13 +486,10 @@ test('T1/T2 长文本：390/720/800/1024/1440 单行截断、title 全文、元�
     expect(pathStyle.whiteSpace, `${viewport.width} 路径不换行`).toBe('nowrap');
     expect(pathStyle.textOverflow, `${viewport.width} 路径省略号`).toBe('ellipsis');
     for (const key of ['ai', 'profile'] as const) {
-      const meta = page.getByTestId(cardTestId(key)).locator('.sd-card-desc');
-      const metaText = (await meta.textContent()) ?? '';
-      await expect(meta).toHaveAttribute('title', metaText);
-      expect(
-        await meta.evaluate((element) => getComputedStyle(element).webkitLineClamp),
-        `${viewport.width} ${key} 元信息 ≤2 行`,
-      ).toBe('2');
+      // 2026-11-30 统一骨架：描述槽固定 48px（2 行 × 24），AI 用双行网格、profile 用 line-clamp。
+      const desc = page.getByTestId(cardTestId(key)).locator('[data-slot="desc"]');
+      const descBox = await desc.boundingBox();
+      expect(descBox?.height ?? 0, `${viewport.width} ${key} 描述槽固定 48`).toBeCloseTo(48, 0);
     }
     const geometry = await readCards(page);
     for (const item of geometry) {

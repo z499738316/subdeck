@@ -120,11 +120,12 @@ it('renders six uniform skeleton cards while loading', async () => {
   expect(loading?.getAttribute('aria-busy')).toBe('true');
   expect(loading?.getAttribute('aria-label')).toBe('正在加载资源');
   for (const skeleton of Array.from(loading?.children ?? [])) {
-    expect(skeleton.className).toContain('min-h-[var(--sd-card-min-h)]');
-    expect(skeleton.className).not.toContain('h-[var(--sd-card-h)]');
+    expect(skeleton.className).toContain('sd-card');
     expect(skeleton.className).not.toContain('min-h-[180px]');
     expect(skeleton.className).not.toContain('md:min-h-[200px]');
     expect(skeleton.getAttribute('aria-hidden')).toBe('true');
+    // 严格 6 槽：头 / 标识 / 描述 / 数据 / 状态 / 操作。
+    expect(skeleton.children).toHaveLength(6);
   }
 });
 
@@ -271,7 +272,7 @@ describe('ResourcesPageList <900 强制卡片栅格', () => {
 });
 
 describe('ResourcesPageList AI 卡片统计', () => {
-  it('renders AI model and mapping counts on list cards', async () => {
+  it('「全部」页 AI 模型使用 AiClusterCard，而不是通用 ResourceCard', async () => {
     const aiBase = {
       ...resource,
       kind: 'ai_model',
@@ -310,10 +311,35 @@ describe('ResourcesPageList AI 卡片统计', () => {
       },
     };
     const container = await renderList({ items: [aiBase, multi] as never });
-    const one = container.querySelector('[data-testid="card-ai_model-201"]');
-    expect(one?.textContent).toContain('1 个模型 · 1 个对外名');
-    const two = container.querySelector('[data-testid="card-ai_model-202"]');
-    expect(two?.textContent).toContain('2 个模型 · 2 个对外名');
+    expect(container.querySelector('[data-testid="card-ai_model-201"]')).toBeNull();
+    expect(container.querySelector('[data-testid="card-ai_model-202"]')).toBeNull();
+    const one = container.querySelector('[data-testid="ai-cluster-card-201"]');
+    const two = container.querySelector('[data-testid="ai-cluster-card-202"]');
+    expect(one).not.toBeNull();
+    expect(two).not.toBeNull();
+    expect(one?.textContent).toContain('1 个模型');
+    expect(one?.textContent).toContain('1 个对外名');
+    expect(two?.textContent).toContain('2 个模型');
+    expect(two?.textContent).toContain('2 个对外名');
     expect(two?.textContent).not.toContain('0 个模型');
+  });
+});
+
+describe('ResourcesPageList 表格同步入口', () => {
+  it('表格视图有来源的行显示同步按钮，无来源的行不渲染', async () => {
+    const withSource = {
+      ...resource,
+      id: 303,
+      sourceUrl: 'https://upstream.example/demo.txt',
+    } as unknown as Resource;
+    const container = await renderList({ items: [withSource], view: 'table' });
+    const sync = container.querySelector('[data-testid="action-sync-resource-303"]');
+    expect(sync).not.toBeNull();
+    expect(sync?.getAttribute('aria-label')).toBe('同步 演示配置');
+    expect(sync?.getAttribute('title')).toBe('同步');
+    expect(container.querySelector('[data-testid="action-sync-resource-101"]')).toBeNull();
+
+    const plain = await renderList({ items: [resource], view: 'table' });
+    expect(plain.querySelector('[data-testid="action-sync-resource-101"]')).toBeNull();
   });
 });

@@ -104,7 +104,7 @@ describe('MappingTab · 表格结构', () => {
     expect(select).toHaveAttribute('aria-label', '第 1 行替换模型');
     const options = [...select.options].map((option) => option.textContent);
     expect(options).toContain('glm-5 · 对话 · 模型 1');
-    expect(options).toContain('glm-5 · 向量 · 模型 3（已停用）');
+    expect(options).toContain('glm-5 · 向量 · 模型 3（停用）');
     expect(options).toContain('bge-m3 · 向量');
   });
 

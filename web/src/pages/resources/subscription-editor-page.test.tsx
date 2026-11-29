@@ -1,7 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import {
+  createMemoryRouter,
+  RouterProvider,
+  useNavigationType,
+  type InitialEntry,
+} from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/lib/errors';
 import SubscriptionEditorPage from './subscription-editor-page';
@@ -36,17 +41,34 @@ const detail = {
   subUserinfo: '',
 };
 
-function renderPage(route: string) {
+/** 路由探针：记录进入列表时的导航类型（POP = navigate(-1)，REPLACE = 无来路回退）。 */
+function ListProbe() {
+  const navigationType = useNavigationType();
+  return (
+    <div data-testid="subscriptions-list" data-navigation-type={navigationType}>
+      列表
+    </div>
+  );
+}
+
+function renderPage(
+  route: string,
+  initialEntries: InitialEntry[] = [route],
+  initialIndex?: number,
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   const router = createMemoryRouter(
     [
-      { path: '/subscriptions', element: <div data-testid="subscriptions-list">列表</div> },
+      { path: '/subscriptions', element: <ListProbe /> },
       { path: '/subscriptions/new', element: <SubscriptionEditorPage /> },
       { path: '/subscriptions/:name', element: <SubscriptionEditorPage /> },
     ],
-    { initialEntries: [route] },
+    {
+      initialEntries,
+      ...(initialIndex === undefined ? {} : { initialIndex }),
+    },
   );
   render(
     <QueryClientProvider client={client}>
@@ -76,7 +98,7 @@ describe('代理订阅编辑独立页', () => {
     await waitFor(() => expect(apiMocks.subscription).toHaveBeenCalledWith('sub-home'));
     await waitFor(() => expect(visibleNameInput()).toHaveValue('家庭订阅'));
     expect(screen.queryByLabelText(/内部名称/)).toBeNull();
-    expect(screen.getByText('已启用')).toBeInTheDocument();
+    expect(screen.getByText('启用')).toBeInTheDocument();
   });
 
   it('新建路由为空表单，内部标识随机生成且不出现在界面', async () => {
@@ -180,5 +202,56 @@ describe('代理订阅编辑页守卫与错误态', () => {
     expect(await screen.findByText('一次性订阅链接')).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/subscriptions/new');
     expect(screen.queryByTestId('sheet-subscription')).toBeNull();
+  });
+});
+
+describe('代理订阅编辑页返回', () => {
+  it('返回按钮的 href 固定为 /subscriptions', async () => {
+    renderPage('/subscriptions/sub-home');
+    await screen.findByTestId('page-subscription');
+    expect(screen.getByTestId('action-back')).toHaveAttribute('href', '/subscriptions');
+  });
+
+  it('有来路时返回 POP 回来时列表', async () => {
+    const user = userEvent.setup();
+    const router = renderPage(
+      '/subscriptions/sub-home',
+      [
+        '/subscriptions',
+        {
+          pathname: '/subscriptions/sub-home',
+          state: { from: { pathname: '/subscriptions', search: '' } },
+        },
+      ],
+      1,
+    );
+    await screen.findByTestId('page-subscription');
+    await waitFor(() => expect(visibleNameInput()).toHaveValue('家庭订阅'));
+    await user.click(screen.getByTestId('action-back'));
+    const list = await screen.findByTestId('subscriptions-list');
+    expect(router.state.location.pathname).toBe('/subscriptions');
+    expect(list).toHaveAttribute('data-navigation-type', 'POP');
+  });
+
+  it('来路不合法时按无来路回 /subscriptions', async () => {
+    const user = userEvent.setup();
+    const router = renderPage(
+      '/subscriptions/sub-home',
+      [
+        '/subscriptions',
+        {
+          pathname: '/subscriptions/sub-home',
+          state: { from: { pathname: '//evil.example', search: '' } },
+        },
+      ],
+      1,
+    );
+    await screen.findByTestId('page-subscription');
+    await waitFor(() => expect(visibleNameInput()).toHaveValue('家庭订阅'));
+    await user.click(screen.getByTestId('action-back'));
+    const list = await screen.findByTestId('subscriptions-list');
+    expect(router.state.location.pathname).toBe('/subscriptions');
+    // 来路被白名单拒绝后不 POP（否则会回到不可信的上一条），按无来路 REPLACE 回静态 fallback。
+    expect(list).toHaveAttribute('data-navigation-type', 'REPLACE');
   });
 });

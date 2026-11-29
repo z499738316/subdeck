@@ -50,7 +50,7 @@ function useKeyMutationCallbacks(
     (item: UpstreamKeyItem) =>
       run(
         () => api.updateResourceUpstreamKey(resourceId, item.id, { enabled: !item.enabled }),
-        item.enabled ? '上游密钥已停用' : '上游密钥已启用',
+        item.enabled ? '上游密钥停用' : '上游密钥启用',
       ),
     [resourceId, run],
   );

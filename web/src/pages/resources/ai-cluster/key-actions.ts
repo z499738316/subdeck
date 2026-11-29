@@ -58,13 +58,13 @@ export function isLastEnabledKey(items: UpstreamKeyItem[], item: UpstreamKeyItem
 
 export interface KeyStatusView {
   status: LampStatus;
-  label: '启用' | '已停用' | '冷却中';
+  label: '启用' | '停用' | '冷却中';
 }
 
 export function keyStatusView(item: UpstreamKeyItem): KeyStatusView {
   if (item.cooling) return { status: 'warn', label: '冷却中' };
   if (item.enabled) return { status: 'ok', label: '启用' };
-  return { status: 'idle', label: '已停用' };
+  return { status: 'idle', label: '停用' };
 }
 
 /** 行中元信息：最近使用 / 失败次数 / 冷却至（含最后错误码）。 */

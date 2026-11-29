@@ -19,6 +19,8 @@ import { Button } from '@/components/ui/button';
 import { StatusChip } from '@/components/common/status-chip';
 import { IconPod, type IconPodKind } from '@/components/common/icon-pod';
 import { RULE_TYPE_LABELS, TypeBadge } from '@/components/common/type-badge';
+import { shouldInterceptBackClick } from '@/components/common/page-header';
+import { useEditorBack } from '@/app/use-editor-back';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -31,6 +33,7 @@ import { Switch } from '@/components/ui/switch';
 import { formatBytes } from '@/lib/format';
 import type { ResourceDetail } from '@/lib/api-types';
 import { contentLanguageLabel, type ContentStats } from './editor-stats';
+import { editorBackTarget } from './editor-back-target';
 import {
   ResourceEditorHeader,
   type ResourceEditorSaveState,
@@ -145,16 +148,23 @@ function DirtyBadge({ dirty }: { dirty: boolean }) {
 export function EditorPageHeader(props: EditorPageHeaderProps) {
   const { resource, dirty, saving, enabled, stats } = props;
   const icon = editorIconFor(resource);
+  const backTo = editorBackTarget(resource);
+  const back = useEditorBack(backTo);
   return (
     <ResourceEditorHeader
-      backTo="/"
+      backTo={backTo}
       backLabel="返回资源列表"
+      onBack={(event) => {
+        if (!shouldInterceptBackClick(event)) return;
+        event.preventDefault();
+        back.go();
+      }}
       title={resource.name}
       titleIcon={<IconPod kind={icon.kind} size={40} icon={icon.icon} />}
       badges={<HeaderBadges resource={resource} />}
       status={
         <StatusChip tone={resource.enabled ? 'success' : 'neutral'}>
-          {resource.enabled ? '已启用' : '已停用'}
+          {resource.enabled ? '启用' : '停用'}
         </StatusChip>
       }
       saveState={editorSaveState(saving, dirty)}

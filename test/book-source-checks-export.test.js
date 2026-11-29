@@ -499,7 +499,7 @@ test('超过单页时按 200 行上限收集，不丢行也不越界', () => {
   assert.ok(rows.slice(1).every((row) => row[7] === '' && row[8] === ''));
 });
 
-test('已停用书源在 all 筛选下导出为已停用', () => {
+test('停用书源在 all 筛选下导出为停用', () => {
   const collection = addCollection('停用合集', [
     bookSource('https://enabled.example.com/site', { bookSourceName: '启用书源' }),
     bookSource('https://disabled.example.com/site', {
@@ -517,5 +517,5 @@ test('已停用书源在 all 筛选下导出为已停用', () => {
   const rows = parsedExport(result);
   const disabled = rowByName(rows, '停用书源');
   assert.ok(disabled);
-  assert.equal(disabled[3], '已停用');
+  assert.equal(disabled[3], '停用');
 });

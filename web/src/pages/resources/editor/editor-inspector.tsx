@@ -19,7 +19,7 @@ function publishPanel({ resource }: { resource: ResourceDetail }) {
       <div className="flex flex-col gap-2 text-meta">
         <div className="flex items-center gap-2">
           <StatusChip tone={resource.enabled ? 'success' : 'neutral'}>
-            {resource.enabled ? '已启用' : '已停用'}
+            {resource.enabled ? '启用' : '停用'}
           </StatusChip>
         </div>
         <p className="text-muted">

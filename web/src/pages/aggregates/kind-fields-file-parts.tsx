@@ -21,7 +21,7 @@ function formatCountText(
   if (resourcesState?.error) return null;
   const label = FILE_FORMAT_LABELS[format];
   if (!count) return `当前没有 ${label} 资源。`;
-  if (allDisabled) return `当前 ${count} 个 ${label} 资源均已停用。`;
+  if (allDisabled) return `当前 ${count} 个 ${label} 资源均停用。`;
   return `当前有 ${count} 个 ${label} 资源可选。`;
 }
 

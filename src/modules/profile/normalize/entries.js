@@ -47,7 +47,7 @@ export function normalizeSubscriptions(rawSubscriptions, { addError, addWarning 
         }
         subscriptionNames.add(entry.name);
         if (!isSubscriptionEnabled(entry.name)) {
-          addWarning(`代理订阅「${entry.name}」已停用，生成时会跳过`);
+          addWarning(`代理订阅「${entry.name}」停用，生成时会跳过`);
         }
         subscriptions.push({ name: entry.name, interval: entry.interval });
       });
@@ -121,7 +121,7 @@ export function normalizeRules(rawRules, { addError, addWarning }) {
         const { name, enabled, valid } = resolveRuleTarget(entry, index, addError);
         if (!valid) return;
         if (!enabled) {
-          addWarning(`规则集「${name}」已停用，生成时会跳过`);
+          addWarning(`规则集「${name}」停用，生成时会跳过`);
         }
         rules.push({
           type: entry.type,

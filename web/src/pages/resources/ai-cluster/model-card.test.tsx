@@ -111,13 +111,13 @@ function renderCard(editor: ClusterEditor, index = 0, total = 1) {
 }
 
 describe('ModelCard · 启用状态', () => {
-  it('停用模型只保留开关与弱化名称，不再显示“已停用”文字', () => {
+  it('停用模型只保留开关与弱化名称，不再显示“停用”文字', () => {
     const formValues = values([row({ enabled: false })]);
     const editor = makeEditor(formValues);
     renderCard(editor);
     expect(screen.getByTestId('model-enabled-0')).toHaveAttribute('aria-checked', 'false');
     expect(screen.getByTestId('model-upstream-0')).toHaveClass('text-muted');
-    expect(screen.queryByText('已停用')).toBeNull();
+    expect(screen.queryByText('停用')).toBeNull();
   });
 
   it('启用模型名称使用常规文本色', () => {

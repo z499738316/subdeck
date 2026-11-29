@@ -5,6 +5,7 @@ import {
   FileCode2,
   History,
   ListChecks,
+  RefreshCw,
   Settings,
   ShieldCheck,
   Upload,
@@ -28,6 +29,9 @@ export interface EditorToolbarProps {
   onOpenRuleFormat?: () => void;
   onOpenTvboxChecks?: () => void;
   onOpenBookSourceChecks?: () => void;
+  /** 有来源地址时在左组第 1 个显示「同步」；无来源地址由调用方不传。 */
+  onSync?: () => void;
+  syncing?: boolean;
 }
 
 export function EditorToolbar(props: EditorToolbarProps) {
@@ -70,14 +74,25 @@ function validateFormatActions({
   );
 }
 
-function ContentActions({
-  content,
-  canFormat,
-  onValidate,
-  onFormat,
-  onImport,
-  onDownload,
-}: EditorToolbarProps) {
+function SyncAction({ onSync, syncing }: { onSync?: () => void; syncing?: boolean }) {
+  if (!onSync) return null;
+  return (
+    <Button
+      variant="secondary"
+      size="sm"
+      loading={syncing}
+      disabled={syncing}
+      onClick={onSync}
+      title="从来源同步"
+      data-testid="action-editor-sync"
+    >
+      <RefreshCw aria-hidden className="size-3.5" />
+      同步
+    </Button>
+  );
+}
+
+function ImportAction({ onImport }: { onImport: (content: string) => void }) {
   const fileRef = React.useRef<HTMLInputElement>(null);
   const [importing, setImporting] = React.useState(false);
   const importFile = async (file: File | undefined) => {
@@ -90,10 +105,8 @@ function ContentActions({
       if (fileRef.current) fileRef.current.value = '';
     }
   };
-
   return (
     <>
-      {validateFormatActions({ canFormat, onValidate, onFormat })}
       <Button
         variant="secondary"
         size="sm"
@@ -111,6 +124,26 @@ function ContentActions({
         accept=".json,.yaml,.yml,.txt,.list,.xml,.opml,text/plain,application/json"
         onChange={(event) => void importFile(event.target.files?.[0])}
       />
+    </>
+  );
+}
+
+function ContentActions({
+  resource,
+  content,
+  canFormat,
+  onValidate,
+  onFormat,
+  onImport,
+  onDownload,
+  onSync,
+  syncing,
+}: EditorToolbarProps) {
+  return (
+    <>
+      {resource.sourceUrl ? <SyncAction onSync={onSync} syncing={syncing} /> : null}
+      {validateFormatActions({ canFormat, onValidate, onFormat })}
+      <ImportAction onImport={onImport} />
       <Button variant="secondary" size="sm" onClick={onDownload} data-testid="action-download">
         <Download aria-hidden className="size-3.5" />
         下载

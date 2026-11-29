@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { breadcrumbFor, currentNavKey, currentPageLabel } from './navigation';
+import { breadcrumbFor, currentNavKey, currentPageLabel, NAV_GROUPS } from './navigation';
 
 describe('代理订阅编辑页导航', () => {
   it('编辑/新建路由归到资源导航，页面短名可区分', () => {
@@ -25,5 +25,16 @@ describe('代理订阅编辑页导航', () => {
       { label: '资源', to: '/' },
       { label: '代理订阅' },
     ]);
+  });
+});
+
+describe('主菜单导航项', () => {
+  it('每项只有名称，不再保留 description 字段', () => {
+    for (const group of NAV_GROUPS) {
+      for (const item of group.items) {
+        expect(item).not.toHaveProperty('description');
+        expect(item.label.length).toBeGreaterThan(0);
+      }
+    }
   });
 });

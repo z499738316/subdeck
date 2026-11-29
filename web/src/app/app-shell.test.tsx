@@ -81,7 +81,6 @@ function expectShellContentFrame(main: HTMLElement, maxWidth: string): void {
 beforeEach(() => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
   setSidebar('expanded');
-  delete document.documentElement.dataset.shellEditor;
 });
 
 describe('AppShell 壳骨架', () => {
@@ -129,7 +128,7 @@ describe('AppShell 壳骨架', () => {
 });
 
 describe('AppShell 主区域', () => {
-  it('main 是内容主区域：id/tabIndex/aria-label，不再有 tabpanel 语义；编辑器用宽内容', () => {
+  it('main 是内容主区域：id/tabIndex/aria-label，不再有 tabpanel 语义；编辑器与列表同宽', () => {
     const { unmount } = renderShell('/');
     const main = screen.getByRole('main', { name: '资源' });
     expect(main.tagName).toBe('MAIN');
@@ -143,26 +142,18 @@ describe('AppShell 主区域', () => {
 
     const editor = renderShell('/r/1');
     const editorMain = screen.getByRole('main', { name: '资源编辑器' });
-    expectShellContentFrame(editorMain, 'max-w-[var(--layout-editor-max)]');
+    expectShellContentFrame(editorMain, 'max-w-[var(--layout-content-max)]');
     editor.unmount();
   });
 });
 
 describe('AppShell 编辑器与设置容器', () => {
-  it('编辑器路由写 html[data-shell-editor]；离开编辑器路由后移除', () => {
-    const list = renderShell('/');
-    expect(document.documentElement.dataset.shellEditor).toBeUndefined();
-    list.unmount();
-
-    const editor = renderShell('/r/1');
-    expect(document.documentElement.dataset.shellEditor).toBe('true');
-    editor.unmount();
-    expect(document.documentElement.dataset.shellEditor).toBeUndefined();
-
-    const profile = renderShell('/profile/1');
-    expect(document.documentElement.dataset.shellEditor).toBe('true');
-    profile.unmount();
-    expect(document.documentElement.dataset.shellEditor).toBeUndefined();
+  it('任何路由都不再写 html[data-shell-editor]（编辑器宽度已并入内容宽）', () => {
+    for (const route of ['/r/1', '/profile/1', '/subscriptions/new', '/aggregates/mcp/1']) {
+      const view = renderShell(route);
+      expect(document.documentElement.dataset.shellEditor, route).toBeUndefined();
+      view.unmount();
+    }
   });
 
   it('设置页不再由壳锁定视口高度，与普通页共用同一内容容器', () => {
@@ -178,11 +169,11 @@ describe('AppShell 编辑器与设置容器', () => {
 });
 
 describe('AppShell 订阅编辑页', () => {
-  it('使用编辑器宽容器', () => {
+  it('使用内容宽容器，与列表页一致', () => {
     renderShell('/subscriptions/sub-home');
     const subscriptionMain = screen.getByRole('main', { name: '编辑代理订阅' });
     expect((subscriptionMain.firstElementChild as HTMLElement).className).toContain(
-      'max-w-[var(--layout-editor-max)]',
+      'max-w-[var(--layout-content-max)]',
     );
   });
 });
@@ -247,7 +238,7 @@ describe('AppShell 侧栏与顶栏', () => {
 });
 
 describe('AppShell 菜单内容', () => {
-  it('≥1200 可展开侧栏：显示分组名、菜单描述与计数', () => {
+  it('≥1200 可展开侧栏：显示分组名与名称，不再有菜单说明', () => {
     mockWide();
     renderShell('/');
 
@@ -257,7 +248,8 @@ describe('AppShell 菜单内容', () => {
     for (const label of ['资源与聚合', 'AI', '助手', '运行', '系统', '设置']) {
       expect(sidebar).toHaveTextContent(label);
     }
-    // 02-ui §15.4.1：6 项中文描述（第二行）。
+    // 2026-11-30 界面批：每项只留名称，说明小字全部去掉。
+    expect(sidebar.querySelectorAll('.sd-nav-desc')).toHaveLength(0);
     for (const description of [
       '规则、TVBox、书源、AI 模型',
       '公开链接与接入',
@@ -266,7 +258,7 @@ describe('AppShell 菜单内容', () => {
       '流量、用量与审计',
       '服务、通知与外观',
     ]) {
-      expect(sidebar).toHaveTextContent(description);
+      expect(sidebar).not.toHaveTextContent(description);
     }
     expect(within(sidebar).getByText(`v${MOCK_VERSION}`)).toBeInTheDocument();
     expect(document.documentElement.dataset.sidebar).toBe('expanded');
@@ -332,7 +324,7 @@ describe('AppShell 移动顶栏', () => {
     const mobileDetail = screen.getByTestId('mobile-topbar');
     expect(within(mobileDetail).getByRole('link', { name: '返回' })).toHaveAttribute(
       'href',
-      '/aggregates',
+      '/aggregates?kind=profile',
     );
     expect(within(mobileDetail).getByText('整包编辑器')).toBeInTheDocument();
     expect(within(mobileDetail).queryByRole('link', { name: 'subdeck 首页' })).toBeNull();

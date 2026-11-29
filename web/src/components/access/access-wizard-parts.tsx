@@ -135,7 +135,7 @@ function PrimaryGuidePanel({
           className="flex items-start gap-2 rounded-sm border border-warn/50 bg-warn-soft px-3 py-2 text-body text-text-soft"
         >
           <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0 text-warn" />
-          对象已停用，复制会被拒绝；请先在对应页面启用后再接入。
+          对象停用，复制会被拒绝；请先在对应页面启用后再接入。
         </div>
       )}
       <section>
@@ -211,7 +211,7 @@ function GuideCopyButton({
       data-testid={`action-copy-guide-${kind}`}
       disabled={disabled || copyingKind !== null}
       loading={copyingKind === kind}
-      title={disabled ? '对象已停用，请先启用' : undefined}
+      title={disabled ? '对象停用，请先启用' : undefined}
       onClick={() => onRequestCopy(kind)}
     >
       {icon}

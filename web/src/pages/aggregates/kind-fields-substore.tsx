@@ -25,7 +25,7 @@ export function SubstoreFields({
       id: name,
       label: displayName,
       meta: host || undefined,
-      disabledReason: item.enabled === false ? '订阅已停用，启用后才能用于聚合' : undefined,
+      disabledReason: item.enabled === false ? '订阅停用，启用后才能用于聚合' : undefined,
       detail:
         tags || host ? (
           <span className="block text-meta text-dim">

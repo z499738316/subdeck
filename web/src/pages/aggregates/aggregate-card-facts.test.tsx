@@ -102,6 +102,23 @@ describe('AggregateCard 规则聚合事实', () => {
     view.unmount();
   });
 
+  it('使用统一 CardShell 六槽位与 CardIdentity', () => {
+    renderCard(aggregate({ id: 89, kind: 'rules', ruleIds: [] }));
+    const card = screen.getByTestId('card-rules-89');
+    expect(card).toHaveClass('sd-card', 'sd-card-paper', '@container');
+    expect(
+      Array.from(card.children)
+        .filter((node) => node.hasAttribute('data-slot'))
+        .map((node) => node.getAttribute('data-slot')),
+    ).toEqual(['head', 'identity', 'desc', 'facts', 'meta', 'actions']);
+    const heading = card.querySelector('h2');
+    expect(heading?.textContent).toBe('演示聚合');
+    expect(heading).toHaveAttribute('title', '演示聚合');
+    expect(card.querySelector('[data-slot="identity"] [data-testid^="icon-pod-"]')).toHaveClass(
+      'size-10',
+    );
+  });
+
   it('缺 ruleCount 时回退 stats.rules，再缺省为 0', () => {
     const withStats = renderCard(
       aggregate({ id: 83, kind: 'rules', ruleIds: [], stats: { rules: 4 } }),

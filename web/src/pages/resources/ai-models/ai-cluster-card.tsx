@@ -15,11 +15,11 @@ import {
   CardDescLines,
   CardHead,
   CardIconAction,
+  CardIdentity,
   CardMeta,
-  CardPath,
   CardShell,
-  CardTitle,
 } from '@/components/common/card-frame';
+import { useListBackState, type ListBackState } from '@/app/use-list-back-state';
 import { ResourceCardGrid, ResourceCardSkeletons } from '@/components/common/resource-card-grid';
 import { cardEntryStyle } from '@/components/common/card-entry';
 import { LoadingState } from '@/components/common/loading-state';
@@ -133,9 +133,9 @@ function ClusterCardMeta({ resource }: { resource: Resource }) {
   return (
     <CardMeta title={meta.title}>
       <StatusChip tone={resource.enabled ? 'success' : 'neutral'}>
-        {resource.enabled ? '已启用' : '已停用'}
+        {resource.enabled ? '启用' : '停用'}
       </StatusChip>
-      {meta.allDisabled ? <span className="shrink-0 text-warn">全部模型已停用</span> : null}
+      {meta.allDisabled ? <span className="shrink-0 text-warn">全部模型停用</span> : null}
       <span className="truncate">{meta.text}</span>
     </CardMeta>
   );
@@ -197,9 +197,11 @@ function ClusterCardLeftActions({
 function ClusterCardRightActions({
   resource,
   handlers,
+  backState,
 }: {
   resource: Resource;
   handlers: ResourceCardHandlers;
+  backState: ListBackState;
 }) {
   return (
     <>
@@ -214,6 +216,7 @@ function ClusterCardRightActions({
         label={`管理模型 ${resource.name}`}
         icon={Wrench}
         to={`/r/${resource.id}`}
+        state={backState}
         variant="secondary"
         testId={`action-manage-cluster-${resource.id}`}
       />
@@ -234,6 +237,7 @@ export function AiClusterCard({
 }) {
   const host = clusterBaseHost(resource.ai);
   const baseUrl = String(resource.ai?.baseUrl ?? '').trim();
+  const backState = useListBackState();
   return (
     <CardShell
       label={`${resource.name} AI 模型`}
@@ -243,20 +247,21 @@ export function AiClusterCard({
       container
     >
       <ClusterCardHead resource={resource} handlers={handlers} />
-      <div className="flex min-w-0 items-start gap-3">
-        <IconPod kind="ai" size={40} icon={Cpu} />
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <CardTitle title={resource.name}>{resource.name}</CardTitle>
-          <CardPath title={baseUrl || '未填写接口地址'}>{host}</CardPath>
-        </div>
-      </div>
+      <CardIdentity
+        icon={<IconPod kind="ai" size={40} icon={Cpu} />}
+        title={resource.name}
+        path={host}
+        pathTitle={baseUrl || '未填写接口地址'}
+      />
       <ClusterCardDesc resource={resource} query={query} />
       <ClusterFacts resource={resource} />
       <ClusterCardMeta resource={resource} />
       <CardActions
         testId={`card-actions-${resource.id}`}
         left={<ClusterCardLeftActions resource={resource} handlers={handlers} />}
-        right={<ClusterCardRightActions resource={resource} handlers={handlers} />}
+        right={
+          <ClusterCardRightActions resource={resource} handlers={handlers} backState={backState} />
+        }
       />
     </CardShell>
   );

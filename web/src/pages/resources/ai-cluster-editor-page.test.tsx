@@ -1,7 +1,12 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import {
+  createMemoryRouter,
+  RouterProvider,
+  useNavigationType,
+  type InitialEntry,
+} from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AiEndpoint, ResourceDetail } from '@/lib/api-types';
 import { ApiError } from '@/lib/errors';
@@ -221,10 +226,22 @@ async function waitFor(check: () => boolean, label: string, timeout = 3000): Pro
   throw new Error(`等待超时：${label}`);
 }
 
+/** 路由探针：记录进入列表时的导航类型（POP = navigate(-1)）。 */
+function ListProbe() {
+  const navigationType = useNavigationType();
+  return (
+    <div data-testid="list-destination" data-navigation-type={navigationType}>
+      AI 模型
+    </div>
+  );
+}
+
 async function renderPage(
   resource: ResourceDetail = fixture(),
-  initialEntry = '/',
+  initialEntry: InitialEntry | InitialEntry[] = '/',
+  initialIndex?: number,
 ): Promise<ReturnType<typeof createMemoryRouter>> {
+  const entries: InitialEntry[] = Array.isArray(initialEntry) ? initialEntry : [initialEntry];
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false, staleTime: Infinity },
@@ -241,9 +258,12 @@ async function renderPage(
           />
         ),
       },
-      { path: '/ai-models', element: <div data-testid="list-destination">AI 模型</div> },
+      { path: '/ai-models', element: <ListProbe /> },
     ],
-    { initialEntries: [initialEntry] },
+    {
+      initialEntries: entries,
+      ...(initialIndex === undefined ? {} : { initialIndex }),
+    },
   );
   await act(async () => {
     root.render(
@@ -291,7 +311,7 @@ function drawer(): HTMLElement | null {
 
 async function click(target: Element): Promise<void> {
   await act(async () => {
-    target.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
   });
   await flush();
 }
@@ -398,6 +418,10 @@ describe('统一编辑器壳', () => {
     expect(element('model-card-grid')).toBeTruthy();
     expect(element('cluster-name').textContent).toBe('演示集群');
     expect(element('action-back').getAttribute('aria-label')).toBe('返回 AI 模型');
+    expect(element('action-back').getAttribute('href')).toBe('/ai-models');
+    expect(element('page-ai-cluster-editor').className).not.toContain(
+      'max-w-[var(--layout-editor-max)]',
+    );
     expect(element('cluster-save-state').textContent).toBe('已保存');
     expect(element('editor-dirty').textContent).toBe('clean');
     expect(element('cluster-enabled')).toBeTruthy();
@@ -405,7 +429,9 @@ describe('统一编辑器壳', () => {
     expect(element('resource-editor-header').textContent).not.toContain('AI 集群');
     expect(element('resource-editor-header').textContent).toContain('密钥已配置');
   });
+});
 
+describe('统一编辑器壳·设置与返回', () => {
   it('标题铅笔打开集群设置 Dialog', async () => {
     await renderPage();
     await click(element('action-cluster-edit-name'));
@@ -419,6 +445,26 @@ describe('统一编辑器壳', () => {
     ).toBeTruthy();
   });
 
+  it('有来路时返回 POP 回 AI 模型列表', async () => {
+    const router = await renderPage(
+      fixture(),
+      ['/ai-models', { pathname: '/', state: { from: { pathname: '/ai-models', search: '' } } }],
+      1,
+    );
+    await click(element('action-back'));
+    await waitFor(
+      () => Boolean(container.ownerDocument.querySelector('[data-testid="list-destination"]')),
+      '返回 AI 模型列表',
+    );
+    expect(router.state.location.pathname).toBe('/ai-models');
+    const list = container.ownerDocument.querySelector<HTMLElement>(
+      '[data-testid="list-destination"]',
+    );
+    expect(list?.getAttribute('data-navigation-type')).toBe('POP');
+  });
+});
+
+describe('统一编辑器壳·分区挂载', () => {
   it('分区首次访问才挂载，切走隐藏不卸载', async () => {
     await renderPage();
     expect(query('basic-tab')).toBeNull();

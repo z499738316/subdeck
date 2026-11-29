@@ -100,7 +100,7 @@ describe('文件格式字段', () => {
     expect(group.textContent).not.toContain('订阅清单');
     expect(screen.getByText('当前有 2 个 OPML 资源可选。')).not.toBeNull();
     expect(screen.getByText('按选择顺序合并；相同 xmlUrl 只保留首次出现。')).not.toBeNull();
-    expect(screen.getByText('资源已停用，启用后才能选择。')).not.toBeNull();
+    expect(screen.getByText('资源停用，启用后才能选择。')).not.toBeNull();
   });
 
   it('创建态切换 raw 清空已选并提示，原始资源列表随之切换', () => {
@@ -174,7 +174,7 @@ describe('文件资源选择与顺序', () => {
     const list = screen.getByRole('list', { name: '已选资源顺序' });
     expect(list.textContent).toContain('家庭订阅');
     expect(list.textContent).toContain('备用订阅');
-    expect(list.textContent).toContain('已停用，生成时会跳过');
+    expect(list.textContent).toContain('停用，生成时会跳过');
     fireEvent.click(screen.getByRole('button', { name: '下移「家庭订阅」' }));
     const listAfter = screen.getByRole('list', { name: '已选资源顺序' });
     expect(listAfter.textContent.indexOf('备用订阅')).toBeLessThan(
@@ -191,9 +191,9 @@ describe('文件资源停用与异常', () => {
       resource(2, 'opml', { name: '停用乙', enabled: false }),
     ];
     render(<Harness initial={fileForm({ fileResourceIds: [1] })} resources={disabled} />);
-    expect(screen.getByText('已停用，生成时会跳过')).not.toBeNull();
-    expect(screen.getByText('所选资源均已停用；生成时会返回 502。')).not.toBeNull();
-    expect(screen.getAllByText('当前 2 个 OPML 资源均已停用。').length).toBeGreaterThan(0);
+    expect(screen.getByText('停用，生成时会跳过')).not.toBeNull();
+    expect(screen.getByText('所选资源均停用；生成时会返回 502。')).not.toBeNull();
+    expect(screen.getAllByText('当前 2 个 OPML 资源均停用。').length).toBeGreaterThan(0);
   });
 
   it('格式不匹配的行立即标记并阻断保存', () => {
@@ -332,7 +332,7 @@ describe('FilePublicLinkNote 编辑态公开链接', () => {
         <FilePublicLinkNote existing={fileAggregate({ enabled: false })} form={editFileForm()} />
       </MemoryRouter>,
     );
-    expect(screen.getByText('当前已停用，链接返回 404。')).not.toBeNull();
+    expect(screen.getByText('当前停用，链接返回 404。')).not.toBeNull();
     expect(screen.getByRole('button', { name: '复制链接：演示文件' })).toBeEnabled();
   });
 });

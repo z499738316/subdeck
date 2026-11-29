@@ -271,7 +271,7 @@ export function useAggregateMutations(
     try {
       await api.setAggregateEnabled(aggregate.id, enabled);
       await invalidate();
-      toast.success(enabled ? '聚合已发布' : '聚合已停用');
+      toast.success(enabled ? '聚合已发布' : '聚合停用');
     } catch (err) {
       toast.error('切换失败', errorMessage(err));
     } finally {
@@ -317,7 +317,7 @@ export function useMcpAggregationMutations(onDeleted: () => void) {
     mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) =>
       api.updateMcpAggregation(id, { enabled } as JsonObject),
     onSuccess: (_data, variables) => {
-      toast.success(variables.enabled ? 'MCP 聚合已启用' : 'MCP 聚合已停用');
+      toast.success(variables.enabled ? 'MCP 聚合启用' : 'MCP 聚合停用');
       void invalidate();
     },
     onError: (error) => toast.error('切换失败', errorMessage(error)),

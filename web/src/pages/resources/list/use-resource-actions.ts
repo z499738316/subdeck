@@ -30,7 +30,7 @@ async function toggleResource(
       enabled: !resource.enabled,
       revision: resource.revision,
     });
-    toast.success(resource.enabled ? '资源已停用' : '资源已启用');
+    toast.success(resource.enabled ? '资源停用' : '资源启用');
   } catch (err) {
     toast.error(errorMessage(err));
   } finally {
@@ -73,6 +73,8 @@ export function useResourceActions({ onDeleted }: { onDeleted?: () => void } = {
   const [error, setError] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<number | null>(null);
   const togglingRef = useRef<number | null>(null);
+  /** 同一时间只允许一个来源同步；资源卡/表格的所有同步按钮据此禁用。 */
+  const syncingId = mutations.sync.isPending ? (mutations.sync.variables?.id ?? null) : null;
 
   /** Switch 执行中：同一时间只允许一个资源启停，防止重复请求与竞态。 */
   const enable = (resource: Resource) =>
@@ -100,7 +102,7 @@ export function useResourceActions({ onDeleted }: { onDeleted?: () => void } = {
         toast.success('资源已删除');
         onDeleted?.();
       } else {
-        toast.success(pending.kind === 'sync' ? '来源内容已更新' : '资源已停用');
+        toast.success(pending.kind === 'sync' ? '来源内容已更新' : '资源停用');
       }
       setPending(null);
     } catch (err) {
@@ -115,6 +117,7 @@ export function useResourceActions({ onDeleted }: { onDeleted?: () => void } = {
     busy,
     error,
     togglingId,
+    syncingId,
     enable,
     duplicate: (resource: Resource) => duplicateResource(mutations, navigate, resource),
     request,

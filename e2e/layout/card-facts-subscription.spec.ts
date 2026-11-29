@@ -107,7 +107,7 @@ function readSubscriptionFacts(page: Page, selector: string): Promise<Subscripti
   });
 }
 
-test('订阅卡长流量值 390/900/1440：三列同一行、换行且无横向溢出', async ({ page }) => {
+test('订阅卡长流量值 390/900/1440：三列同一行、单行截断且无横向溢出', async ({ page }) => {
   await page.route(CHECKS_ROUTE, (route) =>
     route.fulfill({
       status: 200,
@@ -127,8 +127,9 @@ test('订阅卡长流量值 390/900/1440：三列同一行、换行且无横向�
     expect(metrics.factsScroll, `${viewport.width}：事实区无横向溢出`).toBeLessThanOrEqual(1);
     expect(metrics.cardScroll, `${viewport.width}：卡片无横向溢出`).toBeLessThanOrEqual(1);
     expect(metrics.traffic.text, '长流量值包含已用/总量').toContain('/');
-    expect(metrics.traffic.lines, `${viewport.width}：长流量值应换行`).toBeGreaterThanOrEqual(2);
-    expect(metrics.traffic.overflow, `${viewport.width}：流量值无横向溢出`).toBeLessThanOrEqual(1);
+    // 2026-11-30 统一骨架：事实值一律单行截断，title 给全文，不再 wrap。
+    expect(metrics.traffic.lines, `${viewport.width}：长流量值单行`).toBe(1);
+    expect(metrics.traffic.overflow, `${viewport.width}：流量值被截断而非换行`).toBeGreaterThan(1);
     await expectNoPageOverflow(page);
   }
 });

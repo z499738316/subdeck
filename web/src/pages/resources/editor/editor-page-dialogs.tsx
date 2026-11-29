@@ -3,6 +3,7 @@ import { DirtyGuardDialog } from '@/components/common/dirty-guard-dialog';
 import type { ResourceDetail } from '@/lib/api-types';
 import type { DirtyGuard } from '@/hooks/use-dirty-guard';
 import type { EditorFieldErrors, EditorForm } from './editor-schema';
+import type { SourceSync } from './hooks/use-source-sync';
 import type { SaveConflict } from './hooks/use-resource-editor';
 import { ResourceSettingsDialog } from './resource-settings-dialog';
 import { RuleFormatDialog } from '../rule-format-dialog';
@@ -51,6 +52,7 @@ export function EditorSettingsDialogs({
   fieldErrors,
   onSubmit,
   onSynced,
+  sync,
   settingsOpen,
   onSettingsOpenChange,
   versionsOpen,
@@ -65,6 +67,7 @@ export function EditorSettingsDialogs({
   fieldErrors: EditorFieldErrors;
   onSubmit: (patch: Partial<EditorForm>) => Promise<boolean>;
   onSynced: () => Promise<unknown>;
+  sync: SourceSync;
   settingsOpen: boolean;
   onSettingsOpenChange: (open: boolean) => void;
   versionsOpen: boolean;
@@ -83,7 +86,7 @@ export function EditorSettingsDialogs({
         submitError={submitError}
         fieldErrors={fieldErrors}
         onSubmit={onSubmit}
-        onSynced={onSynced}
+        sync={sync}
       />
       {settingsSecondaryDialogs({
         versionsOpen,

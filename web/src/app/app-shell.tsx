@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, type RefObject } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { useMediaQuery } from '@/hooks/use-ui';
 import { useAggregates, useMe, useResources } from '@/hooks/use-data';
-import { cn } from '@/lib/utils';
 import { BootSplash } from './boot-splash';
 import { MobileNav } from './mobile-nav';
 import { currentPageLabel } from './navigation';
@@ -47,15 +46,6 @@ function SkipLink({ mainRef }: { mainRef: RefObject<HTMLElement | null> }) {
   );
 }
 
-function isEditorRoute(pathname: string): boolean {
-  return (
-    pathname.startsWith('/r/') ||
-    pathname.startsWith('/subscriptions/') ||
-    pathname.startsWith('/profile/') ||
-    pathname.startsWith('/aggregates/mcp/')
-  );
-}
-
 function shellCounts(
   resources: ReturnType<typeof useResources>,
   aggregates: ReturnType<typeof useAggregates>,
@@ -80,13 +70,11 @@ function shellCounts(
 function ShellContent({
   setMainRef,
   scrollRef,
-  isEditor,
   pathname,
   pageLabel,
 }: {
   setMainRef: (node: HTMLElement | null) => void;
   scrollRef: RefObject<HTMLDivElement | null>;
-  isEditor: boolean;
   pathname: string;
   pageLabel: string;
 }) {
@@ -101,10 +89,7 @@ function ShellContent({
       >
         <div
           data-testid="shell-content-frame"
-          className={cn(
-            'sd-shell-content-frame',
-            isEditor ? 'max-w-[var(--layout-editor-max)]' : 'max-w-[var(--layout-content-max)]',
-          )}
+          className="sd-shell-content-frame max-w-[var(--layout-content-max)]"
         >
           <div ref={scrollRef} data-testid="shell-content-scroll" className="sd-shell-scroll">
             <div key={pathname} className="sd-page-enter flex flex-1 flex-col">
@@ -115,21 +100,6 @@ function ShellContent({
       </main>
     </div>
   );
-}
-
-/**
- * 编辑器路由把 html[data-shell-editor] 切到 true：tokens 据此把 body/frame 宽度
- * 扩到 --layout-editor-max（整包保存条也靠它对齐内容列）。首帧前写入避免宽度闪动。
- */
-function useShellEditorAttribute(isEditor: boolean): void {
-  useLayoutEffect(() => {
-    const root = document.documentElement;
-    if (!isEditor) return;
-    root.dataset.shellEditor = 'true';
-    return () => {
-      delete root.dataset.shellEditor;
-    };
-  }, [isEditor]);
 }
 
 export function AppShell() {
@@ -146,8 +116,6 @@ export function AppShell() {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const expanded = useExpandedSidebar();
   useSidebarAttribute(expanded);
-  const isEditor = isEditorRoute(location.pathname);
-  useShellEditorAttribute(isEditor);
 
   if (me.isPending) return <BootSplash />;
 
@@ -173,7 +141,6 @@ export function AppShell() {
         <ShellContent
           setMainRef={setMainRef}
           scrollRef={scrollRef}
-          isEditor={isEditor}
           pathname={location.pathname}
           pageLabel={pageLabel}
         />

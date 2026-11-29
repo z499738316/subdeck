@@ -19,8 +19,8 @@ function token(partial: Partial<McpToken>): McpToken {
 describe('Token 工具范围单元格', () => {
   it('explains an empty scope as all currently enabled tools', () => {
     renderWithProviders(<TokenScopeCell token={token({ toolScope: [] })} />);
-    expect(screen.getByText('全部已启用')).toBeInTheDocument();
-    expect(screen.getByText('可调用全部已启用工具')).toBeInTheDocument();
+    expect(screen.getByText('全部启用')).toBeInTheDocument();
+    expect(screen.getByText('可调用全部启用的工具')).toBeInTheDocument();
     expect(screen.getByText(/Profile 不适用于外部端点/)).toBeInTheDocument();
   });
 
@@ -38,7 +38,7 @@ describe('Token 工具范围单元格', () => {
     renderWithProviders(
       <TokenScopeCell token={token({ toolScope: 'get__a' as unknown as string[] })} />,
     );
-    expect(screen.getByText('未能读取工具范围，暂按全部已启用处理')).toBeInTheDocument();
+    expect(screen.getByText('未能读取工具范围，暂按全部启用处理')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /查看/ })).toBeNull();
   });
 });

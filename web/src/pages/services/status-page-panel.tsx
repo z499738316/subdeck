@@ -65,7 +65,7 @@ function StatusPageLinkConfirms(props: StatusPageLinkConfirmsProps) {
 }
 
 function StatusPagePanelMeta({ enabled }: { enabled: boolean }) {
-  return <Badge tone={enabled ? 'success' : 'neutral'}>{enabled ? '已启用' : '未启用'}</Badge>;
+  return <Badge tone={enabled ? 'success' : 'neutral'}>{enabled ? '启用' : '未启用'}</Badge>;
 }
 
 interface StatusPageTokenConfirmsProps {

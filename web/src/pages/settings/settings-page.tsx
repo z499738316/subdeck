@@ -21,7 +21,6 @@ import { SettingsMigrationNotice } from './settings-migration-notice';
 const NAV_ITEMS = SETTINGS_SECTION_NAV.map((item) => ({
   key: item.key,
   label: item.label,
-  description: item.description,
 }));
 
 type SettingsQuery = ReturnType<typeof useSettings>;

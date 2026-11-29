@@ -58,7 +58,7 @@ export function buildProxyProviders(
   for (const subscription of config.subscriptions || []) {
     if (!isSubscriptionEnabled(subscription.name)) {
       skipped.push({ type: 'subscription', name: subscription.name, reason: '已停用' });
-      warnings.push(`代理订阅「${subscription.name}」已停用，已跳过`);
+      warnings.push(`代理订阅「${subscription.name}」停用，已跳过`);
       continue;
     }
     const link = subscriptionLinkInfo(subscription.name, { create: createLinks });
@@ -79,7 +79,7 @@ export function buildProxyProviders(
   return { providers, usedProviderPaths };
 }
 
-/** 规则源不可用（已删除/非代理规则）或已停用时记录跳过并返回 true。 */
+/** 规则源不可用（已删除/非代理规则）或处于停用状态时记录跳过并返回 true。 */
 function skipRuleSource(entry, source, { warnings, skipped }) {
   if (!source) {
     skipped.push({
@@ -92,7 +92,7 @@ function skipRuleSource(entry, source, { warnings, skipped }) {
   }
   if (!source.enabled) {
     skipped.push({ type: 'rule', name: source.name, reason: '已停用' });
-    warnings.push(`规则集「${source.name}」已停用，已跳过`);
+    warnings.push(`规则集「${source.name}」停用，已跳过`);
     return true;
   }
   return false;

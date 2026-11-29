@@ -26,11 +26,11 @@ import {
   CardDesc,
   CardHead,
   CardIconAction,
+  CardIdentity,
   CardMeta,
-  CardPath,
   CardShell,
-  CardTitle,
 } from '@/components/common/card-frame';
+import { useListBackState } from '@/app/use-list-back-state';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -56,6 +56,8 @@ export interface ResourceCardHandlers {
   onAvailability: (resource: Resource) => void;
   /** 正在执行启停的资源 id；该卡 Switch 进入 pending。 */
   togglingId?: number | null;
+  /** 正在同步的资源 id；同一时间只允许一个同步，其余同步按钮禁用。 */
+  syncingId?: number | null;
 }
 
 const KIND_ICON: Record<string, LucideIcon> = {
@@ -122,12 +124,6 @@ function ResourceCardMenu({
           <Plus aria-hidden className="size-3.5" />
           创建副本
         </DropdownMenuItem>
-        {resource.sourceUrl ? (
-          <DropdownMenuItem onSelect={() => handlers.onSync(resource)}>
-            <RefreshCw aria-hidden className="size-3.5" />
-            从来源更新
-          </DropdownMenuItem>
-        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -142,6 +138,17 @@ function ResourceContentActions({
 }) {
   return (
     <>
+      {resource.sourceUrl ? (
+        <CardIconAction
+          label={`同步 ${resource.name}`}
+          hint="同步"
+          icon={RefreshCw}
+          loading={handlers.syncingId === resource.id}
+          disabled={handlers.syncingId != null && handlers.syncingId !== resource.id}
+          onClick={() => handlers.onSync(resource)}
+          testId={`action-sync-resource-${resource.id}`}
+        />
+      ) : null}
       {resource.kind === 'ai_model' ? (
         <CardIconAction
           label={`查看可用性 ${resource.name}`}
@@ -159,9 +166,11 @@ function ResourceContentActions({
 function resourceCardActions({
   resource,
   handlers,
+  listBack,
 }: {
   resource: Resource;
   handlers: ResourceCardHandlers;
+  listBack: object;
 }) {
   return (
     <CardActions
@@ -180,6 +189,7 @@ function resourceCardActions({
             label={`编辑资源 ${resource.name}`}
             icon={Pencil}
             to={`/r/${resource.id}`}
+            state={listBack}
             variant="secondary"
             testId={`action-edit-resource-${resource.id}`}
           />
@@ -198,18 +208,17 @@ function cardSubtitle(resource: Resource): { text: string; title: string } {
   return { text, title: text };
 }
 
-function CardTitleRow({ resource }: { resource: Resource }) {
+function ResourceIdentity({ resource }: { resource: Resource }) {
   const Icon = KIND_ICON[resource.kind] ?? FileText;
   const kind = KIND_TONE[resource.kind] ?? 'generic';
   const subtitle = cardSubtitle(resource);
   return (
-    <div className="flex min-w-0 items-start gap-3">
-      <IconPod kind={kind} size={40} icon={Icon} />
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <CardTitle title={resource.name}>{resource.name}</CardTitle>
-        <CardPath title={subtitle.title}>{subtitle.text}</CardPath>
-      </div>
-    </div>
+    <CardIdentity
+      icon={<IconPod kind={kind} size={40} icon={Icon} />}
+      title={resource.name}
+      path={subtitle.text}
+      pathTitle={subtitle.title}
+    />
   );
 }
 
@@ -224,6 +233,7 @@ export function ResourceCard({
   style?: CSSProperties;
 }) {
   const toggling = handlers.togglingId === resource.id;
+  const listBack = useListBackState();
   const facts = resourceFacts(resource);
   const description = resource.sourceError ? (
     <span className="text-warn">{resource.sourceError}</span>
@@ -259,18 +269,16 @@ export function ResourceCard({
           />
         }
       />
-      <CardTitleRow resource={resource} />
+      <ResourceIdentity resource={resource} />
       <CardDesc title={resource.sourceError || String(description)}>{description}</CardDesc>
-      {facts.length ? <CardFacts items={facts} testId={`card-facts-${resource.id}`} /> : null}
-      <CardMeta
-        title={`${resource.enabled ? '已启用' : '已停用'} · 更新于 ${updatedText(resource)}`}
-      >
+      <CardFacts items={facts} testId={`card-facts-${resource.id}`} />
+      <CardMeta title={`${resource.enabled ? '启用' : '停用'} · 更新于 ${updatedText(resource)}`}>
         <StatusChip tone={resource.enabled ? 'success' : 'neutral'}>
-          {resource.enabled ? '已启用' : '已停用'}
+          {resource.enabled ? '启用' : '停用'}
         </StatusChip>
         <span className="truncate">更新于 {updatedText(resource)}</span>
       </CardMeta>
-      {resourceCardActions({ resource, handlers })}
+      {resourceCardActions({ resource, handlers, listBack })}
     </CardShell>
   );
 }

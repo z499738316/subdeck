@@ -13,7 +13,7 @@ function warnTvboxCustomResources(config, warnings) {
     } else if (resource.kind !== 'tvbox_json') {
       warnings.push(`「${resource.name}」不是 TVBox 源`);
     } else if (!resource.enabled) {
-      warnings.push(`TVBox 源「${resource.name}」已停用，暂不参与聚合`);
+      warnings.push(`TVBox 源「${resource.name}」停用，暂不参与聚合`);
     }
   }
 }

@@ -2,6 +2,8 @@ import { ArrowLeft, PanelLeft, PanelLeftClose } from 'lucide-react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { BrandLogo, BrandWordmark } from '@/components/common/brand';
+import { shouldInterceptBackClick } from '@/components/common/page-header';
+import { useEditorBack } from './use-editor-back';
 import { currentPageLabel } from './navigation';
 import { AccountMenu } from './account-menu';
 import { ShellBreadcrumb } from './breadcrumb';
@@ -81,11 +83,21 @@ function isDetailRoute(pathname: string): boolean {
   );
 }
 
+/** 移动顶栏返回的静态落点：按路由派生所属类型页（02-ui §4.4）。 */
+function mobileBackTarget(pathname: string): string {
+  if (pathname.startsWith('/profile/')) return '/aggregates?kind=profile';
+  if (pathname.startsWith('/aggregates/mcp/')) return '/aggregates?kind=mcp';
+  if (pathname.startsWith('/subscriptions/')) return '/subscriptions';
+  return '/';
+}
+
 /** <900 顶栏：返回/品牌 + 当前页 + 主题/账号；玻璃头、无实底边框。 */
 export function MobileTopBar({ username }: { username: string }) {
   const { pathname } = useLocation();
   const detail = isDetailRoute(pathname);
   const label = currentPageLabel(pathname);
+  const fallback = mobileBackTarget(pathname);
+  const back = useEditorBack(fallback);
   return (
     <header
       data-testid="mobile-topbar"
@@ -94,16 +106,13 @@ export function MobileTopBar({ username }: { username: string }) {
       <div className="flex h-[var(--layout-appbar)] w-full items-center gap-2 px-3.5">
         {detail ? (
           <Link
-            to={
-              pathname.startsWith('/profile/')
-                ? '/aggregates'
-                : pathname.startsWith('/aggregates/mcp/')
-                  ? '/aggregates?kind=mcp'
-                  : pathname.startsWith('/subscriptions/')
-                    ? '/subscriptions'
-                    : '/'
-            }
+            to={fallback}
             aria-label="返回"
+            onClick={(event) => {
+              if (!shouldInterceptBackClick(event)) return;
+              event.preventDefault();
+              back.go();
+            }}
             className="grid size-10 shrink-0 place-items-center rounded-sm text-muted hover:bg-surface-hover hover:text-text"
           >
             <ArrowLeft aria-hidden className="size-4" />

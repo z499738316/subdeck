@@ -1,7 +1,9 @@
 import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
+import type { Aggregate } from '@/lib/api-types';
 import { asProfileConfig } from './profile-model';
-import { ProfileEditorFooter } from './profile-editor-parts';
+import { ProfileEditorFooter, ProfileEditorHeader } from './profile-editor-parts';
 
 /*
  * 整包固定保存条（01 AC-F3 · 02-ui §2）：portal 到 document.body，
@@ -63,5 +65,47 @@ describe('整包固定保存条 portal', () => {
     rerender(<ProfileEditorFooter draft={makeDraft()} dirty errors={[]} saving onSave={onSave} />);
     expect(screen.getByRole('button', { name: /保存整包配置/ })).toBeDisabled();
     expect(screen.getByTestId('profile-save-bar').parentElement).toBe(document.body);
+  });
+});
+
+describe('整包编辑器页头返回', () => {
+  it('返回链接的 to 固定为 /aggregates?kind=profile', () => {
+    const aggregate = {
+      id: 1,
+      slug: 'profile-test',
+      name: '测试整包',
+      kind: 'profile',
+      collection: '',
+      config: {},
+      ruleIds: [],
+      rulePolicies: {},
+      options: {},
+      enabled: true,
+      hidden: false,
+      revision: 1,
+      cachedAt: '',
+      createdAt: '',
+      updatedAt: '2026-11-30T00:00:00.000Z',
+      subscriptions: [],
+      publicPath: 'p/test',
+      stats: {},
+    } as Aggregate;
+    render(
+      <MemoryRouter>
+        <ProfileEditorHeader
+          aggregate={aggregate}
+          draft={makeDraft()}
+          saving={false}
+          onHistory={vi.fn()}
+          onWizard={vi.fn()}
+          onPreview={vi.fn()}
+          onSave={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('link', { name: '返回聚合列表' })).toHaveAttribute(
+      'href',
+      '/aggregates?kind=profile',
+    );
   });
 });

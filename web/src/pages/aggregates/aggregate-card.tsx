@@ -27,11 +27,11 @@ import {
   CardActions,
   CardDesc,
   CardHead,
+  CardIdentity,
   CardMeta,
-  CardPath,
   CardShell,
-  CardTitle,
 } from '@/components/common/card-frame';
+import { useListBackState, type ListBackState } from '@/app/use-list-back-state';
 import { formatBytes, formatRelative } from '@/lib/format';
 import {
   aggregateMeta,
@@ -198,7 +198,7 @@ function aggregateStatus(aggregate: Aggregate): {
   label: string;
   cache: string;
 } {
-  if (!aggregate.enabled) return { status: 'idle', label: '已停用', cache: '链接不可用' };
+  if (!aggregate.enabled) return { status: 'idle', label: '停用', cache: '链接不可用' };
   if (aggregate.cachedBytes) return { status: 'ok', label: '已发布', cache: '缓存正常' };
   return { status: 'warn', label: '已发布', cache: '暂无缓存' };
 }
@@ -216,7 +216,7 @@ function useCardCopy(aggregate: Aggregate) {
   });
 }
 
-function profileEditorAction(aggregate: Aggregate) {
+function profileEditorAction(aggregate: Aggregate, backState: ListBackState) {
   return (
     <Button
       asChild
@@ -225,7 +225,11 @@ function profileEditorAction(aggregate: Aggregate) {
       aria-label={`打开整包配置编辑器 ${aggregate.name}`}
       title="编辑器"
     >
-      <Link to={`/profile/${aggregate.id}`} data-testid={`action-edit-profile-${aggregate.id}`}>
+      <Link
+        to={`/profile/${aggregate.id}`}
+        state={backState}
+        data-testid={`action-edit-profile-${aggregate.id}`}
+      >
         <Pencil aria-hidden className="size-4" />
       </Link>
     </Button>
@@ -252,8 +256,9 @@ function AggregateTypeAction({
   onFormats,
   onTvboxCheck,
 }: Pick<AggregateCardProps, 'aggregate' | 'onFormats' | 'onTvboxCheck'>) {
+  const backState = useListBackState();
   if (aggregate.kind === 'profile') {
-    return profileEditorAction(aggregate);
+    return profileEditorAction(aggregate, backState);
   }
   if (aggregate.kind === 'substore') {
     return substoreFormatsAction(aggregate, onFormats);
@@ -384,15 +389,12 @@ function CardDangerActions({
 function AggregateTitleRow({ aggregate }: { aggregate: Aggregate }) {
   const icon = aggregateIcon(aggregate);
   return (
-    <div className="flex min-w-0 items-start gap-3">
-      <IconPod kind={icon.kind} size={40} icon={icon.icon} />
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <CardTitle title={aggregate.name}>{aggregate.name}</CardTitle>
-        <CardPath title={aggregate.publicPath || '暂无公开路径'}>
-          {aggregate.publicPath || '暂无公开路径'}
-        </CardPath>
-      </div>
-    </div>
+    <CardIdentity
+      icon={<IconPod kind={icon.kind} size={40} icon={icon.icon} />}
+      title={aggregate.name}
+      path={aggregate.publicPath || '暂无公开路径'}
+      pathTitle={aggregate.publicPath || '暂无公开路径'}
+    />
   );
 }
 

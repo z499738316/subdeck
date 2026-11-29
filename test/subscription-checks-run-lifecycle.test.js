@@ -154,7 +154,7 @@ test('R06/R07/R09 noFlow、skipNotify、失败、阈值与停用通知条件保�
     expire: null,
     userinfoPresent: false,
   });
-  assert.equal(noFlow.notice, '该订阅已停用，仅执行了手动体检');
+  assert.equal(noFlow.notice, '该订阅停用，仅执行了手动体检');
   assert.equal(notifyCount, 0);
   assert.equal((await checks.getSubscriptionCheckOverview()).items[0].attention.any, false);
 

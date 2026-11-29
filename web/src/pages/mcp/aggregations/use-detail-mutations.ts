@@ -42,6 +42,7 @@ export function useAggregateMutations(id: number, aggregationName = '') {
     onSuccess: () => {
       toast.success('聚合已删除', '成员、Token 与工具开关已全部删除');
       void queryClient.invalidateQueries({ queryKey: queryKeys.mcpAggregations });
+      // 删除后落静态类型页顶部（REPLACE，详情页不留在历史里），不从来路 state 推导。
       navigate('/aggregates?kind=mcp', { replace: true });
     },
     onError: (error) => toast.error('删除失败', errorMessage(error)),

@@ -34,7 +34,7 @@ function collectBookSources(mode, input, existing, sourceConfig, ctx) {
         continue;
       }
       if (!resource.enabled) {
-        warnings.push(`「${resource.name}」已停用，暂不参与聚合`);
+        warnings.push(`「${resource.name}」停用，暂不参与聚合`);
       }
       resourceIds.push(id);
     }

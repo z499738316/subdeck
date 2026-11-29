@@ -37,7 +37,7 @@ function ToolBadges({
   if (builtin) {
     return (
       <>
-        {enabled ? <Badge tone="accent">已启用</Badge> : <Badge>已关闭</Badge>}
+        {enabled ? <Badge tone="accent">启用</Badge> : <Badge>已关闭</Badge>}
         {tool.permission ? (
           <Badge>{PERMISSION_LABELS[tool.permission] || tool.permission}</Badge>
         ) : null}
@@ -48,12 +48,12 @@ function ToolBadges({
   const state = readOnlyState(tool);
   return (
     <>
-      {enabled ? <Badge tone="accent">已启用</Badge> : <Badge>已关闭</Badge>}
+      {enabled ? <Badge tone="accent">启用</Badge> : <Badge>已关闭</Badge>}
       {state === 'declared' ? <Badge tone="success">上游只读</Badge> : null}
       {state === 'inferred' ? <Badge tone="warn">推断·需复核</Badge> : null}
-      {tool.memberEnabled === false ? <Badge tone="danger">成员已停用</Badge> : null}
+      {tool.memberEnabled === false ? <Badge tone="danger">成员停用</Badge> : null}
       {tool.available === false && tool.memberEnabled !== false ? (
-        <Badge tone="danger">资源已停用</Badge>
+        <Badge tone="danger">资源停用</Badge>
       ) : null}
     </>
   );
@@ -199,7 +199,7 @@ function ToolGroupHeader(props: {
       <span className="flex size-10 shrink-0 items-center justify-center">
         <Checkbox
           checked={state.checked}
-          aria-label={`切换分组 ${group.label}（已启用 ${state.enabledCount}/${state.totalCount}）`}
+          aria-label={`切换分组 ${group.label}（启用 ${state.enabledCount}/${state.totalCount}）`}
           onCheckedChange={() => props.onToggleGroup(group, !props.allEnabled)}
         />
       </span>

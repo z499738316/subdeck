@@ -217,7 +217,7 @@ function assertNormalizeRulesInput(rule, disabledRule, domainRule) {
   assert.deepEqual(rules.errors, []);
   assert.deepEqual(rules.value.ruleIds, [rule.id, disabledRule.id, domainRule.id]);
   assert.equal(rules.value.config.behavior, 'classical');
-  assert.match(rules.warnings.join('\n'), /已停用，暂不参与聚合/);
+  assert.match(rules.warnings.join('\n'), /停用，暂不参与聚合/);
   assert.match(rules.warnings.join('\n'), /behavior 为 domain，与聚合输出 classical 不一致/);
   assert.match(rules.warnings.join('\n'), /#999999 不存在/);
 }
@@ -316,7 +316,7 @@ test('normalizeAggregateInput 处理 TVBox 聚合的本机源与停用资源', (
     disabledLocal.id,
     ruleResource.id,
   ]);
-  assert.match(result.warnings.join('\n'), /TVBox 源「本机 B」已停用，暂不参与聚合/);
+  assert.match(result.warnings.join('\n'), /TVBox 源「本机 B」停用，暂不参与聚合/);
   assert.match(result.warnings.join('\n'), /「非 TVBox 资源」不是 TVBox 源/);
 
   const empty = normalizeAggregateInput({
@@ -558,7 +558,7 @@ function assertNewAiConfigWarnings({ disabled, noKey }) {
   });
   assert.deepEqual(warnings.errors, []);
   const text = warnings.warnings.join('\n');
-  assert.match(text, /「目标乙」已停用，请求时会跳过/);
+  assert.match(text, /「目标乙」停用，请求时会跳过/);
   assert.match(text, /「缺密钥」还没有配置 API Key，请求时会跳过/);
   assert.match(text, /全部目标当前不可用，请求时会返回 503/);
 }

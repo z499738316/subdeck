@@ -94,7 +94,7 @@ function TokenDialogBody({
       {!builtin ? (
         <div className="rounded-sm border border-info/30 bg-info-soft px-2.5 py-2 text-meta text-info">
           <p>外部端点不使用 Profile：Token 可调用的工具由「工具范围」决定。</p>
-          <p>范围为空表示「全部已启用工具」，并会自动包含之后新启用的工具。</p>
+          <p>范围为空表示「全部启用的工具」，并会自动包含之后新启用的工具。</p>
           <p>如需调整范围，请新建 Token 并撤销旧 Token。</p>
         </div>
       ) : null}

@@ -22,7 +22,7 @@ function auditValueText(entry: AuditChange, value: unknown): string {
   if (value === '') return '（空）';
   if (entry.type === 'bool') {
     const key = entry.field || '';
-    if (key === 'enabled' || key.endsWith('.enabled')) return value ? '已启用' : '已停用';
+    if (key === 'enabled' || key.endsWith('.enabled')) return value ? '启用' : '停用';
     return value ? '是' : '否';
   }
   if (entry.type === 'length') return `${Number(value) || 0} 字`;

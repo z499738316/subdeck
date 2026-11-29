@@ -3014,7 +3014,7 @@
   },
   "R4-disabled": {
     "errors": [],
-    "warnings": ["「s43c-ruleOff」已停用，暂不参与聚合"],
+    "warnings": ["「s43c-ruleOff」停用，暂不参与聚合"],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-r4g",
@@ -3527,7 +3527,7 @@
       "自定义资源 ID「bad」不合法，已忽略",
       "TVBox 源 #999 不存在",
       "「s43c-ruleOn」不是 TVBox 源",
-      "TVBox 源「s43c-tvOff」已停用，暂不参与聚合"
+      "TVBox 源「s43c-tvOff」停用，暂不参与聚合"
     ],
     "fieldErrors": [],
     "value": {
@@ -3940,7 +3940,7 @@
   "A1-model-warnings": {
     "errors": [],
     "warnings": [
-      "「s43c-aiOff」已停用，请求时会跳过",
+      "「s43c-aiOff」停用，请求时会跳过",
       "「s43c-aiNoKey」还没有配置 API Key，请求时会跳过"
     ],
     "fieldErrors": [],
@@ -4165,7 +4165,7 @@
   },
   "A2-scene-mismatch": {
     "errors": [],
-    "warnings": ["「s43c-aiOff」已停用，请求时会跳过"],
+    "warnings": ["「s43c-aiOff」停用，请求时会跳过"],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-a2f",
@@ -4644,7 +4644,7 @@
     "errors": [],
     "warnings": [
       "「s43c-aiNoKey」还没有配置 API Key，请求时会跳过",
-      "「s43c-aiOff」已停用，请求时会跳过"
+      "「s43c-aiOff」停用，请求时会跳过"
     ],
     "fieldErrors": [],
     "value": {
@@ -5747,7 +5747,7 @@
     "warnings": [
       "书源合集 #999 不存在，已忽略",
       "「s43c-ruleOn」不是书源合集，已忽略",
-      "「s43c-bookOff」已停用，暂不参与聚合"
+      "「s43c-bookOff」停用，暂不参与聚合"
     ],
     "fieldErrors": [],
     "value": {
@@ -5792,7 +5792,7 @@
   },
   "B2-ids-config": {
     "errors": [],
-    "warnings": ["「s43c-bookOff」已停用，暂不参与聚合"],
+    "warnings": ["「s43c-bookOff」停用，暂不参与聚合"],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-b2f",
@@ -5946,7 +5946,7 @@
   },
   "B4-update-override": {
     "errors": [],
-    "warnings": ["「s43c-bookOff」已停用，暂不参与聚合"],
+    "warnings": ["「s43c-bookOff」停用，暂不参与聚合"],
     "fieldErrors": [],
     "value": {
       "slug": "s43c-ex-book_source",

@@ -8,10 +8,9 @@ import {
   CardDescLines,
   CardHead,
   CardIconAction,
+  CardIdentity,
   CardMeta,
-  CardPath,
   CardShell,
-  CardTitle,
 } from '@/components/common/card-frame';
 import { CardFacts } from '@/components/common/card-facts';
 import { IconPod } from '@/components/common/icon-pod';
@@ -19,6 +18,7 @@ import { StatusChip } from '@/components/common/status-chip';
 import { ResourceCardGrid } from '@/components/common/resource-card-grid';
 import { cardEntryStyle } from '@/components/common/card-entry';
 import { TypeBadge } from '@/components/common/type-badge';
+import { useListBackState } from '@/app/use-list-back-state';
 import { formatRelative } from '@/lib/format';
 import { errorMessage } from '@/lib/errors';
 import {
@@ -58,11 +58,6 @@ function SubscriptionBadges({ item }: { item: SubscriptionCheckView }) {
           需关注
         </Badge>
       ) : null}
-      {!item.enabled ? (
-        <Badge tone="neutral" className="shrink-0">
-          已停用
-        </Badge>
-      ) : null}
     </>
   );
 }
@@ -76,6 +71,7 @@ function SubscriptionCardActionBar({
   actions: SubscriptionCardActions;
 }) {
   const name = item.displayName || item.name;
+  const listBack = useListBackState();
   return (
     <CardActions
       testId={`subscription-card-actions-${item.name}`}
@@ -103,9 +99,9 @@ function SubscriptionCardActionBar({
           <CardIconAction
             label={`编辑订阅 ${name}`}
             icon={Pencil}
+            to={`/subscriptions/${encodeURIComponent(item.name)}`}
+            state={listBack}
             variant="secondary"
-            disabled={actions.busy}
-            onClick={actions.requestEdit}
             testId={`action-edit-subscription-${item.name}`}
           />
         </>
@@ -114,17 +110,15 @@ function SubscriptionCardActionBar({
   );
 }
 
-/** 标题区：IconPod + 显示名 + host；无 host 不展示内部标识。 */
+/** 标识行：IconPod 40 + 显示名 + host；无 host 不展示内部标识。 */
 function SubscriptionIdentity({ item, title }: { item: SubscriptionCheckView; title: string }) {
   const path = item.host || (item.source === 'local' ? '本地订阅' : '远程订阅');
   return (
-    <div className="flex min-w-0 items-start gap-3">
-      <IconPod kind="substore" size={40} icon={RadioTower} />
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <CardTitle title={title}>{title}</CardTitle>
-        <CardPath title={path}>{path}</CardPath>
-      </div>
-    </div>
+    <CardIdentity
+      icon={<IconPod kind="substore" size={40} icon={RadioTower} />}
+      title={title}
+      path={path}
+    />
   );
 }
 
@@ -133,7 +127,6 @@ function SubscriptionFactsView({ item }: { item: SubscriptionCheckView }) {
   const traffic = trafficText(item);
   return (
     <CardFacts
-      wrap
       items={[
         { label: '流量', value: traffic, title: traffic },
         { label: '到期', value: expireDateText(item), title: expireText(item) },
@@ -151,8 +144,8 @@ function SubscriptionMetaLine({ item }: { item: SubscriptionCheckView }) {
     : item.latest
       ? `最近体检 ${formatRelative(item.latest.checkedAt)}`
       : item.enabled
-        ? '已启用'
-        : '已停用';
+        ? '启用'
+        : '停用';
   return (
     <CardMeta title={`${item.statusLabel || '未知'} · ${metaText}`}>
       <StatusChip tone={item.attention.any ? 'warn' : item.enabled ? 'success' : 'neutral'}>
@@ -165,7 +158,7 @@ function SubscriptionMetaLine({ item }: { item: SubscriptionCheckView }) {
 
 /**
  * 订阅卡：数据来自订阅体检 items（不新增字段/API）。
- * 固定槽位：来源/关注/停用 → 显示名 → host → 流量/到期/最近成功 → 体检状态 → 操作。
+ * 固定槽位：来源/关注徽标 → 显示名 → host → 最近成功 → 体检状态 → 操作。
  * 启停/体检/编辑/删除直接在卡片完成，不再跳转聚合页。
  */
 export function SubscriptionCard({

@@ -503,7 +503,7 @@ test('端点逐条校验：路径/方法/volc-tts 错误与自定义相对路径
       },
     ],
   });
-  assert.ok(volc.errors.some((message) => message.includes('volc-tts 已停用')));
+  assert.ok(volc.errors.some((message) => message.includes('volc-tts 停用')));
   assert.ok(volc.errorDetails.some((item) => item.field === 'ai.models.0.endpoints.0.type'));
 
   // 1a：路径必须以 / 开头，相对路径拒绝。

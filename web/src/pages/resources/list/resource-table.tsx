@@ -30,6 +30,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import type { Resource } from '@/lib/api-types';
+import { useListBackState } from '@/app/use-list-back-state';
 import type { ResourceCardHandlers } from './resource-card';
 import { aiDisplayPath, formatResourceStats, kindCode, updatedText } from './resource-stats';
 
@@ -57,12 +58,6 @@ function TableRowMenu({
           <Plus aria-hidden className="size-3.5" />
           创建副本
         </DropdownMenuItem>
-        {resource.sourceUrl ? (
-          <DropdownMenuItem onSelect={() => handlers.onSync(resource)}>
-            <RefreshCw aria-hidden className="size-3.5" />
-            从来源更新
-          </DropdownMenuItem>
-        ) : null}
         <DropdownMenuSeparator />
         <DropdownMenuItem
           className="text-danger focus:bg-danger-soft focus:text-danger"
@@ -83,8 +78,20 @@ function TableRowActions({
   resource: Resource;
   handlers: ResourceCardHandlers;
 }) {
+  const listBack = useListBackState();
   return (
     <div className="flex items-center justify-end gap-1">
+      {resource.sourceUrl ? (
+        <CardIconAction
+          label={`同步 ${resource.name}`}
+          hint="同步"
+          icon={RefreshCw}
+          loading={handlers.syncingId === resource.id}
+          disabled={handlers.syncingId != null && handlers.syncingId !== resource.id}
+          onClick={() => handlers.onSync(resource)}
+          testId={`action-sync-resource-${resource.id}`}
+        />
+      ) : null}
       {resource.kind === 'ai_model' ? (
         <CardIconAction
           label={`查看 ${resource.name} 的可用性`}
@@ -97,6 +104,7 @@ function TableRowActions({
         label={`编辑 ${resource.name}`}
         icon={Pencil}
         to={`/r/${resource.id}`}
+        state={listBack}
         variant="secondary"
       />
       <TableRowMenu resource={resource} handlers={handlers} />
@@ -113,27 +121,31 @@ const TABLE_ICONS: Record<string, { icon: LucideIcon; kind: IconPodKind }> = {
   ai_model: { icon: Cpu, kind: 'ai' },
 };
 
+function RowNameLink({ resource }: { resource: Resource }) {
+  const listBack = useListBackState();
+  const icon = TABLE_ICONS[resource.kind] ?? { icon: FileText, kind: 'generic' as const };
+  return (
+    <div className="flex min-w-0 items-center gap-2.5 py-1">
+      <IconPod kind={icon.kind} size={28} icon={icon.icon} />
+      <div className="flex min-w-0 flex-col justify-center">
+        <Link
+          to={`/r/${resource.id}`}
+          state={listBack}
+          className="block truncate text-body font-medium text-text hover:text-accent"
+        >
+          {resource.name}
+        </Link>
+        <div className="truncate font-mono text-meta text-muted">{resource.slug}</div>
+      </div>
+    </div>
+  );
+}
+
 function nameColumn(): ResourceColumn {
   return {
     header: '名称',
     meta: { mobileLabel: '名称', className: 'w-[18%]', skeleton: 'two-line' },
-    cell: ({ row }) => {
-      const icon = TABLE_ICONS[row.original.kind] ?? { icon: FileText, kind: 'generic' as const };
-      return (
-        <div className="flex min-w-0 items-center gap-2.5 py-1">
-          <IconPod kind={icon.kind} size={28} icon={icon.icon} />
-          <div className="flex min-w-0 flex-col justify-center">
-            <Link
-              to={`/r/${row.original.id}`}
-              className="block truncate text-body font-medium text-text hover:text-accent"
-            >
-              {row.original.name}
-            </Link>
-            <div className="truncate font-mono text-meta text-muted">{row.original.slug}</div>
-          </div>
-        </div>
-      );
-    },
+    cell: ({ row }) => <RowNameLink resource={row.original} />,
   };
 }
 
@@ -199,7 +211,7 @@ function statusColumn(): ResourceColumn {
     cell: ({ row }) => (
       <div className="flex h-5 flex-nowrap items-center gap-1.5">
         <StatusChip tone={row.original.enabled ? 'success' : 'neutral'}>
-          {row.original.enabled ? '已启用' : '已停用'}
+          {row.original.enabled ? '启用' : '停用'}
         </StatusChip>
         {row.original.sourceError ? <Badge tone="warn">来源异常</Badge> : null}
       </div>

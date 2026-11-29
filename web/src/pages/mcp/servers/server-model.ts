@@ -327,7 +327,7 @@ export function serverStatus(server: McpServer): {
   label: string;
   tone: 'ok' | 'warn' | 'error' | 'idle';
 } {
-  if (!server.enabled) return { label: '已停用', tone: 'idle' };
+  if (!server.enabled) return { label: '停用', tone: 'idle' };
   if (!server.directEnabled) return { label: '直连未开启', tone: 'warn' };
   return { label: '可用', tone: 'ok' };
 }

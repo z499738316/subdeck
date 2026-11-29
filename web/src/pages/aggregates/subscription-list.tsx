@@ -51,7 +51,7 @@ function SubscriptionBadges({ subscription }: { subscription: SubscriptionSummar
       ) : null}
       {!subscription.enabled ? (
         <Badge tone="neutral" className="shrink-0">
-          已停用
+          停用
         </Badge>
       ) : null}
     </>

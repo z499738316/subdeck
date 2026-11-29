@@ -13,7 +13,12 @@ import {
   type ResourceEditorSaveState,
 } from '@/pages/resources/shell/resource-editor-header';
 import { ResourceEditorShell } from '@/pages/resources/shell/resource-editor-shell';
-import { ResourceEditorErrorState } from '@/pages/resources/shell/resource-editor-state';
+import {
+  ResourceEditorErrorState,
+  EditorErrorBackLink,
+} from '@/pages/resources/shell/resource-editor-state';
+import { shouldInterceptBackClick } from '@/components/common/page-header';
+import { useEditorBack } from '@/app/use-editor-back';
 import { useEditorSection } from '@/pages/resources/shell/use-editor-section';
 import {
   asSubscriptionSummary,
@@ -46,6 +51,7 @@ function DetailErrorState({ error, onRetry }: { error: unknown; onRetry: () => v
       error={error}
       onRetry={onRetry}
       retryLabel={notFound ? '返回代理订阅' : '重试'}
+      back={<EditorErrorBackLink fallback="/subscriptions" label="返回代理订阅" />}
     />
   );
 }
@@ -62,10 +68,16 @@ function SubscriptionPageHeader({
   saveState: ResourceEditorSaveState;
 }) {
   const { form } = editor.state;
+  const back = useEditorBack('/subscriptions');
   return (
     <ResourceEditorHeader
       backTo="/subscriptions"
       backLabel="返回代理订阅"
+      onBack={(event) => {
+        if (!shouldInterceptBackClick(event)) return;
+        event.preventDefault();
+        back.go();
+      }}
       title={isNew ? '新建代理订阅' : '编辑代理订阅'}
       titleTestId="subscription-editor-title"
       titleIcon={<IconPod kind="substore" size={40} icon={RadioTower} />}
@@ -137,7 +149,11 @@ function subscriptionErrorView(
 function SubscriptionEditorScreen({ summary }: { summary: SubscriptionSummary | null }) {
   const navigate = useNavigate();
   const [leaveSignal, setLeaveSignal] = useState(false);
-  const backToList = () => navigate('/subscriptions', { replace: true });
+  const back = useEditorBack('/subscriptions');
+  // 返回/错误态返回：有来路 POP 回来时列表；无来路回订阅列表（返回按钮由 Link 的静态 href 承担）。
+  const backToList = back.go;
+  // 保存成功离开：仍用 REPLACE，编辑页不留在历史里。
+  const leaveAfterSave = () => navigate('/subscriptions', { replace: true });
   const editor = useSubscriptionEditor(
     true,
     (open) => {
@@ -154,7 +170,7 @@ function SubscriptionEditorScreen({ summary }: { summary: SubscriptionSummary | 
   const guard = useDirtyGuard(editor.state.dirty || Boolean(editor.oneTimeLink));
   const { dirty } = editor.state;
   const isNew = summary === null;
-  useLeaveToListOnSave(leaveSignal, dirty, backToList);
+  useLeaveToListOnSave(leaveSignal, dirty, leaveAfterSave);
 
   const errorView = subscriptionErrorView(editor, summary, backToList);
   if (errorView) return errorView;
@@ -209,6 +225,7 @@ export default function SubscriptionEditorPage() {
         message="请从代理订阅列表重新进入。"
         onRetry={() => navigate('/subscriptions', { replace: true })}
         retryLabel="返回代理订阅"
+        back={<EditorErrorBackLink fallback="/subscriptions" label="返回代理订阅" />}
       />
     );
   }

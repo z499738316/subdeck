@@ -132,7 +132,7 @@ describe('ModelTestDialog · 目标摘要', () => {
     expect(screen.getByText('使用当前表单值，不会保存。')).toBeInTheDocument();
     expect(screen.getByTestId('model-test-target-model').textContent).toBe('gpt-4o');
     expect(screen.getByTestId('model-test-target-model').parentElement?.textContent).toContain(
-      '（对话）· 已启用',
+      '（对话）· 启用',
     );
     expect(screen.getByTestId('model-test-target-interface').textContent).toBe(
       '接口：api.example.com/v1 · 鉴权：自动 · 密钥：第一个启用（key-a）',
@@ -150,7 +150,7 @@ describe('ModelTestDialog · 目标摘要', () => {
       formValues: values([modelRow({ enabled: false })], { auth: 'none' }),
     });
     render(<ModelTestDialog editor={editor} />);
-    expect(screen.getByText('已停用，网关不会使用它。')).toBeInTheDocument();
+    expect(screen.getByText('停用，网关不会使用它。')).toBeInTheDocument();
     expect(screen.getByTestId('model-test-target-interface').textContent).toContain(
       '鉴权：无需鉴权 · 密钥：无需密钥',
     );

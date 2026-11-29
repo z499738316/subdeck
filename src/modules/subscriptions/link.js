@@ -132,7 +132,7 @@ export function createSubscriptionLinkHandlers({
     const subscription = details.find((item) => item.name === name);
     if (!subscription) throw new HttpError(404, `订阅「${name}」不存在`);
     if (!subscription.enabled) {
-      throw new HttpError(400, '代理订阅已停用，请先启用后再创建公开链接');
+      throw new HttpError(400, '代理订阅停用，请先启用后再创建公开链接');
     }
     // 格式与选项必须在懒创建/同步隐藏链接之前校验，避免错误请求产生副作用。
     const format = resolveSubscriptionLinkFormat(input);

@@ -126,11 +126,11 @@ describe('AiTargetPicker 候选与禁用原因', () => {
     expect(within(dialog).getByTestId('ai-target-option-65-dup-chat-row1')).toBeDisabled();
     expect(dialog.textContent).toContain('无法唯一定位');
     expect(within(dialog).getByTestId('ai-target-option-63-chat-d-chat')).toBeDisabled();
-    expect(dialog.textContent).toContain('资源已停用');
+    expect(dialog.textContent).toContain('资源停用');
     expect(within(dialog).getByTestId('ai-target-option-64-chat-k-chat')).toBeDisabled();
     expect(dialog.textContent).toContain('无可用密钥');
     expect(within(dialog).getByTestId('ai-target-option-66-off-chat')).toBeDisabled();
-    expect(dialog.textContent).toContain('模型行已停用');
+    expect(dialog.textContent).toContain('模型行停用');
     expect(within(dialog).getByTestId('ai-target-option-62-chat-b-chat')).toBeEnabled();
   });
 

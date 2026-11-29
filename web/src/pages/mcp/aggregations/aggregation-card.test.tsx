@@ -124,7 +124,7 @@ describe('AggregationCard 内容槽', () => {
 
   it('shows the disabled state when the aggregation is turned off', () => {
     renderCard({ aggregation: aggregation({ enabled: false }) });
-    expect(screen.getByText('已停用')).toBeInTheDocument();
+    expect(screen.getByText(/停用$/)).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: '启用 MCP 聚合 聚合 A' })).not.toBeChecked();
   });
 });
@@ -312,11 +312,22 @@ describe('AggregationCard 统一外框', () => {
     renderCard();
     const card = screen.getByTestId('card-mcp-21');
     expect(card.tagName).toBe('ARTICLE');
-    expect(card).toHaveClass('sd-card', 'sd-card-paper');
+    expect(card).toHaveClass('sd-card', 'sd-card-paper', '@container');
     expect(card.className).not.toContain('min-h-[180px]');
     expect(card.className).not.toContain('min-h-[200px]');
     expect(card.className).not.toContain('compact');
     expect(screen.getByTestId('card-actions-21')).toHaveClass('sd-card-actions');
+  });
+
+  it('renders the six slots in the unified order', () => {
+    renderCard();
+    const card = screen.getByTestId('card-mcp-21');
+    expect(
+      Array.from(card.children)
+        .filter((node) => node.hasAttribute('data-slot'))
+        .map((node) => node.getAttribute('data-slot')),
+    ).toEqual(['head', 'identity', 'desc', 'facts', 'meta', 'actions']);
+    expect(within(card).getByTestId('icon-pod-mcp')).toHaveClass('size-10');
   });
 });
 

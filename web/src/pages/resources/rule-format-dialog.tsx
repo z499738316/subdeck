@@ -123,7 +123,7 @@ function FormatOptions({
       </Tabs>
       {enabled ? null : (
         <p className="rounded-sm border border-warn/50 bg-warn-soft px-3 py-2 text-meta text-warn">
-          资源已停用；预览和下载仍可用。
+          资源停用；预览和下载仍可用。
         </p>
       )}
       {format === 'adguard' ? (

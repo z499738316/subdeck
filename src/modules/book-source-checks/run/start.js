@@ -259,7 +259,7 @@ async function runSingleBookSourceCheckWithDeps(deps, hash, { now = Date.now() }
   });
   const entry = universe.sources.find((candidate) => candidate.hash === String(hash));
   if (!entry) throw new HttpError(404, '书源不存在或已从合集移除');
-  if (entry.disabled) throw new HttpError(400, '该书源已停用，不参与体检');
+  if (entry.disabled) throw new HttpError(400, '该书源停用，不参与体检');
 
   const limit = singleLimitStateWithDeps(deps, entry.hash, now);
   if (limit.limited) {

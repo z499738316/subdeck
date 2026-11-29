@@ -10,6 +10,7 @@ import type { ResourceView } from './constants';
 import type { ResourceListMcpSection } from './resource-list-types';
 import { ResourceCard, type ResourceCardHandlers } from './resource-card';
 import { ResourceTable } from './resource-table';
+import { AiClusterCard } from '../ai-models/ai-cluster-card';
 import { hasActiveFilter, type AiTypeFilter, type FilterKey } from './resource-filters';
 import type { ResourceListSubscriptionSection } from './subscription-cards';
 
@@ -61,22 +62,34 @@ function ResourcesEmptyState({
 function resourcesGrid({
   items,
   handlers,
+  query,
   extraCards,
 }: {
   items: Resource[];
   handlers: ResourceCardHandlers;
+  query: string;
   extraCards?: ReactNode;
 }) {
   return (
     <ResourceCardGrid testId="resources-grid">
-      {items.map((resource, index) => (
-        <ResourceCard
-          key={resource.id}
-          resource={resource}
-          handlers={handlers}
-          style={cardEntryStyle(index)}
-        />
-      ))}
+      {items.map((resource, index) =>
+        resource.kind === 'ai_model' ? (
+          <AiClusterCard
+            key={resource.id}
+            resource={resource}
+            handlers={handlers}
+            query={query}
+            style={cardEntryStyle(index)}
+          />
+        ) : (
+          <ResourceCard
+            key={resource.id}
+            resource={resource}
+            handlers={handlers}
+            style={cardEntryStyle(index)}
+          />
+        ),
+      )}
       {extraCards}
     </ResourceCardGrid>
   );
@@ -164,5 +177,5 @@ export function ResourcesPageList({
   if (view === 'table' && desktop) {
     return tableWithExtras({ items, handlers, extraCards, hasExtras });
   }
-  return resourcesGrid({ items, handlers, extraCards });
+  return resourcesGrid({ items, handlers, query, extraCards });
 }

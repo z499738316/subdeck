@@ -35,6 +35,9 @@
 }
 
 .sd-card-desc {
+  /* 固定 2 行 × 24px：0/1 行内容也占位，同行卡片状态行与操作栏对齐。 */
+  height: var(--sd-card-desc-h);
+  line-height: 24px;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -43,6 +46,7 @@
 }
 
 .sd-card-meta {
+  height: var(--sd-card-meta-h);
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -52,28 +56,39 @@
 
 .sd-card-facts {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* 固定 3 等分：1–2 项时右侧留空轨道，保证同行卡数据格宽度一致。 */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-3);
   min-width: 0;
-}
-
-/*
- * 三列事实：仅 3 项时启用（2 项保持两列，避免第三列空槽）。
- * 2.6.1 壳层 v4：1440 资源/聚合卡内容盒 296.7px（346.7 卡宽 - 24×2 内边距 - 1×2 边框；
- * 2.6.0 为 306），容器查询按内容盒计算，取 290px 留 6px 余量，三事实边界约 1420px。
- */
-@container (width >= 290px) {
-  .sd-card-facts:has(> div:nth-child(3)) {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
+  min-height: var(--sd-card-facts-h);
 }
 
 .sd-card-facts > div {
+  position: relative;
   min-width: 0;
+  overflow: hidden;
   border-radius: var(--sd-inner-radius);
   border: 1px solid var(--sd-inner-border);
   background: var(--sd-inner-bg);
   padding: var(--space-2) var(--space-2-5);
+}
+
+/*
+ * 1200–约 1350 的三列卡内容盒 <260px：数据格 padding 收到 8×6，
+ * 保证「合并结果」等 4 字 label 不被截断；数值仍单行截断。
+ */
+@container (width < 260px) {
+  .sd-card-facts > div {
+    padding: var(--space-2) var(--space-1-5);
+  }
+}
+
+/* 健康格底 2px 进度条：数值始终可见，进度条只作辅助（aria-hidden）。 */
+.sd-card-fact-progress {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 2px;
 }
 
 .sd-card-actions {
@@ -273,7 +288,7 @@
     );
   }
 
-  /* 菜单项：56 高、10 圆角；激活 = 渐变底 + 青条 + 图标 + 文字多通道。 */
+  /* 菜单项：44 高、10 圆角，只留名称；激活 = 渐变底 + 青条 + 图标 + 文字多通道。 */
   .sd-nav-item {
     position: relative;
     display: flex;
@@ -320,10 +335,6 @@
     border-color: var(--color-accent-border);
     background: var(--color-accent-soft);
     color: var(--color-sidebar-accent);
-  }
-
-  .sd-nav-item[data-active='true'] .sd-nav-desc {
-    color: var(--color-text-soft);
   }
 
   .sd-nav-item[data-active='true'] .sd-nav-count {
@@ -376,6 +387,13 @@
     height: 2px;
     background: var(--pod-tone, var(--color-accent));
     opacity: 0.8;
+  }
+}
+
+/* <900 按钮命中区 40：1 边框 + 7 内边距 + 40 = 48，操作槽高度不随断点变化。 */
+@media (width < 900px) {
+  .sd-card-actions {
+    padding-top: 7px;
   }
 }
 

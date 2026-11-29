@@ -155,7 +155,7 @@ function ScopePanel({
       <div className="flex flex-col gap-2">
         <ErrorState compact error={error} onRetry={onRetry} />
         <p className="text-meta text-warn">
-          工具列表读取失败，无法校验所选范围；请重试。“全部已启用工具”仍可提交。
+          工具列表读取失败，无法校验所选范围；请重试。“全部启用的工具”仍可提交。
         </p>
       </div>
     );
@@ -163,7 +163,7 @@ function ScopePanel({
   const allSelected = scope.selected.length === enabledTools.length && enabledTools.length > 0;
   return (
     <div className="flex flex-col gap-2 rounded-sm border border-border-soft bg-surface p-2">
-      <p className="text-meta text-muted">仅可选择当前已启用的工具；未启用的工具不在此列表。</p>
+      <p className="text-meta text-muted">仅可选择当前启用的工具；未启用的工具不在此列表。</p>
       <div className="flex flex-wrap items-center gap-2">
         <SearchInput
           value={scope.query}
@@ -175,7 +175,7 @@ function ScopePanel({
         <span className="font-mono text-meta text-muted">
           {allSelected
             ? '已全选'
-            : `已选 ${scope.selected.length} / 共 ${enabledTools.length} 个已启用工具`}
+            : `已选 ${scope.selected.length} / 共 ${enabledTools.length} 个启用工具`}
         </span>
       </div>
       <div className="flex flex-wrap gap-1.5">
@@ -210,7 +210,7 @@ export function TokenScopeField(props: TokenScopeFieldProps) {
     : error
       ? '工具列表读取失败，重试后可自定义。'
       : enabledTools.length === 0
-        ? '当前没有已启用的工具，自定义范围不可用；请先在工具设置中启用工具。'
+        ? '当前没有启用的工具，自定义范围不可用；请先在工具设置中启用工具。'
         : '';
   const enabledNames = React.useMemo(() => enabledTools.map(toolDisplayName), [enabledTools]);
   const staleCount = dedupeToolNames(values.selectedTools ?? []).filter(

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -50,10 +50,18 @@ export function ResourceSaveState({
   );
 }
 
-function BackLink({ to, label }: { to: string; label: string }) {
+function BackLink({
+  to,
+  label,
+  onClick,
+}: {
+  to: string;
+  label: string;
+  onClick?: (event: ReactMouseEvent<HTMLAnchorElement>) => void;
+}) {
   return (
     <Button asChild variant="ghost" size="sm" className="h-10 w-10 px-0">
-      <Link to={to} aria-label={label} data-testid="action-back">
+      <Link to={to} aria-label={label} data-testid="action-back" onClick={onClick}>
         <ArrowLeft aria-hidden className="size-4" />
         <span className="max-lg:sr-only">返回</span>
       </Link>
@@ -142,6 +150,8 @@ export interface ResourceEditorHeaderProps {
   testId?: string;
   backTo?: string;
   backLabel?: string;
+  /** 有合法来路时由页面 preventDefault() 并走 history 返回（02-ui §4.3 / R1）；`backTo` 仍是静态 fallback。 */
+  onBack?: (event: ReactMouseEvent<HTMLAnchorElement>) => void;
   /** 页面必填；Sheet 变体省略（标题由 DialogHeader 提供）。 */
   title?: ReactNode;
   titleTestId?: string;
@@ -194,6 +204,7 @@ function PageHeader({
   testId,
   backTo,
   backLabel,
+  onBack,
   title,
   titleTestId,
   titleIcon,
@@ -216,7 +227,7 @@ function PageHeader({
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         {backTo ? (
           <div className="order-0 shrink-0">
-            <BackLink to={backTo} label={backLabel ?? '返回'} />
+            <BackLink to={backTo} label={backLabel ?? '返回'} onClick={onBack} />
           </div>
         ) : null}
         {titleIcon ? <div className="shrink-0">{titleIcon}</div> : null}

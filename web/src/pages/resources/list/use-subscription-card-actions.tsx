@@ -46,7 +46,7 @@ function toggleSubscription(
     .setSubscriptionEnabled(item.name, enabled)
     .then(async () => {
       await invalidate();
-      toast.success(enabled ? '订阅已启用' : '订阅已停用');
+      toast.success(enabled ? '订阅启用' : '订阅停用');
     })
     .catch((err: unknown) => toast.error('切换失败', errorMessage(err)))
     .finally(() => setBusy(null));

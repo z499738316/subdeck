@@ -176,7 +176,8 @@ describe('ResourceCard 统一卡外框与槽位', () => {
     const meta = card.querySelector('.sd-card-meta') as HTMLElement;
     expect(meta).not.toBeNull();
     expect(meta.className).toContain('sd-card-meta');
-    expect(meta.textContent).toContain('已启用');
+    expect(meta.textContent).toContain('启用');
+    expect(meta.textContent).not.toContain('已启用');
     expect(meta.textContent).not.toContain('已发布');
     expect(card.textContent).toContain('0 行');
     const facts = screen.getByTestId('card-facts-101');
@@ -212,7 +213,7 @@ describe('ResourceCard 头部与操作区', () => {
 
     const card = screen.getByTestId('card-ai_model-202');
     const head = card.firstElementChild as HTMLElement;
-    expect(head.className).toContain('h-11');
+    expect(head.className).toContain('h-[var(--sd-card-head-h)]');
     const toggle = screen.getByTestId('action-toggle-202');
     expect(toggle).toHaveAttribute('aria-checked', 'true');
     expect(toggle).toHaveAttribute('aria-label', '停用资源 AI 模型 A');
@@ -342,16 +343,74 @@ describe('ResourceCard 更多菜单', () => {
     expect(handlers.onSync).not.toHaveBeenCalled();
   });
 
-  it('有来源时追加从来源更新，点击调用 onSync', async () => {
+  it('有来源时菜单仍只有创建副本，不再提供从来源更新', async () => {
     const handlers = makeHandlers();
     const user = userEvent.setup();
     renderCard(sourceResource, handlers);
 
     await user.click(screen.getByTestId('action-more-resource-303'));
     const items = await screen.findAllByRole('menuitem');
-    expect(items.map((item) => item.textContent?.trim())).toEqual(['创建副本', '从来源更新']);
-    await user.click(screen.getByRole('menuitem', { name: /从来源更新/ }));
+    expect(items.map((item) => item.textContent?.trim())).toEqual(['创建副本']);
+    expect(screen.queryByRole('menuitem', { name: /从来源更新/ })).toBeNull();
+    expect(handlers.onSync).not.toHaveBeenCalled();
+  });
+});
+
+describe('ResourceCard 同步入口', () => {
+  it('有来源时渲染可见同步按钮，可访问名含同步与资源名，title 为同步', () => {
+    renderCard(sourceResource);
+    const sync = screen.getByTestId('action-sync-resource-303');
+    expect(sync.getAttribute('aria-label')).toBe('同步 来源资源 B');
+    expect(sync.getAttribute('title')).toBe('同步');
+    expect(sync.querySelector('svg')).not.toBeNull();
+  });
+
+  it('无来源时不渲染同步按钮（不是禁用）', () => {
+    renderCard(baseResource);
+    expect(screen.queryByTestId('action-sync-resource-101')).toBeNull();
+    expect(screen.queryByRole('button', { name: /同步/ })).toBeNull();
+  });
+
+  it('点击同步按钮调用 onSync', async () => {
+    const handlers = makeHandlers();
+    const user = userEvent.setup();
+    renderCard(sourceResource, handlers);
+    await user.click(screen.getByTestId('action-sync-resource-303'));
     expect(handlers.onSync).toHaveBeenCalledWith(sourceResource);
+  });
+
+  it('同步中本卡 spinner 且禁用；其他卡同步按钮全局禁用', () => {
+    const own = renderCard(sourceResource, { ...makeHandlers(), syncingId: 303 });
+    const ownButton = screen.getByTestId('action-sync-resource-303');
+    expect(ownButton).toBeDisabled();
+    expect(ownButton).toHaveAttribute('aria-busy', 'true');
+    expect(ownButton.querySelector('.animate-spin')).not.toBeNull();
+    own.unmount();
+
+    renderCard(sourceResource, { ...makeHandlers(), syncingId: 999 });
+    const other = screen.getByTestId('action-sync-resource-303');
+    expect(other).toBeDisabled();
+    expect(other).not.toHaveAttribute('aria-busy');
+  });
+});
+
+describe('ResourceCard 状态去「已」', () => {
+  it('启用时状态 chip 为「启用」，停用时为「停用」', () => {
+    renderCard();
+    const meta = document.querySelector('.sd-card-meta') as HTMLElement;
+    expect(meta.textContent).toContain('启用');
+    expect(meta.textContent).not.toContain('已启用');
+    expect(meta.getAttribute('title')).toMatch(/^启用 · 更新于 /);
+  });
+
+  it('停用状态的 chip 与 title 不出现「已」', () => {
+    const disabled = { ...baseResource, id: 106, enabled: false } as unknown as Resource;
+    renderCard(disabled);
+    const meta = document.querySelector('.sd-card-meta') as HTMLElement;
+    expect(meta.textContent).toContain('停用');
+    expect(meta.textContent).not.toContain('已停用');
+    expect(meta.getAttribute('title')).toContain('停用');
+    expect(meta.getAttribute('title')).not.toContain('已停用');
   });
 });
 

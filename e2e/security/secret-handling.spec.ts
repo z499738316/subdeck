@@ -112,7 +112,7 @@ async function expectAggregateKeyRequired(
   // D-1：开关开启但既无已存密钥也未填新密钥，保存必须被阻止。
   await dialog.getByRole('button', { name: '保存并发布' }).click();
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByText('已启用访问密钥，请填写密钥或关闭开关')).toBeVisible();
+  await expect(dialog.getByText('访问密钥已开启，请填写密钥或关闭开关')).toBeVisible();
   const aggregatePublic = `/rules/proxy/${aggregate.slug}.list`;
   expect((await api.get(aggregatePublic)).status(), '未保存时聚合仍保持无密钥状态').toBe(200);
 
@@ -502,7 +502,7 @@ async function expectBlankTokenBlockedThenRotate(
   await dialog.locator('input[type="password"]').fill('      ');
   await dialog.getByRole('button', { name: '保存并发布' }).click();
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByText('已启用访问密钥，请填写密钥或关闭开关')).toBeVisible();
+  await expect(dialog.getByText('访问密钥已开启，请填写密钥或关闭开关')).toBeVisible();
   expect((await api.get(publicPath)).status(), '空白新密钥不应清除旧 token').not.toBe(200);
   expect(
     (await api.get(`${publicPath}?token=${encodeURIComponent(existingToken)}`)).status(),

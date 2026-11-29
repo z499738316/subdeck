@@ -247,42 +247,45 @@ test('2560×1200 宽屏：body 320–2240（1920）居中，菜单 344，内容 
   const frame = await readContentFrame(page);
   expect(frame.contentLeft, '框内容内缘左 632').toBeCloseTo(632, 0);
   expect(frame.contentRight, '框内容内缘右 2200').toBeCloseTo(2200, 0);
-  const card = await page.locator('article[data-testid^="card-"]').first().boundingBox();
+  // 2026-11-30：「全部」页 AI 模型卡使用 ai-cluster-card-*，统一按 article.sd-card 取首卡。
+  const card = await page.locator('article.sd-card').first().boundingBox();
   expect(card?.x ?? -1, '首卡左 632').toBeCloseTo(632, 0);
   await expectNoTabs(page);
 });
 
-test('2560 整包编辑器：body 240–2320（2080），保存条与内容列同左右缘', async ({ page }) => {
+test('2560 整包编辑器：body 320–2240（1920），与列表页同宽，保存条与内容列同左右缘', async ({
+  page,
+}) => {
   await openApp(page, `#/profile/${fixtures.aggProfile.id}`, { width: 2560, height: 1200 });
   await expect(page.getByTestId('page-profile')).toBeVisible();
   const body = await bodyBox(page);
-  expect(body.left).toBeCloseTo(240, 0);
-  expect(body.right).toBeCloseTo(2320, 0);
-  expect(body.width).toBeCloseTo(2080, 0);
+  expect(body.left).toBeCloseTo(320, 0);
+  expect(body.right).toBeCloseTo(2240, 0);
+  expect(body.width).toBeCloseTo(1920, 0);
   const box = await sidebarBox(page);
-  expect(box.left, '菜单卡左 264').toBeCloseTo(264, 0);
+  expect(box.left, '菜单卡左 344').toBeCloseTo(344, 0);
   const content = await contentBox(page);
-  expect(content.left, '内容左 536').toBeCloseTo(536, 0);
-  expect(content.right, '内容右 2296').toBeCloseTo(2296, 0);
-  expect(content.width, '内容宽 1760').toBeCloseTo(1760, 0);
+  expect(content.left, '内容左 616').toBeCloseTo(616, 0);
+  expect(content.right, '内容右 2216').toBeCloseTo(2216, 0);
+  expect(content.width, '内容宽 1600').toBeCloseTo(1600, 0);
   const frame = await readContentFrame(page);
-  expect(frame.left, '框左 536').toBeCloseTo(536, 0);
-  expect(frame.right, '框右 2296').toBeCloseTo(2296, 0);
-  expect(frame.maxWidth, '编辑器上限 1760').toBe('1760px');
-  expect(frame.contentLeft, '框内容内缘左 552').toBeCloseTo(552, 0);
-  expect(frame.contentRight, '框内容内缘右 2280').toBeCloseTo(2280, 0);
-  expect(await page.locator('html').getAttribute('data-shell-editor')).toBe('true');
+  expect(frame.left, '框左 616').toBeCloseTo(616, 0);
+  expect(frame.right, '框右 2216').toBeCloseTo(2216, 0);
+  expect(frame.maxWidth, '内容上限 1600').toBe('1600px');
+  expect(frame.contentLeft, '框内容内缘左 632').toBeCloseTo(632, 0);
+  expect(frame.contentRight, '框内容内缘右 2200').toBeCloseTo(2200, 0);
+  expect(await page.locator('html').getAttribute('data-shell-editor')).toBeNull();
 
   const bar = await page.getByTestId('profile-save-bar').boundingBox();
-  expect(bar?.x ?? -1, '保存条左 536').toBeCloseTo(536, 0);
-  expect((bar?.x ?? 0) + (bar?.width ?? 0), '保存条右 2296').toBeCloseTo(2296, 0);
+  expect(bar?.x ?? -1, '保存条左 616').toBeCloseTo(616, 0);
+  expect((bar?.x ?? 0) + (bar?.width ?? 0), '保存条右 2216').toBeCloseTo(2216, 0);
   const inner = await page
     .getByTestId('profile-save-bar')
     .locator(':scope > div')
     .first()
     .boundingBox();
-  expect(inner?.x ?? -1, '保存条内层左 552').toBeCloseTo(552, 0);
-  expect((inner?.x ?? 0) + (inner?.width ?? 0), '保存条内层右 2280').toBeCloseTo(2280, 0);
+  expect(inner?.x ?? -1, '保存条内层左 632').toBeCloseTo(632, 0);
+  expect((inner?.x ?? 0) + (inner?.width ?? 0), '保存条内层右 2200').toBeCloseTo(2200, 0);
 });
 
 test('顶栏面包屑：层级、祖先可点、当前页 aria-current 且不可点', async ({ page }) => {

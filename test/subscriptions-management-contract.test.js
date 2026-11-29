@@ -242,7 +242,7 @@ test('复制链接错误不产生副作用：未知订阅 404、非法格式/选
     body: {},
   });
   assert.equal(disabled.status, 400);
-  assert.equal(disabled.body.error.message, '代理订阅已停用，请先启用后再创建公开链接');
+  assert.equal(disabled.body.error.message, '代理订阅停用，请先启用后再创建公开链接');
 });
 
 test('启停：400 非布尔、404 未知、成功写审计且影响列表', async () => {

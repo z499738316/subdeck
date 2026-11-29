@@ -170,7 +170,7 @@ export function validateSubscriptionForm(
     if (length < 6 || length > 128) errors.push('访问密钥需为 6–128 个字符');
   }
   if (form.tokenEnabled && !hasStored && !(form.tokenKind === 'set' && form.tokenValue.trim())) {
-    errors.push('已启用访问密钥，请填写密钥或关闭开关');
+    errors.push('访问密钥已开启，请填写密钥或关闭开关');
   }
   if (editing && form.tokenKind === 'clear' && form.tokenEnabled) {
     errors.push('清除密钥时请同时关闭访问密钥开关');

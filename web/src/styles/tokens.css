@@ -173,18 +173,20 @@
   --shadow-panel-deep: 0 28px 80px rgba(0, 0, 0, 0.38);
 
   /*
-   * 列表卡片几何（2.6.0 视觉升级）：自动高度 + 同行等高，只约束最小高与操作条。
-   * 资源/聚合/MCP 三页共用；页面与卡组件不得自行写 16/24/260/280。
-   * 旧固定高度 token（--sd-card-h/--sd-card-desc-h/--sd-band-overlap）已停止消费，
-   * 仅保留变量以兼容仍引用旧变量的样式，不在新代码中使用。
+   * 统一卡片骨架（2026-11-30 界面批）：6 个固定槽位，顺序 head → identity → desc →
+   * facts → meta → actions；所有资源/订阅/MCP/聚合卡共用，类型只决定槽位内容。
+   * <720 总高 340（32 内边距 + 268 槽位 + 40 间隙），≥720 总高 356（48 + 268 + 40）。
+   * --sd-card-min-h 只作下限，不再决定实际高度。
    */
   --sd-card-min-h: 260px;
   --sd-card-pad: 16px;
   --sd-card-gap: 16px;
   --sd-card-actions-h: 48px;
-  --sd-card-h: 232px;
-  --sd-card-desc-h: 42px;
-  --sd-band-overlap: 16px;
+  --sd-card-head-h: 44px;
+  --sd-card-identity-h: 44px;
+  --sd-card-desc-h: 48px;
+  --sd-card-facts-h: 56px;
+  --sd-card-meta-h: 28px;
 
   /*
    * 统计 tile 等高（2026-11-29 用户反馈返工）：资源页各类型标签的 StatStrip 统一最小高。
@@ -272,8 +274,9 @@
   --layout-appbar: 64px;
   --layout-bottomnav: 64px;
   --layout-content-max: 1600px;
-  --layout-editor-max: 1760px;
   --layout-prose: 820px;
+  /* 聚合页搜索框定宽：与资源页一致，9 个页签不随类型跳动。 */
+  --layout-search-w: 380px;
   /* 02-ui §15.3.1：390–1440 统一 gutter 16；兼容别名同值。 */
   --layout-gutter: 16px;
   --layout-gutter-md: 16px;
@@ -310,7 +313,8 @@
     var(--layout-shell-inset),
     calc((100% - var(--layout-shell-body-max)) / 2 + var(--layout-shell-inset))
   );
-  --layout-nav-item: 56px;
+  /* 菜单项只留名称：56 → 44，展开与 rail 同高，切换不跳。 */
+  --layout-nav-item: 44px;
   --layout-nav-icon: 34px;
   --layout-brand-pill: 44px;
   --layout-brand-pill-mobile: 36px;
@@ -490,8 +494,6 @@
     --sd-card-min-h: 280px;
     --sd-card-pad: 24px;
     --sd-card-gap: 24px;
-    --sd-band-overlap: 24px;
-    --sd-card-h: 240px;
     /* 统计 tile：md 内边距 24，按 hint 行的最高内容抬高最小高。 */
     --stat-tile-min-h: 103px;
   }
@@ -518,14 +520,6 @@
   :root[data-sidebar='rail'] {
     --layout-shell-width: var(--layout-rail);
   }
-}
-
-/* 编辑器路由：body/frame 宽度改用编辑器上限（1760），由 html[data-shell-editor='true'] 切换。 */
-:root[data-shell-editor='true'] {
-  --layout-shell-body-max: calc(
-    var(--layout-shell-inset) * 2 + var(--layout-shell-width) + var(--layout-shell-gap) +
-      var(--layout-editor-max)
-  );
 }
 
 /* 桌面页脚贴底单行 48px：Toast 只需避让页脚本身（与底部导航断点一致，lg=900）。 */

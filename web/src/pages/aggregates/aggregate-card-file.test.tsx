@@ -58,6 +58,19 @@ describe('文件聚合卡片', () => {
     expect(card.textContent).toContain('/opml/file-7k2m9q1x.xml');
     expect(card.textContent).toContain('OPML · 2 个资源 · 合并后 15 个订阅');
     expect(card.textContent).toContain('已发布');
+    expect(within(card).getByRole('heading', { name: '家庭订阅合集' })).toHaveAttribute(
+      'title',
+      '家庭订阅合集',
+    );
+    expect(within(card).getByText('/opml/file-7k2m9q1x.xml')).toHaveAttribute(
+      'title',
+      '/opml/file-7k2m9q1x.xml',
+    );
+    expect(
+      Array.from(card.children)
+        .filter((node) => node.hasAttribute('data-slot'))
+        .map((node) => node.getAttribute('data-slot')),
+    ).toEqual(['head', 'identity', 'desc', 'facts', 'meta', 'actions']);
     expect(within(card).getByTestId('action-copy-71')).toHaveAccessibleName(
       '复制受保护链接：家庭订阅合集',
     );
@@ -67,7 +80,9 @@ describe('文件聚合卡片', () => {
     expect(card.querySelector('[data-testid^="action-gateway-"]')).toBeNull();
     expect(card.querySelector('[data-testid^="action-formats-"]')).toBeNull();
   });
+});
 
+describe('文件聚合卡片·其他格式与状态', () => {
   it('raw 卡显示 RAW 徽标、字节数与公开复制文案，无受保护徽标', () => {
     renderCard(
       fileAggregate({
@@ -101,5 +116,13 @@ describe('文件聚合卡片', () => {
   it('空公开路径显示暂无公开路径', () => {
     renderCard(fileAggregate({ id: 74, publicPath: '' }));
     expect(screen.getByTestId('card-file-74').textContent).toContain('暂无公开路径');
+  });
+
+  it('停用聚合状态 chip 去「已」，已发布保留', () => {
+    renderCard(fileAggregate({ id: 75, enabled: false }));
+    const card = screen.getByTestId('card-file-75');
+    const meta = card.querySelector('[data-slot="meta"]')!;
+    expect(meta.textContent).toContain('停用');
+    expect(meta.textContent).not.toContain('已停用');
   });
 });

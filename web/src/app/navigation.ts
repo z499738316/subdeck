@@ -12,8 +12,6 @@ export interface NavItem {
   key: 'resources' | 'aggregates' | 'ai' | 'services' | 'logs' | 'settings';
   label: string;
   shortLabel: string;
-  /** 菜单第二行（02-ui §15.4.1）：只写“里面有什么”，≤12 字。 */
-  description: string;
   to: string;
   icon: LucideIcon;
   match: (pathname: string) => boolean;
@@ -29,7 +27,6 @@ const resources: NavItem = {
   key: 'resources',
   label: '资源',
   shortLabel: '资源',
-  description: '规则、TVBox、书源、AI 模型',
   to: '/',
   icon: Boxes,
   match: (pathname) =>
@@ -51,7 +48,6 @@ const aggregates: NavItem = {
   key: 'aggregates',
   label: '聚合',
   shortLabel: '聚合',
-  description: '公开链接与接入',
   to: '/aggregates',
   icon: Layers,
   match: (pathname) => pathname.startsWith('/aggregates') || pathname.startsWith('/profile/'),
@@ -61,7 +57,6 @@ const ai: NavItem = {
   key: 'ai',
   label: 'AI 助手',
   shortLabel: 'AI',
-  description: '对话与工具',
   to: '/ai',
   icon: Sparkles,
   match: (pathname) => pathname === '/ai',
@@ -71,7 +66,6 @@ const services: NavItem = {
   key: 'services',
   label: '接入与状态',
   shortLabel: '状态',
-  description: '家庭服务与客户端',
   to: '/services',
   icon: RadioTower,
   match: (pathname) => pathname.startsWith('/services'),
@@ -81,7 +75,6 @@ const logs: NavItem = {
   key: 'logs',
   label: '统计与日志',
   shortLabel: '日志',
-  description: '流量、用量与审计',
   to: '/logs',
   icon: ScrollText,
   match: (pathname) => pathname === '/logs' || pathname === '/stats',
@@ -91,7 +84,6 @@ const settings: NavItem = {
   key: 'settings',
   label: '设置',
   shortLabel: '设置',
-  description: '服务、通知与外观',
   to: '/settings',
   icon: Settings2,
   match: (pathname) => pathname === '/settings',

@@ -190,21 +190,23 @@ test('2636×1083 短页（浅色）：居中 body 内框与菜单卡同顶底、
   await expectNoOuterScroll(page);
 });
 
-test('2636×1083 整包编辑器（深色）：框高固定、保存条对齐且不压页脚', async ({ page }) => {
+test('2636×1083 整包编辑器（深色）：与列表页同宽、框高固定、保存条对齐且不压页脚', async ({
+  page,
+}) => {
   await openApp(page, `#/profile/${fixtures.aggProfile.id}`, { width: 2636, height: 1083 }, 'dark');
   await expect(page.getByTestId('page-profile')).toBeVisible();
-  await expect(page.locator('html')).toHaveAttribute('data-shell-editor', 'true');
+  await expect(page.locator('html')).not.toHaveAttribute('data-shell-editor', 'true');
   const frame = await readContentFrame(page);
-  expect(frame.left).toBeCloseTo(574, 0);
-  expect(frame.right).toBeCloseTo(2334, 0);
+  expect(frame.left).toBeCloseTo(654, 0);
+  expect(frame.right).toBeCloseTo(2254, 0);
   expect(frame.top).toBeCloseTo(80, 0);
   expect(frame.bottom).toBeCloseTo(1019, 0);
-  expect(frame.maxWidth, '编辑器上限 1760').toBe('1760px');
+  expect(frame.maxWidth, '内容上限 1600').toBe('1600px');
   expect(frame.borderLeft).toBeCloseTo(1, 1);
   expect(frame.paddingLeft).toBeCloseTo(15, 1);
   expect(frame.marginBottom).toBeCloseTo(16, 1);
-  expect(frame.contentLeft).toBeCloseTo(590, 0);
-  expect(frame.contentRight).toBeCloseTo(2318, 0);
+  expect(frame.contentLeft).toBeCloseTo(670, 0);
+  expect(frame.contentRight).toBeCloseTo(2238, 0);
   expect(frame.contentTop).toBeCloseTo(96, 0);
   expect(frame.overflow).toBe('hidden');
 

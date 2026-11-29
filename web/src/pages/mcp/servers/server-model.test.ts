@@ -210,7 +210,7 @@ describe('parsing, filtering and status', () => {
   it('maps endpoint status and health lamps', () => {
     expect(serverStatus(makeServer()).label).toBe('可用');
     expect(serverStatus(makeServer({ directEnabled: false })).label).toBe('直连未开启');
-    expect(serverStatus(makeServer({ enabled: false })).label).toBe('已停用');
+    expect(serverStatus(makeServer({ enabled: false })).label).toBe('停用');
     expect(healthLamp('on')).toBe('ok');
     expect(healthLamp('bad')).toBe('error');
     expect(healthLamp('unknown')).toBe('idle');

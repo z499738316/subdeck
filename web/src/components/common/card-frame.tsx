@@ -5,8 +5,9 @@ import { Button, type ButtonProps } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 /**
- * 2.6.0 统一卡片外框 v2（02-ui §4.6）：资源/聚合/MCP 卡唯一的外框实现。
- * 自动高度 + 最小高 260/280、同行等高；顶光渐变 + shadow-card + hover 上浮。
+ * 统一卡片骨架（2026-11-30 界面批）：资源/订阅/MCP/聚合卡唯一外框与 6 个固定槽位。
+ * 顺序固定 head → identity → desc → facts → meta → actions；类型只决定槽位内容。
+ * 总高由槽位相加得出：<720 为 340，≥720 为 356（见 tokens.css）。
  */
 export interface CardShellProps {
   children: ReactNode;
@@ -26,7 +27,7 @@ export function CardShell({
   kind,
   className,
   style,
-  /* container 保留在 props 以兼容调用；卡片始终作为容器查询容器（CardFacts 2/3 列）。 */
+  /* container 保留在 props 以兼容调用；卡片始终作为容器查询容器（数据格窄容器降 padding）。 */
 }: CardShellProps) {
   return (
     <article
@@ -45,10 +46,13 @@ export function CardShell({
   );
 }
 
-/** ① 头部（44）：左侧徽标（≤2，超出裁掉），右侧启停开关 44×44 命中区。 */
+/** ① 头部（44）：左侧徽标（≤2，超出裁掉），右侧启停开关 40×40 命中区。 */
 export function CardHead({ left, right }: { left?: ReactNode; right?: ReactNode }) {
   return (
-    <div className="flex h-11 shrink-0 items-center justify-between gap-2">
+    <div
+      data-slot="head"
+      className="flex h-[var(--sd-card-head-h)] shrink-0 items-center justify-between gap-2"
+    >
       <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">{left}</span>
       {right ? (
         <span className="flex size-10 shrink-0 items-center justify-center">{right}</span>
@@ -60,43 +64,73 @@ export function CardHead({ left, right }: { left?: ReactNode; right?: ReactNode 
 /** ② 标题：单行截断，title 保留全文。 */
 export function CardTitle({ children, title }: { children: ReactNode; title: string }) {
   return (
-    <h2 className="truncate text-title-sm font-semibold text-text" title={title}>
+    <h2 className="truncate text-title-sm font-semibold leading-6 text-text" title={title}>
       {children}
     </h2>
   );
 }
 
-/** ③ 路径/公开地址：单行等宽截断。 */
+/** ② 路径/公开地址：单行等宽截断。 */
 export function CardPath({ children, title }: { children: ReactNode; title: string }) {
   return (
-    <p className="truncate font-mono text-meta text-muted" title={title}>
+    <p className="truncate font-mono text-meta leading-[18px] text-muted" title={title}>
       {children}
     </p>
   );
 }
 
-/** ④ 描述/错误：固定 2 行槽位，错误挤占本槽。 */
+/** ② 标识行（44）：图标 40 + 标题 24 + 路径 18，纵向 gap 2。 */
+export function CardIdentity({
+  icon,
+  title,
+  path,
+  pathTitle,
+}: {
+  icon: ReactNode;
+  title: string;
+  path: string;
+  pathTitle?: string;
+}) {
+  return (
+    <div
+      data-slot="identity"
+      className="flex h-[var(--sd-card-identity-h)] min-w-0 items-start gap-3"
+    >
+      {icon}
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <CardTitle title={title}>{title}</CardTitle>
+        <CardPath title={pathTitle ?? path}>{path}</CardPath>
+      </div>
+    </div>
+  );
+}
+
+/** ③ 描述/错误：固定 2 行槽位，错误挤占本槽。 */
 export function CardDesc({ children, title }: { children: ReactNode; title?: string }) {
   return (
-    <div className="sd-card-desc text-body text-muted" title={title}>
+    <div data-slot="desc" className="sd-card-desc text-body text-muted" title={title}>
       {children}
     </div>
   );
 }
 
-/** ④ 多行描述槽：每行独立截断（MCP 必显信息行 + 说明/错误行）。 */
+/** ③ 双行描述槽：2 行网格（每行 24px），缺行保留空行，每行独立截断。 */
 export function CardDescLines({ children, title }: { children: ReactNode; title?: string }) {
   return (
-    <div className="flex flex-col gap-0.5 overflow-hidden text-body text-muted" title={title}>
+    <div
+      data-slot="desc"
+      className="grid h-[var(--sd-card-desc-h)] grid-rows-2 overflow-hidden text-body leading-6 text-muted [&>*]:min-w-0 [&>*]:truncate"
+      title={title}
+    >
       {children}
     </div>
   );
 }
 
-/** ⑤ 元信息：单行，状态灯 + 统计，超出截断。 */
+/** ⑤ 元信息：单行 28，状态 chip + 说明，超出截断。 */
 export function CardMeta({ children, title }: { children: ReactNode; title?: string }) {
   return (
-    <div className="sd-card-meta text-meta text-muted" title={title}>
+    <div data-slot="meta" className="sd-card-meta text-meta text-muted" title={title}>
       {children}
     </div>
   );
@@ -115,6 +149,8 @@ export interface CardIconActionProps extends Omit<
   icon: LucideIcon;
   hint?: string;
   to?: string;
+  /** 透传给 Link 的 router state（列表页编辑链接写入 state.from）。 */
+  state?: object;
   variant?: ButtonProps['variant'];
   danger?: boolean;
   testId?: string;
@@ -125,6 +161,7 @@ export function CardIconAction({
   icon: Icon,
   hint,
   to,
+  state,
   variant,
   danger,
   testId,
@@ -148,7 +185,9 @@ export function CardIconAction({
   if (to) {
     return (
       <Button asChild {...shared} {...props}>
-        <Link to={to}>{content}</Link>
+        <Link to={to} state={state}>
+          {content}
+        </Link>
       </Button>
     );
   }
@@ -170,38 +209,43 @@ export function CardActions({
   testId?: string;
 }) {
   return (
-    <div className="sd-card-actions" data-testid={testId}>
+    <div data-slot="actions" className="sd-card-actions" data-testid={testId}>
       <div className="sd-card-actions-left">{left}</div>
       <div className="sd-card-actions-right">{right}</div>
     </div>
   );
 }
 
-/** 卡片骨架：与真实卡同列、同高（头/标题/两行/事实/操作条），数据到达不跳版。 */
+/** 卡片骨架：严格 6 个槽位，与真实卡同列、同高，数据到达不跳版。 */
 export function CardSkeleton() {
   return (
     <div
       aria-hidden
-      className="sd-card min-h-[var(--sd-card-min-h)] rounded-md border border-border-soft"
+      className="sd-card rounded-md border border-border-soft"
       data-testid="card-skeleton"
     >
-      <div className="flex h-11 items-center justify-between">
-        <span className="sd-skeleton h-5 w-16 rounded-xs bg-surface-active" />
+      <div className="flex h-[var(--sd-card-head-h)] items-center justify-between">
+        <span className="sd-skeleton h-5 w-24 rounded-xs bg-surface-active" />
         <span className="sd-skeleton size-10 rounded-full bg-surface-active" />
       </div>
-      <div className="flex items-center gap-3">
+      <div className="flex h-[var(--sd-card-identity-h)] items-start gap-3">
         <span className="sd-skeleton size-10 rounded-md bg-surface-active" />
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="sd-skeleton h-4 w-1/2 rounded-xs bg-surface-active" />
           <span className="sd-skeleton h-3 w-2/3 rounded-xs bg-surface-active" />
         </div>
       </div>
-      <span className="sd-skeleton h-3 w-full rounded-xs bg-surface-active" />
-      <span className="sd-skeleton h-3 w-4/5 rounded-xs bg-surface-active" />
-      <div className="sd-card-facts mt-auto">
-        <span className="sd-skeleton h-8 rounded-xs bg-surface-active" />
-        <span className="sd-skeleton h-8 rounded-xs bg-surface-active" />
-        <span className="sd-skeleton h-8 rounded-xs bg-surface-active" />
+      <div className="sd-card-desc flex flex-col gap-0.5">
+        <span className="sd-skeleton h-3 w-full rounded-xs bg-surface-active" />
+        <span className="sd-skeleton h-3 w-4/5 rounded-xs bg-surface-active" />
+      </div>
+      <div className="sd-card-facts">
+        <span className="sd-skeleton rounded-xs bg-surface-active" />
+        <span className="sd-skeleton rounded-xs bg-surface-active" />
+        <span className="sd-skeleton rounded-xs bg-surface-active" />
+      </div>
+      <div className="sd-card-meta">
+        <span className="sd-skeleton h-5 w-16 rounded-xs bg-surface-active" />
       </div>
       <div className="sd-card-actions">
         <span className="sd-skeleton h-8 w-20 rounded-sm bg-surface-active" />

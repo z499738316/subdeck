@@ -10,13 +10,25 @@ const mutations = vi.hoisted(() => ({
   duplicateAsync: vi.fn(),
   syncAsync: vi.fn(),
   removeAsync: vi.fn(),
+  sync: {
+    isPending: false,
+    variables: undefined as { id: number } | undefined,
+  },
 }));
 
 vi.mock('./use-resource-mutations', () => ({
   useResourceMutations: () => ({
     update: { mutateAsync: mutations.update },
     duplicate: { mutateAsync: mutations.duplicateAsync },
-    sync: { mutateAsync: mutations.syncAsync },
+    sync: {
+      mutateAsync: mutations.syncAsync,
+      get isPending() {
+        return mutations.sync.isPending;
+      },
+      get variables() {
+        return mutations.sync.variables;
+      },
+    },
     remove: { mutateAsync: mutations.removeAsync },
   }),
 }));
@@ -52,6 +64,8 @@ beforeEach(() => {
   vi.mocked(mutations.duplicateAsync).mockReset();
   vi.mocked(mutations.syncAsync).mockReset();
   vi.mocked(mutations.removeAsync).mockReset();
+  mutations.sync.isPending = false;
+  mutations.sync.variables = undefined;
   vi.mocked(toast.error).mockReset();
   vi.mocked(toast.success).mockReset();
 });
@@ -102,5 +116,53 @@ describe('useResourceActions 启停 pending', () => {
     expect(latest?.togglingId).toBeNull();
     expect(toast.error).toHaveBeenCalledTimes(1);
     expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it('启停成功提示去「已」', async () => {
+    mutations.update.mockResolvedValue({});
+    renderHarness();
+
+    await act(async () => {
+      await latest?.enable(resource);
+    });
+
+    expect(toast.success).toHaveBeenCalledWith('资源停用');
+    expect(toast.success).not.toHaveBeenCalledWith('资源已停用');
+  });
+});
+
+describe('useResourceActions 同步单飞', () => {
+  it('同步 pending 时暴露 syncingId，未同步时为 null', () => {
+    mutations.sync.isPending = true;
+    mutations.sync.variables = { id: 101 };
+    renderHarness();
+    expect(latest?.syncingId).toBe(101);
+  });
+
+  it('没有同步进行时不暴露 syncingId', () => {
+    renderHarness();
+    expect(latest?.syncingId).toBeNull();
+  });
+
+  it('同步确认成功沿用「来源内容已更新」；停用确认去「已」', async () => {
+    mutations.syncAsync.mockResolvedValue({});
+    mutations.update.mockResolvedValue({});
+    renderHarness();
+
+    act(() => {
+      latest?.request('sync', resource);
+    });
+    await act(async () => {
+      await latest?.confirm();
+    });
+    expect(toast.success).toHaveBeenCalledWith('来源内容已更新');
+
+    act(() => {
+      latest?.request('disable', { ...resource, enabled: true });
+    });
+    await act(async () => {
+      await latest?.confirm();
+    });
+    expect(toast.success).toHaveBeenCalledWith('资源停用');
   });
 });

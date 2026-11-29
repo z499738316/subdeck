@@ -57,17 +57,9 @@ function NavEntryBody({
         <Icon aria-hidden className="size-[18px]" />
       </span>
       {expanded ? (
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex min-w-0 items-center gap-2">
-            <span className="min-w-0 truncate text-nav font-medium">{item.label}</span>
-            {count !== null ? <NavCount value={count} failed={failed} /> : null}
-          </span>
-          <span
-            className="sd-nav-desc min-w-0 truncate text-hint text-sidebar-muted"
-            title={item.description}
-          >
-            {item.description}
-          </span>
+        <span className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="min-w-0 truncate text-nav font-medium">{item.label}</span>
+          {count !== null ? <NavCount value={count} failed={failed} /> : null}
         </span>
       ) : null}
       {showDot ? (
@@ -120,7 +112,6 @@ function NavEntry({
           {item.label}
           {count !== null ? ` · ${count}` : ''}
         </span>
-        <span className="mt-0.5 block text-hint text-muted">{item.description}</span>
       </TooltipContent>
     </Tooltip>
   );

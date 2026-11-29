@@ -123,7 +123,7 @@ export async function runSubscriptionCheckWithDeps(
     return {
       ok: probed.probe.status === 'ok',
       check,
-      notice: subscription.enabled === false ? '该订阅已停用，仅执行了手动体检' : '',
+      notice: subscription.enabled === false ? '该订阅停用，仅执行了手动体检' : '',
       multiAddress:
         String(subscription.url || '')
           .split(/\r?\n/)

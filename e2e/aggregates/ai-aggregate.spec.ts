@@ -211,10 +211,13 @@ test('AI 列表：概览/四段卡片/接入信息，1440 与 390', async ({ pag
     await expect(page.getByTestId('ai-aggregates-overview')).toContainText('概览');
     const card = page.getByTestId(`card-ai-${primary.id}`);
     await expect(card).toBeVisible();
-    await expect(card).toContainText('2 个目标');
-    await expect(card).toContainText('3 个对外名');
+    // 统一骨架：描述两行（描述 + 模式），目标/对外名/健康在数据区一行 3 格。
     await expect(card).toContainText('主备');
-    await expect(card).toContainText('健康 2/2');
+    const facts = card.getByTestId(`card-facts-${primary.id}`);
+    await expect(facts).toContainText('目标');
+    await expect(facts).toContainText('对外名');
+    await expect(facts).toContainText('健康');
+    await expect(facts).toContainText('2/2');
     await expect(card).not.toContainText('默认筛选');
     await expect(card.getByTestId(`action-connect-${primary.id}`)).toHaveCount(0);
     await card.getByRole('button', { name: /接入信息/ }).click();

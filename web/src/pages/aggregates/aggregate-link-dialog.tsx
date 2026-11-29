@@ -219,7 +219,7 @@ function SubstoreFormats({ aggregate, formats }: { aggregate: Aggregate; formats
     <div className="flex flex-col gap-3">
       <p className="text-body text-muted">所有格式由订阅引擎原样输出，不注入规则或代理组。</p>
       {aggregate.enabled ? null : (
-        <Alert tone="warn" title="聚合已停用">
+        <Alert tone="warn" title="聚合停用">
           公开链接暂时不可用，启用后恢复。
         </Alert>
       )}

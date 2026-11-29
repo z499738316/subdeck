@@ -161,6 +161,7 @@ function buildHandlers(
     onDelete: (resource) => actions.request('delete', resource),
     onAvailability,
     togglingId: actions.togglingId,
+    syncingId: actions.syncingId,
   };
 }
 

@@ -84,7 +84,7 @@ describe('subscription form validation', () => {
     const form = remoteForm();
     form.tokenEnabled = true;
     form.tokenKind = 'keep';
-    const missing = '已启用访问密钥，请填写密钥或关闭开关';
+    const missing = '访问密钥已开启，请填写密钥或关闭开关';
     expect(validateSubscriptionForm(form, false)).toContain(missing);
     expect(validateSubscriptionForm(form, true, true)).not.toContain(missing);
     form.tokenKind = 'set';

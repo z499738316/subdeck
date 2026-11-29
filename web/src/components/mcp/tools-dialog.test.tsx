@@ -80,7 +80,7 @@ describe('MCP 工具弹窗 · 分组与过滤', () => {
     expect(
       updateLabel.compareDocumentPosition(otherLabel) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(screen.getByLabelText(/切换分组 get（已启用 1\/2）/)).toHaveAttribute(
+    expect(screen.getByLabelText(/切换分组 get（启用 1\/2）/)).toHaveAttribute(
       'aria-checked',
       'mixed',
     );
@@ -93,14 +93,14 @@ describe('MCP 工具弹窗 · 分组与过滤', () => {
     await user.type(screen.getByRole('searchbox'), 'get__b');
     await waitFor(() => expect(screen.getByText('当前显示 1')).toBeInTheDocument());
 
-    await user.click(screen.getByLabelText(/切换分组 get（已启用 1\/2）/));
+    await user.click(screen.getByLabelText(/切换分组 get（启用 1\/2）/));
     await waitFor(() =>
-      expect(screen.getByLabelText(/切换分组 get（已启用 2\/2）/)).toBeInTheDocument(),
+      expect(screen.getByLabelText(/切换分组 get（启用 2\/2）/)).toBeInTheDocument(),
     );
     expect(screen.getByRole('checkbox', { name: '启用工具 get__b' })).toBeChecked();
-    await user.click(screen.getByLabelText(/切换分组 get（已启用 2\/2）/));
+    await user.click(screen.getByLabelText(/切换分组 get（启用 2\/2）/));
     await waitFor(() =>
-      expect(screen.getByLabelText(/切换分组 get（已启用 0\/2）/)).toBeInTheDocument(),
+      expect(screen.getByLabelText(/切换分组 get（启用 0\/2）/)).toBeInTheDocument(),
     );
   });
 });
@@ -144,7 +144,7 @@ describe('MCP 工具弹窗 · 筛选结果操作', () => {
     await user.type(screen.getByRole('searchbox'), 'zzz');
     expect(await screen.findByText('没有匹配的工具')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '清除筛选' }));
-    expect(await screen.findByText('共 4 个工具 · 已启用 2 · 不可用 0')).toBeInTheDocument();
+    expect(await screen.findByText('共 4 个工具 · 启用 2 · 不可用 0')).toBeInTheDocument();
   });
 });
 
@@ -245,9 +245,9 @@ describe('工具弹窗 label 关联', () => {
     });
   });
 
-  it('「仅显示已启用」复选框可被 label 定位', async () => {
+  it('「仅显示启用」复选框可被 label 定位', async () => {
     renderDialog();
-    const onlyEnabled = await screen.findByLabelText('仅显示已启用');
+    const onlyEnabled = await screen.findByLabelText('仅显示启用');
     expect(onlyEnabled).toHaveAttribute('id', 'mcp-tools-only-enabled');
     expect(onlyEnabled).toHaveAttribute('role', 'checkbox');
   });

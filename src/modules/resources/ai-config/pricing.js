@@ -286,7 +286,7 @@ function finishPricing({ errors, errorDetails, warnings, pick, addError }, fallb
     addError('表达式计费模式启用后必须填写表达式', 'ai.pricing.expression');
   }
   if (pricing.mode === 'per_unit' && pricing.configured && pricing.unitPrice === 0) {
-    warnings.push('按单位计费已启用，但单位价格为 0，费用将始终为 0');
+    warnings.push('启用按单位计费后，单位价格为 0，费用将始终为 0');
   }
   return { errors, errorDetails, warnings, value: pricing };
 }

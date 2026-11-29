@@ -56,7 +56,7 @@ function renderOnlyEnabledToggle({
         checked={checked}
         onCheckedChange={(value) => onOnlyEnabledChange(value === true)}
       />
-      仅显示已启用
+      仅显示启用
     </label>
   );
 }
@@ -184,7 +184,7 @@ function ToolsMeta({
   return (
     <>
       <p className="text-meta text-muted">
-        共 {allTools.length} 个工具 · 已启用 {enabledCount} · 不可用 {unavailable}
+        共 {allTools.length} 个工具 · 启用 {enabledCount} · 不可用 {unavailable}
         {filterActive ? ` · 当前显示 ${shownCount} 个` : ''}
       </p>
       <p className="text-meta text-dim">{hint}</p>

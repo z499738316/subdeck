@@ -9,6 +9,7 @@ import { EditorToolbar } from './editor-toolbar';
 import { EditorWorkspace } from './editor-workspace';
 import { supportsJsonFormat } from './editor-stats';
 import type { useEditorPage } from './hooks/use-editor-page';
+import { useSourceSync, type SourceSync } from './hooks/use-source-sync';
 import { BookSourceCheckPanel } from '../book-source-check-panel';
 import { TvboxCheckPanel } from '../tvbox-check-panel';
 import { ResourceEditorShell, type ResourceEditorSection } from '../shell/resource-editor-shell';
@@ -49,7 +50,12 @@ function pageBanners(page: EditorPageState) {
   );
 }
 
-function contentRender(resource: ResourceDetail, page: EditorPageState, onOpenChecks: () => void) {
+function contentRender(
+  resource: ResourceDetail,
+  page: EditorPageState,
+  sync: SourceSync,
+  onOpenChecks: () => void,
+) {
   const { dialogs, actions } = page;
   const checks = isChecksKind(resource) ? onOpenChecks : undefined;
   const openSettings = () => dialogs.setSettingsOpen(true);
@@ -71,6 +77,8 @@ function contentRender(resource: ResourceDetail, page: EditorPageState, onOpenCh
         }
         onOpenTvboxChecks={resource.kind === 'tvbox_json' ? checks : undefined}
         onOpenBookSourceChecks={resource.kind === 'legado_book_source' ? checks : undefined}
+        onSync={resource.sourceUrl ? () => sync.setConfirmOpen(true) : undefined}
+        syncing={sync.syncing}
       />
       <EditorWorkspace
         resource={resource}
@@ -87,10 +95,15 @@ function contentRender(resource: ResourceDetail, page: EditorPageState, onOpenCh
 function editorSections(
   resource: ResourceDetail,
   page: EditorPageState,
+  sync: SourceSync,
   onOpenChecks: () => void,
 ): ResourceEditorSection[] {
   const sections: ResourceEditorSection[] = [
-    { id: 'content', label: '内容', render: () => contentRender(resource, page, onOpenChecks) },
+    {
+      id: 'content',
+      label: '内容',
+      render: () => contentRender(resource, page, sync, onOpenChecks),
+    },
   ];
   if (resource.kind === 'tvbox_json') {
     sections.push({
@@ -112,10 +125,12 @@ function EditorPageDialogs({
   resource,
   reload,
   page,
+  sync,
 }: {
   resource: ResourceDetail;
   reload: () => Promise<unknown>;
   page: EditorPageState;
+  sync: SourceSync;
 }) {
   const { dialogs } = page;
   return (
@@ -137,6 +152,7 @@ function EditorPageDialogs({
         fieldErrors={page.fieldErrors}
         onSubmit={(patch) => page.save({ patch })}
         onSynced={reload}
+        sync={sync}
         settingsOpen={dialogs.settingsOpen}
         onSettingsOpenChange={dialogs.setSettingsOpen}
         versionsOpen={dialogs.versionsOpen}
@@ -169,6 +185,7 @@ export function EditorPageView({
   page: EditorPageState;
 }) {
   const { dialogs } = page;
+  const sync = useSourceSync(resource, reload);
   const sectionIds = isChecksKind(resource) ? CONTENT_AND_CHECKS : CONTENT_ONLY;
   const [activeSection, changeSection] = useEditorSection(sectionIds, 'content', page.dirty);
   const onOpenChecks = () => changeSection('checks');
@@ -201,11 +218,11 @@ export function EditorPageView({
         }
         messages={pageBanners(page)}
         navLabel="资源编辑分区"
-        sections={editorSections(resource, page, onOpenChecks)}
+        sections={editorSections(resource, page, sync, onOpenChecks)}
         activeSection={activeSection}
         onSectionChange={changeSection}
       />
-      <EditorPageDialogs resource={resource} reload={reload} page={page} />
+      <EditorPageDialogs resource={resource} reload={reload} page={page} sync={sync} />
     </>
   );
 }

@@ -226,6 +226,10 @@ test('D11 服务 CRUD 只返回 host，URL 不进入列表', async () => {
   assert.equal(updated.json.service.enabled, false);
   assert.equal(updated.json.service.host, created.host);
 
+  const disabledCheck = await api(`/api/family/services/${created.id}/check`, { method: 'POST' });
+  assert.equal(disabledCheck.response.status, 400, disabledCheck.text);
+  assert.equal(disabledCheck.json.error.message, '家庭服务停用，请先启用');
+
   const status = await api('/api/family/status');
   assert.equal(status.response.status, 200);
   assert.equal(status.json.probeEnabled, true);

@@ -152,7 +152,7 @@ export function clusterMetaLine(resource: Resource): ClusterMetaLine {
   const mappings = `${stats.mappingCount} 个对外名`;
   const endpoint = clusterEndpointLine(resource.ai);
   const updated = `更新 ${updatedText(resource)}`;
-  const disabled = stats.allDisabled ? ' · 全部模型已停用' : '';
+  const disabled = stats.allDisabled ? ' · 全部模型停用' : '';
   return {
     text: `${count} · ${mappings} · ${endpoint.text} · ${updated}`,
     title: `${count} · ${mappings} · ${endpoint.title} · ${updated}${disabled}`,
@@ -205,7 +205,7 @@ export function aiClusterStatItems(
     { key: 'ai-endpoints', label: '端点', icon: Network, value: value(endpoints), hint },
     {
       key: 'ai-enabled',
-      label: '已启用',
+      label: '启用',
       icon: CheckCircle2,
       tone: 'success',
       value: value(enabled),

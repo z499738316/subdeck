@@ -93,7 +93,7 @@ describe('KeyPanel · 有序列表', () => {
     expect(rows[1].textContent).toContain('#2');
     expect(rows[1].textContent).toContain('冷却中');
     expect(rows[2].textContent).toContain('#3');
-    expect(rows[2].textContent).toContain('已停用');
+    expect(rows[2].textContent).toContain('停用');
     expect(rows[0].textContent).toContain('sk-…a1b2');
     expect(screen.getByText('2 个启用 / 上限 10')).toBeInTheDocument();
     expect(

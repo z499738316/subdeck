@@ -105,7 +105,7 @@ function MemberRowHeader({
         <div className="flex flex-wrap items-center gap-1.5">
           <TypeBadge code={member.transport} />
           <Badge tone={member.enabled ? 'success' : 'neutral'}>
-            {member.enabled ? '已启用' : '已停用'}
+            {member.enabled ? '启用' : '停用'}
           </Badge>
           <StatusLamp status={healthLamp(member.health?.status)} label={status.label} />
           {checkStatus === 'bad' ? (

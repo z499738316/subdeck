@@ -30,13 +30,13 @@ function resourceTypeStats(
     { key: 'resource-type', label, ...statValue(state, scope.length, '资源不可用') },
     {
       key: 'resource-enabled',
-      label: '已启用',
+      label: '启用',
       tone: 'success',
       ...statValue(state, enabled, '资源不可用'),
     },
     {
       key: 'resource-disabled',
-      label: '已停用',
+      label: '停用',
       ...statValue(state, scope.length - enabled, '资源不可用'),
     },
     {
@@ -99,14 +99,14 @@ export function resourceListStats(
       },
       {
         key: 'resource-enabled',
-        label: '已启用',
+        label: '启用',
         icon: CheckCircle2,
         tone: 'success',
         ...statValue(state, enabled, '资源不可用'),
       },
       {
         key: 'resource-disabled',
-        label: '已停用',
+        label: '停用',
         icon: CircleOff,
         ...statValue(state, items.length - enabled, '资源不可用'),
       },

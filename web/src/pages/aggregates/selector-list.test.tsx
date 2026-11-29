@@ -86,7 +86,7 @@ describe('SelectorList reorderable 默认行为', () => {
     const withDisabled = [
       { id: 201, label: '甲' },
       { id: 202, label: '乙' },
-      { id: 203, label: '丙', disabledReason: '资源已停用' },
+      { id: 203, label: '丙', disabledReason: '资源停用' },
     ];
     render(
       <SelectorList options={withDisabled} selected={[203]} onChange={onChange} testId="rules" />,

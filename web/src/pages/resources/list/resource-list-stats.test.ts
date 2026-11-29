@@ -41,13 +41,13 @@ const items = [
 describe('resourceListStats 展示语义（等高返工不改数据）', () => {
   it('ready：计数口径/图标/tone 保持原样，「全部」有图标、按类型无图标且无 hint', () => {
     const all = resourceListStats(items, 'all', 'ready');
-    expect(all.map((item) => item.label)).toEqual(['资源总数', '已启用', '已停用', '类型']);
+    expect(all.map((item) => item.label)).toEqual(['资源总数', '启用', '停用', '类型']);
     expect(all.map((item) => item.value)).toEqual([2, 1, 1, 1]);
     expect(all.every((item) => Boolean(item.icon))).toBe(true);
     expect(all.every((item) => item.hint === undefined)).toBe(true);
 
     const tvbox = resourceListStats(items, 'tvbox_json', 'ready');
-    expect(tvbox.map((item) => item.label)).toEqual(['TVBox', '已启用', '已停用', '第三方来源']);
+    expect(tvbox.map((item) => item.label)).toEqual(['TVBox', '启用', '停用', '第三方来源']);
     expect(tvbox.map((item) => item.value)).toEqual([2, 1, 1, 1]);
     expect(tvbox.every((item) => item.icon === undefined)).toBe(true);
     expect(tvbox.every((item) => item.hint === undefined)).toBe(true);

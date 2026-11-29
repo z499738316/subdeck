@@ -147,8 +147,7 @@ function appendTargetExports(deps, target, id, flags, context) {
     context.targetName = 'aggregation';
     context.targetId = Number(aggregation.id);
     addGatewayExport(deps, context, aggregation.name, `/mcp/g/${aggregation.slug}`);
-    if (!aggregation.enabled)
-      warnings.push({ code: 'endpoint_disabled', message: '聚合当前已停用' });
+    if (!aggregation.enabled) warnings.push({ code: 'endpoint_disabled', message: '聚合当前停用' });
     if (!deps.listAggregationServerRows(aggregation.id).length) {
       warnings.push({ code: 'empty_aggregation', message: '聚合内还没有 MCP，tools/list 为空' });
     }

@@ -34,7 +34,7 @@ function mcpStatItems(controller: ReturnType<typeof useMcpResourcesController>) 
     { key: 'mcp-servers', label: '服务', icon: Server, value: value(controller.total), hint },
     {
       key: 'mcp-enabled',
-      label: '已启用',
+      label: '启用',
       icon: CheckCircle2,
       tone: 'success' as const,
       value: value(

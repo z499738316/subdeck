@@ -105,7 +105,7 @@ export function normalizeAiEndpointType(value) {
   if (lower === 'volc-tts') {
     return {
       error:
-        '端点类型 volc-tts 已停用；TTS 统一使用 audio-speech，并由 typeConfig.provider 选择供应商',
+        '端点类型 volc-tts 停用；TTS 统一使用 audio-speech，并由 typeConfig.provider 选择供应商',
     };
   }
   return { value: AI_ENDPOINT_TYPES.includes(lower) ? lower : type };

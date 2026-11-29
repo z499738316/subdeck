@@ -4,7 +4,11 @@ import { api } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 import AiClusterEditorPage from './ai-cluster-editor-page';
 import ResourceEditorPage from './resource-editor-page';
-import { ResourceEditorErrorState, ResourceEditorLoading } from './shell/resource-editor-state';
+import {
+  EditorErrorBackLink,
+  ResourceEditorErrorState,
+  ResourceEditorLoading,
+} from './shell/resource-editor-state';
 
 export default function ResourceEditorRoute() {
   const { id } = useParams();
@@ -22,11 +26,19 @@ export default function ResourceEditorRoute() {
         message="请从资源列表重新进入。"
         onRetry={() => navigate('/')}
         retryLabel="返回资源"
+        back={<EditorErrorBackLink fallback="/" label="返回资源列表" />}
       />
     );
   if (query.isPending) return <ResourceEditorLoading />;
   if (query.isError) {
-    return <ResourceEditorErrorState error={query.error} onRetry={() => void query.refetch()} />;
+    // 加载失败时不知道资源类型，无来路只能回资源列表（02-ui §1 补充）。
+    return (
+      <ResourceEditorErrorState
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        back={<EditorErrorBackLink fallback="/" label="返回资源列表" />}
+      />
+    );
   }
   if (!query.data) return null;
 

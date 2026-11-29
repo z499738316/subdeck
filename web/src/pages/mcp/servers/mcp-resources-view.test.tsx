@@ -116,6 +116,15 @@ function buttonText(testId: string): string {
   return screen.getByTestId(testId).closest('button')?.textContent ?? '';
 }
 
+/** [label, value] 列表，顺序与卡片数据区一致。 */
+function factsOf(testId: string): Array<[string, string]> {
+  const facts = screen.getByTestId(testId);
+  return Array.from(facts.querySelectorAll('div')).map((item) => [
+    item.querySelector('dt')?.textContent ?? '',
+    item.querySelector('dd')?.textContent ?? '',
+  ]);
+}
+
 function resetDefaults(): void {
   vi.clearAllMocks();
   apiMocks.resources.mockResolvedValue({ items: [ruleResource] });
@@ -327,8 +336,21 @@ describe('MCP 资源子视图·卡片外框', () => {
     for (const testId of ['mcp-builtin-card', 'mcp-server-card-2']) {
       const card = screen.getByTestId(testId);
       expect(card.tagName, testId).toBe('ARTICLE');
-      expect(card.classList.contains('sd-card'), testId).toBe(true);
+      for (const token of ['sd-card', 'sd-card-paper', '@container']) {
+        expect(card.classList.contains(token), `${testId} 包含 ${token}`).toBe(true);
+      }
       expect(card).toHaveAttribute('data-kind', 'mcp');
+      // CardShell 直接作为 article，卡内不再有独立外框。
+      expect(within(card).queryByRole('article'), testId).toBeNull();
+      // 统一图标座 40。
+      expect(within(card).getByTestId('icon-pod-mcp')).toHaveClass('size-10');
+      // 严格 6 槽位顺序：head → identity → desc → facts → meta → actions。
+      expect(
+        Array.from(card.children)
+          .filter((node) => node.hasAttribute('data-slot'))
+          .map((node) => node.getAttribute('data-slot')),
+        testId,
+      ).toEqual(['head', 'identity', 'desc', 'facts', 'meta', 'actions']);
     }
   });
 });
@@ -339,13 +361,43 @@ describe('MCP 资源子视图·列表与操作', () => {
   it('renders the builtin card and external server cards', async () => {
     renderWithProviders(<ResourcesPage />, { route: '/mcp' });
     expect(await screen.findByTestId('mcp-builtin-card')).toBeInTheDocument();
-    expect(await screen.findByTestId('mcp-server-card-2')).toBeInTheDocument();
+    const external = await screen.findByTestId('mcp-server-card-2');
     expect(screen.getByText('GitHub MCP')).toBeInTheDocument();
     expect(screen.getByText('共 3 个 MCP（含内置）')).toBeInTheDocument();
-    expect(screen.getByText(/可用 20 \/ 暴露 12/)).toBeInTheDocument();
+    // 内置卡补「可用/暴露/总计」数据区；计数不再写在状态行。
+    expect(factsOf('mcp-server-facts-0')).toEqual([
+      ['可用', '20'],
+      ['暴露', '12'],
+      ['总计', '26'],
+    ]);
+    const builtin = screen.getByTestId('mcp-builtin-card');
+    const builtinMeta = builtin.querySelector('[data-slot="meta"]')!;
+    expect(builtinMeta.textContent).toContain('内置工具可用');
+    expect(builtinMeta.textContent).not.toContain('可用 20');
+    // 内置卡左操作只有配置工具/Token/导出，不渲染复制地址。
+    expect(within(builtin).queryByRole('button', { name: '复制直连地址：subdeck' })).toBeNull();
+    expect(within(builtin).getByRole('button', { name: '配置工具' })).toBeInTheDocument();
+    expect(within(builtin).getByRole('button', { name: 'Token' })).toBeInTheDocument();
+    expect(within(builtin).getByRole('button', { name: '导出' })).toBeInTheDocument();
+    // 外部卡：工具/Token/直连进入数据区，启用 chip 在状态行。
+    expect(factsOf('mcp-server-facts-2')).toEqual([
+      ['工具', '4'],
+      ['Token', '1/2'],
+      ['直连', '启用'],
+    ]);
+    const head = external.querySelector('[data-slot="head"]')!;
+    expect(head.textContent).toContain('stdio');
+    expect(head.textContent).not.toContain('已启用');
+    const meta = external.querySelector('[data-slot="meta"]')!;
+    expect(meta.textContent).toContain('可用');
+    expect(meta.textContent).not.toContain('已启用');
     // 计数与列表同源：同一 queryKey 只请求一次。
     expect(apiMocks.mcpServers).toHaveBeenCalledTimes(1);
   });
+});
+
+describe('MCP 资源子视图·筛选与空态', () => {
+  beforeEach(resetDefaults);
 
   it('filters external cards by search while keeping the builtin card', async () => {
     const user = userEvent.setup();

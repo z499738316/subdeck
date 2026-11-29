@@ -33,7 +33,7 @@ export async function getResourceToolsConfig(id, { refresh = false } = {}) {
       enabled: hasPref ? prefs.get(tool.name) : false,
       defaultEnabled: false,
       available: Boolean(row.enabled),
-      unavailableReason: row.enabled ? '' : '资源已停用',
+      unavailableReason: row.enabled ? '' : '资源停用',
       firstSeen: true,
     };
   });
@@ -121,7 +121,7 @@ export async function getAggregationToolsConfig(id, { refresh = false } = {}) {
         enabled: prefMap.has(key) ? prefMap.get(key) : false,
         defaultEnabled: false,
         available: Boolean(member.enabled),
-        unavailableReason: member.enabled ? '' : '成员已停用',
+        unavailableReason: member.enabled ? '' : '成员停用',
       });
     }
   }

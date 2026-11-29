@@ -158,7 +158,7 @@ function ChecksContent({
         </Button>
         <InlineNote>
           上次完成 {query.data.lastCheckedAt || '暂无'} · 自动体检{' '}
-          {query.data.auto?.enabled ? '已启用' : '未启用'}
+          {query.data.auto?.enabled ? '启用' : '未启用'}
         </InlineNote>
       </div>
       {activeRun ? <RunProgress run={activeRun} /> : null}

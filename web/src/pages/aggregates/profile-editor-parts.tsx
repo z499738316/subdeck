@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import type { Aggregate, AggregateDetail, Resource } from '@/lib/api-types';
 import { History, KeyRound, Save, Sparkles, Wifi } from 'lucide-react';
 import { IconPod } from '@/components/common/icon-pod';
-import { PageHeader } from '@/components/common/page-header';
+import { PageHeader, shouldInterceptBackClick } from '@/components/common/page-header';
 import { ProtectedCopyButton } from '@/components/common/copy-button';
 import { useProtectedCopy } from '@/components/common/use-protected-copy';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
@@ -14,6 +14,7 @@ import { formatRelative } from '@/lib/format';
 import { api } from '@/lib/api';
 import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
 import { aggregateHasStoredToken } from './aggregate-token';
+import { useEditorBack } from '@/app/use-editor-back';
 import { aggregateUrl, withToken, PROFILE_SECTIONS, type ProfileSection } from './aggregate-model';
 import { profileStats, type ProfileConfig } from './profile-model';
 import {
@@ -94,6 +95,7 @@ export function ProfileEditorHeader({
   onSave: () => void;
 }) {
   const vaultKey = aggregateSecretKey(aggregate.id);
+  const back = useEditorBack('/aggregates?kind=profile');
   const copy = useProtectedCopy({
     objectKey: vaultKey,
     getToken: () => secretVault.get(vaultKey),
@@ -118,11 +120,19 @@ export function ProfileEditorHeader({
             <KeyRound aria-hidden className="size-3.5" />
             需要访问密钥
           </span>
-          <span>{draft.enabled ? '已发布' : '已停用'}</span>
+          <span>{draft.enabled ? '已发布' : '停用'}</span>
           <span>更新于 {formatRelative(aggregate.updatedAt)}</span>
         </span>
       }
-      back={{ to: '/aggregates?kind=profile', label: '返回聚合列表' }}
+      back={{
+        to: '/aggregates?kind=profile',
+        label: '返回聚合列表',
+        onClick: (event) => {
+          if (!shouldInterceptBackClick(event)) return;
+          event.preventDefault();
+          back.go();
+        },
+      }}
       actions={profileHeaderActions({ copy, saving, onHistory, onWizard, onPreview, onSave })}
     />
   );

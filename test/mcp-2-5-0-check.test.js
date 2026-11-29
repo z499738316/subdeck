@@ -244,6 +244,15 @@ test('完整检查计算 diff、替换缓存；删除工具清理开关且新增
 
     const unchanged = await check.checkMcpServer(server.id);
     assert.deepEqual(unchanged.diff, { added: [], removed: [], toolCount: 2 });
+
+    db.prepare('UPDATE mcp_servers SET enabled = 0 WHERE id = ?').run(server.id);
+    const disabledConfig = await mcp.getResourceToolsConfig(server.id);
+    assert.ok(disabledConfig.tools.length > 0);
+    assert.ok(
+      disabledConfig.tools.every(
+        (item) => item.available === false && item.unavailableReason === '资源停用',
+      ),
+    );
   } finally {
     await mock.close();
   }
@@ -343,6 +352,15 @@ test('聚合成员检查计算 diff 并清理成员开关，批量结果逐项�
       .get(member.id);
     assert.equal(row.last_check_status, 'on');
     assert.equal(row.last_error_code, '');
+
+    db.prepare('UPDATE mcp_aggregation_servers SET enabled = 0 WHERE id = ?').run(member.id);
+    const disabledConfig = await mcp.getAggregationToolsConfig(aggregation.id);
+    assert.ok(disabledConfig.tools.length > 0);
+    assert.ok(
+      disabledConfig.tools.every(
+        (item) => item.available === false && item.unavailableReason === '成员停用',
+      ),
+    );
   } finally {
     await mock.close();
   }

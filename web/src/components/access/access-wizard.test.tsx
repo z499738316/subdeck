@@ -133,7 +133,7 @@ describe('接入向导 · 不可用状态', () => {
   it('对象停用时复制按钮禁用并说明原因', async () => {
     apiMocks.clientGuide.mockResolvedValue({ guide: guide({ enabled: false }) });
     renderWizard();
-    expect(await screen.findByText(/对象已停用，复制会被拒绝/)).toBeInTheDocument();
+    expect(await screen.findByText(/对象停用，复制会被拒绝/)).toBeInTheDocument();
     expect(screen.getByTestId('action-copy-guide-link')).toBeDisabled();
   });
 

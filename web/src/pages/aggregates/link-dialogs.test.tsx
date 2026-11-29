@@ -169,7 +169,7 @@ describe('订阅公开链接弹窗：默认与切换', () => {
 describe('订阅公开链接弹窗：状态', () => {
   it('停用订阅显示警示并禁用生成；空格式列表提示不渲染选项', () => {
     const { unmount } = renderSubscriptionDialog({ enabled: false });
-    expect(screen.getByText('订阅已停用')).toBeInTheDocument();
+    expect(screen.getByText('订阅停用')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '生成链接' })).toBeDisabled();
     unmount();
     renderWithProviders(
@@ -257,7 +257,7 @@ describe('聚合订阅链接弹窗：停用与失败', () => {
         formats={formats()}
       />,
     );
-    expect(screen.getByText('聚合已停用')).toBeInTheDocument();
+    expect(screen.getByText('聚合停用')).toBeInTheDocument();
     expect(screen.getByText('公开链接暂时不可用，启用后恢复。')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: /^复制链接：/ })).toHaveLength(14);
     unmount();

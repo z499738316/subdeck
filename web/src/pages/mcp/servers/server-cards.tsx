@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Download, KeyRound, Pencil, RefreshCw, Trash2, Wrench } from 'lucide-react';
 import { CopyButton } from '@/components/common/copy-button';
-import { CardActions, CardIconAction } from '@/components/common/card-frame';
+import { CardActions, CardIconAction, CardShell } from '@/components/common/card-frame';
 import type { McpServer } from '@/lib/api-types';
 import type { CheckOutcome } from '@/components/mcp/check-model';
 import {
@@ -9,7 +9,6 @@ import {
   BuiltinServerMeta,
   CheckFeedbackOverlay,
   ServerCardDesc,
-  ServerCardFrame,
   ServerCardHead,
   ServerCardMeta,
   ServerFacts,
@@ -102,7 +101,7 @@ function ServerContentActions({
 }) {
   return (
     <>
-      {server.url ? (
+      {server.url && !server.builtin ? (
         <CopyButton
           value={server.url}
           label="复制直连地址"
@@ -141,7 +140,7 @@ function ServerManageActions({ server, actions }: { server: McpServer; actions: 
   );
 }
 
-/** 外部 MCP server 卡：独立结构（不复用 CardShell），图标座 44 与事实区。 */
+/** 外部 MCP server 卡：统一 6 槽骨架（head → identity → desc → facts → meta → actions）。 */
 export function McpServerCard({
   server,
   actions,
@@ -160,15 +159,17 @@ export function McpServerCard({
   style?: React.CSSProperties;
 }) {
   return (
-    <ServerCardFrame
+    <CardShell
       label={`${server.name} MCP 服务`}
       testId={`mcp-server-card-${server.id}`}
+      kind="mcp"
       style={style}
+      container
     >
       <ServerCardHead server={server} actions={actions} updating={updating} />
       <ServerIdentity server={server} />
-      <ServerFacts server={server} />
       <ServerCardDesc server={server} />
+      <ServerFacts server={server} />
       <ServerCardMeta server={server} actions={actions} updating={updating} />
       <CardActions
         left={<ServerContentActions server={server} actions={actions} checking={checking} />}
@@ -177,11 +178,11 @@ export function McpServerCard({
       {feedback && onDismissFeedback ? (
         <CheckFeedbackOverlay outcome={feedback} onDismiss={onDismissFeedback} />
       ) : null}
-    </ServerCardFrame>
+    </CardShell>
   );
 }
 
-/** 内置 MCP 卡：同一独立结构，只保留工具/Token/导出与启停。 */
+/** 内置 MCP 卡：同一 6 槽骨架，补「可用/暴露/总计」数据区，只保留工具/Token/导出与启停。 */
 export function BuiltinServerCard({
   server,
   actions,
@@ -194,15 +195,22 @@ export function BuiltinServerCard({
   style?: React.CSSProperties;
 }) {
   return (
-    <ServerCardFrame label={`${server.name} 内置 MCP 服务`} testId="mcp-builtin-card" style={style}>
+    <CardShell
+      label={`${server.name} 内置 MCP 服务`}
+      testId="mcp-builtin-card"
+      kind="mcp"
+      style={style}
+      container
+    >
       <ServerCardHead server={server} actions={actions} updating={updating} />
       <ServerIdentity server={server} />
       <BuiltinCardDesc server={server} />
+      <ServerFacts server={server} />
       <BuiltinServerMeta server={server} />
       <CardActions
         left={<ServerContentActions server={server} actions={actions} checking={false} />}
         right={<ServerManageActions server={server} actions={actions} />}
       />
-    </ServerCardFrame>
+    </CardShell>
   );
 }

@@ -65,7 +65,7 @@ function collectTargetWarnings(targets, warnings) {
     if (!resource.enabled) {
       if (!resourceWarned.has(resource.id)) {
         resourceWarned.add(resource.id);
-        warnings.push(`「${resource.name}」已停用，请求时会跳过`);
+        warnings.push(`「${resource.name}」停用，请求时会跳过`);
       }
       continue;
     }
@@ -73,7 +73,7 @@ function collectTargetWarnings(targets, warnings) {
       const key = targetKeyOf(target);
       if (!disabledRowWarned.has(key)) {
         disabledRowWarned.add(key);
-        warnings.push(`「${resource.name} · ${resolved.row.model}」已停用，请求时会跳过`);
+        warnings.push(`「${resource.name} · ${resolved.row.model}」停用，请求时会跳过`);
       }
       continue;
     }

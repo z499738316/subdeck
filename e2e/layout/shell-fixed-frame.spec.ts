@@ -232,7 +232,7 @@ test('AC-02 1440/1366/900：框与菜单卡同顶底，高度固定', async ({ p
   }
 });
 
-test('AC-02 2636×1083：宽屏几何与编辑器 1760 上限', async ({ page }) => {
+test('AC-02 2636×1083：宽屏几何与内容 1600 上限', async ({ page }) => {
   await openApp(page, '#/logs?tab=notify', { width: 2636, height: 1083 }, 'light');
   await expect(page.getByTestId('page-logs')).toBeVisible();
   const frame = await readContentFrame(page);

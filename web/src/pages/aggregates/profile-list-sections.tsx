@@ -134,7 +134,7 @@ export function ProfileSubscriptionsSection({
           <Plus aria-hidden className="size-3.5" />
           添加代理订阅
         </Button>
-        <InlineNote>最多 20 个；间隔 5 分钟–7 天。已停用订阅生成时会跳过。</InlineNote>
+        <InlineNote>最多 20 个；间隔 5 分钟–7 天。停用订阅生成时会跳过。</InlineNote>
       </div>
       {config.subscriptions.length === 0 ? (
         <EmptyState

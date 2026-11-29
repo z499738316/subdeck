@@ -922,6 +922,19 @@ test('手动批次/单条复检限频、空范围 400、运行中 409', async ()
   await waitRun(started.runId);
 });
 
+test('停用书源单条复检返回 400：该书源停用，不参与体检', async () => {
+  const collection = addCollection([
+    bookSource('https://11.11.11.83/disabled-single', { enabled: false }),
+  ]);
+  const entry = buildBookSourceUniverse({ resourceIds: [collection.id] }).sources[0];
+  assert.equal(entry.disabled, true);
+  await assert.rejects(
+    runSingleBookSourceCheck(entry.hash),
+    (err) =>
+      err instanceof HttpError && err.status === 400 && err.message === '该书源停用，不参与体检'
+  );
+});
+
 test('看板三态、筛选、分页、详情与 30 天过期语义', () => {
   runBookSourceCheckBoardTest();
 });

@@ -15,13 +15,13 @@ import { StatusChip } from '@/components/common/status-chip';
 import { IconPod } from '@/components/common/icon-pod';
 import { ProtectedCopyButton } from '@/components/common/copy-button';
 import { useProtectedCopy } from '@/components/common/use-protected-copy';
+import { CardFacts } from '@/components/common/card-facts';
 import {
   CardActions,
-  CardDesc,
+  CardDescLines,
   CardHead,
+  CardIdentity,
   CardMeta,
-  CardPath,
-  CardTitle,
 } from '@/components/common/card-frame';
 import { formatRelative } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -104,7 +104,7 @@ interface AiCardStatus {
 
 function aiCardStatus(aggregate: Aggregate, summary: AiCardSummary): AiCardStatus {
   if (!aggregate.enabled) {
-    return { tone: 'neutral', label: '已停用', note: '链接不可用', noteTone: 'text-muted' };
+    return { tone: 'neutral', label: '停用', note: '链接不可用', noteTone: 'text-muted' };
   }
   if (summary.ready && summary.targets === 0) {
     return { tone: 'warn', label: '已发布', note: '无可用目标', noteTone: 'text-warn' };
@@ -118,33 +118,18 @@ function aiCardStatus(aggregate: Aggregate, summary: AiCardSummary): AiCardStatu
   return { tone: 'success', label: '已发布', note: '', noteTone: '' };
 }
 
-function descriptionText(summary: AiCardSummary): string {
-  const names = summary.ready ? `${summary.names} 个对外名` : '对外名 —';
-  return `${summary.targets} 个目标 · ${names} · ${summary.mode} · 健康 ${aiCardHealthText(summary)}`;
+/** 健康进度条 tone：全可用 success、部分可用 warn、全不可用 danger。 */
+function aiHealthTone(summary: AiCardSummary): 'success' | 'warn' | 'danger' {
+  if (summary.healthy === null) return 'warn';
+  if (summary.targets > 0 && summary.healthy >= summary.targets) return 'success';
+  return summary.healthy > 0 ? 'warn' : 'danger';
 }
 
-function descriptionTitle(summary: AiCardSummary): string {
-  const base = descriptionText(summary);
-  return summary.ready ? base : `${base} · ${summary.reason}`;
-}
-
-function AiHealthBar({ summary, id }: { summary: AiCardSummary; id: number }) {
-  if (!summary.ready || summary.healthy === null || summary.targets === 0) return null;
-  const filled = Math.max(0, Math.min(6, Math.round((summary.healthy / summary.targets) * 6)));
-  return (
-    <span
-      aria-hidden
-      data-testid={`ai-card-health-${id}`}
-      className="inline-flex h-2 w-full max-w-[96px] shrink-0 gap-0.5 overflow-hidden rounded-full bg-surface-active"
-    >
-      {Array.from({ length: 6 }).map((_, index) => (
-        <span
-          key={index}
-          className={`h-full flex-1 rounded-[2px] ${index < filled ? 'bg-success' : 'bg-transparent'}`}
-        />
-      ))}
-    </span>
-  );
+function aiCardDescription(aggregate: Aggregate): string {
+  // Aggregate 类型暂无 description 字段（后端未下发时始终走兜底文案）。
+  const raw = (aggregate as { description?: unknown }).description;
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  return text || '暂无描述';
 }
 
 function AiCardTags({ aggregate }: { aggregate: Aggregate }) {
@@ -161,39 +146,25 @@ function AiCardTags({ aggregate }: { aggregate: Aggregate }) {
   );
 }
 
-function factValue(summary: AiCardSummary, value: number | null): string {
-  return summary.ready && value !== null ? String(value) : '—';
-}
-
-/** 2×2 事实（02-ui §5.6）：模式/目标/对外名/健康；0 目标不显示健康条。 */
+/** 数据区（统一骨架 ④）：目标 / 对外名 / 健康，1 行 3 格；健康格底 2px 进度条。 */
 function AiCardFacts({ aggregate, summary }: { aggregate: Aggregate; summary: AiCardSummary }) {
   const health = aiCardHealthText(summary);
+  const progress =
+    summary.ready && summary.healthy !== null && summary.targets > 0
+      ? { value: summary.healthy / summary.targets, tone: aiHealthTone(summary) }
+      : undefined;
   return (
-    <dl className="grid min-w-0 grid-cols-2 gap-3" data-testid={`card-facts-${aggregate.id}`}>
-      <div className="min-w-0">
-        <dt className="truncate text-hint text-dim">模式</dt>
-        <dd className="mt-0.5 truncate text-[14px] font-semibold text-text">{summary.mode}</dd>
-      </div>
-      <div className="min-w-0">
-        <dt className="truncate text-hint text-dim">目标</dt>
-        <dd className="mt-0.5 truncate font-mono text-[14px] font-semibold text-text">
-          {summary.targets}
-        </dd>
-      </div>
-      <div className="min-w-0">
-        <dt className="truncate text-hint text-dim">对外名</dt>
-        <dd className="mt-0.5 truncate font-mono text-[14px] font-semibold text-text">
-          {factValue(summary, summary.names)}
-        </dd>
-      </div>
-      <div className="min-w-0">
-        <dt className="truncate text-hint text-dim">健康</dt>
-        <dd className="mt-0.5 flex min-w-0 items-center gap-1.5 font-mono text-[14px] font-semibold text-text">
-          <span className="truncate">{health}</span>
-          <AiHealthBar summary={summary} id={aggregate.id} />
-        </dd>
-      </div>
-    </dl>
+    <CardFacts
+      testId={`card-facts-${aggregate.id}`}
+      items={[
+        { label: '目标', value: String(summary.targets) },
+        {
+          label: '对外名',
+          value: summary.ready && summary.names !== null ? String(summary.names) : '—',
+        },
+        { label: '健康', value: health, title: health, progress },
+      ]}
+    />
   );
 }
 
@@ -299,6 +270,10 @@ export function AiCardContent({
   toggling,
 }: AiCardContentProps) {
   const summary = aiCardSummary(aggregate, resources, resourcesState);
+  const description = aiCardDescription(aggregate);
+  const descTitle = [description, summary.mode, summary.ready ? '' : summary.reason]
+    .filter(Boolean)
+    .join('\n');
   return (
     <>
       <CardHead
@@ -313,16 +288,16 @@ export function AiCardContent({
           />
         }
       />
-      <div className="flex min-w-0 items-start gap-3">
-        <IconPod kind="ai" size={40} icon={Waypoints} />
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <CardTitle title={aggregate.name}>{aggregate.name}</CardTitle>
-          <CardPath title={aggregate.publicPath || '暂无公开路径'}>
-            {aggregate.publicPath || '暂无公开路径'}
-          </CardPath>
-        </div>
-      </div>
-      <CardDesc title={descriptionTitle(summary)}>{descriptionText(summary)}</CardDesc>
+      <CardIdentity
+        icon={<IconPod kind="ai" size={40} icon={Waypoints} />}
+        title={aggregate.name}
+        path={aggregate.publicPath || '暂无公开路径'}
+        pathTitle={aggregate.publicPath || '暂无公开路径'}
+      />
+      <CardDescLines title={descTitle}>
+        <span>{description}</span>
+        <span>{summary.mode}</span>
+      </CardDescLines>
       <AiCardFacts aggregate={aggregate} summary={summary} />
       <AiCardMeta aggregate={aggregate} summary={summary} />
       <CardActions

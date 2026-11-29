@@ -328,7 +328,7 @@ test('Q4：消费时删除/停用/退订/配置不可用分别跳过或失败，
       id: 'disabled',
       mutate: (id) =>
         db.prepare('UPDATE notification_channels SET enabled = 0 WHERE id = ?').run(id),
-      expected: ['skipped', '渠道已停用'],
+      expected: ['skipped', '渠道停用'],
     },
     {
       id: 'not-subscribed',

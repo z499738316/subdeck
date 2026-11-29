@@ -276,6 +276,15 @@ describe('AggregateToolbar 筛选芯片交互', () => {
     expect(failed.textContent).not.toContain('独立页');
   });
 
+  it('fixes the search box to --layout-search-w at ≥720 and full width below', () => {
+    const container = mount(<AggregateToolbar {...toolbarProps()} />);
+    const wrapper = container.querySelector('#aggregate-search')?.parentElement as HTMLElement;
+    expect(wrapper.className).toContain('w-full');
+    expect(wrapper.className).toContain('md:w-[var(--layout-search-w)]');
+    expect(wrapper.className).toContain('flex-none');
+    expect(wrapper.className).toContain('md:min-w-0');
+  });
+
   it('debounces search input changes', async () => {
     const onSearchChange = vi.fn();
     const container = mount(<AggregateToolbar {...toolbarProps({ onSearchChange })} />);
@@ -435,7 +444,8 @@ describe('AggregateToolbar AI 分支', () => {
       container.querySelector('[data-testid="action-new-aggregate"]')?.getAttribute('aria-label'),
     ).toBe('新建 AI 聚合');
     expect(container.querySelector('[data-testid="overview-slot"]')).not.toBeNull();
-    expect(container.textContent).not.toContain('筛选与搜索会写入 URL');
+    // 2026-11-30 界面批：9 个页签统一显示 URL 提示（<720 由 CSS 隐藏）。
+    expect(container.textContent).toContain('筛选与搜索会写入 URL，可直接分享。');
     expect(container.textContent).not.toContain('聚合总数');
     expect(container.textContent).not.toContain('AI 网关');
   });
@@ -644,12 +654,12 @@ describe('AggregateCard 统一标准卡细节', () => {
     expect(path.getAttribute('title')).toBe(publicPath);
     expect(path.className).toContain('truncate');
     expect(path.className).not.toContain('break-all');
-    const desc = container.querySelector('.sd-card-desc')!;
-    expect(desc.textContent).toContain('个目标');
+    const desc = container.querySelector('[data-slot="desc"]')!;
     expect(desc.textContent).toContain('主备');
     expect(desc.className).not.toContain('line-clamp-2');
     const meta = container.querySelector('.sd-card-meta')!;
     expect(container.textContent).toContain('健康');
+    expect(container.querySelector('[data-testid="card-facts-12"]')?.textContent).toContain('目标');
     expect(meta.getAttribute('title')).toContain('已发布');
     expect(meta.getAttribute('title')).toContain('更新于');
     expect(container.querySelector('[data-testid="card-facts-12"]')?.textContent).toContain('—');
@@ -846,11 +856,14 @@ describe('AggregateGrid 状态', () => {
     expect(loading.getAttribute('aria-busy')).toBe('true');
     expect(loading.children).toHaveLength(6);
     for (const block of Array.from(loading.children)) {
-      expect(block.className).toContain('min-h-[var(--sd-card-min-h)]');
+      expect(block.className).toContain('sd-card');
       expect(block.className).not.toContain('h-[var(--sd-card-h)]');
       expect(block.className).not.toContain('min-h-[180px]');
       expect(block.className).not.toContain('md:min-h-[200px]');
       expect(block.className).not.toMatch(/h-\[(232|240)px\]/);
+      // 统一骨架：严格 6 个槽位。
+      expect(block.children).toHaveLength(6);
+      expect(block.children[3].className).toContain('sd-card-facts');
     }
     expect(container.querySelector('[data-testid="aggregates-grid"]')).toBeNull();
   });

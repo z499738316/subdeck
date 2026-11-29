@@ -208,7 +208,7 @@ describe('AI 聚合接入复制与停用', () => {
   it('warns and disables copy when the aggregate is disabled', () => {
     renderDialog(aiAggregate({ enabled: false }));
     const dialog = screen.getByTestId('ai-access-dialog');
-    expect(dialog.textContent).toContain('聚合已停用，公开地址返回 404。');
+    expect(dialog.textContent).toContain('聚合停用，公开地址返回 404。');
     expect(dialog.textContent).toContain('链接不可用');
     expect(dialog.textContent).toContain('启用后可用');
     for (const name of ['复制 Base URL', '复制 OpenAI Base URL', '复制完整链接', '复制密钥']) {

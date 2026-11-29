@@ -16,7 +16,7 @@ const ERROR_MESSAGES = {
   secret_unavailable: '配置不可用，请重新填写',
   duplicate: '10 分钟内重复',
   queue_full: '队列已满',
-  disabled: '渠道已停用',
+  disabled: '渠道停用',
   not_subscribed: '未订阅该事件',
   deleted: '渠道已删除',
 };

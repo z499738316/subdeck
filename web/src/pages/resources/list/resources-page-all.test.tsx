@@ -141,6 +141,31 @@ function resetDefaults(): void {
   apiMocks.mcpServers.mockResolvedValue(listPayload);
 }
 
+const aiResource = {
+  ...ruleResource,
+  id: 21,
+  slug: 'ai-all',
+  name: 'AI 全部卡',
+  kind: 'ai_model' as const,
+  ai: {
+    protocol: 'anthropic',
+    endpoints: [{ type: 'anthropic', path: '/v1/messages', method: 'POST' }],
+    baseUrl: 'https://api.example.com',
+    model: 'glm-4.6',
+    modelType: 'chat',
+    capabilities: ['text'],
+    typeConfig: {},
+    limits: {},
+    auth: 'auto',
+    allowPrivate: false,
+    thinkingPolicy: '',
+    hasKey: true,
+    budget: {},
+    keyStrategy: '',
+    pricing: {},
+  },
+};
+
 describe('「全部」列表·MCP 纳入与统一卡片', () => {
   beforeEach(resetDefaults);
 
@@ -163,6 +188,15 @@ describe('「全部」列表·MCP 纳入与统一卡片', () => {
     expect(chipText('filter-all')).toBe('全部4');
     expect(screen.getByText('3 个结果')).toBeInTheDocument();
     expect(document.querySelector('.sd-scene-pill')).toBeNull();
+  });
+
+  it('「全部」页 AI 模型卡使用 AiClusterCard，而不是通用资源卡', async () => {
+    apiMocks.resources.mockResolvedValue({ items: [ruleResource, aiResource] });
+    renderWithProviders(<ResourcesPage />, { route: '/' });
+    const card = await screen.findByTestId('ai-cluster-card-21');
+    expect(card).toHaveAttribute('data-kind', 'ai_model');
+    expect(card.textContent).toContain('1 个模型');
+    expect(screen.queryByTestId('card-ai_model-21')).toBeNull();
   });
 
   it('filters external MCP with the same search term and hides builtin while searching', async () => {

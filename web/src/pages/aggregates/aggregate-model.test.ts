@@ -250,7 +250,7 @@ describe('validateAggregateForm 密钥开关（D-1）', () => {
     form.subscriptions = ['a'];
     form.tokenEnabled = true;
     form.tokenKind = 'keep';
-    const missing = '已启用访问密钥，请填写密钥或关闭开关';
+    const missing = '访问密钥已开启，请填写密钥或关闭开关';
     expect(validateAggregateForm(form)).toContain(missing);
     expect(validateAggregateForm(form, aggregate({ stats: { hasAccessToken: false } }))).toContain(
       missing,
@@ -269,7 +269,7 @@ describe('validateAggregateForm 密钥开关（D-1）', () => {
     form.tokenEnabled = true;
     form.tokenKind = 'keep';
     expect(validateAggregateForm(form, existing)).not.toContain(
-      '已启用访问密钥，请填写密钥或关闭开关',
+      '访问密钥已开启，请填写密钥或关闭开关',
     );
   });
 });
@@ -281,7 +281,7 @@ describe('validateAggregateForm 密钥 trim（N1）', () => {
     form.tokenKind = 'set';
     form.tokenValue = '      ';
     const errors = validateAggregateForm(form, existing);
-    expect(errors).toContain('已启用访问密钥，请填写密钥或关闭开关');
+    expect(errors).toContain('访问密钥已开启，请填写密钥或关闭开关');
     expect(errors).toContain('访问密钥至少需要 6 个字符');
     expect(buildAggregatePayload(form, existing)).not.toHaveProperty('accessToken');
   });
@@ -316,7 +316,7 @@ describe('聚合已有访问密钥判定（N4）', () => {
     expect(form.tokenEnabled).toBe(true);
     form.name = '规则聚合';
     expect(validateAggregateForm(form, existing)).not.toContain(
-      '已启用访问密钥，请填写密钥或关闭开关',
+      '访问密钥已开启，请填写密钥或关闭开关',
     );
   });
 
@@ -339,7 +339,7 @@ describe('聚合已有访问密钥判定（N4）', () => {
     const form = createAggregateForm(existing);
     expect(form.tokenEnabled).toBe(false);
     form.tokenEnabled = true;
-    expect(validateAggregateForm(form, existing)).toContain('已启用访问密钥，请填写密钥或关闭开关');
+    expect(validateAggregateForm(form, existing)).toContain('访问密钥已开启，请填写密钥或关闭开关');
   });
 
   it('vault 有密钥时纯空白新密钥仍阻断且 payload 不含 accessToken（N1 回归）', () => {
@@ -354,7 +354,7 @@ describe('聚合已有访问密钥判定（N4）', () => {
     form.tokenKind = 'set';
     form.tokenValue = '      ';
     const errors = validateAggregateForm(form, existing);
-    expect(errors).toContain('已启用访问密钥，请填写密钥或关闭开关');
+    expect(errors).toContain('访问密钥已开启，请填写密钥或关闭开关');
     expect(errors).toContain('访问密钥至少需要 6 个字符');
     expect(buildAggregatePayload(form, existing)).not.toHaveProperty('accessToken');
   });

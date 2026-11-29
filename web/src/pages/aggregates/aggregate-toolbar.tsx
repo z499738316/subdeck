@@ -161,13 +161,12 @@ function SearchRow({
         value={search}
         onChange={onSearchChange}
         placeholder={kind === 'ai' ? '搜索名称、slug 或说明' : '搜索名称、slug、说明或订阅'}
+        className="w-full flex-none md:w-[var(--layout-search-w)] md:min-w-0"
       />
       <span className="text-meta text-muted" aria-live="polite">
         {resultCount === 'loading' ? '加载中…' : `${resultCount} 个结果`}
       </span>
-      {kind === 'ai' ? null : (
-        <span className="text-hint text-dim">筛选与搜索会写入 URL，可直接分享。</span>
-      )}
+      <span className="text-hint text-dim max-md:hidden">筛选与搜索会写入 URL，可直接分享。</span>
       <div className="ml-auto flex flex-wrap items-center gap-2 max-md:w-full max-md:justify-end">
         <Button
           variant="ghost"

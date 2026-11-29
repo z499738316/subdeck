@@ -117,7 +117,8 @@ function expectSubscriptionCardActions(card: HTMLElement): void {
   expect(check.getAttribute('title')).toBe('体检');
   expect(check.querySelector('svg')?.getAttribute('class')).toContain('size-4');
   expect(within(card).getByRole('button', { name: '删除订阅 家庭订阅' })).toBeInTheDocument();
-  expect(within(card).getByRole('button', { name: '编辑订阅 家庭订阅' })).toBeInTheDocument();
+  const edit = within(card).getByRole('link', { name: '编辑订阅 家庭订阅' });
+  expect(edit).toHaveAttribute('href', '/subscriptions/sub-home');
   const toggle = within(card).getByRole('switch', { name: '停用订阅 家庭订阅' });
   expect(toggle).toHaveAttribute('aria-checked', 'true');
   expect(within(card).queryByRole('link', { name: /管理订阅|查看订阅体检/ })).toBeNull();
@@ -334,7 +335,7 @@ describe('/subscriptions 卡片体检、编辑与删除', () => {
     const user = userEvent.setup();
     renderSubscriptions('/subscriptions');
     const card = await screen.findByTestId('subscription-card-sub-home');
-    await user.click(within(card).getByRole('button', { name: '编辑订阅 家庭订阅' }));
+    await user.click(within(card).getByRole('link', { name: '编辑订阅 家庭订阅' }));
     await waitFor(() =>
       expect(screen.getByTestId('location').textContent).toBe('/subscriptions/sub-home'),
     );

@@ -154,7 +154,7 @@ function FamilyServiceChips({ service }: { service: FamilyServiceRow }) {
       {service.group ? <Badge>{service.group}</Badge> : null}
       {service.enabled ? null : (
         <Badge tone="neutral" data-testid="service-disabled-badge">
-          已停用
+          停用
         </Badge>
       )}
       {service.lastErrorCode ? (

@@ -193,7 +193,7 @@ export function budgetSummaryText(budget: BudgetForm): string {
   if (budget.dailyCost.trim()) parts.push(`日 $${budget.dailyCost}`);
   if (budget.monthlyCost.trim()) parts.push(`月 $${budget.monthlyCost}`);
   if (!budget.enabled && !parts.length) return '未启用';
-  return parts.length ? parts.join(' · ') : '已启用，未设上限';
+  return parts.length ? parts.join(' · ') : '启用且未设上限';
 }
 
 export function AiBudgetSection({ form, patch }: { form: AggregateFormState; patch: Patch }) {

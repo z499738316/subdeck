@@ -22,7 +22,7 @@ function subscriptionStats(view: ResourcePageData['subscriptionView']): StatItem
     const hint = '订阅不可用';
     return [
       { key: 'subscriptions-total', label: '订阅', icon: RadioTower, value: '—', hint },
-      { key: 'subscriptions-enabled', label: '已启用', icon: CheckCircle2, value: '—', hint },
+      { key: 'subscriptions-enabled', label: '启用', icon: CheckCircle2, value: '—', hint },
       { key: 'subscriptions-nodes', label: '节点', icon: Network, value: '—', hint: '数据不足' },
       { key: 'subscriptions-attention', label: '异常', icon: AlertTriangle, value: '—', hint },
     ];
@@ -32,7 +32,7 @@ function subscriptionStats(view: ResourcePageData['subscriptionView']): StatItem
     { key: 'subscriptions-total', label: '订阅', icon: RadioTower, value: view.summary.total },
     {
       key: 'subscriptions-enabled',
-      label: '已启用',
+      label: '启用',
       icon: CheckCircle2,
       tone: 'success',
       value: enabled,

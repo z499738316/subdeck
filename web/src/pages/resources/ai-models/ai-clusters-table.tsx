@@ -145,10 +145,10 @@ function statusColumn(): ClusterColumn {
       return (
         <div className="flex h-5 min-w-0 items-center gap-1.5">
           <StatusChip tone={row.original.enabled ? 'success' : 'neutral'}>
-            {row.original.enabled ? '已启用' : '已停用'}
+            {row.original.enabled ? '启用' : '停用'}
           </StatusChip>
           {stats.allDisabled ? (
-            <span className="truncate text-meta text-warn">全部模型已停用</span>
+            <span className="truncate text-meta text-warn">全部模型停用</span>
           ) : null}
         </div>
       );

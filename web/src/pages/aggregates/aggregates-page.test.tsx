@@ -575,7 +575,8 @@ describe('AI 聚合页（kind=ai）', () => {
       'aria-label',
       '新建 AI 聚合',
     );
-    expect(screen.queryByText('筛选与搜索会写入 URL，可直接分享。')).toBeNull();
+    // 2026-11-30 界面批：9 个页签统一显示 URL 提示（<720 由 CSS 隐藏）。
+    expect(screen.getByText('筛选与搜索会写入 URL，可直接分享。')).toBeInTheDocument();
     expect(screen.queryByText('聚合总数')).toBeNull();
 
     const overview = await screen.findByTestId('ai-aggregates-overview');
@@ -587,7 +588,14 @@ describe('AI 聚合页（kind=ai）', () => {
     expect(overview.textContent).toContain('覆盖：对话 1 · 向量 1');
 
     const card = screen.getByTestId('card-ai-301');
-    expect(card.textContent).toContain('2 个目标 · 3 个对外名 · 主备 · 健康 2/2');
+    // 统一骨架：描述两行（描述 + 模式），目标/对外名/健康在数据区一行 3 格。
+    const desc = card.querySelector('[data-slot="desc"]')!;
+    expect(desc.textContent).toContain('主备');
+    const facts = card.querySelector('[data-testid="card-facts-301"]')!;
+    expect(facts.textContent).toContain('目标');
+    expect(facts.textContent).toContain('对外名');
+    expect(facts.textContent).toContain('健康');
+    expect(facts.textContent).toContain('2/2');
     expect(card.textContent).toContain('AI 聚合');
     expect(card.textContent).toContain('受保护');
     expect(within(card).getByTestId('action-access-ai-301')).toBeInTheDocument();

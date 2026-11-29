@@ -11,8 +11,8 @@ import type { ClusterEditor } from './use-cluster-editor';
 
 const ENABLED_FILTERS = [
   { value: 'all', label: '全部状态' },
-  { value: 'on', label: '已启用' },
-  { value: 'off', label: '已停用' },
+  { value: 'on', label: '启用' },
+  { value: 'off', label: '停用' },
 ] as const;
 
 const ADD_LIMIT_REASON = '已达上限：单个集群最多 50 个模型，请拆分集群。';

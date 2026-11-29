@@ -51,7 +51,7 @@ export function ToolsBodyEmptyStates(props: {
         <EmptyState
           compact
           title="没有匹配的工具"
-          description="调整搜索或“仅显示已启用”后重试。"
+          description="调整搜索或“仅显示启用”后重试。"
           primary={
             <Button size="sm" variant="secondary" onClick={props.onClearFilters}>
               清除筛选

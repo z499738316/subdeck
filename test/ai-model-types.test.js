@@ -396,7 +396,7 @@ test('TTS 端点契约：统一 audio-speech，旧 volc-tts 不再归一而是�
   ]);
 
   // 1.34.0 起旧 volc-tts 端点不做读取归一，保存/读取都直接拒绝。
-  assert.match(normalizeAiEndpointType('volc-tts').error, /已停用/);
+  assert.match(normalizeAiEndpointType('volc-tts').error, /volc-tts 停用/);
   assert.equal(aiEndpointSemantic({ type: 'volc-tts' }), null);
   assert.equal(
     aiEndpointSemantic({ type: 'my-router', path: '/api/v3/tts/unidirectional' }),
@@ -470,7 +470,7 @@ test('TTS 旧资源级 typeConfig：仅用于 baseUrl 默认回退，提交值�
     endpoints: [{ type: 'volc-tts', path: '/api/v3/tts/unidirectional', method: 'POST' }],
   });
   assert.deepEqual(rawIgnored.value.typeConfig, {});
-  assert.ok(rawIgnored.errors.some((message) => message.includes('已停用')));
+  assert.ok(rawIgnored.errors.some((message) => message.includes('volc-tts 停用')));
 });
 
 test('limits 只接受非负整数并返回字段级错误', () => {

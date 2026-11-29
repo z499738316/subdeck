@@ -175,7 +175,7 @@ function SubscriptionLinkBody({
   return (
     <DialogBody className="flex flex-col gap-3">
       {subscription && !subscription.enabled ? (
-        <Alert tone="warn" title="订阅已停用">
+        <Alert tone="warn" title="订阅停用">
           启用后才能生成公开链接。
         </Alert>
       ) : null}

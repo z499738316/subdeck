@@ -134,7 +134,7 @@ function useSubscriptionActions(
     try {
       await api.setSubscriptionEnabled(subscription.name, enabled);
       await invalidate();
-      toast.success(enabled ? '订阅已启用' : '订阅已停用');
+      toast.success(enabled ? '订阅启用' : '订阅停用');
     } catch (err) {
       toast.error('切换失败', errorMessage(err));
     } finally {

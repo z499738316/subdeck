@@ -7,21 +7,37 @@ import { cn } from '@/lib/utils';
  * 统一页头（02-ui §4.2）：H1 30/34 + 一行说明 15 + 右侧操作 40/44。
  * 删除章节号/eyebrow/场景头；编辑器/详情用 back；面包屑由壳顶栏统一承担。
  */
+export interface PageHeaderBack {
+  to: string;
+  label: string;
+  /** 有合法来路时由调用方 preventDefault() 并走 history 返回（02-ui §4.3 / R1）。 */
+  onClick?: (event: React.MouseEvent<HTMLAnchorElement>) => void;
+}
+
 export interface PageHeaderProps {
   title: React.ReactNode;
   description?: React.ReactNode;
   actions?: React.ReactNode;
-  back?: { to: string; label: string };
+  back?: PageHeaderBack;
   /** 标题旁的类型徽标/状态灯（详情/编辑器）。 */
   titleAddon?: React.ReactNode;
   className?: string;
   actionsClassName?: string;
 }
 
-function BackLink({ back }: { back: { to: string; label: string } }) {
+/**
+ * 返回链接只拦截普通左键（R1）：Ctrl/Cmd/Shift/Alt 与中键保留浏览器默认行为，
+ * 按 `to` 的静态 fallback 在新标签页打开，不做 history 返回。
+ */
+export function shouldInterceptBackClick(event: React.MouseEvent<HTMLAnchorElement>): boolean {
+  return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+}
+
+function BackLink({ back }: { back: PageHeaderBack }) {
   return (
     <Link
       to={back.to}
+      onClick={back.onClick}
       className="mb-2 inline-flex min-h-10 items-center gap-1.5 text-label text-muted hover:text-text"
     >
       <ArrowLeft aria-hidden className="size-4" />

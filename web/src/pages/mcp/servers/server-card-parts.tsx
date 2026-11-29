@@ -1,18 +1,11 @@
-import * as React from 'react';
 import { Server } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { StatusChip } from '@/components/common/status-chip';
 import { IconPod } from '@/components/common/icon-pod';
-import { CardFacts } from '@/components/common/card-facts';
+import { CardFacts, type CardFact } from '@/components/common/card-facts';
 import { TypeBadge } from '@/components/common/type-badge';
-import {
-  CardDescLines,
-  CardHead,
-  CardMeta,
-  CardPath,
-  CardTitle,
-} from '@/components/common/card-frame';
+import { CardDescLines, CardHead, CardIdentity, CardMeta } from '@/components/common/card-frame';
 import { CheckFeedbackPanel } from '@/components/mcp/check-feedback';
 import { hasCheckFeedback, type CheckOutcome } from '@/components/mcp/check-model';
 import { formatNumber } from '@/lib/format';
@@ -36,56 +29,26 @@ export interface ServerCardHeadProps {
   updating: boolean;
 }
 
-/**
- * MCP 服务卡外框（02-ui §5.8）：明确例外，不复用 CardShell；保留同一 `sd-card` 材质、
- * 44 图标座、名称 18、transport chip、URL 13 mono 与事实区。
- */
-export function ServerCardFrame({
-  testId,
-  label,
-  style,
-  children,
-}: {
-  testId: string;
-  label: string;
-  style?: React.CSSProperties;
-  children: React.ReactNode;
-}) {
-  return (
-    <article
-      aria-label={label}
-      data-testid={testId}
-      data-kind="mcp"
-      className="sd-card sd-card-paper @container rounded-md border border-border-soft hover:border-border-control"
-      style={style}
-    >
-      {children}
-    </article>
-  );
-}
-
+/** MCP 卡标识行（统一骨架 ②）：图标 40 + 名称 + 对外 URL/直连路径。 */
 export function ServerIdentity({ server }: { server: McpServer }) {
   const address = server.url || server.directPath;
   return (
-    <div className="flex min-w-0 items-start gap-3">
-      <IconPod kind="mcp" size={40} className="size-11" icon={Server} />
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <CardTitle title={server.name}>{server.name}</CardTitle>
-        <CardPath title={address}>{address}</CardPath>
-      </div>
-    </div>
+    <CardIdentity
+      icon={<IconPod kind="mcp" size={40} icon={Server} />}
+      title={server.name}
+      path={address}
+      pathTitle={address}
+    />
   );
 }
 
+/** 头部（统一骨架 ①）：transport 徽标 +（内置时）「内置」；启用 chip 在状态行。 */
 export function ServerCardHead({ server, actions, updating }: ServerCardHeadProps) {
   return (
     <CardHead
       left={
         <>
           <TypeBadge code={server.transport} />
-          <StatusChip tone={server.enabled ? 'success' : 'neutral'}>
-            {server.enabled ? '已启用' : '已停用'}
-          </StatusChip>
           {server.builtin ? <Badge tone="accent">内置</Badge> : null}
         </>
       }
@@ -116,31 +79,39 @@ function DirectSwitch({ server, actions, updating }: ServerCardHeadProps) {
   );
 }
 
+interface ServerCardStatus {
+  label: string;
+  tone: 'success' | 'warn' | 'neutral';
+}
+
+/** 外部 MCP 状态 chip（去「已」）：可用 / 直连未开启 / 停用。 */
+function serverCardStatus(server: McpServer): ServerCardStatus {
+  if (!server.enabled) return { label: '停用', tone: 'neutral' };
+  if (!server.directEnabled) return { label: '直连未开启', tone: 'warn' };
+  return { label: '可用', tone: 'success' };
+}
+
+/** 状态行（统一骨架 ⑤）：状态 chip + 右侧「直连」开关；工具/Token 计数在数据区。 */
 export function ServerCardMeta({ server, actions, updating }: ServerCardHeadProps) {
+  const status = serverCardStatus(server);
+  const directText = server.directEnabled ? '直连启用' : '直连停用';
   return (
-    <CardMeta
-      title={`工具 ${formatNumber(server.toolCount)} · Token ${formatNumber(server.activeTokenCount)}/${formatNumber(server.tokenCount)}`}
-    >
-      <span className="truncate">
-        工具 {formatNumber(server.toolCount)} · Token {formatNumber(server.activeTokenCount)}/
-        {formatNumber(server.tokenCount)}
-      </span>
+    <CardMeta title={`${status.label} · ${directText}`}>
+      <StatusChip tone={status.tone}>{status.label}</StatusChip>
       <DirectSwitch server={server} actions={actions} updating={updating} />
     </CardMeta>
   );
 }
 
+/** 描述（统一骨架 ③）：第 1 行健康行，第 2 行错误/说明（无则保留空行）。 */
 export function ServerCardDesc({ server }: { server: McpServer }) {
   const error = errorSummary(server, false);
   return (
     <CardDescLines title={error || undefined}>
-      {error ? (
-        <span className="block truncate text-warn">{error}</span>
-      ) : (
-        <span className="flex min-w-0 items-center">
-          <ServerCardHealthLine server={server} />
-        </span>
-      )}
+      <span className="flex min-w-0 items-center">
+        <ServerCardHealthLine server={server} />
+      </span>
+      {error ? <span className="block truncate text-warn">{error}</span> : null}
     </CardDescLines>
   );
 }
@@ -158,33 +129,43 @@ export function BuiltinCardDesc({ server }: { server: McpServer }) {
   );
 }
 
+/** 内置 MCP 状态行：内置工具可用 / 内置 MCP 停用（去「已」）。 */
 export function BuiltinServerMeta({ server }: { server: McpServer }) {
   return (
     <CardMeta
       title={`可用 ${formatNumber(server.availableToolCount)} / 暴露 ${formatNumber(server.exposedToolCount)} / 总计 ${formatNumber(server.totalToolCount)}`}
     >
       <StatusChip tone={server.enabled ? 'success' : 'neutral'}>
-        {server.enabled ? '内置工具可用' : '内置 MCP 已停用'}
+        {server.enabled ? '内置工具可用' : '内置 MCP 停用'}
       </StatusChip>
-      <span className="truncate">
-        可用 {formatNumber(server.availableToolCount)} / 暴露{' '}
-        {formatNumber(server.exposedToolCount)} / 总计 {formatNumber(server.totalToolCount)}
-      </span>
     </CardMeta>
   );
 }
 
+function builtinFacts(server: McpServer): CardFact[] {
+  return [
+    { label: '可用', value: formatNumber(server.availableToolCount) },
+    { label: '暴露', value: formatNumber(server.exposedToolCount) },
+    { label: '总计', value: formatNumber(server.totalToolCount) },
+  ];
+}
+
+function externalFacts(server: McpServer): CardFact[] {
+  return [
+    { label: '工具', value: formatNumber(server.toolCount) },
+    {
+      label: 'Token',
+      value: `${formatNumber(server.activeTokenCount)}/${formatNumber(server.tokenCount)}`,
+    },
+    { label: '直连', value: server.directEnabled ? '启用' : '停用' },
+  ];
+}
+
+/** 数据区（统一骨架 ④）：外部 工具/Token/直连；内置 可用/暴露/总计。 */
 export function ServerFacts({ server }: { server: McpServer }) {
   return (
     <CardFacts
-      items={[
-        { label: '工具', value: formatNumber(server.toolCount) },
-        {
-          label: 'Token',
-          value: `${formatNumber(server.activeTokenCount)}/${formatNumber(server.tokenCount)}`,
-        },
-        { label: '直连', value: server.directEnabled ? '已启用' : '已停用' },
-      ]}
+      items={server.builtin ? builtinFacts(server) : externalFacts(server)}
       testId={`mcp-server-facts-${server.id}`}
     />
   );
@@ -200,7 +181,7 @@ export function CheckFeedbackOverlay({
 }) {
   if (!hasCheckFeedback(outcome)) return null;
   return (
-    <div className="absolute inset-x-2 bottom-[calc(var(--sd-card-actions-h)+var(--space-2))] z-10 max-h-[calc(var(--sd-card-h)-var(--sd-card-actions-h)-var(--space-6))] overflow-auto rounded-sm bg-surface shadow-panel">
+    <div className="absolute inset-x-2 bottom-[calc(var(--sd-card-actions-h)+var(--space-2))] z-10 max-h-[calc(100%-var(--sd-card-actions-h)-var(--space-6))] overflow-auto rounded-sm bg-surface shadow-panel">
       <CheckFeedbackPanel outcome={outcome} onDismiss={onDismiss} />
     </div>
   );

@@ -280,7 +280,7 @@ test('F07b 状态页：生成一次性 token、启用、受保护复制、清除
     await generateStatusToken(page);
     await panel.getByRole('switch', { name: '启用公开状态页' }).click();
     await panel.getByTestId('action-save-status-page').click();
-    await expect(panel.getByText('已启用', { exact: true })).toBeVisible();
+    await expect(panel.getByText('启用', { exact: true })).toBeVisible();
     await panel.getByTestId('action-copy-status-link').click();
     const copyConfirm = page.getByRole('alertdialog').filter({ hasText: '复制受保护的链接？' });
     await expect(copyConfirm).toContainText('完整值只写入剪贴板');

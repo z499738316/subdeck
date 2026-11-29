@@ -11,7 +11,7 @@ const RULE_TYPES = ['proxy', 'replace', 'toc'];
 function ruleOptions(form: AggregateFormState, candidates: Resource[]): SelectorOption[] {
   return candidates.map((resource) => {
     const reasons: string[] = [];
-    if (!resource.enabled) reasons.push('资源已停用，暂不参与聚合');
+    if (!resource.enabled) reasons.push('资源停用，暂不参与聚合');
     if (form.ruleType === 'proxy' && resource.behavior !== form.behavior) {
       reasons.push(`behavior 为 ${resource.behavior}，与聚合输出不一致会被跳过`);
     }
@@ -136,9 +136,7 @@ export function RulesFields({
         testId="aggregate-rules"
       />
       <InlineNote>按资源内部 ID 关联；重命名不会断开成员。</InlineNote>
-      <InlineNote>
-        已停用或 behavior 不一致的资源会被标记；最终生成时服务端仍会再次校验。
-      </InlineNote>
+      <InlineNote>停用或 behavior 不一致的资源会被标记；最终生成时服务端仍会再次校验。</InlineNote>
     </div>
   );
 }

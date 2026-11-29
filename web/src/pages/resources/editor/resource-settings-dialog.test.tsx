@@ -32,6 +32,17 @@ const resource = {
   stats: { hasAccessToken: true },
 } as ResourceDetail;
 
+function syncMock(overrides: Partial<ResourceSettingsDialogProps['sync']> = {}) {
+  return {
+    confirmOpen: false,
+    setConfirmOpen: vi.fn(),
+    syncing: false,
+    error: null,
+    run: vi.fn(async () => undefined),
+    ...overrides,
+  };
+}
+
 function dialogProps(
   overrides: Partial<ResourceSettingsDialogProps> = {},
 ): ResourceSettingsDialogProps {
@@ -44,7 +55,7 @@ function dialogProps(
     submitError: null,
     fieldErrors: {},
     onSubmit: vi.fn(async () => true),
-    onSynced: vi.fn(async () => undefined),
+    sync: syncMock(),
     ...overrides,
   };
 }
@@ -92,5 +103,55 @@ describe('ResourceSettingsDialog 不再提供资源发布控件', () => {
 
     expect(await screen.findByText('名称不能为空')).not.toBeNull();
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+});
+
+describe('ResourceSettingsDialog 立即同步', () => {
+  it('无来源地址时仍禁用并提示「先保存来源地址」', () => {
+    render(<ResourceSettingsDialog {...dialogProps()} />);
+
+    const button = screen.getByTestId('action-sync-source');
+    expect(button).toBeDisabled();
+    expect(button).toHaveTextContent('立即同步');
+    expect(screen.getByText('先保存来源地址')).toBeInTheDocument();
+  });
+
+  it('有来源地址时点击「立即同步」打开确认框', () => {
+    const sync = syncMock();
+    render(
+      <ResourceSettingsDialog
+        {...dialogProps({
+          resource: { ...resource, sourceUrl: 'https://upstream.example/a.txt' },
+          sync,
+        })}
+      />,
+    );
+
+    const button = screen.getByTestId('action-sync-source');
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    expect(sync.setConfirmOpen).toHaveBeenCalledWith(true);
+    expect(sync.run).not.toHaveBeenCalled();
+  });
+
+  it('同步失败保留行内「同步失败：…」提示', () => {
+    render(<ResourceSettingsDialog {...dialogProps({ sync: syncMock({ error: '来源超时' }) })} />);
+
+    expect(screen.getByText('同步失败：来源超时')).toBeInTheDocument();
+  });
+
+  it('设置弹窗关闭时，工具栏触发的同步确认框仍可渲染', () => {
+    render(
+      <ResourceSettingsDialog
+        {...dialogProps({
+          open: false,
+          sync: syncMock({ confirmOpen: true }),
+        })}
+      />,
+    );
+
+    const confirm = screen.getByRole('alertdialog');
+    expect(confirm).toHaveTextContent('立即从来源同步？');
+    expect(confirm).toHaveTextContent('开始同步');
   });
 });

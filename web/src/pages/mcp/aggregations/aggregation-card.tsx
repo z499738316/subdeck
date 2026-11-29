@@ -11,11 +11,11 @@ import {
   CardActions,
   CardDescLines,
   CardHead,
+  CardIdentity,
   CardMeta,
-  CardPath,
   CardShell,
-  CardTitle,
 } from '@/components/common/card-frame';
+import { useListBackState } from '@/app/use-list-back-state';
 import { formatNumber } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { McpAggregation } from '@/lib/api-types';
@@ -85,6 +85,7 @@ function McpCardLeftActions({
   callbacks: AggregationCallbacks;
   link: ReturnType<typeof aggregationLink>;
 }) {
+  const backState = useListBackState();
   return (
     <>
       <CopyButton
@@ -123,6 +124,7 @@ function McpCardLeftActions({
       >
         <Link
           to={`/aggregates/mcp/${aggregation.id}`}
+          state={backState}
           data-testid={`action-manage-${aggregation.id}`}
         >
           <ExternalLink aria-hidden className="size-4" />
@@ -186,13 +188,12 @@ function McpAggregateCardBody({
           />
         }
       />
-      <div className="flex min-w-0 items-start gap-3">
-        <IconPod kind="mcp" size={40} icon={Server} />
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <CardTitle title={aggregation.name}>{aggregation.name}</CardTitle>
-          <CardPath title={displayPath}>{displayPath}</CardPath>
-        </div>
-      </div>
+      <CardIdentity
+        icon={<IconPod kind="mcp" size={40} icon={Server} />}
+        title={aggregation.name}
+        path={displayPath}
+        pathTitle={displayPath}
+      />
       <CardDescLines title={[membersLine, secondLine].filter(Boolean).join('\n')}>
         <span className="block truncate">{membersLine}</span>
         {secondLine ? (

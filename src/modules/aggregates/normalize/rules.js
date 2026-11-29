@@ -74,7 +74,7 @@ function collectRuleIds(input, existing, ctx, { ruleType, typeLabel, behavior })
       continue;
     }
     if (!resource.enabled) {
-      warnings.push(`「${resource.name}」已停用，暂不参与聚合`);
+      warnings.push(`「${resource.name}」停用，暂不参与聚合`);
     } else if (ruleType === RULE_TYPE_PROXY && resource.behavior !== behavior) {
       warnings.push(
         `「${resource.name}」的 behavior 为 ${resource.behavior}，与聚合输出 ${behavior} 不一致，生成时会跳过`,

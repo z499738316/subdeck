@@ -3,7 +3,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { CopyButton } from '@/components/common/copy-button';
-import { PageHeader } from '@/components/common/page-header';
+import { PageHeader, shouldInterceptBackClick } from '@/components/common/page-header';
+import { useEditorBack } from '@/app/use-editor-back';
 import { SectionPanel } from '@/components/common/section-panel';
 import { StatStrip } from '@/components/common/page-toolbar';
 import { StatusChip } from '@/components/common/status-chip';
@@ -83,6 +84,7 @@ function AggregationHeaderActions({
 }
 
 export function AggregationDetailHeader(props: HeaderActionsProps & { backTo: string }) {
+  const back = useEditorBack(props.backTo);
   return (
     <PageHeader
       title={
@@ -92,7 +94,15 @@ export function AggregationDetailHeader(props: HeaderActionsProps & { backTo: st
         </span>
       }
       description={props.aggregation.description || '聚合多个自建 MCP，统一暴露一个端点。'}
-      back={{ to: props.backTo, label: '返回聚合' }}
+      back={{
+        to: props.backTo,
+        label: '返回聚合',
+        onClick: (event) => {
+          if (!shouldInterceptBackClick(event)) return;
+          event.preventDefault();
+          back.go();
+        },
+      }}
       actions={<AggregationHeaderActions {...props} />}
     />
   );

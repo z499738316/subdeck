@@ -30,7 +30,7 @@ function DetailOverview({ item }: { item: BookSourceDetail }) {
         <span className="font-mono text-body text-text">{item.name}</span>
         <span className="text-muted">{item.host || '—'}</span>
         {item.expired ? <span className="text-warn">结果已过期</span> : null}
-        {item.disabled ? <span className="text-muted">已停用，不参与体检</span> : null}
+        {item.disabled ? <span className="text-muted">停用，不参与体检</span> : null}
       </div>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-sm border border-border-soft bg-surface p-3 text-meta sm:grid-cols-3">
         <Field label="原因" value={item.reasonLabel || item.reasonCode || '—'} />

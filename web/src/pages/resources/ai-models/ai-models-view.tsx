@@ -67,8 +67,8 @@ const TYPE_OPTIONS: readonly ChipOption<AiTypeFilter>[] = [
 
 const ENABLED_OPTIONS: readonly ChipOption<AiEnabledFilter>[] = [
   { value: 'all', label: '全部状态', testId: 'filter-ai-enabled-all' },
-  { value: 'on', label: '已启用', testId: 'filter-ai-enabled-on' },
-  { value: 'off', label: '已停用', testId: 'filter-ai-enabled-off' },
+  { value: 'on', label: '启用', testId: 'filter-ai-enabled-on' },
+  { value: 'off', label: '停用', testId: 'filter-ai-enabled-off' },
 ];
 
 function FilterChipGroup<T extends string>({

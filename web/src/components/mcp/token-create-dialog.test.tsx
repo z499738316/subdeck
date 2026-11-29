@@ -74,7 +74,7 @@ describe('外部 Token 创建 · 工具范围', () => {
     expect(await screen.findByRole('radio', { name: /自定义工具/ })).toBeInTheDocument();
     expect(screen.queryByRole('radiogroup', { name: 'Token Profile' })).toBeNull();
     expect(screen.queryByText('Scope')).toBeNull();
-    expect(screen.getByRole('radio', { name: /全部已启用工具/ })).toBeChecked();
+    expect(screen.getByRole('radio', { name: /全部启用的工具/ })).toBeChecked();
     expect(screen.getByText(/外部端点不使用 Profile/)).toBeInTheDocument();
 
     await user.type(screen.getByPlaceholderText('例如：Claude Code'), 'ci');
@@ -136,11 +136,11 @@ describe('外部 Token 创建 · 工具范围边界', () => {
 
     apiMocks.mcpServerTools.mockResolvedValue({ tools: [] });
     renderDialog();
-    expect(await screen.findByText(/当前没有已启用的工具，自定义范围不可用/)).toBeInTheDocument();
+    expect(await screen.findByText(/当前没有启用的工具，自定义范围不可用/)).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /自定义工具/ })).toBeDisabled();
     expect(
       screen.getByText(
-        '当前没有已启用工具，「全部已启用」范围目前为空；后续启用的工具会自动纳入此 Token。',
+        '当前没有启用的工具，「全部启用」范围目前为空；后续启用的工具会自动纳入此 Token。',
       ),
     ).toBeInTheDocument();
   });
@@ -149,7 +149,7 @@ describe('外部 Token 创建 · 工具范围边界', () => {
     apiMocks.mcpServerTools.mockRejectedValue(new Error('boom'));
     renderDialog();
     expect(await screen.findByText('重试')).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: /全部已启用工具/ })).toBeChecked();
+    expect(screen.getByRole('radio', { name: /全部启用的工具/ })).toBeChecked();
     expect(screen.getByRole('radio', { name: /自定义工具/ })).toBeDisabled();
   });
 });
@@ -163,7 +163,7 @@ describe('Token 创建表单 a11y', () => {
   it('工具范围单选可被 label 定位且切换生效', async () => {
     const user = userEvent.setup();
     renderDialog();
-    const all = await screen.findByLabelText(/全部已启用工具/);
+    const all = await screen.findByLabelText(/全部启用的工具/);
     expect(all).toHaveAttribute('value', 'all');
     expect(all).toBeChecked();
     const custom = screen.getByLabelText(/自定义工具/);

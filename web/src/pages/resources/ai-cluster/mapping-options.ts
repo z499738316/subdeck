@@ -37,7 +37,7 @@ export function modelOptionLabel(
   const parts = [name, modelTypeLabel(row, resourceType)];
   if (duplicates.has(name)) parts.push(`模型 ${index + 1}`);
   const label = parts.join(' · ');
-  return row?.enabled === false ? `${label}（已停用）` : label;
+  return row?.enabled === false ? `${label}（停用）` : label;
 }
 
 export function usedMappingNames(models: AiModelRowValues[]): Set<string> {

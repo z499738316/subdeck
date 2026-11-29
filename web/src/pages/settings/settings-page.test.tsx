@@ -77,6 +77,13 @@ describe('设置页分区导航', () => {
     for (const button of within(nav).getAllByRole('button')) {
       expect(button.textContent).not.toMatch(/^0[1-6]\s/);
     }
+    // 2026-11-30 界面批：每项只有名称，不再拼入说明小字。
+    expect(
+      within(nav)
+        .getAllByRole('button')
+        .map((button) => button.textContent)
+        .sort(),
+    ).toEqual(cases.map(([label]) => label).sort());
   });
 
   it('深链 ?section=notify 直接打开通知分区', async () => {

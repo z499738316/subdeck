@@ -624,8 +624,8 @@ function expectShellLayoutTokens(): void {
     '--layout-footer-mobile: 56px;',
     '--layout-footer-mobile-max: 72px;',
     '--layout-content-max: 1600px;',
-    '--layout-editor-max: 1760px;',
     '--layout-prose: 820px;',
+    '--layout-search-w: 380px;',
     '--layout-shell-inset: 0px;',
     '--layout-shell-gap: 0px;',
     '--layout-shell-width: 0px;',
@@ -633,7 +633,7 @@ function expectShellLayoutTokens(): void {
     '--layout-shell-body-max: calc(',
     '--layout-shell-content-left: max(',
     '--layout-shell-content-right: max(',
-    '--layout-nav-item: 56px;',
+    '--layout-nav-item: 44px;',
     '--layout-nav-icon: 34px;',
     '--layout-brand-pill: 44px;',
     '--layout-brand-pill-mobile: 36px;',
@@ -648,7 +648,7 @@ function expectShellLayoutTokens(): void {
   );
 }
 
-/** 旧会话标签条/壳层组合 token 不得回流；body-max/编辑器宽度公式仍在。 */
+/** 旧会话标签条/壳层组合 token 不得回流；编辑器专属宽度已删除。 */
 function expectShellWidthTokens(): void {
   for (const removed of [
     '--layout-tabbar',
@@ -662,12 +662,12 @@ function expectShellWidthTokens(): void {
   ]) {
     expect(tokensCss, removed).not.toContain(removed);
   }
-  // body-max = inset×2 + width + gap + 内容最大宽；编辑器路由改用 editor-max。
+  // body-max = inset×2 + width + gap + 内容最大宽；编辑器与列表共用同一上限。
   expect(tokensCss).toContain(
     'var(--layout-shell-inset) * 2 + var(--layout-shell-width) + var(--layout-shell-gap) +\n      var(--layout-content-max)',
   );
-  expect(tokensCss).toContain(":root[data-shell-editor='true']");
-  expect(tokensCss).toContain('var(--layout-editor-max)');
+  expect(tokensCss).not.toContain(":root[data-shell-editor='true']");
+  expect(tokensCss).not.toContain('--layout-editor-max');
   const desktop = tokensCss.slice(tokensCss.indexOf('@media (width >= 900px)'));
   expect(desktop).toContain('--layout-shell-inset: 16px;');
   expect(desktop).toContain('--layout-shell-gap: 12px;');
@@ -724,8 +724,10 @@ describe('2.6.1 壳层 CSS v4（居中 body/frame、固定内容框、容器查�
     // 不隐藏滚动条；焦点环画在框外缘。
     expect(sceneCss).not.toContain('scrollbar-width: none');
     expect(globalsCss).toContain("main:focus-visible > [data-testid='shell-content-frame']");
-    expect(sceneCss).toContain('@container (width >= 290px)');
-    expect(sceneCss).not.toContain('@container (width >= 300px)');
+    // 2026-11-30 界面批：事实区固定 3 等分，容器查询只用于窄卡降 padding。
+    expect(sceneCss).toContain('@container (width < 260px)');
+    expect(sceneCss).not.toContain('@container (width >= 290px)');
+    expect(sceneCss).not.toContain(':has(> div:nth-child(3))');
   });
 });
 
@@ -907,7 +909,8 @@ describe('2.6.6/2.6.3 内容列框几何与玻璃降级', () => {
     expect(shell).toContain('data-testid="shell-content-scroll"');
     expect(shell).toContain('sd-shell-scroll');
     expect(shell).toContain('max-w-[var(--layout-content-max)]');
-    expect(shell).toContain('max-w-[var(--layout-editor-max)]');
+    expect(shell).not.toContain('max-w-[var(--layout-editor-max)]');
+    expect(shell).not.toContain('data-shell-editor');
     expect(shell).not.toContain('sd-page-gutter');
     expect(shell).not.toContain('w-full flex-1 flex-col py-4');
   });

@@ -51,7 +51,7 @@ function TestCallContent(props: TestCallContentProps) {
       ) : null}
       {!serverEnabled ? (
         <p className="rounded-sm bg-warn-soft px-2.5 py-2 text-meta text-warn">
-          服务器当前已停用；试调用会直接请求上游，验证成功后请先启用服务器。
+          服务器当前停用；试调用会直接请求上游，验证成功后请先启用服务器。
         </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-1.5 text-meta text-text-soft">

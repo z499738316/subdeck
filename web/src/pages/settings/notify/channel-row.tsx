@@ -86,7 +86,7 @@ function ChannelSummary({ view, toggling, note, onToggle }: SummaryProps) {
           ) : null}
         </div>
         <span className="flex items-center gap-2 text-meta text-muted">
-          {view.enabled ? '已启用' : '已停用'}
+          {view.enabled ? '启用' : '停用'}
           <Switch
             checked={view.enabled}
             disabled={toggling || view.legacy}

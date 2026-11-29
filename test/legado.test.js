@@ -296,7 +296,7 @@ test('书源订阅校验成员类型与启停状态', () => {
   assert.deepEqual(normalized.errors, []);
   assert.deepEqual(normalized.value.config.resourceIds, [first.id, disabled.id]);
   assert.match(normalized.warnings.join('\n'), /不是书源合集/);
-  assert.match(normalized.warnings.join('\n'), /已停用/);
+  assert.match(normalized.warnings.join('\n'), /停用，暂不参与聚合/);
 
   const empty = normalizeAggregateInput({
     name: '空集合',

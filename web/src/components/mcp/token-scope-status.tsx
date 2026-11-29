@@ -27,9 +27,9 @@ export function ScopeModeChoices(props: ScopeModeChoicesProps) {
           onChange={() => patch({ scopeMode: 'all' })}
         />
         <span className="min-w-0" id="mcp-token-scope-label-all">
-          <span className="block text-label font-medium text-text">全部已启用工具</span>
+          <span className="block text-label font-medium text-text">全部启用的工具</span>
           <span className="block text-meta text-muted">
-            包含当前已启用的 {enabledCount} 个工具，以及之后新启用的工具
+            包含当前启用的 {enabledCount} 个工具，以及之后新启用的工具
           </span>
         </span>
       </label>
@@ -70,7 +70,7 @@ export function ScopeNotices(props: ScopeNoticesProps) {
     <>
       {values.scopeMode === 'all' && !loading && !error && enabledCount === 0 ? (
         <p className={warn}>
-          当前没有已启用工具，「全部已启用」范围目前为空；后续启用的工具会自动纳入此 Token。
+          当前没有启用的工具，「全部启用」范围目前为空；后续启用的工具会自动纳入此 Token。
         </p>
       ) : null}
       {error && values.scopeMode === 'custom' && (values.selectedTools ?? []).length ? (
@@ -80,7 +80,7 @@ export function ScopeNotices(props: ScopeNoticesProps) {
         <div className="flex flex-col gap-2">
           <ErrorState compact error={error} onRetry={props.onRetry} />
           <p className="text-meta text-warn">
-            工具列表读取失败，无法校验所选范围；请重试。“全部已启用工具”仍可提交。
+            工具列表读取失败，无法校验所选范围；请重试。“全部启用的工具”仍可提交。
           </p>
         </div>
       ) : null}

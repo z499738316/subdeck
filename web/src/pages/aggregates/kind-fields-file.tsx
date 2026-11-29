@@ -38,7 +38,7 @@ function resourceDetail(resource: Resource): React.ReactNode {
   return (
     <>
       <span className="block text-meta text-muted">
-        {resource.sourceUrl ? '第三方' : '自定义'} · {resource.enabled ? '已启用' : '已停用'}
+        {resource.sourceUrl ? '第三方' : '自定义'} · {resource.enabled ? '启用' : '停用'}
       </span>
       {resource.sourceError ? (
         <span className="block text-meta text-warn">来源更新失败</span>
@@ -52,9 +52,9 @@ function candidateOption(resource: Resource, format: FileFormat): SelectorOption
     id: resource.id,
     label: resource.name,
     meta: resourceSummaryMeta(resource, format),
-    disabledReason: resource.enabled ? undefined : '资源已停用，启用后才能选择。',
+    disabledReason: resource.enabled ? undefined : '资源停用，启用后才能选择。',
     detail: resourceDetail(resource),
-    selectedStatus: resource.enabled ? '已启用' : '已停用，生成时会跳过',
+    selectedStatus: resource.enabled ? '启用' : '停用，生成时会跳过',
   };
 }
 
@@ -265,11 +265,11 @@ function FileSelectionGroup({
         ) : null}
         {allDisabled ? (
           <p className="text-meta text-warn">
-            当前 {candidates.length} 个 {FILE_FORMAT_LABELS[format]} 资源均已停用。
+            当前 {candidates.length} 个 {FILE_FORMAT_LABELS[format]} 资源均停用。
           </p>
         ) : null}
         {allSelectedDisabled ? (
-          <p className="text-meta text-warn">所选资源均已停用；生成时会返回 502。</p>
+          <p className="text-meta text-warn">所选资源均停用；生成时会返回 502。</p>
         ) : null}
         {selectedIds.length === 1 ? <InlineNote>单资源也可以发布。</InlineNote> : null}
       </div>

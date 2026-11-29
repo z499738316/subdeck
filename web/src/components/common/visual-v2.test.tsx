@@ -61,9 +61,13 @@ describe('CardFacts', () => {
     expect(screen.queryByText('多余')).toBeNull();
   });
 
-  it('全部缺值时不渲染事实区', () => {
+  it('全部缺值时渲染空轨道（aria-hidden），保证同行卡数据格高度一致', () => {
     const { container } = render(<CardFacts items={[{ label: '条目', value: undefined }]} />);
-    expect(container.firstElementChild).toBeNull();
+    const facts = container.firstElementChild as HTMLElement;
+    expect(facts.tagName).toBe('DL');
+    expect(facts.getAttribute('aria-hidden')).toBe('true');
+    expect(facts.getAttribute('data-slot')).toBe('facts');
+    expect(facts.children).toHaveLength(0);
   });
 });
 

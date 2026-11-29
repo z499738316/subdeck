@@ -137,8 +137,8 @@ export const AI_TARGET_ISSUE_TEXT: Record<NonNullable<AiTargetResolution['issue'
 
 export const AI_TARGET_STATUS_TEXT = {
   invalid: '目标已失效',
-  resourceDisabled: '已停用（资源）',
-  rowDisabled: '已停用（模型行）',
+  resourceDisabled: '停用（资源）',
+  rowDisabled: '停用（模型行）',
   noKey: '无密钥',
   ready: '可用',
   pending: '待校验',

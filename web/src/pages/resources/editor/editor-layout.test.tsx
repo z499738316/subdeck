@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -11,7 +11,7 @@ vi.mock('@/components/common/code-editor', () => ({
 }));
 
 import { EditorPageHeader, type EditorPageHeaderProps } from './editor-page-header';
-import { EditorToolbar } from './editor-toolbar';
+import { EditorToolbar, type EditorToolbarProps } from './editor-toolbar';
 import { EditorWorkspace } from './editor-workspace';
 
 function detail(partial: Partial<ResourceDetail> = {}): ResourceDetail {
@@ -128,24 +128,61 @@ describe('编辑器页头 sticky 偏移', () => {
   });
 });
 
+function toolbarProps(overrides: Partial<EditorToolbarProps> = {}): EditorToolbarProps {
+  return {
+    resource,
+    content: 'a',
+    canFormat: false,
+    onValidate: vi.fn(),
+    onFormat: vi.fn(),
+    onImport: vi.fn(),
+    onDownload: vi.fn(),
+    onOpenVersions: vi.fn(),
+    onOpenSettings: vi.fn(),
+    ...overrides,
+  };
+}
+
 describe('内容分区工具栏', () => {
   it('第二层工具栏不 sticky，避免与页头叠层', () => {
+    renderEditor(<EditorToolbar {...toolbarProps()} />);
+    expect(screen.getByTestId('editor-toolbar').className).not.toContain('sticky');
+  });
+
+  it('无来源地址时不渲染同步按钮', () => {
+    renderEditor(<EditorToolbar {...toolbarProps({ onSync: vi.fn() })} />);
+    expect(screen.queryByTestId('action-editor-sync')).toBeNull();
+  });
+
+  it('有来源地址时左组第 1 个渲染「同步」，点击触发 onSync', () => {
+    const onSync = vi.fn();
     renderEditor(
       <EditorToolbar
-        resource={resource}
-        content="a"
-        canFormat={false}
-        onValidate={vi.fn()}
-        onFormat={vi.fn()}
-        onImport={vi.fn()}
-        onDownload={vi.fn()}
-        onOpenVersions={vi.fn()}
-        onOpenSettings={vi.fn()}
+        {...toolbarProps({
+          resource: detail({ sourceUrl: 'https://upstream.example/a.txt' }),
+          onSync,
+        })}
       />,
     );
-    const toolbar = screen.getByTestId('editor-toolbar');
+    const button = screen.getByTestId('action-editor-sync');
+    expect(button.getAttribute('title')).toBe('从来源同步');
+    expect(button.textContent).toContain('同步');
+    expect(screen.getByTestId('editor-toolbar').firstElementChild).toBe(button);
+    fireEvent.click(button);
+    expect(onSync).toHaveBeenCalledTimes(1);
+  });
 
-    expect(toolbar.className).not.toContain('sticky');
+  it('同步进行中按钮禁用', () => {
+    renderEditor(
+      <EditorToolbar
+        {...toolbarProps({
+          resource: detail({ sourceUrl: 'https://upstream.example/a.txt' }),
+          onSync: vi.fn(),
+          syncing: true,
+        })}
+      />,
+    );
+    expect(screen.getByTestId('action-editor-sync')).toBeDisabled();
   });
 });
 

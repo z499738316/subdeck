@@ -1,5 +1,6 @@
 import { MemoryRouter } from 'react-router-dom';
 import { render, screen, waitFor, within } from '@testing-library/react';
+import type { ComponentProps } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Aggregate, AiModelEntry, Resource } from '@/lib/api-types';
 import { copyText } from '@/lib/copy';
@@ -78,6 +79,7 @@ function aiAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     name: '家庭 AI 聚合',
     kind: 'ai',
     collection: 'default',
+    description: '家庭 AI 聚合说明',
     config: {
       mode: 'primary_backup',
       scene: 'all',
@@ -96,7 +98,7 @@ function aiAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     publicPath: '/cc/demo-ai',
     stats: { hasAccessToken: true },
     ...overrides,
-  };
+  } as Aggregate;
 }
 
 const chatResource = aiResource(1, [
@@ -127,6 +129,34 @@ function cardElement(aggregate: Aggregate, resources?: Resource[] | null) {
   );
 }
 
+/** [label, value] 列表，顺序与卡片数据区一致。 */
+function renderAiCard(overrides: Partial<ComponentProps<typeof AggregateCard>> = {}) {
+  return render(
+    <MemoryRouter>
+      <AggregateCard
+        aggregate={aiAggregate()}
+        resources={[chatResource]}
+        onEdit={vi.fn()}
+        onWizard={vi.fn()}
+        onFormats={vi.fn()}
+        onTvboxCheck={vi.fn()}
+        onAiInfo={vi.fn()}
+        onDelete={vi.fn()}
+        onToggle={vi.fn()}
+        {...overrides}
+      />
+    </MemoryRouter>,
+  );
+}
+
+function factsOf(aggregateId: number): Array<[string, string]> {
+  const facts = screen.getByTestId(`card-facts-${aggregateId}`);
+  return Array.from(facts.querySelectorAll('div')).map((item) => [
+    item.querySelector('dt')?.textContent ?? '',
+    item.querySelector('dd')?.textContent ?? '',
+  ]);
+}
+
 function findDialog(title: string) {
   return waitFor(() => {
     const dialog = [...document.querySelectorAll<HTMLElement>('[role="alertdialog"]')].find(
@@ -144,7 +174,7 @@ beforeEach(() => {
 });
 
 describe('AI 聚合卡片内容', () => {
-  it('shows the four-part description, health bar and AI-only actions', () => {
+  it('shows the two-line description, three-cell facts and the health progress bar', () => {
     cardElement(aiAggregate(), [chatResource]);
     const card = screen.getByTestId('card-ai-51');
     expect(card.getAttribute('aria-label')).toBe('家庭 AI 聚合 聚合');
@@ -152,10 +182,24 @@ describe('AI 聚合卡片内容', () => {
     expect(card.textContent).toContain('受保护');
     expect(card.textContent).toContain('家庭 AI 聚合');
     expect(card.textContent).toContain('/cc/demo-ai');
-    expect(card.textContent).toContain('2 个目标 · 3 个对外名 · 主备 · 健康 2/2');
     expect(card.querySelector('[title="/cc/demo-ai"]')).not.toBeNull();
-    expect(within(card).getByTestId('ai-card-health-51')).toBeInTheDocument();
-    expect(card.textContent).toContain('健康 2/2');
+
+    // 描述两行：第 1 行描述，第 2 行模式。
+    const desc = card.querySelector('[data-slot="desc"]')!;
+    const lines = Array.from(desc.children);
+    expect(lines).toHaveLength(2);
+    expect(lines[0].textContent).toBe('家庭 AI 聚合说明');
+    expect(lines[1].textContent).toBe('主备');
+
+    // 数据区 1 行 3 格：目标 / 对外名 / 健康。
+    expect(factsOf(51)).toEqual([
+      ['目标', '2'],
+      ['对外名', '3'],
+      ['健康', '2/2'],
+    ]);
+    const progress = within(card).getByTestId('card-facts-51-progress');
+    expect(progress).toHaveAttribute('aria-hidden');
+    expect(progress.className).toContain('bg-success');
     expect(card.textContent).not.toContain('权重');
     expect(card.textContent).not.toContain('gpt-4o');
     expect(card.textContent).not.toContain('text-embedding-3');
@@ -163,21 +207,7 @@ describe('AI 聚合卡片内容', () => {
 
   it('keeps exactly copy + access on the left and delete/edit on the right', () => {
     const onAiInfo = vi.fn();
-    render(
-      <MemoryRouter>
-        <AggregateCard
-          aggregate={aiAggregate()}
-          resources={[chatResource]}
-          onEdit={vi.fn()}
-          onWizard={vi.fn()}
-          onFormats={vi.fn()}
-          onTvboxCheck={vi.fn()}
-          onAiInfo={onAiInfo}
-          onDelete={vi.fn()}
-          onToggle={vi.fn()}
-        />
-      </MemoryRouter>,
-    );
+    renderAiCard({ onAiInfo });
     const card = screen.getByTestId('card-ai-51');
     const actions = within(card).getByTestId('card-actions-51');
     const left = actions.querySelector('.sd-card-actions-left')!;
@@ -199,7 +229,8 @@ describe('AI 聚合卡片内容', () => {
     cardElement(aiAggregate({ config: { ...aiAggregate().config, mode: 'regular' } }), [
       chatResource,
     ]);
-    expect(screen.getByTestId('card-ai-51').textContent).toContain('常规');
+    const desc = screen.getByTestId('card-ai-51').querySelector('[data-slot="desc"]')!;
+    expect(desc.children[1].textContent).toBe('常规');
   });
 });
 
@@ -207,40 +238,46 @@ describe('AI 聚合卡片资源状态', () => {
   it('shows — for names/health while resources are not ready and explains why', () => {
     cardElement(aiAggregate());
     const card = screen.getByTestId('card-ai-51');
-    const desc = card.querySelector('.sd-card-desc')!;
-    expect(desc.textContent).toContain('2 个目标 · 对外名 — · 主备 · 健康 —');
+    const desc = card.querySelector('[data-slot="desc"]')!;
+    expect(desc.textContent).toContain('家庭 AI 聚合说明');
+    expect(desc.textContent).toContain('主备');
     expect(desc.getAttribute('title')).toContain('模型资源加载中');
-    expect(within(card).queryByTestId('ai-card-health-51')).toBeNull();
+    expect(factsOf(51)).toEqual([
+      ['目标', '2'],
+      ['对外名', '—'],
+      ['健康', '—'],
+    ]);
+    expect(within(card).queryByTestId('card-facts-51-progress')).toBeNull();
   });
 
   it('does not fake statistics when resources fail to load', () => {
-    render(
-      <MemoryRouter>
-        <AggregateCard
-          aggregate={aiAggregate()}
-          resources={null}
-          resourcesState={{ loading: false, error: true, retry: vi.fn() }}
-          onEdit={vi.fn()}
-          onWizard={vi.fn()}
-          onFormats={vi.fn()}
-          onTvboxCheck={vi.fn()}
-          onAiInfo={vi.fn()}
-          onDelete={vi.fn()}
-          onToggle={vi.fn()}
-        />
-      </MemoryRouter>,
-    );
-    const desc = screen.getByTestId('card-ai-51').querySelector('.sd-card-desc')!;
-    expect(desc.textContent).toContain('健康 —');
+    renderAiCard({
+      resources: null,
+      resourcesState: { loading: false, error: true, retry: vi.fn() },
+    });
+    const card = screen.getByTestId('card-ai-51');
+    const desc = card.querySelector('[data-slot="desc"]')!;
     expect(desc.getAttribute('title')).toContain('模型资源加载失败');
+    expect(factsOf(51)).toEqual([
+      ['目标', '2'],
+      ['对外名', '—'],
+      ['健康', '—'],
+    ]);
+    expect(within(card).queryByTestId('card-facts-51-progress')).toBeNull();
   });
+});
 
+describe('AI 聚合卡片空目标与健康', () => {
   it('shows no targets and 无可用目标 for an empty target list', () => {
     cardElement(aiAggregate({ config: { mode: 'primary_backup', targets: [] } }), [chatResource]);
     const card = screen.getByTestId('card-ai-51');
-    expect(card.textContent).toContain('0 个目标 · 0 个对外名 · 主备 · 健康 —');
+    expect(factsOf(51)).toEqual([
+      ['目标', '0'],
+      ['对外名', '0'],
+      ['健康', '—'],
+    ]);
     expect(card.textContent).toContain('无可用目标');
-    expect(within(card).queryByTestId('ai-card-health-51')).toBeNull();
+    expect(within(card).queryByTestId('card-facts-51-progress')).toBeNull();
   });
 
   it('marks all unavailable targets with 0/N and 无可用目标', () => {
@@ -251,18 +288,23 @@ describe('AI 聚合卡片资源状态', () => {
       [disabledResource],
     );
     const card = screen.getByTestId('card-ai-51');
-    expect(card.textContent).toContain('健康 0/1');
+    expect(factsOf(51)).toEqual([
+      ['目标', '1'],
+      ['对外名', '1'],
+      ['健康', '0/1'],
+    ]);
     expect(card.textContent).toContain('无可用目标');
-    const bar = within(card).getByTestId('ai-card-health-51');
-    expect(bar.className).toContain('bg-surface-active');
+    // 健康为 0 时进度条宽度为 0，契约规定 <=0 不画条，数值 0/1 始终可见。
+    expect(within(card).queryByTestId('card-facts-51-progress')).toBeNull();
   });
 });
 
 describe('AI 聚合卡片停用与复制', () => {
-  it('shows 已停用 / 链接不可用 without hiding the card', () => {
+  it('shows 停用 / 链接不可用 without hiding the card', () => {
     cardElement(aiAggregate({ enabled: false }), [chatResource]);
     const card = screen.getByTestId('card-ai-51');
-    expect(card.textContent).toContain('已停用');
+    expect(card.textContent).toContain('停用');
+    expect(card.textContent).not.toContain('已停用');
     expect(card.textContent).toContain('链接不可用');
     expect(within(card).getByRole('switch')).toHaveAttribute('aria-label', '启用聚合 家庭 AI 聚合');
   });

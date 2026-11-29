@@ -58,8 +58,8 @@ function candidateReason(
 ): string | null {
   if (added.has(candidateKey(resource, row))) return '已添加';
   if (ambiguous.has(`${row.model}\u0000${row.effectiveType}`)) return '无法唯一定位';
-  if (!resource.enabled) return '资源已停用';
-  if (!row.enabled) return '模型行已停用';
+  if (!resource.enabled) return '资源停用';
+  if (!row.enabled) return '模型行停用';
   if (!hasKeyOf(resource)) return '无可用密钥';
   return null;
 }
@@ -202,7 +202,7 @@ function PickerGroupView({
   onToggle: (key: string) => void;
 }) {
   const status: { lamp: LampStatus; text: string } = !group.resource.enabled
-    ? { lamp: 'error', text: '已停用' }
+    ? { lamp: 'error', text: '停用' }
     : hasKeyOf(group.resource)
       ? { lamp: 'ok', text: '可用' }
       : { lamp: 'warn', text: '无密钥' };

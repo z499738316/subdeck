@@ -385,11 +385,29 @@ describe('AiModelsView · AI 模型卡片', () => {
     expect(card.textContent).toContain('向量');
     expect(card.textContent).toContain('密钥已配置');
     expect(card.textContent).toContain('更新');
+    // 统一 6 槽位 + CardIdentity（标题 h2、路径 title 给完整 baseUrl）。
+    expect(
+      Array.from(card.children)
+        .filter((node) => node.hasAttribute('data-slot'))
+        .map((node) => node.getAttribute('data-slot')),
+    ).toEqual(['head', 'identity', 'desc', 'facts', 'meta', 'actions']);
+    const heading = card.querySelector('h2');
+    expect(heading?.textContent).toBe('demo-cluster');
+    expect(heading).toHaveAttribute('title', 'demo-cluster');
+    expect(card.querySelector('[data-slot="identity"] p')).toHaveAttribute(
+      'title',
+      'https://api.example.com/v1',
+    );
+    expect(card.querySelector('[data-testid="icon-pod-ai"]')).toHaveClass('size-10');
+    // 去「已」：状态 chip 为「启用」。
+    const meta = card.querySelector('[data-slot="meta"]')!;
+    expect(meta.textContent).toContain('启用');
+    expect(meta.textContent).not.toContain('已启用');
     expect(element('ai-clusters-grid')).toBeTruthy();
     expectSharedGridClass(query('ai-clusters-grid'));
     expect(container.textContent).toContain('1 个模型');
-    const heading = container.querySelector('h1');
-    expect(heading?.textContent).toBe('AI 模型');
+    const h1 = container.querySelector('h1');
+    expect(h1?.textContent).toBe('AI 模型');
     expect(container.textContent).not.toContain('AI 集群');
     // 页头不再有计数/摘要胶囊，摘要只在工具栏展示结果数。
     expect(container.querySelector('.sd-scene-pill')).toBeNull();
@@ -403,7 +421,9 @@ describe('AiModelsView · AI 模型卡片', () => {
     expect(chipText('filter-subscriptions')).toBe('代理订阅0');
     expect(chipText('filter-mcp')).toBe('MCP3');
   });
+});
 
+describe('AiModelsView · Key 与搜索命中', () => {
   it('未配置密钥与无需鉴权的 Key 文案', async () => {
     const noKey = resource({ id: 21, name: '无 Key 模型', ai: ai({ hasKey: false }) });
     const noAuth = resource({

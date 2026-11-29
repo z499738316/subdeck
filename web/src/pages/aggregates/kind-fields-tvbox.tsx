@@ -144,7 +144,7 @@ export function TvboxFields({
     .map((resource) => ({
       id: resource.id,
       label: resource.name,
-      disabledReason: resource.enabled ? undefined : '资源已停用，暂不参与聚合',
+      disabledReason: resource.enabled ? undefined : '资源停用，暂不参与聚合',
     }));
   return (
     <div className="flex flex-col gap-4">

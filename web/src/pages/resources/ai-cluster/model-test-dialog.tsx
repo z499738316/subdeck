@@ -144,7 +144,7 @@ function TargetSummary({
     >
       {row.enabled ? null : (
         <p role="status" className="text-meta text-warn">
-          已停用，网关不会使用它。
+          停用，网关不会使用它。
         </p>
       )}
       <p className="text-meta text-text-soft">
@@ -152,7 +152,7 @@ function TargetSummary({
         <span className="font-mono" data-testid="model-test-target-model">
           {row.modelLabel}
         </span>
-        （{row.typeShort}）· {row.enabled ? '已启用' : '已停用'}
+        （{row.typeShort}）· {row.enabled ? '启用' : '停用'}
       </p>
       <p
         className="min-w-0 break-words text-meta text-text-soft"
