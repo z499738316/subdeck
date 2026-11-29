@@ -209,7 +209,7 @@ shadow-modal: 0 32px 88px rgba(0, 0, 0, 0.7)
 - **PageHero**：紧凑操作栏（2026-11-27 用户反馈）。不渲染 eyebrow、IconPod、大标题、描述或 `sd-hero` 背景卡；保留 sr-only `h1#page-title`，右侧放操作（新建/刷新）与可选 meta（版本 chip）。
 - **PageHeader**：30/34 标题 + 一行说明 + 右侧操作；详情/编辑器用 `back` 返回链接，类型徽标与状态 chip 放 `titleAddon`。
 - **CardShell**：资源/聚合/MCP 列表卡唯一外框，12 圆角 + 顶光渐变 + `shadow-card`，自动高度 + 最小高 260/280 + 同行等高；内部槽位 `CardHead` / `CardTitle` / `CardPath` / `CardDesc` / `CardFacts` / `CardMeta` / `CardActions`；图标座 28–56、状态 chip 28、事实区 2–3 项（缺项省略，每项为 10 井）。
-- **StatStrip**：4 卡（390 2×2）；tile 为 10 井 + 顶部 2px tone 线 + label 13 + 数值 32/36 + hint 12；`variant="plain"` 置于面板内去边去阴影。
+- **StatStrip**：4 卡（390 2×2）；tile 为 10 井 + 顶部 2px tone 线 + label 13 + 数值 32/36 + hint 12；跨类型标签与有无图标/hint 统一最小高（`--stat-tile-min-h`，min-height 兜底、不裁剪内容）；`variant="plain"` 置于面板内去边去阴影。
 - **PageToolbar / FilterBar**：12 卡、顶光渐变、1px 边框、16 padding，收拢搜索/筛选 chips/视图切换/刷新/结果数。
 - **PageTabs**：路由类型页签（`nav` + `aria-current`），44 高、项 40、图标 18、计数 chip；390 横向滚动。
 - **DataTable**：18 壳面板、表头 48 sunken、行 48（dense 44）、正文 15（dense 14）、单元格 12×16；<900 卡片化或横滚；`caption`/`aria-sort`。

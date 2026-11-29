@@ -187,6 +187,14 @@
   --sd-band-overlap: 16px;
 
   /*
+   * 统计 tile 等高（2026-11-29 用户反馈返工）：资源页各类型标签的 StatStrip 统一最小高。
+   * 按最高内容（label 13 + 数值 + hint 12 + 图标座 40）加内边距与边框预留；
+   * 只用 min-height 兜底，内容更高时自然增长，不裁剪 label/数值/hint/错误态。
+   * 720 起内边距 16→24，另见 @media (width >= 720px)。
+   */
+  --stat-tile-min-h: 87px;
+
+  /*
    * 场景/表面变量（02-ui §15.2.2–15.2.3）：
    * 深色只保留静态青蓝光晕；粒子/聚光/沙尘全部 transparent，不跑特效。
    */
@@ -484,6 +492,8 @@
     --sd-card-gap: 24px;
     --sd-band-overlap: 24px;
     --sd-card-h: 240px;
+    /* 统计 tile：md 内边距 24，按 hint 行的最高内容抬高最小高。 */
+    --stat-tile-min-h: 103px;
   }
 }
 

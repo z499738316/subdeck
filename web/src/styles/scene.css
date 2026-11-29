@@ -357,10 +357,11 @@
     background: var(--sd-inner-bg);
   }
 
-  /* 统计 tile：内嵌井 + 顶部 2px tone 线。 */
+  /* 统计 tile：内嵌井 + 顶部 2px tone 线；最小高统一（有无图标/hint 均等高），只兜底不裁剪。 */
   .sd-stat-tile {
     position: relative;
     overflow: hidden;
+    min-height: var(--stat-tile-min-h);
     border-radius: var(--sd-inner-radius);
     border: 1px solid var(--sd-inner-border);
     background: var(--sd-inner-bg);

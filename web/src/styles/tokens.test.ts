@@ -836,6 +836,24 @@ describe('2.6.0 字号/控件/阴影 token v2', () => {
   });
 });
 
+describe('2026-11-29 返工：统计 tile 等高（用户反馈）', () => {
+  it('390/720 最小高 token 单一来源、只兜底不裁剪', () => {
+    expectAll(tokensCss, ['--stat-tile-min-h: 87px;']);
+    const md = tokensCss.slice(tokensCss.indexOf('@media (width >= 720px)'));
+    expect(md).toContain('--stat-tile-min-h: 103px;');
+    // 几何与主题无关：只在 :root 定义；浅色主题不得另写一套（避免高特异性覆盖 720 断点）。
+    expect(token(darkTokens, '--stat-tile-min-h')).toBe('87px');
+    expect(lightTokens.has('--stat-tile-min-h')).toBe(false);
+    const tile = sceneCss.slice(
+      sceneCss.indexOf('.sd-stat-tile {'),
+      sceneCss.indexOf('.sd-stat-tile::before'),
+    );
+    expect(tile).toContain('min-height: var(--stat-tile-min-h);');
+    // 只用 min-height 兜底，禁止硬 height + overflow 裁剪 label/数值/hint。
+    expect(tile).not.toMatch(/(?<!min-)height:/);
+  });
+});
+
 /** 取 scene.css 中带缩进的选择器块（含 @layer/@media 内规则）。 */
 function sceneBlockOf(selector: string): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
