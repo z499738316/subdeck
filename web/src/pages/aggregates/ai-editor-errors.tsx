@@ -56,7 +56,7 @@ function focusFirstInput(
   selector: string,
   addRef: React.RefObject<HTMLButtonElement | null>,
 ) {
-  const input = container?.querySelector<HTMLInputElement>(selector);
+  const input = container?.querySelector<HTMLInputElement>(`${selector}:not(:disabled)`);
   (input ?? addRef.current)?.focus();
 }
 
@@ -68,16 +68,6 @@ export function useAiErrorFocus(args: {
   addRef: React.RefObject<HTMLButtonElement | null>;
   tokenRef: React.RefObject<HTMLDivElement | null>;
 }) {
-  const [pending, setPending] = React.useState<string | null>(null);
-  React.useEffect(() => {
-    if (!pending) return;
-    const selector =
-      pending === 'weight'
-        ? 'input[data-testid^="ai-weight-"]'
-        : 'input[data-testid^="ai-priority-"]';
-    args.containerRef.current?.querySelector<HTMLInputElement>(selector)?.focus();
-    setPending(null);
-  }, [pending, args.containerRef]);
   const focusError = (message: string) => {
     if (message.startsWith('名称')) return void args.nameRef.current?.focus();
     if (message.includes('至少添加一个目标')) return void args.addRef.current?.focus();
@@ -105,13 +95,11 @@ export function useAiErrorFocus(args: {
       );
     }
     if (message.startsWith('权重')) {
-      if (args.form.aiMode !== 'regular') {
-        args.patch({ aiMode: 'regular' });
-        setPending('weight');
-      } else {
-        focusFirstInput(args.containerRef.current, 'input[data-testid^="ai-weight-"]', args.addRef);
-      }
-      return;
+      return focusFirstInput(
+        args.containerRef.current,
+        'input[data-testid^="ai-weight-"]',
+        args.addRef,
+      );
     }
     if (message.includes('访问密钥')) return void args.tokenRef.current?.focus();
     args.nameRef.current?.focus();

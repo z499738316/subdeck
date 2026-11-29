@@ -69,13 +69,16 @@ export function normalizeTargetWeight(value) {
 /**
  * 写入校验用归一：返回 { target, errors, reasons }。
  * - errors 是直接展示给用户的精确文案（优先级/权重）；
- * - reasons 是目标失效的结构性原因，由调用方拼上「目标 #n」。
+ * - reasons 是目标失效的结构性原因，由调用方拼上「目标 #n」；
+ * - options.mode 为 primary_backup 时隐藏字段不产生阻断错误：非法/缺省
+ *   priority/weight 静默归一为默认 10，合法原值保留（读路径同口径）。
  * target 始终给出字段形状（best effort），便于调用方继续展示。
  */
-export function normalizeTarget(raw) {
+export function normalizeTarget(raw, { mode = null } = {}) {
   const source = isPlainObject(raw) ? raw : {};
   const errors = [];
   const reasons = [];
+  const strictRange = mode !== 'primary_backup';
   const resourceId = Number(source.resourceId);
   if (!Number.isInteger(resourceId) || resourceId <= 0) reasons.push('资源不存在');
   const model = trimText(source.model);
@@ -86,12 +89,12 @@ export function normalizeTarget(raw) {
   let priority = normalizeTargetPriority(source.priority);
   if (priority === null) {
     priority = AI_TARGET_PRIORITY_DEFAULT;
-    errors.push('优先级需为 1–100 的整数');
+    if (strictRange) errors.push('优先级需为 1–100 的整数');
   }
   let weight = normalizeTargetWeight(source.weight);
   if (weight === null) {
     weight = AI_TARGET_WEIGHT_DEFAULT;
-    errors.push('权重需为 1–100 的整数');
+    if (strictRange) errors.push('权重需为 1–100 的整数');
   }
   return {
     target: {

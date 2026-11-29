@@ -8,7 +8,7 @@ import { hasEnabledKey } from '../upstream-keys.js';
 
 const CLIENT_MODEL_MAX_LENGTH = 120;
 
-/** 客户端请求模型名：只接受字符串并去掉首尾空白；所有模式都按它精确匹配 mappings。 */
+/** 客户端请求模型名：只接受字符串并去掉首尾空白；常规精确匹配 mappings，主备只写日志。 */
 export function normalizeClientModel(value) {
   return typeof value === 'string' ? value.trim() : '';
 }

@@ -204,6 +204,11 @@ async function runNonChatKeyAttempts(ctx, target, payload) {
   return { outcome: null, modelFailed };
 }
 
+/** 目标级 TTS 迁移未完成错误：可跳过该目标继续尝试，不中止整个请求。 */
+function isSkippableTtsResave(err) {
+  return err instanceof HttpError && err.extra?.error?.code === 'tts_resource_needs_resave';
+}
+
 export async function attemptNonChatResource(ctx, candidate, candidateIndex = 1) {
   if (ctx.signal?.aborted) throw new HttpError(499, '客户端已断开');
   const { resource, row } = candidate;
@@ -212,7 +217,15 @@ export async function attemptNonChatResource(ctx, candidate, candidateIndex = 1)
   if (!endpoint) return null;
 
   if (typeof ctx.validateResource === 'function') {
-    ctx.validateResource(resource, row);
+    try {
+      ctx.validateResource(resource, row);
+    } catch (err) {
+      // 迁移未完成是单目标问题（前置检查已确认作用域内有健康目标）：
+      // 跳过该目标继续尝试；请求参数类 400/413 仍立即中止。
+      if (!isSkippableTtsResave(err)) throw err;
+      ctx.lastError = err;
+      return null;
+    }
   }
 
   let keyInfo;

@@ -112,8 +112,9 @@ function addAiResource({
       ...(endpoints ? { endpoints } : {}),
       baseUrl,
       model: upstreamModel,
-      // 2.6.0 起客户端 model 必须精确命中 mappings；测试资源统一暴露公共别名，
+      // 常规模式客户端 model 必须精确命中 mappings；测试资源统一暴露公共别名，
       // 让多目标权重/故障转移用例仍可按同一对外名路由到不同上游模型。
+      // 主备模式不再看名称，按 targets 顺序选择。
       models: [
         {
           model: upstreamModel,
@@ -634,24 +635,52 @@ test('目标按入站协议过滤：不兼容目标跳过，全部不兼容返�
   }
 });
 
-test('orderCandidates 的 primary_backup 按 priority 降序和 targets 顺序返回可用目标', () => {
+test('primary_backup 纯 targets 顺序：priority 不参与排序', async () => {
   const first = addAiResource();
   const second = addAiResource();
   const disabled = addAiResource({ enabled: false });
   const noKey = addAiResource({ key: '' });
-  const aggregate = aiAggregateConfig([first.id, second.id, disabled.id, noKey.id], {
-    strategy: 'first',
+  const targetFor = (resource, priority) => ({
+    resourceId: resource.id,
+    model: resource.ai.model,
+    type: 'chat',
+    priority,
+    weight: 10,
   });
-  const resources = [disabled, noKey, second, first];
+  const aggregate = {
+    id: 990001,
+    name: '主备顺序聚合',
+    slug: 'primary-order',
+    kind: 'ai',
+    enabled: true,
+    config: {
+      mode: 'primary_backup',
+      targets: [
+        targetFor(first, 10),
+        targetFor(second, 100),
+        targetFor(disabled, 99),
+        targetFor(noKey, 98),
+      ],
+    },
+  };
+  assert.deepEqual(
+    orderCandidates(aggregate, [noKey, disabled, second, first]).map((item) => item.id),
+    [first.id, second.id],
+    '候选顺序只由 targets[] 决定；停用/无密钥目标被过滤',
+  );
 
-  assert.deepEqual(
-    orderCandidates(aggregate, resources).map((item) => item.id),
-    [first.id, second.id],
-  );
-  assert.deepEqual(
-    orderCandidates(aggregate, resources).map((item) => item.id),
-    [first.id, second.id],
-  );
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    if (calls.length === 1) return jsonResponse({ error: { message: 'boom' } }, 500);
+    return jsonResponse({ type: 'message', content: [] });
+  };
+  const { resource } = await requestWithFailover(aggregate, {
+    body: { model: 'x', max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] },
+    stream: false,
+  });
+  assert.equal(resource.id, second.id, 'priority 100 的第二目标在 priority 10 的第一目标失败后才尝试');
+  assert.equal(calls.length, 2);
 });
 
 test('旧 failover=false 被忽略：主备模式仍会按顺序切换', async () => {
@@ -3355,7 +3384,7 @@ async function runNormalFailoverSwitchCase(a, b, other, body, calls) {
   assert.equal(calls.length, 1, '上游 400 立即返回，不切换同名资源');
 }
 
-test('所有模式都只调用同名目标，400 不切换，其余失败继续切换', async () => {
+test('常规模式只调用同名目标，400 不切换，其余失败继续切换', async () => {
   const a = addAiResource({ model: 'same-model', baseUrl: 'https://a.example.com' });
   const b = addAiResource({ model: 'same-model', baseUrl: 'https://b.example.com' });
   const other = addAiResource({ model: 'other-model', baseUrl: 'https://other.example.com' });

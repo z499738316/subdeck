@@ -209,12 +209,14 @@ describe('validateAggregateForm', () => {
 });
 
 describe('validateAggregateForm AI 目标（phase 2）', () => {
-  it('至少一个、唯一、优先级/权重范围', () => {
+  it('至少一个、唯一、优先级/权重范围（仅常规）', () => {
     const form = createAggregateForm(aggregate({ kind: 'ai' }));
     form.name = 'AI';
     form.kind = 'ai';
     expect(validateAggregateForm(form)).toContain('请至少添加一个目标');
     form.aiTargets = [aiTarget({ priority: '0', weight: '101' })];
+    expect(validateAggregateForm(form)).toEqual([]);
+    form.aiMode = 'regular';
     const errors = validateAggregateForm(form);
     expect(errors).toContain('优先级需为 1–100 的整数');
     expect(errors).toContain('权重需为 1–100 的整数');

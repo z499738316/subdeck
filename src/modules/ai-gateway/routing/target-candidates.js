@@ -1,10 +1,13 @@
 /*
  * AI 聚合路由候选（2.6.0）：直接按 config.targets 解析到模型行。
  *
- * 入站路径决定类型；客户端 model 只做 mappings 精确过滤；资源/行/key/冷却/
- * 端点兼容逐层过滤；priority 数字越大越优先，regular 同层按 weight 不放回抽样。
- * 该类型没有任何目标 → 404；有目标但全部不可用/冷却 → 503（冷却严格排除）；
- * 端点全不兼容 → 沿用现有 400 文案；model 未命中 → 404（OpenAI 风格带 code）。
+ * 入站路径决定类型；模式决定名称与排序语义（2026-11-29 用户冻结）：
+ * - primary_backup：客户端 model 不参与筛选，候选严格按 targets[] 数组顺序；
+ * - regular：客户端 model trim 后与行 mappings 精确匹配，priority 降序分层、
+ *   同层按 weight 不放回抽样。
+ * 资源/行/key/冷却/端点兼容逐层过滤；该类型没有任何目标 → 404；有目标但全部
+ * 不可用/冷却 → 503（冷却严格排除）；端点全不兼容 → 400。常规名称未命中 →
+ * 404（OpenAI 风格带 code）；主备不再因名称未命中 404，503/400 用池级文案。
  */
 import { aiEndpointSemantic, aiEndpointsOf } from '../../../shared/ai/protocol/index.js';
 import { aiEndpointsForModelType } from '../../../shared/ai/models.js';
@@ -101,32 +104,28 @@ export function enabledAiResources(aggregate) {
   return out;
 }
 
-/** 按模式排序：primary_backup priority 降序+targets 顺序；regular 同层按 weight 抽样。 */
+/** 按模式排序：primary_backup 保持 targets[] 输入顺序；regular 同层按 weight 抽样。 */
 export function orderCandidatesByMode(candidates, mode) {
+  if (mode !== 'regular') return [...candidates];
   const layers = new Map();
-  candidates.forEach((candidate, index) => {
+  candidates.forEach((candidate) => {
     const priority = Number(candidate.target?.priority) || 10;
     if (!layers.has(priority)) layers.set(priority, []);
-    layers.get(priority).push({ candidate, index });
+    layers.get(priority).push(candidate);
   });
   const priorities = [...layers.keys()].sort((a, b) => b - a);
   const ordered = [];
   for (const priority of priorities) {
-    const layer = layers.get(priority);
-    if (mode === 'regular') {
-      ordered.push(...weightedLayer(layer).map((item) => item.candidate));
-    } else {
-      ordered.push(...layer.sort((a, b) => a.index - b.index).map((item) => item.candidate));
-    }
+    ordered.push(...weightedLayer(layers.get(priority)));
   }
   return ordered;
 }
 
 /** 同一优先级层按 weight 比例不放回抽样；weight 来自目标，缺省 10。 */
-function weightedLayer(items) {
-  const remaining = items.map((item) => ({
-    ...item,
-    weight: Number(item.candidate.target?.weight) || 10,
+function weightedLayer(candidates) {
+  const remaining = candidates.map((candidate) => ({
+    candidate,
+    weight: Number(candidate.target?.weight) || 10,
   }));
   const ordered = [];
   while (remaining.length) {
@@ -140,7 +139,7 @@ function weightedLayer(items) {
         break;
       }
     }
-    ordered.push(remaining[picked]);
+    ordered.push(remaining[picked].candidate);
     remaining.splice(picked, 1);
   }
   return ordered;
@@ -209,13 +208,14 @@ export function buildChatCandidates(
   const pool = targetPool(aggregate, lookupResource);
   const typed = pool.entries.filter((entry) => entry.target.type === CHAT_TYPE);
   if (!typed.length) throw noTypeTargetsError('对话');
+  const regular = pool.mode === 'regular';
   const model = normalizeClientModel(clientModel);
   let named = typed.filter((entry) => entry.valid);
-  if (model) {
+  if (regular && model) {
     named = named.filter((entry) => entry.row.mappings.includes(model));
     if (!named.length) throw modelNotFoundError(model, inbound);
   }
-  const available = eligibleOrThrow(named, model, '对话', now);
+  const available = eligibleOrThrow(named, regular ? model : '', '对话', now);
   const endpointOk = available.filter((entry) =>
     Boolean(selectUpstreamEndpoint(entry.resource.ai, inbound, entry.row)),
   );
@@ -239,21 +239,22 @@ export function buildNonChatCandidates(
   const acceptedTypes = Array.isArray(types) && types.length ? types : [];
   const typed = pool.entries.filter((entry) => acceptedTypes.includes(entry.target.type));
   if (!typed.length) throw noTypeTargetsError(entryLabel);
+  const regular = pool.mode === 'regular';
   const clientModel = normalizeClientModel(model);
   let named = typed.filter((entry) => entry.valid);
-  if (clientModel) {
+  if (regular && clientModel) {
     named = named.filter((entry) => entry.row.mappings.includes(clientModel));
     if (!named.length) throw modelNotFoundError(clientModel, 'openai', { openAiStyle: true });
   }
   const acceptedEndpoints = (
     Array.isArray(endpointTypes) && endpointTypes.length ? endpointTypes : []
   ).filter(Boolean);
-  const available = eligibleOrThrow(named, clientModel, entryLabel, now);
+  const available = eligibleOrThrow(named, regular ? clientModel : '', entryLabel, now);
   const endpointOk = available.filter((entry) =>
     Boolean(findEndpointByTypes(entry.resource.ai, acceptedEndpoints, entry.row)),
   );
   if (!endpointOk.length) {
-    throw endpointMissingError(clientModel, entryLabel, acceptedEndpoints);
+    throw endpointMissingError(regular ? clientModel : '', entryLabel, acceptedEndpoints);
   }
   return orderCandidatesByMode(endpointOk, pool.mode);
 }
@@ -290,7 +291,7 @@ function lookupFromResources(resources) {
   return (id) => map.get(Number(id)) || findResourceById(id);
 }
 
-/** 兼容导出：normal「同名模型」语义已并入所有模式；空 model 仍按 400 处理。 */
+/** 兼容导出：按客户端名称取候选（主备忽略名称，常规精确匹配）；空 model 仍按 400。 */
 export function normalCandidates(
   aggregate,
   resources,

@@ -57,16 +57,21 @@ AI 聚合 `config = { mode, targets[], budget? }`：
 
 - `mode`：`primary_backup`（主备）或 `regular`（常规）；创建后可在编辑器中切换，切换保留 targets。
 - `targets[] = { resourceId, model, type, priority, weight }`：指向具体模型行；`model` 是上游模型名，`type` 是 8 类之一；目标身份 `resourceId + model + type` 在聚合内唯一且必须唯一定位模型行。
-- `priority` / `weight` 为 1–100 整数，默认 10；**priority 数字越大越优先**；weight 只在常规模式的同 priority 层参与。主备模式不使用 weight（界面隐藏、值保留）。
-- 目标池覆盖全部模型类型；一个聚合地址按客户端 `model` 与入站接口选行，不再有「类型/默认筛选」。旧配置中的 `scene` 只兼容读取（缺失或任意值等价 all，不参与校验/路由/公开输出），新保存不写 `scene`。
+- `priority` / `weight` 为 1–100 整数，默认 10；只在**常规**模式生效：`priority` 数字越大越先，同 `priority` 层按 `weight` 比例不放回抽样。**主备**模式两者都不参与路由（编辑器隐藏输入、值保留，切到常规立即生效；隐藏字段的非法值不阻断保存，按默认 10 保存）。
+- 目标池覆盖全部模型类型；一个聚合地址按入站接口选行，不再有「类型/默认筛选」。旧配置中的 `scene` 只兼容读取（缺失或任意值等价 all，不参与校验/路由/公开输出），新保存不写 `scene`。
 
 路由按入站路径决定类型：`/v1/messages`、`/v1/chat/completions`、`/v1/responses*`、`count_tokens` = chat；`embeddings` = embedding；`rerank` = rerank；`audio/speech` = tts；`audio/transcriptions` = asr；`images/generations` = image；`videos*` = video；`moderations` = moderation。一个 `/cc/<slug>` 可同时包含多类目标。
 
-客户端 `model` 在所有模式下都精确匹配目标行的 mappings（trim、区分大小写），未命中返回 404；不带 `model` 的入站（协议允许时）使用该类型全部兼容目标。资源停用、行停用、无可用密钥、冷却中或端点不兼容的目标会被排除；该类型没有目标返回 404，有目标但全部不可用返回 503。主备按 priority 降序、同 priority 按 `targets[]` 顺序尝试；常规按 priority 降序分层、同层按权重比例不放回抽样。
+两种模式的选行语义（2026-11-29 冻结）：
+
+- **主备（`primary_backup`）**：完全忽略客户端 `model`（空、任意值、命中某目标对外名结果相同），从 `targets[]` 下标 0 开始取第一个可用且端点兼容的同类型目标；`priority` / `weight` 不参与。名称未命中不再 404；该类型在 `targets[]` 中没有任何目标才返回 404；有目标但全部失效/停用/无密钥/冷却返回 503，有可尝试目标但端点全不兼容返回 400，503/400 使用池级文案（不点名客户端模型）。chat 入口缺 `model` 仍由协议校验返回 400。
+- **常规（`regular`）**：客户端 `model` trim 后与目标行 mappings 精确匹配、区分大小写，只保留命中目标，未命中 404（OpenAI/Responses 带 `error.code=model_not_found`，Anthropic 不带）；命中目标内按 `priority` 降序分层、同层按 `weight` 比例不放回抽样。不带 `model` 的入站（协议允许时）使用该类型全部兼容目标。
+
+两种模式都会排除资源停用、行停用、无可用密钥、冷却中或端点不兼容的目标；失败切换与多 Key 轮换规则一致。
 
 ## 3. 公开网关入口
 
-非对话入口统一使用 `POST` + `Authorization: Bearer $SUBDECK_KEY`，直通上游并保留上游状态码与响应体（JSON 或二进制）；客户端 `model` 在所有模式下按目标行 mappings 精确匹配，未命中返回 404。错误方法返回 405 + `Allow: POST, OPTIONS`；`OPTIONS` 204；未知路径 JSON 404。
+非对话入口统一使用 `POST` + `Authorization: Bearer $SUBDECK_KEY`，直通上游并保留上游状态码与响应体（JSON 或二进制）；客户端 `model` 在**常规**模式按目标行 mappings 精确匹配、未命中返回 404，**主备**模式忽略名称并按该类型 `targets[]` 顺序选择；不带 `model` 时使用该类型全部兼容目标（主备即顺序第一）。错误方法返回 405 + `Allow: POST, OPTIONS`；`OPTIONS` 204；未知路径 JSON 404。
 
 | 入口 | 类型 | 说明 |
 |---|---|---|

@@ -12,6 +12,8 @@ import type { JsonObject, Resource } from '@/lib/api-types';
 import { aiModelRows, AI_MODEL_TYPE_SHORT, type AiModelRowView } from '@/lib/ai-models';
 
 export type AiAggregateMode = 'primary_backup' | 'regular';
+/** 目标列表视图：主备只有按顺序，常规只有按对外名分组（2026-11-29 冻结）。 */
+export type AiTargetView = 'ordered' | 'grouped';
 
 export interface AiAggregateModeInfo {
   value: AiAggregateMode;
@@ -20,8 +22,16 @@ export interface AiAggregateModeInfo {
 }
 
 export const AI_AGGREGATE_MODES: AiAggregateModeInfo[] = [
-  { value: 'primary_backup', label: '主备', hint: '按优先级降序，失败后切下一个。' },
-  { value: 'regular', label: '常规', hint: '按优先级分层，同层按权重随机。' },
+  {
+    value: 'primary_backup',
+    label: '主备',
+    hint: '忽略客户端模型名。按顺序第一为主，失败依次切换。',
+  },
+  {
+    value: 'regular',
+    label: '常规',
+    hint: '按客户端模型名匹配（精确、区分大小写）。优先级数字越大越先，同层按权重随机。',
+  },
 ];
 
 export function normalizeAiMode(value: unknown): AiAggregateMode {
@@ -33,7 +43,14 @@ export function aiModeLabel(mode: unknown): string {
 }
 
 export function aiModeHint(mode: AiAggregateMode): string {
-  return mode === 'regular' ? '按优先级分层，同层按权重随机。' : '按优先级降序，失败后切下一个。';
+  return mode === 'regular'
+    ? '按客户端模型名匹配（精确、区分大小写）。优先级数字越大越先，同层按权重随机。'
+    : '忽略客户端模型名。按顺序第一为主，失败依次切换。';
+}
+
+/** 视图由模式派生：主备按顺序，常规按对外名分组。 */
+export function aiTargetViewOf(mode: AiAggregateMode): AiTargetView {
+  return mode === 'primary_backup' ? 'ordered' : 'grouped';
 }
 
 export interface AiTargetForm {
@@ -335,10 +352,12 @@ function integerInRange(value: string, min: number, max: number): boolean {
 /**
  * 本地校验（服务端仍会最终校验）。resources=null 表示资源未加载：
  * 只校验形状/唯一/优先级/权重，不伪造失效。
+ * 主备下 priority/weight 输入隐藏：不校验范围，避免不可见阻断；常规严格校验。
  */
 export function validateAiTargets(
   targets: AiTargetForm[],
   resources?: Resource[] | Map<number, Resource> | null,
+  mode: AiAggregateMode = 'regular',
 ): string[] {
   const errors: string[] = [];
   if (!targets.length) {
@@ -352,11 +371,13 @@ export function validateAiTargets(
     seen.add(key);
   }
   const unique = [...new Set(errors)];
-  if (targets.some((target) => !integerInRange(target.priority, 1, 100))) {
-    unique.push('优先级需为 1–100 的整数');
-  }
-  if (targets.some((target) => !integerInRange(target.weight, 1, 100))) {
-    unique.push('权重需为 1–100 的整数');
+  if (mode === 'regular') {
+    if (targets.some((target) => !integerInRange(target.priority, 1, 100))) {
+      unique.push('优先级需为 1–100 的整数');
+    }
+    if (targets.some((target) => !integerInRange(target.weight, 1, 100))) {
+      unique.push('权重需为 1–100 的整数');
+    }
   }
   if (resources) {
     const resolutions = resolveAiTargets(targets, resources);

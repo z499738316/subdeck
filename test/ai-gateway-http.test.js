@@ -3537,16 +3537,11 @@ async function runObsClientModelChecks(messagesPath, postMessages) {
   assert.ok(!guardDump.includes('plan_summary'), 'safeguards 键名不得落库');
   assertNoSecrets(guardRow);
 
-  // ③ 超长 model 截断到 120（修订测试 d）：2.6.0 起未知 model 返回 404，
-  //    但入站 client_model 观测字段仍必须落库并截断。
+  // ③ 超长 model 截断到 120（修订测试 d）：主备忽略名称，未知 model 仍 200
+  //    （2026-11-29 语义），入站 client_model 观测字段仍必须落库并截断。
   const longModel = 'x'.repeat(121);
   const truncated = await postMessages({ model: longModel });
-  assert.equal(truncated.response.status, 404, truncated.text);
-  assert.equal(
-    Object.hasOwn(truncated.json.error, 'code'),
-    false,
-    'Anthropic 错误体不带 model_not_found code',
-  );
+  assert.equal(truncated.response.status, 200, truncated.text);
   const truncRow = await findAccessRow(
     messagesPath,
     (entry) => entry.detail?.client_model?.length === 120,
@@ -3554,6 +3549,39 @@ async function runObsClientModelChecks(messagesPath, postMessages) {
   assert.ok(truncRow, '121 字符 model 应写入访问日志');
   assert.equal(truncRow.detail.client_model, 'x'.repeat(120), 'client_model 应截断到 120');
   assertNoSecrets(truncRow);
+  await runObsHostileClientModelCheck(messagesPath, postMessages);
+}
+
+/** 超长 + 控制字符：仍只按 trim 后 120 截断入库；列 model/upstream_model 不被客户端覆盖。 */
+async function runObsHostileClientModelCheck(messagesPath, postMessages) {
+  const hostileModel = `ctrl\u0000\u001b[31m${'y'.repeat(200)}`;
+  const expectedClientModel = hostileModel.trim().slice(0, 120);
+  const hostile = await postMessages({ model: hostileModel });
+  assert.equal(hostile.response.status, 200, hostile.text);
+  const ctrlRow = await findAccessRow(
+    messagesPath,
+    (entry) => entry.detail?.client_model === expectedClientModel,
+  );
+  assert.ok(ctrlRow, '含控制字符的超长 model 应写入截断后的 client_model');
+  assert.equal(ctrlRow.detail.client_model.length, 120, 'client_model 只按 120 截断');
+  assert.equal(ctrlRow.model, 'mock-model', '列 model 不被客户端名称覆盖');
+  assert.equal(ctrlRow.upstreamModel, 'mock-model', 'upstream_model 不被客户端名称覆盖');
+  assertNoSecrets(ctrlRow);
+}
+
+/** 主备忽略客户端 model 名称：未知名称仍按 targets[] 顺序命中首个目标。 */
+async function runObsPrimaryUnknownNameCheck(messagesPath, postMessages) {
+  upstreamMode = 'ok';
+  const unknown = await postMessages({ model: 'not-in-any-mapping' });
+  assert.equal(unknown.response.status, 200, unknown.text);
+  const row = await findAccessRow(
+    messagesPath,
+    (entry) => entry.detail?.client_model === 'not-in-any-mapping',
+  );
+  assert.ok(row, '主备未知名称请求应写入访问日志');
+  assert.equal(row.model, 'mock-model', '列 model 取命中目标行的首个对外名');
+  assert.equal(row.upstreamModel, 'mock-model');
+  assertNoSecrets(row);
 }
 
 async function runObsCountAndChatChecks(countPath) {
@@ -3665,6 +3693,7 @@ async function runObsFailureChecks(messagesPath, postMessages) {
 test('HTTP 网关：detail 记录 client_model、has_safeguards 与中途错误帧打标', async () => {
   const { messagesPath, countPath, postMessages } = await createObsResources();
   await runObsClientModelChecks(messagesPath, postMessages);
+  await runObsPrimaryUnknownNameCheck(messagesPath, postMessages);
   await runObsCountAndChatChecks(countPath);
   await runObsHandlerErrorChecks(messagesPath, postMessages);
   await runObsFailureChecks(messagesPath, postMessages);

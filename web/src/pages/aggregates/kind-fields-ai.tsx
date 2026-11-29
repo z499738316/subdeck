@@ -357,6 +357,29 @@ function AiFieldsBody({
   );
 }
 
+/** 主备下隐藏字段不产生可见错误：过滤优先级/权重陈旧错误，避免无提示阻断。 */
+function visibleAiErrors(errors: string[], mode: AggregateFormState['aiMode']): string[] {
+  if (mode !== 'primary_backup') return errors;
+  return errors.filter((message) => !message.startsWith('优先级') && !message.startsWith('权重'));
+}
+
+/** 模式切换播报（初始挂载不播报）；视图由模式派生，不存在手动视图切换。 */
+function useModeAnnouncement(
+  mode: AggregateFormState['aiMode'],
+  announce: (message: string) => void,
+): void {
+  const lastMode = React.useRef(mode);
+  React.useEffect(() => {
+    if (lastMode.current === mode) return;
+    lastMode.current = mode;
+    announce(
+      mode === 'primary_backup'
+        ? '已切换为主备模式，目标按顺序排列'
+        : '已切换为常规模式，目标按对外名分组',
+    );
+  }, [mode, announce]);
+}
+
 export function AiFields({
   form,
   patch,
@@ -374,6 +397,7 @@ export function AiFields({
   const nameRef = React.useRef<HTMLInputElement>(null);
   const addRef = React.useRef<HTMLButtonElement>(null);
   const tokenRef = React.useRef<HTMLDivElement>(null);
+  const visibleErrors = visibleAiErrors(errors, form.aiMode);
   const { focusError } = useAiErrorFocus({
     form,
     patch,
@@ -382,7 +406,8 @@ export function AiFields({
     addRef,
     tokenRef,
   });
-  useFirstErrorFocus(errors, showErrors, focusError);
+  useModeAnnouncement(form.aiMode, setAnnouncement);
+  useFirstErrorFocus(visibleErrors, showErrors, focusError);
   return (
     <>
       <AiFieldsBody
@@ -391,7 +416,7 @@ export function AiFields({
         existing={existing}
         resources={resources}
         resourcesState={resourcesState}
-        errors={errors}
+        errors={visibleErrors}
         showErrors={showErrors}
         known={known}
         resolutions={resolutions}

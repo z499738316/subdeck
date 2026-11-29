@@ -203,7 +203,7 @@ function markTargetFailover(resourceId, lastError, modelFailed) {
   markCooldown(resourceId, status);
 }
 
-/** 全部候选耗尽后的错误归并；顺序与旧实现一致。 */
+/** 全部候选耗尽后的错误归并；主备用池级文案，常规保留点名客户端模型。 */
 function throwFailoverExhausted({ body, inbound, list, state }) {
   const { lastError, budgetBlock, sawSupported, attemptedUpstream } = state;
   if (!sawSupported && list.length) {
@@ -211,7 +211,8 @@ function throwFailoverExhausted({ body, inbound, list, state }) {
   }
   if (!attemptedUpstream) {
     if (budgetBlock) throw budgetHttpError(budgetBlock);
-    const model = normalizeClientModel(body?.model);
+    const mode = list[0]?.mode || 'primary_backup';
+    const model = mode === 'regular' ? normalizeClientModel(body?.model) : '';
     const message = model
       ? `模型「${clientModelLabel(model)}」当前没有可用上游`
       : '该聚合的对话模型当前均不可用';

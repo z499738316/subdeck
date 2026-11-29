@@ -406,7 +406,7 @@ test('TTS：同聚合存在健康候选时，失败资源不阻塞正常调用',
   assert.equal(usage.length, 1, '健康候选成功产出音频后计费一次');
 });
 
-test('TTS：normal 策略只对同名失败模型 502，健康模型仍可调用', async () => {
+test('TTS：常规策略只对同名失败模型 502，健康模型仍可调用', async () => {
   const failed = addResource({
     modelType: 'tts',
     model: 'qwen3-tts-broken',
@@ -420,7 +420,7 @@ test('TTS：normal 策略只对同名失败模型 502，健康模型仍可调用
     endpoints: [{ type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
     typeConfig: { provider: 'openai' },
   });
-  const agg = aggregate([failed, healthy], { strategy: 'normal' });
+  const agg = aggregate([failed, healthy], { mode: 'regular' });
 
   const noCalls = stubFetch(() => {
     throw new Error('失败模型不应触达上游');

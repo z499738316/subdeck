@@ -372,7 +372,7 @@ export function validateAggregateForm(
     errors.push('请至少选择一个书源合集');
   }
   if (form.kind === 'ai') {
-    errors.push(...validateAiTargets(form.aiTargets, resources));
+    errors.push(...validateAiTargets(form.aiTargets, resources, form.aiMode));
   }
   if (!existing && (form.kind === 'ai' || form.kind === 'profile') && form.tokenKind === 'clear') {
     errors.push('AI 聚合与整包配置必须启用访问密钥');

@@ -1,8 +1,8 @@
+import fs from 'node:fs';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import {
-  VISUAL_DIR,
+  E2E_SCREENSHOT_DIR,
   cleanupFixtures,
-  ensureVisualDir,
   expectNoFixtureResidue,
   expectNoOuterScroll,
   expectNoPageOverflow,
@@ -277,9 +277,10 @@ test('AC-03 滚动条可见证据截图（1440 长列表，深色）', async ({ 
   await openApp(page, '#/', { width: 1440, height: 900 });
   await expect(page.getByTestId('page-resources')).toBeVisible();
   await scrollShellTo(page, 400);
-  ensureVisualDir();
+  // 证据截图写 E2E_SCREENSHOT_DIR（默认 visual/e2e/），不进视觉基线 manifest。
+  fs.mkdirSync(E2E_SCREENSHOT_DIR, { recursive: true });
   await page.screenshot({
-    path: `${VISUAL_DIR}/fixed-frame-scroll-1440x900-dark.png`,
+    path: `${E2E_SCREENSHOT_DIR}/fixed-frame-scroll-1440x900-dark.png`,
     fullPage: false,
   });
 });

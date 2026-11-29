@@ -1,9 +1,10 @@
 /*
- * 2.6.0 AI 聚合目标语义契约（AC-02/AC-03）：
+ * AI 聚合目标语义契约（AC-02/AC-03，2026-11-29 修订）：
  * - 目标唯一解析/失效；
- * - primary_backup 优先级 + targets 顺序；regular 优先级分层 + 同层权重抽样；
- * - 客户端 model 精确匹配 mappings、跨类型不回退、错误矩阵；
- * - 冷却严格排除；/v1/models 与 /info 只暴露公开口径；日志目标上下文。
+ * - primary_backup 忽略客户端名称、纯 targets 顺序；regular 名称精确匹配 +
+ *   优先级分层 + 同层权重抽样；
+ * - 跨类型不回退、错误矩阵；冷却严格排除；/v1/models 与 /info 只暴露公开口径；
+ *   日志目标上下文。
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -160,25 +161,30 @@ function seedPriorityTargets() {
   return { alphaHigh, alphaLow, beta };
 }
 
-test('primary_backup：优先级降序、同层 targets 顺序、model 精确匹配', () => {
+test('primary_backup：忽略客户端名称，纯 targets 顺序（priority 不参与）', () => {
   const { alphaHigh, alphaLow, beta } = seedPriorityTargets();
   const aggregate = aiAggregate([
     targetOf(alphaLow, alphaLow.ai.models[0], 5),
     targetOf(beta, beta.ai.models[0], 5),
     targetOf(alphaHigh, alphaHigh.ai.models[0], 50),
   ]);
+  const ordered = [alphaLow.id, beta.id, alphaHigh.id];
   assert.deepEqual(
     candidateIds(buildChatCandidates(aggregate, { clientModel: 'pub-alpha' })),
-    [alphaHigh.id, alphaLow.id],
-    '优先级 50 在前；同层按 targets 顺序',
+    ordered,
+    'priority 50 也在最后；顺序完全由 targets 决定',
   );
-  assert.deepEqual(candidateIds(buildChatCandidates(aggregate, { clientModel: 'pub-beta' })), [
-    beta.id,
-  ]);
-  assert.throws(
-    () => buildChatCandidates(aggregate, { clientModel: 'PUB-ALPHA' }),
-    (error) => error instanceof HttpError && error.status === 404,
+  assert.deepEqual(
+    candidateIds(buildChatCandidates(aggregate, { clientModel: 'not-in-any-mapping' })),
+    ordered,
+    '名称未命中仍返回全部同类型目标',
   );
+  assert.deepEqual(
+    candidateIds(buildChatCandidates(aggregate, { clientModel: 'pub-beta' })),
+    ordered,
+    '传第二目标对外名也不改变顺序',
+  );
+  assert.deepEqual(candidateIds(buildChatCandidates(aggregate, {})), ordered);
 });
 
 test('regular：高优先级层永远先；同层按权重不放回抽样', () => {
@@ -241,19 +247,24 @@ test('类型隔离：无该类型目标 404；不跨类型回退', () => {
   );
 });
 
-test('model_not_found：OpenAI/Responses 带 code，Anthropic 不带', () => {
+test('model_not_found：仅常规未命中 404；主备未知名称照常路由', () => {
   const model = addModel();
-  const aggregate = aiAggregate([targetOf(model, model.ai.models[0])]);
+  const regular = aiAggregate([targetOf(model, model.ai.models[0])], { mode: 'regular' });
   for (const inbound of ['openai', 'responses', 'responses-compact']) {
     assert.throws(
-      () => buildChatCandidates(aggregate, { clientModel: 'missing', inbound }),
+      () => buildChatCandidates(regular, { clientModel: 'missing', inbound }),
       (err) => err.status === 404 && err.extra?.error?.code === 'model_not_found',
     );
   }
   assert.throws(
-    () => buildChatCandidates(aggregate, { clientModel: 'missing', inbound: 'anthropic' }),
+    () => buildChatCandidates(regular, { clientModel: 'missing', inbound: 'anthropic' }),
     (err) => err.status === 404 && !Object.hasOwn(err.extra || {}, 'error'),
   );
+  // 主备：同一未命中名称不再 404，也不再带 model_not_found。
+  const primary = aiAggregate([targetOf(model, model.ai.models[0])]);
+  assert.deepEqual(candidateIds(buildChatCandidates(primary, { clientModel: 'missing' })), [
+    model.id,
+  ]);
 });
 
 test('停用/无密钥/冷却 → 503；冷却目标不再发请求', async () => {

@@ -241,7 +241,7 @@ function AiEditorHeader({
           <DialogTitle className="truncate text-[24px] leading-tight" title={title}>
             {title}
           </DialogTitle>
-          <DialogDescription>一个地址接入多类模型；客户端用 model 选择。</DialogDescription>
+          <DialogDescription>一个地址接入多类模型。</DialogDescription>
           <AiEditorSummary
             form={form}
             existing={existing}

@@ -173,7 +173,7 @@ describe('AI 编辑器基础分区', () => {
     expect(modes.textContent).toContain('主备');
     expect(modes.textContent).toContain('常规');
     expect(screen.getByTestId('ai-mode-primary_backup')).toBeChecked();
-    expect(screen.getByText('按优先级降序，失败后切下一个。')).not.toBeNull();
+    expect(screen.getByText('忽略客户端模型名。按顺序第一为主，失败依次切换。')).not.toBeNull();
     expect(screen.queryByTestId('ai-default-filter')).toBeNull();
     expect(screen.queryByText('仅影响编辑时默认显示')).toBeNull();
     expect(screen.queryByText('默认筛选')).toBeNull();
@@ -191,18 +191,79 @@ describe('AI 编辑器基础分区', () => {
     expect(patch).toHaveBeenCalledWith({ aiMode: 'regular' });
   });
 
-  it('常规显示权重列；主备隐藏权重但保留值', () => {
-    const targets = [target({ weight: '35' })];
-    renderFields(formWith({ aiTargets: targets }));
-    expect(screen.queryByTestId('ai-weight-chat-a-61-chat-a-chat')).toBeNull();
-    renderFields(formWith({ aiTargets: targets, aiMode: 'regular' }));
-    expect(screen.getByTestId('ai-weight-chat-a-61-chat-a-chat')).toHaveValue('35');
+  it('主备过滤优先级/权重陈旧错误，不出现无提示阻断；常规仍展示', () => {
+    const errors = ['优先级需为 1–100 的整数', '权重需为 1–100 的整数'];
+    renderFields(formWith({ aiTargets: [target({ priority: '0', weight: '200' })] }), {
+      errors,
+      showErrors: true,
+    });
+    expect(screen.queryByText('请修正以下问题')).toBeNull();
+    expect(screen.queryByText('优先级需为 1–100 的整数')).toBeNull();
+    renderFields(
+      formWith({ aiMode: 'regular', aiTargets: [target({ priority: '0', weight: '200' })] }),
+      { errors, showErrors: true },
+    );
+    expect(screen.getByText('请修正以下问题')).not.toBeNull();
+    expect(screen.getAllByText('优先级需为 1–100 的整数').length).toBeGreaterThan(0);
   });
 });
 
-describe('AI 目标工作台：按对外名分组', () => {
+describe('AI 编辑器：主备字段与模式切换', () => {
+  it('主备隐藏优先级与权重但保留值；常规显示并可编辑', () => {
+    const targets = [target({ priority: '35', weight: '70' })];
+    renderFields(formWith({ aiTargets: targets }));
+    expect(screen.queryByTestId('ai-priority-chat-a-61-chat-a-chat')).toBeNull();
+    expect(screen.queryByTestId('ai-weight-chat-a-61-chat-a-chat')).toBeNull();
+    expect(screen.getByTestId('ai-target-row-ordered-61-chat-a-chat')).not.toBeNull();
+    renderFields(formWith({ aiTargets: targets, aiMode: 'regular' }));
+    expect(screen.getByTestId('ai-priority-chat-a-61-chat-a-chat')).toHaveValue('35');
+    expect(screen.getByTestId('ai-weight-chat-a-61-chat-a-chat')).toHaveValue('70');
+  });
+
+  it('模式切换视图跟随并播报，搜索与未保存值保留', () => {
+    const { view, patch } = renderFields(formWith({ aiTargets: [target()] }));
+    expect(screen.getByTestId('ai-target-list').dataset.view).toBe('ordered');
+    expect(screen.getByTestId('ai-announcer').textContent).toBe('');
+    const next = formWith({
+      aiTargets: [target({ priority: '35', weight: '70' })],
+      aiMode: 'regular',
+    });
+    view.rerender(
+      <AiFields
+        form={next}
+        patch={patch}
+        resources={allResources}
+        errors={[]}
+        showErrors={false}
+      />,
+    );
+    expect(screen.getByTestId('ai-target-list').dataset.view).toBe('grouped');
+    expect(screen.getByTestId('ai-announcer').textContent).toContain(
+      '已切换为常规模式，目标按对外名分组',
+    );
+    expect(screen.getByTestId('ai-priority-chat-a-61-chat-a-chat')).toHaveValue('35');
+    const back = formWith({ aiTargets: [target({ priority: '35', weight: '70' })] });
+    view.rerender(
+      <AiFields
+        form={back}
+        patch={patch}
+        resources={allResources}
+        errors={[]}
+        showErrors={false}
+      />,
+    );
+    expect(screen.getByTestId('ai-target-list').dataset.view).toBe('ordered');
+    expect(screen.getByTestId('ai-announcer').textContent).toContain(
+      '已切换为主备模式，目标按顺序排列',
+    );
+    expect(screen.queryByTestId('ai-priority-chat-a-61-chat-a-chat')).toBeNull();
+  });
+});
+
+describe('AI 目标工作台：按对外名分组（常规）', () => {
   it('组顺序等于 targets 首次出现，同一目标在多组出现并标记', () => {
     const form = formWith({
+      aiMode: 'regular',
       aiTargets: [
         target(),
         target({ model: 'emb-a', type: 'embedding', priority: '10' }),
@@ -240,6 +301,7 @@ describe('AI 目标工作台：按对外名分组', () => {
 describe('AI 目标工作台：全部类型与搜索', () => {
   it('目标池覆盖全部类型：混合类型目标都显示，没有默认筛选切换', () => {
     const form = formWith({
+      aiMode: 'regular',
       aiTargets: [
         target(),
         target({ model: 'emb-a', type: 'embedding', priority: '10' }),
@@ -256,7 +318,10 @@ describe('AI 目标工作台：全部类型与搜索', () => {
 
   it('搜索按对外名/资源/上游模型过滤；无结果显示清除搜索', () => {
     renderFields(
-      formWith({ aiTargets: [target(), target({ model: 'emb-a', type: 'embedding' })] }),
+      formWith({
+        aiMode: 'regular',
+        aiTargets: [target(), target({ model: 'emb-a', type: 'embedding' })],
+      }),
     );
     const search = screen.getByTestId('ai-target-search');
     fireEvent.change(search, { target: { value: 'emb' } });
@@ -277,7 +342,7 @@ describe('AI 目标工作台：全部类型与搜索', () => {
   });
 });
 
-describe('AI 目标工作台：按顺序视图', () => {
+describe('AI 目标工作台：按顺序视图（主备）', () => {
   const orderedForm = formWith({
     aiTargets: [
       target(),
@@ -286,31 +351,37 @@ describe('AI 目标工作台：按顺序视图', () => {
     ],
   });
 
-  function switchToOrdered() {
-    fireEvent.click(screen.getByTestId('ai-target-view-ordered'));
-  }
-
-  it('切换视图播报并展示唯一排序入口与序号', () => {
+  it('主备默认即按顺序，展示列表说明、顺序号与对外名参考', () => {
     renderFields(orderedForm);
-    switchToOrdered();
-    expect(screen.getByTestId('ai-announcer').textContent).toContain('已切换到按顺序视图');
-    expect(screen.getByText('顺序决定同优先级先后；不改优先级。')).not.toBeNull();
+    expect(screen.getByTestId('ai-target-list').dataset.view).toBe('ordered');
+    expect(screen.getByTestId('ai-target-mode-note').textContent).toBe(
+      '按顺序：从上到下尝试，首个可用为主。',
+    );
+    expect(screen.getByText(/对外名（仅参考）：chat-a、family-chat/)).not.toBeNull();
     expect(screen.getByTestId('ai-target-row-ordered-61-chat-a-chat').textContent).toContain('1');
   });
 
   it('上移/下移修改 targets 顺序并播报，首末禁用', () => {
     const { patch } = renderFields(orderedForm);
-    switchToOrdered();
     expect(screen.getByTestId('ai-target-up-ordered-61-chat-a-chat')).toBeDisabled();
     fireEvent.click(screen.getByTestId('ai-target-down-ordered-61-chat-a-chat'));
     const call = patch.mock.calls.find(([next]) => Array.isArray(next.aiTargets));
     expect(call?.[0].aiTargets[0].model).toBe('emb-a');
     expect(screen.getByTestId('ai-announcer').textContent).toContain('已下移，当前第 2 个');
   });
+});
+
+describe('AI 目标工作台：主备移除与焦点', () => {
+  const orderedForm = formWith({
+    aiTargets: [
+      target(),
+      target({ model: 'emb-a', type: 'embedding', priority: '10' }),
+      target({ resourceId: 62, model: 'chat-b', priority: '10' }),
+    ],
+  });
 
   it('移除后焦点落到下一行移除按钮并播报剩余数量', () => {
     const { patch } = renderFields(orderedForm);
-    switchToOrdered();
     fireEvent.click(screen.getByTestId('ai-target-remove-ordered-61-chat-a-chat'));
     const call = patch.mock.calls.find(([next]) => Array.isArray(next.aiTargets));
     expect(call?.[0].aiTargets).toHaveLength(2);
@@ -322,7 +393,6 @@ describe('AI 目标工作台：按顺序视图', () => {
 
   it('移除最后一个目标后焦点回到添加目标', () => {
     renderFields(formWith({ aiTargets: [target()] }));
-    switchToOrdered();
     fireEvent.click(screen.getByTestId('ai-target-remove-ordered-61-chat-a-chat'));
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '添加目标' }));
   });
@@ -331,6 +401,7 @@ describe('AI 目标工作台：按顺序视图', () => {
 describe('AI 目标工作台：失效与资源状态', () => {
   it('失效目标置顶需要处理组，阻断说明并提供移除全部', () => {
     const form = formWith({
+      aiMode: 'regular',
       aiTargets: [target({ resourceId: 999 }), target({ resourceId: 62, model: 'chat-b' })],
     });
     const { patch } = renderFields(form);
@@ -349,7 +420,9 @@ describe('AI 目标工作台：失效与资源状态', () => {
   });
 
   it('无法唯一定位标记失效', () => {
-    renderFields(formWith({ aiTargets: [target({ resourceId: 65, model: 'dup' })] }));
+    renderFields(
+      formWith({ aiMode: 'regular', aiTargets: [target({ resourceId: 65, model: 'dup' })] }),
+    );
     expect(screen.getByTestId('ai-target-invalid-group').textContent).toContain('无法唯一定位');
   });
 
@@ -492,7 +565,7 @@ describe('AI 编辑器错误汇总与焦点', () => {
   });
 
   it('失效目标错误定位到该行移除按钮', () => {
-    renderFields(formWith({ aiTargets: [target({ resourceId: 999 })] }), {
+    renderFields(formWith({ aiMode: 'regular', aiTargets: [target({ resourceId: 999 })] }), {
       errors: ['目标 #1：资源已删除或不是 AI 模型，保存前请移除或修复'],
     });
     fireEvent.click(screen.getByRole('button', { name: /目标 #1：/ }));

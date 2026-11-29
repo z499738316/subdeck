@@ -12,6 +12,19 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
+### 2.6.4（2026-11-29）
+
+AI 聚合路由语义纠正：**主备（primary_backup）忽略客户端模型名**，请求固定按目标顺序第一可用目标发起、失败才依次切换；**常规（regular）才按客户端模型名精确匹配**，命中后按 priority 分层、同层按 weight 加权随机。同步收敛两种模式的目标编辑器视图、错误文案、TTS 前置与 `count_tokens` 语义，并更新文档与测试。无 DB schema/数据迁移、无新增运行时依赖、公开链接与响应结构不变，回滚为应用镜像回滚。
+
+- **主备路由**：`buildChatCandidates`/`buildNonChatCandidates` 在主备下不再按客户端 `model` 过滤目标行，非空/任意名称（含不在任何 mappings 的名称）都进入候选；尝试顺序严格等于 `targets[]` 顺序，`priority`/`weight` 不参与（旧实现按 priority 降序、同 priority 再按 targets 顺序）；目标内多 Key 轮换与冷却、目标禁用/无 Key/冷却/端点兼容检查、失败转移与冷却规则不变。
+- **常规路由**：保持按客户端 `model` 与目标行 mappings **精确（trim、区分大小写）匹配**；未命中仍返回 404（OpenAI/Responses 带 `model_not_found`，Anthropic 不带），不请求上游；命中目标内 priority 分层、同层 weight 加权随机、一次请求内不放回。
+- **全入口一致**：同一语义覆盖 `chat`（`/v1/messages`、`/v1/chat/completions`、`/v1/responses*`）、`count_tokens` 与七个非对话入口（embedding/rerank/tts/asr/image/video/moderation）；主备下 `count_tokens` 任意非空名称尝试顺序第一带 Anthropic 端点目标（失败仍回退本地估算）；主备 TTS 重存前置检查不再按名称缩小作用域（覆盖全部有效 tts 目标，另有健康目标时不 502），仅目标级 `tts_resource_needs_resave` 可跳过，请求参数类 400/413 仍立即中止。
+- **错误文案与日志**：主备 503/400 改为池级文案（如「该聚合的对话模型当前均不可用」），不把客户端任意名称说成已命中模型；非对话主备「启用 Key 全部冷却」的 503 同样改为池级（不再点名单个资源）；常规保留按名称点名。访问日志与计费字段结构不变：`client_model` 为客户端原值（trim 后 120 截断），`model` 为命中目标对外名，`upstream_model` 为行 `row.model`，上游实际模型始终由目标行决定。
+- **编辑器**：目标视图由模式派生、不再手动切换——主备仅有「按顺序」单视图，隐藏优先级/权重输入，保留顺序号与上移/下移；常规仅有「按对外名」分组视图，显示并可编辑 priority/weight，无上移/下移。模式切换视图自动跟随且保留搜索词与未保存值；失效/重复/健康提示与 390/900/1440 布局同步调整；主备隐藏的 priority/weight 保存时归一为 10，字段保留（切回常规立即生效）。
+- **文档与测试**：`docs/ai-model-types.md`、`docs/usage.md` 同步模式、路由、`count_tokens` 与编辑器说明并删除旧「请求预览」表述；新增主备/常规路由语义套件（chat、七非对话入口、count_tokens、TTS、日志截断、保存归一），迁移旧主备断言、更新前端单测与 e2e；同步修正 e2e 证据截图输出路径；`gate:dev`、`gate:test`、`docs:check` 通过。
+- **不兼容变更（旧 → 新）**：主备路由键「客户端 model 必须命中 mappings，否则 404」→「完全忽略 model，按 targets[] 顺序第一可用且端点兼容目标」；主备排序「priority 降序 + targets 顺序」→「纯 targets[] 顺序，priority/weight 不参与」；主备名称未命中「404（OpenAI/Responses 带 model_not_found）」→「正常路由，不再 404」；主备同名多目标「不同对外名可选中不同目标」→「名称不能再选第二目标，同类型只由顺序决定」；主备编辑器「双视图 + 优先级输入」→「仅按顺序单视图，隐藏优先级/权重，保留上下移动」；常规编辑器「双视图 + 上下移动」→「仅按对外名视图，无上下移动，priority/weight 可编辑」；主备 TTS 前置「按名称缩小作用域」→「覆盖全部有效 tts 目标」；主备 count_tokens「名称未命中回退本地估算」→「任意非空名称尝试首目标带 Anthropic 端点，失败仍回退」；主备 503/400 文案「可能点名客户端模型」→「池级文案」；访问日志展示「model 记录客户端名」→「结构不变，model 记录命中目标对外名」；公开链接/接口「—」→「无变化」；数据「—」→「无迁移，priority/weight 保留」。
+- **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.js` 兜底、README 统一为 2.6.4；`/health` 返回 `{"status":"ok","version":"2.6.4"}`，MCP `serverInfo.version` 同步。
+
 ### 2.6.3（2026-11-29）
 
 界面壳层版本：内容框固定为视口高、与左侧菜单卡同顶底，页面内容改为在框内唯一滚动容器中滚动，外层 `html`/`body` 不再出现滚动条；资源页统计卡在全部类型标签下等高。无后端/API/DB/公开链接/配置字段变化，但全站滚动模型与 DESIGN 契约改变，旧版整页滚动实现不保留兼容开关。

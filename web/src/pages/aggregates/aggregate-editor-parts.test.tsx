@@ -211,7 +211,7 @@ describe('AI 聚合编辑器 header 与主体', () => {
       </Dialog>,
     );
     expect(screen.getByRole('heading', { name: '家庭 AI 聚合' })).not.toBeNull();
-    expect(screen.getByText('一个地址接入多类模型；客户端用 model 选择。')).not.toBeNull();
+    expect(screen.getByText('一个地址接入多类模型。')).not.toBeNull();
     const summary = screen.getByTestId('ai-editor-summary');
     expect(summary.textContent).toContain('主备');
     expect(summary.textContent).toContain('1 个目标');

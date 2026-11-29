@@ -108,7 +108,7 @@ function ModeField({ form, patch }: { form: AggregateFormState; patch: Patch }) 
         testIdPrefix="ai-mode"
         onChange={(value) => patch({ aiMode: normalizeAiMode(value) })}
       />
-      <p className="text-meta text-muted">{aiModeHint(form.aiMode)}</p>
+      <p className="text-hint text-dim">{aiModeHint(form.aiMode)}</p>
     </div>
   );
 }

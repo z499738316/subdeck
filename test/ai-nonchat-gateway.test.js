@@ -284,7 +284,7 @@ test('moderation：有 usage 记 token，无 usage 记 1 次并标估算', async
   assert.equal(usage[1].record, true);
 });
 
-test('模型解析：省略 model 用该类型全部目标；跨类型/未知 model 404', () => {
+test('模型解析：主备忽略名称；常规跨类型/未知 model 404', () => {
   const chat = addResource({
     modelType: 'chat',
     model: 'chat-model',
@@ -295,31 +295,37 @@ test('模型解析：省略 model 用该类型全部目标；跨类型/未知 mo
     model: 'bge-m3',
     endpoints: embeddings(),
   });
-  const agg = aggregate([chat, embedding]);
+  const primary = aggregate([chat, embedding]);
+  const regular = aggregate([chat, embedding], { mode: 'regular' });
   const args = {
     modelTypes: ['embedding'],
     endpointType: 'embeddings',
     entryLabel: '向量',
   };
 
-  // 非 chat 入口允许省略 model：使用该入站类型的全部目标。
-  const all = resolveNonChatCandidates(agg, { ...args, model: '' });
-  assert.deepEqual(all.map((item) => item.id), [embedding.id]);
+  // 主备：省略、任意、跨类型名称都取该类型 targets[] 顺序，不 404。
+  for (const model of ['', 'bge-m3', 'chat-model', 'not-in-pool']) {
+    assert.deepEqual(
+      resolveNonChatCandidates(primary, { ...args, model }).map((item) => item.id),
+      [embedding.id],
+      `主备名称「${model}」不参与筛选`
+    );
+  }
 
-  // 不跨类型回退：chat 目标的名字在向量入口下按未命中 404。
+  // 常规：精确匹配；跨类型/未知按未命中 404。
   assert.throws(
-    () => resolveNonChatCandidates(agg, { ...args, model: 'chat-model' }),
+    () => resolveNonChatCandidates(regular, { ...args, model: 'chat-model' }),
     (err) => err instanceof HttpError && err.status === 404 && /不在该聚合的模型池中/.test(err.message)
   );
   assert.throws(
-    () => resolveNonChatCandidates(agg, { ...args, model: 'not-in-pool' }),
+    () => resolveNonChatCandidates(regular, { ...args, model: 'not-in-pool' }),
     (err) => err instanceof HttpError && err.status === 404
   );
-  const list = resolveNonChatCandidates(agg, { ...args, model: 'bge-m3' });
+  const list = resolveNonChatCandidates(regular, { ...args, model: 'bge-m3' });
   assert.deepEqual(list.map((item) => item.id), [embedding.id]);
 });
 
-test('模型解析：所有模式都按客户端 model 精确过滤，无该类型目标 404', () => {
+test('模型解析：主备忽略名称，常规精确过滤，无该类型目标 404', () => {
   const embedding = addResource({
     modelType: 'embedding',
     model: 'bge-m3',
@@ -331,17 +337,20 @@ test('模型解析：所有模式都按客户端 model 精确过滤，无该类�
     endpoints: [{ type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
   });
   const first = aggregate([embedding], { mode: 'primary_backup' });
-  const list = resolveNonChatCandidates(first, {
-    model: '',
-    modelTypes: ['embedding'],
-    endpointType: 'embeddings',
-    entryLabel: '向量',
-  });
-  assert.deepEqual(list.map((item) => item.id), [embedding.id]);
+  for (const model of ['', 'bge-m3', '任意值']) {
+    const list = resolveNonChatCandidates(first, {
+      model,
+      modelTypes: ['embedding'],
+      endpointType: 'embeddings',
+      entryLabel: '向量',
+    });
+    assert.deepEqual(list.map((item) => item.id), [embedding.id]);
+  }
 
+  const regular = aggregate([embedding], { mode: 'regular' });
   assert.throws(
     () =>
-      resolveNonChatCandidates(first, {
+      resolveNonChatCandidates(regular, {
         model: '任意值',
         modelTypes: ['embedding'],
         endpointType: 'embeddings',
@@ -349,12 +358,22 @@ test('模型解析：所有模式都按客户端 model 精确过滤，无该类�
       }),
     (err) => err instanceof HttpError && err.status === 404
   );
+  assert.deepEqual(
+    resolveNonChatCandidates(regular, {
+      model: '',
+      modelTypes: ['embedding'],
+      endpointType: 'embeddings',
+      entryLabel: '向量',
+    }).map((item) => item.id),
+    [embedding.id],
+    '常规缺 model 使用该类型全部兼容目标'
+  );
 
   const noCompatible = aggregate([chat], { mode: 'primary_backup' });
   assert.throws(
     () =>
       resolveNonChatCandidates(noCompatible, {
-        model: '',
+        model: 'chat-model',
         modelTypes: ['embedding'],
         endpointType: 'embeddings',
         entryLabel: '向量',

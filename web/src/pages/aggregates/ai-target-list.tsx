@@ -4,14 +4,19 @@ import { LoadingState } from '@/components/common/loading-state';
 import {
   aiAggregateSummary,
   aiHealthText,
+  aiTargetViewOf,
   targetKeyOf,
   type AiTargetForm,
   type AiTargetResolution,
 } from './ai-aggregate-model';
 import type { AggregateFormState } from './aggregate-model';
-import { AiTargetGroupedView, AiTargetListToolbar, AiTargetOrderedView } from './ai-target-views';
+import {
+  AiTargetGroupedView,
+  AiTargetListToolbar,
+  AiTargetModeNote,
+  AiTargetOrderedView,
+} from './ai-target-views';
 
-export type AiTargetView = 'grouped' | 'ordered';
 type Patch = (next: Partial<AggregateFormState>) => void;
 
 export interface AiTargetEntry {
@@ -96,26 +101,18 @@ function visibleEntries(resolutions: AiTargetResolution[], search: string): AiTa
 
 function useTargetFocus(addButtonRef: React.RefObject<HTMLButtonElement | null>) {
   const [pending, setPending] = React.useState<
-    { kind: 'priority' | 'remove'; key: string } | { kind: 'add' } | null
+    { kind: 'remove'; key: string } | { kind: 'add' } | null
   >(null);
   React.useEffect(() => {
     if (!pending) return;
-    const element = pendingElement(pending, addButtonRef);
+    const element =
+      pending.kind === 'add'
+        ? null
+        : findBySuffix('[data-testid^="ai-target-remove-"]', pending.key);
     (element ?? addButtonRef.current)?.focus();
     setPending(null);
   }, [pending, addButtonRef]);
   return setPending;
-}
-
-function pendingElement(
-  pending: { kind: 'priority' | 'remove'; key: string } | { kind: 'add' },
-  addButtonRef: React.RefObject<HTMLButtonElement | null>,
-): HTMLElement | null {
-  if (pending.kind === 'add') return addButtonRef.current;
-  if (pending.kind === 'priority') {
-    return findBySuffix('input[data-testid^="ai-priority-"]', pending.key);
-  }
-  return findBySuffix('[data-testid^="ai-target-remove-"]', pending.key);
 }
 
 function findBySuffix(selector: string, key: string): HTMLElement | null {
@@ -202,11 +199,7 @@ function useTargetActions(
   );
 }
 
-function useTargetListModel(
-  resolutions: AiTargetResolution[],
-  onAnnounce: (message: string) => void,
-) {
-  const [view, setView] = React.useState<AiTargetView>('grouped');
+function useTargetListModel(resolutions: AiTargetResolution[], mode: AggregateFormState['aiMode']) {
   const [search, setSearch] = React.useState('');
   const visible = visibleEntries(resolutions, search);
   const { groups, invalid } = groupAiResolutions(resolutions);
@@ -217,22 +210,16 @@ function useTargetListModel(
       entries: group.entries.filter((entry) => visibleIndexes.has(entry.index)),
     }))
     .filter((group) => group.entries.length);
-  const switchView = (next: AiTargetView) => {
-    if (next === view) return;
-    setView(next);
-    onAnnounce(`已切换到${next === 'ordered' ? '按顺序' : '按对外名'}视图`);
-  };
   return {
-    view,
     search,
     setSearch,
     visible,
     visibleIndexes,
     visibleGroups,
     invalid,
-    duplicates: duplicateTargetKeys(groups),
+    duplicates:
+      aiTargetViewOf(mode) === 'grouped' ? duplicateTargetKeys(groups) : new Set<string>(),
     summary: aiAggregateSummary(resolutions),
-    switchView,
   };
 }
 
@@ -248,108 +235,44 @@ export function AiTargetList({
 }: AiTargetListProps) {
   const requestFocus = useTargetFocus(addButtonRef);
   const actions = useTargetActions(form, patch, onAnnounce, requestFocus);
-  const model = useTargetListModel(resolutions, onAnnounce);
+  const model = useTargetListModel(resolutions, form.aiMode);
   if (loading) return <LoadingState variant="table" rows={3} label="正在加载模型资源" />;
   if (!resolutions.length) {
     return <AiTargetEmpty kind="none" onClearSearch={() => model.setSearch('')} />;
   }
   return (
-    <AiTargetListContent
-      form={form}
-      resolutions={resolutions}
-      known={known}
-      showErrors={showErrors}
-      actions={actions}
-      model={model}
-      requestFocus={requestFocus}
-    />
-  );
-}
-
-function AiTargetListContent({
-  form,
-  resolutions,
-  known,
-  showErrors,
-  actions,
-  model,
-  requestFocus,
-}: {
-  form: AggregateFormState;
-  resolutions: AiTargetResolution[];
-  known: boolean;
-  showErrors: boolean;
-  actions: AiTargetActions;
-  model: ReturnType<typeof useTargetListModel>;
-  requestFocus: ReturnType<typeof useTargetFocus>;
-}) {
-  return (
     <div className="flex min-w-0 flex-col gap-2">
       <AiTargetListToolbar
-        view={model.view}
         search={model.search}
         visibleCount={model.visible.length}
         totalCount={resolutions.length}
         health={known ? aiHealthText(model.summary) : '—'}
-        onView={model.switchView}
         onSearch={model.setSearch}
       />
-      <AiTargetViewBody
-        form={form}
-        resolutions={resolutions}
-        known={known}
-        showErrors={showErrors}
-        actions={actions}
-        model={model}
-        requestFocus={requestFocus}
-      />
+      <AiTargetModeNote mode={form.aiMode} />
+      {!model.visible.length ? (
+        <AiTargetEmpty kind="search" onClearSearch={() => model.setSearch('')} />
+      ) : aiTargetViewOf(form.aiMode) === 'grouped' ? (
+        <AiTargetGroupedView
+          groups={model.visibleGroups}
+          invalid={model.invalid.filter((entry) => model.visibleIndexes.has(entry.index))}
+          mode={form.aiMode}
+          showErrors={showErrors}
+          duplicates={model.duplicates}
+          actions={actions}
+          known={known}
+          total={resolutions.length}
+        />
+      ) : (
+        <AiTargetOrderedView
+          entries={model.visible}
+          mode={form.aiMode}
+          showErrors={showErrors}
+          duplicates={model.duplicates}
+          actions={actions}
+          total={resolutions.length}
+        />
+      )}
     </div>
-  );
-}
-
-function AiTargetViewBody({
-  form,
-  resolutions,
-  known,
-  showErrors,
-  actions,
-  model,
-  requestFocus,
-}: {
-  form: AggregateFormState;
-  resolutions: AiTargetResolution[];
-  known: boolean;
-  showErrors: boolean;
-  actions: AiTargetActions;
-  model: ReturnType<typeof useTargetListModel>;
-  requestFocus: ReturnType<typeof useTargetFocus>;
-}) {
-  const emptyKind = !model.visible.length ? 'search' : null;
-  return emptyKind ? (
-    <AiTargetEmpty kind={emptyKind} onClearSearch={() => model.setSearch('')} />
-  ) : model.view === 'grouped' ? (
-    <AiTargetGroupedView
-      groups={model.visibleGroups}
-      invalid={model.invalid.filter((entry) => model.visibleIndexes.has(entry.index))}
-      mode={form.aiMode}
-      showErrors={showErrors}
-      duplicates={model.duplicates}
-      actions={actions}
-      known={known}
-      showOrderHint={resolutions.length > 1}
-      onFocusOrdered={() => {
-        model.switchView('ordered');
-        const first = form.aiTargets[0];
-        if (first) requestFocus({ kind: 'priority', key: targetKeyOf(first) });
-      }}
-    />
-  ) : (
-    <AiTargetOrderedView
-      entries={model.visible}
-      mode={form.aiMode}
-      showErrors={showErrors}
-      duplicates={model.duplicates}
-      actions={actions}
-    />
   );
 }

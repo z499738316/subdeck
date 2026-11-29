@@ -477,11 +477,29 @@ function assertNewAiConfigErrors({ target }) {
     name: '非法字段',
     slug: 'ai-bad-fields',
     kind: 'ai',
-    config: { mode: 'sequential', targets: [{ ...target, priority: 0, weight: 101 }] },
+    config: { mode: 'regular', targets: [{ ...target, priority: 0, weight: 101 }] },
   });
-  assert.match(badFields.errors.join('\n'), /聚合模式不合法/);
   assert.match(badFields.errors.join('\n'), /优先级需为 1–100 的整数/);
   assert.match(badFields.errors.join('\n'), /权重需为 1–100 的整数/);
+
+  // 主备忽略隐藏的 priority/weight：非法值不产生阻断错误，模式本身仍严格校验。
+  const primaryHidden = normalizeAggregateInput({
+    name: '主备隐藏字段',
+    slug: 'ai-primary-hidden',
+    kind: 'ai',
+    config: { targets: [{ ...target, priority: 0, weight: 101 }] },
+  });
+  assert.deepEqual(primaryHidden.errors, []);
+  assert.equal(primaryHidden.value.config.targets[0].priority, 10);
+  assert.equal(primaryHidden.value.config.targets[0].weight, 10);
+
+  const badMode = normalizeAggregateInput({
+    name: '非法模式',
+    slug: 'ai-bad-mode',
+    kind: 'ai',
+    config: { mode: 'sequential', targets: [target] },
+  });
+  assert.match(badMode.errors.join('\n'), /聚合模式不合法/);
 
   const bogusScene = normalizeAggregateInput({
     name: '非法场景',

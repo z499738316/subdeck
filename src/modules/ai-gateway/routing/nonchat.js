@@ -31,7 +31,8 @@ function ttsRowHealthy(resource, row) {
  * 必须在通用 Key 校验与端点过滤之前执行，否则缺 Key 的失败资源会被报成
  * 503、只有旧 volc-tts 或缺少 audio-speech 端点的失败资源会被报成 404。
  * - 只看聚合 targets 内有效且类型为 tts 的目标；
- * - 客户端 model 提供时按该行 mappings 精确取作用域；
+ * - 主备：作用域为全部有效 tts 目标，不按客户端 model 缩小（名称不参与路由）；
+ * - 常规：客户端 model 提供时按该行 mappings 精确取作用域；
  * - 作用域内还有健康候选时交给正常路由，由 failover 跳过失败目标；
  * - 否则统一 502 + tts_resource_needs_resave，0 次上游、0 计费。
  */
@@ -39,7 +40,7 @@ export function assertTtsResavePreflight(aggregate, model) {
   const pool = targetPool(aggregate);
   const entries = pool.entries.filter((entry) => entry.valid && entry.target.type === 'tts');
   if (!entries.length) return;
-  const requested = typeof model === 'string' ? model.trim() : '';
+  const requested = pool.mode === 'regular' && typeof model === 'string' ? model.trim() : '';
   const scoped = requested
     ? entries.filter((entry) => entry.row.mappings.includes(requested))
     : entries;
@@ -145,10 +146,34 @@ function resolveNonChatList(ctx) {
   });
 }
 
+/**
+ * 主备名称不参与路由：启用 Key 全部冷却/解密失败属于池级不可用（T-08），
+ * 改写为与 chat `throwFailoverExhausted` 一致的池级文案，不点名单个资源；
+ * 常规模式保留资源级文案。仅替换 message，状态码与 retryable 原样保留。
+ */
+function poolKeyUnavailableError(ctx) {
+  const { lastError } = ctx;
+  if (ctx.list[0]?.mode !== 'primary_backup' || ctx.attemptedUpstream) return null;
+  if (!(lastError instanceof AiUpstreamError) || lastError.status !== 503) return null;
+  if (!lastError.message.includes('没有可用的上游密钥')) return null;
+  return new AiUpstreamError(`该聚合的${ctx.entryLabel}模型当前均不可用`, {
+    status: lastError.status,
+    upstreamStatus: lastError.upstreamStatus,
+    retryable: lastError.retryable,
+    detail: lastError.detail,
+    headers: lastError.extra?.headers || null,
+    errorExtra: lastError.extra?.error || null,
+  });
+}
+
 function finalNonChatError(ctx) {
+  // 目标级 TTS 迁移错误可跳过；全部候选都如此时原样返回 502 + 错误码。
+  if (ctx.lastError instanceof HttpError) throw ctx.lastError;
   if (ctx.budgetBlock && !(ctx.lastError instanceof AiUpstreamError)) {
     throw budgetHttpError(ctx.budgetBlock);
   }
+  const poolKeyError = poolKeyUnavailableError(ctx);
+  if (poolKeyError) throw poolKeyError;
   if (ctx.lastError instanceof AiUpstreamError) {
     const { lastError } = ctx;
     const message =

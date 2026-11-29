@@ -213,6 +213,8 @@ test('视频创建：id 改为 sdv1 签名串，url/content_url/video_url 全部
 test('视频多行：创建签名携带命中行，查询/下载用创建行端点；旧 ID 回退首行', async () => {
   const resource = addMultiVideoResource();
   const agg = aggregate([resource], 'video-multi-row');
+  // 常规模式按客户端 model 精确选中第二行；主备会忽略名称取顺序第一。
+  agg.config.strategy = 'normal';
   const createCalls = stubFetch(() => jsonResponse({ id: 'upstream-multi', status: 'queued' }));
   const createRes = fakeRes();
   await handleVideoCreateRequest({

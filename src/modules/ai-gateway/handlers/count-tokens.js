@@ -41,8 +41,9 @@ function sendCountTokensResult(res, inputTokens, { estimated = false } = {}) {
 
 /**
  * 选出 count_tokens 的候选：只保留目标行自身配置了 Anthropic 端点的候选。
- * 客户端 model 由所有模式统一精确匹配；无目标 / 无同名 / 全部不可用时仍
- * 回退本地估算（count_tokens 不应阻断客户端）。
+ * 模式语义继承 buildChatCandidates：主备忽略客户端名称、按 targets[] 顺序；
+ * 常规精确匹配 mappings。无目标 / 无同名 / 全部不可用时仍回退本地估算
+ * （count_tokens 不应阻断客户端）。
  */
 function collectCountTokensCandidates(aggregate, body) {
   let candidates;

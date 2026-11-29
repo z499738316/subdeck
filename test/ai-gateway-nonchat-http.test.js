@@ -665,6 +665,20 @@ test('非对话入口：向量/重排/图像/审核/语音全部走真实 HTTP �
   assert.equal(upstream.headers.authorization, `Bearer ${UPSTREAM_KEY}`);
 });
 
+test('非对话入口主备：未知 model 名称仍按 targets 顺序路由', async () => {
+  const baseline = mock.requests.length;
+  const unknown = await gateway('nonchat-embedding', '/v1/embeddings', {
+    headers: auth,
+    body: { model: 'not-in-any-mapping', input: '你好' },
+  });
+  assert.equal(unknown.response.status, 200, unknown.text);
+  assert.deepEqual(unknown.json.data[0].embedding, [0.1, 0.2]);
+  assert.equal(mock.requests.length, baseline + 1, '未知名称不再被 404 拦截');
+  const upstream = mock.requests.at(-1);
+  assert.equal(upstream.url, '/v1/embeddings');
+  assert.equal(JSON.parse(upstream.body).model, 'embedding-model', '上游使用命中行的上游模型名');
+});
+
 test('azure TTS：完整音频成功后计费一次，客户端断开 0 计费且取消上游', async () => {
   const ok = await gateway('nonchat-azure-speech', '/v1/audio/speech', {
     headers: auth,

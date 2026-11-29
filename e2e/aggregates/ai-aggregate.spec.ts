@@ -12,7 +12,8 @@ import {
 
 /*
  * AI 聚合 phase 2（01 AC-02/03/04、02 §3–§5）端到端：
- * - 一地址多类型、主备/常规、目标到模型行、按对外名/按顺序、接入信息（请求预览已按用户要求移除）；
+ * - 一地址多类型、主备/常规，目标到模型行；视图由模式派生（主备按顺序、常规按分组），
+ *   接入信息（请求预览已按用户要求移除）；
  * - 390/900/1440 无横向溢出；主备隐藏权重、常规显示；
  * - 失效目标阻断保存。
  * 夹具全部为本文件创建（唯一前缀）并清理，不依赖全局 seed 的 AI 聚合。
@@ -230,7 +231,29 @@ test('AI 列表：概览/四段卡片/接入信息，1440 与 390', async ({ pag
   }
 });
 
-test('AI 编辑器：分组/顺序、权重、添加目标并保存', async ({ page }) => {
+test('AI 编辑器：常规 390/900 分组与数值输入可达且无横向溢出', async ({ page }) => {
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 900, height: 900 },
+  ]) {
+    await openAiPage(page, viewport.width, viewport.height);
+    const dialog = await openEditor(page, regular.id);
+    await expect(dialog.getByTestId('ai-target-list')).toHaveAttribute('data-view', 'grouped');
+    await expect(dialog.locator('[data-testid^="ai-priority-"]')).toHaveCount(3);
+    await expect(dialog.locator('[data-testid^="ai-weight-"]')).toHaveCount(3);
+    await expect(dialog.locator('[data-testid^="ai-target-up-"]')).toHaveCount(0);
+    await expect(dialog.getByTestId('ai-target-mode-note')).toContainText('按对外名分组');
+    const weight = dialog.locator('[data-testid^="ai-weight-"]').first();
+    await weight.scrollIntoViewIfNeeded();
+    await expect(weight).toBeVisible();
+    await noElementOverflow(dialog, `常规编辑器 ${viewport.width}`);
+    await noPageOverflow(page);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  }
+});
+
+test('AI 编辑器：常规按对外名分组，优先级/权重与添加目标并保存', async ({ page }) => {
   await openAiPage(page, 1440, 900);
   const dialog = await openEditor(page, regular.id);
   await noElementOverflow(dialog, '编辑器弹窗');
@@ -241,17 +264,19 @@ test('AI 编辑器：分组/顺序、权重、添加目标并保存', async ({ p
   await expect(dialog).toContainText('健康 2/2');
   await expect(dialog.getByTestId('ai-default-filter')).toHaveCount(0);
   await expect(dialog).not.toContainText('默认筛选');
+  await expect(dialog.getByTestId('ai-target-list')).toHaveAttribute('data-view', 'grouped');
+  await expect(dialog.getByTestId('ai-target-mode-note')).toContainText('按对外名分组');
+  await expect(dialog.locator('[data-testid^="ai-target-view-"]')).toHaveCount(0);
+  await expect(dialog.locator('[data-testid^="ai-target-up-"]')).toHaveCount(0);
+  await expect(dialog.locator('[data-testid^="ai-target-down-"]')).toHaveCount(0);
   await expect(dialog.getByTestId('ai-target-group-demo-chat')).toBeVisible();
   await expect(dialog.getByTestId('ai-target-group-demo-chat-latest')).toBeVisible();
   await expect(dialog.locator('[data-testid^="ai-weight-"]')).toHaveCount(3);
 
-  await dialog.locator('label').filter({ hasText: '按顺序' }).first().click();
-  await expect(dialog.locator('[data-testid^="ai-target-row-ordered-"]')).toHaveCount(2);
-  await expect(dialog.locator('[data-testid^="ai-weight-ordered-"]')).toHaveCount(2);
-  const firstPriority = dialog.locator('[data-testid^="ai-priority-ordered-"]').first();
+  const firstPriority = dialog.getByTestId(`ai-priority-demo-chat-${chatA.id}-mock-chat-up-chat`);
   await firstPriority.fill('30');
   await firstPriority.blur();
-  const firstWeight = dialog.locator('[data-testid^="ai-weight-ordered-"]').first();
+  const firstWeight = dialog.getByTestId(`ai-weight-demo-chat-${chatA.id}-mock-chat-up-chat`);
   await firstWeight.fill('40');
   await firstWeight.blur();
 
@@ -261,7 +286,7 @@ test('AI 编辑器：分组/顺序、权重、添加目标并保存', async ({ p
   await picker.getByTestId(`ai-target-option-${chatA.id}-mock-embed-up-embedding`).click();
   await picker.getByRole('button', { name: '添加 1 个目标' }).click();
   await expect(picker).toBeHidden();
-  await expect(dialog.locator('[data-testid^="ai-target-row-ordered-"]')).toHaveCount(3);
+  await expect(dialog.locator('[data-testid^="ai-target-row-"]')).toHaveCount(4);
   // 2026-11-27 用户要求：编辑器不再渲染请求预览。
   await expect(dialog.getByTestId('ai-preview')).toHaveCount(0);
   await expect(dialog).not.toContainText('请求预览');
@@ -286,6 +311,35 @@ test('AI 编辑器：分组/顺序、权重、添加目标并保存', async ({ p
     model: 'mock-embed-up',
     type: 'embedding',
   });
+});
+
+test('AI 编辑器：模式切换视图跟随并保留搜索与数值', async ({ page }) => {
+  await openAiPage(page, 1440, 900);
+  const dialog = await openEditor(page, regular.id);
+  const search = dialog.getByTestId('ai-target-search');
+  await search.fill('demo-chat');
+  await expect(dialog).toContainText('1 / 3');
+  const weight = dialog.getByTestId(`ai-weight-demo-chat-${chatA.id}-mock-chat-up-chat`);
+  await weight.fill('55');
+  await weight.blur();
+
+  await dialog.locator('label').filter({ hasText: '主备' }).first().click();
+  await expect(dialog.getByTestId('ai-target-list')).toHaveAttribute('data-view', 'ordered');
+  await expect(dialog.getByTestId('ai-target-mode-note')).toContainText('按顺序');
+  await expect(dialog.locator('[data-testid^="ai-priority-"]')).toHaveCount(0);
+  await expect(dialog.getByTestId('ai-target-search')).toHaveValue('demo-chat');
+  await expect(dialog).toContainText('1 / 3');
+  await expect(dialog.getByTestId('ai-announcer')).toContainText('已切换为主备模式');
+
+  await dialog.locator('label').filter({ hasText: '常规' }).first().click();
+  await expect(dialog.getByTestId('ai-target-list')).toHaveAttribute('data-view', 'grouped');
+  await expect(dialog.getByTestId('ai-target-search')).toHaveValue('demo-chat');
+  await expect(dialog.getByTestId(`ai-weight-demo-chat-${chatA.id}-mock-chat-up-chat`)).toHaveValue(
+    '55',
+  );
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '放弃修改' }).click();
+  await expect(dialog).toBeHidden();
 });
 
 test('AI 添加目标：长列表自身滚动到最后一行并勾选', async ({ page }) => {
@@ -342,7 +396,7 @@ test('AI 添加目标：长列表自身滚动到最后一行并勾选', async ({
   await noPageOverflow(page);
 });
 
-test('AI 编辑器：主备隐藏权重，390/900 可操作且无横向溢出', async ({ page }) => {
+test('AI 编辑器：主备仅按顺序视图，隐藏优先级/权重，390/900 可操作', async ({ page }) => {
   for (const viewport of [
     { width: 390, height: 844 },
     { width: 900, height: 900 },
@@ -352,17 +406,30 @@ test('AI 编辑器：主备隐藏权重，390/900 可操作且无横向溢出', 
     await expect(dialog).toContainText('主备');
     await expect(dialog).toContainText('2 个目标');
     await expectEditorFooterAligned(dialog, `AI 编辑器 ${viewport.width}`);
+    await expect(dialog.getByTestId('ai-target-list')).toHaveAttribute('data-view', 'ordered');
+    await expect(dialog.getByTestId('ai-target-list')).toHaveAttribute(
+      'data-mode',
+      'primary_backup',
+    );
+    await expect(dialog.getByTestId('ai-target-mode-note')).toContainText('按顺序');
+    await expect(dialog.locator('[data-testid^="ai-priority-"]')).toHaveCount(0);
     await expect(dialog.locator('[data-testid^="ai-weight-"]')).toHaveCount(0);
-    await dialog.locator('label').filter({ hasText: '按顺序' }).first().click();
+    await expect(dialog.locator('[data-testid^="ai-target-view-"]')).toHaveCount(0);
     await expect(dialog.locator('[data-testid^="ai-target-row-ordered-"]')).toHaveCount(2);
-    await expect(dialog.locator('[data-testid^="ai-weight-"]')).toHaveCount(0);
+    await expect(
+      dialog.getByTestId(`ai-target-up-ordered-${chatA.id}-mock-chat-up-chat`),
+    ).toBeDisabled();
+    await expect(
+      dialog.getByTestId(`ai-target-down-ordered-${chatB.id}-mock-chat-2-chat`),
+    ).toBeDisabled();
+    await expect(dialog.getByText(/对外名（仅参考）/).first()).toBeVisible();
     await noPageOverflow(page);
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
   }
 });
 
-test('AI 编辑器：失效目标进入需要处理组并阻断保存', async ({ page }) => {
+test('AI 编辑器：主备失效目标留在原顺序并阻断保存', async ({ page }) => {
   const suffix = uniqueSuffix();
   const resource = await createResource(
     api,
@@ -394,8 +461,10 @@ test('AI 编辑器：失效目标进入需要处理组并阻断保存', async ({
     expect([200, 204, 404]).toContain(deleted.status());
     await openAiPage(page, 1440, 900);
     const dialog = await openEditor(page, aggregate.id);
-    await expect(dialog.getByTestId('ai-target-invalid-group')).toBeVisible();
+    await expect(dialog.getByTestId('ai-target-list')).toHaveAttribute('data-view', 'ordered');
+    await expect(dialog.getByTestId('ai-target-invalid-group')).toHaveCount(0);
     await expect(dialog).toContainText('目标已失效');
+    await expect(dialog).toContainText('资源已删除或不是 AI 模型');
     await dialog.getByRole('button', { name: '移除全部失效目标' }).click();
     await expect(dialog.getByTestId('ai-targets-empty')).toBeVisible();
     await dialog.getByRole('button', { name: '保存并发布' }).click();

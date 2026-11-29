@@ -94,12 +94,13 @@ function collectTargetWarnings(targets, warnings) {
 /**
  * 校验/归一 targets。返回 { targets, errors }；errors 顺序与输入顺序一致。
  * 结构性失效目标不进入 targets（保存前必须移除或修复）。
+ * 主备下 priority/weight 界面隐藏：非法值不产生阻断错误，静默归一到默认 10。
  */
-function normalizeNewTargets(rawTargets, errors, warnings) {
+function normalizeNewTargets(rawTargets, mode, errors, warnings) {
   const targets = [];
   const seen = new Set();
   rawTargets.forEach((raw, index) => {
-    const { target, errors: fieldErrors, reasons } = normalizeTarget(raw);
+    const { target, errors: fieldErrors, reasons } = normalizeTarget(raw, { mode });
     errors.push(...fieldErrors);
     if (reasons.length) {
       errors.push(targetInvalidMessage(index, reasons));
@@ -180,7 +181,7 @@ export function normalizeAi(input, existing, ctx) {
       errors.push('请至少添加一个目标');
       targets = [];
     } else {
-      targets = normalizeNewTargets(submittedTargets, errors, warnings);
+      targets = normalizeNewTargets(submittedTargets, mode, errors, warnings);
     }
   } else {
     // 旧 payload（无 targets、有 modelIds）：一次性派生；零目标必须人工添加。

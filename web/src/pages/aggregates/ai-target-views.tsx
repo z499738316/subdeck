@@ -5,17 +5,18 @@ import { cn } from '@/lib/utils';
 import {
   aiAggregateSummary,
   aiHealthText,
+  aiTargetViewOf,
   aiTypeShort,
   resolveAiTargets,
   targetKeyOf,
   type AiTargetForm,
   type AiTargetResolution,
+  type AiTargetView,
 } from './ai-aggregate-model';
 import type { Resource } from '@/lib/api-types';
 import type { AggregateFormState } from './aggregate-model';
-import { AiTargetRow } from './ai-target-row';
-import { AiSegmented } from './ai-aggregate-fields';
-import type { AiTargetActions, AiTargetEntry, AiTargetGroup, AiTargetView } from './ai-target-list';
+import { AiTargetRow, AI_TARGET_GRID_GROUPED, AI_TARGET_GRID_ORDERED } from './ai-target-row';
+import type { AiTargetActions, AiTargetEntry, AiTargetGroup } from './ai-target-list';
 
 export function pendingResolution(target: AiTargetForm): AiTargetResolution {
   return {
@@ -39,17 +40,38 @@ export function aiEditorResolutions(
   return resolveAiTargets(targets, resources);
 }
 
+/** 列表上方静态说明（非控件）：视图由模式派生后的唯一解释。 */
+export function AiTargetModeNote({ mode }: { mode: AggregateFormState['aiMode'] }) {
+  return (
+    <p data-testid="ai-target-mode-note" className="text-hint text-dim">
+      {mode === 'primary_backup'
+        ? '按顺序：从上到下尝试，首个可用为主。'
+        : '按对外名分组；组内按优先级、权重。'}
+    </p>
+  );
+}
+
 export function AiTargetColumnHeader({ mode }: { mode: AggregateFormState['aiMode'] }) {
+  const ordered = aiTargetViewOf(mode) === 'ordered';
   return (
     <div
       aria-hidden
-      className="hidden border-y border-border-soft bg-surface-sunken px-4 py-1.5 text-meta text-muted xl:grid xl:grid-cols-[40px_minmax(0,1fr)_90px_84px_84px_120px_auto] xl:items-center xl:gap-x-3"
+      data-testid="ai-target-column-header"
+      data-mode={mode}
+      className={cn(
+        'hidden border-y border-border-soft bg-surface-sunken px-4 py-1.5 text-meta text-muted xl:grid xl:items-center xl:gap-x-3',
+        ordered ? AI_TARGET_GRID_ORDERED : AI_TARGET_GRID_GROUPED,
+      )}
     >
       <span>#</span>
       <span>目标</span>
       <span>类型</span>
-      <span className="text-center">优先级</span>
-      <span className="text-center">{mode === 'regular' ? '权重' : ''}</span>
+      {ordered ? null : (
+        <>
+          <span className="text-center">优先级</span>
+          <span className="text-center">权重</span>
+        </>
+      )}
       <span>状态</span>
       <span className="text-right">操作</span>
     </div>
@@ -109,24 +131,24 @@ function AiTargetGroupHeader({
 
 function RowList({
   entries,
-  view,
   groupKey,
   mode,
   showErrors,
   duplicates,
   actions,
+  total,
 }: {
   entries: AiTargetEntry[];
-  view: AiTargetView;
   groupKey: string;
   mode: AggregateFormState['aiMode'];
   showErrors: boolean;
   duplicates: Set<string>;
   actions: AiTargetActions;
+  total: number;
 }) {
   return (
     <ul>
-      {entries.map((entry, position) => {
+      {entries.map((entry) => {
         const key = targetKeyOf(entry.resolution.target);
         const duplicate = duplicates.has(key);
         return (
@@ -135,12 +157,11 @@ function RowList({
             resolution={entry.resolution}
             index={entry.index}
             groupKey={groupKey}
-            view={view}
             mode={mode}
             duplicate={duplicate}
             showErrors={showErrors}
-            first={position === 0}
-            last={position === entries.length - 1}
+            first={entry.index === 0}
+            last={entry.index === total - 1}
             onPriority={(value) => actions.update(entry.index, { priority: value })}
             onWeight={(value) => actions.update(entry.index, { weight: value })}
             onCommit={() => actions.commit(duplicate)}
@@ -163,6 +184,8 @@ function AiTargetListShell({
   return (
     <div
       data-testid="ai-target-list"
+      data-view={aiTargetViewOf(mode)}
+      data-mode={mode}
       className="overflow-hidden rounded-md border border-border-soft bg-surface"
     >
       <AiTargetColumnHeader mode={mode} />
@@ -176,6 +199,8 @@ interface ViewProps {
   showErrors: boolean;
   duplicates: Set<string>;
   actions: AiTargetActions;
+  /** targets[] 总数：首末禁用按真实下标，而不是搜索后的可见位置。 */
+  total: number;
 }
 
 function InvalidSection({
@@ -189,7 +214,7 @@ function InvalidSection({
   return (
     <section data-testid="ai-target-invalid-group">
       <AiTargetGroupHeader label="需要处理" types={[]} entries={entries} invalid />
-      <RowList entries={entries} view="grouped" groupKey="needs-action" {...viewProps} />
+      <RowList entries={entries} groupKey="needs-action" {...viewProps} />
     </section>
   );
 }
@@ -211,7 +236,7 @@ function MappingSection({
         entries={group.entries}
         known={known}
       />
-      <RowList entries={group.entries} view="grouped" groupKey={group.mapping} {...viewProps} />
+      <RowList entries={group.entries} groupKey={group.mapping} {...viewProps} />
     </section>
   );
 }
@@ -223,37 +248,17 @@ export function AiTargetGroupedView({
   showErrors,
   duplicates,
   actions,
-  onFocusOrdered,
-  showOrderHint,
   known,
-}: ViewProps & {
-  groups: AiTargetGroup[];
-  invalid: AiTargetEntry[];
-  onFocusOrdered: () => void;
-  showOrderHint: boolean;
-  known: boolean;
-}) {
-  const viewProps = { mode, showErrors, duplicates, actions };
+  total,
+}: ViewProps & { groups: AiTargetGroup[]; invalid: AiTargetEntry[]; known: boolean }) {
+  const viewProps = { mode, showErrors, duplicates, actions, total };
   return (
-    <div className="flex flex-col gap-2">
-      {showOrderHint ? (
-        <div className="flex justify-end">
-          <button
-            type="button"
-            className="text-meta text-muted underline-offset-2 hover:text-text hover:underline"
-            onClick={onFocusOrdered}
-          >
-            顺序在「按顺序」视图调整
-          </button>
-        </div>
-      ) : null}
-      <AiTargetListShell mode={mode}>
-        <InvalidSection entries={invalid} viewProps={viewProps} />
-        {groups.map((group) => (
-          <MappingSection key={group.mapping} group={group} viewProps={viewProps} known={known} />
-        ))}
-      </AiTargetListShell>
-    </div>
+    <AiTargetListShell mode={mode}>
+      <InvalidSection entries={invalid} viewProps={viewProps} />
+      {groups.map((group) => (
+        <MappingSection key={group.mapping} group={group} viewProps={viewProps} known={known} />
+      ))}
+    </AiTargetListShell>
   );
 }
 
@@ -262,58 +267,43 @@ export function AiTargetOrderedView({
   ...viewProps
 }: ViewProps & { entries: AiTargetEntry[] }) {
   return (
-    <div className="flex flex-col gap-2">
-      <p className="text-meta text-muted">顺序决定同优先级先后；不改优先级。</p>
-      <AiTargetListShell mode={viewProps.mode}>
-        <RowList entries={entries} view="ordered" groupKey="ordered" {...viewProps} />
-      </AiTargetListShell>
-    </div>
+    <AiTargetListShell mode={viewProps.mode}>
+      <RowList entries={entries} groupKey="ordered" {...viewProps} />
+    </AiTargetListShell>
   );
 }
 
 export function AiTargetListToolbar({
-  view,
   search,
   visibleCount,
   totalCount,
   health,
-  onView,
   onSearch,
 }: {
-  view: AiTargetView;
   search: string;
   visibleCount: number;
   totalCount: number;
   health: string;
-  onView: (view: AiTargetView) => void;
   onSearch: (value: string) => void;
 }) {
   return (
-    <div className="flex flex-col gap-2 xl:flex-row xl:items-center xl:justify-between">
-      <AiSegmented
-        label="目标视图"
-        value={view}
-        testIdPrefix="ai-target-view"
-        className="w-full xl:w-auto"
-        options={[
-          { value: 'grouped', label: '按对外名' },
-          { value: 'ordered', label: '按顺序' },
-        ]}
-        onChange={(value) => onView(value === 'ordered' ? 'ordered' : 'grouped')}
+    <div className="flex flex-col gap-2 md:flex-row md:items-center md:gap-3">
+      <Input
+        data-testid="ai-target-search"
+        aria-label="搜索目标"
+        placeholder="搜索对外名、资源或上游模型"
+        className="w-full md:max-w-[360px]"
+        value={search}
+        onChange={(event) => onSearch(event.target.value)}
       />
-      <div className="flex min-w-0 flex-col gap-2 md:flex-row md:items-center">
-        <Input
-          data-testid="ai-target-search"
-          aria-label="搜索目标"
-          placeholder="搜索对外名、资源或上游模型"
-          value={search}
-          onChange={(event) => onSearch(event.target.value)}
-        />
-        <span className="shrink-0 font-mono text-meta text-muted num">
+      <div className="flex shrink-0 items-center gap-3 md:ml-auto">
+        <span className="font-mono text-meta text-muted num">
           {visibleCount} / {totalCount}
         </span>
-        <span className="shrink-0 text-meta text-muted">健康 {health}</span>
+        <span className="text-meta text-muted">健康 {health}</span>
       </div>
     </div>
   );
 }
+
+export type { AiTargetView };
