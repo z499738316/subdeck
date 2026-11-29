@@ -94,6 +94,11 @@ function renderCopyButton({
   );
 }
 
+/** 受保护链接：完整值只进剪贴板，剪贴板不可用时不降级写 DOM。 */
+function copyButtonText(content: string, protectedLink?: boolean) {
+  return protectedLink ? copyText(content, { sensitive: true }) : copyText(content);
+}
+
 export function CopyButton({
   value,
   getValue,
@@ -117,7 +122,7 @@ export function CopyButton({
       toast.warn('没有可复制的内容', '请重新打开该对象后再复制，或先轮换密钥');
       return;
     }
-    const result = await copyText(content);
+    const result = await copyButtonText(content, protectedLink);
     if (result.ok) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
@@ -125,7 +130,7 @@ export function CopyButton({
     } else {
       toast.error(result.reason);
     }
-  }, [getValue, value]);
+  }, [getValue, protectedLink, value]);
 
   const handleClick = (event: React.MouseEvent<HTMLButtonElement>) => {
     if (stopPropagation) event.stopPropagation();

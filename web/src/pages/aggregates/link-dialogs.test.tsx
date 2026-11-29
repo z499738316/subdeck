@@ -195,10 +195,12 @@ describe('订阅公开链接弹窗：状态', () => {
     expect(document.body.textContent).not.toContain('token=');
   });
 
-  it('受保护结果复制前二次确认', async () => {
+  it('受保护结果复制前二次确认，确认后以 sensitive 复制完整 URL', async () => {
     const user = userEvent.setup();
+    const protectedUrl = 'https://deck.example.com/sub/sub-hidden?token=synthetic';
+    vi.mocked(copyText).mockResolvedValue({ ok: true });
     apiMocks.subscriptionLink.mockResolvedValue({
-      url: 'https://deck.example.com/sub/sub-hidden?token=synthetic',
+      url: protectedUrl,
       hasAccessToken: true,
       format: { id: 'mihomo', label: 'Clash.Meta (mihomo)' },
     });
@@ -206,6 +208,11 @@ describe('订阅公开链接弹窗：状态', () => {
     await user.click(screen.getByRole('button', { name: '生成链接' }));
     await user.click(await screen.findByRole('button', { name: '复制订阅链接' }));
     expect(await screen.findByText('复制受保护的链接？')).toBeInTheDocument();
+    expect(copyText).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: '复制链接' }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith(protectedUrl, { sensitive: true }));
+    expect(document.body.textContent).not.toContain('token=synthetic');
   });
 });
 
