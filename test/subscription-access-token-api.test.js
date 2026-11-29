@@ -314,7 +314,7 @@ test('读取接口只返回 hasAccessToken 与掩码，保存密钥不主动创�
 
 test('公开订阅链接按 ?token=、x-access-token、x-token 校验，清除后恢复公开', async () => {
   const slug = hiddenAggregatesFor('sub-a')[0].slug;
-  const pathName = `/sub/${slug}.yaml`;
+  const pathName = `/sub/${slug}`;
 
   const missing = await publicGet(pathName);
   assert.equal(missing.response.status, 404);
@@ -327,6 +327,21 @@ test('公开订阅链接按 ?token=、x-access-token、x-token 校验，清除�
   assert.equal(header.response.status, 200, header.text);
   const legacyHeader = await publicGet(pathName, { 'x-token': TOKEN });
   assert.equal(legacyHeader.response.status, 200, legacyHeader.text);
+
+  // 旧 .yaml 路径不再参与鉴权：匿名/正确/错误 token 一律 404 no-store。
+  for (const [suffix, label] of [
+    ['.yaml', '旧 .yaml 匿名'],
+    [`.yaml?token=${encodeURIComponent(TOKEN)}`, '旧 .yaml 正确 token'],
+    ['.yaml?token=wrong-token', '旧 .yaml 错 token'],
+    ['.yml', '旧 .yml 匿名'],
+  ]) {
+    const res = await publicGet(`/sub/${slug}${suffix}`);
+    assert.equal(res.response.status, 404, label);
+    assert.equal(res.text, 'Not Found', `${label} 不得返回订阅内容`);
+    assert.equal(res.response.headers.get('cache-control'), 'no-store', `${label} no-store`);
+    assert.equal(res.response.headers.get('etag'), null, `${label} 无 ETag`);
+    assert.equal(res.response.headers.get('location'), null, `${label} 无 Location`);
+  }
 
   // 公开访问日志不记录查询串，?token= 不会落库。
   const logs = await api('/api/logs/access?q=/sub/&pageSize=100');
@@ -373,8 +388,8 @@ test('普通聚合不受订阅访问密钥影响；已有链接在修改密钥�
   assert.equal(modified.response.status, 200, modified.text);
   assert.ok(modified.data.oneTimeLink.includes(`token=${encodeURIComponent(NEW_TOKEN)}`));
   const slug = hiddenAggregatesFor('sub-a')[0].slug;
-  assert.equal((await publicGet(`/sub/${slug}.yaml?token=${encodeURIComponent(TOKEN)}`)).response.status, 404);
-  assert.equal((await publicGet(`/sub/${slug}.yaml?token=${encodeURIComponent(NEW_TOKEN)}`)).response.status, 200);
+  assert.equal((await publicGet(`/sub/${slug}?token=${encodeURIComponent(TOKEN)}`)).response.status, 404);
+  assert.equal((await publicGet(`/sub/${slug}?token=${encodeURIComponent(NEW_TOKEN)}`)).response.status, 200);
 });
 
 test('先保存密钥后首次复制链接会懒创建并自动带 token', async () => {
@@ -386,8 +401,8 @@ test('先保存密钥后首次复制链接会懒创建并自动带 token', async
   assert.ok(copied.data.url.includes(`token=${encodeURIComponent(NEW_TOKEN)}`));
   assert.equal(copied.data.hasAccessToken, true);
   const slug = hiddenAggregatesFor('sub-b')[0].slug;
-  assert.equal((await publicGet(`/sub/${slug}.yaml`)).response.status, 404);
-  assert.equal((await publicGet(`/sub/${slug}.yaml?token=${encodeURIComponent(NEW_TOKEN)}`)).response.status, 200);
+  assert.equal((await publicGet(`/sub/${slug}`)).response.status, 404);
+  assert.equal((await publicGet(`/sub/${slug}?token=${encodeURIComponent(NEW_TOKEN)}`)).response.status, 200);
 });
 
 test('改名后密钥跟随订阅，删除后链接失效；复制接口未登录返回 401/403', async () => {
@@ -399,7 +414,7 @@ test('改名后密钥跟随订阅，删除后链接失效；复制接口未登�
   assert.equal(renamed.data.subscription.name, 'sub-a-renamed');
   assert.equal(renamed.data.subscription.hasAccessToken, true);
   const oldSlug = hiddenAggregatesFor('sub-a-renamed')[0].slug;
-  assert.equal((await publicGet(`/sub/${oldSlug}.yaml?token=${encodeURIComponent(NEW_TOKEN)}`)).response.status, 200);
+  assert.equal((await publicGet(`/sub/${oldSlug}?token=${encodeURIComponent(NEW_TOKEN)}`)).response.status, 200);
 
   const copied = await copyLink('sub-a-renamed');
   assert.equal(copied.response.status, 200, copied.text);
@@ -411,7 +426,7 @@ test('改名后密钥跟随订阅，删除后链接失效；复制接口未登�
   const deleted = await api('/api/substore/subscriptions/sub-a-renamed', { method: 'DELETE' });
   assert.equal(deleted.response.status, 200, deleted.text);
   assert.equal(hiddenAggregatesFor('sub-a-renamed').length, 0);
-  assert.equal((await publicGet(`/sub/${oldSlug}.yaml?token=${encodeURIComponent(NEW_TOKEN)}`)).response.status, 404);
+  assert.equal((await publicGet(`/sub/${oldSlug}?token=${encodeURIComponent(NEW_TOKEN)}`)).response.status, 404);
   assert.equal((await api('/api/substore/subscriptions/sub-a-renamed')).response.status, 404);
 });
 
@@ -425,10 +440,10 @@ test('复制链接无 body/target 缺省保持 mihomo 兼容，其他格式使�
   assert.equal(first.response.status, 200, `${first.text}\n${serverLog}`);
   assert.equal(first.response.headers.get('cache-control'), 'no-store');
   const slug = hiddenAggregatesFor('fmt-a')[0].slug;
-  const mihomoUrl = `${base}/sub/${slug}.yaml`;
+  const mihomoUrl = `${base}/sub/${slug}`;
   assert.equal(first.data.url, mihomoUrl);
   assert.equal(first.data.hasAccessToken, false);
-  assert.equal(first.data.link.publicPath, `/sub/${slug}.yaml`);
+  assert.equal(first.data.link.publicPath, `/sub/${slug}`);
   assert.deepEqual(first.data.format, { id: 'mihomo', label: 'Clash.Meta (mihomo)' });
 
   // 无 body / {} / 空 target / mihomo 与既有别名都返回同一条默认链接。
@@ -447,7 +462,7 @@ test('复制链接无 body/target 缺省保持 mihomo 兼容，其他格式使�
     assert.equal(copied.data.format.id, 'mihomo');
   }
 
-  // 非 mihomo 由 slug 重新拼 /sub/<slug>?target=<规范 id>，不对 .yaml 做替换。
+  // 非 mihomo 由 slug 重新拼 /sub/<slug>?target=<规范 id>，不对默认路径做字符串替换。
   const singbox = await copyLink('fmt-a', { target: 'singbox' });
   assert.equal(singbox.data.url, `${base}/sub/${slug}?target=singbox`);
   assert.deepEqual(singbox.data.format, { id: 'singbox', label: 'sing-box' });
@@ -459,7 +474,7 @@ test('复制链接无 body/target 缺省保持 mihomo 兼容，其他格式使�
   const qx = await copyLink('fmt-a', { target: 'qx' });
   assert.equal(qx.data.url, `${base}/sub/${slug}?target=quantumultx`);
   assert.equal(qx.data.format.id, 'quantumultx');
-  assert.equal(qx.data.link.publicPath, `/sub/${slug}.yaml`, 'link.publicPath 始终是默认 mihomo 路径');
+  assert.equal(qx.data.link.publicPath, `/sub/${slug}`, 'link.publicPath 始终是默认 mihomo 路径');
 
   const json = await copyLink('fmt-a', { target: 'json' });
   assert.equal(json.data.url, `${base}/sub/${slug}?target=json`);
@@ -488,7 +503,7 @@ test('复制链接的格式选项按固定顺序追加，仅 true 生效', async
     `${base}/sub/${hiddenAggregatesFor('fmt-a')[0].slug}?target=singbox&prettyYaml=true&noFlow=true`
   );
 
-  // mihomo 的 .yaml 路径在存在选项时用 ? 起头。
+  // mihomo 的默认路径在存在选项时用 ? 起头。
   const mihomoOptions = await copyLink('fmt-a', {
     includeUnsupportedProxy: true,
     prettyYaml: true,
@@ -496,7 +511,7 @@ test('复制链接的格式选项按固定顺序追加，仅 true 生效', async
   });
   assert.equal(
     mihomoOptions.data.url,
-    `${base}/sub/${hiddenAggregatesFor('fmt-a')[0].slug}.yaml?includeUnsupportedProxy=true&prettyYaml=true&noFlow=true`
+    `${base}/sub/${hiddenAggregatesFor('fmt-a')[0].slug}?includeUnsupportedProxy=true&prettyYaml=true&noFlow=true`
   );
 
   const disabled = await copyLink('fmt-a', {
@@ -528,7 +543,7 @@ test('复制链接对访问密钥做 encodeURIComponent，有 query 时用 & 连
   const mihomo = await copyLink('fmt-token');
   assert.equal(
     mihomo.data.url,
-    `${base}/sub/${slug}.yaml?token=${encodeURIComponent(encodedToken)}`
+    `${base}/sub/${slug}?token=${encodeURIComponent(encodedToken)}`
   );
 
   // 编码后的 token 仍可通过公开链接访问。

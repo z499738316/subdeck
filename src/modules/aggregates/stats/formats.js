@@ -78,10 +78,12 @@ export const AGGREGATE_FORMATS = [
   {
     id: 'shadowrocket',
     label: 'Shadowrocket',
-    target: 'Shadowrocket',
-    ext: 'yaml',
-    contentType: 'text/yaml; charset=utf-8',
-    description: 'Shadowrocket 配置',
+    // Shadowrocket 的订阅形态是 Base64 URI 列表；引擎的 V2Ray target 与其一致，
+    // 原 Shadowrocket target 实际输出 Clash proxies YAML（2.44.2 实测）。
+    target: 'V2Ray',
+    ext: 'txt',
+    contentType: 'text/plain; charset=utf-8',
+    description: 'Base64 URI 列表',
   },
   {
     id: 'quantumultx',

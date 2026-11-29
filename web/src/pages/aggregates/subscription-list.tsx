@@ -86,6 +86,17 @@ function subscriptionPath(subscription: SubscriptionSummary): string {
   return subscription.host || (subscription.source === 'local' ? '本地订阅' : '远程订阅');
 }
 
+/** 「打开」只在订阅与隐藏链接都启用、且链接公开时渲染；受保护链接的完整 URL 只走复制。 */
+function openableSubscriptionLink(subscription: SubscriptionSummary): string | null {
+  if (subscription.enabled === false) return null;
+  const link = subscription.link;
+  const slug = String(link?.slug || '');
+  if (!link || !slug) return null;
+  if (link.enabled === false) return null;
+  if (link.hasAccessToken === true) return null;
+  return `/sub/${slug}`;
+}
+
 function SubscriptionContentActions({
   subscription,
   busy,
@@ -98,6 +109,7 @@ function SubscriptionContentActions({
   onCheck: (subscription: SubscriptionSummary) => void;
 }) {
   const name = subscription.name;
+  const openHref = openableSubscriptionLink(subscription);
   return (
     <>
       <Button
@@ -119,10 +131,10 @@ function SubscriptionContentActions({
       >
         <Radar aria-hidden className="size-4" />
       </Button>
-      {subscription.link ? (
+      {openHref ? (
         <Button asChild size="icon-sm" variant="ghost">
           <a
-            href={`/sub/${String(subscription.link.slug || '')}.yaml`}
+            href={openHref}
             target="_blank"
             rel="noopener noreferrer"
             aria-label={`打开订阅 ${name}`}

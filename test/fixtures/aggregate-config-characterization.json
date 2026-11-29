@@ -377,7 +377,7 @@
   },
   "G8-preview-profile": {
     "kind": "profile",
-    "content": "# Sub-Deck 整包配置\n# 名称：s410c 预览整包\n# 由 Sub-Deck 自动生成，请勿手动修改\n\nmixed-port: 7890\nallow-lan: false\nmode: rule\nlog-level: info\nipv6: false\nunified-delay: true\ntcp-concurrent: true\n\nproxy-providers:\n  \"s410c-prof-sub\":\n    type: http\n    url: \"https://s410.example.test/sub/<sub-link>.yaml\"\n    interval: 3600\n    path: \"./proxy-providers/s410c-prof-sub.yaml\"\n    health-check:\n      enable: true\n      url: \"https://www.gstatic.com/generate_204\"\n      interval: 300\n\nrule-providers:\n  \"rules_af22f8e28bfa26c3\":\n    type: http\n    behavior: classical\n    format: text\n    url: \"https://s410.example.test/profile/s410c-prev-profile/rule/af22f8e28bfa26c3.list?token=****\"\n    interval: 86400\n    path: \"./rules/rules_af22f8e28bfa26c3.yaml\"\n\nrules:\n  - \"RULE-SET,rules_af22f8e28bfa26c3,DIRECT\"\n  - \"MATCH,REJECT\"\n",
+    "content": "# Sub-Deck 整包配置\n# 名称：s410c 预览整包\n# 由 Sub-Deck 自动生成，请勿手动修改\n\nmixed-port: 7890\nallow-lan: false\nmode: rule\nlog-level: info\nipv6: false\nunified-delay: true\ntcp-concurrent: true\n\nproxy-providers:\n  \"s410c-prof-sub\":\n    type: http\n    url: \"https://s410.example.test/sub/<sub-link>\"\n    interval: 3600\n    path: \"./proxy-providers/s410c-prof-sub.yaml\"\n    health-check:\n      enable: true\n      url: \"https://www.gstatic.com/generate_204\"\n      interval: 300\n\nrule-providers:\n  \"rules_af22f8e28bfa26c3\":\n    type: http\n    behavior: classical\n    format: text\n    url: \"https://s410.example.test/profile/s410c-prev-profile/rule/af22f8e28bfa26c3.list?token=****\"\n    interval: 86400\n    path: \"./rules/rules_af22f8e28bfa26c3.yaml\"\n\nrules:\n  - \"RULE-SET,rules_af22f8e28bfa26c3,DIRECT\"\n  - \"MATCH,REJECT\"\n",
     "contentType": "text/yaml; charset=utf-8",
     "stats": {
       "subscriptions": 1,
@@ -389,7 +389,7 @@
       "providers": 1,
       "ruleProviders": 1,
       "skipped": 0,
-      "bytes": 849
+      "bytes": 844
     },
     "skipped": [],
     "warnings": [],

@@ -115,7 +115,7 @@ test('七种聚合类型使用各自的公开路径', () => {
     'profile',
     'file',
   ]);
-  assert.equal(aggregatePublicPath({ kind: 'substore', slug: 'sub-a' }), '/sub/sub-a.yaml');
+  assert.equal(aggregatePublicPath({ kind: 'substore', slug: 'sub-a' }), '/sub/sub-a');
   assert.equal(
     aggregatePublicPath({ kind: 'rules', slug: 'rules-a' }),
     '/rules/proxy/rules-a.list',
@@ -1204,7 +1204,7 @@ test('订阅格式覆盖 Sub-Store 全部目标客户端', () => {
     surgemac: 'SurgeMac',
     loon: 'Loon',
     egern: 'Egern',
-    shadowrocket: 'Shadowrocket',
+    shadowrocket: 'V2Ray',
     quantumultx: 'QuantumultX',
     singbox: 'singbox',
     v2ray: 'V2Ray',
@@ -1215,6 +1215,10 @@ test('订阅格式覆盖 Sub-Store 全部目标客户端', () => {
     assert.match(format.ext, /^[a-z]+$/);
     assert.ok(format.contentType);
   }
+  const shadow = formats.find((format) => format.id === 'shadowrocket');
+  assert.equal(shadow.ext, 'txt', 'shadowrocket ext 为 txt');
+  assert.equal(shadow.contentType, 'text/plain; charset=utf-8', 'shadowrocket content-type');
+  assert.equal(shadow.description, 'Base64 URI 列表', 'shadowrocket 描述');
 });
 
 test('resolveAggregateFormat 接受 Sub-Store 的目标别名', () => {

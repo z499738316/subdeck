@@ -24,7 +24,7 @@ import { createPublicTvboxHandlers } from './public-tvbox.js';
  *
  * 资源不再直接发布：rules/tvbox/booksource/opml/raw 只查聚合表，聚合未命中
  * 直接 404（sendText no-store），不回落资源、不返回 301/302/401/403/ETag。
- * 匹配顺序保持 status → profile → sub .yaml → sub → rules proxy 格式 →
+ * 匹配顺序保持 sub .yaml 守卫 → status → profile → sub → rules proxy 格式 →
  * rules proxy .list → replacerule → tocrule → tvbox 子源 → tvbox → booksource →
  * opml → raw；profile 规则 provider 与 TVBox 子源是新增的聚合内路径。
  */
@@ -53,6 +53,13 @@ async function handlePublic(ctx, req, res, pathname, query) {
 
 async function handleProfileAndSubRoutes(ctx, req, res, pathname, query) {
   let match;
+  // 旧订阅地址 /sub/<slug>.yaml（含 .yml、任意大小写）已停用：无条件 404，
+  // 不查库、不解析 target、不 setAccessContext，避免存在性泄露与 400/503 差异。
+  // 不能依赖通用 /sub/<slug> 正则（字符集含点）在查库时“碰巧”404。
+  if (/^\/sub\/[^/]*\.ya?ml$/i.test(pathname)) {
+    ctx.sendText(res, 404, 'Not Found');
+    return true;
+  }
   if ((match = pathname.match(/^\/status\/([A-Za-z0-9._-]+)$/))) {
     await ctx.handlePublicFamilyStatus(req, res, match[1], query);
     return true;
@@ -70,10 +77,6 @@ async function handleProfileAndSubRoutes(ctx, req, res, pathname, query) {
   }
   if ((match = pathname.match(/^\/profile\/([A-Za-z0-9._-]+)\.yaml$/))) {
     await ctx.handlePublicProfile(req, res, match[1], query);
-    return true;
-  }
-  if ((match = pathname.match(/^\/sub\/([A-Za-z0-9._-]+)\.yaml$/))) {
-    await ctx.handlePublicAggregate(req, res, match[1], query);
     return true;
   }
   if ((match = pathname.match(/^\/sub\/([A-Za-z0-9._-]+)$/))) {

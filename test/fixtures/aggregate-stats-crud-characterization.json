@@ -701,7 +701,7 @@
     "createdAt": "2026-11-01T00:00:29.000Z",
     "updatedAt": "2026-11-01T00:00:29.000Z",
     "subscriptions": ["s410c-stat-sub-x", "s410c-stat-sub-y"],
-    "publicPath": "/sub/s410c-stat-substore.yaml",
+    "publicPath": "/sub/s410c-stat-substore",
     "stats": {
       "formats": 14,
       "subscriptions": 2

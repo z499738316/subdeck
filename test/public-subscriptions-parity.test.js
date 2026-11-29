@@ -46,11 +46,12 @@ function normalizeText(value) {
 }
 
 // P8-R2：隐藏单订阅链接改为随机 slug，新旧实例必然生成不同值；
+// 订阅链接后缀在本任务由 .yaml 改为无后缀（01 不兼容变更 #1/#4），
 // profile 输出只归一化该链接，其他正文仍逐字节比较。
 function normalizeProfileHiddenLink(value) {
   return normalizeText(value).replace(
-    /\/sub\/[a-z0-9][a-z0-9-]*\.yaml/g,
-    '/sub/[hidden-link].yaml',
+    /\/sub\/[a-z0-9][a-z0-9-]*(?:\.ya?ml)?/g,
+    '/sub/[hidden-link]',
   );
 }
 
@@ -125,12 +126,16 @@ const REQUEST_MATRIX = [
     () => '/profile/profile-agg.yaml?token=wrong',
     { normalizeBody: normalizeProfileHiddenLink },
   ],
-  ['sub yaml 匿名', () => '/sub/sub-open.yaml'],
+  ['sub 匿名', () => '/sub/sub-open.yaml', () => '/sub/sub-open'],
   ['sub 格式 json', () => '/sub/sub-open?target=json'],
-  ['sub 密钥 token', () => `/sub/sub-token.yaml?token=${encodeURIComponent(PUBLIC_TOKEN)}`],
-  ['sub 密钥错误', () => '/sub/sub-token.yaml?token=wrong'],
-  ['sub 停用', () => '/sub/sub-disabled.yaml'],
-  ['sub 未知', () => '/sub/missing.yaml'],
+  [
+    'sub 密钥 token',
+    () => `/sub/sub-token.yaml?token=${encodeURIComponent(PUBLIC_TOKEN)}`,
+    () => `/sub/sub-token?token=${encodeURIComponent(PUBLIC_TOKEN)}`,
+  ],
+  ['sub 密钥错误', () => '/sub/sub-token.yaml?token=wrong', () => '/sub/sub-token?token=wrong'],
+  ['sub 停用', () => '/sub/sub-disabled.yaml', () => '/sub/sub-disabled'],
+  ['sub 未知', () => '/sub/missing.yaml', () => '/sub/missing'],
   ['sub 非法格式', () => '/sub/sub-open?target=bad'],
   ['rules 聚合 .list', () => '/rules/proxy/rules-proxy-agg.list'],
   ['rules 聚合 sing-box', () => '/rules/proxy/rules-proxy-agg.sing-box.json'],
@@ -142,13 +147,17 @@ const REQUEST_MATRIX = [
 ];
 
 async function compareMatrix(baseline, current, baselineFixtures, currentFixtures) {
-  for (const [label, build, options] of REQUEST_MATRIX) {
+  for (const entry of REQUEST_MATRIX) {
+    const [label, baselineBuild, third, fourth] = entry;
+    // 第三项为函数时表示 current 专用路径（旧 .yaml → 无后缀），否则是 options。
+    const currentBuild = typeof third === 'function' ? third : baselineBuild;
+    const options = typeof third === 'function' ? fourth : third;
     await compareRequest(
       label,
       baseline,
       current,
-      build(baselineFixtures),
-      build(currentFixtures),
+      baselineBuild(baselineFixtures),
+      currentBuild(currentFixtures),
       options,
     );
   }
@@ -162,10 +171,18 @@ async function compareEdgeRequests(baseline, current) {
     assert.equal(result.headers['cache-control'], 'no-store', `raw ${method} no-store`);
   }
   const baselineSub = await baseline.request('/sub/sub-open.yaml', { auth: false });
-  const currentSub = await current.request('/sub/sub-open.yaml', { auth: false });
-  await compareRequest('sub 304', baseline, current, '/sub/sub-open.yaml', '/sub/sub-open.yaml', {
+  const currentSub = await current.request('/sub/sub-open', { auth: false });
+  await compareRequest('sub 304', baseline, current, '/sub/sub-open.yaml', '/sub/sub-open', {
     headers: { 'if-none-match': baselineSub.headers.etag },
   });
+  // 旧 .yaml 在基线 200、当前必须 404；这是本任务有意的公开行为变更。
+  const oldYaml = await current.request('/sub/sub-open.yaml', { auth: false });
+  assert.equal(oldYaml.status, 404, '旧 .yaml 当前必须 404');
+  assert.equal(oldYaml.text, 'Not Found', '旧 .yaml 文案');
+  assert.equal(oldYaml.headers['cache-control'], 'no-store', '旧 .yaml no-store');
+  assert.equal(oldYaml.headers.etag, undefined, '旧 .yaml 无 ETag');
+  assert.equal(oldYaml.headers.location, undefined, '旧 .yaml 无重定向');
+  assert.equal(baselineSub.status, 200, '基线旧 .yaml 仍为 200（parity 前提）');
   // 旧 raw 资源即使带正确的旧 ETag 也不能 304，必须 404。
   const oldRaw = await current.request('/raw/raw-res.txt', {
     auth: false,

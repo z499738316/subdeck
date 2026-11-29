@@ -87,14 +87,14 @@ export function readSubscriptionFormatOptions(input) {
 
 export function subscriptionLinkPath(link, format, options = {}) {
   // 非 mihomo 格式必须由 slug 重新拼 /sub/<slug>?target=<规范 id>，
-  // 不能对默认 .yaml 的 publicPath 做字符串替换。
+  // 不能对默认公开路径做字符串替换；mihomo 默认路径无后缀（无 target）。
   const slug = String(link?.slug || '');
   const query = [];
   if (format.id === 'mihomo') {
     for (const key of SUBSCRIPTION_FORMAT_OPTIONS) {
       if (options[key]) query.push(`${key}=true`);
     }
-    const path = slug ? `/sub/${slug}.yaml` : link?.publicPath || '/sub/.yaml';
+    const path = slug ? `/sub/${slug}` : link?.publicPath || '/sub/';
     return query.length ? `${path}?${query.join('&')}` : path;
   }
   query.push(`target=${encodeURIComponent(format.id)}`);

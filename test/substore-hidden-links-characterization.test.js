@@ -194,7 +194,7 @@ test('H2 混合配置：find 只暴露合法单成员隐藏行，link 字段无 
   assert.equal(link.hidden, true);
   assert.equal(link.enabled, true);
   assert.equal(link.hasAccessToken, Boolean(rowById(link.id).accessToken));
-  assert.equal(link.publicPath, `/sub/${link.slug}.yaml`);
+  assert.equal(link.publicPath, `/sub/${link.slug}`);
   const serialized = JSON.stringify(link);
   for (const token of ['s413-hl-target-legacy', 's413-hl-other-tok', 's413-hl-multi-tok']) {
     assert.equal(serialized.includes(token), false, 'link 不得含明文 token');

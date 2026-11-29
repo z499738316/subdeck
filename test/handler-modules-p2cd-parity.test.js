@@ -126,6 +126,19 @@ const RESOURCE_PUBLIC_FIELDS = new Set([
   'hasAccessToken',
   'maskedUrl',
 ]);
+
+/*
+ * 本任务有意变更：shadowrocket 输出由 Clash YAML 改为 Base64 URI 列表，
+ * formats 元数据 ext/contentType/description 随之改变；只保留 id/label/aggregate
+ * 参与 parity，其余格式仍逐字段比较。
+ */
+function normalizeFormats(value, options) {
+  return value.map((format) =>
+    format && typeof format === 'object' && format.id === 'shadowrocket'
+      ? { id: format.id, label: format.label, aggregate: format.aggregate }
+      : normalize(format, options),
+  );
+}
 function isResourceView(value) {
   return (
     value &&
@@ -237,7 +250,9 @@ function normalize(value, { maskAccessToken = true } = {}) {
   for (const [key, item] of Object.entries(value)) {
     if (skipAiKey(key, value)) continue;
     if (resourceView && RESOURCE_PUBLIC_FIELDS.has(key)) continue;
-    if (key === 'accessToken' && maskAccessToken) {
+    if (key === 'formats' && Array.isArray(item)) {
+      out[key] = normalizeFormats(item, { maskAccessToken });
+    } else if (key === 'accessToken' && maskAccessToken) {
       out[key] = accessTokenShape(item);
     } else if (VOLATILE_KEYS.has(key) || /(?:At|_at)$/.test(key)) {
       out[key] = '[volatile]';

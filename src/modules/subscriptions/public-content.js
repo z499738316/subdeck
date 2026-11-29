@@ -11,17 +11,17 @@ import { queryFlag } from '../../shared/query-flag.js';
 import { getPublicAggregate, publicToken } from './public-access.js';
 
 /*
- * `/profile/<slug>.yaml`、`/sub/<slug>.yaml`、`/sub/<slug>` 公开响应。
+ * `/profile/<slug>.yaml`、`/sub/<slug>` 公开响应。
  *
  * 领域渲染（profile 整包、聚合格式转换）保持根级 src/profile.js /
  * src/aggregates.js 的单一实现；这里只负责鉴权、响应头与错误映射。
- * 工厂按 profile / sub .yaml / sub 格式拆分，避免单个工厂函数超出门禁上限。
+ * 工厂按 profile / sub 格式拆分，避免单个工厂函数超出门禁上限；旧
+ * `/sub/<slug>.yaml` 固定 mihomo 路由已删除，由 public-routes 的守卫统一 404。
  */
 export function createPublicContentHandlers(deps) {
   const sendAggregateContent = createAggregateContentSender(deps);
   return {
     ...createPublicProfileHandlers(deps),
-    ...createPublicSubYamlHandlers({ ...deps, sendAggregateContent }),
     ...createPublicSubFormatHandlers({ ...deps, sendAggregateContent }),
   };
 }
@@ -97,40 +97,6 @@ function createPublicProfileHandlers({ sendText, trackAccess, setAccessContext, 
   }
 
   return { handlePublicProfile };
-}
-
-function createPublicSubYamlHandlers({
-  sendText,
-  trackAccess,
-  setAccessContext,
-  sendAggregateContent,
-}) {
-  async function handlePublicAggregate(req, res, slug, query) {
-    trackAccess(req, res);
-    setAccessContext(res, {
-      kind: 'subscription',
-      targetType: 'aggregate',
-      slug,
-      variant: 'mihomo',
-    });
-    const aggregate = getPublicAggregate(req, slug, query, 'substore');
-    if (!aggregate) {
-      sendText(res, 404, 'Not Found');
-      return;
-    }
-    setAccessContext(res, {
-      targetType: 'aggregate',
-      targetId: aggregate.id,
-      targetName: aggregate.name,
-      slug: aggregate.slug,
-      variant: 'mihomo',
-    });
-
-    const format = resolveAggregateFormat('mihomo');
-    await sendAggregateContent(req, res, aggregate, format, query);
-  }
-
-  return { handlePublicAggregate };
 }
 
 function createPublicSubFormatHandlers({

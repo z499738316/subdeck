@@ -537,7 +537,8 @@ async function assertAiAndUnknownSlugs() {
   expectStatus404(await publicGet(ai.oldPath), 'AI 旧链接');
   const aiNew = await publicGet(ai.newPath);
   assert.ok([401, 403].includes(aiNew.status), `AI 新链接鉴权状态=${aiNew.status}`);
-  expectNotFound(await publicGet(`/sub/unknown-slug.yaml`), '未知聚合');
+  expectNotFound(await publicGet(`/sub/unknown-slug`), '未知聚合');
+  expectNotFound(await publicGet(`/sub/unknown-slug.yaml`), '未知聚合旧 .yaml');
   expectNotFound(await publicGet(`/rules/proxy/unknown-slug.list`), '未知资源');
 }
 

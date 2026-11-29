@@ -49,7 +49,7 @@ export function ensureProfileSubscriptionLink(name) {
   );
   return {
     slug,
-    publicPath: `/sub/${slug}.yaml`,
+    publicPath: `/sub/${slug}`,
     accessToken,
     created: true,
   };
@@ -79,7 +79,7 @@ export function subscriptionLinkInfo(name, { create = true } = {}) {
   const slug = allocateSubscriptionLinkSlug();
   return {
     slug,
-    publicPath: `/sub/${slug}.yaml`,
+    publicPath: `/sub/${slug}`,
     accessToken: subscriptionAccessTokenForLink(name),
     created: false,
   };

@@ -596,7 +596,8 @@ async function assertAiAndUnknownSlugs() {
     await publicGet(`${oldBase}/v1/models/${encodeURIComponent(modelId)}?token=x`),
     'AI 旧前缀单模型',
   );
-  expectNotFound(await publicGet(`/sub/unknown-slug.yaml`), '未知聚合');
+  expectNotFound(await publicGet(`/sub/unknown-slug`), '未知聚合');
+  expectNotFound(await publicGet(`/sub/unknown-slug.yaml`), '未知聚合旧 .yaml');
   expectNotFound(await publicGet(`/rules/proxy/unknown-slug.list`), '未知资源');
 }
 

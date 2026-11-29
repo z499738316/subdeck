@@ -151,8 +151,8 @@ test('build 语义：token 掩码、baseUrl、链接、规则策略', () => {
     'provider 使用 profile 自有路径',
   );
   assert.ok(!unmasked.includes('/rules/proxy/'), 'profile 生成内容不得出现资源直链');
-  assert.ok(built.get('B3-base-0').content.includes('"{{BASE}}/sub/subchar00001.yaml'));
-  assert.ok(built.get('B3-base-2').content.includes('"https://deck.example/sub/subchar00001.yaml'));
+  assert.ok(built.get('B3-base-0').content.includes('"{{BASE}}/sub/subchar00001'));
+  assert.ok(built.get('B3-base-2').content.includes('"https://deck.example/sub/subchar00001'));
   assert.equal(
     built.get('B4-links-exist-create-true').content,
     built.get('B4-links-exist-create-false').content,

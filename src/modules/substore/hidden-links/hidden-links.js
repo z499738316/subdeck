@@ -80,7 +80,7 @@ export function hiddenSubscriptionLinks() {
       accessTokenMask: maskSecret(token),
       enabled: Boolean(row.enabled),
       hidden: true,
-      publicPath: `/sub/${row.slug}.yaml`,
+      publicPath: `/sub/${row.slug}`,
     });
   }
   return links;

@@ -137,7 +137,7 @@ npm run docs:check          # 文档治理校验
 | `/tvbox/<aggregate-slug>.json`（`?format=single`） | TVBox 多仓/单仓索引 |
 | `/tvbox/<aggregate-slug>/source/<key>.json` | TVBox 聚合内单配置子源（聚合自身 token，仅限已声明成员） |
 | `/booksource/<aggregate-slug>.json` | Legado 书源数组 |
-| `/sub/<slug>.yaml`、`/sub/<slug>?target=<格式>` | 订阅聚合（Sub-Store 透传） |
+| `/sub/<slug>`、`/sub/<slug>?target=<格式>` | 订阅聚合（Sub-Store 透传；无 target 默认 mihomo） |
 | `/profile/<slug>.yaml` | 整包 mihomo/Nikki 配置（强制密钥） |
 | `/profile/<slug>/rule/<key>.list` | 整包规则 provider（profile 自身 token，仅限配置内规则源） |
 | `/opml/<file-slug>.xml`、`/raw/<file-slug>.txt` | 文件聚合（OPML / raw；`file-` 前缀 slug） |
@@ -145,4 +145,4 @@ npm run docs:check          # 文档治理校验
 | `/cc/<slug>`、`/cc/<slug>/v1/messages`、`/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`、`/v1/models`、`/v1/messages/count_tokens` | AI 聚合（Anthropic/OpenAI 协议） |
 | `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` | MCP 端点（独立 Bearer Token、端点绑定、限流） |
 
-公开聚合端点支持 ETag/304、CORS 与 `Last-Modified`（按类型）；停用/不存在/token 错误统一 404 `Cache-Control: no-store`。AI 聚合不缓存，响应带 `request-id`；TVBox/规则/书源/文件聚合带 `X-SubDeck-*` 元数据头；provider 子路径的 key 不透明，只按生成方聚合的配置映射。不要把真实生产域名或 slug 写入文档、截图或日志。
+公开聚合端点支持 ETag/304、CORS 与 `Last-Modified`（按类型）；停用/不存在/token 错误统一 404 `Cache-Control: no-store`。旧订阅地址 `/sub/<slug>.yaml` 已停用并返回 404，`/profile/<slug>.yaml`（整包配置）保留。AI 聚合不缓存，响应带 `request-id`；TVBox/规则/书源/文件聚合带 `X-SubDeck-*` 元数据头；provider 子路径的 key 不透明，只按生成方聚合的配置映射。不要把真实生产域名或 slug 写入文档、截图或日志。

@@ -13,7 +13,7 @@ const [MIN_ROUTE_SAMPLES, TOP_ROUTE_LIMIT, MODEL_TOP_LIMIT] = [10, 20, 10];
 const KNOWN_ROUTES = [
   [/^\/status\/[^/]+$/, '/status/:slug'],
   [/^\/profile\/[^/]+\.ya?ml$/, '/profile/:slug.yaml'],
-  [/^\/sub\/[^/]+\.ya?ml$/, '/sub/:slug.yaml'],
+  // 旧 /sub/<slug>.yaml 已 404；历史日志按新口径归 /sub/:slug（01 不兼容变更 #6）。
   [/^\/sub\/[^/]+$/, '/sub/:slug'],
   [/^\/rules\/proxy\/[^/]+\.(?:sing-box\.json|adguard\.txt|list)$/, '/rules/proxy/:slug.<fmt>'],
   [/^\/rules\/replacerule\/[^/]+\.json$/, '/rules/replacerule/:slug.json'],

@@ -373,7 +373,7 @@ test('隐藏订阅链接按名称稳定复用，且不写入 token 到配置', (
   assert.equal(first.slug, second.slug);
   assert.equal(first.created, true);
   assert.equal(second.created, false);
-  assert.match(first.publicPath, /^\/sub\/[A-Za-z0-9._-]+\.yaml$/);
+  assert.match(first.publicPath, /^\/sub\/[A-Za-z0-9_-]+$/);
 });
 
 test('S3-6a 聚合版本写入/清理失败走注入 logger：warn 级、只带聚合 id 与错误类型名', async () => {

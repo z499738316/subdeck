@@ -384,8 +384,8 @@ test('report 模式：0600 旧→新清单、字段完整、只读且脱敏', ()
   assert.equal(ai.client_action, '无需改动');
   const hidden = report.entries.find((entry) => entry.hidden);
   assert.equal(hidden.kind, 'substore');
-  assert.equal(hidden.old_path, `/sub/${hidden.old_slug}.yaml`);
-  assert.equal(hidden.new_path, `/sub/${hidden.new_slug}.yaml`);
+  assert.equal(hidden.old_path, `/sub/${hidden.old_slug}`);
+  assert.equal(hidden.new_path, `/sub/${hidden.new_slug}`);
   assert.equal(report.mcp_tool_prefix_changes.length, 3);
   assert.equal(report.mcp_tool_scope_rewrites.length, 3);
   assert.equal(report.warnings.length, 1);
@@ -422,7 +422,7 @@ test('旧→新链接矩阵：各对象类型生成正确路径与客户端动�
   assert.equal(resource(7).old_path, `/raw/${LEGACY.resRaw}.txt`);
   assert.equal(resource(8).old_path, null);
   const aggregate = (id) => byId.get(`aggregates/${id}`);
-  assert.equal(aggregate(1).old_path, `/sub/${LEGACY.aggSub}.yaml`);
+  assert.equal(aggregate(1).old_path, `/sub/${LEGACY.aggSub}`);
   assert.equal(aggregate(3).old_path, `/rules/proxy/${LEGACY.aggRulesProxy}.list`);
   assert.equal(aggregate(4).old_path, `/rules/replacerule/${LEGACY.aggRulesReplace}.json`);
   assert.equal(aggregate(5).old_path, `/rules/tocrule/${LEGACY.aggRulesToc}.json`);

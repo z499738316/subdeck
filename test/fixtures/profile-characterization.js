@@ -146,7 +146,7 @@ export function runBuild(buildProfileContent, HttpError, testCase) {
   }
 }
 
-const SLUG_PATTERN = /\/sub\/sub-[a-z0-9]{8}\.yaml/g;
+const SLUG_PATTERN = /\/sub\/sub-[a-z0-9]{8}/g;
 
 function countAggregates(db) {
   return db.prepare('SELECT COUNT(*) AS n FROM aggregates').get().n;
@@ -172,8 +172,8 @@ export function runNoLink({ db }, buildProfileContent) {
   return {
     rowsAddedByPreview: afterPreview - before,
     rowsAddedByCreate: afterCreate - afterPreview,
-    previewContent: preview.content.replace(SLUG_PATTERN, '/sub/<slug>.yaml'),
-    createdContent: created.content.replace(SLUG_PATTERN, '/sub/<slug>.yaml'),
+    previewContent: preview.content.replace(SLUG_PATTERN, '/sub/<slug>'),
+    createdContent: created.content.replace(SLUG_PATTERN, '/sub/<slug>'),
     row: {
       name: row.name,
       kind: row.kind,

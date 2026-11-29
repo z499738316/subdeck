@@ -16,7 +16,7 @@ const APP_HELP_SECTIONS = [
   },
   {
     topic: '聚合',
-    body: '聚合有七类：substore（把 Sub-Store 订阅合成一个代理配置，/sub/<slug>.yaml）、rules（规则聚合）、tvbox（TVBox 多仓）、book_source（书源订阅，自动合并全部启用中的书源合集或手动选择指定合集，/booksource/<slug>.json）、file（OPML/raw 文件聚合，/opml/<slug>.xml 或 /raw/<slug>.txt）、ai（AI 模型网关，/cc/<slug>）、profile（整包配置）。聚合配置有启停、公开路径和访问密钥；AI 助手只读聚合结构，不会读取访问密钥。',
+    body: '聚合有七类：substore（把 Sub-Store 订阅合成一个代理配置，/sub/<slug>，无 target 默认 mihomo，可用 ?target= 切换客户端格式）、rules（规则聚合）、tvbox（TVBox 多仓）、book_source（书源订阅，自动合并全部启用中的书源合集或手动选择指定合集，/booksource/<slug>.json）、file（OPML/raw 文件聚合，/opml/<slug>.xml 或 /raw/<slug>.txt）、ai（AI 模型网关，/cc/<slug>）、profile（整包配置）。聚合配置有启停、公开路径和访问密钥；AI 助手只读聚合结构，不会读取访问密钥。',
   },
   {
     topic: 'AI 网关',

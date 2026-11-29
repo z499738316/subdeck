@@ -18,6 +18,7 @@ import { NativeSelect } from '@/components/ui/input';
 import { CopyButton, ProtectedCopyButton } from '@/components/common/copy-button';
 import { useProtectedCopy } from '@/components/common/use-protected-copy';
 import { aggregateUrl, maskTokenUrl, withToken } from './aggregate-model';
+import { DEFAULT_LINK_FORMAT_ID, orderLinkFormats } from './link-format';
 import { Alert, InlineNote } from './ui-bits';
 
 const RULE_FORMATS = [
@@ -83,12 +84,18 @@ function FormatRow({
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-border-soft bg-surface-sunken px-2.5 py-2">
       <div className="min-w-0">
-        <div className="text-body font-medium text-text">{format.label}</div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-body font-medium text-text">{format.label}</span>
+          {format.id === DEFAULT_LINK_FORMAT_ID ? (
+            <span className="text-meta text-accent">默认</span>
+          ) : null}
+        </div>
         <div className="break-all font-mono text-meta text-muted">{maskTokenUrl(full)}</div>
         <div className="text-meta text-dim">{format.description}</div>
       </div>
       <ProtectedCopyButton
         copy={copy}
+        objectLabel={format.label}
         protectedLabel="复制链接"
         publicLabel="复制链接"
         variant="secondary"
@@ -129,7 +136,11 @@ function SubstoreOptionToggles({
   onChange: (next: SubstoreOptions) => void;
 }) {
   return (
-    <div className="flex flex-wrap gap-3 text-meta text-text-soft">
+    <div
+      role="group"
+      aria-label="格式选项"
+      className="flex flex-wrap gap-3 text-meta text-text-soft"
+    >
       {(
         [
           ['includeUnsupportedProxy', '含不支持的协议'],
@@ -137,7 +148,7 @@ function SubstoreOptionToggles({
           ['noFlow', '不查询订阅流量'],
         ] as const
       ).map(([key, label]) => (
-        <label key={key} className="flex min-h-8 items-center gap-1.5">
+        <label key={key} className="flex min-h-10 items-center gap-1.5">
           <input
             type="checkbox"
             className="size-4 accent-[var(--color-accent-fill)]"
@@ -151,16 +162,13 @@ function SubstoreOptionToggles({
   );
 }
 
-function SubstoreFormats({ aggregate, formats }: { aggregate: Aggregate; formats: RuleFormat[] }) {
-  const [options, setOptions] = React.useState<SubstoreOptions>({
-    includeUnsupportedProxy: false,
-    prettyYaml: false,
-    noFlow: false,
-  });
+function SubstorePreview({ aggregate }: { aggregate: Aggregate }) {
   const [preview, setPreview] = React.useState('');
+  const [error, setError] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const runPreview = async () => {
     setBusy(true);
+    setError('');
     try {
       const result = await api.previewAggregate({
         kind: aggregate.kind,
@@ -171,30 +179,59 @@ function SubstoreFormats({ aggregate, formats }: { aggregate: Aggregate; formats
       });
       setPreview(String(result.content || '(空)'));
     } catch (err) {
-      toast.error('预览失败', errorMessage(err));
+      const message = errorMessage(err);
+      setError(message);
+      toast.error('预览失败', message);
     } finally {
       setBusy(false);
     }
   };
   return (
-    <div className="flex flex-col gap-3">
-      <p className="text-body text-muted">
-        所有格式由订阅引擎原样输出，subdeck 不额外注入规则或代理组。
-        {aggregate.enabled ? '' : ' 当前聚合已停用，链接暂时不可用。'}
-      </p>
-      <SubstoreOptionToggles options={options} onChange={setOptions} />
-      <FormatRows aggregate={aggregate} formats={formats} options={options} />
+    <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="secondary" size="sm" loading={busy} onClick={() => void runPreview()}>
           预览默认输出
         </Button>
         <InlineNote>预览不包含 token；复制含 token 链接需二次确认。</InlineNote>
       </div>
+      {error ? (
+        <Alert tone="danger" title="预览失败">
+          {error}
+        </Alert>
+      ) : null}
       {preview ? (
         <pre className="max-h-64 overflow-auto rounded-sm border border-border-soft bg-code-bg p-3 font-mono text-meta">
           {preview}
         </pre>
       ) : null}
+    </div>
+  );
+}
+
+function SubstoreFormats({ aggregate, formats }: { aggregate: Aggregate; formats: RuleFormat[] }) {
+  const [options, setOptions] = React.useState<SubstoreOptions>({
+    includeUnsupportedProxy: false,
+    prettyYaml: false,
+    noFlow: false,
+  });
+  const ordered = orderLinkFormats(formats);
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-body text-muted">所有格式由订阅引擎原样输出，不注入规则或代理组。</p>
+      {aggregate.enabled ? null : (
+        <Alert tone="warn" title="聚合已停用">
+          公开链接暂时不可用，启用后恢复。
+        </Alert>
+      )}
+      {ordered.length === 0 ? (
+        <InlineNote>格式列表未加载，请关闭后刷新聚合列表。</InlineNote>
+      ) : (
+        <>
+          <SubstoreOptionToggles options={options} onChange={setOptions} />
+          <FormatRows aggregate={aggregate} formats={ordered} options={options} />
+          <SubstorePreview aggregate={aggregate} />
+        </>
+      )}
     </div>
   );
 }

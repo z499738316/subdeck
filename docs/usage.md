@@ -350,18 +350,32 @@ legado://import/txtTocRule?src=<URL 编码后的订阅地址>
 直接勾选资源配置里的代理订阅，发布为固定公开链接：
 
 ```
-https://subdeck.example.com/sub/<slug>.yaml
+https://subdeck.example.com/sub/<slug>
 ```
 
-默认输出 mihomo 格式，内容由内置转换核心直接生成并透传，Sub-Deck 不注入代理组或规则。需要其他客户端格式时，在链接后追加 `?target=`：
+无 `target` 时默认输出 mihomo 格式，内容由内置转换核心直接生成并透传，Sub-Deck 不注入代理组或规则。需要其他客户端格式时，在链接后追加 `?target=`。客户端 ↔ URL 对照：
 
-```
-https://subdeck.example.com/sub/<slug>?target=Stash
-https://subdeck.example.com/sub/<slug>?target=ClashMeta
-https://subdeck.example.com/sub/<slug>?target=Egern
-```
+| 客户端/格式 | target | 链接示例 | 备注 |
+| --- | --- | --- | --- |
+| 默认（Clash.Meta / mihomo） | 无 | `https://subdeck.example.com/sub/<slug>` | 无参数即 mihomo，等价 `target=mihomo` |
+| Plain JSON | `json` | `https://subdeck.example.com/sub/<slug>?target=json` | 节点对象数组，便于自行处理 |
+| Stash | `stash` | `https://subdeck.example.com/sub/<slug>?target=stash` | Stash 配置 |
+| Clash.Meta / mihomo | `mihomo` | `https://subdeck.example.com/sub/<slug>?target=mihomo` | 别名 `clash`、`meta`、`ClashMeta` |
+| Surfboard | `surfboard` | `https://subdeck.example.com/sub/<slug>?target=surfboard` | 转换会自动跳过 vless/REALITY 节点 |
+| Surge | `surge` | `https://subdeck.example.com/sub/<slug>?target=surge` | 转换会自动跳过 vless/REALITY 节点 |
+| SurgeMac | `surgemac` | `https://subdeck.example.com/sub/<slug>?target=surgemac` | SurgeMac 配置 |
+| Loon | `loon` | `https://subdeck.example.com/sub/<slug>?target=loon` | Loon 配置 |
+| Egern | `egern` | `https://subdeck.example.com/sub/<slug>?target=egern` | Egern 配置 |
+| Shadowrocket | `shadowrocket` | `https://subdeck.example.com/sub/<slug>?target=shadowrocket` | Base64 URI 列表，解码后为逐行节点 |
+| QX（Quantumult X） | `quantumultx` | `https://subdeck.example.com/sub/<slug>?target=quantumultx` | 别名 `qx` |
+| sing-box | `singbox` | `https://subdeck.example.com/sub/<slug>?target=singbox` | sing-box 配置 |
+| V2Ray | `v2ray` | `https://subdeck.example.com/sub/<slug>?target=v2ray` | Base64 编码的节点 URI 列表 |
+| V2Ray URI | `uri` | `https://subdeck.example.com/sub/<slug>?target=uri` | 逐行节点 URI |
+| 通用订阅 | `default` | `https://subdeck.example.com/sub/<slug>?target=default` | Sub-Store 默认输出，通常为 Base64 节点列表 |
 
-支持 Sub-Store 当前全部 13 种目标格式：Plain JSON（`JSON`）、Stash、Clash.Meta / mihomo（`ClashMeta`）、Surfboard、Surge、SurgeMac、Loon、Egern、Shadowrocket、QX（`QuantumultX`）、sing-box、V2Ray、V2Ray URI（`URI`）；另外提供「通用订阅」使用 Sub-Store 默认输出。所有格式都会出现在「预览/复制订阅」面板中，并可勾选 `includeUnsupportedProxy`、`prettyYaml`、`noFlow` 参数。未识别的 `target` 返回 400。内容实时由转换核心生成，因此引擎暂时不可用时公开链接会返回 502。
+`target` 大小写不敏感，也接受 Sub-Store 的别名；未识别的 `target` 返回 400。旧 `/sub/<slug>.yaml` 链接已停用并返回 404，请在客户端改用上表的无后缀链接；整包配置 `/profile/<slug>.yaml` 是另一套路径，保留不变。
+
+所有格式都会出现在「预览/复制订阅」面板中，并可勾选 `includeUnsupportedProxy`、`prettyYaml`、`noFlow` 参数。内容实时由转换核心生成，因此引擎暂时不可用时公开链接会返回 502。
 
 注意：
 
@@ -698,13 +712,13 @@ https://subdeck.example.com/profile/<slug>.yaml
 ```
 
 - **强制访问密钥**：创建时自动生成，公开访问必须提供 `?token=` 或 `X-Access-Token`；缺失 / 错误 / 停用一律 404。
-- **rule-provider**：YAML 内的每个 `rule-providers` 条目使用 profile 自身路径 `/profile/<slug>/rule/<key>.list?token=<profile-token>`，key 不透明、不含资源 slug/id；只服务 `config.rules` 中已声明的资源/规则聚合，停用/删除跳过，未知 key 404。`proxy-providers` 仍为隐藏 `/sub/<slug>.yaml` 订阅链接（代理订阅 token），不改为资源直链。
+- **rule-provider**：YAML 内的每个 `rule-providers` 条目使用 profile 自身路径 `/profile/<slug>/rule/<key>.list?token=<profile-token>`，key 不透明、不含资源 slug/id；只服务 `config.rules` 中已声明的资源/规则聚合，停用/删除跳过，未知 key 404。`proxy-providers` 仍为隐藏 `/sub/<slug>` 订阅链接（代理订阅 token），不改为资源直链。
 - **默认模板**：`PROXY(select) / AUTO(url-test) / DIRECT / REJECT`，最终规则默认 `PROXY`；没有 PROXY 时回退 DIRECT 并给出 warning。
 - **限制**：订阅 ≤20、规则集 ≤50、策略组 ≤20、组内成员 ≤50；组名唯一、1–40 字符，成员引用必须存在，组引用做环检测；全部成员不可用时返回 409 `profile_no_members`，不会生成空配置。
 - **白名单设置**：只输出 mixed-port、allow-lan、mode、log-level、ipv6、unified-delay、tcp-concurrent；不输出 external-controller、dns、tun 或 script，避免任意 YAML 注入。
 - **版本历史**：保存时记录配置快照（manual / restore），可查看 diff 与恢复；恢复保留 slug、名称、访问密钥与启停状态，并生成新版本。默认保留 50 个 / 180 天，可在设置页调整。
 - **安全**：预览中的订阅链接与 token 使用 `****` 掩码；复制 / 下载完整 YAML 需二次确认，完整值不写入页面 DOM、审计或版本快照。公开响应只实时读取 token，访问日志只记路径、不记 query。
-- **兼容**：`/profile/<slug>.yaml` 自身路径与 `/sub/...` 不变；旧资源直链 `/rules/...`、`/tvbox/<资源slug>.json`、`/booksource/...` 已 404，改用聚合链接。回滚 1.29.1 后 `/profile/*` 404，数据保留。
+- **兼容**：`/profile/<slug>.yaml` 自身路径不变；订阅链接统一为无后缀 `/sub/<slug>`（旧 `.yaml` 已 404）。旧资源直链 `/rules/...`、`/tvbox/<资源slug>.json`、`/booksource/...` 已 404，改用聚合链接。回滚 1.29.1 后 `/profile/*` 404，数据保留。
 
 #### 4.7 MCP 聚合
 

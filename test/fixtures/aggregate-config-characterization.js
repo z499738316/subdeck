@@ -668,17 +668,17 @@ function previewMoreInputs(rid) {
 
 /*
  * profile 预览不为订阅创建隐藏链接（createLinks:false），provider URL 里的
- * `/sub/<prefix>-<8位base36>.yaml` 是随机 slug：校验形状后替换为占位，保证期望值
+ * `/sub/<prefix>-<8位base36>` 是随机 slug：校验形状后替换为占位，保证期望值
  * 可复现；slug 定长，stats.bytes 不受影响。
  */
-const RANDOM_SUB_LINK = /\/sub\/sub-[a-z0-9]{8}\.yaml/g;
+const RANDOM_SUB_LINK = /\/sub\/sub-[a-z0-9]{8}/g;
 
 function maskProfilePreviewSlug(result) {
   const matches = result.content.match(RANDOM_SUB_LINK) || [];
   if (!matches.length) {
     throw new Error('profile 预览内容应包含随机订阅链接 slug');
   }
-  return { ...result, content: result.content.replaceAll(RANDOM_SUB_LINK, '/sub/<sub-link>.yaml') };
+  return { ...result, content: result.content.replaceAll(RANDOM_SUB_LINK, '/sub/<sub-link>') };
 }
 
 async function runPreviewCases({ api, out, rid, stub }) {

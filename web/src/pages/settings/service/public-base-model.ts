@@ -61,7 +61,7 @@ export function publicPreview(baseUrl: string): { mcp: string; subscription: str
   const base = stripTrailingSlash(baseUrl.trim());
   return {
     mcp: `${base}/mcp/s/subdeck`,
-    subscription: `${base}/sub/example.yaml`,
+    subscription: `${base}/sub/example`,
   };
 }
 

@@ -222,6 +222,9 @@ async function assertProfilePreviewAndDownload(aggregate) {
   const content = preview.json.content;
   assert.match(content, /^proxy-providers:/m);
   assert.match(content, /^proxy-groups:/m);
+  // 订阅 provider URL 统一为无后缀 /sub/<slug>，不得再出现旧 .yaml 订阅链接。
+  assert.ok(!/\/sub\/[^"\s]*\.ya?ml/.test(content), 'profile provider URL 不得含订阅 .yaml');
+  assert.match(content, /\/sub\/[a-z0-9-]+\?token=\*\*\*\*/, 'provider URL 使用无后缀订阅链接');
   assert.match(content, /^rule-providers:/m);
   assert.match(content, /^rules:/m);
   assert.ok(!content.includes(SUBSCRIPTION_TOKEN));

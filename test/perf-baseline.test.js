@@ -222,7 +222,9 @@ test('routeTemplate 覆盖已知公开路径、query、尾斜杠与未知长段'
     ['/status/abc', '/status/:slug'],
     ['/profile/abc.yaml', '/profile/:slug.yaml'],
     ['/sub/abc', '/sub/:slug'],
-    ['/sub/abc.yaml', '/sub/:slug.yaml'],
+    // 旧 .yaml 行（历史日志）按新口径归 /sub/:slug，不再保留 /sub/:slug.yaml 模板。
+    ['/sub/abc.yaml', '/sub/:slug'],
+    ['/sub/abc.yml', '/sub/:slug'],
     ['/rules/proxy/abc.list', '/rules/proxy/:slug.<fmt>'],
     ['/rules/proxy/abc.sing-box.json', '/rules/proxy/:slug.<fmt>'],
     ['/rules/proxy/abc.adguard.txt', '/rules/proxy/:slug.<fmt>'],
@@ -263,7 +265,7 @@ test('aggregateRoutes 先模板化再聚合、n>=10 过滤、错误计数并按 
   assert.equal(result.filtered, 1);
   assert.equal(result.top.length, 1);
   const [route] = result.top;
-  assert.equal(route.route, '/sub/:slug.yaml');
+  assert.equal(route.route, '/sub/:slug');
   assert.equal(route.count, 12);
   assert.equal(route.errors, 1);
   assert.equal(route.max, 210);
@@ -491,7 +493,7 @@ test('collectDbBaseline 只读聚合合成库且输出不含 sentinel 敏感值'
         `${plan.sql} 不应出现 TEMP B-TREE：${plan.plan.join(' / ')}`,
       );
     }
-    const subRoute = report.routes.top.find((row) => row.route === '/sub/:slug.yaml');
+    const subRoute = report.routes.top.find((row) => row.route === '/sub/:slug');
     assert.ok(subRoute, 'n>=10 的路由必须进入 TOP');
     assert.equal(subRoute.count, 12);
     assert.equal(subRoute.errors, 1);

@@ -19,7 +19,7 @@ export function aggregatePublicPath(aggregate) {
     // 已存格式损坏时不下发可命中的路径（fail-closed：公开路由按路径校验格式 → 404）。
     return '';
   }
-  return `/sub/${aggregate?.slug || ''}.yaml`;
+  return `/sub/${aggregate?.slug || ''}`;
 }
 
 const AGGREGATE_FORMAT_BY_ID = new Map(AGGREGATE_FORMATS.map((format) => [format.id, format]));

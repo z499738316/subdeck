@@ -23,7 +23,7 @@ const RESOURCE_PATH_BUILDERS = {
 };
 
 const AGGREGATE_PATH_BUILDERS = {
-  substore: (entry, slug) => `/sub/${slug}.yaml`,
+  substore: (entry, slug) => `/sub/${slug}`,
   rules: (entry, slug) => (RULE_PATHS[entry.rule_type] || RULE_PATHS.proxy)(slug),
   tvbox: (entry, slug) => `/tvbox/${slug}.json`,
   book_source: (entry, slug) => `/booksource/${slug}.json`,

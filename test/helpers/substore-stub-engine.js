@@ -146,12 +146,9 @@ function handlePreview(req, res, pathname) {
 function handleDownload(req, res, pathname, url, state) {
   if (req.method !== 'GET' || !pathname.startsWith('/download/collection/')) return false;
   const target = url.searchParams.get('target') || '';
-  sendText(
-    res,
-    200,
-    state.downloadBody || `proxies: []\n# target=${target}\n`,
-    'text/yaml; charset=utf-8',
-  );
+  // 按 target 定制正文（如 shadowrocket 映射 V2Ray 的 base64），未命中回退 downloadBody。
+  const body = state.downloadBodies?.[target] ?? state.downloadBody;
+  sendText(res, 200, body || `proxies: []\n# target=${target}\n`, 'text/yaml; charset=utf-8');
   return true;
 }
 
@@ -183,7 +180,8 @@ function createStubRequestHandler(state) {
  * - state.subscriptions / state.collections：可变内存数据；
  * - state.behavior：可选 { kind, pathPrefix, ... }，按 URL 前缀注入失败/延迟；
  * - state.requests：按顺序记录 { method, pathname, search, body }；
- * - state.downloadBody：可选自定义下载内容（默认按 target 生成可断言文本）。
+ * - state.downloadBody：可选自定义下载内容（默认按 target 生成可断言文本）；
+ * - state.downloadBodies：可选按 target 定制下载内容，优先于 downloadBody。
  */
 export async function startSubstoreStub({ subscriptions = [], collections = [] } = {}) {
   const state = {
@@ -192,6 +190,7 @@ export async function startSubstoreStub({ subscriptions = [], collections = [] }
     requests: [],
     behavior: null,
     downloadBody: '',
+    downloadBodies: {},
   };
   const server = http.createServer(createStubRequestHandler(state));
   await new Promise((resolve, reject) => {

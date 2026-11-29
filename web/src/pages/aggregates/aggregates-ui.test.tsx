@@ -1346,11 +1346,16 @@ const subscriptionSummary: SubscriptionSummary = {
   processCount: 2,
   enabled: true,
   hasAccessToken: true,
-  link: { slug: 'sub-a' },
+  link: { slug: 'sub-a', enabled: true, hasAccessToken: true },
 };
 
 function mountSubscriptionList(
-  overrides: { busyName?: string; link?: JsonObject | null; checks?: JsonObject[] } = {},
+  overrides: {
+    busyName?: string;
+    link?: JsonObject | null;
+    checks?: JsonObject[];
+    subscription?: Partial<SubscriptionSummary>;
+  } = {},
 ) {
   const noop = vi.fn();
   return mount(
@@ -1358,6 +1363,7 @@ function mountSubscriptionList(
       items={[
         {
           ...subscriptionSummary,
+          ...overrides.subscription,
           link: overrides.link === undefined ? subscriptionSummary.link : overrides.link,
         },
       ]}
@@ -1386,10 +1392,8 @@ function expectSubscriptionCardSlots(card: HTMLElement): void {
   for (const label of ['链接订阅 sub-a', '体检订阅 sub-a', '删除订阅 sub-a', '编辑订阅 sub-a']) {
     expect(within(card).getByRole('button', { name: label })).toBeTruthy();
   }
-  expect(within(card).getByRole('link', { name: '打开订阅 sub-a' })).toHaveAttribute(
-    'href',
-    '/sub/sub-a.yaml',
-  );
+  // 受保护的隐藏链接触发 404 且 token 不得进 href：不渲染「打开」。
+  expect(within(card).queryByRole('link', { name: '打开订阅 sub-a' })).toBeNull();
 }
 
 describe('SubscriptionList 统一卡片', () => {
@@ -1444,4 +1448,29 @@ describe('SubscriptionList 统一卡片', () => {
     expect(card.textContent).toContain('本地订阅');
     expect(card.textContent).not.toContain('sub-local-secret');
   });
+});
+
+it('公开且启用的隐藏链接渲染 /sub/<slug>「打开」，不出现 .yaml', () => {
+  const container = mountSubscriptionList({
+    subscription: { hasAccessToken: false },
+    link: { slug: 'sub-a', enabled: true, hasAccessToken: false },
+  });
+  const card = container.querySelector<HTMLElement>('[data-testid="subscription-card-sub-a"]')!;
+  expect(within(card).getByRole('link', { name: '打开订阅 sub-a' })).toHaveAttribute(
+    'href',
+    '/sub/sub-a',
+  );
+  expect(card.textContent).not.toContain('.yaml');
+});
+
+it('隐藏链接停用、订阅停用或 slug 为空时不渲染「打开」', () => {
+  for (const options of [
+    { link: { slug: 'sub-a', enabled: false, hasAccessToken: false } },
+    { subscription: { enabled: false }, link: { slug: 'sub-a', enabled: true } },
+    { link: { slug: '', enabled: true, hasAccessToken: false } },
+  ]) {
+    const container = mountSubscriptionList(options);
+    const card = container.querySelector<HTMLElement>('[data-testid="subscription-card-sub-a"]')!;
+    expect(within(card).queryByRole('link', { name: '打开订阅 sub-a' })).toBeNull();
+  }
 });

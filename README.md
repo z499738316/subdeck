@@ -119,7 +119,7 @@ npm run docs:check  # 文档/规范/链接/版本/密钥检查
 
 | 类型 | 路径 |
 | --- | --- |
-| 聚合 | `/rules/proxy|replacerule|tocrule/<slug>`、`/tvbox/<slug>.json`、`/booksource/<slug>.json`、`/sub/<slug>.yaml`、`/profile/<slug>.yaml`、`/opml/<file-slug>.xml`、`/raw/<file-slug>.txt` |
+| 聚合 | `/rules/proxy|replacerule|tocrule/<slug>`、`/tvbox/<slug>.json`、`/booksource/<slug>.json`、`/sub/<slug>`（`?target=<格式>`）、`/profile/<slug>.yaml`、`/opml/<file-slug>.xml`、`/raw/<file-slug>.txt` |
 | 聚合内 provider | `/profile/<slug>/rule/<key>.list`、`/tvbox/<slug>/source/<key>.json` |
 | AI 聚合 | `/cc/<slug>`、`/cc/<slug>/v1/models`、`/cc/<slug>/v1/messages`、`/cc/<slug>/v1/chat/completions`、`/cc/<slug>/v1/responses` |
 | MCP | `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` |

@@ -83,6 +83,12 @@ describe('对外地址面板', () => {
   });
 });
 
+it('订阅示例使用无后缀 /sub/example，不再显示 .yaml', () => {
+  renderWithProviders(<PublicBasePanel data={makeSettingsResponse()} />);
+  expect(screen.getByText('订阅示例：https://subdeck.example.com/sub/example')).toBeInTheDocument();
+  expect(screen.queryByText(/\.yaml/)).toBeNull();
+});
+
 describe('版本保留策略', () => {
   beforeEach(() => {
     vi.clearAllMocks();

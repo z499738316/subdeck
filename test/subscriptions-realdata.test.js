@@ -28,7 +28,7 @@ const SUB_FORMATS = [
   ['surgemac', 'SurgeMac'],
   ['loon', 'Loon'],
   ['egern', 'Egern'],
-  ['shadowrocket', 'Shadowrocket'],
+  ['shadowrocket', 'V2Ray'],
   ['quantumultx', 'QuantumultX'],
   ['singbox', 'singbox'],
   ['v2ray', 'V2Ray'],
@@ -136,11 +136,13 @@ function expectNotFound(result, label) {
   assert.equal(result.status, 404, label);
   assert.ok(result.text === 'Not Found', `${label} 文案`);
   assert.equal(result.headers['cache-control'], 'no-store', `${label} cache-control`);
+  assert.equal(result.headers.location, undefined, `${label} 无 Location`);
+  assert.equal(result.headers.etag, undefined, `${label} 无 ETag`);
 }
 
 /** 只比较布尔结果：失败消息不得拼接真实 publicPath/slug。 */
 function expectPublicPathMatches(publicPath, slug) {
-  assert.ok(publicPath === `/sub/${slug}.yaml`, '真实隐藏链接 publicPath 与预期不一致');
+  assert.ok(publicPath === `/sub/${slug}`, '真实隐藏链接 publicPath 与预期不一致');
 }
 
 async function deleteCreatedSubscriptions() {
@@ -260,6 +262,14 @@ test.before(async () => {
       url: `https://upstream.example/${prefix}real-${index}`,
     }));
   stub.state.downloadBody = `proxies:\n  - {"name":"node-a","type":"ss","server":"1.2.3.4","port":443,"cipher":"aes-128-gcm","password":"synthetic"}\n`;
+  // V2Ray target 的 base64 正文只用于 shadowrocket/v2ray 解码一致性断言（合成节点）。
+  stub.state.downloadBodies.V2Ray = Buffer.from(
+    [
+      'vless://11111111-2222-3333-4444-555555555555@example.test:443?security=reality&sni=example.test#node-vless',
+      'hysteria2://synthetic-pass@example.test:8443?sni=example.test#node-hy2',
+    ].join('\n'),
+    'utf8',
+  ).toString('base64');
 });
 
 test.after(async () => {
@@ -324,7 +334,7 @@ test('真实资源/聚合公开端点只读矩阵：聚合按原口径、资源�
     const enabled = Number(row.enabled) === 1;
     let pathname;
     if (row.kind === 'substore') {
-      pathname = `/sub/${row.slug}.yaml`;
+      pathname = `/sub/${row.slug}`;
     } else if (row.kind === 'tvbox') {
       pathname = `/tvbox/${row.slug}.json`;
     } else if (row.kind === 'book_source') {
@@ -408,13 +418,16 @@ test('真实隐藏链接与订阅密钥：管理列表掩码、公开路径匿�
 
   for (const row of hiddenRows) {
     const label = '真实隐藏链接公开路径';
-    expectNotFound(await publicGet(`/sub/${row.slug}.yaml`), `${label} 匿名`);
+    expectNotFound(await publicGet(`/sub/${row.slug}`), `${label} 匿名`);
+    expectNotFound(await publicGet(`/sub/${row.slug}?token=wrong-real-token`), `${label} 错 token`);
+    // 旧 .yaml 路径即使带正确密钥也必须 404（正确密钥由下方成功路径覆盖）。
     expectNotFound(
       await publicGet(`/sub/${row.slug}.yaml?token=wrong-real-token`),
-      `${label} 错 token`,
+      `${label} 旧 .yaml`,
     );
+    expectNotFound(await publicGet(`/sub/${row.slug}.yml`), `${label} 旧 .yml`);
   }
-  t.diagnostic('真实隐藏链接 2 条：公开匿名/错 token 均 404，管理列表只返回掩码');
+  t.diagnostic('真实隐藏链接 2 条：公开匿名/错 token 404，旧 .yaml/.yml 404，管理列表只返回掩码');
 });
 
 test('真实订阅详情/预览：名称只比较摘要、密钥密文不回传', { skip }, async () => {
@@ -503,7 +516,7 @@ test(
       if (!token) continue;
       const base = `/sub/${row.slug}`;
       stub.resetRequests();
-      const yaml = await publicGet(`${base}.yaml`, { headers: { 'x-access-token': token } });
+      const yaml = await publicGet(base, { headers: { 'x-access-token': token } });
       expectPublicOk(yaml, '真实隐藏链接正确 token');
       assert.equal(yaml.headers['x-subdeck-format'], 'mihomo');
       assert.equal(yaml.headers['x-subdeck-mode'], 'passthrough');
@@ -513,7 +526,34 @@ test(
         first.pathname.endsWith(`/download/collection/__subdeck_agg_${row.id}`),
         '公开链接必须使用隐藏聚合对应的 collection',
       );
+      // 旧 .yaml 路径即使带正确密钥也必须 404，且不触发引擎转换。
+      stub.resetRequests();
+      expectNotFound(
+        await publicGet(`${base}.yaml?token=${encodeURIComponent(token)}`),
+        '真实隐藏链接正确 token 旧 .yaml',
+      );
+      assert.equal(stub.requestsFor('/download/collection/').length, 0, '旧 .yaml 不触发引擎');
       await expectFormatMatrix(base, token);
+      const shadow = await publicGet(`${base}?target=shadowrocket`, {
+        headers: { 'x-access-token': token },
+      });
+      const v2 = await publicGet(`${base}?target=v2ray`, {
+        headers: { 'x-access-token': token },
+      });
+      expectPublicOk(shadow, '真实隐藏链接 shadowrocket');
+      const shadowLines = Buffer.from(shadow.text, 'base64')
+        .toString('utf8')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .sort();
+      const v2Lines = Buffer.from(v2.text, 'base64')
+        .toString('utf8')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .sort();
+      assert.deepEqual(shadowLines, v2Lines, 'shadowrocket 与 v2ray 节点集合一致');
       checked += 1;
     }
     assert.ok(checked >= 1, '至少一条真实隐藏链接可用正确 token 验证成功路径');
@@ -544,7 +584,8 @@ async function createAndLink(name, baseline) {
   );
   assert.equal(link.status, 200, '创建临时订阅公开链接失败');
   assert.equal(link.body.hasAccessToken, true);
-  assert.ok(/^\/sub\/[^/]+\.yaml$/.test(new URL(link.body.url).pathname), '链接路径格式不符');
+  assert.ok(/^\/sub\/[^/]+$/.test(new URL(link.body.url).pathname), '链接路径格式不符');
+  assert.equal(link.body.link.publicPath, new URL(link.body.url).pathname, 'publicPath 与链接同形');
   const linkPath = pathOf(link.body.url);
   createdLinkPaths.add(linkPath);
   assert.equal(dbCounts().hiddenAggregates, baseline.hiddenAggregates + 1);
@@ -560,7 +601,13 @@ async function createAndLink(name, baseline) {
     await publicGet(`${anonymousPath}?token=wrong-token-0123456789`),
     '临时订阅错 token',
   );
-  return { linkPath, subPath: anonymousPath.replace(/\.yaml$/, '') };
+  // 旧 .yaml 带正确 token 也必须 404，不回落默认 mihomo。
+  expectNotFound(await publicGet(`${anonymousPath}.yaml`), '临时订阅旧 .yaml 匿名');
+  expectNotFound(
+    await publicGet(`${anonymousPath}.yaml?token=${encodeURIComponent(TOKEN)}`),
+    '临时订阅旧 .yaml 正确 token',
+  );
+  return { linkPath, subPath: anonymousPath };
 }
 
 async function toggleSubscription(name, linkPath) {
@@ -650,7 +697,7 @@ test('失败断言只给固定文案与字段路径（哨兵）', () => {
     () =>
       expectTextError({ status: 200, text: sentinel, headers: {} }, 404, 'Not Found', '状态不符'),
     () => expectNotFound({ status: 404, text: sentinel, headers: {} }, '未知 slug'),
-    () => expectPublicPathMatches(`/sub/${sentinel}.yaml`, `${sentinel}-expected`),
+    () => expectPublicPathMatches(`/sub/${sentinel}`, `${sentinel}-expected`),
   ];
   for (const run of runs) {
     assert.throws(run, (err) => {

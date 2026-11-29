@@ -133,50 +133,46 @@ test('家族 2：/profile/<slug>.yaml 强制 Token、ETag/304 与/access-token �
 });
 
 test('家族 3/4：/sub/<slug> Token 优先级与鉴权', async () => {
-  const open = expectPublicContent(
-    await publicGet('/sub/sub-open.yaml'),
-    'text/yaml',
-    'sub yaml 匿名',
-  );
+  const open = expectPublicContent(await publicGet('/sub/sub-open'), 'text/yaml', 'sub 匿名');
   assert.ok(open.text.includes('proxies:'));
   assert.equal(open.headers['x-subdeck-format'], 'mihomo');
   assert.equal(open.headers['x-subdeck-mode'], 'passthrough');
 
-  expectNotFound(await publicGet('/sub/sub-token.yaml'), 'sub 密钥匿名');
-  expectNotFound(await publicGet('/sub/sub-token.yaml?token=wrong'), 'sub 密钥错误');
+  expectNotFound(await publicGet('/sub/sub-token'), 'sub 密钥匿名');
+  expectNotFound(await publicGet('/sub/sub-token?token=wrong'), 'sub 密钥错误');
   expectNotFound(
-    await publicGet('/sub/sub-token.yaml', { headers: { 'x-token': 'wrong' } }),
+    await publicGet('/sub/sub-token', { headers: { 'x-token': 'wrong' } }),
     'sub x-token 错误',
   );
-  expectNotFound(await publicGet('/sub/sub-disabled.yaml'), 'sub 停用');
-  expectNotFound(await publicGet('/sub/missing.yaml'), 'sub 未知 slug');
+  expectNotFound(await publicGet('/sub/sub-disabled'), 'sub 停用');
+  expectNotFound(await publicGet('/sub/missing'), 'sub 未知 slug');
 
   const byQuery = expectPublicContent(
-    await publicGet(`/sub/sub-token.yaml?token=${encodeURIComponent(PUBLIC_TOKEN)}`),
+    await publicGet(`/sub/sub-token?token=${encodeURIComponent(PUBLIC_TOKEN)}`),
     'text/yaml',
     'sub 查询 token',
   );
   expectNoSecret(byQuery, PUBLIC_TOKEN, 'sub 查询 token 响应体不含密钥');
   expectPublicContent(
-    await publicGet('/sub/sub-token.yaml', { headers: { 'x-access-token': PUBLIC_TOKEN } }),
+    await publicGet('/sub/sub-token', { headers: { 'x-access-token': PUBLIC_TOKEN } }),
     'text/yaml',
     'sub x-access-token',
   );
   expectPublicContent(
-    await publicGet('/sub/sub-token.yaml', { headers: { 'x-token': PUBLIC_TOKEN } }),
+    await publicGet('/sub/sub-token', { headers: { 'x-token': PUBLIC_TOKEN } }),
     'text/yaml',
     'sub x-token',
   );
   // 查询参数优先：查询正确 + 头部错误仍通过；查询错误 + 头部正确仍 404。
   expectPublicContent(
-    await publicGet(`/sub/sub-token.yaml?token=${encodeURIComponent(PUBLIC_TOKEN)}`, {
+    await publicGet(`/sub/sub-token?token=${encodeURIComponent(PUBLIC_TOKEN)}`, {
       headers: { 'x-access-token': 'wrong' },
     }),
     'text/yaml',
     'sub 查询优先',
   );
   expectNotFound(
-    await publicGet('/sub/sub-token.yaml?token=wrong', {
+    await publicGet('/sub/sub-token?token=wrong', {
       headers: { 'x-access-token': PUBLIC_TOKEN },
     }),
     'sub 查询错误优先',
@@ -190,11 +186,6 @@ test('家族 3/4：/sub 格式、非法格式与方法边界', async () => {
     'sub target=json',
   );
   assert.equal(jsonFormat.headers['x-subdeck-format'], 'json');
-  expectPublicContent(
-    await publicGet('/sub/sub-open.yaml?target=json'),
-    'text/yaml',
-    'yaml 忽略 target',
-  );
 
   expectTextError(
     await publicGet('/sub/sub-open?target=bad'),
@@ -205,7 +196,7 @@ test('家族 3/4：/sub 格式、非法格式与方法边界', async () => {
   expectNotFound(await publicGet('/sub/sub-token?target=bad'), 'sub 未鉴权先于格式校验');
 
   expectTextError(
-    await publicGet('/sub/sub-open.yaml', { method: 'POST' }),
+    await publicGet('/sub/sub-open', { method: 'POST' }),
     404,
     'Not Found',
     'sub POST',
@@ -214,14 +205,14 @@ test('家族 3/4：/sub 格式、非法格式与方法边界', async () => {
 
 test('家族 3/4：格式选项透传与引擎 502/503 映射', async () => {
   stub.resetRequests();
-  await publicGet('/sub/sub-open.yaml?prettyYaml=true&noFlow=1&includeUnsupportedProxy=yes');
+  await publicGet('/sub/sub-open?prettyYaml=true&noFlow=1&includeUnsupportedProxy=yes');
   let request = stub.requestsFor('/download/collection/').at(-1);
   assert.equal(request.search.includes('prettyYaml=true'), true);
   assert.equal(request.search.includes('noFlow=true'), true);
   assert.equal(request.search.includes('includeUnsupportedProxy=true'), true);
 
   stub.setBehavior({ kind: 'http-error', status: 500, pathPrefix: '/download/collection/' });
-  expectTextError(await publicGet('/sub/sub-open.yaml'), 502, 'Format Unavailable', 'sub 引擎 500');
+  expectTextError(await publicGet('/sub/sub-open'), 502, 'Format Unavailable', 'sub 引擎 500');
   stub.setBehavior(null);
 
   const disable = await instance.request(
@@ -234,7 +225,7 @@ test('家族 3/4：格式选项透传与引擎 502/503 映射', async () => {
   assert.equal(disable.status, 200, disable.text);
   try {
     expectTextError(
-      await publicGet('/sub/sub-open.yaml'),
+      await publicGet('/sub/sub-open'),
       503,
       'All Subscriptions Disabled',
       'sub 全停用',
@@ -247,6 +238,245 @@ test('家族 3/4：格式选项透传与引擎 502/503 映射', async () => {
         body: { enabled: true },
       },
     );
+  }
+});
+
+function expectYamlGone404(res, label) {
+  assert.equal(res.status, 404, `${label}: ${res.text}`);
+  assert.equal(res.headers['cache-control'], 'no-store', `${label} cache-control`);
+  assert.equal(res.headers['content-type'], 'text/plain; charset=utf-8', `${label} content-type`);
+  assert.equal(res.headers.location, undefined, `${label} 无 Location`);
+  assert.equal(res.headers.etag, undefined, `${label} 无 ETag`);
+  assert.equal(res.headers['last-modified'], undefined, `${label} 无 Last-Modified`);
+  assert.equal(res.headers['set-cookie'], undefined, `${label} 无 Set-Cookie`);
+  assert.equal(res.headers['x-subdeck-format'], undefined, `${label} 无格式头`);
+  assert.equal(
+    Number(res.headers['content-length']),
+    Buffer.byteLength('Not Found'),
+    `${label} content-length`,
+  );
+  return res;
+}
+
+function guardShape(res) {
+  const pick = (name) => res.headers[name];
+  return JSON.stringify({
+    status: res.status,
+    text: res.text,
+    cacheControl: pick('cache-control'),
+    contentType: pick('content-type'),
+    location: pick('location'),
+    etag: pick('etag'),
+    lastModified: pick('last-modified'),
+    contentLength: pick('content-length'),
+  });
+}
+
+async function assertYamlGoneMatrix() {
+  const bases = ['/sub/sub-open', '/sub/sub-token', '/sub/sub-disabled', '/sub/missing'];
+  const token = encodeURIComponent(PUBLIC_TOKEN);
+  const variants = (base) => [
+    [`${base}.yaml`, {}],
+    [`${base}.yml`, {}],
+    [`${base}.YAML`, {}],
+    [`${base}.yaml?target=json`, {}],
+    [`${base}.yaml?target=shadowrocket`, {}],
+    [`${base}.yaml?token=${token}`, {}],
+    [`${base}.yaml?token=wrong`, {}],
+    [`${base}.yaml`, { headers: { 'x-access-token': PUBLIC_TOKEN } }],
+    [`${base}.yaml`, { headers: { 'x-token': PUBLIC_TOKEN } }],
+    [`${base}.yml?token=${token}&target=json`, {}],
+  ];
+  for (const base of bases) {
+    for (const [pathname, options] of variants(base)) {
+      const res = await publicGet(pathname, options);
+      expectYamlGone404(res, pathname);
+      assert.equal(res.text, 'Not Found', pathname);
+    }
+  }
+  for (const pathname of ['/sub/sub-open.yaml', '/sub/sub-token.yaml', '/sub/sub-open.yml']) {
+    const head = await publicGet(pathname, { method: 'HEAD' });
+    expectYamlGone404(head, `${pathname} HEAD`);
+    assert.equal(head.text, '', `${pathname} HEAD 无正文`);
+    const post = await publicGet(pathname, { method: 'POST' });
+    expectYamlGone404(post, `${pathname} POST`);
+    assert.equal(post.text, 'Not Found', `${pathname} POST 正文`);
+  }
+  // 正确 token 也不得 200/400/503；不存在/停用/有密钥/未知的 404 形状严格一致。
+  const shapes = new Set();
+  for (const pathname of ['/sub/sub-open.yaml', '/sub/sub-token.yaml', '/sub/sub-disabled.yaml']) {
+    const res = await publicGet(pathname, { headers: { 'x-access-token': PUBLIC_TOKEN } });
+    shapes.add(guardShape(res));
+  }
+  shapes.add(
+    guardShape(await publicGet('/sub/missing.yaml', { headers: { 'x-token': PUBLIC_TOKEN } })),
+  );
+  assert.equal(shapes.size, 1, '不同对象/正确 token 的 404 响应形状必须一致');
+}
+
+test('AC-01 /sub/*.yaml、*.yml 任意 token/target/方法一律 404 且不查引擎', async () => {
+  stub.resetRequests();
+  await assertYamlGoneMatrix();
+  const list = await instance.request('/api/aggregates');
+  assert.equal(list.status, 200);
+  const shadow = list.body.formats.find((format) => format.id === 'shadowrocket');
+  assert.equal(shadow.ext, 'txt', 'shadowrocket ext');
+  assert.equal(shadow.contentType, 'text/plain; charset=utf-8', 'shadowrocket content-type');
+  assert.match(shadow.description, /Base64/, 'shadowrocket 描述');
+  assert.equal(shadow.aggregate, false);
+  assert.equal(
+    stub.requestsFor('/download/collection/').length,
+    0,
+    '旧 .yaml/.yml 路径不得触发引擎转换',
+  );
+});
+
+async function assertAllFormats(formats) {
+  stub.resetRequests();
+  const def = expectPublicContent(await publicGet('/sub/sub-open'), 'text/yaml', '无 target');
+  assert.equal(def.headers['x-subdeck-format'], 'mihomo');
+  assert.equal(def.headers['x-subdeck-mode'], 'passthrough');
+  assert.ok(def.text.includes('proxies:'));
+  assert.equal(
+    new URLSearchParams(stub.requestsFor('/download/collection/').at(-1).search).get('target'),
+    'ClashMeta',
+    '无 target 引擎请求 ClashMeta',
+  );
+  for (const format of formats) {
+    stub.resetRequests();
+    const res = expectPublicContent(
+      await publicGet(`/sub/sub-open?target=${encodeURIComponent(format.id)}`),
+      format.contentType,
+      `target=${format.id}`,
+    );
+    assert.equal(res.headers['x-subdeck-format'], format.id, `target=${format.id} 格式头`);
+    assert.equal(res.headers['x-subdeck-mode'], 'passthrough', `target=${format.id} 模式头`);
+    const request = stub.requestsFor('/download/collection/').at(-1);
+    assert.ok(request, `target=${format.id} 必须调用引擎`);
+    const engineTarget = new URLSearchParams(request.search).get('target');
+    if (format.id === 'default') assert.equal(engineTarget, null, 'default 不发送 target');
+    else assert.ok(engineTarget, `target=${format.id} 必须发送引擎 target`);
+  }
+  // 空 target 与 mihomo 别名仍落到默认 mihomo。
+  for (const value of ['', 'mihomo', 'clash', 'meta', 'ClashMeta']) {
+    const res = await publicGet(`/sub/sub-open?target=${encodeURIComponent(value)}`);
+    assert.equal(res.status, 200, `target=${value}`);
+    assert.equal(res.headers['x-subdeck-format'], 'mihomo', `target=${value} 归一化`);
+  }
+}
+
+test('AC-02 /sub/<slug> 无 target 默认 mihomo，14 种 target 全部命中格式与 content-type', async () => {
+  const list = await instance.request('/api/aggregates');
+  assert.equal(list.status, 200, list.text);
+  const formats = list.body.formats;
+  assert.deepEqual(
+    formats.map((format) => format.id),
+    [
+      'json',
+      'stash',
+      'mihomo',
+      'surfboard',
+      'surge',
+      'surgemac',
+      'loon',
+      'egern',
+      'shadowrocket',
+      'quantumultx',
+      'singbox',
+      'v2ray',
+      'uri',
+      'default',
+    ],
+    '14 种订阅格式 id',
+  );
+  await assertAllFormats(formats);
+  expectTextError(
+    await publicGet('/sub/sub-open?target=not-a-format'),
+    400,
+    'Unsupported Format',
+    '未知格式',
+  );
+  expectNotFound(await publicGet('/sub/sub-token?target=json'), '未授权先 404');
+  expectNotFound(await publicGet('/sub/sub-disabled?target=json'), '停用先 404');
+});
+
+function decodeBase64Lines(text) {
+  return Buffer.from(text, 'base64')
+    .toString('utf8')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+function expectBase64UriBody(res, uris) {
+  assert.match(res.text, /^[A-Za-z0-9+/]+={0,2}$/, '严格 base64，无换行/前缀');
+  assert.equal(res.text.length % 4, 0, 'base64 长度');
+  assert.ok(!/\s/.test(res.text), 'base64 不得含空白');
+  assert.ok(!res.text.startsWith('data:'), '不得含 data URI 前缀');
+  assert.doesNotMatch(res.text, /^\s*proxies:/m, '不得是 Clash YAML');
+  const decoded = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(res.text, 'base64'));
+  const lines = decoded
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  assert.deepEqual(lines, uris, '节点 URI 原样返回（仅忽略空行）');
+  for (const line of lines) assert.match(line, /^(?:vless|hysteria2|vmess|ss|trojan|tuic):\/\//);
+  assert.ok(decoded.includes('node-vless') && decoded.includes('node-hy2'));
+  return lines;
+}
+
+async function expectShadowrocketAccess(etag) {
+  const cached = await publicGet('/sub/sub-open?target=shadowrocket', { ifNoneMatch: etag });
+  assert.equal(cached.status, 304, 'shadowrocket ETag/304');
+  expectNotFound(await publicGet('/sub/sub-token?target=shadowrocket'), 'shadowrocket 匿名');
+  expectNotFound(
+    await publicGet('/sub/sub-token?target=shadowrocket&token=wrong'),
+    'shadowrocket 错 token',
+  );
+  expectPublicContent(
+    await publicGet(`/sub/sub-token?target=shadowrocket&token=${encodeURIComponent(PUBLIC_TOKEN)}`),
+    'text/plain',
+    'shadowrocket 正确 token',
+  );
+  expectNotFound(await publicGet('/sub/sub-disabled?target=shadowrocket'), 'shadowrocket 停用');
+  stub.setBehavior({ kind: 'http-error', status: 500, pathPrefix: '/download/collection/' });
+  expectTextError(
+    await publicGet('/sub/sub-open?target=shadowrocket'),
+    502,
+    'Format Unavailable',
+    'shadowrocket 引擎失败',
+  );
+  stub.setBehavior(null);
+}
+
+test('AC-03 shadowrocket 输出 Base64 URI 列表，可解码且节点集合与 v2ray 一致', async () => {
+  const uris = [
+    'vless://11111111-2222-3333-4444-555555555555@example.test:443?encryption=none&security=reality&sni=example.test&fp=chrome&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=0123#node-vless',
+    'hysteria2://synthetic-pass@example.test:8443?sni=example.test&insecure=1#node-hy2',
+    'ss://YWVzLTEyOC1nY206c3ludGhldGljLXNlY3JldA==@example.test:8388#node-ss',
+  ];
+  stub.state.downloadBodies.V2Ray = Buffer.from(`${uris.join('\n')}\n`, 'utf8').toString('base64');
+  try {
+    stub.resetRequests();
+    const res = expectPublicContent(
+      await publicGet('/sub/sub-open?target=shadowrocket'),
+      'text/plain; charset=utf-8',
+      'shadowrocket',
+    );
+    assert.equal(res.headers['x-subdeck-format'], 'shadowrocket');
+    const request = stub.requestsFor('/download/collection/').at(-1);
+    assert.equal(
+      new URLSearchParams(request.search).get('target'),
+      'V2Ray',
+      'shadowrocket 映射引擎 V2Ray target',
+    );
+    const lines = expectBase64UriBody(res, uris);
+    const v2 = await publicGet('/sub/sub-open?target=v2ray');
+    assert.equal(v2.status, 200);
+    assert.deepEqual([...lines].sort(), decodeBase64Lines(v2.text).sort(), '节点集合与 v2ray 一致');
+    await expectShadowrocketAccess(res.headers.etag);
+  } finally {
+    delete stub.state.downloadBodies.V2Ray;
   }
 });
 

@@ -181,10 +181,11 @@ test('复制链接：懒创建隐藏聚合、幂等复用、格式选项与审�
     body: {},
   });
   assert.equal(first.status, 200, first.text);
-  assert.match(first.body.url, /\/sub\/sub-[a-z0-9]{8}\.yaml\?token=/);
+  assert.match(first.body.url, /\/sub\/sub-[a-z0-9]{8}\?token=/);
   assert.ok(first.body.url.includes(encodeURIComponent(TOKEN)));
   assert.equal(first.body.hasAccessToken, true);
   assert.ok(first.body.link.id > 0);
+  assert.equal(first.body.link.publicPath, `/sub/${first.body.link.slug}`);
   const hiddenRows = instance.query.all(
     'SELECT id, slug, hidden FROM aggregates WHERE kind = ? AND hidden = 1',
     ['substore'],
@@ -287,7 +288,7 @@ test('更新订阅：改名联动隐藏链接与体检数据，oneTimeLink 仅�
   });
   assert.equal(updated.status, 200, updated.text);
   assert.equal(updated.body.subscription.name, 'new-name');
-  assert.ok(updated.body.oneTimeLink.includes(`/sub/${linkSlug}.yaml?token=`));
+  assert.ok(updated.body.oneTimeLink.includes(`/sub/${linkSlug}?token=`));
   assert.ok(updated.body.oneTimeLink.includes(encodeURIComponent(NEW_TOKEN)));
   assert.ok(!JSON.stringify(updated.body.subscription).includes(NEW_TOKEN));
 

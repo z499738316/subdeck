@@ -88,7 +88,7 @@ function pushProxyGroups(lines, nodeNames) {
 }
 
 /*
- * 订阅聚合的公开输出是 Sub-Store 透传（`/sub/<slug>.yaml` 走 fetchAggregateFormat），
+ * 订阅聚合的公开输出是 Sub-Store 透传（`/sub/<slug>` 走 fetchAggregateFormat），
  * 本生成器只服务预览。资源直链停用后不再生成 rule-providers：订阅聚合没有
  * ruleIds 成员语义，预览中保持只有策略组与 MATCH，避免输出资源直链/资源 token。
  */
