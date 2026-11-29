@@ -12,6 +12,18 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
+### 2.6.2（2026-11-29）
+
+订阅格式整改：公开订阅统一为无后缀 `/sub/<slug>`，移除旧的 `/sub/<slug>.yaml`（已分发老链接会 404，用户已确认接受）；`?target=` 对全部客户端生效，Shadowrocket 改为 Base64 URI 列表，Surge/Surfboard 跳过 vless/REALITY 的行为在文档标注；订阅链接弹窗默认 Clash.Meta (mihomo)。无 DB schema/数据迁移、无新增运行时依赖，代码回滚即可恢复旧路由。
+
+- **公开订阅路由**：删除 `/sub/<slug>.yaml` 固定 mihomo 分支；`/sub/<slug>.yaml`（含 `.yml`、任意大小写、任意方法与 token）一律 404 `Not Found` + `no-store`，不重定向、不查库/引擎、不回显存在性；`/sub/<slug>` 无 target 仍默认 mihomo，14 种 `?target=` 全部按声明输出并带 `X-SubDeck-Format`；`/profile/<slug>.yaml`（整包配置）保留不变。
+- **链接生成点统一**：聚合 `publicPath`、隐藏订阅链接、profile 成员 `proxy-providers.url`、接入说明/AI 工具文案、订阅列表「打开」、设置「对外地址」预览、slug 迁移报告与性能统计模板全部改为 `/sub/<slug>`；订阅列表「打开」仅在订阅启用、链路可用且无访问密钥时显示。
+- **Shadowrocket 与 Surge/Surfboard**：`target=shadowrocket` 由 Clash YAML 改为引擎 `V2Ray` target 的 UTF-8 Base64 URI 列表（`text/plain; charset=utf-8`、`.txt`、描述「Base64 URI 列表」，节点集合与 `target=v2ray` 一致）；复核固定版本 Sub-Store 2.44.2 的 Surge/Surfboard producer 不支持 vless/REALITY，`docs/usage.md` 标注「转换会自动跳过 vless/REALITY 节点」，不改引擎。
+- **弹窗与复制**：代理订阅「链接订阅」弹窗默认格式改为 Clash.Meta (mihomo)，聚合「订阅链接」弹窗把 mihomo 置顶并标「默认」，两处均保留全部 14 种格式切换；切换格式清空旧结果，失败显示中文 Alert（不含 URL/token），停用/空格式/生成中有明确状态；受保护链接复制在剪贴板不可用时直接失败提示，不再经 textarea 兜底把含 token 的完整 URL 写入 DOM。
+- **文档与测试**：`docs/usage.md` 新增「客户端 ↔ URL（target）」15 行对照表并修正全文订阅示例，`README.md`、`docs/architecture.md`、AI 工具文案同步；新增 `.yaml/.yml` 404 矩阵、14 target 全通、Shadowrocket 严格 base64 解码与节点集合比对、链接生成点无后缀等测试，同步契约/characterization/性能基线；`gate:dev`、`gate:test`、`docs:check` 通过。
+- **不兼容变更（旧 → 新）**：`/sub/<slug>.yaml`（含 `?target=`、带 token）「固定返回 mihomo」→「一律 404，改用 `/sub/<slug>`」，外部已分发旧链接断流（用户已裁决）；聚合 API/列表/复制链接/profile provider 的 `publicPath`「`/sub/<slug>.yaml`」→「`/sub/<slug>`」；`target=shadowrocket`「Clash YAML」→「Base64 URI 列表（text/plain、`.txt`）」；代理订阅弹窗默认「Plain JSON」→「Clash.Meta (mihomo)」，聚合弹窗 mihomo 置顶并标「默认」；订阅列表「打开」「无条件显示 `.yaml`」→「`/sub/<slug>`，受保护/停用/无链接不渲染」；访问日志/性能统计模板 `/sub/:slug.yaml` → 历史行归 `/sub/:slug`（历史日志原样保留）。
+- **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.js` 兜底、README 统一为 2.6.2；`/health` 返回 `{"status":"ok","version":"2.6.2"}`，MCP `serverInfo.version` 同步。
+
 ### 2.6.1（2026-11-29）
 
 用户可见的界面批次：壳层改为「左菜单卡 + 右内容框」整体居中并移除会话标签栏；全站启用新的 subdeck logo/favicon 与渐变字；修复 AI 聚合「添加目标」长列表无法滚动、编辑器页头与内容框不等宽、弹窗底栏按钮一大一小。无 API、公开链接、路由、数据 schema 或数据迁移变化，客户端无需改动。
