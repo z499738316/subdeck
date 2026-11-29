@@ -129,7 +129,7 @@ export default function SettingsPage() {
   return (
     <div
       data-testid="page-settings"
-      className="flex flex-col gap-3 min-[1200px]:h-[calc(100dvh-var(--layout-sticky-top)-var(--layout-shell-body-top)-var(--layout-footer)-2*var(--space-8))] min-[1200px]:overflow-hidden"
+      className="flex flex-col gap-3 min-[1200px]:flex-1 min-[1200px]:min-h-0 min-[1200px]:overflow-hidden"
     >
       <div className="shrink-0">
         <PageHero

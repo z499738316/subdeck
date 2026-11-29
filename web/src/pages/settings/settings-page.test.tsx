@@ -117,7 +117,13 @@ describe('设置页双栏滚动', () => {
     expect(screen.getByTestId('settings-workspace').className).toContain(
       'min-[1200px]:grid-cols-[240px_minmax(0,1fr)]',
     );
-    expect(screen.getByTestId('page-settings').className).toContain('min-[1200px]:overflow-hidden');
+    // 2.6.3：设置页由页面容器 flex 撑满固定内容框，不再自算 100dvh 高度。
+    const pageClass = screen.getByTestId('page-settings').className;
+    expect(pageClass).toContain('min-[1200px]:flex-1');
+    expect(pageClass).toContain('min-[1200px]:min-h-0');
+    expect(pageClass).toContain('min-[1200px]:overflow-hidden');
+    expect(pageClass).not.toContain('100dvh');
+    expect(pageClass).not.toContain('--layout-sticky-top');
   });
 });
 

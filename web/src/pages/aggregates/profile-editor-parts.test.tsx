@@ -38,7 +38,7 @@ describe('整包固定保存条 portal', () => {
     expect(bar.className).toContain('fixed');
     expect(bar.className).toContain('z-[var(--z-sticky)]');
     expect(bar.className).toContain(
-      'bottom-[calc(var(--layout-bottomnav)+var(--layout-footer-mobile)+env(safe-area-inset-bottom))]',
+      'bottom-[calc(var(--layout-bottomnav)+var(--layout-footer-mobile-max)+env(safe-area-inset-bottom))]',
     );
     expect(bar.className).toContain(
       'lg:bottom-[calc(var(--layout-footer)+env(safe-area-inset-bottom))]',

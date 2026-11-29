@@ -12,14 +12,15 @@ import {
 } from '../helpers/e2e-helpers';
 
 /*
- * 2.6.1 壳层 v4（居中双栏 + 无会话标签条）：
+ * 2.6.1/2.6.3 壳层 v4（居中双栏 + 固定内容框 + 无会话标签条）：
  * - 浮动菜单卡（260 可收起 / 76 rail）+ 内容列作为一个整体水平居中：body-max =
  *   inset×2 + 卡宽 + gap 12 + 内容最大宽（1920 / 1736 / 编辑器 2080）；
- * - 菜单卡由 fixed 改为 body 内 sticky：top = 顶栏 64 + body-top 16 = 80；
- *   高 = 100dvh − 64 − 16 − 48 − 16，底边距固定页脚 16；
- * - 顶栏/页脚通栏玻璃背景 + 内部 sd-shell-frame，与 body 同宽同 inset；
+ * - 固定壳：壳根 100dvh + overflow hidden；菜单卡为 body 行内卡（top 80、
+ *   高 = 100dvh − 64 − 16 − 48 − 16），不再依赖 sticky/页面滚动；
+ * - 顶栏/页脚通栏玻璃背景 + 内部 sd-shell-frame，与 body 同宽同 inset；页脚为壳层末行；
+ * - 内容框 overflow hidden + 内部唯一纵向滚动容器；
  * - 无会话标签条（无 shell-tabbar / tablist / tab pill），内容顶到顶栏下 16；
- * - 1440 页脚 fixed 48 通栏，层级 15 < 菜单卡 20。
+ * - 1440 页脚 48 通栏，层级 15 < 菜单卡 20。
  * 除整包编辑器保存条外只读页面；夹具使用临时 DATA_DIR，afterAll 清理，不写生产数据。
  */
 
@@ -116,7 +117,7 @@ async function expectNoTabs(page: Page): Promise<void> {
   await expect(page.locator('[data-testid^="action-close-tab-"]')).toHaveCount(0);
 }
 
-test('1440×900 展开：菜单卡 sticky 260、顶栏通栏 frame、品牌同左缘 24', async ({ page }) => {
+test('1440×900 展开：菜单卡固定行内 260、顶栏通栏 frame、品牌同左缘 24', async ({ page }) => {
   await openApp(page, '#/');
   expect(await sidebarWidth(page)).toBeCloseTo(260, 0);
   const sidebar = page.getByTestId('shell-sidebar');
@@ -126,9 +127,9 @@ test('1440×900 展开：菜单卡 sticky 260、顶栏通栏 frame、品牌同�
   }
   await expect(page.getByTestId('sidebar-resources')).toHaveAttribute('aria-current', 'page');
 
-  // 2.6.1：卡 left 24 / top 80（顶栏 64 + 16）/ height 756 / bottom 836；body 内 sticky。
+  // 2.6.3：卡 left 24 / top 80（顶栏 64 + 16）/ height 756 / bottom 836；固定壳层行内卡（非 sticky）。
   const box = await sidebarBox(page);
-  expect(box.position).toBe('sticky');
+  expect(box.position).toBe('static');
   expect(box.left).toBeCloseTo(24, 0);
   expect(box.top).toBeCloseTo(80, 0);
   expect(box.height).toBeCloseTo(756, 0);
@@ -183,7 +184,8 @@ test('1440×900 展开：居中 body / 内容左 296 / 无会话标签条 / 收�
   expect(frame.borderLeft).toBeCloseTo(1, 1);
   expect(frame.paddingLeft, '内容首行/左缘仍 16').toBeCloseTo(15, 1);
   expect(frame.blur).toContain('blur(18px)');
-  expect(frame.overflow).toBe('visible');
+  expect(frame.overflow).toBe('hidden');
+  expect(frame.scrollerCount, '框内唯一纵向滚动容器').toBe(1);
   expect(frame.contentLeft, '内容左 312').toBeCloseTo(312, 0);
   expect(frame.contentRight, '内容右 1400').toBeCloseTo(1400, 0);
   expect(frame.contentTop, '内容顶 96（80+16）').toBeCloseTo(96, 0);
@@ -209,7 +211,7 @@ test('1024×900：强制 rail 76，折叠按钮不显示，内容左 104', async
   await expect(page.getByTestId('sidebar-collapse')).toBeHidden();
   expect(await contentLeft(page)).toBeCloseTo(104, 0);
   const box = await sidebarBox(page);
-  expect(box.position).toBe('sticky');
+  expect(box.position).toBe('static');
   expect(box.left).toBeCloseTo(16, 0);
   expect(box.top).toBeCloseTo(80, 0);
   expect(box.bottom).toBeCloseTo(836, 0);
@@ -240,7 +242,8 @@ test('2560×1200 宽屏：body 320–2240（1920）居中，菜单 344，内容 
   expect(2560 - content.right, '内容右留白 = 菜单卡左缘').toBeCloseTo(box.left, 0);
   const grid = await page.getByTestId('resources-grid').boundingBox();
   expect(grid?.x ?? -1, '卡片区左 632').toBeCloseTo(632, 0);
-  expect((grid?.x ?? 0) + (grid?.width ?? 0), '卡片区右 2200').toBeCloseTo(2200, 0);
+  // 2.6.3：正文盒右缘 = 框内容内缘 2200 − scrollbar-gutter 10px（稳定的经典滚动条槽）。
+  expect((grid?.x ?? 0) + (grid?.width ?? 0), '卡片区右 2190').toBeCloseTo(2190, 0);
   const frame = await readContentFrame(page);
   expect(frame.contentLeft, '框内容内缘左 632').toBeCloseTo(632, 0);
   expect(frame.contentRight, '框内容内缘右 2200').toBeCloseTo(2200, 0);
@@ -308,7 +311,9 @@ test('无会话标签条：直接 URL 打开页面、无 tablist/tab pill，URL 
   }
 });
 
-test('390×844：移动顶栏 64 + body-top 16 + 底栏 64 + 静态页脚 56，无横向溢出', async ({ page }) => {
+test('390×844：移动顶栏 64 + body-top 16 + 常驻页脚 56 + 底栏 64，框内唯一滚动', async ({
+  page,
+}) => {
   await loginApi(page.request);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(themeInitScript('dark'));
@@ -323,16 +328,21 @@ test('390×844：移动顶栏 64 + body-top 16 + 底栏 64 + 静态页脚 56，�
   const metrics = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
     clientWidth: document.documentElement.clientWidth,
+    scrollHeight: document.documentElement.scrollHeight,
+    innerHeight: window.innerHeight,
   }));
   expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
+  expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.innerHeight + 1);
   expect(await contentLeft(page)).toBeCloseTo(0, 0);
   const body = await bodyBox(page);
   expect(body.paddingLeft, '390 body 无水平 padding').toBe('0px');
   const content = await contentBox(page);
   expect(content.top, '内容顶 80（顶栏 64 + body-top 16）').toBeCloseTo(80, 0);
-  // 2.6.6：移动端框 8–382，内容内缘仍从 16 开始（8 margin + 1 border + 7 padding）。
+  // 2.6.3：移动端框 8–382，内容内缘仍从 16 开始（8 margin + 1 border + 7 padding）；框内唯一滚动。
   const frame = await readContentFrame(page);
   expect(frame.count).toBe(1);
+  expect(frame.overflow).toBe('hidden');
+  expect(frame.scrollerCount).toBe(1);
   expect(frame.left, '框左 8').toBeCloseTo(8, 0);
   expect(frame.right, '框右 382').toBeCloseTo(382, 0);
   expect(frame.top, '框顶 80').toBeCloseTo(80, 0);
@@ -344,7 +354,7 @@ test('390×844：移动顶栏 64 + body-top 16 + 底栏 64 + 静态页脚 56，�
   expect(frame.sidebarTop, '390 无菜单卡').toBeNull();
 });
 
-test('桌面页脚：fixed 48 通栏、内部 frame 与 body 同 inset，层级 15 < 菜单卡 20', async ({
+test('桌面页脚：壳层静态末行 48 通栏、内部 frame 与 body 同 inset，层级 15 < 菜单卡 20', async ({
   page,
 }) => {
   await openApp(page, '#/');
@@ -360,7 +370,8 @@ test('桌面页脚：fixed 48 通栏、内部 frame 与 body 同 inset，层级 
       z: Number(style.zIndex),
     };
   });
-  expect(footer.position).toBe('fixed');
+  // 2.6.3：页脚是固定壳层末行（静态定位），视觉位置不变。
+  expect(footer.position).toBe('static');
   expect(footer.height).toBeCloseTo(48, 0);
   expect(footer.bottom).toBeCloseTo(900, 0);
   expect(footer.left, '页脚通栏从 0 开始').toBeCloseTo(0, 0);

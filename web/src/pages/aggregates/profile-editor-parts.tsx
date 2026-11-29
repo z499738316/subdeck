@@ -315,7 +315,7 @@ export function ProfileEditorGrid({
 /**
  * 整包固定保存条（01 AC-F3 · 02-ui §2）：portal 到 document.body，脱离
  * `.sd-page-enter` 入场动画的 transform 包含块，动画期间与结束后都相对视口定位；
- * 底边贴页脚上沿（<900 再让出底部导航），层级保持 --z-sticky(10)。
+ * 底边贴页脚上沿（<900 再让出底部导航，并按常驻页脚上限 72 预留），层级保持 --z-sticky(10)。
  */
 export function ProfileEditorFooter({
   draft,
@@ -334,7 +334,7 @@ export function ProfileEditorFooter({
   return createPortal(
     <div
       data-testid="profile-save-bar"
-      className="fixed inset-x-0 bottom-[calc(var(--layout-bottomnav)+var(--layout-footer-mobile)+env(safe-area-inset-bottom))] z-[var(--z-sticky)] min-h-[72px] border-t border-border-soft bg-surface px-4 py-2 lg:bottom-[calc(var(--layout-footer)+env(safe-area-inset-bottom))] lg:left-[var(--layout-shell-content-left)] lg:right-[var(--layout-shell-content-right)] lg:min-h-16"
+      className="fixed inset-x-0 bottom-[calc(var(--layout-bottomnav)+var(--layout-footer-mobile-max)+env(safe-area-inset-bottom))] z-[var(--z-sticky)] min-h-[72px] border-t border-border-soft bg-surface px-4 py-2 lg:bottom-[calc(var(--layout-footer)+env(safe-area-inset-bottom))] lg:left-[var(--layout-shell-content-left)] lg:right-[var(--layout-shell-content-right)] lg:min-h-16"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-meta text-muted">

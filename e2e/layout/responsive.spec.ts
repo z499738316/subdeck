@@ -134,14 +134,20 @@ async function assertMobileShell(page: Page): Promise<void> {
     .getByTestId('shell-content')
     .evaluate((element) => getComputedStyle(element).paddingBottom);
   expect(Number.parseFloat(shellPaddingBottom), '移动内容区不重复底栏留白').toBeLessThanOrEqual(1);
-  // 2.6.6：内容框可见，8 外留 + 1 边框 + 7 内边距，内容仍从 16 开始。
+  // 2.6.6/2.6.3：内容框可见，8 外留 + 1 边框 + 7 内边距，内容仍从 16 开始；框内唯一滚动。
   const frame = await readContentFrame(page);
   expect(frame.count, '移动内容框唯一').toBe(1);
-  expect(frame.overflow, '框不裁剪内容').toBe('visible');
+  expect(frame.overflow, '框裁圆角').toBe('hidden');
+  expect(frame.scrollerCount, '框内唯一纵向滚动容器').toBe(1);
+  expect(frame.scrollerOverflowY).toBe('auto');
   expect(frame.left, '390 框左 8').toBeCloseTo(8, 0);
   expect(frame.right, '390 框右 = 视口 - 8').toBeCloseTo(frame.clientWidth - 8, 0);
   expect(frame.contentLeft, '390 内容左 16').toBeCloseTo(16, 0);
   expect(frame.contentRight, '390 内容右 374').toBeCloseTo(frame.clientWidth - 16, 0);
+  expect(frame.outerScrollHeight, '外层无纵向滚动').toBeLessThanOrEqual(
+    frame.outerClientHeight + 1,
+  );
+  expect(frame.windowScrollY).toBe(0);
   // F-A 补充：移动底栏按真实路由高亮，当前一级项恰好 1 个 aria-current="page"。
   await expect(mobileNav.locator('a[aria-current="page"]'), '移动底栏应恰好 1 项高亮').toHaveCount(
     1,
@@ -156,13 +162,17 @@ async function assertDesktopShell(page: Page): Promise<void> {
     .first()
     .evaluate((element) => element.getBoundingClientRect().width);
   expect(asideWidth, '900 断点应显示 76px 图标轨').toBeCloseTo(76, 0);
-  // 2.6.6：内容框与菜单卡同顶（80），内容内缘左 120。
+  // 2.6.6/2.6.3：内容框与菜单卡同顶（80），内容内缘左 120；框内唯一滚动。
   const frame = await readContentFrame(page);
   expect(frame.count, '桌面临近断点的内容框唯一').toBe(1);
-  expect(frame.overflow).toBe('visible');
+  expect(frame.overflow).toBe('hidden');
+  expect(frame.scrollerCount, '框内唯一纵向滚动容器').toBe(1);
   expect(frame.left, '900 框左 104').toBeCloseTo(104, 0);
   expect(frame.contentLeft, '900 内容左 120').toBeCloseTo(120, 0);
   expect(Math.abs((frame.sidebarTop ?? 0) - frame.top), '框顶 = 菜单卡顶').toBeLessThanOrEqual(1);
+  expect(frame.outerScrollHeight, '外层无纵向滚动').toBeLessThanOrEqual(
+    frame.outerClientHeight + 1,
+  );
 }
 
 async function assertLogsRegion(page: Page, width: number): Promise<void> {

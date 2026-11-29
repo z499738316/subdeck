@@ -8,15 +8,16 @@ import {
   expectNoPageOverflow,
   gotoHash,
   loginApi,
+  readContentFrame,
   themeInitScript,
   uniqueSuffix,
 } from '../helpers/e2e-helpers';
 
 /*
- * 2.6.0 布局回归（替换旧固定卡高/固定移动页脚/1024 设置双栏契约）：
+ * 2.6.0/2.6.3 布局回归（固定壳 + 固定内容框）：
  * - 资源卡：自动高度 + 最小高 260/280，同行等高；390 单列、720+ 双列、1200+ 三列；
- * - 页脚：≥900 fixed 48 通栏，内部 sd-shell-frame 与居中 body 同 inset；<900 内容末尾静态块（最小高 56）；
- * - 设置：≥1200 双栏（导航 240）+ 右栏独立滚动；<1200 单列页面滚动，分区导航不吸顶；
+ * - 页脚：≥900 壳层末行 48 通栏（static，视觉贴底）；<900 常驻底栏上方 static 56–72；
+ * - 设置：≥1200 双栏（导航 240）+ 右栏独立滚动（框自身不滚）；<1200 框内唯一滚动，分区导航不吸顶；
  * - 备案号超长单行省略且 title/aria-label 保留全文。
  * 只使用临时 DATA_DIR 与 R5-T- 前缀夹具；备案号写占位文本并在 afterAll 还原。
  */
@@ -231,7 +232,9 @@ test('1024 两列 / 390 单列：最小高 280/260 且无横向溢出', async ({
   await expectNoPageOverflow(page);
 });
 
-test('≥900 桌面页脚：fixed 48 通栏、内层 frame 同 body inset、层级低于菜单卡', async ({ page }) => {
+test('≥900 桌面页脚：壳层静态末行 48 通栏、内层 frame 同 body inset、层级低于菜单卡', async ({
+  page,
+}) => {
   await openList(page, { width: 1440, height: 900 }, 'dark');
   const footer = await page.getByTestId('shell-footer').evaluate((element) => {
     const rect = element.getBoundingClientRect();
@@ -246,7 +249,8 @@ test('≥900 桌面页脚：fixed 48 通栏、内层 frame 同 body inset、层�
   });
   const sidebar = await page.getByTestId('shell-sidebar').boundingBox();
   expect(sidebar?.width ?? 0, '桌面侧栏 260').toBeCloseTo(260, 0);
-  expect(footer.position).toBe('fixed');
+  // 2.6.3：页脚是固定壳层末行（静态定位），视觉位置不变。
+  expect(footer.position).toBe('static');
   expect(footer.height).toBeCloseTo(48, 0);
   expect(footer.bottom).toBeCloseTo(900, 0);
   expect(footer.right).toBeCloseTo(1440, 0);
@@ -270,14 +274,14 @@ test('≥900 桌面页脚：fixed 48 通栏、内层 frame 同 body inset、层�
   expect((police?.x ?? 0) + (police?.width ?? 0), '最右备案链接右缘 1416').toBeCloseTo(1416, 0);
 });
 
-test('<900 页脚：内容末尾静态块（最小高 56），滚到底时位于底栏上方', async ({ page }) => {
+test('<900 页脚：常驻静态 56–72，位于底栏上方且框底距页脚顶 8', async ({ page }) => {
   await openList(page, { width: 390, height: 844 });
-  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   const metrics = await page.getByTestId('shell-footer').evaluate((element) => {
     const rect = element.getBoundingClientRect();
     return {
       position: getComputedStyle(element).position,
       height: rect.height,
+      top: rect.top,
       bottom: rect.bottom,
     };
   });
@@ -286,6 +290,15 @@ test('<900 页脚：内容末尾静态块（最小高 56），滚到底时位于
   expect(metrics.height).toBeLessThanOrEqual(72);
   const nav = await page.locator('nav[aria-label="移动主导航"]').boundingBox();
   expect(metrics.bottom).toBeLessThanOrEqual((nav?.y ?? 844) + 1);
+  const frame = await readContentFrame(page);
+  expect(frame.bottom, '框底 = 页脚顶 − 8').toBeCloseTo(metrics.top - 8, 0);
+  const outer = await page.evaluate(() => ({
+    scrollHeight: document.documentElement.scrollHeight,
+    innerHeight: window.innerHeight,
+    scrollY: window.scrollY,
+  }));
+  expect(outer.scrollHeight).toBeLessThanOrEqual(outer.innerHeight + 1);
+  expect(outer.scrollY).toBe(0);
 });
 
 test('页脚备案号：完整 title/aria-label，超长单行省略', async ({ page }) => {
@@ -303,7 +316,7 @@ test('页脚备案号：完整 title/aria-label，超长单行省略', async ({ 
   await expect(page.getByTestId('shell-footer').getByTestId('brand-wordmark')).toBeVisible();
 });
 
-test('设置 ≥1200：240 双栏、右栏独立滚动、切换分区只回顶右栏', async ({ page }) => {
+test('设置 ≥1200：240 双栏、仅右栏独立滚动、切换分区只回顶右栏', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginApi(page.request);
   await page.addInitScript(themeInitScript('light'));
@@ -320,10 +333,18 @@ test('设置 ≥1200：240 双栏、右栏独立滚动、切换分区只回顶�
   await page.getByTestId('settings-nav').getByRole('button', { name: /通知/ }).click();
   await expect(page).toHaveURL(/section=notify/);
   expect(await pane.evaluate((element) => element.scrollTop)).toBe(0);
+  // 2.6.3：框自身不滚，只有 settings-pane 一条整页级纵向滚动。
+  const frameMetrics = await page.evaluate(() => {
+    const scroller = document.querySelector<HTMLElement>('[data-testid="shell-content-scroll"]');
+    return { scrollHeight: scroller?.scrollHeight ?? 0, clientHeight: scroller?.clientHeight ?? 0 };
+  });
+  expect(frameMetrics.scrollHeight, '设置 ≥1200 框自身不滚').toBeLessThanOrEqual(
+    frameMetrics.clientHeight + 1,
+  );
   await expectNoPageOverflow(page);
 });
 
-test('设置 <1200：单列页面滚动、分区导航不吸顶', async ({ page }) => {
+test('设置 <1200：框内唯一滚动、分区导航不吸顶', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
   await loginApi(page.request);
   await page.addInitScript(themeInitScript('light'));
@@ -335,16 +356,26 @@ test('设置 <1200：单列页面滚动、分区导航不吸顶', async ({ page 
   expect(navPosition).toBe('static');
   const nav = await page.getByTestId('settings-nav').boundingBox();
   expect(nav?.width ?? 0).toBeGreaterThan(700);
-  const scrollable = await page.evaluate(
-    () => document.documentElement.scrollHeight > window.innerHeight,
-  );
-  expect(scrollable).toBe(true);
+  const metrics = await page.evaluate(() => {
+    const scroller = document.querySelector<HTMLElement>('[data-testid="shell-content-scroll"]');
+    return {
+      scrollable: (scroller?.scrollHeight ?? 0) > (scroller?.clientHeight ?? 0) + 1,
+      outerScroll: document.documentElement.scrollHeight - document.documentElement.clientHeight,
+      windowScrollY: window.scrollY,
+    };
+  });
+  expect(metrics.scrollable, '设置 <1200 由框内滚动承载').toBe(true);
+  expect(metrics.outerScroll).toBeLessThanOrEqual(1);
+  expect(metrics.windowScrollY).toBe(0);
   await expectNoPageOverflow(page);
 });
 
-test('弹窗遮罩覆盖页脚；页脚不遮挡内容滚动到底', async ({ page }) => {
+test('弹窗遮罩覆盖视口；长列表滚到底最后一行在页脚上方', async ({ page }) => {
   await openList(page, { width: 1440, height: 900 });
-  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await page.evaluate(() => {
+    const scroller = document.querySelector<HTMLElement>('[data-testid="shell-content-scroll"]');
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+  });
   const footerTop = (await page.getByTestId('shell-footer').boundingBox())?.y ?? 0;
   const lastCard = await page.locator(CARD_SELECTOR).last().boundingBox();
   expect((lastCard?.y ?? 0) + (lastCard?.height ?? 0)).toBeLessThanOrEqual(footerTop - 8);

@@ -113,7 +113,7 @@ export function SectionNav({
       className={cn(
         'sd-scroll-x flex items-stretch gap-1 border-b border-border-soft',
         navLayoutClass(layout),
-        sticky && 'sticky top-[var(--layout-sticky-top)] z-[var(--z-sticky)] bg-surface py-2',
+        sticky && 'sticky top-0 z-[var(--z-sticky)] bg-surface py-2',
         className,
       )}
     >

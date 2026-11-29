@@ -613,73 +613,117 @@ describe('UI 整改静态契约（CSS P1/P2 与特效）', () => {
   });
 });
 
+/** 2.6.3 壳层基础几何 token 列表与旧 sticky 偏移删除。 */
+function expectShellLayoutTokens(): void {
+  expectAll(tokensCss, [
+    '--layout-sidebar: 260px;',
+    '--layout-rail: 76px;',
+    '--layout-appbar: 64px;',
+    '--layout-bottomnav: 64px;',
+    '--layout-footer: 48px;',
+    '--layout-footer-mobile: 56px;',
+    '--layout-footer-mobile-max: 72px;',
+    '--layout-content-max: 1600px;',
+    '--layout-editor-max: 1760px;',
+    '--layout-prose: 820px;',
+    '--layout-shell-inset: 0px;',
+    '--layout-shell-gap: 0px;',
+    '--layout-shell-width: 0px;',
+    '--layout-shell-body-top: 16px;',
+    '--layout-shell-body-max: calc(',
+    '--layout-shell-content-left: max(',
+    '--layout-shell-content-right: max(',
+    '--layout-nav-item: 56px;',
+    '--layout-nav-icon: 34px;',
+    '--layout-brand-pill: 44px;',
+    '--layout-brand-pill-mobile: 36px;',
+    '--layout-auth-card: 440px;',
+    '--layout-auth-card-setup: 480px;',
+    '--layout-auth-halo: 760px;',
+  ]);
+  // 2.6.3：子页 sticky 头相对框内滚动容器 top 0，旧视口偏移 token 删除。
+  expect(tokensCss).not.toContain('--layout-sticky-top');
+  expect(tokensCss.slice(tokensCss.indexOf('--toast-offset'))).toContain(
+    'var(--layout-footer-mobile-max)',
+  );
+}
+
+/** 旧会话标签条/壳层组合 token 不得回流；body-max/编辑器宽度公式仍在。 */
+function expectShellWidthTokens(): void {
+  for (const removed of [
+    '--layout-tabbar',
+    '--layout-tabs-pill',
+    '--z-tabs',
+    '--layout-shell:',
+    '--layout-shell-top',
+    '--layout-shell-bottom',
+    '--layout-shell-radius',
+    '--layout-shell-pad',
+  ]) {
+    expect(tokensCss, removed).not.toContain(removed);
+  }
+  // body-max = inset×2 + width + gap + 内容最大宽；编辑器路由改用 editor-max。
+  expect(tokensCss).toContain(
+    'var(--layout-shell-inset) * 2 + var(--layout-shell-width) + var(--layout-shell-gap) +\n      var(--layout-content-max)',
+  );
+  expect(tokensCss).toContain(":root[data-shell-editor='true']");
+  expect(tokensCss).toContain('var(--layout-editor-max)');
+  const desktop = tokensCss.slice(tokensCss.indexOf('@media (width >= 900px)'));
+  expect(desktop).toContain('--layout-shell-inset: 16px;');
+  expect(desktop).toContain('--layout-shell-gap: 12px;');
+  expect(desktop).toContain('--layout-shell-width: var(--layout-rail);');
+  expect(desktop).not.toContain('--layout-tabbar');
+  // ≥1200 默认展开 260、data-sidebar=rail 收起 76。
+  expect(tokensCss).toContain('--layout-shell-width: var(--layout-sidebar);');
+  expect(tokensCss).toContain(":root[data-sidebar='rail']");
+}
+
 describe('2.6.1 壳与卡片几何 v4（居中双栏，无会话标签条）', () => {
-  it('壳层：卡宽 260/76、inset 16/24、gap 12、body-top 16、body-max 与 sticky-top 公式', () => {
-    expectAll(tokensCss, [
-      '--layout-sidebar: 260px;',
-      '--layout-rail: 76px;',
-      '--layout-appbar: 64px;',
-      '--layout-bottomnav: 64px;',
-      '--layout-footer: 48px;',
-      '--layout-footer-mobile: 56px;',
-      '--layout-content-max: 1600px;',
-      '--layout-editor-max: 1760px;',
-      '--layout-prose: 820px;',
-      '--layout-shell-inset: 0px;',
-      '--layout-shell-gap: 0px;',
-      '--layout-shell-width: 0px;',
-      '--layout-shell-body-top: 16px;',
-      '--layout-shell-body-max: calc(',
-      '--layout-sticky-top: calc(var(--layout-appbar) + env(safe-area-inset-top));',
-      '--layout-shell-content-left: max(',
-      '--layout-shell-content-right: max(',
-      '--layout-nav-item: 56px;',
-      '--layout-nav-icon: 34px;',
-      '--layout-brand-pill: 44px;',
-      '--layout-brand-pill-mobile: 36px;',
-      '--layout-auth-card: 440px;',
-      '--layout-auth-card-setup: 480px;',
-      '--layout-auth-halo: 760px;',
-    ]);
-    // 会话标签条与旧壳层组合 token 已删除，不得回流。
-    for (const removed of [
-      '--layout-tabbar',
-      '--layout-tabs-pill',
-      '--z-tabs',
-      '--layout-shell:',
-      '--layout-shell-top',
-      '--layout-shell-bottom',
-      '--layout-shell-radius',
-      '--layout-shell-pad',
-    ]) {
-      expect(tokensCss, removed).not.toContain(removed);
-    }
-    // body-max = inset×2 + width + gap + 内容最大宽；编辑器路由改用 editor-max。
-    expect(tokensCss).toContain(
-      'var(--layout-shell-inset) * 2 + var(--layout-shell-width) + var(--layout-shell-gap) +\n      var(--layout-content-max)',
-    );
-    expect(tokensCss).toContain(":root[data-shell-editor='true']");
-    expect(tokensCss).toContain('var(--layout-editor-max)');
-    const desktop = tokensCss.slice(tokensCss.indexOf('@media (width >= 900px)'));
-    expect(desktop).toContain('--layout-shell-inset: 16px;');
-    expect(desktop).toContain('--layout-shell-gap: 12px;');
-    expect(desktop).toContain('--layout-shell-width: var(--layout-rail);');
-    expect(desktop).not.toContain('--layout-tabbar');
-    // ≥1200 默认展开 260、data-sidebar=rail 收起 76。
-    expect(tokensCss).toContain('--layout-shell-width: var(--layout-sidebar);');
-    expect(tokensCss).toContain(":root[data-sidebar='rail']");
+  it('壳层：卡宽 260/76、inset 16/24、gap 12、body-top 16、body-max 与移动页脚上限', () => {
+    expectShellLayoutTokens();
+    expectShellWidthTokens();
   });
 });
 
-describe('2.6.1 壳层 CSS v4（居中 body/frame、sticky 菜单卡、容器查询 290）', () => {
-  it('壳层 CSS：居中 body/frame，菜单卡 body 内 sticky，事实区容器查询 290', () => {
+describe('2.6.1 壳层 CSS v4（居中 body/frame、固定内容框、容器查询 290）', () => {
+  it('壳层 CSS：居中 body/frame，菜单卡固定行内，内容框裁剪 + 唯一内部滚动容器', () => {
     expect(sceneCss).toContain('.sd-shell-body');
     expect(sceneCss).toContain('.sd-shell-frame');
+    const body = sceneCss.slice(
+      sceneCss.indexOf('.sd-shell-body'),
+      sceneCss.indexOf('.sd-shell-frame'),
+    );
+    expect(body).toContain('flex: 1 1 auto;');
+    expect(body).toContain('min-height: 0;');
     const card = sceneCss.slice(sceneCss.indexOf('.sd-shell-card'));
-    expect(card).toContain('position: sticky;');
-    expect(card).toContain('top: calc(var(--layout-appbar) + var(--layout-shell-body-top));');
-    expect(card).toContain('align-self: flex-start;');
+    // 2.6.3：固定壳层行内卡，不再依赖 sticky；高度公式保留。
+    expect(card).not.toContain('position: sticky;');
     expect(card).not.toContain('position: fixed;');
+    expect(card).toContain('align-self: flex-start;');
+    expect(card).toContain(
+      '100dvh - var(--layout-appbar) - var(--layout-shell-body-top) - var(--layout-footer) -',
+    );
+    const frame = sceneCss.slice(
+      sceneCss.indexOf('.sd-shell-content-frame {'),
+      sceneCss.indexOf('.sd-shell-scroll {'),
+    );
+    expect(frame).toContain('min-height: 0;');
+    expect(frame).toContain('overflow: hidden;');
+    expect(sceneCss).toContain('.sd-shell-scroll {');
+    expect(sceneCss).toContain('overflow-y: auto;');
+    expect(sceneCss).toContain('overflow-x: hidden;');
+    expect(sceneCss).toContain('overscroll-behavior: contain;');
+    expect(sceneCss).toContain('scrollbar-gutter: stable;');
+    expect(sceneCss).toContain(
+      'scroll-padding-block-start: calc(var(--layout-appbar) + var(--space-2));',
+    );
+    expect(sceneCss).toContain('margin-inline: calc(-1 * var(--space-1));');
+    expect(sceneCss).toContain('padding-inline: var(--space-1);');
+    expect(sceneCss).toContain('.sd-shell-scroll > .sd-page-enter {');
+    expect(sceneCss).toContain('min-height: 100%;');
+    // 不隐藏滚动条；焦点环画在框外缘。
+    expect(sceneCss).not.toContain('scrollbar-width: none');
+    expect(globalsCss).toContain("main:focus-visible > [data-testid='shell-content-frame']");
     expect(sceneCss).toContain('@container (width >= 290px)');
     expect(sceneCss).not.toContain('@container (width >= 300px)');
   });
@@ -820,14 +864,16 @@ describe('2.6.6 内容列框（与菜单卡同卡）', () => {
   });
 });
 
-describe('2.6.6 内容列框几何与玻璃降级', () => {
-  it('frame 几何/材质齐全，且不裁剪、不产生内部滚动、不新增定位', () => {
+describe('2.6.6/2.6.3 内容列框几何与玻璃降级', () => {
+  it('frame 几何/材质齐全：固定高度、裁圆角、不产生定位/变换', () => {
     const block = sceneBlockOf('.sd-shell-content-frame');
     expectAll(block, [
       'display: flex;',
       'flex-direction: column;',
       'flex: 1 1 auto;',
       'min-width: 0;',
+      'min-height: 0;',
+      'overflow: hidden;',
       'margin-bottom: var(--layout-gutter);',
       'border: 1px solid var(--sd-content-border);',
       'border-radius: var(--sd-content-radius);',
@@ -835,11 +881,13 @@ describe('2.6.6 内容列框几何与玻璃降级', () => {
       'box-shadow: var(--sd-content-shadow);',
       'backdrop-filter: blur(var(--sd-shell-blur));',
     ]);
-    expect(block).not.toMatch(/overflow|clip|contain|position\s*:|z-index|transform/i);
+    expect(block).not.toMatch(/position\s*:|z-index|transform|contain:/i);
     // React 只给 max-w 类，宽度靠 flex stretch；不得出现 w-full/mx-auto 导致移动横滚。
     const shell = readWeb('src/app/app-shell.tsx');
     expect(shell).toContain('data-testid="shell-content-frame"');
     expect(shell).toContain('sd-shell-content-frame');
+    expect(shell).toContain('data-testid="shell-content-scroll"');
+    expect(shell).toContain('sd-shell-scroll');
     expect(shell).toContain('max-w-[var(--layout-content-max)]');
     expect(shell).toContain('max-w-[var(--layout-editor-max)]');
     expect(shell).not.toContain('sd-page-gutter');

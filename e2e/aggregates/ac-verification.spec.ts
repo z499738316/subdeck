@@ -406,10 +406,11 @@ test('G4（P1）计量：1440 跨行极差，390 首张完整', async ({ page })
   // 上移到固定页脚上方约 21px，属 01 AC-02 / 02 §2.1 预期的壳层几何，不再要求整行下移。
   // 回归口径改为：第一行完整可见 + 页面可滚动到第二行，不为凑旧断言回补页面/壳层布局。
   expect(firstRowBottom, '1440 第一行完整可见（bottom ≤ 页脚顶）').toBeLessThanOrEqual(footerTop);
-  expect(
-    await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight),
-    '页面可滚动到第二行',
-  ).toBeGreaterThan(0);
+  const scrollable = await page.evaluate(() => {
+    const scroller = document.querySelector<HTMLElement>('[data-testid="shell-content-scroll"]');
+    return (scroller?.scrollHeight ?? 0) - (scroller?.clientHeight ?? 0);
+  });
+  expect(scrollable, '框内可滚动到第二行').toBeGreaterThan(0);
 
   await openList(page, { width: 390, height: 844 }, CORE);
   await expect(page.locator(CARD_SELECTOR)).toHaveCount(6);
@@ -420,7 +421,17 @@ test('G4（P1）计量：1440 跨行极差，390 首张完整', async ({ page })
   console.log(
     `R6V-METRIC G4-390 firstCardBottom=${small[0].bottom.toFixed(1)} secondCardTop=${small[1].top.toFixed(1)} footerTop=${smallFooterTop.toFixed(1)} gap=${(smallFooterTop - small[1].top).toFixed(1)}`,
   );
-  expect(small[0].bottom, '390 第 1 张完整可见').toBeLessThanOrEqual(smallFooterTop);
+  // 2.6.3 固定框：首屏位置不保证第一张卡完整；改为框内滚动可达且不触发外层滚动。
+  const firstCard = page.locator(CARD_SELECTOR).first();
+  await firstCard.scrollIntoViewIfNeeded();
+  const visible = await firstCard.boundingBox();
+  const scrollerBox = await page.getByTestId('shell-content-scroll').boundingBox();
+  expect(visible, '390 第 1 张卡完整在框内').toBeTruthy();
+  expect(
+    (visible?.y ?? 0) + (visible?.height ?? 0),
+    '390 第 1 张卡 bottom ≤ 框内容底',
+  ).toBeLessThanOrEqual((scrollerBox?.y ?? 0) + (scrollerBox?.height ?? 0) + 1);
+  expect(await page.evaluate(() => window.scrollY), '框内滚动不带动外层').toBe(0);
   await expectNoPageOverflow(page);
 });
 

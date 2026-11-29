@@ -61,15 +61,22 @@ interface ShellMetrics {
   innerHeight: number;
   sidebarBottom: number | null;
   sidebarHeight: number | null;
+  footerTop: number | null;
   footerBottom: number | null;
   mainOverflowY: string;
+  scrollerScrollTop: number | null;
+  scrollerScrollHeight: number | null;
+  scrollerClientHeight: number | null;
+  windowScrollY: number;
 }
 
 async function readMetrics(page: Page): Promise<ShellMetrics> {
   return page.evaluate(() => {
     const sidebar = document.querySelector('aside');
     const footer = document.querySelector('footer');
+    const footerRect = footer?.getBoundingClientRect();
     const main = document.querySelector('main');
+    const scroller = document.querySelector<HTMLElement>('[data-testid="shell-content-scroll"]');
     return {
       scrollWidth: document.documentElement.scrollWidth,
       clientWidth: document.documentElement.clientWidth,
@@ -77,8 +84,13 @@ async function readMetrics(page: Page): Promise<ShellMetrics> {
       innerHeight: window.innerHeight,
       sidebarBottom: sidebar ? sidebar.getBoundingClientRect().bottom : null,
       sidebarHeight: sidebar ? sidebar.getBoundingClientRect().height : null,
-      footerBottom: footer ? footer.getBoundingClientRect().bottom : null,
+      footerTop: footerRect?.top ?? null,
+      footerBottom: footerRect?.bottom ?? null,
       mainOverflowY: main ? getComputedStyle(main).overflowY : 'missing',
+      scrollerScrollTop: scroller?.scrollTop ?? null,
+      scrollerScrollHeight: scroller?.scrollHeight ?? null,
+      scrollerClientHeight: scroller?.clientHeight ?? null,
+      windowScrollY: window.scrollY,
     };
   });
 }
@@ -232,36 +244,40 @@ test('初始化：确认密码就地报错；409 切回登录并显示 info noti
   await expect(page.getByLabel('账号')).toBeVisible();
 });
 
-// AC-R2-03/04 壳高度、页脚与 sticky
+// AC-R2-03/04 壳高度、页脚与 sticky（2.6.3 固定壳：外层不滚动、页脚为壳底层）
 for (const viewport of [
   { width: 1440, height: 900 },
   { width: 1366, height: 768 },
 ] as const) {
-  test(`桌面 ${viewport.width}x${viewport.height} 短页面页脚贴底、无横向溢出`, async ({ page }) => {
+  test(`桌面 ${viewport.width}x${viewport.height} 短页面页脚贴底、外层无滚动`, async ({ page }) => {
     await openShortPage(page, viewport);
     const metrics = await readMetrics(page);
-    // 视觉 v2 页头/统计/筛选卡更高：1366×768 允许纵向滚动，1440×900 仍要求整页可见。
-    if (viewport.height >= 900) {
-      expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.innerHeight + 1);
-    }
+    // 2.6.3：无论内容长短，documentElement 不产生纵向滚动。
+    expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.innerHeight + 1);
     expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
-    // 壳层 v4：body 内 sticky 卡 top 80、bottom 64（距视口底），高度 = 视口 − 144。
+    expect(metrics.windowScrollY).toBe(0);
+    // 壳层：卡 top 80、bottom = 视口 − 页脚 48 − 16，高 = 视口 − 144。
     expect(metrics.sidebarBottom ?? 0).toBeCloseTo(metrics.innerHeight - 64, 0);
     expect(metrics.sidebarHeight ?? 0).toBeCloseTo(metrics.innerHeight - 144, 0);
     expect(
       Math.abs((metrics.footerBottom ?? 0) - metrics.innerHeight),
       '桌面页脚底边贴视口底边',
     ).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs((metrics.footerTop ?? 0) - (metrics.innerHeight - 48)),
+      '页脚为壳层 48 末行',
+    ).toBeLessThanOrEqual(1);
     expect(metrics.mainOverflowY).not.toBe('auto');
     expect(metrics.mainOverflowY).not.toBe('scroll');
   });
 }
 
-test('390x844 短页面：无横向滚动，页脚为内容末尾静态块（不固定）', async ({ page }) => {
+test('390x844 短页面：外层无滚动，页脚常驻底栏上方且不压内容', async ({ page }) => {
   await openShortPage(page, { width: 390, height: 844 });
   const metrics = await readMetrics(page);
   expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
-  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.innerHeight + 1);
+  expect(metrics.windowScrollY).toBe(0);
   const footer = await page.getByTestId('shell-footer').evaluate((element) => {
     const rect = element.getBoundingClientRect();
     return {
@@ -271,50 +287,55 @@ test('390x844 短页面：无横向滚动，页脚为内容末尾静态块（不
     };
   });
   expect(footer.position).toBe('static');
-  expect(footer.height, '390 静态页脚最小高 56').toBeGreaterThanOrEqual(55);
+  expect(footer.height, '390 页脚 56–72').toBeGreaterThanOrEqual(55);
   expect(footer.height).toBeLessThanOrEqual(72);
   const nav = await page.getByRole('navigation', { name: '移动主导航' }).boundingBox();
   expect(nav, '底部导航可见').toBeTruthy();
-  expect(footer.bottom, '页脚不压底部导航').toBeLessThanOrEqual((nav?.y ?? 0) + 1);
+  expect(footer.bottom, '页脚常驻底栏上方').toBeLessThanOrEqual((nav?.y ?? 0) + 1);
+  const frame = await readContentFrame(page);
+  expect(frame.bottom, '框底 = 页脚顶 − 8').toBeCloseTo((metrics.footerTop ?? 0) - 8, 0);
 });
 
-test('长编辑器：窗口滚动、sticky 菜单卡高度、子页 header 贴顶栏 64', async ({ page }) => {
+test('长编辑器：窗口不滚动、框内滚动、子页 header 吸顶 96', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginApi(page.request);
   await gotoHash(page, `#/r/${fixtures.ruleProxy.id}`);
   const header = page.getByTestId('resource-editor-header');
   await expect(header).toBeVisible();
   const headerClass = (await header.getAttribute('class')) ?? '';
-  expect(headerClass).toContain('top-[var(--layout-sticky-top)]');
-  expect(headerClass).not.toContain('layout-tabbar');
-  expect(headerClass).not.toMatch(/\btop-0\b/);
-  // 2.6.6：内容列在玻璃框内，框不裁剪 sticky 页头。
+  expect(headerClass).toContain('sticky');
+  expect(headerClass).toMatch(/\btop-0\b/);
+  expect(headerClass).not.toContain('layout-sticky-top');
   const frame = await readContentFrame(page);
-  expect(frame.overflow).toBe('visible');
+  expect(frame.overflow).toBe('hidden');
   expect(frame.mainOverflowY).not.toBe('auto');
   expect(frame.mainOverflowY).not.toBe('scroll');
   expect(frame.contentLeft).toBeCloseTo(312, 0);
   expect(frame.contentRight).toBeCloseTo(1400, 0);
-  expect(frame.height, '长内容框随内容增长').toBeGreaterThan(756);
-  await page.evaluate(() => window.scrollTo(0, 600));
+  expect(frame.height, '长内容框高仍为 756').toBeCloseTo(756, 0);
+  await page.evaluate(() => {
+    const scroller = document.querySelector<HTMLElement>('[data-testid="shell-content-scroll"]');
+    if (scroller) scroller.scrollTop = 600;
+  });
   await expect(header).toBeVisible();
   const metrics = await page.evaluate(() => {
     const sidebar = document.querySelector('aside');
     const header = document.querySelector('[data-testid="resource-editor-header"]');
-    const main = document.querySelector('main');
+    const scroller = document.querySelector<HTMLElement>('[data-testid="shell-content-scroll"]');
     return {
       sidebarHeight: sidebar?.getBoundingClientRect().height ?? 0,
       sidebarBottom: sidebar?.getBoundingClientRect().bottom ?? 0,
       headerTop: header?.getBoundingClientRect().top ?? -1,
-      mainOverflowY: main ? getComputedStyle(main).overflowY : 'missing',
+      scrollerScrollTop: scroller?.scrollTop ?? 0,
+      windowScrollY: window.scrollY,
       innerHeight: window.innerHeight,
     };
   });
+  expect(metrics.scrollerScrollTop).toBeGreaterThanOrEqual(100);
+  expect(metrics.windowScrollY).toBe(0);
   expect(metrics.sidebarHeight).toBeCloseTo(metrics.innerHeight - 144, 0);
   expect(metrics.sidebarBottom).toBeCloseTo(metrics.innerHeight - 64, 0);
-  expect(Math.abs(metrics.headerTop - 64)).toBeLessThanOrEqual(1);
-  expect(metrics.mainOverflowY).not.toBe('auto');
-  expect(metrics.mainOverflowY).not.toBe('scroll');
+  expect(Math.abs(metrics.headerTop - 96)).toBeLessThanOrEqual(1);
 });
 
 /*
@@ -334,7 +355,8 @@ interface EditorAlignMetrics {
   panel: EditorAlignRect;
   scrollWidth: number;
   clientWidth: number;
-  scrollY: number;
+  scrollerScrollTop: number;
+  windowScrollY: number;
   scrollHeight: number;
   innerHeight: number;
   headerPosition: string;
@@ -352,12 +374,14 @@ async function readEditorAlign(page: Page): Promise<EditorAlignMetrics> {
       return { x: rect.x, right: rect.right, width: rect.width, top: rect.top };
     };
     const headerStyle = getComputedStyle(header);
+    const scroller = document.querySelector<HTMLElement>('[data-testid="shell-content-scroll"]');
     return {
       header: read(header),
       panel: read(panel),
       scrollWidth: document.documentElement.scrollWidth,
       clientWidth: document.documentElement.clientWidth,
-      scrollY: window.scrollY,
+      scrollerScrollTop: scroller?.scrollTop ?? 0,
+      windowScrollY: window.scrollY,
       scrollHeight: document.documentElement.scrollHeight,
       innerHeight: window.innerHeight,
       headerPosition: headerStyle.position,
@@ -400,7 +424,7 @@ for (const { viewport, theme } of [
     const before = await readEditorAlign(page);
     expectEditorAligned(before, label);
     const frame = await readContentFrame(page);
-    expect(frame.overflow, `${label} 框不裁剪 sticky 页头`).toBe('visible');
+    expect(frame.overflow, `${label} 框裁圆角但允许框内 sticky`).toBe('hidden');
     expect(
       Math.abs(frame.contentLeft - before.header.x),
       `${label} 框内缘 = 页头左缘`,
@@ -408,21 +432,26 @@ for (const { viewport, theme } of [
     expect(before.scrollWidth, `${label} 初始无横向滚动`).toBeLessThanOrEqual(
       before.clientWidth + 1,
     );
+    expect(before.windowScrollY, `${label} 外层不滚动`).toBe(0);
     expect(before.headerPosition, `${label} 页头 sticky`).toBe('sticky');
-    expect(before.headerStickyTop, `${label} sticky 偏移为顶栏 64`).toBe('64px');
+    expect(before.headerStickyTop, `${label} sticky 相对滚动容器 top 0`).toBe('0px');
 
-    await page.evaluate(() => window.scrollTo(0, 600));
+    await page.evaluate(() => {
+      const scroller = document.querySelector<HTMLElement>('[data-testid="shell-content-scroll"]');
+      if (scroller) scroller.scrollTop = 600;
+    });
     const after = await readEditorAlign(page);
     await expect(header).toBeVisible();
-    if (after.scrollY >= 100) {
-      expect(Math.abs(after.header.top - 64), `${label} 滚动后页头贴顶栏 64`).toBeLessThanOrEqual(
+    if (after.scrollerScrollTop >= 100) {
+      expect(Math.abs(after.header.top - 96), `${label} 滚动后页头贴框顶 96`).toBeLessThanOrEqual(
         1,
       );
     } else {
-      // 2636/1440 下基础信息页不足一屏、scrollTo(600) 被夹到 0：只要求仍可见且不被顶栏遮挡。
-      expect(after.header.top, `${label} 页头不被顶栏遮挡`).toBeGreaterThanOrEqual(63);
-      expect(after.header.top, `${label} 页头在视口内`).toBeLessThanOrEqual(after.innerHeight);
+      // 2636/1440 下基础信息页不足一屏、scrollTop 被夹到 0：页头仍在框内容顶 96。
+      expect(after.header.top, `${label} 页头在框内容顶`).toBeGreaterThanOrEqual(95);
+      expect(after.header.top).toBeLessThanOrEqual(97);
     }
+    expect(after.windowScrollY, `${label} 滚动后外层仍不滚`).toBe(0);
     expectEditorAligned(after, `${label} 滚动后`);
     expect(after.scrollWidth, `${label} 滚动后无横向滚动`).toBeLessThanOrEqual(
       after.clientWidth + 1,
@@ -430,17 +459,25 @@ for (const { viewport, theme } of [
   });
 }
 
-test('移动长页面滚到底：静态页脚位于内容末尾且不被底栏遮挡', async ({ page }) => {
+test('移动长页面：页脚常驻底栏上方，框内滚动不改外层', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await loginApi(page.request);
   await gotoHash(page, `#/r/${fixtures.ruleProxy.id}`);
   await expect(page.getByTestId('page-editor')).toBeVisible();
-  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   const metrics = await readMetrics(page);
   expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
+  expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.innerHeight + 1);
   const footer = page.getByTestId('shell-footer');
   await expect(footer).toBeVisible();
   const footerBox = await footer.boundingBox();
   const navBox = await page.getByRole('navigation', { name: '移动主导航' }).boundingBox();
   expect((footerBox?.y ?? 0) + (footerBox?.height ?? 0)).toBeLessThanOrEqual((navBox?.y ?? 0) + 1);
+  expect((metrics.scrollerScrollHeight ?? 0) > (metrics.scrollerClientHeight ?? 0) + 1).toBe(true);
+  await page.evaluate(() => {
+    const scroller = document.querySelector<HTMLElement>('[data-testid="shell-content-scroll"]');
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+  });
+  const after = await readMetrics(page);
+  expect(after.windowScrollY).toBe(0);
+  expect(after.scrollHeight).toBeLessThanOrEqual(after.innerHeight + 1);
 });

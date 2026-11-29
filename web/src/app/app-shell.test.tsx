@@ -54,7 +54,7 @@ function renderShell(route = '/') {
   );
 }
 
-/** 2.6.6：main 首子节点是装饰性内容框（无 role/aria/tabindex），页面容器在框内。 */
+/** 2.6.3：main 首子节点是装饰性内容框（无 role/aria/tabindex），框内是唯一滚动容器，页面容器在滚动容器内。 */
 function expectShellContentFrame(main: HTMLElement, maxWidth: string): void {
   const frame = main.firstElementChild as HTMLElement;
   expect(frame).toHaveAttribute('data-testid', 'shell-content-frame');
@@ -67,7 +67,13 @@ function expectShellContentFrame(main: HTMLElement, maxWidth: string): void {
   expect(frame).not.toHaveAttribute('aria-hidden');
   expect(frame).not.toHaveAttribute('tabindex');
   expect(main.querySelector('.sd-page-gutter')).toBeNull();
-  const pageEnter = frame.firstElementChild as HTMLElement;
+  expect(frame.children).toHaveLength(1);
+  const scroller = frame.firstElementChild as HTMLElement;
+  expect(scroller).toHaveAttribute('data-testid', 'shell-content-scroll');
+  expect(scroller.className).toContain('sd-shell-scroll');
+  expect(scroller).not.toHaveAttribute('role');
+  expect(scroller).not.toHaveAttribute('tabindex');
+  const pageEnter = scroller.firstElementChild as HTMLElement;
   expect(pageEnter.className).toContain('sd-page-enter');
   expect(pageEnter.className).toContain('flex-1');
 }
@@ -79,7 +85,7 @@ beforeEach(() => {
 });
 
 describe('AppShell 壳骨架', () => {
-  it('居中 body 包住侧栏与内容；根节点不再预留侧栏偏移，只留移动底栏', () => {
+  it('固定 100dvh 壳：根 overflow-hidden，内容列不留页脚 padding，滚动容器唯一', () => {
     renderShell();
     const content = screen.getByTestId('shell-content');
     const body = content.parentElement as HTMLElement;
@@ -93,22 +99,36 @@ describe('AppShell 壳骨架', () => {
     );
     expect(content.className).toContain('min-w-0');
     expect(content.className).toContain('flex-1');
+    expect(content.className).toContain('min-h-0');
     expect(content.className).not.toContain('layout-bottomnav');
-    expect(content.className).toContain(
-      'lg:pb-[calc(var(--layout-footer)+env(safe-area-inset-bottom))]',
-    );
+    expect(content.className).not.toContain('lg:pb-[calc(var(--layout-footer)');
     expect(content.className).not.toContain('min-h-dvh');
     expect(content.className).not.toContain('pt-[calc(var(--layout-appbar)');
 
-    expect(shellRoot.className).toContain('min-h-dvh');
+    // 2.6.3：壳根固定视口高且不产生外层滚动条；页面内容只在框内滚动。
+    expect(shellRoot.className).toContain('h-dvh');
+    expect(shellRoot.className).toContain('overflow-hidden');
+    expect(shellRoot.className).not.toContain('min-h-dvh');
     expect(shellRoot.className).toContain('sd-shell-backdrop');
     expect(shellRoot.className).toContain('bg-bg');
+    expect(screen.getAllByTestId('shell-content-scroll')).toHaveLength(1);
     expect(screen.getByRole('link', { name: '跳到主内容' })).toHaveAttribute(
       'href',
       '#main-content',
     );
   });
 
+  it('Skip Link 聚焦 main 时阻止外层滚动', () => {
+    renderShell();
+    const main = screen.getByRole('main', { name: '资源' });
+    const focusSpy = vi.spyOn(main, 'focus');
+    fireEvent.click(screen.getByRole('link', { name: '跳到主内容' }));
+    expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
+    expect(main).toHaveFocus();
+  });
+});
+
+describe('AppShell 主区域', () => {
   it('main 是内容主区域：id/tabIndex/aria-label，不再有 tabpanel 语义；编辑器用宽内容', () => {
     const { unmount } = renderShell('/');
     const main = screen.getByRole('main', { name: '资源' });
@@ -260,7 +280,8 @@ describe('AppShell 顶栏与面包屑', () => {
 
     const topbar = screen.getByTestId('shell-topbar');
     expect(topbar.tagName).toBe('HEADER');
-    expect(topbar.className).toContain('sticky');
+    // 2.6.3：顶栏是固定壳层静态行，不再 sticky。
+    expect(topbar.className).not.toContain('sticky');
     expect(topbar.className).toContain('h-[var(--layout-appbar)]');
     expect(topbar.className).toContain('z-[var(--z-appbar)]');
 
@@ -301,7 +322,7 @@ describe('AppShell 移动顶栏', () => {
   it('移动顶栏：品牌/当前页，详情页改为返回，无壳底部品牌重复', () => {
     const list = renderShell('/');
     const mobile = screen.getByTestId('mobile-topbar');
-    expect(mobile.className).toContain('sticky');
+    expect(mobile.className).not.toContain('sticky');
     expect(mobile.className).toContain('lg:hidden');
     expect(within(mobile).getByRole('link', { name: 'subdeck 首页' })).toBeInTheDocument();
     expect(within(mobile).getByText('资源')).toBeInTheDocument();
@@ -320,7 +341,7 @@ describe('AppShell 移动顶栏', () => {
 });
 
 describe('AppShell 页脚', () => {
-  it('≥900 固定 48 通栏玻璃页脚、内部居中 frame；<900 改为内容末尾静态块（最小高 48）', () => {
+  it('≥900 壳底静态行 48 通栏玻璃页脚；<900 常驻静态 56–72，内部居中 frame', () => {
     renderShell();
     const footer = screen.getByTestId('shell-footer');
 
@@ -329,17 +350,17 @@ describe('AppShell 页脚', () => {
     expect(footer.className).toContain('mt-auto');
     expect(footer.className).toContain('z-[var(--z-footer)]');
     expect(footer.className).toContain('sd-chrome');
-    expect(footer.className).toContain('max-lg:static');
-    expect(footer.className).toContain('max-lg:min-h-[var(--layout-footer-mobile)]');
+    expect(footer.className).not.toContain('max-lg:static');
     expect(footer.className).not.toContain('max-lg:fixed');
-    expect(footer.className).toContain('lg:fixed');
-    expect(footer.className).toContain('lg:inset-x-0');
-    expect(footer.className).toContain('lg:bottom-0');
+    expect(footer.className).toContain('max-lg:min-h-[var(--layout-footer-mobile)]');
+    // 2.6.3：页脚是固定壳层末行，不再 fixed 到视口。
+    expect(footer.className).not.toContain('lg:fixed');
+    expect(footer.className).not.toContain('lg:inset-x-0');
+    expect(footer.className).not.toContain('lg:bottom-0');
     expect(footer.className).not.toContain('lg:left-[var(--layout-shell)]');
     expect(footer.className).toContain(
       'lg:h-[calc(var(--layout-footer)+env(safe-area-inset-bottom))]',
     );
-    // 移动端不再给底栏留 fixed 偏移。
     expect(footer.className).not.toContain('bottom-[calc(var(--layout-bottomnav)');
 
     const inner = footer.firstElementChild as HTMLElement;

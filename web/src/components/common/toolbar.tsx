@@ -12,8 +12,7 @@ export function Toolbar({
       role="toolbar"
       className={cn(
         'sd-scroll-x flex flex-wrap items-center gap-3 max-lg:flex-nowrap',
-        sticky &&
-          'sticky top-[var(--layout-sticky-top)] z-[var(--z-sticky)] border-b border-border-soft bg-surface py-2',
+        sticky && 'sticky top-0 z-[var(--z-sticky)] border-b border-border-soft bg-surface py-2',
         className,
       )}
       {...props}

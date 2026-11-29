@@ -718,6 +718,40 @@ export async function expectNoPageOverflow(page: Page): Promise<void> {
   expect(overflow, '页面级横向溢出 应 <= 1px').toBeLessThanOrEqual(1);
 }
 
+/**
+ * 2.6.3 固定壳：外层（documentElement/body/window）不得产生纵向滚动；
+ * 任何滚动只发生在内容框内部。
+ */
+export async function expectNoOuterScroll(page: Page): Promise<void> {
+  const metrics = await page.evaluate(() => {
+    const root = document.documentElement;
+    return {
+      docScrollHeight: root.scrollHeight,
+      docClientHeight: root.clientHeight,
+      bodyScrollHeight: document.body.scrollHeight,
+      bodyClientHeight: document.body.clientHeight,
+      scrollY: window.scrollY,
+    };
+  });
+  expect(metrics.docScrollHeight, 'documentElement 无纵向滚动').toBeLessThanOrEqual(
+    metrics.docClientHeight + 1,
+  );
+  expect(metrics.bodyScrollHeight, 'body 无纵向溢出').toBeLessThanOrEqual(
+    metrics.bodyClientHeight + 1,
+  );
+  expect(metrics.scrollY, 'window.scrollY 恒为 0').toBe(0);
+}
+
+/** 框内唯一滚动容器：滚动到指定位置（数字）或底部（'bottom'），返回实际 scrollTop。 */
+export async function scrollShellTo(page: Page, top: number | 'bottom'): Promise<number> {
+  return page.evaluate((value) => {
+    const scroller = document.querySelector<HTMLElement>('[data-testid="shell-content-scroll"]');
+    if (!scroller) throw new Error('缺少 shell-content-scroll');
+    scroller.scrollTop = value === 'bottom' ? scroller.scrollHeight : Number(value);
+    return scroller.scrollTop;
+  }, top);
+}
+
 export interface ContentFrameMetrics {
   count: number;
   left: number;
@@ -751,13 +785,87 @@ export interface ContentFrameMetrics {
   sidebarBottom: number | null;
   scrollWidth: number;
   clientWidth: number;
+  /** 2.6.3 框内唯一纵向滚动容器（缺失为 null）。 */
+  scrollerCount: number;
+  scrollerTop: number | null;
+  scrollerBottom: number | null;
+  scrollerLeft: number | null;
+  scrollerRight: number | null;
+  scrollerScrollTop: number | null;
+  scrollerScrollHeight: number | null;
+  scrollerClientHeight: number | null;
+  scrollerClientWidth: number | null;
+  scrollerOverflowY: string | null;
+  scrollerOverflowX: string | null;
+  scrollerScrollbarWidth: string | null;
+  scrollerScrollbarGutter: string | null;
+  /** 外层滚动（documentElement/body/window）。 */
+  outerScrollHeight: number;
+  outerClientHeight: number;
+  bodyScrollHeight: number;
+  bodyClientHeight: number;
+  windowScrollY: number;
 }
 
-/**
- * 2.6.6 内容列框几何/材质：读 frame 的 border box、1px 边框与内边距换算的内容内缘，
- * 同时读 main 的滚动属性、侧栏卡四边与页面级横向溢出。隐藏的侧栏返回 null。
- */
-export async function readContentFrame(page: Page): Promise<ContentFrameMetrics> {
+type FrameGeometryMetrics = Pick<
+  ContentFrameMetrics,
+  | 'count'
+  | 'left'
+  | 'right'
+  | 'top'
+  | 'bottom'
+  | 'width'
+  | 'height'
+  | 'contentLeft'
+  | 'contentRight'
+  | 'contentTop'
+  | 'contentBottom'
+  | 'borderLeft'
+  | 'borderTop'
+  | 'paddingLeft'
+  | 'paddingTop'
+  | 'marginLeft'
+  | 'marginBottom'
+  | 'radius'
+  | 'blur'
+  | 'overflow'
+  | 'maxWidth'
+  | 'boxShadow'
+  | 'background'
+  | 'mainTop'
+  | 'mainBottom'
+  | 'mainOverflowY'
+  | 'sidebarLeft'
+  | 'sidebarTop'
+  | 'sidebarBottom'
+  | 'scrollWidth'
+  | 'clientWidth'
+>;
+
+type ScrollMetrics = Pick<
+  ContentFrameMetrics,
+  | 'scrollerCount'
+  | 'scrollerTop'
+  | 'scrollerBottom'
+  | 'scrollerLeft'
+  | 'scrollerRight'
+  | 'scrollerScrollTop'
+  | 'scrollerScrollHeight'
+  | 'scrollerClientHeight'
+  | 'scrollerClientWidth'
+  | 'scrollerOverflowY'
+  | 'scrollerOverflowX'
+  | 'scrollerScrollbarWidth'
+  | 'scrollerScrollbarGutter'
+  | 'outerScrollHeight'
+  | 'outerClientHeight'
+  | 'bodyScrollHeight'
+  | 'bodyClientHeight'
+  | 'windowScrollY'
+>;
+
+/** 读内容框 border box、内边距换算的内容内缘、main 与侧栏卡四边、页面级横向溢出。 */
+async function readFrameGeometry(page: Page): Promise<FrameGeometryMetrics> {
   return page.evaluate(() => {
     const frames = document.querySelectorAll<HTMLElement>('[data-testid="shell-content-frame"]');
     const frame = frames[0];
@@ -808,6 +916,48 @@ export async function readContentFrame(page: Page): Promise<ContentFrameMetrics>
       clientWidth: document.documentElement.clientWidth,
     };
   });
+}
+
+/** 读框内唯一滚动容器的几何/滚动属性与外层（documentElement/body/window）滚动。 */
+async function readScrollMetrics(page: Page): Promise<ScrollMetrics> {
+  return page.evaluate(() => {
+    const scrollers = document.querySelectorAll<HTMLElement>(
+      '[data-testid="shell-content-scroll"]',
+    );
+    const scroller = scrollers[0];
+    const rect = scroller?.getBoundingClientRect();
+    const style = scroller ? getComputedStyle(scroller) : null;
+    const root = document.documentElement;
+    return {
+      scrollerCount: scrollers.length,
+      scrollerTop: rect?.top ?? null,
+      scrollerBottom: rect?.bottom ?? null,
+      scrollerLeft: rect?.left ?? null,
+      scrollerRight: rect?.right ?? null,
+      scrollerScrollTop: scroller?.scrollTop ?? null,
+      scrollerScrollHeight: scroller?.scrollHeight ?? null,
+      scrollerClientHeight: scroller?.clientHeight ?? null,
+      scrollerClientWidth: scroller?.clientWidth ?? null,
+      scrollerOverflowY: style?.overflowY ?? null,
+      scrollerOverflowX: style?.overflowX ?? null,
+      scrollerScrollbarWidth: style?.scrollbarWidth ?? null,
+      scrollerScrollbarGutter: style?.scrollbarGutter ?? null,
+      outerScrollHeight: root.scrollHeight,
+      outerClientHeight: root.clientHeight,
+      bodyScrollHeight: document.body.scrollHeight,
+      bodyClientHeight: document.body.clientHeight,
+      windowScrollY: window.scrollY,
+    };
+  });
+}
+
+/**
+ * 2.6.6/2.6.3 内容列框几何/材质与框内滚动容器快照；隐藏的侧栏返回 null。
+ */
+export async function readContentFrame(page: Page): Promise<ContentFrameMetrics> {
+  const geometry = await readFrameGeometry(page);
+  const scroll = await readScrollMetrics(page);
+  return { ...geometry, ...scroll };
 }
 
 export function hashOfUrl(page: Page): Promise<string> {

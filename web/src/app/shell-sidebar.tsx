@@ -2,8 +2,8 @@ import { cn } from '@/lib/utils';
 import { ShellNav, type ShellCounts } from './shell-nav';
 
 /**
- * 浮动玻璃菜单卡（2.6.1 壳层 v4）：≥900 显示；900–1199 恒 rail、≥1200 可收起。
- * 卡在居中 body 内 sticky（top = 顶栏 + 16），随窗口滚动保持但不贴视口左缘；
+ * 浮动玻璃菜单卡（2.6.1 壳层 v4；2.6.3 固定壳）：≥900 显示；900–1199 恒 rail、≥1200 可收起。
+ * 卡是固定 100dvh 壳层 body 行内卡（不再依赖 sticky），高度由 token 公式固定。
  * 品牌在顶栏胶囊（2.6.5 共享 BrandLogo/BrandWordmark），卡内只放导航与版本。
  */
 export function ShellSidebar({

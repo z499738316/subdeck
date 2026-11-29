@@ -75,6 +75,30 @@ test('K-01 首 Tab 为跳过链接，随后进入侧栏品牌与导航', async (
   expect(reachedNav, 'Tab 应能到达一级导航').toBe(true);
 });
 
+test('K-01b Skip Link 聚焦 main：外层不滚，焦点环画在内容框外缘', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await loginApi(page.request);
+  await gotoHash(page, '#/');
+  await expect(page.getByTestId('page-resources')).toBeVisible();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#main-content')).toBeFocused();
+  const metrics = await page.evaluate(() => {
+    const frame = document.querySelector<HTMLElement>('[data-testid="shell-content-frame"]');
+    const style = frame ? getComputedStyle(frame) : null;
+    return {
+      scrollY: window.scrollY,
+      scrollX: window.scrollX,
+      outlineWidth: Number.parseFloat(style?.outlineWidth ?? '0'),
+      outlineStyle: style?.outlineStyle ?? '',
+    };
+  });
+  expect(metrics.scrollY, 'Skip Link 不滚动外层').toBe(0);
+  expect(metrics.scrollX, 'Skip Link 不横向位移').toBe(0);
+  expect(['solid', 'auto'], '焦点环可见').toContain(metrics.outlineStyle);
+  expect(metrics.outlineWidth, '焦点环 ≥2px').toBeGreaterThanOrEqual(2);
+});
+
 test('K-02 390 跳过链接后到移动品牌，底栏 6 项可达', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await loginApi(page.request);
@@ -112,7 +136,9 @@ test('K-03 导航 Enter 激活、aria-current 与主区域聚焦', async ({ page
   const current = page.locator('nav[aria-label="主导航"] a[aria-current="page"]');
   await expect(current).toHaveCount(1);
   await expect(current).toContainText('聚合');
-  expect(await page.evaluate(() => document.activeElement?.id ?? '')).toBe('main-content');
+  // React Router v7 的导航在 transition 中提交，焦点移动可能晚于 aria-current 更新。
+  await expect(page.locator('#main-content')).toBeFocused();
+  expect(await page.evaluate(() => window.scrollY), '路由切换不滚外层').toBe(0);
   await expect(page).toHaveTitle(/聚合 · subdeck/);
 });
 

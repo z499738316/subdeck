@@ -148,7 +148,7 @@ export function AiCompose({
   }
 
   return (
-    <div className="sticky bottom-[calc(var(--layout-bottomnav)+var(--layout-footer-mobile)+env(safe-area-inset-bottom))] z-[var(--z-sticky)] mt-3 flex flex-col gap-3 rounded-lg border border-border-soft bg-surface p-3 shadow-panel lg:bottom-[calc(var(--layout-footer)+env(safe-area-inset-bottom))] xl:static xl:shadow-none">
+    <div className="sticky bottom-0 z-[var(--z-sticky)] mt-3 flex flex-col gap-3 rounded-lg border border-border-soft bg-surface p-3 shadow-panel xl:static xl:shadow-none">
       {task === 'generate_source' ? (
         <AiTargetKindSelect value={desiredKind} disabled={busy} onChange={onDesiredKindChange} />
       ) : null}

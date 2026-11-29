@@ -212,8 +212,15 @@ async function expectStableFrame(page: Page, theme: Theme, width: number, height
     scrollY: window.scrollY,
     width: window.innerWidth,
     height: window.innerHeight,
+    scrollerTop: (() => {
+      const scroller = document.querySelector<HTMLElement>('[data-testid="shell-content-scroll"]');
+      if (!scroller) return null;
+      scroller.scrollTop = 0;
+      return scroller.scrollTop;
+    })(),
   }));
   expect(frame.scrollY).toBe(0);
+  expect(frame.scrollerTop === null || frame.scrollerTop === 0).toBe(true);
   expect(frame.width).toBe(width);
   expect(frame.height).toBe(height);
 }

@@ -70,16 +70,16 @@ function renderHeader(overrides: Partial<EditorPageHeaderProps> = {}) {
 }
 
 describe('编辑器页头 sticky 偏移', () => {
-  it('统一 shell 页头偏移为顶栏 + 安全区 token，不再用 top-0 或单独安全区', () => {
+  it('页头相对框内滚动容器吸顶（top-0），不再用视口偏移 token 或单独安全区', () => {
     renderHeader();
     const header = screen.getByTestId('resource-editor-header');
 
     expect(header.className).toContain('sticky');
-    expect(header.className).toContain('top-[var(--layout-sticky-top)]');
+    expect(header.className).toMatch(/\btop-0\b/);
+    expect(header.className).not.toContain('layout-sticky-top');
     expect(header.className).not.toContain('layout-tabbar');
     expect(header.className).not.toContain('env(safe-area-inset-top)');
     expect(header.className).not.toContain('lg:top-[var(--layout-appbar)]');
-    expect(header.className).not.toMatch(/\btop-0\b/);
     expect(screen.getByLabelText('启用')).toHaveAttribute('id', 'resource-enabled');
     expect(screen.getByTestId('action-toggle-enabled')).toHaveAttribute('id', 'resource-enabled');
     expect(screen.queryByTestId('editor-bar')).toBeNull();

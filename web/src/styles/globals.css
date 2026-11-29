@@ -155,6 +155,15 @@ pre {
   outline-offset: 2px;
 }
 
+/*
+ * 2.6.3 固定内容框：main 的程序化聚焦（Skip Link / 路由切换）把焦点环画在内容框
+ * 外缘，既不压页脚也不被框的 overflow:hidden 裁切；活动焦点仍是 main#main-content。
+ */
+main:focus-visible > [data-testid='shell-content-frame'] {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
 /* ---------- 网格背景：背景，不是装饰 ---------- */
 
 .sd-grid-bg {

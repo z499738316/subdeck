@@ -57,7 +57,7 @@ export function DesktopTopBar({
   return (
     <header
       data-testid="shell-topbar"
-      className="sd-chrome sd-chrome-topbar sticky top-0 z-[var(--z-appbar)] hidden h-[var(--layout-appbar)] shrink-0 lg:flex"
+      className="sd-chrome sd-chrome-topbar z-[var(--z-appbar)] hidden h-[var(--layout-appbar)] shrink-0 lg:flex"
     >
       <div className="sd-shell-frame flex h-full items-center gap-3">
         <BrandPill />
@@ -89,7 +89,7 @@ export function MobileTopBar({ username }: { username: string }) {
   return (
     <header
       data-testid="mobile-topbar"
-      className="sd-chrome sd-chrome-topbar sticky top-0 z-[var(--z-appbar)] flex h-[calc(var(--layout-appbar)+env(safe-area-inset-top))] items-end pt-[env(safe-area-inset-top)] lg:hidden"
+      className="sd-chrome sd-chrome-topbar z-[var(--z-appbar)] flex h-[calc(var(--layout-appbar)+env(safe-area-inset-top))] shrink-0 items-end pt-[env(safe-area-inset-top)] lg:hidden"
     >
       <div className="flex h-[var(--layout-appbar)] w-full items-center gap-2 px-3.5">
         {detail ? (

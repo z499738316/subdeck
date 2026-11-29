@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { useMediaQuery } from '@/hooks/use-ui';
 import { useAggregates, useMe, useResources } from '@/hooks/use-data';
@@ -30,7 +30,7 @@ function useSidebarAttribute(expanded: boolean): void {
 }
 
 function SkipLink({ mainRef }: { mainRef: RefObject<HTMLElement | null> }) {
-  const focusMain = () => mainRef.current?.focus();
+  const focusMain = () => mainRef.current?.focus({ preventScroll: true });
   return (
     <nav aria-label="跳到主内容">
       <a
@@ -72,26 +72,28 @@ function shellCounts(
   };
 }
 
+/**
+ * 内容列（2.6.3 固定内容框）：框负责视觉与圆角裁剪，框内唯一纵向滚动容器
+ * `sd-shell-scroll` 包住按 pathname 重挂载的页面容器；滚动复位由 RouteEffects
+ * 通过同一个 scrollRef 接管，容器本身不随路由重挂载。
+ */
 function ShellContent({
-  mainRef,
+  setMainRef,
+  scrollRef,
   isEditor,
   pathname,
   pageLabel,
 }: {
-  mainRef: RefObject<HTMLElement | null>;
+  setMainRef: (node: HTMLElement | null) => void;
+  scrollRef: RefObject<HTMLDivElement | null>;
   isEditor: boolean;
   pathname: string;
   pageLabel: string;
 }) {
   return (
-    <div
-      data-testid="shell-content"
-      className="flex min-w-0 flex-1 flex-col lg:pb-[calc(var(--layout-footer)+env(safe-area-inset-bottom))]"
-    >
+    <div data-testid="shell-content" className="flex min-h-0 min-w-0 flex-1 flex-col">
       <main
-        ref={(node) => {
-          mainRef.current = node;
-        }}
+        ref={setMainRef}
         id="main-content"
         tabIndex={-1}
         aria-label={pageLabel}
@@ -104,8 +106,10 @@ function ShellContent({
             isEditor ? 'max-w-[var(--layout-editor-max)]' : 'max-w-[var(--layout-content-max)]',
           )}
         >
-          <div key={pathname} className="sd-page-enter flex flex-1 flex-col">
-            <Outlet />
+          <div ref={scrollRef} data-testid="shell-content-scroll" className="sd-shell-scroll">
+            <div key={pathname} className="sd-page-enter flex flex-1 flex-col">
+              <Outlet />
+            </div>
           </div>
         </div>
       </main>
@@ -134,6 +138,12 @@ export function AppShell() {
   const aggregates = useAggregates();
   const location = useLocation();
   const mainRef = useRef<HTMLElement | null>(null);
+  // 稳定 ref 回调：避免每次渲染 detach/attach 造成 RouteEffects useLayoutEffect
+  // 运行时 mainRef 短暂为 null，导致路由切换后 main 聚焦丢失。
+  const setMainRef = useCallback((node: HTMLElement | null) => {
+    mainRef.current = node;
+  }, []);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const expanded = useExpandedSidebar();
   useSidebarAttribute(expanded);
   const isEditor = isEditorRoute(location.pathname);
@@ -144,9 +154,9 @@ export function AppShell() {
   const pageLabel = currentPageLabel(location.pathname);
 
   return (
-    <div className="sd-shell-backdrop flex min-h-dvh flex-col bg-bg pb-[calc(var(--layout-bottomnav)+env(safe-area-inset-bottom))] lg:pb-0">
+    <div className="sd-shell-backdrop flex h-dvh flex-col overflow-hidden bg-bg pb-[calc(var(--layout-bottomnav)+env(safe-area-inset-bottom))] lg:pb-0">
       <SkipLink mainRef={mainRef} />
-      <RouteEffects mainRef={mainRef} />
+      <RouteEffects mainRef={mainRef} scrollRef={scrollRef} />
       {/* DOM 顺序 = 视觉/键盘顺序：顶栏 → 居中 body（菜单卡 → 内容）。 */}
       <DesktopTopBar
         username={me.data?.username ?? ''}
@@ -161,7 +171,8 @@ export function AppShell() {
           expanded={expanded}
         />
         <ShellContent
-          mainRef={mainRef}
+          setMainRef={setMainRef}
+          scrollRef={scrollRef}
           isEditor={isEditor}
           pathname={location.pathname}
           pageLabel={pageLabel}

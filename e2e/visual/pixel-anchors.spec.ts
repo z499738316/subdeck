@@ -57,8 +57,15 @@ async function expectStableFrame(page: Page, theme: Theme, viewport: Viewport): 
     scrollY: window.scrollY,
     width: window.innerWidth,
     height: window.innerHeight,
+    scrollerTop: (() => {
+      const scroller = document.querySelector<HTMLElement>('[data-testid="shell-content-scroll"]');
+      if (!scroller) return null;
+      scroller.scrollTop = 0;
+      return scroller.scrollTop;
+    })(),
   }));
   expect(frame.scrollY, '页面已滚动到顶部').toBe(0);
+  expect(frame.scrollerTop === null || frame.scrollerTop === 0, '框内滚动容器已回顶').toBe(true);
   expect(frame.width, '视口宽度与基线一致').toBe(viewport.width);
   expect(frame.height, '视口高度与基线一致').toBe(viewport.height);
 }

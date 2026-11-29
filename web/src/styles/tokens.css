@@ -273,6 +273,10 @@
   --layout-footer: 48px;
   --layout-footer-mobile: 56px;
   /*
+   * 固定壳（2.6.3）：<900 页脚常驻、实际高 56–72；Toast 与整包保存条按上限 72 预留底距。
+   */
+  --layout-footer-mobile-max: 72px;
+  /*
    * 壳层几何 v4（2.6.1）：浮动菜单卡 + 内容列作为一个整体居中。
    * body-max = inset×2 + width + gap + 内容最大宽；顶栏/页脚内部 frame 共用同一宽度。
    * 菜单/内容间距 12 是「8 倍数间距」的唯一布局例外（DESIGN.md Layout）。
@@ -286,8 +290,6 @@
     var(--layout-shell-inset) * 2 + var(--layout-shell-width) + var(--layout-shell-gap) +
       var(--layout-content-max)
   );
-  /* 子页 sticky 头：顶栏 + 安全区（无会话标签条）。 */
-  --layout-sticky-top: calc(var(--layout-appbar) + env(safe-area-inset-top));
   /* 整包保存条（portal 到 body）左/右缘：百分比按 fixed 包含块解析。 */
   --layout-shell-content-left: max(
     calc(var(--layout-shell-inset) + var(--layout-shell-width) + var(--layout-shell-gap)),
@@ -314,9 +316,9 @@
   --color-sidebar-active: rgba(20, 60, 85, 0.62);
   --color-sidebar-active-text: #f2fcff;
   --color-sidebar-accent: #35e4ff;
-  /* Toast 底距：避开固定页脚，<900 再加底部导航与安全区。 */
+  /* Toast 底距：避开固定页脚；<900 按页脚上限 72 + 底部导航 + 安全区。 */
   --toast-offset: calc(
-    var(--layout-footer-mobile) + var(--layout-bottomnav) + env(safe-area-inset-bottom) + 12px
+    var(--layout-footer-mobile-max) + var(--layout-bottomnav) + env(safe-area-inset-bottom) + 12px
   );
   --layout-auth-card: 440px;
   --layout-auth-card-setup: 480px;
