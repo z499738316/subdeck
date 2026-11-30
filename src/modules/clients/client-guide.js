@@ -9,6 +9,7 @@ import { db, findResourceById, getSetting, setSetting } from '../../db.js';
 import { HttpError } from '../../errors.js';
 import { aggregatePublicPath, findAggregateById } from '../../aggregates.js';
 import { flushAccessLogs } from '../../logs.js';
+import { AI_PROBE_EXCLUDED_CONDITION } from '../../shared/access-log-stats.js';
 
 const CLIENT_FAMILIES = [
   { id: 'mihomo', label: 'mihomo / Clash' },
@@ -256,7 +257,7 @@ function queryClientStatusRows(cutoff) {
     .prepare(
       `SELECT user_agent, COUNT(*) AS request_count, MAX(created_at) AS latest_at
          FROM access_logs
-        WHERE created_at >= ?
+        WHERE created_at >= ? AND ${AI_PROBE_EXCLUDED_CONDITION}
         GROUP BY user_agent`,
     )
     .all(cutoff);
@@ -270,7 +271,7 @@ function queryClientStatusRows(cutoff) {
                     ORDER BY created_at DESC, id DESC
                   ) AS rn
              FROM access_logs
-            WHERE created_at >= ?
+            WHERE created_at >= ? AND ${AI_PROBE_EXCLUDED_CONDITION}
          )
         WHERE rn = 1`,
     )
@@ -279,7 +280,7 @@ function queryClientStatusRows(cutoff) {
     .prepare(
       `SELECT user_agent, target_type, COUNT(*) AS target_count
          FROM access_logs
-        WHERE created_at >= ?
+        WHERE created_at >= ? AND ${AI_PROBE_EXCLUDED_CONDITION}
         GROUP BY user_agent, target_type`,
     )
     .all(cutoff);

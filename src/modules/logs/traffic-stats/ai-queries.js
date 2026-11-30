@@ -5,6 +5,7 @@
  * 用 clamp 过的整数拼出的分桶表达式。较长的 SQL 放在模块常量里，只为满足函数行数上限。
  */
 import { db } from '../../../db.js';
+import { AI_PROBE_EXCLUDED_CONDITION } from '../../../shared/access-log-stats.js';
 import {
   AI_BILLABLE_REQUESTS_EXPR,
   AI_ROW_BILLABLE_INPUT_EXPR,
@@ -46,7 +47,7 @@ const AI_TOTALS_SQL = `SELECT
          ${AI_UNIT_COST_UNKNOWN_EXPR} AS unit_cost_unknown_requests,
          ${AI_BILLABLE_REQUESTS_EXPR} AS billable_requests
        FROM access_logs
-       WHERE created_at >= ? AND kind = 'ai'`;
+       WHERE created_at >= ? AND kind = 'ai' AND ${AI_PROBE_EXCLUDED_CONDITION}`;
 
 /*
  * AI 消耗按「渠道 + 模型」分组（1.26.0）。
@@ -78,7 +79,7 @@ const AI_CHANNELS_SQL = `WITH ai AS (
                               THEN json_extract(detail, '$.modelName') END, '') AS hist_model_name,
                 method, path, input_tokens, output_tokens, status, first_byte_ms, is_stream, detail
            FROM access_logs
-          WHERE created_at >= ? AND kind = 'ai'
+          WHERE created_at >= ? AND kind = 'ai' AND ${AI_PROBE_EXCLUDED_CONDITION}
        )
        SELECT channel_key, model,
               MAX(hist_name) AS hist_name,
@@ -120,7 +121,7 @@ export function queryAiModels(since) {
               COALESCE(AVG(CASE WHEN first_byte_ms > 0 THEN first_byte_ms END), 0) AS avg_first_byte_ms,
               COALESCE(SUM(CASE WHEN is_stream = 1 THEN 1 ELSE 0 END), 0) AS stream_requests
          FROM access_logs
-        WHERE created_at >= ? AND kind = 'ai'
+        WHERE created_at >= ? AND kind = 'ai' AND ${AI_PROBE_EXCLUDED_CONDITION}
         GROUP BY model
         ORDER BY requests DESC, model
         LIMIT 12`,
@@ -165,7 +166,7 @@ export function queryAiSeriesRows(bucketExpr, since) {
               COALESCE(SUM(CASE WHEN ${AI_TOKEN_ROW_CONDITION} THEN ${AI_ROW_CACHE_READ_EXPR} ELSE 0 END), 0) AS cache_read_tokens,
               COALESCE(SUM(CASE WHEN ${AI_TOKEN_ROW_CONDITION} THEN ${AI_ROW_CACHE_WRITE_EXPR} ELSE 0 END), 0) AS cache_write_tokens
          FROM access_logs
-        WHERE created_at >= ? AND kind = 'ai'
+        WHERE created_at >= ? AND kind = 'ai' AND ${AI_PROBE_EXCLUDED_CONDITION}
         GROUP BY bucket`,
     )
     .all(since);

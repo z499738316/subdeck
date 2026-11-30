@@ -139,6 +139,28 @@ function authorizeGateway(gw) {
   return false;
 }
 
+const GATEWAY_PROBE_PATH = '/api/hello';
+
+/* 连接预热探测：Claude Code 每个进程启动时发一次 HEAD/GET /api/hello，不带凭据、不读响应。 */
+function isGatewayProbe(gw) {
+  return gw.rest === GATEWAY_PROBE_PATH && (gw.req.method === 'HEAD' || gw.req.method === 'GET');
+}
+
+/* 四处凭据（x-api-key / Authorization: Bearer / x-access-token / ?token=）都没有非空值才算没带。 */
+function hasGatewayCredentials(gw) {
+  return collectGatewayTokens(gw.req.headers, gw.query.get('token') || '').length > 0;
+}
+
+/* 探活响应不返回聚合信息；CORS 与请求关联头已在 dispatchGatewayRequest 开头写好。 */
+function sendGatewayProbe(gw) {
+  gw.res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+  if (gw.req.method === 'HEAD') {
+    gw.res.end();
+    return;
+  }
+  gw.res.end(JSON.stringify({ ok: true }));
+}
+
 function createRouteRuntime(gw) {
   const { req, res, aggregate, rest, requestId, ctx, sendGatewayFailure } = gw;
   const runNonChat = async (handler, options = {}) => {
@@ -259,6 +281,14 @@ async function dispatchGatewayRequest(req, res, pathname, query, ctx, tracker) {
 
   const gw = createGatewayState({ req, res, query, slug, rest, requestId, ctx });
   if (!gw) return true;
+  // 探测豁免只覆盖「HEAD/GET + 规范化后恰为 /api/hello」这一格，且在聚合状态检查之后：
+  // 聚合不存在 / 停用 / 已到期 / 无访问密钥仍回 404。带了凭据照常校验，
+  // 通过后同样回探活响应（不再落到路由的 404）。
+  if (isGatewayProbe(gw)) {
+    if (hasGatewayCredentials(gw) && !authorizeGateway(gw)) return true;
+    sendGatewayProbe(gw);
+    return true;
+  }
   if (!authorizeGateway(gw)) return true;
   Object.assign(gw, createRouteRuntime(gw));
 

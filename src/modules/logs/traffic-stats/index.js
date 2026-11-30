@@ -16,6 +16,7 @@ import {
   normalizeTzMinutes,
   windowStart,
 } from './window.js';
+import { AI_PROBE_EXCLUDED_CONDITION } from '../../../shared/access-log-stats.js';
 import {
   queryAiChannels,
   queryAiModels,
@@ -89,7 +90,7 @@ function queryTotals(since) {
          COUNT(DISTINCT target_type || ':' || COALESCE(target_id, -1)) AS targets,
          COALESCE(SUM(CASE WHEN kind = 'ai' THEN 1 ELSE 0 END), 0) AS ai_requests
        FROM access_logs
-       WHERE created_at >= ?`,
+       WHERE created_at >= ? AND ${AI_PROBE_EXCLUDED_CONDITION}`,
     )
     .get(since);
 }
@@ -102,7 +103,7 @@ function querySeries(buckets, bucketExpr, since) {
               COALESCE(SUM(bytes), 0) AS bytes,
               COALESCE(SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END), 0) AS errors
          FROM access_logs
-        WHERE created_at >= ?
+        WHERE created_at >= ? AND ${AI_PROBE_EXCLUDED_CONDITION}
         GROUP BY bucket
         ORDER BY bucket`,
     )
@@ -128,7 +129,7 @@ function queryKinds(since) {
               COALESCE(SUM(bytes), 0) AS bytes,
               COALESCE(SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END), 0) AS errors
          FROM access_logs
-        WHERE created_at >= ?
+        WHERE created_at >= ? AND ${AI_PROBE_EXCLUDED_CONDITION}
         GROUP BY kind
         ORDER BY requests DESC, kind`,
     )
@@ -150,7 +151,7 @@ function queryTargets(since) {
               COALESCE(SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END), 0) AS errors,
               MAX(created_at) AS last_at
          FROM access_logs
-        WHERE created_at >= ?
+        WHERE created_at >= ? AND ${AI_PROBE_EXCLUDED_CONDITION}
         GROUP BY kind, target_type, target_id, target_name, slug
         ORDER BY requests DESC, bytes DESC
         LIMIT 12`,
@@ -176,7 +177,7 @@ function queryVariants(since) {
               COUNT(*) AS requests,
               COALESCE(SUM(bytes), 0) AS bytes
          FROM access_logs
-        WHERE created_at >= ?
+        WHERE created_at >= ? AND ${AI_PROBE_EXCLUDED_CONDITION}
         GROUP BY kind, variant
         ORDER BY requests DESC, bytes DESC
         LIMIT 12`,
