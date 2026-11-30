@@ -87,7 +87,8 @@ test('F03 聚合发布：停用返回 404，恢复后带 token 返回 200', asyn
   const publish = dialog.getByRole('checkbox', { name: '发布到公开链接' });
   await expect(publish).toBeChecked();
   await publish.click();
-  await dialog.getByRole('button', { name: '保存并发布' }).click();
+  // 02 §2.3.3：发布开关为关时按钮文案为「保存」。
+  await dialog.getByRole('button', { name: '保存', exact: true }).click();
   await expect(dialog).toBeHidden();
   expect((await api.get(`${publicPath}${withToken}`)).status(), '停用后应 404').toBe(404);
 

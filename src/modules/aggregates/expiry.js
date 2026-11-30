@@ -7,11 +7,20 @@
  */
 import { disableExpiredAggregateRow, listEnabledExpiringAggregateRows } from '../../db.js';
 import { recordAuditLog } from '../../logs.js';
-import { isAggregateExpired } from '../../shared/aggregate-expiry.js';
+import { expiryAuditValue, isAggregateExpired } from '../../shared/aggregate-expiry.js';
 import { errText, moduleLogger } from '../../infra/logger.js';
 
 const LOG_MODULE = 'aggregate-expiry';
 const DEFAULT_INTERVAL_MS = 15_000;
+
+// 由组装根 server.js 注入（infra/aggregates 不反向依赖 mcp/gateway）。
+let mcpAggregationExpiredHook = null;
+
+/** 装配 MCP 在途流关闭回调；由 server.js 在启动前调用。 */
+export function configureAggregateExpiryHooks({ onMcpAggregationExpired } = {}) {
+  mcpAggregationExpiredHook =
+    typeof onMcpAggregationExpired === 'function' ? onMcpAggregationExpired : null;
+}
 
 const SWEEP_TARGETS = Object.freeze([
   {
@@ -26,7 +35,16 @@ const SWEEP_TARGETS = Object.freeze([
   },
 ]);
 
-function sweepTable({ table, action, targetType }, now) {
+function notifyMcpExpired(hook, row) {
+  if (typeof hook !== 'function') return;
+  try {
+    hook(Number(row.id));
+  } catch {
+    /* 关闭在途流出错不影响已完成的停用与审计（06 裁决 1 的流关闭是尽力而为） */
+  }
+}
+
+function sweepTable({ table, action, targetType }, now, hook) {
   const rows = listEnabledExpiringAggregateRows(table);
   const changed = [];
   for (const row of rows) {
@@ -34,23 +52,32 @@ function sweepTable({ table, action, targetType }, now) {
     const result = disableExpiredAggregateRow(table, row.id, new Date(now).toISOString());
     if (Number(result.changes) !== 1) continue;
     changed.push(row);
+    if (table === 'mcp_aggregations') notifyMcpExpired(hook, row);
     recordAuditLog({
       action,
       targetType,
       targetId: Number(row.id),
       targetName: row.name || '',
       username: 'system',
-      detail: { source: 'expiry', slug: row.slug || '', expiresAt: row.expires_at },
+      // 审计不原样回显库内到期值：非法/超长值记为 invalid。
+      detail: {
+        source: 'expiry',
+        slug: row.slug || '',
+        expiresAt: expiryAuditValue(row.expires_at),
+      },
     });
   }
   return changed.length;
 }
 
 /** 扫描普通聚合与 MCP 聚合，把已到期的启用行改写为关；返回改写行数。 */
-export function sweepAggregateExpiry(now = Date.now()) {
+export function sweepAggregateExpiry(
+  now = Date.now(),
+  { onMcpAggregationExpired = mcpAggregationExpiredHook } = {},
+) {
   let total = 0;
   for (const target of SWEEP_TARGETS) {
-    total += sweepTable(target, now);
+    total += sweepTable(target, now, onMcpAggregationExpired);
   }
   return total;
 }

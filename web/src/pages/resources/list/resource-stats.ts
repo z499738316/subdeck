@@ -240,8 +240,8 @@ export function resourceFacts(resource: Resource): ResourceFact[] {
 /** 标题区副标题：AI 显示上游 base host，其他类型显示来源与子类型。 */
 export function resourceSubtitle(resource: Resource): string {
   if (resource.kind === 'ai_model') {
-    const host = String(resource.ai?.baseUrl ?? '').trim();
-    return host || '未填写接口地址';
+    // 与卡片/表格同口径：只出主机名+路径，绝不带 userinfo/query/fragment（R6/R26）。
+    return clusterBaseHost(resource.ai);
   }
   const source = resource.sourceUrl ? '第三方来源' : '自定义';
   if (resource.kind === 'rules' && resource.ruleType) {

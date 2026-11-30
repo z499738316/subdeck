@@ -68,16 +68,18 @@ export interface AggregateCardProps {
 /**
  * 顶部徽标：类型永远第一个；有到期徽标时格式/受保护让位（02 §2.1.2）。
  * 受保护压缩为类型徽标内的钥匙图标，头部仍 ≤2 个徽标。
+ * 文件聚合的第二徽标位被格式徽标占用，因此受保护标识始终压缩进类型徽标。
  */
 function CardTags({ aggregate, now }: { aggregate: Aggregate; now: number }) {
   const protectedToken = aggregateHasStoredToken(aggregate);
   const expiryVisible = expiryBadgeView(aggregate.expiresAt, aggregate.enabled, now) !== null;
+  const compressProtected = protectedToken && (expiryVisible || aggregate.kind === 'file');
   return (
     <>
       <TypeBadge
         code={aggregate.kind}
-        icon={expiryVisible && protectedToken ? KeyRound : undefined}
-        iconLabel={expiryVisible && protectedToken ? '受保护' : undefined}
+        icon={compressProtected ? KeyRound : undefined}
+        iconLabel={compressProtected ? '受保护' : undefined}
       />
       {expiryVisible ? (
         <ExpiryBadge

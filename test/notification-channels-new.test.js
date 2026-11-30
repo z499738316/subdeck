@@ -788,6 +788,30 @@ test('Webhook 指向官方 ntfy.sh 且解析到内网也被阻断', async () => 
   assert.equal(fetchCalls.length, 0);
 });
 
+test('Webhook 从官方域名 302 到内网地址仍被阻断（官方链路不放宽）', async () => {
+  const originalLookup = dns.lookup;
+  // 首跳 ntfy.sh 解析公网（允许建立第一跳），下一跳 Location 指向内网。
+  dns.lookup = async (host) =>
+    host === 'ntfy.sh'
+      ? [{ address: '93.184.216.34', family: 4 }]
+      : [{ address: '127.0.0.1', family: 4 }];
+  try {
+    captureFetch(async () =>
+      new Response('', { status: 302, headers: { location: 'http://127.0.0.1:9/hook' } })
+    );
+    const result = await deliverOnce({
+      channel: { type: 'webhook', config: { url: 'https://ntfy.sh/hook' } },
+      payload: eventPayload(),
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.kind, 'blocked_private');
+    assert.equal(fetchCalls.length, 1, '内网跳不应被请求');
+  } finally {
+    dns.lookup = originalLookup;
+    resetFetch();
+  }
+});
+
 test('新渠道跨源重定向阻断，同源重定向允许且保留鉴权头', async () => {
   captureFetch(
     async () =>

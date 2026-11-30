@@ -8,6 +8,7 @@ import {
   kindCode,
   resourceAddress,
   resourceFacts,
+  resourceSubtitle,
   sourceSummary,
 } from './resource-stats';
 
@@ -283,6 +284,38 @@ describe('resourceAddress 表格地址列', () => {
       text: '聚合页创建',
       title: '资源只作为聚合来源；公开链接在聚合页创建后生成。',
     });
+  });
+});
+
+describe('resourceSubtitle 标题副标题', () => {
+  it('AI 与表格/卡片同口径：只出主机名+路径，不带 userinfo/query/fragment', () => {
+    expect(
+      resourceSubtitle(
+        makeResource({
+          id: 81,
+          kind: 'ai_model',
+          ai: ai({ baseUrl: 'https://api.example.com/v1?key=secret#frag' }),
+        }),
+      ),
+    ).toBe('api.example.com/v1');
+    expect(
+      resourceSubtitle(
+        makeResource({
+          id: 82,
+          kind: 'ai_model',
+          ai: ai({ baseUrl: 'https://user:pw@api.example.com/v1?key=secret' }),
+        }),
+      ),
+    ).toBe('api.example.com/v1');
+    expect(
+      resourceSubtitle(makeResource({ id: 83, kind: 'ai_model', ai: ai({ baseUrl: '  ' }) })),
+    ).toBe('未填写接口地址');
+  });
+
+  it('非 AI 资源仍显示来源与子类型', () => {
+    expect(resourceSubtitle(makeResource({ id: 84, kind: 'raw', sourceUrl: '' }))).toBe(
+      '自定义 · RAW',
+    );
   });
 });
 

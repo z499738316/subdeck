@@ -15,6 +15,9 @@ import { HttpError } from '../../errors.js';
 import { budgetUsagePreview, requireAiModelResource } from './helpers.js';
 
 const keyTestInFlight = new Set();
+// 全局并发上限：不同密钥也可能同时发真实上游请求（R16），限制总在途数量。
+const KEY_TEST_GLOBAL_LIMIT = 4;
+let keyTestGlobalInFlight = 0;
 
 function keyTestFlightKey(resourceId, keyId) {
   return `${Number(resourceId)}:${Number(keyId)}`;
@@ -37,11 +40,17 @@ function createResourceAiUpstreamKeyTestHandlers({ sendJson, readJson, audit }) 
       if (keyTestInFlight.has(flight)) {
         throw new HttpError(409, '这把密钥正在测试中', { code: 'upstream_key_test_in_flight' });
       }
+      if (keyTestGlobalInFlight >= KEY_TEST_GLOBAL_LIMIT) {
+        throw new HttpError(409, '密钥测试请求过多，请稍后再试', {
+          code: 'upstream_key_test_busy',
+        });
+      }
       const entry = findUpstreamKeyEntry(resource.id, keyId);
       if (!entry || entry.key == null) {
         throw new HttpError(404, '上游密钥不存在', { code: 'upstream_key_not_found' });
       }
       keyTestInFlight.add(flight);
+      keyTestGlobalInFlight += 1;
       let result;
       try {
         result = await testAiUpstreamKey({
@@ -51,6 +60,7 @@ function createResourceAiUpstreamKeyTestHandlers({ sendJson, readJson, audit }) 
         });
       } finally {
         keyTestInFlight.delete(flight);
+        keyTestGlobalInFlight -= 1;
       }
       if (result.ok) clearUpstreamKeyCooldown(resource.id, keyId);
       audit(req, 'resource.ai_upstream_key_test', {

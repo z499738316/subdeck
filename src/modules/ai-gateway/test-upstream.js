@@ -425,6 +425,12 @@ export async function testAiUpstreamKey({
   if (!config?.baseUrl || !config?.model) {
     throw new HttpError(400, '请先填写接口地址和模型名称');
   }
+  // auth=none 时上游请求不发送该密钥；若仍放行「测试」，会显示通过但未验证密钥。
+  if (normalizeAiAuthMode(config.auth) === 'none') {
+    throw new HttpError(400, '上游不需要鉴权，无需测试密钥', {
+      code: 'upstream_key_unavailable',
+    });
+  }
   const picked = pickKeyTestRow(config, modelRowId);
   if (picked.error) {
     throw new HttpError(400, picked.error, { code: 'model_row_unavailable' });

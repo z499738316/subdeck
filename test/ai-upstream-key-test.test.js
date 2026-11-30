@@ -288,3 +288,56 @@ test('失败：网络错误与超时不改状态（超时用服务层短超时�
     await slow.close();
   }
 });
+
+test('auth=none：即使库中存在密钥也拒绝单密钥测试，0 上游请求', async () => {
+  let calls = 0;
+  const upstream = await startFakeServer((req, res) => {
+    calls += 1;
+    sendJson(res, 200, chatResponse());
+  });
+  try {
+    const resource = await createAiResource({ baseUrl: upstream.url, auth: 'none' });
+    const key = await addKey(resource.id, 'none-key', 'sk-r1-t-key-none-0001');
+    const response = await instance.request(
+      `/api/resources/${resource.id}/ai-upstream-keys/${key.id}/test`,
+      { method: 'POST', body: {} },
+    );
+    assert.equal(response.status, 400, response.text);
+    assert.equal(response.body.error.code, 'upstream_key_unavailable');
+    assert.equal(calls, 0, 'auth=none 时不得向上游发请求，避免「通过但未验证密钥」');
+    const item = (await listKeys(resource.id)).find((row) => row.id === key.id);
+    assert.equal(item.failureCount, 0);
+    assert.equal(item.cooling, false);
+  } finally {
+    await upstream.close();
+  }
+});
+
+test('全局并发上限 4：不同密钥同时测试时超出的请求返回 409 busy', async () => {
+  const upstream = await startFakeServer(async (req, res) => {
+    await delay(250);
+    sendJson(res, 200, chatResponse());
+  });
+  try {
+    const resource = await createAiResource({ baseUrl: upstream.url });
+    const keys = [];
+    for (let index = 0; index < 5; index += 1) {
+      keys.push(await addKey(resource.id, `concurrent-${index}`, `sk-r1-t-key-conc-${index}-0001`));
+    }
+    const responses = await Promise.all(
+      keys.map((key) =>
+        instance.request(`/api/resources/${resource.id}/ai-upstream-keys/${key.id}/test`, {
+          method: 'POST',
+          body: {},
+        }),
+      ),
+    );
+    const ok = responses.filter((response) => response.status === 200);
+    const busy = responses.filter((response) => response.status === 409);
+    assert.equal(ok.length, 4, responses.map((response) => response.status).join(','));
+    assert.equal(busy.length, 1, responses.map((response) => response.status).join(','));
+    assert.equal(busy[0].body.error.code, 'upstream_key_test_busy');
+  } finally {
+    await upstream.close();
+  }
+});

@@ -54,6 +54,12 @@ export function insertAggregateRow(value, now) {
 }
 
 export function updateAggregateRow(id, value, now) {
+  // 只有调用方显式传 expiresAt 才改写到期列；缺字段读取库内值补齐，避免把到期清成
+  // NULL（永久）造成 fail-open。null 仍表示「清空为永久」（保存入参已归一）。
+  const expiresAt =
+    value.expiresAt === undefined
+      ? (findAggregateRowById(id)?.expires_at ?? null)
+      : (value.expiresAt ?? null);
   return db
     .prepare(
       `UPDATE aggregates SET
@@ -75,7 +81,7 @@ export function updateAggregateRow(id, value, now) {
       value.accessToken || null,
       value.enabled ? 1 : 0,
       value.hidden ? 1 : 0,
-      value.expiresAt ?? null,
+      expiresAt,
       now,
       Number(id),
     );

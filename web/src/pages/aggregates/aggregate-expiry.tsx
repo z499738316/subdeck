@@ -46,9 +46,11 @@ export function expiryPresetDays(preset: ExpiryPreset): number | null {
   return found && found.days > 0 ? found.days : null;
 }
 
-/** 已到期判定；非法值按已到期（与后端 fail-closed 一致）。 */
+/** 已到期判定；只有 null/undefined 表示永久，其余非法值按已到期（与后端 fail-closed 一致）。 */
 export function isExpired(expiresAt: string | null | undefined, now = Date.now()): boolean {
-  if (!expiresAt) return false;
+  if (expiresAt === null || expiresAt === undefined) return false;
+  if (typeof expiresAt !== 'string') return true;
+  if (!expiresAt.trim()) return true;
   const time = Date.parse(expiresAt);
   if (!Number.isFinite(time)) return true;
   return time <= now;
@@ -167,8 +169,8 @@ export function expiryBadgeView(
   enabled: boolean,
   now = Date.now(),
 ): ExpiryBadgeView | null {
-  if (!expiresAt) return null;
-  const time = Date.parse(expiresAt);
+  if (expiresAt === null || expiresAt === undefined) return null;
+  const time = typeof expiresAt === 'string' ? Date.parse(expiresAt) : NaN;
   if (!Number.isFinite(time)) {
     return { tone: 'danger', label: '到期停止', title: `到期时间无效：${expiresAt}` };
   }
@@ -194,7 +196,10 @@ export function effectiveEnabled(
 
 /** 数据区「到期」格：永久或 YYYY/MM/DD（13px 等宽数字，title 给完整时刻）。 */
 export function expiryFact(expiresAt?: string | null): CardFact {
-  if (!expiresAt) return { label: '到期', value: '永久' };
+  if (expiresAt === null || expiresAt === undefined) return { label: '到期', value: '永久' };
+  const time = typeof expiresAt === 'string' ? Date.parse(expiresAt) : NaN;
+  // 读取侧 fail-closed：库内异常值不展示成「永久」。
+  if (!Number.isFinite(time)) return { label: '到期', value: '无效', title: '到期时间无效' };
   return {
     label: '到期',
     title: formatDateTime(expiresAt),

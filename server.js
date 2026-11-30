@@ -7,7 +7,11 @@ import { startFamilyChecks, stopFamilyChecks } from './src/family.js';
 import { HOST, PORT, PROXY_SOCKET } from './src/infra/config.js';
 import { startApplication } from './src/infra/lifecycle.js';
 import { startMcpBackgroundRefresh } from './src/modules/mcp/patrol.js';
-import { startAggregateExpirySweeper } from './src/modules/aggregates/expiry.js';
+import {
+  configureAggregateExpiryHooks,
+  startAggregateExpirySweeper,
+} from './src/modules/aggregates/expiry.js';
+import { closeMcpStreamsForEndpoint } from './src/mcp-gateway.js';
 import { ensureMcpProfiles } from './src/mcp-server.js';
 import { startResourceSync } from './src/resource-sync.js';
 import { readAiConfig } from './src/settings.js';
@@ -28,6 +32,12 @@ import { setupGracefulShutdown } from './src/infra/shutdown.js';
  */
 const app = createApp();
 const server = http.createServer(app.handleRequest);
+
+// MCP 聚合同手动停用：到期自动停用成功后关闭在途 SSE（06 裁决 1）。
+configureAggregateExpiryHooks({
+  onMcpAggregationExpired: (id) =>
+    closeMcpStreamsForEndpoint('aggregation', id, 'endpoint_disabled'),
+});
 
 async function main() {
   const state = await startApplication({

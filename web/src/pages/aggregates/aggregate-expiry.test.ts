@@ -73,11 +73,15 @@ describe('到期徽标矩阵（02 §2.1.3）', () => {
     expect(expiryBadgeView(undefined, false, NOW)).toBeNull();
   });
 
-  it('非法到期值按已到期处理（fail-closed）', () => {
+  it('非法到期值按已到期处理（fail-closed，空串/空白同样到期）', () => {
     expect(isExpired('not-a-date', NOW)).toBe(true);
     expect(expiryBadgeView('not-a-date', true, NOW)?.label).toBe('到期停止');
     expect(isExpired(null, NOW)).toBe(false);
-    expect(isExpired('', NOW)).toBe(false);
+    expect(isExpired(undefined, NOW)).toBe(false);
+    expect(isExpired('', NOW)).toBe(true);
+    expect(isExpired('   ', NOW)).toBe(true);
+    expect(expiryBadgeView('', true, NOW)?.label).toBe('到期停止');
+    expect(expiryBadgeView('   ', false, NOW)?.label).toBe('到期停止');
   });
 
   it('展示用已启用 = 开关为开且未到期', () => {
@@ -171,6 +175,9 @@ describe('数据区「到期」格（AC-20）', () => {
   it('永久显示「永久」，有到期显示日期与完整时刻 title', () => {
     expect(expiryFact(null)).toEqual({ label: '到期', value: '永久' });
     expect(expiryFact(undefined).value).toBe('永久');
+    // 读取侧 fail-closed：库内异常值不得展示成「永久」。
+    expect(expiryFact('')).toEqual({ label: '到期', value: '无效', title: '到期时间无效' });
+    expect(expiryFact('not-a-date').value).toBe('无效');
     const fact = expiryFact(iso(NOW));
     expect(fact.label).toBe('到期');
     expect(fact.title).toContain('2026/11/30');

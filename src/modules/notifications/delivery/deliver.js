@@ -162,7 +162,16 @@ async function fetchHop({ url, headers, body, deadline }) {
 }
 
 /** 3xx 跳处理：取消响应体、复检 Location SSRF、跨源剥离/阻断；返回下一跳或错误。 */
-async function resolveRedirectHop({ deps, channel, request, headers, current, response, attempt }) {
+async function resolveRedirectHop({
+  deps,
+  channel,
+  request,
+  headers,
+  current,
+  response,
+  attempt,
+  allowPrivate,
+}) {
   if (response.body) await response.body.cancel().catch(() => {});
   const location = response.headers.get('location');
   if (!location || attempt >= REDIRECT_LIMIT) {
@@ -176,11 +185,12 @@ async function resolveRedirectHop({ deps, channel, request, headers, current, re
     };
   }
   const nextUrl = new URL(location, current).href;
-  // 每一跳按实际目标 URL 重新计算：官方域名即使从自建地址跳转过来也强制禁止内网。
-  const allowPrivate = resolveAllowPrivate(deps, channel, nextUrl);
+  // 每一跳按实际目标 URL 重新计算，且权限只收不放：官方域名即使从自建地址跳转过来
+  // 也强制禁止内网；官方地址出发的链路后续跳转同样不得放宽到内网（AC-19）。
+  const nextAllowPrivate = allowPrivate && resolveAllowPrivate(deps, channel, nextUrl);
   let next;
   try {
-    next = await assertSafeUrl(nextUrl, { allowPrivate });
+    next = await assertSafeUrl(nextUrl, { allowPrivate: nextAllowPrivate });
   } catch (err) {
     const kind = classifySafeUrlError(err);
     return { error: { ok: false, kind, status: 0, message: errorReason(kind) } };
@@ -201,7 +211,7 @@ async function resolveRedirectHop({ deps, channel, request, headers, current, re
     for (const name of request.authHeaders) delete headers[name];
     for (const name of request.signatureHeaders) delete headers[name];
   }
-  return { next, headers };
+  return { next, headers, allowPrivate: nextAllowPrivate };
 }
 
 /**
@@ -228,6 +238,7 @@ export async function deliverOnceWithDeps(deps, { channel, payload }) {
     return { ok: false, kind: 'invalid_url', status: 0, message: ERROR_MESSAGES.invalid_url };
   }
   const allowPrivate = resolveAllowPrivate(deps, channel, request.url);
+  let hopAllowPrivate = allowPrivate;
   const deadline = Date.now() + timing.timeoutMs;
   let current;
   try {
@@ -252,10 +263,12 @@ export async function deliverOnceWithDeps(deps, { channel, payload }) {
         current,
         response,
         attempt,
+        allowPrivate: hopAllowPrivate,
       });
       if (redirect.error) return redirect.error;
       current = redirect.next;
       headers = redirect.headers;
+      hopAllowPrivate = redirect.allowPrivate;
       continue;
     }
 

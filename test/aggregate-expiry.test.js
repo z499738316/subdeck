@@ -19,8 +19,8 @@ import test from 'node:test';
 // 父进程只用于扫函数的直接测试；先指向临时 DATA_DIR，避免打开仓库 data/。
 const processDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-expiry-process-'));
 process.env.DATA_DIR = processDataDir;
-const { db: processDb } = await import('../src/db.js');
-const { isAggregateExpired, normalizeExpiryInput } =
+const { db: processDb, updateAggregateRow } = await import('../src/db.js');
+const { expiryAuditValue, isAggregateExpired, normalizeExpiryInput } =
   await import('../src/shared/aggregate-expiry.js');
 const { startSyntheticInstance } = await import('./helpers/p2cd-instance.js');
 const { sweepAggregateExpiry } = await import('../src/modules/aggregates/expiry.js');
@@ -156,18 +156,22 @@ function seedExpiredPublicAggregates(db, past) {
   return token;
 }
 
-test('到期判定与输入归一：非法值 fail-closed，永久为空', () => {
+test('到期判定与输入归一：只有 null/undefined 永久，其余非法值 fail-closed', () => {
   const now = Date.parse('2026-11-30T00:00:00.000Z');
   assert.equal(isAggregateExpired(null, now), false);
   assert.equal(isAggregateExpired(undefined, now), false);
-  assert.equal(isAggregateExpired('', now), false);
+  // R1 确认问题：空串/纯空白是「非 NULL 但无法解析」，读取侧必须按已到期。
+  assert.equal(isAggregateExpired('', now), true);
+  assert.equal(isAggregateExpired('   ', now), true);
   assert.equal(isAggregateExpired('2026-12-01T00:00:00.000Z', now), false);
   assert.equal(isAggregateExpired('2026-11-29T00:00:00.000Z', now), true);
   for (const bad of ['garbage', '2026-13-40T99:99:99Z', 'x'.repeat(200), 123, {}, []]) {
     assert.equal(isAggregateExpired(bad, now), true, String(bad));
   }
+  // 保存入参归一：清空字段 = 永久（写入侧），与读取侧 fail-closed 刻意不同。
   assert.deepEqual(normalizeExpiryInput(null), { value: null, error: '' });
   assert.deepEqual(normalizeExpiryInput(''), { value: null, error: '' });
+  assert.deepEqual(normalizeExpiryInput('   '), { value: null, error: '' });
   assert.deepEqual(normalizeExpiryInput('2026-12-30T15:59:59.000Z'), {
     value: '2026-12-30T15:59:59.000Z',
     error: '',
@@ -175,6 +179,12 @@ test('到期判定与输入归一：非法值 fail-closed，永久为空', () =>
   assert.equal(normalizeExpiryInput('garbage').error, '有效期格式不正确');
   assert.equal(normalizeExpiryInput(123).error, '有效期格式不正确');
   assert.equal(normalizeExpiryInput(['x']).error, '有效期格式不正确');
+  // 审计不回显原始异常值。
+  assert.equal(expiryAuditValue(null), null);
+  assert.equal(expiryAuditValue(''), 'invalid');
+  assert.equal(expiryAuditValue('   '), 'invalid');
+  assert.equal(expiryAuditValue('garbage'), 'invalid');
+  assert.equal(expiryAuditValue('2026-12-30T15:59:59Z'), '2026-12-30T15:59:59.000Z');
 });
 
 test('公开入口到期后 404 + no-store；带旧 ETag 返回 404 而非 304', async () => {
@@ -487,4 +497,186 @@ test('兜底扫描幂等：重复执行不重复写审计', () => {
     )
     .get(id).count;
   assert.equal(Number(count), 1);
+});
+
+test('兜底扫描：MCP 聚合改写成功才调用关闭在途流 hook，普通聚合不调用', () => {
+  const past = new Date(Date.now() - 1000).toISOString();
+  const mcpId = insertMcpAggregation(processDb, {
+    slug: 'r1-t-exp-hook-mcp',
+    enabled: true,
+    expiresAt: past,
+  });
+  insertAggregate(processDb, {
+    slug: 'r1-t-exp-hook-agg',
+    kind: 'profile',
+    accessToken: 'R1-T-EXP-Hook-Token',
+    enabled: true,
+    expiresAt: past,
+  });
+  const calls = [];
+  const changed = sweepAggregateExpiry(Date.now(), {
+    onMcpAggregationExpired: (id) => calls.push(id),
+  });
+  assert.equal(changed >= 2, true);
+  assert.deepEqual(calls, [mcpId], '只在 MCP 聚合条件 UPDATE 成功（changes=1）后调用');
+  // 幂等：已停用后再次扫描不应重复关闭/调用。
+  const again = [];
+  sweepAggregateExpiry(Date.now(), { onMcpAggregationExpired: (id) => again.push(id) });
+  assert.deepEqual(again, []);
+});
+
+test('兜底审计不回显异常到期原文（detail.expiresAt=invalid）', () => {
+  const id = insertAggregate(processDb, {
+    slug: 'r1-t-exp-audit-invalid',
+    kind: 'profile',
+    accessToken: 'R1-T-EXP-Audit-Token',
+    enabled: true,
+    expiresAt: 'not-a-date-value',
+  });
+  sweepAggregateExpiry(Date.now());
+  const audit = processDb
+    .prepare(
+      "SELECT detail FROM audit_logs WHERE action = 'aggregate.expire' AND target_id = ? ORDER BY id DESC",
+    )
+    .get(id);
+  assert.ok(audit);
+  assert.equal(JSON.parse(audit.detail).expiresAt, 'invalid');
+});
+
+test('到期字段：updateAggregateRow 缺 expiresAt 时保留库内值，null 才清空', () => {
+  const future = new Date(Date.now() + 30 * 24 * 3600_000).toISOString();
+  const id = insertAggregate(processDb, {
+    slug: 'r1-t-exp-db-keep',
+    kind: 'profile',
+    accessToken: 'R1-T-EXP-Db-Token',
+    enabled: true,
+    expiresAt: future,
+  });
+  const row = processDb.prepare('SELECT * FROM aggregates WHERE id = ?').get(id);
+  const value = {
+    slug: row.slug,
+    name: 'R1-T-EXP-数据库保留',
+    kind: row.kind,
+    collection: row.collection,
+    ruleIds: JSON.parse(row.rule_ids),
+    rulePolicies: JSON.parse(row.rule_policies),
+    options: JSON.parse(row.options),
+    config: JSON.parse(row.config),
+    accessToken: row.access_token,
+    enabled: false,
+    hidden: false,
+  };
+  const readExpiry = () =>
+    processDb.prepare('SELECT expires_at FROM aggregates WHERE id = ?').get(id).expires_at;
+
+  updateAggregateRow(id, value, new Date().toISOString());
+  assert.equal(readExpiry(), future, '缺字段不得把到期清成 NULL（永久）');
+
+  updateAggregateRow(id, { ...value, expiresAt: future }, new Date().toISOString());
+  assert.equal(readExpiry(), future);
+
+  updateAggregateRow(id, { ...value, expiresAt: null }, new Date().toISOString());
+  assert.equal(readExpiry(), null, '显式 null 仍表示清空为永久');
+});
+
+const KEEP_PROFILE_CONFIG = Object.freeze({
+  subscriptions: [],
+  rules: [],
+  groups: [{ name: 'PROXY', type: 'select', members: [{ type: 'builtin', name: 'DIRECT' }] }],
+  final: 'DIRECT',
+});
+
+async function openKeepExpiryInstance() {
+  const dataDir = tempDataDir();
+  const instance = await startSyntheticInstance({ dataDir, cleanup: true });
+  await instance.login();
+  return { dataDir, instance };
+}
+
+async function createKeepExpiryAggregate(instance) {
+  const future = new Date(Date.now() + 30 * 24 * 3600_000).toISOString();
+  const token = 'R1-T-EXP-Keep-Token';
+  const created = await instance.request('/api/aggregates', {
+    method: 'POST',
+    body: {
+      name: 'R1-T-EXP-保留',
+      slug: 'r1-t-exp-keep',
+      kind: 'profile',
+      config: {},
+      accessToken: token,
+      enabled: true,
+      expiresAt: future,
+    },
+  });
+  assert.equal(created.status, 201, created.text);
+  assert.equal(created.body.aggregate.expiresAt, future);
+  return {
+    id: created.body.aggregate.id,
+    revision: created.body.aggregate.revision,
+    future,
+    token,
+  };
+}
+
+async function updateKeepExpiryAggregate(instance, { id, revision, token }) {
+  const updated = await instance.request(`/api/aggregates/${id}`, {
+    method: 'PUT',
+    body: {
+      name: 'R1-T-EXP-保留 2',
+      accessToken: token,
+      revision,
+      config: KEEP_PROFILE_CONFIG,
+    },
+  });
+  assert.equal(updated.status, 200, updated.text);
+  return updated;
+}
+
+test('到期字段：启停与更新不清空有效期', async () => {
+  const { dataDir, instance } = await openKeepExpiryInstance();
+  try {
+    const seeded = await createKeepExpiryAggregate(instance);
+    const disabled = await instance.request(`/api/aggregates/${seeded.id}/enabled`, {
+      method: 'PATCH',
+      body: { enabled: false },
+    });
+    assert.equal(disabled.status, 200, disabled.text);
+    assert.equal(disabled.body.aggregate.expiresAt, seeded.future, '停用不得清空到期');
+    const enabled = await instance.request(`/api/aggregates/${seeded.id}/enabled`, {
+      method: 'PATCH',
+      body: { enabled: true },
+    });
+    assert.equal(enabled.status, 200, enabled.text);
+    assert.equal(enabled.body.aggregate.expiresAt, seeded.future, '启用不得清空到期');
+    const updated = await updateKeepExpiryAggregate(instance, {
+      ...seeded,
+      revision: enabled.body.aggregate.revision,
+    });
+    assert.equal(updated.body.aggregate.expiresAt, seeded.future, '更新不得清空到期');
+  } finally {
+    await instance.dispose();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('到期字段：版本恢复不清空有效期', async () => {
+  const { dataDir, instance } = await openKeepExpiryInstance();
+  try {
+    const seeded = await createKeepExpiryAggregate(instance);
+    const updated = await updateKeepExpiryAggregate(instance, seeded);
+    assert.equal(updated.body.aggregate.expiresAt, seeded.future);
+    const versions = await instance.request(`/api/aggregates/${seeded.id}/profile/versions`);
+    assert.equal(versions.status, 200, versions.text);
+    assert.equal(versions.body.total >= 2, true, JSON.stringify(versions.body));
+    const oldest = versions.body.items[1];
+    const restored = await instance.request(
+      `/api/aggregates/${seeded.id}/profile/versions/${oldest.id}/restore`,
+      { method: 'POST', body: { revision: updated.body.aggregate.revision } },
+    );
+    assert.equal(restored.status, 200, restored.text);
+    assert.equal(restored.body.aggregate.expiresAt, seeded.future, '版本恢复不得清空到期');
+  } finally {
+    await instance.dispose();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
 });

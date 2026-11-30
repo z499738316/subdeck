@@ -53,7 +53,13 @@ describe('文件聚合卡片', () => {
     const head = card.firstElementChild as HTMLElement;
     expect(head.textContent).toContain('文件');
     expect(head.textContent).toContain('OPML');
-    expect(head.textContent).not.toContain('受保护');
+    // 文件卡第二徽标位是格式徽标；受保护压缩进类型徽标（钥匙 + sr-only），头部仍 2 个。
+    expect(head.textContent).toContain('受保护');
+    expect(head.textContent.match(/受保护/g)).toHaveLength(1);
+    const typeBadge = head.querySelector('[title="文件 · 受保护"]')!;
+    expect(typeBadge).not.toBeNull();
+    expect(typeBadge.querySelector('.sr-only')?.textContent).toBe('受保护');
+    expect(typeBadge.parentElement?.children).toHaveLength(2);
     expect(within(card).getByTestId('card-format-71').textContent).toBe('OPML');
     expect(card.textContent).toContain('/opml/file-7k2m9q1x.xml');
     expect(card.textContent).toContain('OPML · 2 个资源 · 合并后 15 个订阅');
@@ -124,5 +130,27 @@ describe('文件聚合卡片·其他格式与状态', () => {
     const meta = card.querySelector('[data-slot="meta"]')!;
     expect(meta.textContent).toContain('停用');
     expect(meta.textContent).not.toContain('已停用');
+  });
+});
+
+describe('文件聚合卡片·受保护标识', () => {
+  it('受保护且有到期：类型徽标内钥匙 + sr-only 受保护，第二徽标为到期、格式让位', () => {
+    const expiresAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
+    renderCard(
+      fileAggregate({
+        id: 76,
+        expiresAt,
+        config: { format: 'opml', resourceIds: [1] },
+        stats: { feeds: 3, hasAccessToken: true },
+      }),
+    );
+    const card = screen.getByTestId('card-file-76');
+    const head = card.firstElementChild as HTMLElement;
+    const typeBadge = head.querySelector('[title="文件 · 受保护"]')!;
+    expect(typeBadge).not.toBeNull();
+    expect(typeBadge.querySelector('.sr-only')?.textContent).toBe('受保护');
+    expect(head.querySelector('[data-testid="card-format-76"]')).toBeNull();
+    expect(within(card).getByTestId('card-expiry-76').textContent).toContain('天后到期');
+    expect(typeBadge.parentElement?.children).toHaveLength(2);
   });
 });
