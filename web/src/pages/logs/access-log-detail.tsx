@@ -38,9 +38,11 @@ const HANDLED_KEYS = new Set([
   'abort_upstream_attempts',
 ]);
 
-// 兜底：后端将来若误把打码值写进 detail，也不以原键回显。
+// 兜底：后端将来若误把打码值或密钥条目字段写进 detail，也不以原键回显。
+// upstream_key_id / upstream_key_name 已在 HANDLED_KEYS 里正常显示；这里兜住
+// mask、key_prefix 与其余 upstream_key* 变体（含裸 upstream_key）。
 const SENSITIVE_KEY =
-  /token|secret|password|api[_-]?key|authorization|cookie|key_cipher|^upstream_key_(?!id$|name$)/i;
+  /token|secret|password|api[_-]?key|authorization|cookie|key_cipher|key_prefix|mask|^upstream_key/i;
 
 const REQUEST_TYPE_LABELS: Record<string, string> = {
   chat: '对话',
@@ -146,8 +148,9 @@ function candidateRow(log: AccessLog, detail: Record<string, unknown>): DetailRo
 }
 
 function upstreamKeyRow(detail: Record<string, unknown>): DetailRow | null {
-  const id = Number(detail.upstream_key_id);
-  if (!Number.isSafeInteger(id) || id < 0) return null;
+  const id = detail.upstream_key_id;
+  // 契约是 JSON 数字；null / 空串 / 缺失不得被 Number() 归成 0 而误显示「不需要鉴权」。
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 0) return null;
   if (id === 0) return ['上游密钥', '不需要鉴权'];
   const name = String(detail.upstream_key_name || '');
   return ['上游密钥', name ? `${name} (#${id})` : `#${id}`];

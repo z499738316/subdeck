@@ -498,3 +498,43 @@ it('上游密钥/资源名/未知 mode/探测 401 的显示', async () => {
   expect(detailMap(probe401)['请求类型']).toBe('连接预热探测');
   expect(detailMap(probe401)['状态']).toBe('401（失败）');
 });
+
+it('敏感键兜底：mask/key_prefix/upstream_key* 不以原键回显', async () => {
+  const sheet = await openDetail(
+    newLogFixture({
+      detail: {
+        request_id: 'req-sensitive',
+        upstream_key_id: 12,
+        upstream_key_name: '主密钥',
+        mask: 'sk-masked-should-not-render',
+        key_prefix: 'sk-prefix-should-not-render',
+        upstream_key: 'sk-raw-should-not-render',
+        upstream_key_mask: 'sk-masked-2-should-not-render',
+      },
+    }),
+  );
+  for (const key of ['mask', 'key_prefix', 'upstream_key', 'upstream_key_mask']) {
+    expect(detailLabels(sheet)).not.toContain(key);
+  }
+  expect(sheet).not.toHaveTextContent('should-not-render');
+  // HANDLED_KEYS 里的 upstream_key_id / upstream_key_name 正常显示，不受兜底影响。
+  expect(detailMap(sheet)['上游密钥']).toBe('主密钥 (#12)');
+});
+
+it('上游密钥空值边界：null/空串/缺失/字符串 0 不显示，数字 0 才显示不需要鉴权', async () => {
+  const cases: [string, Record<string, unknown>][] = [
+    ['null', { request_id: 'req-null', upstream_key_id: null }],
+    ['空串', { request_id: 'req-empty', upstream_key_id: '' }],
+    ['缺失', { request_id: 'req-missing' }],
+    ['字符串 0', { request_id: 'req-string-zero', upstream_key_id: '0' }],
+  ];
+  for (const [label, detail] of cases) {
+    const sheet = await openDetail(newLogFixture({ detail }));
+    expect(detailMap(sheet)['上游密钥'], label).toBeUndefined();
+    cleanup();
+  }
+  const zero = await openDetail(
+    newLogFixture({ detail: { request_id: 'req-zero', upstream_key_id: 0 } }),
+  );
+  expect(detailMap(zero)['上游密钥']).toBe('不需要鉴权');
+});

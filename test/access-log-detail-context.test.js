@@ -20,9 +20,10 @@ process.env.DATA_DIR = dataDir;
 const { cleanUpstreamKeyName, finalizeLogContext } =
   await import('../src/infra/access-log-detail.js');
 const { keyLogIdentity } = await import('../src/modules/ai-gateway/internal/upstream-key-utils.js');
-const { recordGatewayUpstreamKey } =
+const { recordGatewayCandidate, recordGatewayUpstreamKey } =
   await import('../src/modules/ai-gateway/public/usage-context.js');
-const { createAbortTracker } = await import('../src/modules/ai-gateway/abort-tracker.js');
+const { createAbortTracker, markCandidateSelected } =
+  await import('../src/modules/ai-gateway/abort-tracker.js');
 const { db } = await import('../src/db.js');
 
 const FIXTURE_PATH = path.join(
@@ -262,6 +263,45 @@ test('finalizeLogContext：非 499 触达上游后加 candidate_index/upstream_a
       .upstream_attempts,
     999,
   );
+});
+
+test('候选归属边界：候选被选定但未真正发出请求，model 取选定候选，candidate_index/密钥取最后实际发出', () => {
+  const context = { kind: 'ai', detail: { request_id: 'req-candidate-boundary' } };
+  const setAccessContext = (_res, patch) => {
+    const { detail, ...rest } = patch;
+    Object.assign(context, rest);
+    context.detail = { ...context.detail, ...(detail || {}) };
+  };
+  const tracker = createAbortTracker({
+    onCandidate: (candidate) => recordGatewayCandidate({}, candidate, setAccessContext),
+    onUpstreamKey: (key) => recordGatewayUpstreamKey({}, key, setAccessContext),
+  });
+  tracker.enter();
+  markCandidateSelected(tracker, {
+    candidateIndex: 1,
+    model: 'mapped-model-1',
+    resource: { id: 101, name: '上游 1', slug: 'upstream-1' },
+    protocol: 'anthropic',
+    endpointType: 'anthropic',
+  });
+  tracker.upstreamKeySelected({ id: 11, name: '候选1密钥' });
+  tracker.upstreamRequestSent();
+  tracker.upstreamHeadersReceived(500);
+  // 候选 2 被选定（model/资源归属已写），但在真正发出请求前失败。
+  markCandidateSelected(tracker, {
+    candidateIndex: 2,
+    model: 'mapped-model-2',
+    resource: { id: 102, name: '上游 2', slug: 'upstream-2' },
+    protocol: 'anthropic',
+    endpointType: 'anthropic',
+  });
+  const output = finalizeLogContext(context, { status: 502, lifecycle: tracker });
+  assert.equal(output.model, 'mapped-model-2', 'model 取被选定候选的归属');
+  assert.equal(output.detail.resource_id, 102);
+  assert.equal(output.detail.candidate_index, 1, 'candidate_index 只计真正发出的候选');
+  assert.equal(output.detail.upstream_attempts, 1);
+  assert.equal(output.detail.upstream_key_id, 11, '密钥取最后一次实际发出请求的那把');
+  assert.equal(output.detail.upstream_key_name, '候选1密钥');
 });
 
 test('finalizeLogContext：499 行 abort_* 四键逐字节不变，不写 candidate_index/upstream_attempts', () => {
