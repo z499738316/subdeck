@@ -52,11 +52,21 @@ function snapshotOf(state, { clientStarted = false, isStream = false } = {}) {
   };
 }
 
+/** 密钥标识观测只收 { id, name }；观测失败不能影响网关响应与状态码。 */
+function notifyUpstreamKey(onUpstreamKey, key) {
+  if (!key || typeof onUpstreamKey !== 'function') return;
+  try {
+    onUpstreamKey({ id: key.id, name: key.name });
+  } catch {
+    /* 访问日志观测失败不能影响网关请求 */
+  }
+}
+
 /**
  * 每个网关请求一个 tracker。onCandidate 在候选真正被选中时回调一次（写入
  * model/资源归属）；里程碑方法都只做内存累加，不写日志、不序列化。
  */
-export function createAbortTracker({ onCandidate = null } = {}) {
+export function createAbortTracker({ onCandidate = null, onUpstreamKey = null } = {}) {
   const state = {
     stage: '',
     attempts: 0,
@@ -84,6 +94,10 @@ export function createAbortTracker({ onCandidate = null } = {}) {
       } catch {
         /* 访问日志观测失败不能影响网关请求 */
       }
+    },
+    /** 每次真正发出上游请求前记录本次密钥标识。 */
+    upstreamKeySelected(key) {
+      notifyUpstreamKey(onUpstreamKey, key);
     },
     /** 每次实际发起上游 HTTP 请求（含同模型多 key 轮换与 thinking 重试）。 */
     upstreamRequestSent() {

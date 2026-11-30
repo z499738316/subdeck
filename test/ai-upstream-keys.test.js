@@ -132,6 +132,8 @@ test('选择顺序：sort ASC, id ASC 第一个启用优先；停用跳过；最
     entries.map((item) => item.id),
     [listUpstreamKeys(model.id).items[0].id, a.id, b.id],
   );
+  assert.equal(entries[0].name, listUpstreamKeys(model.id).items[0].name);
+  assert.equal(entries[1].name, a.name);
   updateUpstreamKey(model.id, listUpstreamKeys(model.id).items[0].id, { enabled: false });
   entries = selectUpstreamKeys(model);
   assert.equal(entries[0].id, a.id);

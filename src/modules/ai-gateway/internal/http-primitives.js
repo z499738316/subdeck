@@ -10,14 +10,17 @@ import { firstEnabledKey } from '../upstream-keys.js';
 import { AiUpstreamError } from '../errors.js';
 import { ERROR_BODY_LIMIT, GATEWAY_USER_AGENT, MAX_UPSTREAM_BYTES } from '../constants.js';
 
-/** 第一个启用密钥（有序列表）；auth=none 返回空串。 */
+/**
+ * 第一个启用密钥（有序列表）。返回 { key, id, name }：key 仍供请求头使用，
+ * id/name 供访问日志记录本次密钥标识；auth=none 时 key 为空串、id 记 0。
+ */
 export function resourceKey(resource) {
-  if (normalizeAiAuthMode(resource.ai?.auth) === 'none') return '';
+  if (normalizeAiAuthMode(resource.ai?.auth) === 'none') return { key: '', id: 0, name: '' };
   const entry = firstEnabledKey(resource.id);
   if (!entry) {
     throw new HttpError(503, `AI 模型「${resource.name}」还没有配置可用的上游密钥`);
   }
-  return entry.key;
+  return { key: entry.key, id: entry.id, name: entry.name };
 }
 
 export function requestHeaders(

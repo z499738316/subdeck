@@ -11,6 +11,7 @@ import { fetchAiUpstream, sanitizeUpstreamError, upstreamRedactValues } from '..
 import { withDefaultThinkingDisabled } from '../protocol/validate.js';
 import { clearCooldown, markCooldown } from '../state.js';
 import {
+  keyLogIdentity,
   markUpstreamKeyFailure,
   markUpstreamKeySuccess,
   selectUpstreamKeys,
@@ -156,6 +157,7 @@ async function attemptTargetKeys(context) {
   let modelFailed = false;
   for (const keyEntry of keyEntries) {
     const apiKey = keyEntry.key;
+    const keyInfo = keyLogIdentity(keyEntry);
     state.attemptedUpstream = true;
     const fetchUpstream = (requestBody) =>
       fetchAiUpstream({
@@ -168,6 +170,7 @@ async function attemptTargetKeys(context) {
         endpointPath: endpoint.path,
         method: endpoint.method,
         wire,
+        keyInfo,
       });
     try {
       const response = await fetchKeyWithThinkingRetry(

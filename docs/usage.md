@@ -620,7 +620,8 @@ https://subdeck.example.com/cc/<slug>
 - **主备**：纯 `targets[]` 顺序，priority/weight 不参与，失败后切下一个；不做随机/分摊。**常规**：priority 降序分层，同层按 weight 比例不放回抽样；先同层剩余目标，再下一层。
 - 上游 400/422 属于请求参数问题，直接返回 400 并停止切换；401/403/404、429、5xx 与网络错误按下方错误映射处理并继续尝试下一个目标。流式响应一旦开始输出，后续中断只发送 SSE `error` 事件，不能再切换。
 - 失败目标会短时冷却（429 为 30 秒，其他错误 10–15 秒）；冷却目标不参与候选，全部冷却时返回 503。请求成功会清除该资源的冷却。
-- 访问日志：`model` = 命中目标行的对外名（mapping），`upstream_model` = 实际发给上游的模型名；管理端详情另记目标类型、模式、priority 与 weight。计费只按命中模型行的 pricing。
+- 访问日志：`model` = 命中目标行的对外名（mapping），`upstream_model` = 实际发给上游的模型名；详情面板另记聚合模式（`primary_backup` → 主备、`regular` → 常规）、客户端请求模型、上游资源名 · slug、实际模型（对外名 → 上游模型名）、命中候选与上游请求次数、上游密钥名称 (#id)；`target_type` 不单独显示。计费只按命中模型行的 pricing。
+- **AI 调用记录（AI-2-2）**：每次真正向上游发请求前记录本次密钥的 ID 与名称，落库取最后一次尝试。新产生的 AI 行在 `detail` 里带 `upstream_key_id`（`ai_upstream_keys.id`；上游「不需要鉴权」记 0）、`upstream_key_name`（清洗后的名称，≤60 码点，id=0 时不写）；非 499 行另带 `candidate_index`（最后被发出的候选序号，1 起）与 `upstream_attempts`（实际发出的上游请求数，含换密钥与 thinking 重试）。未触达上游的行（本地校验 400、预算 429、无可用密钥 503、探测 200、鉴权 401/404）不写这 4 个键。只记 ID 与名称，绝不记密钥内容、打码值或上游地址；历史行不回填。
 - `/v1/models` 列出所有资源启用、行启用、有可用密钥的目标行的全部对外名，不按入站类型过滤；同一 mapping 跨行合并 `supported_endpoint_types`，`/v1/models/<id>` 同源。
 
 **4. 客户端接入**
@@ -704,6 +705,8 @@ OpenAI 客户端请求 `/v1/chat/completions`，网关会把消息、工具调�
 | `detail.abort_upstream_attempts` | 实际发出的上游 HTTP 请求次数（含同模型多 key 轮换与 thinking 重试），0 = 未触达上游 |
 
 阶段判定按最后一次状态转换：进入网关 → `pre_upstream`；每次实际发出上游请求 → `awaiting_upstream_headers`（新尝试重置）；收到上游响应头 → `upstream_responded`；开始向客户端写响应头/首字节 → `streaming`（`is_stream=1`）或 `writing_response`（`is_stream=0`），此后不再回退。`abort_upstream_status` 不因新尝试开始而清零，可看出故障转移前上游给过什么状态。复用已有字段：`duration_ms`、`bytes`、`is_stream`、`first_byte_ms`、`model`、`upstream_model`、`detail.request_id`、`detail.client_model`、`detail.resource_id`/`resource_slug`/`upstream_resource`/`modelName`。其中 `first_byte_ms` 沿用既有列口径，保留上游首数据的真实毫秒（不套用 3 个 `abort_*` 计数的 0–999 上限）。为让断开行可定位，AI 网关在请求体解析后即写 `is_stream`、选定候选时即写 `model` 与资源归属、观测到上游首数据时即写 `first_byte_ms`；这些字段在失败/断开行上的出现属于预期变化（流式请求统计与按模型分组会纳入部分失败/断开样本），公开接口、响应、超时、重试与计费口径不变。
+
+499 行同样记录 `upstream_key_id` / `upstream_key_name`（发出过至少 1 次上游请求时），但不写 `candidate_index` / `upstream_attempts`——这两个看 `abort_candidate_index` / `abort_upstream_attempts`；落库的 `abort_*` 四键键名和值不变。详情面板把 `abort_stage` / `abort_upstream_status` 显示为「中断阶段」「上游状态」，四个 `abort_*` 键不以原键回显。
 
 #### 4.6 整包配置（profile）
 

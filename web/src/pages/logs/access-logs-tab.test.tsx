@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { renderWithProviders } from '@/test/utils';
@@ -147,7 +147,9 @@ describe('访问日志详情与状态', () => {
     const sheet = await screen.findByTestId('sheet-access-log');
     expect(within(sheet).getByText('访问日志详情')).toBeInTheDocument();
     expect(within(sheet).getByText('gpt-4o-mini → gpt-4o-mini-2024')).toBeInTheDocument();
-    expect(within(sheet).getByText('主渠道')).toBeInTheDocument();
+    expect(within(sheet).getByText('主渠道 · main-channel')).toBeInTheDocument();
+    expect(within(sheet).getByText('主密钥 (#12)')).toBeInTheDocument();
+    expect(within(sheet).getByText('备 1（第 2 个） · 上游请求 2 次')).toBeInTheDocument();
     expect(within(sheet).getByText('流式')).toBeInTheDocument();
     expect(within(sheet).getByText('req-1')).toBeInTheDocument();
     expect(within(sheet).getByText('示例明细')).toBeInTheDocument();
@@ -168,4 +170,331 @@ describe('访问日志详情与状态', () => {
     expect((await screen.findAllByText('主订阅')).length).toBeGreaterThan(0);
     await waitFor(() => expect(apiMocks.accessLogs).toHaveBeenCalledTimes(3));
   });
+});
+
+function detailPairs(sheet: HTMLElement): [string, string][] {
+  const dts = Array.from(sheet.querySelectorAll('dt'));
+  const dds = Array.from(sheet.querySelectorAll('dd'));
+  return dts.map((dt, index) => [dt.textContent || '', dds[index]?.textContent || '']);
+}
+
+function detailMap(sheet: HTMLElement): Record<string, string> {
+  return Object.fromEntries(detailPairs(sheet));
+}
+
+function detailLabels(sheet: HTMLElement): string[] {
+  return Array.from(sheet.querySelectorAll('dt')).map((dt) => dt.textContent || '');
+}
+
+async function openDetail(log: Record<string, unknown>): Promise<HTMLElement> {
+  apiMocks.accessLogs.mockResolvedValue(makeAccessPage({ items: [log] }));
+  const user = userEvent.setup();
+  renderAccess();
+  const buttons = await screen.findAllByRole('button', {
+    name: `查看访问日志 #${String(log.id)}`,
+  });
+  await user.click(buttons[0]);
+  return screen.findByTestId('sheet-access-log');
+}
+
+function newLogFixture(overrides: Record<string, unknown> = {}) {
+  return makeAiAccessLog({
+    id: 102,
+    targetName: '主聚合',
+    slug: 'demo-ai',
+    channelName: '改名后的渠道',
+    ...overrides,
+  });
+}
+
+function oldLogFixture() {
+  return makeAiAccessLog({
+    id: 103,
+    targetName: '主聚合',
+    slug: 'demo-ai',
+    channelName: '改名后的渠道',
+    detail: {
+      request_type: 'chat',
+      protocol: 'openai',
+      request_id: 'req-fixture-2',
+      mode: 'regular',
+      priority: 10,
+      weight: 20,
+      client_model: 'gpt-4o-mini',
+      target_type: 'chat',
+      upstream_resource: '主渠道',
+      resource_slug: 'main-channel',
+    },
+  });
+}
+
+function abort499NewFixture() {
+  return makeAiAccessLog({
+    id: 104,
+    status: 499,
+    targetName: '主聚合',
+    slug: 'demo-ai',
+    firstByteMs: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    channelName: '改名后的渠道',
+    detail: {
+      request_type: 'chat',
+      protocol: 'anthropic',
+      request_id: 'req-fixture-3',
+      mode: 'primary_backup',
+      client_model: 'gpt-4o-mini',
+      upstream_resource: '备渠道',
+      resource_slug: 'backup-channel',
+      abort_stage: 'streaming',
+      abort_upstream_status: 200,
+      abort_candidate_index: 2,
+      abort_upstream_attempts: 3,
+      upstream_key_id: 7,
+      upstream_key_name: '备密钥',
+    },
+  });
+}
+
+function abort499OldFixture() {
+  return makeAiAccessLog({
+    id: 105,
+    status: 499,
+    targetName: '主聚合',
+    slug: 'demo-ai',
+    firstByteMs: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    channelName: '改名后的渠道',
+    detail: {
+      request_type: 'chat',
+      protocol: 'anthropic',
+      request_id: 'req-fixture-4',
+      mode: 'primary_backup',
+      client_model: 'gpt-4o-mini',
+      upstream_resource: '备渠道',
+      resource_slug: 'backup-channel',
+      abort_stage: 'awaiting_upstream_headers',
+      abort_upstream_status: 0,
+      abort_candidate_index: 2,
+      abort_upstream_attempts: 3,
+    },
+  });
+}
+
+function probeFixture(overrides: Record<string, unknown> = {}) {
+  return makeAccessLog({
+    id: 106,
+    kind: 'ai',
+    targetType: 'aggregate',
+    targetName: '主聚合',
+    slug: 'demo-ai',
+    variant: '/api/hello',
+    method: 'HEAD',
+    path: '/cc/demo-ai/api/hello',
+    status: 200,
+    bytes: 0,
+    durationMs: 1,
+    firstByteMs: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    isStream: false,
+    model: '',
+    upstreamModel: '',
+    channelName: '',
+    detail: { request_id: 'req-fixture-5' },
+    ...overrides,
+  });
+}
+
+it('新日志：7 行按序，原始键不重复', async () => {
+  const sheet = await openDetail(newLogFixture());
+  const rows = detailMap(sheet);
+  const labels = detailLabels(sheet);
+  const order = ['AI 聚合', '聚合模式', '请求模型', 'AI 模型', '实际模型', '命中候选', '上游密钥'];
+  const positions = order.map((label) => labels.indexOf(label));
+  expect(positions.every((position) => position >= 0)).toBe(true);
+  expect(positions).toEqual([...positions].sort((a, b) => a - b));
+  expect(labels.indexOf('首字时间')).toBeLessThan(positions[1]);
+  expect(positions[positions.length - 1]).toBeLessThan(labels.indexOf('Tokens'));
+  expect(rows['AI 聚合']).toBe('主聚合 · demo-ai');
+  expect(rows['聚合模式']).toBe('主备');
+  expect(rows['请求模型']).toBe('gpt-4o-mini');
+  expect(rows['AI 模型']).toBe('主渠道 · main-channel');
+  expect(rows['实际模型']).toBe('gpt-4o-mini → gpt-4o-mini-2024');
+  expect(rows['命中候选']).toBe('备 1（第 2 个） · 上游请求 2 次');
+  expect(rows['上游密钥']).toBe('主密钥 (#12)');
+  expect(rows['首字时间']).toBe('240 ms');
+  expect(rows['Tokens']).toBe('↓120 输入 · ↑80 输出');
+  expect(rows['传输方式']).toBe('流式');
+  expect(rows['请求类型']).toBe('对话');
+  expect(rows['协议']).toBe('OpenAI');
+  expect(rows['请求 ID']).toBe('req-1');
+  for (const key of [
+    'client_model',
+    'mode',
+    'priority',
+    'weight',
+    'target_type',
+    'upstream_key_id',
+    'upstream_key_name',
+    'candidate_index',
+    'upstream_attempts',
+  ]) {
+    expect(labels).not.toContain(key);
+  }
+  expect(rows['中断阶段']).toBeUndefined();
+  expect(rows['上游状态']).toBeUndefined();
+});
+
+it('旧日志：不显示命中候选与上游密钥，原始键不重复', async () => {
+  const sheet = await openDetail(oldLogFixture());
+  const rows = detailMap(sheet);
+  const labels = detailLabels(sheet);
+  expect(rows['聚合模式']).toBe('常规');
+  expect(rows['请求模型']).toBe('gpt-4o-mini');
+  expect(rows['AI 模型']).toBe('主渠道 · main-channel');
+  expect(rows['实际模型']).toBe('gpt-4o-mini → gpt-4o-mini-2024');
+  expect(rows['命中候选']).toBeUndefined();
+  expect(rows['上游密钥']).toBeUndefined();
+  expect(rows['中断阶段']).toBeUndefined();
+  expect(rows['上游状态']).toBeUndefined();
+  for (const key of ['client_model', 'mode', 'priority', 'weight', 'target_type']) {
+    expect(labels).not.toContain(key);
+  }
+});
+
+it('499 新行：回退 abort_*，显示上游密钥与中文中断行', async () => {
+  const sheet = await openDetail(abort499NewFixture());
+  const rows = detailMap(sheet);
+  const labels = detailLabels(sheet);
+  expect(rows['状态']).toBe('499（失败）');
+  expect(rows['命中候选']).toBe('备 1（第 2 个） · 上游请求 3 次');
+  expect(rows['上游密钥']).toBe('备密钥 (#7)');
+  expect(rows['AI 模型']).toBe('备渠道 · backup-channel');
+  expect(rows['中断阶段']).toBe('流式传输中');
+  expect(rows['上游状态']).toBe('200');
+  expect(rows['首字时间']).toBeUndefined();
+  expect(rows['Tokens']).toBeUndefined();
+  for (const key of [
+    'abort_candidate_index',
+    'abort_upstream_attempts',
+    'abort_stage',
+    'abort_upstream_status',
+  ]) {
+    expect(labels).not.toContain(key);
+  }
+});
+
+it('499 旧行：无上游密钥，中文中断行仍显示', async () => {
+  const sheet = await openDetail(abort499OldFixture());
+  const rows = detailMap(sheet);
+  const labels = detailLabels(sheet);
+  expect(rows['命中候选']).toBe('备 1（第 2 个） · 上游请求 3 次');
+  expect(rows['中断阶段']).toBe('等待上游响应头');
+  expect(rows['上游状态']).toBe('无记录');
+  expect(rows['上游密钥']).toBeUndefined();
+  for (const key of [
+    'abort_candidate_index',
+    'abort_upstream_attempts',
+    'abort_stage',
+    'abort_upstream_status',
+  ]) {
+    expect(labels).not.toContain(key);
+  }
+});
+
+it('探测行：请求类型显示连接预热探测，不显示调用链', async () => {
+  const sheet = await openDetail(probeFixture());
+  const rows = detailMap(sheet);
+  const labels = detailLabels(sheet);
+  expect(rows['请求类型']).toBe('连接预热探测');
+  expect(rows['请求']).toBe('HEAD /cc/demo-ai/api/hello');
+  expect(rows['状态']).toBe('200');
+  for (const label of [
+    '聚合模式',
+    '请求模型',
+    'AI 模型',
+    '实际模型',
+    '命中候选',
+    '上游密钥',
+    '首字时间',
+    'Tokens',
+  ]) {
+    expect(labels).not.toContain(label);
+  }
+  expect(labels).not.toContain('request_type');
+});
+
+it('命中候选格式矩阵：主备/常规/未知 mode/次数缺失', async () => {
+  const cases = [
+    {
+      detail: { mode: 'primary_backup', candidate_index: 1, upstream_attempts: 1 },
+      expected: '主 · 上游请求 1 次',
+    },
+    {
+      detail: { mode: 'primary_backup', candidate_index: 3, upstream_attempts: 3 },
+      expected: '备 2（第 3 个） · 上游请求 3 次',
+    },
+    {
+      detail: {
+        mode: 'regular',
+        candidate_index: 3,
+        priority: 10,
+        weight: 20,
+        upstream_attempts: 1,
+      },
+      expected: '候选 3 · 优先级 10 · 权重 20 · 上游请求 1 次',
+    },
+    {
+      detail: { mode: 'regular', candidate_index: 2, priority: 10, upstream_attempts: 1 },
+      expected: '候选 2 · 优先级 10 · 上游请求 1 次',
+    },
+    {
+      detail: { mode: 'unknown-mode', candidate_index: 2, upstream_attempts: 1 },
+      expected: '候选 2 · 上游请求 1 次',
+    },
+    {
+      detail: { mode: 'primary_backup', candidate_index: 2 },
+      expected: '备 1（第 2 个）',
+    },
+  ];
+  for (const item of cases) {
+    const sheet = await openDetail(
+      newLogFixture({ detail: { ...item.detail, request_id: 'req-fmt' } }),
+    );
+    expect(detailMap(sheet)['命中候选']).toBe(item.expected);
+    cleanup();
+  }
+});
+
+it('上游密钥/资源名/未知 mode/探测 401 的显示', async () => {
+  const none = await openDetail(
+    newLogFixture({ detail: { request_id: 'req-none', upstream_key_id: 0 } }),
+  );
+  expect(detailMap(none)['上游密钥']).toBe('不需要鉴权');
+  cleanup();
+  const idOnly = await openDetail(
+    newLogFixture({ detail: { request_id: 'req-id', upstream_key_id: 12 } }),
+  );
+  expect(detailMap(idOnly)['上游密钥']).toBe('#12');
+  cleanup();
+  const invalid = await openDetail(
+    newLogFixture({ detail: { request_id: 'req-invalid', upstream_key_id: -1 } }),
+  );
+  expect(detailMap(invalid)['上游密钥']).toBeUndefined();
+  cleanup();
+  const noName = await openDetail(
+    newLogFixture({ detail: { request_id: 'req-no-name', resource_slug: 'slug-only' } }),
+  );
+  expect(detailMap(noName)['AI 模型']).toBeUndefined();
+  cleanup();
+  const unknownMode = await openDetail(
+    newLogFixture({ detail: { request_id: 'req-unknown-mode', mode: 'custom-mode' } }),
+  );
+  expect(detailMap(unknownMode)['聚合模式']).toBe('custom-mode');
+  cleanup();
+  const probe401 = await openDetail(probeFixture({ status: 401 }));
+  expect(detailMap(probe401)['请求类型']).toBe('连接预热探测');
+  expect(detailMap(probe401)['状态']).toBe('401（失败）');
 });

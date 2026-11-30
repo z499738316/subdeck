@@ -110,6 +110,7 @@ export function keyEntries(resourceOrId, now = Date.now()) {
     if (key == null) continue;
     entries.push({
       id: Number(row.id),
+      name: row.name,
       key,
       mask: row.key_prefix || maskSecret(key),
       enabled: true,
@@ -122,6 +123,18 @@ export function keyEntries(resourceOrId, now = Date.now()) {
 /** 第一个启用密钥（测试连接/FetchModels/无重试路径使用）。 */
 export function firstEnabledKey(resourceOrId) {
   return keyEntries(resourceOrId)[0] || null;
+}
+
+/**
+ * 访问日志观测用的密钥标识：只带 id 与名称，不带 key / mask / key_cipher。
+ * auth=none 的条目 id 是字符串 'none'，日志统一记数字 0 且不写名称。
+ */
+export function keyLogIdentity(entry) {
+  if (!entry || entry.id === undefined || entry.id === null) return null;
+  if (entry.id === 'none') return { id: 0, name: '' };
+  const id = Number(entry.id);
+  if (!Number.isSafeInteger(id) || id < 0) return null;
+  return { id, name: String(entry.name || '') };
 }
 
 /** 测试使用：清空内存缓存（有序列表无内存状态，保留导出以兼容调用方）。 */

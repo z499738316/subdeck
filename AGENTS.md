@@ -77,7 +77,7 @@ node scripts/check-pipeline-artifacts.mjs --stage dev   # 产物衔接检查（�
 | 测试文件数量 | `npm test` / `ls test/*.test.js` 实际发现，不写死 |
 | 进程/端口/目录/数据流/仓库地图/命令/端点摘要 | `docs/architecture.md` |
 | 产品定位/硬规则/流程索引 | 本文件 |
-| 代码规范 | `docs/coding-standards.md`（v3.1） |
+| 代码规范 | `docs/coding-standards.md`（v3.3） |
 | AI 助手/MCP 契约 | `docs/ai-assistant-mcp.md` |
 | 视觉意图/token/动效预算 | `DESIGN.md`；值以 `tokens.css` 为准 |
 | 部署/发布/回滚 | `.claude/agents/context/deploy.md` |

@@ -148,6 +148,40 @@ test('同一聚合+模型 5 次失败只发 1 条，正文含固定字段与请�
   assert.equal(delivery.result, 'success');
 });
 
+test('AI 报错通知不带 upstream_key/candidate_index/upstream_attempts 与密钥内容', async () => {
+  makeChannel();
+  const secrets = [
+    't22-fake-upstream-key-9f3a',
+    'sk-ab…wxyz',
+    't22-key-cipher-value',
+    'Bearer t22-fake-upstream-key-9f3a',
+    'http://127.0.0.1:18797',
+  ];
+  for (let index = 0; index < 5; index += 1) {
+    fail({
+      model: 't22-key-log-model',
+      upstream_key_id: 12,
+      upstream_key_name: 't22-fake-upstream-key-9f3a',
+      candidate_index: 2,
+      upstream_attempts: 3,
+      key: 't22-fake-upstream-key-9f3a',
+      mask: 'sk-ab…wxyz',
+      key_cipher: 't22-key-cipher-value',
+      authorization: 'Bearer t22-fake-upstream-key-9f3a',
+      baseUrl: 'http://127.0.0.1:18797',
+    });
+  }
+  await waitForNotificationsIdle();
+  assert.equal(received.length, 1);
+  const dump = JSON.stringify(received.map(payloadOf));
+  for (const secret of secrets) {
+    assert.ok(!dump.includes(secret), `通知不得包含 ${secret}`);
+  }
+  assert.ok(!dump.includes('upstream_key'), '通知不得带 upstream_key_*');
+  assert.ok(!dump.includes('candidate_index'), '通知不得带 candidate_index');
+  assert.ok(!dump.includes('upstream_attempts'), '通知不得带 upstream_attempts');
+});
+
 test('4 次失败不触发', async () => {
   makeChannel();
   for (let index = 0; index < 4; index += 1) fail();

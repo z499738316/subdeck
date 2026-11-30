@@ -107,6 +107,7 @@ AI 聚合 `config = { mode, targets[], budget? }`：
 - 管理页试听：仅 TTS 连接测试成功且带 `result.audio` 时显示「试听」；点击后才在浏览器内 Base64→Blob 并挂 `<audio controls>`，不自动播放、不下载/保存/转存，不走 `localStorage`/`sessionStorage`/页面 URL。重测、关闭编辑器、路由离开、`pagehide`/`unload` 时移除播放器、清 `src` 并 `URL.revokeObjectURL`。超过 2MiB 禁用试听并提示，空/非法/播放失败显示可读提示；管理页 CSP 以 `media-src 'self' blob:` 允许本地 Blob 音频。公开 `/cc/<slug>/v1/audio/speech` 的二进制契约、32MB 上限、计费与失败切换不变。
 - 旧 `volc-tts` 端点类型、`voices/formats/sampleRates/strictVoices/speaker` 字段不再读取或归一。启动迁移会为旧资源回填 `provider=openai`、把 `voices[0]` 转为 `defaultVoice` 并清理旧字段；不可迁移资源保留原值，编辑页显示「需重新保存」，公开请求 502。
 - 视频内容、音频内容、声纹、上游 Key / 管理员凭据不写入日志、数据库、审计、版本快照或导出。
+- AI 网关访问日志：每次真正向上游发请求前记录本次密钥的 ID 与名称（落库取最后一次尝试），`detail.upstream_key_id` 为 `ai_upstream_keys.id`（上游「不需要鉴权」记 0），`detail.upstream_key_name` 为清洗后的名称（≤60 码点，id=0 时不写）；非 499 行另记 `detail.candidate_index`（最后被发出的候选序号，1 起）与 `detail.upstream_attempts`（实际发出的上游请求数，含换密钥与 thinking 重试）。499 行只写 `upstream_key_*`，候选与次数看 `abort_candidate_index` / `abort_upstream_attempts`，`abort_*` 四键不变。未触达上游的行不写这 4 个键。只记 ID 与名称，不记密钥内容、打码值或上游地址；详情面板以「AI 模型 / 实际模型 / 命中候选 / 上游密钥」等中文行展示，`target_type` 不单独显示。
 
 ## 4. 按单位计量与计费
 

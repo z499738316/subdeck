@@ -26,6 +26,7 @@ import {
   recordGatewayCandidate,
   recordGatewayError,
   recordGatewayUsage,
+  recordGatewayUpstreamKey,
   setUpstreamContext,
 } from './usage-context.js';
 
@@ -153,7 +154,10 @@ function hasGatewayCredentials(gw) {
 
 /* 探活响应不返回聚合信息；CORS 与请求关联头已在 dispatchGatewayRequest 开头写好。 */
 function sendGatewayProbe(gw) {
-  gw.res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+  gw.res.writeHead(200, {
+    'content-type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
   if (gw.req.method === 'HEAD') {
     gw.res.end();
     return;
@@ -303,6 +307,7 @@ async function handleAiGateway(req, res, pathname, query, ctx) {
   if (pathname !== '/cc' && !pathname.startsWith('/cc/')) return false;
   const tracker = createAbortTracker({
     onCandidate: (candidate) => recordGatewayCandidate(res, candidate, ctx.setAccessContext),
+    onUpstreamKey: (key) => recordGatewayUpstreamKey(res, key, ctx.setAccessContext),
   });
   return runWithAbortTracker(tracker, () =>
     dispatchGatewayRequest(req, res, pathname, query, ctx, tracker),

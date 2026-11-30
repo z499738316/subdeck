@@ -39,6 +39,8 @@ let child = null;
 let base = '';
 let cookie = '';
 let serverLog = '';
+let upstreamKeyId = 0;
+let upstreamKeyName = '';
 const mockRequests = [];
 const pendingTimers = new Set();
 
@@ -232,6 +234,10 @@ async function setupAggregate() {
     },
   });
   assert.equal(resource.response.status, 201, resource.text);
+  const keys = await api(`/api/resources/${resource.json.resource.id}/ai-upstream-keys`);
+  assert.equal(keys.response.status, 200, keys.text);
+  upstreamKeyId = keys.json.items[0].id;
+  upstreamKeyName = keys.json.items[0].name;
   const aggregate = await api('/api/aggregates', {
     method: 'POST',
     body: {
@@ -295,6 +301,10 @@ function assertAbortRow(row) {
   assert.equal(row.detail.abort_upstream_status, 200);
   assert.equal(row.detail.abort_upstream_attempts, 1);
   assert.equal(row.detail.abort_candidate_index, 1);
+  assert.equal(row.detail.upstream_key_id, upstreamKeyId);
+  assert.equal(row.detail.upstream_key_name, upstreamKeyName);
+  assert.equal(Object.hasOwn(row.detail, 'candidate_index'), false);
+  assert.equal(Object.hasOwn(row.detail, 'upstream_attempts'), false);
   assert.ok(
     row.firstByteMs > 999,
     `first_byte_ms=${row.firstByteMs} 应保留上游首帧真实耗时（>999ms）`,

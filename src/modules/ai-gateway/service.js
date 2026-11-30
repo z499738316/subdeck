@@ -178,6 +178,7 @@ export {
   enabledKeyCount,
   firstEnabledKey,
   hasEnabledKey,
+  keyLogIdentity,
   listUpstreamKeys,
   clearUpstreamKeyCooldown,
   findUpstreamKeyEntry,

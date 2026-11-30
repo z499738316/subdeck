@@ -7,6 +7,7 @@
  * 同模块依赖，直接 import，不重复注入。
  */
 import { HttpError } from '../../../errors.js';
+import { cleanUpstreamKeyName } from '../../../infra/access-log-detail.js';
 import { recordAiGatewayFailure } from '../alerts.js';
 import { AiUpstreamError } from '../errors.js';
 import { recordAiUsage } from '../usage/index.js';
@@ -48,6 +49,20 @@ export function applyAiUsage(res, usage, setAccessContext) {
     isStream: Boolean(usage.isStream),
     firstByteMs: usage.firstByteMs || 0,
     detail: usage.detail || {},
+  });
+}
+
+/**
+ * onUpstreamKey 回调：每次真正发出上游请求前记录本次密钥标识。只写 id 与
+ * 清洗后的名称；auth=none 记 id=0 且不写名称。上游密钥内容、打码值、
+ * key_cipher 与上游地址绝不进入上下文。
+ */
+export function recordGatewayUpstreamKey(res, key, setAccessContext) {
+  const id = key?.id === 'none' ? 0 : Number(key?.id);
+  if (!Number.isSafeInteger(id) || id < 0) return;
+  const name = id > 0 ? cleanUpstreamKeyName(key?.name) : '';
+  setAccessContext(res, {
+    detail: { upstream_key_id: id, upstream_key_name: name || undefined },
   });
 }
 

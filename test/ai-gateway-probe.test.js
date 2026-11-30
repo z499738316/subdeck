@@ -28,6 +28,7 @@ let base = '';
 let cookie = '';
 let serverLog = '';
 let upstreamRequests = 0;
+let budgetAggregateId = 0;
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -118,6 +119,22 @@ function readUsageTotals() {
            FROM ai_usage_counters`,
       )
       .get();
+  } finally {
+    database.close();
+  }
+}
+
+function readBudgetCounter(aggregateId) {
+  const database = openDb();
+  try {
+    return database
+      .prepare(
+        `SELECT scope_type, scope_id, period_type, period_key, tokens_in, tokens_out,
+                requests, billable_requests
+           FROM ai_usage_counters
+          WHERE scope_type = 'aggregate' AND scope_id = ?`,
+      )
+      .get(Number(aggregateId));
   } finally {
     database.close();
   }
@@ -299,6 +316,7 @@ test.before(async () => {
   const resource = await createResource();
   const config = { modelIds: [resource.id], strategy: 'first', failover: false };
   const budget = await createProbeAggregates(config);
+  budgetAggregateId = budget.id;
   seedBudgetCounter(budget.id);
 });
 
@@ -340,6 +358,7 @@ test('AC-01：无凭据的 HEAD/GET 探测回 200，且没有上游、用量、�
     const result = await gateway('probe-on', pathname, { method, headers });
     assert.equal(result.response.status, 200, `${method} ${pathname} 应回 200`);
     assert.equal(result.response.headers.get('content-type'), 'application/json; charset=utf-8');
+    assert.equal(result.response.headers.get('cache-control'), 'no-store');
     assert.equal(result.response.headers.get('access-control-allow-origin'), '*');
     assert.ok(result.response.headers.get('request-id'));
     assert.equal(
@@ -371,6 +390,24 @@ test('AC-01：无凭据的 HEAD/GET 探测回 200，且没有上游、用量、�
   assert.equal(blocked.response.status, 429, `预算应拦截业务请求：${blocked.text}`);
 });
 
+test('AC-09：探测前后预算已用额度不变，业务请求仍被预算拦下', async () => {
+  const before = readBudgetCounter(budgetAggregateId);
+  assert.ok(before, '预算聚合应有用量计数行');
+  for (const method of ['HEAD', 'GET']) {
+    const result = await gateway('probe-budget', '/api/hello', { method });
+    assert.equal(result.response.status, 200, `${method} 探测应 200`);
+    assert.equal(result.response.headers.get('cache-control'), 'no-store');
+  }
+  const after = readBudgetCounter(budgetAggregateId);
+  assert.deepEqual(after, before, '探测不得改变预算已用额度');
+  const blocked = await gateway('probe-budget', '/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': TOKEN },
+    body: { model: 'client-model', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
+  });
+  assert.equal(blocked.response.status, 429, `预算应拦截业务请求：${blocked.text}`);
+});
+
 test('AC-02：带凭据照常校验；其它方法、异常聚合维持现状', async () => {
   // 凭据错误：401 + WWW-Authenticate。
   for (const [label, headers] of [
@@ -394,10 +431,12 @@ test('AC-02：带凭据照常校验；其它方法、异常聚合维持现状', 
   ]) {
     const result = await gateway('probe-on', '/api/hello', { headers });
     assert.equal(result.response.status, 200, `${label} 正确凭据应 200`);
+    assert.equal(result.response.headers.get('cache-control'), 'no-store');
     assert.deepEqual(result.json, { ok: true });
   }
   const queryRight = await gateway('probe-on', `/api/hello?token=${TOKEN}`);
   assert.equal(queryRight.response.status, 200);
+  assert.equal(queryRight.response.headers.get('cache-control'), 'no-store');
   assert.deepEqual(queryRight.json, { ok: true });
 
   // 其它方法：不带密钥 401，带了正确密钥 404（不豁免）。
@@ -416,11 +455,13 @@ test('AC-02：带凭据照常校验；其它方法、异常聚合维持现状', 
     for (const method of ['HEAD', 'GET']) {
       const anonymous = await gateway(slug, '/api/hello', { method });
       assert.equal(anonymous.response.status, 404, `${slug} ${method} 无凭据应 404`);
+      assert.equal(anonymous.response.headers.get('cache-control'), 'no-store');
       const authorized = await gateway(slug, '/api/hello', {
         method,
         headers: { 'x-api-key': TOKEN },
       });
       assert.equal(authorized.response.status, 404, `${slug} ${method} 带凭据应 404`);
+      assert.equal(authorized.response.headers.get('cache-control'), 'no-store');
     }
   }
 });

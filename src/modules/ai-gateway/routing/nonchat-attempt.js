@@ -6,6 +6,7 @@ import { AiUpstreamError } from '../errors.js';
 import { fetchAiUpstreamRaw, sanitizeUpstreamError, upstreamRedactValues } from '../http.js';
 import { clearCooldown, markCooldown } from '../state.js';
 import {
+  keyLogIdentity,
   markUpstreamKeyFailure,
   markUpstreamKeySuccess,
   selectUpstreamKeys,
@@ -94,6 +95,7 @@ function nonChatFetchArguments(
     authFailureHint: prepared?.authFailureHint || '',
     badGatewayStatuses: prepared?.badGatewayStatuses || null,
     statusMap: prepared?.statusMap || null,
+    keyInfo: keyLogIdentity(keyEntry),
   };
 }
 

@@ -295,4 +295,5 @@ export {
   enabledKeyCount,
   firstEnabledKey,
   hasEnabledKey,
+  keyLogIdentity,
 } from './internal/upstream-key-utils.js';

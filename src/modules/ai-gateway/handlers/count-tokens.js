@@ -14,6 +14,7 @@ import {
 import { buildChatCandidates, findEndpointByTypes } from '../routing/candidates.js';
 import { isInjectedThinkingRejection } from '../routing/failover.js';
 import { isCountTokensUnsupported, markCountTokensUnsupported } from '../state.js';
+import { keyLogIdentity } from '../upstream-keys.js';
 import { matchedMappingOf } from '../../../shared/ai/models.js';
 
 function buildCountTokensBody(body, ai, upstreamModel) {
@@ -62,7 +63,15 @@ function collectCountTokensCandidates(aggregate, body) {
 }
 
 /** 发起 count_tokens 上游请求；被 thinking.disabled 拒绝时去字段重试一次。 */
-async function fetchCountTokens({ ai, apiKey, countBody, clientHeaders, signal, endpoint }) {
+async function fetchCountTokens({
+  ai,
+  apiKey,
+  keyInfo,
+  countBody,
+  clientHeaders,
+  signal,
+  endpoint,
+}) {
   const fetchCount = (requestBody) =>
     fetchAiUpstream({
       ai,
@@ -76,6 +85,7 @@ async function fetchCountTokens({ ai, apiKey, countBody, clientHeaders, signal, 
       // count_tokens 始终携带请求体，方法固定 POST，不跟随端点配置的 GET。
       method: 'POST',
       wire: 'anthropic',
+      keyInfo,
     });
   try {
     return await fetchCount(countBody.body);
@@ -148,17 +158,24 @@ function finishCountTokens({
   sendCountTokensResult(res, inputTokens);
 }
 
+/** 取第一个启用密钥及日志标识；没有可用密钥返回 null。 */
+function resolveCountTokensKey(resource) {
+  try {
+    const entry = resourceKey(resource);
+    return { apiKey: entry.key, keyInfo: keyLogIdentity(entry) };
+  } catch {
+    return null;
+  }
+}
+
 /** 尝试一个目标；返回 true 表示已写出响应，false 表示换下一个候选。 */
 async function tryCountTokensResource(candidate, context) {
   const { res, body, clientHeaders, signal, metrics, onUpstream, onUsage, candidateIndex } =
     context;
   const { resource, row } = candidate;
-  let apiKey;
-  try {
-    apiKey = resourceKey(resource);
-  } catch {
-    return false;
-  }
+  const key = resolveCountTokensKey(resource);
+  if (!key) return false;
+  const { apiKey, keyInfo } = key;
   const ai = resource.ai;
   const endpoint = findEndpointByTypes(ai, ['anthropic'], row);
   if (!endpoint) return false;
@@ -182,6 +199,7 @@ async function tryCountTokensResource(candidate, context) {
     const response = await fetchCountTokens({
       ai,
       apiKey,
+      keyInfo,
       countBody,
       clientHeaders,
       signal,

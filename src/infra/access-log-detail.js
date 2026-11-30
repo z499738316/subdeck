@@ -49,6 +49,19 @@ export function nonNegInt(value) {
   return Math.max(0, Math.round(Number(value) || 0));
 }
 
+/**
+ * 访问日志里的上游密钥名称清洗：删除 Unicode 控制字符（类别 Cc）→ 去首尾
+ * 空白 → 按码点截到 60；结果为空返回空串（调用方不写该键）。
+ */
+export function cleanUpstreamKeyName(value) {
+  const text = String(value ?? '')
+    .replace(/\p{Cc}/gu, '')
+    .trim();
+  if (!text) return '';
+  const points = Array.from(text);
+  return points.length > 60 ? points.slice(0, 60).join('') : text;
+}
+
 /*
  * 499 排障上下文只接受固定阶段枚举与 3 位以内的非负整数；AI 网关传入的
  * snapshot 在这里再校验一次，避免访问日志契约随上游实现漂移。
@@ -83,28 +96,45 @@ function abortSnapshot(lifecycle, observed) {
 }
 
 /**
- * 499 行最终日志上下文：只有 kind=ai 的 499 行追加 abort_* 并合并断开前
- * 观测到的首字节耗时；正常完成、非 AI、历史行原样返回。生命周期快照缺失
- * 或抛异常时按 unknown 兜底，不影响落库。
+ * AI 行最终日志上下文：
+ * - 499：追加 abort_* 并合并断开前观测到的首字节耗时，四个 abort_* 的键名和值不变；
+ * - 非 499：至少发出过 1 次上游请求时追加 candidate_index / upstream_attempts；
+ * - 未触达上游、非 AI、历史行原样返回。生命周期快照缺失或抛异常时按
+ *   unknown/零值兜底，不影响落库。
  */
 export function finalizeLogContext(
   context,
   { status = 0, lifecycle = null, clientStarted = false } = {},
 ) {
-  if (status !== 499 || context?.kind !== 'ai') return context;
+  if (context?.kind !== 'ai') return context;
+  if (status === 499) {
+    const snapshot = abortSnapshot(lifecycle, {
+      clientStarted,
+      isStream: Boolean(context.isStream),
+    });
+    return {
+      ...context,
+      firstByteMs: Math.max(nonNegInt(context.firstByteMs), snapshot.firstByteMs),
+      detail: {
+        ...(context.detail || {}),
+        abort_stage: snapshot.stage,
+        abort_upstream_status: snapshot.upstreamStatus,
+        abort_candidate_index: snapshot.candidateIndex,
+        abort_upstream_attempts: snapshot.attempts,
+      },
+    };
+  }
   const snapshot = abortSnapshot(lifecycle, {
-    clientStarted,
+    clientStarted: false,
     isStream: Boolean(context.isStream),
   });
+  if (snapshot.attempts < 1) return context;
   return {
     ...context,
-    firstByteMs: Math.max(nonNegInt(context.firstByteMs), snapshot.firstByteMs),
     detail: {
       ...(context.detail || {}),
-      abort_stage: snapshot.stage,
-      abort_upstream_status: snapshot.upstreamStatus,
-      abort_candidate_index: snapshot.candidateIndex,
-      abort_upstream_attempts: snapshot.attempts,
+      candidate_index: snapshot.candidateIndex,
+      upstream_attempts: snapshot.attempts,
     },
   };
 }

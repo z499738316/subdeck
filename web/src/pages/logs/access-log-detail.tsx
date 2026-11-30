@@ -23,9 +23,24 @@ const HANDLED_KEYS = new Set([
   'resource_slug',
   'error',
   'no_usage_from_upstream',
+  'client_model',
+  'mode',
+  'priority',
+  'weight',
+  'target_type',
+  'upstream_key_id',
+  'upstream_key_name',
+  'candidate_index',
+  'upstream_attempts',
+  'abort_stage',
+  'abort_upstream_status',
+  'abort_candidate_index',
+  'abort_upstream_attempts',
 ]);
 
-const SENSITIVE_KEY = /token|secret|password|api[_-]?key|authorization|cookie/i;
+// 兜底：后端将来若误把打码值写进 detail，也不以原键回显。
+const SENSITIVE_KEY =
+  /token|secret|password|api[_-]?key|authorization|cookie|key_cipher|^upstream_key_(?!id$|name$)/i;
 
 const REQUEST_TYPE_LABELS: Record<string, string> = {
   chat: '对话',
@@ -41,6 +56,24 @@ const PROTOCOL_LABELS: Record<string, string> = {
   openai: 'OpenAI',
 };
 
+const MODE_LABELS: Record<string, string> = {
+  primary_backup: '主备',
+  regular: '常规',
+};
+
+const ABORT_STAGE_LABELS: Record<string, string> = {
+  pre_upstream: '请求上游前',
+  awaiting_upstream_headers: '等待上游响应头',
+  upstream_responded: '上游已响应',
+  streaming: '流式传输中',
+  writing_response: '写回响应中',
+  unknown: '未知',
+};
+
+// 与后端 dispatch.js#GATEWAY_PROBE_PATH 同值；前端不 import 后端模块，各自维护。
+const PROBE_VARIANT = '/api/hello';
+const PROBE_REQUEST_TYPE_LABEL = '连接预热探测';
+
 type DetailRow = [string, string];
 
 function formatMs(value: number): string {
@@ -49,26 +82,75 @@ function formatMs(value: number): string {
   return `${(value / 1000).toFixed(2)} 秒`;
 }
 
+function positiveInt(value: unknown): number {
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number >= 1 ? number : 0;
+}
+
 function tokenLine(input: number, output: number): string {
-  if (!input && !output) return '—';
   return `↓${formatNumber(input)} 输入 · ↑${formatNumber(output)} 输出`;
 }
 
-function channelValue(log: AccessLog): string {
-  const detail = log.detail;
-  return (
-    log.channelName ||
-    String(detail.upstream_resource || '') ||
-    String(detail.modelName || '') ||
-    '未记录渠道'
-  );
+function firstByteRow(log: AccessLog): DetailRow | null {
+  return log.firstByteMs > 0 && Number.isFinite(log.firstByteMs)
+    ? ['首字时间', formatMs(log.firstByteMs)]
+    : null;
 }
 
-function modelValue(log: AccessLog): string {
+function modeRow(detail: Record<string, unknown>): DetailRow | null {
+  const mode = String(detail.mode || '');
+  if (!mode) return null;
+  return ['聚合模式', MODE_LABELS[mode] || mode];
+}
+
+function clientModelRow(detail: Record<string, unknown>): DetailRow | null {
+  const model = String(detail.client_model || '');
+  return model ? ['请求模型', model] : null;
+}
+
+function aiModelRow(detail: Record<string, unknown>): DetailRow | null {
+  const name = String(detail.upstream_resource || '');
+  if (!name) return null;
+  const slug = String(detail.resource_slug || '');
+  return ['AI 模型', slug ? `${name} · ${slug}` : name];
+}
+
+function modelRow(log: AccessLog): DetailRow | null {
   const model = log.model || String(log.detail.model || '');
-  return model && log.upstreamModel && log.upstreamModel !== model
-    ? `${model} → ${log.upstreamModel}`
-    : model || '—';
+  if (!model) return null;
+  return [
+    '实际模型',
+    log.upstreamModel && log.upstreamModel !== model ? `${model} → ${log.upstreamModel}` : model,
+  ];
+}
+
+function candidateRow(log: AccessLog, detail: Record<string, unknown>): DetailRow | null {
+  const aborted = log.status === 499;
+  const index = positiveInt(aborted ? detail.abort_candidate_index : detail.candidate_index);
+  if (!index) return null;
+  const attempts = positiveInt(aborted ? detail.abort_upstream_attempts : detail.upstream_attempts);
+  const mode = String(detail.mode || '');
+  let candidate: string;
+  if (mode === 'primary_backup') {
+    candidate = index === 1 ? '主' : `备 ${index - 1}（第 ${index} 个）`;
+  } else {
+    candidate = `候选 ${index}`;
+    if (mode === 'regular') {
+      const priority = Number(detail.priority);
+      const weight = Number(detail.weight);
+      if (Number.isFinite(priority)) candidate += ` · 优先级 ${priority}`;
+      if (Number.isFinite(weight)) candidate += ` · 权重 ${weight}`;
+    }
+  }
+  return ['命中候选', attempts ? `${candidate} · 上游请求 ${attempts} 次` : candidate];
+}
+
+function upstreamKeyRow(detail: Record<string, unknown>): DetailRow | null {
+  const id = Number(detail.upstream_key_id);
+  if (!Number.isSafeInteger(id) || id < 0) return null;
+  if (id === 0) return ['上游密钥', '不需要鉴权'];
+  const name = String(detail.upstream_key_name || '');
+  return ['上游密钥', name ? `${name} (#${id})` : `#${id}`];
 }
 
 function cacheTokensRow(detail: Record<string, unknown>): DetailRow | null {
@@ -81,7 +163,8 @@ function cacheTokensRow(detail: Record<string, unknown>): DetailRow | null {
   return ['缓存 Tokens', `读 ${formatNumber(read)} · 写 ${formatNumber(write)}`];
 }
 
-function requestTypeRow(detail: Record<string, unknown>): DetailRow | null {
+function requestTypeRow(detail: Record<string, unknown>, variant: string): DetailRow | null {
+  if (variant === PROBE_VARIANT) return ['请求类型', PROBE_REQUEST_TYPE_LABEL];
   const requestType = String(detail.request_type || '');
   if (!requestType) return null;
   return ['请求类型', REQUEST_TYPE_LABELS[requestType] || requestType];
@@ -107,6 +190,18 @@ function upstreamRequestIdRow(detail: Record<string, unknown>): DetailRow | null
   return detail.upstream_request_id ? ['上游请求 ID', String(detail.upstream_request_id)] : null;
 }
 
+function abortStageRow(detail: Record<string, unknown>): DetailRow | null {
+  const stage = String(detail.abort_stage || '');
+  if (!stage) return null;
+  return ['中断阶段', ABORT_STAGE_LABELS[stage] || stage];
+}
+
+function abortStatusRow(detail: Record<string, unknown>): DetailRow | null {
+  const status = Number(detail.abort_upstream_status);
+  if (!Number.isSafeInteger(status) || status < 0) return null;
+  return ['上游状态', status === 0 ? '无记录' : String(status)];
+}
+
 function usageSourceRow(detail: Record<string, unknown>): DetailRow | null {
   return detail.no_usage_from_upstream ? ['用量来源', '上游未报告，本地估算'] : null;
 }
@@ -126,19 +221,37 @@ function pushRow(rows: DetailRow[], row: DetailRow | null): void {
 
 function aiRows(log: AccessLog): DetailRow[] {
   const detail = log.detail;
-  const rows: DetailRow[] = [
-    ['首字时间', log.firstByteMs ? formatMs(log.firstByteMs) : '—'],
-    ['渠道', channelValue(log)],
-    ['模型', modelValue(log)],
-    ['Tokens', tokenLine(log.inputTokens, log.outputTokens)],
-  ];
+  const rows: DetailRow[] = [];
+  if (log.variant === PROBE_VARIANT) {
+    rows.push(['传输方式', log.isStream ? '流式' : '非流式']);
+    pushRow(rows, requestTypeRow(detail, log.variant));
+    pushRow(rows, requestIdRow(detail));
+    return rows;
+  }
+  pushRow(rows, firstByteRow(log));
+  pushRow(rows, modeRow(detail));
+  pushRow(rows, clientModelRow(detail));
+  pushRow(rows, aiModelRow(detail));
+  pushRow(rows, modelRow(log));
+  pushRow(rows, candidateRow(log, detail));
+  pushRow(rows, upstreamKeyRow(detail));
+  pushRow(
+    rows,
+    log.inputTokens > 0 || log.outputTokens > 0
+      ? ['Tokens', tokenLine(log.inputTokens, log.outputTokens)]
+      : null,
+  );
   pushRow(rows, cacheTokensRow(detail));
   rows.push(['传输方式', log.isStream ? '流式' : '非流式']);
-  pushRow(rows, requestTypeRow(detail));
+  pushRow(rows, requestTypeRow(detail, log.variant));
   pushRow(rows, protocolRow(detail));
   pushRow(rows, endpointRow(detail));
   pushRow(rows, requestIdRow(detail));
   pushRow(rows, upstreamRequestIdRow(detail));
+  if (log.status === 499) {
+    pushRow(rows, abortStageRow(detail));
+    pushRow(rows, abortStatusRow(detail));
+  }
   pushRow(rows, usageSourceRow(detail));
   pushRow(rows, errorRow(detail));
   return rows;
@@ -160,7 +273,10 @@ function detailRows(log: AccessLog): [string, string][] {
     ['时间', formatDateTime(log.createdAt)],
     ['日志 ID', `#${log.id}`],
     ['类型', accessKindLabel(log.kind)],
-    ['目标', [log.targetName, log.slug].filter(Boolean).join(' · ') || '—'],
+    [
+      log.kind === 'ai' ? 'AI 聚合' : '目标',
+      [log.targetName, log.slug].filter(Boolean).join(' · ') || '—',
+    ],
     ['请求', [log.method, log.path].filter(Boolean).join(' ') || '—'],
     ['状态', log.status ? `${log.status}${log.status >= 400 ? '（失败）' : ''}` : '—'],
     ['流量', formatBytes(log.bytes)],
