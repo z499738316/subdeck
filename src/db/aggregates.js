@@ -47,7 +47,7 @@ export function insertAggregateRow(value, now) {
       value.accessToken || null,
       value.enabled ? 1 : 0,
       value.hidden ? 1 : 0,
-      value.expiresAt || null,
+      value.expiresAt ?? null,
       now,
       now,
     );

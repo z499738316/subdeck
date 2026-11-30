@@ -126,7 +126,9 @@ export function mapRowToAggregate(row, deps) {
     accessToken: row.access_token || '',
     enabled: Boolean(row.enabled),
     hidden: Boolean(row.hidden),
-    expiresAt: row.expires_at || null,
+    // 只有 NULL 才是永久：库内空串/0 等 falsy 异常值原样交给 isAggregateExpired
+    // 的读取侧 fail-closed，不能在这里再归一成 null（R1）。
+    expiresAt: row.expires_at ?? null,
     revision: Number(row.revision),
     cachedContent: row.cached_content || '',
     cachedAt: row.cached_at || '',

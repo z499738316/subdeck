@@ -168,7 +168,8 @@ export function serializeAggregation(row, publicInfo = {}) {
     slug: row.slug,
     description: row.description || '',
     enabled: Boolean(row.enabled),
-    expiresAt: row.expires_at || null,
+    // 与普通聚合一致：只有 NULL 是永久，空串等异常值原样输出，由读取侧 fail-closed。
+    expiresAt: row.expires_at ?? null,
     path: pathName,
     directPath: pathName,
     url: buildPublicUrl(baseUrl, pathName),

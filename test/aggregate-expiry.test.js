@@ -56,7 +56,7 @@ function insertAggregate(db, row) {
       row.accessToken || null,
       row.enabled === false ? 0 : 1,
       row.hidden ? 1 : 0,
-      row.expiresAt || null,
+      row.expiresAt ?? null,
       now,
       now,
     );
@@ -75,7 +75,7 @@ function insertMcpAggregation(db, row) {
       row.name || row.slug,
       row.slug,
       row.enabled === false ? 0 : 1,
-      row.expiresAt || null,
+      row.expiresAt ?? null,
       now,
       now,
     );
@@ -289,6 +289,159 @@ test('MCP 聚合到期与手动停用一致：403 endpoint_disabled + no-store',
       const text = await response.text();
       assert.match(text, /endpoint_disabled/, `${method} 错误码`);
     }
+  } finally {
+    db.close();
+    await instance.dispose();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+async function seedRulesAggregate(instance, db, { slug, resourceSlug }) {
+  const ruleResource = await instance.request('/api/resources', {
+    method: 'POST',
+    body: {
+      name: `R1-T-EXP-${resourceSlug}`,
+      slug: resourceSlug,
+      kind: 'rules',
+      ruleType: 'proxy',
+      behavior: 'classical',
+      format: 'text',
+      content: `DOMAIN,${slug}.example,PROXY\n`,
+      enabled: true,
+    },
+  });
+  assert.equal(ruleResource.status, 201, ruleResource.text);
+  return insertAggregate(db, {
+    slug,
+    kind: 'rules',
+    ruleIds: [ruleResource.body.resource.id],
+    config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
+    enabled: true,
+  });
+}
+
+test('直写库空串：普通聚合读取侧 fail-closed，启停不清洗异常值', async () => {
+  const dataDir = tempDataDir();
+  const instance = await startSyntheticInstance({ dataDir, cleanup: true });
+  const db = new Database(instance.dbPath);
+  try {
+    await instance.login();
+    const id = await seedRulesAggregate(instance, db, {
+      slug: 'r1-t-exp-empty',
+      resourceSlug: 'r1-t-exp-empty-resource',
+    });
+    const publicPath = '/rules/proxy/r1-t-exp-empty.list';
+    const baseline = await publicFetch(instance, publicPath);
+    assert.equal(baseline.status, 200, await baseline.text());
+
+    // 空串：公开入口第一次请求即 404 + no-store（不依赖兜底改写）。
+    db.prepare("UPDATE aggregates SET expires_at = '' WHERE id = ?").run(id);
+    const empty = await publicFetch(instance, publicPath);
+    assert.equal(empty.status, 404, '空串必须按已到期');
+    assert.equal(empty.headers.get('cache-control'), 'no-store');
+
+    // 管理端不得把空串折叠成 null（永久）；前端 isExpired('') 同样按已到期。
+    const managed = await instance.request(`/api/aggregates/${id}`);
+    assert.equal(managed.status, 200, managed.text);
+    assert.equal(managed.body.aggregate.expiresAt, '');
+    assert.equal(managed.body.aggregate.enabled, true, '后台兜底尚未改写开关');
+
+    // 到期后启用被拒绝，且不改写有效期。
+    const enable = await instance.request(`/api/aggregates/${id}/enabled`, {
+      method: 'PATCH',
+      body: { enabled: true },
+    });
+    assert.equal(enable.status, 400, enable.text);
+    assert.equal(enable.body.error.code, 'aggregate_expired');
+
+    // 启停不得把空串洗成 NULL（回读仍是原值）。
+    const disable = await instance.request(`/api/aggregates/${id}/enabled`, {
+      method: 'PATCH',
+      body: { enabled: false },
+    });
+    assert.equal(disable.status, 200, disable.text);
+    assert.equal(disable.body.aggregate.expiresAt, '');
+    assert.equal(
+      db.prepare('SELECT expires_at FROM aggregates WHERE id = ?').get(id).expires_at,
+      '',
+      '停用不得把异常值固化为永久',
+    );
+  } finally {
+    db.close();
+    await instance.dispose();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('直写库纯空白：公开入口 404 + no-store，序列化保留原值不折叠', async () => {
+  const dataDir = tempDataDir();
+  const instance = await startSyntheticInstance({ dataDir, cleanup: true });
+  const db = new Database(instance.dbPath);
+  try {
+    await instance.login();
+    const id = await seedRulesAggregate(instance, db, {
+      slug: 'r1-t-exp-blank',
+      resourceSlug: 'r1-t-exp-blank-resource',
+    });
+    db.prepare("UPDATE aggregates SET expires_at = '   ' WHERE id = ?").run(id);
+    const blank = await publicFetch(instance, '/rules/proxy/r1-t-exp-blank.list');
+    assert.equal(blank.status, 404, '纯空白必须按已到期');
+    assert.equal(blank.headers.get('cache-control'), 'no-store');
+    const managed = await instance.request(`/api/aggregates/${id}`);
+    assert.equal(managed.body.aggregate.expiresAt, '   ');
+  } finally {
+    db.close();
+    await instance.dispose();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('直写库空串：MCP 公开端点 403 endpoint_disabled，管理序列化不显示永久', async () => {
+  const dataDir = tempDataDir();
+  const instance = await startSyntheticInstance({ dataDir, cleanup: true });
+  const db = new Database(instance.dbPath);
+  try {
+    await instance.login();
+    const created = await instance.request('/api/mcp/aggregations', {
+      method: 'POST',
+      body: { name: 'R1-T-EXP-MCP-EMPTY', slug: 'r1-t-exp-mcp-empty' },
+    });
+    assert.equal(created.status, 201, created.text);
+    const id = created.body.aggregation.id;
+    const tokenResponse = await instance.request(`/api/mcp/aggregations/${id}/tokens`, {
+      method: 'POST',
+      body: { name: 'R1-T-EXP-MCP-Empty-Token' },
+    });
+    assert.equal(tokenResponse.status, 201, tokenResponse.text);
+    const token = tokenResponse.body.token;
+
+    db.prepare("UPDATE mcp_aggregations SET expires_at = '' WHERE id = ?").run(id);
+
+    const response = await fetch(`${instance.baseUrl}/mcp/g/r1-t-exp-mcp-empty`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+    });
+    const text = await response.text();
+    assert.equal(response.status, 403, text);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.match(text, /endpoint_disabled/);
+
+    // 管理序列化不得把空串折叠成 null（永久）；MCP 公开网关本就用原始行判定。
+    const managed = await instance.request(`/api/mcp/aggregations/${id}`);
+    assert.equal(managed.status, 200, managed.text);
+    assert.equal(managed.body.aggregation.expiresAt, '');
+
+    // 仅启用（未提交新有效期）同样被拒绝。
+    const enable = await instance.request(`/api/mcp/aggregations/${id}`, {
+      method: 'PUT',
+      body: { enabled: true },
+    });
+    assert.equal(enable.status, 400, enable.text);
+    assert.equal(enable.body.error.code, 'aggregation_expired');
   } finally {
     db.close();
     await instance.dispose();
@@ -526,21 +679,31 @@ test('兜底扫描：MCP 聚合改写成功才调用关闭在途流 hook，普�
 });
 
 test('兜底审计不回显异常到期原文（detail.expiresAt=invalid）', () => {
-  const id = insertAggregate(processDb, {
-    slug: 'r1-t-exp-audit-invalid',
-    kind: 'profile',
-    accessToken: 'R1-T-EXP-Audit-Token',
-    enabled: true,
-    expiresAt: 'not-a-date-value',
-  });
+  // 非法 ISO 与空串都必须被兜底停用；审计到期值统一记 invalid、不回显原文。
+  const ids = ['not-a-date-value', ''].map((expiresAt, index) =>
+    insertAggregate(processDb, {
+      slug: `r1-t-exp-audit-invalid-${index}`,
+      kind: 'profile',
+      accessToken: 'R1-T-EXP-Audit-Token',
+      enabled: true,
+      expiresAt,
+    }),
+  );
   sweepAggregateExpiry(Date.now());
-  const audit = processDb
-    .prepare(
-      "SELECT detail FROM audit_logs WHERE action = 'aggregate.expire' AND target_id = ? ORDER BY id DESC",
-    )
-    .get(id);
-  assert.ok(audit);
-  assert.equal(JSON.parse(audit.detail).expiresAt, 'invalid');
+  for (const id of ids) {
+    const audit = processDb
+      .prepare(
+        "SELECT detail FROM audit_logs WHERE action = 'aggregate.expire' AND target_id = ? ORDER BY id DESC",
+      )
+      .get(id);
+    assert.ok(audit, `聚合 ${id} 应有 aggregate.expire 审计`);
+    assert.equal(JSON.parse(audit.detail).expiresAt, 'invalid');
+    assert.equal(
+      Number(processDb.prepare('SELECT enabled FROM aggregates WHERE id = ?').get(id).enabled),
+      0,
+      '空串/非法值都必须被兜底停用',
+    );
+  }
 });
 
 test('到期字段：updateAggregateRow 缺 expiresAt 时保留库内值，null 才清空', () => {
