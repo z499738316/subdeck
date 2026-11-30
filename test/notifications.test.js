@@ -169,7 +169,7 @@ test('飞书渠道：配置加密保存，公开结构只有固定掩码', () =>
   assert.equal(channel.maskedTarget, 'https://open.feishu.cn/****');
   assert.equal(channel.hasSecret, true);
   assert.equal(channel.configAvailable, true);
-  assert.equal(channel.allowPrivate, false);
+  assert.equal(channel.allowPrivate, undefined);
   assert.equal(channel.legacy, false);
   assert.equal(channel.sendable, true);
 
@@ -189,7 +189,7 @@ test('PushPlus 渠道：只保存 token，掩码固定且不泄露 token', () =>
   assert.equal(channel.typeLabel, 'PushPlus');
   assert.equal(channel.maskedTarget, 'https://www.pushplus.plus/****');
   assert.equal(channel.hasSecret, true);
-  assert.equal(channel.allowPrivate, false);
+  assert.equal(channel.allowPrivate, undefined);
   const serialized = JSON.stringify(channel);
   assert.ok(!serialized.includes(PUSHPLUS_TOKEN));
 });
@@ -311,7 +311,7 @@ test('飞书 URL：只接受官方 hook 地址，拒绝 http/query/端口/账号
 
   const channel = makeFeishu({ name: '官方飞书', type: 'feishu', allowPrivate: true });
   assert.equal(channel.maskedTarget, 'https://open.feishu.cn/****');
-  assert.equal(channel.allowPrivate, false);
+  assert.equal(channel.allowPrivate, undefined);
 });
 
 test('PushPlus token：8–256 字符、不可含空白；固定端点不可配置', () => {
@@ -396,7 +396,7 @@ test('旧类型列表降级：统一字段、不可发送、不写发送记录�
     assert.equal(channel.enabled, false);
     assert.equal(channel.typeLabel, '旧类型（已下线）');
     assert.equal(channel.hasSecret, false);
-    assert.equal(channel.allowPrivate, false);
+    assert.equal(channel.allowPrivate, undefined);
   }
   const ntfy = channels.find((item) => item.id === ntfyId);
   assert.equal(ntfy.configAvailable, true);
@@ -655,22 +655,13 @@ test('PushPlus 业务码 500 重试 2 次，非 JSON 不重试', async () => {
 
 /* ------------------------------ Webhook ------------------------------ */
 
-test('默认阻止本机/内网，渠道显式放行后才发送', async () => {
+test('默认放行本机/内网，Webhook 直接发送', async () => {
   const privateChannel = {
     type: 'webhook',
-    allowPrivate: false,
     config: { url: 'http://127.0.0.1:8080/hook' },
   };
   captureFetch(async () => jsonResponse());
-  const blocked = await deliverOnce({ channel: privateChannel, payload: payload() });
-  assert.equal(blocked.ok, false);
-  assert.equal(blocked.kind, 'blocked_private');
-  assert.equal(fetchCalls.length, 0);
-
-  const allowed = await deliverOnce({
-    channel: { ...privateChannel, allowPrivate: true },
-    payload: payload(),
-  });
+  const allowed = await deliverOnce({ channel: privateChannel, payload: payload() });
   assert.equal(allowed.ok, true);
   assert.equal(fetchCalls.length, 1);
   assert.equal(fetchCalls[0].options.method, 'POST');
@@ -680,7 +671,6 @@ test('默认阻止本机/内网，渠道显式放行后才发送', async () => {
 test('Webhook 重定向逐跳复检，跨源重定向丢弃自定义鉴权头', async () => {
   const channel = {
     type: 'webhook',
-    allowPrivate: false,
     config: {
       url: 'http://8.8.8.8/hook',
       headerName: 'X-Auth',
@@ -705,12 +695,12 @@ test('Webhook 重定向逐跳复检，跨源重定向丢弃自定义鉴权头', 
     if (index === 1) {
       return textResponse(307, '', { location: 'http://127.0.0.1/internal' });
     }
+    assert.equal(options.headers['X-Auth'], undefined);
     return jsonResponse();
   });
   const redirected = await deliverOnce({ channel, payload: payload() });
-  assert.equal(redirected.ok, false);
-  assert.equal(redirected.kind, 'blocked_private');
-  assert.equal(fetchCalls.length, 1);
+  assert.equal(redirected.ok, true);
+  assert.equal(fetchCalls.length, 2);
 });
 
 test('Webhook 响应超过 64KB 拒绝，超时归类为 timeout', async () => {

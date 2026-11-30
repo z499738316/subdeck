@@ -7,6 +7,7 @@ import { startFamilyChecks, stopFamilyChecks } from './src/family.js';
 import { HOST, PORT, PROXY_SOCKET } from './src/infra/config.js';
 import { startApplication } from './src/infra/lifecycle.js';
 import { startMcpBackgroundRefresh } from './src/modules/mcp/patrol.js';
+import { startAggregateExpirySweeper } from './src/modules/aggregates/expiry.js';
 import { ensureMcpProfiles } from './src/mcp-server.js';
 import { startResourceSync } from './src/resource-sync.js';
 import { readAiConfig } from './src/settings.js';
@@ -44,6 +45,7 @@ async function main() {
       startTvboxChecks,
       startFamilyChecks,
       startMcpBackgroundRefresh,
+      startAggregateExpirySweeper,
       readHolidayRemoteConfig,
       startHolidayRefreshScheduler,
       startLogRetention,

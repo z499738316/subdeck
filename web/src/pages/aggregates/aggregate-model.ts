@@ -24,6 +24,12 @@ import {
 } from './ai-aggregate-model';
 import { aggregateHasStoredToken, tokenFormErrors } from './aggregate-token';
 import { tvboxMemberStats } from './aggregate-member-stats';
+import {
+  expiryFormError,
+  expiryFormFromSaved,
+  expiryPayload,
+  type ExpiryFormValue,
+} from './aggregate-expiry';
 import { formatBytes } from '@/lib/format';
 
 export * from './aggregate-options';
@@ -52,6 +58,8 @@ export interface AggregateFormState {
   kind: AggregateKind;
   name: string;
   enabled: boolean;
+  /** 有效期：默认永久；已保存值回填为自定义日期（01 AC-01）。 */
+  expiry: ExpiryFormValue;
   tokenEnabled: boolean;
   tokenKind: 'keep' | 'set' | 'clear';
   tokenValue: string;
@@ -219,6 +227,7 @@ export function createAggregateForm(
     kind: existing?.kind ?? createKind ?? 'substore',
     name: existing?.name ?? '',
     enabled: existing ? existing.enabled : true,
+    expiry: expiryFormFromSaved(existing?.expiresAt),
     // 新建聚合默认启用访问密钥并生成一把；编辑保持已存状态。
     tokenEnabled: existing ? aggregateHasStoredToken(existing) : true,
     tokenKind: existing ? 'keep' : 'set',
@@ -313,6 +322,8 @@ export function buildAggregatePayload(
     slug: existing?.slug,
     kind: form.kind,
     enabled: form.enabled,
+    // 永久 null；快捷按保存时刻 + N 天；自定义按所选日期当天结束（浏览器本地时区）。
+    expiresAt: expiryPayload(form.expiry),
   };
   if (existing?.revision !== undefined) payload.revision = existing.revision;
   const tokenValue = form.tokenValue.trim();
@@ -377,6 +388,8 @@ export function validateAggregateForm(
   if (!existing && (form.kind === 'ai' || form.kind === 'profile') && form.tokenKind === 'clear') {
     errors.push('AI 聚合与整包配置必须启用访问密钥');
   }
+  const expiryError = expiryFormError(form.expiry);
+  if (expiryError) errors.push(expiryError);
   errors.push(...tokenFormErrors(form, existing));
   return errors;
 }
@@ -438,11 +451,8 @@ export function aggregateMeta(aggregate: Aggregate, resources?: Resource[] | nul
     if (members) {
       return [`${members.sites} 个站点`, `${members.lives} 个直播`, `${members.resources} 个资源`];
     }
-    return [
-      `${Number(stats.sources) || 0} 个源`,
-      `${Number(stats.customResources) || 0} 个资源`,
-      aggregate.cachedAt ? '缓存正常' : '待刷新',
-    ];
+    // 回退分支：缓存文案已删除（AC-20），只保留源/资源两项。
+    return [`${Number(stats.sources) || 0} 个源`, `${Number(stats.customResources) || 0} 个资源`];
   }
   if (aggregate.kind === 'book_source') {
     return [

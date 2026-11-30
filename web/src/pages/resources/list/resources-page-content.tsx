@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useListBackState } from '@/app/use-list-back-state';
 import { Button } from '@/components/ui/button';
 import { cardEntryStyle } from '@/components/common/card-entry';
 import { StatStrip } from '@/components/common/page-toolbar';
@@ -217,13 +218,14 @@ function useResourcesPageState() {
   };
   const handlers = buildHandlers(actions, openAvailability);
   const { refresh, refreshing } = useRefreshAll(data);
+  const listBack = useListBackState();
   const openCreate = (kind: ResourceCreateKey = 'rules') => {
     if (kind === 'mcp') {
       navigate('/mcp?new=1');
       return;
     }
     if (kind === 'subscriptions') {
-      navigate('/subscriptions/new');
+      navigate('/subscriptions/new', { state: listBack });
       return;
     }
     if (kind === 'ai_model') {

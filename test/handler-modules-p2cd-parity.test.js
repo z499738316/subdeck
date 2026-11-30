@@ -250,6 +250,9 @@ function normalize(value, { maskAccessToken = true } = {}) {
   for (const [key, item] of Object.entries(value)) {
     if (skipAiKey(key, value)) continue;
     if (resourceView && RESOURCE_PUBLIC_FIELDS.has(key)) continue;
+    // 2.6.6 功能批：聚合对象新增 expiresAt；base 没有该字段，按新增契约跳过逐字比较，
+    // 有效期行为由 test/aggregate-expiry.test.js 与前端单测单独覆盖。
+    if (key === 'expiresAt') continue;
     if (key === 'formats' && Array.isArray(item)) {
       out[key] = normalizeFormats(item, { maskAccessToken });
     } else if (key === 'accessToken' && maskAccessToken) {

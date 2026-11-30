@@ -15,6 +15,8 @@ import {
   run_ensureAggregatesKindColumn,
   run_ensureAggregatesConfigColumn,
   run_ensureAggregatesHiddenColumn,
+  run_ensureAggregatesExpiresAtColumn,
+  run_ensureMcpAggregationsExpiresAtColumn,
   run_ensureResourcesSourceUrlColumn,
   run_ensureResourcesSourceAutoUpdateColumn,
   run_ensureResourcesSourceIntervalColumn,
@@ -114,6 +116,8 @@ function runSchemaMigrations() {
   run_ensureAggregatesKindColumn();
   run_ensureAggregatesConfigColumn();
   run_ensureAggregatesHiddenColumn();
+  run_ensureAggregatesExpiresAtColumn();
+  run_ensureMcpAggregationsExpiresAtColumn();
   run_ensureResourcesSourceUrlColumn();
   run_ensureResourcesSourceAutoUpdateColumn();
   run_ensureResourcesSourceIntervalColumn();

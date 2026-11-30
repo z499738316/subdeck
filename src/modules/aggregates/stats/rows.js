@@ -126,6 +126,7 @@ export function mapRowToAggregate(row, deps) {
     accessToken: row.access_token || '',
     enabled: Boolean(row.enabled),
     hidden: Boolean(row.hidden),
+    expiresAt: row.expires_at || null,
     revision: Number(row.revision),
     cachedContent: row.cached_content || '',
     cachedAt: row.cached_at || '',

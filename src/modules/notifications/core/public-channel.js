@@ -3,7 +3,6 @@
 import { db } from '../../../db.js';
 import { BARK_LEVELS } from './shared-deps.js';
 import {
-  channelAllowPrivate,
   fixedTarget,
   hasSecret,
   isSupportedType,
@@ -55,7 +54,6 @@ export function publicChannel(row) {
     sendable: !legacy && configAvailable,
     enabled: legacy ? false : Boolean(row.enabled),
     events,
-    allowPrivate: legacy ? false : channelAllowPrivate(row.type, row.allow_private, config),
     configAvailable,
     maskedTarget: config ? fixedTarget(row.type, config) || maskChannelTarget(config) : '',
     hasSecret: !legacy && hasSecret(row.type, config),
@@ -104,7 +102,6 @@ export function channelAuditState(idOrRow) {
     type,
     enabled: Boolean(row.enabled),
     events: parseEvents(row.events),
-    allowPrivate: channelAllowPrivate(type, row.allow_private, config),
     configAvailable: Boolean(config),
     targetMask: config ? fixedTarget(type, config) || maskChannelTarget(config) : '',
     targetRaw: readRawString(config, 'url'),

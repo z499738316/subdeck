@@ -36,8 +36,6 @@ export const NOTIFICATION_EVENT_LABELS: Record<string, string> = {
   ai_budget_alert: 'AI 预算告警',
 };
 
-export const ALLOW_PRIVATE_TYPES = new Set<ChannelType>(['webhook', 'ntfy', 'bark', 'gotify']);
-
 export function isChannelType(value: string): value is ChannelType {
   return (CHANNEL_TYPES as readonly string[]).includes(value);
 }
@@ -86,7 +84,6 @@ export interface ChannelView {
   maskedTarget: string;
   hasSecret: boolean;
   events: string[];
-  allowPrivate: boolean;
   meta: ChannelMeta;
   lastTestAt: string;
 }
@@ -134,7 +131,6 @@ export function toChannelView(channel: NotificationChannel): ChannelView {
     events: Array.isArray(channel.events)
       ? channel.events.filter((item): item is string => typeof item === 'string')
       : [],
-    allowPrivate: channel.allowPrivate === true,
     meta: readMeta(channel),
     lastTestAt: typeof channel.lastTestAt === 'string' ? channel.lastTestAt : '',
   };
@@ -145,7 +141,6 @@ export const channelFormSchema = z.object({
   name: z.string(),
   enabled: z.boolean(),
   events: z.array(z.string()),
-  allowPrivate: z.boolean(),
   url: z.string(),
   token: z.string(),
   headerName: z.string(),
@@ -181,7 +176,6 @@ export function channelFormDefaults(channel: NotificationChannel | null): Channe
     events: view
       ? view.events.filter((item) => (NOTIFICATION_EVENTS as readonly string[]).includes(item))
       : [...NOTIFICATION_EVENTS],
-    allowPrivate: view?.allowPrivate ?? false,
     url: '',
     token: '',
     headerName: meta.headerName ?? '',
@@ -212,7 +206,6 @@ export function buildChannelPayload(
     name: values.name.trim(),
     events: values.events,
     enabled: values.enabled,
-    allowPrivate: values.allowPrivate,
   };
   if (editingId !== undefined) payload.id = editingId;
   const url = values.url.trim();
@@ -271,10 +264,6 @@ export function readTestResult(payload: unknown): TestResultView {
       : ok
         ? '测试通知已发送'
         : '测试通知发送失败';
-  const errorKind = typeof result.errorKind === 'string' ? result.errorKind : '';
-  const hint =
-    !ok && (errorKind === 'blocked_private' || /内网|本机/.test(message))
-      ? '目标地址在内网/本机，请开启「允许内网」后重试；官方 ntfy.sh / api.day.app 仍会阻断。'
-      : '';
-  return { ok, message, hint };
+  // 服务端已默认放行内网/本机，失败只展示服务端可读消息；不再引导「开启允许内网」。
+  return { ok, message, hint: '' };
 }

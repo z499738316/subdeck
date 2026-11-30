@@ -451,15 +451,14 @@ test('本地请求体校验 400 不计入', async () => {
 });
 
 test('通知投递失败只写发送记录，不影响 AI 响应', async () => {
-  // 新增一个不允许内网的 Webhook：投递在入队后立即被安全策略拒绝，不重试。
+  // 新增一个指向关闭端口的 Webhook：投递在入队后失败并记录，不影响 AI 响应。
   const blocked = await api('/api/notification-channels', {
     method: 'POST',
     body: {
       name: 'E2E 阻断渠道',
       type: 'webhook',
       enabled: true,
-      allowPrivate: false,
-      url: `http://127.0.0.1:${receiverPort}/blocked`,
+      url: 'http://127.0.0.1:1/blocked',
       events: ['ai_gateway_error_burst'],
     },
   });
@@ -471,7 +470,7 @@ test('通知投递失败只写发送记录，不影响 AI 响应', async () => {
     assert.equal(result.response.status, 400);
   }
 
-  const deadline = Date.now() + 5000;
+  const deadline = Date.now() + 15_000;
   let failed = null;
   while (Date.now() < deadline) {
     const list = await api('/api/notification-deliveries');
@@ -486,7 +485,7 @@ test('通知投递失败只写发送记录，不影响 AI 响应', async () => {
   }
   assert.ok(failed, '通知投递失败应写入发送记录');
   assert.equal(failed.eventLabel, 'AI 网关批量报错');
-  assert.match(failed.reason, /安全策略/);
+  assert.match(failed.reason, /连接|网络/);
   // 正常渠道仍然收到；AI 响应不受阻断渠道影响（上面 5 次均为 400）。
   await waitForReceived(1);
 });

@@ -53,15 +53,14 @@ export function createChannel(input = {}) {
   const result = db
     .prepare(
       `INSERT INTO notification_channels
-        (name, type, enabled, events, allow_private, config_encrypted, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        (name, type, enabled, events, config_encrypted, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       value.name,
       value.type,
       value.enabled ? 1 : 0,
       JSON.stringify(value.events),
-      value.allowPrivate ? 1 : 0,
       encryptSecret(JSON.stringify(value.config)),
       now,
       now,
@@ -78,7 +77,6 @@ export function updateChannel(id, input = {}) {
     name: row.name,
     enabled: Boolean(row.enabled),
     events: parseEvents(row.events),
-    allowPrivate: Boolean(row.allow_private),
     config: existingConfig,
   };
   // 旧配置无法解密时，要求重新填写必填项；否则沿用可用的旧配置。
@@ -87,7 +85,7 @@ export function updateChannel(id, input = {}) {
   assertUniqueName(value.name, row.id);
   db.prepare(
     `UPDATE notification_channels
-        SET name = ?, type = ?, enabled = ?, events = ?, allow_private = ?,
+        SET name = ?, type = ?, enabled = ?, events = ?,
             config_encrypted = ?, updated_at = ?
       WHERE id = ?`,
   ).run(
@@ -95,7 +93,6 @@ export function updateChannel(id, input = {}) {
     value.type,
     value.enabled ? 1 : 0,
     JSON.stringify(value.events),
-    value.allowPrivate ? 1 : 0,
     encryptSecret(JSON.stringify(value.config)),
     nowIso(),
     Number(row.id),

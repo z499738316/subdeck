@@ -70,11 +70,10 @@ function successfulCase(id, type, input, config, overrides = {}, existing = null
         type,
         enabled: true,
         events: NOTIFICATION_EVENTS,
-        allowPrivate: false,
         config: { type, ...config },
         ...overrides,
       },
-      keys: ['name', 'type', 'enabled', 'events', 'allowPrivate', 'config'],
+      keys: ['name', 'type', 'enabled', 'events', 'config'],
       configKeys: Object.keys({ type, ...config }),
     },
     existing,
@@ -87,7 +86,6 @@ function existingChannel(type, config, overrides = {}) {
     name: 's415-n-existing',
     enabled: true,
     events: ['source_sync_failed'],
-    allowPrivate: false,
     config,
     ...overrides,
   };
@@ -104,11 +102,10 @@ function errorsCase(id, type, input, errors, config, overrides = {}, existing = 
         type,
         enabled: true,
         events: NOTIFICATION_EVENTS,
-        allowPrivate: false,
         config: { type, ...config },
         ...overrides,
       },
-      keys: ['name', 'type', 'enabled', 'events', 'allowPrivate', 'config'],
+      keys: ['name', 'type', 'enabled', 'events', 'config'],
       configKeys: Object.keys({ type, ...config }),
     },
     existing,
@@ -159,7 +156,6 @@ test('N0c：公共字段截断、事件过滤与非法事件输入', () => {
       url: 'https://example.test/hook/',
       events: ['source_sync_failed', 'unknown', 'mcp_check_failed'],
       enabled: 0,
-      allowPrivate: 1,
     },
     {
       errors: [],
@@ -168,10 +164,9 @@ test('N0c：公共字段截断、事件过滤与非法事件输入', () => {
         type: 'webhook',
         enabled: false,
         events: ['source_sync_failed', 'mcp_check_failed'],
-        allowPrivate: true,
         config: { type: 'webhook', url: '<url>', headerName: '', headerValue: '' },
       },
-      keys: ['name', 'type', 'enabled', 'events', 'allowPrivate', 'config'],
+      keys: ['name', 'type', 'enabled', 'events', 'config'],
       configKeys: ['type', 'url', 'headerName', 'headerValue'],
     },
   );
@@ -185,10 +180,9 @@ test('N0c：公共字段截断、事件过滤与非法事件输入', () => {
         type: 'feishu',
         enabled: true,
         events: [],
-        allowPrivate: false,
         config: { type: 'feishu' },
       },
-      keys: ['name', 'type', 'enabled', 'events', 'allowPrivate', 'config'],
+      keys: ['name', 'type', 'enabled', 'events', 'config'],
       configKeys: ['type'],
     },
   );
@@ -220,10 +214,9 @@ test('N0b：旧类型显式转换默认停用且不继承旧配置', () => {
         type: 'feishu',
         enabled: false,
         events: ['source_sync_failed'],
-        allowPrivate: false,
         config: { type: 'feishu', url: '<url>' },
       },
-      keys: ['name', 'type', 'enabled', 'events', 'allowPrivate', 'config'],
+      keys: ['name', 'type', 'enabled', 'events', 'config'],
       configKeys: ['type', 'url'],
     },
     legacy,
@@ -324,17 +317,13 @@ test('N2：PushPlus token 沿用、清除、长度与非法输入', () => {
 });
 
 test('N3：Webhook URL/鉴权头沿用、必填与非法输入', () => {
-  const webhook = existingChannel(
-    'webhook',
-    {
-      type: 'webhook',
-      url: 'https://example.test/hook/',
-      headerName: 'X-S415-Auth',
-      headerValue: 's415-n-header',
-      signingSecret: 's415-n-signing-0123456789',
-    },
-    { allowPrivate: true },
-  );
+  const webhook = existingChannel('webhook', {
+    type: 'webhook',
+    url: 'https://example.test/hook/',
+    headerName: 'X-S415-Auth',
+    headerValue: 's415-n-header',
+    signingSecret: 's415-n-signing-0123456789',
+  });
   const webhookKept = normalize({ name: 's415-n-webhook-kept' }, webhook);
   assert.equal(webhookKept.value.config.url, 'https://example.test/hook', 'N3 URL 沿用且去尾斜线');
   assert.equal(webhookKept.value.config.headerValue, 's415-n-header', 'N3 鉴权值沿用');
@@ -354,17 +343,13 @@ test('N3：Webhook URL/鉴权头沿用、必填与非法输入', () => {
 });
 
 test('N3b：Webhook 保留头、清除与多错误顺序', () => {
-  const webhook = existingChannel(
-    'webhook',
-    {
-      type: 'webhook',
-      url: 'https://example.test/hook/',
-      headerName: 'X-S415-Auth',
-      headerValue: 's415-n-header',
-      signingSecret: 's415-n-signing-0123456789',
-    },
-    { allowPrivate: true },
-  );
+  const webhook = existingChannel('webhook', {
+    type: 'webhook',
+    url: 'https://example.test/hook/',
+    headerName: 'X-S415-Auth',
+    headerValue: 's415-n-header',
+    signingSecret: 's415-n-signing-0123456789',
+  });
   errorsCase(
     'N3-header',
     'webhook',
@@ -471,10 +456,8 @@ test('N5：ntfy 默认服务器、自建配置与合法边界', () => {
     name: 's415-n-official',
     type: 'ntfy',
     topic: 't',
-    allowPrivate: true,
   });
   assert.equal(official.value.config.url, 'https://ntfy.sh', 'N5 默认官方 URL');
-  assert.equal(official.value.allowPrivate, false, 'N5 官方 host 强制 false');
   successfulCase(
     'N5-custom',
     'ntfy',
@@ -484,7 +467,6 @@ test('N5：ntfy 默认服务器、自建配置与合法边界', () => {
       token: 's415-n-ntfy-token',
       priority: 1,
       tags: 'a, b，c',
-      allowPrivate: true,
     },
     {
       url: '<url>',
@@ -493,7 +475,6 @@ test('N5：ntfy 默认服务器、自建配置与合法边界', () => {
       priority: 1,
       tags: ['a', 'b', 'c'],
     },
-    { allowPrivate: true },
   );
   successfulCase(
     'N5-priority-five',
@@ -590,18 +571,14 @@ test('N5c：ntfy tags 边界与多错误顺序', () => {
 });
 
 test('N5d：ntfy 留空沿用、显式清除与空值过滤', () => {
-  const existing = existingChannel(
-    'ntfy',
-    {
-      type: 'ntfy',
-      url: 'https://ntfy.example/',
-      topic: 'old-topic',
-      token: 's415-n-old-ntfy',
-      priority: 4,
-      tags: ['old'],
-    },
-    { allowPrivate: true },
-  );
+  const existing = existingChannel('ntfy', {
+    type: 'ntfy',
+    url: 'https://ntfy.example/',
+    topic: 'old-topic',
+    token: 's415-n-old-ntfy',
+    priority: 4,
+    tags: ['old'],
+  });
   const kept = normalize({ name: 's415-n-ntfy-kept' }, existing);
   assert.equal(kept.value.config.url, 'https://ntfy.example', 'N5 服务器沿用');
   assert.equal(kept.value.config.token, 's415-n-old-ntfy', 'N5 token 沿用');
@@ -637,7 +614,6 @@ test('N6：Bark 默认服务器、全字段与空可选值', () => {
       group: 's415-group',
       sound: 'alarm',
       level: 'passive',
-      allowPrivate: true,
     },
     {
       url: '<url>',
@@ -646,7 +622,6 @@ test('N6：Bark 默认服务器、全字段与空可选值', () => {
       sound: 'alarm',
       level: 'passive',
     },
-    { allowPrivate: true },
   );
   successfulCase(
     'N6-null-optionals',
@@ -748,7 +723,6 @@ test('N7：Gotify 必填字段、默认优先级与合法边界', () => {
       token: '<secret>',
       priority: 5,
     },
-    { allowPrivate: true },
   );
   for (const priority of [0, 10])
     successfulCase(
@@ -848,7 +822,7 @@ test('N8：不可用配置尾检与重新填写恢复', () => {
     assert.equal(result.errors.at(-1), '已保存的配置不可用，请重新填写', `N8 ${type} 尾检`);
     assert.deepEqual(
       Object.keys(result.value),
-      ['name', 'type', 'enabled', 'events', 'allowPrivate', 'config'],
+      ['name', 'type', 'enabled', 'events', 'config'],
       `N8 ${type} 键序`,
     );
     const recovered = normalize({ name: `s415-n-${type}-recovered`, type, ...valid }, existing);

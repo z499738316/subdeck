@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils';
 import { Alert, InlineNote } from './ui-bits';
 import { AggregateKindFields } from './aggregate-kind-fields';
 import { AggregateTokenField } from './aggregate-token-field';
+import { ExpiryField } from './aggregate-expiry-field';
 import { FilePublicLinkNote } from './kind-fields-file';
 import {
   aggregateDeleteDescription,
@@ -150,6 +151,11 @@ function GenericEditorBody({
           showErrors={errors.length > 0}
         />
         <AggregateTokenField form={form} patch={patch} existing={existing} />
+        <ExpiryField
+          value={form.expiry}
+          onChange={(expiry) => patch({ expiry })}
+          showErrors={errors.length > 0}
+        />
         <label className="flex min-h-10 items-center justify-between gap-3 text-body text-text">
           <span>
             发布到公开链接
@@ -302,12 +308,15 @@ export function EditorHeader({
 
 export function EditorFooter({
   editing,
+  publish,
   saving,
   onDelete,
   onCancel,
   onSave,
 }: {
   editing: boolean;
+  /** 发布开关为开时「保存并发布」；关时「保存」，避免已到期续期时误导（02 §2.3.3）。 */
+  publish: boolean;
   saving: boolean;
   onDelete: () => void;
   onCancel: () => void;
@@ -324,7 +333,7 @@ export function EditorFooter({
         取消
       </Button>
       <Button variant="primary" size="lg" loading={saving} onClick={onSave}>
-        {editing ? '保存并发布' : '创建聚合'}
+        {editing ? (publish ? '保存并发布' : '保存') : '创建聚合'}
       </Button>
     </DialogFooter>
   );
@@ -420,6 +429,7 @@ export function newFormForKind(
     kind,
     name: previous.name,
     enabled: previous.enabled,
+    expiry: previous.expiry,
     tokenEnabled: previous.tokenEnabled,
     tokenKind: previous.tokenKind,
     tokenValue: previous.tokenValue,

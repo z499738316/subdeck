@@ -155,24 +155,34 @@ const APPENDED_ROUTE = [
   'true',
   'resourcesHandlers.handleReorderResourceUpstreamKeys',
 ];
-// P1a 1a 新增 FetchModels 路由，位于当前 #84。
-const FETCH_ROUTE_INDEX = 84;
+// 2.6.6 功能批：单密钥测试路由，位于当前 #77。
+const KEY_TEST_ROUTE_INDEX = 77;
+const KEY_TEST_ROUTE = [
+  'POST',
+  '/^\\/api\\/resources\\/(\\d+)\\/ai-upstream-keys\\/(\\d+)\\/test$/',
+  'true',
+  'resourcesHandlers.handleTestResourceUpstreamKey',
+];
+// P1a 1a 新增 FetchModels 路由，位于当前 #85。
+const FETCH_ROUTE_INDEX = 85;
 const FETCH_ROUTE = ['POST', "'/api/ai/models/fetch'", 'true', 'handleFetchAiModels'];
 
-test('注册表 155 条、MCP 39 条连续位于第 10–48 位且与基线逐条一致', () => {
+test('注册表 156 条、MCP 39 条连续位于第 10–48 位且与基线逐条一致', () => {
   const base = parseRoutes(gitShow('server.js'));
   const current = registeredRouteTuples();
   assert.equal(base.length, 152);
-  assert.equal(current.length, 155);
+  assert.equal(current.length, 156);
   // 历史版本 2.5.0 在 MCP server 块 #21 插入试调用路由；移除后应与基线逐条一致。
   assert.deepEqual(current[INSERTED_ROUTE_INDEX], INSERTED_ROUTE);
   assert.deepEqual(current[APPENDED_ROUTE_INDEX], APPENDED_ROUTE);
+  assert.deepEqual(current[KEY_TEST_ROUTE_INDEX], KEY_TEST_ROUTE);
   assert.deepEqual(current[FETCH_ROUTE_INDEX], FETCH_ROUTE);
   assert.deepEqual(
     current.filter(
       (_, index) =>
         index !== INSERTED_ROUTE_INDEX &&
         index !== APPENDED_ROUTE_INDEX &&
+        index !== KEY_TEST_ROUTE_INDEX &&
         index !== FETCH_ROUTE_INDEX,
     ),
     base,

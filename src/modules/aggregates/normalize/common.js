@@ -7,6 +7,7 @@
  * errors / warnings / fieldErrors 始终是同一组数组；buildNormalizeResult 是 value 的唯一出口。
  */
 import { resolveAggregateSlugInput } from '../../slug/service.js';
+import { normalizeExpiryInput } from '../../../shared/aggregate-expiry.js';
 import { AGGREGATE_KINDS, DEFAULT_AGGREGATE_OPTIONS } from './constants.js';
 
 function readSubscriptionNames(value, errors) {
@@ -33,6 +34,14 @@ function readSubscriptionNames(value, errors) {
   return names;
 }
 
+function readExpiry(input, existing, errors) {
+  const raw =
+    input.expiresAt === undefined ? (existing ? existing.expiresAt : null) : input.expiresAt;
+  const result = normalizeExpiryInput(raw);
+  if (result.error) errors.push(result.error);
+  return result.value;
+}
+
 function readNormalizeFields(input, existing, errors) {
   return {
     name: String(input.name ?? existing?.name ?? '').trim(),
@@ -43,6 +52,7 @@ function readNormalizeFields(input, existing, errors) {
     accessToken: String(input.accessToken ?? existing?.accessToken ?? '').trim(),
     hidden: input.hidden === undefined ? Boolean(existing?.hidden) : Boolean(input.hidden),
     collectionInput: String(input.collection ?? existing?.collection ?? '').trim(),
+    expiresAt: readExpiry(input, existing, errors),
     subscriptions: readSubscriptionNames(
       input.subscriptions !== undefined ? input.subscriptions : existing?.config?.subscriptions,
       errors,
@@ -56,7 +66,7 @@ export function createNormalizeContext(input, existing) {
   const warnings = [];
   const fieldErrors = [];
 
-  const { name, kind, enabled, hidden, accessToken, collectionInput, subscriptions } =
+  const { name, kind, enabled, hidden, accessToken, collectionInput, expiresAt, subscriptions } =
     readNormalizeFields(input, existing, errors);
 
   if (!name) errors.push('名称不能为空');
@@ -77,6 +87,7 @@ export function createNormalizeContext(input, existing) {
     hidden,
     accessToken,
     collectionInput,
+    expiresAt,
     subscriptions,
     collection: existing?.collection || '',
     ruleIds: Array.isArray(existing?.ruleIds) ? existing.ruleIds : [],
@@ -104,6 +115,7 @@ export function buildNormalizeResult(ctx) {
       accessToken: ctx.accessToken,
       enabled: ctx.enabled,
       hidden: ctx.hidden,
+      expiresAt: ctx.expiresAt,
     },
   };
 }

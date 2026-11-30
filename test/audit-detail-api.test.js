@@ -343,7 +343,6 @@ async function createAuditAiModel() {
         baseUrl: 'https://api.example.com/v1?token=AI_URL_SECRET_MARKER',
         model: 'audit-model-1',
         auth: 'x-api-key',
-        allowPrivate: false,
         apiKey: 'sk-AI_MODEL_SECRET_MARKER_ONE',
       },
     },
@@ -374,7 +373,6 @@ async function updateAuditAiModelSameKey(model) {
         baseUrl: 'https://api.example.com/v2',
         model: 'audit-model-2',
         auth: 'x-api-key',
-        allowPrivate: false,
         apiKey: 'sk-AI_MODEL_SECRET_MARKER_ONE',
       },
     },
@@ -413,7 +411,6 @@ async function updateAuditAiModelNewKey(model, sameKey) {
         baseUrl: 'https://api.example.com/v2',
         model: 'audit-model-2',
         auth: 'x-api-key',
-        allowPrivate: false,
         apiKey: 'sk-AI_MODEL_SECRET_MARKER_TWO',
       },
     },
@@ -739,7 +736,6 @@ async function createAuditNotificationChannel() {
       name: '审计 Webhook',
       type: 'webhook',
       enabled: true,
-      allowPrivate: true,
       events: ['source_sync_failed', 'subscription_threshold'],
       url: `http://127.0.0.1:${new URL(base).port}/hook/NOTIF_TARGET_SECRET_MARKER?token=NOTIF_QUERY_SECRET`,
       headerName: 'X-Token',
@@ -774,7 +770,6 @@ async function updateAuditNotificationChannel(created) {
       name: '审计 Webhook 2',
       type: 'webhook',
       enabled: true,
-      allowPrivate: false,
       events: ['source_sync_failed'],
       url: `http://127.0.0.1:${new URL(base).port}/hook/NOTIF_TARGET_SECRET_MARKER?token=NOTIF_QUERY_SECRET`,
       headerName: 'X-Token',
@@ -786,7 +781,10 @@ async function updateAuditNotificationChannel(created) {
   const rows = await auditRows();
   const updateDetail = latest(rows, 'notification.update', '审计 Webhook 2').detail;
   assert.equal(updateDetail.changes.find((entry) => entry.field === 'name').to, '审计 Webhook 2');
-  assert.equal(updateDetail.changes.find((entry) => entry.field === 'allowPrivate').to, false);
+  assert.equal(
+    updateDetail.changes.find((entry) => entry.field === 'allowPrivate'),
+    undefined,
+  );
   assert.deepEqual(updateDetail.changes.find((entry) => entry.field === 'events').to, [
     'source_sync_failed',
   ]);

@@ -16,7 +16,6 @@ import {
   sectionLabel,
   type SettingsSection,
 } from './settings-sections';
-import { SettingsMigrationNotice } from './settings-migration-notice';
 
 const NAV_ITEMS = SETTINGS_SECTION_NAV.map((item) => ({
   key: item.key,
@@ -139,9 +138,6 @@ export default function SettingsPage() {
             </StatusChip>
           }
         />
-      </div>
-      <div className="shrink-0 empty:hidden">
-        <SettingsMigrationNotice />
       </div>
       {cachedError ? <SettingsCachedError settings={settings} /> : null}
       <SettingsWorkspace

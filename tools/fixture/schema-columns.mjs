@@ -89,6 +89,7 @@ export const EXPECTED_COLUMNS = {
     'kind',
     'config',
     'hidden',
+    'expires_at',
   ],
   aggregate_versions: [
     'id',
@@ -421,7 +422,16 @@ export const EXPECTED_COLUMNS = {
     'revoked_at',
     'created_at',
   ],
-  mcp_aggregations: ['id', 'name', 'slug', 'description', 'enabled', 'created_at', 'updated_at'],
+  mcp_aggregations: [
+    'id',
+    'name',
+    'slug',
+    'description',
+    'enabled',
+    'expires_at',
+    'created_at',
+    'updated_at',
+  ],
   mcp_aggregation_servers: [
     'id',
     'aggregation_id',

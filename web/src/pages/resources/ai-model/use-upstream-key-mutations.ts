@@ -1,7 +1,13 @@
 import { useCallback } from 'react';
 import type { JsonObject, ResourceDetail } from '@/lib/api-types';
 import { api } from '@/lib/api';
-import type { UpstreamKeyInput, UpstreamKeyItem } from './types';
+import { ApiError } from '@/lib/errors';
+import type {
+  UpstreamKeyInput,
+  UpstreamKeyItem,
+  UpstreamKeyTestErrorKind,
+  UpstreamKeyTestResult,
+} from './types';
 import { useKeyRunner, type KeyRunner } from './use-key-runner';
 
 export interface UpstreamKeyMutations extends Omit<KeyRunner, 'run'> {
@@ -11,6 +17,8 @@ export interface UpstreamKeyMutations extends Omit<KeyRunner, 'run'> {
   remove: (item: UpstreamKeyItem) => Promise<boolean>;
   /** 排序：按给定 ids 顺序写 sort=0..n-1，成功后刷新列表。 */
   reorder: (ids: Array<number | string>) => Promise<boolean>;
+  /** 用这一把密钥发一次最小请求；通过时回调最新密钥并刷新列表。 */
+  testKey: (item: UpstreamKeyItem) => Promise<UpstreamKeyTestResult>;
 }
 
 function createPayload(input: UpstreamKeyInput): JsonObject {
@@ -67,11 +75,94 @@ function useKeyMutationCallbacks(
   return { create, update, toggle, remove, reorder };
 }
 
+function record(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+const ERROR_KINDS = new Set<UpstreamKeyTestErrorKind>([
+  'http_4xx',
+  'http_5xx',
+  'timeout',
+  'network',
+  'invalid_response',
+]);
+
+function errorKindOf(value: unknown): UpstreamKeyTestErrorKind {
+  const kind = String(value ?? '') as UpstreamKeyTestErrorKind;
+  return ERROR_KINDS.has(kind) ? kind : '';
+}
+
+function nonNegativeNumber(value: unknown): number {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : 0;
+}
+
+/** 200 响应归一：只保留状态码/类别/耗时与最新密钥行，不接受上游文案。 */
+function normalizeTestResponse(raw: unknown): UpstreamKeyTestResult {
+  const data = record(raw) ?? {};
+  const key = record(data.key);
+  return {
+    ok: data.ok === true,
+    latencyMs: nonNegativeNumber(data.latencyMs),
+    status: Math.trunc(nonNegativeNumber(data.status)),
+    errorKind: errorKindOf(data.errorKind),
+    key:
+      key && key.id !== undefined && key.id !== null ? (key as unknown as UpstreamKeyItem) : null,
+  };
+}
+
+/** 客户端/接口层失败（未登录、409、400、网络）也落到同一结果形状。 */
+function failedTestResult(error: unknown): UpstreamKeyTestResult {
+  const status = error instanceof ApiError ? Math.trunc(nonNegativeNumber(error.status)) : 0;
+  if (status === 408) {
+    return { ok: false, latencyMs: 0, status: 0, errorKind: 'timeout', key: null };
+  }
+  if (!status) {
+    return { ok: false, latencyMs: 0, status: 0, errorKind: 'network', key: null };
+  }
+  return { ok: false, latencyMs: 0, status, errorKind: '', key: null };
+}
+
+function useKeyTest(
+  resourceId: ResourceDetail['id'],
+  refetch: () => void,
+  onTestPassed?: (item: UpstreamKeyItem) => void,
+) {
+  return useCallback(
+    async (item: UpstreamKeyItem): Promise<UpstreamKeyTestResult> => {
+      let result: UpstreamKeyTestResult;
+      try {
+        result = normalizeTestResponse(await api.testResourceUpstreamKey(resourceId, item.id));
+      } catch (error) {
+        return failedTestResult(error);
+      }
+      if (result.ok) {
+        onTestPassed?.(
+          result.key ?? {
+            ...item,
+            cooling: false,
+            cooldownUntil: '',
+            failureCount: 0,
+            lastErrorCode: '',
+          },
+        );
+        refetch();
+      }
+      return result;
+    },
+    [resourceId, refetch, onTestPassed],
+  );
+}
+
 export function useUpstreamKeyMutations(
   resourceId: ResourceDetail['id'],
   refetch: () => void,
+  onTestPassed?: (item: UpstreamKeyItem) => void,
 ): UpstreamKeyMutations {
   const { run, ...state } = useKeyRunner(refetch);
   const callbacks = useKeyMutationCallbacks(resourceId, run);
-  return { ...state, ...callbacks };
+  const testKey = useKeyTest(resourceId, refetch, onTestPassed);
+  return { ...state, ...callbacks, testKey };
 }

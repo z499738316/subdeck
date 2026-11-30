@@ -136,7 +136,7 @@ export {
 } from './providers/multipart.js';
 export { estimateMp3Seconds, estimateWavSeconds } from './providers/audio-duration.js';
 export { decodeVideoId, signVideoId, verifyVideoId } from './providers/video.js';
-export { buildSilentWav, testAiUpstream } from './test-upstream.js';
+export { buildSilentWav, testAiUpstream, testAiUpstreamKey } from './test-upstream.js';
 export {
   AI_BUDGET_SCOPE_LABELS,
   budgetBlockMessage,
@@ -179,6 +179,8 @@ export {
   firstEnabledKey,
   hasEnabledKey,
   listUpstreamKeys,
+  clearUpstreamKeyCooldown,
+  findUpstreamKeyEntry,
   markUpstreamKeyFailure,
   markUpstreamKeySuccess,
   normalizeUpstreamKeyInput,

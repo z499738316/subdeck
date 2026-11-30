@@ -276,7 +276,6 @@ async function deliverJobToChannel(deps, row, job) {
       id: Number(row.id),
       name: row.name,
       type: row.type,
-      allowPrivate: Boolean(row.allow_private),
       config,
     },
     payload: job.payload,

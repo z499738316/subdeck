@@ -299,6 +299,59 @@ describe('AI 聚合卡片空目标与健康', () => {
   });
 });
 
+describe('AI 聚合卡片第一行到期徽标（AC-02）', () => {
+  const NOW = Date.parse('2026-11-30T10:00:00.000Z');
+  const DAY = 86_400_000;
+
+  it('启用且未到期：类型徽标仍第一，受保护压缩为钥匙图标，倒计时可见', () => {
+    renderAiCard({
+      now: NOW,
+      aggregate: aiAggregate({ expiresAt: new Date(NOW + 30 * DAY - 1000).toISOString() }),
+    });
+    const card = screen.getByTestId('card-ai-51');
+    const head = card.querySelector('[data-slot="head"]')!;
+    expect(head.textContent).toContain('AI 聚合');
+    expect(head.textContent).toContain('30 天后到期');
+    const typeBadge = head.querySelector('[title="AI 聚合 · 受保护"]')!;
+    expect(typeBadge).not.toBeNull();
+    expect(typeBadge.querySelector('.sr-only')?.textContent).toBe('受保护');
+    expect(typeBadge.querySelector('svg')).not.toBeNull();
+    expect(head.textContent.match(/受保护/g)).toHaveLength(1);
+    expect(screen.getByTestId('card-expiry-51').getAttribute('aria-live')).toBe('off');
+  });
+
+  it('已到期：到期停止、开关按关渲染，健康状态行逻辑不变', () => {
+    renderAiCard({
+      now: NOW,
+      aggregate: aiAggregate({ expiresAt: new Date(NOW - 1000).toISOString() }),
+    });
+    const card = screen.getByTestId('card-ai-51');
+    expect(within(card).getByTestId('card-expiry-51').textContent).toBe('到期停止');
+    expect(within(card).getByRole('switch')).not.toBeChecked();
+    expect(within(card).getByRole('switch')).toHaveAttribute('aria-label', '启用聚合 家庭 AI 聚合');
+    // AI 卡状态行沿用健康逻辑（AC-20），到期只体现在第一行与开关。
+    const meta = card.querySelector('[data-slot="meta"]')!;
+    expect(meta.textContent).toContain('已发布');
+    expect(meta.textContent).toContain('更新于');
+    // 健康数据区仍按现状显示。
+    expect(factsOf(51)).toEqual([
+      ['目标', '2'],
+      ['对外名', '3'],
+      ['健康', '2/2'],
+    ]);
+  });
+
+  it('停用且未到期：不显示到期徽标，沿用受保护文字徽标', () => {
+    renderAiCard({
+      now: NOW,
+      aggregate: aiAggregate({ enabled: false, expiresAt: new Date(NOW + DAY).toISOString() }),
+    });
+    expect(screen.queryByTestId('card-expiry-51')).toBeNull();
+    const head = screen.getByTestId('card-ai-51').querySelector('[data-slot="head"]')!;
+    expect(head.textContent).toContain('受保护');
+  });
+});
+
 describe('AI 聚合卡片停用与复制', () => {
   it('shows 停用 / 链接不可用 without hiding the card', () => {
     cardElement(aiAggregate({ enabled: false }), [chatResource]);

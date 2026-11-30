@@ -2,14 +2,74 @@ import { findResourceById, findResourceRowById } from '../../db.js';
 import { decryptSecret } from '../../infra/crypto.js';
 import {
   AI_UPSTREAM_KEY_MAX,
+  clearUpstreamKeyCooldown,
   createUpstreamKey,
   deleteUpstreamKey,
+  findUpstreamKeyEntry,
   listUpstreamKeys,
   orderUpstreamKeys,
+  testAiUpstreamKey,
   updateUpstreamKey,
 } from '../ai-gateway/service.js';
 import { HttpError } from '../../errors.js';
 import { budgetUsagePreview, requireAiModelResource } from './helpers.js';
+
+const keyTestInFlight = new Set();
+
+function keyTestFlightKey(resourceId, keyId) {
+  return `${Number(resourceId)}:${Number(keyId)}`;
+}
+
+function keyTestPayload(resourceId, keyId, result) {
+  const list = listUpstreamKeys(resourceId);
+  const key = list?.items.find((item) => Number(item.id) === Number(keyId)) || null;
+  return { ...result, key };
+}
+
+/** 单密钥测试（AC-09～AC-13）：只认路径 keyId 与可选 body.modelRowId。 */
+function createResourceAiUpstreamKeyTestHandlers({ sendJson, readJson, audit }) {
+  return {
+    async handleTestResourceUpstreamKey(req, res, { params }) {
+      const resource = requireAiModelResource(params[0]);
+      const body = await readJson(req).catch(() => ({}));
+      const keyId = params[1];
+      const flight = keyTestFlightKey(resource.id, keyId);
+      if (keyTestInFlight.has(flight)) {
+        throw new HttpError(409, '这把密钥正在测试中', { code: 'upstream_key_test_in_flight' });
+      }
+      const entry = findUpstreamKeyEntry(resource.id, keyId);
+      if (!entry || entry.key == null) {
+        throw new HttpError(404, '上游密钥不存在', { code: 'upstream_key_not_found' });
+      }
+      keyTestInFlight.add(flight);
+      let result;
+      try {
+        result = await testAiUpstreamKey({
+          config: resource.ai,
+          apiKey: entry.key,
+          modelRowId: body?.modelRowId,
+        });
+      } finally {
+        keyTestInFlight.delete(flight);
+      }
+      if (result.ok) clearUpstreamKeyCooldown(resource.id, keyId);
+      audit(req, 'resource.ai_upstream_key_test', {
+        targetType: 'resource',
+        targetId: resource.id,
+        targetName: resource.name,
+        detail: {
+          keyId: Number(keyId),
+          keyName: entry.row.name,
+          ok: Boolean(result.ok),
+          status: Number(result.status) || 0,
+          errorKind: String(result.errorKind || ''),
+          durationMs: Number(result.latencyMs) || 0,
+        },
+      });
+      sendJson(res, 200, keyTestPayload(resource.id, keyId, result));
+    },
+  };
+}
 
 /*
  * resources 的 AI 模型端点：Key 揭示、预算只读、上游密钥有序列表 CRUD。
@@ -25,6 +85,7 @@ export function createResourceAiHandlers(deps) {
     ...createResourceAiUpstreamKeyCreateHandlers(deps),
     ...createResourceAiUpstreamKeyMutationHandlers(deps),
     ...createResourceAiUpstreamKeyOrderHandlers(deps),
+    ...createResourceAiUpstreamKeyTestHandlers(deps),
   };
 }
 

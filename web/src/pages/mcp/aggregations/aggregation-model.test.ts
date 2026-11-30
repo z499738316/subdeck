@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { McpAggregation } from '@/lib/api-types';
+import { endOfLocalDay } from '@/pages/aggregates/aggregate-expiry';
 import {
   aggregationCheckToast,
   aggregationError,
@@ -117,7 +118,7 @@ describe('aggregation warnings and public links', () => {
 });
 
 describe('aggregation payload', () => {
-  it('creates a payload with the auto-filled slug', () => {
+  it('creates a payload with the auto-filled slug and a permanent expiry', () => {
     const form = { ...initAggregationForm(null), name: '工具聚合', slug: 'tools' };
     const result = buildAggregationPayload(form, null);
     expect(result.errors).toEqual({});
@@ -125,6 +126,7 @@ describe('aggregation payload', () => {
       name: '工具聚合',
       description: '',
       enabled: true,
+      expiresAt: null,
       slug: 'tools',
     });
     expect(result.slugChanged).toBe(false);
@@ -147,6 +149,54 @@ describe('aggregation payload', () => {
     const cleared = buildAggregationPayload({ ...initAggregationForm(initial), slug: '' }, initial);
     expect(cleared.slugChanged).toBe(false);
     expect(cleared.payload.slug).toBeUndefined();
+  });
+});
+
+describe('MCP 聚合有效期（AC-07）', () => {
+  const DAY = 86_400_000;
+  const NOW = Date.parse('2026-11-30T10:00:00.000Z');
+
+  it('默认永久；已保存值回填为自定义日期，不改时原样提交', () => {
+    expect(initAggregationForm(null).expiry).toEqual({ preset: 'never', date: '' });
+    const saved = aggregation({ expiresAt: '2026-12-30T15:59:59.999Z' });
+    const form = initAggregationForm(saved);
+    expect(form.expiry.preset).toBe('custom');
+    const result = buildAggregationPayload(form, saved);
+    expect(result.errors).toEqual({});
+    expect(result.payload.expiresAt).toBe('2026-12-30T15:59:59.999Z');
+  });
+
+  it('快捷天数按保存时刻 + N 天；自定义按当天结束', () => {
+    const quick = {
+      ...initAggregationForm(null),
+      name: '工具聚合',
+      expiry: { preset: '7' as const, date: '' },
+    };
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW));
+    const quickPayload = buildAggregationPayload(quick, null);
+    vi.useRealTimers();
+    expect(quickPayload.payload.expiresAt).toBe(new Date(NOW + 7 * DAY).toISOString());
+
+    const custom = {
+      ...initAggregationForm(null),
+      name: '工具聚合',
+      expiry: { preset: 'custom' as const, date: '2026-12-30' },
+    };
+    const customPayload = buildAggregationPayload(custom, null);
+    expect(customPayload.payload.expiresAt).toBe(
+      new Date(endOfLocalDay('2026-12-30')!).toISOString(),
+    );
+  });
+
+  it('自定义日期为空时给出「请选择到期日期」错误', () => {
+    const form = {
+      ...initAggregationForm(null),
+      name: '工具聚合',
+      expiry: { preset: 'custom' as const, date: '' },
+    };
+    const result = buildAggregationPayload(form, null);
+    expect(result.errors.expiry).toBe('请选择到期日期');
   });
 });
 

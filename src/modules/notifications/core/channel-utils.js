@@ -40,10 +40,16 @@ function urlOrigin(value) {
 
 function urlHostname(value) {
   try {
-    return new URL(String(value || '')).hostname.toLowerCase();
+    return new URL(String(value || '')).hostname.toLowerCase().replace(/\.+$/, '');
   } catch {
     return '';
   }
+}
+
+/** 官方 host 归一化：去尾点、转小写（URL 已做 IDNA）；任一官方域名命中即 true。 */
+export function isOfficialNotificationHost(value) {
+  const host = urlHostname(value);
+  return host === NTFY_OFFICIAL_HOST || host === BARK_OFFICIAL_HOST;
 }
 
 /** 官方 host 不允许访问内网，忽略历史 allow_private 与本次输入。 */
@@ -82,11 +88,6 @@ export function hasSecret(type, config) {
   if (type === 'bark') return Boolean(config.key);
   if (type === 'gotify') return Boolean(config.token);
   return false;
-}
-
-export function channelAllowPrivate(type, stored, config) {
-  if (isOfficialChannelHost(type, config?.url)) return false;
-  return Boolean(stored);
 }
 
 export function isSupportedType(type) {

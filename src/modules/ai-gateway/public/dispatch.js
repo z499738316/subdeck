@@ -11,6 +11,7 @@
  */
 import { HttpError } from '../../../errors.js';
 import { errText, moduleLogger } from '../../../infra/logger.js';
+import { isAggregateExpired } from '../../../shared/aggregate-expiry.js';
 import { createAbortTracker, runWithAbortTracker } from '../abort-tracker.js';
 import { AI_CORS_HEADERS } from '../constants.js';
 import { AiUpstreamError, sendAnthropicError, sendOpenAiError } from '../errors.js';
@@ -94,8 +95,13 @@ function createGatewayState({ req, res, query, slug, rest, requestId, ctx }) {
   };
   const sendGatewayFailure = createSendGatewayFailure({ nonChatInbound, sendGatewayError });
   const aggregate = ctx.findAggregateBySlugAndKind(slug, 'ai');
-  if (!aggregate || !aggregate.enabled || !aggregate.accessToken) {
-    sendGatewayError(404, 'Not Found', AI_CORS_HEADERS);
+  if (
+    !aggregate ||
+    !aggregate.enabled ||
+    isAggregateExpired(aggregate.expiresAt) ||
+    !aggregate.accessToken
+  ) {
+    sendGatewayError(404, 'Not Found', { ...AI_CORS_HEADERS, 'Cache-Control': 'no-store' });
     return null;
   }
   ctx.setAccessContext(res, {

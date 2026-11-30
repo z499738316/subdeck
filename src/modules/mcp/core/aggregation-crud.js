@@ -7,6 +7,7 @@
 import { db } from '../../../db.js';
 import { HttpError } from '../../../errors.js';
 import { encryptSecret } from '../../../infra/crypto.js';
+import { isAggregateExpired, normalizeExpiryInput } from '../../../shared/aggregate-expiry.js';
 import { revokeEndpointTokens } from '../../../mcp-tokens.js';
 import { clearObjectEventState } from '../events.js';
 import {
@@ -90,6 +91,12 @@ function normalizeAggregationInput(input, existing = null) {
         ? Boolean(existing.enabled)
         : true
       : Boolean(source.enabled);
+  const expiry = normalizeExpiryInput(
+    source.expiresAt === undefined ? (existing ? existing.expires_at : null) : source.expiresAt,
+  );
+  if (expiry.error) {
+    throw new HttpError(400, expiry.error, { code: 'invalid_expires_at', field: 'expiresAt' });
+  }
   let slug = existing?.slug || '';
   if (source.slug !== undefined && String(source.slug).trim() !== '') {
     slug = assertMcpSlug(source.slug);
@@ -100,7 +107,7 @@ function normalizeAggregationInput(input, existing = null) {
       });
     }
   }
-  return { name, slug, description, enabled };
+  return { name, slug, description, enabled, expiresAt: expiry.value };
 }
 
 function createMcpAggregation(input) {
@@ -115,12 +122,14 @@ function createMcpAggregation(input) {
     });
   }
   const now = nowIso();
+  const enabled = isAggregateExpired(value.expiresAt) ? false : value.enabled;
   const info = db
     .prepare(
-      `INSERT INTO mcp_aggregations (name, slug, description, enabled, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO mcp_aggregations
+         (name, slug, description, enabled, expires_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(value.name, slug, value.description, value.enabled ? 1 : 0, now, now);
+    .run(value.name, slug, value.description, enabled ? 1 : 0, value.expiresAt, now, now);
   return getMcpAggregation(Number(info.lastInsertRowid));
 }
 
@@ -128,9 +137,27 @@ function updateMcpAggregation(id, input) {
   const row = getAggregationRow(id);
   if (!row) throw new HttpError(404, '聚合不存在', { code: 'not_found' });
   const value = normalizeAggregationInput(input, row);
+  const expiredBefore = isAggregateExpired(row.expires_at);
+  // 仅启用（未提交新有效期）且已到期：明确拒绝，不悄悄改期（R4）。
+  if (value.enabled && expiredBefore && input.expiresAt === undefined) {
+    throw new HttpError(400, '有效期已过，请先续期', { code: 'aggregation_expired' });
+  }
+  // 续期保存不自动恢复启用；新到期时刻已过去同样保持停用。
+  const enabled =
+    value.enabled && !expiredBefore && !isAggregateExpired(value.expiresAt) ? true : false;
   db.prepare(
-    'UPDATE mcp_aggregations SET name = ?, slug = ?, description = ?, enabled = ?, updated_at = ? WHERE id = ?',
-  ).run(value.name, value.slug, value.description, value.enabled ? 1 : 0, nowIso(), Number(id));
+    `UPDATE mcp_aggregations
+        SET name = ?, slug = ?, description = ?, enabled = ?, expires_at = ?, updated_at = ?
+      WHERE id = ?`,
+  ).run(
+    value.name,
+    value.slug,
+    value.description,
+    enabled ? 1 : 0,
+    value.expiresAt,
+    nowIso(),
+    Number(id),
+  );
   if (!value.enabled) {
     for (const member of listAggregationServerRows(id)) {
       clearObjectEventState(`aggregation:${Number(id)}:${Number(member.id)}`);

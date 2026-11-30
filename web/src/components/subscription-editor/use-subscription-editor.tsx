@@ -16,6 +16,7 @@ import {
   previewSubscription,
   saveSubscription,
 } from '@/pages/aggregates/subscription-editor-state';
+import { takeOneTimeLink } from './one-time-link-store';
 
 function useSubscriptionDetail(open: boolean, subscription: SubscriptionSummary | null) {
   const detailQuery = useQuery({
@@ -71,8 +72,8 @@ function useSubscriptionFormState(
   };
 }
 
-function useOneTimeLinkState() {
-  const [oneTimeLink, setOneTimeLink] = React.useState('');
+function useOneTimeLinkState(initialOneTimeLink = '') {
+  const [oneTimeLink, setOneTimeLink] = React.useState(initialOneTimeLink);
   const [oneTimeCopied, setOneTimeCopied] = React.useState(false);
   const [oneTimeCloseOpen, setOneTimeCloseOpen] = React.useState(false);
   const dismissOneTime = () => {
@@ -83,6 +84,11 @@ function useOneTimeLinkState() {
     setOneTimeLink(link);
     setOneTimeCopied(false);
   };
+  React.useEffect(() => {
+    if (!initialOneTimeLink) return;
+    setOneTimeLink(initialOneTimeLink);
+    setOneTimeCopied(false);
+  }, [initialOneTimeLink]);
   return {
     oneTimeLink,
     oneTimeCopied,
@@ -94,9 +100,13 @@ function useOneTimeLinkState() {
   };
 }
 
-function useSubscriptionCloseGuard(dirty: boolean, onOpenChange: (open: boolean) => void) {
+function useSubscriptionCloseGuard(
+  dirty: boolean,
+  onOpenChange: (open: boolean) => void,
+  initialOneTimeLink = '',
+) {
   const [closeOpen, setCloseOpen] = React.useState(false);
-  const oneTime = useOneTimeLinkState();
+  const oneTime = useOneTimeLinkState(initialOneTimeLink);
   const finishOneTime = () => {
     oneTime.dismissOneTime();
     if (!dirty) onOpenChange(false);
@@ -127,7 +137,11 @@ export function useSubscriptionEditor(
   const state = useSubscriptionFormState(open, subscription, detail);
   const hasStored = Boolean(detail?.hasAccessToken || subscription?.hasAccessToken);
   const [saving, setSaving] = React.useState(false);
-  const close = useSubscriptionCloseGuard(state.dirty, onOpenChange);
+  const initialOneTimeLink = React.useMemo(
+    () => takeOneTimeLink(subscription?.name || ''),
+    [subscription?.name],
+  );
+  const close = useSubscriptionCloseGuard(state.dirty, onOpenChange, initialOneTimeLink);
   const doPreview = () => {
     void previewSubscription({
       form: state.form,

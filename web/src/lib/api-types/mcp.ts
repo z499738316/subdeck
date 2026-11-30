@@ -95,6 +95,8 @@ export interface McpAggregation {
   slug: string;
   description: string;
   enabled: boolean;
+  /** 有效期绝对时刻（ISO）；null = 永久。到期后与手动停用一致。 */
+  expiresAt?: string | null;
   path: string;
   directPath: string;
   url: string;

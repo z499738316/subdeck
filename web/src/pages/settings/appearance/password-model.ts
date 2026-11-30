@@ -11,7 +11,6 @@ export const passwordSchema = z
     currentPassword: z.string().min(1, '请输入当前密码'),
     newPassword: z.string(),
     confirmPassword: z.string(),
-    revokeAck: z.boolean(),
   })
   .superRefine((values, ctx) => {
     const issue = (field: keyof typeof values, message: string) =>
@@ -21,9 +20,6 @@ export const passwordSchema = z
     }
     if (values.newPassword !== values.confirmPassword) {
       issue('confirmPassword', '两次输入的新密码不一致');
-    }
-    if (values.newPassword && !values.revokeAck) {
-      issue('revokeAck', '请确认所有会话将立即失效');
     }
   });
 

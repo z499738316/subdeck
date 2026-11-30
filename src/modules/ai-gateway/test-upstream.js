@@ -7,6 +7,7 @@ import {
   normalizeAiAuthMode,
   normalizeAiModelType,
 } from '../../shared/ai/protocol/index.js';
+import { aiModelRows } from '../../shared/ai/models.js';
 import {
   buildTtsUpstreamRequest,
   collectTtsProviderResponse,
@@ -77,7 +78,14 @@ function assertEndpointMatchesModelType(semantic, label, modelType) {
   return chatSemantic;
 }
 
-async function probeChatEndpoint({ config, key, signal, endpoint, semantic }) {
+async function probeChatEndpoint({
+  config,
+  key,
+  signal,
+  endpoint,
+  semantic,
+  timeoutMs = TEST_TIMEOUT_MS,
+}) {
   const response = await fetchAiUpstream({
     ai: config,
     apiKey: key,
@@ -85,13 +93,13 @@ async function probeChatEndpoint({ config, key, signal, endpoint, semantic }) {
     stream: false,
     clientHeaders: {},
     signal,
-    timeoutMs: TEST_TIMEOUT_MS,
+    timeoutMs,
     endpointPath: endpoint.path,
     method: endpoint.method,
     wire: endpointWire(endpoint),
   });
   const contentType = String(response.headers.get('content-type') || '').toLowerCase();
-  const text = await readResponseText(response, undefined, { timeoutMs: TEST_TIMEOUT_MS });
+  const text = await readResponseText(response, undefined, { timeoutMs });
   validateTestResponse(semantic, contentType, text);
   return response;
 }
@@ -324,6 +332,141 @@ export async function testAiUpstream({ resource, ai, apiKey, signal }) {
     if (audio) testAudio = audio;
   }
   return buildTestResult(config, results, testAudio);
+}
+
+const KEY_TEST_MODEL_TYPES = new Set([
+  'chat',
+  'embedding',
+  'rerank',
+  'tts',
+  'asr',
+  'image',
+  'moderation',
+]);
+
+function keyTestModelRows(config) {
+  return aiModelRows(config).filter(
+    (row) => row.enabled && KEY_TEST_MODEL_TYPES.has(row.effectiveType),
+  );
+}
+
+function pickKeyTestRow(config, modelRowId) {
+  const rows = keyTestModelRows(config);
+  if (!rows.length) return { error: '没有可测试的模型行' };
+  if (modelRowId === undefined || modelRowId === null || modelRowId === '') {
+    return { row: rows[0] };
+  }
+  const index = Number(modelRowId);
+  const row = rows.find((item) => Number(item.index) === index);
+  if (!row) return { error: '模型行不可测试' };
+  return { row };
+}
+
+/** 单密钥测试失败归类：只返回状态码/固定类别，不带上游文案、地址或响应体。 */
+function classifyKeyTestError(err) {
+  if (err instanceof AiUpstreamError) {
+    if (err.status === 504) return { status: 0, errorKind: 'timeout' };
+    if (Number(err.upstreamStatus) >= 400) {
+      const status = Number(err.upstreamStatus);
+      return { status, errorKind: status < 500 ? 'http_4xx' : 'http_5xx' };
+    }
+    if (err.retryable === false) return { status: 0, errorKind: 'invalid_response' };
+    return { status: 0, errorKind: 'network' };
+  }
+  return { status: 0, errorKind: 'network' };
+}
+
+async function runKeyTestProbe({
+  config,
+  key,
+  signal,
+  endpoint,
+  semantic,
+  modelType,
+  label,
+  timeoutMs,
+}) {
+  const chatSemantic = assertEndpointMatchesModelType(semantic, label, modelType);
+  if (chatSemantic) {
+    const response = await probeChatEndpoint({
+      config,
+      key,
+      signal,
+      endpoint,
+      semantic,
+      timeoutMs,
+    });
+    return response.status;
+  }
+  const probe = await probeNonChatEndpoint({
+    config,
+    key,
+    signal,
+    endpoint,
+    semantic,
+    timeoutMs: Math.min(timeoutMs, NONCHAT_TEST_TIMEOUTS[semantic] || TEST_TIMEOUT_MS),
+    label,
+    includeAudio: false,
+  });
+  return probe.responseStatus || probe.response.status;
+}
+
+/**
+ * 用指定的一把密钥发一次最小请求（单密钥「测试」，01 §3.4.4 / R13）。
+ * 不遍历端点、不重试、不回退其他密钥；config 必须是该资源已保存的配置。
+ */
+export async function testAiUpstreamKey({
+  config,
+  apiKey,
+  modelRowId,
+  signal,
+  timeoutMs = TEST_TIMEOUT_MS,
+}) {
+  if (!config?.baseUrl || !config?.model) {
+    throw new HttpError(400, '请先填写接口地址和模型名称');
+  }
+  const picked = pickKeyTestRow(config, modelRowId);
+  if (picked.error) {
+    throw new HttpError(400, picked.error, { code: 'model_row_unavailable' });
+  }
+  const row = picked.row;
+  const modelType = row.effectiveType;
+  const testConfig = { ...config, model: row.model, endpoints: row.effectiveEndpoints };
+  const endpoint = testEndpoints(testConfig, modelType)[0];
+  if (!endpoint) {
+    throw new HttpError(400, '没有可用的测试端点', { code: 'model_row_unavailable' });
+  }
+  const label = aiEndpointInfo(endpoint.type)?.label || endpoint.type;
+  const started = Date.now();
+  try {
+    const semantic = aiEndpointSemantic(endpoint);
+    if (!semantic) {
+      throw new HttpError(400, `端点「${label}」无法判断协议`);
+    }
+    const status = await runKeyTestProbe({
+      config: testConfig,
+      key: apiKey,
+      signal,
+      endpoint,
+      semantic,
+      modelType,
+      label,
+      timeoutMs,
+    });
+    return {
+      ok: true,
+      status: Number(status) || 200,
+      latencyMs: Date.now() - started,
+      errorKind: '',
+    };
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    return {
+      ok: false,
+      ...classifyKeyTestError(err),
+      latencyMs: Date.now() - started,
+    };
+  }
 }
 
 export { buildSilentWav } from './internal/test-probes.js';

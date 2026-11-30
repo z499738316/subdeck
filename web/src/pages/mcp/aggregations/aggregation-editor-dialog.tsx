@@ -13,6 +13,7 @@ import { Switch } from '@/components/ui/switch';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { FormField } from '@/components/common/form-field';
 import type { McpAggregation } from '@/lib/api-types';
+import { ExpiryField } from '@/pages/aggregates/aggregate-expiry-field';
 import { AGG_DESCRIPTION_MAX, AGG_NAME_MAX, AGG_SLUG_MAX } from './aggregation-model';
 import { useAggregationEditor } from './use-aggregation-editor';
 
@@ -101,6 +102,12 @@ function AggregationEditorFields({ editor, editing }: { editor: Editor; editing:
         />
       </FormField>
       <AggregationEnabledToggle enabled={form.enabled} onChange={(enabled) => patch({ enabled })} />
+      <ExpiryField
+        value={form.expiry}
+        onChange={(expiry) => patch({ expiry })}
+        showErrors={Object.keys(errors).length > 0}
+        idPrefix="mcp-aggregate-expiry"
+      />
       <p className="break-all font-mono text-meta text-muted">
         公开地址预览：<span className="text-text-soft">/mcp/g/{preview}</span>
       </p>
@@ -186,7 +193,7 @@ export function McpAggregationEditorDialog({
             loading={editor.save.isPending}
             onClick={() => editor.submit(false)}
           >
-            {aggregation ? '保存修改' : '创建聚合'}
+            {aggregation ? (editor.form.enabled ? '保存并发布' : '保存') : '创建聚合'}
           </Button>
         </DialogFooter>
       </DialogContent>

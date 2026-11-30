@@ -28,14 +28,14 @@ export function AccountPanel({ username }: { username: string }) {
   };
 
   return (
-    <SectionPanel title="登录状态" meta="当前账号" data-testid="panel-account">
+    <SectionPanel title="登录状态" data-testid="panel-account">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="text-body font-semibold text-text">{username || '—'}</p>
-          <p className="mt-1 text-meta text-muted">
-            退出登录后需要重新验证；已保存的会话令牌会同时清理。
-          </p>
-        </div>
+        <p
+          className="min-w-0 truncate text-body font-semibold text-text"
+          title={username || undefined}
+        >
+          {username || '—'}
+        </p>
         <Button
           type="button"
           variant="secondary"

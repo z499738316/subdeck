@@ -1,12 +1,7 @@
 import type { Resource, ResourceAi, ResourceStats } from '@/lib/api-types';
 import { AI_ENDPOINT_SHORT } from '@/lib/ai-endpoints';
-import {
-  aiModelRows,
-  endpointUnionOfAi,
-  firstDisplayEndpointPath,
-  modelTypesOf,
-  typeSummaryOf,
-} from '@/lib/ai-models';
+import { clusterBaseHost } from '@/lib/ai-cluster';
+import { aiModelRows, endpointUnionOfAi, modelTypesOf, typeSummaryOf } from '@/lib/ai-models';
 import { formatBytes, formatDateTime } from '@/lib/format';
 import { RULE_TYPE_LABELS } from '@/components/common/type-badge';
 import { AI_MODEL_TYPE_LABELS, KIND_CODES } from './constants';
@@ -114,12 +109,16 @@ export function endpointShortList(ai: ResourceAi | null | undefined): string {
   return [...new Set(union.map((endpoint) => endpointCardShort(endpoint.type)))].join(' / ');
 }
 
-export function aiDisplayPath(resource: Resource): string {
-  if (resource.kind !== 'ai_model') return '';
-  const base = String(resource.ai?.baseUrl || '').trim();
-  const firstPath = firstDisplayEndpointPath(resource.ai) || '';
-  if (!base) return '未填写接口地址';
-  return `${base.replace(/\/+$/, '')}${firstPath.startsWith('/') ? firstPath : `/${firstPath}`}`;
+/** 「全部」表格地址列：AI 行与卡片共用 clusterBaseHost（主机名+路径，不带 query/fragment）。 */
+export function resourceAddress(resource: Resource): { text: string; title: string } {
+  if (resource.kind === 'ai_model') {
+    const host = clusterBaseHost(resource.ai);
+    return { text: host, title: host };
+  }
+  return {
+    text: '聚合页创建',
+    title: '资源只作为聚合来源；公开链接在聚合页创建后生成。',
+  };
 }
 
 export function sourceSummary(resource: Resource): string {

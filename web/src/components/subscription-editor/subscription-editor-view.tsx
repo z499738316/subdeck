@@ -83,7 +83,6 @@ export function subscriptionMessages(editor: SubscriptionEditorState) {
           items={[
             { label: '订阅链接', value: editor.oneTimeLink, masked: true, copyLabel: '复制链接' },
           ]}
-          description="包含访问密钥，关闭后不再显示；请立即复制。"
           onCopied={() => editor.setOneTimeCopied(true)}
           onClose={editor.finishOneTime}
         />

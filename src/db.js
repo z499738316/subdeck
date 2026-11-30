@@ -62,5 +62,7 @@ export {
   insertAggregateRow,
   updateAggregateRow,
   deleteAggregateRow,
+  listEnabledExpiringAggregateRows,
+  disableExpiredAggregateRow,
 } from './db/aggregates.js';
 export { migrateAiModelTypes } from './db/bootstrap.js';

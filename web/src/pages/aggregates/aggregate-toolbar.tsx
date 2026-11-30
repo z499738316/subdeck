@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { CheckCircle2, Database, KeyRound, Layers, RefreshCw } from 'lucide-react';
+import { CalendarClock, CheckCircle2, KeyRound, Layers, RefreshCw } from 'lucide-react';
 import { FilterChip } from '@/components/common/filter-bar';
 import { PageHero } from '@/components/common/page-hero';
 import { SearchInput } from '@/components/common/search-input';
@@ -26,7 +26,8 @@ export interface AggregateStats {
   total: number;
   enabled: number;
   protected: number;
-  cached: number;
+  /** 普通聚合 + MCP 中 expiresAt 非空且已过的数量（不等后台改写开关）。 */
+  expired: number;
 }
 
 function KindChips({
@@ -87,8 +88,13 @@ function statsItems(stats: AggregateStats, normalState: SourceState, mcpState: S
   const loading = unavailable && (normalState === 'loading' || mcpState === 'loading');
   const value = (count: number) => (loading ? '—' : unavailable ? '—' : count);
   const hint = loading ? '加载中' : unavailable ? '统计不可用' : undefined;
-  // 有缓存只统计普通聚合：普通源未就绪时必须显示 —，不能显示假 0。
-  const cached = normalState === 'ready' ? stats.cached : '—';
+  // 已到期口径 = 普通聚合 + MCP：任一来源未就绪时显示 —，不显示假 0。
+  const expiredReady = normalState === 'ready' && mcpState === 'ready';
+  const expiredHint = expiredReady
+    ? undefined
+    : normalState === 'loading' || mcpState === 'loading'
+      ? '加载中'
+      : '统计不可用';
   return [
     { key: 'aggregate-total', label: '聚合总数', icon: Layers, value: value(stats.total), hint },
     {
@@ -106,7 +112,14 @@ function statsItems(stats: AggregateStats, normalState: SourceState, mcpState: S
       value: value(stats.protected),
       hint,
     },
-    { key: 'aggregate-cached', label: '有缓存', icon: Database, value: cached, hint },
+    {
+      key: 'aggregate-expired',
+      label: '已到期',
+      icon: CalendarClock,
+      tone: 'danger' as const,
+      value: expiredReady ? stats.expired : '—',
+      hint: expiredHint,
+    },
   ];
 }
 
@@ -123,9 +136,7 @@ function Stats({
   return (
     <div className="flex flex-col gap-2">
       <StatStrip items={statsItems(stats, normalState, mcpState)} />
-      <p className="text-hint text-dim">
-        受保护：普通聚合按已保存密钥、MCP 按有效 Token；有缓存只统计普通聚合。
-      </p>
+      <p className="text-hint text-dim">受保护：普通聚合按已保存密钥、MCP 按有效 Token。</p>
       {notice ? (
         <p role="status" aria-live="polite" className="text-meta text-warn">
           {notice}

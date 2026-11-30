@@ -8,6 +8,7 @@ import { safeEqual } from '../../infra/crypto.js';
 import { HttpError } from '../../errors.js';
 import { sendPublicContent } from '../../http/public-content.js';
 import { queryFlag } from '../../shared/query-flag.js';
+import { isAggregateExpired } from '../../shared/aggregate-expiry.js';
 import { getPublicAggregate, publicToken } from './public-access.js';
 
 /*
@@ -66,6 +67,7 @@ function createPublicProfileHandlers({ sendText, trackAccess, setAccessContext, 
     if (
       !aggregate ||
       !aggregate.enabled ||
+      isAggregateExpired(aggregate.expiresAt) ||
       !aggregate.accessToken ||
       !safeEqual(aggregate.accessToken, String(publicToken(req, query)))
     ) {

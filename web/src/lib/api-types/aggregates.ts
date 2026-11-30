@@ -13,6 +13,8 @@ export interface Aggregate {
   options: JsonObject;
   enabled: boolean;
   hidden: boolean;
+  /** 有效期绝对时刻（ISO）；null = 永久。判定以服务端时间为准，前端只做展示。 */
+  expiresAt?: string | null;
   revision: number;
   cachedAt: string;
   createdAt: string;

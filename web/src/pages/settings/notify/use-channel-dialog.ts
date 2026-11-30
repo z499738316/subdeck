@@ -66,7 +66,6 @@ export function useChannelForm(
       name: form.getValues('name'),
       events: form.getValues('events'),
       enabled: form.getValues('enabled'),
-      allowPrivate: form.getValues('allowPrivate'),
     });
   };
   return { form, resetTypeFields };

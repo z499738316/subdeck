@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
 import type { Aggregate } from '@/lib/api-types';
 import { AggregateTokenField } from './aggregate-token-field';
 import { BudgetFields } from './budget-fields';
+import { ExpiryField } from './aggregate-expiry-field';
 import type { AggregateFormState, BudgetForm } from './aggregate-model';
 import { AI_AGGREGATE_MODES, aiModeHint, normalizeAiMode } from './ai-aggregate-model';
 import { InlineNote } from './ui-bits';
@@ -216,9 +217,24 @@ export function AiBudgetSection({ form, patch }: { form: AggregateFormState; pat
   );
 }
 
-export function AiPublishSection({ form, patch }: { form: AggregateFormState; patch: Patch }) {
+export function AiPublishSection({
+  form,
+  patch,
+  showErrors = false,
+}: {
+  form: AggregateFormState;
+  patch: Patch;
+  showErrors?: boolean;
+}) {
   return (
     <SectionPanel title={<SectionHeading icon={Send}>发布到公开链接</SectionHeading>}>
+      <div className="mb-3">
+        <ExpiryField
+          value={form.expiry}
+          onChange={(expiry) => patch({ expiry })}
+          showErrors={showErrors}
+        />
+      </div>
       <label
         htmlFor="ai-aggregate-enabled"
         className="flex min-h-10 items-center justify-between gap-3 text-body text-text"

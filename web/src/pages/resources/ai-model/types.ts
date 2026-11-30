@@ -60,3 +60,16 @@ export interface UpstreamKeyInput {
   /** 新密钥默认启用；行内 Switch 负责启停。 */
   enabled?: boolean;
 }
+
+/** 单密钥测试失败的稳定类别（服务端只回类别/状态码，不含上游文案）。 */
+export type UpstreamKeyTestErrorKind =
+  '' | 'http_4xx' | 'http_5xx' | 'timeout' | 'network' | 'invalid_response';
+
+/** 单密钥测试结果（AC-09～AC-13）：通过时附带最新密钥行。 */
+export interface UpstreamKeyTestResult {
+  ok: boolean;
+  latencyMs: number;
+  status: number;
+  errorKind: UpstreamKeyTestErrorKind;
+  key: UpstreamKeyItem | null;
+}

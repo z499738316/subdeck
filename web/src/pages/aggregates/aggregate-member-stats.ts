@@ -20,7 +20,7 @@ function resourceNumber(resource: Resource, key: string): number {
 /**
  * TVBox 聚合成员：只统计 config.customResourceIds 中已存在且已启用的 TVBox 资源
  * （停用资源不参与生成，见 tvbox-aggregates 构建口径）。资源未加载或无成员返回 null，
- * 由调用方回退现有 源/资源/缓存 事实，避免把“未加载”显示成假 0。
+ * 由调用方回退现有 源/资源/到期 事实，避免把“未加载”显示成假 0。
  * config.sources 是外链且前端没有其站点/直播统计，不参与汇总。
  */
 export function tvboxMemberStats(

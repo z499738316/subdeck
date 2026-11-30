@@ -53,7 +53,6 @@ export function makeChannel(overrides: Partial<NotificationChannel> = {}): Notif
     maskedTarget: 'https://open.feishu.cn/****',
     configAvailable: true,
     sendable: true,
-    allowPrivate: false,
     legacy: false,
     meta: {},
     lastTestAt: '',

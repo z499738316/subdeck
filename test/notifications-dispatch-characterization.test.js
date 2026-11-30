@@ -95,7 +95,6 @@ function makeWebhook(overrides = {}) {
     type: 'webhook',
     events: ['source_sync_failed'],
     enabled: true,
-    allowPrivate: true,
     url: 'http://127.0.0.1:9/hook',
     ...overrides,
   });

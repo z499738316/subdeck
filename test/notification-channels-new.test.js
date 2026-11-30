@@ -69,7 +69,7 @@ test.before(() => {
   // 不访问真实 DNS：普通域名返回公网地址，官方 ntfy/Bark host 返回本机地址，
   // 用于验证「官方 host 强制阻断内网」。
   dns.lookup = async (host) => {
-    if (host === 'ntfy.sh' || host === 'api.day.app') {
+    if (host === 'ntfy.sh' || host === 'ntfy.sh.' || host === 'api.day.app' || host === 'api.day.app.') {
       return [{ address: '127.0.0.1', family: 4 }];
     }
     return [{ address: '93.184.216.34', family: 4 }];
@@ -197,7 +197,7 @@ test('ntfy：默认服务器、优先级/tags 默认值、加密保存与掩码'
   assert.equal(channel.sendable, true);
   assert.equal(channel.maskedTarget, 'https://ntfy.sh/****');
   assert.equal(channel.hasSecret, false);
-  assert.equal(channel.allowPrivate, false);
+  assert.equal(channel.allowPrivate, undefined);
   assert.deepEqual(channel.meta, { priority: 3, tags: [] });
 
   const stored = readStoredConfig(channel.id);
@@ -232,7 +232,7 @@ test('ntfy：自建服务器、token 加密、允许内网；官方 host 强制�
   });
   assert.equal(custom.maskedTarget, 'https://ntfy.example/****');
   assert.equal(custom.hasSecret, true);
-  assert.equal(custom.allowPrivate, true);
+  assert.equal(custom.allowPrivate, undefined);
   assert.deepEqual(custom.meta, { priority: 2, tags: ['备份', '体检'] });
   const serialized = JSON.stringify(custom);
   assert.ok(!serialized.includes('ntfy-token-123'));
@@ -248,7 +248,7 @@ test('ntfy：自建服务器、token 加密、允许内网；官方 host 强制�
     topic: 'official',
     allowPrivate: true,
   });
-  assert.equal(official.allowPrivate, false);
+  assert.equal(official.allowPrivate, undefined);
   assert.equal(readStoredConfig(official.id).url, 'https://ntfy.sh');
 });
 
@@ -325,7 +325,7 @@ test('Bark：默认服务器/device key/level，掩码与加密，官方 host �
   assert.equal(channel.typeLabel, 'Bark');
   assert.equal(channel.maskedTarget, 'https://api.day.app/****');
   assert.equal(channel.hasSecret, true);
-  assert.equal(channel.allowPrivate, false);
+  assert.equal(channel.allowPrivate, undefined);
   assert.deepEqual(channel.meta, { group: '', sound: '', level: 'active' });
   const stored = readStoredConfig(channel.id);
   assert.equal(stored.url, 'https://api.day.app');
@@ -343,7 +343,7 @@ test('Bark：默认服务器/device key/level，掩码与加密，官方 host �
     key: 'k',
     allowPrivate: true,
   });
-  assert.equal(official.allowPrivate, false);
+  assert.equal(official.allowPrivate, undefined);
 
   const custom = createChannel({
     name: 'Bark 自建',
@@ -356,7 +356,7 @@ test('Bark：默认服务器/device key/level，掩码与加密，官方 host �
     allowPrivate: true,
   });
   assert.equal(custom.maskedTarget, 'http://bark.example:8080/****');
-  assert.equal(custom.allowPrivate, true);
+  assert.equal(custom.allowPrivate, undefined);
   assert.deepEqual(custom.meta, { group: '家庭', sound: 'alarm', level: 'timeSensitive' });
   assert.equal(readStoredConfig(custom.id).url, 'http://bark.example:8080');
 });
@@ -438,7 +438,7 @@ test('Gotify：服务器与 app token 必填，优先级默认 5，掩码/加密
   });
   assert.equal(channel.maskedTarget, 'https://gotify.example/****');
   assert.equal(channel.hasSecret, true);
-  assert.equal(channel.allowPrivate, true);
+  assert.equal(channel.allowPrivate, undefined);
   assert.deepEqual(channel.meta, { priority: 5 });
   assert.equal(readStoredConfig(channel.id).url, 'https://gotify.example');
   assert.ok(!JSON.stringify(channel).includes('app-token-123'));
@@ -668,7 +668,7 @@ test('三类渠道向 127.0.0.1 假服务器发送：方法/路径/JSON/鉴权�
   }
 });
 
-test('未开启允许内网：三类渠道访问 127.0.0.1 均返回 blocked_private 且不发起请求', async () => {
+test('默认放行内网：三类渠道访问 127.0.0.1 均发送成功', async () => {
   const server = await startFakeServer((req, res) => sendJson(res, 200, {}));
   try {
     const cases = [
@@ -677,15 +677,10 @@ test('未开启允许内网：三类渠道访问 127.0.0.1 均返回 blocked_pri
       { type: 'gotify', config: { url: server.url, token: 'gotify-token' } },
     ];
     for (const item of cases) {
-      const result = await deliverOnce({
-        channel: { ...item, allowPrivate: false },
-        payload: eventPayload(),
-      });
-      assert.equal(result.ok, false, item.type);
-      assert.equal(result.kind, 'blocked_private', item.type);
-      assert.match(result.message, /内网|本机/);
+      const result = await deliverOnce({ channel: item, payload: eventPayload() });
+      assert.equal(result.ok, true, item.type);
     }
-    assert.equal(server.requests.length, 0);
+    assert.equal(server.requests.length, 3);
   } finally {
     await server.close();
   }
@@ -716,6 +711,80 @@ test('官方 ntfy.sh / api.day.app 即使 allowPrivate=true 仍阻断内网解�
   });
   assert.equal(bark.ok, false);
   assert.equal(bark.kind, 'blocked_private');
+  assert.equal(fetchCalls.length, 0);
+});
+
+test('逐跳官方域名：自建 ntfy 302 到解析到内网的 ntfy.sh 仍阻断', async () => {
+  captureFetch(async () =>
+    new Response('', {
+      status: 302,
+      headers: { location: 'https://ntfy.sh/alerts' },
+    })
+  );
+  const result = await deliverOnce({
+    channel: {
+      type: 'ntfy',
+      config: { url: 'https://notify.example', topic: 'alerts', token: 'secret-token' },
+    },
+    payload: eventPayload(),
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.kind, 'blocked_private');
+  assert.equal(fetchCalls.length, 1);
+});
+
+test('逐跳官方域名：自建 Bark 302 到解析到内网的 api.day.app 仍阻断', async () => {
+  captureFetch(async () =>
+    new Response('', {
+      status: 302,
+      headers: { location: 'https://api.day.app/device-key' },
+    })
+  );
+  const result = await deliverOnce({
+    channel: {
+      type: 'bark',
+      config: { url: 'https://bark.example', key: 'device-key' },
+    },
+    payload: eventPayload(),
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.kind, 'blocked_private');
+  assert.equal(fetchCalls.length, 1);
+});
+
+test('官方域名尾点写法仍被识别并阻断内网解析', async () => {
+  captureFetch(async () => {
+    throw new Error('不应发起请求');
+  });
+  for (const url of ['https://ntfy.sh./alerts', 'https://NTFY.SH/alerts', 'https://api.day.app./k']) {
+    const result = await deliverOnce({
+      channel: {
+        type: url.includes('day.app') ? 'bark' : 'ntfy',
+        config: url.includes('day.app')
+          ? { url, key: 'device-key' }
+          : { url, topic: 'alerts' },
+      },
+      payload: eventPayload(),
+    });
+    assert.equal(result.ok, false, url);
+    assert.equal(result.kind, 'blocked_private', url);
+  }
+  assert.equal(fetchCalls.length, 0);
+});
+
+test('Webhook 指向官方 ntfy.sh 且解析到内网也被阻断', async () => {
+  captureFetch(async () => {
+    throw new Error('不应发起请求');
+  });
+  const result = await deliverOnce({
+    channel: {
+      type: 'webhook',
+      config: { url: 'https://ntfy.sh/alerts', headerName: 'X-Token', headerValue: 'secret' },
+    },
+    payload: eventPayload(),
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.kind, 'blocked_private');
   assert.equal(fetchCalls.length, 0);
 });
 
@@ -767,7 +836,7 @@ test('新渠道跨源重定向阻断，同源重定向允许且保留鉴权头',
   }
 });
 
-test('重定向到 127.0.0.1 在 allowPrivate=false 时仍被阻断', async () => {
+test('非 Webhook 渠道重定向到 127.0.0.1 仍因跨源直接失败', async () => {
   captureFetch(
     async () =>
       new Response('', {
@@ -778,13 +847,13 @@ test('重定向到 127.0.0.1 在 allowPrivate=false 时仍被阻断', async () =
   const result = await deliverOnce({
     channel: {
       type: 'gotify',
-      allowPrivate: false,
       config: { url: 'https://gotify.example', token: 'gotify-token' },
     },
     payload: eventPayload(),
   });
   assert.equal(result.ok, false);
-  assert.equal(result.kind, 'blocked_private');
+  assert.equal(result.kind, 'redirects');
+  assert.equal(result.message, '跨源重定向已阻止');
   assert.equal(fetchCalls.length, 1);
 });
 
@@ -840,7 +909,7 @@ function assertLegacyChannelMasks() {
   });
   assert.equal(feishu.typeLabel, '飞书群机器人');
   assert.equal(feishu.maskedTarget, 'https://open.feishu.cn/****');
-  assert.equal(feishu.allowPrivate, false);
+  assert.equal(feishu.allowPrivate, undefined);
   assert.equal(feishu.hasSecret, true);
   assert.ok(!JSON.stringify(feishu).includes('feishu-token'));
 
@@ -852,7 +921,7 @@ function assertLegacyChannelMasks() {
   });
   assert.equal(pushplus.typeLabel, 'PushPlus');
   assert.equal(pushplus.maskedTarget, 'https://www.pushplus.plus/****');
-  assert.equal(pushplus.allowPrivate, false);
+  assert.equal(pushplus.allowPrivate, undefined);
   assert.ok(!JSON.stringify(pushplus).includes('pushplus-token-1234'));
 
   const webhook = createChannel({
@@ -865,7 +934,7 @@ function assertLegacyChannelMasks() {
   });
   assert.equal(webhook.typeLabel, 'Webhook');
   assert.equal(webhook.maskedTarget, 'https://example.com/****');
-  assert.equal(webhook.allowPrivate, true);
+  assert.equal(webhook.allowPrivate, undefined);
   assert.equal(webhook.hasSecret, true);
   assert.ok(!JSON.stringify(webhook).includes('header-secret'));
 }

@@ -19,6 +19,8 @@ const FIELD_ALIASES: Record<string, string> = {
   slug: 'slug',
   description: 'description',
   enabled: 'enabled',
+  expiresAt: 'expiry',
+  expiry: 'expiry',
 };
 
 function mapFieldErrors(error: unknown): Record<string, string> {

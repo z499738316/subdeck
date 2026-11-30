@@ -27,6 +27,18 @@ function ensureAggregatesHiddenColumn() {
   ensureColumn('aggregates', 'hidden', 'INTEGER NOT NULL DEFAULT 0');
 }
 
+/*
+ * 聚合有效期（2.6.6 功能批）：普通聚合与 MCP 聚合各加一列可空 TEXT。
+ * 可空新增列对 2.6.5 镜像回滚安全（旧代码 SELECT/INSERT 不写该列也能工作）。
+ */
+function ensureAggregatesExpiresAtColumn() {
+  ensureColumn('aggregates', 'expires_at', 'TEXT');
+}
+
+function ensureMcpAggregationsExpiresAtColumn() {
+  ensureColumn('mcp_aggregations', 'expires_at', 'TEXT');
+}
+
 /* 资源的第三方来源链接；只记录来源，导入内容仍保存在 content 中。 */
 function ensureResourcesSourceUrlColumn() {
   ensureColumn('resources', 'source_url', "TEXT NOT NULL DEFAULT ''");
@@ -95,6 +107,14 @@ export function run_ensureAggregatesConfigColumn() {
 
 export function run_ensureAggregatesHiddenColumn() {
   ensureAggregatesHiddenColumn();
+}
+
+export function run_ensureAggregatesExpiresAtColumn() {
+  ensureAggregatesExpiresAtColumn();
+}
+
+export function run_ensureMcpAggregationsExpiresAtColumn() {
+  ensureMcpAggregationsExpiresAtColumn();
 }
 
 export function run_ensureResourcesSourceUrlColumn() {

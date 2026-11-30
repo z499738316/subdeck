@@ -196,7 +196,7 @@ test('GET 旧类型行：200、降级字段完整、空配置不崩', async () =
     assert.equal(channel.configAvailable, false);
     assert.equal(channel.hasSecret, false);
     assert.equal(channel.maskedTarget, '');
-    assert.equal(channel.allowPrivate, false);
+    assert.equal(channel.allowPrivate, undefined);
     assert.deepEqual(channel.events, ['source_sync_failed', 'subscription_threshold']);
   }
   assert.equal(list.json.items.find((item) => item.id === ntfyId).type, 'serverchan');
@@ -290,7 +290,7 @@ test('创建飞书/PushPlus：响应只有掩码，不泄露 token', async () =>
   assert.equal(feishu.response.status, 201, feishu.text);
   assert.equal(feishu.json.channel.maskedTarget, 'https://open.feishu.cn/****');
   assert.equal(feishu.json.channel.hasSecret, true);
-  assert.equal(feishu.json.channel.allowPrivate, false);
+  assert.equal(feishu.json.channel.allowPrivate, undefined);
   assert.ok(!feishu.text.includes(FEISHU_TOKEN));
   assert.ok(!feishu.text.includes('/open-apis/bot/v2/hook/'));
 
@@ -471,7 +471,7 @@ async function assertNotificationChannelCrud(server, secrets, fixtures) {
     assert.equal(created.response.status, 201, created.text);
     assert.equal(created.json.channel.type, fixture.type);
     assert.equal(created.json.channel.maskedTarget, fixture.expectedMask);
-    assert.equal(created.json.channel.allowPrivate, true);
+    assert.equal(created.json.channel.allowPrivate, undefined);
     assert.equal(created.json.channel.hasSecret, true);
     const serialized = JSON.stringify(created.json);
     assert.equal(serialized.includes(secrets[fixture.type]), false);

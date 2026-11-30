@@ -189,7 +189,7 @@ function toolbarProps(
       profile: 0,
       mcp: 2,
     },
-    stats: { total: 6, enabled: 3, protected: 2, cached: 1 },
+    stats: { total: 6, enabled: 3, protected: 2, expired: 2 },
     normalState: 'ready',
     mcpState: 'ready',
     resultCount: 6,
@@ -264,7 +264,10 @@ describe('AggregateToolbar 筛选芯片交互', () => {
     expect(loadingChip.textContent).toBe('MCP 聚合');
     expect(loadingChip.getAttribute('title')).toBe('MCP 聚合加载中');
     expect(loadingChip.hasAttribute('aria-label')).toBe(false);
-    expect(loading.textContent).not.toContain('—');
+    // 已到期 tile 在 MCP 未就绪时显示 —（AC-21）；筛选芯片本身不出现占位。
+    expect(loading.querySelector('[data-testid="stat-aggregate-expired"]')?.textContent).toBe(
+      '已到期—加载中',
+    );
     expect(loading.textContent).not.toContain('独立页');
 
     const failed = mount(<AggregateToolbar {...toolbarProps({ mcpState: 'error' })} />);
@@ -272,7 +275,9 @@ describe('AggregateToolbar 筛选芯片交互', () => {
     expect(failedChip.querySelector('.num')).toBeNull();
     expect(failedChip.textContent).toBe('MCP 聚合');
     expect(failedChip.getAttribute('title')).toBe('MCP 聚合不可用');
-    expect(failed.textContent).not.toContain('—');
+    expect(failed.querySelector('[data-testid="stat-aggregate-expired"]')?.textContent).toBe(
+      '已到期—统计不可用',
+    );
     expect(failed.textContent).not.toContain('独立页');
   });
 
@@ -348,27 +353,28 @@ describe('AggregateToolbar 统计口径', () => {
     expect(statValue(container, '聚合总数')).toBe('6');
     expect(statValue(container, '已发布')).toBe('3');
     expect(statValue(container, '受保护')).toBe('2');
-    expect(statValue(container, '有缓存')).toBe('1');
-    expect(container.textContent).toContain(
-      '受保护：普通聚合按已保存密钥、MCP 按有效 Token；有缓存只统计普通聚合。',
-    );
+    expect(statValue(container, '已到期')).toBe('2');
+    expect(container.textContent).toContain('受保护：普通聚合按已保存密钥、MCP 按有效 Token。');
+    expect(container.textContent).not.toContain('有缓存');
+    expect(container.textContent).not.toContain('缓存');
     expect(container.querySelector('[role="status"]')).toBeNull();
     expect(container.querySelector('.sd-scene-pill')).toBeNull();
   });
 
-  it('explains partial stats while MCP is loading', () => {
+  it('explains partial stats while MCP is loading and shows — for 已到期', () => {
     const container = mount(
       <AggregateToolbar
         {...toolbarProps({
           mcpState: 'loading',
-          stats: { total: 4, enabled: 2, protected: 1, cached: 1 },
+          stats: { total: 4, enabled: 2, protected: 1, expired: 1 },
         })}
       />,
     );
     expect(statValue(container, '聚合总数')).toBe('4');
     expect(statValue(container, '已发布')).toBe('2');
     expect(statValue(container, '受保护')).toBe('1');
-    expect(statValue(container, '有缓存')).toBe('1');
+    // 已到期需要普通 + MCP 两路都就绪，MCP 加载中不显示假数字。
+    expect(statValue(container, '已到期')).toBe('—');
     expect(container.querySelector('[role="status"]')?.textContent).toBe(
       'MCP 加载中，统计与计数未含 MCP',
     );
@@ -378,17 +384,17 @@ describe('AggregateToolbar 统计口径', () => {
 });
 
 describe('AggregateToolbar 统计口径与降级', () => {
-  it('ties cached and the stat notice to the normal source while MCP is ready', () => {
+  it('ties 已到期 and the stat notice to both sources', () => {
     const loading = mount(
       <AggregateToolbar
         {...toolbarProps({
           normalState: 'loading',
-          stats: { total: 2, enabled: 1, protected: 1, cached: 0 },
+          stats: { total: 2, enabled: 1, protected: 1, expired: 0 },
         })}
       />,
     );
     expect(statValue(loading, '聚合总数')).toBe('2');
-    expect(statValue(loading, '有缓存')).toBe('—');
+    expect(statValue(loading, '已到期')).toBe('—');
     expect(loading.querySelector('[role="status"]')?.textContent).toBe(
       '普通聚合加载中，统计仅含 MCP',
     );
@@ -398,12 +404,12 @@ describe('AggregateToolbar 统计口径与降级', () => {
       <AggregateToolbar
         {...toolbarProps({
           normalState: 'error',
-          stats: { total: 2, enabled: 1, protected: 1, cached: 0 },
+          stats: { total: 2, enabled: 1, protected: 1, expired: 0 },
         })}
       />,
     );
     expect(statValue(failed, '聚合总数')).toBe('2');
-    expect(statValue(failed, '有缓存')).toBe('—');
+    expect(statValue(failed, '已到期')).toBe('—');
     expect(failed.querySelector('[role="status"]')?.textContent).toBe(
       '普通聚合不可用，统计仅含 MCP',
     );
@@ -416,11 +422,11 @@ describe('AggregateToolbar 统计口径与降级', () => {
         {...toolbarProps({
           normalState: 'error',
           mcpState: 'error',
-          stats: { total: 0, enabled: 0, protected: 0, cached: 0 },
+          stats: { total: 0, enabled: 0, protected: 0, expired: 0 },
         })}
       />,
     );
-    for (const label of ['聚合总数', '已发布', '受保护', '有缓存']) {
+    for (const label of ['聚合总数', '已发布', '受保护', '已到期']) {
       expect(statValue(container, label)).toBe('—');
     }
     expect(container.querySelector('[role="status"]')?.textContent).toBe('统计不可用');

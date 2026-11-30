@@ -64,7 +64,7 @@ const SETTINGS_CHANNEL_DIALOG: ExtraState = {
     await page.locator('[data-testid^="action-edit-channel-"]').first().click();
     const dialog = page.locator('[data-testid="dialog-channel"]');
     await expect(dialog, '渠道编辑弹窗应打开').toBeVisible();
-    await expect(dialog.locator('[data-testid="field-channel-allow-private"]')).toBeEnabled();
+    await expect(dialog.locator('[data-testid="field-channel-allow-private"]')).toHaveCount(0);
     await page.waitForTimeout(250);
   },
   async leave(page) {

@@ -181,6 +181,7 @@ function aggregatesMain({
         mcpWarning={data.mcpWarning}
         resources={data.resources.data?.items ?? null}
         resourcesState={data.resourcesState}
+        now={data.expiryNow}
         togglingId={mutations.togglingId}
         mcpTogglingId={mcpMutations.togglingId}
         checkingId={mcpMutations.checkingId}

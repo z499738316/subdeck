@@ -3,6 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import type { McpAggregation } from '@/lib/api-types';
+import { localDateValue } from '@/pages/aggregates/aggregate-expiry';
 import { renderWithProviders } from '@/test/utils';
 import McpAggregationDetailPage from '../mcp-aggregation-detail-page';
 
@@ -287,6 +288,49 @@ describe('aggregation detail page actions', () => {
     await screen.findByTestId('mcp-member-row-7');
     await user.click(screen.getByRole('button', { name: 'Token 管理' }));
     expect(await screen.findByTestId('dialog-mcp-token')).toBeInTheDocument();
+  });
+});
+
+describe('aggregation detail page expiry', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockPageActionApis();
+  });
+
+  it('edits the expiry in the MCP editor and submits an absolute ISO', async () => {
+    const user = userEvent.setup();
+    renderDetail();
+    await screen.findByTestId('mcp-member-row-7');
+    await user.click(screen.getAllByRole('button', { name: '编辑' })[0]);
+    const dialog = await screen.findByTestId('dialog-mcp-aggregate-editor');
+    expect(within(dialog).getByRole('radiogroup', { name: '有效期' })).toBeInTheDocument();
+    expect(within(dialog).getByTestId('mcp-aggregate-expiry-never')).toBeChecked();
+    expect(within(dialog).getByTestId('mcp-aggregate-expiry-30')).not.toBeChecked();
+
+    await user.click(within(dialog).getByRole('radio', { name: '30 天' }));
+    expect(within(dialog).getByRole('status').textContent).toBe('保存后 30 天到期');
+    await user.click(within(dialog).getByRole('button', { name: '保存并发布' }));
+
+    await waitFor(() => expect(apiMocks.updateMcpAggregation).toHaveBeenCalledTimes(1));
+    const payload = apiMocks.updateMcpAggregation.mock.calls[0][1] as Record<string, unknown>;
+    expect(typeof payload.expiresAt).toBe('string');
+    const delta = Date.parse(String(payload.expiresAt)) - Date.now();
+    expect(delta).toBeGreaterThan(29.9 * 86_400_000);
+    expect(delta).toBeLessThanOrEqual(30 * 86_400_000 + 1000);
+  });
+
+  it('shows the saved expiry backfilled as a custom local date', async () => {
+    const user = userEvent.setup();
+    apiMocks.mcpAggregation.mockResolvedValue({
+      aggregation: aggregation({ expiresAt: '2026-12-30T15:59:59.999Z' }),
+    });
+    renderDetail();
+    await screen.findByTestId('mcp-member-row-7');
+    await user.click(screen.getAllByRole('button', { name: '编辑' })[0]);
+    const dialog = await screen.findByTestId('dialog-mcp-aggregate-editor');
+    expect(within(dialog).getByTestId('mcp-aggregate-expiry-custom')).toBeChecked();
+    const input = within(dialog).getByLabelText('自定义到期日期') as HTMLInputElement;
+    expect(input.value).toBe(localDateValue(Date.parse('2026-12-30T15:59:59.999Z')));
   });
 
   it('opens the tools dialog', async () => {

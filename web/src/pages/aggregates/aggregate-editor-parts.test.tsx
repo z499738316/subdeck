@@ -1,9 +1,9 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Aggregate, AiModelEntry, Resource } from '@/lib/api-types';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { createAggregateForm } from './aggregate-model';
-import { EditorBody, EditorConfirms, EditorHeader } from './aggregate-editor-parts';
+import { EditorBody, EditorConfirms, EditorFooter, EditorHeader } from './aggregate-editor-parts';
 
 const existing = {
   id: 51,
@@ -261,5 +261,132 @@ describe('AI 聚合编辑器 header 新建态与非 AI 类型', () => {
     );
     expect(screen.getByRole('heading', { name: '新建文件聚合' })).not.toBeNull();
     expect(document.body.textContent).toContain('类型创建后不可更改');
+  });
+});
+
+describe('有效期字段（AC-01）', () => {
+  it('普通/规则/TVBox/书源/文件/整包配置编辑器共用 ExpiryField，默认永久', () => {
+    for (const kind of ['substore', 'rules', 'tvbox', 'book_source', 'file', 'profile'] as const) {
+      const { unmount } = render(
+        <EditorBody
+          form={createAggregateForm(null, kind)}
+          patch={vi.fn()}
+          resources={[]}
+          subscriptions={[]}
+          errors={[]}
+        />,
+      );
+      expect(screen.getByRole('radiogroup', { name: '有效期' })).not.toBeNull();
+      expect(screen.getByTestId('aggregate-expiry-never')).toBeChecked();
+      expect(screen.getByTestId('aggregate-expiry-7')).not.toBeChecked();
+      expect(screen.getByTestId('aggregate-expiry-30')).not.toBeChecked();
+      expect(screen.getByTestId('aggregate-expiry-90')).not.toBeChecked();
+      expect(screen.getByTestId('aggregate-expiry-365')).not.toBeChecked();
+      expect(screen.getByTestId('aggregate-expiry-custom')).not.toBeChecked();
+      // 永久不显示预览（只看有效期字段自身，不含其他区块的 status）。
+      const section = screen.getByRole('radiogroup', { name: '有效期' }).parentElement!;
+      expect(section.querySelector('[role="status"]')).toBeNull();
+      unmount();
+    }
+  });
+
+  it('选自定义出现日期输入与预览；过去日期追加警告；选 30 天显示预设预览', () => {
+    const patch = vi.fn();
+    const form = createAggregateForm(null, 'rules');
+    form.name = '规则聚合';
+    const { rerender } = render(
+      <EditorBody form={form} patch={patch} resources={[]} subscriptions={[]} errors={[]} />,
+    );
+    fireEvent.click(screen.getByRole('radio', { name: '自定义' }));
+    expect(patch).toHaveBeenCalledWith({ expiry: { preset: 'custom', date: '' } });
+
+    const custom = { ...form, expiry: { preset: 'custom' as const, date: '2020-01-01' } };
+    rerender(
+      <EditorBody form={custom} patch={patch} resources={[]} subscriptions={[]} errors={[]} />,
+    );
+    const dateInput = screen.getByLabelText('自定义到期日期') as HTMLInputElement;
+    expect(dateInput.type).toBe('date');
+    expect(dateInput.value).toBe('2020-01-01');
+    expect(screen.getByRole('status').textContent).toContain('23:59 到期');
+    expect(screen.getByRole('status').textContent).toContain('该日期已过去，保存后立即停用。');
+
+    const future = { ...form, expiry: { preset: '30' as const, date: '' } };
+    rerender(
+      <EditorBody form={future} patch={patch} resources={[]} subscriptions={[]} errors={[]} />,
+    );
+    expect(screen.queryByLabelText('自定义到期日期')).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('保存后 30 天到期');
+  });
+});
+
+describe('有效期字段（AC-01）错误与 AI 位置', () => {
+  it('自定义日期为空时提交后显示「请选择到期日期」（role=alert）', () => {
+    const form = createAggregateForm(null, 'rules');
+    form.name = '规则聚合';
+    form.expiry = { preset: 'custom', date: '' };
+    render(
+      <EditorBody
+        form={form}
+        patch={vi.fn()}
+        resources={[]}
+        subscriptions={[]}
+        errors={['请选择到期日期']}
+      />,
+    );
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts.some((node) => node.textContent === '请选择到期日期')).toBe(true);
+    expect(document.body.textContent).toContain('请选择到期日期');
+  });
+
+  it('AI 编辑器把有效期放在发布面板内（发布开关之上）', () => {
+    const form = createAggregateForm(aiExisting);
+    render(
+      <Dialog open>
+        <DialogContent>
+          <EditorBody
+            form={form}
+            patch={vi.fn()}
+            existing={aiExisting}
+            resources={[aiModelResource]}
+            subscriptions={[]}
+            errors={[]}
+          />
+        </DialogContent>
+      </Dialog>,
+    );
+    const group = screen.getByRole('radiogroup', { name: '有效期' });
+    expect(group).not.toBeNull();
+    const publishSwitch = screen.getByLabelText('发布到公开链接');
+    expect(
+      group.compareDocumentPosition(publishSwitch) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+});
+
+describe('保存按钮文案（02 §2.3.3）', () => {
+  const footer = (editing: boolean, publish: boolean) =>
+    render(
+      <EditorFooter
+        editing={editing}
+        publish={publish}
+        saving={false}
+        onDelete={vi.fn()}
+        onCancel={vi.fn()}
+        onSave={vi.fn()}
+      />,
+    );
+
+  it('编辑态发布开为「保存并发布」，发布关为「保存」', () => {
+    const open = footer(true, true);
+    expect(screen.getByRole('button', { name: '保存并发布' })).not.toBeNull();
+    open.unmount();
+    footer(true, false);
+    expect(screen.getByRole('button', { name: '保存' })).not.toBeNull();
+    expect(screen.queryByRole('button', { name: '保存并发布' })).toBeNull();
+  });
+
+  it('新建始终为「创建聚合」', () => {
+    footer(false, true);
+    expect(screen.getByRole('button', { name: '创建聚合' })).not.toBeNull();
   });
 });

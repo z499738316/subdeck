@@ -58,6 +58,7 @@ interface RenderCardOptions {
   aggregation?: McpAggregation;
   checking?: boolean;
   updating?: boolean;
+  now?: number;
   callbacks?: AggregationCallbacks;
 }
 
@@ -68,6 +69,7 @@ function renderCard(options: RenderCardOptions = {}) {
       aggregation={options.aggregation ?? aggregation()}
       checking={options.checking ?? false}
       updating={options.updating ?? false}
+      now={options.now}
       callbacks={handlers}
     />,
   );
@@ -304,6 +306,53 @@ describe('AggregationCard 说明与错误槽', () => {
     expect(line).toHaveClass('block', 'truncate', 'text-danger');
     expect(line.parentElement?.getAttribute('title')).toBe(`${MEMBERS_LINE}\n${trimmed}`);
     expect(screen.getByText('异常')).toBeInTheDocument();
+  });
+});
+
+describe('AggregationCard 到期徽标（AC-02 / AC-07）', () => {
+  const NOW = Date.parse('2026-11-30T10:00:00.000Z');
+  const DAY = 86_400_000;
+
+  it('启用且未到期：MCP 徽标第一，到期倒计时第二', () => {
+    renderCard({
+      now: NOW,
+      aggregation: aggregation({
+        expiresAt: new Date(NOW + 30 * DAY - 1000).toISOString(),
+      }),
+    });
+    const head = screen.getByTestId('card-mcp-21').querySelector('[data-slot="head"]')!;
+    const left = head.firstElementChild as HTMLElement;
+    expect(left.children[0].textContent).toBe('MCP 聚合');
+    expect(left.children[1].textContent).toBe('30 天后到期');
+    expect(head.textContent).toContain('30 天后到期');
+    expect(screen.getByTestId('card-expiry-21').getAttribute('aria-live')).toBe('off');
+    expect(screen.getByTestId('card-expiry-21').getAttribute('title')).toContain('到期时间：');
+    expect(within(screen.getByTestId('card-mcp-21')).getByRole('switch')).toBeChecked();
+  });
+
+  it('已到期：到期停止、开关按关渲染、状态 chip 停用，健康检查文案保留', () => {
+    renderCard({
+      now: NOW,
+      aggregation: aggregation({ expiresAt: new Date(NOW - 1000).toISOString() }),
+    });
+    const card = screen.getByTestId('card-mcp-21');
+    expect(within(card).getByTestId('card-expiry-21').textContent).toBe('到期停止');
+    const toggle = within(card).getByRole('switch');
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toHaveAccessibleName('启用 MCP 聚合 聚合 A');
+    expect(within(card).getByText('停用')).toBeInTheDocument();
+    expect(within(card).getByText(/^最近检查 /)).toBeInTheDocument();
+  });
+
+  it('停用且未到期 / 永久：不显示到期徽标', () => {
+    const disabled = renderCard({
+      now: NOW,
+      aggregation: aggregation({ enabled: false, expiresAt: new Date(NOW + DAY).toISOString() }),
+    });
+    expect(screen.queryByTestId('card-expiry-21')).toBeNull();
+    disabled.unmount();
+    renderCard({ now: NOW });
+    expect(screen.queryByTestId('card-expiry-21')).toBeNull();
   });
 });
 

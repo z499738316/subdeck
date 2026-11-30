@@ -162,15 +162,7 @@ async function fetchHop({ url, headers, body, deadline }) {
 }
 
 /** 3xx 跳处理：取消响应体、复检 Location SSRF、跨源剥离/阻断；返回下一跳或错误。 */
-async function resolveRedirectHop({
-  channel,
-  request,
-  headers,
-  current,
-  response,
-  attempt,
-  allowPrivate,
-}) {
+async function resolveRedirectHop({ deps, channel, request, headers, current, response, attempt }) {
   if (response.body) await response.body.cancel().catch(() => {});
   const location = response.headers.get('location');
   if (!location || attempt >= REDIRECT_LIMIT) {
@@ -183,9 +175,12 @@ async function resolveRedirectHop({
       },
     };
   }
+  const nextUrl = new URL(location, current).href;
+  // 每一跳按实际目标 URL 重新计算：官方域名即使从自建地址跳转过来也强制禁止内网。
+  const allowPrivate = resolveAllowPrivate(deps, channel, nextUrl);
   let next;
   try {
-    next = await assertSafeUrl(new URL(location, current).href, { allowPrivate });
+    next = await assertSafeUrl(nextUrl, { allowPrivate });
   } catch (err) {
     const kind = classifySafeUrlError(err);
     return { error: { ok: false, kind, status: 0, message: errorReason(kind) } };
@@ -209,16 +204,16 @@ async function resolveRedirectHop({
   return { next, headers };
 }
 
-/** 官方 host 的渠道强制禁止内网，忽略数据库中的历史 allow_private 值。 */
+/**
+ * 默认放行内网/本机（2.6.6 功能批）：
+ * - Webhook / ntfy / Bark / Gotify 默认 true；
+ * - 飞书 / PushPlus 固定官方服务，保持 false；
+ * - 官方 ntfy.sh / api.day.app 在任何渠道、任何一跳都强制 false（含解析到内网）。
+ */
 function resolveAllowPrivate(deps, channel, url) {
-  const { NEW_CHANNEL_TYPES, isOfficialChannelHost } = deps;
-  if (channel.type === 'webhook') {
-    return Boolean(channel.allowPrivate);
-  }
-  if (NEW_CHANNEL_TYPES.has(channel.type)) {
-    return isOfficialChannelHost(channel.type, url) ? false : Boolean(channel.allowPrivate);
-  }
-  return false;
+  const { NEW_CHANNEL_TYPES, isOfficialNotificationHost } = deps;
+  if (isOfficialNotificationHost(url)) return false;
+  return channel.type === 'webhook' || NEW_CHANNEL_TYPES.has(channel.type);
 }
 
 /**
@@ -250,13 +245,13 @@ export async function deliverOnceWithDeps(deps, { channel, payload }) {
 
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const redirect = await resolveRedirectHop({
+        deps,
         channel,
         request,
         headers,
         current,
         response,
         attempt,
-        allowPrivate,
       });
       if (redirect.error) return redirect.error;
       current = redirect.next;

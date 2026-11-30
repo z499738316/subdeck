@@ -33,7 +33,6 @@ function LocationProbe() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  sessionStorage.clear();
   apiMocks.settings.mockResolvedValue(makeSettingsResponse());
   apiMocks.me.mockResolvedValue({
     authenticated: true,
@@ -170,13 +169,11 @@ describe('设置页历史导航与回落', () => {
   });
 });
 
-describe('设置页迁移提示可访问名称', () => {
-  it('关闭按钮的可访问名称包含可见文本「知道了」且可关闭提示', async () => {
-    const user = userEvent.setup();
+describe('设置页不再渲染迁移提示', () => {
+  it('页面里没有「设置已迁移」提示条', async () => {
     renderWithProviders(<SettingsPage />, { route: '/settings' });
-    const close = await screen.findByRole('button', { name: '知道了，关闭设置迁移提示' });
-    expect(close).toHaveTextContent('知道了');
-    await user.click(close);
+    expect(await screen.findByTestId('section-mock')).toHaveTextContent('service');
     expect(screen.queryByTestId('settings-migration-notice')).toBeNull();
+    expect(screen.queryByText(/设置已迁移/)).toBeNull();
   });
 });

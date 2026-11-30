@@ -2,7 +2,7 @@
  * 基础信息 · 密钥：单一有序列表（P1a 契约，无旧版默认/额外/加权概念）。
  * 第一启用优先；启停/增删改/排序即时保存，不进入页面 dirty；auth=none 整面板只读。
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
@@ -13,6 +13,7 @@ import { UpstreamKeyDialog } from '../ai-model/upstream-key-dialog';
 import {
   AUTH_NONE_NOTICE,
   KEY_LAST_ENABLED_ID,
+  KEY_LIST_COOLDOWN_HINT,
   KEY_LIST_FOOTER,
   KEY_LIST_HINT,
   LAST_ENABLED_REASON,
@@ -20,10 +21,13 @@ import {
   ORDER_SAVED,
   applyKeyOrder,
   enabledKeyCount,
+  hasTestableModelRow,
   isLastEnabledKey,
   keyAddReason,
+  keyTestRowState,
   movedKeyIds,
   sortKeys,
+  type KeyTestRowState,
 } from './key-actions';
 import { KeyList } from './key-list';
 import type { ClusterEditor } from './use-cluster-editor';
@@ -143,6 +147,31 @@ function PanelMessages({
   );
 }
 
+function useKeyTestState(keys: ClusterEditor['keys']) {
+  const [testStates, setTestStates] = useState<Record<string, KeyTestRowState>>({});
+  const testInFlight = useRef<Set<string>>(new Set());
+  const onTest = (item: UpstreamKeyItem) => {
+    const id = String(item.id);
+    if (testInFlight.current.has(id)) return;
+    testInFlight.current.add(id);
+    setTestStates((current) => ({ ...current, [id]: { phase: 'pending' } }));
+    void keys.testKey(item).then(
+      (result) => {
+        testInFlight.current.delete(id);
+        setTestStates((current) => ({ ...current, [id]: keyTestRowState(result) }));
+      },
+      () => {
+        testInFlight.current.delete(id);
+        setTestStates((current) => ({
+          ...current,
+          [id]: { phase: 'failed', text: '失败 · 网络错误' },
+        }));
+      },
+    );
+  };
+  return { testStates, onTest };
+}
+
 function useKeyPanelActions(editor: ClusterEditor) {
   const keys = editor.keys;
   const [dialog, setDialog] = useState<KeyDialogState>(null);
@@ -150,11 +179,18 @@ function useKeyPanelActions(editor: ClusterEditor) {
   const [orderError, setOrderError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const [pendingOrder, setPendingOrder] = useState<Array<number | string> | null>(null);
+  const { testStates, onTest } = useKeyTestState(keys);
   const baseItems = sortKeys(keys.data?.items ?? []);
   const items = pendingOrder ? applyKeyOrder(baseItems, pendingOrder) : baseItems;
   const openDialog = (value: KeyDialogState) => {
     keys.clearActionError();
     setDialog(value);
+  };
+  const onAdd = () => openDialog({ mode: 'create' });
+  const onEdit = (item: UpstreamKeyItem) => openDialog({ mode: 'edit', item });
+  const onDelete = (item: UpstreamKeyItem) => {
+    keys.clearActionError();
+    setRemoveTarget(item);
   };
   const onMove = (index: number, direction: -1 | 1) => {
     const ids = movedKeyIds(items, index, direction);
@@ -185,10 +221,29 @@ function useKeyPanelActions(editor: ClusterEditor) {
     orderError,
     announcement,
     items,
+    testStates,
     openDialog,
+    onAdd,
+    onEdit,
+    onDelete,
     onMove,
     onToggle,
+    onTest,
   };
+}
+
+/** cooling 但缺 cooldownUntil 时回退「冷却」，并每个密钥触发一次列表 refetch。 */
+function useMissingCooldownRefetch(items: UpstreamKeyItem[], refetch: () => void) {
+  const refetched = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const missing = items.filter(
+      (item) => item.cooling && !String(item.cooldownUntil ?? '').trim(),
+    );
+    const fresh = missing.filter((item) => !refetched.current.has(String(item.id)));
+    if (!fresh.length) return;
+    for (const item of fresh) refetched.current.add(String(item.id));
+    refetch();
+  }, [items, refetch]);
 }
 
 function KeyAddButton({
@@ -227,6 +282,8 @@ export function KeyPanel({ editor }: { editor: ClusterEditor }) {
   const busy = editor.saving || keys.mutating || editor.test.testing;
   const addDisabled = busy || authNone || !keys.canAdd;
   const addReason = keys.data ? keyAddReason(keys.canAdd, max) : undefined;
+  const canTest = !authNone && hasTestableModelRow(editor.values);
+  useMissingCooldownRefetch(actions.items, keys.refetch);
   return (
     <SectionPanel
       title="密钥"
@@ -238,12 +295,13 @@ export function KeyPanel({ editor }: { editor: ClusterEditor }) {
           authNone={authNone}
           addDisabled={addDisabled}
           addReason={addReason}
-          onAdd={() => actions.openDialog({ mode: 'create' })}
+          onAdd={actions.onAdd}
         />
       }
     >
       <div className="flex min-w-0 flex-col gap-2.5">
         <p className="text-meta text-muted">{KEY_LIST_HINT}</p>
+        <p className="text-hint text-dim">{KEY_LIST_COOLDOWN_HINT}</p>
         <PanelMessages
           authNone={authNone}
           addReason={addReason}
@@ -255,14 +313,9 @@ export function KeyPanel({ editor }: { editor: ClusterEditor }) {
           editor={editor}
           items={actions.items}
           disabled={busy || authNone}
-          onAdd={() => actions.openDialog({ mode: 'create' })}
-          onToggle={actions.onToggle}
-          onEdit={(item) => actions.openDialog({ mode: 'edit', item })}
-          onDelete={(item) => {
-            keys.clearActionError();
-            actions.setRemoveTarget(item);
-          }}
-          onMove={actions.onMove}
+          canTest={canTest}
+          testStates={actions.testStates}
+          actions={actions}
         />
       </div>
       <KeyPanelDialogs

@@ -76,6 +76,7 @@ export const MCP_SCHEMA_SQL = `
       slug        TEXT NOT NULL UNIQUE,
       description TEXT NOT NULL DEFAULT '',
       enabled     INTEGER NOT NULL DEFAULT 1,
+      expires_at  TEXT,
       created_at  TEXT NOT NULL,
       updated_at  TEXT NOT NULL
     );

@@ -33,7 +33,6 @@ function finishUsernameChange(
     currentPassword: '',
     newPassword: '',
     confirmPassword: '',
-    revokeAck: false,
   });
   setNote({ tone: 'success', text: '管理员账号已更新' });
   toast.success('管理员账号已更新');
@@ -59,7 +58,7 @@ export function usePasswordSubmit({ form, currentUsername, setSaving, setNote }:
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  return form.handleSubmit(async (values) => {
+  return async (values: PasswordValues): Promise<void> => {
     if (!values.newPassword && values.username === currentUsername) {
       setNote({ tone: 'error', text: '账号和密码都没有变化' });
       return;
@@ -83,5 +82,5 @@ export function usePasswordSubmit({ form, currentUsername, setSaving, setNote }:
     } finally {
       setSaving(false);
     }
-  });
+  };
 }

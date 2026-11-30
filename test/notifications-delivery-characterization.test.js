@@ -479,7 +479,6 @@ test('D4：重试间隔顺序、失败后成功与最终记录', async () => {
 function signedWebhookChannel(url) {
   return {
     type: 'webhook',
-    allowPrivate: true,
     config: {
       url,
       headerName: 'X-S415-Auth',
@@ -644,7 +643,6 @@ test('D6：非 Webhook 跨源在下一跳前失败，ntfy 同源保留鉴权头'
     const result = await deliverOnce({
       channel: {
         type: 'ntfy',
-        allowPrivate: true,
         config: { url: server.url, topic: 'alerts', token: 's415-d-ntfy' },
       },
       payload: payload(),
@@ -664,7 +662,6 @@ test('D6：非 Webhook 跨源在下一跳前失败，ntfy 同源保留鉴权头'
 test('D7：缺 location、私网目标、重定向上限与官方 host SSRF', async () => {
   const channel = {
     type: 'webhook',
-    allowPrivate: true,
     config: { url: 'https://s415-d.example/hook' },
   };
   captureFetch(async () => redirectResponse(302, ''));
@@ -676,16 +673,16 @@ test('D7：缺 location、私网目标、重定向上限与官方 host SSRF', as
   );
   resetCapture();
   captureFetch(async () => redirectResponse(302, 'http://127.0.0.1:9/internal'));
-  const privateTarget = await deliverOnce({
-    channel: { ...channel, allowPrivate: false },
+  const crossOrigin = await deliverOnce({
+    channel: { type: 'bark', config: { url: 'https://s415-d.example', key: 's415-d-bark' } },
     payload: payload(),
   });
   assert.deepEqual(
-    { ok: privateTarget.ok, kind: privateTarget.kind, message: privateTarget.message },
-    { ok: false, kind: 'blocked_private', message: '已被安全策略阻止（内网/本机）' },
-    'D7 私网目标',
+    { ok: crossOrigin.ok, kind: crossOrigin.kind, message: crossOrigin.message },
+    { ok: false, kind: 'redirects', message: '跨源重定向已阻止' },
+    'D7 非 Webhook 跨源重定向',
   );
-  assert.equal(fetchCalls.length, 1, 'D7 私网目标无第二跳');
+  assert.equal(fetchCalls.length, 1, 'D7 跨源重定向无第二跳');
   resetCapture();
   captureFetch(async () => redirectResponse(302, 'ftp://s415-d.example/final'));
   const invalidTarget = await deliverOnce({ channel, payload: payload() });
@@ -739,7 +736,6 @@ test('D8：单次 deliverOnce 共享总 deadline，不逐跳重置', async () =>
   const result = await deliverOnce({
     channel: {
       type: 'webhook',
-      allowPrivate: true,
       config: { url: 'https://s415-d.example/hook' },
     },
     payload: payload(),
@@ -754,7 +750,6 @@ test('D8：单次 deliverOnce 共享总 deadline，不逐跳重置', async () =>
   const direct = await deliverOnce({
     channel: {
       type: 'webhook',
-      allowPrivate: true,
       config: { url: 'https://s415-d.example/hook' },
     },
     payload: payload(),
@@ -766,7 +761,6 @@ test('D8：单次 deliverOnce 共享总 deadline，不逐跳重置', async () =>
 test('D9：64KiB 响应上限、空 body 与流异常', async () => {
   const channel = {
     type: 'webhook',
-    allowPrivate: true,
     config: { url: 'http://127.0.0.1:9/hook' },
   };
   captureFetch(
@@ -801,7 +795,6 @@ test('D9：64KiB 响应上限、空 body 与流异常', async () => {
 test('D9b：空 body 按渠道响应解释', async () => {
   const channel = {
     type: 'webhook',
-    allowPrivate: true,
     config: { url: 'http://127.0.0.1:9/hook' },
   };
   resetCapture();
@@ -857,7 +850,6 @@ test('D10：结果、记录与日志不包含合成秘密', async () => {
   const result = await deliverOnce({
     channel: {
       type: 'webhook',
-      allowPrivate: true,
       config: {
         url: 'https://s415-d.example/hook',
         headerName: 'X-S415-Auth',

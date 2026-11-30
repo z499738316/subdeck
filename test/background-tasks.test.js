@@ -25,6 +25,7 @@ const BASELINE_ORDER = [
   'startTvboxChecks',
   'startFamilyChecks',
   'startMcpBackgroundRefresh',
+  'startAggregateExpirySweeper',
   'startHolidayRefreshScheduler',
   'startLogRetention',
 ];
@@ -50,10 +51,10 @@ test('注入全部任务后按基线顺序各调用一次（假日开关打开�
   startBackgroundTasks(tasks);
   assert.deepEqual(scheduled(calls), BASELINE_ORDER);
   assert.equal(calls.filter((name) => name === 'readHolidayRemoteConfig').length, 1);
-  // 开关读取发生在 MCP 巡检之后、假日调度之前，与基线一致。
+  // 开关读取发生在 MCP 巡检与到期兜底之后、假日调度之前，与基线一致。
   assert.equal(
     calls.indexOf('readHolidayRemoteConfig'),
-    calls.indexOf('startMcpBackgroundRefresh') + 1,
+    calls.indexOf('startMcpBackgroundRefresh') + 2,
   );
 });
 

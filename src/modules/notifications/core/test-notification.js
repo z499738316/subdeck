@@ -23,7 +23,6 @@ function buildTestChannelFromInput(input, existingRow) {
         name: existingRow.name,
         enabled: Boolean(existingRow.enabled),
         events: parseEvents(existingRow.events),
-        allowPrivate: Boolean(existingRow.allow_private),
         config: existingConfig,
       }
     : null;
@@ -33,7 +32,6 @@ function buildTestChannelFromInput(input, existingRow) {
     id: existingRow ? Number(existingRow.id) : null,
     name: value.name,
     type: value.type,
-    allowPrivate: value.allowPrivate,
     config: value.config,
     unsaved: !existingRow,
   };
@@ -106,7 +104,6 @@ export async function testSavedChannel(id) {
       id: Number(row.id),
       name: row.name,
       type: row.type,
-      allowPrivate: Boolean(row.allow_private),
       config,
     },
     { unsaved: false },

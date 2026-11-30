@@ -18,7 +18,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "B0-config-all-no-sources": {
@@ -43,7 +44,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C0-no-args": {
@@ -66,7 +68,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C0-empty-input": {
@@ -89,7 +92,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C1-name-empty": {
@@ -114,7 +118,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C1-name-space": {
@@ -139,7 +144,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C1-name-80": {
@@ -164,7 +170,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C1-name-81": {
@@ -189,7 +196,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C1-name-trim": {
@@ -214,7 +222,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C1-name-emoji-80": {
@@ -239,7 +248,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C1-name-emoji-82": {
@@ -264,7 +274,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C1-name-number": {
@@ -289,7 +300,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C1-name-existing": {
@@ -314,7 +326,8 @@
       },
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "C1-name-null-existing": {
@@ -339,7 +352,8 @@
       },
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "C2-kind-default": {
@@ -364,7 +378,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C2-kind-default-random-slug": {
@@ -389,7 +404,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C2-kind-bogus": {
@@ -407,7 +423,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C2-kind-bogus-slug": {
@@ -425,7 +442,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C2-kind-null": {
@@ -450,7 +468,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C2-update-kind-ai": {
@@ -475,7 +494,8 @@
       },
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "C2-update-kind-profile": {
@@ -497,7 +517,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "C2-existing-unknown": {
@@ -524,7 +545,8 @@
       },
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "C2-existing-unknown-no-options": {
@@ -542,7 +564,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "C3-slug-invalid": {
@@ -567,7 +590,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C3-slug-reserved": {
@@ -592,7 +616,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C3-slug-56": {
@@ -617,7 +642,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C3-slug-57": {
@@ -642,7 +668,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C3-slug-null": {
@@ -667,7 +694,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C3-slug-blank": {
@@ -692,7 +720,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C3-slug-trim": {
@@ -717,7 +746,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C3-update-keep": {
@@ -742,7 +772,8 @@
       },
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "C3-update-change": {
@@ -767,7 +798,8 @@
       },
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "C3-update-blank": {
@@ -792,7 +824,8 @@
       },
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "C3-update-invalid": {
@@ -817,7 +850,8 @@
       },
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "C3-update-no-existing-slug": {
@@ -842,7 +876,8 @@
       },
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "C3-rules-random-prefix": {
@@ -864,7 +899,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C3-rules-legado-random-prefix": {
@@ -884,7 +920,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C3-tvbox-random-prefix": {
@@ -911,7 +948,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C4-token-5": {
@@ -936,7 +974,8 @@
       },
       "accessToken": "abcde",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C4-token-6": {
@@ -961,7 +1000,8 @@
       },
       "accessToken": "abcdef",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C4-token-trim": {
@@ -986,7 +1026,8 @@
       },
       "accessToken": "abcdef",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C4-token-number": {
@@ -1011,7 +1052,8 @@
       },
       "accessToken": "1234567",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C4-existing-token-short": {
@@ -1036,7 +1078,8 @@
       },
       "accessToken": "ab",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "C5-new-default": {
@@ -1061,7 +1104,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C5-new-explicit-false": {
@@ -1086,7 +1130,8 @@
       },
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "C5-new-explicit-true": {
@@ -1111,7 +1156,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C5-new-null": {
@@ -1136,7 +1182,8 @@
       },
       "accessToken": "",
       "enabled": false,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C5-update-default": {
@@ -1161,7 +1208,8 @@
       },
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "C5-update-explicit": {
@@ -1186,7 +1234,8 @@
       },
       "accessToken": "oldtok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C5-update-existing-hidden-missing": {
@@ -1211,7 +1260,8 @@
       },
       "accessToken": "oldtok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C6-error-order": {
@@ -1235,7 +1285,8 @@
       "options": {},
       "accessToken": "abc",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C6-error-order-substore": {
@@ -1266,7 +1317,8 @@
       },
       "accessToken": "abc",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C7-rules-bad-subscriptions": {
@@ -1288,7 +1340,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C7-ai-bad-subscriptions": {
@@ -1317,7 +1370,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C7-tvbox-bad-subscriptions": {
@@ -1344,7 +1398,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "C7-profile-existing-object-subscriptions": {
@@ -1381,7 +1436,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "S1-missing": {
@@ -1404,7 +1460,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S1-empty": {
@@ -1429,7 +1486,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S1-not-array": {
@@ -1452,7 +1510,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S1-null": {
@@ -1475,7 +1534,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S1-slash": {
@@ -1500,7 +1560,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S1-128": {
@@ -1527,7 +1588,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S1-129": {
@@ -1552,7 +1614,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S1-dedupe": {
@@ -1577,7 +1640,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S1-all-blank": {
@@ -1602,7 +1666,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S1-100": {
@@ -1728,7 +1793,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S1-101": {
@@ -1855,7 +1921,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S1-101-dup": {
@@ -1981,7 +2048,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S1-existing-subscriptions": {
@@ -2006,7 +2074,8 @@
       },
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "S2-collection": {
@@ -2029,7 +2098,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S2-collection-200": {
@@ -2052,7 +2122,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S2-collection-201": {
@@ -2075,7 +2146,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S2-both": {
@@ -2100,7 +2172,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S2-existing-collection": {
@@ -2123,7 +2196,8 @@
       },
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "S2-existing-collection-override": {
@@ -2146,7 +2220,8 @@
       },
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "S3-port-string": {
@@ -2171,7 +2246,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S3-port-0": {
@@ -2196,7 +2272,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S3-port-65535": {
@@ -2221,7 +2298,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S3-port-65536": {
@@ -2246,7 +2324,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S3-port-float": {
@@ -2271,7 +2350,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S3-port-abc": {
@@ -2296,7 +2376,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S3-port-null": {
@@ -2321,7 +2402,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S3-options-missing": {
@@ -2346,7 +2428,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S3-options-explicit": {
@@ -2371,7 +2454,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S3-dns-bogus": {
@@ -2396,7 +2480,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S3-options-array": {
@@ -2421,7 +2506,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S3-options-string": {
@@ -2446,7 +2532,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "S3-update-existing-options": {
@@ -2473,7 +2560,8 @@
       },
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "S3-update-override-options": {
@@ -2498,7 +2586,8 @@
       },
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "S4-link-shape": {
@@ -2523,7 +2612,8 @@
       },
       "accessToken": "s43c-linktok",
       "enabled": true,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "R0-minimal": {
@@ -2545,7 +2635,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "R1-config-string": {
@@ -2567,7 +2658,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "R1-config-array": {
@@ -2589,7 +2681,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "R1-config-null": {
@@ -2611,7 +2704,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "R1-config-number": {
@@ -2633,7 +2727,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "R1-update-no-config": {
@@ -2657,7 +2752,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "R1-update-with-config": {
@@ -2679,7 +2775,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "R1-update-no-ruleIds": {
@@ -2703,7 +2800,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "R2-unknown-ruletype": {
@@ -2725,7 +2823,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "R2-null-ruletype": {
@@ -2747,7 +2846,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "R2-update-ruletype-immutable": {
@@ -2769,7 +2869,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "R2-update-legado-existing": {
@@ -2789,7 +2890,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "R2-update-existing-no-ruletype": {
@@ -2811,7 +2913,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "R3-behavior-bad": {
@@ -2833,7 +2936,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "R3-behavior-domain": {
@@ -2855,7 +2959,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "R3-behavior-number": {
@@ -2877,7 +2982,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "R4-ruleids-not-array": {
@@ -2899,7 +3005,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "R4-ruleids-null": {
@@ -2921,7 +3028,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "R4-ruleids-filter": {
@@ -2943,7 +3051,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "R4-missing": {
@@ -2965,7 +3074,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "R4-not-rules": {
@@ -2987,7 +3097,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "R4-type-mismatch": {
@@ -3009,7 +3120,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "R4-disabled": {
@@ -3031,7 +3143,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "R4-behavior-mismatch": {
@@ -3055,7 +3168,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "R4-none-valid": {
@@ -3077,7 +3191,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "R4-empty": {
@@ -3099,7 +3214,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "R5-legado": {
@@ -3119,7 +3235,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "R5-legado-toc-mismatch": {
@@ -3139,7 +3256,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "R6-extra-config-keys": {
@@ -3161,7 +3279,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "T1-empty-object": {
@@ -3188,7 +3307,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "T1-missing-config": {
@@ -3215,7 +3335,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "T1-json-string": {
@@ -3242,7 +3363,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "T1-bad-json": {
@@ -3272,7 +3394,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "T1-empty-string": {
@@ -3302,7 +3425,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "T1-json-array-string": {
@@ -3329,7 +3453,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "T1-array": {
@@ -3356,7 +3481,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "T1-number": {
@@ -3383,7 +3509,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "T1-null-config": {
@@ -3410,7 +3537,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "T1-content": {
@@ -3437,7 +3565,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "T1-config-over-content": {
@@ -3464,7 +3593,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "T1-update-fallback": {
@@ -3491,7 +3621,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "T1-update-override": {
@@ -3518,7 +3649,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "T2-custom-resources": {
@@ -3550,7 +3682,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "T3-spec-errors": {
@@ -3583,7 +3716,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "T3-bad-json-then-spec": {
@@ -3614,7 +3748,8 @@
       "options": {},
       "accessToken": "abc",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "T4-collection-from-existing": {
@@ -3641,7 +3776,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "T4-existing-other-kind-config": {
@@ -3668,7 +3804,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "A1-minimal": {
@@ -3697,7 +3834,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A1-config-string": {
@@ -3726,7 +3864,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A1-config-array": {
@@ -3755,7 +3894,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A1-config-null": {
@@ -3784,7 +3924,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A1-modelids-not-array": {
@@ -3805,7 +3946,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A1-modelids-empty": {
@@ -3826,7 +3968,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A1-modelids-missing": {
@@ -3847,7 +3990,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A1-modelids-top-over-config": {
@@ -3876,7 +4020,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A1-modelids-config": {
@@ -3905,7 +4050,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A1-modelids-filter": {
@@ -3934,7 +4080,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A1-model-warnings": {
@@ -3987,7 +4134,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A1-none-valid": {
@@ -4008,7 +4156,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A2-scene-tts": {
@@ -4037,7 +4186,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A2-scene-bogus": {
@@ -4066,7 +4216,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A2-scene-empty": {
@@ -4095,7 +4246,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A2-scene-null": {
@@ -4124,7 +4276,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A2-scene-top-over-config": {
@@ -4160,7 +4313,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A2-scene-mismatch": {
@@ -4210,7 +4364,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A2-scene-mismatch-embedding": {
@@ -4246,7 +4401,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A2-scene-image": {
@@ -4275,7 +4431,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A2-scene-bogus-and-mismatch": {
@@ -4304,7 +4461,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A3-strategy-first": {
@@ -4333,7 +4491,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A3-strategy-weighted": {
@@ -4362,7 +4521,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A3-strategy-normal": {
@@ -4391,7 +4551,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A3-strategy-random": {
@@ -4420,7 +4581,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A3-strategy-round-robin": {
@@ -4449,7 +4611,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A3-strategy-bogus": {
@@ -4478,7 +4641,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A3-strategy-null": {
@@ -4507,7 +4671,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A4-failover-false": {
@@ -4536,7 +4701,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A4-failover-zero": {
@@ -4565,7 +4731,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A4-failover-string": {
@@ -4594,7 +4761,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A5-weights-valid": {
@@ -4637,7 +4805,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A5-weights-invalid": {
@@ -4704,7 +4873,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A5-weights-missing-model-name": {
@@ -4733,7 +4903,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A5-weights-array": {
@@ -4762,7 +4933,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A5-weights-string": {
@@ -4791,7 +4963,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A5-weights-normal-silent": {
@@ -4820,7 +4993,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A5-weights-normal-format-silent": {
@@ -4849,7 +5023,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A6-budget-valid": {
@@ -4887,7 +5062,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A6-budget-null": {
@@ -4916,7 +5092,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A6-budget-empty-string": {
@@ -4945,7 +5122,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A6-budget-empty-object": {
@@ -4974,7 +5152,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A6-budget-array": {
@@ -5003,7 +5182,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A6-budget-string": {
@@ -5032,7 +5212,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A6-budget-invalid": {
@@ -5070,7 +5251,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A6-update-keep-budget": {
@@ -5117,7 +5299,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "A6-update-clear-budget": {
@@ -5160,7 +5343,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "A6-update-no-budget": {
@@ -5203,7 +5387,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "A7-update-partial-config": {
@@ -5243,7 +5428,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "A7-update-no-config": {
@@ -5295,7 +5481,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "A7-update-top-modelids": {
@@ -5340,7 +5527,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "A7-update-scene-from-existing": {
@@ -5380,7 +5568,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "A7-update-existing-legacy-strategy": {
@@ -5432,7 +5621,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "A7-existing-other-kind": {
@@ -5461,7 +5651,8 @@
       },
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "A8-extra-config-keys": {
@@ -5490,7 +5681,8 @@
       "options": {},
       "accessToken": "s43c-aitok1",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "A8-token-five": {
@@ -5519,7 +5711,8 @@
       "options": {},
       "accessToken": "abcde",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "B1-mode-all": {
@@ -5541,7 +5734,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "B1-mode-selected": {
@@ -5563,7 +5757,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "B1-mode-bogus": {
@@ -5585,7 +5780,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "B1-mode-null": {
@@ -5607,7 +5803,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "B1-mode-top-over-config": {
@@ -5629,7 +5826,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "B1-config-string": {
@@ -5651,7 +5849,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "B1-config-array": {
@@ -5673,7 +5872,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "B2-ids-not-array": {
@@ -5695,7 +5895,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "B2-ids-missing": {
@@ -5717,7 +5918,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "B2-ids-filter": {
@@ -5739,7 +5941,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "B2-ids-warnings": {
@@ -5765,7 +5968,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "B2-ids-none-valid": {
@@ -5787,7 +5991,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "B2-ids-config": {
@@ -5809,7 +6014,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "B3-health-reachable": {
@@ -5831,7 +6037,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "B3-health-all": {
@@ -5853,7 +6060,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "B3-health-bogus": {
@@ -5875,7 +6083,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "B3-health-null": {
@@ -5897,7 +6106,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "B4-update-fallback": {
@@ -5919,7 +6129,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "B4-update-mode-all": {
@@ -5941,7 +6152,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "B4-update-override": {
@@ -5963,7 +6175,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "B4-existing-other-kind": {
@@ -5985,7 +6198,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "B4-existing-kind-mismatch": {
@@ -6007,7 +6221,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "B5-extra-config-keys": {
@@ -6029,7 +6244,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "P0-default": {
@@ -6103,7 +6319,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "P0-valid": {
@@ -6161,7 +6378,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "P0-invalid": {
@@ -6216,7 +6434,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "P1-config-string": {
@@ -6295,7 +6514,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "P1-config-array": {
@@ -6374,7 +6594,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "P1-config-null": {
@@ -6448,7 +6669,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "P1-update-config-string": {
@@ -6511,7 +6733,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "P2-update-previous": {
@@ -6569,7 +6792,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "P2-update-no-config": {
@@ -6627,7 +6851,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "P2-existing-other-kind": {
@@ -6701,7 +6926,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "P3-token-explicit": {
@@ -6775,7 +7001,8 @@
       "options": {},
       "accessToken": "abcdef",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "P3-token-five": {
@@ -6849,7 +7076,8 @@
       "options": {},
       "accessToken": "abcde",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-substore-absent-new": {
@@ -6874,7 +7102,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-substore-absent-has-token": {
@@ -6899,7 +7128,8 @@
       },
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-substore-absent-no-token": {
@@ -6924,7 +7154,8 @@
       },
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-substore-null-new": {
@@ -6949,7 +7180,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-substore-null-has-token": {
@@ -6974,7 +7206,8 @@
       },
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-substore-null-no-token": {
@@ -6999,7 +7232,8 @@
       },
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-substore-empty-new": {
@@ -7024,7 +7258,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-substore-empty-has-token": {
@@ -7049,7 +7284,8 @@
       },
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-substore-empty-no-token": {
@@ -7074,7 +7310,8 @@
       },
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-substore-blank-new": {
@@ -7099,7 +7336,8 @@
       },
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-substore-blank-has-token": {
@@ -7124,7 +7362,8 @@
       },
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-substore-blank-no-token": {
@@ -7149,7 +7388,8 @@
       },
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-substore-explicit-new": {
@@ -7174,7 +7414,8 @@
       },
       "accessToken": "abcdef",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-substore-explicit-has-token": {
@@ -7199,7 +7440,8 @@
       },
       "accessToken": "abcdef",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-substore-explicit-no-token": {
@@ -7224,7 +7466,8 @@
       },
       "accessToken": "abcdef",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-rules-absent-new": {
@@ -7246,7 +7489,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-rules-absent-has-token": {
@@ -7268,7 +7512,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-rules-absent-no-token": {
@@ -7290,7 +7535,8 @@
       "options": {},
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-rules-null-new": {
@@ -7312,7 +7558,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-rules-null-has-token": {
@@ -7334,7 +7581,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-rules-null-no-token": {
@@ -7356,7 +7604,8 @@
       "options": {},
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-rules-empty-new": {
@@ -7378,7 +7627,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-rules-empty-has-token": {
@@ -7400,7 +7650,8 @@
       "options": {},
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-rules-empty-no-token": {
@@ -7422,7 +7673,8 @@
       "options": {},
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-rules-blank-new": {
@@ -7444,7 +7696,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-rules-blank-has-token": {
@@ -7466,7 +7719,8 @@
       "options": {},
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-rules-blank-no-token": {
@@ -7488,7 +7742,8 @@
       "options": {},
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-rules-explicit-new": {
@@ -7510,7 +7765,8 @@
       "options": {},
       "accessToken": "abcdef",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-rules-explicit-has-token": {
@@ -7532,7 +7788,8 @@
       "options": {},
       "accessToken": "abcdef",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-rules-explicit-no-token": {
@@ -7554,7 +7811,8 @@
       "options": {},
       "accessToken": "abcdef",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-tvbox-absent-new": {
@@ -7581,7 +7839,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-tvbox-absent-has-token": {
@@ -7608,7 +7867,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-tvbox-absent-no-token": {
@@ -7635,7 +7895,8 @@
       "options": {},
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-tvbox-null-new": {
@@ -7662,7 +7923,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-tvbox-null-has-token": {
@@ -7689,7 +7951,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-tvbox-null-no-token": {
@@ -7716,7 +7979,8 @@
       "options": {},
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-tvbox-empty-new": {
@@ -7743,7 +8007,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-tvbox-empty-has-token": {
@@ -7770,7 +8035,8 @@
       "options": {},
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-tvbox-empty-no-token": {
@@ -7797,7 +8063,8 @@
       "options": {},
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-tvbox-blank-new": {
@@ -7824,7 +8091,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-tvbox-blank-has-token": {
@@ -7851,7 +8119,8 @@
       "options": {},
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-tvbox-blank-no-token": {
@@ -7878,7 +8147,8 @@
       "options": {},
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-tvbox-explicit-new": {
@@ -7905,7 +8175,8 @@
       "options": {},
       "accessToken": "abcdef",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-tvbox-explicit-has-token": {
@@ -7932,7 +8203,8 @@
       "options": {},
       "accessToken": "abcdef",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-tvbox-explicit-no-token": {
@@ -7959,7 +8231,8 @@
       "options": {},
       "accessToken": "abcdef",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-ai-absent-new": {
@@ -7988,7 +8261,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-ai-absent-has-token": {
@@ -8017,7 +8291,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-ai-absent-no-token": {
@@ -8046,7 +8321,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-ai-null-new": {
@@ -8075,7 +8351,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-ai-null-has-token": {
@@ -8104,7 +8381,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-ai-null-no-token": {
@@ -8133,7 +8411,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-ai-empty-new": {
@@ -8162,7 +8441,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-ai-empty-has-token": {
@@ -8191,7 +8471,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-ai-empty-no-token": {
@@ -8220,7 +8501,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-ai-blank-new": {
@@ -8249,7 +8531,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-ai-blank-has-token": {
@@ -8278,7 +8561,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-ai-blank-no-token": {
@@ -8307,7 +8591,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-ai-explicit-new": {
@@ -8336,7 +8621,8 @@
       "options": {},
       "accessToken": "abcdef",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-ai-explicit-has-token": {
@@ -8365,7 +8651,8 @@
       "options": {},
       "accessToken": "abcdef",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-ai-explicit-no-token": {
@@ -8394,7 +8681,8 @@
       "options": {},
       "accessToken": "abcdef",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-book_source-absent-new": {
@@ -8416,7 +8704,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-book_source-absent-has-token": {
@@ -8438,7 +8727,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-book_source-absent-no-token": {
@@ -8460,7 +8750,8 @@
       "options": {},
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-book_source-null-new": {
@@ -8482,7 +8773,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-book_source-null-has-token": {
@@ -8504,7 +8796,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-book_source-null-no-token": {
@@ -8526,7 +8819,8 @@
       "options": {},
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-book_source-empty-new": {
@@ -8548,7 +8842,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-book_source-empty-has-token": {
@@ -8570,7 +8865,8 @@
       "options": {},
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-book_source-empty-no-token": {
@@ -8592,7 +8888,8 @@
       "options": {},
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-book_source-blank-new": {
@@ -8614,7 +8911,8 @@
       "options": {},
       "accessToken": "",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-book_source-blank-has-token": {
@@ -8636,7 +8934,8 @@
       "options": {},
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-book_source-blank-no-token": {
@@ -8658,7 +8957,8 @@
       "options": {},
       "accessToken": "",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-book_source-explicit-new": {
@@ -8680,7 +8980,8 @@
       "options": {},
       "accessToken": "abcdef",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-book_source-explicit-has-token": {
@@ -8702,7 +9003,8 @@
       "options": {},
       "accessToken": "abcdef",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-book_source-explicit-no-token": {
@@ -8724,7 +9026,8 @@
       "options": {},
       "accessToken": "abcdef",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-profile-absent-new": {
@@ -8798,7 +9101,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-profile-absent-has-token": {
@@ -8872,7 +9176,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-profile-absent-no-token": {
@@ -8946,7 +9251,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-profile-null-new": {
@@ -9020,7 +9326,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-profile-null-has-token": {
@@ -9094,7 +9401,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-profile-null-no-token": {
@@ -9168,7 +9476,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-profile-empty-new": {
@@ -9242,7 +9551,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-profile-empty-has-token": {
@@ -9316,7 +9626,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-profile-empty-no-token": {
@@ -9390,7 +9701,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-profile-blank-new": {
@@ -9464,7 +9776,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-profile-blank-has-token": {
@@ -9538,7 +9851,8 @@
       "options": {},
       "accessToken": "oldtok1",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-profile-blank-no-token": {
@@ -9612,7 +9926,8 @@
       "options": {},
       "accessToken": "<token>",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-profile-explicit-new": {
@@ -9686,7 +10001,8 @@
       "options": {},
       "accessToken": "abcdef",
       "enabled": true,
-      "hidden": false
+      "hidden": false,
+      "expiresAt": null
     }
   },
   "K-profile-explicit-has-token": {
@@ -9760,7 +10076,8 @@
       "options": {},
       "accessToken": "abcdef",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   },
   "K-profile-explicit-no-token": {
@@ -9834,7 +10151,8 @@
       "options": {},
       "accessToken": "abcdef",
       "enabled": false,
-      "hidden": true
+      "hidden": true,
+      "expiresAt": null
     }
   }
 }

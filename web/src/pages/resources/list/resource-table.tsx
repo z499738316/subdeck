@@ -32,7 +32,7 @@ import {
 import type { Resource } from '@/lib/api-types';
 import { useListBackState } from '@/app/use-list-back-state';
 import type { ResourceCardHandlers } from './resource-card';
-import { aiDisplayPath, formatResourceStats, kindCode, updatedText } from './resource-stats';
+import { formatResourceStats, kindCode, resourceAddress, updatedText } from './resource-stats';
 
 type ResourceColumn = ColumnDef<typeof dataTableFeatures, Resource>;
 
@@ -166,17 +166,13 @@ function addressColumn(): ResourceColumn {
     header: '地址',
     meta: { mobileLabel: '地址', className: 'w-[22%]', skeleton: 'line' },
     cell: ({ row }) => {
-      const isAi = row.original.kind === 'ai_model';
-      const text = isAi ? aiDisplayPath(row.original) || '—' : '聚合页创建';
-      const title = isAi
-        ? aiDisplayPath(row.original) || '未填写接口地址'
-        : '资源只作为聚合来源；公开链接在聚合页创建后生成。';
+      const address = resourceAddress(row.original);
       return (
         <span
           className="block h-5 max-w-[260px] truncate font-mono text-meta leading-5 text-text-soft"
-          title={title}
+          title={address.title}
         >
-          {text}
+          {address.text}
         </span>
       );
     },

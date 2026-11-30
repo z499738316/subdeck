@@ -71,6 +71,7 @@ export const MAIN_SCHEMA_CORE_SQL = `
     revision       INTEGER NOT NULL DEFAULT 1,
     cached_content TEXT,
     cached_at      TEXT,
+    expires_at     TEXT,
     created_at     TEXT NOT NULL,
     updated_at     TEXT NOT NULL
   );

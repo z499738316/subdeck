@@ -5,7 +5,6 @@ function channelState(input) {
     type: String(state.type || ''),
     enabled: Boolean(state.enabled),
     events: Array.isArray(state.events) ? state.events.map((event) => String(event)) : [],
-    allowPrivate: Boolean(state.allowPrivate),
     configAvailable: Boolean(state.configAvailable),
     targetMask: String(state.targetMask || ''),
     targetRaw: String(state.targetRaw || ''),
@@ -98,7 +97,6 @@ function notificationCreateAudit(input, deps) {
   if (state.events.length) {
     changes.push({ field: 'events', label: '事件订阅', type: 'list', to: state.events });
   }
-  changes.push({ field: 'allowPrivate', label: '允许内网', type: 'bool', to: state.allowPrivate });
   if (state.targetMask) {
     changes.push({ field: 'target', label: '目标地址', type: 'url', to: state.targetMask });
   }
@@ -113,7 +111,6 @@ function notificationCreateAudit(input, deps) {
       type: state.type,
       enabled: state.enabled,
       events: state.events,
-      allowPrivate: state.allowPrivate,
       configAvailable: state.configAvailable,
     },
   });
@@ -141,13 +138,6 @@ function pushNotificationCommonChanges(changes, before, after, deps) {
     label: '事件订阅',
     before: before.events,
     after: after.events,
-  });
-  pushValue(changes, {
-    field: 'allowPrivate',
-    label: '允许内网',
-    type: 'bool',
-    from: before.allowPrivate,
-    to: after.allowPrivate,
   });
   pushValue(changes, {
     field: 'configAvailable',
@@ -178,7 +168,6 @@ function notificationUpdateAudit(beforeInput, afterInput, deps) {
       type: after.type,
       enabled: after.enabled,
       events: after.events,
-      allowPrivate: after.allowPrivate,
       configAvailable: after.configAvailable,
     },
   });
@@ -209,12 +198,6 @@ function notificationDeleteAudit(input, deps) {
   if (state.events.length) {
     changes.push({ field: 'events', label: '事件订阅', type: 'list', from: state.events });
   }
-  changes.push({
-    field: 'allowPrivate',
-    label: '允许内网',
-    type: 'bool',
-    from: state.allowPrivate,
-  });
   if (state.targetMask) {
     changes.push({ field: 'target', label: '目标地址', type: 'url', from: state.targetMask });
   }

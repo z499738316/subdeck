@@ -72,9 +72,10 @@ export const PRESERVE_COLUMNS = {
       'updated_at',
       'kind',
       'hidden',
+      'expires_at',
     ],
     reason:
-      '主键/资源引用/开关/时间戳/类型；collection/name/slug 已映射，options 与 rule_policies 已按 S 处理',
+      '主键/资源引用/开关/时间戳/类型/到期时刻；collection/name/slug 已映射，options 与 rule_policies 已按 S 处理',
   },
   aggregate_versions: {
     columns: [
@@ -403,7 +404,7 @@ export const PRESERVE_COLUMNS = {
     reason: '令牌端点/scope/限额/时间戳；名称/哈希/前缀/tool_scope 已脱敏',
   },
   mcp_aggregations: {
-    columns: ['id', 'enabled', 'created_at', 'updated_at'],
+    columns: ['id', 'enabled', 'expires_at', 'created_at', 'updated_at'],
     reason: '开关与时间戳；名称/描述/slug 已脱敏',
   },
   mcp_aggregation_servers: {

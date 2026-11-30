@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Aggregate, AiModelEntry, Resource } from '@/lib/api-types';
 import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
 import {
@@ -27,6 +27,7 @@ import {
   type AiTargetForm,
 } from './aggregate-model';
 import { aggregateHasStoredToken } from './aggregate-token';
+import { endOfLocalDay, localDateValue } from './aggregate-expiry';
 
 afterEach(() => {
   secretVault.clear();
@@ -372,11 +373,68 @@ describe('links and metadata', () => {
     expect(withToken('https://x.test/a', '')).toBe('https://x.test/a');
   });
 
-  it('describes cached tvbox metadata without inventing fields', () => {
-    expect(aggregateMeta(aggregate({ kind: 'tvbox', cachedAt: '2026-11-11T00:00:00Z' }))).toContain(
-      '缓存正常',
-    );
-    expect(aggregateMeta(aggregate({ kind: 'tvbox', cachedAt: '' }))).toContain('待刷新');
+  it('describes tvbox fallback without the removed cache copy', () => {
+    const tvbox = aggregate({ kind: 'tvbox', cachedAt: '2026-11-11T00:00:00Z' });
+    expect(aggregateMeta(tvbox)).toEqual(['0 个源', '0 个资源']);
+    expect(aggregateMeta(tvbox)).not.toContain('缓存正常');
+    expect(aggregateMeta(aggregate({ kind: 'tvbox', cachedAt: '' }))).not.toContain('待刷新');
+  });
+});
+
+describe('聚合有效期表单与保存（AC-01）', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('新建默认永久；已保存值回填为自定义 + 本地日期，不换算成快捷项', () => {
+    expect(createAggregateForm(null).expiry).toEqual({ preset: 'never', date: '' });
+    const saved = aggregate({ expiresAt: '2026-12-30T15:59:59.999Z' });
+    const form = createAggregateForm(saved);
+    expect(form.expiry.preset).toBe('custom');
+    expect(form.expiry.date).toBe(localDateValue(Date.parse(saved.expiresAt as string)));
+  });
+
+  it('永久提交 null；快捷按保存时刻 + N 天；自定义按当天结束的绝对 ISO', () => {
+    const never = createAggregateForm(aggregate());
+    expect(buildAggregatePayload(never, aggregate()).expiresAt).toBeNull();
+
+    const quick = createAggregateForm(aggregate());
+    quick.expiry = { preset: '30', date: '' };
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-30T10:00:00.000Z'));
+    const payload = buildAggregatePayload(quick, aggregate());
+    expect(payload.expiresAt).toBe('2026-12-30T10:00:00.000Z');
+    vi.useRealTimers();
+
+    const custom = createAggregateForm(aggregate());
+    custom.expiry = { preset: 'custom', date: '2026-12-30' };
+    const customPayload = buildAggregatePayload(custom, aggregate());
+    expect(customPayload.expiresAt).toBe(new Date(endOfLocalDay('2026-12-30')!).toISOString());
+    expect(customPayload.expiresAt).toMatch(/T15:59:59\.999Z$/);
+  });
+
+  it('不改有效期再次保存时按已保存时刻原样提交，不顺延', () => {
+    const existing = aggregate({ expiresAt: '2026-12-30T15:59:59.999Z' });
+    const form = createAggregateForm(existing);
+    expect(buildAggregatePayload(form, existing).expiresAt).toBe('2026-12-30T15:59:59.999Z');
+
+    // 快捷天数保存出的非“当天结束”时刻同样原样保留（02 §4.1 第 3 步）。
+    const quickSaved = '2026-12-30T02:00:00.000Z';
+    const quickExisting = aggregate({ expiresAt: quickSaved });
+    const quickForm = createAggregateForm(quickExisting);
+    expect(quickForm.expiry.preset).toBe('custom');
+    expect(buildAggregatePayload(quickForm, quickExisting).expiresAt).toBe(quickSaved);
+  });
+
+  it('自定义但日期为空进入校验错误；其余情况不阻断', () => {
+    const form = createAggregateForm(aggregate({ kind: 'rules', ruleIds: [1] }));
+    form.name = '规则聚合';
+    form.expiry = { preset: 'custom', date: '' };
+    expect(validateAggregateForm(form, aggregate({ kind: 'rules' }))).toContain('请选择到期日期');
+    form.expiry = { preset: '7', date: '' };
+    expect(validateAggregateForm(form, aggregate({ kind: 'rules' }))).toEqual([]);
+    form.expiry = { preset: 'custom', date: '2020-01-01' };
+    expect(validateAggregateForm(form, aggregate({ kind: 'rules' }))).toEqual([]);
   });
 });
 
@@ -730,15 +788,15 @@ describe('TVBox 聚合成员统计', () => {
     expect(aggregateMeta(tvbox, members)).toEqual(['8 个站点', '2 个直播', '2 个资源']);
   });
 
-  it('资源未加载、无成员或无 customResourceIds 时回退旧文案', () => {
-    const fallback = ['0 个源', '3 个资源', '缓存正常'];
+  it('资源未加载、无成员或无 customResourceIds 时回退旧文案（缓存已移除）', () => {
+    const fallback = ['0 个源', '3 个资源'];
     expect(tvboxMemberStats(tvbox, null)).toBeNull();
     expect(tvboxMemberStats(tvbox, [])).toBeNull();
     expect(aggregateMeta(tvbox, null)).toEqual(fallback);
     expect(aggregateMeta(tvbox, [])).toEqual(fallback);
     const noIds = aggregate({ kind: 'tvbox', config: {}, stats: { customResources: 0 } });
     expect(tvboxMemberStats(noIds, members)).toBeNull();
-    expect(aggregateMeta(noIds, members)).toEqual(['0 个源', '0 个资源', '缓存正常']);
+    expect(aggregateMeta(noIds, members)).toEqual(['0 个源', '0 个资源']);
   });
 
   it('非 TVBox 资源与不存在/停用成员不参与汇总；非 TVBox 聚合返回 null', () => {

@@ -27,6 +27,7 @@ import { formatRelative } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { aggregateUrl, withToken, type AggregateResourcesState } from './aggregate-model';
 import { aggregateHasStoredToken } from './aggregate-token';
+import { effectiveEnabled, expiryBadgeView, ExpiryBadge } from './aggregate-expiry';
 import {
   aiAggregateSummary,
   aiHealthText,
@@ -49,6 +50,8 @@ export interface AiCardContentProps {
   aggregate: Aggregate;
   resources?: Resource[] | null;
   resourcesState?: AggregateResourcesState;
+  /** 页面统一的到期时钟；缺省取渲染时刻。 */
+  now?: number;
   onAccess: (aggregate: Aggregate) => void;
   onDelete: (aggregate: Aggregate) => void;
   onEdit: (aggregate: Aggregate) => void;
@@ -102,6 +105,7 @@ interface AiCardStatus {
   noteTone: string;
 }
 
+/** AI 卡状态行沿用其健康逻辑（AC-20：不因有效期改写健康派生）；到期只在第一行与开关表达。 */
 function aiCardStatus(aggregate: Aggregate, summary: AiCardSummary): AiCardStatus {
   if (!aggregate.enabled) {
     return { tone: 'neutral', label: '停用', note: '链接不可用', noteTone: 'text-muted' };
@@ -132,11 +136,24 @@ function aiCardDescription(aggregate: Aggregate): string {
   return text || '暂无描述';
 }
 
-function AiCardTags({ aggregate }: { aggregate: Aggregate }) {
+function AiCardTags({ aggregate, now }: { aggregate: Aggregate; now: number }) {
+  const protectedToken = aggregateHasStoredToken(aggregate);
+  const expiryVisible = expiryBadgeView(aggregate.expiresAt, aggregate.enabled, now) !== null;
   return (
     <>
-      <TypeBadge code="ai" />
-      {aggregateHasStoredToken(aggregate) ? (
+      <TypeBadge
+        code="ai"
+        icon={expiryVisible && protectedToken ? KeyRound : undefined}
+        iconLabel={expiryVisible && protectedToken ? '受保护' : undefined}
+      />
+      {expiryVisible ? (
+        <ExpiryBadge
+          id={aggregate.id}
+          expiresAt={aggregate.expiresAt}
+          enabled={aggregate.enabled}
+          now={now}
+        />
+      ) : protectedToken ? (
         <Badge tone="success">
           <KeyRound aria-hidden className="size-3" />
           受保护
@@ -263,6 +280,7 @@ export function AiCardContent({
   aggregate,
   resources,
   resourcesState,
+  now = Date.now(),
   onAccess,
   onDelete,
   onEdit,
@@ -274,17 +292,18 @@ export function AiCardContent({
   const descTitle = [description, summary.mode, summary.ready ? '' : summary.reason]
     .filter(Boolean)
     .join('\n');
+  const checked = effectiveEnabled(aggregate.enabled, aggregate.expiresAt, now);
   return (
     <>
       <CardHead
-        left={<AiCardTags aggregate={aggregate} />}
+        left={<AiCardTags aggregate={aggregate} now={now} />}
         right={
           <Switch
             hitArea="card"
-            checked={aggregate.enabled}
+            checked={checked}
             disabled={toggling}
-            aria-label={`${aggregate.enabled ? '停用聚合' : '启用聚合'} ${aggregate.name}`}
-            onCheckedChange={(checked) => onToggle(aggregate, checked === true)}
+            aria-label={`${checked ? '停用聚合' : '启用聚合'} ${aggregate.name}`}
+            onCheckedChange={(next) => onToggle(aggregate, next === true)}
           />
         }
       />

@@ -26,7 +26,40 @@ import {
   aggregateUpdateAudit,
 } from '../../audit-detail.js';
 import { HttpError } from '../../errors.js';
+import { isAggregateExpired } from '../../shared/aggregate-expiry.js';
 import { enrichLegacyAggregateSubscriptions } from './helpers.js';
+
+const EXPIRY_ENABLE_MESSAGE = '有效期已过，请先续期';
+
+/** 创建时已过期：强制停用并给出可读 warning（R4）。 */
+function applyCreateExpiry(value, warnings) {
+  if (!isAggregateExpired(value.expiresAt)) return value;
+  if (value.enabled) {
+    warnings.push(EXPIRY_ENABLE_MESSAGE);
+    return { ...value, enabled: false };
+  }
+  return value;
+}
+
+/**
+ * 更新时：
+ * - existing 已到期：续期也不自动恢复启用，强制停用并提示；
+ * - 新到期时刻已过去：同样强制停用。
+ */
+function applyUpdateExpiry(existing, value, warnings) {
+  if (!value.enabled) return value;
+  if (isAggregateExpired(existing.expiresAt) || isAggregateExpired(value.expiresAt)) {
+    warnings.push(EXPIRY_ENABLE_MESSAGE);
+    return { ...value, enabled: false };
+  }
+  return value;
+}
+
+function assertCanEnable(existing) {
+  if (isAggregateExpired(existing.expiresAt)) {
+    throw new HttpError(400, EXPIRY_ENABLE_MESSAGE, { code: 'aggregate_expired' });
+  }
+}
 
 /*
  * aggregates 管理端 CRUD handler。
@@ -85,7 +118,8 @@ function createAggregateCreateHandlers({
       throw new HttpError(400, errors[0], { errors, warnings, fieldErrors });
     }
     assertAggregateSlugAvailable(value.slug, value.kind, value.config?.ruleType);
-    const created = insertAggregate(value);
+    const safeValue = applyCreateExpiry(value, warnings);
+    const created = insertAggregate(safeValue);
     const subscriptions = aggregateSubscriptionNames(created);
     if (created.kind === 'substore' && subscriptions.length) {
       try {
@@ -148,7 +182,7 @@ function createAggregateUpdateHandlers({
       });
     }
 
-    const updated = updateAggregate(existing.id, value);
+    const updated = updateAggregate(existing.id, applyUpdateExpiry(existing, value, warnings));
     if (updated.kind === 'profile') {
       ensureProfileSubscriptionLinks(updated.config);
       const version = recordAggregateVersionSafe(updated, {
@@ -183,6 +217,7 @@ function createAggregateMutationHandlers({ sendJson, readJson, audit }) {
     assertAggregateRevision(body, existing);
 
     const enabled = body.enabled === undefined ? !existing.enabled : Boolean(body.enabled);
+    if (enabled) assertCanEnable(existing);
     const updated = updateAggregate(existing.id, { ...existing, enabled });
     audit(req, enabled ? 'aggregate.enable' : 'aggregate.disable', {
       targetType: 'aggregate',

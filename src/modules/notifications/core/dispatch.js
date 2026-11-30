@@ -2,6 +2,7 @@
 import {
   clampText,
   isOfficialChannelHost,
+  isOfficialNotificationHost,
   isSupportedType,
   nowIso,
   parseConfig,
@@ -27,6 +28,7 @@ const NOTIFY_DELIVERY_DEPS = Object.freeze({
   clampText,
   getChannelRow,
   isOfficialChannelHost,
+  isOfficialNotificationHost,
   isSupportedType,
   listChannels,
   nowIso,

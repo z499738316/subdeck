@@ -271,6 +271,39 @@ describe('ResourcesPageList <900 强制卡片栅格', () => {
   });
 });
 
+describe('ResourcesPageList 表格地址列', () => {
+  it('AI 行显示主机名+路径，可见文字与 title 都不带参数；空地址显示未填写接口地址', async () => {
+    const aiBase = {
+      ...resource,
+      id: 401,
+      slug: 'ai-address',
+      name: 'AI 地址',
+      kind: 'ai_model',
+      ai: {
+        baseUrl: 'https://user:pw@api.example.com/v1?key=secret#frag',
+        modelType: 'chat',
+        models: [],
+      },
+    } as unknown as Resource;
+    const emptyAi = {
+      ...resource,
+      id: 402,
+      slug: 'ai-address-empty',
+      name: 'AI 空地址',
+      kind: 'ai_model',
+      ai: { baseUrl: '', modelType: 'chat', models: [] },
+    } as unknown as Resource;
+    const container = await renderList({ items: [aiBase, emptyAi], view: 'table' });
+    const address = container.querySelector('[title="api.example.com/v1"]');
+    expect(address).not.toBeNull();
+    expect(address?.textContent).toBe('api.example.com/v1');
+    expect(container.querySelector('[title="未填写接口地址"]')).not.toBeNull();
+    expect(container.textContent).not.toContain('?key=');
+    expect(container.textContent).not.toContain('user:pw');
+    expect(container.textContent).not.toContain('https://');
+  });
+});
+
 describe('ResourcesPageList AI 卡片统计', () => {
   it('「全部」页 AI 模型使用 AiClusterCard，而不是通用 ResourceCard', async () => {
     const aiBase = {

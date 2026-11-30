@@ -330,6 +330,9 @@ const DB_AGGREGATE_EXPORTS = {
   insertAggregateRow: 2,
   updateAggregateRow: 3,
   deleteAggregateRow: 1,
+  // 2.6.6 功能批：到期兜底扫描/条件改写（只服务于 aggregates + mcp_aggregations）。
+  listEnabledExpiringAggregateRows: 1,
+  disableExpiredAggregateRow: 3,
 };
 
 // base src/aggregates.js 的 7 处 SQL（去换行/多余空白后冻结）。
@@ -338,9 +341,11 @@ const BASE_AGGREGATE_SQL = [
   'SELECT * FROM aggregates WHERE id = ?',
   'SELECT * FROM aggregates WHERE slug = ?',
   'SELECT * FROM aggregates WHERE slug = ? AND kind = ?',
-  'INSERT INTO aggregates (slug, name, kind, collection, rule_ids, rule_policies, options, config, access_token, enabled, hidden, revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)',
-  'UPDATE aggregates SET slug = ?, name = ?, kind = ?, collection = ?, rule_ids = ?, rule_policies = ?, options = ?, config = ?, access_token = ?, enabled = ?, hidden = ?, revision = revision + 1, cached_content = NULL, cached_at = NULL, updated_at = ? WHERE id = ?',
+  'INSERT INTO aggregates (slug, name, kind, collection, rule_ids, rule_policies, options, config, access_token, enabled, hidden, revision, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)',
+  'UPDATE aggregates SET slug = ?, name = ?, kind = ?, collection = ?, rule_ids = ?, rule_policies = ?, options = ?, config = ?, access_token = ?, enabled = ?, hidden = ?, revision = revision + 1, cached_content = NULL, cached_at = NULL, expires_at = ?, updated_at = ? WHERE id = ?',
   'DELETE FROM aggregates WHERE id = ?',
+  'SELECT id, slug, name, expires_at FROM ? WHERE enabled = 1 AND expires_at IS NOT NULL',
+  'UPDATE ? SET enabled = 0, updated_at = ? WHERE id = ? AND enabled = 1',
 ];
 
 const NEW_CORE_DIRS = [
@@ -487,7 +492,7 @@ function literalSql(node) {
   return null;
 }
 
-test('AC-06：src/db/aggregates.js 恰 7 处 .prepare，SQL 归一化与 base 逐字一致', () => {
+test('AC-06：src/db/aggregates.js 恰 9 处 .prepare（2.6.6 增到期扫描），SQL 归一化与 base 逐字一致', () => {
   const rel = 'src/db/aggregates.js';
   const source = read(rel);
   const ast = espree.parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
@@ -509,7 +514,7 @@ test('AC-06：src/db/aggregates.js 恰 7 处 .prepare，SQL 归一化与 base �
     }
   };
   visit(ast);
-  assert.equal(sql.length, 7, `db/aggregates.js .prepare 数量 ${sql.length}`);
+  assert.equal(sql.length, 9, `db/aggregates.js .prepare 数量 ${sql.length}`);
   assert.deepEqual(sql, BASE_AGGREGATE_SQL, 'SQL 文本/顺序与 base 不一致');
   const dbSpecs = importSpecifiers(source).map((spec) => resolveFrom(rel, spec));
   assert.deepEqual(dbSpecs, ['src/db/connection.js'], 'db 子域只 import ./connection.js');

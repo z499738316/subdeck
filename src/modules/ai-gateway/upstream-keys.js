@@ -1,4 +1,4 @@
-import { encryptSecret, maskSecret } from '../../infra/crypto.js';
+import { decryptSecret, encryptSecret, maskSecret } from '../../infra/crypto.js';
 import { db, findResourceById } from '../../db.js';
 import { HttpError } from '../../errors.js';
 import { normalizeBool } from '../../shared/ai/budget-config.js';
@@ -256,6 +256,28 @@ export function markUpstreamKeySuccess(resourceId, keyEntry, now = Date.now()) {
        cooldown_until = NULL, failure_count = 0, last_error_code = '', last_used_at = ?
      WHERE id = ? AND resource_id = ?`,
   ).run(nowIso(now), Number(keyEntry.id), Number(resourceId));
+}
+
+/**
+ * 单密钥测试成功：只清这一把密钥的冷却与失败计数，不改 enabled、不动 last_used_at
+ * （AC-10/AC-12：其他密钥与最近使用不受影响）。
+ */
+export function clearUpstreamKeyCooldown(resourceId, keyId, now = Date.now()) {
+  db.prepare(
+    `UPDATE ai_upstream_keys SET
+       cooldown_until = NULL, failure_count = 0, last_error_code = ''
+     WHERE id = ? AND resource_id = ?`,
+  ).run(Number(keyId), Number(resourceId));
+  void now;
+}
+
+/** 按 id + resource 取指定密钥（单密钥测试用）；解密失败返回 key:null，不抛错。 */
+export function findUpstreamKeyEntry(resourceId, keyId) {
+  const row = db
+    .prepare('SELECT * FROM ai_upstream_keys WHERE id = ? AND resource_id = ?')
+    .get(Number(keyId), Number(resourceId));
+  if (!row) return null;
+  return { row, key: decryptSecret(row.key_cipher) };
 }
 
 /** 仅测试使用：清空内存冷却状态（有序列表无内存状态）。 */

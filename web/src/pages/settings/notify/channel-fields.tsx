@@ -7,7 +7,6 @@ import type { NotificationChannel } from '@/lib/api-types';
 import { cn } from '@/lib/utils';
 import { ChannelTypeFields } from './channel-type-fields';
 import {
-  ALLOW_PRIVATE_TYPES,
   CHANNEL_TYPES,
   CHANNEL_TYPE_META,
   NOTIFICATION_EVENTS,
@@ -118,10 +117,7 @@ function EventsField({ form }: { form: UseFormReturn<ChannelFormValues> }) {
   );
 }
 
-function EnabledAndPrivateField({ form }: { form: UseFormReturn<ChannelFormValues> }) {
-  const type = form.watch('type');
-  const allowPrivate = form.watch('allowPrivate');
-  const privateSupported = ALLOW_PRIVATE_TYPES.has(type);
+function EnabledField({ form }: { form: UseFormReturn<ChannelFormValues> }) {
   return (
     <div className="flex flex-col gap-2 rounded-sm border border-border-soft bg-surface-sunken px-3 py-2.5">
       <Controller
@@ -142,38 +138,6 @@ function EnabledAndPrivateField({ form }: { form: UseFormReturn<ChannelFormValue
           </label>
         )}
       />
-      <Controller
-        control={form.control}
-        name="allowPrivate"
-        render={({ field }) => (
-          <label
-            htmlFor="channel-allow-private"
-            className={cn(
-              // <900 开关命中区 40 高（上下各出血约 10px）：两行开关间距补到 20px，命中区不重叠（S2-d）。
-              'flex items-center justify-between gap-3 text-body text-text max-lg:mt-3',
-              privateSupported ? 'cursor-pointer' : 'cursor-not-allowed text-dim',
-            )}
-          >
-            允许内网 / 本机地址
-            <Switch
-              id="channel-allow-private"
-              checked={field.value && privateSupported}
-              disabled={!privateSupported}
-              onCheckedChange={field.onChange}
-              data-testid="field-channel-allow-private"
-            />
-          </label>
-        )}
-      />
-      {privateSupported ? (
-        <p className={allowPrivate ? 'text-meta text-danger' : 'text-meta text-muted'}>
-          {allowPrivate
-            ? '高风险：允许后可能访问内网或本机服务，请只填写可信地址；官方 ntfy.sh 与 api.day.app 仍会被阻断。'
-            : '默认阻断内网与本机地址；只有可信自建服务才需要开启。'}
-        </p>
-      ) : (
-        <p className="text-meta text-muted">飞书与 PushPlus 使用官方服务，不提供内网开关。</p>
-      )}
     </div>
   );
 }
@@ -213,7 +177,7 @@ export function ChannelFields(props: ChannelFieldsProps) {
         onCancelClear={onCancelClear}
       />
       <EventsField form={form} />
-      <EnabledAndPrivateField form={form} />
+      <EnabledField form={form} />
     </div>
   );
 }

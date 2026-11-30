@@ -2,8 +2,8 @@
  * 渠道输入归一化域（S4-15 自 src/notifications.js 原样移出）。
  *
  * 归一化顺序与 base 完全一致（无重排）：类型解析 → 名称 → 事件订阅 →
- * allowPrivate/启停 → 各渠道字段（feishu/pushplus/webhook/ntfy/bark/gotify）→
- * 官方 host 修正 → 配置不可用尾检 → { name, type, enabled, events, allowPrivate, config }。
+ * 启停 → 各渠道字段（feishu/pushplus/webhook/ntfy/bark/gotify）→
+ * 配置不可用尾检 → { name, type, enabled, events, config }。
  * 为满足新函数 ≤60 行，按上述原顺序做无重排分段（01 AC-05 已冻结授权）：
  * readCommonChannelFields 只消费公共字段区间，applyChannelConfig 按 base 分支
  * 顺序分派到各渠道 applier；错误累积顺序与 value/config 键序不变。
@@ -47,21 +47,13 @@ function readCommonChannelFields(input, existing, type, converting, errors, deps
     events = [];
   }
 
-  // 飞书/PushPlus 使用固定官方地址，不接受也不保存「允许内网」；
-  // Webhook 与 ntfy/Bark/Gotify 逐渠道显式放行，官方 host 仍强制阻断。
-  let allowPrivate =
-    type === 'webhook' || NEW_CHANNEL_TYPES.has(type)
-      ? input.allowPrivate === undefined
-        ? Boolean(existing?.allowPrivate)
-        : Boolean(input.allowPrivate)
-      : false;
   // 旧类型转换后默认停用，必须由用户显式启用。
   const enabled = converting
     ? false
     : input.enabled === undefined
       ? existing?.enabled !== false
       : Boolean(input.enabled);
-  return { name, events, allowPrivate, enabled };
+  return { name, events, enabled };
 }
 
 function applyChannelConfig(input, type, oldConfig, errors, deps) {
@@ -235,7 +227,7 @@ function applyGotifyChannel(config, input, oldConfig, errors) {
  * S4-15：实现按原字段顺序无重排分段移入本目录；公共入口签名由根门面保持。
  */
 export function normalizeChannelFields(input, existing, deps) {
-  const { isOfficialChannelHost, isSupportedType } = deps;
+  const { isSupportedType } = deps;
   const errors = [];
   const existingType = existing?.type || '';
   // 旧类型没有可沿用的类型：未显式传 type 时不能把旧 key 当作新类型，
@@ -259,15 +251,11 @@ export function normalizeChannelFields(input, existing, deps) {
 
   const commonFields = readCommonChannelFields(input, existing, type, converting, errors, deps);
   const { name, events, enabled } = commonFields;
-  let allowPrivate = commonFields.allowPrivate;
 
   const config = applyChannelConfig(input, type, oldConfig, errors, deps);
-
-  // 官方 ntfy.sh / api.day.app 不允许访问内网，即使请求里显式开启。
-  if (isOfficialChannelHost(type, config.url)) allowPrivate = false;
 
   if (unavailable && !config.url && !config.token && !config.headerValue && !config.key) {
     errors.push('已保存的配置不可用，请重新填写');
   }
-  return { errors, value: { name, type, enabled, events, allowPrivate, config } };
+  return { errors, value: { name, type, enabled, events, config } };
 }

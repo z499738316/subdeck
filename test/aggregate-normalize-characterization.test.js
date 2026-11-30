@@ -58,6 +58,7 @@ const VALUE_KEYS = [
   'accessToken',
   'enabled',
   'hidden',
+  'expiresAt',
 ];
 
 const result = (id) => RESULTS.get(id).result;

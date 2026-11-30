@@ -1011,7 +1011,6 @@ function changedNotification(secrets) {
     type: 'pushplus',
     enabled: false,
     events: ['source_sync_failed', 'subscription_threshold'],
-    allowPrivate: true,
     configAvailable: false,
     targetMask: 'https://s416-hooks-new.example.test/****',
     targetRaw: sensitiveUrl('notify-new'),

@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { AiModelEntry, Resource, ResourceAi, ResourceKind } from '@/lib/api-types';
 import {
-  aiDisplayPath,
   aiModelCountText,
   aiModelTypeLabel,
   endpointShortList,
   formatResourceStats,
   kindCode,
+  resourceAddress,
   resourceFacts,
   sourceSummary,
 } from './resource-stats';
@@ -249,27 +249,40 @@ describe('AI helpers', () => {
   });
 });
 
-describe('aiDisplayPath 从接口地址派生', () => {
-  it('使用 baseUrl + 首个端点路径，不回落公开路径', () => {
-    expect(aiDisplayPath(makeResource({ id: 6, kind: 'ai_model', ai: ai({}) }))).toBe(
-      'https://api.example.com/v1/messages',
-    );
-    const rowPath = makeResource({
-      id: 8,
-      kind: 'ai_model',
-      ai: ai({
-        models: models([
-          {
-            model: 'chat-a',
-            mappings: ['a'],
-            endpoints: [{ name: 'Chat', type: 'openai', path: '/custom/chat', method: 'POST' }],
-          },
-        ]),
-      }),
+describe('resourceAddress 表格地址列', () => {
+  it('AI 行用主机名+路径（无协议/参数），空地址显示未填写接口地址', () => {
+    expect(
+      resourceAddress(
+        makeResource({
+          id: 6,
+          kind: 'ai_model',
+          ai: ai({ baseUrl: 'https://api.example.com/v1', model: 'm1' }),
+        }),
+      ),
+    ).toEqual({ text: 'api.example.com/v1', title: 'api.example.com/v1' });
+
+    expect(
+      resourceAddress(
+        makeResource({
+          id: 7,
+          kind: 'ai_model',
+          ai: ai({ baseUrl: 'https://user:pw@api.example.com/v1?key=secret#frag' }),
+        }),
+      ),
+    ).toEqual({ text: 'api.example.com/v1', title: 'api.example.com/v1' });
+
+    expect(
+      resourceAddress(
+        makeResource({ id: 9, kind: 'ai_model', ai: ai({ baseUrl: '  ', model: '' }) }),
+      ),
+    ).toEqual({ text: '未填写接口地址', title: '未填写接口地址' });
+  });
+
+  it('非 AI 行显示聚合页创建与固定说明', () => {
+    expect(resourceAddress(makeResource({ id: 10, kind: 'raw' }))).toEqual({
+      text: '聚合页创建',
+      title: '资源只作为聚合来源；公开链接在聚合页创建后生成。',
     });
-    expect(aiDisplayPath(rowPath)).toBe('https://api.example.com/custom/chat');
-    expect(aiDisplayPath(makeResource({ id: 9, kind: 'raw' }))).toBe('');
-    expect(aiDisplayPath(makeResource({ id: 10, kind: 'opml' }))).toBe('');
   });
 });
 

@@ -122,6 +122,7 @@ const EXPECTED_COLUMNS = {
     kind: ['TEXT', 1, "'substore'", 0],
     config: ['TEXT', 1, "'{}'", 0],
     hidden: ['INTEGER', 1, '0', 0],
+    expires_at: ['TEXT', 0, null, 0],
   },
   ai_upstream_keys: {
     id: ['INTEGER', 0, null, 1],
@@ -293,6 +294,7 @@ const EXPECTED_COLUMNS = {
     slug: ['TEXT', 1, null, 0],
     description: ['TEXT', 1, "''", 0],
     enabled: ['INTEGER', 1, '1', 0],
+    expires_at: ['TEXT', 0, null, 0],
     created_at: ['TEXT', 1, null, 0],
     updated_at: ['TEXT', 1, null, 0],
   },

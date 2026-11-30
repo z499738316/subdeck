@@ -206,6 +206,20 @@ export function clusterEndpointSummary(
   };
 }
 
+/** 去掉 scheme、userinfo、query、fragment 与尾部斜杠；解析失败时也不得带参数。 */
+function fallbackBaseHost(raw: string): string {
+  const withoutScheme = raw.replace(/^[A-Za-z][A-Za-z0-9+.-]*:\/\//, '');
+  const cut = [withoutScheme.indexOf('?'), withoutScheme.indexOf('#')]
+    .filter((index) => index >= 0)
+    .sort((a, b) => a - b)[0];
+  let value = cut === undefined ? withoutScheme : withoutScheme.slice(0, cut);
+  const slash = value.indexOf('/');
+  const authority = slash < 0 ? value : value.slice(0, slash);
+  const at = authority.lastIndexOf('@');
+  if (at >= 0) value = value.slice(at + 1);
+  return value.replace(/\/+$/, '');
+}
+
 /** base host（含路径前缀）：api.deepseek.com/v1；空值/非法值回退可读文本。 */
 export function clusterBaseHost(ai: ResourceAi | null | undefined): string {
   const raw = String(ai?.baseUrl ?? '').trim();
@@ -216,7 +230,8 @@ export function clusterBaseHost(ai: ResourceAi | null | undefined): string {
     const path = url.pathname.replace(/\/+$/, '');
     return `${url.host}${path}`;
   } catch {
-    return raw.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+    const fallback = fallbackBaseHost(raw);
+    return fallback || '未填写接口地址';
   }
 }
 

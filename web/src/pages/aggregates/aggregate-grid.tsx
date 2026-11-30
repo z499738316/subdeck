@@ -22,6 +22,8 @@ export interface AggregateGridProps {
   /** AI 卡静态健康派生；其他 kind 不读取。 */
   resources?: Resource[] | null;
   resourcesState?: AggregateResourcesState;
+  /** 页面统一的到期时钟；缺省取各卡渲染时刻。 */
+  now?: number;
   togglingId: number | null;
   mcpTogglingId: number | null;
   checkingId: number | null;
@@ -134,6 +136,7 @@ function GridCards({ props }: { props: AggregateGridProps }) {
               aggregate={aggregate}
               resources={props.resources}
               resourcesState={props.resourcesState}
+              now={props.now}
               onEdit={props.onEdit}
               onWizard={props.onWizard}
               onFormats={props.onFormats}
@@ -152,6 +155,7 @@ function GridCards({ props }: { props: AggregateGridProps }) {
               aggregation={aggregation}
               checking={props.checkingId === aggregation.id}
               updating={props.mcpTogglingId === aggregation.id}
+              now={props.now}
               callbacks={{
                 onEdit: props.onMcpEdit,
                 onDelete: props.onMcpDelete,

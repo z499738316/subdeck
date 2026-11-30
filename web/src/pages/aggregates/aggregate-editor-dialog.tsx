@@ -89,6 +89,7 @@ function editorDialogSections(options: EditorSectionOptions) {
       {editorBodySection(options)}
       <EditorFooter
         editing={Boolean(options.existing)}
+        publish={options.state.form.enabled}
         saving={options.state.saving}
         onDelete={() => options.state.setDeleteOpen(true)}
         onCancel={options.actions.requestClose}

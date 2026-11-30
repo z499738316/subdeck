@@ -45,6 +45,7 @@ import {
   type AggregateResourcesState,
 } from './aggregate-model';
 import { aggregateHasStoredToken } from './aggregate-token';
+import { effectiveEnabled, expiryBadgeView, expiryFact, ExpiryBadge } from './aggregate-expiry';
 import { AiCardContent } from './ai-card-content';
 
 export interface AggregateCardProps {
@@ -52,6 +53,8 @@ export interface AggregateCardProps {
   /** AI 卡静态健康/对外名派生使用；其他 kind 不读取。 */
   resources?: Resource[] | null;
   resourcesState?: AggregateResourcesState;
+  /** 页面统一的到期时钟；缺省取渲染时刻（单测可显式传入）。 */
+  now?: number;
   onEdit: (aggregate: Aggregate) => void;
   onWizard: (aggregate: Aggregate) => void;
   onFormats: (aggregate: Aggregate) => void;
@@ -62,12 +65,28 @@ export interface AggregateCardProps {
   toggling?: boolean;
 }
 
-/** 顶部徽标：类型 + 保护/格式（最多 2 个，超出由槽位裁掉）。 */
-function CardTags({ aggregate }: { aggregate: Aggregate }) {
+/**
+ * 顶部徽标：类型永远第一个；有到期徽标时格式/受保护让位（02 §2.1.2）。
+ * 受保护压缩为类型徽标内的钥匙图标，头部仍 ≤2 个徽标。
+ */
+function CardTags({ aggregate, now }: { aggregate: Aggregate; now: number }) {
+  const protectedToken = aggregateHasStoredToken(aggregate);
+  const expiryVisible = expiryBadgeView(aggregate.expiresAt, aggregate.enabled, now) !== null;
   return (
     <>
-      <TypeBadge code={aggregate.kind} />
-      {aggregate.kind === 'file' ? (
+      <TypeBadge
+        code={aggregate.kind}
+        icon={expiryVisible && protectedToken ? KeyRound : undefined}
+        iconLabel={expiryVisible && protectedToken ? '受保护' : undefined}
+      />
+      {expiryVisible ? (
+        <ExpiryBadge
+          id={aggregate.id}
+          expiresAt={aggregate.expiresAt}
+          enabled={aggregate.enabled}
+          now={now}
+        />
+      ) : aggregate.kind === 'file' ? (
         <Badge
           tone="neutral"
           data-testid={`card-format-${aggregate.id}`}
@@ -75,7 +94,7 @@ function CardTags({ aggregate }: { aggregate: Aggregate }) {
         >
           {fileFormatBadge(fileFormatOf(aggregate.config?.format))}
         </Badge>
-      ) : aggregateHasStoredToken(aggregate) ? (
+      ) : protectedToken ? (
         <Badge tone="success">
           <KeyRound aria-hidden className="size-3" />
           受保护
@@ -145,7 +164,7 @@ function tvboxFacts(aggregate: Aggregate, resources?: Resource[] | null): CardFa
   return [
     { label: '源', value: String(numberStat(aggregate, 'sources') ?? 0) },
     { label: '资源', value: String(numberStat(aggregate, 'customResources') ?? 0) },
-    { label: '缓存', value: aggregate.cachedAt ? '正常' : '待刷新' },
+    expiryFact(aggregate.expiresAt),
   ];
 }
 
@@ -172,14 +191,14 @@ function aggregateFacts(aggregate: Aggregate, resources?: Resource[] | null): Ca
     return [
       { label: '订阅', value: String(aggregate.subscriptions.length) },
       { label: '格式', value: String(numberStat(aggregate, 'formats') ?? 0) },
-      { label: '缓存', value: aggregate.cachedAt ? '正常' : '待刷新' },
+      expiryFact(aggregate.expiresAt),
     ];
   }
   if (aggregate.kind === 'rules') {
     return [
       { label: '资源数', value: String(aggregate.ruleIds.length) },
       { label: '规则数', value: String(aggregateRuleCount(aggregate)) },
-      { label: '缓存', value: aggregate.cachedAt ? '正常' : '待刷新' },
+      expiryFact(aggregate.expiresAt),
     ];
   }
   if (aggregate.kind === 'tvbox') return tvboxFacts(aggregate, resources);
@@ -193,14 +212,19 @@ function aggregateFacts(aggregate: Aggregate, resources?: Resource[] | null): Ca
   ];
 }
 
-function aggregateStatus(aggregate: Aggregate): {
-  status: 'ok' | 'warn' | 'idle';
+interface AggregateStatusView {
+  tone: 'success' | 'neutral';
   label: string;
-  cache: string;
-} {
-  if (!aggregate.enabled) return { status: 'idle', label: '停用', cache: '链接不可用' };
-  if (aggregate.cachedBytes) return { status: 'ok', label: '已发布', cache: '缓存正常' };
-  return { status: 'warn', label: '已发布', cache: '暂无缓存' };
+  /** 停用/已到期：状态行文字追加「链接不可用」。 */
+  unavailable: boolean;
+}
+
+/** 启用且未到期 = 已发布（success）；停用或已到期 = 停用（neutral）。 */
+function aggregateStatus(aggregate: Aggregate, now: number): AggregateStatusView {
+  if (!effectiveEnabled(aggregate.enabled, aggregate.expiresAt, now)) {
+    return { tone: 'neutral', label: '停用', unavailable: true };
+  }
+  return { tone: 'success', label: '已发布', unavailable: false };
 }
 
 function useCardCopy(aggregate: Aggregate) {
@@ -335,19 +359,21 @@ function CardContentActions({
   );
 }
 
-/** 卡片右上启停：40×40 命中区，写操作中禁用。 */
+/** 卡片右上启停：40×40 命中区，写操作中禁用；本地已到期一律显示为关。 */
 function AggregateToggle({
   aggregate,
   onToggle,
   toggling,
-}: Pick<AggregateCardProps, 'aggregate' | 'onToggle' | 'toggling'>) {
+  now,
+}: Pick<AggregateCardProps, 'aggregate' | 'onToggle' | 'toggling' | 'now'>) {
+  const checked = effectiveEnabled(aggregate.enabled, aggregate.expiresAt, now);
   return (
     <Switch
       hitArea="card"
-      checked={aggregate.enabled}
+      checked={checked}
       disabled={toggling}
-      aria-label={`${aggregate.enabled ? '停用聚合' : '启用聚合'} ${aggregate.name}`}
-      onCheckedChange={(checked) => onToggle(aggregate, checked === true)}
+      aria-label={`${checked ? '停用聚合' : '启用聚合'} ${aggregate.name}`}
+      onCheckedChange={(next) => onToggle(aggregate, next === true)}
     />
   );
 }
@@ -401,6 +427,7 @@ function AggregateTitleRow({ aggregate }: { aggregate: Aggregate }) {
 function GenericCardContent({
   aggregate,
   resources,
+  now = Date.now(),
   onEdit,
   onWizard,
   onFormats,
@@ -409,16 +436,21 @@ function GenericCardContent({
   onToggle,
   toggling,
 }: Omit<AggregateCardProps, 'resourcesState' | 'onAiInfo'>) {
-  const status = aggregateStatus(aggregate);
+  const status = aggregateStatus(aggregate, now);
   const desc = aggregateMeta(aggregate, resources).join(' · ');
-  const meta = `更新于 ${formatRelative(aggregate.updatedAt)} · ${status.cache}`;
-  const chipTone =
-    status.status === 'ok' ? 'success' : status.status === 'warn' ? 'warn' : 'neutral';
+  const meta = `更新于 ${formatRelative(aggregate.updatedAt)}${status.unavailable ? ' · 链接不可用' : ''}`;
   return (
     <>
       <CardHead
-        left={<CardTags aggregate={aggregate} />}
-        right={<AggregateToggle aggregate={aggregate} onToggle={onToggle} toggling={toggling} />}
+        left={<CardTags aggregate={aggregate} now={now} />}
+        right={
+          <AggregateToggle
+            aggregate={aggregate}
+            onToggle={onToggle}
+            toggling={toggling}
+            now={now}
+          />
+        }
       />
       <AggregateTitleRow aggregate={aggregate} />
       <CardDesc title={desc}>{desc}</CardDesc>
@@ -427,13 +459,7 @@ function GenericCardContent({
         testId={`card-facts-${aggregate.id}`}
       />
       <CardMeta title={`${status.label} · ${meta}`}>
-        <StatusChip tone={chipTone}>{status.label}</StatusChip>
-        {aggregate.kind === 'file' && aggregateHasStoredToken(aggregate) ? (
-          <Badge tone="success">
-            <KeyRound aria-hidden className="size-3" />
-            受保护
-          </Badge>
-        ) : null}
+        <StatusChip tone={status.tone}>{status.label}</StatusChip>
         <span className="truncate">{meta}</span>
       </CardMeta>
       <CardActions
@@ -457,6 +483,7 @@ export function AggregateCard({
   aggregate,
   resources,
   resourcesState,
+  now = Date.now(),
   onEdit,
   onWizard,
   onFormats,
@@ -477,6 +504,7 @@ export function AggregateCard({
           aggregate={aggregate}
           resources={resources}
           resourcesState={resourcesState}
+          now={now}
           onAccess={onAiInfo}
           onDelete={onDelete}
           onEdit={onEdit}
@@ -495,6 +523,7 @@ export function AggregateCard({
       <GenericCardContent
         aggregate={aggregate}
         resources={resources}
+        now={now}
         onEdit={onEdit}
         onWizard={onWizard}
         onFormats={onFormats}

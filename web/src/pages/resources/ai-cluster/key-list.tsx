@@ -9,7 +9,7 @@ import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
 import type { UpstreamKeyItem } from '../ai-model/types';
 import type { ClusterEditor } from './use-cluster-editor';
-import { isLastEnabledKey } from './key-actions';
+import { isLastEnabledKey, type KeyTestRowState } from './key-actions';
 import { KeyRow } from './key-row';
 
 export function EmptyKeys({ disabled, onAdd }: { disabled: boolean; onAdd: () => void }) {
@@ -28,24 +28,29 @@ export function EmptyKeys({ disabled, onAdd }: { disabled: boolean; onAdd: () =>
   );
 }
 
-export function KeyList({
-  editor,
-  items,
-  disabled,
-  onAdd,
-  onToggle,
-  onEdit,
-  onDelete,
-  onMove,
-}: {
-  editor: ClusterEditor;
-  items: UpstreamKeyItem[];
-  disabled: boolean;
+export interface KeyListActions {
   onAdd: () => void;
   onToggle: (item: UpstreamKeyItem) => void;
   onEdit: (item: UpstreamKeyItem) => void;
   onDelete: (item: UpstreamKeyItem) => void;
   onMove: (index: number, direction: -1 | 1) => void;
+  onTest: (item: UpstreamKeyItem) => void;
+}
+
+export function KeyList({
+  editor,
+  items,
+  disabled,
+  canTest,
+  testStates,
+  actions,
+}: {
+  editor: ClusterEditor;
+  items: UpstreamKeyItem[];
+  disabled: boolean;
+  canTest: boolean;
+  testStates: Record<string, KeyTestRowState>;
+  actions: KeyListActions;
 }) {
   const keys = editor.keys;
   if (keys.isLoading) return <LoadingState variant="form" rows={2} label="正在加载密钥" />;
@@ -54,7 +59,7 @@ export function KeyList({
       <ErrorState compact message={keys.queryError} onRetry={keys.refetch} retryLabel="重试" />
     );
   }
-  if (!items.length) return <EmptyKeys disabled={disabled} onAdd={onAdd} />;
+  if (!items.length) return <EmptyKeys disabled={disabled} onAdd={actions.onAdd} />;
   const busy = keys.mutating || editor.saving;
   return (
     <ul
@@ -72,10 +77,13 @@ export function KeyList({
           disabled={disabled}
           lastEnabled={isLastEnabledKey(items, item)}
           busy={busy}
-          onToggle={onToggle}
-          onEdit={onEdit}
-          onDelete={onDelete}
-          onMove={onMove}
+          canTest={canTest}
+          testState={testStates[String(item.id)]}
+          onToggle={actions.onToggle}
+          onEdit={actions.onEdit}
+          onDelete={actions.onDelete}
+          onMove={actions.onMove}
+          onTest={actions.onTest}
         />
       ))}
     </ul>

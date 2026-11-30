@@ -178,7 +178,6 @@ function assertAiKeyUnchangedAudit() {
       model: 'm',
       auth: 'bearer',
       thinkingPolicy: 'auto',
-      allowPrivate: false,
       endpoints: ['openai'],
       pricing: {
         input: 0,
@@ -265,7 +264,6 @@ function buildPricingAuditFixture() {
     model: 'gpt-4o',
     auth: 'none',
     thinkingPolicy: 'auto',
-    allowPrivate: false,
     endpoints: ['openai'],
     pricing: {
       mode: 'usage',
@@ -342,7 +340,6 @@ function assertLegacyAuthSnapshot() {
     baseUrl: 'https://api.example.com',
     model: 'm',
     thinkingPolicy: 'auto',
-    allowPrivate: false,
     endpoints: ['anthropic'],
     pricing: {
       input: 0,
@@ -897,7 +894,6 @@ test('通知渠道只记录掩码目标与密钥状态', () => {
     type: 'webhook',
     enabled: true,
     events: ['source_sync_failed'],
-    allowPrivate: true,
     configAvailable: true,
     targetMask: 'https://hooks.example.com/****',
     targetRaw: 'https://hooks.example.com/hook?token=NOTIF_TARGET_SECRET_ONE',

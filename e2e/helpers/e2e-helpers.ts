@@ -407,7 +407,6 @@ async function seedFamilyAndChannel(
       name: `${prefix}通知渠道`,
       type: 'webhook',
       enabled: true,
-      allowPrivate: true,
       events: ['source_sync_failed'],
       url: 'http://127.0.0.1:9/r1-hook',
       headerName: 'X-R1-Token',

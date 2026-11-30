@@ -32,8 +32,8 @@ export function insertAggregateRow(value, now) {
     .prepare(
       `INSERT INTO aggregates
         (slug, name, kind, collection, rule_ids, rule_policies, options, config,
-         access_token, enabled, hidden, revision, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+         access_token, enabled, hidden, revision, expires_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
     )
     .run(
       value.slug,
@@ -47,6 +47,7 @@ export function insertAggregateRow(value, now) {
       value.accessToken || null,
       value.enabled ? 1 : 0,
       value.hidden ? 1 : 0,
+      value.expiresAt || null,
       now,
       now,
     );
@@ -58,7 +59,8 @@ export function updateAggregateRow(id, value, now) {
       `UPDATE aggregates SET
       slug = ?, name = ?, kind = ?, collection = ?, rule_ids = ?, rule_policies = ?,
       options = ?, config = ?, access_token = ?, enabled = ?, hidden = ?,
-      revision = revision + 1, cached_content = NULL, cached_at = NULL, updated_at = ?
+      revision = revision + 1, cached_content = NULL, cached_at = NULL, expires_at = ?,
+      updated_at = ?
      WHERE id = ?`,
     )
     .run(
@@ -73,6 +75,7 @@ export function updateAggregateRow(id, value, now) {
       value.accessToken || null,
       value.enabled ? 1 : 0,
       value.hidden ? 1 : 0,
+      value.expiresAt ?? null,
       now,
       Number(id),
     );
@@ -80,4 +83,29 @@ export function updateAggregateRow(id, value, now) {
 
 export function deleteAggregateRow(id) {
   return db.prepare('DELETE FROM aggregates WHERE id = ?').run(Number(id));
+}
+
+const EXPIRY_TABLES = new Set(['aggregates', 'mcp_aggregations']);
+
+function assertExpiryTable(table) {
+  if (!EXPIRY_TABLES.has(table)) throw new Error(`unsupported expiry table: ${table}`);
+}
+
+/** 到期兜底扫描：启用且设置了到期时刻的行（含 hidden=1 的订阅链接聚合）。 */
+export function listEnabledExpiringAggregateRows(table) {
+  assertExpiryTable(table);
+  return db
+    .prepare(
+      `SELECT id, slug, name, expires_at FROM ${table}
+       WHERE enabled = 1 AND expires_at IS NOT NULL`,
+    )
+    .all();
+}
+
+/** 条件改写为关；返回 changes，避免与人工操作竞态时重复写审计。 */
+export function disableExpiredAggregateRow(table, id, now) {
+  assertExpiryTable(table);
+  return db
+    .prepare(`UPDATE ${table} SET enabled = 0, updated_at = ? WHERE id = ? AND enabled = 1`)
+    .run(String(now), Number(id));
 }

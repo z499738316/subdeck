@@ -352,7 +352,7 @@ function AiFieldsBody({
       />
       <AiTokenSection form={form} patch={patch} existing={existing} sectionRef={tokenRef} />
       <AiBudgetSection form={form} patch={patch} />
-      <AiPublishSection form={form} patch={patch} />
+      <AiPublishSection form={form} patch={patch} showErrors={showErrors ?? false} />
     </div>
   );
 }

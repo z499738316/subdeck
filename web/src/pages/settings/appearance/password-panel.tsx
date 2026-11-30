@@ -1,13 +1,15 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useState } from 'react';
-import { Controller, useForm, type UseFormReturn } from 'react-hook-form';
+import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useForm, type UseFormReturn } from 'react-hook-form';
+import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { FormField } from '@/components/common/form-field';
 import { SectionPanel } from '@/components/common/section-panel';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { passwordSchema, type PasswordValues } from './password-model';
 import { usePasswordSubmit, type PasswordNote } from './use-password-submit';
+
+const PASSWORD_PLACEHOLDER = '至少 6 个字符';
 
 function CredentialInputs({ form }: { form: UseFormReturn<PasswordValues> }) {
   const errors = form.formState.errors;
@@ -36,13 +38,13 @@ function CredentialInputs({ form }: { form: UseFormReturn<PasswordValues> }) {
         label="新密码（留空则不修改）"
         htmlFor="pw-new"
         error={errors.newPassword?.message}
-        hint="至少 6 个字符；修改密码后所有会话立即失效。"
       >
         <Input
           id="pw-new"
           data-testid="field-pw-new"
           type="password"
           autoComplete="new-password"
+          placeholder={PASSWORD_PLACEHOLDER}
           {...form.register('newPassword')}
         />
       </FormField>
@@ -52,6 +54,7 @@ function CredentialInputs({ form }: { form: UseFormReturn<PasswordValues> }) {
           data-testid="field-pw-confirm"
           type="password"
           autoComplete="new-password"
+          placeholder={PASSWORD_PLACEHOLDER}
           {...form.register('confirmPassword')}
         />
       </FormField>
@@ -59,36 +62,62 @@ function CredentialInputs({ form }: { form: UseFormReturn<PasswordValues> }) {
   );
 }
 
-function CredentialFields({ form }: { form: UseFormReturn<PasswordValues> }) {
+function PasswordNoteLine({ note }: { note: PasswordNote }) {
+  if (!note) return null;
   return (
-    <>
-      <CredentialInputs form={form} />
-      <Controller
-        control={form.control}
-        name="revokeAck"
-        render={({ field }) => (
-          <label className="mt-3 flex items-start gap-2 rounded-sm border border-warning/40 bg-warning-soft p-2.5 text-meta text-text-soft">
-            <Checkbox
-              checked={field.value}
-              onCheckedChange={(value) => field.onChange(value === true)}
-              data-testid="field-pw-revoke-ack"
-            />
-            <span>
-              我了解：保存新密码后所有登录会话（含当前会话）将立即失效，需要重新登录。
-              {form.formState.errors.revokeAck?.message ? (
-                <span className="block text-danger">{form.formState.errors.revokeAck.message}</span>
-              ) : null}
-            </span>
-          </label>
-        )}
-      />
-    </>
+    <p
+      role={note.tone === 'error' ? 'alert' : 'status'}
+      className={
+        note.tone === 'error' ? 'mt-2 text-meta text-danger' : 'mt-2 text-meta text-success'
+      }
+    >
+      {note.text}
+    </p>
+  );
+}
+
+/** 确认框关闭后把焦点交回保存按钮；取消与确认两条路径都覆盖。 */
+function useFocusSaveAfterClose(open: boolean, saveRef: RefObject<HTMLButtonElement | null>): void {
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !open) saveRef.current?.focus();
+    wasOpen.current = open;
+  }, [open, saveRef]);
+}
+
+/** 改密确认框：确认后才把留存的表单值交给提交函数。 */
+function PasswordConfirmDialog({
+  pendingValues,
+  onCancel,
+  onConfirm,
+}: {
+  pendingValues: PasswordValues | null;
+  onCancel: () => void;
+  onConfirm: (values: PasswordValues) => void;
+}) {
+  return (
+    <ConfirmDialog
+      open={pendingValues !== null}
+      onOpenChange={(open) => {
+        if (!open) onCancel();
+      }}
+      title="修改密码？"
+      description="修改密码后所有登录会话（含当前会话）将立即失效，需要重新登录。"
+      cancelLabel="取消"
+      confirmLabel="确认修改"
+      tone="danger"
+      onConfirm={() => {
+        if (pendingValues) onConfirm(pendingValues);
+      }}
+    />
   );
 }
 
 export function PasswordPanel({ currentUsername }: { currentUsername: string }) {
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<PasswordNote>(null);
+  const [pendingValues, setPendingValues] = useState<PasswordValues | null>(null);
+  const saveRef = useRef<HTMLButtonElement>(null);
   const form = useForm<PasswordValues>({
     resolver: zodResolver(passwordSchema),
     defaultValues: {
@@ -96,27 +125,29 @@ export function PasswordPanel({ currentUsername }: { currentUsername: string }) 
       currentPassword: '',
       newPassword: '',
       confirmPassword: '',
-      revokeAck: false,
     },
   });
-  const submit = usePasswordSubmit({ form, currentUsername, setSaving, setNote });
+  const submitValues = usePasswordSubmit({ form, currentUsername, setSaving, setNote });
+  const confirmOpen = pendingValues !== null;
+  useFocusSaveAfterClose(confirmOpen, saveRef);
+
+  // 改密确认必须 gate 在表单提交内：点击、Enter、requestSubmit 都先经过这里。
+  const onSubmit = form.handleSubmit((values) => {
+    if (values.newPassword) {
+      setPendingValues(values);
+      return;
+    }
+    void submitValues(values);
+  });
 
   return (
-    <SectionPanel title="管理员账号与密码" meta="改密后所有会话失效" data-testid="panel-password">
-      <form className="flex flex-col" onSubmit={submit} noValidate>
-        <CredentialFields form={form} />
-        {note ? (
-          <p
-            role={note.tone === 'error' ? 'alert' : 'status'}
-            className={
-              note.tone === 'error' ? 'mt-2 text-meta text-danger' : 'mt-2 text-meta text-success'
-            }
-          >
-            {note.text}
-          </p>
-        ) : null}
+    <SectionPanel title="管理员账号与密码" data-testid="panel-password">
+      <form className="flex flex-col" onSubmit={onSubmit} noValidate>
+        <CredentialInputs form={form} />
+        <PasswordNoteLine note={note} />
         <div className="mt-3">
           <Button
+            ref={saveRef}
             type="submit"
             variant="primary"
             size="lg"
@@ -127,6 +158,14 @@ export function PasswordPanel({ currentUsername }: { currentUsername: string }) 
           </Button>
         </div>
       </form>
+      <PasswordConfirmDialog
+        pendingValues={pendingValues}
+        onCancel={() => setPendingValues(null)}
+        onConfirm={(values) => {
+          setPendingValues(null);
+          void submitValues(values);
+        }}
+      />
     </SectionPanel>
   );
 }

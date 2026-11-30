@@ -10,6 +10,7 @@ import { ResourceTypeNav } from '@/components/common/resource-type-nav';
 import { SearchInput } from '@/components/common/search-input';
 import type { ResourcePageParams } from './use-resources-page';
 import type { useResourcePageData } from './use-resource-page-data';
+import { useListBackState } from '@/app/use-list-back-state';
 import { ResourceCreateAction } from './resource-create-action';
 import { ResourceListShell } from './resource-list-shell';
 import { SubscriptionCardGrid } from './subscription-cards';
@@ -181,12 +182,13 @@ export function SubscriptionsBody({
   params: ResourcePageParams;
 }) {
   const navigate = useNavigate();
+  const listBack = useListBackState();
   const [searchParams] = useSearchParams();
   const requested = searchParams.get('new') === '1';
   useEffect(() => {
     if (!requested) return;
-    navigate('/subscriptions/new', { replace: true });
-  }, [requested, navigate]);
+    navigate('/subscriptions/new', { replace: true, state: listBack });
+  }, [requested, navigate, listBack]);
   const view = data.subscriptionView;
   const items = view
     ? view.items.filter((item) => subscriptionMatchesQuery(item, params.query))
@@ -203,7 +205,7 @@ export function SubscriptionsBody({
           params={params}
           data={data}
           count={items.length}
-          onCreate={() => navigate('/subscriptions/new')}
+          onCreate={() => navigate('/subscriptions/new', { state: listBack })}
         />
       }
     >

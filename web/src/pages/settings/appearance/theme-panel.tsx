@@ -62,7 +62,7 @@ function ThemePreview({ mode }: { mode: ThemeMode }) {
 }
 
 export function ThemePanel() {
-  const { mode, resolved, setMode } = useTheme();
+  const { mode, setMode } = useTheme();
 
   function handleSelect(next: ThemeMode): void {
     setMode(next);
@@ -75,7 +75,7 @@ export function ThemePanel() {
   }
 
   return (
-    <SectionPanel title="主题" meta="切换即时生效" data-testid="panel-theme">
+    <SectionPanel title="主题" data-testid="panel-theme">
       <div role="group" aria-label="主题" className="grid grid-cols-3 gap-3">
         {MODES.map((item) => {
           const Icon = item.icon;
@@ -106,11 +106,6 @@ export function ThemePanel() {
           );
         })}
       </div>
-      <p className="mt-2 text-meta text-muted" data-testid="theme-current">
-        当前：{MODE_LABELS[mode]}
-        {mode === 'auto' ? `（实际${resolved === 'light' ? '浅色' : '深色'}）` : ''}
-      </p>
-      <p className="mt-1 text-meta text-muted">跟随系统只决定浅色/深色，不会有第三个主题。</p>
     </SectionPanel>
   );
 }

@@ -52,10 +52,8 @@ describe('通知渠道面板 · 上限与新增', () => {
     await user.type(screen.getByTestId('field-channel-name'), '监控 Webhook');
     await user.selectOptions(screen.getByTestId('field-channel-type'), 'webhook');
     expect(screen.getByLabelText('启用该渠道')).toHaveAttribute('id', 'channel-enabled');
-    expect(screen.getByLabelText('允许内网 / 本机地址')).toHaveAttribute(
-      'id',
-      'channel-allow-private',
-    );
+    expect(screen.queryByLabelText('允许内网 / 本机地址')).toBeNull();
+    expect(screen.queryByTestId('field-channel-allow-private')).toBeNull();
 
     expect(screen.getByTestId('field-channel-url')).toBeInTheDocument();
     expect(screen.getByTestId('field-channel-header-name')).toBeInTheDocument();
@@ -79,7 +77,38 @@ describe('通知渠道面板 · 上限与新增', () => {
         }),
       ),
     );
+    expect(apiMocks.testNotificationDraft.mock.calls[0][0]).not.toHaveProperty('allowPrivate');
     expect(await screen.findByText('测试通知已发送')).toBeInTheDocument();
+  });
+});
+
+describe('通知渠道面板 · 内网地址可保存', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    apiMocks.notificationChannels.mockResolvedValue({ items: [] });
+  });
+
+  it('指向内网/本机的 Webhook 可以保存，payload 不含 allowPrivate', async () => {
+    const user = userEvent.setup();
+    apiMocks.createNotificationChannel.mockResolvedValue({ channel: makeChannel() });
+    renderWithProviders(<ChannelPanel />);
+    await user.click(await screen.findByTestId('action-add-channel'));
+    await user.type(screen.getByTestId('field-channel-name'), '本机接收端');
+    await user.selectOptions(screen.getByTestId('field-channel-type'), 'webhook');
+    await user.type(screen.getByTestId('field-channel-url'), 'http://127.0.0.1:18999/hook');
+
+    await user.click(screen.getByTestId('action-save-channel'));
+
+    await waitFor(() =>
+      expect(apiMocks.createNotificationChannel).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'webhook',
+          name: '本机接收端',
+          url: 'http://127.0.0.1:18999/hook',
+        }),
+      ),
+    );
+    expect(apiMocks.createNotificationChannel.mock.calls[0][0]).not.toHaveProperty('allowPrivate');
   });
 });
 
@@ -158,5 +187,6 @@ describe('通知渠道面板 · 事件布局', () => {
         expect.objectContaining({ type: 'feishu', name: '运维飞书群', clearUrl: true }),
       ),
     );
+    expect(apiMocks.updateNotificationChannel.mock.calls[0][1]).not.toHaveProperty('allowPrivate');
   });
 });

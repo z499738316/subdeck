@@ -8,6 +8,12 @@ import type {
 import type { LampStatus } from '@/components/common/status-lamp';
 import { normalizeCheckOutcome, type CheckOutcome } from '@/components/mcp/check-model';
 import { formatRelative } from '@/lib/format';
+import {
+  expiryFormError,
+  expiryFormFromSaved,
+  expiryPayload,
+  type ExpiryFormValue,
+} from '@/pages/aggregates/aggregate-expiry';
 
 export const AGG_NAME_MAX = 60;
 export const AGG_SLUG_MAX = 56;
@@ -229,6 +235,8 @@ export interface AggregationFormState {
   slug: string;
   description: string;
   enabled: boolean;
+  /** 有效期：默认永久；已保存值回填为自定义日期（01 AC-07）。 */
+  expiry: ExpiryFormValue;
 }
 
 export function initAggregationForm(aggregation: McpAggregation | null): AggregationFormState {
@@ -237,6 +245,7 @@ export function initAggregationForm(aggregation: McpAggregation | null): Aggrega
     slug: aggregation?.slug ?? '',
     description: aggregation?.description ?? '',
     enabled: aggregation ? Boolean(aggregation.enabled) : true,
+    expiry: expiryFormFromSaved(aggregation?.expiresAt),
   };
 }
 
@@ -261,6 +270,10 @@ export function buildAggregationPayload(
   else if (name.length > AGG_NAME_MAX) errors.name = `名称不能超过 ${AGG_NAME_MAX} 个字符`;
   payload.name = name;
   payload.enabled = form.enabled;
+  // 永久 null；快捷按保存时刻 + N 天；自定义按所选日期当天结束（浏览器本地时区）。
+  const expiryError = expiryFormError(form.expiry);
+  if (expiryError) errors.expiry = expiryError;
+  payload.expiresAt = expiryPayload(form.expiry);
   const description = form.description.trim();
   if (description.length > AGG_DESCRIPTION_MAX) {
     errors.description = `说明不能超过 ${AGG_DESCRIPTION_MAX} 个字符`;

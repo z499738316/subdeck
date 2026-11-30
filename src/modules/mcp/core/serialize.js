@@ -168,6 +168,7 @@ export function serializeAggregation(row, publicInfo = {}) {
     slug: row.slug,
     description: row.description || '',
     enabled: Boolean(row.enabled),
+    expiresAt: row.expires_at || null,
     path: pathName,
     directPath: pathName,
     url: buildPublicUrl(baseUrl, pathName),

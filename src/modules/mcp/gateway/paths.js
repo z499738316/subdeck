@@ -1,6 +1,7 @@
 import { resolveClientIp } from '../../../infra/client-ip.js';
 import { BUILTIN_SERVER_ID, getMcpBuiltinEnabled } from '../../../mcp-server.js';
 import { getAggregationBySlug, getMcpResourceBySlug } from '../../../mcp.js';
+import { isAggregateExpired } from '../../../shared/aggregate-expiry.js';
 
 export function clientIp(req) {
   return resolveClientIp(req);
@@ -59,7 +60,8 @@ export function resolveMcpEndpoint(parsed) {
       name: row.name,
       path: parsed.path,
       builtin: false,
-      enabled: Boolean(row.enabled),
+      // 到期与手动停用完全一致：走既有 403 endpoint_disabled（06 裁决 1）。
+      enabled: Boolean(row.enabled) && !isAggregateExpired(row.expires_at),
       directEnabled: true,
       row,
     },

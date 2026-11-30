@@ -1,5 +1,6 @@
 import { findAggregateBySlug, findAggregateBySlugAndKind } from '../../aggregates.js';
 import { safeEqual } from '../../infra/crypto.js';
+import { isAggregateExpired } from '../../shared/aggregate-expiry.js';
 
 /*
  * 公开内容鉴权（订阅/规则/TVBox/书源/profile/status/资源共用）。
@@ -14,7 +15,7 @@ export function publicToken(req, query) {
 
 export function getPublicAggregate(req, slug, query, kind = null) {
   const aggregate = kind ? findAggregateBySlugAndKind(slug, kind) : findAggregateBySlug(slug);
-  if (!aggregate || !aggregate.enabled) return null;
+  if (!aggregate || !aggregate.enabled || isAggregateExpired(aggregate.expiresAt)) return null;
   if (aggregate.accessToken) {
     if (!safeEqual(aggregate.accessToken, String(publicToken(req, query)))) return null;
   }

@@ -12,6 +12,7 @@ export const BACKGROUND_TASK_NAMES = Object.freeze([
   'startTvboxChecks',
   'startFamilyChecks',
   'startMcpBackgroundRefresh',
+  'startAggregateExpirySweeper',
   'readHolidayRemoteConfig',
   'startHolidayRefreshScheduler',
   'startLogRetention',
@@ -34,6 +35,7 @@ export function startBackgroundTasks(tasks) {
     startTvboxChecks,
     startFamilyChecks,
     startMcpBackgroundRefresh,
+    startAggregateExpirySweeper,
     readHolidayRemoteConfig,
     startHolidayRefreshScheduler,
     startLogRetention,
@@ -46,6 +48,7 @@ export function startBackgroundTasks(tasks) {
   startTvboxChecks();
   startFamilyChecks();
   startMcpBackgroundRefresh();
+  startAggregateExpirySweeper();
   if (readHolidayRemoteConfig().enabled) startHolidayRefreshScheduler();
   startLogRetention();
 }

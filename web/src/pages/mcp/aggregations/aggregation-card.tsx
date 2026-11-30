@@ -19,6 +19,7 @@ import { useListBackState } from '@/app/use-list-back-state';
 import { formatNumber } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { McpAggregation } from '@/lib/api-types';
+import { ExpiryBadge, effectiveEnabled } from '@/pages/aggregates/aggregate-expiry';
 import {
   aggregationError,
   aggregationLink,
@@ -160,30 +161,45 @@ function McpCardActions({
   );
 }
 
-function McpAggregateCardBody({
+function McpCardHeader({
   aggregation,
   callbacks,
   updating,
+  now,
 }: {
   aggregation: McpAggregation;
   callbacks: AggregationCallbacks;
   updating: boolean;
+  now: number;
 }) {
+  const displayPath = aggregationLink(aggregation).display || '暂无公开路径';
   const error = errorText(aggregationError(aggregation));
   const secondLine = error || aggregation.description || '';
-  const displayPath = aggregationLink(aggregation).display || '暂无公开路径';
   const membersLine = `成员 ${formatNumber(aggregation.enabledServerCount)}/${formatNumber(aggregation.serverCount)} · 工具 ${formatNumber(aggregation.toolCount)} · Token ${formatNumber(aggregation.activeTokenCount)}/${formatNumber(aggregation.tokenCount)}`;
+  const checked = effectiveEnabled(aggregation.enabled, aggregation.expiresAt, now);
   return (
     <>
       <CardHead
-        left={<Badge tone="accent">MCP 聚合</Badge>}
+        left={
+          <>
+            <Badge tone="accent" className="shrink-0">
+              MCP 聚合
+            </Badge>
+            <ExpiryBadge
+              id={aggregation.id}
+              expiresAt={aggregation.expiresAt}
+              enabled={aggregation.enabled}
+              now={now}
+            />
+          </>
+        }
         right={
           <Switch
             hitArea="card"
-            checked={aggregation.enabled}
+            checked={checked}
             disabled={updating}
-            aria-label={`${aggregation.enabled ? '停用' : '启用'} MCP 聚合 ${aggregation.name}`}
-            onCheckedChange={(checked) => callbacks.onToggleEnabled(aggregation, checked === true)}
+            aria-label={`${checked ? '停用' : '启用'} MCP 聚合 ${aggregation.name}`}
+            onCheckedChange={(next) => callbacks.onToggleEnabled(aggregation, next === true)}
             data-testid={`action-toggle-${aggregation.id}`}
           />
         }
@@ -202,20 +218,49 @@ function McpAggregateCardBody({
           </span>
         ) : null}
       </CardDescLines>
-      <CardFacts
-        items={[
-          {
-            label: '成员',
-            value: `${formatNumber(aggregation.enabledServerCount)}/${formatNumber(aggregation.serverCount)}`,
-          },
-          { label: '工具', value: formatNumber(aggregation.toolCount) },
-          {
-            label: 'Token',
-            value: `${formatNumber(aggregation.activeTokenCount)}/${formatNumber(aggregation.tokenCount)}`,
-          },
-        ]}
-        testId={`card-facts-${aggregation.id}`}
+    </>
+  );
+}
+
+function McpCardFacts({ aggregation }: { aggregation: McpAggregation }) {
+  return (
+    <CardFacts
+      items={[
+        {
+          label: '成员',
+          value: `${formatNumber(aggregation.enabledServerCount)}/${formatNumber(aggregation.serverCount)}`,
+        },
+        { label: '工具', value: formatNumber(aggregation.toolCount) },
+        {
+          label: 'Token',
+          value: `${formatNumber(aggregation.activeTokenCount)}/${formatNumber(aggregation.tokenCount)}`,
+        },
+      ]}
+      testId={`card-facts-${aggregation.id}`}
+    />
+  );
+}
+
+function McpAggregateCardBody({
+  aggregation,
+  callbacks,
+  updating,
+  now,
+}: {
+  aggregation: McpAggregation;
+  callbacks: AggregationCallbacks;
+  updating: boolean;
+  now: number;
+}) {
+  return (
+    <>
+      <McpCardHeader
+        aggregation={aggregation}
+        callbacks={callbacks}
+        updating={updating}
+        now={now}
       />
+      <McpCardFacts aggregation={aggregation} />
     </>
   );
 }
@@ -225,14 +270,18 @@ export function AggregationCard({
   aggregation,
   checking,
   updating,
+  now = Date.now(),
   callbacks,
 }: {
   aggregation: McpAggregation;
   checking: boolean;
   updating: boolean;
+  /** 页面统一的到期时钟；缺省取渲染时刻。 */
+  now?: number;
   callbacks: AggregationCallbacks;
 }) {
   const status = aggregationStatus(aggregation);
+  const checked = effectiveEnabled(aggregation.enabled, aggregation.expiresAt, now);
   const checkText = `最近检查 ${checkTimeLabel(aggregation.health?.lastCheckAt)}`;
   return (
     <CardShell
@@ -240,11 +289,16 @@ export function AggregationCard({
       testId={`card-mcp-${aggregation.id}`}
       kind="mcp"
     >
-      <McpAggregateCardBody aggregation={aggregation} callbacks={callbacks} updating={updating} />
-      <CardMeta title={`${status.label} · ${checkText}`}>
+      <McpAggregateCardBody
+        aggregation={aggregation}
+        callbacks={callbacks}
+        updating={updating}
+        now={now}
+      />
+      <CardMeta title={`${checked ? status.label : '停用'} · ${checkText}`}>
         <StatusChip
           tone={
-            aggregation.enabled
+            checked
               ? status.tone === 'ok'
                 ? 'success'
                 : status.tone === 'error'
@@ -253,7 +307,7 @@ export function AggregationCard({
               : 'neutral'
           }
         >
-          {status.label}
+          {checked ? status.label : '停用'}
         </StatusChip>
         <span className="truncate">{checkText}</span>
       </CardMeta>

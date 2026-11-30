@@ -9,6 +9,7 @@ import {
 } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/lib/errors';
+import { copyText } from '@/lib/copy';
 import SubscriptionEditorPage from './subscription-editor-page';
 
 const apiMocks = vi.hoisted(() => ({
@@ -18,6 +19,7 @@ const apiMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
+vi.mock('@/lib/copy', () => ({ copyText: vi.fn() }));
 vi.mock('@/lib/toast', () => ({
   toast: { success: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn() },
 }));
@@ -87,6 +89,7 @@ beforeEach(() => {
   apiMocks.subscription.mockResolvedValue({ subscription: detail });
   apiMocks.updateSubscription.mockResolvedValue({ subscription: detail });
   apiMocks.createSubscription.mockResolvedValue({ subscription: { name: 'new-sub' } });
+  vi.mocked(copyText).mockResolvedValue({ ok: true });
 });
 
 describe('代理订阅编辑独立页', () => {
@@ -129,7 +132,7 @@ describe('代理订阅编辑页保存', () => {
       displayName: '新名称',
     });
     await waitFor(() => expect(router.state.location.pathname).toBe('/subscriptions'));
-    expect(screen.getByTestId('subscriptions-list')).toBeInTheDocument();
+    expect(await screen.findByTestId('subscriptions-list')).toBeInTheDocument();
   });
 
   it('创建保存后回到订阅列表，内部标识随机且名称来自用户输入', async () => {
@@ -186,9 +189,14 @@ describe('代理订阅编辑页守卫与错误态', () => {
     await user.click(screen.getByRole('button', { name: '返回代理订阅' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/subscriptions'));
   });
+});
 
-  it('创建返回一次性链接时留在页面展示，不打开 Sheet', async () => {
+describe('代理订阅编辑页一次性链接保存', () => {
+  it('创建返回一次性链接后留在编辑页并收敛为编辑地址，不自动弹确认', async () => {
     const user = userEvent.setup();
+    apiMocks.subscription.mockImplementation(async (name: string) => ({
+      subscription: { ...detail, name, displayName: 'new-sub' },
+    }));
     apiMocks.createSubscription.mockResolvedValue({
       subscription: { name: 'new-sub' },
       oneTimeLink: 'https://deck.example.com/sub/new-sub?token=one-time',
@@ -200,7 +208,15 @@ describe('代理订阅编辑页守卫与错误态', () => {
     await user.type(screen.getByLabelText(/订阅地址/), 'https://example.com/sub');
     await user.click(screen.getByTestId('action-save-subscription'));
     expect(await screen.findByText('一次性订阅链接')).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe('/subscriptions/new');
+    await waitFor(() => expect(router.state.location.pathname).toBe('/subscriptions/new-sub'));
+    expect(await screen.findByRole('heading', { name: '编辑代理订阅' })).toBeInTheDocument();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(
+      screen.getByText('仅显示一次，关闭后无法再次查看，请立即复制保存。'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText('包含访问密钥，关闭后不再显示；请立即复制。'),
+    ).not.toBeInTheDocument();
     expect(screen.queryByTestId('sheet-subscription')).toBeNull();
   });
 });
@@ -257,8 +273,11 @@ describe('代理订阅编辑页返回', () => {
 });
 
 describe('代理订阅编辑页一次性链接返回守卫', () => {
-  it('一次性链接未复制时点返回：先出现一次性链接警告，确认后才离开', async () => {
+  async function saveNewWithOneTimeLink() {
     const user = userEvent.setup();
+    apiMocks.subscription.mockImplementation(async (name: string) => ({
+      subscription: { ...detail, name, displayName: 'new-sub' },
+    }));
     apiMocks.createSubscription.mockResolvedValue({
       subscription: { name: 'new-sub' },
       oneTimeLink: 'https://deck.example.com/sub/new-sub?token=one-time',
@@ -269,19 +288,42 @@ describe('代理订阅编辑页一次性链接返回守卫', () => {
     await user.click(screen.getByRole('tab', { name: '来源' }));
     await user.type(screen.getByLabelText(/订阅地址/), 'https://example.com/sub');
     await user.click(screen.getByTestId('action-save-subscription'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/subscriptions/new-sub'));
     expect(await screen.findByText('一次性订阅链接')).toBeInTheDocument();
+    return { router, user };
+  }
 
-    // 保存后分区 URL 收敛触发的内部导航也会被一次性链接守卫拦下；先选择留下，再单独验证返回按钮。
-    const autoGuard = await screen.findByRole('alertdialog');
-    expect(autoGuard.textContent).toContain('一次性链接尚未复制，确定离开？');
-    await user.click(within(autoGuard).getByRole('button', { name: '取消' }));
-    expect(router.state.location.pathname).toBe('/subscriptions/new');
-
+  it('未复制点返回：弹一次性链接警告，「留下」留在编辑页，链接仍在', async () => {
+    const { router, user } = await saveNewWithOneTimeLink();
     await user.click(screen.getByTestId('action-back'));
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog.textContent).toContain('一次性链接尚未复制，确定离开？');
-    expect(router.state.location.pathname).toBe('/subscriptions/new');
-    await user.click(within(dialog).getByRole('button', { name: '仍然离开' }));
+    expect(dialog.textContent).toContain(
+      '离开后链接会从内存清除，无法再次查看；未保存的修改也会丢失。',
+    );
+    const stay = within(dialog).getByRole('button', { name: '留下' });
+    expect(stay).toHaveFocus();
+    await user.click(stay);
+    expect(router.state.location.pathname).toBe('/subscriptions/new-sub');
+    expect(screen.getByText('一次性订阅链接')).toBeInTheDocument();
+  });
+
+  it('未复制点返回后选「离开」回列表', async () => {
+    const { router, user } = await saveNewWithOneTimeLink();
+    await user.click(screen.getByTestId('action-back'));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: '离开' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/subscriptions'));
+    expect(await screen.findByTestId('subscriptions-list')).toBeInTheDocument();
+  });
+
+  it('复制后点返回：不弹确认，直接回列表', async () => {
+    const { router, user } = await saveNewWithOneTimeLink();
+    await user.click(screen.getByRole('button', { name: '复制链接' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '已复制' })).toBeInTheDocument());
+    await user.click(screen.getByTestId('action-back'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/subscriptions'));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(await screen.findByTestId('subscriptions-list')).toBeInTheDocument();
   });
 });

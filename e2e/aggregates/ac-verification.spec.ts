@@ -506,8 +506,8 @@ test('T3（P1）长文本下标签/受保护/状态可见，头部标签行固�
   const card = page.getByTestId(cardTestId('rulesProxy'));
   await expect(card.getByText('规则', { exact: true })).toBeVisible();
   await expect(card.getByText('受保护', { exact: true })).toBeVisible();
-  // 缓存状态与更新时间合并进同一行元信息，用包含断言。
-  await expect(card.locator('.sd-card-meta')).toContainText('暂无缓存');
+  // 状态行不再有缓存文案，启用聚合只显示「更新于 …」。
+  await expect(card.locator('.sd-card-meta')).toContainText('更新于');
   const tagRow = card.locator(':scope > div').first();
   const tagHeight = await tagRow.evaluate((element) => element.getBoundingClientRect().height);
   console.log(`R6V-METRIC T3-390 tagRowHeight=${tagHeight.toFixed(1)}`);

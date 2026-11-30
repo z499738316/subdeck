@@ -1,12 +1,14 @@
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { UpstreamKeyItem } from './types';
+import { ApiError } from '@/lib/errors';
+import type { UpstreamKeyItem, UpstreamKeyTestResult } from './types';
 
 const apiMocks = vi.hoisted(() => ({
   addResourceUpstreamKey: vi.fn(),
   updateResourceUpstreamKey: vi.fn(),
   deleteResourceUpstreamKey: vi.fn(),
   reorderResourceUpstreamKeys: vi.fn(),
+  testResourceUpstreamKey: vi.fn(),
 }));
 
 const toastMocks = vi.hoisted(() => ({
@@ -37,8 +39,8 @@ function key(partial: Partial<UpstreamKeyItem> = {}): UpstreamKeyItem {
   };
 }
 
-function renderMutations(refetch = vi.fn()) {
-  return renderHook(() => useUpstreamKeyMutations(2, refetch));
+function renderMutations(refetch = vi.fn(), onTestPassed?: (item: UpstreamKeyItem) => void) {
+  return renderHook(() => useUpstreamKeyMutations(2, refetch, onTestPassed));
 }
 
 beforeEach(() => {
@@ -46,12 +48,20 @@ beforeEach(() => {
   apiMocks.updateResourceUpstreamKey.mockReset();
   apiMocks.deleteResourceUpstreamKey.mockReset();
   apiMocks.reorderResourceUpstreamKeys.mockReset();
+  apiMocks.testResourceUpstreamKey.mockReset();
   toastMocks.success.mockReset();
   toastMocks.error.mockReset();
   apiMocks.addResourceUpstreamKey.mockResolvedValue({ keys: [] });
   apiMocks.updateResourceUpstreamKey.mockResolvedValue({ keys: [] });
   apiMocks.deleteResourceUpstreamKey.mockResolvedValue({ deleted: true });
   apiMocks.reorderResourceUpstreamKeys.mockResolvedValue({ keys: [] });
+  apiMocks.testResourceUpstreamKey.mockResolvedValue({
+    ok: true,
+    latencyMs: 12,
+    status: 200,
+    errorKind: '',
+    key: null,
+  });
 });
 
 describe('useUpstreamKeyMutations · 有序列表', () => {
@@ -140,6 +150,93 @@ describe('useUpstreamKeyMutations · 启停与排序', () => {
     expect(ok).toBe(false);
     await waitFor(() => expect(result.current.actionError).toContain('排序失败'));
     expect(refetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('useUpstreamKeyMutations · 单密钥测试通过', () => {
+  it('通过时回调最新密钥并刷新列表，只发一次请求', async () => {
+    const tested = key({ id: 11, cooling: false, cooldownUntil: '', failureCount: 0 });
+    apiMocks.testResourceUpstreamKey.mockResolvedValueOnce({
+      ok: true,
+      latencyMs: 87,
+      status: 200,
+      errorKind: '',
+      key: tested,
+    });
+    const refetch = vi.fn();
+    const onTestPassed = vi.fn();
+    const { result } = renderMutations(refetch, onTestPassed);
+    let response: UpstreamKeyTestResult | null = null;
+    await act(async () => {
+      response = await result.current.testKey(key({ cooling: true, failureCount: 3 }));
+    });
+    expect(apiMocks.testResourceUpstreamKey).toHaveBeenCalledTimes(1);
+    expect(apiMocks.testResourceUpstreamKey).toHaveBeenCalledWith(2, 11);
+    expect(response).toMatchObject({ ok: true, latencyMs: 87, status: 200, errorKind: '' });
+    expect(onTestPassed).toHaveBeenCalledWith(tested);
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('通过但响应缺少 key 时用本地行解除冷却', async () => {
+    const onTestPassed = vi.fn();
+    const { result } = renderMutations(vi.fn(), onTestPassed);
+    await act(async () => {
+      await result.current.testKey(
+        key({ cooling: true, cooldownUntil: '2026-01-01T00:00:00.000Z', failureCount: 2 }),
+      );
+    });
+    expect(onTestPassed).toHaveBeenCalledWith(
+      expect.objectContaining({ cooling: false, cooldownUntil: '', failureCount: 0 }),
+    );
+  });
+});
+
+describe('useUpstreamKeyMutations · 单密钥测试失败', () => {
+  it('业务失败返回状态码，不改密钥状态也不刷新', async () => {
+    apiMocks.testResourceUpstreamKey.mockResolvedValueOnce({
+      ok: false,
+      latencyMs: 5,
+      status: 429,
+      errorKind: 'http_4xx',
+      key: null,
+    });
+    const refetch = vi.fn();
+    const onTestPassed = vi.fn();
+    const { result } = renderMutations(refetch, onTestPassed);
+    let response: UpstreamKeyTestResult | null = null;
+    await act(async () => {
+      response = await result.current.testKey(key());
+    });
+    expect(response).toMatchObject({ ok: false, status: 429, errorKind: 'http_4xx' });
+    expect(onTestPassed).not.toHaveBeenCalled();
+    expect(refetch).not.toHaveBeenCalled();
+  });
+
+  it('请求超时/网络失败映射到固定类别', async () => {
+    apiMocks.testResourceUpstreamKey.mockRejectedValueOnce(new ApiError('请求超时', 408));
+    const { result } = renderMutations();
+    await act(async () => {
+      const response = await result.current.testKey(key());
+      expect(response).toMatchObject({ ok: false, status: 0, errorKind: 'timeout' });
+    });
+
+    apiMocks.testResourceUpstreamKey.mockRejectedValueOnce(new ApiError('网络连接失败', 0));
+    await act(async () => {
+      const response = await result.current.testKey(key());
+      expect(response).toMatchObject({ ok: false, status: 0, errorKind: 'network' });
+    });
+  });
+
+  it('接口 401/409 等错误回状态码，不触发变更提示', async () => {
+    apiMocks.testResourceUpstreamKey.mockRejectedValueOnce(new ApiError('未登录', 401));
+    const refetch = vi.fn();
+    const { result } = renderMutations(refetch);
+    await act(async () => {
+      const response = await result.current.testKey(key());
+      expect(response).toMatchObject({ ok: false, status: 401, errorKind: '' });
+    });
+    expect(refetch).not.toHaveBeenCalled();
+    expect(toastMocks.error).not.toHaveBeenCalled();
   });
 });
 

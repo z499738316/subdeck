@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import { RadioTower } from 'lucide-react';
 import type { JsonObject } from '@/lib/api-types';
 import { ApiError } from '@/lib/errors';
@@ -8,6 +8,7 @@ import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { DirtyGuardDialog } from '@/components/common/dirty-guard-dialog';
 import { IconPod } from '@/components/common/icon-pod';
 import { useDirtyGuard, type DirtyGuard } from '@/hooks/use-dirty-guard';
+import { stashOneTimeLink } from '@/components/subscription-editor/one-time-link-store';
 import {
   ResourceEditorHeader,
   type ResourceEditorSaveState,
@@ -27,6 +28,7 @@ import {
 import {
   SubscriptionEditorDialogs,
   useSubscriptionEditor,
+  type SubscriptionEditorState,
 } from '@/components/subscription-editor/use-subscription-editor';
 import {
   SubscriptionEditorBadges,
@@ -116,7 +118,8 @@ function LeaveDialogs({ guard, oneTimeLink }: { guard: DirtyGuard; oneTimeLink: 
         title="一次性链接尚未复制，确定离开？"
         description="离开后链接会从内存清除，无法再次查看；未保存的修改也会丢失。"
         tone="danger"
-        confirmLabel="仍然离开"
+        cancelLabel="留下"
+        confirmLabel="离开"
         onConfirm={guard.discard}
       />
     );
@@ -146,32 +149,71 @@ function subscriptionErrorView(
   );
 }
 
-function SubscriptionEditorScreen({ summary }: { summary: SubscriptionSummary | null }) {
+/** 新建返回一次性链接时记录目标编辑名称；保存回调由订阅编辑器调用。 */
+function useCreatedSubscriptionNavigation(summary: SubscriptionSummary | null) {
+  const [pendingEditName, setPendingEditName] = useState<string | null>(null);
+  const onSaved = (detail: JsonObject, oneTimeLink: string) => {
+    if (summary || !oneTimeLink) return;
+    const name = String(detail.name ?? '').trim();
+    if (name) setPendingEditName(name);
+  };
+  const clearPendingEdit = useCallback(() => setPendingEditName(null), []);
+  return { pendingEditName, onSaved, clearPendingEdit };
+}
+
+/** 保存后把 /subscriptions/new 收敛为 /subscriptions/:name（replace），刷新后仍是编辑态。 */
+function useCreatedSubscriptionEditPath(
+  pendingEditName: string | null,
+  oneTimeLink: string,
+  clearPendingEdit: () => void,
+) {
   const navigate = useNavigate();
+  const location = useLocation();
+  useEffect(() => {
+    if (!pendingEditName || !oneTimeLink) return;
+    stashOneTimeLink(pendingEditName, oneTimeLink);
+    clearPendingEdit();
+    navigate(`/subscriptions/${encodeURIComponent(pendingEditName)}`, {
+      replace: true,
+      state: location.state,
+    });
+  }, [pendingEditName, oneTimeLink, navigate, location.state, clearPendingEdit]);
+}
+
+/** 守卫：未保存修改，或一次性链接尚未复制（新建页保存前的内部跳转除外）。 */
+function useSubscriptionScreenGuard(editor: SubscriptionEditorState, isNew: boolean) {
+  return useDirtyGuard(
+    editor.state.dirty || (Boolean(editor.oneTimeLink) && !editor.oneTimeCopied && !isNew),
+  );
+}
+
+function SubscriptionEditorScreen({ summary }: { summary: SubscriptionSummary | null }) {
   const [leaveSignal, setLeaveSignal] = useState(false);
+  const { pendingEditName, onSaved, clearPendingEdit } = useCreatedSubscriptionNavigation(summary);
   const back = useEditorBack('/subscriptions');
   // 返回/错误态返回：有来路 POP 回来时列表；无来路回订阅列表（返回按钮由 Link 的静态 href 承担）。
   const backToList = back.go;
   // 保存成功离开：仍用 REPLACE，编辑页不留在历史里。
+  const navigate = useNavigate();
   const leaveAfterSave = () => navigate('/subscriptions', { replace: true });
+  const isNew = summary === null;
   const editor = useSubscriptionEditor(
     true,
     (open) => {
       if (!open) setLeaveSignal(true);
     },
     summary,
-    () => undefined,
+    onSaved,
   );
   const [activeSection, changeSection] = useEditorSection(
     SUBSCRIPTION_SECTIONS,
     'basic',
     editor.state.dirty,
   );
-  const guard = useDirtyGuard(editor.state.dirty || Boolean(editor.oneTimeLink));
-  const { dirty } = editor.state;
-  const isNew = summary === null;
-  useLeaveToListOnSave(leaveSignal, dirty, leaveAfterSave);
-
+  // 新建一次性链接保存后，先把 URL 收成编辑地址；此时尚未复制，守卫不拦这次内部导航。
+  const guard = useSubscriptionScreenGuard(editor, isNew);
+  useLeaveToListOnSave(leaveSignal, editor.state.dirty, leaveAfterSave);
+  useCreatedSubscriptionEditPath(pendingEditName, editor.oneTimeLink, clearPendingEdit);
   const errorView = subscriptionErrorView(editor, summary, backToList);
   if (errorView) return errorView;
 
@@ -186,7 +228,7 @@ function SubscriptionEditorScreen({ summary }: { summary: SubscriptionSummary | 
             editor={editor}
             isNew={isNew}
             enabled={enabled}
-            saveState={subscriptionSaveState(editor.saving, dirty, isNew)}
+            saveState={subscriptionSaveState(editor.saving, editor.state.dirty, isNew)}
           />
         }
         messages={subscriptionMessages(editor)}

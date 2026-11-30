@@ -58,6 +58,11 @@ export const resourcesApi = {
     }),
   deleteResourceUpstreamKey: (id: number | string, keyId: number | string) =>
     request<JsonObject>(`/api/resources/${id}/ai-upstream-keys/${keyId}`, { method: 'DELETE' }),
+  testResourceUpstreamKey: (id: number | string, keyId: number | string, input?: JsonObject) =>
+    request<JsonObject>(`/api/resources/${id}/ai-upstream-keys/${keyId}/test`, {
+      method: 'POST',
+      body: input,
+    }),
   testAiResource: (input: JsonObject, signal?: AbortSignal) =>
     request<JsonObject>('/api/ai/models/test', { method: 'POST', body: input, signal }),
   fetchAiModels: (input: JsonObject, signal?: AbortSignal) =>

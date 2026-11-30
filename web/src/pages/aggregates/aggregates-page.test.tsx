@@ -104,6 +104,7 @@ function normalItems(): Aggregate[] {
       enabled: false,
       stats: {},
       cachedBytes: 0,
+      expiresAt: '2026-11-01T00:00:00Z',
       publicPath: '/rules/demo-b',
       subscriptions: [],
     }),
@@ -123,6 +124,7 @@ function mcpItems(): McpAggregation[] {
       toolCount: 0,
       tokenCount: 0,
       activeTokenCount: 0,
+      expiresAt: '2026-11-02T00:00:00Z',
       health: { status: 'idle', lastCheckAt: '', lastError: '' },
     }),
   ];
@@ -311,7 +313,7 @@ describe('聚合列表页页头与工具条', () => {
     expect(screen.queryByText('公开链接与访问密钥在此创建。')).toBeNull();
 
     const toolbar = screen.getByRole('toolbar', { name: '聚合筛选与统计' });
-    for (const label of ['聚合总数', '已发布', '受保护', '有缓存']) {
+    for (const label of ['聚合总数', '已发布', '受保护', '已到期']) {
       expect(within(toolbar).getByText(label)).toBeInTheDocument();
     }
     expect(within(toolbar).getByTestId('filter-ai')).toHaveTextContent('AI 聚合');
@@ -536,26 +538,39 @@ describe('聚合列表页 MCP 删除确认', () => {
 });
 
 describe('聚合列表页统计口径', () => {
-  it('counts MCP tokens as protected and keeps cached on normal aggregates', async () => {
+  it('counts 已到期 across normal and MCP by expiresAt without waiting for enabled rewrite', async () => {
     renderPage();
     await screen.findByTestId('card-mcp-201');
     expect(statValue('聚合总数')).toBe('4');
     expect(statValue('已发布')).toBe('2');
     expect(statValue('受保护')).toBe('2');
-    expect(statValue('有缓存')).toBe('1');
+    // 102（普通）与 202（MCP）都已到期：一处停用、一处后台尚未改写 enabled 也计入。
+    expect(statValue('已到期')).toBe('2');
+    expect(screen.getByTestId('page-aggregates').textContent).not.toContain('有缓存');
     expect(screen.getByTestId('page-aggregates').querySelectorAll('.sd-scene-pill')).toHaveLength(
       0,
     );
   });
 
-  it('drops MCP protected count when no MCP token is active', async () => {
+  it('counts an expired but still-enabled aggregate and drops MCP protected count', async () => {
+    apiMocks.aggregates.mockResolvedValue(
+      aggregatesPayload([
+        aggregate({ id: 101, expiresAt: '2026-11-03T00:00:00Z' }),
+        ...normalItems().slice(1),
+      ]),
+    );
     apiMocks.mcpAggregations.mockResolvedValue(
       mcpPayload(mcpItems().map((item) => ({ ...item, activeTokenCount: 0 }))),
     );
     renderPage();
     await screen.findByTestId('card-mcp-201');
     expect(statValue('受保护')).toBe('1');
-    expect(statValue('有缓存')).toBe('1');
+    expect(statValue('已到期')).toBe('3');
+    // 已过期但 enabled=true：卡片第一行显示到期停止，开关按关渲染。
+    const card = screen.getByTestId('card-substore-101');
+    expect(within(card).getByTestId('card-expiry-101').textContent).toBe('到期停止');
+    expect(within(card).getByRole('switch')).not.toBeChecked();
+    expect(card.textContent).toContain('停用');
   });
 });
 

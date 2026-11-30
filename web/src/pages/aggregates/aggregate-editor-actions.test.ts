@@ -188,6 +188,67 @@ describe('saveAggregateEditor 文件聚合校验', () => {
   });
 });
 
+describe('saveAggregateEditor 有效期（AC-01 / AC-05 / AC-06）', () => {
+  const DAY = 86_400_000;
+
+  it('默认永久提交 null；不改有效期再次保存时原样提交，不顺延', async () => {
+    mocks.updateAggregate.mockResolvedValue({ aggregate: aggregate() });
+    await saveAggregateEditor(saveOptions(createAggregateForm(aggregate()), aggregate()));
+    expect((mocks.updateAggregate.mock.calls[0][1] as JsonObject).expiresAt).toBeNull();
+
+    const existing = aggregate({ expiresAt: '2026-12-30T15:59:59.999Z' });
+    mocks.updateAggregate.mockClear();
+    mocks.updateAggregate.mockResolvedValue({ aggregate: existing });
+    await saveAggregateEditor(saveOptions(createAggregateForm(existing), existing));
+    expect((mocks.updateAggregate.mock.calls[0][1] as JsonObject).expiresAt).toBe(
+      '2026-12-30T15:59:59.999Z',
+    );
+  });
+
+  it('快捷天数按保存时刻 + N 天计算绝对 ISO', async () => {
+    mocks.updateAggregate.mockResolvedValue({ aggregate: aggregate() });
+    const form = createAggregateForm(aggregate());
+    form.expiry = { preset: '30', date: '' };
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-30T10:00:00.000Z'));
+    await saveAggregateEditor(saveOptions(form, aggregate()));
+    vi.useRealTimers();
+    expect((mocks.updateAggregate.mock.calls[0][1] as JsonObject).expiresAt).toBe(
+      new Date(Date.parse('2026-11-30T10:00:00.000Z') + 30 * DAY).toISOString(),
+    );
+  });
+
+  it('自定义但日期为空被本地校验拦截且不发请求', async () => {
+    const form = createAggregateForm(aggregate());
+    form.expiry = { preset: 'custom', date: '' };
+    const options = saveOptions(form, aggregate());
+    await saveAggregateEditor(options);
+    expect(options.setErrors).toHaveBeenCalledWith(expect.arrayContaining(['请选择到期日期']));
+    expect(mocks.updateAggregate).not.toHaveBeenCalled();
+  });
+
+  it('已到期聚合保存后仍停用：把服务端 warnings 交给 onSaved，不自动打开发布开关', async () => {
+    const existing = aggregate({ expiresAt: '2026-11-01T00:00:00Z', enabled: false });
+    const form = createAggregateForm(existing);
+    form.expiry = { preset: '30', date: '' };
+    form.enabled = true;
+    const onSaved = vi.fn();
+    mocks.updateAggregate.mockResolvedValue({
+      aggregate: { ...existing, enabled: false },
+      warnings: ['有效期已过，请先续期'],
+    });
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-30T10:00:00.000Z'));
+    await saveAggregateEditor(saveOptions(form, existing, { onSaved }));
+    vi.useRealTimers();
+    const payload = mocks.updateAggregate.mock.calls[0][1] as JsonObject;
+    expect(payload.enabled).toBe(true);
+    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }), [
+      '有效期已过，请先续期',
+    ]);
+  });
+});
+
 describe('saveAggregateEditor AI 聚合校验', () => {
   function aiForm() {
     const form = createAggregateForm(null, 'ai');
