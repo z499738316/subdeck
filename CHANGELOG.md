@@ -12,43 +12,36 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
-### 未发布
+### 2.6.7（2026-12-01）
 
-AI-2-1 网关日志：豁免 `/api/hello` 连接预热探测且不计入统计。纯代码改动，无表结构、索引与数据迁移，无新增运行时依赖；版本号随合班发版确定。
+AI 网关日志两项合班：豁免 `/api/hello` 连接预热探测且不计入统计（AI-2-1）；AI 调用记录补全，访问日志 detail 带上游密钥标识、候选序号与上游请求次数，详情面板按调用链展示（AI-2-2）。纯代码改动，无表结构、索引与数据迁移，无新增运行时依赖；公开链接、公开 API 路径与 AI 网关协议不变。统计口径、访问日志 detail 字段与详情面板展示有不兼容变化，见下方清单。
 
 - **网关探测豁免**：`HEAD` / `GET /cc/<slug>/api/hello`（含尾斜杠写法）不带任何凭据时跳过鉴权直接回 200（HEAD 无响应体，GET 返回 `{"ok":true}`），只代表地址可达，不代表密钥有效；带了凭据照常校验（错误 401 + `WWW-Authenticate: Bearer`，正确 200）。聚合不存在、停用、已到期、无访问密钥仍是 404；其它方法（不带密钥 401，带密钥 404）与其它路径的鉴权结果不变。探测不触达上游、不读预算、不写 AI 用量、不触发失败通知，访问日志照记。
 - **统计排除探测行**：AI 消耗（总计、渠道 + 模型明细、按模型、趋势）、流量统计（总览、趋势、按类型、热门目标、按变体，含 MCP「访问日志摘要」）与「客户端接入」页的请求数、最近访问、最近状态、目标类型统一排除 `kind = 'ai' AND variant = '/api/hello'` 的行；按路径排除、不看状态，历史 401 探测行一并从统计消失。访问日志列表与 AI 助手日志诊断仍能查到探测行。
-
-不兼容变更（旧 → 新）：
-
-1. `HEAD` / `GET /cc/<slug>/api/hello` 不带凭据（含尾斜杠写法）：401 → 200。
-2. 同一路径带正确的聚合访问密钥：404 → 200，响应相同。
-3. AI 消耗和流量统计（含 MCP「访问日志摘要」）包含探测行、历史 401 计入调用数和失败数 → 不包含，历史数字相应变小；访问日志原样保留。
-4. 「客户端接入」页的请求数、最近访问、最近状态、目标类型和合计包含探测行 → 不包含；只发过探测、没有业务请求的客户端不再出现在列表。
-5. 文档写「所有 `/cc/` 端点都需要有效的聚合访问密钥」 → 写明探活例外，并说明 200 不代表密钥有效。
-
-AI-2-2 网关日志：AI 调用记录补全。纯代码改动，无表结构、索引与数据迁移，无新增运行时依赖；版本号随合班发版确定。
-
 - **密钥标识进日志**：对话（messages / chat/completions / responses）、非对话（embeddings 等）与 count_tokens 三个入口在每次真正向上游发请求前记录本次密钥的 `{ id, name }`，落库取最后一次尝试。新产生的 AI 行 `detail` 带 `upstream_key_id`（`ai_upstream_keys.id`；上游「不需要鉴权」记 0）与 `upstream_key_name`（删除控制字符、去首尾空白、按码点截 60；id=0 时不写）。只记 ID 与名称，绝不记密钥内容、打码值、`key_cipher`、Authorization 或上游地址；`keyEntries` 条目补 `name`，`key` / `mask` 不进入观测回调。
 - **候选与次数**：非 499 的 AI 行在至少发出过 1 次上游请求时另带 `candidate_index`（最后被发出的候选序号，1 起）与 `upstream_attempts`（实际发出的上游请求数，含换密钥与 thinking 重试），数据源是 `abort-tracker.js` 的内存状态，在 `finalizeLogContext` 落库；未触达上游的行不写。499 行落库的 `abort_*` 四键键名和值逐字节不变，不写 `candidate_index` / `upstream_attempts`，但发出过上游请求的 499 行同样带 `upstream_key_id` / `upstream_key_name`。
-- **详情面板 AI 区**：按「AI 聚合 → 聚合模式 → 请求模型 → AI 模型 → 实际模型 → 命中候选 → 上游密钥」展示调用链；通用「目标」行对 AI 行原地改名「AI 聚合」；「渠道」行改为「AI 模型」（资源名 · slug，缺资源名不显示、不回退模型名）；`client_model`、`mode`、`priority`、`weight`、`target_type` 与四个 `abort_*` 键不再以原键回显；499 行以「中断阶段」「上游状态」中文行显示 `abort_stage` / `abort_upstream_status`；「首字时间」「Tokens」缺数据不显示；T1 探测行显示「请求类型：连接预热探测」且不显示 AI 模型 / 实际模型 / 上游密钥 / 命中候选等调用链行。
+- **详情面板 AI 区**：按「AI 聚合 → 聚合模式 → 请求模型 → AI 模型 → 实际模型 → 命中候选 → 上游密钥」展示调用链；通用「目标」行对 AI 行原地改名「AI 聚合」；「渠道」行改为「AI 模型」（资源名 · slug，缺资源名不显示、不回退模型名）；`client_model`、`mode`、`priority`、`weight`、`target_type` 与四个 `abort_*` 键不再以原键回显；499 行以「中断阶段」「上游状态」中文行显示 `abort_stage` / `abort_upstream_status`；「首字时间」「Tokens」缺数据不显示；探测行显示「请求类型：连接预热探测」且不显示 AI 模型 / 实际模型 / 上游密钥 / 命中候选等调用链行。
 - **安全与观测**：观测回调只收 `{ id, name }`；回调抛错由 tracker 吸收，三个入口都不影响网关响应与状态码；网关请求不写操作日志（审计增量 0）；访问日志 detail 与 AI 报错通知 0 命中假密钥、打码值、密文、Authorization 与上游 URL，通知不带新字段。资源配置审计按既有口径记录脱敏后的 `baseUrl`（仅管理员可见），不属于本任务新增。
 - **顺带小项**：探测 200 响应补 `Cache-Control: no-store`（与同路径 404 分支对齐）；`docs/architecture.md` 端点摘要写 `/cc/<slug>/api/hello`；`AGENTS.md` 代码规范版本号订正为 `docs/coding-standards.md` 的实际版本 v3.3；「探测前后预算已用额度不变」补正式测试断言。
-- **文档与测试**：`docs/usage.md` 补 4 个新键、「最后一次尝试」口径、不记密钥内容与 499 排障说明；`docs/ai-model-types.md` 同步 AI 网关日志字段；新增密钥日志集成测试、落库收尾单测、生产抽样脱敏夹具、详情面板 5 种情形与观测回调抛错测试。
-
-不兼容变更（旧 → 新）：
-
-1. AI 访问日志 detail 没有密钥标识、候选序号、上游请求次数 → 触达上游的新行（含 499）带 `upstream_key_id`、`upstream_key_name`（id>0 且名称非空时）；非 499 行另带 `candidate_index`、`upstream_attempts`；499 行落库的 `abort_*` 四键不变。
-2. 详情面板上游资源叫「渠道」，不带 slug；缺资源名时回退显示模型名 → 叫「AI 模型」，显示「资源名 · slug」；缺资源名时不显示该行，不回退。
-3. `client_model`、`mode`、`priority`、`weight`、`target_type` 以英文原键显示 → 归入「请求模型」「聚合模式」「命中候选」；`target_type` 不再显示；旧的非 499 行没有候选序号时 `priority` / `weight` 也不再单独显示。
-4. 详情面板没有「聚合模式」「请求模型」「命中候选」「上游密钥」行 → 有，按数据条件显示；499 行用 `abort_candidate_index` / `abort_upstream_attempts` 回退显示「命中候选」，带 `upstream_key_*` 的 499 行显示「上游密钥」。
-5. 499 行的 `abort_candidate_index` / `abort_upstream_attempts` 以原键显示 → 归入「命中候选」行，不再以原键显示。
-6. 499 行的 `abort_stage` / `abort_upstream_status` 以原键回显 → 以中文行「中断阶段」「上游状态」显示，不再以原键显示；两行是 499 行的附加行，不计入 7 行，位置在「上游请求 ID」之后、「用量来源」之前。
-7. 「首字时间」「Tokens」行无条件显示，缺数据显示 `—` → 在 AI 区内缺数据不显示；有数据照常显示；通用行的 `—` 不变。
-8. 探测行没有标注 → 「请求类型：连接预热探测」；不显示 AI 模型 / 实际模型 / 上游密钥。
-9. AI 行的通用「目标」行标签 → 改为「AI 聚合」：通用「目标」行对 AI 行原地改名，内容、位置、`—` 兜底不变；非 AI 行仍是「目标」。
-10. 探测 200 响应没有 `Cache-Control` → 带 `Cache-Control: no-store`。
-11. `AGENTS.md` 代码规范版本号写 v3.1；`docs/architecture.md` 端点摘要写 `/api/hello` → 版本号与 `docs/coding-standards.md` 实际版本一致（当前 v3.3）；端点摘要写 `/cc/<slug>/api/hello`。
+- **文档与测试**：`docs/usage.md` 的 `/cc/` 鉴权说明写明连接预热探测例外（200 不代表密钥有效），并补 4 个新键、「最后一次尝试」口径、不记密钥内容与 499 排障说明；`docs/ai-model-types.md` 同步 AI 网关日志字段；新增探测豁免集成测试（`test/ai-gateway-probe.test.js`）与统计特征测试（`test/access-log-probe-stats.test.js`），以及密钥日志集成测试、落库收尾单测、生产抽样脱敏夹具、详情面板 5 种情形与观测回调抛错测试。
+- **不兼容变更（旧 → 新）**：
+  1. `HEAD` / `GET /cc/<slug>/api/hello` 不带凭据（含尾斜杠写法）：401 → 200。
+  2. 同一路径带正确的聚合访问密钥：404 → 200，响应相同。
+  3. AI 消耗和流量统计（含 MCP「访问日志摘要」）包含探测行、历史 401 计入调用数和失败数 → 不包含，历史数字相应变小；访问日志原样保留。
+  4. 「客户端接入」页的请求数、最近访问、最近状态、目标类型和合计包含探测行 → 不包含；只发过探测、没有业务请求的客户端不再出现在列表。
+  5. 文档写「所有 `/cc/` 端点都需要有效的聚合访问密钥」 → 写明探活例外，并说明 200 不代表密钥有效。
+  6. AI 访问日志 detail 没有密钥标识、候选序号、上游请求次数 → 触达上游的新行（含 499）带 `upstream_key_id`、`upstream_key_name`（id>0 且名称非空时）；非 499 行另带 `candidate_index`、`upstream_attempts`；499 行落库的 `abort_*` 四键不变。
+  7. 详情面板上游资源叫「渠道」，不带 slug；缺资源名时回退显示模型名 → 叫「AI 模型」，显示「资源名 · slug」；缺资源名时不显示该行，不回退。
+  8. `client_model`、`mode`、`priority`、`weight`、`target_type` 以英文原键显示 → 归入「请求模型」「聚合模式」「命中候选」；`target_type` 不再显示；旧的非 499 行没有候选序号时 `priority` / `weight` 也不再单独显示；detail 里的 `key_cipher`、`key_prefix`、`mask`、`upstream_key` 及其余 `upstream_key_*` 变体不再以原键或值回显（后端不写这些键，属防御兜底；`upstream_key_id` / `upstream_key_name` 不受影响，正常显示）。
+  9. 详情面板没有「聚合模式」「请求模型」「命中候选」「上游密钥」行 → 有，按数据条件显示；499 行用 `abort_candidate_index` / `abort_upstream_attempts` 回退显示「命中候选」，带 `upstream_key_*` 的 499 行显示「上游密钥」；「上游密钥」行只在 `upstream_key_id` 为非负 JSON 整数时显示（`0` 显示「不需要鉴权」），`null` / 空串 / 缺失时不显示。
+  10. 499 行的 `abort_candidate_index` / `abort_upstream_attempts` 以原键显示 → 归入「命中候选」行，不再以原键显示。
+  11. 499 行的 `abort_stage` / `abort_upstream_status` 以原键回显 → 以中文行「中断阶段」「上游状态」显示，不再以原键显示；两行是 499 行的附加行，不计入 7 行，位置在「上游请求 ID」之后、「用量来源」之前。
+  12. 「首字时间」「Tokens」行无条件显示，缺数据显示 `—` → 在 AI 区内缺数据不显示；有数据照常显示；通用行的 `—` 不变。
+  13. 探测行没有标注 → 「请求类型：连接预热探测」；不显示 AI 模型 / 实际模型 / 上游密钥。
+  14. AI 行的通用「目标」行标签 → 改为「AI 聚合」：通用「目标」行对 AI 行原地改名，内容、位置、`—` 兜底不变；非 AI 行仍是「目标」。
+  15. 探测 200 响应没有 `Cache-Control` → 带 `Cache-Control: no-store`。
+  16. `AGENTS.md` 代码规范版本号写 v3.1；`docs/architecture.md` 端点摘要写 `/api/hello` → 版本号与 `docs/coding-standards.md` 实际版本一致（当前 v3.3）；端点摘要写 `/cc/<slug>/api/hello`。
+- **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.js` 兜底、README 统一为 2.6.7；`/health` 返回 `{"status":"ok","version":"2.6.7"}`，MCP `serverInfo.version` 同步。
 
 ### 2.6.6 补记（2026-11-30）
 
