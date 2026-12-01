@@ -329,7 +329,9 @@ test('N5 get 经列表查找；各列表方法与删除路径精确', async (t) 
   await listSubscriptions();
   await listSubscriptionDetails();
   await listSubscriptionSummaries();
-  await deleteSubscription(special);
+  // S-33 删除联动返回契约：无引用聚合时计数为 0，字段始终存在。
+  const deleted = await deleteSubscription(special);
+  assert.deepEqual(deleted, { clearedAggregates: 0 });
   const deletion = lastWrite();
   assert.equal(deletion.method, 'DELETE');
   assert.equal(deletion.pathname, `/api/sub/${special}`);

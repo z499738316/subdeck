@@ -1,6 +1,8 @@
 // Sub-Store 订阅 CRUD（S6-6b-1 自 src/substore.js 搬入）。
 import {
+  db,
   deleteSubscriptionAccessToken,
+  deleteSubscriptionContentCacheRows,
   deleteSubscriptionState,
   listSubscriptionStates,
   renameSubscriptionAccessToken,
@@ -8,6 +10,7 @@ import {
   setSubscriptionEnabled as persistSubscriptionEnabled,
 } from '../../../db.js';
 import { HttpError } from '../../../errors.js';
+import { errText, moduleLogger } from '../../../infra/logger.js';
 import { aggregateCollectionName, deleteAggregateCollection } from './collections.js';
 import { DOWNLOAD_TIMEOUT, parseList, request, requestJson, subscriptionNames } from './client.js';
 import { normalizeSubscriptionInput, readName } from './input.js';
@@ -173,7 +176,69 @@ export async function updateSubscription(name, input) {
   };
 }
 
-export async function deleteSubscription(name, { logger } = {}) {
+// 删除联动容错日志口径：与 hidden-links 的 deleteHiddenLinkAggregates 同 module 名。
+const LOG_MODULE = 'substore';
+
+/**
+ * 聚合是否引用被删订阅：与 aggregates 域 aggregateSubscriptionNames 同口径解析
+ * `config.subscriptions` 成员（字符串或 `{name}` 对象、trim；去重对同名判断无影响），
+ * 精确同名匹配，不做子串/前缀。跨模块直引 rows.js 违反 p5 边界，故本地对齐语义；
+ * config 损坏一律按不引用处理。
+ */
+function referencesSubscription(configJson, target) {
+  let config;
+  try {
+    config = JSON.parse(configJson || '{}');
+  } catch {
+    return false;
+  }
+  const raw = Array.isArray(config?.subscriptions) ? config.subscriptions : [];
+  return raw.some((item) => {
+    const member = item && typeof item === 'object' ? String(item.name ?? '') : String(item ?? '');
+    return member.trim() === target;
+  });
+}
+
+/**
+ * 删除联动（S-33 收口）：隐藏链接聚合删除后，清空仍引用被删订阅名的
+ * `kind='substore'` 聚合内容快照，避免已删订阅的节点从旧快照持续回流。
+ * 扫描沿 hidden-links 直查先例；清空能力默认走 db 门面行级删除（即 aggregates
+ * 域 `clearAggregateContentCache` 的实现体——substore core 反向 import aggregates
+ * 门面会新增 import 环），可经参数注入替换（测试故障注入）。逐聚合吞错告警，
+ * 扫描/清空任何失败都不阻断订阅删除；返回成功清空的聚合数（命中且清空调用
+ * 成功即计入，快照行本为 0 也计入）。
+ */
+async function clearReferencedContentSnapshots(name, logger, clearContentCache) {
+  const target = String(name);
+  let rows;
+  try {
+    rows = db.prepare('SELECT id, config FROM aggregates WHERE kind = ?').all('substore');
+  } catch (err) {
+    moduleLogger(LOG_MODULE, logger).warn('扫描引用聚合失败，跳过内容快照联动清空', {
+      error: errText(err),
+    });
+    return 0;
+  }
+  let cleared = 0;
+  for (const row of rows) {
+    if (!referencesSubscription(row.config, target)) continue;
+    try {
+      await clearContentCache(row.id);
+      cleared += 1;
+    } catch (err) {
+      moduleLogger(LOG_MODULE, logger).warn('清空引用聚合内容快照失败', {
+        aggregateId: Number(row.id),
+        error: errText(err),
+      });
+    }
+  }
+  return cleared;
+}
+
+export async function deleteSubscription(
+  name,
+  { logger, clearContentCache = deleteSubscriptionContentCacheRows } = {},
+) {
   const key = readName(name, '订阅名称');
   await requestJson(`/api/sub/${encodeURIComponent(key)}`, { method: 'DELETE' }, '订阅');
   deleteSubscriptionState(key);
@@ -181,6 +246,9 @@ export async function deleteSubscription(name, { logger } = {}) {
   // 留守的集合命名/删除能力以闭包注入，避免私有目录反向 import 门面。
   const cleanup = (aggregateId) => deleteAggregateCollection(aggregateCollectionName(aggregateId));
   await deleteHiddenLinkAggregates(key, logger, cleanup);
+  // 联动收尾：清空仍引用该订阅名的聚合内容快照；失败只告警，不阻断删除。
+  const clearedAggregates = await clearReferencedContentSnapshots(key, logger, clearContentCache);
+  return { clearedAggregates };
 }
 
 /** 停用/启用订阅；停用后该订阅不参与任何聚合输出。 */

@@ -177,8 +177,10 @@ function subscriptionToggleAudit(name, beforeEnabled, afterEnabled, deps) {
 }
 
 function subscriptionDeleteAudit(subscription, options, deps) {
-  const { enabled = true, hasAccessToken = false } = options;
+  const { enabled = true, hasAccessToken = false, clearedAggregates = 0 } = options;
   const { buildAuditDetail, pushSecret } = deps;
+  // 删除联动清空的聚合计数：非有限/负数一律归零，保证字段始终以非负整数落库。
+  const clearedCount = Math.max(0, Math.trunc(Number(clearedAggregates) || 0));
   const state = subscriptionState(subscription, deps);
   const changes = [];
   changes.push({ field: 'name', label: '名称', type: 'text', from: state.name });
@@ -197,6 +199,7 @@ function subscriptionDeleteAudit(subscription, options, deps) {
     snapshot: true,
     changes,
     content: { bytes: state.contentBytes },
+    extra: { clearedAggregates: clearedCount },
   });
 }
 
@@ -211,7 +214,10 @@ export function createSubscriptionAudit(deps) {
     ) => subscriptionUpdateAudit(before, after, { accessTokenChange, accessTokenRequested }, deps),
     subscriptionToggleAudit: (name, before, after) =>
       subscriptionToggleAudit(name, before, after, deps),
-    subscriptionDeleteAudit: (subscription, { enabled = true, hasAccessToken = false } = {}) =>
-      subscriptionDeleteAudit(subscription, { enabled, hasAccessToken }, deps),
+    subscriptionDeleteAudit: (
+      subscription,
+      { enabled = true, hasAccessToken = false, clearedAggregates = 0 } = {},
+    ) =>
+      subscriptionDeleteAudit(subscription, { enabled, hasAccessToken, clearedAggregates }, deps),
   };
 }

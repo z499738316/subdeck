@@ -148,7 +148,9 @@ function createSubscriptionDeleteHandlers({ sendJson, audit, decodeName }) {
     } catch {
       /* 保留 null，审计降级为只记录删除后的基础信息 */
     }
-    await deleteSubscription(name);
+    // 联动清空计数由 core 层 deleteSubscription 返回；异常形态按 0 兜底，
+    // 保证审计 detail 的 clearedAggregates 字段始终写入。
+    const { clearedAggregates = 0 } = await deleteSubscription(name);
     purgeSubscriptionCheckData(name);
     audit(req, 'subscription.delete', {
       targetType: 'subscription',
@@ -156,6 +158,7 @@ function createSubscriptionDeleteHandlers({ sendJson, audit, decodeName }) {
       detail: subscriptionDeleteAudit(before || { name }, {
         enabled: before?.enabled ?? true,
         hasAccessToken: Boolean(before?.hasAccessToken),
+        clearedAggregates,
       }),
     });
     sendJson(res, 200, { ok: true });
