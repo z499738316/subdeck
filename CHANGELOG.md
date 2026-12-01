@@ -12,7 +12,7 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
-### 未发布
+### 2.7.2（2026-12-02）
 
 AI 消耗页补聚合维度明细表：统计与日志 → AI 消耗新增「聚合明细」表（按聚合分组的请求 / 失败 / Token 合计 / 定格预估费用 / 费用状态 / 最近调用，插在「按单位用量」与「渠道与模型明细」之间），`/api/stats/traffic` 响应的 `ai` 对象新增 `aggregates` 数组与 `unattributedAggregateRequests` 数字（只加不改不删）。费用沿 AI-3 定格口径（同一 `cost_class` 判定，known 计额 / invalid+unknown_key+no_key 计未知 / unbilled 与非计费视同不存在），不回算；归一阶梯 target_id → slug → 历史名 → 未归属（slug 命中即合并进该聚合行，含停用 / 到期 / 无密钥聚合的 404 行；无法归属的行只计数不进明细）。无表结构变更、无新增运行时依赖，`package.json` 版本未改（随版本火车发布时另定）。
 
