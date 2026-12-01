@@ -43,12 +43,20 @@ function unitQuantityOf(unit, units, billableInput, output) {
   return units[unit] || 0;
 }
 
+/*
+ * 当次费用的唯一舍入/值域出口（AI-3）：6 位小数、有限、不小于 0、不超过单次上限。
+ * 按量、按次在此补齐；按单位、表达式沿用各自函数内的同口径舍入。
+ */
+function normalizeRequestCost(cost) {
+  const value = Number(cost);
+  if (!Number.isFinite(value) || value < 0 || value > MAX_BILLING_COST) return null;
+  return Math.round(value * 1_000_000) / 1_000_000;
+}
+
 function perRequestEstimate(pricing) {
-  return {
-    cost: perRequestModeCost(pricing, 1),
-    billable: true,
-    costUnknown: false,
-  };
+  const cost = normalizeRequestCost(perRequestModeCost(pricing, 1));
+  if (cost === null) return { cost: null, billable: true, costUnknown: true };
+  return { cost, billable: true, costUnknown: false, mode: 'per_request' };
 }
 
 function perUnitEstimate({ pricing, resource, row, units, billableInput, output, estimated }) {
@@ -85,6 +93,7 @@ function perUnitEstimate({ pricing, resource, row, units, billableInput, output,
     estimated,
     unit,
     unitsQuantity: quantity,
+    mode: 'per_unit',
   };
 }
 
@@ -131,38 +140,38 @@ function expressionEstimate({
   if (!Number.isFinite(cost) || cost < 0 || cost > MAX_BILLING_COST) {
     return { cost: null, billable: true, costUnknown: true };
   }
+  const tier = typeof result.tier === 'string' && result.tier ? result.tier : undefined;
   return {
     cost: Math.round(cost * 1_000_000) / 1_000_000,
     billable: true,
     costUnknown: false,
     estimated,
+    mode: 'expression',
+    ...(tier ? { tier } : {}),
   };
 }
 
-function usageEstimate({
-  pricing,
-  billableInput,
-  output,
-  cacheRead,
-  cacheWrite,
-  forcedUnknown,
-  estimated,
-}) {
-  // 按量模式：缺少 token 用量时不能把费用当成 0。
-  if (forcedUnknown && billableInput + output + cacheRead + cacheWrite === 0) {
+function usageEstimate({ pricing, billableInput, output, cacheRead, cacheWrite, estimated }) {
+  // 按量模式：四项用量全 0 时不能把费用当成 0（含上游不返回 usage 的成功请求）。
+  if (billableInput + output + cacheRead + cacheWrite === 0) {
     return { cost: null, billable: true, costUnknown: true };
   }
-  return {
-    cost: usageModeCost(pricing, {
+  const cost = normalizeRequestCost(
+    usageModeCost(pricing, {
       billableInputTokens: billableInput,
       outputTokens: output,
       cacheReadTokens: cacheRead,
       cacheWriteTokens: cacheWrite,
       billableRequests: 1,
     }),
+  );
+  if (cost === null) return { cost: null, billable: true, costUnknown: true };
+  return {
+    cost,
     billable: true,
     costUnknown: false,
     estimated,
+    mode: 'usage',
   };
 }
 
@@ -230,7 +239,6 @@ export function estimateRequestCost({
       output,
       cacheRead,
       cacheWrite,
-      forcedUnknown,
       estimated,
     });
   } catch {

@@ -193,7 +193,14 @@ async function runOpenAiRoute(gw, handler, extra = {}) {
       },
       onUsage: (usage) => {
         applyAiUsage(res, usage, ctx.setAccessContext);
-        recordGatewayUsage({ aggregate, upstreamInfo, usage, path: rest });
+        recordGatewayUsage({
+          aggregate,
+          upstreamInfo,
+          usage,
+          path: rest,
+          res,
+          setAccessContext: ctx.setAccessContext,
+        });
         if (usage?.detail?.stream_error === true) {
           notifyFailure({ streamError: true, clientStatus: 200, upstreamStatus: 0 });
         }
@@ -221,6 +228,18 @@ function recordMessagesBody(res, rest, body, setAccessContext) {
     countTokensOnly ? {} : { stream: body?.stream === true },
   );
   return countTokensOnly;
+}
+
+/* messages 入口的费用定格写入：抽出来只为控制 runMessagesRoute 的函数行数。 */
+function recordMessagesUsage({ aggregate, upstreamInfo, usage, rest, res, ctx }) {
+  recordGatewayUsage({
+    aggregate,
+    upstreamInfo,
+    usage,
+    path: rest,
+    res,
+    setAccessContext: ctx.setAccessContext,
+  });
 }
 
 async function runMessagesRoute(gw) {
@@ -254,7 +273,7 @@ async function runMessagesRoute(gw) {
   const onUsage = (usage) => {
     applyAiUsage(res, usage, ctx.setAccessContext);
     if (!countTokensOnly) {
-      recordGatewayUsage({ aggregate, upstreamInfo, usage, path: rest });
+      recordMessagesUsage({ aggregate, upstreamInfo, usage, rest, res, ctx });
     }
     if (notifyFailure && usage?.detail?.stream_error === true) {
       notifyFailure({ streamError: true, clientStatus: 200, upstreamStatus: 0 });

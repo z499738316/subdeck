@@ -188,7 +188,13 @@ const CASES = [
     pricing: { mode: 'usage', configured: false },
     usage: { inputTokens: 100 },
   },
-  { id: 'B16-empty', pricing: { mode: 'usage', input: 1, output: 1, configured: true }, usage: {} },
+  {
+    // AI-3：按量四项用量全 0 的成功请求记「费用未知」，不再记 0 元。
+    id: 'B16-empty',
+    pricing: { mode: 'usage', input: 1, output: 1, configured: true },
+    usage: {},
+    currentOnly: { cost: null, billable: true, costUnknown: true },
+  },
   {
     id: 'B16-unknown-unit',
     // 2026-11-26 契约：行 unit 为空/与类型不兼容时取该行类型默认单位；
@@ -202,6 +208,7 @@ const CASES = [
       estimated: false,
       unit: 'tokens',
       unitsQuantity: 10,
+      mode: 'per_unit',
     },
   },
   {
@@ -257,19 +264,39 @@ function estimateInput(item) {
 
 function compareEstimate(item) {
   const input = estimateInput(item);
+  const currentResult = current.estimateRequestCost(input);
   if (item.currentOnly) {
-    assert.deepEqual(
-      current.estimateRequestCost(input),
-      item.currentOnly,
-      `当前契约差异：${item.id}`,
-    );
+    assert.deepEqual(currentResult, item.currentOnly, `当前契约差异：${item.id}`);
     return;
   }
+  const oldResult = old.estimateRequestCost(input);
+  // AI-3：只在「算出费用」时多带 mode（表达式再带 tier）。先按旧字段子集对拍，
+  // 再单独断言新增字段，避免给 expected 无条件补字段。
+  const { mode, tier, ...legacyFields } = currentResult;
+  // AI-3：按量/按次在当次费用处统一舍入到 6 位小数；旧基线保留未舍入值，
+  // 只可能差在第 7 位小数，按 6 位归一后对拍。
+  const roundCost = (value) =>
+    typeof value === 'number' && Number.isFinite(value)
+      ? Math.round(value * 1_000_000) / 1_000_000
+      : value;
   assert.deepEqual(
-    current.estimateRequestCost(input),
-    old.estimateRequestCost(input),
+    { ...legacyFields, cost: roundCost(legacyFields.cost) },
+    { ...oldResult, cost: roundCost(oldResult.cost) },
     `计费差异：${item.id}`,
   );
+  if (oldResult.billable && !oldResult.costUnknown) {
+    assert.ok(
+      mode === 'usage' || mode === 'per_request' || mode === 'per_unit' || mode === 'expression',
+      `${item.id}: cost_mode 必须是四枚举之一`,
+    );
+    if (mode === 'expression' && tier !== undefined) {
+      assert.equal(typeof tier, 'string', `${item.id}: cost_tier 类型`);
+      assert.ok(tier.length > 0, `${item.id}: cost_tier 非空`);
+    }
+  } else {
+    assert.equal(mode, undefined, `${item.id}: 未计费/未知不应带 mode`);
+    assert.equal(tier, undefined, `${item.id}: 未计费/未知不应带 tier`);
+  }
 }
 
 function rows(db) {

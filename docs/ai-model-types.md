@@ -143,6 +143,7 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
 
 - 上游未返回精确用量时按可用信息估算，并标记 `estimated`（报表显示「估算」）。
 - 完全无法取得用量时费用标记 `costUnknown`：报表显示「未知」，**不计入费用预算**，绝不显示为 0 或猜测值。
+- **费用定格（AI-3）**：请求完成时把当次费用写进访问日志 `detail`（`cost` / `cost_mode`，表达式有档位再带 `cost_tier`；算不出 `cost_unknown`；未配置 `cost_unbilled`），三态互斥。按量四项用量全 0 的成功请求记「费用未知」，不记 0 元；按量、按次补单次费用上限（`MAX_BILLING_COST`），超限记未知；计数表与 `detail.cost` 用同一个 6 位小数金额。
 - `requests` 单位永远可算，不产生未知费用。
 - 计量入账同时写入 `ai_usage_counters`：`characters`、`audio_seconds`、`images`、`video_seconds`、`estimated_requests`；旧 token / 请求 / 费用列不变。
 
@@ -177,6 +178,7 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
 
 - `/api/stats` 的 `ai.units` 新增：`characters`、`audioSeconds`、`images`、`videoSeconds`、`requests`、`estimatedRequests`、`costUnknownRequests`。
 - `ai.channels[]` 新增 `modelType` 与 `units`（含上述字段）。
+- **费用定格与旧记录（AI-3）**：渠道行费用 = 定格 `cost` 之和 + 旧记录按当前价格回算；`ai.channels[].legacyCostRequests` 与 `ai.legacyCostRequests` 是按当前价格回算并计入金额的旧记录条数。只有三个状态键都没有的旧记录参与回算；未计费行在费用统计里视同不存在；对话行费用未知也触发「部分估算」。表达式行数 / 时长上限只约束旧记录，已定格行不逐条求值。改价只影响之后的请求。
 - 统计页新增独立「按单位用量（非对话模型）」卡片与 10 列明细表（渠道、模型、类型、字符、音频秒、图片、视频秒、请求、估算·未知、预估费用），支持按渠道 · 模型筛选；原有 Token 表保持 10 列与旧汇总不变。
 - 单位用量只统计非对话推理 `POST` 且 2xx 的记录；GET 查询 / 下载、非 2xx、`stream_error` 不计入。
 

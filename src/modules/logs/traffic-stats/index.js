@@ -303,6 +303,7 @@ function buildAiStats({ since, buckets, bucketExpr }) {
     costStatus: cost.aiCostStatus,
     estimatedCost: cost.aiEstimatedCost,
     costPartial: cost.aiCostPartial,
+    legacyCostRequests: cost.aiLegacyCostRequests,
     holidayDataMissingYears: cost.holidayDataMissingYears,
     holidayData,
     series: aiSeries,

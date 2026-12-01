@@ -36,6 +36,11 @@ const HANDLED_KEYS = new Set([
   'abort_upstream_status',
   'abort_candidate_index',
   'abort_upstream_attempts',
+  'cost',
+  'cost_mode',
+  'cost_tier',
+  'cost_unknown',
+  'cost_unbilled',
 ]);
 
 // 兜底：后端将来若误把打码值或密钥条目字段写进 detail，也不以原键回显。
@@ -74,6 +79,9 @@ const ABORT_STAGE_LABELS: Record<string, string> = {
 
 // 与后端 dispatch.js#GATEWAY_PROBE_PATH 同值；前端不 import 后端模块，各自维护。
 const PROBE_VARIANT = '/api/hello';
+// 与后端 shared/ai/pricing/cost.js#MAX_BILLING_COST 同值（10 的 12 次方元/次）；
+// 前端不 import 后端模块，各自维护。只用于「合法金额」显示判定，不参与写入/预算。
+const MAX_BILLING_COST = 1_000_000_000_000;
 const PROBE_REQUEST_TYPE_LABEL = '连接预热探测';
 
 type DetailRow = [string, string];
@@ -154,6 +162,33 @@ function upstreamKeyRow(detail: Record<string, unknown>): DetailRow | null {
   if (id === 0) return ['上游密钥', '不需要鉴权'];
   const name = String(detail.upstream_key_name || '');
   return ['上游密钥', name ? `${name} (#${id})` : `#${id}`];
+}
+
+/* 合法金额：JSON 数字、有限、不小于 0、不超过单次上限（与统计侧同一判定）。 */
+function isLegalCost(value: unknown): value is number {
+  return (
+    typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= MAX_BILLING_COST
+  );
+}
+
+/* 存储值已是 6 位小数：固定 6 位后去尾 0，接「元」；不走 formatCost。 */
+function formatCostYuan(value: number): string {
+  return `${value.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')} 元`;
+}
+
+/* 费用行：四步判定，命中即止；第 4 步不显示。 */
+function costRow(detail: Record<string, unknown>): DetailRow | null {
+  const cost = detail.cost;
+  if (Object.hasOwn(detail, 'cost')) {
+    if (isLegalCost(cost)) {
+      const tier = typeof detail.cost_tier === 'string' ? detail.cost_tier.trim() : '';
+      return ['费用', tier ? `${formatCostYuan(cost)} · ${tier}` : formatCostYuan(cost)];
+    }
+    return ['费用', '费用未知'];
+  }
+  const unknown = detail.cost_unknown;
+  if (unknown === true || unknown === 1) return ['费用', '费用未知'];
+  return null;
 }
 
 function cacheTokensRow(detail: Record<string, unknown>): DetailRow | null {
@@ -245,6 +280,7 @@ function aiRows(log: AccessLog): DetailRow[] {
       : null,
   );
   pushRow(rows, cacheTokensRow(detail));
+  pushRow(rows, costRow(detail));
   rows.push(['传输方式', log.isStream ? '流式' : '非流式']);
   pushRow(rows, requestTypeRow(detail, log.variant));
   pushRow(rows, protocolRow(detail));

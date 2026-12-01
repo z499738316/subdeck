@@ -5,6 +5,7 @@
  * 这里集中纯函数，行为与抽取前一致。只处理 JSON 长度、固定阶段枚举与
  * 0–999 整数归一化；不接触请求/响应体、请求头、上游地址或凭据。
  */
+import { isBillableAiRequest } from '../shared/ai/billable-request.js';
 
 export function truncate(value, max) {
   const text = String(value == null ? '' : value);
@@ -137,4 +138,39 @@ export function finalizeLogContext(
       upstream_attempts: snapshot.attempts,
     },
   };
+}
+
+/*
+ * AI-3 费用定格：五个费用键只允许出现在最终计费的 AI 行上。
+ * 落库收尾时按与 AI_BILLABLE_REQUEST_CONDITION 对齐的 JS 谓词再过滤一次，
+ * 覆盖 onUsage 早于响应写出的入口（count_tokens、4xx/5xx、499、stream_error、GET/OPTIONS/HEAD）。
+ */
+const COST_DETAIL_KEYS = ['cost', 'cost_mode', 'cost_tier', 'cost_unknown', 'cost_unbilled'];
+
+/** 返回剥掉五个费用键的新对象；没有这些键时原样返回。 */
+export function omitCostDetailKeys(detail) {
+  if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return detail;
+  if (!COST_DETAIL_KEYS.some((key) => key in detail)) return detail;
+  const copy = { ...detail };
+  for (const key of COST_DETAIL_KEYS) delete copy[key];
+  return copy;
+}
+
+/**
+ * 访问日志落库收尾：非计费 AI 行剥掉费用键（01 §5.1「何时不写」）。
+ * 只剥费用键，不动其他 detail；谓词抛错时按「非计费」降级，保证整行仍落库。
+ */
+export function finalizeAiCostContext(context, { status = 0, method = '', path = '' } = {}) {
+  if (context?.kind !== 'ai') return context;
+  const detail = context.detail;
+  if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return context;
+  let billable = false;
+  try {
+    billable = isBillableAiRequest({ method, status, path, detail });
+  } catch {
+    /* 谓词异常按非计费降级：只剥费用键，不丢整行 */
+  }
+  if (billable) return context;
+  const cleaned = omitCostDetailKeys(detail);
+  return cleaned === detail ? context : { ...context, detail: cleaned };
 }

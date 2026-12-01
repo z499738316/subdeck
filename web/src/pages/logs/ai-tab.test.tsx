@@ -81,3 +81,40 @@ describe('AI 消耗空状态与错误', () => {
     await waitFor(() => expect(apiMocks.trafficStats).toHaveBeenCalledTimes(2));
   });
 });
+
+describe('AC7-3 旧记录标注与总费用说明', () => {
+  it('无旧记录：新口径句，不出现旧记录标注', async () => {
+    apiMocks.trafficStats.mockResolvedValue(makeTraffic());
+    renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
+    const hint = await screen.findByText(/费用以请求完成时的记录为准/);
+    expect(hint.textContent).toContain('改价只影响之后的请求');
+    expect(screen.queryByText(/旧记录/)).toBeNull();
+  });
+
+  it('有旧记录：总计说明与渠道行各标一次，partial 标记照旧', async () => {
+    const base = makeTrafficAi();
+    const defaultChannel = (base.channels as Record<string, unknown>[])[0];
+    apiMocks.trafficStats.mockResolvedValue(
+      makeTraffic({
+        ai: makeTrafficAi({
+          legacyCostRequests: 3,
+          channels: [
+            { ...defaultChannel, legacyCostRequests: 3, costPartial: true, costStatus: 'partial' },
+          ],
+        }),
+      }),
+    );
+    renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
+    const hint = await screen.findByText(/费用以请求完成时的记录为准/);
+    expect(hint.textContent).toContain('含 3 条旧记录按当前价格估算。');
+    // 表格与移动卡片两套渲染都在 DOM 里，取全部实例逐个断言。
+    const notes = await screen.findAllByTestId('ai-channel-legacy-cost');
+    expect(notes.length).toBeGreaterThan(0);
+    for (const note of notes) {
+      expect(note.textContent).toContain('含 3 条旧记录');
+      expect(note).toHaveAttribute('title', '含 3 条旧记录按当前价格估算');
+    }
+    expect(screen.getAllByText('部分估算').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('下限').length).toBeGreaterThan(0);
+  });
+});

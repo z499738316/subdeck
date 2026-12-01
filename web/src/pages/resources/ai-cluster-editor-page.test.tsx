@@ -313,6 +313,10 @@ function docEl<T extends Element = HTMLElement>(testId: string): T {
   return found;
 }
 
+function docQuery<T extends Element = HTMLElement>(testId: string): T | null {
+  return container.ownerDocument.querySelector<T>(`[data-testid="${testId}"]`);
+}
+
 async function clickButtonText(text: string): Promise<void> {
   const button = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((item) =>
     item.textContent?.trim().includes(text),
@@ -674,6 +678,28 @@ describe('模型抽屉', () => {
         docEl('drawer-pricing-mode-per_unit').getAttribute('data-disabled') !== null,
     ).toBe(true);
     expect(container.ownerDocument.body.textContent).toContain('对话模型不支持按单位计费');
+  });
+});
+
+describe('AC7-2 模型抽屉价格说明', () => {
+  it('价格区说明：启用计费时出现，关闭时消失（编辑与新建）', async () => {
+    await renderPage(pricingFixture());
+    await openRowDrawer();
+    expect(docQuery('drawer-pricing-note')?.textContent).toContain(
+      '修改价格只影响之后的请求，历史费用不变',
+    );
+    await click(docEl('drawer-pricing-enabled'));
+    expect(docQuery('drawer-pricing-note')).toBeNull();
+    await click(docEl('drawer-pricing-enabled'));
+    expect(docQuery('drawer-pricing-note')).not.toBeNull();
+
+    await click(docEl('model-drawer-cancel'));
+    await waitFor(() => !drawer(), '关闭模型抽屉');
+    await click(docEl('model-add'));
+    await waitFor(() => Boolean(drawer()), '新建模型抽屉');
+    expect(docQuery('drawer-pricing-note')).toBeNull();
+    await click(docEl('drawer-pricing-enabled'));
+    expect(docQuery('drawer-pricing-note')).not.toBeNull();
   });
 });
 

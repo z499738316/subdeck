@@ -89,6 +89,9 @@ function PricingFieldsBlock({ editor }: { editor: ClusterEditor }) {
   const errors = drawer.errors.pricingFields as Partial<Record<PricingFieldKey, string>>;
   return (
     <div className="flex flex-col gap-3">
+      <p className="text-meta text-muted" data-testid="drawer-pricing-note">
+        修改价格只影响之后的请求，历史费用不变。
+      </p>
       <PricingFields
         values={draftPricingValues(editor)}
         modelType={drawer.effectiveType}

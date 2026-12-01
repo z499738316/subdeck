@@ -251,6 +251,30 @@ const AI_SERIES = [
   { label: '01:00', input: 200, output: 80, cacheRead: 20, cacheWrite: 5, total: 305 },
 ];
 
+function makeTrafficAiChannel(): Record<string, unknown> {
+  return {
+    channel: '主渠道',
+    model: 'gpt-4o-mini',
+    modelType: 'chat',
+    requests: 8,
+    billableRequests: 7,
+    inputTokens: 200,
+    billableInputTokens: 180,
+    outputTokens: 90,
+    cacheReadTokens: 20,
+    cacheWriteTokens: 5,
+    errors: 1,
+    avgFirstByteMs: 280,
+    streamRequests: 5,
+    billingMode: 'token',
+    estimatedCost: 0.02,
+    costStatus: 'configured',
+    costMessage: '',
+    costPartial: false,
+    legacyCostRequests: 0,
+  };
+}
+
 export function makeTrafficAi(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     requests: 10,
@@ -277,33 +301,13 @@ export function makeTrafficAi(overrides: Record<string, unknown> = {}): Record<s
       costUnknownRequests: 0,
     },
     avgFirstByteMs: 320,
-    channels: [
-      {
-        channel: '主渠道',
-        model: 'gpt-4o-mini',
-        modelType: 'chat',
-        requests: 8,
-        billableRequests: 7,
-        inputTokens: 200,
-        billableInputTokens: 180,
-        outputTokens: 90,
-        cacheReadTokens: 20,
-        cacheWriteTokens: 5,
-        errors: 1,
-        avgFirstByteMs: 280,
-        streamRequests: 5,
-        billingMode: 'token',
-        estimatedCost: 0.02,
-        costStatus: 'configured',
-        costMessage: '',
-        costPartial: false,
-      },
-    ],
+    channels: [makeTrafficAiChannel()],
     accessChannels: [{ channelKey: 'id:1', channel: '主渠道', model: 'gpt-4o-mini', requests: 8 }],
     unattributedRequests: 2,
     costStatus: 'partial',
     estimatedCost: 0.02,
     costPartial: true,
+    legacyCostRequests: 0,
     holidayDataMissingYears: [],
     holidayData: [],
     series: AI_SERIES,

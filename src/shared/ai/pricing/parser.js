@@ -14,7 +14,7 @@ function typeOfNode(node) {
   return node ? node.nodeType : null;
 }
 
-function hasForbiddenTierChar(label) {
+export function hasForbiddenTierChar(label) {
   for (const ch of label) {
     const code = ch.codePointAt(0);
     if (code <= 0x1f || code === 0x7f) return true;

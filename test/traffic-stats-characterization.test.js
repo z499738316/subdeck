@@ -73,8 +73,47 @@ function statsAt(t, range, tzMinutes) {
 
 function assertSame(actual, expected, label) {
   assert.ok(expected, `${label} 缺少期望值`);
-  assert.deepStrictEqual(actual, expected, label);
-  assert.equal(JSON.stringify(actual), JSON.stringify(expected), `${label} 字段顺序/字面值`);
+  const projected = projectByExpectedKeys(expected, actual, '', label);
+  assert.deepStrictEqual(projected, expected, label);
+  assert.equal(JSON.stringify(projected), JSON.stringify(expected), `${label} 字段顺序/字面值`);
+}
+
+/*
+ * AC4-1：基线夹具不可再生，新增键只放行 ai.channels[*].legacyCostRequests 与
+ * ai.legacyCostRequests。先按期望值键序投影实际输出（数组按索引），再双比较；
+ * 投影前先校验「去掉白名单新增键后的自身键序」等于期望键序，避免 JSON 比较
+ * 因为投影而恒真。
+ */
+function projectByExpectedKeys(expected, actual, path, label) {
+  const child = (key) => (path ? `${path}.${key}` : key);
+  if (Array.isArray(expected)) {
+    assert.ok(Array.isArray(actual), `${label}: ${path} 应为数组`);
+    assert.equal(actual.length, expected.length, `${label}: ${path} 数组长度`);
+    return expected.map((item, index) =>
+      projectByExpectedKeys(item, actual[index], `${path}[${index}]`, label),
+    );
+  }
+  if (expected && typeof expected === 'object') {
+    assert.ok(actual && typeof actual === 'object', `${label}: ${path} 应为对象`);
+    const expectedKeys = Object.keys(expected);
+    const actualKeys = Object.keys(actual);
+    for (const key of actualKeys) {
+      if (expectedKeys.includes(key)) continue;
+      const full = child(key);
+      assert.ok(
+        full === 'ai.legacyCostRequests' || /^ai\.channels\[\d+\]\.legacyCostRequests$/.test(full),
+        `${label}: ${path} 出现未允许的新增键 ${full}`,
+      );
+    }
+    const ownKeys = actualKeys.filter((key) => expectedKeys.includes(key));
+    assert.deepStrictEqual(ownKeys, expectedKeys, `${label}: ${path} 原有键顺序`);
+    const out = {};
+    for (const key of expectedKeys) {
+      out[key] = projectByExpectedKeys(expected[key], actual[key], child(key), label);
+    }
+    return out;
+  }
+  return actual;
 }
 
 function checkCase(t, { id, range, tz }) {

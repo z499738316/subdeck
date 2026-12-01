@@ -584,7 +584,9 @@ https://subdeck.example.com/cc/<slug>
 | 按单位 `per_unit` | 计费单位 / 单位数量 / 单位价格 / 倍率 | `(实际单位用量 ÷ 单位数量) × 单位价格 × 倍率`；仅非对话类型 |
 | 表达式 `expression` | 表达式（元 / 次） | 每条计费请求按表达式求值后逐条相加；不叠加 token 价、附加费或倍率 |
 
-计费请求只统计 `POST` 且最终 2xx 的 `/v1/messages`、`/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`，排除 `count_tokens`、流式中途错误、499、非 2xx 与 `GET` 信息接口。按量模式的计费输入会做缓存修正：OpenAI Chat 与 Responses 的 `input_tokens` 本身包含缓存命中，计算时使用 `max(0, input_tokens - cache_read_tokens)`；Anthropic 的 `input_tokens` 不含缓存读写，按原始值计。旧日志没有缓存明细时按 0；`cache_read_tokens` / `cache_creation_tokens` 只计一次。
+计费请求只统计 `POST` 且最终 2xx 的 `/v1/messages`、`/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`，排除 `count_tokens`、流式中途错误、499、非 2xx 与 `GET` 信息接口。
+
+请求完成时把当次费用定格写进访问日志 `detail`：算出费用写 `cost`（元，保留 6 位小数）与 `cost_mode`（`usage` / `per_request` / `per_unit` / `expression`），表达式有档位再写 `cost_tier`；算不出写 `cost_unknown: true`；当时未配置计费写 `cost_unbilled: true`，三态互斥。只有最终计费请求（上面的口径）才写，`count_tokens`、4xx/5xx、499、流式中途错误、`GET` / `OPTIONS` / `HEAD` 一个键都不写。按量四项用量全 0 的成功请求记「费用未知」，不记 0 元；按量、按次补单次费用上限（`MAX_BILLING_COST`，10 的 12 次方元/次），超限记未知；计数表与 `detail.cost` 用同一个 6 位小数金额。改价只影响之后的请求，已定格的费用不随当前价格变化。按量模式的计费输入会做缓存修正：OpenAI Chat 与 Responses 的 `input_tokens` 本身包含缓存命中，计算时使用 `max(0, input_tokens - cache_read_tokens)`；Anthropic 的 `input_tokens` 不含缓存读写，按原始值计。旧日志没有缓存明细时按 0；`cache_read_tokens` / `cache_creation_tokens` 只计一次。
 
 表达式语法（零依赖白名单，不使用 `eval` / `new Function` / `vm`）：
 
@@ -596,7 +598,7 @@ https://subdeck.example.com/cc/<slug>
 
 设置页「AI 计费 → 中国法定节假日」展示远程数据来源、最近更新时间、覆盖年份与失败原因，可启用 / 关闭远程拉取、调整刷新间隔（6–168 小时，默认 24 小时）、手动刷新与清除缓存；手动 JSON 覆盖仍然保留且优先级最高。远程数据按年写入 `holiday_cache`：主源为 holiday-cn 静态 JSON（jsDelivr，失败回退 `raw.githubusercontent.com`），备用源为 timor.tech；仅 HTTPS、固定 host 白名单、10 秒超时、1 MB 上限、最多 3 次重定向并逐跳 SSRF 校验。评估、保存、预览、统计与 AI 请求只读本地缓存，不会实时调用外部接口；外部接口失败时依次回退到上次成功缓存、内置 2026–2027 表、周一至周五规则。覆盖 JSON 顶层仍为 `{version, source, years}`，每个年份可配置 `holidays` 与 `workdays`（`YYYY-MM-DD`），覆盖年份整体替换远程 / 内置年份。未知年份按非节假日、周一至周五处理并给出提示；一个日期不能同时出现在两个集合中。错误只记录错误码与 host，不写响应原文；覆盖与缓存数据只影响表达式计费与统计，不影响公开接口，且只对管理员可见。启动后 5 秒做首次检查、之后每 60 秒 tick；`SUB_DECK_HOLIDAY_SCHEDULER=0` 可关闭定时刷新，手动刷新仍可用。
 
-统计中的表达式费用按渠道与模型逐条回算：每个渠道最多处理最近 50,000 条计费请求、总计最多 1,500 ms，可通过 `AI_EXPRESSION_MAX_REQUESTS` / `AI_STATS_EXPRESSION_MAX_ROWS` / `AI_BILLING_EXPRESSION_MAX_REQUESTS` 与 `AI_EXPRESSION_TIME_BUDGET_MS` / `AI_STATS_EXPRESSION_TIME_BUDGET_MS` / `AI_BILLING_EXPRESSION_TIME_BUDGET_MS` 调整。触达上限或部分请求求值失败时标记「部分估算」，金额是已求值部分的下限；表达式为空或全部求值失败时该渠道显示「求值失败」且不计入总计，不会回退按量。
+统计中的表达式费用按渠道与模型逐条回算，且只对上线前没有费用键的旧记录回算；已定格的行直接按 `detail.cost` 求和，不占行数 / 时长上限。每个渠道最多处理最近 50,000 条计费请求、总计最多 1,500 ms，可通过 `AI_EXPRESSION_MAX_REQUESTS` / `AI_STATS_EXPRESSION_MAX_ROWS` / `AI_BILLING_EXPRESSION_MAX_REQUESTS` 与 `AI_EXPRESSION_TIME_BUDGET_MS` / `AI_STATS_EXPRESSION_TIME_BUDGET_MS` / `AI_BILLING_EXPRESSION_TIME_BUDGET_MS` 调整。触达上限或部分请求求值失败时标记「部分估算」，金额是已求值部分的下限；表达式为空或全部求值失败时该渠道显示「求值失败」且不计入总计，不会回退按量。
 
 **2. 创建 AI 聚合**
 
@@ -622,6 +624,7 @@ https://subdeck.example.com/cc/<slug>
 - 失败目标会短时冷却（429 为 30 秒，其他错误 10–15 秒）；冷却目标不参与候选，全部冷却时返回 503。请求成功会清除该资源的冷却。
 - 访问日志：`model` = 命中目标行的对外名（mapping），`upstream_model` = 实际发给上游的模型名；详情面板另记聚合模式（`primary_backup` → 主备、`regular` → 常规）、客户端请求模型、上游资源名 · slug、实际模型（对外名 → 上游模型名）、命中候选与上游请求次数、上游密钥名称 (#id)；`target_type` 不单独显示。计费只按命中模型行的 pricing。
 - **AI 调用记录（AI-2-2）**：每次真正向上游发请求前记录本次密钥的 ID 与名称，落库取最后一次尝试。新产生的 AI 行在 `detail` 里带 `upstream_key_id`（`ai_upstream_keys.id`；上游「不需要鉴权」记 0）、`upstream_key_name`（清洗后的名称，≤60 码点，id=0 时不写）；非 499 行另带 `candidate_index`（最后被发出的候选序号，1 起）与 `upstream_attempts`（实际发出的上游请求数，含换密钥与 thinking 重试）。未触达上游的行（本地校验 400、预算 429、无可用密钥 503、探测 200、鉴权 401/404）不写这 4 个键。只记 ID 与名称，绝不记密钥内容、打码值或上游地址；历史行不回填。
+- **费用定格（AI-3）**：计费请求在 `detail` 里带 `cost`（元，6 位小数）、`cost_mode`（`usage` / `per_request` / `per_unit` / `expression`），表达式有档位再带 `cost_tier`；算不出带 `cost_unknown: true`；当时未配置计费带 `cost_unbilled: true`。三态互斥；`count_tokens`、4xx/5xx、499、流式中途错误与 `GET` / `OPTIONS` / `HEAD` 行一个键都不写。`cost_tier` 只来自表达式档位名，写入前按保存时的同一规则再校验（trim 后非空、1–32 码点、不含控制字符/引号/反斜杠），不合法时省略 `cost_tier`、`cost` 照写。
 - `/v1/models` 列出所有资源启用、行启用、有可用密钥的目标行的全部对外名，不按入站类型过滤；同一 mapping 跨行合并 `supported_endpoint_types`，`/v1/models/<id>` 同源。
 
 **4. 客户端接入**
@@ -690,7 +693,7 @@ OpenAI 客户端请求 `/v1/chat/completions`，网关会把消息、工具调�
 - **预算**：聚合可配置日 / 月预算（元）、软阈值（默认 80%）与硬限额动作（`reject` 默认 / `warn`）。日 / 月窗口固定按北京时间（Asia/Shanghai）划分；达到硬限额且动作为 `reject` 时返回协议对应的 429，并带 `Retry-After`（最大 86400 秒）与 `resetAt`，不会请求上游。`warn` 只发送一次告警并放行。聚合预算默认关闭，空值不限制、0 表示零额度。**资源级预算自 P1a 1a 起停止配置与执行**：UI 无入口，`PUT /api/resources/:id/ai-budget` 返回 400，旧值只读保留；模型抽屉的预算字段本轮只保存/回读/版本，不执行。
 - **全局执行开关**：设置页「AI 计费 → AI 预算执行」默认开启；关闭后不返回 429、不发预算告警，但用量计数继续记录，重新打开立即恢复拦截，不删除配置。
 - **上游密钥**：每个 AI 模型资源维护一个有序密钥列表（1–10 个，原 `ai_key` 启动迁移为第一行），按 `sort` 使用，第一个启用优先；可启停/排序/增删改，最后一个启用密钥禁止禁用/删除。401/403 冷却 300 秒、429 冷却 30 秒、5xx / 超时冷却 15 秒；其他 4xx 不冷却。某个 key 失败后按顺序尝试下一个，全部冷却/无启用密钥时跳过该模型走既有故障转移。key 使用 AES-256-GCM 加密，页面、接口、审计与导出只返回掩码或状态。
-- **用量**：统计页 AI tab 新增预算用量卡片，可切换日 / 月查看已用、上限、百分比与费用未知标记；费用按当前计费模式估算，不等于上游账单。
+- **用量**：统计页 AI tab 新增预算用量卡片，可切换日 / 月查看已用、上限、百分比与费用未知标记；费用按当次定格值累计（按量、按次统一 6 位小数；零用量与超上限记「费用未知」，不计入金额），不等于上游账单。
 - **兼容**：入站访问密钥、聚合 token、`/cc/<slug>` 鉴权与 `/v1/*` 协议完全不变；回滚 1.29.1 后预算不执行、上游 key 不读取，配置与计数保留。
 
 **AI 网关 499 排障上下文（访问日志）**

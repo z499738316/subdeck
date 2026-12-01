@@ -321,6 +321,7 @@ function assertPerUnitCostFormula() {
     estimated: false,
     unit: 'characters',
     unitsQuantity: 15_000,
+    mode: 'per_unit',
   });
   return tts;
 }
@@ -344,6 +345,7 @@ function assertEstimateRequestUnits(tts) {
       estimated: false,
       unit: 'requests',
       unitsQuantity: 1,
+      mode: 'per_unit',
     },
   );
 
@@ -771,7 +773,7 @@ test('旧单模型迁移：资源级 configured=true 价格复制到行，费用
   assert.equal(row.pricing.multiplier, 1.5);
   assert.deepEqual(
     estimateRequestCost({ resource: migrated, row, usage: { inputTokens: 100, outputTokens: 50 } }),
-    { cost: 0.02, billable: true, costUnknown: false },
+    { cost: 0.02, billable: true, costUnknown: false, mode: 'per_request' },
   );
 });
 

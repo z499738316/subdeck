@@ -34,12 +34,18 @@ function costTone(status: string): 'success' | 'warn' | 'danger' | 'neutral' {
 
 function costNotes(ai: TrafficAi): string[] {
   const notes: string[] = [];
+  // 有金额才解释口径；没有金额且没有其他提示时说明为空（hint 不渲染）。
+  if (ai.estimatedCost !== null) {
+    notes.push('费用以请求完成时的记录为准，改价只影响之后的请求；以实际账单为准。');
+  }
+  if (ai.legacyCostRequests > 0) {
+    notes.push(`含 ${formatNumber(ai.legacyCostRequests)} 条旧记录按当前价格估算。`);
+  }
   if (ai.costPartial) notes.push('部分请求费用为估算下限。');
   if (ai.unattributedRequests)
     notes.push(`未归属请求 ${formatNumber(ai.unattributedRequests)} 次，未计入渠道明细。`);
   const message = ai.channels.find((channel) => channel.costMessage)?.costMessage;
   if (message) notes.push(message);
-  if (!notes.length) notes.push('费用按当前计费配置估算，以实际账单为准。');
   return notes;
 }
 

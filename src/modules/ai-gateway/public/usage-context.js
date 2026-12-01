@@ -11,6 +11,8 @@ import { cleanUpstreamKeyName } from '../../../infra/access-log-detail.js';
 import { recordAiGatewayFailure } from '../alerts.js';
 import { AiUpstreamError } from '../errors.js';
 import { recordAiUsage } from '../usage/index.js';
+import { MAX_BILLING_COST } from '../../../shared/ai/pricing/cost.js';
+import { hasForbiddenTierChar } from '../../../shared/ai/pricing/parser.js';
 import { errText, moduleLogger } from '../../../infra/logger.js';
 
 // 通知接入失败只记聚合 id/requestId 与去 URL、截断的错误摘要；logger 可注入（测试用）。
@@ -39,6 +41,29 @@ export function recordGatewayError(res, err, setAccessContext) {
   });
 }
 
+const COST_MODES = new Set(['usage', 'per_request', 'per_unit', 'expression']);
+const COST_DETAIL_KEYS = new Set([
+  'cost',
+  'cost_mode',
+  'cost_tier',
+  'cost_unknown',
+  'cost_unbilled',
+]);
+
+/*
+ * applyAiUsage 只合并用量观测；五个费用键由 recordGatewayUsage 独家写入。
+ * 这里先剥掉上游/入口可能带来的 cost_*（例如非对话入口的 cost_unknown），
+ * 保证写失败或早退时行上天然没有状态键，统计按旧记录回算。
+ */
+function costFreeDetail(detail) {
+  if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return {};
+  const copy = {};
+  for (const [key, value] of Object.entries(detail)) {
+    if (!COST_DETAIL_KEYS.has(key)) copy[key] = value;
+  }
+  return copy;
+}
+
 /** onUsage 回调：把 ai-gateway 采集的消耗指标写进访问日志上下文。 */
 export function applyAiUsage(res, usage, setAccessContext) {
   setAccessContext(res, {
@@ -48,7 +73,7 @@ export function applyAiUsage(res, usage, setAccessContext) {
     outputTokens: usage.outputTokens || 0,
     isStream: Boolean(usage.isStream),
     firstByteMs: usage.firstByteMs || 0,
-    detail: usage.detail || {},
+    detail: costFreeDetail(usage.detail),
   });
 }
 
@@ -90,11 +115,49 @@ export function setUpstreamContext(res, upstream, setAccessContext, includeEndpo
   setAccessContext(res, { detail });
 }
 
-export function recordGatewayUsage({ aggregate, upstreamInfo, usage, path }) {
+/** 合法金额：JSON 数字、有限、不小于 0、不超过单次上限（与统计侧同一判定）。 */
+function isLegalCost(value) {
+  return (
+    typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= MAX_BILLING_COST
+  );
+}
+
+/** cost_tier 写入前再收一道：trim 后非空、1–32 个码点、不含控制字符/引号/反斜杠。 */
+function normalizeCostTier(value) {
+  if (typeof value !== 'string') return undefined;
+  const tier = value.trim();
+  if (!tier || Array.from(tier).length > 32 || hasForbiddenTierChar(tier)) return undefined;
+  return tier;
+}
+
+/** 只显式构造五个费用键；三态互斥，未计费优先于费用未知。 */
+function buildCostDetail(costInfo) {
+  if (!costInfo || typeof costInfo !== 'object') return null;
+  if (costInfo.billable === false) return { cost_unbilled: true };
+  if (costInfo.costUnknown) return { cost_unknown: true };
+  if (!COST_MODES.has(costInfo.mode)) return { cost_unknown: true };
+  if (!isLegalCost(costInfo.cost)) return { cost_unknown: true };
+  const detail = { cost: costInfo.cost, cost_mode: costInfo.mode };
+  if (costInfo.mode === 'expression') {
+    const tier = normalizeCostTier(costInfo.tier);
+    if (tier) detail.cost_tier = tier;
+  }
+  return detail;
+}
+
+export function recordGatewayUsage({
+  aggregate,
+  upstreamInfo,
+  usage,
+  path,
+  res,
+  setAccessContext,
+}) {
   if (!aggregate?.id || !upstreamInfo?.resource?.id) return;
   const detail = usage?.detail && typeof usage.detail === 'object' ? usage.detail : {};
+  let costInfo = null;
   try {
-    recordAiUsage({
+    costInfo = recordAiUsage({
       aggregate,
       resource: upstreamInfo.resource,
       usage: {
@@ -112,7 +175,21 @@ export function recordGatewayUsage({ aggregate, upstreamInfo, usage, path }) {
       row: upstreamInfo.row || null,
     });
   } catch {
-    /* 计数失败不影响响应 */
+    /* 计数失败不影响响应；拿不到当次费用结果时不写费用键 */
+  }
+  const costDetail = buildCostDetail(costInfo);
+  if (!costDetail || typeof setAccessContext !== 'function') return;
+  try {
+    setAccessContext(res, { detail: costDetail });
+  } catch (err) {
+    // 只记固定文案与 id/name/code，不记 message、detail、usage 或上游信息。
+    gatewayLogger.warn('AI 费用定格写入访问日志失败', {
+      aggregateId: aggregate.id,
+      resourceId: upstreamInfo.resource.id,
+      requestId: typeof detail.request_id === 'string' ? detail.request_id : '',
+      errorName: err?.name,
+      errorCode: err?.code,
+    });
   }
 }
 

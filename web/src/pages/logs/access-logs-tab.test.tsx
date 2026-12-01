@@ -538,3 +538,73 @@ it('上游密钥空值边界：null/空串/缺失/字符串 0 不显示，数字
   );
   expect(detailMap(zero)['上游密钥']).toBe('不需要鉴权');
 });
+
+const COST_ROW_CASES: [string, Record<string, unknown>, string][] = [
+  ['按量金额', { cost: 0.0123, cost_mode: 'usage' }, '0.0123 元'],
+  [
+    '表达式档位',
+    { cost: 0.0123, cost_mode: 'expression', cost_tier: '非高峰' },
+    '0.0123 元 · 非高峰',
+  ],
+  ['null', { cost: null, cost_mode: 'usage' }, '费用未知'],
+  ['字符串', { cost: '0.01', cost_mode: 'usage' }, '费用未知'],
+  ['负数', { cost: -1, cost_mode: 'usage' }, '费用未知'],
+  ['超过上限', { cost: 1_000_000_000_001, cost_mode: 'usage' }, '费用未知'],
+  ['未知 true', { cost_unknown: true }, '费用未知'],
+  ['未知 1', { cost_unknown: 1 }, '费用未知'],
+  ['零', { cost: 0, cost_mode: 'usage' }, '0 元'],
+  ['恰好上限', { cost: 1_000_000_000_000, cost_mode: 'usage' }, '1000000000000 元'],
+  ['1.5', { cost: 1.5, cost_mode: 'usage' }, '1.5 元'],
+  ['12', { cost: 12, cost_mode: 'usage' }, '12 元'],
+  ['0.000001', { cost: 0.000001, cost_mode: 'usage' }, '0.000001 元'],
+  ['1234.567891', { cost: 1234.567891, cost_mode: 'usage' }, '1234.567891 元'],
+];
+
+describe('AC7-1 详情面板费用行', () => {
+  it('四步情形与金额格式矩阵', async () => {
+    for (const [label, detail, expected] of COST_ROW_CASES) {
+      const sheet = await openDetail(
+        newLogFixture({ detail: { request_id: `req-${label}`, ...detail } }),
+      );
+      expect(detailMap(sheet)['费用'], label).toBe(expected);
+      cleanup();
+    }
+  });
+
+  it('未计费与旧记录没有费用行；五个键不进「其他」区', async () => {
+    for (const detail of [{ cost_unbilled: true }, {}]) {
+      const sheet = await openDetail(
+        newLogFixture({ detail: { request_id: 'req-none', ...detail } }),
+      );
+      expect(detailMap(sheet)['费用']).toBeUndefined();
+      for (const key of ['cost', 'cost_mode', 'cost_tier', 'cost_unknown', 'cost_unbilled']) {
+        expect(detailLabels(sheet)).not.toContain(key);
+      }
+      cleanup();
+    }
+  });
+
+  it('行序：缓存 Tokens → 费用 → 传输方式', async () => {
+    const sheet = await openDetail(
+      newLogFixture({
+        detail: {
+          request_id: 'req-order',
+          cache: { read_tokens: 100, creation_tokens: 50 },
+          cost: 0.0123,
+          cost_mode: 'usage',
+        },
+      }),
+    );
+    const labels = detailLabels(sheet);
+    expect(labels.indexOf('缓存 Tokens')).toBeLessThan(labels.indexOf('费用'));
+    expect(labels.indexOf('费用')).toBeLessThan(labels.indexOf('传输方式'));
+  });
+
+  it('探测行没有费用行', async () => {
+    const sheet = await openDetail(
+      probeFixture({ detail: { request_id: 'req-probe-cost', cost: 0.0123, cost_mode: 'usage' } }),
+    );
+    expect(detailMap(sheet)['费用']).toBeUndefined();
+    expect(detailLabels(sheet)).not.toContain('cost');
+  });
+});

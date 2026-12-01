@@ -189,7 +189,14 @@ function createRouteRuntime(gw) {
         },
         onUsage: (usage) => {
           applyAiUsage(res, usage, ctx.setAccessContext);
-          recordGatewayUsage({ aggregate, upstreamInfo, usage, path: rest });
+          recordGatewayUsage({
+            aggregate,
+            upstreamInfo,
+            usage,
+            path: rest,
+            res,
+            setAccessContext: ctx.setAccessContext,
+          });
         },
         ...options,
       });

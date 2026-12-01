@@ -74,6 +74,9 @@ function queryExpressionRows({ pricing, group, since, maxRows }) {
          FROM access_logs
         WHERE created_at >= ? AND kind = 'ai' AND model = ?
           AND ${AI_BILLABLE_REQUEST_CONDITION}
+          AND json_valid(detail)
+          AND json_type(detail, '$.cost') IS NULL
+          AND COALESCE(json_extract(detail, '$.cost_unbilled'), 0) <> 1
           AND (
                 (json_valid(detail)
                  AND CAST(json_extract(detail, '$.resource_id') AS INTEGER) = ?)

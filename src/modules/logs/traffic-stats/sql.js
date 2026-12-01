@@ -9,7 +9,7 @@
  * 非对话推理入口（1.33.0 P1）。只用于日志口径：POST + 2xx 的视频只算创建，
  * 查询/下载是 GET，自然被排除。
  */
-const AI_NONCHAT_INFERENCE_PATHS = `(
+export const AI_NONCHAT_INFERENCE_PATHS = `(
      path LIKE '%/v1/embeddings'
   OR path LIKE '%/v1/rerank'
   OR path LIKE '%/v1/audio/speech'
