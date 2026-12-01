@@ -152,6 +152,7 @@ export function recordGatewayUsage({
   path,
   res,
   setAccessContext,
+  buildDetail = buildCostDetail,
 }) {
   if (!aggregate?.id || !upstreamInfo?.resource?.id) return;
   const detail = usage?.detail && typeof usage.detail === 'object' ? usage.detail : {};
@@ -177,10 +178,13 @@ export function recordGatewayUsage({
   } catch {
     /* 计数失败不影响响应；拿不到当次费用结果时不写费用键 */
   }
-  const costDetail = buildCostDetail(costInfo);
-  if (!costDetail || typeof setAccessContext !== 'function') return;
+  // 构造与写入都不能把异常抛给响应路径（S-13）；失败时这一行不带任何费用键，
+  // 计数表已累加完，保持不动。buildDetail 仅供测试注入，生产默认 buildCostDetail。
   try {
-    setAccessContext(res, { detail: costDetail });
+    const costDetail = buildDetail(costInfo);
+    if (costDetail && typeof setAccessContext === 'function') {
+      setAccessContext(res, { detail: costDetail });
+    }
   } catch (err) {
     // 只记固定文案与 id/name/code，不记 message、detail、usage 或上游信息。
     gatewayLogger.warn('AI 费用定格写入访问日志失败', {

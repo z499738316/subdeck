@@ -65,23 +65,36 @@ export const AI_UNIT_SUM_EXPR = (key) => `COALESCE(SUM(CASE
   WHEN ${AI_UNIT_ROW_CONDITION} THEN ${AI_ROW_UNIT_EXPR(key)} ELSE 0 END), 0)`;
 export const AI_UNIT_REQUESTS_EXPR = `COALESCE(SUM(CASE
   WHEN ${AI_UNIT_ROW_CONDITION} THEN 1 ELSE 0 END), 0)`;
+/*
+ * json_extract 只放在 `CASE WHEN json_valid(detail)` 的 THEN 分支里，不放进
+ * AND 链依赖求值顺序（R-07）：SQLite 不承诺 AND 子表达式的求值顺序，半截 JSON
+ * 若先被 json_extract 读到会让统计接口抛错。数值口径不变。
+ */
 export const AI_UNIT_ESTIMATED_EXPR = `COALESCE(SUM(CASE
   WHEN ${AI_UNIT_ROW_CONDITION} AND json_valid(detail)
-   AND COALESCE(json_extract(detail, '$.usage_estimated'), 0) = 1
-  THEN 1 ELSE 0 END), 0)`;
+   THEN CASE WHEN COALESCE(json_extract(detail, '$.usage_estimated'), 0) = 1
+             THEN 1 ELSE 0 END
+  ELSE 0 END), 0)`;
 export const AI_UNIT_COST_UNKNOWN_EXPR = `COALESCE(SUM(CASE
   WHEN ${AI_UNIT_ROW_CONDITION} AND json_valid(detail)
-   AND COALESCE(json_extract(detail, '$.cost_unknown'), 0) = 1
-  THEN 1 ELSE 0 END), 0)`;
+   THEN CASE WHEN COALESCE(json_extract(detail, '$.cost_unknown'), 0) = 1
+             THEN 1 ELSE 0 END
+  ELSE 0 END), 0)`;
 
 /* count_tokens 是免费计数接口，token 口径与 1.13 保持一致，不并入消耗。 */
 export const AI_TOKEN_ROW_CONDITION = `path NOT LIKE '%/count\\_tokens' ESCAPE '\\'`;
 
-/* 协议判定：detail.protocol 优先，其次按路径推断，最后按 Anthropic 不扣减。 */
+/* 协议判定：detail.protocol 优先，其次按路径推断，最后按 Anthropic 不扣减。
+ * JSON 读取放在 json_valid 的 THEN 分支，不依赖 AND 求值顺序（R-07）。 */
 const AI_ROW_PROTOCOL_EXPR = `CASE
-  WHEN json_valid(detail)
-   AND LOWER(COALESCE(json_extract(detail, '$.protocol'), '')) IN ('openai', 'anthropic')
-    THEN LOWER(json_extract(detail, '$.protocol'))
+  WHEN json_valid(detail) THEN
+    CASE
+      WHEN LOWER(COALESCE(json_extract(detail, '$.protocol'), '')) IN ('openai', 'anthropic')
+        THEN LOWER(json_extract(detail, '$.protocol'))
+      WHEN path LIKE '%/v1/chat/completions' OR path LIKE '%/v1/responses%'
+        THEN 'openai'
+      ELSE 'anthropic'
+    END
   WHEN path LIKE '%/v1/chat/completions' OR path LIKE '%/v1/responses%'
     THEN 'openai'
   ELSE 'anthropic'

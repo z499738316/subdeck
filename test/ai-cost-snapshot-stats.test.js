@@ -106,14 +106,14 @@ function insertRow({
 }
 
 /* 直写库：detail 可以是半截 JSON 或非法 JSON 字面量（recordAccessLog 只收对象）。 */
-function insertRawDetail(detail) {
+function insertRawDetail(detail, { path: rowPath = `/cc/${AGG}/v1/chat/completions` } = {}) {
   db.prepare(
     `INSERT INTO access_logs
       (created_at, kind, target_type, target_id, target_name, slug, variant,
        method, path, status, bytes, duration_ms, ip, user_agent, model, detail)
      VALUES (?, 'ai', 'ai', NULL, 't3 聚合', ?, '', 'POST', ?, 200, 1, 1, '', '',
              't3-client-model', ?)`,
-  ).run(new Date(NOW - 60_000).toISOString(), AGG, `/cc/${AGG}/v1/chat/completions`, detail);
+  ).run(new Date(NOW - 60_000).toISOString(), AGG, rowPath, detail);
 }
 
 function readDetailTexts() {
@@ -648,6 +648,39 @@ test('AC5-5(c) 半截 JSON：按量与表达式数据集都不抛错，与 detai
   for (const variant of variants) {
     seed();
     insertRawDetail(variant);
+    const stats = statsAt();
+    assert.deepEqual(stats, empty, `detail=${JSON.stringify(variant)}`);
+    assert.equal(JSON.stringify(stats), JSON.stringify(empty), `字段顺序 ${variant}`);
+  }
+});
+
+test('AC5-5(c) 单位渠道半截 JSON：不抛错，与 detail={} 的同类行输出一致', () => {
+  const unitPath = `/cc/${AGG}/v1/embeddings`;
+  const seed = () => {
+    reset();
+    const unit = createResource(
+      't3-broken-unit',
+      { enabled: true, mode: 'per_unit', unit: 'tokens', unitSize: 1_000_000, unitPrice: 2 },
+      { modelType: 'embedding', endpointType: 'embeddings', endpointPath: '/v1/embeddings' },
+    );
+    insertRow({
+      resourceId: unit.id,
+      index: 0,
+      path: unitPath,
+      inputTokens: 1200,
+      detail: { resource_id: unit.id, cost: 0.0024, cost_mode: 'per_unit' },
+    });
+  };
+  const variants = ['{"a":1', 'null', '[]', '123', ''];
+  seed();
+  insertRawDetail('{}', { path: unitPath });
+  const empty = statsAt();
+  assert.equal(empty.ai.units.requests, 2, '资源行与直写行都进入单位计量');
+  assert.equal(empty.ai.units.estimatedRequests, 0);
+  assert.equal(empty.ai.units.costUnknownRequests, 0);
+  for (const variant of variants) {
+    seed();
+    insertRawDetail(variant, { path: unitPath });
     const stats = statsAt();
     assert.deepEqual(stats, empty, `detail=${JSON.stringify(variant)}`);
     assert.equal(JSON.stringify(stats), JSON.stringify(empty), `字段顺序 ${variant}`);

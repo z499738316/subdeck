@@ -410,6 +410,39 @@ test('AC3-6 非对话入口写费用键失败：行无任何费用键，统计�
   assert.equal(channel.costTotalRequests, 1);
 });
 
+test('S-13 费用构造抛错不穿透：不抛异常、计数照常、该行无费用键', () => {
+  resetUnit();
+  const pricing = { configured: true, mode: 'usage', input: 3 };
+  const resource = makeResource('t3-build-fail', pricing);
+  const usage = { inputTokens: 1000, outputTokens: 0, detail: { resource_id: resource.id } };
+  let detail = {};
+  applyAiUsage({}, usage, (_res, patch) => {
+    if (patch.detail) detail = { ...detail, ...patch.detail };
+  });
+  const writes = [];
+  assert.doesNotThrow(() => {
+    recordGatewayUsage({
+      aggregate: { id: 9001, name: 't3 聚合' },
+      upstreamInfo: { resource, protocol: 'openai', model: 't3-row-model', row: rowFor(pricing) },
+      usage,
+      path: '/v1/chat/completions',
+      res: {},
+      setAccessContext: (_res, patch) => writes.push(patch),
+      // 注入一个构造阶段抛错的 costInfo 生成器（生产默认 buildCostDetail）。
+      buildDetail: () => {
+        throw Object.assign(new Error('t3 build failed'), { code: 'T3_BUILD' });
+      },
+    });
+  }, '构造抛错不得传给 onUsage 调用方');
+  assert.equal(writes.length, 0, '构造失败不得写费用键');
+  for (const key of COST_KEYS) assert.equal(key in detail, false, `构造失败行不得有 ${key}`);
+  const counters = countersFor(resource.id);
+  assert.equal(counters.model.billable, 1);
+  assert.equal(counters.model.cost, 0.003);
+  assert.equal(counters.aggregate.billable, 1);
+  assert.equal(counters.aggregate.cost, 0.003);
+});
+
 test('AC3-7 单次费用上限：按量、按次补齐', () => {
   const usageRow = (pricing) => rowFor(pricing);
   // 价格归一（pricingNumber）会把 Infinity/NaN 归 0，所以异常值放在用量上构造；

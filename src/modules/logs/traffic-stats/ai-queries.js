@@ -63,7 +63,9 @@ const AI_TOTALS_SQL = `SELECT
  * 合法 cost（A）→ cost 键在但不合法（B）→ cost_unknown（B）→
  * cost_unbilled（C，视同不存在）→ 其余为无键行（D，并入 B）。
  * D 用补集定义：只带计费方式/档位键或 cost_unbilled:false 的脏行
- * 也必须有归属，不能被漏计。所有 JSON 访问都包 json_valid（R-07）。
+ * 也必须有归属，不能被漏计。所有 JSON 访问都包 json_valid（R-07），
+ * json_extract 只出现在 `CASE WHEN json_valid(detail)` 的 THEN 分支，
+ * 不放进 AND 链依赖求值顺序。
  */
 const AI_CHANNELS_SQL = `WITH ai_rows AS (
          SELECT model, method, path, input_tokens, output_tokens, status,
@@ -144,7 +146,10 @@ const AI_CHANNELS_SQL = `WITH ai_rows AS (
               COALESCE(SUM(CASE WHEN unit_row = 1 AND json_valid(detail) THEN COALESCE(CAST(json_extract(detail, '$.units.video_seconds') AS REAL), 0) ELSE 0 END), 0) AS unit_video_seconds,
               COALESCE(SUM(CASE WHEN unit_row = 1 AND json_valid(detail) THEN COALESCE(CAST(json_extract(detail, '$.units.tokens') AS REAL), 0) ELSE 0 END), 0) AS unit_tokens,
               COALESCE(SUM(unit_row), 0) AS unit_requests,
-              COALESCE(SUM(CASE WHEN unit_row = 1 AND json_valid(detail) AND COALESCE(json_extract(detail, '$.usage_estimated'), 0) = 1 THEN 1 ELSE 0 END), 0) AS unit_estimated_requests,
+              COALESCE(SUM(CASE WHEN unit_row = 1 AND json_valid(detail)
+                                THEN CASE WHEN COALESCE(json_extract(detail, '$.usage_estimated'), 0) = 1
+                                          THEN 1 ELSE 0 END
+                                ELSE 0 END), 0) AS unit_estimated_requests,
               COALESCE(SUM(CASE WHEN unit_row = 1 AND COALESCE(cost_unknown, 0) = 1 THEN 1 ELSE 0 END), 0) AS unit_cost_unknown_requests,
               COALESCE(SUM(billable), 0) AS billable_requests,
               COALESCE(SUM(CASE WHEN cost_class = 'known' THEN cost_value ELSE 0 END), 0) AS snapshot_cost,
