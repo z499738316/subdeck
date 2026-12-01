@@ -321,7 +321,7 @@ function channelGroup({ resourceId, channel, model }) {
   };
 }
 
-test('统计费用回算：按命中行有效 pricing（无行价=未计费）', () => {
+test('统计费用读取定格值：按渠道行快照求和，无键行不回算', () => {
   const created = createAi({
     pricing: { mode: 'usage', input: 1, output: 2, configured: true },
     models: [
@@ -342,26 +342,41 @@ test('统计费用回算：按命中行有效 pricing（无行价=未计费）',
     ],
   });
   const maps = buildResourceMaps(listResourceRows({ withContent: false }));
+  const usage = channelGroup({
+    resourceId: created.id,
+    channel: created.name,
+    model: 'stat-usage',
+  });
+  usage.snapshotKnownRequests = 1;
+  usage.snapshotCost = 0.006;
   const tts = channelGroup({ resourceId: created.id, channel: created.name, model: 'stat-tts' });
-  tts.unitRequests = 1;
-  tts.units.characters = 15_000;
+  tts.snapshotKnownRequests = 1;
+  tts.snapshotCost = 0.045;
+  const inherit = channelGroup({
+    resourceId: created.id,
+    channel: created.name,
+    model: 'stat-inherit',
+  });
+  inherit.snapshotNoKeyRequests = 2;
   const channelGroups = new Map([
-    ['usage', channelGroup({ resourceId: created.id, channel: created.name, model: 'stat-usage' })],
+    ['usage', usage],
     ['tts', tts],
-    [
-      'inherit',
-      channelGroup({ resourceId: created.id, channel: created.name, model: 'stat-inherit' }),
-    ],
+    ['inherit', inherit],
   ]);
-  const rows = buildAiChannelRows(channelGroups, maps.pricingById, NOW);
+  const rows = buildAiChannelRows(channelGroups, maps.pricingById);
   const byModel = Object.fromEntries(rows.map((row) => [row.model, row]));
-  // usage 行覆盖：1000/1e6*2 + 500/1e6*8 = 0.006
+  // 渠道行只读 SQL 聚合的定格金额；当前价格不参与计算。
   assert.equal(byModel['stat-usage'].estimatedCost, 0.006);
-  // tts 行覆盖：15000/10000*0.015*2 = 0.045
+  assert.equal(byModel['stat-usage'].costEvaluatedRequests, 1);
+  assert.equal(byModel['stat-usage'].costTotalRequests, 1);
   assert.equal(byModel['stat-tts'].estimatedCost, 0.045);
-  // 无行价：未计费，不按资源级旧价回算。
+  assert.equal(byModel['stat-tts'].costStatus, 'configured');
+  // 无行价且无定格：未计费；无键行按定格未知，不回算。
   assert.equal(byModel['stat-inherit'].pricingConfigured, false);
   assert.equal(byModel['stat-inherit'].estimatedCost, null);
+  assert.equal(byModel['stat-inherit'].costStatus, 'error');
+  assert.equal(byModel['stat-inherit'].costUnknownRequests, 2);
+  assert.equal(byModel['stat-inherit'].costTotalRequests, 2);
 });
 
 test('用量计数：仍按 scope+period 汇总，不新增 model 维度；费用为命中行费用累加', () => {

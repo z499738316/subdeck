@@ -89,7 +89,6 @@ export interface AiChannel {
   costStatus: string;
   costMessage: string;
   costPartial: boolean;
-  legacyCostRequests: number;
 }
 
 export interface AiAccessChannel {
@@ -122,8 +121,6 @@ export interface TrafficAi {
   costStatus: string;
   estimatedCost: number | null;
   costPartial: boolean;
-  legacyCostRequests: number;
-  holidayDataMissingYears: number[];
   holidayData: HolidayInfo[];
   series: AiSeriesPoint[];
 }
@@ -183,7 +180,6 @@ function parseChannel(value: JsonObject): AiChannel {
     costStatus: text(value.costStatus),
     costMessage: text(value.costMessage),
     costPartial: Boolean(value.costPartial),
-    legacyCostRequests: num(value.legacyCostRequests),
   };
 }
 
@@ -229,10 +225,6 @@ function parseTrafficAi(value: JsonObject): TrafficAi {
     costStatus: text(value.costStatus),
     estimatedCost: optNumber(value.estimatedCost),
     costPartial: Boolean(value.costPartial),
-    legacyCostRequests: num(value.legacyCostRequests),
-    holidayDataMissingYears: Array.isArray(value.holidayDataMissingYears)
-      ? value.holidayDataMissingYears.map(num)
-      : [],
     holidayData: parseHolidays(value.holidayData),
     series: parseAiSeries(value.series),
   };

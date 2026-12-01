@@ -271,7 +271,6 @@ function makeTrafficAiChannel(): Record<string, unknown> {
     costStatus: 'configured',
     costMessage: '',
     costPartial: false,
-    legacyCostRequests: 0,
   };
 }
 
@@ -307,8 +306,6 @@ export function makeTrafficAi(overrides: Record<string, unknown> = {}): Record<s
     costStatus: 'partial',
     estimatedCost: 0.02,
     costPartial: true,
-    legacyCostRequests: 0,
-    holidayDataMissingYears: [],
     holidayData: [],
     series: AI_SERIES,
     ...overrides,

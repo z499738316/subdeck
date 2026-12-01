@@ -26,6 +26,7 @@ const { normalizeResourceInput } = await import('../src/resources.js');
 const { recordGatewayUsage, applyAiUsage } =
   await import('../src/modules/ai-gateway/public/usage-context.js');
 const { estimateRequestCost } = await import('../src/modules/ai-gateway/usage/estimate.js');
+const { flushAccessLogs, getTrafficStats, recordAccessLog } = await import('../src/logs.js');
 
 const COST_KEYS = ['cost', 'cost_mode', 'cost_tier', 'cost_unknown', 'cost_unbilled'];
 const MODES = new Set(['usage', 'per_request', 'per_unit', 'expression']);
@@ -303,25 +304,110 @@ test('AC3-5 三态互斥：未计费优先、估算已知去掉 cost_unknown、a
   assert.deepEqual(detailKnown, { cost: 0.002, cost_mode: 'per_unit' });
 });
 
-test('AC3-6 写入失败不影响计数，函数不抛错', () => {
+/* 模拟 onUsage 顺序：applyAiUsage 先写用量，recordGatewayUsage 写费用键时抛错。 */
+function writeDegradedRow({ resource, row, usage, path: rowPath }) {
+  let detail = {};
+  const merge = (_res, patch) => {
+    if (patch.detail) detail = { ...detail, ...patch.detail };
+  };
+  applyAiUsage({}, usage, merge);
+  let costWrites = 0;
+  recordGatewayUsage({
+    aggregate: { id: 9001, name: 't3 聚合' },
+    upstreamInfo: { resource, protocol: 'openai', model: row?.model || 't3-row-model', row },
+    usage,
+    path: rowPath,
+    res: {},
+    setAccessContext: () => {
+      costWrites += 1;
+      throw new Error('t3 write failed');
+    },
+  });
+  assert.equal(costWrites, 1, '写费用键必须失败一次');
+  const recorded = { ...detail };
+  recordAccessLog({
+    createdAt: new Date(Date.now() - 60_000).toISOString(),
+    kind: 'ai',
+    targetType: 'ai',
+    targetName: 't3 聚合',
+    slug: 't3-snap-agg',
+    method: 'POST',
+    path: rowPath,
+    status: 200,
+    bytes: 1,
+    durationMs: 1,
+    model: row?.model || 't3-row-model',
+    inputTokens: usage.inputTokens || 0,
+    outputTokens: usage.outputTokens || 0,
+    detail: recorded,
+  });
+  return recorded;
+}
+
+function degradedChannel(resourceId) {
+  flushAccessLogs();
+  const stats = getTrafficStats({ range: '30d', now: Date.now(), tzMinutes: 0 });
+  const channel = stats.ai.channels.find((item) => item.channelKey === `id:${resourceId}`);
+  assert.ok(channel, '写失败行必须归入对应渠道');
+  return channel;
+}
+
+test('AC3-6 写入失败不影响响应与计数；统计按无键行计定格未知（对话入口）', () => {
   resetUnit();
   const pricing = { configured: true, mode: 'usage', input: 3 };
   const resource = makeResource('t3-write-fail', pricing);
-  assert.doesNotThrow(() => {
-    recordGatewayUsage({
-      aggregate: { id: 9001, name: 't3 聚合' },
-      upstreamInfo: { resource, protocol: 'openai', model: 'm', row: rowFor(pricing) },
-      usage: { inputTokens: 1000, outputTokens: 0 },
-      path: '/v1/chat/completions',
-      res: {},
-      setAccessContext: () => {
-        throw new Error('t3 write failed');
-      },
-    });
+  const detail = writeDegradedRow({
+    resource,
+    row: rowFor(pricing),
+    usage: { inputTokens: 1000, outputTokens: 0, detail: { resource_id: resource.id } },
+    path: '/v1/chat/completions',
   });
+  for (const key of COST_KEYS) assert.equal(key in detail, false, `写失败行不得有 ${key}`);
   const counters = countersFor(resource.id);
   assert.equal(counters.model.billable, 1);
   assert.equal(counters.model.cost, 0.003);
+  const channel = degradedChannel(resource.id);
+  assert.equal(channel.estimatedCost, null, '无键行不得按当前价回算');
+  assert.equal(channel.costStatus, 'error');
+  assert.equal(channel.costUnknownRequests, 1);
+  assert.equal(channel.costTotalRequests, 1);
+  assert.equal(channel.costEvaluatedRequests, 0);
+});
+
+test('AC3-6 非对话入口写费用键失败：行无任何费用键，统计按定格未知计', () => {
+  resetUnit();
+  const pricing = {
+    configured: true,
+    mode: 'per_unit',
+    unit: 'tokens',
+    unitSize: 1_000_000,
+    unitPrice: 2,
+  };
+  const resource = makeResource('t3-write-fail-nonchat', pricing, {
+    modelType: 'embedding',
+    endpointType: 'embeddings',
+    endpointPath: '/v1/embeddings',
+  });
+  const detail = writeDegradedRow({
+    resource,
+    row: rowFor(pricing),
+    usage: {
+      inputTokens: 1200,
+      outputTokens: 0,
+      units: { tokens: 1200 },
+      detail: { resource_id: resource.id, cost_unknown: true },
+    },
+    path: '/v1/embeddings',
+  });
+  for (const key of COST_KEYS) assert.equal(key in detail, false, `写失败行不得有 ${key}`);
+  const counters = countersFor(resource.id);
+  assert.equal(counters.model.billable, 1);
+  assert.equal(counters.model.cost, 0.0024);
+  const channel = degradedChannel(resource.id);
+  assert.equal(channel.estimatedCost, null, '无键行不得按当前价回算');
+  assert.equal(channel.costStatus, 'error');
+  assert.equal(channel.costUnknownRequests, 1);
+  assert.equal(channel.costTotalRequests, 1);
 });
 
 test('AC3-7 单次费用上限：按量、按次补齐', () => {
@@ -489,6 +575,7 @@ function handleMockMode(res) {
 }
 
 function handleMockEnd(req, res) {
+  if (handleMockMode(res)) return;
   if (req.url === '/v1/messages/count_tokens') {
     sendJson(res, 200, { input_tokens: 231 });
     return;
@@ -497,7 +584,6 @@ function handleMockEnd(req, res) {
     sendMockEmbeddings(res);
     return;
   }
-  if (handleMockMode(res)) return;
   if (req.url === '/v1/chat/completions') {
     sendMockChat(res);
     return;
@@ -653,6 +739,15 @@ function resetCounters(key) {
         'DELETE FROM ai_usage_counters WHERE (scope_type = ? AND scope_id = ?) OR (scope_type = ? AND scope_id = ?)',
       )
       .run('model', resources[key].resource.id, 'aggregate', resources[key].aggregate.id);
+  } finally {
+    database.close();
+  }
+}
+
+function withServerDb(fn) {
+  const database = new Database(path.join(serverDataDir, 'subdeck.db'));
+  try {
+    return fn(database);
   } finally {
     database.close();
   }
@@ -822,6 +917,25 @@ test('AC1-2 改价后的新请求按新价，旧定格行不变', async () => {
     );
   }
 
+  // 统计 = 旧定格 + 新定格；不改价重算，也不返回旧记录字段。
+  const stats = await api('/api/stats/traffic?range=30d');
+  assert.equal(stats.response.status, 200, stats.text);
+  const channel = stats.json.ai.channels.find(
+    (item) => item.channelKey === `id:${resources.usage.resource.id}`,
+  );
+  assert.ok(channel, 'usage 渠道必须出现在统计中');
+  const sum = 2 * 0.01644 + 2 * expected;
+  assert.ok(
+    Math.abs(channel.estimatedCost - sum) < 1e-12,
+    `统计金额 ${channel.estimatedCost} ≠ ${sum}`,
+  );
+  assert.equal(channel.costStatus, 'configured');
+  assert.equal(channel.costUnknownRequests, 0);
+  assert.equal(channel.costEvaluatedRequests, 4);
+  assert.equal(channel.costTotalRequests, 4);
+  assert.equal('legacyCostRequests' in channel, false);
+  assert.equal('legacyCostRequests' in stats.json.ai, false);
+
   // 恢复 P1，避免影响后续用例。
   updateUsageModelPricing(3, 15);
 });
@@ -900,6 +1014,15 @@ test('AC3-4 非计费请求一个键都不写（count_tokens / 4xx / stream_erro
       },
     ],
     [
+      'embeddings-4xx',
+      () => {
+        mode = 'bad-request';
+        return gateway(resources.unit.slug, '/v1/embeddings', {
+          body: { model: 't3-model', input: 'hi' },
+        });
+      },
+    ],
+    [
       'stream-error',
       () => {
         mode = 'sse-error';
@@ -966,4 +1089,57 @@ test('AC8-1 / AC8-2 detail 只多五个键且不含敏感内容', async () => {
   const text = JSON.stringify(row.detail);
   assert.doesNotMatch(text, /t3-secret-marker|127\.0\.0\.1|T3_BODY_MARKER|T3_UPSTREAM_MARKER/);
   assert.equal(row.detail.cost_mode, 'usage');
+});
+
+test('AC4-4 清理后统计为空；之后的新请求按定格计，audit_logs 保留', async () => {
+  // 临时库模拟发版交接的清理：只删 access_logs 与 ai_usage_counters，保留 audit_logs。
+  const auditBefore = withServerDb((database) => {
+    database
+      .prepare(
+        `INSERT INTO audit_logs (created_at, action, target_type, target_name)
+         VALUES (?, 't3.audit', '', 't3 保留样本')`,
+      )
+      .run(new Date().toISOString());
+    database.exec('DELETE FROM access_logs; DELETE FROM ai_usage_counters;');
+    return database.prepare('SELECT COUNT(*) AS n FROM audit_logs').get().n;
+  });
+  const auditAfter = withServerDb(
+    (database) => database.prepare('SELECT COUNT(*) AS n FROM audit_logs').get().n,
+  );
+  assert.equal(auditAfter, auditBefore, 'audit_logs 必须保留');
+
+  for (const range of ['24h', '7d', '30d']) {
+    const stats = await api(`/api/stats/traffic?range=${range}`);
+    assert.equal(stats.response.status, 200, stats.text);
+    const ai = stats.json.ai;
+    assert.deepEqual(ai.channels, [], `${range}: 清理后渠道为空`);
+    assert.equal(ai.estimatedCost, null);
+    assert.equal(ai.costStatus, 'unconfigured');
+    assert.equal(ai.units.costUnknownRequests, 0);
+    assert.ok(Array.isArray(ai.holidayData) && ai.holidayData.length > 0, 'holidayData 保留');
+    assert.equal('holidayDataMissingYears' in ai, false);
+  }
+  const counters = withServerDb((database) =>
+    database
+      .prepare(
+        `SELECT COALESCE(SUM(cost), 0) AS cost, COALESCE(SUM(billable_requests), 0) AS billable
+           FROM ai_usage_counters`,
+      )
+      .get(),
+  );
+  assert.equal(Number(counters.cost), 0);
+  assert.equal(Number(counters.billable), 0);
+
+  const rows = await sendUsageChatBatch(2);
+  const sum = rows.reduce((total, row) => total + row.detail.cost, 0);
+  const stats = await api('/api/stats/traffic?range=30d');
+  const channel = stats.json.ai.channels.find(
+    (item) => item.channelKey === `id:${resources.usage.resource.id}`,
+  );
+  assert.ok(channel, '清理后的新请求必须出现在统计中');
+  assert.ok(Math.abs(channel.estimatedCost - sum) < 1e-12);
+  assert.equal(channel.costEvaluatedRequests, 2);
+  assert.equal(channel.costTotalRequests, 2);
+  assert.equal(channel.costUnknownRequests, 0);
+  assert.equal('legacyCostRequests' in channel, false);
 });

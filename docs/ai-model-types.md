@@ -143,7 +143,7 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
 
 - 上游未返回精确用量时按可用信息估算，并标记 `estimated`（报表显示「估算」）。
 - 完全无法取得用量时费用标记 `costUnknown`：报表显示「未知」，**不计入费用预算**，绝不显示为 0 或猜测值。
-- **费用定格（AI-3）**：请求完成时把当次费用写进访问日志 `detail`（`cost` / `cost_mode`，表达式有档位再带 `cost_tier`；算不出 `cost_unknown`；未配置 `cost_unbilled`），三态互斥。按量四项用量全 0 的成功请求记「费用未知」，不记 0 元；按量、按次补单次费用上限（`MAX_BILLING_COST`），超限记未知；计数表与 `detail.cost` 用同一个 6 位小数金额。
+- **费用定格（AI-3）**：请求完成时把当次费用写进访问日志 `detail`（`cost` / `cost_mode`，表达式有档位再带 `cost_tier`；算不出 `cost_unknown`；未配置 `cost_unbilled`），三态互斥。按量四项用量全 0 的成功请求记「费用未知」，不记 0 元；按量、按次补单次费用上限（`MAX_BILLING_COST`），超限记未知；计数表与 `detail.cost` 用同一个 6 位小数金额。费用只算一次，之后统计只读这个定格值，不再按当前价格重算。
 - `requests` 单位永远可算，不产生未知费用。
 - 计量入账同时写入 `ai_usage_counters`：`characters`、`audio_seconds`、`images`、`video_seconds`、`estimated_requests`；旧 token / 请求 / 费用列不变。
 
@@ -178,7 +178,8 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
 
 - `/api/stats` 的 `ai.units` 新增：`characters`、`audioSeconds`、`images`、`videoSeconds`、`requests`、`estimatedRequests`、`costUnknownRequests`。
 - `ai.channels[]` 新增 `modelType` 与 `units`（含上述字段）。
-- **费用定格与旧记录（AI-3）**：渠道行费用 = 定格 `cost` 之和 + 旧记录按当前价格回算；`ai.channels[].legacyCostRequests` 与 `ai.legacyCostRequests` 是按当前价格回算并计入金额的旧记录条数。只有三个状态键都没有的旧记录参与回算；未计费行在费用统计里视同不存在；对话行费用未知也触发「部分估算」。表达式行数 / 时长上限只约束旧记录，已定格行不逐条求值。改价只影响之后的请求。
+- **统计只读定格费用（AI-3）**：渠道行费用 = 计费行合法定格 `cost` 之和；没有合法定格金额的计费行（`cost` 缺失或非法、`cost_unknown`、无键行）按「费用未知」计入 `costUnknownRequests` 与 `costTotalRequests`，不按当前价格回算；未计费行（`cost_unbilled`）在费用统计里视同不存在；非计费行即使带费用键也不计入。`costEvaluatedRequests` 是有合法定格金额的行数，`expressionErrorRequests` 固定 0。改价只影响之后的请求。统计接口不返回 `legacyCostRequests`、`holidayDataMissingYears` 与渠道行 `missingYears`；`holidayData` 保留。
+- **上线清理**：本版本上线时由发版任务在切完新镜像后清空既有 `access_logs`（AI 调用与订阅 / 公开链接访问）与 `ai_usage_counters`，保留 `audit_logs`；清理前先备份。统计从空开始，不回填、不兼容上线前的调用记录。
 - 统计页新增独立「按单位用量（非对话模型）」卡片与 10 列明细表（渠道、模型、类型、字符、音频秒、图片、视频秒、请求、估算·未知、预估费用），支持按渠道 · 模型筛选；原有 Token 表保持 10 列与旧汇总不变。
 - 单位用量只统计非对话推理 `POST` 且 2xx 的记录；GET 查询 / 下载、非 2xx、`stream_error` 不计入。
 
@@ -188,7 +189,7 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
 - `configured === true`：使用行内值，缺省按行有效类型补齐（`mode=usage`、单位按类型默认、价格 0、倍率 1）；`configured !== true`：未计费，行内旧值原样保留但不生效。
 - 计费单位：只按行有效类型；行 `unit` 为空/不兼容时取类型默认单位（chat/embedding/rerank/moderation→tokens；tts→characters；asr→audio_seconds；image→images；video→video_seconds）。
 - 保存校验按行有效类型执行：chat 不能 `per_unit`、单位必须与该行类型兼容、`unitSize` 为正整数、价格/倍率范围与表达式语法同资源级；错误路径 `ai.models.<i>.pricing.<field>`。
-- 计费、日志费用回算、统计与预算判定都使用命中行的有效 pricing；`ai_usage_counters` 仍是集群/聚合级汇总，**不新增 model 维度**，费用为各命中模型费用之和。
+- 计费、日志费用定格与预算判定都使用命中行的有效 pricing；统计只读日志里的定格值。`ai_usage_counters` 仍是集群/聚合级汇总，**不新增 model 维度**，费用为各命中模型费用之和。
 - 读取视图只返回存储的原始行 `pricing`（没有则不返回），不写回默认值；公开 `/v1/models`、`/info` 不暴露价格字段。
 - 旧资源级 `configured=true` 的 pricing 在启动迁移与旧单模型保存时复制到迁移行（行覆盖优先），旧单模型费用与升级前一致；新 UI 不再写资源级计费。
 

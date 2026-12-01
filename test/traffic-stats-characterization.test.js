@@ -3,10 +3,11 @@
  *
  * - 只 import base 上就存在的 src/logs.js、src/db.js、src/resources.js，保证同一文件能在
  *   拆分前（b606b1b）与拆分后跑通；只用 Node 内置模块。
- * - 期望值 test/fixtures/traffic-stats-characterization.json 由 base 实现生成，本文件不提供
- *   重新生成开关；每组同时做 deepStrictEqual 与 JSON 字符串比较（锁住 key 顺序与浮点末位）。
- * - 真实时钟：holidayData 的年份窗口与表达式时间预算读 Date.now()，用例内用
- *   t.mock.timers 只 mock Date 固定为 NOW；不 mock setImmediate，日志一律显式 flush。
+ * - 期望值 test/fixtures/traffic-stats-characterization.json 原由 base 实现生成；AI-3
+ *   费用定格按 2026-12-01 新契约一次性更新过 AI 费用字段（差异见任务 03/04），此后
+ *   不再重新生成。每组同时做 deepStrictEqual 与 JSON 字符串比较（锁住 key 顺序与浮点末位）。
+ * - 真实时钟：holidayData 的年份窗口读 Date.now()，用例内用 t.mock.timers 只 mock Date
+ *   固定为 NOW；不 mock setImmediate，日志一律显式 flush。
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -22,18 +23,6 @@ import {
   insertDirtyAiRow,
   resetData,
 } from './fixtures/traffic-stats-characterization.js';
-
-const EXPRESSION_ENV = [
-  'AI_EXPRESSION_MAX_REQUESTS',
-  'AI_STATS_EXPRESSION_MAX_ROWS',
-  'AI_BILLING_EXPRESSION_MAX_REQUESTS',
-  'AI_EXPRESSION_TIME_BUDGET_MS',
-  'AI_STATS_EXPRESSION_TIME_BUDGET_MS',
-  'AI_BILLING_EXPRESSION_TIME_BUDGET_MS',
-];
-for (const name of EXPRESSION_ENV) delete process.env[name];
-// 兜底：即使 Date mock 失效，也不会因机器慢触发表达式时间预算截断。
-process.env.AI_EXPRESSION_TIME_BUDGET_MS = '600000';
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-traffic-char-'));
 process.env.DATA_DIR = dataDir;
@@ -73,47 +62,8 @@ function statsAt(t, range, tzMinutes) {
 
 function assertSame(actual, expected, label) {
   assert.ok(expected, `${label} 缺少期望值`);
-  const projected = projectByExpectedKeys(expected, actual, '', label);
-  assert.deepStrictEqual(projected, expected, label);
-  assert.equal(JSON.stringify(projected), JSON.stringify(expected), `${label} 字段顺序/字面值`);
-}
-
-/*
- * AC4-1：基线夹具不可再生，新增键只放行 ai.channels[*].legacyCostRequests 与
- * ai.legacyCostRequests。先按期望值键序投影实际输出（数组按索引），再双比较；
- * 投影前先校验「去掉白名单新增键后的自身键序」等于期望键序，避免 JSON 比较
- * 因为投影而恒真。
- */
-function projectByExpectedKeys(expected, actual, path, label) {
-  const child = (key) => (path ? `${path}.${key}` : key);
-  if (Array.isArray(expected)) {
-    assert.ok(Array.isArray(actual), `${label}: ${path} 应为数组`);
-    assert.equal(actual.length, expected.length, `${label}: ${path} 数组长度`);
-    return expected.map((item, index) =>
-      projectByExpectedKeys(item, actual[index], `${path}[${index}]`, label),
-    );
-  }
-  if (expected && typeof expected === 'object') {
-    assert.ok(actual && typeof actual === 'object', `${label}: ${path} 应为对象`);
-    const expectedKeys = Object.keys(expected);
-    const actualKeys = Object.keys(actual);
-    for (const key of actualKeys) {
-      if (expectedKeys.includes(key)) continue;
-      const full = child(key);
-      assert.ok(
-        full === 'ai.legacyCostRequests' || /^ai\.channels\[\d+\]\.legacyCostRequests$/.test(full),
-        `${label}: ${path} 出现未允许的新增键 ${full}`,
-      );
-    }
-    const ownKeys = actualKeys.filter((key) => expectedKeys.includes(key));
-    assert.deepStrictEqual(ownKeys, expectedKeys, `${label}: ${path} 原有键顺序`);
-    const out = {};
-    for (const key of expectedKeys) {
-      out[key] = projectByExpectedKeys(expected[key], actual[key], child(key), label);
-    }
-    return out;
-  }
-  return actual;
+  assert.deepStrictEqual(actual, expected, label);
+  assert.equal(JSON.stringify(actual), JSON.stringify(expected), `${label} 字段顺序/字面值`);
 }
 
 function checkCase(t, { id, range, tz }) {
@@ -156,10 +106,11 @@ test('rich：range × tz 全交叉与半小时偏移', (t) => {
   assert.equal(ai.unattributedRequests, 1);
   assert.ok(ai.accessChannels.some((row) => row.channelKey === ''));
   assert.ok(ai.channels.every((row) => row.channelKey !== ''));
-  // per_unit 渠道含 cost_unknown → 部分估算；未配置价格渠道不参与费用合计。
-  assert.equal(ai.costStatus, 'partial');
-  assert.equal(ai.channels.find((row) => row.channel === '渠道丁').costStatus, 'unconfigured');
-  assert.equal(ai.channels.find((row) => row.channel === '渠道乙').estimatedCost, 0.07);
+  // 无键旧行按定格未知计：不再按当前价回算。
+  assert.equal(ai.costStatus, 'error');
+  assert.equal(ai.estimatedCost, null);
+  assert.equal(ai.channels.find((row) => row.channel === '渠道丁').costStatus, 'error');
+  assert.equal(ai.channels.find((row) => row.channel === '渠道乙').estimatedCost, null);
   assert.equal(r['rich/24h/0'].series.length, 24);
   assert.equal(r['rich/7d/480'].series.length, 7);
   assert.equal(r['rich/30d/-300'].series.length, 30);
@@ -198,8 +149,10 @@ test('单条：只有 1 条非 AI 日志 / 只有 1 条 AI 日志', (t) => {
   const ai = runDataset(t, 'single-ai');
   const stats = ai['single/ai/24h/0'];
   assert.equal(stats.totals.aiRequests, 1);
-  assert.equal(stats.ai.costStatus, 'configured');
+  assert.equal(stats.ai.costStatus, 'error');
+  assert.equal(stats.ai.estimatedCost, null);
   assert.equal(stats.ai.channels.length, 1);
+  assert.equal(stats.ai.channels[0].costUnknownRequests, 1);
   assert.equal(stats.ai.estimatedCost, stats.ai.channels[0].estimatedCost);
 });
 
@@ -227,20 +180,21 @@ test('Top-12 截断与并列排序', (t) => {
   );
 });
 
-test('表达式计费：内置节假日日历下确定性求值', (t) => {
+test('表达式计费：无键旧行不回算，节假日数据仍展示', (t) => {
   const r = runDataset(t, 'expression');
   const week = r['expression/7d/480'].ai;
-  assert.equal(week.costStatus, 'configured');
+  assert.equal(week.costStatus, 'error');
   assert.equal(week.channels[0].billingMode, 'expression');
-  assert.equal(week.channels[0].costEvaluatedRequests, 2);
-  // 2026-02-27 周五 0.02 + 2026-02-28 周六 0.01（北京时间）。
-  assert.equal(week.estimatedCost, 0.03);
+  assert.equal(week.channels[0].costEvaluatedRequests, 0);
+  assert.equal(week.channels[0].costUnknownRequests, 2);
+  assert.equal(week.estimatedCost, null);
   // Date 固定为 NOW（北京 2026 年），节假日窗口恒为 2026–2028。
   assert.deepStrictEqual(
     week.holidayData.map((row) => row.year),
     [2026, 2027, 2028],
   );
-  assert.equal(r['expression/30d/0'].ai.channels[0].costEvaluatedRequests, 3);
+  assert.equal(r['expression/30d/0'].ai.channels[0].costEvaluatedRequests, 0);
+  assert.equal(r['expression/30d/0'].ai.channels[0].costUnknownRequests, 3);
 });
 
 test('detail 非 JSON 的历史 AI 行按缺字段统计：与 detail={} 输出一致（FIX-1）', (t) => {

@@ -36,10 +36,7 @@ function costNotes(ai: TrafficAi): string[] {
   const notes: string[] = [];
   // 有金额才解释口径；没有金额且没有其他提示时说明为空（hint 不渲染）。
   if (ai.estimatedCost !== null) {
-    notes.push('费用以请求完成时的记录为准，改价只影响之后的请求；以实际账单为准。');
-  }
-  if (ai.legacyCostRequests > 0) {
-    notes.push(`含 ${formatNumber(ai.legacyCostRequests)} 条旧记录按当前价格估算。`);
+    notes.push('费用以请求完成时的记录为准，改价只影响之后的请求；以上游账单为准。');
   }
   if (ai.costPartial) notes.push('部分请求费用为估算下限。');
   if (ai.unattributedRequests)
@@ -202,16 +199,9 @@ export function AiUnitCards({ ai }: { ai: TrafficAi }) {
 }
 
 export function AiHolidayHint({ ai }: { ai: TrafficAi }) {
-  if (!ai.holidayData.length && !ai.holidayDataMissingYears.length) return null;
+  if (!ai.holidayData.length) return null;
   const loaded = ai.holidayData
     .map((item) => `${item.year} ${item.sourceLabel || item.source}（${item.status}）`)
     .join('；');
-  const missing = ai.holidayDataMissingYears.length
-    ? `缺少 ${ai.holidayDataMissingYears.join('、')} 年节假日数据，按非节假日/工作日处理。`
-    : '';
-  return (
-    <p className="text-meta text-muted">
-      节假日计费数据：{loaded || '—'}。{missing}
-    </p>
-  );
+  return <p className="text-meta text-muted">节假日计费数据：{loaded}。</p>;
 }

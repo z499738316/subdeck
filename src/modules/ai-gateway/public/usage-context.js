@@ -53,7 +53,7 @@ const COST_DETAIL_KEYS = new Set([
 /*
  * applyAiUsage 只合并用量观测；五个费用键由 recordGatewayUsage 独家写入。
  * 这里先剥掉上游/入口可能带来的 cost_*（例如非对话入口的 cost_unknown），
- * 保证写失败或早退时行上天然没有状态键，统计按旧记录回算。
+ * 保证写失败或早退时行上天然没有状态键，统计按无键行（定格未知）计。
  */
 function costFreeDetail(detail) {
   if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return {};

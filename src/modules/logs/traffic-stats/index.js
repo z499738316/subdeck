@@ -283,7 +283,7 @@ function buildAiStats({ since, buckets, bucketExpr }) {
   const aiChannels = queryAiChannels(since);
   const maps = buildResourceMaps(queryAiResources());
   const channelGroups = groupAiChannels(aiChannels, maps);
-  const allAiChannelRows = buildAiChannelRows(channelGroups, maps.pricingById, since);
+  const allAiChannelRows = buildAiChannelRows(channelGroups, maps.pricingById);
   const cost = summarizeAiCost(allAiChannelRows);
   const holidayData = holidayDataRows();
   const aiAccessChannelRows = allAiChannelRows.map((row) => ({
@@ -303,8 +303,6 @@ function buildAiStats({ since, buckets, bucketExpr }) {
     costStatus: cost.aiCostStatus,
     estimatedCost: cost.aiEstimatedCost,
     costPartial: cost.aiCostPartial,
-    legacyCostRequests: cost.aiLegacyCostRequests,
-    holidayDataMissingYears: cost.holidayDataMissingYears,
     holidayData,
     series: aiSeries,
   };

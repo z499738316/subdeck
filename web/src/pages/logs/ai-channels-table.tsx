@@ -22,18 +22,6 @@ function streamRatio(channel: AiChannel): number {
   return channel.requests ? channel.streamRequests / channel.requests : 0;
 }
 
-/* 旧记录标注：手机显示完整句，桌面短标注 + 悬停；读屏名称始终是完整句。 */
-function LegacyCostNote({ count }: { count: number }) {
-  if (!(count > 0)) return null;
-  const full = `含 ${formatNumber(count)} 条旧记录按当前价格估算`;
-  return (
-    <span className="ml-1 text-muted" data-testid="ai-channel-legacy-cost" title={full}>
-      <span className="lg:whitespace-nowrap">含 {formatNumber(count)} 条旧记录</span>
-      <span className="lg:sr-only">按当前价格估算</span>
-    </span>
-  );
-}
-
 const channelColumns: ChannelColumn[] = [
   {
     header: '渠道',
@@ -108,7 +96,6 @@ const channelColumns: ChannelColumn[] = [
       <span className="font-mono text-meta text-text-soft num">
         {formatCost(row.original.estimatedCost)}
         {row.original.costPartial ? <span className="ml-1 text-warn">下限</span> : null}
-        <LegacyCostNote count={row.original.legacyCostRequests} />
       </span>
     ),
   },

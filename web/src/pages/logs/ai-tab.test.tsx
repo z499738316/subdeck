@@ -82,39 +82,123 @@ describe('AI 消耗空状态与错误', () => {
   });
 });
 
-describe('AC7-3 旧记录标注与总费用说明', () => {
-  it('无旧记录：新口径句，不出现旧记录标注', async () => {
+function totalCard(): HTMLElement {
+  const card = screen.getByText('总费用').closest('section');
+  expect(card).toBeTruthy();
+  return card as HTMLElement;
+}
+
+describe('AC7-3 总费用说明（有金额）', () => {
+  it('金额数字：口径句、部分估算与未归属并列，不出现旧记录', async () => {
     apiMocks.trafficStats.mockResolvedValue(makeTraffic());
     renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
     const hint = await screen.findByText(/费用以请求完成时的记录为准/);
-    expect(hint.textContent).toContain('改价只影响之后的请求');
+    expect(hint.textContent).toContain('改价只影响之后的请求；以上游账单为准。');
+    expect(hint.textContent).toContain('部分请求费用为估算下限。');
+    expect(hint.textContent).toContain('未归属请求 2 次，未计入渠道明细。');
+    expect(within(totalCard()).getByText('$0.02')).toBeInTheDocument();
     expect(screen.queryByText(/旧记录/)).toBeNull();
+    expect(screen.queryByTestId('ai-channel-legacy-cost')).toBeNull();
   });
 
-  it('有旧记录：总计说明与渠道行各标一次，partial 标记照旧', async () => {
-    const base = makeTrafficAi();
-    const defaultChannel = (base.channels as Record<string, unknown>[])[0];
+  it('金额 0：数值 $0，说明只有口径句', async () => {
     apiMocks.trafficStats.mockResolvedValue(
       makeTraffic({
         ai: makeTrafficAi({
-          legacyCostRequests: 3,
-          channels: [
-            { ...defaultChannel, legacyCostRequests: 3, costPartial: true, costStatus: 'partial' },
-          ],
+          estimatedCost: 0,
+          costStatus: 'configured',
+          costPartial: false,
+          unattributedRequests: 0,
         }),
       }),
     );
     renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
     const hint = await screen.findByText(/费用以请求完成时的记录为准/);
-    expect(hint.textContent).toContain('含 3 条旧记录按当前价格估算。');
-    // 表格与移动卡片两套渲染都在 DOM 里，取全部实例逐个断言。
-    const notes = await screen.findAllByTestId('ai-channel-legacy-cost');
-    expect(notes.length).toBeGreaterThan(0);
-    for (const note of notes) {
-      expect(note.textContent).toContain('含 3 条旧记录');
-      expect(note).toHaveAttribute('title', '含 3 条旧记录按当前价格估算');
-    }
+    expect(within(totalCard()).getByText('$0')).toBeInTheDocument();
+    expect(hint.textContent).not.toContain('部分请求费用为估算下限');
+    expect(hint.textContent).not.toContain('未归属请求');
+    expect(screen.queryByText(/旧记录/)).toBeNull();
+  });
+});
+
+describe('AC7-3 总费用说明（无金额）', () => {
+  it('金额 null 且无其他提示：数值 —，hint 不渲染', async () => {
+    apiMocks.trafficStats.mockResolvedValue(
+      makeTraffic({
+        ai: makeTrafficAi({
+          estimatedCost: null,
+          costStatus: 'unconfigured',
+          costPartial: false,
+          unattributedRequests: 0,
+        }),
+      }),
+    );
+    renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
+    expect(await screen.findByText('总费用')).toBeInTheDocument();
+    expect(within(totalCard()).getByText('—')).toBeInTheDocument();
+    expect(screen.queryByText(/费用以请求完成时的记录为准/)).toBeNull();
+    expect(screen.queryByText(/旧记录/)).toBeNull();
+  });
+
+  it('金额 null + 渠道 costMessage：只显示渠道文案', async () => {
+    const base = makeTrafficAi();
+    const defaultChannel = (base.channels as Record<string, unknown>[])[0];
+    apiMocks.trafficStats.mockResolvedValue(
+      makeTraffic({
+        ai: makeTrafficAi({
+          estimatedCost: null,
+          costStatus: 'error',
+          costPartial: true,
+          unattributedRequests: 0,
+          channels: [{ ...defaultChannel, costMessage: '存在费用未知的请求，未计入总计' }],
+        }),
+      }),
+    );
+    renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
+    const hint = await screen.findByText(/存在费用未知的请求，未计入总计/);
+    expect(hint.textContent).not.toContain('费用以请求完成时的记录为准');
+  });
+});
+
+describe('AC7-3 渠道费用列', () => {
+  it('渠道「下限」照旧，且不出现旧记录标注', async () => {
+    const base = makeTrafficAi();
+    const defaultChannel = (base.channels as Record<string, unknown>[])[0];
+    apiMocks.trafficStats.mockResolvedValue(
+      makeTraffic({
+        ai: makeTrafficAi({
+          channels: [
+            { ...defaultChannel, estimatedCost: 0.02, costPartial: true, costStatus: 'partial' },
+          ],
+        }),
+      }),
+    );
+    renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
+    expect((await screen.findAllByText('下限')).length).toBeGreaterThan(0);
     expect(screen.getAllByText('部分估算').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('下限').length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('ai-channel-legacy-cost')).toBeNull();
+    expect(screen.queryByText(/旧记录/)).toBeNull();
+  });
+});
+
+describe('AC7-3 节假日提示', () => {
+  it('只展示覆盖数据，不出现缺少年份句', async () => {
+    apiMocks.trafficStats.mockResolvedValue(
+      makeTraffic({
+        ai: makeTrafficAi({
+          holidayData: [{ year: 2025, source: 'builtin', sourceLabel: '内置', status: '生效' }],
+        }),
+      }),
+    );
+    renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
+    expect(await screen.findByText('节假日计费数据：2025 内置（生效）。')).toBeInTheDocument();
+    expect(screen.queryByText(/缺少/)).toBeNull();
+  });
+
+  it('holidayData 为空时不渲染节假日提示', async () => {
+    apiMocks.trafficStats.mockResolvedValue(makeTraffic());
+    renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
+    expect(await screen.findByText('总费用')).toBeInTheDocument();
+    expect(screen.queryByText(/节假日计费数据/)).toBeNull();
   });
 });

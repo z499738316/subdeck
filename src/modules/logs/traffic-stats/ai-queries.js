@@ -52,12 +52,18 @@ const AI_TOTALS_SQL = `SELECT
        WHERE created_at >= ? AND kind = 'ai' AND ${AI_PROBE_EXCLUDED_CONDITION}`;
 
 /*
- * AI 消耗按「渠道 + 模型」分组（1.26.0；AI-3 起在同一扫描里产出定格/旧记录/未计费计数）。
+ * AI 消耗按「渠道 + 模型」分组（1.26.0；AI-3 费用定格后只读定格值）。
  *
  * 渠道身份优先级与可用性面板一致：resource_id > resource_slug > 历史名称
  * （upstream_resource，缺失时用 modelName）；三者都没有的行单独归为
  * 「未记录渠道」，不按模型名猜测归属。分组键保留 ID/slug 前缀，避免两个
  * 同名资源或改名前后的记录被合并；展示名再按当前 resource 表解析。
+ *
+ * 费用归类（01 §4.4）：只对计费行（billable = 1）按固定顺序命中即止——
+ * 合法 cost（A）→ cost 键在但不合法（B）→ cost_unknown（B）→
+ * cost_unbilled（C，视同不存在）→ 其余为无键行（D，并入 B）。
+ * D 用补集定义：只带计费方式/档位键或 cost_unbilled:false 的脏行
+ * 也必须有归属，不能被漏计。所有 JSON 访问都包 json_valid（R-07）。
  */
 const AI_CHANNELS_SQL = `WITH ai_rows AS (
          SELECT model, method, path, input_tokens, output_tokens, status,
@@ -104,18 +110,16 @@ const AI_CHANNELS_SQL = `WITH ai_rows AS (
                       AND ${AI_NONCHAT_INFERENCE_PATHS}
                       AND COALESCE(stream_error, 0) = 0
                      THEN 1 ELSE 0 END AS unit_row,
-                CASE WHEN billable = 1 AND cost_type IN ('integer', 'real')
-                      AND cost_value >= 0 AND cost_value <= 1000000000000
-                     THEN 1 ELSE 0 END AS cost_known,
-                CASE WHEN billable = 1 AND cost_type IS NOT NULL
-                      AND NOT (cost_type IN ('integer', 'real')
-                               AND cost_value >= 0 AND cost_value <= 1000000000000)
-                     THEN 1 ELSE 0 END AS cost_invalid,
-                CASE WHEN cost_type IS NULL AND COALESCE(cost_unbilled, 0) <> 1
-                     THEN 1 ELSE 0 END AS legacy_eval_row,
-                CASE WHEN billable = 1 AND cost_type IS NULL
-                      AND COALESCE(cost_unknown, 0) = 1
-                     THEN 1 ELSE 0 END AS unknown_key_row,
+                CASE
+                  WHEN billable = 1 AND cost_type IN ('integer', 'real')
+                       AND cost_value >= 0 AND cost_value <= 1000000000000
+                    THEN 'known'
+                  WHEN billable = 1 AND cost_type IS NOT NULL THEN 'invalid'
+                  WHEN billable = 1 AND COALESCE(cost_unknown, 0) = 1 THEN 'unknown_key'
+                  WHEN billable = 1 AND COALESCE(cost_unbilled, 0) = 1 THEN 'unbilled'
+                  WHEN billable = 1 THEN 'no_key'
+                  ELSE 'none'
+                END AS cost_class,
                 cost_value, cost_unknown,
                 COALESCE(cache_read, 0) AS cache_read_value,
                 COALESCE(cache_write, 0) AS cache_write_value
@@ -143,24 +147,11 @@ const AI_CHANNELS_SQL = `WITH ai_rows AS (
               COALESCE(SUM(CASE WHEN unit_row = 1 AND json_valid(detail) AND COALESCE(json_extract(detail, '$.usage_estimated'), 0) = 1 THEN 1 ELSE 0 END), 0) AS unit_estimated_requests,
               COALESCE(SUM(CASE WHEN unit_row = 1 AND COALESCE(cost_unknown, 0) = 1 THEN 1 ELSE 0 END), 0) AS unit_cost_unknown_requests,
               COALESCE(SUM(billable), 0) AS billable_requests,
-              COALESCE(SUM(CASE WHEN cost_known = 1 THEN cost_value ELSE 0 END), 0) AS snapshot_cost,
-              COALESCE(SUM(cost_known), 0) AS snapshot_known_requests,
-              COALESCE(SUM(cost_invalid), 0) AS snapshot_invalid_requests,
-              COALESCE(SUM(unknown_key_row), 0) AS snapshot_unknown_requests,
-              COALESCE(SUM(legacy_eval_row), 0) AS legacy_eval_requests,
-              COALESCE(SUM(CASE WHEN legacy_eval_row = 1 AND billable = 1 THEN 1 ELSE 0 END), 0) AS legacy_eval_billable_requests,
-              COALESCE(SUM(CASE WHEN legacy_eval_row = 1 AND unknown_key_row = 1 THEN 1 ELSE 0 END), 0) AS legacy_unknown_key_requests,
-              COALESCE(SUM(CASE WHEN legacy_eval_row = 1 AND COALESCE(cost_unknown, 0) <> 1 AND token_row = 1 THEN billable_input_value ELSE 0 END), 0) AS legacy_billable_input_tokens,
-              COALESCE(SUM(CASE WHEN legacy_eval_row = 1 AND COALESCE(cost_unknown, 0) <> 1 AND token_row = 1 THEN output_tokens ELSE 0 END), 0) AS legacy_output_tokens,
-              COALESCE(SUM(CASE WHEN legacy_eval_row = 1 AND COALESCE(cost_unknown, 0) <> 1 AND token_row = 1 THEN cache_read_value ELSE 0 END), 0) AS legacy_cache_read_tokens,
-              COALESCE(SUM(CASE WHEN legacy_eval_row = 1 AND COALESCE(cost_unknown, 0) <> 1 AND token_row = 1 THEN cache_write_value ELSE 0 END), 0) AS legacy_cache_write_tokens,
-              COALESCE(SUM(CASE WHEN legacy_eval_row = 1 AND unit_row = 1 AND json_valid(detail) THEN COALESCE(CAST(json_extract(detail, '$.units.characters') AS REAL), 0) ELSE 0 END), 0) AS legacy_unit_characters,
-              COALESCE(SUM(CASE WHEN legacy_eval_row = 1 AND unit_row = 1 AND json_valid(detail) THEN COALESCE(CAST(json_extract(detail, '$.units.audio_seconds') AS REAL), 0) ELSE 0 END), 0) AS legacy_unit_audio_seconds,
-              COALESCE(SUM(CASE WHEN legacy_eval_row = 1 AND unit_row = 1 AND json_valid(detail) THEN COALESCE(CAST(json_extract(detail, '$.units.images') AS REAL), 0) ELSE 0 END), 0) AS legacy_unit_images,
-              COALESCE(SUM(CASE WHEN legacy_eval_row = 1 AND unit_row = 1 AND json_valid(detail) THEN COALESCE(CAST(json_extract(detail, '$.units.video_seconds') AS REAL), 0) ELSE 0 END), 0) AS legacy_unit_video_seconds,
-              COALESCE(SUM(CASE WHEN legacy_eval_row = 1 AND unit_row = 1 AND json_valid(detail) THEN COALESCE(CAST(json_extract(detail, '$.units.tokens') AS REAL), 0) ELSE 0 END), 0) AS legacy_unit_tokens,
-              COALESCE(SUM(CASE WHEN legacy_eval_row = 1 AND unit_row = 1 THEN 1 ELSE 0 END), 0) AS legacy_unit_requests,
-              COALESCE(SUM(CASE WHEN legacy_eval_row = 1 AND unit_row = 1 AND COALESCE(cost_unknown, 0) = 1 THEN 1 ELSE 0 END), 0) AS legacy_unit_cost_unknown_requests
+              COALESCE(SUM(CASE WHEN cost_class = 'known' THEN cost_value ELSE 0 END), 0) AS snapshot_cost,
+              COALESCE(SUM(CASE WHEN cost_class = 'known' THEN 1 ELSE 0 END), 0) AS snapshot_known_requests,
+              COALESCE(SUM(CASE WHEN cost_class = 'invalid' THEN 1 ELSE 0 END), 0) AS snapshot_invalid_requests,
+              COALESCE(SUM(CASE WHEN cost_class = 'unknown_key' THEN 1 ELSE 0 END), 0) AS snapshot_unknown_requests,
+              COALESCE(SUM(CASE WHEN cost_class = 'no_key' THEN 1 ELSE 0 END), 0) AS snapshot_no_key_requests
          FROM flags
         GROUP BY channel_key, model`;
 

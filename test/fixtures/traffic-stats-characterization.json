@@ -386,7 +386,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 3,
           "inputTokens": 3170,
           "billableInputTokens": 2670,
           "outputTokens": 857,
@@ -398,13 +398,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "usage",
-          "costStatus": "configured",
-          "estimatedCost": 0.03631725,
-          "costEvaluatedRequests": 3,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 3,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:3",
@@ -423,7 +423,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 1,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -435,14 +435,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_unit",
-          "costStatus": "configured",
-          "estimatedCost": 0.00225,
-          "costEvaluatedRequests": 2,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "statusReason": "",
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:5",
@@ -461,7 +460,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 33,
           "billableInputTokens": 33,
           "outputTokens": 3,
@@ -473,13 +472,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "usage",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 2,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:4",
@@ -498,7 +497,7 @@
             "costUnknownRequests": 1
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 1,
+          "costUnknownRequests": 2,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -510,14 +509,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_unit",
-          "costStatus": "partial",
-          "estimatedCost": 0.00125,
-          "costEvaluatedRequests": 1,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
           "costPartial": true,
-          "statusReason": "部分请求费用未知，实际费用可能更高",
-          "costMessage": "部分请求费用未知，实际费用可能更高"
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:历史图片渠道",
@@ -536,7 +534,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -548,13 +546,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:2",
@@ -573,7 +571,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 40,
           "billableInputTokens": 40,
           "outputTokens": 4,
@@ -585,13 +583,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_request",
-          "costStatus": "configured",
-          "estimatedCost": 0.07,
-          "costEvaluatedRequests": 1,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 1,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:已删渠道",
@@ -610,7 +608,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 5,
           "billableInputTokens": 5,
           "outputTokens": 5,
@@ -622,13 +620,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:s41-video-name",
@@ -647,7 +645,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -659,13 +657,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
       "accessChannels": [
@@ -725,10 +723,9 @@
         }
       ],
       "unattributedRequests": 1,
-      "costStatus": "partial",
-      "estimatedCost": 0.10981725,
+      "costStatus": "error",
+      "estimatedCost": null,
       "costPartial": true,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -1380,7 +1377,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 3,
           "inputTokens": 3170,
           "billableInputTokens": 2670,
           "outputTokens": 857,
@@ -1392,13 +1389,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "usage",
-          "costStatus": "configured",
-          "estimatedCost": 0.03631725,
-          "costEvaluatedRequests": 3,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 3,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:3",
@@ -1417,7 +1414,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 1,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -1429,14 +1426,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_unit",
-          "costStatus": "configured",
-          "estimatedCost": 0.00225,
-          "costEvaluatedRequests": 2,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "statusReason": "",
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:5",
@@ -1455,7 +1451,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 33,
           "billableInputTokens": 33,
           "outputTokens": 3,
@@ -1467,13 +1463,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "usage",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 2,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:4",
@@ -1492,7 +1488,7 @@
             "costUnknownRequests": 1
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 1,
+          "costUnknownRequests": 2,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -1504,14 +1500,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_unit",
-          "costStatus": "partial",
-          "estimatedCost": 0.00125,
-          "costEvaluatedRequests": 1,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
           "costPartial": true,
-          "statusReason": "部分请求费用未知，实际费用可能更高",
-          "costMessage": "部分请求费用未知，实际费用可能更高"
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:历史图片渠道",
@@ -1530,7 +1525,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -1542,13 +1537,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:2",
@@ -1567,7 +1562,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 40,
           "billableInputTokens": 40,
           "outputTokens": 4,
@@ -1579,13 +1574,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_request",
-          "costStatus": "configured",
-          "estimatedCost": 0.07,
-          "costEvaluatedRequests": 1,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 1,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:已删渠道",
@@ -1604,7 +1599,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 5,
           "billableInputTokens": 5,
           "outputTokens": 5,
@@ -1616,13 +1611,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:s41-video-name",
@@ -1641,7 +1636,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -1653,13 +1648,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
       "accessChannels": [
@@ -1719,10 +1714,9 @@
         }
       ],
       "unattributedRequests": 1,
-      "costStatus": "partial",
-      "estimatedCost": 0.10981725,
+      "costStatus": "error",
+      "estimatedCost": null,
       "costPartial": true,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -2374,7 +2368,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 3,
           "inputTokens": 3170,
           "billableInputTokens": 2670,
           "outputTokens": 857,
@@ -2386,13 +2380,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "usage",
-          "costStatus": "configured",
-          "estimatedCost": 0.03631725,
-          "costEvaluatedRequests": 3,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 3,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:3",
@@ -2411,7 +2405,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 1,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -2423,14 +2417,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_unit",
-          "costStatus": "configured",
-          "estimatedCost": 0.00225,
-          "costEvaluatedRequests": 2,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "statusReason": "",
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:5",
@@ -2449,7 +2442,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 33,
           "billableInputTokens": 33,
           "outputTokens": 3,
@@ -2461,13 +2454,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "usage",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 2,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:4",
@@ -2486,7 +2479,7 @@
             "costUnknownRequests": 1
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 1,
+          "costUnknownRequests": 2,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -2498,14 +2491,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_unit",
-          "costStatus": "partial",
-          "estimatedCost": 0.00125,
-          "costEvaluatedRequests": 1,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
           "costPartial": true,
-          "statusReason": "部分请求费用未知，实际费用可能更高",
-          "costMessage": "部分请求费用未知，实际费用可能更高"
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:历史图片渠道",
@@ -2524,7 +2516,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -2536,13 +2528,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:2",
@@ -2561,7 +2553,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 40,
           "billableInputTokens": 40,
           "outputTokens": 4,
@@ -2573,13 +2565,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_request",
-          "costStatus": "configured",
-          "estimatedCost": 0.07,
-          "costEvaluatedRequests": 1,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 1,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:已删渠道",
@@ -2598,7 +2590,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 5,
           "billableInputTokens": 5,
           "outputTokens": 5,
@@ -2610,13 +2602,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:s41-video-name",
@@ -2635,7 +2627,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -2647,13 +2639,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
       "accessChannels": [
@@ -2713,10 +2705,9 @@
         }
       ],
       "unattributedRequests": 1,
-      "costStatus": "partial",
-      "estimatedCost": 0.10981725,
+      "costStatus": "error",
+      "estimatedCost": null,
       "costPartial": true,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -3272,7 +3263,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 3,
           "inputTokens": 3170,
           "billableInputTokens": 2670,
           "outputTokens": 857,
@@ -3284,13 +3275,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "usage",
-          "costStatus": "configured",
-          "estimatedCost": 0.03631725,
-          "costEvaluatedRequests": 3,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 3,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:3",
@@ -3309,7 +3300,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 1,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -3321,14 +3312,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_unit",
-          "costStatus": "configured",
-          "estimatedCost": 0.00225,
-          "costEvaluatedRequests": 2,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "statusReason": "",
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:5",
@@ -3347,7 +3337,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 33,
           "billableInputTokens": 33,
           "outputTokens": 3,
@@ -3359,13 +3349,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "usage",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 2,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:4",
@@ -3384,7 +3374,7 @@
             "costUnknownRequests": 1
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 1,
+          "costUnknownRequests": 2,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -3396,14 +3386,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_unit",
-          "costStatus": "partial",
-          "estimatedCost": 0.00125,
-          "costEvaluatedRequests": 1,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
           "costPartial": true,
-          "statusReason": "部分请求费用未知，实际费用可能更高",
-          "costMessage": "部分请求费用未知，实际费用可能更高"
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:2",
@@ -3422,7 +3411,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 100,
           "billableInputTokens": 100,
           "outputTokens": 10,
@@ -3434,13 +3423,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_request",
-          "costStatus": "configured",
-          "estimatedCost": 0.14,
-          "costEvaluatedRequests": 2,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:历史图片渠道",
@@ -3459,7 +3448,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -3471,13 +3460,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:已删渠道",
@@ -3496,7 +3485,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 5,
           "billableInputTokens": 5,
           "outputTokens": 5,
@@ -3508,13 +3497,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:s41-video-name",
@@ -3533,7 +3522,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -3545,13 +3534,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
       "accessChannels": [
@@ -3611,10 +3600,9 @@
         }
       ],
       "unattributedRequests": 1,
-      "costStatus": "partial",
-      "estimatedCost": 0.17981725,
+      "costStatus": "error",
+      "estimatedCost": null,
       "costPartial": true,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -4000,7 +3988,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 3,
           "inputTokens": 3170,
           "billableInputTokens": 2670,
           "outputTokens": 857,
@@ -4012,13 +4000,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "usage",
-          "costStatus": "configured",
-          "estimatedCost": 0.03631725,
-          "costEvaluatedRequests": 3,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 3,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:3",
@@ -4037,7 +4025,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 1,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -4049,14 +4037,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_unit",
-          "costStatus": "configured",
-          "estimatedCost": 0.00225,
-          "costEvaluatedRequests": 2,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "statusReason": "",
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:5",
@@ -4075,7 +4062,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 33,
           "billableInputTokens": 33,
           "outputTokens": 3,
@@ -4087,13 +4074,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "usage",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 2,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:4",
@@ -4112,7 +4099,7 @@
             "costUnknownRequests": 1
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 1,
+          "costUnknownRequests": 2,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -4124,14 +4111,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_unit",
-          "costStatus": "partial",
-          "estimatedCost": 0.00125,
-          "costEvaluatedRequests": 1,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
           "costPartial": true,
-          "statusReason": "部分请求费用未知，实际费用可能更高",
-          "costMessage": "部分请求费用未知，实际费用可能更高"
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:2",
@@ -4150,7 +4136,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 100,
           "billableInputTokens": 100,
           "outputTokens": 10,
@@ -4162,13 +4148,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_request",
-          "costStatus": "configured",
-          "estimatedCost": 0.14,
-          "costEvaluatedRequests": 2,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:历史图片渠道",
@@ -4187,7 +4173,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -4199,13 +4185,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:已删渠道",
@@ -4224,7 +4210,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 5,
           "billableInputTokens": 5,
           "outputTokens": 5,
@@ -4236,13 +4222,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:s41-video-name",
@@ -4261,7 +4247,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -4273,13 +4259,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
       "accessChannels": [
@@ -4339,10 +4325,9 @@
         }
       ],
       "unattributedRequests": 1,
-      "costStatus": "partial",
-      "estimatedCost": 0.17981725,
+      "costStatus": "error",
+      "estimatedCost": null,
       "costPartial": true,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -4728,7 +4713,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 3,
           "inputTokens": 3170,
           "billableInputTokens": 2670,
           "outputTokens": 857,
@@ -4740,13 +4725,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "usage",
-          "costStatus": "configured",
-          "estimatedCost": 0.03631725,
-          "costEvaluatedRequests": 3,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 3,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:3",
@@ -4765,7 +4750,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 1,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -4777,14 +4762,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_unit",
-          "costStatus": "configured",
-          "estimatedCost": 0.00225,
-          "costEvaluatedRequests": 2,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "statusReason": "",
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:5",
@@ -4803,7 +4787,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 33,
           "billableInputTokens": 33,
           "outputTokens": 3,
@@ -4815,13 +4799,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "usage",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 2,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:4",
@@ -4840,7 +4824,7 @@
             "costUnknownRequests": 1
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 1,
+          "costUnknownRequests": 2,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -4852,14 +4836,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_unit",
-          "costStatus": "partial",
-          "estimatedCost": 0.00125,
-          "costEvaluatedRequests": 1,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
           "costPartial": true,
-          "statusReason": "部分请求费用未知，实际费用可能更高",
-          "costMessage": "部分请求费用未知，实际费用可能更高"
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:2",
@@ -4878,7 +4861,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 100,
           "billableInputTokens": 100,
           "outputTokens": 10,
@@ -4890,13 +4873,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_request",
-          "costStatus": "configured",
-          "estimatedCost": 0.14,
-          "costEvaluatedRequests": 2,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:历史图片渠道",
@@ -4915,7 +4898,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -4927,13 +4910,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:已删渠道",
@@ -4952,7 +4935,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 5,
           "billableInputTokens": 5,
           "outputTokens": 5,
@@ -4964,13 +4947,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:s41-video-name",
@@ -4989,7 +4972,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -5001,13 +4984,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
       "accessChannels": [
@@ -5067,10 +5050,9 @@
         }
       ],
       "unattributedRequests": 1,
-      "costStatus": "partial",
-      "estimatedCost": 0.17981725,
+      "costStatus": "error",
+      "estimatedCost": null,
       "costPartial": true,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -5640,7 +5622,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 4,
           "inputTokens": 3180,
           "billableInputTokens": 2680,
           "outputTokens": 867,
@@ -5652,13 +5634,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "usage",
-          "costStatus": "configured",
-          "estimatedCost": 0.03808725,
-          "costEvaluatedRequests": 4,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 4,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:3",
@@ -5677,7 +5659,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 1,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -5689,14 +5671,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_unit",
-          "costStatus": "configured",
-          "estimatedCost": 0.00225,
-          "costEvaluatedRequests": 2,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "statusReason": "",
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:5",
@@ -5715,7 +5696,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 33,
           "billableInputTokens": 33,
           "outputTokens": 3,
@@ -5727,13 +5708,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "usage",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 2,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:4",
@@ -5752,7 +5733,7 @@
             "costUnknownRequests": 1
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 1,
+          "costUnknownRequests": 2,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -5764,14 +5745,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_unit",
-          "costStatus": "partial",
-          "estimatedCost": 0.00125,
-          "costEvaluatedRequests": 1,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
           "costPartial": true,
-          "statusReason": "部分请求费用未知，实际费用可能更高",
-          "costMessage": "部分请求费用未知，实际费用可能更高"
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:2",
@@ -5790,7 +5770,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 100,
           "billableInputTokens": 100,
           "outputTokens": 10,
@@ -5802,13 +5782,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_request",
-          "costStatus": "configured",
-          "estimatedCost": 0.14,
-          "costEvaluatedRequests": 2,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:历史图片渠道",
@@ -5827,7 +5807,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -5839,13 +5819,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:已删渠道",
@@ -5864,7 +5844,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 5,
           "billableInputTokens": 5,
           "outputTokens": 5,
@@ -5876,13 +5856,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:s41-video-name",
@@ -5901,7 +5881,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -5913,13 +5893,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
       "accessChannels": [
@@ -5979,10 +5959,9 @@
         }
       ],
       "unattributedRequests": 1,
-      "costStatus": "partial",
-      "estimatedCost": 0.18158725000000003,
+      "costStatus": "error",
+      "estimatedCost": null,
       "costPartial": true,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -6782,7 +6761,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 4,
           "inputTokens": 3180,
           "billableInputTokens": 2680,
           "outputTokens": 867,
@@ -6794,13 +6773,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "usage",
-          "costStatus": "configured",
-          "estimatedCost": 0.03808725,
-          "costEvaluatedRequests": 4,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 4,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:3",
@@ -6819,7 +6798,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 1,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -6831,14 +6810,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_unit",
-          "costStatus": "configured",
-          "estimatedCost": 0.00225,
-          "costEvaluatedRequests": 2,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "statusReason": "",
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:5",
@@ -6857,7 +6835,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 33,
           "billableInputTokens": 33,
           "outputTokens": 3,
@@ -6869,13 +6847,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "usage",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 2,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:4",
@@ -6894,7 +6872,7 @@
             "costUnknownRequests": 1
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 1,
+          "costUnknownRequests": 2,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -6906,14 +6884,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_unit",
-          "costStatus": "partial",
-          "estimatedCost": 0.00125,
-          "costEvaluatedRequests": 1,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
           "costPartial": true,
-          "statusReason": "部分请求费用未知，实际费用可能更高",
-          "costMessage": "部分请求费用未知，实际费用可能更高"
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:2",
@@ -6932,7 +6909,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 100,
           "billableInputTokens": 100,
           "outputTokens": 10,
@@ -6944,13 +6921,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_request",
-          "costStatus": "configured",
-          "estimatedCost": 0.14,
-          "costEvaluatedRequests": 2,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:历史图片渠道",
@@ -6969,7 +6946,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -6981,13 +6958,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:已删渠道",
@@ -7006,7 +6983,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 5,
           "billableInputTokens": 5,
           "outputTokens": 5,
@@ -7018,13 +6995,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:s41-video-name",
@@ -7043,7 +7020,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -7055,13 +7032,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
       "accessChannels": [
@@ -7121,10 +7098,9 @@
         }
       ],
       "unattributedRequests": 1,
-      "costStatus": "partial",
-      "estimatedCost": 0.18158725000000003,
+      "costStatus": "error",
+      "estimatedCost": null,
       "costPartial": true,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -7924,7 +7900,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 4,
           "inputTokens": 3180,
           "billableInputTokens": 2680,
           "outputTokens": 867,
@@ -7936,13 +7912,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "usage",
-          "costStatus": "configured",
-          "estimatedCost": 0.03808725,
-          "costEvaluatedRequests": 4,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 4,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:3",
@@ -7961,7 +7937,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 1,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -7973,14 +7949,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_unit",
-          "costStatus": "configured",
-          "estimatedCost": 0.00225,
-          "costEvaluatedRequests": 2,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "statusReason": "",
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:5",
@@ -7999,7 +7974,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 33,
           "billableInputTokens": 33,
           "outputTokens": 3,
@@ -8011,13 +7986,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "usage",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 2,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:4",
@@ -8036,7 +8011,7 @@
             "costUnknownRequests": 1
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 1,
+          "costUnknownRequests": 2,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -8048,14 +8023,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_unit",
-          "costStatus": "partial",
-          "estimatedCost": 0.00125,
-          "costEvaluatedRequests": 1,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
           "costPartial": true,
-          "statusReason": "部分请求费用未知，实际费用可能更高",
-          "costMessage": "部分请求费用未知，实际费用可能更高"
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:2",
@@ -8074,7 +8048,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 100,
           "billableInputTokens": 100,
           "outputTokens": 10,
@@ -8086,13 +8060,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_request",
-          "costStatus": "configured",
-          "estimatedCost": 0.14,
-          "costEvaluatedRequests": 2,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:历史图片渠道",
@@ -8111,7 +8085,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -8123,13 +8097,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:已删渠道",
@@ -8148,7 +8122,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 5,
           "billableInputTokens": 5,
           "outputTokens": 5,
@@ -8160,13 +8134,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:s41-video-name",
@@ -8185,7 +8159,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -8197,13 +8171,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
       "accessChannels": [
@@ -8263,10 +8237,9 @@
         }
       ],
       "unattributedRequests": 1,
-      "costStatus": "partial",
-      "estimatedCost": 0.18158725000000003,
+      "costStatus": "error",
+      "estimatedCost": null,
       "costPartial": true,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -8978,7 +8951,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 3,
           "inputTokens": 3170,
           "billableInputTokens": 2670,
           "outputTokens": 857,
@@ -8990,13 +8963,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "usage",
-          "costStatus": "configured",
-          "estimatedCost": 0.03631725,
-          "costEvaluatedRequests": 3,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 3,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:3",
@@ -9015,7 +8988,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 1,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -9027,14 +9000,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_unit",
-          "costStatus": "configured",
-          "estimatedCost": 0.00225,
-          "costEvaluatedRequests": 2,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "statusReason": "",
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:5",
@@ -9053,7 +9025,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 33,
           "billableInputTokens": 33,
           "outputTokens": 3,
@@ -9065,13 +9037,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "usage",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 2,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:4",
@@ -9090,7 +9062,7 @@
             "costUnknownRequests": 1
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 1,
+          "costUnknownRequests": 2,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -9102,14 +9074,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_unit",
-          "costStatus": "partial",
-          "estimatedCost": 0.00125,
-          "costEvaluatedRequests": 1,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
           "costPartial": true,
-          "statusReason": "部分请求费用未知，实际费用可能更高",
-          "costMessage": "部分请求费用未知，实际费用可能更高"
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:历史图片渠道",
@@ -9128,7 +9099,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -9140,13 +9111,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:2",
@@ -9165,7 +9136,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 40,
           "billableInputTokens": 40,
           "outputTokens": 4,
@@ -9177,13 +9148,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_request",
-          "costStatus": "configured",
-          "estimatedCost": 0.07,
-          "costEvaluatedRequests": 1,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 1,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:已删渠道",
@@ -9202,7 +9173,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 5,
           "billableInputTokens": 5,
           "outputTokens": 5,
@@ -9214,13 +9185,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:s41-video-name",
@@ -9239,7 +9210,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -9251,13 +9222,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
       "accessChannels": [
@@ -9317,10 +9288,9 @@
         }
       ],
       "unattributedRequests": 1,
-      "costStatus": "partial",
-      "estimatedCost": 0.10981725,
+      "costStatus": "error",
+      "estimatedCost": null,
       "costPartial": true,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -9972,7 +9942,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 3,
           "inputTokens": 3170,
           "billableInputTokens": 2670,
           "outputTokens": 857,
@@ -9984,13 +9954,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "usage",
-          "costStatus": "configured",
-          "estimatedCost": 0.03631725,
-          "costEvaluatedRequests": 3,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 3,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:3",
@@ -10009,7 +9979,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 1,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -10021,14 +9991,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_unit",
-          "costStatus": "configured",
-          "estimatedCost": 0.00225,
-          "costEvaluatedRequests": 2,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "statusReason": "",
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:5",
@@ -10047,7 +10016,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 33,
           "billableInputTokens": 33,
           "outputTokens": 3,
@@ -10059,13 +10028,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "usage",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 2,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:4",
@@ -10084,7 +10053,7 @@
             "costUnknownRequests": 1
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 1,
+          "costUnknownRequests": 2,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -10096,14 +10065,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_unit",
-          "costStatus": "partial",
-          "estimatedCost": 0.00125,
-          "costEvaluatedRequests": 1,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
           "costPartial": true,
-          "statusReason": "部分请求费用未知，实际费用可能更高",
-          "costMessage": "部分请求费用未知，实际费用可能更高"
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:历史图片渠道",
@@ -10122,7 +10090,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -10134,13 +10102,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "id:2",
@@ -10159,7 +10127,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 40,
           "billableInputTokens": 40,
           "outputTokens": 4,
@@ -10171,13 +10139,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "per_request",
-          "costStatus": "configured",
-          "estimatedCost": 0.07,
-          "costEvaluatedRequests": 1,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 1,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:已删渠道",
@@ -10196,7 +10164,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 5,
           "billableInputTokens": 5,
           "outputTokens": 5,
@@ -10208,13 +10176,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         },
         {
           "channelKey": "hist:s41-video-name",
@@ -10233,7 +10201,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 0,
           "billableInputTokens": 0,
           "outputTokens": 0,
@@ -10245,13 +10213,13 @@
           "pricingConfigured": false,
           "billingConfigured": false,
           "billingMode": "",
-          "costStatus": "unconfigured",
+          "costStatus": "error",
           "estimatedCost": null,
           "costEvaluatedRequests": 0,
-          "expressionErrorRequests": 0,
-          "costPartial": false,
           "costTotalRequests": 1,
-          "costMessage": ""
+          "expressionErrorRequests": 0,
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
       "accessChannels": [
@@ -10311,10 +10279,9 @@
         }
       ],
       "unattributedRequests": 1,
-      "costStatus": "partial",
-      "estimatedCost": 0.10981725,
+      "costStatus": "error",
+      "estimatedCost": null,
       "costPartial": true,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -10794,7 +10761,6 @@
       "costStatus": "unconfigured",
       "estimatedCost": null,
       "costPartial": false,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -11274,7 +11240,6 @@
       "costStatus": "unconfigured",
       "estimatedCost": null,
       "costPartial": false,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -11754,7 +11719,6 @@
       "costStatus": "unconfigured",
       "estimatedCost": null,
       "costPartial": false,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -12115,7 +12079,6 @@
       "costStatus": "unconfigured",
       "estimatedCost": null,
       "costPartial": false,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -12306,7 +12269,6 @@
       "costStatus": "unconfigured",
       "estimatedCost": null,
       "costPartial": false,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -12497,7 +12459,6 @@
       "costStatus": "unconfigured",
       "estimatedCost": null,
       "costPartial": false,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -12849,7 +12810,6 @@
       "costStatus": "unconfigured",
       "estimatedCost": null,
       "costPartial": false,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -13431,7 +13391,6 @@
       "costStatus": "unconfigured",
       "estimatedCost": null,
       "costPartial": false,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -14013,7 +13972,6 @@
       "costStatus": "unconfigured",
       "estimatedCost": null,
       "costPartial": false,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -14579,7 +14537,6 @@
       "costStatus": "unconfigured",
       "estimatedCost": null,
       "costPartial": false,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -14966,7 +14923,6 @@
       "costStatus": "unconfigured",
       "estimatedCost": null,
       "costPartial": false,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -15324,7 +15280,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 1234,
           "billableInputTokens": 1234,
           "outputTokens": 567,
@@ -15336,13 +15292,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "usage",
-          "costStatus": "configured",
-          "estimatedCost": 0.019875749999999998,
-          "costEvaluatedRequests": 1,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 1,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
       "accessChannels": [
@@ -15354,10 +15310,9 @@
         }
       ],
       "unattributedRequests": 0,
-      "costStatus": "configured",
-      "estimatedCost": 0.019875749999999998,
-      "costPartial": false,
-      "holidayDataMissingYears": [],
+      "costStatus": "error",
+      "estimatedCost": null,
+      "costPartial": true,
       "holidayData": [
         {
           "year": 2026,
@@ -15766,7 +15721,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 1,
           "inputTokens": 1234,
           "billableInputTokens": 1234,
           "outputTokens": 567,
@@ -15778,13 +15733,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "usage",
-          "costStatus": "configured",
-          "estimatedCost": 0.019875749999999998,
-          "costEvaluatedRequests": 1,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 1,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
       "accessChannels": [
@@ -15796,10 +15751,9 @@
         }
       ],
       "unattributedRequests": 0,
-      "costStatus": "configured",
-      "estimatedCost": 0.019875749999999998,
-      "costPartial": false,
-      "holidayDataMissingYears": [],
+      "costStatus": "error",
+      "estimatedCost": null,
+      "costPartial": true,
       "holidayData": [
         {
           "year": 2026,
@@ -16187,7 +16141,6 @@
       "costStatus": "unconfigured",
       "estimatedCost": null,
       "costPartial": false,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -16745,7 +16698,6 @@
       "costStatus": "unconfigured",
       "estimatedCost": null,
       "costPartial": false,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -17303,7 +17255,6 @@
       "costStatus": "unconfigured",
       "estimatedCost": null,
       "costPartial": false,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -17742,7 +17693,6 @@
       "costStatus": "unconfigured",
       "estimatedCost": null,
       "costPartial": false,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -18011,7 +17961,6 @@
       "costStatus": "unconfigured",
       "estimatedCost": null,
       "costPartial": false,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -18280,7 +18229,6 @@
       "costStatus": "unconfigured",
       "estimatedCost": null,
       "costPartial": false,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -18710,7 +18658,6 @@
       "costStatus": "unconfigured",
       "estimatedCost": null,
       "costPartial": false,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -19370,7 +19317,6 @@
       "costStatus": "unconfigured",
       "estimatedCost": null,
       "costPartial": false,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -20030,7 +19976,6 @@
       "costStatus": "unconfigured",
       "estimatedCost": null,
       "costPartial": false,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -20983,7 +20928,6 @@
       "costStatus": "unconfigured",
       "estimatedCost": null,
       "costPartial": false,
-      "holidayDataMissingYears": [],
       "holidayData": [
         {
           "year": 2026,
@@ -21392,7 +21336,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 2,
           "inputTokens": 200,
           "billableInputTokens": 200,
           "outputTokens": 20,
@@ -21404,15 +21348,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "expression",
-          "costStatus": "configured",
-          "estimatedCost": 0.03,
-          "costEvaluatedRequests": 2,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 2,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "missingYears": [],
-          "statusReason": "",
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
       "accessChannels": [
@@ -21424,10 +21366,9 @@
         }
       ],
       "unattributedRequests": 0,
-      "costStatus": "configured",
-      "estimatedCost": 0.03,
-      "costPartial": false,
-      "holidayDataMissingYears": [],
+      "costStatus": "error",
+      "estimatedCost": null,
+      "costPartial": true,
       "holidayData": [
         {
           "year": 2026,
@@ -21827,7 +21768,7 @@
             "costUnknownRequests": 0
           },
           "estimatedRequests": 0,
-          "costUnknownRequests": 0,
+          "costUnknownRequests": 3,
           "inputTokens": 300,
           "billableInputTokens": 300,
           "outputTokens": 30,
@@ -21839,15 +21780,13 @@
           "pricingConfigured": true,
           "billingConfigured": true,
           "billingMode": "expression",
-          "costStatus": "configured",
-          "estimatedCost": 0.05,
-          "costEvaluatedRequests": 3,
+          "costStatus": "error",
+          "estimatedCost": null,
+          "costEvaluatedRequests": 0,
           "costTotalRequests": 3,
           "expressionErrorRequests": 0,
-          "costPartial": false,
-          "missingYears": [],
-          "statusReason": "",
-          "costMessage": ""
+          "costPartial": true,
+          "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
       "accessChannels": [
@@ -21859,10 +21798,9 @@
         }
       ],
       "unattributedRequests": 0,
-      "costStatus": "configured",
-      "estimatedCost": 0.05,
-      "costPartial": false,
-      "holidayDataMissingYears": [],
+      "costStatus": "error",
+      "estimatedCost": null,
+      "costPartial": true,
       "holidayData": [
         {
           "year": 2026,

@@ -571,7 +571,7 @@ describe('AC7-1 详情面板费用行', () => {
     }
   });
 
-  it('未计费与旧记录没有费用行；五个键不进「其他」区', async () => {
+  it('未计费与无键行没有费用行；五个键不进「其他」区', async () => {
     for (const detail of [{ cost_unbilled: true }, {}]) {
       const sheet = await openDetail(
         newLogFixture({ detail: { request_id: 'req-none', ...detail } }),

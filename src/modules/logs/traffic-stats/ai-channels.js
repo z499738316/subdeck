@@ -1,9 +1,13 @@
 /*
- * AI 渠道归属、分组与费用汇总（S4-1 自 src/logs.js 移出，口径不变）。
+ * AI 渠道归属、分组与费用汇总（S4-1 自 src/logs.js 移出）。
  *
  * 输入是 ai-queries.js 的原始分组行与当前 ai_model 资源；输出 channels /
  * accessChannels 所需的渠道行与总费用状态。资源的 slug、表达式、单价只在
- * pricingById 内部使用，不出现在返回值中。
+ * pricingById 内部用于当前配置状态，不再参与费用回算。
+ *
+ * AI-3（2026-12-01 需求变更）：统计只读访问日志里定格的费用。
+ * 计费行按 01 §4.4 归四类：合法定格金额（known）、定格未知（invalid +
+ * unknown_key + no_key）、未计费（视同不存在）。无键行不回算。
  */
 import { aiDefaultBillingUnitSize } from '../../../shared/ai/protocol/index.js';
 import {
@@ -11,15 +15,11 @@ import {
   aiModelRows,
   parseAiModelsColumn,
 } from '../../../shared/ai/models.js';
-import { loadHolidayCalendar } from '../../holidays/service.js';
-import {
-  EXPRESSION_MAX_ROWS_ENV,
-  EXPRESSION_TIME_BUDGET_ENV,
-  channelCostFields,
-  envPositiveIntAny,
-} from './cost.js';
 
-/* 费用按当前资源价格回算；找不到当前资源的分组无法定价。 */
+const UNKNOWN_MESSAGE = '存在费用未知的请求，未计入总计';
+const PARTIAL_MESSAGE = '部分请求费用未知，实际费用可能更高';
+
+/* 费用按当前资源配置展示状态；找不到当前资源的分组无法判断是否已配置。 */
 function pricingFromRow(row) {
   const modelType = String(row.ai_model_type || 'chat');
   const models = parseAiModelsColumn(row.ai_models) || [];
@@ -54,7 +54,6 @@ function pricingFromRow(row) {
 /**
  * 按分组的对外名（映射）解析命中行的有效定价（2026-11-26 契约）：
  * 行 configured=true 整份使用行内价格/单位；否则未计费；单位按行类型默认。
- * 找不到条目时沿用资源级旧口径回算（仅历史日志/迁移前数据）。
  */
 function pricingForGroupModel(pricing, model) {
   if (!pricing) return pricing;
@@ -147,23 +146,12 @@ function emptyChannelGroup(resolved, model) {
     unitRequests: 0,
     estimatedRequests: 0,
     costUnknownRequests: 0,
-    /* AI-3 费用定格：同一扫描产出的定格/旧记录/未计费计数。 */
+    /* AI-3 费用定格：同一扫描产出的定格金额与未知分类计数。 */
     snapshotCost: 0,
     snapshotKnownRequests: 0,
     snapshotInvalidRequests: 0,
     snapshotUnknownRequests: 0,
-    legacyEvalRequests: 0,
-    legacyEvalBillableRequests: 0,
-    legacyChargeBillableRequests: 0,
-    legacyUnknownKeyRequests: 0,
-    legacyBillableInputTokens: 0,
-    legacyOutputTokens: 0,
-    legacyCacheReadTokens: 0,
-    legacyCacheWriteTokens: 0,
-    legacyUnits: { characters: 0, audio_seconds: 0, images: 0, video_seconds: 0 },
-    legacyUnitTokens: 0,
-    legacyUnitRequests: 0,
-    legacyUnitCostUnknown: 0,
+    snapshotNoKeyRequests: 0,
   };
 }
 
@@ -189,23 +177,7 @@ function addChannelRow(group, row) {
   group.snapshotKnownRequests += Number(row.snapshot_known_requests) || 0;
   group.snapshotInvalidRequests += Number(row.snapshot_invalid_requests) || 0;
   group.snapshotUnknownRequests += Number(row.snapshot_unknown_requests) || 0;
-  group.legacyUnknownKeyRequests += Number(row.legacy_unknown_key_requests) || 0;
-  group.legacyChargeBillableRequests +=
-    (Number(row.legacy_eval_billable_requests) || 0) -
-    (Number(row.legacy_unknown_key_requests) || 0);
-  group.legacyEvalRequests += Number(row.legacy_eval_requests) || 0;
-  group.legacyEvalBillableRequests += Number(row.legacy_eval_billable_requests) || 0;
-  group.legacyBillableInputTokens += Number(row.legacy_billable_input_tokens) || 0;
-  group.legacyOutputTokens += Number(row.legacy_output_tokens) || 0;
-  group.legacyCacheReadTokens += Number(row.legacy_cache_read_tokens) || 0;
-  group.legacyCacheWriteTokens += Number(row.legacy_cache_write_tokens) || 0;
-  group.legacyUnits.characters += Number(row.legacy_unit_characters) || 0;
-  group.legacyUnits.audio_seconds += Number(row.legacy_unit_audio_seconds) || 0;
-  group.legacyUnits.images += Number(row.legacy_unit_images) || 0;
-  group.legacyUnits.video_seconds += Number(row.legacy_unit_video_seconds) || 0;
-  group.legacyUnitTokens += Number(row.legacy_unit_tokens) || 0;
-  group.legacyUnitRequests += Number(row.legacy_unit_requests) || 0;
-  group.legacyUnitCostUnknown += Number(row.legacy_unit_cost_unknown_requests) || 0;
+  group.snapshotNoKeyRequests += Number(row.snapshot_no_key_requests) || 0;
   const samples = Number(row.latency_samples) || 0;
   group.latencySamples += samples;
   group.latencyTotal += (Number(row.avg_first_byte_ms) || 0) * samples;
@@ -231,7 +203,52 @@ export function groupAiChannels(aiChannels, maps) {
   return channelGroups;
 }
 
-function channelRow(group, pricing, cost) {
+/*
+ * 渠道费用字段的唯一出口（01 §4.4 判定表）：
+ * - known = A 行数，unknown = B（非法 cost / cost_unknown）+ D（无键）行数；
+ * - 未计费行视同不存在，不进入任何费用计数；
+ * - 没有合法定格金额的回算路径。
+ */
+function channelCostFields(group, pricing) {
+  const known = Number(group.snapshotKnownRequests) || 0;
+  const unknown =
+    (Number(group.snapshotInvalidRequests) || 0) +
+    (Number(group.snapshotUnknownRequests) || 0) +
+    (Number(group.snapshotNoKeyRequests) || 0);
+  const total = known + unknown;
+  const configured = Boolean(pricing?.configured);
+  let costStatus;
+  let estimatedCost;
+  let costMessage = '';
+  if (known > 0) {
+    estimatedCost = Number(group.snapshotCost) || 0;
+    if (unknown > 0) {
+      costStatus = 'partial';
+      costMessage = PARTIAL_MESSAGE;
+    } else {
+      costStatus = 'configured';
+    }
+  } else if (unknown > 0) {
+    costStatus = 'error';
+    estimatedCost = null;
+    costMessage = UNKNOWN_MESSAGE;
+  } else {
+    costStatus = configured ? 'configured' : 'unconfigured';
+    estimatedCost = configured ? 0 : null;
+  }
+  return {
+    costStatus,
+    estimatedCost,
+    costEvaluatedRequests: known,
+    costTotalRequests: total,
+    expressionErrorRequests: 0,
+    costPartial: costStatus === 'partial' || costStatus === 'error',
+    costUnknownRequests: unknown,
+    costMessage,
+  };
+}
+
+function channelRow(group, pricing) {
   return {
     channelKey: group.channelKey,
     channel: group.channel,
@@ -263,154 +280,20 @@ function channelRow(group, pricing, cost) {
     pricingConfigured: Boolean(pricing?.configured),
     billingConfigured: Boolean(pricing?.configured),
     billingMode: pricing ? pricing.mode : '',
-    ...cost,
-    costMessage: cost.statusReason || '',
-    legacyCostRequests: cost.legacyCostRequests,
+    ...channelCostFields(group, pricing),
   };
 }
 
 /*
- * 旧记录回算的分组视图：只把旧记录（三个状态键都没有）的聚合交给改动前的算法。
- * 按单位/表达式渠道把「只带 cost_unknown 的旧非对话行」也留在回算集合里，
- * 由原算法按其既有未知口径处理（AC4-1 全旧数据逐项不变）；按量/按次渠道
- * 把这类行当作定格未知（B），不参与回算金额。
+ * 每个渠道行只读 SQL 聚合出的定格计数；当前 pricing 只用于展示
+ * pricingConfigured / billingMode / modelType，不参与费用计算。
  */
-function legacyGroupFor(group, pricing) {
-  const evalMode =
-    !pricing?.configured || pricing.mode === 'per_unit' || pricing.mode === 'expression';
-  const num = (value, fallback) => Number(value ?? fallback) || 0;
-  return {
-    ...group,
-    billableRequests: evalMode
-      ? num(group.legacyEvalBillableRequests, group.billableRequests)
-      : num(group.legacyChargeBillableRequests, group.billableRequests),
-    billableInputTokens: num(group.legacyBillableInputTokens, group.billableInputTokens),
-    outputTokens: num(group.legacyOutputTokens, group.outputTokens),
-    cacheReadTokens: num(group.legacyCacheReadTokens, group.cacheReadTokens),
-    cacheWriteTokens: num(group.legacyCacheWriteTokens, group.cacheWriteTokens),
-    unitRequests: num(group.legacyUnitRequests, group.unitRequests),
-    unitTokens: num(group.legacyUnitTokens, group.unitTokens),
-    units: {
-      characters: num(group.legacyUnits?.characters, group.units?.characters),
-      audio_seconds: num(group.legacyUnits?.audio_seconds, group.units?.audio_seconds),
-      images: num(group.legacyUnits?.images, group.units?.images),
-      video_seconds: num(group.legacyUnits?.video_seconds, group.units?.video_seconds),
-    },
-    costUnknownRequests: num(group.legacyUnitCostUnknown, group.costUnknownRequests),
-  };
-}
-
-function legacyCostRequestsOf({ legacy, group, pricing, treatUnknownAsLegacy }) {
-  if (!pricing?.configured) return 0;
-  if (legacy.estimatedCost === null || !Number.isFinite(Number(legacy.estimatedCost))) return 0;
-  if (pricing.mode === 'expression') {
-    return Math.max(
-      0,
-      (Number(legacy.costEvaluatedRequests) || 0) -
-        (Number(legacy.expressionErrorRequests) || 0) -
-        (Number(legacy.costUnknownRequests) || 0),
-    );
-  }
-  const count = treatUnknownAsLegacy
-    ? Number(group.legacyEvalBillableRequests ?? group.billableRequests) || 0
-    : Number(group.legacyChargeBillableRequests ?? group.billableRequests) || 0;
-  return Math.max(0, count);
-}
-
-/*
- * 每个费用字段 = 定格部分 + 旧记录部分；旧记录部分只看旧记录。
- * 全旧数据下 legacy 就是改动前的返回值，这里只追加 legacyCostRequests，
- * 原有键值与顺序不变（AC4-1）。
- */
-function mergeChannelCost({ legacy, group, pricing }) {
-  const mode = pricing?.mode || '';
-  const treatUnknownAsLegacy = mode === 'per_unit' || mode === 'expression';
-  const known = Number(group.snapshotKnownRequests) || 0;
-  const invalidCost = Number(group.snapshotInvalidRequests) || 0;
-  const unknownKey = treatUnknownAsLegacy ? 0 : Number(group.snapshotUnknownRequests) || 0;
-  const snapshotUnknown = invalidCost + unknownKey;
-  const snapshotCost = Number(group.snapshotCost) || 0;
-  const legacyAmount = legacy.estimatedCost;
-  const legacyHasAmount = legacyAmount !== null && Number.isFinite(Number(legacyAmount));
-  // 直接调用 buildAiChannelRows 的旧测试/调用方可能没有新字段：按「有旧记录金额」兜底。
-  const legacyEvalRequests = Number(group.legacyEvalRequests ?? (legacyHasAmount ? 1 : 0)) || 0;
-  const legacyChargeBillable =
-    Number(group.legacyChargeBillableRequests ?? group.billableRequests) || 0;
-  const onlyUnknownRows =
-    unknownKey > 0 &&
-    known === 0 &&
-    legacyChargeBillable === 0 &&
-    legacyEvalRequests === unknownKey;
-  const legacyProvidesAmount = legacyHasAmount && legacyEvalRequests > 0 && !onlyUnknownRows;
-  const hasNumeric = known > 0 || legacyProvidesAmount;
-  const hasRows = known > 0 || invalidCost > 0 || unknownKey > 0 || legacyEvalRequests > 0;
-
-  let status;
-  if (!hasRows) status = legacy.costStatus;
-  else if (hasNumeric) {
-    status =
-      snapshotUnknown > 0 || legacy.costStatus === 'partial' || legacy.costStatus === 'error'
-        ? 'partial'
-        : 'configured';
-  } else {
-    status = snapshotUnknown > 0 || legacy.costStatus === 'error' ? 'error' : 'unconfigured';
-  }
-  let message = legacy.statusReason || '';
-  if (!message) {
-    if (status === 'error') message = '存在费用未知的请求，未计入总计';
-    else if (status === 'partial') message = '部分请求费用未知，实际费用可能更高';
-  }
-
-  const merged = { ...legacy };
-  merged.costStatus = status;
-  merged.estimatedCost = hasNumeric
-    ? (legacyProvidesAmount ? Number(legacyAmount) : 0) + snapshotCost
-    : null;
-  merged.costEvaluatedRequests = (Number(legacy.costEvaluatedRequests) || 0) + known;
-  merged.costTotalRequests = (Number(legacy.costTotalRequests) || 0) + known + snapshotUnknown;
-  if ('costUnknownRequests' in legacy || snapshotUnknown > 0) {
-    merged.costUnknownRequests = (Number(legacy.costUnknownRequests) || 0) + snapshotUnknown;
-  }
-  merged.costPartial = status === 'partial' || status === 'error';
-  if (message) merged.statusReason = message;
-  else if ('statusReason' in legacy) merged.statusReason = '';
-  merged.legacyCostRequests = legacyCostRequestsOf({
-    legacy,
-    group,
-    pricing,
-    treatUnknownAsLegacy,
-  });
-  return merged;
-}
-
-/*
- * 三种模式互斥，统一在这里产出渠道级 cost* 字段：
- * - usage：计费输入修正 OpenAI 缓存重复计费，token 费 + 请求附加费再乘倍率；
- * - per_request：计费请求数 × 每次价，不乘倍率；
- * - expression：逐条计费请求求值后求和，不叠加其他费用或倍率。
- * 费用 = 定格之和 + 旧记录回算；旧记录回算复用上面的单模式算法。
- */
-export function buildAiChannelRows(channelGroups, pricingById, since) {
-  const expressionMaxRows = envPositiveIntAny(EXPRESSION_MAX_ROWS_ENV, 50_000);
-  const expressionBudgetMs = envPositiveIntAny(EXPRESSION_TIME_BUDGET_ENV, 1_500, 600_000);
-  const expressionDeadline = Date.now() + expressionBudgetMs;
-  let expressionCalendar = null;
+export function buildAiChannelRows(channelGroups, pricingById) {
   return [...channelGroups.values()]
     .map((group) => {
       const basePricing = group.resourceId == null ? null : pricingById.get(group.resourceId);
       const pricing = basePricing ? pricingForGroupModel(basePricing, group.model) : null;
-      if (pricing?.configured && pricing.mode === 'expression' && !expressionCalendar) {
-        expressionCalendar = loadHolidayCalendar();
-      }
-      const legacy = channelCostFields({
-        pricing,
-        group: legacyGroupFor(group, pricing),
-        since,
-        calendar: expressionCalendar,
-        deadline: expressionDeadline,
-        maxRows: expressionMaxRows,
-      });
-      return channelRow(group, pricing, mergeChannelCost({ legacy, group, pricing }));
+      return channelRow(group, pricing);
     })
     .sort(
       (a, b) =>
@@ -423,7 +306,7 @@ export function buildAiChannelRows(channelGroups, pricingById, since) {
 /*
  * AI 消耗明细只返回可归属分组；未归属请求不进入 channels，避免
  * 「未记录渠道」噪音。访问日志筛选需要独立的未过滤来源，见 accessChannels。
- * 总计参与行 = 有定格已知金额、有定格未知、或当前已配置计费的渠道行；
+ * 总计参与行 = 当前已配置计费、有定格已知金额、或有定格未知的渠道行；
  * 只有未计费行的渠道行不参与（01 §4.5）。
  */
 export function summarizeAiCost(allAiChannelRows) {
@@ -448,24 +331,11 @@ export function summarizeAiCost(allAiChannelRows) {
     else if (aiCostPartial) aiCostStatus = 'partial';
     else aiCostStatus = 'configured';
   }
-  const aiLegacyCostRequests = aiChannelRows.reduce(
-    (sum, row) => sum + (Number(row.legacyCostRequests) || 0),
-    0,
-  );
-  const holidayDataMissingYears = [
-    ...new Set(
-      participatingRows
-        .filter((row) => row.billingMode === 'expression')
-        .flatMap((row) => row.missingYears || []),
-    ),
-  ].sort((a, b) => a - b);
   return {
     aiChannelRows,
     unattributedRequests,
     aiCostStatus,
     aiEstimatedCost,
     aiCostPartial,
-    aiLegacyCostRequests,
-    holidayDataMissingYears,
   };
 }

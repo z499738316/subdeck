@@ -14,30 +14,32 @@ supersedes: []
 
 ### 未发布
 
-AI-3 费用定格：改价不再改写历史。请求完成时把当次费用定格写进访问日志 `detail`，AI 消耗统计改读定格值；上线前的旧记录仍按当前价格回算并标注条数。纯代码改动，无表结构、索引与数据迁移，无新增运行时依赖；公开链接、公开 API 路径与 AI 网关协议不变。统计口径、访问日志 `detail` 字段与三处界面有不兼容变化，见下方清单。
+AI-3 费用定格：改价不再改写历史。请求完成时把当次费用定格写进访问日志 `detail`，AI 消耗统计只读定格值，不按当前价格回算。2026-12-01 需求变更：本版本上线后清空全部调用记录与用量累计（保留操作日志），统计从零开始，不兼容上线前的旧记录（不回算、不标注旧记录条数、不新增 `legacyCostRequests`）。纯代码改动，无表结构、索引与数据迁移，无新增运行时依赖；公开链接、公开 API 路径与 AI 网关协议不变。统计口径、访问日志 `detail` 字段、三处界面与发布时的一次性清理有不兼容变化，见下方清单。
 
 - **请求完成时定格费用**：计费请求在 `detail` 里带 `cost`（元，保留 6 位小数）、`cost_mode`（`usage` / `per_request` / `per_unit` / `expression`），表达式有档位再带 `cost_tier`；算不出带 `cost_unknown: true`；当时未配置计费带 `cost_unbilled: true`，三态互斥。只有最终满足计费请求口径的行才写，`count_tokens`、4xx/5xx、499、流式中途错误、`GET` / `OPTIONS` / `HEAD` 一个键都不写。写入失败不影响网关响应与计数表。
 - **只算一次、只舍入一次**：计数表与访问日志用同一个 6 位小数金额。按量四项用量全 0 的成功请求记「费用未知」，不再记 0 元；按量、按次补单次费用上限（`MAX_BILLING_COST`，10 的 12 次方元/次），超限记「费用未知」。
-- **统计改读定格值**：每个费用字段 = 定格部分 + 旧记录部分。旧记录只对「三个状态键都没有」的行按当前价格回算；未计费行视同不存在；有定格费用的行不再受表达式行数 / 时长上限影响。新增 `ai.channels[].legacyCostRequests` 与 `ai.legacyCostRequests`（按当前价格回算并计入金额的旧记录条数）。对话行费用未知也触发「部分估算」；渠道行 `costUnknownRequests` 数全部计费请求里的定格未知行加旧记录原口径的未知数，`ai.units.costUnknownRequests` 不变。
-- **界面三处**：访问日志详情 AI 区加「费用」行（`0.0123 元`，带档位 `0.0123 元 · 非高峰`；非法 `cost` 与 `cost_unknown` 显示「费用未知」；未计费与旧记录不显示；五个键不再以原键回显）；模型抽屉「价格」区在启用计费时显示「修改价格只影响之后的请求，历史费用不变。」；AI 消耗页总费用说明改为以请求完成时记录为准，有旧记录时标「含 N 条旧记录按当前价格估算」，渠道行「预估费用」单元格加「含 N 条旧记录」标注。
+- **统计只读定格值**：渠道行费用 = 计费行合法定格 `cost` 之和；`cost` 缺失或非法、`cost_unknown`、无键行（部署到清理之间的旧行、写入降级的行）一律按「费用未知」计入未知数与总请求数，不回算；`cost_unbilled` 行在费用统计里视同不存在；非计费行即使带费用键也不计入。有已知也有未知是 `partial`，只有未知是 `error`。不再逐条求值表达式；表达式行数 / 时长上限与六个统计侧表达式上限环境变量删除。统计接口不返回 `ai.channels[].legacyCostRequests`、`ai.legacyCostRequests`、`ai.holidayDataMissingYears`、`ai.channels[].missingYears`；`ai.holidayData` 保留。
+- **界面三处**：访问日志详情 AI 区加「费用」行（`0.0123 元`，带档位 `0.0123 元 · 非高峰`；非法 `cost` 与 `cost_unknown` 显示「费用未知」；未计费与无键行不显示；五个键不再以原键回显）；模型抽屉「价格」区在启用计费时显示「修改价格只影响之后的请求，历史费用不变。」；AI 消耗页总费用说明改为「费用以请求完成时的记录为准，改价只影响之后的请求；以上游账单为准。」，渠道明细「预估费用」只保留金额与「下限」，不再有旧记录标注；节假日提示删除「缺少 N 年节假日数据」句，「节假日计费数据」保留。
+- **发布时一次性清理（由发版任务执行，不在本改动内）**：切完新镜像后、由部署角色在备份后清空 `access_logs` 全部记录（AI 调用与订阅 / 公开链接访问）与 `ai_usage_counters`，保留 `audit_logs`；统计与预算 / 告警累计从 0 开始。一次性操作，不做成功能按钮。
 - **不兼容变更（旧 → 新）**：
-  1. AI 消耗页「渠道 + 模型」费用：查询时用当前价格回算全部计费请求 → 上线后的请求按 `detail.cost` 求和；只有三个状态键都没有的旧记录仍按当前价格回算并标注条数。
+  1. AI 消耗页「渠道 + 模型」费用：查询时用当前价格回算全部计费请求 → 只把访问日志里定格的 `cost` 求和；没有合法定格金额的计费行按「定格未知」计，不回算。
   2. 改价后的表现：历史费用跟着变 → 历史费用不变，只有之后的请求按新价。
-  3. 总费用（`ai.estimatedCost`、`ai.costStatus`、`ai.costPartial`）：全部按当前价格回算 → 各渠道行之和（定格 + 旧记录回算）。
-  4. 渠道行费用字段（`estimatedCost`、`costStatus`、`costPartial`、`costUnknownRequests`、`costMessage`）的语义按新口径变化；新增 `legacyCostRequests`。
-  5. 费用未知请求数（渠道行 `costUnknownRequests`）：只数非对话推理行 → 数全部计费请求里的定格未知行加旧记录原口径的未知数；`ai.units.costUnknownRequests` 不变。
-  6. 「部分估算」的触发面：只有非对话行未知、表达式求值失败或到限才触发 → 对话行费用未知也触发。
-  7. 表达式渠道的统计上限：所有行逐条求值，到限标「部分估算」 → 只有旧记录受行数 / 时长上限影响，定格行不逐条求值。
+  3. 总费用（`ai.estimatedCost`、`ai.costStatus`、`ai.costPartial`）：全部按当前价格回算 → 各渠道行定格金额之和；无法定格的渠道参与状态、不提供金额。
+  4. 渠道行费用字段（`estimatedCost`、`costStatus`、`costPartial`、`costUnknownRequests`、`costEvaluatedRequests`、`costTotalRequests`、`costMessage`）的语义按新口径变化；不返回 `legacyCostRequests`，删除内部重复字段 `statusReason`。
+  5. 费用未知请求数（渠道行 `costUnknownRequests`）：只数非对话推理行 → 数全部计费行里没有合法定格金额、也不是未计费的行（含 `cost_unknown`、非法 `cost`、无键行）；`ai.units.costUnknownRequests` 不变。
+  6. 「部分估算」的触发面：只有非对话行未知、表达式求值失败或到限才触发 → 任何计费行的定格未知都触发；有已知也有未知是 `partial`，只有未知是 `error`。
+  7. 表达式渠道的统计：逐条回算 + 行数 / 时长上限 → 只按 `detail.cost` 求和；六个环境变量不再生效（代码删除）。「求值失败」「部分估算下限」不再由统计产生；请求完成时写入的 `cost_unknown` 仍显示为「费用未知」。
   8. 按量模式零用量：成功响应但四项用量全 0 时记 0 元 → 记 `cost_unknown`，不计入金额。
   9. 计数表累加的费用值：按量、按次是未舍入值 → 与访问日志相同的 6 位小数；预算卡片和告警读到的费用因此有不超过 0.0000005 元/次的差异。
   10. 按量、按次的单次费用上限：没有上限，异常值原样写入 `cost`（`NaN`、`Infinity` 会落成 `null`），计数表把非有限值归 0 → 超过上限记 `cost_unknown`、不写 `cost`；计数表 `cost_unknown +1`、`cost +0`。
-  11. 「未配置计费 + 零用量」的非对话行：`detail.cost_unknown: true`（详情显示「费用未知」；计入「按单位用量」卡片的「费用未知 N 次」）→ `detail.cost_unbilled: true`（详情不显示费用行；不再计入「费用未知 N 次」）。上线前的同类行不变。
+  11. 「未配置计费 + 零用量」的非对话行：`detail.cost_unknown: true`（详情显示「费用未知」；计入「按单位用量」卡片的「费用未知 N 次」）→ `detail.cost_unbilled: true`（详情不显示费用行；不再计入「费用未知 N 次」）。上线前的同类行不改写，但按新口径不再回算。
   12. 访问日志 `detail`：AI 计费行没有费用键 → 带 `cost` 和 `cost_mode`（表达式有档位再带 `cost_tier`），或 `cost_unknown: true`，或 `cost_unbilled: true`，三态互斥；非计费行不变。`cost_unknown` 的写入范围从「只有非对话推理」扩到「所有计费入口在算不出费用时」。
   13. 访问日志详情面板：AI 区没有「费用」行 → 有；`cost`、`cost_mode`、`cost_tier`、`cost_unbilled`、`cost_unknown` 不再以原始键回显；`cost` 键在但值不合法的行显示「费用未知」。
   14. 模型抽屉「价格」区：没有说明 → 有「修改价格只影响之后的请求，历史费用不变」。
-  15. AI 消耗页费用说明：「费用按当前计费配置估算，以实际账单为准。」→ 以请求完成时记录为准的说明；有旧记录时标「含 N 条旧记录按当前价格估算」；没有金额且没有其他提示时不再显示兜底句。
-  16. 统计接口新增字段：`ai.channels[].legacyCostRequests`、`ai.legacyCostRequests`（只增不改）。
-  17. 文档：`docs/usage.md` 计费估算、表达式统计上限、访问日志 `detail`、预算用量四处说明；`docs/ai-model-types.md` §4.3、§4.6。
+  15. AI 消耗页费用说明：按当前计费配置估算的兜底句 → 以请求完成时记录为准的说明；没有旧记录标注；没有金额且没有其他提示时不再显示兜底句。
+  16. 统计接口字段：`ai.holidayDataMissingYears` 删除；`ai.holidayData` 保留；不返回 `ai.channels[].legacyCostRequests`、`ai.legacyCostRequests`、`ai.channels[].missingYears`。
+  17. 上线前的调用记录与日志：保留并按当前价格回算 → 发版任务在切完新镜像后清空 `access_logs` 与 `ai_usage_counters`（保留 `audit_logs`），清理前备份；统计从空开始。回退代码不会恢复已清空的调用记录，以发版备份为准。
+  18. 文档：`docs/usage.md` 计费估算、表达式统计上限、节假日提示、访问日志 `detail` 四处；`docs/ai-model-types.md` §4.3、§4.6。
 
 ### 2.6.7（2026-12-01）
 

@@ -9,14 +9,8 @@ process.env.DATA_DIR = dataDir;
 // S6-Opt-3：既有统计用例在关闭缓存下运行（缓存开启路径由 traffic-stats-cache.test.js 覆盖）。
 process.env.SUB_DECK_STATS_CACHE = '0';
 
-const {
-  db,
-  findResourceById,
-  insertResource,
-  listResourceRows,
-  rowToResource,
-  updateResource,
-} = await import('../src/db.js');
+const { db, findResourceById, insertResource, listResourceRows, rowToResource, updateResource } =
+  await import('../src/db.js');
 const { normalizeAiModelConfig, normalizeResourceInput } = await import('../src/resources.js');
 const { flushAccessLogs, getTrafficStats, recordAccessLog } = await import('../src/logs.js');
 
@@ -107,10 +101,7 @@ function statsNow() {
 }
 
 function near(actual, expected, epsilon = 1e-9) {
-  assert.ok(
-    Math.abs(Number(actual) - expected) <= epsilon,
-    `expected ${actual} ≈ ${expected}`
-  );
+  assert.ok(Math.abs(Number(actual) - expected) <= epsilon, `expected ${actual} ≈ ${expected}`);
 }
 
 test('计费字段默认未配置，合法值归一化为数字，开关显式控制 configured', () => {
@@ -184,7 +175,7 @@ function assertPricingValidAndMaximum() {
       cacheWritePrice: 0,
       cacheReadPrice: 0,
       multiplier: '100',
-    })
+    }),
   );
   assert.deepEqual(maximum.errors, []);
   assert.equal(maximum.value.pricing.input, 1_000_000);
@@ -200,7 +191,7 @@ function assertPricingDisabledAndBlank() {
       cacheWritePrice: '5',
       cacheReadPrice: '6',
       multiplier: '7',
-    })
+    }),
   );
   assert.deepEqual(disabled.errors, []);
   assert.equal(disabled.value.pricing.configured, false);
@@ -219,7 +210,7 @@ function assertPricingDisabledAndBlank() {
       unitSize: 1_000_000,
       unitPrice: 0,
       configured: true,
-    }
+    },
   );
 
   const blank = normalizeAiModelConfig(
@@ -230,7 +221,7 @@ function assertPricingDisabledAndBlank() {
       cacheWritePrice: '',
       cacheReadPrice: '',
       multiplier: ' ',
-    })
+    }),
   );
   assert.deepEqual(blank.errors, []);
   assert.deepEqual(blank.value.pricing, {
@@ -271,12 +262,10 @@ test('非法计费输入被拒绝，错误可读且不依赖前端', () => {
     ['requestPrice', '１', '每次请求价格请输入半角数字'],
   ];
   for (const [field, value, expected] of cases) {
-    const result = normalizeAiModelConfig(
-      aiInput({ enabled: true, [field]: value })
-    );
+    const result = normalizeAiModelConfig(aiInput({ enabled: true, [field]: value }));
     assert.ok(
       result.errors.some((message) => message.includes(expected)),
-      `${field}=${value} 应报包含「${expected}」的错误，实际：${result.errors.join(' | ')}`
+      `${field}=${value} 应报包含「${expected}」的错误，实际：${result.errors.join(' | ')}`,
     );
   }
 });
@@ -294,9 +283,7 @@ test('每次请求价格：别名、空白、边界与显式开关', () => {
     assert.equal(nested.value.pricing.request, 0.25);
     assert.equal(nested.value.pricing.configured, true);
 
-    const flat = normalizeAiModelConfig(
-      aiInput(undefined, { enabled: true, [field]: value })
-    );
+    const flat = normalizeAiModelConfig(aiInput(undefined, { enabled: true, [field]: value }));
     assert.deepEqual(flat.errors, [], `${field} 平铺应合法`);
     assert.equal(flat.value.pricing.request, 0.25);
   }
@@ -336,7 +323,7 @@ test('未提交计费时保留旧值，测试连接不校验计费', () => {
       cacheReadPrice: '8',
       requestPrice: '0.25',
       multiplier: '9',
-    })
+    }),
   ).value;
   assert.equal(existing.pricing.request, 0.25);
   existing.hasKey = false;
@@ -348,10 +335,7 @@ test('未提交计费时保留旧值，测试连接不校验计费', () => {
   assert.equal(kept.value.pricing.request, 0.25, '未提交计费时请求价格保留');
   assert.equal(kept.value.pricing.configured, true);
 
-  const partial = normalizeAiModelConfig(
-    aiInput({ outputPrice: '9' }),
-    existing
-  );
+  const partial = normalizeAiModelConfig(aiInput({ outputPrice: '9' }), existing);
   assert.deepEqual(partial.errors, []);
   assert.equal(partial.value.pricing.input, 5);
   assert.equal(partial.value.pricing.output, 9);
@@ -362,7 +346,7 @@ test('未提交计费时保留旧值，测试连接不校验计费', () => {
   const testOnly = normalizeAiModelConfig(
     aiInput({ enabled: true, inputPrice: 'not-a-number', multiplier: '1e3' }),
     existing,
-    { validatePricing: false }
+    { validatePricing: false },
   );
   assert.deepEqual(testOnly.errors, []);
   assert.equal(testOnly.value.pricing.input, 5);
@@ -414,7 +398,7 @@ function assertPricingPersistUpdateAndCopy(created, read) {
       kind: 'ai_model',
       ai: { model: 'gpt-next' },
     },
-    read
+    read,
   );
   assert.deepEqual(updateNormalized.errors, []);
   const updated = updateResource(created.id, updateNormalized.value);
@@ -437,7 +421,7 @@ function assertPricingPersistUpdateAndCopy(created, read) {
         },
       },
     },
-    updated
+    updated,
   );
   assert.deepEqual(changed.errors, []);
   const changedRow = updateResource(created.id, changed.value);
@@ -461,8 +445,13 @@ function assertPricingPersistUpdateAndCopy(created, read) {
 function assertPricingPersistClearedAndLegacy(created, changedRow) {
   // 显式提交空白才把请求价格归零；未提交继续保留。
   const cleared = normalizeResourceInput(
-    { name: '持久化模型改名', slug: 'pricing-persist', kind: 'ai_model', ai: { pricing: { requestPrice: '   ' } } },
-    changedRow
+    {
+      name: '持久化模型改名',
+      slug: 'pricing-persist',
+      kind: 'ai_model',
+      ai: { pricing: { requestPrice: '   ' } },
+    },
+    changedRow,
   );
   assert.deepEqual(cleared.errors, []);
   const clearedRow = updateResource(created.id, cleared.value);
@@ -474,9 +463,9 @@ function assertPricingPersistClearedAndLegacy(created, changedRow) {
     db
       .prepare(
         `INSERT INTO resources (slug, name, kind, created_at, updated_at)
-         VALUES ('pricing-legacy', '旧模型', 'ai_model', ?, ?)`
+         VALUES ('pricing-legacy', '旧模型', 'ai_model', ?, ?)`,
       )
-      .run(now, now).lastInsertRowid
+      .run(now, now).lastInsertRowid,
   );
   const legacy = findResourceById(legacyId);
   assert.deepEqual(legacy.ai.pricing, {
@@ -492,10 +481,10 @@ function assertPricingPersistClearedAndLegacy(created, changedRow) {
   });
 }
 
-test('按渠道与模型回算预估费用：四项价格、倍率、缓存、count_tokens 与未归属', () => {
+test('按渠道与模型读取定格费用：无键行不回算（公式覆盖见计费对拍）', () => {
   const a = seedPricingChannelRows();
   assertPricingChannelStats();
-  assertPricingRepriceRecalculation(a);
+  assertPricingSnapshotUnaffectedByReprice(a);
 });
 
 function seedPricingChannelRows() {
@@ -573,16 +562,21 @@ function assertPricingChannelStats() {
   assert.equal(rowA.inputTokens, 1_100_000);
   assert.equal(rowA.outputTokens, 550_000);
   assert.equal(rowA.pricingConfigured, true);
-  // OpenAI/chat 路径：首条 input 1,000,000 含缓存读 300,000，计费输入按 700,000；
-  // 加上第二条 100,000 = 800,000。token 费 = 0.8 + 1.1 + 0.1 + 0.03 = 2.03，×2 = 4.06。
-  near(rowA.estimatedCost, 4.06);
+  // 没有定格金额的计费行按「定格未知」计，不按当前价格回算。
+  assert.equal(rowA.estimatedCost, null);
+  assert.equal(rowA.costStatus, 'error');
+  assert.equal(rowA.costUnknownRequests, 2);
+  assert.equal(rowA.costEvaluatedRequests, 0);
   assert.equal(rowB.pricingConfigured, false);
   assert.equal(rowB.estimatedCost, null);
+  assert.equal(rowB.costStatus, 'error');
   assert.equal(rowB.billableRequests, 1);
   assert.equal(rowC.pricingConfigured, true);
-  assert.equal(rowC.estimatedCost, 0);
+  assert.equal(rowC.estimatedCost, null);
+  assert.equal(rowC.costStatus, 'error');
   assert.equal(rowC.billableRequests, 1);
-  near(ai.estimatedCost, 4.06);
+  assert.equal(ai.estimatedCost, null);
+  assert.equal(ai.costStatus, 'error');
 
   assert.equal(ai.unattributedRequests, 1);
   assert.ok(!ai.channels.some((item) => item.channelKey === ''));
@@ -595,13 +589,14 @@ function assertPricingChannelStats() {
   assert.ok(!('pricingConfigured' in accessUnattributed));
 }
 
-function assertPricingRepriceRecalculation(a) {
-  // 改价后历史窗口立即按当前价格重算，不做价格快照。
+function assertPricingSnapshotUnaffectedByReprice(a) {
+  // 改价只影响之后的请求；旧无键行不回算，读数不随当前价格变化。
   db.prepare('UPDATE resources SET ai_price_input = 2 WHERE id = ?').run(a.id);
   const repriced = statsNow();
   const repricedA = repriced.ai.channels.find((item) => item.channel === 'A 渠道');
-  near(repricedA.estimatedCost, 5.66);
-  near(repriced.ai.estimatedCost, 5.66);
+  assert.equal(repricedA.estimatedCost, null);
+  assert.equal(repricedA.costUnknownRequests, 2);
+  assert.equal(repriced.ai.estimatedCost, null);
 }
 
 test('仅按请求计费：只计成功推理 POST，排除失败/499/0/流式中断/count_tokens/模型查询', () => {
@@ -651,11 +646,12 @@ test('仅按请求计费：只计成功推理 POST，排除失败/499/0/流式�
   assert.equal(row.requests, 17);
   assert.equal(row.billableRequests, 5, '渠道行与总量复用同一口径');
   assert.equal(row.pricingConfigured, true);
-  near(row.estimatedCost, 5 * 0.5 * 2);
-  near(ai.estimatedCost, 5);
+  assert.equal(row.estimatedCost, null, '无键旧行不回算');
+  assert.equal(row.costUnknownRequests, 5);
+  assert.equal(ai.estimatedCost, null);
 });
 
-test('token 费用与请求费用叠加后再乘倍率，失败/流式中断只可能产生 token 费', () => {
+test('失败/流式中断不计计费请求；旧无键行按定格未知、不回算', () => {
   reset();
 
   const resource = createAiResource('pricing-request-mix', '叠加渠道', {
@@ -670,7 +666,7 @@ test('token 费用与请求费用叠加后再乘倍率，失败/流式中断只�
 
   aiRow({ index: 0, resourceId: resource.id, path: '/cc/agg/v1/messages', inputTokens: 1_000_000 });
   aiRow({ index: 1, resourceId: resource.id, path: '/cc/agg/v1/messages' });
-  // 失败与流式中断不产生请求费，但已上报的 token 仍按 1.26 口径计入 token 费。
+  // 失败与流式中断不产生请求费，但已上报的 token 仍按 1.26 口径计入 token 统计。
   aiRow({ index: 2, resourceId: resource.id, status: 500, inputTokens: 1_000_000 });
   aiRow({
     index: 3,
@@ -683,10 +679,11 @@ test('token 费用与请求费用叠加后再乘倍率，失败/流式中断只�
   const row = statsNow().ai.channels.find((item) => item.channel === '叠加渠道');
   assert.equal(row.requests, 4);
   assert.equal(row.billableRequests, 2);
-  // token 费用 = 3,000,000 / 1,000,000 × 1 = 3；请求费用 = 2 × 0.5 = 1；
-  // 合计 4 × 1.5 = 6。
-  near(row.estimatedCost, (3 + 1) * 1.5);
-  near(statsNow().ai.estimatedCost, 6);
+  assert.equal(row.inputTokens, 3_000_000, 'token 用量口径不变');
+  assert.equal(row.estimatedCost, null);
+  assert.equal(row.costStatus, 'error');
+  assert.equal(row.costUnknownRequests, 2);
+  assert.equal(statsNow().ai.estimatedCost, null);
 });
 
 test('未归属与已删除资源的计费请求计入总量但不产生请求费', () => {
@@ -708,7 +705,7 @@ test('未归属与已删除资源的计费请求计入总量但不产生请求�
   let ai = statsNow().ai;
   assert.equal(ai.billableRequests, 2, '总量包含未归属成功请求');
   assert.equal(ai.unattributedRequests, 1, '未归属请求语义不变');
-  near(ai.estimatedCost, 0.5 * 2);
+  assert.equal(ai.estimatedCost, null, '无键旧行不回算');
 
   db.prepare('DELETE FROM resources WHERE id = ?').run(resource.id);
   ai = statsNow().ai;
@@ -718,10 +715,11 @@ test('未归属与已删除资源的计费请求计入总量但不产生请求�
   assert.equal(historical.billableRequests, 1);
   assert.equal(historical.pricingConfigured, false);
   assert.equal(historical.estimatedCost, null);
-  assert.equal(ai.estimatedCost, null, '没有可定价渠道时总费用为未配置');
+  assert.equal(historical.costStatus, 'error');
+  assert.equal(ai.estimatedCost, null, '没有定格金额时总费用为空');
 });
 
-test('删除资源后历史行保留渠道名但费用未配置，total 只汇总已配置分组', () => {
+test('删除资源后历史行保留渠道名；无定格金额时按未知，不回算', () => {
   reset();
 
   const gone = createAiResource('pricing-gone', '已删除计费渠道', {
@@ -748,7 +746,7 @@ test('删除资源后历史行保留渠道名但费用未配置，total 只汇�
   });
   aiRow({ index: 1, resourceId: free.id, inputTokens: 1000 });
 
-  near(statsNow().ai.estimatedCost, 6);
+  assert.equal(statsNow().ai.estimatedCost, null);
   db.prepare('DELETE FROM resources WHERE id = ?').run(gone.id);
 
   const ai = statsNow().ai;
@@ -756,11 +754,12 @@ test('删除资源后历史行保留渠道名但费用未配置，total 只汇�
   assert.ok(historical, '删除资源后历史行仍应保留渠道名');
   assert.equal(historical.pricingConfigured, false);
   assert.equal(historical.estimatedCost, null);
-  assert.equal(ai.estimatedCost, 0, '剩余免费分组让总费用为 0，而不是未配置');
+  assert.equal(historical.costStatus, 'error');
+  assert.equal(ai.estimatedCost, null);
   assert.equal(ai.unattributedRequests, 0);
 });
 
-test('极小金额保留原始精度，倍率 0 与全 0 免费都算已配置', () => {
+test('极小金额保留原始精度，定格 0 与全 0 免费都算已配置', () => {
   reset();
 
   const tiny = createAiResource('pricing-tiny', '极小金额', {
@@ -789,23 +788,35 @@ test('极小金额保留原始精度，倍率 0 与全 0 免费都算已配置',
     requestPrice: '0',
     multiplier: '1',
   });
-  aiRow({ index: 0, resourceId: tiny.id, inputTokens: 1 });
-  aiRow({ index: 1, resourceId: zeroMultiplier.id, inputTokens: 1_000_000, outputTokens: 1_000_000 });
-  aiRow({ index: 2, resourceId: free.id });
+  aiRow({
+    index: 0,
+    resourceId: tiny.id,
+    inputTokens: 1,
+    detailExtra: { cost: 0.000001, cost_mode: 'usage' },
+  });
+  aiRow({
+    index: 1,
+    resourceId: zeroMultiplier.id,
+    inputTokens: 1_000_000,
+    outputTokens: 1_000_000,
+    detailExtra: { cost: 0, cost_mode: 'usage' },
+  });
+  aiRow({ index: 2, resourceId: free.id, detailExtra: { cost: 0, cost_mode: 'usage' } });
 
   const ai = statsNow().ai;
   const tinyRow = ai.channels.find((item) => item.channel === '极小金额');
   const zeroRow = ai.channels.find((item) => item.channel === '倍率 0');
   assert.equal(tinyRow.pricingConfigured, true);
+  assert.equal(tinyRow.estimatedCost, 0.000001);
   assert.ok(tinyRow.estimatedCost > 0);
   assert.equal(Math.round(tinyRow.estimatedCost * 100), 0);
   assert.equal(zeroRow.pricingConfigured, true);
   assert.equal(zeroRow.billableRequests, 1, '倍率 0 仍然统计计费请求');
-  assert.equal(zeroRow.estimatedCost, 0, '倍率 0 时请求费也归零');
+  assert.equal(zeroRow.estimatedCost, 0, '定格 0 照常显示');
   const freeRow = ai.channels.find((item) => item.channel === '全零免费');
   assert.equal(freeRow.pricingConfigured, true);
   assert.equal(freeRow.estimatedCost, 0, '五项全 0 是免费，不是未配置');
-  assert.equal(ai.estimatedCost, tinyRow.estimatedCost, '倍率 0 与免费分组按 0 计入合计');
+  assert.equal(ai.estimatedCost, tinyRow.estimatedCost, '0 金额行按 0 计入合计');
 });
 
 test('总预估费用汇总全部已配置分组，不受前端 12 行展示截断影响', () => {
@@ -825,6 +836,7 @@ test('总预估费用汇总全部已配置分组，不受前端 12 行展示截�
       resourceId: bulk.id,
       model: `bulk-model-${index}`,
       inputTokens: 1_000_000,
+      detailExtra: { cost: 0.01, cost_mode: 'usage' },
     });
   }
   const ai = statsNow().ai;
@@ -841,8 +853,7 @@ test('计费方式与表达式：默认值、枚举校验、空表达式、未�
 });
 
 function assertPricingModeNormalization() {
-  const create = (pricing) =>
-    normalizeResourceInput(resourceInput('mode-normalize', pricing));
+  const create = (pricing) => normalizeResourceInput(resourceInput('mode-normalize', pricing));
   const expressionMode = create({ enabled: true, mode: 'expression', expression: ' p * 2 ' });
   assert.deepEqual(expressionMode.errors, []);
   assert.equal(expressionMode.value.ai.pricing.mode, 'expression');
@@ -852,11 +863,11 @@ function assertPricingModeNormalization() {
   const invalidMode = create({ mode: 'foo' });
   assert.ok(
     invalidMode.errors.some((message) =>
-      message.includes('usage / per_request / per_unit / expression')
-    )
+      message.includes('usage / per_request / per_unit / expression'),
+    ),
   );
   const invalidModeDetail = invalidMode.errorDetails.find(
-    (item) => item.field === 'ai.pricing.mode'
+    (item) => item.field === 'ai.pricing.mode',
   );
   assert.ok(invalidModeDetail, '非法 mode 必须带字段名');
 
@@ -864,7 +875,7 @@ function assertPricingModeNormalization() {
   assert.ok(emptyEnabled.errors.some((message) => message.includes('必须填写表达式')));
   assert.equal(
     emptyEnabled.errorDetails.find((item) => item.field === 'ai.pricing.expression')?.field,
-    'ai.pricing.expression'
+    'ai.pricing.expression',
   );
 
   const emptyDisabled = create({ enabled: false, mode: 'expression', expression: '' });
@@ -879,7 +890,7 @@ function assertPricingModeNormalization() {
   });
   assert.ok(
     badDraft.errors.some((message) => message.includes('属性访问')),
-    '非表达式模式、未启用计费时，非空坏表达式也必须校验'
+    '非表达式模式、未启用计费时，非空坏表达式也必须校验',
   );
   return expressionMode;
 }
@@ -893,7 +904,7 @@ function assertPricingModeRetention(expressionMode) {
       kind: 'ai_model',
       ai: { model: 'next-model' },
     },
-    base
+    base,
   );
   assert.deepEqual(kept.errors, []);
   assert.equal(kept.value.ai.pricing.mode, 'expression', '未提交 mode 时保留');
@@ -907,11 +918,11 @@ function assertPricingModeRetention(expressionMode) {
       kind: 'ai_model',
       ai: { pricing: { expression: '' } },
     },
-    base
+    base,
   );
   assert.ok(
     clearedEnabled.errors.some((message) => message.includes('必须填写表达式')),
-    '启用表达式计费时显式清空应报错'
+    '启用表达式计费时显式清空应报错',
   );
   return base;
 }
@@ -925,7 +936,7 @@ function assertPricingModeClearDraft(base) {
       kind: 'ai_model',
       ai: { pricing: { enabled: false } },
     },
-    base
+    base,
   ).value;
   const cleared = normalizeResourceInput(
     {
@@ -934,14 +945,14 @@ function assertPricingModeClearDraft(base) {
       kind: 'ai_model',
       ai: { pricing: { expression: '' } },
     },
-    disabledBase
+    disabledBase,
   );
   assert.deepEqual(cleared.errors, []);
   assert.equal(cleared.value.ai.pricing.expression, '', '显式空串清空表达式');
   assert.equal(cleared.value.ai.pricing.mode, 'expression', '清空表达式不改变 mode');
 }
 
-test('按次模式：只按计费请求数 × 每次价，不乘倍率、不叠加 token 价', () => {
+test('按次模式：统计读定格值，不按当前价重算', () => {
   reset();
   const resource = createAiResource('mode-per-request', '按次渠道', {
     enabled: true,
@@ -954,7 +965,13 @@ test('按次模式：只按计费请求数 × 每次价，不乘倍率、不叠�
     multiplier: '2',
   });
   for (let index = 0; index < 4; index += 1) {
-    aiRow({ index, resourceId: resource.id, path: '/cc/agg/v1/messages', inputTokens: 1_000_000 });
+    aiRow({
+      index,
+      resourceId: resource.id,
+      path: '/cc/agg/v1/messages',
+      inputTokens: 1_000_000,
+      detailExtra: { cost: 0.5, cost_mode: 'per_request' },
+    });
   }
   aiRow({ index: 4, resourceId: resource.id, status: 500 });
   aiRow({ index: 5, resourceId: resource.id, path: '/cc/agg/v1/messages/count_tokens' });
@@ -963,13 +980,13 @@ test('按次模式：只按计费请求数 × 每次价，不乘倍率、不叠�
   const row = ai.channels.find((item) => item.channel === '按次渠道');
   assert.equal(row.billingMode, 'per_request');
   assert.equal(row.billableRequests, 4);
-  assert.equal(row.estimatedCost, 2, '4 × 0.5，不乘倍率 2、不看 token 价');
+  assert.equal(row.estimatedCost, 2, '定格值之和，不乘倍率、不看 token 价');
   assert.equal(row.costStatus, 'configured');
   assert.equal(row.costPartial, false);
   assert.equal(row.costEvaluatedRequests, 4);
 });
 
-test('表达式模式：逐请求求和，不叠加 token/请求/倍率；缺失 usage 仍按 fixed 收费', () => {
+test('表达式模式：统计读定格值求和，不叠加 token/请求/倍率', () => {
   reset();
   const resource = createAiResource('mode-expression', '表达式渠道', {
     enabled: true,
@@ -982,8 +999,18 @@ test('表达式模式：逐请求求和，不叠加 token/请求/倍率；缺失
     requestPrice: '50',
     multiplier: '3',
   });
-  aiRow({ index: 0, resourceId: resource.id, inputTokens: 2_000_000, outputTokens: 2_000_000 });
-  aiRow({ index: 1, resourceId: resource.id });
+  aiRow({
+    index: 0,
+    resourceId: resource.id,
+    inputTokens: 2_000_000,
+    outputTokens: 2_000_000,
+    detailExtra: { cost: 0.01, cost_mode: 'expression' },
+  });
+  aiRow({
+    index: 1,
+    resourceId: resource.id,
+    detailExtra: { cost: 0.01, cost_mode: 'expression' },
+  });
   aiRow({ index: 2, resourceId: resource.id, status: 500 });
   aiRow({ index: 3, resourceId: resource.id, path: '/cc/agg/v1/messages/count_tokens' });
 
@@ -999,30 +1026,22 @@ test('表达式模式：逐请求求和，不叠加 token/请求/倍率；缺失
   near(ai.estimatedCost, 0.02, 1e-12);
 });
 
-test('表达式模式按请求时间与用量求值：DeepSeek 峰谷、tier、缓存变量', () => {
+test('表达式渠道只读定格值：档位与请求时间不参与统计', () => {
   reset();
-  const peak = [
-    'weekday >= 1 && weekday <= 5 && !holiday',
-    '? ((hour >= 9 && hour < 12) || (hour >= 14 && hour < 18))',
-    '? tier("peak", p * 2 + c * 8 + cr * 0.04)',
-    ': tier("offpeak", p * 1 + c * 4 + cr * 0.02)',
-    ': tier("offpeak", p * 1 + c * 4 + cr * 0.02)',
-  ].join(' ');
   const resource = createAiResource('mode-peak', '峰谷渠道', {
     enabled: true,
     mode: 'expression',
-    expression: peak,
+    expression: 'tier("peak", p * 2)',
     multiplier: '99',
   });
-  // 2026-11-05 是周四：UTC 01:00 = 北京 09:00 高峰；UTC 04:00 = 北京 12:00 闲时。
-  const usage = { cache: { creation_tokens: 0, read_tokens: 200 } };
+  // 定格值来自请求完成时的求值（写侧，见 ai-cost-snapshot AC2-4 / p5 对拍）。
   aiRow({
     index: 0,
     resourceId: resource.id,
     path: '/cc/agg/v1/messages',
     inputTokens: 1000,
     outputTokens: 500,
-    detailExtra: usage,
+    detailExtra: { cost: 0.006008, cost_mode: 'expression', cost_tier: 'peak' },
     createdAt: '2026-11-05T01:00:00.000Z',
   });
   aiRow({
@@ -1031,118 +1050,79 @@ test('表达式模式按请求时间与用量求值：DeepSeek 峰谷、tier、�
     path: '/cc/agg/v1/messages',
     inputTokens: 1000,
     outputTokens: 500,
-    detailExtra: usage,
+    detailExtra: { cost: 0.003004, cost_mode: 'expression', cost_tier: 'offpeak' },
     createdAt: '2026-11-05T04:00:00.000Z',
   });
 
   const row = statsNow().ai.channels.find((item) => item.channel === '峰谷渠道');
   assert.equal(row.billingMode, 'expression');
-  // 高峰 0.006008 + 闲时 0.003004，倍率 99 不参与。
   near(row.estimatedCost, 0.009012, 1e-12);
   assert.equal(row.costStatus, 'configured');
+  assert.equal(row.costEvaluatedRequests, 2);
 });
 
-test('表达式运行期失败：失败条不计费、部分估算/全部失败/空表达式降级', () => {
+test('表达式渠道读定格值：混合未知为 partial', () => {
   reset();
   const partial = createAiResource('mode-partial', '部分失败渠道', {
     enabled: true,
     mode: 'expression',
-    expression: 'c == 0.000001 ? fixed(0.01) / 0 : fixed(0.02)',
+    expression: 'fixed(0.02)',
   });
-  // 保存样例没有 c=0.000001 的用量，因此能保存；真实 1 output token 请求运行期除零。
-  aiRow({ index: 0, resourceId: partial.id, outputTokens: 1 });
-  aiRow({ index: 1, resourceId: partial.id, outputTokens: 500 });
+  aiRow({
+    index: 0,
+    resourceId: partial.id,
+    outputTokens: 1,
+    detailExtra: { cost_unknown: true },
+  });
+  aiRow({
+    index: 1,
+    resourceId: partial.id,
+    outputTokens: 500,
+    detailExtra: { cost: 0.02, cost_mode: 'expression' },
+  });
 
-  let ai = statsNow().ai;
-  let row = ai.channels.find((item) => item.channel === '部分失败渠道');
+  const ai = statsNow().ai;
+  const row = ai.channels.find((item) => item.channel === '部分失败渠道');
   assert.equal(row.costStatus, 'partial');
   assert.equal(row.costPartial, true);
   near(row.estimatedCost, 0.02, 1e-12);
-  assert.equal(row.costEvaluatedRequests, 2);
+  assert.equal(row.costEvaluatedRequests, 1);
   assert.equal(row.costTotalRequests, 2);
-  assert.equal(row.expressionErrorRequests, 1);
-  assert.match(row.costMessage, /部分估算/);
+  assert.equal(row.costUnknownRequests, 1);
+  assert.equal(row.expressionErrorRequests, 0);
+  assert.equal(row.costMessage, '部分请求费用未知，实际费用可能更高');
   assert.equal(ai.costStatus, 'partial');
   assert.equal(ai.costPartial, true);
+});
 
+test('表达式渠道读定格值：全部未知为 error，表达式配置不参与统计', () => {
   reset();
   const failed = createAiResource('mode-failed', '全部失败渠道', {
     enabled: true,
     mode: 'expression',
-    expression: 'c == 0.000001 ? fixed(0.01) / 0 : fixed(0.02)',
+    expression: 'fixed(0.02)',
   });
-  aiRow({ index: 0, resourceId: failed.id, outputTokens: 1 });
-  aiRow({ index: 1, resourceId: failed.id, outputTokens: 1 });
-  ai = statsNow().ai;
-  row = ai.channels.find((item) => item.channel === '全部失败渠道');
+  aiRow({ index: 0, resourceId: failed.id, outputTokens: 1, detailExtra: { cost_unknown: true } });
+  aiRow({ index: 1, resourceId: failed.id, outputTokens: 1, detailExtra: { cost_unknown: true } });
+  let ai = statsNow().ai;
+  let row = ai.channels.find((item) => item.channel === '全部失败渠道');
   assert.equal(row.costStatus, 'error');
   assert.equal(row.estimatedCost, null);
-  assert.equal(row.expressionErrorRequests, 2);
+  assert.equal(row.costUnknownRequests, 2);
+  assert.equal(row.expressionErrorRequests, 0);
+  assert.equal(row.costMessage, '存在费用未知的请求，未计入总计');
   assert.equal(ai.costStatus, 'error');
   assert.equal(ai.estimatedCost, null);
   assert.ok(ai.costPartial);
 
-  // DB 中表达式损坏（空）但 configured=true：全部失败，不 500、不回退按量。
+  // 表达式配置损坏不再影响统计：已定格的行照常显示。
   db.prepare(
-    "UPDATE resources SET ai_billing_mode = 'expression', ai_billing_expression = '', ai_pricing_configured = 1 WHERE id = ?"
+    "UPDATE resources SET ai_billing_mode = 'expression', ai_billing_expression = '', ai_pricing_configured = 1 WHERE id = ?",
   ).run(failed.id);
   ai = statsNow().ai;
   row = ai.channels.find((item) => item.channel === '全部失败渠道');
   assert.equal(row.costStatus, 'error');
-  assert.equal(row.estimatedCost, null);
-  assert.match(row.costMessage, /表达式为空\/无效/);
-});
-
-test('表达式求值条数上限：已求值部分保留并标部分估算', () => {
-  reset();
-  const resource = createAiResource('mode-limit', '限额渠道', {
-    enabled: true,
-    mode: 'expression',
-    expression: 'fixed(0.01)',
-  });
-  for (let index = 0; index < 3; index += 1) {
-    aiRow({ index, resourceId: resource.id, outputTokens: 100 });
-  }
-  const previous = process.env.AI_EXPRESSION_MAX_REQUESTS;
-  process.env.AI_EXPRESSION_MAX_REQUESTS = '2';
-  try {
-    const ai = statsNow().ai;
-    const row = ai.channels.find((item) => item.channel === '限额渠道');
-    assert.equal(row.costStatus, 'partial');
-    assert.equal(row.costEvaluatedRequests, 2);
-    assert.equal(row.costTotalRequests, 3);
-    near(row.estimatedCost, 0.02, 1e-12);
-    assert.equal(row.costPartial, true);
-  } finally {
-    if (previous === undefined) delete process.env.AI_EXPRESSION_MAX_REQUESTS;
-    else process.env.AI_EXPRESSION_MAX_REQUESTS = previous;
-  }
-});
-
-test('未知年份：表达式 normal 降级、费用照算，并汇总缺失年份', () => {
-  reset();
-  const resource = createAiResource('mode-missing-year', '缺失年份渠道', {
-    enabled: true,
-    mode: 'expression',
-    expression: 'workday ? fixed(0.01) : fixed(0.02)',
-  });
-  aiRow({
-    index: 0,
-    resourceId: resource.id,
-    path: '/cc/agg/v1/messages',
-    createdAt: '2028-01-03T02:00:00.000Z',
-  });
-  flushAccessLogs();
-  const stats = getTrafficStats({
-    range: '24h',
-    now: Date.parse('2028-01-03T12:00:00.000Z'),
-    tzMinutes: 0,
-  });
-  const row = stats.ai.channels.find((item) => item.channel === '缺失年份渠道');
-  assert.equal(row.costStatus, 'configured');
-  near(row.estimatedCost, 0.01, 1e-12);
-  assert.deepEqual(row.missingYears, [2028]);
-  assert.deepEqual(stats.ai.holidayDataMissingYears, [2028]);
+  assert.equal(row.costUnknownRequests, 2);
 });
 
 test('OpenAI/Responses 缓存修正：计费输入扣除缓存读且只计一次；Anthropic 不扣减', () => {
@@ -1178,8 +1158,9 @@ function assertOpenAiCacheBilling() {
   assert.equal(openaiRow.billableInputTokens, 1_000_000);
   assert.equal(openaiRow.cacheReadTokens, 200_000);
   assert.equal(openaiRow.cacheWriteTokens, 100_000);
-  // (1M×3 + 500k×15 + 200k×0.3 + 100k×3.75)/1e6 + 0.01 = 10.945；×1.2 = 13.134。
-  near(openaiRow.estimatedCost, 13.134, 1e-9);
+  // 无键旧行不回算；token 口径仍按缓存修正统计。
+  assert.equal(openaiRow.estimatedCost, null);
+  assert.equal(openaiRow.costUnknownRequests, 1);
   assert.equal(openaiAi.tokens.input, 1_200_000, '原始输入仍保留');
   assert.equal(openaiAi.tokens.billableInput, 1_000_000);
 }
@@ -1206,12 +1187,10 @@ function assertAnthropicCacheBilling() {
       cache: { creation_tokens: 100_000, read_tokens: 200_000 },
     },
   });
-  const anthropicRow = statsNow().ai.channels.find(
-    (item) => item.channel === 'Anthropic 缓存渠道'
-  );
+  const anthropicRow = statsNow().ai.channels.find((item) => item.channel === 'Anthropic 缓存渠道');
   assert.equal(anthropicRow.billableInputTokens, 1_200_000, 'Anthropic 不扣缓存');
-  // (1.2M×3 + 500k×15 + 200k×0.3 + 100k×3.75)/1e6 + 0.01 = 11.545；×1.2 = 13.854。
-  near(anthropicRow.estimatedCost, 13.854, 1e-9);
+  assert.equal(anthropicRow.estimatedCost, null);
+  assert.equal(anthropicRow.costUnknownRequests, 1);
 }
 
 function assertCacheOverflowBilling() {
@@ -1230,8 +1209,7 @@ function assertCacheOverflowBilling() {
   });
   const overflowRow = statsNow().ai.channels.find((item) => item.channel === '缓存超输入');
   assert.equal(overflowRow.billableInputTokens, 0, '缓存读 > 输入时未命中输入按 0');
-  // 200 缓存读取 tokens × ¥1,000,000 / 百万 = ¥200；未命中输入 0。
-  near(overflowRow.estimatedCost, 200, 1e-12, '缓存读取仍按上报值计一次');
+  assert.equal(overflowRow.estimatedCost, null);
 }
 
 test('未知计费方式读取按 usage 并标记 modeUnknown', () => {
@@ -1248,11 +1226,13 @@ test('未知计费方式读取按 usage 并标记 modeUnknown', () => {
   aiRow({ index: 0, resourceId: resource.id, inputTokens: 1_000_000 });
   const row = statsNow().ai.channels.find((item) => item.channel === '未知模式渠道');
   assert.equal(row.billingMode, 'usage');
-  near(row.estimatedCost, 1);
+  assert.equal(row.estimatedCost, null);
+  assert.equal(row.costUnknownRequests, 1);
 });
 
 test('公开模型列表与网关信息不包含计费字段', async () => {
-  const { listAiAggregateModels, gatewayModelList } = await import('../src/modules/ai-gateway/service.js');
+  const { listAiAggregateModels, gatewayModelList } =
+    await import('../src/modules/ai-gateway/service.js');
   const resource = createAiResource('pricing-public', '公开安全模型', {
     enabled: true,
     inputPrice: '9',
@@ -1280,8 +1260,13 @@ test('公开模型列表与网关信息不包含计费字段', async () => {
   }
   const text = JSON.stringify({ models, list });
   for (const marker of [
-    'ai_price', 'inputPrice', 'cacheWritePrice', 'requestPrice', 'billableRequests',
-    'estimatedCost', 'multiplier',
+    'ai_price',
+    'inputPrice',
+    'cacheWritePrice',
+    'requestPrice',
+    'billableRequests',
+    'estimatedCost',
+    'multiplier',
   ]) {
     assert.ok(!text.includes(marker), `公开模型信息不应包含 ${marker}`);
   }
