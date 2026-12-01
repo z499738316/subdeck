@@ -12,7 +12,7 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
-### 未发布
+### 2.6.8（2026-12-01）
 
 AI-3 费用定格：改价不再改写历史。请求完成时把当次费用定格写进访问日志 `detail`，AI 消耗统计只读定格值，不按当前价格回算。2026-12-01 需求变更：本版本上线后清空全部调用记录与用量累计（保留操作日志），统计从零开始，不兼容上线前的旧记录（不回算、不标注旧记录条数、不新增 `legacyCostRequests`）。纯代码改动，无表结构、索引与数据迁移，无新增运行时依赖；公开链接、公开 API 路径与 AI 网关协议不变。统计口径、访问日志 `detail` 字段、三处界面与发布时的一次性清理有不兼容变化，见下方清单。
 
@@ -40,6 +40,7 @@ AI-3 费用定格：改价不再改写历史。请求完成时把当次费用定
   16. 统计接口字段：`ai.holidayDataMissingYears` 删除；`ai.holidayData` 保留；不返回 `ai.channels[].legacyCostRequests`、`ai.legacyCostRequests`、`ai.channels[].missingYears`。
   17. 上线前的调用记录与日志：保留并按当前价格回算 → 发版任务在切完新镜像后清空 `access_logs` 与 `ai_usage_counters`（保留 `audit_logs`），清理前备份；统计从空开始。回退代码不会恢复已清空的调用记录，以发版备份为准。
   18. 文档：`docs/usage.md` 计费估算、表达式统计上限、节假日提示、访问日志 `detail` 四处；`docs/ai-model-types.md` §4.3、§4.6。
+- **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.js` 兜底、README 统一为 2.6.8；`/health` 返回 `{"status":"ok","version":"2.6.8"}`，MCP `serverInfo.version` 同步。
 
 ### 2.6.7（2026-12-01）
 
