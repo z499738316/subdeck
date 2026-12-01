@@ -274,6 +274,27 @@ function makeTrafficAiChannel(): Record<string, unknown> {
   };
 }
 
+/* 聚合行工厂：totalTokens 与 tokens.total 对齐；unattributedAggregateRequests 与渠道侧取不同值防串。 */
+export function makeAiAggregateRow(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    aggregateKey: 'id:1',
+    aggregate: '主聚合',
+    aggregateId: 1,
+    requests: 8,
+    errors: 1,
+    totalTokens: 470,
+    estimatedCost: 0.02,
+    costStatus: 'known',
+    costPartial: false,
+    costEvaluatedRequests: 7,
+    costUnknownRequests: 0,
+    lastAt: CREATED_AT,
+    ...overrides,
+  };
+}
+
 export function makeTrafficAi(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     requests: 10,
@@ -303,6 +324,8 @@ export function makeTrafficAi(overrides: Record<string, unknown> = {}): Record<s
     channels: [makeTrafficAiChannel()],
     accessChannels: [{ channelKey: 'id:1', channel: '主渠道', model: 'gpt-4o-mini', requests: 8 }],
     unattributedRequests: 2,
+    aggregates: [makeAiAggregateRow()],
+    unattributedAggregateRequests: 1,
     costStatus: 'partial',
     estimatedCost: 0.02,
     costPartial: true,

@@ -81,6 +81,23 @@ export const AI_UNIT_COST_UNKNOWN_EXPR = `COALESCE(SUM(CASE
              THEN 1 ELSE 0 END
   ELSE 0 END), 0)`;
 
+/*
+ * 费用定格分类（AI-3）：单一 CASE 命中即止，渠道（AI_CHANNELS_SQL）与聚合
+ * （AI_AGGREGATES_SQL）两个分组维度共用同一表达式，避免出现第二套费用判定。
+ * 依赖调用方 CTE 先算好 billable / cost_type / cost_value / cost_unknown /
+ * cost_unbilled 列（json_extract 均在 json_valid 守卫内，R-07）。
+ */
+export const AI_COST_CLASS_EXPR = `CASE
+  WHEN billable = 1 AND cost_type IN ('integer', 'real')
+       AND cost_value >= 0 AND cost_value <= 1000000000000
+    THEN 'known'
+  WHEN billable = 1 AND cost_type IS NOT NULL THEN 'invalid'
+  WHEN billable = 1 AND COALESCE(cost_unknown, 0) = 1 THEN 'unknown_key'
+  WHEN billable = 1 AND COALESCE(cost_unbilled, 0) = 1 THEN 'unbilled'
+  WHEN billable = 1 THEN 'no_key'
+  ELSE 'none'
+END`;
+
 /* count_tokens 是免费计数接口，token 口径与 1.13 保持一致，不并入消耗。 */
 export const AI_TOKEN_ROW_CONDITION = `path NOT LIKE '%/count\\_tokens' ESCAPE '\\'`;
 

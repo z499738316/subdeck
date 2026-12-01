@@ -6,6 +6,7 @@ import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
 import { SearchX } from 'lucide-react';
 import { AiBudgetPanel } from './ai-budget-panel';
+import { AiAggregatesTable } from './ai-aggregates-table';
 import { AiChannelsTable } from './ai-channels-table';
 import {
   AiCallCards,
@@ -139,6 +140,10 @@ function AiUsageContent({
       <AiTokenCards ai={ai} />
       <AiTokenTrend ai={ai} range={range} />
       <AiUnitCards ai={ai} />
+      <AiAggregatesTable
+        aggregates={ai.aggregates}
+        unattributed={ai.unattributedAggregateRequests}
+      />
       <AiChannelsTable channels={ai.channels} />
       <p className="text-meta text-muted">
         当前窗口 {rangeValue}；Token 不含 count_tokens

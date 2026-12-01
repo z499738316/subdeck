@@ -12,6 +12,19 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
+### 未发布
+
+AI 消耗页补聚合维度明细表：统计与日志 → AI 消耗新增「聚合明细」表（按聚合分组的请求 / 失败 / Token 合计 / 定格预估费用 / 费用状态 / 最近调用，插在「按单位用量」与「渠道与模型明细」之间），`/api/stats/traffic` 响应的 `ai` 对象新增 `aggregates` 数组与 `unattributedAggregateRequests` 数字（只加不改不删）。费用沿 AI-3 定格口径（同一 `cost_class` 判定，known 计额 / invalid+unknown_key+no_key 计未知 / unbilled 与非计费视同不存在），不回算；归一阶梯 target_id → slug → 历史名 → 未归属（slug 命中即合并进该聚合行，含停用 / 到期 / 无密钥聚合的 404 行；无法归属的行只计数不进明细）。无表结构变更、无新增运行时依赖，`package.json` 版本未改（随版本火车发布时另定）。
+
+- **后端**：`src/modules/logs/traffic-stats/` 新增聚合维度查询（与渠道查询同窗口、同探测排除，SQL 内聚合，`json_valid` 守卫）与归一 / 费用四态组装；查询条件不加 `target_type='aggregate'` 过滤（写入侧 `kind='ai'` 只有 AI 网关一个来源）；渠道 `AI_CHANNELS_SQL` 的费用分类 CASE 抽为 `sql.js` 共享常量，语义不变。新字段随既有 10s TTL 统计缓存走，无新缓存逻辑。
+- **前端**：新组件 `web/src/pages/logs/ai-aggregates-table.tsx`（7 列、`testId="ai-aggregates-table"`、费用三态 + 文字四态状态列、本地状态映射不与渠道共用、<900 移动卡片沿渠道表）；`traffic-model.ts` 解析层与夹具同步。
+- **测试**：新建 `test/ai-aggregate-stats.test.js`（归一三分支 + slug 兜底合并、费用四态、探测排除、count_tokens、恒等式 sum + 未归属 = ai.requests、脏 detail 守卫）；`ai-tab.test.tsx` 扩展（表出现、7 列头、四态、空态与页脚）；新建 `e2e/logs/ai-aggregate-table.spec.ts`（真实网关写路径 + 390 视口）；特征夹具 `test/fixtures/traffic-stats-characterization.json` 按 AI-3 先例一次性重生成（差异全部落在 `ai.aggregates` / `ai.unattributedAggregateRequests`，其余字段零变化）。
+- **不兼容变更（旧 → 新）**：
+  1. `/api/stats/traffic` 响应 `ai` 对象：无聚合明细 → 新增 `aggregates`（恒为数组）与 `unattributedAggregateRequests`（恒为数字）；既有字段名称与类型零变化（管理端接口，不做旧 shape 回退）。
+  2. AI 消耗页内容序列：按单位用量 → 渠道与模型明细 → 页尾说明 → 按单位用量 → 聚合明细（新）→ 渠道与模型明细 → 页尾说明（原文案零改动）。
+  3. `test/fixtures/traffic-stats-characterization.json`：旧 stats 响应基线 → 一次性重生成（测试资产，非公开契约）。
+- **回滚**：回退提交即恢复 2.7.1 行为（AI 消耗页无聚合明细表、响应无新字段）；纯代码改动，无数据迁移。
+
 ### 2.7.1（2026-12-01）
 
 订阅删除联动清空内容快照（S-33 收口，2.7.0 已知限制）：删除代理订阅时，清空仍引用该订阅名的聚合的全部格式内容快照，避免已删除订阅的节点从旧快照持续回流。签名、冷却、回退边界、响应头与管理端契约不变；无表结构变更、无新增运行时依赖，`package.json` 版本未改（随版本火车发布时另定）。

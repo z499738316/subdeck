@@ -666,6 +666,23 @@
           "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 18,
+          "errors": 1,
+          "totalTokens": 4203,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 14,
+          "lastAt": "2026-03-01T03:05:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "id:1",
@@ -1657,6 +1674,23 @@
           "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 18,
+          "errors": 1,
+          "totalTokens": 4203,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 14,
+          "lastAt": "2026-03-01T03:05:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "id:1",
@@ -2648,6 +2682,23 @@
           "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 18,
+          "errors": 1,
+          "totalTokens": 4203,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 14,
+          "lastAt": "2026-03-01T03:05:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "id:1",
@@ -3543,6 +3594,23 @@
           "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 20,
+          "errors": 2,
+          "totalTokens": 4269,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 15,
+          "lastAt": "2026-03-01T03:05:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "id:1",
@@ -4268,6 +4336,23 @@
           "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 20,
+          "errors": 2,
+          "totalTokens": 4269,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 15,
+          "lastAt": "2026-03-01T03:05:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "id:1",
@@ -4993,6 +5078,23 @@
           "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 20,
+          "errors": 2,
+          "totalTokens": 4269,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 15,
+          "lastAt": "2026-03-01T03:05:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "id:1",
@@ -5902,6 +6004,23 @@
           "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 21,
+          "errors": 2,
+          "totalTokens": 4289,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 16,
+          "lastAt": "2026-03-01T03:05:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "id:1",
@@ -7041,6 +7160,23 @@
           "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 21,
+          "errors": 2,
+          "totalTokens": 4289,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 16,
+          "lastAt": "2026-03-01T03:05:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "id:1",
@@ -8180,6 +8316,23 @@
           "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 21,
+          "errors": 2,
+          "totalTokens": 4289,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 16,
+          "lastAt": "2026-03-01T03:05:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "id:1",
@@ -9231,6 +9384,23 @@
           "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 18,
+          "errors": 1,
+          "totalTokens": 4203,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 14,
+          "lastAt": "2026-03-01T03:05:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "id:1",
@@ -10222,6 +10392,23 @@
           "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 18,
+          "errors": 1,
+          "totalTokens": 4203,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 14,
+          "lastAt": "2026-03-01T03:05:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "id:1",
@@ -10756,6 +10943,8 @@
       "avgFirstByteMs": 0,
       "models": [],
       "channels": [],
+      "aggregates": [],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [],
       "unattributedRequests": 0,
       "costStatus": "unconfigured",
@@ -11235,6 +11424,8 @@
       "avgFirstByteMs": 0,
       "models": [],
       "channels": [],
+      "aggregates": [],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [],
       "unattributedRequests": 0,
       "costStatus": "unconfigured",
@@ -11714,6 +11905,8 @@
       "avgFirstByteMs": 0,
       "models": [],
       "channels": [],
+      "aggregates": [],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [],
       "unattributedRequests": 0,
       "costStatus": "unconfigured",
@@ -12074,6 +12267,8 @@
       "avgFirstByteMs": 0,
       "models": [],
       "channels": [],
+      "aggregates": [],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [],
       "unattributedRequests": 0,
       "costStatus": "unconfigured",
@@ -12264,6 +12459,8 @@
       "avgFirstByteMs": 0,
       "models": [],
       "channels": [],
+      "aggregates": [],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [],
       "unattributedRequests": 0,
       "costStatus": "unconfigured",
@@ -12454,6 +12651,8 @@
       "avgFirstByteMs": 0,
       "models": [],
       "channels": [],
+      "aggregates": [],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [],
       "unattributedRequests": 0,
       "costStatus": "unconfigured",
@@ -12805,6 +13004,8 @@
       "avgFirstByteMs": 0,
       "models": [],
       "channels": [],
+      "aggregates": [],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [],
       "unattributedRequests": 0,
       "costStatus": "unconfigured",
@@ -13386,6 +13587,8 @@
       "avgFirstByteMs": 0,
       "models": [],
       "channels": [],
+      "aggregates": [],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [],
       "unattributedRequests": 0,
       "costStatus": "unconfigured",
@@ -13967,6 +14170,8 @@
       "avgFirstByteMs": 0,
       "models": [],
       "channels": [],
+      "aggregates": [],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [],
       "unattributedRequests": 0,
       "costStatus": "unconfigured",
@@ -14532,6 +14737,8 @@
       "avgFirstByteMs": 0,
       "models": [],
       "channels": [],
+      "aggregates": [],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [],
       "unattributedRequests": 0,
       "costStatus": "unconfigured",
@@ -14918,6 +15125,8 @@
       "avgFirstByteMs": 0,
       "models": [],
       "channels": [],
+      "aggregates": [],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [],
       "unattributedRequests": 0,
       "costStatus": "unconfigured",
@@ -15301,6 +15510,23 @@
           "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 1,
+          "errors": 0,
+          "totalTokens": 1831,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 1,
+          "lastAt": "2026-03-01T01:10:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "id:1",
@@ -15742,6 +15968,23 @@
           "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 1,
+          "errors": 0,
+          "totalTokens": 1831,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 1,
+          "lastAt": "2026-03-01T01:10:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "id:1",
@@ -16129,6 +16372,23 @@
         }
       ],
       "channels": [],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 6,
+          "errors": 0,
+          "totalTokens": 6162,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 6,
+          "lastAt": "2026-03-01T04:30:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "",
@@ -16686,6 +16946,23 @@
         }
       ],
       "channels": [],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 6,
+          "errors": 0,
+          "totalTokens": 6162,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 6,
+          "lastAt": "2026-03-01T04:30:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "",
@@ -17243,6 +17520,23 @@
         }
       ],
       "channels": [],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 6,
+          "errors": 0,
+          "totalTokens": 6162,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 6,
+          "lastAt": "2026-03-01T04:30:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "",
@@ -17681,6 +17975,23 @@
         }
       ],
       "channels": [],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 8,
+          "errors": 0,
+          "totalTokens": 8168,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 8,
+          "lastAt": "2026-03-01T04:30:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "",
@@ -17949,6 +18260,23 @@
         }
       ],
       "channels": [],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 10,
+          "errors": 0,
+          "totalTokens": 10182,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 10,
+          "lastAt": "2026-03-01T04:30:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "",
@@ -18217,6 +18545,23 @@
         }
       ],
       "channels": [],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 12,
+          "errors": 0,
+          "totalTokens": 12204,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 12,
+          "lastAt": "2026-03-01T04:30:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "",
@@ -18646,6 +18991,23 @@
         }
       ],
       "channels": [],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 14,
+          "errors": 0,
+          "totalTokens": 14234,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 14,
+          "lastAt": "2026-03-01T04:30:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "",
@@ -19305,6 +19667,23 @@
         }
       ],
       "channels": [],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 16,
+          "errors": 0,
+          "totalTokens": 16272,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 16,
+          "lastAt": "2026-03-01T04:30:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "",
@@ -19964,6 +20343,23 @@
         }
       ],
       "channels": [],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 18,
+          "errors": 0,
+          "totalTokens": 18318,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 18,
+          "lastAt": "2026-03-01T04:30:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "",
@@ -20838,6 +21234,23 @@
         }
       ],
       "channels": [],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 154,
+          "errors": 0,
+          "totalTokens": 154,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 154,
+          "lastAt": "2026-03-01T03:25:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "",
@@ -21357,6 +21770,23 @@
           "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 2,
+          "errors": 0,
+          "totalTokens": 220,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 2,
+          "lastAt": "2026-02-28T04:00:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "id:1",
@@ -21789,6 +22219,23 @@
           "costMessage": "存在费用未知的请求，未计入总计"
         }
       ],
+      "aggregates": [
+        {
+          "aggregateKey": "hist:s41-聚合",
+          "aggregate": "s41-聚合",
+          "aggregateId": null,
+          "requests": 3,
+          "errors": 0,
+          "totalTokens": 330,
+          "estimatedCost": null,
+          "costStatus": "unknown",
+          "costPartial": false,
+          "costEvaluatedRequests": 0,
+          "costUnknownRequests": 3,
+          "lastAt": "2026-02-28T04:00:00.000Z"
+        }
+      ],
+      "unattributedAggregateRequests": 0,
       "accessChannels": [
         {
           "channelKey": "id:1",

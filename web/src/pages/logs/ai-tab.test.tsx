@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/utils';
-import { makeAiUsage, makeTraffic, makeTrafficAi } from './logs-fixtures';
+import { makeAiAggregateRow, makeAiUsage, makeTraffic, makeTrafficAi } from './logs-fixtures';
 import { AiUsageTab } from './ai-tab';
 
 const apiMocks = vi.hoisted(() => ({ trafficStats: vi.fn(), aiUsage: vi.fn() }));
@@ -200,5 +200,196 @@ describe('AC7-3 节假日提示', () => {
     renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
     expect(await screen.findByText('总费用')).toBeInTheDocument();
     expect(screen.queryByText(/节假日计费数据/)).toBeNull();
+  });
+});
+
+function trafficWithAggregates(aggregates: Record<string, unknown>[], unattributed = 0) {
+  return makeTraffic({
+    ai: makeTrafficAi({ aggregates, unattributedAggregateRequests: unattributed }),
+  });
+}
+
+/* 后端按 requests 降序返回；前端按返回顺序渲染（02 §3）。 */
+const ORDERED_AGGREGATE_ROWS = [
+  makeAiAggregateRow({ aggregateKey: 'id:2', aggregate: '高频聚合', aggregateId: 2, requests: 12 }),
+  makeAiAggregateRow({ aggregateKey: 'id:1', aggregate: '主聚合', aggregateId: 1, requests: 8 }),
+  makeAiAggregateRow({
+    aggregateKey: 'hist:旧聚合名',
+    aggregate: '旧聚合名',
+    aggregateId: null,
+    requests: 3,
+  }),
+];
+
+/* known / partial / unknown / none 四态各一行（AC-03）。 */
+const COST_STATE_ROWS = [
+  makeAiAggregateRow({
+    aggregateKey: 'id:4',
+    aggregate: '金额完整聚合',
+    aggregateId: 4,
+    requests: 6,
+    estimatedCost: 0.5,
+    costStatus: 'known',
+    costEvaluatedRequests: 2,
+  }),
+  makeAiAggregateRow({
+    aggregateKey: 'id:1',
+    aggregate: '部分估算聚合',
+    estimatedCost: 0.02,
+    costStatus: 'partial',
+    costPartial: true,
+    costEvaluatedRequests: 1,
+    costUnknownRequests: 1,
+  }),
+  makeAiAggregateRow({
+    aggregateKey: 'id:2',
+    aggregate: '未知费用聚合',
+    aggregateId: 2,
+    estimatedCost: null,
+    costStatus: 'unknown',
+    costEvaluatedRequests: 0,
+    costUnknownRequests: 2,
+  }),
+  makeAiAggregateRow({
+    aggregateKey: 'id:3',
+    aggregate: '未计费聚合',
+    aggregateId: 3,
+    requests: 2,
+    estimatedCost: null,
+    costStatus: 'none',
+    costEvaluatedRequests: 0,
+    costUnknownRequests: 0,
+  }),
+];
+
+function rowByName(table: HTMLElement, name: string) {
+  return within(table)
+    .getAllByRole('row')
+    .find((row) => row.textContent?.includes(name));
+}
+
+describe('聚合明细表（AC-01）', () => {
+  it('表出现在渠道明细之前，7 列头顺序正确，首行为请求数最大行', async () => {
+    apiMocks.trafficStats.mockResolvedValue(trafficWithAggregates(ORDERED_AGGREGATE_ROWS));
+    renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
+    const table = await screen.findByTestId('ai-aggregates-table');
+    expect(screen.getByText('聚合明细')).toBeInTheDocument();
+    const headers = within(table).getAllByRole('columnheader');
+    expect(headers.map((header) => header.textContent)).toEqual([
+      '聚合名',
+      '请求',
+      '失败',
+      'Token 合计',
+      '预估费用',
+      '费用状态',
+      '最近调用',
+    ]);
+    const rows = within(table).getAllByRole('row');
+    expect(rows[1].textContent).toContain('高频聚合');
+    expect(within(rows[1]).getByText('12')).toBeInTheDocument();
+    // 聚合名可截断（渠道列同款样式）。
+    expect(within(rows[1]).getByText('高频聚合').className).toContain('truncate');
+    // 聚合明细在渠道与模型明细之前（02 §2.1 插入位置）。
+    const aggregatePanel = screen.getByText('聚合明细').closest('section');
+    const channelPanel = screen.getByText('渠道与模型明细').closest('section');
+    expect(aggregatePanel && channelPanel).toBeTruthy();
+    expect(
+      aggregatePanel!.compareDocumentPosition(channelPanel!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it('数字与 Token 列取行字段并按格式渲染', async () => {
+    apiMocks.trafficStats.mockResolvedValue(makeTraffic());
+    renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
+    const table = await screen.findByTestId('ai-aggregates-table');
+    const row = within(table).getAllByRole('row')[1];
+    expect(within(row).getByText('主聚合')).toBeInTheDocument();
+    expect(within(row).getByText('8')).toBeInTheDocument();
+    expect(within(row).getByText('1')).toBeInTheDocument();
+    expect(within(row).getByText('470')).toBeInTheDocument();
+  });
+});
+
+describe('聚合明细费用四态（AC-03）', () => {
+  it('known / partial / unknown / none 四态各自渲染，partial 带「下限」', async () => {
+    apiMocks.trafficStats.mockResolvedValue(trafficWithAggregates(COST_STATE_ROWS));
+    renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
+    const table = await screen.findByTestId('ai-aggregates-table');
+    const knownRow = rowByName(table, '金额完整聚合');
+    const partialRow = rowByName(table, '部分估算聚合');
+    const unknownRow = rowByName(table, '未知费用聚合');
+    const noneRow = rowByName(table, '未计费聚合');
+    expect(knownRow).toBeTruthy();
+    expect(within(knownRow!).getByText('$0.50')).toBeInTheDocument();
+    expect(within(knownRow!).getByText('金额完整')).toBeInTheDocument();
+    expect(within(knownRow!).queryByText('下限')).toBeNull();
+    expect(partialRow).toBeTruthy();
+    expect(within(partialRow!).getByText('$0.02')).toBeInTheDocument();
+    expect(within(partialRow!).getByText('下限')).toBeInTheDocument();
+    expect(within(partialRow!).getByText('部分估算')).toBeInTheDocument();
+    expect(unknownRow).toBeTruthy();
+    expect(within(unknownRow!).getAllByText('费用未知').length).toBe(2);
+    expect(noneRow).toBeTruthy();
+    expect(within(noneRow!).getByText('—')).toBeInTheDocument();
+    expect(within(noneRow!).getByText('未计费')).toBeInTheDocument();
+  });
+});
+
+describe('聚合明细空态与文案（AC-07）', () => {
+  it('有 AI 请求但聚合全部未归属：表渲染空态句与口径句', async () => {
+    apiMocks.trafficStats.mockResolvedValue(
+      makeTraffic({
+        ai: makeTrafficAi({ aggregates: [], unattributedAggregateRequests: 0 }),
+      }),
+    );
+    renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
+    const table = await screen.findByTestId('ai-aggregates-table');
+    // 桌面表格与移动卡片都会渲染空态节点（jsdom 中两者均在 DOM）。
+    expect(within(table).getAllByText('当前范围没有可归属的聚合。').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('未归属请求不进入聚合明细。').length).toBeGreaterThan(0);
+  });
+
+  it('没有 AI 请求时页面级空态，聚合表不出现', async () => {
+    apiMocks.trafficStats.mockResolvedValue(
+      makeTraffic({ ai: makeTrafficAi({ requests: 0, channels: [], series: [], aggregates: [] }) }),
+    );
+    renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
+    expect(await screen.findByText('还没有 AI 聚合调用')).toBeInTheDocument();
+    expect(screen.queryByText('聚合明细')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ai-aggregates-table')).not.toBeInTheDocument();
+  });
+
+  it('新增文案不含「已」字', async () => {
+    apiMocks.trafficStats.mockResolvedValue(
+      makeTraffic({
+        ai: makeTrafficAi({ aggregates: [], unattributedAggregateRequests: 2 }),
+      }),
+    );
+    renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
+    const table = await screen.findByTestId('ai-aggregates-table');
+    const panel = table.closest('section');
+    expect(panel).toBeTruthy();
+    expect(within(panel!).queryByText(/已/)).toBeNull();
+  });
+});
+
+describe('聚合明细页脚（AC-05/AC-06）', () => {
+  it('unattributedAggregateRequests > 0 时展示带数字的对账句', async () => {
+    apiMocks.trafficStats.mockResolvedValue(
+      makeTraffic({ ai: makeTrafficAi({ unattributedAggregateRequests: 3 }) }),
+    );
+    renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
+    expect(
+      await screen.findByText('另有 3 次请求无法归属到聚合，未计入本表。'),
+    ).toBeInTheDocument();
+  });
+
+  it('unattributedAggregateRequests 为 0 时展示口径句', async () => {
+    apiMocks.trafficStats.mockResolvedValue(
+      makeTraffic({ ai: makeTrafficAi({ unattributedAggregateRequests: 0 }) }),
+    );
+    renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
+    expect(await screen.findByText('未归属请求不进入聚合明细。')).toBeInTheDocument();
+    expect(screen.queryByText(/另有 \d+ 次请求/)).toBeNull();
   });
 });

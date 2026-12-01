@@ -9,6 +9,7 @@ import { AI_PROBE_EXCLUDED_CONDITION } from '../../../shared/access-log-stats.js
 import {
   AI_BILLABLE_REQUEST_CONDITION,
   AI_BILLABLE_REQUESTS_EXPR,
+  AI_COST_CLASS_EXPR,
   AI_NONCHAT_INFERENCE_PATHS,
   AI_ROW_BILLABLE_INPUT_EXPR,
   AI_ROW_CACHE_READ_EXPR,
@@ -66,6 +67,8 @@ const AI_TOTALS_SQL = `SELECT
  * 也必须有归属，不能被漏计。所有 JSON 访问都包 json_valid（R-07），
  * json_extract 只出现在 `CASE WHEN json_valid(detail)` 的 THEN 分支，
  * 不放进 AND 链依赖求值顺序。
+ * cost_class 的 CASE 自聚合维度（2026-12-01）起抽为 sql.js 的
+ * AI_COST_CLASS_EXPR 共享常量，两维度同一来源，语义不变。
  */
 const AI_CHANNELS_SQL = `WITH ai_rows AS (
          SELECT model, method, path, input_tokens, output_tokens, status,
@@ -112,16 +115,7 @@ const AI_CHANNELS_SQL = `WITH ai_rows AS (
                       AND ${AI_NONCHAT_INFERENCE_PATHS}
                       AND COALESCE(stream_error, 0) = 0
                      THEN 1 ELSE 0 END AS unit_row,
-                CASE
-                  WHEN billable = 1 AND cost_type IN ('integer', 'real')
-                       AND cost_value >= 0 AND cost_value <= 1000000000000
-                    THEN 'known'
-                  WHEN billable = 1 AND cost_type IS NOT NULL THEN 'invalid'
-                  WHEN billable = 1 AND COALESCE(cost_unknown, 0) = 1 THEN 'unknown_key'
-                  WHEN billable = 1 AND COALESCE(cost_unbilled, 0) = 1 THEN 'unbilled'
-                  WHEN billable = 1 THEN 'no_key'
-                  ELSE 'none'
-                END AS cost_class,
+                ${AI_COST_CLASS_EXPR} AS cost_class,
                 cost_value, cost_unknown,
                 COALESCE(cache_read, 0) AS cache_read_value,
                 COALESCE(cache_write, 0) AS cache_write_value
@@ -194,6 +188,80 @@ export function queryAiModels(since) {
 
 export function queryAiChannels(since) {
   return db.prepare(AI_CHANNELS_SQL).all(since);
+}
+
+/*
+ * AI 消耗按「聚合」分组（2026-12-01）：与 AI_CHANNELS_SQL 同窗口、同条件
+ * （since + kind='ai' + 探测排除），不加 target_type='aggregate' 过滤——
+ * 06-decision 裁决 2：写入侧 kind='ai' 只有 AI 网关一个来源，过滤是冗余防御。
+ *
+ * 归属身份按行内原始三元组（target_id / slug / target_name）分组；当前聚合
+ * 名解析在 ai-aggregates.js 的 JS 侧完成（id → slug → 历史名阶梯，06-decision
+ * 裁决 1：slug 命中即合并进 id 行，含停用/到期/无密钥聚合的 404 行）。
+ * 费用沿用 AI_COST_CLASS_EXPR 同一分类（AI-3 定格口径，禁止回算）；
+ * Token 与 ai.tokens.total 同口径（非缓存输入 + 输出 + 缓存读 + 缓存写，
+ * 排除 count_tokens 行）。json_extract 均在 json_valid 守卫内（R-07）。
+ */
+const AI_AGGREGATES_SQL = `WITH ai_rows AS (
+         SELECT created_at, target_id, slug, target_name, method, path,
+                input_tokens, output_tokens, status, detail,
+                CASE WHEN json_valid(detail) THEN json_type(detail, '$.cost') END AS cost_type,
+                CASE WHEN json_valid(detail) THEN json_extract(detail, '$.cost') END AS cost_value,
+                CASE WHEN json_valid(detail) THEN json_extract(detail, '$.cost_unknown') END AS cost_unknown,
+                CASE WHEN json_valid(detail) THEN json_extract(detail, '$.cost_unbilled') END AS cost_unbilled,
+                CASE WHEN json_valid(detail)
+                     THEN LOWER(COALESCE(json_extract(detail, '$.protocol'), '')) END AS protocol,
+                CASE WHEN json_valid(detail)
+                     THEN CAST(json_extract(detail, '$.cache.read_tokens') AS INTEGER) END AS cache_read,
+                CASE WHEN json_valid(detail)
+                     THEN CAST(json_extract(detail, '$.cache.creation_tokens') AS INTEGER) END AS cache_write,
+                CASE WHEN ${AI_BILLABLE_REQUEST_CONDITION} THEN 1 ELSE 0 END AS billable
+           FROM access_logs
+          WHERE created_at >= ? AND kind = 'ai' AND ${AI_PROBE_EXCLUDED_CONDITION}
+       ),
+       flags AS MATERIALIZED (
+         SELECT target_id, slug, target_name, input_tokens, output_tokens, status,
+                created_at, billable, cost_value,
+                CASE
+                  WHEN (CASE WHEN protocol IN ('openai', 'anthropic') THEN protocol
+                             WHEN path LIKE '%/v1/chat/completions' OR path LIKE '%/v1/responses%'
+                             THEN 'openai'
+                             ELSE 'anthropic' END) = 'openai'
+                  THEN MAX(0, input_tokens - COALESCE(cache_read, 0))
+                  ELSE input_tokens
+                END AS billable_input_value,
+                CASE WHEN ${AI_TOKEN_ROW_CONDITION} THEN 1 ELSE 0 END AS token_row,
+                COALESCE(cache_read, 0) AS cache_read_value,
+                COALESCE(cache_write, 0) AS cache_write_value,
+                ${AI_COST_CLASS_EXPR} AS cost_class
+           FROM ai_rows
+       )
+       SELECT target_id, slug, target_name,
+              COUNT(*) AS requests,
+              COALESCE(SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END), 0) AS errors,
+              COALESCE(SUM(CASE WHEN token_row = 1
+                                THEN billable_input_value + output_tokens
+                                     + cache_read_value + cache_write_value
+                                ELSE 0 END), 0) AS total_tokens,
+              MAX(created_at) AS last_at,
+              COALESCE(SUM(CASE WHEN cost_class = 'known' THEN cost_value ELSE 0 END), 0) AS snapshot_cost,
+              COALESCE(SUM(CASE WHEN cost_class = 'known' THEN 1 ELSE 0 END), 0) AS snapshot_known_requests,
+              COALESCE(SUM(CASE WHEN cost_class = 'invalid' THEN 1 ELSE 0 END), 0) AS snapshot_invalid_requests,
+              COALESCE(SUM(CASE WHEN cost_class = 'unknown_key' THEN 1 ELSE 0 END), 0) AS snapshot_unknown_requests,
+              COALESCE(SUM(CASE WHEN cost_class = 'no_key' THEN 1 ELSE 0 END), 0) AS snapshot_no_key_requests
+         FROM flags
+        GROUP BY target_id, slug, target_name`;
+
+export function queryAiAggregateRows(since) {
+  return db.prepare(AI_AGGREGATES_SQL).all(since);
+}
+
+/*
+ * 当前聚合目录（id / slug / name）。不过滤 kind / enabled / hidden：归一阶梯
+ * 只做身份解析（06-decision 裁决），停用与隐藏聚合的流量仍要合并进各自行。
+ */
+export function queryAggregates() {
+  return db.prepare('SELECT id, slug, name FROM aggregates').all();
 }
 
 export function queryAiResources() {

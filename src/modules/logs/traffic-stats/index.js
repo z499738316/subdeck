@@ -18,6 +18,8 @@ import {
 } from './window.js';
 import { AI_PROBE_EXCLUDED_CONDITION } from '../../../shared/access-log-stats.js';
 import {
+  queryAggregates,
+  queryAiAggregateRows,
   queryAiChannels,
   queryAiModels,
   queryAiResources,
@@ -30,6 +32,7 @@ import {
   groupAiChannels,
   summarizeAiCost,
 } from './ai-channels.js';
+import { buildAggregateMaps, buildAiAggregateStats } from './ai-aggregates.js';
 
 /*
  * S6-Opt-3：统计页的 10 条全窗口聚合结果做进程内短 TTL 缓存。
@@ -285,6 +288,11 @@ function buildAiStats({ since, buckets, bucketExpr }) {
   const channelGroups = groupAiChannels(aiChannels, maps);
   const allAiChannelRows = buildAiChannelRows(channelGroups, maps.pricingById);
   const cost = summarizeAiCost(allAiChannelRows);
+  /* 聚合维度明细（2026-12-01）：同窗口同条件，归一与费用口径见 ai-aggregates.js。 */
+  const aggregateStats = buildAiAggregateStats(
+    queryAiAggregateRows(since),
+    buildAggregateMaps(queryAggregates()),
+  );
   const holidayData = holidayDataRows();
   const aiAccessChannelRows = allAiChannelRows.map((row) => ({
     channelKey: row.channelKey,
@@ -297,6 +305,9 @@ function buildAiStats({ since, buckets, bucketExpr }) {
     ...aiTotalsFields(aiTotals),
     models: aiModels,
     channels: cost.aiChannelRows,
+    /* 按聚合维度的明细（恒为数组）与未归属请求数（恒为数字），只加不改。 */
+    aggregates: aggregateStats.aggregates,
+    unattributedAggregateRequests: aggregateStats.unattributedAggregateRequests,
     /* 访问日志筛选用的未过滤渠道来源（1.26.0），仍包含「未记录渠道」。 */
     accessChannels: aiAccessChannelRows,
     unattributedRequests: cost.unattributedRequests,

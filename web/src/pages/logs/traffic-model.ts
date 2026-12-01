@@ -98,6 +98,21 @@ export interface AiAccessChannel {
   requests: number;
 }
 
+export interface AiAggregate {
+  aggregateKey: string;
+  aggregate: string;
+  aggregateId: number | null;
+  requests: number;
+  errors: number;
+  totalTokens: number;
+  estimatedCost: number | null;
+  costStatus: string;
+  costPartial: boolean;
+  costEvaluatedRequests: number;
+  costUnknownRequests: number;
+  lastAt: string;
+}
+
 export interface HolidayInfo {
   year: number;
   source: string;
@@ -118,6 +133,8 @@ export interface TrafficAi {
   channels: AiChannel[];
   accessChannels: AiAccessChannel[];
   unattributedRequests: number;
+  aggregates: AiAggregate[];
+  unattributedAggregateRequests: number;
   costStatus: string;
   estimatedCost: number | null;
   costPartial: boolean;
@@ -183,6 +200,24 @@ function parseChannel(value: JsonObject): AiChannel {
   };
 }
 
+/* 聚合行的 costStatus 枚举（known/partial/unknown/none）与渠道行不同，解析口径独立。 */
+function parseAggregate(value: JsonObject): AiAggregate {
+  return {
+    aggregateKey: text(value.aggregateKey),
+    aggregate: text(value.aggregate),
+    aggregateId: optNumber(value.aggregateId),
+    requests: num(value.requests),
+    errors: num(value.errors),
+    totalTokens: num(value.totalTokens),
+    estimatedCost: optNumber(value.estimatedCost),
+    costStatus: text(value.costStatus),
+    costPartial: Boolean(value.costPartial),
+    costEvaluatedRequests: num(value.costEvaluatedRequests),
+    costUnknownRequests: num(value.costUnknownRequests),
+    lastAt: text(value.lastAt),
+  };
+}
+
 function parseAiSeries(value: unknown): AiSeriesPoint[] {
   return records(value).map((point) => ({
     label: text(point.label),
@@ -222,6 +257,8 @@ function parseTrafficAi(value: JsonObject): TrafficAi {
       requests: num(item.requests),
     })),
     unattributedRequests: num(value.unattributedRequests),
+    aggregates: records(value.aggregates).map(parseAggregate),
+    unattributedAggregateRequests: num(value.unattributedAggregateRequests),
     costStatus: text(value.costStatus),
     estimatedCost: optNumber(value.estimatedCost),
     costPartial: Boolean(value.costPartial),
