@@ -313,6 +313,8 @@ const DOCS_ALLOWED_CHANGES = new Set([
   // S6-Opt-3 慢接口与启动优化：新增时点优化报告（任务 20261124235149-s6-opt-3-慢接口与启动优化-含-opt 授权）。
   'docs/reports/s6-opt-3-report-2026-11-25.md',
   'docs/usage.md',
+  // 2026-12-01 用户要求新增代理订阅快照兜底方案草稿（draft，待研发任务）。
+  'docs/subscription-content-fallback.md',
   'docs/archive/product-mcp-and-ai-tools-1.31.md',
   'docs/archive/product-mcp-gateway-next.md',
   'docs/archive/refactor-baseline.md',

@@ -41,6 +41,10 @@ supersedes: []
 | `docs/tech-debt.md` | tech-debt（技术债） | 大文件/长函数/legacy 根模块/导入环清单与拆分顺序；前端 a11y 存量登记（§8） |
 | `.claude/agents/context/role-cards.md` | 角色门槛速查 | 助理 + 5 角色的 DoR/DoD 速查；细则以各 playbook/context 为准 |
 
+## 草稿（draft，只作讨论）
+
+- `docs/subscription-content-fallback.md`：代理订阅内容快照兜底方案（2026-12-01，待研发任务）
+
 ## 时点报告（非规范）
 
 以下报告是某一时点的只读审计记录，`status: archived`，不作为 current 规范；只列文件名，不做 Markdown 链接：
