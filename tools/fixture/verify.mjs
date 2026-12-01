@@ -39,7 +39,7 @@ export function countBusinessTables(db) {
 function metadataChecks({ sourceDb, outputDb, sourceShaBefore, sourceShaAfter }) {
   const errors = [];
   const tables = countBusinessTables(outputDb);
-  if (tables.count !== 35 || tables.names.join(',') !== tables.expected.join(',')) {
+  if (tables.count !== TABLE_NAMES.length || tables.names.join(',') !== tables.expected.join(',')) {
     errors.push('业务表数量或表名与预期不一致');
   }
   const sourceCounts = collectRowCounts(sourceDb);

@@ -619,6 +619,18 @@ test('substore：collection 夹具下为同一标准卡，格式操作打开订�
     await card.getByRole('button', { name: `查看聚合格式 ${fixture.name}` }).click();
     const dialog = page.getByRole('dialog', { name: '订阅链接' });
     await expect(dialog).toBeVisible();
+    const cacheSection = dialog.locator('section[aria-labelledby="aggregate-content-cache-title"]');
+    await expect(cacheSection.getByText('暂无内容快照')).toBeVisible();
+    const clearButton = cacheSection.getByRole('button', { name: '清除内容快照' });
+    await expect(clearButton).toHaveAttribute('aria-disabled', 'true');
+    expect(
+      (await clearButton.boundingBox())?.height ?? 0,
+      '390 清除按钮 ≥40px',
+    ).toBeGreaterThanOrEqual(39.5);
+    expect(
+      await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
+      '390 对话框无横向溢出',
+    ).toBe(true);
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await expectNoPageOverflow(page);

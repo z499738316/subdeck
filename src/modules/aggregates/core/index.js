@@ -24,3 +24,13 @@ export {
 export { fetchAggregateFormat, generateAggregateConfig, previewAggregateConfig } from './config.js';
 export { buildBookSourceAggregateContent } from './book-source-content.js';
 export { deleteAggregate, insertAggregate, updateAggregate } from './writes.js';
+export {
+  aggregateContentErrorSummary,
+  aggregateContentMembership,
+  clearAggregateContentCache,
+  getAggregateContentCacheInfo,
+  inspectAggregateContentCache,
+  isAllMembersDisabledError,
+  markAggregateContentCacheFailure,
+  saveAggregateContentCache,
+} from './content-cache.js';

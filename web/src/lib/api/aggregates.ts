@@ -28,6 +28,10 @@ export const aggregatesApi = {
     }).then(sanitizeAggregateResponse),
   deleteAggregate: (id: number | string) =>
     request<{ ok: boolean }>(`/api/aggregates/${id}`, { method: 'DELETE' }),
+  clearAggregateContentCache: (id: number | string) =>
+    request<{ ok: boolean; cleared: number }>(`/api/aggregates/${id}/content-cache`, {
+      method: 'DELETE',
+    }),
   previewAggregate: (input: JsonObject) =>
     request<JsonObject>('/api/aggregates/preview', { method: 'POST', body: input }),
   aggregateProfilePreview: (id: number | string) =>

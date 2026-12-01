@@ -228,6 +228,16 @@ function insertCaches(db, now) {
     signature: 'd'.repeat(40),
     last_error: 'real.example.com',
   });
+  insert(db, 'subscription_content_cache', {
+    aggregate_id: 2,
+    format_id: 'mihomo',
+    signature: 'e'.repeat(40),
+    content:
+      'proxies:\n- name: 真实节点\n  uuid: 11111111-2222-3333-4444-555555555555\n  password: REAL_SUB_TOKEN\n',
+    cached_at: now,
+    last_error: 'https://real.example.com/sub?token=REALTOKEN456',
+    last_failed_at: now,
+  });
 }
 
 function insertAggregates(db, prodKey, tokens) {

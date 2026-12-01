@@ -11,7 +11,10 @@ export {
 } from '../normalize/constants.js';
 export { normalizeAiModelWeights, normalizeAiStrategy } from '../normalize/ai-weights.js';
 export { normalizeAggregateInput } from '../normalize/index.js';
-export { resolveAggregateCollection } from '../config-build/collection.js';
+export {
+  ALL_MEMBERS_DISABLED_CODE,
+  resolveAggregateCollection,
+} from '../config-build/collection.js';
 export { buildAggregateConfig } from '../config-build/generate.js';
 export { previewConfigFromInput } from '../config-build/preview.js';
 export {

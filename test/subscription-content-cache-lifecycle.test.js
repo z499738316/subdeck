@@ -1,0 +1,482 @@
+// 代理订阅内容快照生命周期：冷却边界、重启、全停用/引擎 503、多格式/跨聚合隔离、清理。
+// 真实 server.js + 本机桩引擎 + 临时 DATA_DIR；数据前缀 scf-。
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Database } from 'node:sqlite';
+import test from 'node:test';
+import { startSyntheticInstance } from './helpers/p2cd-instance.js';
+import { startSubstoreStub } from './helpers/substore-stub-engine.js';
+import {
+  cacheHeaderValues,
+  createAggregateViaApi,
+  deleteAggregateQuietly,
+  insertLegacyAggregateRow,
+  listCacheRows,
+  readCacheRow,
+  setSubscriptionEnabled,
+  updateCacheFields,
+} from './helpers/subscription-content-cache.js';
+
+const SOURCE = 'scf-sub-a';
+const C0 = 'proxies:\n- name: scf-c0\n  type: ss\n';
+const C1 = 'proxies:\n- name: scf-c1\n  type: ss\n';
+const SHADOW = 'c2Mtc2hhZG93Cg==';
+
+let stub = null;
+let instance = null;
+let sequence = 0;
+
+function nextSlug(label) {
+  sequence += 1;
+  return `scf-${label}-${sequence}`;
+}
+
+async function publicGet(pathname, options = {}) {
+  return instance.request(pathname, { auth: false, ...options });
+}
+
+async function createAggregate(slug, extra = {}) {
+  return createAggregateViaApi(instance, {
+    slug,
+    name: slug,
+    kind: 'substore',
+    subscriptions: [SOURCE],
+    ...extra,
+  });
+}
+
+function engineCalls() {
+  return stub.requestsFor('/download/collection/').length;
+}
+
+function assertStale(res, content, label) {
+  assert.equal(res.status, 200, `${label}: ${res.text}`);
+  assert.equal(res.text, content, `${label} 正文`);
+  assert.equal(res.headers['x-subdeck-cache'], 'stale', `${label} cache`);
+  assert.match(String(res.headers['x-subdeck-cache-age']), /^\d+$/, `${label} Age`);
+}
+
+function setFailedAgo(aggregateId, formatId, seconds) {
+  updateCacheFields(instance, aggregateId, formatId, {
+    last_failed_at: new Date(Date.now() - seconds * 1000).toISOString(),
+  });
+}
+
+test.before(async () => {
+  stub = await startSubstoreStub({
+    subscriptions: [{ name: SOURCE, source: 'remote', url: 'https://upstream.example/scf' }],
+  });
+  instance = await startSyntheticInstance({
+    preload: false,
+    env: { SUBSTORE_API_URL: stub.origin },
+  });
+  await instance.login();
+});
+
+test.after(async () => {
+  if (instance) await instance.dispose();
+  if (stub) await stub.close();
+});
+
+test.afterEach(() => {
+  stub.setBehavior(null);
+  stub.resetRequests();
+});
+
+test('AC-03：299 秒不触达、300/301 秒触达；成功清零；成功后立即失败重新冷却', async () => {
+  const slug = nextSlug('cooldown');
+  const aggregate = await createAggregate(slug);
+  try {
+    stub.state.downloadBody = C0;
+    await publicGet(`/sub/${slug}`);
+    stub.setBehavior({ kind: 'http-error', status: 404 });
+    assertStale(await publicGet(`/sub/${slug}`), C0, '首次失败');
+    const failedAt = readCacheRow(instance, aggregate.id, 'mihomo').last_failed_at;
+    assert.ok(Date.parse(failedAt) > 0);
+
+    setFailedAgo(aggregate.id, 'mihomo', 299);
+    const before299 = readCacheRow(instance, aggregate.id, 'mihomo').last_failed_at;
+    stub.resetRequests();
+    assertStale(await publicGet(`/sub/${slug}`), C0, '窗口内');
+    assert.equal(engineCalls(), 0, '299 秒内不触达上游');
+    assert.equal(
+      readCacheRow(instance, aggregate.id, 'mihomo').last_failed_at,
+      before299,
+      '冷却固定窗口不滑动续期',
+    );
+
+    for (const seconds of [300, 301]) {
+      setFailedAgo(aggregate.id, 'mihomo', seconds);
+      stub.resetRequests();
+      assertStale(await publicGet(`/sub/${slug}`), C0, `${seconds} 秒触达`);
+      assert.equal(engineCalls(), 1, `${seconds} 秒应触达上游`);
+      const row = readCacheRow(instance, aggregate.id, 'mihomo');
+      assert.ok(Date.parse(row.last_failed_at) > Date.now() - 5000, '窗口过后失败刷新时间');
+    }
+
+    setFailedAgo(aggregate.id, 'mihomo', 305);
+    stub.setBehavior(null);
+    stub.state.downloadBody = C1;
+    const recovered = await publicGet(`/sub/${slug}`);
+    assert.equal(recovered.status, 200);
+    assert.equal(recovered.text, C1);
+    assert.deepEqual(cacheHeaderValues(recovered), { cache: 'fresh', age: undefined });
+    const row = readCacheRow(instance, aggregate.id, 'mihomo');
+    assert.equal(row.content, C1);
+    assert.equal(row.last_error, null);
+    assert.equal(row.last_failed_at, null);
+
+    stub.setBehavior({ kind: 'http-error', status: 500 });
+    stub.resetRequests();
+    assertStale(await publicGet(`/sub/${slug}`), C1, '成功后立即失败');
+    assert.equal(engineCalls(), 1, '成功后无旧冷却，立即尝试上游');
+    assert.ok(Date.parse(readCacheRow(instance, aggregate.id, 'mihomo').last_failed_at) > 0);
+  } finally {
+    deleteAggregateQuietly(instance, aggregate.id);
+    delete stub.state.downloadBody;
+  }
+});
+
+test('AC-04：进程重启后快照仍在，窗口内/外均 stale；重启本身不清空', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-scf-restart-'));
+  const slug = nextSlug('restart');
+  let first = null;
+  let second = null;
+  try {
+    first = await startSyntheticInstance({
+      preload: false,
+      env: { SUBSTORE_API_URL: stub.origin },
+      dataDir,
+      cleanup: false,
+    });
+    await first.login();
+    const aggregate = await createAggregateViaApi(first, {
+      slug,
+      name: slug,
+      kind: 'substore',
+      subscriptions: [SOURCE],
+    });
+    stub.state.downloadBody = C0;
+    assert.equal((await first.request(`/sub/${slug}`, { auth: false })).text, C0);
+    await first.dispose();
+
+    second = await startSyntheticInstance({
+      preload: false,
+      env: { SUBSTORE_API_URL: stub.origin },
+      dataDir,
+      cleanup: true,
+    });
+    await second.login();
+    assert.ok(
+      second.query.get('SELECT 1 AS found FROM subscription_content_cache WHERE aggregate_id = ?', [
+        aggregate.id,
+      ]),
+      '重启后快照行保留',
+    );
+    const writer = new Database(second.dbPath);
+    writer.exec('PRAGMA busy_timeout = 5000');
+    stub.setBehavior({ kind: 'http-error', status: 404 });
+    try {
+      writer
+        .prepare('UPDATE subscription_content_cache SET last_failed_at = ? WHERE aggregate_id = ?')
+        .run(new Date(Date.now() - 100_000).toISOString(), aggregate.id);
+      assertStale(await second.request(`/sub/${slug}`, { auth: false }), C0, '重启后窗口内');
+      writer
+        .prepare('UPDATE subscription_content_cache SET last_failed_at = ? WHERE aggregate_id = ?')
+        .run(new Date(Date.now() - 305_000).toISOString(), aggregate.id);
+      assertStale(await second.request(`/sub/${slug}`, { auth: false }), C0, '重启后窗口外');
+    } finally {
+      writer.close();
+    }
+  } finally {
+    if (first) await first.dispose();
+    if (second) await second.dispose();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    delete stub.state.downloadBody;
+  }
+});
+
+test('AC-06：全停用 503 先于冷却/快照；引擎 503 与引擎未启动可回退', async () => {
+  const allDisabledSlug = nextSlug('alldisabled');
+  const allDisabled = await createAggregate(allDisabledSlug);
+  try {
+    stub.state.downloadBody = C0;
+    await publicGet(`/sub/${allDisabledSlug}`);
+    updateCacheFields(instance, allDisabled.id, 'mihomo', {
+      last_failed_at: new Date().toISOString(),
+    });
+    await setSubscriptionEnabled(instance, SOURCE, false);
+    stub.resetRequests();
+    const disabled = await publicGet(`/sub/${allDisabledSlug}`);
+    assert.equal(disabled.status, 503, disabled.text);
+    assert.equal(disabled.text, 'All Subscriptions Disabled');
+    assert.equal(disabled.headers['x-subdeck-cache'], undefined);
+    assert.equal(engineCalls(), 0, '全停用不触达引擎');
+    assert.ok(readCacheRow(instance, allDisabled.id, 'mihomo'), '快照行保留但不使用');
+    await setSubscriptionEnabled(instance, SOURCE, true);
+
+    stub.setBehavior({ kind: 'http-error', status: 503, pathPrefix: '/download/collection/' });
+    const engine503 = await publicGet(`/sub/${allDisabledSlug}`);
+    assertStale(engine503, C0, '引擎自身 503 按生成失败回退');
+    assert.notEqual(engine503.text, 'All Subscriptions Disabled');
+  } finally {
+    await setSubscriptionEnabled(instance, SOURCE, true);
+    deleteAggregateQuietly(instance, allDisabled.id);
+    delete stub.state.downloadBody;
+  }
+});
+
+test('AC-06：引擎未启动 503 有快照回退 stale，无快照维持 503 文案', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-scf-noengine-'));
+  const slug = nextSlug('noengine');
+  const missingSlug = nextSlug('noengine-missing');
+  let withEngine = null;
+  let withoutEngine = null;
+  try {
+    withEngine = await startSyntheticInstance({
+      preload: false,
+      env: { SUBSTORE_API_URL: stub.origin },
+      dataDir,
+      cleanup: false,
+    });
+    await withEngine.login();
+    const aggregate = await createAggregateViaApi(withEngine, {
+      slug,
+      name: slug,
+      kind: 'substore',
+      subscriptions: [SOURCE],
+    });
+    stub.state.downloadBody = C0;
+    assert.equal((await withEngine.request(`/sub/${slug}`, { auth: false })).text, C0);
+    updateCacheFields(withEngine, aggregate.id, 'mihomo', { last_failed_at: null });
+    await withEngine.dispose();
+
+    withoutEngine = await startSyntheticInstance({ preload: false, dataDir, cleanup: true });
+    await withoutEngine.login();
+    insertLegacyAggregateRow(withoutEngine, {
+      slug: missingSlug,
+      name: missingSlug,
+      config: { subscriptions: [SOURCE] },
+    });
+    const stale = await withoutEngine.request(`/sub/${slug}`, { auth: false });
+    assertStale(stale, C0, '引擎未启动 + 快照');
+    const missing = await withoutEngine.request(`/sub/${missingSlug}`, { auth: false });
+    assert.equal(missing.status, 503, missing.text);
+    assert.equal(missing.text, 'All Subscriptions Disabled');
+    assert.equal(missing.headers['x-subdeck-cache'], undefined);
+  } finally {
+    if (withEngine) await withEngine.dispose();
+    if (withoutEngine) await withoutEngine.dispose();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    delete stub.state.downloadBody;
+  }
+});
+
+async function seedMultiFormatWorld(slugA, slugB) {
+  stub.state.downloadBodies = { ClashMeta: C0, V2Ray: SHADOW };
+  await publicGet(`/sub/${slugA}`);
+  await publicGet(`/sub/${slugA}?target=shadowrocket`);
+  await publicGet(`/sub/${slugB}`);
+  const link = await instance.request(
+    `/api/substore/subscriptions/${encodeURIComponent(SOURCE)}/link`,
+    { method: 'POST', body: {} },
+  );
+  assert.equal(link.status, 200, link.text);
+  await publicGet(`/sub/${link.body.link.slug}`);
+  return { hiddenId: link.body.link.id, hiddenSlug: link.body.link.slug };
+}
+
+async function assertMultiFormatIsolation({ slugA, slugB, aggA, hiddenSlug }) {
+  const aMihomoBefore = readCacheRow(instance, aggA.id, 'mihomo');
+  stub.setBehavior({
+    kind: 'http-error',
+    status: 404,
+    collection: `__subdeck_agg_${aggA.id}`,
+    target: 'ClashMeta',
+  });
+  stub.resetRequests();
+  assertStale(await publicGet(`/sub/${slugA}`), C0, 'A/mihomo stale');
+  assert.equal(engineCalls(), 1);
+
+  stub.resetRequests();
+  const aShadow = await publicGet(`/sub/${slugA}?target=shadowrocket`);
+  assert.equal(aShadow.status, 200);
+  assert.equal(aShadow.text, SHADOW);
+  assert.equal(aShadow.headers['x-subdeck-cache'], 'fresh');
+  assert.equal(engineCalls(), 1);
+
+  stub.resetRequests();
+  const bFresh = await publicGet(`/sub/${slugB}`);
+  assert.equal(bFresh.headers['x-subdeck-cache'], 'fresh');
+  assert.equal(bFresh.text, C0);
+  const hFresh = await publicGet(`/sub/${hiddenSlug}`);
+  assert.equal(hFresh.headers['x-subdeck-cache'], 'fresh');
+  assert.equal(engineCalls(), 2, 'B 与 H 各自触达引擎');
+
+  const aMihomoAfter = readCacheRow(instance, aggA.id, 'mihomo');
+  assert.equal(aMihomoAfter.content, aMihomoBefore.content);
+  assert.equal(aMihomoAfter.cached_at, aMihomoBefore.cached_at);
+  assert.equal(readCacheRow(instance, aggA.id, 'shadowrocket').content, SHADOW);
+
+  stub.setBehavior({
+    kind: 'http-error',
+    status: 404,
+    collection: `__subdeck_agg_${aggA.id}`,
+    target: 'V2Ray',
+  });
+  stub.resetRequests();
+  assertStale(await publicGet(`/sub/${slugA}?target=shadowrocket`), SHADOW, 'A/shadowrocket stale');
+  const aMihomoUntouched = readCacheRow(instance, aggA.id, 'mihomo');
+  assert.equal(aMihomoUntouched.content, aMihomoBefore.content);
+  assert.equal(aMihomoUntouched.cached_at, aMihomoBefore.cached_at);
+
+  stub.setBehavior(null);
+  updateCacheFields(instance, aggA.id, 'shadowrocket', { last_failed_at: null, last_error: null });
+  setFailedAgo(aggA.id, 'mihomo', 0);
+  stub.resetRequests();
+  assertStale(await publicGet(`/sub/${slugA}`), C0, 'A/mihomo 冷却');
+  assert.equal(engineCalls(), 0);
+  await publicGet(`/sub/${slugA}?target=shadowrocket`);
+  await publicGet(`/sub/${slugB}`);
+  assert.equal(engineCalls(), 2, 'A/mihomo 冷却不阻塞其它格式/聚合');
+}
+
+test('AC-07：多格式/跨聚合/隐藏链接隔离；删除 A 不影响 B/H', async () => {
+  const slugA = nextSlug('multi-a');
+  const slugB = nextSlug('multi-b');
+  const aggA = await createAggregate(slugA);
+  const aggB = await createAggregate(slugB);
+  let hiddenId = 0;
+  try {
+    const hidden = await seedMultiFormatWorld(slugA, slugB);
+    hiddenId = hidden.hiddenId;
+    await assertMultiFormatIsolation({ slugA, slugB, aggA, ...hidden });
+    await deleteAggregateQuietly(instance, aggA.id);
+    assert.equal(listCacheRows(instance, aggA.id).length, 0, '删除 A 级联清理');
+    assert.equal(listCacheRows(instance, aggB.id).length, 1, 'B 快照保留');
+    assert.equal(readCacheRow(instance, hiddenId, 'mihomo') !== null, true, 'H 快照保留');
+  } finally {
+    deleteAggregateQuietly(instance, aggA.id);
+    deleteAggregateQuietly(instance, aggB.id);
+    deleteAggregateQuietly(instance, hiddenId);
+    delete stub.state.downloadBodies;
+  }
+});
+
+async function toggleAggregateEnabled(aggregateId, enabled) {
+  const result = await instance.request(`/api/aggregates/${aggregateId}/enabled`, {
+    method: 'PATCH',
+    body: { enabled },
+  });
+  assert.equal(result.status, 200, result.text);
+}
+
+async function saveSameAggregateEdit(aggregateId) {
+  const detail = await instance.request(`/api/aggregates/${aggregateId}`);
+  const current = detail.body.aggregate;
+  const saved = await instance.request(`/api/aggregates/${aggregateId}`, {
+    method: 'PUT',
+    body: {
+      name: current.name,
+      slug: current.slug,
+      kind: 'substore',
+      subscriptions: current.subscriptions,
+      options: current.options,
+      revision: current.revision,
+    },
+  });
+  assert.equal(saved.status, 200, saved.text);
+}
+
+test('AC-08：保存编辑/启停清空该聚合快照，其他聚合不变', async () => {
+  const slugA = nextSlug('clear-a');
+  const slugB = nextSlug('clear-b');
+  const aggA = await createAggregate(slugA);
+  const aggB = await createAggregate(slugB);
+  try {
+    stub.state.downloadBody = C0;
+    await publicGet(`/sub/${slugA}`);
+    await publicGet(`/sub/${slugA}?target=shadowrocket`);
+    await publicGet(`/sub/${slugB}`);
+    assert.equal(listCacheRows(instance, aggA.id).length, 2);
+    assert.equal(listCacheRows(instance, aggB.id).length, 1);
+
+    await toggleAggregateEnabled(aggA.id, false);
+    assert.equal(listCacheRows(instance, aggA.id).length, 0, '启停清空 A');
+    assert.equal(listCacheRows(instance, aggB.id).length, 1, 'B 不变');
+
+    stub.setBehavior({ kind: 'http-error', status: 404 });
+    const afterClear = await publicGet(`/sub/${slugA}`);
+    assert.equal(afterClear.status, 404, 'A 已停用 → 404');
+    assert.equal(afterClear.headers['x-subdeck-cache'], undefined);
+
+    await toggleAggregateEnabled(aggA.id, true);
+    stub.setBehavior(null);
+    await publicGet(`/sub/${slugA}`);
+    assert.equal(listCacheRows(instance, aggA.id).length, 1);
+
+    await saveSameAggregateEdit(aggA.id);
+    assert.equal(listCacheRows(instance, aggA.id).length, 0, '保存编辑清空 A');
+    assert.equal(listCacheRows(instance, aggB.id).length, 1, 'B 仍不变');
+
+    await publicGet(`/sub/${slugA}`);
+    assert.equal(listCacheRows(instance, aggA.id).length, 1);
+    await deleteAggregateQuietly(instance, aggA.id);
+    assert.equal(listCacheRows(instance, aggA.id).length, 0, '删除 A 级联');
+    assert.equal(listCacheRows(instance, aggB.id).length, 1, 'B 仍不变');
+  } finally {
+    deleteAggregateQuietly(instance, aggA.id);
+    deleteAggregateQuietly(instance, aggB.id);
+    delete stub.state.downloadBody;
+  }
+});
+
+test('AC-05 补充：隐藏链接同步令牌不增 revision 也失配；不同 Host 命中同一快照', async () => {
+  const slug = nextSlug('signature-extra');
+  const aggregate = await createAggregate(slug);
+  let hiddenId = 0;
+  try {
+    stub.state.downloadBody = C0;
+    await publicGet(`/sub/${slug}`);
+    const snapshot = readCacheRow(instance, aggregate.id, 'mihomo');
+    assert.ok(snapshot);
+    const link = await instance.request(
+      `/api/substore/subscriptions/${encodeURIComponent(SOURCE)}/link`,
+      { method: 'POST', body: {} },
+    );
+    hiddenId = link.body.link.id;
+    await publicGet(`/sub/${link.body.link.slug}`);
+    const hiddenSnapshot = readCacheRow(instance, hiddenId, 'mihomo');
+    assert.ok(hiddenSnapshot);
+
+    const token = await instance.request(
+      `/api/substore/subscriptions/${encodeURIComponent(SOURCE)}`,
+      { method: 'PUT', body: { accessToken: 'scf-hidden-token' } },
+    );
+    assert.equal(token.status, 200, token.text);
+    const revisionBefore = await instance.request(`/api/aggregates/${hiddenId}`);
+    assert.equal(revisionBefore.body.aggregate.revision, 1, '同步令牌不增 revision');
+    stub.setBehavior({ kind: 'http-error', status: 404 });
+    const afterToken = await instance.request(`/sub/${link.body.link.slug}`, {
+      auth: false,
+      headers: { 'x-access-token': 'scf-hidden-token' },
+    });
+    assert.equal(afterToken.status, 502, '令牌变化后旧快照签名失配，不回退');
+
+    stub.setBehavior({ kind: 'http-error', status: 404 });
+    const hostOne = await publicGet(`/sub/${slug}`);
+    const hostTwo = await instance.request(`/sub/${slug}`, {
+      auth: false,
+      headers: { host: 'other.example' },
+    });
+    assert.equal(hostOne.status, 200, 'publicBaseUrl 不入签名：不同 Host 命中同一快照');
+    assert.equal(hostTwo.status, 200);
+    assert.equal(hostOne.text, hostTwo.text);
+  } finally {
+    deleteAggregateQuietly(instance, aggregate.id);
+    deleteAggregateQuietly(instance, hiddenId);
+    delete stub.state.downloadBody;
+  }
+});

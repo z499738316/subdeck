@@ -53,6 +53,18 @@ function expectNoSecret(res, secret, label) {
   assert.ok(!JSON.stringify(Object.keys(res.headers)).includes(secret));
 }
 
+/** 直接清临时库快照：模拟「无快照」路径，保持既有 502 断言不被快照回退覆盖。 */
+function clearContentCache(aggregateId) {
+  const db = new Database(instance.dbPath);
+  try {
+    db.prepare('DELETE FROM subscription_content_cache WHERE aggregate_id = ?').run(
+      Number(aggregateId),
+    );
+  } finally {
+    db.close();
+  }
+}
+
 test.before(async () => {
   stub = await startSubstoreStub();
   instance = await startSyntheticInstance({
@@ -212,6 +224,7 @@ test('家族 3/4：格式选项透传与引擎 502/503 映射', async () => {
   assert.equal(request.search.includes('includeUnsupportedProxy=true'), true);
 
   stub.setBehavior({ kind: 'http-error', status: 500, pathPrefix: '/download/collection/' });
+  clearContentCache(fixtures.aggregates.subOpen.id);
   expectTextError(await publicGet('/sub/sub-open'), 502, 'Format Unavailable', 'sub 引擎 500');
   stub.setBehavior(null);
 
@@ -336,6 +349,8 @@ async function assertAllFormats(formats) {
   const def = expectPublicContent(await publicGet('/sub/sub-open'), 'text/yaml', '无 target');
   assert.equal(def.headers['x-subdeck-format'], 'mihomo');
   assert.equal(def.headers['x-subdeck-mode'], 'passthrough');
+  assert.equal(def.headers['x-subdeck-cache'], 'fresh');
+  assert.equal(def.headers['x-subdeck-cache-age'], undefined);
   assert.ok(def.text.includes('proxies:'));
   assert.equal(
     new URLSearchParams(stub.requestsFor('/download/collection/').at(-1).search).get('target'),
@@ -351,6 +366,7 @@ async function assertAllFormats(formats) {
     );
     assert.equal(res.headers['x-subdeck-format'], format.id, `target=${format.id} 格式头`);
     assert.equal(res.headers['x-subdeck-mode'], 'passthrough', `target=${format.id} 模式头`);
+    assert.equal(res.headers['x-subdeck-cache'], 'fresh', `target=${format.id} fresh 头`);
     const request = stub.requestsFor('/download/collection/').at(-1);
     assert.ok(request, `target=${format.id} 必须调用引擎`);
     const engineTarget = new URLSearchParams(request.search).get('target');
@@ -362,6 +378,7 @@ async function assertAllFormats(formats) {
     const res = await publicGet(`/sub/sub-open?target=${encodeURIComponent(value)}`);
     assert.equal(res.status, 200, `target=${value}`);
     assert.equal(res.headers['x-subdeck-format'], 'mihomo', `target=${value} 归一化`);
+    assert.equal(res.headers['x-subdeck-cache'], 'fresh', `target=${value} fresh 头`);
   }
 }
 
@@ -433,13 +450,15 @@ async function expectShadowrocketAccess(etag) {
     await publicGet('/sub/sub-token?target=shadowrocket&token=wrong'),
     'shadowrocket 错 token',
   );
-  expectPublicContent(
+  const tokenShadow = expectPublicContent(
     await publicGet(`/sub/sub-token?target=shadowrocket&token=${encodeURIComponent(PUBLIC_TOKEN)}`),
     'text/plain',
     'shadowrocket 正确 token',
   );
+  assert.equal(tokenShadow.headers['x-subdeck-cache'], 'fresh', 'shadowrocket fresh 头');
   expectNotFound(await publicGet('/sub/sub-disabled?target=shadowrocket'), 'shadowrocket 停用');
   stub.setBehavior({ kind: 'http-error', status: 500, pathPrefix: '/download/collection/' });
+  clearContentCache(fixtures.aggregates.subOpen.id);
   expectTextError(
     await publicGet('/sub/sub-open?target=shadowrocket'),
     502,
@@ -464,6 +483,7 @@ test('AC-03 shadowrocket 输出 Base64 URI 列表，可解码且节点集合与 
       'shadowrocket',
     );
     assert.equal(res.headers['x-subdeck-format'], 'shadowrocket');
+    assert.equal(res.headers['x-subdeck-cache'], 'fresh');
     const request = stub.requestsFor('/download/collection/').at(-1);
     assert.equal(
       new URLSearchParams(request.search).get('target'),

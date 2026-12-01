@@ -5,7 +5,7 @@ import { createFamilyRoutes } from './family.js';
 import { createClientRoutes } from './clients.js';
 import { createResourceDetailRoutes, createResourceVersionRoutes } from './resource-versions.js';
 import { createPreviewRoutes } from './previews.js';
-import { createAggregateRoutes } from './aggregates.js';
+import { createAggregateRoutes, createAggregateContentCacheRoutes } from './aggregates.js';
 import { createSubscriptionRoutes } from './subscriptions.js';
 import { createSubscriptionCheckRoutes } from './subscription-checks.js';
 import { createBookSourceCheckRoutes } from './book-source-checks.js';
@@ -42,5 +42,7 @@ export function createApiRoutes(handlers) {
     ...createSettingsRoutes(handlers),
     ...createAiAdminRoutes(handlers),
     ...createLogRoutes(handlers),
+    // 2.7.0 内容快照清除：追加在表尾，保持既有路由绝对索引不变。
+    ...createAggregateContentCacheRoutes(handlers),
   ];
 }

@@ -7,6 +7,7 @@ import { migrateTtsResources } from './tts-resources.js';
 import { migrateLegacyTvboxAggregates } from './legacy-aggregates.js';
 import { migrateAutoSubscriptionLinks } from './auto-subscription-links.js';
 import { runPublishConversionMigration } from './publish-conversion.js';
+import { runSubscriptionContentCacheClearMigration } from './subscription-content-cache-clear.js';
 import { runAiBaseUrlMergeMigration } from './ai-base-url-merge.js';
 import {
   run_ensureMcpServersLastErrorCodeColumn,
@@ -156,6 +157,8 @@ export function runMigrations({ parseAiEndpointList }) {
   migrateAutoSubscriptionLinks();
   // 发布口径转换最后执行：此时 AI 模型/密钥与旧聚合迁移已完成，覆盖判定能看到全部聚合。
   runPublishConversionMigration();
+  // 存量库可能已有 publish marker（不会重跑），内容快照清空用独立 marker 保证执行一次。
+  runSubscriptionContentCacheClearMigration();
   // 一次性合并同 base URL 的 AI 资源（方案 2）；必须在发布转换之后，复用其备份。
   runAiBaseUrlMergeMigration();
 }

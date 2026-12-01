@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-13
+updated: 2026-12-01
 canonical_for: ["test-data-fixture"]
 supersedes: []
 ---
@@ -16,7 +16,7 @@ supersedes: []
 
 | 文件 | 权限 | 内容 |
 |---|---|---|
-| `subdeck.db` | 600 | 35 张业务表的脱敏副本，行数/ID/FK/索引/触发器与源快照一致 |
+| `subdeck.db` | 600 | 36 张业务表的脱敏副本，行数/ID/FK/索引/触发器与源快照一致 |
 | `secret.key` | 600 | `crypto.randomBytes(32)` 新生成的夹具 AES-256-GCM key；不复用生产 key |
 | `manifest.json` | 600 | 源/输出 SHA256、逐表行数、完整性检查、脱敏统计、扫描计数。只含表名/列名/计数，不含任何值 |
 
@@ -52,9 +52,9 @@ node tools/fixture-snapshot.mjs \
 生成过程：
 
 1. 只读打开源库（`readOnly: true` + `PRAGMA query_only=ON`），记录源 SHA256；
-2. 预检 `integrity_check=ok`、恰好 35 张业务表、逐表列名与当前 schema/矩阵一致（源库缺列直接拒绝）；
+2. 预检 `integrity_check=ok`、恰好 36 张业务表、逐表列名与当前 schema/矩阵一致（源库缺列直接拒绝）；
 3. 在 `os.tmpdir()` 创建 `subdeck-fixture-staging-<pid>-*` 700 暂存目录（带 `.fixture-snapshot.json` marker），复制 DB（600）；
-4. 按 `tools/fixture/constants.mjs` 的 35 表矩阵逐行脱敏，写全新 `secret.key`；源库存在但矩阵未声明的列一律 fail-closed 清空并计数；
+4. 按 `tools/fixture/constants.mjs` 的 36 表矩阵逐行脱敏，写全新 `secret.key`；源库存在但矩阵未声明的列一律 fail-closed 清空并计数；
 5. 自检通过后，在 `--out` 同文件系统旁的临时目录组装脱敏文件并 rename 发布；旧目录先移动到 `os.tmpdir()` 的 `subdeck-fixture-backup-*`（700，带 marker），成功后删除，失败回滚；
 6. 失败/中断删除暂存与备份目录，源库 SHA 不变；进程被 SIGKILL 后的残留可由启动清理或部署排查命令发现（见第 6 节）。
 
@@ -145,7 +145,7 @@ if (!fixtureExists()) {
 ## 5. 哪些测试用真实分布、哪些用合成
 
 - **必须用真实分布夹具（`.testdata`）**：AC-06 隔离实例只读矩阵（资源/聚合/设置/MCP/家庭服务/通知/日志接口）、公开链接状态、通知渠道与密钥掩码、真实数据下的 UNIQUE/复合主键与跨表映射回归、发布后回归；这些用例依赖真实行数、不同值基数和空值比例。
-- **优先用合成数据**：工具自身正确性（`test/fixture-snapshot.test.js`、`test/fixture-snapshot-cli.test.js`），以及只需 35 表 schema 的单元测试。合成源库由 `test/helpers/fixture-source.js` 在临时 `DATA_DIR` 下按当前 `src/db.js` 建表，只插入固定假哨兵。
+- **优先用合成数据**：工具自身正确性（`test/fixture-snapshot.test.js`、`test/fixture-snapshot-cli.test.js`），以及只需 36 表 schema 的单元测试。合成源库由 `test/helpers/fixture-source.js` 在临时 `DATA_DIR` 下按当前 `src/db.js` 建表，只插入固定假哨兵。
 - 任何测试都不得连接生产、不得真实外联；夹具 host 全在允许清单内，helper 关闭后台调度器。
 
 ## 6. 刷新、失效与删除

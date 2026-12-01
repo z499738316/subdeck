@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-13
+updated: 2026-12-01
 canonical_for: ["usage"]
 supersedes: []
 ---
@@ -1077,7 +1077,7 @@ docker compose start
 - **未接入聚合的资源**：自动创建单资源聚合并沿用旧访问密钥（名称 `{资源名} · 单资源`），资源 `access_token` 随后清空；已有启用聚合覆盖的资源只清空 token、不新建。旧 token 逐字节拷贝到新聚合；AI 资源没有旧 token 时生成 24 字节随机 token。
 - **旧 AI 数据**：上一版本已把旧单模型/旧端点/旧价格/旧密钥转换为新模型行与有序密钥；本版本只对仍为空的模型列表兜底，不覆盖已有有效 `ai_models`。旧列保留供回滚读取，界面与 API 不再展示/使用。
 - **同 base URL 的 AI 资源合并**：发布转换之后执行一次性合并（设置标记 `ai_base_url_merge_v1`）。按规范化 base URL（trim、去末尾 `/`、host 小写）分组，只有组内多于 1 个 `ai_model` 资源才合并；单资源与无效 URL 不动。新资源名为 `AI 集群 · <host>`，模型行按 `model + 有效类型` 去重（映射并集、同名映射按资源内唯一保留首处、端点/价格取首条、启用任一），组内密钥按旧顺序去重后成为有序池；旧资源只写 `merged_into` 归档、不删除，资源列表/计数与 AI 工具不再显示，按 id 的详情与版本历史仍可读。所有 AI 聚合的目标自动改指新资源并按 `(资源, 模型, 类型)` 去重（保留较高优先级/权重）；聚合公开链接、模式、预算与旧配置键不变。整个合并单事务执行，失败回滚且不写标记；重复启动结果一致。备份沿用发布转换在同一次启动生成的备份。
-- **缓存**：清空 `aggregate_tvbox_cache`，避免升级后继续下发含资源直链/旧 token 的旧 body；`aggregates.cached_content` 只用于展示缓存字节数、不对外输出。
+- **缓存**：清空 `aggregate_tvbox_cache`，避免升级后继续下发含资源直链/旧 token 的旧 body；`aggregates.cached_content` 只用于展示缓存字节数、不对外输出。2.7.0 起另有独立一次性迁移（标记 `subscription_content_cache_clear_v1`）清空 `subscription_content_cache`：即使存量库已有 `publish_conversion_v1` 也会执行一次；有行时先备份，失败不删除、下次启动重试；普通重启不清空。清空后首次成功公开请求重新写入快照。
 - **备份**：转换前在 `DATA_DIR` 生成 `subdeck.db.bak-publish-<时间戳>` 与配套 `secret.key`（0600，`integrity_check=ok`）；备份失败则零写入、不写标记、下次启动重试。迁移不删除资源/聚合/设置/管理员/密钥。
 - **客户端动作**：把旧资源直链改为对应聚合链接；整包中的 `rule-providers` 会自动变为 `/profile/<slug>/rule/<key>.list`，重新拉取 profile 即可；TVBox 多仓中的本机单配置子地址会变为 `/tvbox/<聚合slug>/source/<key>.json`，重新拉取索引即可。同 base URL 的 AI 资源合并后，AI 聚合公开地址不变，AI 客户端无需改链接；管理端 AI 模型列表只保留合并后的集群，旧资源仅归档保留。
 - **回滚**：转换成功后资源 token 已清空，单独回滚旧镜像会让旧直链失去 token 保护，因此默认只前滚；确需回滚必须同时恢复迁移前数据备份并经用户确认（会丢失备份后的写入）。转换失败时停止新版本并按部署回滚预案处理。

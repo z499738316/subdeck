@@ -53,3 +53,18 @@ export function createAggregateRoutes(handlers) {
     authRoute('DELETE', /^\/api\/aggregates\/(\d+)$/, aggregatesHandlers.handleDeleteAggregate),
   ];
 }
+
+/**
+ * 内容快照清除路由：追加在绝对路由表末尾，不改变既有路由的绝对索引
+ * （156 条快照契约只追加、不重排）。
+ */
+export function createAggregateContentCacheRoutes(handlers) {
+  const { aggregatesHandlers } = handlers;
+  return [
+    authRoute(
+      'DELETE',
+      /^\/api\/aggregates\/(\d+)\/content-cache$/,
+      aggregatesHandlers.handleClearAggregateContentCache,
+    ),
+  ];
+}

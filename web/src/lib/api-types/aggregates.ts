@@ -26,9 +26,21 @@ export interface Aggregate {
   cachedBytes?: number;
 }
 
+export interface AggregateContentCacheEntry {
+  formatId: string;
+  /** UTF-8 字节数。 */
+  bytes: number;
+  cachedAt: string;
+  lastFailedAt: string | null;
+  /** 后端已脱敏的类别摘要（≤1000）；无错误为空串。 */
+  lastError: string;
+}
+
 export interface AggregateDetail extends Aggregate {
   members?: JsonObject[];
   preview?: string;
+  /** 仅订阅聚合详情返回；列表省略。不含正文与签名。 */
+  contentCache?: AggregateContentCacheEntry[];
 }
 
 export interface AggregateListResponse {

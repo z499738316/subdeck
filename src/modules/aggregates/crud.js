@@ -1,7 +1,9 @@
 import {
   aggregateSubscriptionNames,
+  clearAggregateContentCache,
   deleteAggregate,
   findAggregateById,
+  getAggregateContentCacheInfo,
   getAggregateFormats,
   insertAggregate,
   listAggregates,
@@ -93,7 +95,12 @@ function createAggregateQueryHandlers({ sendJson, readJson, publicBaseFor }) {
     const aggregate = findAggregateById(params[0]);
     if (!aggregate) throw new HttpError(404, '聚合配置不存在');
     const [enriched] = await enrichLegacyAggregateSubscriptions([aggregate]);
-    sendJson(res, 200, { aggregate: serializeAggregate(enriched) });
+    const payload = serializeAggregate(enriched);
+    // 列表接口不附带（避免 N+1 与元数据扩大暴露）；详情按订阅聚合返回快照元数据。
+    if (enriched.kind === 'substore') {
+      payload.contentCache = getAggregateContentCacheInfo(enriched.id);
+    }
+    sendJson(res, 200, { aggregate: payload });
   }
 
   async function handlePreviewAggregate(req, res) {
@@ -249,7 +256,24 @@ function createAggregateMutationHandlers({ sendJson, readJson, audit }) {
     sendJson(res, 200, { ok: true });
   }
 
-  return { handleSetAggregateEnabled, handleDeleteAggregate };
+  /** 手动清除该聚合全部格式的内容快照；幂等，0 行也写审计。 */
+  async function handleClearAggregateContentCache(req, res, { params }) {
+    const existing = findAggregateById(params[0]);
+    if (!existing) throw new HttpError(404, '聚合配置不存在');
+    if (existing.kind !== 'substore') {
+      throw new HttpError(400, '只有订阅聚合支持内容快照');
+    }
+    const cleared = clearAggregateContentCache(existing.id);
+    audit(req, 'aggregate.content_cache_clear', {
+      targetType: 'aggregate',
+      targetId: existing.id,
+      targetName: existing.name,
+      detail: { cleared },
+    });
+    sendJson(res, 200, { ok: true, cleared });
+  }
+
+  return { handleSetAggregateEnabled, handleDeleteAggregate, handleClearAggregateContentCache };
 }
 
 function assertAggregateRevision(body, existing) {

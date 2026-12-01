@@ -141,6 +141,15 @@ export const EXPECTED_COLUMNS = {
   ],
   tvbox_cache: ['resource_id', 'content', 'cached_at', 'signature', 'last_error'],
   aggregate_tvbox_cache: ['aggregate_id', 'content', 'cached_at', 'signature', 'last_error'],
+  subscription_content_cache: [
+    'aggregate_id',
+    'format_id',
+    'signature',
+    'content',
+    'cached_at',
+    'last_error',
+    'last_failed_at',
+  ],
   subscription_states: ['name', 'enabled', 'updated_at'],
   subscription_access_tokens: ['name', 'secret_encrypted', 'updated_at'],
   subscription_checks: [

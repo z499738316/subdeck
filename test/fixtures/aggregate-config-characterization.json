@@ -97,7 +97,9 @@
     "thrown": true,
     "status": 503,
     "message": "订阅聚合「s410c 全停用聚合」中的代理订阅均已停用",
-    "extra": {}
+    "extra": {
+      "code": "aggregate_members_all_disabled"
+    }
   },
   "G3c-generate-no-subscription": {
     "thrown": true,
@@ -496,21 +498,27 @@
     "buildBookSourceAggregateContent",
     "buildFileAggregateContent",
     "buildRulesAggregateContent",
+    "clearAggregateContentCache",
     "deleteAggregate",
     "fetchAggregateFormat",
     "findAggregateById",
     "findAggregateBySlug",
     "findAggregateBySlugAndKind",
     "generateAggregateConfig",
+    "getAggregateContentCacheInfo",
     "getAggregateFormats",
     "insertAggregate",
+    "inspectAggregateContentCache",
+    "isAllMembersDisabledError",
     "listAggregates",
+    "markAggregateContentCacheFailure",
     "normalizeAggregateInput",
     "normalizeAiStrategy",
     "previewAggregateConfig",
     "renderAggregateContent",
     "resolveAggregateFormat",
     "rowToAggregate",
+    "saveAggregateContentCache",
     "serializeAggregate",
     "updateAggregate"
   ]

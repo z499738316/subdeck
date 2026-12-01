@@ -127,8 +127,8 @@ const currentRouteIndex = (baseIndex) => {
   return shifted;
 };
 
-test('apiRoutes 快照：总数 156，15 条迁移路由的 method/path/auth/绝对顺序不变', () => {
-  assert.equal(routes.length, 156);
+test('apiRoutes 快照：总数 157，15 条迁移路由的 method/path/auth/绝对顺序不变', () => {
+  assert.equal(routes.length, 157);
   assert.equal(EXPECTED_ROUTES.length, 15);
   assert.equal(routes.filter((route) => route.auth === false).length, 4);
   for (const expected of EXPECTED_ROUTES) {

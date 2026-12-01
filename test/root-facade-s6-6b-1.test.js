@@ -318,7 +318,15 @@ const BASE_EXPORTS = {
  * buildFileAggregateContent。除此外各根门面仍不得出现新增导出。
  */
 const FACADE_ADDED_EXPORTS = {
-  aggregates: { buildFileAggregateContent: 1 },
+  aggregates: {
+    buildFileAggregateContent: 1,
+    clearAggregateContentCache: 1,
+    getAggregateContentCacheInfo: 1,
+    inspectAggregateContentCache: 3,
+    isAllMembersDisabledError: 1,
+    markAggregateContentCacheFailure: 1,
+    saveAggregateContentCache: 1,
+  },
 };
 
 // src/db.js 本批唯一允许新增的 re-export（名 → 函数 arity）；不得与 base 重名。
@@ -333,6 +341,14 @@ const DB_AGGREGATE_EXPORTS = {
   // 2.6.6 功能批：到期兜底扫描/条件改写（只服务于 aggregates + mcp_aggregations）。
   listEnabledExpiringAggregateRows: 1,
   disableExpiredAggregateRow: 3,
+  // 2.7.0 内容快照：行级 SQL 归 db 私有子域，aggregates 域只经门面读写。
+  readSubscriptionContentCacheRow: 2,
+  writeSubscriptionContentCacheRow: 1,
+  markSubscriptionContentCacheFailure: 1,
+  listSubscriptionContentCacheInfo: 1,
+  deleteSubscriptionContentCacheRows: 1,
+  countSubscriptionContentCacheRows: 0,
+  deleteAllSubscriptionContentCacheRows: 0,
 };
 
 // base src/aggregates.js 的 7 处 SQL（去换行/多余空白后冻结）。
@@ -441,7 +457,7 @@ test('AC-01：8 根 ≤100 行，顶层语句仅 import / re-export / export con
   }
 });
 
-test('AC-02：8 根导出面保留 base 名称/typeof/arity；db.js 仅新增 7 个聚合 re-export', async () => {
+test('AC-02：8 根导出面保留 base 名称/typeof/arity；db.js 只新增登记过的 re-export', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-s66b1-facade-'));
   const previous = process.env.DATA_DIR;
   process.env.DATA_DIR = dataDir;

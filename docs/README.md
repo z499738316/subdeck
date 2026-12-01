@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-25
+updated: 2026-12-01
 canonical_for: ["docs-index"]
 supersedes: []
 ---
@@ -35,6 +35,7 @@ supersedes: []
 | `docs/architecture.md` | runtime-architecture（运行架构） | 进程/端口/目录/数据流/仓库地图/公开端点摘要 |
 | `docs/coding-standards.md` | 代码规范 | v3.3；后端/前端/测试/门禁/AI 研发约定 |
 | `docs/usage.md` | 使用说明 | 部署、初始化、资源/聚合/MCP/AI 网关、反代、备份等操作说明 |
+| `docs/subscription-content-fallback.md` | subscription-content-fallback（代理订阅内容快照兜底） | 签名、回退边界、冷却、响应头、管理端、迁移与已知限制 |
 | `docs/ai-assistant-mcp.md` | AI 助手与 MCP | 现状、调用链与边界 |
 | `docs/ai-model-types.md` | AI 模型类型 | 8 类模型、端点矩阵、计费与预算口径 |
 | `docs/test-data-fixture.md` | 测试夹具 | `.testdata/` 脱敏夹具的生成与校验 |
@@ -43,7 +44,7 @@ supersedes: []
 
 ## 草稿（draft，只作讨论）
 
-- `docs/subscription-content-fallback.md`：代理订阅内容快照兜底方案（2026-12-01，待研发任务）
+暂无。
 
 ## 时点报告（非规范）
 

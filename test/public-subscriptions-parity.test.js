@@ -27,7 +27,6 @@ const COMPARED_HEADERS = [
   'x-subdeck-rule-type',
   'x-subdeck-rules',
   'x-subdeck-skipped',
-  'x-subdeck-cache',
   'x-subdeck-urls',
   'x-subdeck-book-sources',
   'x-subdeck-sites',
@@ -227,6 +226,18 @@ test('公开端点迁移前后 parity：13 条路径状态/正文/关键响应�
   const currentFixtures = await seedPublicFixtures(current, stub);
 
   await compareMatrix(baseline, current, baselineFixtures, currentFixtures);
+  // 2.7.0 新增 X-SubDeck-Cache：/sub 实时生成为 fresh，不参与与基线的逐字节头比较；
+  // TVBox 既有同名头语义保持不变。
+  const currentSub = await current.request('/sub/sub-open', { auth: false });
+  assert.equal(currentSub.headers['x-subdeck-cache'], 'fresh', '当前 /sub 为 fresh');
+  assert.equal(currentSub.headers['x-subdeck-cache-age'], undefined, 'fresh 不带 Age');
+  const currentTvbox = await current.request('/tvbox/tvbox-agg.json?format=single', {
+    auth: false,
+  });
+  assert.ok(
+    ['fresh', 'memory', 'stale'].includes(currentTvbox.headers['x-subdeck-cache']),
+    'TVBox 缓存头语义不变',
+  );
   await assertChangedResourceContract(baseline, current);
   await assertChangedGeneratedProviders(baseline, current);
   await compareEdgeRequests(baseline, current);

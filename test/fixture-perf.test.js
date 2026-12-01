@@ -1,4 +1,4 @@
-// 真实规模性能回归：137,291 行 / 35 表 / 428 列合成源，覆盖生成→自检→C1。
+// 真实规模性能回归：137,291 行 / 36 表 / 435 列合成源，覆盖生成→自检→C1。
 // 默认跳过；运行：FIXTURE_PERF=1 npm test
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -54,7 +54,7 @@ test('PERF 真实规模生成/自检/C1 在预算内完成', { skip: SLOW && SKI
 function assertBudget({ generated, audit, ctx, startedAt, auditMs, rss }) {
   const totalMs = Date.now() - startedAt;
   const peakRss = rss.stop();
-  assert.equal(ctx.columns, 428, '合成源列数必须与真实规模一致');
+  assert.equal(ctx.columns, 435, '合成源列数必须与真实规模一致');
   assert.equal(ctx.rows, 137291, '合成源总行数必须与真实规模一致');
   assert.equal(generated.report.profile.stats.rows, 137291);
   assert.ok(generated.report.profile.stats.text_cells > 1_000_000);

@@ -166,24 +166,34 @@ const KEY_TEST_ROUTE = [
 // P1a 1a 新增 FetchModels 路由，位于当前 #85。
 const FETCH_ROUTE_INDEX = 85;
 const FETCH_ROUTE = ['POST', "'/api/ai/models/fetch'", 'true', 'handleFetchAiModels'];
+// 2.7.0 内容快照清除路由追加在表尾（当前 #156），不改变既有绝对索引。
+const CONTENT_CACHE_ROUTE_INDEX = 156;
+const CONTENT_CACHE_ROUTE = [
+  'DELETE',
+  '/^\\/api\\/aggregates\\/(\\d+)\\/content-cache$/',
+  'true',
+  'aggregatesHandlers.handleClearAggregateContentCache',
+];
 
-test('注册表 156 条、MCP 39 条连续位于第 10–48 位且与基线逐条一致', () => {
+test('注册表 157 条、MCP 39 条连续位于第 10–48 位且与基线逐条一致', () => {
   const base = parseRoutes(gitShow('server.js'));
   const current = registeredRouteTuples();
   assert.equal(base.length, 152);
-  assert.equal(current.length, 156);
+  assert.equal(current.length, 157);
   // 历史版本 2.5.0 在 MCP server 块 #21 插入试调用路由；移除后应与基线逐条一致。
   assert.deepEqual(current[INSERTED_ROUTE_INDEX], INSERTED_ROUTE);
   assert.deepEqual(current[APPENDED_ROUTE_INDEX], APPENDED_ROUTE);
   assert.deepEqual(current[KEY_TEST_ROUTE_INDEX], KEY_TEST_ROUTE);
   assert.deepEqual(current[FETCH_ROUTE_INDEX], FETCH_ROUTE);
+  assert.deepEqual(current[CONTENT_CACHE_ROUTE_INDEX], CONTENT_CACHE_ROUTE);
   assert.deepEqual(
     current.filter(
       (_, index) =>
         index !== INSERTED_ROUTE_INDEX &&
         index !== APPENDED_ROUTE_INDEX &&
         index !== KEY_TEST_ROUTE_INDEX &&
-        index !== FETCH_ROUTE_INDEX,
+        index !== FETCH_ROUTE_INDEX &&
+        index !== CONTENT_CACHE_ROUTE_INDEX,
     ),
     base,
   );

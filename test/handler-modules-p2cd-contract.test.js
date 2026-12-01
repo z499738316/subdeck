@@ -457,9 +457,9 @@ const appSource = fs.readFileSync(path.join(root, 'src/composition/app.js'), 'ut
 const baselineRoutes = parseApiRoutes(baselineSource);
 const routes = parseRegisteredRoutes(root);
 
-test('156 条注册表与基线逐条一致：method/path/auth/绝对索引', () => {
+test('157 条注册表与基线逐条一致：method/path/auth/绝对索引', () => {
   assert.equal(baselineRoutes.length, 152);
-  assert.equal(routes.length, 156);
+  assert.equal(routes.length, 157);
   assert.equal(baselineRoutes.filter((route) => route.auth === false).length, 4);
   assert.equal(routes.filter((route) => route.auth === false).length, 4);
   assert.deepEqual(

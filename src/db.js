@@ -65,4 +65,13 @@ export {
   listEnabledExpiringAggregateRows,
   disableExpiredAggregateRow,
 } from './db/aggregates.js';
+export {
+  readSubscriptionContentCacheRow,
+  writeSubscriptionContentCacheRow,
+  markSubscriptionContentCacheFailure,
+  listSubscriptionContentCacheInfo,
+  deleteSubscriptionContentCacheRows,
+  countSubscriptionContentCacheRows,
+  deleteAllSubscriptionContentCacheRows,
+} from './db/subscription-content-cache.js';
 export { migrateAiModelTypes } from './db/bootstrap.js';

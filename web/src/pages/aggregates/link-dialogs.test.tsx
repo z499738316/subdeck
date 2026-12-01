@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Aggregate, RuleFormat } from '@/lib/api-types';
@@ -12,6 +12,8 @@ import type { SubscriptionSummary } from './subscription-model';
 const apiMocks = vi.hoisted(() => ({
   subscriptionLink: vi.fn(),
   previewAggregate: vi.fn(),
+  aggregate: vi.fn(),
+  clearAggregateContentCache: vi.fn(),
 }));
 const toastMocks = vi.hoisted(() => ({
   success: vi.fn(),
@@ -23,6 +25,12 @@ const toastMocks = vi.hoisted(() => ({
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
 vi.mock('@/lib/toast', () => ({ toast: toastMocks }));
 vi.mock('@/lib/copy', () => ({ copyText: vi.fn() }));
+
+beforeEach(() => {
+  apiMocks.aggregate.mockClear();
+  apiMocks.aggregate.mockResolvedValue({ aggregate: { id: 12, contentCache: [] } });
+  apiMocks.clearAggregateContentCache.mockReset();
+});
 
 const FORMAT_NAMES: Array<[string, string, string]> = [
   ['json', 'Plain JSON', '节点对象数组，便于自行处理'],
@@ -244,6 +252,37 @@ describe('聚合订阅链接弹窗：默认排序', () => {
     await waitFor(() => expect(vi.mocked(copyText).mock.calls.length).toBeGreaterThanOrEqual(2));
     const jsonUrl = String(vi.mocked(copyText).mock.calls.at(-1)?.[0]);
     expect(jsonUrl).toMatch(/\/sub\/demo\?target=json$/);
+  });
+});
+
+describe('聚合订阅链接弹窗：内容快照区入口', () => {
+  it('订阅聚合打开时取详情并显示内容快照区，复制与预览照常可用', async () => {
+    renderWithProviders(
+      <AggregateLinkDialog
+        open
+        onOpenChange={vi.fn()}
+        aggregate={aggregate()}
+        formats={formats()}
+      />,
+    );
+    await waitFor(() => expect(apiMocks.aggregate).toHaveBeenCalledWith(12, expect.anything()));
+    expect(await screen.findByText('内容快照')).toBeInTheDocument();
+    expect(screen.getByText('暂无内容快照')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /^复制链接：/ })).toHaveLength(14);
+    expect(screen.getByRole('button', { name: '预览默认输出' })).toBeInTheDocument();
+  });
+
+  it('非订阅聚合不请求详情、不显示内容快照区', async () => {
+    renderWithProviders(
+      <AggregateLinkDialog
+        open
+        onOpenChange={vi.fn()}
+        aggregate={aggregate({ kind: 'rules' })}
+        formats={formats()}
+      />,
+    );
+    expect(screen.queryByText('内容快照')).toBeNull();
+    expect(apiMocks.aggregate).not.toHaveBeenCalled();
   });
 });
 

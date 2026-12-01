@@ -180,7 +180,8 @@ test('G8 预览关键语义（{{BASE}} 已替换、书源降级、导出面）',
   assert.equal(degraded.content, '[]\n');
   assert.ok(degraded.warnings.length >= 1, '降级分支给出 warning');
   const exports = EXPECTED['G11-export-names'];
-  assert.equal(exports.length, 28, `导出数应为 28，实际 ${exports.length}`);
+  assert.equal(exports.length, 34, `导出数应为 34，实际 ${exports.length}`);
   assert.ok(exports.includes('buildFileAggregateContent'), '文件聚合生成入口已导出');
+  assert.ok(exports.includes('inspectAggregateContentCache'), '内容快照读入口已导出');
   assert.deepEqual(exports, [...exports].sort(), '导出面已排序');
 });

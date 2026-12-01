@@ -12,6 +12,30 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
+### 未发布
+
+代理订阅内容快照兜底：成功生成的内容持久化到 SQLite，上游/引擎失败且签名匹配时回退上次成功内容，公开链接不再因单个上游 404/超时持续 502。新增 `subscription_content_cache` 表与启动迁移清空；新增订阅聚合详情 `contentCache` 与「清除内容快照」管理入口；`/sub` 成功响应新增缓存头与 stale 访问日志标记。无新增运行时依赖，`package.json` 版本未改。
+
+- **持久化与回退**：每个「聚合 × 输出格式」保留最近一次成功内容；成功即覆盖并清空失败状态；失败只更新 `last_failed_at` 与脱敏 `last_error`（≤1000，不含 URL/token/uuid/密码）。聚合删除级联、保存编辑/启停清空、发布迁移清空、管理端手动清除；普通重启不清空。
+- **签名**：generator + 聚合 `id/slug/revision/accessToken` + 解析后格式 id + 三个查询参数 + 当前启用成员有序列表；不含 `publicBaseUrl`；成员启停与隐藏链接同步令牌都会使旧快照失配。
+- **请求流程**：鉴权/格式校验之后先做本地成员预检（全停用 503、无成员且无 collection 502），再读快照、300 秒冷却短路，最后实时生成；生成阶段失败仅在签名匹配时回退；全停用 503 永不被冷却/快照覆盖；引擎未启动 503 可回退。
+- **响应头**：`X-SubDeck-Cache: fresh|stale`；stale 额外 `X-SubDeck-Cache-Age`（整数秒，来自 `cached_at`）；304/HEAD 同头；错误响应不加缓存头。
+- **管理端**：`GET /api/aggregates/:id` 订阅聚合新增 `contentCache`（`formatId/bytes/cachedAt/lastFailedAt/lastError`，不含正文/签名）；新增 `DELETE /api/aggregates/:id/content-cache`（鉴权、仅订阅聚合、幂等、审计 `aggregate.content_cache_clear`）；「订阅链接」对话框新增内容快照区与二次确认清除。
+- **迁移**：独立 marker `subscription_content_cache_clear_v1` 保证即使 `publish_conversion_v1` 已存在的存量库也清空一次；有行时先备份，失败不删除、不写 marker。
+- **不兼容变更（旧 → 新）**：
+  1. 源故障公开链接：`502 Format Unavailable` → `200` + 上次成功内容，`X-SubDeck-Cache: stale` + `Age`；客户端可能拿到较旧节点。
+  2. 正常公开链接：无缓存头 → `X-SubDeck-Cache: fresh`。
+  3. 上游恢复可见时间：每次请求都触达上游 → 失败后 300 秒内不触达，源恢复后最长 300 秒仍可能 stale。
+  4. 配置变更/启停后：无快照 → 清空该聚合快照；若源同时故障，下一次成功前返回 502。
+  5. 升级/发布迁移后：整表清空一次；首次成功前无回退。
+  6. 管理端：订阅聚合无缓存信息/清除入口 → 对话框展示缓存元数据并提供「清除内容快照」。
+  7. 管理 API：`GET /api/aggregates/:id` 订阅聚合新增 `contentCache`；新增 `DELETE /api/aggregates/:id/content-cache`。
+  8. 访问日志：stale 请求 `detail.cache = "stale"`；fresh/错误不变。
+  9. 引擎未启动：有快照时由 503 变 200 stale；无快照维持 503 文案。
+  10. 参数变体：同一聚合 × 格式只保留最后成功的一行；切换参数后旧变体在源故障时不回退。
+- **回滚**：恢复上一镜像即可，旧版本不读取该表，公开链接恢复原 502 行为；表与数据保留，重新发布后继续使用；需要时管理端手动清除。发布由之后的发版任务在用户确认后执行。
+- **验证**：`npm test`、`npm run test:web`、`npm run gate:dev`、`docs:check`；后端用例使用临时 `DATA_DIR` 与桩引擎，数据前缀 `scf-`。
+
 ### 2.6.8（2026-12-01）
 
 AI-3 费用定格：改价不再改写历史。请求完成时把当次费用定格写进访问日志 `detail`，AI 消耗统计只读定格值，不按当前价格回算。2026-12-01 需求变更：本版本上线后清空全部调用记录与用量累计（保留操作日志），统计从零开始，不兼容上线前的旧记录（不回算、不标注旧记录条数、不新增 `legacyCostRequests`）。纯代码改动，无表结构、索引与数据迁移，无新增运行时依赖；公开链接、公开 API 路径与 AI 网关协议不变。统计口径、访问日志 `detail` 字段、三处界面与发布时的一次性清理有不兼容变化，见下方清单。

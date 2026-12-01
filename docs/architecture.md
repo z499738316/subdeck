@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-22
+updated: 2026-12-01
 canonical_for: ["runtime-architecture"]
 supersedes: []
 ---
@@ -40,7 +40,7 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 ## 4. 数据流
 
 1. 管理端（React）通过 `/deck/api/*` 读写资源、聚合、设置、MCP、AI 管理接口；认证用 Cookie 会话。
-2. 资源/聚合写入 SQLite；公开端点按 slug 读取并实时转换（规则、TVBox、书源、文件、订阅、整包、聚合内 provider、AI 聚合、MCP）。资源本身不再对外发布，公开链接只属于聚合。
+2. 资源/聚合写入 SQLite；公开端点按 slug 读取并实时转换（规则、TVBox、书源、文件、订阅、整包、聚合内 provider、AI 聚合、MCP）。订阅聚合成功生成的内容另存 `subscription_content_cache` 快照，上游失败且签名匹配时回退上次成功内容。资源本身不再对外发布，公开链接只属于聚合。
 3. 订阅聚合读取 `DATA_DIR/substore/` 的内置引擎；引擎不可用时返回 502。
 4. AI 聚合按目标（模型行）的 priority/权重排序，叠加冷却、故障转移与 Key 轮换；一个 `/cc/<slug>` 可混合 chat/embedding/rerank/tts/asr/image/video/moderation，入站路径决定类型，客户端 `model` 选对外名；出站可到 Anthropic 或 OpenAI 兼容上游。
 5. MCP 端点 `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` 使用端点绑定的 Bearer Token 与工具白名单，独立于管理 API。
@@ -145,4 +145,4 @@ npm run docs:check          # 文档治理校验
 | `/cc/<slug>`、`/cc/<slug>/v1/messages`、`/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`、`/v1/models`、`/v1/messages/count_tokens`、`/cc/<slug>/api/hello` | AI 聚合（Anthropic/OpenAI 协议）；`/cc/<slug>/api/hello` 只用于连接预热探测，不带凭据的 HEAD / GET 回 200 |
 | `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` | MCP 端点（独立 Bearer Token、端点绑定、限流） |
 
-公开聚合端点支持 ETag/304、CORS 与 `Last-Modified`（按类型）；停用/不存在/token 错误统一 404 `Cache-Control: no-store`。聚合有效期到期后与手动停用一致：普通聚合全部公开入口返回 404 `no-store`（旧 ETag 条件请求也 404），MCP 聚合 `/mcp/g/<slug>` 返回 403 `endpoint_disabled`；请求时判定，不依赖缓存或后台任务。旧订阅地址 `/sub/<slug>.yaml` 已停用并返回 404，`/profile/<slug>.yaml`（整包配置）保留。AI 聚合不缓存，响应带 `request-id`；TVBox/规则/书源/文件聚合带 `X-SubDeck-*` 元数据头；provider 子路径的 key 不透明，只按生成方聚合的配置映射。不要把真实生产域名或 slug 写入文档、截图或日志。
+公开聚合端点支持 ETag/304、CORS 与 `Last-Modified`（按类型）；停用/不存在/token 错误统一 404 `Cache-Control: no-store`。聚合有效期到期后与手动停用一致：普通聚合全部公开入口返回 404 `no-store`（旧 ETag 条件请求也 404），MCP 聚合 `/mcp/g/<slug>` 返回 403 `endpoint_disabled`；请求时判定，不依赖缓存或后台任务。旧订阅地址 `/sub/<slug>.yaml` 已停用并返回 404，`/profile/<slug>.yaml`（整包配置）保留。2.7.0 起 `/sub/<slug>` 成功响应带 `X-SubDeck-Cache: fresh|stale`，快照回退时另带 `X-SubDeck-Cache-Age`（整数秒）；错误响应不带缓存头。AI 聚合不缓存，响应带 `request-id`；TVBox/规则/书源/文件聚合带 `X-SubDeck-*` 元数据头；provider 子路径的 key 不透明，只按生成方聚合的配置映射。不要把真实生产域名或 slug 写入文档、截图或日志。

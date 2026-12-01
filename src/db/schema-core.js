@@ -188,6 +188,24 @@ export const MAIN_SCHEMA_CORE_SQL = `
   );
 
   /*
+   * 代理订阅内容快照（2.7.0）：每个「聚合 × 输出格式」保留最近一次成功内容，
+   * 上游/引擎失败且签名匹配时回退。content 含节点凭据，明文存本地库，与
+   * aggregate_tvbox_cache 同级；last_error 只存脱敏类别摘要（≤1000 字符）。
+   * 聚合删除级联；发布/升级迁移清空一次；普通重启不清空。
+   */
+  CREATE TABLE IF NOT EXISTS subscription_content_cache (
+    aggregate_id   INTEGER NOT NULL,
+    format_id      TEXT    NOT NULL,
+    signature      TEXT    NOT NULL,
+    content        TEXT    NOT NULL,
+    cached_at      TEXT    NOT NULL,
+    last_error     TEXT,
+    last_failed_at TEXT,
+    PRIMARY KEY (aggregate_id, format_id),
+    FOREIGN KEY(aggregate_id) REFERENCES aggregates(id) ON DELETE CASCADE
+  );
+
+  /*
    * 订阅本身由 Sub-Store 管理，没有启停字段。这里单独记录 Sub-Deck 侧的
    * 订阅启停状态：停用后不参与任何订阅聚合，配置成员关系保持不变。
    */

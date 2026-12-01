@@ -23,9 +23,15 @@ async function readBody(req) {
   return text ? JSON.parse(text) : {};
 }
 
-function matchBehavior(behavior, pathname) {
+function matchBehavior(behavior, pathname, url) {
   if (!behavior) return null;
   if (behavior.pathPrefix && !pathname.startsWith(behavior.pathPrefix)) return null;
+  // 按聚合内部集合名隔离：只让某个聚合的下载失败（AC-07 跨聚合隔离）。
+  if (behavior.collection && !pathname.includes(`/download/collection/${behavior.collection}`)) {
+    return null;
+  }
+  // 按引擎 target 隔离：只让某个格式失败（多格式隔离）。
+  if (behavior.target && url.searchParams.get('target') !== behavior.target) return null;
   return behavior;
 }
 
@@ -162,7 +168,7 @@ function createStubRequestHandler(state) {
         body = await readBody(req);
       }
       state.requests.push({ method: req.method, pathname, search: url.search, body });
-      const behavior = matchBehavior(state.behavior, pathname);
+      const behavior = matchBehavior(state.behavior, pathname, url);
       if (await applyBehavior(behavior, res)) return;
       if (await handleSubscriptions(req, res, pathname, body, state)) return;
       if (handleCollections(req, res, pathname, body, state)) return;

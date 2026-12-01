@@ -277,21 +277,20 @@ function assertLegacyAggregateAndSettings(db) {
     db.prepare('SELECT access_token FROM resources WHERE id = 1').get().access_token,
     null,
   );
-  // 1.32.0 的 MCP schema 迁移、发布口径转换与 AI 资源 base URL 合并各写入一个 marker，
-  // settings 从 1 行变 4 行；旧键 legacy_setting 已在上方断言仍然保留。
+  // MCP schema 迁移、发布口径转换、AI 资源 base URL 合并与内容快照清空各写入一个 marker，
+  // settings 从 1 行变 5 行；旧键 legacy_setting 已在上方断言仍然保留。
   assert.equal(
     db.prepare("SELECT value FROM settings WHERE key = 'mcp_schema_version'").get().value,
     '2',
   );
-  assert.ok(
-    db.prepare("SELECT value FROM settings WHERE key = 'publish_conversion_v1'").get(),
-    '发布口径转换 marker 应存在',
-  );
-  assert.ok(
-    db.prepare("SELECT value FROM settings WHERE key = 'ai_base_url_merge_v1'").get(),
-    'AI 资源 base URL 合并 marker 应存在',
-  );
-  assert.equal(countRows(db, 'settings'), 4);
+  for (const key of [
+    'publish_conversion_v1',
+    'ai_base_url_merge_v1',
+    'subscription_content_cache_clear_v1',
+  ]) {
+    assert.ok(db.prepare('SELECT value FROM settings WHERE key = ?').get(key), `${key} 应存在`);
+  }
+  assert.equal(countRows(db, 'settings'), 5);
 }
 
 function assertPostUpgradeDataStable(dataDir) {
@@ -299,7 +298,7 @@ function assertPostUpgradeDataStable(dataDir) {
     assert.equal(countRows(db, 'resources'), 1);
     assert.equal(countRows(db, 'resource_versions'), 1);
     assert.equal(countRows(db, 'aggregates'), 2);
-    assert.equal(countRows(db, 'settings'), 4);
+    assert.equal(countRows(db, 'settings'), 5);
     assert.equal(
       db.prepare("SELECT value FROM settings WHERE key = 'legacy_setting'").get().value,
       'legacy-value',

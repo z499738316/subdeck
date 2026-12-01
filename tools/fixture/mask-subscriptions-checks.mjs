@@ -30,6 +30,27 @@ export function maskTvboxCache(row, ctx) {
   return out;
 }
 
+export function maskSubscriptionContentCache(row, ctx) {
+  const out = newOutput();
+  if (row.content) {
+    // 订阅正文可能含节点凭据；夹具只保留「该格式有快照」这一事实，正文清空。
+    setColumn(row, out, 'content', '', 'C');
+    ctx.allowedClear('subscription_content_cache.content');
+  }
+  setColumn(
+    row,
+    out,
+    'signature',
+    sha1Hex(`fixture-subscription-content-cache:${row.aggregate_id}:${row.format_id}`),
+    'R',
+  );
+  if (row.last_error) {
+    setColumn(row, out, 'last_error', '', 'C');
+    ctx.allowedClear('subscription_content_cache.last_error');
+  }
+  return out;
+}
+
 export function maskSubscriptionState(row, ctx) {
   const out = newOutput();
   const original = String(row.name ?? '');

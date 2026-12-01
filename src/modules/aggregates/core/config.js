@@ -32,6 +32,30 @@ export async function previewAggregateConfig(input, baseUrl) {
   return previewConfigFromInput(input, baseUrl, CONFIG_BUILD_DEPS);
 }
 
+const INVALID_BODY_SNIFF_LIMIT = 8192;
+
+/**
+ * 引擎 200 也可能是错误页（HTML）或 JSON 错误信封。公开输出是透传，无法对
+ * 14 种 target 做通用内容校验；这里只做窄口径嗅探，避免把错误页写成快照。
+ */
+function looksLikeInvalidContent(content) {
+  const text = String(content || '');
+  const trimmed = text.trimStart();
+  if (/^<(?:!doctype|html|head|body)\b/i.test(trimmed)) return true;
+  if (text.length > INVALID_BODY_SNIFF_LIMIT || !trimmed.startsWith('{')) return false;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return Boolean(
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      (parsed.status === 'failed' || parsed.error),
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * 按订阅格式读取 Sub-Store 的原始输出。
  * Sub-Deck 不注入规则或代理组，所有格式均保持 Sub-Store 原样。
@@ -57,8 +81,11 @@ export async function fetchAggregateFormat(
       noFlow,
     },
   );
-  if (!content) {
+  if (!content || !String(content).trim()) {
     throw new HttpError(502, `订阅引擎格式「${format.label}」没有返回内容`);
+  }
+  if (looksLikeInvalidContent(content)) {
+    throw new HttpError(502, `订阅引擎格式「${format.label}」返回内容异常`);
   }
   return {
     content,

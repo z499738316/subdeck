@@ -48,6 +48,7 @@ const SETTINGS_KEYS = new Set([
   'police_number',
   'public_base_url',
   'publish_conversion_v1',
+  'subscription_content_cache_clear_v1',
   'subscription_check_all_started_at',
   'subscription_check_auto',
   'subscription_check_auto_last_at',
@@ -129,6 +130,25 @@ const EXACT_VALUES = new Map([
   ['mcp_tool_cache.server_kind', new Set(['server', 'aggregation'])],
   ['resources.ai_key_strategy', new Set(['rotate', 'first'])],
   ['settings.key', SETTINGS_KEYS],
+  [
+    'subscription_content_cache.format_id',
+    new Set([
+      'json',
+      'stash',
+      'mihomo',
+      'surfboard',
+      'surge',
+      'surgemac',
+      'loon',
+      'egern',
+      'shadowrocket',
+      'quantumultx',
+      'singbox',
+      'v2ray',
+      'uri',
+      'default',
+    ]),
+  ],
 ]);
 
 function idOf(table, column) {

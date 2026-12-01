@@ -105,6 +105,7 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   'aggregate.create': '新建聚合',
   'aggregate.update': '更新聚合',
   'aggregate.delete': '删除聚合',
+  'aggregate.content_cache_clear': '清除内容快照',
   'mcp.create': '新建 MCP 服务器',
   'mcp.update': '更新 MCP 服务器',
   'mcp.delete': '删除 MCP 服务器',

@@ -91,6 +91,15 @@ const EXPECTED_COLUMNS = {
     signature: ['TEXT', 1, "''", 0],
     last_error: ['TEXT', 0, null, 0],
   },
+  subscription_content_cache: {
+    aggregate_id: ['INTEGER', 1, null, 1],
+    format_id: ['TEXT', 1, null, 2],
+    signature: ['TEXT', 1, null, 0],
+    content: ['TEXT', 1, null, 0],
+    cached_at: ['TEXT', 1, null, 0],
+    last_error: ['TEXT', 0, null, 0],
+    last_failed_at: ['TEXT', 0, null, 0],
+  },
   aggregate_versions: {
     id: ['INTEGER', 0, null, 1],
     aggregate_id: ['INTEGER', 1, null, 0],
@@ -870,7 +879,7 @@ const MINIMAL_LEGACY_COLUMNS = Object.fromEntries(
   ),
 );
 
-test('全新库：35 表、完整列属性和 35 索引，重复加载保持一致', () => {
+test('全新库：36 表、完整列属性和 35 索引，重复加载保持一致', () => {
   withTempDir((dataDir) => {
     probe(dataDir);
     assert.deepEqual(schemaSnapshot(dataDir), {

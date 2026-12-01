@@ -2,12 +2,12 @@
 // 只允许出现表名/列名/计数，不得出现任何真实值。
 
 export const TOOL_NAME = 'fixture-snapshot';
-export const TOOL_VERSION = '1.4.4';
+export const TOOL_VERSION = '1.5.0';
 export const TOOL_MARKER = 'subdeck-fixture-snapshot';
-export const MASKING_RULES_VERSION = '2026-11-10.7';
+export const MASKING_RULES_VERSION = '2026-12-01.1';
 export const SCAN_PATTERNS_VERSION = '2026-11-10.7';
 
-// 与 src/db.js 的 CREATE TABLE 一一对应（35 张业务表，排除 sqlite_*）。
+// 与 src/db.js 的 CREATE TABLE 一一对应（36 张业务表，排除 sqlite_*）。
 export const TABLE_NAMES = [
   'settings',
   'resources',
@@ -18,6 +18,7 @@ export const TABLE_NAMES = [
   'ai_usage_counters',
   'tvbox_cache',
   'aggregate_tvbox_cache',
+  'subscription_content_cache',
   'subscription_states',
   'subscription_access_tokens',
   'subscription_checks',
@@ -117,6 +118,11 @@ export const SENSITIVE_COLUMN_ACTIONS = {
   },
   aggregate_tvbox_cache: {
     content: 'S',
+    signature: 'R',
+    last_error: 'C',
+  },
+  subscription_content_cache: {
+    content: 'C',
     signature: 'R',
     last_error: 'C',
   },

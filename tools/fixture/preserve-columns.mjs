@@ -135,6 +135,10 @@ export const PRESERVE_COLUMNS = {
     columns: ['aggregate_id', 'cached_at'],
     reason: '缓存归属与时间戳；content/signature/last_error 已脱敏',
   },
+  subscription_content_cache: {
+    columns: ['aggregate_id', 'format_id', 'cached_at', 'last_failed_at'],
+    reason: '缓存归属/格式与时间戳；content/signature/last_error 已脱敏',
+  },
   subscription_states: {
     columns: ['enabled', 'updated_at'],
     reason: '订阅开关与时间戳；name 已映射',

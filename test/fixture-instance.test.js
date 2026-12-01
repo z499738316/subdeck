@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { TOOL_NAME, TOOL_VERSION } from '../tools/fixture/constants.mjs';
+import { TABLE_NAMES, TOOL_NAME, TOOL_VERSION } from '../tools/fixture/constants.mjs';
 import { fileDigest } from '../tools/fixture/manifest.mjs';
 import {
   FIXTURE_DIR,
@@ -119,7 +119,7 @@ test('真实夹具实例：健康检查、登录与只读查询', async (t) => {
     const tables = instance.queryReadOnly(
       "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
     );
-    assert.equal(tables[0].n, 35);
+    assert.equal(tables[0].n, TABLE_NAMES.length);
     await instance.dispose();
     disposed = true;
     assert.equal(fs.existsSync(instance.dataDir), false);

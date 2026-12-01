@@ -1,19 +1,18 @@
 ---
-status: draft
+status: current
 owner: dev
 updated: 2026-12-01
-canonical_for: []
+canonical_for: ["subscription-content-fallback"]
+supersedes: []
 ---
 
 # 代理订阅内容快照兜底（Subscription Content Snapshot）
 
-> 状态：draft，只作讨论与任务输入，未实现。实现后由研发按本文更新为 current 文档。
+> 状态：current，2.7.0 起实现。签名、回退边界、冷却、响应头、管理端与迁移以本文为准；实现入口 `src/modules/aggregates/core/content-cache.js`、`src/db/subscription-content-cache.js`、`src/modules/subscriptions/public-content.js`。
 
 ## 背景
 
-2026-12-01 生产事故：聚合订阅「洪勇-体验」的唯一成员源 `server-cc` 的上游订阅地址返回 404，
-内置 Sub-Store 引擎在缓存过期后重新下载失败，公开链接持续返回 `502 Format Unavailable`，
-即使容器重启、客户端重试也无法恢复。
+2026-12-01 生产事故：聚合订阅的唯一成员源上游返回 404，内置 Sub-Store 引擎在缓存过期后重新下载失败，公开链接持续返回 `502 Format Unavailable`，重启也无法恢复。
 
 现有能力对比：
 
@@ -21,28 +20,21 @@ canonical_for: []
 | --- | --- | --- |
 | 书源聚合 | 直接从 SQLite `resources` 表构建 | 天然本地，无远程依赖 |
 | TVBox 聚合 | 内存 + SQLite `aggregate_tvbox_cache` | 成功写库；失败按签名回退上次成功结果；重启仍可用 |
-| 代理订阅聚合 | 实时调用内置 Sub-Store 引擎抓上游 | 无。引擎缓存默认 1 小时 TTL、重启清理过期条目、下载失败不回退 |
+| 代理订阅聚合 | 实时调用内置 Sub-Store 引擎抓上游 | 2.7.0 起：SQLite `subscription_content_cache` + 签名回退 |
 
-结论：代理订阅是唯一的缺口，需要与 TVBox 一致的内容快照兜底。
+## 目标与非目标
 
-## 目标
+目标：
 
-1. 代理订阅每次成功生成的内容持久化到 SQLite，作为本地快照；
-2. 上游报错（404、超时、连接失败、非 2xx）时优先返回签名匹配的快照，公开链接不中断；
-3. 快照跨进程重启、容器重建仍然有效；
-4. 上游恢复后下一次请求自动刷新快照并覆盖旧内容；
-5. 失败后设置冷却窗口，避免每次请求都等待上游超时。
+1. 代理订阅每次成功生成的内容持久化到 SQLite；
+2. 上游/引擎失败时优先返回签名匹配的快照，公开链接不中断；
+3. 快照跨进程重启、容器重建仍有效；
+4. 上游恢复后下一次请求自动刷新并覆盖；
+5. 失败后 300 秒冷却，避免重复等待上游超时。
 
-## 非目标
+非目标：不改变内置 Sub-Store 引擎的缓存/TTL；不改 TVBox/书源兜底；不做跨聚合/跨格式共享；不引入外部存储；不加密快照（与 `resources`、`aggregate_tvbox_cache` 同级的本地明文策略）。
 
-- 不改变内置 Sub-Store 引擎自身的缓存实现与 TTL；
-- 不改动 TVBox / 书源的既有兜底逻辑；
-- 不做跨聚合、跨格式的快照共享；
-- 不引入外部存储（对象存储、Redis 等）。
-
-## 方案
-
-### 数据表
+## 数据表
 
 ```sql
 CREATE TABLE IF NOT EXISTS subscription_content_cache (
@@ -58,95 +50,98 @@ CREATE TABLE IF NOT EXISTS subscription_content_cache (
 );
 ```
 
-- 每个「聚合 × 输出格式」保留最近一次成功内容；成功即覆盖；
-- `last_error` 只保存截断后的错误摘要（≤1000 字符），不写完整 URL、查询串或凭据；
-- 聚合删除时级联删除；发布迁移时清空（旧内容可能含旧凭据/旧直链，与 TVBox 发布迁移一致）。
+- 每个「聚合 × 输出格式」一行；成功即覆盖内容/签名/`cached_at` 并清空失败字段；失败只更新 `last_failed_at` 与脱敏 `last_error`，不改内容/签名/`cached_at`。
+- `last_error` 只存固定类别摘要（如「订阅引擎返回 404」「订阅引擎请求超时」「订阅引擎尚未启动」「订阅引擎返回异常」「内容生成失败」），≤1000 字符，不含 URL、查询串、token、uuid 或密码。
+- 聚合删除级联清理；聚合保存编辑/启停清空该聚合快照；发布/升级迁移清空整表一次；管理端可手动清除；普通进程重启不清空。
 
-### 签名
+## 签名
 
-`signature = sha1(JSON({ generator, aggregate: { id, slug, revision, accessToken }, format, options: { includeUnsupportedProxy, prettyYaml, noFlow }, publicBaseUrl }))`
+`signature = sha1(JSON({ generator, aggregate: { id, slug, revision, accessToken }, format, options: { includeUnsupportedProxy, prettyYaml, noFlow }, members }))`
 
-- 聚合配置、访问令牌、输出格式、查询参数或公开域名变化后签名失配，旧快照不再命中，避免回退过期配置；
-- 签名只使用 Sub-Deck 侧已有信息，故障路径不依赖引擎查询，保证回退可用；
-- 签名失配时不回退，直接按现有逻辑返回 502。
+- `generator` 为内部生成器版本常量（当前 `subscription-content-v1`），生成逻辑变化时递增。
+- `format` 是解析后的格式 id（`clash`/`meta`/`mihomo` 等别名归一为同一 id 共用快照）。
+- `members` 是当前启用的成员订阅名，按聚合配置顺序、去重；成员启停不增聚合 `revision`，隐藏链接同步访问令牌也不增 `revision`，二者必须单独进入签名。
+- **不含 `publicBaseUrl`**：公开 `/sub` 正文是 Sub-Store 透传，不注入 Sub-Deck 公开地址；不同 Host 访问同一快照。若未来正文开始依赖公开域名，递增 generator 使旧快照失效。
+- 签名只用 Sub-Deck 本地已有信息（SQLite 行、聚合配置、订阅启停状态），故障路径不查询引擎。
+- 签名失配时不使用旧快照，也不写失败字段；成功生成后用新签名覆盖该行。
 
-### 请求流程
+## 请求流程与回退边界
 
-```
-1. 读取 subscription_content_cache 中 (aggregate_id, format_id) 行
-2. 若行存在、签名匹配且 last_failed_at 在冷却窗口内
-   → 直接返回快照（stale），不请求上游
-3. 否则实时生成
-   a. 成功 → 写入/覆盖快照，清空 last_error 与 last_failed_at
-   b. 失败（上游 404/超时/非 2xx/解析失败等）
-      → 更新 last_failed_at 与 last_error（仅当行签名匹配）
-      → 行存在且签名匹配：返回快照（stale）
-      → 否则：维持现状，返回 502
-   c. 引擎返回 503（All Subscriptions Disabled，用户主动停用）
-      → 维持现状返回 503，不使用快照（尊重主动停用）
-```
+1. 公开路由/鉴权/格式校验（现有逻辑）：不通过 → 404/400，不读快照。
+2. 本地预检（只用 SQLite）：配置了成员且全部停用 → 503 `All Subscriptions Disabled`；无启用成员且无 `collection` → 502 `Format Unavailable`。预检先于快照与冷却，全停用永不被旧快照覆盖。
+3. 读取 `(aggregate_id, format_id)` 快照行：行存在、内容非空且签名匹配，且 `last_failed_at` 距现在 `< 300 秒` → 直接返回快照（stale），不请求上游、不更新失败字段。
+4. 否则实时生成：
+   - 成功 → 覆盖快照并返回 fresh。
+   - 生成阶段失败 → 行存在且签名匹配时更新 `last_failed_at`/`last_error` 并返回快照（stale）；否则按现有错误返回（典型 502；引擎未启动 503）。
+5. 快照读失败按无快照继续生成；快照写失败不改变成功响应（照常 fresh，后续请求重试）。
 
-### 参数约定
-
-| 参数 | 默认 | 说明 |
+| 类别 | 是否回退 | 说明 |
 | --- | --- | --- |
-| 失败冷却 | 300 秒 | 失败后该窗口内直接返回快照；常量实现，后续可配置 |
-| 快照保留 | 永久 | 不设过期删除；与 TVBox 的 stale 回退一致 |
-| 成功覆盖 | 立即 | 上游恢复后下一次请求即刷新 |
-| 清理时机 | 聚合配置变更/删除、发布迁移、管理端手动清理 | 与 TVBox `clearTvboxCache` 对齐 |
+| 上游/引擎 404、超时、连接失败、非 2xx（含映射的 400/404/409/413/422）、解析失败、空内容、HTML/JSON 错误页、引擎未启动 503、引擎自身 503（映射为 502） | 可回退 | 前提：行存在且签名匹配 |
+| 公开鉴权/路由 404（slug 不存在、令牌错误、聚合停用/过期、类型不匹配） | 不回退 | 路由层先返回 404，不读快照 |
+| 不支持的 `target` → 400 | 不回退 | 路由层格式校验 |
+| 无成员且无 collection（内部 400） | 不回退 | 公开维持 502 |
+| 用户主动全部停用 → 503 | 不回退 | 本地预检先于冷却；来源标记 `aggregate_members_all_disabled` |
+| 签名失配或无快照 | 不回退 | 按现有错误返回 |
 
-### 响应头
+`/sub` 是 Sub-Store 透传，无法对 14 种 target 做通用内容校验；当前只把「空/仅空白正文」「HTML 文档」「JSON 错误信封（`status: failed` 或 `error`）」判为生成失败，避免把错误页写成快照。
 
-| 头 | 取值 | 说明 |
+## 冷却
+
+- 常量 300 秒，按「聚合 × 格式」独立；固定窗口，不滑动续期。
+- `last_failed_at` 只在真正尝试生成并失败时写入；窗口内直接 stale 的请求不更新。
+- 判定：`now - last_failed_at < 300s` 不触达上游；`>= 300s` 允许尝试。窗口过后失败刷新 300 秒窗口。
+- 成功清空 `last_error` 与 `last_failed_at`，响应 fresh、无 Age。
+
+## 响应头
+
+| 头 | 取值 | 出现条件 |
 | --- | --- | --- |
-| `X-SubDeck-Cache` | `fresh` / `stale` | 内容来自实时生成还是快照回退 |
-| `X-SubDeck-Cache-Age` | 秒 | 仅 stale 时返回，快照年龄 |
+| `X-SubDeck-Cache` | `fresh` / `stale` | 所有成功返回的 `/sub` 内容（200/304/HEAD） |
+| `X-SubDeck-Cache-Age` | 整数字符串，秒 | 仅 stale；`floor(max(0, now - cached_at)/1000)`，来自 `cached_at` |
 
-不新增暴露上游地址、错误详情或凭据的响应头；`last_error` 只在管理端可见。
+- fresh 不带 Age；stale 必须带；304/HEAD 与对应 200 同头；错误 400/404/502/503 不带缓存头并保持 `no-store`。
+- 既有 `X-SubDeck-Format`、`X-SubDeck-Mode`、Content-Type、CORS、ETag、`Cache-Control: no-cache` 不变；不新增暴露上游地址、错误详情或凭据的头。
 
-### 管理端
+## 管理端
 
-- 聚合详情的统计接口增加缓存信息：大小、缓存时间、上次错误（参照 `getTvboxCacheInfo`）；
-- 提供手动「清除内容快照」操作，写操作日志；
-- 公开链接的访问日志保持现有字段，可增加非敏感的 `cache=stale` 标记。
+- `GET /api/aggregates/:id`：订阅聚合额外返回 `contentCache` 数组；每项固定字段 `formatId`、`bytes`（UTF-8 字节数）、`cachedAt`（ISO）、`lastFailedAt`（ISO 或 null）、`lastError`（脱敏，无错误为空串）。无快照为 `[]`；不返回 `content`/`signature`。列表接口省略该字段。
+- `DELETE /api/aggregates/:id/content-cache`：清除该聚合全部格式快照；`{ ok: true, cleared: <数量> }`；未登录 401、非订阅聚合 400、聚合不存在 404；幂等，重复清除 `cleared: 0`；单条 `DELETE ... WHERE aggregate_id = ?`，不做部分清除。
+- 审计：action `aggregate.content_cache_clear`、targetType `aggregate`、记录聚合 id/名称与 `cleared`；0 行也记录；不含内容、`last_error`、签名或上游信息。
+- 界面：订阅聚合「格式」→「订阅链接」对话框底部「内容快照」区，展示每格式大小、缓存时间、上次失败与脱敏错误；「清除内容快照」二次确认，清全部格式。
 
-### 隐私
+## 隐私
 
-快照内容包含节点凭据（如 uuid、reality 公钥、协议口令），以明文存入本地 SQLite，
-与现有 `resources`、`aggregate_tvbox_cache` 同级（宿主目录 600、仅本机可读）；
-不写入日志、响应头、错误信息或审计详情。
+- 快照内容含节点凭据（uuid、reality 公钥、协议口令等），以明文存本地 SQLite，与 `resources`、`aggregate_tvbox_cache` 同级；宿主目录权限与备份策略不变。
+- 快照正文只出现在本地表与公开订阅正文（客户端本来就要拿节点）；不进入应用日志、访问日志路径/详情、公开错误体、响应头、审计记录、管理端缓存元数据。
+- 公开失败日志只记录聚合名、格式 id 与状态/错误类别，不记录原始 `err.message`；错误体维持固定文案。
+- stale 成功请求（200/304/HEAD）在访问日志 `detail` 增加非敏感 `cache: "stale"`；fresh 与错误响应不加；路径继续去 query/token。
 
-## 验收标准
+## 发布迁移
 
-1. 源正常：生成成功并写入快照，响应头 `X-SubDeck-Cache: fresh`，内容与改动前一致；
-2. 源返回 404/超时：在无新成功内容时返回最近快照，HTTP 200，头 `stale` + `Age`；
-3. 冷却：失败后 300 秒内重复请求不触达上游（以引擎/上游日志验证），直接返回快照；
-4. 重启：重启进程后源仍故障时依旧返回快照；
-5. 配置变更：聚合 revision/slug/访问令牌变化后签名失配，旧快照不命中，源故障时返回 502；
-6. 主动停用：全部订阅停用返回 503，不使用快照；
-7. 多格式隔离：shadowrocket、mihomo 等格式各自独立快照，互不覆盖；
-8. 删除：删除聚合后快照级联清理；
-9. 隐私：快照凭据不出现在日志、错误体、响应头与审计记录中；
-10. 门禁：`gate:dev`、`gate:test`、`docs:check` 全部通过。
+- 迁移在启动时执行一次，使用独立 marker `subscription_content_cache_clear_v1`：即使存量库已有 `publish_conversion_v1`（该迁移会跳过），仍会清空快照表。
+- 有行时先 `VACUUM INTO` 备份（600）并校验 `integrity_check`，失败则不删除、不写 marker，下次启动重试；空表只写 marker，不产生备份。
+- marker 写入后普通重启不再清空；清空后首次成功公开请求重新写入。若源在升级时恰好故障，首次成功前公开链接按 502 处理。
 
-## 测试要点
+## 已知限制
 
-- 单测：签名计算与失配、冷却窗口边界（299/300/301 秒）、成功覆盖、失败不覆盖、503 分支；
-- 集成：模拟上游 404/超时，验证回退与响应头；重启进程后回退仍生效；
-- 回归：现有订阅公开链接（正常源）行为、ETag/304、各 target 输出不变；
-- 迁移：发布迁移清空快照表后首次请求正常写入。
+- 成员订阅的源地址/内容由内置 Sub-Store 管理，Sub-Deck 侧没有 revision；源地址或内容变化不会被签名感知。删除订阅后旧快照仍可能含其节点，需要手动清除或等待下一次成功生成覆盖。
+- 同一聚合 × 格式只保留最后成功的一行；切换 `includeUnsupportedProxy`/`prettyYaml`/`noFlow` 等参数变体后，其他变体在源故障时不会回退，直到该变体再次成功。
+- 参数变体 churn 可绕过冷却触达上游；当前无速率限制（既有基线）。
+- 快照永久保留，不设 TTL；靠删除聚合、保存编辑/启停、发布迁移和管理端清除控制行数。
+- 恢复旧镜像即可回滚：旧版本不读取该表，公开链接恢复原 502 行为；表与数据保留，重新发布后继续使用。
 
-## 发布与回滚
+## 不兼容变更（旧 → 新）
 
-- 发布：随版本发布，无配置变更；首次请求自动建快照；
-- 回滚：恢复上一镜像即可，旧版本不读取该表，无兼容风险；
-- 数据：回滚不删除表，重新发布后继续使用；如需清理可在管理端手动清除。
-
-## 风险
-
-| 风险 | 处置 |
-| --- | --- |
-| 快照长期过旧仍返回 | 响应头标记 stale 与年龄，管理端可见；聚合配置变更即失效 |
-| 上游超时拖慢请求 | 失败冷却 300 秒；后续可配置 |
-| 凭据明文入库 | 与现有资源/缓存同策略；限制文件权限，不进入日志与备份外发 |
-| 旧内容回流 | 签名包含 revision/令牌/格式/参数/域名；发布迁移清空 |
+1. 源故障公开链接：`502 Format Unavailable` → `200` + 上次成功内容，`X-SubDeck-Cache: stale` + `X-SubDeck-Cache-Age`。
+2. 正常公开链接：无缓存头 → `X-SubDeck-Cache: fresh`。
+3. 上游恢复可见时间：每次请求都触达上游 → 失败后 300 秒内不触达（固定窗口）。
+4. 配置变更/启停后：无快照概念 → 保存编辑/启停清空该聚合快照；若源同时故障，下一次成功生成前返回 502。
+5. 升级/发布迁移后：无快照 → 整表清空一次；首次成功前无回退。
+6. 管理端：订阅聚合无缓存信息/清除入口 → 对话框显示缓存元数据，并提供带审计的「清除内容快照」。
+7. 管理 API：`GET /api/aggregates/:id` 订阅聚合新增 `contentCache`；新增 `DELETE /api/aggregates/:id/content-cache`。
+8. 访问日志：stale 请求 `detail` 新增 `cache: "stale"`；fresh/错误不变。
+9. 引擎未启动：有快照时由 503 → 200 stale；无快照时维持 503 文案。
+10. 全部停用：维持 503、不使用快照。
+11. 数据库：新增 `subscription_content_cache` 表；发布迁移清空一次；旧版本不读取。
+12. 参数变体：同一聚合 × 格式只保留最后成功的一行；切换参数后旧变体不回退。
