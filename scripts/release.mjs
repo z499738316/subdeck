@@ -113,7 +113,10 @@ function planSite(site, lines, versions) {
   return { file: site.file, line: index + 1, index, before, after };
 }
 
-export function changelogBlock(version, date) {
+export function changelogBlock(version, date, body = null) {
+  if (Array.isArray(body) && body.length) {
+    return [`### ${version}（${date}）`, '', ...body, ''];
+  }
   return [
     `### ${version}（${date}）`,
     '',
@@ -130,6 +133,22 @@ function planChangelog(lines, version, date) {
   const exists = new RegExp(`^### ${escapeRe(version)}（`);
   if (lines.some((line) => exists.test(line))) {
     throw new ReleaseError(`CHANGELOG.md 已存在 ${version} 版本段，不重复插入`);
+  }
+  // 优先合并「### 未发布」段：把其中内容原样搬进新版本段，并移除未发布段。
+  const unreleased = lines.findIndex((line) => /^### 未发布(?:\s|（|$)/.test(line));
+  if (unreleased >= 0) {
+    const next = lines.slice(unreleased + 1).findIndex((line) => line.startsWith('### '));
+    const end = next < 0 ? lines.length : unreleased + 1 + next;
+    const body = lines.slice(unreleased + 1, end);
+    while (body.length && !body[0].trim()) body.shift();
+    while (body.length && !body[body.length - 1].trim()) body.pop();
+    return {
+      file: 'CHANGELOG.md',
+      line: unreleased + 1,
+      index: unreleased,
+      removeEnd: end,
+      insert: changelogBlock(version, date, body.length ? body : null),
+    };
   }
   const index = lines.findIndex((line) => line.startsWith('### '));
   if (index < 0) throw new ReleaseError('CHANGELOG.md 未找到任何 `### ` 版本段，无法定位插入点');
@@ -162,7 +181,13 @@ export function planRelease({ root, version, date = localDate() }) {
   for (const file of [...new Set([...edits.map((e) => e.file), changelog.file])]) {
     const lines = [...cache.get(file)];
     for (const edit of edits.filter((e) => e.file === file)) lines[edit.index] = edit.after;
-    if (file === changelog.file) lines.splice(changelog.index, 0, ...changelog.insert);
+    if (file === changelog.file) {
+      if (changelog.removeEnd != null) {
+        lines.splice(changelog.index, changelog.removeEnd - changelog.index, ...changelog.insert);
+      } else {
+        lines.splice(changelog.index, 0, ...changelog.insert);
+      }
+    }
     files.set(file, lines.join('\n'));
   }
   return { root, current, version, date, edits, changelog, files };
@@ -178,9 +203,11 @@ export function formatPlan(plan) {
   const out = [`版本：${plan.current} → ${plan.version}`];
   for (const e of plan.edits)
     out.push(`${e.file}:${e.line}  ${e.before.trim()} → ${e.after.trim()}`);
-  out.push(
-    `${plan.changelog.file}:${plan.changelog.line}  插入以下版本段（位于原第一个 ### 段之前）：`,
-  );
+  const action =
+    plan.changelog.removeEnd != null
+      ? '合并「### 未发布」段并替换为以下版本段：'
+      : '插入以下版本段（位于原第一个 ### 段之前）：';
+  out.push(`${plan.changelog.file}:${plan.changelog.line}  ${action}`);
   out.push(...plan.changelog.insert.map((line) => `  | ${line}`));
   return out.join('\n');
 }

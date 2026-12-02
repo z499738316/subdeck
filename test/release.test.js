@@ -162,6 +162,33 @@ test('CHANGELOG：插在第一个 ### 段之前，格式与占位齐全，旧段
   });
 });
 
+test('CHANGELOG：有 ### 未发布 时合并进新版本段并移除未发布段', () => {
+  const changelog = [
+    '# 版本历史',
+    '',
+    '说明段。',
+    '',
+    '### 未发布',
+    '',
+    '- **改动 A**：内容 A',
+    '- **不兼容变更（旧 → 新）**：无',
+    '',
+    '### 1.2.3（2030-01-01）',
+    '',
+    '旧段：1.2.3 内容不改。',
+    '',
+  ].join('\n');
+  withFixture({ 'CHANGELOG.md': changelog }, (dir) => {
+    const plan = planRelease({ root: dir, version: '1.3.0', date: DATE });
+    const text = plan.files.get('CHANGELOG.md');
+    assert.ok(plan.changelog.removeEnd != null);
+    assert.match(text, /### 1\.3\.0（2030-01-02）\n\n- \*\*改动 A\*\*：内容 A/);
+    assert.doesNotMatch(text, /### 未发布/);
+    assert.match(text, /### 1\.2\.3（2030-01-01）/);
+    assert.ok(text.includes('旧段：1.2.3 内容不改。'));
+  });
+});
+
 test('位点 0 匹配或多匹配：整体报错且不做任何部分写入', () => {
   const cases = {
     'README 0 处': { 'README.md': '# Sub-Deck\n\n当前版本：1.2.3\n' },

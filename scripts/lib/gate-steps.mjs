@@ -50,7 +50,7 @@ export const GATE_DEV_STEPS = Object.freeze([
 export const GATE_TEST_STEPS = Object.freeze([
   step('test', 'npm', ['test']),
   step('test:web', 'npm', ['run', 'test:web']),
-  step('e2e', 'npm', ['run', 'e2e']),
+  step('e2e', 'npm', ['run', 'e2e:sharded']),
 ]);
 
 // 串行执行；任一步失败立即返回该步退出码（信号/启动失败按 1），后续不跑。

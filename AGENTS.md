@@ -20,7 +20,8 @@ npm run gate:dev        # 提交前门禁：diff/lint/format/typecheck/build/siz
 npm run gate:test       # 全量门禁：gate:dev + 后端/前端/e2e
 npm test                # 后端单测（node:test，自动发现 test/*.test.js）
 npm run test:web        # 前端单测（Vitest）
-npm run e2e             # Playwright
+npm run e2e             # Playwright（串行，调试单文件用）
+npm run e2e:sharded     # 并行 e2e：构建一次 + 默认 2 个独立 shard（E2E_SHARDS=1..4）；gate:test 用它
 npm run docs:check      # 文档/规范/链接/密钥/行数/DESIGN token 校验
 node scripts/check-pipeline-artifacts.mjs --stage dev   # 产物衔接检查（门禁带 --strict：FAIL 阻断）
 ```
@@ -91,7 +92,7 @@ node scripts/check-pipeline-artifacts.mjs --stage dev   # 产物衔接检查（�
 - 阶段：product → ui → dev → test → deploy；产物 `01-requirements.md`…`05-deploy.md`。
 - 跨阶段只允许只读 `prep/` 并行；不得提前写 01–05、不得提前部署。
 - 单个父代理最多 5 个子代理，只嵌套一层、前台执行；通常 2–3 个，有共享文件/数据/端口冲突时回退串行。
-- 研发完成必须过 `npm run gate:dev`；测试完成必须过 `npm run gate:test`。
+- 研发完成必须过 `npm run gate:dev`；测试完成必须过 `npm run gate:test`。唯一受控例外：发布后回归（04 写明无代码改动）或发版任务 `--tested-commit..HEAD` 只含版本白名单文件时，可用 `feishu-pipeline finish test --skip-gate --reason ...` 跳过本地全量门禁；产物衔接检查 strict 仍必须通过，任何代码/测试/配置改动都不得跳过。
 - 生产发布必须用户确认；确认前停在待发布。回滚方案必须写在 `05-deploy.md`。
 - 返工/打回走 `feishu-pipeline reject/rework`，同一问题最多 2 次，之后由助理/用户裁决。
 - `finish dev/test` 附带产物衔接检查（`scripts/check-pipeline-artifacts.mjs`）：01 AC ↔ 03 覆盖 ↔ 04 结论；dev/test 门禁命令带 `--strict`，关键缺项 FAIL 阻断、WARN 不阻断。`05-deploy.md` 的发布检查由部署角色在发布前手动执行 `--stage deploy`。

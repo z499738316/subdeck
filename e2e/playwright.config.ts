@@ -23,6 +23,10 @@ if (createdDataDir) {
   process.once('exit', () => fs.rmSync(dataDir, { recursive: true, force: true }));
 }
 const port = Number(process.env.E2E_PORT || 18787);
+const skipBuild = process.env.E2E_SKIP_BUILD === '1';
+const outputDir = process.env.E2E_OUTPUT_DIR
+  ? path.resolve(process.env.E2E_OUTPUT_DIR)
+  : path.join(root, 'test-results');
 // 未显式覆盖时生成本次运行唯一的密码；注入 process.env 后再 fork worker，
 // 保证 runner / worker / webServer 使用同一密码。密码不写日志、不进报告。
 const password = process.env.E2E_ADMIN_PASSWORD || crypto.randomBytes(24).toString('base64url');
@@ -50,7 +54,7 @@ export default defineConfig({
   reporter: [['list']],
   globalSetup: path.join(import.meta.dirname, 'global-setup.ts'),
   globalTeardown: path.join(import.meta.dirname, 'global-teardown.ts'),
-  outputDir: path.join(root, 'test-results'),
+  outputDir,
   use: {
     baseURL,
     // E2E 一定会 fill 本次随机的管理员密码（登录）与测试 token；trace 会记录操作参数，
@@ -61,7 +65,7 @@ export default defineConfig({
     locale: 'zh-CN',
   },
   webServer: {
-    command: 'npm run build:web && node --no-warnings server.js',
+    command: `${skipBuild ? '' : 'npm run build:web && '}node --no-warnings server.js`,
     cwd: root,
     url: `${baseURL}/deck/api/auth/me`,
     reuseExistingServer: false,

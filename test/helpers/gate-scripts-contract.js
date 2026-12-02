@@ -28,7 +28,7 @@ const DEV_REQUIRED = [
 ];
 // 条件步骤（S2c）：只在改了 web/ 时执行，必须排在 build:web 之后；其余步骤不得带条件。
 const DEV_CONDITIONAL = { 'ui:check': 'web-changed' };
-const TEST_REQUIRED = ['test', 'test:web', 'e2e'];
+const TEST_REQUIRED = ['test', 'test:web', 'e2e:sharded'];
 const GATE_SCRIPT_RE = /^node(?:\s+--no-warnings)?\s+scripts\/(gate-dev|gate-test)\.mjs$/;
 
 export function stepKey(item) {

@@ -80,6 +80,23 @@ node scripts/check-pipeline-artifacts.mjs [--task <task-id>] [--stage dev|test|d
 
 S4-24、S4-25、S4-26 三个任务关闭时未写 `05-deploy.md`（deploy 分别为 skipped/pending/pending），手动执行 `--stage all --strict` 会报 1 条「缺少部署产物」FAIL，属预期存量。按“不动历史任务产物”原则不补齐、不改写、不重检为门禁项；脚本不按任务 id 或 deploy 状态新增任何缺 05 豁免。
 
+## 跳过全量门禁的受控场景（2026-12-02）
+
+`feishu-pipeline finish test` 默认执行项目配置的 `gate:test`。以下两种零代码/版本位点场景可跳过本地全量门禁，但仍执行 `check-pipeline-artifacts --stage test --strict`：
+
+1. **发布后回归**：任务标题/任务 id 含「发布后回归」或以 `r-` 开头，且 `04-test.md` 写明「无代码改动 / 零代码改动 / 只读回归」。
+   ```bash
+   feishu-pipeline finish test --skip-gate --reason "只读回归，无代码改动"
+   ```
+2. **发版任务版本位点复用**：必须提供 `--tested-commit <sha>`，且该 commit 是 HEAD 祖先、工作区干净、`git diff --name-only <sha>..HEAD` 只含版本白名单：
+   `package.json`、`package-lock.json`、`README.md`、`CHANGELOG.md`、`src/modules/mcp-server/core/constants.js`。
+   ```bash
+   feishu-pipeline finish test --skip-gate --tested-commit <sha> --reason "只改版本位点与 CHANGELOG"
+   ```
+   任何产品代码、测试、配置、文档正文改动都不在白名单内，必须全量 `gate:test`。
+
+跳过后 state 会记录 `gate.command=skipped`、`skip_reason`、`skip_scope` 与 `gate_skips` 审计；不要用 `--skip-gate` 处理普通功能任务。
+
 ## 保留策略
 
 1. 进行中的任务（存在 `running.json`、缺 `05-deploy.md`）永不自动清理。

@@ -279,7 +279,7 @@ test('gate:test 复用：同指纹第二次直接复用，不执行步骤、不�
   seedDevRecord(repo);
   const first = runCli(repo, runner);
   assert.equal(first.status, 0, first.stderr);
-  assert.deepEqual(shimCalls(runner), ['test', 'test:web', 'e2e']);
+  assert.deepEqual(shimCalls(runner), ['test', 'test:web', 'e2e:sharded']);
   const raw = readTestRecord(repo);
   assert.deepEqual(
     Object.keys(raw).sort(),
@@ -293,7 +293,7 @@ test('gate:test 复用：同指纹第二次直接复用，不执行步骤、不�
   const logText = fs.readFileSync(logFile, 'utf8');
   assert.match(logText, /\[gate:test\] 1\/3 test: npm test/);
   assert.match(logText, /\[gate:test\] 2\/3 test:web: npm run test:web/);
-  assert.match(logText, /\[gate:test\] 3\/3 e2e: npm run e2e/);
+  assert.match(logText, /\[gate:test\] 3\/3 e2e: npm run e2e:sharded/);
   assert.equal(git(repo.cwd, 'status', '--porcelain'), '', '记录与日志被 gitignore 覆盖');
   const snap = {
     log: logText,
@@ -324,7 +324,7 @@ test('gate:test 不复用：HEAD 变化（--explain 明确原因，全跑后刷�
   const full = runCli(repo, runner);
   assert.equal(full.status, 0, full.stderr);
   assert.equal(readTestRecord(repo).head, git(repo.cwd, 'rev-parse', 'HEAD'));
-  assert.deepEqual(shimCalls(runner).slice(-3), ['test', 'test:web', 'e2e']);
+  assert.deepEqual(shimCalls(runner).slice(-3), ['test', 'test:web', 'e2e:sharded']);
 });
 
 test('gate:test 不复用：工作区脏（--explain 明确；脏态全量通过不写记录）', () => {
@@ -382,7 +382,7 @@ test('gate:test 失败：退出码透传、后续不跑、不写记录，修复�
   const ok = runCli(repo, runner);
   assert.equal(ok.status, 0, ok.stderr);
   assert.ok(fs.existsSync(testRecordFile(repo)), '修复后全跑写记录');
-  assert.deepEqual(shimCalls(runner).slice(-3), ['test', 'test:web', 'e2e']);
+  assert.deepEqual(shimCalls(runner).slice(-3), ['test', 'test:web', 'e2e:sharded']);
 });
 
 test('gate:test 复用：test 记录存在而 dev 记录缺失仍复用 test 级', () => {
@@ -437,7 +437,7 @@ test('gate:test 指纹无法计算：无效 GATE_BASE_REF 全跑通过但不写�
   assert.match(out.stdout, /\[gate:test\] 不复用 gate:test 结果：无法计算指纹/);
   assert.match(out.stdout, /\[gate:test\] 通过，但无法计算指纹/);
   assert.equal(fs.existsSync(testRecordFile(repo)), false);
-  assert.deepEqual(shimCalls(runner).slice(-3), ['test', 'test:web', 'e2e']);
+  assert.deepEqual(shimCalls(runner).slice(-3), ['test', 'test:web', 'e2e:sharded']);
 });
 
 test('gate:test 日志：步骤结束前已实时落盘（tee 非结束一次性写入）', async () => {
