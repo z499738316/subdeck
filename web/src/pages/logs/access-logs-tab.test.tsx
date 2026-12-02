@@ -561,14 +561,12 @@ const COST_ROW_CASES: [string, Record<string, unknown>, string][] = [
 ];
 
 describe('AC7-1 详情面板费用行', () => {
-  it('四步情形与金额格式矩阵', async () => {
-    for (const [label, detail, expected] of COST_ROW_CASES) {
-      const sheet = await openDetail(
-        newLogFixture({ detail: { request_id: `req-${label}`, ...detail } }),
-      );
-      expect(detailMap(sheet)['费用'], label).toBe(expected);
-      cleanup();
-    }
+  it.each(COST_ROW_CASES)('四步情形与金额格式矩阵：%s', async (label, detail, expected) => {
+    const sheet = await openDetail(
+      newLogFixture({ detail: { request_id: `req-${label}`, ...detail } }),
+    );
+    expect(detailMap(sheet)['费用'], label).toBe(expected);
+    cleanup();
   });
 
   it('未计费与无键行没有费用行；五个键不进「其他」区', async () => {
