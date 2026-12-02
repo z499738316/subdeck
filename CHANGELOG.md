@@ -12,6 +12,15 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
+### 2.7.3（2026-12-02）
+
+测试稳定性修复：消除两处测试误报，无产品行为、接口、数据与配置变更，镜像运行行为与 2.7.2 一致。
+
+- **e2e O3 快照标题断言**：聚合页「订阅链接」对话框内容快照区的标题断言由包含匹配改为 `exact: true` 精确匹配，不再与空态标题「暂无内容快照」产生 strict 模式歧义误报（`e2e/aggregates/ac-verification.spec.ts`；用例语义不变）。
+- **访问日志费用矩阵单测**：`COST_ROW_CASES` 由单用例循环展开改为 `it.each` 拆成 14 个独立用例，消除矩阵整体超时导致的一处失败连带全组误报（`web/src/pages/logs/access-logs-tab.test.tsx`；断言语义不变）。
+- **不兼容变更（旧 → 新）**：无（产品行为、公开链接、管理端接口与响应字段、数据与配置均不变；仅测试代码内部调整）。
+- **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.js` 兜底、README 统一为 2.7.3；`/health` 返回 `{"status":"ok","version":"2.7.3"}`，MCP `serverInfo.version` 同步。
+
 ### 2.7.2（2026-12-02）
 
 AI 消耗页补聚合维度明细表：统计与日志 → AI 消耗新增「聚合明细」表（按聚合分组的请求 / 失败 / Token 合计 / 定格预估费用 / 费用状态 / 最近调用，插在「按单位用量」与「渠道与模型明细」之间），`/api/stats/traffic` 响应的 `ai` 对象新增 `aggregates` 数组与 `unattributedAggregateRequests` 数字（只加不改不删）。费用沿 AI-3 定格口径（同一 `cost_class` 判定，known 计额 / invalid+unknown_key+no_key 计未知 / unbilled 与非计费视同不存在），不回算；归一阶梯 target_id → slug → 历史名 → 未归属（slug 命中即合并进该聚合行，含停用 / 到期 / 无密钥聚合的 404 行；无法归属的行只计数不进明细）。无表结构变更、无新增运行时依赖，`package.json` 版本未改（随版本火车发布时另定）。
