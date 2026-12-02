@@ -43,13 +43,19 @@ function scanRow({ row, rowInfo }) {
     if (typeof value !== 'string' || !value) continue;
     rowInfo.textCells += 1;
     rowInfo.textChars += value.length;
+    // 整值 V1 密文只做密文分类并跳过文本/等值扫描：文本规则读不到明文，随机密文
+    // 反而可能偶然命中 URL/UUID/长 hex 等规则；等值匹配同样只会随机碰撞。
+    // 分类覆盖真实残留（不可解密/非哨兵仍计 hits），v1_total 仍按整值计 1。
+    if (looksLikeV1Value(value)) {
+      applyCiphertextKind(scan, classifyV1Value(rowInfo.key, value, cache));
+      scan.v1_total += 1;
+      continue;
+    }
     const skipLongHex = HASH_COLUMNS.has(info.name) || LONG_HEX_EXEMPT.has(`${table}.${info.name}`);
     scanTextValues(value, scan, {
       skipLongHex,
       structured: isStructuredText(table, info.name, value),
     });
-    if (looksLikeV1Value(value))
-      applyCiphertextKind(scan, classifyV1Value(rowInfo.key, value, cache));
     // 等值检查只看结构化值的叶子，且跳过 E/R 密文/哈希列与公开枚举列；
     // 扫描器（scanTextValues）仍对整列执行，不共享这些豁免。
     forEachEqualityValue(table, info.name, value, (leaf) => {

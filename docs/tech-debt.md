@@ -577,3 +577,15 @@ minor 本轮 0 条。
 - `test/**/*.mjs` 归 test 类后不设文件行数上限（本批明确授权）；建议评审关注把生产逻辑塞进 `test/` 的组织风险。
 - webhook 允许内网目标为 2.6.6 既有功能，本批未改；AC-04 的「内网目标失败」只适用于非 webhook/官方 host 链路。
 - 当前工作区含本批未提交改动，§0.6 已如实记录 dirty；提交/发版后由发版任务回填版本号或提交短哈希。
+
+## 12. 2026-12-02 fixture 敏感扫描 V1 密文随机误报修复（任务 20261202101847）
+
+上一批技术债（任务 `20261202063436`）`finish test` 曾出现一次全量门禁失败：`test/fixture-audit.test.js` 的 CLI 用例抛 `FixtureError: 生成后校验失败：敏感扫描命中非 0`（exitCode 3），隔离与全量复跑均通过，判定为夹具工具侧低概率误报并另立本专项；本任务不发版。
+
+- 原误报：夹具生成后自检（`verifyFixture → scanOutputDatabase → scanRow`，主修复）与兼容 API `scanDatabase` 对每个字符串先跑 `scanTextValues` 文本规则；V1 密文由随机 key/IV 生成，随机字符序列偶发命中 `token`/`long_hex`/`uuid`/`phone`/`real_user_agent`/`url_outside_allowlist`/`ip_outside_allowlist` 等规则，导致 `scan.hits !== 0`。等值检查对整值密文同样只产生随机碰撞。
+- 根因：整值 V1 密文的判定（`looksLikeV1Value`）与文本/等值扫描串联执行，而非互斥分支；文本规则看不到密文对应明文，随机密文命中不能证明残留。
+- 修复口径（方案 A，裁决见任务 `06-decision-01`/`06-decision-02`）：`tools/fixture/output-scan.mjs` 的 `scanRow` 与 `tools/fixture/scan.mjs` 的 `scanDatabase` 改为「整值 V1 → 只 `applyCiphertextKind(classifyV1Value(...))` + `v1_total += 1`，跳过 `scanTextValues`（输出扫描同时跳过 `forEachEqualityValue`）」；非 V1 值、文本内嵌 `v1.` 的文本/结构化/等值扫描完全不变。`scanTextValues`/`scanManifestText`/`scanFragmentHits`/`scanCiphertexts`/`isSentinelPlaintext`/规则名与计数名未改。
+- 不降级：不可用夹具 key 解密 → 仍计 `v1_undecryptable_with_fixture_key`；可解密但明文非严格哨兵 → 仍计 `v1_decrypted_non_sentinel`，两者均计入 `hits` 并使生成自检失败；`v1_total` 仍按整值计 1。
+- 测试证据：新增 `test/fixture-v1-ciphertext-scan.test.js`（T1–T17 覆盖两条扫描路径、60×3 轮随机密文 0 命中、毒样本、非 V1 负例、等值边界、完整生成自检混入残留仍失败）；`test/fixture-audit.test.js` 循环 50 次 0 fail；全部 `test/fixture-*.test.js` 与 `npm test`、`npm run gate:dev`、`npm run docs:check` 通过（精确结果见任务 `03-dev.md`）。
+- 版本：不 bump `SCAN_PATTERNS_VERSION`/`TOOL_VERSION`（裁决策 2）：规则集合、脱敏输出与 manifest 格式未变，本修复只消除误报、不降低检出，旧 manifest/夹具无需重新生成。
+- 状态：已完成（2026-12-02）。

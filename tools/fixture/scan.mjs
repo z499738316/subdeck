@@ -757,13 +757,19 @@ export function scanDatabase(db, key) {
       for (const info of infos) {
         const value = row[info.name];
         if (typeof value !== 'string' || !value) continue;
+        // 与 output-scan 同口径：整值 V1 密文只做密文分类并跳过文本扫描，
+        // 避免随机密文偶然命中文本规则；v1_total 仍按整值计 1。
+        if (looksLikeV1Value(value)) {
+          checkCiphertextValue(key, value, cache, scan);
+          scan.v1_total += 1;
+          continue;
+        }
         const skipLongHex =
           HASH_COLUMNS.has(info.name) || LONG_HEX_EXEMPT.has(`${table}.${info.name}`);
         scanTextValues(value, scan, {
           skipLongHex,
           structured: isStructuredText(table, info.name, value),
         });
-        if (looksLikeV1Value(value)) checkCiphertextValue(key, value, cache, scan);
       }
     }
   }
