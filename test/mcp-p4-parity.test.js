@@ -46,6 +46,10 @@ const VERSION_PLACEHOLDER = '[VERSION]';
 // 品牌文案按等价别名归一（含中文排版空格差异），品牌契约由品牌测试断言。
 const BRAND_TEXT = '订阅控制台（Sub-Deck）';
 
+// Token 格式已统一为 sk-+48 base62；基线 worktree（e923e6a）仍生成旧 sdk_ 值，
+// parity 只比较协议形状，因此两侧格式都必须接受。
+const TOKEN_EITHER = /^(?:sk-[A-Za-z0-9]{48}|sdk_[0-9a-f]{8}_[0-9a-f]{48})$/;
+
 function normalizeBrand(value) {
   if (typeof value === 'string') {
     return value
@@ -160,7 +164,7 @@ async function seedTokens(instance, objects) {
     { method: 'POST', body: { name: 'p4par-aggregation', profile: 'full' } },
   );
   assert.equal(aggregationToken.status, 201);
-  assert.match(builtin.body.plaintext, /^sdk_[0-9a-f]{8}_[0-9a-f]{48}$/);
+  assert.match(builtin.body.plaintext, TOKEN_EITHER);
   return {
     builtinToken: builtin.body.plaintext,
     builtinTokenId: builtin.body.item.id,
@@ -353,7 +357,7 @@ test('Token 生命周期（轮换/旧 Token 失效/吊销）0 差异', async () 
       method: 'POST',
     });
     assert.equal(result.status, 200);
-    assert.match(result.body.plaintext, /^sdk_[0-9a-f]{8}_[0-9a-f]{48}$/);
+    assert.match(result.body.plaintext, TOKEN_EITHER);
     return result.body.plaintext;
   };
   const baseNew = await rotate(base, baseCtx);

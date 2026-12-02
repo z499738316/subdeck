@@ -288,6 +288,9 @@ test('R6-D 对象包敏感键递归扫描：正例命中、容器/元数据不�
   assert.equal(scanOf(`{"token":${deep}}`).structured_secret, 1);
   assert.equal(scanOf('{"name":"Alice"}').structured_private_name, 1);
   assert.equal(scanOf('{"name":"auto"}').structured_private_name, 0);
+  // AC-06：精确 sk- 夹具哨兵位于敏感键也不计数；近似形状仍命中。
+  assert.equal(scanOf('{"token":"sk-fixture-token-0123456789abcdef"}').structured_secret, 0);
+  assert.equal(scanOf('{"token":"sk-fixture-token-0123456789abcdefx"}').structured_secret, 1);
 
   const urlAndUa = scanOf('{"url":"https://real.example.org/x","ua":"Mozilla/5.0 Real"}');
   assert.ok(urlAndUa.url_outside_allowlist >= 1);

@@ -46,6 +46,8 @@ function redactText(text) {
     output = output.split(marker).join(replacement);
   }
   return output
+    .replace(/\bsk-[A-Za-z0-9]{48}\b/g, '[S420_TOKEN]')
+    .replace(/\bsk-[A-Za-z0-9]{9}\b/g, '[S420_PREFIX12]')
     .replace(/sdk_[0-9a-f]{8}_[0-9a-f]{48}/g, '[S420_TOKEN]')
     .replace(/sdk_[0-9a-f]{8}/g, '[S420_PREFIX12]')
     .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/g, '[S420_ISO]');

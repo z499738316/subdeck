@@ -90,6 +90,7 @@ function redactText(value) {
     .replace(/subdeck-s418-outside-[A-Za-z0-9_-]+/g, '[S418_OUTSIDE_DIR]')
     .replace(/(https?:\/\/(?:127\.0\.0\.1|\[::1\])):\d+/g, '$1:[S418_PORT]')
     .replace(/s418-secret-[A-Za-z0-9_-]+-\d+-9f42c7e1/g, '[S418_UNDECLARED_SECRET]')
+    .replace(/\bsk-[A-Za-z0-9]{48}\b/g, '[S418_UNDECLARED_TOKEN]')
     .replace(/sdk_[A-Za-z0-9_]+/g, '[S418_UNDECLARED_TOKEN]')
     .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/g, '[S418_TIMESTAMP]');
   return safe.length > 256 ? `[S418_TEXT_${safe.length}]` : safe;

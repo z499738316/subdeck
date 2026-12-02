@@ -2,7 +2,7 @@ import * as React from 'react';
 import { Copy, RefreshCw } from 'lucide-react';
 import type { Aggregate, AggregateKind } from '@/lib/api-types';
 import type { AggregateFormState } from './aggregate-model';
-import { aggregateUrl, generateAccessToken, withToken } from './aggregate-model';
+import { aggregateUrl, generateSkAccessToken, withToken } from './aggregate-model';
 import { aggregateHasStoredToken } from './aggregate-token';
 import { api } from '@/lib/api';
 import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
@@ -16,7 +16,7 @@ import { Alert, InlineNote } from './ui-bits';
 const FORCED_KINDS: AggregateKind[] = ['ai', 'profile'];
 
 function rotatePatch(patch: (next: Partial<AggregateFormState>) => void) {
-  patch({ tokenEnabled: true, tokenKind: 'set', tokenValue: generateAccessToken() });
+  patch({ tokenEnabled: true, tokenKind: 'set', tokenValue: generateSkAccessToken() });
 }
 
 function StoredTokenArea({

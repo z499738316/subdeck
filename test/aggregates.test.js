@@ -460,7 +460,7 @@ function assertNewAiConfigHappy({ ready, target }) {
     { resourceId: ready.id, model: 'claude-sonnet-4-5', type: 'chat', priority: 40, weight: 60 },
   ]);
   assert.equal(Object.hasOwn(result.value.config, 'scene'), false, '旧 scene 不写入新配置');
-  assert.ok(result.value.accessToken.length >= 24);
+  assert.match(result.value.accessToken, /^sk-[A-Za-z0-9]{48}$/);
   assert.match(result.warnings.join('\n'), /已自动生成/);
 }
 
@@ -809,7 +809,7 @@ test('单资源 AI 聚合生成公开路径、目标统计与预览', async () =
     config: { modelIds: [model.id] },
   });
   assert.deepEqual(result.errors, []);
-  assert.ok(result.value.accessToken.length >= 24);
+  assert.match(result.value.accessToken, /^sk-[A-Za-z0-9]{48}$/);
   assert.match(result.warnings.join('\n'), /已自动生成/);
   const saved = insertAggregate(result.value);
   assertSingleResourceStats(saved, model);

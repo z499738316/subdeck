@@ -238,7 +238,8 @@ async function createOpmlThroughUi(
   expect(created.config.resourceIds).toEqual([opml.id]);
   expect(created.publicPath).toBe(`/opml/${created.slug}.xml`);
   // 2.6.0 新建聚合默认启用访问密钥（用户要求）：UI 创建后公开地址必须受 token 保护。
-  expect(created.accessToken.length, '新建聚合默认带访问密钥').toBeGreaterThanOrEqual(6);
+  // 统一令牌格式：sk- + 48 位 base62。
+  expect(created.accessToken, '新建聚合默认带 sk- 访问密钥').toMatch(/^sk-[A-Za-z0-9]{48}$/);
   return created;
 }
 

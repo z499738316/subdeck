@@ -120,7 +120,7 @@ async function createToken(endpointType, id, body = {}) {
     body: { name: `token-${id}-${Date.now()}`, profile: 'full', rateLimit: 600, ...body },
   });
   assert.equal(result.response.status, 201, result.text);
-  assert.match(result.json.token, /^sdk_[0-9a-f]{8}_[0-9a-f]{48}$/);
+  assert.match(result.json.token, /^sk-[A-Za-z0-9]{48}$/);
   return result.json;
 }
 
@@ -152,6 +152,10 @@ async function createHttpResource(name, port, extra = {}) {
     timeout: 3,
     ...extra,
   });
+}
+
+function cookieHeader(headers) {
+  return headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
 }
 
 test.before(async () => {
@@ -211,7 +215,7 @@ test.before(async () => {
     body: { username: 'mcpgateway', password: 'mcp-gateway-password-123' },
   });
   assert.equal(setup.response.status, 201, setup.text);
-  cookie = setup.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
+  cookie = cookieHeader(setup.response.headers);
 });
 
 test.after(async () => {
@@ -338,10 +342,10 @@ async function assertConfiguredPublicBaseUrl() {
   assert.equal(exportBuiltin.response.headers.get('cache-control'), 'no-store');
   assert.ok(
     JSON.stringify(exportBuiltin.json.config).includes(
-      'https://public.example.com/base/mcp/s/subdeck'
-    )
+      'https://public.example.com/base/mcp/s/subdeck',
+    ),
   );
-  assert.equal(exportBuiltin.text.includes('sdk_'), false);
+  assert.equal(exportBuiltin.text.includes('sk-'), false);
 }
 
 async function assertRelativeExportWithoutPublicBaseUrl() {
@@ -354,7 +358,7 @@ async function assertRelativeExportWithoutPublicBaseUrl() {
   assert.deepEqual(
     relative.json.warnings.map((item) => item.code),
     [],
-    '按请求 Host 推导时不应告警'
+    '按请求 Host 推导时不应告警',
   );
 }
 
@@ -389,15 +393,18 @@ async function assertMcpAuthRejections(token) {
   assert.equal(wrongMethod.status, 405);
   assert.match(wrongMethod.headers.get('allow') || '', /GET/);
 
-  const wrongType = await rpc({ jsonrpc: '2.0', id: 1, method: 'ping' }, {
-    token,
-    headers: { 'content-type': 'text/plain' },
-  });
+  const wrongType = await rpc(
+    { jsonrpc: '2.0', id: 1, method: 'ping' },
+    {
+      token,
+      headers: { 'content-type': 'text/plain' },
+    },
+  );
   assert.equal(wrongType.response.status, 415);
 
   const tooLarge = await rpc(
     JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping', pad: 'x'.repeat(1024 * 1024 + 10) }),
-    { token }
+    { token },
   );
   assert.equal(tooLarge.response.status, 413);
 }
@@ -412,16 +419,22 @@ async function assertMcpProtocolBasics(token) {
   const ping = await rpc({ jsonrpc: '2.0', id: 2, method: 'ping' }, { token });
   assert.deepEqual(ping.json.result, {});
 
-  const notification = await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' }, { token });
+  const notification = await rpc(
+    { jsonrpc: '2.0', method: 'notifications/initialized' },
+    { token },
+  );
   assert.equal(notification.response.status, 202);
   assert.equal(notification.text, '');
 
   const listed = await rpc({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, { token });
   assert.equal(listed.response.status, 200, listed.text);
   assert.equal(listed.json.result.tools.length, 21);
-  assert.equal(listed.json.result.tools.some((tool) => tool.name.startsWith('propose_')), false);
+  assert.equal(
+    listed.json.result.tools.some((tool) => tool.name.startsWith('propose_')),
+    false,
+  );
   assert.ok(
-    listed.json.result.tools.every((tool) => tool.inputSchema?.additionalProperties === false)
+    listed.json.result.tools.every((tool) => tool.inputSchema?.additionalProperties === false),
   );
 
   const badCursor = await rpc(
@@ -431,7 +444,7 @@ async function assertMcpProtocolBasics(token) {
       method: 'tools/list',
       params: { cursor: Buffer.from('bad').toString('base64url') },
     },
-    { token }
+    { token },
   );
   assert.equal(badCursor.json.error.code, -32602);
   assert.equal(badCursor.json.error.data.error_code, 'invalid_cursor');
@@ -456,7 +469,9 @@ async function assertMcpToolErrors(token) {
   assert.equal(invalid.json.error.code, -32602);
   assert.equal(invalid.json.error.data.error_code, 'invalid_arguments');
 
-  const unsupported = await rpc(toolCall('validate_resource', { kind: 'nope', content: 'x' }), { token });
+  const unsupported = await rpc(toolCall('validate_resource', { kind: 'nope', content: 'x' }), {
+    token,
+  });
   assert.equal(unsupported.response.status, 200, unsupported.text);
   assert.equal(unsupported.json.result.isError, true, unsupported.text);
   assert.match(unsupported.json.result.content[0].text, /unsupported_kind/);
@@ -482,10 +497,13 @@ test('内置 Token 工具范围：scope 外工具不可见且返回 tool_disable
     profile: 'full',
     toolScope: ['list_resources'],
   });
-  const listed = await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, { token: created.token });
+  const listed = await rpc(
+    { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+    { token: created.token },
+  );
   assert.deepEqual(
     listed.json.result.tools.map((tool) => tool.name),
-    ['list_resources']
+    ['list_resources'],
   );
   const blocked = await rpc(toolCall('list_aggregates'), { token: created.token });
   assert.equal(blocked.json.error.data.error_code, 'tool_disabled', blocked.text);
@@ -505,12 +523,18 @@ test('资源直连：外部工具默认关闭、开启后 tools/list 与 tools/c
 
   const tokenInfo = await createToken('resource', server.id);
   const pathName = `/mcp/s/${server.slug}`;
-  const before = await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, { token: tokenInfo.token, pathName });
+  const before = await rpc(
+    { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+    { token: tokenInfo.token, pathName },
+  );
   assert.equal(before.response.status, 403, before.text);
   assert.equal(before.json.error.data.error_code, 'endpoint_disabled');
 
   await setDirect(server.id, true);
-  const listed = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, { token: tokenInfo.token, pathName });
+  const listed = await rpc(
+    { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+    { token: tokenInfo.token, pathName },
+  );
   assert.equal(listed.response.status, 200, listed.text);
   assert.deepEqual(listed.json.result.tools.map((tool) => tool.name).sort(), ['echo', 'sum']);
   assert.equal(listed.json.result.tools[0].name.startsWith('mcp_'), false);
@@ -533,7 +557,10 @@ test('资源直连：外部工具默认关闭、开启后 tools/list 与 tools/c
   assert.equal(cross.json.error.data.error_code, 'token_endpoint_mismatch');
 
   await setDirect(server.id, false);
-  const disabled = await rpc({ jsonrpc: '2.0', id: 4, method: 'ping' }, { token: tokenInfo.token, pathName });
+  const disabled = await rpc(
+    { jsonrpc: '2.0', id: 4, method: 'ping' },
+    { token: tokenInfo.token, pathName },
+  );
   assert.equal(disabled.response.status, 403);
   assert.equal(disabled.json.error.data.error_code, 'endpoint_disabled');
   await setDirect(server.id, true);
@@ -563,14 +590,22 @@ test('100 工具分页：nextCursor 偏移正确，非法 cursor 拒绝', async 
     const tokenInfo = await createToken('resource', server.id);
     const pathName = `/mcp/s/${server.slug}`;
 
-    const first = await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, { token: tokenInfo.token, pathName });
+    const first = await rpc(
+      { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+      { token: tokenInfo.token, pathName },
+    );
     assert.equal(first.response.status, 200, first.text);
     assert.equal(first.json.result.tools.length, 100);
     assert.ok(first.json.result.nextCursor);
 
     const second = await rpc(
-      { jsonrpc: '2.0', id: 2, method: 'tools/list', params: { cursor: first.json.result.nextCursor } },
-      { token: tokenInfo.token, pathName }
+      {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/list',
+        params: { cursor: first.json.result.nextCursor },
+      },
+      { token: tokenInfo.token, pathName },
     );
     assert.equal(second.json.result.tools.length, 50);
     assert.equal(second.json.result.nextCursor, undefined);
@@ -582,7 +617,7 @@ test('100 工具分页：nextCursor 偏移正确，非法 cursor 拒绝', async 
         method: 'tools/list',
         params: { cursor: Buffer.from('9999').toString('base64url') },
       },
-      { token: tokenInfo.token, pathName }
+      { token: tokenInfo.token, pathName },
     );
     assert.equal(invalid.json.error.data.error_code, 'invalid_cursor');
   } finally {
@@ -614,7 +649,10 @@ async function createAggregationWithEmptyTools() {
 
   const tokenInfo = await createToken('aggregation', aggregation.id);
   const pathName = `/mcp/g/${aggregation.slug}`;
-  const empty = await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, { token: tokenInfo.token, pathName });
+  const empty = await rpc(
+    { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+    { token: tokenInfo.token, pathName },
+  );
   assert.equal(empty.response.status, 200, empty.text);
   assert.deepEqual(empty.json.result.tools, []);
   return { aggregation, tokenInfo, pathName };
@@ -658,7 +696,10 @@ async function assertAggregationToolNames(token, pathName, members) {
   const listed = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, { token, pathName });
   assert.equal(listed.response.status, 200, listed.text);
   const names = listed.json.result.tools.map((tool) => tool.name);
-  assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b)));
+  assert.deepEqual(
+    names,
+    [...names].sort((a, b) => a.localeCompare(b)),
+  );
   for (const member of members) {
     assert.ok(names.includes(`${member.slug}__echo`));
     assert.ok(names.includes(`${member.slug}__sum`));
@@ -679,13 +720,19 @@ async function assertAggregationToolCalls(token, pathName, members) {
 
 async function assertMemberDisableIsolation(aggregationId, members, token, pathName) {
   // 停用成员：工具从列表消失，调用返回 tool_not_found。
-  const disabled = await api(
-    `/api/mcp/aggregations/${aggregationId}/servers/${members[0].id}`,
-    { method: 'PUT', body: { enabled: false } }
-  );
+  const disabled = await api(`/api/mcp/aggregations/${aggregationId}/servers/${members[0].id}`, {
+    method: 'PUT',
+    body: { enabled: false },
+  });
   assert.equal(disabled.response.status, 200, disabled.text);
-  const afterDisable = await rpc({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, { token, pathName });
-  assert.equal(afterDisable.json.result.tools.some((tool) => tool.name.startsWith(`${members[0].slug}__`)), false);
+  const afterDisable = await rpc(
+    { jsonrpc: '2.0', id: 3, method: 'tools/list' },
+    { token, pathName },
+  );
+  assert.equal(
+    afterDisable.json.result.tools.some((tool) => tool.name.startsWith(`${members[0].slug}__`)),
+    false,
+  );
   const disabledCall = await rpc(toolCall(`${members[0].slug}__echo`, { text: 'x' }), {
     token,
     pathName,
@@ -695,10 +742,13 @@ async function assertMemberDisableIsolation(aggregationId, members, token, pathN
 
 async function assertAggregationTokenIsolation(token) {
   // Token 不跨层：聚合 Token 访问资源端点被拒。
-  const cross = await rpc({ jsonrpc: '2.0', id: 4, method: 'ping' }, {
-    token,
-    pathName: '/mcp',
-  });
+  const cross = await rpc(
+    { jsonrpc: '2.0', id: 4, method: 'ping' },
+    {
+      token,
+      pathName: '/mcp',
+    },
+  );
   assert.equal(cross.response.status, 403);
   assert.equal(cross.json.error.data.error_code, 'token_endpoint_mismatch');
 }
@@ -708,12 +758,17 @@ async function assertAggregationDeletion(aggregationId, tokenInfo, pathName) {
   const noConfirm = await api(`/api/mcp/aggregations/${aggregationId}`, { method: 'DELETE' });
   assert.equal(noConfirm.response.status, 400, noConfirm.text);
   assert.equal(noConfirm.json.error.code, 'confirmation_required');
-  const removed = await api(`/api/mcp/aggregations/${aggregationId}?confirm=1`, { method: 'DELETE' });
-  assert.equal(removed.response.status, 200, removed.text);
-  const gone = await rpc({ jsonrpc: '2.0', id: 5, method: 'ping' }, {
-    token: tokenInfo.token,
-    pathName,
+  const removed = await api(`/api/mcp/aggregations/${aggregationId}?confirm=1`, {
+    method: 'DELETE',
   });
+  assert.equal(removed.response.status, 200, removed.text);
+  const gone = await rpc(
+    { jsonrpc: '2.0', id: 5, method: 'ping' },
+    {
+      token: tokenInfo.token,
+      pathName,
+    },
+  );
   assert.equal(gone.response.status, 404, gone.text);
   assert.equal(gone.json.error.data.error_code, 'endpoint_not_found');
 }
@@ -733,10 +788,13 @@ test('SSE 上游：真实握手、工具调用与错误映射', async () => {
   const tokenInfo = await createToken('resource', server.id);
   const pathName = `/mcp/s/${server.slug}`;
 
-  const listed = await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, {
-    token: tokenInfo.token,
-    pathName,
-  });
+  const listed = await rpc(
+    { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+    {
+      token: tokenInfo.token,
+      pathName,
+    },
+  );
   assert.equal(listed.response.status, 200, listed.text);
   assert.deepEqual(listed.json.result.tools.map((tool) => tool.name).sort(), ['echo', 'sum']);
   const called = await rpc(toolCall('echo', { text: 'sse-ok' }), {
@@ -759,10 +817,13 @@ test('WebSocket 上游：真实握手、JSON 帧调用', async () => {
   const tokenInfo = await createToken('resource', server.id);
   const pathName = `/mcp/s/${server.slug}`;
 
-  const listed = await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, {
-    token: tokenInfo.token,
-    pathName,
-  });
+  const listed = await rpc(
+    { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+    {
+      token: tokenInfo.token,
+      pathName,
+    },
+  );
   assert.equal(listed.response.status, 200, listed.text);
   assert.deepEqual(listed.json.result.tools.map((tool) => tool.name).sort(), ['echo', 'sum']);
   const called = await rpc(toolCall('sum', { a: 4, b: 6 }), {
@@ -798,7 +859,10 @@ async function createStdioNormalServer() {
 async function prepareStdioEndpoint(server) {
   const config = await enableResourceTools(server.id);
   assert.equal(config.toolCount, 6);
-  assert.equal(config.tools.some((tool) => tool.name === 'cwd'), true);
+  assert.equal(
+    config.tools.some((tool) => tool.name === 'cwd'),
+    true,
+  );
   const tokenInfo = await createToken('resource', server.id);
   const pathName = `/mcp/s/${server.slug}`;
   return { tokenInfo, pathName };
@@ -836,7 +900,10 @@ async function assertStdioConfigRejections() {
     },
   });
   assert.equal(escape.response.status, 400, escape.text);
-  assert.equal(escape.json.error.errors.some((item) => item.includes('cwd')), true);
+  assert.equal(
+    escape.json.error.errors.some((item) => item.includes('cwd')),
+    true,
+  );
 
   const shell = await api('/api/mcp/servers', {
     method: 'POST',
@@ -871,7 +938,10 @@ async function assertStdioTimeout() {
   await enableResourceTools(timeoutServer.id);
   const timeoutToken = await createToken('resource', timeoutServer.id);
   const timeoutPath = `/mcp/s/${timeoutServer.slug}`;
-  const timedOut = await rpc(toolCall('slow'), { token: timeoutToken.token, pathName: timeoutPath });
+  const timedOut = await rpc(toolCall('slow'), {
+    token: timeoutToken.token,
+    pathName: timeoutPath,
+  });
   assert.equal(timedOut.response.status, 200, timedOut.text);
   assert.equal(timedOut.json.error.data.error_code, 'upstream_timeout');
 }
@@ -1013,7 +1083,7 @@ test('审计：记录端点/Token/工具/耗时，参数密钥脱敏且不含明
   assert.equal(logs.response.status, 200, logs.text);
   assert.ok(logs.json.items.length >= 1);
   const entry = logs.json.items.find(
-    (item) => item.detail?.endpointSlug === server.slug && item.detail?.tool === 'echo'
+    (item) => item.detail?.endpointSlug === server.slug && item.detail?.tool === 'echo',
   );
   assert.ok(entry, '缺少 mcp.call 审计');
   assert.equal(entry.detail.endpointType, 'resource');
@@ -1110,7 +1180,7 @@ async function assertNoResourcesWritten(beforeIds) {
   assert.deepEqual(
     after.json.items.map((item) => item.id).filter((id) => !beforeIds.has(id)),
     [],
-    '被拒绝的创建不得写入任何资源'
+    '被拒绝的创建不得写入任何资源',
   );
   assert.equal(after.text.includes('cross-layer-resource-camel'), false);
   assert.equal(after.text.includes('cross-layer-resource-snake'), false);
@@ -1183,7 +1253,7 @@ async function assertNoAggregationsWritten(beforeIds) {
   assert.deepEqual(
     afterCreate.json.items.map((item) => item.id).filter((id) => !beforeIds.has(id)),
     [],
-    '被拒绝的创建不得写入任何聚合'
+    '被拒绝的创建不得写入任何聚合',
   );
 }
 

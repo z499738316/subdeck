@@ -188,8 +188,8 @@ function expectTokenInventory(dir, createdToken) {
   assert.equal(inventory.summary.skipped_existing, 2);
   assert.equal(inventory.entries.length, 3);
   const created = inventory.entries.find((entry) => entry.action === 'created');
-  assert.match(created.token, /^[A-Za-z0-9_-]{32}$/);
-  assert.equal(created.length, 32);
+  assert.match(created.token, /^sk-[A-Za-z0-9]{48}$/);
+  assert.equal(created.length, 51);
   assert.equal(created.mask, `${created.token.slice(0, 4)}…${created.token.slice(-4)}`);
   if (createdToken) assert.equal(created.token, createdToken);
   const skipped = inventory.entries.filter((entry) => entry.action === 'skipped_existing');
@@ -403,7 +403,7 @@ test('M-1 提交后落盘失败：临时报告/清单可恢复，重跑 noop 不
   assert.equal(pendingToken.summary.created, 1);
   assert.match(
     pendingToken.entries.find((entry) => entry.action === 'created').token,
-    /^[A-Za-z0-9_-]{32}$/,
+    /^sk-[A-Za-z0-9]{48}$/,
   );
 
   const noop = run(SLUG_SCRIPT, ['--apply', '--db', dbPath, '--db-kind', 'copy']);

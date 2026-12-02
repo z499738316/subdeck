@@ -282,6 +282,9 @@ test('SEC-07 MCP Token 明文只显示一次', async ({ page }) => {
   await expect(oneTimeInput).toBeVisible();
   const oneTime = await oneTimeInput.inputValue();
   expect(oneTime.length).toBeGreaterThan(20);
+  expect(oneTime, 'Token 统一为 sk- 格式').toMatch(/^sk-[A-Za-z0-9]{48}$/);
+  expect(oneTime.startsWith('sk-')).toBe(true);
+  expect(oneTime.length).toBe(51);
   expect(oneTime.startsWith('R1-T-'), '新 Token 应为测试对象').toBe(false);
 
   await dialog.getByRole('button', { name: '完成' }).click();

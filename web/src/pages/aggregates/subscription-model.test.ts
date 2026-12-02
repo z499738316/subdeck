@@ -5,6 +5,7 @@ import {
   asSubscriptionSummary,
   buildSubscriptionPayload,
   checkTone,
+  generateSubscriptionAccessToken,
   generateSubscriptionInternalName,
   newSubscriptionForm,
   subscriptionEngineError,
@@ -37,22 +38,29 @@ describe('新建代理订阅内部标识', () => {
   it('随机生成 URL 安全的内部标识，不含 /', () => {
     const first = generateSubscriptionInternalName();
     const second = generateSubscriptionInternalName();
-    expect(first).toMatch(/^sub-[A-Za-z0-9_-]{12,16}$/);
+    expect(first).toMatch(/^sub-[A-Za-z0-9_-]{16}$/);
+    expect(first).toHaveLength(20);
     expect(first).not.toContain('/');
-    expect(first.length).toBeLessThanOrEqual(128);
     expect(second).not.toBe(first);
-    expect(newSubscriptionForm().name).toMatch(/^sub-[A-Za-z0-9_-]{12,16}$/);
+    expect(newSubscriptionForm().name).toMatch(/^sub-[A-Za-z0-9_-]{16}$/);
     expect(newSubscriptionForm().displayName).toBe('');
   });
 });
 
 describe('新建代理订阅访问密钥默认', () => {
-  it('默认启用并生成访问密钥', () => {
+  it('默认启用并生成统一 sk- 格式访问密钥', () => {
     const form = newSubscriptionForm();
     expect(form.tokenEnabled).toBe(true);
     expect(form.tokenKind).toBe('set');
-    expect(form.tokenValue.trim().length).toBeGreaterThanOrEqual(6);
+    expect(form.tokenValue).toMatch(/^sk-[A-Za-z0-9]{48}$/);
+    expect(form.tokenValue).toHaveLength(51);
     expect(buildSubscriptionPayload(form)).toHaveProperty('accessToken');
+  });
+
+  it('generateSubscriptionAccessToken 返回 51 位 sk- 密钥', () => {
+    const token = generateSubscriptionAccessToken();
+    expect(token).toMatch(/^sk-[A-Za-z0-9]{48}$/);
+    expect(token).toHaveLength(51);
   });
 });
 
@@ -327,7 +335,7 @@ describe('buildSubscriptionPayload', () => {
     form.tags = '团队, 香港，备用\n第二个';
     const payload = buildSubscriptionPayload(form);
     expect(payload.name).toBe(form.name);
-    expect(String(payload.name)).toMatch(/^sub-[A-Za-z0-9_-]{12,16}$/);
+    expect(String(payload.name)).toMatch(/^sub-[A-Za-z0-9_-]{16}$/);
     expect(payload.displayName).toBe('团队 A');
     expect(payload.url).toBe('https://example.com/sub');
     expect(payload.tag).toEqual(['团队', '香港', '备用', '第二个']);

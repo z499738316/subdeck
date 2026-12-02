@@ -1,5 +1,11 @@
 import type { JsonObject } from '@/lib/api-types';
-import { asRecord, asStringArray, generateAccessToken, toText } from './aggregate-model';
+import {
+  asRecord,
+  asStringArray,
+  generateAccessToken,
+  generateSkAccessToken,
+  toText,
+} from './aggregate-model';
 
 export interface SubscriptionSummary {
   name: string;
@@ -109,8 +115,9 @@ export function generateSubscriptionInternalName(): string {
   return `sub-${generateAccessToken().slice(0, 16)}`;
 }
 
+/** 订阅访问密钥与聚合统一为 sk- 格式（51 位）。 */
 export function generateSubscriptionAccessToken(): string {
-  return generateAccessToken().slice(0, 64);
+  return generateSkAccessToken();
 }
 
 function hasControlChars(value: string): boolean {

@@ -90,6 +90,9 @@ test('R5-2 敏感键计数/对象/布尔值不再计凭据，真实 token 仍命
   assert.equal(scanOf('header: {"User-Agent":"x"}').structured_secret, 1);
   assert.equal(scanOf('token: REALTOKEN1234567890').structured_secret, 1);
   assert.equal(scanOf('tokenId: abcdefghijklmnop').structured_secret, 1);
+  // AC-06：精确 sk- 夹具哨兵不误报，近似哨兵仍按凭据命中。
+  assert.equal(scanOf('token: sk-fixture-token-0123456789abcdef').structured_secret, 0);
+  assert.equal(scanOf('token: sk-fixture-token-0123456789abcdefx').structured_secret, 1);
 });
 
 test('R5-3 文本 header 的 Cookie/Authorization/UA/其它头都被替换', () => {

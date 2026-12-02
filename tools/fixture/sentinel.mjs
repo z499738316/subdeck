@@ -12,6 +12,8 @@ const STRICT_PATTERNS = [
   new RegExp(`^fixture-(?:${STRICT_FIXTURE_KINDS})(?:-|$)`),
   /^sdtest_[0-9a-f]{16}$/, // mapToken 默认前缀
   /^sdk_[0-9a-f]{8}(?:_|$)/, // MCP token 前缀（token_prefix 无尾下划线）
+  // 新 sk- 格式的精确夹具哨兵：仅此形状放行，近似哨兵/真实值仍扫描。
+  /^sk-fixture-token-[0-9a-f]{16}$/,
   /^SubDeckFixture\//, // mapUserAgent
   /^status-fixture$/, // settings.family_status_page_slug 兜底
   /^(?:fx|res|agg|mcp|mcpagg)-[0-9a-f]{10}$/, // mapSlug 各前缀
@@ -41,6 +43,8 @@ export const STRICT_SENTINEL_SPAN_PATTERNS = Object.freeze([
   new RegExp(`\\bfixture-(?:${STRICT_FIXTURE_KINDS})(?:-[0-9a-f]{8,16})?`, 'g'),
   /\bsdtest_[0-9a-f]{16}/g,
   /\bsdk_[0-9a-f]{8}(?:_[0-9a-f]+)?/g,
+  // 只覆盖完整精确哨兵，15 位 hex / 追加字符 / 宽前缀都不算。
+  /\bsk-fixture-token-[0-9a-f]{16}\b/g,
   // mapUserAgent 的固定输出；只认完整固定形状，避免把后面的私有文本吞掉。
   /SubDeckFixture\/1\.0 \((?:desktop|mobile|bot|other)\)/g,
   /\bstatus-fixture\b/g,

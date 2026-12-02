@@ -195,6 +195,14 @@ function assertPublicEqualitySemantics() {
     [],
     'URL query 键名不参与等值',
   );
+  // AC-06：精确 sk- 哨兵内的片段属于公开跨度；跨出哨兵边界的私有 token 仍命中。
+  const skSentinel = 'sk-fixture-token-0123456789abcdef';
+  assert.deepEqual(collectHits(skSentinel, ['0123456789abcdef']), [], '哨兵内片段不命中');
+  assert.deepEqual(
+    collectHits(`${skSentinel}AlicePrivate`, ['AlicePrivate']),
+    ['AlicePrivate'],
+    '跨哨兵边界的私有 token 仍命中',
+  );
 }
 
 function assertPrivateEqualitySemantics() {

@@ -160,7 +160,7 @@ test('创建保存后回到订阅列表，随机内部标识不出现在界面',
   await expect(page.getByTestId('subscriptions-view')).toBeVisible();
   expect(created).not.toBeNull();
   expect(created!.displayName).toBe('新页面订阅');
-  expect(String(created!.name)).toMatch(/^sub-[A-Za-z0-9_-]{12,16}$/);
+  expect(String(created!.name)).toMatch(/^sub-[A-Za-z0-9_-]{16}$/);
   expect(String(created!.name)).not.toContain('/');
 });
 

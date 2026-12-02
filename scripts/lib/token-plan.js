@@ -1,4 +1,4 @@
-import crypto from 'node:crypto';
+import { ACCESS_TOKEN_PATTERN, generateAccessToken } from '../../src/shared/token-format.js';
 
 /*
  * Token 迁移：只补 aggregates.kind=ai|profile 的空 access_token。
@@ -8,12 +8,9 @@ import crypto from 'node:crypto';
  */
 
 const FORCED_TOKEN_KINDS = ['ai', 'profile'];
-const TOKEN_BYTES = 24;
-const TOKEN_PATTERN = /^[A-Za-z0-9_-]{32}$/;
+const TOKEN_PATTERN = ACCESS_TOKEN_PATTERN;
 
-export function generateAccessToken() {
-  return crypto.randomBytes(TOKEN_BYTES).toString('base64url');
-}
+export { generateAccessToken };
 
 export function maskToken(value) {
   const token = String(value || '');
@@ -85,7 +82,7 @@ export function applyTokenUpdates(db, entries, onAfterFirstUpdate) {
   return updated;
 }
 
-/** 提交前校验：新生成 Token 必须是 32 字符 base64url。 */
+/** 提交前校验：新生成 Token 必须匹配 `sk-` + 48 位 base62（总长 51）。 */
 export function validateCreatedTokens(db, entries) {
   for (const entry of entries) {
     if (entry.action !== 'created') continue;

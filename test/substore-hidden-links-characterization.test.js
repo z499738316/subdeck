@@ -456,3 +456,22 @@ test('H10 本文件用到的 hl 快照键与 fixtures 一一对应', () => {
   const fixtureKeys = Object.keys(FIXTURES).filter((key) => key.startsWith('exports/substore'));
   assert.deepEqual([...USED].sort(), fixtureKeys.sort());
 });
+
+/* ------------------------------------------------------------------ */
+/* H11 自定义 sk- / 旧 base64url 令牌原样保留                             */
+/* ------------------------------------------------------------------ */
+
+test('H11 自定义 sk- 与旧 base64url token 原样保存并作为链接 token 来源', (t) => {
+  withCleanWorld(t);
+  const SK_CUSTOM = 'sk-customValue_With-dash123';
+  const LEGACY = 'legacy-token_With-url-Safe-123';
+  const skRow = seedAggregate('s413-hl-h11-sk', { names: [TARGET], token: SK_CUSTOM });
+  const legacyRow = seedAggregate('s413-hl-h11-legacy', { names: [OTHER], token: LEGACY });
+  assert.equal(subscriptionAccessTokenForLink(TARGET), SK_CUSTOM, '自定义 sk- token 不被改写');
+  assert.equal(subscriptionAccessTokenForLink(OTHER), LEGACY, '旧 base64url token 不被改写');
+  const link = findHiddenSubscriptionLink(TARGET);
+  assert.equal(link.hasAccessToken, true);
+  assert.equal(JSON.stringify(link).includes(SK_CUSTOM), false, 'link 不得含明文 token');
+  assert.equal(rowById(skRow).accessToken, SK_CUSTOM);
+  assert.equal(rowById(legacyRow).accessToken, LEGACY);
+});

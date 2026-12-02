@@ -3,7 +3,7 @@
  * 非对象 config 同时写 errors 与 fieldErrors 并回落 existing.config；
  * previous 只在 existing 同为 profile 时传入；访问密钥先回落 existing 再自动生成。
  */
-import { randomToken } from '../../../infra/crypto.js';
+import { generateAccessToken } from '../../../infra/crypto.js';
 import { normalizeProfileConfig } from '../../../profile.js';
 
 export function normalizeProfile(input, existing, ctx) {
@@ -31,7 +31,7 @@ export function normalizeProfile(input, existing, ctx) {
     if (existing?.accessToken) {
       ctx.accessToken = existing.accessToken;
     } else {
-      ctx.accessToken = randomToken(24);
+      ctx.accessToken = generateAccessToken();
       warnings.push('整包配置必须启用访问密钥，已自动生成');
     }
   }

@@ -14,7 +14,7 @@ import { startSyntheticInstance } from './helpers/p2cd-instance.js';
  * 生命周期与响应头契约。
  */
 
-const TOKEN_RE = /^sdk_[0-9a-f]{8}_[0-9a-f]{48}$/;
+const TOKEN_RE = /^sk-[A-Za-z0-9]{48}$/;
 const JSON_TYPE = 'application/json; charset=utf-8';
 const BODY_LIMIT = 1024 * 1024;
 const packageVersion = JSON.parse(

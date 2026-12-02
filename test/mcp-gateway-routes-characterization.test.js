@@ -259,9 +259,12 @@ test('鉴权 401：无/错/query token → 401 + WWW-Authenticate + mcp.denied �
     '401 响应体必须锁定 rpcError 载荷键序',
   );
 
-  const wrong = await rpc({ jsonrpc: '2.0', id: 1, method: 'ping' }, { token: 'sdk_wrong_token' });
-  assert.equal(wrong.response.status, 401);
-  assert.equal(wrong.response.headers.get('www-authenticate'), 'Bearer');
+  // 新格式错值（长度合法但无对应 hash）与旧 sdk_ 错值都必须 401。
+  for (const wrongToken of [`sk-${'A'.repeat(48)}`, 'sdk_wrong_token']) {
+    const wrong = await rpc({ jsonrpc: '2.0', id: 1, method: 'ping' }, { token: wrongToken });
+    assert.equal(wrong.response.status, 401);
+    assert.equal(wrong.response.headers.get('www-authenticate'), 'Bearer');
+  }
 
   const queryToken = await fetch(`${instance.baseUrl}/mcp?token=s420-query-token`, {
     method: 'POST',

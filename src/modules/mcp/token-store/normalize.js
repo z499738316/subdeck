@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { HttpError } from '../../../errors.js';
 import { MCP_PROFILE_DEFS } from '../../../mcp-server.js';
+import { generateAccessToken } from '../../../shared/token-format.js';
 
 export const MCP_TOKEN_PREFIX_LENGTH = 12;
 export const MCP_TOKEN_RATE_DEFAULT = 60;
@@ -19,10 +20,9 @@ export function hashToken(plain) {
   return crypto.createHash('sha256').update(String(plain)).digest('hex');
 }
 
+/** 新 Token 统一为 `sk-` + 48 位 base62；前缀仍取明文前 12 位（认证口径不变）。 */
 export function generateToken() {
-  const prefix = `sdk_${crypto.randomBytes(4).toString('hex')}`;
-  const secret = crypto.randomBytes(24).toString('hex');
-  const plain = `${prefix}_${secret}`;
+  const plain = generateAccessToken();
   return { plain, prefix: plain.slice(0, MCP_TOKEN_PREFIX_LENGTH), hash: hashToken(plain) };
 }
 

@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-01
+updated: 2026-12-02
 canonical_for: ["usage"]
 supersedes: []
 ---
@@ -782,7 +782,8 @@ https://subdeck.example.com/mcp/g/<slug>
 - AI 助手**不走 MCP transport/client**，不会调用 `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>`；它使用进程内 function calling（`AI_TOOL_SPECS` + `executeAiTool`）。
 - 它与内置 MCP server 共用同一套工具注册表与执行器（`AI_TOOL_REGISTRY`），因此“能力来源相同”，但“按 MCP 协议接入”不成立——**功能等价但不走 MCP**。
 - 助手可用 26 个工具：12 个本地只读、10 个联网只读、4 个写提案；写操作只生成待确认提案，落库仍由用户在网页确认。内置 MCP 只暴露 22 个非写工具（readonly Profile 12 个，默认可用约 21 个），`propose_*` 永不出现在 `tools/list`。
-- 鉴权不同：工作台 `/api/ai/chat` 用登录 session；MCP 用 `Authorization: Bearer sdk_…`，Token 绑定端点、scope 固定只读、按 Token 限流（默认 60 次/分钟，可配 1–600）。助手拿不到 MCP Token。
+- 鉴权不同：工作台 `/api/ai/chat` 用登录 session；MCP 用 `Authorization: Bearer sk-…`，Token 绑定端点、scope 固定只读、按 Token 限流（默认 60 次/分钟，可配 1–600）。助手拿不到 MCP Token。
+- 令牌用途不同：Subdeck 生成的 `sk-` 令牌用于访问 Subdeck 自身（MCP / 公开链接），不是上游模型服务商 API Key，不要混用。
 - 计费不同：助手调用不进入 AI 网关计费 / 预算，只有任务级轮次 / 工具次数 / 时间预算；MCP 工具调用不计费，只计限流与审计。
 - 一句话：**部分成立（仅共用工具注册表 / 执行器）；按 MCP 协议口径不成立；本轮未实现 MCP client。** 若以后要让助手走自家 MCP 调试，需单独立项、风险“极高”，明确 Token 获取、scope、端点绑定、限流、审计与写工具边界；本轮不实现。详见 [`docs/ai-assistant-mcp.md`](ai-assistant-mcp.md)。
 
@@ -1074,7 +1075,7 @@ docker compose start
 本版本起资源不再直接发布，升级会在**备份完成后**自动执行一次性数据转换（设置标记 `publish_conversion_v1`，重复启动不会重复执行）：
 
 - **旧资源直链**：`/rules/...`、`/tvbox/<资源slug>.json`、`/booksource/<资源slug>.json`、`/opml/<资源slug>.xml`、`/raw/<资源slug>.txt` 全部 404，不做 301/302、别名或旧 token 直链。
-- **未接入聚合的资源**：自动创建单资源聚合并沿用旧访问密钥（名称 `{资源名} · 单资源`），资源 `access_token` 随后清空；已有启用聚合覆盖的资源只清空 token、不新建。旧 token 逐字节拷贝到新聚合；AI 资源没有旧 token 时生成 24 字节随机 token。
+- **未接入聚合的资源**：自动创建单资源聚合并沿用旧访问密钥（名称 `{资源名} · 单资源`），资源 `access_token` 随后清空；已有启用聚合覆盖的资源只清空 token、不新建。旧 token 逐字节拷贝到新聚合；AI 资源没有旧 token 时生成 `sk-` + 48 位字母数字的访问密钥（51 字符）。新生成的访问密钥均为该格式，旧聚合 / 订阅 token 继续有效。
 - **旧 AI 数据**：上一版本已把旧单模型/旧端点/旧价格/旧密钥转换为新模型行与有序密钥；本版本只对仍为空的模型列表兜底，不覆盖已有有效 `ai_models`。旧列保留供回滚读取，界面与 API 不再展示/使用。
 - **同 base URL 的 AI 资源合并**：发布转换之后执行一次性合并（设置标记 `ai_base_url_merge_v1`）。按规范化 base URL（trim、去末尾 `/`、host 小写）分组，只有组内多于 1 个 `ai_model` 资源才合并；单资源与无效 URL 不动。新资源名为 `AI 集群 · <host>`，模型行按 `model + 有效类型` 去重（映射并集、同名映射按资源内唯一保留首处、端点/价格取首条、启用任一），组内密钥按旧顺序去重后成为有序池；旧资源只写 `merged_into` 归档、不删除，资源列表/计数与 AI 工具不再显示，按 id 的详情与版本历史仍可读。所有 AI 聚合的目标自动改指新资源并按 `(资源, 模型, 类型)` 去重（保留较高优先级/权重）；聚合公开链接、模式、预算与旧配置键不变。整个合并单事务执行，失败回滚且不写标记；重复启动结果一致。备份沿用发布转换在同一次启动生成的备份。
 - **缓存**：清空 `aggregate_tvbox_cache`，避免升级后继续下发含资源直链/旧 token 的旧 body；`aggregates.cached_content` 只用于展示缓存字节数、不对外输出。2.7.0 起另有独立一次性迁移（标记 `subscription_content_cache_clear_v1`）清空 `subscription_content_cache`：即使存量库已有 `publish_conversion_v1` 也会执行一次；有行时先备份，失败不删除、下次启动重试；普通重启不清空。清空后首次成功公开请求重新写入快照。

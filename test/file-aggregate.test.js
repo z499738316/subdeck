@@ -235,6 +235,21 @@ test('访问密钥：5 位拒绝、6 位通过且公开路径受保护', async (
   const allowed = await publicGet(`${aggregate.publicPath}?token=abc123`);
   assert.equal(allowed.status, 200);
   assert.equal(allowed.text, RAW_A);
+
+  // 自定义 sk- 前缀值同样允许（不新增格式强校验）。
+  const skCustom = 'sk-customValue_With-dash123';
+  const custom = await createAggregate({
+    name: '文件聚合 自定义 sk- 密钥',
+    kind: 'file',
+    config: { format: 'raw', resourceIds: [fixtures.rawA.id] },
+    accessToken: skCustom,
+  });
+  assert.equal(custom.accessToken, skCustom);
+  assert.equal((await publicGet(`${custom.publicPath}?token=wrong`)).status, 404);
+  assert.equal(
+    (await publicGet(`${custom.publicPath}?token=${encodeURIComponent(skCustom)}`)).status,
+    200,
+  );
 });
 
 test('列表包含文件聚合：?kind=file 只返回文件类型，路径/统计/启停字段完整', async () => {

@@ -467,7 +467,7 @@ test('明文导出：confirm 门禁、no-cache 头、Token 永不导出', async 
   assert.equal(builtinPlain.headers.pragma, 'no-cache');
   assert.equal(builtinPlain.headers.expires, '0');
   assert.equal(builtinPlain.text.includes(token.token), false);
-  assert.equal(builtinPlain.text.includes('sdk_'), false);
+  assert.equal(builtinPlain.text.includes('sk-'), false);
   assert.match(builtinPlain.body.notice, /Token 永不导出明文/);
   assert.equal(
     builtinPlain.body.config.mcpServers.subdeck.headers.Authorization,

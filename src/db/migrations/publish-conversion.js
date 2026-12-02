@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Database } from 'node:sqlite';
 import { DATA_DIR } from '../../infra/paths.js';
-import { randomToken } from '../../infra/crypto.js';
+import { generateAccessToken } from '../../shared/token-format.js';
 import { errText, moduleLogger } from '../../infra/logger.js';
 import { allocateSlug, aggregateSlugPrefix } from '../../shared/slug.js';
 import { db, dbLogger, LOG_MODULE } from '../connection.js';
@@ -83,12 +83,12 @@ function allocateAggregateSlug(spec) {
   });
 }
 
-/** 旧 token 逐字节拷贝（不 trim）；AI 无旧 token 时生成 24 字节随机 token。 */
+/** 旧 token 逐字节拷贝（不 trim）；AI 无旧 token 时生成 `sk-` + 48 位 base62 随机 token。 */
 function requestedToken(row, spec) {
   const raw =
     row.access_token === null || row.access_token === undefined ? '' : String(row.access_token);
   if (raw) return raw;
-  return spec.kind === 'ai' ? randomToken(24) : '';
+  return spec.kind === 'ai' ? generateAccessToken() : '';
 }
 
 function insertAutoAggregate(row, spec) {

@@ -260,6 +260,7 @@ test('R6 严格哨兵只认固定形状，含 fixture 子串的普通值继续�
     `sdtest_${'a'.repeat(16)}`,
     `sdk_${'a'.repeat(8)}`,
     `sdk_${'a'.repeat(8)}_${'b'.repeat(16)}`,
+    'sk-fixture-token-0123456789abcdef',
     'SubDeckFixture/1.0',
     `tool-${'a'.repeat(10)}`,
   ]) {
@@ -274,6 +275,9 @@ test('R6 严格哨兵只认固定形状，含 fixture 子串的普通值继续�
     'Alice#Smith',
     `tool-${'a'.repeat(10)}-`,
     'sdtest_short',
+    'sk-fixture-token-0123456789abcde',
+    'sk-fixture-token-0123456789abcdefx',
+    'sk-fixture-0123456789abcdef',
   ]) {
     assert.equal(isStrictSentinel(value), false, value);
   }

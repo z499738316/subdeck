@@ -203,6 +203,31 @@ test('fixture 子串但非严格哨兵：fixture_shapes 命中', () => {
   assert.ok(!JSON.stringify(report).includes('MyFixtureNode'));
 });
 
+test('新 sk- 真实值：raw 残留审计 exit 2 且不回显；精确哨兵形状放行', () => {
+  const token = 'sk-' + 'A'.repeat(48);
+  const dir = copyOut('sk-token');
+  mutate(dir, (db) => {
+    db.prepare("UPDATE resources SET kind = 'raw', content = ? WHERE id = 2").run(
+      `token: ${token}`,
+    );
+  });
+  const report = audit(dir);
+  assert.equal(report.exit_code, EXIT_AUDIT);
+  assert.ok(report.checks.raw_content.violations.length >= 1);
+  assert.ok(!JSON.stringify(report).includes(token));
+
+  const sentinelDir = copyOut('sk-sentinel');
+  mutate(sentinelDir, (db) => {
+    db.prepare('UPDATE audit_logs SET username = ? WHERE id = 1').run(
+      'sk-fixture-token-0123456789abcdef',
+    );
+  });
+  refreshDbDigest(sentinelDir);
+  const sentinelReport = audit(sentinelDir);
+  assert.equal(sentinelReport.checks.fixture_shapes.hits, 0);
+  assert.equal(sentinelReport.exit_code, EXIT_OK);
+});
+
 test('ai_endpoints 追加未声明键：只输出键集合，不输出值', () => {
   const dir = copyOut('bad-endpoints');
   mutate(dir, (db) => {

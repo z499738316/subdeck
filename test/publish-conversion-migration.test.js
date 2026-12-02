@@ -684,7 +684,7 @@ function assertAiTokensAndModels(r) {
     ([type]) => autoAggregateFor('ai', (id) => id === r.ai[type])[0].row.access_token,
   );
   for (const token of generatedTokens) {
-    assert.match(token, /^[A-Za-z0-9_-]{32}$/, 'AI 自动 token 应为 24 字节 base64url');
+    assert.match(token, /^sk-[A-Za-z0-9]{48}$/, 'AI 自动 token 应为 sk-+48 位 base62');
   }
   assert.equal(new Set(generatedTokens).size, generatedTokens.length, '随机 token 不重复');
   assert.equal(

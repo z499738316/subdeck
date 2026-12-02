@@ -480,6 +480,42 @@ test('访问密钥：query / X-Access-Token / X-Token；错误缺失 404，停�
   expectNotFound(await publicRequest('/raw/file-zzzzzzzz.txt?token=wrong'), '未知 slug 带 token');
 });
 
+test('访问密钥新旧格式：旧 base64url 与自定义 sk- 值均可访问，错误值 404', async () => {
+  const resource = await createResource({
+    name: '公开 raw 新旧 token',
+    kind: 'raw',
+    content: 'legacy-body',
+  });
+  const legacyToken = 'legacy-token_With-url-Safe-123';
+  const legacy = await createAggregate({
+    name: '旧令牌文件聚合',
+    kind: 'file',
+    config: { format: 'raw', resourceIds: [resource.id] },
+    accessToken: legacyToken,
+  });
+  expectPublicOk(
+    await publicRequest(`${legacy.publicPath}?token=${encodeURIComponent(legacyToken)}`),
+    'text/plain',
+    '旧 base64url token',
+  );
+  expectNotFound(await publicRequest(`${legacy.publicPath}?token=wrong`), '旧 token 错误值');
+  assert.equal(legacy.accessToken, legacyToken, '旧值原样保存');
+
+  const skCustom = 'sk-customValue_With-dash123';
+  const custom = await createAggregate({
+    name: '自定义 sk- 文件聚合',
+    kind: 'file',
+    config: { format: 'raw', resourceIds: [resource.id] },
+    accessToken: skCustom,
+  });
+  assert.equal(custom.accessToken, skCustom, '自定义 sk- 值不得被格式强校验拒绝');
+  expectPublicOk(
+    await publicRequest(`${custom.publicPath}?token=${encodeURIComponent(skCustom)}`),
+    'text/plain',
+    '自定义 sk- token',
+  );
+});
+
 test('错误 token/停用/未知路径不返回 301/302/401/403，也没有 ETag/304', async () => {
   const resource = await createResource({ name: '公开 raw 状态', kind: 'raw', content: 'x' });
   const aggregate = await createAggregate({

@@ -16,6 +16,7 @@ import {
   fileFieldErrors,
   fileFormatOf,
   generateAccessToken,
+  generateSkAccessToken,
   isSingleModelResource,
   maskTokenUrl,
   modelDetailText,
@@ -160,7 +161,7 @@ describe('AI 聚合载荷（phase 2）', () => {
 });
 
 describe('新建聚合访问密钥默认', () => {
-  it('所有新建聚合类型默认启用访问密钥并生成密钥', () => {
+  it('所有新建聚合类型默认启用访问密钥并生成 sk- 格式密钥', () => {
     for (const kind of [
       'rules',
       'tvbox',
@@ -173,8 +174,40 @@ describe('新建聚合访问密钥默认', () => {
       const form = createAggregateForm(null, kind);
       expect(form.tokenEnabled, kind).toBe(true);
       expect(form.tokenKind, kind).toBe('set');
-      expect(form.tokenValue.trim().length, kind).toBeGreaterThanOrEqual(6);
+      expect(form.tokenValue, kind).toMatch(/^sk-[A-Za-z0-9]{48}$/);
     }
+  });
+});
+
+describe('统一 sk- 访问密钥生成器', () => {
+  it('固定 51 位：sk- + 48 位 base62，尾部不含 -/_', () => {
+    for (let i = 0; i < 200; i += 1) {
+      const token = generateSkAccessToken();
+      expect(token).toMatch(/^sk-[A-Za-z0-9]{48}$/);
+      expect(token).toHaveLength(51);
+      expect(token.slice(3)).not.toMatch(/[-_]/);
+    }
+  });
+
+  it('200 次生成互不重复', () => {
+    const tokens = new Set(Array.from({ length: 200 }, () => generateSkAccessToken()));
+    expect(tokens.size).toBe(200);
+  });
+
+  it('覆盖 base62 全字符表', () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 200; i += 1) {
+      for (const char of generateSkAccessToken().slice(3)) seen.add(char);
+    }
+    expect([...seen].sort().join('')).toBe(
+      '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz',
+    );
+  });
+
+  it('旧 generateAccessToken 仍为订阅内部标识（sub-）的 URL 安全片段', () => {
+    const segment = generateAccessToken();
+    expect(segment).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(`sub-${segment.slice(0, 16)}`).toMatch(/^sub-[A-Za-z0-9_-]{16}$/);
   });
 });
 
@@ -195,6 +228,7 @@ describe('validateAggregateForm', () => {
     form.tokenKind = 'set';
     form.tokenValue = '123';
     expect(validateAggregateForm(form)).toContain('访问密钥至少需要 6 个字符');
+    // 旧生成器保留给 sub- 内部标识使用，格式不变。
     expect(generateAccessToken()).toMatch(/^[A-Za-z0-9_-]+$/);
   });
 

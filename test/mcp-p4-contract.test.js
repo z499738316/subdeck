@@ -296,7 +296,7 @@ test('公开端点、工具注册表、Profile 与 Token 口径冻结', () => {
   assert.equal(MCP_TOKEN_PREFIX_LENGTH, 12);
   for (let index = 0; index < 5; index += 1) {
     const generated = generateToken();
-    assert.match(generated.plain, /^sdk_[0-9a-f]{8}_[0-9a-f]{48}$/);
+    assert.match(generated.plain, /^sk-[A-Za-z0-9]{48}$/);
     assert.equal(generated.prefix, generated.plain.slice(0, 12));
     assert.equal(generated.hash.length, 64);
   }

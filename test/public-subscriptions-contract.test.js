@@ -749,6 +749,24 @@ async function assertRawFileAggregates() {
   );
   assert.equal(rawToken.text, 'synthetic secret content\n');
 
+  // 自定义 sk- 前缀 token 不被格式强校验拒绝，公开访问语义不变。
+  const SK_CUSTOM = 'sk-customValue_With-dash123';
+  await createFileAggregate({
+    name: '合成自定义 sk- 文件聚合',
+    slug: 'raw-sk-file-agg',
+    kind: 'file',
+    config: { format: 'raw', resourceIds: [fixtures.resources.rawToken.id] },
+    accessToken: SK_CUSTOM,
+  });
+  expectNotFound(await publicGet('/raw/raw-sk-file-agg.txt'), '自定义 sk- 匿名');
+  expectNotFound(await publicGet('/raw/raw-sk-file-agg.txt?token=wrong'), '自定义 sk- 错误');
+  const skOk = expectPublicContent(
+    await publicGet(`/raw/raw-sk-file-agg.txt?token=${encodeURIComponent(SK_CUSTOM)}`),
+    'text/plain',
+    '自定义 sk- 正确',
+  );
+  assert.equal(skOk.text, 'synthetic secret content\n');
+
   const cached = await publicGet('/raw/raw-file-agg.txt', { ifNoneMatch: raw.headers.etag });
   assert.equal(cached.status, 304);
   const head = await publicGet('/raw/raw-file-agg.txt', { method: 'HEAD' });

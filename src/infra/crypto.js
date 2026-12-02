@@ -3,6 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from './paths.js';
 
+// 访问令牌统一格式的唯一实现在 src/shared/token-format.js（scripts 也直接 import）。
+export { generateAccessToken, randomBase62 } from '../shared/token-format.js';
+
 const SECRET_FILE = path.join(DATA_DIR, 'secret.key');
 let cachedSecret = null;
 

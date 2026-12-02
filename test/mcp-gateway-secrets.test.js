@@ -263,8 +263,8 @@ test('token 明文只在创建响应出现一次；列表/审计只见 12 位前
   const created = await createBuiltinToken('s420-lifecycle');
   const plain = created.token;
   assert.equal(created.plaintext, plain, '创建响应 token 与 plaintext 一致');
-  assert.match(plain, /^sdk_[0-9a-f]{8}_[0-9a-f]{48}$/);
-  assert.equal(plain.length, 4 + 8 + 1 + 48);
+  assert.match(plain, /^sk-[A-Za-z0-9]{48}$/);
+  assert.equal(plain.length, 51, 'sk- + 48 位 base62');
   assert.equal(MCP_TOKEN_PREFIX_LENGTH, 12);
   assert.equal(created.item.tokenPrefix, plain.slice(0, 12), '前缀必须是明文前 12 位');
   assert.equal(created.item.tokenPrefix.length, 12);
@@ -293,7 +293,7 @@ test('token 轮换/撤销：previousPrefix、旧明文立即失效、审计只�
   assert.equal(rotated.status, 200, redactSecrets(rotated.text));
   const newPlain = rotated.body.token;
   registerSecret(newPlain, 'ROTATED_TOKEN');
-  assert.match(newPlain, /^sdk_[0-9a-f]{8}_[0-9a-f]{48}$/);
+  assert.match(newPlain, /^sk-[A-Za-z0-9]{48}$/);
   assert.notEqual(newPlain, plain, '轮换必须换新明文');
   assert.equal(rotated.body.previousPrefix, plain.slice(0, 12), '轮换响应带旧前缀');
   assert.equal(rotated.body.item.tokenPrefix, newPlain.slice(0, 12));
@@ -341,7 +341,7 @@ test('authenticateMcpRequest（模块级）：过期 token 区分 token_expired�
 
   // 前缀一致性复核：同哈希不同前缀（构造不出同哈希异前缀的真实 token，用 DB 改前缀模拟）。
   db.prepare('UPDATE mcp_tokens SET expires_at = NULL, token_prefix = ? WHERE id = ?').run(
-    'sdk_tampered!',
+    'sk-tampered0',
     created.item.id,
   );
   const tampered = authenticateMcpRequest({

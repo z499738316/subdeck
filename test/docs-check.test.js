@@ -176,6 +176,8 @@ test('负向 6：agent 缺少 AGENTS.md / docs/README.md 必读引用', () => {
 
 for (const [label, value] of [
   ['sdk_ token', 'sdk_1234abcd_0123456789abcdef0123456789abcdef'],
+  // 运行时构造，避免测试源码出现完整令牌字面量。
+  ['新格式 sk- token', 'sk-' + 'A'.repeat(48)],
   ['Google AIza key', 'AIzaSyA1234567890abcdefghijklmnopqrstu'],
   [
     'JWT',

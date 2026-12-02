@@ -40,7 +40,7 @@ test('Profile 与工具统计：26 总工具 / 22 可暴露 / 12 只读 / 21 可
   const profiles = mcpServer.listMcpProfiles();
   assert.deepEqual(
     profiles.map((item) => item.key),
-    ['readonly', 'builder', 'full', 'admin']
+    ['readonly', 'builder', 'full', 'admin'],
   );
   assert.ok(profiles.every((item) => item.available === true));
 
@@ -51,7 +51,7 @@ test('Profile 与工具统计：26 总工具 / 22 可暴露 / 12 只读 / 21 可
   assert.equal(config.availableToolCount, 21);
   assert.deepEqual(
     config.categories.map((item) => item.id),
-    ['resource', 'content', 'check', 'subscription', 'ai', 'system', 'admin']
+    ['resource', 'content', 'check', 'subscription', 'ai', 'system', 'admin'],
   );
   assert.equal(config.categories.find((item) => item.id === 'admin').triState, 'off');
   assert.ok(config.tools.every((tool) => tool.settingsHash !== undefined));
@@ -62,9 +62,15 @@ test('Profile 与工具统计：26 总工具 / 22 可暴露 / 12 只读 / 21 可
   const full = mcpServer.getEffectiveTools({ profile: 'full' });
   assert.equal(full.length, 21);
   assert.ok(full.every((tool) => tool.mcpExposed && tool.risk !== 'write'));
-  assert.equal(full.some((tool) => tool.name.startsWith('propose_')), false);
+  assert.equal(
+    full.some((tool) => tool.name.startsWith('propose_')),
+    false,
+  );
   // 未配置搜索 Provider：web_search 不在可用列表，配置行给出原因。
-  assert.equal(full.some((tool) => tool.name === 'web_search'), false);
+  assert.equal(
+    full.some((tool) => tool.name === 'web_search'),
+    false,
+  );
   const searchRow = config.tools.find((tool) => tool.name === 'web_search');
   assert.equal(searchRow.available, false);
   assert.match(searchRow.unavailableReason, /未配置搜索 Provider/);
@@ -83,7 +89,7 @@ test('两级开关：分类关闭覆盖工具开，重新打开恢复工具状�
   assert.equal(config.categories.find((item) => item.id === 'resource').triState, 'off');
   assert.equal(
     mcpServer.getEffectiveTools({ profile: 'full' }).some((tool) => tool.name === 'list_resources'),
-    false
+    false,
   );
 
   mcpServer.updateMcpToolPrefs({ categories: { resource: true } });
@@ -93,12 +99,9 @@ test('两级开关：分类关闭覆盖工具开，重新打开恢复工具状�
 
   assert.throws(
     () => mcpServer.updateMcpToolPrefs({ tools: { propose_create_resource: false } }),
-    /未知工具/
+    /未知工具/,
   );
-  assert.throws(
-    () => mcpServer.updateMcpToolPrefs({ tools: { not_exists: false } }),
-    /未知工具/
-  );
+  assert.throws(() => mcpServer.updateMcpToolPrefs({ tools: { not_exists: false } }), /未知工具/);
 
   const reset = mcpServer.resetMcpToolPrefs();
   assert.equal(reset.effectiveCount, mcpServer.getEffectiveTools({ profile: 'full' }).length);
@@ -142,14 +145,14 @@ test('内置虚拟服务：id=0、builtin/locked、slug=subdeck、可直接启�
   assert.equal(item.readonlyToolCount, 12);
   assert.equal(item.availableToolCount, 21);
   assert.equal(item.status, 'enabled');
-  assert.equal(db.prepare("SELECT COUNT(*) AS c FROM mcp_servers WHERE id = 0").get().c, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS c FROM mcp_servers WHERE id = 0').get().c, 0);
 
   mcpServer.setMcpBuiltinEnabled(false);
   assert.equal(mcpServer.getMcpBuiltinEnabled(), false);
   assert.equal(mcpServer.builtinMcpServerItem().status, 'disabled');
   assert.equal(
     db.prepare("SELECT value FROM settings WHERE key = 'mcp_builtin_enabled'").get().value,
-    '0'
+    '0',
   );
   mcpServer.setMcpBuiltinEnabled(true);
   assert.equal(mcpServer.getMcpBuiltinEnabled(), true);
@@ -164,9 +167,9 @@ function bearer(token) {
 test('Token 只存哈希：明文仅创建/轮换返回，列表不含明文或哈希；端点绑定不可变', () => {
   const created = tokens.createMcpToken(
     { name: '内置只读', profile: 'readonly', expiresInDays: 90, toolScope: ['list_resources'] },
-    { endpointType: 'resource', endpointId: 0 }
+    { endpointType: 'resource', endpointId: 0 },
   );
-  assert.match(created.token, /^sdk_[0-9a-f]{8}_[0-9a-f]{48}$/);
+  assert.match(created.token, /^sk-[A-Za-z0-9]{48}$/);
   assert.equal(created.item.tokenPrefix, created.token.slice(0, 12));
   assert.equal(created.item.endpointType, 'resource');
   assert.equal(created.item.endpointId, 0);
@@ -188,16 +191,16 @@ test('Token 只存哈希：明文仅创建/轮换返回，列表不含明文或�
   assert.equal(tokens.authenticateMcpRequest({ headers: {} }).ok, false);
   assert.equal(
     tokens.authenticateMcpRequest({ headers: { authorization: `Token ${created.token}` } }).ok,
-    false
+    false,
   );
   assert.equal(
     tokens.authenticateMcpRequest({ headers: { authorization: `Bearer ${created.token}x` } }).ok,
-    false
+    false,
   );
 
   const other = tokens.createMcpToken(
     { name: '聚合', profile: 'full', permanent: true },
-    { endpointType: 'aggregation', endpointId: 3 }
+    { endpointType: 'aggregation', endpointId: 3 },
   );
   assert.equal(other.item.endpointType, 'aggregation');
   assert.equal(other.item.endpointId, 3);
@@ -211,7 +214,7 @@ test('Token 只存哈希：明文仅创建/轮换返回，列表不含明文或�
 test('Token 轮换/撤销/过期：旧明文立即失效，撤销端点 Token 可批量', () => {
   const created = tokens.createMcpToken(
     { name: '轮换', profile: 'full', permanent: true },
-    { endpointType: 'resource', endpointId: 0 }
+    { endpointType: 'resource', endpointId: 0 },
   );
   const rotated = tokens.rotateMcpToken(created.item.id);
   assert.notEqual(rotated.token, created.token);
@@ -225,25 +228,28 @@ test('Token 轮换/撤销/过期：旧明文立即失效，撤销端点 Token �
 
   const short = tokens.createMcpToken(
     { name: '过期', profile: 'readonly', expiresInDays: 1 },
-    { endpointType: 'resource', endpointId: 0 }
+    { endpointType: 'resource', endpointId: 0 },
   );
   db.prepare('UPDATE mcp_tokens SET expires_at = ? WHERE id = ?').run(
     new Date(Date.now() - 60_000).toISOString(),
-    short.item.id
+    short.item.id,
   );
   assert.equal(tokens.authenticateMcpRequest(bearer(short.token)).ok, false);
   assert.equal(tokens.listMcpTokens().find((item) => item.id === short.item.id).status, 'expired');
 
   const one = tokens.createMcpToken(
     { name: '批量 1' },
-    { endpointType: 'resource', endpointId: 77 }
+    { endpointType: 'resource', endpointId: 77 },
   );
   const two = tokens.createMcpToken(
     { name: '批量 2' },
-    { endpointType: 'resource', endpointId: 77 }
+    { endpointType: 'resource', endpointId: 77 },
   );
   const ids = tokens.revokeEndpointTokens('resource', 77);
-  assert.deepEqual(ids.sort((a, b) => a - b), [one.item.id, two.item.id].sort((a, b) => a - b));
+  assert.deepEqual(
+    ids.sort((a, b) => a - b),
+    [one.item.id, two.item.id].sort((a, b) => a - b),
+  );
   assert.equal(tokens.authenticateMcpRequest(bearer(one.token)).ok, false);
   assert.equal(tokens.authenticateMcpRequest(bearer(two.token)).ok, false);
 });
@@ -251,29 +257,16 @@ test('Token 轮换/撤销/过期：旧明文立即失效，撤销端点 Token �
 test('Token 参数校验：名称/限流/有效期/端点类型/Profile 非法均拒绝', () => {
   const endpoint = { endpointType: 'resource', endpointId: 0 };
   assert.throws(() => tokens.createMcpToken({ name: ' ' }, endpoint), /名称不能为空/);
-  assert.throws(
-    () => tokens.createMcpToken({ name: 'x', rateLimit: 0 }, endpoint),
-    /每分钟限流/
-  );
-  assert.throws(
-    () => tokens.createMcpToken({ name: 'x', rateLimit: 601 }, endpoint),
-    /每分钟限流/
-  );
-  assert.throws(
-    () => tokens.createMcpToken({ name: 'x', expiresInDays: 0 }, endpoint),
-    /有效期/
-  );
+  assert.throws(() => tokens.createMcpToken({ name: 'x', rateLimit: 0 }, endpoint), /每分钟限流/);
+  assert.throws(() => tokens.createMcpToken({ name: 'x', rateLimit: 601 }, endpoint), /每分钟限流/);
+  assert.throws(() => tokens.createMcpToken({ name: 'x', expiresInDays: 0 }, endpoint), /有效期/);
   assert.throws(
     () => tokens.createMcpToken({ name: 'x', profile: 'unknown' }, endpoint),
-    /未知 Profile/
+    /未知 Profile/,
   );
   assert.throws(
-    () =>
-      tokens.createMcpToken(
-        { name: 'x' },
-        { endpointType: 'unknown', endpointId: 0 }
-      ),
-    /端点类型/
+    () => tokens.createMcpToken({ name: 'x' }, { endpointType: 'unknown', endpointId: 0 }),
+    /端点类型/,
   );
   assert.equal(tokens.normalizeMcpRateLimit(1), 1);
   assert.equal(tokens.normalizeMcpRateLimit(600), 600);
@@ -288,11 +281,11 @@ test('Token 参数校验：名称/限流/有效期/端点类型/Profile 非法�
       err.status === 400 &&
       err.extra?.code === 'invalid_tool_scope' &&
       err.extra?.field === 'toolScope',
-    '空白数组不得静默退化为全部已启用'
+    '空白数组不得静默退化为全部已启用',
   );
   assert.throws(
     () => tokens.normalizeToolScope(['a', 1]),
-    (err) => err.status === 400 && err.extra?.code === 'invalid_tool_scope'
+    (err) => err.status === 400 && err.extra?.code === 'invalid_tool_scope',
   );
 });
 
@@ -321,7 +314,7 @@ test('公开地址优先级：配置 > 可信代理头 > 请求 Host/TLS > 相�
       configured: 'https://subdeck.example.com/base/',
       ...TRUSTED,
       proxyToken: 'test-proxy-secret',
-    }
+    },
   );
   assert.equal(configured.baseUrl, 'https://subdeck.example.com/base');
   assert.equal(configured.urlSource, 'configured');
@@ -332,7 +325,7 @@ test('公开地址优先级：配置 > 可信代理头 > 请求 Host/TLS > 相�
   // 没有可信代理标记时伪造头无效，回退请求 Host。
   const forged = publicUrl.resolvePublicUrl(
     reqWith({ 'x-forwarded-proto': 'https', 'x-forwarded-host': 'evil.example' }),
-    { configured: '', trustProxy: true, proxySecret: 'test-proxy-secret' }
+    { configured: '', trustProxy: true, proxySecret: 'test-proxy-secret' },
   );
   assert.equal(forged.urlSource, 'request');
   assert.equal(forged.baseUrl, 'http://127.0.0.1:8787');
@@ -344,7 +337,7 @@ test('公开地址优先级：配置 > 可信代理头 > 请求 Host/TLS > 相�
       'x-forwarded-host': 'evil.example',
       'x-subdeck-proxy-token': 'guessed',
     }),
-    { configured: '', trustProxy: true, proxySecret: 'test-proxy-secret' }
+    { configured: '', trustProxy: true, proxySecret: 'test-proxy-secret' },
   );
   assert.equal(wrongSecret.baseUrl, 'http://127.0.0.1:8787');
 
@@ -356,15 +349,17 @@ test('公开地址优先级：配置 > 可信代理头 > 请求 Host/TLS > 相�
       'x-forwarded-prefix': '/deck',
       'x-subdeck-proxy-token': 'test-proxy-secret',
     }),
-    { configured: '', ...TRUSTED, proxyToken: 'test-proxy-secret' }
+    { configured: '', ...TRUSTED, proxyToken: 'test-proxy-secret' },
   );
   assert.equal(trusted.urlSource, 'request');
   assert.equal(trusted.baseUrl, 'https://subdeck.example.com/deck');
 
   // TLS 直连。
-  const tls = publicUrl.resolvePublicUrl(reqWith({}, { encrypted: true, host: 'deck.local:443' }), {});
+  const tls = publicUrl.resolvePublicUrl(
+    reqWith({}, { encrypted: true, host: 'deck.local:443' }),
+    {},
+  );
   assert.equal(tls.baseUrl, 'https://deck.local:443');
-
   // 无 Host / 非法 Host → 相对路径。
   const relative = publicUrl.resolvePublicUrl({ headers: {}, socket: {} }, {});
   assert.equal(relative.baseUrl, '');
@@ -378,7 +373,7 @@ test('公开地址校验：拒绝 query/hash/userinfo/控制字符，允许路�
   assert.equal(publicUrl.normalizePublicBaseUrl('https://example.com/'), 'https://example.com');
   assert.equal(
     publicUrl.normalizePublicBaseUrl('http://[::1]:8787/base/'),
-    'http://[::1]:8787/base'
+    'http://[::1]:8787/base',
   );
   for (const value of [
     'ftp://example.com',
@@ -395,7 +390,10 @@ test('公开地址校验：拒绝 query/hash/userinfo/控制字符，允许路�
   assert.equal(publicUrl.isValidHost('[::1]:8787'), true);
   assert.equal(publicUrl.isValidHost('bad host'), false);
   assert.equal(publicUrl.isValidHost('evil.example/path'), false);
-  assert.equal(publicUrl.buildPublicUrl('https://example.com/base', '/mcp'), 'https://example.com/base/mcp');
+  assert.equal(
+    publicUrl.buildPublicUrl('https://example.com/base', '/mcp'),
+    'https://example.com/base/mcp',
+  );
   assert.equal(publicUrl.buildPublicUrl('', '/mcp'), '/mcp');
 });
 
@@ -484,8 +482,5 @@ test('限流常量与清理：IP 120 / 端点 300 / Token 默认 60（1–600）
   assert.equal(tokens.MCP_TOKEN_RATE_MAX, 600);
   assert.equal(gateway.MCP_BODY_LIMIT, 1024 * 1024);
   // hashToken 是稳定 SHA-256，不依赖随机盐。
-  assert.equal(
-    tokens.hashToken('abc'),
-    crypto.createHash('sha256').update('abc').digest('hex')
-  );
+  assert.equal(tokens.hashToken('abc'), crypto.createHash('sha256').update('abc').digest('hex'));
 });

@@ -156,7 +156,7 @@ async function createFixtureObjects() {
   });
   expectStatus(token, 201, '副本创建资源 Token');
   resourceToken = token.body.plaintext;
-  assert.match(resourceToken, /^sdk_[0-9a-f]{8}_[0-9a-f]{48}$/);
+  assert.match(resourceToken, /^sk-[A-Za-z0-9]{48}$/);
 }
 
 async function cleanupFixtureObjects() {

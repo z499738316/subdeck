@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-01
+updated: 2026-12-02
 canonical_for: ["test-data-fixture"]
 supersedes: []
 ---
@@ -79,7 +79,7 @@ node tools/fixture-snapshot.mjs \
   - 非纯字母子串 token 最短 4 字符；整值精确命中仍保留 3 字符下限。JSON 键名不再进入 token 集合。
   - 节假日抓取的固定公开 host（`cdn.jsdelivr.net` 等）视为公开值，不进入等值 token；私有 host 仍由 `sanitizeHost` 映射。
   - 命中数同时写入 `manifest.scan.sensitive_equality_hits` 与 `manifest.masking.sensitive_equality_hits`；非 0 时生成失败（退出码 3），错误信息只含表/列/计数，不打印原值。测试输入里的 `example.test`/`*.example.test`、TEST-NET、`2001:db8::/32` 是合成标记，不是真实主机。
-- `mcp_tokens.token_prefix` 只保留 `sdk_<8hex>` 掩码形式；这是允许的，因为扫描只把完整 `sdk_<8hex>_<16+hex>` 视为明文 token。`holiday_cache.etag`、`mcp_tokens.token_prefix` 不走 32+ hex 判定，其余 hash 列按 `HASH_COLUMNS` 豁免。
+- `mcp_tokens.token_prefix` 只保留 `sdk_<8hex>` 掩码形式（夹具生成值，与真实令牌格式解耦）；扫描同时识别新格式 `sk-` + 48 位字母数字的真实值和旧格式完整 `sdk_<8hex>_<16+hex>`；仅精确哨兵 `sk-fixture-token-<16hex>` 不误报，完整真实值仍命中。`holiday_cache.etag`、`mcp_tokens.token_prefix` 不走 32+ hex 判定，其余 hash 列按 `HASH_COLUMNS` 豁免。
 - 真值精确相等检查按源敏感 token 集合比对；`settings` 按 key 处理，节假日抓取失败 host 的固定公开白名单（`cdn.jsdelivr.net` 等）允许保留且不作为源 token。
 - 大版本 payload 超过 2 MiB 时无法等长构造，按 `C` 清空并在 manifest `allowed_clears` 计数；这是唯一允许的清理类别之一，行数永远不删。
 

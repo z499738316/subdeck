@@ -140,7 +140,7 @@ export function ex(kind, extra = {}) {
 }
 
 const SLUG_SUFFIX = /^(.+)-([a-z0-9]{8})$/;
-const TOKEN_SHAPE = /^[A-Za-z0-9_-]{32}$/;
+const TOKEN_SHAPE = /^sk-[A-Za-z0-9]{48}$/;
 
 function slugSubmitted(input = {}) {
   return input.slug !== undefined && input.slug !== null && String(input.slug).trim() !== '';

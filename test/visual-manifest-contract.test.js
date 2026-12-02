@@ -16,6 +16,13 @@ import test from 'node:test';
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const visualDir = path.join(repoRoot, '.claude/pipeline/visual');
 const manifestPath = path.join(visualDir, 'manifest.json');
+// 新 sk- 令牌（51 字符）同样不得进入 manifest；非锚定匹配完整 48 位字母数字。
+const FORBIDDEN_MANIFEST_PATTERNS = [
+  /\?token=/u,
+  /sdk_[0-9a-f]{8}_[0-9a-f]{48}/u,
+  /sk-[A-Za-z0-9]{48}/u,
+  /token=[A-Za-z0-9_-]{8,}/u,
+];
 
 function listPngs(dir) {
   if (!fs.existsSync(dir)) return [];
@@ -55,11 +62,20 @@ test('视觉 manifest：元数据、sha256、掩码与无 token 结构', (t) => 
   }
 
   const serialized = JSON.stringify(manifest);
-  for (const pattern of [
-    /\?token=/u,
-    /sdk_[0-9a-f]{8}_[0-9a-f]{48}/u,
-    /token=[A-Za-z0-9_-]{8,}/u,
-  ]) {
+  for (const pattern of FORBIDDEN_MANIFEST_PATTERNS) {
     assert.doesNotMatch(serialized, pattern, 'manifest 不得包含 token/受保护 URL');
+  }
+});
+
+test('视觉 manifest：完整新格式 sk- 令牌被禁止模式拒绝（运行时构造）', () => {
+  const token = 'sk-' + 'A'.repeat(48);
+  const serialized = JSON.stringify({ note: token });
+  assert.ok(
+    FORBIDDEN_MANIFEST_PATTERNS.some((pattern) => pattern.test(serialized)),
+    '完整新格式令牌必须命中禁止模式',
+  );
+  const placeholder = JSON.stringify({ note: 'sk-…' });
+  for (const pattern of FORBIDDEN_MANIFEST_PATTERNS) {
+    assert.doesNotMatch(placeholder, pattern, '占位符不应命中');
   }
 });

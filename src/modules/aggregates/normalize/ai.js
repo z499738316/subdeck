@@ -9,7 +9,7 @@
  * - 旧聚合零目标 → `请至少添加一个目标`，需人工添加。
  * 资源对象只在局部读取 name / kind / enabled / ai.auth / ai.hasKey，不进入返回值。
  */
-import { randomToken } from '../../../infra/crypto.js';
+import { generateAccessToken } from '../../../infra/crypto.js';
 import { findResourceById } from '../../../db.js';
 import { normalizeAiBudget } from '../../../shared/ai/budget-config.js';
 import {
@@ -203,7 +203,7 @@ export function normalizeAi(input, existing, ctx) {
   };
   // 访问密钥与上游 API Key 分开；AI 聚合必须鉴权，未填写时自动生成。
   if (!ctx.accessToken) {
-    ctx.accessToken = randomToken(24);
+    ctx.accessToken = generateAccessToken();
     warnings.push('AI 聚合必须启用访问密钥，已自动生成');
   }
 }

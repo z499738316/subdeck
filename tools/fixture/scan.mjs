@@ -68,6 +68,9 @@ const UA_ANY_RE = new RegExp(UA_SIGNATURES.map((item) => escapeRegex(item)).join
 const PRODUCTION_DOMAIN_RE = /subdeck\.gow\.cc|(?:^|[^a-z0-9-])gow\.cc/i;
 const V1_RE = /\bv1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g;
 const LONG_HEX_TOKEN_RE = /[A-Za-z0-9_.:-]+/g;
+// 精确 sk- 夹具哨兵：只豁免完整固定形状；15 位 hex、追加字符、`sk-fixture-<16hex>`
+// 宽形状与非夹具真实 sk- 值仍按原 16+ 阈值统计。
+const EXACT_SK_SENTINEL_RE = /\bsk-fixture-token-[0-9a-f]{16}\b/g;
 
 function escapeRegex(text) {
   return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -613,7 +616,11 @@ export function scanTextValues(text, scan, { skipLongHex = false, structured = t
   if (!value) return;
   if (value.includes('scrypt$')) scan.scrypt += (value.match(/scrypt\$/g) || []).length;
   if (/bearer/i.test(value) && /Bearer\s+[A-Za-z0-9._~+/=-]{8,}/i.test(value)) scan.bearer += 1;
-  if (value.includes('sk-') && /\bsk-[A-Za-z0-9_-]{16,}/.test(value)) scan.token += 1;
+  // 只从 sk- 计数中剔除精确夹具哨兵；其它 sk- 形状与旧 sdk_ 规则保持原阈值。
+  const skScanValue = value.replace(EXACT_SK_SENTINEL_RE, '');
+  if (skScanValue.includes('sk-') && /\bsk-[A-Za-z0-9_-]{16,}/.test(skScanValue)) {
+    scan.token += 1;
+  }
   if (value.includes('sdk_') && /\bsdk_[0-9a-f]{8}_[0-9a-f]{16,}/.test(value)) scan.token += 1;
   if (value.length >= 36 && value.includes('-')) scan.uuid += (value.match(UUID_RE) || []).length;
   if (value.includes('#') || value.includes('<!--')) scanComments(value, scan);

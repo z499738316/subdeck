@@ -22,7 +22,8 @@ import {
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const mockScript = path.join(root, 'test', 'fixtures', 'mcp-mock-http.mjs');
 const suffix = crypto.randomBytes(3).toString('hex');
-const TOKEN_RE = /sdk_[0-9a-f]{8}_[0-9a-f]{48}/;
+const TOKEN_RE = /sk-[A-Za-z0-9]{48}/;
+const TOKEN_ANCHORED = /^sk-[A-Za-z0-9]{48}$/;
 const CONFIG_SECRET = `p4-config-secret-${suffix}`;
 const HEADER_SECRET = `Bearer p4-header-secret-${suffix}`;
 
@@ -395,7 +396,7 @@ test('#17 POST /api/mcp/servers/:id/tokens：401 + 201 明文一次 + 400/404 + 
   });
   expectJson(unauth, 401, 'create server token 未登录');
   const ok = await createToken(`/api/mcp/servers/${ids.resource}/tokens`, 'p4-route17');
-  assert.match(ok.plaintext, TOKEN_RE);
+  assert.match(ok.plaintext, TOKEN_ANCHORED);
   assert.equal(ok.token, ok.plaintext);
   const invalidName = await call(`/api/mcp/servers/${ids.resource}/tokens`, {
     method: 'POST',
@@ -591,7 +592,7 @@ test('#27 POST /api/mcp/aggregations/:id/tokens：401 + 201 + 400/404 + 审计',
   });
   expectJson(unauth, 401, 'create agg token 未登录');
   const ok = await createToken(`/api/mcp/aggregations/${ids.aggregation}/tokens`, 'p4-route27');
-  assert.match(ok.plaintext, TOKEN_RE);
+  assert.match(ok.plaintext, TOKEN_ANCHORED);
   const invalidProfile = await call(`/api/mcp/aggregations/${ids.aggregation}/tokens`, {
     method: 'POST',
     body: { name: 'bad', profile: 'root' },
@@ -802,7 +803,7 @@ test('#40 GET /api/mcp/tokens：401 + 200 仅前缀 + 不审计', async () => {
   assert.equal(ok.body.endpointId, 0);
   for (const item of ok.body.items) {
     assert.equal(item.tokenPrefix.length, 12);
-    assert.equal(item.tokenPrefix.startsWith('sdk_'), true);
+    assert.match(item.tokenPrefix, /^sk-[A-Za-z0-9]{9}$/);
   }
 });
 
@@ -810,7 +811,7 @@ test('#41 POST /api/mcp/tokens：401 + 201 明文一次 + 400 + 审计', async (
   const unauth = await call('/api/mcp/tokens', { method: 'POST', body: {}, auth: false });
   expectJson(unauth, 401, 'create token 未登录');
   const ok = await createToken('/api/mcp/tokens', `p4-route41-${suffix}`);
-  assert.match(ok.plaintext, TOKEN_RE);
+  assert.match(ok.plaintext, TOKEN_ANCHORED);
   assert.equal(ok.item.tokenPrefix, ok.plaintext.slice(0, 12));
   const invalidName = await call('/api/mcp/tokens', { method: 'POST', body: { name: '' } });
   expectError(invalidName, 400, 'invalid_name', '全局 token 空名');
@@ -853,7 +854,7 @@ test('#44 POST /api/mcp/tokens/:id/rotate：401 + 200 明文一次 + 400/404 + �
   expectJson(unauth, 401, 'rotate 未登录');
   const ok = await call(pathName, { method: 'POST' });
   expectJson(ok, 200, 'rotate');
-  assert.match(ok.body.plaintext, TOKEN_RE);
+  assert.match(ok.body.plaintext, TOKEN_ANCHORED);
   assert.equal(ok.body.previousPrefix.length, 12);
   const revoke = await call(`/api/mcp/tokens/${token.item.id}/revoke`, { method: 'POST' });
   expectJson(revoke, 200, 'revoke for rotate');
@@ -933,5 +934,5 @@ test('全局掩码：所有响应与审计详情不含 Token 明文/hash/env/hea
 test('请求失败消息不包含真实 slug/token', () => {
   const message = requestFailureMessage('GET', new Error('boom'));
   assert.equal(message.includes('p4-'), false);
-  assert.equal(message.includes('sdk_'), false);
+  assert.equal(message.includes('sk-'), false);
 });

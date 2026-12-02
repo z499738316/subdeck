@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-14
+updated: 2026-12-02
 canonical_for: ["ai-assistant-mcp"]
 supersedes: []
 ---
@@ -110,12 +110,14 @@ supersedes: []
 | 维度 | 网页 AI 助手 | 内置 MCP |
 | --- | --- | --- |
 | 入口 | `POST /api/ai/chat`（管理 API） | `POST/GET /mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` |
-| 认证 | 登录 session：`cd_session` Cookie（`HttpOnly` / `SameSite=Lax`，`src/modules/auth/session.js`） | 仅 `Authorization: Bearer sdk_…`；拒绝 Cookie / 查询参数（`src/mcp-tokens.js` 的 `authenticateMcpRequest`） |
-| 凭据形态 | 管理员登录会话，不暴露给模型 | `sdk_<8hex>_<48hex>`，只存 SHA-256 哈希 + 12 位前缀，明文仅在创建 / 轮换响应出现一次 |
+| 认证 | 登录 session：`cd_session` Cookie（`HttpOnly` / `SameSite=Lax`，`src/modules/auth/session.js`） | 仅 `Authorization: Bearer sk-…`；拒绝 Cookie / 查询参数（`src/mcp-tokens.js` 的 `authenticateMcpRequest`） |
+| 凭据形态 | 管理员登录会话，不暴露给模型 | `sk-` + 48 位 base62（共 51 字符），只存 SHA-256 哈希 + 12 位前缀，明文仅在创建 / 轮换响应出现一次；旧 `sdk_<8hex>_<48hex>` Token 继续有效 |
 | 绑定 | 无端点绑定；一次登录可访问全部管理 API | Token 的 `endpoint_type + endpoint_id` 在生命周期内不可变，必须与 `/mcp/s/<slug>`（resource）或 `/mcp/g/<slug>`（aggregation）匹配，否则 403 `token_endpoint_mismatch` |
 | Scope / Profile | 管理员权限，由路由与 handler 自行限制 | 当前 scope 创建时固定写入 `'read'`；Profile 固定 `readonly` / `builder` / `full` / `admin`，均无写能力；`toolScope` 可进一步限定工具名单。目标（§3.3）：增加显式 `write` scope 与可写 Profile，默认仍只读 |
 | 限流 | 由管理 API 自身的登录 / 请求策略约束，不按 MCP Token 计 | 四维限流：每 IP 120/分钟、每端点 300/分钟、每 Token **默认 60/分钟，可配 1–600**、普通工具 60/分钟、联网工具 30/分钟；超限 429 + `Retry-After` |
 | 审计 | `ai.chat` 记录任务类型、目标资源等摘要 | `mcp.call` / `mcp.denied` / `mcp.rate_limited` 等，记录端点、Token、工具、参数摘要、结果、耗时；不写 Token 明文 / 哈希 / 完整参数 |
+
+Subdeck 生成的 `sk-` 令牌用于访问 Subdeck 自身（MCP 端点 / 公开链接），不是上游模型服务商 API Key，不要混用。
 
 限流常量与校验：
 

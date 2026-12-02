@@ -168,14 +168,14 @@ test('访问密钥矩阵：6 类 × 输入 × existing（K 系列）', () => {
   assert.equal(count, 6 * 5 * 3);
 });
 
-test('自动生成的访问密钥为 randomToken(24) 形状且互不相同', () => {
+test('自动生成的访问密钥为 sk-+48 位 base62 形状且互不相同', () => {
   const tokens = [];
   for (const item of RESULTS.values()) {
     if (item.result.value.accessToken === '<token>') tokens.push(item.rawResult.value.accessToken);
   }
   assert.ok(tokens.length >= 20);
   assert.equal(new Set(tokens).size, tokens.length);
-  for (const token of tokens) assert.match(token, /^[A-Za-z0-9_-]{32}$/);
+  for (const token of tokens) assert.match(token, /^sk-[A-Za-z0-9]{48}$/);
 });
 
 test('AI 结果只含约定字段，不带出上游 key / baseUrl / 资源 token', () => {
