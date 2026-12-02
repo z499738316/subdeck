@@ -725,7 +725,7 @@ test('O3 substore 格式：1440 打开「订阅链接」对话框（390 由 r6 s
     await expect(dialog).toBeVisible();
     const section = dialog.locator('section[aria-labelledby="aggregate-content-cache-title"]');
     await expect(section).toBeVisible();
-    await expect(section.getByRole('heading', { name: '内容快照' })).toBeVisible();
+    await expect(section.getByRole('heading', { name: '内容快照', exact: true })).toBeVisible();
     await expect(section.getByText('暂无内容快照')).toBeVisible();
     await expect(section.getByRole('button', { name: '清除内容快照' })).toHaveAttribute(
       'aria-disabled',
