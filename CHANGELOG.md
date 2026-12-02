@@ -12,6 +12,22 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
+### 2.7.4（2026-12-02）
+
+技术债批 + 令牌格式统一：MCP Token 与聚合/订阅访问令牌的新生成值统一为 `sk-` + 48 位 base62（旧值继续有效）；通知 webhook 跟随 301/302/303 时由 POST+body 改为 GET 无 body（307/308 保持 POST+body）。其余为依赖、测试卫生与门禁整理，无新增功能、无 schema 变更、无公开 API 路径/字段变更、无新增运行时依赖。
+
+- **令牌格式统一**：MCP Token、聚合/订阅访问令牌的新生成值统一为 `sk-` + 48 位 base62（总长 51；MCP Token 前缀保持 12 位）；前端生成、后端自动生成、迁移脚本与 publish-conversion 生成分支统一。旧 `sdk_` MCP Token 与旧 base64url 访问令牌继续有效（鉴权不解析格式）；轮换只影响被轮换的 Token 自身。
+- **通知 webhook 重定向**：跟随 301/302/303 时下一跳改为 GET、无 body，并移除 body 与签名相关头；307/308 保持 POST 与 body。逐跳 SSRF 校验与跨源鉴权头剥离不变。
+- **fixture 自检 flake 修复**：V1 密文整值只做密文分类（保留 `v1_total`），跳过文本与等值规则，消除随机误报；不可解密/明文非哨兵仍命中，扫描器版本不变（测试基础设施，无产品行为）。
+- **技术债清理**：dev 传递依赖 `cross-spawn` 7.0.6 → 7.1.2（`npm audit` 两口径 0）；4 个测试临时目录用完即清且失败不掩盖结论；infra 运行期 `console` 统一改为注入式 logger（结构化 stdout，`banners.js` 为唯一允许清单）。
+- **门禁口径（非产品行为）**：`disable-comments` 扩到 `src/` 与 `web/src/` 并保护 `jsx-a11y`，修复规则名引号/多短横理由旁路；`check-size` 将 `test/**/*.mjs` 归入 test 规模分类；`complexity`/`max-params`/`react-refresh` 归零；`docs/tech-debt.md` 漂移修正与销项登记。
+- **不兼容变更（旧 → 新）**：
+  1. MCP Token 新生成值：`sdk_<8hex>_<48hex>` → `sk-` + 48 位 base62（总长 51，前缀 12 位）；旧值继续有效，轮换只影响自身。
+  2. 聚合/订阅访问令牌新生成值：base64url → `sk-` + 48 位 base62；旧值继续有效，重新生成/轮换后旧值仅对该聚合/订阅失效。
+  3. 通知 webhook 跟随 301/302/303：POST+body → GET 无 body；307/308 保持 POST+body。
+  4. 内部（非公开契约）：`web/src` 的 `jsx-a11y` 禁用注释仅允许 3 类例外（`media-has-caption`、`no-autofocus`、`no-noninteractive-tabindex`）；`test/**/*.mjs` 规模分类改为 test；infra 运行期日志由 console 改 logger（结构化 stdout，日志检索口径变化）。
+- **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.js` 兜底、README 统一为 2.7.4；`/health` 返回 `{"status":"ok","version":"2.7.4"}`，MCP `serverInfo.version` 同步。
+
 ### 2.7.3（2026-12-02）
 
 测试稳定性修复：消除两处测试误报，无产品行为、接口、数据与配置变更，镜像运行行为与 2.7.2 一致。
