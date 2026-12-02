@@ -8,7 +8,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { IconPod, iconPodKindFor } from './icon-pod';
+import { IconPod } from './icon-pod';
+import { iconPodKindFor } from './icon-pod-model';
 
 export interface TypePickerItem {
   key: string;

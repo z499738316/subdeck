@@ -27,7 +27,7 @@ import {
   type AiTargetForm,
 } from './aggregate-model';
 import { aggregateHasStoredToken } from './aggregate-token';
-import { endOfLocalDay, localDateValue } from './aggregate-expiry';
+import { endOfLocalDay, localDateValue } from './aggregate-expiry-model';
 
 afterEach(() => {
   secretVault.clear();

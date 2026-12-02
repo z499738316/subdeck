@@ -10,12 +10,6 @@ const RESOURCE_KIND_LABELS: Record<string, string> = {
   ai_model: 'AI 模型',
 };
 
-export const RULE_TYPE_LABELS: Record<string, string> = {
-  proxy: '代理规则',
-  replace: '书源净化',
-  toc: '书源目录',
-};
-
 const AGGREGATE_KIND_LABELS: Record<string, string> = {
   substore: '代理订阅',
   rules: '规则',

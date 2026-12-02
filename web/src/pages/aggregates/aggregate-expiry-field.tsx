@@ -10,7 +10,7 @@ import {
   expiryFormError,
   expiryPreview,
   type ExpiryFormValue,
-} from './aggregate-expiry';
+} from './aggregate-expiry-model';
 
 export interface ExpiryFieldProps {
   value: ExpiryFormValue;

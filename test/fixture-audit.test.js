@@ -1,11 +1,11 @@
 // C1 夹具审计：合规输出 exit 0；raw/JSON/键名/模型/endpoints/manifest/权限/git/临时目录违规 exit 2。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test, { after, before } from 'node:test';
 import { Database } from 'node:sqlite';
+import { cleanupTempDir, createTempDir } from './helpers/temp-dir.js';
 import { createSyntheticSource } from './helpers/fixture-source.js';
 import { generateFixture } from '../tools/fixture-snapshot.mjs';
 import { fileDigest } from '../tools/fixture/manifest.mjs';
@@ -472,16 +472,26 @@ test('CLI：参数错误 JSON 输出 exit 1；合规夹具 exit 0；违规 exit 
   fs.writeFileSync(path.join(repo, '.gitignore'), '.testdata/\n');
   const out = path.join(repo, '.testdata');
   generateFixture({ source: ctx.source, out, quiet: true, logger: () => {} });
-  const env = { ...process.env, TMPDIR: fs.mkdtempSync(path.join(os.tmpdir(), 'audit-tmp-')) };
-  const args = [AUDIT_SCRIPT, '--db', path.join(out, 'subdeck.db')];
-  const ok = spawnSync(process.execPath, args, { cwd: repo, env, encoding: 'utf8' });
-  assert.equal(ok.status, EXIT_OK, ok.stderr);
-  assert.equal(JSON.parse(ok.stdout).ok, true);
-  const db = new Database(path.join(out, 'subdeck.db'));
-  db.prepare("UPDATE resources SET kind = 'raw', content = 'name: Alice Smith' WHERE id = 2").run();
-  db.close();
-  const bad = spawnSync(process.execPath, args, { cwd: repo, env, encoding: 'utf8' });
-  assert.equal(bad.status, EXIT_AUDIT);
-  assert.equal(JSON.parse(bad.stdout).ok, false);
-  assert.ok(!bad.stdout.includes('Alice'));
+  const tmpDir = createTempDir('audit-tmp-');
+  try {
+    const env = { ...process.env, TMPDIR: tmpDir };
+    const args = [AUDIT_SCRIPT, '--db', path.join(out, 'subdeck.db')];
+    const ok = spawnSync(process.execPath, args, { cwd: repo, env, encoding: 'utf8' });
+    assert.equal(ok.status, EXIT_OK, ok.stderr);
+    assert.equal(JSON.parse(ok.stdout).ok, true);
+    const db = new Database(path.join(out, 'subdeck.db'));
+    try {
+      db.prepare(
+        "UPDATE resources SET kind = 'raw', content = 'name: Alice Smith' WHERE id = 2",
+      ).run();
+    } finally {
+      db.close();
+    }
+    const bad = spawnSync(process.execPath, args, { cwd: repo, env, encoding: 'utf8' });
+    assert.equal(bad.status, EXIT_AUDIT);
+    assert.equal(JSON.parse(bad.stdout).ok, false);
+    assert.ok(!bad.stdout.includes('Alice'));
+  } finally {
+    cleanupTempDir(tmpDir, { prefix: 'audit-tmp-' });
+  }
 });

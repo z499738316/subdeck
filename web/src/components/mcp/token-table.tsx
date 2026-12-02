@@ -3,7 +3,7 @@ import { Eye, RefreshCw, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DataTable } from '@/components/common/data-table';
-import type { dataTableFeatures } from '@/components/common/data-table';
+import type { dataTableFeatures } from '@/components/common/data-table-features';
 import type { McpProfile, McpToken } from '@/lib/api-types';
 import { formatDateTime } from '@/lib/format';
 import { TokenScopeCell } from './token-scope-cell';

@@ -251,9 +251,8 @@ test('R10 调用方预算收敛到 1..10000；配置签名保持首地址/trim/n
     observedSignals.push(options.signal);
     return response();
   };
-  // 冻结 Date.now：probe 的 deadline 由 Date.now() 计算，机器调度让 1ms 流逝就会把
-  // 10000 预算压成 9999，导致 setTimeout 桩匹配不到精确值（R10 既有 flake）。
-  // 断言值不变，只消除调度抖动。
+  // 确定性口径：冻结 Date.now 后 probe 的 deadline - Date.now() 严格等于传入预算，
+  // 四个探测计时桩精确收敛为 1/1/1/10000（不依赖机器调度时序，不存在 9999 抖动）。
   await withDateNow(Date.now(), async () => {
     for (const timeoutMs of [0, -1, 1, 50_000]) {
       await runSubscriptionCheck(target.name, { trigger: 'auto', timeoutMs });

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { McpAggregation } from '@/lib/api-types';
-import { endOfLocalDay } from '@/pages/aggregates/aggregate-expiry';
+import { endOfLocalDay } from '@/pages/aggregates/aggregate-expiry-model';
 import {
   aggregationCheckToast,
   aggregationError,

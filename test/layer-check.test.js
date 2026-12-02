@@ -531,7 +531,7 @@ test('仓库现状：白名单 18 条且与实测违规一致；background-tasks
   assert.deepEqual([...httpTargets].sort(), ['src/http/public-content.js']);
 });
 
-test('禁用注释拦截：关键规则各种写法都拦，其他规则带名 disable 放行', () => {
+test('禁用注释拦截：关键规则与 jsx-a11y 各种写法都拦，其他规则带名 disable 放行', () => {
   const blocked = [
     '// eslint-disable-next-line max-statements-per-line',
     'const a = 1; const b = 2; // eslint-disable-line max-statements-per-line',
@@ -544,6 +544,17 @@ test('禁用注释拦截：关键规则各种写法都拦，其他规则带名 d
     '/* eslint-disable no-console */',
     '/* eslint no-console: 0 */',
     '/* eslint "no-console": "warn" */',
+    '// eslint-disable-next-line "no-console"',
+    "// eslint-disable-next-line 'max-statements-per-line'",
+    '// eslint-disable-next-line no-console --- 理由',
+    '// eslint-disable-next-line jsx-a11y/click-events-have-key-events -- 理由',
+    '// eslint-disable-line jsx-a11y/no-autofocus -- 理由',
+    '/* eslint-disable jsx-a11y/no-autofocus */',
+    '// eslint-disable-next-line jsx-a11y/no-autofocus',
+    '// eslint-disable-next-line jsx-a11y/no-autofocus, jsx-a11y/anchor-is-valid -- 理由',
+    '/* eslint jsx-a11y/no-autofocus: off */',
+    '/* eslint "jsx-a11y/no-autofocus": "off", no-console: 0 */',
+    '// eslint-disable-next-line jsx-a11y/* -- 理由',
   ];
   for (const line of blocked) assert.equal(scanDisableComments(`${line}\n`).length, 1, line);
   const allowed = [
@@ -552,6 +563,13 @@ test('禁用注释拦截：关键规则各种写法都拦，其他规则带名 d
     '/* eslint-enable no-console */',
     '/** eslint 相关说明，不是指令 */',
     '/* eslint no-unused-vars: off */',
+    '// eslint-disable-next-line jsx-a11y/no-autofocus -- 有意初始焦点',
+    '// eslint-disable-next-line jsx-a11y/media-has-caption -- 无字幕源',
+    '// eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 键盘可达',
+    '{/* eslint-disable-next-line jsx-a11y/media-has-caption -- TTS 试听无字幕源 */}',
+    '// eslint-disable-next-line react-hooks/exhaustive-deps',
+    // 大小写变体：ESLint 规则名大小写敏感，不生效（ESLint 自身会报未知规则 error）。
+    '// eslint-disable-next-line No-Console',
   ];
   for (const line of allowed) assert.deepEqual(scanDisableComments(`${line}\n`), [], line);
   assert.match(judgeDirective('eslint-disable', ' '), /未写规则名/);
@@ -562,8 +580,9 @@ test('禁用注释拦截：关键规则各种写法都拦，其他规则带名 d
   );
 });
 
-test('仓库 src/** 当前无关键规则禁用注释', () => {
+test('仓库 src + web/src 当前无关键规则禁用注释（含 8 处 jsx-a11y 例外放行）', () => {
   const result = findDisableViolations(root);
-  assert.ok(result.fileCount > 0);
+  const srcOnly = findDisableViolations(root, ['src']);
+  assert.ok(result.fileCount > srcOnly.fileCount);
   assert.deepEqual(result.violations, []);
 });

@@ -19,7 +19,8 @@ import { useListBackState } from '@/app/use-list-back-state';
 import { formatNumber } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { McpAggregation } from '@/lib/api-types';
-import { ExpiryBadge, effectiveEnabled } from '@/pages/aggregates/aggregate-expiry';
+import { ExpiryBadge } from '@/pages/aggregates/aggregate-expiry';
+import { effectiveEnabled } from '@/pages/aggregates/aggregate-expiry-model';
 import {
   aggregationError,
   aggregationLink,

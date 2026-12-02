@@ -60,6 +60,7 @@ export function classifyFile(rel) {
   if (rel.startsWith('public/') || rel.startsWith('web/dist/')) return null;
   if (rel === 'package-lock.json' || rel.endsWith('.min.js')) return null;
   if (/^test\/.*\.js$/.test(rel)) return 'test';
+  if (/^test\/.*\.mjs$/.test(rel)) return 'test';
   if (/^e2e\/.*\.ts$/.test(rel)) return 'test';
   if (/^web\/src\/.*\.(test|spec)\.(ts|tsx)$/.test(rel)) return 'test';
   if (/^web\/src\/test\/.*\.(ts|tsx)$/.test(rel)) return 'test';

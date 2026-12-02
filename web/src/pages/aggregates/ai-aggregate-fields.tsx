@@ -10,7 +10,8 @@ import type { Aggregate } from '@/lib/api-types';
 import { AggregateTokenField } from './aggregate-token-field';
 import { BudgetFields } from './budget-fields';
 import { ExpiryField } from './aggregate-expiry-field';
-import type { AggregateFormState, BudgetForm } from './aggregate-model';
+import type { AggregateFormState } from './aggregate-model';
+import { budgetSummaryText } from './ai-aggregate-budget';
 import { AI_AGGREGATE_MODES, aiModeHint, normalizeAiMode } from './ai-aggregate-model';
 import { InlineNote } from './ui-bits';
 
@@ -185,16 +186,6 @@ export function AiTokenSection({
       </div>
     </SectionPanel>
   );
-}
-
-export function budgetSummaryText(budget: BudgetForm): string {
-  const parts: string[] = [];
-  if (budget.dailyTokens.trim()) parts.push(`日 Token ${budget.dailyTokens}`);
-  if (budget.monthlyTokens.trim()) parts.push(`月 Token ${budget.monthlyTokens}`);
-  if (budget.dailyCost.trim()) parts.push(`日 $${budget.dailyCost}`);
-  if (budget.monthlyCost.trim()) parts.push(`月 $${budget.monthlyCost}`);
-  if (!budget.enabled && !parts.length) return '未启用';
-  return parts.length ? parts.join(' · ') : '启用且未设上限';
 }
 
 export function AiBudgetSection({ form, patch }: { form: AggregateFormState; patch: Patch }) {

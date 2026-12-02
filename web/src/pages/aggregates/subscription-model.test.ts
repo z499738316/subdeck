@@ -13,6 +13,7 @@ import {
   summaryTitle,
   validateSubscriptionForm,
   type SubscriptionDetail,
+  type SubscriptionFormState,
 } from './subscription-model';
 
 function remoteForm() {
@@ -20,6 +21,15 @@ function remoteForm() {
   form.displayName = '团队 A';
   form.source = 'remote';
   form.url = 'https://example.com/sub';
+  return form;
+}
+
+function validForm() {
+  const form = remoteForm();
+  form.name = 'sub-validname0123';
+  form.tokenEnabled = true;
+  form.tokenKind = 'set';
+  form.tokenValue = 'secret1';
   return form;
 }
 
@@ -90,6 +100,224 @@ describe('subscription form validation', () => {
     form.tokenKind = 'set';
     form.tokenValue = 'new-secret';
     expect(validateSubscriptionForm(form, false)).not.toContain(missing);
+  });
+});
+
+type ValidationCase = {
+  name: string;
+  mutate?: (form: SubscriptionFormState) => void;
+  editing?: boolean;
+  hasStored?: boolean;
+  expected: string[];
+};
+
+const validationCases: ValidationCase[] = [
+  {
+    name: '内部标识为空',
+    mutate: (form) => {
+      form.name = '';
+    },
+    expected: ['订阅标识生成失败，请刷新重试'],
+  },
+  {
+    name: '内部标识超长',
+    mutate: (form) => {
+      form.name = 'a'.repeat(129);
+    },
+    expected: ['订阅标识生成失败，请刷新重试'],
+  },
+  {
+    name: '内部标识含 /',
+    mutate: (form) => {
+      form.name = 'a/b';
+    },
+    expected: ['订阅标识生成失败，请刷新重试'],
+  },
+  {
+    name: '空名称',
+    mutate: (form) => {
+      form.displayName = ' ';
+    },
+    expected: ['名称不能为空'],
+  },
+  {
+    name: '名称超过 200',
+    mutate: (form) => {
+      form.displayName = '名'.repeat(201);
+    },
+    expected: ['名称不能超过 200 个字符'],
+  },
+  {
+    name: '名称包含控制字符',
+    mutate: (form) => {
+      form.displayName = 'a\tb';
+    },
+    expected: ['名称不能包含控制字符'],
+  },
+  {
+    name: '备注超过 2000',
+    mutate: (form) => {
+      form.remark = '备'.repeat(2001);
+    },
+    expected: ['备注不能超过 2000 个字符'],
+  },
+  {
+    name: '远程订阅无地址且无合并来源',
+    mutate: (form) => {
+      form.url = '';
+    },
+    expected: ['远程订阅必须填写订阅地址'],
+  },
+  {
+    name: '非法 URL',
+    mutate: (form) => {
+      form.url = 'not a url';
+    },
+    expected: ['订阅地址第 1 行不是合法的 URL'],
+  },
+  {
+    name: '非 http/https',
+    mutate: (form) => {
+      form.url = 'ftp://example.com/sub';
+    },
+    expected: ['订阅地址第 1 行只支持 http/https'],
+  },
+  {
+    name: 'URL 超过 64KB',
+    mutate: (form) => {
+      form.url = `https://example.com/${'a'.repeat(64 * 1024)}`;
+    },
+    expected: ['订阅地址过长'],
+  },
+  {
+    name: '多行 URL 逐行报错',
+    mutate: (form) => {
+      form.url = 'https://ok.example.com\nnot a url\nftp://x.example.com';
+    },
+    expected: ['订阅地址第 2 行不是合法的 URL', '订阅地址第 3 行只支持 http/https'],
+  },
+  {
+    name: '处理流程非 JSON',
+    mutate: (form) => {
+      form.process = '{bad';
+    },
+    expected: ['处理流程不是合法 JSON'],
+  },
+  {
+    name: '处理流程非数组',
+    mutate: (form) => {
+      form.process = '{}';
+    },
+    expected: ['处理流程必须是 JSON 数组'],
+  },
+  {
+    name: '密钥 5 个字符',
+    hasStored: true,
+    mutate: (form) => {
+      form.tokenValue = 'a'.repeat(5);
+    },
+    expected: ['访问密钥需为 6–128 个字符'],
+  },
+  {
+    name: '密钥 6 个字符',
+    hasStored: true,
+    mutate: (form) => {
+      form.tokenValue = 'a'.repeat(6);
+    },
+    expected: [],
+  },
+  {
+    name: '密钥 128 个字符',
+    hasStored: true,
+    mutate: (form) => {
+      form.tokenValue = 'a'.repeat(128);
+    },
+    expected: [],
+  },
+  {
+    name: '密钥 129 个字符',
+    hasStored: true,
+    mutate: (form) => {
+      form.tokenValue = 'a'.repeat(129);
+    },
+    expected: ['访问密钥需为 6–128 个字符'],
+  },
+  {
+    name: '清除密钥且开关开启（编辑态）',
+    editing: true,
+    hasStored: true,
+    mutate: (form) => {
+      form.tokenKind = 'clear';
+    },
+    expected: ['清除密钥时请同时关闭访问密钥开关'],
+  },
+  {
+    name: '清除密钥且开关开启（新建态不报）',
+    hasStored: true,
+    mutate: (form) => {
+      form.tokenKind = 'clear';
+    },
+    expected: [],
+  },
+  {
+    name: '开关开启且无已存密钥（hasStored=false）',
+    mutate: (form) => {
+      form.tokenKind = 'keep';
+    },
+    expected: ['访问密钥已开启，请填写密钥或关闭开关'],
+  },
+  {
+    name: '开关开启且有已存密钥（hasStored=true）',
+    hasStored: true,
+    mutate: (form) => {
+      form.tokenKind = 'keep';
+    },
+    expected: [],
+  },
+];
+
+describe('subscription form validation：错误内容与顺序', () => {
+  it.each(validationCases)('$name', ({ mutate, editing = false, hasStored = false, expected }) => {
+    const form = validForm();
+    mutate?.(form);
+    expect(validateSubscriptionForm(form, editing, hasStored)).toEqual(expected);
+  });
+
+  it('多类错误按固定顺序返回', () => {
+    const form = validForm();
+    form.name = '';
+    form.displayName = `${'x'.repeat(201)}\n`;
+    form.remark = 'r'.repeat(2001);
+    form.url = `https://example.com/${'a'.repeat(64 * 1024)}`;
+    form.process = '{bad';
+    form.tokenKind = 'keep';
+    expect(validateSubscriptionForm(form, false, false)).toEqual([
+      '订阅标识生成失败，请刷新重试',
+      '名称不能超过 200 个字符',
+      '名称不能包含控制字符',
+      '备注不能超过 2000 个字符',
+      '订阅地址过长',
+      '处理流程不是合法 JSON',
+      '访问密钥已开启，请填写密钥或关闭开关',
+    ]);
+  });
+
+  it('URL 与密钥错误位于名称/备注之后、清除密钥之前', () => {
+    const form = validForm();
+    form.name = '';
+    form.displayName = '';
+    form.remark = 'r'.repeat(2001);
+    form.url = 'ftp://example.com';
+    form.process = '{}';
+    form.tokenValue = 'a'.repeat(5);
+    expect(validateSubscriptionForm(form, false, false)).toEqual([
+      '订阅标识生成失败，请刷新重试',
+      '名称不能为空',
+      '备注不能超过 2000 个字符',
+      '订阅地址第 1 行只支持 http/https',
+      '处理流程必须是 JSON 数组',
+      '访问密钥需为 6–128 个字符',
+    ]);
   });
 });
 

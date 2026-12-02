@@ -7,7 +7,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { DataTable, type dataTableFeatures } from '@/components/common/data-table';
+import { DataTable } from '@/components/common/data-table';
+import type { dataTableFeatures } from '@/components/common/data-table-features';
 import { SectionPanel } from '@/components/common/section-panel';
 import { formatCompact, formatCost, formatMs, formatNumber, formatPercent } from '@/lib/format';
 import type { AiChannel } from './traffic-model';

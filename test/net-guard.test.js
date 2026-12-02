@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import test from 'node:test';
+import { cleanupTempDir, createTempDir } from './helpers/temp-dir.js';
 
-process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-net-guard-test-'));
+const NET_GUARD_PREFIX = 'subdeck-net-guard-test-';
+const dataDir = createTempDir(NET_GUARD_PREFIX);
+process.env.DATA_DIR = dataDir;
+test.after(() => cleanupTempDir(dataDir, { prefix: NET_GUARD_PREFIX }));
 
 const guard = await import('../src/shared/net-guard.js');
 const tvbox = await import('../src/tvbox.js');

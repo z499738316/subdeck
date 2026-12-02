@@ -21,10 +21,20 @@ const PKG_VERSION = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 
 const lifecycleModule = await import('../src/infra/lifecycle.js');
 const shutdownModule = await import('../src/infra/shutdown.js');
 const { BACKGROUND_TASK_NAMES } = await import('../src/infra/background-tasks.js');
+const { createLogger } = await import('../src/infra/logger.js');
 const { startApplication } = lifecycleModule;
 const { setupGracefulShutdown } = shutdownModule;
 const lifecycleSource = fs.readFileSync(path.join(root, 'src/infra/lifecycle.js'), 'utf8');
 const shutdownSource = fs.readFileSync(path.join(root, 'src/infra/shutdown.js'), 'utf8');
+
+function sinkLogger() {
+  const lines = [];
+  return { lines, logger: createLogger({ sink: (line) => lines.push(line) }) };
+}
+
+function parseLogs(lines) {
+  return lines.map((line) => JSON.parse(line));
+}
 
 const STARTUP_NAMES = [
   'ensureAdminPassword',
@@ -140,12 +150,13 @@ function assertNoStartupSideEffects(server, events, mocks) {
 }
 
 // 必须是文件内第一个调用 getSecretKey 的用例：crypto.js 模块级缓存，成功启动后会复用缓存密钥。
-test('T01 密钥长度异常：文案不变、exit 1 且不监听端口', async (t) => {
+test('T01 密钥长度异常：logger 记录摘要、exit 1 且不监听端口', async (t) => {
   const mocks = mockAll(t, { throwExit: true });
+  const { lines, logger } = sinkLogger();
   const events = [];
   fs.writeFileSync(keyFile, Buffer.alloc(31, 7));
   try {
-    const params = startParams(events);
+    const params = startParams(events, { logger });
     await assert.rejects(startApplication(params), /EXIT:1/);
     assert.equal(
       events.join(','),
@@ -154,8 +165,14 @@ test('T01 密钥长度异常：文案不变、exit 1 且不监听端口', async 
     assert.equal(params.server.listened, false);
     assert.deepEqual(mocks.exitCalls, [1]);
     assert.deepEqual(mocks.logs, []);
-    assert.ok(mocks.errors.some((line) => line.includes('[server] 本地密钥校验失败：')));
-    assert.ok(mocks.errors.some((line) => line.includes('长度异常')));
+    assert.deepEqual(mocks.errors, [], '运行期错误不再走 console.error');
+    const records = parseLogs(lines);
+    assert.equal(records.length, 1);
+    assert.equal(records[0].level, 'error');
+    assert.equal(records[0].module, 'lifecycle');
+    assert.equal(records[0].message, '本地密钥校验失败');
+    assert.match(records[0].context.error, /长度异常/);
+    assert.ok(!lines.join('\n').includes('http'), '日志不得输出 URL');
     assert.deepEqual(mocks.signalCalls, []);
   } finally {
     fs.rmSync(keyFile, { force: true });
@@ -259,32 +276,39 @@ test('T06/T07 关闭注册与正常路径：顺序/unlink/单次 exit(0)/兜底�
   assert.deepEqual(mocks.errors, []);
 });
 
-test('T08/T09 关闭异常容忍矩阵：flush/db/两个 close 抛错与 socket 缺失均 exit(0)', async (t) => {
+test('T08/T09 关闭异常容忍矩阵：flush 失败走 logger，其余异常静默且 exit(0)', async (t) => {
   const mocks = mockAll(t);
   const run = async (shutdownOverrides = {}, requestOverrides = {}) => {
     mocks.exitCalls.length = 0;
     mocks.errors.length = 0;
     const events = [];
+    const { lines, logger } = sinkLogger();
     const handler = setupGracefulShutdown({
       server: fakeServer(events),
       proxySocketServer: { close: () => events.push('proxySocketServer.close') },
       proxySocket: '',
       shutdown: shutdownStubs(events, shutdownOverrides),
+      logger,
       ...requestOverrides,
     });
     handler();
     await flushAsync();
     assert.deepEqual(mocks.exitCalls, [0]);
+    return lines;
   };
-  await run({ flushAccessLogs: boom('flush failed') });
-  assert.ok(
-    mocks.errors.some((line) => line.includes('[server] 关闭前写入访问日志失败: flush failed')),
-  );
-  await run({ db: { close: boom('db failed') } });
-  await run({}, { proxySocketServer: { close: boom('proxy failed') } });
-  await run({}, { server: { close: boom('server failed') } });
-  await run({}, { proxySocketServer: undefined });
-  await run({}, { proxySocket: path.join(dataDir, 'missing.sock') });
+  const flushLines = await run({ flushAccessLogs: boom('flush failed') });
+  const records = parseLogs(flushLines);
+  assert.equal(records.length, 1);
+  assert.equal(records[0].level, 'error');
+  assert.equal(records[0].module, 'shutdown');
+  assert.equal(records[0].message, '关闭前写入访问日志失败');
+  assert.equal(records[0].context.error, 'flush failed');
+  assert.deepEqual(mocks.errors, [], 'flush 失败不再走 console.error');
+  assert.deepEqual(await run({ db: { close: boom('db failed') } }), []);
+  assert.deepEqual(await run({}, { proxySocketServer: { close: boom('proxy failed') } }), []);
+  assert.deepEqual(await run({}, { server: { close: boom('server failed') } }), []);
+  assert.deepEqual(await run({}, { proxySocketServer: undefined }), []);
+  assert.deepEqual(await run({}, { proxySocket: path.join(dataDir, 'missing.sock') }), []);
 });
 
 test('T10 启动成功：顺序/await/横幅/返回值/密钥生成', async (t) => {
@@ -338,23 +362,29 @@ test('T10 启动成功：顺序/await/横幅/返回值/密钥生成', async (t) 
   );
 });
 
-test('T11 启动错误：EADDRINUSE 与通用错误文案不变且 exit(1)', async (t) => {
+test('T11 启动错误：EADDRINUSE 与通用错误走 logger 且 exit(1)', async (t) => {
   const mocks = mockAll(t, { throwExit: true });
   const runError = async (error) => {
-    const params = startParams([]);
+    const { lines, logger } = sinkLogger();
+    const params = startParams([], { logger });
     await startApplication(params);
     assert.throws(() => params.server.emitError(error), /EXIT:1/);
     assert.deepEqual(mocks.exitCalls, [1]);
     mocks.exitCalls.length = 0;
+    return parseLogs(lines);
   };
-  await runError({ code: 'EADDRINUSE' });
-  assert.ok(
-    mocks.errors.some((line) =>
-      line.includes('[server] 端口 0 已被占用，请设置 PORT 环境变量或停止占用进程'),
-    ),
-  );
-  await runError(new Error('listen boom'));
-  assert.ok(mocks.errors.some((line) => line.includes('[server] 启动失败:')));
+  const inUse = await runError({ code: 'EADDRINUSE' });
+  assert.equal(inUse.length, 1);
+  assert.equal(inUse[0].level, 'error');
+  assert.equal(inUse[0].module, 'lifecycle');
+  assert.match(inUse[0].message, /端口 0 已被占用，请设置 PORT 环境变量或停止占用进程/);
+  const failed = await runError(new Error('listen boom'));
+  assert.equal(failed.length, 1);
+  assert.equal(failed[0].level, 'error');
+  assert.equal(failed[0].module, 'lifecycle');
+  assert.equal(failed[0].message, '启动失败');
+  assert.equal(failed[0].context.error, 'listen boom');
+  assert.deepEqual(mocks.errors, [], '启动错误不再走 console.error');
 });
 
 test('T14 SUB_DECK_STARTUP_TRACE=1：只新增固定阶段名+毫秒，编排结果不变', async (t) => {
@@ -410,7 +440,7 @@ test('T12/T13 导出面不变、无默认值/回退 import 与源码静态取证
       .map((match) => match[1])
       .sort()
       .join(','),
-    './background-tasks.js,./client-ip.js,./config.js,./crypto.js,./paths.js,./proxy-socket.js,./substore-embedded.js',
+    './background-tasks.js,./banners.js,./client-ip.js,./crypto.js,./logger.js,./proxy-socket.js,./substore-embedded.js',
   );
   const shutdownImports = [...shutdownSource.matchAll(/^import .* from '([^']+)';$/gm)];
   assert.equal(
@@ -418,8 +448,11 @@ test('T12/T13 导出面不变、无默认值/回退 import 与源码静态取证
       .map((match) => match[1])
       .sort()
       .join(','),
-    './substore-embedded.js,node:fs',
+    './banners.js,./logger.js,./substore-embedded.js,node:fs',
   );
+  for (const source of [lifecycleSource, shutdownSource]) {
+    assert.doesNotMatch(source, /console\./, '运行期文件不得再有 console');
+  }
   assert.match(shutdownSource, /\}, 5000\);/);
   assert.match(shutdownSource, /force\.unref\(\);/);
   assert.match(shutdownSource, /clearTimeout\(force\);/);

@@ -18,7 +18,8 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { CardIconAction } from '@/components/common/card-frame';
-import { DataTable, type dataTableFeatures } from '@/components/common/data-table';
+import { DataTable } from '@/components/common/data-table';
+import type { dataTableFeatures } from '@/components/common/data-table-features';
 import { IconPod, type IconPodKind } from '@/components/common/icon-pod';
 import { StatusChip } from '@/components/common/status-chip';
 import { TypeBadge } from '@/components/common/type-badge';

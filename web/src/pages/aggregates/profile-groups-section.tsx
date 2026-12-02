@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Input, NativeSelect } from '@/components/ui/input';
 import { FormField } from '@/components/common/form-field';
 import { clampInterval, type ProfileConfig, type ProfileGroup } from './profile-model';
-import { moveItem } from './profile-list-sections';
+import { moveItem } from './profile-list-model';
 import { InlineNote } from './ui-bits';
 
 function GroupMembersInput({

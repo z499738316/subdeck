@@ -25,7 +25,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { CardIconAction } from '@/components/common/card-frame';
-import { DataTable, type dataTableFeatures } from '@/components/common/data-table';
+import { DataTable } from '@/components/common/data-table';
+import type { dataTableFeatures } from '@/components/common/data-table-features';
 import type { Resource } from '@/lib/api-types';
 import { clusterBaseHost, clusterModelStats } from '@/lib/ai-cluster';
 import type { ResourceCardHandlers } from '../list/resource-card';

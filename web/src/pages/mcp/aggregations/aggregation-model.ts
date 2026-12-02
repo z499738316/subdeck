@@ -13,7 +13,7 @@ import {
   expiryFormFromSaved,
   expiryPayload,
   type ExpiryFormValue,
-} from '@/pages/aggregates/aggregate-expiry';
+} from '@/pages/aggregates/aggregate-expiry-model';
 
 export const AGG_NAME_MAX = 60;
 export const AGG_SLUG_MAX = 56;

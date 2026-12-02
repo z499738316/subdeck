@@ -15,12 +15,8 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import {
-  VersionBody,
-  VersionConfirmDialogs,
-  toVersion,
-  type VersionMeta,
-} from './profile-version-parts';
+import { VersionBody, VersionConfirmDialogs } from './profile-version-parts';
+import { toVersion, type VersionMeta } from './profile-version-model';
 
 async function refreshVersions(
   queryClient: ReturnType<typeof useQueryClient>,

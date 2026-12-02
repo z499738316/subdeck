@@ -1,7 +1,8 @@
 import * as React from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Badge, type BadgeProps } from '@/components/ui/badge';
-import { DataTable, type dataTableFeatures } from '@/components/common/data-table';
+import { DataTable } from '@/components/common/data-table';
+import type { dataTableFeatures } from '@/components/common/data-table-features';
 import { PageToolbar } from '@/components/common/page-toolbar';
 import { SearchInput } from '@/components/common/search-input';
 import type { JsonObject } from '@/lib/api-types';

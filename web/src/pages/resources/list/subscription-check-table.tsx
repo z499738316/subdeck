@@ -1,6 +1,7 @@
 import type { ColumnDef } from '@tanstack/react-table';
 import { Badge } from '@/components/ui/badge';
-import { DataTable, type dataTableFeatures } from '@/components/common/data-table';
+import { DataTable } from '@/components/common/data-table';
+import type { dataTableFeatures } from '@/components/common/data-table-features';
 import { StatusLamp } from '@/components/common/status-lamp';
 import { formatRelative } from '@/lib/format';
 import {

@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom';
 import type { Aggregate, AggregateDetail, Resource } from '@/lib/api-types';
 import { History, KeyRound, Save, Sparkles, Wifi } from 'lucide-react';
 import { IconPod } from '@/components/common/icon-pod';
-import { PageHeader, shouldInterceptBackClick } from '@/components/common/page-header';
+import { PageHeader } from '@/components/common/page-header';
+import { shouldInterceptBackClick } from '@/components/common/page-header-model';
 import { ProtectedCopyButton } from '@/components/common/copy-button';
 import { useProtectedCopy } from '@/components/common/use-protected-copy';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
@@ -22,11 +23,8 @@ import {
   ProfileFinalSection,
   ProfileSettingsSection,
 } from './profile-sections';
-import {
-  ProfileRulesSection,
-  ProfileSubscriptionsSection,
-  ruleOptions,
-} from './profile-list-sections';
+import { ProfileRulesSection, ProfileSubscriptionsSection } from './profile-list-sections';
+import { ruleOptions } from './profile-list-model';
 import { ProfileGroupsSection } from './profile-groups-section';
 import { ProfilePreviewSection } from './profile-preview-section';
 import { ProfileVersionDialog } from './profile-version-dialog';

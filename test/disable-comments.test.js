@@ -1,0 +1,280 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import {
+  DISABLE_SCAN_ROOTS,
+  JSX_A11Y_EXCEPTION_RULES,
+  PROTECTED_RULES,
+  findDisableViolations,
+  formatDisableReport,
+  judgeDirective,
+  scanDisableComments,
+} from '../scripts/lib/disable-comments.js';
+import { listSourceFiles } from '../scripts/lib/import-cycles.js';
+
+const repoRoot = path.join(import.meta.dirname, '..');
+
+// 每项：[说明, 注释文本, 原因中应出现的片段]。
+const BLOCKED_CASES = [
+  ['整体关闭（理由不能豁免）', '/* eslint-disable -- 临时排查 */', '未写规则名'],
+  ['next-line 不写规则名', '// eslint-disable-next-line', '未写规则名'],
+  ['块注释 line 不写规则名', '/* eslint-disable-line */', '未写规则名'],
+  ['规则名成对双引号', '// eslint-disable-next-line "no-console"', 'no-console'],
+  [
+    '规则名成对单引号',
+    "// eslint-disable-next-line 'max-statements-per-line'",
+    'max-statements-per-line',
+  ],
+  ['理由分隔符三个短横', '// eslint-disable-next-line no-console --- 理由', 'no-console'],
+  ['理由分隔符四个短横', '// eslint-disable-next-line no-console ---- 理由', 'no-console'],
+  [
+    '其它 jsx-a11y 规则',
+    '// eslint-disable-next-line jsx-a11y/click-events-have-key-events -- 理由',
+    'jsx-a11y/click-events-have-key-events',
+  ],
+  ['例外规则用 -line 形式', '// eslint-disable-line jsx-a11y/no-autofocus -- 理由', 'no-autofocus'],
+  ['例外规则整文件关闭', '/* eslint-disable jsx-a11y/no-autofocus */', 'no-autofocus'],
+  ['例外规则无理由', '// eslint-disable-next-line jsx-a11y/no-autofocus', 'no-autofocus'],
+  ['例外规则空理由', '// eslint-disable-next-line jsx-a11y/no-autofocus -- ', 'no-autofocus'],
+  [
+    '例外与其它 jsx-a11y 混写',
+    '// eslint-disable-next-line jsx-a11y/no-autofocus, jsx-a11y/anchor-is-valid -- 理由',
+    'jsx-a11y/anchor-is-valid',
+  ],
+  [
+    '例外与 no-console 混写',
+    '// eslint-disable-next-line jsx-a11y/no-autofocus, no-console -- 理由',
+    'no-console',
+  ],
+  ['块注释整体关闭', '/* eslint-disable */', '未写规则名'],
+  ['块注释整体关闭（带规则名）', '/* eslint-disable no-console */', 'no-console'],
+  [
+    'JSX 块注释 next-line 例外无理由',
+    '{/* eslint-disable-next-line jsx-a11y/media-has-caption */}',
+    'media-has-caption',
+  ],
+  ['行内配置受保护规则', '/* eslint no-console: 0 */', 'no-console'],
+  ['行内配置带引号', '/* eslint "no-console": "warn" */', 'no-console'],
+  [
+    '行内配置多规则',
+    '/* eslint no-console: 0, jsx-a11y/no-autofocus: off */',
+    'jsx-a11y/no-autofocus',
+  ],
+  [
+    '行内配置数组值',
+    '/* eslint jsx-a11y/click-events-have-key-events: ["error"] */',
+    'jsx-a11y/click-events-have-key-events',
+  ],
+  ['行内配置单引号规则名', "/* eslint 'jsx-a11y/no-autofocus': 0 */", 'jsx-a11y/no-autofocus'],
+  ['行内配置 Unicode 转义规则名', '/* eslint "no\\u002Dconsole": "off" */', 'no-console'],
+  [
+    '行内配置 Unicode 转义 jsx-a11y 规则名',
+    '/* eslint "jsx-a11y\\u002Fno-autofocus": "off" */',
+    'jsx-a11y/no-autofocus',
+  ],
+  ['jsx-a11y 通配写法', '// eslint-disable-next-line jsx-a11y/* -- 理由', 'jsx-a11y/*'],
+  [
+    '行内配置 jsx-a11y 例外规则',
+    '/* eslint jsx-a11y/no-noninteractive-tabindex: 0 */',
+    'no-noninteractive-tabindex',
+  ],
+];
+
+// 每项：[说明, 注释文本]；放行侧说明中标注 ESLint 语义。
+const ALLOWED_CASES = [
+  [
+    'no-autofocus 例外 next-line + 理由',
+    '// eslint-disable-next-line jsx-a11y/no-autofocus -- 有意初始焦点',
+  ],
+  [
+    'media-has-caption 例外 JSX 块注释',
+    '{/* eslint-disable-next-line jsx-a11y/media-has-caption -- TTS 试听无字幕源 */}',
+  ],
+  [
+    'no-noninteractive-tabindex 例外 next-line + 理由',
+    '// eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 可滚动区域键盘可达',
+  ],
+  [
+    '多个例外规则混写',
+    '// eslint-disable-next-line jsx-a11y/no-autofocus, jsx-a11y/media-has-caption -- 同一处焦点与音频',
+  ],
+  ['非保护规则带理由 next-line', '// eslint-disable-next-line no-control-regex -- 控制字符过滤'],
+  ['非保护规则同行 disable', '/^[\\x00-\\x1f]/.test(s); // eslint-disable-line no-control-regex'],
+  ['react-hooks 规则 disable', '// eslint-disable-next-line react-hooks/exhaustive-deps'],
+  ['非保护规则整文件 disable', '/* eslint-disable no-control-regex -- 有意过滤控制字符 */'],
+  ['eslint-enable 不是 disable', '/* eslint-enable no-console */'],
+  ['eslint-enable jsx-a11y 不是 disable', '/* eslint-enable jsx-a11y/no-autofocus */'],
+  ['非保护行内配置', '/* eslint no-unused-vars: off */'],
+  ['大小写变体 no-console（ESLint 不生效）', '// eslint-disable-next-line No-Console'],
+  [
+    '大小写变体 jsx-a11y（ESLint 不生效）',
+    '// eslint-disable-next-line JSX-A11Y/click-events-have-key-events -- 理由',
+  ],
+  ['JSDoc 说明文本不是指令', '/** eslint 相关说明，不是指令 */'],
+];
+
+function write(dir, rel, content) {
+  const file = path.join(dir, rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+}
+
+function git(cwd, args) {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout;
+}
+
+test('扫描范围与保护集：src + web/src，保护两条核心规则与全部 jsx-a11y/*', () => {
+  assert.deepEqual(DISABLE_SCAN_ROOTS, ['src', 'web/src']);
+  assert.deepEqual([...PROTECTED_RULES].sort(), ['max-statements-per-line', 'no-console']);
+  assert.deepEqual([...JSX_A11Y_EXCEPTION_RULES].sort(), [
+    'jsx-a11y/media-has-caption',
+    'jsx-a11y/no-autofocus',
+    'jsx-a11y/no-noninteractive-tabindex',
+  ]);
+});
+
+test('拦截侧：整体关闭、引号规则名、多短横理由、jsx-a11y 与非 next-line 例外一律拦', () => {
+  for (const [label, text, expected] of BLOCKED_CASES) {
+    const findings = scanDisableComments(`${text}\n`);
+    assert.equal(findings.length, 1, `${label}：${text}`);
+    assert.equal(findings[0].line, 1, label);
+    assert.ok(findings[0].reason.includes(expected), `${label}：${findings[0].reason}`);
+  }
+});
+
+test('放行侧：3 类例外 next-line + 理由、非保护规则 disable、enable 与大小写变体', () => {
+  for (const [label, text] of ALLOWED_CASES) {
+    assert.deepEqual(scanDisableComments(`${text}\n`), [], label);
+  }
+});
+
+test('报行号并按行升序，行注释、块注释与 JSX 块注释都算', () => {
+  const source = [
+    'const a = 1;',
+    '// eslint-disable-next-line "no-console"',
+    '/* eslint jsx-a11y/click-events-have-key-events: off */',
+    '',
+    '{/* eslint-disable-next-line jsx-a11y/media-has-caption */}',
+  ].join('\n');
+  assert.deepEqual(
+    scanDisableComments(source).map((item) => item.line),
+    [2, 3, 5],
+  );
+});
+
+test('judgeDirective 与扫描器同口径：多短横理由、成对引号、例外仅 next-line + 非空理由', () => {
+  assert.match(judgeDirective('eslint-disable', ' '), /未写规则名/);
+  assert.match(judgeDirective('eslint-disable-next-line', ' "no-console"'), /no-console/);
+  assert.match(judgeDirective('eslint-disable-next-line', ' no-console --- 理由'), /no-console/);
+  assert.equal(judgeDirective('eslint-disable-next-line', ' jsx-a11y/no-autofocus -- 理由'), null);
+  assert.match(
+    judgeDirective('eslint-disable-next-line', ' jsx-a11y/no-autofocus'),
+    /no-autofocus/,
+  );
+  assert.notEqual(judgeDirective('eslint-disable-line', ' jsx-a11y/no-autofocus -- 理由'), null);
+  assert.equal(judgeDirective('eslint', ' no-unused-vars: off'), null);
+  assert.match(
+    judgeDirective('eslint', ' "jsx-a11y/no-autofocus": "off"'),
+    /jsx-a11y\/no-autofocus/,
+  );
+});
+
+test('扫描范围：src 与 web/src 五种扩展名全扫，已跟踪与未跟踪文件都算，test/e2e 不扫', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-disable-scan-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  git(dir, ['init', '-q']);
+  git(dir, ['config', 'user.email', 'disable@test.invalid']);
+  git(dir, ['config', 'user.name', 'disable']);
+  write(
+    dir,
+    'src/tracked.js',
+    'const a = 1;\n// eslint-disable-next-line no-console\nconsole.log(a);\n',
+  );
+  git(dir, ['add', '-A']);
+  git(dir, ['commit', '-q', '-m', 'base']);
+  write(dir, 'src/b.mjs', '// eslint-disable-next-line "no-console"\n');
+  write(dir, 'src/nested/c.cjs', '/* eslint-disable max-statements-per-line */\n');
+  write(dir, 'web/src/d.ts', '// eslint-disable-next-line no-console\n');
+  write(
+    dir,
+    'web/src/e.tsx',
+    'export const x = 1;\n{/* eslint-disable-next-line jsx-a11y/media-has-caption */}\n',
+  );
+  write(
+    dir,
+    'web/src/nested/f.tsx',
+    '// eslint-disable-line jsx-a11y/click-events-have-key-events -- 理由\n',
+  );
+  write(dir, 'web/src/clean.tsx', 'export const ok = 1;\n');
+  write(dir, 'test/skip.test.js', '// eslint-disable-next-line no-console\n');
+  write(dir, 'e2e/skip.spec.ts', '// eslint-disable-next-line no-console\n');
+
+  const result = findDisableViolations(dir);
+  assert.equal(result.fileCount, 7);
+  assert.deepEqual(
+    result.violations.map((item) => `${item.rel}:${item.line}`),
+    [
+      'src/b.mjs:1',
+      'src/nested/c.cjs:1',
+      'src/tracked.js:2',
+      'web/src/d.ts:1',
+      'web/src/e.tsx:2',
+      'web/src/nested/f.tsx:1',
+    ],
+  );
+  const report = formatDisableReport(result);
+  assert.equal(report.ok, false);
+  assert.match(report.text, /禁用注释检查未通过/);
+  for (const item of result.violations) {
+    assert.ok(report.text.includes(`${item.rel}:${item.line}`), item.rel);
+  }
+  assert.match(report.text, /src\/tracked\.js:2 .*no-console/);
+});
+
+test('扫描范围可显式收窄：只传 src 时不扫 web/src', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-disable-roots-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  write(dir, 'src/a.js', '// eslint-disable-next-line no-console\n');
+  write(dir, 'web/src/b.tsx', '// eslint-disable-next-line no-console\n');
+  const srcOnly = findDisableViolations(dir, ['src']);
+  assert.equal(srcOnly.fileCount, 1);
+  assert.deepEqual(
+    srcOnly.violations.map((item) => item.rel),
+    ['src/a.js'],
+  );
+});
+
+test('仓库现状：src + web/src 0 违规，8 处 jsx-a11y 例外全部放行', () => {
+  const result = findDisableViolations(repoRoot);
+  const srcOnly = findDisableViolations(repoRoot, ['src']);
+  assert.ok(result.fileCount > srcOnly.fileCount);
+  assert.deepEqual(result.violations, []);
+
+  const exceptions = [];
+  for (const file of listSourceFiles(repoRoot, ['web/src'])) {
+    const source = fs.readFileSync(file, 'utf8');
+    for (const match of source.matchAll(/eslint-disable-next-line\s+(jsx-a11y\/[a-z-]+)/g)) {
+      exceptions.push({
+        file: path.relative(repoRoot, file).split(path.sep).join('/'),
+        rule: match[1],
+      });
+    }
+  }
+  assert.equal(exceptions.length, 8);
+  for (const item of exceptions) assert.ok(JSX_A11Y_EXCEPTION_RULES.includes(item.rule), item.file);
+  const files = [...new Set(exceptions.map((item) => item.file))].sort();
+  assert.deepEqual(files, [
+    'web/src/components/common/data-table.tsx',
+    'web/src/components/mcp/tool-test-call-result.tsx',
+    'web/src/pages/aggregates/aggregate-editor-parts.tsx',
+    'web/src/pages/aggregates/ai-aggregate-fields.tsx',
+    'web/src/pages/login/login-forms.tsx',
+    'web/src/pages/resources/ai-model/test-result-panel.tsx',
+    'web/src/pages/resources/list/new-resource-fields.tsx',
+  ]);
+});

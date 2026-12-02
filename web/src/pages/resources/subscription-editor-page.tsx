@@ -18,7 +18,7 @@ import {
   ResourceEditorErrorState,
   EditorErrorBackLink,
 } from '@/pages/resources/shell/resource-editor-state';
-import { shouldInterceptBackClick } from '@/components/common/page-header';
+import { shouldInterceptBackClick } from '@/components/common/page-header-model';
 import { useEditorBack } from '@/app/use-editor-back';
 import { useEditorSection } from '@/pages/resources/shell/use-editor-section';
 import {
@@ -26,18 +26,20 @@ import {
   type SubscriptionSummary,
 } from '@/pages/aggregates/subscription-model';
 import {
-  SubscriptionEditorDialogs,
   useSubscriptionEditor,
   type SubscriptionEditorState,
 } from '@/components/subscription-editor/use-subscription-editor';
+import { SubscriptionEditorDialogs } from '@/components/subscription-editor/subscription-editor-dialogs';
 import {
   SubscriptionEditorBadges,
   SubscriptionEditorStatus,
+} from '@/components/subscription-editor/subscription-editor-view';
+import {
   subscriptionEditorSummary,
   subscriptionMessages,
   subscriptionSaveState,
   subscriptionSections,
-} from '@/components/subscription-editor/subscription-editor-view';
+} from '@/components/subscription-editor/subscription-editor-model';
 
 const SUBSCRIPTION_SECTIONS = ['basic', 'source', 'advanced'] as const;
 

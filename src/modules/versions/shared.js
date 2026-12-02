@@ -4,7 +4,7 @@
  * 本文件不 import 任何业务域或根门面，也不读写 DB/文件/环境变量/网络。
  */
 import { HttpError } from '../../errors.js';
-import { createLogger } from '../../infra/logger.js';
+import { createLogger, moduleLogger } from '../../infra/logger.js';
 
 export const VERSION_PAYLOAD_VERSION = 1;
 export const versionLogger = createLogger({ base: { module: 'versions' } }); // 只记资源 id/动作/错误类型名，不记 message/内容
@@ -57,5 +57,9 @@ export { parsePositiveInt } from '../../shared/number.js';
 
 export function logVersionError(action, resourceId, err, logger = versionLogger) {
   const ctx = { resourceId: Number(resourceId) || 0, action, error: err?.name || 'Error' };
-  logger.warn(`[versions] 资源 #${ctx.resourceId} 版本${action}（${ctx.error}）`, ctx);
+  // module 始终以源码默认 versions 为准：注入 logger 自带其它 module 时也会被覆盖。
+  moduleLogger('versions', logger).warn(
+    `[versions] 资源 #${ctx.resourceId} 版本${action}（${ctx.error}）`,
+    ctx,
+  );
 }

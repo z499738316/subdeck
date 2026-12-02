@@ -2,14 +2,19 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { TRUSTED_PROXY_SOCKET } from './client-ip.js';
+import { moduleLogger, errText } from './logger.js';
+import { logProxySocket } from './banners.js';
+
+const LOG_MODULE = 'proxy-socket';
 
 /*
  * 独立的 Unix socket 入口，只给反向代理使用。连接上带可信标记后，
  * resolveClientIp() 才会解析 X-Forwarded-For；TCP 端口上的请求一律记录
  * socket 对端地址。启动失败必须让进程退出，避免半可用状态。
  */
-export function startProxySocket(proxySocket, handleRequest) {
+export function startProxySocket(proxySocket, handleRequest, logger) {
   if (!proxySocket) return null;
+  const log = moduleLogger(LOG_MODULE, logger);
   // Windows 上的本地域套接字是命名管道（\\.\pipe\...），没有文件系统路径。
   const socketIsPipe = process.platform === 'win32';
   try {
@@ -27,7 +32,7 @@ export function startProxySocket(proxySocket, handleRequest) {
       socket[TRUSTED_PROXY_SOCKET] = true;
     });
     server.on('error', (err) => {
-      console.error(`[server] 代理 socket ${proxySocket} 监听失败:`, err.message);
+      log.error('代理 socket 监听失败', { error: errText(err) });
       process.exit(1);
     });
     server.listen(proxySocket, () => {
@@ -36,14 +41,14 @@ export function startProxySocket(proxySocket, handleRequest) {
           // nginx worker 与 Sub-Deck 可能不是同一用户，用 0666 让双方都能连接。
           fs.chmodSync(proxySocket, 0o666);
         } catch (err) {
-          console.warn(`[server] 无法设置代理 socket 权限：${err.message}`);
+          log.warn('无法设置代理 socket 权限', { error: errText(err) });
         }
       }
-      console.log(`  代理 socket: ${proxySocket}`);
+      logProxySocket(proxySocket);
     });
     return server;
   } catch (err) {
-    console.error('[server] 代理 socket 初始化失败:', err);
+    log.error('代理 socket 初始化失败', { error: errText(err) });
     process.exit(1);
     return null;
   }

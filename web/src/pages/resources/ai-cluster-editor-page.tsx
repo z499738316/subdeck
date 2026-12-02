@@ -12,7 +12,7 @@ import { IconPod } from '@/components/common/icon-pod';
 import { StatusChip } from '@/components/common/status-chip';
 import { TypeBadge } from '@/components/common/type-badge';
 import { Button } from '@/components/ui/button';
-import { shouldInterceptBackClick } from '@/components/common/page-header';
+import { shouldInterceptBackClick } from '@/components/common/page-header-model';
 import { useEditorBack } from '@/app/use-editor-back';
 import {
   DropdownMenu,

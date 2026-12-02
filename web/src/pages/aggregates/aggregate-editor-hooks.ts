@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import type { Aggregate, AggregateKind, Resource } from '@/lib/api-types';
 import { createAggregateForm, type AggregateFormState } from './aggregate-model';
 import { deleteAggregateEditor, saveAggregateEditor } from './aggregate-editor-actions';
-import { newFormForKind } from './aggregate-editor-parts';
+import { newFormForKind } from './aggregate-editor-forms';
 
 export function useAggregateEditorState(
   open: boolean,

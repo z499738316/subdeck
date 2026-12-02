@@ -13,6 +13,7 @@ import {
   type AiTargetForm,
   type AiTargetResolution,
 } from './ai-aggregate-model';
+import { isTargetRangeInvalid } from './ai-target-row-model';
 
 export const PRIORITY_ERROR = '优先级需为 1–100 的整数';
 export const WEIGHT_ERROR = '权重需为 1–100 的整数';
@@ -20,11 +21,6 @@ export const WEIGHT_ERROR = '权重需为 1–100 的整数';
 /** 行网格模板：列头与行共用，主备 5 列、常规 7 列（≥1200 单行）。 */
 export const AI_TARGET_GRID_ORDERED = 'xl:grid-cols-[40px_minmax(0,1fr)_90px_120px_auto]';
 export const AI_TARGET_GRID_GROUPED = 'xl:grid-cols-[40px_minmax(0,1fr)_90px_84px_84px_120px_auto]';
-
-export function isTargetRangeInvalid(value: string): boolean {
-  const number = Number(value);
-  return !(Number.isInteger(number) && number >= 1 && number <= 100);
-}
 
 const TONE_LAMP: Record<'success' | 'warn' | 'danger' | 'muted', LampStatus> = {
   success: 'ok',

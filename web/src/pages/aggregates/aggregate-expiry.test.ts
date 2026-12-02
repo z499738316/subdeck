@@ -18,7 +18,7 @@ import {
   localTimeValue,
   soonestExpiryWithin,
   useExpiryNow,
-} from './aggregate-expiry';
+} from './aggregate-expiry-model';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;

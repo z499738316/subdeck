@@ -488,7 +488,23 @@ function signedWebhookChannel(url) {
   };
 }
 
+const BODY_HEADERS = Object.freeze([
+  'content-type',
+  'content-length',
+  'content-encoding',
+  'content-language',
+  'content-location',
+]);
+const GET_REDIRECTS = Object.freeze([301, 302, 303]);
+
+function assertNoBodyHeaders(entry, id) {
+  for (const name of BODY_HEADERS) {
+    assert.equal(entry.headers[name], undefined, `${id} 不发送 ${name}`);
+  }
+}
+
 async function assertSameOriginRedirect(status) {
+  const expectsGet = GET_REDIRECTS.includes(status);
   const server = await startFakeServer((req, res, body, entry) => {
     if (entry.url === '/start') {
       res.writeHead(status, { location: '/same-final' });
@@ -506,23 +522,41 @@ async function assertSameOriginRedirect(status) {
     assert.equal(result.ok, true, `D5 ${status} 同源成功`);
     assert.equal(server.requests.length, 2, `D5 ${status} 两次请求`);
     assert.equal(server.requests[0].method, 'POST', `D5 ${status} 首跳 POST`);
-    assert.equal(server.requests[1].method, 'POST', `D5 ${status} 重定向仍 POST`);
-    assert.equal(server.requests[1].body, server.requests[0].body, `D5 ${status} body 复用`);
-    assert.equal(
-      server.requests[1].headers['x-s415-auth'],
-      's415-d-header',
-      `D5 ${status} 保留鉴权头`,
-    );
-    assert.ok(
-      server.requests[1].headers[TIMESTAMP_HEADER.toLowerCase()],
-      `D5 ${status} 保留时间戳`,
-    );
+    const second = server.requests[1];
+    if (expectsGet) {
+      assert.equal(second.method, 'GET', `D5 ${status} 重定向改 GET`);
+      assert.equal(second.body, '', `D5 ${status} 无 body`);
+      assertNoBodyHeaders(second, `D5 ${status} 同源`);
+      assert.equal(
+        second.headers[TIMESTAMP_HEADER.toLowerCase()],
+        undefined,
+        `D5 ${status} 同源不再发送时间戳`,
+      );
+      assert.equal(
+        second.headers[SIGNATURE_HEADER.toLowerCase()],
+        undefined,
+        `D5 ${status} 同源不再发送签名`,
+      );
+      assert.equal(second.headers['x-s415-auth'], 's415-d-header', `D5 ${status} 同源保留鉴权头`);
+    } else {
+      assert.equal(second.method, 'POST', `D5 ${status} 重定向仍 POST`);
+      assert.equal(second.body, server.requests[0].body, `D5 ${status} body 复用`);
+      assert.equal(
+        second.headers['content-type'],
+        'application/json',
+        `D5 ${status} 保留 content-type`,
+      );
+      assert.equal(second.headers['x-s415-auth'], 's415-d-header', `D5 ${status} 保留鉴权头`);
+      assert.ok(second.headers[TIMESTAMP_HEADER.toLowerCase()], `D5 ${status} 保留时间戳`);
+      assert.ok(second.headers[SIGNATURE_HEADER.toLowerCase()], `D5 ${status} 保留签名`);
+    }
   } finally {
     await server.close();
   }
 }
 
 async function assertCrossOriginRedirect(status) {
+  const expectsGet = GET_REDIRECTS.includes(status);
   const target = await startFakeServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end('{}');
@@ -538,7 +572,19 @@ async function assertCrossOriginRedirect(status) {
     });
     assert.equal(result.ok, true, `D5 ${status} 跨源成功`);
     const entry = target.requests[0];
-    assert.equal(entry.method, 'POST', `D5 ${status} 跨源仍 POST`);
+    if (expectsGet) {
+      assert.equal(entry.method, 'GET', `D5 ${status} 跨源改 GET`);
+      assert.equal(entry.body, '', `D5 ${status} 跨源无 body`);
+      assertNoBodyHeaders(entry, `D5 ${status} 跨源`);
+    } else {
+      assert.equal(entry.method, 'POST', `D5 ${status} 跨源仍 POST`);
+      assert.ok(entry.body.includes('"event":"source_sync_failed"'), `D5 ${status} 跨源仍发正文`);
+      assert.equal(
+        entry.headers['content-type'],
+        'application/json',
+        `D5 ${status} 跨源保留 content-type`,
+      );
+    }
     assert.equal(entry.headers['x-s415-auth'], undefined, `D5 ${status} 跨源删鉴权头`);
     assert.equal(
       entry.headers[SIGNATURE_HEADER.toLowerCase()],
@@ -550,7 +596,6 @@ async function assertCrossOriginRedirect(status) {
       undefined,
       `D5 ${status} 跨源删时间戳头`,
     );
-    assert.ok(entry.body.includes('"event":"source_sync_failed"'), `D5 ${status} 跨源仍发正文`);
   } finally {
     await source.close();
     await target.close();
@@ -558,6 +603,7 @@ async function assertCrossOriginRedirect(status) {
 }
 
 async function assertStrippedHeadersDoNotReturn(status) {
+  const expectsGet = GET_REDIRECTS.includes(status);
   let targetUrl = '';
   const source = await startFakeServer((req, res) => {
     if (req.url === '/start') {
@@ -581,6 +627,19 @@ async function assertStrippedHeadersDoNotReturn(status) {
     assert.equal(result.ok, true, `D5 ${status} 跨源后回源成功`);
     const home = source.requests.find((entry) => entry.url === '/home');
     assert.ok(home, `D5 ${status} 回源请求存在`);
+    if (expectsGet) {
+      assert.equal(home.method, 'GET', `D5 ${status} 回源仍 GET`);
+      assert.equal(home.body, '', `D5 ${status} 回源无 body`);
+      assertNoBodyHeaders(home, `D5 ${status} 回源`);
+    } else {
+      assert.equal(home.method, 'POST', `D5 ${status} 回源仍 POST`);
+      assert.equal(home.body, source.requests[0].body, `D5 ${status} 回源 body 一致`);
+      assert.equal(
+        home.headers['content-type'],
+        'application/json',
+        `D5 ${status} 回源保留 content-type`,
+      );
+    }
     assert.equal(home.headers['x-s415-auth'], undefined, `D5 ${status} 回源不恢复鉴权头`);
     assert.equal(
       home.headers[SIGNATURE_HEADER.toLowerCase()],
@@ -598,7 +657,7 @@ async function assertStrippedHeadersDoNotReturn(status) {
   }
 }
 
-test('D5：五种重定向保持 POST/body，跨源剥离敏感头且不恢复', async () => {
+test('D5：301/302/303 改 GET/无 body，307/308 保持 POST/body，跨源剥离不恢复', async () => {
   globalThis.fetch = originalFetch;
   fetchCalls = [];
   for (const status of [301, 302, 303, 307, 308]) {

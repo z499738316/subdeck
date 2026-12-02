@@ -2,7 +2,7 @@ import { ArrowLeft, PanelLeft, PanelLeftClose } from 'lucide-react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { BrandLogo, BrandWordmark } from '@/components/common/brand';
-import { shouldInterceptBackClick } from '@/components/common/page-header';
+import { shouldInterceptBackClick } from '@/components/common/page-header-model';
 import { useEditorBack } from './use-editor-back';
 import { currentPageLabel } from './navigation';
 import { AccountMenu } from './account-menu';

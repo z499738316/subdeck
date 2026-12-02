@@ -74,9 +74,9 @@ export default [
     },
   },
   {
-    // 允许清单只放启动/退出横幅所在的 infra 三文件，禁止通配扩大；S3-6c 起禁止用 disable 注释关闭
+    // 允许清单只放启动/退出横幅模块 banners.js，禁止通配扩大；S3-6c 起禁止用 disable 注释关闭
     // no-console / max-statements-per-line（npm run lint 的禁用注释拦截，见 coding-standards 2.2）。
-    files: ['src/infra/lifecycle.js', 'src/infra/shutdown.js', 'src/infra/proxy-socket.js'],
+    files: ['src/infra/banners.js'],
     rules: { 'no-console': 'off' },
   },
   {

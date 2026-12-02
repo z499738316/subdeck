@@ -37,7 +37,7 @@ import {
   resolveAiTargets,
   type AiPublicModel,
 } from './ai-aggregate-model';
-import { aiCardSummary } from './ai-card-content';
+import { aiCardSummary } from './ai-card-summary';
 import { AiAccessSnippets } from './ai-access-snippets';
 import { AuthActions } from './ai-access-auth-actions';
 import { Alert } from './ui-bits';

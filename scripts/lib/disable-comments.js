@@ -1,25 +1,87 @@
-// 关键规则禁用注释拦截（coding-standards 2.2/第 5 章/第 10 章）：src/** 全量扫描，不受变更集限制。
-// 拦截：任何 eslint-disable / eslint-disable-line / eslint-disable-next-line（行注释或块注释）
-// 涉及受保护规则，或不带规则名（整体关闭会连带关掉受保护规则）；以及块注释行内配置
-// `/* eslint <受保护规则>: … */`。其他规则（如 no-control-regex）的带名 disable 不受影响。
+// 关键规则禁用注释拦截（coding-standards 2.2/第 5 章/第 10/24 章）：src + web/src 全量扫描，不受变更集限制。
+// 受保护规则：no-console、max-statements-per-line、所有 jsx-a11y/*（ESLint 规则名大小写敏感）。
+// 解析与 ESLint 对齐：先按理由分隔符 `\s-{2,}\s`（至少两个短横、前后空白）剥离理由，再按逗号拆规则、
+// trim、剥成对引号后比较（node_modules/@eslint/plugin-kit 的 parseListConfig/#extractDirectiveComment 同口径）。
+// 拦截：任何 eslint-disable / eslint-disable-line / eslint-disable-next-line（行注释或块注释）关闭受保护规则，
+// 或不带规则名（整体关闭会连带关掉受保护规则）；以及块注释行内配置 `/* eslint <受保护规则>: … */`。
+// 例外仅 jsx-a11y/no-autofocus、jsx-a11y/media-has-caption、jsx-a11y/no-noninteractive-tabindex 的
+// `eslint-disable-next-line` 形式（行注释与 JSX 块注释都算）+ 非空理由。
+// 其他规则（如 no-control-regex、react-hooks/exhaustive-deps）的带名 disable 不受影响。
 import fs from 'node:fs';
 import path from 'node:path';
 import { toPosix } from './gate-common.js';
 import { listSourceFiles } from './import-cycles.js';
 
 export const PROTECTED_RULES = Object.freeze(['max-statements-per-line', 'no-console']);
-export const DISABLE_SCAN_ROOTS = ['src'];
+export const JSX_A11Y_PREFIX = 'jsx-a11y/';
+export const JSX_A11Y_EXCEPTION_RULES = Object.freeze([
+  'jsx-a11y/media-has-caption',
+  'jsx-a11y/no-autofocus',
+  'jsx-a11y/no-noninteractive-tabindex',
+]);
+export const DISABLE_SCAN_ROOTS = ['src', 'web/src'];
+
+const PROTECTED_LABEL = `${PROTECTED_RULES.join('、')}、jsx-a11y/*`;
 
 const LINE_DIRECTIVE = /\/\/[ \t]*(eslint-disable(?:-next-line|-line)?)(?=[\s]|$)([^\n]*)/g;
 const BLOCK_DIRECTIVE =
   /\/\*\s*(eslint-disable(?:-next-line|-line)?|eslint)(?=\s|\*\/)([\s\S]*?)\*\//g;
+// 与 ESLint 的 `/\s-{2,}\s/u` 一致：只认两侧带空白、至少两个短横的理由分隔。
+const JUSTIFICATION = /\s-{2,}\s/u;
+// 与 ESLint parseListConfig 的剥引号正则一致：只剥成对引号。
+const QUOTED_RULE_NAME = /^(?<quote>['"]?)(?<ruleId>.*)\k<quote>$/su;
+// 行内配置键；兼容 `no-console: off`、`"no-console": "warn"`、`jsx-a11y/no-autofocus: off`；
+// ESLint 按 JSON 解析行内配置，因此用 JSON 转义写出的受保护规则名同样生效，需解码后比较。
+const CONFIG_KEY = /(?:^|[\s,{])["']?([@A-Za-z0-9_./\\-]+)["']?\s*:/g;
 
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function normalizeRuleName(raw) {
+  const trimmed = raw.trim();
+  const match = QUOTED_RULE_NAME.exec(trimmed);
+  return match ? match.groups.ruleId : trimmed;
 }
 
-function isProtected(rule) {
-  return PROTECTED_RULES.some((name) => rule === name || rule.endsWith(`/${name}`));
+// 受保护：两条核心规则（含带插件前缀的写法）+ 全部 jsx-a11y/*；大小写敏感。
+function isProtectedRule(rule) {
+  return (
+    PROTECTED_RULES.some((name) => rule === name || rule.endsWith(`/${name}`)) ||
+    rule.startsWith(JSX_A11Y_PREFIX)
+  );
+}
+
+function isExceptionRule(rule) {
+  return JSX_A11Y_EXCEPTION_RULES.includes(rule);
+}
+
+function splitJustification(body) {
+  const match = JUSTIFICATION.exec(body);
+  if (!match) return { directivePart: body.trim(), justification: '' };
+  return {
+    directivePart: body.slice(0, match.index).trim(),
+    justification: body.slice(match.index + match[0].length).trim(),
+  };
+}
+
+function parseRuleList(text) {
+  return text.split(',').map(normalizeRuleName).filter(Boolean);
+}
+
+// 行内配置按 JSON 解析：把 JSON 的 Unicode 转义与转义斜杠还原成实际规则名后再比较。
+function decodeConfigRuleName(raw) {
+  if (!raw.includes('\\')) return raw;
+  try {
+    return JSON.parse(`"${raw}"`);
+  } catch {
+    return raw;
+  }
+}
+
+function findInlineConfigHits(text) {
+  const hits = [];
+  for (const match of text.matchAll(CONFIG_KEY)) {
+    const rule = decodeConfigRuleName(normalizeRuleName(match[1]));
+    if (isProtectedRule(rule) && !hits.includes(rule)) hits.push(rule);
+  }
+  return hits;
 }
 
 function lineAt(source, index) {
@@ -30,20 +92,20 @@ function lineAt(source, index) {
 
 // 返回该注释的违规原因；null 表示放行。
 export function judgeDirective(directive, body) {
-  const text = body.split(/\s--\s|\s--$/)[0].trim();
+  const { directivePart, justification } = splitJustification(body);
   if (directive === 'eslint') {
-    const hits = PROTECTED_RULES.filter((rule) =>
-      new RegExp(`(^|[\\s,{])["']?${escapeRegExp(rule)}["']?\\s*:`).test(text),
-    );
+    const hits = findInlineConfigHits(directivePart);
     return hits.length ? `行内配置改写了 ${hits.join('、')}` : null;
   }
-  const rules = text
-    .split(',')
-    .map((rule) => rule.trim())
-    .filter(Boolean);
-  if (!rules.length) return `${directive} 未写规则名（会连带关闭 ${PROTECTED_RULES.join('、')}）`;
-  const hits = rules.filter(isProtected);
-  return hits.length ? `${directive} 关闭了 ${hits.join('、')}` : null;
+  const rules = parseRuleList(directivePart);
+  if (!rules.length) return `${directive} 未写规则名（会连带关闭 ${PROTECTED_LABEL}）`;
+  const hits = rules.filter(isProtectedRule);
+  if (!hits.length) return null;
+  const isAllowedException =
+    directive === 'eslint-disable-next-line' &&
+    Boolean(justification) &&
+    hits.every(isExceptionRule);
+  return isAllowedException ? null : `${directive} 关闭了 ${hits.join('、')}`;
 }
 
 export function scanDisableComments(source) {
@@ -74,7 +136,7 @@ export function formatDisableReport({ fileCount, violations }) {
     return { ok: true, text: `禁用注释检查通过：扫描 ${fileCount} 个文件，无关键规则禁用注释。` };
   }
   const lines = [
-    `禁用注释检查未通过：${violations.length} 处用注释关闭关键规则（${PROTECTED_RULES.join('、')}），不得绕过。`,
+    `禁用注释检查未通过：${violations.length} 处用注释关闭关键规则（${PROTECTED_LABEL}），不得绕过。`,
   ];
   for (const item of violations) lines.push(`  ${item.rel}:${item.line} ${item.reason}`);
   return { ok: false, text: lines.join('\n') };

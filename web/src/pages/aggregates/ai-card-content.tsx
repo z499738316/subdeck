@@ -27,24 +27,10 @@ import { formatRelative } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { aggregateUrl, withToken, type AggregateResourcesState } from './aggregate-model';
 import { aggregateHasStoredToken } from './aggregate-token';
-import { effectiveEnabled, expiryBadgeView, ExpiryBadge } from './aggregate-expiry';
-import {
-  aiAggregateSummary,
-  aiHealthText,
-  aiModeLabel,
-  createAiTargets,
-  resolveAiTargets,
-} from './ai-aggregate-model';
-
-export interface AiCardSummary {
-  targets: number;
-  /** null = 资源未就绪，展示 —。 */
-  names: number | null;
-  healthy: number | null;
-  ready: boolean;
-  mode: string;
-  reason: string;
-}
+import { ExpiryBadge } from './aggregate-expiry';
+import { effectiveEnabled, expiryBadgeView } from './aggregate-expiry-model';
+import { aiHealthText } from './ai-aggregate-model';
+import { aiCardSummary, type AiCardSummary } from './ai-card-summary';
 
 export interface AiCardContentProps {
   aggregate: Aggregate;
@@ -57,40 +43,6 @@ export interface AiCardContentProps {
   onEdit: (aggregate: Aggregate) => void;
   onToggle: (aggregate: Aggregate, enabled: boolean) => void;
   toggling?: boolean;
-}
-
-function resourcesReady(resources?: Resource[] | null, state?: AggregateResourcesState): boolean {
-  if (state && (state.loading || state.error)) return false;
-  return Boolean(resources);
-}
-
-export function aiCardSummary(
-  aggregate: Aggregate,
-  resources?: Resource[] | null,
-  state?: AggregateResourcesState,
-): AiCardSummary {
-  const list = createAiTargets(aggregate.config);
-  const ready = resourcesReady(resources, state);
-  const reason = state?.error ? '模型资源加载失败' : '模型资源加载中';
-  if (!ready) {
-    return {
-      targets: list.length,
-      names: null,
-      healthy: null,
-      ready: false,
-      mode: aiModeLabel(aggregate.config?.mode),
-      reason,
-    };
-  }
-  const summary = aiAggregateSummary(resolveAiTargets(list, resources));
-  return {
-    targets: list.length,
-    names: summary.names,
-    healthy: summary.healthy,
-    ready: true,
-    mode: aiModeLabel(aggregate.config?.mode),
-    reason: '',
-  };
 }
 
 function aiCardHealthText(summary: AiCardSummary): string {

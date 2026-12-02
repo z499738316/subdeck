@@ -3,7 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import type { McpAggregation } from '@/lib/api-types';
-import { localDateValue } from '@/pages/aggregates/aggregate-expiry';
+import { localDateValue } from '@/pages/aggregates/aggregate-expiry-model';
 import { renderWithProviders } from '@/test/utils';
 import McpAggregationDetailPage from '../mcp-aggregation-detail-page';
 

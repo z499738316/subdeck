@@ -95,7 +95,7 @@ function captureLogger() {
   const lines = [];
   return {
     lines,
-    logger: createLogger({ sink: (line) => lines.push(line), base: { module: 'versions' } }),
+    logger: createLogger({ sink: (line) => lines.push(line) }),
   };
 }
 
@@ -1476,6 +1476,38 @@ test('AC-D6-01 版本写入失败不阻断保存并返回 warning，日志不含
   assert.equal(logText.includes('TEST_SECRET_SQL_MESSAGE'), false);
   assert.equal(logText.includes('after'), false);
   assertVersionWarn(lines[0], resource.id, '写入失败');
+});
+
+test('AC-10 注入 base.module=evil 的 logger 仍以源码默认 versions 记录', () => {
+  const resource = makeResource('raw', { content: 'evil-before\n' });
+  recordResourceVersion(resource, { source: 'manual', actor: '管理员' });
+  db.exec(
+    `CREATE TRIGGER fail_evil_module_insert
+       BEFORE INSERT ON resource_versions
+     BEGIN
+       SELECT RAISE(ABORT, 'TEST_SECRET_EVIL_MESSAGE');
+     END;`,
+  );
+  const lines = [];
+  const logger = createLogger({ sink: (line) => lines.push(line), base: { module: 'evil' } });
+  try {
+    const updated = updateResource(resource.id, { ...resource, content: 'evil-after\n' });
+    const result = recordVersionSafe(updated, {
+      source: 'manual',
+      actor: '管理员',
+      previousResource: resource,
+      logger,
+    });
+    assert.equal(result.created, false);
+    assert.equal(result.skipped, 'failed');
+  } finally {
+    db.exec('DROP TRIGGER IF EXISTS fail_evil_module_insert');
+  }
+  assert.equal(lines.length, 1);
+  assertVersionWarn(lines[0], resource.id, '写入失败');
+  assert.equal(JSON.parse(lines[0]).module, 'versions');
+  assert.equal(lines[0].includes('TEST_SECRET_EVIL_MESSAGE'), false);
+  assert.equal(lines[0].includes('evil-after'), false);
 });
 
 test('S3-3a 版本清理失败走注入 logger：恰好 1 条 warn，只带 id/动作/错误类型名', () => {

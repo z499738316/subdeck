@@ -17,7 +17,8 @@ import {
 } from '@/pages/mcp/servers/use-mcp-resources-controller';
 import { AiModelsView } from '@/pages/resources/ai-models/ai-models-view';
 import type { AvailabilityRange } from './constants';
-import { ResourceTypePicker, type ResourceCreateKey } from './resource-type-picker';
+import { ResourceTypePicker } from './resource-type-picker';
+import type { ResourceCreateKey } from './resource-type-picker-items';
 import { CREATE_LABELS, LIST_TITLES, createKindOf, ruleTypeOfFilter } from './resource-list-copy';
 import { ResourceListShell } from './resource-list-shell';
 import { resourceListStats } from './resource-list-stats';
@@ -70,14 +71,18 @@ function resourceListFilters(params: ResourcePageParams, data: ResourcePageData)
   );
 }
 
+interface ResourceToolbarOptions {
+  resultCount: number;
+  onRefresh: () => void;
+  refreshing: boolean;
+  onCreate: () => void;
+  createLabel: string;
+}
+
 function resourceListToolbar(
   params: ResourcePageParams,
   data: ResourcePageData,
-  resultCount: number,
-  onRefresh: () => void,
-  refreshing: boolean,
-  onCreate: () => void,
-  createLabel: string,
+  options: ResourceToolbarOptions,
 ) {
   return (
     <ResourcesToolbarRow
@@ -86,12 +91,12 @@ function resourceListToolbar(
       onQueryChange={params.setQuery}
       view={params.view}
       onViewChange={params.setView}
-      resultCount={resultCount}
+      resultCount={options.resultCount}
       loading={data.resources.isPending}
-      onRefresh={onRefresh}
-      refreshing={refreshing}
-      onCreate={onCreate}
-      createLabel={createLabel}
+      onRefresh={options.onRefresh}
+      refreshing={options.refreshing}
+      onCreate={options.onCreate}
+      createLabel={options.createLabel}
     />
   );
 }
@@ -120,15 +125,13 @@ function ResourceListBody({
       stats={<StatStrip items={resourceListStats(data.items, params.filter, data.sourceState)} />}
       nav={resourceListFilters(params, data)}
       toolbarFill
-      toolbar={resourceListToolbar(
-        params,
-        data,
+      toolbar={resourceListToolbar(params, data, {
         resultCount,
         onRefresh,
         refreshing,
-        openCreate,
+        onCreate: openCreate,
         createLabel,
-      )}
+      })}
     >
       <ValidationBanner />
       <ResourcesPageList

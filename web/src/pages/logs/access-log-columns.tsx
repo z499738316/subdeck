@@ -1,6 +1,6 @@
 import type { ColumnDef } from '@tanstack/react-table';
 import { Badge } from '@/components/ui/badge';
-import { type dataTableFeatures } from '@/components/common/data-table';
+import type { dataTableFeatures } from '@/components/common/data-table-features';
 import { formatBytes, formatDateTime, formatMs, formatNumber } from '@/lib/format';
 import { accessKindLabel } from './logs-labels';
 import type { AccessLog } from './log-model';

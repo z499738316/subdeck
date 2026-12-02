@@ -1,5 +1,6 @@
 import type { ColumnDef } from '@tanstack/react-table';
-import { DataTable, type dataTableFeatures } from '@/components/common/data-table';
+import { DataTable } from '@/components/common/data-table';
+import type { dataTableFeatures } from '@/components/common/data-table-features';
 import { SectionPanel } from '@/components/common/section-panel';
 import { cn } from '@/lib/utils';
 import { formatCompact, formatCost, formatDateTime, formatNumber } from '@/lib/format';

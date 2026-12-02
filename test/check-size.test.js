@@ -184,6 +184,36 @@ test('测试文件行数不设上限', (t) => {
   expectSize(dir, base, 0);
 });
 
+test('test/**/*.mjs 与 test/*.js 同归 test 类：不限文件行数、函数仍 60 行', (t) => {
+  const { dir, base } = setupRepo();
+  t.after(() => cleanup(dir));
+  write(dir, 'test/helpers/huge.mjs', codeLines(1200));
+  write(dir, 'test/nested/huge.mjs', codeLines(1200));
+  expectSize(dir, base, 0);
+  // 函数上限不变：functionSource(name, N) 产出 N + 2 行，58/59 → 物理 60/61 行。
+  write(dir, 'test/helpers/fn.mjs', functionSource('smallFn', 58));
+  expectSize(dir, base, 0);
+  write(dir, 'test/helpers/fn.mjs', functionSource('smallFn', 59));
+  expectSize(dir, base, 1, 'smallFn 61 > 60');
+});
+
+test('mjs/根 src 分类矩阵：仅 test/**/*.mjs 归 test，其余阈值不放宽', (t) => {
+  const { dir, base } = setupRepo();
+  t.after(() => cleanup(dir));
+  const cases = [
+    { rel: 'scripts/tool.mjs', lines: 601, needle: 'file-lines 601 > 400' },
+    { rel: 'root-script.mjs', lines: 401, needle: 'file-lines 401 > 400' },
+    { rel: 'test2/tool.mjs', lines: 401, needle: 'file-lines 401 > 400' },
+    { rel: 'tools/pipeline.mjs', lines: 1601, needle: 'file-lines 1601 > 1600' },
+    { rel: 'src/module.js', lines: 401, needle: 'file-lines 401 > 400' },
+  ];
+  for (const item of cases) {
+    write(dir, item.rel, codeLines(item.lines));
+    expectSize(dir, base, 1, item.needle);
+    fs.rmSync(path.join(dir, item.rel));
+  }
+});
+
 test('生成目录与构建产物不参与规模检查，但非根目录同名路径不再按路径段排除', (t) => {
   const { dir, base } = setupRepo();
   t.after(() => cleanup(dir));

@@ -3,7 +3,7 @@ import { AI_ENDPOINT_SHORT } from '@/lib/ai-endpoints';
 import { clusterBaseHost } from '@/lib/ai-cluster';
 import { aiModelRows, endpointUnionOfAi, modelTypesOf, typeSummaryOf } from '@/lib/ai-models';
 import { formatBytes, formatDateTime } from '@/lib/format';
-import { RULE_TYPE_LABELS } from '@/components/common/type-badge';
+import { RULE_TYPE_LABELS } from '@/components/common/type-badge-model';
 import { AI_MODEL_TYPE_LABELS, KIND_CODES } from './constants';
 import { normalizeAiType } from './resource-filters';
 

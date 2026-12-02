@@ -97,3 +97,20 @@ test('无可 lint 的变更文件时直接通过', (t) => {
   assert.equal(result.status, 0, result.output);
   assert.ok(result.output.includes('无变更文件'), result.output);
 });
+
+// AC-12：禁用注释扫描覆盖 src + web/src 且不受变更集限制，先于变更集 ESLint 执行。
+test('web/src 下未改动的禁用注释违规仍拦截，且先于变更集 ESLint', (t) => {
+  const { dir, base } = setupRepo(t, {
+    'eslint.config.js': ESLINT_CONFIG,
+    'src/legacy.js': CLEAN_SOURCE,
+    'web/src/bad.tsx':
+      'export const value = 1;\n// eslint-disable-next-line "no-console"\nconsole.log(value);\n',
+  });
+  write(dir, 'src/legacy.js', `${CLEAN_SOURCE}const unusedValue = 1;\n`);
+  const result = runLint(dir, base);
+  assert.equal(result.status, 1, result.output);
+  assert.ok(result.output.includes('web/src/bad.tsx:2'), result.output);
+  assert.ok(result.output.includes('禁用注释检查未通过'), result.output);
+  assert.ok(!result.output.includes('no-unused-vars'), result.output);
+  assert.ok(!result.output.includes('lint 未通过'), result.output);
+});

@@ -1,25 +1,21 @@
 import {
-  BookOpen,
   CopyPlus,
-  Cpu,
   FileCode2,
-  FileText,
   History,
   MoreHorizontal,
-  Rss,
   Settings,
   Share2,
   ShieldCheck,
   Trash2,
-  Tv,
-  type LucideIcon,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { StatusChip } from '@/components/common/status-chip';
-import { IconPod, type IconPodKind } from '@/components/common/icon-pod';
-import { RULE_TYPE_LABELS, TypeBadge } from '@/components/common/type-badge';
-import { shouldInterceptBackClick } from '@/components/common/page-header';
+import { IconPod } from '@/components/common/icon-pod';
+import { TypeBadge } from '@/components/common/type-badge';
+import { RULE_TYPE_LABELS } from '@/components/common/type-badge-model';
+import { shouldInterceptBackClick } from '@/components/common/page-header-model';
+import { editorIconFor } from './editor-page-header-model';
 import { useEditorBack } from '@/app/use-editor-back';
 import {
   DropdownMenu,
@@ -106,19 +102,6 @@ export interface EditorPageHeaderProps {
   onOpenBookSourceChecks?: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
-}
-
-const EDITOR_ICON: Record<string, { icon: LucideIcon; kind: IconPodKind }> = {
-  rules: { icon: FileCode2, kind: 'rules' },
-  tvbox_json: { icon: Tv, kind: 'tvbox' },
-  legado_book_source: { icon: BookOpen, kind: 'book-source' },
-  opml: { icon: Rss, kind: 'file' },
-  raw: { icon: FileText, kind: 'file' },
-  ai_model: { icon: Cpu, kind: 'ai' },
-};
-
-export function editorIconFor(resource: ResourceDetail) {
-  return EDITOR_ICON[resource.kind] ?? { icon: FileText, kind: 'generic' as const };
 }
 
 function HeaderBadges({ resource }: { resource: ResourceDetail }) {

@@ -25,13 +25,12 @@ import { ExpiryField } from './aggregate-expiry-field';
 import { FilePublicLinkNote } from './kind-fields-file';
 import {
   aggregateDeleteDescription,
-  createAggregateForm,
   aggregateTypeName,
   type AggregateFormState,
   type AggregateResourcesState,
 } from './aggregate-model';
 import { aiAggregateSummary, aiHealthText, aiModeLabel } from './ai-aggregate-model';
-import { aiEditorResolutions } from './ai-target-list';
+import { aiEditorResolutions } from './ai-target-resolutions';
 import { TypeBadge } from '@/components/common/type-badge';
 
 type Patch = (next: Partial<AggregateFormState>) => void;
@@ -418,20 +417,4 @@ export function EditorConfirms({
       {deleteAggregateConfirm({ existing, deleteOpen, onDeleteOpenChange, deleting, onDelete })}
     </>
   );
-}
-
-export function newFormForKind(
-  previous: AggregateFormState,
-  kind: AggregateKind,
-): AggregateFormState {
-  return {
-    ...createAggregateForm(null),
-    kind,
-    name: previous.name,
-    enabled: previous.enabled,
-    expiry: previous.expiry,
-    tokenEnabled: previous.tokenEnabled,
-    tokenKind: previous.tokenKind,
-    tokenValue: previous.tokenValue,
-  };
 }

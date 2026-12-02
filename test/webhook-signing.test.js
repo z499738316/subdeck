@@ -130,7 +130,11 @@ test('未配置签名密钥的 Webhook 不发送签名或时间戳头', async ()
   const receiver = await startReceiver();
   try {
     const result = await testDraftChannel(
-      draftSigningInput(`${receiver.url}/hook`, { signingSecret: '', headerName: '', headerValue: '' })
+      draftSigningInput(`${receiver.url}/hook`, {
+        signingSecret: '',
+        headerName: '',
+        headerValue: '',
+      }),
     );
     assert.equal(result.ok, true, result.message);
     const entry = receiver.requests[0];
@@ -142,35 +146,104 @@ test('未配置签名密钥的 Webhook 不发送签名或时间戳头', async ()
   }
 });
 
-test('跨源重定向丢弃签名、时间戳与自定义鉴权头；同源重定向保留', async () => {
-  const target = await startReceiver();
+test('同源 301/302/303 改 GET、无 body 与签名，自定义鉴权头保留', async () => {
   const source = await startReceiver((entry) => {
-    // /same 走同源重定向，其余走跨源。
-    const location = entry.url === '/same' ? '/final' : `${target.url}/final`;
-    return { status: 302, headers: { location }, body: '' };
+    if (entry.url.startsWith('/same-')) {
+      return {
+        status: Number(entry.url.slice('/same-'.length)),
+        headers: { location: '/final' },
+        body: '',
+      };
+    }
+    return { status: 200, body: 'ok' };
   });
   try {
-    const cross = await testDraftChannel(draftSigningInput(`${source.url}/cross`));
-    assert.equal(cross.ok, true, cross.message);
-    assert.equal(target.requests.length, 1);
-    const crossEntry = target.requests[0];
-    assert.equal(crossEntry.headers[TIMESTAMP_HEADER.toLowerCase()], undefined);
-    assert.equal(crossEntry.headers[SIGNATURE_HEADER.toLowerCase()], undefined);
-    assert.equal(crossEntry.headers[CUSTOM_HEADER.toLowerCase()], undefined);
-    assert.ok(crossEntry.body.includes('"event":"test"'));
+    for (const status of [301, 302, 303]) {
+      const result = await testDraftChannel(
+        draftSigningInput(`${source.url}/same-${status}`, { name: `签名同源-${status}` }),
+      );
+      assert.equal(result.ok, true, result.message);
+      const finalEntry = source.requests.filter((entry) => entry.url === '/final').at(-1);
+      assert.equal(finalEntry.method, 'GET', `${status} 改 GET`);
+      assert.equal(finalEntry.body, '', `${status} 无 body`);
+      assert.equal(finalEntry.headers['content-type'], undefined, `${status} 无 content-type`);
+      assert.equal(finalEntry.headers[TIMESTAMP_HEADER.toLowerCase()], undefined);
+      assert.equal(finalEntry.headers[SIGNATURE_HEADER.toLowerCase()], undefined);
+      assert.equal(finalEntry.headers[CUSTOM_HEADER.toLowerCase()], CUSTOM_VALUE);
+      source.requests.length = 0;
+    }
+  } finally {
+    await source.close();
+  }
+});
 
-    const same = await testDraftChannel(
-      draftSigningInput(`${source.url}/same`, {
-        name: '签名同源重定向',
-        signingSecret: SECRET,
-      })
+test('同源 307 保持 POST/body，签名与自定义鉴权头可验签', async () => {
+  const source = await startReceiver((entry) =>
+    entry.url === '/same-307'
+      ? { status: 307, headers: { location: '/final' }, body: '' }
+      : { status: 200, body: 'ok' },
+  );
+  try {
+    const result = await testDraftChannel(
+      draftSigningInput(`${source.url}/same-307`, { name: '签名同源 307' }),
     );
-    assert.equal(same.ok, true, same.message);
-    const sameEntry = source.requests.find((entry) => entry.url === '/final');
-    assert.ok(sameEntry, '同源重定向应到达 /final');
-    assert.equal(sameEntry.headers[CUSTOM_HEADER.toLowerCase()], CUSTOM_VALUE);
-    assert.ok(sameEntry.headers[TIMESTAMP_HEADER.toLowerCase()]);
-    verifySignature(SECRET, sameEntry);
+    assert.equal(result.ok, true, result.message);
+    const finalEntry = source.requests.find((entry) => entry.url === '/final');
+    assert.ok(finalEntry, '同源 307 应到达 /final');
+    assert.equal(finalEntry.method, 'POST');
+    assert.ok(finalEntry.body.includes('"event":"test"'));
+    assert.equal(finalEntry.headers['content-type'], 'application/json');
+    assert.equal(finalEntry.headers[CUSTOM_HEADER.toLowerCase()], CUSTOM_VALUE);
+    verifySignature(SECRET, finalEntry);
+  } finally {
+    await source.close();
+  }
+});
+
+test('跨源 301/302/303 改 GET 且丢弃签名、时间戳与自定义鉴权头', async () => {
+  const target = await startReceiver();
+  const source = await startReceiver((entry) => {
+    const status = Number(entry.url.slice('/cross-'.length));
+    return { status, headers: { location: `${target.url}/final` }, body: '' };
+  });
+  try {
+    for (const status of [301, 302, 303]) {
+      const result = await testDraftChannel(
+        draftSigningInput(`${source.url}/cross-${status}`, { name: `签名跨源-${status}` }),
+      );
+      assert.equal(result.ok, true, result.message);
+      const entry = target.requests.at(-1);
+      assert.equal(entry.method, 'GET', `${status} 跨源改 GET`);
+      assert.equal(entry.body, '', `${status} 跨源无 body`);
+      assert.equal(entry.headers[TIMESTAMP_HEADER.toLowerCase()], undefined);
+      assert.equal(entry.headers[SIGNATURE_HEADER.toLowerCase()], undefined);
+      assert.equal(entry.headers[CUSTOM_HEADER.toLowerCase()], undefined);
+    }
+  } finally {
+    await source.close();
+    await target.close();
+  }
+});
+
+test('跨源 307 保持 POST/body 但剥离签名、时间戳与自定义鉴权头', async () => {
+  const target = await startReceiver();
+  const source = await startReceiver(() => ({
+    status: 307,
+    headers: { location: `${target.url}/final` },
+    body: '',
+  }));
+  try {
+    const result = await testDraftChannel(
+      draftSigningInput(`${source.url}/cross`, { name: '签名跨源 307' }),
+    );
+    assert.equal(result.ok, true, result.message);
+    const entry = target.requests[0];
+    assert.equal(entry.method, 'POST');
+    assert.ok(entry.body.includes('"event":"test"'));
+    assert.equal(entry.headers['content-type'], 'application/json');
+    assert.equal(entry.headers[TIMESTAMP_HEADER.toLowerCase()], undefined);
+    assert.equal(entry.headers[SIGNATURE_HEADER.toLowerCase()], undefined);
+    assert.equal(entry.headers[CUSTOM_HEADER.toLowerCase()], undefined);
   } finally {
     await source.close();
     await target.close();
@@ -179,7 +252,7 @@ test('跨源重定向丢弃签名、时间戳与自定义鉴权头；同源重�
 
 test('重试会重新生成时间戳和签名', async () => {
   const receiver = await startReceiver((entry, count) =>
-    count === 1 ? { status: 500, body: 'temporary failure' } : { status: 200, body: 'ok' }
+    count === 1 ? { status: 500, body: 'temporary failure' } : { status: 200, body: 'ok' },
   );
   setNotificationTimingForTest({ retryDelaysMs: [1100] });
   try {
@@ -226,7 +299,7 @@ test('签名密钥与保留头校验：长度 16–256，自定义头不能与�
         events: ['test'],
         signingSecret: 'too-short',
       }),
-    /签名密钥需为 16–256 个字符/
+    /签名密钥需为 16–256 个字符/,
   );
   assert.throws(
     () =>
@@ -238,6 +311,6 @@ test('签名密钥与保留头校验：长度 16–256，自定义头不能与�
         headerName: 'x-subdeck-signature',
         headerValue: 'value',
       }),
-    /保留头 X-SubDeck-Signature 或 X-SubDeck-Timestamp/
+    /保留头 X-SubDeck-Signature 或 X-SubDeck-Timestamp/,
   );
 });

@@ -4,7 +4,7 @@ import { ArrowLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { LoadingState } from '@/components/common/loading-state';
 import { ErrorState } from '@/components/common/error-state';
-import { shouldInterceptBackClick } from '@/components/common/page-header';
+import { shouldInterceptBackClick } from '@/components/common/page-header-model';
 import { useEditorBack } from '@/app/use-editor-back';
 
 /**

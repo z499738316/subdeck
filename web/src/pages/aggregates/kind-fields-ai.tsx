@@ -5,7 +5,8 @@ import { Button } from '@/components/ui/button';
 import { LoadingState } from '@/components/common/loading-state';
 import { SectionPanel } from '@/components/common/section-panel';
 import { Alert } from './ui-bits';
-import { AiErrorSummary, useAiErrorFocus, useFirstErrorFocus } from './ai-editor-errors';
+import { AiErrorSummary } from './ai-editor-errors';
+import { useAiErrorFocus, useFirstErrorFocus } from './ai-editor-error-focus';
 import {
   aiAggregateSummary,
   aiHealthText,
@@ -21,7 +22,8 @@ import {
   AiTokenSection,
   SectionHeading,
 } from './ai-aggregate-fields';
-import { AiTargetList, aiEditorResolutions } from './ai-target-list';
+import { AiTargetList } from './ai-target-list';
+import { aiEditorResolutions } from './ai-target-resolutions';
 import { AiTargetPicker } from './ai-target-picker';
 import { AiLegacyNote } from './ai-legacy-note';
 

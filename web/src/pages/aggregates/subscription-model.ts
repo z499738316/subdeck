@@ -121,27 +121,31 @@ function hasControlChars(value: string): boolean {
   return false;
 }
 
-export function validateSubscriptionForm(
-  form: SubscriptionFormState,
-  editing: boolean,
-  hasStored = false,
-): string[] {
-  const errors: string[] = [];
+/** 内部标识由系统生成/沿用，只有生成结果不完整时才提示刷新。 */
+function subscriptionNameErrors(form: SubscriptionFormState): string[] {
   const name = form.name.trim();
-  // 内部标识由系统生成/沿用，不向用户暴露字段；只有生成结果不完整时才提示刷新。
   if (!name || name.length > 128 || name.includes('/')) {
-    errors.push('订阅标识生成失败，请刷新重试');
+    return ['订阅标识生成失败，请刷新重试'];
   }
+  return [];
+}
+
+function subscriptionDisplayNameErrors(form: SubscriptionFormState): string[] {
+  const errors: string[] = [];
   const displayName = form.displayName.trim();
   if (!displayName) errors.push('名称不能为空');
   if (displayName.length > 200) errors.push('名称不能超过 200 个字符');
   if (hasControlChars(form.displayName)) errors.push('名称不能包含控制字符');
-  if (form.remark.length > 2000) errors.push('备注不能超过 2000 个字符');
-  if (form.source === 'remote' && !form.url.trim() && !form.mergeSources) {
-    errors.push('远程订阅必须填写订阅地址');
-  }
-  if (form.url.length > 64 * 1024) errors.push('订阅地址过长');
-  const lines = form.url
+  return errors;
+}
+
+function subscriptionRemarkErrors(form: SubscriptionFormState): string[] {
+  return form.remark.length > 2000 ? ['备注不能超过 2000 个字符'] : [];
+}
+
+function subscriptionUrlLineErrors(url: string): string[] {
+  const errors: string[] = [];
+  const lines = url
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
@@ -156,15 +160,32 @@ export function validateSubscriptionForm(
       errors.push(`订阅地址第 ${index + 1} 行只支持 http/https`);
     }
   }
-  const process = form.process.trim();
-  if (process) {
-    try {
-      const parsed = JSON.parse(process) as unknown;
-      if (!Array.isArray(parsed)) errors.push('处理流程必须是 JSON 数组');
-    } catch {
-      errors.push('处理流程不是合法 JSON');
-    }
+  return errors;
+}
+
+function subscriptionUrlErrors(form: SubscriptionFormState): string[] {
+  const errors: string[] = [];
+  if (form.source === 'remote' && !form.url.trim() && !form.mergeSources) {
+    errors.push('远程订阅必须填写订阅地址');
   }
+  if (form.url.length > 64 * 1024) errors.push('订阅地址过长');
+  errors.push(...subscriptionUrlLineErrors(form.url));
+  return errors;
+}
+
+function subscriptionProcessErrors(form: SubscriptionFormState): string[] {
+  const process = form.process.trim();
+  if (!process) return [];
+  try {
+    const parsed = JSON.parse(process) as unknown;
+    return Array.isArray(parsed) ? [] : ['处理流程必须是 JSON 数组'];
+  } catch {
+    return ['处理流程不是合法 JSON'];
+  }
+}
+
+function subscriptionTokenErrors(form: SubscriptionFormState, hasStored: boolean): string[] {
+  const errors: string[] = [];
   if (form.tokenEnabled && form.tokenKind === 'set') {
     const length = form.tokenValue.trim().length;
     if (length < 6 || length > 128) errors.push('访问密钥需为 6–128 个字符');
@@ -172,10 +193,30 @@ export function validateSubscriptionForm(
   if (form.tokenEnabled && !hasStored && !(form.tokenKind === 'set' && form.tokenValue.trim())) {
     errors.push('访问密钥已开启，请填写密钥或关闭开关');
   }
-  if (editing && form.tokenKind === 'clear' && form.tokenEnabled) {
-    errors.push('清除密钥时请同时关闭访问密钥开关');
-  }
   return errors;
+}
+
+function subscriptionClearTokenError(form: SubscriptionFormState, editing: boolean): string[] {
+  if (editing && form.tokenKind === 'clear' && form.tokenEnabled) {
+    return ['清除密钥时请同时关闭访问密钥开关'];
+  }
+  return [];
+}
+
+export function validateSubscriptionForm(
+  form: SubscriptionFormState,
+  editing: boolean,
+  hasStored = false,
+): string[] {
+  return [
+    ...subscriptionNameErrors(form),
+    ...subscriptionDisplayNameErrors(form),
+    ...subscriptionRemarkErrors(form),
+    ...subscriptionUrlErrors(form),
+    ...subscriptionProcessErrors(form),
+    ...subscriptionTokenErrors(form, hasStored),
+    ...subscriptionClearTokenError(form, editing),
+  ];
 }
 
 export function buildSubscriptionPayload(form: SubscriptionFormState): JsonObject {

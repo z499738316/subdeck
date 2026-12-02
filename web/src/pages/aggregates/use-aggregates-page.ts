@@ -22,7 +22,7 @@ import {
   type AggregateResourcesState,
 } from './aggregate-model';
 import { aggregateHasStoredToken } from './aggregate-token';
-import { isExpired, useExpiryNow } from './aggregate-expiry';
+import { isExpired, useExpiryNow } from './aggregate-expiry-model';
 import { filterAggregations, membersOf } from '@/pages/mcp/aggregations/aggregation-model';
 import { notifyAggregationCheck } from '@/pages/mcp/aggregations/check-notify';
 import { hasCheckFeedback, type CheckOutcome } from '@/components/mcp/check-model';

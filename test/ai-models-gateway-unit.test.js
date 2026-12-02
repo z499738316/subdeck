@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import test from 'node:test';
+import { cleanupTempDir, createTempDir } from './helpers/temp-dir.js';
 
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-models-gateway-'));
+const DATA_PREFIX = 'subdeck-ai-models-gateway-';
+const dataDir = createTempDir(DATA_PREFIX);
 process.env.DATA_DIR = dataDir;
 delete process.env.AI_THINKING_MODE;
 
@@ -14,6 +13,17 @@ const { normalCandidates, resourceEndpointTypes, selectUpstreamEndpoint } =
 const { findEndpointByTypes } =
   await import('../src/modules/ai-gateway/internal/nonchat-candidates.js');
 const { aiModelRows, aiWithRowOverrides } = await import('../src/shared/ai/models.js');
+
+// 路由候选模块会间接打开 DATA_DIR 下的 DB；先关闭再删临时目录。
+test.after(async () => {
+  try {
+    const { db } = await import('../src/db.js');
+    db.close();
+  } catch {
+    /* 已关闭或本文件未加载 DB */
+  }
+  cleanupTempDir(dataDir, { prefix: DATA_PREFIX });
+});
 
 function resourceOf(models, overrides = {}) {
   return {

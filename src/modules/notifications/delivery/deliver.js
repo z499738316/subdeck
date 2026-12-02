@@ -4,7 +4,8 @@
  * 跨源直接失败、单次尝试共享 deadline、响应体两道 64KB 上限均逐字保持；
  * 为满足新函数 ≤60 行，把每跳 fetch 抽为 fetchHop、3xx 处理抽为 resolveRedirectHop、
  * 终态响应解释抽为 interpretFinalResponse，控制流与返回值顺序不变。
- * 301/302/303/307/308 保持 POST + 原 body 的既有口径（技术债另登记，不在本批修）。
+ * 301/302/303 仅对 Webhook 改为 GET 且丢弃 body（body 头与签名头同跳移除），
+ * 307/308 保持当前跳的方法与 body；非 Webhook 保持原有 POST + 原 body 口径。
  */
 import { assertSafeUrl } from '../../../tvbox.js';
 import { timing } from './timing.js';
@@ -13,6 +14,32 @@ import { buildChannelRequestWithDeps } from './request.js';
 
 const REDIRECT_LIMIT = 5;
 const MAX_RESPONSE_BYTES = 64 * 1024;
+const WEBHOOK_GET_STATUSES = Object.freeze([301, 302, 303]);
+const REQUEST_BODY_HEADERS = Object.freeze([
+  'content-type',
+  'content-length',
+  'content-encoding',
+  'content-language',
+  'content-location',
+]);
+
+/** 大小写不敏感地删除请求头，返回新对象；被剥离的头随跳传递，后续不恢复。 */
+function withoutHeaders(headers, names) {
+  const drop = new Set(names.map((name) => String(name).toLowerCase()));
+  const result = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (!drop.has(key.toLowerCase())) result[key] = value;
+  }
+  return result;
+}
+
+/** Webhook 下一跳：301/302/303 改 GET 并丢 body；307/308 保持当前方法与 body。 */
+function nextWebhookHop(status, method, body) {
+  if (WEBHOOK_GET_STATUSES.includes(Number(status))) {
+    return { method: 'GET', body: undefined, dropBody: true };
+  }
+  return { method, body, dropBody: false };
+}
 
 async function readResponseLimited(response) {
   const declared = Number(response.headers.get('content-length') || 0);
@@ -135,7 +162,7 @@ function interpretFinalResponse(channel, status, text) {
 }
 
 /** 单跳 fetch：共享本次投递的剩余 deadline，超时/网络异常归类后原样返回。 */
-async function fetchHop({ url, headers, body, deadline }) {
+async function fetchHop({ url, method, headers, body, deadline }) {
   const remaining = deadline - Date.now();
   if (remaining <= 0) {
     return { error: { ok: false, kind: 'timeout', status: 0, message: ERROR_MESSAGES.timeout } };
@@ -145,7 +172,7 @@ async function fetchHop({ url, headers, body, deadline }) {
   let response;
   try {
     response = await fetch(url, {
-      method: 'POST',
+      method,
       redirect: 'manual',
       headers,
       body,
@@ -162,16 +189,7 @@ async function fetchHop({ url, headers, body, deadline }) {
 }
 
 /** 3xx 跳处理：取消响应体、复检 Location SSRF、跨源剥离/阻断；返回下一跳或错误。 */
-async function resolveRedirectHop({
-  deps,
-  channel,
-  request,
-  headers,
-  current,
-  response,
-  attempt,
-  allowPrivate,
-}) {
+async function resolveRedirectHop({ deps, channel, request, hop, current, response, attempt }) {
   if (response.body) await response.body.cancel().catch(() => {});
   const location = response.headers.get('location');
   if (!location || attempt >= REDIRECT_LIMIT) {
@@ -187,7 +205,7 @@ async function resolveRedirectHop({
   const nextUrl = new URL(location, current).href;
   // 每一跳按实际目标 URL 重新计算，且权限只收不放：官方域名即使从自建地址跳转过来
   // 也强制禁止内网；官方地址出发的链路后续跳转同样不得放宽到内网（AC-19）。
-  const nextAllowPrivate = allowPrivate && resolveAllowPrivate(deps, channel, nextUrl);
+  const nextAllowPrivate = hop.allowPrivate && resolveAllowPrivate(deps, channel, nextUrl);
   let next;
   try {
     next = await assertSafeUrl(nextUrl, { allowPrivate: nextAllowPrivate });
@@ -195,6 +213,7 @@ async function resolveRedirectHop({
     const kind = classifySafeUrlError(err);
     return { error: { ok: false, kind, status: 0, message: errorReason(kind) } };
   }
+  let { headers, method, body } = hop;
   if (next.origin !== current.origin) {
     if (channel.type !== 'webhook') {
       return {
@@ -206,12 +225,18 @@ async function resolveRedirectHop({
         },
       };
     }
-    // 鉴权头与签名头可能只对原站有效，跨源重定向一律丢弃，避免泄露。
-    headers = { ...headers };
-    for (const name of request.authHeaders) delete headers[name];
-    for (const name of request.signatureHeaders) delete headers[name];
+    // 鉴权头与签名头可能只对原站有效，跨源重定向一律丢弃（大小写不敏感），避免泄露。
+    headers = withoutHeaders(headers, [...request.authHeaders, ...request.signatureHeaders]);
   }
-  return { next, headers, allowPrivate: nextAllowPrivate };
+  if (channel.type === 'webhook') {
+    const rewrite = nextWebhookHop(response.status, method, body);
+    ({ method, body } = rewrite);
+    // 301/302/303 丢掉 body 时，body 相关头与签名头从这一跳起不再发送。
+    if (rewrite.dropBody) {
+      headers = withoutHeaders(headers, [...REQUEST_BODY_HEADERS, ...request.signatureHeaders]);
+    }
+  }
+  return { next, hop: { headers, method, body, allowPrivate: nextAllowPrivate } };
 }
 
 /**
@@ -238,7 +263,6 @@ export async function deliverOnceWithDeps(deps, { channel, payload }) {
     return { ok: false, kind: 'invalid_url', status: 0, message: ERROR_MESSAGES.invalid_url };
   }
   const allowPrivate = resolveAllowPrivate(deps, channel, request.url);
-  let hopAllowPrivate = allowPrivate;
   const deadline = Date.now() + timing.timeoutMs;
   let current;
   try {
@@ -248,27 +272,25 @@ export async function deliverOnceWithDeps(deps, { channel, payload }) {
     return { ok: false, kind, status: 0, message: errorReason(kind) };
   }
 
-  let headers = { ...request.headers };
+  let hop = { headers: { ...request.headers }, method: 'POST', body: request.body, allowPrivate };
   for (let attempt = 0; attempt <= REDIRECT_LIMIT; attempt += 1) {
-    const hop = await fetchHop({ url: current.href, headers, body: request.body, deadline });
-    if (hop.error) return hop.error;
-    const response = hop.response;
+    const fetched = await fetchHop({ url: current.href, ...hop, deadline });
+    if (fetched.error) return fetched.error;
+    const response = fetched.response;
 
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const redirect = await resolveRedirectHop({
         deps,
         channel,
         request,
-        headers,
+        hop,
         current,
         response,
         attempt,
-        allowPrivate: hopAllowPrivate,
       });
       if (redirect.error) return redirect.error;
       current = redirect.next;
-      headers = redirect.headers;
-      hopAllowPrivate = redirect.allowPrivate;
+      hop = redirect.hop;
       continue;
     }
 

@@ -45,7 +45,8 @@ import {
   type AggregateResourcesState,
 } from './aggregate-model';
 import { aggregateHasStoredToken } from './aggregate-token';
-import { effectiveEnabled, expiryBadgeView, expiryFact, ExpiryBadge } from './aggregate-expiry';
+import { ExpiryBadge } from './aggregate-expiry';
+import { effectiveEnabled, expiryBadgeView, expiryFact } from './aggregate-expiry-model';
 import { AiCardContent } from './ai-card-content';
 
 export interface AggregateCardProps {

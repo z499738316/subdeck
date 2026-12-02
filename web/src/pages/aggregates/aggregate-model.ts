@@ -29,7 +29,7 @@ import {
   expiryFormFromSaved,
   expiryPayload,
   type ExpiryFormValue,
-} from './aggregate-expiry';
+} from './aggregate-expiry-model';
 import { formatBytes } from '@/lib/format';
 
 export * from './aggregate-options';

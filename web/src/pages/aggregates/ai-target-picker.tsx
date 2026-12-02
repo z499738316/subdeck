@@ -14,13 +14,8 @@ import {
   AI_TARGET_DEFAULT_WEIGHT,
   type AiTargetForm,
 } from './ai-aggregate-model';
-import {
-  PickerContent,
-  PickerFooter,
-  filterGroups,
-  pickerGroups,
-  type PickerCandidate,
-} from './ai-target-picker-parts';
+import { PickerContent, PickerFooter } from './ai-target-picker-parts';
+import { filterGroups, pickerGroups, type PickerCandidate } from './ai-target-picker-model';
 
 interface PickerModel {
   search: string;

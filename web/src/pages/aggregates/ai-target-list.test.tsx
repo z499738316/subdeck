@@ -3,7 +3,8 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { AiModelEntry, Resource } from '@/lib/api-types';
 import { createAggregateForm, type AggregateFormState } from './aggregate-model';
-import { AiTargetList, aiEditorResolutions } from './ai-target-list';
+import { AiTargetList } from './ai-target-list';
+import { aiEditorResolutions } from './ai-target-resolutions';
 import type { AiTargetForm } from './ai-aggregate-model';
 
 function entry(partial: Partial<AiModelEntry>): AiModelEntry {

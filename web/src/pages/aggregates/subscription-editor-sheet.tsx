@@ -16,18 +16,20 @@ import { ResourceEditorShell } from '@/pages/resources/shell/resource-editor-she
 import { ResourceSaveBar } from '@/pages/resources/shell/resource-save-bar';
 import { summaryTitle, type SubscriptionSummary } from '@/pages/aggregates/subscription-model';
 import {
-  SubscriptionEditorDialogs,
   useSubscriptionEditor,
   type SubscriptionEditorState,
 } from '@/components/subscription-editor/use-subscription-editor';
+import { SubscriptionEditorDialogs } from '@/components/subscription-editor/subscription-editor-dialogs';
 import {
   SubscriptionEditorBadges,
   SubscriptionEditorStatus,
+} from '@/components/subscription-editor/subscription-editor-view';
+import {
   processCount,
   subscriptionMessages,
   subscriptionSaveState,
   subscriptionSections,
-} from '@/components/subscription-editor/subscription-editor-view';
+} from '@/components/subscription-editor/subscription-editor-model';
 
 function SubscriptionSheetHeader({
   editor,

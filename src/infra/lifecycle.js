@@ -1,10 +1,12 @@
 import { refreshTrustProxyHosts, TRUST_PROXY_HOST_REFRESH_MS } from './client-ip.js';
 import { getSecretKey } from './crypto.js';
-import { getEmbeddedSubStoreStatus, startEmbeddedSubStore } from './substore-embedded.js';
-import { DATA_DIR } from './paths.js';
-import { VERSION } from './config.js';
+import { startEmbeddedSubStore } from './substore-embedded.js';
 import { startProxySocket } from './proxy-socket.js';
 import { assertBackgroundTasks, startBackgroundTasks } from './background-tasks.js';
+import { moduleLogger, errText } from './logger.js';
+import { logBanner, logStartupPhase, writeStartupLine } from './banners.js';
+
+const LOG_MODULE = 'lifecycle';
 
 const STARTUP_DEPENDENCY_NAMES = Object.freeze([
   'ensureAdminPassword',
@@ -21,34 +23,35 @@ function assertStartupDeps(startup) {
   return startup;
 }
 
-async function startEmbeddedEngine(setSubStoreApiUrl) {
+async function startEmbeddedEngine(setSubStoreApiUrl, logger) {
   // 启动容器内的订阅转换核心；失败时仍保留工作台的其他功能。
   try {
     const embeddedUrl = await startEmbeddedSubStore();
     if (embeddedUrl) setSubStoreApiUrl(embeddedUrl);
   } catch (err) {
-    console.error(`[substore] 内嵌订阅引擎启动失败：${err.message}`);
+    moduleLogger(LOG_MODULE, logger).error('内嵌订阅引擎启动失败', { error: errText(err) });
   }
 }
 
-async function setupTrustProxyHosts() {
+async function setupTrustProxyHosts(logger) {
   // 解析 TRUST_PROXY 中的主机名（如 iStoreOS.lan），并定期刷新以跟随地址变化。
   // 解析失败不会中断启动，只是暂不信任该主机名指向的地址。
+  const log = moduleLogger(LOG_MODULE, logger);
   let lastUnresolved = null;
   const reportTrustHosts = ({ hosts, unresolved }) => {
     const key = unresolved.join(',');
     if (key === lastUnresolved) return;
     lastUnresolved = key;
     if (unresolved.length) {
-      console.warn(`[server] TRUST_PROXY 主机名解析失败，暂不信任其地址：${unresolved.join(', ')}`);
+      log.warn(`TRUST_PROXY 主机名解析失败，暂不信任其地址：${unresolved.join(', ')}`);
     } else if (hosts.length) {
-      console.log(`[server] TRUST_PROXY 主机名已解析：${hosts.join(', ')}`);
+      log.info(`TRUST_PROXY 主机名已解析：${hosts.join(', ')}`);
     }
   };
   const refreshTrustHosts = () =>
     refreshTrustProxyHosts()
       .then(reportTrustHosts)
-      .catch((err) => console.error('[server] 刷新 TRUST_PROXY 主机名失败:', err.message));
+      .catch((err) => log.error('刷新 TRUST_PROXY 主机名失败', { error: errText(err) }));
   await refreshTrustHosts();
   setInterval(refreshTrustHosts, TRUST_PROXY_HOST_REFRESH_MS).unref();
 }
@@ -58,11 +61,6 @@ async function setupTrustProxyHosts() {
  * `[startup-trace] <阶段名> <毫秒>ms`。阶段名只来自本文件的代码常量，
  * 不输出路径/env/密钥；未设置时 trace=false，不产生额外 I/O 与任何日志行。
  */
-function logStartupPhase(name, startedAt) {
-  const ms = Number(process.hrtime.bigint() - startedAt) / 1e6;
-  console.log(`[startup-trace] ${name} ${ms.toFixed(1)}ms`);
-}
-
 function runSyncPhase(name, fn, trace) {
   if (!trace) return fn();
   const startedAt = process.hrtime.bigint();
@@ -83,21 +81,7 @@ async function runAsyncPhase(name, fn, trace) {
   }
 }
 
-function logBanner(port, ai, isSubStoreConfigured) {
-  console.log('');
-  console.log(`  Sub-Deck v${VERSION} 已启动`);
-  console.log(`  访问地址: http://localhost:${port}`);
-  console.log(`  数据目录: ${DATA_DIR}`);
-  console.log(`  AI 助手: ${ai.apiKey ? `已配置（${ai.model || '未设置模型'}）` : '未配置'}`);
-  if (isSubStoreConfigured()) {
-    console.log(`  订阅引擎: ${getEmbeddedSubStoreStatus().running ? '容器内运行' : '外部连接'}`);
-  } else {
-    console.log('  订阅引擎: 未启动（缺少 sub-store.bundle.cjs，可设置 SUBSTORE_BUNDLE_PATH）');
-  }
-  console.log('');
-}
-
-function verifySecretKey(trace) {
+function verifySecretKey(trace, logger) {
   // 本地密钥异常（长度非 32 字节）时启动即失败，避免首次加密/视频签名时才报错。
   runSyncPhase(
     'getSecretKey',
@@ -105,7 +89,7 @@ function verifySecretKey(trace) {
       try {
         getSecretKey();
       } catch (err) {
-        console.error(`[server] 本地密钥校验失败：${err.message}`);
+        moduleLogger(LOG_MODULE, logger).error('本地密钥校验失败', { error: errText(err) });
         process.exit(1);
       }
     },
@@ -129,6 +113,28 @@ function onListening({
   if (trace) logStartupPhase('total', totalStartedAt);
 }
 
+function listenServer(server, listenContext) {
+  const { port, host, trace, totalStartedAt } = listenContext;
+  const listenStartedAt = trace ? process.hrtime.bigint() : 0n;
+  server.listen(port, host, () =>
+    onListening({ ...listenContext, listenStartedAt, totalStartedAt }),
+  );
+}
+
+function registerServerError(server, port, logger) {
+  const log = moduleLogger(LOG_MODULE, logger);
+  server.on('error', (err) => {
+    if (err.code === 'EADDRINUSE') {
+      log.error(`端口 ${port} 已被占用，请设置 PORT 环境变量或停止占用进程`, {
+        error: errText(err),
+      });
+    } else {
+      log.error('启动失败', { error: errText(err) });
+    }
+    process.exit(1);
+  });
+}
+
 /**
  * 启动编排：凭据 → MCP Profile → 本地密钥校验 → 可信代理解析 →
  * 内嵌订阅引擎 → 代理 socket → TCP 监听与后台任务。
@@ -143,6 +149,7 @@ export async function startApplication({
   host,
   backgroundTasks,
   startup,
+  logger,
 }) {
   assertBackgroundTasks(backgroundTasks);
   const {
@@ -154,43 +161,33 @@ export async function startApplication({
   } = assertStartupDeps(startup);
   const trace = process.env.SUB_DECK_STARTUP_TRACE === '1';
   const totalStartedAt = trace ? process.hrtime.bigint() : 0n;
-  await runAsyncPhase(
-    'ensureAdminPassword',
-    () => ensureAdminPassword((line) => console.log(line)),
-    trace,
-  );
+  await runAsyncPhase('ensureAdminPassword', () => ensureAdminPassword(writeStartupLine), trace);
   // 幂等补齐 MCP Profile 与工具授权（只新增行，不覆盖已有配置）。
   runSyncPhase('ensureMcpProfiles', () => ensureMcpProfiles(), trace);
-  verifySecretKey(trace);
+  verifySecretKey(trace, logger);
 
-  await runAsyncPhase('setupTrustProxyHosts', () => setupTrustProxyHosts(), trace);
-  await runAsyncPhase('startEmbeddedEngine', () => startEmbeddedEngine(setSubStoreApiUrl), trace);
+  await runAsyncPhase('setupTrustProxyHosts', () => setupTrustProxyHosts(logger), trace);
+  await runAsyncPhase(
+    'startEmbeddedEngine',
+    () => startEmbeddedEngine(setSubStoreApiUrl, logger),
+    trace,
+  );
   const proxySocketServer = runSyncPhase(
     'startProxySocket',
-    () => startProxySocket(proxySocket, handleRequest),
+    () => startProxySocket(proxySocket, handleRequest, logger),
     trace,
   );
 
-  const listenStartedAt = trace ? process.hrtime.bigint() : 0n;
-  const listenContext = {
+  listenServer(server, {
     port,
+    host,
     trace,
-    listenStartedAt,
     totalStartedAt,
     backgroundTasks,
     readAiConfig,
     isSubStoreConfigured,
-  };
-  server.listen(port, host, () => onListening(listenContext));
-
-  server.on('error', (err) => {
-    if (err.code === 'EADDRINUSE') {
-      console.error(`[server] 端口 ${port} 已被占用，请设置 PORT 环境变量或停止占用进程`);
-    } else {
-      console.error('[server] 启动失败:', err);
-    }
-    process.exit(1);
   });
+  registerServerError(server, port, logger);
 
   return { server, proxySocketServer, proxySocket };
 }

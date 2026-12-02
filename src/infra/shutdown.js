@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import { stopEmbeddedSubStore } from './substore-embedded.js';
+import { moduleLogger, errText } from './logger.js';
+import { logShutdownBanner } from './banners.js';
 
+const LOG_MODULE = 'shutdown';
 const SHUTDOWN_DEPENDENCY_NAMES = Object.freeze(['db', 'flushAccessLogs', 'stopFamilyChecks']);
 
 // 关闭依赖由组装根 server.js 注入；缺失或类型不符时在注册信号前 fail-fast。
@@ -18,17 +21,24 @@ function assertShutdownDeps(shutdown) {
  * 5 秒兜底定时器防止订阅引擎停止卡住；无论 stopEmbeddedSubStore 成败都 exit(0)。
  * 关闭依赖由组装根 server.js 注入，漏注入注册信号前即报错；返回内部关闭处理函数供测试驱动。
  */
-export function setupGracefulShutdown({ server, proxySocketServer, proxySocket, shutdown }) {
+export function setupGracefulShutdown({
+  server,
+  proxySocketServer,
+  proxySocket,
+  shutdown,
+  logger,
+}) {
   const { db, flushAccessLogs, stopFamilyChecks } = assertShutdownDeps(shutdown);
+  const log = moduleLogger(LOG_MODULE, logger);
   const handleShutdown = () => {
-    console.log('\n[server] 正在关闭…');
+    logShutdownBanner();
     stopFamilyChecks();
     // 访问日志是异步批量落库的，关闭数据库前先把队列写掉。
     const closeDb = () => {
       try {
         flushAccessLogs();
       } catch (err) {
-        console.error('[server] 关闭前写入访问日志失败:', err.message);
+        log.error('关闭前写入访问日志失败', { error: errText(err) });
       }
       try {
         db.close();

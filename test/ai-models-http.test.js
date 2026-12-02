@@ -7,17 +7,17 @@
  * 用临时 DATA_DIR 启动真实 server + 本地 mock 上游，不碰仓库 data/ 与生产。
  */
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { cleanupTempDir, createTempDir } from './helpers/temp-dir.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-models-http-'));
+const DATA_PREFIX = 'subdeck-ai-models-http-';
+const dataDir = createTempDir(DATA_PREFIX);
 const TOKEN = 'ai-models-http-token';
 const UPSTREAM_KEY = 'ai-models-http-upstream-key';
 const SLUG = 'ai-models-http';
@@ -190,10 +190,20 @@ async function startServer() {
 
 async function stopServer() {
   if (!child) return;
-  child.kill('SIGTERM');
-  await new Promise((resolve) => child.once('exit', resolve));
+  const current = child;
   child = null;
+  // 子进程已退出时不再等 'exit'（事件已错过会挂住），保证失败路径的 after 也能收尾。
+  if (current.exitCode !== null) return;
+  current.kill('SIGTERM');
+  await new Promise((resolve) => current.once('exit', resolve));
 }
+
+// 子进程与 mock 都停止后再删临时 DATA_DIR；用例失败时 after 同样执行。
+test.after(async () => {
+  await stopServer();
+  mock?.close();
+  cleanupTempDir(dataDir, { prefix: DATA_PREFIX });
+});
 
 async function setupAdmin() {
   const setup = await api('/api/auth/setup', {

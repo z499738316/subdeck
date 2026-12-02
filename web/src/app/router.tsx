@@ -1,20 +1,21 @@
-import { lazy, Suspense, type ReactNode } from 'react';
+import { Suspense, type ReactNode } from 'react';
 import { createHashRouter, Navigate } from 'react-router-dom';
 import { AuthGate } from './root-layout';
 import { ErrorBoundaryPage } from './error-boundary';
 import { RouteFallback } from './route-fallback';
-
-const LoginPage = lazy(() => import('@/pages/login/login-page'));
-const ResourcesPage = lazy(() => import('@/pages/resources/resources-page'));
-const ResourceEditorRoute = lazy(() => import('@/pages/resources/resource-editor-route'));
-const SubscriptionEditorPage = lazy(() => import('@/pages/resources/subscription-editor-page'));
-const AggregatesPage = lazy(() => import('@/pages/aggregates/aggregates-page'));
-const ProfileEditorPage = lazy(() => import('@/pages/aggregates/profile-editor-page'));
-const McpAggregationDetailPage = lazy(() => import('@/pages/mcp/mcp-aggregation-detail-page'));
-const LogsPage = lazy(() => import('@/pages/logs/logs-page'));
-const ServicesPage = lazy(() => import('@/pages/services/services-page'));
-const AiAssistantPage = lazy(() => import('@/pages/ai/ai-assistant-page'));
-const SettingsPage = lazy(() => import('@/pages/settings/settings-page'));
+import {
+  AggregatesPage,
+  AiAssistantPage,
+  LoginPage,
+  LogsPage,
+  McpAggregationDetailPage,
+  ProfileEditorPage,
+  ResourceEditorRoute,
+  ResourcesPage,
+  ServicesPage,
+  SettingsPage,
+  SubscriptionEditorPage,
+} from './router-pages';
 
 function page(node: ReactNode): ReactNode {
   return <Suspense fallback={<RouteFallback />}>{node}</Suspense>;

@@ -20,7 +20,8 @@ import { Switch } from '@/components/ui/switch';
 import { StatusChip } from '@/components/common/status-chip';
 import { IconPod, type IconPodKind } from '@/components/common/icon-pod';
 import { CardFacts } from '@/components/common/card-facts';
-import { RULE_TYPE_LABELS, TypeBadge } from '@/components/common/type-badge';
+import { TypeBadge } from '@/components/common/type-badge';
+import { RULE_TYPE_LABELS } from '@/components/common/type-badge-model';
 import {
   CardActions,
   CardDesc,

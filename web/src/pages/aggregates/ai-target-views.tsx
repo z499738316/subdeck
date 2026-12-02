@@ -7,38 +7,12 @@ import {
   aiHealthText,
   aiTargetViewOf,
   aiTypeShort,
-  resolveAiTargets,
   targetKeyOf,
-  type AiTargetForm,
-  type AiTargetResolution,
   type AiTargetView,
 } from './ai-aggregate-model';
-import type { Resource } from '@/lib/api-types';
 import type { AggregateFormState } from './aggregate-model';
 import { AiTargetRow, AI_TARGET_GRID_GROUPED, AI_TARGET_GRID_ORDERED } from './ai-target-row';
-import type { AiTargetActions, AiTargetEntry, AiTargetGroup } from './ai-target-list';
-
-export function pendingResolution(target: AiTargetForm): AiTargetResolution {
-  return {
-    target,
-    resource: null,
-    row: null,
-    issue: null,
-    enabled: false,
-    hasKey: false,
-    available: false,
-  };
-}
-
-/** 资源未加载时目标只能「待校验」，不能伪造失效。 */
-export function aiEditorResolutions(
-  targets: AiTargetForm[],
-  resources: Resource[] | null | undefined,
-  known: boolean,
-): AiTargetResolution[] {
-  if (!known) return targets.map(pendingResolution);
-  return resolveAiTargets(targets, resources);
-}
+import type { AiTargetActions, AiTargetEntry, AiTargetGroup } from './ai-target-groups';
 
 /** 列表上方静态说明（非控件）：视图由模式派生后的唯一解释。 */
 export function AiTargetModeNote({ mode }: { mode: AggregateFormState['aiMode'] }) {
