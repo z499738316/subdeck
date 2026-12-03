@@ -1,6 +1,7 @@
 import type {
   HostItem,
   HostLastSample,
+  HostLastUpgrade,
   HostsResponse,
   HostsSummary,
   HostStatus,
@@ -32,6 +33,17 @@ export function makeSample(overrides: Partial<HostLastSample> = {}): HostLastSam
   };
 }
 
+export function makeLastUpgrade(overrides: Partial<HostLastUpgrade> = {}): HostLastUpgrade {
+  return {
+    result: 'success',
+    from: '2.8.9',
+    to: '2.9.0',
+    at: '2026-12-03T15:02:00+08:00',
+    error: '',
+    ...overrides,
+  };
+}
+
 export function makeHost(overrides: Partial<HostItem> = {}): HostItem {
   const status: HostStatus = overrides.status ?? 'online';
   const last = overrides.last === undefined ? makeSample() : overrides.last;
@@ -46,6 +58,8 @@ export function makeHost(overrides: Partial<HostItem> = {}): HostItem {
     lastSeenAt: '2026-12-03T10:22:00+08:00',
     lastRotatedAt: null,
     agentVersion: '0.1.0',
+    autoUpdate: false,
+    lastUpgrade: null,
     rateUp: 2.1 * 1024 ** 2,
     rateDown: 1.4 * 1024 ** 2,
     last,

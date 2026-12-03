@@ -9,7 +9,7 @@
  *
  * 注意：public/ 会被 Vite 的 emptyOutDir 清空，发布流程必须在 build:web 之后执行本脚本。
  */
-import { createHash } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, sign } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,6 +20,7 @@ import { isAgentVersion } from '../src/shared/agent-version.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const AGENT_DIR = path.join(ROOT, 'agent');
+const TRUST_SOURCE = path.join(AGENT_DIR, 'upgrade_trust.go');
 const CACHE_DIR = path.join(ROOT, '.cache', 'go-toolchain');
 const GO_VERSION = 'go1.25.5';
 const GO_DIST_SHA256 = '9e9b755d63b36acf30c12a9a3fc379243714c1c6d3dd72861da637f336ebb35b';
@@ -31,7 +32,9 @@ const ARCHITECTURES = [
   { goarch: 'arm64', name: 'linux-arm64' },
 ];
 const ARTIFACT_NAMES = ARCHITECTURES.map((entry) => entry.name);
+const SIGNATURE_NAMES = ARTIFACT_NAMES.map((name) => `${name}.sig`);
 const MANIFEST_NAMES = ['install.sh', ...ARTIFACT_NAMES];
+const PUBLIC_KEY_PATTERN = /embeddedPublicKeyB64\s*=\s*"([A-Za-z0-9+/=]+)"/;
 
 function sha256File(file) {
   const hash = createHash('sha256');
@@ -175,10 +178,87 @@ function runGo(args, arch, extra = {}) {
   });
 }
 
-function buildBinary(goarch, output, version) {
-  const ldflags = `-s -w -buildid= -X main.version=${version}`;
+function buildBinary(goarch, output, version, publicKeyOverride) {
+  const keyFlag = publicKeyOverride ? ` -X main.embeddedPublicKeyB64=${publicKeyOverride}` : '';
+  const ldflags = `-s -w -buildid= -X main.version=${version}${keyFlag}`;
   runGo(['build', '-trimpath', '-buildvcs=false', '-ldflags', ldflags, '-o', output, '.'], goarch);
   fs.chmodSync(output, 0o755);
+}
+
+function readEmbeddedPublicKey() {
+  if (!fs.existsSync(TRUST_SOURCE)) {
+    throw new Error('缺少 agent/upgrade_trust.go（生产公钥内置文件）');
+  }
+  const match = PUBLIC_KEY_PATTERN.exec(fs.readFileSync(TRUST_SOURCE, 'utf8'));
+  if (!match) throw new Error('agent/upgrade_trust.go 未找到 embeddedPublicKeyB64 常量');
+  const bytes = Buffer.from(match[1], 'base64');
+  if (bytes.length !== 32 || bytes.toString('base64') !== match[1]) {
+    throw new Error('内置公钥不是合法 32 字节 base64 Ed25519 公钥');
+  }
+  return match[1];
+}
+
+function publicKeyBase64(privateKey) {
+  const der = createPublicKey(privateKey).export({ format: 'der', type: 'spki' });
+  const raw = der.subarray(der.length - 32);
+  if (raw.length !== 32) throw new Error('无法从签名 key 导出 Ed25519 公钥');
+  return raw.toString('base64');
+}
+
+/**
+ * 解析签名计划。私钥只从仓库外 600 文件读取（BuildKit secret 也是文件挂载），
+ * 不进入 argv/环境值/构建日志；缺 key 或与源码内置生产公钥不一致一律失败。
+ * 只有显式 `AGENT_TEST_BUILD=1` 才允许用测试公钥构建（ldflags 覆盖），且测试
+ * 公钥不得等于生产公钥、必须与本次签名 key 一致。
+ */
+function resolveSigningPlan() {
+  const keyPath = String(process.env.AGENT_SIGNING_KEY || '').trim();
+  if (!keyPath) {
+    throw new Error('缺少签名私钥：请以 AGENT_SIGNING_KEY=<仓库外 600 文件路径> 构建');
+  }
+  const resolved = path.resolve(keyPath);
+  if (resolved === ROOT || resolved.startsWith(`${ROOT}${path.sep}`)) {
+    throw new Error('签名私钥必须位于仓库外');
+  }
+  const stat = fs.statSync(resolved);
+  if (!stat.isFile() || (stat.mode & 0o077) !== 0) {
+    throw new Error('签名私钥必须是 600 普通文件（不得有组/其他权限位）');
+  }
+  let privateKey;
+  try {
+    privateKey = createPrivateKey({ key: fs.readFileSync(resolved), format: 'pem' });
+  } catch {
+    throw new Error('签名私钥无法解析（需 Ed25519 PEM）');
+  }
+  if (privateKey.asymmetricKeyType !== 'ed25519') {
+    throw new Error('签名私钥必须为 Ed25519');
+  }
+  const derived = publicKeyBase64(privateKey);
+  const productionPublicKey = readEmbeddedPublicKey();
+  const testOverride = String(process.env.AGENT_TEST_PUBLIC_KEY_B64 || '').trim();
+  if (process.env.AGENT_TEST_BUILD === '1') {
+    if (!testOverride) throw new Error('测试构建必须提供 AGENT_TEST_PUBLIC_KEY_B64');
+    if (derived !== testOverride) throw new Error('测试签名 key 与测试公钥不一致');
+    if (derived === productionPublicKey) throw new Error('测试公钥不得等于生产公钥');
+    return { privateKey, publicKeyOverride: testOverride, publicKey: derived, testBuild: true };
+  }
+  if (derived !== productionPublicKey) {
+    throw new Error('签名 key 与 agent/upgrade_trust.go 内置生产公钥不一致');
+  }
+  return { privateKey, publicKeyOverride: '', publicKey: derived, testBuild: false };
+}
+
+function signatureFingerprint(publicKeyBase64Text) {
+  return createHash('sha256').update(Buffer.from(publicKeyBase64Text, 'base64')).digest('hex');
+}
+
+function writeSignatures(staging, privateKey) {
+  for (const name of ARTIFACT_NAMES) {
+    const signature = sign(null, fs.readFileSync(path.join(staging, name)), privateKey);
+    const file = path.join(staging, `${name}.sig`);
+    fs.writeFileSync(file, `${signature.toString('base64')}\n`, { mode: 0o644 });
+    fs.chmodSync(file, 0o644);
+  }
 }
 
 function writeManifest(staging) {
@@ -204,23 +284,29 @@ function publish(staging, outDir) {
 }
 
 async function build(version) {
+  const plan = resolveSigningPlan();
   const staging = path.join(CACHE_DIR, `build-${process.pid}`);
   fs.rmSync(staging, { recursive: true, force: true });
   fs.mkdirSync(staging, { recursive: true });
   try {
     runGo(['mod', 'verify'], 'amd64');
     for (const arch of ARCHITECTURES) {
-      buildBinary(arch.goarch, path.join(staging, arch.name), version);
+      buildBinary(arch.goarch, path.join(staging, arch.name), version, plan.publicKeyOverride);
     }
     const installScript = path.join(AGENT_DIR, 'install.sh');
     fs.copyFileSync(installScript, path.join(staging, 'install.sh'));
     fs.chmodSync(path.join(staging, 'install.sh'), 0o755);
+    writeSignatures(staging, plan.privateKey);
     const files = writeManifest(staging);
     const outDir = path.join(ROOT, 'public', 'agent', version);
     publish(staging, outDir);
-    console.log(`产物目录：public/agent/${version}/`);
+    console.log(
+      `产物目录：public/agent/${version}/（${MANIFEST_NAMES.length + 1 + SIGNATURE_NAMES.length} 个文件）`,
+    );
     for (const line of files) console.log(line);
     console.log('SHA256SUMS');
+    console.log(`公钥指纹：${signatureFingerprint(plan.publicKey)}`);
+    if (plan.testBuild) console.log('注意：本次为测试公钥构建，不用于生产发布');
   } finally {
     fs.rmSync(staging, { recursive: true, force: true });
   }

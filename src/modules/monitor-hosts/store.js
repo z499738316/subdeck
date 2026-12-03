@@ -1,7 +1,7 @@
 import { db } from '../../db.js';
 import { HttpError } from '../../errors.js';
 import { maskHostToken } from './token.js';
-import { hostNameKey } from './validation.js';
+import { hostNameKey, UPGRADE_ERROR_CODES } from './validation.js';
 
 /*
  * 主机与采样的 SQLite 存取层。
@@ -31,6 +31,25 @@ function parseTags(text) {
   } catch {
     return [];
   }
+}
+
+const UPGRADE_VERSION_PATTERN = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
+
+/**
+ * 最近升级结果（2.9.0）：只读白名单列，版本/时间/枚举损坏一律视为无记录或
+ * 通用未知；不存也不回显原始文本、URL、响应体。
+ */
+function parseLastUpgrade(row) {
+  const result = row?.last_upgrade_status;
+  if (result !== 'success' && result !== 'failed') return null;
+  const from = typeof row.last_upgrade_from === 'string' ? row.last_upgrade_from : '';
+  const to = typeof row.last_upgrade_to === 'string' ? row.last_upgrade_to : '';
+  if (!UPGRADE_VERSION_PATTERN.test(from) || !UPGRADE_VERSION_PATTERN.test(to)) return null;
+  const rawError = typeof row.last_upgrade_error === 'string' ? row.last_upgrade_error : '';
+  const error = result === 'failed' && UPGRADE_ERROR_CODES.has(rawError) ? rawError : '';
+  const rawAt = typeof row.last_upgrade_at === 'string' ? row.last_upgrade_at : '';
+  const at = rawAt && !Number.isNaN(Date.parse(rawAt)) ? rawAt : '';
+  return { result, from, to, at, error };
 }
 
 export function serializeHostTags(row) {
@@ -209,6 +228,8 @@ export function toHostItem(row, nowMs, entry) {
     lastSeenAt: row.last_seen_at || null,
     lastRotatedAt: row.last_rotated_at || null,
     agentVersion: row.last_agent_version || '',
+    autoUpdate: row.auto_update === 1,
+    lastUpgrade: parseLastUpgrade(row),
     rateUp: entry ? entry.rateUp : null,
     rateDown: entry ? entry.rateDown : null,
     last: parseLastSample(row.last_sample_json),
@@ -283,6 +304,10 @@ export function updateHostRow(id, changes) {
     assignments.push('tags = ?');
     values.push(JSON.stringify(changes.tags));
   }
+  if (Object.hasOwn(changes, 'autoUpdate')) {
+    assignments.push('auto_update = ?');
+    values.push(changes.autoUpdate ? 1 : 0);
+  }
   assignments.push('updated_at = ?');
   values.push(new Date().toISOString(), id);
   try {
@@ -322,43 +347,58 @@ export function deleteHostRow(id) {
   }
 }
 
+function upgradeUpdate(upgrade, receivedAt) {
+  if (!upgrade) return { columns: '', values: [] };
+  return {
+    columns:
+      ', last_upgrade_status = ?, last_upgrade_from = ?, last_upgrade_to = ?,' +
+      ' last_upgrade_error = ?, last_upgrade_at = ?',
+    values: [upgrade.status, upgrade.from, upgrade.to, upgrade.error, receivedAt],
+  };
+}
+
+function insertHostSample(hostRow, payload, sampledAt, receivedMs) {
+  const sample = payload.sample;
+  db.prepare(
+    `INSERT INTO host_samples
+       (host_id, sampled_at, received_ms, ts, cpu_pct, mem_total_bytes, mem_used_bytes,
+        disk_total_bytes, disk_used_bytes, net_rx_total_bytes, net_tx_total_bytes,
+        load1, load5, load15, uptime_seconds, ip)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    hostRow.id,
+    sampledAt,
+    receivedMs,
+    payload.ts,
+    sample.cpuPct,
+    sample.memTotalBytes,
+    sample.memUsedBytes,
+    sample.diskTotalBytes,
+    sample.diskUsedBytes,
+    sample.netRxTotalBytes,
+    sample.netTxTotalBytes,
+    sample.load1,
+    sample.load5,
+    sample.load15,
+    sample.uptimeSeconds,
+    sample.ip,
+  );
+}
+
 /** 采样 + 最后状态摘要同一事务写入；失败不留下半条数据。 */
 export function recordHostReport({ hostRow, payload, receivedMs }) {
   const receivedAt = new Date(receivedMs).toISOString();
   const sampledAt = new Date(payload.ts * 1000).toISOString();
-  const sample = payload.sample;
   const agentVersion =
     payload.agentVersion === undefined ? hostRow.last_agent_version || '' : payload.agentVersion;
+  const upgrade = upgradeUpdate(payload.upgradeResult, receivedAt);
   db.exec('BEGIN IMMEDIATE');
   try {
-    db.prepare(
-      `INSERT INTO host_samples
-         (host_id, sampled_at, received_ms, ts, cpu_pct, mem_total_bytes, mem_used_bytes,
-          disk_total_bytes, disk_used_bytes, net_rx_total_bytes, net_tx_total_bytes,
-          load1, load5, load15, uptime_seconds, ip)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      hostRow.id,
-      sampledAt,
-      receivedMs,
-      payload.ts,
-      sample.cpuPct,
-      sample.memTotalBytes,
-      sample.memUsedBytes,
-      sample.diskTotalBytes,
-      sample.diskUsedBytes,
-      sample.netRxTotalBytes,
-      sample.netTxTotalBytes,
-      sample.load1,
-      sample.load5,
-      sample.load15,
-      sample.uptimeSeconds,
-      sample.ip,
-    );
+    insertHostSample(hostRow, payload, sampledAt, receivedMs);
     db.prepare(
       `UPDATE hosts
           SET last_seen_at = ?, last_seen_ms = ?, last_ts = ?, last_sample_json = ?,
-              last_agent_version = ?
+              last_agent_version = ?${upgrade.columns}
         WHERE id = ?`,
     ).run(
       receivedAt,
@@ -366,6 +406,7 @@ export function recordHostReport({ hostRow, payload, receivedMs }) {
       payload.ts,
       JSON.stringify(payload.snapshot),
       agentVersion,
+      ...upgrade.values,
       hostRow.id,
     );
     db.exec('COMMIT');

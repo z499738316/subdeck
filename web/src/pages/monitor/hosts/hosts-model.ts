@@ -1,6 +1,7 @@
 import type { HostItem, HostStatus, HostsSummary } from '@/lib/api-types';
 import type { StatusChipTone } from '@/components/common/status-chip';
 import {
+  formatHostDateTime,
   formatHostRelative,
   hostGroupLabel,
   hostMemoryPercent,
@@ -102,6 +103,98 @@ export function hostUpgrade(
   const latest = parseHostVersion(latestVersion) ? (latestVersion as string) : null;
   if (!current || !latest) return null;
   return compareHostVersion(current, latest) < 0 ? { current, latest } : null;
+}
+
+/** 采集器支持自动升级的最低版本；前端能力阈值，不读取 package.json。 */
+export const HOST_AUTO_UPDATE_MIN_VERSION = '2.9.0';
+
+/** 仅当 agentVersion 合法且 ≥ 2.9.0 时支持自动升级；缺失/非法/更低一律不支持。 */
+export function hostSupportsAutoUpdate(host: HostItem): boolean {
+  const version = hostAgentVersionText(host);
+  return version !== null && compareHostVersion(version, HOST_AUTO_UPDATE_MIN_VERSION) >= 0;
+}
+
+/** 服务端开关值；缺失（旧响应防御）按关闭处理。 */
+export function hostAutoUpdateEnabled(host: HostItem): boolean {
+  return host.autoUpdate === true;
+}
+
+export type HostLastUpgradeResult = 'none' | 'success' | 'failed';
+
+/** 最近升级结果；缺失/非法按无记录处理。 */
+export function hostLastUpgradeResult(host: HostItem): HostLastUpgradeResult {
+  const result = host.lastUpgrade?.result;
+  return result === 'success' || result === 'failed' ? result : 'none';
+}
+
+/** 错误码中文映射（唯一来源）：internal_error 与未知码统一「未知原因」，不回显原始值。 */
+const HOST_AUTO_UPDATE_ERROR_LABELS: Record<string, string> = {
+  download_failed: '下载失败',
+  timeout: '下载超时',
+  size_exceeded: '文件超限',
+  hash_mismatch: '哈希校验失败',
+  signature_invalid: '签名校验失败',
+  version_mismatch: '版本不匹配',
+  arch_mismatch: '架构不匹配',
+  origin_invalid: '地址非 HTTPS 或跨源',
+  permission_denied: '无写入或执行权限',
+  disk_full: '磁盘空间不足',
+  replace_failed: '替换失败',
+  exec_failed: '新版本无法执行',
+  internal_error: '未知原因',
+};
+
+export function hostAutoUpdateErrorLabel(code: string | null | undefined): string {
+  if (typeof code !== 'string') return '未知原因';
+  return HOST_AUTO_UPDATE_ERROR_LABELS[code] ?? '未知原因';
+}
+
+function isKnownAutoUpdateError(code: string): boolean {
+  return Object.hasOwn(HOST_AUTO_UPDATE_ERROR_LABELS, code);
+}
+
+/** 版本只展示严格三段值，非法值兜底 —，避免回显任意服务端文本。 */
+function safeUpgradeVersion(value: string | null | undefined): string {
+  return typeof value === 'string' && parseHostVersion(value) ? value : '—';
+}
+
+/** 最近升级一行：无记录/成功/失败（未知码显示「升级失败（未知原因）」）。 */
+export function hostLastUpgradeText(host: HostItem): string {
+  const record = host.lastUpgrade;
+  const result = hostLastUpgradeResult(host);
+  if (!record || result === 'none') return '最近：暂无升级记录';
+  const time = formatHostDateTime(record.at);
+  if (result === 'success') {
+    return `最近：升级成功 · ${safeUpgradeVersion(record.from)} → ${safeUpgradeVersion(record.to)} · ${time}`;
+  }
+  const code = record.error?.trim();
+  if (code && isKnownAutoUpdateError(code) && code !== 'internal_error') {
+    return `最近：升级失败 · ${hostAutoUpdateErrorLabel(code)} · ${time}`;
+  }
+  return `最近：升级失败（未知原因） · ${time}`;
+}
+
+/** 最近升级一行 title：全文；失败且为已知枚举码时追加错误码（不含其它原始值）。 */
+export function hostLastUpgradeTitle(host: HostItem): string {
+  const text = hostLastUpgradeText(host);
+  const code = host.lastUpgrade?.error?.trim();
+  if (hostLastUpgradeResult(host) === 'failed' && code && isKnownAutoUpdateError(code)) {
+    return `${text}（错误码 ${code}）`;
+  }
+  return text;
+}
+
+/** 卡片标记 title：关只用「自动升级关」；开时补充最近结果。 */
+export function hostAutoUpdateCardTitle(host: HostItem): string {
+  if (!hostAutoUpdateEnabled(host)) return '自动升级关';
+  const record = host.lastUpgrade;
+  const result = hostLastUpgradeResult(host);
+  if (!record || result === 'none') return '自动升级开 · 暂无升级记录';
+  const time = formatHostDateTime(record.at);
+  if (result === 'success') {
+    return `自动升级开 · 最近升级成功：${safeUpgradeVersion(record.from)} → ${safeUpgradeVersion(record.to)}（${time}）`;
+  }
+  return `自动升级开 · 最近升级失败：${hostAutoUpdateErrorLabel(record.error)}（${time}）`;
 }
 
 /** 系统行：待接入 / 无数据 / 正常；virt 单独渲染以便测试与 title。 */

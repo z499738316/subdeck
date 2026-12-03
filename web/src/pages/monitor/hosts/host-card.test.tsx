@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { HostCard, type HostCardActions } from './host-card';
-import { makeHost, makeSample } from './hosts-test-fixtures';
+import { formatHostDateTime } from './hosts-model';
+import { makeHost, makeLastUpgrade, makeSample } from './hosts-test-fixtures';
 
 function makeActions(): HostCardActions {
   return {
@@ -290,6 +291,116 @@ describe('采集器版本段边界与可访问性', () => {
     expect(version.tagName).toBe('SPAN');
     expect(version).not.toHaveAttribute('tabindex');
     expect(version).not.toHaveAttribute('role');
+  });
+});
+
+describe('自动升级只读标记', () => {
+  const at = '2026-12-03T15:02:00+08:00';
+  const time = formatHostDateTime(at);
+
+  it('默认关：文本、data 属性、title；不是按钮/开关且不插入 Tab', () => {
+    renderCard();
+    const marker = screen.getByTestId('host-auto-update');
+    expect(marker).toHaveTextContent('自动升级 关');
+    expect(marker).toHaveAttribute('data-state', 'off');
+    expect(marker).toHaveAttribute('data-last', 'none');
+    expect(marker).toHaveAttribute('title', '自动升级关');
+    expect(marker.tagName).toBe('SPAN');
+    expect(marker).not.toHaveAttribute('tabindex');
+    expect(marker).not.toHaveAttribute('role');
+    expect(screen.queryByTestId('host-auto-update-failed')).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+  });
+
+  it('开、无记录：文本开，title 暂无升级记录', () => {
+    renderCard(makeHost({ autoUpdate: true, lastUpgrade: null }));
+    const marker = screen.getByTestId('host-auto-update');
+    expect(marker).toHaveTextContent('自动升级 开');
+    expect(marker).toHaveAttribute('data-state', 'on');
+    expect(marker).toHaveAttribute('data-last', 'none');
+    expect(marker).toHaveAttribute('title', '自动升级开 · 暂无升级记录');
+  });
+
+  it('开、最近成功：开无失败后缀，title 含 from/to/本地时间', () => {
+    renderCard(makeHost({ autoUpdate: true, lastUpgrade: makeLastUpgrade({ at }) }));
+    const marker = screen.getByTestId('host-auto-update');
+    expect(marker).toHaveTextContent('自动升级 开');
+    expect(marker).not.toHaveTextContent('失败');
+    expect(marker).toHaveAttribute('data-last', 'success');
+    expect(marker).toHaveAttribute('title', `自动升级开 · 最近升级成功：2.8.9 → 2.9.0（${time}）`);
+  });
+});
+
+describe('自动升级标记失败与历史', () => {
+  const at = '2026-12-03T15:02:00+08:00';
+  const time = formatHostDateTime(at);
+
+  it('开、最近失败：显示「· 失败」文字，title 含中文原因与时间', () => {
+    renderCard(
+      makeHost({
+        autoUpdate: true,
+        lastUpgrade: makeLastUpgrade({ result: 'failed', error: 'hash_mismatch', at }),
+      }),
+    );
+    const marker = screen.getByTestId('host-auto-update');
+    expect(marker).toHaveTextContent('自动升级 开 · 失败');
+    expect(marker).toHaveAttribute('data-state', 'on');
+    expect(marker).toHaveAttribute('data-last', 'failed');
+    expect(marker).toHaveAttribute('title', `自动升级开 · 最近升级失败：哈希校验失败（${time}）`);
+    expect(screen.getByTestId('host-auto-update-failed')).toHaveTextContent('失败');
+  });
+
+  it('关、有历史结果：只显示关，不显示最近结果；data-last 保留真实结果', () => {
+    renderCard(
+      makeHost({
+        autoUpdate: false,
+        lastUpgrade: makeLastUpgrade({ result: 'failed', error: 'timeout', at }),
+      }),
+    );
+    const marker = screen.getByTestId('host-auto-update');
+    expect(marker).toHaveTextContent('自动升级 关');
+    expect(marker).not.toHaveTextContent('失败');
+    expect(marker).toHaveAttribute('data-last', 'failed');
+    expect(marker).toHaveAttribute('title', '自动升级关');
+  });
+
+  it('字段缺失防御：按关渲染，不报错；data-last 为 none', () => {
+    renderCard(
+      makeHost({
+        autoUpdate: undefined as unknown as boolean,
+        lastUpgrade: makeLastUpgrade({ result: 'success', at }),
+      }),
+    );
+    const marker = screen.getByTestId('host-auto-update');
+    expect(marker).toHaveTextContent('自动升级 关');
+    expect(marker).toHaveAttribute('data-state', 'off');
+    expect(marker).toHaveAttribute('data-last', 'none');
+    expect(marker).toHaveAttribute('title', '自动升级关');
+  });
+});
+
+describe('自动升级标记布局', () => {
+  const at = '2026-12-03T15:02:00+08:00';
+
+  it('标签行顺序：标签 → chips → 标记；aria-label 只标注标签容器', () => {
+    renderCard(makeHost({ tags: ['主力', 'lab'] }));
+    const marker = screen.getByTestId('host-auto-update');
+    const tags = screen.getByTestId('host-tags');
+    const row = marker.parentElement as HTMLElement;
+    expect(row).not.toHaveAttribute('aria-label');
+    expect(tags).toHaveAttribute('aria-label', '标签');
+    expect(tags.compareDocumentPosition(marker) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(row).toHaveTextContent('标签');
+  });
+
+  it('所有状态组合不改变六段槽位', () => {
+    const { container } = renderCard(
+      makeHost({ autoUpdate: true, lastUpgrade: makeLastUpgrade({ result: 'failed', at }) }),
+    );
+    expect(container.querySelectorAll('[data-slot]')).toHaveLength(6);
+    expect(container.querySelector('[data-slot="optional"]')).toContainElement(
+      screen.getByTestId('host-auto-update'),
+    );
   });
 });
 

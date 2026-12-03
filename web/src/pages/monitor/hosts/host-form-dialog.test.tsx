@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { HostFormDialog } from './host-form-dialog';
@@ -117,4 +117,143 @@ it('提交失败保留对话框并显示 role=alert', async () => {
   await user.click(screen.getByRole('button', { name: '创建主机' }));
   expect(await screen.findByText('名称重复，请换一个')).toHaveAttribute('role', 'alert');
   expect(screen.getByTestId('dialog-host-form')).toBeInTheDocument();
+});
+
+function renderEdit(
+  overrides: Partial<ReturnType<typeof makeHost>> = {},
+  onSubmit = vi.fn().mockResolvedValue(undefined),
+) {
+  const host = makeHost({ expiresAt: '2099-12-31', ...overrides });
+  render(
+    <HostFormDialog
+      open
+      host={host}
+      hosts={[host]}
+      onOpenChange={() => undefined}
+      onSubmit={onSubmit as never}
+    />,
+  );
+  return { host, onSubmit };
+}
+
+describe('编辑态自动升级 基础', () => {
+  it('创建态不渲染自动升级行，输入体不含 autoUpdate', async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderDialog();
+    expect(screen.queryByTestId('host-form-auto-update')).not.toBeInTheDocument();
+    await user.type(screen.getByTestId('field-host-name'), 'new-host');
+    await user.click(screen.getByRole('button', { name: '创建主机' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty('autoUpdate');
+  });
+
+  it('编辑态默认关：开关与风险文案，aria-label 含主机名', () => {
+    renderEdit();
+    expect(screen.getByTestId('host-form-auto-update')).toBeInTheDocument();
+    const toggle = screen.getByTestId('field-host-auto-update');
+    expect(toggle).toHaveAttribute('role', 'switch');
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(toggle).toHaveAttribute('aria-label', '自动升级：debian-lab');
+    expect(screen.getByTestId('host-form-auto-update-hint')).toHaveTextContent(
+      '开启后采集器会在后台下载并替换自身二进制（以 root 权限运行）；失败保留旧版本。',
+    );
+  });
+
+  it('编辑态已有开关开：初值为开', () => {
+    renderEdit({ autoUpdate: true });
+    expect(screen.getByTestId('field-host-auto-update')).toHaveAttribute('aria-checked', 'true');
+  });
+});
+
+describe('编辑态自动升级 保存 gate', () => {
+  it('off→on 保存：先弹确认且不提交；取消回退开关且整单不提交', async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderEdit();
+    const toggle = screen.getByTestId('field-host-auto-update');
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+
+    await user.click(screen.getByRole('button', { name: '保存修改' }));
+    const dialog = await screen.findByTestId('dialog-host-auto-update');
+    expect(dialog).toHaveTextContent('开启自动升级？');
+    expect(onSubmit).not.toHaveBeenCalled();
+    const cancel = screen.getByTestId('host-auto-update-cancel');
+    await waitFor(() => expect(cancel).toHaveFocus());
+    await user.click(cancel);
+    await waitFor(() =>
+      expect(screen.queryByTestId('dialog-host-auto-update')).not.toBeInTheDocument(),
+    );
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByTestId('field-host-auto-update')).toHaveAttribute('aria-checked', 'false');
+
+    await user.click(screen.getByRole('button', { name: '保存修改' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ autoUpdate: false });
+    expect(screen.queryByTestId('dialog-host-auto-update')).not.toBeInTheDocument();
+  });
+
+  it('off→on 确认：同次提交 autoUpdate:true 与其它字段', async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderEdit();
+    await user.click(screen.getByTestId('field-host-auto-update'));
+    await user.click(screen.getByRole('button', { name: '保存修改' }));
+    await user.click(await screen.findByTestId('host-auto-update-confirm'));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0]).toEqual({
+      name: 'debian-lab',
+      group: 'lab',
+      expiresAt: '2099-12-31',
+      tags: ['主力', '200 Mbps', 'lab'],
+      autoUpdate: true,
+    });
+  });
+});
+
+describe('编辑态自动升级 同值与关闭', () => {
+  it('on→off 保存：不弹确认，提交 autoUpdate:false', async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderEdit({ autoUpdate: true });
+    await user.click(screen.getByTestId('field-host-auto-update'));
+    await user.click(screen.getByRole('button', { name: '保存修改' }));
+    expect(screen.queryByTestId('dialog-host-auto-update')).not.toBeInTheDocument();
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ autoUpdate: false });
+  });
+
+  it('同值开→开保存：不弹确认，提交当前值', async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderEdit({ autoUpdate: true });
+    await user.click(screen.getByRole('button', { name: '保存修改' }));
+    expect(screen.queryByTestId('dialog-host-auto-update')).not.toBeInTheDocument();
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ autoUpdate: true });
+  });
+});
+
+describe('编辑态自动升级 校验与失败', () => {
+  it('字段校验失败不弹确认', async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderEdit();
+    await user.click(screen.getByTestId('field-host-auto-update'));
+    await user.clear(screen.getByTestId('field-host-name'));
+    await user.click(screen.getByRole('button', { name: '保存修改' }));
+    expect(screen.getByText('请输入主机名称')).toHaveAttribute('role', 'alert');
+    expect(screen.queryByTestId('dialog-host-auto-update')).not.toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('确认后保存失败：确认框关闭、表单 alert、开关保持开', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockRejectedValue(new Error('名称重复，请换一个'));
+    renderEdit({}, onSubmit);
+    await user.click(screen.getByTestId('field-host-auto-update'));
+    await user.click(screen.getByRole('button', { name: '保存修改' }));
+    await user.click(await screen.findByTestId('host-auto-update-confirm'));
+    expect(await screen.findByText('名称重复，请换一个')).toHaveAttribute('role', 'alert');
+    await waitFor(() =>
+      expect(screen.queryByTestId('dialog-host-auto-update')).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId('field-host-auto-update')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('dialog-host-form')).toBeInTheDocument();
+  });
 });

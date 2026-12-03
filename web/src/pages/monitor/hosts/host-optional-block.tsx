@@ -5,8 +5,11 @@ import { HostTagChip } from './host-tag-chip';
 import {
   formatHostLatency,
   formatHostLoss,
+  hostAutoUpdateCardTitle,
+  hostAutoUpdateEnabled,
   hostExpiryInfo,
   hostHasSample,
+  hostLastUpgradeResult,
   hostOptionalState,
   hostProbeCounts,
   hostProbeTitle,
@@ -75,22 +78,52 @@ function ExpiryRow({ host }: { host: HostItem }) {
   );
 }
 
+/** 标签行末尾只读标记：不是按钮、不进 Tab；开且最近失败时追加「· 失败」。 */
+function HostAutoUpdateMark({ host }: { host: HostItem }) {
+  const enabled = hostAutoUpdateEnabled(host);
+  // 字段缺失（旧响应防御）按 off/none 渲染；显式 false 且有历史时保留 data-last。
+  const result = typeof host.autoUpdate === 'boolean' ? hostLastUpgradeResult(host) : 'none';
+  return (
+    <span
+      data-testid="host-auto-update"
+      data-state={enabled ? 'on' : 'off'}
+      data-last={result}
+      title={hostAutoUpdateCardTitle(host)}
+      className="host-auto-status"
+    >
+      自动升级 <span className="host-auto-status-value">{enabled ? '开' : '关'}</span>
+      {enabled && result === 'failed' ? (
+        <span data-testid="host-auto-update-failed" className="host-auto-status-failed">
+          {' '}
+          · 失败
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 function TagsRow({ host }: { host: HostItem }) {
   const tags = hostTagsForCard(host.tags);
   return (
-    <div className="host-optional-row" aria-label="标签">
+    <div className="host-optional-row">
       <span className="host-optional-label">标签</span>
       {tags.length ? (
-        <span data-testid="host-tags" title={hostTagsTitle(host.tags)} className="host-tag-list">
+        <span
+          data-testid="host-tags"
+          aria-label="标签"
+          title={hostTagsTitle(host.tags)}
+          className="host-tag-list"
+        >
           {tags.map((tag, index) => (
             <HostTagChip key={tag} tag={tag} index={index} />
           ))}
         </span>
       ) : (
-        <span data-testid="host-tags" className="host-tag-empty" title="标签 —">
+        <span data-testid="host-tags" aria-label="标签" className="host-tag-empty" title="标签 —">
           —
         </span>
       )}
+      <HostAutoUpdateMark host={host} />
     </div>
   );
 }

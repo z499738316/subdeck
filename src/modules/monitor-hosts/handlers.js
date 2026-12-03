@@ -183,13 +183,25 @@ function createHostUpdateHandlers({ sendJson, readJson, audit }) {
   async function handleUpdateHost(req, res, { params }) {
     const row = requireHostRow(params);
     const changes = normalizeHostUpdate(await readJson(req));
-    if (Object.keys(changes).length) updateHostRow(row.id, changes);
+    const hasAutoUpdate = Object.hasOwn(changes, 'autoUpdate');
+    const autoUpdate = hasAutoUpdate ? changes.autoUpdate : undefined;
+    if (hasAutoUpdate) delete changes.autoUpdate;
+    const fields = Object.keys(changes);
+    if (fields.length) updateHostRow(row.id, changes);
+    const autoUpdateChanged = hasAutoUpdate && autoUpdate !== (row.auto_update === 1);
+    if (autoUpdateChanged) updateHostRow(row.id, { autoUpdate });
     const updated = findHostRowById(row.id);
-    auditHostEvent(req, audit, 'host.update', updated, {
-      fields: Object.keys(changes),
-      expiresAt: updated.expires_at,
-      tags: serializeHostTags(updated),
-    });
+    if (fields.length) {
+      auditHostEvent(req, audit, 'host.update', updated, {
+        fields,
+        expiresAt: updated.expires_at,
+        tags: serializeHostTags(updated),
+      });
+    }
+    // 开关实际变化单独审计，detail 只含 enabled；同值重复保存不写。
+    if (autoUpdateChanged) {
+      auditHostEvent(req, audit, 'host.auto_update', updated, { enabled: autoUpdate });
+    }
     sendJson(res, 200, { host: serializeHostRow(updated, Date.now()) });
   }
 
@@ -419,7 +431,7 @@ function createHostReportHandlers({ sendJson, sendError, readJson }) {
       sendError(res, result.status, result.message);
       return;
     }
-    sendJson(res, 200, { ok: true });
+    sendJson(res, 200, result.upgrade ? { ok: true, upgrade: result.upgrade } : { ok: true });
   }
 
   function handleHostReportMethodNotAllowed(req, res) {

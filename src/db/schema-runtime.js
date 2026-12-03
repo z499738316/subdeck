@@ -270,6 +270,8 @@ export const MAIN_SCHEMA_RUNTIME_SQL = `
    * SHA-256 查找哈希与末 4 位提示；数据库不落明文 token。last_sample_json
    * 保存最后一次被接受的上报快照（含 cpu_cores/virt/latency_ms/packet_loss_pct），
    * 只进最后状态摘要，不进入 24 小时采样或曲线。
+   * 自动升级（2.9.0）：auto_update 默认 0；最近升级结果只存枚举/版本/服务端时间，
+   * 不存原始文本、URL 或响应体，读取时按白名单解析。
    */
   CREATE TABLE IF NOT EXISTS hosts (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -287,6 +289,12 @@ export const MAIN_SCHEMA_RUNTIME_SQL = `
     last_sample_json  TEXT NOT NULL DEFAULT '',
     last_agent_version TEXT NOT NULL DEFAULT '',
     last_rotated_at   TEXT,
+    auto_update       INTEGER NOT NULL DEFAULT 0,
+    last_upgrade_status TEXT NOT NULL DEFAULT '',
+    last_upgrade_from TEXT NOT NULL DEFAULT '',
+    last_upgrade_to   TEXT NOT NULL DEFAULT '',
+    last_upgrade_error TEXT NOT NULL DEFAULT '',
+    last_upgrade_at   TEXT NOT NULL DEFAULT '',
     created_at        TEXT NOT NULL,
     updated_at        TEXT NOT NULL
   );

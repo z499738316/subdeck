@@ -2,6 +2,7 @@ import { resolveClientIp } from '../../infra/client-ip.js';
 import { consumeReportRate } from './rate-limit.js';
 import { recordHostReport, findHostRowById } from './store.js';
 import { extractBearerHostToken, findHostByToken } from './token.js';
+import { buildUpgradeCommand } from './upgrade-command.js';
 import { REPORT_BODY_LIMIT, REPORT_MIN_INTERVAL_MS, parseReportPayload } from './validation.js';
 
 /*
@@ -20,23 +21,19 @@ function isStrictJsonRequest(req) {
   return mediaType === 'application/json';
 }
 
-/**
- * @param {import('node:http').IncomingMessage} req
- * @param {(req: object, limit: number) => Promise<unknown>} readJson 注入的 JSON 读取器
- * @returns {Promise<{status:number,message?:string,retryAfterSec?:number}>}
- */
-export async function processHostReport(req, readJson) {
-  // 1. per-IP 限流在鉴权之前生效，未鉴权请求也计入。
+/** 1. per-IP 限流在鉴权之前生效，未鉴权请求也计入。 */
+function rateLimitBeforeAuth(req) {
   const limited = consumeReportRate(resolveClientIp(req));
-  if (!limited.allowed) {
-    return {
-      status: 429,
-      message: '请求过于频繁，请稍后重试',
-      retryAfterSec: limited.retryAfterSec,
-    };
-  }
+  if (limited.allowed) return null;
+  return {
+    status: 429,
+    message: '请求过于频繁，请稍后重试',
+    retryAfterSec: limited.retryAfterSec,
+  };
+}
 
-  // 2. 只接受 Authorization: Bearer hk_...；其他凭据一律 401。
+/** 2. 只接受 Authorization: Bearer hk_...；其他凭据一律 401。 */
+function authenticateReport(req) {
   const token = extractBearerHostToken(req);
   if (!token) return { status: 401 };
   let hostRow;
@@ -48,9 +45,14 @@ export async function processHostReport(req, readJson) {
     }
     throw error;
   }
-  if (!hostRow) return { status: 401 };
+  return hostRow ? { hostRow } : { status: 401 };
+}
 
-  // 3. 严格 JSON + 请求体上限；token 校验前不读 body。
+/**
+ * 3. 严格 JSON + 请求体上限；token 校验前不读 body。读取期间可能发生轮换/删除：
+ * 在同步段重读一次，避免用陈旧行判定时序。
+ */
+async function readReportBody(req, readJson, hostRow) {
   if (!isStrictJsonRequest(req)) {
     return { status: 415, message: '内容类型必须是 application/json' };
   }
@@ -59,9 +61,52 @@ export async function processHostReport(req, readJson) {
     return { status: 413, message: '请求体过大' };
   }
   const body = await readJson(req, REPORT_BODY_LIMIT);
-  // 读取 body 期间可能发生轮换/删除：在同步段重读一次，避免用陈旧行判定时序。
   const current = findHostRowById(hostRow.id);
   if (!current || current.token_hash !== hostRow.token_hash) return { status: 401 };
+  return { current, body };
+}
+
+/** 5. 同一 token 两次被接受的间隔 < 15 秒（按服务端接收时间）。 */
+function reportTooFrequent(current, nowMs) {
+  if (current.last_seen_ms <= 0) return null;
+  const elapsed = nowMs - current.last_seen_ms;
+  if (elapsed >= REPORT_MIN_INTERVAL_MS) return null;
+  return {
+    status: 429,
+    message: '上报过于频繁，请按 60 秒周期上报',
+    retryAfterSec: (REPORT_MIN_INTERVAL_MS - elapsed) / 1000,
+  };
+}
+
+/** 升级指令只追加在 200 成功路径；生成失败不影响上报（fail closed 省略）。 */
+function upgradeOrNull(req, current, payload) {
+  try {
+    return buildUpgradeCommand({
+      req,
+      hostRow: current,
+      agentVersion: payload.agentVersion,
+      arch: payload.snapshot.arch,
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * @param {import('node:http').IncomingMessage} req
+ * @param {(req: object, limit: number) => Promise<unknown>} readJson 注入的 JSON 读取器
+ * @returns {Promise<{status:number,message?:string,retryAfterSec?:number}>}
+ */
+export async function processHostReport(req, readJson) {
+  const limited = rateLimitBeforeAuth(req);
+  if (limited) return limited;
+
+  const auth = authenticateReport(req);
+  if (!auth.hostRow) return auth;
+
+  const read = await readReportBody(req, readJson, auth.hostRow);
+  if (read.status) return read;
+  const { current, body } = read;
 
   const nowMs = Date.now();
   const payload = parseReportPayload(body, Math.floor(nowMs / 1000));
@@ -69,19 +114,10 @@ export async function processHostReport(req, readJson) {
   if (payload.ts <= current.last_ts) {
     return { status: 409, message: '采样时间戳重复或乱序' };
   }
-
-  // 5. 同一 token 两次被接受的间隔 < 15 秒（按服务端接收时间）。
-  if (current.last_seen_ms > 0) {
-    const elapsed = nowMs - current.last_seen_ms;
-    if (elapsed < REPORT_MIN_INTERVAL_MS) {
-      return {
-        status: 429,
-        message: '上报过于频繁，请按 60 秒周期上报',
-        retryAfterSec: (REPORT_MIN_INTERVAL_MS - elapsed) / 1000,
-      };
-    }
-  }
+  const tooFrequent = reportTooFrequent(current, nowMs);
+  if (tooFrequent) return tooFrequent;
 
   recordHostReport({ hostRow: current, payload, receivedMs: nowMs });
-  return { status: 200 };
+  const upgrade = upgradeOrNull(req, current, payload);
+  return upgrade ? { status: 200, upgrade } : { status: 200 };
 }

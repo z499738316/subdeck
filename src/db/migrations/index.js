@@ -58,6 +58,7 @@ import {
   run_ensureResourcesAiModelsColumn,
   run_ensureAiUpstreamKeysSortColumn,
 } from './schema-ai-updates.js';
+import { runEnsureHostsAutoUpdateColumns } from './hosts-auto-update.js';
 import {
   run_ensureAiUsageCountersCharactersColumn,
   run_ensureAiUsageCountersAudioSecondsColumn,
@@ -136,6 +137,7 @@ function runSchemaMigrations() {
   run_ensureResourcesTvboxEpgTemplateColumn();
   run_ensureResourcesTvboxLogoTemplateColumn();
   run_ensureResourcesMergedIntoColumn();
+  runEnsureHostsAutoUpdateColumns();
   run_ensureAccessLogsModelColumn();
   run_ensureAccessLogsUpstreamModelColumn();
   run_ensureAccessLogsInputTokensColumn();

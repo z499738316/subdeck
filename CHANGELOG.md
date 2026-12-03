@@ -12,6 +12,27 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
+### 2.9.0（2026-12-03）
+
+主机采集器按主机自动升级（默认关闭）：每主机开关、带签名的升级指令、采集器校验后原子替换、升级结果展示与审计。
+
+- **每主机开关**：`hosts.auto_update`（默认 0，幂等迁移；旧库可读可插入）与最近升级结果列（状态/版本/错误码/服务端时间）；`GET /api/hosts` 与创建/更新响应新增 `autoUpdate`、`lastUpgrade`；`PUT /api/hosts/<id>` 接受严格布尔 `autoUpdate`，非法类型 400；未知 `upgradeUrl/command/force/lastUpgrade` 不存储、不执行。开关实际变化单独写 `host.auto_update`（detail 仅 `{enabled}`），同值不写，同次其它字段仍写 `host.update`。
+- **升级指令**：上报 200 成功路径按条件追加可选 `upgrade{version,url,sha256,arch,signature}`：开关开启、`agent_version` 严格低于当前发布版本、`arch` 映射为 linux-amd64/linux-arm64、同版本二进制 + `.sig` + `SHA256SUMS` 齐全一致、公开地址为 HTTPS。URL 只由服务端官方版本化产物路径构造（根或 `/deck`，无 userinfo/query/fragment）；其余情况省略该键，状态码/鉴权/限流/409/429/`no-store` 不变；旧采集器忽略新字段。
+- **升级结果**：上报请求新增可选 `upgrade_result{from,to,status,error}`，白名单/严格版本/枚举/长度校验，非法整条忽略但仍 200；只保留最近一条枚举/版本/服务端时间，不存原始文本/URL/响应体；旧服务端 400 时采集器去字段重试一次。
+- **采集器自升级**：仅 HTTPS 同源、严格版本递增、架构匹配；下载 ≤32 MiB、连接 10s/总 120s、禁代理/重定向、TLS 校验；按大小 → SHA-256 → Ed25519（源码内置生产公钥）→ `--version` 精确匹配顺序校验；失败不执行不替换；同文件系统私有临时目录 + fsync + 原子 rename，保留 root-only `subdeck-agent.prev`；24 小时同目标节流；结果脱敏上报；`--loop` 升级后退出由 procd 重启。
+- **构建/签名**：`npm run build:agent` 每版本产出 4 个公开件 + 2 个 `.sig`（`SHA256SUMS` 仍只列 install.sh 与两个二进制）；`AGENT_SIGNING_KEY` 必须为仓库外 600 Ed25519 私钥，缺 key 或与源码内置生产公钥不一致时构建失败；Dockerfile 以 BuildKit secret `agent_signing_key` 挂载，运行镜像无私钥；测试构建用独立测试公钥（`AGENT_TEST_BUILD=1`），生产构建不信任测试 key。
+- **管理端**：卡片标签行只读 `自动升级 开/关`（失败 `· 失败`，高度仍 480/440、无卡片开关）；接入信息新增自动升级面板（开关/状态/最近结果/旧采集器与非 HTTPS 提示/风险）；编辑对话框编辑态提供开关；off→on 复用二次确认（远程二进制替换、HTTPS 同源、哈希/签名、失败保留旧版、Subdeck 被控风险、不提供远程命令），取消不发请求，on→off 立即生效；错误码中文映射，未知码「升级失败（未知原因）」，不显示 URL/token/原始错误。
+- **不兼容变更（旧 → 新）**：
+  1. 上报响应：`{ok:true}` → 条件性 `{ok:true,upgrade}`；无指令时仍 `{ok:true}` 且不出现 `upgrade` 键；既有状态码/鉴权/限流/`no-store` 不变，旧采集器忽略。
+  2. 上报请求：白名单新增可选 `upgrade_result`；旧服务端 400 时采集器自动去字段重试一次。
+  3. 主机对象：`GET /api/hosts`/创建/更新新增 `autoUpdate`、`lastUpgrade`（只增不改）；`PUT /api/hosts/<id>` 追加布尔 `autoUpdate`。
+  4. 数据库 `hosts`：新增 `auto_update` 与 5 个最近升级结果列；无新表/索引，幂等迁移，旧版本可忽略新列。
+  5. 采集器产物目录：每版本 4 件 → 6 件（追加两个 `.sig`）；公开四件路径/内容/`SHA256SUMS` 与安装链不变，`.sig` 不公开、不进入离线包/清单。
+  6. `npm run build:agent` / Docker agent 阶段：无签名 key 也能构建 → 必须提供发布签名 key（BuildKit secret），否则失败；镜像不含私钥。
+  7. 采集器安装目录：仅当前二进制 → 追加 `subdeck-agent.prev` 与 `upgrade` 状态文件（600）；配置/调度/token 不变。
+  8. 卡片/接入信息/编辑：升级提示固定「不自动升级」→ 三变体（关/开且支持/开但旧采集器），新增只读状态、面板、开关与确认；关闭时仍为手动升级。
+  9. 首次生效：旧采集器需手动安装/升级到 2.9.0 一次；2.9.0 发布后首次真实自动升级在下一版本（如 2.9.1）。手动安装链本期不校验签名，属于一次性残余风险。
+
 ### 2.8.3（2026-12-03）
 
 主机卡复制图标默认复制一次性兼容短命令；接入信息精简、token 只读+轮换；安装脚本兼容无 sudo 与 noexec。

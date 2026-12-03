@@ -1,9 +1,11 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiError } from '@/lib/errors';
+import { toast } from '@/lib/toast';
 import { HostAccessDialog } from './host-access-dialog';
-import { makeHost } from './hosts-test-fixtures';
+import { formatHostDateTime } from './hosts-model';
+import { makeHost, makeLastUpgrade } from './hosts-test-fixtures';
 
 const apiMocks = vi.hoisted(() => ({
   hostToken: vi.fn(),
@@ -11,6 +13,7 @@ const apiMocks = vi.hoisted(() => ({
   createHostInstallLink: vi.fn(),
   downloadHostInstallScript: vi.fn(),
   downloadHostOfflinePackage: vi.fn(),
+  updateHost: vi.fn(),
 }));
 
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
@@ -67,7 +70,12 @@ function makeLink(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function renderDialog(latestVersion = '', host = makeHost(), onRotate = vi.fn()) {
+function renderDialog(
+  latestVersion = '',
+  host = makeHost(),
+  onRotate = vi.fn(),
+  onAutoUpdateChange = vi.fn(),
+) {
   apiMocks.hostToken.mockResolvedValue({ token: FULL_TOKEN });
   apiMocks.hostInstallCommand.mockResolvedValue({
     root: ROOT_COMMAND,
@@ -83,6 +91,7 @@ function renderDialog(latestVersion = '', host = makeHost(), onRotate = vi.fn())
       onOpenChange={() => undefined}
       onClose={() => undefined}
       onRotate={onRotate}
+      onAutoUpdateChange={onAutoUpdateChange}
     />,
   );
 }
@@ -371,9 +380,13 @@ it('低版本：显示一行升级提示与核心区/高级入口，无升级按
   const notice = screen.getByTestId('host-upgrade-notice');
   expect(notice).toHaveAttribute('data-current-version', '2.8.1');
   expect(notice).toHaveAttribute('data-latest-version', '2.8.2');
+  expect(notice).toHaveAttribute('data-auto-update', 'false');
+  expect(notice).toHaveAttribute('data-supported', 'false');
   expect(notice).toHaveTextContent('可升级 2.8.2');
   expect(notice).toHaveTextContent('当前 2.8.1');
-  expect(notice).toHaveTextContent('重新执行安装命令即升级，不自动升级');
+  expect(notice).toHaveTextContent(
+    '可升级 2.8.2（当前 2.8.1）· 重新执行安装命令即升级；可在「自动升级」中开启',
+  );
   expect(notice).not.toHaveAttribute('role');
   expect(within(notice).queryByRole('button')).not.toBeInTheDocument();
   expect(screen.getByTestId('host-quick-access')).toBeInTheDocument();
@@ -390,7 +403,26 @@ it('HTTPS：升级提示使用同一行文案', () => {
   setLocation(true);
   renderDialog('2.8.2', makeHost({ agentVersion: '2.8.1' }));
   expect(screen.getByTestId('host-upgrade-notice')).toHaveTextContent(
-    '重新执行安装命令即升级，不自动升级',
+    '重新执行安装命令即升级；可在「自动升级」中开启',
+  );
+});
+
+it('升级提示三变体：开关开且采集器支持/不支持', () => {
+  renderDialog('2.10.0', makeHost({ agentVersion: '2.9.0', autoUpdate: true }));
+  let notice = screen.getByTestId('host-upgrade-notice');
+  expect(notice).toHaveAttribute('data-auto-update', 'true');
+  expect(notice).toHaveAttribute('data-supported', 'true');
+  expect(notice).toHaveTextContent(
+    '可升级 2.10.0（当前 2.9.0）· 自动升级 开，下一次上报后自动升级',
+  );
+
+  cleanup();
+  renderDialog('2.10.0', makeHost({ agentVersion: '2.8.9', autoUpdate: true }));
+  notice = screen.getByTestId('host-upgrade-notice');
+  expect(notice).toHaveAttribute('data-auto-update', 'true');
+  expect(notice).toHaveAttribute('data-supported', 'false');
+  expect(notice).toHaveTextContent(
+    '当前采集器不支持自动升级，需先手动执行一次安装命令升级到 2.9.0 或更高',
   );
 });
 
@@ -405,4 +437,254 @@ it.each([
   renderDialog(latestVersion, makeHost({ agentVersion }));
   expect(screen.queryByTestId('host-upgrade-notice')).not.toBeInTheDocument();
   expect(screen.queryByText('已是最新')).not.toBeInTheDocument();
+});
+
+describe('自动升级面板', () => {
+  const at = '2026-12-03T15:02:00+08:00';
+  const time = formatHostDateTime(at);
+
+  it('默认关：状态/最近/关闭提示/风险/旧采集器/非 HTTPS；开关可操作', () => {
+    renderDialog();
+    const section = screen.getByTestId('host-auto-update-section');
+    expect(section).toHaveAttribute('data-state', 'off');
+    expect(section).toHaveAttribute('data-supported', 'false');
+    expect(screen.getByTestId('host-auto-update-state')).toHaveTextContent('自动升级 关');
+    expect(screen.getByTestId('host-auto-update-last')).toHaveTextContent('最近：暂无升级记录');
+    expect(screen.getByTestId('host-auto-update-last')).toHaveAttribute('data-result', 'none');
+    expect(screen.getByTestId('host-auto-update-hint')).toHaveTextContent(
+      '关闭后下一次上报起不再下发升级指令；正在进行的升级可能完成。',
+    );
+    expect(screen.getByTestId('host-auto-update-support-hint')).toHaveTextContent(
+      '当前采集器不支持自动升级，需先手动执行一次安装命令升级到 2.9.0 或更高',
+    );
+    expect(screen.getByTestId('host-auto-update-https-hint')).toHaveTextContent(
+      '当前管理页不是 HTTPS；自动升级要求主机以 HTTPS 访问 Subdeck，请确认公开地址为 HTTPS。',
+    );
+    expect(screen.getByTestId('host-auto-update-risk')).toHaveTextContent(
+      '开启后采集器会在该主机后台下载并替换自身二进制（以 root 权限运行）；失败保留旧版本。',
+    );
+    const toggle = screen.getByTestId('host-auto-update-switch');
+    expect(toggle).toHaveAttribute('role', 'switch');
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(toggle).toBeEnabled();
+  });
+
+  it('开、成功：状态开、最近成功、无额外提示；HTTPS 下无 HTTPS 提示', () => {
+    setLocation(true);
+    const host = makeHost({
+      agentVersion: '2.9.0',
+      autoUpdate: true,
+      lastUpgrade: makeLastUpgrade({ at }),
+    });
+    renderDialog('', host);
+    const section = screen.getByTestId('host-auto-update-section');
+    expect(section).toHaveAttribute('data-state', 'on');
+    expect(section).toHaveAttribute('data-supported', 'true');
+    expect(screen.getByTestId('host-auto-update-state')).toHaveTextContent('自动升级 开');
+    const last = screen.getByTestId('host-auto-update-last');
+    expect(last).toHaveTextContent(`最近：升级成功 · 2.8.9 → 2.9.0 · ${time}`);
+    expect(last).toHaveAttribute('data-result', 'success');
+    expect(last).toHaveAttribute('title', `最近：升级成功 · 2.8.9 → 2.9.0 · ${time}`);
+    expect(screen.queryByTestId('host-auto-update-hint')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('host-auto-update-support-hint')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('host-auto-update-https-hint')).not.toBeInTheDocument();
+  });
+});
+
+describe('自动升级面板 失败与历史', () => {
+  const at = '2026-12-03T15:02:00+08:00';
+  const time = formatHostDateTime(at);
+
+  it('开、失败：warn 最近行与 24h 提示，title 追加已知错误码', () => {
+    const host = makeHost({
+      agentVersion: '2.9.0',
+      autoUpdate: true,
+      lastUpgrade: makeLastUpgrade({ result: 'failed', error: 'hash_mismatch', at }),
+    });
+    renderDialog('', host);
+    const last = screen.getByTestId('host-auto-update-last');
+    expect(last).toHaveTextContent(`最近：升级失败 · 哈希校验失败 · ${time}`);
+    expect(last).toHaveAttribute('data-result', 'failed');
+    expect(last).toHaveAttribute(
+      'title',
+      `最近：升级失败 · 哈希校验失败 · ${time}（错误码 hash_mismatch）`,
+    );
+    expect(screen.getByTestId('host-auto-update-hint')).toHaveTextContent(
+      '失败保留旧版本；同一目标版本 24 小时内最多尝试一次，之后随上报再试。',
+    );
+  });
+
+  it.each([
+    ['internal_error', '最近：升级失败（未知原因）'],
+    ['mystery_code', '最近：升级失败（未知原因）'],
+  ])('失败错误码 %s：未知原因且 title 不回显原始码', (code, prefix) => {
+    const host = makeHost({
+      agentVersion: '2.9.0',
+      autoUpdate: true,
+      lastUpgrade: makeLastUpgrade({ result: 'failed', error: code, at }),
+    });
+    renderDialog('', host);
+    const last = screen.getByTestId('host-auto-update-last');
+    expect(last).toHaveTextContent(`${prefix} · ${time}`);
+    if (code === 'mystery_code') {
+      expect(last.getAttribute('title')).not.toContain('mystery_code');
+    }
+  });
+
+  it('关闭但有历史结果：仍只读展示最近结果', () => {
+    const host = makeHost({
+      autoUpdate: false,
+      lastUpgrade: makeLastUpgrade({ result: 'failed', error: 'timeout', at }),
+    });
+    renderDialog('', host);
+    expect(screen.getByTestId('host-auto-update-state')).toHaveTextContent('自动升级 关');
+    expect(screen.getByTestId('host-auto-update-last')).toHaveTextContent(
+      `最近：升级失败 · 下载超时 · ${time}`,
+    );
+  });
+});
+
+describe('自动升级开关 开启', () => {
+  it('off→on：只打开确认框不发请求；取消初始焦点且无请求；确认仅 1 次 PUT', async () => {
+    setLocation(true);
+    const user = userEvent.setup();
+    apiMocks.updateHost.mockResolvedValue({ host: makeHost({ autoUpdate: true }) });
+    const onChange = vi.fn();
+    renderDialog('', makeHost({ agentVersion: '2.9.0' }), vi.fn(), onChange);
+    const toggle = screen.getByTestId('host-auto-update-switch');
+
+    await user.click(toggle);
+    expect(apiMocks.updateHost).not.toHaveBeenCalled();
+    const dialog = await screen.findByTestId('dialog-host-auto-update');
+    expect(dialog).toHaveTextContent('开启自动升级？');
+    for (const phrase of [
+      'root 权限',
+      'HTTPS 同源',
+      'SHA-256',
+      'Ed25519',
+      '保留旧版',
+      '远程命令',
+      'Subdeck 被控制',
+    ]) {
+      expect(dialog).toHaveTextContent(phrase);
+    }
+    expect(dialog).not.toHaveTextContent(FULL_TOKEN);
+    expect(dialog.querySelector('input')).toBeNull();
+    const cancel = screen.getByTestId('host-auto-update-cancel');
+    await waitFor(() => expect(cancel).toHaveFocus());
+    await user.keyboard('{Escape}');
+    await waitFor(() =>
+      expect(screen.queryByTestId('dialog-host-auto-update')).not.toBeInTheDocument(),
+    );
+    expect(apiMocks.updateHost).not.toHaveBeenCalled();
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(toggle).toHaveFocus();
+
+    await user.click(toggle);
+    await user.click(await screen.findByTestId('host-auto-update-confirm'));
+    await waitFor(() => expect(apiMocks.updateHost).toHaveBeenCalledWith(1, { autoUpdate: true }));
+    expect(apiMocks.updateHost).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith(makeHost({ autoUpdate: true })));
+    expect(toast.success).toHaveBeenCalledWith('自动升级 开');
+    await waitFor(() =>
+      expect(screen.queryByTestId('dialog-host-auto-update')).not.toBeInTheDocument(),
+    );
+    expect(
+      screen.queryByRole('button', { name: /立即升级|全部升级|批量/ }),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe('自动升级开关 开启失败', () => {
+  it('开启失败：确认框保留 alert、开关不乐观翻转、toast 提示', async () => {
+    setLocation(true);
+    const user = userEvent.setup();
+    apiMocks.updateHost.mockRejectedValue(new ApiError('保存失败', 500));
+    renderDialog('', makeHost({ agentVersion: '2.9.0' }));
+    const toggle = screen.getByTestId('host-auto-update-switch');
+    await user.click(toggle);
+    await user.click(await screen.findByTestId('host-auto-update-confirm'));
+    expect(await screen.findByTestId('host-auto-update-confirm-error')).toHaveTextContent(
+      '开启失败：保存失败',
+    );
+    expect(screen.getByTestId('dialog-host-auto-update')).toBeInTheDocument();
+    expect(screen.getByTestId('host-auto-update-error')).toHaveTextContent('切换失败：保存失败');
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByTestId('host-auto-update-section')).toHaveAttribute('data-state', 'off');
+    expect(toast.error).toHaveBeenCalledWith('自动升级切换失败');
+  });
+});
+
+describe('自动升级开关 关闭', () => {
+  it('on→off：不弹确认立即提交；更新中开关禁用并显示更新中，成功后 toast', async () => {
+    setLocation(true);
+    const user = userEvent.setup();
+    let resolveUpdate: (value: { host: ReturnType<typeof makeHost> }) => void = () => undefined;
+    apiMocks.updateHost.mockReturnValue(
+      new Promise((resolve) => {
+        resolveUpdate = resolve;
+      }),
+    );
+    const onChange = vi.fn();
+    const host = makeHost({ agentVersion: '2.9.0', autoUpdate: true });
+    renderDialog('', host, vi.fn(), onChange);
+    const toggle = screen.getByTestId('host-auto-update-switch');
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await user.click(toggle);
+    expect(screen.queryByTestId('dialog-host-auto-update')).not.toBeInTheDocument();
+    await waitFor(() => expect(apiMocks.updateHost).toHaveBeenCalledWith(1, { autoUpdate: false }));
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByTestId('host-auto-update-pending')).toHaveTextContent('更新中…');
+    expect(screen.getByTestId('host-auto-update-pending')).toHaveAttribute('role', 'status');
+    await act(async () => {
+      resolveUpdate({ host: { ...host, autoUpdate: false } });
+    });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(screen.queryByTestId('host-auto-update-pending')).not.toBeInTheDocument();
+    expect(onChange).toHaveBeenCalledWith({ ...host, autoUpdate: false });
+    expect(toast.success).toHaveBeenCalledWith('自动升级 关');
+  });
+});
+
+describe('自动升级开关 关闭失败与旧采集器', () => {
+  it('关闭失败：开关按服务端值仍开、行内 alert 与 toast', async () => {
+    setLocation(true);
+    const user = userEvent.setup();
+    apiMocks.updateHost.mockRejectedValue(new ApiError('保存失败', 500));
+    renderDialog('', makeHost({ agentVersion: '2.9.0', autoUpdate: true }));
+    const toggle = screen.getByTestId('host-auto-update-switch');
+    await user.click(toggle);
+    expect(await screen.findByTestId('host-auto-update-error')).toHaveTextContent(
+      '切换失败：保存失败',
+    );
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    expect(toggle).toBeEnabled();
+    expect(screen.getByTestId('host-auto-update-section')).toHaveAttribute('data-state', 'on');
+    expect(screen.queryByTestId('dialog-host-auto-update')).not.toBeInTheDocument();
+    expect(toast.error).toHaveBeenCalledWith('自动升级切换失败');
+  });
+
+  it('旧采集器：面板提示先手动升级，开关仍可开启', async () => {
+    setLocation(true);
+    const user = userEvent.setup();
+    renderDialog('', makeHost({ agentVersion: '2.8.9', autoUpdate: false }));
+    expect(screen.getByTestId('host-auto-update-section')).toHaveAttribute(
+      'data-supported',
+      'false',
+    );
+    expect(screen.getByTestId('host-auto-update-state')).toHaveTextContent('自动升级 关');
+    expect(screen.getByTestId('host-auto-update-support-hint')).toHaveTextContent(
+      '需先手动执行一次安装命令升级到 2.9.0 或更高',
+    );
+    const toggle = screen.getByTestId('host-auto-update-switch');
+    expect(toggle).toBeEnabled();
+    await user.click(toggle);
+    expect(await screen.findByTestId('dialog-host-auto-update')).toBeInTheDocument();
+
+    cleanup();
+    renderDialog('', makeHost({ agentVersion: '2.8.9', autoUpdate: true }));
+    expect(screen.getByTestId('host-auto-update-state')).toHaveTextContent('自动升级 开');
+    expect(screen.getByTestId('host-auto-update-support-hint')).toBeInTheDocument();
+  });
 });

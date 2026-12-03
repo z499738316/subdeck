@@ -16,6 +16,7 @@ import { isAgentVersion } from '../../shared/agent-version.js';
  */
 
 const ALLOWED_FILES = new Set(['install.sh', 'SHA256SUMS', 'linux-amd64', 'linux-arm64']);
+const UPGRADE_ARCHES = new Set(['linux-amd64', 'linux-arm64']);
 const CONTENT_TYPES = {
   'install.sh': 'text/x-shellscript',
   SHA256SUMS: 'text/plain',
@@ -35,7 +36,7 @@ export function agentAssetRoots() {
   return roots;
 }
 
-function resolveInRoot(root, version, fileName) {
+function resolveFileInRoot(root, version, fileName) {
   const filePath = path.join(root, version, fileName);
   if (!filePath.startsWith(`${root}${path.sep}`)) return null;
   try {
@@ -52,8 +53,28 @@ export function resolveAgentAssetPath(version, fileName) {
   if (!isAgentVersion(version)) return null;
   if (typeof fileName !== 'string' || !ALLOWED_FILES.has(fileName)) return null;
   for (const root of agentAssetRoots()) {
-    const filePath = resolveInRoot(root, version, fileName);
+    const filePath = resolveFileInRoot(root, version, fileName);
     if (filePath) return filePath;
+  }
+  return null;
+}
+
+/**
+ * 自动升级内部读取（2.9.0）：在同一根目录/版本目录内同时解析二进制、`.sig` 与
+ * `SHA256SUMS`，缺一即不参与自动升级。`.sig` 不在公开 `ALLOWED_FILES`/公开路由里，
+ * 只能由升级指令生成器读取；`lstat` 拒绝目录、符号链接与目录穿越。
+ */
+export function resolveAgentUpgradeAssets(version, arch) {
+  if (!isAgentVersion(version)) return null;
+  if (typeof arch !== 'string' || !UPGRADE_ARCHES.has(arch)) return null;
+  for (const root of agentAssetRoots()) {
+    const binaryPath = resolveFileInRoot(root, version, arch);
+    if (!binaryPath) continue;
+    const signaturePath = resolveFileInRoot(root, version, `${arch}.sig`);
+    if (!signaturePath) continue;
+    const manifestPath = resolveFileInRoot(root, version, 'SHA256SUMS');
+    if (!manifestPath) continue;
+    return { root, binaryPath, signaturePath, manifestPath };
   }
   return null;
 }

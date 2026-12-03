@@ -21,33 +21,48 @@ const (
 
 // reportPayload 严格对应 01 §6.4 上报白名单；未知字段、token、主机 ID 都不在这里。
 type reportPayload struct {
-	TS              int64    `json:"ts"`
-	CPUPct          float64  `json:"cpu_pct"`
-	Load1           float64  `json:"load1"`
-	Load5           float64  `json:"load5"`
-	Load15          float64  `json:"load15"`
-	MemTotalBytes   uint64   `json:"mem_total_bytes"`
-	MemUsedBytes    uint64   `json:"mem_used_bytes"`
-	DiskTotalBytes  uint64   `json:"disk_total_bytes"`
-	DiskUsedBytes   uint64   `json:"disk_used_bytes"`
-	NetRxTotalBytes uint64   `json:"net_rx_total_bytes"`
-	NetTxTotalBytes uint64   `json:"net_tx_total_bytes"`
-	UptimeSeconds   uint64   `json:"uptime_seconds"`
-	OS              string   `json:"os"`
-	OSVersion       string   `json:"os_version"`
-	Arch            string   `json:"arch"`
-	IP              string   `json:"ip,omitempty"`
-	AgentVersion    string   `json:"agent_version,omitempty"`
-	CPUCores        int      `json:"cpu_cores,omitempty"`
-	Virt            string   `json:"virt,omitempty"`
-	LatencyMs       *int64   `json:"latency_ms,omitempty"`
-	PacketLossPct   *float64 `json:"packet_loss_pct,omitempty"`
+	TS              int64                 `json:"ts"`
+	CPUPct          float64               `json:"cpu_pct"`
+	Load1           float64               `json:"load1"`
+	Load5           float64               `json:"load5"`
+	Load15          float64               `json:"load15"`
+	MemTotalBytes   uint64                `json:"mem_total_bytes"`
+	MemUsedBytes    uint64                `json:"mem_used_bytes"`
+	DiskTotalBytes  uint64                `json:"disk_total_bytes"`
+	DiskUsedBytes   uint64                `json:"disk_used_bytes"`
+	NetRxTotalBytes uint64                `json:"net_rx_total_bytes"`
+	NetTxTotalBytes uint64                `json:"net_tx_total_bytes"`
+	UptimeSeconds   uint64                `json:"uptime_seconds"`
+	OS              string                `json:"os"`
+	OSVersion       string                `json:"os_version"`
+	Arch            string                `json:"arch"`
+	IP              string                `json:"ip,omitempty"`
+	AgentVersion    string                `json:"agent_version,omitempty"`
+	CPUCores        int                   `json:"cpu_cores,omitempty"`
+	Virt            string                `json:"virt,omitempty"`
+	LatencyMs       *int64                `json:"latency_ms,omitempty"`
+	PacketLossPct   *float64              `json:"packet_loss_pct,omitempty"`
+	UpgradeResult   *upgradeResultPayload `json:"upgrade_result,omitempty"`
+}
+
+// upgradeResultPayload 对应 01 §4.3 的 upgrade_result；只在升级尝试后的下一次上报携带。
+type upgradeResultPayload struct {
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Status string `json:"status"`
+	Error  string `json:"error,omitempty"`
 }
 
 // ReportOutcome 汇总一次上报：Err 非空表示未拿到 HTTP 响应（网络/TLS/重定向）。
+// ResultIncluded 表示请求体带了 upgrade_result；ResultAccepted 表示结果被 2xx 接受；
+// ResultRejected 表示旧服务端 400 后去字段重试仍失败，结果应丢弃。
 type ReportOutcome struct {
-	Status int
-	Err    error
+	Status         int
+	Err            error
+	Upgrade        *UpgradeInstruction
+	ResultIncluded bool
+	ResultAccepted bool
+	ResultRejected bool
 }
 
 type Reporter struct {
@@ -80,9 +95,34 @@ func NewReporter(cfg *Config, agentVersion string) *Reporter {
 	}
 }
 
-// Report 发送一次上报。响应体最多读取 64 KiB 后丢弃，不解析、不记录。
+// Report 发送一次上报，不携带升级结果（兼容既有调用）。
 func (r *Reporter) Report(ctx context.Context, metrics Metrics) ReportOutcome {
+	return r.ReportWithResult(ctx, metrics, nil)
+}
+
+// ReportWithResult 发送一次上报；pending 非空时携带 upgrade_result。
+// 200 响应体最多读取 64 KiB，严格解析可选 upgrade。旧服务端对未知字段返回 400 时，
+// 去掉 upgrade_result 重试一次（只一次），仍失败则丢弃结果，不影响正常上报。
+func (r *Reporter) ReportWithResult(ctx context.Context, metrics Metrics, pending *UpgradeResult) ReportOutcome {
 	payload := buildReportPayload(metrics, r.version)
+	result := buildUpgradeResultPayload(pending)
+	payload.UpgradeResult = result
+	outcome := r.send(ctx, payload)
+	outcome.ResultIncluded = result != nil
+	if result != nil && outcome.Err == nil && outcome.Status == http.StatusBadRequest {
+		payload.UpgradeResult = nil
+		retried := r.send(ctx, payload)
+		retried.ResultIncluded = true
+		retried.ResultRejected = true
+		return retried
+	}
+	if result != nil && outcome.Err == nil && outcome.Status >= 200 && outcome.Status < 300 {
+		outcome.ResultAccepted = true
+	}
+	return outcome
+}
+
+func (r *Reporter) send(ctx context.Context, payload reportPayload) ReportOutcome {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return ReportOutcome{Err: err}
@@ -98,9 +138,92 @@ func (r *Reporter) Report(ctx context.Context, metrics Metrics) ReportOutcome {
 	if err != nil {
 		return ReportOutcome{Err: err}
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, reportBodyLimit))
+	responseBody, _ := io.ReadAll(io.LimitReader(response.Body, reportBodyLimit))
 	_ = response.Body.Close()
-	return ReportOutcome{Status: response.StatusCode}
+	outcome := ReportOutcome{Status: response.StatusCode}
+	if response.StatusCode == http.StatusOK {
+		outcome.Upgrade = parseUpgradeInstruction(responseBody)
+	}
+	return outcome
+}
+
+// parseUpgradeInstruction 严格解析可选 upgrade：未知键忽略，任何已知字段类型不对视为无指令。
+func parseUpgradeInstruction(body []byte) *UpgradeInstruction {
+	var envelope struct {
+		Upgrade json.RawMessage `json:"upgrade"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return nil
+	}
+	if len(envelope.Upgrade) == 0 || bytes.Equal(bytes.TrimSpace(envelope.Upgrade), []byte("null")) {
+		return nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(envelope.Upgrade, &fields); err != nil {
+		return nil
+	}
+	readString := func(key string) (string, bool) {
+		raw, ok := fields[key]
+		if !ok {
+			return "", true
+		}
+		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			return "", false
+		}
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return "", false
+		}
+		return value, true
+	}
+	version, ok := readString("version")
+	if !ok {
+		return nil
+	}
+	rawURL, ok := readString("url")
+	if !ok {
+		return nil
+	}
+	sha256Value, ok := readString("sha256")
+	if !ok {
+		return nil
+	}
+	arch, ok := readString("arch")
+	if !ok {
+		return nil
+	}
+	signature, ok := readString("signature")
+	if !ok {
+		return nil
+	}
+	return &UpgradeInstruction{Version: version, URL: rawURL, SHA256: sha256Value, Arch: arch, Signature: signature}
+}
+
+func buildUpgradeResultPayload(result *UpgradeResult) *upgradeResultPayload {
+	if result == nil {
+		return nil
+	}
+	if _, ok := parseAgentVersion(result.From); !ok {
+		return nil
+	}
+	if _, ok := parseAgentVersion(result.To); !ok {
+		return nil
+	}
+	if result.Status != "success" && result.Status != "failed" {
+		return nil
+	}
+	errorCode := result.Error
+	if result.Status == "success" {
+		errorCode = ""
+	} else if !validUpgradeErrorCode(errorCode) {
+		return nil
+	}
+	return &upgradeResultPayload{
+		From:   result.From,
+		To:     result.To,
+		Status: result.Status,
+		Error:  errorCode,
+	}
 }
 
 func buildReportPayload(metrics Metrics, version string) reportPayload {

@@ -43,7 +43,31 @@ const REPORT_FIELDS = new Set([
   'virt',
   'latency_ms',
   'packet_loss_pct',
+  'upgrade_result',
 ]);
+
+/**
+ * 升级结果上报（2.9.0，01 §4.3）：只接受 own-key 白名单与枚举错误码。
+ * 非法/多余键/错误类型整条忽略（返回 null），绝不让结果字段改变上报状态码。
+ */
+export const UPGRADE_ERROR_CODES = new Set([
+  'download_failed',
+  'timeout',
+  'size_exceeded',
+  'hash_mismatch',
+  'signature_invalid',
+  'version_mismatch',
+  'arch_mismatch',
+  'origin_invalid',
+  'permission_denied',
+  'disk_full',
+  'replace_failed',
+  'exec_failed',
+  'internal_error',
+]);
+const UPGRADE_RESULT_FIELDS = new Set(['from', 'to', 'status', 'error']);
+// 与升级判定同一口径：严格三段十进制，拒绝前导零与超长数字。
+const STRICT_VERSION_PATTERN = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
 
 // eslint-disable-next-line no-control-regex -- 有意匹配 C0 控制字符与 DEL，按规则拒绝
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
@@ -162,7 +186,40 @@ export function normalizeHostUpdate(body) {
   if (hasOwn(source, 'group')) changes.group = normalizeHostGroup(source.group);
   if (hasOwn(source, 'expiresAt')) changes.expiresAt = normalizeHostExpiresAt(source.expiresAt);
   if (hasOwn(source, 'tags')) changes.tags = normalizeHostTags(source.tags);
+  if (hasOwn(source, 'autoUpdate')) {
+    if (typeof source.autoUpdate !== 'boolean') {
+      throw new HttpError(400, '自动升级开关必须是布尔值');
+    }
+    changes.autoUpdate = source.autoUpdate;
+  }
   return changes;
+}
+
+function isStrictVersion(value) {
+  return typeof value === 'string' && value.length <= 32 && STRICT_VERSION_PATTERN.test(value);
+}
+
+/** 解析升级结果；非法返回 null（调用方忽略但上报仍 200）。 */
+export function parseUpgradeResult(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) return null;
+  const keys = Object.keys(value);
+  if (keys.length < 3 || keys.length > 4) return null;
+  if (!keys.every((key) => UPGRADE_RESULT_FIELDS.has(key))) return null;
+  const from = hasOwn(value, 'from') ? value.from : undefined;
+  const to = hasOwn(value, 'to') ? value.to : undefined;
+  const status = hasOwn(value, 'status') ? value.status : undefined;
+  if (!isStrictVersion(from) || !isStrictVersion(to)) return null;
+  if (status !== 'success' && status !== 'failed') return null;
+  const error = hasOwn(value, 'error') ? value.error : '';
+  if (typeof error !== 'string' || error.length > 32) return null;
+  if (status === 'failed') {
+    if (!UPGRADE_ERROR_CODES.has(error)) return null;
+  } else if (error !== '') {
+    return null;
+  }
+  return { from, to, status, error: status === 'failed' ? error : '' };
 }
 
 /**
@@ -337,6 +394,7 @@ export function parseReportPayload(body, nowSec) {
   return {
     ts: core.ts,
     agentVersion: optional.agentVersion,
+    upgradeResult: parseUpgradeResult(reportField(body, 'upgrade_result')),
     sample: {
       cpuPct: core.cpuPct,
       memTotalBytes: core.memTotalBytes,

@@ -32,7 +32,7 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 | `DATA_DIR/secret.key` | AES-256-GCM 密钥，解密 AI Key、通知配置、MCP 配置、主机 token、服务监控目标、服务状态页 token 等；旧家庭服务 URL 仍留在库中但不再读取；必须与 DB 一起备份 |
 | `DATA_DIR/substore/` | 内置订阅转换引擎数据；Compose 可额外映射到 `./substore-data` |
 | `DATA_DIR/mcp-work/`、`mcp-home/` | MCP stdio/上游进程的隔离工作目录 |
-| `public/` | Vite 构建产物与静态资源，不手写页面 JS/CSS；`public/agent/<version>/` 为构建期生成的采集器产物（不提交 git），生产镜像只从构建阶段复制，不含 Go 工具链；可选 `HOST_AGENT_ASSET_DIR`（如 `/data/agent-assets`）提供旧版本 `<version>/` 四件产物，查找顺序先 `public/agent` 再该目录 |
+| `public/` | Vite 构建产物与静态资源，不手写页面 JS/CSS；`public/agent/<version>/` 为构建期生成的采集器产物（不提交 git；2.9.0 起为 4 个公开件 + 2 个 `.sig`），生产镜像只从构建阶段复制，不含 Go 工具链；可选 `HOST_AGENT_ASSET_DIR`（如 `/data/agent-assets`）提供旧版本 `<version>/` 产物，查找顺序先 `public/agent` 再该目录；旧版本可只有 4 件（不参与自动升级） |
 | `web/` | 前端源码；`web/src/styles/tokens.css` 是设计 token 唯一值源 |
 
 测试必须 `fs.mkdtempSync()` 创建临时 `DATA_DIR`；不得使用仓库 `data/`。`secret.key` 丢失后，已保存的密钥/密文无法恢复。
@@ -44,7 +44,7 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 3. 订阅聚合读取 `DATA_DIR/substore/` 的内置引擎；引擎不可用时返回 502。
 4. AI 聚合按目标（模型行）的 priority/权重排序，叠加冷却、故障转移与 Key 轮换；一个 `/cc/<slug>` 可混合 chat/embedding/rerank/tts/asr/image/video/moderation，入站路径决定类型，客户端 `model` 选对外名；出站可到 Anthropic 或 OpenAI 兼容上游。
 5. MCP 端点 `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` 使用端点绑定的 Bearer Token 与工具白名单，独立于管理 API。
-6. 主机采集器默认按 60 秒周期向 `POST /api/host/report` 上报（Bearer `hk_` token，请求体 ≤32 KiB，同 token 15 秒内只接受一次）；服务端写 `host_samples` 并更新 `hosts.last_sample_json`。服务监控调度按间隔探测 HTTP/TCP/Ping，写 `service_heartbeats` 并按状态变化派发通知。管理端可生成 30 分钟有效、一次性兑换的安装短链接 `GET /i/<id>`（含 `/deck` 前缀；首次 GET 原子消耗，二次/过期/轮换/删除统一 404），也可下载含 token 的 `.sh` 安装脚本与双架构离线 `tar.gz`；三者均需管理员会话或短链接凭据，响应 `no-store`，失败/超限不返回脚本或文件。根路径与 `/deck` 前缀走同一套 API、状态页与短链接实现。
+6. 主机采集器默认按 60 秒周期向 `POST /api/host/report` 上报（Bearer `hk_` token，请求体 ≤32 KiB，同 token 15 秒内只接受一次）；服务端写 `host_samples` 并更新 `hosts.last_sample_json`。2.9.0 起每主机可开启自动升级：仅当 `hosts.auto_update=1`、上报 `agent_version` 严格低于当前发布版本、`arch` 映射到 `linux-amd64/linux-arm64`、同版本二进制与 `.sig`/`SHA256SUMS` 齐全一致且公开地址为 HTTPS 时，200 响应追加 `upgrade{version,url,sha256,arch,signature}`；URL 只由服务端官方产物路径构造（根或 `/deck`），其余情况省略该键，状态码/鉴权/限流/`no-store` 不变。采集器校验 HTTPS 同源、严格递增、SHA-256、Ed25519 与 `--version` 后原子替换自身并保留 `.prev`，结果在下一次上报以 `upgrade_result` 回报（只存枚举/版本/服务端时间）。服务监控调度按间隔探测 HTTP/TCP/Ping，写 `service_heartbeats` 并按状态变化派发通知。管理端可生成 30 分钟有效、一次性兑换的安装短链接 `GET /i/<id>`（含 `/deck` 前缀；首次 GET 原子消耗，二次/过期/轮换/删除统一 404），也可下载含 token 的 `.sh` 安装脚本与双架构离线 `tar.gz`；三者均需管理员会话或短链接凭据，响应 `no-store`，失败/超限不返回脚本或文件。根路径与 `/deck` 前缀走同一套 API、状态页与短链接实现。
 7. 审计、访问、通知、体检记录写 SQLite；日志只写非敏感字段。
 
 ## 5. 仓库地图
@@ -108,7 +108,7 @@ npm run lint                # 变更文件 ESLint
 npm run format:check        # 格式检查
 npm run typecheck           # 前端 TypeScript
 npm run build:web           # 类型检查 + Vite build
-npm run build:agent         # 采集器：固定 Go 1.25.5、CGO_ENABLED=0，产物 public/agent/<version>/
+npm run build:agent         # 采集器：固定 Go 1.25.5、CGO_ENABLED=0，产物 public/agent/<version>/（4 公开件 + 2 个 .sig，需仓库外 600 Ed25519 签名 key）
 npm run gate:dev            # diff/lint/format/typecheck/build/size/docs
 npm run gate:test           # gate:dev + 后端/前端/e2e
 npm run docs:check          # 文档治理校验
@@ -145,9 +145,10 @@ npm run docs:check          # 文档治理校验
 | `/profile/<slug>/rule/<key>.list` | 整包规则 provider（profile 自身 token，仅限配置内规则源） |
 | `/opml/<file-slug>.xml`、`/raw/<file-slug>.txt` | 文件聚合（OPML / raw；`file-` 前缀 slug） |
 | `/status-page/<slug>` | 服务监控只读状态页（默认关闭；可选 token；只显示名称/分组/状态/可用率/心跳/最近检查） |
-| `POST /api/host/report` | 主机采集器上报（Bearer `hk_` token，请求体 ≤32 KiB；根与 `/deck` 同实现） |
+| `POST /api/host/report` | 主机采集器上报（Bearer `hk_` token，请求体 ≤32 KiB；根与 `/deck` 同实现；可选 `upgrade_result` 结果字段；仅 200 成功路径可按每主机开关追加可选 `upgrade{version,url,sha256,arch,signature}`，无指令时不出现该键） |
+| `PUT /api/hosts/<id>` | 主机编辑（名称/分组/到期/标签/`autoUpdate` 布尔；开关实际变化单独写 `host.auto_update` 审计，detail 仅 `{enabled}`） |
 | `GET /i/<id>`（`/deck/i/<id>`） | 一次性主机安装短链接兑换：30 分钟有效、首次 GET 即消耗、原子一次性；返回内嵌 token/基地址/版本/探测目标的引导脚本（`text/x-shellscript`、`no-store`、不重定向）；HEAD/其他方法 405 不消耗，失败/过期/未知统一 404；每 IP 30 次/分钟 |
-| `GET/HEAD /api/host/agent/<version>/{install.sh,SHA256SUMS,linux-amd64,linux-arm64}` | 采集器安装脚本、SHA-256 清单与二进制（公开；版本化路径不可变；流式发送；先查镜像 `public/agent/<version>`，再回退 `HOST_AGENT_ASSET_DIR/<version>` 提供旧版本；静态 `/agent/**` 不再公开） |
+| `GET/HEAD /api/host/agent/<version>/{install.sh,SHA256SUMS,linux-amd64,linux-arm64}` | 采集器安装脚本、SHA-256 清单与二进制（公开；版本化路径不可变；流式发送；先查镜像 `public/agent/<version>`，再回退 `HOST_AGENT_ASSET_DIR/<version>` 提供旧版本；静态 `/agent/**` 不再公开；`<arch>.sig` 只由服务端内部读取，不进入公开路由/离线包/清单） |
 | `/cc/<slug>`、`/cc/<slug>/v1/messages`、`/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`、`/v1/models`、`/v1/messages/count_tokens`、`/cc/<slug>/api/hello` | AI 聚合（Anthropic/OpenAI 协议）；`/cc/<slug>/api/hello` 只用于连接预热探测，不带凭据的 HEAD / GET 回 200 |
 | `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` | MCP 端点（独立 Bearer Token、端点绑定、限流） |
 

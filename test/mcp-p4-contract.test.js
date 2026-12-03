@@ -513,7 +513,7 @@ function assertDockerfileBaseline() {
   );
   assert.match(
     currentDockerfile,
-    /^RUN node scripts\/build-agent\.mjs$/m,
+    /^RUN --mount=type=secret,id=agent_signing_key,required=true \\\n[\s\S]*?node scripts\/build-agent\.mjs$/m,
     '采集器构建阶段必须产出 public/agent/<version>/',
   );
   assert.match(

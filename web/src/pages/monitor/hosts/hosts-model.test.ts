@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  HOST_AUTO_UPDATE_MIN_VERSION,
   filterHosts,
   formatExpiryDate,
   formatHostCapacity,
   formatHostCapacityPair,
+  formatHostDateTime,
   formatHostLatency,
   formatHostLoad,
   formatHostLoss,
@@ -11,12 +13,19 @@ import {
   formatHostRate,
   formatHostRelative,
   formatHostUptime,
+  hostAutoUpdateCardTitle,
+  hostAutoUpdateEnabled,
+  hostAutoUpdateErrorLabel,
   hostExpiryInfo,
   hostGroupOptions,
   hostAgentVersionText,
+  hostLastUpgradeResult,
+  hostLastUpgradeText,
+  hostLastUpgradeTitle,
   hostProbeCounts,
   hostProbeTitle,
   hostRateParts,
+  hostSupportsAutoUpdate,
   hostUpgrade,
   hostVirtLabel,
   parseHostVersion,
@@ -28,7 +37,7 @@ import {
   validateHostTags,
   validateTagDraft,
 } from './hosts-model';
-import { makeHost } from './hosts-test-fixtures';
+import { makeHost, makeLastUpgrade } from './hosts-test-fixtures';
 
 describe('hosts-model 格式化', () => {
   it('百分比取整，缺失 —', () => {
@@ -176,6 +185,161 @@ describe('hosts-model 采集器版本', () => {
     expect(hostUpgrade(makeHost({ agentVersion: '2.8.1' }), '')).toBeNull();
     expect(hostUpgrade(makeHost({ agentVersion: '2.8.1' }), 'latest')).toBeNull();
     expect(hostUpgrade(makeHost({ agentVersion: '2.8' }), '2.8.2')).toBeNull();
+  });
+});
+
+describe('hosts-model 自动升级', () => {
+  const at = '2026-12-03T15:02:00+08:00';
+
+  it('支持阈值 2.9.0：边界、更高版本、非法/缺失', () => {
+    expect(HOST_AUTO_UPDATE_MIN_VERSION).toBe('2.9.0');
+    expect(hostSupportsAutoUpdate(makeHost({ agentVersion: '2.9.0' }))).toBe(true);
+    expect(hostSupportsAutoUpdate(makeHost({ agentVersion: '2.9.1' }))).toBe(true);
+    expect(hostSupportsAutoUpdate(makeHost({ agentVersion: '2.10.0' }))).toBe(true);
+    expect(hostSupportsAutoUpdate(makeHost({ agentVersion: '2.8.9' }))).toBe(false);
+    for (const value of ['', 'unknown', 'v2.9.0', '2.9', '2.9.0-beta']) {
+      expect(hostSupportsAutoUpdate(makeHost({ agentVersion: value }))).toBe(false);
+    }
+  });
+
+  it('开关缺失按关闭；最近结果缺失/非法按无记录', () => {
+    expect(hostAutoUpdateEnabled(makeHost({ autoUpdate: true }))).toBe(true);
+    expect(hostAutoUpdateEnabled(makeHost({ autoUpdate: false }))).toBe(false);
+    expect(hostAutoUpdateEnabled(makeHost({ autoUpdate: undefined as unknown as boolean }))).toBe(
+      false,
+    );
+    expect(hostLastUpgradeResult(makeHost({ lastUpgrade: null }))).toBe('none');
+    expect(
+      hostLastUpgradeResult(
+        makeHost({ lastUpgrade: { result: 'other' as never, from: '', to: '', at } }),
+      ),
+    ).toBe('none');
+    expect(hostLastUpgradeResult(makeHost({ lastUpgrade: makeLastUpgrade() }))).toBe('success');
+    expect(
+      hostLastUpgradeResult(
+        makeHost({ lastUpgrade: makeLastUpgrade({ result: 'failed', error: 'timeout' }) }),
+      ),
+    ).toBe('failed');
+  });
+
+  it('错误码 13 枚举 + 未知/缺失均映射中文且不泄漏原始值', () => {
+    const cases: Array<[string, string]> = [
+      ['download_failed', '下载失败'],
+      ['timeout', '下载超时'],
+      ['size_exceeded', '文件超限'],
+      ['hash_mismatch', '哈希校验失败'],
+      ['signature_invalid', '签名校验失败'],
+      ['version_mismatch', '版本不匹配'],
+      ['arch_mismatch', '架构不匹配'],
+      ['origin_invalid', '地址非 HTTPS 或跨源'],
+      ['permission_denied', '无写入或执行权限'],
+      ['disk_full', '磁盘空间不足'],
+      ['replace_failed', '替换失败'],
+      ['exec_failed', '新版本无法执行'],
+      ['internal_error', '未知原因'],
+    ];
+    for (const [code, label] of cases) expect(hostAutoUpdateErrorLabel(code)).toBe(label);
+    expect(hostAutoUpdateErrorLabel('mystery_code')).toBe('未知原因');
+    expect(hostAutoUpdateErrorLabel('')).toBe('未知原因');
+    expect(hostAutoUpdateErrorLabel(null)).toBe('未知原因');
+    expect(hostAutoUpdateErrorLabel(undefined)).toBe('未知原因');
+  });
+});
+
+describe('hosts-model 自动升级最近结果', () => {
+  const at = '2026-12-03T15:02:00+08:00';
+  const time = formatHostDateTime(at);
+
+  it('最近一行：无记录/成功/失败/未知码；关闭也展示历史', () => {
+    expect(hostLastUpgradeText(makeHost({ lastUpgrade: null }))).toBe('最近：暂无升级记录');
+    const success = makeHost({ lastUpgrade: makeLastUpgrade({ at }) });
+    expect(hostLastUpgradeText(success)).toBe(`最近：升级成功 · 2.8.9 → 2.9.0 · ${time}`);
+    const failed = makeHost({
+      autoUpdate: false,
+      lastUpgrade: makeLastUpgrade({ result: 'failed', error: 'hash_mismatch', at }),
+    });
+    expect(hostLastUpgradeText(failed)).toBe(`最近：升级失败 · 哈希校验失败 · ${time}`);
+    expect(
+      hostLastUpgradeText(
+        makeHost({
+          lastUpgrade: makeLastUpgrade({ result: 'failed', error: 'internal_error', at }),
+        }),
+      ),
+    ).toBe(`最近：升级失败（未知原因） · ${time}`);
+    expect(
+      hostLastUpgradeText(
+        makeHost({ lastUpgrade: makeLastUpgrade({ result: 'failed', error: 'mystery', at }) }),
+      ),
+    ).toBe(`最近：升级失败（未知原因） · ${time}`);
+  });
+
+  it('title 只对已知枚举码追加错误码；未知码不回显', () => {
+    const failed = makeHost({
+      lastUpgrade: makeLastUpgrade({ result: 'failed', error: 'disk_full', at }),
+    });
+    expect(hostLastUpgradeTitle(failed)).toBe(
+      `最近：升级失败 · 磁盘空间不足 · ${time}（错误码 disk_full）`,
+    );
+    const unknown = makeHost({
+      lastUpgrade: makeLastUpgrade({ result: 'failed', error: 'mystery', at }),
+    });
+    expect(hostLastUpgradeTitle(unknown)).toBe(`最近：升级失败（未知原因） · ${time}`);
+    expect(hostLastUpgradeTitle(makeHost({ lastUpgrade: makeLastUpgrade({ at }) }))).toBe(
+      `最近：升级成功 · 2.8.9 → 2.9.0 · ${time}`,
+    );
+  });
+});
+
+describe('hosts-model 自动升级卡片 title', () => {
+  const at = '2026-12-03T15:02:00+08:00';
+  const time = formatHostDateTime(at);
+
+  it('卡片 title 四态；关闭不展示历史；缺失按关闭', () => {
+    expect(hostAutoUpdateCardTitle(makeHost({ autoUpdate: false }))).toBe('自动升级关');
+    expect(
+      hostAutoUpdateCardTitle(
+        makeHost({ autoUpdate: false, lastUpgrade: makeLastUpgrade({ result: 'failed', at }) }),
+      ),
+    ).toBe('自动升级关');
+    expect(hostAutoUpdateCardTitle(makeHost({ autoUpdate: true, lastUpgrade: null }))).toBe(
+      '自动升级开 · 暂无升级记录',
+    );
+    expect(
+      hostAutoUpdateCardTitle(makeHost({ autoUpdate: true, lastUpgrade: makeLastUpgrade({ at }) })),
+    ).toBe(`自动升级开 · 最近升级成功：2.8.9 → 2.9.0（${time}）`);
+    expect(
+      hostAutoUpdateCardTitle(
+        makeHost({
+          autoUpdate: true,
+          lastUpgrade: makeLastUpgrade({ result: 'failed', error: 'hash_mismatch', at }),
+        }),
+      ),
+    ).toBe(`自动升级开 · 最近升级失败：哈希校验失败（${time}）`);
+    expect(
+      hostAutoUpdateCardTitle(
+        makeHost({
+          autoUpdate: true,
+          lastUpgrade: makeLastUpgrade({ result: 'failed', error: 'mystery', at }),
+        }),
+      ),
+    ).toBe(`自动升级开 · 最近升级失败：未知原因（${time}）`);
+    expect(
+      hostAutoUpdateCardTitle(
+        makeHost({
+          autoUpdate: undefined as unknown as boolean,
+          lastUpgrade: makeLastUpgrade({ at }),
+        }),
+      ),
+    ).toBe('自动升级关');
+  });
+
+  it('from/to 非法时兜底 —，不回显任意文本', () => {
+    const host = makeHost({
+      autoUpdate: true,
+      lastUpgrade: makeLastUpgrade({ from: 'https://evil.example', to: 'token', at }),
+    });
+    expect(hostLastUpgradeText(host)).toBe(`最近：升级成功 · — → — · ${time}`);
+    expect(hostAutoUpdateCardTitle(host)).toBe(`自动升级开 · 最近升级成功：— → —（${time}）`);
   });
 });
 

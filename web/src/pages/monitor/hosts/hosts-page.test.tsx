@@ -677,3 +677,125 @@ it('接入信息轮换失败：确认框保留错误、token 与主机记录不�
   expect(apiMocks.rotateHostToken).toHaveBeenCalledTimes(1);
   expect(screen.getByTestId('host-last-rotated')).toHaveTextContent('从未轮换');
 });
+
+it('接入信息切换自动升级成功：PUT 仅传 autoUpdate、缓存回写并刷新、卡片标记更新', async () => {
+  setHttpsLocation();
+  const user = userEvent.setup();
+  const host = makeHost({
+    id: 1,
+    name: 'auto-on',
+    agentVersion: '2.9.0',
+    autoUpdate: false,
+    lastUpgrade: null,
+    expiresAt: '2099-12-31',
+  });
+  const summary = makeSummary({ total: 1, online: 1, offline: 0, pending: 0 });
+  let current = [host];
+  apiMocks.hosts.mockImplementation(() =>
+    Promise.resolve(makeHostsResponse(current, summary, '2.9.0')),
+  );
+  apiMocks.updateHost.mockImplementation(async (_id: number, input: { autoUpdate?: boolean }) => {
+    const updated = { ...host, autoUpdate: Boolean(input.autoUpdate) };
+    current = [updated];
+    return { host: updated };
+  });
+  renderTab();
+  await screen.findByTestId('host-card-1');
+  const card = screen.getByTestId('host-card-1');
+  expect(within(card).getByTestId('host-auto-update')).toHaveAttribute('data-state', 'off');
+  await user.click(within(card).getByTestId('host-access'));
+  const toggle = await screen.findByTestId('host-auto-update-switch');
+  await user.click(toggle);
+  await user.click(await screen.findByTestId('host-auto-update-confirm'));
+  await waitFor(() => expect(apiMocks.updateHost).toHaveBeenCalledWith(1, { autoUpdate: true }));
+  await waitFor(() =>
+    expect(
+      within(screen.getByTestId('host-card-1')).getByTestId('host-auto-update'),
+    ).toHaveAttribute('data-state', 'on'),
+  );
+  expect(screen.getByTestId('host-auto-update-switch')).toHaveAttribute('aria-checked', 'true');
+  expect(toast.success).toHaveBeenCalledWith('自动升级 开');
+  await waitFor(() => expect(apiMocks.hosts.mock.calls.length).toBeGreaterThanOrEqual(2));
+});
+
+it('接入信息切换自动升级失败：toast + 行内 alert、开关回退、卡片标记不变', async () => {
+  setHttpsLocation();
+  const user = userEvent.setup();
+  const host = makeHost({
+    id: 1,
+    name: 'auto-fail',
+    agentVersion: '2.9.0',
+    autoUpdate: false,
+    expiresAt: '2099-12-31',
+  });
+  apiMocks.hosts.mockResolvedValue(
+    makeHostsResponse(
+      [host],
+      makeSummary({ total: 1, online: 1, offline: 0, pending: 0 }),
+      '2.9.0',
+    ),
+  );
+  apiMocks.updateHost.mockRejectedValue(new ApiError('保存失败', 500));
+  renderTab();
+  await screen.findByTestId('host-card-1');
+  await user.click(within(screen.getByTestId('host-card-1')).getByTestId('host-access'));
+  const toggle = await screen.findByTestId('host-auto-update-switch');
+  await user.click(toggle);
+  await user.click(await screen.findByTestId('host-auto-update-confirm'));
+  expect(await screen.findByTestId('host-auto-update-error')).toHaveTextContent(
+    '切换失败：保存失败',
+  );
+  expect(screen.getByTestId('dialog-host-auto-update')).toBeInTheDocument();
+  expect(toggle).toHaveAttribute('aria-checked', 'false');
+  expect(within(screen.getByTestId('host-card-1')).getByTestId('host-auto-update')).toHaveAttribute(
+    'data-state',
+    'off',
+  );
+  expect(toast.error).toHaveBeenCalledWith('自动升级切换失败');
+  expect(apiMocks.updateHost).toHaveBeenCalledTimes(1);
+});
+
+it('每主机独立：切换一台自动升级不影响另一台卡片标记', async () => {
+  setHttpsLocation();
+  const user = userEvent.setup();
+  const first = makeHost({
+    id: 1,
+    name: 'first',
+    agentVersion: '2.9.0',
+    autoUpdate: false,
+    expiresAt: '2099-12-31',
+  });
+  const second = makeHost({
+    id: 2,
+    name: 'second',
+    agentVersion: '2.9.0',
+    autoUpdate: false,
+    expiresAt: '2099-12-31',
+  });
+  const summary = makeSummary({ total: 2, online: 2, offline: 0, pending: 0 });
+  let current = [first, second];
+  apiMocks.hosts.mockImplementation(() =>
+    Promise.resolve(makeHostsResponse(current, summary, '2.9.0')),
+  );
+  apiMocks.updateHost.mockImplementation(async (id: number, input: { autoUpdate?: boolean }) => {
+    const target = current.find((item) => item.id === id) ?? first;
+    const updated = { ...target, autoUpdate: Boolean(input.autoUpdate) };
+    current = current.map((item) => (item.id === id ? updated : item));
+    return { host: updated };
+  });
+  renderTab();
+  await screen.findByTestId('host-card-1');
+  await user.click(within(screen.getByTestId('host-card-1')).getByTestId('host-access'));
+  await user.click(await screen.findByTestId('host-auto-update-switch'));
+  await user.click(await screen.findByTestId('host-auto-update-confirm'));
+  await waitFor(() =>
+    expect(
+      within(screen.getByTestId('host-card-1')).getByTestId('host-auto-update'),
+    ).toHaveAttribute('data-state', 'on'),
+  );
+  expect(within(screen.getByTestId('host-card-2')).getByTestId('host-auto-update')).toHaveAttribute(
+    'data-state',
+    'off',
+  );
+  expect(apiMocks.updateHost).toHaveBeenCalledTimes(1);
+});

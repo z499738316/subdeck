@@ -402,3 +402,16 @@ test('应用日志与 DB 文件无完整 token / 短链接 id', async () => {
   assert.equal(dbBytes.includes(Buffer.from(token)), false, 'DB 文件不得含 token 明文');
   assert.equal(dbBytes.includes(Buffer.from(id)), false, 'DB 文件不得含完整短链接 id');
 });
+
+test('采集器 .sig 不公开：公开路由 404，四件公开产物行为不变', async () => {
+  fs.writeFileSync(path.join(versionDir, 'linux-amd64.sig'), 'R2-T-H-signature\n');
+  fs.writeFileSync(path.join(versionDir, 'linux-arm64.sig'), 'R2-T-H-signature\n');
+  for (const file of ['linux-amd64.sig', 'linux-arm64.sig']) {
+    const response = await world.request(`/api/host/agent/${version}/${file}`, { auth: false });
+    assert.equal(response.status, 404, `${file} 不得公开下载`);
+  }
+  for (const file of ['install.sh', 'SHA256SUMS', 'linux-amd64', 'linux-arm64']) {
+    const response = await world.request(`/api/host/agent/${version}/${file}`, { auth: false });
+    assert.ok(response.status === 200 || response.status === 404, `${file} 状态异常`);
+  }
+});

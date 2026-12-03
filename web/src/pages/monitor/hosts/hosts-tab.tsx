@@ -12,6 +12,7 @@ import { useHostCopyActions } from './use-host-copy-actions';
 import { useHostsData, type HostsDataState } from './use-hosts-data';
 import { useHostsUrlState } from './hosts-url-state';
 import {
+  updateHostCache,
   useHostsAccess,
   useHostsDelete,
   useHostsFiltering,
@@ -94,6 +95,7 @@ function HostsTabView({
   remove,
   copy,
   createButtonRef,
+  onHostChanged,
 }: {
   data: HostsDataState;
   url: ReturnType<typeof useHostsUrlState>;
@@ -106,6 +108,7 @@ function HostsTabView({
   remove: ReturnType<typeof useHostsDelete>;
   copy: ReturnType<typeof useHostCopyActions>;
   createButtonRef: RefObject<HTMLButtonElement | null>;
+  onHostChanged: (host: HostItem) => void;
 }) {
   return (
     <div data-testid="hosts-tab" className="flex min-w-0 flex-col gap-4">
@@ -134,6 +137,7 @@ function HostsTabView({
         latestVersion={data.agentLatestVersion}
         onCloseAccess={() => void data.refresh()}
         onRotate={rotate.openRotate}
+        onHostChanged={onHostChanged}
       />
       <HostsActionLayer rotate={rotate} remove={remove} copy={copy} />
     </div>
@@ -175,6 +179,10 @@ export default function HostsTab({ active }: { active: boolean }) {
     onRotate: rotate.openRotate,
     onDelete: remove.openDelete,
   };
+  const onHostChanged = (host: HostItem) => {
+    updateHostCache(queryClient, host);
+    void data.refresh();
+  };
   return (
     <HostsTabView
       data={data}
@@ -188,6 +196,7 @@ export default function HostsTab({ active }: { active: boolean }) {
       remove={remove}
       copy={copy}
       createButtonRef={createButtonRef}
+      onHostChanged={onHostChanged}
     />
   );
 }

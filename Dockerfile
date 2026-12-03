@@ -45,7 +45,11 @@ COPY scripts/build-agent.mjs ./scripts/
 # build-agent.mjs 的 import 闭包（版本格式校验，C-10）；运行镜像由主阶段 COPY src 覆盖。
 COPY src/shared/agent-version.js ./src/shared/agent-version.js
 COPY agent ./agent
-RUN node scripts/build-agent.mjs
+# 发布签名私钥只以 BuildKit secret 挂载到本 RUN；缺失时构建失败（不产出无签名产物）。
+# 私钥不 COPY、不进 ARG/ENV/镜像层；agent 源码内置生产公钥并断言与签名 key 一致。
+RUN --mount=type=secret,id=agent_signing_key,required=true \
+    AGENT_SIGNING_KEY=/run/secrets/agent_signing_key \
+    node scripts/build-agent.mjs
 
 # ---------------------------------------------------------------------------
 # Sub-Deck

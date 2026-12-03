@@ -31,6 +31,15 @@ export interface HostSeries {
   up: (number | null)[];
 }
 
+/** 最近一次自动升级结果；失败原因只存枚举码，UI 负责映射中文。 */
+export interface HostLastUpgrade {
+  result: 'success' | 'failed';
+  from: string;
+  to: string;
+  at: string;
+  error?: string | null;
+}
+
 export interface HostItem {
   id: number;
   name: string;
@@ -42,6 +51,10 @@ export interface HostItem {
   lastSeenAt: string | null;
   lastRotatedAt: string | null;
   agentVersion: string;
+  /** 每主机自动升级开关；旧响应缺失时按关闭处理。 */
+  autoUpdate: boolean;
+  /** 最近一次自动升级结果；无记录为 null。 */
+  lastUpgrade: HostLastUpgrade | null;
   rateUp: number | null;
   rateDown: number | null;
   last: HostLastSample | null;
@@ -71,6 +84,7 @@ export interface HostMutationInput {
   group?: string;
   expiresAt?: string | null;
   tags?: string[];
+  autoUpdate?: boolean;
 }
 
 export interface HostInstallCommand {

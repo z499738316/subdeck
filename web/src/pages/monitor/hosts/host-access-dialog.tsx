@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { hostIsHttps } from './hosts-command';
 import { HostCommandBlock } from './host-command-block';
+import { HostAutoUpdateSection } from './host-auto-update';
 import { HostHttpConfirmDialog } from './host-http-confirm-dialog';
 import { HostInstallDetails } from './host-install-details';
 import { HostPingDetails } from './host-ping-details';
@@ -174,11 +175,13 @@ function HostAccessBody({
   latestVersion,
   controller,
   onRotate,
+  onAutoUpdateChange,
 }: {
   host: HostItem;
   latestVersion: string;
   controller: HostAccessController;
   onRotate: (host: HostItem) => void;
+  onAutoUpdateChange?: (host: HostItem) => void;
 }) {
   const { tokenActions, quickActions } = controller;
   const https = hostIsHttps();
@@ -186,6 +189,7 @@ function HostAccessBody({
     <DialogBody className="flex flex-col gap-4">
       {https ? null : <HostHttpWarning />}
       <HostUpgradeNotice host={host} latestVersion={latestVersion} />
+      <HostAutoUpdateSection host={host} onAutoUpdateChange={onAutoUpdateChange} />
       <HostQuickAccessSection https={https} actions={quickActions} />
       <HostTokenPanel
         host={host}
@@ -212,6 +216,7 @@ function HostAccessDialogInner({
   onOpenChange,
   onClose,
   onRotate,
+  onAutoUpdateChange,
 }: {
   host: HostItem;
   latestVersion: string;
@@ -219,6 +224,7 @@ function HostAccessDialogInner({
   onOpenChange: (open: boolean) => void;
   onClose: () => void;
   onRotate: (host: HostItem) => void;
+  onAutoUpdateChange?: (host: HostItem) => void;
 }) {
   const controller = useHostAccessController(host, onClose);
   const handleOpenChange = (next: boolean) => {
@@ -240,6 +246,7 @@ function HostAccessDialogInner({
             latestVersion={latestVersion}
             controller={controller}
             onRotate={onRotate}
+            onAutoUpdateChange={onAutoUpdateChange}
           />
           <DialogFooter>
             <Button variant="secondary" onClick={() => handleOpenChange(false)}>
@@ -267,6 +274,7 @@ export function HostAccessDialog({
   onOpenChange,
   onClose,
   onRotate = () => undefined,
+  onAutoUpdateChange,
 }: {
   host: HostItem | null;
   /** 服务端当前发布版本；传入且主机版本更低时显示升级提示。 */
@@ -276,6 +284,8 @@ export function HostAccessDialog({
   onClose: () => void;
   /** token 行「轮换」：复用主机列表的轮换确认流程。 */
   onRotate?: (host: HostItem) => void;
+  /** 自动升级切换成功：回写缓存并刷新列表。 */
+  onAutoUpdateChange?: (host: HostItem) => void;
 }) {
   if (!host) return null;
   return (
@@ -286,6 +296,7 @@ export function HostAccessDialog({
       onOpenChange={onOpenChange}
       onClose={onClose}
       onRotate={onRotate}
+      onAutoUpdateChange={onAutoUpdateChange}
     />
   );
 }

@@ -253,7 +253,7 @@ test('低版本上报：卡片显示可升级，接入信息出现升级提示',
     await expect(notice).toHaveAttribute('data-current-version', lower);
     await expect(notice).toHaveAttribute('data-latest-version', latest);
     await expect(notice).toContainText(`可升级 ${latest}（当前 ${lower}）`);
-    await expect(notice).toContainText('重新执行安装命令即升级，不自动升级');
+    await expect(notice).toContainText('重新执行安装命令即升级；可在「自动升级」中开启');
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
   } finally {
