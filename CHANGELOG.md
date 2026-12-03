@@ -17,9 +17,9 @@ supersedes: []
 安装与上报错误提示修复：采集器按状态码输出真实原因、安装试报区分 429、短链接使用说明补全、兑换新增审计。
 
 - **采集器错误映射**：非 2xx 输出单行 `report failed: HTTP <状态码> <分类>`：401 token 无效或已轮换（退出 3）、400 载荷无效或时钟偏差（退出 4）、409 采样时间戳重复或乱序（退出 2）、429 上报过于频繁（约 60 秒周期，稍后重试，退出 2）、5xx 服务暂不可用（退出 2）、其他非 2xx 未预期响应（退出 2）。只追加服务端 JSON 的 `error.message` → `error` → `message` 第一个字符串字段，去控制字符/压成单行、自身 token 替换为 `***`、最多 200 字符（含省略号）；不回显 HTML、完整响应体、请求头、请求体或 URL。网络/超时/TLS/重定向统一 `report failed: network error`，可选细分 `：timeout`/`：connection`/`：tls`/`：redirect`，不打印 Go 原始错误。上报请求、方法、headers、payload、400 去 `upgrade_result` 重试一次、周期、重试与退出码均不变；2xx 仍静默。
-- **安装试报 429**：采集器 429 与其他退出码 2 的失败共用退出码，安装脚本按冻结的 `HTTP 429` 行识别：输出「提示：试报被限流（429），已跳过试报；定时任务将在下一周期重试」，保留采集器/600 配置/调度并退出 2，不再警告「网络或服务暂不可用」；401/400/5xx/网络失败保持原处理与提示。
+- **安装试报 429**：采集器 429 与其他退出码 2 的失败共用退出码，安装脚本按采集器固定诊断行（行首 `subdeck-agent: report failed: HTTP 429`）识别：输出「提示：试报被限流（429），已跳过试报；定时任务将在下一周期重试」，保留采集器/600 配置/调度并退出 2，不再警告「网络或服务暂不可用」；401/400/5xx/网络失败保持原处理与提示。
 - **短链接使用说明**：卡片 `title`、接入信息说明/就绪态、复制成功 toast、失败对话框与剪贴板手动面板补全 6 条规则：30 分钟内有效并显示到期时间、仅能成功打开一次、勿在聊天或浏览器预览（打开即消耗）、重新生成立即作废旧链接且勿重复生成、生成后直接复制到终端执行、执行报 404/安装失败时重新生成。布局、按钮、复制/生成行为、TTL、一次性与统一 404 均不变。
-- **兑换审计**：每次格式合法的 `GET /i/<id>` 在兑换判定后写一条 `host.install_link.redeem`：`detail` 仅 `{result}`（`success`/`not_found`/`used`/`expired`/`token_mismatch`），`success` 时 `target_id` 为主机 id，失败不记 host_id，`target_name`/`username`/`ip`/`user_agent` 为空，`created_at` 为服务端时间；不记链接 id/hash/token/基地址。405、格式非法 id 与限流 429 不写。公开响应仍为成功 200 脚本、失败统一 404 `Not Found`；审计写失败不影响响应；保留沿用 365 天。
+- **兑换审计**：每次可匹配到链接行的合法 `GET /i/<id>` 在兑换判定后写一条 `host.install_link.redeem`：`detail` 仅 `{result}`（`success`/`used`/`expired`/`token_mismatch`），`success` 时 `target_id` 为主机 id，失败不记 host_id，`target_name`/`username`/`ip`/`user_agent` 为空，`created_at` 为服务端时间；不记链接 id/hash/token/基地址。查不到（`not_found`）、405、格式非法 id 与限流 429 不写。公开响应仍为成功 200 脚本、失败统一 404 `Not Found`；审计写失败不影响响应；保留沿用 365 天。
 - **不兼容变更（旧 → 新）**：
   1. 采集器 401：`report rejected: token invalid or rotated` → `report failed: HTTP 401 token 无效或已轮换：…`；400 同理；409/429/5xx/网络不再统一为 `network or server error`，网络单列 `network error`。退出码不变；依赖旧英文错误串的外部脚本需改为匹配 `HTTP <code>`/`network error`。
   2. 安装试报 429：`警告：试报失败（网络或服务暂不可用）…` → `提示：试报被限流（429），已跳过试报；定时任务将在下一周期重试`；其他失败提示不变。

@@ -337,8 +337,11 @@ function createHostInstallLinkRedeemHandlers({ sendText }) {
    * 兑换审计：只记 result（成功时附 host 的 target_id）与 server time。
    * 直接走 recordAuditLog，不使用会自动填管理员/IP/UA 的 audit 包装；
    * 审计写失败由写入层吞掉，不改变公开响应。
+   * not_found 不写：否则匿名扫描合法形态 id 会放大公开审计写入；
+   * success/used/expired/token_mismatch 保留，仍有事后定位能力。
    */
   function auditRedeem(redeemed) {
+    if (!redeemed.ok && redeemed.reason === 'not_found') return;
     recordAuditLog({
       action: 'host.install_link.redeem',
       targetType: 'host',

@@ -83,7 +83,9 @@ func jsonString(raw json.RawMessage) (string, bool) {
 // sanitizeServerMessage 单行化、脱敏并按 rune 截断，保证输出不超限。
 func sanitizeServerMessage(value, token string) string {
 	value = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || r == ' ' || r == ' ' {
+		// 控制字符（含 ESC）、Unicode Cf（零宽、RTL override、方向隔离符等）
+		// 与 U+2028/U+2029 行分隔符统一替换为空格；随后压单行。
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == ' ' || r == ' ' {
 			return ' '
 		}
 		return r

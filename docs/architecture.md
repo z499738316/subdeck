@@ -147,7 +147,7 @@ npm run docs:check          # 文档治理校验
 | `/status-page/<slug>` | 服务监控只读状态页（默认关闭；可选 token；只显示名称/分组/状态/可用率/心跳/最近检查） |
 | `POST /api/host/report` | 主机采集器上报（Bearer `hk_` token，请求体 ≤32 KiB；根与 `/deck` 同实现；可选 `upgrade_result` 结果字段；仅 200 成功路径可按每主机开关追加可选 `upgrade{version,url,sha256,arch,signature}`，无指令时不出现该键） |
 | `PUT /api/hosts/<id>` | 主机编辑（名称/分组/到期/标签/`autoUpdate` 布尔；开关实际变化单独写 `host.auto_update` 审计，detail 仅 `{enabled}`） |
-| `GET /i/<id>`（`/deck/i/<id>`） | 一次性主机安装短链接兑换：30 分钟有效、首次 GET 即消耗、原子一次性；返回内嵌 token/基地址/版本/探测目标的引导脚本（`text/x-shellscript`、`no-store`、不重定向）；HEAD/其他方法 405 不消耗，失败/过期/未知统一 404；每 IP 30 次/分钟；每次格式合法 GET 写 `host.install_link.redeem` 审计（仅 result/可选 host_id/server time，不含链接 id/token/IP/UA） |
+| `GET /i/<id>`（`/deck/i/<id>`） | 一次性主机安装短链接兑换：30 分钟有效、首次 GET 即消耗、原子一次性；返回内嵌 token/基地址/版本/探测目标的引导脚本（`text/x-shellscript`、`no-store`、不重定向）；HEAD/其他方法 405 不消耗，失败/过期/未知统一 404；每 IP 30 次/分钟；每次可匹配到链接行的合法 GET 写 `host.install_link.redeem` 审计（仅 result/可选 host_id/server time，不含链接 id/token/IP/UA；not_found 不写） |
 | `GET/HEAD /api/host/agent/<version>/{install.sh,SHA256SUMS,linux-amd64,linux-arm64}` | 采集器安装脚本、SHA-256 清单与二进制（公开；版本化路径不可变；流式发送；先查镜像 `public/agent/<version>`，再回退 `HOST_AGENT_ASSET_DIR/<version>` 提供旧版本；静态 `/agent/**` 不再公开；`<arch>.sig` 只由服务端内部读取，不进入公开路由/离线包/清单） |
 | `/cc/<slug>`、`/cc/<slug>/v1/messages`、`/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`、`/v1/models`、`/v1/messages/count_tokens`、`/cc/<slug>/api/hello` | AI 聚合（Anthropic/OpenAI 协议）；`/cc/<slug>/api/hello` 只用于连接预热探测，不带凭据的 HEAD / GET 回 200 |
 | `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` | MCP 端点（独立 Bearer Token、端点绑定、限流） |

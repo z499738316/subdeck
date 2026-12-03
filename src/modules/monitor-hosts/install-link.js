@@ -86,7 +86,7 @@ function redeemFailure(reason) {
 
 /**
  * 原子兑换：校验未用/未过期/token 未轮换后标记已用。
- * 失败返回 { ok:false, reason }（调用方统一 404 + 审计）；成功返回
+ * 失败返回 { ok:false, reason }（调用方统一 404；除 not_found 外写审计）；成功返回
  * { ok:true, hostId, baseUrl }。reason 优先级 used > expired > token_mismatch。
  */
 export function redeemInstallLink(id, nowMs = Date.now()) {

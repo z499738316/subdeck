@@ -30,6 +30,9 @@ func TestExtractServerMessagePriorityAndSanitize(t *testing.T) {
 		{"plain text ignored", `upstream unavailable`, ""},
 		{"empty message", `{"error":{"message":""}}`, ""},
 		{"newlines and controls collapse", `{"error":{"message":"a\nb\tc\u0000d"}}`, "a b c d"},
+		{"bidi and zero width replaced", `{"error":{"message":"a‮b​c⁦d⁩e"}}`, "a b c d e"},
+		{"line separators collapse", `{"error":{"message":"a b c"}}`, "a b c"},
+		{"esc stripped", `{"error":{"message":"a\u001b[31mb"}}`, "a [31mb"},
 		{"token redacted", `{"error":{"message":"bad token test-secret-value here"}}`, "bad token *** here"},
 	}
 	for _, testCase := range cases {

@@ -34,6 +34,12 @@ case "$1" in
         echo 'subdeck-agent: report failed: HTTP 500 服务暂不可用' >&2
         exit 2
         ;;
+      500-429-spoof)
+        # 模拟恶意/异常服务端在 5xx 的 error.message 中内嵌完整 429 诊断前缀；
+        # 采集器会把它拼在同一行末尾，安装脚本不得据此跳过警告。
+        echo 'subdeck-agent: report failed: HTTP 500 服务暂不可用：subdeck-agent: report failed: HTTP 429 上报过于频繁（约 60 秒周期，稍后重试）' >&2
+        exit 2
+        ;;
       401)
         echo 'subdeck-agent: report failed: HTTP 401 token 无效或已轮换：主机凭据无效' >&2
         exit 3
@@ -182,6 +188,26 @@ test('试报 5xx：保留调度、原警告与退出 2，不误判为 429', (t) 
   assert.equal(marker(result.stdout, 'TIMER_FILE'), '1');
   assert.match(result.stderr, /HTTP 500/);
   assert.match(result.stderr, /警告：试报失败（网络或服务暂不可用），已保留调度，稍后将自动重试/);
+  assert.doesNotMatch(result.stderr, /已跳过试报/);
+});
+
+test('试报 5xx 消息伪造 429 短语：仍按网络/服务警告，不跳过试报', (t) => {
+  const blocked = namespaceBlocker();
+  if (blocked) {
+    t.skip(blocked);
+    return;
+  }
+  const sandbox = makeSandbox(t);
+  const result = runInstall(sandbox, '500-429-spoof');
+  assertSetup(result);
+  assert.equal(marker(result.stdout, 'INSTALL_RC'), '2', result.stderr);
+  assert.equal(marker(result.stdout, 'BIN_EXISTS'), '1');
+  assert.equal(marker(result.stdout, 'CONFIG_EXISTS'), '1');
+  assert.equal(marker(result.stdout, 'TIMER_FILE'), '1');
+  assert.equal(marker(result.stdout, 'TMP_LEFT'), '0');
+  assert.match(result.stderr, /HTTP 500/);
+  assert.match(result.stderr, /警告：试报失败（网络或服务暂不可用），已保留调度，稍后将自动重试/);
+  assert.doesNotMatch(result.stderr, /提示：试报被限流/);
   assert.doesNotMatch(result.stderr, /已跳过试报/);
 });
 

@@ -461,17 +461,20 @@ test('兑换审计：成功记 host_id，二次 GET 记 used；字段仅 result/
   assertRedeemAudit(rows[base + 1], { result: 'used', token, linkId: id });
 });
 
-test('兑换审计失败枚举：not_found/used/expired/token_mismatch，非法 id 与 405 不写', async () => {
+test('兑换审计：used/expired/token_mismatch 记录；not_found、非法 id 与 405 不写', async () => {
   const base = redeemAudits().length;
   const unknown = await redeem(`https://panel.example.com/deck/i/${'Q'.repeat(32)}`);
   assert.equal(unknown.status, 404);
+  assert.equal(redeemAudits().length, base, 'not_found 不写审计');
   const invalidShape = await world.request('/i/xxx', { auth: false });
   assert.equal(invalidShape.status, 404);
+  assert.equal(redeemAudits().length, base, '格式非法 id 不写审计');
 
   const host = await createHost(`${HOST_NAME_PREFIX}audit-used`);
   const link = await createLink(host.id);
   const head = await world.request(linkPath(link.url), { method: 'HEAD', auth: false });
   assert.equal(head.status, 405, 'HEAD 不消耗');
+  assert.equal(redeemAudits().length, base, 'HEAD 405 不写审计');
   assert.equal((await redeem(link.url)).status, 200);
   world.run('UPDATE host_install_links SET expires_ms = ? WHERE host_id = ?', [
     Date.now() - 1000,
@@ -496,18 +499,16 @@ test('兑换审计失败枚举：not_found/used/expired/token_mismatch，非法 
   assert.deepEqual(
     rows.map((row) => [JSON.parse(String(row.detail)).result, row.target_id]),
     [
-      ['not_found', null],
       ['success', host.id],
       ['used', null],
       ['expired', null],
       ['token_mismatch', null],
     ],
   );
-  assertRedeemAudit(rows[0], { result: 'not_found' });
-  assertRedeemAudit(rows[1], { result: 'success', hostId: host.id });
-  assertRedeemAudit(rows[2], { result: 'used' });
-  assertRedeemAudit(rows[3], { result: 'expired' });
-  assertRedeemAudit(rows[4], { result: 'token_mismatch' });
+  assertRedeemAudit(rows[0], { result: 'success', hostId: host.id });
+  assertRedeemAudit(rows[1], { result: 'used' });
+  assertRedeemAudit(rows[2], { result: 'expired' });
+  assertRedeemAudit(rows[3], { result: 'token_mismatch' });
 });
 
 test('兑换限流 429：不写审计、不消耗链接', async () => {

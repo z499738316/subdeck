@@ -742,12 +742,12 @@ trial_report() {
       return 4
       ;;
     *)
-      case "$output" in
-        *"HTTP 429 上报过于频繁"*)
-          warn "提示：试报被限流（429），已跳过试报；定时任务将在下一周期重试"
-          return 2
-          ;;
-      esac
+      # 锚定采集器固定诊断前缀（整行行首），避免服务端 error.message 内嵌
+      # 「HTTP 429 上报过于频繁」等文本把 5xx/其他失败伪装成限流而跳过警告。
+      if printf '%s\n' "$output" | grep -q '^subdeck-agent: report failed: HTTP 429 '; then
+        warn "提示：试报被限流（429），已跳过试报；定时任务将在下一周期重试"
+        return 2
+      fi
       warn "警告：试报失败（网络或服务暂不可用），已保留调度，稍后将自动重试"
       return 2
       ;;
