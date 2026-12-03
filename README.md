@@ -66,7 +66,7 @@ npm run dev:web
 - **MCP**：资源层 `/mcp/s/<slug>`、聚合层 `/mcp/g/<slug>`、内置 `subdeck`；Token 绑定端点，支持工具开关与四维限流。
 - **AI 助手**：网页内置，兼容 OpenAI Chat Completions；工具可抓取、探测、诊断资源/聚合/TVBox/规则/AI 端点/日志，写入先生成提案。它不走 MCP transport，只与 MCP 共用工具注册表/执行器，详见 [`docs/ai-assistant-mcp.md`](docs/ai-assistant-mcp.md)。
 - **可观测**：流量统计、AI 消耗、访问日志、操作日志、通知记录；通知支持飞书群机器人、PushPlus、通用 Webhook、ntfy、Bark、Gotify。
-- **监控**：主机管理与服务可用性监控两个 tab。主机用 Go 采集器一键接入（`hk_` token、公开上报、到期/标签、产物下载与 SHA-256），卡片显示采集器版本，落后于当前发布版本时提示可升级（重新执行当前安装命令即升级，不自动升级）；卡片复制图标默认生成并复制 30 分钟一次性兼容短命令（`curl -fsSL <链接> | sh -c '<root/sudo 判断>'`：root 直接执行、非 root 有 sudo 用 sudo；接入信息另提供 root `| sh` / sudo `| sudo sh` 两版；重新复制使旧链接失效），完整命令在接入信息「高级」或「更多 → 复制完整命令」进入；接入信息已精简，token 只读并在行内提供「轮换」，另提供含 token 的 `.sh` 安装脚本与双架构离线包（`install.sh` + `linux-amd64/arm64` + `SHA256SUMS`），三种快捷方式随 token 轮换/删除失效；安装脚本兼容 OpenWrt 无 sudo 的 root 与群晖等 noexec 临时目录。服务支持 HTTP/TCP/Ping 探测、心跳、24h/30d 可用率、证书、通知与可选 token 的公开状态页（默认关闭）。
+- **监控**：主机管理与服务可用性监控两个 tab。主机用 Go 采集器一键接入（`hk_` token、公开上报、到期/标签、产物下载与 SHA-256），卡片显示采集器版本，落后于当前发布版本时提示可升级（重新执行当前安装命令即升级，不自动升级）；卡片复制图标默认生成并复制 30 分钟一次性兼容短命令（`curl -fsSL <链接> | sh -c '<root/sudo 判断>'`：root 直接执行、非 root 有 sudo 用 sudo；接入信息另提供 root `| sh` / sudo `| sudo sh` 两版；仅能成功打开一次，勿在聊天/浏览器预览，生成后直接到终端执行，重新生成立即作废旧链接），完整命令在接入信息「高级」或「更多 → 复制完整命令」进入；接入信息已精简，token 只读并在行内提供「轮换」，另提供含 token 的 `.sh` 安装脚本与双架构离线包（`install.sh` + `linux-amd64/arm64` + `SHA256SUMS`），三种快捷方式随 token 轮换/删除失效；短链接兑换写 `host.install_link.redeem` 审计（仅结果/主机/server time，不含链接 id/token/IP/UA）。安装脚本兼容 OpenWrt 无 sudo 的 root 与群晖等 noexec 临时目录；试报 429 只提示跳过并等下一周期，采集器上报失败按 `HTTP <状态码>`/`network error` 输出分类，服务端错误信息经白名单、脱敏与截断。服务支持 HTTP/TCP/Ping 探测、心跳、24h/30d 可用率、证书、通知与可选 token 的公开状态页（默认关闭）。
 - **体检**：书源、代理订阅、TVBox/直播源体检；只做网络层探测，不保存完整 URL 或敏感 header。
 
 ## 界面与设计
@@ -124,7 +124,7 @@ npm run docs:check  # 文档/规范/链接/版本/密钥检查
 | 聚合内 provider | `/profile/<slug>/rule/<key>.list`、`/tvbox/<slug>/source/<key>.json` |
 | AI 聚合 | `/cc/<slug>`、`/cc/<slug>/v1/models`、`/cc/<slug>/v1/messages`、`/cc/<slug>/v1/chat/completions`、`/cc/<slug>/v1/responses` |
 | MCP | `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` |
-| 监控 | `POST /api/host/report`、`/api/host/agent/<version>/{install.sh,SHA256SUMS,linux-amd64,linux-arm64}`、`/i/<id>`（一次性安装短链接，30 分钟/单次）、`/status-page/<slug>` |
+| 监控 | `POST /api/host/report`、`/api/host/agent/<version>/{install.sh,SHA256SUMS,linux-amd64,linux-arm64}`、`/i/<id>`（一次性安装短链接，30 分钟/单次，兑换写审计，不含链接 id/token/IP/UA）、`/status-page/<slug>` |
 | 健康检查 | `/health` → `{"status":"ok","version":"..."}` |
 
 资源不直接发布：资源级旧路径（`/rules/...`、`/tvbox/<资源slug>.json`、`/booksource/...`、`/opml/<资源slug>.xml`、`/raw/<资源slug>.txt`）返回 404；公开地址由站点根路径 + 聚合公开路径组成，是否启用、访问密钥与具体 slug 以页面为准。主机上报、采集器产物与一次性安装短链接同时支持根路径与 `/deck` 前缀；服务状态页默认关闭、可选 token，旧 `/status/<slug>` 返回 404。公共链接不承诺永久稳定，变更时会在任务产物中列「旧 → 新」。

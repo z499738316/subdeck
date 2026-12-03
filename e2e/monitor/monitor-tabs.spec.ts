@@ -289,6 +289,13 @@ test('接入信息三入口 390/900/1440：无横向溢出、按钮完整可见�
     await card.getByTestId('host-access').click();
     const dialog = page.getByTestId('dialog-host-access');
     await expect(dialog.getByTestId('host-quick-access')).toBeVisible();
+    await expect(dialog.getByTestId('host-quick-short')).toContainText('仅能成功打开一次');
+    await expect(dialog.getByTestId('host-quick-short')).toContainText(
+      '勿在聊天或浏览器预览（打开即消耗）',
+    );
+    await expect(dialog.getByTestId('host-quick-short')).toContainText(
+      '执行报 404 或安装失败时再重新生成',
+    );
     await expect(dialog.getByTestId('host-token-panel')).toBeVisible();
     await expect(dialog.getByTestId('host-advanced')).toHaveAttribute('aria-expanded', 'false');
     await dialog.getByTestId('host-advanced').click();

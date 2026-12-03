@@ -415,3 +415,118 @@ test('采集器 .sig 不公开：公开路由 404，四件公开产物行为不�
     assert.ok(response.status === 200 || response.status === 404, `${file} 状态异常`);
   }
 });
+
+const REDEEM_ACTION = 'host.install_link.redeem';
+
+function redeemAudits() {
+  return world.query('SELECT * FROM audit_logs WHERE action = ? ORDER BY id', [REDEEM_ACTION]);
+}
+
+function assertRedeemAudit(row, { result, hostId = null, token = '', linkId = '' }) {
+  assert.equal(row.action, REDEEM_ACTION);
+  assert.equal(row.target_type, 'host');
+  assert.equal(row.target_id, hostId);
+  assert.equal(row.target_name, '');
+  assert.deepEqual(JSON.parse(String(row.detail)), { result });
+  assert.equal(row.username, '');
+  assert.equal(row.ip, '');
+  assert.equal(row.user_agent, '');
+  const created = Date.parse(String(row.created_at));
+  assert.ok(Math.abs(Date.now() - created) <= 5000, `created_at=${row.created_at}`);
+  const serialized = JSON.stringify(row);
+  if (token) assert.equal(serialized.includes(token), false, '审计不得含 token');
+  if (linkId) assert.equal(serialized.includes(linkId), false, '审计不得含链接 id');
+  assert.equal(serialized.includes('panel.example.com'), false, '审计不得含基地址');
+  assert.equal(serialized.includes('R2-T-H-'), false, '审计不得含主机名');
+}
+
+test('兑换审计：成功记 host_id，二次 GET 记 used；字段仅 result/host_id/server time', async () => {
+  const base = redeemAudits().length;
+  const host = await createHost(`${HOST_NAME_PREFIX}audit-success`);
+  const token = await revealToken(host.id);
+  const link = await createLink(host.id);
+  const id = link.url.split('/').pop();
+
+  const first = await redeem(link.url);
+  assert.equal(first.status, 200, first.text);
+  let rows = redeemAudits();
+  assert.equal(rows.length, base + 1);
+  assertRedeemAudit(rows[base], { result: 'success', hostId: host.id, token, linkId: id });
+
+  const second = await redeem(link.url);
+  assert.equal(second.status, 404);
+  assert.equal(second.text, 'Not Found');
+  rows = redeemAudits();
+  assert.equal(rows.length, base + 2);
+  assertRedeemAudit(rows[base + 1], { result: 'used', token, linkId: id });
+});
+
+test('兑换审计失败枚举：not_found/used/expired/token_mismatch，非法 id 与 405 不写', async () => {
+  const base = redeemAudits().length;
+  const unknown = await redeem(`https://panel.example.com/deck/i/${'Q'.repeat(32)}`);
+  assert.equal(unknown.status, 404);
+  const invalidShape = await world.request('/i/xxx', { auth: false });
+  assert.equal(invalidShape.status, 404);
+
+  const host = await createHost(`${HOST_NAME_PREFIX}audit-used`);
+  const link = await createLink(host.id);
+  const head = await world.request(linkPath(link.url), { method: 'HEAD', auth: false });
+  assert.equal(head.status, 405, 'HEAD 不消耗');
+  assert.equal((await redeem(link.url)).status, 200);
+  world.run('UPDATE host_install_links SET expires_ms = ? WHERE host_id = ?', [
+    Date.now() - 1000,
+    host.id,
+  ]);
+  assert.equal((await redeem(link.url)).status, 404, 'used 优先于 expired');
+
+  const expiredHost = await createHost(`${HOST_NAME_PREFIX}audit-expired`);
+  const expiredLink = await createLink(expiredHost.id);
+  world.run('UPDATE host_install_links SET expires_ms = ? WHERE host_id = ?', [
+    Date.now() - 1000,
+    expiredHost.id,
+  ]);
+  assert.equal((await redeem(expiredLink.url)).status, 404);
+
+  const rotatedHost = await createHost(`${HOST_NAME_PREFIX}audit-rotated`);
+  const rotatedLink = await createLink(rotatedHost.id);
+  await world.request(`/api/hosts/${rotatedHost.id}/rotate`, { method: 'POST' });
+  assert.equal((await redeem(rotatedLink.url)).status, 404);
+
+  const rows = redeemAudits().slice(base);
+  assert.deepEqual(
+    rows.map((row) => [JSON.parse(String(row.detail)).result, row.target_id]),
+    [
+      ['not_found', null],
+      ['success', host.id],
+      ['used', null],
+      ['expired', null],
+      ['token_mismatch', null],
+    ],
+  );
+  assertRedeemAudit(rows[0], { result: 'not_found' });
+  assertRedeemAudit(rows[1], { result: 'success', hostId: host.id });
+  assertRedeemAudit(rows[2], { result: 'used' });
+  assertRedeemAudit(rows[3], { result: 'expired' });
+  assertRedeemAudit(rows[4], { result: 'token_mismatch' });
+});
+
+test('兑换限流 429：不写审计、不消耗链接', async () => {
+  const host = await createHost(`${HOST_NAME_PREFIX}audit-limited`);
+  const link = await createLink(host.id);
+  let limited = null;
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    const response = await world.request('/i/xxx', { auth: false });
+    if (response.status === 429) {
+      limited = response;
+      break;
+    }
+    assert.equal(response.status, 404);
+  }
+  assert.ok(limited, '应触发安装短链接 per-IP 限流');
+  const before = redeemAudits().length;
+  const blocked = await redeem(link.url);
+  assert.equal(blocked.status, 429);
+  assert.equal(redeemAudits().length, before, '限流请求不写审计');
+  const row = world.get('SELECT used_ms FROM host_install_links WHERE host_id = ?', [host.id]);
+  assert.equal(row.used_ms, null, '限流不消耗链接');
+});

@@ -66,12 +66,33 @@ export function createInstallLinkRow({ hostId, tokenHash, baseUrl, nowMs = Date.
   return { id, expiresAtMs: expires };
 }
 
+/** 兑换失败原因，供内部审计使用；对公开响应仍是统一 404。 */
+export const INSTALL_LINK_REDEEM_RESULTS = Object.freeze([
+  'success',
+  'not_found',
+  'used',
+  'expired',
+  'token_mismatch',
+]);
+
+function redeemFailure(reason) {
+  try {
+    db.exec('ROLLBACK');
+  } catch {
+    /* 事务未开启或已结束 */
+  }
+  return { ok: false, reason };
+}
+
 /**
  * 原子兑换：校验未用/未过期/token 未轮换后标记已用。
- * 失败返回 null（调用方统一 404）；成功返回 { hostId }。
+ * 失败返回 { ok:false, reason }（调用方统一 404 + 审计）；成功返回
+ * { ok:true, hostId, baseUrl }。reason 优先级 used > expired > token_mismatch。
  */
 export function redeemInstallLink(id, nowMs = Date.now()) {
-  if (typeof id !== 'string' || !INSTALL_LINK_ID_PATTERN.test(id)) return null;
+  if (typeof id !== 'string' || !INSTALL_LINK_ID_PATTERN.test(id)) {
+    return { ok: false, reason: 'not_found' };
+  }
   const idHash = hashInstallLinkId(id);
   const now = Math.floor(nowMs);
   db.exec('BEGIN IMMEDIATE');
@@ -85,14 +106,11 @@ export function redeemInstallLink(id, nowMs = Date.now()) {
           WHERE l.id_hash = ?`,
       )
       .get(idHash);
-    const valid =
-      row &&
-      row.used_ms === null &&
-      Number(row.expires_ms) > now &&
-      safeEqual(String(row.token_hash), String(row.host_token_hash));
-    if (!valid) {
-      rollbackQuietly();
-      return null;
+    if (!row) return redeemFailure('not_found');
+    if (row.used_ms !== null) return redeemFailure('used');
+    if (Number(row.expires_ms) <= now) return redeemFailure('expired');
+    if (!safeEqual(String(row.token_hash), String(row.host_token_hash))) {
+      return redeemFailure('token_mismatch');
     }
     const consumed = db
       .prepare(
@@ -101,13 +119,16 @@ export function redeemInstallLink(id, nowMs = Date.now()) {
       )
       .run(now, idHash, now);
     if (Number(consumed.changes) !== 1) {
-      rollbackQuietly();
-      return null;
+      return redeemFailure('used');
     }
     db.exec('COMMIT');
-    return { hostId: row.host_id, baseUrl: row.base_url };
+    return { ok: true, hostId: row.host_id, baseUrl: row.base_url };
   } catch (error) {
-    rollbackQuietly();
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* 事务未开启或已结束 */
+    }
     throw error;
   }
 }

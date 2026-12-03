@@ -102,7 +102,7 @@ function ShortExpired() {
       data-state="expired"
       className="rounded-sm border border-warn/40 bg-warn-soft px-3 py-2 text-meta text-warn"
     >
-      短命令过期（30 分钟）。重新生成后再执行安装。
+      短命令过期（30 分钟）。旧链接已失效，重新生成后再执行安装。
     </p>
   );
 }
@@ -115,7 +115,7 @@ function ShortReadyPanel({ link }: { link: HostInstallLink }) {
       className="mt-2.5 flex flex-col gap-2 border-t border-border-soft pt-2.5"
     >
       <p role="status" data-testid="host-short-validity" className="text-meta text-text-soft">
-        30 分钟内有效 · 仅可使用一次 · 有效期至{' '}
+        30 分钟内有效 · 仅能成功打开一次 · 有效期至{' '}
         <span
           data-testid="host-short-expires-at"
           title={formatHostDateTime(link.expiresAt)}
@@ -132,7 +132,12 @@ function ShortReadyPanel({ link }: { link: HostInstallLink }) {
         无 sudo 的 root 系统（OpenWrt/iStoreOS）用 root 版；有 sudo 的普通用户用 sudo
         版；卡片默认复制 兼容版。
       </p>
-      <p className="text-hint text-dim">链接是一次性凭据，勿分享、勿在浏览器打开。</p>
+      <p data-testid="host-short-usage-note" className="text-hint text-dim">
+        链接是一次性凭据，勿分享、勿在聊天或浏览器预览（打开即消耗）；生成后直接复制到终端执行。
+      </p>
+      <p data-testid="host-short-regen-note" className="text-hint text-dim">
+        重新生成会立即作废旧链接，勿重复生成；执行报 404 或安装失败时再重新生成。
+      </p>
     </div>
   );
 }
@@ -222,7 +227,15 @@ function ShortRow({
     <QuickRow
       testId="host-quick-short"
       title="短命令"
-      description={<p>一次性链接，30 分钟内有效；重新生成会使旧命令失效。</p>}
+      description={
+        <>
+          <p>
+            一次性链接：30
+            分钟内有效，仅能成功打开一次；勿在聊天或浏览器预览（打开即消耗），生成后直接复制到终端执行。
+          </p>
+          <p>重新生成会让旧链接立即失效，勿重复生成；执行报 404 或安装失败时再重新生成。</p>
+        </>
+      }
       action={
         <Button
           variant="secondary"

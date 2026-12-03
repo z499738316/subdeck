@@ -8,9 +8,9 @@ import { toast } from '@/lib/toast';
 import { fetchHostInstallCommand, hostBaseUrl, hostIsHttps } from './hosts-command';
 import { shortLinkError } from './use-host-quick-access';
 
-/** 一次性短命令成功提示的固定描述（有效期/一次性/兼容 root 与 sudo/重新复制作废旧链接）。 */
+/** 一次性短命令成功提示的固定描述（30 分钟/仅成功一次/勿预览/直接执行/重新生成作废）。 */
 export const SHORT_COPY_TOAST =
-  '30 分钟内有效，仅可使用一次；root 直接执行，非 root 用 sudo；安装失败或过期后重新复制。';
+  '30 分钟内有效，仅能成功打开一次；生成后直接到终端执行（兼容 root/sudo），勿在聊天或浏览器预览；重新生成会立即作废旧链接，失败或过期后重新复制。';
 
 export interface HostShortFailure {
   host: HostItem;

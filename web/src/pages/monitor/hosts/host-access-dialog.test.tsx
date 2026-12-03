@@ -157,12 +157,23 @@ it('HTTPS：生成短命令、展示有效期与 root/sudo 两版 POSIX sh 命�
   setLocation(true);
   apiMocks.createHostInstallLink.mockResolvedValue(makeLink());
   renderDialog();
+  const dialog = screen.getByTestId('dialog-host-access');
+  expect(dialog).toHaveTextContent('短命令 30 分钟内有效，仅能成功打开一次');
+  expect(dialog).toHaveTextContent('一次性链接：30 分钟内有效，仅能成功打开一次');
+  expect(dialog).toHaveTextContent('勿在聊天或浏览器预览（打开即消耗）');
+  expect(dialog).toHaveTextContent('执行报 404 或安装失败时再重新生成');
   await user.click(screen.getByTestId('host-short-action'));
   expect(apiMocks.createHostInstallLink).toHaveBeenCalledWith(1, 'https://panel.example.com/deck');
   const panel = await screen.findByTestId('host-short-panel');
   expect(panel).toHaveAttribute('data-state', 'ready');
   expect(screen.getByTestId('host-short-validity')).toHaveTextContent(
-    '30 分钟内有效 · 仅可使用一次',
+    '30 分钟内有效 · 仅能成功打开一次',
+  );
+  expect(screen.getByTestId('host-short-usage-note')).toHaveTextContent(
+    '勿在聊天或浏览器预览（打开即消耗）；生成后直接复制到终端执行',
+  );
+  expect(screen.getByTestId('host-short-regen-note')).toHaveTextContent(
+    '重新生成会立即作废旧链接，勿重复生成；执行报 404 或安装失败时再重新生成',
   );
   expect(screen.getByTestId('host-command-short-sudo')).toHaveTextContent(SHORT_URL);
   expect(screen.getByTestId('host-command-short-sudo')).toHaveTextContent('| sudo sh');
@@ -212,7 +223,7 @@ it('短命令到期后显示过期态并移除命令', async () => {
   renderDialog();
   await user.click(screen.getByTestId('host-short-action'));
   expect(await screen.findByTestId('host-short-expired')).toHaveTextContent(
-    '短命令过期（30 分钟）',
+    '短命令过期（30 分钟）。旧链接已失效',
   );
   expect(screen.queryByTestId('host-command-short-sudo')).not.toBeInTheDocument();
 });

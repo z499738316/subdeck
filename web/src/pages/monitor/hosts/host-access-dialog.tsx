@@ -238,7 +238,8 @@ function HostAccessDialogInner({
           <DialogHeader>
             <DialogTitle>接入信息</DialogTitle>
             <DialogDescription>
-              {host.name} · 短命令 30 分钟内一次性；token、脚本与离线包含凭据，用后删除。
+              {host.name} · 短命令 30
+              分钟内有效，仅能成功打开一次；token、脚本与离线包含凭据，用后删除。
             </DialogDescription>
           </DialogHeader>
           <HostAccessBody

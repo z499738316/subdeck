@@ -69,15 +69,32 @@ test('id 为 32 位 base62，数据库只存哈希；同主机重新生成使旧
     baseUrl: 'https://panel.example.com',
     nowMs: 1_000_000,
   });
-  assert.equal(redeemInstallLink(first.id, 1_000_001), null);
+  assert.equal(redeemInstallLink(first.id, 1_000_001).reason, 'not_found', '重新生成后旧行已删除');
   assert.deepEqual(redeemInstallLink(second.id, 1_000_001), {
+    ok: true,
     hostId,
     baseUrl: 'https://panel.example.com',
   });
-  assert.equal(redeemInstallLink(second.id, 1_000_002), null, '第二次兑换必须失败');
+  assert.equal(redeemInstallLink(second.id, 1_000_002).reason, 'used', '第二次兑换必须失败');
+  assert.equal(redeemInstallLink('not-valid', 1_000_002).reason, 'not_found', '格式非法不查库');
 });
 
-test('过期、token 轮换与主机删除后兑换失败；未知 id 返回 null', () => {
+test('兑换失败原因按 used > expired > token_mismatch 优先且不改变公开语义', () => {
+  const usedHost = seedHost('used-priority', 'hash');
+  const usedLink = createInstallLinkRow({
+    hostId: usedHost,
+    tokenHash: 'hash',
+    baseUrl: 'https://panel.example.com',
+    nowMs: 500_000,
+  });
+  assert.equal(redeemInstallLink(usedLink.id, 600_000).ok, true);
+  db.prepare('UPDATE host_install_links SET expires_ms = 1 WHERE host_id = ?').run(usedHost);
+  assert.equal(redeemInstallLink(usedLink.id, 700_000).reason, 'used', 'used 优先于 expired');
+  assert.ok(deleteStaleInstallLinks(700_000) >= 1);
+  assert.equal(redeemInstallLink(usedLink.id, 700_001).reason, 'not_found', '清理后记 not_found');
+});
+
+test('过期、token 轮换与主机删除后兑换失败；未知 id 记 not_found', () => {
   const hostId = seedHost('expire', 'rotated-from');
   const link = createInstallLinkRow({
     hostId,
@@ -85,15 +102,19 @@ test('过期、token 轮换与主机删除后兑换失败；未知 id 返回 nul
     baseUrl: 'https://panel.example.com',
     nowMs: 2_000_000,
   });
-  assert.equal(redeemInstallLink(link.id, 2_000_000 + INSTALL_LINK_TTL_MS), null, '过期');
-  assert.equal(redeemInstallLink('Z'.repeat(32), 2_000_001), null, '未知 id');
+  assert.equal(
+    redeemInstallLink(link.id, 2_000_000 + INSTALL_LINK_TTL_MS).reason,
+    'expired',
+    '过期',
+  );
+  assert.equal(redeemInstallLink('Z'.repeat(32), 2_000_001).reason, 'not_found', '未知 id');
 
   db.prepare('UPDATE hosts SET token_hash = ? WHERE id = ?').run('rotated-to', hostId);
-  assert.equal(redeemInstallLink(link.id, 2_000_001), null, '轮换后失效');
+  assert.equal(redeemInstallLink(link.id, 2_000_001).reason, 'token_mismatch', '轮换后失效');
 
   db.prepare('UPDATE hosts SET token_hash = ? WHERE id = ?').run('rotated-from', hostId);
   db.prepare('DELETE FROM hosts WHERE id = ?').run(hostId);
-  assert.equal(redeemInstallLink(link.id, 2_000_001), null, '删除主机后失效');
+  assert.equal(redeemInstallLink(link.id, 2_000_001).reason, 'not_found', '删除主机后失效');
 });
 
 test('清理删除所有已用/过期行，保留未用未过期链接（每小时执行，残留最长约 1 小时）', () => {

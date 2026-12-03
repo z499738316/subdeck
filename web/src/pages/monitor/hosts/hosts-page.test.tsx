@@ -272,7 +272,7 @@ const SHORT_SUDO = `curl -fsSL '${SHORT_URL}' | sudo sh`;
 const SHORT_ROOT = `curl -fsSL '${SHORT_URL}' | sh`;
 const SHORT_COMPAT = `curl -fsSL '${SHORT_URL}' | sh -c '${SHORT_JUDGE}'`;
 const SHORT_TOAST =
-  '30 分钟内有效，仅可使用一次；root 直接执行，非 root 用 sudo；安装失败或过期后重新复制。';
+  '30 分钟内有效，仅能成功打开一次；生成后直接到终端执行（兼容 root/sudo），勿在聊天或浏览器预览；重新生成会立即作废旧链接，失败或过期后重新复制。';
 const FULL_TOKEN = `hk_${'A'.repeat(32)}`;
 const FULL_ROOT = `printf '%s' '${FULL_TOKEN}' | sh install.sh`;
 
@@ -348,6 +348,15 @@ it('生成失败：不写剪贴板、打开对话框；重试再次生成并完�
   expect(await screen.findByTestId('dialog-host-copy-short-error')).toBeInTheDocument();
   expect(screen.getByTestId('host-copy-short-error-reason')).toHaveTextContent(
     '短命令生成失败：请求过于频繁，请 30 秒后重试。',
+  );
+  expect(screen.getByTestId('host-copy-short-error-hint')).toHaveTextContent(
+    '执行报 404 时，链接可能已被打开或重新生成',
+  );
+  expect(screen.getByTestId('host-copy-short-error-hint')).toHaveTextContent(
+    '勿在聊天或浏览器预览',
+  );
+  expect(screen.getByTestId('dialog-host-copy-short-error')).toHaveTextContent(
+    '30 分钟内有效，仅能成功打开一次；重新生成会立即作废旧链接',
   );
   expect(writeText).not.toHaveBeenCalled();
   expect(apiMocks.hostInstallCommand).not.toHaveBeenCalled();
@@ -432,6 +441,9 @@ it('剪贴板拒绝：手动面板展示同一条短命令，重试复制不重�
   const dialog = await screen.findByTestId('dialog-host-copy-fallback');
   expect(dialog).toHaveAttribute('data-source', 'short');
   expect(screen.getByTestId('host-copy-short-manual-value')).toHaveValue(SHORT_COMPAT);
+  expect(screen.getByTestId('dialog-host-copy-fallback')).toHaveTextContent(
+    '复制后直接到终端执行，重新生成会立即作废旧链接',
+  );
   expect(apiMocks.createHostInstallLink).toHaveBeenCalledTimes(1);
   expect(apiMocks.hostInstallCommand).not.toHaveBeenCalled();
 

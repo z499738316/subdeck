@@ -29,11 +29,19 @@ function ShortErrorBody({
       >
         {failure?.message ?? ''}
       </p>
-      <p className="text-hint text-dim">
-        {retrying
-          ? '重试中关闭对话框会放弃本次生成；不会写入剪贴板。'
-          : '重试会生成新的短命令；30 分钟内有效，仅可使用一次。'}
-      </p>
+      {retrying ? (
+        <p className="text-hint text-dim">重试中关闭对话框会放弃本次生成；不会写入剪贴板。</p>
+      ) : (
+        <>
+          <p data-testid="host-copy-short-error-hint" className="text-hint text-dim">
+            执行报 404
+            时，链接可能已被打开或重新生成；请重新生成后直接到终端执行，勿在聊天或浏览器预览。
+          </p>
+          <p className="text-hint text-dim">
+            重试会生成新的短命令；30 分钟内有效，仅能成功打开一次；重新生成会立即作废旧链接。
+          </p>
+        </>
+      )}
     </DialogBody>
   );
 }

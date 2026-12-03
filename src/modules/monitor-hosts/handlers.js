@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { HttpError } from '../../errors.js';
+import { recordAuditLog } from '../../logs.js';
 import { resolveClientIp } from '../../infra/client-ip.js';
 import { VERSION } from '../../infra/config.js';
 import { openAgentAsset } from './agent-assets.js';
@@ -332,6 +333,21 @@ function createHostInstallLinkCreateHandlers({ sendJson, readJson, audit }) {
 }
 
 function createHostInstallLinkRedeemHandlers({ sendText }) {
+  /**
+   * 兑换审计：只记 result（成功时附 host 的 target_id）与 server time。
+   * 直接走 recordAuditLog，不使用会自动填管理员/IP/UA 的 audit 包装；
+   * 审计写失败由写入层吞掉，不改变公开响应。
+   */
+  function auditRedeem(redeemed) {
+    recordAuditLog({
+      action: 'host.install_link.redeem',
+      targetType: 'host',
+      targetId: redeemed.ok ? redeemed.hostId : null,
+      targetName: '',
+      detail: { result: redeemed.ok ? 'success' : redeemed.reason },
+    });
+  }
+
   function handleHostInstallLink(req, res, { pathname } = {}) {
     if (req.method !== 'GET') {
       res.setHeader('Allow', 'GET');
@@ -340,8 +356,14 @@ function createHostInstallLinkRedeemHandlers({ sendText }) {
     }
     if (rateLimited(installLinkLimiter, req, res, sendText)) return;
     const id = installLinkIdFromPath(pathname);
-    const redeemed = id ? redeemInstallLink(id) : null;
-    if (!redeemed) {
+    if (!id) {
+      sendText(res, 404, 'Not Found');
+      return;
+    }
+    // 兑换判定后立即写审计（成功在脚本生成之前），再生成响应。
+    const redeemed = redeemInstallLink(id);
+    auditRedeem(redeemed);
+    if (!redeemed.ok) {
       sendText(res, 404, 'Not Found');
       return;
     }

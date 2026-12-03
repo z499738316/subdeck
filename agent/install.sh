@@ -724,7 +724,12 @@ print_summary() {
 
 trial_report() {
   rc=0
-  "$BIN_PATH" --once || rc=$?
+  # 捕获试报输出：既要原样转给用户，也要识别采集器冻结的 429 行；
+  # 429 与其他退出码 2 的失败共用退出码，只能按分类行区分。
+  output=$("$BIN_PATH" --once 2>&1) || rc=$?
+  if [ -n "$output" ]; then
+    printf '%s\n' "$output" >&2
+  fi
   case "$rc" in
     0) return 0 ;;
     3)
@@ -737,6 +742,12 @@ trial_report() {
       return 4
       ;;
     *)
+      case "$output" in
+        *"HTTP 429 上报过于频繁"*)
+          warn "提示：试报被限流（429），已跳过试报；定时任务将在下一周期重试"
+          return 2
+          ;;
+      esac
       warn "警告：试报失败（网络或服务暂不可用），已保留调度，稍后将自动重试"
       return 2
       ;;

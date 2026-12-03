@@ -444,7 +444,7 @@ describe('底部操作行', () => {
     expect(copy).toBeEnabled();
     expect(copy).toHaveAttribute(
       'title',
-      '复制短命令（兼容 root/sudo；30 分钟有效，一次性；重新复制会作废旧链接）',
+      '复制短命令（兼容 root/sudo；30 分钟内有效，仅能成功打开一次；勿在聊天或浏览器预览，打开即消耗；生成后直接到终端执行；重新生成会立即作废旧链接，勿重复生成）',
     );
     expect(copy).toHaveAttribute('data-state', 'idle');
     expect(copy).not.toHaveAttribute('aria-describedby');

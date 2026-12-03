@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -59,6 +58,7 @@ type upgradeResultPayload struct {
 type ReportOutcome struct {
 	Status         int
 	Err            error
+	Message        string
 	Upgrade        *UpgradeInstruction
 	ResultIncluded bool
 	ResultAccepted bool
@@ -89,7 +89,7 @@ func NewReporter(cfg *Config, agentVersion string) *Reporter {
 			Timeout:   reportTimeout,
 			Transport: transport,
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-				return errors.New("redirects are not allowed")
+				return errRedirectNotAllowed
 			},
 		},
 	}
@@ -143,6 +143,9 @@ func (r *Reporter) send(ctx context.Context, payload reportPayload) ReportOutcom
 	outcome := ReportOutcome{Status: response.StatusCode}
 	if response.StatusCode == http.StatusOK {
 		outcome.Upgrade = parseUpgradeInstruction(responseBody)
+	} else if response.StatusCode < 200 || response.StatusCode >= 300 {
+		// 只提取白名单服务端信息（脱敏、截断），不保留原始响应体。
+		outcome.Message = extractServerMessage(responseBody, r.token)
 	}
 	return outcome
 }

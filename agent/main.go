@@ -108,14 +108,8 @@ func runReportCycle(ctx context.Context, collector *Collector, reporter *Reporte
 	outcome := reporter.ReportWithResult(ctx, metrics, pending)
 	manager.RecordDelivery(pending, outcome)
 	code := outcomeExitCode(outcome)
-	switch code {
-	case exitOK:
-	case exitUnauthorized:
-		logger.Print("report rejected: token invalid or rotated")
-	case exitBadRequest:
-		logger.Print("report rejected: invalid payload or clock skew")
-	default:
-		logger.Print("report failed: network or server error")
+	if code != exitOK {
+		logger.Print(reportFailureLine(outcome))
 	}
 	if outcome.Status == http.StatusOK && outcome.Upgrade != nil {
 		return code, manager.TryUpgrade(ctx, config, outcome.Upgrade)
