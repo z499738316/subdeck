@@ -12,6 +12,26 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
+### 2.9.2（2026-12-04）
+
+镜像内置 VictoriaMetrics v1.157.0 与容器生命周期：默认随主容器启动、数据存 `/data/victoriametrics`、`VM_ENABLED=0` 完全回退。
+
+- **内置固定版本**：构建阶段使用官方 `victoriametrics/victoria-metrics:v1.157.0`，仅原样复制 `/victoriametrics-prod` 到 `/usr/local/bin/victoria-metrics`；不在运行时下载，不新增 npm 依赖、容器或宿主机端口映射。amd64 镜像增量 28,666,392 B（27.34MiB）。
+- **进程模型**：PID 1 变为 `subdeck-vm-start` 监督者，默认启动 `victoria-metrics` 与 `node` 主进程两个子进程（均 node 用户）；VM 最多等待约 10 秒就绪，失败或运行中退出不阻塞、不重试；停止时转发 TERM/INT 并回收子进程。
+- **配置与默认值**：`VM_ENABLED=1`、`VM_RETENTION_PERIOD=90d`、`VM_MEMORY_LIMIT=256MB`、`VM_STORAGE_PATH=${DATA_DIR}/victoriametrics`、`VM_LISTEN_ADDR=127.0.0.1:8428`；8428 仅容器 loopback，不新增宿主机端口；`VM_MEMORY_LIMIT` 是缓存预算，不是 cgroup 硬上限。
+- **数据与备份**：新增 `/data/victoriametrics`，跟随 `/data` 卷；在线 tar `/data` 可能得到不一致的 VM 文件，改为停容器冷备份；备份清单含 `victoriametrics/`、`subdeck.db`、`secret.key`。
+- **合规**：`THIRD_PARTY_NOTICES.md` 记录版本、来源、索引 digest 与 Apache-2.0；镜像内含 Apache-2.0 原文。
+- **不兼容变更（旧 → 新）**：
+  1. 单 Node PID 1 → 监督者 + VM + Node 三个进程（`VM_ENABLED=0` 回到单 Node）。
+  2. 镜像约 +27.34MiB。
+  3. 新增 `DATA_DIR/victoriametrics`；旧镜像忽略并保留该目录。
+  4. 默认开启 VM，不需要时须显式 `VM_ENABLED=0`。
+  5. VM 不健康时 Node 最多延后约 10 秒启动；停止约 1 秒。
+  6. 备份口径改为停容器冷备份。
+  7. 无 API/前端/SQLite/公开链接变更，`HEALTHCHECK` 仍只查 Subdeck。
+  8. 本地 `npm start`/`npm run dev` 不启动 VM；无旧变量别名。
+- **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.js` 兜底、README 统一为 2.9.2；`/health` 返回 `{"status":"ok","version":"2.9.2"}`，MCP `serverInfo.version` 同步。
+
 ### 2.9.1（2026-12-04）
 
 安装与上报错误提示修复：采集器按状态码输出真实原因、安装试报区分 429、短链接使用说明补全、兑换新增审计。
