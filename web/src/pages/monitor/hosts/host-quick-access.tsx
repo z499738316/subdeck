@@ -124,14 +124,15 @@ function ShortReadyPanel({ link }: { link: HostInstallLink }) {
           {formatClock(link.expiresAt)}
         </span>
       </p>
+      <p data-testid="host-short-compat-note" className="text-hint text-dim">
+        卡片默认复制兼容版：root 直接执行；非 root 有 sudo 时自动用 sudo。
+      </p>
       <HostShortCommands link={link} />
-      <p className="text-hint text-dim">
-        短命令由 Subdeck 返回一次性引导脚本，安装时仍下载并校验 SHA-256；目标主机需要 curl。
+      <p data-testid="host-short-version-note" className="text-hint text-dim">
+        无 sudo 的 root 系统（OpenWrt/iStoreOS）用 root 版；有 sudo 的普通用户用 sudo
+        版；卡片默认复制 兼容版。
       </p>
-      <p className="text-hint text-dim">
-        关闭对话框不撤销链接，30 分钟内仍可兑换；重新生成使旧命令失效。
-        安装失败需重新生成；链接勿分享、勿在浏览器打开。
-      </p>
+      <p className="text-hint text-dim">链接是一次性凭据，勿分享、勿在浏览器打开。</p>
     </div>
   );
 }
@@ -221,12 +222,7 @@ function ShortRow({
     <QuickRow
       testId="host-quick-short"
       title="短命令"
-      description={
-        <>
-          <p>生成一次性链接，30 分钟内有效、仅可使用一次。</p>
-          <p>安装失败需重新生成；重新生成会使旧命令失效。</p>
-        </>
-      }
+      description={<p>一次性链接，30 分钟内有效；重新生成会使旧命令失效。</p>}
       action={
         <Button
           variant="secondary"
@@ -253,36 +249,19 @@ function ShortRow({
 
 function ScriptDescription() {
   return (
-    <>
-      <p>
-        下载 <code className="font-mono">subdeck-agent-&lt;主机名&gt;.sh</code>；在目标主机执行{' '}
-        <code className="font-mono">sudo bash &lt;文件名&gt;</code>，
-        <code className="font-mono">--uninstall</code> 卸载。
-      </p>
-      <p>
-        安装时仍需访问 Subdeck 下载产物；文件含 token，请保存到仅本人可读位置（如{' '}
-        <code className="font-mono">chmod 600</code>），安装后删除并清理 shell 历史。
-      </p>
-    </>
+    <p>
+      下载 .sh 后在主机执行 <code className="font-mono">sudo bash &lt;文件名&gt;</code>
+      ；文件含 token，安装后删除。
+    </p>
   );
 }
 
-function BundleDescription({ version }: { version: string }) {
+function BundleDescription() {
   return (
-    <>
-      <p>
-        下载{' '}
-        <code className="font-mono break-all">
-          subdeck-agent-&lt;主机名&gt;-{version || '&lt;版本&gt;'}.tar.gz
-        </code>
-        ；含 install.sh、linux-amd64/arm64 与 SHA256SUMS。
-      </p>
-      <p>
-        仅 64 位 Linux；解压到仅本人可写目录后执行{' '}
-        <code className="font-mono">sudo sh install.sh</code>，自动选架构；包内含 token，
-        安装后删除包与解压目录，需能访问上报端点。
-      </p>
-    </>
+    <p>
+      解压后执行 <code className="font-mono">sudo sh install.sh</code>
+      ，自动选架构；包内含 token，安装后删除。
+    </p>
   );
 }
 
@@ -326,13 +305,11 @@ function DownloadAction({
 function DownloadRow({
   kind,
   https,
-  version,
   state,
   onDownload,
 }: {
   kind: 'script' | 'bundle';
   https: boolean;
-  version: string;
   state: HostDownloadState;
   onDownload: () => void;
 }) {
@@ -340,9 +317,7 @@ function DownloadRow({
     <QuickRow
       testId={kind === 'script' ? 'host-quick-script' : 'host-quick-bundle'}
       title={kind === 'script' ? '安装脚本' : '离线安装包'}
-      description={
-        kind === 'script' ? <ScriptDescription /> : <BundleDescription version={version} />
-      }
+      description={kind === 'script' ? <ScriptDescription /> : <BundleDescription />}
       action={<DownloadAction kind={kind} https={https} state={state} onDownload={onDownload} />}
     >
       <DownloadResult state={state} kind={kind} />
@@ -350,14 +325,12 @@ function DownloadRow({
   );
 }
 
-/** 接入信息顶部「更短的接入方式」：短命令 / 安装脚本 / 离线包，三种入口互不阻塞。 */
+/** 接入信息「快捷接入」：短命令 / 安装脚本 / 离线包，三种入口互不阻塞。 */
 export function HostQuickAccessSection({
   https,
-  version,
   actions,
 }: {
   https: boolean;
-  version: string;
   actions: HostQuickActions;
 }) {
   return (
@@ -367,32 +340,26 @@ export function HostQuickAccessSection({
       className="flex flex-col gap-2"
     >
       <h3 id="host-quick-access-title" className="text-label font-semibold text-text-soft">
-        更短的接入方式
+        快捷接入
       </h3>
       <div className="divide-y divide-border-soft rounded-md border border-border-soft bg-surface">
         <ShortRow https={https} state={actions.short} onGenerate={actions.generateShortLink} />
         <DownloadRow
           kind="script"
           https={https}
-          version={version}
           state={actions.script}
           onDownload={actions.downloadScript}
         />
         <DownloadRow
           kind="bundle"
           https={https}
-          version={version}
           state={actions.bundle}
           onDownload={actions.downloadBundle}
         />
       </div>
-      {https ? (
-        <p data-testid="host-quick-invalidations" className="text-hint text-dim">
-          轮换 token 或删除主机后，短命令、安装脚本与离线包失效。
-        </p>
-      ) : (
+      {https ? null : (
         <p data-testid="host-quick-http-note" className="text-hint text-warn">
-          当前连接不是 HTTPS，三种方式不可用；可使用下方完整安装命令。
+          当前不是 HTTPS：三种快捷方式不可用；完整命令在「高级」内，复制前需确认。
         </p>
       )}
     </section>

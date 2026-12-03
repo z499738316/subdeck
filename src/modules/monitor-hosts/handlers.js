@@ -6,6 +6,7 @@ import { openAgentAsset } from './agent-assets.js';
 import {
   DEFAULT_PING_TARGET,
   buildInstallCommands,
+  buildShortInstallCommands,
   normalizeInstallBase,
 } from './install-command.js';
 import {
@@ -311,8 +312,7 @@ function createHostInstallLinkCreateHandlers({ sendJson, readJson, audit }) {
     sendJson(res, 200, {
       url,
       expiresAt: new Date(expiresAtMs).toISOString(),
-      sudo: `curl -fsSL '${url}' | sudo bash`,
-      root: `curl -fsSL '${url}' | bash`,
+      ...buildShortInstallCommands(url),
       version: VERSION,
     });
   }

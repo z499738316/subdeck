@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import type { HostItem } from '@/lib/api-types';
 import {
   Dialog,
@@ -9,7 +11,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { useMe } from '@/hooks/use-data';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { hostIsHttps } from './hosts-command';
 import { HostCommandBlock } from './host-command-block';
 import { HostHttpConfirmDialog } from './host-http-confirm-dialog';
@@ -24,13 +26,6 @@ import {
   type HostCommandKind,
 } from './use-host-access-actions';
 
-const COMPAT_LINES = [
-  '完整安装命令先下载安装脚本并校验 SHA-256，再执行；不使用 curl | sh。',
-  '下载强制 HTTPS 并校验证书、禁止重定向；需要 curl 或 GNU wget（busybox wget/uclient-fetch 不支持，OpenWrt 请先安装 curl 或 GNU wget）。',
-  '仅 64 位 Linux：x86_64 / aarch64；32 位 ARM 不支持。',
-  '延迟探测默认目标 223.5.5.5；需 root/CAP_NET_RAW，无权限时延迟/丢包「—」，主指标照常上报。',
-];
-
 function AccessSteps() {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-meta text-muted">
@@ -44,16 +39,6 @@ function AccessSteps() {
         <b className="mr-1 text-text">3</b>等待首次上报（2 分钟内）
       </span>
     </div>
-  );
-}
-
-function CompatNotes() {
-  return (
-    <ul className="space-y-1 text-hint text-dim">
-      {COMPAT_LINES.map((line) => (
-        <li key={line}>{line}</li>
-      ))}
-    </ul>
   );
 }
 
@@ -92,8 +77,83 @@ function HostAccessCommands({ controller }: { controller: HostAccessController }
         onRetryManual={actions.retryManual}
         onCloseManual={actions.closeManual}
       />
-      <CompatNotes />
     </>
+  );
+}
+
+function HostCompatibilityNote() {
+  return (
+    <p className="text-hint text-dim">
+      命令先下载安装脚本并校验 SHA-256 后执行；依赖与限制见「支持范围与安装失败处理」。
+    </p>
+  );
+}
+
+function HostInstallTroubleshoot() {
+  return (
+    <p data-testid="host-install-troubleshoot" className="text-hint text-dim">
+      安装失败排查：无 sudo 且非 root 会提示需要 root 或 sudo 权限；noexec 临时目录（如群晖
+      /tmp）会自动改用可执行目录，仍失败时按输出提示用 TMPDIR=/可写卷 重试。
+    </p>
+  );
+}
+
+function HostUninstallCommand({ controller }: { controller: HostAccessController }) {
+  const actions = controller.commandActions;
+  return (
+    <>
+      <h3 className="text-label font-semibold text-text-soft">卸载命令</h3>
+      <HostCommandBlock
+        title="卸载命令"
+        code={actions.commands.uninstall}
+        codeTestId="host-command-uninstall"
+        copyLabel="复制卸载命令"
+        copying={actions.busy === 'uninstall'}
+        error={commandErrorFor(actions.error, 'uninstall')}
+        manualValue={actions.manual?.kind === 'uninstall' ? actions.manual.value : null}
+        onCopy={() => actions.requestCopy('uninstall')}
+        onRetryManual={actions.retryManual}
+        onCloseManual={actions.closeManual}
+      />
+      <p className="text-hint text-dim">
+        卸载移除本机采集器、配置与调度，不删除 Subdeck 主机记录与历史；重复卸载会提示未安装。
+      </p>
+    </>
+  );
+}
+
+function HostAdvanced({ controller }: { controller: HostAccessController }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <CollapsibleTrigger asChild>
+        <button
+          type="button"
+          data-testid="host-advanced"
+          aria-expanded={open}
+          className="flex min-h-10 w-full items-center justify-between gap-2 rounded-sm border border-border-soft bg-surface-sunken px-3 py-2.5 text-left text-label text-text-soft hover:bg-surface-hover"
+        >
+          高级 · 完整安装命令与支持信息
+          <ChevronDown
+            aria-hidden
+            className={`size-4 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
+          />
+        </button>
+      </CollapsibleTrigger>
+      <CollapsibleContent
+        data-testid="host-advanced-content"
+        className="mt-3 flex flex-col gap-3 rounded-sm border border-border-soft p-3"
+      >
+        <h3 className="text-label font-semibold text-text-soft">完整安装命令</h3>
+        <AccessSteps />
+        <HostAccessCommands controller={controller} />
+        <HostCompatibilityNote />
+        <HostInstallTroubleshoot />
+        <HostUninstallCommand controller={controller} />
+        <HostInstallDetails />
+        <HostPingDetails />
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -104,35 +164,29 @@ function HostHttpWarning() {
       data-testid="host-http-warning"
       className="rounded-sm border border-warn/40 bg-warn-soft px-3 py-2 text-meta text-warn"
     >
-      当前连接不是 HTTPS：安装命令与完整 token 会以明文传输；短命令与下载不可用；复制完整安装命令或
-      token 前需再次确认。
+      当前不是 HTTPS：短命令与下载不可用；完整命令在「高级」内，复制前需确认。
     </div>
   );
 }
 
 function HostAccessBody({
   host,
-  version,
   latestVersion,
   controller,
+  onRotate,
 }: {
   host: HostItem;
-  version: string;
   latestVersion: string;
   controller: HostAccessController;
+  onRotate: (host: HostItem) => void;
 }) {
-  const { tokenActions, commandActions, quickActions } = controller;
+  const { tokenActions, quickActions } = controller;
   const https = hostIsHttps();
   return (
     <DialogBody className="flex flex-col gap-4">
       {https ? null : <HostHttpWarning />}
-      <HostUpgradeNotice host={host} latestVersion={latestVersion} https={https} />
-      <HostQuickAccessSection https={https} version={version} actions={quickActions} />
-      <h3 className="text-label font-semibold text-text-soft">完整安装命令</h3>
-      <AccessSteps />
-      <HostAccessCommands controller={controller} />
-      <HostInstallDetails />
-      <HostPingDetails />
+      <HostUpgradeNotice host={host} latestVersion={latestVersion} />
+      <HostQuickAccessSection https={https} actions={quickActions} />
       <HostTokenPanel
         host={host}
         token={tokenActions.token}
@@ -143,25 +197,10 @@ function HostAccessBody({
         error={tokenActions.error}
         onView={tokenActions.view}
         onCopy={tokenActions.copy}
+        onRotate={() => onRotate(host)}
         onRetry={tokenActions.retry}
       />
-      <HostCommandBlock
-        title="卸载命令"
-        code={commandActions.commands.uninstall}
-        codeTestId="host-command-uninstall"
-        copyLabel="复制卸载命令"
-        copying={commandActions.busy === 'uninstall'}
-        error={commandErrorFor(commandActions.error, 'uninstall')}
-        manualValue={
-          commandActions.manual?.kind === 'uninstall' ? commandActions.manual.value : null
-        }
-        onCopy={() => commandActions.requestCopy('uninstall')}
-        onRetryManual={commandActions.retryManual}
-        onCloseManual={commandActions.closeManual}
-      />
-      <p className="text-hint text-dim">
-        卸载移除本机采集器、配置与调度，不删除 Subdeck 主机记录与历史；重复卸载会提示未安装。
-      </p>
+      <HostAdvanced controller={controller} />
     </DialogBody>
   );
 }
@@ -172,16 +211,16 @@ function HostAccessDialogInner({
   open,
   onOpenChange,
   onClose,
+  onRotate,
 }: {
   host: HostItem;
   latestVersion: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onClose: () => void;
+  onRotate: (host: HostItem) => void;
 }) {
   const controller = useHostAccessController(host, onClose);
-  const me = useMe();
-  const version = typeof me.data?.version === 'string' ? me.data.version : '';
   const handleOpenChange = (next: boolean) => {
     if (!next) controller.close();
     onOpenChange(next);
@@ -193,15 +232,14 @@ function HostAccessDialogInner({
           <DialogHeader>
             <DialogTitle>接入信息</DialogTitle>
             <DialogDescription>
-              {host.name} · 安装命令与下载文件包含主机 token，token
-              只显示脱敏值；用复制按钮获取完整命令。
+              {host.name} · 短命令 30 分钟内一次性；token、脚本与离线包含凭据，用后删除。
             </DialogDescription>
           </DialogHeader>
           <HostAccessBody
             host={host}
-            version={version}
             latestVersion={latestVersion}
             controller={controller}
+            onRotate={onRotate}
           />
           <DialogFooter>
             <Button variant="secondary" onClick={() => handleOpenChange(false)}>
@@ -228,6 +266,7 @@ export function HostAccessDialog({
   open,
   onOpenChange,
   onClose,
+  onRotate = () => undefined,
 }: {
   host: HostItem | null;
   /** 服务端当前发布版本；传入且主机版本更低时显示升级提示。 */
@@ -235,6 +274,8 @@ export function HostAccessDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onClose: () => void;
+  /** token 行「轮换」：复用主机列表的轮换确认流程。 */
+  onRotate?: (host: HostItem) => void;
 }) {
   if (!host) return null;
   return (
@@ -244,6 +285,7 @@ export function HostAccessDialog({
       open={open}
       onOpenChange={onOpenChange}
       onClose={onClose}
+      onRotate={onRotate}
     />
   );
 }

@@ -19,7 +19,9 @@ import { VERSION } from '../src/infra/config.js';
 import { isAgentVersion } from '../src/shared/agent-version.js';
 import {
   buildInstallCommands,
+  buildShortInstallCommands,
   normalizeInstallBase,
+  SHORT_COMPAT_JUDGE,
 } from '../src/modules/monitor-hosts/install-command.js';
 
 const TOKEN = `hk_${'a'.repeat(32)}`;
@@ -186,4 +188,145 @@ test('normalizeInstallBase 白名单与规范化', () => {
   for (const raw of invalid) assertBadBase(raw);
   assertBadBase(42);
   assertBadBase(null);
+});
+
+/* ---------- 一次性短命令：三种 POSIX sh 形态与 root/sudo 语义 ---------- */
+
+const SHORT_URL_SAMPLE = `https://panel.example.com/deck/i/${'a'.repeat(32)}`;
+
+function shortBin(dir, { sudo }) {
+  fs.mkdirSync(dir, { mode: 0o755 });
+  fs.chmodSync(dir, 0o755);
+  for (const name of ['sh', 'id']) {
+    const target = spawnSync('sh', ['-c', `command -v ${name}`], {
+      encoding: 'utf8',
+    }).stdout?.trim();
+    fs.symlinkSync(target, path.join(dir, name));
+  }
+  const curlBody = [
+    '#!/bin/sh',
+    'while IFS= read -r line || [ -n "$line" ]; do printf \'%s\\n\' "$line"; done < "$FAKE_SCRIPT"',
+  ].join('\n');
+  fs.writeFileSync(path.join(dir, 'curl'), `${curlBody}\n`, { mode: 0o755 });
+  if (sudo) {
+    fs.writeFileSync(
+      path.join(dir, 'sudo'),
+      '#!/bin/sh\nprintf \'%s\\n\' used > "$SUDO_MARKER"\nexec "$@"\n',
+      { mode: 0o755 },
+    );
+  }
+  return dir;
+}
+
+function runShort(command, bin, env) {
+  return spawnSync('/bin/sh', ['-c', command], {
+    encoding: 'utf8',
+    timeout: 15_000,
+    env: { PATH: bin, ...env },
+  });
+}
+
+function markerLines(file) {
+  if (!fs.existsSync(file)) return [];
+  return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
+}
+
+test('短命令三形态：POSIX sh 语法、root/sudo 语义与无 sudo 明确失败', (t) => {
+  const commands = buildShortInstallCommands(SHORT_URL_SAMPLE);
+  assert.equal(commands.root, `curl -fsSL '${SHORT_URL_SAMPLE}' | sh`);
+  assert.equal(commands.sudo, `curl -fsSL '${SHORT_URL_SAMPLE}' | sudo sh`);
+  assert.equal(commands.compat, `curl -fsSL '${SHORT_URL_SAMPLE}' | sh -c '${SHORT_COMPAT_JUDGE}'`);
+  for (const text of Object.values(commands)) {
+    const syntax = spawnSync('sh', ['-n', '-c', text], { encoding: 'utf8' });
+    assert.equal(syntax.status, 0, syntax.stderr);
+    assert.equal(text.includes('bash'), false);
+    assert.equal(text.includes('hk_'), false);
+  }
+  assert.throws(() => buildShortInstallCommands('http://panel.example.com/i/x'));
+  assert.throws(() => buildShortInstallCommands("https://a.example/' ; id"));
+
+  if (typeof process.getuid !== 'function' || process.getuid() !== 0) {
+    t.skip('需要 root 运行 root/无 sudo 的短命令语义用例');
+    return;
+  }
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'R2-T-H-short-'));
+  t.after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
+  fs.chmodSync(sandbox, 0o755);
+  const bin = shortBin(path.join(sandbox, 'bin'), { sudo: false });
+  const script = path.join(sandbox, 'bootstrap.sh');
+  fs.writeFileSync(script, '#!/bin/sh\nprintf \'%s\\n\' run >> "$MARKER_FILE"\n');
+  const marker = path.join(sandbox, 'marker');
+  const env = { FAKE_SCRIPT: script, MARKER_FILE: marker, SUDO_MARKER: path.join(sandbox, 'sudo') };
+
+  const rootRun = runShort(commands.root, bin, env);
+  assert.equal(rootRun.status, 0, rootRun.stderr);
+  assert.deepEqual(markerLines(marker), ['run']);
+  fs.rmSync(marker, { force: true });
+
+  const compatRun = runShort(commands.compat, bin, env);
+  assert.equal(compatRun.status, 0, compatRun.stderr);
+  assert.deepEqual(markerLines(marker), ['run'], 'root 分支直接执行一次，不依赖 sudo');
+  fs.rmSync(marker, { force: true });
+
+  const setprivPath = spawnSync('sh', ['-c', 'command -v setpriv'], {
+    encoding: 'utf8',
+  }).stdout?.trim();
+  if (!setprivPath) {
+    t.skip('缺少 setpriv，跳过非 root 无 sudo 用例');
+    return;
+  }
+  const noSudo = spawnSync(
+    setprivPath,
+    ['--reuid=65534', '--regid=65534', '--clear-groups', '/bin/sh', '-c', commands.compat],
+    { encoding: 'utf8', timeout: 15_000, env: { PATH: bin, ...env } },
+  );
+  assert.notEqual(noSudo.status, 0);
+  assert.match(noSudo.stderr, /需要 root 或 sudo 权限/);
+  assert.deepEqual(markerLines(marker), [], '非 root 无 sudo 不得执行安装脚本');
+});
+
+test('兼容/ sudo 短命令：sudo 存在时经 sudo 执行且只执行一次', (t) => {
+  if (typeof process.getuid !== 'function' || process.getuid() !== 0) {
+    t.skip('需要 root 以便降权到 nobody 模拟非 root');
+    return;
+  }
+  const setpriv = spawnSync('sh', ['-c', 'command -v setpriv'], {
+    encoding: 'utf8',
+  }).stdout?.trim();
+  if (!setpriv) {
+    t.skip('缺少 setpriv');
+    return;
+  }
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'R2-T-H-short-sudo-'));
+  t.after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
+  fs.chmodSync(sandbox, 0o755);
+  const work = path.join(sandbox, 'work');
+  fs.mkdirSync(work, { mode: 0o777 });
+  fs.chmodSync(work, 0o777);
+  const bin = shortBin(path.join(sandbox, 'bin'), { sudo: true });
+  const script = path.join(sandbox, 'bootstrap.sh');
+  fs.writeFileSync(script, '#!/bin/sh\nprintf \'%s\\n\' run >> "$MARKER_FILE"\n');
+  const marker = path.join(work, 'marker');
+  const sudoMarker = path.join(work, 'sudo-marker');
+  const env = {
+    PATH: bin,
+    FAKE_SCRIPT: script,
+    MARKER_FILE: marker,
+    SUDO_MARKER: sudoMarker,
+  };
+  for (const command of [
+    buildShortInstallCommands(SHORT_URL_SAMPLE).compat,
+    buildShortInstallCommands(SHORT_URL_SAMPLE).sudo,
+  ]) {
+    fs.rmSync(marker, { force: true });
+    fs.rmSync(sudoMarker, { force: true });
+    const result = spawnSync(
+      setpriv,
+      ['--reuid=65534', '--regid=65534', '--clear-groups', '/bin/sh', '-c', command],
+      { encoding: 'utf8', timeout: 15_000, env },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(markerLines(marker), ['run'], '只执行一次安装脚本');
+    assert.deepEqual(markerLines(sudoMarker), ['used'], '经 sudo 分支执行');
+  }
 });

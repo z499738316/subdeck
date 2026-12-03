@@ -333,7 +333,7 @@ describe('底部操作行', () => {
     expect(copy).toBeEnabled();
     expect(copy).toHaveAttribute(
       'title',
-      '复制短命令（30 分钟有效，一次性；重新复制会作废旧链接）',
+      '复制短命令（兼容 root/sudo；30 分钟有效，一次性；重新复制会作废旧链接）',
     );
     expect(copy).toHaveAttribute('data-state', 'idle');
     expect(copy).not.toHaveAttribute('aria-describedby');

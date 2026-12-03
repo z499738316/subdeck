@@ -336,6 +336,14 @@ export function useHostAccessController(host: HostItem, onClose: () => void): Ho
   const tokenActions = useHostTokenActions(host, ensureHttps);
   const commandActions = useHostCommandActions(host, ensureHttps);
   const quickActions = useHostQuickAccess(host);
+  const resetToken = tokenActions.reset;
+  const resetQuick = quickActions.reset;
+
+  // 轮换成功（tokenHint/lastRotatedAt 变化）后清掉旧 token 与已展示的短命令/下载状态。
+  useEffect(() => {
+    resetToken();
+    resetQuick();
+  }, [host.tokenHint, host.lastRotatedAt, resetToken, resetQuick]);
 
   const close = useCallback(() => {
     tokenActions.reset();

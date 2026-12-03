@@ -8,8 +8,9 @@ import { toast } from '@/lib/toast';
 import { fetchHostInstallCommand, hostBaseUrl, hostIsHttps } from './hosts-command';
 import { shortLinkError } from './use-host-quick-access';
 
-/** 一次性短命令成功提示的固定描述（有效期/一次性/重新复制作废旧链接）。 */
-export const SHORT_COPY_TOAST = '30 分钟内有效，仅可使用一次；安装失败或过期后重新复制。';
+/** 一次性短命令成功提示的固定描述（有效期/一次性/兼容 root 与 sudo/重新复制作废旧链接）。 */
+export const SHORT_COPY_TOAST =
+  '30 分钟内有效，仅可使用一次；root 直接执行，非 root 用 sudo；安装失败或过期后重新复制。';
 
 export interface HostShortFailure {
   host: HostItem;
@@ -44,7 +45,7 @@ interface ShortRequestArgs {
   onManual: (manual: HostCopyManual) => void;
 }
 
-/** 生成短链接并复制 link.sudo；生成失败走 onError，剪贴板拒绝走 onManual（不降级长命令）。 */
+/** 生成短链接并复制接口返回的兼容短命令；失败走 onError，剪贴板拒绝走 onManual（不降级长命令）。 */
 async function runShortRequest(args: ShortRequestArgs): Promise<void> {
   const { host, busyRef, requests, markBusy } = args;
   if (busyRef.current.has(host.id) || !hostIsHttps()) return;
@@ -55,7 +56,11 @@ async function runShortRequest(args: ShortRequestArgs): Promise<void> {
   try {
     const link = await api.createHostInstallLink(host.id, hostBaseUrl(), controller.signal);
     if (controller.signal.aborted) return;
-    const result = await copyText(link.sudo, { sensitive: true });
+    if (!link.compat) {
+      args.onError({ host, message: '短命令生成失败：响应缺少命令文本，请稍后重试。' });
+      return;
+    }
+    const result = await copyText(link.compat, { sensitive: true });
     if (controller.signal.aborted) return;
     args.onGenerated();
     if (result.ok) {
@@ -63,7 +68,7 @@ async function runShortRequest(args: ShortRequestArgs): Promise<void> {
       args.onCopied(host.id);
       return;
     }
-    args.onManual({ host, value: link.sudo });
+    args.onManual({ host, value: link.compat });
   } catch (error: unknown) {
     if (!controller.signal.aborted) args.onError({ host, message: shortLinkError(error) });
   } finally {

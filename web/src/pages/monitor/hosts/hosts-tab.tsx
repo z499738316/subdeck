@@ -133,6 +133,7 @@ function HostsTabView({
         hosts={data.hosts}
         latestVersion={data.agentLatestVersion}
         onCloseAccess={() => void data.refresh()}
+        onRotate={rotate.openRotate}
       />
       <HostsActionLayer rotate={rotate} remove={remove} copy={copy} />
     </div>

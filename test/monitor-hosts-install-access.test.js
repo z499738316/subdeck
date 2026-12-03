@@ -18,6 +18,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { HOST_NAME_PREFIX, startHostsWorld } from './helpers/monitor-hosts-world.js';
+import { SHORT_COMPAT_JUDGE } from '../src/modules/monitor-hosts/install-command.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -92,8 +93,15 @@ test('短链接生成：链接不含 token/主机名，DB 只存 id 哈希与 to
   const link = await createLink(host.id);
   assert.match(link.url, /^https:\/\/panel\.example\.com\/deck\/i\/[A-Za-z0-9]{32}$/);
   assert.equal(link.version, version);
-  assert.equal(link.sudo, `curl -fsSL '${link.url}' | sudo bash`);
-  assert.equal(link.root, `curl -fsSL '${link.url}' | bash`);
+  assert.equal(link.sudo, `curl -fsSL '${link.url}' | sudo sh`);
+  assert.equal(link.root, `curl -fsSL '${link.url}' | sh`);
+  assert.equal(link.compat, `curl -fsSL '${link.url}' | sh -c '${SHORT_COMPAT_JUDGE}'`);
+  assert.match(link.compat, /需要 root 或 sudo 权限/);
+  assert.match(link.compat, /command -v sudo/);
+  assert.match(link.compat, /id -u/);
+  for (const text of [link.sudo, link.root, link.compat]) {
+    assert.equal(text.includes('bash'), false, '短命令统一 POSIX sh，不依赖 bash');
+  }
   const expiresIn = Date.parse(link.expiresAt) - Date.now();
   assert.ok(expiresIn > 29 * 60_000 && expiresIn <= 30 * 60_000, String(expiresIn));
   const serialized = JSON.stringify(link);

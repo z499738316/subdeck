@@ -16,6 +16,7 @@ function ShortManualHints() {
     <>
       <p className="text-hint text-dim">「重试复制」只复制同一条命令，不生成新链接。</p>
       <p className="text-hint text-dim">关闭后再次点击复制图标会生成新链接，旧链接失效。</p>
+      <p className="text-hint text-dim">链接是一次性凭据，勿分享、勿在浏览器打开。</p>
     </>
   );
 }

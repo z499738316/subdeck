@@ -252,8 +252,8 @@ test('低版本上报：卡片显示可升级，接入信息出现升级提示',
     await expect(notice).toBeVisible();
     await expect(notice).toHaveAttribute('data-current-version', lower);
     await expect(notice).toHaveAttribute('data-latest-version', latest);
-    await expect(notice).toContainText('不自动升级');
-    await expect(notice).toContainText('不更换 token');
+    await expect(notice).toContainText(`可升级 ${latest}（当前 ${lower}）`);
+    await expect(notice).toContainText('重新执行安装命令即升级，不自动升级');
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
   } finally {
@@ -273,7 +273,7 @@ test('服务列表行与旧路由回落：/services、/hosts 落到资源首页'
   }
 });
 
-test('接入信息三入口 390/900/1440：无横向溢出、按钮完整可见', async ({ page }) => {
+test('接入信息三入口 390/900/1440：无横向溢出、按钮完整可见、高级可展开', async ({ page }) => {
   await loginApi(page.request);
   for (const [width, height] of [
     [390, 844],
@@ -289,6 +289,12 @@ test('接入信息三入口 390/900/1440：无横向溢出、按钮完整可见'
     await card.getByTestId('host-access').click();
     const dialog = page.getByTestId('dialog-host-access');
     await expect(dialog.getByTestId('host-quick-access')).toBeVisible();
+    await expect(dialog.getByTestId('host-token-panel')).toBeVisible();
+    await expect(dialog.getByTestId('host-advanced')).toHaveAttribute('aria-expanded', 'false');
+    await dialog.getByTestId('host-advanced').click();
+    await expect(dialog.getByTestId('host-advanced-content')).toBeVisible();
+    await expect(dialog.getByTestId('host-install-troubleshoot')).toContainText('noexec');
+    await expect(dialog.getByTestId('host-install-troubleshoot')).toContainText('TMPDIR');
     const overflow = await page.evaluate(
       () => document.scrollingElement!.scrollWidth - window.innerWidth,
     );
@@ -303,4 +309,34 @@ test('接入信息三入口 390/900/1440：无横向溢出、按钮完整可见'
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
   }
+});
+
+test('接入信息高级与 token 行：排查文案可见、轮换确认可取消', async ({ page }) => {
+  await loginApi(page.request);
+  await gotoHash(page, '#/monitor/hosts');
+  const card = page.getByTestId(`host-card-${hostId}`);
+  await expect(card).toBeVisible();
+  await card.getByTestId('host-access').click();
+  const dialog = page.getByTestId('dialog-host-access');
+  await expect(dialog.getByTestId('host-advanced-content')).toBeHidden();
+  await dialog.getByTestId('host-advanced').click();
+  await dialog.getByTestId('host-install-details').click();
+  await expect(dialog.getByTestId('host-install-nosudo')).toContainText('需要 root 或 sudo');
+  await expect(dialog.getByTestId('host-install-noexec')).toContainText('临时目录不可执行');
+  const rotateRequests: string[] = [];
+  const record = (request: { method(): string; url(): string }) => {
+    if (/\/rotate$/.test(request.url()))
+      rotateRequests.push(`${request.method()} ${request.url()}`);
+  };
+  page.on('request', record);
+  await dialog.getByTestId('host-token-rotate').click();
+  const rotate = page.getByTestId('dialog-host-rotate');
+  await expect(rotate).toBeVisible();
+  await expect(rotate).toContainText('旧 token');
+  await rotate.getByRole('button', { name: '取消' }).click();
+  await expect(rotate).toBeHidden();
+  expect(rotateRequests).toEqual([]);
+  page.off('request', record);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
 });

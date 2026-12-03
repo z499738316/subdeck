@@ -154,3 +154,29 @@ export function buildInstallCommands({ base, token, version = VERSION, pingTarge
   const uninstall = finish(prefix, `${envPrefix} sh "$d/install.sh" --uninstall `);
   return { root, sudo, uninstall, version };
 }
+
+/*
+ * 一次性短链接的三种执行形态（POSIX sh，不依赖 bash）：
+ * - 兼容版：root 直接执行；非 root 有 sudo 经 sudo；都没有则明确失败并非零退出；
+ * - root 版：无 sudo 的 OpenWrt/iStoreOS root 可直接执行；
+ * - sudo 版：有 sudo 的普通用户执行。
+ * 兼容版只包含一次性 URL 与固定判断片段，不含 token；不因 sudo 失败降级重跑。
+ */
+export const SHORT_COMPAT_JUDGE =
+  'if [ "$(id -u)" = "0" ]; then sh; ' +
+  'elif command -v sudo >/dev/null 2>&1; then sudo sh; ' +
+  'else echo "需要 root 或 sudo 权限；如短链接已使用，请重新复制" >&2; exit 1; fi';
+
+const SHORT_URL_PATTERN = /^https:\/\/[^\s'"`<>\\]+$/;
+
+export function buildShortInstallCommands(url) {
+  if (typeof url !== 'string' || !SHORT_URL_PATTERN.test(url)) {
+    throw new HttpError(500, '短命令地址不可用');
+  }
+  const quoted = `'${url.replace(/'/g, `'\\''`)}'`;
+  return {
+    compat: `curl -fsSL ${quoted} | sh -c '${SHORT_COMPAT_JUDGE}'`,
+    root: `curl -fsSL ${quoted} | sh`,
+    sudo: `curl -fsSL ${quoted} | sudo sh`,
+  };
+}

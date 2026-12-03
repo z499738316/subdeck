@@ -84,8 +84,12 @@ export interface HostInstallCommand {
 export interface HostInstallLink {
   url: string;
   expiresAt: string;
+  /** sudo 版短命令（POSIX sh）。 */
   sudo: string;
+  /** root 版短命令（POSIX sh）。 */
   root: string;
+  /** 兼容版短命令：root 直接执行、非 root 有 sudo 经 sudo、否则明确失败。 */
+  compat: string;
   version: string;
 }
 

@@ -88,7 +88,7 @@ function CopyIcon({ copying, copied }: { copying: boolean; copied: boolean }) {
   return <Copy aria-hidden className="size-4" />;
 }
 
-const SHORT_COPY_TITLE = '复制短命令（30 分钟有效，一次性；重新复制会作废旧链接）';
+const SHORT_COPY_TITLE = '复制短命令（兼容 root/sudo；30 分钟有效，一次性；重新复制会作废旧链接）';
 const SHORT_HTTPS_NOTE = '短命令需要 HTTPS；可在「更多」菜单或接入信息复制完整安装命令。';
 
 function ShortCopyButton({

@@ -35,6 +35,9 @@ TOKEN=''
 TMP_ROOT=${TMPDIR:-/tmp}
 TMP_ROOT=${TMP_ROOT%/}
 TMP_DIR=''
+EXEC_DIR=''
+CREATED_BIN_DIR=0
+BUILD_VERSION=''
 
 say() { printf '%s\n' "$*"; }
 warn() { printf '%s\n' "$*" >&2; }
@@ -47,10 +50,17 @@ usage() {
 }
 
 cleanup_tmp() {
+  if [ -n "$EXEC_DIR" ]; then
+    rm -rf "$EXEC_DIR"
+    EXEC_DIR=''
+  fi
   if [ -n "$TMP_DIR" ]; then
     case "$TMP_DIR" in
       "$TMP_ROOT"/subdeck-agent-install.*) rm -rf "$TMP_DIR" ;;
     esac
+  fi
+  if [ "$CREATED_BIN_DIR" -eq 1 ] && [ -n "$BIN_DIR" ] && [ -d "$BIN_DIR" ] && [ ! -L "$BIN_DIR" ]; then
+    rmdir "$BIN_DIR" 2>/dev/null || :
   fi
 }
 trap cleanup_tmp EXIT HUP INT TERM
@@ -417,13 +427,113 @@ verify_self() {
   [ "$expected" = "$actual" ] || fail "安装脚本校验失败，拒绝继续"
 }
 
+#
+# 临时目录 noexec 兼容（群晖 /tmp 等）：
+# - 二进制已通过 SHA-256 后，若无法从 TMP_DIR 执行，先用私有探针判断是否 noexec；
+# - noexec 时在安装目录（优先）或 /var/tmp、/dev/shm 上创建 root 私有可执行目录，
+#   复制同一份已校验二进制完成版本校验与安装，退出时清理；
+# - 都不行则输出 noexec + TMPDIR 重试指引并非零退出，不写采集器/配置/调度；
+# - 不跟随符号链接，目录 700、文件 700；只复制二进制，不复制 token。
+dir_is_executable() {
+  probe_dir=$1
+  [ -d "$probe_dir" ] || return 1
+  [ ! -L "$probe_dir" ] || return 1
+  probe_file=$probe_dir/.subdeck-exec-probe.$$
+  ( umask 077; printf '%s\n' '#!/bin/sh' 'exit 0' > "$probe_file" ) 2>/dev/null || {
+    rm -f "$probe_file"
+    return 1
+  }
+  chmod 700 "$probe_file" 2>/dev/null || {
+    rm -f "$probe_file"
+    return 1
+  }
+  probe_rc=0
+  "$probe_file" >/dev/null 2>&1 || probe_rc=$?
+  rm -f "$probe_file"
+  [ "$probe_rc" -eq 0 ]
+}
+
+ensure_bin_dir() {
+  [ ! -L "$BIN_DIR" ] || return 1
+  if [ ! -d "$BIN_DIR" ]; then
+    mkdir -p "$BIN_DIR" || return 1
+    CREATED_BIN_DIR=1
+  fi
+  return 0
+}
+
+try_exec_copy() {
+  exec_parent=$1
+  [ -d "$exec_parent" ] || return 1
+  [ ! -L "$exec_parent" ] || return 1
+  [ ! -L "$BIN_FILE" ] || return 1
+  exec_tmp=$(mktemp -d "$exec_parent/.subdeck-agent-exec.XXXXXX" 2>/dev/null) || return 1
+  EXEC_DIR=$exec_tmp
+  if ! chmod 700 "$exec_tmp" 2>/dev/null; then
+    rm -rf "$EXEC_DIR"
+    EXEC_DIR=''
+    return 1
+  fi
+  exec_bin=$exec_tmp/$ARCH
+  if ! cp "$BIN_FILE" "$exec_bin" 2>/dev/null || [ -L "$exec_bin" ]; then
+    rm -rf "$EXEC_DIR"
+    EXEC_DIR=''
+    return 1
+  fi
+  if ! chmod 700 "$exec_bin" 2>/dev/null; then
+    rm -rf "$EXEC_DIR"
+    EXEC_DIR=''
+    return 1
+  fi
+  if BUILD_VERSION=$("$exec_bin" --version 2>/dev/null); then
+    BIN_FILE=$exec_bin
+    return 0
+  fi
+  rm -rf "$EXEC_DIR"
+  EXEC_DIR=''
+  return 1
+}
+
+switch_exec_dir() {
+  ensure_bin_dir || return 1
+  if try_exec_copy "$BIN_DIR"; then return 0; fi
+  for exec_parent in /var/tmp /dev/shm; do
+    if [ -d "$exec_parent" ] && [ ! -L "$exec_parent" ] && try_exec_copy "$exec_parent"; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+handle_unexecutable_binary() {
+  # 临时目录本身可执行却仍跑不起来：不是 noexec，保留原失败语义。
+  if dir_is_executable "$TMP_DIR"; then
+    fail "采集器二进制无法执行（$ARCH）"
+  fi
+  warn "临时目录不可执行（noexec）：$TMP_DIR"
+  if switch_exec_dir; then
+    warn "已改用私有可执行目录完成校验与安装（退出时清理）"
+    return 0
+  fi
+  warn "临时目录不可执行（noexec），且未能在私有可执行目录中运行采集器二进制（$ARCH）。"
+  warn "请确认目标架构与产物匹配，或将 TMPDIR 指向可写且可执行的目录后重试，例如 /var/tmp："
+  warn "  root 直接执行：TMPDIR=/var/tmp sh <安装脚本或安装命令>"
+  warn "  使用 sudo：sudo env TMPDIR=/var/tmp sh <安装脚本或安装命令>"
+  fail "临时目录不可执行（noexec），未写入采集器二进制、配置或调度"
+}
+
 verify_binary() {
   expected=$(cat "$TMP_DIR/expected")
   actual=$(sha256_of "$BIN_FILE") || fail "无法计算二进制哈希（$ARCH）"
   [ "$expected" = "$actual" ] || fail "采集器二进制校验失败（$ARCH），拒绝安装"
   chmod 755 "$BIN_FILE" || fail "无法设置二进制权限"
-  build_version=$("$BIN_FILE" --version 2>/dev/null) || fail "采集器二进制无法执行（$ARCH）"
-  [ "$build_version" = "$VERSION" ] || fail "采集器版本与请求版本不一致（$ARCH），拒绝安装"
+  BUILD_VERSION=''
+  if BUILD_VERSION=$("$BIN_FILE" --version 2>/dev/null); then
+    [ "$BUILD_VERSION" = "$VERSION" ] || fail "采集器版本与请求版本不一致（$ARCH），拒绝安装"
+    return 0
+  fi
+  handle_unexecutable_binary
+  [ "$BUILD_VERSION" = "$VERSION" ] || fail "采集器版本与请求版本不一致（$ARCH），拒绝安装"
 }
 
 check_target_paths() {

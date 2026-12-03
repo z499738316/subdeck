@@ -47,14 +47,21 @@ export function HostRotateDialog({
         ) : null}
         <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <AlertDialogCancel asChild>
-            <Button variant="secondary">取消</Button>
+            <Button variant="secondary" data-testid="host-rotate-cancel">
+              取消
+            </Button>
           </AlertDialogCancel>
           <AlertDialogAction asChild>
             <Button
               variant="danger"
+              data-testid="host-rotate-confirm"
               loading={loading}
               loadingLabel="轮换 token"
-              onClick={onConfirm}
+              onClick={(event) => {
+                // 失败时保留确认框展示错误；成功由调用方关闭。
+                event.preventDefault();
+                onConfirm();
+              }}
             >
               轮换 token
             </Button>

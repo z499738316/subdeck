@@ -27,8 +27,11 @@ const SUDO_COMMAND = `printf '%s' '${FULL_TOKEN}' | sudo sh install.sh`;
 const UNINSTALL_COMMAND = `sh install.sh --uninstall`;
 const LINK_ID = `i${'B'.repeat(31)}`;
 const SHORT_URL = `https://panel.example.com/deck/i/${LINK_ID}`;
-const SHORT_SUDO = `curl -fsSL '${SHORT_URL}' | sudo bash`;
-const SHORT_ROOT = `curl -fsSL '${SHORT_URL}' | bash`;
+const SHORT_JUDGE =
+  'if [ "$(id -u)" = "0" ]; then sh; elif command -v sudo >/dev/null 2>&1; then sudo sh; else echo "需要 root 或 sudo 权限；如短链接已使用，请重新复制" >&2; exit 1; fi';
+const SHORT_SUDO = `curl -fsSL '${SHORT_URL}' | sudo sh`;
+const SHORT_ROOT = `curl -fsSL '${SHORT_URL}' | sh`;
+const SHORT_COMPAT = `curl -fsSL '${SHORT_URL}' | sh -c '${SHORT_JUDGE}'`;
 
 const originalLocation = window.location;
 
@@ -58,12 +61,13 @@ function makeLink(overrides: Record<string, unknown> = {}) {
     expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
     sudo: SHORT_SUDO,
     root: SHORT_ROOT,
+    compat: SHORT_COMPAT,
     version: '2.8.1',
     ...overrides,
   };
 }
 
-function renderDialog(latestVersion = '', host = makeHost()) {
+function renderDialog(latestVersion = '', host = makeHost(), onRotate = vi.fn()) {
   apiMocks.hostToken.mockResolvedValue({ token: FULL_TOKEN });
   apiMocks.hostInstallCommand.mockResolvedValue({
     root: ROOT_COMMAND,
@@ -78,6 +82,7 @@ function renderDialog(latestVersion = '', host = makeHost()) {
       open
       onOpenChange={() => undefined}
       onClose={() => undefined}
+      onRotate={onRotate}
     />,
   );
 }
@@ -97,12 +102,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('默认脱敏且不请求完整 token/命令', () => {
+it('默认脱敏且不请求完整 token/命令，高级默认收起', () => {
   renderDialog();
   expect(screen.getByTestId('host-token-masked')).toHaveTextContent('hk_••••1a2b');
   expect(apiMocks.hostToken).not.toHaveBeenCalled();
   expect(apiMocks.hostInstallCommand).not.toHaveBeenCalled();
-  expect(screen.getByTestId('host-command-install-root')).not.toHaveTextContent(FULL_TOKEN);
+  expect(screen.getByTestId('host-advanced')).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.getByTestId('host-advanced-content')).not.toBeVisible();
+  expect(screen.queryByTestId('host-install-troubleshoot')).toBeNull();
 });
 
 it('非 HTTPS：三个新入口禁用并显示原因，长命令仍需二次确认', async () => {
@@ -115,30 +122,32 @@ it('非 HTTPS：三个新入口禁用并显示原因，长命令仍需二次确�
     expect(button).toHaveAttribute('data-disabled-reason', 'https');
   }
   expect(screen.getByTestId('host-quick-http-note')).toBeInTheDocument();
-  expect(screen.queryByTestId('host-quick-invalidations')).not.toBeInTheDocument();
+  await user.click(screen.getByTestId('host-advanced'));
   await user.click(screen.getByRole('button', { name: '复制安装命令（root）' }));
   expect(screen.getByTestId('dialog-host-http-confirm')).toBeInTheDocument();
   expect(apiMocks.hostInstallCommand).not.toHaveBeenCalled();
 });
 
-it('查看 token 后隐藏即清除', async () => {
+it('查看 token 后隐藏即清除；值为只读文本块而非输入框', async () => {
   const user = userEvent.setup();
   renderDialog();
   await user.click(screen.getByRole('button', { name: '查看 token' }));
-  const input = await screen.findByTestId('host-token-value');
-  expect(input).toHaveValue(FULL_TOKEN);
+  const value = await screen.findByTestId('host-token-value');
+  expect(value.tagName).not.toBe('INPUT');
+  expect(value).toHaveTextContent(FULL_TOKEN);
+  expect(value).toHaveAttribute('aria-readonly', 'true');
+  expect(value).toHaveAttribute('tabindex', '0');
   await user.click(screen.getByRole('button', { name: '隐藏 token' }));
   expect(screen.queryByTestId('host-token-value')).not.toBeInTheDocument();
 });
 
-it('HTTPS：生成短命令、展示有效期并复制 sudo 命令', async () => {
+it('HTTPS：生成短命令、展示有效期与 root/sudo 两版 POSIX sh 命令', async () => {
   const user = userEvent.setup();
   const writeText = vi.fn().mockResolvedValue(undefined);
   mockClipboard(writeText);
   setLocation(true);
   apiMocks.createHostInstallLink.mockResolvedValue(makeLink());
   renderDialog();
-  expect(screen.getByTestId('host-quick-invalidations')).toBeInTheDocument();
   await user.click(screen.getByTestId('host-short-action'));
   expect(apiMocks.createHostInstallLink).toHaveBeenCalledWith(1, 'https://panel.example.com/deck');
   const panel = await screen.findByTestId('host-short-panel');
@@ -147,7 +156,15 @@ it('HTTPS：生成短命令、展示有效期并复制 sudo 命令', async () =>
     '30 分钟内有效 · 仅可使用一次',
   );
   expect(screen.getByTestId('host-command-short-sudo')).toHaveTextContent(SHORT_URL);
+  expect(screen.getByTestId('host-command-short-sudo')).toHaveTextContent('| sudo sh');
   expect(screen.getByTestId('host-command-short-root')).toHaveTextContent(SHORT_ROOT);
+  expect(screen.getByTestId('host-command-short-root')).toHaveTextContent('| sh');
+  expect(screen.getByTestId('host-command-short-root')).not.toHaveTextContent('bash');
+  expect(screen.queryByTestId('host-command-short-compat')).not.toBeInTheDocument();
+  expect(screen.getByTestId('host-short-compat-note')).toHaveTextContent('root 直接执行');
+  expect(screen.getByTestId('host-short-compat-note')).toHaveTextContent('非 root 有 sudo');
+  expect(screen.getByTestId('host-short-version-note')).toHaveTextContent('OpenWrt');
+  expect(screen.getByTestId('host-short-version-note')).toHaveTextContent('sudo 版');
   expect(document.querySelector(`a[href="${SHORT_URL}"]`)).toBeNull();
   expect(JSON.stringify({ ...localStorage })).not.toContain(SHORT_URL);
   expect(JSON.stringify({ ...sessionStorage })).not.toContain(SHORT_URL);
@@ -229,7 +246,10 @@ it('非 HTTPS：复制安装命令先二次确认，取消不读取命令', asyn
   const writeText = vi.fn().mockResolvedValue(undefined);
   mockClipboard(writeText);
   renderDialog();
-  expect(screen.getByTestId('host-http-warning')).toBeInTheDocument();
+  expect(screen.getByTestId('host-http-warning')).toHaveTextContent(
+    '当前不是 HTTPS：短命令与下载不可用；完整命令在「高级」内，复制前需确认。',
+  );
+  await user.click(screen.getByTestId('host-advanced'));
 
   await user.click(screen.getByRole('button', { name: '复制安装命令（root）' }));
   expect(screen.getByTestId('dialog-host-http-confirm')).toBeInTheDocument();
@@ -266,6 +286,7 @@ it('卸载命令不需要确认且不含 token', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   mockClipboard(writeText);
   renderDialog();
+  await user.click(screen.getByTestId('host-advanced'));
   await user.click(screen.getByRole('button', { name: '复制卸载命令' }));
   expect(screen.queryByTestId('dialog-host-http-confirm')).not.toBeInTheDocument();
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(UNINSTALL_COMMAND));
@@ -277,25 +298,87 @@ it('剪贴板被拒时展开手动面板并提示复制失败', async () => {
   const writeText = vi.fn().mockRejectedValue(new Error('denied'));
   mockClipboard(writeText);
   renderDialog();
+  await user.click(screen.getByTestId('host-advanced'));
   await user.click(screen.getByRole('button', { name: '复制安装命令（root）' }));
   await user.click(screen.getByRole('button', { name: '仍要复制' }));
   expect(await screen.findByText('复制失败，请手动复制')).toHaveAttribute('role', 'alert');
   expect(screen.getByLabelText('安装命令（root 直接执行）手动复制内容')).toHaveValue(ROOT_COMMAND);
 });
 
-it('低版本：显示升级提示与四种入口，无升级按钮/自动升级', () => {
+it('高级展开后显示 noexec/无 sudo 排查与两条失败说明', async () => {
+  const user = userEvent.setup();
+  setLocation(true);
+  renderDialog();
+  expect(screen.queryByTestId('host-install-troubleshoot')).toBeNull();
+  await user.click(screen.getByTestId('host-advanced'));
+  const troubleshoot = await screen.findByTestId('host-install-troubleshoot');
+  expect(troubleshoot).toHaveTextContent('root 或 sudo');
+  expect(troubleshoot).toHaveTextContent('noexec');
+  expect(troubleshoot).toHaveTextContent('TMPDIR');
+  await user.click(screen.getByTestId('host-install-details'));
+  expect(screen.getByTestId('host-install-nosudo')).toHaveTextContent('需要 root 或 sudo');
+  expect(screen.getByTestId('host-install-noexec')).toHaveTextContent('临时目录不可执行');
+});
+
+it('token 行轮换按钮调用现有轮换入口', async () => {
+  const user = userEvent.setup();
+  const host = makeHost();
+  const onRotate = vi.fn();
+  renderDialog('', host, onRotate);
+  const rotate = screen.getByTestId('host-token-rotate');
+  expect(rotate).toHaveTextContent('轮换');
+  await user.click(rotate);
+  expect(onRotate).toHaveBeenCalledWith(host);
+  expect(apiMocks.hostToken).not.toHaveBeenCalled();
+  expect(apiMocks.hostInstallCommand).not.toHaveBeenCalled();
+});
+
+it('tokenHint 变化后清空已展示的旧 token 与短命令', async () => {
+  const user = userEvent.setup();
+  setLocation(true);
+  apiMocks.createHostInstallLink.mockResolvedValue(makeLink());
+  const host = makeHost();
+  const view = render(
+    <HostAccessDialog
+      host={host}
+      open
+      onOpenChange={() => undefined}
+      onClose={() => undefined}
+      onRotate={() => undefined}
+    />,
+  );
+  await user.click(screen.getByTestId('host-short-action'));
+  await screen.findByTestId('host-short-panel');
+  await user.click(screen.getByRole('button', { name: '查看 token' }));
+  expect(await screen.findByTestId('host-token-value')).toHaveTextContent(FULL_TOKEN);
+  view.rerender(
+    <HostAccessDialog
+      host={{ ...host, tokenHint: 'hk_••••9z9z' }}
+      open
+      onOpenChange={() => undefined}
+      onClose={() => undefined}
+      onRotate={() => undefined}
+    />,
+  );
+  expect(screen.queryByTestId('host-token-value')).not.toBeInTheDocument();
+  expect(screen.queryByTestId('host-short-panel')).not.toBeInTheDocument();
+  expect(screen.getByTestId('host-token-masked')).toHaveTextContent('hk_••••9z9z');
+});
+
+it('低版本：显示一行升级提示与核心区/高级入口，无升级按钮/自动升级', async () => {
+  const user = userEvent.setup();
   renderDialog('2.8.2', makeHost({ agentVersion: '2.8.1' }));
   const notice = screen.getByTestId('host-upgrade-notice');
   expect(notice).toHaveAttribute('data-current-version', '2.8.1');
   expect(notice).toHaveAttribute('data-latest-version', '2.8.2');
   expect(notice).toHaveTextContent('可升级 2.8.2');
-  expect(notice).toHaveTextContent('当前采集器 2.8.1');
-  expect(notice).toHaveTextContent(
-    '重新执行下方完整安装命令即升级，不自动升级；不更换 token、不修改主机记录。',
-  );
+  expect(notice).toHaveTextContent('当前 2.8.1');
+  expect(notice).toHaveTextContent('重新执行安装命令即升级，不自动升级');
   expect(notice).not.toHaveAttribute('role');
   expect(within(notice).queryByRole('button')).not.toBeInTheDocument();
   expect(screen.getByTestId('host-quick-access')).toBeInTheDocument();
+  expect(screen.getByTestId('host-advanced')).toBeInTheDocument();
+  await user.click(screen.getByTestId('host-advanced'));
   expect(screen.getByTestId('host-command-install-root')).toBeInTheDocument();
   expect(screen.getByTestId('host-command-install-sudo')).toBeInTheDocument();
   const quick = screen.getByTestId('host-quick-access');
@@ -303,11 +386,11 @@ it('低版本：显示升级提示与四种入口，无升级按钮/自动升级
   expect(screen.queryByRole('button', { name: /升级/ })).not.toBeInTheDocument();
 });
 
-it('HTTPS：升级提示指向任一安装命令', () => {
+it('HTTPS：升级提示使用同一行文案', () => {
   setLocation(true);
   renderDialog('2.8.2', makeHost({ agentVersion: '2.8.1' }));
   expect(screen.getByTestId('host-upgrade-notice')).toHaveTextContent(
-    '重新执行下方任一安装命令即升级',
+    '重新执行安装命令即升级，不自动升级',
   );
 });
 

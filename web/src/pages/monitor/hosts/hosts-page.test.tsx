@@ -266,8 +266,13 @@ it('接入信息打开期间版本上报更新：升级提示消失且主机记�
 
 const LINK_ID = `i${'B'.repeat(31)}`;
 const SHORT_URL = `https://panel.example.com/deck/i/${LINK_ID}`;
-const SHORT_SUDO = `curl -fsSL '${SHORT_URL}' | sudo bash`;
-const SHORT_ROOT = `curl -fsSL '${SHORT_URL}' | bash`;
+const SHORT_JUDGE =
+  'if [ "$(id -u)" = "0" ]; then sh; elif command -v sudo >/dev/null 2>&1; then sudo sh; else echo "需要 root 或 sudo 权限；如短链接已使用，请重新复制" >&2; exit 1; fi';
+const SHORT_SUDO = `curl -fsSL '${SHORT_URL}' | sudo sh`;
+const SHORT_ROOT = `curl -fsSL '${SHORT_URL}' | sh`;
+const SHORT_COMPAT = `curl -fsSL '${SHORT_URL}' | sh -c '${SHORT_JUDGE}'`;
+const SHORT_TOAST =
+  '30 分钟内有效，仅可使用一次；root 直接执行，非 root 用 sudo；安装失败或过期后重新复制。';
 const FULL_TOKEN = `hk_${'A'.repeat(32)}`;
 const FULL_ROOT = `printf '%s' '${FULL_TOKEN}' | sh install.sh`;
 
@@ -277,6 +282,7 @@ function makeLink(overrides: Record<string, unknown> = {}) {
     expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
     sudo: SHORT_SUDO,
     root: SHORT_ROOT,
+    compat: SHORT_COMPAT,
     version: '2.8.1',
     ...overrides,
   };
@@ -300,7 +306,7 @@ function renderOneHost() {
   return renderTab();
 }
 
-it('底部复制图标：生成一次性短命令并复制 link.sudo', async () => {
+it('底部复制图标：生成一次性短命令并复制接口返回的兼容命令', async () => {
   setHttpsLocation();
   const user = userEvent.setup();
   const writeText = vi.fn().mockResolvedValue(undefined);
@@ -309,7 +315,10 @@ it('底部复制图标：生成一次性短命令并复制 link.sudo', async () 
   renderOneHost();
   await screen.findByTestId('host-card-1');
   await user.click(screen.getByTestId('host-copy-short'));
-  await waitFor(() => expect(writeText).toHaveBeenCalledWith(SHORT_SUDO));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(SHORT_COMPAT));
+  expect(writeText).not.toHaveBeenCalledWith(SHORT_SUDO);
+  expect(writeText).not.toHaveBeenCalledWith(SHORT_ROOT);
+  expect(SHORT_COMPAT).not.toContain('bash');
   expect(apiMocks.createHostInstallLink).toHaveBeenCalledTimes(1);
   expect(apiMocks.createHostInstallLink).toHaveBeenCalledWith(
     1,
@@ -317,10 +326,7 @@ it('底部复制图标：生成一次性短命令并复制 link.sudo', async () 
     expect.any(AbortSignal),
   );
   expect(apiMocks.hostInstallCommand).not.toHaveBeenCalled();
-  expect(toast.success).toHaveBeenCalledWith(
-    '复制成功',
-    '30 分钟内有效，仅可使用一次；安装失败或过期后重新复制。',
-  );
+  expect(toast.success).toHaveBeenCalledWith('复制成功', SHORT_TOAST);
   expect(screen.getByTestId('host-copy-short').querySelector('.text-success')).not.toBeNull();
   expect(screen.getByTestId('host-copy-short')).toHaveAttribute('data-state', 'copied');
   expect(document.querySelector(`a[href*="/i/"]`)).toBeNull();
@@ -352,15 +358,12 @@ it('生成失败：不写剪贴板、打开对话框；重试再次生成并完�
 
   apiMocks.createHostInstallLink.mockResolvedValueOnce(makeLink());
   await user.click(screen.getByTestId('host-copy-short-retry'));
-  await waitFor(() => expect(writeText).toHaveBeenCalledWith(SHORT_SUDO));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(SHORT_COMPAT));
   expect(apiMocks.createHostInstallLink).toHaveBeenCalledTimes(2);
   await waitFor(() =>
     expect(screen.queryByTestId('dialog-host-copy-short-error')).not.toBeInTheDocument(),
   );
-  expect(toast.success).toHaveBeenCalledWith(
-    '复制成功',
-    '30 分钟内有效，仅可使用一次；安装失败或过期后重新复制。',
-  );
+  expect(toast.success).toHaveBeenCalledWith('复制成功', SHORT_TOAST);
 });
 
 it.each([
@@ -428,21 +431,18 @@ it('剪贴板拒绝：手动面板展示同一条短命令，重试复制不重�
   await user.click(screen.getByTestId('host-copy-short'));
   const dialog = await screen.findByTestId('dialog-host-copy-fallback');
   expect(dialog).toHaveAttribute('data-source', 'short');
-  expect(screen.getByTestId('host-copy-short-manual-value')).toHaveValue(SHORT_SUDO);
+  expect(screen.getByTestId('host-copy-short-manual-value')).toHaveValue(SHORT_COMPAT);
   expect(apiMocks.createHostInstallLink).toHaveBeenCalledTimes(1);
   expect(apiMocks.hostInstallCommand).not.toHaveBeenCalled();
 
   await user.click(screen.getByTestId('host-copy-fallback-retry'));
   await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
-  expect(writeText).toHaveBeenLastCalledWith(SHORT_SUDO);
+  expect(writeText).toHaveBeenLastCalledWith(SHORT_COMPAT);
   expect(apiMocks.createHostInstallLink).toHaveBeenCalledTimes(1);
   await waitFor(() =>
     expect(screen.queryByTestId('dialog-host-copy-fallback')).not.toBeInTheDocument(),
   );
-  expect(toast.success).toHaveBeenCalledWith(
-    '复制成功',
-    '30 分钟内有效，仅可使用一次；安装失败或过期后重新复制。',
-  );
+  expect(toast.success).toHaveBeenCalledWith('复制成功', SHORT_TOAST);
 });
 
 it('短命令手动面板关闭即清；再次点击生成新链接且旧链接失效', async () => {
@@ -462,13 +462,12 @@ it('短命令手动面板关闭即清；再次点击生成新链接且旧链接�
   expect(screen.queryByTestId('host-copy-short-manual-value')).not.toBeInTheDocument();
 
   const nextUrl = `https://panel.example.com/deck/i/${'C'.repeat(32)}`;
+  const nextCompat = `curl -fsSL '${nextUrl}' | sh -c '${SHORT_JUDGE}'`;
   apiMocks.createHostInstallLink.mockResolvedValueOnce(
-    makeLink({ url: nextUrl, sudo: `curl -fsSL '${nextUrl}' | sudo bash` }),
+    makeLink({ url: nextUrl, compat: nextCompat }),
   );
   await user.click(screen.getByTestId('host-copy-short'));
-  expect(await screen.findByTestId('host-copy-short-manual-value')).toHaveValue(
-    `curl -fsSL '${nextUrl}' | sudo bash`,
-  );
+  expect(await screen.findByTestId('host-copy-short-manual-value')).toHaveValue(nextCompat);
   expect(apiMocks.createHostInstallLink).toHaveBeenCalledTimes(2);
 });
 
@@ -478,17 +477,14 @@ it('按主机独立 loading：一台生成中不阻塞另一台', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   mockClipboard(writeText);
   let resolveFirst: (value: ReturnType<typeof makeLink>) => void = () => undefined;
+  const otherUrl = `https://panel.example.com/deck/i/${'D'.repeat(32)}`;
+  const otherCompat = `curl -fsSL '${otherUrl}' | sh -c '${SHORT_JUDGE}'`;
   apiMocks.createHostInstallLink.mockImplementation((id: number) =>
     id === 1
       ? new Promise<ReturnType<typeof makeLink>>((resolve) => {
           resolveFirst = resolve;
         })
-      : Promise.resolve(
-          makeLink({
-            url: `https://panel.example.com/deck/i/${'D'.repeat(32)}`,
-            sudo: `curl -fsSL 'https://panel.example.com/deck/i/${'D'.repeat(32)}' | sudo bash`,
-          }),
-        ),
+      : Promise.resolve(makeLink({ url: otherUrl, compat: otherCompat })),
   );
   const first = makeHost({ id: 1, name: 'first', expiresAt: '2099-12-31' });
   const second = makeHost({ id: 2, name: 'second', expiresAt: '2099-12-31' });
@@ -505,15 +501,11 @@ it('按主机独立 loading：一台生成中不阻塞另一台', async () => {
   expect(apiMocks.createHostInstallLink).toHaveBeenCalledTimes(1);
   expect(secondButton).toBeEnabled();
   await user.click(secondButton);
-  await waitFor(() =>
-    expect(writeText).toHaveBeenCalledWith(
-      `curl -fsSL 'https://panel.example.com/deck/i/${'D'.repeat(32)}' | sudo bash`,
-    ),
-  );
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(otherCompat));
   await act(async () => {
     resolveFirst(makeLink());
   });
-  await waitFor(() => expect(writeText).toHaveBeenCalledWith(SHORT_SUDO));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(SHORT_COMPAT));
 });
 
 it('非 HTTPS：复制图标禁用且不生成；菜单完整命令需二次确认', async () => {
@@ -588,7 +580,7 @@ it('生成失败重试中：重试按钮 loading、复制完整命令禁用', as
   await act(async () => {
     resolveRetry(makeLink());
   });
-  await waitFor(() => expect(writeText).toHaveBeenCalledWith(SHORT_SUDO));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(SHORT_COMPAT));
   await waitFor(() =>
     expect(screen.queryByTestId('dialog-host-copy-short-error')).not.toBeInTheDocument(),
   );
@@ -613,4 +605,75 @@ it('菜单复制完整命令：剪贴板被拒打开完整命令手动面板，�
   await waitFor(() =>
     expect(screen.queryByTestId('dialog-host-copy-fallback')).not.toBeInTheDocument(),
   );
+});
+
+it('接入信息 token 行轮换：取消不发请求；确认后保持对话框打开并清除旧 token', async () => {
+  setHttpsLocation();
+  const user = userEvent.setup();
+  const host = makeHost({ tokenHint: 'hk_••••1a2b', lastRotatedAt: null, expiresAt: '2099-12-31' });
+  const rotated = {
+    ...host,
+    tokenHint: 'hk_••••9z9z',
+    lastRotatedAt: '2026-12-03T12:30:00+08:00',
+  };
+  const summary = makeSummary({ total: 1, online: 1, offline: 0, pending: 0 });
+  apiMocks.hosts
+    .mockResolvedValueOnce(makeHostsResponse([host], summary))
+    .mockResolvedValue(makeHostsResponse([rotated], summary));
+  apiMocks.hostToken.mockResolvedValue({ token: FULL_TOKEN });
+  apiMocks.rotateHostToken.mockResolvedValue({
+    ok: true,
+    lastRotatedAt: rotated.lastRotatedAt,
+  });
+  renderTab();
+  await screen.findByTestId('host-card-1');
+  await user.click(screen.getByTestId('host-access'));
+  expect(await screen.findByTestId('dialog-host-access')).toBeInTheDocument();
+
+  await user.click(screen.getByRole('button', { name: '查看 token' }));
+  expect(await screen.findByTestId('host-token-value')).toHaveTextContent(FULL_TOKEN);
+
+  await user.click(screen.getByTestId('host-token-rotate'));
+  const rotateDialog = await screen.findByTestId('dialog-host-rotate');
+  expect(rotateDialog).toHaveTextContent('旧 token');
+  await user.click(within(rotateDialog).getByRole('button', { name: '取消' }));
+  expect(apiMocks.rotateHostToken).not.toHaveBeenCalled();
+
+  await user.click(screen.getByTestId('host-token-rotate'));
+  const again = await screen.findByTestId('dialog-host-rotate');
+  await user.click(within(again).getByRole('button', { name: '轮换 token' }));
+  await waitFor(() => expect(apiMocks.rotateHostToken).toHaveBeenCalledTimes(1));
+  await waitFor(() =>
+    expect(screen.getByTestId('host-token-masked')).toHaveTextContent('hk_••••9z9z'),
+  );
+  expect(screen.getByTestId('dialog-host-access')).toBeInTheDocument();
+  expect(screen.queryByTestId('host-token-value')).not.toBeInTheDocument();
+  expect(screen.getByTestId('host-last-rotated')).not.toHaveTextContent('从未轮换');
+  expect(toast.success).toHaveBeenCalledWith('轮换完成');
+});
+
+it('接入信息轮换失败：确认框保留错误、token 与主机记录不变', async () => {
+  setHttpsLocation();
+  const user = userEvent.setup();
+  const host = makeHost({ tokenHint: 'hk_••••1a2b', lastRotatedAt: null, expiresAt: '2099-12-31' });
+  apiMocks.hosts.mockResolvedValue(
+    makeHostsResponse([host], makeSummary({ total: 1, online: 1, offline: 0, pending: 0 })),
+  );
+  apiMocks.hostToken.mockResolvedValue({ token: FULL_TOKEN });
+  apiMocks.rotateHostToken.mockRejectedValue(new ApiError('服务端轮换失败', 500));
+  renderTab();
+  await screen.findByTestId('host-card-1');
+  await user.click(screen.getByTestId('host-access'));
+  await user.click(screen.getByRole('button', { name: '查看 token' }));
+  expect(await screen.findByTestId('host-token-value')).toHaveTextContent(FULL_TOKEN);
+  await user.click(screen.getByTestId('host-token-rotate'));
+  const rotateDialog = await screen.findByTestId('dialog-host-rotate');
+  await user.click(within(rotateDialog).getByRole('button', { name: '轮换 token' }));
+  await waitFor(() => expect(rotateDialog).toHaveTextContent('服务端轮换失败'));
+  expect(rotateDialog).toBeInTheDocument();
+  expect(screen.getByTestId('host-token-masked')).toHaveTextContent('hk_••••1a2b');
+  expect(screen.getByTestId('host-token-value')).toHaveTextContent(FULL_TOKEN);
+  expect(screen.getByTestId('dialog-host-access')).toBeInTheDocument();
+  expect(apiMocks.rotateHostToken).toHaveBeenCalledTimes(1);
+  expect(screen.getByTestId('host-last-rotated')).toHaveTextContent('从未轮换');
 });

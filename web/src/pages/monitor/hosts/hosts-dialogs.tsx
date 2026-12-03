@@ -26,12 +26,14 @@ export function HostsFormLayer({
   hosts,
   latestVersion,
   onCloseAccess,
+  onRotate,
 }: {
   form: FormController;
   access: AccessController;
   hosts: HostItem[];
   latestVersion: string;
   onCloseAccess: () => void;
+  onRotate: (host: HostItem) => void;
 }) {
   // 对话框打开期间列表轮询更新时，按 id 取最新主机，升级后提示随下一次上报消失。
   const accessHost = access.target
@@ -54,6 +56,7 @@ export function HostsFormLayer({
         open={access.open}
         onOpenChange={access.setOpen}
         onClose={onCloseAccess}
+        onRotate={onRotate}
       />
     </>
   );

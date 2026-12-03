@@ -99,6 +99,11 @@ test('install.sh 包含关键安全与调度约束', () => {
     "--proto '=https' --proto-redir '=https' --max-redirs 0",
     '--https-only --max-redirect=0',
     '拒绝非 HTTPS 下载',
+    '临时目录不可执行（noexec）',
+    'TMPDIR=/var/tmp',
+    '.subdeck-agent-exec.',
+    'dir_is_executable',
+    'try_exec_copy',
   ]) {
     assert.ok(source.includes(expected), `缺少：${expected}`);
   }
