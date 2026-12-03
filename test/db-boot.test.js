@@ -40,6 +40,7 @@ const EXPECTED_INDEXES = [
   'idx_family_checks_service_checked',
   'idx_family_services_enabled',
   'idx_family_services_group',
+  'idx_host_install_links_host',
   'idx_host_samples_host_time',
   'idx_host_samples_time',
   'idx_hosts_group',
@@ -601,6 +602,15 @@ const EXPECTED_COLUMNS = {
     created_at: ['TEXT', 1, null, 0],
     updated_at: ['TEXT', 1, null, 0],
   },
+  host_install_links: {
+    id_hash: ['TEXT', 0, null, 1],
+    host_id: ['INTEGER', 1, null, 0],
+    token_hash: ['TEXT', 1, null, 0],
+    base_url: ['TEXT', 1, null, 0],
+    created_ms: ['INTEGER', 1, null, 0],
+    expires_ms: ['INTEGER', 1, null, 0],
+    used_ms: ['INTEGER', 0, null, 0],
+  },
   host_samples: {
     id: ['INTEGER', 0, null, 1],
     host_id: ['INTEGER', 1, null, 0],
@@ -968,7 +978,7 @@ const MINIMAL_LEGACY_COLUMNS = Object.fromEntries(
   ),
 );
 
-test('全新库：40 表、完整列属性和 43 索引，重复加载保持一致', () => {
+test('全新库：41 表、完整列属性和 44 索引，重复加载保持一致', () => {
   withTempDir((dataDir) => {
     probe(dataDir);
     assert.deepEqual(schemaSnapshot(dataDir), {

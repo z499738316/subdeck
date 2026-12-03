@@ -28,6 +28,9 @@ SYSTEM=''
 DL_TOOL=''
 HASH_TOOL=''
 ASSET_DIR=''
+SUMS_FILE=''
+BIN_FILE=''
+OFFLINE_DIR=''
 TOKEN=''
 TMP_ROOT=${TMPDIR:-/tmp}
 TMP_ROOT=${TMP_ROOT%/}
@@ -242,28 +245,30 @@ choose_scheduler() {
 
 detect_tools() {
   DL_TOOL=''
-  if command -v curl >/dev/null 2>&1; then
-    # 证明当前 curl 接受强制 HTTPS 与禁重定向参数，不能证明则拒绝降级。
-    if curl --proto '=https' --proto-redir '=https' --max-redirs 0 --version >/dev/null 2>&1; then
-      DL_TOOL=curl
+  if [ -z "$OFFLINE_DIR" ]; then
+    if command -v curl >/dev/null 2>&1; then
+      # 证明当前 curl 接受强制 HTTPS 与禁重定向参数，不能证明则拒绝降级。
+      if curl --proto '=https' --proto-redir '=https' --max-redirs 0 --version >/dev/null 2>&1; then
+        DL_TOOL=curl
+      fi
     fi
-  fi
-  if [ -z "$DL_TOOL" ] && command -v wget >/dev/null 2>&1; then
-    # GNU wget 的显式 HTTPS-only 与禁重定向；busybox wget 不具备这些能力。
-    if wget --https-only --max-redirect=0 --version >/dev/null 2>&1 &&
-      wget --help 2>&1 | grep -q -- '--https-only'; then
-      DL_TOOL=wget
+    if [ -z "$DL_TOOL" ] && command -v wget >/dev/null 2>&1; then
+      # GNU wget 的显式 HTTPS-only 与禁重定向；busybox wget 不具备这些能力。
+      if wget --https-only --max-redirect=0 --version >/dev/null 2>&1 &&
+        wget --help 2>&1 | grep -q -- '--https-only'; then
+        DL_TOOL=wget
+      fi
     fi
-  fi
-  if [ -z "$DL_TOOL" ]; then
-    if command -v uclient-fetch >/dev/null 2>&1; then
-      fail "当前 uclient-fetch 无法证明强制 HTTPS 证书校验与禁重定向能力，拒绝安装；请安装 curl 或 GNU wget 后重试"
-    elif command -v wget >/dev/null 2>&1; then
-      fail "当前 wget 不支持 --https-only/--max-redirect（如 busybox wget），无法保证 HTTPS 证书校验与禁重定向，拒绝安装；请安装 curl 或 GNU wget 后重试"
-    elif command -v curl >/dev/null 2>&1; then
-      fail "当前 curl 版本过旧，不支持 --proto/--max-redirs，无法保证强制 HTTPS，拒绝安装；请升级 curl"
+    if [ -z "$DL_TOOL" ]; then
+      if command -v uclient-fetch >/dev/null 2>&1; then
+        fail "当前 uclient-fetch 无法证明强制 HTTPS 证书校验与禁重定向能力，拒绝安装；请安装 curl 或 GNU wget 后重试"
+      elif command -v wget >/dev/null 2>&1; then
+        fail "当前 wget 不支持 --https-only/--max-redirect（如 busybox wget），无法保证 HTTPS 证书校验与禁重定向，拒绝安装；请安装 curl 或 GNU wget 后重试"
+      elif command -v curl >/dev/null 2>&1; then
+        fail "当前 curl 版本过旧，不支持 --proto/--max-redirs，无法保证强制 HTTPS，拒绝安装；请升级 curl"
+      fi
+      fail "缺少下载工具（需要 curl 或支持 --https-only 的 GNU wget）"
     fi
-    fail "缺少下载工具（需要 curl 或支持 --https-only 的 GNU wget）"
   fi
   HASH_TOOL=''
   if command -v sha256sum >/dev/null 2>&1; then
@@ -273,6 +278,17 @@ detect_tools() {
   else
     fail "缺少 sha256sum 或 openssl，拒绝在无校验的情况下安装"
   fi
+}
+
+# 离线安装包：脚本同目录存在 SHA256SUMS 与当前架构产物时，直接校验本地文件安装，
+# 全程不请求 Subdeck 产物下载端点。检测发生在写入任何系统文件之前。
+detect_offline() {
+  OFFLINE_DIR=''
+  [ -f "$0" ] || return 0
+  script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd) || return 0
+  [ -f "$script_dir/SHA256SUMS" ] || return 0
+  [ -s "$script_dir/$ARCH" ] || return 0
+  OFFLINE_DIR=$script_dir
 }
 
 download() {
@@ -339,29 +355,60 @@ fetch_assets() {
   rm -f "$TMP_DIR/SHA256SUMS" "$TMP_DIR/$ARCH" "$TMP_DIR/expected"
   download "$candidate/SHA256SUMS" "$TMP_DIR/SHA256SUMS" || return 1
   [ -s "$TMP_DIR/SHA256SUMS" ] || return 1
-  manifest_has_name "$TMP_DIR/SHA256SUMS" "install.sh" || return 1
-  manifest_has_name "$TMP_DIR/SHA256SUMS" "$ARCH" || return 1
-  manifest_hash "$TMP_DIR/SHA256SUMS" "$ARCH" > "$TMP_DIR/expected" || return 1
-  download "$candidate/$ARCH" "$TMP_DIR/$ARCH" || return 1
-  [ -s "$TMP_DIR/$ARCH" ] || return 1
+  SUMS_FILE=$TMP_DIR/SHA256SUMS
+  BIN_FILE=$TMP_DIR/$ARCH
+  manifest_has_name "$SUMS_FILE" "install.sh" || return 1
+  manifest_has_name "$SUMS_FILE" "$ARCH" || return 1
+  manifest_hash "$SUMS_FILE" "$ARCH" > "$TMP_DIR/expected" || return 1
+  download "$candidate/$ARCH" "$BIN_FILE" || return 1
+  [ -s "$BIN_FILE" ] || return 1
   ASSET_DIR=$candidate
   return 0
 }
 
+# 离线包：只读取本地清单与产物；清单必须覆盖 install.sh 与当前架构，
+# 任一项缺失/为空在校验阶段失败，此时尚未写入任何系统文件。
+prepare_assets() {
+  if [ -n "$OFFLINE_DIR" ]; then
+    SUMS_FILE=$OFFLINE_DIR/SHA256SUMS
+    BIN_FILE=$OFFLINE_DIR/$ARCH
+    [ -s "$SUMS_FILE" ] || return 1
+    [ -s "$BIN_FILE" ] || return 1
+    ASSET_DIR=$OFFLINE_DIR
+    manifest_has_name "$SUMS_FILE" "install.sh" || return 1
+    manifest_has_name "$SUMS_FILE" "$ARCH" || return 1
+    manifest_hash "$SUMS_FILE" "$ARCH" > "$TMP_DIR/expected" || return 1
+    return 0
+  fi
+  fetch_assets
+}
+
 verify_self() {
+  # 生成脚本（.sh 下载 / 离线包）的内容与版本化 install.sh 不同；离线包按
+  # 包内清单校验自身，在线 .sh 的自校验不适用，仍强制校验清单与二进制。
+  if [ -n "$OFFLINE_DIR" ]; then
+    [ -f "$0" ] || fail "无法校验安装脚本自身（必须以文件方式执行）"
+    expected=$(manifest_hash "$SUMS_FILE" "install.sh") || fail "SHA256SUMS 缺少安装脚本条目"
+    actual=$(sha256_of "$0") || fail "无法计算安装脚本哈希"
+    [ "$expected" = "$actual" ] || fail "安装脚本校验失败，拒绝继续"
+    return 0
+  fi
+  if [ -n "${SUBDECK_AGENT_GENERATED:-}" ]; then
+    return 0
+  fi
   [ -f "$0" ] || fail "无法校验安装脚本自身（必须以文件方式执行）"
-  expected=$(manifest_hash "$TMP_DIR/SHA256SUMS" "install.sh") || fail "SHA256SUMS 缺少安装脚本条目"
+  expected=$(manifest_hash "$SUMS_FILE" "install.sh") || fail "SHA256SUMS 缺少安装脚本条目"
   actual=$(sha256_of "$0") || fail "无法计算安装脚本哈希"
   [ "$expected" = "$actual" ] || fail "安装脚本校验失败，拒绝继续"
 }
 
 verify_binary() {
   expected=$(cat "$TMP_DIR/expected")
-  actual=$(sha256_of "$TMP_DIR/$ARCH") || fail "无法计算二进制哈希"
-  [ "$expected" = "$actual" ] || fail "采集器二进制校验失败，拒绝安装"
-  chmod 755 "$TMP_DIR/$ARCH" || fail "无法设置二进制权限"
-  build_version=$("$TMP_DIR/$ARCH" --version 2>/dev/null) || fail "采集器二进制无法执行"
-  [ "$build_version" = "$VERSION" ] || fail "采集器版本与请求版本不一致，拒绝安装"
+  actual=$(sha256_of "$BIN_FILE") || fail "无法计算二进制哈希（$ARCH）"
+  [ "$expected" = "$actual" ] || fail "采集器二进制校验失败（$ARCH），拒绝安装"
+  chmod 755 "$BIN_FILE" || fail "无法设置二进制权限"
+  build_version=$("$BIN_FILE" --version 2>/dev/null) || fail "采集器二进制无法执行（$ARCH）"
+  [ "$build_version" = "$VERSION" ] || fail "采集器版本与请求版本不一致（$ARCH），拒绝安装"
 }
 
 check_target_paths() {
@@ -374,7 +421,7 @@ check_target_paths() {
 install_files() {
   mkdir -p "$BIN_DIR" || return 1
   chmod 755 "$BIN_DIR" || return 1
-  cp "$TMP_DIR/$ARCH" "$BIN_DIR/.$PROG.new" || return 1
+  cp "$BIN_FILE" "$BIN_DIR/.$PROG.new" || return 1
   chmod 755 "$BIN_DIR/.$PROG.new" || return 1
   mv -f "$BIN_DIR/.$PROG.new" "$BIN_PATH" || return 1
   mkdir -p "$CONFIG_DIR" || return 1
@@ -597,11 +644,12 @@ run_install() {
   validate_inputs
   detect_system
   choose_scheduler
+  detect_offline
   detect_tools
   check_target_paths
   create_tmp
 
-  fetch_assets || fail "下载采集器产物或校验清单失败（请检查网络、系统时间与 CA 证书），未写入任何文件"
+  prepare_assets || fail "下载采集器产物或校验清单失败（请检查网络、系统时间与 CA 证书），未写入任何文件"
   verify_self
   verify_binary
 
@@ -634,6 +682,26 @@ case "$current_uid" in
 esac
 if [ "$current_uid" -ne 0 ]; then
   if command -v sudo >/dev/null 2>&1; then
+    # 生成脚本把 token 放在 shell 变量里；重执行时用 stdin 交给 root 进程，
+    # 不放进 sudo 的 argv/环境。其余变量经 sudo env 显式转发。
+    if [ -n "${SUBDECK_AGENT_TOKEN:-}" ]; then
+      sudo_rc=0
+      if [ -n "${SUBDECK_AGENT_PING_TARGET+x}" ]; then
+        printf '%s' "$SUBDECK_AGENT_TOKEN" | sudo env \
+          "SUBDECK_AGENT_BASE_URL=${SUBDECK_AGENT_BASE_URL:-}" \
+          "SUBDECK_AGENT_VERSION=${SUBDECK_AGENT_VERSION:-}" \
+          "SUBDECK_AGENT_PING_TARGET=${SUBDECK_AGENT_PING_TARGET}" \
+          "SUBDECK_AGENT_SCHEDULER=${SUBDECK_AGENT_SCHEDULER:-auto}" \
+          sh "$0" "$@" || sudo_rc=$?
+      else
+        printf '%s' "$SUBDECK_AGENT_TOKEN" | sudo env \
+          "SUBDECK_AGENT_BASE_URL=${SUBDECK_AGENT_BASE_URL:-}" \
+          "SUBDECK_AGENT_VERSION=${SUBDECK_AGENT_VERSION:-}" \
+          "SUBDECK_AGENT_SCHEDULER=${SUBDECK_AGENT_SCHEDULER:-auto}" \
+          sh "$0" "$@" || sudo_rc=$?
+      fi
+      exit "$sudo_rc"
+    fi
     if [ -n "${SUBDECK_AGENT_PING_TARGET+x}" ]; then
       exec sudo env \
         "SUBDECK_AGENT_BASE_URL=${SUBDECK_AGENT_BASE_URL:-}" \
@@ -668,9 +736,11 @@ case "${1:-}" in
     ;;
 esac
 
-TOKEN=''
-if ! IFS= read -r TOKEN; then
-  :
+TOKEN=${SUBDECK_AGENT_TOKEN:-}
+if [ -z "$TOKEN" ]; then
+  if ! IFS= read -r TOKEN; then
+    :
+  fi
 fi
 [ -n "$TOKEN" ] || fail "缺少 token：请通过标准输入传入安装命令中的 token"
 

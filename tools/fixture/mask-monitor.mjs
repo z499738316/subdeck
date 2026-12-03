@@ -37,6 +37,21 @@ export function maskHostSample(row, ctx) {
   return out;
 }
 
+/** 一次性安装短链接：id/token 哈希重新派生，基地址固定为文档示例域。 */
+export function maskHostInstallLink(row, ctx) {
+  const out = newOutput();
+  if (row.id_hash) {
+    ctx.bumpClass('token_hash');
+    setColumn(row, out, 'id_hash', sha256HexSeed(`install-link-id:${row.id_hash}`), 'S');
+  }
+  if (row.token_hash) {
+    ctx.bumpClass('token_hash');
+    setColumn(row, out, 'token_hash', sha256HexSeed(`install-link-token:${row.token_hash}`), 'S');
+  }
+  if (row.base_url) setColumn(row, out, 'base_url', 'https://panel.example.test', 'S');
+  return out;
+}
+
 export function maskServiceMonitor(row, ctx) {
   const out = newOutput();
   mapNameColumn(row, out, 'name', `monitor-name:${row.id}`, ctx);

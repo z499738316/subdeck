@@ -1,5 +1,7 @@
 import type {
+  HostFileDownload,
   HostInstallCommand,
+  HostInstallLink,
   HostItem,
   HostMutationInput,
   HostsResponse,
@@ -9,7 +11,7 @@ import type {
   MonitorsResponse,
   StatusPageState,
 } from '../api-types';
-import { request } from './client';
+import { request, requestFile } from './client';
 
 /**
  * 监控 API。完整主机 token、完整监控目标、状态页 token 只能通过显式 POST 读取，
@@ -34,6 +36,31 @@ export const monitorApi = {
       method: 'POST',
       body: { base },
     }),
+  createHostInstallLink: (id: number | string, base: string) =>
+    request<HostInstallLink>(`/api/hosts/${id}/install-link`, {
+      method: 'POST',
+      body: { base },
+    }),
+  downloadHostInstallScript: (
+    id: number | string,
+    base: string,
+    signal?: AbortSignal,
+  ): Promise<HostFileDownload> =>
+    requestFile(
+      `/api/hosts/${id}/install-script`,
+      { headers: { 'x-subdeck-base': base }, signal },
+      'subdeck-agent.sh',
+    ),
+  downloadHostOfflinePackage: (
+    id: number | string,
+    base: string,
+    signal?: AbortSignal,
+  ): Promise<HostFileDownload> =>
+    requestFile(
+      `/api/hosts/${id}/offline-package`,
+      { headers: { 'x-subdeck-base': base }, signal },
+      'subdeck-agent.tar.gz',
+    ),
 
   monitors: () => request<MonitorsResponse>('/api/monitors'),
   createMonitor: (input: MonitorMutationInput) =>

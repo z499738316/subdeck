@@ -308,6 +308,7 @@ export function rotateHostRow(id, tokenParts, rotatedAt) {
 export function deleteHostRow(id) {
   db.exec('BEGIN IMMEDIATE');
   try {
+    db.prepare('DELETE FROM host_install_links WHERE host_id = ?').run(id);
     db.prepare('DELETE FROM host_samples WHERE host_id = ?').run(id);
     db.prepare('DELETE FROM hosts WHERE id = ?').run(id);
     db.exec('COMMIT');

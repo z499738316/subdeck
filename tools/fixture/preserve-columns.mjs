@@ -468,6 +468,10 @@ export const PRESERVE_COLUMNS = {
     ],
     reason: '采样数值/归属/时间戳；上报 IP 已脱敏',
   },
+  host_install_links: {
+    columns: ['host_id', 'created_ms', 'expires_ms', 'used_ms'],
+    reason: '短链接归属与 TTL/已用时间；id 哈希、token 哈希与基地址已脱敏',
+  },
   service_monitors: {
     columns: [
       'id',

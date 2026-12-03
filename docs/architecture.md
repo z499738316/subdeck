@@ -19,7 +19,7 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 - 入口 `server.js`：`createApp()` → `http.createServer()` → `startApplication()` → `setupGracefulShutdown()`。
 - `HOST` 默认 `0.0.0.0`，`PORT` 默认 `8787`；`PROXY_SOCKET`（可选 Unix socket）仅供反向代理，TCP 端口仍用于直连与健康检查。
 - 请求体上限：普通 `8 MiB`，AI `32 MiB`；ASR 上传读取超时 60s。
-- 后台任务：节假日调度、资源/订阅/书源/TVBox 体检、主机采样保留（`startHostRetention`，每小时清理、只保留最近 24 小时）、服务监控探测与心跳保留（`startMonitorScheduler` / `startMonitorRetention`，约 5 秒 tick，全局在途 ≤10，每项同一时刻最多 1 个周期；心跳保留 30 天）、通知与 AI 用量计数；由 `src/infra/background-tasks.js` 统一注册（任务函数由 `server.js` 经 `startApplication` 注入，S3-6c），关闭时停止。
+- 后台任务：节假日调度、资源/订阅/书源/TVBox 体检、主机采样保留（`startHostRetention`，每小时清理、只保留最近 24 小时，并清理已用/过期超过 1 小时的一次性安装短链接）、服务监控探测与心跳保留（`startMonitorScheduler` / `startMonitorRetention`，约 5 秒 tick，全局在途 ≤10，每项同一时刻最多 1 个周期；心跳保留 30 天）、通知与 AI 用量计数；由 `src/infra/background-tasks.js` 统一注册（任务函数由 `server.js` 经 `startApplication` 注入，S3-6c），关闭时停止。
 - 启动/关闭依赖由 `server.js` 注入（S6-5）：`startApplication({ startup })` 注入 `ensureAdminPassword`/`ensureMcpProfiles`/`readAiConfig`/`isSubStoreConfigured`/`setSubStoreApiUrl`，`setupGracefulShutdown({ shutdown })` 注入 `db`/`flushAccessLogs`/`stopMonitorScheduler`；infra 不 import legacy 根，漏注入在副作用前 fail-fast。
 - 健康检查 `GET /health` 返回 `{"status":"ok","version":"<package.json version>"}`；版本只在 `src/infra/config.js` 从 `package.json` 读取。
 
@@ -28,7 +28,7 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 | 路径 | 内容 |
 | --- | --- |
 | `DATA_DIR`（默认 `./data`） | 运行数据根目录；生产挂载由部署维护 |
-| `DATA_DIR/subdeck.db` | 资源、聚合、版本历史、设置、体检、主机与服务监控、MCP、AI 用量、通知等 SQLite 数据；监控表为 `hosts` / `host_samples` / `service_monitors` / `service_heartbeats`，状态页设置键为 `monitor_status_page_*`；当前 40 张业务表（旧 `family_services` / `family_service_checks` 保留但不再读写） |
+| `DATA_DIR/subdeck.db` | 资源、聚合、版本历史、设置、体检、主机与服务监控、MCP、AI 用量、通知等 SQLite 数据；监控表为 `hosts` / `host_samples` / `host_install_links` / `service_monitors` / `service_heartbeats`，状态页设置键为 `monitor_status_page_*`；当前 41 张业务表（旧 `family_services` / `family_service_checks` 保留但不再读写）；`host_install_links` 只存短链接 id 的 SHA-256、token 哈希、基地址、TTL 与已用时间 |
 | `DATA_DIR/secret.key` | AES-256-GCM 密钥，解密 AI Key、通知配置、MCP 配置、主机 token、服务监控目标、服务状态页 token 等；旧家庭服务 URL 仍留在库中但不再读取；必须与 DB 一起备份 |
 | `DATA_DIR/substore/` | 内置订阅转换引擎数据；Compose 可额外映射到 `./substore-data` |
 | `DATA_DIR/mcp-work/`、`mcp-home/` | MCP stdio/上游进程的隔离工作目录 |
@@ -44,7 +44,7 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 3. 订阅聚合读取 `DATA_DIR/substore/` 的内置引擎；引擎不可用时返回 502。
 4. AI 聚合按目标（模型行）的 priority/权重排序，叠加冷却、故障转移与 Key 轮换；一个 `/cc/<slug>` 可混合 chat/embedding/rerank/tts/asr/image/video/moderation，入站路径决定类型，客户端 `model` 选对外名；出站可到 Anthropic 或 OpenAI 兼容上游。
 5. MCP 端点 `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` 使用端点绑定的 Bearer Token 与工具白名单，独立于管理 API。
-6. 主机采集器默认按 60 秒周期向 `POST /api/host/report` 上报（Bearer `hk_` token，请求体 ≤32 KiB，同 token 15 秒内只接受一次）；服务端写 `host_samples` 并更新 `hosts.last_sample_json`。服务监控调度按间隔探测 HTTP/TCP/Ping，写 `service_heartbeats` 并按状态变化派发通知。根路径与 `/deck` 前缀走同一套 API 与状态页实现。
+6. 主机采集器默认按 60 秒周期向 `POST /api/host/report` 上报（Bearer `hk_` token，请求体 ≤32 KiB，同 token 15 秒内只接受一次）；服务端写 `host_samples` 并更新 `hosts.last_sample_json`。服务监控调度按间隔探测 HTTP/TCP/Ping，写 `service_heartbeats` 并按状态变化派发通知。管理端可生成 30 分钟有效、一次性兑换的安装短链接 `GET /i/<id>`（含 `/deck` 前缀；首次 GET 原子消耗，二次/过期/轮换/删除统一 404），也可下载含 token 的 `.sh` 安装脚本与双架构离线 `tar.gz`；三者均需管理员会话或短链接凭据，响应 `no-store`，失败/超限不返回脚本或文件。根路径与 `/deck` 前缀走同一套 API、状态页与短链接实现。
 7. 审计、访问、通知、体检记录写 SQLite；日志只写非敏感字段。
 
 ## 5. 仓库地图
@@ -75,7 +75,7 @@ src/modules/              领域模块：resources/aggregates/mcp/ai-gateway/ai-
   tvbox-aggregates/core/ TVBox 聚合规格解析/缓存/多仓与单仓构建/预览（S6-6b-2；owner=src/tvbox-aggregates.js）
   tvbox-aggregates/index/ 多仓索引构建 3 文件（S4-7 原 modules/tvbox/index/，S6-6b-2 整目录迁入；owner=tvbox-aggregates/core/shared-deps.js）
   versions/              版本历史 5 个私有域：payload/redact/summary/record/retention + 私有 shared.js（共享常量/日志/错误/序列化）（owner=src/versions.js）
-  monitor-hosts/         主机 CRUD/token（`hk_`）/安装命令/公开上报/采集器产物/采样保留（owner 即本目录；无 legacy 根门面）
+  monitor-hosts/         主机 CRUD/token（`hk_`）/安装命令/一次性短链接/`.sh` 与离线包生成/公开上报/采集器产物/采样保留（owner 即本目录；无 legacy 根门面）
   monitor-services/      服务监控 CRUD/目标守卫/HTTP/TCP/Ping 探测/调度/心跳/通知/公开状态页（owner 即本目录；无 legacy 根门面）
   holidays/core/         节假日常量/远程配置/刷新编排/缓存版本/清缓存/调度/测试钩子（S6-6b-3；owner=src/holiday-fetch.js；shared-deps.js 承接 parse/fetch/window owner）
   profile/core/          整包配置默认值/{{BASE}} 回调替换/版本快照摘要（S6-6b-3；owner=src/profile.js）
@@ -146,6 +146,7 @@ npm run docs:check          # 文档治理校验
 | `/opml/<file-slug>.xml`、`/raw/<file-slug>.txt` | 文件聚合（OPML / raw；`file-` 前缀 slug） |
 | `/status-page/<slug>` | 服务监控只读状态页（默认关闭；可选 token；只显示名称/分组/状态/可用率/心跳/最近检查） |
 | `POST /api/host/report` | 主机采集器上报（Bearer `hk_` token，请求体 ≤32 KiB；根与 `/deck` 同实现） |
+| `GET /i/<id>`（`/deck/i/<id>`） | 一次性主机安装短链接兑换：30 分钟有效、首次 GET 即消耗、原子一次性；返回内嵌 token/基地址/版本/探测目标的引导脚本（`text/x-shellscript`、`no-store`、不重定向）；HEAD/其他方法 405 不消耗，失败/过期/未知统一 404；每 IP 30 次/分钟 |
 | `GET/HEAD /api/host/agent/<version>/{install.sh,SHA256SUMS,linux-amd64,linux-arm64}` | 采集器安装脚本、SHA-256 清单与二进制（公开；版本化路径不可变；流式发送；静态 `/agent/**` 不再公开） |
 | `/cc/<slug>`、`/cc/<slug>/v1/messages`、`/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`、`/v1/models`、`/v1/messages/count_tokens`、`/cc/<slug>/api/hello` | AI 聚合（Anthropic/OpenAI 协议）；`/cc/<slug>/api/hello` 只用于连接预热探测，不带凭据的 HEAD / GET 回 200 |
 | `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` | MCP 端点（独立 Bearer Token、端点绑定、限流） |

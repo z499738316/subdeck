@@ -1,10 +1,12 @@
 import { moduleLogger } from '../../infra/logger.js';
+import { deleteStaleInstallLinks } from './install-link.js';
 import { deleteHostSamplesOlderThan } from './store.js';
 
 /*
  * 主机原始采样保留：只保留最近 24 小时；后台至少每小时清理一次。
  * 只删 host_samples，不动 hosts.last_sample_json（最后状态摘要）与累计流量，
  * 因此离线超过 24 小时的主机仍显示最后指标，只是曲线显示「暂无最近数据」。
+ * 同时清掉已用/过期超过 1 小时的一次性安装短链接（清理前同样不可用）。
  */
 
 export const HOST_SAMPLE_RETENTION_MS = 24 * 60 * 60 * 1000;
@@ -16,7 +18,10 @@ let retentionTimer = null;
 /** 删除 received_ms 早于 nowMs-24h 的采样；nowMs 可注入便于测试。 */
 export function runHostSampleCleanup(nowMs = Date.now()) {
   const cutoffMs = Math.floor(nowMs) - HOST_SAMPLE_RETENTION_MS;
-  return { deleted: deleteHostSamplesOlderThan(cutoffMs) };
+  return {
+    deleted: deleteHostSamplesOlderThan(cutoffMs),
+    linksDeleted: deleteStaleInstallLinks(nowMs),
+  };
 }
 
 export function startHostRetention() {

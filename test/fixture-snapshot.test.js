@@ -1,4 +1,4 @@
-// 合成源库 → 脱敏夹具：40 表矩阵、扫描、一致性与幂等（不接触真实数据）。
+// 合成源库 → 脱敏夹具：41 表矩阵、扫描、一致性与幂等（不接触真实数据）。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -117,12 +117,12 @@ before(async () => {
 
 after(() => ctx?.cleanup());
 
-test('AC-01 40 表结构、行数、索引触发器与源一致', () => {
+test('AC-01 41 表结构、行数、索引触发器与源一致', () => {
   const source = openReadOnly(ctx.source);
   const output = openReadOnly(path.join(generated.out, 'subdeck.db'));
   try {
     const tables = countBusinessTables(output);
-    assert.equal(tables.count, 40);
+    assert.equal(tables.count, 41);
     assert.deepEqual(tables.names, TABLE_NAMES.slice().sort());
     assert.deepEqual(collectRowCounts(output), collectRowCounts(source));
     assert.deepEqual(generated.manifest.output.db.row_counts, collectRowCounts(source));
@@ -374,10 +374,10 @@ test('AC-04 输出/日志/manifest 无敏感残留', () => {
     const logText = runLogs.join('\n');
     for (const marker of MARKERS) assert.ok(!logText.includes(marker));
     assert.ok(!logText.includes('http'));
-    assert.equal(runLogs.filter((line) => line.startsWith('table ')).length, 40);
+    assert.equal(runLogs.filter((line) => line.startsWith('table ')).length, 41);
     assert.match(runLogs.at(-1), /scan_hits=0/);
     assert.equal(quietLogs.length, 1, 'quiet 模式只输出汇总行');
-    assert.match(quietLogs[0], /tables=40 scan_hits=0 equality_hits=0/);
+    assert.match(quietLogs[0], /tables=41 scan_hits=0 equality_hits=0/);
     const scan = generated.report.scan;
     assert.equal(scan.scrypt, 0);
     assert.equal(scan.v1_undecryptable_with_fixture_key, 0);

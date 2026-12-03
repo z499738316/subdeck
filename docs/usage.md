@@ -887,9 +887,14 @@ GET /api/resources/validation
 - **主机记录**：名称 1–32 字符且唯一，分组 0–20 字符，到期日期可选（1970-01-01–2100-12-31），标签最多 3 个、每个 1–16 字符且不重复。到期与标签只用于展示/筛选。
 - **状态与指标**：以服务端最近一次接收时间判定在线（2 分钟内）、离线（超过 2 分钟）或待接入（从未上报）；离线保留最后指标并标记数据陈旧。卡片展示 CPU/内存/磁盘/负载、网络上下行与最近 60 分钟曲线、运行时长、系统/架构/虚拟化、IP 与最近上报；延迟/丢包来自采集器每周期的 3 个 ICMP echo，缺失时显示「—」，不按 0 处理。
 - **接入信息**：每台主机有独立 `hk_` token；列表只显示掩码，完整 token 只在「接入信息」查看/复制时返回。对话框提供 root 与 sudo 两条安装命令（先下载 `install.sh` 与 `SHA256SUMS`，校验通过再执行，不使用 `curl | sh`）、卸载命令与产物下载路径；token 通过标准输入传给安装脚本，不进入 argv。
+- **更短的接入方式**：接入信息顶部另有三种方式（均只在 HTTPS 管理页可用；长命令继续保留）：
+  - **短命令**：生成 `https://<基地址>/i/<id>` 一次性链接（约 190 bit 随机 id、只存哈希），30 分钟内有效、首次 GET 即消耗；同一主机重新生成会使旧链接立即失效。在目标主机执行 `curl -fsSL '<链接>' | sudo bash`（root 用 `| bash`）。链接是凭据，不要分享或在浏览器打开；安装失败需重新生成。
+  - **安装脚本**：下载 `subdeck-agent-<主机名>.sh`（含 token、基地址、版本与探测目标），在目标主机 `sudo bash <文件>` 安装、`sudo bash <文件> --uninstall` 卸载；安装时仍访问 Subdeck 下载产物，文件含 token，安装后删除并清理 shell 历史。
+  - **离线安装包**：下载 `subdeck-agent-<主机名>-<版本>.tar.gz`，恰好包含 `install.sh`、`linux-amd64`、`linux-arm64`、`SHA256SUMS`；解压后 `sudo sh install.sh`，按 `uname -m` 自动选架构，只读取包内产物与清单校验，不请求 Subdeck 产物下载端点（仍会向基地址上报）；适用于无法下载产物但能访问上报端点的主机。仅 64 位 Linux。
+  - 三种方式都随 token 轮换/主机删除失效；短链接路径需在反向代理与 CDN 关闭访问日志并禁止缓存（根路径与 `/deck` 前缀），否则不得启用该功能。下载接口按 IP 限流（短链接 30 次/分、`.sh` 20 次/分、离线包 5 次/分），响应均为 `no-store`。
 - **token 与删除**：轮换后旧 token 立即失效；删除主机会同时删除其采样并使其 token 失效。非 HTTPS 访问时页面提示命令与 token 会明文传输，复制前需二次确认；安装脚本只接受 HTTPS 基地址，非 HTTPS 会显式拒绝并非零退出（不降级）。
 - **采集器构建与产物**：`npm run build:agent` 固定下载并校验 Go 1.25.5，`CGO_ENABLED=0`，只产出 `linux-amd64`、`linux-arm64`、`install.sh`、`SHA256SUMS` 四个文件，写入 `public/agent/<version>/`，不提交 git；生产镜像只从构建阶段复制，不含 Go。版本化路径不可变，产物与清单可经根路径或 `/deck/api/host/agent/<version>/...` 公开下载，清单使用标准 `sha256sum` 格式。
-- **安装与卸载**：`sh install.sh` 安装，`sh install.sh --uninstall` 卸载；重复安装幂等（升级＝用新版本命令重装），只保留一套调度。系统矩阵：Debian 12/13、Ubuntu LTS、CentOS 7+/Stream（systemd timer/service）；OpenWrt 优先 procd、不可用时 cron；群晖 DSM 7/6 使用 cron。仅 64 位 Linux（x86_64 → linux-amd64、aarch64 → linux-arm64），32 位 ARM 与非 Linux 明确拒绝；需要 `sha256sum` 或 `openssl` 之一；下载强制 HTTPS 并校验证书、禁止重定向，只支持 curl 或 GNU wget（busybox wget、uclient-fetch 能力不足时拒绝并提示安装 curl/GNU wget）；非 root 且无 sudo 时拒绝安装。
+- **安装与卸载**：`sh install.sh` 安装，`sh install.sh --uninstall` 卸载；重复安装幂等（升级＝用新版本命令重装），只保留一套调度。下载的 `.sh` 直接执行安装/卸载；离线包解压后脚本同目录存在 `SHA256SUMS` 与当前架构产物时自动走离线校验安装（不联网下载二进制），共享同一卸载逻辑。系统矩阵：Debian 12/13、Ubuntu LTS、CentOS 7+/Stream（systemd timer/service）；OpenWrt 优先 procd、不可用时 cron；群晖 DSM 7/6 使用 cron。仅 64 位 Linux（x86_64 → linux-amd64、aarch64 → linux-arm64），32 位 ARM 与非 Linux 明确拒绝；需要 `sha256sum` 或 `openssl` 之一（离线模式不需要 curl/wget）；在线下载强制 HTTPS 并校验证书、禁止重定向，只支持 curl 或 GNU wget（busybox wget、uclient-fetch 能力不足时拒绝并提示安装 curl/GNU wget）；非 root 且无 sudo 时拒绝安装。首次试报 401（token 已轮换/主机已删除）会清理本次安装并提示重新生成。
 - **默认行为**：采集器默认每 60 秒上报一次；默认 ICMP 目标 `223.5.5.5`，每周期 3 包、单包超时 1 秒、总预算 ≤5 秒；延迟探测需要 root 或 `CAP_NET_RAW`，权限不足时延迟/丢包显示「—」，其他指标照常上报。旧采集器缺少延迟/虚拟化字段时同样显示「—」，重装后恢复。
 - **上报端点**：`POST /api/host/report` 只接受 `Authorization: Bearer hk_...`，请求体 ≤32 KiB；同一 token 15 秒内只接受一次，时间戳重复/乱序返回 409。端点仅写该主机的采样与最后状态，不提供远程执行。
 

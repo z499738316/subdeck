@@ -7,7 +7,7 @@ export const TOOL_MARKER = 'subdeck-fixture-snapshot';
 export const MASKING_RULES_VERSION = '2026-12-03.1';
 export const SCAN_PATTERNS_VERSION = '2026-11-10.7';
 
-// 与 src/db.js 的 CREATE TABLE 一一对应（40 张业务表，排除 sqlite_*）。
+// 与 src/db.js 的 CREATE TABLE 一一对应（41 张业务表，排除 sqlite_*）。
 export const TABLE_NAMES = [
   'settings',
   'resources',
@@ -47,6 +47,7 @@ export const TABLE_NAMES = [
   'mcp_tool_cache',
   'hosts',
   'host_samples',
+  'host_install_links',
   'service_monitors',
   'service_heartbeats',
 ];
@@ -271,6 +272,11 @@ export const SENSITIVE_COLUMN_ACTIONS = {
   },
   host_samples: {
     ip: 'S',
+  },
+  host_install_links: {
+    id_hash: 'S',
+    token_hash: 'S',
+    base_url: 'S',
   },
   service_monitors: {
     name: 'M',

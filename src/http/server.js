@@ -21,7 +21,8 @@ function sendHealth(req, res) {
   res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ status: 'ok', version: VERSION }));
 }
 
-async function handleDeckRequest(req, res, deckPath, query, handleApi, statusPage) {
+async function handleDeckRequest(req, res, deckPath, query, handlers) {
+  const { handleApi, statusPage, hostInstallLink } = handlers;
   if (deckPath === '/api' || deckPath.startsWith('/api/')) {
     await handleApi(req, res, deckPath, query);
     return;
@@ -29,6 +30,11 @@ async function handleDeckRequest(req, res, deckPath, query, handleApi, statusPag
   // 公开服务状态页同样挂在部署前缀下；与根路径同一实现。
   if (deckPath === '/status-page' || deckPath.startsWith('/status-page/')) {
     await statusPage(req, res, deckPath, query);
+    return;
+  }
+  // 一次性安装短链接：/deck/i/<id> 与根路径 /i/<id> 共用兑换实现。
+  if (deckPath === '/i' || deckPath.startsWith('/i/')) {
+    await hostInstallLink(req, res, { pathname: deckPath });
     return;
   }
   if (req.method === 'GET' || req.method === 'HEAD') {
@@ -74,14 +80,11 @@ async function routeRequest(ctx, req, res, url) {
   // 1. 工作台固定在同源 /deck 下：登录页、面板静态文件与 API。
   if (isDeckPath(pathname)) {
     const deckPath = pathname === '/deck' ? '/index.html' : pathname.slice('/deck'.length);
-    await handleDeckRequest(
-      req,
-      res,
-      deckPath,
-      url.searchParams,
-      ctx.handleApi,
-      ctx.monitorStatusPage,
-    );
+    await handleDeckRequest(req, res, deckPath, url.searchParams, {
+      handleApi: ctx.handleApi,
+      statusPage: ctx.monitorStatusPage,
+      hostInstallLink: ctx.hostInstallLink,
+    });
     return;
   }
   // 2. AI 模型网关：公开地址，使用聚合自己的访问密钥；支持 POST / OPTIONS。
@@ -96,6 +99,11 @@ async function routeRequest(ctx, req, res, url) {
   // 2.6 服务监控公开状态页：默认关闭；关闭/错误 token 统一 404（no-store）。
   if (pathname === '/status-page' || pathname.startsWith('/status-page/')) {
     await ctx.monitorStatusPage(req, res, pathname, url.searchParams);
+    return;
+  }
+  // 2.7 一次性主机安装短链接：GET 兑换后即失效；HEAD/其他方法 405 不消耗。
+  if (pathname === '/i' || pathname.startsWith('/i/')) {
+    await ctx.hostInstallLink(req, res, { pathname });
     return;
   }
   // 3. 已发布的规则集 / TVBox 源 / 聚合订阅始终公开，带 token 的照常校验。

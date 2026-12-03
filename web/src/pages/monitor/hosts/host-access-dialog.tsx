@@ -9,11 +9,13 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { useMe } from '@/hooks/use-data';
 import { hostIsHttps } from './hosts-command';
 import { HostCommandBlock } from './host-command-block';
 import { HostHttpConfirmDialog } from './host-http-confirm-dialog';
 import { HostInstallDetails } from './host-install-details';
 import { HostPingDetails } from './host-ping-details';
+import { HostQuickAccessSection } from './host-quick-access';
 import { HostTokenPanel } from './host-token-panel';
 import {
   useHostAccessController,
@@ -22,7 +24,7 @@ import {
 } from './use-host-access-actions';
 
 const COMPAT_LINES = [
-  '先下载安装脚本并校验 SHA-256，再执行；不使用 curl | sh。',
+  '完整安装命令先下载安装脚本并校验 SHA-256，再执行；不使用 curl | sh。',
   '下载强制 HTTPS 并校验证书、禁止重定向；需要 curl 或 GNU wget（busybox wget/uclient-fetch 不支持，OpenWrt 请先安装 curl 或 GNU wget）。',
   '仅 64 位 Linux：x86_64 / aarch64；32 位 ARM 不支持。',
   '延迟探测默认目标 223.5.5.5；需 root/CAP_NET_RAW，无权限时延迟/丢包「—」，主指标照常上报。',
@@ -96,12 +98,14 @@ function HostAccessCommands({ controller }: { controller: HostAccessController }
 
 function HostAccessBody({
   host,
+  version,
   controller,
 }: {
   host: HostItem;
+  version: string;
   controller: HostAccessController;
 }) {
-  const { tokenActions, commandActions } = controller;
+  const { tokenActions, commandActions, quickActions } = controller;
   return (
     <DialogBody className="flex flex-col gap-4">
       {!hostIsHttps() ? (
@@ -110,9 +114,12 @@ function HostAccessBody({
           data-testid="host-http-warning"
           className="rounded-sm border border-warn/40 bg-warn-soft px-3 py-2 text-meta text-warn"
         >
-          当前连接不是 HTTPS：安装命令与完整 token 会以明文传输。建议改用 HTTPS；复制前需再次确认。
+          当前连接不是 HTTPS：安装命令与完整 token
+          会以明文传输；短命令与下载不可用；复制完整安装命令或 token 前需再次确认。
         </div>
       ) : null}
+      <HostQuickAccessSection https={hostIsHttps()} version={version} actions={quickActions} />
+      <h3 className="text-label font-semibold text-text-soft">完整安装命令</h3>
       <AccessSteps />
       <HostAccessCommands controller={controller} />
       <HostInstallDetails />
@@ -162,6 +169,8 @@ function HostAccessDialogInner({
   onClose: () => void;
 }) {
   const controller = useHostAccessController(host, onClose);
+  const me = useMe();
+  const version = typeof me.data?.version === 'string' ? me.data.version : '';
   const handleOpenChange = (next: boolean) => {
     if (!next) controller.close();
     onOpenChange(next);
@@ -173,10 +182,11 @@ function HostAccessDialogInner({
           <DialogHeader>
             <DialogTitle>接入信息</DialogTitle>
             <DialogDescription>
-              {host.name} · 安装命令包含主机 token，页面只显示脱敏值；用复制按钮获取完整命令。
+              {host.name} · 安装命令与下载文件包含主机 token，token
+              只显示脱敏值；用复制按钮获取完整命令。
             </DialogDescription>
           </DialogHeader>
-          <HostAccessBody host={host} controller={controller} />
+          <HostAccessBody host={host} version={version} controller={controller} />
           <DialogFooter>
             <Button variant="secondary" onClick={() => handleOpenChange(false)}>
               关闭

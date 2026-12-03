@@ -1,8 +1,32 @@
 import fs from 'node:fs';
 import { HttpError } from '../../errors.js';
+import { resolveClientIp } from '../../infra/client-ip.js';
 import { VERSION } from '../../infra/config.js';
 import { openAgentAsset } from './agent-assets.js';
-import { buildInstallCommands, normalizeInstallBase } from './install-command.js';
+import {
+  DEFAULT_PING_TARGET,
+  buildInstallCommands,
+  normalizeInstallBase,
+} from './install-command.js';
+import {
+  INSTALL_LINK_TTL_MS,
+  createInstallLinkRow,
+  installLinkIdFromPath,
+  redeemInstallLink,
+} from './install-link.js';
+import {
+  attachmentHeader,
+  buildInstallBootstrap,
+  buildStandaloneAgentScript,
+  normalizeAccessBase,
+  safeHostFileBase,
+} from './install-script.js';
+import { createOfflinePackageStream, prepareOfflinePackage } from './offline-package.js';
+import {
+  installLinkLimiter,
+  offlinePackageLimiter,
+  scriptDownloadLimiter,
+} from './rate-limiter.js';
 import { processHostReport } from './report.js';
 import {
   deleteHostRow,
@@ -15,7 +39,7 @@ import {
   toHostItem,
   updateHostRow,
 } from './store.js';
-import { generateHostToken, protectHostToken, revealHostToken } from './token.js';
+import { generateHostToken, hashHostToken, protectHostToken, revealHostToken } from './token.js';
 import { normalizeHostCreate, normalizeHostUpdate } from './validation.js';
 
 /*
@@ -214,6 +238,164 @@ function createHostInstallHandlers({ sendJson, readJson, audit }) {
   return { handleHostInstallCommand };
 }
 
+function rateLimited(limiter, req, res, sendText) {
+  const limited = limiter.consume(resolveClientIp(req));
+  if (limited.allowed) return false;
+  sendText(res, 429, '请求过于频繁，请稍后重试', {
+    'Retry-After': String(limited.retryAfterSec),
+  });
+  return true;
+}
+
+function rateLimitedJson(limiter, req, res, sendJson) {
+  const limited = limiter.consume(resolveClientIp(req));
+  if (limited.allowed) return false;
+  sendJson(
+    res,
+    429,
+    { error: { message: '请求过于频繁，请稍后重试' } },
+    { 'Retry-After': String(limited.retryAfterSec) },
+  );
+  return true;
+}
+
+function readAccessBase(req) {
+  const raw = req?.headers?.['x-subdeck-base'];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return typeof value === 'string' ? value : '';
+}
+
+function loadInstallScriptText() {
+  const asset = openAgentAsset(VERSION, 'install.sh');
+  if (!asset) throw new HttpError(503, '采集器安装脚本不可用，请确认产物已构建');
+  try {
+    return fs.readFileSync(asset.filePath, 'utf8');
+  } catch {
+    throw new HttpError(503, '采集器安装脚本不可用，请确认产物已构建');
+  }
+}
+
+function binaryPathOr503(name) {
+  const asset = openAgentAsset(VERSION, name);
+  if (!asset) throw new HttpError(503, `采集器产物 ${name} 不可用，请确认产物已构建`);
+  return asset.filePath;
+}
+
+function generatedScriptFor(row, base) {
+  return buildStandaloneAgentScript({
+    base,
+    token: revealTokenOr503(row),
+    version: VERSION,
+    pingTarget: DEFAULT_PING_TARGET,
+    installScript: loadInstallScriptText(),
+  });
+}
+
+function createHostInstallLinkCreateHandlers({ sendJson, readJson, audit }) {
+  async function handleCreateHostInstallLink(req, res, { params }) {
+    const row = requireHostRow(params);
+    const body = await readJson(req);
+    const base = normalizeAccessBase(body?.base);
+    const token = revealTokenOr503(row);
+    const { id, expiresAtMs } = createInstallLinkRow({
+      hostId: row.id,
+      tokenHash: hashHostToken(token),
+      baseUrl: base,
+    });
+    const url = `${base}/i/${id}`;
+    auditHostEvent(req, audit, 'host.install_link', row, {
+      version: VERSION,
+      ttlSeconds: Math.round(INSTALL_LINK_TTL_MS / 1000),
+    });
+    sendJson(res, 200, {
+      url,
+      expiresAt: new Date(expiresAtMs).toISOString(),
+      sudo: `curl -fsSL '${url}' | sudo bash`,
+      root: `curl -fsSL '${url}' | bash`,
+      version: VERSION,
+    });
+  }
+  return { handleCreateHostInstallLink };
+}
+
+function createHostInstallLinkRedeemHandlers({ sendText }) {
+  function handleHostInstallLink(req, res, { pathname } = {}) {
+    if (req.method !== 'GET') {
+      res.setHeader('Allow', 'GET');
+      sendText(res, 405, 'Method Not Allowed');
+      return;
+    }
+    if (rateLimited(installLinkLimiter, req, res, sendText)) return;
+    const id = installLinkIdFromPath(pathname);
+    const redeemed = id ? redeemInstallLink(id) : null;
+    if (!redeemed) {
+      sendText(res, 404, 'Not Found');
+      return;
+    }
+    let script;
+    try {
+      script = buildInstallBootstrap({
+        base: normalizeAccessBase(redeemed.baseUrl),
+        token: revealTokenOr503(requireHostRow([redeemed.hostId])),
+        version: VERSION,
+        pingTarget: DEFAULT_PING_TARGET,
+      });
+    } catch {
+      sendText(res, 404, 'Not Found');
+      return;
+    }
+    sendText(res, 200, script, { 'Content-Type': 'text/x-shellscript; charset=utf-8' });
+  }
+  return { handleHostInstallLink };
+}
+
+function createHostInstallScriptHandlers({ sendJson, audit }) {
+  function handleDownloadHostInstallScript(req, res, { params }) {
+    if (rateLimitedJson(scriptDownloadLimiter, req, res, sendJson)) return;
+    const row = requireHostRow(params);
+    const content = generatedScriptFor(row, normalizeAccessBase(readAccessBase(req)));
+    const filename = `subdeck-agent-${safeHostFileBase(row)}.sh`;
+    auditHostEvent(req, audit, 'host.install_script', row, { version: VERSION });
+    res.writeHead(200, {
+      'Content-Type': 'text/x-shellscript; charset=utf-8',
+      'Content-Disposition': attachmentHeader(filename),
+      'Content-Length': Buffer.byteLength(content),
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(content);
+  }
+  return { handleDownloadHostInstallScript };
+}
+
+function createHostOfflinePackageHandlers({ sendJson, audit }) {
+  async function handleDownloadHostOfflinePackage(req, res, { params }) {
+    if (rateLimitedJson(offlinePackageLimiter, req, res, sendJson)) return;
+    const row = requireHostRow(params);
+    const installScript = generatedScriptFor(row, normalizeAccessBase(readAccessBase(req)));
+    const entries = await prepareOfflinePackage({
+      installScript,
+      binaryPaths: {
+        'linux-amd64': binaryPathOr503('linux-amd64'),
+        'linux-arm64': binaryPathOr503('linux-arm64'),
+      },
+    });
+    const filename = `subdeck-agent-${safeHostFileBase(row)}-${VERSION}.tar.gz`;
+    auditHostEvent(req, audit, 'host.offline_package', row, { version: VERSION });
+    const stream = createOfflinePackageStream(entries);
+    res.writeHead(200, {
+      'Content-Type': 'application/gzip',
+      'Content-Disposition': attachmentHeader(filename),
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    stream.on('error', () => res.destroy());
+    res.on('close', () => stream.destroy());
+    stream.pipe(res);
+  }
+  return { handleDownloadHostOfflinePackage };
+}
+
 function createHostReportHandlers({ sendJson, sendError, readJson }) {
   async function handleHostReport(req, res) {
     const result = await processHostReport(req, readJson);
@@ -283,6 +465,10 @@ export function createHostsHandlers(deps) {
     ...createHostUpdateHandlers(deps),
     ...createHostRotateHandlers(deps),
     ...createHostInstallHandlers(deps),
+    ...createHostInstallLinkCreateHandlers(deps),
+    ...createHostInstallLinkRedeemHandlers(deps),
+    ...createHostInstallScriptHandlers(deps),
+    ...createHostOfflinePackageHandlers(deps),
     ...createHostReportHandlers(deps),
     ...createHostAssetHandlers(deps),
   };

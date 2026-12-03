@@ -22,6 +22,8 @@ const BASE_PATTERN = /^https?:\/\/[^\s"'`<>\\?#]+$/;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
 const INSTALL_BASE_FORBIDDEN = /["'`<>\\\s]/;
 const INSTALL_BASE_PATH = /^[A-Za-z0-9._~%/@+-]*$/;
+export const DEFAULT_PING_TARGET = '223.5.5.5';
+const PING_TARGET_PATTERN = /^[A-Za-z0-9.:-]{1,255}$/;
 
 /**
  * 安装命令基地址：由管理员显式提交，服务端只做语法与 shell 安全校验，
@@ -90,21 +92,32 @@ const VERIFY_SCRIPT = [
   "else echo '缺少 sha256sum 或 openssl，无法校验安装脚本，中止' >&2; false; fi; }",
 ].join(' ');
 
-function assertSafeBase(base) {
+export function assertSafeBase(base) {
   if (typeof base !== 'string' || !BASE_PATTERN.test(base) || base.includes('..')) {
     throw new HttpError(400, '基地址不合法');
   }
 }
 
-function assertSafeVersion(version) {
+export function assertSafeVersion(version) {
   if (!isAgentVersion(version)) {
     throw new HttpError(500, '采集器版本号不合法');
   }
 }
 
-function assertSafeToken(token) {
+export function assertSafeToken(token) {
   if (typeof token !== 'string' || !HOST_TOKEN_PATTERN.test(token)) {
     throw new HttpError(500, '主机凭据不可用，请轮换后重试');
+  }
+}
+
+export function assertSafePingTarget(pingTarget) {
+  if (
+    typeof pingTarget !== 'string' ||
+    !PING_TARGET_PATTERN.test(pingTarget) ||
+    pingTarget.startsWith('-') ||
+    pingTarget.includes('://')
+  ) {
+    throw new HttpError(400, '探测目标不合法');
   }
 }
 
@@ -124,11 +137,13 @@ function finish(prefix, execution) {
   return `${prefix}${execution})`;
 }
 
-export function buildInstallCommands({ base, token, version = VERSION }) {
+export function buildInstallCommands({ base, token, version = VERSION, pingTarget = null }) {
   assertSafeBase(base);
   assertSafeVersion(version);
   assertSafeToken(token);
-  const envPrefix = `SUBDECK_AGENT_BASE_URL='${base}' SUBDECK_AGENT_VERSION='${version}'`;
+  if (pingTarget !== null) assertSafePingTarget(pingTarget);
+  const pingEnv = pingTarget === null ? '' : ` SUBDECK_AGENT_PING_TARGET='${pingTarget}'`;
+  const envPrefix = `SUBDECK_AGENT_BASE_URL='${base}'${pingEnv} SUBDECK_AGENT_VERSION='${version}'`;
   const prefix = commandPrefix(base, version);
   const root = finish(prefix, `printf '%s' '${token}' | ${envPrefix} sh "$d/install.sh" `);
   // sudo 形态同样经 stdin 传 token；sh -c 通过位置参数执行临时脚本（不要求 +x）。

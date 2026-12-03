@@ -78,6 +78,20 @@ export interface HostInstallCommand {
   version: string;
 }
 
+/** 一次性短命令：链接不含 token，sudo/root 为可直接复制的完整命令文本。 */
+export interface HostInstallLink {
+  url: string;
+  expiresAt: string;
+  sudo: string;
+  root: string;
+  version: string;
+}
+
+export interface HostFileDownload {
+  blob: Blob;
+  filename: string;
+}
+
 export type MonitorType = 'http' | 'tcp' | 'ping';
 export type MonitorStatus = 'pending' | 'up' | 'down' | 'paused' | 'unsupported';
 

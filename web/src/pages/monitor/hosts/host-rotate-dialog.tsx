@@ -33,7 +33,8 @@ export function HostRotateDialog({
           <AlertDialogTitle>轮换 token</AlertDialogTitle>
           <AlertDialogDescription>
             主机 {host?.name ?? '—'}。旧 token
-            立即失效；安装过采集器的主机需重新执行安装命令，未重装前约 2 分钟内转为离线。
+            立即失效；一次性短命令、安装脚本与离线包同时失效；安装过采集器的主机需重新执行安装命令，未重装前约
+            2 分钟内转为离线。
           </AlertDialogDescription>
         </div>
         <p className="text-meta text-dim">

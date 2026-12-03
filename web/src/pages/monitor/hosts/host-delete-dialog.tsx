@@ -114,7 +114,7 @@ export function HostDeleteDialog({
           <AlertDialogTitle>删除主机</AlertDialogTitle>
           <AlertDialogDescription>
             主机 {host?.name ?? '—'}。将删除
-            token、历史采样与曲线，无法恢复；远端采集器需先执行卸载命令（接入信息中可复制）。
+            token、历史采样与曲线，无法恢复；一次性短命令、安装脚本与离线包同时失效；远端采集器需先执行卸载命令（接入信息中可复制）。
           </AlertDialogDescription>
         </div>
         <DeleteNameField

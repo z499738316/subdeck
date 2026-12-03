@@ -92,6 +92,45 @@ function handleUnauthorized(status: number, options: RequestOptions): void {
   unauthorizedHandler?.();
 }
 
+export function filenameFromDisposition(value: string): string {
+  const extended = /filename\*=UTF-8''([^;]+)/i.exec(value);
+  if (extended) {
+    try {
+      return decodeURIComponent(extended[1].trim());
+    } catch {
+      /* 非法编码时退回 filename */
+    }
+  }
+  const plain = /filename="?([^";]+)"?/i.exec(value);
+  return plain ? plain[1].trim() : '';
+}
+
+/**
+ * 下载附件（管理员会话）：返回 blob 与服务端安全文件名；错误与 request 同一口径。
+ * 用于安装脚本/离线包等不能整包进 JSON 的响应。
+ */
+export async function requestFile(
+  path: string,
+  options: RequestOptions = {},
+  fallbackName = 'download.bin',
+): Promise<{ blob: Blob; filename: string }> {
+  const url = path.startsWith('/api/') ? `${API_BASE}${path.slice(4)}` : path;
+  const response = await send(url, options);
+  if (!response.ok) {
+    const data = await readBody(response);
+    handleUnauthorized(response.status, options);
+    throw new ApiError(
+      errorMessage(data, response.status),
+      response.status,
+      data,
+      retryAfter(response, data),
+    );
+  }
+  const filename =
+    filenameFromDisposition(response.headers.get('content-disposition') || '') || fallbackName;
+  return { blob: await response.blob(), filename };
+}
+
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const url = path.startsWith('/api/') ? `${API_BASE}${path.slice(4)}` : path;
   const response = await send(url, options);

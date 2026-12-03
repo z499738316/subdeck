@@ -1,0 +1,95 @@
+import { HttpError } from '../../errors.js';
+import { VERSION } from '../../infra/config.js';
+import {
+  assertSafeBase,
+  assertSafePingTarget,
+  assertSafeToken,
+  assertSafeVersion,
+  buildInstallCommands,
+  normalizeInstallBase,
+} from './install-command.js';
+
+/*
+ * 接入信息三种新方式的脚本文本生成（2.8.1）。
+ *
+ * - 短链接兑换：返回现有在线安装命令的 root 形态（先 HTTPS 下载 install.sh 与
+ *   SHA256SUMS，校验后执行；token 走 stdin），额外带上探测目标；
+ * - 下载的 .sh / 离线包 install.sh：版本化 install.sh 前加一段内联变量头，token、
+ *   基地址、版本与探测目标成为同进程 shell 变量（不进入 argv）；单文件 .sh 支持
+ *   `--uninstall` 本地卸载（离线包内的 install.sh 同源）；
+ * - 只接受 https、根路径或 /deck 部署前缀的基地址：服务端只接受这两种路由形态。
+ */
+
+const SAFE_FILE_CHARS = /[^A-Za-z0-9._-]/g;
+const DEPLOY_PREFIXES = new Set(['', '/deck']);
+
+/** 一次性链接/下载接口的基地址：https + 根或 /deck，拒绝其他路径前缀。 */
+export function normalizeAccessBase(raw) {
+  const base = normalizeInstallBase(raw);
+  if (!base.startsWith('https://')) {
+    throw new HttpError(400, '该接入方式只支持 HTTPS 基地址');
+  }
+  const prefix = base.slice('https://'.length).replace(/^[^/]*/, '');
+  if (!DEPLOY_PREFIXES.has(prefix)) {
+    throw new HttpError(400, '基地址只能是站点根路径或 /deck 前缀');
+  }
+  return base;
+}
+
+/** 安全文件名主体：只保留 [A-Za-z0-9._-]，无效字符替换为 -；无字母数字时回退 host-<id>。 */
+export function safeHostFileBase(host) {
+  const raw = typeof host?.name === 'string' ? host.name : '';
+  const replaced = raw.replace(SAFE_FILE_CHARS, '-').replace(/^[.-]+|[.-]+$/g, '');
+  if (!/[A-Za-z0-9]/.test(replaced)) return `host-${Number(host?.id) || 0}`;
+  return replaced.slice(0, 64);
+}
+
+export function attachmentHeader(filename) {
+  return `attachment; filename="${filename}"`;
+}
+
+/** POSIX 单引号转义；输入已由调用方校验，这里只做纵深防御。 */
+function quote(value) {
+  return `'${String(value).replace(/'/g, `'\\''`)}'`;
+}
+
+function stripShebang(script) {
+  const text = String(script);
+  return text.startsWith('#!') ? text.slice(text.indexOf('\n') + 1) : text;
+}
+
+/** 一次性链接兑换响应体：root 形态在线安装命令，token 内嵌。 */
+export function buildInstallBootstrap({ base, token, version = VERSION, pingTarget }) {
+  return `${buildInstallCommands({ base, token, version, pingTarget }).root}\n`;
+}
+
+/**
+ * 单文件 .sh / 离线包 install.sh：内联变量头 + 版本化 install.sh 正文。
+ * 变量不 export，避免进入子进程环境；非 root 重执行由 install.sh 用 stdin 传 token。
+ */
+export function buildStandaloneAgentScript({
+  base,
+  token,
+  version = VERSION,
+  pingTarget,
+  installScript,
+}) {
+  if (typeof installScript !== 'string' || !installScript.includes('run_install')) {
+    throw new HttpError(503, '采集器安装脚本不可用，请确认产物已构建');
+  }
+  assertSafeBase(base);
+  assertSafeVersion(version);
+  assertSafeToken(token);
+  assertSafePingTarget(pingTarget);
+  const header = [
+    '#!/bin/sh',
+    '# Sub-Deck host agent installer (generated; contains host token, delete after use)',
+    `SUBDECK_AGENT_BASE_URL=${quote(base)}`,
+    `SUBDECK_AGENT_VERSION=${quote(version)}`,
+    `SUBDECK_AGENT_PING_TARGET=${quote(pingTarget)}`,
+    `SUBDECK_AGENT_TOKEN=${quote(token)}`,
+    'SUBDECK_AGENT_GENERATED=1',
+    '',
+  ].join('\n');
+  return `${header}${stripShebang(installScript)}`;
+}

@@ -169,6 +169,7 @@ export function createApp() {
     handleAiGateway,
     handleMcpEndpoint,
     monitorStatusPage,
+    hostInstallLink: domainHandlers.hostsHandlers.handleHostInstallLink,
     subscriptionsPublicRoutes: domainHandlers.subscriptionsPublicRoutes,
   });
 

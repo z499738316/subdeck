@@ -18,6 +18,7 @@ import {
 import { maskFamilyService, maskFamilyServiceCheck } from './mask-family.mjs';
 import {
   maskHost,
+  maskHostInstallLink,
   maskHostSample,
   maskServiceHeartbeat,
   maskServiceMonitor,
@@ -83,6 +84,7 @@ export const MASKERS = {
   family_service_checks: maskFamilyServiceCheck,
   hosts: maskHost,
   host_samples: maskHostSample,
+  host_install_links: maskHostInstallLink,
   service_monitors: maskServiceMonitor,
   service_heartbeats: maskServiceHeartbeat,
   access_logs: maskAccessLog,

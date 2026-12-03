@@ -11,6 +11,7 @@ import {
   maskHostCommands,
   type MaskedHostCommands,
 } from './hosts-command';
+import { useHostQuickAccess, type HostQuickActions } from './use-host-quick-access';
 
 export type HostCommandKind = 'root' | 'sudo' | 'uninstall';
 
@@ -319,13 +320,14 @@ export interface HostAccessController {
   confirm: { label: string; run: () => void } | null;
   tokenActions: HostTokenActions;
   commandActions: HostCommandActions;
+  quickActions: HostQuickActions;
   ensureHttps: HttpsGuard;
   setConfirmOpen: (open: boolean) => void;
   confirmCopy: () => void;
   close: () => void;
 }
 
-/** 接入信息控制器：HTTP 二次确认 + token/命令按需读取 + 关闭清空。 */
+/** 接入信息控制器：HTTP 二次确认 + token/命令按需读取 + 新接入方式 + 关闭清空。 */
 export function useHostAccessController(host: HostItem, onClose: () => void): HostAccessController {
   const [confirm, setConfirm] = useState<{ label: string; run: () => void } | null>(null);
   const ensureHttps = useCallback((label: string, run: () => void) => {
@@ -333,13 +335,15 @@ export function useHostAccessController(host: HostItem, onClose: () => void): Ho
   }, []);
   const tokenActions = useHostTokenActions(host, ensureHttps);
   const commandActions = useHostCommandActions(host, ensureHttps);
+  const quickActions = useHostQuickAccess(host);
 
   const close = useCallback(() => {
     tokenActions.reset();
     commandActions.reset();
+    quickActions.reset();
     setConfirm(null);
     onClose();
-  }, [commandActions, onClose, tokenActions]);
+  }, [commandActions, onClose, quickActions, tokenActions]);
 
   const confirmCopy = useCallback(() => {
     const action = confirm;
@@ -351,6 +355,7 @@ export function useHostAccessController(host: HostItem, onClose: () => void): Ho
     confirm,
     tokenActions,
     commandActions,
+    quickActions,
     ensureHttps,
     setConfirmOpen: (open: boolean) => {
       if (!open) setConfirm(null);

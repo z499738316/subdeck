@@ -320,6 +320,25 @@ export const MAIN_SCHEMA_RUNTIME_SQL = `
     ON host_samples(received_ms);
 
   /*
+   * 监控页 · 一次性安装短链接（2.8.1）。只保存链接 id 的 SHA-256、主机关联、
+   * 生成时的 token 哈希与 TTL/已用时间；不保存完整链接或 token 明文。同一主机
+   * 重新生成时删除旧行；轮换/删除主机通过 token_hash 不匹配或行删除失效。
+   */
+  CREATE TABLE IF NOT EXISTS host_install_links (
+    id_hash      TEXT PRIMARY KEY,
+    host_id      INTEGER NOT NULL,
+    token_hash   TEXT NOT NULL,
+    base_url     TEXT NOT NULL,
+    created_ms   INTEGER NOT NULL,
+    expires_ms   INTEGER NOT NULL,
+    used_ms      INTEGER,
+    FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE CASCADE
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_host_install_links_host
+    ON host_install_links(host_id);
+
+  /*
    * 监控页 · 服务可用性监控（2.8.0）。目标整体加密保存；target_summary_cipher
    * 也加密保存（TCP 摘要即完整目标），列表只解密摘要。心跳保留 30 天。
    * last_notified_status/last_notified_at 用于 60 秒通知冷却与补发。

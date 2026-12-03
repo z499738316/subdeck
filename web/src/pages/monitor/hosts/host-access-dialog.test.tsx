@@ -1,29 +1,66 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { ApiError } from '@/lib/errors';
 import { HostAccessDialog } from './host-access-dialog';
 import { makeHost } from './hosts-test-fixtures';
 
 const apiMocks = vi.hoisted(() => ({
   hostToken: vi.fn(),
   hostInstallCommand: vi.fn(),
+  createHostInstallLink: vi.fn(),
+  downloadHostInstallScript: vi.fn(),
+  downloadHostOfflinePackage: vi.fn(),
 }));
 
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
 vi.mock('@/lib/toast', () => ({
   toast: { success: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn() },
 }));
+vi.mock('@/hooks/use-data', () => ({
+  useMe: () => ({ data: { version: '2.8.1' } }),
+}));
 
 const FULL_TOKEN = `hk_${'A'.repeat(32)}`;
 const ROOT_COMMAND = `printf '%s' '${FULL_TOKEN}' | sh install.sh`;
 const SUDO_COMMAND = `printf '%s' '${FULL_TOKEN}' | sudo sh install.sh`;
 const UNINSTALL_COMMAND = `sh install.sh --uninstall`;
+const LINK_ID = `i${'B'.repeat(31)}`;
+const SHORT_URL = `https://panel.example.com/deck/i/${LINK_ID}`;
+const SHORT_SUDO = `curl -fsSL '${SHORT_URL}' | sudo bash`;
+const SHORT_ROOT = `curl -fsSL '${SHORT_URL}' | bash`;
+
+const originalLocation = window.location;
 
 function mockClipboard(writeText: ReturnType<typeof vi.fn>) {
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
     value: { writeText },
   });
+}
+
+function setLocation(https: boolean) {
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    value: https
+      ? {
+          origin: 'https://panel.example.com',
+          pathname: '/deck/monitor/hosts',
+          protocol: 'https:',
+        }
+      : originalLocation,
+  });
+}
+
+function makeLink(overrides: Record<string, unknown> = {}) {
+  return {
+    url: SHORT_URL,
+    expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+    sudo: SHORT_SUDO,
+    root: SHORT_ROOT,
+    version: '2.8.1',
+    ...overrides,
+  };
 }
 
 function renderDialog() {
@@ -46,6 +83,17 @@ function renderDialog() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  setLocation(false);
+  Object.defineProperty(URL, 'createObjectURL', {
+    configurable: true,
+    value: vi.fn(() => 'blob:subdeck'),
+  });
+  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 it('默认脱敏且不请求完整 token/命令', () => {
@@ -56,6 +104,22 @@ it('默认脱敏且不请求完整 token/命令', () => {
   expect(screen.getByTestId('host-command-install-root')).not.toHaveTextContent(FULL_TOKEN);
 });
 
+it('非 HTTPS：三个新入口禁用并显示原因，长命令仍需二次确认', async () => {
+  const user = userEvent.setup();
+  renderDialog();
+  expect(screen.getByTestId('host-quick-access')).toBeInTheDocument();
+  for (const testId of ['host-short-action', 'host-script-action', 'host-bundle-action']) {
+    const button = screen.getByTestId(testId);
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('data-disabled-reason', 'https');
+  }
+  expect(screen.getByTestId('host-quick-http-note')).toBeInTheDocument();
+  expect(screen.queryByTestId('host-quick-invalidations')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '复制安装命令（root）' }));
+  expect(screen.getByTestId('dialog-host-http-confirm')).toBeInTheDocument();
+  expect(apiMocks.hostInstallCommand).not.toHaveBeenCalled();
+});
+
 it('查看 token 后隐藏即清除', async () => {
   const user = userEvent.setup();
   renderDialog();
@@ -64,6 +128,99 @@ it('查看 token 后隐藏即清除', async () => {
   expect(input).toHaveValue(FULL_TOKEN);
   await user.click(screen.getByRole('button', { name: '隐藏 token' }));
   expect(screen.queryByTestId('host-token-value')).not.toBeInTheDocument();
+});
+
+it('HTTPS：生成短命令、展示有效期并复制 sudo 命令', async () => {
+  const user = userEvent.setup();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  mockClipboard(writeText);
+  setLocation(true);
+  apiMocks.createHostInstallLink.mockResolvedValue(makeLink());
+  renderDialog();
+  expect(screen.getByTestId('host-quick-invalidations')).toBeInTheDocument();
+  await user.click(screen.getByTestId('host-short-action'));
+  expect(apiMocks.createHostInstallLink).toHaveBeenCalledWith(1, 'https://panel.example.com/deck');
+  const panel = await screen.findByTestId('host-short-panel');
+  expect(panel).toHaveAttribute('data-state', 'ready');
+  expect(screen.getByTestId('host-short-validity')).toHaveTextContent(
+    '30 分钟内有效 · 仅可使用一次',
+  );
+  expect(screen.getByTestId('host-command-short-sudo')).toHaveTextContent(SHORT_URL);
+  expect(screen.getByTestId('host-command-short-root')).toHaveTextContent(SHORT_ROOT);
+  expect(document.querySelector(`a[href="${SHORT_URL}"]`)).toBeNull();
+  expect(JSON.stringify({ ...localStorage })).not.toContain(SHORT_URL);
+  expect(JSON.stringify({ ...sessionStorage })).not.toContain(SHORT_URL);
+  expect(JSON.stringify({ ...localStorage })).not.toContain(FULL_TOKEN);
+  expect(JSON.stringify({ ...sessionStorage })).not.toContain(FULL_TOKEN);
+  await user.click(screen.getByRole('button', { name: '复制短命令（sudo）' }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(SHORT_SUDO));
+  expect(screen.getByTestId('host-short-action')).toHaveTextContent('重新生成');
+});
+
+it('重新生成立即移除旧命令；接口失败显示可读错误', async () => {
+  const user = userEvent.setup();
+  setLocation(true);
+  apiMocks.createHostInstallLink
+    .mockResolvedValueOnce(makeLink())
+    .mockRejectedValueOnce(new ApiError('rate', 429, null, 7))
+    .mockResolvedValueOnce(makeLink({ url: `https://panel.example.com/i/${'C'.repeat(32)}` }));
+  renderDialog();
+  await user.click(screen.getByTestId('host-short-action'));
+  await screen.findByTestId('host-short-panel');
+  await user.click(screen.getByTestId('host-short-action'));
+  expect(screen.queryByTestId('host-command-short-sudo')).not.toBeInTheDocument();
+  expect(await screen.findByTestId('host-short-error')).toHaveTextContent(
+    '短命令生成失败：请求过于频繁，请 7 秒后重试。',
+  );
+  await user.click(screen.getByTestId('host-short-action'));
+  expect(await screen.findByTestId('host-short-panel')).toHaveAttribute('data-state', 'ready');
+});
+
+it('短命令到期后显示过期态并移除命令', async () => {
+  const user = userEvent.setup();
+  setLocation(true);
+  apiMocks.createHostInstallLink.mockResolvedValue(
+    makeLink({ expiresAt: new Date(Date.now() - 1000).toISOString() }),
+  );
+  renderDialog();
+  await user.click(screen.getByTestId('host-short-action'));
+  expect(await screen.findByTestId('host-short-expired')).toHaveTextContent(
+    '短命令过期（30 分钟）',
+  );
+  expect(screen.queryByTestId('host-command-short-sudo')).not.toBeInTheDocument();
+});
+
+it('下载安装脚本：显示服务端文件名并触发保存', async () => {
+  const user = userEvent.setup();
+  setLocation(true);
+  apiMocks.downloadHostInstallScript.mockResolvedValue({
+    blob: new Blob(['#!/bin/sh\n']),
+    filename: 'subdeck-agent-debian-lab.sh',
+  });
+  renderDialog();
+  await user.click(screen.getByTestId('host-script-action'));
+  expect(apiMocks.downloadHostInstallScript).toHaveBeenCalledWith(
+    1,
+    'https://panel.example.com/deck',
+    expect.any(AbortSignal),
+  );
+  expect(await screen.findByTestId('host-script-status')).toHaveTextContent(
+    '下载完成：subdeck-agent-debian-lab.sh',
+  );
+  expect(URL.createObjectURL).toHaveBeenCalled();
+});
+
+it('下载离线包：429 显示等待秒数，按钮恢复', async () => {
+  const user = userEvent.setup();
+  setLocation(true);
+  apiMocks.downloadHostOfflinePackage.mockRejectedValue(new ApiError('rate', 429, null, 5));
+  renderDialog();
+  await user.click(screen.getByTestId('host-bundle-action'));
+  expect(await screen.findByTestId('host-bundle-error')).toHaveTextContent(
+    '下载失败：请求过于频繁，请 5 秒后重试。',
+  );
+  expect(screen.getByTestId('host-bundle-action')).toBeEnabled();
+  expect(URL.createObjectURL).not.toHaveBeenCalled();
 });
 
 it('非 HTTPS：复制安装命令先二次确认，取消不读取命令', async () => {

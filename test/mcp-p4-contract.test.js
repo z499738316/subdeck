@@ -174,12 +174,14 @@ const CONTENT_CACHE_ROUTE = [
   'true',
   'aggregatesHandlers.handleClearAggregateContentCache',
 ];
+// 2.8.1 主机接入新方式三条管理端路由继续追加在表尾（#169–#171）。
+const HOST_ACCESS_ROUTE_INDEXES = [169, 170, 171];
 
-test('注册表 169 条、MCP 39 条连续位于第 10–48 位且与基线逐条一致', () => {
+test('注册表 172 条、MCP 39 条连续位于第 10–48 位且与基线逐条一致', () => {
   const base = parseRoutes(gitShow('server.js'));
   const current = registeredRouteTuples();
   assert.equal(base.length, 152);
-  assert.equal(current.length, 169);
+  assert.equal(current.length, 172);
   // 历史版本 2.5.0 在 MCP server 块 #21 插入试调用路由；移除后应与基线逐条一致。
   assert.deepEqual(current[INSERTED_ROUTE_INDEX], INSERTED_ROUTE);
   assert.deepEqual(current[APPENDED_ROUTE_INDEX], APPENDED_ROUTE);
@@ -194,6 +196,7 @@ test('注册表 169 条、MCP 39 条连续位于第 10–48 位且与基线逐�
         index !== KEY_TEST_ROUTE_INDEX &&
         index !== FETCH_ROUTE_INDEX &&
         index !== CONTENT_CACHE_ROUTE_INDEX &&
+        !HOST_ACCESS_ROUTE_INDEXES.includes(index) &&
         !(index >= 48 && index <= 76),
     ),
     base.filter(

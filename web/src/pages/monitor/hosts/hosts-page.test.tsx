@@ -13,6 +13,10 @@ const apiMocks = vi.hoisted(() => ({
   rotateHostToken: vi.fn(),
   hostToken: vi.fn(),
   hostInstallCommand: vi.fn(),
+  me: vi.fn(),
+  createHostInstallLink: vi.fn(),
+  downloadHostInstallScript: vi.fn(),
+  downloadHostOfflinePackage: vi.fn(),
 }));
 
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
@@ -37,6 +41,7 @@ function renderTab(route = '/monitor/hosts') {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  apiMocks.me.mockResolvedValue({ authenticated: true, version: '2.8.1' });
 });
 
 it('空数据：汇总 0/—、空态面板无创建按钮、工具条创建可用', async () => {

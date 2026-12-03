@@ -504,6 +504,15 @@ export const EXPECTED_COLUMNS = {
     'uptime_seconds',
     'ip',
   ],
+  host_install_links: [
+    'id_hash',
+    'host_id',
+    'token_hash',
+    'base_url',
+    'created_ms',
+    'expires_ms',
+    'used_ms',
+  ],
   service_monitors: [
     'id',
     'name',
