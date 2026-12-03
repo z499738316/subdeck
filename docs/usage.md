@@ -149,6 +149,7 @@ npm start
 | `PORT` | `8787` | 单一入口端口（登录页、工作台与代理订阅管理共用） |
 | `HOST` | `0.0.0.0` | 监听地址 |
 | `DATA_DIR` | 项目下的 `data/` | 数据目录（Docker 中为 `/data`） |
+| `HOST_AGENT_ASSET_DIR` | 空 | 额外的采集器产物只读目录，用于按 `<version>/` 子目录保留旧版本产物（如 `/data/agent-assets`）；查找顺序为先 `public/agent/<version>` 再该目录，仅接受 `install.sh`、`SHA256SUMS`、`linux-amd64`、`linux-arm64`。生产建议把两版四件放入挂载目录并只读挂载 |
 | `ADMIN_PASSWORD` | 空 | 设置后每次启动同步管理员密码；为空则沿用数据库中的密码 |
 | `SUBSTORE_EMBEDDED` | `true` | 是否在容器内启动 Sub-Store 转换核心；设为 `false` 时使用 `SUBSTORE_API_URL` |
 | `SUBSTORE_EMBED_PORT` | `3100` | 内置转换核心的回环端口，只监听 `127.0.0.1` |
@@ -888,13 +889,14 @@ GET /api/resources/validation
 - **状态与指标**：以服务端最近一次接收时间判定在线（2 分钟内）、离线（超过 2 分钟）或待接入（从未上报）；离线保留最后指标并标记数据陈旧。卡片展示 CPU/内存/磁盘/负载、网络上下行与最近 60 分钟曲线、运行时长、系统/架构/虚拟化、IP 与最近上报；延迟/丢包来自采集器每周期的 3 个 ICMP echo，缺失时显示「—」，不按 0 处理。
 - **接入信息**：每台主机有独立 `hk_` token；列表只显示掩码，完整 token 只在「接入信息」查看/复制时返回。对话框提供 root 与 sudo 两条安装命令（先下载 `install.sh` 与 `SHA256SUMS`，校验通过再执行，不使用 `curl | sh`）、卸载命令与产物下载路径；token 通过标准输入传给安装脚本，不进入 argv。
 - **更短的接入方式**：接入信息顶部另有三种方式（均只在 HTTPS 管理页可用；长命令继续保留）：
-  - **短命令**：生成 `https://<基地址>/i/<id>` 一次性链接（约 190 bit 随机 id、只存哈希），30 分钟内有效、首次 GET 即消耗；同一主机重新生成会使旧链接立即失效。在目标主机执行 `curl -fsSL '<链接>' | sudo bash`（root 用 `| bash`）。链接是凭据，不要分享或在浏览器打开；安装失败需重新生成。
-  - **安装脚本**：下载 `subdeck-agent-<主机名>.sh`（含 token、基地址、版本与探测目标），在目标主机 `sudo bash <文件>` 安装、`sudo bash <文件> --uninstall` 卸载；安装时仍访问 Subdeck 下载产物，文件含 token，安装后删除并清理 shell 历史。
-  - **离线安装包**：下载 `subdeck-agent-<主机名>-<版本>.tar.gz`，恰好包含 `install.sh`、`linux-amd64`、`linux-arm64`、`SHA256SUMS`；解压后 `sudo sh install.sh`，按 `uname -m` 自动选架构，只读取包内产物与清单校验，不请求 Subdeck 产物下载端点（仍会向基地址上报）；适用于无法下载产物但能访问上报端点的主机。仅 64 位 Linux。
-  - 三种方式都随 token 轮换/主机删除失效；短链接路径需在反向代理与 CDN 关闭访问日志并禁止缓存（根路径与 `/deck` 前缀），否则不得启用该功能。下载接口按 IP 限流（短链接 30 次/分、`.sh` 20 次/分、离线包 5 次/分），响应均为 `no-store`。
+  - **短命令**：生成 `https://<基地址>/i/<id>` 一次性链接（约 190 bit 随机 id、只存哈希），30 分钟内有效、首次 GET 即消耗；同一主机重新生成会使旧链接立即失效。在目标主机执行 `curl -fsSL '<链接>' | sudo bash`（root 用 `| bash`）。链接是凭据，不要分享或在浏览器打开；关闭对话框不会撤销链接（界面不再显示，但链接在 30 分钟内仍可被兑换），安装失败需重新生成。
+  - **安装脚本**：下载 `subdeck-agent-<主机名>.sh`（含 token、基地址、版本与探测目标），在目标主机 `sudo bash <文件>` 安装、`sudo bash <文件> --uninstall` 卸载；安装时仍访问 Subdeck 下载产物。文件含 token，请保存到仅本人可读位置（如 `chmod 600`），安装后删除并清理 shell 历史。
+  - **离线安装包**：下载 `subdeck-agent-<主机名>-<版本>.tar.gz`，恰好包含 `install.sh`、`linux-amd64`、`linux-arm64`、`SHA256SUMS`；解压到仅本人或 root 可写的目录后 `sudo sh install.sh`，按 `uname -m` 自动选架构，只读取包内产物与清单校验，不请求 Subdeck 产物下载端点（仍会向基地址上报）；适用于无法下载产物但能访问上报端点的主机。仅 64 位 Linux。包内含 token，安装后删除包文件与解压目录中的 `install.sh`、清单与二进制。
+  - **离线模式边界**：只有离线包生成的 `install.sh` 首部带显式离线包标记时才读取同目录产物；在线 `.sh` 与公开 `install.sh` 始终从 Subdeck 下载，即使同目录存在 `SHA256SUMS` 或同名二进制也不会本地安装。临时传输文件不要放在 `/tmp` 或他人可写目录。
+  - 三种方式都随 token 轮换/主机删除失效；短链接路径需在反向代理与 CDN 关闭访问日志并禁止缓存（根路径与 `/deck` 前缀），否则不得启用该功能。下载接口按 IP 限流（短链接 30 次/分、`.sh` 20 次/分、离线包 5 次/分），响应均为 `no-store`。短链接表只存 id 哈希，已用/过期行由每小时清理任务删除，最长约 1 小时残留。
 - **token 与删除**：轮换后旧 token 立即失效；删除主机会同时删除其采样并使其 token 失效。非 HTTPS 访问时页面提示命令与 token 会明文传输，复制前需二次确认；安装脚本只接受 HTTPS 基地址，非 HTTPS 会显式拒绝并非零退出（不降级）。
-- **采集器构建与产物**：`npm run build:agent` 固定下载并校验 Go 1.25.5，`CGO_ENABLED=0`，只产出 `linux-amd64`、`linux-arm64`、`install.sh`、`SHA256SUMS` 四个文件，写入 `public/agent/<version>/`，不提交 git；生产镜像只从构建阶段复制，不含 Go。版本化路径不可变，产物与清单可经根路径或 `/deck/api/host/agent/<version>/...` 公开下载，清单使用标准 `sha256sum` 格式。
-- **安装与卸载**：`sh install.sh` 安装，`sh install.sh --uninstall` 卸载；重复安装幂等（升级＝用新版本命令重装），只保留一套调度。下载的 `.sh` 直接执行安装/卸载；离线包解压后脚本同目录存在 `SHA256SUMS` 与当前架构产物时自动走离线校验安装（不联网下载二进制），共享同一卸载逻辑。系统矩阵：Debian 12/13、Ubuntu LTS、CentOS 7+/Stream（systemd timer/service）；OpenWrt 优先 procd、不可用时 cron；群晖 DSM 7/6 使用 cron。仅 64 位 Linux（x86_64 → linux-amd64、aarch64 → linux-arm64），32 位 ARM 与非 Linux 明确拒绝；需要 `sha256sum` 或 `openssl` 之一（离线模式不需要 curl/wget）；在线下载强制 HTTPS 并校验证书、禁止重定向，只支持 curl 或 GNU wget（busybox wget、uclient-fetch 能力不足时拒绝并提示安装 curl/GNU wget）；非 root 且无 sudo 时拒绝安装。首次试报 401（token 已轮换/主机已删除）会清理本次安装并提示重新生成。
+- **采集器构建与产物**：`npm run build:agent` 固定下载并校验 Go 1.25.5，`CGO_ENABLED=0`，只产出 `linux-amd64`、`linux-arm64`、`install.sh`、`SHA256SUMS` 四个文件，写入 `public/agent/<version>/`，不提交 git；生产镜像只从构建阶段复制，不含 Go。版本化路径不可变，产物与清单可经根路径或 `/deck/api/host/agent/<version>/...` 公开下载，清单使用标准 `sha256sum` 格式。可选设置 `HOST_AGENT_ASSET_DIR` 指向只读目录（如 `/data/agent-assets`），按 `<version>/` 子目录保留旧版本四件产物；查找顺序为先 `public/agent` 再该目录，两处都没有返回 404，旧版本长命令与卸载命令因此仍可下载。
+- **安装与卸载**：`sh install.sh` 安装，`sh install.sh --uninstall` 卸载；重复安装幂等（升级＝用新版本命令重装），只保留一套调度。下载的 `.sh` 直接执行安装/卸载；离线包解压后执行包内 `install.sh`，其首部带显式离线包标记，只读取包内产物与清单校验（不联网下载二进制），在线 `.sh` 与公开 `install.sh` 始终从 Subdeck 下载；共享同一卸载逻辑。系统矩阵：Debian 12/13、Ubuntu LTS、CentOS 7+/Stream（systemd timer/service）；OpenWrt 优先 procd、不可用时 cron；群晖 DSM 7/6 使用 cron。仅 64 位 Linux（x86_64 → linux-amd64、aarch64 → linux-arm64），32 位 ARM 与非 Linux 明确拒绝；需要 `sha256sum` 或 `openssl` 之一（离线模式不需要 curl/wget）；在线下载强制 HTTPS 并校验证书、禁止重定向，只支持 curl 或 GNU wget（busybox wget、uclient-fetch 能力不足时拒绝并提示安装 curl/GNU wget）；非 root 且无 sudo 时拒绝安装。首次试报 401（token 已轮换/主机已删除）会清理本次安装并提示重新生成。
 - **默认行为**：采集器默认每 60 秒上报一次；默认 ICMP 目标 `223.5.5.5`，每周期 3 包、单包超时 1 秒、总预算 ≤5 秒；延迟探测需要 root 或 `CAP_NET_RAW`，权限不足时延迟/丢包显示「—」，其他指标照常上报。旧采集器缺少延迟/虚拟化字段时同样显示「—」，重装后恢复。
 - **上报端点**：`POST /api/host/report` 只接受 `Authorization: Bearer hk_...`，请求体 ≤32 KiB；同一 token 15 秒内只接受一次，时间戳重复/乱序返回 409。端点仅写该主机的采样与最后状态，不提供远程执行。
 
@@ -911,7 +913,7 @@ GET /api/resources/validation
 
 - 主机 token、服务目标/摘要、状态页 token 都加密保存；`secret.key` 缺失或与已保存密文不匹配时，列表摘要显示「无法解密」、查看完整目标/新建目标/状态页 token 写入返回 503（不静默改用新 key、不回显密文）。`subdeck.db` 与 `secret.key` 必须成对备份；主机采样只保留 24 小时，心跳保留 30 天。
 - 旧 `family_services` / `family_service_checks` 与 family settings 保留在库中，新代码不读写、不展示、不 DROP；如需清空须另行确认。
-- 反向代理需放行 `POST /api/host/report`、`GET/HEAD /api/host/agent/<version>/*` 与 `/status-page/<slug>`（根路径或 `/deck` 前缀按部署约定），并确认 `Authorization` 转发与请求体上限 ≥32 KiB。
+- 反向代理需放行 `POST /api/host/report`、`GET/HEAD /api/host/agent/<version>/*`、`GET /i/<id>`（根路径或 `/deck` 前缀）、`GET /api/hosts/<id>/install-script`、`GET /api/hosts/<id>/offline-package` 与 `/status-page/<slug>`，并确认 `Authorization` 与 `X-Subdeck-Base` 请求头透传、请求体上限 ≥32 KiB；`/i/` 关闭访问日志，两个下载接口与 `/i/` 关闭缓存/缓冲，详见「反向代理 → 主机接入短链接与下载接口」。
 
 ### 9. 设置、改密与通知（2.6.6）
 
@@ -972,6 +974,45 @@ COOKIE_DOMAIN=.example.com
 - 如果 Sub-Deck 运行在 Docker 中、nginx 在宿主机反向代理到映射端口，容器看到的直连地址通常是 Docker 网桥网关（例如 `172.17.0.1`），不是 `127.0.0.1`。请把 `TRUST_PROXY` 设为实际代理地址或主机名，或让 nginx 与容器共享主机网络；否则日志会记录网关地址而不是真实客户端 IP。
 - 部署后到「设置 → 公开地址」填写 `https://subdeck.example.com`，生成的配置片段和复制链接都会使用该域名。
 - 应用假设部署在域名根路径；暂不支持子路径反向代理。
+
+### 主机接入短链接与下载接口（2.8.1）
+
+一次性短链接 `/i/<id>` 的 id 与两个下载接口的响应含主机凭据，反向代理与 CDN 必须按路径关闭访问日志、禁止缓存；下载接口还必须关闭响应缓冲并放宽超时，避免含 token 的响应落反代临时文件或截断。
+
+```nginx
+# 根路径与 /deck 前缀同实现；不要把 /i 改写成重定向或补尾斜杠。
+location ~ ^/(deck/)?i(?:/|$) {
+    access_log off;
+    proxy_pass http://127.0.0.1:8787;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+}
+
+# .sh 与离线包：no-store 由应用返回；反代不得缓存，且离线包为 chunked 流式响应。
+location ~ ^/(deck/)?api/hosts/\d+/(install-script|offline-package)$ {
+    proxy_pass http://127.0.0.1:8787;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_read_timeout 300s;
+    proxy_send_timeout 300s;
+}
+```
+
+- 站点不得启用 `proxy_cache`；外层 CDN/ESA 若无法按路径绕过缓存或日志，`/i/<id>` 与两个下载接口不得经过该 CDN。
+- `X-Subdeck-Base` 必须透传（下载接口据此生成基地址），缺失或为 HTTP 时应用返回 400。
+- 上线后用假 id 请求 `/i/FAKE-<随机>` 与 `/deck/i/FAKE-<随机>`，确认 access log 不出现该值；`error_log` 在上游错误时可能记录请求行，需同口径检查或接受残余风险。
+- 限流按客户端 IP 计数：确认 `TRUST_PROXY`/`PROXY_SOCKET`/`PROXY_SECRET` 让应用解析真实 IP，否则所有请求共享同一个 30/20/5 次每分钟的桶。
 
 ### Docker + Unix socket（来源 IP 更可靠）
 

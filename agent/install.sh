@@ -280,11 +280,26 @@ detect_tools() {
   fi
 }
 
-# 离线安装包：脚本同目录存在 SHA256SUMS 与当前架构产物时，直接校验本地文件安装，
-# 全程不请求 Subdeck 产物下载端点。检测发生在写入任何系统文件之前。
+# 离线安装包：仅当脚本自身首部带显式离线包标记时启用本地安装。
+# - 离线包由服务端生成，首部写入 `# SUBDECK_AGENT_OFFLINE_PACKAGE=1` 注释与同名变量；
+# - 在线 .sh 首部写入 SUBDECK_AGENT_ONLINE_ONLY=1，公开 install.sh 两者都没有；
+# - 因此即使同目录被他人放入 SHA256SUMS 与同名二进制，在线脚本也一律回到
+#   Subdeck 下载，不会信任同目录清单；仅靠环境变量也无法伪造离线模式。
+# 检测发生在写入任何系统文件之前。
 detect_offline() {
   OFFLINE_DIR=''
+  case "${SUBDECK_AGENT_OFFLINE_PACKAGE:-}" in
+    1) ;;
+    *) return 0 ;;
+  esac
+  case "${SUBDECK_AGENT_ONLINE_ONLY:-}" in
+    '') ;;
+    *) return 0 ;;
+  esac
   [ -f "$0" ] || return 0
+  if ! sed -n '1,5p' "$0" 2>/dev/null | grep -qx '# SUBDECK_AGENT_OFFLINE_PACKAGE=1'; then
+    return 0
+  fi
   script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd) || return 0
   [ -f "$script_dir/SHA256SUMS" ] || return 0
   [ -s "$script_dir/$ARCH" ] || return 0

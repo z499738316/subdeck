@@ -18,9 +18,11 @@ supersedes: []
 
 - **一次性短命令**：管理员会话生成 `https://<基地址>/i/<id>`（id 32 位 base62，约 190 bit；DB 只存 SHA-256、token 哈希、基地址与 TTL），30 分钟有效、首次 GET 原子消耗；同一主机只保留 1 个有效链接，重新生成/轮换 token/删除主机后旧链接失效。`GET /i/<id>`（含 `/deck` 前缀）返回内嵌 token/基地址/版本/探测目标的引导脚本，先 HTTPS 下载并校验 SHA-256 后安装；HEAD/其他方法 405 不消耗，失败/过期/未知统一 404 `no-store`；每 IP 30 次/分钟。
 - **下载 .sh**：`GET /api/hosts/<id>/install-script` 生成 `subdeck-agent-<安全主机名>.sh`（附件、`no-store`、每 IP 20 次/分钟），文件含 token 与内联变量头，`sudo bash <文件>` 安装、`--uninstall` 本地卸载（不需要 token/网络）。
-- **离线安装包**：`GET /api/hosts/<id>/offline-package` 流式生成 `subdeck-agent-<安全主机名>-<版本>.tar.gz`（附件、`no-store`、每 IP 5 次/分钟），恰好含 `install.sh`、`linux-amd64`、`linux-arm64`、`SHA256SUMS`；`install.sh` 在包内目录检测到清单与当前架构产物时自动按 `uname -m` 选择架构、校验脚本与二进制后安装，不请求 Subdeck 产物下载端点；离线模式不需要 curl/wget，篡改/缺架构/缺条目在写入前非零退出。
+- **离线安装包**：`GET /api/hosts/<id>/offline-package` 流式生成 `subdeck-agent-<安全主机名>-<版本>.tar.gz`（附件、`no-store`、每 IP 5 次/分钟），恰好含 `install.sh`、`linux-amd64`、`linux-arm64`、`SHA256SUMS`；包内 `install.sh` 首部带显式离线包标记，按 `uname -m` 选择架构、校验脚本与二进制后安装，不请求 Subdeck 产物下载端点；离线模式不需要 curl/wget，篡改/缺架构/缺条目在写入前非零退出。
+- **离线模式信任边界（审查 SR-01）**：只有离线包生成的 `install.sh` 同时带首部注释标记与 `SUBDECK_AGENT_OFFLINE_PACKAGE=1` 时才读取同目录产物；在线 `.sh` 写 `SUBDECK_AGENT_ONLINE_ONLY=1`，公开 `install.sh` 无标记，即使同目录被植入 `SHA256SUMS` 与二进制也始终从 Subdeck 下载，仅靠环境变量伪造标记无效。
+- **旧产物保留（AC-12）**：新增 `HOST_AGENT_ASSET_DIR` 可选只读目录，产物下载先查镜像 `public/agent/<version>`、再回退该目录中的旧版本 `<version>/` 四件；两处都没有返回 404，旧版本长命令与卸载命令不再因新镜像只含当前版本而失效。
 - **前端**：接入信息顶部新增「更短的接入方式」区块（短命令四态、两个下载三态、有效期、失效提示、复制失败手动面板），非 HTTPS 禁用三个入口；轮换/删除确认补充三种方式同时失效；短链接只存在组件内存，不写 URL/storage、不渲染 `<a>`。
-- **安全**：完整 token 只出现在短链接脚本响应体、`.sh`、离线包内 `install.sh` 与管理员主动查看/复制；短链接 id 不进应用日志/审计，DB 不存完整 id/token；离线包不在服务端落临时文件；新增 `host_install_links` 表（幂等 `CREATE TABLE IF NOT EXISTS`），已用/过期记录 1 小时内清理；审计只记动作/主机/版本/TTL。
+- **安全**：完整 token 只出现在短链接脚本响应体、`.sh`、离线包内 `install.sh` 与管理员主动查看/复制；短链接 id 不进应用日志/审计，DB 不存完整 id/token；离线包不在服务端落临时文件；新增 `host_install_links` 表（幂等 `CREATE TABLE IF NOT EXISTS`），已用/过期记录由每小时清理任务删除（最长约 1 小时残留）；审计只记动作/主机/版本/TTL。
 - **不兼容变更（旧 → 新）**：
   1. 新增公开路径 `GET /i/<id>`（根与 `/deck`）；反向代理/CDN 必须对该路径关闭访问日志并禁止缓存，否则新功能不得启用。
   2. 新增管理员下载接口 `/api/hosts/<id>/install-script` 与 `/api/hosts/<id>/offline-package`，需 HTTPS 基地址（根或 `/deck`）；HTTP 管理页禁用。

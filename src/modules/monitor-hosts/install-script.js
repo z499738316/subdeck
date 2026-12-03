@@ -66,6 +66,11 @@ export function buildInstallBootstrap({ base, token, version = VERSION, pingTarg
 /**
  * 单文件 .sh / 离线包 install.sh：内联变量头 + 版本化 install.sh 正文。
  * 变量不 export，避免进入子进程环境；非 root 重执行由 install.sh 用 stdin 传 token。
+ *
+ * 离线模式只在 `offlinePackage: true` 时启用：头部写入注释标记与
+ * `SUBDECK_AGENT_OFFLINE_PACKAGE=1`，install.sh 必须同时看到两者才读同目录产物；
+ * 在线 .sh 写 `SUBDECK_AGENT_ONLINE_ONLY=1`，即使同目录被放入伪造清单/二进制
+ * 也一律从 Subdeck 下载。
  */
 export function buildStandaloneAgentScript({
   base,
@@ -73,6 +78,7 @@ export function buildStandaloneAgentScript({
   version = VERSION,
   pingTarget,
   installScript,
+  offlinePackage = false,
 }) {
   if (typeof installScript !== 'string' || !installScript.includes('run_install')) {
     throw new HttpError(503, '采集器安装脚本不可用，请确认产物已构建');
@@ -81,9 +87,13 @@ export function buildStandaloneAgentScript({
   assertSafeVersion(version);
   assertSafeToken(token);
   assertSafePingTarget(pingTarget);
+  const marker = offlinePackage
+    ? '# SUBDECK_AGENT_OFFLINE_PACKAGE=1\nSUBDECK_AGENT_OFFLINE_PACKAGE=1'
+    : '# SUBDECK_AGENT_ONLINE_ONLY=1\nSUBDECK_AGENT_ONLINE_ONLY=1';
   const header = [
     '#!/bin/sh',
     '# Sub-Deck host agent installer (generated; contains host token, delete after use)',
+    marker,
     `SUBDECK_AGENT_BASE_URL=${quote(base)}`,
     `SUBDECK_AGENT_VERSION=${quote(version)}`,
     `SUBDECK_AGENT_PING_TARGET=${quote(pingTarget)}`,

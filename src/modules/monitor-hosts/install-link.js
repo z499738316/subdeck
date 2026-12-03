@@ -12,11 +12,10 @@ import { randomBase62, safeEqual } from '../../infra/crypto.js';
  * - 首次 GET 在 BEGIN IMMEDIATE 事务里原子消费；已用/过期/未知统一返回 null，
  *   由调用方写一致的 404。
  * - 同一主机重新生成时删除旧行，保证同时只有 1 个有效链接。
- * - 已用/过期行保留最多 1 小时后清理（由每小时保留任务与生成时顺手清理）。
+ * - 已用/过期行由每小时清理任务删除（最长约 1 小时残留）；生成新链接时也顺手清理。
  */
 
 export const INSTALL_LINK_TTL_MS = 30 * 60 * 1000;
-export const INSTALL_LINK_RETENTION_MS = 60 * 60 * 1000;
 export const INSTALL_LINK_ID_LENGTH = 32;
 export const INSTALL_LINK_ID_PATTERN = /^[A-Za-z0-9]{16,64}$/;
 
@@ -36,16 +35,12 @@ function rollbackQuietly() {
   }
 }
 
-/** 删除已用或过期超过保留窗口的行；返回删除条数。 */
+/** 删除所有已用或已过期的行；清理任务每小时执行，残留最长约 1 小时。 */
 export function deleteStaleInstallLinks(nowMs = Date.now()) {
-  const cutoffMs = Math.floor(nowMs) - INSTALL_LINK_RETENTION_MS;
+  const now = Math.floor(nowMs);
   const result = db
-    .prepare(
-      `DELETE FROM host_install_links
-        WHERE (used_ms IS NOT NULL AND used_ms < ?)
-           OR expires_ms < ?`,
-    )
-    .run(cutoffMs, cutoffMs);
+    .prepare('DELETE FROM host_install_links WHERE used_ms IS NOT NULL OR expires_ms <= ?')
+    .run(now);
   return Number(result.changes || 0);
 }
 

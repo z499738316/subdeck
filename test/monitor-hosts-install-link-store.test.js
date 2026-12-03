@@ -2,7 +2,7 @@
  * 一次性安装短链接存储层与限流器单元测试（2.8.1）。
  *
  * - id 只存 SHA-256、同主机只保留 1 个、GET 一次即消耗、过期/token 轮换/删除失效；
- * - 已用/过期 1 小时后清理；未用未过期不清理；
+ * - 已用/过期由每小时清理任务删除（残留最长约 1 小时）；未用未过期不清理；
  * - 限流固定窗口、Retry-After、容量上限与 O(1) 淘汰。
  * 使用临时 DATA_DIR，不读写仓库 data/。
  */
@@ -96,7 +96,7 @@ test('过期、token 轮换与主机删除后兑换失败；未知 id 返回 nul
   assert.equal(redeemInstallLink(link.id, 2_000_001), null, '删除主机后失效');
 });
 
-test('清理只删已用/过期超过 1 小时的行，保留新链接；未用过期也保留到 1 小时后', () => {
+test('清理删除所有已用/过期行，保留未用未过期链接（每小时执行，残留最长约 1 小时）', () => {
   db.prepare('DELETE FROM host_install_links').run();
   const hostId = seedHost('cleanup');
   const now = 3_000_000_000;
@@ -113,15 +113,12 @@ test('清理只删已用/过期超过 1 小时的行，保留新链接；未用�
   insert('B'.repeat(32), now - 30 * 60_000, now - 2 * 3600_000);
   insert('C'.repeat(32), now - 30 * 60_000, now - 30 * 60_000);
   insert('D'.repeat(32), now + 30 * 60_000, null);
-  assert.equal(deleteStaleInstallLinks(now), 2);
+  assert.equal(deleteStaleInstallLinks(now), 3);
   const remaining = db
     .prepare('SELECT id_hash FROM host_install_links ORDER BY id_hash')
     .all()
     .map((row) => row.id_hash);
-  assert.deepEqual(
-    remaining.sort(),
-    [hashInstallLinkId('C'.repeat(32)), hashInstallLinkId('D'.repeat(32))].sort(),
-  );
+  assert.deepEqual(remaining.sort(), [hashInstallLinkId('D'.repeat(32))].sort());
 
   const result = runHostSampleCleanup(now);
   assert.equal(typeof result.linksDeleted, 'number');

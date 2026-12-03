@@ -32,7 +32,7 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 | `DATA_DIR/secret.key` | AES-256-GCM 密钥，解密 AI Key、通知配置、MCP 配置、主机 token、服务监控目标、服务状态页 token 等；旧家庭服务 URL 仍留在库中但不再读取；必须与 DB 一起备份 |
 | `DATA_DIR/substore/` | 内置订阅转换引擎数据；Compose 可额外映射到 `./substore-data` |
 | `DATA_DIR/mcp-work/`、`mcp-home/` | MCP stdio/上游进程的隔离工作目录 |
-| `public/` | Vite 构建产物与静态资源，不手写页面 JS/CSS；`public/agent/<version>/` 为构建期生成的采集器产物（不提交 git），生产镜像只从构建阶段复制，不含 Go 工具链 |
+| `public/` | Vite 构建产物与静态资源，不手写页面 JS/CSS；`public/agent/<version>/` 为构建期生成的采集器产物（不提交 git），生产镜像只从构建阶段复制，不含 Go 工具链；可选 `HOST_AGENT_ASSET_DIR`（如 `/data/agent-assets`）提供旧版本 `<version>/` 四件产物，查找顺序先 `public/agent` 再该目录 |
 | `web/` | 前端源码；`web/src/styles/tokens.css` 是设计 token 唯一值源 |
 
 测试必须 `fs.mkdtempSync()` 创建临时 `DATA_DIR`；不得使用仓库 `data/`。`secret.key` 丢失后，已保存的密钥/密文无法恢复。
@@ -147,7 +147,7 @@ npm run docs:check          # 文档治理校验
 | `/status-page/<slug>` | 服务监控只读状态页（默认关闭；可选 token；只显示名称/分组/状态/可用率/心跳/最近检查） |
 | `POST /api/host/report` | 主机采集器上报（Bearer `hk_` token，请求体 ≤32 KiB；根与 `/deck` 同实现） |
 | `GET /i/<id>`（`/deck/i/<id>`） | 一次性主机安装短链接兑换：30 分钟有效、首次 GET 即消耗、原子一次性；返回内嵌 token/基地址/版本/探测目标的引导脚本（`text/x-shellscript`、`no-store`、不重定向）；HEAD/其他方法 405 不消耗，失败/过期/未知统一 404；每 IP 30 次/分钟 |
-| `GET/HEAD /api/host/agent/<version>/{install.sh,SHA256SUMS,linux-amd64,linux-arm64}` | 采集器安装脚本、SHA-256 清单与二进制（公开；版本化路径不可变；流式发送；静态 `/agent/**` 不再公开） |
+| `GET/HEAD /api/host/agent/<version>/{install.sh,SHA256SUMS,linux-amd64,linux-arm64}` | 采集器安装脚本、SHA-256 清单与二进制（公开；版本化路径不可变；流式发送；先查镜像 `public/agent/<version>`，再回退 `HOST_AGENT_ASSET_DIR/<version>` 提供旧版本；静态 `/agent/**` 不再公开） |
 | `/cc/<slug>`、`/cc/<slug>/v1/messages`、`/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`、`/v1/models`、`/v1/messages/count_tokens`、`/cc/<slug>/api/hello` | AI 聚合（Anthropic/OpenAI 协议）；`/cc/<slug>/api/hello` 只用于连接预热探测，不带凭据的 HEAD / GET 回 200 |
 | `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` | MCP 端点（独立 Bearer Token、端点绑定、限流） |
 

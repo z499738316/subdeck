@@ -6,7 +6,7 @@ import { deleteHostSamplesOlderThan } from './store.js';
  * 主机原始采样保留：只保留最近 24 小时；后台至少每小时清理一次。
  * 只删 host_samples，不动 hosts.last_sample_json（最后状态摘要）与累计流量，
  * 因此离线超过 24 小时的主机仍显示最后指标，只是曲线显示「暂无最近数据」。
- * 同时清掉已用/过期超过 1 小时的一次性安装短链接（清理前同样不可用）。
+ * 同时清掉已用/过期的一次性安装短链接（每小时执行，最长约 1 小时残留；清理前同样不可用）。
  */
 
 export const HOST_SAMPLE_RETENTION_MS = 24 * 60 * 60 * 1000;

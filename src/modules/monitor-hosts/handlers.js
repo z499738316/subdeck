@@ -281,13 +281,14 @@ function binaryPathOr503(name) {
   return asset.filePath;
 }
 
-function generatedScriptFor(row, base) {
+function generatedScriptFor(row, base, { offlinePackage = false } = {}) {
   return buildStandaloneAgentScript({
     base,
     token: revealTokenOr503(row),
     version: VERSION,
     pingTarget: DEFAULT_PING_TARGET,
     installScript: loadInstallScriptText(),
+    offlinePackage,
   });
 }
 
@@ -372,7 +373,9 @@ function createHostOfflinePackageHandlers({ sendJson, audit }) {
   async function handleDownloadHostOfflinePackage(req, res, { params }) {
     if (rateLimitedJson(offlinePackageLimiter, req, res, sendJson)) return;
     const row = requireHostRow(params);
-    const installScript = generatedScriptFor(row, normalizeAccessBase(readAccessBase(req)));
+    const installScript = generatedScriptFor(row, normalizeAccessBase(readAccessBase(req)), {
+      offlinePackage: true,
+    });
     const entries = await prepareOfflinePackage({
       installScript,
       binaryPaths: {

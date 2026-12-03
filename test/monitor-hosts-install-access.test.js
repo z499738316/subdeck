@@ -81,6 +81,11 @@ function assertNoSecretHeaders(headers) {
   assert.doesNotMatch(serialized, /hk_[A-Za-z0-9]{32,}/);
 }
 
+/** 生成脚本的标记只在首部 5 行生效（主体包含检测代码字面量）。 */
+function headerOf(text) {
+  return text.split('\n').slice(0, 5).join('\n');
+}
+
 test('短链接生成：链接不含 token/主机名，DB 只存 id 哈希与 token 哈希', async () => {
   const host = await createHost(`${HOST_NAME_PREFIX}link-shape`);
   const token = await revealToken(host.id);
@@ -211,12 +216,15 @@ test('下载 .sh：管理员会话、附件与安全文件名、内容含 token�
     BASE,
     version,
     '223.5.5.5',
+    '# SUBDECK_AGENT_ONLINE_ONLY=1',
     'detect_offline',
     'run_install',
     '--uninstall',
   ]) {
     assert.ok(response.text.includes(expected), `.sh 缺少 ${expected}`);
   }
+  assert.equal(headerOf(response.text).includes('SUBDECK_AGENT_OFFLINE_PACKAGE'), false);
+  assert.ok(headerOf(response.text).includes('SUBDECK_AGENT_ONLINE_ONLY=1'));
   assert.match(response.text, /^#!\/bin\/sh\n/);
 
   const audits = world.query(
@@ -229,12 +237,9 @@ test('下载 .sh：管理员会话、附件与安全文件名、内容含 token�
   }
 });
 
-test('离线包：恰好 4 条目、清单覆盖三文件、install.sh 与 .sh 同源、响应无 token', async () => {
+test('离线包：恰好 4 条目、清单覆盖三文件、install.sh 带离线标记与 token、响应无 token', async () => {
   const host = await createHost(`${HOST_NAME_PREFIX}bundle`);
   const token = await revealToken(host.id);
-  const script = await world.request(`/api/hosts/${host.id}/install-script`, {
-    headers: { 'x-subdeck-base': BASE },
-  });
   const bundle = await world.request(`/api/hosts/${host.id}/offline-package`, {
     headers: { 'x-subdeck-base': BASE },
   });
@@ -280,9 +285,11 @@ test('离线包：恰好 4 条目、清单覆盖三文件、install.sh 与 .sh �
       assert.equal(actual, digest, `${name} 哈希不一致`);
     }
     const packageScript = fs.readFileSync(path.join(extractDir, 'install.sh'), 'utf8');
-    assert.equal(packageScript, script.text, '.sh 与离线包 install.sh 同源');
     assert.ok(packageScript.includes(token));
     assert.ok(packageScript.includes('detect_offline'));
+    assert.ok(headerOf(packageScript).includes('SUBDECK_AGENT_OFFLINE_PACKAGE=1'));
+    assert.equal(headerOf(packageScript).includes('ONLINE_ONLY'), false);
+    assert.equal(packageScript.includes(BASE), true);
   } finally {
     fs.rmSync(workDir, { recursive: true, force: true });
   }
@@ -339,8 +346,12 @@ test('新管理接口未登录与 hk_ Bearer 均 401', async () => {
   }
 });
 
-test('产物缺失时 .sh 与离线包 503，且不生成含 token 文件', async () => {
+test('配置目录无产物时回退当前版本内置产物，两处都缺失时 503 且不生成含 token 文件', async () => {
   const emptyWorld = await startHostsWorld({ env: { HOST_AGENT_ASSET_DIR: emptyAssetDir } });
+  // public/agent 是构建产物：本机已构建当前版本时按回退语义返回 200，否则 503。
+  const bundledReady = ['install.sh', 'linux-amd64', 'linux-arm64'].every((name) =>
+    fs.existsSync(path.join(root, 'public', 'agent', version, name)),
+  );
   try {
     const created = await emptyWorld.request('/api/hosts', {
       method: 'POST',
@@ -355,6 +366,10 @@ test('产物缺失时 .sh 与离线包 503，且不生成含 token 文件', asyn
       const response = await emptyWorld.request(pathname, {
         headers: { 'x-subdeck-base': BASE },
       });
+      if (bundledReady) {
+        assert.equal(response.status, 200, `${pathname}（内置产物可用时应回退）`);
+        continue;
+      }
       assert.equal(response.status, 503, pathname);
       assert.equal(response.text.includes('hk_'), false);
     }

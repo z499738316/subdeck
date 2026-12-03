@@ -1,7 +1,8 @@
 /*
  * 离线包安装脚本模式（2.8.1）：
- * - 同目录存在 SHA256SUMS 与当前架构产物时，按 uname -m 选 amd64/arm64 并本地校验，
- *   不请求网络、不要求 curl/wget；
+ * - 仅离线包生成的 install.sh 首部带显式离线标记（注释 + 变量）时读同目录产物；
+ * - 在线 .sh 与公开 install.sh 即使同目录被植入 SHA256SUMS 与二进制也必须回到
+ *   Subdeck 下载；仅靠环境变量伪造标记同样无效；
  * - 安装脚本自身、所选二进制与清单任一被篡改/缺失都在写入前非零退出；
  * - 不支持架构在检测前拒绝；--uninstall 不需要网络与 token。
  * 所有用例在写入 /usr/local、/etc、/run 前失败，不触碰宿主安装。
@@ -18,7 +19,10 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const installScript = path.join(root, 'agent', 'install.sh');
 const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+const { buildStandaloneAgentScript } =
+  await import('../src/modules/monitor-hosts/install-script.js');
 const token = `hk_${'a'.repeat(32)}`;
+const TEST_BASE = 'https://subdeck.example.invalid/deck';
 const INSTALL_PATHS = [
   '/usr/local/lib/subdeck-agent',
   '/etc/subdeck-agent',
@@ -71,6 +75,18 @@ function baseEnv(sandbox) {
   };
 }
 
+/** 生成与线上一致的单文件脚本：离线包带显式标记，在线 .sh 只带在线标记。 */
+function makeScript({ offlinePackage = true } = {}) {
+  return buildStandaloneAgentScript({
+    base: TEST_BASE,
+    token,
+    version,
+    pingTarget: '223.5.5.5',
+    installScript: fs.readFileSync(installScript, 'utf8'),
+    offlinePackage,
+  });
+}
+
 /** 生成一个完整离线包目录；返回文件路径。 */
 function makePackage(sandbox, { arch = 'x86_64' } = {}) {
   const amd64 = path.join(sandbox.pkg, 'linux-amd64');
@@ -78,7 +94,7 @@ function makePackage(sandbox, { arch = 'x86_64' } = {}) {
   writeExecutable(amd64, `#!/bin/sh\necho ${version}\n`);
   writeExecutable(arm64, `#!/bin/sh\necho ${version}\n`);
   const script = path.join(sandbox.pkg, 'install.sh');
-  fs.copyFileSync(installScript, script);
+  fs.writeFileSync(script, makeScript({ offlinePackage: true }), { mode: 0o755 });
   const sums = [
     `${sha256(script)}  install.sh`,
     `${sha256(amd64)}  linux-amd64`,
@@ -86,6 +102,23 @@ function makePackage(sandbox, { arch = 'x86_64' } = {}) {
   ].join('\n');
   fs.writeFileSync(path.join(sandbox.pkg, 'SHA256SUMS'), `${sums}\n`);
   return { script, amd64, arm64, arch };
+}
+
+/** 在脚本同目录植入与脚本自洽的清单与恶意二进制，诱使旧逻辑走离线安装。 */
+function plantForgedAssets(sandbox, scriptPath) {
+  const pwned = path.join(sandbox.dir, 'pwned');
+  const malicious = `#!/bin/sh\ntouch '${pwned}'\necho ${version}\n`;
+  const amd64 = path.join(sandbox.pkg, 'linux-amd64');
+  const arm64 = path.join(sandbox.pkg, 'linux-arm64');
+  writeExecutable(amd64, malicious);
+  writeExecutable(arm64, malicious);
+  const sums = [
+    `${sha256(scriptPath)}  install.sh`,
+    `${sha256(amd64)}  linux-amd64`,
+    `${sha256(arm64)}  linux-arm64`,
+  ].join('\n');
+  fs.writeFileSync(path.join(sandbox.pkg, 'SHA256SUMS'), `${sums}\n`);
+  return pwned;
 }
 
 function prepareTools(sandbox, machine = 'x86_64') {
@@ -208,26 +241,77 @@ test('--uninstall 不需要 token 与网络（未安装时安全提示）', (t) 
   assert.match(result.stdout, /未安装|卸载完成/);
 });
 
-test('生成脚本头部包含 token/基地址/版本/探测目标且通过 sh -n', async () => {
-  const { buildStandaloneAgentScript } =
-    await import('../src/modules/monitor-hosts/install-script.js');
-  const generated = buildStandaloneAgentScript({
-    base: 'https://panel.example.com/deck',
-    token,
-    version,
-    pingTarget: '223.5.5.5',
-    installScript: fs.readFileSync(installScript, 'utf8'),
+test('在线 .sh 同目录植入伪造清单与二进制时仍走在线下载，不安装本地二进制', (t) => {
+  const sandbox = makeSandbox(t);
+  prepareTools(sandbox);
+  const script = path.join(sandbox.pkg, 'install.sh');
+  fs.writeFileSync(script, makeScript({ offlinePackage: false }), { mode: 0o755 });
+  const pwned = plantForgedAssets(sandbox, script);
+  // PATH 中没有 curl/wget：旧逻辑会走离线安装并执行恶意二进制，新逻辑必须因
+  // 缺少下载工具在写入前失败，且绝不执行同目录二进制。
+  const result = runScript(sandbox, script);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /下载工具/);
+  assert.doesNotMatch(result.stderr, /采集器二进制校验失败/);
+  assert.equal(fs.existsSync(pwned), false, '在线 .sh 不得执行同目录二进制');
+  assert.deepEqual(fs.readdirSync(sandbox.tmp), []);
+});
+
+test('公开 install.sh 即使环境变量伪造离线标记也不读同目录产物', (t) => {
+  const sandbox = makeSandbox(t);
+  prepareTools(sandbox);
+  const script = path.join(sandbox.pkg, 'install.sh');
+  fs.copyFileSync(installScript, script);
+  fs.chmodSync(script, 0o755);
+  const pwned = plantForgedAssets(sandbox, script);
+  const result = runScript(sandbox, script, {
+    env: { SUBDECK_AGENT_OFFLINE_PACKAGE: '1' },
   });
-  for (const expected of [
-    token,
-    'https://panel.example.com/deck',
-    version,
-    '223.5.5.5',
-    'run_install',
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /下载工具/);
+  assert.equal(fs.existsSync(pwned), false, '公开 install.sh 必须始终走在线下载');
+  assert.deepEqual(fs.readdirSync(sandbox.tmp), []);
+});
+
+test('离线包标记不完整（只有注释或只有变量）时回退在线模式', (t) => {
+  for (const [label, transform] of [
+    ['缺少注释标记', (text) => text.replace('# SUBDECK_AGENT_OFFLINE_PACKAGE=1\n', '')],
+    ['缺少变量赋值', (text) => text.replace('\nSUBDECK_AGENT_OFFLINE_PACKAGE=1\n', '\n')],
   ]) {
-    assert.ok(generated.includes(expected), `生成脚本缺少 ${expected}`);
+    const sandbox = makeSandbox(t);
+    prepareTools(sandbox);
+    const script = path.join(sandbox.pkg, 'install.sh');
+    fs.writeFileSync(script, transform(makeScript({ offlinePackage: true })), { mode: 0o755 });
+    const pwned = plantForgedAssets(sandbox, script);
+    const result = runScript(sandbox, script);
+    assert.notEqual(result.status, 0, label);
+    assert.match(result.stderr, /下载工具/, label);
+    assert.equal(fs.existsSync(pwned), false, `${label}：不得执行同目录二进制`);
+    assert.deepEqual(fs.readdirSync(sandbox.tmp), [], label);
   }
-  assert.match(generated, /^#!\/bin\/sh\n/);
-  const check = spawnSync('/bin/sh', ['-n'], { input: generated, encoding: 'utf8' });
-  assert.equal(check.status, 0, check.stderr);
+});
+
+function headerOf(text) {
+  return text.split('\n').slice(0, 5).join('\n');
+}
+
+test('生成脚本头部包含 token/基地址/版本/探测目标与对应模式标记且通过 sh -n', () => {
+  const online = makeScript({ offlinePackage: false });
+  const onlineHeader = headerOf(online);
+  assert.ok(onlineHeader.includes('# SUBDECK_AGENT_ONLINE_ONLY=1'));
+  assert.ok(onlineHeader.includes('SUBDECK_AGENT_ONLINE_ONLY=1'));
+  assert.equal(onlineHeader.includes('OFFLINE_PACKAGE'), false);
+  const offline = makeScript({ offlinePackage: true });
+  const offlineHeader = headerOf(offline);
+  assert.ok(offlineHeader.includes('# SUBDECK_AGENT_OFFLINE_PACKAGE=1'));
+  assert.ok(offlineHeader.includes('SUBDECK_AGENT_OFFLINE_PACKAGE=1'));
+  assert.equal(offlineHeader.includes('ONLINE_ONLY'), false);
+  for (const generated of [online, offline]) {
+    for (const expected of [token, TEST_BASE, version, '223.5.5.5', 'run_install']) {
+      assert.ok(generated.includes(expected), `生成脚本缺少 ${expected}`);
+    }
+    assert.match(generated, /^#!\/bin\/sh\n/);
+    const check = spawnSync('/bin/sh', ['-n'], { input: generated, encoding: 'utf8' });
+    assert.equal(check.status, 0, check.stderr);
+  }
 });

@@ -129,7 +129,8 @@ function ShortReadyPanel({ link }: { link: HostInstallLink }) {
         短命令由 Subdeck 返回一次性引导脚本，安装时仍下载并校验 SHA-256；目标主机需要 curl。
       </p>
       <p className="text-hint text-dim">
-        安装失败或关闭对话框后需重新生成；重新生成会使旧命令失效。链接勿分享、勿在浏览器打开。
+        关闭对话框不撤销链接，30 分钟内仍可兑换；重新生成使旧命令失效。
+        安装失败需重新生成；链接勿分享、勿在浏览器打开。
       </p>
     </div>
   );
@@ -258,7 +259,10 @@ function ScriptDescription() {
         <code className="font-mono">sudo bash &lt;文件名&gt;</code>，
         <code className="font-mono">--uninstall</code> 卸载。
       </p>
-      <p>安装时仍需访问 Subdeck 下载产物；文件含 token，安装后删除并清理 shell 历史。</p>
+      <p>
+        安装时仍需访问 Subdeck 下载产物；文件含 token，请保存到仅本人可读位置（如{' '}
+        <code className="font-mono">chmod 600</code>），安装后删除并清理 shell 历史。
+      </p>
     </>
   );
 }
@@ -274,8 +278,9 @@ function BundleDescription({ version }: { version: string }) {
         ；含 install.sh、linux-amd64/arm64 与 SHA256SUMS。
       </p>
       <p>
-        仅 64 位 Linux；解压后执行 <code className="font-mono">sudo sh install.sh</code>
-        ，自动选架构；文件含 token，需能访问上报端点。
+        仅 64 位 Linux；解压到仅本人可写目录后执行{' '}
+        <code className="font-mono">sudo sh install.sh</code>，自动选架构；包内含 token，
+        安装后删除包与解压目录，需能访问上报端点。
       </p>
     </>
   );
