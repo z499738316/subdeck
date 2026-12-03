@@ -42,6 +42,8 @@ RUN apk add --no-cache libc6-compat tar
 WORKDIR /app
 COPY package.json ./
 COPY scripts/build-agent.mjs ./scripts/
+# build-agent.mjs 的 import 闭包（版本格式校验，C-10）；运行镜像由主阶段 COPY src 覆盖。
+COPY src/shared/agent-version.js ./src/shared/agent-version.js
 COPY agent ./agent
 RUN node scripts/build-agent.mjs
 
