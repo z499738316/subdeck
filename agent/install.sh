@@ -24,7 +24,6 @@ PING=''
 SCHEDULER=''
 SCHED_ACTUAL=''
 ARCH=''
-SCHEME=''
 SYSTEM=''
 DL_TOOL=''
 HASH_TOOL=''
@@ -95,8 +94,11 @@ validate_token() {
 validate_inputs() {
   BASE=${SUBDECK_AGENT_BASE_URL:-}
   case "$BASE" in
-    http://*|https://*) ;;
-    *) fail "SUBDECK_AGENT_BASE_URL 必须是 http/https URL" ;;
+    https://*) ;;
+    http://*)
+      fail "安装必须通过 HTTPS 进行（当前为 HTTP）；请改用 HTTPS 基地址重新复制安装命令" ;;
+    *)
+      fail "SUBDECK_AGENT_BASE_URL 必须是 https URL" ;;
   esac
   [ "${#BASE}" -le 2000 ] || fail "SUBDECK_AGENT_BASE_URL 过长"
   stripped=$(printf '%s' "$BASE" | tr -d '][A-Za-z0-9._~:/@%+-')
@@ -104,7 +106,6 @@ validate_inputs() {
   case "$BASE" in
     *..*) fail "SUBDECK_AGENT_BASE_URL 含非法路径" ;;
   esac
-  SCHEME=${BASE%%://*}
   remainder=${BASE#*://}
   [ -n "$remainder" ] || fail "SUBDECK_AGENT_BASE_URL 缺少主机"
   case "$remainder" in
@@ -241,13 +242,29 @@ choose_scheduler() {
 
 detect_tools() {
   DL_TOOL=''
-  for candidate in curl wget uclient-fetch; do
-    if command -v "$candidate" >/dev/null 2>&1; then
-      DL_TOOL=$candidate
-      break
+  if command -v curl >/dev/null 2>&1; then
+    # 证明当前 curl 接受强制 HTTPS 与禁重定向参数，不能证明则拒绝降级。
+    if curl --proto '=https' --proto-redir '=https' --max-redirs 0 --version >/dev/null 2>&1; then
+      DL_TOOL=curl
     fi
-  done
-  [ -n "$DL_TOOL" ] || fail "缺少下载工具（需要 curl、wget 或 uclient-fetch）"
+  fi
+  if [ -z "$DL_TOOL" ] && command -v wget >/dev/null 2>&1; then
+    # GNU wget 的显式 HTTPS-only 与禁重定向；busybox wget 不具备这些能力。
+    if wget --https-only --max-redirect=0 --version >/dev/null 2>&1 &&
+      wget --help 2>&1 | grep -q -- '--https-only'; then
+      DL_TOOL=wget
+    fi
+  fi
+  if [ -z "$DL_TOOL" ]; then
+    if command -v uclient-fetch >/dev/null 2>&1; then
+      fail "当前 uclient-fetch 无法证明强制 HTTPS 证书校验与禁重定向能力，拒绝安装；请安装 curl 或 GNU wget 后重试"
+    elif command -v wget >/dev/null 2>&1; then
+      fail "当前 wget 不支持 --https-only/--max-redirect（如 busybox wget），无法保证 HTTPS 证书校验与禁重定向，拒绝安装；请安装 curl 或 GNU wget 后重试"
+    elif command -v curl >/dev/null 2>&1; then
+      fail "当前 curl 版本过旧，不支持 --proto/--max-redirs，无法保证强制 HTTPS，拒绝安装；请升级 curl"
+    fi
+    fail "缺少下载工具（需要 curl 或支持 --https-only 的 GNU wget）"
+  fi
   HASH_TOOL=''
   if command -v sha256sum >/dev/null 2>&1; then
     HASH_TOOL=sha256sum
@@ -261,19 +278,17 @@ detect_tools() {
 download() {
   url=$1
   output=$2
+  case "$url" in
+    https://*) ;;
+    *) fail "拒绝非 HTTPS 下载：安装文件必须通过 HTTPS 获取" ;;
+  esac
   case "$DL_TOOL" in
     curl)
-      if [ "$SCHEME" = https ]; then
-        curl -fsSL --proto '=https' --proto-redir '=https' --max-time 120 -o "$output" "$url"
-      else
-        curl -fsSL --proto '=http,https' --proto-redir '=http,https' --max-time 120 -o "$output" "$url"
-      fi
+      curl -fsSL --proto '=https' --proto-redir '=https' --max-redirs 0 \
+        --max-time 120 -o "$output" "$url"
       ;;
     wget)
-      wget -q -T 120 -O "$output" "$url"
-      ;;
-    uclient-fetch)
-      uclient-fetch -q -O "$output" "$url"
+      wget -q -T 120 --https-only --max-redirect=0 -O "$output" "$url"
       ;;
   esac
 }
@@ -320,19 +335,17 @@ manifest_has_name() {
 }
 
 fetch_assets() {
-  for candidate in "${BASE}/api/host/agent/${VERSION}" "${BASE}/agent/${VERSION}"; do
-    rm -f "$TMP_DIR/SHA256SUMS" "$TMP_DIR/$ARCH" "$TMP_DIR/expected"
-    if ! download "$candidate/SHA256SUMS" "$TMP_DIR/SHA256SUMS"; then continue; fi
-    [ -s "$TMP_DIR/SHA256SUMS" ] || continue
-    manifest_has_name "$TMP_DIR/SHA256SUMS" "install.sh" || continue
-    manifest_has_name "$TMP_DIR/SHA256SUMS" "$ARCH" || continue
-    manifest_hash "$TMP_DIR/SHA256SUMS" "$ARCH" > "$TMP_DIR/expected" || continue
-    if ! download "$candidate/$ARCH" "$TMP_DIR/$ARCH"; then continue; fi
-    [ -s "$TMP_DIR/$ARCH" ] || continue
-    ASSET_DIR=$candidate
-    return 0
-  done
-  return 1
+  candidate="${BASE}/api/host/agent/${VERSION}"
+  rm -f "$TMP_DIR/SHA256SUMS" "$TMP_DIR/$ARCH" "$TMP_DIR/expected"
+  download "$candidate/SHA256SUMS" "$TMP_DIR/SHA256SUMS" || return 1
+  [ -s "$TMP_DIR/SHA256SUMS" ] || return 1
+  manifest_has_name "$TMP_DIR/SHA256SUMS" "install.sh" || return 1
+  manifest_has_name "$TMP_DIR/SHA256SUMS" "$ARCH" || return 1
+  manifest_hash "$TMP_DIR/SHA256SUMS" "$ARCH" > "$TMP_DIR/expected" || return 1
+  download "$candidate/$ARCH" "$TMP_DIR/$ARCH" || return 1
+  [ -s "$TMP_DIR/$ARCH" ] || return 1
+  ASSET_DIR=$candidate
+  return 0
 }
 
 verify_self() {

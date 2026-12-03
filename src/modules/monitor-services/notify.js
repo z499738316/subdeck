@@ -101,9 +101,11 @@ export function buildNotificationMessage({ monitor, targetStatus, result, nowMs 
 function dispatchStatusChange({ monitor, targetStatus, result, nowMs, deps }) {
   const kind = NOTIFY_EVENTS[targetStatus];
   const name = monitor.name;
+  // 稳定 eventKey：只用于事件状态 upsert；60 秒冷却与 dedupeWindowMs:0 已负责去重，
+  // 不把时间戳/代次拼进 key，避免 notification_event_state 随每次发送无界增长（C-07）。
   const payload = {
     eventType: kind,
-    eventKey: `service-${monitor.id}-${targetStatus}-${nowMs}`,
+    eventKey: `service-${monitor.id}-${targetStatus}`,
     objectName: name,
     title: targetStatus === 'down' ? `服务离线：${name}` : `服务恢复：${name}`,
     message: buildNotificationMessage({ monitor, targetStatus, result, nowMs }),

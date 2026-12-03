@@ -3,6 +3,7 @@
  *
  * - 固定窗口：同一来源 IP 每分钟最多 120 次上报请求，未鉴权请求也计入；
  * - 表有 TTL（窗口过期即重置）与容量上限 10000，随机 IP/伪造 token 无法把内存撑大；
+ * - 满表时按插入顺序 O(1) 淘汰最旧条目，不做全表扫描；
  * - key 由调用方用 resolveClientIp(req) 解析，不采信未受信 X-Forwarded-For。
  */
 
@@ -12,10 +13,11 @@ export const REPORT_RATE_MAX_ENTRIES = 10_000;
 
 const buckets = new Map();
 
-function evict(nowMs) {
-  for (const [key, entry] of buckets) {
-    if (nowMs - entry.start >= REPORT_RATE_WINDOW_MS) buckets.delete(key);
-  }
+/*
+ * Map 按插入顺序淘汰最旧 key：O(1) 摊销，不再在满表时遍历全表两次（C-05）。
+ * 窗口过期条目在下次访问时原地重置；容量上限保证内存有界。
+ */
+function evictOldest() {
   while (buckets.size >= REPORT_RATE_MAX_ENTRIES) {
     const oldest = buckets.keys().next().value;
     if (oldest === undefined) break;
@@ -30,8 +32,12 @@ function evict(nowMs) {
 export function consumeReportRate(ip, nowMs = Date.now()) {
   const key = typeof ip === 'string' && ip ? ip : 'unknown';
   let entry = buckets.get(key);
-  if (!entry || nowMs - entry.start >= REPORT_RATE_WINDOW_MS) {
-    if (!entry && buckets.size >= REPORT_RATE_MAX_ENTRIES) evict(nowMs);
+  if (entry && nowMs - entry.start >= REPORT_RATE_WINDOW_MS) {
+    buckets.delete(key);
+    entry = undefined;
+  }
+  if (!entry) {
+    if (buckets.size >= REPORT_RATE_MAX_ENTRIES) evictOldest();
     entry = { start: nowMs, count: 0 };
     buckets.set(key, entry);
   }

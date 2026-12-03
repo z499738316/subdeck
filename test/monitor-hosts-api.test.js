@@ -88,6 +88,9 @@ function assertInstallCommandShape(commands, token, base) {
     /openssl/,
     /--proto '=https'/,
     /--proto-redir '=https'/,
+    /--max-redirs 0/,
+    /\[ -s install\.sh \]/,
+    /\[ -s SHA256SUMS \]/,
     /printf '%s' '[^']+' \| SUBDECK_AGENT_BASE_URL=/,
     / sh "\$d\/install\.sh"/,
   ]) {
@@ -320,4 +323,20 @@ test('产物下载 GET/HEAD、缓存头、根与 /deck 前缀、404', async () =
   });
   assert.equal(missingHead.status, 404);
   assert.equal(missingHead.buffer.length, 0);
+});
+
+test('产物只经 /api/host/agent 流式下载，静态 /agent 路径（根与 /deck）404', async () => {
+  for (const pathname of [
+    '/agent/1.2.3/linux-amd64',
+    '/agent/1.2.3/install.sh',
+    '/deck/agent/1.2.3/linux-amd64',
+    '/%2Fagent/1.2.3/linux-amd64',
+    '/deck/%2Fagent/1.2.3/linux-amd64',
+  ]) {
+    const response = await world.request(pathname, { auth: false });
+    assert.equal(response.status, 404, pathname);
+  }
+  const streamed = await world.request('/api/host/agent/1.2.3/linux-amd64', { auth: false });
+  assert.equal(streamed.status, 200);
+  assert.deepEqual([...streamed.buffer], [0x7f, 0x45, 0x4c, 0x46, 0, 1, 2, 3]);
 });

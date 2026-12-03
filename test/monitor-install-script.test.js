@@ -96,6 +96,9 @@ test('install.sh 包含关键安全与调度约束', () => {
     '/etc/cron.d/',
     '# subdeck-agent',
     'subdeck-agent-install.',
+    "--proto '=https' --proto-redir '=https' --max-redirs 0",
+    '--https-only --max-redirect=0',
+    '拒绝非 HTTPS 下载',
   ]) {
     assert.ok(source.includes(expected), `缺少：${expected}`);
   }
@@ -142,7 +145,12 @@ test('非法 token 按字面拒绝，不执行且不留文件', (t) => {
 test('非法基地址/版本/探测目标在下载/写入前拒绝', (t) => {
   const sandbox = makeSandbox(t);
   const cases = [
-    { env: { SUBDECK_AGENT_BASE_URL: 'ftp://example.com' }, pattern: /http/ },
+    { env: { SUBDECK_AGENT_BASE_URL: 'ftp://example.com' }, pattern: /https/ },
+    {
+      env: { SUBDECK_AGENT_BASE_URL: 'http://example.com/deck' },
+      pattern: /HTTPS/,
+      detail: '非 HTTPS 基地址必须拒绝，不降级',
+    },
     { env: { SUBDECK_AGENT_BASE_URL: 'https://example.com/deck;id' }, pattern: /非法字符/ },
     { env: { SUBDECK_AGENT_BASE_URL: 'https://user@example.com/deck' }, pattern: /用户信息/ },
     { env: { SUBDECK_AGENT_BASE_URL: 'https://example.com/../etc' }, pattern: /非法路径/ },
@@ -195,6 +203,98 @@ test('缺少下载工具/校验工具在写入前拒绝', (t) => {
     env: { PATH: sandbox.shimDir },
   });
   assertRejectedWithoutWrites(sandbox, noHash, /sha256sum|openssl/);
+});
+
+/** 仅当宿主能走完 Debian/Ubuntu/CentOS systemd 分支时才运行下载阶段用例。 */
+function systemdHostReady(t) {
+  const osRelease = fs.existsSync('/etc/os-release')
+    ? fs.readFileSync('/etc/os-release', 'utf8')
+    : '';
+  const hostId = /^ID="?(?:debian|ubuntu|centos)"?$/m.test(osRelease);
+  if (!hostId || !fs.existsSync('/run/systemd/system')) {
+    t.skip('需要 Debian/Ubuntu/CentOS systemd 宿主以走完系统识别');
+    return false;
+  }
+  return true;
+}
+
+function linkTools(dir, names) {
+  for (const name of names) {
+    const source = commandPath(name);
+    if (!source) return false;
+    fs.symlinkSync(source, path.join(dir, name));
+  }
+  return true;
+}
+
+test('下载证书/重定向失败在写入前非零退出且不留临时文件', (t) => {
+  if (!systemdHostReady(t)) return;
+  const sandbox = makeSandbox(t);
+  if (!linkTools(sandbox.shimDir, ['id', 'tr', 'sha256sum'])) {
+    t.skip('宿主缺少 id/tr/sha256sum');
+    return;
+  }
+  writeShim(
+    sandbox.shimDir,
+    'uname',
+    'case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; *) echo Linux ;; esac',
+  );
+  writeShim(sandbox.shimDir, 'systemctl', 'exit 0');
+  // 能力探测通过，实际下载模拟 curl 47/60（重定向超限/TLS 证书失败）。
+  writeShim(
+    sandbox.shimDir,
+    'curl',
+    'case " $* " in *" --version "*) echo "curl 8.0.0"; exit 0 ;; esac; ' +
+      'echo "curl: (60) SSL certificate problem" >&2; exit 60',
+  );
+  const result = runInstall(sandbox, { input: validToken });
+  assertRejectedWithoutWrites(sandbox, result, /下载采集器产物|CA 证书/);
+});
+
+test('下载工具无法证明强制 HTTPS 能力时拒绝安装', (t) => {
+  if (!systemdHostReady(t)) return;
+  const sandbox = makeSandbox(t);
+  const bin = path.join(sandbox.dir, 'bin');
+  fs.mkdirSync(bin);
+  if (!linkTools(bin, ['id', 'tr'])) {
+    t.skip('宿主缺少 id/tr');
+    return;
+  }
+  writeShim(
+    bin,
+    'uname',
+    'case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; *) echo Linux ;; esac',
+  );
+  writeShim(bin, 'systemctl', 'exit 0');
+  writeShim(bin, 'curl', 'exit 1');
+  writeShim(bin, 'wget', 'exit 1');
+  writeShim(bin, 'uclient-fetch', 'exit 0');
+  const result = runInstall(sandbox, { input: validToken, env: { PATH: bin } });
+  assertRejectedWithoutWrites(sandbox, result, /uclient-fetch.*curl 或 GNU wget|GNU wget/);
+});
+
+test('下载文件为空时拒绝安装（防空文件假成功）', (t) => {
+  if (!systemdHostReady(t)) return;
+  const sandbox = makeSandbox(t);
+  if (!linkTools(sandbox.shimDir, ['id', 'tr', 'sha256sum'])) {
+    t.skip('宿主缺少 id/tr/sha256sum');
+    return;
+  }
+  writeShim(
+    sandbox.shimDir,
+    'uname',
+    'case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; *) echo Linux ;; esac',
+  );
+  writeShim(sandbox.shimDir, 'systemctl', 'exit 0');
+  writeShim(
+    sandbox.shimDir,
+    'curl',
+    'case " $* " in *" --version "*) echo "curl 8.0.0"; exit 0 ;; esac; ' +
+      'out=""; prev=""; for a in "$@"; do if [ "$prev" = "-o" ]; then out=$a; fi; prev=$a; done; ' +
+      '[ -n "$out" ] && : > "$out"; exit 0',
+  );
+  const result = runInstall(sandbox, { input: validToken });
+  assertRejectedWithoutWrites(sandbox, result, /下载采集器产物/);
 });
 
 test('非 root 且无 sudo 在写入前拒绝', (t) => {

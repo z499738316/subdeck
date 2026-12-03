@@ -17,6 +17,8 @@ const FORBIDDEN =
   );
 const SECRET_PATTERNS = [
   /sk-[A-Za-z0-9]{10,}/,
+  /hk_[A-Za-z0-9]{32,}/,
+  /spt_[A-Za-z0-9]{32,}/,
   /ghp_[A-Za-z0-9]{10,}/,
   /github_pat_[A-Za-z0-9_]{20,}/,
   /AKIA[0-9A-Z]{16}/,

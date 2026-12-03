@@ -7,12 +7,14 @@ const SUPPORT_LINES = [
   'OpenWrt：procd 优先，procd 不可用时 cron 兜底；root 直接执行，不要求 sudo。',
   '群晖 DSM 7 / DSM 6：cron，需开启 SSH 并以管理员执行。',
   '架构仅 64 位 Linux：x86_64 → linux-amd64，aarch64 → linux-arm64；32 位 ARM 与非 Linux 不支持。',
-  '需要 sha256sum 或 openssl 之一校验；下载工具自动选择 curl / wget / uclient-fetch。',
+  '需要 sha256sum 或 openssl 之一校验；下载工具要求 curl 或 GNU wget（强制 HTTPS 证书校验、禁止重定向），busybox wget 与 uclient-fetch 不支持。',
   '每 60 秒上报一次；重复安装幂等，只保留一套调度；卸载移除采集器、配置与调度。',
 ];
 
 const FAILURE_LINES = [
-  '下载失败 / 404 / 截断 / 超时：非零退出，不执行半截脚本。',
+  '非 HTTPS 基地址：拒绝下载并非零退出，不降级为 HTTP。',
+  '下载失败 / 404 / 截断 / 超时 / 3xx 重定向：非零退出，不执行半截脚本。',
+  '下载工具不支持强制 HTTPS 与禁重定向（busybox wget / uclient-fetch）：下载前拒绝并提示改用 curl 或 GNU wget。',
   '清单缺失或哈希不匹配：写入前中止，不安装。',
   '无 sha256sum / openssl：写入前拒绝，不跳过校验。',
   '不支持的系统或架构：下载/写入前拒绝并提示支持矩阵。',

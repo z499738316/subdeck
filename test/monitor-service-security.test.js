@@ -12,6 +12,7 @@ const STORE_URL = pathToFileURL(path.join(ROOT, 'src/modules/monitor-services/st
 const HANDLERS_URL = pathToFileURL(
   path.join(ROOT, 'src/modules/monitor-services/handlers.js'),
 ).href;
+const CRYPTO_URL = pathToFileURL(path.join(ROOT, 'src/infra/crypto.js')).href;
 
 const PROTECTED = [
   ['GET', '/api/monitors'],
@@ -96,6 +97,90 @@ function runChild(script, dataDir) {
   }).trim();
 }
 
+function seedEncryptedStateScript() {
+  return `
+    import * as store from ${JSON.stringify(STORE_URL)};
+    import { encryptSecret } from ${JSON.stringify(CRYPTO_URL)};
+    const cipher = store.encryptTargetFields('http://10.9.8.7/secret', 'http://10.9.8.7');
+    store.insertMonitorRow({
+      name: 'R2-T-MON-key-seed', nameKey: 'r2-t-mon-key-seed', type: 'http', group: '',
+      targetCipher: cipher.targetCipher, targetSummaryCipher: cipher.targetSummaryCipher,
+      method: 'GET', expectedStatus: 200, intervalSeconds: 60, timeoutSeconds: 10,
+      retries: 0, notifyEnabled: 1, enabled: 1, status: 'pending', targetVersion: 1,
+      nowIso: new Date().toISOString(),
+    });
+    store.writeStatusPageSetting(
+      store.STATUS_PAGE_KEYS.tokenCipher,
+      encryptSecret('spt_${'k'.repeat(32)}'),
+    );
+    console.log('ok');
+  `;
+}
+
+function keyMismatchProbeScript() {
+  return `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    import { Readable } from 'node:stream';
+    import * as store from ${JSON.stringify(STORE_URL)};
+    import { createMonitorHandlers } from ${JSON.stringify(HANDLERS_URL)};
+    const out = { canEncrypt: store.canEncryptNewTarget(), countBefore: store.countMonitors() };
+    out.keyExistsBefore = fs.existsSync(path.join(process.env.DATA_DIR, 'secret.key'));
+    try {
+      store.encryptTargetFields('http://10.9.8.7/new', 'http://10.9.8.7');
+      out.encrypt = 'unexpected-ok';
+    } catch (err) {
+      out.encrypt = { status: err.status, code: err.code, message: err.message };
+    }
+    const body = {
+      name: 'R2-T-MON-key-probe', type: 'http', target: 'http://10.9.8.7:8123/new',
+      timeoutSeconds: 1, retries: 0,
+    };
+    const handlers = createMonitorHandlers({
+      sendJson: (res, status, data) => { res.out = { status, data }; },
+      readJson: async () => body,
+      audit: () => {},
+    });
+    const req = Readable.from([Buffer.from(JSON.stringify(body))]);
+    req.method = 'POST';
+    req.headers = { 'content-type': 'application/json' };
+    const res = {};
+    try {
+      await handlers.handleCreateMonitor(req, res, { params: [], query: new URLSearchParams() });
+      out.create = { status: res.out?.status };
+    } catch (err) {
+      out.create = { status: err.status, code: err.code, message: err.message };
+    }
+    const rotateRes = {};
+    out.tokenCipherBefore = store.readStatusPageSettings().tokenCipher;
+    try {
+      await handlers.handleRotateStatusPageToken({ method: 'POST', headers: {} }, rotateRes, {
+        params: [], query: new URLSearchParams(),
+      });
+      out.rotate = { status: rotateRes.out?.status };
+    } catch (err) {
+      out.rotate = { status: err.status, code: err.code, message: err.message };
+    }
+    out.countAfter = store.countMonitors();
+    out.tokenCipherAfter = store.readStatusPageSettings().tokenCipher;
+    out.keyExistsAfter = fs.existsSync(path.join(process.env.DATA_DIR, 'secret.key'));
+    console.log(JSON.stringify(out));
+  `;
+}
+
+function assertKeyRejected(output, { keyExistsAfter }) {
+  assert.equal(output.canEncrypt, false);
+  assert.equal(output.encrypt.status, 503);
+  assert.match(output.encrypt.message, /secret\.key/);
+  assert.equal(output.create.status, 503, '创建监控项应返回可操作 503 而非 500');
+  assert.match(output.create.message, /secret\.key/);
+  assert.equal(output.rotate.status, 503, '状态页 token 轮换应拒绝而非静默换 key');
+  assert.match(output.rotate.message, /secret\.key/);
+  assert.equal(output.countAfter, output.countBefore, '密钥不一致时不得写入新监控项');
+  assert.equal(output.tokenCipherAfter, output.tokenCipherBefore, '不得用新 key 覆盖 token 密文');
+  assert.equal(output.keyExistsAfter, keyExistsAfter, '拒绝写入时不得生成新 secret.key');
+}
+
 test('安全：secret.key 缺失时列表降级「无法解密」、查看目标 503，不回显密文', () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'R2-T-MON-key-'));
   try {
@@ -147,6 +232,32 @@ test('安全：secret.key 缺失时列表降级「无法解密」、查看目标
     assert.equal(output.listStatus, 200);
     assert.equal(output.listSummary, '无法解密');
     assert.equal(JSON.stringify(output).includes('v1.'), false, '不回显密文');
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('安全：secret.key 不匹配时拒绝新目标与状态页 token 加密（503、不覆盖、不新建 key）', () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'R2-T-MON-key-mismatch-'));
+  try {
+    assert.equal(runChild(seedEncryptedStateScript(), dataDir), 'ok');
+    fs.writeFileSync(path.join(dataDir, 'secret.key'), Buffer.alloc(32, 7), { mode: 0o600 });
+    const output = JSON.parse(runChild(keyMismatchProbeScript(), dataDir));
+    assert.equal(output.keyExistsBefore, true);
+    assertKeyRejected(output, { keyExistsAfter: true });
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('安全：secret.key 缺失时拒绝新目标与状态页 token 加密，不静默生成新 key', () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'R2-T-MON-key-missing-'));
+  try {
+    assert.equal(runChild(seedEncryptedStateScript(), dataDir), 'ok');
+    fs.rmSync(path.join(dataDir, 'secret.key'));
+    const output = JSON.parse(runChild(keyMismatchProbeScript(), dataDir));
+    assert.equal(output.keyExistsBefore, false);
+    assertKeyRejected(output, { keyExistsAfter: false });
   } finally {
     fs.rmSync(dataDir, { recursive: true, force: true });
   }

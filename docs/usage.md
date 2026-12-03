@@ -887,9 +887,9 @@ GET /api/resources/validation
 - **主机记录**：名称 1–32 字符且唯一，分组 0–20 字符，到期日期可选（1970-01-01–2100-12-31），标签最多 3 个、每个 1–16 字符且不重复。到期与标签只用于展示/筛选。
 - **状态与指标**：以服务端最近一次接收时间判定在线（2 分钟内）、离线（超过 2 分钟）或待接入（从未上报）；离线保留最后指标并标记数据陈旧。卡片展示 CPU/内存/磁盘/负载、网络上下行与最近 60 分钟曲线、运行时长、系统/架构/虚拟化、IP 与最近上报；延迟/丢包来自采集器每周期的 3 个 ICMP echo，缺失时显示「—」，不按 0 处理。
 - **接入信息**：每台主机有独立 `hk_` token；列表只显示掩码，完整 token 只在「接入信息」查看/复制时返回。对话框提供 root 与 sudo 两条安装命令（先下载 `install.sh` 与 `SHA256SUMS`，校验通过再执行，不使用 `curl | sh`）、卸载命令与产物下载路径；token 通过标准输入传给安装脚本，不进入 argv。
-- **token 与删除**：轮换后旧 token 立即失效；删除主机会同时删除其采样并使其 token 失效。非 HTTPS 访问时页面提示命令与 token 会明文传输，复制前需二次确认。
+- **token 与删除**：轮换后旧 token 立即失效；删除主机会同时删除其采样并使其 token 失效。非 HTTPS 访问时页面提示命令与 token 会明文传输，复制前需二次确认；安装脚本只接受 HTTPS 基地址，非 HTTPS 会显式拒绝并非零退出（不降级）。
 - **采集器构建与产物**：`npm run build:agent` 固定下载并校验 Go 1.25.5，`CGO_ENABLED=0`，只产出 `linux-amd64`、`linux-arm64`、`install.sh`、`SHA256SUMS` 四个文件，写入 `public/agent/<version>/`，不提交 git；生产镜像只从构建阶段复制，不含 Go。版本化路径不可变，产物与清单可经根路径或 `/deck/api/host/agent/<version>/...` 公开下载，清单使用标准 `sha256sum` 格式。
-- **安装与卸载**：`sh install.sh` 安装，`sh install.sh --uninstall` 卸载；重复安装幂等（升级＝用新版本命令重装），只保留一套调度。系统矩阵：Debian 12/13、Ubuntu LTS、CentOS 7+/Stream（systemd timer/service）；OpenWrt 优先 procd、不可用时 cron；群晖 DSM 7/6 使用 cron。仅 64 位 Linux（x86_64 → linux-amd64、aarch64 → linux-arm64），32 位 ARM 与非 Linux 明确拒绝；需要 `sha256sum` 或 `openssl` 之一，下载工具自动选择 curl/wget/uclient-fetch；非 root 且无 sudo 时拒绝安装。
+- **安装与卸载**：`sh install.sh` 安装，`sh install.sh --uninstall` 卸载；重复安装幂等（升级＝用新版本命令重装），只保留一套调度。系统矩阵：Debian 12/13、Ubuntu LTS、CentOS 7+/Stream（systemd timer/service）；OpenWrt 优先 procd、不可用时 cron；群晖 DSM 7/6 使用 cron。仅 64 位 Linux（x86_64 → linux-amd64、aarch64 → linux-arm64），32 位 ARM 与非 Linux 明确拒绝；需要 `sha256sum` 或 `openssl` 之一；下载强制 HTTPS 并校验证书、禁止重定向，只支持 curl 或 GNU wget（busybox wget、uclient-fetch 能力不足时拒绝并提示安装 curl/GNU wget）；非 root 且无 sudo 时拒绝安装。
 - **默认行为**：采集器默认每 60 秒上报一次；默认 ICMP 目标 `223.5.5.5`，每周期 3 包、单包超时 1 秒、总预算 ≤5 秒；延迟探测需要 root 或 `CAP_NET_RAW`，权限不足时延迟/丢包显示「—」，其他指标照常上报。旧采集器缺少延迟/虚拟化字段时同样显示「—」，重装后恢复。
 - **上报端点**：`POST /api/host/report` 只接受 `Authorization: Bearer hk_...`，请求体 ≤32 KiB；同一 token 15 秒内只接受一次，时间戳重复/乱序返回 409。端点仅写该主机的采样与最后状态，不提供远程执行。
 
@@ -900,11 +900,11 @@ GET /api/resources/validation
 - **暂停、编辑与删除**：暂停立即停止调度与通知并保留历史，恢复后状态回到待检测并在 5 秒内触发一次探测；删除需输入监控名称完全匹配，删除后心跳、可用率与状态页条目一并清理。
 - **探测限制**：允许私网目标，但始终阻断云元数据、回环、link-local、未指定、组播与广播地址；保存、DNS 解析结果、每跳重定向与连接都复用同一判定，解析失败按阻断处理。HTTP 只允许 GET/HEAD、最多 5 跳、不读取响应正文（≤64 KiB 上限）、TLS 默认校验且不可关闭；TCP 只做 connect；Ping 使用系统 `ping`，能力检测失败时显示「环境不支持」，不判离线、不计可用率。调度约 5 秒 tick，全局在途 ≤10，每项同一时刻最多 1 个周期。
 - **通知**：新增「服务离线」「服务恢复」两类事件；只在状态变化时发送，同一状态不重复，两条通知至少间隔 60 秒，冷却结束后按最后状态补发；正文只含名称、分组、类型、状态、本地时间、响应时间或错误类型，不含目标、URL、IP、端口、header 或 token。既有渠道不会自动订阅，需在通知渠道中手动勾选；主机离线不触发服务通知。
-- **公开状态页**：在服务 tab 的「状态页设置」中启用、设置 token 保护与地址，可复制/打开、重置地址、轮换 token；默认关闭。关闭、slug 不存在或 token 错误统一 404 `no-store`。页面无应用壳、跟随系统深浅色，只显示名称、分组、状态、24h/30d 可用率、最近 50 次心跳与最近检查；不显示目标、响应、HTTP 状态码、错误详情或证书；暂停/环境不支持不出现，待检测显示「检测中」。
+- **公开状态页**：在服务 tab 的「状态页设置」中启用、设置 token 保护与地址，可复制/打开、重置地址、轮换 token；默认关闭。关闭、slug 不存在或 token 错误统一 404 `no-store`。关闭后重新启用会重置 slug 并轮换已有 token，旧分享链接不复活。页面无应用壳、跟随系统深浅色，只显示名称、分组、状态、24h/30d 可用率、最近 50 次心跳与最近检查；不显示目标、响应、HTTP 状态码、错误详情或证书；暂停/环境不支持不出现，待检测显示「检测中」。服务端对授权通过的页面缓存渲染结果 30 秒（客户端仍 `no-store`），公开页高频访问不会每次重扫 30 天心跳。
 
 **数据、备份与不兼容变更**
 
-- 主机 token、服务目标/摘要、状态页 token 都加密保存，`secret.key` 缺失时列表摘要显示「无法解密」、查看完整目标返回 503。`subdeck.db` 与 `secret.key` 必须成对备份；主机采样只保留 24 小时，心跳保留 30 天。
+- 主机 token、服务目标/摘要、状态页 token 都加密保存；`secret.key` 缺失或与已保存密文不匹配时，列表摘要显示「无法解密」、查看完整目标/新建目标/状态页 token 写入返回 503（不静默改用新 key、不回显密文）。`subdeck.db` 与 `secret.key` 必须成对备份；主机采样只保留 24 小时，心跳保留 30 天。
 - 旧 `family_services` / `family_service_checks` 与 family settings 保留在库中，新代码不读写、不展示、不 DROP；如需清空须另行确认。
 - 反向代理需放行 `POST /api/host/report`、`GET/HEAD /api/host/agent/<version>/*` 与 `/status-page/<slug>`（根路径或 `/deck` 前缀按部署约定），并确认 `Authorization` 转发与请求体上限 ≥32 KiB。
 

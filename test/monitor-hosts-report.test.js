@@ -310,7 +310,7 @@ test('413/415/405 与请求体上限', async () => {
   });
   assert.equal(tooLarge.status, 413);
 
-  for (const method of ['GET', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
+  for (const method of ['GET', 'HEAD', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
     const response = await world.request('/api/host/report', { method, auth: false });
     assert.equal(response.status, 405);
     assert.equal(response.headers.allow, 'POST');

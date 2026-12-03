@@ -4,12 +4,17 @@
  * 默认关闭；关闭/slug 不存在/token 缺失或错误/轮换或重置后统一 404（同 body/headers）。
  * 先校验 slug 再校验 token，二者都用 safeEqual（空值 fail-closed）；校验通过前不查询
  * 监控数据。专用响应：no-store、固定 CSP、no-referrer、noindex，无 ETag/CORS。
+ * 授权通过后渲染结果缓存 30 秒（STATUS_PAGE_CACHE_TTL_MS），吸收公开链接高频访问；
+ * 客户端响应仍始终 no-store，设置变化（重置/轮换/开关）使缓存键失效。
  * 页面只渲染名称/分组/状态/可用率/心跳条/最近检查时间，不读取也不输出目标。
  */
 import { assertSecretKeyAvailable, decryptSecret, safeEqual } from '../../infra/crypto.js';
 import * as store from './store.js';
 
 const SLUG_PREFIX = '/status-page/';
+// 公开页聚合查询（每项 24h/30d COUNT + 50 条心跳）代价高；授权通过后缓存渲染结果
+// 30 秒，吸收分享链接的高频访问；客户端仍始终 no-store。
+export const STATUS_PAGE_CACHE_TTL_MS = 30_000;
 const PAGE_HEADERS = {
   'Content-Type': 'text/html; charset=utf-8',
   'Cache-Control': 'no-store',
@@ -173,12 +178,12 @@ function tokenMatches(req, query, expected) {
   return safeEqual(provided, expected);
 }
 
-function authorized(req, query, slug, dataStore) {
+function authorizedSettings(req, query, slug, dataStore) {
   const settings = dataStore.readStatusPageSettings();
-  if (!settings.enabled || !settings.slug) return false;
-  if (!safeEqual(String(slug), String(settings.slug))) return false;
-  if (!settings.tokenRequired) return true;
-  return tokenMatches(req, query, readExpectedToken(settings));
+  if (!settings.enabled || !settings.slug) return null;
+  if (!safeEqual(String(slug), String(settings.slug))) return null;
+  if (!settings.tokenRequired) return settings;
+  return tokenMatches(req, query, readExpectedToken(settings)) ? settings : null;
 }
 
 function parseSlug(pathname) {
@@ -188,25 +193,53 @@ function parseSlug(pathname) {
   return slug;
 }
 
-async function handleStatusPage(req, res, pathname, query, dataStore) {
+function cacheKeyOf(settings) {
+  // 不含 token 明文；slug/tokenRequired/tokenCipher 变化（重置/轮换/开关）立即失效。
+  return `${settings.slug}|${settings.tokenRequired ? 1 : 0}|${settings.tokenCipher}`;
+}
+
+function renderPageCached({ cacheState, settings, dataStore, nowMs, ttlMs }) {
+  const key = cacheKeyOf(settings);
+  if (cacheState.cache && cacheState.cache.key === key && nowMs < cacheState.cache.expiresAt) {
+    return cacheState.cache.html;
+  }
+  const rows = dataStore.listStatusPageRows();
+  const html = renderPage(rows, nowMs, dataStore);
+  if (ttlMs > 0) cacheState.cache = { key, expiresAt: nowMs + ttlMs, html };
+  return html;
+}
+
+async function handleStatusPage(req, res, pathname, query, context) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     notFound(req, res);
     return;
   }
+  const { dataStore, now, cacheTtlMs, cacheState } = context;
   const slug = parseSlug(pathname);
-  if (!slug || !authorized(req, query, slug, dataStore)) {
+  const settings = slug ? authorizedSettings(req, query, slug, dataStore) : null;
+  if (!settings) {
     notFound(req, res);
     return;
   }
   // 校验通过后才读取监控数据；状态页查询不读取/解密目标。
-  const rows = dataStore.listStatusPageRows();
-  sendPage(req, res, 200, renderPage(rows, Date.now(), dataStore));
+  const nowMs = now();
+  sendPage(
+    req,
+    res,
+    200,
+    renderPageCached({ cacheState, settings, dataStore, nowMs, ttlMs: cacheTtlMs }),
+  );
 }
 
-/** 工厂参数保持与组装根契约一致；deps.store 仅供测试注入隔离数据源。 */
+/** 工厂参数保持与组装根契约一致；deps.store/now/cacheTtlMs 仅供测试注入。 */
 export function createMonitorStatusPageHandler(deps = {}) {
-  const dataStore = deps.store || store;
+  const context = {
+    dataStore: deps.store || store,
+    now: typeof deps.now === 'function' ? deps.now : () => Date.now(),
+    cacheTtlMs: Number.isFinite(deps.cacheTtlMs) ? deps.cacheTtlMs : STATUS_PAGE_CACHE_TTL_MS,
+    cacheState: { cache: null },
+  };
   return async function monitorStatusPage(req, res, pathname, query) {
-    await handleStatusPage(req, res, pathname, query, dataStore);
+    await handleStatusPage(req, res, pathname, query, context);
   };
 }

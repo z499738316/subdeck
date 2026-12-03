@@ -283,15 +283,33 @@ async function updateStatusPage(req, res, ctx) {
   const enabled = body.enabled === undefined ? current.enabled : Boolean(body.enabled);
   const tokenRequired =
     body.tokenRequired === undefined ? current.tokenRequired : Boolean(body.tokenRequired);
-  if (enabled && !current.slug) {
-    store.writeStatusPageSetting(store.STATUS_PAGE_KEYS.slug, generateSlug(current.slug));
+  // 关闭后重新启用视为凭据重新签发：重置 slug 并轮换已有 token，旧分享链接不复活（C-11）。
+  const reenabling = enabled && !current.enabled;
+  let slug = current.slug;
+  let tokenCipher = current.tokenCipher;
+  let tokenHint = current.tokenHint;
+  if (enabled && (!slug || reenabling)) slug = generateSlug(slug);
+  if ((tokenRequired && !tokenCipher) || (reenabling && tokenCipher)) {
+    // 先完成加密再写设置：secret.key 缺失/不匹配时整体返回 503，不留下半套凭据。
+    assertCanEncrypt();
+    const token = generateStatusToken();
+    tokenCipher = encryptSecret(token);
+    tokenHint = maskSecret(token);
   }
-  if (tokenRequired && !current.tokenCipher) saveStatusToken(generateStatusToken());
+  if (slug !== current.slug) store.writeStatusPageSetting(store.STATUS_PAGE_KEYS.slug, slug);
+  if (tokenCipher !== current.tokenCipher) {
+    store.writeStatusPageSetting(store.STATUS_PAGE_KEYS.tokenCipher, tokenCipher);
+    store.writeStatusPageSetting(store.STATUS_PAGE_KEYS.tokenHint, tokenHint);
+  }
   store.writeStatusPageSetting(store.STATUS_PAGE_KEYS.enabled, enabled ? '1' : '0');
   store.writeStatusPageSetting(store.STATUS_PAGE_KEYS.tokenRequired, tokenRequired ? '1' : '0');
   safeAudit(req, ctx.audit, 'monitor.status_page.update', {
     targetType: 'monitor',
-    detail: { enabled, tokenRequired },
+    detail: {
+      enabled,
+      tokenRequired,
+      ...(reenabling ? { resetSlug: true, rotatedToken: Boolean(current.tokenCipher) } : {}),
+    },
   });
   ctx.sendJson(res, 200, statusPageState());
 }

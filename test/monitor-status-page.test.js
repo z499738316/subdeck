@@ -13,18 +13,28 @@ import {
 import assert from 'node:assert/strict';
 import test, { afterEach } from 'node:test';
 
-const page = createMonitorStatusPageHandler({ store: createScopedStore() });
+// 默认关闭内部缓存，保证各用例对数据变更即时可见；缓存行为由专门用例覆盖。
+const page = createMonitorStatusPageHandler({ store: createScopedStore(), cacheTtlMs: 0 });
 
 afterEach(() => {
   resetStatusPageSettings();
 });
 
-async function render(world, pathname, { method = 'GET', token = '', headerToken = '' } = {}) {
+async function renderWith(
+  handler,
+  world,
+  pathname,
+  { method = 'GET', token = '', headerToken = '' } = {},
+) {
   const query = new URLSearchParams(token ? { token } : {});
   const response = makeResponse();
   const req = { method, headers: headerToken ? { 'x-access-token': headerToken } : {} };
-  await page(req, response, pathname, query);
+  await handler(req, response, pathname, query);
   return response;
+}
+
+async function render(world, pathname, options) {
+  return renderWith(page, world, pathname, options);
 }
 
 async function enablePage(world, extra = {}) {
@@ -180,6 +190,81 @@ test('状态页：token 校验、header 方式、轮换与重置立即失效、�
     assert.equal(auditText.includes(token), false);
     assert.equal(auditText.includes(newToken), false);
     assert.equal(auditText.includes(newPath.split('/').pop()), false);
+  } finally {
+    cleanupWorld();
+  }
+});
+
+test('状态页：关闭后重新启用重置 slug 并轮换 token，旧链接不复活', async () => {
+  cleanupWorld();
+  const world = createHandlerWorld();
+  try {
+    await createMonitor(world, { label: 'reenable', status: 'up' });
+    const first = await enablePage(world, { tokenRequired: true });
+    const token1 = (await world.call('handleViewStatusPageToken', { method: 'POST' })).json().token;
+    assert.equal((await render(world, first.path, { token: token1 })).status, 200);
+    const disabled = await world.call('handleUpdateStatusPage', {
+      body: { enabled: false },
+      method: 'PUT',
+    });
+    assert.equal(disabled.status, 200);
+    assert.equal((await render(world, first.path, { token: token1 })).status, 404);
+
+    const second = await world.call('handleUpdateStatusPage', {
+      body: { enabled: true },
+      method: 'PUT',
+    });
+    assert.equal(second.status, 200);
+    const state = second.json();
+    assert.notEqual(state.path, first.path, '重新启用应重置 slug');
+    assert.equal((await render(world, first.path, { token: token1 })).status, 404);
+    assert.equal((await render(world, state.path, { token: token1 })).status, 404, '旧 token 失效');
+    const token2 = (await world.call('handleViewStatusPageToken', { method: 'POST' })).json().token;
+    assert.notEqual(token2, token1);
+    assert.equal((await render(world, state.path, { token: token2 })).status, 200);
+    const update = world.audits.find(
+      (entry) => entry.action === 'monitor.status_page.update' && entry.info.detail.resetSlug,
+    );
+    assert.ok(update, '重新启用应写审计（不含 token/slug）');
+    assert.equal(JSON.stringify(world.audits).includes(token1), false);
+  } finally {
+    cleanupWorld();
+  }
+});
+
+test('状态页：授权通过后内部短 TTL 缓存，未授权不查询监控数据且响应仍 no-store', async () => {
+  cleanupWorld();
+  const world = createHandlerWorld();
+  const scoped = createScopedStore();
+  let rowQueries = 0;
+  let clock = 1_000_000;
+  const counting = {
+    ...scoped,
+    listStatusPageRows: () => {
+      rowQueries += 1;
+      return scoped.listStatusPageRows();
+    },
+  };
+  const cached = createMonitorStatusPageHandler({
+    store: counting,
+    now: () => clock,
+    cacheTtlMs: 30_000,
+  });
+  try {
+    await createMonitor(world, { label: 'cache', status: 'up' });
+    const state = await enablePage(world);
+    const first = await renderWith(cached, world, state.path);
+    assert.equal(first.status, 200);
+    assert.equal(first.headers['cache-control'], 'no-store');
+    assert.equal(rowQueries, 1);
+    clock += 29_999;
+    assert.equal((await renderWith(cached, world, state.path)).status, 200);
+    assert.equal(rowQueries, 1, 'TTL 内命中缓存');
+    assert.equal((await renderWith(cached, world, '/status-page/sp-unknown')).status, 404);
+    assert.equal(rowQueries, 1, '未授权请求在查询前返回');
+    clock += 1;
+    assert.equal((await renderWith(cached, world, state.path)).status, 200);
+    assert.equal(rowQueries, 2, 'TTL 过期后重新查询');
   } finally {
     cleanupWorld();
   }

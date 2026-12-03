@@ -1,5 +1,6 @@
 import { VERSION } from '../../infra/config.js';
 import { HttpError } from '../../errors.js';
+import { isAgentVersion } from '../../shared/agent-version.js';
 import { HOST_TOKEN_PATTERN } from './token.js';
 
 /*
@@ -7,13 +8,15 @@ import { HOST_TOKEN_PATTERN } from './token.js';
  *
  * 安全约束（01 §7.4 / 威胁清单 E-04、E-05）：
  * - 不使用字面 `curl | sh`：先下载 install.sh 与 SHA256SUMS 到 mktemp -d，校验通过才执行；
+ * - 只接受 HTTPS URL：非 https 一律拒绝；curl 固定 --proto '=https' --proto-redir '=https'
+ *   --max-redirs 0（3xx 直接失败，不跟随重定向）；wget 必须支持 --https-only --max-redirect=0；
+ *   两者能力不足时中止，不降级到 busybox wget/uclient-fetch；
+ * - 下载文件为空/清单缺少 install.sh 条目时非零退出；
  * - 校验优先 sha256sum，无 sha256sum 时用 openssl dgst -sha256；两者都没有则中止；
- * - HTTPS 基地址的 curl 固定 --proto '=https' --proto-redir '=https'，不使用 -k/--insecure；
  * - token 只通过标准输入交给安装脚本，不进入 argv；base/version 经单引号引用；
  * - token 只出现在管理员主动复制的一次性命令文本里，不写入服务端日志/审计。
  */
 
-const VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
 const BASE_PATTERN = /^https?:\/\/[^\s"'`<>\\?#]+$/;
 // eslint-disable-next-line no-control-regex -- 有意匹配 C0 控制字符与 DEL，按规则拒绝
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
@@ -67,13 +70,18 @@ export function normalizeInstallBase(raw) {
 
 const DOWNLOAD_HELPER = [
   'dl(){',
-  'if command -v curl >/dev/null 2>&1; then curl -fsSL PROTOFLAGS"$1" -o "$2";',
-  'elif command -v wget >/dev/null 2>&1; then wget -q -O "$2" "$1";',
-  'elif command -v uclient-fetch >/dev/null 2>&1; then uclient-fetch -q -O "$2" "$1";',
-  "else echo '未找到 curl/wget/uclient-fetch，无法下载安装文件' >&2; return 1; fi; }",
+  'case "$1" in https://*) ;; *) echo "拒绝非 HTTPS 下载：安装文件必须通过 HTTPS 获取" >&2; return 1;; esac;',
+  "if command -v curl >/dev/null 2>&1 && curl --proto '=https' --proto-redir '=https' --max-redirs 0 --version >/dev/null 2>&1; then",
+  'curl -fsSL --proto \'=https\' --proto-redir \'=https\' --max-redirs 0 -o "$2" "$1";',
+  'elif command -v wget >/dev/null 2>&1; then',
+  '{ wget --https-only --max-redirect=0 --version >/dev/null 2>&1 && wget --help 2>&1 | grep -q -- --https-only; } || { echo "当前 wget 不支持强制 HTTPS 与禁重定向（如 busybox wget），请安装 curl 或 GNU wget 后重试" >&2; return 1; };',
+  'wget -q -T 120 --https-only --max-redirect=0 -O "$2" "$1";',
+  'else echo "未找到支持强制 HTTPS 校验的 curl/wget，无法下载安装文件" >&2; return 1; fi; }',
 ].join(' ');
 
 const VERIFY_SCRIPT = [
+  '{ [ -s install.sh ] && [ -s SHA256SUMS ] || { echo "下载文件为空或缺失，拒绝执行" >&2; false; }; } &&',
+  "{ grep -q ' install.sh$' SHA256SUMS || { echo 'SHA256SUMS 缺少 install.sh 条目' >&2; false; }; } &&",
   '{ if command -v sha256sum >/dev/null 2>&1; then',
   "grep ' install.sh$' SHA256SUMS | sha256sum -c -;",
   'elif command -v openssl >/dev/null 2>&1; then',
@@ -89,7 +97,7 @@ function assertSafeBase(base) {
 }
 
 function assertSafeVersion(version) {
-  if (typeof version !== 'string' || !VERSION_PATTERN.test(version)) {
+  if (!isAgentVersion(version)) {
     throw new HttpError(500, '采集器版本号不合法');
   }
 }
@@ -101,13 +109,11 @@ function assertSafeToken(token) {
 }
 
 function commandPrefix(base, version) {
-  const protoFlags = base.startsWith('https://') ? "--proto '=https' --proto-redir '=https' " : '';
   const installUrl = `${base}/api/host/agent/${version}/install.sh`;
   const sumsUrl = `${base}/api/host/agent/${version}/SHA256SUMS`;
-  const helper = DOWNLOAD_HELPER.replace('PROTOFLAGS', protoFlags);
   return (
     `( d=$(mktemp -d) || exit 1; umask 077; trap 'rm -rf "$d"' EXIT INT TERM HUP; ` +
-    `${helper}; ` +
+    `${DOWNLOAD_HELPER}; ` +
     `dl '${installUrl}' "$d/install.sh" && ` +
     `dl '${sumsUrl}' "$d/SHA256SUMS" && ` +
     `cd "$d" && ${VERIFY_SCRIPT} && `

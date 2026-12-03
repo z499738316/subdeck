@@ -151,6 +151,10 @@ test('通知：pending→down / down→up / 同状态不重复；60 秒冷却后
     assert.equal(outcome.result, 'success');
     assert.equal(dispatchCalls.length, 3);
     assert.equal(dispatchCalls[2].eventType, 'service_down');
+    // C-07：eventKey 不含时间戳，同一监控/状态的重复发送复用同一行，避免无界增长。
+    assert.equal(dispatchCalls[0].eventKey, `service-${id}-down`);
+    assert.equal(dispatchCalls[2].eventKey, `service-${id}-down`);
+    assert.equal(dispatchCalls[1].eventKey, `service-${id}-up`);
   } finally {
     cleanupWorld();
   }

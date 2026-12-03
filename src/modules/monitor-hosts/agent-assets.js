@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { PUBLIC_DIR } from '../../infra/paths.js';
+import { isAgentVersion } from '../../shared/agent-version.js';
 
 /*
  * 采集器公开产物定位（GET/HEAD，无需登录）。
@@ -12,7 +13,6 @@ import { PUBLIC_DIR } from '../../infra/paths.js';
  */
 
 const ALLOWED_FILES = new Set(['install.sh', 'SHA256SUMS', 'linux-amd64', 'linux-arm64']);
-const VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
 const CONTENT_TYPES = {
   'install.sh': 'text/x-shellscript',
   SHA256SUMS: 'text/plain',
@@ -27,7 +27,7 @@ export function agentAssetDir() {
 }
 
 export function resolveAgentAssetPath(version, fileName) {
-  if (typeof version !== 'string' || !VERSION_PATTERN.test(version)) return null;
+  if (!isAgentVersion(version)) return null;
   if (typeof fileName !== 'string' || !ALLOWED_FILES.has(fileName)) return null;
   const root = agentAssetDir();
   const filePath = path.join(root, version, fileName);

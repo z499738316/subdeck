@@ -429,20 +429,21 @@ const appSource = fs.readFileSync(path.join(root, 'src/composition/app.js'), 'ut
 const baselineRoutes = parseApiRoutes(baselineSource);
 const routes = parseRegisteredRoutes(root);
 
-test('168 条注册表与基线逐条一致：家庭/客户端路由移除，新增监控块', () => {
+test('169 条注册表与基线逐条一致：家庭/客户端路由移除，新增监控块', () => {
   assert.equal(baselineRoutes.length, 152);
-  assert.equal(routes.length, 168);
-  assert.equal(routes.filter((route) => route.auth === false).length, 12);
+  assert.equal(routes.length, 169);
+  assert.equal(routes.filter((route) => route.auth === false).length, 13);
   assert.deepEqual(
     routes.filter((route) => route.auth === false).map((route) => route.index),
-    [0, 1, 2, 3, 55, 56, 57, 58, 59, 60, 61, 62],
+    [0, 1, 2, 3, 55, 56, 57, 58, 59, 60, 61, 62, 63],
   );
-  // 新增主机/服务监控块连续位于 MCP 之后（#48–#75）。
+  // 新增主机/服务监控块连续位于 MCP 之后（#48–#76）。
   assert.equal(routes[48].path, '/api/hosts');
   assert.equal(routes[55].path, '/api/host/report');
-  assert.equal(routes[61].method, 'GET');
-  assert.equal(routes[63].path, '/api/monitors');
-  assert.equal(routes[75].handler, 'monitorHandlers.handleDeleteMonitor');
+  assert.equal(routes[61].method, 'HEAD');
+  assert.equal(routes[62].method, 'GET');
+  assert.equal(routes[64].path, '/api/monitors');
+  assert.equal(routes[76].handler, 'monitorHandlers.handleDeleteMonitor');
   const currentByPath = new Map(routes.map((route) => [`${route.method} ${route.path}`, route]));
   const removed = baselineRoutes.filter((route) => {
     const value = String(route.path);

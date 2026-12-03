@@ -6,22 +6,14 @@
  * 心跳 30 天保留，清理按批删除；删除监控与心跳同事务。
  */
 import { db, getSetting, setSetting } from '../../db.js';
-import {
-  assertSecretKeyAvailable,
-  decryptSecret,
-  encryptSecret,
-  secretKeyExists,
-} from '../../infra/crypto.js';
+import { assertSecretKeyAvailable, decryptSecret } from '../../infra/crypto.js';
+import { STATUS_PAGE_KEYS } from './constants.js';
 import { formatTargetSummary } from './validation.js';
 
+export { MONITOR_SECRET_ERROR_MESSAGE, STATUS_PAGE_KEYS } from './constants.js';
+export { canEncryptNewTarget, encryptTargetFields } from './secret-key.js';
+
 export const HEARTBEAT_RETENTION_DAYS = 30;
-export const STATUS_PAGE_KEYS = Object.freeze({
-  enabled: 'monitor_status_page_enabled',
-  tokenRequired: 'monitor_status_page_token_required',
-  slug: 'monitor_status_page_slug',
-  tokenCipher: 'monitor_status_page_token_cipher',
-  tokenHint: 'monitor_status_page_token_hint',
-});
 
 export function listMonitorRows() {
   return db.prepare('SELECT * FROM service_monitors ORDER BY id ASC').all();
@@ -341,19 +333,6 @@ function safeDecrypt(payload) {
   } catch {
     return null;
   }
-}
-
-export function encryptTargetFields(target, summary) {
-  return {
-    targetCipher: encryptSecret(String(target)),
-    targetSummaryCipher: encryptSecret(String(summary)),
-  };
-}
-
-/** 新目标加密前确认：缺 key 且已有密文时不得静默生成新 key（R-30）。 */
-export function canEncryptNewTarget() {
-  if (secretKeyExists()) return true;
-  return countMonitors() === 0;
 }
 
 export function decryptMonitorTarget(row) {

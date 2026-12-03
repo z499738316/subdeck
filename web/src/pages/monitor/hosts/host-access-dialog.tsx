@@ -23,7 +23,7 @@ import {
 
 const COMPAT_LINES = [
   '先下载安装脚本并校验 SHA-256，再执行；不使用 curl | sh。',
-  '下载工具自动选择 curl / wget / uclient-fetch；OpenWrt 无需 curl。',
+  '下载强制 HTTPS 并校验证书、禁止重定向；需要 curl 或 GNU wget（busybox wget/uclient-fetch 不支持，OpenWrt 请先安装 curl 或 GNU wget）。',
   '仅 64 位 Linux：x86_64 / aarch64；32 位 ARM 不支持。',
   '延迟探测默认目标 223.5.5.5；需 root/CAP_NET_RAW，无权限时延迟/丢包「—」，主指标照常上报。',
 ];

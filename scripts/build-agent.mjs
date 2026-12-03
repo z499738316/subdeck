@@ -16,6 +16,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
+import { isAgentVersion } from '../src/shared/agent-version.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const AGENT_DIR = path.join(ROOT, 'agent');
@@ -40,8 +41,9 @@ function sha256File(file) {
 
 function packageVersion() {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  if (typeof pkg.version !== 'string' || !/^[0-9A-Za-z.+-]+$/.test(pkg.version)) {
-    throw new Error('package.json version 非法');
+  // 与产物下载路由/安装命令同一口径：只接受严格 x.y.z。
+  if (!isAgentVersion(pkg.version)) {
+    throw new Error('package.json version 必须是 x.y.z（采集器产物路径不支持预发布/构建元数据）');
   }
   return pkg.version;
 }

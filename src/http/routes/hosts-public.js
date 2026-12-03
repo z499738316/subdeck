@@ -18,6 +18,7 @@ export function createHostPublicRoutes(handlers) {
     publicRoute('PATCH', '/api/host/report', hostsHandlers.handleHostReportMethodNotAllowed),
     publicRoute('DELETE', '/api/host/report', hostsHandlers.handleHostReportMethodNotAllowed),
     publicRoute('OPTIONS', '/api/host/report', hostsHandlers.handleHostReportMethodNotAllowed),
+    publicRoute('HEAD', '/api/host/report', hostsHandlers.handleHostReportMethodNotAllowed),
     publicRoute('GET', AGENT_ASSET, hostsHandlers.handleAgentAsset),
     publicRoute('HEAD', AGENT_ASSET, hostsHandlers.handleAgentAsset),
   ];

@@ -101,7 +101,7 @@ export function lastNotificationOf(row) {
 
 export function assertCanEncrypt() {
   if (!store.canEncryptNewTarget()) {
-    throw new HttpError(503, '本地密钥 secret.key 缺失，无法加密新目标；请恢复备份后重试');
+    throw new HttpError(503, store.MONITOR_SECRET_ERROR_MESSAGE);
   }
 }
 

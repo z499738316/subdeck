@@ -80,7 +80,7 @@ const MODULES = {
   },
 };
 
-const EXPECTED_TOTAL_ROUTES = 168;
+const EXPECTED_TOTAL_ROUTES = 169;
 
 // 历史版本 2.5.0 在 MCP server 块 #21 追加 POST /api/mcp/servers/:id/test-call，
 // 基线 #21 起的迁移路由整体后移 1 位；P1a 第二轮在资源版本域末尾追加
@@ -354,7 +354,7 @@ function listScriptFiles(dir) {
 
 const routes = parseApiRoutes(root);
 
-test('apiRoutes 快照：总数 168，迁移路由 method/path/auth/handler 不变', () => {
+test('apiRoutes 快照：总数 169，迁移路由 method/path/auth/handler 不变', () => {
   assert.equal(routes.length, EXPECTED_TOTAL_ROUTES);
   for (const expected of EXPECTED_ROUTES) {
     const actual = routes.find((route) => route.handler === expected.handler);
@@ -363,11 +363,11 @@ test('apiRoutes 快照：总数 168，迁移路由 method/path/auth/handler 不�
     assert.equal(actual.path, expected.path, `${expected.handler} path`);
     assert.equal(actual.auth, expected.auth, `${expected.handler} auth`);
   }
-  // 主机/服务监控路由固定在 MCP 工具块之后（#48–#75）。
+  // 主机/服务监控路由固定在 MCP 工具块之后（#48–#76）。
   assert.equal(routes[48].path, '/api/hosts');
   assert.equal(routes[55].path, '/api/host/report');
-  assert.equal(routes[63].path, '/api/monitors');
-  assert.equal(routes[75].handler, 'monitorHandlers.handleDeleteMonitor');
+  assert.equal(routes[64].path, '/api/monitors');
+  assert.equal(routes[76].handler, 'monitorHandlers.handleDeleteMonitor');
 });
 
 test('32 条迁移路由由 5 个模块工厂承接，且模块确实导出同名 handler', () => {

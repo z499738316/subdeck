@@ -178,6 +178,8 @@ for (const [label, value] of [
   ['sdk_ token', 'sdk_1234abcd_0123456789abcdef0123456789abcdef'],
   // 运行时构造，避免测试源码出现完整令牌字面量。
   ['新格式 sk- token', 'sk-' + 'A'.repeat(48)],
+  ['主机 hk_ token', 'hk_' + 'B'.repeat(32)],
+  ['状态页 spt_ token', 'spt_' + 'C'.repeat(32)],
   ['Google AIza key', 'AIzaSyA1234567890abcdefghijklmnopqrstu'],
   [
     'JWT',
