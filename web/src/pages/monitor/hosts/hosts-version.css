@@ -1,0 +1,94 @@
+/*
+ * 主机卡系统信息第 2 行：IP/分组左段 + agent 版本段；
+ * 以及接入信息顶部升级提示。颜色/字号全部取 tokens.css。
+ */
+
+.host-system-meta {
+  display: flex;
+  min-width: 0;
+  height: 22px;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  line-height: 22px;
+  white-space: nowrap;
+}
+
+.host-ip-line {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.host-ip-line .host-mono {
+  font-family: var(--font-mono);
+}
+
+/* agent 版本段：11px 单行、不收缩；可升级只用 warn 文本，无独立徽标。 */
+.host-agent-version {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.host-agent-label {
+  font-family: var(--font-mono);
+  color: var(--color-dim);
+}
+
+.host-agent-ver {
+  color: var(--color-text-soft);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.host-agent-version[data-state='unknown'] .host-agent-ver {
+  color: var(--color-dim);
+}
+
+.host-agent-sep {
+  color: var(--color-dim);
+}
+
+.host-agent-upgrade {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.host-agent-up {
+  color: var(--color-warn);
+  font-weight: var(--weight-semibold);
+}
+
+.host-agent-latest {
+  color: var(--color-warn);
+  font-family: var(--font-mono);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 719px) {
+  .host-system-meta {
+    height: 20px;
+    line-height: 20px;
+  }
+}
+
+/* 接入信息顶部升级提示：整宽、warn 左条、surface 底（避免与非 HTTPS 警告的 warn-soft 填充混淆） */
+.host-upgrade-notice {
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--sd-border-soft);
+  border-left: 3px solid var(--color-warn);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface);
+}

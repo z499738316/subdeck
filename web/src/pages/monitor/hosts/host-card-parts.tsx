@@ -1,6 +1,15 @@
 import { useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { Cpu, Gauge, HardDrive, MemoryStick, MoreHorizontal } from 'lucide-react';
+import {
+  Cpu,
+  Gauge,
+  HardDrive,
+  MemoryStick,
+  MoreHorizontal,
+  Pencil,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
 import type { HostItem } from '@/lib/api-types';
 import { Button } from '@/components/ui/button';
 import {
@@ -17,6 +26,7 @@ import {
   formatHostCapacityPair,
   formatHostLoad,
   formatHostPercent,
+  hostAgentVersionText,
   hostDiskMount,
   hostDiskPercent,
   hostHasSample,
@@ -26,6 +36,7 @@ import {
   hostStatusLabel,
   hostStatusTone,
   hostSystemLine,
+  hostUpgrade,
 } from './hosts-model';
 
 export interface HostCardActions {
@@ -36,6 +47,7 @@ export interface HostCardActions {
   onDelete: (host: HostItem) => void;
 }
 
+/** 底部「更多」菜单：编辑（名称/分组/到期/标签）、轮换 token、删除；接入信息改由图标按钮进入。 */
 export function HostMoreMenu({
   host,
   actions,
@@ -52,19 +64,30 @@ export function HostMoreMenu({
         <Button
           variant="ghost"
           size="icon"
-          aria-label={`主机操作：${host.name}`}
+          aria-label={`更多操作：${host.name}`}
+          title="更多操作"
           data-testid={testId}
-          className="size-8 shrink-0 max-md:size-10"
+          className="shrink-0"
         >
           <MoreHorizontal aria-hidden className="size-4" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={() => actions.onAccess(host)}>接入信息</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => actions.onEdit(host)}>编辑</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => actions.onRotate(host)}>轮换 token</DropdownMenuItem>
+      <DropdownMenuContent align="end" side="top" sideOffset={6} collisionPadding={8}>
+        <DropdownMenuItem data-testid="host-menu-edit" onSelect={() => actions.onEdit(host)}>
+          <Pencil aria-hidden className="size-4" />
+          编辑
+        </DropdownMenuItem>
+        <DropdownMenuItem data-testid="host-menu-rotate" onSelect={() => actions.onRotate(host)}>
+          <RefreshCw aria-hidden className="size-4" />
+          轮换 token
+        </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem destructive onSelect={() => actions.onDelete(host)}>
+        <DropdownMenuItem
+          destructive
+          data-testid="host-menu-delete"
+          onSelect={() => actions.onDelete(host)}
+        >
+          <Trash2 aria-hidden className="size-4" />
           删除主机
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -72,7 +95,7 @@ export function HostMoreMenu({
   );
 }
 
-export function HostCardHead({ host, actions }: { host: HostItem; actions: HostCardActions }) {
+export function HostCardHead({ host }: { host: HostItem }) {
   return (
     <div data-slot="head" className="host-slot-head flex min-w-0 items-center gap-2">
       <HostOsIcon os={host.last?.os} />
@@ -85,25 +108,84 @@ export function HostCardHead({ host, actions }: { host: HostItem; actions: HostC
       <StatusChip tone={hostStatusTone(host.status)} className="shrink-0">
         {hostStatusLabel(host.status)}
       </StatusChip>
-      <HostMoreMenu host={host} actions={actions} />
     </div>
   );
 }
 
-export function HostSystemInfo({ host }: { host: HostItem }) {
+function HostAgentVersion({ host, latestVersion }: { host: HostItem; latestVersion: string }) {
+  const current = hostAgentVersionText(host);
+  const upgrade = hostUpgrade(host, latestVersion);
+  if (!current) {
+    return (
+      <span
+        data-testid="host-agent-version"
+        data-state="unknown"
+        title="采集器版本未上报"
+        className="host-agent-version"
+      >
+        <span className="host-agent-label">agent</span> <span className="host-agent-ver">—</span>
+        <span className="sr-only">（采集器版本未上报）</span>
+      </span>
+    );
+  }
+  const title = upgrade
+    ? `采集器可升级：当前 ${upgrade.current}，最新 ${upgrade.latest}`
+    : `采集器 ${current}`;
+  return (
+    <span
+      data-testid="host-agent-version"
+      data-version={current}
+      data-latest-version={upgrade?.latest}
+      data-state={upgrade ? 'upgrade' : 'current'}
+      title={title}
+      className="host-agent-version"
+    >
+      <span className="host-agent-label">agent</span>{' '}
+      <span className="host-agent-ver">{current}</span>
+      {upgrade ? (
+        <>
+          {' '}
+          <span aria-hidden className="host-agent-sep">
+            ·
+          </span>{' '}
+          <span
+            data-testid="host-agent-upgrade"
+            data-current-version={upgrade.current}
+            data-latest-version={upgrade.latest}
+            className="host-agent-upgrade"
+          >
+            <span className="host-agent-up">可升级</span>{' '}
+            <span className="host-agent-latest">{upgrade.latest}</span>
+          </span>
+        </>
+      ) : null}
+    </span>
+  );
+}
+
+export function HostSystemInfo({
+  host,
+  latestVersion = '',
+}: {
+  host: HostItem;
+  latestVersion?: string;
+}) {
   const system = hostSystemLine(host);
   const ipLine = hostIpLine(host);
   return (
-    <div data-slot="system" className="host-slot-system flex min-w-0 flex-col gap-1.5">
+    <div data-slot="system" className="host-slot-system flex min-w-0 flex-col gap-1">
       <span data-testid="host-os-line" className="host-os-line" title={system.line}>
         {system.prefix}
         <span data-testid="host-virt" title={`虚拟化 ${system.virt}`}>
           {system.virt}
         </span>
       </span>
-      <span data-testid="host-ip-line" className="host-ip-line" title={ipLine}>
-        {ipLine}
-      </span>
+      <div data-testid="host-system-meta" className="host-system-meta">
+        <span data-testid="host-ip-line" className="host-ip-line" title={ipLine}>
+          {ipLine}
+        </span>
+        <HostAgentVersion host={host} latestVersion={latestVersion} />
+      </div>
     </div>
   );
 }

@@ -62,6 +62,8 @@ export interface HostsSummary {
 export interface HostsResponse {
   hosts: HostItem[];
   summary: HostsSummary;
+  /** 服务端当前发布版本（x.y.z），用于判断采集器可升级；与安装命令/产物同源。 */
+  agentLatestVersion: string;
 }
 
 export interface HostMutationInput {

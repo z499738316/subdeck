@@ -1,7 +1,6 @@
-import { ArrowDown, ArrowUp, Check, Copy, Globe, Link2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Copy, Globe, KeyRound, Loader2 } from 'lucide-react';
 import type { HostItem } from '@/lib/api-types';
 import { Button } from '@/components/ui/button';
-import { HostNetChart } from './host-net-chart';
 import { HostMoreMenu, type HostCardActions } from './host-card-parts';
 import {
   formatHostCapacity,
@@ -68,33 +67,73 @@ function HostNetTotals({ host }: { host: HostItem }) {
           </span>
         </span>
       </span>
-      <span aria-hidden className="host-net-legend">
-        <span className="host-net-legend-dot" style={{ background: 'var(--color-chart-3)' }} />
-        下行
-        <span className="host-net-legend-dot" style={{ background: 'var(--color-chart-5)' }} />
-        上行
-      </span>
     </div>
   );
 }
 
+/** 网络区：上下行实时值与出站/入站累计；60 分钟曲线与图例已移除（02-ui v6）。 */
 export function HostNetwork({ host }: { host: HostItem }) {
-  const hasSample = hostHasSample(host);
   return (
     <div data-slot="network" className="host-slot-network host-network">
       <HostNetLive host={host} />
-      <HostNetChart
-        down={host.series?.down ?? []}
-        up={host.series?.up ?? []}
-        status={host.status}
-        rateDown={hasSample ? host.rateDown : null}
-        rateUp={hasSample ? host.rateUp : null}
-      />
       <HostNetTotals host={host} />
     </div>
   );
 }
 
+function CopyIcon({ copying, copied }: { copying: boolean; copied: boolean }) {
+  if (copying) return <Loader2 aria-hidden className="size-4 animate-spin" />;
+  if (copied) return <Check aria-hidden className="size-4 text-success" />;
+  return <Copy aria-hidden className="size-4" />;
+}
+
+function HostFooterActions({
+  host,
+  actions,
+  copying,
+  copied,
+}: {
+  host: HostItem;
+  actions: HostCardActions;
+  copying: boolean;
+  copied: boolean;
+}) {
+  return (
+    <div data-testid="host-actions" className="host-footer-actions">
+      <div className="host-actions-left">
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={`复制安装命令：${host.name}`}
+          title="复制安装命令"
+          data-testid="host-copy-install"
+          disabled={copying}
+          aria-busy={copying || undefined}
+          onClick={() => actions.onCopyInstall(host)}
+          className="shrink-0"
+        >
+          <CopyIcon copying={copying} copied={copied} />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={`接入信息：${host.name}`}
+          title="接入信息"
+          data-testid="host-access"
+          onClick={() => actions.onAccess(host)}
+          className="shrink-0"
+        >
+          <KeyRound aria-hidden className="size-4" />
+        </Button>
+      </div>
+      <div className="host-actions-right">
+        <HostMoreMenu host={host} actions={actions} testId="host-menu" />
+      </div>
+    </div>
+  );
+}
+
+/** 底部操作行：复制 / 接入 / 更多，均为 32（<900 40）图标按钮，与聚合卡同规格。 */
 export function HostFooter({
   host,
   actions,
@@ -122,35 +161,7 @@ export function HostFooter({
           {hostLastReportText(host)}
         </span>
       </div>
-      <div className="host-footer-actions">
-        <Button
-          variant={host.status === 'pending' ? 'primary' : 'secondary'}
-          aria-label={`复制安装命令：${host.name}`}
-          data-testid="host-copy-install"
-          loading={copying}
-          loadingLabel="复制安装命令"
-          onClick={() => actions.onCopyInstall(host)}
-          className="h-9 min-w-0 flex-1 justify-start gap-1.5 px-2 max-md:h-10"
-        >
-          {copied ? (
-            <Check aria-hidden className="size-4 shrink-0" />
-          ) : (
-            <Copy aria-hidden className="size-4 shrink-0" />
-          )}
-          <span className="truncate">复制安装命令</span>
-        </Button>
-        <Button
-          variant="ghost"
-          aria-label={`接入信息：${host.name}`}
-          data-testid="host-access"
-          onClick={() => actions.onAccess(host)}
-          className="h-9 shrink-0 gap-1.5 px-2 max-md:h-10"
-        >
-          <Link2 aria-hidden className="size-4" />
-          <span>接入信息</span>
-        </Button>
-        <HostMoreMenu host={host} actions={actions} testId="host-menu" />
-      </div>
+      <HostFooterActions host={host} actions={actions} copying={copying} copied={copied} />
     </div>
   );
 }

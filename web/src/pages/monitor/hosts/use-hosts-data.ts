@@ -38,6 +38,8 @@ function useVisibilityRefetch(visible: boolean, active: boolean, refetch: () => 
 export interface HostsDataState {
   hosts: HostItem[];
   summary: HostsSummary | null;
+  /** 服务端当前发布版本；接口缺失/异常时为空串，前端不显示可升级。 */
+  agentLatestVersion: string;
   isFirstLoading: boolean;
   isFirstError: boolean;
   isRefreshError: boolean;
@@ -76,6 +78,7 @@ export function useHostsData(active: boolean): HostsDataState {
   return {
     hosts: query.data?.hosts ?? [],
     summary: query.data?.summary ?? null,
+    agentLatestVersion: query.data?.agentLatestVersion ?? '',
     isFirstLoading: query.isPending,
     isFirstError,
     isRefreshError: query.isError && Boolean(query.data),

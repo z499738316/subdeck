@@ -13,11 +13,15 @@ import {
   formatHostUptime,
   hostExpiryInfo,
   hostGroupOptions,
+  hostAgentVersionText,
   hostProbeCounts,
   hostProbeTitle,
   hostRateParts,
+  hostUpgrade,
   hostVirtLabel,
+  parseHostVersion,
   sortHosts,
+  compareHostVersion,
   validateHostExpiry,
   validateHostGroup,
   validateHostName,
@@ -135,6 +139,43 @@ describe('hosts-model 过滤与排序', () => {
 
   it('分组选项去重且忽略空分组', () => {
     expect(hostGroupOptions(hosts)).toEqual(['A', 'B']);
+  });
+});
+
+describe('hosts-model 采集器版本', () => {
+  it('严格三段十进制；其余非法', () => {
+    expect(parseHostVersion('2.8.1')).toEqual([2, 8, 1]);
+    expect(parseHostVersion('2.10.0')).toEqual([2, 10, 0]);
+    for (const value of ['', 'unknown', 'v2.8.1', '2.8', '2.8.1-beta', '2.8.1.0', 'a.b.c']) {
+      expect(parseHostVersion(value)).toBeNull();
+    }
+    expect(parseHostVersion(null)).toBeNull();
+    expect(parseHostVersion(undefined)).toBeNull();
+  });
+
+  it('按数值比较：2.10.0 > 2.9.9；同版本相等', () => {
+    expect(compareHostVersion('2.10.0', '2.9.9')).toBeGreaterThan(0);
+    expect(compareHostVersion('2.9.9', '2.10.0')).toBeLessThan(0);
+    expect(compareHostVersion('2.8.1', '2.8.1')).toBe(0);
+    expect(compareHostVersion('2.8.1', 'bad')).toBe(0);
+  });
+
+  it('hostAgentVersionText 合法返回版本，非法/缺失返回 null', () => {
+    expect(hostAgentVersionText(makeHost({ agentVersion: '2.8.1' }))).toBe('2.8.1');
+    expect(hostAgentVersionText(makeHost({ agentVersion: 'v2.8.1' }))).toBeNull();
+    expect(hostAgentVersionText(makeHost({ agentVersion: '' }))).toBeNull();
+  });
+
+  it('hostUpgrade 只在当前低于最新时返回；同/高/非法/缺失返回 null', () => {
+    expect(hostUpgrade(makeHost({ agentVersion: '2.8.1' }), '2.8.2')).toEqual({
+      current: '2.8.1',
+      latest: '2.8.2',
+    });
+    expect(hostUpgrade(makeHost({ agentVersion: '2.8.2' }), '2.8.2')).toBeNull();
+    expect(hostUpgrade(makeHost({ agentVersion: '2.8.3' }), '2.8.2')).toBeNull();
+    expect(hostUpgrade(makeHost({ agentVersion: '2.8.1' }), '')).toBeNull();
+    expect(hostUpgrade(makeHost({ agentVersion: '2.8.1' }), 'latest')).toBeNull();
+    expect(hostUpgrade(makeHost({ agentVersion: '2.8' }), '2.8.2')).toBeNull();
   });
 });
 

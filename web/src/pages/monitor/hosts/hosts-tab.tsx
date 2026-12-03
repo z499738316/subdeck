@@ -121,6 +121,7 @@ function HostsTabView({
         mode={contentModeOf(data, hosts.length)}
         hosts={hosts}
         actions={actions}
+        latestVersion={data.agentLatestVersion}
         copyingId={copy.copyingId}
         copiedId={copy.copiedId}
         onRetry={() => void data.refresh()}
@@ -130,6 +131,7 @@ function HostsTabView({
         form={form}
         access={access}
         hosts={data.hosts}
+        latestVersion={data.agentLatestVersion}
         onCloseAccess={() => void data.refresh()}
       />
       <HostsActionLayer rotate={rotate} remove={remove} copy={copy} />

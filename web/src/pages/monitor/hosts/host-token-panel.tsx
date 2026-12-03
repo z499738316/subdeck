@@ -63,7 +63,7 @@ function TokenMeta({
           上次轮换 {host.lastRotatedAt ? formatHostDateTime(host.lastRotatedAt) : '从未轮换'}
         </span>
         {' · '}
-        <span data-testid="host-agent-version">采集器 {host.agentVersion || '未上报'}</span>
+        <span data-testid="host-token-agent-version">采集器 {host.agentVersion || '未上报'}</span>
       </span>
     </div>
   );

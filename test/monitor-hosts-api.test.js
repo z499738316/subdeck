@@ -130,6 +130,16 @@ test('管理 API 未登录与 hk_ Bearer 一律 401', async () => {
   }
 });
 
+test('GET /api/hosts 顶层 agentLatestVersion 等于当前发布版本', async () => {
+  const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const list = await world.request('/api/hosts');
+  assert.equal(list.status, 200);
+  assert.match(list.body.agentLatestVersion, /^\d+\.\d+\.\d+$/);
+  assert.equal(list.body.agentLatestVersion, pkg.version);
+  assert.ok(Array.isArray(list.body.hosts));
+  assert.equal(typeof list.body.summary, 'object');
+});
+
 test('状态判定与汇总只统计在线主机', async () => {
   const online = await createHost('status-online');
   const offline = await createHost('status-offline');

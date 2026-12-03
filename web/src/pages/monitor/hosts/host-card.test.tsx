@@ -1,18 +1,23 @@
-import { expect, it } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { HostCard, type HostCardActions } from './host-card';
 import { makeHost, makeSample } from './hosts-test-fixtures';
 
-const actions: HostCardActions = {
-  onCopyInstall: () => undefined,
-  onAccess: () => undefined,
-  onEdit: () => undefined,
-  onRotate: () => undefined,
-  onDelete: () => undefined,
-};
+function makeActions(): HostCardActions {
+  return {
+    onCopyInstall: vi.fn(),
+    onAccess: vi.fn(),
+    onEdit: vi.fn(),
+    onRotate: vi.fn(),
+    onDelete: vi.fn(),
+  };
+}
 
-function renderCard(host = makeHost({ expiresAt: '2099-12-31' })) {
-  return render(<HostCard host={host} actions={actions} />);
+const actions = makeActions();
+
+function renderCard(host = makeHost({ expiresAt: '2099-12-31' }), latestVersion = '') {
+  return render(<HostCard host={host} actions={actions} latestVersion={latestVersion} />);
 }
 
 function localDate(offsetDays: number): string {
@@ -55,6 +60,7 @@ it('在线卡指标、核心数、负载与块状条', () => {
 it('系统、网络与可选区字段', () => {
   renderCard();
   expect(screen.getByTestId('host-virt')).toHaveTextContent('KVM');
+  expect(screen.getByTestId('host-ip-line')).toHaveAttribute('title', '上报 IP 192.168.1.21 · lab');
   expect(screen.getByTestId('host-net-up')).toHaveTextContent('2.1');
   expect(screen.getByTestId('host-net-down')).toHaveTextContent('1.4');
   expect(screen.getByTestId('host-net-out')).toHaveTextContent('14.8 GB');
@@ -62,6 +68,21 @@ it('系统、网络与可选区字段', () => {
   expect(screen.getByTestId('host-optional')).toHaveAttribute('data-state', 'ready');
   expect(screen.getByTestId('host-latency')).toHaveTextContent('12 ms');
   expect(screen.getByTestId('host-loss')).toHaveTextContent('0.0%');
+});
+
+it('网络区无曲线/图例与曲线空态文案，实时值与累计保留', () => {
+  const { container } = renderCard(
+    makeHost({ series: { down: Array(60).fill(null), up: Array(60).fill(null) } }),
+  );
+  expect(container.querySelector('.host-net-chart')).toBeNull();
+  expect(container.querySelector('.host-net-legend')).toBeNull();
+  expect(screen.queryByText('暂无最近数据')).not.toBeInTheDocument();
+  expect(screen.queryByText('正在积累数据')).not.toBeInTheDocument();
+  expect(screen.queryByText('等待首次上报')).not.toBeInTheDocument();
+  expect(screen.getByTestId('host-net-up')).toBeInTheDocument();
+  expect(screen.getByTestId('host-net-down')).toBeInTheDocument();
+  expect(screen.getByTestId('host-net-out')).toBeInTheDocument();
+  expect(screen.getByTestId('host-net-in')).toBeInTheDocument();
 });
 
 it('CPU 核心数缺失为 —，不写 0 核；虚拟化未知/缺失', () => {
@@ -135,13 +156,15 @@ it('标签 0/1/3 个，最多渲染 3 个 chip', () => {
   expect(screen.queryByTestId('host-tag-3')).not.toBeInTheDocument();
 });
 
-it('待接入：采集字段 —、data-state none、尚未上报', () => {
+it('待接入：采集字段 —、data-state none、尚未上报、agent —', () => {
   const { container } = render(
     <HostCard
       host={makeHost({
         status: 'pending',
+        group: '',
         last: null,
         lastSeenAt: null,
+        agentVersion: '',
         expiresAt: null,
         tags: [],
       })}
@@ -156,6 +179,9 @@ it('待接入：采集字段 —、data-state none、尚未上报', () => {
   expect(screen.getByTestId('host-net-up')).toHaveTextContent('—');
   expect(screen.getByTestId('host-latency')).toHaveTextContent('—');
   expect(screen.getByTestId('host-last-report')).toHaveTextContent('尚未上报');
+  expect(screen.getByTestId('host-ip-line')).toHaveTextContent('未分组 · 尚无上报');
+  expect(screen.getByTestId('host-agent-version')).toHaveTextContent('agent —');
+  expect(screen.queryByTestId('host-agent-upgrade')).not.toBeInTheDocument();
   expect(screen.getByTestId('host-optional')).toHaveAttribute('data-state', 'empty');
   expect(container.querySelectorAll('[data-slot]')).toHaveLength(6);
 });
@@ -168,36 +194,149 @@ it('离线保留最后值并标数据陈旧', () => {
   expect(screen.getByTestId('host-last-report')).toHaveTextContent('数据陈旧');
 });
 
-it('网络曲线空态/积累态与文本替代', () => {
-  render(
-    <HostCard
-      host={makeHost({ series: { down: Array(60).fill(null), up: Array(60).fill(null) } })}
-      actions={actions}
-    />,
-  );
-  expect(screen.getByTestId('host-net-chart')).toHaveTextContent('暂无最近数据');
+describe('采集器版本段文本', () => {
+  it('低版本：agent 当前 · 可升级 最新，状态徽标保留', () => {
+    renderCard(makeHost({ agentVersion: '2.8.1' }), '2.8.2');
+    const version = screen.getByTestId('host-agent-version');
+    expect(version).toHaveTextContent('agent 2.8.1 · 可升级 2.8.2');
+    expect(version).toHaveAttribute('data-state', 'upgrade');
+    expect(version).toHaveAttribute('data-version', '2.8.1');
+    expect(version).toHaveAttribute('title', '采集器可升级：当前 2.8.1，最新 2.8.2');
+    const upgrade = screen.getByTestId('host-agent-upgrade');
+    expect(upgrade).toHaveAttribute('data-current-version', '2.8.1');
+    expect(upgrade).toHaveAttribute('data-latest-version', '2.8.2');
+    expect(screen.queryByTestId('host-upgrade-badge')).not.toBeInTheDocument();
+    expect(screen.getByText('在线')).toBeInTheDocument();
+  });
 
-  cleanup();
-  render(
-    <HostCard
-      host={makeHost({
-        id: 2,
-        series: {
-          down: [null, 1024, ...Array(58).fill(null)] as (number | null)[],
-          up: Array(60).fill(null),
-        },
-      })}
-      actions={actions}
-    />,
-  );
-  expect(screen.getByTestId('host-net-chart')).toHaveTextContent('正在积累数据');
+  it('同版本：只显示 agent 版本，无升级后缀', () => {
+    renderCard(makeHost({ agentVersion: '2.8.2' }), '2.8.2');
+    const version = screen.getByTestId('host-agent-version');
+    expect(version).toHaveTextContent('agent 2.8.2');
+    expect(version).not.toHaveTextContent('可升级');
+    expect(version).toHaveAttribute('data-state', 'current');
+    expect(version).toHaveAttribute('title', '采集器 2.8.2');
+    expect(screen.queryByTestId('host-agent-upgrade')).not.toBeInTheDocument();
+  });
 
-  cleanup();
-  render(<HostCard host={makeHost({ id: 3 })} actions={actions} />);
-  const chart = screen.getByTestId('host-net-chart');
-  expect(chart).toHaveAttribute('role', 'img');
-  expect(chart.getAttribute('aria-label')).toContain('下行当前');
-  expect(chart.getAttribute('aria-label')).toContain('最低');
-  expect(chart.getAttribute('aria-label')).toContain('最高');
-  expect(chart.querySelector('svg')).toBeInTheDocument();
+  it('更高版本：只显示版本，不提示降级', () => {
+    renderCard(makeHost({ agentVersion: '2.8.3' }), '2.8.2');
+    const version = screen.getByTestId('host-agent-version');
+    expect(version).toHaveTextContent('agent 2.8.3');
+    expect(version).not.toHaveTextContent('可升级');
+    expect(screen.queryByTestId('host-agent-upgrade')).not.toBeInTheDocument();
+  });
+
+  it('按数值比较三段版本：2.9.9 低于 2.10.0', () => {
+    renderCard(makeHost({ agentVersion: '2.9.9' }), '2.10.0');
+    expect(screen.getByTestId('host-agent-version')).toHaveTextContent(
+      'agent 2.9.9 · 可升级 2.10.0',
+    );
+  });
+
+  it.each(['', 'unknown', 'v2.8.1', '2.8', '2.8.1-beta', 'abc'])(
+    '非法/缺失版本 %j 显示 agent —，不回显原始值',
+    (agentVersion) => {
+      const { container } = renderCard(makeHost({ agentVersion }), '2.8.2');
+      const version = screen.getByTestId('host-agent-version');
+      expect(version).toHaveTextContent('agent —');
+      expect(version).toHaveAttribute('data-state', 'unknown');
+      expect(screen.queryByTestId('host-agent-upgrade')).not.toBeInTheDocument();
+      expect(container.textContent).not.toContain(agentVersion || 'unknown');
+    },
+  );
+});
+
+describe('采集器版本段边界与可访问性', () => {
+  it('最新版本缺失/非法：合法主机版本照常显示，所有主机不显示可升级', () => {
+    renderCard(makeHost({ agentVersion: '2.8.1' }), '');
+    expect(screen.getByTestId('host-agent-version')).toHaveTextContent('agent 2.8.1');
+    expect(screen.queryByTestId('host-agent-upgrade')).not.toBeInTheDocument();
+
+    cleanup();
+    renderCard(makeHost({ agentVersion: '2.8.1' }), 'latest');
+    expect(screen.getByTestId('host-agent-version')).toHaveTextContent('agent 2.8.1');
+    expect(screen.queryByTestId('host-agent-upgrade')).not.toBeInTheDocument();
+  });
+
+  it('离线但最近上报过低版本：仍显示可升级，状态徽标为离线', () => {
+    renderCard(makeHost({ status: 'offline', agentVersion: '2.7.9' }), '2.8.2');
+    expect(screen.getByTestId('host-agent-version')).toHaveTextContent(
+      'agent 2.7.9 · 可升级 2.8.2',
+    );
+    expect(screen.getByText('离线')).toBeInTheDocument();
+  });
+
+  it('版本段不是按钮、不可聚焦，不插入 Tab 顺序', () => {
+    renderCard(makeHost({ agentVersion: '2.8.1' }), '2.8.2');
+    const version = screen.getByTestId('host-agent-version');
+    expect(version.tagName).toBe('SPAN');
+    expect(version).not.toHaveAttribute('tabindex');
+    expect(version).not.toHaveAttribute('role');
+  });
+});
+
+describe('底部操作行', () => {
+  it('三枚图标按钮，aria-label/title 含主机名，头部无菜单', () => {
+    const { container } = renderCard();
+    const head = container.querySelector('[data-slot="head"]') as HTMLElement;
+    expect(within(head).queryByTestId('host-menu')).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('host-menu')).toHaveLength(1);
+
+    const copy = screen.getByTestId('host-copy-install');
+    expect(copy).toHaveAttribute('aria-label', '复制安装命令：debian-lab');
+    expect(copy).toHaveAttribute('title', '复制安装命令');
+    const access = screen.getByTestId('host-access');
+    expect(access).toHaveAttribute('aria-label', '接入信息：debian-lab');
+    expect(access).toHaveAttribute('title', '接入信息');
+    const more = screen.getByTestId('host-menu');
+    expect(more).toHaveAttribute('aria-label', '更多操作：debian-lab');
+    expect(more).toHaveAttribute('title', '更多操作');
+    for (const button of [copy, access, more]) {
+      expect(button.querySelector('svg')).not.toBeNull();
+    }
+    expect(screen.queryByText('复制安装命令')).not.toBeInTheDocument();
+    expect(screen.queryByText('接入信息')).not.toBeInTheDocument();
+  });
+
+  it('复制中显示 loading 且禁用；复制成功显示 Check', () => {
+    const { rerender } = render(
+      <HostCard host={makeHost()} actions={actions} copying copied={false} />,
+    );
+    const copy = screen.getByTestId('host-copy-install');
+    expect(copy).toBeDisabled();
+    expect(copy).toHaveAttribute('aria-busy', 'true');
+    expect(copy.querySelector('.animate-spin')).not.toBeNull();
+
+    rerender(<HostCard host={makeHost()} actions={actions} copying={false} copied />);
+    expect(copy.querySelector('.text-success')).not.toBeNull();
+  });
+});
+
+describe('更多菜单', () => {
+  it('编辑/轮换 token/删除主机，无接入信息，删除前分隔', async () => {
+    const handlers = makeActions();
+    const user = userEvent.setup();
+    render(<HostCard host={makeHost()} actions={handlers} />);
+    await user.click(screen.getByTestId('host-menu'));
+    const items = await screen.findAllByRole('menuitem');
+    expect(items.map((item) => item.textContent?.trim())).toEqual([
+      '编辑',
+      '轮换 token',
+      '删除主机',
+    ]);
+    expect(screen.queryByRole('menuitem', { name: '接入信息' })).not.toBeInTheDocument();
+    expect(screen.getByRole('separator')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('host-menu-edit'));
+    expect(handlers.onEdit).toHaveBeenCalledWith(makeHost());
+
+    await user.click(screen.getByTestId('host-menu'));
+    await user.click(await screen.findByTestId('host-menu-rotate'));
+    expect(handlers.onRotate).toHaveBeenCalled();
+
+    await user.click(screen.getByTestId('host-menu'));
+    await user.click(await screen.findByTestId('host-menu-delete'));
+    expect(handlers.onDelete).toHaveBeenCalled();
+  });
 });

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiError } from '@/lib/errors';
 import { HostAccessDialog } from './host-access-dialog';
@@ -63,7 +63,7 @@ function makeLink(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function renderDialog() {
+function renderDialog(latestVersion = '', host = makeHost()) {
   apiMocks.hostToken.mockResolvedValue({ token: FULL_TOKEN });
   apiMocks.hostInstallCommand.mockResolvedValue({
     root: ROOT_COMMAND,
@@ -73,7 +73,8 @@ function renderDialog() {
   });
   return render(
     <HostAccessDialog
-      host={makeHost()}
+      host={host}
+      latestVersion={latestVersion}
       open
       onOpenChange={() => undefined}
       onClose={() => undefined}
@@ -280,4 +281,45 @@ it('剪贴板被拒时展开手动面板并提示复制失败', async () => {
   await user.click(screen.getByRole('button', { name: '仍要复制' }));
   expect(await screen.findByText('复制失败，请手动复制')).toHaveAttribute('role', 'alert');
   expect(screen.getByLabelText('安装命令（root 直接执行）手动复制内容')).toHaveValue(ROOT_COMMAND);
+});
+
+it('低版本：显示升级提示与四种入口，无升级按钮/自动升级', () => {
+  renderDialog('2.8.2', makeHost({ agentVersion: '2.8.1' }));
+  const notice = screen.getByTestId('host-upgrade-notice');
+  expect(notice).toHaveAttribute('data-current-version', '2.8.1');
+  expect(notice).toHaveAttribute('data-latest-version', '2.8.2');
+  expect(notice).toHaveTextContent('可升级 2.8.2');
+  expect(notice).toHaveTextContent('当前采集器 2.8.1');
+  expect(notice).toHaveTextContent(
+    '重新执行下方完整安装命令即升级，不自动升级；不更换 token、不修改主机记录。',
+  );
+  expect(notice).not.toHaveAttribute('role');
+  expect(within(notice).queryByRole('button')).not.toBeInTheDocument();
+  expect(screen.getByTestId('host-quick-access')).toBeInTheDocument();
+  expect(screen.getByTestId('host-command-install-root')).toBeInTheDocument();
+  expect(screen.getByTestId('host-command-install-sudo')).toBeInTheDocument();
+  const quick = screen.getByTestId('host-quick-access');
+  expect(notice.compareDocumentPosition(quick) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /升级/ })).not.toBeInTheDocument();
+});
+
+it('HTTPS：升级提示指向任一安装命令', () => {
+  setLocation(true);
+  renderDialog('2.8.2', makeHost({ agentVersion: '2.8.1' }));
+  expect(screen.getByTestId('host-upgrade-notice')).toHaveTextContent(
+    '重新执行下方任一安装命令即升级',
+  );
+});
+
+it.each([
+  ['2.8.2', '2.8.2'],
+  ['2.8.3', '2.8.2'],
+  ['2.8.1', ''],
+  ['2.8.1', 'latest'],
+  ['unknown', '2.8.2'],
+  ['', '2.8.2'],
+])('同版本/更高/缺失/非法（%s / %s）不显示升级提示', (agentVersion, latestVersion) => {
+  renderDialog(latestVersion, makeHost({ agentVersion }));
+  expect(screen.queryByTestId('host-upgrade-notice')).not.toBeInTheDocument();
+  expect(screen.queryByText('已是最新')).not.toBeInTheDocument();
 });

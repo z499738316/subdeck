@@ -71,8 +71,12 @@ export function makeSummary(overrides: Partial<HostsSummary> = {}): HostsSummary
   };
 }
 
-export function makeHostsResponse(hosts: HostItem[], summary = makeSummary()): HostsResponse {
-  return { hosts, summary };
+export function makeHostsResponse(
+  hosts: HostItem[],
+  summary = makeSummary(),
+  agentLatestVersion = '0.1.0',
+): HostsResponse {
+  return { hosts, summary, agentLatestVersion };
 }
 
 export const HOST_VIRT_VALUES: HostVirt[] = ['kvm', 'lxc', 'docker', 'physical', 'unknown'];

@@ -29,7 +29,7 @@ export function updateHostCache(client: QueryClient, host: HostItem): void {
     const hosts = exists
       ? previous.hosts.map((item) => (item.id === host.id ? host : item))
       : [...previous.hosts, host];
-    return { hosts, summary: summarizeHosts(hosts) };
+    return { ...previous, hosts, summary: summarizeHosts(hosts) };
   });
 }
 

@@ -58,6 +58,52 @@ export function hostDataState(host: HostItem): HostDataState {
   return hostHasSample(host) ? 'normal' : 'none';
 }
 
+const HOST_VERSION_PATTERN = /^(\d+)\.(\d+)\.(\d+)$/;
+
+export type HostVersion = readonly [number, number, number];
+
+/** 严格三段十进制版本；`v2.8.1`、`2.8`、`2.8.1-beta`、`unknown`、空串均视为非法。 */
+export function parseHostVersion(value: string | null | undefined): HostVersion | null {
+  if (typeof value !== 'string') return null;
+  const match = value.match(HOST_VERSION_PATTERN);
+  if (!match) return null;
+  const parts: HostVersion = [Number(match[1]), Number(match[2]), Number(match[3])];
+  return parts.every((part) => Number.isSafeInteger(part)) ? parts : null;
+}
+
+export function compareHostVersion(a: string, b: string): number {
+  const left = parseHostVersion(a);
+  const right = parseHostVersion(b);
+  if (!left || !right) return 0;
+  for (let index = 0; index < 3; index += 1) {
+    const diff = left[index] - right[index];
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+/** 主机最近上报的合法版本；缺失/非法返回 null，不回显原始值。 */
+export function hostAgentVersionText(host: HostItem): string | null {
+  const version = host.agentVersion?.trim();
+  return parseHostVersion(version) ? version : null;
+}
+
+export interface HostUpgrade {
+  current: string;
+  latest: string;
+}
+
+/** 仅当双方版本合法且当前低于最新时返回升级信息；同/高/未知/待接入返回 null。 */
+export function hostUpgrade(
+  host: HostItem,
+  latestVersion: string | null | undefined,
+): HostUpgrade | null {
+  const current = hostAgentVersionText(host);
+  const latest = parseHostVersion(latestVersion) ? (latestVersion as string) : null;
+  if (!current || !latest) return null;
+  return compareHostVersion(current, latest) < 0 ? { current, latest } : null;
+}
+
 /** 系统行：待接入 / 无数据 / 正常；virt 单独渲染以便测试与 title。 */
 export function hostSystemLine(host: HostItem): { prefix: string; virt: string; line: string } {
   if (host.status === 'pending') {

@@ -135,7 +135,7 @@ function buildHostsResponse(nowMs = Date.now()) {
     nowMs,
   );
   const hosts = rows.map((row) => toHostItem(row, nowMs, series.get(row.id)));
-  return { hosts, summary: summarizeHosts(hosts) };
+  return { hosts, summary: summarizeHosts(hosts), agentLatestVersion: VERSION };
 }
 
 function protectTokenOr503(token) {

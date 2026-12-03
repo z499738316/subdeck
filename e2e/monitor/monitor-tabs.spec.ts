@@ -9,6 +9,7 @@ const PREFIX = `R2-T-E2E-${uniqueSuffix()}-`;
 let api: APIRequestContext;
 let hostId = 0;
 let monitorId = 0;
+let upgradeHostId = 0;
 
 test.beforeAll(async ({ playwright, baseURL }) => {
   api = await playwright.request.newContext({ baseURL });
@@ -34,6 +35,11 @@ test.beforeAll(async ({ playwright, baseURL }) => {
 });
 
 test.afterAll(async () => {
+  if (upgradeHostId) {
+    await api.delete(`/deck/api/hosts/${upgradeHostId}`, {
+      data: { confirmName: `${PREFIX}upgrade` },
+    });
+  }
   if (monitorId) {
     await api.delete(`/deck/api/monitors/${monitorId}`, {
       data: { confirmName: `${PREFIX}mon` },
@@ -67,7 +73,29 @@ test('主机卡固定高度、接入信息默认脱敏且页面无完整 token',
   const card = page.getByTestId(`host-card-${hostId}`);
   await expect(card).toBeVisible();
   const box = await card.boundingBox();
-  expect(Math.round(box?.height ?? 0)).toBe(520);
+  expect(Math.round(box?.height ?? 0)).toBe(480);
+  for (const [slot, height] of [
+    ['head', 40],
+    ['system', 44],
+    ['metrics', 108],
+    ['network', 68],
+    ['optional', 64],
+    ['footer', 66],
+  ] as const) {
+    const slotBox = await card.locator(`[data-slot="${slot}"]`).boundingBox();
+    expect(Math.round(slotBox?.height ?? 0), slot).toBe(height);
+  }
+  const copyBox = await card.getByTestId('host-copy-install').boundingBox();
+  const accessBox = await card.getByTestId('host-access').boundingBox();
+  const menuBox = await card.getByTestId('host-menu').boundingBox();
+  for (const actionBox of [copyBox, accessBox, menuBox]) {
+    expect(Math.round(actionBox?.width ?? 0)).toBe(32);
+    expect(Math.round(actionBox?.height ?? 0)).toBe(32);
+  }
+  await expect(card.getByTestId('host-agent-version')).toContainText('agent —');
+  await expect(page.getByTestId('host-net-chart')).toHaveCount(0);
+  await expect(card.getByTestId('host-net-up')).toBeVisible();
+  await expect(card.getByTestId('host-net-out')).toBeVisible();
   await card.getByTestId('host-access').click();
   const dialog = page.getByTestId('dialog-host-access');
   await expect(dialog).toBeVisible();
@@ -82,18 +110,110 @@ test('主机卡固定高度、接入信息默认脱敏且页面无完整 token',
   await expect(dialog).toBeHidden();
 });
 
-test('390 单列主机卡高度 480 且无横向滚动', async ({ page }) => {
+test('390 单列主机卡高度 440、底部按钮 40 且无横向滚动', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await loginApi(page.request);
   await gotoHash(page, '#/monitor/hosts');
   const card = page.getByTestId(`host-card-${hostId}`);
   await expect(card).toBeVisible();
   const box = await card.boundingBox();
-  expect(Math.round(box?.height ?? 0)).toBe(480);
+  expect(Math.round(box?.height ?? 0)).toBe(440);
+  const systemBox = await card.locator('[data-slot="system"]').boundingBox();
+  const metaBox = await card.getByTestId('host-system-meta').boundingBox();
+  expect(Math.round(systemBox?.height ?? 0)).toBe(42);
+  expect(Math.round(metaBox?.height ?? 0)).toBe(20);
+  for (const testId of ['host-copy-install', 'host-access', 'host-menu']) {
+    const actionBox = await card.getByTestId(testId).boundingBox();
+    expect(Math.round(actionBox?.width ?? 0), testId).toBe(40);
+    expect(Math.round(actionBox?.height ?? 0), testId).toBe(40);
+  }
   const overflow = await page.evaluate(
     () => document.scrollingElement!.scrollWidth - window.innerWidth,
   );
   expect(overflow).toBeLessThanOrEqual(0);
+});
+
+function previousVersion(latest: string): string {
+  const [major, minor, patch] = latest.split('.').map(Number);
+  return patch > 0 ? `${major}.${minor}.${patch - 1}` : `${major}.${Math.max(0, minor - 1)}.9`;
+}
+
+async function createReportableHost(): Promise<{ id: number; token: string; latest: string }> {
+  const created = await api.post('/deck/api/hosts', {
+    data: { name: `${PREFIX}upgrade`, group: 'e2e' },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const { host } = await created.json();
+  upgradeHostId = host.id;
+  const tokenResponse = await api.post(`/deck/api/hosts/${host.id}/token`);
+  const { token } = await tokenResponse.json();
+  const latestResponse = await api.get('/deck/api/hosts');
+  const latest: string = (await latestResponse.json()).agentLatestVersion;
+  return { id: host.id, token, latest };
+}
+
+function reportPayload(agentVersion: string) {
+  return {
+    ts: Math.floor(Date.now() / 1000),
+    cpu_pct: 10,
+    load1: 0.1,
+    load5: 0.2,
+    load15: 0.3,
+    mem_total_bytes: 8_000_000_000,
+    mem_used_bytes: 3_200_000_000,
+    disk_total_bytes: 100_000_000_000,
+    disk_used_bytes: 25_000_000_000,
+    net_rx_total_bytes: 100_000,
+    net_tx_total_bytes: 200_000,
+    uptime_seconds: 3600,
+    os: 'Debian',
+    os_version: '13',
+    arch: 'amd64',
+    ip: '192.0.2.21',
+    agent_version: agentVersion,
+    cpu_cores: 4,
+    virt: 'kvm',
+    latency_ms: 12,
+    packet_loss_pct: 0,
+  };
+}
+
+function reportVersion(token: string, agentVersion: string) {
+  return api.post('/deck/api/host/report', {
+    headers: { authorization: `Bearer ${token}` },
+    data: reportPayload(agentVersion),
+  });
+}
+
+test('低版本上报：卡片显示可升级，接入信息出现升级提示', async ({ page }) => {
+  await loginApi(page.request);
+  const { id, token, latest } = await createReportableHost();
+  try {
+    const lower = previousVersion(latest);
+    const reported = await reportVersion(token, lower);
+    expect(reported.status(), await reported.text()).toBe(200);
+
+    await gotoHash(page, '#/monitor/hosts');
+    const card = page.getByTestId(`host-card-${id}`);
+    await expect(card).toBeVisible();
+    await expect(card.getByTestId('host-agent-version')).toContainText(
+      `agent ${lower} · 可升级 ${latest}`,
+    );
+    await expect(card.getByTestId('host-agent-upgrade')).toBeVisible();
+    await card.getByTestId('host-access').click();
+    const dialog = page.getByTestId('dialog-host-access');
+    const notice = dialog.getByTestId('host-upgrade-notice');
+    await expect(notice).toBeVisible();
+    await expect(notice).toHaveAttribute('data-current-version', lower);
+    await expect(notice).toHaveAttribute('data-latest-version', latest);
+    await expect(notice).toContainText('不自动升级');
+    await expect(notice).toContainText('不更换 token');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  } finally {
+    await api.delete(`/deck/api/hosts/${id}`, { data: { confirmName: `${PREFIX}upgrade` } });
+    upgradeHostId = 0;
+  }
 });
 
 test('服务列表行与旧路由回落：/services、/hosts 落到资源首页', async ({ page }) => {
@@ -116,7 +236,11 @@ test('接入信息三入口 390/900/1440：无横向溢出、按钮完整可见'
   ]) {
     await page.setViewportSize({ width, height });
     await gotoHash(page, '#/monitor/hosts');
-    await page.getByTestId(`host-card-${hostId}`).getByTestId('host-access').click();
+    const card = page.getByTestId(`host-card-${hostId}`);
+    await expect(card).toBeVisible();
+    const cardBox = await card.boundingBox();
+    expect(Math.round(cardBox?.height ?? 0), `${width} card height`).toBe(width < 720 ? 440 : 480);
+    await card.getByTestId('host-access').click();
     const dialog = page.getByTestId('dialog-host-access');
     await expect(dialog.getByTestId('host-quick-access')).toBeVisible();
     const overflow = await page.evaluate(

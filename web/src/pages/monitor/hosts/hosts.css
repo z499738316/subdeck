@@ -1,6 +1,6 @@
 /*
  * 监控页 · 主机 tab 局部样式（02-ui §5 / §12）。
- * 只定义主机卡固定几何、汇总卡、块状条/探测条/迷你曲线与命令块；
+ * 只定义主机卡固定几何、汇总卡、块状条/探测条与命令块；
  * 颜色全部取 tokens.css，不新增颜色/圆角/断点。
  */
 
@@ -87,13 +87,13 @@
   }
 }
 
-/* ---------- 主机卡 v3：520 / 480，六段固定槽位 ---------- */
+/* ---------- 主机卡 v6：480 / 440，六段固定槽位 ---------- */
 
 .host-card {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  height: 520px;
+  gap: 8px;
+  height: 480px;
   min-width: 0;
   padding: 24px;
   overflow: clip;
@@ -112,7 +112,7 @@
 }
 
 .host-slot-system {
-  height: 40px;
+  height: 44px;
 }
 
 .host-slot-metrics {
@@ -120,7 +120,7 @@
 }
 
 .host-slot-network {
-  height: 88px;
+  height: 68px;
 }
 
 .host-slot-optional {
@@ -128,7 +128,7 @@
 }
 
 .host-slot-footer {
-  height: 70px;
+  height: 66px;
 }
 
 @media (hover: hover) {
@@ -178,7 +178,31 @@
   }
 }
 
-/* 系统信息两行 */
+@media (max-width: 719px) {
+  .host-card {
+    height: 440px;
+    gap: 8px;
+    padding: 16px;
+  }
+
+  .host-slot-system {
+    height: 42px;
+  }
+
+  .host-slot-metrics {
+    height: 100px;
+  }
+
+  .host-slot-network {
+    height: 60px;
+  }
+
+  .host-slot-optional {
+    height: 58px;
+  }
+}
+
+/* 系统信息两行：18 + 4 + 22/20 */
 .host-os-line {
   overflow: hidden;
   color: var(--color-muted);
@@ -188,18 +212,7 @@
   white-space: nowrap;
 }
 
-.host-ip-line {
-  overflow: hidden;
-  color: var(--color-dim);
-  font-size: 11px;
-  line-height: 16px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.host-ip-line .host-mono {
-  font-family: var(--font-mono);
-}
+/* 系统信息第 2 行（IP/分组 + agent 版本）与升级提示见 hosts-version.css */
 
 /* 指标 2×2 */
 .host-metrics {
@@ -322,11 +335,11 @@
   );
 }
 
-/* 网络区 30 + 6 + 28 + 6 + 18 */
+/* 网络区 42 + 8 + 18 / 36 + 6 + 18（无曲线、无图例） */
 .host-network {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -334,8 +347,18 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 16px;
-  height: 30px;
+  height: 42px;
   min-width: 0;
+}
+
+@media (max-width: 719px) {
+  .host-network {
+    gap: 6px;
+  }
+
+  .host-net-live {
+    height: 36px;
+  }
 }
 
 .host-net-item {
@@ -386,29 +409,6 @@
   line-height: 1;
 }
 
-.host-net-chart {
-  display: flex;
-  height: 28px;
-  min-width: 0;
-  align-items: center;
-  justify-content: center;
-}
-
-.host-net-chart svg {
-  display: block;
-  width: 100%;
-  height: 28px;
-}
-
-.host-net-empty {
-  overflow: hidden;
-  color: var(--color-dim);
-  font-size: 11px;
-  line-height: 1;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .host-net-total {
   display: flex;
   height: 18px;
@@ -449,21 +449,6 @@
 .host-net-total .host-num {
   color: var(--color-text-soft);
   font-family: var(--font-mono);
-}
-
-.host-net-legend {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 6px;
-  color: var(--color-dim);
-  font-size: 10px;
-}
-
-.host-net-legend-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: var(--radius-full);
 }
 
 /* 可选区 3 行：64（20×3+2×2）/ 60（18×3+3×2） */
@@ -523,8 +508,16 @@
 }
 
 @media (max-width: 719px) {
+  .host-bar {
+    margin-top: 2px;
+  }
+
+  .host-metric-pair + .host-metric-pair {
+    margin-top: 0;
+  }
+
   .host-optional {
-    gap: 3px;
+    gap: 2px;
   }
 
   .host-optional-row {
@@ -595,11 +588,11 @@
   font-size: 11px;
 }
 
-/* 底部：70 / 68 */
+/* 底部：66 = 1 边框 + 5 + meta 20/16 + gap 8/4 + actions 32/40 */
 .host-footer {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   border-top: 1px solid var(--sd-border-soft);
   padding-top: 5px;
@@ -608,13 +601,13 @@
 .host-footer-meta {
   display: flex;
   min-width: 0;
-  height: 18px;
+  height: 20px;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   color: var(--color-muted);
   font-size: 11px;
-  line-height: 18px;
+  line-height: 20px;
   white-space: nowrap;
 }
 
@@ -635,15 +628,37 @@
 
 .host-footer-actions {
   display: flex;
-  height: 40px;
+  height: 32px;
   min-width: 0;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
 }
 
-@media (max-width: 719px) {
+.host-actions-left,
+.host-actions-right {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+}
+
+.host-actions-right {
+  margin-left: auto;
+}
+
+@media (max-width: 899px) {
   .host-footer {
     gap: 4px;
+  }
+
+  .host-footer-meta {
+    height: 16px;
+    line-height: 16px;
+  }
+
+  .host-footer-actions {
+    height: 40px;
   }
 }
 
@@ -654,7 +669,6 @@
 }
 
 .host-card[data-status='offline'] .host-bar-fill,
-.host-card[data-status='offline'] .host-net-chart svg,
 .host-card[data-status='offline'] .host-probe-bar,
 .host-card[data-status='offline'] .host-optional-value--collection {
   opacity: 0.45;

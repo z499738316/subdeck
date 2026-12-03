@@ -17,6 +17,7 @@ import { HostInstallDetails } from './host-install-details';
 import { HostPingDetails } from './host-ping-details';
 import { HostQuickAccessSection } from './host-quick-access';
 import { HostTokenPanel } from './host-token-panel';
+import { HostUpgradeNotice } from './host-upgrade-notice';
 import {
   useHostAccessController,
   type HostAccessController,
@@ -96,29 +97,37 @@ function HostAccessCommands({ controller }: { controller: HostAccessController }
   );
 }
 
+function HostHttpWarning() {
+  return (
+    <div
+      role="alert"
+      data-testid="host-http-warning"
+      className="rounded-sm border border-warn/40 bg-warn-soft px-3 py-2 text-meta text-warn"
+    >
+      当前连接不是 HTTPS：安装命令与完整 token 会以明文传输；短命令与下载不可用；复制完整安装命令或
+      token 前需再次确认。
+    </div>
+  );
+}
+
 function HostAccessBody({
   host,
   version,
+  latestVersion,
   controller,
 }: {
   host: HostItem;
   version: string;
+  latestVersion: string;
   controller: HostAccessController;
 }) {
   const { tokenActions, commandActions, quickActions } = controller;
+  const https = hostIsHttps();
   return (
     <DialogBody className="flex flex-col gap-4">
-      {!hostIsHttps() ? (
-        <div
-          role="alert"
-          data-testid="host-http-warning"
-          className="rounded-sm border border-warn/40 bg-warn-soft px-3 py-2 text-meta text-warn"
-        >
-          当前连接不是 HTTPS：安装命令与完整 token
-          会以明文传输；短命令与下载不可用；复制完整安装命令或 token 前需再次确认。
-        </div>
-      ) : null}
-      <HostQuickAccessSection https={hostIsHttps()} version={version} actions={quickActions} />
+      {https ? null : <HostHttpWarning />}
+      <HostUpgradeNotice host={host} latestVersion={latestVersion} https={https} />
+      <HostQuickAccessSection https={https} version={version} actions={quickActions} />
       <h3 className="text-label font-semibold text-text-soft">完整安装命令</h3>
       <AccessSteps />
       <HostAccessCommands controller={controller} />
@@ -159,11 +168,13 @@ function HostAccessBody({
 
 function HostAccessDialogInner({
   host,
+  latestVersion,
   open,
   onOpenChange,
   onClose,
 }: {
   host: HostItem;
+  latestVersion: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onClose: () => void;
@@ -186,7 +197,12 @@ function HostAccessDialogInner({
               只显示脱敏值；用复制按钮获取完整命令。
             </DialogDescription>
           </DialogHeader>
-          <HostAccessBody host={host} version={version} controller={controller} />
+          <HostAccessBody
+            host={host}
+            version={version}
+            latestVersion={latestVersion}
+            controller={controller}
+          />
           <DialogFooter>
             <Button variant="secondary" onClick={() => handleOpenChange(false)}>
               关闭
@@ -208,17 +224,26 @@ function HostAccessDialogInner({
 /** 接入信息对话框：默认脱敏；完整 token 只在主动查看/复制成功失败时出现。 */
 export function HostAccessDialog({
   host,
+  latestVersion = '',
   open,
   onOpenChange,
   onClose,
 }: {
   host: HostItem | null;
+  /** 服务端当前发布版本；传入且主机版本更低时显示升级提示。 */
+  latestVersion?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onClose: () => void;
 }) {
   if (!host) return null;
   return (
-    <HostAccessDialogInner host={host} open={open} onOpenChange={onOpenChange} onClose={onClose} />
+    <HostAccessDialogInner
+      host={host}
+      latestVersion={latestVersion}
+      open={open}
+      onOpenChange={onOpenChange}
+      onClose={onClose}
+    />
   );
 }

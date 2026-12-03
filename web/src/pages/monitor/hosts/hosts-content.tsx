@@ -29,7 +29,7 @@ function HostsError({ onRetry }: { onRetry: () => void }) {
       title="主机列表加载失败"
       message="请确认服务可用后重试。"
       onRetry={onRetry}
-      className="min-h-[520px] max-md:min-h-[480px]"
+      className="min-h-[480px] max-[719px]:min-h-[440px]"
     />
   );
 }
@@ -40,7 +40,7 @@ function HostsEmpty() {
       testId="hosts-empty"
       title="还没有主机"
       description="点击工具条「新增主机」创建第一台主机。"
-      className="min-h-[520px] max-md:min-h-[480px]"
+      className="min-h-[480px] max-[719px]:min-h-[440px]"
     />
   );
 }
@@ -63,11 +63,13 @@ function HostsFilterEmpty({ onClear }: { onClear: () => void }) {
 function HostsGrid({
   hosts,
   actions,
+  latestVersion,
   copyingId,
   copiedId,
 }: {
   hosts: HostItem[];
   actions: HostCardActions;
+  latestVersion: string;
   copyingId: number | null;
   copiedId: number | null;
 }) {
@@ -79,6 +81,7 @@ function HostsGrid({
             key={host.id}
             host={host}
             actions={actions}
+            latestVersion={latestVersion}
             copying={copyingId === host.id}
             copied={copiedId === host.id}
           />
@@ -88,11 +91,12 @@ function HostsGrid({
   );
 }
 
-/** 主机列表四态 + 筛选空态；错误/骨架区域与一张卡同高（520/480）。 */
+/** 主机列表四态 + 筛选空态；错误/骨架区域与一张卡同高（480/440）。 */
 export function HostsContent({
   mode,
   hosts,
   actions,
+  latestVersion,
   copyingId,
   copiedId,
   onRetry,
@@ -101,6 +105,7 @@ export function HostsContent({
   mode: HostsContentMode;
   hosts: HostItem[];
   actions: HostCardActions;
+  latestVersion: string;
   copyingId: number | null;
   copiedId: number | null;
   onRetry: () => void;
@@ -110,5 +115,13 @@ export function HostsContent({
   if (mode === 'error') return <HostsError onRetry={onRetry} />;
   if (mode === 'empty') return <HostsEmpty />;
   if (mode === 'filtered-empty') return <HostsFilterEmpty onClear={onClearFilters} />;
-  return <HostsGrid hosts={hosts} actions={actions} copyingId={copyingId} copiedId={copiedId} />;
+  return (
+    <HostsGrid
+      hosts={hosts}
+      actions={actions}
+      latestVersion={latestVersion}
+      copyingId={copyingId}
+      copiedId={copiedId}
+    />
+  );
 }

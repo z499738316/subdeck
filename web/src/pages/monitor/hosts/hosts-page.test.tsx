@@ -1,6 +1,8 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { queryKeys } from '@/lib/query-keys';
+import { toast } from '@/lib/toast';
 import { renderWithProviders } from '@/test/utils';
 import HostsTab from './hosts-tab';
 import { makeHost, makeHostsResponse, makeSummary } from './hosts-test-fixtures';
@@ -37,6 +39,23 @@ const EMPTY_SUMMARY = makeSummary({
 
 function renderTab(route = '/monitor/hosts') {
   return renderWithProviders(<HostsTab active />, { route });
+}
+
+const originalLocation = window.location;
+
+function setHttpsLocation() {
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    value: {
+      origin: 'https://panel.example.com',
+      pathname: '/deck/monitor/hosts',
+      protocol: 'https:',
+    },
+  });
+}
+
+function restoreLocation() {
+  Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
 }
 
 beforeEach(() => {
@@ -155,3 +174,134 @@ async function submitCreateForm(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByTestId('field-host-name'), 'new-host');
   await user.click(screen.getByRole('button', { name: '创建主机' }));
 }
+
+it('列表按 agentLatestVersion 标记低版本主机可升级', async () => {
+  const low = makeHost({ id: 1, name: 'low', agentVersion: '2.8.1', expiresAt: '2099-12-31' });
+  const latest = makeHost({
+    id: 2,
+    name: 'latest',
+    agentVersion: '2.8.2',
+    expiresAt: '2099-12-31',
+  });
+  apiMocks.hosts.mockResolvedValue(
+    makeHostsResponse(
+      [low, latest],
+      makeSummary({ total: 2, online: 2, offline: 0, pending: 0 }),
+      '2.8.2',
+    ),
+  );
+  renderTab();
+  await screen.findByTestId('host-card-1');
+  expect(
+    within(screen.getByTestId('host-card-1')).getByTestId('host-agent-version'),
+  ).toHaveTextContent('agent 2.8.1 · 可升级 2.8.2');
+  expect(
+    within(screen.getByTestId('host-card-2')).getByTestId('host-agent-version'),
+  ).toHaveTextContent('agent 2.8.2');
+  expect(
+    within(screen.getByTestId('host-card-2')).queryByTestId('host-agent-upgrade'),
+  ).not.toBeInTheDocument();
+});
+
+it('编辑局部更新保留 agentLatestVersion 与其它主机可升级后缀', async () => {
+  const user = userEvent.setup();
+  const low = makeHost({ id: 1, name: 'low', agentVersion: '2.8.1', expiresAt: '2099-12-31' });
+  const other = makeHost({ id: 2, name: 'other', agentVersion: '2.8.2', expiresAt: '2099-12-31' });
+  const summary = makeSummary({ total: 2, online: 2, offline: 0, pending: 0 });
+  apiMocks.hosts.mockResolvedValue(makeHostsResponse([low, other], summary, '2.8.2'));
+  const updatedOther = { ...other, name: 'other-renamed' };
+  apiMocks.updateHost.mockResolvedValue({ host: updatedOther });
+  const { queryClient } = renderTab();
+  await screen.findByTestId('host-card-1');
+  await user.click(within(screen.getByTestId('host-card-2')).getByTestId('host-menu'));
+  await user.click(await screen.findByTestId('host-menu-edit'));
+  const nameInput = screen.getByTestId('field-host-name');
+  await user.clear(nameInput);
+  await user.type(nameInput, 'other-renamed');
+  await user.click(screen.getByRole('button', { name: '保存修改' }));
+  await waitFor(() => expect(apiMocks.updateHost).toHaveBeenCalled());
+  expect(
+    within(screen.getByTestId('host-card-1')).getByTestId('host-agent-version'),
+  ).toHaveTextContent('agent 2.8.1 · 可升级 2.8.2');
+  const data = queryClient.getQueryData<{ agentLatestVersion?: string }>(queryKeys.hosts);
+  expect(data?.agentLatestVersion).toBe('2.8.2');
+});
+
+it('接入信息打开期间版本上报更新：升级提示消失且主机记录不变', async () => {
+  const user = userEvent.setup();
+  const host = makeHost({ id: 1, name: 'low', agentVersion: '2.7.9', expiresAt: '2099-12-31' });
+  const summary = makeSummary({ total: 1, online: 1, offline: 0, pending: 0 });
+  apiMocks.hosts.mockResolvedValue(makeHostsResponse([host], summary, '2.8.2'));
+  const { queryClient } = renderTab();
+  await screen.findByTestId('host-card-1');
+  await user.click(screen.getByTestId('host-access'));
+  expect(await screen.findByTestId('host-upgrade-notice')).toBeInTheDocument();
+
+  const upgraded = { ...host, agentVersion: '2.8.2' };
+  act(() => {
+    queryClient.setQueryData(queryKeys.hosts, makeHostsResponse([upgraded], summary, '2.8.2'));
+  });
+  await waitFor(() => expect(screen.queryByTestId('host-upgrade-notice')).not.toBeInTheDocument());
+  expect(screen.getByTestId('host-agent-version')).toHaveTextContent('agent 2.8.2');
+  expect(screen.getByTestId('host-card-1')).toHaveAttribute('aria-label', '主机 low，在线');
+  const data = queryClient.getQueryData<{ hosts: (typeof host)[] }>(queryKeys.hosts);
+  expect(data?.hosts[0]).toMatchObject({
+    id: host.id,
+    name: host.name,
+    group: host.group,
+    expiresAt: host.expiresAt,
+    tags: host.tags,
+    tokenHint: host.tokenHint,
+    lastRotatedAt: host.lastRotatedAt,
+  });
+  expect(apiMocks.rotateHostToken).not.toHaveBeenCalled();
+  expect(apiMocks.updateHost).not.toHaveBeenCalled();
+  expect(apiMocks.createHost).not.toHaveBeenCalled();
+});
+
+it('底部复制图标：成功后 toast 复制成功并短暂显示 Check', async () => {
+  setHttpsLocation();
+  try {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    apiMocks.hosts.mockResolvedValue(makeHostsResponse([makeHost({ expiresAt: '2099-12-31' })]));
+    apiMocks.hostInstallCommand.mockResolvedValue({
+      root: 'printf token | sh',
+      sudo: 'printf token | sudo sh',
+      uninstall: 'sh install.sh --uninstall',
+      version: '2.8.1',
+    });
+    renderTab();
+    await screen.findByTestId('host-card-1');
+    await user.click(screen.getByTestId('host-copy-install'));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('printf token | sh'));
+    expect(toast.success).toHaveBeenCalledWith('复制成功');
+    expect(screen.getByTestId('host-copy-install').querySelector('.text-success')).not.toBeNull();
+  } finally {
+    restoreLocation();
+  }
+});
+
+it('底部复制图标：剪贴板拒绝时打开手动面板', async () => {
+  setHttpsLocation();
+  try {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'));
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    apiMocks.hosts.mockResolvedValue(makeHostsResponse([makeHost({ expiresAt: '2099-12-31' })]));
+    apiMocks.hostInstallCommand.mockResolvedValue({
+      root: 'printf token | sh',
+      sudo: 'printf token | sudo sh',
+      uninstall: 'sh install.sh --uninstall',
+      version: '2.8.1',
+    });
+    renderTab();
+    await screen.findByTestId('host-card-1');
+    await user.click(screen.getByTestId('host-copy-install'));
+    expect(await screen.findByTestId('dialog-host-copy-fallback')).toBeInTheDocument();
+    expect(screen.getByLabelText('待复制内容')).toHaveValue('printf token | sh');
+  } finally {
+    restoreLocation();
+  }
+});

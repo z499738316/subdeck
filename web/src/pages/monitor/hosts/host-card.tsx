@@ -4,17 +4,21 @@ import { HostFooter, HostNetwork } from './host-card-network';
 import { HostOptionalBlock } from './host-optional-block';
 import { hostDataState, hostStatusLabel } from './hosts-model';
 import './hosts.css';
+import './hosts-version.css';
 
 export type { HostCardActions };
 
 export function HostCard({
   host,
   actions,
+  latestVersion = '',
   copying = false,
   copied = false,
 }: {
   host: HostItem;
   actions: HostCardActions;
+  /** 服务端当前发布版本（GET /api/hosts 顶层）；缺失/非法时不显示可升级。 */
+  latestVersion?: string;
   copying?: boolean;
   copied?: boolean;
 }) {
@@ -27,8 +31,8 @@ export function HostCard({
       aria-label={`主机 ${host.name}，${hostStatusLabel(host.status)}`}
       className="host-card"
     >
-      <HostCardHead host={host} actions={actions} />
-      <HostSystemInfo host={host} />
+      <HostCardHead host={host} />
+      <HostSystemInfo host={host} latestVersion={latestVersion} />
       <HostMetrics host={host} />
       <HostNetwork host={host} />
       <HostOptionalBlock host={host} />
@@ -49,7 +53,7 @@ export function HostCardSkeleton() {
         <SkeletonBar className="h-4 w-1/2" />
         <SkeletonBar className="ml-auto h-6 w-14" />
       </div>
-      <div data-slot="system" className="host-slot-system flex flex-col gap-1.5">
+      <div data-slot="system" className="host-slot-system flex flex-col gap-1">
         <SkeletonBar className="h-3 w-3/4" />
         <SkeletonBar className="h-2.5 w-1/2" />
       </div>
@@ -62,8 +66,7 @@ export function HostCardSkeleton() {
         <SkeletonBar className="h-2 w-full" />
       </div>
       <div data-slot="network" className="host-slot-network flex flex-col gap-1.5">
-        <SkeletonBar className="h-6" />
-        <SkeletonBar className="h-7" />
+        <SkeletonBar className="h-8" />
         <SkeletonBar className="h-3 w-2/3" />
       </div>
       <div data-slot="optional" className="host-slot-optional flex flex-col gap-1.5">
