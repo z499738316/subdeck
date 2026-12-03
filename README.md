@@ -31,6 +31,8 @@ docker run -d --name subdeck \
 
 打开 `http://127.0.0.1:8787`，用 `ADMIN_PASSWORD` 登录。首次启动会初始化数据库并生成 `data/secret.key`；`data/` 与 `substore-data/` 必须一起备份，丢失 `secret.key` 将无法解密已保存的密钥与配置。
 
+镜像内置 VictoriaMetrics（固定版本，仅容器内 `127.0.0.1:8428`，数据在 `data/victoriametrics/`），默认开启；不需要时设 `VM_ENABLED=0` 即可关闭并回到单进程行为，详见 [`docs/usage.md`](docs/usage.md)。
+
 ### 本地运行
 
 要求 Node.js 26（`engines >=26.13.0`）。
@@ -55,6 +57,7 @@ npm run dev:web
 | `ADMIN_PASSWORD` | 无 | 首次初始化管理员密码 |
 | `PROXY_SOCKET` | 无 | 反向代理 Unix socket（可选） |
 | `TRUST_PROXY` | 无 | 可信代理 IP/CIDR，用于取真实客户端 IP |
+| `VM_ENABLED` | `1` | 镜像内置 VictoriaMetrics 开关；`0` 关闭（仅 Docker 生效） |
 
 完整变量、反向代理、数据备份、密码找回与安全建议见 [`docs/usage.md`](docs/usage.md)。
 

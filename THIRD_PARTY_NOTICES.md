@@ -24,6 +24,19 @@ Sub-Deck 在构建镜像时下载上述固定版本的官方 bundle，校验 SHA
 
 Sub-Store 的版权归其上游作者所有，并继续适用其自身许可证。Sub-Deck 的 AGPL-3.0-only 授权不改变该组件的授权与归属。镜像中同时包含该组件的许可证原文；如需对应源码，可从上方的固定版本链接获取。
 
+## VictoriaMetrics
+
+- 项目：https://github.com/VictoriaMetrics/VictoriaMetrics
+- 使用版本：`v1.157.0`
+- 来源：官方多架构镜像 `victoriametrics/victoria-metrics:v1.157.0`（索引 digest `sha256:322a7a92fdcc269280e9c38af94c83bc76827a31b792acbc60e44394e7f29c20`）
+- 发行文件：镜像内 `/victoria-metrics-prod`（linux/amd64 约 28.6 MB），构建时原样复制为 `/usr/local/bin/victoria-metrics`
+- 许可证：Apache-2.0，原文随镜像保存在 `licenses/Apache-2.0.txt`
+- 上游仓库未提供额外的 NOTICE 文件
+
+### 使用方式
+
+Sub-Deck 在构建镜像时从上述固定版本官方镜像复制 VictoriaMetrics 单文件二进制，未修改（原样复制）。容器启动时由 `subdeck-vm-start` 作为第二个进程启动，仅监听 `127.0.0.1:8428`，数据默认写入 `/data/victoriametrics`；`VM_ENABLED=0` 时完全不启动。容器不暴露该端口到宿主机，也不提供公开写入入口。VictoriaMetrics 的版权归其上游作者所有，并继续适用 Apache-2.0 许可证。
+
 ## Node.js 运行时
 
 - 项目：https://nodejs.org/

@@ -502,6 +502,7 @@ function assertDockerfileBaseline() {
     'FROM node:26.13.0-alpine AS substore',
     'FROM node:26.13.0-alpine AS web',
     'FROM node:26.13.0-alpine AS agent',
+    'FROM victoriametrics/victoria-metrics:v1.157.0 AS vm',
     'FROM node:26.13.0-alpine',
   ]);
   assert.match(currentDockerfile, /^RUN npm ci$/m, '前端构建阶段必须 npm ci');

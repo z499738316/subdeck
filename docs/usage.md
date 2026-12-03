@@ -165,10 +165,29 @@ npm start
 | `PROXY_SECRET` | 空 | 反向代理共享密钥。请求头 `X-Subdeck-Proxy-Token` 与之匹配时才解析 `X-Forwarded-For`；适合 nginx 与 Sub-Deck 不共享目录的部署。密钥不会写入日志，也不会转发给 AI 上游 |
 | `COOKIE_DOMAIN` | 空 | 跨子域名共享登录 Cookie 时设置，如 `.example.com` |
 | `TZ` | 系统时区 | 容器时区，Compose 默认 `Asia/Shanghai` |
+| `VM_ENABLED` | `1` | 仅 Docker：是否启动内置 VictoriaMetrics；只有字面量 `0` 关闭，关闭后回到单进程行为 |
+| `VM_RETENTION_PERIOD` | `90d` | 仅 Docker：VM 数据保留期，支持 `30d`、`180d` 等 VM 格式 |
+| `VM_MEMORY_LIMIT` | `256MB` | 仅 Docker：VM 缓存预算（`-memory.allowedBytes`），不是容器内存硬上限 |
+| `VM_STORAGE_PATH` | `${DATA_DIR}/victoriametrics` | 仅 Docker：VM 数据目录；必须绝对路径，默认跟随 `DATA_DIR` |
+| `VM_LISTEN_ADDR` | `127.0.0.1:8428` | 仅 Docker：VM 监听地址；只接受 loopback，不要改成 `0.0.0.0` |
 
 修改对外端口时，编辑 `.env` 中的 `PORT` 即可；Compose 会同步调整容器监听与端口映射。
 
 内置引擎依赖镜像内的 `substore/sub-store.bundle.cjs`。如果该文件缺失或启动失败，代理订阅与订阅聚合会提示引擎未就绪；规则、TVBox、资源导入、AI 助手与 AI 网关不受影响。
+
+### 内置 VictoriaMetrics（仅 Docker）
+
+Docker 镜像内置固定版本 VictoriaMetrics（`v1.157.0`，Apache-2.0），容器入口默认把它作为第二个进程启动，只监听容器内 `127.0.0.1:8428`。不新增容器、不新增宿主机端口映射，`docker port` 仍只看到 `8787/tcp`；本地 `npm start` / `npm run dev` 不启动 VM。
+
+- **数据目录**：默认 `/data/victoriametrics`（跟随 `DATA_DIR`），与 `subdeck.db`、`secret.key` 同在 `/data` 卷；不要指向 `/data` 根、`substore/`、`mcp-work/` 等已有数据目录，启动脚本会拒绝并回退默认目录。
+- **保留期与磁盘**：默认保留 `90d`，磁盘占用随指标量和保留期增长；当前版本不写入业务指标，目录接近空。升级后的历史指标由后续版本接入。
+- **内存**：`VM_MEMORY_LIMIT` 是 VM 的缓存预算，不是容器 cgroup 硬上限，不能理解为“最多只占 256MB”。512MB 内存的 VPS 建议设 `VM_MEMORY_LIMIT=128MB` 或 `VM_ENABLED=0`，并同时给容器设置内存限制。
+- **关闭与回滚**：在 `.env` 或 Compose 中设 `VM_ENABLED=0` 后重建容器（`docker compose up -d`）即可完全回到单进程行为；已有的 `victoriametrics/` 目录保留不删除，回退旧镜像时也不会被读取或清理。
+- **健康与排障**：容器 `HEALTHCHECK` 仍只检查 Subdeck `/health`；VM 健康不是容器 healthy 的硬条件。容器内可用 `docker exec <容器> wget -qO- http://127.0.0.1:8428/health` 检查；启动日志 `[vm-start]` 会打印 VM 版本与监听地址，VM 启动失败或超时不会阻塞 Subdeck 启动，也不会自动重启。
+- **监听地址**：只接受 `127.0.0.1:<端口>` 或 `[::1]:<端口>`；空值、`0.0.0.0`、`::`、多地址或主机名会回退默认 loopback 并记录日志。端口与 `PORT`、`SUBSTORE_EMBED_PORT` 冲突时会跳过 VM，避免主服务起不来。
+- **host 网络**：不推荐 `network_mode: host`；该模式下容器 loopback 就是宿主 loopback，`8428` 会出现在宿主机上，VM API 没有鉴权，可能被本机其他进程访问。不要把 `8428` 映射到宿主机或公网。
+
+备份与恢复见下文「数据、备份与恢复」：在线直接 `tar`/复制 `/data` 可能拿到不一致的 VM 文件，最稳的方式是先停容器再整体复制。
 
 ## 操作指南
 
@@ -1118,6 +1137,7 @@ location / {
 | `secret.key` | 用于解密 AI 助手 Key、AI 模型上游 Key、通知渠道配置、资源版本 payload、整包配置版本、主机 token、服务监控目标/摘要、服务状态页 token 与 MCP 配置的密钥 |
 | `admin-password.txt` | 旧版本首次生成的密码文件；新版本不再生成，修改密码后自动删除 |
 | `substore/` | 内置订阅引擎的数据：订阅、聚合使用的内部组合、脚本等（Docker 中映射到 `./substore-data`） |
+| `victoriametrics/` | 内置 VictoriaMetrics 的时序数据（Docker 默认 `/data/victoriametrics`；`VM_ENABLED=0` 时不创建、不读写） |
 
 订阅引擎的数据保存在 `DATA_DIR/substore`，与 Sub-Deck 数据库相互独立；Compose 将其额外映射到 `./substore-data`，沿用旧 Sub-Store 数据目录时原有订阅可以直接读取。订阅聚合会在引擎内自动维护以 `__subdeck_agg_` 开头的隐藏内部组合，仅供 Sub-Deck 生成公开链接使用，不会出现在资源配置页面。
 
@@ -1137,6 +1157,8 @@ cp -a data "backups/subdeck-$STAMP"
 cp -a substore-data "backups/substore-$STAMP"
 docker compose start
 ```
+
+> 容器运行中直接 `tar`/复制 `/data` 时，VictoriaMetrics 的 `victoriametrics/` 可能处于不一致状态，恢复后可能无法读取或丢失最近数据；最稳的是上面的停容器冷备份。备份清单必须包含 `subdeck.db`、`secret.key` 与 `victoriametrics/`；旧镜像回滚时忽略该目录，不要手工删除。
 
 恢复时把备份目录内容放回 `./data` / `./substore-data` 再启动即可。`secret.key` 必须与数据库一起备份，否则已保存的 AI 助手 Key、AI 模型上游 Key、通知渠道配置、资源版本 payload、整包配置版本、主机 token、服务监控目标/摘要、服务状态页 token 与 MCP 配置都无法解密（可在「AI 设置」、AI 模型资源、通知渠道、监控页或 MCP 页面重新填写；历史版本内容无法恢复）。
 

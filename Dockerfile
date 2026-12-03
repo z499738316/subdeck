@@ -47,9 +47,24 @@ COPY src/shared/agent-version.js ./src/shared/agent-version.js
 COPY agent ./agent
 # 发布签名私钥只以 BuildKit secret 挂载到本 RUN；缺失时构建失败（不产出无签名产物）。
 # 私钥不 COPY、不进 ARG/ENV/镜像层；agent 源码内置生产公钥并断言与签名 key 一致。
+# AGENT_TEST_BUILD/AGENT_TEST_PUBLIC_KEY_B64 仅供隔离容器冒烟用测试 key 构建：
+# 默认空值，生产构建行为不变（仍校验内置生产公钥）。
+ARG AGENT_TEST_BUILD=
+ARG AGENT_TEST_PUBLIC_KEY_B64=
 RUN --mount=type=secret,id=agent_signing_key,required=true \
     AGENT_SIGNING_KEY=/run/secrets/agent_signing_key \
+    AGENT_TEST_BUILD="${AGENT_TEST_BUILD}" \
+    AGENT_TEST_PUBLIC_KEY_B64="${AGENT_TEST_PUBLIC_KEY_B64}" \
     node scripts/build-agent.mjs
+
+# ---------------------------------------------------------------------------
+# VictoriaMetrics（固定官方版本；运行镜像只复制二进制，不安装其他内容）
+#
+# 固定 tag，不使用 latest；官方镜像多架构，Docker 按目标平台取对应二进制。
+# 版本升级需同时更新本行、docker-vm-start.sh 的 VM_VERSION 与
+# THIRD_PARTY_NOTICES.md，并由 test/dockerfile-vm-bundle.test.js 校验一致性。
+# ---------------------------------------------------------------------------
+FROM victoriametrics/victoria-metrics:v1.157.0 AS vm
 
 # ---------------------------------------------------------------------------
 # Sub-Deck
@@ -63,7 +78,10 @@ ENV NODE_ENV=production \
     SUBSTORE_EMBEDDED=true \
     SUBSTORE_EMBED_PORT=3100 \
     SUBSTORE_BUNDLE_PATH=/app/substore/sub-store.bundle.cjs \
-    SUBSTORE_DATA_DIR=/data/substore
+    SUBSTORE_DATA_DIR=/data/substore \
+    VM_ENABLED=1 \
+    VM_RETENTION_PERIOD=90d \
+    VM_MEMORY_LIMIT=256MB
 
 WORKDIR /app
 
@@ -98,14 +116,19 @@ COPY scripts/lib/migration-backup.js \
      ./scripts/lib/
 COPY --from=web /app/public ./public
 COPY --from=agent /app/public/agent ./public/agent
+# 内置 VictoriaMetrics：官方二进制原样复制（root:root 0755），运行时不下载。
+COPY --from=vm /victoria-metrics-prod /usr/local/bin/victoria-metrics
 COPY docker-entrypoint.sh /usr/local/bin/sub-deck-entrypoint
-RUN chmod +x /usr/local/bin/sub-deck-entrypoint
+COPY docker-vm-start.sh /usr/local/bin/subdeck-vm-start
+RUN chmod +x /usr/local/bin/sub-deck-entrypoint \
+ && chmod 0755 /usr/local/bin/subdeck-vm-start
 
 # 容器内转换核心与许可证（不对外暴露端口）
 # .cjs：上游 bundle 是 CommonJS，避免被本项目的 "type": "module" 当作 ESM
 COPY --from=substore /sub-store.bundle.js ./substore/sub-store.bundle.cjs
 COPY --from=substore /Sub-Store-LICENSE ./licenses/Sub-Store-AGPL-3.0.txt
 COPY THIRD_PARTY_NOTICES.md ./licenses/THIRD_PARTY_NOTICES.md
+COPY licenses/Apache-2.0.txt ./licenses/Apache-2.0.txt
 COPY LICENSE ./licenses/Sub-Deck-AGPL-3.0.txt
 
 EXPOSE 8787

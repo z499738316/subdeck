@@ -24,6 +24,11 @@ services:
       SUBSTORE_EMBED_PORT: "3100"
       SUBSTORE_BUNDLE_PATH: /app/substore/sub-store.bundle.cjs
       SUBSTORE_DATA_DIR: /data/substore
+      # 内置 VictoriaMetrics：默认开启，只监听容器内 127.0.0.1:8428，不额外映射端口。
+      # 不需要时序库时设 VM_ENABLED=0 完全回到单进程行为。
+      VM_ENABLED: ${VM_ENABLED:-1}
+      VM_RETENTION_PERIOD: ${VM_RETENTION_PERIOD:-90d}
+      VM_MEMORY_LIMIT: ${VM_MEMORY_LIMIT:-256MB}
       # 反向代理使用不同子域名时，可设置共享登录 Cookie 的父域
       COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
       # 可选：Anthropic 上游 thinking 策略；off（默认）或 passthrough

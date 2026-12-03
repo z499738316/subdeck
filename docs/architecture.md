@@ -17,6 +17,7 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 ## 2. 进程与端口
 
 - 入口 `server.js`：`createApp()` → `http.createServer()` → `startApplication()` → `setupGracefulShutdown()`。
+- Docker 镜像的 PID 1 是监督脚本 `subdeck-vm-start`：默认启动内置 VictoriaMetrics（固定 `v1.157.0`，仅监听 `127.0.0.1:8428`）与 `node --no-warnings server.js` 两个子进程；TERM/INT 转发给两者，Node 退出后终止 VM 并透传退出码。`VM_ENABLED=0` 时在 mkdir/日志前直接 exec 原命令（PID 1 为 Node）。本地 `npm start` / `npm run dev` 不启动 VM；容器仍只 `EXPOSE 8787`，不新增公开端点。
 - `HOST` 默认 `0.0.0.0`，`PORT` 默认 `8787`；`PROXY_SOCKET`（可选 Unix socket）仅供反向代理，TCP 端口仍用于直连与健康检查。
 - 请求体上限：普通 `8 MiB`，AI `32 MiB`；ASR 上传读取超时 60s。
 - 后台任务：节假日调度、资源/订阅/书源/TVBox 体检、主机采样保留（`startHostRetention`，每小时清理、只保留最近 24 小时，并清理已用/过期超过 1 小时的一次性安装短链接）、服务监控探测与心跳保留（`startMonitorScheduler` / `startMonitorRetention`，约 5 秒 tick，全局在途 ≤10，每项同一时刻最多 1 个周期；心跳保留 30 天）、通知与 AI 用量计数；由 `src/infra/background-tasks.js` 统一注册（任务函数由 `server.js` 经 `startApplication` 注入，S3-6c），关闭时停止。
@@ -31,11 +32,14 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 | `DATA_DIR/subdeck.db` | 资源、聚合、版本历史、设置、体检、主机与服务监控、MCP、AI 用量、通知等 SQLite 数据；监控表为 `hosts` / `host_samples` / `host_install_links` / `service_monitors` / `service_heartbeats`，状态页设置键为 `monitor_status_page_*`；当前 41 张业务表（旧 `family_services` / `family_service_checks` 保留但不再读写）；`host_install_links` 只存短链接 id 的 SHA-256、token 哈希、基地址、TTL 与已用时间 |
 | `DATA_DIR/secret.key` | AES-256-GCM 密钥，解密 AI Key、通知配置、MCP 配置、主机 token、服务监控目标、服务状态页 token 等；旧家庭服务 URL 仍留在库中但不再读取；必须与 DB 一起备份 |
 | `DATA_DIR/substore/` | 内置订阅转换引擎数据；Compose 可额外映射到 `./substore-data` |
+| `DATA_DIR/victoriametrics/` | 内置 VictoriaMetrics 数据（Docker 默认 `/data/victoriametrics`，跟随 `DATA_DIR`）；只在容器入口启动，`VM_ENABLED=0` 时不创建/不读写；旧镜像忽略但保留，备份含该目录 |
 | `DATA_DIR/mcp-work/`、`mcp-home/` | MCP stdio/上游进程的隔离工作目录 |
 | `public/` | Vite 构建产物与静态资源，不手写页面 JS/CSS；`public/agent/<version>/` 为构建期生成的采集器产物（不提交 git；2.9.0 起为 4 个公开件 + 2 个 `.sig`），生产镜像只从构建阶段复制，不含 Go 工具链；可选 `HOST_AGENT_ASSET_DIR`（如 `/data/agent-assets`）提供旧版本 `<version>/` 产物，查找顺序先 `public/agent` 再该目录；旧版本可只有 4 件（不参与自动升级） |
 | `web/` | 前端源码；`web/src/styles/tokens.css` 是设计 token 唯一值源 |
 
 测试必须 `fs.mkdtempSync()` 创建临时 `DATA_DIR`；不得使用仓库 `data/`。`secret.key` 丢失后，已保存的密钥/密文无法恢复。
+
+备份边界：在线直接 `tar`/复制 `/data` 可能拿到不一致的 `victoriametrics/` 文件；最稳为停止容器后整体冷备份，清单必须包含 `victoriametrics/`、`subdeck.db` 与 `secret.key`。`8428` 只在容器 loopback，宿主机访问应失败。
 
 ## 4. 数据流
 
