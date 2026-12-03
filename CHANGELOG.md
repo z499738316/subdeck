@@ -12,7 +12,7 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
-### 未发布
+### 2.8.0（2026-12-03）
 
 监控（主机管理 + 服务可用性监控）：把「接入与状态」整页替换为「监控」菜单（`/monitor`，主机 / 服务两个 tab）；家庭服务与客户端接入整体下线，数据库旧表与历史数据保留但不读写、不 DROP。
 
@@ -30,8 +30,8 @@ supersedes: []
   4. 安装下载：只接受 HTTPS，非 HTTPS 基地址与 HTTPS→HTTP/任意 3xx 重定向直接失败；OpenWrt 需先安装 curl 或 GNU wget（busybox wget/uclient-fetch 不再静默降级）。
   5. 公开产物：`/agent/<version>/*` 静态路径不再公开（404），统一走 `/api/host/agent/<version>/*` 流式下载。
   6. 状态页关闭后重新启用：重置 slug 并轮换 token，旧分享链接不复活。
-  4. 通知事件：8 类 → 10 类；`service_down` / `service_recovered` 需在通知渠道中手动勾选。
-  5. 主机凭据：新增每主机 `hk_` token（可轮换/删除失效），与 `sk-` 凭据独立。
+  7. 通知事件：8 类 → 10 类；`service_down` / `service_recovered` 需在通知渠道中手动勾选。
+  8. 主机凭据：新增每主机 `hk_` token（可轮换/删除失效），与 `sk-` 凭据独立。
 
 ### 2.7.4（2026-12-02）
 
