@@ -36,10 +36,11 @@ export const monitorApi = {
       method: 'POST',
       body: { base },
     }),
-  createHostInstallLink: (id: number | string, base: string) =>
+  createHostInstallLink: (id: number | string, base: string, signal?: AbortSignal) =>
     request<HostInstallLink>(`/api/hosts/${id}/install-link`, {
       method: 'POST',
       body: { base },
+      signal,
     }),
   downloadHostInstallScript: (
     id: number | string,

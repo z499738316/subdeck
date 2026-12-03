@@ -1,7 +1,8 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { queryKeys } from '@/lib/query-keys';
+import { ApiError } from '@/lib/errors';
 import { toast } from '@/lib/toast';
 import { renderWithProviders } from '@/test/utils';
 import HostsTab from './hosts-tab';
@@ -57,6 +58,10 @@ function setHttpsLocation() {
 function restoreLocation() {
   Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
 }
+
+afterEach(() => {
+  restoreLocation();
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -259,49 +264,353 @@ it('接入信息打开期间版本上报更新：升级提示消失且主机记�
   expect(apiMocks.createHost).not.toHaveBeenCalled();
 });
 
-it('底部复制图标：成功后 toast 复制成功并短暂显示 Check', async () => {
+const LINK_ID = `i${'B'.repeat(31)}`;
+const SHORT_URL = `https://panel.example.com/deck/i/${LINK_ID}`;
+const SHORT_SUDO = `curl -fsSL '${SHORT_URL}' | sudo bash`;
+const SHORT_ROOT = `curl -fsSL '${SHORT_URL}' | bash`;
+const FULL_TOKEN = `hk_${'A'.repeat(32)}`;
+const FULL_ROOT = `printf '%s' '${FULL_TOKEN}' | sh install.sh`;
+
+function makeLink(overrides: Record<string, unknown> = {}) {
+  return {
+    url: SHORT_URL,
+    expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+    sudo: SHORT_SUDO,
+    root: SHORT_ROOT,
+    version: '2.8.1',
+    ...overrides,
+  };
+}
+
+function mockClipboard(writeText: ReturnType<typeof vi.fn>) {
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+}
+
+function mockFullCommand() {
+  apiMocks.hostInstallCommand.mockResolvedValue({
+    root: FULL_ROOT,
+    sudo: `${FULL_ROOT} # sudo`,
+    uninstall: 'sh install.sh --uninstall',
+    version: '2.8.1',
+  });
+}
+
+function renderOneHost() {
+  apiMocks.hosts.mockResolvedValue(makeHostsResponse([makeHost({ expiresAt: '2099-12-31' })]));
+  return renderTab();
+}
+
+it('底部复制图标：生成一次性短命令并复制 link.sudo', async () => {
   setHttpsLocation();
-  try {
-    const user = userEvent.setup();
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-    apiMocks.hosts.mockResolvedValue(makeHostsResponse([makeHost({ expiresAt: '2099-12-31' })]));
-    apiMocks.hostInstallCommand.mockResolvedValue({
-      root: 'printf token | sh',
-      sudo: 'printf token | sudo sh',
-      uninstall: 'sh install.sh --uninstall',
-      version: '2.8.1',
-    });
-    renderTab();
-    await screen.findByTestId('host-card-1');
-    await user.click(screen.getByTestId('host-copy-install'));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith('printf token | sh'));
-    expect(toast.success).toHaveBeenCalledWith('复制成功');
-    expect(screen.getByTestId('host-copy-install').querySelector('.text-success')).not.toBeNull();
-  } finally {
-    restoreLocation();
-  }
+  const user = userEvent.setup();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  mockClipboard(writeText);
+  apiMocks.createHostInstallLink.mockResolvedValue(makeLink());
+  renderOneHost();
+  await screen.findByTestId('host-card-1');
+  await user.click(screen.getByTestId('host-copy-short'));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(SHORT_SUDO));
+  expect(apiMocks.createHostInstallLink).toHaveBeenCalledTimes(1);
+  expect(apiMocks.createHostInstallLink).toHaveBeenCalledWith(
+    1,
+    'https://panel.example.com/deck',
+    expect.any(AbortSignal),
+  );
+  expect(apiMocks.hostInstallCommand).not.toHaveBeenCalled();
+  expect(toast.success).toHaveBeenCalledWith(
+    '复制成功',
+    '30 分钟内有效，仅可使用一次；安装失败或过期后重新复制。',
+  );
+  expect(screen.getByTestId('host-copy-short').querySelector('.text-success')).not.toBeNull();
+  expect(screen.getByTestId('host-copy-short')).toHaveAttribute('data-state', 'copied');
+  expect(document.querySelector(`a[href*="/i/"]`)).toBeNull();
+  expect(JSON.stringify({ ...localStorage })).not.toContain(LINK_ID);
+  expect(JSON.stringify({ ...sessionStorage })).not.toContain(LINK_ID);
+  expect(document.body.innerHTML).not.toContain(LINK_ID);
+  expect(document.body.innerHTML).not.toContain(FULL_TOKEN);
 });
 
-it('底部复制图标：剪贴板拒绝时打开手动面板', async () => {
+it('生成失败：不写剪贴板、打开对话框；重试再次生成并完成复制', async () => {
   setHttpsLocation();
-  try {
-    const user = userEvent.setup();
-    const writeText = vi.fn().mockRejectedValue(new Error('denied'));
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-    apiMocks.hosts.mockResolvedValue(makeHostsResponse([makeHost({ expiresAt: '2099-12-31' })]));
-    apiMocks.hostInstallCommand.mockResolvedValue({
-      root: 'printf token | sh',
-      sudo: 'printf token | sudo sh',
-      uninstall: 'sh install.sh --uninstall',
-      version: '2.8.1',
-    });
-    renderTab();
-    await screen.findByTestId('host-card-1');
-    await user.click(screen.getByTestId('host-copy-install'));
-    expect(await screen.findByTestId('dialog-host-copy-fallback')).toBeInTheDocument();
-    expect(screen.getByLabelText('待复制内容')).toHaveValue('printf token | sh');
-  } finally {
-    restoreLocation();
-  }
+  const user = userEvent.setup();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  mockClipboard(writeText);
+  apiMocks.createHostInstallLink.mockRejectedValueOnce(new ApiError('rate', 429, null, 30));
+  renderOneHost();
+  await screen.findByTestId('host-card-1');
+  await user.click(screen.getByTestId('host-copy-short'));
+  expect(await screen.findByTestId('dialog-host-copy-short-error')).toBeInTheDocument();
+  expect(screen.getByTestId('host-copy-short-error-reason')).toHaveTextContent(
+    '短命令生成失败：请求过于频繁，请 30 秒后重试。',
+  );
+  expect(writeText).not.toHaveBeenCalled();
+  expect(apiMocks.hostInstallCommand).not.toHaveBeenCalled();
+  expect(apiMocks.updateHost).not.toHaveBeenCalled();
+  expect(apiMocks.rotateHostToken).not.toHaveBeenCalled();
+  expect(apiMocks.deleteHost).not.toHaveBeenCalled();
+  expect(screen.getByTestId('host-copy-short')).toBeEnabled();
+
+  apiMocks.createHostInstallLink.mockResolvedValueOnce(makeLink());
+  await user.click(screen.getByTestId('host-copy-short-retry'));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(SHORT_SUDO));
+  expect(apiMocks.createHostInstallLink).toHaveBeenCalledTimes(2);
+  await waitFor(() =>
+    expect(screen.queryByTestId('dialog-host-copy-short-error')).not.toBeInTheDocument(),
+  );
+  expect(toast.success).toHaveBeenCalledWith(
+    '复制成功',
+    '30 分钟内有效，仅可使用一次；安装失败或过期后重新复制。',
+  );
+});
+
+it.each([
+  [new ApiError('网络失败', 0), '短命令生成失败：网络连接失败，请检查服务后重试。'],
+  [new ApiError('server', 503), '短命令生成失败：服务端密钥不可用，请联系管理员恢复备份后重试。'],
+  [new ApiError('server', 500), '短命令生成失败：请求失败（500），请稍后重试。'],
+])('生成失败原因使用固定映射：%#', async (error, message) => {
+  setHttpsLocation();
+  const user = userEvent.setup();
+  mockClipboard(vi.fn().mockResolvedValue(undefined));
+  apiMocks.createHostInstallLink.mockRejectedValue(error);
+  renderOneHost();
+  await screen.findByTestId('host-card-1');
+  await user.click(screen.getByTestId('host-copy-short'));
+  expect(await screen.findByTestId('host-copy-short-error-reason')).toHaveTextContent(message);
+});
+
+it('生成失败：复制完整命令需显式点击，取消不读取命令', async () => {
+  setHttpsLocation();
+  const user = userEvent.setup();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  mockClipboard(writeText);
+  mockFullCommand();
+  apiMocks.createHostInstallLink.mockRejectedValue(new ApiError('server', 500));
+  renderOneHost();
+  await screen.findByTestId('host-card-1');
+  await user.click(screen.getByTestId('host-copy-short'));
+  await screen.findByTestId('dialog-host-copy-short-error');
+  expect(writeText).not.toHaveBeenCalled();
+  await user.click(screen.getByTestId('host-copy-short-full'));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(FULL_ROOT));
+  expect(apiMocks.hostInstallCommand).toHaveBeenCalledWith(1, 'https://panel.example.com/deck');
+  expect(apiMocks.createHostInstallLink).toHaveBeenCalledTimes(1);
+  await waitFor(() =>
+    expect(screen.queryByTestId('dialog-host-copy-short-error')).not.toBeInTheDocument(),
+  );
+});
+
+it('生成失败：取消不写剪贴板、不读取完整命令', async () => {
+  setHttpsLocation();
+  const user = userEvent.setup();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  mockClipboard(writeText);
+  apiMocks.createHostInstallLink.mockRejectedValue(new ApiError('server', 500));
+  renderOneHost();
+  await screen.findByTestId('host-card-1');
+  await user.click(screen.getByTestId('host-copy-short'));
+  await screen.findByTestId('dialog-host-copy-short-error');
+  await user.click(screen.getByTestId('host-copy-short-cancel'));
+  await waitFor(() =>
+    expect(screen.queryByTestId('dialog-host-copy-short-error')).not.toBeInTheDocument(),
+  );
+  expect(writeText).not.toHaveBeenCalled();
+  expect(apiMocks.hostInstallCommand).not.toHaveBeenCalled();
+});
+
+it('剪贴板拒绝：手动面板展示同一条短命令，重试复制不重新生成', async () => {
+  setHttpsLocation();
+  const user = userEvent.setup();
+  const writeText = vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValue(undefined);
+  mockClipboard(writeText);
+  apiMocks.createHostInstallLink.mockResolvedValue(makeLink());
+  renderOneHost();
+  await screen.findByTestId('host-card-1');
+  await user.click(screen.getByTestId('host-copy-short'));
+  const dialog = await screen.findByTestId('dialog-host-copy-fallback');
+  expect(dialog).toHaveAttribute('data-source', 'short');
+  expect(screen.getByTestId('host-copy-short-manual-value')).toHaveValue(SHORT_SUDO);
+  expect(apiMocks.createHostInstallLink).toHaveBeenCalledTimes(1);
+  expect(apiMocks.hostInstallCommand).not.toHaveBeenCalled();
+
+  await user.click(screen.getByTestId('host-copy-fallback-retry'));
+  await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+  expect(writeText).toHaveBeenLastCalledWith(SHORT_SUDO);
+  expect(apiMocks.createHostInstallLink).toHaveBeenCalledTimes(1);
+  await waitFor(() =>
+    expect(screen.queryByTestId('dialog-host-copy-fallback')).not.toBeInTheDocument(),
+  );
+  expect(toast.success).toHaveBeenCalledWith(
+    '复制成功',
+    '30 分钟内有效，仅可使用一次；安装失败或过期后重新复制。',
+  );
+});
+
+it('短命令手动面板关闭即清；再次点击生成新链接且旧链接失效', async () => {
+  setHttpsLocation();
+  const user = userEvent.setup();
+  const writeText = vi.fn().mockRejectedValue(new Error('denied'));
+  mockClipboard(writeText);
+  apiMocks.createHostInstallLink.mockResolvedValueOnce(makeLink());
+  renderOneHost();
+  await screen.findByTestId('host-card-1');
+  await user.click(screen.getByTestId('host-copy-short'));
+  await screen.findByTestId('dialog-host-copy-fallback');
+  await user.click(screen.getByTestId('host-copy-fallback-close'));
+  await waitFor(() =>
+    expect(screen.queryByTestId('dialog-host-copy-fallback')).not.toBeInTheDocument(),
+  );
+  expect(screen.queryByTestId('host-copy-short-manual-value')).not.toBeInTheDocument();
+
+  const nextUrl = `https://panel.example.com/deck/i/${'C'.repeat(32)}`;
+  apiMocks.createHostInstallLink.mockResolvedValueOnce(
+    makeLink({ url: nextUrl, sudo: `curl -fsSL '${nextUrl}' | sudo bash` }),
+  );
+  await user.click(screen.getByTestId('host-copy-short'));
+  expect(await screen.findByTestId('host-copy-short-manual-value')).toHaveValue(
+    `curl -fsSL '${nextUrl}' | sudo bash`,
+  );
+  expect(apiMocks.createHostInstallLink).toHaveBeenCalledTimes(2);
+});
+
+it('按主机独立 loading：一台生成中不阻塞另一台', async () => {
+  setHttpsLocation();
+  const user = userEvent.setup();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  mockClipboard(writeText);
+  let resolveFirst: (value: ReturnType<typeof makeLink>) => void = () => undefined;
+  apiMocks.createHostInstallLink.mockImplementation((id: number) =>
+    id === 1
+      ? new Promise<ReturnType<typeof makeLink>>((resolve) => {
+          resolveFirst = resolve;
+        })
+      : Promise.resolve(
+          makeLink({
+            url: `https://panel.example.com/deck/i/${'D'.repeat(32)}`,
+            sudo: `curl -fsSL 'https://panel.example.com/deck/i/${'D'.repeat(32)}' | sudo bash`,
+          }),
+        ),
+  );
+  const first = makeHost({ id: 1, name: 'first', expiresAt: '2099-12-31' });
+  const second = makeHost({ id: 2, name: 'second', expiresAt: '2099-12-31' });
+  apiMocks.hosts.mockResolvedValue(
+    makeHostsResponse([first, second], makeSummary({ total: 2, online: 2, offline: 0 })),
+  );
+  renderTab();
+  await screen.findByTestId('host-card-1');
+  const firstButton = within(screen.getByTestId('host-card-1')).getByTestId('host-copy-short');
+  const secondButton = within(screen.getByTestId('host-card-2')).getByTestId('host-copy-short');
+  await user.click(firstButton);
+  await waitFor(() => expect(firstButton).toBeDisabled());
+  expect(firstButton).toHaveAttribute('aria-busy', 'true');
+  expect(apiMocks.createHostInstallLink).toHaveBeenCalledTimes(1);
+  expect(secondButton).toBeEnabled();
+  await user.click(secondButton);
+  await waitFor(() =>
+    expect(writeText).toHaveBeenCalledWith(
+      `curl -fsSL 'https://panel.example.com/deck/i/${'D'.repeat(32)}' | sudo bash`,
+    ),
+  );
+  await act(async () => {
+    resolveFirst(makeLink());
+  });
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(SHORT_SUDO));
+});
+
+it('非 HTTPS：复制图标禁用且不生成；菜单完整命令需二次确认', async () => {
+  const user = userEvent.setup();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  mockClipboard(writeText);
+  mockFullCommand();
+  renderOneHost();
+  await screen.findByTestId('host-card-1');
+  const copy = screen.getByTestId('host-copy-short');
+  expect(copy).toBeDisabled();
+  expect(copy).toHaveAttribute('title', '短命令需要 HTTPS');
+  expect(copy).toHaveAttribute('data-state', 'https');
+  const describedBy = copy.getAttribute('aria-describedby');
+  expect(document.getElementById(describedBy ?? '')).toHaveTextContent('短命令需要 HTTPS');
+  await user.click(screen.getByTestId('host-menu'));
+  expect(await screen.findByTestId('host-menu-copy-full')).toHaveTextContent('复制完整命令');
+  await user.click(screen.getByTestId('host-menu-copy-full'));
+  expect(screen.getByTestId('dialog-host-http-confirm')).toBeInTheDocument();
+  expect(apiMocks.hostInstallCommand).not.toHaveBeenCalled();
+  expect(apiMocks.createHostInstallLink).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: '取消' }));
+  expect(apiMocks.hostInstallCommand).not.toHaveBeenCalled();
+  expect(writeText).not.toHaveBeenCalled();
+
+  await user.click(screen.getByTestId('host-menu'));
+  await user.click(await screen.findByTestId('host-menu-copy-full'));
+  await user.click(screen.getByRole('button', { name: '仍要复制' }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(FULL_ROOT));
+  expect(apiMocks.hostInstallCommand).toHaveBeenCalledWith(1, 'http://localhost:3000');
+  expect(apiMocks.createHostInstallLink).not.toHaveBeenCalled();
+});
+
+it('菜单复制完整命令：HTTPS 直接复制，不生成短链接、不闪卡片 Check', async () => {
+  setHttpsLocation();
+  const user = userEvent.setup();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  mockClipboard(writeText);
+  mockFullCommand();
+  renderOneHost();
+  await screen.findByTestId('host-card-1');
+  await user.click(screen.getByTestId('host-menu'));
+  await user.click(await screen.findByTestId('host-menu-copy-full'));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(FULL_ROOT));
+  expect(apiMocks.hostInstallCommand).toHaveBeenCalledWith(1, 'https://panel.example.com/deck');
+  expect(apiMocks.createHostInstallLink).not.toHaveBeenCalled();
+  expect(toast.success).toHaveBeenCalledWith('复制成功');
+  expect(screen.getByTestId('host-copy-short').querySelector('.text-success')).toBeNull();
+});
+
+it('生成失败重试中：重试按钮 loading、复制完整命令禁用', async () => {
+  setHttpsLocation();
+  const user = userEvent.setup();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  mockClipboard(writeText);
+  apiMocks.createHostInstallLink.mockRejectedValueOnce(new ApiError('server', 500));
+  renderOneHost();
+  await screen.findByTestId('host-card-1');
+  await user.click(screen.getByTestId('host-copy-short'));
+  await screen.findByTestId('dialog-host-copy-short-error');
+  let resolveRetry: (value: ReturnType<typeof makeLink>) => void = () => undefined;
+  apiMocks.createHostInstallLink.mockImplementationOnce(
+    () =>
+      new Promise<ReturnType<typeof makeLink>>((resolve) => {
+        resolveRetry = resolve;
+      }),
+  );
+  await user.click(screen.getByTestId('host-copy-short-retry'));
+  await waitFor(() => expect(screen.getByTestId('host-copy-short-retry')).toBeDisabled());
+  expect(screen.getByTestId('host-copy-short-retry')).toHaveAttribute('aria-busy', 'true');
+  expect(screen.getByTestId('host-copy-short-full')).toBeDisabled();
+  await act(async () => {
+    resolveRetry(makeLink());
+  });
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(SHORT_SUDO));
+  await waitFor(() =>
+    expect(screen.queryByTestId('dialog-host-copy-short-error')).not.toBeInTheDocument(),
+  );
+});
+
+it('菜单复制完整命令：剪贴板被拒打开完整命令手动面板，重试可复制', async () => {
+  setHttpsLocation();
+  const user = userEvent.setup();
+  const writeText = vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValue(undefined);
+  mockClipboard(writeText);
+  mockFullCommand();
+  renderOneHost();
+  await screen.findByTestId('host-card-1');
+  await user.click(screen.getByTestId('host-menu'));
+  await user.click(await screen.findByTestId('host-menu-copy-full'));
+  const dialog = await screen.findByTestId('dialog-host-copy-fallback');
+  expect(dialog).toHaveAttribute('data-source', 'full');
+  expect(screen.getByLabelText('待复制内容')).toHaveValue(FULL_ROOT);
+  expect(apiMocks.createHostInstallLink).not.toHaveBeenCalled();
+  await user.click(screen.getByTestId('host-copy-fallback-retry'));
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(FULL_ROOT));
+  await waitFor(() =>
+    expect(screen.queryByTestId('dialog-host-copy-fallback')).not.toBeInTheDocument(),
+  );
 });

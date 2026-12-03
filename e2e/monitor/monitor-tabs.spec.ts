@@ -85,7 +85,7 @@ test('主机卡固定高度、接入信息默认脱敏且页面无完整 token',
     const slotBox = await card.locator(`[data-slot="${slot}"]`).boundingBox();
     expect(Math.round(slotBox?.height ?? 0), slot).toBe(height);
   }
-  const copyBox = await card.getByTestId('host-copy-install').boundingBox();
+  const copyBox = await card.getByTestId('host-copy-short').boundingBox();
   const accessBox = await card.getByTestId('host-access').boundingBox();
   const menuBox = await card.getByTestId('host-menu').boundingBox();
   for (const actionBox of [copyBox, accessBox, menuBox]) {
@@ -110,27 +110,73 @@ test('主机卡固定高度、接入信息默认脱敏且页面无完整 token',
   await expect(dialog).toBeHidden();
 });
 
-test('390 单列主机卡高度 440、底部按钮 40 且无横向滚动', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+test('非 HTTPS：卡片复制图标禁用且不生成，更多菜单提供完整命令', async ({ page }) => {
   await loginApi(page.request);
   await gotoHash(page, '#/monitor/hosts');
   const card = page.getByTestId(`host-card-${hostId}`);
   await expect(card).toBeVisible();
-  const box = await card.boundingBox();
-  expect(Math.round(box?.height ?? 0)).toBe(440);
-  const systemBox = await card.locator('[data-slot="system"]').boundingBox();
-  const metaBox = await card.getByTestId('host-system-meta').boundingBox();
-  expect(Math.round(systemBox?.height ?? 0)).toBe(42);
-  expect(Math.round(metaBox?.height ?? 0)).toBe(20);
-  for (const testId of ['host-copy-install', 'host-access', 'host-menu']) {
-    const actionBox = await card.getByTestId(testId).boundingBox();
-    expect(Math.round(actionBox?.width ?? 0), testId).toBe(40);
-    expect(Math.round(actionBox?.height ?? 0), testId).toBe(40);
+  const requests: string[] = [];
+  const record = (request: { method(): string; url(): string }) => {
+    if (/\/(install-link|install-command)$/.test(request.url())) {
+      requests.push(`${request.method()} ${request.url()}`);
+    }
+  };
+  page.on('request', record);
+  const copy = card.getByTestId('host-copy-short');
+  await expect(copy).toBeDisabled();
+  await expect(copy).toHaveAttribute('title', '短命令需要 HTTPS');
+  await expect(copy).toHaveAttribute('data-state', 'https');
+  await expect(copy).toHaveAttribute('data-disabled-reason', 'https');
+  const describedBy = await copy.getAttribute('aria-describedby');
+  await expect(page.locator(`#${describedBy}`)).toContainText('短命令需要 HTTPS');
+
+  await card.getByTestId('host-menu').click();
+  await expect(page.getByRole('menuitem')).toHaveText([
+    '复制完整命令',
+    '编辑',
+    '轮换 token',
+    '删除主机',
+  ]);
+  await page.getByTestId('host-menu-copy-full').click();
+  await expect(page.getByTestId('dialog-host-http-confirm')).toBeVisible();
+  await page.getByRole('button', { name: '取消' }).click();
+  await expect(page.getByTestId('dialog-host-http-confirm')).toBeHidden();
+  expect(requests).toEqual([]);
+  page.off('request', record);
+});
+
+test('响应式 390/900/1440：卡高 440/480/480、按钮 40/32/32 且无横向滚动', async ({ page }) => {
+  await loginApi(page.request);
+  const viewports = [
+    { width: 390, height: 844, card: 440, button: 40 },
+    { width: 900, height: 900, card: 480, button: 32 },
+    { width: 1440, height: 900, card: 480, button: 32 },
+  ];
+  for (const viewport of viewports) {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    await gotoHash(page, '#/monitor/hosts');
+    const card = page.getByTestId(`host-card-${hostId}`);
+    await expect(card).toBeVisible();
+    const box = await card.boundingBox();
+    expect(Math.round(box?.height ?? 0), `${viewport.width} 卡高`).toBe(viewport.card);
+    if (viewport.width === 390) {
+      const systemBox = await card.locator('[data-slot="system"]').boundingBox();
+      expect(Math.round(systemBox?.height ?? 0)).toBe(42);
+    }
+    for (const testId of ['host-copy-short', 'host-access', 'host-menu']) {
+      const actionBox = await card.getByTestId(testId).boundingBox();
+      expect(Math.round(actionBox?.width ?? 0), `${viewport.width} ${testId}`).toBe(
+        viewport.button,
+      );
+      expect(Math.round(actionBox?.height ?? 0), `${viewport.width} ${testId}`).toBe(
+        viewport.button,
+      );
+    }
+    const overflow = await page.evaluate(
+      () => document.scrollingElement!.scrollWidth - window.innerWidth,
+    );
+    expect(overflow, `${viewport.width} 横向溢出`).toBeLessThanOrEqual(0);
   }
-  const overflow = await page.evaluate(
-    () => document.scrollingElement!.scrollWidth - window.innerWidth,
-  );
-  expect(overflow).toBeLessThanOrEqual(0);
 });
 
 function previousVersion(latest: string): string {

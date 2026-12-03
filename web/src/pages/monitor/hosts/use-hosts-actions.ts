@@ -1,16 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import type { HostItem, HostMutationInput, HostsResponse } from '@/lib/api-types';
 import { api } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 import { errorMessage } from '@/lib/errors';
-import { copyText } from '@/lib/copy';
 import { toast } from '@/lib/toast';
-import { fetchHostInstallCommand, hostIsHttps } from './hosts-command';
 import { filterHosts, hostGroupOptions, sortHosts, summarizeHosts } from './hosts-model';
 import type { HostsUrlState } from './hosts-url-state';
 
-/** 主机 tab 的派生筛选、表单、轮换、删除与卡片复制动作。 */
+/** 主机 tab 的派生筛选、表单、轮换与删除动作（卡片复制见 use-host-copy-actions）。 */
 
 export function useHostsFiltering(hosts: HostItem[], state: HostsUrlState) {
   const filtered = useMemo(
@@ -185,107 +183,4 @@ export function useHostsDelete({
   );
 
   return { target, open, loading, error, openDelete, close, confirm };
-}
-
-export interface HostCopyFallback {
-  host: HostItem;
-  value: string;
-}
-
-interface CopyAttempt {
-  ok: boolean;
-  value: string;
-  error?: unknown;
-}
-
-async function tryCopyHostInstallCommand(hostId: number): Promise<CopyAttempt> {
-  try {
-    const command = await fetchHostInstallCommand(hostId);
-    const result = await copyText(command.root, { sensitive: true });
-    return { ok: result.ok, value: command.root };
-  } catch (error: unknown) {
-    return { ok: false, value: '', error };
-  }
-}
-
-function useCopiedFlash() {
-  const [copiedId, setCopiedId] = useState<number | null>(null);
-  const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-  const flash = useCallback((id: number) => {
-    setCopiedId(id);
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setCopiedId(null), 1600);
-  }, []);
-  return { copiedId, flash };
-}
-
-function useFallbackRetry(
-  fallback: HostCopyFallback | null,
-  runCopy: (host: HostItem) => Promise<boolean>,
-  setFallback: (value: HostCopyFallback | null) => void,
-) {
-  return useCallback(async () => {
-    if (!fallback) return;
-    const ok = await runCopy(fallback.host);
-    if (ok) setFallback(null);
-  }, [fallback, runCopy, setFallback]);
-}
-
-export function useHostsCopyInstall() {
-  const [copyingId, setCopyingId] = useState<number | null>(null);
-  const [confirmHost, setConfirmHost] = useState<HostItem | null>(null);
-  const [fallback, setFallback] = useState<HostCopyFallback | null>(null);
-  const { copiedId, flash } = useCopiedFlash();
-
-  const runCopy = useCallback(
-    async (host: HostItem): Promise<boolean> => {
-      setCopyingId(host.id);
-      const result = await tryCopyHostInstallCommand(host.id);
-      setCopyingId(null);
-      if (result.error) {
-        toast.error(errorMessage(result.error));
-        return false;
-      }
-      if (result.ok) {
-        toast.success('复制成功');
-        flash(host.id);
-        return true;
-      }
-      setFallback({ host, value: result.value });
-      return false;
-    },
-    [flash],
-  );
-
-  const requestCopy = useCallback(
-    (host: HostItem) => {
-      if (!hostIsHttps()) {
-        setConfirmHost(host);
-        return;
-      }
-      void runCopy(host);
-    },
-    [runCopy],
-  );
-
-  const confirmCopy = useCallback(() => {
-    const host = confirmHost;
-    setConfirmHost(null);
-    if (host) void runCopy(host);
-  }, [confirmHost, runCopy]);
-
-  const retryFallback = useFallbackRetry(fallback, runCopy, setFallback);
-
-  return {
-    copyingId,
-    copiedId,
-    confirmHost,
-    fallback,
-    requestCopy,
-    confirmCopy,
-    cancelConfirm: () => setConfirmHost(null),
-    retryFallback,
-    closeFallback: () => setFallback(null),
-  };
 }

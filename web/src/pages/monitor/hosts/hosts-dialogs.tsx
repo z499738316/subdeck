@@ -1,13 +1,14 @@
 import type { HostItem } from '@/lib/api-types';
 import { HostAccessDialog } from './host-access-dialog';
 import { HostCopyFallbackDialog } from './host-copy-fallback-dialog';
+import { HostCopyShortErrorDialog } from './host-copy-short-error-dialog';
 import { HostDeleteDialog } from './host-delete-dialog';
 import { HostFormDialog } from './host-form-dialog';
 import { HostHttpConfirmDialog } from './host-http-confirm-dialog';
 import { HostRotateDialog } from './host-rotate-dialog';
+import type { useHostCopyActions } from './use-host-copy-actions';
 import type {
   useHostsAccess,
-  useHostsCopyInstall,
   useHostsDelete,
   useHostsForm,
   useHostsRotate,
@@ -17,7 +18,7 @@ type FormController = ReturnType<typeof useHostsForm>;
 type AccessController = ReturnType<typeof useHostsAccess>;
 type RotateController = ReturnType<typeof useHostsRotate>;
 type DeleteController = ReturnType<typeof useHostsDelete>;
-type CopyController = ReturnType<typeof useHostsCopyInstall>;
+type CopyController = ReturnType<typeof useHostCopyActions>;
 
 export function HostsFormLayer({
   form,
@@ -58,6 +59,50 @@ export function HostsFormLayer({
   );
 }
 
+function HostsCopyDialogs({ copy }: { copy: CopyController }) {
+  return (
+    <>
+      <HostCopyShortErrorDialog
+        failure={copy.shortError}
+        retrying={copy.shortRetrying}
+        onOpenChange={(open) => {
+          if (!open) copy.dismissShortError();
+        }}
+        onRetry={copy.retryShortCopy}
+        onCopyFull={copy.copyFullFromShortError}
+      />
+      <HostCopyFallbackDialog
+        open={Boolean(copy.shortManual)}
+        value={copy.shortManual?.value ?? ''}
+        retrying={copy.shortManualRetrying}
+        source="short"
+        onOpenChange={(open) => {
+          if (!open) copy.closeShortManual();
+        }}
+        onRetry={copy.retryShortManual}
+      />
+      <HostCopyFallbackDialog
+        open={Boolean(copy.fullManual)}
+        value={copy.fullManual?.value ?? ''}
+        retrying={copy.fullCopying}
+        onOpenChange={(open) => {
+          if (!open) copy.closeFullManual();
+        }}
+        onRetry={copy.retryFullManual}
+      />
+      <HostHttpConfirmDialog
+        open={Boolean(copy.confirmHost)}
+        title="复制完整命令"
+        description="继续会以明文传输安装命令与主机凭据，建议改用 HTTPS。"
+        onOpenChange={(open) => {
+          if (!open) copy.cancelConfirm();
+        }}
+        onConfirm={copy.confirmFullCopy}
+      />
+    </>
+  );
+}
+
 export function HostsActionLayer({
   rotate,
   remove,
@@ -89,24 +134,7 @@ export function HostsActionLayer({
         }}
         onConfirm={(name) => void remove.confirm(name)}
       />
-      <HostCopyFallbackDialog
-        open={Boolean(copy.fallback)}
-        value={copy.fallback?.value ?? ''}
-        retrying={copy.copyingId !== null}
-        onOpenChange={(open) => {
-          if (!open) copy.closeFallback();
-        }}
-        onRetry={() => void copy.retryFallback()}
-      />
-      <HostHttpConfirmDialog
-        open={Boolean(copy.confirmHost)}
-        title="复制安装命令"
-        description="继续会以明文传输安装命令与主机凭据，建议改用 HTTPS。"
-        onOpenChange={(open) => {
-          if (!open) copy.cancelConfirm();
-        }}
-        onConfirm={copy.confirmCopy}
-      />
+      <HostsCopyDialogs copy={copy} />
     </>
   );
 }

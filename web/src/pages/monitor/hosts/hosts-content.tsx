@@ -64,13 +64,13 @@ function HostsGrid({
   hosts,
   actions,
   latestVersion,
-  copyingId,
+  copyingIds,
   copiedId,
 }: {
   hosts: HostItem[];
   actions: HostCardActions;
   latestVersion: string;
-  copyingId: number | null;
+  copyingIds: ReadonlySet<number>;
   copiedId: number | null;
 }) {
   return (
@@ -82,7 +82,7 @@ function HostsGrid({
             host={host}
             actions={actions}
             latestVersion={latestVersion}
-            copying={copyingId === host.id}
+            copying={copyingIds.has(host.id)}
             copied={copiedId === host.id}
           />
         ))}
@@ -97,7 +97,7 @@ export function HostsContent({
   hosts,
   actions,
   latestVersion,
-  copyingId,
+  copyingIds,
   copiedId,
   onRetry,
   onClearFilters,
@@ -106,7 +106,7 @@ export function HostsContent({
   hosts: HostItem[];
   actions: HostCardActions;
   latestVersion: string;
-  copyingId: number | null;
+  copyingIds: ReadonlySet<number>;
   copiedId: number | null;
   onRetry: () => void;
   onClearFilters: () => void;
@@ -120,7 +120,7 @@ export function HostsContent({
       hosts={hosts}
       actions={actions}
       latestVersion={latestVersion}
-      copyingId={copyingId}
+      copyingIds={copyingIds}
       copiedId={copiedId}
     />
   );

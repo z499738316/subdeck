@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { HostCard, type HostCardActions } from './host-card';
@@ -6,7 +6,8 @@ import { makeHost, makeSample } from './hosts-test-fixtures';
 
 function makeActions(): HostCardActions {
   return {
-    onCopyInstall: vi.fn(),
+    onCopyShort: vi.fn(),
+    onCopyFull: vi.fn(),
     onAccess: vi.fn(),
     onEdit: vi.fn(),
     onRotate: vi.fn(),
@@ -15,6 +16,22 @@ function makeActions(): HostCardActions {
 }
 
 const actions = makeActions();
+const originalLocation = window.location;
+
+function setHttpsLocation() {
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    value: {
+      origin: 'https://panel.example.com',
+      pathname: '/deck/monitor/hosts',
+      protocol: 'https:',
+    },
+  });
+}
+
+afterEach(() => {
+  Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
+});
 
 function renderCard(host = makeHost({ expiresAt: '2099-12-31' }), latestVersion = '') {
   return render(<HostCard host={host} actions={actions} latestVersion={latestVersion} />);
@@ -277,15 +294,25 @@ describe('采集器版本段边界与可访问性', () => {
 });
 
 describe('底部操作行', () => {
-  it('三枚图标按钮，aria-label/title 含主机名，头部无菜单', () => {
+  it('三枚图标按钮，HTTP 下复制图标禁用并说明需要 HTTPS', () => {
     const { container } = renderCard();
     const head = container.querySelector('[data-slot="head"]') as HTMLElement;
     expect(within(head).queryByTestId('host-menu')).not.toBeInTheDocument();
     expect(screen.getAllByTestId('host-menu')).toHaveLength(1);
 
-    const copy = screen.getByTestId('host-copy-install');
-    expect(copy).toHaveAttribute('aria-label', '复制安装命令：debian-lab');
-    expect(copy).toHaveAttribute('title', '复制安装命令');
+    const copy = screen.getByTestId('host-copy-short');
+    expect(copy).toHaveAttribute('aria-label', '复制短命令：debian-lab');
+    expect(copy).toHaveAttribute('title', '短命令需要 HTTPS');
+    expect(copy).toBeDisabled();
+    expect(copy).toHaveAttribute('data-state', 'https');
+    expect(copy).toHaveAttribute('data-disabled-reason', 'https');
+    const describedBy = copy.getAttribute('aria-describedby');
+    expect(describedBy).toBeTruthy();
+    expect(document.getElementById(describedBy ?? '')).toHaveTextContent(
+      '短命令需要 HTTPS；可在「更多」菜单或接入信息复制完整安装命令。',
+    );
+    expect(screen.queryByTestId('host-copy-install')).not.toBeInTheDocument();
+
     const access = screen.getByTestId('host-access');
     expect(access).toHaveAttribute('aria-label', '接入信息：debian-lab');
     expect(access).toHaveAttribute('title', '接入信息');
@@ -299,28 +326,40 @@ describe('底部操作行', () => {
     expect(screen.queryByText('接入信息')).not.toBeInTheDocument();
   });
 
-  it('复制中显示 loading 且禁用；复制成功显示 Check', () => {
-    const { rerender } = render(
-      <HostCard host={makeHost()} actions={actions} copying copied={false} />,
+  it('HTTPS：复制图标默认可用；生成中 loading 禁用且 aria-busy；成功显示 Check', () => {
+    setHttpsLocation();
+    const { rerender } = render(<HostCard host={makeHost()} actions={actions} />);
+    const copy = screen.getByTestId('host-copy-short');
+    expect(copy).toBeEnabled();
+    expect(copy).toHaveAttribute(
+      'title',
+      '复制短命令（30 分钟有效，一次性；重新复制会作废旧链接）',
     );
-    const copy = screen.getByTestId('host-copy-install');
+    expect(copy).toHaveAttribute('data-state', 'idle');
+    expect(copy).not.toHaveAttribute('aria-describedby');
+
+    rerender(<HostCard host={makeHost()} actions={actions} copying />);
     expect(copy).toBeDisabled();
     expect(copy).toHaveAttribute('aria-busy', 'true');
+    expect(copy).toHaveAttribute('data-state', 'loading');
+    expect(copy).toHaveAttribute('title', '正在生成短命令…');
     expect(copy.querySelector('.animate-spin')).not.toBeNull();
 
     rerender(<HostCard host={makeHost()} actions={actions} copying={false} copied />);
+    expect(copy).toHaveAttribute('data-state', 'copied');
     expect(copy.querySelector('.text-success')).not.toBeNull();
   });
 });
 
 describe('更多菜单', () => {
-  it('编辑/轮换 token/删除主机，无接入信息，删除前分隔', async () => {
+  it('复制完整命令/编辑/轮换 token/删除主机，无接入信息，删除前分隔', async () => {
     const handlers = makeActions();
     const user = userEvent.setup();
     render(<HostCard host={makeHost()} actions={handlers} />);
     await user.click(screen.getByTestId('host-menu'));
     const items = await screen.findAllByRole('menuitem');
     expect(items.map((item) => item.textContent?.trim())).toEqual([
+      '复制完整命令',
       '编辑',
       '轮换 token',
       '删除主机',
@@ -328,7 +367,11 @@ describe('更多菜单', () => {
     expect(screen.queryByRole('menuitem', { name: '接入信息' })).not.toBeInTheDocument();
     expect(screen.getByRole('separator')).toBeInTheDocument();
 
-    await user.click(screen.getByTestId('host-menu-edit'));
+    await user.click(screen.getByTestId('host-menu-copy-full'));
+    expect(handlers.onCopyFull).toHaveBeenCalledWith(makeHost());
+
+    await user.click(screen.getByTestId('host-menu'));
+    await user.click(await screen.findByTestId('host-menu-edit'));
     expect(handlers.onEdit).toHaveBeenCalledWith(makeHost());
 
     await user.click(screen.getByTestId('host-menu'));

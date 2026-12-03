@@ -8,11 +8,11 @@ import { HostsRefreshBanner } from './hosts-refresh-banner';
 import { HostsSummaryCards, type HostsSummaryState } from './hosts-summary-cards';
 import { HostsToolbar } from './hosts-toolbar';
 import type { HostCardActions } from './host-card';
+import { useHostCopyActions } from './use-host-copy-actions';
 import { useHostsData, type HostsDataState } from './use-hosts-data';
 import { useHostsUrlState } from './hosts-url-state';
 import {
   useHostsAccess,
-  useHostsCopyInstall,
   useHostsDelete,
   useHostsFiltering,
   useHostsForm,
@@ -104,7 +104,7 @@ function HostsTabView({
   access: ReturnType<typeof useHostsAccess>;
   rotate: ReturnType<typeof useHostsRotate>;
   remove: ReturnType<typeof useHostsDelete>;
-  copy: ReturnType<typeof useHostsCopyInstall>;
+  copy: ReturnType<typeof useHostCopyActions>;
   createButtonRef: RefObject<HTMLButtonElement | null>;
 }) {
   return (
@@ -122,7 +122,7 @@ function HostsTabView({
         hosts={hosts}
         actions={actions}
         latestVersion={data.agentLatestVersion}
-        copyingId={copy.copyingId}
+        copyingIds={copy.copyingIds}
         copiedId={copy.copiedId}
         onRetry={() => void data.refresh()}
         onClearFilters={url.clearFilters}
@@ -165,9 +165,10 @@ export default function HostsTab({ active }: { active: boolean }) {
     refresh: data.refresh,
     onDeletedLast: () => createButtonRef.current?.focus(),
   });
-  const copy = useHostsCopyInstall();
+  const copy = useHostCopyActions();
   const actions: HostCardActions = {
-    onCopyInstall: copy.requestCopy,
+    onCopyShort: copy.requestShortCopy,
+    onCopyFull: copy.requestFullCopy,
     onAccess: access.openAccess,
     onEdit: form.openEdit,
     onRotate: rotate.openRotate,

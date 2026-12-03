@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUp, Check, Copy, Globe, KeyRound, Loader2 } from 'lucid
 import type { HostItem } from '@/lib/api-types';
 import { Button } from '@/components/ui/button';
 import { HostMoreMenu, type HostCardActions } from './host-card-parts';
+import { hostIsHttps } from './hosts-command';
 import {
   formatHostCapacity,
   formatHostDateTime,
@@ -87,6 +88,51 @@ function CopyIcon({ copying, copied }: { copying: boolean; copied: boolean }) {
   return <Copy aria-hidden className="size-4" />;
 }
 
+const SHORT_COPY_TITLE = '复制短命令（30 分钟有效，一次性；重新复制会作废旧链接）';
+const SHORT_HTTPS_NOTE = '短命令需要 HTTPS；可在「更多」菜单或接入信息复制完整安装命令。';
+
+function ShortCopyButton({
+  host,
+  actions,
+  copying,
+  copied,
+}: {
+  host: HostItem;
+  actions: HostCardActions;
+  copying: boolean;
+  copied: boolean;
+}) {
+  const https = hostIsHttps();
+  const noteId = `host-copy-short-https-${host.id}`;
+  const state = copying ? 'loading' : copied ? 'copied' : https ? 'idle' : 'https';
+  const title = !https ? '短命令需要 HTTPS' : copying ? '正在生成短命令…' : SHORT_COPY_TITLE;
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label={`复制短命令：${host.name}`}
+        title={title}
+        aria-describedby={https ? undefined : noteId}
+        data-testid="host-copy-short"
+        data-state={state}
+        data-disabled-reason={https ? undefined : 'https'}
+        disabled={copying || !https}
+        aria-busy={copying || undefined}
+        onClick={() => actions.onCopyShort(host)}
+        className="shrink-0"
+      >
+        <CopyIcon copying={copying} copied={copied} />
+      </Button>
+      {https ? null : (
+        <span id={noteId} className="sr-only">
+          {SHORT_HTTPS_NOTE}
+        </span>
+      )}
+    </>
+  );
+}
+
 function HostFooterActions({
   host,
   actions,
@@ -101,19 +147,7 @@ function HostFooterActions({
   return (
     <div data-testid="host-actions" className="host-footer-actions">
       <div className="host-actions-left">
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={`复制安装命令：${host.name}`}
-          title="复制安装命令"
-          data-testid="host-copy-install"
-          disabled={copying}
-          aria-busy={copying || undefined}
-          onClick={() => actions.onCopyInstall(host)}
-          className="shrink-0"
-        >
-          <CopyIcon copying={copying} copied={copied} />
-        </Button>
+        <ShortCopyButton host={host} actions={actions} copying={copying} copied={copied} />
         <Button
           variant="ghost"
           size="icon"
@@ -133,7 +167,7 @@ function HostFooterActions({
   );
 }
 
-/** 底部操作行：复制 / 接入 / 更多，均为 32（<900 40）图标按钮，与聚合卡同规格。 */
+/** 底部操作行：复制短命令 / 接入 / 更多，均为 32（<900 40）图标按钮，与聚合卡同规格。 */
 export function HostFooter({
   host,
   actions,

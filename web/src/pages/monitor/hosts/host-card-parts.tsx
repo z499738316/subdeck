@@ -8,6 +8,7 @@ import {
   MoreHorizontal,
   Pencil,
   RefreshCw,
+  Terminal,
   Trash2,
 } from 'lucide-react';
 import type { HostItem } from '@/lib/api-types';
@@ -40,14 +41,15 @@ import {
 } from './hosts-model';
 
 export interface HostCardActions {
-  onCopyInstall: (host: HostItem) => void;
+  onCopyShort: (host: HostItem) => void;
+  onCopyFull: (host: HostItem) => void;
   onAccess: (host: HostItem) => void;
   onEdit: (host: HostItem) => void;
   onRotate: (host: HostItem) => void;
   onDelete: (host: HostItem) => void;
 }
 
-/** 底部「更多」菜单：编辑（名称/分组/到期/标签）、轮换 token、删除；接入信息改由图标按钮进入。 */
+/** 底部「更多」菜单：完整命令、编辑、轮换 token、删除；接入信息由图标按钮进入。 */
 export function HostMoreMenu({
   host,
   actions,
@@ -73,6 +75,13 @@ export function HostMoreMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" side="top" sideOffset={6} collisionPadding={8}>
+        <DropdownMenuItem
+          data-testid="host-menu-copy-full"
+          onSelect={() => actions.onCopyFull(host)}
+        >
+          <Terminal aria-hidden className="size-4" />
+          复制完整命令
+        </DropdownMenuItem>
         <DropdownMenuItem data-testid="host-menu-edit" onSelect={() => actions.onEdit(host)}>
           <Pencil aria-hidden className="size-4" />
           编辑
