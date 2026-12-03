@@ -38,8 +38,6 @@ function ProfileEditorOverlays({
   aggregate,
   historyOpen,
   onHistoryOpenChange,
-  wizardOpen,
-  onWizardOpenChange,
   downloadOpen,
   onDownloadOpenChange,
   saveState,
@@ -49,8 +47,6 @@ function ProfileEditorOverlays({
   aggregate: AggregateDetail;
   historyOpen: boolean;
   onHistoryOpenChange: (open: boolean) => void;
-  wizardOpen: boolean;
-  onWizardOpenChange: (open: boolean) => void;
   downloadOpen: boolean;
   onDownloadOpenChange: (open: boolean) => void;
   saveState: ReturnType<typeof useProfileSaveState>;
@@ -62,8 +58,6 @@ function ProfileEditorOverlays({
       aggregate={aggregate}
       historyOpen={historyOpen}
       onHistoryOpenChange={onHistoryOpenChange}
-      wizardOpen={wizardOpen}
-      onWizardOpenChange={onWizardOpenChange}
       downloadOpen={downloadOpen}
       onDownloadOpenChange={onDownloadOpenChange}
       conflictOpen={saveState.conflictOpen}
@@ -154,7 +148,6 @@ export function ProfileEditorScreen({
   const draftState = useProfileDraft(aggregate);
   const saveState = useProfileSaveState(aggregate, draftState.draft, draftState.setDirty);
   const [historyOpen, setHistoryOpen] = React.useState(false);
-  const [wizardOpen, setWizardOpen] = React.useState(false);
   const [downloadOpen, setDownloadOpen] = React.useState(false);
   const dirtyGuard = useDirtyGuard(draftState.dirty);
   if (!draftState.draft) return null;
@@ -165,7 +158,6 @@ export function ProfileEditorScreen({
         draft={draftState.draft}
         saving={saveState.saving}
         onHistory={() => setHistoryOpen(true)}
-        onWizard={() => setWizardOpen(true)}
         onPreview={() => setSection('preview')}
         onSave={() => void saveState.save()}
       />
@@ -186,8 +178,6 @@ export function ProfileEditorScreen({
         aggregate={aggregate}
         historyOpen={historyOpen}
         onHistoryOpenChange={setHistoryOpen}
-        wizardOpen={wizardOpen}
-        onWizardOpenChange={setWizardOpen}
         downloadOpen={downloadOpen}
         onDownloadOpenChange={setDownloadOpen}
         saveState={saveState}

@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-02
+updated: 2026-12-03
 canonical_for: ["test-data-fixture"]
 supersedes: []
 ---
@@ -16,7 +16,7 @@ supersedes: []
 
 | 文件 | 权限 | 内容 |
 |---|---|---|
-| `subdeck.db` | 600 | 36 张业务表的脱敏副本，行数/ID/FK/索引/触发器与源快照一致 |
+| `subdeck.db` | 600 | 40 张业务表的脱敏副本，行数/ID/FK/索引/触发器与源快照一致 |
 | `secret.key` | 600 | `crypto.randomBytes(32)` 新生成的夹具 AES-256-GCM key；不复用生产 key |
 | `manifest.json` | 600 | 源/输出 SHA256、逐表行数、完整性检查、脱敏统计、扫描计数。只含表名/列名/计数，不含任何值 |
 
@@ -52,9 +52,9 @@ node tools/fixture-snapshot.mjs \
 生成过程：
 
 1. 只读打开源库（`readOnly: true` + `PRAGMA query_only=ON`），记录源 SHA256；
-2. 预检 `integrity_check=ok`、恰好 36 张业务表、逐表列名与当前 schema/矩阵一致（源库缺列直接拒绝）；
+2. 预检 `integrity_check=ok`、恰好 40 张业务表、逐表列名与当前 schema/矩阵一致（源库缺列直接拒绝）；
 3. 在 `os.tmpdir()` 创建 `subdeck-fixture-staging-<pid>-*` 700 暂存目录（带 `.fixture-snapshot.json` marker），复制 DB（600）；
-4. 按 `tools/fixture/constants.mjs` 的 36 表矩阵逐行脱敏，写全新 `secret.key`；源库存在但矩阵未声明的列一律 fail-closed 清空并计数；
+4. 按 `tools/fixture/constants.mjs` 的 40 表矩阵逐行脱敏，写全新 `secret.key`；源库存在但矩阵未声明的列一律 fail-closed 清空并计数；
 5. 自检通过后，在 `--out` 同文件系统旁的临时目录组装脱敏文件并 rename 发布；旧目录先移动到 `os.tmpdir()` 的 `subdeck-fixture-backup-*`（700，带 marker），成功后删除，失败回滚；
 6. 失败/中断删除暂存与备份目录，源库 SHA 不变；进程被 SIGKILL 后的残留可由启动清理或部署排查命令发现（见第 6 节）。
 
@@ -63,6 +63,7 @@ node tools/fixture-snapshot.mjs \
 - 哨兵只由表名、主键/稳定行号、列名、规则版本派生，不把真实值作为哈希输入；只读取长度/空值/格式。唯一例外是 MCP 工具名：为保证同一原始工具名跨 `profile/prefs/aggregation/tool_scope/缓存` 映射一致、且同一 profile 内不同工具名不碰撞，工具名哨兵由原始工具名的 SHA-256 单向派生（`tool-<10hex>`）；10 位 hash 碰撞时再按原始工具名追加确定性 12 位后缀（`tool-<10hex>-<12hex>`），不保留、不输出明文。
 - 允许出现的网络标识：RFC 2606 保留的 `example.test` 本身及其子域 `*.example.test`、TEST-NET-1/2/3（`192.0.2.0/24`、`198.51.100.0/24`、`203.0.113.0/24`）、`2001:db8::/32`、`127.0.0.1`/`::1`。URL 解析失败时兜底为 `https://example.test/fx-<8hex>`；扫描器只放行该形状（以及 `p<8hex>`/`q<8hex>` 等既有路径段），其他裸域名仍按真实 URL 计数。URL 识别（扫描与文本脱敏）大小写不敏感，`HTTP://`/`Https://`/`hTtP://` 与 `https://` 同等处理。
 - `settings.password_hash` 清空为 `''`；`admin_username` 固定 `admin`；所有生产 `v1.*` 密文都不保留，改用夹具 key 重加密合成明文。`client_labels` 解析 JSON 后保留 `family`/`confirmed` 与条目数，`label` 走跨表名称映射；`ai_model` 仅保留精确公开模型名（`PUBLIC_MODEL_NAMES`，trim + 小写后完全相等），否则名称哨兵；其余 settings 键只保留严格哨兵、公开枚举、允许 host 的 URL、固定安全标量与空值，未知自由文本整值映射（R7/R8）。
+- 主机与服务监控表按同一矩阵脱敏：`hosts` 的 `token_cipher` 按 E、`token_hash` 按 S、`token_hint`/`tags`/`last_sample_json` 按 M/S，`host_samples.ip` 按 S；`service_monitors` 的 `target_cipher`/`target_summary_cipher` 按 E、名称/分组按 M；`service_heartbeats` 只保留状态/时延/尝试次数/枚举错误码/HTTP 状态/证书时间/时间戳。旧 `family_services` / `family_service_checks` 已下线但仍属 40 表矩阵：按原规则脱敏、保留行，新代码不读不写。
 - 公开模型名判定（R8/RP-12b）：`settings.ai_model`、`resources.ai_model`、JSON `model` 键、访问日志模型名与等值豁免共用 `tools/fixture/deterministic.mjs` 的 `PUBLIC_MODEL_NAMES` 精确白名单（当前 `claude-sonnet-5`、`claude-sonnet-5-5`、`deepseek-chat`、`gpt-4.1`、`gpt-4o`、`gpt-image-1`、`moonshot-v1-8k`、`qwen3-tts-flash`）；只做 trim + 小写归一，不做 `provider/` 前缀或 `:` 版本分隔推导。未列出的公开模型、自定义模型、公开前缀 + 私有后缀（如 `gpt-Alice-private`）一律按私有名称映射；新增公开模型必须同时更新代码清单、测试与版本号。
 - 逐表规则见 `01-requirements.md` 第 5 节；实现入口是 `tools/fixture/masker.mjs` 的 `MASKERS`，缺任何一张表会直接报错。
 - `access_logs.variant` 按 `S` 处理：命中 UA 签名替换为 `SubDeckFixture/...`；JSON 走 `sanitizeJsonText`（未知/普通键自由文本整值映射，不再做 URL/邮箱片段替换；失败按形状兜底并记 `allowed_clears`）；`SAFE_ENUM_VALUES` 中的公开枚举与严格哨兵保留；其余自由文本映射为名称哨兵。`holiday_cache.papers_json` 按 `S` 处理，逐叶脱敏 URL/名称，解析失败按 `[]`/`{}` 兜底。
@@ -144,8 +145,8 @@ if (!fixtureExists()) {
 
 ## 5. 哪些测试用真实分布、哪些用合成
 
-- **必须用真实分布夹具（`.testdata`）**：AC-06 隔离实例只读矩阵（资源/聚合/设置/MCP/家庭服务/通知/日志接口）、公开链接状态、通知渠道与密钥掩码、真实数据下的 UNIQUE/复合主键与跨表映射回归、发布后回归；这些用例依赖真实行数、不同值基数和空值比例。
-- **优先用合成数据**：工具自身正确性（`test/fixture-snapshot.test.js`、`test/fixture-snapshot-cli.test.js`），以及只需 36 表 schema 的单元测试。合成源库由 `test/helpers/fixture-source.js` 在临时 `DATA_DIR` 下按当前 `src/db.js` 建表，只插入固定假哨兵。
+- **必须用真实分布夹具（`.testdata`）**：AC-06 隔离实例只读矩阵（资源/聚合/设置/MCP/主机与服务监控/通知/日志接口）、公开链接状态、通知渠道与密钥掩码、真实数据下的 UNIQUE/复合主键与跨表映射回归、发布后回归；这些用例依赖真实行数、不同值基数和空值比例。
+- **优先用合成数据**：工具自身正确性（`test/fixture-snapshot.test.js`、`test/fixture-snapshot-cli.test.js`），以及只需 40 表 schema 的单元测试。合成源库由 `test/helpers/fixture-source.js` 在临时 `DATA_DIR` 下按当前 `src/db.js` 建表，只插入固定假哨兵。
 - 任何测试都不得连接生产、不得真实外联；夹具 host 全在允许清单内，helper 关闭后台调度器。
 
 ## 6. 刷新、失效与删除

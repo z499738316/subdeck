@@ -57,7 +57,6 @@ export interface AggregateCardProps {
   /** 页面统一的到期时钟；缺省取渲染时刻（单测可显式传入）。 */
   now?: number;
   onEdit: (aggregate: Aggregate) => void;
-  onWizard: (aggregate: Aggregate) => void;
   onFormats: (aggregate: Aggregate) => void;
   onTvboxCheck: (aggregate: Aggregate) => void;
   onAiInfo: (aggregate: Aggregate) => void;
@@ -323,10 +322,9 @@ function AggregateTypeAction({
 
 function CardContentActions({
   aggregate,
-  onWizard,
   onFormats,
   onTvboxCheck,
-}: Pick<AggregateCardProps, 'aggregate' | 'onWizard' | 'onFormats' | 'onTvboxCheck'>) {
+}: Pick<AggregateCardProps, 'aggregate' | 'onFormats' | 'onTvboxCheck'>) {
   const copy = useCardCopy(aggregate);
   return (
     <>
@@ -341,18 +339,6 @@ function CardContentActions({
         size="icon-sm"
         data-testid={`action-copy-${aggregate.id}`}
       />
-      {aggregate.kind === 'file' ? null : (
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={`接入聚合 ${aggregate.name}`}
-          title="接入"
-          onClick={() => onWizard(aggregate)}
-          data-testid={`action-connect-${aggregate.id}`}
-        >
-          <Blocks aria-hidden className="size-4" />
-        </Button>
-      )}
       <AggregateTypeAction
         aggregate={aggregate}
         onFormats={onFormats}
@@ -432,7 +418,6 @@ function GenericCardContent({
   resources,
   now = Date.now(),
   onEdit,
-  onWizard,
   onFormats,
   onTvboxCheck,
   onDelete,
@@ -470,7 +455,6 @@ function GenericCardContent({
         left={
           <CardContentActions
             aggregate={aggregate}
-            onWizard={onWizard}
             onFormats={onFormats}
             onTvboxCheck={onTvboxCheck}
           />
@@ -488,7 +472,6 @@ export function AggregateCard({
   resourcesState,
   now = Date.now(),
   onEdit,
-  onWizard,
   onFormats,
   onTvboxCheck,
   onAiInfo,
@@ -528,7 +511,6 @@ export function AggregateCard({
         resources={resources}
         now={now}
         onEdit={onEdit}
-        onWizard={onWizard}
         onFormats={onFormats}
         onTvboxCheck={onTvboxCheck}
         onDelete={onDelete}

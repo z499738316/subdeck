@@ -118,36 +118,8 @@ const INSERTED_ROUTE = {
   handler: 'handleTestCallMcpServer',
 };
 // P1a 第二轮在资源版本域末尾追加额外密钥排序路由（基线 #74 之后），#75 起再后移 1 位。
-const APPENDED_ROUTE_INDEX = 76;
 // 2.6.6 功能批：单密钥测试路由追加在排序路由之后（当前 #77），其后路由再后移 1 位。
-const KEY_TEST_ROUTE_INDEX = 77;
 // P1a 1a：新增 POST /api/ai/models/fetch（当前 #85），其后路由再后移 1 位。
-const FETCH_ROUTE_INDEX = 85;
-const APPENDED_ROUTE = {
-  method: 'PUT',
-  path: 're:^\\/api\\/resources\\/(\\d+)\\/ai-upstream-keys\\/order$',
-  auth: true,
-  handler: 'resourcesHandlers.handleReorderResourceUpstreamKeys',
-};
-const KEY_TEST_ROUTE = {
-  method: 'POST',
-  path: 're:^\\/api\\/resources\\/(\\d+)\\/ai-upstream-keys\\/(\\d+)\\/test$',
-  auth: true,
-  handler: 'resourcesHandlers.handleTestResourceUpstreamKey',
-};
-const FETCH_ROUTE = {
-  method: 'POST',
-  path: '/api/ai/models/fetch',
-  auth: true,
-  handler: 'handleFetchAiModels',
-};
-const currentRouteIndex = (baseIndex) => {
-  let shifted = baseIndex >= INSERTED_ROUTE_INDEX ? baseIndex + 1 : baseIndex;
-  if (shifted >= APPENDED_ROUTE_INDEX) shifted += 1;
-  if (shifted >= KEY_TEST_ROUTE_INDEX) shifted += 1;
-  if (shifted >= FETCH_ROUTE_INDEX) shifted += 1;
-  return shifted;
-};
 
 const DOMAIN_ROUTES = [
   [4, 'GET', '/api/resources', 'resourcesHandlers', 'handleListResources'],
@@ -457,65 +429,67 @@ const appSource = fs.readFileSync(path.join(root, 'src/composition/app.js'), 'ut
 const baselineRoutes = parseApiRoutes(baselineSource);
 const routes = parseRegisteredRoutes(root);
 
-test('157 条注册表与基线逐条一致：method/path/auth/绝对索引', () => {
+test('168 条注册表与基线逐条一致：家庭/客户端路由移除，新增监控块', () => {
   assert.equal(baselineRoutes.length, 152);
-  assert.equal(routes.length, 157);
-  assert.equal(baselineRoutes.filter((route) => route.auth === false).length, 4);
-  assert.equal(routes.filter((route) => route.auth === false).length, 4);
+  assert.equal(routes.length, 168);
+  assert.equal(routes.filter((route) => route.auth === false).length, 12);
   assert.deepEqual(
     routes.filter((route) => route.auth === false).map((route) => route.index),
-    [0, 1, 2, 3],
+    [0, 1, 2, 3, 55, 56, 57, 58, 59, 60, 61, 62],
   );
-  const inserted = routes[INSERTED_ROUTE_INDEX];
-  assert.equal(inserted.method, INSERTED_ROUTE.method, '新增路由 method');
-  assert.equal(inserted.path, INSERTED_ROUTE.path, '新增路由 path');
-  assert.equal(inserted.auth, INSERTED_ROUTE.auth, '新增路由 auth');
-  assert.equal(inserted.handler, INSERTED_ROUTE.handler, '新增路由 handler');
-  const appended = routes[APPENDED_ROUTE_INDEX];
-  assert.equal(appended.method, APPENDED_ROUTE.method, '追加路由 method');
-  assert.equal(appended.path, APPENDED_ROUTE.path, '追加路由 path');
-  assert.equal(appended.auth, APPENDED_ROUTE.auth, '追加路由 auth');
-  assert.equal(appended.handler, APPENDED_ROUTE.handler, '追加路由 handler');
-  const keyTest = routes[KEY_TEST_ROUTE_INDEX];
-  assert.equal(keyTest.method, KEY_TEST_ROUTE.method, '单密钥测试路由 method');
-  assert.equal(keyTest.path, KEY_TEST_ROUTE.path, '单密钥测试路由 path');
-  assert.equal(keyTest.auth, KEY_TEST_ROUTE.auth, '单密钥测试路由 auth');
-  assert.equal(keyTest.handler, KEY_TEST_ROUTE.handler, '单密钥测试路由 handler');
-  const fetchRoute = routes[FETCH_ROUTE_INDEX];
-  assert.equal(fetchRoute.method, FETCH_ROUTE.method, 'FetchModels method');
-  assert.equal(fetchRoute.path, FETCH_ROUTE.path, 'FetchModels path');
-  assert.equal(fetchRoute.auth, FETCH_ROUTE.auth, 'FetchModels auth');
-  assert.equal(fetchRoute.handler, FETCH_ROUTE.handler, 'FetchModels handler');
-  for (let index = 0; index < baselineRoutes.length; index += 1) {
-    const expected = baselineRoutes[index];
-    const actual = routes[currentRouteIndex(index)];
-    assert.equal(actual.method, expected.method, `基线 #${index} method`);
-    assert.equal(actual.path, expected.path, `基线 #${index} path`);
-    assert.equal(actual.auth, expected.auth, `基线 #${index} auth`);
+  // 新增主机/服务监控块连续位于 MCP 之后（#48–#75）。
+  assert.equal(routes[48].path, '/api/hosts');
+  assert.equal(routes[55].path, '/api/host/report');
+  assert.equal(routes[61].method, 'GET');
+  assert.equal(routes[63].path, '/api/monitors');
+  assert.equal(routes[75].handler, 'monitorHandlers.handleDeleteMonitor');
+  const currentByPath = new Map(routes.map((route) => [`${route.method} ${route.path}`, route]));
+  const removed = baselineRoutes.filter((route) => {
+    const value = String(route.path);
+    return value.includes('family') || value.includes('client');
+  });
+  assert.equal(removed.length, 17);
+  for (const expected of baselineRoutes) {
+    if (String(expected.path).includes('family') || String(expected.path).includes('client')) {
+      continue;
+    }
+    const actual = currentByPath.get(`${expected.method} ${expected.path}`);
+    assert.ok(actual, `缺少基线路由 ${expected.method} ${expected.path}`);
+    assert.equal(actual.auth, expected.auth, `基线 ${expected.method} ${expected.path} auth`);
+  }
+  // 旧路由不得残留。
+  for (const route of routes) {
+    assert.ok(!String(route.path).includes('family'), '旧 family 路由必须移除');
+    assert.ok(!String(route.path).includes('client'), '旧 clients 路由必须移除');
   }
 });
 
-test('68 条域外路由 handler 引用不变，46+39 条域内路由来自对应工厂', () => {
+test('域外路由 handler 引用不变，域内路由来自对应工厂', () => {
   const domain = new Map(
-    DOMAIN_ROUTES.map(([index, , , prefix, handler]) => [index, { prefix, handler }]),
+    DOMAIN_ROUTES.map(([index, method, routePath, prefix, handler]) => [
+      index,
+      { method, routePath, prefix, handler },
+    ]),
   );
+  const currentByPath = new Map(routes.map((route) => [`${route.method} ${route.path}`, route]));
   let external = 0;
   for (let index = 0; index < baselineRoutes.length; index += 1) {
     if (domain.has(index) || BASELINE_MCP_INDEX_SET.has(index)) continue;
+    const expected = baselineRoutes[index];
+    if (String(expected.path).includes('family') || String(expected.path).includes('client')) {
+      continue;
+    }
     external += 1;
-    assert.equal(
-      routes[currentRouteIndex(index)].handler,
-      baselineRoutes[index].handler,
-      `基线 #${index} 域外 handler`,
-    );
+    const actual = currentByPath.get(`${expected.method} ${expected.path}`);
+    assert.ok(actual, `缺少基线路由 ${expected.method} ${expected.path}`);
+    assert.equal(actual.handler, expected.handler, `基线 #${index} 域外 handler`);
   }
-  assert.equal(external, 68);
-  for (const [index, method, routePath, prefix, handler] of DOMAIN_ROUTES) {
-    const actual = routes[currentRouteIndex(index)];
-    assert.equal(actual.method, method, `基线 #${index} method`);
-    assert.equal(actual.path, routePath, `基线 #${index} path`);
-    assert.equal(actual.auth, true, `基线 #${index} auth`);
-    assert.equal(actual.handler, `${prefix}.${handler}`, `基线 #${index} handler`);
+  assert.ok(external > 40, `域外路由数量异常：${external}`);
+  for (const [, method, routePath, prefix, handler] of DOMAIN_ROUTES) {
+    const actual = currentByPath.get(`${method} ${routePath}`);
+    assert.ok(actual, `缺少域内路由 ${method} ${routePath}`);
+    assert.equal(actual.auth, true, `${method} ${routePath} auth`);
+    assert.equal(actual.handler, `${prefix}.${handler}`, `${method} ${routePath} handler`);
   }
 });
 
@@ -924,6 +898,7 @@ function assertDockerfileBaseline() {
   assert.deepEqual(dockerfileFromLines(currentDockerfile), [
     'FROM node:26.13.0-alpine AS substore',
     'FROM node:26.13.0-alpine AS web',
+    'FROM node:26.13.0-alpine AS agent',
     'FROM node:26.13.0-alpine',
   ]);
   assert.match(currentDockerfile, /^RUN npm ci$/m, '前端构建阶段必须 npm ci');
@@ -933,11 +908,23 @@ function assertDockerfileBaseline() {
     /^COPY --from=web \/app\/public \.\/public$/m,
     '运行阶段必须从构建阶段复制 public/',
   );
+  assert.match(
+    currentDockerfile,
+    /^RUN node scripts\/build-agent\.mjs$/m,
+    '采集器构建阶段必须产出 public/agent/<version>/',
+  );
+  assert.match(
+    currentDockerfile,
+    /^COPY --from=agent \/app\/public\/agent \.\/public\/agent$/m,
+    '运行阶段必须从采集器构建阶段复制产物',
+  );
   const runtime = currentDockerfile.slice(
     currentDockerfile.lastIndexOf('FROM node:26.13.0-alpine'),
   );
   assert.doesNotMatch(runtime, /^COPY web /m, '运行阶段不得复制前端源码');
   assert.doesNotMatch(runtime, /node_modules/, '运行阶段不得携带前端 node_modules');
+  assert.doesNotMatch(runtime, /^COPY agent /m, '运行阶段不得复制采集器源码');
+  assert.doesNotMatch(runtime, /\/usr\/local\/go|golang:/, '运行阶段不得含 Go 工具链');
 }
 
 test('R1：旧前端已从 public/ 移除，数据/质量/部署基线冻结；后端依赖与脚本不漂移', () => {

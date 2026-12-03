@@ -1,7 +1,7 @@
 /**
  * S6-8 收官不变量静态守护（AC-04 / AC-01+AC-03 / AC-05）。
  *
- * - 用例 1（AC-04）：`src/*.js` 恰 30 个根，全部 ≤100 行纯门面
+ * - 用例 1（AC-04）：`src/*.js` 恰 29 个根，全部 ≤100 行纯门面
  *   （顶层语句仅 import / 带 source 的 re-export / `export const` 字面量；
  *   无 `export *`、无函数/类/箭头/分支/循环/try/`new`/工厂调用）；
  * - 用例 2（AC-01/AC-03）：`src/**` 无 >800 行文件，`.quality/size-exempt.json`
@@ -76,9 +76,9 @@ function listRootFacades() {
     .sort();
 }
 
-test('AC-04：src/*.js 恰 30 个纯门面（≤100 行，仅 import / re-export / export const 字面量）', () => {
+test('AC-04：src/*.js 恰 29 个纯门面（≤100 行，仅 import / re-export / export const 字面量）', () => {
   const roots = listRootFacades();
-  assert.equal(roots.length, 30, 'src/*.js 根文件数');
+  assert.equal(roots.length, 29, 'src/*.js 根文件数');
   for (const name of roots) {
     const rel = 'src/' + name;
     const source = fs.readFileSync(path.join(ROOT, rel), 'utf8');

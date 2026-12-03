@@ -1,6 +1,6 @@
 /*
- * S4-19 C1 共享测试工具：只经 base 公共入口观察行为（src/family.js、
- * src/resource-import.js、src/resource-sync.js、src/db.js、src/notifications.js）。
+ * S4-19 C1 共享测试工具：只经 base 公共入口观察行为（src/resource-import.js、
+ * src/resource-sync.js、src/db.js、src/notifications.js）；家庭服务下线后不再加载 family 模块。
  * 全部本机 stub（globalThis.fetch + node:dns/promises 的 lookup）、临时 DATA_DIR、
  * 合成数据，零真实外呼；期望值内联为安全投影，C2 搬移后同一份文件必须零改动通过。
  * auth 两个套件不经本 helper（需控制 src/auth.js 的首次 import 时机与 COOKIE_DOMAIN）。
@@ -23,7 +23,6 @@ process.env.DATA_DIR = dataDir;
 process.env.SUB_DECK_HOLIDAY_SCHEDULER = '0';
 process.env.ADMIN_PASSWORD = '';
 
-export const fam = await import('../../src/family.js');
 export const resourceImport = await import('../../src/resource-import.js');
 export const resourceSync = await import('../../src/resource-sync.js');
 export const {
@@ -118,17 +117,12 @@ export function assertNoSecrets(text, caseId) {
   }
 }
 
-/* 每例前的世界复位：清库表、还原 family 设置与模块内状态、还原 stub。 */
+/* 每例前的世界复位：清库表、还原模块内状态与 stub。 */
 export function resetWorld() {
-  db.exec('DELETE FROM family_services');
-  db.exec('DELETE FROM family_service_checks');
   db.exec('DELETE FROM resources');
   db.exec('DELETE FROM notification_channels');
   db.exec('DELETE FROM notification_deliveries');
   db.exec('DELETE FROM notification_event_state');
-  db.exec("DELETE FROM settings WHERE key LIKE 'family\\_%' ESCAPE '\\'");
-  fam.stopFamilyChecks();
-  fam.resetFamilyCheckAllLimitForTest();
   resourceSync.stopResourceSync();
   dnsStub.clear();
   fetchStub.reset();
@@ -137,7 +131,6 @@ export function resetWorld() {
 export function teardownWorld() {
   globalThis.fetch = originalFetch;
   dns.lookup = originalDnsLookup;
-  fam.stopFamilyChecks();
   resourceSync.stopResourceSync();
   try {
     db.close();
@@ -190,20 +183,4 @@ export function deferred() {
     release = resolve;
   });
   return { promise, release };
-}
-
-/* 合成家庭服务：默认公网域名，probe 走 dns stub；私网用例显式传 allowPrivate。 */
-let familyCounter = 0;
-
-export async function createFamilySvc(overrides = {}) {
-  familyCounter += 1;
-  return fam.createFamilyService({
-    name: `S419 服务 ${familyCounter}`,
-    group: 'S419 测试组',
-    url: `https://s419-fam-${familyCounter}.example.test/path`,
-    intervalSeconds: 300,
-    enabled: true,
-    allowPrivate: false,
-    ...overrides,
-  });
 }

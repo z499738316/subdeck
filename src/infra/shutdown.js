@@ -4,7 +4,7 @@ import { moduleLogger, errText } from './logger.js';
 import { logShutdownBanner } from './banners.js';
 
 const LOG_MODULE = 'shutdown';
-const SHUTDOWN_DEPENDENCY_NAMES = Object.freeze(['db', 'flushAccessLogs', 'stopFamilyChecks']);
+const SHUTDOWN_DEPENDENCY_NAMES = Object.freeze(['db', 'flushAccessLogs', 'stopMonitorScheduler']);
 
 // 关闭依赖由组装根 server.js 注入；缺失或类型不符时在注册信号前 fail-fast。
 function assertShutdownDeps(shutdown) {
@@ -28,11 +28,11 @@ export function setupGracefulShutdown({
   shutdown,
   logger,
 }) {
-  const { db, flushAccessLogs, stopFamilyChecks } = assertShutdownDeps(shutdown);
+  const { db, flushAccessLogs, stopMonitorScheduler } = assertShutdownDeps(shutdown);
   const log = moduleLogger(LOG_MODULE, logger);
   const handleShutdown = () => {
     logShutdownBanner();
-    stopFamilyChecks();
+    stopMonitorScheduler();
     // 访问日志是异步批量落库的，关闭数据库前先把队列写掉。
     const closeDb = () => {
       try {

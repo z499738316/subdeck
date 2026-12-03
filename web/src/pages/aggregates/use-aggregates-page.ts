@@ -309,7 +309,6 @@ function useAggregateEditorTargets() {
 }
 
 function useAggregateDialogTargets() {
-  const [wizardTarget, setWizardTarget] = React.useState<Aggregate | null>(null);
   const [formatsTarget, setFormatsTarget] = React.useState<Aggregate | null>(null);
   const [checksTarget, setChecksTarget] = React.useState<Aggregate | null>(null);
   const [aiTarget, setAiTarget] = React.useState<Aggregate | null>(null);
@@ -317,8 +316,6 @@ function useAggregateDialogTargets() {
   const [deleteTarget, setDeleteTarget] = React.useState<Aggregate | null>(null);
   const [mcpDeleteTarget, setMcpDeleteTarget] = React.useState<McpAggregation | null>(null);
   return {
-    wizardTarget,
-    setWizardTarget,
     formatsTarget,
     setFormatsTarget,
     checksTarget,

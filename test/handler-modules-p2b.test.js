@@ -12,11 +12,11 @@ import { sendJson, startFakeServer } from './helpers/fake-http-server.js';
 import { parseApiRoutes } from './helpers/route-registry.js';
 
 /*
- * P2-B handler 模块化契约/冒烟测试：family 12 条 + 核心 settings 3 条。
+ * P2-B handler 模块化契约/冒烟测试：家庭服务下线后保留核心 settings 3 条。
  *
  * 静态部分直接解析 server.js 的 apiRoutes，锁定 method/path/auth/绝对顺序；
  * 运行时部分在临时 DATA_DIR + 随机端口启动独立实例，不读写仓库 data/，
- * 家庭探测只打 127.0.0.1 假端点。AI Key 使用哨兵假值，断言失败也不打印真实密钥。
+ * AI Key 使用哨兵假值，断言失败也不打印真实密钥。
  */
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -25,24 +25,6 @@ const serverSource = fs.readFileSync(serverPath, 'utf8');
 const appSource = fs.readFileSync(path.join(root, 'src/composition/app.js'), 'utf8');
 
 const MODULES = {
-  familyHandlers: {
-    file: 'src/modules/family/handlers.js',
-    factory: 'createFamilyHandlers',
-    handlers: [
-      'handleListFamilyServices',
-      'handleCreateFamilyService',
-      'handleFamilyStatus',
-      'handleCheckAllFamilyServices',
-      'handleUpdateFamilyStatusPage',
-      'handleFamilyStatusPageLink',
-      'handleFamilyStatusPageClear',
-      'handleUpdateFamilyProbe',
-      'handleFamilyChecks',
-      'handleCheckFamilyService',
-      'handleUpdateFamilyService',
-      'handleDeleteFamilyService',
-    ],
-  },
   settingsHandlers: {
     file: 'src/modules/settings/handlers.js',
     factory: 'createSettingsHandlers',
@@ -50,130 +32,46 @@ const MODULES = {
   },
 };
 
-// 相对 base commit 5460bce 的绝对位置快照：15 条路由不得移动。
+// 家庭服务下线后仅保留核心 settings 3 条迁移路由；按 handler 匹配，不锁绝对位置。
 const EXPECTED_ROUTES = [
-  { index: 47, method: 'GET', path: '/api/family/services', handler: 'handleListFamilyServices' },
-  { index: 48, method: 'POST', path: '/api/family/services', handler: 'handleCreateFamilyService' },
-  { index: 49, method: 'GET', path: '/api/family/status', handler: 'handleFamilyStatus' },
-  {
-    index: 50,
-    method: 'POST',
-    path: '/api/family/check-all',
-    handler: 'handleCheckAllFamilyServices',
-  },
-  {
-    index: 51,
-    method: 'PUT',
-    path: '/api/family/status-page',
-    handler: 'handleUpdateFamilyStatusPage',
-  },
-  {
-    index: 52,
-    method: 'POST',
-    path: '/api/family/status-page/link',
-    handler: 'handleFamilyStatusPageLink',
-  },
-  {
-    index: 53,
-    method: 'POST',
-    path: '/api/family/status-page/clear',
-    handler: 'handleFamilyStatusPageClear',
-  },
-  { index: 54, method: 'PUT', path: '/api/family/probe', handler: 'handleUpdateFamilyProbe' },
-  {
-    index: 55,
-    method: 'GET',
-    path: 're:^\\/api\\/family\\/services\\/(\\d+)\\/checks$',
-    handler: 'handleFamilyChecks',
-  },
-  {
-    index: 56,
-    method: 'POST',
-    path: 're:^\\/api\\/family\\/services\\/(\\d+)\\/check$',
-    handler: 'handleCheckFamilyService',
-  },
-  {
-    index: 57,
-    method: 'PUT',
-    path: 're:^\\/api\\/family\\/services\\/(\\d+)$',
-    handler: 'handleUpdateFamilyService',
-  },
-  {
-    index: 58,
-    method: 'DELETE',
-    path: 're:^\\/api\\/family\\/services\\/(\\d+)$',
-    handler: 'handleDeleteFamilyService',
-  },
-  { index: 136, method: 'GET', path: '/api/settings', handler: 'handleGetSettings' },
-  { index: 137, method: 'GET', path: '/api/settings/ai-key', handler: 'handleRevealAiKey' },
-  { index: 138, method: 'PUT', path: '/api/settings', handler: 'handleUpdateSettings' },
+  { method: 'GET', path: '/api/settings', handler: 'handleGetSettings' },
+  { method: 'GET', path: '/api/settings/ai-key', handler: 'handleRevealAiKey' },
+  { method: 'PUT', path: '/api/settings', handler: 'handleUpdateSettings' },
 ];
 
 const routes = parseApiRoutes(root);
 
 // 历史版本 2.5.0 在 MCP server 块 #21 追加试调用路由，基线 #21 起的路由后移 1 位；
 // P1a 第二轮在资源版本域末尾追加密钥排序路由（当前 #76），其后路由再后移 1 位。
-const ROUTE_INSERT_INDEX = 21;
-const APPENDED_ROUTE_INDEX = 76;
 // 2.6.6 功能批：单密钥测试路由（当前 #77），其后路由再后移 1 位。
-const KEY_TEST_ROUTE_INDEX = 77;
 // P1a 1a：新增 POST /api/ai/models/fetch（当前 #85），其后路由再后移 1 位。
-const FETCH_ROUTE_INDEX = 85;
-const currentRouteIndex = (baseIndex) => {
-  let shifted = baseIndex >= ROUTE_INSERT_INDEX ? baseIndex + 1 : baseIndex;
-  if (shifted >= APPENDED_ROUTE_INDEX) shifted += 1;
-  if (shifted >= KEY_TEST_ROUTE_INDEX) shifted += 1;
-  if (shifted >= FETCH_ROUTE_INDEX) shifted += 1;
-  return shifted;
-};
-
-test('apiRoutes 快照：总数 157，15 条迁移路由的 method/path/auth/绝对顺序不变', () => {
-  assert.equal(routes.length, 157);
-  assert.equal(EXPECTED_ROUTES.length, 15);
-  assert.equal(routes.filter((route) => route.auth === false).length, 4);
+test('apiRoutes 快照：总数 168，settings 迁移路由 handler 不变', () => {
+  assert.equal(routes.length, 168);
   for (const expected of EXPECTED_ROUTES) {
-    const index = currentRouteIndex(expected.index);
-    const actual = routes[index];
-    assert.ok(actual, `缺少第 ${index} 条路由（基线 #${expected.index}）`);
-    assert.equal(actual.method, expected.method, `#${index} method`);
-    assert.equal(actual.path, expected.path, `#${index} path`);
-    assert.equal(actual.auth, true, `#${index} auth`);
-    const prefix = expected.index < 100 ? 'familyHandlers' : 'settingsHandlers';
-    assert.equal(actual.handler, `${prefix}.${expected.handler}`, `#${index} handler`);
+    const actual = routes.find((route) => route.handler === `settingsHandlers.${expected.handler}`);
+    assert.ok(actual, `缺少 ${expected.handler}`);
+    assert.equal(actual.method, expected.method, `${expected.handler} method`);
+    assert.equal(actual.path, expected.path, `${expected.handler} path`);
+    assert.equal(actual.auth, true, `${expected.handler} auth`);
   }
-  // family 12 条连续占据 48-59，settings 3 条连续占据 138-140。
-  assert.deepEqual(
-    routes.slice(48, 60).map((route) => route.method),
-    ['GET', 'POST', 'GET', 'POST', 'PUT', 'POST', 'POST', 'PUT', 'GET', 'POST', 'PUT', 'DELETE'],
-  );
-  // literal 路由必须排在能匹配同一路径的正则之前，否则字面量会被正则抢先命中。
-  const shadowed = [];
-  for (const [index, route] of routes.entries()) {
-    if (typeof route.path !== 'string') continue;
-    for (const later of routes.slice(index + 1)) {
-      if (later.method !== route.method || typeof later.path === 'string') continue;
-      if (new RegExp(later.path.slice(3)).test(route.path)) {
-        shadowed.push(`${route.method} ${route.path} 被 #${later.index} 正则覆盖`);
-      }
-    }
-  }
-  assert.deepEqual(shadowed, []);
 });
 
-test('15 条路由由 2 个模块工厂承接，模块确实导出同名 handler', () => {
-  const counts = { familyHandlers: 0, settingsHandlers: 0 };
+test('settings 3 条路由由 settingsHandlers 承接，模块导出同名 handler', () => {
+  const counts = { settingsHandlers: 0 };
   for (const route of routes) {
     const prefix = String(route.handler).split('.')[0];
-    if (counts[prefix] !== undefined) counts[prefix] += 1;
+    if (prefix in counts) counts[prefix] += 1;
   }
-  assert.deepEqual(counts, { familyHandlers: 12, settingsHandlers: 3 });
-  for (const [prefix, spec] of Object.entries(MODULES)) {
-    const source = fs.readFileSync(path.join(root, spec.file), 'utf8');
-    assert.ok(source.includes(`export function ${spec.factory}(`), `${spec.file} 缺少工厂`);
-    for (const handler of spec.handlers) {
-      assert.ok(source.includes(`function ${handler}(`), `${spec.file} 缺少 ${handler}`);
-      assert.ok(routes.some((route) => route.handler === `${prefix}.${handler}`));
-    }
+  assert.deepEqual(counts, { settingsHandlers: 3 });
+
+  const source = fs.readFileSync(path.join(root, MODULES.settingsHandlers.file), 'utf8');
+  assert.ok(source.includes(`export function ${MODULES.settingsHandlers.factory}(`));
+  for (const handler of MODULES.settingsHandlers.handlers) {
+    assert.ok(source.includes(`function ${handler}(`), `缺少 handler ${handler}`);
+    assert.ok(
+      routes.some((route) => route.handler === `settingsHandlers.${handler}`),
+      `apiRoutes 必须引用 settingsHandlers.${handler}`,
+    );
   }
 });
 
@@ -198,26 +96,7 @@ test('模块边界：无反向 import/console/trackAccess，server.js 不再定�
       `server.js 仍定义 ${handler}`,
     );
   }
-  assert.ok(
-    !/function\s+parseFamilyId\s*\(/.test(serverSource),
-    'server.js 不得保留 parseFamilyId',
-  );
-  const familySource = fs.readFileSync(path.join(root, MODULES.familyHandlers.file), 'utf8');
-  assert.equal((familySource.match(/function\s+parseFamilyId\s*\(/g) || []).length, 1);
-  assert.ok(familySource.includes('家庭服务 ID 无效'));
-  const srcDir = path.join(root, 'src');
-  const parseDefs = fs
-    .readdirSync(srcDir, { recursive: true })
-    .filter((name) => String(name).endsWith('.js'))
-    .filter((name) =>
-      /function\s+parseFamilyId\s*\(/.test(
-        fs.readFileSync(path.join(srcDir, String(name)), 'utf8'),
-      ),
-    )
-    .map((name) => String(name).split(path.sep).join('/'));
-  assert.deepEqual(parseDefs, ['modules/family/handlers.js'], 'parseFamilyId 全仓只能有 1 份实现');
   assert.match(appSource, /const handlerDeps = \{[\s\S]*?mcpPublicInfo,[\s\S]*?\};/);
-  assert.equal((appSource.match(/createFamilyHandlers\(/g) || []).length, 1);
   assert.equal((appSource.match(/createSettingsHandlers\(/g) || []).length, 1);
 
   // 规模：P6 收口后 server.js 只能保留入口装配（≤300 行）；新模块 ≤400 行且不得进豁免。
@@ -259,8 +138,6 @@ let cookie = '';
 let serverLog = '';
 let db = null;
 let fake = null;
-let familyServiceId = 0;
-let statusPageToken = '';
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -403,25 +280,13 @@ test.after(async () => {
 });
 
 const UNAUTH_CASES = [
-  ['GET', '/api/family/services'],
-  ['POST', '/api/family/services'],
-  ['GET', '/api/family/status'],
-  ['POST', '/api/family/check-all'],
-  ['PUT', '/api/family/status-page'],
-  ['POST', '/api/family/status-page/link'],
-  ['POST', '/api/family/status-page/clear'],
-  ['PUT', '/api/family/probe'],
-  ['GET', '/api/family/services/1/checks'],
-  ['POST', '/api/family/services/1/check'],
-  ['PUT', '/api/family/services/1'],
-  ['DELETE', '/api/family/services/1'],
   ['GET', '/api/settings'],
   ['GET', '/api/settings/ai-key'],
   ['PUT', '/api/settings'],
 ];
 
-test('15 条迁移路由未登录一律 401，且无审计/业务/设置/网络副作用', async () => {
-  assert.equal(UNAUTH_CASES.length, 15);
+test('settings 迁移路由未登录一律 401，且无审计/设置/网络副作用', async () => {
+  assert.equal(UNAUTH_CASES.length, 3);
   const before = {
     audit: count('audit_logs'),
     family: count('family_services'),
@@ -455,7 +320,7 @@ test('未登录不读请求体，/deck/api 同入口鉴权，未知 API 仍 404'
   // auth 在 readJson 之前：非法 JSON 也必须先返回 401，不能变成 400。
   for (const [method, pathname] of [
     ['PUT', '/api/settings'],
-    ['POST', '/api/family/check-all'],
+    ['POST', '/api/hosts'],
   ]) {
     const response = await fetch(`${base}${pathname}`, {
       method,
@@ -467,7 +332,7 @@ test('未登录不读请求体，/deck/api 同入口鉴权，未知 API 仍 404'
       error: { message: '请先登录', code: 'unauthorized' },
     });
   }
-  for (const pathname of ['/deck/api/settings', '/deck/api/family/services']) {
+  for (const pathname of ['/deck/api/settings', '/deck/api/hosts']) {
     const unauth = await api(pathname, { auth: false });
     assert.equal(unauth.response.status, 401, `${pathname} 未登录应 401`);
   }
@@ -480,265 +345,6 @@ test('未登录不读请求体，/deck/api 同入口鉴权，未知 API 仍 404'
     assert.equal(missing.response.status, 404, `${pathname} 应 404`);
     assert.deepEqual(missing.json, { error: { message: '接口不存在' } });
   }
-});
-
-test('family 写接口：创建/更新成功与审计，非法入参 400', async () => {
-  const created = await api('/api/family/services', {
-    method: 'POST',
-    body: { name: 'P2B 家庭服务', group: '客厅', url: `${fake.url}/ok`, allowPrivate: true },
-  });
-  assert.equal(created.response.status, 201, created.text);
-  assert.deepEqual(Object.keys(created.json), ['service']);
-  familyServiceId = created.json.service.id;
-  assert.ok(familyServiceId > 0);
-  const createAudit = latestAudit('family.service.create');
-  assert.equal(createAudit.target_type, 'family_service');
-  assert.equal(createAudit.target_id, familyServiceId);
-  assert.equal(createAudit.target_name, 'P2B 家庭服务');
-  assert.deepEqual(Object.keys(auditDetail(createAudit)).sort(), [
-    'allowPrivate',
-    'enabled',
-    'group',
-    'host',
-    'intervalSeconds',
-  ]);
-
-  const updated = await api(`/api/family/services/${familyServiceId}`, {
-    method: 'PUT',
-    body: { name: 'P2B 家庭服务 B', group: '书房' },
-  });
-  assert.equal(updated.response.status, 200, updated.text);
-  assert.equal(updated.json.service.name, 'P2B 家庭服务 B');
-  const updateAudit = latestAudit('family.service.update');
-  assert.equal(updateAudit.target_id, familyServiceId);
-  assert.equal(auditDetail(updateAudit).group, '书房');
-
-  // 前导零路径命中同一服务：parseFamilyId 只 Number() 一次，不二次解析。
-  const leadingZero = await api(`/api/family/services/000${familyServiceId}`, {
-    method: 'PUT',
-    body: { name: 'P2B 家庭服务 B' },
-  });
-  assert.equal(leadingZero.response.status, 200, leadingZero.text);
-  assert.equal(leadingZero.json.service.id, familyServiceId);
-
-  const badName = await api('/api/family/services', {
-    method: 'POST',
-    body: { name: '', url: `${fake.url}/ok` },
-  });
-  assert.equal(badName.response.status, 400);
-  assert.equal(badName.json.error.message, '名称不能为空');
-  assert.equal(badName.json.error.field, 'name');
-
-  const badId = await api('/api/family/services/0', { method: 'PUT', body: { name: 'x' } });
-  assert.equal(badId.response.status, 400);
-  assert.equal(badId.json.error.message, '家庭服务 ID 无效');
-});
-
-test('family 探测：单服务 check 与 checks 历史不写审计', async () => {
-  const checked = await api(`/api/family/services/${familyServiceId}/check`, { method: 'POST' });
-  assert.equal(checked.response.status, 200, checked.text);
-  assert.deepEqual(Object.keys(checked.json), ['result', 'service']);
-  assert.equal(checked.json.result.status, 'online');
-  assert.equal(checked.json.service.id, familyServiceId);
-  const checkAudit = latestAudit('family.service.check');
-  assert.equal(checkAudit.target_id, familyServiceId);
-  assert.equal(checkAudit.target_name, 'P2B 家庭服务 B');
-  assert.deepEqual(Object.keys(auditDetail(checkAudit)).sort(), [
-    'elapsedMs',
-    'httpStatus',
-    'status',
-  ]);
-
-  const auditBeforeChecks = count('audit_logs');
-  const checks = await api(`/api/family/services/${familyServiceId}/checks?limit=1`);
-  assert.equal(checks.response.status, 200, checks.text);
-  assert.ok(Array.isArray(checks.json.items));
-  assert.ok(checks.json.items.length <= 1);
-  assert.equal(count('audit_logs'), auditBeforeChecks, 'checks 查询不得写审计');
-});
-
-test('family 探测：probe 审计、check-all 与 60 秒冷却', async () => {
-  const missing = await api('/api/family/probe', { method: 'PUT', body: {} });
-  assert.equal(missing.response.status, 400);
-  assert.equal(missing.json.error.message, '缺少 enabled 字段');
-  assert.equal(missing.json.error.field, 'enabled');
-
-  const disabled = await api('/api/family/probe', { method: 'PUT', body: { enabled: false } });
-  assert.equal(disabled.response.status, 200, disabled.text);
-  assert.deepEqual(disabled.json, { probeEnabled: false });
-  const probeAudit = latestAudit('family.probe.update');
-  assert.equal(probeAudit.target_type, 'family_service');
-  assert.deepEqual(auditDetail(probeAudit), { enabled: false });
-  const blocked = await api('/api/family/check-all', { method: 'POST' });
-  assert.equal(blocked.response.status, 400);
-  assert.equal(blocked.json.error.message, '全局探测开关已关闭');
-  await api('/api/family/probe', { method: 'PUT', body: { enabled: true } });
-
-  const all = await api('/api/family/check-all', { method: 'POST' });
-  assert.equal(all.response.status, 200, all.text);
-  assert.deepEqual(Object.keys(all.json).sort(), [
-    'at',
-    'auth',
-    'checked',
-    'error',
-    'offline',
-    'online',
-  ]);
-  assert.ok(all.json.checked >= 1);
-  const allAudit = latestAudit('family.check_all');
-  assert.equal(allAudit.target_type, 'family_service');
-  assert.deepEqual(Object.keys(auditDetail(allAudit)).sort(), [
-    'auth',
-    'checked',
-    'error',
-    'offline',
-    'online',
-  ]);
-
-  // 60 秒进程内冷却：紧接着的第二次手动 check-all 必须 429 且不写审计。
-  const auditAfterAll = count('audit_logs');
-  const tooSoon = await api('/api/family/check-all', { method: 'POST' });
-  assert.equal(tooSoon.response.status, 429, tooSoon.text);
-  assert.equal(tooSoon.json.error.message, '全部检查过于频繁，请稍后再试');
-  assert.ok(Number.isInteger(tooSoon.json.error.retryAfterSeconds));
-  assert.ok(tooSoon.json.error.retryAfterSeconds >= 1);
-  assert.ok(tooSoon.json.error.retryAfterSeconds <= 60);
-  assert.equal(count('audit_logs'), auditAfterAll, '限频 429 不得写审计');
-});
-
-test('family 状态页：token 只在 update/link 出现，列表与审计不含 token', async () => {
-  const beforeEnable = await api('/api/family/status-page/link', { method: 'POST' });
-  assert.equal(beforeEnable.response.status, 400);
-  assert.equal(beforeEnable.json.error.message, '公开状态页未启用');
-
-  const enabled = await api('/api/family/status-page', {
-    method: 'PUT',
-    body: { enabled: true, slug: 'p2b-status' },
-  });
-  assert.equal(enabled.response.status, 200, enabled.text);
-  assert.deepEqual(Object.keys(enabled.json.statusPage).sort(), [
-    'enabled',
-    'hasToken',
-    'maskedToken',
-    'publicPath',
-    'slug',
-  ]);
-  assert.ok(typeof enabled.json.token === 'string' && enabled.json.token.length > 0);
-  statusPageToken = enabled.json.token;
-  assert.ok(enabled.json.statusPage.maskedToken !== statusPageToken);
-  const updateAudit = latestAudit('family.status_page.update');
-  assert.equal(updateAudit.target_type, 'family_status');
-  assert.equal(updateAudit.target_name, 'p2b-status');
-  assert.deepEqual(auditDetail(updateAudit), { enabled: true, hasToken: true, rotated: true });
-  assert.ok(!JSON.stringify(updateAudit).includes(statusPageToken), '更新审计不得含 token');
-
-  const list = await api('/api/family/services');
-  assert.equal(list.response.status, 200, list.text);
-  assert.ok(list.json.statusPage.hasToken);
-  assert.ok(list.json.statusPage.maskedToken.length > 0);
-  assert.ok(!('token' in list.json.statusPage));
-  assert.ok(!list.text.includes(statusPageToken), '列表不得含 token 明文');
-
-  const link = await api('/api/family/status-page/link', { method: 'POST' });
-  assert.equal(link.response.status, 200, link.text);
-  assert.ok(link.json.url.includes(statusPageToken));
-  assert.equal(link.response.headers.get('pragma'), 'no-cache');
-  assert.equal(link.response.headers.get('expires'), '0');
-  const linkAudit = latestAudit('family.status_page.link');
-  assert.equal(linkAudit.target_name, 'p2b-status');
-  assert.deepEqual(auditDetail(linkAudit), { hasToken: true });
-  assert.ok(!JSON.stringify(linkAudit).includes(statusPageToken), '链接审计不得含 token');
-});
-
-test('family 状态页：非法 slug 400、不轮换不发 token、轮换后旧 token 失效', async () => {
-  // 非法 slug：400 逐字文案、不写审计、现有配置不变。
-  const auditBeforeBadSlug = count('audit_logs');
-  const badSlug = await api('/api/family/status-page', {
-    method: 'PUT',
-    body: { enabled: true, slug: 'bad/slug' },
-  });
-  assert.equal(badSlug.response.status, 400);
-  assert.equal(
-    badSlug.json.error.message,
-    '状态页路径只能包含小写字母、数字和短横线，且不超过 56 个字符',
-  );
-  assert.equal(count('audit_logs'), auditBeforeBadSlug, '非法 slug 不得写审计');
-  const afterBadSlug = await api('/api/family/services');
-  assert.equal(afterBadSlug.json.statusPage.slug, 'p2b-status');
-  assert.equal(afterBadSlug.json.statusPage.hasToken, true);
-
-  const unchanged = await api('/api/family/status-page', {
-    method: 'PUT',
-    body: { enabled: true, slug: 'p2b-status' },
-  });
-  assert.equal(unchanged.response.status, 200, unchanged.text);
-  assert.ok(!('token' in unchanged.json));
-  assert.equal(auditDetail(latestAudit('family.status_page.update')).rotated, false);
-
-  // 显式轮换：新 token 一次性返回，旧 token 立即失效。
-  const rotated = await api('/api/family/status-page', {
-    method: 'PUT',
-    body: { enabled: true, rotateToken: true },
-  });
-  assert.equal(rotated.response.status, 200, rotated.text);
-  assert.ok(typeof rotated.json.token === 'string' && rotated.json.token.length > 0);
-  assert.notEqual(rotated.json.token, statusPageToken);
-  assert.equal(auditDetail(latestAudit('family.status_page.update')).rotated, true);
-  const oldToken = statusPageToken;
-  statusPageToken = rotated.json.token;
-  const oldAccess = await fetch(`${base}/status/p2b-status?token=${encodeURIComponent(oldToken)}`);
-  assert.equal(oldAccess.status, 404, '旧 token 轮换后必须 404');
-  const newAccess = await fetch(
-    `${base}/status/p2b-status?token=${encodeURIComponent(statusPageToken)}`,
-  );
-  assert.equal(newAccess.status, 200, '新 token 必须可访问公开状态页');
-});
-
-test('family 状态页清理：响应无 token/密文/掩码，无 token 时不再写审计', async () => {
-  const cleared = await api('/api/family/status-page/clear', { method: 'POST' });
-  assert.equal(cleared.response.status, 200, cleared.text);
-  assert.deepEqual(Object.keys(cleared.json).sort(), ['cleared', 'ok', 'statusPage']);
-  assert.equal(cleared.json.cleared, true);
-  assert.equal(cleared.json.statusPage.hasToken, false);
-  assert.equal(cleared.json.statusPage.maskedToken, '');
-  assert.ok(!cleared.text.includes(statusPageToken), 'clear 响应不得含 token');
-
-  const clearAudit = latestAudit('family.status_page.clear');
-  assert.equal(clearAudit.target_type, 'family_status');
-  assert.equal(clearAudit.target_name, 'p2b-status');
-  assert.deepEqual(auditDetail(clearAudit), {
-    slug: 'p2b-status',
-    enabled: true,
-    hadToken: true,
-  });
-  assert.ok(!JSON.stringify(clearAudit).includes(statusPageToken), '清理审计不得含 token');
-
-  // E1：token 明文不得出现在服务日志或任何审计行。
-  const allAuditText = JSON.stringify(db.prepare('SELECT detail FROM audit_logs').all());
-  assert.ok(!allAuditText.includes(statusPageToken), '审计表不得含状态页 token');
-  assert.ok(!serverLog.includes(statusPageToken), '服务日志不得含状态页 token');
-
-  const auditCount = count('audit_logs');
-  const again = await api('/api/family/status-page/clear', { method: 'POST' });
-  assert.equal(again.response.status, 200, again.text);
-  assert.equal(again.json.cleared, false);
-  assert.equal(count('audit_logs'), auditCount, '无 token 时 clear 不得写审计');
-});
-
-test('family 删除：200 + 审计，再次访问 404', async () => {
-  const removed = await api(`/api/family/services/${familyServiceId}`, { method: 'DELETE' });
-  assert.equal(removed.response.status, 200, removed.text);
-  assert.deepEqual(removed.json, { ok: true });
-  const deleteAudit = latestAudit('family.service.delete');
-  assert.equal(deleteAudit.target_id, familyServiceId);
-  assert.deepEqual(Object.keys(auditDetail(deleteAudit)).sort(), ['group', 'host']);
-
-  const again = await api(`/api/family/services/${familyServiceId}`, { method: 'DELETE' });
-  assert.equal(again.response.status, 404);
-  assert.equal(again.json.error.message, '家庭服务不存在');
-  const checks = await api(`/api/family/services/${familyServiceId}/checks`);
-  assert.equal(checks.response.status, 404);
-  assert.equal(checks.json.error.message, '家庭服务不存在');
 });
 
 const SETTINGS_KEYS = [

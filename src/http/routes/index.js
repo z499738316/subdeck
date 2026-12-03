@@ -1,8 +1,9 @@
 import { createAuthRoutes } from './auth.js';
 import { createResourceCoreRoutes } from './resources-core.js';
 import { createMcpAggregationRoutes, createMcpServerRoutes, createMcpToolRoutes } from './mcp.js';
-import { createFamilyRoutes } from './family.js';
-import { createClientRoutes } from './clients.js';
+import { createHostRoutes } from './hosts.js';
+import { createHostPublicRoutes } from './hosts-public.js';
+import { createMonitorRoutes } from './monitors.js';
 import { createResourceDetailRoutes, createResourceVersionRoutes } from './resource-versions.js';
 import { createPreviewRoutes } from './previews.js';
 import { createAggregateRoutes, createAggregateContentCacheRoutes } from './aggregates.js';
@@ -27,8 +28,9 @@ export function createApiRoutes(handlers) {
     ...createMcpServerRoutes(handlers),
     ...createMcpAggregationRoutes(handlers),
     ...createMcpToolRoutes(handlers),
-    ...createFamilyRoutes(handlers),
-    ...createClientRoutes(handlers),
+    ...createHostRoutes(handlers),
+    ...createHostPublicRoutes(handlers),
+    ...createMonitorRoutes(handlers),
     ...createResourceVersionRoutes(handlers),
     ...createResourceDetailRoutes(handlers),
     ...createPreviewRoutes(handlers),

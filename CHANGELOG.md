@@ -12,6 +12,23 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
+### 未发布
+
+监控（主机管理 + 服务可用性监控）：把「接入与状态」整页替换为「监控」菜单（`/monitor`，主机 / 服务两个 tab）；家庭服务与客户端接入整体下线，数据库旧表与历史数据保留但不读写、不 DROP。
+
+- **导航与页面**：一级导航第 4 项改为「监控」（`/monitor` → `/monitor/hosts`）；新增主机管理 tab（主机 CRUD、分组、到期、标签、状态与指标卡、接入信息）与服务 tab（HTTP/TCP/Ping 监控、心跳、可用率、证书、行内详情）。
+- **主机采集器**：新增 Go 采集器（`npm run build:agent`，固定 Go 1.25.5、`CGO_ENABLED=0`、仅 linux-amd64/arm64），产物写入 `public/agent/<version>/` 且不提交 git；一键安装命令与 `hk_` token，公开 `POST /api/host/report`（Bearer、≤32 KiB、根与 `/deck` 同实现），公开下载安装脚本、`SHA256SUMS` 与二进制；安装脚本支持 Debian/Ubuntu/CentOS（systemd）、OpenWrt（procd/cron）、DSM 6/7（cron），校验 SHA-256、兼容 curl/wget/uclient-fetch、root/sudo、卸载与重装；默认 ICMP 目标 223.5.5.5、3 包/1 秒/≤5 秒，root/CAP_NET_RAW 不足时延迟/丢包显示「—」。
+- **服务监控**：新增 `service_monitors` / `service_heartbeats`；HTTP（GET/HEAD、期望状态码、证书）、TCP（端口连通）、Ping；间隔 60/120/300 秒、超时 1–60 秒、重试 0–5 次；最近 50 次心跳、24h/30d 可用率、响应时间曲线；暂停/恢复、按名称确认删除、最多 50 项。允许私网目标，但始终阻断元数据/回环/link-local/未指定/组播/广播，DNS 与每跳重定向复检；HTTP 最多 5 跳、不读正文、TLS 校验；Ping 能力不可用显示「环境不支持」。
+- **公开状态页**：新增 `/status-page/<slug>`（默认关闭、可选 token），只显示名称/分组/状态/可用率/心跳/最近检查；关闭或 token 错误统一 404，带 CSP 与 `noindex`。旧 `/status/<slug>` 返回 404。
+- **通知**：事件从 8 类增加到 10 类，新增 `service_down`（服务离线）与 `service_recovered`（服务恢复）；既有渠道不自动订阅，服务通知只在状态变化时发送、60 秒冷却、每项独立开关。
+- **数据与备份**：新增 `hosts`、`host_samples`、`service_monitors`、`service_heartbeats`（共 40 张业务表）；主机 token、服务目标与状态页 token 均依赖 `secret.key`，备份必须与 `subdeck.db` 成对保存；旧 `family_services` / `family_service_checks` 与 family settings 保留但不读不写。
+- **不兼容变更（旧 → 新）**：
+  1. 一级导航第 4 项：接入与状态 → 监控（`/monitor`）；旧 `/services*`、`/hosts` 不注册、不做重定向，落到资源首页。
+  2. 家庭服务与客户端接入：页面、API、接入向导与客户端看板移除；不会影响既有聚合/订阅/MCP/AI 公开链接。
+  3. 家庭状态页 `/status/<slug>` → 服务监控状态页 `/status-page/<slug>`（默认关闭、token 可选）；旧链接 404。
+  4. 通知事件：8 类 → 10 类；`service_down` / `service_recovered` 需在通知渠道中手动勾选。
+  5. 主机凭据：新增每主机 `hk_` token（可轮换/删除失效），与 `sk-` 凭据独立。
+
 ### 2.7.4（2026-12-02）
 
 技术债批 + 令牌格式统一：MCP Token 与聚合/订阅访问令牌的新生成值统一为 `sk-` + 48 位 base62（旧值继续有效）；通知 webhook 跟随 301/302/303 时由 POST+body 改为 GET 无 body（307/308 保持 POST+body）。其余为依赖、测试卫生与门禁整理，无新增功能、无 schema 变更、无公开 API 路径/字段变更、无新增运行时依赖。

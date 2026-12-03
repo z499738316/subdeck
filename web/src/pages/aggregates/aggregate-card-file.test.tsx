@@ -34,7 +34,6 @@ function renderCard(aggregate: Aggregate) {
       <AggregateCard
         aggregate={aggregate}
         onEdit={vi.fn()}
-        onWizard={vi.fn()}
         onFormats={vi.fn()}
         onTvboxCheck={vi.fn()}
         onAiInfo={vi.fn()}

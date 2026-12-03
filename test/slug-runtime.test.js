@@ -22,8 +22,6 @@ const { normalizeNewResource } = await import('../src/modules/ai-assistant/resul
 const { toolProposeCreateResource } = await import('../src/modules/ai-tools/tools/admin.js');
 const { createResourceCrudHandlers } = await import('../src/modules/resources/crud.js');
 const { buildTvboxConfig } = await import('../src/tvbox.js');
-const { getFamilyStatusPageConfig, STATUS_PAGE_DEFAULT_SLUG, updateFamilyStatusPage } =
-  await import('../src/family.js');
 const {
   aggregationSlugExists,
   createAggregationServer,
@@ -413,63 +411,3 @@ test('TVBox：同名源渲染 slug 冲突从 -2 起，仅影响本次渲染', as
 });
 
 /* --------------------------- 家庭状态页 --------------------------- */
-
-test('家庭状态页：默认值、合法值幂等与禁用空值分支', () => {
-  assert.equal(STATUS_PAGE_DEFAULT_SLUG, 'status');
-  assert.equal(getFamilyStatusPageConfig().slug, '');
-
-  // 未启用且未提交 slug：保持空路径。
-  const disabledEmpty = updateFamilyStatusPage({ enabled: false });
-  assert.equal(disabledEmpty.config.slug, '');
-  assert.equal(disabledEmpty.config.publicPath, '');
-
-  // 启用但未提交 slug：回退默认 status。
-  const enabledDefault = updateFamilyStatusPage({ enabled: true });
-  assert.equal(enabledDefault.config.slug, 'status');
-  assert.equal(enabledDefault.config.publicPath, '/status/status');
-
-  // 停用但沿用现有 slug：不清空已有路径。
-  const disabledKeep = updateFamilyStatusPage({ enabled: false });
-  assert.equal(disabledKeep.config.slug, 'status');
-
-  // 停用且显式提交空 slug：保持空，不继续暴露地址。
-  const explicitEmpty = updateFamilyStatusPage({ enabled: false, slug: '' });
-  assert.equal(explicitEmpty.config.slug, '');
-
-  // 合法值原样保留且幂等。
-  const valid = updateFamilyStatusPage({ slug: 'my-status' });
-  assert.equal(valid.config.slug, 'my-status');
-  const again = updateFamilyStatusPage({ slug: 'my-status' });
-  assert.equal(again.config.slug, 'my-status');
-  assert.equal(again.config.publicPath, '/status/my-status');
-
-  // 保留字显式提交：400，不写入。
-  const before = getFamilyStatusPageConfig().slug;
-  assert.throws(
-    () => updateFamilyStatusPage({ slug: 'api' }),
-    (error) =>
-      error.status === 400 &&
-      error.message === '状态页路径只能包含小写字母、数字和短横线，且不超过 56 个字符',
-  );
-  assert.equal(getFamilyStatusPageConfig().slug, before);
-
-  // 大写/点/下划线/超长：400，不写入。
-  for (const slug of ['My-Status', 'a.b', 'a_b', 'a'.repeat(57)]) {
-    assert.throws(
-      () => updateFamilyStatusPage({ slug }),
-      (error) =>
-        error.status === 400 &&
-        error.message === '状态页路径只能包含小写字母、数字和短横线，且不超过 56 个字符',
-    );
-    assert.equal(getFamilyStatusPageConfig().slug, before);
-  }
-
-  // 中文显式提交：不符合管理端输入规则，400 且不写入。
-  assert.throws(
-    () => updateFamilyStatusPage({ slug: '我的状态' }),
-    (error) =>
-      error.status === 400 &&
-      error.message === '状态页路径只能包含小写字母、数字和短横线，且不超过 56 个字符',
-  );
-  assert.equal(getFamilyStatusPageConfig().slug, before);
-});

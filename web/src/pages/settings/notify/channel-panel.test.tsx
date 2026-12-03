@@ -42,7 +42,7 @@ describe('通知渠道面板 · 上限与新增', () => {
     expect(screen.getByText(/已达到 10 个渠道上限/)).toBeInTheDocument();
   });
 
-  it('新增 Webhook 渠道展示类型字段、8 类事件与测试请求', async () => {
+  it('新增 Webhook 渠道展示类型字段、10 类事件与测试请求', async () => {
     const user = userEvent.setup();
     apiMocks.testNotificationDraft.mockResolvedValue({
       result: { ok: true, message: '测试通知已发送' },
@@ -61,7 +61,7 @@ describe('通知渠道面板 · 上限与新增', () => {
     expect(screen.getByTestId('field-channel-signing-secret')).toBeInTheDocument();
     expect(
       screen.getByTestId('field-channel-events').querySelectorAll('[role="checkbox"]'),
-    ).toHaveLength(8);
+    ).toHaveLength(10);
     expect(screen.getByTestId('notify-mcp-events-hint')).toHaveTextContent(
       '新增的「MCP 巡检失败」「MCP 工具变更」需手动勾选；新渠道默认全选。',
     );
@@ -140,7 +140,7 @@ describe('通知渠道面板 · 校验与编辑', () => {
     const checkboxes = screen
       .getByTestId('field-channel-events')
       .querySelectorAll('[role="checkbox"]');
-    expect(checkboxes).toHaveLength(8);
+    expect(checkboxes).toHaveLength(10);
     expect(screen.getByRole('checkbox', { name: '来源同步失败' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'TVBox 体检失败' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'MCP 巡检失败' })).not.toBeChecked();

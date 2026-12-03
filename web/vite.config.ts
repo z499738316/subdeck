@@ -25,7 +25,7 @@ export default defineConfig({
       },
       // 本地开发时公开链接（状态页/聚合订阅/MCP 等）由后端根路径提供；
       // 生产由 Nginx 反代，本地 Vite 需要显式转发，否则新窗口打开会 404。
-      '/status': { target: 'http://127.0.0.1:8787', changeOrigin: false },
+      '/status-page': { target: 'http://127.0.0.1:8787', changeOrigin: false },
       '/cc': { target: 'http://127.0.0.1:8787', changeOrigin: false },
       '/sub': { target: 'http://127.0.0.1:8787', changeOrigin: false },
       '/opml': { target: 'http://127.0.0.1:8787', changeOrigin: false },

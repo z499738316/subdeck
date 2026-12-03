@@ -4,7 +4,7 @@ import { checksApi } from './api/checks';
 import { logsApi } from './api/logs';
 import { mcpApi } from './api/mcp';
 import { resourcesApi } from './api/resources';
-import { servicesApi } from './api/services';
+import { monitorApi } from './api/monitor';
 import { settingsApi } from './api/settings';
 
 export { setUnauthorizedHandler } from './api/client';
@@ -16,7 +16,7 @@ export const api = {
   ...aggregatesApi,
   ...settingsApi,
   ...mcpApi,
-  ...servicesApi,
+  ...monitorApi,
   ...logsApi,
 };
 

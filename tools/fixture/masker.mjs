@@ -17,6 +17,12 @@ import {
 } from './mask-notifications-logs.mjs';
 import { maskFamilyService, maskFamilyServiceCheck } from './mask-family.mjs';
 import {
+  maskHost,
+  maskHostSample,
+  maskServiceHeartbeat,
+  maskServiceMonitor,
+} from './mask-monitor.mjs';
+import {
   maskMcpAggregation,
   maskMcpAggregationServer,
   maskMcpAggregationTool,
@@ -75,6 +81,10 @@ export const MASKERS = {
   holiday_fetch_state: maskHolidayFetchState,
   family_services: maskFamilyService,
   family_service_checks: maskFamilyServiceCheck,
+  hosts: maskHost,
+  host_samples: maskHostSample,
+  service_monitors: maskServiceMonitor,
+  service_heartbeats: maskServiceHeartbeat,
   access_logs: maskAccessLog,
   audit_logs: maskAuditLog,
   mcp_servers: maskMcpServer,

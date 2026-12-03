@@ -162,40 +162,6 @@ test('资源版本列表/diff/恢复：不包含公开路径/访问密钥', asyn
   assert.equal(await readToken(created.id), null);
 });
 
-test('客户端指南：资源 available=false、无路径/token，复制资源 400', async () => {
-  const rules = await createRulesResource('指南资源', 'guide-resource', {
-    accessToken: SECRET_ONE,
-  });
-  const raw = await createResource({
-    name: '指南 raw 资源',
-    kind: 'raw',
-    content: 'guide raw\n',
-    accessToken: SECRET_TWO,
-  });
-  for (const [resource, label] of [
-    [rules, 'rules'],
-    [raw, 'raw'],
-  ]) {
-    const guide = await instance.request(`/api/clients/guide?type=resource&id=${resource.id}`);
-    assert.equal(guide.status, 200, guide.text);
-    assert.equal(guide.body.guide.available, false, label);
-    assert.equal(guide.body.guide.publicPath, '', label);
-    assert.equal(guide.body.guide.maskedUrl, '', label);
-    assert.equal(guide.body.guide.snippetMasked, '', label);
-    assert.equal(guide.body.guide.hasAccessToken, false, label);
-    assert.match(guide.body.guide.notice, /资源不直接发布/, label);
-    assertNoSecretText(guide.text, `资源指南 ${label}`);
-
-    const copy = await instance.request('/api/clients/guide/copy', {
-      method: 'POST',
-      body: { type: 'resource', id: resource.id, kind: 'link' },
-    });
-    assert.equal(copy.status, 400, `${label}: ${copy.text}`);
-    assert.equal(copy.body.error.message, '资源不直接发布，请在聚合中创建。', label);
-    assertNoSecretText(copy.text, `资源复制 ${label}`);
-  }
-});
-
 test('AI list_resources：不返回资源公开路径/token', async () => {
   const resource = await createRulesResource('AI 工具资源', 'ai-tool-resource', {
     accessToken: SECRET_ONE,

@@ -230,7 +230,6 @@ for (const viewport of VIEWPORTS) {
 const OTHER_PAGES: Array<{ name: string; hash: () => string; plain?: boolean }> = [
   { name: '聚合列表', hash: () => '#/aggregates' },
   { name: 'AI 聚合概览', hash: () => '#/aggregates?kind=ai' },
-  { name: '服务', hash: () => '#/services/family' },
   { name: '日志流量', hash: () => '#/logs?tab=traffic' },
   { name: 'MCP 聚合详情', hash: () => `#/aggregates/mcp/${fixtures.mcp.aggregationId}` },
   { name: '设置-关于', hash: () => '#/settings?section=about', plain: true },

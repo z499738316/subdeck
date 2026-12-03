@@ -493,7 +493,7 @@ function extractSql(source) {
   return sql;
 }
 
-test('AC-01：8 根 ≤100 行，顶层语句仅 import / re-export / export const 字面量', () => {
+test('AC-01：7 根 ≤100 行，顶层语句仅 import / re-export / export const 字面量', () => {
   for (const rel of FACADE_FILES) {
     const source = read(rel);
     assert.ok(lineCount(source) <= 100, `${rel} ${lineCount(source)} 行 > 100`);
@@ -529,7 +529,7 @@ test('AC-01：8 根 ≤100 行，顶层语句仅 import / re-export / export con
     );
   }
   const rootFiles = fs.readdirSync(path.join(ROOT, 'src')).filter((name) => name.endsWith('.js'));
-  assert.equal(rootFiles.length, 30, 'src/*.js 根文件数');
+  assert.equal(rootFiles.length, 29, 'src/*.js 根文件数');
 });
 
 test('AC-02：8 根导出面与 base 21104a1 完全一致（234 项，含 __test 键集）', async () => {
@@ -584,8 +584,8 @@ test('AC-02：8 根导出面与 base 21104a1 完全一致（234 项，含 __test
   }
 });
 
-test('AC-07：PRIVATE_DIRS 69 条，4 个新 core 与 22 个移交 owner 正确', () => {
-  assert.equal(PRIVATE_DIRS.length, 69);
+test('AC-07：PRIVATE_DIRS 65 条，4 个新 core 与 18 个移交 owner 正确', () => {
+  assert.equal(PRIVATE_DIRS.length, 65);
   const byDir = new Map(PRIVATE_DIRS.map((item) => [item.dir, item.owner]));
   for (const [dir, owner] of NEW_CORE_DIRS) {
     assert.equal(byDir.get(dir), owner, `${dir} owner`);

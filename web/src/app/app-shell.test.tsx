@@ -197,7 +197,7 @@ describe('AppShell 侧栏与顶栏', () => {
       '运行',
       '系统',
     ]);
-    for (const key of ['resources', 'aggregates', 'ai', 'services', 'logs', 'settings']) {
+    for (const key of ['resources', 'aggregates', 'ai', 'monitor', 'logs', 'settings']) {
       expect(within(sidebar).getByTestId(`sidebar-${key}`), key).toBeInTheDocument();
     }
     expect(within(sidebar).getByText(`v${MOCK_VERSION}`)).toBeInTheDocument();

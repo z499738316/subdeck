@@ -2,8 +2,8 @@
  * S6-6b-3 根门面/归属静态断言（AC-01/02/03/04/05/07/08）。
  *
  * - 8 个根文件 ≤100 行且顶层语句仅 import / re-export / export const 字面量；
- * - 导出名称/typeof/arity/常量值与 base 1bef0c1 冻结表一致（140 项，逐根对账）；
- * - 14 处 .prepare SQL 归一化文本与 base 逐字一致，根门面与 p2cd 三域 0 SQL；
+ * - 导出名称/typeof/arity/常量值与 base 1bef0c1 冻结表一致（95 项，逐根对账）；
+ * - .prepare SQL 归一化文本与 base 逐字一致，根门面与 p2cd 三域 0 SQL；
  * - family 三处 db.exec 事务与 holiday 多语句清缓存的文本/次数不变；
  * - PRIVATE_DIRS 69 条：5 个新目录 owner 根门面、7 个既有目录 owner 移交桥接；
  * - 新目录只被 owner 与目录内部引用；core 不反向 import 本域根门面；桥接仅转发；
@@ -29,7 +29,6 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
 const FACADE_FILES = [
-  'src/family.js',
   'src/holiday-fetch.js',
   'src/app.js',
   'src/profile.js',
@@ -41,55 +40,6 @@ const FACADE_FILES = [
 
 // base 1bef0c1 导出面冻结（名称 → 值 / 'fn:arity' / { arr } / { obj } / { json }）。
 const BASE_EXPORTS = {
-  family: {
-    FAMILY_CHECK_ALL_COOLDOWN_MS: 60000,
-    FAMILY_CHECK_CONCURRENCY: 5,
-    FAMILY_CHECK_MAX_BYTES: 65536,
-    FAMILY_CHECK_MAX_REDIRECTS: 3,
-    FAMILY_CHECK_TIMEOUT_MS: 5000,
-    FAMILY_GROUP_MAX: 40,
-    FAMILY_HISTORY_DAYS: 30,
-    FAMILY_HISTORY_LIMIT: 100,
-    FAMILY_INTERVAL_DEFAULT: 300,
-    FAMILY_INTERVAL_MAX: 3600,
-    FAMILY_INTERVAL_MIN: 60,
-    FAMILY_NAME_MAX: 60,
-    FAMILY_STATUSES: { arr: ['online', 'auth', 'error', 'offline', 'unknown'] },
-    FAMILY_STATUS_LABELS: {
-      obj: { online: '在线', auth: '需登录', error: '异常', offline: '离线', unknown: '未检查' },
-    },
-    FAMILY_URL_MAX: 1000,
-    STATUS_PAGE_DEFAULT_SLUG: 'status',
-    checkAllFamilyServices: 'fn:0',
-    checkFamilyService: 'fn:1',
-    clearFamilyStatusPageToken: 'fn:0',
-    createFamilyService: 'fn:1',
-    deleteFamilyService: 'fn:1',
-    familyMetadataHostname: 'fn:1',
-    familyStatusPageData: 'fn:0',
-    getFamilyService: 'fn:1',
-    getFamilyServiceRow: 'fn:1',
-    getFamilyServiceWithUrl: 'fn:1',
-    getFamilyStatusPageConfig: 'fn:0',
-    getFamilyStatusPageLink: 'fn:0',
-    getPublicFamilyStatusPage: 'fn:2',
-    isFamilyProbeEnabled: 'fn:0',
-    listFamilyChecks: 'fn:1',
-    listFamilyServices: 'fn:0',
-    normalizeFamilyServiceInput: 'fn:1',
-    probeFamilyUrl: 'fn:1',
-    recordFamilyCheck: 'fn:2',
-    renderFamilyStatusPageHtml: 'fn:0',
-    resetFamilyCheckAllLimitForTest: 'fn:0',
-    runDueFamilyChecks: 'fn:0',
-    serializeFamilyService: 'fn:1',
-    setFamilyProbeEnabled: 'fn:1',
-    startFamilyChecks: 'fn:0',
-    stopFamilyChecks: 'fn:0',
-    updateFamilyService: 'fn:2',
-    updateFamilyStatusPage: 'fn:0',
-    validateFamilyStatusPageToken: 'fn:2',
-  },
   'holiday-fetch': {
     HOLIDAY_BACKUP_HOST: 'timor.tech',
     HOLIDAY_BACKUP_SOURCE: 'timor',
@@ -220,11 +170,10 @@ const BASE_EXPORTS = {
     HttpError: 'fn:2',
   },
 };
-const BASE_EXPORT_TOTAL = 140;
+const BASE_EXPORT_TOTAL = 95;
 
-// PRIVATE_DIRS 目标（64→69）。
+// PRIVATE_DIRS 目标（65 条；家庭服务下线移除 4 条）。
 const NEW_PRIVATE_DIRS = {
-  'src/modules/family/core/': 'src/family.js',
   'src/modules/holidays/core/': 'src/holiday-fetch.js',
   'src/modules/profile/core/': 'src/profile.js',
   'src/modules/legado/core/': 'src/legado.js',
@@ -233,9 +182,6 @@ const NEW_PRIVATE_DIRS = {
 
 // 7 条 owner 移交：既有私有目录 → 本域桥接。
 const TRANSFERRED_PRIVATE_DIRS = {
-  'src/modules/family/normalize/': 'src/modules/family/core/shared-deps.js',
-  'src/modules/family/probe/': 'src/modules/family/core/shared-deps.js',
-  'src/modules/family/render/': 'src/modules/family/core/shared-deps.js',
   'src/modules/holidays/parse/': 'src/modules/holidays/core/shared-deps.js',
   'src/modules/holidays/fetch/': 'src/modules/holidays/core/shared-deps.js',
   'src/modules/holidays/window/': 'src/modules/holidays/core/shared-deps.js',
@@ -243,13 +189,11 @@ const TRANSFERRED_PRIVATE_DIRS = {
 };
 
 const BRIDGE_FILES = [
-  'src/modules/family/core/shared-deps.js',
   'src/modules/holidays/core/shared-deps.js',
   'src/modules/legado/core/shared-deps.js',
 ];
 
 const BATCH_DIRS = [
-  'src/modules/family/core/',
   'src/modules/holidays/core/',
   'src/modules/profile/core/',
   'src/modules/legado/core/',
@@ -265,7 +209,6 @@ const BATCH_FILES = [
 ];
 
 const FACADE_FOR_DIR = [
-  ['src/family.js', 'src/modules/family/core/'],
   ['src/holiday-fetch.js', 'src/modules/holidays/core/'],
   ['src/profile.js', 'src/modules/profile/core/'],
   ['src/legado.js', 'src/modules/legado/core/'],
@@ -277,23 +220,6 @@ const FACADE_FOR_DIR = [
 const P2CD_DIRS = ['src/modules/resources', 'src/modules/aggregates', 'src/modules/subscriptions'];
 
 const BASE_SQL_BY_FILE = {
-  'src/modules/family/core/crud.js': [
-    'SELECT family_services.*, c.status AS last_status, c.elapsed_ms AS last_elapsed_ms, c.error_code AS last_error_code, c.checked_at AS last_checked_at FROM family_services LEFT JOIN family_service_checks c ON c.id = ${latestCheckSubquery()} ORDER BY family_services.group_name COLLATE NOCASE, family_services.name COLLATE NOCASE, family_services.id ASC',
-    'SELECT * FROM family_services WHERE id = ?',
-    'INSERT INTO family_services (name, group_name, url_cipher, url_host, allow_private, enabled, interval_seconds, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    'UPDATE family_services SET name = ?, group_name = ?, url_cipher = ?, url_host = ?, allow_private = ?, enabled = ?, interval_seconds = ?, updated_at = ? WHERE id = ?',
-    'DELETE FROM family_services WHERE id = ?',
-    'DELETE FROM family_service_checks WHERE service_id = ? AND id NOT IN ( SELECT id FROM family_service_checks WHERE service_id = ? ORDER BY checked_at DESC, id DESC LIMIT ${FAMILY_HISTORY_LIMIT} )',
-    'DELETE FROM family_service_checks WHERE service_id = ? AND checked_at < ?',
-    'INSERT INTO family_service_checks (service_id, status, http_status, elapsed_ms, error_code, checked_at) VALUES (?, ?, ?, ?, ?, ?)',
-    'SELECT status, http_status, elapsed_ms, error_code, checked_at FROM family_service_checks WHERE service_id = ? AND checked_at >= ? ORDER BY checked_at DESC, id DESC LIMIT ?',
-  ],
-  'src/modules/family/core/checks.js': [
-    'SELECT * FROM family_services WHERE enabled = 1 ORDER BY id ASC',
-    'SELECT * FROM family_services WHERE enabled = 1 ORDER BY id ASC',
-    'SELECT checked_at FROM family_service_checks WHERE service_id = ? ORDER BY checked_at DESC, id DESC LIMIT 1',
-  ],
-  'src/modules/family/core/status-page.js': ['SELECT 1 AS present FROM settings WHERE key = ?'],
   'src/modules/holidays/core/index.js': ['SELECT COUNT(*) AS count FROM holiday_cache'],
 };
 
@@ -404,7 +330,7 @@ function externalImporters(dir) {
   return [...importers].sort();
 }
 
-test('AC-01：8 根 ≤100 行，顶层语句仅 import / re-export / export const 字面量', () => {
+test('AC-01：7 根 ≤100 行，顶层语句仅 import / re-export / export const 字面量', () => {
   for (const rel of FACADE_FILES) {
     const source = read(rel);
     assert.ok(lineCount(source) <= 100, rel + ' ' + lineCount(source) + ' 行 > 100');
@@ -440,10 +366,10 @@ test('AC-01：8 根 ≤100 行，顶层语句仅 import / re-export / export con
     );
   }
   const rootFiles = fs.readdirSync(path.join(ROOT, 'src')).filter((name) => name.endsWith('.js'));
-  assert.equal(rootFiles.length, 30, 'src/*.js 根文件数');
+  assert.equal(rootFiles.length, 29, 'src/*.js 根文件数');
 });
 
-test('AC-02：8 根导出面与 base 1bef0c1 完全一致（140 项，含 __holidayFetchTest）', async () => {
+test('AC-02：7 根导出面与 base 1bef0c1 完全一致（95 项，含 __holidayFetchTest）', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-s66b3-facade-'));
   const previousDataDir = process.env.DATA_DIR;
   const previousScheduler = process.env.SUB_DECK_HOLIDAY_SCHEDULER;
@@ -469,12 +395,12 @@ test('AC-02：8 根导出面与 base 1bef0c1 完全一致（140 项，含 __holi
   }
 });
 
-test('AC-04：14 处 SQL 归属与归一化文本与 base 逐字一致；根门面与 p2cd 三域 0 SQL', () => {
+test('AC-04：SQL 归属与归一化文本与 base 逐字一致；根门面与 p2cd 三域 0 SQL', () => {
   const found = {};
   for (const rel of Object.keys(BASE_SQL_BY_FILE)) found[rel] = extractSql(read(rel)).prepare;
   assert.deepEqual(found, BASE_SQL_BY_FILE, 'SQL 文本/顺序/归属');
   const total = Object.values(found).reduce((sum, list) => sum + list.length, 0);
-  assert.equal(total, 14, 'SQL 总数');
+  assert.equal(total, 1, 'SQL 总数');
   for (const rel of FACADE_FILES) {
     assert.doesNotMatch(read(rel), /\.prepare\(/, rel + ' 不得含 SQL');
   }
@@ -485,9 +411,7 @@ test('AC-04：14 处 SQL 归属与归一化文本与 base 逐字一致；根门�
   }
 });
 
-test('AC-04：family 事务与 holiday 多语句 db.exec 文本/次数不变', () => {
-  const family = extractSql(read('src/modules/family/core/status-page.js')).exec;
-  assert.deepEqual(family, ['BEGIN IMMEDIATE', 'COMMIT', 'ROLLBACK'], 'family 事务边界');
+test('AC-04：holiday 多语句 db.exec 文本/次数不变', () => {
   const holiday = extractSql(read('src/modules/holidays/core/index.js')).exec;
   assert.deepEqual(
     holiday,
@@ -497,8 +421,8 @@ test('AC-04：family 事务与 holiday 多语句 db.exec 文本/次数不变', (
   for (const rel of FACADE_FILES) assert.doesNotMatch(read(rel), /db\.exec\(/, rel);
 });
 
-test('AC-07：PRIVATE_DIRS 69 条，5 个新目录与 7 个移交 owner 正确', () => {
-  assert.equal(PRIVATE_DIRS.length, 69);
+test('AC-07：PRIVATE_DIRS 65 条，4 个新目录与 4 个移交 owner 正确', () => {
+  assert.equal(PRIVATE_DIRS.length, 65);
   const byDir = new Map(PRIVATE_DIRS.map((item) => [item.dir, item.owner]));
   for (const [dir, owner] of [
     ...Object.entries(NEW_PRIVATE_DIRS),
@@ -532,7 +456,6 @@ test('AC-07：PRIVATE_DIRS 69 条，5 个新目录与 7 个移交 owner 正确',
 
 test('AC-03/07：新目录只被 owner 与目录内部引用；core 不反向 import 本域根门面', () => {
   for (const [owner, dir] of [
-    ['src/family.js', 'src/modules/family/core/'],
     ['src/holiday-fetch.js', 'src/modules/holidays/core/'],
     ['src/profile.js', 'src/modules/profile/core/'],
     ['src/legado.js', 'src/modules/legado/core/'],
@@ -569,7 +492,7 @@ test('AC-03/07：既有私有目录只被对应桥接引用；桥接只做 impor
     }
     nodesByFile.set(rel, ast.body.length);
   }
-  assert.equal(nodesByFile.size, 4);
+  assert.equal(nodesByFile.size, 3);
 });
 
 test('AC-05：本批新建/修改目录函数 ≤60；新测试文件函数 ≤60', () => {

@@ -29,8 +29,9 @@ import { createNotificationsHandlers } from '../modules/notifications/handlers.j
 import { createSubscriptionChecksHandlers } from '../modules/subscription-checks/handlers.js';
 import { createBookSourceChecksHandlers } from '../modules/book-source-checks/handlers.js';
 import { createTvboxChecksHandlers } from '../modules/tvbox-checks/handlers.js';
-import { createClientsHandlers } from '../modules/clients/handlers.js';
-import { createFamilyHandlers } from '../modules/family/handlers.js';
+import { createHostsHandlers } from '../modules/monitor-hosts/handlers.js';
+import { createMonitorHandlers } from '../modules/monitor-services/handlers.js';
+import { createMonitorStatusPageHandler } from '../modules/monitor-services/public-status-page.js';
 import { createSettingsHandlers } from '../modules/settings/handlers.js';
 import { createMcpHandlers } from '../modules/mcp/handlers.js';
 import { createResourcesHandlers } from '../modules/resources/handlers.js';
@@ -98,8 +99,8 @@ function createDomainHandlers(handlerDeps) {
   const subscriptionCheckHandlers = createSubscriptionChecksHandlers(handlerDeps);
   const bookSourceCheckHandlers = createBookSourceChecksHandlers(handlerDeps);
   const tvboxCheckHandlers = createTvboxChecksHandlers(handlerDeps);
-  const clientHandlers = createClientsHandlers(handlerDeps);
-  const familyHandlers = createFamilyHandlers(handlerDeps);
+  const hostsHandlers = createHostsHandlers(handlerDeps);
+  const monitorHandlers = createMonitorHandlers(handlerDeps);
   const settingsHandlers = createSettingsHandlers(handlerDeps);
   const resourcesHandlers = createResourcesHandlers(handlerDeps);
   const aggregatesHandlers = createAggregatesHandlers(handlerDeps);
@@ -114,8 +115,8 @@ function createDomainHandlers(handlerDeps) {
     subscriptionCheckHandlers,
     bookSourceCheckHandlers,
     tvboxCheckHandlers,
-    clientHandlers,
-    familyHandlers,
+    hostsHandlers,
+    monitorHandlers,
     settingsHandlers,
     resourcesHandlers,
     aggregatesHandlers,
@@ -162,10 +163,12 @@ export function createApp() {
   const domainHandlers = createDomainHandlers(handlerDeps);
   const apiRoutes = createApiRoutes(buildRouteBag(domainHandlers));
   const handleApi = createApiHandler({ apiRoutes, getAuth, sendError });
+  const monitorStatusPage = createMonitorStatusPageHandler({ sendText, sendJson });
   const handleRequest = createRequestHandler({
     handleApi,
     handleAiGateway,
     handleMcpEndpoint,
+    monitorStatusPage,
     subscriptionsPublicRoutes: domainHandlers.subscriptionsPublicRoutes,
   });
 

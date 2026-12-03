@@ -1,4 +1,4 @@
-// 公开端点测试夹具：通过管理 API 在临时实例内创建确定性的资源/聚合/状态页。
+// 公开端点测试夹具：通过管理 API 在临时实例内创建确定性的资源/聚合；家庭状态页已下线。
 // 只使用合成内容，不含真实订阅地址、书源或密钥；Sub-Store 数据由本机桩引擎提供。
 import assert from 'node:assert/strict';
 
@@ -26,13 +26,7 @@ async function seedSettings(instance) {
     body: { publicBaseUrl: PUBLIC_BASE },
   });
   assert.equal(settings.status, 200, settings.text);
-  const statusPage = await instance.request('/api/family/status-page', {
-    method: 'PUT',
-    body: { enabled: true, slug: 'family' },
-  });
-  assert.equal(statusPage.status, 200, statusPage.text);
-  assert.ok(statusPage.body.token);
-  return statusPage.body.token;
+  return '';
 }
 
 async function seedRuleResources(instance) {

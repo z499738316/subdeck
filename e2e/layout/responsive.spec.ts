@@ -95,7 +95,7 @@ const pageGroups = [
   { name: 'MCP', route: '#/mcp', testId: 'page-mcp' },
   { name: '日志', route: '#/logs?tab=access', testId: 'page-logs' },
   { name: '设置', route: '#/settings', testId: 'page-settings' },
-  { name: '接入', route: '#/services/family', testId: 'page-services' },
+  { name: '监控', route: '#/monitor/hosts', testId: 'page-monitor' },
 ] as const;
 
 async function seedAccessLog(): Promise<void> {

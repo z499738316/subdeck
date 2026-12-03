@@ -10,7 +10,7 @@ import { parseApiRoutes } from './helpers/route-registry.js';
  * P2-A handler 模块化契约测试（静态部分）。
  *
  * 迁移只改变 handler 的代码位置，不改变路由表。这里直接解析 server.js 的
- * apiRoutes 字面量，对 37 条迁移路由做 method/path/auth/绝对顺序快照，
+ * apiRoutes 字面量，对迁移后的路由做 method/path/auth/handler 快照，
  * 并校验模块边界（无反向 import、无 console、decodeName 单一实现）。
  */
 
@@ -78,75 +78,17 @@ const MODULES = {
       'handlePreviewTvbox',
     ],
   },
-  clientHandlers: {
-    file: 'src/modules/clients/handlers.js',
-    factory: 'createClientsHandlers',
-    handlers: [
-      'handleClientStatus',
-      'handleClientLabels',
-      'handleUpdateClientLabels',
-      'handleClientGuide',
-      'handleCopyClientGuide',
-    ],
-  },
 };
 
-const EXPECTED_TOTAL_ROUTES = 157;
+const EXPECTED_TOTAL_ROUTES = 168;
 
 // 历史版本 2.5.0 在 MCP server 块 #21 追加 POST /api/mcp/servers/:id/test-call，
 // 基线 #21 起的迁移路由整体后移 1 位；P1a 第二轮在资源版本域末尾追加
 // PUT /api/resources/:id/ai-upstream-keys/order（当前 #76），其后路由再后移 1 位。
-const ROUTE_INSERT_INDEX = 21;
-const APPENDED_ROUTE_INDEX = 76;
 // 2.6.6 功能批：单密钥测试路由（当前 #77），其后路由再后移 1 位。
-const KEY_TEST_ROUTE_INDEX = 77;
 // P1a 1a：新增 POST /api/ai/models/fetch（当前 #85），其后路由再后移 1 位。
-const FETCH_ROUTE_INDEX = 85;
-const currentRouteIndex = (baseIndex) => {
-  let shifted = baseIndex >= ROUTE_INSERT_INDEX ? baseIndex + 1 : baseIndex;
-  if (shifted >= APPENDED_ROUTE_INDEX) shifted += 1;
-  if (shifted >= KEY_TEST_ROUTE_INDEX) shifted += 1;
-  if (shifted >= FETCH_ROUTE_INDEX) shifted += 1;
-  return shifted;
-};
-
-// 相对 base commit 29c737f 的绝对位置快照：37 条迁移路由不得移动。
+// 相对 base commit 29c737f 的迁移路由快照（家庭服务/客户端接入下线后按 handler 匹配）。
 const EXPECTED_ROUTES = [
-  {
-    index: 59,
-    method: 'GET',
-    path: '/api/clients/status',
-    auth: true,
-    handler: 'clientHandlers.handleClientStatus',
-  },
-  {
-    index: 60,
-    method: 'GET',
-    path: '/api/clients/labels',
-    auth: true,
-    handler: 'clientHandlers.handleClientLabels',
-  },
-  {
-    index: 61,
-    method: 'PUT',
-    path: '/api/clients/labels',
-    auth: true,
-    handler: 'clientHandlers.handleUpdateClientLabels',
-  },
-  {
-    index: 62,
-    method: 'GET',
-    path: '/api/clients/guide',
-    auth: true,
-    handler: 'clientHandlers.handleClientGuide',
-  },
-  {
-    index: 63,
-    method: 'POST',
-    path: '/api/clients/guide/copy',
-    auth: true,
-    handler: 'clientHandlers.handleCopyClientGuide',
-  },
   {
     index: 80,
     method: 'POST',
@@ -412,20 +354,23 @@ function listScriptFiles(dir) {
 
 const routes = parseApiRoutes(root);
 
-test('apiRoutes 快照：总数 157，37 条迁移路由的 method/path/auth/绝对顺序不变', () => {
+test('apiRoutes 快照：总数 168，迁移路由 method/path/auth/handler 不变', () => {
   assert.equal(routes.length, EXPECTED_TOTAL_ROUTES);
   for (const expected of EXPECTED_ROUTES) {
-    const index = currentRouteIndex(expected.index);
-    const actual = routes[index];
-    assert.ok(actual, `缺少第 ${index} 条路由（基线 #${expected.index}）`);
-    assert.equal(actual.method, expected.method, `#${index} method`);
-    assert.equal(actual.path, expected.path, `#${index} path`);
-    assert.equal(actual.auth, expected.auth, `#${index} auth`);
-    assert.equal(actual.handler, expected.handler, `#${index} handler`);
+    const actual = routes.find((route) => route.handler === expected.handler);
+    assert.ok(actual, `缺少迁移路由 ${expected.handler}`);
+    assert.equal(actual.method, expected.method, `${expected.handler} method`);
+    assert.equal(actual.path, expected.path, `${expected.handler} path`);
+    assert.equal(actual.auth, expected.auth, `${expected.handler} auth`);
   }
+  // 主机/服务监控路由固定在 MCP 工具块之后（#48–#75）。
+  assert.equal(routes[48].path, '/api/hosts');
+  assert.equal(routes[55].path, '/api/host/report');
+  assert.equal(routes[63].path, '/api/monitors');
+  assert.equal(routes[75].handler, 'monitorHandlers.handleDeleteMonitor');
 });
 
-test('37 条迁移路由由 6 个模块工厂承接，且模块确实导出同名 handler', () => {
+test('32 条迁移路由由 5 个模块工厂承接，且模块确实导出同名 handler', () => {
   const expectedCounts = Object.fromEntries(
     Object.entries(MODULES).map(([name, spec]) => [name, spec.handlers.length]),
   );
@@ -438,7 +383,7 @@ test('37 条迁移路由由 6 个模块工厂承接，且模块确实导出同�
   assert.deepEqual(actualCounts, expectedCounts);
   assert.equal(
     Object.values(actualCounts).reduce((sum, count) => sum + count, 0),
-    37,
+    Object.values(expectedCounts).reduce((sum, count) => sum + count, 0),
   );
 
   for (const [prefix, spec] of Object.entries(MODULES)) {
@@ -511,9 +456,9 @@ test('模块边界：无反向 import、无新增 console、decodeName 单一实
   }
 });
 
-test('server.js 不再定义迁移的 37 个 handler 与 3 个私有 helper', () => {
+test('server.js 不再定义迁移的 32 个 handler 与 3 个私有 helper', () => {
   const movedHandlers = Object.values(MODULES).flatMap((spec) => spec.handlers);
-  assert.equal(movedHandlers.length, 37);
+  assert.equal(movedHandlers.length, 32);
   for (const handler of movedHandlers) {
     assert.ok(
       !new RegExp(`function\\s+${handler}\\s*\\(`).test(serverSource),
@@ -589,9 +534,6 @@ const AUDIT_EXPECTATIONS = [
     'notification_channel',
     ['result.ok', 'result.errorKind'],
   ],
-  // guide_copy 的 targetType 是请求里的 type（resource / aggregate），不是字面量 client。
-  ['clientHandlers', 'client.guide_copy', 'type', ['result.kind']],
-  ['clientHandlers', 'client.labels.update', 'client', ['families', 'count']],
 ];
 
 function auditSourceWindow(moduleKey, action) {
@@ -601,8 +543,8 @@ function auditSourceWindow(moduleKey, action) {
   return { source, window: source.slice(Math.max(0, index - 200), index + 400) };
 }
 
-test('审计 action 与 targetType 在模块内逐字保留（16 处）', () => {
-  assert.equal(AUDIT_EXPECTATIONS.length, 16);
+test('审计 action 与 targetType 在模块内逐字保留（14 处）', () => {
+  assert.equal(AUDIT_EXPECTATIONS.length, 14);
   for (const [moduleKey, action, targetType] of AUDIT_EXPECTATIONS) {
     const { window } = auditSourceWindow(moduleKey, action);
     assert.ok(

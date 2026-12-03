@@ -9,6 +9,27 @@ export { generateAccessToken, randomBase62 } from '../shared/token-format.js';
 const SECRET_FILE = path.join(DATA_DIR, 'secret.key');
 let cachedSecret = null;
 
+/**
+ * secret.key 是否已存在（不生成、不读取内容）。新模块在解密已有密文前必须先确认，
+ * 避免 getSecretKey 在缺失时静默生成新密钥，造成旧密文永久不可恢复。
+ */
+export function secretKeyExists() {
+  if (cachedSecret) return true;
+  try {
+    return fs.statSync(SECRET_FILE).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** 已有密文时要求密钥文件存在；缺失直接报可操作错误，不静默生成。 */
+export function assertSecretKeyAvailable() {
+  if (secretKeyExists()) return;
+  const error = new Error('本地密钥 secret.key 缺失，无法解密已保存的凭据；请恢复备份后重试');
+  error.code = 'SECRET_KEY_MISSING';
+  throw error;
+}
+
 /** 获取或生成用于加密敏感设置（AI Key）的本地密钥。 */
 export function getSecretKey() {
   if (cachedSecret) return cachedSecret;

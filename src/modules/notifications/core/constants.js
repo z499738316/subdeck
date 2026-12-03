@@ -11,6 +11,8 @@ export const NOTIFICATION_EVENTS = [
   'mcp_check_failed',
   'mcp_tools_changed',
   'ai_budget_alert',
+  'service_down',
+  'service_recovered',
 ];
 export const NOTIFICATION_MAX_CHANNELS = 10;
 export const LEGACY_TYPE_LABEL = '旧类型（已下线）';
@@ -32,6 +34,8 @@ export const EVENT_LABELS = {
   mcp_check_failed: 'MCP 巡检失败',
   mcp_tools_changed: 'MCP 工具变更',
   ai_budget_alert: 'AI 预算告警',
+  service_down: '服务离线',
+  service_recovered: '服务恢复',
   test: '测试',
 };
 

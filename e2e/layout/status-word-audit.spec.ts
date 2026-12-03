@@ -74,9 +74,9 @@ function aggregateRoutes(f: Fixtures): string[] {
 
 function runtimeRoutes(): string[] {
   return [
-    '#/services',
-    '#/services/family',
-    '#/services/clients',
+    '#/monitor',
+    '#/monitor/hosts',
+    '#/monitor/services',
     '#/logs?tab=access',
     '#/logs?tab=audit',
     '#/logs?tab=ai',

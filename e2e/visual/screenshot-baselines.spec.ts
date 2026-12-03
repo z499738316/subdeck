@@ -71,7 +71,7 @@ function visualGroup(group: string, fixture: string, options: GroupOptions) {
             group,
             theme,
             viewport,
-            route: route.startsWith('#/services') ? '#/services/family' : route,
+            route,
             fixture,
             browserVersion: version,
           },
@@ -225,16 +225,16 @@ for (const viewport of VIEWPORTS) {
 
 for (const viewport of VIEWPORTS) {
   for (const theme of THEMES) {
-    test(`G15 ${theme} ${viewport.width} 家庭/客户端`, async ({ page }) => {
+    test(`G15 ${theme} ${viewport.width} 监控`, async ({ page }) => {
       await page.setViewportSize(viewport);
       await page.addInitScript(themeInitScript(theme));
       await loginApi(page.request);
       for (const [route, name] of [
-        ['#/services/family', 'family'],
-        ['#/services/clients', 'clients'],
+        ['#/monitor/hosts', 'hosts'],
+        ['#/monitor/services', 'services'],
       ] as const) {
         await gotoHash(page, route);
-        await expect(page.getByTestId('page-services')).toBeVisible();
+        await expect(page.getByTestId('page-monitor')).toBeVisible();
         await captureShot(
           page,
           {
@@ -250,34 +250,6 @@ for (const viewport of VIEWPORTS) {
       }
     });
   }
-}
-
-for (const theme of THEMES) {
-  // 每个主题独立 test/上下文：同一 page 重复 goto 相同 hash 不会重建文档，
-  // 后加的 init script 不会执行，light 会误拍成深色。
-  test(`G15 接入向导 1440 ${theme}`, async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.addInitScript(themeInitScript(theme));
-    await loginApi(page.request);
-    await gotoHash(page, '#/aggregates');
-    await expect(page.getByTestId('page-aggregates')).toBeVisible();
-    // 独立上下文 + init script 必须让首屏即为目标主题；light 若被拍成深色会在此失败。
-    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-    await page.getByRole('button', { name: '接入' }).first().click();
-    await expect(page.getByTestId('dialog-access-wizard')).toBeVisible();
-    await captureShot(
-      page,
-      {
-        group: 'G15',
-        theme,
-        viewport: { width: 1440, height: 900 },
-        route: '#/aggregates',
-        fixture: '接入向导',
-        browserVersion: version,
-      },
-      `g15-wizard-${theme}-1440`,
-    );
-  });
 }
 
 for (const viewport of VIEWPORTS) {

@@ -31,7 +31,6 @@ export interface AggregateGridProps {
   onRetryMcp: () => void;
   onClearFilters: () => void;
   onEdit: (aggregate: Aggregate) => void;
-  onWizard: (aggregate: Aggregate) => void;
   onFormats: (aggregate: Aggregate) => void;
   onTvboxCheck: (aggregate: Aggregate) => void;
   onAiInfo: (aggregate: Aggregate) => void;
@@ -138,7 +137,6 @@ function GridCards({ props }: { props: AggregateGridProps }) {
               resourcesState={props.resourcesState}
               now={props.now}
               onEdit={props.onEdit}
-              onWizard={props.onWizard}
               onFormats={props.onFormats}
               onTvboxCheck={props.onTvboxCheck}
               onAiInfo={props.onAiInfo}

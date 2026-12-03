@@ -35,7 +35,8 @@
     "check:size:all": "node --no-warnings scripts/check-size.js --all",
     "gate:dev": "node --no-warnings scripts/gate-dev.mjs",
     "gate:test": "node --no-warnings scripts/gate-test.mjs",
-    "ui:check": "node --no-warnings scripts/ui-check.mjs"
+    "ui:check": "node --no-warnings scripts/ui-check.mjs",
+    "build:agent": "node --no-warnings scripts/build-agent.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",

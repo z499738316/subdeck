@@ -1,0 +1,135 @@
+import { VERSION } from '../../infra/config.js';
+import { HttpError } from '../../errors.js';
+import { HOST_TOKEN_PATTERN } from './token.js';
+
+/*
+ * 一条可粘贴的 POSIX sh 安装/卸载命令（同源 HTTPS 下载 + SHA-256 校验后才执行）。
+ *
+ * 安全约束（01 §7.4 / 威胁清单 E-04、E-05）：
+ * - 不使用字面 `curl | sh`：先下载 install.sh 与 SHA256SUMS 到 mktemp -d，校验通过才执行；
+ * - 校验优先 sha256sum，无 sha256sum 时用 openssl dgst -sha256；两者都没有则中止；
+ * - HTTPS 基地址的 curl 固定 --proto '=https' --proto-redir '=https'，不使用 -k/--insecure；
+ * - token 只通过标准输入交给安装脚本，不进入 argv；base/version 经单引号引用；
+ * - token 只出现在管理员主动复制的一次性命令文本里，不写入服务端日志/审计。
+ */
+
+const VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
+const BASE_PATTERN = /^https?:\/\/[^\s"'`<>\\?#]+$/;
+// eslint-disable-next-line no-control-regex -- 有意匹配 C0 控制字符与 DEL，按规则拒绝
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+const INSTALL_BASE_FORBIDDEN = /["'`<>\\\s]/;
+const INSTALL_BASE_PATH = /^[A-Za-z0-9._~%/@+-]*$/;
+
+/**
+ * 安装命令基地址：由管理员显式提交，服务端只做语法与 shell 安全校验，
+ * 不从请求 Host/X-Forwarded-* 推导。返回去掉末尾斜杠的规范值。
+ */
+export function normalizeInstallBase(raw) {
+  if (typeof raw !== 'string') throw new HttpError(400, '基地址不合法');
+  const text = raw.trim();
+  if (!text) throw new HttpError(400, '基地址不合法');
+  if (
+    CONTROL_CHAR_PATTERN.test(text) ||
+    INSTALL_BASE_FORBIDDEN.test(text) ||
+    text.includes('..') ||
+    /%2e/i.test(text) ||
+    text.includes('?') ||
+    text.includes('#')
+  ) {
+    throw new HttpError(400, '基地址包含非法字符');
+  }
+  let url;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new HttpError(400, '基地址不是合法 URL');
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new HttpError(400, '基地址只支持 http/https');
+  }
+  if (url.username || url.password) throw new HttpError(400, '基地址不能包含用户信息');
+  if (url.search || url.hash) throw new HttpError(400, '基地址不能包含查询参数或片段');
+  if (!url.hostname) throw new HttpError(400, '基地址缺少主机名');
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(url.pathname);
+  } catch {
+    throw new HttpError(400, '基地址路径不合法');
+  }
+  if (decodedPath.includes('..')) throw new HttpError(400, '基地址路径不合法');
+  // 路径前缀只允许 URL/部署前缀常见字符（单引号引用之外再加一层 shell 安全白名单）。
+  if (!INSTALL_BASE_PATH.test(url.pathname)) {
+    throw new HttpError(400, '基地址路径包含非法字符');
+  }
+  const pathname = url.pathname.replace(/\/+$/, '');
+  return `${url.protocol}//${url.host}${pathname}`;
+}
+
+const DOWNLOAD_HELPER = [
+  'dl(){',
+  'if command -v curl >/dev/null 2>&1; then curl -fsSL PROTOFLAGS"$1" -o "$2";',
+  'elif command -v wget >/dev/null 2>&1; then wget -q -O "$2" "$1";',
+  'elif command -v uclient-fetch >/dev/null 2>&1; then uclient-fetch -q -O "$2" "$1";',
+  "else echo '未找到 curl/wget/uclient-fetch，无法下载安装文件' >&2; return 1; fi; }",
+].join(' ');
+
+const VERIFY_SCRIPT = [
+  '{ if command -v sha256sum >/dev/null 2>&1; then',
+  "grep ' install.sh$' SHA256SUMS | sha256sum -c -;",
+  'elif command -v openssl >/dev/null 2>&1; then',
+  "h=$(grep ' install.sh$' SHA256SUMS | awk '{print $1}');",
+  '[ -n "$h" ] && [ "$(openssl dgst -sha256 -r install.sh | awk \'{print $1}\')" = "$h" ];',
+  "else echo '缺少 sha256sum 或 openssl，无法校验安装脚本，中止' >&2; false; fi; }",
+].join(' ');
+
+function assertSafeBase(base) {
+  if (typeof base !== 'string' || !BASE_PATTERN.test(base) || base.includes('..')) {
+    throw new HttpError(400, '基地址不合法');
+  }
+}
+
+function assertSafeVersion(version) {
+  if (typeof version !== 'string' || !VERSION_PATTERN.test(version)) {
+    throw new HttpError(500, '采集器版本号不合法');
+  }
+}
+
+function assertSafeToken(token) {
+  if (typeof token !== 'string' || !HOST_TOKEN_PATTERN.test(token)) {
+    throw new HttpError(500, '主机凭据不可用，请轮换后重试');
+  }
+}
+
+function commandPrefix(base, version) {
+  const protoFlags = base.startsWith('https://') ? "--proto '=https' --proto-redir '=https' " : '';
+  const installUrl = `${base}/api/host/agent/${version}/install.sh`;
+  const sumsUrl = `${base}/api/host/agent/${version}/SHA256SUMS`;
+  const helper = DOWNLOAD_HELPER.replace('PROTOFLAGS', protoFlags);
+  return (
+    `( d=$(mktemp -d) || exit 1; umask 077; trap 'rm -rf "$d"' EXIT INT TERM HUP; ` +
+    `${helper}; ` +
+    `dl '${installUrl}' "$d/install.sh" && ` +
+    `dl '${sumsUrl}' "$d/SHA256SUMS" && ` +
+    `cd "$d" && ${VERIFY_SCRIPT} && `
+  );
+}
+
+function finish(prefix, execution) {
+  return `${prefix}${execution})`;
+}
+
+export function buildInstallCommands({ base, token, version = VERSION }) {
+  assertSafeBase(base);
+  assertSafeVersion(version);
+  assertSafeToken(token);
+  const envPrefix = `SUBDECK_AGENT_BASE_URL='${base}' SUBDECK_AGENT_VERSION='${version}'`;
+  const prefix = commandPrefix(base, version);
+  const root = finish(prefix, `printf '%s' '${token}' | ${envPrefix} sh "$d/install.sh" `);
+  // sudo 形态同样经 stdin 传 token；sh -c 通过位置参数执行临时脚本（不要求 +x）。
+  const sudo = finish(
+    prefix,
+    `printf '%s' '${token}' | sudo env ${envPrefix} sh -c 'sh "$1"' sh "$d/install.sh" `,
+  );
+  const uninstall = finish(prefix, `${envPrefix} sh "$d/install.sh" --uninstall `);
+  return { root, sudo, uninstall, version };
+}

@@ -12,7 +12,6 @@ process.env.DATA_DIR = dataDir;
 
 const { createLogger } = await import('../src/infra/logger.js');
 const { db } = await import('../src/db.js');
-const { startFamilyChecks, stopFamilyChecks } = await import('../src/family.js');
 const { rpcInternalError } = await import('../src/mcp-gateway.js');
 const { createLogErrorAdapter } = await import('../src/app.js');
 const { createRequestHandler } = await import('../src/http/server.js');
@@ -23,7 +22,6 @@ const { createAiGatewayFailureReporter } =
   await import('../src/modules/ai-gateway/public/usage-context.js');
 
 test.after(() => {
-  stopFamilyChecks();
   try {
     db.close();
   } catch {
@@ -51,32 +49,6 @@ function assertRedacted(lines) {
   assert.ok(!text.includes(QUERY_TOKEN), '不得包含 query token');
   assert.ok(!text.includes('evil.s36b.example/p'), '不得包含假域名完整路径');
 }
-
-test('family 定时探测失败：error 级、module=family、只带去 URL 的错误摘要', async () => {
-  const { lines, logger } = sinkLogger();
-  const timer = startFamilyChecks({
-    tickMs: 5,
-    logger,
-    run: async () => {
-      throw new Error(`探测失败 ${FAKE_URL}`);
-    },
-  });
-  try {
-    for (let i = 0; i < 40 && lines.length === 0; i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-  } finally {
-    stopFamilyChecks();
-  }
-  assert.ok(timer);
-  const [record] = parse(lines);
-  assert.equal(record.level, 'error');
-  assert.equal(record.module, 'family');
-  assert.equal(record.message, '定时探测失败');
-  assert.deepEqual(Object.keys(record.context), ['error']);
-  assert.match(record.context.error, /\[url\]/);
-  assertRedacted(lines);
-});
 
 test('mcp-gateway 处理请求失败：返回 -32603，error 级、module=mcp-gateway、不含 URL/token', () => {
   const { lines, logger } = sinkLogger();

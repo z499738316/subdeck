@@ -22,6 +22,8 @@ export const NOTIFICATION_EVENTS = [
   'mcp_check_failed',
   'mcp_tools_changed',
   'ai_budget_alert',
+  'service_down',
+  'service_recovered',
 ] as const;
 export type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];
 
@@ -34,6 +36,8 @@ export const NOTIFICATION_EVENT_LABELS: Record<string, string> = {
   mcp_check_failed: 'MCP 巡检失败',
   mcp_tools_changed: 'MCP 工具变更',
   ai_budget_alert: 'AI 预算告警',
+  service_down: '服务离线',
+  service_recovered: '服务恢复',
 };
 
 export function isChannelType(value: string): value is ChannelType {

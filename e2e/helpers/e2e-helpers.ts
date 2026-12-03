@@ -81,10 +81,6 @@ export interface McpFixture {
   tokenId: number;
 }
 
-export interface FamilyFixture {
-  serviceId: number;
-}
-
 export interface ChannelFixture {
   channelId: number;
 }
@@ -104,7 +100,6 @@ export interface Fixtures {
   aggBookSource: AggregateFixture;
   aggProfile: AggregateFixture;
   mcp: McpFixture;
-  family: FamilyFixture;
   channel: ChannelFixture;
   secrets: string[];
 }
@@ -385,23 +380,7 @@ async function seedMcpMemberToken(
   return { memberId: member.server.id, tokenId: tokenPayload.item.id };
 }
 
-async function seedFamilyAndChannel(
-  request: APIRequestContext,
-  prefix: string,
-): Promise<{ family: FamilyFixture; channel: ChannelFixture }> {
-  const familyResponse = await request.post(`${BASE_PATH}/api/family/services`, {
-    data: {
-      name: `${prefix}家庭服务`,
-      group: prefix,
-      url: 'http://127.0.0.1:9/ok',
-      allowPrivate: true,
-      intervalSeconds: 300,
-      enabled: true,
-    },
-  });
-  await expectJsonStatus(familyResponse, 201);
-  const family = (await familyResponse.json()) as { service: { id: number } };
-
+async function seedChannel(request: APIRequestContext, prefix: string): Promise<ChannelFixture> {
   const channelResponse = await request.post(`${BASE_PATH}/api/notification-channels`, {
     data: {
       name: `${prefix}通知渠道`,
@@ -416,7 +395,7 @@ async function seedFamilyAndChannel(
   });
   await expectJsonStatus(channelResponse, 201);
   const channel = (await channelResponse.json()) as { channel: { id: number } };
-  return { family: { serviceId: family.service.id }, channel: { channelId: channel.channel.id } };
+  return { channelId: channel.channel.id };
 }
 
 export async function seedFixtures(
@@ -441,7 +420,7 @@ export async function seedFixtures(
     mcpBase.serverId,
     secrets,
   );
-  const contact = await seedFamilyAndChannel(request, prefix);
+  const contact = await seedChannel(request, prefix);
   return {
     prefix,
     ...resources,
@@ -450,7 +429,7 @@ export async function seedFixtures(
     ...aggsA,
     ...aggsB,
     mcp: { ...mcpBase, ...mcpExtra },
-    ...contact,
+    channel: contact,
     secrets,
   };
 }
@@ -469,7 +448,6 @@ export async function cleanupFixtures(
   };
 
   await remove('delete', `${BASE_PATH}/api/notification-channels/${fixtures.channel.channelId}`);
-  await remove('delete', `${BASE_PATH}/api/family/services/${fixtures.family.serviceId}`);
   await remove('delete', `${BASE_PATH}/api/mcp/tokens/${fixtures.mcp.tokenId}`);
   await remove(
     'delete',

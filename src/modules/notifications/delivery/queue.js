@@ -106,7 +106,15 @@ function enqueueChannelDelivery(deps, channel, payload, dedupeWindowMs, logger) 
  */
 export function dispatchEventWithDeps(
   deps,
-  { eventType, eventKey, objectName, title, message, minIntervalMinutes = 24 * 60 } = {},
+  {
+    eventType,
+    eventKey,
+    objectName,
+    title,
+    message,
+    minIntervalMinutes = 24 * 60,
+    dedupeWindowMs: dedupeWindowOverride,
+  } = {},
   { logger = notifyLogger } = {},
 ) {
   const { NOTIFICATION_EVENTS, clampText, listChannels, readEventState } = deps;
@@ -126,7 +134,10 @@ export function dispatchEventWithDeps(
       }
     }
 
-    const dedupeWindowMs = readNotificationDedupeMinutes() * 60_000;
+    const dedupeWindowMs =
+      Number.isFinite(dedupeWindowOverride) && dedupeWindowOverride >= 0
+        ? dedupeWindowOverride
+        : readNotificationDedupeMinutes() * 60_000;
     const channels = listChannels().filter(
       (channel) => channel.enabled && channel.events.includes(type),
     );

@@ -264,4 +264,119 @@ export const MAIN_SCHEMA_RUNTIME_SQL = `
   CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_audit_logs_action_created
     ON audit_logs(action, created_at DESC);
+
+  /*
+   * 监控页 · 主机管理（2.8.0）。主机 token 使用可逆密文保存，同时保存
+   * SHA-256 查找哈希与末 4 位提示；数据库不落明文 token。last_sample_json
+   * 保存最后一次被接受的上报快照（含 cpu_cores/virt/latency_ms/packet_loss_pct），
+   * 只进最后状态摘要，不进入 24 小时采样或曲线。
+   */
+  CREATE TABLE IF NOT EXISTS hosts (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    name              TEXT NOT NULL,
+    name_key          TEXT NOT NULL UNIQUE,
+    group_name        TEXT NOT NULL DEFAULT '',
+    token_cipher      TEXT NOT NULL,
+    token_hash        TEXT NOT NULL UNIQUE,
+    token_hint        TEXT NOT NULL DEFAULT '',
+    expires_at        TEXT,
+    tags              TEXT NOT NULL DEFAULT '[]',
+    last_seen_at      TEXT,
+    last_seen_ms      INTEGER NOT NULL DEFAULT 0,
+    last_ts           INTEGER NOT NULL DEFAULT 0,
+    last_sample_json  TEXT NOT NULL DEFAULT '',
+    last_agent_version TEXT NOT NULL DEFAULT '',
+    last_rotated_at   TEXT,
+    created_at        TEXT NOT NULL,
+    updated_at        TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_hosts_group ON hosts(group_name);
+
+  CREATE TABLE IF NOT EXISTS host_samples (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    host_id              INTEGER NOT NULL,
+    sampled_at           TEXT NOT NULL,
+    received_ms          INTEGER NOT NULL,
+    ts                   INTEGER NOT NULL,
+    cpu_pct              REAL NOT NULL,
+    mem_total_bytes      INTEGER NOT NULL,
+    mem_used_bytes       INTEGER NOT NULL,
+    disk_total_bytes     INTEGER NOT NULL,
+    disk_used_bytes      INTEGER NOT NULL,
+    net_rx_total_bytes   INTEGER NOT NULL,
+    net_tx_total_bytes   INTEGER NOT NULL,
+    load1                REAL NOT NULL,
+    load5                REAL NOT NULL,
+    load15               REAL NOT NULL,
+    uptime_seconds       INTEGER NOT NULL,
+    ip                   TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE CASCADE
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_host_samples_host_time
+    ON host_samples(host_id, received_ms DESC);
+  CREATE INDEX IF NOT EXISTS idx_host_samples_time
+    ON host_samples(received_ms);
+
+  /*
+   * 监控页 · 服务可用性监控（2.8.0）。目标整体加密保存；target_summary_cipher
+   * 也加密保存（TCP 摘要即完整目标），列表只解密摘要。心跳保留 30 天。
+   * last_notified_status/last_notified_at 用于 60 秒通知冷却与补发。
+   */
+  CREATE TABLE IF NOT EXISTS service_monitors (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    name                TEXT NOT NULL,
+    name_key            TEXT NOT NULL UNIQUE,
+    type                TEXT NOT NULL,
+    group_name          TEXT NOT NULL DEFAULT '',
+    target_cipher       TEXT NOT NULL,
+    target_summary_cipher TEXT NOT NULL,
+    method              TEXT NOT NULL DEFAULT 'GET',
+    expected_status     INTEGER NOT NULL DEFAULT 200,
+    interval_seconds    INTEGER NOT NULL DEFAULT 60,
+    timeout_seconds     INTEGER NOT NULL DEFAULT 10,
+    retries             INTEGER NOT NULL DEFAULT 0,
+    notify_enabled      INTEGER NOT NULL DEFAULT 1,
+    enabled             INTEGER NOT NULL DEFAULT 1,
+    status              TEXT NOT NULL DEFAULT 'pending',
+    last_checked_at     TEXT,
+    last_up_at          TEXT,
+    last_down_at        TEXT,
+    last_response_ms    INTEGER,
+    last_error_type     TEXT NOT NULL DEFAULT '',
+    last_http_status    INTEGER NOT NULL DEFAULT 0,
+    cert_expires_at     TEXT,
+    last_redirects      INTEGER NOT NULL DEFAULT 0,
+    last_attempts       INTEGER NOT NULL DEFAULT 0,
+    last_notified_status TEXT NOT NULL DEFAULT '',
+    last_notified_at    TEXT,
+    last_notify_result  TEXT NOT NULL DEFAULT '',
+    last_notify_detail  TEXT NOT NULL DEFAULT '',
+    target_version      INTEGER NOT NULL DEFAULT 1,
+    created_at          TEXT NOT NULL,
+    updated_at          TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_service_monitors_due
+    ON service_monitors(enabled, last_checked_at);
+
+  CREATE TABLE IF NOT EXISTS service_heartbeats (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    monitor_id        INTEGER NOT NULL,
+    status            TEXT NOT NULL,
+    checked_at        TEXT NOT NULL,
+    response_ms       INTEGER,
+    attempts          INTEGER NOT NULL DEFAULT 1,
+    error_type        TEXT NOT NULL DEFAULT '',
+    http_status       INTEGER NOT NULL DEFAULT 0,
+    cert_expires_at   TEXT,
+    redirects         INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (monitor_id) REFERENCES service_monitors(id) ON DELETE CASCADE
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_service_heartbeats_monitor_checked
+    ON service_heartbeats(monitor_id, checked_at DESC, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_service_heartbeats_checked
+    ON service_heartbeats(checked_at);
 `;

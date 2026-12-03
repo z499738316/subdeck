@@ -12,6 +12,6 @@ export const McpAggregationDetailPage = lazy(
   () => import('@/pages/mcp/mcp-aggregation-detail-page'),
 );
 export const LogsPage = lazy(() => import('@/pages/logs/logs-page'));
-export const ServicesPage = lazy(() => import('@/pages/services/services-page'));
+export const MonitorPage = lazy(() => import('@/pages/monitor/monitor-page'));
 export const AiAssistantPage = lazy(() => import('@/pages/ai/ai-assistant-page'));
 export const SettingsPage = lazy(() => import('@/pages/settings/settings-page'));

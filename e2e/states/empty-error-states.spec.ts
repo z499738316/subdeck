@@ -151,16 +151,6 @@ test('S09 设置错误态', async ({ page }) => {
   await shot(page, 'S09', '设置错误态', '#/settings', 's09-settings-error');
 });
 
-test('S10 状态页禁用态', async ({ page }) => {
-  await preparePage(page);
-  await gotoHash(page, '#/services/family');
-  await expect(page.getByTestId('page-services')).toBeVisible();
-  const disabled = page.getByTestId('state-disabled');
-  await expect(disabled).toBeVisible();
-  await expect(disabled).toContainText('启用并生成访问密钥');
-  await shot(page, 'S10', '状态页禁用态', '#/services/family', 's10-status-disabled');
-});
-
 test('S11 编辑器草稿态', async ({ page }) => {
   await preparePage(page);
   await gotoHash(page, `#/r/${fixtures.ruleProxy.id}`);

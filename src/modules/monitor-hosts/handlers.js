@@ -1,0 +1,289 @@
+import fs from 'node:fs';
+import { HttpError } from '../../errors.js';
+import { VERSION } from '../../infra/config.js';
+import { openAgentAsset } from './agent-assets.js';
+import { buildInstallCommands, normalizeInstallBase } from './install-command.js';
+import { processHostReport } from './report.js';
+import {
+  deleteHostRow,
+  findHostRowById,
+  insertHostRow,
+  listHostRows,
+  loadHostSeries,
+  rotateHostRow,
+  serializeHostTags,
+  toHostItem,
+  updateHostRow,
+} from './store.js';
+import { generateHostToken, protectHostToken, revealHostToken } from './token.js';
+import { normalizeHostCreate, normalizeHostUpdate } from './validation.js';
+
+/*
+ * 主机管理 handler 工厂（监控页 · 主机 tab）。
+ *
+ * 管理面全部 Cookie 会话（路由层 authRoute）；公开面只有上报端点与采集器产物下载。
+ * 本模块不读取请求 Host/X-Forwarded-*：安装命令基地址只来自管理员显式提交的 body。
+ * 审计只记录动作/字段名/到期标签摘要，完整 token 不进入审计、日志或列表响应。
+ * handler 拆成多个小工厂，避免单函数超出门禁（≤60 行）。
+ */
+
+const SECRET_STORAGE_MESSAGE = '主机凭据存储不可用，请检查本地密钥后重试';
+
+function round1(value) {
+  return Math.round(value * 10) / 10;
+}
+
+function requireHostRow(params) {
+  const id = Number(params?.[0]);
+  const row = findHostRowById(id);
+  if (!row) throw new HttpError(404, '主机不存在');
+  return row;
+}
+
+function auditHostEvent(req, audit, action, row, detail) {
+  audit(req, action, {
+    targetType: 'host',
+    targetId: row.id,
+    targetName: row.name,
+    detail,
+  });
+}
+
+/** 单台主机视图（创建/编辑响应复用列表口径）。 */
+function serializeHostRow(row, nowMs) {
+  const entry = loadHostSeries([row.id], nowMs).get(row.id);
+  return toHostItem(row, nowMs, entry);
+}
+
+/** 汇总只统计在线主机：平均 CPU/内存取整，总速率只累加可计算值。 */
+function summarizeHosts(hosts) {
+  const summary = {
+    total: hosts.length,
+    online: 0,
+    offline: 0,
+    pending: 0,
+    avgCpu: null,
+    avgMemory: null,
+    netUp: null,
+    netDown: null,
+  };
+  let cpuSum = 0;
+  let cpuCount = 0;
+  let memorySum = 0;
+  let memoryCount = 0;
+  let upSum = 0;
+  let upCount = 0;
+  let downSum = 0;
+  let downCount = 0;
+  for (const host of hosts) {
+    if (host.status === 'offline') summary.offline += 1;
+    else if (host.status === 'pending') summary.pending += 1;
+    else summary.online += 1;
+    if (host.status !== 'online') continue;
+    if (host.last) {
+      cpuSum += host.last.cpuPct;
+      cpuCount += 1;
+      if (host.last.memTotalBytes > 0) {
+        memorySum += (host.last.memUsedBytes / host.last.memTotalBytes) * 100;
+        memoryCount += 1;
+      }
+    }
+    if (host.rateUp !== null) {
+      upSum += host.rateUp;
+      upCount += 1;
+    }
+    if (host.rateDown !== null) {
+      downSum += host.rateDown;
+      downCount += 1;
+    }
+  }
+  summary.avgCpu = cpuCount ? Math.round(cpuSum / cpuCount) : null;
+  summary.avgMemory = memoryCount ? Math.round(memorySum / memoryCount) : null;
+  summary.netUp = upCount ? round1(upSum) : null;
+  summary.netDown = downCount ? round1(downSum) : null;
+  return summary;
+}
+
+function buildHostsResponse(nowMs = Date.now()) {
+  const rows = listHostRows();
+  const series = loadHostSeries(
+    rows.map((row) => row.id),
+    nowMs,
+  );
+  const hosts = rows.map((row) => toHostItem(row, nowMs, series.get(row.id)));
+  return { hosts, summary: summarizeHosts(hosts) };
+}
+
+function protectTokenOr503(token) {
+  try {
+    return protectHostToken(token);
+  } catch (error) {
+    if (error?.code === 'SECRET_KEY_MISSING') throw new HttpError(503, error.message);
+    throw new HttpError(503, SECRET_STORAGE_MESSAGE);
+  }
+}
+
+function revealTokenOr503(row) {
+  try {
+    return revealHostToken(row);
+  } catch (error) {
+    if (error?.code === 'SECRET_KEY_MISSING') throw new HttpError(503, error.message);
+    throw new HttpError(503, SECRET_STORAGE_MESSAGE);
+  }
+}
+
+function createHostQueryHandlers({ sendJson }) {
+  async function handleListHosts(req, res) {
+    sendJson(res, 200, buildHostsResponse(Date.now()));
+  }
+  return { handleListHosts };
+}
+
+function createHostCreateHandlers({ sendJson, readJson, audit }) {
+  async function handleCreateHost(req, res) {
+    const input = normalizeHostCreate(await readJson(req));
+    const tokenParts = protectTokenOr503(generateHostToken());
+    const created = insertHostRow({ ...input, tokenParts });
+    auditHostEvent(req, audit, 'host.create', created, {
+      group: created.group_name,
+      expiresAt: created.expires_at,
+      tags: serializeHostTags(created),
+    });
+    sendJson(res, 201, { host: serializeHostRow(created, Date.now()) });
+  }
+  return { handleCreateHost };
+}
+
+function createHostUpdateHandlers({ sendJson, readJson, audit }) {
+  async function handleUpdateHost(req, res, { params }) {
+    const row = requireHostRow(params);
+    const changes = normalizeHostUpdate(await readJson(req));
+    if (Object.keys(changes).length) updateHostRow(row.id, changes);
+    const updated = findHostRowById(row.id);
+    auditHostEvent(req, audit, 'host.update', updated, {
+      fields: Object.keys(changes),
+      expiresAt: updated.expires_at,
+      tags: serializeHostTags(updated),
+    });
+    sendJson(res, 200, { host: serializeHostRow(updated, Date.now()) });
+  }
+
+  async function handleDeleteHost(req, res, { params }) {
+    const row = requireHostRow(params);
+    const body = await readJson(req);
+    const confirmName = typeof body?.confirmName === 'string' ? body.confirmName : '';
+    if (confirmName !== row.name) throw new HttpError(400, '主机名称不匹配，未删除');
+    deleteHostRow(row.id);
+    auditHostEvent(req, audit, 'host.delete', row, {});
+    sendJson(res, 200, { ok: true });
+  }
+
+  return { handleUpdateHost, handleDeleteHost };
+}
+
+function createHostRotateHandlers({ sendJson, audit }) {
+  async function handleRotateHostToken(req, res, { params }) {
+    const row = requireHostRow(params);
+    const tokenParts = protectTokenOr503(generateHostToken());
+    const lastRotatedAt = new Date().toISOString();
+    rotateHostRow(row.id, tokenParts, lastRotatedAt);
+    auditHostEvent(req, audit, 'host.rotate', row, { lastRotatedAt });
+    sendJson(res, 200, { ok: true, lastRotatedAt });
+  }
+
+  async function handleViewHostToken(req, res, { params }) {
+    const row = requireHostRow(params);
+    const token = revealTokenOr503(row);
+    auditHostEvent(req, audit, 'host.token.view', row, {});
+    sendJson(res, 200, { token });
+  }
+
+  return { handleRotateHostToken, handleViewHostToken };
+}
+
+function createHostInstallHandlers({ sendJson, readJson, audit }) {
+  async function handleHostInstallCommand(req, res, { params }) {
+    const row = requireHostRow(params);
+    const body = await readJson(req);
+    const base = normalizeInstallBase(body?.base);
+    const token = revealTokenOr503(row);
+    const commands = buildInstallCommands({ base, token, version: VERSION });
+    auditHostEvent(req, audit, 'host.install_command', row, { version: commands.version });
+    sendJson(res, 200, commands);
+  }
+  return { handleHostInstallCommand };
+}
+
+function createHostReportHandlers({ sendJson, sendError, readJson }) {
+  async function handleHostReport(req, res) {
+    const result = await processHostReport(req, readJson);
+    if (result.status === 401) {
+      sendJson(res, 401, { error: { message: '主机凭据无效' } });
+      return;
+    }
+    if (result.status === 429) {
+      sendJson(
+        res,
+        429,
+        { error: { message: result.message } },
+        { 'Retry-After': String(Math.max(1, Math.ceil(result.retryAfterSec))) },
+      );
+      return;
+    }
+    if (result.status !== 200) {
+      sendError(res, result.status, result.message);
+      return;
+    }
+    sendJson(res, 200, { ok: true });
+  }
+
+  function handleHostReportMethodNotAllowed(req, res) {
+    res.setHeader('Allow', 'POST');
+    sendJson(res, 405, { error: { message: '仅支持 POST' } });
+  }
+
+  return { handleHostReport, handleHostReportMethodNotAllowed };
+}
+
+function createHostAssetHandlers({ sendText }) {
+  function handleAgentAsset(req, res, { params }) {
+    const asset = openAgentAsset(params?.[0], params?.[1]);
+    if (!asset) {
+      sendText(res, 404, 'Not Found');
+      return;
+    }
+    const headers = {
+      'Content-Type': asset.contentType,
+      'Content-Length': asset.size,
+      'Cache-Control': asset.cacheControl,
+    };
+    if (req.method === 'HEAD') {
+      res.writeHead(200, headers);
+      res.end();
+      return;
+    }
+    res.writeHead(200, headers);
+    const stream = fs.createReadStream(asset.filePath);
+    stream.on('error', () => {
+      try {
+        res.destroy();
+      } catch {
+        /* 连接已断开 */
+      }
+    });
+    stream.pipe(res);
+  }
+  return { handleAgentAsset };
+}
+
+export function createHostsHandlers(deps) {
+  return {
+    ...createHostQueryHandlers(deps),
+    ...createHostCreateHandlers(deps),
+    ...createHostUpdateHandlers(deps),
+    ...createHostRotateHandlers(deps),
+    ...createHostInstallHandlers(deps),
+    ...createHostReportHandlers(deps),
+    ...createHostAssetHandlers(deps),
+  };
+}

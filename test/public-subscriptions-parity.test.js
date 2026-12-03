@@ -56,13 +56,6 @@ function normalizeProfileHiddenLink(value) {
 
 // 2.1.0 起家庭状态页品牌改为「订阅控制台」并保留 Sub-Deck 技术小字：
 // 只归一化品牌标题与对应 CSS，其它正文仍逐字节比较。
-function normalizeFamilyBrand(value) {
-  return normalizeText(value)
-    .replace(/\.brand \{[^}]*\}/, '.brand { [brand] }')
-    .replace(/\s*\.brand-sub \{[^}]*\}/g, '')
-    .replace(/<div class="brand">[\s\S]*?<\/div>/, '<div class="brand">[brand]</div>');
-}
-
 function compareHeaders(left, right, label) {
   for (const header of COMPARED_HEADERS) {
     assert.equal(right.headers[header], left.headers[header], `${label} 响应头 ${header}`);
@@ -99,22 +92,7 @@ async function compareRequest(
   return { baseline: a, current: b };
 }
 
-function tokenPath(fixtures, base) {
-  return `${base}?token=${encodeURIComponent(fixtures.statusToken)}`;
-}
-
 const REQUEST_MATRIX = [
-  [
-    'status 正确 token',
-    (f) => tokenPath(f, '/status/family'),
-    { normalizeBody: normalizeFamilyBrand },
-  ],
-  ['status 匿名', () => '/status/family', { normalizeBody: normalizeFamilyBrand }],
-  [
-    'status 错 token',
-    (f) => `${tokenPath(f, '/status/family')}x`,
-    { normalizeBody: normalizeFamilyBrand },
-  ],
   [
     'profile 匿名',
     () => '/profile/profile-agg.yaml',
@@ -196,7 +174,7 @@ async function compareEdgeRequests(baseline, current) {
   );
 }
 
-test('公开端点迁移前后 parity：13 条路径状态/正文/关键响应头一致', async (t) => {
+test('公开端点迁移前后 parity：状态/正文/关键响应头一致', async (t) => {
   const worktreeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-p3-parity-'));
   const worktree = path.join(worktreeRoot, 'wt');
   execFileSync('git', ['worktree', 'add', '--detach', '--quiet', worktree, BASE_COMMIT], {
@@ -249,6 +227,9 @@ test('公开端点迁移前后 parity：13 条路径状态/正文/关键响应�
  */
 async function assertChangedResourceContract(baseline, current) {
   const paths = [
+    '/status/family',
+    '/status/family?token=wrong',
+    '/status/unknown?token=x',
     '/rules/proxy/rule-proxy-res.list',
     '/rules/proxy/rule-proxy-res.sing-box.json',
     '/rules/proxy/rule-proxy-res.adguard.txt',

@@ -13,20 +13,19 @@ import {
 import { getPublicAggregate } from './public-access.js';
 import { createPublicBookSourceHandlers } from './public-booksource.js';
 import { createPublicContentHandlers } from './public-content.js';
-import { createPublicFamilyHandlers } from './public-family.js';
 import { createPublicFileHandlers } from './public-file.js';
 import { createPublicProviderHandlers } from './public-providers.js';
 import { createPublicRulesHandlers } from './public-rules.js';
 import { createPublicTvboxHandlers } from './public-tvbox.js';
 
 /*
- * 公开订阅端点装配（13 条路径 / 8 家族）。
+ * 公开订阅端点装配（12 条路径 / 7 家族）。
  *
  * 资源不再直接发布：rules/tvbox/booksource/opml/raw 只查聚合表，聚合未命中
  * 直接 404（sendText no-store），不回落资源、不返回 301/302/401/403/ETag。
- * 匹配顺序保持 sub .yaml 守卫 → status → profile → sub → rules proxy 格式 →
+ * 匹配顺序保持 sub .yaml 守卫 → profile → sub → rules proxy 格式 →
  * rules proxy .list → replacerule → tocrule → tvbox 子源 → tvbox → booksource →
- * opml → raw；profile 规则 provider 与 TVBox 子源是新增的聚合内路径。
+ * opml → raw；旧 /status/<slug> 已随家庭服务下线移除，统一 404。
  */
 export function createSubscriptionsPublicRoutes(deps) {
   const handlers = {
@@ -34,7 +33,6 @@ export function createSubscriptionsPublicRoutes(deps) {
     ...createPublicRulesHandlers(deps),
     ...createPublicTvboxHandlers(deps),
     ...createPublicBookSourceHandlers(deps),
-    ...createPublicFamilyHandlers(deps),
     ...createPublicFileHandlers(deps),
     ...createPublicProviderHandlers(deps),
   };
@@ -58,10 +56,6 @@ async function handleProfileAndSubRoutes(ctx, req, res, pathname, query) {
   // 不能依赖通用 /sub/<slug> 正则（字符集含点）在查库时“碰巧”404。
   if (/^\/sub\/[^/]*\.ya?ml$/i.test(pathname)) {
     ctx.sendText(res, 404, 'Not Found');
-    return true;
-  }
-  if ((match = pathname.match(/^\/status\/([A-Za-z0-9._-]+)$/))) {
-    await ctx.handlePublicFamilyStatus(req, res, match[1], query);
     return true;
   }
   if ((match = pathname.match(/^\/profile\/([A-Za-z0-9._-]+)\/rule\/([A-Za-z0-9_-]+)\.list$/))) {

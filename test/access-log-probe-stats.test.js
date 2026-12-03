@@ -21,7 +21,6 @@ process.env.AI_EXPRESSION_TIME_BUDGET_MS = '600000';
 
 const { db } = await import('../src/db.js');
 const { getTrafficStats, listAccessLogs } = await import('../src/logs.js');
-const { getClientStatus } = await import('../src/modules/clients/client-guide.js');
 const { toolGetRecentIssues } = await import('../src/modules/ai-tools/tools/system.js');
 
 const NOW = Date.parse('2026-11-30T12:00:00.000Z');
@@ -279,37 +278,20 @@ function stats(range) {
   return getTrafficStats({ range, now: NOW, tzMinutes: 0 });
 }
 
-function clientStatus(t, days) {
-  t.mock.timers.enable({ apis: ['Date'], now: NOW });
-  try {
-    const result = getClientStatus({ days });
-    delete result.updatedAt;
-    return result;
-  } finally {
-    t.mock.timers.reset();
-  }
-}
-
-function snapshot(t) {
-  return {
-    stats24h: stats('24h'),
-    stats7d: stats('7d'),
-    stats30d: stats('30d'),
-    client7d: clientStatus(t, 7),
-    client30d: clientStatus(t, 30),
-  };
+function snapshot() {
+  return { stats24h: stats('24h'), stats7d: stats('7d'), stats30d: stats('30d') };
 }
 
 function byKey(rows, keyOf) {
   return [...rows].sort((a, b) => keyOf(a).localeCompare(keyOf(b)));
 }
 
-test('AC-05：含探测行与只含正常行的统计逐项相等', (t) => {
+test('AC-05：含探测行与只含正常行的统计逐项相等', () => {
   reset();
   seedNormalRows();
-  const clean = snapshot(t);
+  const clean = snapshot();
   seedProbeRows();
-  const withProbe = snapshot(t);
+  const withProbe = snapshot();
   assert.deepStrictEqual(withProbe, clean, '探测行不得改变任何统计结果');
 });
 
@@ -422,118 +404,6 @@ test('AC-05：只有探测行时统计为 0 或空列表', () => {
 });
 
 /* 客户端接入夹具：两条业务请求。 */
-function seedClientBusinessRows() {
-  insertRow({
-    createdAt: at(1),
-    kind: 'subscription',
-    targetType: 'subscription',
-    targetName: 'Demo Sub',
-    slug: 'demo-sub',
-    rowPath: '/sub/demo-sub',
-    status: 200,
-    ua: MIHOMO_UA,
-  });
-  insertRow({
-    createdAt: at(2),
-    kind: 'ai',
-    targetType: 'ai',
-    targetName: 'Demo AI',
-    targetId: 5,
-    slug: 'demo-ai',
-    variant: '/v1/messages',
-    method: 'POST',
-    rowPath: '/cc/demo-ai/v1/messages',
-    status: 200,
-    ua: CLAUDE_UA,
-  });
-}
-
-/* 客户端接入夹具：业务请求之后的探测 + 只发过探测的客户端。 */
-function seedClientProbeRows() {
-  // 业务请求之后只有探测：最近访问/状态必须仍取最后一条业务请求。
-  insertRow({
-    createdAt: at(0.5),
-    kind: 'ai',
-    targetType: 'ai',
-    targetName: 'Demo AI',
-    targetId: 5,
-    slug: 'demo-ai',
-    variant: '/api/hello',
-    method: 'HEAD',
-    rowPath: PROBE_PATH,
-    status: 401,
-    ua: CLAUDE_UA,
-  });
-  insertRow({
-    createdAt: at(0.2),
-    kind: 'ai',
-    targetType: 'ai',
-    targetName: 'Demo AI',
-    targetId: 5,
-    slug: 'demo-ai',
-    variant: '/api/hello',
-    method: 'GET',
-    rowPath: PROBE_PATH,
-    status: 200,
-    ua: CLAUDE_UA,
-  });
-  // 只发过探测的客户端：不应出现在列表里。
-  insertRow({
-    createdAt: at(0.1),
-    kind: 'ai',
-    targetType: 'ai',
-    targetName: 'Demo AI',
-    targetId: 5,
-    slug: 'demo-ai',
-    variant: '/api/hello',
-    method: 'GET',
-    rowPath: PROBE_PATH,
-    status: 200,
-    ua: PROBE_ONLY_UA,
-  });
-}
-
-function seedClientRows() {
-  seedClientBusinessRows();
-  seedClientProbeRows();
-}
-
-test('AC-10：客户端接入的请求数、最近访问与最近状态不含探测行', (t) => {
-  reset();
-  seedClientRows();
-  const status7 = clientStatus(t, 7);
-  assert.equal(status7.totalRequests, 2);
-  assert.deepStrictEqual(status7.entries, [
-    {
-      family: 'mihomo',
-      displayName: 'mihomo / Clash',
-      confirmed: false,
-      requestCount: 1,
-      latestAt: at(1),
-      lastStatus: 200,
-      statusClass: 'ok',
-      targetTypes: [{ type: 'subscription', label: '订阅', count: 1 }],
-    },
-    {
-      family: 'claude',
-      displayName: 'Claude Code / CC Switch',
-      confirmed: false,
-      requestCount: 1,
-      latestAt: at(2),
-      lastStatus: 200,
-      statusClass: 'ok',
-      targetTypes: [{ type: 'ai', label: 'AI 网关', count: 1 }],
-    },
-  ]);
-  const status30 = clientStatus(t, 30);
-  assert.equal(status30.totalRequests, status7.totalRequests);
-  assert.deepStrictEqual(
-    status30.entries,
-    status7.entries,
-    '7 天与 30 天两档结果一致（夹具都在 7 天内）',
-  );
-});
-
 test('AC-07：AI 助手日志诊断仍计入探测行（口径不变）', () => {
   reset();
   seedNormalRows();

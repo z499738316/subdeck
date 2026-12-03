@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-01
+updated: 2026-12-03
 canonical_for: ["runtime-architecture"]
 supersedes: []
 ---
@@ -19,8 +19,8 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 - 入口 `server.js`：`createApp()` → `http.createServer()` → `startApplication()` → `setupGracefulShutdown()`。
 - `HOST` 默认 `0.0.0.0`，`PORT` 默认 `8787`；`PROXY_SOCKET`（可选 Unix socket）仅供反向代理，TCP 端口仍用于直连与健康检查。
 - 请求体上限：普通 `8 MiB`，AI `32 MiB`；ASR 上传读取超时 60s。
-- 后台任务：节假日调度、资源/订阅/书源/TVBox 体检、通知与 AI 用量计数；由 `src/infra/background-tasks.js` 统一注册（任务函数由 `server.js` 经 `startApplication` 注入，S3-6c），关闭时停止。
-- 启动/关闭依赖由 `server.js` 注入（S6-5）：`startApplication({ startup })` 注入 `ensureAdminPassword`/`ensureMcpProfiles`/`readAiConfig`/`isSubStoreConfigured`/`setSubStoreApiUrl`，`setupGracefulShutdown({ shutdown })` 注入 `db`/`flushAccessLogs`/`stopFamilyChecks`；infra 不 import legacy 根，漏注入在副作用前 fail-fast。
+- 后台任务：节假日调度、资源/订阅/书源/TVBox 体检、主机采样保留（`startHostRetention`，每小时清理、只保留最近 24 小时）、服务监控探测与心跳保留（`startMonitorScheduler` / `startMonitorRetention`，约 5 秒 tick，全局在途 ≤10，每项同一时刻最多 1 个周期；心跳保留 30 天）、通知与 AI 用量计数；由 `src/infra/background-tasks.js` 统一注册（任务函数由 `server.js` 经 `startApplication` 注入，S3-6c），关闭时停止。
+- 启动/关闭依赖由 `server.js` 注入（S6-5）：`startApplication({ startup })` 注入 `ensureAdminPassword`/`ensureMcpProfiles`/`readAiConfig`/`isSubStoreConfigured`/`setSubStoreApiUrl`，`setupGracefulShutdown({ shutdown })` 注入 `db`/`flushAccessLogs`/`stopMonitorScheduler`；infra 不 import legacy 根，漏注入在副作用前 fail-fast。
 - 健康检查 `GET /health` 返回 `{"status":"ok","version":"<package.json version>"}`；版本只在 `src/infra/config.js` 从 `package.json` 读取。
 
 ## 3. 目录与数据
@@ -28,11 +28,11 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 | 路径 | 内容 |
 | --- | --- |
 | `DATA_DIR`（默认 `./data`） | 运行数据根目录；生产挂载由部署维护 |
-| `DATA_DIR/subdeck.db` | 资源、聚合、版本历史、设置、体检、MCP、AI 用量、通知等 SQLite 数据 |
-| `DATA_DIR/secret.key` | AES-256-GCM 密钥，解密 AI Key、通知配置、MCP 配置、家庭 URL 等；必须与 DB 一起备份 |
+| `DATA_DIR/subdeck.db` | 资源、聚合、版本历史、设置、体检、主机与服务监控、MCP、AI 用量、通知等 SQLite 数据；监控表为 `hosts` / `host_samples` / `service_monitors` / `service_heartbeats`，状态页设置键为 `monitor_status_page_*`；当前 40 张业务表（旧 `family_services` / `family_service_checks` 保留但不再读写） |
+| `DATA_DIR/secret.key` | AES-256-GCM 密钥，解密 AI Key、通知配置、MCP 配置、主机 token、服务监控目标、服务状态页 token 等；旧家庭服务 URL 仍留在库中但不再读取；必须与 DB 一起备份 |
 | `DATA_DIR/substore/` | 内置订阅转换引擎数据；Compose 可额外映射到 `./substore-data` |
 | `DATA_DIR/mcp-work/`、`mcp-home/` | MCP stdio/上游进程的隔离工作目录 |
-| `public/` | Vite 构建产物与静态资源，不手写页面 JS/CSS |
+| `public/` | Vite 构建产物与静态资源，不手写页面 JS/CSS；`public/agent/<version>/` 为构建期生成的采集器产物（不提交 git），生产镜像只从构建阶段复制，不含 Go 工具链 |
 | `web/` | 前端源码；`web/src/styles/tokens.css` 是设计 token 唯一值源 |
 
 测试必须 `fs.mkdtempSync()` 创建临时 `DATA_DIR`；不得使用仓库 `data/`。`secret.key` 丢失后，已保存的密钥/密文无法恢复。
@@ -44,7 +44,8 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 3. 订阅聚合读取 `DATA_DIR/substore/` 的内置引擎；引擎不可用时返回 502。
 4. AI 聚合按目标（模型行）的 priority/权重排序，叠加冷却、故障转移与 Key 轮换；一个 `/cc/<slug>` 可混合 chat/embedding/rerank/tts/asr/image/video/moderation，入站路径决定类型，客户端 `model` 选对外名；出站可到 Anthropic 或 OpenAI 兼容上游。
 5. MCP 端点 `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` 使用端点绑定的 Bearer Token 与工具白名单，独立于管理 API。
-6. 审计、访问、通知、体检记录写 SQLite；日志只写非敏感字段。
+6. 主机采集器默认按 60 秒周期向 `POST /api/host/report` 上报（Bearer `hk_` token，请求体 ≤32 KiB，同 token 15 秒内只接受一次）；服务端写 `host_samples` 并更新 `hosts.last_sample_json`。服务监控调度按间隔探测 HTTP/TCP/Ping，写 `service_heartbeats` 并按状态变化派发通知。根路径与 `/deck` 前缀走同一套 API 与状态页实现。
+7. 审计、访问、通知、体检记录写 SQLite；日志只写非敏感字段。
 
 ## 5. 仓库地图
 
@@ -74,14 +75,15 @@ src/modules/              领域模块：resources/aggregates/mcp/ai-gateway/ai-
   tvbox-aggregates/core/ TVBox 聚合规格解析/缓存/多仓与单仓构建/预览（S6-6b-2；owner=src/tvbox-aggregates.js）
   tvbox-aggregates/index/ 多仓索引构建 3 文件（S4-7 原 modules/tvbox/index/，S6-6b-2 整目录迁入；owner=tvbox-aggregates/core/shared-deps.js）
   versions/              版本历史 5 个私有域：payload/redact/summary/record/retention + 私有 shared.js（共享常量/日志/错误/序列化）（owner=src/versions.js）
-  family/core/           家庭服务常量/URL 安全链/CRUD/探测编排与调度/状态页 token 与公开页（S6-6b-3；owner=src/family.js；shared-deps.js 承接 normalize/probe/render owner）
+  monitor-hosts/         主机 CRUD/token（`hk_`）/安装命令/公开上报/采集器产物/采样保留（owner 即本目录；无 legacy 根门面）
+  monitor-services/      服务监控 CRUD/目标守卫/HTTP/TCP/Ping 探测/调度/心跳/通知/公开状态页（owner 即本目录；无 legacy 根门面）
   holidays/core/         节假日常量/远程配置/刷新编排/缓存版本/清缓存/调度/测试钩子（S6-6b-3；owner=src/holiday-fetch.js；shared-deps.js 承接 parse/fetch/window owner）
   profile/core/          整包配置默认值/{{BASE}} 回调替换/版本快照摘要（S6-6b-3；owner=src/profile.js）
   legado/core/           书源 stringify/merge（mergeBookSources 分段）与 parse 桥（S6-6b-3；owner=src/legado.js；shared-deps.js 承接 parse owner）
   legado/rules/          规则解析/归一化/ID 唯一化 + merge/stringify（S4-24；S6-6b-3 增补 merge.js；owner=src/legado-rules.js）
   {mcp-server,resources,aggregates,logs,substore,settings,notifications}/core/  根门面化实现域（S6-6b-1；owner=对应根门面；core/shared-deps.js 承接同域既有私有目录的 owner 与桥接，只做 import/re-export）
 src/shared/               跨模块共享的纯函数/类型
-src/*.js                  30 个 legacy 根模块（S6-6b-3 起全部为 ≤100 行纯 re-export 门面）；新代码优先进 modules
+src/*.js                  29 个 legacy 根模块（S6-6b-3 起全部为 ≤100 行纯 re-export 门面）；新代码优先进 modules
 web/src/                  React 19 + Vite + TypeScript + Tailwind v4
   app/                    应用壳：浮动玻璃菜单卡、顶栏品牌/面包屑、会话 pill 标签、移动顶栏/底栏、页脚
   pages/ components/ lib/ hooks/ styles/
@@ -106,6 +108,7 @@ npm run lint                # 变更文件 ESLint
 npm run format:check        # 格式检查
 npm run typecheck           # 前端 TypeScript
 npm run build:web           # 类型检查 + Vite build
+npm run build:agent         # 采集器：固定 Go 1.25.5、CGO_ENABLED=0，产物 public/agent/<version>/
 npm run gate:dev            # diff/lint/format/typecheck/build/size/docs
 npm run gate:test           # gate:dev + 后端/前端/e2e
 npm run docs:check          # 文档治理校验
@@ -128,7 +131,7 @@ npm run docs:check          # 文档治理校验
 
 ## 8. 公开端点摘要
 
-仅已发布且启用的**聚合**可访问；**资源不直接发布**，资源级旧路径（`/rules/...`、`/tvbox/<resource-slug>.json`、`/booksource/...`、`/opml/<resource-slug>.xml`、`/raw/<resource-slug>.txt`）统一 404，不回落、不重定向、不返回 ETag。访问密钥通过 `?token=`、`X-Access-Token`（AI 网关另接受 `x-api-key`/`Bearer`）校验。
+仅已发布且启用的**聚合**可访问；**资源不直接发布**，资源级旧路径（`/rules/...`、`/tvbox/<resource-slug>.json`、`/booksource/...`、`/opml/<resource-slug>.xml`、`/raw/<resource-slug>.txt`）统一 404，不回落、不重定向、不返回 ETag。访问密钥通过 `?token=`、`X-Access-Token`（AI 网关另接受 `x-api-key`/`Bearer`）校验。监控公开面（主机上报、采集器产物、服务状态页）不属于聚合，使用独立的 `hk_` token 或状态页 token。
 
 | 路径形态 | 内容 |
 | --- | --- |
@@ -141,8 +144,10 @@ npm run docs:check          # 文档治理校验
 | `/profile/<slug>.yaml` | 整包 mihomo/Nikki 配置（强制密钥） |
 | `/profile/<slug>/rule/<key>.list` | 整包规则 provider（profile 自身 token，仅限配置内规则源） |
 | `/opml/<file-slug>.xml`、`/raw/<file-slug>.txt` | 文件聚合（OPML / raw；`file-` 前缀 slug） |
-| `/status/<slug>` | 家庭服务只读状态页（强制 token，默认关闭） |
+| `/status-page/<slug>` | 服务监控只读状态页（默认关闭；可选 token；只显示名称/分组/状态/可用率/心跳/最近检查） |
+| `POST /api/host/report` | 主机采集器上报（Bearer `hk_` token，请求体 ≤32 KiB；根与 `/deck` 同实现） |
+| `GET/HEAD /api/host/agent/<version>/{install.sh,SHA256SUMS,linux-amd64,linux-arm64}` | 采集器安装脚本、SHA-256 清单与二进制（公开；版本化路径不可变） |
 | `/cc/<slug>`、`/cc/<slug>/v1/messages`、`/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`、`/v1/models`、`/v1/messages/count_tokens`、`/cc/<slug>/api/hello` | AI 聚合（Anthropic/OpenAI 协议）；`/cc/<slug>/api/hello` 只用于连接预热探测，不带凭据的 HEAD / GET 回 200 |
 | `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` | MCP 端点（独立 Bearer Token、端点绑定、限流） |
 
-公开聚合端点支持 ETag/304、CORS 与 `Last-Modified`（按类型）；停用/不存在/token 错误统一 404 `Cache-Control: no-store`。聚合有效期到期后与手动停用一致：普通聚合全部公开入口返回 404 `no-store`（旧 ETag 条件请求也 404），MCP 聚合 `/mcp/g/<slug>` 返回 403 `endpoint_disabled`；请求时判定，不依赖缓存或后台任务。旧订阅地址 `/sub/<slug>.yaml` 已停用并返回 404，`/profile/<slug>.yaml`（整包配置）保留。2.7.0 起 `/sub/<slug>` 成功响应带 `X-SubDeck-Cache: fresh|stale`，快照回退时另带 `X-SubDeck-Cache-Age`（整数秒）；错误响应不带缓存头。AI 聚合不缓存，响应带 `request-id`；TVBox/规则/书源/文件聚合带 `X-SubDeck-*` 元数据头；provider 子路径的 key 不透明，只按生成方聚合的配置映射。不要把真实生产域名或 slug 写入文档、截图或日志。
+公开聚合端点支持 ETag/304、CORS 与 `Last-Modified`（按类型）；停用/不存在/token 错误统一 404 `Cache-Control: no-store`。聚合有效期到期后与手动停用一致：普通聚合全部公开入口返回 404 `no-store`（旧 ETag 条件请求也 404），MCP 聚合 `/mcp/g/<slug>` 返回 403 `endpoint_disabled`；请求时判定，不依赖缓存或后台任务。旧订阅地址 `/sub/<slug>.yaml` 已停用并返回 404，`/profile/<slug>.yaml`（整包配置）保留。2.7.0 起 `/sub/<slug>` 成功响应带 `X-SubDeck-Cache: fresh|stale`，快照回退时另带 `X-SubDeck-Cache-Age`（整数秒）；错误响应不带缓存头。AI 聚合不缓存，响应带 `request-id`；TVBox/规则/书源/文件聚合带 `X-SubDeck-*` 元数据头；provider 子路径的 key 不透明，只按生成方聚合的配置映射。主机上报与采集器产物同时支持根路径与 `/deck` 前缀（同一实现）；状态页同样挂在部署前缀下，关闭/停用/slug 不存在/token 错误统一 404 `no-store`，带固定 CSP、`no-referrer` 与 `noindex`。旧家庭服务状态页 `/status/<slug>` 已移除并返回 404，历史数据保留但不展示。不要把真实生产域名或 slug 写入文档、截图或日志。

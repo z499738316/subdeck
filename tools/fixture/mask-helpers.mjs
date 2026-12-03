@@ -52,3 +52,7 @@ export function mapKnownNameColumn(row, out, column, seed, ctx) {
 export function secretToken(seed) {
   return mapSecret(seed, 'token');
 }
+
+export function sha256HexSeed(seed) {
+  return sha256Hex(seed);
+}

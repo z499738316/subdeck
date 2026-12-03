@@ -122,7 +122,7 @@ test('1440×900 展开：菜单卡固定行内 260、顶栏通栏 frame、品牌
   expect(await sidebarWidth(page)).toBeCloseTo(260, 0);
   const sidebar = page.getByTestId('shell-sidebar');
   await expect(sidebar.getByRole('group')).toHaveCount(4);
-  for (const key of ['resources', 'aggregates', 'ai', 'services', 'logs', 'settings']) {
+  for (const key of ['resources', 'aggregates', 'ai', 'monitor', 'logs', 'settings']) {
     await expect(page.getByTestId(`sidebar-${key}`)).toBeVisible();
   }
   await expect(page.getByTestId('sidebar-resources')).toHaveAttribute('aria-current', 'page');

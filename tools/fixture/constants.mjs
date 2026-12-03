@@ -2,12 +2,12 @@
 // 只允许出现表名/列名/计数，不得出现任何真实值。
 
 export const TOOL_NAME = 'fixture-snapshot';
-export const TOOL_VERSION = '1.5.0';
+export const TOOL_VERSION = '1.6.0';
 export const TOOL_MARKER = 'subdeck-fixture-snapshot';
-export const MASKING_RULES_VERSION = '2026-12-01.1';
+export const MASKING_RULES_VERSION = '2026-12-03.1';
 export const SCAN_PATTERNS_VERSION = '2026-11-10.7';
 
-// 与 src/db.js 的 CREATE TABLE 一一对应（36 张业务表，排除 sqlite_*）。
+// 与 src/db.js 的 CREATE TABLE 一一对应（40 张业务表，排除 sqlite_*）。
 export const TABLE_NAMES = [
   'settings',
   'resources',
@@ -45,6 +45,10 @@ export const TABLE_NAMES = [
   'mcp_aggregation_servers',
   'mcp_aggregation_tools',
   'mcp_tool_cache',
+  'hosts',
+  'host_samples',
+  'service_monitors',
+  'service_heartbeats',
 ];
 
 // 逐表敏感列与处理动作（M/S/A/R/E/C，`S` 也覆盖 M/S 组合）。
@@ -255,6 +259,28 @@ export const SENSITIVE_COLUMN_ACTIONS = {
     tool_count: 'R',
     last_error: 'C',
   },
+  hosts: {
+    name: 'M',
+    name_key: 'S',
+    group_name: 'M',
+    token_cipher: 'E',
+    token_hash: 'S',
+    token_hint: 'M',
+    tags: 'M',
+    last_sample_json: 'S',
+  },
+  host_samples: {
+    ip: 'S',
+  },
+  service_monitors: {
+    name: 'M',
+    name_key: 'S',
+    group_name: 'M',
+    target_cipher: 'E',
+    target_summary_cipher: 'E',
+    last_notify_detail: 'C',
+  },
+  service_heartbeats: {},
 };
 
 // 已知 JSON/OPML/结构化文本列：只有这些列（或值本身以 { / [ / <opml 开头）

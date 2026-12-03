@@ -51,7 +51,6 @@ function mountCard(overrides: Partial<Aggregate> = {}) {
       <AggregateCard
         aggregate={aggregate(overrides)}
         onEdit={vi.fn()}
-        onWizard={vi.fn()}
         onFormats={vi.fn()}
         onTvboxCheck={vi.fn()}
         onAiInfo={vi.fn()}
@@ -480,7 +479,6 @@ describe('AggregateCard', () => {
         <AggregateCard
           aggregate={aggregate()}
           onEdit={vi.fn()}
-          onWizard={vi.fn()}
           onFormats={vi.fn()}
           onTvboxCheck={vi.fn()}
           onAiInfo={vi.fn()}
@@ -517,7 +515,6 @@ describe('AggregateCard 密钥识别（N4）', () => {
         <AggregateCard
           aggregate={existing}
           onEdit={vi.fn()}
-          onWizard={vi.fn()}
           onFormats={vi.fn()}
           onTvboxCheck={vi.fn()}
           onAiInfo={vi.fn()}
@@ -536,7 +533,6 @@ describe('AggregateCard 密钥识别（N4）', () => {
         <AggregateCard
           aggregate={aggregate({ id: 22, stats: {} })}
           onEdit={vi.fn()}
-          onWizard={vi.fn()}
           onFormats={vi.fn()}
           onTvboxCheck={vi.fn()}
           onAiInfo={vi.fn()}
@@ -556,7 +552,6 @@ describe('AggregateCard 整包入口', () => {
         <AggregateCard
           aggregate={aggregate({ kind: 'profile', publicPath: '/profile/demo.yaml' })}
           onEdit={vi.fn()}
-          onWizard={vi.fn()}
           onFormats={vi.fn()}
           onTvboxCheck={vi.fn()}
           onAiInfo={vi.fn()}
@@ -590,7 +585,7 @@ describe('AggregateCard 统一标准卡', () => {
     const right = actions.querySelector('.sd-card-actions-right')!;
     expect(
       [...left.querySelectorAll('[data-testid]')].map((node) => node.getAttribute('data-testid')),
-    ).toEqual(['action-copy-12', 'action-connect-12', 'action-formats-12']);
+    ).toEqual(['action-copy-12', 'action-formats-12']);
     expect([...right.children].map((node) => node.getAttribute('data-testid'))).toEqual([
       'action-delete-12',
       'action-edit-12',
@@ -625,7 +620,6 @@ describe('AggregateCard 统一标准卡细节', () => {
           aggregate={aggregate()}
           toggling
           onEdit={vi.fn()}
-          onWizard={vi.fn()}
           onFormats={vi.fn()}
           onTvboxCheck={vi.fn()}
           onAiInfo={vi.fn()}
@@ -721,7 +715,6 @@ function gridProps(
     onRetryMcp: vi.fn(),
     onClearFilters: vi.fn(),
     onEdit: vi.fn(),
-    onWizard: vi.fn(),
     onFormats: vi.fn(),
     onTvboxCheck: vi.fn(),
     onAiInfo: vi.fn(),
@@ -1255,7 +1248,6 @@ describe('AggregateCard 复制受保护链接', () => {
         <AggregateCard
           aggregate={existing}
           onEdit={vi.fn()}
-          onWizard={vi.fn()}
           onFormats={vi.fn()}
           onTvboxCheck={vi.fn()}
           onAiInfo={vi.fn()}
@@ -1282,7 +1274,6 @@ describe('AggregateCard 复制受保护链接', () => {
         <AggregateCard
           aggregate={existing}
           onEdit={vi.fn()}
-          onWizard={vi.fn()}
           onFormats={vi.fn()}
           onTvboxCheck={vi.fn()}
           onAiInfo={vi.fn()}

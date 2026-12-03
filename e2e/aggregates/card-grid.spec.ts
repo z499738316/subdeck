@@ -558,9 +558,8 @@ test('类型操作齐全、可访问名含聚合名称、profile 编辑器入口
         // AI 卡按 02 §3.4 不再有通用「接入」；接入信息为 AI 专属入口。
         await expect(card.getByTestId(`action-connect-${fixture.id}`)).toHaveCount(0);
         await expect(card.getByTestId(`action-access-ai-${fixture.id}`)).toBeVisible();
-      } else {
-        await expect(card.getByTestId(`action-connect-${fixture.id}`)).toBeVisible();
       }
+      await expect(card.getByTestId(`action-connect-${fixture.id}`)).toHaveCount(0);
       await expect(card.getByRole('button', { name: `删除聚合 ${fixture.name}` })).toBeVisible();
       await expect(card.getByRole('button', { name: `编辑聚合 ${fixture.name}` })).toBeVisible();
       await expect(card.getByRole('switch', { name: fixture.name })).toBeVisible();
@@ -1036,14 +1035,12 @@ test('刷新时保留现有卡片、不闪骨架，卡片几何不变', async ({
   await expectNoPageOverflow(page);
 });
 
-test('键盘：Tab 顺序为开关 → 复制 → 接入 → 类型操作 → 删除 → 编辑，焦点环可见', async ({
-  page,
-}) => {
+test('键盘：Tab 顺序为开关 → 复制 → 类型操作 → 删除 → 编辑，焦点环可见', async ({ page }) => {
   await openList(page, { width: 1440, height: 900 }, CORE);
   const card = page.getByTestId(cardTestId('rulesProxy'));
   await card.getByRole('switch').focus();
   const sequence: string[] = [];
-  for (let step = 0; step < 6; step += 1) {
+  for (let step = 0; step < 5; step += 1) {
     await page.keyboard.press('Tab');
     sequence.push(
       await page.evaluate(() => {
@@ -1055,10 +1052,9 @@ test('键盘：Tab 顺序为开关 → 复制 → 接入 → 类型操作 → �
     );
   }
   expect(sequence[0]).toContain('复制受保护链接');
-  expect(sequence[1]).toContain('接入');
-  expect(sequence[2]).toContain('规则格式');
-  expect(sequence[3]).toContain('删除');
-  expect(sequence[4]).toContain('编辑');
+  expect(sequence[1]).toContain('规则格式');
+  expect(sequence[2]).toContain('删除');
+  expect(sequence[3]).toContain('编辑');
   const outline = await page.evaluate(() => {
     const style = getComputedStyle(document.activeElement as Element);
     return { width: style.outlineWidth, style: style.outlineStyle };

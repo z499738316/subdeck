@@ -99,8 +99,6 @@ function AggregatesPageDialogs({
         overview={data.overview.data}
         onSaved={() => void queryClient.invalidateQueries({ queryKey: queryKeys.aggregates })}
         onSwitchToMcp={() => targets.openMcpEditor(null)}
-        wizardTarget={targets.wizardTarget}
-        onWizardClose={() => targets.setWizardTarget(null)}
         formatsTarget={targets.formatsTarget}
         onFormatsClose={() => targets.setFormatsTarget(null)}
         checksTarget={targets.checksTarget}
@@ -189,7 +187,6 @@ function aggregatesMain({
         onRetryMcp={() => void data.mcpAggregations.refetch()}
         onClearFilters={data.clearFilters}
         onEdit={targets.openEditor}
-        onWizard={targets.setWizardTarget}
         onFormats={targets.setFormatsTarget}
         onTvboxCheck={targets.setChecksTarget}
         onAiInfo={targets.setAiTarget}

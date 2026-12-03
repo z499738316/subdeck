@@ -1,0 +1,212 @@
+/*
+ * 公开服务状态页 /status-page/<slug>（R-09…R-13）。
+ *
+ * 默认关闭；关闭/slug 不存在/token 缺失或错误/轮换或重置后统一 404（同 body/headers）。
+ * 先校验 slug 再校验 token，二者都用 safeEqual（空值 fail-closed）；校验通过前不查询
+ * 监控数据。专用响应：no-store、固定 CSP、no-referrer、noindex，无 ETag/CORS。
+ * 页面只渲染名称/分组/状态/可用率/心跳条/最近检查时间，不读取也不输出目标。
+ */
+import { assertSecretKeyAvailable, decryptSecret, safeEqual } from '../../infra/crypto.js';
+import * as store from './store.js';
+
+const SLUG_PREFIX = '/status-page/';
+const PAGE_HEADERS = {
+  'Content-Type': 'text/html; charset=utf-8',
+  'Cache-Control': 'no-store',
+  'Content-Security-Policy':
+    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+  'Referrer-Policy': 'no-referrer',
+  'X-Robots-Tag': 'noindex, nofollow',
+  'X-Content-Type-Options': 'nosniff',
+};
+const NOT_FOUND_HTML =
+  '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">' +
+  '<meta name="robots" content="noindex, nofollow"><title>页面不存在</title></head>' +
+  '<body><p>页面不存在</p></body></html>';
+const STYLE = `
+:root{color-scheme:light dark;--bg:#f8fafc;--fg:#0f172a;--muted:#64748b;--card:#fff;--line:#e2e8f0;--up:#16a34a;--down:#dc2626;--pending:#d97706}
+@media (prefers-color-scheme: dark){:root{--bg:#0b1220;--fg:#e2e8f0;--muted:#94a3b8;--card:#111a2b;--line:#1f2b3d}}
+*{box-sizing:border-box}body{margin:0;padding:24px;background:var(--bg);color:var(--fg);font:15px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:720px;margin:0 auto}h1{font-size:22px;margin:0 0 4px}.overall{color:var(--muted);margin:0 0 24px}
+h2{font-size:16px;margin:24px 0 12px}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:0 0 10px}
+.row{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}.name{font-weight:600}.status{font-size:13px;font-weight:600}
+.status.up{color:var(--up)}.status.down{color:var(--down)}.status.pending{color:var(--pending)}
+.meta{color:var(--muted);font-size:13px}.bars{display:flex;gap:2px;margin-top:10px;min-height:12px}
+.hb{width:4px;height:12px;border-radius:1px;background:var(--line)}.hb.up{background:var(--up)}.hb.down{background:var(--down)}.hb.empty{background:var(--line)}
+.empty-state{color:var(--muted)}
+`;
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatLocalTime(value) {
+  const time = Date.parse(String(value || ''));
+  if (!Number.isFinite(time)) return '—';
+  try {
+    return new Intl.DateTimeFormat('zh-CN', {
+      timeZone: 'Asia/Shanghai',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(new Date(time));
+  } catch {
+    return new Date(time).toISOString();
+  }
+}
+
+function availabilityText(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(2)}%` : '—';
+}
+
+const ITEM_STATUS_TEXT = { up: '正常', down: '离线', pending: '检测中' };
+
+function renderHeartbeatBars(heartbeats) {
+  const bars = [];
+  for (let index = 0; index < 50 - heartbeats.length; index += 1) {
+    bars.push('<span class="hb empty"></span>');
+  }
+  for (const beat of heartbeats) {
+    bars.push(`<span class="hb ${beat.status === 'up' ? 'up' : 'down'}"></span>`);
+  }
+  return bars.join('');
+}
+
+function renderItem(row, nowMs, dataStore) {
+  const day = new Date(nowMs - 86400_000).toISOString();
+  const month = new Date(nowMs - 30 * 86400_000).toISOString();
+  const status = row.status === 'up' ? 'up' : row.status === 'down' ? 'down' : 'pending';
+  const heartbeats = dataStore.listRecentHeartbeats(row.id, 50);
+  return (
+    '<article class="card"><div class="row">' +
+    `<span class="name">${escapeHtml(row.name)}</span>` +
+    `<span class="status ${status}">${ITEM_STATUS_TEXT[status]}</span>` +
+    `<span class="meta">24h ${availabilityText(dataStore.availability(row.id, day))}</span>` +
+    `<span class="meta">30d ${availabilityText(dataStore.availability(row.id, month))}</span>` +
+    `<span class="meta">最近检查 ${escapeHtml(formatLocalTime(row.last_checked_at))}</span>` +
+    '</div>' +
+    `<div class="bars" aria-hidden="true">${renderHeartbeatBars(heartbeats)}</div></article>`
+  );
+}
+
+function groupRows(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    const name = row.group_name || '未分组';
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(row);
+  }
+  return [...groups.entries()].sort(([a], [b]) => {
+    if (a === '未分组' && b !== '未分组') return 1;
+    if (b === '未分组' && a !== '未分组') return -1;
+    return a.localeCompare(b, 'zh-CN');
+  });
+}
+
+function sortItems(rows) {
+  return [...rows].sort((a, b) => {
+    const rank = (row) => (row.status === 'down' ? 0 : 1);
+    if (rank(a) !== rank(b)) return rank(a) - rank(b);
+    return a.name.localeCompare(b.name, 'zh-CN');
+  });
+}
+
+function overallText(rows) {
+  if (rows.length === 0) return '暂无监控';
+  if (rows.some((row) => row.status === 'down')) return '异常';
+  if (rows.some((row) => row.status === 'pending')) return '检测中';
+  return rows.some((row) => row.status === 'up') ? '正常' : '暂无监控';
+}
+
+function renderPage(rows, nowMs, dataStore) {
+  const sections = groupRows(rows).map(
+    ([group, items]) =>
+      `<section><h2>${escapeHtml(group)}</h2>${sortItems(items)
+        .map((row) => renderItem(row, nowMs, dataStore))
+        .join('')}</section>`,
+  );
+  const content = rows.length === 0 ? '<p class="empty-state">暂无监控</p>' : sections.join('');
+  return (
+    '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+    '<meta name="robots" content="noindex, nofollow"><title>服务状态</title>' +
+    `<style>${STYLE}</style></head><body><main><h1>服务状态</h1>` +
+    `<p class="overall">整体状态：${escapeHtml(overallText(rows))}</p>` +
+    `${content}</main></body></html>`
+  );
+}
+
+function sendPage(req, res, status, html) {
+  const body = Buffer.from(html, 'utf8');
+  res.writeHead(status, { ...PAGE_HEADERS, 'Content-Length': body.length });
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+
+function notFound(req, res) {
+  sendPage(req, res, 404, NOT_FOUND_HTML);
+}
+
+function readExpectedToken(settings) {
+  if (!settings.tokenCipher) return '';
+  try {
+    assertSecretKeyAvailable();
+    return decryptSecret(settings.tokenCipher) || '';
+  } catch {
+    return '';
+  }
+}
+
+function tokenMatches(req, query, expected) {
+  if (!expected) return false;
+  const fromQuery = typeof query?.get === 'function' ? query.get('token') : '';
+  const fromHeader = req.headers?.['x-access-token'];
+  const provided = typeof fromQuery === 'string' && fromQuery ? fromQuery : fromHeader;
+  if (typeof provided !== 'string' || !provided) return false;
+  return safeEqual(provided, expected);
+}
+
+function authorized(req, query, slug, dataStore) {
+  const settings = dataStore.readStatusPageSettings();
+  if (!settings.enabled || !settings.slug) return false;
+  if (!safeEqual(String(slug), String(settings.slug))) return false;
+  if (!settings.tokenRequired) return true;
+  return tokenMatches(req, query, readExpectedToken(settings));
+}
+
+function parseSlug(pathname) {
+  if (typeof pathname !== 'string' || !pathname.startsWith(SLUG_PREFIX)) return '';
+  const slug = pathname.slice(SLUG_PREFIX.length);
+  if (!slug || slug.includes('/')) return '';
+  return slug;
+}
+
+async function handleStatusPage(req, res, pathname, query, dataStore) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    notFound(req, res);
+    return;
+  }
+  const slug = parseSlug(pathname);
+  if (!slug || !authorized(req, query, slug, dataStore)) {
+    notFound(req, res);
+    return;
+  }
+  // 校验通过后才读取监控数据；状态页查询不读取/解密目标。
+  const rows = dataStore.listStatusPageRows();
+  sendPage(req, res, 200, renderPage(rows, Date.now(), dataStore));
+}
+
+/** 工厂参数保持与组装根契约一致；deps.store 仅供测试注入隔离数据源。 */
+export function createMonitorStatusPageHandler(deps = {}) {
+  const dataStore = deps.store || store;
+  return async function monitorStatusPage(req, res, pathname, query) {
+    await handleStatusPage(req, res, pathname, query, dataStore);
+  };
+}

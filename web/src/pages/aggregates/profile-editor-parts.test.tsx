@@ -97,7 +97,6 @@ describe('整包编辑器页头返回', () => {
           draft={makeDraft()}
           saving={false}
           onHistory={vi.fn()}
-          onWizard={vi.fn()}
           onPreview={vi.fn()}
           onSave={vi.fn()}
         />

@@ -43,7 +43,7 @@ const STARTUP_NAMES = [
   'isSubStoreConfigured',
   'setSubStoreApiUrl',
 ];
-const SHUTDOWN_NAMES = ['db', 'flushAccessLogs', 'stopFamilyChecks'];
+const SHUTDOWN_NAMES = ['db', 'flushAccessLogs', 'stopMonitorScheduler'];
 const flushAsync = () => new Promise((resolve) => setImmediate(resolve));
 const boom = (message) => () => {
   throw new Error(message);
@@ -122,7 +122,7 @@ function shutdownStubs(events, overrides = {}) {
   return {
     db: { close: () => events.push('db.close') },
     flushAccessLogs: () => events.push('flushAccessLogs'),
-    stopFamilyChecks: () => events.push('stopFamilyChecks'),
+    stopMonitorScheduler: () => events.push('stopMonitorScheduler'),
     ...overrides,
   };
 }
@@ -203,11 +203,11 @@ test('T02–T04 启动依赖缺失/类型不符与校验顺序：精确文案且
   }
   const events = [];
   const tasks = taskStubs(events);
-  delete tasks.startFamilyChecks;
+  delete tasks.startMonitorScheduler;
   const params = startParams(events, { backgroundTasks: tasks, startup: undefined });
   await assert.rejects(
     startApplication(params),
-    (err) => err.message === '后台任务未注入：startFamilyChecks',
+    (err) => err.message === '后台任务未注入：startMonitorScheduler',
   );
   assertNoStartupSideEffects(params.server, events, mocks);
 });
@@ -215,7 +215,11 @@ test('T02–T04 启动依赖缺失/类型不符与校验顺序：精确文案且
 test('T05 关闭依赖缺失：同步抛错且不注册信号、不调用依赖', (t) => {
   const mocks = mockAll(t);
   const expectedAll = `关闭依赖未注入：${SHUTDOWN_NAMES.join(', ')}`;
-  const valid = { db: { close: () => {} }, flushAccessLogs: () => {}, stopFamilyChecks: () => {} };
+  const valid = {
+    db: { close: () => {} },
+    flushAccessLogs: () => {},
+    stopMonitorScheduler: () => {},
+  };
   const cases = [
     [undefined, expectedAll],
     [null, expectedAll],
@@ -263,12 +267,12 @@ test('T06/T07 关闭注册与正常路径：顺序/unlink/单次 exit(0)/兜底�
   assert.ok(mocks.signalCalls.every(([, registered]) => registered === handler));
   const startedAt = Date.now();
   handler();
-  assert.equal(events.join(','), 'stopFamilyChecks,server.close,proxySocketServer.close');
+  assert.equal(events.join(','), 'stopMonitorScheduler,server.close,proxySocketServer.close');
   assert.equal(fs.existsSync(socketFile), false);
   await flushAsync();
   assert.equal(
     events.join(','),
-    'stopFamilyChecks,server.close,proxySocketServer.close,flushAccessLogs,db.close',
+    'stopMonitorScheduler,server.close,proxySocketServer.close,flushAccessLogs,db.close',
   );
   assert.deepEqual(mocks.exitCalls, [0]);
   assert.ok(Date.now() - startedAt < 1000);

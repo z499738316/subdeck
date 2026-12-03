@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Aggregate, AggregateDetail, Resource } from '@/lib/api-types';
-import { History, KeyRound, Save, Sparkles, Wifi } from 'lucide-react';
+import { History, KeyRound, Save, Sparkles } from 'lucide-react';
 import { IconPod } from '@/components/common/icon-pod';
 import { PageHeader } from '@/components/common/page-header';
 import { shouldInterceptBackClick } from '@/components/common/page-header-model';
@@ -10,7 +10,6 @@ import { useProtectedCopy } from '@/components/common/use-protected-copy';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { SectionNav } from '@/components/common/section-nav';
-import { AccessWizard } from '@/components/access/access-wizard';
 import { formatRelative } from '@/lib/format';
 import { api } from '@/lib/api';
 import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
@@ -35,14 +34,12 @@ function profileHeaderActions({
   copy,
   saving,
   onHistory,
-  onWizard,
   onPreview,
   onSave,
 }: {
   copy: ReturnType<typeof useProtectedCopy>;
   saving: boolean;
   onHistory: () => void;
-  onWizard: () => void;
   onPreview: () => void;
   onSave: () => void;
 }) {
@@ -51,10 +48,6 @@ function profileHeaderActions({
       <Button variant="ghost" size="sm" onClick={onHistory}>
         <History aria-hidden className="size-4" />
         历史
-      </Button>
-      <Button variant="ghost" size="sm" onClick={onWizard}>
-        <Wifi aria-hidden className="size-4" />
-        接入
       </Button>
       <ProtectedCopyButton
         copy={copy}
@@ -80,7 +73,6 @@ export function ProfileEditorHeader({
   draft,
   saving,
   onHistory,
-  onWizard,
   onPreview,
   onSave,
 }: {
@@ -88,7 +80,6 @@ export function ProfileEditorHeader({
   draft: ProfileDraft;
   saving: boolean;
   onHistory: () => void;
-  onWizard: () => void;
   onPreview: () => void;
   onSave: () => void;
 }) {
@@ -131,7 +122,7 @@ export function ProfileEditorHeader({
           back.go();
         },
       }}
-      actions={profileHeaderActions({ copy, saving, onHistory, onWizard, onPreview, onSave })}
+      actions={profileHeaderActions({ copy, saving, onHistory, onPreview, onSave })}
     />
   );
 }
@@ -383,15 +374,11 @@ function profileHistoryLayers({
   aggregate,
   historyOpen,
   onHistoryOpenChange,
-  wizardOpen,
-  onWizardOpenChange,
   onRestored,
 }: {
   aggregate: AggregateDetail;
   historyOpen: boolean;
   onHistoryOpenChange: (open: boolean) => void;
-  wizardOpen: boolean;
-  onWizardOpenChange: (open: boolean) => void;
   onRestored: () => void;
 }) {
   return (
@@ -402,14 +389,6 @@ function profileHistoryLayers({
         aggregateId={aggregate.id}
         revision={aggregate.revision}
         onRestored={onRestored}
-      />
-      <AccessWizard
-        open={wizardOpen}
-        onOpenChange={onWizardOpenChange}
-        targetType="aggregate"
-        targetId={aggregate.id}
-        targetName={aggregate.name}
-        publicPath={aggregate.publicPath}
       />
     </>
   );
@@ -462,8 +441,6 @@ export function ProfileEditorDialogs({
   aggregate,
   historyOpen,
   onHistoryOpenChange,
-  wizardOpen,
-  onWizardOpenChange,
   downloadOpen,
   onDownloadOpenChange,
   conflictOpen,
@@ -477,8 +454,6 @@ export function ProfileEditorDialogs({
   aggregate: AggregateDetail;
   historyOpen: boolean;
   onHistoryOpenChange: (open: boolean) => void;
-  wizardOpen: boolean;
-  onWizardOpenChange: (open: boolean) => void;
   downloadOpen: boolean;
   onDownloadOpenChange: (open: boolean) => void;
   conflictOpen: boolean;
@@ -495,8 +470,6 @@ export function ProfileEditorDialogs({
         aggregate,
         historyOpen,
         onHistoryOpenChange,
-        wizardOpen,
-        onWizardOpenChange,
         onRestored,
       })}
       {profileConfirmLayers({

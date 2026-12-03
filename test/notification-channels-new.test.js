@@ -100,7 +100,7 @@ test.beforeEach(async () => {
 
 /* ------------------------- 类型与事件扩展 ------------------------- */
 
-test('类型与事件扩展：六种渠道、八个事件，顺序稳定', () => {
+test('类型与事件扩展：六种渠道、十个事件，顺序稳定', () => {
   assert.deepEqual(NOTIFICATION_TYPES, [
     'feishu',
     'pushplus',
@@ -120,8 +120,10 @@ test('类型与事件扩展：六种渠道、八个事件，顺序稳定', () =>
     'mcp_check_failed',
     'mcp_tools_changed',
     'ai_budget_alert',
+    'service_down',
+    'service_recovered',
   ]);
-  assert.equal(NOTIFICATION_EVENTS.length, 8);
+  assert.equal(NOTIFICATION_EVENTS.length, 10);
 });
 
 test('旧订阅事件原样保留，新事件不会被自动追加', () => {
@@ -150,7 +152,7 @@ test('旧订阅事件原样保留，新事件不会被自动追加', () => {
   assert.equal(ignored.queued, 0);
 });
 
-test('新渠道默认订阅全部八个事件，新事件可入队并发送', async () => {
+test('新渠道默认订阅全部十个事件，新事件可入队并发送', async () => {
   const server = await startFakeServer((req, res) => sendJson(res, 200, {}));
   try {
     const channel = createChannel({

@@ -11,7 +11,7 @@ import {
 } from '../helpers/e2e-helpers';
 
 /*
- * 02 §9.3 路由矩阵：27 种形态 + 未知 hash。
+ * 02 §9.3 路由矩阵：监控两 tab + 未知 hash。
  * 每条断言：页面渲染、导航 active、document.title、URL 规范化、刷新恢复、前进/后退。
  */
 
@@ -226,28 +226,28 @@ const routeCases: RouteCase[] = [
     navKey: 'AI',
   },
   {
-    name: '接入与状态（默认 family）',
-    hash: '#/services',
-    expectedHash: '#/services/family',
-    pageTestId: 'page-services',
-    titleLabel: '家庭服务',
-    navKey: '接入与状态',
+    name: '监控（默认主机）',
+    hash: '#/monitor',
+    expectedHash: '#/monitor/hosts',
+    pageTestId: 'page-monitor',
+    titleLabel: '监控',
+    navKey: '监控',
   },
   {
-    name: '接入与状态 family',
-    hash: '#/services/family',
-    expectedHash: '#/services/family',
-    pageTestId: 'page-services',
-    titleLabel: '家庭服务',
-    navKey: '接入与状态',
+    name: '监控主机',
+    hash: '#/monitor/hosts',
+    expectedHash: '#/monitor/hosts',
+    pageTestId: 'page-monitor',
+    titleLabel: '监控',
+    navKey: '监控',
   },
   {
-    name: '接入与状态 clients',
-    hash: '#/services/clients',
-    expectedHash: '#/services/clients',
-    pageTestId: 'page-services',
-    titleLabel: '客户端接入',
-    navKey: '接入与状态',
+    name: '监控服务',
+    hash: '#/monitor/services',
+    expectedHash: '#/monitor/services',
+    pageTestId: 'page-monitor',
+    titleLabel: '监控',
+    navKey: '监控',
   },
   {
     name: '日志',

@@ -36,7 +36,7 @@ const REQUIRED_EXPORTS = {
   'web/src/components/common/secret-field.tsx': ['SecretField'],
   'web/src/components/mcp/token-dialog.tsx': ['McpTokenDialog'],
   'web/src/pages/mcp/servers/server-cards.tsx': ['McpServerCard', 'BuiltinServerCard'],
-  'web/src/pages/services/status-page-panel.tsx': ['StatusPagePanel'],
+  'web/src/pages/monitor/services/monitor-heartbeat.tsx': ['MonitorHeartbeat'],
   'web/src/pages/settings/appearance/password-panel.tsx': ['PasswordPanel'],
   'web/src/pages/login/login-forms.tsx': ['LoginPanel', 'LoginForm', 'SetupForm'],
   'web/src/pages/ai/ai-action-card.tsx': ['AiActionCard'],
@@ -176,7 +176,7 @@ test('五组关键组件导出仍在（每组 ≥2，AC-04）', () => {
     settingsMcpServices: [
       'web/src/pages/settings/',
       'web/src/pages/mcp/',
-      'web/src/pages/services/',
+      'web/src/pages/monitor/services/',
     ],
     aiLogsLoginApp: ['web/src/pages/ai/', 'web/src/pages/login/'],
   };

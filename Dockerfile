@@ -34,6 +34,18 @@ COPY web ./web
 RUN npm run build:web
 
 # ---------------------------------------------------------------------------
+# Go 采集器（构建期下载固定工具链并校验 SHA-256；运行镜像不含 Go）
+# ---------------------------------------------------------------------------
+FROM node:26.13.0-alpine AS agent
+
+RUN apk add --no-cache libc6-compat tar
+WORKDIR /app
+COPY package.json ./
+COPY scripts/build-agent.mjs ./scripts/
+COPY agent ./agent
+RUN node scripts/build-agent.mjs
+
+# ---------------------------------------------------------------------------
 # Sub-Deck
 # ---------------------------------------------------------------------------
 FROM node:26.13.0-alpine
@@ -79,6 +91,7 @@ COPY scripts/lib/migration-backup.js \
      scripts/lib/slug-report.js \
      ./scripts/lib/
 COPY --from=web /app/public ./public
+COPY --from=agent /app/public/agent ./public/agent
 COPY docker-entrypoint.sh /usr/local/bin/sub-deck-entrypoint
 RUN chmod +x /usr/local/bin/sub-deck-entrypoint
 

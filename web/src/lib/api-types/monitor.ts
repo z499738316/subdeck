@@ -1,0 +1,177 @@
+/** 监控（主机 + 服务）API 类型。所有 token / 完整目标都不在列表响应中返回明文。 */
+
+export type HostStatus = 'online' | 'offline' | 'pending';
+export type HostVirt = 'kvm' | 'lxc' | 'docker' | 'physical' | 'unknown';
+
+export interface HostLastSample {
+  cpuPct: number;
+  cpuCores: number | null;
+  memTotalBytes: number;
+  memUsedBytes: number;
+  diskTotalBytes: number;
+  diskUsedBytes: number;
+  netRxTotalBytes: number;
+  netTxTotalBytes: number;
+  load1: number;
+  load5: number;
+  load15: number;
+  uptimeSeconds: number;
+  os: string;
+  osVersion: string;
+  arch: string;
+  ip: string;
+  virt: string | null;
+  latencyMs: number | null;
+  packetLossPct: number | null;
+}
+
+export interface HostSeries {
+  /** 最近 60 分钟、1 分钟一个桶；缺失桶为 null。 */
+  down: (number | null)[];
+  up: (number | null)[];
+}
+
+export interface HostItem {
+  id: number;
+  name: string;
+  group: string;
+  status: HostStatus;
+  tokenHint: string;
+  expiresAt: string | null;
+  tags: string[];
+  lastSeenAt: string | null;
+  lastRotatedAt: string | null;
+  agentVersion: string;
+  rateUp: number | null;
+  rateDown: number | null;
+  last: HostLastSample | null;
+  series: HostSeries;
+}
+
+export interface HostsSummary {
+  total: number;
+  online: number;
+  offline: number;
+  pending: number;
+  avgCpu: number | null;
+  avgMemory: number | null;
+  netUp: number | null;
+  netDown: number | null;
+}
+
+export interface HostsResponse {
+  hosts: HostItem[];
+  summary: HostsSummary;
+}
+
+export interface HostMutationInput {
+  name?: string;
+  group?: string;
+  expiresAt?: string | null;
+  tags?: string[];
+}
+
+export interface HostInstallCommand {
+  root: string;
+  sudo: string;
+  uninstall: string;
+  version: string;
+}
+
+export type MonitorType = 'http' | 'tcp' | 'ping';
+export type MonitorStatus = 'pending' | 'up' | 'down' | 'paused' | 'unsupported';
+
+export interface MonitorHeartbeat {
+  status: 'up' | 'down';
+  checkedAt: string;
+  responseMs: number | null;
+  attempts: number;
+  errorType: string;
+  httpStatus: number;
+}
+
+export interface MonitorItem {
+  id: number;
+  name: string;
+  group: string;
+  type: MonitorType;
+  status: MonitorStatus;
+  targetSummary: string;
+  method: string;
+  expectedStatus: number;
+  intervalSeconds: number;
+  timeoutSeconds: number;
+  retries: number;
+  notifyEnabled: boolean;
+  enabled: boolean;
+  lastCheckedAt: string | null;
+  lastResponseMs: number | null;
+  lastErrorType: string;
+  lastHttpStatus: number;
+  certExpiresAt: string | null;
+  availability24h: number | null;
+  availability30d: number | null;
+  heartbeats: MonitorHeartbeat[];
+}
+
+export interface MonitorsSummary {
+  total: number;
+  up: number;
+  down: number;
+  paused: number;
+  unsupported: number;
+  pending: number;
+  overall: 'normal' | 'abnormal' | 'checking' | 'none';
+}
+
+export interface StatusPageState {
+  enabled: boolean;
+  tokenRequired: boolean;
+  /** 相对路径：/status-page/<slug>。 */
+  path: string;
+  tokenHint: string;
+}
+
+export interface MonitorsResponse {
+  monitors: MonitorItem[];
+  summary: MonitorsSummary;
+  pingSupported: boolean;
+  notifyMissing: boolean;
+  statusPage: StatusPageState;
+}
+
+export interface MonitorChartPoint {
+  at: number;
+  ms: number;
+}
+
+export interface MonitorLastNotification {
+  result: 'success' | 'failed' | 'skipped' | 'none';
+  detail: string;
+  at: string | null;
+}
+
+export interface MonitorDetailResponse {
+  monitor: MonitorItem;
+  chart: MonitorChartPoint[];
+  lastNotification: MonitorLastNotification;
+}
+
+export interface MonitorMutationInput {
+  name?: string;
+  type?: MonitorType;
+  target?: string;
+  method?: string;
+  expectedStatus?: number;
+  intervalSeconds?: number;
+  timeoutSeconds?: number;
+  retries?: number;
+  group?: string;
+  notifyEnabled?: boolean;
+  enabled?: boolean;
+  confirmTargetChange?: boolean;
+}
+
+export interface MonitorCreatedResponse {
+  monitor: MonitorItem;
+}

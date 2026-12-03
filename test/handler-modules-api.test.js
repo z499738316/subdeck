@@ -267,11 +267,12 @@ test.after(async () => {
 });
 
 const UNAUTH_CASES = [
-  ['GET', '/api/clients/status'],
-  ['GET', '/api/clients/labels'],
-  ['PUT', '/api/clients/labels'],
-  ['GET', '/api/clients/guide?type=resource&id=1'],
-  ['POST', '/api/clients/guide/copy'],
+  ['GET', '/api/hosts'],
+  ['POST', '/api/hosts'],
+  ['GET', '/api/monitors'],
+  ['POST', '/api/monitors'],
+  ['GET', '/api/monitors/status-page'],
+  ['PUT', '/api/monitors/status-page'],
   ['POST', '/api/tvbox/preview'],
   ['GET', '/api/subscription-checks'],
   ['POST', '/api/subscription-checks/run-all'],
@@ -306,8 +307,8 @@ const UNAUTH_CASES = [
   ['GET', '/api/logs/audit'],
 ];
 
-test('37 条迁移路由未登录一律 401，且不写业务数据与审计', async () => {
-  assert.equal(UNAUTH_CASES.length, 37);
+test('迁移路由未登录一律 401，且不写业务数据与审计', async () => {
+  assert.equal(UNAUTH_CASES.length, 38);
   const tables = [
     'audit_logs',
     'notification_channels',
@@ -651,102 +652,4 @@ test('通知域：启停/更新/删除/列表审计与非法启用值 400', asyn
   } finally {
     await fake.close();
   }
-});
-
-async function assertResourceGuideCopyDenied(resourceId) {
-  const guide = await api(`/api/clients/guide?type=resource&id=${resourceId}`);
-  assert.equal(guide.response.status, 200, guide.text);
-  assert.equal(guide.json.guide.available, false);
-  assert.equal(guide.json.guide.publicPath, '');
-
-  const denied = await api('/api/clients/guide/copy', {
-    method: 'POST',
-    body: { type: 'resource', id: resourceId, kind: 'link' },
-  });
-  assert.equal(denied.response.status, 400, denied.text);
-  assert.equal(denied.json.error.message, '资源不直接发布，请在聚合中创建。');
-  assert.equal(denied.text.includes('smoke-copy-token-123'), false);
-}
-
-async function assertAggregateGuideCopy(resourceId) {
-  const aggregate = await api('/api/aggregates', {
-    method: 'POST',
-    body: {
-      name: '冒烟规则聚合',
-      slug: 'smoke-rules-agg',
-      kind: 'rules',
-      config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
-      ruleIds: [resourceId],
-      accessToken: 'smoke-agg-token-456',
-    },
-  });
-  assert.equal(aggregate.response.status, 201, aggregate.text);
-
-  const copy = await api('/api/clients/guide/copy', {
-    method: 'POST',
-    body: { type: 'aggregate', id: aggregate.json.aggregate.id, kind: 'link' },
-  });
-  assert.equal(copy.response.status, 200, copy.text);
-  assert.equal(copy.response.headers.get('pragma'), 'no-cache');
-  assert.equal(copy.response.headers.get('expires'), '0');
-  assert.ok(copy.json.value.includes('smoke-agg-token-456'));
-
-  const copyAudit = latestAudit('client.guide_copy');
-  assert.ok(copyAudit);
-  assert.equal(copyAudit.target_type, 'aggregate');
-  assert.equal(JSON.parse(copyAudit.detail).kind, 'link');
-  assert.equal(copyAudit.detail.includes('smoke-agg-token-456'), false);
-}
-
-test('客户端域：资源 guide copy 400，聚合 copy 保留手动响应头与审计 kind', async () => {
-  const status = await api('/api/clients/status?days=7');
-  assert.equal(status.response.status, 200, status.text);
-  assert.ok(Array.isArray(status.json.entries));
-
-  const created = await api('/api/resources', {
-    method: 'POST',
-    body: {
-      name: '冒烟规则',
-      slug: 'smoke-rules',
-      kind: 'rules',
-      ruleType: 'proxy',
-      behavior: 'classical',
-      format: 'text',
-      content: 'DOMAIN,example.com,REJECT',
-      accessToken: 'smoke-copy-token-123',
-    },
-  });
-  assert.equal(created.response.status, 201, created.text);
-  const resourceId = created.json.resource.id;
-  await assertResourceGuideCopyDenied(resourceId);
-  await assertAggregateGuideCopy(resourceId);
-});
-
-test('客户端域：labels 审计 families/count，非法 guide 参数 400', async () => {
-  const labels = await api('/api/clients/labels', {
-    method: 'PUT',
-    body: {
-      labels: [
-        { family: 'mihomo', label: '客厅', confirmed: true },
-        { family: 'singbox', label: '手机', confirmed: false },
-      ],
-    },
-  });
-  assert.equal(labels.response.status, 200, labels.text);
-  const labelsAudit = latestAudit('client.labels.update');
-  assert.ok(labelsAudit);
-  const labelsDetail = JSON.parse(labelsAudit.detail);
-  assert.equal(labelsDetail.count, 2);
-  assert.deepEqual([...labelsDetail.families].sort(), ['mihomo', 'singbox']);
-
-  const badType = await api('/api/clients/guide?type=bogus&id=1');
-  assert.equal(badType.response.status, 400, badType.text);
-  assert.equal(badType.json.error.message, 'type 只支持 resource 或 aggregate');
-
-  const badId = await api('/api/clients/guide/copy', {
-    method: 'POST',
-    body: { type: 'resource', id: 0 },
-  });
-  assert.equal(badId.response.status, 400, badId.text);
-  assert.equal(badId.json.error.message, 'id 无效');
 });

@@ -68,7 +68,6 @@ function renderCard(aggregateValue: Aggregate, resources?: Resource[] | null, no
         resources={resources}
         now={now}
         onEdit={vi.fn()}
-        onWizard={vi.fn()}
         onFormats={vi.fn()}
         onTvboxCheck={vi.fn()}
         onAiInfo={vi.fn()}

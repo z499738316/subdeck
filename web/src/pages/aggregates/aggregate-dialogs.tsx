@@ -10,7 +10,6 @@ import type {
 import type { AggregateResourcesState } from './aggregate-model';
 import { aggregateDeleteDescription } from './aggregate-model';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
-import { AccessWizard } from '@/components/access/access-wizard';
 import { AggregateEditorDialog } from './aggregate-editor-dialog';
 import { AggregateLinkDialog } from './aggregate-link-dialog';
 import { AiAccessDialog } from './ai-access-dialog';
@@ -29,8 +28,6 @@ export interface AggregateDialogsProps {
   overview?: SubStoreOverview;
   onSaved: () => void;
   onSwitchToMcp: () => void;
-  wizardTarget: Aggregate | null;
-  onWizardClose: () => void;
   formatsTarget: Aggregate | null;
   onFormatsClose: () => void;
   checksTarget: Aggregate | null;
@@ -84,14 +81,6 @@ export function AggregateDialogs(props: AggregateDialogsProps) {
         overview={props.overview}
         onSaved={props.onSaved}
         onSwitchToMcp={props.onSwitchToMcp}
-      />
-      <AccessWizard
-        open={Boolean(props.wizardTarget)}
-        onOpenChange={(open) => (open ? undefined : props.onWizardClose())}
-        targetType="aggregate"
-        targetId={props.wizardTarget?.id || 0}
-        targetName={props.wizardTarget?.name || ''}
-        publicPath={props.wizardTarget?.publicPath}
       />
       <AggregateLinkDialog
         open={Boolean(props.formatsTarget)}

@@ -14,7 +14,7 @@ const NAV_LABELS: [string, string][] = [
   ['resources', '资源'],
   ['aggregates', '聚合'],
   ['ai', 'AI 助手'],
-  ['services', '接入与状态'],
+  ['monitor', '监控'],
   ['logs', '统计与日志'],
   ['settings', '设置'],
 ];
@@ -76,7 +76,7 @@ test('390 移动底栏：6 个短名，无说明', async ({ page }) => {
   await gotoHash(page, '#/');
   const nav = page.getByRole('navigation', { name: '移动主导航' });
   await expect(nav).toBeVisible();
-  const shortLabels = ['资源', '聚合', 'AI', '状态', '日志', '设置'];
+  const shortLabels = ['资源', '聚合', 'AI', '监控', '日志', '设置'];
   const links = nav.getByRole('link');
   await expect(links).toHaveCount(shortLabels.length);
   const texts = (await links.allTextContents()).map((text) => text.trim());

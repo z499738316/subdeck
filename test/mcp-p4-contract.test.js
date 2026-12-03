@@ -148,7 +148,7 @@ const INSERTED_ROUTE = [
   'handleTestCallMcpServer',
 ];
 // P1a 第二轮在资源版本域末尾追加额外密钥排序路由，位于当前 #76。
-const APPENDED_ROUTE_INDEX = 76;
+const APPENDED_ROUTE_INDEX = 87;
 const APPENDED_ROUTE = [
   'PUT',
   '/^\\/api\\/resources\\/(\\d+)\\/ai-upstream-keys\\/order$/',
@@ -156,7 +156,7 @@ const APPENDED_ROUTE = [
   'resourcesHandlers.handleReorderResourceUpstreamKeys',
 ];
 // 2.6.6 功能批：单密钥测试路由，位于当前 #77。
-const KEY_TEST_ROUTE_INDEX = 77;
+const KEY_TEST_ROUTE_INDEX = 88;
 const KEY_TEST_ROUTE = [
   'POST',
   '/^\\/api\\/resources\\/(\\d+)\\/ai-upstream-keys\\/(\\d+)\\/test$/',
@@ -164,10 +164,10 @@ const KEY_TEST_ROUTE = [
   'resourcesHandlers.handleTestResourceUpstreamKey',
 ];
 // P1a 1a 新增 FetchModels 路由，位于当前 #85。
-const FETCH_ROUTE_INDEX = 85;
+const FETCH_ROUTE_INDEX = 96;
 const FETCH_ROUTE = ['POST', "'/api/ai/models/fetch'", 'true', 'handleFetchAiModels'];
 // 2.7.0 内容快照清除路由追加在表尾（当前 #156），不改变既有绝对索引。
-const CONTENT_CACHE_ROUTE_INDEX = 156;
+const CONTENT_CACHE_ROUTE_INDEX = 167;
 const CONTENT_CACHE_ROUTE = [
   'DELETE',
   '/^\\/api\\/aggregates\\/(\\d+)\\/content-cache$/',
@@ -175,11 +175,11 @@ const CONTENT_CACHE_ROUTE = [
   'aggregatesHandlers.handleClearAggregateContentCache',
 ];
 
-test('注册表 157 条、MCP 39 条连续位于第 10–48 位且与基线逐条一致', () => {
+test('注册表 168 条、MCP 39 条连续位于第 10–48 位且与基线逐条一致', () => {
   const base = parseRoutes(gitShow('server.js'));
   const current = registeredRouteTuples();
   assert.equal(base.length, 152);
-  assert.equal(current.length, 157);
+  assert.equal(current.length, 168);
   // 历史版本 2.5.0 在 MCP server 块 #21 插入试调用路由；移除后应与基线逐条一致。
   assert.deepEqual(current[INSERTED_ROUTE_INDEX], INSERTED_ROUTE);
   assert.deepEqual(current[APPENDED_ROUTE_INDEX], APPENDED_ROUTE);
@@ -193,9 +193,12 @@ test('注册表 157 条、MCP 39 条连续位于第 10–48 位且与基线逐�
         index !== APPENDED_ROUTE_INDEX &&
         index !== KEY_TEST_ROUTE_INDEX &&
         index !== FETCH_ROUTE_INDEX &&
-        index !== CONTENT_CACHE_ROUTE_INDEX,
+        index !== CONTENT_CACHE_ROUTE_INDEX &&
+        !(index >= 48 && index <= 75),
     ),
-    base,
+    base.filter(
+      (route) => !String(route[1]).includes('family') && !String(route[1]).includes('client'),
+    ),
   );
   const positions = current
     .map((route, index) => (isMcpRoute(route) ? index : -1))
@@ -495,6 +498,7 @@ function assertDockerfileBaseline() {
   assert.deepEqual(dockerfileFromLines(currentDockerfile), [
     'FROM node:26.13.0-alpine AS substore',
     'FROM node:26.13.0-alpine AS web',
+    'FROM node:26.13.0-alpine AS agent',
     'FROM node:26.13.0-alpine',
   ]);
   assert.match(currentDockerfile, /^RUN npm ci$/m, '前端构建阶段必须 npm ci');
@@ -504,11 +508,23 @@ function assertDockerfileBaseline() {
     /^COPY --from=web \/app\/public \.\/public$/m,
     '运行阶段必须从构建阶段复制 public/',
   );
+  assert.match(
+    currentDockerfile,
+    /^RUN node scripts\/build-agent\.mjs$/m,
+    '采集器构建阶段必须产出 public/agent/<version>/',
+  );
+  assert.match(
+    currentDockerfile,
+    /^COPY --from=agent \/app\/public\/agent \.\/public\/agent$/m,
+    '运行阶段必须从采集器构建阶段复制产物',
+  );
   const runtime = currentDockerfile.slice(
     currentDockerfile.lastIndexOf('FROM node:26.13.0-alpine'),
   );
   assert.doesNotMatch(runtime, /^COPY web /m, '运行阶段不得复制前端源码');
   assert.doesNotMatch(runtime, /node_modules/, '运行阶段不得携带前端 node_modules');
+  assert.doesNotMatch(runtime, /^COPY agent /m, '运行阶段不得复制采集器源码');
+  assert.doesNotMatch(runtime, /\/usr\/local\/go|golang:/, '运行阶段不得含 Go 工具链');
 }
 
 function assertServerReduction() {

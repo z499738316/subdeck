@@ -23,7 +23,9 @@ const BASELINE_ORDER = [
   'startSubscriptionChecks',
   'startBookSourceChecks',
   'startTvboxChecks',
-  'startFamilyChecks',
+  'startHostRetention',
+  'startMonitorScheduler',
+  'startMonitorRetention',
   'startMcpBackgroundRefresh',
   'startAggregateExpirySweeper',
   'startHolidayRefreshScheduler',
@@ -122,7 +124,7 @@ test('经 startApplication 注入：任务透传到 startBackgroundTasks 并按�
 test('经 startApplication 漏注入时在启动编排前即失败，不监听端口', async () => {
   const { startApplication } = await import('../src/infra/lifecycle.js');
   const { tasks } = spyTasks();
-  delete tasks.startFamilyChecks;
+  delete tasks.startMonitorScheduler;
   const server = fakeServer();
   await assert.rejects(
     startApplication({
@@ -133,7 +135,7 @@ test('经 startApplication 漏注入时在启动编排前即失败，不监听�
       backgroundTasks: tasks,
       startup: startupStubs(),
     }),
-    /后台任务未注入：startFamilyChecks/,
+    /后台任务未注入：startMonitorScheduler/,
   );
   assert.equal(server.listened, false);
 });

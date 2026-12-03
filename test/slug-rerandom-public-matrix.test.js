@@ -161,9 +161,9 @@ function rewriteLegacySlugs(dbPath) {
       updateScope.run(JSON.stringify(next), token.id);
     }
     legacy.family = 'legacy-status';
-    db.prepare("UPDATE settings SET value = ? WHERE key = 'family_status_page_slug'").run(
-      legacy.family,
-    );
+    db.prepare(
+      "INSERT INTO settings (key, value) VALUES ('family_status_page_slug', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    ).run(legacy.family);
     db.exec('COMMIT');
   } catch (err) {
     try {
@@ -627,29 +627,13 @@ test('HEAD/家庭状态页：旧 404、新 200，CSP/缓存头与长度一致', 
 
   const oldStatus = `/status/${legacy.family}`;
   const newStatus = `/status/${migrated.family}`;
+  // 家庭服务下线后旧 /status/<slug> 无论 token 对错一律 404，不再渲染旧状态页。
   expectNotFound(await publicGet(oldStatus), '状态页旧链接');
-  expectNotFound(await publicGet(newStatus), '状态页缺失 Token');
+  expectNotFound(await publicGet(newStatus), '状态页新链接已下线');
   expectNotFound(await publicGet(`${newStatus}?token=wrong-token`), '状态页错误 Token');
-  const statusGet = await publicGet(
-    `${newStatus}?token=${encodeURIComponent(fixtures.statusToken)}`,
-  );
-  assert.equal(statusGet.status, 200, statusGet.text);
-  assert.match(String(statusGet.headers['content-security-policy']), /default-src 'none'/);
-  assert.equal(statusGet.headers['referrer-policy'], 'no-referrer');
-  assert.equal(statusGet.headers['x-robots-tag'], 'noindex, nofollow');
-  assert.equal(statusGet.headers['cache-control'], 'no-cache');
-  const statusHead = await publicGet(
-    `${newStatus}?token=${encodeURIComponent(fixtures.statusToken)}`,
-    {
-      method: 'HEAD',
-    },
-  );
-  assert.equal(statusHead.status, 200);
-  assert.equal(statusHead.buffer.length, 0);
-  assert.equal(Number(statusHead.headers['content-length']), statusGet.buffer.length);
-  assert.equal(
-    statusHead.headers['content-security-policy'],
-    statusGet.headers['content-security-policy'],
+  expectNotFound(
+    await publicGet(`${newStatus}?token=${encodeURIComponent(fixtures.statusToken || 'x')}`),
+    '状态页旧 Token 也不可用',
   );
   expectNotFound(await publicGet(`/status/unknown-status?token=x`), '未知状态页');
 });

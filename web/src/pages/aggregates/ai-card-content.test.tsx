@@ -118,7 +118,6 @@ function cardElement(aggregate: Aggregate, resources?: Resource[] | null) {
         aggregate={aggregate}
         resources={resources}
         onEdit={vi.fn()}
-        onWizard={vi.fn()}
         onFormats={vi.fn()}
         onTvboxCheck={vi.fn()}
         onAiInfo={vi.fn()}
@@ -137,7 +136,6 @@ function renderAiCard(overrides: Partial<ComponentProps<typeof AggregateCard>> =
         aggregate={aiAggregate()}
         resources={[chatResource]}
         onEdit={vi.fn()}
-        onWizard={vi.fn()}
         onFormats={vi.fn()}
         onTvboxCheck={vi.fn()}
         onAiInfo={vi.fn()}

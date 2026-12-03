@@ -3,7 +3,7 @@
  *
  * - 用 `git ls-files -z src`（与 docs/tech-debt.md §0.7 / check:size 同源）枚举
  *   src/**\/*.{js,mjs,cjs}，全量 `parseFunctions`：>60 = 0、解析失败 0；
- * - 5 个改造文件所有函数 ≤60；
+ * - 4 个改造文件所有函数 ≤60；
  * - 8 个具名原函数仍可定位（opml 的 feeds.forEach 匿名回调已提为命名 helper，不按匿名 key 断言）；
  * - 本测试自身函数 ≤60。
  *
@@ -27,7 +27,6 @@ const REFACTORED_FILES = [
   'src/modules/resources/source-eval.js',
   'src/modules/rule-formats/service.js',
   'src/modules/proxy/service.js',
-  'src/modules/clients/client-guide.js',
 ];
 
 const REQUIRED_FUNCTIONS = {
@@ -35,7 +34,6 @@ const REQUIRED_FUNCTIONS = {
   'src/modules/resources/source-eval.js': ['runLiveEvaluation', 'runOfflineEvaluation'],
   'src/modules/rule-formats/service.js': ['renderAdGuard', 'parseRuleSource'],
   'src/modules/proxy/service.js': ['analyzeProxyRules'],
-  'src/modules/clients/client-guide.js': ['getClientStatus'],
 };
 
 // R-08/§0.7 口径：git ls-files 枚举受版本控制的 src 源码（与 check:size 同源）。
@@ -95,7 +93,7 @@ test('src 全域 >60 行函数为 0，且解析失败为 0（AC-01/AC-08）', ()
   assert.deepEqual(findFunctionViolations(records), []);
 });
 
-test('5 个改造文件所有函数 ≤60（AC-01/AC-04）', () => {
+test('4 个改造文件所有函数 ≤60（AC-01/AC-04）', () => {
   for (const rel of REFACTORED_FILES) {
     const record = scanSourceFile(path.join(ROOT, rel));
     assert.equal(record.error, null, `${rel} 解析失败：${record.error}`);

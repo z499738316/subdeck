@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 
 export interface NavItem {
-  key: 'resources' | 'aggregates' | 'ai' | 'services' | 'logs' | 'settings';
+  key: 'resources' | 'aggregates' | 'ai' | 'monitor' | 'logs' | 'settings';
   label: string;
   shortLabel: string;
   to: string;
@@ -62,13 +62,13 @@ const ai: NavItem = {
   match: (pathname) => pathname === '/ai',
 };
 
-const services: NavItem = {
-  key: 'services',
-  label: '接入与状态',
-  shortLabel: '状态',
-  to: '/services',
+const monitor: NavItem = {
+  key: 'monitor',
+  label: '监控',
+  shortLabel: '监控',
+  to: '/monitor',
   icon: RadioTower,
-  match: (pathname) => pathname.startsWith('/services'),
+  match: (pathname) => pathname === '/monitor' || pathname.startsWith('/monitor/'),
 };
 
 const logs: NavItem = {
@@ -93,12 +93,12 @@ const settings: NavItem = {
 export const NAV_GROUPS: NavGroup[] = [
   { key: 'content', label: '资源与聚合', items: [resources, aggregates] },
   { key: 'ai', label: 'AI', items: [ai] },
-  { key: 'ops', label: '运行', items: [services, logs] },
+  { key: 'ops', label: '运行', items: [monitor, logs] },
   { key: 'system', label: '系统', items: [settings] },
 ];
 
 /** 移动底栏保持 6 项平铺顺序。 */
-export const NAV_ITEMS: NavItem[] = [resources, aggregates, ai, services, logs, settings];
+export const NAV_ITEMS: NavItem[] = [resources, aggregates, ai, monitor, logs, settings];
 
 const PAGE_SHORT_NAMES: { match: (pathname: string) => boolean; label: string }[] = [
   { match: (p) => p.startsWith('/r/'), label: '资源编辑器' },
@@ -119,9 +119,9 @@ const PAGE_SHORT_NAMES: { match: (pathname: string) => boolean; label: string }[
   { match: (p) => p === '/mcp', label: 'MCP 服务' },
   { match: (p) => p === '/aggregates', label: '聚合' },
   { match: (p) => p === '/ai', label: 'AI 助手' },
-  { match: (p) => p === '/services/family', label: '家庭服务' },
-  { match: (p) => p === '/services/clients', label: '客户端接入' },
-  { match: (p) => p === '/services', label: '接入与状态' },
+  { match: (p) => p === '/monitor/hosts', label: '监控' },
+  { match: (p) => p === '/monitor/services', label: '监控' },
+  { match: (p) => p === '/monitor', label: '监控' },
   { match: (p) => p === '/stats', label: '统计与日志' },
   { match: (p) => p === '/logs', label: '统计与日志' },
   { match: (p) => p === '/settings', label: '设置' },
@@ -230,13 +230,13 @@ function aggregateCrumbs(home: Crumb, pathname: string, search: string): Crumb[]
 
 function runtimeCrumbs(home: Crumb, pathname: string): Crumb[] | null {
   if (pathname === '/ai') return [home, { label: 'AI 助手' }];
-  if (pathname === '/services/family') {
-    return [home, { label: '接入与状态', to: '/services' }, { label: '家庭服务' }];
+  if (pathname === '/monitor/hosts') {
+    return [home, { label: '监控', to: '/monitor' }, { label: '主机' }];
   }
-  if (pathname === '/services/clients') {
-    return [home, { label: '接入与状态', to: '/services' }, { label: '客户端接入' }];
+  if (pathname === '/monitor/services') {
+    return [home, { label: '监控', to: '/monitor' }, { label: '服务' }];
   }
-  if (pathname.startsWith('/services')) return [home, { label: '接入与状态' }];
+  if (pathname === '/monitor') return [home, { label: '监控' }];
   if (pathname === '/logs' || pathname === '/stats') return [home, { label: '统计与日志' }];
   if (pathname === '/settings') return [home, { label: '设置' }];
   return null;

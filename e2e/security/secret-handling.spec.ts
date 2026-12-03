@@ -390,7 +390,7 @@ test('SEC-10 管理端地址与页面无 token 参数', async ({ page }) => {
     `#/r/${fixtures.ruleProxy.id}`,
     '#/aggregates',
     '#/aggregates?kind=mcp',
-    '#/services/family',
+    '#/monitor/hosts',
     '#/settings?section=appearance',
   ]) {
     await gotoHash(page, route);

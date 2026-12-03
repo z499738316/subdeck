@@ -1,4 +1,4 @@
-// P3 公开端点契约测试：13 条路径 / 8 个家族的匿名、Token、格式、方法与错误矩阵。
+// P3 公开端点契约测试：家庭状态页下线后 12 条路径 / 7 个家族的匿名、Token、格式、方法与错误矩阵。
 // 真实 server.js + 本机桩引擎；错误文案、响应头、ETag/304/HEAD 与迁移前一致。
 import assert from 'node:assert/strict';
 import { Database } from 'node:sqlite';
@@ -83,34 +83,6 @@ test.after(async () => {
 test.afterEach(() => {
   stub.setBehavior(null);
   stub.resetRequests();
-});
-
-test('家族 1：/status/<slug> 强制 Token、CSP/noindex、HEAD 与未知 slug', async () => {
-  const { statusToken } = fixtures;
-  expectNotFound(await publicGet('/status/family'), 'status 匿名');
-  expectNotFound(
-    await publicGet(`/status/family?token=${encodeURIComponent(statusToken)}x`),
-    'status 错 token',
-  );
-  expectNotFound(await publicGet('/status/unknown?token=x'), 'status 未知 slug');
-
-  const ok = expectPublicContent(
-    await publicGet(`/status/family?token=${encodeURIComponent(statusToken)}`),
-    'text/html',
-    'status 正确 token',
-  );
-  assert.ok(ok.text.startsWith('<!doctype html>'));
-  assert.match(String(ok.headers['content-security-policy']), /default-src 'none'/);
-  assert.equal(ok.headers['referrer-policy'], 'no-referrer');
-  assert.equal(ok.headers['x-robots-tag'], 'noindex, nofollow');
-  expectNoSecret(ok, statusToken, 'status 响应');
-
-  const head = await publicGet(`/status/family?token=${encodeURIComponent(statusToken)}`, {
-    method: 'HEAD',
-  });
-  assert.equal(head.status, 200);
-  assert.equal(head.byteLength, 0);
-  assert.equal(Number(head.headers['content-length']), Buffer.byteLength(ok.text));
 });
 
 test('家族 2：/profile/<slug>.yaml 强制 Token、ETag/304 与/access-token 头', async () => {

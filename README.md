@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-13
+updated: 2026-12-03
 canonical_for: ["readme"]
 supersedes: []
 ---
@@ -66,11 +66,12 @@ npm run dev:web
 - **MCP**：资源层 `/mcp/s/<slug>`、聚合层 `/mcp/g/<slug>`、内置 `subdeck`；Token 绑定端点，支持工具开关与四维限流。
 - **AI 助手**：网页内置，兼容 OpenAI Chat Completions；工具可抓取、探测、诊断资源/聚合/TVBox/规则/AI 端点/日志，写入先生成提案。它不走 MCP transport，只与 MCP 共用工具注册表/执行器，详见 [`docs/ai-assistant-mcp.md`](docs/ai-assistant-mcp.md)。
 - **可观测**：流量统计、AI 消耗、访问日志、操作日志、通知记录；通知支持飞书群机器人、PushPlus、通用 Webhook、ntfy、Bark、Gotify。
+- **监控**：主机管理与服务可用性监控两个 tab。主机用 Go 采集器一键接入（`hk_` token、公开上报、到期/标签、产物下载与 SHA-256）；服务支持 HTTP/TCP/Ping 探测、心跳、24h/30d 可用率、证书、通知与可选 token 的公开状态页（默认关闭）。
 - **体检**：书源、代理订阅、TVBox/直播源体检；只做网络层探测，不保存完整 URL 或敏感 header。
 
 ## 界面与设计
 
-管理端为 React 界面：左侧导航分为资源、聚合、AI 助手、接入与状态、统计与日志、设置。聚合卡片展示公开路径、启停、类型、密钥与缓存状态；资源卡片只展示启用状态与内容来源，发布入口统一为「去聚合发布」。深浅色与 390px 移动端可用。
+管理端为 React 界面：左侧导航分为资源、聚合、AI 助手、监控、统计与日志、设置。聚合卡片展示公开路径、启停、类型、密钥与缓存状态；资源卡片只展示启用状态与内容来源，发布入口统一为「去聚合发布」；监控页分主机与服务两个 tab。深浅色与 390px 移动端可用。
 
 ![资源列表](docs/screenshots/resources.png)
 
@@ -88,7 +89,7 @@ src/
   infra/                  # 配置、生命周期、日志、关闭
   modules/                # 领域模块（auth/resources/aggregates/ai-gateway/ai-tools/mcp/...）
   shared/                 # 无副作用共享工具
-  *.js                    # 30 个迁移中的 legacy 根模块（db/auth/resources/aggregates/mcp...）
+  *.js                    # 29 个迁移中的 legacy 根模块（db/auth/resources/aggregates/mcp...）
 web/                      # React 19 + Vite + TypeScript + Tailwind v4 源码
   src/{app,pages,components,lib,hooks,styles}
 public/                   # Vite 构建产物，不手写
@@ -123,15 +124,16 @@ npm run docs:check  # 文档/规范/链接/版本/密钥检查
 | 聚合内 provider | `/profile/<slug>/rule/<key>.list`、`/tvbox/<slug>/source/<key>.json` |
 | AI 聚合 | `/cc/<slug>`、`/cc/<slug>/v1/models`、`/cc/<slug>/v1/messages`、`/cc/<slug>/v1/chat/completions`、`/cc/<slug>/v1/responses` |
 | MCP | `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` |
+| 监控 | `POST /api/host/report`、`/api/host/agent/<version>/{install.sh,SHA256SUMS,linux-amd64,linux-arm64}`、`/status-page/<slug>` |
 | 健康检查 | `/health` → `{"status":"ok","version":"..."}` |
 
-资源不直接发布：资源级旧路径（`/rules/...`、`/tvbox/<资源slug>.json`、`/booksource/...`、`/opml/<资源slug>.xml`、`/raw/<资源slug>.txt`）返回 404；公开地址由站点根路径 + 聚合公开路径组成，是否启用、访问密钥与具体 slug 以页面为准。公共链接不承诺永久稳定，变更时会在任务产物中列「旧 → 新」。
+资源不直接发布：资源级旧路径（`/rules/...`、`/tvbox/<资源slug>.json`、`/booksource/...`、`/opml/<资源slug>.xml`、`/raw/<资源slug>.txt`）返回 404；公开地址由站点根路径 + 聚合公开路径组成，是否启用、访问密钥与具体 slug 以页面为准。主机上报与采集器产物同时支持根路径与 `/deck` 前缀；服务状态页默认关闭、可选 token，旧 `/status/<slug>` 返回 404。公共链接不承诺永久稳定，变更时会在任务产物中列「旧 → 新」。
 
 ## 限制
 
 - 面向个人/小团队单实例，不做多租户、计费平台、复杂 RBAC。
 - 不代理视频流，不自动删除失效源；体检只代表网络层可达，不代表内容可用。
-- 默认阻止通知/探测目标访问本机与内网；只有 Webhook 可逐渠道显式放行。
+- 服务监控允许私网目标，但始终阻断云元数据、回环、link-local、未指定、组播与广播地址；通知渠道的内网放行规则见 [`docs/usage.md`](docs/usage.md)。
 - 默认不做旧版兼容；公开链接/接口/字段变更会明确列为不兼容变更。
 
 ## 文档

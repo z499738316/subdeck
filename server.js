@@ -3,7 +3,12 @@ import { createApp } from './src/app.js';
 import { ensureAdminPassword } from './src/auth.js';
 import { db } from './src/db.js';
 import { flushAccessLogs, startLogRetention } from './src/logs.js';
-import { startFamilyChecks, stopFamilyChecks } from './src/family.js';
+import { startHostRetention } from './src/modules/monitor-hosts/retention.js';
+import {
+  startMonitorRetention,
+  startMonitorScheduler,
+  stopMonitorScheduler,
+} from './src/modules/monitor-services/scheduler.js';
 import { HOST, PORT, PROXY_SOCKET } from './src/infra/config.js';
 import { startApplication } from './src/infra/lifecycle.js';
 import { startMcpBackgroundRefresh } from './src/modules/mcp/patrol.js';
@@ -53,7 +58,9 @@ async function main() {
       startSubscriptionChecks,
       startBookSourceChecks,
       startTvboxChecks,
-      startFamilyChecks,
+      startHostRetention,
+      startMonitorScheduler,
+      startMonitorRetention,
       startMcpBackgroundRefresh,
       startAggregateExpirySweeper,
       readHolidayRemoteConfig,
@@ -75,7 +82,7 @@ async function main() {
     shutdown: {
       db,
       flushAccessLogs,
-      stopFamilyChecks,
+      stopMonitorScheduler,
     },
   });
 }

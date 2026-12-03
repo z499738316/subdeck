@@ -651,10 +651,7 @@ async function checkTypeDialogs(page: Page): Promise<void> {
 
 async function checkOtherActions(page: Page): Promise<void> {
   const book = page.getByTestId(cardTestId('bookSource'));
-  await book.getByRole('button', { name: '接入' }).click();
-  await expect(page.getByTestId('dialog-access-wizard')).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(page.getByTestId('dialog-access-wizard')).toBeHidden();
+  await expect(book.getByTestId(`action-connect-${core.bookSource.id}`)).toHaveCount(0);
 
   await book.getByRole('button', { name: `编辑聚合 ${core.bookSource.name}` }).click();
   await expect(page.getByTestId('dialog-aggregate')).toBeVisible();
@@ -691,7 +688,7 @@ async function checkCopyActions(page: Page): Promise<void> {
   await expect(page.getByText('已复制', { exact: true })).toBeVisible();
 }
 
-test('O3 点击行为 1440：规则格式/体检/接入信息/接入/编辑/删除/编辑器/复制', async ({ page }) => {
+test('O3 点击行为 1440：规则格式/体检/接入信息/编辑/删除/编辑器/复制', async ({ page }) => {
   await openList(page, { width: 1440, height: 900 }, CORE);
   await checkTypeDialogs(page);
   await checkOtherActions(page);
@@ -775,7 +772,7 @@ test('K1 390 键盘：Tab 顺序、焦点环 ≥2px、Space 切开关', async ({
   const toggle = card.getByRole('switch');
   await toggle.focus();
   const sequence: string[] = [];
-  for (let step = 0; step < 5; step += 1) {
+  for (let step = 0; step < 4; step += 1) {
     await page.keyboard.press('Tab');
     sequence.push(
       await page.evaluate(() => {
@@ -785,10 +782,9 @@ test('K1 390 键盘：Tab 顺序、焦点环 ≥2px、Space 切开关', async ({
     );
   }
   expect(sequence[0]).toContain(`复制受保护链接：${core.rulesProxy.name}`);
-  expect(sequence[1]).toContain('接入');
-  expect(sequence[2]).toContain('规则格式');
-  expect(sequence[3]).toContain(`删除聚合 ${core.rulesProxy.name}`);
-  expect(sequence[4]).toContain('编辑');
+  expect(sequence[1]).toContain('规则格式');
+  expect(sequence[2]).toContain(`删除聚合 ${core.rulesProxy.name}`);
+  expect(sequence[3]).toContain('编辑');
   const outline = await page.evaluate(() => {
     const style = getComputedStyle(document.activeElement as Element);
     return { width: style.outlineWidth, style: style.outlineStyle };
