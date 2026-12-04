@@ -14,7 +14,7 @@ import type {
   MonitorsResponse,
   StatusPageState,
 } from '../api-types';
-import { request, requestFile } from './client';
+import { request, requestFile, withQuery } from './client';
 
 /**
  * 监控 API。完整主机 token、完整监控目标、状态页 token 只能通过显式 POST 读取，
@@ -82,9 +82,9 @@ export const monitorApi = {
     request<{ target: string }>(`/api/monitors/${id}/target`, { method: 'POST' }),
 
   hostMetrics: (id: number | string, range: MetricsRange) =>
-    request<HostMetricsResponse>(`/api/hosts/${id}/metrics?range=${range}`),
+    request<HostMetricsResponse>(withQuery(`/api/hosts/${Number(id)}/metrics`, { range })),
   monitorMetrics: (id: number | string, range: MetricsRange) =>
-    request<MonitorMetricsResponse>(`/api/monitors/${id}/metrics?range=${range}`),
+    request<MonitorMetricsResponse>(withQuery(`/api/monitors/${Number(id)}/metrics`, { range })),
 
   statusPage: () => request<StatusPageState>('/api/monitors/status-page'),
   updateStatusPage: (input: { enabled?: boolean; tokenRequired?: boolean }) =>

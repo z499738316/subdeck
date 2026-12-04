@@ -54,6 +54,23 @@ test('writer/客户端日志不拼接标签值或上游正文', () => {
   assert.doesNotMatch(client, /logger\.(warn|error)\([^)]*error\.message/);
 });
 
+test('入队调用点只传最小对象，不把完整行交给 vm-metrics', () => {
+  const report = read('src/modules/monitor-hosts/report.js');
+  assert.doesNotMatch(report, /enqueueHostReportMetrics\(\s*current\s*,/);
+  const scheduler = read('src/modules/monitor-services/scheduler.js');
+  assert.doesNotMatch(scheduler, /enqueueServiceProbeMetrics\(\s*applied\.monitor\s*,/);
+  const service = read('src/modules/vm-metrics/service.js');
+  assert.match(service, /function hostMetricFields/);
+  assert.match(service, /function serviceMetricFields/);
+});
+
+test('查询路径用 withQuery 编码：metrics 参数不手工拼接', () => {
+  const api = read('web/src/lib/api/monitor.ts');
+  assert.match(api, /withQuery\(`\/api\/hosts\/\$\{Number\(id\)\}\/metrics`, \{ range \}\)/);
+  assert.match(api, /withQuery\(`\/api\/monitors\/\$\{Number\(id\)\}\/metrics`, \{ range \}\)/);
+  assert.doesNotMatch(api, /\?range=/);
+});
+
 test('前端历史实现无 dangerouslySetInnerHTML/innerHTML/eval', () => {
   const files = [
     'web/src/pages/monitor/history/history-range.tsx',

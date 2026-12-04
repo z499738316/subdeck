@@ -155,7 +155,9 @@ test('Compose/.env.example 透传五个 VM 变量，不加端口或 host 网络'
   assert.match(compose, /VM_ENABLED: \$\{VM_ENABLED:-1\}/);
   assert.match(compose, /VM_RETENTION_PERIOD: \$\{VM_RETENTION_PERIOD:-90d\}/);
   assert.match(compose, /VM_MEMORY_LIMIT: \$\{VM_MEMORY_LIMIT:-256MB\}/);
-  assert.match(compose, /VM_URL: \$\{VM_URL:-http:\/\/127\.0\.0\.1:8428\}/);
+  // 单横线：仅未设置时取默认；显式空值（VM_URL=）会传入容器并禁用集成。
+  assert.match(compose, /VM_URL: \$\{VM_URL-http:\/\/127\.0\.0\.1:8428\}/);
+  assert.doesNotMatch(compose, /VM_URL: \$\{VM_URL:-/, '不得用 :- 把显式空值替换为默认地址');
   assert.match(compose, /VM_QUEUE_MAX: \$\{VM_QUEUE_MAX:-2000\}/);
   assert.doesNotMatch(compose, /^\s*-\s*["']?[^"'\n]*8428[^"'\n]*["']?\s*$/m, '不得映射 8428 端口');
   assert.doesNotMatch(compose, /^\s*expose:/m);

@@ -56,7 +56,7 @@ describe('服务历史模型', () => {
       '1h',
     );
     const expiredCert = expired.groups.find((group) => group.key === 'cert');
-    expect(expiredCert?.summary).toBe('已过期');
+    expect(expiredCert?.summary).toBe('过期');
     expect(expiredCert?.summaryTone).toBe('danger');
   });
 

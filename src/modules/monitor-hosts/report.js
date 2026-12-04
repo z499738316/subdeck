@@ -120,7 +120,11 @@ export async function processHostReport(req, readJson) {
 
   recordHostReport({ hostRow: current, payload, receivedMs: nowMs });
   // SQLite 事务已提交：异步追加 VM 指标；入队同步且吞错，不影响上报响应。
-  enqueueHostReportMetrics(current, payload);
+  // 只传写入所需的标签字段，不把含 token_* 的完整主机行交给 vm-metrics。
+  enqueueHostReportMetrics(
+    { id: current.id, name: current.name, group_name: current.group_name },
+    payload,
+  );
   const upgrade = upgradeOrNull(req, current, payload);
   return upgrade ? { status: 200, upgrade } : { status: 200 };
 }

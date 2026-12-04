@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createMetricsCache } from '../src/modules/vm-metrics/cache.js';
+import { metricsCacheKey } from '../src/modules/vm-metrics/handlers.js';
 
 /*
  * 10s TTL / 64 条上限 / 命中返回副本（AC-04.6、安全红线 11）。
@@ -32,4 +33,16 @@ test('缓存：最多 64 条，超出淘汰最旧；键区分类型/ID/range/ste
   assert.notDeepEqual(cache.get('host:1:24h:60'), cache.get('host:1:1h:60'));
   cache.clear();
   assert.equal(cache.size(), 0);
+});
+
+test('缓存键：区分对象类型、监控类型与 target_version', () => {
+  const args = { range: '24h', effectiveStep: 300 };
+  const hostKey = metricsCacheKey('host', 7, args, { id: 7, name: 'h' });
+  const httpKey = metricsCacheKey('monitor', 7, args, { type: 'http', target_version: 1 });
+  const tcpKey = metricsCacheKey('monitor', 7, args, { type: 'tcp', target_version: 1 });
+  const editedKey = metricsCacheKey('monitor', 7, args, { type: 'http', target_version: 2 });
+  assert.equal(hostKey, 'host:7:24h:300');
+  assert.notEqual(httpKey, tcpKey, 'HTTP→TCP 类型变更后不得命中旧序列');
+  assert.notEqual(httpKey, editedKey, '改目标（target_version+1）后不得命中旧目标序列');
+  assert.notEqual(httpKey, hostKey, '主机与监控对象不共享缓存');
 });

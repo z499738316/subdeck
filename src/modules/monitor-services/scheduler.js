@@ -103,7 +103,17 @@ async function runCycle(row, nowMs, deps) {
     });
     if (!applied.applied) return;
     // 心跳已应用：异步追加 VM 指标（同步入队、不抛错），再走通知。
-    enqueueServiceProbeMetrics(applied.monitor, result, checkedAt);
+    // 只传写入所需的标签字段，不把含 target_cipher 的完整监控行交给 vm-metrics。
+    enqueueServiceProbeMetrics(
+      {
+        id: applied.monitor.id,
+        name: applied.monitor.name,
+        group_name: applied.monitor.group_name,
+        type: applied.monitor.type,
+      },
+      result,
+      checkedAt,
+    );
     await deps.notify({
       monitor: applied.monitor,
       prevStatus: applied.prevStatus,

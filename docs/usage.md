@@ -170,7 +170,7 @@ npm start
 | `VM_MEMORY_LIMIT` | `256MB` | 仅 Docker：VM 缓存预算（`-memory.allowedBytes`），不是容器内存硬上限 |
 | `VM_STORAGE_PATH` | `${DATA_DIR}/victoriametrics` | 仅 Docker：VM 数据目录；必须绝对路径，默认跟随 `DATA_DIR` |
 | `VM_LISTEN_ADDR` | `127.0.0.1:8428` | 仅 Docker：VM 监听地址；只接受 loopback，不要改成 `0.0.0.0` |
-| `VM_URL` | `http://127.0.0.1:8428`（仅 Docker 默认注入） | Node 侧写入/查询地址；未设置或空值=禁用集成；只接受 `http(s)`、无 userinfo/query/hash |
+| `VM_URL` | `http://127.0.0.1:8428`（仅 Docker 默认注入） | Node 侧写入/查询地址；只接受 `http(s)`、无 userinfo/query/hash。Docker 未设置时用默认 loopback；显式空值（`.env` 中写 `VM_URL=`）禁用集成。本地 `npm start` 未设置或空值=禁用（不会自动连本机 8428） |
 | `VM_QUEUE_MAX` | `2000` | 异步写入队列上限（行）；非法值回落 2000，上限钳制 100000 |
 
 修改对外端口时，编辑 `.env` 中的 `PORT` 即可；Compose 会同步调整容器监听与端口映射。
@@ -203,12 +203,13 @@ Docker 镜像内置固定版本 VictoriaMetrics（`v1.157.0`，Apache-2.0），�
   - `GET /api/hosts/:id/metrics?range=1h|24h|7d|30d&step=30..86400`
   - `GET /api/monitors/:id/metrics?range=1h|24h|7d|30d&step=30..86400`
   - 返回 `{enabled, range, step, series:[{metric, points:[[ts,value]]}]}`；每条序列 ≤1001 点，超限自动提升 step 并回显实际值；成功结果缓存 10 秒。主机网络返回 `_bytes_per_second` 派生速率，不返回累计值。
+  - 查询层对每次 VM `query_range` 请求带 `nocache=1`，绕过 VictoriaMetrics 结果缓存。VM 默认缓存会按缓存网格对齐求值时间，新写入样本在 24h/7d/30d 等长范围可能返回空；只对这几条固定查询禁用缓存，不改 VM 全局启动参数（不影响其它查询的缓存性能）。
   - VM 未启用（`VM_ENABLED=0` 或空/非法 `VM_URL`）返回 200 `enabled:false`；已启用但不可达/超时返回 503 `vm_unavailable`（固定文案，不回显 VM 地址或上游响应）。
 - **页面入口**：主机卡底部「历史」图标、服务详情「历史」按钮；对话框支持 1h/24h/7d/30d（默认 24h）。VM 未启用显示「长期历史未启用」，不可用显示「长期历史暂不可用」+ 重试，均不遮挡现有卡片/详情。
 - **写入队列**：有界队列默认 2000 行 + 单飞 flush；单次写入超时 2 秒，失败丢弃该批并退避约 5 秒；队列满丢弃并计数。成功 / 失败日志只含计数与类别，不含名称、token 或目标。
 - **可见延迟**：VM 默认约 30 秒延迟可见，1h 图末端可能略滞后，属正常现象。
 - **容量估算**：8 台现状约 112 样本/分钟；100 台主机 + 100 个服务约 1800 样本/分钟（30 行/秒、2.59M/天、约 233M 样本/90d），按压缩后 1–2 字节/样本估算约 0.23–0.47 GB/90d，另加索引与缓存；8 台约 16 万样本/天。队列 2000 行约覆盖 100+100 峰值 66 秒。小磁盘/小内存机器可缩短 `VM_RETENTION_PERIOD` 或 `VM_ENABLED=0`。
-- **关闭与回滚**：`VM_ENABLED=0` 或 `VM_URL=""` 后重建容器即停止写入与查询，行为回到 2.9.2；`victoriametrics/` 保留不删除，重新启用从新点继续。不回填 SQLite 中的历史数据。
+- **关闭与回滚**：`VM_ENABLED=0` 或显式空 `VM_URL`（`.env` 中写 `VM_URL=`，不要删掉整行）后重建容器即停止写入与查询，行为回到 2.9.2；Compose 对 `VM_URL` 使用“仅未设置时取默认”的单横线写法，显式空值会传入容器并禁用集成。`victoriametrics/` 保留不删除，重新启用从新点继续。不回填 SQLite 中的历史数据。
 - **安全边界**：VM 只在容器内 `127.0.0.1:8428`，无鉴权也没有新增加密/代理层；任何能进入容器或使用 host 网络的进程都能读取这些指标。不要映射 8428、不要配置非 loopback `VM_URL`（会记录告警），变更前评估主机名/分组的暴露范围。
 - **备份**：冷备份 `/data`（含 `victoriametrics/`、`subdeck.db`、`secret.key`）可恢复旧点；在线直接复制 VM 目录不保证一致，最稳是停容器后备份。删除主机/监控后 VM 序列保留到保留期，查询 API 对已删除对象返回 404。
 

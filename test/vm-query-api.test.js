@@ -114,6 +114,10 @@ test('AC-04 参数边界：step 提升/回显与 400 错误码', async () => {
   assert.equal(elevated.status, 200);
   assert.equal(elevated.body.step, 2592);
   assert.ok(elevated.body.series.every((item) => item.points.length <= 1001));
+  assert.ok(
+    elevated.body.series.some((item) => item.metric === 'subdeck_host_cpu_percent'),
+    '30d 长 range 不应为空（VM 结果缓存缺陷回归）',
+  );
   for (const [search, code] of [
     ['range=2h', 'invalid_range'],
     ['step=29', 'invalid_step'],

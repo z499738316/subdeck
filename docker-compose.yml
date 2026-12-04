@@ -29,8 +29,10 @@ services:
       VM_ENABLED: ${VM_ENABLED:-1}
       VM_RETENTION_PERIOD: ${VM_RETENTION_PERIOD:-90d}
       VM_MEMORY_LIMIT: ${VM_MEMORY_LIMIT:-256MB}
-      # Node 侧写入/查询地址；空值=禁用集成（与 VM_ENABLED=0 等效的软关闭）。
-      VM_URL: ${VM_URL:-http://127.0.0.1:8428}
+      # Node 侧写入/查询地址：未设置时默认 loopback；显式空值（VM_URL=）禁用集成，
+      # 与 VM_ENABLED=0 等效的软关闭。注意用单横线 ${VM_URL-default}，
+      # 双横线 ${VM_URL:-default} 会把空值也替换成默认地址，导致空值无法禁用。
+      VM_URL: ${VM_URL-http://127.0.0.1:8428}
       VM_QUEUE_MAX: ${VM_QUEUE_MAX:-2000}
       # 反向代理使用不同子域名时，可设置共享登录 Cookie 的父域
       COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}

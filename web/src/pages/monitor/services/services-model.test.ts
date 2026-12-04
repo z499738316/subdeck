@@ -98,14 +98,14 @@ describe('服务状态与错误类型', () => {
 });
 
 describe('证书剩余天数', () => {
-  it('无证书为 —，今天到期、已过期与 ≤30 天警示', () => {
+  it('无证书为 —，今天到期、过期与 ≤30 天警示', () => {
     expect(certificateState(null, NOW)).toEqual({ text: '—', tone: 'default' });
     expect(certificateState(new Date(NOW + 3_600_000).toISOString(), NOW)).toEqual({
       text: '今天到期',
       tone: 'warn',
     });
     expect(certificateState(new Date(NOW - 60_000).toISOString(), NOW)).toEqual({
-      text: '已过期',
+      text: '过期',
       tone: 'danger',
     });
     expect(certificateState(new Date(NOW + 29 * 86_400_000 + 60_000).toISOString(), NOW)).toEqual({

@@ -30,6 +30,20 @@ function successPayload(args, series) {
   return { enabled: true, range: args.range, step: args.effectiveStep, series };
 }
 
+/**
+ * 应用层查询缓存键。监控项必须带类型与 target_version：
+ * 类型/目标变更会递增 target_version，避免 10s TTL 内命中旧类型序列
+ * （如 HTTP→TCP 仍返回 http_status/证书组）或变更前的目标历史。
+ */
+export function metricsCacheKey(kind, id, args, entity) {
+  if (kind === 'monitor') {
+    const type = typeof entity?.type === 'string' ? entity.type : 'unknown';
+    const version = Number(entity?.target_version);
+    return `monitor:${type}:${Number.isSafeInteger(version) ? version : 0}:${id}:${args.range}:${args.effectiveStep}`;
+  }
+  return `host:${id}:${args.range}:${args.effectiveStep}`;
+}
+
 export function createMetricsHandlers({ sendJson, findHost, findMonitor, cache } = {}) {
   const metricsCache = cache || createMetricsCache();
 
@@ -43,7 +57,7 @@ export function createMetricsHandlers({ sendJson, findHost, findMonitor, cache }
       sendJson(res, 200, disabledPayload(args));
       return;
     }
-    const key = `${kind}:${id}:${args.range}:${args.effectiveStep}`;
+    const key = metricsCacheKey(kind, id, args, entity);
     const cached = metricsCache.get(key);
     if (cached) {
       sendJson(res, 200, cached);

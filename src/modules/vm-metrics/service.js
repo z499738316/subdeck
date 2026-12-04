@@ -24,10 +24,23 @@ export {
 export { createMetricsHandlers } from './handlers.js';
 export { createMetricsCache } from './cache.js';
 
+/** 只把写入所需的标签字段带进样本构造：不含 token_*、target_* 等完整行字段。 */
+function hostMetricFields(hostRow) {
+  return {
+    id: hostRow?.id,
+    name: hostRow?.name,
+    group_name: hostRow?.group_name ?? hostRow?.group,
+  };
+}
+
+function serviceMetricFields(monitorRow) {
+  return { ...hostMetricFields(monitorRow), type: monitorRow?.type };
+}
+
 /** 主机上报已提交 SQLite 后调用：时间戳用上报 ts，缺失可选指标不写。 */
 export function enqueueHostReportMetrics(hostRow, payload) {
   try {
-    return enqueueVmSamples(buildHostSamples(hostRow, payload));
+    return enqueueVmSamples(buildHostSamples(hostMetricFields(hostRow), payload));
   } catch {
     return false;
   }
@@ -36,7 +49,9 @@ export function enqueueHostReportMetrics(hostRow, payload) {
 /** 服务探测已应用后调用：时间戳用 checked_at，只有实际探测结果。 */
 export function enqueueServiceProbeMetrics(monitorRow, result, checkedAtIso) {
   try {
-    return enqueueVmSamples(buildServiceSamples(monitorRow, result, checkedAtIso));
+    return enqueueVmSamples(
+      buildServiceSamples(serviceMetricFields(monitorRow), result, checkedAtIso),
+    );
   } catch {
     return false;
   }

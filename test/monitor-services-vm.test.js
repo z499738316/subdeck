@@ -19,6 +19,7 @@ import {
   uniqueName,
 } from './helpers/monitor-services-world.js';
 import { startRealVm, vmQueryRange, vmSeries, waitForValue } from './helpers/vm-real.js';
+import { queryMonitorMetrics } from '../src/modules/vm-metrics/queries.js';
 
 /*
  * 服务指标真实 VM 集成（AC-02）：本地私有 IPv4 目标 + 真实探测 + 真实 VM。
@@ -273,4 +274,40 @@ test('AC-02 HTTPS 证书到期 Unix 秒写入 VM', async (t) => {
   const expected = Date.parse(store.getMonitorRow(state.tls.id).cert_expires_at) / 1000;
   assert.ok(Math.abs(certValue - expected) <= 2, '证书到期 Unix 秒与心跳一致');
   assert.equal(await pointAt('subdeck_service_http_status', state.tls.id, ts4), 200);
+});
+
+test('AC-04/06 服务长 range：24h/7d/30d 返回可用率/延迟/状态码', async (t) => {
+  if (!vm || !privateIp) return t.skip('真实 VM 或私有 IPv4 不可用');
+  const config = {
+    baseUrl: vm.url,
+    queryTimeoutMs: 3000,
+    responseLimitBytes: 4 * 1024 * 1024,
+  };
+  for (const [range, effectiveStep, rangeSeconds] of [
+    ['24h', 300, 86_400],
+    ['7d', 1800, 604_800],
+    ['30d', 7200, 2_592_000],
+  ]) {
+    const series = await queryMonitorMetrics({
+      id: state.http.id,
+      type: 'http',
+      args: { range, effectiveStep, rangeSeconds },
+      config,
+    });
+    const availability = series.find(
+      (item) => item.metric === 'subdeck_service_availability_percent',
+    );
+    assert.ok(availability?.points.length >= 1, `${range} 应有可用率序列（VM 缓存回归）`);
+    for (const [, value] of availability.points) {
+      assert.ok(value >= 0 && value <= 100, `${range} 可用率在 0–100`);
+    }
+    assert.ok(
+      series.some((item) => item.metric === 'subdeck_service_latency_ms'),
+      `${range} 应有延迟序列`,
+    );
+    assert.ok(
+      series.some((item) => item.metric === 'subdeck_service_http_status'),
+      `${range} 应有 HTTP 状态序列`,
+    );
+  }
 });

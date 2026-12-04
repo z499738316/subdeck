@@ -110,6 +110,11 @@ export async function vmQueryRange(config, { query, start, end, step, fetchImpl,
   url.searchParams.set('start', String(start));
   url.searchParams.set('end', String(end));
   url.searchParams.set('step', String(step));
+  // VM 默认启用 rollup 结果缓存：命中缓存时按缓存网格对齐求值时间戳，
+  // 长 range（24h/7d/30d）且样本较新时会落在最后一个求值点之后而返回空。
+  // 查询侧逐次带 nocache=1 保证长 range 立即可查；不全局加 -search.disableCache，
+  // 避免影响 VM 其它查询的缓存性能。
+  url.searchParams.set('nocache', '1');
   let response;
   try {
     response = await resolveFetch(fetchImpl)(url, {

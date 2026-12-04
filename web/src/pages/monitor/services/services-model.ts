@@ -103,7 +103,7 @@ export interface CertificateState {
   tone: 'default' | 'warn' | 'danger';
 }
 
-/** 证书剩余天数：向下取整；≤30 天 warn；今天到期 warn；已过期 danger；无 HTTPS —。 */
+/** 证书剩余天数：向下取整；≤30 天 warn；今天到期 warn；过期 danger；无 HTTPS —。 */
 export function certificateState(
   expiresAt: string | null | undefined,
   now = Date.now(),
@@ -112,7 +112,7 @@ export function certificateState(
   const at = Date.parse(expiresAt);
   if (!Number.isFinite(at)) return { text: '—', tone: 'default' };
   const diff = at - now;
-  if (diff < 0) return { text: '已过期', tone: 'danger' };
+  if (diff < 0) return { text: '过期', tone: 'danger' };
   const days = Math.floor(diff / 86_400_000);
   if (days === 0) return { text: '今天到期', tone: 'warn' };
   if (days <= 30) return { text: `剩余 ${days} 天`, tone: 'warn' };

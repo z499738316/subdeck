@@ -108,7 +108,7 @@ function certGroup(points: MetricsPoint[], range: MetricsRange) {
   let summary: string;
   let summaryTone: 'warn' | 'danger' | undefined;
   if (latest <= 0) {
-    summary = '已过期';
+    summary = '过期';
     summaryTone = 'danger';
   } else {
     summary = `剩余 ${latest} 天 · 最低 ${lowest} 天`;
