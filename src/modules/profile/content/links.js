@@ -1,39 +1,17 @@
+/*
+ * 整包配置隐藏订阅链接旧门面：注入旧 db/substore/slug 实现，导出与行为不变。
+ */
 import { db, isSubscriptionEnabled } from '../../../db.js';
 import { allocateSlugOrConflict } from '../../slug/service.js';
 import { findHiddenSubscriptionLink, subscriptionAccessTokenForLink } from '../../../substore.js';
+import { createLinkHelpers } from './links-core.js';
 
-/*
- * 隐藏订阅链接使用统一 slug 内核：前缀 sub、随机 8 位小写 base36，
- * 在资源/聚合共享命名空间内查重；耗尽转 409 SLUG_COLLISION_EXHAUSTED。
- */
 function hiddenLinkSlugTaken(slug) {
   if (db.prepare('SELECT 1 AS found FROM aggregates WHERE slug = ?').get(slug)) return true;
   return Boolean(db.prepare('SELECT 1 AS found FROM resources WHERE slug = ?').get(slug));
 }
 
-function allocateSubscriptionLinkSlug() {
-  return allocateSlugOrConflict({ prefix: 'sub', exists: hiddenLinkSlugTaken });
-}
-
-/**
- * 保证订阅有一个可公开访问的隐藏单订阅链接。只做数据库操作，不触发
- * Sub-Store 网络请求；第一次访问该 /sub 链接时才由原流程解析订阅。
- */
-export function ensureProfileSubscriptionLink(name) {
-  const subscriptionName = String(name || '').trim();
-  const existing = findHiddenSubscriptionLink(subscriptionName);
-  const accessToken = subscriptionAccessTokenForLink(subscriptionName);
-  if (existing) {
-    return {
-      slug: existing.slug,
-      publicPath: existing.publicPath,
-      accessToken,
-      created: false,
-    };
-  }
-  const slug = allocateSubscriptionLinkSlug();
-  const now = new Date().toISOString();
-  const displayName = `${subscriptionName.slice(0, 70)} · 订阅链接`;
+function insertHiddenLink({ name, slug, subscriptionName, accessToken, now }) {
   db.prepare(
     `INSERT INTO aggregates
       (slug, name, kind, collection, rule_ids, rule_policies, options, config,
@@ -41,46 +19,24 @@ export function ensureProfileSubscriptionLink(name) {
      VALUES (?, ?, 'substore', '', '[]', '{}', '{}', ?, ?, 1, 1, 1, ?, ?)`,
   ).run(
     slug,
-    displayName,
+    name,
     JSON.stringify({ subscriptions: [subscriptionName] }),
     accessToken || null,
     now,
     now,
   );
-  return {
-    slug,
-    publicPath: `/sub/${slug}`,
-    accessToken,
-    created: true,
-  };
 }
 
-/** 保存时预创建隐藏链接；停用订阅不创建，避免无意义记录。 */
-export function ensureProfileSubscriptionLinks(config) {
-  const list = Array.isArray(config?.subscriptions) ? config.subscriptions : [];
-  for (const item of list) {
-    const name = String(item?.name || '').trim();
-    if (!name || !isSubscriptionEnabled(name)) continue;
-    ensureProfileSubscriptionLink(name);
-  }
-}
+const helpers = createLinkHelpers({
+  findHiddenSubscriptionLink,
+  subscriptionAccessTokenForLink,
+  isSubscriptionEnabled,
+  allocateSlug: () => allocateSlugOrConflict({ prefix: 'sub', exists: hiddenLinkSlugTaken }),
+  insertHiddenLink,
+});
 
-export function subscriptionLinkInfo(name, { create = true } = {}) {
-  if (create) return ensureProfileSubscriptionLink(name);
-  const existing = findHiddenSubscriptionLink(name);
-  if (existing) {
-    return {
-      slug: existing.slug,
-      publicPath: existing.publicPath,
-      accessToken: subscriptionAccessTokenForLink(name),
-      created: false,
-    };
-  }
-  const slug = allocateSubscriptionLinkSlug();
-  return {
-    slug,
-    publicPath: `/sub/${slug}`,
-    accessToken: subscriptionAccessTokenForLink(name),
-    created: false,
-  };
-}
+export const {
+  ensureProfileSubscriptionLink,
+  ensureProfileSubscriptionLinks,
+  subscriptionLinkInfo,
+} = helpers;

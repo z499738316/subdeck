@@ -8,6 +8,10 @@ import { registerStatic } from './static.js';
 import { registerSettingsRoutes } from './routes/settings-routes.js';
 import { registerHolidayRoutes } from './routes/holiday-routes.js';
 import { registerLogsRoutes } from './routes/logs-routes.js';
+import { registerResourcesRoutes } from './routes/resources-routes.js';
+import { registerAggregatesRoutes } from './routes/aggregates-routes.js';
+import { registerSubscriptionsRoutes } from './routes/subscriptions-routes.js';
+import { registerNotificationsRoutes } from './routes/notifications-routes.js';
 
 export async function registerSurface(app, options = {}) {
   registerHealth(app);
@@ -27,6 +31,13 @@ export async function registerSurface(app, options = {}) {
     registerSettingsRoutes(app, routeContext);
     registerHolidayRoutes(app, routeContext);
     registerLogsRoutes(app, routeContext);
+    if (options.services.b3b) {
+      const b3bContext = { ...routeContext, b3b: options.services.b3b };
+      registerResourcesRoutes(app, b3bContext);
+      registerAggregatesRoutes(app, b3bContext);
+      registerSubscriptionsRoutes(app, b3bContext);
+      registerNotificationsRoutes(app, b3bContext);
+    }
   }
   registerStatic(app, { staticRoot: options.staticRoot, mountPath: options.mountPath });
 }

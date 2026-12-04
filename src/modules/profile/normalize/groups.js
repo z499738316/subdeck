@@ -2,7 +2,7 @@
  * 整包配置的策略组归一化：先建立名称表（组外壳），再解析成员引用。
  * 外壳校验先于成员解析；字段路径中的下标用原始下标 rawIndex。
  */
-import { normalizeInterval } from '../../../resources.js';
+import { normalizeInterval } from '../interval.js';
 import {
   defaultProfileGroups,
   PROFILE_BUILTIN_POLICIES,

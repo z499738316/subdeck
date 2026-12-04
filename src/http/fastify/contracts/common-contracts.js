@@ -16,6 +16,16 @@ export const PAGINATION = {
   },
 };
 
+/** B3b 列表通用查询参数：page 1–1,000,000、pageSize 1–200。 */
+export const PAGINATION_QUERY = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    page: { type: 'integer', minimum: 1, maximum: 1_000_000 },
+    pageSize: { type: 'integer', minimum: 1, maximum: 200 },
+  },
+};
+
 export const PUBLIC_BASE_VIEW = {
   type: 'object',
   required: ['baseUrl', 'urlSource', 'publicUrlAvailable', 'warning', 'configuredInvalid'],

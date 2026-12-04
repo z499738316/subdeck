@@ -3,7 +3,7 @@
  * rule-providers → rules。用户可控字符串一律经 quote；注释行经 commentText；设置经 yamlScalar。
  */
 import { PROFILE_DEFAULT_TEST_URL, PROFILE_SETTING_ORDER } from '../constants.js';
-import { normalizeInterval } from '../../../resources.js';
+import { normalizeInterval } from '../interval.js';
 import { commentText, quote, yamlScalar } from './format.js';
 
 function renderHeader(lines, aggregate, skipped, config) {

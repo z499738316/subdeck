@@ -30,7 +30,6 @@ export {
   TTS_PROVIDERS,
   TTS_TEST_AUDIO_MAX_BYTES,
   TTS_TEST_AUDIO_TEXT,
-  assertNonChatAggregateBudget,
 } from './constants.js';
 export {
   acquireAsrCapacity,
@@ -136,9 +135,19 @@ export {
 } from './providers/multipart.js';
 export { estimateMp3Seconds, estimateWavSeconds } from './providers/audio-duration.js';
 export { decodeVideoId, signVideoId, verifyVideoId } from './providers/video.js';
-export { buildSilentWav, testAiUpstream, testAiUpstreamKey } from './test-upstream.js';
+export { buildSilentWav, testAiUpstreamKey } from './test-upstream.js';
+import { testAiUpstream as testAiUpstreamCore } from './test-upstream.js';
+import { firstEnabledKey as firstEnabledUpstreamKey } from './upstream-keys.js';
+/** 旧调用兼容：未显式提交 apiKey 时回退第一把启用密钥。 */
+export function testAiUpstream(options = {}) {
+  return testAiUpstreamCore({
+    ...options,
+    resolveKey: options.resolveKey || ((id) => firstEnabledUpstreamKey(id)),
+  });
+}
 export {
   AI_BUDGET_SCOPE_LABELS,
+  assertNonChatAggregateBudget,
   budgetBlockMessage,
   budgetHttpError,
   checkBudgetScope,

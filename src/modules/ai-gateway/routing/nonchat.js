@@ -1,7 +1,8 @@
 import { HttpError } from '../../../errors.js';
 import { AI_TTS_RESAVE_REASON_TEXT, ttsResaveReasons } from '../../../shared/ai/protocol/index.js';
 import { aiWithRowOverrides } from '../../../shared/ai/models.js';
-import { MAX_UPSTREAM_BYTES, assertNonChatAggregateBudget } from '../constants.js';
+import { MAX_UPSTREAM_BYTES } from '../constants.js';
+import { assertNonChatAggregateBudget } from '../usage/budget.js';
 import { AiUpstreamError } from '../errors.js';
 import { ttsResaveError } from '../providers/tts/config.js';
 import { budgetHttpError } from '../usage/index.js';

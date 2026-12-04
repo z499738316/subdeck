@@ -3,9 +3,7 @@
  * reporter.addError / addWarning 由 normalizeProfileConfig 按 strict 创建；
  * 每个条目最多报一个错误（forEach 内 return 只跳过当前条目）。
  */
-import { findResourceById, isSubscriptionEnabled } from '../../../db.js';
 import { normalizeRuleType, RULE_TYPE_PROXY } from '../../../legado-rules.js';
-import { readAggregateRow } from '../aggregate-row.js';
 import { MAX_SUBSCRIPTION_NAME, PROFILE_LIMITS } from '../constants.js';
 import {
   hasForbiddenNameChar,
@@ -14,7 +12,7 @@ import {
   textLength,
 } from './parse.js';
 
-export function normalizeSubscriptions(rawSubscriptions, { addError, addWarning }) {
+export function normalizeSubscriptions(rawSubscriptions, { addError, addWarning }, deps) {
   const subscriptions = [];
   const subscriptionNames = new Set();
   if (rawSubscriptions !== undefined && rawSubscriptions !== null) {
@@ -46,7 +44,7 @@ export function normalizeSubscriptions(rawSubscriptions, { addError, addWarning 
           return;
         }
         subscriptionNames.add(entry.name);
-        if (!isSubscriptionEnabled(entry.name)) {
+        if (!deps.isSubscriptionEnabled(entry.name)) {
           addWarning(`代理订阅「${entry.name}」停用，生成时会跳过`);
         }
         subscriptions.push({ name: entry.name, interval: entry.interval });
@@ -57,12 +55,12 @@ export function normalizeSubscriptions(rawSubscriptions, { addError, addWarning 
 }
 
 /** 查找规则集引用的资源/聚合：不存在或不是代理规则时报错并返回 valid=false。 */
-function resolveRuleTarget(entry, index, addError) {
+function resolveRuleTarget(entry, index, addError, deps) {
   let name = entry.name;
   let enabled = true;
   let valid = true;
   if (entry.type === 'aggregate') {
-    const aggregate = readAggregateRow(entry.id);
+    const aggregate = deps.readAggregateRow(entry.id);
     if (!aggregate) {
       addError(`rules.${index}.id`, `规则聚合 #${entry.id} 不存在`);
       valid = false;
@@ -77,7 +75,7 @@ function resolveRuleTarget(entry, index, addError) {
       enabled = Boolean(aggregate.enabled);
     }
   } else {
-    const resource = findResourceById(entry.id);
+    const resource = deps.findResourceById(entry.id);
     if (!resource) {
       addError(`rules.${index}.id`, `规则资源 #${entry.id} 不存在`);
       valid = false;
@@ -95,7 +93,7 @@ function resolveRuleTarget(entry, index, addError) {
   return { name, enabled, valid };
 }
 
-export function normalizeRules(rawRules, { addError, addWarning }) {
+export function normalizeRules(rawRules, { addError, addWarning }, deps) {
   const rules = [];
   const ruleKeys = new Set();
   if (rawRules !== undefined && rawRules !== null) {
@@ -118,7 +116,7 @@ export function normalizeRules(rawRules, { addError, addWarning }) {
         }
         ruleKeys.add(key);
 
-        const { name, enabled, valid } = resolveRuleTarget(entry, index, addError);
+        const { name, enabled, valid } = resolveRuleTarget(entry, index, addError, deps);
         if (!valid) return;
         if (!enabled) {
           addWarning(`规则集「${name}」停用，生成时会跳过`);

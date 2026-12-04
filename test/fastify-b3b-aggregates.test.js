@@ -1,0 +1,716 @@
+/*
+ * B3b-AC-06：aggregates CRUD/预览/profile/版本/预算/缓存。
+ * 临时 DATA_DIR + 本地 Sub-Store stub；断言包裹/ETag/412 不写库/GET 只读。
+ */
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  createB3bApp,
+  closeB3b,
+  json,
+  auditRows,
+  tableCount,
+  hiddenAggregateCount,
+  etagOf,
+} from './helpers/b3b-app.js';
+import {
+  seedResource,
+  seedAiResource,
+  seedAggregate,
+  seedSubscriptionState,
+  seedSubscriptionAccessToken,
+} from './helpers/b3b-seed.js';
+import { startSubstoreStub } from './helpers/b3b-stubs.js';
+import { createAggregateRepository } from '../src/modules/b3b/aggregates/repository.js';
+
+function cacheRows(db) {
+  return tableCount(db, 'subscription_content_cache');
+}
+
+function aggregateRow(db, id) {
+  return db.prepare('SELECT * FROM aggregates WHERE id = ?').get(Number(id));
+}
+
+async function appWithSubstore(t, stubOptions = {}) {
+  const stub = await startSubstoreStub(stubOptions);
+  const context = await createB3bApp({ substoreBaseUrl: stub.url });
+  t.after(async () => {
+    await closeB3b(context);
+    await stub.close();
+  });
+  return { context, stub };
+}
+
+test('A1 列表分页/kind/q/meta.formats；空集合 totalPages=1；视图无 token', async (t) => {
+  const { context } = await appWithSubstore(t);
+  const { request, db } = context;
+  const call = (method, url, body, options = {}) =>
+    request(method, url, { ...options, ...(body !== undefined ? { body } : {}) });
+
+  const empty = await call('GET', '/api/v1/aggregates');
+  assert.equal(empty.statusCode, 200);
+  assert.equal(empty.headers['cache-control'], 'no-store');
+  assert.ok(empty.headers['x-request-id']);
+  const emptyBody = json(empty);
+  assert.deepEqual(emptyBody.data, []);
+  assert.equal(emptyBody.pagination.totalPages, 1);
+  assert.equal(emptyBody.pagination.hasMore, false);
+  assert.ok(Array.isArray(emptyBody.meta.formats));
+
+  seedAggregate(db, {
+    slug: 'agg-a',
+    name: 'Alpha',
+    kind: 'rules',
+    config: '{"ruleType":"proxy"}',
+    access_token: 'secret-token-a',
+  });
+  seedAggregate(db, {
+    slug: 'agg-b',
+    name: 'Bravo',
+    kind: 'substore',
+    config: '{"subscriptions":["Sub One"]}',
+  });
+  seedAggregate(db, { slug: 'agg-c', name: 'Charlie', kind: 'tvbox', config: '{}' });
+
+  const page2 = json(await call('GET', '/api/v1/aggregates?page=2&pageSize=1'));
+  assert.equal(page2.pagination.total, 3);
+  assert.equal(page2.pagination.page, 2);
+  assert.equal(page2.data.length, 1);
+  const kinds = new Set(page2.data.map((item) => item.kind));
+  assert.ok(kinds.size >= 0);
+
+  const rulesOnly = json(await call('GET', '/api/v1/aggregates?kind=rules'));
+  assert.equal(rulesOnly.data.length, 1);
+  assert.equal(rulesOnly.data[0].kind, 'rules');
+  assert.equal(rulesOnly.data[0].hasAccessToken, true);
+  assert.equal(rulesOnly.data[0].accessToken, undefined);
+  assert.equal(rulesOnly.data[0].stats.hasAccessToken, undefined);
+  assert.match(rulesOnly.data[0].publicPath, /^\/rules\/proxy\/agg-a\.list$/);
+
+  const search = json(await call('GET', '/api/v1/aggregates?q=Bravo'));
+  assert.equal(search.data.length, 1);
+  assert.equal(search.data[0].slug, 'agg-b');
+});
+
+test('A2 创建/详情/校验/到期停用', async (t) => {
+  const { context } = await appWithSubstore(t, {
+    subscriptions: [{ name: 'Sub One', source: 'remote', url: 'https://sub.example.test/a' }],
+  });
+  const { request, db } = context;
+  const call = (method, url, body, options = {}) =>
+    request(method, url, { ...options, ...(body !== undefined ? { body } : {}) });
+  seedSubscriptionState(db, 'Sub One', 1);
+  const resourceId = seedResource(db, { kind: 'rules' });
+
+  const created = await call('POST', '/api/v1/aggregates', {
+    name: 'Rules One',
+    kind: 'rules',
+    config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
+    ruleIds: [resourceId],
+  });
+  assert.equal(created.statusCode, 201, created.payload);
+  assert.equal(created.headers['cache-control'], 'no-store');
+  assert.equal(created.headers.location, `/api/v1/aggregates/${json(created).data.aggregate.id}`);
+  const id = json(created).data.aggregate.id;
+  assert.equal(json(created).data.warnings.length, 0);
+
+  const detail = await request('GET', `/api/v1/aggregates/${id}`);
+  assert.equal(detail.statusCode, 200);
+  assert.match(etagOf(detail), /^"rev-\d+"$/);
+  assert.equal(json(detail).data.accessToken, undefined);
+  assert.equal(json(detail).data.hasAccessToken, false);
+  assert.equal(json(detail).data.contentCache, undefined);
+
+  const dropped = await call('POST', '/api/v1/aggregates', {
+    name: 'Bad',
+    kind: 'rules',
+    hidden: true,
+    config: { ruleType: 'proxy' },
+  });
+  assert.equal(dropped.statusCode, 422);
+  assert.equal(json(dropped).error.code, 'validation_failed');
+
+  const expired = await call('POST', '/api/v1/aggregates', {
+    name: 'Expired',
+    kind: 'substore',
+    config: { subscriptions: ['Sub One'] },
+    expiresAt: '2000-01-01T00:00:00.000Z',
+    enabled: true,
+  });
+  assert.equal(expired.statusCode, 201, expired.payload);
+  assert.equal(json(expired).data.aggregate.enabled, false);
+  assert.ok(json(expired).data.warnings.some((item) => item.includes('有效期')));
+
+  const enabledExpired = await call(
+    'PUT',
+    `/api/v1/aggregates/${json(expired).data.aggregate.id}/enabled`,
+    { enabled: true },
+    { ifMatch: `"rev-${json(expired).data.aggregate.revision}"` },
+  );
+  assert.equal(enabledExpired.statusCode, 409);
+  assert.equal(json(enabledExpired).error.code, 'aggregate_expired');
+});
+
+async function setupRulesAggregate(context) {
+  const { request, db } = context;
+  const resourceId = seedResource(db, { kind: 'rules' });
+  const created = await request('POST', '/api/v1/aggregates', {
+    body: {
+      name: 'Rules One',
+      kind: 'rules',
+      config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
+      ruleIds: [resourceId],
+    },
+  });
+  assert.equal(created.statusCode, 201, created.payload);
+  return {
+    id: json(created).data.aggregate.id,
+    revision: Number(json(created).data.aggregate.revision),
+  };
+}
+
+test('A5 更新 If-Match/412 不写库/kind 不可变', async (t) => {
+  const { context } = await appWithSubstore(t);
+  const { request, db } = context;
+  const call = (method, url, body, options = {}) =>
+    request(method, url, { ...options, ...(body !== undefined ? { body } : {}) });
+  const { id, revision } = await setupRulesAggregate(context);
+  const auditsBefore = auditRows(db, 'aggregate.update').length;
+
+  const missing = await call('PUT', `/api/v1/aggregates/${id}`, {
+    name: 'Rules One Updated',
+    config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
+  });
+  assert.equal(missing.statusCode, 412);
+  assert.equal(etagOf(missing), `"rev-${revision}"`);
+  assert.equal(aggregateRow(db, id).name, 'Rules One');
+  assert.equal(auditRows(db, 'aggregate.update').length, auditsBefore);
+
+  const wrong = await call(
+    'PUT',
+    `/api/v1/aggregates/${id}`,
+    { name: 'Nope', config: { ruleType: 'proxy' } },
+    { ifMatch: '"rev-999"' },
+  );
+  assert.equal(wrong.statusCode, 412);
+
+  const updated = await call(
+    'PUT',
+    `/api/v1/aggregates/${id}`,
+    {
+      name: 'Rules One Updated',
+      config: { ruleType: 'proxy', behavior: 'domain', format: 'yaml' },
+      accessToken: 'abcdef',
+    },
+    { ifMatch: `"rev-${revision}"` },
+  );
+  assert.equal(updated.statusCode, 200, updated.payload);
+  assert.notEqual(etagOf(updated), `"rev-${revision}"`);
+  assert.equal(json(updated).data.aggregate.hasAccessToken, true);
+  assert.equal(json(updated).data.aggregate.accessToken, undefined);
+  assert.ok(auditRows(db, 'aggregate.update').length > auditsBefore);
+
+  const kindChange = await call(
+    'PUT',
+    `/api/v1/aggregates/${id}`,
+    { name: 'X', kind: 'file', config: { format: 'raw', resourceIds: [] } },
+    { ifMatch: etagOf(updated) },
+  );
+  assert.equal(kindChange.statusCode, 422);
+});
+
+test('A6 删除 204/重复 404/If-Match', async (t) => {
+  const { context } = await appWithSubstore(t);
+  const { request, db } = context;
+  const { id, revision } = await setupRulesAggregate(context);
+  const deleted = await request('DELETE', `/api/v1/aggregates/${id}`, {
+    ifMatch: `"rev-${revision}"`,
+  });
+  assert.equal(deleted.statusCode, 204);
+  assert.equal(aggregateRow(db, id), undefined);
+  const repeat = await request('DELETE', `/api/v1/aggregates/${id}`, {
+    ifMatch: `"rev-${revision}"`,
+  });
+  assert.equal(repeat.statusCode, 404);
+});
+test('A3 预览只读、token 掩码、非法 422、引擎失败 502', async (t) => {
+  const { context, stub } = await appWithSubstore(t, {
+    subscriptions: [{ name: 'Sub One', source: 'remote', url: 'https://sub.example.test/a' }],
+  });
+  const { request, db } = context;
+  const call = (method, url, body, options = {}) =>
+    request(method, url, { ...options, ...(body !== undefined ? { body } : {}) });
+  const resourceId = seedResource(db, {
+    kind: 'rules',
+    content: 'DOMAIN,preview.example.test,PROXY',
+  });
+  const rowsBefore = tableCount(db, 'aggregates');
+  const versionsBefore = tableCount(db, 'aggregate_versions');
+  const hiddenBefore = hiddenAggregateCount(db);
+
+  const rules = await call('POST', '/api/v1/aggregates/preview', {
+    name: 'Preview Rules',
+    kind: 'rules',
+    config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
+    ruleIds: [resourceId],
+  });
+  assert.equal(rules.statusCode, 200, rules.payload);
+  assert.equal(json(rules).data.kind, 'rules');
+  assert.ok(json(rules).data.content.includes('preview.example.test'));
+
+  const ai = seedAiResource(db);
+  const aiPreview = await call('POST', '/api/v1/aggregates/preview', {
+    name: 'Preview AI',
+    kind: 'ai',
+    config: {
+      mode: 'primary_backup',
+      targets: [{ resourceId: ai, model: 'fixture-model', type: 'chat' }],
+    },
+  });
+  assert.equal(aiPreview.statusCode, 200, aiPreview.payload);
+  assert.equal(json(aiPreview).data.stats.targets, 1);
+
+  const invalid = await call('POST', '/api/v1/aggregates/preview', {
+    name: '',
+    kind: 'rules',
+    config: { ruleType: 'proxy' },
+  });
+  assert.equal(invalid.statusCode, 422);
+  assert.ok(Array.isArray(json(invalid).error.fieldErrors));
+
+  stub.state.failure = { status: 500, body: 'engine exploded' };
+  const failed = await call('POST', '/api/v1/aggregates/preview', {
+    name: 'Sub Preview',
+    kind: 'substore',
+    config: { subscriptions: ['Sub One'] },
+  });
+  assert.equal(failed.statusCode, 502);
+  assert.ok(!failed.payload.includes('engine exploded'));
+
+  assert.equal(tableCount(db, 'aggregates'), rowsBefore);
+  assert.equal(tableCount(db, 'aggregate_versions'), versionsBefore);
+  assert.equal(hiddenAggregateCount(db), hiddenBefore);
+});
+
+test('A7 profile 预览只读/linksPrepared/warning', async (t) => {
+  const { context } = await appWithSubstore(t, {
+    subscriptions: [{ name: 'Sub One', source: 'remote', url: 'https://sub.example.test/a' }],
+  });
+  const { request, db } = context;
+  const call = (method, url, body, options = {}) =>
+    request(method, url, { ...options, ...(body !== undefined ? { body } : {}) });
+  seedSubscriptionState(db, 'Sub One', 1);
+  const id = seedAggregate(db, {
+    slug: 'profile-fixture',
+    name: 'Profile Fixture',
+    kind: 'profile',
+    config: JSON.stringify({
+      subscriptions: ['Sub One'],
+      rules: [],
+      groups: [],
+      settings: {},
+      final: 'DIRECT',
+    }),
+    access_token: 'profile-token',
+  });
+  const rowsBefore = tableCount(db, 'aggregates');
+  const versionsBefore = tableCount(db, 'aggregate_versions');
+  const preview = await call('GET', `/api/v1/aggregates/${id}/profile/preview`);
+  assert.equal(preview.statusCode, 200, preview.payload);
+  assert.equal(json(preview).data.linksPrepared, false);
+  assert.ok(json(preview).data.warnings.some((item) => item.includes('link_not_prepared')));
+  assert.equal(json(preview).data.tokensMasked, true);
+  assert.equal(tableCount(db, 'aggregates'), rowsBefore);
+  assert.equal(tableCount(db, 'aggregate_versions'), versionsBefore);
+
+  const downloadMissing = await call('GET', `/api/v1/aggregates/${id}/profile/download`);
+  assert.equal(downloadMissing.statusCode, 409, downloadMissing.payload);
+  assert.equal(json(downloadMissing).error.code, 'links_not_prepared');
+  assert.ok(Array.isArray(json(downloadMissing).error.details.missing));
+  assert.equal(tableCount(db, 'aggregates'), rowsBefore);
+});
+
+test('A8/A9 prepare-links 幂等、下载头与审计脱敏', async (t) => {
+  const { context } = await appWithSubstore(t, {
+    subscriptions: [{ name: 'Sub One', source: 'remote', url: 'https://sub.example.test/a' }],
+  });
+  const { request, db, key } = context;
+  const call = (method, url, body, options = {}) =>
+    request(method, url, { ...options, ...(body !== undefined ? { body } : {}) });
+  seedSubscriptionState(db, 'Sub One', 1);
+  seedSubscriptionAccessToken(db, key, 'Sub One', 'sub-token-sentinel');
+  const id = seedAggregate(db, {
+    slug: 'profile-fixture',
+    name: 'Profile Fixture',
+    kind: 'profile',
+    config: JSON.stringify({
+      subscriptions: ['Sub One'],
+      rules: [],
+      groups: [],
+      settings: {},
+      final: 'DIRECT',
+    }),
+    access_token: 'profile-token',
+  });
+
+  const first = await call('POST', `/api/v1/aggregates/${id}/actions/prepare-links`);
+  assert.equal(first.statusCode, 200, first.payload);
+  assert.equal(json(first).data.created, 1);
+  assert.equal(json(first).data.links.length, 1);
+  assert.ok(!first.payload.includes('profile-token'));
+  const second = await call('POST', `/api/v1/aggregates/${id}/actions/prepare-links`);
+  assert.equal(json(second).data.created, 0);
+  assert.ok(auditRows(db, 'aggregate.prepare_links').length === 2);
+
+  const download = await call('GET', `/api/v1/aggregates/${id}/profile/download`);
+  assert.equal(download.statusCode, 200, download.payload.slice(0, 200));
+  assert.equal(download.headers['cache-control'], 'no-store');
+  assert.equal(String(download.headers['content-type']).startsWith('text/yaml'), true);
+  assert.match(
+    String(download.headers['content-disposition']),
+    /attachment; filename="profile-fixture\.yaml"/,
+  );
+  assert.equal(
+    Number(download.headers['content-length']),
+    Buffer.byteLength(download.payload, 'utf8'),
+  );
+  assert.equal(download.payload.includes('sub-token-sentinel'), true, '下载内容允许包含公开 token');
+  assert.ok(auditRows(db, 'aggregate.profile_download').length === 1);
+  assert.ok(!auditRows(db, 'aggregate.profile_download')[0].detail.includes('sub-token-sentinel'));
+
+  const nonProfile = seedAggregate(db, { kind: 'rules', config: '{"ruleType":"proxy"}' });
+  const badPreview = await call('GET', `/api/v1/aggregates/${nonProfile}/profile/preview`);
+  assert.equal(badPreview.statusCode, 400);
+  const badPrepare = await call('POST', `/api/v1/aggregates/${nonProfile}/actions/prepare-links`);
+  assert.equal(badPrepare.statusCode, 409);
+});
+async function setupProfileVersions(context) {
+  const { request, db } = context;
+  const resourceId = seedResource(db, { kind: 'rules' });
+  const created = await request('POST', '/api/v1/aggregates', {
+    body: {
+      name: 'Profile Versions',
+      kind: 'profile',
+      config: {
+        subscriptions: [],
+        rules: [{ type: 'resource', id: resourceId, interval: 86400 }],
+        groups: [{ name: 'Proxy', type: 'select', members: [{ type: 'builtin', name: 'DIRECT' }] }],
+        settings: {},
+        final: 'Proxy',
+      },
+    },
+  });
+  assert.equal(created.statusCode, 201, created.payload);
+  const id = json(created).data.aggregate.id;
+  const updated = await request('PUT', `/api/v1/aggregates/${id}`, {
+    body: {
+      name: 'Profile Versions 2',
+      config: {
+        subscriptions: [],
+        rules: [{ type: 'resource', id: resourceId, interval: 7200 }],
+        groups: [{ name: 'Proxy', type: 'select', members: [{ type: 'builtin', name: 'DIRECT' }] }],
+        settings: {},
+        final: 'Proxy',
+      },
+    },
+    ifMatch: `"rev-${json(created).data.aggregate.revision}"`,
+  });
+  assert.equal(updated.statusCode, 200, updated.payload);
+  return { id, updated };
+}
+
+test('A10/A11 版本列表与 diff', async (t) => {
+  const { context } = await appWithSubstore(t);
+  const { request } = context;
+  const { id } = await setupProfileVersions(context);
+  const versions = json(await request('GET', `/api/v1/aggregates/${id}/profile/versions`));
+  assert.equal(versions.pagination.total, 2);
+  assert.equal(versions.meta.currentVersionNo, 2);
+  assert.equal(versions.data[0].versionNo, 2);
+  assert.equal(versions.data[0].isCurrent, true);
+  assert.ok(versions.meta.note);
+
+  const diff = await request('GET', `/api/v1/aggregates/${id}/profile/versions/diff`);
+  assert.equal(diff.statusCode, 200, diff.payload);
+  assert.equal(json(diff).data.identical, false);
+  assert.ok(json(diff).data.fromText.length > 0);
+  assert.ok(json(diff).data.toText.length > 0);
+});
+
+test('A12 版本恢复 If-Match/no_change', async (t) => {
+  const { context } = await appWithSubstore(t);
+  const { request } = context;
+  const { id, updated } = await setupProfileVersions(context);
+  const versions = json(await request('GET', `/api/v1/aggregates/${id}/profile/versions`));
+  const firstVersionId = versions.data.find((item) => item.versionNo === 1).id;
+  const currentEtag = etagOf(updated);
+  const missing = await request(
+    'POST',
+    `/api/v1/aggregates/${id}/profile/versions/${firstVersionId}/actions/restore`,
+    { body: {} },
+  );
+  assert.equal(missing.statusCode, 412);
+  const restored = await request(
+    'POST',
+    `/api/v1/aggregates/${id}/profile/versions/${firstVersionId}/actions/restore`,
+    { body: {}, ifMatch: currentEtag },
+  );
+  assert.equal(restored.statusCode, 200, restored.payload);
+  assert.equal(json(restored).data.restoredFromVersionNo, 1);
+  assert.equal(json(restored).data.aggregate.config.rules[0].interval, 86400);
+  assert.notEqual(etagOf(restored), currentEtag);
+  const again = await request(
+    'POST',
+    `/api/v1/aggregates/${id}/profile/versions/${firstVersionId}/actions/restore`,
+    { body: {}, ifMatch: etagOf(restored) },
+  );
+  assert.equal(again.statusCode, 409);
+  assert.equal(json(again).error.code, 'no_change');
+});
+test('A13/A14 预算读取/校验/更新', async (t) => {
+  const { context } = await appWithSubstore(t);
+  const { request, db } = context;
+  const aiId = seedAggregate(db, {
+    slug: 'agg-ai',
+    name: 'AI Aggregate',
+    kind: 'ai',
+    config: JSON.stringify({
+      mode: 'primary_backup',
+      targets: [],
+      budget: { enabled: true, dailyCost: 10 },
+    }),
+    access_token: 'ai-token',
+  });
+  const budget = await request('GET', `/api/v1/aggregates/${aiId}/ai-budget`);
+  assert.equal(budget.statusCode, 200, budget.payload);
+  assert.equal(json(budget).data.usage.day.tokens, 0);
+
+  const invalid = await request('PUT', `/api/v1/aggregates/${aiId}/ai-budget`, {
+    body: { budget: 'nope' },
+  });
+  assert.equal(invalid.statusCode, 422);
+  assert.ok(Array.isArray(json(invalid).error.fieldErrors));
+
+  const put = await request('PUT', `/api/v1/aggregates/${aiId}/ai-budget`, {
+    body: { budget: { enabled: true, dailyCost: 20 } },
+  });
+  assert.equal(put.statusCode, 200, put.payload);
+  assert.equal(aggregateRow(db, aiId).config.includes('"dailyCost":20'), true);
+  assert.ok(auditRows(db, 'aggregate.ai_budget_update').length >= 1);
+});
+
+test('A5 真并发：同 ETag 两个 PUT 只成功一个，另一个 412', async (t) => {
+  const { context } = await appWithSubstore(t);
+  const { request, db } = context;
+  const { id, revision } = await setupRulesAggregate(context);
+  const auditsBefore = auditRows(db, 'aggregate.update').length;
+  const etag = `"rev-${revision}"`;
+  const [first, second] = await Promise.all([
+    request('PUT', `/api/v1/aggregates/${id}`, {
+      body: { name: 'Concurrent A', config: { ruleType: 'proxy', behavior: 'classical' } },
+      ifMatch: etag,
+    }),
+    request('PUT', `/api/v1/aggregates/${id}`, {
+      body: { name: 'Concurrent B', config: { ruleType: 'proxy', behavior: 'domain' } },
+      ifMatch: etag,
+    }),
+  ]);
+  assert.deepEqual([first.statusCode, second.statusCode].sort(), [200, 412]);
+  const winner = first.statusCode === 200 ? first : second;
+  const loser = first.statusCode === 412 ? first : second;
+  assert.equal(json(loser).error.code, 'precondition_failed');
+  assert.equal(etagOf(loser), '"rev-2"');
+  const row = aggregateRow(db, id);
+  assert.equal(row.name, json(winner).data.aggregate.name);
+  assert.equal(Number(row.revision), 2);
+  assert.equal(auditRows(db, 'aggregate.update').length, auditsBefore + 1);
+});
+
+test('A15 真并发：同 ETag 两个启停只成功一个，另一个 412', async (t) => {
+  const { context } = await appWithSubstore(t);
+  const { request, db } = context;
+  const { id, revision } = await setupRulesAggregate(context);
+  const etag = `"rev-${revision}"`;
+  const [first, second] = await Promise.all([
+    request('PUT', `/api/v1/aggregates/${id}/enabled`, {
+      body: { enabled: false },
+      ifMatch: etag,
+    }),
+    request('PUT', `/api/v1/aggregates/${id}/enabled`, {
+      body: { enabled: false },
+      ifMatch: etag,
+    }),
+  ]);
+  assert.deepEqual([first.statusCode, second.statusCode].sort(), [200, 412]);
+  assert.equal(Number(aggregateRow(db, id).revision), 2);
+  assert.equal(auditRows(db, 'aggregate.disable').length, 1);
+});
+
+test('A14 并发预算更新：只改 budget 字段，非预算 config 保留', async (t) => {
+  const { context } = await appWithSubstore(t);
+  const { request, db } = context;
+  const aiId = seedAggregate(db, {
+    slug: 'agg-ai-concurrent',
+    name: 'AI Concurrent',
+    kind: 'ai',
+    config: JSON.stringify({
+      mode: 'primary_backup',
+      targets: [{ modelRowId: 1 }],
+      keep: { flag: true },
+      budget: { enabled: false, dailyCost: 1 },
+    }),
+  });
+  const path = `/api/v1/aggregates/${aiId}/ai-budget`;
+  const [first, second] = await Promise.all([
+    request('PUT', path, { body: { budget: { enabled: true, dailyCost: 11 } } }),
+    request('PUT', path, { body: { budget: { enabled: true, monthlyCost: 22 } } }),
+  ]);
+  assert.equal(first.statusCode, 200, first.payload);
+  assert.equal(second.statusCode, 200, second.payload);
+  const config = JSON.parse(aggregateRow(db, aiId).config);
+  assert.equal(config.mode, 'primary_backup');
+  assert.deepEqual(config.targets, [{ modelRowId: 1 }]);
+  assert.deepEqual(config.keep, { flag: true });
+  assert.equal(config.budget.enabled, true);
+  assert.ok(config.budget.dailyCost === 11 || config.budget.monthlyCost === 22);
+  assert.equal(Number(aggregateRow(db, aiId).revision), 3);
+  assert.equal(auditRows(db, 'aggregate.ai_budget_update').length, 2);
+});
+
+test('A14 字段级 CAS：陈旧 revision 不覆盖并发改动，budget 可增删', async (t) => {
+  const { context } = await appWithSubstore(t);
+  const { db } = context;
+  const id = seedAggregate(db, {
+    slug: 'agg-ai-repo',
+    name: 'AI Repo',
+    kind: 'ai',
+    config: JSON.stringify({ mode: 'keep-mode', keep: 1, budget: { enabled: false } }),
+  });
+  const repo = createAggregateRepository(db);
+  const before = repo.findRowById(id);
+  // 模拟另一个写者在预算请求读取后更新了非预算 config 并 +revision。
+  db.prepare(
+    `UPDATE aggregates SET config = json_set(config, '$.keep', json('2')),
+       revision = revision + 1 WHERE id = ?`,
+  ).run(id);
+  const now = '2026-01-02T03:04:05.000Z';
+  const stale = repo.updateBudgetCas(
+    id,
+    before.revision,
+    { enabled: true, dailyCost: 5 },
+    true,
+    now,
+  );
+  assert.equal(Number(stale.changes), 0);
+  let config = JSON.parse(repo.findRowById(id).config);
+  assert.equal(config.keep, 2);
+  assert.deepEqual(config.budget, { enabled: false });
+
+  const current = repo.findRowById(id);
+  const applied = repo.updateBudgetCas(
+    id,
+    current.revision,
+    { enabled: true, dailyCost: 5 },
+    true,
+    now,
+  );
+  assert.equal(Number(applied.changes), 1);
+  config = JSON.parse(repo.findRowById(id).config);
+  assert.equal(config.mode, 'keep-mode');
+  assert.equal(config.keep, 2);
+  assert.equal(config.budget.dailyCost, 5);
+
+  const latest = repo.findRowById(id);
+  const removed = repo.updateBudgetCas(id, latest.revision, null, false, now);
+  assert.equal(Number(removed.changes), 1);
+  config = JSON.parse(repo.findRowById(id).config);
+  assert.equal(Object.hasOwn(config, 'budget'), false);
+  assert.equal(config.keep, 2);
+});
+
+test('审计 targetName 剥离 C0/DEL 控制字符', async (t) => {
+  const { context } = await appWithSubstore(t);
+  const { request, db } = context;
+  const resourceId = seedResource(db, { kind: 'rules' });
+  const created = await request('POST', '/api/v1/aggregates', {
+    body: {
+      name: 'Evil\u0000Name\nLine\u007f',
+      kind: 'rules',
+      config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
+      ruleIds: [resourceId],
+    },
+  });
+  assert.equal(created.statusCode, 201, created.payload);
+  const audit = auditRows(db, 'aggregate.create').at(-1);
+  assert.equal(audit.target_name, 'Evil Name Line');
+  // eslint-disable-next-line no-control-regex -- 断言审计已剥 C0/DEL
+  assert.equal(/[\u0000-\u001f\u007f]/.test(audit.target_name), false);
+});
+
+test('A15/A16 启停严格布尔与内容缓存', async (t) => {
+  const { context } = await appWithSubstore(t, {
+    subscriptions: [{ name: 'Sub One', source: 'remote', url: 'https://sub.example.test/a' }],
+  });
+  const { request, db } = context;
+  seedSubscriptionState(db, 'Sub One', 1);
+  const aiId = seedAggregate(db, { slug: 'agg-ai-2', kind: 'ai', config: '{"targets":[]}' });
+  const substoreId = seedAggregate(db, {
+    slug: 'agg-sub-cache',
+    name: 'Sub Cache',
+    kind: 'substore',
+    config: JSON.stringify({ subscriptions: ['Sub One'] }),
+    access_token: 'sub-token',
+  });
+  db.prepare(
+    `INSERT INTO subscription_content_cache
+      (aggregate_id, format_id, signature, content, cached_at, last_error, last_failed_at)
+     VALUES (?, 'mihomo', 'sig', 'proxies: []', '2026-01-02T03:04:05.000Z', NULL, NULL)`,
+  ).run(substoreId);
+  assert.equal(cacheRows(db), 1);
+
+  const nonSub = await request('DELETE', `/api/v1/aggregates/${aiId}/content-cache`);
+  assert.equal(nonSub.statusCode, 409);
+  const cleared = await request('DELETE', `/api/v1/aggregates/${substoreId}/content-cache`);
+  assert.equal(cleared.statusCode, 204);
+  assert.equal(cacheRows(db), 0);
+  const repeat = await request('DELETE', `/api/v1/aggregates/${substoreId}/content-cache`);
+  assert.equal(repeat.statusCode, 204);
+  assert.ok(auditRows(db, 'aggregate.content_cache_clear').length === 2);
+
+  const revision = aggregateRow(db, substoreId).revision;
+  const invalidEnabled = await request('PUT', `/api/v1/aggregates/${substoreId}/enabled`, {
+    body: { enabled: 'true' },
+    ifMatch: `"rev-${revision}"`,
+  });
+  assert.equal(invalidEnabled.statusCode, 422);
+  const disabled = await request('PUT', `/api/v1/aggregates/${substoreId}/enabled`, {
+    body: { enabled: false },
+    ifMatch: `"rev-${revision}"`,
+  });
+  assert.equal(disabled.statusCode, 200, disabled.payload);
+  assert.equal(json(disabled).data.aggregate.enabled, false);
+  assert.equal(aggregateRow(db, substoreId).enabled, 0);
+});
+test('审计脱敏：aggregate 动作 detail 不含 token', async (t) => {
+  const { context } = await appWithSubstore(t);
+  const { request, db } = context;
+  const call = (method, url, body, options = {}) =>
+    request(method, url, { ...options, ...(body !== undefined ? { body } : {}) });
+  const resourceId = seedResource(db, { kind: 'rules' });
+  const created = await call('POST', '/api/v1/aggregates', {
+    name: 'Audit Rules',
+    kind: 'rules',
+    config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
+    ruleIds: [resourceId],
+    accessToken: 'secret-token-xyz',
+  });
+  assert.equal(created.statusCode, 201, created.payload);
+  const id = json(created).data.aggregate.id;
+  await call('POST', `/api/v1/aggregates/${id}/links`, {});
+  for (const action of ['aggregate.create', 'aggregate.link']) {
+    for (const row of auditRows(db, action)) {
+      assert.ok(!String(row.detail).includes('secret-token-xyz'));
+      assert.ok(!row.target_name.includes('secret-token-xyz'));
+    }
+  }
+});

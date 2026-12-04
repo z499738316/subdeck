@@ -37,6 +37,7 @@ export const API_ERROR = {
             parameter: { type: 'string' },
             index: { type: 'integer', minimum: 0 },
             length: { type: 'integer', minimum: 1 },
+            missing: { type: 'array', items: { type: 'string' } },
           },
         },
       },

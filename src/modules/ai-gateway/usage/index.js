@@ -14,6 +14,7 @@ export {
   budgetBlockMessage,
   budgetHttpError,
   readBudgetText,
+  assertNonChatAggregateBudget,
 } from './budget.js';
 export { estimateRequestCost } from './estimate.js';
 export { recordAiUsage, pruneAiUsageCounters } from './counters.js';

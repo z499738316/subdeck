@@ -11,13 +11,16 @@ import { HttpError } from '../../infra/errors.js';
 import { moduleLogger } from '../../infra/logger.js';
 import { applyRequestIdHeader } from './request-id.js';
 import { applySecurityHeaders } from './security.js';
+import { normalizeDetails } from './error-details.js';
+import { sanitizeText } from './text.js';
+
+export { sanitizeText };
 
 const LOG_MODULE = 'http-errors';
 const API_ROUTE_PATTERN = /^\/(?:deck\/)?api(?:\/|$)/;
 const CODE_PATTERN = /^[a-z][a-z0-9_]{1,63}$/;
 // 与 fastify-app.js 注册的 routerOptions.maxParamLength 保持一致（单来源在本文件）。
 export const MAX_PARAM_LENGTH = 4096;
-const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g; // eslint-disable-line no-control-regex -- 有意剥离 C0/DEL，防日志与响应注入
 
 export const ERROR_MESSAGES = Object.freeze({
   invalid_json: '请求体不是合法 JSON',
@@ -75,13 +78,6 @@ const BUILTIN_ERRORS = Object.freeze({
   FST_ERR_BAD_URL: [400, 'invalid_query'],
   FST_ERR_MAX_PARAM_LENGTH: [414, 'uri_too_long'],
 });
-export function sanitizeText(value, max = 200) {
-  return String(value ?? '')
-    .replace(CONTROL_PATTERN, ' ')
-    .trim()
-    .slice(0, max);
-}
-
 export function createApiError(status, code, message, extra = {}) {
   return new HttpError(status, message, { code, ...extra });
 }
@@ -227,23 +223,6 @@ function normalizeError(error) {
     fieldErrors: [],
     log: true,
   };
-}
-
-function normalizeDetails(code, details) {
-  if (code === 'unknown_query_parameter') {
-    const parameter = sanitizeText(details?.parameter, 128);
-    return parameter ? { parameter } : null;
-  }
-  if (code === 'invalid_expression') {
-    const index = Number(details?.index);
-    const length = Number(details?.length);
-    return {
-      index: Number.isFinite(index) && index >= 0 ? Math.min(Math.floor(index), 1_000_000_000) : 0,
-      length:
-        Number.isFinite(length) && length >= 1 ? Math.min(Math.floor(length), 1_000_000_000) : 1,
-    };
-  }
-  return null;
 }
 
 function normalizeRetryAfter(value) {

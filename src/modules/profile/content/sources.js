@@ -2,20 +2,17 @@
  * 整包配置的 proxy-providers 与 rule-providers：跳过停用/不可用成员并记录 warnings/skipped，
  * 生成去重后的 provider 名称与客户端落盘路径；URL 中的 token 按 maskTokens 掩码。
  */
-import { findResourceById, isSubscriptionEnabled } from '../../../db.js';
 import { normalizeRuleType, RULE_TYPE_PROXY } from '../../../legado-rules.js';
-import { normalizeInterval } from '../../../resources.js';
+import { normalizeInterval } from '../interval.js';
 import {
   aggregateProviderKey,
   aggregateProviderName,
 } from '../../../shared/aggregate-provider-key.js';
-import { readAggregateRow } from '../aggregate-row.js';
 import { publicUrl, sanitizeFilePart } from './format.js';
-import { subscriptionLinkInfo } from './links.js';
 
-function resolveRuleSource(entry) {
+function resolveRuleSource(entry, deps) {
   if (entry.type === 'aggregate') {
-    const aggregate = readAggregateRow(entry.id);
+    const aggregate = deps.readAggregateRow(entry.id);
     if (
       !aggregate ||
       aggregate.kind !== 'rules' ||
@@ -31,7 +28,7 @@ function resolveRuleSource(entry) {
       interval: entry.interval,
     };
   }
-  const resource = findResourceById(entry.id);
+  const resource = deps.findResourceById(entry.id);
   if (
     !resource ||
     resource.kind !== 'rules' ||
@@ -52,16 +49,17 @@ export function buildProxyProviders(
   config,
   { baseUrl, maskTokens, createLinks },
   { warnings, skipped },
+  deps,
 ) {
   const providers = [];
   const usedProviderPaths = new Set();
   for (const subscription of config.subscriptions || []) {
-    if (!isSubscriptionEnabled(subscription.name)) {
+    if (!deps.isSubscriptionEnabled(subscription.name)) {
       skipped.push({ type: 'subscription', name: subscription.name, reason: '已停用' });
       warnings.push(`代理订阅「${subscription.name}」停用，已跳过`);
       continue;
     }
-    const link = subscriptionLinkInfo(subscription.name, { create: createLinks });
+    const link = deps.subscriptionLinkInfo(subscription.name, { create: createLinks });
     let providerPath = `./proxy-providers/${sanitizeFilePart(subscription.name, 'subscription')}.yaml`;
     let pathSuffix = 2;
     while (usedProviderPaths.has(providerPath)) {
@@ -123,6 +121,7 @@ export function buildRuleProviders(
   usedProviderPaths,
   { baseUrl, maskTokens, aggregate },
   report,
+  deps,
 ) {
   const ruleProviders = [];
   const usedProviderNames = new Set();
@@ -134,7 +133,7 @@ export function buildRuleProviders(
   const profileSlug = String(aggregate?.slug || '');
   const profileToken = aggregate?.accessToken || '';
   for (const entry of config.rules || []) {
-    const source = resolveRuleSource(entry);
+    const source = resolveRuleSource(entry, deps);
     if (skipRuleSource(entry, source, report)) continue;
     const key =
       entry && (entry.type === 'resource' || entry.type === 'aggregate')

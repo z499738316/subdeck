@@ -1,0 +1,368 @@
+/*
+ * B3b-AC-09：notifications 渠道 CRUD/测试/启停与投递分页。
+ * 全部使用临时 DATA_DIR、注入投递 stub 与 poisonFetch；断言 0 真实外发。
+ */
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { decryptCiphertext } from '../src/platform/crypto.js';
+import {
+  assertNoStore,
+  auditRows,
+  closeB3b,
+  createB3bApp,
+  json,
+  tableCount,
+} from './helpers/b3b-app.js';
+import { seedChannel, seedDelivery, SENTINELS } from './helpers/b3b-seed.js';
+import { poisonFetch } from './helpers/b3b-stubs.js';
+
+const SECRET_KEYS = [
+  'config',
+  'config_encrypted',
+  'configEncrypted',
+  'allowPrivate',
+  'maskedConfig',
+  'configKeys',
+  'headerValue',
+  'signingSecret',
+];
+
+function assertNoSecrets(payload) {
+  const text = JSON.stringify(payload);
+  assert.ok(!text.includes(SENTINELS.notificationHeader), '响应不得含 secret');
+  assert.ok(!text.includes(SENTINELS.notificationToken), '响应不得含 secret');
+  for (const key of SECRET_KEYS) {
+    assert.ok(!text.includes(`"${key}"`), `响应不得含字段 ${key}`);
+  }
+}
+
+function channelRow(db, id) {
+  return db.prepare('SELECT * FROM notification_channels WHERE id = ?').get(Number(id));
+}
+
+async function withStub(options = {}) {
+  const calls = [];
+  const stub = async (channel, payload) => {
+    calls.push({ channel, payload });
+    return options.result ? options.result(channel, payload) : { ok: true, kind: '', status: 200 };
+  };
+  const context = await createB3bApp({ notificationDelivery: stub, ...options.app });
+  return { ...context, calls, stub };
+}
+
+test('N1 列表：掩码/无 config/旧类型不可用；未登录 401；no-store', async (t) => {
+  const context = await withStub();
+  t.after(() => closeB3b(context));
+  const { db, key } = context;
+  const webhook = seedChannel(db, key, { name: 'Hook Webhook' });
+  seedChannel(db, key, {
+    name: 'Hook Legacy',
+    type: 'slack',
+    config: { type: 'slack', url: 'https://legacy.example.test/hook' },
+  });
+
+  const list = await context.request('GET', '/api/v1/notification-channels');
+  assert.equal(list.statusCode, 200);
+  assertNoStore(assert, list);
+  const body = json(list);
+  assert.equal(body.data.length, 2);
+  assertNoSecrets(body);
+  const first = body.data.find((item) => item.id === webhook.id);
+  assert.equal(first.maskedTarget, 'https://hooks.example.test/****');
+  assert.equal(first.hasSecret, true);
+  assert.equal(first.configAvailable, true);
+  assert.equal(first.meta.headerName, 'X-Fixture-Token');
+  const legacy = body.data.find((item) => item.name === 'Hook Legacy');
+  assert.equal(legacy.legacy, true);
+  assert.equal(legacy.enabled, false);
+  assert.equal(legacy.sendable, false);
+  assert.equal(legacy.hasSecret, false);
+
+  const anonymous = await context.app.inject({
+    method: 'GET',
+    url: '/api/v1/notification-channels',
+  });
+  assert.equal(anonymous.statusCode, 401);
+  assertNoStore(assert, anonymous);
+});
+
+async function assertCreateValidation(context) {
+  const cases = [
+    { name: 'Bad Type', type: 'slack' },
+    { name: 'Bad Event', type: 'feishu', url: 'https://open.feishu.cn/x', events: ['nope'] },
+    { name: 'Loose Bool', type: 'feishu', url: 'https://open.feishu.cn/x', enabled: 'true' },
+    { name: 'Unknown', type: 'feishu', url: 'https://open.feishu.cn/x', nope: 1 },
+  ];
+  for (const body of cases) {
+    const res = await context.request('POST', '/api/v1/notification-channels', { body });
+    assert.equal(res.statusCode, 422, `${body.name}: ${res.payload}`);
+  }
+}
+
+async function assertChannelLimit(context, db) {
+  for (let index = 0; index < 9; index += 1) {
+    const res = await context.request('POST', '/api/v1/notification-channels', {
+      body: { name: `Bulk ${index}`, type: 'webhook', url: `https://hooks.example.test/${index}` },
+    });
+    assert.equal(res.statusCode, 201, res.payload);
+  }
+  const eleventh = await context.request('POST', '/api/v1/notification-channels', {
+    body: { name: 'Bulk 10', type: 'webhook', url: 'https://hooks.example.test/10' },
+  });
+  assert.equal(eleventh.statusCode, 409);
+  assert.equal(tableCount(db, 'notification_channels'), 10);
+}
+
+test('N2 创建：201+Location/密文可解/409 上限与重名/422 严格类型', async (t) => {
+  const context = await withStub();
+  t.after(() => closeB3b(context));
+  const { db, key } = context;
+  const created = await context.request('POST', '/api/v1/notification-channels', {
+    body: {
+      name: 'Hook A',
+      type: 'webhook',
+      url: 'https://hooks.example.test/a',
+      headerName: 'X-Fixture-Token',
+      headerValue: SENTINELS.notificationHeader,
+    },
+  });
+  assert.equal(created.statusCode, 201, created.payload);
+  assertNoStore(assert, created);
+  assert.match(String(created.headers.location || ''), /^\/api\/v1\/notification-channels\/1$/);
+  const payload = json(created);
+  assertNoSecrets(payload);
+  assert.equal(payload.data.channel.hasSecret, true);
+  const row = channelRow(db, payload.data.channel.id);
+  assert.ok(row.config_encrypted.startsWith('v1.'));
+  assert.ok(!row.config_encrypted.includes(SENTINELS.notificationHeader));
+  assert.ok(
+    decryptCiphertext(key, row.config_encrypted).includes(SENTINELS.notificationHeader),
+    '密文必须可用本库 key 解密',
+  );
+
+  const duplicate = await context.request('POST', '/api/v1/notification-channels', {
+    body: { name: 'Hook A', type: 'feishu', url: 'https://open.feishu.cn/open-apis/bot/v2/hook/x' },
+  });
+  assert.equal(duplicate.statusCode, 409);
+  await assertCreateValidation(context);
+  await assertChannelLimit(context, db);
+
+  const audits = auditRows(db, 'notification.create');
+  assert.equal(audits.length, 10);
+  assert.ok(audits.every((item) => item.request_id));
+  assert.ok(!audits.some((item) => String(item.detail).includes(SENTINELS.notificationHeader)));
+});
+
+test('N3 局部更新：secret 留空保留/clear* 清除/换类型停用/404/409', async (t) => {
+  const context = await withStub();
+  t.after(() => closeB3b(context));
+  const { db, key } = context;
+  const { id } = seedChannel(db, key, { name: 'Hook Update' });
+
+  const renamed = await context.request('PUT', `/api/v1/notification-channels/${id}`, {
+    body: { name: 'Hook Update 2' },
+  });
+  assert.equal(renamed.statusCode, 200, renamed.payload);
+  assert.equal(json(renamed).data.channel.hasSecret, true, '留空 secret 必须保留');
+  const kept = JSON.parse(decryptCiphertext(key, channelRow(db, id).config_encrypted));
+  assert.equal(kept.headerValue, SENTINELS.notificationHeader);
+
+  const cleared = await context.request('PUT', `/api/v1/notification-channels/${id}`, {
+    body: { clearHeaderValue: true },
+  });
+  assert.equal(cleared.statusCode, 200, cleared.payload);
+  assert.equal(json(cleared).data.channel.hasSecret, false);
+  const clearedConfig = JSON.parse(decryptCiphertext(key, channelRow(db, id).config_encrypted));
+  assert.equal(clearedConfig.headerValue, '');
+
+  const converted = await context.request('PUT', `/api/v1/notification-channels/${id}`, {
+    body: { type: 'ntfy', topic: 'fixture-topic' },
+  });
+  assert.equal(converted.statusCode, 200, converted.payload);
+  assert.equal(json(converted).data.channel.type, 'ntfy');
+  assert.equal(json(converted).data.channel.enabled, false, '换类型默认停用');
+  assert.equal(channelRow(db, id).enabled, 0);
+
+  const missing = await context.request('PUT', '/api/v1/notification-channels/9999', {
+    body: { name: 'Nope' },
+  });
+  assert.equal(missing.statusCode, 404);
+
+  const { id: otherId } = seedChannel(db, key, { name: 'Hook Other' });
+  const duplicate = await context.request('PUT', `/api/v1/notification-channels/${otherId}`, {
+    body: { name: 'Hook Update 2' },
+  });
+  assert.equal(duplicate.statusCode, 409);
+});
+
+test('N4/N5 删除保留投递；启停严格布尔与旧类型 409', async (t) => {
+  const context = await withStub();
+  t.after(() => closeB3b(context));
+  const { db, key } = context;
+  const { id } = seedChannel(db, key, { name: 'Hook Delete' });
+  seedDelivery(db, { channelId: id, channelName: 'Hook Delete' });
+
+  const loose = await context.request('PUT', `/api/v1/notification-channels/${id}/enabled`, {
+    body: { enabled: 'false' },
+  });
+  assert.equal(loose.statusCode, 422);
+  const disabled = await context.request('PUT', `/api/v1/notification-channels/${id}/enabled`, {
+    body: { enabled: false },
+  });
+  assert.equal(disabled.statusCode, 200);
+  assert.equal(json(disabled).data.channel.enabled, false);
+  assert.equal(channelRow(db, id).enabled, 0);
+
+  const legacy = seedChannel(db, key, {
+    name: 'Hook Legacy Enable',
+    type: 'slack',
+    config: { type: 'slack', url: 'https://legacy.example.test/hook' },
+  });
+  const legacyEnable = await context.request(
+    'PUT',
+    `/api/v1/notification-channels/${legacy.id}/enabled`,
+    { body: { enabled: true } },
+  );
+  assert.equal(legacyEnable.statusCode, 409);
+
+  const deleted = await context.request('DELETE', `/api/v1/notification-channels/${id}`);
+  assert.equal(deleted.statusCode, 204);
+  assertNoStore(assert, deleted);
+  assert.equal(channelRow(db, id), undefined);
+  assert.equal(tableCount(db, 'notification_deliveries'), 1, '投递历史必须保留');
+  const again = await context.request('DELETE', `/api/v1/notification-channels/${id}`);
+  assert.equal(again.statusCode, 404);
+});
+
+test('N6/N7 测试：注入 stub 1 次、0 真实外发、失败仍 200、429 限流、审计无 secret', async (t) => {
+  let now = 1_000_000;
+  const context = await withStub({ app: { rateLimitNow: () => now } });
+  t.after(() => closeB3b(context));
+  const { db, key, calls } = context;
+  const { id } = seedChannel(db, key, { name: 'Hook Test' });
+  const poison = poisonFetch();
+  t.after(() => poison.restore());
+
+  const saved = await context.request('POST', `/api/v1/notification-channels/${id}/actions/test`);
+  assert.equal(saved.statusCode, 200, saved.payload);
+  assert.equal(json(saved).data.ok, true);
+  assert.equal(calls.length, 1);
+  assert.equal(poison.calls.length, 0);
+  assert.equal(tableCount(db, 'notification_deliveries'), 1);
+  assert.ok(channelRow(db, id).last_test_at);
+
+  const draft = await context.request('POST', '/api/v1/notification-channels/actions/test', {
+    body: {
+      name: 'Draft Hook',
+      type: 'webhook',
+      url: 'https://hooks.example.test/draft',
+      headerName: 'X-Draft',
+      headerValue: 'draft-secret',
+    },
+  });
+  assert.equal(draft.statusCode, 200, draft.payload);
+  assert.equal(calls.length, 2);
+  assert.equal(poison.calls.length, 0);
+  const draftMissing = await context.request('POST', '/api/v1/notification-channels/actions/test', {
+    body: { id: 9999, name: 'Nope', type: 'webhook', url: 'https://hooks.example.test/x' },
+  });
+  assert.equal(draftMissing.statusCode, 404);
+
+  const audits = auditRows(db, 'notification.test');
+  assert.equal(audits.length, 2, '成功测试各写一条审计；404 不写');
+  assert.ok(audits.every((row) => !String(row.detail).includes('draft-secret')));
+
+  now += 1;
+  const limited = [];
+  for (let index = 0; index < 9; index += 1) {
+    limited.push(await context.request('POST', `/api/v1/notification-channels/${id}/actions/test`));
+  }
+  assert.ok(limited.every((res) => res.statusCode === 200));
+  assert.equal(limited.length, 9);
+  const blocked = await context.request('POST', `/api/v1/notification-channels/${id}/actions/test`);
+  assert.equal(blocked.statusCode, 429);
+  assert.match(String(blocked.headers['retry-after'] || ''), /^\d+$/);
+});
+
+test('失败投递：200 {ok:false}、delivery failed、reason 脱敏', async (t) => {
+  const context = await withStub({
+    result: () => ({
+      ok: false,
+      kind: 'blocked_private',
+      status: 0,
+      message: '已被安全策略阻止 https://secret.example.test/x?token=abc',
+    }),
+  });
+  t.after(() => closeB3b(context));
+  const { db, key, calls } = context;
+  const { id } = seedChannel(db, key, { name: 'Hook Fail' });
+  const res = await context.request('POST', `/api/v1/notification-channels/${id}/actions/test`);
+  assert.equal(res.statusCode, 200);
+  const body = json(res);
+  assert.equal(body.data.ok, false);
+  assert.equal(body.data.errorKind, 'blocked_private');
+  assert.ok(!body.data.message.includes('secret.example.test'), 'message 不得回显 URL');
+  assert.equal(calls.length, 1);
+  const delivery = db
+    .prepare('SELECT * FROM notification_deliveries ORDER BY id DESC LIMIT 1')
+    .get();
+  assert.equal(delivery.result, 'failed');
+  assert.ok(!String(delivery.reason).includes('secret.example.test'));
+});
+
+test('N8 投递分页：默认 50、meta.retentionDays、limit 422、空 totalPages=1、删除渠道保留快照名', async (t) => {
+  const context = await withStub();
+  t.after(() => closeB3b(context));
+  const { db, key } = context;
+  seedChannel(db, key, { name: 'Hook Deliveries' });
+  const nowIso = new Date().toISOString();
+  for (let index = 0; index < 55; index += 1) {
+    seedDelivery(db, { created_at: nowIso, channelName: `Snapshot ${index}` });
+  }
+
+  const first = await context.request('GET', '/api/v1/notification-deliveries');
+  assert.equal(first.statusCode, 200);
+  assertNoStore(assert, first);
+  const page1 = json(first);
+  assert.equal(page1.data.length, 50);
+  assert.equal(page1.pagination.total, 55);
+  assert.equal(page1.pagination.totalPages, 2);
+  assert.equal(page1.pagination.hasMore, true);
+  assert.equal(page1.meta.retentionDays, 30);
+  assert.equal(page1.data[0].eventLabel, '来源同步失败');
+
+  const page2 = await context.request('GET', '/api/v1/notification-deliveries?page=2');
+  assert.equal(json(page2).data.length, 5);
+  assert.equal(json(page2).pagination.hasMore, false);
+
+  const limit = await context.request('GET', '/api/v1/notification-deliveries?limit=10');
+  assert.equal(limit.statusCode, 422);
+  assert.equal(json(limit).error.code, 'unknown_query_parameter');
+
+  const { id } = seedChannel(db, key, { name: 'Hook Gone' });
+  seedDelivery(db, { created_at: nowIso, channelId: id, channelName: 'Gone Snapshot' });
+  await context.request('DELETE', `/api/v1/notification-channels/${id}`);
+  const afterDelete = await context.request('GET', '/api/v1/notification-deliveries?pageSize=200');
+  assert.ok(
+    json(afterDelete).data.some((item) => item.channelName === 'Gone Snapshot'),
+    '删除渠道后投递保留快照名',
+  );
+
+  const empty = await createB3bApp();
+  t.after(() => closeB3b(empty));
+  const emptyList = await empty.request('GET', '/api/v1/notification-deliveries');
+  assert.deepEqual(json(emptyList).data, []);
+  assert.equal(json(emptyList).pagination.totalPages, 1);
+});
+
+test('旧 PATCH 方法 405 + Allow；无 PATCH 契约', async (t) => {
+  const context = await withStub();
+  t.after(() => closeB3b(context));
+  const { db, key } = context;
+  const { id } = seedChannel(db, key, { name: 'Hook Patch' });
+  const patched = await context.request('PATCH', `/api/v1/notification-channels/${id}/enabled`, {
+    body: { enabled: true },
+  });
+  assert.equal(patched.statusCode, 405);
+  assert.match(String(patched.headers.allow || ''), /PUT/);
+});

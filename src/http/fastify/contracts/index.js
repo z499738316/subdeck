@@ -43,8 +43,25 @@ import {
   TRAFFIC_QUERY,
 } from './logs-contracts.js';
 import { TRAFFIC_RESPONSE, TRAFFIC_STATS } from './traffic-contracts.js';
+import { SCHEMAS as RESOURCES_SCHEMAS, ROUTES as RESOURCES_ROUTES } from './resources-contracts.js';
+import {
+  SCHEMAS as AGGREGATES_SCHEMAS,
+  ROUTES as AGGREGATES_ROUTES,
+} from './aggregates-contracts.js';
+import {
+  SCHEMAS as SUBSCRIPTIONS_SCHEMAS,
+  ROUTES as SUBSCRIPTIONS_ROUTES,
+} from './subscriptions-contracts.js';
+import {
+  SCHEMAS as NOTIFICATIONS_SCHEMAS,
+  ROUTES as NOTIFICATIONS_ROUTES,
+} from './notifications-contracts.js';
 
 export const API_SCHEMAS = Object.freeze({
+  ...RESOURCES_SCHEMAS,
+  ...AGGREGATES_SCHEMAS,
+  ...SUBSCRIPTIONS_SCHEMAS,
+  ...NOTIFICATIONS_SCHEMAS,
   SetupRequest: SETUP_REQUEST,
   LoginRequest: LOGIN_REQUEST,
   AuthUserResponse: AUTH_USER_RESPONSE,
@@ -231,4 +248,10 @@ export const B3A_ROUTES = Object.freeze([
   },
 ]);
 
-export const API_ROUTES = B3A_ROUTES;
+export const API_ROUTES = Object.freeze([
+  ...B3A_ROUTES,
+  ...RESOURCES_ROUTES,
+  ...AGGREGATES_ROUTES,
+  ...SUBSCRIPTIONS_ROUTES,
+  ...NOTIFICATIONS_ROUTES,
+]);

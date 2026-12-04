@@ -51,7 +51,11 @@ function notifyAbortTracker(notify) {
   }
 }
 
-async function fetchWithAbort(url, options, { timer, state, signal, keyInfo = null }) {
+async function fetchWithAbort(
+  url,
+  options,
+  { timer, state, signal, keyInfo = null, fetchImpl = null },
+) {
   let response;
   try {
     // 真正调用 fetch 前记录本次密钥标识与尝试次数；收到响应头即记状态（含失败状态）。
@@ -59,7 +63,7 @@ async function fetchWithAbort(url, options, { timer, state, signal, keyInfo = nu
       if (keyInfo) tracker.upstreamKeySelected(keyInfo);
       tracker.upstreamRequestSent();
     });
-    response = await fetch(url, options);
+    response = await (fetchImpl || fetch)(url, options);
   } catch (err) {
     if (signal?.aborted) throw err;
     if (state.timedOut) {
@@ -132,6 +136,7 @@ export async function fetchAiUpstream({
   method = 'POST',
   wire = ai?.protocol,
   keyInfo = null,
+  fetchImpl = null,
 }) {
   const url = buildUpstreamUrl(ai, endpoint, endpointPath);
   const redactValues = upstreamRedactValues(ai, url);
@@ -152,7 +157,7 @@ export async function fetchAiUpstream({
       redirect: 'manual',
       signal: abort.combined,
     },
-    { ...abort, signal, keyInfo },
+    { ...abort, signal, keyInfo, fetchImpl },
   );
 
   await assertNoRedirect(response);
@@ -223,6 +228,7 @@ export async function fetchAiUpstreamRaw({
   badGatewayStatuses = null,
   statusMap = null,
   keyInfo = null,
+  fetchImpl = null,
 }) {
   void clientHeaders;
   const url = buildUpstreamUrl(ai, 'messages', endpointPath);
@@ -248,7 +254,7 @@ export async function fetchAiUpstreamRaw({
       redirect: 'manual',
       signal: abort.combined,
     },
-    { ...abort, signal, keyInfo },
+    { ...abort, signal, keyInfo, fetchImpl },
   );
 
   await assertNoRedirect(response);

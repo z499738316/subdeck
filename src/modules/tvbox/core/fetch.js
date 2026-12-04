@@ -22,6 +22,7 @@ export async function fetchRemoteText(
     userAgent = 'Sub-Deck TVBoxAggregate',
     maxBytes = TVBOX_MAX_BYTES,
     timeoutMs = TVBOX_FETCH_TIMEOUT_MS,
+    fetchImpl = fetch,
   } = {},
 ) {
   const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? Math.round(maxBytes) : TVBOX_MAX_BYTES;
@@ -34,7 +35,13 @@ export async function fetchRemoteText(
   for (let attempt = 0; attempt <= MAX_REDIRECTS; attempt += 1) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new HttpError(502, '源请求超时');
-    const response = await requestOnce(current.href, userAgent, requestHeaders, remaining);
+    const response = await requestOnce(
+      current.href,
+      userAgent,
+      requestHeaders,
+      remaining,
+      fetchImpl,
+    );
 
     if (isFollowableRedirect(response.status)) {
       if (response.body) await response.body.cancel().catch(() => {});
@@ -65,11 +72,11 @@ export async function fetchRemoteText(
 }
 
 /* 单跳请求：deadline 内中断、错误归类为超时/网络失败；timer 在返回前清理。 */
-async function requestOnce(href, userAgent, requestHeaders, remaining) {
+async function requestOnce(href, userAgent, requestHeaders, remaining, fetchImpl = fetch) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), remaining);
   try {
-    return await fetch(href, {
+    return await fetchImpl(href, {
       method: 'GET',
       redirect: 'manual',
       headers: {

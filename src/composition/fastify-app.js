@@ -30,6 +30,7 @@ import { parseQuery } from '../http/fastify/query-parser.js';
 import { registerQuerySemantics } from '../http/fastify/query-semantics.js';
 import { registerSurface } from '../http/fastify/surface.js';
 import { createB3aServices } from './b3a-services.js';
+import { createB3bServices } from './b3b-services.js';
 
 export { MAX_PARAM_LENGTH };
 
@@ -78,6 +79,10 @@ function createAuditSink(auditSink, services) {
  * @param {(record: object) => void} [options.internalErrorSink] 500 内部错误日志 sink
  * @param {() => number} [options.rateLimitNow] 限流时钟注入
  * @param {Record<string, Function>} [options.contentTypeParsers] 额外内容类型解析器
+ * @param {object} [options.db] 3.0 initDb 连接（注入后装配 B3a/B3b 服务）
+ * @param {object} [options.crypto] B3b 加密适配注入（默认由 keyPath/dataDir 构造平台 crypto）
+ * @param {Function} [options.fetchImpl] 导入/同步/TVBox/AI 密钥测试的 fetch seam
+ * @param {Function|{deliverOnce:Function}} [options.notificationDelivery] 通知投递 seam
  */
 function createFastifyInstance(fastifyOptions, internalErrorSink) {
   return Fastify({
@@ -152,21 +157,82 @@ async function registerMountedSurfaces(app, surfaceOptions) {
 }
 
 function registerServiceLifecycle(app, services) {
-  if (!services?.dispose) return;
+  if (!services?.dispose && !services?.b3b?.dispose) return;
   app.addHook('onClose', async () => {
-    services.dispose();
+    services?.b3b?.dispose?.();
+    services?.dispose?.();
   });
+}
+
+function createRuntimeServices(options) {
+  const {
+    db = null,
+    dataDir = '',
+    keyPath = '',
+    authService = undefined,
+    holidaysFetchForYear = null,
+    onRetentionChange = null,
+    aiTestTimeoutMs = 30000,
+    substoreBaseUrl = '',
+    substoreClient = null,
+    fetchImpl = globalThis.fetch,
+    notificationDelivery = null,
+    b3bClock = Date.now,
+    crypto = null,
+  } = options;
+  if (!db) return null;
+  return {
+    ...createB3aServices({
+      db,
+      dataDir,
+      keyPath,
+      authService,
+      holidaysFetchForYear,
+      onRetentionChange,
+      aiTestTimeoutMs,
+    }),
+    b3b: createB3bServices({
+      db,
+      dataDir,
+      keyPath,
+      substoreBaseUrl,
+      substoreClient,
+      fetchImpl,
+      notificationDelivery,
+      clock: b3bClock,
+      crypto,
+    }),
+  };
+}
+
+const SERVICE_OPTION_KEYS = [
+  'db',
+  'dataDir',
+  'keyPath',
+  'holidaysFetchForYear',
+  'onRetentionChange',
+  'aiTestTimeoutMs',
+  'substoreBaseUrl',
+  'substoreClient',
+  'fetchImpl',
+  'notificationDelivery',
+  'b3bClock',
+  'crypto',
+];
+
+function splitAppOptions(options) {
+  const rest = { ...options };
+  const serviceOptions = {};
+  for (const key of SERVICE_OPTION_KEYS) {
+    serviceOptions[key] = rest[key];
+    delete rest[key];
+  }
+  return { serviceOptions, fastifyOptions: rest };
 }
 
 export async function buildApp(options = {}) {
   const {
     staticRoot = DEFAULT_STATIC_ROOT,
-    db = null,
-    dataDir = '',
-    keyPath = '',
-    holidaysFetchForYear = null,
-    onRetentionChange = null,
-    aiTestTimeoutMs = 30000,
     authService: injectedAuthService,
     resolveSession,
     sessionCookieName,
@@ -177,21 +243,15 @@ export async function buildApp(options = {}) {
     internalErrorSink,
     rateLimitNow,
     contentTypeParsers = {},
-    ...fastifyOptions
+    ...transportOptions
   } = options;
+  const { serviceOptions, fastifyOptions } = splitAppOptions(transportOptions);
+  // authService 既用于横切 guard/路由，也必须回传给 B3a/B3b 服务装配；
+  // 否则 createB3aServices 会懒加载默认 src/auth.js，覆盖注入的 stub。
+  serviceOptions.authService = injectedAuthService;
   const app = createFastifyInstance(fastifyOptions, internalErrorSink);
   registerRouteManifest(app);
-  const services = db
-    ? createB3aServices({
-        db,
-        dataDir,
-        keyPath,
-        authService: injectedAuthService,
-        holidaysFetchForYear,
-        onRetentionChange,
-        aiTestTimeoutMs,
-      })
-    : null;
+  const services = createRuntimeServices(serviceOptions);
   const authService = services?.authService || injectedAuthService;
   registerServiceLifecycle(app, services);
   await registerCrossCutting(app, {
@@ -204,14 +264,13 @@ export async function buildApp(options = {}) {
     rateLimitNow,
     contentTypeParsers,
   });
-  const surfaceOptions = {
+  await registerMountedSurfaces(app, {
     staticRoot,
     getAuthService: createAuthServiceProvider(authService),
     auditSink: createAuditSink(auditSink, services),
     cookieDomain,
     services,
     getFilingNumbers: services?.getFilingNumbers,
-  };
-  await registerMountedSurfaces(app, surfaceOptions);
+  });
   return app;
 }

@@ -1,0 +1,273 @@
+/* B3b aggregates 契约 registry（纯常量）：17 条路由与响应 schema。 */
+import { PAGINATION_QUERY } from './common-contracts.js';
+import {
+  VERSION_META,
+  VERSION_LIST_RESPONSE,
+  DIFF_RESPONSE,
+  RESTORE_VERSION,
+  BUDGET_RESPONSE,
+  PREPARE_LINKS_RESPONSE,
+  LINK_RESPONSE,
+} from './aggregates-version-schemas.js';
+
+const str = (extra = {}) => ({ type: 'string', ...extra });
+const int = (extra = {}) => ({ type: 'integer', ...extra });
+const bool = (extra = {}) => ({ type: 'boolean', ...extra });
+const arr = (items, extra = {}) => ({ type: 'array', items, ...extra });
+const obj = (properties, required = []) => ({
+  type: 'object',
+  additionalProperties: false,
+  ...(required.length ? { required } : {}),
+  properties,
+});
+const anyObject = {};
+const nullableString = { type: ['string', 'null'] };
+
+const PAGINATION = obj(
+  { page: int(), pageSize: int(), total: int(), totalPages: int(), hasMore: bool() },
+  ['page', 'pageSize', 'total', 'totalPages', 'hasMore'],
+);
+const WARNINGS = arr(str());
+const ID_PARAMS = obj({ id: str({ pattern: '^[1-9][0-9]{0,11}$' }) }, ['id']);
+const VERSION_PARAMS = obj(
+  {
+    id: str({ pattern: '^[1-9][0-9]{0,11}$' }),
+    versionId: str({ pattern: '^[1-9][0-9]{0,11}$' }),
+  },
+  ['id', 'versionId'],
+);
+const EMPTY_BODY = obj({});
+const EMPTY_QUERY = obj({});
+
+const FORMAT = obj({
+  id: str(),
+  label: str(),
+  ext: str(),
+  contentType: str(),
+  aggregate: bool(),
+  description: str(),
+});
+const CACHE_INFO = obj({ cachedAt: str(), bytes: int({ minimum: 0 }), lastError: str() });
+const CONTENT_CACHE_ITEM = obj({
+  formatId: str(),
+  bytes: int({ minimum: 0 }),
+  cachedAt: str(),
+  lastFailedAt: nullableString,
+  lastError: str(),
+});
+
+const AGGREGATE_VIEW = obj(
+  {
+    id: int(),
+    slug: str(),
+    name: str(),
+    kind: str({ enum: ['substore', 'rules', 'tvbox', 'ai', 'book_source', 'profile', 'file'] }),
+    collection: str(),
+    config: anyObject,
+    ruleIds: arr(int()),
+    rulePolicies: anyObject,
+    options: anyObject,
+    enabled: bool(),
+    hidden: bool(),
+    expiresAt: nullableString,
+    revision: int(),
+    createdAt: str(),
+    updatedAt: str(),
+    subscriptions: arr(str()),
+    publicPath: str(),
+    hasAccessToken: bool(),
+    stats: anyObject,
+    ruleCount: int({ minimum: 0 }),
+    cache: CACHE_INFO,
+    contentCache: arr(CONTENT_CACHE_ITEM),
+  },
+  [
+    'id',
+    'slug',
+    'name',
+    'kind',
+    'collection',
+    'config',
+    'ruleIds',
+    'rulePolicies',
+    'options',
+    'enabled',
+    'hidden',
+    'expiresAt',
+    'revision',
+    'createdAt',
+    'updatedAt',
+    'subscriptions',
+    'publicPath',
+    'hasAccessToken',
+    'stats',
+    'ruleCount',
+  ],
+);
+
+const LIST_RESPONSE = obj(
+  {
+    data: arr(AGGREGATE_VIEW),
+    pagination: PAGINATION,
+    meta: obj({ formats: arr(FORMAT) }, ['formats']),
+  },
+  ['data', 'pagination', 'meta'],
+);
+const DETAIL_RESPONSE = obj({ data: AGGREGATE_VIEW }, ['data']);
+const MUTATION_RESPONSE = obj(
+  { data: obj({ aggregate: AGGREGATE_VIEW, warnings: WARNINGS }, ['aggregate', 'warnings']) },
+  ['data'],
+);
+const PREVIEW = obj({
+  kind: str({ enum: ['substore', 'rules', 'tvbox', 'ai', 'book_source', 'profile', 'file'] }),
+  ruleType: str(),
+  content: str(),
+  contentType: str(),
+  stats: anyObject,
+  warnings: WARNINGS,
+  skipped: arr(anyObject),
+  tokensMasked: bool(),
+  multiRepo: bool(),
+});
+const PREVIEW_RESPONSE = obj({ data: PREVIEW }, ['data']);
+const PROFILE_PREVIEW = obj(
+  {
+    kind: str(),
+    content: str(),
+    contentType: str(),
+    stats: anyObject,
+    skipped: arr(anyObject),
+    warnings: WARNINGS,
+    tokensMasked: bool(),
+    linksPrepared: bool(),
+  },
+  ['kind', 'content', 'contentType', 'stats', 'warnings', 'tokensMasked', 'linksPrepared'],
+);
+const PROFILE_PREVIEW_RESPONSE = obj({ data: PROFILE_PREVIEW }, ['data']);
+
+const RESTORE_RESPONSE = obj(
+  {
+    data: obj(
+      {
+        aggregate: AGGREGATE_VIEW,
+        version: RESTORE_VERSION,
+        restoredFromVersionNo: int(),
+      },
+      ['aggregate', 'version', 'restoredFromVersionNo'],
+    ),
+  },
+  ['data'],
+);
+const STATE_RESPONSE = obj({ data: obj({ aggregate: AGGREGATE_VIEW }, ['aggregate']) }, ['data']);
+const DOWNLOAD_RESPONSE = { type: 'string' };
+const LIST_QUERY = obj({
+  page: int({ minimum: 1, maximum: 1_000_000 }),
+  pageSize: int({ minimum: 1, maximum: 200 }),
+  kind: str({ enum: ['substore', 'rules', 'tvbox', 'ai', 'book_source', 'profile', 'file'] }),
+  q: str({ maxLength: 100 }),
+});
+const CONFIG_KEYS = {
+  subscriptions: arr(str()),
+  ruleType: str(),
+  behavior: str(),
+  format: str(),
+  mode: str(),
+  targets: arr(anyObject),
+  modelIds: arr(int()),
+  strategy: str(),
+  failover: bool(),
+  modelWeights: anyObject,
+  budget: anyObject,
+  resourceIds: arr(int()),
+  healthFilter: str(),
+  rules: arr(anyObject),
+  groups: arr(anyObject),
+  settings: anyObject,
+  final: str(),
+  sources: arr(anyObject),
+  customResourceIds: arr(int()),
+  custom: anyObject,
+  version: int(),
+};
+const CONFIG = {
+  type: 'object',
+  additionalProperties: false,
+  properties: CONFIG_KEYS,
+};
+const CREATE_BODY = obj(
+  {
+    name: str({ minLength: 1, maxLength: 80 }),
+    kind: str({ enum: ['substore', 'rules', 'tvbox', 'ai', 'book_source', 'profile', 'file'] }),
+    slug: str({ maxLength: 56 }),
+    enabled: bool(),
+    expiresAt: nullableString,
+    config: CONFIG,
+    accessToken: str({ minLength: 6 }),
+    subscriptions: arr(str()),
+    ruleIds: arr(int()),
+    options: anyObject,
+  },
+  ['name', 'kind'],
+);
+const UPDATE_BODY = obj(
+  {
+    name: str({ minLength: 1, maxLength: 80 }),
+    kind: str({ enum: ['substore', 'rules', 'tvbox', 'ai', 'book_source', 'profile', 'file'] }),
+    slug: str({ maxLength: 56 }),
+    enabled: bool(),
+    expiresAt: nullableString,
+    config: CONFIG,
+    accessToken: nullableString,
+    subscriptions: arr(str()),
+    ruleIds: arr(int()),
+    options: anyObject,
+  },
+  ['name', 'config'],
+);
+const ENABLED_BODY = obj({ enabled: bool() }, ['enabled']);
+const BUDGET_BODY = obj({ budget: anyObject }, ['budget']);
+const LINK_BODY = obj({
+  format: str(),
+  includeUnsupportedProxy: bool(),
+  prettyYaml: bool(),
+  noFlow: bool(),
+});
+const DIFF_QUERY = obj({
+  from: int({ minimum: 1 }),
+  to: int({ minimum: 1 }),
+});
+const PAGE_QUERY = obj({
+  page: int({ minimum: 1, maximum: 1_000_000 }),
+  pageSize: int({ minimum: 1, maximum: 200 }),
+});
+
+export const SCHEMAS = Object.freeze({
+  AggregateView: AGGREGATE_VIEW,
+  AggregateListResponse: LIST_RESPONSE,
+  AggregateDetailResponse: DETAIL_RESPONSE,
+  AggregateMutationResponse: MUTATION_RESPONSE,
+  AggregatePreviewResponse: PREVIEW_RESPONSE,
+  AggregateProfilePreviewResponse: PROFILE_PREVIEW_RESPONSE,
+  AggregateVersionMeta: VERSION_META,
+  AggregateVersionListResponse: VERSION_LIST_RESPONSE,
+  AggregateDiffResponse: DIFF_RESPONSE,
+  AggregateRestoreResponse: RESTORE_RESPONSE,
+  AggregateStateResponse: STATE_RESPONSE,
+  AggregateProfileDownloadResponse: DOWNLOAD_RESPONSE,
+  AggregateBudgetResponse: BUDGET_RESPONSE,
+  AggregatePrepareLinksResponse: PREPARE_LINKS_RESPONSE,
+  AggregateLinkResponse: LINK_RESPONSE,
+  AggregateCreate: CREATE_BODY,
+  AggregateUpdate: UPDATE_BODY,
+  AggregateEnabledUpdate: ENABLED_BODY,
+  AggregateBudgetUpdate: BUDGET_BODY,
+  AggregateLinkRequest: LINK_BODY,
+  AggregateListQuery: LIST_QUERY,
+  AggregatePageQuery: PAGE_QUERY,
+  AggregateDiffQuery: DIFF_QUERY,
+  AggregateEmptyQuery: EMPTY_QUERY,
+  AggregateEmptyBody: EMPTY_BODY,
+  AggregateIdParams: ID_PARAMS,
+  AggregateVersionParams: VERSION_PARAMS,
+  AggregatePaginationQuery: PAGINATION_QUERY,
+});

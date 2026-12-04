@@ -16,17 +16,19 @@ import {
 } from './providers/tts/index.js';
 import { ttsContentTypeForProvider } from './providers/tts/request.js';
 import { HttpError } from '../../errors.js';
-import { firstEnabledKey } from './upstream-keys.js';
-import { TEST_TIMEOUT_MS, TTS_TEST_AUDIO_MAX_BYTES, TTS_TEST_AUDIO_TEXT } from './constants.js';
+import {
+  TEST_TIMEOUT_MS,
+  TTS_TEST_AUDIO_MAX_BYTES,
+  TTS_TEST_AUDIO_TEXT,
+} from './test-constants.js';
 import { AiUpstreamError } from './errors.js';
 import {
-  fetchAiUpstream,
-  fetchAiUpstreamRaw,
   readResponseText,
   sanitizeUpstreamError,
   upstreamRedactValues,
   upstreamSecretCandidates,
-} from './http.js';
+} from './internal/http-primitives.js';
+import { fetchAiUpstream, fetchAiUpstreamRaw } from './internal/upstream-fetch.js';
 import {
   NONCHAT_TEST_TIMEOUTS,
   TTS_TEST_AUDIO_FAILURE_CODES,
@@ -35,18 +37,22 @@ import {
   validateTestResponse,
   validateTypedProbe,
 } from './internal/test-probes.js';
-import { endpointWire } from './routing/candidates.js';
 
 const CHAT_SEMANTICS = ['openai', 'anthropic', 'openai-response', 'openai-response-compact'];
 
+/** 端点对应上游协议（与原 routing/candidates 的 endpointWire 同语义）。 */
+function endpointWire(endpoint) {
+  return aiEndpointSemantic(endpoint) === 'anthropic' ? 'anthropic' : 'openai';
+}
+
 /** 测试密钥：提交的 apiKey 优先，否则第一个启用密钥；auth=none 不发送。 */
-function resolveTestKey(resource, config, apiKey) {
+function resolveTestKey(resource, config, apiKey, resolveKey) {
   const submitted = String(apiKey || '');
   if (submitted || normalizeAiAuthMode(config.auth) === 'none') return submitted;
-  if (!resource?.id) {
+  if (!resource?.id || typeof resolveKey !== 'function') {
     throw new HttpError(400, '请先新增并启用一个密钥，或选择「上游不需要鉴权」');
   }
-  const entry = firstEnabledKey(resource.id);
+  const entry = resolveKey(resource.id);
   if (!entry) {
     throw new HttpError(400, '请先新增并启用一个密钥，或选择「上游不需要鉴权」');
   }
@@ -85,6 +91,7 @@ async function probeChatEndpoint({
   endpoint,
   semantic,
   timeoutMs = TEST_TIMEOUT_MS,
+  fetchImpl = null,
 }) {
   const response = await fetchAiUpstream({
     ai: config,
@@ -97,6 +104,7 @@ async function probeChatEndpoint({
     endpointPath: endpoint.path,
     method: endpoint.method,
     wire: endpointWire(endpoint),
+    fetchImpl,
   });
   const contentType = String(response.headers.get('content-type') || '').toLowerCase();
   const text = await readResponseText(response, undefined, { timeoutMs });
@@ -147,7 +155,15 @@ function buildSpeechTestAudio(collected, resolved, includeAudio) {
     : { audioBytes: collected.bytes, tooLarge: true };
 }
 
-async function probeSpeechEndpoint({ config, key, signal, endpoint, timeoutMs, includeAudio }) {
+async function probeSpeechEndpoint({
+  config,
+  key,
+  signal,
+  endpoint,
+  timeoutMs,
+  includeAudio,
+  fetchImpl = null,
+}) {
   const { provider, resolved, prepared } = buildSpeechProbe(config, key);
   const response = await fetchAiUpstreamRaw({
     ai: config,
@@ -163,6 +179,7 @@ async function probeSpeechEndpoint({ config, key, signal, endpoint, timeoutMs, i
     authorization: prepared.authorization !== false,
     authFailureHint: prepared.authFailureHint || '',
     statusMap: prepared.statusMap || null,
+    fetchImpl,
   });
   const responseStatus = response.status;
   const contentType = String(response.headers.get('content-type') || '').toLowerCase();
@@ -184,7 +201,16 @@ async function probeSpeechEndpoint({ config, key, signal, endpoint, timeoutMs, i
   };
 }
 
-async function probeTypedEndpoint({ config, key, signal, endpoint, semantic, timeoutMs, label }) {
+async function probeTypedEndpoint({
+  config,
+  key,
+  signal,
+  endpoint,
+  semantic,
+  timeoutMs,
+  label,
+  fetchImpl = null,
+}) {
   const probe = typedProbe(semantic, config.model, config.typeConfig);
   if (!probe) {
     throw new HttpError(400, `端点「${label}」暂不支持类型化连接测试`);
@@ -203,6 +229,7 @@ async function probeTypedEndpoint({ config, key, signal, endpoint, semantic, tim
     authorization: probe.authorization !== false,
     authFailureHint: probe.authFailureHint || '',
     badGatewayStatuses: probe.badGatewayStatuses || null,
+    fetchImpl,
   });
   const responseStatus = response.status;
   const contentType = String(response.headers.get('content-type') || '').toLowerCase();
@@ -247,7 +274,7 @@ function buildEndpointTestError(err, { label, key, config, semantic }) {
   );
 }
 
-async function runEndpointTest({ config, key, signal, endpoint, modelType, results }) {
+async function runEndpointTest({ config, key, signal, endpoint, modelType, results, fetchImpl }) {
   const semantic = aiEndpointSemantic(endpoint);
   const label = aiEndpointInfo(endpoint.type)?.label || endpoint.type;
   const started = Date.now();
@@ -260,7 +287,14 @@ async function runEndpointTest({ config, key, signal, endpoint, modelType, resul
       throw new HttpError(400, '视频类型暂不支持连接测试；请用 /v1/videos 创建任务验证');
     }
     if (chatSemantic) {
-      const response = await probeChatEndpoint({ config, key, signal, endpoint, semantic });
+      const response = await probeChatEndpoint({
+        config,
+        key,
+        signal,
+        endpoint,
+        semantic,
+        fetchImpl,
+      });
       recordEndpointSuccess(results, endpoint, started, response.status, 0);
       return null;
     }
@@ -274,6 +308,7 @@ async function runEndpointTest({ config, key, signal, endpoint, modelType, resul
       timeoutMs,
       label,
       includeAudio: modelType === 'tts' && results.length === 0,
+      fetchImpl,
     });
     recordEndpointSuccess(
       results,
@@ -312,12 +347,12 @@ function buildTestResult(config, results, testAudio) {
   };
 }
 
-export async function testAiUpstream({ resource, ai, apiKey, signal }) {
+export async function testAiUpstream({ resource, ai, apiKey, signal, resolveKey, fetchImpl }) {
   const config = ai || resource?.ai;
   if (!config?.baseUrl || !config?.model) {
     throw new HttpError(400, '请先填写接口地址和模型名称');
   }
-  const key = await resolveTestKey(resource, config, apiKey);
+  const key = await resolveTestKey(resource, config, apiKey, resolveKey);
   const modelType = testModelType(config);
   if (modelType === 'video') {
     throw new HttpError(400, '视频类型暂不支持连接测试；请用 /v1/videos 创建任务验证');
@@ -328,7 +363,15 @@ export async function testAiUpstream({ resource, ai, apiKey, signal }) {
   // 仅管理员 TTS 测试：保存首个端点的本次音频，供 test 响应直接试听，不二次合成。
   let testAudio = null;
   for (const endpoint of endpoints) {
-    const audio = await runEndpointTest({ config, key, signal, endpoint, modelType, results });
+    const audio = await runEndpointTest({
+      config,
+      key,
+      signal,
+      endpoint,
+      modelType,
+      results,
+      fetchImpl,
+    });
     if (audio) testAudio = audio;
   }
   return buildTestResult(config, results, testAudio);
@@ -385,6 +428,7 @@ async function runKeyTestProbe({
   modelType,
   label,
   timeoutMs,
+  fetchImpl = null,
 }) {
   const chatSemantic = assertEndpointMatchesModelType(semantic, label, modelType);
   if (chatSemantic) {
@@ -395,6 +439,7 @@ async function runKeyTestProbe({
       endpoint,
       semantic,
       timeoutMs,
+      fetchImpl,
     });
     return response.status;
   }
@@ -407,6 +452,7 @@ async function runKeyTestProbe({
     timeoutMs: Math.min(timeoutMs, NONCHAT_TEST_TIMEOUTS[semantic] || TEST_TIMEOUT_MS),
     label,
     includeAudio: false,
+    fetchImpl,
   });
   return probe.responseStatus || probe.response.status;
 }
@@ -421,20 +467,18 @@ export async function testAiUpstreamKey({
   modelRowId,
   signal,
   timeoutMs = TEST_TIMEOUT_MS,
+  fetchImpl = null,
 }) {
   if (!config?.baseUrl || !config?.model) {
     throw new HttpError(400, '请先填写接口地址和模型名称');
   }
-  // auth=none 时上游请求不发送该密钥；若仍放行「测试」，会显示通过但未验证密钥。
   if (normalizeAiAuthMode(config.auth) === 'none') {
     throw new HttpError(400, '上游不需要鉴权，无需测试密钥', {
       code: 'upstream_key_unavailable',
     });
   }
   const picked = pickKeyTestRow(config, modelRowId);
-  if (picked.error) {
-    throw new HttpError(400, picked.error, { code: 'model_row_unavailable' });
-  }
+  if (picked.error) throw new HttpError(400, picked.error, { code: 'model_row_unavailable' });
   const row = picked.row;
   const modelType = row.effectiveType;
   const testConfig = { ...config, model: row.model, endpoints: row.effectiveEndpoints };
@@ -458,6 +502,7 @@ export async function testAiUpstreamKey({
       modelType,
       label,
       timeoutMs,
+      fetchImpl,
     });
     return {
       ok: true,

@@ -21,24 +21,69 @@ const LEGACY_ROUTE_MARKERS = [
   '/api/v1/secure',
 ];
 const SCHEMA_NAMES = Object.keys(API_SCHEMAS);
-const B3A_PATHS = [
-  '/api/v1/auth/setup',
+// B3a 17 路径 + B3b 44 路径 = 61；操作 19 + 58 = 77。
+const B3_PATHS = [
+  '/api/v1/aggregates',
+  '/api/v1/aggregates/preview',
+  '/api/v1/aggregates/{id}',
+  '/api/v1/aggregates/{id}/actions/prepare-links',
+  '/api/v1/aggregates/{id}/ai-budget',
+  '/api/v1/aggregates/{id}/content-cache',
+  '/api/v1/aggregates/{id}/enabled',
+  '/api/v1/aggregates/{id}/links',
+  '/api/v1/aggregates/{id}/profile/download',
+  '/api/v1/aggregates/{id}/profile/preview',
+  '/api/v1/aggregates/{id}/profile/versions',
+  '/api/v1/aggregates/{id}/profile/versions/diff',
+  '/api/v1/aggregates/{id}/profile/versions/{versionId}/actions/restore',
+  '/api/v1/ai/pricing/preview',
   '/api/v1/auth/login',
   '/api/v1/auth/logout',
   '/api/v1/auth/me',
-  '/api/v1/settings',
-  '/api/v1/settings/secrets/ai-key/reveal',
-  '/api/v1/settings/password',
-  '/api/v1/settings/ai/test',
-  '/api/v1/ai/pricing/preview',
-  '/api/v1/settings/ai-holidays',
-  '/api/v1/settings/ai-holidays/reset',
-  '/api/v1/settings/ai-holidays/refresh',
-  '/api/v1/settings/ai-holidays/source',
-  '/api/v1/settings/ai-holidays/cache',
+  '/api/v1/auth/setup',
   '/api/v1/logs/access',
   '/api/v1/logs/audit',
+  '/api/v1/notification-channels',
+  '/api/v1/notification-channels/actions/test',
+  '/api/v1/notification-channels/{id}',
+  '/api/v1/notification-channels/{id}/actions/test',
+  '/api/v1/notification-channels/{id}/enabled',
+  '/api/v1/notification-deliveries',
+  '/api/v1/resources',
+  '/api/v1/resources/import',
+  '/api/v1/resources/validation',
+  '/api/v1/resources/{id}',
+  '/api/v1/resources/{id}/actions/sync',
+  '/api/v1/resources/{id}/ai-budget',
+  '/api/v1/resources/{id}/ai-upstream-keys',
+  '/api/v1/resources/{id}/ai-upstream-keys/order',
+  '/api/v1/resources/{id}/ai-upstream-keys/{keyId}',
+  '/api/v1/resources/{id}/ai-upstream-keys/{keyId}/actions/test',
+  '/api/v1/resources/{id}/availability',
+  '/api/v1/resources/{id}/duplicate',
+  '/api/v1/resources/{id}/secrets/ai-key/reveal',
+  '/api/v1/resources/{id}/tvbox-templates',
+  '/api/v1/resources/{id}/tvbox-templates/preview',
+  '/api/v1/resources/{id}/versions',
+  '/api/v1/resources/{id}/versions/diff',
+  '/api/v1/resources/{id}/versions/{versionId}/actions/restore',
+  '/api/v1/rule-formats/preview',
+  '/api/v1/settings',
+  '/api/v1/settings/ai-holidays',
+  '/api/v1/settings/ai-holidays/cache',
+  '/api/v1/settings/ai-holidays/refresh',
+  '/api/v1/settings/ai-holidays/reset',
+  '/api/v1/settings/ai-holidays/source',
+  '/api/v1/settings/ai/test',
+  '/api/v1/settings/password',
+  '/api/v1/settings/secrets/ai-key/reveal',
   '/api/v1/stats/traffic',
+  '/api/v1/subscriptions',
+  '/api/v1/subscriptions/overview',
+  '/api/v1/subscriptions/preview',
+  '/api/v1/subscriptions/{id}',
+  '/api/v1/subscriptions/{id}/actions/create-link',
+  '/api/v1/subscriptions/{id}/enabled',
 ];
 
 let tempDirs = [];
@@ -96,12 +141,12 @@ function assertOpenApiPaths(doc) {
   assert.equal(doc.info.title, 'Subdeck API (3.0)');
   assert.equal(doc.info.version, pkg.version);
   assert.equal(doc.servers, undefined);
-  assert.deepEqual(Object.keys(doc.paths).sort(), [...B3A_PATHS].sort());
+  assert.deepEqual(Object.keys(doc.paths).sort(), [...B3_PATHS].sort());
   const operationCount = Object.values(doc.paths).reduce(
     (sum, pathItem) => sum + Object.keys(pathItem).length,
     0,
   );
-  assert.equal(operationCount, 19, 'B3a 必须恰有 19 条操作（17 条路径）');
+  assert.equal(operationCount, 77, 'B3a+B3b 必须恰有 77 条操作（61 条路径）');
   assert.equal(
     Object.keys(doc.paths).some((path) => path.startsWith('/deck')),
     false,
@@ -141,6 +186,7 @@ function assertOpenApiComponents(doc) {
   assert.deepEqual(Object.keys(apiError.properties.details.properties).sort(), [
     'index',
     'length',
+    'missing',
     'parameter',
   ]);
   const meData = doc.components.schemas.MeResponse.properties.data;
@@ -173,13 +219,13 @@ function assertOpenApiComponents(doc) {
   assert.equal(cache.delete.responses['204'].content, undefined, 'DELETE cache 204 不得有响应体');
 }
 
-test('OpenAPI 3.1 只包含 B3a 19 条路由与错误契约', () => {
+test('OpenAPI 3.1 只包含 B3a+B3b 77 条路由与错误契约', () => {
   const doc = JSON.parse(runs[0].openApiText);
   assertOpenApiPaths(doc);
   assertOpenApiComponents(doc);
 });
 
-test('前端类型由 OpenAPI 生成并覆盖全部 B3a schema', () => {
+test('前端类型由 OpenAPI 生成并覆盖全部 B3a+B3b schema', () => {
   const types = runs[0].typesText;
   assert.match(types, /contracts\/openapi\.json/);
   assert.match(types, /npm run contract:generate/);

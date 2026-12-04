@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-03
+updated: 2026-12-05
 canonical_for: ["docs-index"]
 supersedes: []
 ---
@@ -60,6 +60,7 @@ supersedes: []
 - `docs/reports/rewrite-3.0/b1-report.md`
 - `docs/reports/rewrite-3.0/b2-migration-report.md`
 - `docs/reports/rewrite-3.0/b3a-report.md`
+- `docs/reports/rewrite-3.0/b3b-report.md`
 
 ## 归档文档（archived，禁止作为当前规范）
 

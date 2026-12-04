@@ -1,0 +1,316 @@
+/*
+ * B3b aggregates 公开链接生成（A17）：唯一返回含 token 完整 URL 的入口。
+ * 公开路径格式与 2.x 保持一致；只读、不写库；token 只允许出现在响应体。
+ */
+import { HttpError } from '../../../errors.js';
+import { normalizeRuleType } from '../../../legado-rules.js';
+
+export const AGGREGATE_FORMAT_LIST = Object.freeze([
+  {
+    id: 'json',
+    label: 'Plain JSON',
+    target: 'JSON',
+    ext: 'json',
+    contentType: 'application/json; charset=utf-8',
+    aggregate: false,
+    description: '节点对象数组，便于自行处理',
+  },
+  {
+    id: 'stash',
+    label: 'Stash',
+    target: 'Stash',
+    ext: 'yaml',
+    contentType: 'text/yaml; charset=utf-8',
+    aggregate: false,
+    description: 'Stash 配置',
+  },
+  {
+    id: 'mihomo',
+    label: 'Clash.Meta (mihomo)',
+    target: 'ClashMeta',
+    ext: 'yaml',
+    contentType: 'text/yaml; charset=utf-8',
+    aggregate: false,
+    description: 'Clash.Meta / mihomo 配置',
+  },
+  {
+    id: 'surfboard',
+    label: 'Surfboard',
+    target: 'Surfboard',
+    ext: 'conf',
+    contentType: 'text/plain; charset=utf-8',
+    aggregate: false,
+    description: 'Surfboard 配置',
+  },
+  {
+    id: 'surge',
+    label: 'Surge',
+    target: 'Surge',
+    ext: 'conf',
+    contentType: 'text/plain; charset=utf-8',
+    aggregate: false,
+    description: 'Surge 配置',
+  },
+  {
+    id: 'surgemac',
+    label: 'SurgeMac',
+    target: 'SurgeMac',
+    ext: 'conf',
+    contentType: 'text/plain; charset=utf-8',
+    aggregate: false,
+    description: 'SurgeMac 配置',
+  },
+  {
+    id: 'loon',
+    label: 'Loon',
+    target: 'Loon',
+    ext: 'conf',
+    contentType: 'text/plain; charset=utf-8',
+    aggregate: false,
+    description: 'Loon 配置',
+  },
+  {
+    id: 'egern',
+    label: 'Egern',
+    target: 'Egern',
+    ext: 'yaml',
+    contentType: 'text/yaml; charset=utf-8',
+    aggregate: false,
+    description: 'Egern 配置',
+  },
+  {
+    id: 'shadowrocket',
+    label: 'Shadowrocket',
+    target: 'Shadowrocket',
+    ext: 'conf',
+    contentType: 'text/plain; charset=utf-8',
+    aggregate: false,
+    description: 'Shadowrocket 配置',
+  },
+  {
+    id: 'quantumultx',
+    label: 'Quantumult X',
+    target: 'QuantumultX',
+    ext: 'conf',
+    contentType: 'text/plain; charset=utf-8',
+    aggregate: false,
+    description: 'Quantumult X 配置',
+  },
+  {
+    id: 'singbox',
+    label: 'sing-box',
+    target: 'sing-box',
+    ext: 'json',
+    contentType: 'application/json; charset=utf-8',
+    aggregate: false,
+    description: 'sing-box 配置',
+  },
+  {
+    id: 'v2ray',
+    label: 'V2Ray',
+    target: 'V2Ray',
+    ext: 'txt',
+    contentType: 'text/plain; charset=utf-8',
+    aggregate: false,
+    description: 'V2Ray 订阅',
+  },
+  {
+    id: 'uri',
+    label: 'URI',
+    target: 'URI',
+    ext: 'txt',
+    contentType: 'text/plain; charset=utf-8',
+    aggregate: false,
+    description: '节点 URI 列表',
+  },
+  {
+    id: 'default',
+    label: '通用订阅',
+    target: '',
+    ext: 'txt',
+    contentType: 'text/plain; charset=utf-8',
+    aggregate: true,
+    description: 'Sub-Store 默认输出',
+  },
+]);
+
+const FORMAT_BY_ID = new Map(AGGREGATE_FORMAT_LIST.map((format) => [format.id, format]));
+const FORMAT_ALIASES = new Map([
+  ['', 'mihomo'],
+  ['default', 'default'],
+  ['base64', 'default'],
+  ['general', 'default'],
+  ['通用', 'default'],
+  ['通用订阅', 'default'],
+  ['mihomo', 'mihomo'],
+  ['meta', 'mihomo'],
+  ['clash', 'mihomo'],
+  ['clashmeta', 'mihomo'],
+  ['stash', 'stash'],
+  ['egern', 'egern'],
+  ['surfboard', 'surfboard'],
+  ['surge', 'surge'],
+  ['surgemac', 'surgemac'],
+  ['loon', 'loon'],
+  ['shadowrocket', 'shadowrocket'],
+  ['quantumultx', 'quantumultx'],
+  ['qx', 'quantumultx'],
+  ['singbox', 'singbox'],
+  ['v2', 'v2ray'],
+  ['v2ray', 'v2ray'],
+  ['uri', 'uri'],
+  ['json', 'json'],
+]);
+
+function formatKey(value) {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9一-鿿]+/g, '');
+}
+
+export function resolveAggregateFormat(value) {
+  const key = formatKey(value);
+  const id = FORMAT_ALIASES.get(key) || key;
+  return FORMAT_BY_ID.get(id) || null;
+}
+
+export function getFormats() {
+  return AGGREGATE_FORMAT_LIST.map((format) => ({
+    id: format.id,
+    label: format.label,
+    ext: format.ext,
+    contentType: format.contentType,
+    aggregate: Boolean(format.aggregate),
+    description: format.description || '订阅引擎原样输出',
+  }));
+}
+
+/** 聚合的公开路径（不改既有公开路由格式）。 */
+export function legacyAggregatePath(aggregate) {
+  if (aggregate?.kind === 'profile') return `/profile/${aggregate?.slug || ''}.yaml`;
+  if (aggregate?.kind === 'rules') {
+    const ruleType = normalizeRuleType(aggregate?.config?.ruleType);
+    if (ruleType === 'replace') return `/rules/replacerule/${aggregate.slug}.json`;
+    if (ruleType === 'toc') return `/rules/tocrule/${aggregate.slug}.json`;
+    return `/rules/proxy/${aggregate.slug}.list`;
+  }
+  if (aggregate?.kind === 'tvbox') return `/tvbox/${aggregate.slug}.json`;
+  if (aggregate?.kind === 'book_source') return `/booksource/${aggregate.slug}.json`;
+  if (aggregate?.kind === 'ai') return `/cc/${aggregate.slug}`;
+  if (aggregate?.kind === 'file') {
+    if (aggregate.config?.format === 'opml') return `/opml/${aggregate.slug}.xml`;
+    if (aggregate.config?.format === 'raw') return `/raw/${aggregate.slug}.txt`;
+    return '';
+  }
+  return `/sub/${aggregate?.slug || ''}`;
+}
+
+function withToken(path, token) {
+  if (!token) return path;
+  const separator = path.includes('?') ? '&' : '?';
+  return `${path}${separator}token=${encodeURIComponent(token)}`;
+}
+
+function readOptions(input, kind) {
+  const keys = ['includeUnsupportedProxy', 'prettyYaml', 'noFlow'];
+  const providedFormat = input?.format;
+  const hasOptions = keys.some((key) => input?.[key] !== undefined);
+  if (kind !== 'substore' && (providedFormat !== undefined || hasOptions)) {
+    throw new HttpError(422, '只有订阅聚合支持格式选项', {
+      code: 'validation_failed',
+      fieldErrors: [{ path: 'body.format', message: '只有订阅聚合支持格式选项' }],
+    });
+  }
+  const options = {};
+  for (const key of keys) {
+    const value = input?.[key];
+    if (value === undefined) {
+      options[key] = false;
+      continue;
+    }
+    if (typeof value !== 'boolean') {
+      throw new HttpError(422, '订阅格式选项必须是布尔值', {
+        code: 'validation_failed',
+        fieldErrors: [{ path: `body.${key}`, message: '只接受 true 或 false' }],
+      });
+    }
+    options[key] = value;
+  }
+  let format = resolveAggregateFormat(providedFormat === undefined ? 'mihomo' : providedFormat);
+  if (!format) {
+    throw new HttpError(422, '不支持的订阅格式', {
+      code: 'validation_failed',
+      fieldErrors: [{ path: 'body.format', message: '不支持的订阅格式' }],
+    });
+  }
+  if (kind === 'substore' && providedFormat === undefined)
+    format = resolveAggregateFormat('mihomo');
+  return { format, options };
+}
+
+function subscriptionPath(aggregate, format, options) {
+  const slug = String(aggregate.slug || '');
+  const query = [];
+  if (format.id === 'mihomo') {
+    for (const key of ['includeUnsupportedProxy', 'prettyYaml', 'noFlow']) {
+      if (options[key]) query.push(`${key}=true`);
+    }
+    const path = `/sub/${slug}`;
+    return query.length ? `${path}?${query.join('&')}` : path;
+  }
+  query.push(`target=${encodeURIComponent(format.id)}`);
+  for (const key of ['includeUnsupportedProxy', 'prettyYaml', 'noFlow']) {
+    if (options[key]) query.push(`${key}=true`);
+  }
+  return `/sub/${slug}?${query.join('&')}`;
+}
+
+/**
+ * 生成完整公开链接。profile/ai 缺 token → 409 access_token_required；
+ * file 配置损坏 → 409 aggregate_not_publishable。只读，不修改 revision。
+ */
+export function buildAggregateLink({ baseUrl = '', aggregate, input = {} } = {}) {
+  if (!aggregate) throw new HttpError(404, '聚合配置不存在', { code: 'not_found' });
+  const kind = aggregate.kind;
+  const token = String(aggregate.accessToken || '');
+  if ((kind === 'profile' || kind === 'ai') && !token) {
+    throw new HttpError(409, '该聚合缺少访问密钥，请先设置 accessToken', {
+      code: 'access_token_required',
+    });
+  }
+
+  if (kind === 'substore') {
+    const { format, options } = readOptions(input, kind);
+    const publicPath = subscriptionPath(aggregate, format, options);
+    return {
+      url: withToken(`${baseUrl}${publicPath}`, token),
+      publicPath,
+      kind,
+      format: { id: format.id, label: format.label },
+      hasAccessToken: Boolean(token),
+    };
+  }
+
+  readOptions(input, kind);
+  const publicPath = legacyAggregatePath(aggregate);
+  if (!publicPath) {
+    throw new HttpError(409, '该聚合配置不完整，无法发布', {
+      code: 'aggregate_not_publishable',
+    });
+  }
+  return {
+    url: withToken(`${baseUrl}${publicPath}`, token),
+    publicPath,
+    kind,
+    hasAccessToken: Boolean(token),
+  };
+}
+
+/** 下载文件名：只保留安全字符，回退 `profile`。 */
+export function safeDownloadName(slug) {
+  const safe = String(slug || '')
+    .replace(/[^A-Za-z0-9._-]/g, '')
+    .slice(0, 56);
+  return safe || 'profile';
+}

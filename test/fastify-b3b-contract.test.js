@@ -1,0 +1,216 @@
+/*
+ * B3b-AC-10 通用契约：77 操作/58 B3b 路由、认证/CSRF/404/405/422/429、分页边界、
+ * no-store/requestId、限流集合、OpenAPI 产物一致。
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { API_ROUTES, API_SCHEMAS } from '../src/http/fastify/contracts/index.js';
+import { closeB3b, createB3bApp, json } from './helpers/b3b-app.js';
+import { seedAiResource } from './helpers/b3b-seed.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const B3B_PREFIXES = [
+  '/api/v1/resources',
+  '/api/v1/rule-formats',
+  '/api/v1/aggregates',
+  '/api/v1/subscriptions',
+  '/api/v1/notification-channels',
+  '/api/v1/notification-deliveries',
+];
+
+function isB3b(routePath) {
+  return B3B_PREFIXES.some((prefix) => routePath === prefix || routePath.startsWith(`${prefix}/`));
+}
+
+function paramPath(routePath) {
+  return routePath
+    .replace(/:id/g, '1')
+    .replace(/:versionId/g, '1')
+    .replace(/:keyId/g, '1')
+    .replace(/:vid/g, '1');
+}
+
+test('路由清单：77 操作、B3b 恰 58、全部受保护、无 csrf:false/HEAD/accessLog', async (t) => {
+  const ctx = await createB3bApp();
+  t.after(() => closeB3b(ctx));
+  const apiRoutes = ctx.app.routeManifest.filter((route) => /\/api\/v1\//.test(route.url));
+  const root = apiRoutes.filter((route) => route.url.startsWith('/api/v1/'));
+  const deck = apiRoutes.filter((route) => route.url.startsWith('/deck/api/v1/'));
+  assert.equal(root.length, 77);
+  assert.equal(deck.length, 77);
+  assert.equal(API_ROUTES.length, 77);
+  const b3bOps = API_ROUTES.filter((route) => isB3b(route.path));
+  assert.equal(b3bOps.length, 58);
+  assert.equal(
+    apiRoutes.some((route) => route.methods.includes('HEAD')),
+    false,
+  );
+  assert.equal(
+    apiRoutes.some((route) => route.config?.csrf === false),
+    false,
+  );
+  assert.equal(
+    apiRoutes.some((route) => route.config?.accessLog === true),
+    false,
+  );
+  for (const route of root) {
+    const meta = API_ROUTES.find(
+      (item) => item.path === route.url && route.methods.includes(item.method.toUpperCase()),
+    );
+    assert.ok(meta, `${route.methods} ${route.url} 不在契约 registry`);
+    assert.ok(route.schema, `${route.url} 缺少 schema`);
+  }
+  for (const name of [
+    'ResourceView',
+    'AggregateView',
+    'SubscriptionSummary',
+    'NotificationChannelView',
+  ]) {
+    assert.ok(API_SCHEMAS[name], name);
+  }
+});
+
+test('58 条 B3b 路由未登录一律 401，不触发引擎/投递/外呼', async (t) => {
+  const ctx = await createB3bApp();
+  t.after(() => closeB3b(ctx));
+  for (const route of API_ROUTES.filter((item) => isB3b(item.path))) {
+    const response = await ctx.app.inject({
+      method: route.method,
+      url: paramPath(route.path),
+      headers:
+        route.method === 'GET' || route.method === 'DELETE'
+          ? {}
+          : { 'content-type': 'application/json' },
+      payload: route.method === 'GET' || route.method === 'DELETE' ? undefined : '{}',
+    });
+    assert.equal(response.statusCode, 401, `${route.method} ${route.path} → ${response.payload}`);
+    assert.equal(json(response).error.code, 'unauthorized', `${route.method} ${route.path}`);
+  }
+});
+
+test('CSRF：跨站写 403、GET 放行；错误体带 requestId 与 no-store', async (t) => {
+  const ctx = await createB3bApp();
+  t.after(() => closeB3b(ctx));
+  const csrf = await ctx.request('POST', '/api/v1/resources', {
+    body: { name: 'x', kind: 'rules', content: 'DOMAIN,a.test,PROXY' },
+    headers: { origin: 'https://evil.example.test', 'sec-fetch-site': 'cross-site' },
+  });
+  assert.equal(csrf.statusCode, 403);
+  assert.equal(json(csrf).error.code, 'csrf_origin_mismatch');
+  assert.equal(csrf.headers['cache-control'], 'no-store');
+  assert.equal(json(csrf).error.requestId, csrf.headers['x-request-id']);
+  const list = await ctx.request('GET', '/api/v1/resources');
+  assert.equal(list.statusCode, 200);
+  assert.equal(list.headers['cache-control'], 'no-store');
+  assert.ok(list.headers['x-request-id']);
+});
+
+test('分页/严格类型/未知参数：pageSize 0/201、未知 query、limit、布尔字符串均 422', async (t) => {
+  const ctx = await createB3bApp();
+  t.after(() => closeB3b(ctx));
+  for (const url of [
+    '/api/v1/resources?pageSize=0',
+    '/api/v1/resources?pageSize=201',
+    '/api/v1/resources?page=0',
+    '/api/v1/subscriptions?page=abc',
+  ]) {
+    const response = await ctx.request('GET', url);
+    assert.equal(response.statusCode, 422, `${url} → ${response.payload}`);
+    assert.equal(json(response).error.code, 'validation_failed');
+    assert.ok(Array.isArray(json(response).error.fieldErrors));
+  }
+  for (const url of ['/api/v1/notification-deliveries?limit=10', '/api/v1/resources?unknown=1']) {
+    const response = await ctx.request('GET', url);
+    assert.equal(response.statusCode, 422, `${url} → ${response.payload}`);
+    assert.equal(json(response).error.code, 'unknown_query_parameter');
+    assert.ok(json(response).error.details.parameter);
+  }
+  const empty = await ctx.request('GET', '/api/v1/notification-deliveries');
+  assert.deepEqual(json(empty).data, []);
+  assert.equal(json(empty).pagination.totalPages, 1);
+  assert.equal(json(empty).pagination.hasMore, false);
+});
+
+test('严格 body 布尔/未知字段 422；空集合 totalPages=1；删除 204 无 body', async (t) => {
+  const ctx = await createB3bApp();
+  t.after(() => closeB3b(ctx));
+  const badBool = await ctx.request('POST', '/api/v1/notification-channels', {
+    body: { name: 'x', type: 'webhook', enabled: 'true', url: 'https://h.example.test/x' },
+  });
+  assert.equal(badBool.statusCode, 422, badBool.payload);
+  const unknown = await ctx.request('POST', '/api/v1/resources', {
+    body: { name: 'x', kind: 'rules', content: 'DOMAIN,a.test,PROXY', surprise: 1 },
+  });
+  assert.equal(unknown.statusCode, 422, unknown.payload);
+  const deletion = await ctx.request('DELETE', '/api/v1/resources/1');
+  assert.equal(deletion.statusCode, 404, deletion.payload);
+  assert.equal(deletion.headers['cache-control'], 'no-store');
+});
+
+test('限流集合恰为 01 登记路由；429 带整数 Retry-After 且只在头', async (t) => {
+  const expected = new Set([
+    'POST /api/v1/resources/import',
+    'POST /api/v1/resources/:id/actions/sync',
+    'POST /api/v1/resources/:id/secrets/ai-key/reveal',
+    'POST /api/v1/resources/:id/ai-upstream-keys/:keyId/actions/test',
+    'POST /api/v1/resources/:id/tvbox-templates/preview',
+    'POST /api/v1/aggregates/preview',
+    'POST /api/v1/aggregates/:id/links',
+    'POST /api/v1/aggregates/:id/actions/prepare-links',
+    'POST /api/v1/subscriptions/preview',
+    'POST /api/v1/subscriptions/:id/actions/create-link',
+    'POST /api/v1/notification-channels/actions/test',
+    'POST /api/v1/notification-channels/:id/actions/test',
+    // B3a 既有受限路由（同一 manifest）
+    'POST /api/v1/settings/ai/test',
+    'PUT /api/v1/settings/password',
+  ]);
+  let now = 1_000_000;
+  const ctx = await createB3bApp({ rateLimitNow: () => now });
+  t.after(() => closeB3b(ctx));
+  const actual = new Set();
+  for (const route of ctx.app.routeManifest) {
+    if (!route.url.startsWith('/api/v1/') || !route.config?.rateLimit) continue;
+    actual.add(`${route.methods[0]} ${route.url}`);
+  }
+  assert.deepEqual([...actual].sort(), [...expected].sort());
+  const resourceId = seedAiResource(ctx.db);
+  const pathname = `/api/v1/resources/${resourceId}/secrets/ai-key/reveal`;
+  for (let index = 0; index < 10; index += 1) {
+    const allowed = await ctx.request('POST', pathname);
+    assert.equal(allowed.statusCode, 200, allowed.payload);
+  }
+  const limited = await ctx.request('POST', pathname);
+  assert.equal(limited.statusCode, 429);
+  assert.equal(json(limited).error.code, 'rate_limited');
+  assert.match(String(limited.headers['retry-after']), /^[0-9]+$/);
+  assert.equal(Object.hasOwn(json(limited).error, 'retryAfter'), false);
+  now += 60_000;
+  const recovered = await ctx.request('POST', pathname);
+  assert.equal(recovered.statusCode, 200, recovered.payload);
+});
+
+test('OpenAPI committed 产物：61 路径/77 操作、无 /deck、类型含新 schema', () => {
+  const doc = JSON.parse(fs.readFileSync(path.join(ROOT, 'contracts/openapi.json'), 'utf8'));
+  assert.match(doc.openapi, /^3\.1/);
+  const operations = Object.values(doc.paths).reduce(
+    (sum, item) => sum + Object.keys(item).length,
+    0,
+  );
+  assert.equal(Object.keys(doc.paths).length, 61);
+  assert.equal(operations, 77);
+  assert.equal(
+    Object.keys(doc.paths).some((item) => item.startsWith('/deck')),
+    false,
+  );
+  const types = fs.readFileSync(path.join(ROOT, 'web/src/lib/contracts/generated.ts'), 'utf8');
+  for (const name of Object.keys(API_SCHEMAS)) {
+    assert.ok(
+      types.includes(`export interface ${name} `) || types.includes(`export type ${name} `),
+      `generated.ts 缺少 ${name}`,
+    );
+  }
+});

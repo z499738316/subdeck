@@ -1,6 +1,6 @@
 /*
- * B3a-AC-07：契约产物与路由集合。OpenAPI 两次生成一致、committed 生成物一致、
- * 19 条操作、公开集合 8、无 csrf:false、旧路径 404、405+Allow、响应 schema 严格。
+ * B3a-AC-07 + B3b-AC-10：契约产物与路由集合。OpenAPI 两次生成一致、committed 生成物一致、
+ * 77 条操作（B3a 19 + B3b 58）、公开集合 8、无 csrf:false、旧路径 404、405+Allow、响应 schema 严格。
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -33,6 +33,52 @@ const OLD_PATHS = [
   '/api/logs/access',
   '/api/logs/audit',
   '/api/stats/traffic',
+  // B3b 旧 resources 路径
+  '/api/resources',
+  '/api/resources/validation',
+  '/api/resources/import',
+  '/api/rule-formats/preview',
+  '/api/resources/1',
+  '/api/resources/1/duplicate',
+  '/api/resources/1/availability',
+  '/api/resources/1/sync',
+  '/api/resources/1/versions',
+  '/api/resources/1/versions/diff',
+  '/api/resources/1/versions/1/restore',
+  '/api/resources/1/ai-key',
+  '/api/resources/1/ai-budget',
+  '/api/resources/1/ai-upstream-keys',
+  '/api/resources/1/ai-upstream-keys/1',
+  '/api/resources/1/ai-upstream-keys/order',
+  '/api/resources/1/ai-upstream-keys/1/test',
+  '/api/resources/1/tvbox-templates',
+  '/api/resources/1/tvbox-templates/preview',
+  // B3b 旧 aggregates 路径
+  '/api/aggregates',
+  '/api/aggregates/preview',
+  '/api/aggregates/1',
+  '/api/aggregates/1/profile/preview',
+  '/api/aggregates/1/profile/download',
+  '/api/aggregates/1/profile/versions',
+  '/api/aggregates/1/profile/versions/diff',
+  '/api/aggregates/1/profile/versions/1/restore',
+  '/api/aggregates/1/ai-budget',
+  '/api/aggregates/1/enabled',
+  '/api/aggregates/1/content-cache',
+  // B3b 旧 subscriptions 路径（名称不再参与路由）
+  '/api/substore/overview',
+  '/api/substore/subscriptions',
+  '/api/substore/subscriptions/preview',
+  '/api/substore/subscriptions/alpha',
+  '/api/substore/subscriptions/alpha/link',
+  '/api/substore/subscriptions/alpha/enabled',
+  // B3b 旧 notifications 路径
+  '/api/notification-channels',
+  '/api/notification-channels/test',
+  '/api/notification-channels/1',
+  '/api/notification-channels/1/test',
+  '/api/notification-channels/1/enabled',
+  '/api/notification-deliveries',
 ];
 
 function sha256(text) {
@@ -91,7 +137,7 @@ test('生成器两次逐字节一致且与 committed 生成物一致', () => {
       (sum, item) => sum + Object.keys(item).length,
       0,
     );
-    assert.equal(operations, 19);
+    assert.equal(operations, 77);
     assert.equal(doc.servers, undefined);
     assert.equal(
       Object.keys(doc.paths).some((item) => item.startsWith('/deck')),
@@ -102,15 +148,15 @@ test('生成器两次逐字节一致且与 committed 生成物一致', () => {
   }
 });
 
-test('路由集合：19×2、公开 8、无 csrf:false、响应 schema 严格', async (t) => {
+test('路由集合：77×2、公开 8、无 csrf:false、响应 schema 严格', async (t) => {
   const context = await createB3aApp();
   t.after(() => closeB3a(context));
   const { app } = context;
   const apiRoutes = app.routeManifest.filter((route) => /\/api\/v1\//.test(route.url));
   const root = apiRoutes.filter((route) => route.url.startsWith('/api/v1/'));
   const deck = apiRoutes.filter((route) => route.url.startsWith('/deck/api/v1/'));
-  assert.equal(root.length, 19);
-  assert.equal(deck.length, 19);
+  assert.equal(root.length, 77);
+  assert.equal(deck.length, 77);
 
   const publicRoutes = apiRoutes.filter((route) => route.config?.auth === false);
   assert.equal(publicRoutes.length, 8);
@@ -143,7 +189,30 @@ test('路由集合：19×2、公开 8、无 csrf:false、响应 schema 严格', 
   for (const name of ['SettingsResponse', 'AccessLogsResponse', 'TrafficResponse']) {
     assert.ok(API_SCHEMAS[name], name);
   }
+  for (const name of [
+    'ResourceView',
+    'AggregateView',
+    'SubscriptionSummary',
+    'NotificationChannelView',
+  ]) {
+    assert.ok(API_SCHEMAS[name], name);
+  }
 });
+
+async function assertMethodNotAllowed(app, cookie) {
+  const cases = [
+    ['PUT', '/api/v1/resources/1/ai-budget', 'GET'],
+    ['PATCH', '/api/v1/aggregates/1/enabled', 'PUT'],
+    ['PATCH', `/api/v1/subscriptions/${'sub_' + 'a'.repeat(43)}/enabled`, 'PUT'],
+    ['PATCH', '/api/v1/notification-channels/1/enabled', 'PUT'],
+    ['GET', '/api/v1/subscriptions/preview', 'POST'],
+  ];
+  for (const [method, url, allow] of cases) {
+    const response = await app.inject({ method, url, headers: { cookie } });
+    assert.equal(response.statusCode, 405, `${method} ${url}`);
+    assert.equal(response.headers.allow, allow, `${method} ${url}`);
+  }
+}
 
 test('旧路径 404、HEAD/OPTIONS 405+Allow、根/deck 同输入同状态', async (t) => {
   const context = await createB3aApp();
@@ -167,6 +236,7 @@ test('旧路径 404、HEAD/OPTIONS 405+Allow、根/deck 同输入同状态', asy
   const headMe = await app.inject({ method: 'HEAD', url: '/api/v1/auth/me' });
   assert.equal(headMe.statusCode, 405);
   assert.equal(headMe.headers.allow, 'GET');
+  await assertMethodNotAllowed(app, cookie);
 
   const rootMe = await app.inject({ method: 'GET', url: '/api/v1/auth/me', headers: { cookie } });
   const deckMe = await app.inject({

@@ -1,0 +1,286 @@
+/* B3b resources 导入/同步/规则格式预览（复用纯解析；外呼可注入 fetch）。 */
+import { HttpError } from '../../../infra/errors.js';
+import {
+  RULE_FORMAT_ADGUARD,
+  RULE_FORMAT_INFO,
+  RULE_FORMAT_MIHOMO_YAML,
+  RULE_FORMAT_SING_BOX,
+  convertRuleSources,
+  normalizeRuleFormat,
+  normalizeStrategy,
+  parseRuleSource,
+} from '../../rule-formats/service.js';
+import { importResourceFromUrl } from './import.js';
+import {
+  findAggregateRowForPreview,
+  findResourceRow,
+  listRuleRowsByIds,
+  parseJsonColumn,
+} from './repository.js';
+import { applySyncRow } from './write.js';
+import { aiView } from './view.js';
+import { enabledKeyCount } from './ai.js';
+
+export const IMPORT_KINDS = ['rules', 'tvbox_json', 'legado_book_source', 'opml', 'raw'];
+// 01 §6.1：资源/导入最终内容上限 4 MiB（UTF-8）。拉取阶段只多读 1 字节，
+// 用于把“源内容超限”判为 422，而不是让 fetch 层先抛 502。
+export const CONTENT_MAX_BYTES = 4 * 1024 * 1024;
+export const FETCH_MAX_BYTES = CONTENT_MAX_BYTES + 1;
+
+function importError(message, status = 422) {
+  return new HttpError(status, message, { code: 'validation_failed' });
+}
+
+function contentTooLarge() {
+  return new HttpError(422, '请求参数校验未通过', {
+    code: 'validation_failed',
+    fieldErrors: [{ path: 'body.url', message: '内容不能超过 4 MB' }],
+  });
+}
+
+function contentBytes(value) {
+  return Buffer.byteLength(String(value ?? ''), 'utf8');
+}
+
+/** 转换（TVBox Base64/pretty、规则 YAML、书源 JSON）后的最终内容复检。 */
+function assertConvertedContentLimit(result) {
+  if (contentBytes(result?.content) > CONTENT_MAX_BYTES) throw contentTooLarge();
+  return result;
+}
+
+function mapFetchError(err) {
+  if (!(err instanceof HttpError)) return err;
+  if (err.status === 504) return err;
+  // fetch 层按 maxBytes=4 MiB+1 读取；content-length 已超限时会在读取前抛 502，
+  // 统一收敛为 01 要求的 422（导入内容超限）。
+  if (err.status === 502 && /源内容超过/.test(String(err.message))) return contentTooLarge();
+  if (err.status === 502 && /超时/.test(String(err.message))) {
+    return new HttpError(504, '上游服务超时', { code: 'timeout' });
+  }
+  return err;
+}
+
+export function auditImportDetail(result) {
+  let host;
+  try {
+    host = new URL(result.finalUrl).hostname.toLowerCase();
+  } catch {
+    host = '';
+  }
+  return { host, kind: result.kind, bytes: Number(result.bytes) || 0 };
+}
+
+export async function importPreview(
+  { url, kind, ruleType },
+  { fetchImpl = globalThis.fetch } = {},
+) {
+  const sourceUrl = String(url ?? '').trim();
+  if (!sourceUrl) throw importError('请填写第三方链接');
+  const resourceKind = String(kind ?? '');
+  if (!IMPORT_KINDS.includes(resourceKind)) {
+    throw importError('导入只支持规则/TVBox/书源/OPML/通用文件');
+  }
+  if (resourceKind === 'rules' && ruleType !== undefined && ruleType !== 'proxy') {
+    const accepted = ['proxy', 'replace', 'toc'];
+    if (!accepted.includes(String(ruleType))) throw importError('未知的规则子类型');
+  }
+  let result;
+  try {
+    result = await importResourceFromUrl({
+      url: sourceUrl,
+      kind: resourceKind,
+      ruleType,
+      fetchImpl,
+      maxBytes: FETCH_MAX_BYTES,
+    });
+  } catch (err) {
+    throw mapFetchError(err);
+  }
+  if (Number(result.bytes) > CONTENT_MAX_BYTES) throw contentTooLarge();
+  return assertConvertedContentLimit(result);
+}
+
+export async function syncResource(
+  db,
+  row,
+  expectedRevision,
+  { fetchImpl = globalThis.fetch, clock = Date.now } = {},
+) {
+  const sourceUrl = String(row.source_url || '').trim();
+  if (!sourceUrl) {
+    throw new HttpError(409, '该资源没有配置来源链接', { code: 'resource_no_source' });
+  }
+  let result;
+  try {
+    result = await importResourceFromUrl({
+      url: sourceUrl,
+      kind: row.kind,
+      ruleType: row.kind === 'rules' ? row.rule_type : '',
+      fetchImpl,
+      maxBytes: FETCH_MAX_BYTES,
+    });
+  } catch (err) {
+    throw mapFetchError(err);
+  }
+  if (Number(result.bytes) > CONTENT_MAX_BYTES) throw contentTooLarge();
+  assertConvertedContentLimit(result);
+  const changed = String(result.content) !== String(row.content ?? '');
+  const nowIso = new Date(clock()).toISOString();
+  if (changed && !applySyncRow(db, row.id, expectedRevision, result.content, nowIso)) {
+    return { changed: true, conflict: true };
+  }
+  return { changed, warnings: Array.isArray(result.warnings) ? result.warnings : [] };
+}
+
+function requireFormat(value) {
+  const format = normalizeRuleFormat(value);
+  if (!format) {
+    throw new HttpError(422, '请求参数校验未通过', {
+      code: 'validation_failed',
+      fieldErrors: [{ path: 'query.format', message: '不支持的规则输出格式' }],
+    });
+  }
+  return format;
+}
+
+function depsFor(record, format, strategy) {
+  return {
+    format,
+    strategy,
+    newFormat: format === RULE_FORMAT_SING_BOX || format === RULE_FORMAT_ADGUARD,
+  };
+}
+
+function resourcePreview(db, resourceId, format, strategy) {
+  const row = findResourceRow(db, resourceId);
+  if (!row) throw new HttpError(404, '资源不存在', { code: 'not_found' });
+  if (row.kind !== 'rules' || (row.rule_type || 'proxy') !== 'proxy') {
+    throw importError('该资源不是代理规则');
+  }
+  const { newFormat } = depsFor(row, format, strategy);
+  if (!newFormat) {
+    const parsed = parseRuleSource(row.content, { behavior: row.behavior });
+    const body =
+      format === RULE_FORMAT_MIHOMO_YAML ? toYamlPayload(row.content) : normalizeText(row.content);
+    return {
+      format,
+      contentType: RULE_FORMAT_INFO[format].contentType,
+      content: body,
+      stats: {
+        format,
+        converted: parsed.rules.length,
+        skipped: parsed.skipped.length,
+        total: parsed.rules.length + parsed.skipped.length,
+      },
+      skipped: parsed.skipped,
+      lastModified: row.updated_at,
+    };
+  }
+  const converted = convertRuleSources([{ content: row.content, behavior: row.behavior }], {
+    format,
+    strategy,
+  });
+  return {
+    format,
+    contentType: converted.contentType,
+    content: converted.body,
+    stats: converted.stats,
+    skipped: converted.skipped,
+    lastModified: row.updated_at,
+  };
+}
+
+function normalizeText(content) {
+  const text = String(content ?? '').replace(/\r\n?/g, '\n');
+  if (!text) return '';
+  return text.endsWith('\n') ? text : `${text}\n`;
+}
+
+function toYamlPayload(content) {
+  const rules = String(content || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(
+      (line) => line && !line.startsWith('#') && !line.startsWith('//') && !line.startsWith(';'),
+    );
+  return `payload:\n${rules.map((line) => `  - ${JSON.stringify(line)}`).join('\n')}${rules.length ? '\n' : ''}`;
+}
+
+function collectAggregateSources(db, aggregate) {
+  const ids = parseJsonColumn(aggregate.rule_ids, []);
+  return listRuleRowsByIds(db, ids).filter(
+    (row) => row.kind === 'rules' && (row.rule_type || 'proxy') === 'proxy',
+  );
+}
+
+function aggregatePreview(db, aggregateId, format, strategy) {
+  const aggregate = findAggregateRowForPreview(db, aggregateId);
+  if (!aggregate) throw new HttpError(404, '聚合不存在', { code: 'not_found' });
+  const config = parseJsonColumn(aggregate.config, {});
+  if (aggregate.kind !== 'rules' || (config.ruleType || 'proxy') !== 'proxy') {
+    throw importError('该聚合不是代理规则聚合');
+  }
+  const rows = collectAggregateSources(db, aggregate);
+  const sources = rows.map((row) => ({
+    content: row.content,
+    behavior: row.behavior || 'classical',
+  }));
+  const lastModified = rows.reduce(
+    (latest, row) => (String(row.updated_at) > latest ? String(row.updated_at) : latest),
+    String(aggregate.updated_at || ''),
+  );
+  const { newFormat } = depsFor(aggregate, format, strategy);
+  if (!newFormat) {
+    const combined = normalizeText(rows.map((row) => row.content).join('\n'));
+    let total = 0;
+    for (const row of rows) {
+      const parsed = parseRuleSource(row.content, { behavior: row.behavior });
+      total += parsed.rules.length + parsed.skipped.length;
+    }
+    return {
+      format,
+      contentType: RULE_FORMAT_INFO[format].contentType,
+      content: format === RULE_FORMAT_MIHOMO_YAML ? toYamlPayload(combined) : combined,
+      stats: { format, converted: total, skipped: 0, total },
+      skipped: [],
+      lastModified,
+    };
+  }
+  const converted = convertRuleSources(sources, { format, strategy });
+  return {
+    format,
+    contentType: converted.contentType,
+    content: converted.body,
+    stats: converted.stats,
+    skipped: converted.skipped,
+    lastModified,
+  };
+}
+
+export function previewRuleFormat(db, query = {}) {
+  const format = requireFormat(query.format);
+  const resourceId = String(query.resourceId ?? '').trim();
+  const aggregateId = String(query.aggregateId ?? '').trim();
+  if (Boolean(resourceId) === Boolean(aggregateId)) {
+    throw new HttpError(422, '请求参数校验未通过', {
+      code: 'validation_failed',
+      fieldErrors: [
+        {
+          path: 'query.resourceId',
+          message: 'resourceId 与 aggregateId 必须且只能提供一个',
+        },
+      ],
+    });
+  }
+  const strategy = normalizeStrategy(query.strategy);
+  if (resourceId) {
+    if (!/^\d+$/.test(resourceId)) throw importError('资源 ID 不合法');
+    return resourcePreview(db, Number(resourceId), format, strategy);
+  }
+  if (!/^\d+$/.test(aggregateId)) throw importError('聚合 ID 不合法');
+  return aggregatePreview(db, Number(aggregateId), format, strategy);
+}
+
+export function resourceAiForTest(db, row) {
+  return aiView(row, { hasKey: enabledKeyCount(db, row.id) > 0 });
+}

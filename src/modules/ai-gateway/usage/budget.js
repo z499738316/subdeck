@@ -367,6 +367,21 @@ export function budgetHttpError(block) {
   });
 }
 
+/**
+ * 非对话聚合预算前置检查：ASR 需要在读取 25MB body 之前就拒绝。
+ * 从 constants.js 移入本文件，避免纯测试/常量路径经预算带入通知/DB 依赖。
+ */
+export function assertNonChatAggregateBudget(aggregate) {
+  const block = checkBudgetScope({
+    scopeType: 'aggregate',
+    scopeId: aggregate?.id || 0,
+    name: aggregate?.name || '',
+    budget: aggregate?.config?.budget,
+    tokenBudget: tokenBudgetAppliesToAggregate(aggregate),
+  });
+  if (block) throw budgetHttpError(block);
+}
+
 /** 供测试使用：解析存储文本，避免测试重复实现 JSON 解析。 */
 export function readBudgetText(text) {
   return parseAiBudget(text);

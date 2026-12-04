@@ -1,5 +1,5 @@
 /* 整包配置输入的基础解析：名称长度/禁用字符、布尔、端口、测试地址与各类条目。 */
-import { normalizeInterval } from '../../../resources.js';
+import { normalizeInterval } from '../interval.js';
 import { PROFILE_BUILTIN_POLICIES, PROFILE_DEFAULT_TEST_URL } from '../constants.js';
 
 export function textLength(value) {

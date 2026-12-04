@@ -1,14 +1,8 @@
 import { AI_TTS_PROVIDERS } from '../../shared/ai/protocol/index.js';
-import {
-  budgetHttpError,
-  checkBudgetScope,
-  tokenBudgetAppliesToAggregate,
-} from './usage/budget.js';
 
 const UPSTREAM_TIMEOUT_MS = 60_000;
 // 与管理端“测试连接”共用同一个上游超时；思考模型冷启动可能超过 20 秒，
 // 过短的超时会把真实可用但较慢的上游误判为失败。
-const TEST_TIMEOUT_MS = 60_000;
 const MAX_UPSTREAM_BYTES = 32 * 1024 * 1024;
 const ERROR_BODY_LIMIT = 64 * 1024;
 const MAX_ANTHROPIC_TOKENS = 200_000;
@@ -55,10 +49,12 @@ export const MAX_VIDEO_SECONDS = 3600;
 export const TTS_PROVIDERS = AI_TTS_PROVIDERS;
 export const TTS_MAX_INPUT_CODEPOINTS = 300;
 export const TTS_MAX_AUDIO_BYTES = 32 * 1024 * 1024;
-/** 管理员 TTS 连接测试/试听固定短句（恰好 20 个 Unicode 码点，不支持自定义文本）。 */
-export const TTS_TEST_AUDIO_TEXT = '你好，这是 Subdeck TTS 试听';
-/** 试听音频随管理员测试响应返回的上限；只在管理端生效，公开 /cc 仍按 32MB。 */
-export const TTS_TEST_AUDIO_MAX_BYTES = 2 * 1024 * 1024;
+/** 管理员 TTS 连接测试/试听固定短句与音频上限见 test-constants.js（独立文件避免测试路径携带预算/通知依赖）。 */
+export {
+  TEST_TIMEOUT_MS,
+  TTS_TEST_AUDIO_MAX_BYTES,
+  TTS_TEST_AUDIO_TEXT,
+} from './test-constants.js';
 export const TTS_MAX_RESPONSE_BYTES = 48 * 1024 * 1024;
 export const TTS_MAX_LINE_BYTES = 8 * 1024 * 1024;
 export const TTS_DEFAULT_SAMPLE_RATE = 24000;
@@ -120,21 +116,6 @@ const AI_CORS_HEADERS = {
   'Access-Control-Max-Age': '86400',
 };
 
-/**
- * 非对话聚合预算前置检查：ASR 需要在读取 25MB body 之前就拒绝。
- * 与 requestNonChatWithFailover 的聚合预算语义完全一致。
- */
-export function assertNonChatAggregateBudget(aggregate) {
-  const block = checkBudgetScope({
-    scopeType: 'aggregate',
-    scopeId: aggregate?.id || 0,
-    name: aggregate?.name || '',
-    budget: aggregate?.config?.budget,
-    tokenBudget: tokenBudgetAppliesToAggregate(aggregate),
-  });
-  if (block) throw budgetHttpError(block);
-}
-
 export {
   AI_CORS_HEADERS,
   COUNT_TOKENS_NEGATIVE_TTL_MS,
@@ -145,7 +126,6 @@ export {
   MAX_ANTHROPIC_TOKENS,
   MAX_UPSTREAM_BYTES,
   NONCHAT_TIMEOUTS,
-  TEST_TIMEOUT_MS,
   TTS_CONTROL_RE,
   TTS_FORMAT_CONTENT_TYPES,
   TTS_FORMATS_BY_PROVIDER,

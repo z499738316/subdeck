@@ -1,0 +1,229 @@
+/* B3b resources AI 路由：reveal / 预算 / 上游密钥 / 单密钥测试（顶层 handler）。 */
+import { API_SCHEMAS } from '../contracts/index.js';
+import { SCHEMAS } from '../contracts/resources-contracts.js';
+import {
+  adminUsername,
+  paramsId,
+  paramsKeyId,
+  sendCreated,
+  sendData,
+  sendNoContent,
+  writeAudit,
+} from './resources-route-utils.js';
+
+const ID = { type: 'string', pattern: '^[1-9][0-9]{0,11}$' };
+const ID_PARAMS = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['id'],
+  properties: { id: ID },
+};
+const KEY_PARAMS = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['id', 'keyId'],
+  properties: { id: ID, keyId: ID },
+};
+const EMPTY = API_SCHEMAS.EmptyQuery;
+const EMPTY_BODY = API_SCHEMAS.EmptyBody;
+const S = SCHEMAS;
+const RATE_REVEAL = { max: 10, windowMs: 60_000, key: 'ip' };
+const RATE_KEY_TEST = { max: 10, windowMs: 60_000, key: 'ip' };
+
+async function auditResource(context, request, action, current, detail) {
+  writeAudit(
+    context,
+    request,
+    action,
+    {
+      targetType: 'resource',
+      targetId: current.view.id,
+      targetName: current.view.name,
+      detail,
+    },
+    await adminUsername(context),
+  );
+}
+
+async function handleReveal(context, request, reply) {
+  const service = context.b3b.resources;
+  const current = service.get(paramsId(request));
+  let result;
+  try {
+    result = service.revealKey(paramsId(request));
+  } catch (err) {
+    await auditResource(context, request, 'ai.key_reveal', current);
+    throw err;
+  }
+  await auditResource(context, request, 'ai.key_reveal', current);
+  return sendData(reply, result);
+}
+
+function handleBudget(context, request, reply) {
+  return sendData(reply, context.b3b.resources.budget(paramsId(request)));
+}
+
+function handleListKeys(context, request, reply) {
+  return sendData(reply, context.b3b.resources.listKeys(paramsId(request)));
+}
+
+async function handleCreateKey(context, request, reply) {
+  const service = context.b3b.resources;
+  const key = service.createKey(paramsId(request), request.body || {});
+  const current = service.get(paramsId(request));
+  await auditResource(context, request, 'resource.ai_upstream_key_create', current, {
+    keyName: key.name,
+    enabled: key.enabled,
+  });
+  return sendCreated(
+    reply,
+    request,
+    `/api/v1/resources/${paramsId(request)}/ai-upstream-keys/${key.id}`,
+    { key },
+  );
+}
+
+async function handleOrderKeys(context, request, reply) {
+  const service = context.b3b.resources;
+  const result = service.orderKeys(paramsId(request), request.body?.ids);
+  const current = service.get(paramsId(request));
+  await auditResource(context, request, 'resource.ai_upstream_keys_reorder', current, {
+    count: result.count || 0,
+  });
+  return sendData(reply, result);
+}
+
+async function handleUpdateKey(context, request, reply) {
+  const service = context.b3b.resources;
+  const key = service.updateKey(paramsId(request), paramsKeyId(request), request.body || {});
+  const current = service.get(paramsId(request));
+  await auditResource(context, request, 'resource.ai_upstream_key_update', current, {
+    keyId: key.id,
+    keyName: key.name,
+    enabled: key.enabled,
+    keyChanged: request.body?.key !== undefined,
+  });
+  return sendData(reply, { key });
+}
+
+async function handleDeleteKey(context, request, reply) {
+  const service = context.b3b.resources;
+  const key = service.deleteKey(paramsId(request), paramsKeyId(request));
+  const current = service.get(paramsId(request));
+  await auditResource(context, request, 'resource.ai_upstream_key_delete', current, {
+    keyId: key.id,
+    keyName: key.name,
+  });
+  return sendNoContent(reply);
+}
+
+async function handleTestKey(context, request, reply) {
+  const service = context.b3b.resources;
+  const current = service.get(paramsId(request));
+  const result = await service.testKey(paramsId(request), paramsKeyId(request), request.body || {});
+  await auditResource(context, request, 'resource.ai_upstream_key_test', current, {
+    keyId: paramsKeyId(request),
+    keyName: result.key?.name || '',
+    ok: result.ok,
+    status: result.status,
+    errorKind: result.errorKind,
+    durationMs: result.durationMs,
+  });
+  return sendData(reply, result);
+}
+
+const AI_ROUTES = [
+  {
+    method: 'post',
+    path: '/api/v1/resources/:id/secrets/ai-key/reveal',
+    config: { rateLimit: RATE_REVEAL },
+    schema: {
+      querystring: EMPTY,
+      params: ID_PARAMS,
+      body: EMPTY_BODY,
+      response: { 200: S.ResourceAiKeyRevealResponse },
+    },
+    handler: handleReveal,
+  },
+  {
+    method: 'get',
+    path: '/api/v1/resources/:id/ai-budget',
+    schema: {
+      querystring: EMPTY,
+      params: ID_PARAMS,
+      response: { 200: S.ResourceAiBudgetResponse },
+    },
+    handler: handleBudget,
+  },
+  {
+    method: 'get',
+    path: '/api/v1/resources/:id/ai-upstream-keys',
+    schema: {
+      querystring: EMPTY,
+      params: ID_PARAMS,
+      response: { 200: S.ResourceUpstreamKeyListResponse },
+    },
+    handler: handleListKeys,
+  },
+  {
+    method: 'post',
+    path: '/api/v1/resources/:id/ai-upstream-keys',
+    schema: {
+      querystring: EMPTY,
+      params: ID_PARAMS,
+      body: S.ResourceUpstreamKeyCreate,
+      response: { 201: S.ResourceUpstreamKeyResponse },
+    },
+    handler: handleCreateKey,
+  },
+  {
+    method: 'put',
+    path: '/api/v1/resources/:id/ai-upstream-keys/order',
+    schema: {
+      querystring: EMPTY,
+      params: ID_PARAMS,
+      body: S.ResourceUpstreamKeyOrder,
+      response: { 200: S.ResourceUpstreamKeyListResponse },
+    },
+    handler: handleOrderKeys,
+  },
+  {
+    method: 'put',
+    path: '/api/v1/resources/:id/ai-upstream-keys/:keyId',
+    schema: {
+      querystring: EMPTY,
+      params: KEY_PARAMS,
+      body: S.ResourceUpstreamKeyUpdate,
+      response: { 200: S.ResourceUpstreamKeyResponse },
+    },
+    handler: handleUpdateKey,
+  },
+  {
+    method: 'delete',
+    path: '/api/v1/resources/:id/ai-upstream-keys/:keyId',
+    schema: { querystring: EMPTY, params: KEY_PARAMS },
+    handler: handleDeleteKey,
+  },
+  {
+    method: 'post',
+    path: '/api/v1/resources/:id/ai-upstream-keys/:keyId/actions/test',
+    config: { rateLimit: RATE_KEY_TEST },
+    schema: {
+      querystring: EMPTY,
+      params: KEY_PARAMS,
+      body: S.ResourceUpstreamKeyTest,
+      response: { 200: S.ResourceUpstreamKeyTestResponse },
+    },
+    handler: handleTestKey,
+  },
+];
+
+export function registerResourceAiRoutes(app, context) {
+  for (const route of AI_ROUTES) {
+    app[route.method](
+      route.path,
+      { ...(route.config ? { config: route.config } : {}), schema: route.schema },
+      (request, reply) => route.handler(context, request, reply),
+    );
+  }
+}

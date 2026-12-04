@@ -6,7 +6,8 @@
  * Anthropic 风格；count_tokens 不计入 AI 报错通知。
  */
 import { HttpError } from '../../../errors.js';
-import { AI_CORS_HEADERS, MAX_ASR_BODY_BYTES, assertNonChatAggregateBudget } from '../constants.js';
+import { AI_CORS_HEADERS, MAX_ASR_BODY_BYTES } from '../constants.js';
+import { assertNonChatAggregateBudget } from '../usage/budget.js';
 import { sendAnthropicError, sendOpenAiError } from '../errors.js';
 import { handleChatCompletionsRequest } from '../handlers/chat.js';
 import { handleCountTokensRequest } from '../handlers/count-tokens.js';

@@ -1,6 +1,6 @@
 import { HttpError } from '../../../../errors.js';
 import { AiUpstreamError } from '../../errors.js';
-import { readResponseText } from '../../http.js';
+import { readResponseText } from '../../internal/http-primitives.js';
 import {
   NONCHAT_TIMEOUTS,
   TTS_MAX_AUDIO_BYTES,
