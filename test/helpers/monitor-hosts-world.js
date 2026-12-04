@@ -30,9 +30,15 @@ const CLEARED_ENV_KEYS = [
   'COOKIE_DOMAIN',
   'NODE_OPTIONS',
   'HOST_AGENT_ASSET_DIR',
+  'VM_URL',
+  'VM_ENABLED',
+  'VM_QUEUE_MAX',
 ];
 // 允许测试显式覆盖的进程关键变量之外的变量；DATA_DIR/端口/密钥等禁止覆盖。
-const PROTECTED_ENV_KEYS = CLEARED_ENV_KEYS.filter((key) => key !== 'HOST_AGENT_ASSET_DIR');
+const VM_ENV_KEYS = ['VM_URL', 'VM_ENABLED', 'VM_QUEUE_MAX'];
+const PROTECTED_ENV_KEYS = CLEARED_ENV_KEYS.filter(
+  (key) => key !== 'HOST_AGENT_ASSET_DIR' && !VM_ENV_KEYS.includes(key),
+);
 
 function freePort() {
   return new Promise((resolve, reject) => {

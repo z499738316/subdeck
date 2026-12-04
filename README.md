@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-03
+updated: 2026-12-04
 canonical_for: ["readme"]
 supersedes: []
 ---
@@ -10,7 +10,7 @@ supersedes: []
 
 Sub-Deck 是自托管的订阅聚合与 AI 聚合管理台：集中管理规则、TVBox 源、Legado 书源、代理订阅和 AI 模型，在聚合中创建固定公开地址；客户端按最新聚合地址接入 Nikki/mihomo、TVBox、Legado/阅读、Claude Code/CC Switch。
 
-当前版本：**2.9.2**（以 `package.json` 为准）
+当前版本：**2.10.0**（以 `package.json` 为准）
 
 - 单实例、单镜像、SQLite，后端零 npm 运行时依赖。
 - 前端 React 19 + Vite + Tailwind CSS v4，深色/浅色主题，390px 移动端可用。
@@ -31,7 +31,7 @@ docker run -d --name subdeck \
 
 打开 `http://127.0.0.1:8787`，用 `ADMIN_PASSWORD` 登录。首次启动会初始化数据库并生成 `data/secret.key`；`data/` 与 `substore-data/` 必须一起备份，丢失 `secret.key` 将无法解密已保存的密钥与配置。
 
-镜像内置 VictoriaMetrics（固定版本，仅容器内 `127.0.0.1:8428`，数据在 `data/victoriametrics/`），默认开启；不需要时设 `VM_ENABLED=0` 即可关闭并回到单进程行为，详见 [`docs/usage.md`](docs/usage.md)。
+镜像内置 VictoriaMetrics（固定版本，仅容器内 `127.0.0.1:8428`，数据在 `data/victoriametrics/`），默认开启；不需要时设 `VM_ENABLED=0` 即可关闭并回到单进程行为。2.10.0 起主机与服务长期指标在 SQLite 提交成功后异步写入 VM，主机卡/服务详情提供 1h/24h/7d/30d「历史」对话框；VM 关闭或不可用不影响现有页面。详见 [`docs/usage.md`](docs/usage.md)。
 
 ### 本地运行
 
@@ -58,6 +58,8 @@ npm run dev:web
 | `PROXY_SOCKET` | 无 | 反向代理 Unix socket（可选） |
 | `TRUST_PROXY` | 无 | 可信代理 IP/CIDR，用于取真实客户端 IP |
 | `VM_ENABLED` | `1` | 镜像内置 VictoriaMetrics 开关；`0` 关闭（仅 Docker 生效） |
+| `VM_URL` | `http://127.0.0.1:8428` | 指标写入/查询地址（Docker 默认注入；空值=禁用集成） |
+| `VM_QUEUE_MAX` | `2000` | VM 异步写入队列上限（行） |
 
 完整变量、反向代理、数据备份、密码找回与安全建议见 [`docs/usage.md`](docs/usage.md)。
 

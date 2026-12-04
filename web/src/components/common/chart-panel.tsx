@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { EmptyState } from './empty-state';
-import { ChartBody } from './chart-body';
+import { ChartBody, type ChartCurve, type ChartYDomain } from './chart-body';
 import { ChartDataTable } from './chart-data-table';
 import { cn } from '@/lib/utils';
 
@@ -24,6 +24,12 @@ export interface ChartPanelProps {
   className?: string;
   xKey?: string;
   testId?: string;
+  /** 仅 line；默认 monotone。 */
+  curve?: ChartCurve;
+  /** 百分比组固定 [0,100]；默认 auto。 */
+  yDomain?: ChartYDomain;
+  /** 有数据时把图表容器设为 role="img" 并提供文本替代。 */
+  chartAriaLabel?: string;
 }
 
 export function ChartPanel({
@@ -39,8 +45,12 @@ export function ChartPanel({
   className,
   xKey = 'label',
   testId,
+  curve,
+  yDomain,
+  chartAriaLabel,
 }: ChartPanelProps) {
   const chartData = data as Record<string, unknown>[];
+  const hasData = chartData.length > 0;
   // min-w-0：面板常作 grid/flex 子项，展开的数据表（min-w-[480px]）只能在自身 sd-scroll-x 里横滚，
   // 不能把面板和页面撑出横向溢出（S2-d，390 宽日志页）。
   return (
@@ -50,7 +60,7 @@ export function ChartPanel({
       data-testid={testId}
     >
       <ChartHeader title={title} summary={summary} range={range} />
-      {chartData.length === 0 ? (
+      {!hasData ? (
         <div data-testid="chart-empty">
           <EmptyState
             compact
@@ -64,8 +74,16 @@ export function ChartPanel({
             className={cn('sd-chart', !height && 'h-[300px] max-md:h-[220px]')}
             style={height ? { height } : undefined}
             data-testid={testId ? `${testId}-canvas` : undefined}
+            {...(chartAriaLabel ? { role: 'img', 'aria-label': chartAriaLabel } : {})}
           >
-            <ChartBody data={chartData} series={series} type={type} xKey={xKey} />
+            <ChartBody
+              data={chartData}
+              series={series}
+              type={type}
+              xKey={xKey}
+              curve={curve}
+              yDomain={yDomain}
+            />
           </div>
           {table ? <ChartDataTable data={chartData} series={series} xKey={xKey} /> : null}
         </>

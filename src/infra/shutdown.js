@@ -4,7 +4,12 @@ import { moduleLogger, errText } from './logger.js';
 import { logShutdownBanner } from './banners.js';
 
 const LOG_MODULE = 'shutdown';
-const SHUTDOWN_DEPENDENCY_NAMES = Object.freeze(['db', 'flushAccessLogs', 'stopMonitorScheduler']);
+const SHUTDOWN_DEPENDENCY_NAMES = Object.freeze([
+  'db',
+  'flushAccessLogs',
+  'stopMonitorScheduler',
+  'flushVmMetrics',
+]);
 
 // 关闭依赖由组装根 server.js 注入；缺失或类型不符时在注册信号前 fail-fast。
 function assertShutdownDeps(shutdown) {
@@ -14,6 +19,29 @@ function assertShutdownDeps(shutdown) {
   });
   if (missing.length) throw new Error(`关闭依赖未注入：${missing.join(', ')}`);
   return shutdown;
+}
+
+// 访问日志是异步批量落库的，关闭数据库前先把队列写掉。
+function closeDatabase({ db, flushAccessLogs, log }) {
+  try {
+    flushAccessLogs();
+  } catch (err) {
+    log.error('关闭前写入访问日志失败', { error: errText(err) });
+  }
+  try {
+    db.close();
+  } catch {
+    /* ignore */
+  }
+}
+
+// VM 指标最多尝试一次收尾 flush；不 await、不延长现有 5 秒关闭预算。
+function attemptVmFlush(flushVmMetrics) {
+  try {
+    void flushVmMetrics();
+  } catch {
+    /* 收尾失败不改变退出语义 */
+  }
 }
 
 /*
@@ -28,24 +56,14 @@ export function setupGracefulShutdown({
   shutdown,
   logger,
 }) {
-  const { db, flushAccessLogs, stopMonitorScheduler } = assertShutdownDeps(shutdown);
+  const { db, flushAccessLogs, stopMonitorScheduler, flushVmMetrics } =
+    assertShutdownDeps(shutdown);
   const log = moduleLogger(LOG_MODULE, logger);
   const handleShutdown = () => {
     logShutdownBanner();
     stopMonitorScheduler();
-    // 访问日志是异步批量落库的，关闭数据库前先把队列写掉。
-    const closeDb = () => {
-      try {
-        flushAccessLogs();
-      } catch (err) {
-        log.error('关闭前写入访问日志失败', { error: errText(err) });
-      }
-      try {
-        db.close();
-      } catch {
-        /* ignore */
-      }
-    };
+    attemptVmFlush(flushVmMetrics);
+    const closeDb = () => closeDatabase({ db, flushAccessLogs, log });
     const force = setTimeout(() => {
       closeDb();
       process.exit(0);

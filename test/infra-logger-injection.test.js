@@ -224,6 +224,7 @@ test('关闭前写访问日志失败：error 走 logger，关闭横幅仍由 con
         throw new Error('flush https://evil.example/x?token=s36b-token failed');
       },
       stopMonitorScheduler: () => {},
+      flushVmMetrics: () => {},
     },
     logger,
   });

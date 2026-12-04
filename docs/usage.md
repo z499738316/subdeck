@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-03
+updated: 2026-12-04
 canonical_for: ["usage"]
 supersedes: []
 ---
@@ -170,6 +170,8 @@ npm start
 | `VM_MEMORY_LIMIT` | `256MB` | 仅 Docker：VM 缓存预算（`-memory.allowedBytes`），不是容器内存硬上限 |
 | `VM_STORAGE_PATH` | `${DATA_DIR}/victoriametrics` | 仅 Docker：VM 数据目录；必须绝对路径，默认跟随 `DATA_DIR` |
 | `VM_LISTEN_ADDR` | `127.0.0.1:8428` | 仅 Docker：VM 监听地址；只接受 loopback，不要改成 `0.0.0.0` |
+| `VM_URL` | `http://127.0.0.1:8428`（仅 Docker 默认注入） | Node 侧写入/查询地址；未设置或空值=禁用集成；只接受 `http(s)`、无 userinfo/query/hash |
+| `VM_QUEUE_MAX` | `2000` | 异步写入队列上限（行）；非法值回落 2000，上限钳制 100000 |
 
 修改对外端口时，编辑 `.env` 中的 `PORT` 即可；Compose 会同步调整容器监听与端口映射。
 
@@ -180,7 +182,7 @@ npm start
 Docker 镜像内置固定版本 VictoriaMetrics（`v1.157.0`，Apache-2.0），容器入口默认把它作为第二个进程启动，只监听容器内 `127.0.0.1:8428`。不新增容器、不新增宿主机端口映射，`docker port` 仍只看到 `8787/tcp`；本地 `npm start` / `npm run dev` 不启动 VM。
 
 - **数据目录**：默认 `/data/victoriametrics`（跟随 `DATA_DIR`），与 `subdeck.db`、`secret.key` 同在 `/data` 卷；不要指向 `/data` 根、`substore/`、`mcp-work/` 等已有数据目录，启动脚本会拒绝并回退默认目录。
-- **保留期与磁盘**：默认保留 `90d`，磁盘占用随指标量和保留期增长；当前版本不写入业务指标，目录接近空。升级后的历史指标由后续版本接入。
+- **保留期与磁盘**：默认保留 `90d`（`VM_RETENTION_PERIOD` 可改）；2.10.0 起写入主机与服务长期指标，磁盘占用随指标量和保留期增长，估算见下文「长期指标」。
 - **内存**：`VM_MEMORY_LIMIT` 是 VM 的缓存预算，不是容器 cgroup 硬上限，不能理解为“最多只占 256MB”。512MB 内存的 VPS 建议设 `VM_MEMORY_LIMIT=128MB` 或 `VM_ENABLED=0`，并同时给容器设置内存限制。
 - **关闭与回滚**：在 `.env` 或 Compose 中设 `VM_ENABLED=0` 后重建容器（`docker compose up -d`）即可完全回到单进程行为；已有的 `victoriametrics/` 目录保留不删除，回退旧镜像时也不会被读取或清理。
 - **健康与排障**：容器 `HEALTHCHECK` 仍只检查 Subdeck `/health`；VM 健康不是容器 healthy 的硬条件。容器内可用 `docker exec <容器> wget -qO- http://127.0.0.1:8428/health` 检查；启动日志 `[vm-start]` 会打印 VM 版本与监听地址，VM 启动失败或超时不会阻塞 Subdeck 启动，也不会自动重启。
@@ -188,6 +190,27 @@ Docker 镜像内置固定版本 VictoriaMetrics（`v1.157.0`，Apache-2.0），�
 - **host 网络**：不推荐 `network_mode: host`；该模式下容器 loopback 就是宿主 loopback，`8428` 会出现在宿主机上，VM API 没有鉴权，可能被本机其他进程访问。不要把 `8428` 映射到宿主机或公网。
 
 备份与恢复见下文「数据、备份与恢复」：在线直接 `tar`/复制 `/data` 可能拿到不一致的 VM 文件，最稳的方式是先停容器再整体复制。
+
+### 长期指标（主机 + 服务，2.10.0 起）
+
+主机每次成功上报、服务每次实际探测在 **SQLite 提交成功后**异步追加写入内置 VictoriaMetrics；SQLite 仍是业务事实源，现有 24h 卡片、服务 24h 响应图与 24h/30d 可用率数字不改数据源。VM 关闭、不可达、队列满或写入失败只降级，不影响上报响应、服务心跳、通知与现有页面。
+
+- **写入指标**（固定集合，无高基数标签）：
+  - 主机 14 个：`subdeck_host_cpu_percent`、`load1/5/15`、`memory_used/total_bytes`、`disk_used/total_bytes`、`network_receive/transmit_bytes_total`（累计值）、`uptime_seconds`、`latency_ms`（缺失不写）、`packet_loss_percent`（缺失不写）、`up`（每次成功上报恒为 1）。
+  - 服务 4 个：`subdeck_service_up`（1/0）、`latency_ms`（仅成功）、`http_status`（仅 HTTP 类型且收到实际状态码）、`cert_expires_timestamp_seconds`（仅 HTTPS 读到证书）。
+  - 标签只有 `host_id/host_name/group`、`monitor_id/name/group`；不写 token、目标 URL、错误原文、响应正文。名称/分组中的 `\`、`"`、换行按 Prometheus 规则转义。
+- **查询 API**（管理员会话，仅 GET，不接受任意 PromQL、起止时间）：
+  - `GET /api/hosts/:id/metrics?range=1h|24h|7d|30d&step=30..86400`
+  - `GET /api/monitors/:id/metrics?range=1h|24h|7d|30d&step=30..86400`
+  - 返回 `{enabled, range, step, series:[{metric, points:[[ts,value]]}]}`；每条序列 ≤1001 点，超限自动提升 step 并回显实际值；成功结果缓存 10 秒。主机网络返回 `_bytes_per_second` 派生速率，不返回累计值。
+  - VM 未启用（`VM_ENABLED=0` 或空/非法 `VM_URL`）返回 200 `enabled:false`；已启用但不可达/超时返回 503 `vm_unavailable`（固定文案，不回显 VM 地址或上游响应）。
+- **页面入口**：主机卡底部「历史」图标、服务详情「历史」按钮；对话框支持 1h/24h/7d/30d（默认 24h）。VM 未启用显示「长期历史未启用」，不可用显示「长期历史暂不可用」+ 重试，均不遮挡现有卡片/详情。
+- **写入队列**：有界队列默认 2000 行 + 单飞 flush；单次写入超时 2 秒，失败丢弃该批并退避约 5 秒；队列满丢弃并计数。成功 / 失败日志只含计数与类别，不含名称、token 或目标。
+- **可见延迟**：VM 默认约 30 秒延迟可见，1h 图末端可能略滞后，属正常现象。
+- **容量估算**：8 台现状约 112 样本/分钟；100 台主机 + 100 个服务约 1800 样本/分钟（30 行/秒、2.59M/天、约 233M 样本/90d），按压缩后 1–2 字节/样本估算约 0.23–0.47 GB/90d，另加索引与缓存；8 台约 16 万样本/天。队列 2000 行约覆盖 100+100 峰值 66 秒。小磁盘/小内存机器可缩短 `VM_RETENTION_PERIOD` 或 `VM_ENABLED=0`。
+- **关闭与回滚**：`VM_ENABLED=0` 或 `VM_URL=""` 后重建容器即停止写入与查询，行为回到 2.9.2；`victoriametrics/` 保留不删除，重新启用从新点继续。不回填 SQLite 中的历史数据。
+- **安全边界**：VM 只在容器内 `127.0.0.1:8428`，无鉴权也没有新增加密/代理层；任何能进入容器或使用 host 网络的进程都能读取这些指标。不要映射 8428、不要配置非 loopback `VM_URL`（会记录告警），变更前评估主机名/分组的暴露范围。
+- **备份**：冷备份 `/data`（含 `victoriametrics/`、`subdeck.db`、`secret.key`）可恢复旧点；在线直接复制 VM 目录不保证一致，最稳是停容器后备份。删除主机/监控后 VM 序列保留到保留期，查询 API 对已删除对象返回 404。
 
 ## 操作指南
 

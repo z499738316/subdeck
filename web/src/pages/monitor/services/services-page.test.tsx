@@ -8,6 +8,7 @@ import ServicesTab from './services-tab';
 const apiMocks = vi.hoisted(() => ({
   monitors: vi.fn(),
   monitorDetail: vi.fn(),
+  monitorMetrics: vi.fn(),
   monitorTarget: vi.fn(),
   createMonitor: vi.fn(),
   updateMonitor: vi.fn(),
@@ -283,4 +284,20 @@ describe('服务 tab · 详情与操作', () => {
     expect(dialog.textContent).not.toContain('st_');
     expect(apiMocks.statusPageToken).not.toHaveBeenCalled();
   });
+});
+
+it('展开详情：历史入口存在且为操作区第一个按钮', async () => {
+  const user = userEvent.setup();
+  const monitor = makeMonitor({ id: 9, name: 'MySQL 3306', type: 'tcp' });
+  apiMocks.monitors.mockResolvedValue(
+    makeResponse({ monitors: [monitor], summary: summaryOf([monitor]) }),
+  );
+  apiMocks.monitorDetail.mockResolvedValue(makeDetail(monitor));
+  renderTab();
+  await user.click(await screen.findByTestId('monitor-expand-9'));
+  const region = await screen.findByRole('region', { name: '监控详情：MySQL 3306' });
+  const history = within(region).getByTestId('monitor-history');
+  expect(history).toHaveAttribute('aria-label', '历史：MySQL 3306');
+  const actions = history.closest('.msv-detail-actions');
+  expect(actions?.firstElementChild).toBe(history);
 });

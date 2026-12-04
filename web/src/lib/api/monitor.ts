@@ -3,9 +3,12 @@ import type {
   HostInstallCommand,
   HostInstallLink,
   HostItem,
+  HostMetricsResponse,
   HostMutationInput,
   HostsResponse,
+  MetricsRange,
   MonitorDetailResponse,
+  MonitorMetricsResponse,
   MonitorItem,
   MonitorMutationInput,
   MonitorsResponse,
@@ -77,6 +80,11 @@ export const monitorApi = {
   monitorDetail: (id: number | string) => request<MonitorDetailResponse>(`/api/monitors/${id}`),
   monitorTarget: (id: number | string) =>
     request<{ target: string }>(`/api/monitors/${id}/target`, { method: 'POST' }),
+
+  hostMetrics: (id: number | string, range: MetricsRange) =>
+    request<HostMetricsResponse>(`/api/hosts/${id}/metrics?range=${range}`),
+  monitorMetrics: (id: number | string, range: MetricsRange) =>
+    request<MonitorMetricsResponse>(`/api/monitors/${id}/metrics?range=${range}`),
 
   statusPage: () => request<StatusPageState>('/api/monitors/status-page'),
   updateStatusPage: (input: { enabled?: boolean; tokenRequired?: boolean }) =>

@@ -12,6 +12,9 @@ import {
 } from 'recharts';
 import type { ChartSeries } from './chart-panel';
 
+export type ChartCurve = 'monotone' | 'stepAfter';
+export type ChartYDomain = [number | 'auto', number | 'auto'];
+
 function colorFor(series: ChartSeries, index: number): string {
   const tone = series.tone ?? (((index % 8) + 1) as 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8);
   return `var(--color-chart-${tone})`;
@@ -50,7 +53,7 @@ function ChartTooltip({
   );
 }
 
-function ChartAxis({ xKey }: { xKey: string }) {
+function ChartAxis({ xKey, yDomain }: { xKey: string; yDomain?: ChartYDomain }) {
   return (
     <>
       <CartesianGrid strokeDasharray="3 3" stroke="var(--color-chart-grid)" vertical={false} />
@@ -60,7 +63,13 @@ function ChartAxis({ xKey }: { xKey: string }) {
         tickLine={false}
         axisLine={{ stroke: 'var(--color-border)' }}
       />
-      <YAxis tick={{ fontSize: 12 }} tickLine={false} axisLine={false} width={48} />
+      <YAxis
+        tick={{ fontSize: 12 }}
+        tickLine={false}
+        axisLine={false}
+        width={48}
+        domain={yDomain ?? ['auto', 'auto']}
+      />
       <Tooltip content={<ChartTooltip />} cursor={{ fill: 'var(--color-surface-hover)' }} />
     </>
   );
@@ -71,34 +80,43 @@ export function ChartBody({
   series,
   type,
   xKey,
+  curve = 'monotone',
+  yDomain,
 }: {
   data: Record<string, unknown>[];
   series: ChartSeries[];
   type: 'bar' | 'line' | 'stackedBar';
   xKey: string;
+  /** 仅 line 生效；默认 monotone 保持既有调用不变。 */
+  curve?: ChartCurve;
+  /** 百分比组固定 [0,100]；默认 auto。 */
+  yDomain?: ChartYDomain;
 }) {
+  // 只有单个数据点时显示点标记，避免“有摘要但图上空白”。
+  const showDot = data.length === 1;
   return (
     <ResponsiveContainer width="100%" height="100%">
       {type === 'line' ? (
         <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
-          <ChartAxis xKey={xKey} />
+          <ChartAxis xKey={xKey} yDomain={yDomain} />
           {series.length > 1 ? <Legend wrapperStyle={{ fontSize: 13 }} /> : null}
           {series.map((item, index) => (
             <Line
               key={item.key}
-              type="monotone"
+              type={curve}
               dataKey={item.key}
               name={item.label}
               stroke={colorFor(item, index)}
               strokeWidth={2}
-              dot={false}
+              dot={showDot ? { r: 3 } : false}
               isAnimationActive={false}
+              connectNulls={false}
             />
           ))}
         </LineChart>
       ) : (
         <BarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
-          <ChartAxis xKey={xKey} />
+          <ChartAxis xKey={xKey} yDomain={yDomain} />
           {series.length > 1 ? <Legend wrapperStyle={{ fontSize: 13 }} /> : null}
           {series.map((item, index) => (
             <Bar

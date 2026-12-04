@@ -9,6 +9,7 @@ export function FilterChip({
   disabledReason,
   title,
   testId,
+  buttonRef,
 }: {
   active: boolean;
   children: React.ReactNode;
@@ -18,9 +19,11 @@ export function FilterChip({
   /** 不禁用但需要鼠标提示时使用（如 MCP 加载中只显示标签）。 */
   title?: string;
   testId?: string;
+  buttonRef?: React.Ref<HTMLButtonElement>;
 }) {
   return (
     <button
+      ref={buttonRef}
       type="button"
       onClick={onClick}
       disabled={Boolean(disabledReason)}

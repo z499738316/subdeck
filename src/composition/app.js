@@ -30,7 +30,10 @@ import { createSubscriptionChecksHandlers } from '../modules/subscription-checks
 import { createBookSourceChecksHandlers } from '../modules/book-source-checks/handlers.js';
 import { createTvboxChecksHandlers } from '../modules/tvbox-checks/handlers.js';
 import { createHostsHandlers } from '../modules/monitor-hosts/handlers.js';
+import { findHostRowById } from '../modules/monitor-hosts/index.js';
 import { createMonitorHandlers } from '../modules/monitor-services/handlers.js';
+import { getMonitorRow } from '../modules/monitor-services/index.js';
+import { createMetricsHandlers } from '../modules/vm-metrics/handlers.js';
 import { createMonitorStatusPageHandler } from '../modules/monitor-services/public-status-page.js';
 import { createSettingsHandlers } from '../modules/settings/handlers.js';
 import { createMcpHandlers } from '../modules/mcp/handlers.js';
@@ -101,6 +104,11 @@ function createDomainHandlers(handlerDeps) {
   const tvboxCheckHandlers = createTvboxChecksHandlers(handlerDeps);
   const hostsHandlers = createHostsHandlers(handlerDeps);
   const monitorHandlers = createMonitorHandlers(handlerDeps);
+  const metricsHandlers = createMetricsHandlers({
+    sendJson,
+    findHost: findHostRowById,
+    findMonitor: getMonitorRow,
+  });
   const settingsHandlers = createSettingsHandlers(handlerDeps);
   const resourcesHandlers = createResourcesHandlers(handlerDeps);
   const aggregatesHandlers = createAggregatesHandlers(handlerDeps);
@@ -117,6 +125,7 @@ function createDomainHandlers(handlerDeps) {
     tvboxCheckHandlers,
     hostsHandlers,
     monitorHandlers,
+    metricsHandlers,
     settingsHandlers,
     resourcesHandlers,
     aggregatesHandlers,

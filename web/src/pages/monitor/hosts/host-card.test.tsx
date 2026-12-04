@@ -10,6 +10,7 @@ function makeActions(): HostCardActions {
     onCopyShort: vi.fn(),
     onCopyFull: vi.fn(),
     onAccess: vi.fn(),
+    onHistory: vi.fn(),
     onEdit: vi.fn(),
     onRotate: vi.fn(),
     onDelete: vi.fn(),
@@ -405,7 +406,7 @@ describe('自动升级标记布局', () => {
 });
 
 describe('底部操作行', () => {
-  it('三枚图标按钮，HTTP 下复制图标禁用并说明需要 HTTPS', () => {
+  it('图标按钮：HTTP 下复制图标禁用并说明需要 HTTPS', () => {
     const { container } = renderCard();
     const head = container.querySelector('[data-slot="head"]') as HTMLElement;
     expect(within(head).queryByTestId('host-menu')).not.toBeInTheDocument();
@@ -493,4 +494,19 @@ describe('更多菜单', () => {
     await user.click(await screen.findByTestId('host-menu-delete'));
     expect(handlers.onDelete).toHaveBeenCalled();
   });
+});
+
+it('历史入口为第 3 枚图标，aria-label 含主机名', () => {
+  renderCard();
+  const history = screen.getByTestId('host-history');
+  expect(history).toHaveAttribute('aria-label', '历史：debian-lab');
+  expect(history).toHaveAttribute('title', '历史');
+  expect(history.querySelector('svg')).not.toBeNull();
+  const buttons = screen.getByTestId('host-actions').querySelectorAll('button');
+  expect([...buttons].map((button) => button.dataset.testid)).toEqual([
+    'host-copy-short',
+    'host-access',
+    'host-history',
+    'host-menu',
+  ]);
 });

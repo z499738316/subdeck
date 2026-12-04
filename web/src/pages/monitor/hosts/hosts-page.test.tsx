@@ -20,6 +20,7 @@ const apiMocks = vi.hoisted(() => ({
   createHostInstallLink: vi.fn(),
   downloadHostInstallScript: vi.fn(),
   downloadHostOfflinePackage: vi.fn(),
+  hostMetrics: vi.fn(),
 }));
 
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
@@ -79,6 +80,25 @@ it('空数据：汇总 0/—、空态面板无创建按钮、工具条创建可�
   expect(screen.getByTestId('hosts-summary-offline')).toHaveTextContent('0');
   expect(within(screen.getByTestId('hosts-empty')).queryByRole('button')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: '新增主机' })).toBeEnabled();
+});
+
+it('主机历史入口：打开对话框显示未启用态，现有卡片仍可用', async () => {
+  const user = userEvent.setup();
+  apiMocks.hosts.mockResolvedValue(
+    makeHostsResponse([makeHost()], makeSummary({ total: 1, online: 1, offline: 0 })),
+  );
+  apiMocks.hostMetrics.mockResolvedValue({ enabled: false, range: '24h', step: 300, series: [] });
+  renderTab();
+  const card = await screen.findByTestId('host-card-1');
+  const entry = within(card).getByTestId('host-history');
+  expect(entry).toHaveAttribute('aria-label', '历史：debian-lab');
+  await user.click(entry);
+  const dialog = await screen.findByTestId('host-history-dialog');
+  expect(dialog).toHaveAttribute('data-state', 'disabled');
+  expect(await screen.findByTestId('history-disabled')).toHaveTextContent('长期历史未启用');
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(screen.queryByTestId('host-history-dialog')).not.toBeInTheDocument());
+  expect(card).toBeInTheDocument();
 });
 
 it('首次加载显示 6 张骨架与汇总骨架，工具条创建可见', async () => {

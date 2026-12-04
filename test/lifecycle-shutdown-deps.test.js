@@ -43,7 +43,7 @@ const STARTUP_NAMES = [
   'isSubStoreConfigured',
   'setSubStoreApiUrl',
 ];
-const SHUTDOWN_NAMES = ['db', 'flushAccessLogs', 'stopMonitorScheduler'];
+const SHUTDOWN_NAMES = ['db', 'flushAccessLogs', 'stopMonitorScheduler', 'flushVmMetrics'];
 const flushAsync = () => new Promise((resolve) => setImmediate(resolve));
 const boom = (message) => () => {
   throw new Error(message);
@@ -123,6 +123,7 @@ function shutdownStubs(events, overrides = {}) {
     db: { close: () => events.push('db.close') },
     flushAccessLogs: () => events.push('flushAccessLogs'),
     stopMonitorScheduler: () => events.push('stopMonitorScheduler'),
+    flushVmMetrics: () => events.push('flushVmMetrics'),
     ...overrides,
   };
 }
@@ -219,6 +220,7 @@ test('T05 关闭依赖缺失：同步抛错且不注册信号、不调用依赖'
     db: { close: () => {} },
     flushAccessLogs: () => {},
     stopMonitorScheduler: () => {},
+    flushVmMetrics: () => {},
   };
   const cases = [
     [undefined, expectedAll],
@@ -267,12 +269,15 @@ test('T06/T07 关闭注册与正常路径：顺序/unlink/单次 exit(0)/兜底�
   assert.ok(mocks.signalCalls.every(([, registered]) => registered === handler));
   const startedAt = Date.now();
   handler();
-  assert.equal(events.join(','), 'stopMonitorScheduler,server.close,proxySocketServer.close');
+  assert.equal(
+    events.join(','),
+    'stopMonitorScheduler,flushVmMetrics,server.close,proxySocketServer.close',
+  );
   assert.equal(fs.existsSync(socketFile), false);
   await flushAsync();
   assert.equal(
     events.join(','),
-    'stopMonitorScheduler,server.close,proxySocketServer.close,flushAccessLogs,db.close',
+    'stopMonitorScheduler,flushVmMetrics,server.close,proxySocketServer.close,flushAccessLogs,db.close',
   );
   assert.deepEqual(mocks.exitCalls, [0]);
   assert.ok(Date.now() - startedAt < 1000);

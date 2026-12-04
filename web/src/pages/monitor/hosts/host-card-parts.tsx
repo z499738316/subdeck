@@ -44,6 +44,7 @@ export interface HostCardActions {
   onCopyShort: (host: HostItem) => void;
   onCopyFull: (host: HostItem) => void;
   onAccess: (host: HostItem) => void;
+  onHistory: (host: HostItem) => void;
   onEdit: (host: HostItem) => void;
   onRotate: (host: HostItem) => void;
   onDelete: (host: HostItem) => void;

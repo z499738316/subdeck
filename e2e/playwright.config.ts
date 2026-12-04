@@ -81,6 +81,9 @@ export default defineConfig({
       PROXY_SECRET: '',
       PROXY_SOCKET: '',
       TRUST_PROXY: '',
+      // 默认禁用 VM 集成：历史对话框显示未启用态；真实 VM 用例显式覆盖。
+      VM_ENABLED: process.env.E2E_VM_ENABLED || '0',
+      VM_URL: process.env.E2E_VM_URL || '',
     },
   },
 });

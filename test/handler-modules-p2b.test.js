@@ -45,8 +45,8 @@ const routes = parseApiRoutes(root);
 // P1a 第二轮在资源版本域末尾追加密钥排序路由（当前 #76），其后路由再后移 1 位。
 // 2.6.6 功能批：单密钥测试路由（当前 #77），其后路由再后移 1 位。
 // P1a 1a：新增 POST /api/ai/models/fetch（当前 #85），其后路由再后移 1 位。
-test('apiRoutes 快照：总数 172，settings 迁移路由 handler 不变', () => {
-  assert.equal(routes.length, 172);
+test('apiRoutes 快照：总数 174，settings 迁移路由 handler 不变', () => {
+  assert.equal(routes.length, 174);
   for (const expected of EXPECTED_ROUTES) {
     const actual = routes.find((route) => route.handler === `settingsHandlers.${expected.handler}`);
     assert.ok(actual, `缺少 ${expected.handler}`);

@@ -35,6 +35,10 @@ export const queryKeys = {
   hosts: ['monitor', 'hosts'] as const,
   monitors: ['monitor', 'monitors'] as const,
   monitorDetail: (id: number | string) => ['monitor', 'monitors', String(id)] as const,
+  hostMetrics: (id: number | string, range: string) =>
+    ['monitor', 'hosts', String(id), 'metrics', range] as const,
+  monitorMetrics: (id: number | string, range: string) =>
+    ['monitor', 'monitors', String(id), 'metrics', range] as const,
   statusPage: ['monitor', 'status-page'] as const,
   traffic: (params: string) => ['stats', 'traffic', params] as const,
   accessLogs: (params: string) => ['logs', 'access', params] as const,

@@ -1,4 +1,5 @@
 import { resolveClientIp } from '../../infra/client-ip.js';
+import { enqueueHostReportMetrics } from '../vm-metrics/service.js';
 import { consumeReportRate } from './rate-limit.js';
 import { recordHostReport, findHostRowById } from './store.js';
 import { extractBearerHostToken, findHostByToken } from './token.js';
@@ -118,6 +119,8 @@ export async function processHostReport(req, readJson) {
   if (tooFrequent) return tooFrequent;
 
   recordHostReport({ hostRow: current, payload, receivedMs: nowMs });
+  // SQLite 事务已提交：异步追加 VM 指标；入队同步且吞错，不影响上报响应。
+  enqueueHostReportMetrics(current, payload);
   const upgrade = upgradeOrNull(req, current, payload);
   return upgrade ? { status: 200, upgrade } : { status: 200 };
 }

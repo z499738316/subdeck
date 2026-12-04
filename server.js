@@ -28,6 +28,7 @@ import { startBookSourceChecks } from './src/book-source-checks.js';
 import { startTvboxChecks } from './src/tvbox-checks.js';
 import { readHolidayRemoteConfig, startHolidayRefreshScheduler } from './src/holiday-fetch.js';
 import { setupGracefulShutdown } from './src/infra/shutdown.js';
+import { flushVmMetricsOnShutdown } from './src/modules/vm-metrics/service.js';
 
 /*
  * 进程入口：只负责创建 HTTP server、启动编排与优雅退出接线。
@@ -83,6 +84,7 @@ async function main() {
       db,
       flushAccessLogs,
       stopMonitorScheduler,
+      flushVmMetrics: flushVmMetricsOnShutdown,
     },
   });
 }

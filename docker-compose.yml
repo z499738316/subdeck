@@ -29,6 +29,9 @@ services:
       VM_ENABLED: ${VM_ENABLED:-1}
       VM_RETENTION_PERIOD: ${VM_RETENTION_PERIOD:-90d}
       VM_MEMORY_LIMIT: ${VM_MEMORY_LIMIT:-256MB}
+      # Node 侧写入/查询地址；空值=禁用集成（与 VM_ENABLED=0 等效的软关闭）。
+      VM_URL: ${VM_URL:-http://127.0.0.1:8428}
+      VM_QUEUE_MAX: ${VM_QUEUE_MAX:-2000}
       # 反向代理使用不同子域名时，可设置共享登录 Cookie 的父域
       COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
       # 可选：Anthropic 上游 thinking 策略；off（默认）或 passthrough

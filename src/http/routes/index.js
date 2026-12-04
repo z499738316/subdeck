@@ -4,6 +4,7 @@ import { createMcpAggregationRoutes, createMcpServerRoutes, createMcpToolRoutes 
 import { createHostRoutes } from './hosts.js';
 import { createHostPublicRoutes } from './hosts-public.js';
 import { createHostAccessRoutes } from './host-access.js';
+import { createMetricsRoutes } from './metrics.js';
 import { createMonitorRoutes } from './monitors.js';
 import { createResourceDetailRoutes, createResourceVersionRoutes } from './resource-versions.js';
 import { createPreviewRoutes } from './previews.js';
@@ -49,5 +50,7 @@ export function createApiRoutes(handlers) {
     ...createAggregateContentCacheRoutes(handlers),
     // 2.8.1 主机接入新方式（短链接/脚本/离线包）管理端路由：继续追加在表尾。
     ...createHostAccessRoutes(handlers),
+    // 2.10.0 长期指标查询：继续追加在表尾，既有路由绝对索引不变。
+    ...createMetricsRoutes(handlers),
   ];
 }

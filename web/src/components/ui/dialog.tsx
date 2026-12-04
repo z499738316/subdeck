@@ -18,12 +18,14 @@ export interface DialogContentProps extends React.ComponentPropsWithoutRef<
 > {
   size?: keyof typeof sizeMap;
   hideClose?: boolean;
+  /** 可选：关闭按钮 ref（未启用等无焦点控件状态需要显式落焦）。 */
+  closeRef?: React.Ref<HTMLButtonElement>;
 }
 
 export const DialogContent = React.forwardRef<
   React.ComponentRef<typeof DialogPrimitive.Content>,
   DialogContentProps
->(function DialogContent({ className, children, size = 'md', hideClose, ...props }, ref) {
+>(function DialogContent({ className, children, size = 'md', hideClose, closeRef, ...props }, ref) {
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="sd-dialog-overlay fixed inset-0 z-[var(--z-backdrop)] bg-overlay data-[state=closed]:opacity-0" />
@@ -39,6 +41,7 @@ export const DialogContent = React.forwardRef<
         {children}
         {hideClose ? null : (
           <DialogPrimitive.Close
+            ref={closeRef}
             aria-label="关闭"
             className="absolute right-3 top-3 inline-flex size-11 items-center justify-center rounded-sm text-muted hover:bg-surface-hover hover:text-text"
           >

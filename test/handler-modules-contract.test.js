@@ -80,7 +80,7 @@ const MODULES = {
   },
 };
 
-const EXPECTED_TOTAL_ROUTES = 172;
+const EXPECTED_TOTAL_ROUTES = 174;
 
 // 历史版本 2.5.0 在 MCP server 块 #21 追加 POST /api/mcp/servers/:id/test-call，
 // 基线 #21 起的迁移路由整体后移 1 位；P1a 第二轮在资源版本域末尾追加
@@ -354,7 +354,7 @@ function listScriptFiles(dir) {
 
 const routes = parseApiRoutes(root);
 
-test('apiRoutes 快照：总数 172，迁移路由 method/path/auth/handler 不变', () => {
+test('apiRoutes 快照：总数 174，迁移路由 method/path/auth/handler 不变', () => {
   assert.equal(routes.length, EXPECTED_TOTAL_ROUTES);
   for (const expected of EXPECTED_ROUTES) {
     const actual = routes.find((route) => route.handler === expected.handler);

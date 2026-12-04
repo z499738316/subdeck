@@ -1,11 +1,13 @@
 import type { MonitorChartPoint, MonitorItem, MonitorLastNotification } from '@/lib/api-types';
-import { Bell, Eye, EyeOff, Pause, Pencil, Play, Trash2 } from 'lucide-react';
+import * as React from 'react';
+import { Bell, ChartLine, Eye, EyeOff, Pause, Pencil, Play, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { ErrorState } from '@/components/common/error-state';
 import { MonitorHeartbeat } from './monitor-heartbeat';
 import { MonitorHeartbeatTable } from './monitor-heartbeat-table';
 import { MonitorResponseChart } from './monitor-response-chart';
+import { MonitorHistoryDialog } from './monitor-history-dialog';
 import { MonitorStatusChip, MonitorTypeBadge } from './monitor-badges';
 import type { MonitorTargetRevealState } from './monitor-detail-hooks';
 import {
@@ -25,21 +27,46 @@ function notificationText(notification?: MonitorLastNotification, loading = fals
   return `最近通知：未发送${time}`;
 }
 
+function HistoryActionButton({
+  monitor,
+  onHistory,
+}: {
+  monitor: MonitorItem;
+  onHistory: () => void;
+}) {
+  return (
+    <Button
+      variant="secondary"
+      size="sm"
+      onClick={onHistory}
+      aria-label={`历史：${monitor.name}`}
+      title="历史"
+      data-testid="monitor-history"
+    >
+      <ChartLine aria-hidden className="size-4" />
+      历史
+    </Button>
+  );
+}
+
 function MonitorDetailActions({
   monitor,
   paused,
+  onHistory,
   onEdit,
   onTogglePause,
   onDelete,
 }: {
   monitor: MonitorItem;
   paused: boolean;
+  onHistory: () => void;
   onEdit: () => void;
   onTogglePause: () => void;
   onDelete: () => void;
 }) {
   return (
     <div className="msv-detail-actions">
+      <HistoryActionButton monitor={monitor} onHistory={onHistory} />
       <Button
         variant="secondary"
         size="sm"
@@ -93,6 +120,7 @@ export function MonitorDetailHead({
   onTogglePause: () => void;
   onDelete: () => void;
 }) {
+  const [historyOpen, setHistoryOpen] = React.useState(false);
   return (
     <div className="msv-detail-head">
       <MonitorStatusChip status={status} testId="monitor-detail-chip" />
@@ -104,10 +132,12 @@ export function MonitorDetailHead({
       <MonitorDetailActions
         monitor={monitor}
         paused={paused}
+        onHistory={() => setHistoryOpen(true)}
         onEdit={onEdit}
         onTogglePause={onTogglePause}
         onDelete={onDelete}
       />
+      <MonitorHistoryDialog open={historyOpen} monitor={monitor} onOpenChange={setHistoryOpen} />
     </div>
   );
 }

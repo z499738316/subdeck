@@ -81,7 +81,9 @@ ENV NODE_ENV=production \
     SUBSTORE_DATA_DIR=/data/substore \
     VM_ENABLED=1 \
     VM_RETENTION_PERIOD=90d \
-    VM_MEMORY_LIMIT=256MB
+    VM_MEMORY_LIMIT=256MB \
+    VM_URL=http://127.0.0.1:8428 \
+    VM_QUEUE_MAX=2000
 
 WORKDIR /app
 

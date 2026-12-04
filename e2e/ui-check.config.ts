@@ -73,6 +73,8 @@ export default defineConfig({
       PROXY_SECRET: '',
       PROXY_SOCKET: '',
       TRUST_PROXY: '',
+      VM_ENABLED: '0',
+      VM_URL: '',
     },
   },
 });

@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Check, Copy, Globe, KeyRound, Loader2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChartLine, Check, Copy, Globe, KeyRound, Loader2 } from 'lucide-react';
 import type { HostItem } from '@/lib/api-types';
 import { Button } from '@/components/ui/button';
 import { HostMoreMenu, type HostCardActions } from './host-card-parts';
@@ -160,6 +160,17 @@ function HostFooterActions({
         >
           <KeyRound aria-hidden className="size-4" />
         </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={`历史：${host.name}`}
+          title="历史"
+          data-testid="host-history"
+          onClick={() => actions.onHistory(host)}
+          className="shrink-0"
+        >
+          <ChartLine aria-hidden className="size-4" />
+        </Button>
       </div>
       <div className="host-actions-right">
         <HostMoreMenu host={host} actions={actions} testId="host-menu" />
@@ -168,7 +179,7 @@ function HostFooterActions({
   );
 }
 
-/** 底部操作行：复制短命令 / 接入 / 更多，均为 32（<900 40）图标按钮，与聚合卡同规格。 */
+/** 底部操作行：复制短命令 / 接入 / 历史 / 更多，均为 32（<900 40）图标按钮。 */
 export function HostFooter({
   host,
   actions,

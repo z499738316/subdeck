@@ -9,6 +9,8 @@ export interface ErrorStateProps {
   error?: unknown;
   onRetry?: () => void;
   retryLabel?: string;
+  /** 可选：重试按钮的 data-testid（历史对话框等需要稳定测试锚点）。 */
+  retryTestId?: string;
   compact?: boolean;
   noRetry?: boolean;
   className?: string;
@@ -20,6 +22,7 @@ export function ErrorState({
   error,
   onRetry,
   retryLabel = '重试',
+  retryTestId,
   compact,
   noRetry,
   className,
@@ -55,6 +58,7 @@ export function ErrorState({
           variant="secondary"
           size={compact ? 'sm' : 'md'}
           onClick={onRetry}
+          data-testid={retryTestId}
           className={compact ? 'mt-1' : 'mt-1 h-10 max-lg:h-11'}
         >
           <RefreshCw aria-hidden className="size-4" />

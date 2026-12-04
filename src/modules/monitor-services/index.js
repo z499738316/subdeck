@@ -153,3 +153,5 @@ export function createRowInput({ name, group, type, options, canonical, summary,
     nowIso: nowIso(),
   };
 }
+
+export { getMonitorRow } from './store.js';

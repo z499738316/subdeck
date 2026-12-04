@@ -43,7 +43,7 @@ export function MonitorDetail({
       className="msv-detail"
     >
       <MonitorDetailHead
-        monitor={monitor}
+        monitor={live}
         status={live.status}
         paused={paused}
         onEdit={onEdit}

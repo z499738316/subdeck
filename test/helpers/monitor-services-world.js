@@ -63,6 +63,14 @@ function releaseMigrationLock() {
  */
 process.once('exit', releaseMigrationLock);
 
+// 默认关闭 VM 集成，避免外部环境变量让全量测试向真实 VM 写入；
+// 需要真实 VM 的用例调用 configureVmForTest 显式开启并在结束时 disableVmForTest。
+if (process.env.SUBDECK_TEST_KEEP_VM_ENV !== '1') {
+  delete process.env.VM_URL;
+  delete process.env.VM_QUEUE_MAX;
+  process.env.VM_ENABLED = '0';
+}
+
 const MODULE_URLS = {
   db: '../../src/db.js',
   body: '../../src/http/body.js',
@@ -75,6 +83,7 @@ const MODULE_URLS = {
   notify: '../../src/modules/monitor-services/notify.js',
   statusPage: '../../src/modules/monitor-services/public-status-page.js',
   notifications: '../../src/notifications.js',
+  vm: '../../src/modules/vm-metrics/service.js',
 };
 
 const loaded = {};
@@ -102,6 +111,25 @@ export const { processStatusNotification } = loaded.notify;
 export const { createMonitorStatusPageHandler } = loaded.statusPage;
 export const { createChannel, setNotificationTimingForTest, waitForNotificationsIdle } =
   loaded.notifications;
+export const vmMetrics = loaded.vm;
+
+/** 服务侧真实 VM 用例：显式开启/关闭并重置模块单例配置与 writer。 */
+export function configureVmForTest({ url, queueMax } = {}) {
+  process.env.VM_ENABLED = '1';
+  process.env.VM_URL = url || 'http://127.0.0.1:8428';
+  if (queueMax === undefined) delete process.env.VM_QUEUE_MAX;
+  else process.env.VM_QUEUE_MAX = String(queueMax);
+  loaded.vm.resetVmConfigForTest();
+  loaded.vm.resetVmWriterForTest();
+}
+
+export function disableVmForTest() {
+  process.env.VM_ENABLED = '0';
+  delete process.env.VM_URL;
+  delete process.env.VM_QUEUE_MAX;
+  loaded.vm.resetVmConfigForTest();
+  loaded.vm.resetVmWriterForTest();
+}
 
 // 并行进程共享 DB：运行期写操作等待锁，而不是立即 SQLITE_BUSY。
 db.exec('PRAGMA busy_timeout = 10000');

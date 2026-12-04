@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-13
+updated: 2026-12-04
 canonical_for: ["changelog"]
 supersedes: []
 ---
@@ -11,6 +11,17 @@ supersedes: []
 本文件由 README 的版本历史迁出，按版本倒序追加；已发布版本不再改写。当前版本以 `package.json` 为准。
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
+
+### 2.10.0（2026-12-04）
+
+VictoriaMetrics T2：主机与服务长期指标写入、管理员查询 API 与历史图表。
+
+- **写入**：主机 14 个固定指标（CPU/负载/内存/磁盘/网络累计/uptime/延迟/丢包/up）在 SQLite 上报事务成功后入队；服务 4 个（up/延迟/HTTP 状态/证书到期）在 `applyProbeResult` 应用后入队。标签仅 `host_id/host_name/group`、`monitor_id/name/group`，值按 Prometheus 规则转义。有界队列默认 2000 行、单飞 flush、2 秒写超时、失败退避约 5 秒；VM 关闭/不可达/队列满只记计数与类别，不影响上报/探测/通知。
+- **查询 API**：`GET /api/hosts/:id/metrics`、`GET /api/monitors/:id/metrics`（管理员会话、仅 GET）；`range=1h|24h|7d|30d`、`step=30..86400`，每条序列 ≤1001 点（自动提升并回显实际 step），10 秒缓存、3 秒超时。未启用 200 `enabled:false`；不可达 503 `vm_unavailable`；不接受任意 PromQL/起止时间。
+- **前端**：主机卡底部「历史」图标与服务详情「历史」按钮；两个对话框各含 1h/24h/7d/30d 范围、30 秒延迟说明、加载/空/未启用/错误四态；主机 7 组、服务 4 组（HTTP 状态仅 HTTP、证书仅 HTTPS 且有点）。现有 24h 卡片、24h 响应图与 24h/30d 可用率仍走 SQLite。
+- **配置**：新增 `VM_URL`（Docker 默认 `http://127.0.0.1:8428`，空值=禁用）与 `VM_QUEUE_MAX`（默认 2000）；`VM_ENABLED=0` 或空 `VM_URL` 完全回到 2.9.2 行为。
+- **边界**：SQLite schema 不变、不回填；VM 仍仅容器 loopback、无鉴权（本地信任边界的残余风险见 `docs/usage.md`）；删除对象后 VM 序列保留至保留期，查询返回 404。
+- **不兼容变更**：无；现有 API/页面/公开链接不变。
 
 ### 2.9.2（2026-12-04）
 

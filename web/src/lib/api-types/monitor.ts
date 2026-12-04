@@ -209,3 +209,24 @@ export interface MonitorMutationInput {
 export interface MonitorCreatedResponse {
   monitor: MonitorItem;
 }
+
+/** 长期历史查询（VictoriaMetrics）。enabled=false 表示 VM 集成关闭。 */
+export type MetricsRange = '1h' | '24h' | '7d' | '30d';
+
+/** [Unix 秒, 数值]；缺点用“无此点”表达，不用 0 填充。 */
+export type MetricsPoint = [number, number];
+
+export interface MetricsSeries {
+  metric: string;
+  points: MetricsPoint[];
+}
+
+export interface MetricsResponse {
+  enabled: boolean;
+  range: MetricsRange;
+  step: number;
+  series: MetricsSeries[];
+}
+
+export type HostMetricsResponse = MetricsResponse;
+export type MonitorMetricsResponse = MetricsResponse;

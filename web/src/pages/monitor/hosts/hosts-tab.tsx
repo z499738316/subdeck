@@ -9,6 +9,7 @@ import { HostsSummaryCards, type HostsSummaryState } from './hosts-summary-cards
 import { HostsToolbar } from './hosts-toolbar';
 import type { HostCardActions } from './host-card';
 import { useHostCopyActions } from './use-host-copy-actions';
+import { useHostHistory } from './use-host-history';
 import { useHostsData, type HostsDataState } from './use-hosts-data';
 import { useHostsUrlState } from './hosts-url-state';
 import {
@@ -144,6 +145,25 @@ function HostsTabView({
   );
 }
 
+function hostCardActions(
+  copy: ReturnType<typeof useHostCopyActions>,
+  access: ReturnType<typeof useHostsAccess>,
+  form: ReturnType<typeof useHostsForm>,
+  rotate: ReturnType<typeof useHostsRotate>,
+  remove: ReturnType<typeof useHostsDelete>,
+  openHistory: (host: HostItem) => void,
+): HostCardActions {
+  return {
+    onCopyShort: copy.requestShortCopy,
+    onCopyFull: copy.requestFullCopy,
+    onAccess: access.openAccess,
+    onHistory: openHistory,
+    onEdit: form.openEdit,
+    onRotate: rotate.openRotate,
+    onDelete: remove.openDelete,
+  };
+}
+
 /** 主机 tab：查询/URL/汇总/工具条/卡片网格/对话框编排（02-ui §5）。 */
 export default function HostsTab({ active }: { active: boolean }) {
   const data = useHostsData(active);
@@ -171,32 +191,29 @@ export default function HostsTab({ active }: { active: boolean }) {
     onDeletedLast: () => createButtonRef.current?.focus(),
   });
   const copy = useHostCopyActions();
-  const actions: HostCardActions = {
-    onCopyShort: copy.requestShortCopy,
-    onCopyFull: copy.requestFullCopy,
-    onAccess: access.openAccess,
-    onEdit: form.openEdit,
-    onRotate: rotate.openRotate,
-    onDelete: remove.openDelete,
-  };
+  const history = useHostHistory(data.hosts);
+  const actions = hostCardActions(copy, access, form, rotate, remove, history.openHistory);
   const onHostChanged = (host: HostItem) => {
     updateHostCache(queryClient, host);
     void data.refresh();
   };
   return (
-    <HostsTabView
-      data={data}
-      url={url}
-      groups={groups}
-      hosts={sorted}
-      actions={actions}
-      form={form}
-      access={access}
-      rotate={rotate}
-      remove={remove}
-      copy={copy}
-      createButtonRef={createButtonRef}
-      onHostChanged={onHostChanged}
-    />
+    <>
+      <HostsTabView
+        data={data}
+        url={url}
+        groups={groups}
+        hosts={sorted}
+        actions={actions}
+        form={form}
+        access={access}
+        rotate={rotate}
+        remove={remove}
+        copy={copy}
+        createButtonRef={createButtonRef}
+        onHostChanged={onHostChanged}
+      />
+      {history.element}
+    </>
   );
 }

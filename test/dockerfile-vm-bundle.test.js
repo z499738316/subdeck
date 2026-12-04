@@ -73,6 +73,8 @@ test('运行阶段默认值、loopback 约束与不暴露 8428', () => {
   assert.equal(envValue(dockerfile, 'VM_ENABLED'), '1');
   assert.equal(envValue(dockerfile, 'VM_RETENTION_PERIOD'), '90d');
   assert.equal(envValue(dockerfile, 'VM_MEMORY_LIMIT'), '256MB');
+  assert.equal(envValue(dockerfile, 'VM_URL'), 'http://127.0.0.1:8428');
+  assert.equal(envValue(dockerfile, 'VM_QUEUE_MAX'), '2000');
   assert.equal(envValue(dockerfile, 'VM_STORAGE_PATH'), undefined, '不得烘焙展开后的存储路径');
   assert.equal(
     envValue(dockerfile, 'VM_LISTEN_ADDR'),
@@ -148,11 +150,13 @@ test('许可证、第三方声明与文档记录内置 VM 与备份口径', () =
   assert.match(read('README.md'), /VM_ENABLED=0/);
 });
 
-test('Compose/.env.example 只透传三个 VM 变量，不加端口或 host 网络', () => {
+test('Compose/.env.example 透传五个 VM 变量，不加端口或 host 网络', () => {
   const compose = read('docker-compose.yml');
   assert.match(compose, /VM_ENABLED: \$\{VM_ENABLED:-1\}/);
   assert.match(compose, /VM_RETENTION_PERIOD: \$\{VM_RETENTION_PERIOD:-90d\}/);
   assert.match(compose, /VM_MEMORY_LIMIT: \$\{VM_MEMORY_LIMIT:-256MB\}/);
+  assert.match(compose, /VM_URL: \$\{VM_URL:-http:\/\/127\.0\.0\.1:8428\}/);
+  assert.match(compose, /VM_QUEUE_MAX: \$\{VM_QUEUE_MAX:-2000\}/);
   assert.doesNotMatch(compose, /^\s*-\s*["']?[^"'\n]*8428[^"'\n]*["']?\s*$/m, '不得映射 8428 端口');
   assert.doesNotMatch(compose, /^\s*expose:/m);
   assert.doesNotMatch(compose, /network_mode:\s*host/);
@@ -160,5 +164,7 @@ test('Compose/.env.example 只透传三个 VM 变量，不加端口或 host 网�
   assert.match(envExample, /VM_ENABLED=1/);
   assert.match(envExample, /VM_RETENTION_PERIOD=90d/);
   assert.match(envExample, /VM_MEMORY_LIMIT=256MB/);
+  assert.match(envExample, /VM_URL=http:\/\/127\.0\.0\.1:8428/);
+  assert.match(envExample, /VM_QUEUE_MAX=2000/);
   assert.match(envExample, /VM_ENABLED=0/);
 });

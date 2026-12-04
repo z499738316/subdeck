@@ -87,8 +87,9 @@ test('主机卡固定高度、接入信息默认脱敏且页面无完整 token',
   }
   const copyBox = await card.getByTestId('host-copy-short').boundingBox();
   const accessBox = await card.getByTestId('host-access').boundingBox();
+  const historyBox = await card.getByTestId('host-history').boundingBox();
   const menuBox = await card.getByTestId('host-menu').boundingBox();
-  for (const actionBox of [copyBox, accessBox, menuBox]) {
+  for (const actionBox of [copyBox, accessBox, historyBox, menuBox]) {
     expect(Math.round(actionBox?.width ?? 0)).toBe(32);
     expect(Math.round(actionBox?.height ?? 0)).toBe(32);
   }

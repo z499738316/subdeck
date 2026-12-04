@@ -5,6 +5,7 @@
  * 落库前复核 monitor 仍存在/启用且 target_version 未变，暂停或删除后的在途结果丢弃。
  */
 import { errText, moduleLogger } from '../../infra/logger.js';
+import { enqueueServiceProbeMetrics } from '../vm-metrics/service.js';
 import { processStatusNotification } from './notify.js';
 import { probeHttp } from './probe-http.js';
 import { getPingCapability, ensurePingCapability, probePing } from './probe-ping.js';
@@ -101,6 +102,8 @@ async function runCycle(row, nowMs, deps) {
       redirects: result.redirects,
     });
     if (!applied.applied) return;
+    // 心跳已应用：异步追加 VM 指标（同步入队、不抛错），再走通知。
+    enqueueServiceProbeMetrics(applied.monitor, result, checkedAt);
     await deps.notify({
       monitor: applied.monitor,
       prevStatus: applied.prevStatus,
