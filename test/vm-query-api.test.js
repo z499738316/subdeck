@@ -226,6 +226,30 @@ test('AC-01 延迟秒数与启动参数一致：VM_LATENCY_OFFSET=1m 返回 60',
   assert.equal(response.body.latencyOffsetSeconds, 60);
 });
 
+test('AC-01 延迟参数两端空白：API 生效秒数与 shell trim 后一致', async (t) => {
+  for (const [raw, expected] of [
+    [' 1m ', 60],
+    ['\t30s\t', 30],
+    ['   ', 10],
+  ]) {
+    const world = await startHostsWorld({
+      env: { ...RELAXED, VM_ENABLED: '0', VM_URL: 'http://127.0.0.1:1', VM_LATENCY_OFFSET: raw },
+    });
+    t.after(() => world.dispose());
+    const host = await world.request('/api/hosts', {
+      method: 'POST',
+      body: { name: 'T2VM-TRIM' },
+    });
+    const response = await world.request(`/api/hosts/${host.body.host.id}/metrics?range=1h`);
+    assert.equal(response.status, 200);
+    assert.equal(
+      response.body.latencyOffsetSeconds,
+      expected,
+      `VM_LATENCY_OFFSET=${JSON.stringify(raw)}`,
+    );
+  }
+});
+
 test('AC-04 VM 不可达：固定 503，不回显地址/上游错误', async (t) => {
   const down = await startHostsWorld({ env: { ...RELAXED, VM_URL: 'http://127.0.0.1:1' } });
   t.after(() => down.dispose());

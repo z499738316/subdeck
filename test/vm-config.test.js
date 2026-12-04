@@ -31,12 +31,33 @@ test('parseLatencyOffset：默认 10、合法 5s/30s/1m/5m、非法值回退且 
   assert.deepEqual(parseLatencyOffset(undefined), { seconds: 10, valid: true });
   assert.deepEqual(parseLatencyOffset(''), { seconds: 10, valid: true });
   assert.deepEqual(parseLatencyOffset('   '), { seconds: 10, valid: true });
+  assert.deepEqual(parseLatencyOffset('\t\n'), { seconds: 10, valid: true });
   assert.deepEqual(parseLatencyOffset('5s'), { seconds: 5, valid: true });
   assert.deepEqual(parseLatencyOffset('30s'), { seconds: 30, valid: true });
+  assert.deepEqual(parseLatencyOffset(' 30s'), { seconds: 30, valid: true });
+  assert.deepEqual(parseLatencyOffset('30s '), { seconds: 30, valid: true });
+  assert.deepEqual(parseLatencyOffset('\t1m\t'), { seconds: 60, valid: true });
+  assert.deepEqual(parseLatencyOffset('\r\n 5s \r\n'), { seconds: 5, valid: true });
+  assert.deepEqual(parseLatencyOffset(' 5m '), { seconds: 300, valid: true });
   assert.deepEqual(parseLatencyOffset('1m'), { seconds: 60, valid: true });
   assert.deepEqual(parseLatencyOffset('5m'), { seconds: 300, valid: true });
   assert.deepEqual(parseLatencyOffset('1s'), { seconds: 1, valid: true });
-  for (const bad of ['abc', '10', '0s', '-5s', '1.5s', '500ms', '301s', '1h', '5 m', '1M']) {
+  for (const bad of [
+    'abc',
+    ' abc ',
+    '10',
+    '0s',
+    '-5s',
+    '1.5s',
+    '500ms',
+    '301s',
+    ' 301s ',
+    '1h',
+    '30 s',
+    ' 30 s ',
+    '5 m',
+    '1M',
+  ]) {
     assert.deepEqual(parseLatencyOffset(bad), { seconds: 10, valid: false }, bad);
   }
 });
@@ -119,6 +140,13 @@ test('readVmConfig：启用 0 优先于任意 URL；空/非 loopback 禁用；�
   });
   assert.equal(configured.enabled, true);
   assert.equal(configured.latencyOffsetSeconds, 60);
+  const spaced = readVmConfig({
+    VM_URL: 'http://localhost:8428',
+    VM_LATENCY_OFFSET: ' 1m ',
+  });
+  assert.equal(spaced.latencyOffsetSeconds, 60);
+  const blank = readVmConfig({ VM_URL: 'http://localhost:8428', VM_LATENCY_OFFSET: ' \t\n ' });
+  assert.equal(blank.latencyOffsetSeconds, 10);
   const badLatency = readVmConfig({ VM_URL: '', VM_LATENCY_OFFSET: 'abc' });
   assert.equal(badLatency.latencyOffsetSeconds, 10);
 });
@@ -150,6 +178,12 @@ test('getVmConfig 缓存与 reset；非 loopback/非法延迟只记类别、不�
     assert.equal(first.enabled, true);
     process.env.VM_URL = 'ftp://bad';
     assert.equal(getVmConfig(), first, '进程内缓存不因环境变化而重读');
+    resetVmConfigForTest();
+    process.env.VM_URL = 'http://127.0.0.1:8428';
+    process.env.VM_LATENCY_OFFSET = ' 30s ';
+    const spaced = getVmConfig();
+    assert.equal(spaced.latencyOffsetSeconds, 30, '两端空白 trim 后生效');
+    assert.doesNotMatch(lines.join(''), /invalid_latency_offset/, '合法空白值不记非法日志');
     resetVmConfigForTest();
     process.env.VM_URL = 'http://10.1.2.3:8428';
     process.env.VM_LATENCY_OFFSET = 'abc';

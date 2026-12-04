@@ -125,6 +125,145 @@ test('API：创建尊重 notifyEnabled，缺省 false，仅布尔 true 开启；
   }
 });
 
+test('API：PUT notifyEnabled 严格布尔：true/false 生效，不传保持', async () => {
+  cleanupWorld();
+  const world = createHandlerWorld();
+  try {
+    const created = await world.call('handleCreateMonitor', {
+      body: fields(uniqueName('notify-put'), { notifyEnabled: true }),
+    });
+    assert.equal(created.status, 201);
+    const id = created.json().monitor.id;
+    assert.equal(store.getMonitorRow(id).notify_enabled, 1);
+
+    const off = await world.call('handleUpdateMonitor', {
+      params: [String(id)],
+      body: { notifyEnabled: false },
+    });
+    assert.equal(off.status, 200);
+    assert.equal(off.json().monitor.notifyEnabled, false);
+    assert.equal(store.getMonitorRow(id).notify_enabled, 0);
+
+    const on = await world.call('handleUpdateMonitor', {
+      params: [String(id)],
+      body: { notifyEnabled: true },
+    });
+    assert.equal(on.status, 200);
+    assert.equal(on.json().monitor.notifyEnabled, true);
+    assert.equal(store.getMonitorRow(id).notify_enabled, 1);
+
+    const keepOn = await world.call('handleUpdateMonitor', {
+      params: [String(id)],
+      body: { group: '保留' },
+    });
+    assert.equal(keepOn.status, 200);
+    assert.equal(keepOn.json().monitor.notifyEnabled, true, '不传保持 true');
+
+    await world.call('handleUpdateMonitor', {
+      params: [String(id)],
+      body: { notifyEnabled: false },
+    });
+    const keepOff = await world.call('handleUpdateMonitor', {
+      params: [String(id)],
+      body: { group: '' },
+    });
+    assert.equal(keepOff.status, 200);
+    assert.equal(keepOff.json().monitor.notifyEnabled, false, '不传保持 false');
+  } finally {
+    cleanupWorld();
+  }
+});
+
+test('API：PUT notifyEnabled 非布尔 400 且不部分写入、不写审计', async () => {
+  cleanupWorld();
+  const world = createHandlerWorld();
+  try {
+    const originalName = uniqueName('notify-invalid');
+    const created = await world.call('handleCreateMonitor', {
+      body: fields(originalName, { notifyEnabled: true }),
+    });
+    assert.equal(created.status, 201);
+    const id = created.json().monitor.id;
+    const updates = () => world.audits.filter((entry) => entry.action === 'monitor.update').length;
+    const auditBefore = updates();
+
+    for (const value of ['false', 'true', 1, 0, null, [], {}]) {
+      const response = await world.call('handleUpdateMonitor', {
+        params: [String(id)],
+        body: { notifyEnabled: value },
+      });
+      assert.equal(response.status, 400, `非布尔应 400：${JSON.stringify(value)}`);
+      assert.match(response.json().error.message, /notifyEnabled/, JSON.stringify(value));
+      const row = store.getMonitorRow(id);
+      assert.equal(row.notify_enabled, 1, `非法值不应写库：${JSON.stringify(value)}`);
+      assert.equal(row.name, originalName);
+    }
+
+    const mixed = await world.call('handleUpdateMonitor', {
+      params: [String(id)],
+      body: { name: uniqueName('notify-mixed'), notifyEnabled: 'false' },
+    });
+    assert.equal(mixed.status, 400);
+    const row = store.getMonitorRow(id);
+    assert.equal(row.name, originalName, '名称未被部分写入');
+    assert.equal(row.notify_enabled, 1);
+    assert.equal(updates(), auditBefore, '400 不写成功更新审计');
+  } finally {
+    cleanupWorld();
+  }
+});
+
+test('DB：notify_enabled 列默认 1 接受不迁移；插入路径显式写 0/1', () => {
+  cleanupWorld();
+  const nowIso = new Date().toISOString();
+  const rowInput = (name, notifyEnabled) => ({
+    name,
+    nameKey: name.toLowerCase(),
+    type: 'http',
+    group: '',
+    targetCipher: 'x',
+    targetSummaryCipher: 'x',
+    method: 'GET',
+    expectedStatus: 200,
+    intervalSeconds: 60,
+    timeoutSeconds: 10,
+    retries: 0,
+    notifyEnabled,
+    enabled: 1,
+    status: 'pending',
+    targetVersion: 1,
+    nowIso,
+  });
+  try {
+    const trueId = store.insertMonitorRow(rowInput(uniqueName('schema-true'), true));
+    assert.equal(store.getMonitorRow(trueId).notify_enabled, 1);
+    const falseId = store.insertMonitorRow(rowInput(uniqueName('schema-false'), false));
+    assert.equal(store.getMonitorRow(falseId).notify_enabled, 0);
+    // 调用方漏传时不依赖列默认 1：插入路径显式写 0。
+    const omittedId = store.insertMonitorRow(rowInput(uniqueName('schema-omit'), undefined));
+    assert.equal(store.getMonitorRow(omittedId).notify_enabled, 0);
+
+    // 绕过插入路径直接 INSERT 且省略该列才会得到列默认 1；当前无其他运行时插入路径，接受。
+    const rawName = uniqueName('schema-raw');
+    db.prepare(
+      `INSERT INTO service_monitors
+         (name, name_key, type, target_cipher, target_summary_cipher, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).run(rawName, rawName.toLowerCase(), 'http', 'x', 'x', nowIso, nowIso);
+    assert.equal(store.findMonitorByNameKey(rawName.toLowerCase()).notify_enabled, 1);
+
+    const column = db
+      .prepare('PRAGMA table_info(service_monitors)')
+      .all()
+      .find((item) => item.name === 'notify_enabled');
+    assert.equal(column.type, 'INTEGER');
+    assert.equal(column.notnull, 1);
+    assert.equal(column.dflt_value, '1');
+  } finally {
+    cleanupWorld();
+  }
+});
+
 test('API：字段校验与受禁目标 400', async () => {
   cleanupWorld();
   const world = createHandlerWorld();

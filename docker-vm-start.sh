@@ -124,11 +124,34 @@ resolve_addr() {
   return 0
 }
 
-# 解析 VM_LATENCY_OFFSET：整数 + s/m/h，换算后 1–300 秒；空值取默认 10s。
-# 非法值回退 10s 并返回 1（调用方只记类别日志，不打印原始值）。
+# 去掉两端空白（POSIX space：空格/制表符/换行等），中间空白保留；
+# 应用侧同用 trim 口径，避免 shell 误判带空白的合法值。
+trim_ws() {
+  value=$1
+  while :; do
+    case "$value" in
+      [[:space:]]*) value=${value#?} ;;
+      *) break ;;
+    esac
+  done
+  while :; do
+    case "$value" in
+      *[[:space:]]) value=${value%?} ;;
+      *) break ;;
+    esac
+  done
+  printf '%s' "$value"
+}
+
+# 解析 VM_LATENCY_OFFSET：两端空白先去除；整数 + s/m/h，换算后 1–300 秒。
+# trim 后为空按未设置取默认 10s（不告警）；非法值回退 10s 并返回 1
+# （调用方只记类别日志，不打印原始值）。
 resolve_latency() {
-  latency=${VM_LATENCY_OFFSET:-$DEFAULT_VM_LATENCY}
-  [ -n "$latency" ] || latency=$DEFAULT_VM_LATENCY
+  latency=$(trim_ws "${VM_LATENCY_OFFSET:-$DEFAULT_VM_LATENCY}")
+  if [ -z "$latency" ]; then
+    latency=$DEFAULT_VM_LATENCY
+    return 0
+  fi
   case "$latency" in
     *s) unit=s; mult=1 ;;
     *m) unit=m; mult=60 ;;

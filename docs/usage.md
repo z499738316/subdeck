@@ -168,7 +168,7 @@ npm start
 | `VM_ENABLED` | `1` | 仅 Docker：是否启动内置 VictoriaMetrics；只有字面量 `0` 关闭，关闭后回到单进程行为 |
 | `VM_RETENTION_PERIOD` | `90d` | 仅 Docker：VM 数据保留期，支持 `30d`、`180d` 等 VM 格式 |
 | `VM_MEMORY_LIMIT` | `256MB` | 仅 Docker：VM 缓存预算（`-memory.allowedBytes`），不是容器内存硬上限 |
-| `VM_LATENCY_OFFSET` | `10s` | 仅 Docker：指标延迟可见窗口（VM `-search.latencyOffset`）；整数 + `s`/`m`/`h`，换算后 1–300 秒，非法值回退 `10s` 并只记类别日志 |
+| `VM_LATENCY_OFFSET` | `10s` | 仅 Docker：指标延迟可见窗口（VM `-search.latencyOffset`）；先去除两端空白（空格/制表符/换行）再校验，整数 + `s`/`m`/`h`，换算后 1–300 秒；纯空白按未设置取 `10s`，非法值回退 `10s` 并只记类别日志 |
 | `VM_STORAGE_PATH` | `${DATA_DIR}/victoriametrics` | 仅 Docker：VM 数据目录；必须绝对路径，默认跟随 `DATA_DIR` |
 | `VM_LISTEN_ADDR` | `127.0.0.1:8428` | 仅 Docker：VM 监听地址；只接受 loopback，不要改成 `0.0.0.0` |
 | `VM_URL` | `http://127.0.0.1:8428`（仅 Docker 默认注入） | Node 侧写入/查询地址；只接受 `http` + loopback 主机（`127.0.0.1`、`localhost`、`[::1]`），无 userinfo/query/hash。非 loopback 地址会被拒绝并禁用集成（只记类别日志），不支持远程 VictoriaMetrics。Docker 未设置时用默认 loopback；显式空值（`.env` 中写 `VM_URL=`）禁用集成。本地 `npm start` 未设置或空值=禁用（不会自动连本机 8428） |
@@ -185,7 +185,7 @@ Docker 镜像内置固定版本 VictoriaMetrics（`v1.157.0`，Apache-2.0），�
 - **数据目录**：默认 `/data/victoriametrics`（跟随 `DATA_DIR`），与 `subdeck.db`、`secret.key` 同在 `/data` 卷；不要指向 `/data` 根、`substore/`、`mcp-work/` 等已有数据目录，启动脚本会拒绝并回退默认目录。
 - **保留期与磁盘**：默认保留 `90d`（`VM_RETENTION_PERIOD` 可改）；2.10.0 起写入主机与服务长期指标，磁盘占用随指标量和保留期增长，估算见下文「长期指标」。
 - **内存**：`VM_MEMORY_LIMIT` 是 VM 的缓存预算，不是容器 cgroup 硬上限，不能理解为“最多只占 256MB”。512MB 内存的 VPS 建议设 `VM_MEMORY_LIMIT=128MB` 或 `VM_ENABLED=0`，并同时给容器设置内存限制。
-- **延迟窗口**：VM 用 `-search.latencyOffset` 控制“多新的样本算可见”；2.10.1 起默认 `VM_LATENCY_OFFSET=10s`（原 VM 默认约 30 秒）。允许整数 + `s`/`m`/`h`（如 `5s`、`30s`、`1m`），换算后 1–300 秒；非法/空白值回退 `10s`，日志只记「延迟参数非法」类别，不打印原始值。启动脚本与应用侧使用同一解析规则，历史查询响应返回生效整数秒。
+- **延迟窗口**：VM 用 `-search.latencyOffset` 控制“多新的样本算可见”；2.10.1 起默认 `VM_LATENCY_OFFSET=10s`（原 VM 默认约 30 秒）。允许整数 + `s`/`m`/`h`（如 `5s`、`30s`、`1m`），换算后 1–300 秒。2.10.2 起启动脚本与应用侧都先去除两端空白（空格、制表符、换行）再校验：`" 30s"`、`"1m "` 等按 trim 后的值生效；纯空白按未设置取 `10s` 且不告警；内部空白（如 `30 s`）按非法处理；非法值回退 `10s`，日志只记「延迟参数非法」类别，不打印原始值。启动脚本与应用侧使用同一解析规则，历史查询响应返回生效整数秒。
 - **关闭与回滚**：在 `.env` 或 Compose 中设 `VM_ENABLED=0` 后重建容器（`docker compose up -d`）即可完全回到单进程行为；已有的 `victoriametrics/` 目录保留不删除，回退旧镜像时也不会被读取或清理。
 - **健康与排障**：容器 `HEALTHCHECK` 仍只检查 Subdeck `/health`；VM 健康不是容器 healthy 的硬条件。容器内可用 `docker exec <容器> wget -qO- http://127.0.0.1:8428/health` 检查；启动日志 `[vm-start]` 会打印 VM 版本与监听地址，VM 启动失败或超时不会阻塞 Subdeck 启动，也不会自动重启。
 - **监听地址**：只接受 `127.0.0.1:<端口>` 或 `[::1]:<端口>`；空值、`0.0.0.0`、`::`、多地址或主机名会回退默认 loopback 并记录日志。端口与 `PORT`、`SUBSTORE_EMBED_PORT` 冲突时会跳过 VM，避免主服务起不来。
@@ -957,12 +957,13 @@ GET /api/resources/validation
 - **列表与详情**：状态为正常/离线/待检测/暂停/环境不支持；展示目标摘要（HTTP 只到 scheme+host+端口，TCP 为 host:port，Ping 为 host）、间隔、最后检查、最近 50 次心跳、24h/30d 可用率、响应时间与证书剩余天数。可用率按 `up / (up + down)` 滚动窗口计算，暂停与环境不支持不计入分母；证书 ≤30 天标警示，不单独发证书通知。行内展开显示 6 项指标、大心跳条、24 小时响应曲线（5 分钟桶）与最近心跳表，不新增独立路由。
 - **暂停、编辑与删除**：暂停立即停止调度与通知并保留历史，恢复后状态回到待检测并在 5 秒内触发一次探测；删除需输入监控名称完全匹配，删除后心跳、可用率与状态页条目一并清理。
 - **探测限制**：允许私网目标，但始终阻断云元数据、回环、link-local、未指定、组播与广播地址；保存、DNS 解析结果、每跳重定向与连接都复用同一判定，解析失败按阻断处理。HTTP 只允许 GET/HEAD、最多 5 跳、不读取响应正文（≤64 KiB 上限）、TLS 默认校验且不可关闭；TCP 只做 connect；Ping 使用系统 `ping`，能力检测失败时显示「环境不支持」，不判离线、不计可用率。调度约 5 秒 tick，全局在途 ≤10，每项同一时刻最多 1 个周期。
-- **通知**：新增「服务离线」「服务恢复」两类事件；只在状态变化时发送，同一状态不重复，两条通知至少间隔 60 秒，冷却结束后按最后状态补发；正文只含名称、分组、类型、状态、本地时间、响应时间或错误类型，不含目标、URL、IP、端口、header 或 token。既有渠道不会自动订阅，需在通知渠道中手动勾选；主机离线不触发服务通知。
+- **通知**：新增「服务离线」「服务恢复」两类事件；只在状态变化时发送，同一状态不重复，两条通知至少间隔 60 秒，冷却结束后按最后状态补发；正文只含名称、分组、类型、状态、本地时间、响应时间或错误类型，不含目标、URL、IP、端口、header 或 token。既有渠道不会自动订阅，需在通知渠道中手动勾选；主机离线不触发服务通知。编辑接口 `PUT /api/monitors/:id` 的 `notifyEnabled` 只接受布尔 `true`/`false`（2.10.2 起）；字符串、数字、`null` 等非布尔值返回 400 且不写库，不传保持原值。
 - **公开状态页**：在服务 tab 的「状态页设置」中启用、设置 token 保护与地址，可复制/打开、重置地址、轮换 token；默认关闭。关闭、slug 不存在或 token 错误统一 404 `no-store`。关闭后重新启用会重置 slug 并轮换已有 token，旧分享链接不复活。页面无应用壳、跟随系统深浅色，只显示名称、分组、状态、24h/30d 可用率、最近 50 次心跳与最近检查；不显示目标、响应、HTTP 状态码、错误详情或证书；暂停/环境不支持不出现，待检测显示「检测中」。服务端对授权通过的页面缓存渲染结果 30 秒（客户端仍 `no-store`），公开页高频访问不会每次重扫 30 天心跳。
 
 **数据、备份与不兼容变更**
 
 - 主机 token、服务目标/摘要、状态页 token 都加密保存；`secret.key` 缺失或与已保存密文不匹配时，列表摘要显示「无法解密」、查看完整目标/新建目标/状态页 token 写入返回 503（不静默改用新 key、不回显密文）。`subdeck.db` 与 `secret.key` 必须成对备份；主机采样只保留 24 小时，心跳保留 30 天。
+- **通知开关列默认值**：`service_monitors.notify_enabled` 列仍为 `INTEGER NOT NULL DEFAULT 1`，2.10.2 决定不迁移。运行时唯一插入路径（`insertMonitorRow`）显式写 `0`/`1`：创建缺省 `false` 存 `0`，布尔 `true` 存 `1`；绕过 API 直接 `INSERT` 且省略该列会得到 `1`，当前无其他插入路径。SQLite 修改列默认值需重建表/迁移，风险大于收益，暂不接受；需要时另立 schema 任务（先备份 DB/`secret.key` 并可回滚）。
 - 旧 `family_services` / `family_service_checks` 与 family settings 保留在库中，新代码不读写、不展示、不 DROP；如需清空须另行确认。
 - 反向代理需放行 `POST /api/host/report`、`GET/HEAD /api/host/agent/<version>/*`、`GET /i/<id>`（根路径或 `/deck` 前缀）、`GET /api/hosts/<id>/install-script`、`GET /api/hosts/<id>/offline-package` 与 `/status-page/<slug>`，并确认 `Authorization` 与 `X-Subdeck-Base` 请求头透传、请求体上限 ≥32 KiB；`/i/` 关闭访问日志，两个下载接口与 `/i/` 关闭缓存/缓冲，详见「反向代理 → 主机接入短链接与下载接口」。
 

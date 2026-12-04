@@ -134,7 +134,16 @@ function collectFieldChanges(body, row) {
   if (options.value.expectedStatus !== undefined) {
     changes.expected_status = options.value.expectedStatus;
   }
-  if (body.notifyEnabled !== undefined) changes.notify_enabled = body.notifyEnabled ? 1 : 0;
+  if (body.notifyEnabled !== undefined) {
+    // 与 POST 的“仅布尔 true 开启”口径区分：编辑接口不猜真值，非布尔直接 400，
+    // 且在写库前拒绝，避免 "false" 被写成 1 或与同请求其他字段部分落库。
+    if (typeof body.notifyEnabled !== 'boolean') {
+      throw new HttpError(400, 'notifyEnabled 必须是布尔值', {
+        errors: ['notifyEnabled 必须是布尔值'],
+      });
+    }
+    changes.notify_enabled = body.notifyEnabled ? 1 : 0;
+  }
   return changes;
 }
 
