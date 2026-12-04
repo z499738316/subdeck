@@ -1,5 +1,4 @@
 import type { MonitorChartPoint, MonitorItem, MonitorLastNotification } from '@/lib/api-types';
-import * as React from 'react';
 import { Bell, ChartLine, Eye, EyeOff, Pause, Pencil, Play, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -112,6 +111,8 @@ export function MonitorDetailHead({
   onEdit,
   onTogglePause,
   onDelete,
+  historyOpen,
+  onHistoryOpenChange,
 }: {
   monitor: MonitorItem;
   status: MonitorItem['status'];
@@ -119,8 +120,9 @@ export function MonitorDetailHead({
   onEdit: () => void;
   onTogglePause: () => void;
   onDelete: () => void;
+  historyOpen: boolean;
+  onHistoryOpenChange: (open: boolean) => void;
 }) {
-  const [historyOpen, setHistoryOpen] = React.useState(false);
   return (
     <div className="msv-detail-head">
       <MonitorStatusChip status={status} testId="monitor-detail-chip" />
@@ -132,12 +134,16 @@ export function MonitorDetailHead({
       <MonitorDetailActions
         monitor={monitor}
         paused={paused}
-        onHistory={() => setHistoryOpen(true)}
+        onHistory={() => onHistoryOpenChange(true)}
         onEdit={onEdit}
         onTogglePause={onTogglePause}
         onDelete={onDelete}
       />
-      <MonitorHistoryDialog open={historyOpen} monitor={monitor} onOpenChange={setHistoryOpen} />
+      <MonitorHistoryDialog
+        open={historyOpen}
+        monitor={monitor}
+        onOpenChange={onHistoryOpenChange}
+      />
     </div>
   );
 }

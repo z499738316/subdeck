@@ -301,3 +301,50 @@ it('展开详情：历史入口存在且为操作区第一个按钮', async () =
   const actions = history.closest('.msv-detail-actions');
   expect(actions?.firstElementChild).toBe(history);
 });
+
+it('历史对话框 Esc 关闭：只关闭对话框，详情保持展开、焦点回到历史按钮', async () => {
+  const user = userEvent.setup();
+  const monitor = makeMonitor({ id: 9, name: 'MySQL 3306', type: 'tcp' });
+  apiMocks.monitors.mockResolvedValue(
+    makeResponse({ monitors: [monitor], summary: summaryOf([monitor]) }),
+  );
+  apiMocks.monitorDetail.mockResolvedValue(makeDetail(monitor));
+  apiMocks.monitorMetrics.mockResolvedValue({
+    enabled: false,
+    range: '24h',
+    step: 300,
+    series: [],
+  });
+  renderTab();
+  await user.click(await screen.findByTestId('monitor-expand-9'));
+  const history = await screen.findByTestId('monitor-history');
+  await user.click(history);
+  const dialog = await screen.findByTestId('monitor-history-dialog');
+  await waitFor(() => expect(dialog).toHaveAttribute('data-state', 'disabled'));
+
+  await user.keyboard('{Escape}');
+
+  await waitFor(() =>
+    expect(screen.queryByTestId('monitor-history-dialog')).not.toBeInTheDocument(),
+  );
+  expect(screen.getByTestId('monitor-detail-9')).toBeInTheDocument();
+  expect(screen.getByTestId('monitor-expand-9')).toHaveAttribute('aria-expanded', 'true');
+  await waitFor(() => expect(screen.getByTestId('monitor-history')).toHaveFocus());
+});
+
+it('无对话框时 Esc 仍收起详情并回焦展开按钮', async () => {
+  const user = userEvent.setup();
+  const monitor = makeMonitor({ id: 9, name: 'MySQL 3306', type: 'tcp' });
+  apiMocks.monitors.mockResolvedValue(
+    makeResponse({ monitors: [monitor], summary: summaryOf([monitor]) }),
+  );
+  apiMocks.monitorDetail.mockResolvedValue(makeDetail(monitor));
+  renderTab();
+  await user.click(await screen.findByTestId('monitor-expand-9'));
+  expect(await screen.findByTestId('monitor-detail-9')).toBeInTheDocument();
+
+  await user.keyboard('{Escape}');
+
+  await waitFor(() => expect(screen.queryByTestId('monitor-detail-9')).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.getByTestId('monitor-expand-9')).toHaveFocus());
+});

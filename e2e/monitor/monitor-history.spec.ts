@@ -285,4 +285,14 @@ test('服务详情历史入口：首个操作按钮；TCP 只有可用率/响应
   await expect(page.getByTestId('history-chart-latency')).toBeVisible();
   await expect(page.getByTestId('history-chart-http')).toHaveCount(0);
   await expect(page.getByTestId('history-chart-cert')).toHaveCount(0);
+
+  // Esc 只关闭历史对话框：父级详情保持展开，焦点回到历史按钮（AC-06 / 01 §7.5）。
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(detail).toBeVisible();
+  await expect(page.getByTestId(`monitor-expand-${monitorId}`)).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  await expect(history).toBeFocused();
 });

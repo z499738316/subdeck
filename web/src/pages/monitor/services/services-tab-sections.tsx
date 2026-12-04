@@ -116,6 +116,8 @@ export function ServicesListSection({
   onEdit,
   onTogglePause,
   onDelete,
+  historyOpen,
+  onHistoryOpenChange,
 }: {
   query: ServicesQuery;
   expandedId: number | null;
@@ -124,6 +126,8 @@ export function ServicesListSection({
   onEdit: (monitor: MonitorItem) => void;
   onTogglePause: (monitor: MonitorItem) => void;
   onDelete: (monitor: MonitorItem) => void;
+  historyOpen: boolean;
+  onHistoryOpenChange: (open: boolean) => void;
 }) {
   const { total, visible, filtering, clearFilters, monitorsQuery, now } = query;
   return (
@@ -149,6 +153,8 @@ export function ServicesListSection({
           onEdit={() => onEdit(monitor)}
           onTogglePause={() => onTogglePause(monitor)}
           onDelete={() => onDelete(monitor)}
+          historyOpen={historyOpen}
+          onHistoryOpenChange={onHistoryOpenChange}
         />
       )}
     />

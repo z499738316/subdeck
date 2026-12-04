@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import {
   useExpandedRow,
   useMonitorFormActions,
@@ -5,6 +6,11 @@ import {
   useMonitorTarget,
   useServicesDialogs,
   useServicesQuery,
+  type MonitorFormActions,
+  type MonitorRowActions,
+  type MonitorTargetState,
+  type ServicesDialogsState,
+  type ServicesQuery,
 } from './services-tab-hooks';
 import {
   ServicesDialogsSection,
@@ -13,6 +19,52 @@ import {
   ServicesToolbarSection,
 } from './services-tab-sections';
 import './services.css';
+
+function ServicesTabView({
+  query,
+  dialogs,
+  expanded,
+  target,
+  form,
+  rowActions,
+}: {
+  query: ServicesQuery;
+  dialogs: ServicesDialogsState;
+  expanded: ReturnType<typeof useExpandedRow>;
+  target: MonitorTargetState;
+  form: MonitorFormActions;
+  rowActions: MonitorRowActions;
+}) {
+  return (
+    <>
+      <ServicesStatusSection query={query} />
+      <ServicesToolbarSection
+        query={query}
+        createButtonRef={dialogs.createButtonRef}
+        onCreate={form.openCreate}
+        onStatusPage={() => dialogs.setStatusOpen(true)}
+      />
+      <ServicesListSection
+        query={query}
+        expandedId={expanded.expandedId}
+        registerExpandButton={expanded.registerExpandButton}
+        onToggle={rowActions.toggleExpanded}
+        onEdit={form.openEdit}
+        onTogglePause={rowActions.togglePause}
+        onDelete={dialogs.setDeleteTarget}
+        historyOpen={dialogs.historyOpen}
+        onHistoryOpenChange={dialogs.setHistoryOpen}
+      />
+      <ServicesDialogsSection
+        dialogs={dialogs}
+        query={query}
+        target={target}
+        form={form}
+        rowActions={rowActions}
+      />
+    </>
+  );
+}
 
 export default function ServicesTab({ active }: { active: boolean }) {
   const query = useServicesQuery(active);
@@ -23,6 +75,13 @@ export default function ServicesTab({ active }: { active: boolean }) {
     dialogs.dialogsOpenRef,
   );
   const target = useMonitorTarget();
+
+  // 详情被收起/删除/过滤后，历史对话框随详情卸载，避免 dialogsOpen 卡在 true 挡住后续 Esc 收起。
+  const { setHistoryOpen } = dialogs;
+  useEffect(() => {
+    if (expanded.expandedId === null) setHistoryOpen(false);
+  }, [expanded.expandedId, setHistoryOpen]);
+
   const form = useMonitorFormActions({
     total: query.total,
     editing: dialogs.editing,
@@ -43,30 +102,13 @@ export default function ServicesTab({ active }: { active: boolean }) {
   });
 
   return (
-    <>
-      <ServicesStatusSection query={query} />
-      <ServicesToolbarSection
-        query={query}
-        createButtonRef={dialogs.createButtonRef}
-        onCreate={form.openCreate}
-        onStatusPage={() => dialogs.setStatusOpen(true)}
-      />
-      <ServicesListSection
-        query={query}
-        expandedId={expanded.expandedId}
-        registerExpandButton={expanded.registerExpandButton}
-        onToggle={rowActions.toggleExpanded}
-        onEdit={form.openEdit}
-        onTogglePause={rowActions.togglePause}
-        onDelete={dialogs.setDeleteTarget}
-      />
-      <ServicesDialogsSection
-        dialogs={dialogs}
-        query={query}
-        target={target}
-        form={form}
-        rowActions={rowActions}
-      />
-    </>
+    <ServicesTabView
+      query={query}
+      dialogs={dialogs}
+      expanded={expanded}
+      target={target}
+      form={form}
+      rowActions={rowActions}
+    />
   );
 }

@@ -50,8 +50,11 @@ export function useServicesDialogs() {
   const [editing, setEditing] = useState<MonitorItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MonitorItem | null>(null);
   const [statusOpen, setStatusOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const createButtonRef = useRef<HTMLButtonElement>(null);
-  const dialogsOpen = formOpen || Boolean(deleteTarget) || statusOpen;
+  // 历史对话框挂在展开详情内，必须与其它对话框一起屏蔽 Esc 收起详情，
+  // 否则同一 Esc 会先收起详情，再让对话框的焦点归还目标被卸载。
+  const dialogsOpen = formOpen || Boolean(deleteTarget) || statusOpen || historyOpen;
   const dialogsOpenRef = useRef(dialogsOpen);
   dialogsOpenRef.current = dialogsOpen;
   return {
@@ -63,6 +66,8 @@ export function useServicesDialogs() {
     setDeleteTarget,
     statusOpen,
     setStatusOpen,
+    historyOpen,
+    setHistoryOpen,
     createButtonRef,
     dialogsOpenRef,
   };
@@ -86,7 +91,9 @@ export function useExpandedRow(
   useEffect(() => {
     if (expandedId === null) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || dialogsOpenRef.current) return;
+      // 对话框（Radix DismissableLayer）在 document capture 阶段消费 Esc 并 preventDefault，
+      // 同一 Esc 不应再收起详情；dialogsOpenRef 兜底未消费 Esc 的浮层。
+      if (event.key !== 'Escape' || event.defaultPrevented || dialogsOpenRef.current) return;
       const target = expandedId;
       setExpandedId(null);
       requestAnimationFrame(() => expandButtons.current.get(target)?.focus());

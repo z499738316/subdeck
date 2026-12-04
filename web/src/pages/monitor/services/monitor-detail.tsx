@@ -17,6 +17,9 @@ export interface MonitorDetailProps {
   onEdit: () => void;
   onTogglePause: () => void;
   onDelete: () => void;
+  /** 历史对话框 open 状态由 tab 持有，与其它对话框统一参与 Esc 协调。 */
+  historyOpen: boolean;
+  onHistoryOpenChange: (open: boolean) => void;
 }
 
 /** 行内详情展开区（02-ui §6.8）：紧贴 MonitorRow 下方，不改变行高。 */
@@ -26,6 +29,8 @@ export function MonitorDetail({
   onEdit,
   onTogglePause,
   onDelete,
+  historyOpen,
+  onHistoryOpenChange,
 }: MonitorDetailProps) {
   const detail = useMonitorDetail(monitor.id);
   const live = detail.data?.monitor ?? monitor;
@@ -33,7 +38,6 @@ export function MonitorDetail({
   const paused = live.status === 'paused';
   const downError = live.status === 'down' ? monitorErrorLabel(live.lastErrorType) : '';
   const successAt = lastSuccessAt(live);
-
   return (
     <div
       id={`monitor-detail-${monitor.id}`}
@@ -49,8 +53,9 @@ export function MonitorDetail({
         onEdit={onEdit}
         onTogglePause={onTogglePause}
         onDelete={onDelete}
+        historyOpen={historyOpen}
+        onHistoryOpenChange={onHistoryOpenChange}
       />
-
       <MonitorDetailTargetSection
         monitor={monitor}
         now={now}
@@ -58,11 +63,8 @@ export function MonitorDetail({
         downError={downError}
         successAt={successAt}
       />
-
       <MonitorDetailMetrics monitor={live} now={now} />
-
       <MonitorDetailHeartbeatSection live={live} />
-
       <MonitorDetailChartSection
         live={live}
         now={now}
