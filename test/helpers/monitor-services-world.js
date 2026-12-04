@@ -68,6 +68,7 @@ process.once('exit', releaseMigrationLock);
 if (process.env.SUBDECK_TEST_KEEP_VM_ENV !== '1') {
   delete process.env.VM_URL;
   delete process.env.VM_QUEUE_MAX;
+  delete process.env.VM_LATENCY_OFFSET;
   process.env.VM_ENABLED = '0';
 }
 
@@ -114,11 +115,13 @@ export const { createChannel, setNotificationTimingForTest, waitForNotifications
 export const vmMetrics = loaded.vm;
 
 /** 服务侧真实 VM 用例：显式开启/关闭并重置模块单例配置与 writer。 */
-export function configureVmForTest({ url, queueMax } = {}) {
+export function configureVmForTest({ url, queueMax, latencyOffset } = {}) {
   process.env.VM_ENABLED = '1';
   process.env.VM_URL = url || 'http://127.0.0.1:8428';
   if (queueMax === undefined) delete process.env.VM_QUEUE_MAX;
   else process.env.VM_QUEUE_MAX = String(queueMax);
+  if (latencyOffset === undefined) delete process.env.VM_LATENCY_OFFSET;
+  else process.env.VM_LATENCY_OFFSET = String(latencyOffset);
   loaded.vm.resetVmConfigForTest();
   loaded.vm.resetVmWriterForTest();
 }
@@ -127,6 +130,7 @@ export function disableVmForTest() {
   process.env.VM_ENABLED = '0';
   delete process.env.VM_URL;
   delete process.env.VM_QUEUE_MAX;
+  delete process.env.VM_LATENCY_OFFSET;
   loaded.vm.resetVmConfigForTest();
   loaded.vm.resetVmWriterForTest();
 }

@@ -86,6 +86,8 @@ async function createMonitor(req, res, ctx) {
     canonical: resolved.canonical,
     summary: resolved.summary,
     enabled,
+    // 仅布尔 true 视为开启；缺省/其他值都按关闭处理（2.10.1）。
+    notifyEnabled: body.notifyEnabled === true,
   });
   const id = store.insertMonitorRow(row);
   pokeMonitor(id);

@@ -168,9 +168,10 @@ npm start
 | `VM_ENABLED` | `1` | 仅 Docker：是否启动内置 VictoriaMetrics；只有字面量 `0` 关闭，关闭后回到单进程行为 |
 | `VM_RETENTION_PERIOD` | `90d` | 仅 Docker：VM 数据保留期，支持 `30d`、`180d` 等 VM 格式 |
 | `VM_MEMORY_LIMIT` | `256MB` | 仅 Docker：VM 缓存预算（`-memory.allowedBytes`），不是容器内存硬上限 |
+| `VM_LATENCY_OFFSET` | `10s` | 仅 Docker：指标延迟可见窗口（VM `-search.latencyOffset`）；整数 + `s`/`m`/`h`，换算后 1–300 秒，非法值回退 `10s` 并只记类别日志 |
 | `VM_STORAGE_PATH` | `${DATA_DIR}/victoriametrics` | 仅 Docker：VM 数据目录；必须绝对路径，默认跟随 `DATA_DIR` |
 | `VM_LISTEN_ADDR` | `127.0.0.1:8428` | 仅 Docker：VM 监听地址；只接受 loopback，不要改成 `0.0.0.0` |
-| `VM_URL` | `http://127.0.0.1:8428`（仅 Docker 默认注入） | Node 侧写入/查询地址；只接受 `http(s)`、无 userinfo/query/hash。Docker 未设置时用默认 loopback；显式空值（`.env` 中写 `VM_URL=`）禁用集成。本地 `npm start` 未设置或空值=禁用（不会自动连本机 8428） |
+| `VM_URL` | `http://127.0.0.1:8428`（仅 Docker 默认注入） | Node 侧写入/查询地址；只接受 `http` + loopback 主机（`127.0.0.1`、`localhost`、`[::1]`），无 userinfo/query/hash。非 loopback 地址会被拒绝并禁用集成（只记类别日志），不支持远程 VictoriaMetrics。Docker 未设置时用默认 loopback；显式空值（`.env` 中写 `VM_URL=`）禁用集成。本地 `npm start` 未设置或空值=禁用（不会自动连本机 8428） |
 | `VM_QUEUE_MAX` | `2000` | 异步写入队列上限（行）；非法值回落 2000，上限钳制 100000 |
 
 修改对外端口时，编辑 `.env` 中的 `PORT` 即可；Compose 会同步调整容器监听与端口映射。
@@ -184,10 +185,11 @@ Docker 镜像内置固定版本 VictoriaMetrics（`v1.157.0`，Apache-2.0），�
 - **数据目录**：默认 `/data/victoriametrics`（跟随 `DATA_DIR`），与 `subdeck.db`、`secret.key` 同在 `/data` 卷；不要指向 `/data` 根、`substore/`、`mcp-work/` 等已有数据目录，启动脚本会拒绝并回退默认目录。
 - **保留期与磁盘**：默认保留 `90d`（`VM_RETENTION_PERIOD` 可改）；2.10.0 起写入主机与服务长期指标，磁盘占用随指标量和保留期增长，估算见下文「长期指标」。
 - **内存**：`VM_MEMORY_LIMIT` 是 VM 的缓存预算，不是容器 cgroup 硬上限，不能理解为“最多只占 256MB”。512MB 内存的 VPS 建议设 `VM_MEMORY_LIMIT=128MB` 或 `VM_ENABLED=0`，并同时给容器设置内存限制。
+- **延迟窗口**：VM 用 `-search.latencyOffset` 控制“多新的样本算可见”；2.10.1 起默认 `VM_LATENCY_OFFSET=10s`（原 VM 默认约 30 秒）。允许整数 + `s`/`m`/`h`（如 `5s`、`30s`、`1m`），换算后 1–300 秒；非法/空白值回退 `10s`，日志只记「延迟参数非法」类别，不打印原始值。启动脚本与应用侧使用同一解析规则，历史查询响应返回生效整数秒。
 - **关闭与回滚**：在 `.env` 或 Compose 中设 `VM_ENABLED=0` 后重建容器（`docker compose up -d`）即可完全回到单进程行为；已有的 `victoriametrics/` 目录保留不删除，回退旧镜像时也不会被读取或清理。
 - **健康与排障**：容器 `HEALTHCHECK` 仍只检查 Subdeck `/health`；VM 健康不是容器 healthy 的硬条件。容器内可用 `docker exec <容器> wget -qO- http://127.0.0.1:8428/health` 检查；启动日志 `[vm-start]` 会打印 VM 版本与监听地址，VM 启动失败或超时不会阻塞 Subdeck 启动，也不会自动重启。
 - **监听地址**：只接受 `127.0.0.1:<端口>` 或 `[::1]:<端口>`；空值、`0.0.0.0`、`::`、多地址或主机名会回退默认 loopback 并记录日志。端口与 `PORT`、`SUBSTORE_EMBED_PORT` 冲突时会跳过 VM，避免主服务起不来。
-- **host 网络**：不推荐 `network_mode: host`；该模式下容器 loopback 就是宿主 loopback，`8428` 会出现在宿主机上，VM API 没有鉴权，可能被本机其他进程访问。不要把 `8428` 映射到宿主机或公网。
+- **host 网络**：不推荐 `network_mode: host`；该模式下容器 loopback 就是宿主 loopback，`8428` 会出现在宿主机上，VM API 没有鉴权，可能被本机其他进程访问。不要把 `8428` 映射到宿主机或公网。应用侧只接受 loopback `VM_URL`；写成 `0.0.0.0`、`127.0.0.2`、内网 IP 或域名时集成直接禁用并只记类别日志，不支持远程 VM。
 
 备份与恢复见下文「数据、备份与恢复」：在线直接 `tar`/复制 `/data` 可能拿到不一致的 VM 文件，最稳的方式是先停容器再整体复制。
 
@@ -202,15 +204,16 @@ Docker 镜像内置固定版本 VictoriaMetrics（`v1.157.0`，Apache-2.0），�
 - **查询 API**（管理员会话，仅 GET，不接受任意 PromQL、起止时间）：
   - `GET /api/hosts/:id/metrics?range=1h|24h|7d|30d&step=30..86400`
   - `GET /api/monitors/:id/metrics?range=1h|24h|7d|30d&step=30..86400`
-  - 返回 `{enabled, range, step, series:[{metric, points:[[ts,value]]}]}`；每条序列 ≤1001 点，超限自动提升 step 并回显实际值；成功结果缓存 10 秒。主机网络返回 `_bytes_per_second` 派生速率，不返回累计值。
+  - 返回 `{enabled, range, step, latencyOffsetSeconds, series:[{metric, points:[[ts,value]]}]}`；`latencyOffsetSeconds` 是当前生效的延迟窗口整数秒（默认 10，`VM_LATENCY_OFFSET=1m` 时为 60），前端历史对话框按该值显示「最新点可能延迟约 N 秒」；每条序列 ≤1001 点，超限自动提升 step 并回显实际值；成功结果缓存 10 秒。主机网络返回 `_bytes_per_second` 派生速率，不返回累计值。
   - 查询层对每次 VM `query_range` 请求带 `nocache=1`，绕过 VictoriaMetrics 结果缓存。VM 默认缓存会按缓存网格对齐求值时间，新写入样本在 24h/7d/30d 等长范围可能返回空；只对这几条固定查询禁用缓存，不改 VM 全局启动参数（不影响其它查询的缓存性能）。
-  - VM 未启用（`VM_ENABLED=0` 或空/非法 `VM_URL`）返回 200 `enabled:false`；已启用但不可达/超时返回 503 `vm_unavailable`（固定文案，不回显 VM 地址或上游响应）。
+  - VM 未启用（`VM_ENABLED=0`、空/非法 `VM_URL` 或非 loopback `VM_URL`）返回 200 `enabled:false`（仍带生效延迟秒数）；已启用但不可达/超时返回 503 `vm_unavailable`（固定文案，不回显 VM 地址或上游响应）。
 - **页面入口**：主机卡底部「历史」图标、服务详情「历史」按钮；对话框支持 1h/24h/7d/30d（默认 24h）。VM 未启用显示「长期历史未启用」，不可用显示「长期历史暂不可用」+ 重试，均不遮挡现有卡片/详情。
 - **写入队列**：有界队列默认 2000 行 + 单飞 flush；单次写入超时 2 秒，失败丢弃该批并退避约 5 秒；队列满丢弃并计数。成功 / 失败日志只含计数与类别，不含名称、token 或目标。
-- **可见延迟**：VM 默认约 30 秒延迟可见，1h 图末端可能略滞后，属正常现象。
+- **可见延迟**：2.10.1 起默认 `VM_LATENCY_OFFSET=10s`（可调 1–300 秒），1h 图末端仍可能有约 10 秒滞后；历史对话框提示按查询响应里的 `latencyOffsetSeconds` 显示，不再写死 30 秒。
+- **AI 工具豁免（coding-standards §26）**：2.10.1 决定不注册 AI/MCP 指标查询工具。理由：长期历史属于主机/服务运维元数据，交给 AI 助手或 MCP Token 读取会扩大暴露面；影响：AI 助手不能查询长期指标；替代：管理员历史对话框与 `GET /api/hosts/:id/metrics`、`GET /api/monitors/:id/metrics` 两个查询 API 已满足页面与脚本需求。该豁免在 `01-requirements.md` 与 `03-dev.md` 记录，并由测试确认工具注册表数量不变。
 - **容量估算**：8 台现状约 112 样本/分钟；100 台主机 + 100 个服务约 1800 样本/分钟（30 行/秒、2.59M/天、约 233M 样本/90d），按压缩后 1–2 字节/样本估算约 0.23–0.47 GB/90d，另加索引与缓存；8 台约 16 万样本/天。队列 2000 行约覆盖 100+100 峰值 66 秒。小磁盘/小内存机器可缩短 `VM_RETENTION_PERIOD` 或 `VM_ENABLED=0`。
 - **关闭与回滚**：`VM_ENABLED=0` 或显式空 `VM_URL`（`.env` 中写 `VM_URL=`，不要删掉整行）后重建容器即停止写入与查询，行为回到 2.9.2；Compose 对 `VM_URL` 使用“仅未设置时取默认”的单横线写法，显式空值会传入容器并禁用集成。`victoriametrics/` 保留不删除，重新启用从新点继续。不回填 SQLite 中的历史数据。
-- **安全边界**：VM 只在容器内 `127.0.0.1:8428`，无鉴权也没有新增加密/代理层；任何能进入容器或使用 host 网络的进程都能读取这些指标。不要映射 8428、不要配置非 loopback `VM_URL`（会记录告警），变更前评估主机名/分组的暴露范围。
+- **安全边界**：VM 只在容器内 `127.0.0.1:8428`，无鉴权（没有 HTTP 认证/加密层），作为残余风险接受；信任边界是「仅 loopback + 同容器进程」，任何能进入容器或使用 host 网络的进程都能读取这些指标。不要映射 8428、不要使用 host 网络；应用侧非 loopback `VM_URL` 会被拒绝并禁用集成（不是仅告警），不支持远程 VM。变更前评估主机名/分组的暴露范围。
 - **备份**：冷备份 `/data`（含 `victoriametrics/`、`subdeck.db`、`secret.key`）可恢复旧点；在线直接复制 VM 目录不保证一致，最稳是停容器后备份。删除主机/监控后 VM 序列保留到保留期，查询 API 对已删除对象返回 404。
 
 ## 操作指南

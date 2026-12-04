@@ -39,6 +39,7 @@ const READY: MetricsResponse = {
   enabled: true,
   range: '24h' as const,
   step: 300,
+  latencyOffsetSeconds: 10,
   series: [
     {
       metric: 'subdeck_service_availability_percent',
@@ -93,7 +94,8 @@ describe('服务历史对话框', () => {
     const cert = screen.getByTestId('history-summary-cert');
     expect(cert).toHaveTextContent('30 天内到期');
     expect(cert.className).toContain('text-warn');
-    expect(screen.getByTestId('history-lag-note')).toBeInTheDocument();
+    expect(screen.getByTestId('history-lag-note')).toHaveTextContent('最新点可能延迟约 10 秒');
+    expect(screen.getByTestId('history-lag-note')).toHaveAttribute('data-latency-seconds', '10');
   });
 
   it('非 HTTP：只有可用率与响应时间组', async () => {
@@ -131,4 +133,15 @@ describe('服务历史对话框', () => {
       expect(vi.mocked(api.monitorMetrics).mock.calls.length).toBeGreaterThanOrEqual(2),
     );
   });
+});
+
+it('延迟提示消费服务端 60 秒（1m）', async () => {
+  vi.spyOn(api, 'monitorMetrics').mockResolvedValue({
+    ...READY,
+    latencyOffsetSeconds: 60,
+  });
+  renderDialog();
+  await screen.findByTestId('history-chart-availability');
+  expect(screen.getByTestId('history-lag-note')).toHaveTextContent('最新点可能延迟约 60 秒');
+  expect(screen.getByTestId('history-lag-note')).toHaveAttribute('data-latency-seconds', '60');
 });

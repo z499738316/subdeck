@@ -15,6 +15,7 @@ const HOST_METRICS = {
   enabled: true,
   range: '24h',
   step: 300,
+  latencyOffsetSeconds: 10,
   series: [
     {
       metric: 'subdeck_host_cpu_percent',
@@ -66,6 +67,7 @@ const MONITOR_METRICS = {
   enabled: true,
   range: '24h',
   step: 300,
+  latencyOffsetSeconds: 10,
   series: [
     { metric: 'subdeck_service_availability_percent', points: [[1733300000, 100]] },
     { metric: 'subdeck_service_latency_ms', points: [[1733300000, 20]] },
@@ -127,7 +129,7 @@ test('默认未启用：入口可见、打开显示未启用态、无范围组�
   await expect(card.getByTestId('host-history')).toBeFocused();
 });
 
-test('成功态：7 组、默认 24h、30s 说明、范围切换与键盘关闭（深浅色）', async ({ page }) => {
+test('成功态：7 组、默认 24h、延迟提示 10 秒、范围切换与键盘关闭（深浅色）', async ({ page }) => {
   await page.addInitScript({
     content: "localStorage.setItem('subdeck:theme', 'auto');",
   });
@@ -143,7 +145,7 @@ test('成功态：7 组、默认 24h、30s 说明、范围切换与键盘关闭�
   const dialog = page.getByTestId('host-history-dialog');
   await expect(dialog).toHaveAttribute('data-state', 'ready');
   await expect(page.getByTestId('history-range-24h')).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByTestId('history-lag-note')).toContainText('最新点可能延迟约 30 秒');
+  await expect(page.getByTestId('history-lag-note')).toContainText('最新点可能延迟约 10 秒');
   for (const key of ['cpu', 'load', 'memory', 'disk', 'network', 'latency', 'loss']) {
     await expect(page.getByTestId(`history-chart-${key}`)).toBeVisible();
   }

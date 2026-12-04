@@ -6,6 +6,7 @@
 VM_BIN=/usr/local/bin/victoria-metrics
 VM_VERSION=v1.157.0
 DEFAULT_VM_ADDR=127.0.0.1:8428
+DEFAULT_VM_LATENCY=10s
 
 log() {
   printf '[vm-start] %s\n' "$*"
@@ -123,6 +124,34 @@ resolve_addr() {
   return 0
 }
 
+# 解析 VM_LATENCY_OFFSET：整数 + s/m/h，换算后 1–300 秒；空值取默认 10s。
+# 非法值回退 10s 并返回 1（调用方只记类别日志，不打印原始值）。
+resolve_latency() {
+  latency=${VM_LATENCY_OFFSET:-$DEFAULT_VM_LATENCY}
+  [ -n "$latency" ] || latency=$DEFAULT_VM_LATENCY
+  case "$latency" in
+    *s) unit=s; mult=1 ;;
+    *m) unit=m; mult=60 ;;
+    *h) unit=h; mult=3600 ;;
+    *) latency=$DEFAULT_VM_LATENCY; return 1 ;;
+  esac
+  number=${latency%?}
+  case "$number" in
+    ''|*[!0-9]*) latency=$DEFAULT_VM_LATENCY; return 1 ;;
+  esac
+  while [ "${number#0}" != "$number" ] && [ "$number" != "0" ]; do
+    number=${number#0}
+  done
+  [ ${#number} -le 4 ] || { latency=$DEFAULT_VM_LATENCY; return 1; }
+  seconds=$((number * mult))
+  if [ "$seconds" -lt 1 ] || [ "$seconds" -gt 300 ]; then
+    latency=$DEFAULT_VM_LATENCY
+    return 1
+  fi
+  latency="${number}${unit}"
+  return 0
+}
+
 # 健康检查只用校验后的地址，并清空代理变量（loopback 不应走 http_proxy）。
 health_ok() {
   http_proxy= https_proxy= HTTP_PROXY= HTTPS_PROXY= all_proxy= ALL_PROXY= \
@@ -157,7 +186,8 @@ start_vm() {
     -storageDataPath="$storage" \
     -httpListenAddr="${vm_host}:${vm_port}" \
     -retentionPeriod="${VM_RETENTION_PERIOD:-90d}" \
-    -memory.allowedBytes="${VM_MEMORY_LIMIT:-256MB}" &
+    -memory.allowedBytes="${VM_MEMORY_LIMIT:-256MB}" \
+    -search.latencyOffset="$latency" &
   vm_pid=$!
   return 0
 }
@@ -194,6 +224,9 @@ enforce_stop_deadline() {
 }
 
 resolve_storage
+if ! resolve_latency; then
+  log 'VM_LATENCY_OFFSET 延迟参数非法，已回退 10s'
+fi
 if [ "$stopping" -eq 0 ] && resolve_addr && start_vm; then
   if wait_health; then
     log 'VictoriaMetrics 已就绪'

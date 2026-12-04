@@ -13,7 +13,7 @@ import { useMetricsHistory } from '../history/use-metrics-history';
 import { buildHostHistory, type HistoryChartGroup } from './host-history-model';
 
 /**
- * 主机长期历史对话框：7 组图表、1h/24h/7d/30d、四态与 30 秒延迟说明。
+ * 主机长期历史对话框：7 组图表、1h/24h/7d/30d、四态与按服务端生效值显示的延迟提示。
  * 只读、无路由；关闭后焦点由 Radix 返回触发按钮。
  */
 export function HostHistoryDialog({
@@ -45,6 +45,7 @@ export function HostHistoryDialog({
       range={range}
       state={state}
       enabled={data?.enabled}
+      lagSeconds={data?.latencyOffsetSeconds}
       title={`主机历史 · ${host.name}`}
       description={`${host.name} 的长期指标趋势`}
       activeChipRef={activeChipRef}

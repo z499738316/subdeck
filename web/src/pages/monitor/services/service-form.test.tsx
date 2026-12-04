@@ -63,7 +63,7 @@ describe('服务监控表单 · 基础字段', () => {
     expect(screen.getByTestId('field-monitor-interval')).toHaveValue('60');
     expect(screen.getByTestId('field-monitor-timeout')).toHaveValue('10');
     expect(screen.getByTestId('field-monitor-retries')).toHaveValue('2');
-    expect(screen.getByLabelText('通知')).toBeChecked();
+    expect(screen.getByLabelText('通知')).not.toBeChecked();
     expect(screen.getByLabelText('启用')).toBeChecked();
   });
 
@@ -100,6 +100,31 @@ describe('服务监控表单 · 基础字段', () => {
     await user.click(screen.getByTestId('action-save-monitor'));
     expect(screen.getByText('名称重复，请换一个')).toBeInTheDocument();
     expect(props.onSave).not.toHaveBeenCalled();
+  });
+});
+
+describe('服务监控表单 · 通知默认值', () => {
+  it('新建默认关闭通知：提交载荷 notifyEnabled=false', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    renderForm({ onSave });
+    await user.type(screen.getByTestId('field-monitor-name'), '默认不通知');
+    await user.type(screen.getByTestId('field-monitor-target'), 'https://nas.lan/health');
+    await user.click(screen.getByTestId('action-save-monitor'));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0][0].notifyEnabled).toBe(false);
+  });
+
+  it('手动打开通知后提交 notifyEnabled=true', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    renderForm({ onSave });
+    await user.type(screen.getByTestId('field-monitor-name'), '开启通知');
+    await user.type(screen.getByTestId('field-monitor-target'), 'https://nas.lan/health');
+    await user.click(screen.getByLabelText('通知'));
+    await user.click(screen.getByTestId('action-save-monitor'));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0][0].notifyEnabled).toBe(true);
   });
 });
 

@@ -53,6 +53,7 @@ export function MonitorHistoryDialog({
       range={range}
       state={state}
       enabled={data?.enabled}
+      lagSeconds={data?.latencyOffsetSeconds}
       title={`服务历史 · ${monitor.name}`}
       description={`${monitor.name} 的长期指标趋势`}
       activeChipRef={activeChipRef}

@@ -50,7 +50,7 @@ export const EMPTY_MONITOR_FORM: MonitorFormValues = {
   timeoutSeconds: '10',
   retries: '2',
   group: '',
-  notifyEnabled: true,
+  notifyEnabled: false,
   enabled: true,
 };
 

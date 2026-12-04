@@ -2,20 +2,24 @@ import { Info } from 'lucide-react';
 import type { MetricsRange } from '@/lib/api-types';
 import { FilterChip } from '@/components/common/filter-bar';
 import { HISTORY_RANGES } from './history-range-model';
+import { formatLagNote, normalizeLagSeconds } from './history-model';
 
-/** 范围切换与 30 秒延迟说明（历史对话框工具栏）。 */
+/** 范围切换与按服务端生效值显示的延迟说明（历史对话框工具栏）。 */
 
 export function HistoryRange({
   range,
   onChange,
   showLagNote = false,
+  lagSeconds,
   activeRef,
 }: {
   range: MetricsRange;
   onChange: (next: MetricsRange) => void;
   showLagNote?: boolean;
+  lagSeconds?: number;
   activeRef?: React.Ref<HTMLButtonElement>;
 }) {
+  const seconds = normalizeLagSeconds(lagSeconds);
   return (
     <div className="flex flex-wrap items-center gap-2">
       <div
@@ -39,10 +43,11 @@ export function HistoryRange({
       {showLagNote ? (
         <span
           data-testid="history-lag-note"
+          data-latency-seconds={seconds}
           className="ml-auto inline-flex items-center gap-1 text-hint text-dim max-md:basis-full"
         >
           <Info aria-hidden className="size-3.5" />
-          最新点可能延迟约 30 秒
+          {formatLagNote(seconds)}
         </span>
       ) : null}
     </div>

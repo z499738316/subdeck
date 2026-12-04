@@ -58,7 +58,8 @@ npm run dev:web
 | `PROXY_SOCKET` | 无 | 反向代理 Unix socket（可选） |
 | `TRUST_PROXY` | 无 | 可信代理 IP/CIDR，用于取真实客户端 IP |
 | `VM_ENABLED` | `1` | 镜像内置 VictoriaMetrics 开关；`0` 关闭（仅 Docker 生效） |
-| `VM_URL` | `http://127.0.0.1:8428` | 指标写入/查询地址（Docker 默认注入；空值=禁用集成） |
+| `VM_LATENCY_OFFSET` | `10s` | 指标延迟可见窗口（1–300 秒，整数 + `s`/`m`/`h`；非法值回退 `10s`） |
+| `VM_URL` | `http://127.0.0.1:8428` | 指标写入/查询地址（仅 `http` + loopback；空值或非 loopback=禁用集成） |
 | `VM_QUEUE_MAX` | `2000` | VM 异步写入队列上限（行） |
 
 完整变量、反向代理、数据备份、密码找回与安全建议见 [`docs/usage.md`](docs/usage.md)。

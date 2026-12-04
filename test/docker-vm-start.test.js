@@ -257,6 +257,59 @@ test('非法监听/存储值回退默认且不执行注入内容', async (t) => 
   assert.ok(vmLog.includes(`-storageDataPath=${env.DATA_DIR}/victoriametrics`));
 });
 
+test('VM 延迟参数：默认/合法值透传，非法值回退 10s 且只记类别', async (t) => {
+  const cases = [
+    [undefined, '10s', false],
+    ['', '10s', false],
+    ['5s', '5s', false],
+    ['30s', '30s', false],
+    ['1m', '1m', false],
+    ['5m', '5m', false],
+    ['abc', '10s', true],
+    ['10', '10s', true],
+    ['0s', '10s', true],
+    ['-5s', '10s', true],
+    ['1.5s', '10s', true],
+    ['500ms', '10s', true],
+    ['301s', '10s', true],
+    ['1h', '10s', true],
+  ];
+  for (const [value, expected, invalid] of cases) {
+    const { dir, vm, node, env } = makeCase(t, 'record', { FAKE_NODE_MODE: 'exit' });
+    if (value === undefined) delete env.VM_LATENCY_OFFSET;
+    else env.VM_LATENCY_OFFSET = value;
+    const run = runSupervisor(t, dir, vm, node, env);
+    const { code } = await run.closed;
+    assert.equal(code, 0, `VM_LATENCY_OFFSET=${value}`);
+    const vmLog = read(env.FAKE_VM_LOG);
+    assert.match(
+      vmLog,
+      new RegExp(`-search\\.latencyOffset=${expected.replace('.', '\\.')}`),
+      `VM_LATENCY_OFFSET=${value}`,
+    );
+    if (invalid) {
+      assert.match(run.output(), /VM_LATENCY_OFFSET 延迟参数非法，已回退 10s/, value);
+      if (value && !['10', '0s'].includes(value)) {
+        assert.ok(!run.output().includes(value), `日志不得回显原始值：${value}`);
+      }
+    } else {
+      assert.doesNotMatch(run.output(), /延迟参数非法/, `合法值不应告警：${value}`);
+    }
+  }
+});
+
+test('合法延迟值下 VM /health 就绪并携带启动参数', async (t) => {
+  const { dir, vm, node, env } = makeCase(t, 'serve');
+  env.VM_LATENCY_OFFSET = '5s';
+  env.VM_LISTEN_ADDR = `127.0.0.1:${await freePort()}`;
+  const run = runSupervisor(t, dir, vm, node, env);
+  await waitFor(() => run.output().includes('VictoriaMetrics 已就绪'));
+  assert.match(read(env.FAKE_VM_LOG), /-search\.latencyOffset=5s/);
+  run.child.kill('SIGTERM');
+  const { code } = await run.closed;
+  assert.equal(code, 0);
+});
+
 test('VM 监听端口与 Subdeck 端口冲突时跳过 VM', async (t) => {
   const port = String(await freePort());
   const { dir, vm, node, env } = makeCase(t, 'serve', {

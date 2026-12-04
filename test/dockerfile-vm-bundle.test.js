@@ -73,6 +73,7 @@ test('运行阶段默认值、loopback 约束与不暴露 8428', () => {
   assert.equal(envValue(dockerfile, 'VM_ENABLED'), '1');
   assert.equal(envValue(dockerfile, 'VM_RETENTION_PERIOD'), '90d');
   assert.equal(envValue(dockerfile, 'VM_MEMORY_LIMIT'), '256MB');
+  assert.equal(envValue(dockerfile, 'VM_LATENCY_OFFSET'), '10s');
   assert.equal(envValue(dockerfile, 'VM_URL'), 'http://127.0.0.1:8428');
   assert.equal(envValue(dockerfile, 'VM_QUEUE_MAX'), '2000');
   assert.equal(envValue(dockerfile, 'VM_STORAGE_PATH'), undefined, '不得烘焙展开后的存储路径');
@@ -108,6 +109,9 @@ test('监督脚本：固定二进制/版本、兼容 POSIX sh、无调试与注�
   assert.match(script, /-httpListenAddr="\$\{vm_host\}:\$\{vm_port\}"/);
   assert.match(script, /-retentionPeriod="\$\{VM_RETENTION_PERIOD:-90d\}"/);
   assert.match(script, /-memory\.allowedBytes="\$\{VM_MEMORY_LIMIT:-256MB\}"/);
+  assert.match(script, /-search\.latencyOffset="\$latency"/);
+  assert.match(script, /resolve_latency/);
+  assert.match(script, /VM_LATENCY_OFFSET 延迟参数非法/);
   const syntax = spawnSync('sh', ['-n', path.join(root, 'docker-vm-start.sh')], {
     encoding: 'utf8',
   });
@@ -150,11 +154,12 @@ test('许可证、第三方声明与文档记录内置 VM 与备份口径', () =
   assert.match(read('README.md'), /VM_ENABLED=0/);
 });
 
-test('Compose/.env.example 透传五个 VM 变量，不加端口或 host 网络', () => {
+test('Compose/.env.example 透传六个 VM 变量，不加端口或 host 网络', () => {
   const compose = read('docker-compose.yml');
   assert.match(compose, /VM_ENABLED: \$\{VM_ENABLED:-1\}/);
   assert.match(compose, /VM_RETENTION_PERIOD: \$\{VM_RETENTION_PERIOD:-90d\}/);
   assert.match(compose, /VM_MEMORY_LIMIT: \$\{VM_MEMORY_LIMIT:-256MB\}/);
+  assert.match(compose, /VM_LATENCY_OFFSET: \$\{VM_LATENCY_OFFSET:-10s\}/);
   // 单横线：仅未设置时取默认；显式空值（VM_URL=）会传入容器并禁用集成。
   assert.match(compose, /VM_URL: \$\{VM_URL-http:\/\/127\.0\.0\.1:8428\}/);
   assert.doesNotMatch(compose, /VM_URL: \$\{VM_URL:-/, '不得用 :- 把显式空值替换为默认地址');
@@ -166,7 +171,9 @@ test('Compose/.env.example 透传五个 VM 变量，不加端口或 host 网络'
   assert.match(envExample, /VM_ENABLED=1/);
   assert.match(envExample, /VM_RETENTION_PERIOD=90d/);
   assert.match(envExample, /VM_MEMORY_LIMIT=256MB/);
+  assert.match(envExample, /VM_LATENCY_OFFSET=10s/);
   assert.match(envExample, /VM_URL=http:\/\/127\.0\.0\.1:8428/);
+  assert.match(envExample, /非 loopback 地址会被拒绝并禁用集成/);
   assert.match(envExample, /VM_QUEUE_MAX=2000/);
   assert.match(envExample, /VM_ENABLED=0/);
 });

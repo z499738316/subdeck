@@ -1,16 +1,20 @@
 import { moduleLogger } from '../../infra/logger.js';
 
 /*
- * VictoriaMetrics 集成配置（T2）。
+ * VictoriaMetrics 集成配置（T2 / 2.10.1）。
  *
  * 关闭优先：VM_ENABLED 严格等于 '0' 时完全不写不查，即使 VM_URL 存在。
- * 地址边界：只允许 http(s)、无 userinfo/query/hash、路径只能是根；非法地址
- * 按禁用处理且只记一次类别日志（不打印地址）。非 loopback 允许但告警一次，
- * 实际部署默认注入 http://127.0.0.1:8428。
+ * 地址边界：只允许 http + loopback 主机（127.0.0.1 / localhost / [::1]），
+ * 无 userinfo/query/hash、路径只能是根；非 loopback 按禁用处理（fail closed）
+ * 且只记一次类别日志（不打印地址）。不支持远程 VM。
+ * 延迟：VM_LATENCY_OFFSET 默认 10s，允许整数 s/m/h 且换算后 1–300 秒；
+ * 非法值回退 10 秒，只记「延迟参数非法」类别日志，不打印原始环境值。
  */
 
 export const VM_DEFAULTS = Object.freeze({
   url: 'http://127.0.0.1:8428',
+  latencyOffset: '10s',
+  latencyOffsetSeconds: 10,
   queueMax: 2000,
   queueMaxLimit: 100000,
   writeTimeoutMs: 2000,
@@ -24,6 +28,11 @@ export const VM_DEFAULTS = Object.freeze({
 const LOG_MODULE = 'vm-metrics';
 const logger = moduleLogger(LOG_MODULE);
 
+const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+const LATENCY_UNIT_SECONDS = Object.freeze({ s: 1, m: 60, h: 3600 });
+const LATENCY_MIN_SECONDS = 1;
+const LATENCY_MAX_SECONDS = 300;
+
 export function parseQueueMax(value) {
   if (typeof value !== 'string' && typeof value !== 'number') return VM_DEFAULTS.queueMax;
   const text = String(value).trim();
@@ -34,8 +43,29 @@ export function parseQueueMax(value) {
 }
 
 /**
+ * 解析 VM_LATENCY_OFFSET（整数 + s/m/h，换算后 1–300 秒）。
+ * 返回 { seconds, valid }；空值/未设置按默认 10 秒且 valid=true，
+ * 格式或范围非法时 valid=false 并把 seconds 回退为默认值。
+ */
+export function parseLatencyOffset(raw) {
+  const text = typeof raw === 'string' || typeof raw === 'number' ? String(raw).trim() : '';
+  if (!text) return { seconds: VM_DEFAULTS.latencyOffsetSeconds, valid: true };
+  const match = /^([0-9]+)([smh])$/.exec(text);
+  if (!match) return { seconds: VM_DEFAULTS.latencyOffsetSeconds, valid: false };
+  const seconds = Number(match[1]) * LATENCY_UNIT_SECONDS[match[2]];
+  if (
+    !Number.isSafeInteger(seconds) ||
+    seconds < LATENCY_MIN_SECONDS ||
+    seconds > LATENCY_MAX_SECONDS
+  ) {
+    return { seconds: VM_DEFAULTS.latencyOffsetSeconds, valid: false };
+  }
+  return { seconds, valid: true };
+}
+
+/**
  * 解析 VM_URL。返回 { ok:true, baseUrl } 或 { ok:false, reason }；
- * 空值为 disabled（不是错误），非法格式为 invalid_url。
+ * 空值为 disabled（不是错误），格式非法为 invalid_url，非 loopback 为 non_loopback。
  */
 export function parseVmUrl(raw) {
   const text = typeof raw === 'string' ? raw.trim() : '';
@@ -46,24 +76,18 @@ export function parseVmUrl(raw) {
   } catch {
     return { ok: false, reason: 'invalid_url' };
   }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    return { ok: false, reason: 'invalid_url' };
-  }
   if (url.username || url.password) return { ok: false, reason: 'invalid_url' };
   if (url.search || url.hash) return { ok: false, reason: 'invalid_url' };
   if (url.pathname && url.pathname !== '/') return { ok: false, reason: 'invalid_url' };
+  if (!LOOPBACK_HOSTNAMES.has(url.hostname)) return { ok: false, reason: 'non_loopback' };
+  if (url.protocol !== 'http:') return { ok: false, reason: 'invalid_url' };
   return { ok: true, baseUrl: `${url.protocol}//${url.host}` };
 }
 
 export function isLoopbackAddress(baseUrl) {
   try {
     const { hostname } = new URL(baseUrl);
-    return (
-      hostname === '127.0.0.1' ||
-      hostname === '[::1]' ||
-      hostname === '::1' ||
-      hostname === 'localhost'
-    );
+    return LOOPBACK_HOSTNAMES.has(hostname);
   } catch {
     return false;
   }
@@ -71,18 +95,28 @@ export function isLoopbackAddress(baseUrl) {
 
 /** 纯函数：只读环境变量，便于单测；不产生日志/副作用。 */
 export function readVmConfig(env = process.env) {
+  const latency = parseLatencyOffset(env.VM_LATENCY_OFFSET);
   const enabledFlag = String(env.VM_ENABLED ?? '1').trim();
   if (enabledFlag === '0') {
-    return { enabled: false, reason: 'disabled' };
+    return {
+      enabled: false,
+      reason: 'disabled',
+      latencyOffsetSeconds: latency.seconds,
+    };
   }
   const parsed = parseVmUrl(env.VM_URL);
   if (!parsed.ok) {
-    return { enabled: false, reason: parsed.reason };
+    return {
+      enabled: false,
+      reason: parsed.reason,
+      latencyOffsetSeconds: latency.seconds,
+    };
   }
   return {
     enabled: true,
     baseUrl: parsed.baseUrl,
     loopback: isLoopbackAddress(parsed.baseUrl),
+    latencyOffsetSeconds: latency.seconds,
     queueMax: parseQueueMax(env.VM_QUEUE_MAX),
     writeTimeoutMs: VM_DEFAULTS.writeTimeoutMs,
     backoffMs: VM_DEFAULTS.backoffMs,
@@ -95,15 +129,20 @@ export function readVmConfig(env = process.env) {
 
 let cachedConfig = null;
 
-/** 进程内单次解析；非法/非 loopback 只记一次类别，不打印地址。 */
+/** 进程内单次解析；非法/非 loopback/延迟参数非法只记类别，不打印原始值。 */
 export function getVmConfig() {
   if (cachedConfig) return cachedConfig;
+  if (!parseLatencyOffset(process.env.VM_LATENCY_OFFSET).valid) {
+    logger.warn('VM_LATENCY_OFFSET 延迟参数非法，已回退 10 秒', {
+      category: 'invalid_latency_offset',
+    });
+  }
   const config = readVmConfig(process.env);
   if (!config.enabled && config.reason === 'invalid_url') {
     logger.warn('VM_URL 非法，VictoriaMetrics 集成已禁用', { category: 'invalid_url' });
   }
-  if (config.enabled && !config.loopback) {
-    logger.warn('VM_URL 非 loopback，指标数据将离开本机', { category: 'non_loopback' });
+  if (!config.enabled && config.reason === 'non_loopback') {
+    logger.warn('VM_URL 非 loopback，VictoriaMetrics 集成已禁用', { category: 'non_loopback' });
   }
   cachedConfig = config;
   return config;

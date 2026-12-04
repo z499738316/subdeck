@@ -1,10 +1,24 @@
 import type { MetricsPoint, MetricsRange, MetricsSeries } from '@/lib/api-types';
 
-/** 历史图共用：范围文案、本地时间标签、按指标取值、有限点校验。 */
+/** 历史图共用：范围文案、本地时间标签、按指标取值、有限点校验与延迟提示。 */
 export interface HistorySeriesSpec {
   key: string;
   label: string;
   tone: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+}
+
+/** 服务端未返回/返回非法延迟值时显示默认 10 秒（VM 合法范围 1–300 秒）。 */
+export const DEFAULT_LAG_SECONDS = 10;
+
+/** 响应缺字段或值不是正整数时回退默认；不做分钟换算。 */
+export function normalizeLagSeconds(value: unknown): number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0
+    ? value
+    : DEFAULT_LAG_SECONDS;
+}
+
+export function formatLagNote(seconds: number): string {
+  return `最新点可能延迟约 ${seconds} 秒`;
 }
 
 export interface HistoryChartGroup {

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import net from 'node:net';
+import os from 'node:os';
 import test from 'node:test';
 import { buildReportPayload, startHostsWorld } from './helpers/monitor-hosts-world.js';
 import { startRealVm, waitForValue } from './helpers/vm-real.js';
@@ -77,11 +79,12 @@ test.after(async () => {
   await shared.world?.dispose();
 });
 
-test('AC-04 主机指标：200 结构、序列派生、无标签', () => {
+test('AC-04 主机指标：200 结构、序列派生、无标签、延迟秒数默认 10', () => {
   const body = shared.body;
   assert.equal(body.enabled, true);
   assert.equal(body.range, '1h');
   assert.equal(body.step, 60);
+  assert.equal(body.latencyOffsetSeconds, 10, 'VM_LATENCY_OFFSET 未设置时默认 10');
   const metrics = body.series.map((item) => item.metric);
   assert.ok(metrics.includes('subdeck_host_cpu_percent'));
   assert.ok(metrics.includes('subdeck_host_up'));
@@ -143,6 +146,47 @@ test('AC-04 鉴权与对象存在性：401 先于 404；no-store', async () => {
   assert.equal(noStore.headers['cache-control'], 'no-store');
 });
 
+function privateIpv4() {
+  for (const entries of Object.values(os.networkInterfaces())) {
+    for (const entry of entries || []) {
+      if (entry.family === 'IPv4' && !entry.internal) return entry.address;
+    }
+  }
+  return '';
+}
+
+test('AC-03 非 loopback VM_URL：集成禁用、零连接、不回显地址', async (t) => {
+  const address = privateIpv4();
+  if (!address) return t.skip('本机没有可绑定的非 loopback IPv4');
+  let hits = 0;
+  const remote = net.createServer((socket) => {
+    hits += 1;
+    socket.destroy();
+  });
+  await new Promise((resolve, reject) => {
+    remote.once('error', reject);
+    remote.listen(0, address, resolve);
+  });
+  const port = remote.address().port;
+  t.after(() => remote.close());
+  const world = await startHostsWorld({
+    env: { VM_ENABLED: '1', VM_URL: `http://${address}:${port}` },
+  });
+  t.after(() => world.dispose());
+  const host = await world.request('/api/hosts', {
+    method: 'POST',
+    body: { name: 'T2VM-NON-LOOPBACK' },
+  });
+  const response = await world.request(`/api/hosts/${host.body.host.id}/metrics?range=1h`);
+  assert.equal(response.status, 200);
+  assert.equal(response.body.enabled, false);
+  assert.equal(response.body.latencyOffsetSeconds, 10);
+  assert.deepEqual(response.body.series, []);
+  assert.equal(hits, 0, '不得向非 loopback 地址发起请求');
+  assert.ok(!response.text.includes(address), '响应不回显 VM 地址');
+  assert.ok(!world.getLog().includes(address), '日志不回显 VM 地址');
+});
+
 test('AC-04 服务指标 API：未知 id 与参数校验顺序', async (t) => {
   if (!vm) return;
   const world = await startHostsWorld({ env: { ...RELAXED, VM_URL: vm.url } });
@@ -153,9 +197,9 @@ test('AC-04 服务指标 API：未知 id 与参数校验顺序', async (t) => {
   assert.equal(badRange.status, 404, '对象存在性先于参数校验');
 });
 
-test('AC-04 enabled:false：200 且不访问 VM', async (t) => {
+test('AC-04 enabled:false：200 且不访问 VM，仍返回生效延迟秒数', async (t) => {
   const disabled = await startHostsWorld({
-    env: { VM_ENABLED: '0', VM_URL: 'http://127.0.0.1:1' },
+    env: { VM_ENABLED: '0', VM_URL: 'http://127.0.0.1:1', VM_LATENCY_OFFSET: '30s' },
   });
   t.after(() => disabled.dispose());
   const host = await disabled.request('/api/hosts', {
@@ -165,7 +209,21 @@ test('AC-04 enabled:false：200 且不访问 VM', async (t) => {
   const off = await disabled.request(`/api/hosts/${host.body.host.id}/metrics?range=1h`);
   assert.equal(off.status, 200);
   assert.equal(off.body.enabled, false);
+  assert.equal(off.body.latencyOffsetSeconds, 30);
   assert.deepEqual(off.body.series, []);
+});
+
+test('AC-01 延迟秒数与启动参数一致：VM_LATENCY_OFFSET=1m 返回 60', async (t) => {
+  if (!vm) return t.skip('真实 VictoriaMetrics 不可用');
+  const world = await startHostsWorld({
+    env: { ...RELAXED, VM_URL: vm.url, VM_LATENCY_OFFSET: '1m' },
+  });
+  t.after(() => world.dispose());
+  const host = await world.request('/api/hosts', { method: 'POST', body: { name: 'T2VM-LAG' } });
+  const response = await world.request(`/api/hosts/${host.body.host.id}/metrics?range=1h`);
+  assert.equal(response.status, 200, response.text);
+  assert.equal(response.body.enabled, true);
+  assert.equal(response.body.latencyOffsetSeconds, 60);
 });
 
 test('AC-04 VM 不可达：固定 503，不回显地址/上游错误', async (t) => {

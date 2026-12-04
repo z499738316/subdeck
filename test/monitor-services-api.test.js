@@ -68,6 +68,63 @@ test('API：创建 HTTP/TCP/Ping 与列表摘要/审计', async () => {
   }
 });
 
+test('API：创建尊重 notifyEnabled，缺省 false，仅布尔 true 开启；PUT 保持/更新', async () => {
+  cleanupWorld();
+  const world = createHandlerWorld();
+  try {
+    const omitted = await world.call('handleCreateMonitor', {
+      body: fields(uniqueName('notify-default')),
+    });
+    assert.equal(omitted.status, 201);
+    assert.equal(omitted.json().monitor.notifyEnabled, false);
+    assert.equal(store.getMonitorRow(omitted.json().monitor.id).notify_enabled, 0);
+
+    const truthy = await world.call('handleCreateMonitor', {
+      body: fields(uniqueName('notify-truthy'), { notifyEnabled: 1 }),
+    });
+    assert.equal(truthy.status, 201);
+    assert.equal(truthy.json().monitor.notifyEnabled, false, '非布尔 true 按关闭处理');
+
+    const enabled = await world.call('handleCreateMonitor', {
+      body: fields(uniqueName('notify-true'), { notifyEnabled: true }),
+    });
+    assert.equal(enabled.status, 201);
+    assert.equal(enabled.json().monitor.notifyEnabled, true);
+    const id = enabled.json().monitor.id;
+
+    const off = await world.call('handleCreateMonitor', {
+      body: fields(uniqueName('notify-false'), { notifyEnabled: false }),
+    });
+    assert.equal(off.status, 201);
+    assert.equal(off.json().monitor.notifyEnabled, false);
+
+    const updated = await world.call('handleUpdateMonitor', {
+      params: [String(id)],
+      body: { notifyEnabled: false },
+    });
+    assert.equal(updated.status, 200);
+    assert.equal(updated.json().monitor.notifyEnabled, false);
+    const keep = await world.call('handleUpdateMonitor', {
+      params: [String(id)],
+      body: { group: '' },
+    });
+    assert.equal(keep.status, 200);
+    assert.equal(keep.json().monitor.notifyEnabled, false, '不传时保持原值');
+
+    const detail = await world.call('handleMonitorDetail', {
+      params: [String(id)],
+      method: 'GET',
+    });
+    assert.equal(detail.status, 200);
+    assert.equal(detail.json().monitor.notifyEnabled, false);
+    const list = await world.call('handleListMonitors', { method: 'GET' });
+    const own = list.json().monitors.filter((item) => isOwnName(item.name));
+    assert.equal(own.filter((item) => item.notifyEnabled).length, 0);
+  } finally {
+    cleanupWorld();
+  }
+});
+
 test('API：字段校验与受禁目标 400', async () => {
   cleanupWorld();
   const world = createHandlerWorld();

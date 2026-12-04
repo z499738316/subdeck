@@ -55,6 +55,7 @@ export function HistoryDialogFrame({
   range,
   state,
   enabled,
+  lagSeconds,
   title,
   description,
   activeChipRef,
@@ -67,6 +68,8 @@ export function HistoryDialogFrame({
   range: MetricsRange;
   state: HistoryState;
   enabled: boolean | undefined;
+  /** 服务端生效的延迟秒数；缺字段时由 HistoryRange 回退 10。 */
+  lagSeconds?: number;
   title: string;
   description: string;
   activeChipRef: React.RefObject<HTMLButtonElement | null>;
@@ -93,6 +96,7 @@ export function HistoryDialogFrame({
               range={range}
               onChange={onRangeChange}
               showLagNote={Boolean(enabled)}
+              lagSeconds={lagSeconds}
               activeRef={activeChipRef}
             />
           </div>

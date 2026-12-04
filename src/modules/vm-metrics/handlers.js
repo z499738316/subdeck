@@ -22,12 +22,24 @@ function unavailable() {
   return new HttpError(503, '长期历史暂不可用', { code: 'vm_unavailable' });
 }
 
-function disabledPayload(args) {
-  return { enabled: false, range: args.range, step: args.effectiveStep, series: [] };
+function disabledPayload(args, config) {
+  return {
+    enabled: false,
+    range: args.range,
+    step: args.effectiveStep,
+    latencyOffsetSeconds: config.latencyOffsetSeconds,
+    series: [],
+  };
 }
 
-function successPayload(args, series) {
-  return { enabled: true, range: args.range, step: args.effectiveStep, series };
+function successPayload(args, config, series) {
+  return {
+    enabled: true,
+    range: args.range,
+    step: args.effectiveStep,
+    latencyOffsetSeconds: config.latencyOffsetSeconds,
+    series,
+  };
 }
 
 /**
@@ -54,7 +66,7 @@ export function createMetricsHandlers({ sendJson, findHost, findMonitor, cache }
     const args = parseMetricsQuery(query);
     const config = getVmConfig();
     if (!config.enabled) {
-      sendJson(res, 200, disabledPayload(args));
+      sendJson(res, 200, disabledPayload(args, config));
       return;
     }
     const key = metricsCacheKey(kind, id, args, entity);
@@ -65,7 +77,7 @@ export function createMetricsHandlers({ sendJson, findHost, findMonitor, cache }
     }
     try {
       const series = await compute({ id, entity, args, config });
-      const payload = successPayload(args, series);
+      const payload = successPayload(args, config, series);
       metricsCache.set(key, payload);
       sendJson(res, 200, payload);
     } catch (error) {

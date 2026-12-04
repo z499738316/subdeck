@@ -29,6 +29,8 @@ services:
       VM_ENABLED: ${VM_ENABLED:-1}
       VM_RETENTION_PERIOD: ${VM_RETENTION_PERIOD:-90d}
       VM_MEMORY_LIMIT: ${VM_MEMORY_LIMIT:-256MB}
+      # 指标延迟可见窗口：默认 10s，允许 1s–300s（整数 + s/m/h）；非法值回退 10s。
+      VM_LATENCY_OFFSET: ${VM_LATENCY_OFFSET:-10s}
       # Node 侧写入/查询地址：未设置时默认 loopback；显式空值（VM_URL=）禁用集成，
       # 与 VM_ENABLED=0 等效的软关闭。注意用单横线 ${VM_URL-default}，
       # 双横线 ${VM_URL:-default} 会把空值也替换成默认地址，导致空值无法禁用。

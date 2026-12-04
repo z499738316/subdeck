@@ -17,7 +17,7 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 ## 2. 进程与端口
 
 - 入口 `server.js`：`createApp()` → `http.createServer()` → `startApplication()` → `setupGracefulShutdown()`。
-- Docker 镜像的 PID 1 是监督脚本 `subdeck-vm-start`：默认启动内置 VictoriaMetrics（固定 `v1.157.0`，仅监听 `127.0.0.1:8428`）与 `node --no-warnings server.js` 两个子进程；TERM/INT 转发给两者，Node 退出后终止 VM 并透传退出码。`VM_ENABLED=0` 时在 mkdir/日志前直接 exec 原命令（PID 1 为 Node）。本地 `npm start` / `npm run dev` 不启动 VM；容器仍只 `EXPOSE 8787`，不新增公开端点。
+- Docker 镜像的 PID 1 是监督脚本 `subdeck-vm-start`：默认启动内置 VictoriaMetrics（固定 `v1.157.0`，仅监听 `127.0.0.1:8428`，`-search.latencyOffset` 由 `VM_LATENCY_OFFSET` 控制，默认 `10s`、范围 1–300 秒、非法回退）与 `node --no-warnings server.js` 两个子进程；TERM/INT 转发给两者，Node 退出后终止 VM 并透传退出码。`VM_ENABLED=0` 时在 mkdir/日志前直接 exec 原命令（PID 1 为 Node）。本地 `npm start` / `npm run dev` 不启动 VM；容器仍只 `EXPOSE 8787`，不新增公开端点。
 - `HOST` 默认 `0.0.0.0`，`PORT` 默认 `8787`；`PROXY_SOCKET`（可选 Unix socket）仅供反向代理，TCP 端口仍用于直连与健康检查。
 - 请求体上限：普通 `8 MiB`，AI `32 MiB`；ASR 上传读取超时 60s。
 - 后台任务：节假日调度、资源/订阅/书源/TVBox 体检、主机采样保留（`startHostRetention`，每小时清理、只保留最近 24 小时，并清理已用/过期超过 1 小时的一次性安装短链接）、服务监控探测与心跳保留（`startMonitorScheduler` / `startMonitorRetention`，约 5 秒 tick，全局在途 ≤10，每项同一时刻最多 1 个周期；心跳保留 30 天）、通知与 AI 用量计数；由 `src/infra/background-tasks.js` 统一注册（任务函数由 `server.js` 经 `startApplication` 注入，S3-6c），关闭时停止。
@@ -48,7 +48,7 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 3. 订阅聚合读取 `DATA_DIR/substore/` 的内置引擎；引擎不可用时返回 502。
 4. AI 聚合按目标（模型行）的 priority/权重排序，叠加冷却、故障转移与 Key 轮换；一个 `/cc/<slug>` 可混合 chat/embedding/rerank/tts/asr/image/video/moderation，入站路径决定类型，客户端 `model` 选对外名；出站可到 Anthropic 或 OpenAI 兼容上游。
 5. MCP 端点 `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` 使用端点绑定的 Bearer Token 与工具白名单，独立于管理 API。
-6. 主机采集器默认按 60 秒周期向 `POST /api/host/report` 上报（Bearer `hk_` token，请求体 ≤32 KiB，同 token 15 秒内只接受一次）；服务端写 `host_samples` 并更新 `hosts.last_sample_json`。2.9.0 起每主机可开启自动升级：仅当 `hosts.auto_update=1`、上报 `agent_version` 严格低于当前发布版本、`arch` 映射到 `linux-amd64/linux-arm64`、同版本二进制与 `.sig`/`SHA256SUMS` 齐全一致且公开地址为 HTTPS 时，200 响应追加 `upgrade{version,url,sha256,arch,signature}`；URL 只由服务端官方产物路径构造（根或 `/deck`），其余情况省略该键，状态码/鉴权/限流/`no-store` 不变。采集器校验 HTTPS 同源、严格递增、SHA-256、Ed25519 与 `--version` 后原子替换自身并保留 `.prev`，结果在下一次上报以 `upgrade_result` 回报（只存枚举/版本/服务端时间）。服务监控调度按间隔探测 HTTP/TCP/Ping，写 `service_heartbeats` 并按状态变化派发通知。2.10.0 起，主机上报在 SQLite 事务提交后、服务探测在 `applyProbeResult` 返回 `applied:true` 后，把固定指标异步放入有界队列（默认 2000 行、单飞 flush、2 秒写超时、失败退避 5 秒）POST 到 `VM_URL/api/v1/import/prometheus`；VM 未启用/不可达/队列满只记计数与类别，不影响上报、心跳与通知。管理端 `GET /api/hosts/<id>/metrics`、`GET /api/monitors/<id>/metrics` 以 `range=1h|24h|7d|30d` 查询固定 PromQL，每条序列 ≤1001 点、10 秒缓存、3 秒超时；未启用 200 `enabled:false`，不可达 503 `vm_unavailable`。管理端可生成 30 分钟有效、一次性兑换的安装短链接 `GET /i/<id>`（含 `/deck` 前缀；首次 GET 原子消耗，二次/过期/轮换/删除统一 404），也可下载含 token 的 `.sh` 安装脚本与双架构离线 `tar.gz`；三者均需管理员会话或短链接凭据，响应 `no-store`，失败/超限不返回脚本或文件。根路径与 `/deck` 前缀走同一套 API、状态页与短链接实现。
+6. 主机采集器默认按 60 秒周期向 `POST /api/host/report` 上报（Bearer `hk_` token，请求体 ≤32 KiB，同 token 15 秒内只接受一次）；服务端写 `host_samples` 并更新 `hosts.last_sample_json`。2.9.0 起每主机可开启自动升级：仅当 `hosts.auto_update=1`、上报 `agent_version` 严格低于当前发布版本、`arch` 映射到 `linux-amd64/linux-arm64`、同版本二进制与 `.sig`/`SHA256SUMS` 齐全一致且公开地址为 HTTPS 时，200 响应追加 `upgrade{version,url,sha256,arch,signature}`；URL 只由服务端官方产物路径构造（根或 `/deck`），其余情况省略该键，状态码/鉴权/限流/`no-store` 不变。采集器校验 HTTPS 同源、严格递增、SHA-256、Ed25519 与 `--version` 后原子替换自身并保留 `.prev`，结果在下一次上报以 `upgrade_result` 回报（只存枚举/版本/服务端时间）。服务监控调度按间隔探测 HTTP/TCP/Ping，写 `service_heartbeats` 并按状态变化派发通知。2.10.0 起，主机上报在 SQLite 事务提交后、服务探测在 `applyProbeResult` 返回 `applied:true` 后，把固定指标异步放入有界队列（默认 2000 行、单飞 flush、2 秒写超时、失败退避 5 秒）POST 到 `VM_URL/api/v1/import/prometheus`；VM 未启用/不可达/队列满只记计数与类别，不影响上报、心跳与通知。`VM_URL` 只接受 `http` + loopback 主机（`127.0.0.1`/`localhost`/`[::1]`），非 loopback 与空值都按禁用处理（只记类别日志），不支持远程 VM。管理端 `GET /api/hosts/<id>/metrics`、`GET /api/monitors/<id>/metrics` 以 `range=1h|24h|7d|30d` 查询固定 PromQL，每条序列 ≤1001 点、10 秒缓存、3 秒超时，响应带 `latencyOffsetSeconds`（`VM_LATENCY_OFFSET` 生效整数秒，默认 10）；未启用 200 `enabled:false`，不可达 503 `vm_unavailable`。2.10.1 决定不注册 AI/MCP 指标查询工具（豁免理由/影响/替代见 `docs/usage.md`「长期指标」）。管理端可生成 30 分钟有效、一次性兑换的安装短链接 `GET /i/<id>`（含 `/deck` 前缀；首次 GET 原子消耗，二次/过期/轮换/删除统一 404），也可下载含 token 的 `.sh` 安装脚本与双架构离线 `tar.gz`；三者均需管理员会话或短链接凭据，响应 `no-store`，失败/超限不返回脚本或文件。根路径与 `/deck` 前缀走同一套 API、状态页与短链接实现。
 7. 审计、访问、通知、体检记录写 SQLite；日志只写非敏感字段。
 
 ## 5. 仓库地图
@@ -81,7 +81,7 @@ src/modules/              领域模块：resources/aggregates/mcp/ai-gateway/ai-
   versions/              版本历史 5 个私有域：payload/redact/summary/record/retention + 私有 shared.js（共享常量/日志/错误/序列化）（owner=src/versions.js）
   monitor-hosts/         主机 CRUD/token（`hk_`）/安装命令/一次性短链接/`.sh` 与离线包生成/公开上报/采集器产物/采样保留（owner 即本目录；无 legacy 根门面）
   monitor-services/      服务监控 CRUD/目标守卫/HTTP/TCP/Ping 探测/调度/心跳/通知/公开状态页（owner 即本目录；无 legacy 根门面）
-  vm-metrics/            VictoriaMetrics 配置/文本格式/有界写入队列/固定 PromQL 查询/10s 缓存/两个管理员查询 handler（2.10.0；零 npm 依赖）
+  vm-metrics/            VictoriaMetrics 配置（loopback-only + 延迟窗口）/文本格式/有界写入队列/固定 PromQL 查询/10s 缓存/两个管理员查询 handler（2.10.0；2.10.1 增 `latencyOffsetSeconds`；零 npm 依赖）
   holidays/core/         节假日常量/远程配置/刷新编排/缓存版本/清缓存/调度/测试钩子（S6-6b-3；owner=src/holiday-fetch.js；shared-deps.js 承接 parse/fetch/window owner）
   profile/core/          整包配置默认值/{{BASE}} 回调替换/版本快照摘要（S6-6b-3；owner=src/profile.js）
   legado/core/           书源 stringify/merge（mergeBookSources 分段）与 parse 桥（S6-6b-3；owner=src/legado.js；shared-deps.js 承接 parse owner）
@@ -152,7 +152,7 @@ npm run docs:check          # 文档治理校验
 | `/status-page/<slug>` | 服务监控只读状态页（默认关闭；可选 token；只显示名称/分组/状态/可用率/心跳/最近检查） |
 | `POST /api/host/report` | 主机采集器上报（Bearer `hk_` token，请求体 ≤32 KiB；根与 `/deck` 同实现；可选 `upgrade_result` 结果字段；仅 200 成功路径可按每主机开关追加可选 `upgrade{version,url,sha256,arch,signature}`，无指令时不出现该键） |
 | `PUT /api/hosts/<id>` | 主机编辑（名称/分组/到期/标签/`autoUpdate` 布尔；开关实际变化单独写 `host.auto_update` 审计，detail 仅 `{enabled}`） |
-| `GET /api/hosts/<id>/metrics`、`GET /api/monitors/<id>/metrics` | 管理员会话的长期指标查询（2.10.0）；只接受 `range=1h|24h|7d|30d` 与 `step=30..86400`，不接受任意 PromQL；返回 `{enabled,range,step,series}`，未启用 200 `enabled:false`、不可达 503 `vm_unavailable`，`no-store` |
+| `GET /api/hosts/<id>/metrics`、`GET /api/monitors/<id>/metrics` | 管理员会话的长期指标查询（2.10.0）；只接受 `range=1h|24h|7d|30d` 与 `step=30..86400`，不接受任意 PromQL；返回 `{enabled,range,step,latencyOffsetSeconds,series}`，未启用 200 `enabled:false`、不可达 503 `vm_unavailable`，`no-store`；`VM_URL` 仅 loopback，非 loopback 直接禁用 |
 | `GET /i/<id>`（`/deck/i/<id>`） | 一次性主机安装短链接兑换：30 分钟有效、首次 GET 即消耗、原子一次性；返回内嵌 token/基地址/版本/探测目标的引导脚本（`text/x-shellscript`、`no-store`、不重定向）；HEAD/其他方法 405 不消耗，失败/过期/未知统一 404；每 IP 30 次/分钟；每次可匹配到链接行的合法 GET 写 `host.install_link.redeem` 审计（仅 result/可选 host_id/server time，不含链接 id/token/IP/UA；not_found 不写） |
 | `GET/HEAD /api/host/agent/<version>/{install.sh,SHA256SUMS,linux-amd64,linux-arm64}` | 采集器安装脚本、SHA-256 清单与二进制（公开；版本化路径不可变；流式发送；先查镜像 `public/agent/<version>`，再回退 `HOST_AGENT_ASSET_DIR/<version>` 提供旧版本；静态 `/agent/**` 不再公开；`<arch>.sig` 只由服务端内部读取，不进入公开路由/离线包/清单） |
 | `/cc/<slug>`、`/cc/<slug>/v1/messages`、`/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`、`/v1/models`、`/v1/messages/count_tokens`、`/cc/<slug>/api/hello` | AI 聚合（Anthropic/OpenAI 协议）；`/cc/<slug>/api/hello` 只用于连接预热探测，不带凭据的 HEAD / GET 回 200 |

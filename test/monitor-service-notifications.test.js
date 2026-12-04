@@ -21,6 +21,8 @@ async function setupMonitor(world, label, group = '核心') {
       group,
       type: 'http',
       target: `http://10.9.8.7:8123/${marker}?q=${marker}`,
+      // 2.10.1 起新建默认通知关闭；本文件验证通知链路，显式开启。
+      notifyEnabled: true,
     },
   });
   assert.equal(response.status, 201);

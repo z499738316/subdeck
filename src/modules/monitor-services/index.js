@@ -132,7 +132,16 @@ export async function resolveNewTarget(type, rawTarget) {
   };
 }
 
-export function createRowInput({ name, group, type, options, canonical, summary, enabled }) {
+export function createRowInput({
+  name,
+  group,
+  type,
+  options,
+  canonical,
+  summary,
+  enabled,
+  notifyEnabled = false,
+}) {
   const cipher = store.encryptTargetFields(canonical, summary);
   return {
     name,
@@ -146,7 +155,8 @@ export function createRowInput({ name, group, type, options, canonical, summary,
     intervalSeconds: options.intervalSeconds,
     timeoutSeconds: options.timeoutSeconds,
     retries: options.retries,
-    notifyEnabled: true,
+    // 2.10.1 起新建默认不通知；只有显式布尔 true 才开启。
+    notifyEnabled: notifyEnabled === true,
     enabled,
     status: enabled ? 'pending' : 'paused',
     targetVersion: 1,

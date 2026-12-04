@@ -225,6 +225,8 @@ export interface MetricsResponse {
   enabled: boolean;
   range: MetricsRange;
   step: number;
+  /** 当前生效的 VM 延迟可见窗口（整数秒，默认 10）；滚动升级期间可能缺失。 */
+  latencyOffsetSeconds?: number;
   series: MetricsSeries[];
 }
 

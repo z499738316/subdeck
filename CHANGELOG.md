@@ -12,6 +12,23 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 
+### 2.10.1（2026-12-04）
+
+VictoriaMetrics 延迟窗口、loopback 强制与服务监控通知默认值修复。
+
+- **VM 延迟**：启动脚本读取 `VM_LATENCY_OFFSET`（默认 `10s`，整数 + `s`/`m`/`h`，换算后 1–300 秒），传给 VM `-search.latencyOffset`；非法/空白回退 `10s`，日志只记「延迟参数非法」类别，不打印原始值。Dockerfile/Compose/.env.example 同步默认值。
+- **查询与提示**：两个历史查询 200 响应新增 `latencyOffsetSeconds`（生效整数秒，默认 10；未启用也携带），主机/服务历史对话框按该值显示「最新点可能延迟约 N 秒」，字段缺失/非法才回退 10；不再写死 30 秒，`1m` 显示 60 秒。
+- **VM_URL 仅 loopback**：应用侧只接受 `http://127.0.0.1[:port]`、`http://localhost[:port]`、`http://[::1][:port]`；`0.0.0.0`、`127.0.0.2`、内网 IP/域名等非 loopback 地址按 fail closed 禁用集成，只记 `non_loopback` 类别日志，不向该地址发起请求；空值仍禁用，不支持远程 VM。
+- **服务监控通知**：`POST /api/monitors` 尊重 `notifyEnabled`，缺省 `false`，仅布尔 `true` 开启；`PUT`/读取保持（不传时保留原值）；UI 新建表单通知开关默认关，编辑仍回填存储值。
+- **残余与豁免**：VM 无 HTTP 鉴权作为既有残余接受，信任边界为「仅 loopback + 同容器进程」，不得映射 8428 或使用 host 网络；按 `coding-standards` §26 豁免注册 AI/MCP 指标查询工具（理由、影响与替代见 `docs/usage.md`「长期指标」）。`05-deploy.md` 记录发布验证。
+- **不兼容变更（旧 → 新）**：
+  1. 新建监控默认通知：`notifyEnabled` 缺省 `true` → `false`；依赖旧默认的脚本需显式传 `true`。已有监控行与心跳不回填、不改写。
+  2. UI 新建监控通知开关：默认开 → 默认关（仍可手动打开）。
+  3. 远程 VM：任意 `http(s)`（仅告警）→ 仅 `http` + loopback，非 loopback 拒绝并禁用集成。
+  4. VM 可见延迟：VM 默认约 30 秒 → 显式默认 `10s`，可用 `VM_LATENCY_OFFSET` 调整（1–300 秒）。
+  5. 历史提示：固定「约 30 秒」→ 按生效值显示，默认「约 10 秒」。
+  6. 历史查询响应新增 `latencyOffsetSeconds`（增量字段）；公开链接/路由/SQLite schema 不变。
+
 ### 2.10.0（2026-12-04）
 
 VictoriaMetrics T2：主机与服务长期指标写入、管理员查询 API 与历史图表。

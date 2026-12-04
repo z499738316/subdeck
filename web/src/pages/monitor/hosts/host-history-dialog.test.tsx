@@ -20,6 +20,7 @@ const READY: MetricsResponse = {
   enabled: true,
   range: '24h' as const,
   step: 300,
+  latencyOffsetSeconds: 10,
   series: [CPU_SERIES],
 };
 
@@ -35,7 +36,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('成功态：7 组、默认 24h、30s 说明、图表文本替代与摘要', async () => {
+it('成功态：7 组、默认 24h、延迟提示 10 秒、图表文本替代与摘要', async () => {
   vi.spyOn(api, 'hostMetrics').mockResolvedValue(READY);
   renderDialog();
   await screen.findByTestId('history-chart-cpu');
@@ -47,7 +48,8 @@ it('成功态：7 组、默认 24h、30s 说明、图表文本替代与摘要', 
     expect(screen.getByTestId(`history-chart-${key}`)).toBeInTheDocument();
   }
   expect(screen.getByTestId('history-range-24h')).toHaveAttribute('aria-pressed', 'true');
-  expect(screen.getByTestId('history-lag-note')).toHaveTextContent('最新点可能延迟约 30 秒');
+  expect(screen.getByTestId('history-lag-note')).toHaveTextContent('最新点可能延迟约 10 秒');
+  expect(screen.getByTestId('history-lag-note')).toHaveAttribute('data-latency-seconds', '10');
   expect(screen.getByTestId('history-summary-cpu')).toHaveTextContent(
     '最近 13.1% · 最低 12.3% · 最高 13.1%',
   );
@@ -74,7 +76,7 @@ it('切换范围：相同范围不重复请求，新范围重新查询', async (
   );
 });
 
-it('加载态：role=status/aria-busy，工具栏可用，无 30s 说明', () => {
+it('加载态：role=status/aria-busy，工具栏可用，无延迟提示', () => {
   vi.spyOn(api, 'hostMetrics').mockReturnValue(new Promise(() => {}));
   renderDialog();
   const loading = screen.getByTestId('history-loading');
@@ -94,7 +96,7 @@ it('空态：暂无历史数据 + 等待下一次上报说明', async () => {
   expect(screen.getByTestId('history-lag-note')).toBeInTheDocument();
 });
 
-it('未启用：隐藏范围组、无重试、无 30s 说明', async () => {
+it('未启用：隐藏范围组、无重试、无延迟提示', async () => {
   vi.spyOn(api, 'hostMetrics').mockResolvedValue({ ...READY, enabled: false, series: [] });
   renderDialog();
   const disabled = await screen.findByTestId('history-disabled');
@@ -119,6 +121,31 @@ it('错误态：固定文案 + 重试；不显示原始 message', async () => {
   expect(screen.getByTestId('history-retry')).toBeInTheDocument();
   await userEvent.click(screen.getByTestId('history-retry'));
   await waitFor(() => expect(spy.mock.calls.length).toBeGreaterThanOrEqual(2));
+});
+
+it('延迟提示：按响应 30/60 显示，字段缺失/非法值回退 10', async () => {
+  const legacy: MetricsResponse = { ...READY };
+  delete legacy.latencyOffsetSeconds;
+  for (const [value, expected] of [
+    [30, '30'],
+    [60, '60'],
+    [undefined, '10'],
+    [0, '10'],
+    [1.5, '10'],
+  ] as const) {
+    vi.spyOn(api, 'hostMetrics').mockResolvedValue(
+      value === undefined ? (legacy as MetricsResponse) : { ...READY, latencyOffsetSeconds: value },
+    );
+    const { unmount } = renderWithProviders(
+      <HostHistoryDialog open host={makeHost()} onOpenChange={vi.fn()} />,
+    );
+    await screen.findByTestId('history-chart-cpu');
+    const note = screen.getByTestId('history-lag-note');
+    expect(note).toHaveTextContent(`最新点可能延迟约 ${expected} 秒`);
+    expect(note).toHaveAttribute('data-latency-seconds', expected);
+    unmount();
+    vi.restoreAllMocks();
+  }
 });
 
 it('打开后初始焦点在默认范围 chip', async () => {
