@@ -5,6 +5,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { findImportCycles } from '../scripts/lib/import-cycles.js';
+import {
+  assertLockfileDependencies,
+  assertRuntimeDependencyWhitelist,
+} from './helpers/runtime-deps.js';
 
 /*
  * P5 模块结构契约：旧单体文件已删除、外部只经 service.js 进入各模块、
@@ -320,7 +324,9 @@ test('P5 结构：service.js 导出既有契约符号且无运行时依赖', asy
   for (const name of required) assert.notEqual(service[name], undefined, name);
   assert.ok(Object.keys(service).length >= 150, 'service 导出数量应覆盖旧模块');
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(pkg.dependencies, undefined, '不得新增运行时依赖');
+  const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+  assertRuntimeDependencyWhitelist(pkg);
+  assertLockfileDependencies(lock);
 });
 
 test('P5 结构：AI 工具注册表 26 项、顺序与提案工具暴露属性保持', async () => {

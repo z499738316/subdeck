@@ -4,7 +4,7 @@ Subdeck（订阅控制台）是自托管的订阅聚合与 AI 网关管理台：
 
 ## 技术栈
 
-- 运行时：Node.js 26（以 `package.json` 的 `engines` 为准），ESM，**后端零 npm 运行时依赖**。
+- 运行时：Node.js 26（以 `package.json` 的 `engines` 为准），ESM；运行时依赖白名单 `fastify` + `@fastify/cookie`（3.0-B0 起）。生产入口仍是 2.x 旧 HTTP（`server.js` → `src/app.js`）；`src/composition/fastify-app.js` 是 3.0 目标骨架，B0 未切换。
 - 后端：`server.js`、`src/http/`（路由/中间件）、`src/infra/`（配置/生命周期/日志）、`src/modules/`（领域模块）、`node:sqlite`；`src/*.js` 仍有迁移中的 legacy 模块。
 - 前端：`web/`（Vite + React 19 + TypeScript + Tailwind CSS v4 + shadcn/ui/Radix），构建产物写入 `public/`。
 - 测试：`node:test`、Vitest + React Testing Library、Playwright。
@@ -23,6 +23,9 @@ npm run test:web        # 前端单测（Vitest）
 npm run e2e             # Playwright（串行，调试单文件用）
 npm run e2e:sharded     # 并行 e2e：构建一次 + 默认 2 个独立 shard（E2E_SHARDS=1..4）；gate:test 用它
 npm run docs:check      # 文档/规范/链接/密钥/行数/DESIGN token 校验
+node scripts/db-migrate.mjs apply --data-dir <绝对目录>   # 3.0 显式初始化/迁移（B2）
+node scripts/db-backup.mjs --data-dir <绝对目录>          # VACUUM INTO 备份 + manifest/SHA256
+node scripts/db-restore.mjs --backup <目录> --data-dir <绝对目录> [--force]
 node scripts/check-pipeline-artifacts.mjs --stage dev   # 产物衔接检查（门禁带 --strict：FAIL 阻断）
 ```
 

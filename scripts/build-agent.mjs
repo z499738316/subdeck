@@ -3,7 +3,7 @@
  * 构建 Sub-Deck 主机采集器（Go，静态、无 CGO）。
  *
  * - 固定 Go 工具链 go1.25.5 linux-amd64，下载后先校验 SHA-256 再解压复用；
- * - 产物写入 public/agent/<package.json version>/，恰好 linux-amd64、linux-arm64、
+ * - 产物写入 public/agent/<AGENT_VERSION>/，恰好 linux-amd64、linux-arm64、
  *   install.sh、SHA256SUMS 四个文件；
  * - 默认构建；`--test` 只运行 `go test ./...`。
  *
@@ -16,7 +16,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
-import { isAgentVersion } from '../src/shared/agent-version.js';
+import { AGENT_VERSION, isAgentVersion } from '../src/shared/agent-version.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const AGENT_DIR = path.join(ROOT, 'agent');
@@ -42,13 +42,12 @@ function sha256File(file) {
   return hash.digest('hex');
 }
 
-function packageVersion() {
-  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  // 与产物下载路由/安装命令同一口径：只接受严格 x.y.z。
-  if (!isAgentVersion(pkg.version)) {
-    throw new Error('package.json version 必须是 x.y.z（采集器产物路径不支持预发布/构建元数据）');
+function agentVersion() {
+  // 与产物下载路由/安装命令同一口径：只接受严格 x.y.z，且与应用版本解耦。
+  if (!isAgentVersion(AGENT_VERSION)) {
+    throw new Error('AGENT_VERSION 必须是 x.y.z（采集器产物路径不支持预发布/构建元数据）');
   }
-  return pkg.version;
+  return AGENT_VERSION;
 }
 
 function prepareCacheDir() {
@@ -328,7 +327,7 @@ async function main() {
     console.log('go test ./... 通过');
     return;
   }
-  await build(packageVersion());
+  await build(agentVersion());
 }
 
 main().catch((error) => {

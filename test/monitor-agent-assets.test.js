@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { startHostsWorld } from './helpers/monitor-hosts-world.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+import { AGENT_VERSION as version } from '../src/shared/agent-version.js';
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'R2-T-H-assets-unit-'));
 process.env.DATA_DIR = dataDir;
 const assetDir = fs.mkdtempSync(path.join(os.tmpdir(), 'R2-T-H-assets-multi-'));

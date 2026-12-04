@@ -32,8 +32,8 @@ supersedes: []
 
 - Node.js `>=26.13.0`，ESM（`"type": "module"`），只使用稳定 API。
 - 内置模块必须带 `node:` 前缀：`import fs from 'node:fs'`。
-- 后端生产运行时**零第三方依赖**；新增运行时依赖必须单独评审（供应链、镜像体积、许可证）。
-- 前端依赖（React、Vite、Tailwind、shadcn/ui 等）只放 `devDependencies`，构建成静态资源；运行镜像不包含 `node_modules`、不需要 Node 运行前端构建。
+- 后端生产运行时依赖白名单：`fastify` + `@fastify/cookie`（3.0-B0 起）；白名单外新增运行时依赖必须单独评审（供应链、镜像体积、许可证）。
+- 前端依赖（React、Vite、Tailwind、shadcn/ui 等）只放 `devDependencies`，构建成静态资源；运行镜像只包含生产 `node_modules`（`npm ci --omit=dev`），不含前端 devDependencies，不需要 Node 运行前端构建。
 - 禁止 CommonJS `require` / `module.exports`；唯一例外是第三方 `.cjs` bundle（如 Sub-Store）。
 - 使用**命名导出**；禁止 `export default`。
 - 顶层 `await` 只在入口使用；业务函数返回 Promise，由调用方决定等待。
@@ -128,7 +128,7 @@ src                  -/->  web              # 后端不得依赖前端源码
 public               # 只存构建产物，不手写页面代码
 ```
 
-- 禁止循环依赖，**已纳入门禁**，要求全仓 0 环：未安装 `import-x/no-cycle`，改用零依赖等价脚本 `node scripts/check-import-cycles.mjs`（`npm run lint` 每次先跑、对全图生效，不受变更集限制，进而进入 `gate:dev`）。扫描 `server.js`、`src/`、`scripts/`、`web/src/`；计入静态 `import`、`export ... from`、副作用 `import '…'`、字面量 `import('…')`、`@/` 别名与目录 `index`；不计 `import type`/`export type`、裸包名与非字面量动态 import。
+- 禁止循环依赖，**已纳入门禁**，要求全仓 0 环：未安装 `import-x/no-cycle`，改用内置实现的等价脚本 `node scripts/check-import-cycles.mjs`（`npm run lint` 每次先跑、对全图生效，不受变更集限制，进而进入 `gate:dev`）。扫描 `server.js`、`src/`、`scripts/`、`web/src/`；计入静态 `import`、`export ... from`、副作用 `import '…'`、字面量 `import('…')`、`@/` 别名与目录 `index`；不计 `import type`/`export type`、裸包名与非字面量动态 import。
 - `shared/` 只放纯函数与常量：不读环境变量、不读写文件、不访问数据库、不打日志。
 - 分层检查（S3-6c 起，**已纳入门禁**）：`npm run lint` 每次对 `server.js` + `src/` 全图执行（`scripts/lib/layer-check.js`，与导入环同口径计边，不受变更集限制，不提供行内忽略注释）。
   - 分层：`src/shared/**`=shared、`src/infra/**`=infra、`src/http/**`=http、`src/modules/**`=modules；legacy 根模块 `src/*.js` 按 modules 层检查；组装根 `server.js`（进程入口）与 `src/app.js`（路由/handler 装配；S6-6b-3 起实现位于 `src/composition/app.js`，`COMPOSITION_ROOTS` 显式登记两文件）不受限制。
@@ -257,7 +257,9 @@ async function handleCreateResource(req, res) {
 - 路径参数用正则捕获；禁止在 handler 里手工 `split('/')` 解析路径。
 - 响应格式沿用现有约定：
   - 成功：`200/201` + 业务 JSON（列表用 `{ items, total }` 或现有同域格式）
-  - 失败：`{ error: { message, code?, errors?, field? } }`
+  - 失败（3.0 Fastify 骨架）：`{ error: { code, message, fieldErrors: [{ path, message }], requestId, details? } }`；`fieldErrors` 恒为数组，`path` 用 `body.x`/`query.x`/`params.x`，`details` 只放结构化非敏感字段；错误响应 `no-store`，成功响应不含 `error`
+  - 旧 HTTP 路由在 B7 切换前仍用 `{ error: { message, code?, errors?, field? } }`；新代码不再新增旧形状
+- 3.0 路由 config 冻结键：`auth`/`csrf`（严格布尔 `false` 才公开/豁免）、`accessLog`（严格布尔 `true` 才记录）、`rateLimit`（`{max,windowMs,key}` 或 `false`）、`allowUnknownQuery`（严格布尔 `true` 才放行未知 query）；禁止前缀/正则白名单。
 - 状态码：`400` 参数、`401` 未登录、`403` 无权限、`404` 不存在、`409` 冲突、`413` 过大、`429` 限流、`5xx` 服务端。
 - 所有写接口必须鉴权；公开读取端点必须显式标注并做访问控制。
 - 新增/修改接口必须同步更新前端 `web/src/lib/api.ts`、Zod schema 与测试。
@@ -279,6 +281,9 @@ async function handleCreateResource(req, res) {
 - 时间统一存 ISO 8601 UTC 字符串；展示层再转本地时区。
 - 布尔值存 `0/1`，在 repository 边界转换为 `boolean`。
 - 不新增无索引的高频查询条件；新表必须说明主键、唯一约束与索引。
+- 3.0 数据入口：只经 `src/platform/db.js` 的显式 `initDb()`/CLI 建库与迁移，import 不得建库/迁移/写文件；baseline 与表/列契约以 `docs/schema-3.0.md` 为准，`schema_migrations` 记录 version/name/checksum/applied_at，checksum 为迁移文件原始字节 SHA-256。
+- 迁移每步 `BEGIN IMMEDIATE` + `busy_timeout`，失败整体回滚；迁移 SQL 禁止事务控制/ATTACH/PRAGMA 等语句；未知源表/源列必须失败，不得静默丢弃。
+- `secret.key` 与数据库必须成对备份；有密文时缺 key/长度异常/样例解密失败必须 fail-fast，禁止在导入既有密文时静默生成新 key。备份用 `VACUUM INTO` + `integrity_check` + SHA-256 + manifest（不写绝对生产路径），恢复前自动留 pre-restore 备份并清理陈旧 `-wal`/`-shm`；升级/回滚步骤见 `docs/migrations/3.0-upgrade.md`。
 
 ---
 
@@ -656,7 +661,7 @@ npm run e2e           # Playwright 真实 Chromium
 - e2e 并发：`e2e/playwright.config.ts` 维持 `workers: 1`、`retries: 0`（S2a 评估结论与数据见该任务 03）。
 - 前端 a11y（S5-3 起，S6-7 清理完成）：`eslint-plugin-jsx-a11y@6.10.2` 在 `eslint.config.js` 只作用于 `web/src/**/*.tsx`（含 `*.test.tsx`），规则集 = `flatConfigs.recommended`（6.10.2 为 34 条）按推荐集原值落地——3 条推荐集 `off` 保持 `off`（`label-has-for` 为废弃规则；`control-has-associated-label` 保留 options），其余 31 条为 `error`；`web/*.ts` 与 `e2e/**` 不纳入。仅 3 类带理由行内 disable 例外（`no-autofocus`/`media-has-caption`/`no-noninteractive-tabindex`），禁止规则级/文件级 off；例外外的 jsx-a11y disable 由 `scripts/lib/disable-comments.js` 在 `npm run lint` 全量拦截。`@axe-core/playwright@4.14.0` 的六页冒烟 `e2e/a11y/axe-smoke.spec.ts`：1440×900、页面默认主题、每页只扫默认态一次、page 级扫描（不用 `include`/`exclude`/`withTags` 收窄，不隐藏节点，不加 `retries`/`skip`），复用 `e2e/helpers/e2e-helpers.ts` 的单次夹具；critical/serious 必须为 0（S6-7 起 `BASELINE` 为空，新增直接失败），moderate/minor 只出清单、不新增；随 `npm run e2e` 自动进入 `gate:test`。已知限制：只扫桌面单主题，390px 与深色主题未覆盖（见 `docs/tech-debt.md` §8.4）。
 - a11y 依赖兼容裁决（S5-3）：`eslint-plugin-jsx-a11y@6.10.2` 的 peerDependencies 只声明 `eslint ^3–^9`，项目为 ESLint 10.14.0，靠既有 `.npmrc` 的 `legacy-peer-deps=true` 解析，属**有条件接受**：已在真实 TSX 上验证规则命中（warn）且全量 `lint:all` 0 error、未出现插件级崩溃；升级 ESLint 或该插件时必须复查兼容并重跑负向自证。不降级 ESLint、不改 `.npmrc`、不引入运行时依赖；出现插件级崩溃或误报即停止并升级裁决，不得关规则或降级绕过。
-- 构建：`vite build` 输出到 `public/`，运行镜像只含后端源码与构建产物；Dockerfile 多阶段构建，前端依赖不进入运行镜像。
+- 构建：`vite build` 输出到 `public/`，运行镜像只含后端源码、构建产物与生产 `node_modules`；Dockerfile 多阶段构建，前端 devDependencies 不进入运行镜像。
 - 变更口径：format/size 只检查相对任务 base 的新增/修改文件与未跟踪文件；新文件严判，存量文件按基线/阈值判定，不要求一次性清理历史违规。lint 不分新旧：变更集 0 error，且全仓 `eslint .` 0 error（S3-5b 起），任何新增 error 直接阻断 gate:dev。
 - 基线：`.quality/format-exempt.json`（base 即不干净的存量文件）、`.quality/size-exempt.json`（显式豁免及理由）。size 豁免两种：`skip`（整文件跳过，含函数规模，存量用法）与 `maxLines`（S3-6b2 起，只把“>1000 行存量不得增长”放宽到登记行数，超出输出 `> maxLines（豁免上限）`；函数规模与阈值跨越照常检查；须同时写 `baseLines`/`task`/`reason`，拆分后删除条目），以及函数级 `functions`（S3-6b2 起，按 `名称#序号` 只把该存量超长函数“不得变长”放宽到登记行数，超出输出 `> maxLines（<key> 豁免上限）`）。新条目禁止 `skip`。S3-6c 起 `maxLines`（文件级与函数级）只减不增，新增/放大须带当前任务短码（`SIZE_EXEMPT_TASK` → active 任务 title 首段）且等于实际行数；新增 `skip`（含已有条目改为 skip）同样须带当前任务短码，口径见第 5 章。基线只由显式命令生成/更新，门禁内不自动写入。
 - 基线读取：lint 已无基线（S3-5b 删除 `.quality/lint-baseline.json` 与 `lint:baseline`，不再支持用基线豁免存量 error；确需例外只能用带 `--` 理由的同行 `eslint-disable-line`，且不得针对 `max-statements-per-line`/`no-console`，见第 2.2 节）。分层白名单 `.quality/layer-allowlist.json` 只减不增、过期即失败。size 豁免只对 base 已存在的文件生效，新增文件不得豁免。

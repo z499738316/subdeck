@@ -1,6 +1,6 @@
 {
   "name": "sub-deck",
-  "version": "2.10.2",
+  "version": "3.0.0-alpha.1",
   "description": "订阅控制台（Sub-Deck）— 自托管配置管理：规则、TVBox 源、Legado 书源、Sub-Store 订阅聚合、AI 网关与 AI 助手",
   "private": true,
   "license": "AGPL-3.0-only",
@@ -36,7 +36,12 @@
     "gate:dev": "node --no-warnings scripts/gate-dev.mjs",
     "gate:test": "node --no-warnings scripts/gate-test.mjs",
     "ui:check": "node --no-warnings scripts/ui-check.mjs",
-    "build:agent": "node --no-warnings scripts/build-agent.mjs"
+    "build:agent": "node --no-warnings scripts/build-agent.mjs",
+    "contract:generate": "node --no-warnings scripts/contract/generate.mjs",
+    "db:migrate": "node --no-warnings scripts/db-migrate.mjs",
+    "db:backup": "node --no-warnings scripts/db-backup.mjs",
+    "db:restore": "node --no-warnings scripts/db-restore.mjs",
+    "db:migrate:2.10.2": "node --no-warnings scripts/migrate-2.10.2-to-3.0.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
@@ -103,5 +108,9 @@
     "vite": "8.3.8",
     "vitest": "5.1.1",
     "zod": "4.6.7"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "fastify": "^5.12.8"
   }
 }

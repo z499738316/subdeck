@@ -137,6 +137,23 @@ test('负向 4：过期路径/版本', () => {
   }
 });
 
+test('预发布版本：README 与 package.json 一致时不误报', () => {
+  const root = makeFixture();
+  try {
+    write(
+      root,
+      'package.json',
+      JSON.stringify({ name: 'fixture', version: '1.0.0-alpha.1' }, null, 2),
+    );
+    write(root, 'README.md', '# Fixture\n\n当前版本：**1.0.0-alpha.1**（以 package.json 为准）\n');
+    assertClean(root, '预发布版本');
+    write(root, 'README.md', '# Fixture\n\n当前版本：**1.0.0**（以 package.json 为准）\n');
+    assertRule(root, 'D013');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('负向 5：archive 中的疑似密钥也不豁免', () => {
   const root = makeFixture();
   const file = 'docs/archive/old.md';

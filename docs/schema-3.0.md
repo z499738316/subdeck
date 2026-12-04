@@ -1,0 +1,1100 @@
+---
+status: current
+owner: dev
+updated: 2026-12-04
+canonical_for: ["schema-3.0"]
+supersedes: []
+---
+
+# Subdeck 3.0 数据库 schema
+
+> 本文件是 3.0 baseline 的唯一 schema 事实源。SQL 在 `src/platform/migrations/sql/001_baseline_3_0.sql`；runner 另建 `schema_migrations(version,name,checksum,applied_at)`。2.10.2 → 3.0 的逐表/逐列映射见 `docs/reports/rewrite-3.0/b2-migration-report.md`，升级步骤见 `docs/migrations/3.0-upgrade.md`。
+
+## 1. 约定
+
+- 表名沿用 2.10.2 业务名：实体表复数；`app_meta`、`*_cache`、`*_state`、`settings` 等配置/元数据表保留单数名（2.10.2 兼容例外）。
+- 标识符全部小写 snake_case；实体主键 `id`（INTEGER PRIMARY KEY AUTOINCREMENT），自然键/复合键表在表结构中标出。
+- 外键 `<entity>_id` 或同名自然键；每个外键显式 `ON DELETE`，外键列必须有索引（或由主键覆盖）。
+- 时间列统一 `_at`（ISO 8601 UTC 字符串）；`_ms`/`_ts` 是 2.10.2 遗留 epoch 列，作为文档化例外保留。
+- 布尔列统一 `INTEGER NOT NULL DEFAULT ... CHECK (x IN (0,1))`；repository 边界转换为 boolean。
+- 索引 `idx_*`，唯一索引 `uq_*`；SQLite 复合主键自动索引 `sqlite_autoindex_*` 不在命名约束内。
+- 密文只存在于本文件登记的密文列与 settings 密文键；`secret.key` 必须与 DB 成对备份，缺失时 fail-fast。
+
+## 2. 表清单
+
+| 表 | 领域 | 2.10.2 迁移 | 说明 |
+| --- | --- | --- | --- |
+| `access_logs` | derived | reset | 访问日志（重置） |
+| `aggregate_tvbox_cache` | derived | reset | 聚合 TVBox 缓存（重置） |
+| `aggregate_versions` | asset | copy | 聚合版本历史 |
+| `aggregates` | asset | copy | 聚合资产（公开链接只属于聚合） |
+| `ai_upstream_keys` | asset | copy | AI 上游密钥池（密文） |
+| `ai_usage_counters` | config | copy | AI 用量计数 |
+| `app_meta` | metadata | metadata | schema 来源/源 SHA256 等元数据 |
+| `audit_logs` | history | copy | 审计历史（默认复制） |
+| `auth_sessions` | metadata | metadata | 预留空表（B1/B2 不启用） |
+| `book_source_check_runs` | derived | reset | 书源体检批次（重置） |
+| `book_source_checks` | derived | reset | 书源体检（重置） |
+| `holiday_cache` | derived | reset | 节假日缓存（重置） |
+| `holiday_fetch_state` | derived | reset | 节假日抓取状态（重置） |
+| `host_install_links` | derived | reset | 一次性安装短链（重置） |
+| `host_samples` | derived | reset | 主机采样（重置） |
+| `hosts` | asset | copy | 主机资产（token 密文） |
+| `mcp_aggregation_servers` | asset | copy | MCP 聚合成员（密文配置） |
+| `mcp_aggregation_tools` | asset | copy | MCP 聚合工具开关 |
+| `mcp_aggregations` | asset | copy | MCP 聚合 |
+| `mcp_profile_tools` | asset | copy | profile 工具开关 |
+| `mcp_profiles` | asset | copy | MCP profile |
+| `mcp_servers` | asset | copy | MCP 服务（密文配置） |
+| `mcp_tokens` | asset | copy | MCP Token 哈希 |
+| `mcp_tool_cache` | derived | reset | MCP 工具缓存（重置） |
+| `mcp_tool_prefs` | asset | copy | 资源层工具开关 |
+| `notification_channels` | asset | copy | 通知渠道（密文配置） |
+| `notification_deliveries` | derived | reset | 通知投递历史（重置） |
+| `notification_event_state` | config | copy | 通知事件限频状态 |
+| `resource_versions` | asset | copy | 资源版本历史（密文 payload） |
+| `resources` | asset | copy | 资源资产 |
+| `service_heartbeats` | derived | reset | 服务心跳（重置） |
+| `service_monitors` | asset | copy | 服务监控资产（目标密文） |
+| `settings` | metadata | settings | 键值设置；密文只在登记键 |
+| `subscription_access_tokens` | config | copy | 订阅独立访问密钥（密文） |
+| `subscription_checks` | derived | reset | 订阅体检（重置） |
+| `subscription_content_cache` | derived | reset | 订阅内容快照（重置） |
+| `subscription_states` | config | copy | 订阅启停 |
+| `tvbox_cache` | derived | reset | TVBox 缓存（重置） |
+| `tvbox_check_runs` | derived | reset | TVBox 体检批次（重置） |
+| `tvbox_checks` | derived | reset | TVBox 体检（重置） |
+| `tvbox_live_channels` | derived | reset | 直播频道缓存（重置） |
+
+## 3. 领域分类与 ER 说明
+
+- **asset**：需要迁移保留的业务资产（资源/聚合/版本/密钥/MCP/监控）。
+- **config**：随资产一起复制的小型配置/状态（订阅启停、事件限频、用量计数）。
+- **history**：合规历史，默认复制（`audit_logs`）。
+- **derived**：可重建或有过期语义的数据，保留结构但迁移默认重置（见 §7）。
+- **metadata**：`app_meta`/`auth_sessions`/`settings`。`auth_sessions` 为空表，B1/B2 仍使用进程内会话。
+
+主要关系：`resources 1—N resource_versions / ai_upstream_keys / tvbox_cache`；`aggregates 1—N aggregate_versions / aggregate_tvbox_cache / subscription_content_cache`；`hosts 1—N host_samples / host_install_links`；`service_monitors 1—N service_heartbeats`；`mcp_aggregations 1—N mcp_aggregation_servers`。非外键弱引用列（`resources.merged_into`、`tvbox_checks.resource_id`、`notification_deliveries.channel_id`、`mcp_tokens.endpoint_id`、`mcp_tool_prefs.server_id`、`mcp_profile_tools.profile_key`、日志 `target_id`）在 §5 登记例外。
+
+## 4. 表结构
+
+### access_logs
+
+> 领域：derived；2.10.2 迁移：reset
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| created_at | TEXT | 是 | — | — |
+| kind | TEXT | 是 | — | — |
+| target_type | TEXT | 是 | — | — |
+| target_id | INTEGER | 否 | — | — |
+| target_name | TEXT | 是 | '' | — |
+| slug | TEXT | 是 | '' | — |
+| variant | TEXT | 是 | '' | — |
+| method | TEXT | 是 | '' | — |
+| path | TEXT | 是 | '' | — |
+| status | INTEGER | 是 | 0 | — |
+| bytes | INTEGER | 是 | 0 | — |
+| duration_ms | INTEGER | 是 | 0 | — |
+| ip | TEXT | 是 | '' | — |
+| user_agent | TEXT | 是 | '' | — |
+| detail | TEXT | 是 | '{}' | JSON：JSON 对象（派生） |
+| model | TEXT | 是 | '' | — |
+| upstream_model | TEXT | 是 | '' | — |
+| input_tokens | INTEGER | 是 | 0 | — |
+| output_tokens | INTEGER | 是 | 0 | — |
+| is_stream | INTEGER | 是 | 0 | — |
+| first_byte_ms | INTEGER | 是 | 0 | — |
+| request_id | TEXT | 是 | '' | — |
+
+索引：`idx_access_logs_request_id` (request_id ASC)；`idx_access_logs_kind_model` (kind ASC, model ASC)；`idx_access_logs_target_created` (target_type ASC, target_id ASC, created_at ASC, id ASC)；`idx_access_logs_kind_created` (kind ASC, created_at ASC, id ASC)；`idx_access_logs_created` (created_at ASC, id ASC)
+外键：无
+
+### aggregate_tvbox_cache
+
+> 领域：derived；2.10.2 迁移：reset
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| aggregate_id | INTEGER | 否 | — | PK；FK → aggregates(id) ON DELETE CASCADE |
+| content | TEXT | 是 | — | JSON：JSON 或文本内容（派生） |
+| cached_at | TEXT | 是 | — | — |
+| signature | TEXT | 是 | '' | — |
+| last_error | TEXT | 否 | — | — |
+
+索引：无
+外键：`aggregate_id` → `aggregates`(id) ON DELETE CASCADE
+
+### aggregate_versions
+
+> 领域：asset；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| aggregate_id | INTEGER | 是 | — | FK → aggregates(id) ON DELETE CASCADE |
+| version_no | INTEGER | 是 | — | — |
+| created_at | TEXT | 是 | — | — |
+| actor | TEXT | 是 | '' | — |
+| source | TEXT | 是 | — | — |
+| content_bytes | INTEGER | 是 | 0 | — |
+| content_hash | TEXT | 是 | — | — |
+| summary | TEXT | 是 | '{}' | JSON：JSON 对象 |
+| config_json | TEXT | 是 | '{}' | JSON：JSON 对象 |
+| restored_from_version_no | INTEGER | 否 | — | — |
+
+索引：`idx_aggregate_versions_created` (created_at ASC)；`idx_aggregate_versions_aggregate` (aggregate_id ASC, version_no ASC)；`uq_aggregate_versions_aggregate_version` (aggregate_id ASC, version_no ASC)
+外键：`aggregate_id` → `aggregates`(id) ON DELETE CASCADE
+
+### aggregates
+
+> 领域：asset；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| slug | TEXT | 是 | — | — |
+| name | TEXT | 是 | — | — |
+| collection | TEXT | 是 | — | — |
+| rule_ids | TEXT | 是 | '[]' | JSON：JSON 数组（资源 id） |
+| rule_policies | TEXT | 是 | '{}' | JSON：JSON 对象 |
+| options | TEXT | 是 | '{}' | JSON：JSON 对象 |
+| access_token | TEXT | 否 | — | — |
+| enabled | INTEGER | 是 | 1 | — |
+| revision | INTEGER | 是 | 1 | — |
+| expires_at | TEXT | 否 | — | — |
+| created_at | TEXT | 是 | — | — |
+| updated_at | TEXT | 是 | — | — |
+| kind | TEXT | 是 | 'substore' | — |
+| config | TEXT | 是 | '{}' | JSON：JSON 对象（按 kind 的配置） |
+| hidden | INTEGER | 是 | 0 | — |
+
+索引：`idx_aggregates_updated` (updated_at ASC)；`uq_aggregates_slug` (slug ASC)
+外键：无
+
+### ai_upstream_keys
+
+> 领域：asset；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| resource_id | INTEGER | 是 | — | FK → resources(id) ON DELETE CASCADE |
+| name | TEXT | 是 | — | — |
+| key_cipher | TEXT | 是 | — | AES-256-GCM 密文 |
+| key_prefix | TEXT | 是 | '' | — |
+| enabled | INTEGER | 是 | 1 | — |
+| weight | INTEGER | 是 | 10 | — |
+| sort | INTEGER | 是 | 0 | — |
+| created_at | TEXT | 是 | — | — |
+| last_used_at | TEXT | 否 | — | — |
+| cooldown_until | TEXT | 否 | — | — |
+| failure_count | INTEGER | 是 | 0 | — |
+| last_error_code | TEXT | 是 | '' | — |
+
+索引：`idx_ai_upstream_keys_resource_sort` (resource_id ASC, sort ASC, id ASC)；`idx_ai_upstream_keys_resource` (resource_id ASC, id ASC)
+外键：`resource_id` → `resources`(id) ON DELETE CASCADE
+
+### ai_usage_counters
+
+> 领域：config；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| scope_type | TEXT | 是 | — | PK |
+| scope_id | INTEGER | 是 | — | PK |
+| period_type | TEXT | 是 | — | PK |
+| period_key | TEXT | 是 | — | PK |
+| tokens_in | INTEGER | 是 | 0 | — |
+| tokens_out | INTEGER | 是 | 0 | — |
+| requests | INTEGER | 是 | 0 | — |
+| billable_requests | INTEGER | 是 | 0 | — |
+| cost | REAL | 是 | 0 | — |
+| cost_unknown | INTEGER | 是 | 0 | — |
+| characters | INTEGER | 是 | 0 | — |
+| audio_seconds | REAL | 是 | 0 | — |
+| images | INTEGER | 是 | 0 | — |
+| video_seconds | REAL | 是 | 0 | — |
+| estimated_requests | INTEGER | 是 | 0 | — |
+| soft_alert_at | TEXT | 否 | — | — |
+| hard_alert_at | TEXT | 否 | — | — |
+| updated_at | TEXT | 是 | — | — |
+
+索引：`idx_ai_usage_counters_period` (period_type ASC, period_key ASC)
+外键：无
+
+### app_meta
+
+> 领域：metadata；2.10.2 迁移：metadata
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| key | TEXT | 否 | — | PK |
+| value | TEXT | 是 | — | — |
+| updated_at | TEXT | 是 | — | — |
+
+索引：无
+外键：无
+
+### audit_logs
+
+> 领域：history；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| created_at | TEXT | 是 | — | — |
+| action | TEXT | 是 | — | — |
+| target_type | TEXT | 是 | '' | — |
+| target_id | INTEGER | 否 | — | — |
+| target_name | TEXT | 是 | '' | — |
+| detail | TEXT | 是 | '{}' | JSON：JSON 对象（脱敏摘要） |
+| username | TEXT | 是 | '' | — |
+| ip | TEXT | 是 | '' | — |
+| user_agent | TEXT | 是 | '' | — |
+| request_id | TEXT | 是 | '' | — |
+
+索引：`idx_audit_logs_request_id` (request_id ASC)；`idx_audit_logs_action_created` (action ASC, created_at ASC)；`idx_audit_logs_created` (created_at ASC)
+外键：无
+
+### auth_sessions
+
+> 领域：metadata；2.10.2 迁移：metadata
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | TEXT | 否 | — | PK |
+| token_hash | TEXT | 是 | — | — |
+| username | TEXT | 是 | — | — |
+| created_at | TEXT | 是 | — | — |
+| expires_at | TEXT | 是 | — | — |
+| last_seen_at | TEXT | 否 | — | — |
+
+索引：`uq_auth_sessions_token_hash` (token_hash ASC)
+外键：无
+
+### book_source_check_runs
+
+> 领域：derived；2.10.2 迁移：reset
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| run_id | TEXT | 否 | — | PK |
+| trigger | TEXT | 是 | 'manual' | — |
+| scope_mode | TEXT | 是 | 'all' | — |
+| scope_resource_ids | TEXT | 是 | '[]' | JSON：JSON 数组（派生） |
+| scope_names | TEXT | 是 | '[]' | JSON：JSON 数组（派生） |
+| started_at | TEXT | 是 | — | — |
+| finished_at | TEXT | 否 | — | — |
+| total | INTEGER | 是 | 0 | — |
+| checked | INTEGER | 是 | 0 | — |
+| passed | INTEGER | 是 | 0 | — |
+| suspect | INTEGER | 是 | 0 | — |
+| unknown | INTEGER | 是 | 0 | — |
+| not_started | INTEGER | 是 | 0 | — |
+| cancelled | INTEGER | 是 | 0 | — |
+| timed_out | INTEGER | 是 | 0 | — |
+| interrupted | INTEGER | 是 | 0 | — |
+| request_count | INTEGER | 是 | 0 | — |
+| duration_ms | INTEGER | 是 | 0 | — |
+| skipped_resources | TEXT | 是 | '[]' | JSON：JSON 数组（派生） |
+| created_at | TEXT | 是 | — | — |
+
+索引：`idx_book_source_check_runs_started` (started_at ASC)
+外键：无
+
+### book_source_checks
+
+> 领域：derived；2.10.2 迁移：reset
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| run_id | TEXT | 是 | '' | — |
+| source_hash | TEXT | 是 | — | — |
+| source_name | TEXT | 是 | '' | — |
+| source_group | TEXT | 是 | '' | — |
+| host | TEXT | 是 | '' | — |
+| l2_host | TEXT | 是 | '' | — |
+| status | TEXT | 是 | — | — |
+| reason_code | TEXT | 是 | '' | — |
+| stage | TEXT | 是 | '' | — |
+| probe_level | TEXT | 是 | 'site' | — |
+| http_status_l1 | INTEGER | 是 | 0 | — |
+| http_status_l2 | INTEGER | 是 | 0 | — |
+| attempts_l1 | INTEGER | 是 | 1 | — |
+| attempts_l2 | INTEGER | 是 | 0 | — |
+| redirects | INTEGER | 是 | 0 | — |
+| elapsed_ms | INTEGER | 是 | 0 | — |
+| body_bytes | INTEGER | 是 | 0 | — |
+| truncated | INTEGER | 是 | 0 | — |
+| trigger | TEXT | 是 | 'manual' | — |
+| checked_at | TEXT | 是 | — | — |
+| created_at | TEXT | 是 | — | — |
+
+索引：`idx_book_source_checks_run` (run_id ASC)；`idx_book_source_checks_checked` (checked_at ASC)；`idx_book_source_checks_hash` (source_hash ASC, id ASC)
+外键：无
+
+### holiday_cache
+
+> 领域：derived；2.10.2 迁移：reset
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| year | INTEGER | 否 | — | PK |
+| source | TEXT | 是 | — | — |
+| source_years | TEXT | 是 | '[]' | JSON：JSON 数组（派生缓存） |
+| holidays_json | TEXT | 是 | '[]' | JSON：JSON 数组（派生缓存） |
+| workdays_json | TEXT | 是 | '[]' | JSON：JSON 数组（派生缓存） |
+| fetched_at | TEXT | 是 | — | — |
+| checked_at | TEXT | 是 | — | — |
+| etag | TEXT | 是 | '' | — |
+| last_modified | TEXT | 是 | '' | — |
+| entries | INTEGER | 是 | 0 | — |
+| payload_bytes | INTEGER | 是 | 0 | — |
+| papers_json | TEXT | 是 | '[]' | JSON：JSON 数组（派生缓存） |
+| status | TEXT | 是 | 'fresh' | — |
+| warnings_json | TEXT | 是 | '[]' | JSON：JSON 数组（派生缓存） |
+
+索引：无
+外键：无
+
+### holiday_fetch_state
+
+> 领域：derived；2.10.2 迁移：reset
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| source | TEXT | 是 | — | PK |
+| year | INTEGER | 是 | — | PK |
+| last_attempt_at | TEXT | 否 | — | — |
+| last_success_at | TEXT | 否 | — | — |
+| last_error_at | TEXT | 否 | — | — |
+| last_error_code | TEXT | 是 | '' | — |
+| last_error_host | TEXT | 是 | '' | — |
+| last_http_status | INTEGER | 是 | 0 | — |
+| next_retry_at | TEXT | 否 | — | — |
+| consecutive_failures | INTEGER | 是 | 0 | — |
+
+索引：无
+外键：无
+
+### host_install_links
+
+> 领域：derived；2.10.2 迁移：reset
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id_hash | TEXT | 否 | — | PK |
+| host_id | INTEGER | 是 | — | FK → hosts(id) ON DELETE CASCADE |
+| token_hash | TEXT | 是 | — | — |
+| base_url | TEXT | 是 | — | — |
+| created_ms | INTEGER | 是 | — | epoch 毫秒/秒（_at 命名例外） |
+| expires_ms | INTEGER | 是 | — | epoch 毫秒/秒（_at 命名例外） |
+| used_ms | INTEGER | 否 | — | epoch 毫秒/秒（_at 命名例外） |
+
+索引：`idx_host_install_links_host` (host_id ASC)
+外键：`host_id` → `hosts`(id) ON DELETE CASCADE
+
+### host_samples
+
+> 领域：derived；2.10.2 迁移：reset
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| host_id | INTEGER | 是 | — | FK → hosts(id) ON DELETE CASCADE |
+| sampled_at | TEXT | 是 | — | — |
+| received_ms | INTEGER | 是 | — | epoch 毫秒/秒（_at 命名例外） |
+| ts | INTEGER | 是 | — | epoch 毫秒/秒（_at 命名例外） |
+| cpu_pct | REAL | 是 | — | — |
+| mem_total_bytes | INTEGER | 是 | — | — |
+| mem_used_bytes | INTEGER | 是 | — | — |
+| disk_total_bytes | INTEGER | 是 | — | — |
+| disk_used_bytes | INTEGER | 是 | — | — |
+| net_rx_total_bytes | INTEGER | 是 | — | — |
+| net_tx_total_bytes | INTEGER | 是 | — | — |
+| load1 | REAL | 是 | — | — |
+| load5 | REAL | 是 | — | — |
+| load15 | REAL | 是 | — | — |
+| uptime_seconds | INTEGER | 是 | — | — |
+| ip | TEXT | 是 | '' | — |
+
+索引：`idx_host_samples_time` (received_ms ASC)；`idx_host_samples_host_time` (host_id ASC, received_ms ASC)
+外键：`host_id` → `hosts`(id) ON DELETE CASCADE
+
+### hosts
+
+> 领域：asset；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| name | TEXT | 是 | — | — |
+| name_key | TEXT | 是 | — | — |
+| group_name | TEXT | 是 | '' | — |
+| token_cipher | TEXT | 是 | — | AES-256-GCM 密文 |
+| token_hash | TEXT | 是 | — | — |
+| token_hint | TEXT | 是 | '' | — |
+| expires_at | TEXT | 否 | — | — |
+| tags | TEXT | 是 | '[]' | JSON：JSON 数组（标签） |
+| last_seen_at | TEXT | 否 | — | — |
+| last_seen_ms | INTEGER | 是 | 0 | epoch 毫秒/秒（_at 命名例外） |
+| last_ts | INTEGER | 是 | 0 | epoch 毫秒/秒（_at 命名例外） |
+| last_sample_json | TEXT | 是 | '' | JSON：JSON 对象或空串（派生/可空/可重建）；派生/可空/可重建，不作为业务事实源 |
+| last_agent_version | TEXT | 是 | '' | — |
+| last_rotated_at | TEXT | 否 | — | — |
+| auto_update | INTEGER | 是 | 0 | — |
+| last_upgrade_status | TEXT | 是 | '' | — |
+| last_upgrade_from | TEXT | 是 | '' | — |
+| last_upgrade_to | TEXT | 是 | '' | — |
+| last_upgrade_error | TEXT | 是 | '' | — |
+| last_upgrade_at | TEXT | 是 | '' | — |
+| created_at | TEXT | 是 | — | — |
+| updated_at | TEXT | 是 | — | — |
+
+索引：`idx_hosts_group` (group_name ASC)；`uq_hosts_token_hash` (token_hash ASC)；`uq_hosts_name_key` (name_key ASC)
+外键：无
+
+### mcp_aggregation_servers
+
+> 领域：asset；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| aggregation_id | INTEGER | 是 | — | FK → mcp_aggregations(id) ON DELETE CASCADE |
+| name | TEXT | 是 | — | — |
+| slug | TEXT | 是 | — | — |
+| transport | TEXT | 是 | — | — |
+| config_cipher | TEXT | 是 | — | AES-256-GCM 密文 |
+| host | TEXT | 是 | '' | — |
+| enabled | INTEGER | 是 | 1 | — |
+| last_check_status | TEXT | 是 | '' | — |
+| last_check_at | TEXT | 否 | — | — |
+| last_error | TEXT | 是 | '' | — |
+| last_error_code | TEXT | 是 | '' | — |
+| created_at | TEXT | 是 | — | — |
+| updated_at | TEXT | 是 | — | — |
+
+索引：`idx_mcp_agg_servers_agg` (aggregation_id ASC)；`uq_mcp_aggregation_servers_aggregation_slug` (aggregation_id ASC, slug ASC)
+外键：`aggregation_id` → `mcp_aggregations`(id) ON DELETE CASCADE
+
+### mcp_aggregation_tools
+
+> 领域：asset；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| aggregation_id | INTEGER | 是 | — | PK |
+| server_id | INTEGER | 是 | — | PK |
+| tool_name | TEXT | 是 | — | PK |
+| enabled | INTEGER | 是 | 0 | — |
+
+索引：无
+外键：无
+
+### mcp_aggregations
+
+> 领域：asset；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| name | TEXT | 是 | — | — |
+| slug | TEXT | 是 | — | — |
+| description | TEXT | 是 | '' | — |
+| enabled | INTEGER | 是 | 1 | — |
+| expires_at | TEXT | 否 | — | — |
+| created_at | TEXT | 是 | — | — |
+| updated_at | TEXT | 是 | — | — |
+
+索引：`uq_mcp_aggregations_slug` (slug ASC)
+外键：无
+
+### mcp_profile_tools
+
+> 领域：asset；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| profile_key | TEXT | 是 | — | PK |
+| tool_name | TEXT | 是 | — | PK |
+| enabled | INTEGER | 是 | 1 | — |
+
+索引：无
+外键：无
+
+### mcp_profiles
+
+> 领域：asset；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| key | TEXT | 是 | — | — |
+| name | TEXT | 是 | — | — |
+| description | TEXT | 是 | '' | — |
+| readonly | INTEGER | 是 | 1 | — |
+| created_at | TEXT | 是 | — | — |
+| updated_at | TEXT | 是 | — | — |
+
+索引：`uq_mcp_profiles_key` (key ASC)
+外键：无
+
+### mcp_servers
+
+> 领域：asset；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| name | TEXT | 是 | — | — |
+| slug | TEXT | 是 | — | — |
+| transport | TEXT | 是 | — | — |
+| config_cipher | TEXT | 是 | — | AES-256-GCM 密文 |
+| host | TEXT | 是 | '' | — |
+| enabled | INTEGER | 是 | 1 | — |
+| direct_enabled | INTEGER | 是 | 0 | — |
+| builtin | INTEGER | 是 | 0 | — |
+| locked | INTEGER | 是 | 0 | — |
+| last_check_status | TEXT | 是 | '' | — |
+| last_check_at | TEXT | 否 | — | — |
+| last_error | TEXT | 是 | '' | — |
+| last_error_code | TEXT | 是 | '' | — |
+| created_at | TEXT | 是 | — | — |
+| updated_at | TEXT | 是 | — | — |
+
+索引：`idx_mcp_servers_direct` (direct_enabled ASC)；`idx_mcp_servers_enabled` (enabled ASC)；`uq_mcp_servers_slug` (slug ASC)
+外键：无
+
+### mcp_tokens
+
+> 领域：asset；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| name | TEXT | 是 | — | — |
+| endpoint_type | TEXT | 是 | 'resource' | — |
+| endpoint_id | INTEGER | 是 | 0 | — |
+| profile | TEXT | 是 | 'readonly' | — |
+| token_hash | TEXT | 是 | — | — |
+| token_prefix | TEXT | 是 | — | — |
+| scopes | TEXT | 是 | 'read' | — |
+| tool_scope | TEXT | 是 | '[]' | JSON：JSON 数组（工具名） |
+| rate_limit | INTEGER | 是 | 60 | — |
+| expires_at | TEXT | 否 | — | — |
+| last_used_at | TEXT | 否 | — | — |
+| enabled | INTEGER | 是 | 1 | — |
+| revoked_at | TEXT | 否 | — | — |
+| created_at | TEXT | 是 | — | — |
+
+索引：`idx_mcp_tokens_endpoint` (endpoint_type ASC, endpoint_id ASC)；`idx_mcp_tokens_hash` (token_hash ASC)；`uq_mcp_tokens_token_hash` (token_hash ASC)
+外键：无
+
+### mcp_tool_cache
+
+> 领域：derived；2.10.2 迁移：reset
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| server_kind | TEXT | 是 | — | PK |
+| server_id | INTEGER | 是 | — | PK |
+| tools_json | TEXT | 是 | '[]' | JSON：JSON 数组（派生缓存） |
+| tool_count | INTEGER | 是 | 0 | — |
+| last_seen_at | TEXT | 否 | — | — |
+| last_error | TEXT | 是 | '' | — |
+
+索引：无
+外键：无
+
+### mcp_tool_prefs
+
+> 领域：asset；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| server_id | INTEGER | 是 | 0 | PK |
+| tool_name | TEXT | 是 | — | PK |
+| enabled | INTEGER | 是 | — | — |
+| updated_at | TEXT | 是 | — | — |
+
+索引：无
+外键：无
+
+### notification_channels
+
+> 领域：asset；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| name | TEXT | 是 | — | — |
+| type | TEXT | 是 | — | — |
+| enabled | INTEGER | 是 | 1 | — |
+| events | TEXT | 是 | '["source_sync_failed","subscription_threshold"]' | JSON：JSON 数组（事件类型） |
+| allow_private | INTEGER | 是 | 0 | — |
+| config_encrypted | TEXT | 是 | '' | AES-256-GCM 密文 |
+| last_test_at | TEXT | 否 | — | — |
+| created_at | TEXT | 是 | — | — |
+| updated_at | TEXT | 是 | — | — |
+
+索引：`uq_notification_channels_name` (name ASC)
+外键：无
+
+### notification_deliveries
+
+> 领域：derived；2.10.2 迁移：reset
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| created_at | TEXT | 是 | — | — |
+| event_type | TEXT | 是 | — | — |
+| object_name | TEXT | 是 | '' | — |
+| channel_id | INTEGER | 否 | — | — |
+| channel_name | TEXT | 是 | '' | — |
+| result | TEXT | 是 | — | — |
+| reason | TEXT | 是 | '' | — |
+| attempts | INTEGER | 是 | 0 | — |
+| duration_ms | INTEGER | 是 | 0 | — |
+
+索引：`idx_notification_deliveries_created` (created_at ASC)
+外键：无
+
+### notification_event_state
+
+> 领域：config；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| event_type | TEXT | 是 | — | PK |
+| event_key | TEXT | 是 | — | PK |
+| object_name | TEXT | 是 | '' | — |
+| last_dispatched_at | TEXT | 是 | — | — |
+
+索引：无
+外键：无
+
+### resource_versions
+
+> 领域：asset；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| resource_id | INTEGER | 是 | — | FK → resources(id) ON DELETE CASCADE |
+| version_no | INTEGER | 是 | — | — |
+| created_at | TEXT | 是 | — | — |
+| actor | TEXT | 是 | '' | — |
+| source | TEXT | 是 | — | — |
+| content_bytes | INTEGER | 是 | 0 | — |
+| content_hash | TEXT | 是 | — | — |
+| summary | TEXT | 是 | '{}' | JSON：JSON 对象（计数/字段名/布尔） |
+| restored_from_version_no | INTEGER | 否 | — | — |
+| payload_version | INTEGER | 是 | 1 | — |
+| ai_flags | TEXT | 否 | — | JSON：JSON 对象或 NULL |
+| payload_encrypted | TEXT | 是 | '' | AES-256-GCM 密文（v1.iv.tag.data） |
+
+索引：`idx_resource_versions_created` (created_at ASC)；`idx_resource_versions_hash` (resource_id ASC, content_hash ASC)；`idx_resource_versions_resource` (resource_id ASC, version_no ASC)；`uq_resource_versions_resource_version` (resource_id ASC, version_no ASC)
+外键：`resource_id` → `resources`(id) ON DELETE CASCADE
+
+### resources
+
+> 领域：asset；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| slug | TEXT | 是 | — | — |
+| name | TEXT | 是 | — | — |
+| kind | TEXT | 是 | — | — |
+| behavior | TEXT | 是 | 'classical' | — |
+| format | TEXT | 是 | 'text' | — |
+| interval | INTEGER | 是 | 86400 | — |
+| description | TEXT | 是 | '' | — |
+| content | TEXT | 是 | '' | — |
+| enabled | INTEGER | 是 | 1 | — |
+| revision | INTEGER | 是 | 1 | — |
+| created_at | TEXT | 是 | — | — |
+| updated_at | TEXT | 是 | — | — |
+| source_url | TEXT | 是 | '' | — |
+| source_auto_update | INTEGER | 是 | 1 | — |
+| source_interval | INTEGER | 是 | 21600 | — |
+| source_synced_at | TEXT | 否 | — | — |
+| source_checked_at | TEXT | 否 | — | — |
+| source_error | TEXT | 是 | '' | — |
+| rule_type | TEXT | 是 | 'proxy' | — |
+| ai_protocol | TEXT | 是 | '' | — |
+| ai_base_url | TEXT | 是 | '' | — |
+| ai_model | TEXT | 是 | '' | — |
+| ai_auth | TEXT | 是 | '' | — |
+| ai_allow_private | INTEGER | 是 | 0 | — |
+| ai_thinking_policy | TEXT | 是 | 'auto' | — |
+| ai_endpoints | TEXT | 是 | '[]' | JSON：JSON 数组 [{type,path,method}] |
+| ai_price_input | REAL | 是 | 0 | — |
+| ai_price_output | REAL | 是 | 0 | — |
+| ai_price_cache_write | REAL | 是 | 0 | — |
+| ai_price_cache_read | REAL | 是 | 0 | — |
+| ai_price_request | REAL | 是 | 0 | — |
+| ai_multiplier | REAL | 是 | 1 | — |
+| ai_pricing_configured | INTEGER | 是 | 0 | — |
+| ai_billing_mode | TEXT | 是 | 'usage' | — |
+| ai_billing_expression | TEXT | 是 | '' | — |
+| ai_billing_unit | TEXT | 是 | '' | — |
+| ai_billing_unit_size | INTEGER | 是 | 0 | — |
+| ai_billing_unit_price | REAL | 是 | 0 | — |
+| ai_budget | TEXT | 是 | '' | JSON：JSON 对象；空串 = 未配置 |
+| ai_key_strategy | TEXT | 是 | 'rotate' | — |
+| ai_model_type | TEXT | 是 | '' | — |
+| ai_capabilities | TEXT | 是 | '[]' | JSON：JSON 数组（模型能力枚举） |
+| ai_type_config | TEXT | 是 | '{}' | JSON：JSON 对象（按 ai_model_type 的字段） |
+| ai_limits | TEXT | 是 | '{}' | JSON：JSON 对象（仅存储/回显/审计） |
+| ai_models | TEXT | 是 | '[]' | JSON：JSON 数组 [{model,enabled,...}] |
+| tvbox_epg_template | TEXT | 是 | '' | — |
+| tvbox_logo_template | TEXT | 是 | '' | — |
+| merged_into | INTEGER | 否 | — | — |
+
+索引：`idx_resources_merged_into` (merged_into ASC)；`idx_resources_kind` (kind ASC)；`uq_resources_slug` (slug ASC)
+外键：无
+
+### service_heartbeats
+
+> 领域：derived；2.10.2 迁移：reset
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| monitor_id | INTEGER | 是 | — | FK → service_monitors(id) ON DELETE CASCADE |
+| status | TEXT | 是 | — | — |
+| checked_at | TEXT | 是 | — | — |
+| response_ms | INTEGER | 否 | — | — |
+| attempts | INTEGER | 是 | 1 | — |
+| error_type | TEXT | 是 | '' | — |
+| http_status | INTEGER | 是 | 0 | — |
+| cert_expires_at | TEXT | 否 | — | — |
+| redirects | INTEGER | 是 | 0 | — |
+
+索引：`idx_service_heartbeats_checked` (checked_at ASC)；`idx_service_heartbeats_monitor_checked` (monitor_id ASC, checked_at ASC, id ASC)
+外键：`monitor_id` → `service_monitors`(id) ON DELETE CASCADE
+
+### service_monitors
+
+> 领域：asset；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| name | TEXT | 是 | — | — |
+| name_key | TEXT | 是 | — | — |
+| type | TEXT | 是 | — | — |
+| group_name | TEXT | 是 | '' | — |
+| target_cipher | TEXT | 是 | — | AES-256-GCM 密文 |
+| target_summary_cipher | TEXT | 是 | — | AES-256-GCM 密文 |
+| method | TEXT | 是 | 'GET' | — |
+| expected_status | INTEGER | 是 | 200 | — |
+| interval_seconds | INTEGER | 是 | 60 | — |
+| timeout_seconds | INTEGER | 是 | 10 | — |
+| retries | INTEGER | 是 | 0 | — |
+| notify_enabled | INTEGER | 是 | 1 | — |
+| enabled | INTEGER | 是 | 1 | — |
+| status | TEXT | 是 | 'pending' | — |
+| last_checked_at | TEXT | 否 | — | — |
+| last_up_at | TEXT | 否 | — | — |
+| last_down_at | TEXT | 否 | — | — |
+| last_response_ms | INTEGER | 否 | — | — |
+| last_error_type | TEXT | 是 | '' | — |
+| last_http_status | INTEGER | 是 | 0 | — |
+| cert_expires_at | TEXT | 否 | — | — |
+| last_redirects | INTEGER | 是 | 0 | — |
+| last_attempts | INTEGER | 是 | 0 | — |
+| last_notified_status | TEXT | 是 | '' | — |
+| last_notified_at | TEXT | 否 | — | — |
+| last_notify_result | TEXT | 是 | '' | — |
+| last_notify_detail | TEXT | 是 | '' | — |
+| target_version | INTEGER | 是 | 1 | — |
+| created_at | TEXT | 是 | — | — |
+| updated_at | TEXT | 是 | — | — |
+
+索引：`idx_service_monitors_due` (enabled ASC, last_checked_at ASC)；`uq_service_monitors_name_key` (name_key ASC)
+外键：无
+
+### settings
+
+> 领域：metadata；2.10.2 迁移：settings
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| key | TEXT | 否 | — | PK |
+| value | TEXT | 是 | — | — |
+
+索引：无
+外键：无
+
+### subscription_access_tokens
+
+> 领域：config；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| name | TEXT | 否 | — | PK |
+| secret_encrypted | TEXT | 是 | — | AES-256-GCM 密文 |
+| updated_at | TEXT | 是 | — | — |
+
+索引：无
+外键：无
+
+### subscription_checks
+
+> 领域：derived；2.10.2 迁移：reset
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| subscription_name | TEXT | 是 | — | — |
+| display_name | TEXT | 是 | '' | — |
+| trigger | TEXT | 是 | 'manual' | — |
+| status | TEXT | 是 | — | — |
+| http_status | INTEGER | 是 | 0 | — |
+| ttfb_ms | INTEGER | 是 | 0 | — |
+| error_kind | TEXT | 是 | '' | — |
+| error_code | TEXT | 是 | '' | — |
+| host | TEXT | 是 | '' | — |
+| content_type | TEXT | 是 | '' | — |
+| upload | INTEGER | 否 | — | — |
+| download | INTEGER | 否 | — | — |
+| total | INTEGER | 否 | — | — |
+| expire | INTEGER | 否 | — | — |
+| userinfo_present | INTEGER | 是 | 0 | — |
+| no_flow | INTEGER | 是 | 0 | — |
+| config_signature | TEXT | 是 | '' | — |
+| checked_at | TEXT | 是 | — | — |
+| created_at | TEXT | 是 | — | — |
+
+索引：`idx_subscription_checks_checked` (checked_at ASC)；`idx_subscription_checks_name` (subscription_name ASC, id ASC)
+外键：无
+
+### subscription_content_cache
+
+> 领域：derived；2.10.2 迁移：reset
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| aggregate_id | INTEGER | 是 | — | PK；FK → aggregates(id) ON DELETE CASCADE |
+| format_id | TEXT | 是 | — | PK |
+| signature | TEXT | 是 | — | — |
+| content | TEXT | 是 | — | — |
+| cached_at | TEXT | 是 | — | — |
+| last_error | TEXT | 否 | — | — |
+| last_failed_at | TEXT | 否 | — | — |
+
+索引：无
+外键：`aggregate_id` → `aggregates`(id) ON DELETE CASCADE
+
+### subscription_states
+
+> 领域：config；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| name | TEXT | 否 | — | PK |
+| enabled | INTEGER | 是 | 1 | — |
+| updated_at | TEXT | 是 | — | — |
+
+索引：无
+外键：无
+
+### tvbox_cache
+
+> 领域：derived；2.10.2 迁移：reset
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| resource_id | INTEGER | 否 | — | PK；FK → resources(id) ON DELETE CASCADE |
+| content | TEXT | 是 | — | JSON：JSON 或文本内容（派生） |
+| cached_at | TEXT | 是 | — | — |
+| signature | TEXT | 是 | '' | — |
+| last_error | TEXT | 否 | — | — |
+
+索引：无
+外键：`resource_id` → `resources`(id) ON DELETE CASCADE
+
+### tvbox_check_runs
+
+> 领域：derived；2.10.2 迁移：reset
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| run_id | TEXT | 否 | — | PK |
+| trigger | TEXT | 是 | 'manual' | — |
+| scope_mode | TEXT | 是 | 'all' | — |
+| scope_resource_ids | TEXT | 是 | '[]' | JSON：JSON 数组（派生） |
+| scope_names | TEXT | 是 | '[]' | JSON：JSON 数组（派生） |
+| started_at | TEXT | 是 | — | — |
+| finished_at | TEXT | 否 | — | — |
+| total | INTEGER | 是 | 0 | — |
+| checked | INTEGER | 是 | 0 | — |
+| passed | INTEGER | 是 | 0 | — |
+| suspect | INTEGER | 是 | 0 | — |
+| unknown | INTEGER | 是 | 0 | — |
+| not_started | INTEGER | 是 | 0 | — |
+| cancelled | INTEGER | 是 | 0 | — |
+| timed_out | INTEGER | 是 | 0 | — |
+| interrupted | INTEGER | 是 | 0 | — |
+| request_count | INTEGER | 是 | 0 | — |
+| duration_ms | INTEGER | 是 | 0 | — |
+| sample_channels | INTEGER | 是 | 0 | — |
+| live_lists | INTEGER | 是 | 0 | — |
+| channels | INTEGER | 是 | 0 | — |
+| bad_lines | INTEGER | 是 | 0 | — |
+| created_at | TEXT | 是 | — | — |
+
+索引：`idx_tvbox_check_runs_started` (started_at ASC)
+外键：无
+
+### tvbox_checks
+
+> 领域：derived；2.10.2 迁移：reset
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| run_id | TEXT | 是 | '' | — |
+| resource_id | INTEGER | 否 | — | — |
+| resource_name | TEXT | 是 | '' | — |
+| target_hash | TEXT | 是 | — | — |
+| target_type | TEXT | 是 | 'site' | — |
+| target_name | TEXT | 是 | '' | — |
+| host | TEXT | 是 | '' | — |
+| status | TEXT | 是 | — | — |
+| reason_code | TEXT | 是 | '' | — |
+| http_status | INTEGER | 是 | 0 | — |
+| redirects | INTEGER | 是 | 0 | — |
+| elapsed_ms | INTEGER | 是 | 0 | — |
+| body_bytes | INTEGER | 是 | 0 | — |
+| attempts | INTEGER | 是 | 1 | — |
+| channel_count | INTEGER | 是 | 0 | — |
+| group_count | INTEGER | 是 | 0 | — |
+| bad_line_count | INTEGER | 是 | 0 | — |
+| parse_status | TEXT | 是 | '' | — |
+| trigger | TEXT | 是 | 'manual' | — |
+| checked_at | TEXT | 是 | — | — |
+| created_at | TEXT | 是 | — | — |
+
+索引：`idx_tvbox_checks_run` (run_id ASC)；`idx_tvbox_checks_checked` (checked_at ASC)；`idx_tvbox_checks_resource` (resource_id ASC, target_hash ASC, id ASC)
+外键：无
+
+### tvbox_live_channels
+
+> 领域：derived；2.10.2 迁移：reset
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| resource_id | INTEGER | 是 | — | — |
+| target_hash | TEXT | 是 | — | — |
+| run_id | TEXT | 是 | '' | — |
+| channel_index | INTEGER | 是 | 0 | — |
+| channel_name | TEXT | 是 | '' | — |
+| group_name | TEXT | 是 | '' | — |
+| tvg_id | TEXT | 是 | '' | — |
+| host | TEXT | 是 | '' | — |
+| reachable | TEXT | 是 | 'untested' | — |
+| checked_at | TEXT | 是 | — | — |
+| created_at | TEXT | 是 | — | — |
+
+索引：`idx_tvbox_live_channels_source` (resource_id ASC, target_hash ASC, id ASC)
+外键：无
+
+### schema_migrations
+
+> 领域：metadata；runner 创建（不在 baseline SQL）
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| version | TEXT | 是 | — | PK（迁移版本） |
+| name | TEXT | 是 | — | 迁移名称 |
+| checksum | TEXT | 是 | — | 文件原始字节 SHA-256 |
+| applied_at | TEXT | 是 | — | ISO 8601 UTC |
+
+索引：无
+外键：无
+
+## 5. 非外键弱引用（文档化例外）
+
+| 列 | 目标 | 理由 |
+| --- | --- | --- |
+| `resources.merged_into` | `resources.id` | 一次性合并归档指针，可为 NULL；删除源资源时保留历史行 |
+| `tvbox_checks.resource_id` | `resources.id` | 体检历史，资源删除后保留统计 |
+| `notification_deliveries.channel_id` | `notification_channels.id` | 投递历史，渠道删除后保留快照名 |
+| `mcp_tokens.endpoint_id` | 多态（资源/聚合） | endpoint_type + endpoint_id 多态 |
+| `mcp_tool_prefs.server_id` | 多态（0=内置） | 工具开关同时覆盖内置与资源服务 |
+| `mcp_profile_tools.profile_key` | `mcp_profiles.key` | 内置 profile 与用户 profile 共用键 |
+| `access_logs.target_id` / `audit_logs.target_id` | 多态 | 日志允许目标删除后保留 |
+
+## 6. JSON 列形状与校验
+
+迁移器对资产 JSON 列做 `JSON.parse` + 根类型校验，失败阻断并报告表/列/ID（不回显值）；派生 JSON 失败只计数并随表重置。业务写入必须保持 §4 标注的形状。
+
+| 列 | 形状 |
+| --- | --- |
+| `resources.ai_endpoints` | JSON 数组 [{type,path,method}] |
+| `resources.ai_capabilities` | JSON 数组（模型能力枚举） |
+| `resources.ai_type_config` | JSON 对象（按 ai_model_type 的字段） |
+| `resources.ai_limits` | JSON 对象（仅存储/回显/审计） |
+| `resources.ai_models` | JSON 数组 [{model,enabled,...}] |
+| `resources.ai_budget` | JSON 对象；空串 = 未配置 |
+| `resource_versions.summary` | JSON 对象（计数/字段名/布尔） |
+| `resource_versions.ai_flags` | JSON 对象或 NULL |
+| `aggregates.rule_ids` | JSON 数组（资源 id） |
+| `aggregates.rule_policies` | JSON 对象 |
+| `aggregates.options` | JSON 对象 |
+| `aggregates.config` | JSON 对象（按 kind 的配置） |
+| `aggregate_versions.summary` | JSON 对象 |
+| `aggregate_versions.config_json` | JSON 对象 |
+| `audit_logs.detail` | JSON 对象（脱敏摘要） |
+| `mcp_tokens.tool_scope` | JSON 数组（工具名） |
+| `notification_channels.events` | JSON 数组（事件类型） |
+| `hosts.tags` | JSON 数组（标签） |
+| `hosts.last_sample_json` | JSON 对象或空串（派生/可空/可重建） |
+| `tvbox_cache.content` | JSON 或文本内容（派生） |
+| `aggregate_tvbox_cache.content` | JSON 或文本内容（派生） |
+| `book_source_check_runs.scope_resource_ids` | JSON 数组（派生） |
+| `book_source_check_runs.scope_names` | JSON 数组（派生） |
+| `book_source_check_runs.skipped_resources` | JSON 数组（派生） |
+| `tvbox_check_runs.scope_resource_ids` | JSON 数组（派生） |
+| `tvbox_check_runs.scope_names` | JSON 数组（派生） |
+| `mcp_tool_cache.tools_json` | JSON 数组（派生缓存） |
+| `holiday_cache.source_years` | JSON 数组（派生缓存） |
+| `holiday_cache.holidays_json` | JSON 数组（派生缓存） |
+| `holiday_cache.workdays_json` | JSON 数组（派生缓存） |
+| `holiday_cache.papers_json` | JSON 数组（派生缓存） |
+| `holiday_cache.warnings_json` | JSON 数组（派生缓存） |
+| `access_logs.detail` | JSON 对象（派生） |
+
+## 7. 派生/可重建列与表
+
+- 独立派生表：`tvbox_cache`、`aggregate_tvbox_cache`、`subscription_content_cache`、`subscription_checks`、`book_source_checks`、`book_source_check_runs`、`tvbox_checks`、`tvbox_check_runs`、`tvbox_live_channels`、`host_samples`、`host_install_links`、`service_heartbeats`、`access_logs`、`mcp_tool_cache`、`holiday_cache`、`holiday_fetch_state`、`notification_deliveries`。它们保留结构以便 3.0 重新生成，2.10.2 → 3.0 迁移默认置空。
+- 保留在资产表中的派生列：`hosts.last_sample_json`（最后一次被接受的采样快照，可空、可重建，不作为业务事实源）；`hosts.last_seen_at`/`last_seen_ms`/`last_ts` 与 `service_monitors.last_*` 是展示缓存，可由心跳/采样重建，但作为运维便利列保留。
+- `mcp_tool_cache.tools_json`、`holiday_cache.*_json`、`book_source_check_runs.scope_*`、`tvbox_check_runs.scope_*`、`access_logs.detail` 属派生 JSON；迁移只扫描计数。
+
+## 8. 不进入 3.0 baseline 的 2.10.2 对象
+
+- `family_services`、`family_service_checks`：旧家庭服务入口已移除，只留在 2.10.2 备份（迁移 skip）。
+- `resources.ai_key`、`resources.access_token`：legacy 列（AI Key 以 `ai_upstream_keys.key_cipher` 为准；资源的旧访问密钥不进入 3.0）。
+- `aggregates.cached_content`、`aggregates.cached_at`：旧展示缓存，改用派生缓存表/快照。
+- 旧 settings marker：`publish_conversion_v1`、`subscription_content_cache_clear_v1`、`ai_base_url_merge_v1`、`mcp_schema_version` 不迁移。
+
+## 9. 密文列与 secret.key
+
+密文列：`resource_versions.payload_encrypted`、`ai_upstream_keys.key_cipher`、`subscription_access_tokens.secret_encrypted`、`notification_channels.config_encrypted`、`mcp_servers.config_cipher`、`mcp_aggregation_servers.config_cipher`、`hosts.token_cipher`、`service_monitors.target_cipher`、`service_monitors.target_summary_cipher`。settings 密文键：`ai_api_key`、`monitor_status_page_token_cipher`。
+3.0 初始化与恢复前必须校验 `secret.key`：库中存在任一密文且有值而 key 缺失/长度非 32/样例解密失败时拒绝启动（`SECRET_KEY_MISSING`/`SECRET_KEY_INVALID`/`SECRET_KEY_MISMATCH`），只给表/列与固定恢复指引；空库/空密文不要求 key、也不生成 key。
+
+## 10. 迁移与 runner 语义
+
+- 迁移目录 `src/platform/migrations/sql/NNN_name.sql`；只执行 SQL，`.js` 迁移拒绝（`MIGRATION_JS_UNSUPPORTED`）。
+- `schema_migrations(version TEXT PRIMARY KEY, name, checksum, applied_at)`；checksum 为文件原始字节 SHA-256；每步 `BEGIN IMMEDIATE` 内执行 SQL + 写记录并提交，失败回滚。
+- 已应用版本缺文件/checksum 不匹配在应用新步骤前失败；写锁内重读已应用集合，并发 runner 只有一个应用；`busy_timeout` 默认 5000ms。
+- 初始化只在显式 `initDb()`/CLI 发生；import 平台模块无副作用。

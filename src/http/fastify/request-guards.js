@@ -1,0 +1,47 @@
+/*
+ * onRequest 请求准入（B1-AC-08），在鉴权之后、body 解析之前：
+ * - 无效百分号/超限 query → 400 invalid_query（不消费 body）；
+ * - 非空 body（Content-Length>0 或 Transfer-Encoding 存在）且基础 Content-Type
+ *   不是 application/json 也不是显式注册的解析器类型 → 415 unsupported_media_type；
+ * - 空 body + 任意/无类型允许，交给 preValidation 补 {}。
+ */
+import { sendApiError } from './errors.js';
+import { QUERY_META } from './query-parser.js';
+
+function headerValue(value) {
+  return typeof value === 'string' ? value : '';
+}
+
+function contentTypeBase(value) {
+  const raw = headerValue(value);
+  if (!raw) return '';
+  return raw.split(';')[0].trim().toLowerCase();
+}
+
+export function hasRequestBody(rawRequest) {
+  const headers = rawRequest?.headers || {};
+  if (headers['transfer-encoding'] !== undefined) return true;
+  const rawLength = headers['content-length'];
+  if (rawLength === undefined) return false;
+  const length = Number(rawLength);
+  if (!Number.isFinite(length)) return true;
+  return length > 0;
+}
+
+export function registerRequestGuards(app, { contentTypes = [] } = {}) {
+  const allowed = new Set(contentTypes.map((item) => String(item).toLowerCase()));
+  app.addHook('onRequest', async (request, reply) => {
+    // 访问 query 触发解析；parser 本身绝不抛错。
+    const meta = request.query?.[QUERY_META];
+    if (meta && meta.invalid.length > 0) {
+      sendApiError(reply, request, { status: 400, code: 'invalid_query' });
+      return reply;
+    }
+    if (typeof request.routeOptions?.url !== 'string') return;
+    if (!hasRequestBody(request.raw)) return;
+    const base = contentTypeBase(request.raw.headers?.['content-type']);
+    if (base && allowed.has(base)) return;
+    sendApiError(reply, request, { status: 415, code: 'unsupported_media_type' });
+    return reply;
+  });
+}

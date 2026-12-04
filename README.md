@@ -10,9 +10,9 @@ supersedes: []
 
 Sub-Deck 是自托管的订阅聚合与 AI 聚合管理台：集中管理规则、TVBox 源、Legado 书源、代理订阅和 AI 模型，在聚合中创建固定公开地址；客户端按最新聚合地址接入 Nikki/mihomo、TVBox、Legado/阅读、Claude Code/CC Switch。
 
-当前版本：**2.10.2**（以 `package.json` 为准）
+当前版本：**3.0.0-alpha.1**（以 `package.json` 为准）
 
-- 单实例、单镜像、SQLite，后端零 npm 运行时依赖。
+- 单实例、单镜像、SQLite；运行时依赖白名单 `fastify` + `@fastify/cookie`（3.0-B0 起）。
 - 前端 React 19 + Vite + Tailwind CSS v4，深色/浅色主题，390px 移动端可用。
 - 内置 MCP server 与 AI 聚合（Anthropic Messages / OpenAI Chat Completions / OpenAI Responses）。
 
@@ -45,7 +45,7 @@ npm run dev
 npm run dev:web
 ```
 
-前端构建：`npm run build:web`，产物写入 `public/`；运行镜像只包含构建产物与后端源码。
+前端构建：`npm run build:web`，产物写入 `public/`；运行镜像只包含构建产物、后端源码与生产 `node_modules`。当前生产入口仍是 2.x 旧 HTTP 层；Fastify 骨架是 3.0 目标，尚未切换。
 
 ### 环境变量（常用）
 

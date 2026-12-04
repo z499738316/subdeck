@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import {
+  assertLockfileDependencies,
+  assertRuntimeDependencyWhitelist,
+} from './helpers/runtime-deps.js';
 
 /*
  * 文档/配置契约（AC-07/09）：VM_URL/VM_QUEUE_MAX/保留期/估算/备份/回滚/
@@ -10,6 +14,7 @@ import test from 'node:test';
 const root = path.resolve(import.meta.dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 const pkg = JSON.parse(read('package.json'));
+const lock = JSON.parse(read('package-lock.json'));
 
 test('usage 文档覆盖 VM 变量、指标、查询、保留、估算、备份、回滚与安全边界', () => {
   const usage = read('docs/usage.md');
@@ -56,8 +61,9 @@ test('architecture 文档记录异步写入、查询端点与关闭依赖', () =
   }
 });
 
-test('版本、README 与 CHANGELOG 一致；无新增运行时依赖', () => {
-  assert.equal(pkg.dependencies, undefined, '后端零 npm 运行时依赖');
+test('版本、README 与 CHANGELOG 一致；运行时依赖精确白名单', () => {
+  assertRuntimeDependencyWhitelist(pkg, 'package.json');
+  assertLockfileDependencies(lock, 'package-lock.json');
   assert.match(read('README.md'), new RegExp(`当前版本：\\*\\*${pkg.version}\\*\\*`));
   assert.match(read('CHANGELOG.md'), new RegExp(`### ${pkg.version.replace(/\./g, '\\.')}（`));
   assert.match(read('README.md'), /VM_URL/);

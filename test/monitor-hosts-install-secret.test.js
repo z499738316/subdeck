@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { HOST_NAME_PREFIX, startHostsWorld } from './helpers/monitor-hosts-world.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+import { AGENT_VERSION as version } from '../src/shared/agent-version.js';
 const assetDir = fs.mkdtempSync(path.join(os.tmpdir(), 'R2-T-H-secret-assets-'));
 const versionDir = path.join(assetDir, version);
 fs.mkdirSync(versionDir, { recursive: true });

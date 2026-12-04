@@ -9,6 +9,11 @@ import * as espree from 'espree';
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
 import { assertGateScriptsContract } from './helpers/gate-scripts-contract.js';
 import { assertSizeExemptPolicy, SIZE_EXEMPT_PATH } from './helpers/size-exempt-policy.js';
+import {
+  assertRuntimeDependencyWhitelist,
+  assertLockfileDependencies,
+} from './helpers/runtime-deps.js';
+import { assertDockerRuntimeContract } from './helpers/docker-runtime-contract.js';
 import { parseApiRoutes as parseRegisteredRoutes } from './helpers/route-registry.js';
 
 /*
@@ -707,6 +712,8 @@ test('模块边界：无 server.js 反向 import、域间互不 import、无 SQL
 const NODE_ENGINE = '>=26.13.0';
 
 // R0 授权改动白名单：docs/** 其余文件（已提交 diff 或未提交/未跟踪改动）一律失败。
+// 3.0-B0：docs/reports/rewrite-3.0/** 为授权的 3.0 调研与 B0 报告目录，其余 docs/** 仍拒绝。
+const DOCS_ALLOWED_PREFIXES = ['docs/reports/rewrite-3.0/'];
 const DOCS_ALLOWED_CHANGES = new Set([
   // P9 2.0.0 发布明确授权：文档标题版本对齐 2.0.0（01-requirements.md §2）。
   'docs/ai-model-types.md',
@@ -729,6 +736,9 @@ const DOCS_ALLOWED_CHANGES = new Set([
   'docs/usage.md',
   // 2026-12-01 用户要求新增代理订阅快照兜底方案草稿（draft，待研发任务）。
   'docs/subscription-content-fallback.md',
+  // 3.0-B1B2：新增 3.0 schema 契约与 2.10.2→3.0 升级说明（01-requirements.md B2-AC-01/07 授权）。
+  'docs/schema-3.0.md',
+  'docs/migrations/3.0-upgrade.md',
   'docs/archive/product-mcp-and-ai-tools-1.31.md',
   'docs/archive/product-mcp-gateway-next.md',
   'docs/archive/refactor-baseline.md',
@@ -765,16 +775,16 @@ function changedDocsFiles() {
 }
 
 function assertDocsWhitelist() {
-  const unexpected = changedDocsFiles().filter((file) => !DOCS_ALLOWED_CHANGES.has(file));
+  const unexpected = changedDocsFiles().filter(
+    (file) =>
+      !DOCS_ALLOWED_CHANGES.has(file) &&
+      !DOCS_ALLOWED_PREFIXES.some((prefix) => file.startsWith(prefix)),
+  );
   assert.deepEqual(
     unexpected,
     [],
     `docs/** 仅允许 R0 授权文件变化：${[...DOCS_ALLOWED_CHANGES].join(', ')}`,
   );
-}
-
-function dockerfileFromLines(text) {
-  return text.split('\n').filter((line) => line.startsWith('FROM '));
 }
 
 const R1_SCRIPTS = new Set([
@@ -841,7 +851,7 @@ function assertPackageBaseline() {
   }
   assert.equal(currentPackage.scripts['test:ui'], undefined, '旧 test:ui 脚本应移除');
   assert.equal(currentPackage.scripts['lint:baseline'], undefined, 'lint:baseline 脚本应移除');
-  assert.deepEqual(currentPackage.dependencies ?? {}, basePackage.dependencies ?? {});
+  assertRuntimeDependencyWhitelist(currentPackage);
   for (const [name, version] of Object.entries(basePackage.devDependencies ?? {})) {
     const upgrade = DEV_DEPENDENCY_UPGRADES[name];
     if (upgrade) {
@@ -866,10 +876,7 @@ function assertPackageBaseline() {
 function assertLockBaseline() {
   const baseLock = baseJson('package-lock.json');
   const currentLock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
-  assert.deepEqual(
-    currentLock.packages[''].dependencies ?? {},
-    baseLock.packages[''].dependencies ?? {},
-  );
+  assertLockfileDependencies(currentLock);
   for (const [name, version] of Object.entries(baseLock.packages[''].devDependencies ?? {})) {
     const upgrade = DEV_DEPENDENCY_UPGRADES[name];
     if (upgrade) {
@@ -896,13 +903,6 @@ function assertLockBaseline() {
 
 function assertDockerfileBaseline() {
   const currentDockerfile = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8');
-  assert.deepEqual(dockerfileFromLines(currentDockerfile), [
-    'FROM node:26.13.0-alpine AS substore',
-    'FROM node:26.13.0-alpine AS web',
-    'FROM node:26.13.0-alpine AS agent',
-    'FROM victoriametrics/victoria-metrics:v1.157.0 AS vm',
-    'FROM node:26.13.0-alpine',
-  ]);
   assert.match(currentDockerfile, /^RUN npm ci$/m, '前端构建阶段必须 npm ci');
   assert.match(currentDockerfile, /^RUN npm run build:web$/m, '前端构建阶段必须产出 public/');
   assert.match(
@@ -912,21 +912,10 @@ function assertDockerfileBaseline() {
   );
   assert.match(
     currentDockerfile,
-    /^RUN --mount=type=secret,id=agent_signing_key,required=true \\\n[\s\S]*?node scripts\/build-agent\.mjs$/m,
-    '采集器构建阶段必须产出 public/agent/<version>/',
-  );
-  assert.match(
-    currentDockerfile,
     /^COPY --from=agent \/app\/public\/agent \.\/public\/agent$/m,
     '运行阶段必须从采集器构建阶段复制产物',
   );
-  const runtime = currentDockerfile.slice(
-    currentDockerfile.lastIndexOf('FROM node:26.13.0-alpine'),
-  );
-  assert.doesNotMatch(runtime, /^COPY web /m, '运行阶段不得复制前端源码');
-  assert.doesNotMatch(runtime, /node_modules/, '运行阶段不得携带前端 node_modules');
-  assert.doesNotMatch(runtime, /^COPY agent /m, '运行阶段不得复制采集器源码');
-  assert.doesNotMatch(runtime, /\/usr\/local\/go|golang:/, '运行阶段不得含 Go 工具链');
+  assertDockerRuntimeContract(currentDockerfile);
 }
 
 test('R1：旧前端已从 public/ 移除，数据/质量/部署基线冻结；后端依赖与脚本不漂移', () => {

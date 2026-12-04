@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { HttpError } from '../../errors.js';
 import { recordAuditLog } from '../../logs.js';
 import { resolveClientIp } from '../../infra/client-ip.js';
-import { VERSION } from '../../infra/config.js';
+import { AGENT_VERSION } from '../../shared/agent-version.js';
 import { openAgentAsset } from './agent-assets.js';
 import {
   DEFAULT_PING_TARGET,
@@ -137,7 +137,7 @@ function buildHostsResponse(nowMs = Date.now()) {
     nowMs,
   );
   const hosts = rows.map((row) => toHostItem(row, nowMs, series.get(row.id)));
-  return { hosts, summary: summarizeHosts(hosts), agentLatestVersion: VERSION };
+  return { hosts, summary: summarizeHosts(hosts), agentLatestVersion: AGENT_VERSION };
 }
 
 function protectTokenOr503(token) {
@@ -245,7 +245,7 @@ function createHostInstallHandlers({ sendJson, readJson, audit }) {
     const body = await readJson(req);
     const base = normalizeInstallBase(body?.base);
     const token = revealTokenOr503(row);
-    const commands = buildInstallCommands({ base, token, version: VERSION });
+    const commands = buildInstallCommands({ base, token, version: AGENT_VERSION });
     auditHostEvent(req, audit, 'host.install_command', row, { version: commands.version });
     sendJson(res, 200, commands);
   }
@@ -280,7 +280,7 @@ function readAccessBase(req) {
 }
 
 function loadInstallScriptText() {
-  const asset = openAgentAsset(VERSION, 'install.sh');
+  const asset = openAgentAsset(AGENT_VERSION, 'install.sh');
   if (!asset) throw new HttpError(503, '采集器安装脚本不可用，请确认产物已构建');
   try {
     return fs.readFileSync(asset.filePath, 'utf8');
@@ -290,7 +290,7 @@ function loadInstallScriptText() {
 }
 
 function binaryPathOr503(name) {
-  const asset = openAgentAsset(VERSION, name);
+  const asset = openAgentAsset(AGENT_VERSION, name);
   if (!asset) throw new HttpError(503, `采集器产物 ${name} 不可用，请确认产物已构建`);
   return asset.filePath;
 }
@@ -299,7 +299,7 @@ function generatedScriptFor(row, base, { offlinePackage = false } = {}) {
   return buildStandaloneAgentScript({
     base,
     token: revealTokenOr503(row),
-    version: VERSION,
+    version: AGENT_VERSION,
     pingTarget: DEFAULT_PING_TARGET,
     installScript: loadInstallScriptText(),
     offlinePackage,
@@ -319,14 +319,14 @@ function createHostInstallLinkCreateHandlers({ sendJson, readJson, audit }) {
     });
     const url = `${base}/i/${id}`;
     auditHostEvent(req, audit, 'host.install_link', row, {
-      version: VERSION,
+      version: AGENT_VERSION,
       ttlSeconds: Math.round(INSTALL_LINK_TTL_MS / 1000),
     });
     sendJson(res, 200, {
       url,
       expiresAt: new Date(expiresAtMs).toISOString(),
       ...buildShortInstallCommands(url),
-      version: VERSION,
+      version: AGENT_VERSION,
     });
   }
   return { handleCreateHostInstallLink };
@@ -375,7 +375,7 @@ function createHostInstallLinkRedeemHandlers({ sendText }) {
       script = buildInstallBootstrap({
         base: normalizeAccessBase(redeemed.baseUrl),
         token: revealTokenOr503(requireHostRow([redeemed.hostId])),
-        version: VERSION,
+        version: AGENT_VERSION,
         pingTarget: DEFAULT_PING_TARGET,
       });
     } catch {
@@ -393,7 +393,7 @@ function createHostInstallScriptHandlers({ sendJson, audit }) {
     const row = requireHostRow(params);
     const content = generatedScriptFor(row, normalizeAccessBase(readAccessBase(req)));
     const filename = `subdeck-agent-${safeHostFileBase(row)}.sh`;
-    auditHostEvent(req, audit, 'host.install_script', row, { version: VERSION });
+    auditHostEvent(req, audit, 'host.install_script', row, { version: AGENT_VERSION });
     res.writeHead(200, {
       'Content-Type': 'text/x-shellscript; charset=utf-8',
       'Content-Disposition': attachmentHeader(filename),
@@ -420,8 +420,8 @@ function createHostOfflinePackageHandlers({ sendJson, audit }) {
         'linux-arm64': binaryPathOr503('linux-arm64'),
       },
     });
-    const filename = `subdeck-agent-${safeHostFileBase(row)}-${VERSION}.tar.gz`;
-    auditHostEvent(req, audit, 'host.offline_package', row, { version: VERSION });
+    const filename = `subdeck-agent-${safeHostFileBase(row)}-${AGENT_VERSION}.tar.gz`;
+    auditHostEvent(req, audit, 'host.offline_package', row, { version: AGENT_VERSION });
     const stream = createOfflinePackageStream(entries);
     res.writeHead(200, {
       'Content-Type': 'application/gzip',

@@ -353,7 +353,9 @@ function checkVersion(base, add) {
   if (!fs.existsSync(pkgFile) || !fs.existsSync(readmeFile)) return;
   const pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8'));
   const text = fs.readFileSync(readmeFile, 'utf8');
-  const m = text.match(/当前版本[：:]\s*\**\s*(\d+\.\d+\.\d+)/);
+  const m = text.match(
+    /当前版本[：:]\s*\**\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)/,
+  );
   if (!m) return add('error', 'D013', 'README.md', 1, '未找到“当前版本”');
   const msg = `README 版本 ${m[1]} != package.json ${pkg.version}`;
   if (m[1] !== pkg.version) add('error', 'D013', 'README.md', lineOf(text, m.index), msg);

@@ -17,7 +17,7 @@ import {
 import { createUpgradeAssets, holdPublicAgentVersion } from './helpers/agent-upgrade-assets.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+import { AGENT_VERSION as version } from '../src/shared/agent-version.js';
 const previousVersion = '2.8.9';
 const assets = createUpgradeAssets({ version });
 const restorePublic = holdPublicAgentVersion(root, version);

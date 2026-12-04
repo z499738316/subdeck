@@ -1,0 +1,248 @@
+#!/usr/bin/env node
+/*
+ * 3.0 契约生成器（B1）：JSON Schema registry -> OpenAPI 3.1 -> 前端 TypeScript 类型。
+ * 只读取 package.json、registry 与刚写出的 OpenAPI 文件；
+ * 不读环境变量/数据库/网络，不输出时间戳、随机值或 servers 绝对域名，两次生成逐字节一致。
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as prettier from 'prettier';
+import { API_SCHEMAS, AUTH_ROUTES } from '../../src/http/fastify/contracts/auth-contracts.js';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const OPENAPI_REL_PATH = 'contracts/openapi.json';
+const TYPES_REL_PATH = 'web/src/lib/contracts/generated.ts';
+const API_TITLE = 'Subdeck API (B1)';
+const JSON_INDENT = 2;
+
+const TYPES_HEADER = `/*
+ * 此文件由 contracts/openapi.json 自动生成，请勿手动修改。
+ * 重新生成：npm run contract:generate
+ */`;
+
+const ERROR_DESCRIPTIONS = {
+  400: '请求格式错误',
+  403: '来源校验或权限失败',
+  405: '方法不被允许（带 Allow）',
+  409: '状态冲突',
+  413: '请求体过大',
+  415: '不支持的内容类型',
+  422: '参数校验失败',
+  429: '请求过于频繁（Retry-After 只在响应头）',
+  500: '服务器内部错误',
+};
+
+function schemaRef(name) {
+  return { $ref: `#/components/schemas/${name}` };
+}
+
+function jsonContent(schema) {
+  return { 'application/json': { schema } };
+}
+
+// 路径参数/查询参数直接取 registry 中对象 schema 的属性，保证与运行期校验同源。
+function buildParameters(route) {
+  const parameters = [];
+  if (route.params) parameters.push(...buildPropertyParameters(route.params, 'path'));
+  if (route.query) parameters.push(...buildPropertyParameters(route.query, 'query'));
+  return parameters;
+}
+
+function buildPropertyParameters(componentName, location) {
+  const schema = API_SCHEMAS[componentName];
+  const required = new Set(schema.required ?? []);
+  return Object.entries(schema.properties ?? {}).map(([name, property]) => ({
+    name,
+    in: location,
+    required: location === 'path' ? true : required.has(name),
+    schema: property,
+  }));
+}
+
+function successResponse(success) {
+  const description = success.status === 201 ? '已创建' : '成功';
+  if (!success.schema) return { description, headers: undefined };
+  return { description, content: jsonContent(schemaRef(success.schema)) };
+}
+
+function errorResponse(status) {
+  return {
+    description: ERROR_DESCRIPTIONS[status] || '错误响应',
+    content: jsonContent(schemaRef('ApiError')),
+  };
+}
+
+function buildResponses(route) {
+  const responses = { [route.success.status]: successResponse(route.success) };
+  for (const status of route.errors ?? []) responses[status] = errorResponse(status);
+  return responses;
+}
+
+function buildOperation(route) {
+  const operation = {
+    operationId: route.operationId,
+    summary: route.summary,
+    responses: buildResponses(route),
+  };
+  const parameters = buildParameters(route);
+  if (parameters.length > 0) operation.parameters = parameters;
+  if (route.body) {
+    operation.requestBody = {
+      required: true,
+      content: jsonContent(schemaRef(route.body)),
+    };
+  }
+  return operation;
+}
+
+function toOpenApiPath(routePath) {
+  return routePath.replace(/:([A-Za-z0-9_]+)/g, '{$1}');
+}
+
+function buildPaths() {
+  const paths = {};
+  for (const route of AUTH_ROUTES) {
+    const openApiPath = toOpenApiPath(route.path);
+    paths[openApiPath] ??= {};
+    paths[openApiPath][route.method.toLowerCase()] = buildOperation(route);
+  }
+  return paths;
+}
+
+function readPackageVersion() {
+  const source = fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8');
+  return JSON.parse(source).version;
+}
+
+function buildOpenApiDocument() {
+  return {
+    openapi: '3.1.0',
+    info: { title: API_TITLE, version: readPackageVersion() },
+    paths: buildPaths(),
+    components: { schemas: API_SCHEMAS },
+  };
+}
+
+function renderLiteral(value) {
+  if (typeof value === 'string') {
+    return `'${value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;
+  }
+  return JSON.stringify(value);
+}
+
+function renderSingleType(schema, type) {
+  if (type === 'array') return `Array<${renderType(schema.items)}>`;
+  if (type === 'object' || (type === undefined && schema.properties))
+    return renderObjectType(schema);
+  switch (type) {
+    case 'string':
+      return 'string';
+    case 'integer':
+    case 'number':
+      return 'number';
+    case 'boolean':
+      return 'boolean';
+    case 'null':
+      return 'null';
+    default:
+      return 'unknown';
+  }
+}
+
+function renderType(schema) {
+  if (!schema || typeof schema !== 'object') return 'unknown';
+  if (schema.$ref) return schema.$ref.split('/').at(-1);
+  if (Object.hasOwn(schema, 'const')) return renderLiteral(schema.const);
+  if (Array.isArray(schema.enum)) return schema.enum.map(renderLiteral).join(' | ');
+  if (Array.isArray(schema.type)) {
+    return schema.type.map((type) => renderSingleType(schema, type)).join(' | ');
+  }
+  return renderSingleType(schema, schema.type);
+}
+
+function renderObjectType(schema) {
+  const required = new Set(schema.required ?? []);
+  const properties = Object.entries(schema.properties ?? {}).map(([name, property]) => {
+    const optional = required.has(name) ? '' : '?';
+    return `${name}${optional}: ${renderType(property)};`;
+  });
+  return properties.length ? `{ ${properties.join(' ')} }` : 'Record<string, never>';
+}
+
+function renderNamedType(name, schema) {
+  if (schema.type === 'object' || schema.properties) {
+    return `export interface ${name} ${renderObjectType(schema)}`;
+  }
+  return `export type ${name} = ${renderType(schema)};`;
+}
+
+// 只消费已写出的 OpenAPI 文档，确保链路是 OpenAPI -> TypeScript 而不是直接读 registry。
+function renderTypesDocument(openApi) {
+  const schemas = openApi.components?.schemas ?? {};
+  const blocks = Object.entries(schemas).map(([name, schema]) => renderNamedType(name, schema));
+  return [TYPES_HEADER, ...blocks].join('\n\n');
+}
+
+async function loadPrettierOptions() {
+  return (await prettier.resolveConfig(path.join(REPO_ROOT, 'package.json'))) ?? {};
+}
+
+async function formatSource(source, parser, options) {
+  const formatted = await prettier.format(source, { ...options, parser });
+  return formatted.endsWith('\n') ? formatted : `${formatted}\n`;
+}
+
+function writeFileEnsuringDir(file, content) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content, 'utf8');
+}
+
+async function generateFiles(openApiFile, typesFile) {
+  const options = await loadPrettierOptions();
+  const document = buildOpenApiDocument();
+  const openApiSource = await formatSource(
+    JSON.stringify(document, null, JSON_INDENT),
+    'json',
+    options,
+  );
+  writeFileEnsuringDir(openApiFile, openApiSource);
+
+  const writtenOpenApi = JSON.parse(fs.readFileSync(openApiFile, 'utf8'));
+  const typesSource = await formatSource(
+    renderTypesDocument(writtenOpenApi),
+    'typescript',
+    options,
+  );
+  writeFileEnsuringDir(typesFile, typesSource);
+}
+
+function resolveOutputs(args) {
+  if (args.length === 0) {
+    return {
+      openApiFile: path.join(REPO_ROOT, OPENAPI_REL_PATH),
+      typesFile: path.join(REPO_ROOT, TYPES_REL_PATH),
+    };
+  }
+  if (args[0] !== '--out' || !args[1] || args.length > 2) {
+    throw new Error('用法：node scripts/contract/generate.mjs [--out <目录>]');
+  }
+  const outDir = path.resolve(args[1]);
+  return {
+    openApiFile: path.join(outDir, 'openapi.json'),
+    typesFile: path.join(outDir, 'generated.ts'),
+  };
+}
+
+async function main() {
+  const outputs = resolveOutputs(process.argv.slice(2));
+  await generateFiles(outputs.openApiFile, outputs.typesFile);
+  console.log(
+    `已生成 ${path.relative(process.cwd(), outputs.openApiFile)} 与 ${path.relative(process.cwd(), outputs.typesFile)}`,
+  );
+}
+
+main().catch((error) => {
+  console.error(`契约生成失败：${error.message}`);
+  process.exitCode = 1;
+});

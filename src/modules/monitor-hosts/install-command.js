@@ -1,6 +1,5 @@
-import { VERSION } from '../../infra/config.js';
 import { HttpError } from '../../errors.js';
-import { isAgentVersion } from '../../shared/agent-version.js';
+import { AGENT_VERSION, isAgentVersion } from '../../shared/agent-version.js';
 import { HOST_TOKEN_PATTERN } from './token.js';
 
 /*
@@ -137,7 +136,7 @@ function finish(prefix, execution) {
   return `${prefix}${execution})`;
 }
 
-export function buildInstallCommands({ base, token, version = VERSION, pingTarget = null }) {
+export function buildInstallCommands({ base, token, version = AGENT_VERSION, pingTarget = null }) {
   assertSafeBase(base);
   assertSafeVersion(version);
   assertSafeToken(token);

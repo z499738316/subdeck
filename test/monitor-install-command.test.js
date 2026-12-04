@@ -15,8 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { HttpError } from '../src/errors.js';
-import { VERSION } from '../src/infra/config.js';
-import { isAgentVersion } from '../src/shared/agent-version.js';
+import { AGENT_VERSION, isAgentVersion } from '../src/shared/agent-version.js';
 import {
   buildInstallCommands,
   buildShortInstallCommands,
@@ -137,9 +136,9 @@ test('HTTPS 命令：下载工具无法证明强制 HTTPS 能力时拒绝，不�
   }
 });
 
-test('默认版本取 package.json；非法 token/version 拒绝', () => {
+test('默认版本取 AGENT_VERSION；非法 token/version 拒绝', () => {
   const commands = buildInstallCommands({ base: 'https://panel.example.com', token: TOKEN });
-  assert.equal(commands.version, VERSION);
+  assert.equal(commands.version, AGENT_VERSION);
   assert.throws(() => buildInstallCommands({ base: 'https://a.example', token: 'hk_short' }));
   assert.throws(() => buildInstallCommands({ base: 'https://a.example', token: `${TOKEN}' ; id` }));
   assert.throws(() =>
@@ -159,7 +158,7 @@ test('采集器版本格式统一为严格 x.y.z（构建/路由/安装命令同
   for (const value of ['2.7', '2.7.4-rc1', '2.7.4+build', 'v2.7.4', '', 2.7, null]) {
     assert.equal(isAgentVersion(value), false, `应拒绝 ${String(value)}`);
   }
-  assert.equal(isAgentVersion(VERSION), true, 'package.json 版本必须可用于采集器产物路径');
+  assert.equal(isAgentVersion(AGENT_VERSION), true, 'AGENT_VERSION 必须可用于采集器产物路径');
 });
 
 test('normalizeInstallBase 白名单与规范化', () => {

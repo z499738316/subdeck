@@ -21,7 +21,7 @@ import { HOST_NAME_PREFIX, startHostsWorld } from './helpers/monitor-hosts-world
 import { SHORT_COMPAT_JUDGE } from '../src/modules/monitor-hosts/install-command.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+import { AGENT_VERSION as version } from '../src/shared/agent-version.js';
 const installScriptSource = fs.readFileSync(path.join(root, 'agent', 'install.sh'), 'utf8');
 const assetDir = fs.mkdtempSync(path.join(os.tmpdir(), 'R2-T-H-access-assets-'));
 const versionDir = path.join(assetDir, version);

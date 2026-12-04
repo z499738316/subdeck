@@ -176,7 +176,11 @@ function syncMessage(site) {
 }
 
 test('版本来源：src/infra/config.js 读取 package.json，server.js 无第二份字面量', async () => {
-  assert.match(PKG_VERSION, /^\d+\.\d+\.\d+$/, 'package.json 版本应为 X.Y.Z');
+  assert.match(
+    PKG_VERSION,
+    /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/,
+    'package.json 版本应为 semver（允许预发布/构建元数据）',
+  );
   const { VERSION } = await import('../src/infra/config.js');
   assert.equal(VERSION, PKG_VERSION, 'src/infra/config.js VERSION 应等于 package.json 版本');
   const server = read('server.js');

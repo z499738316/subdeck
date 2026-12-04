@@ -1,0 +1,234 @@
+/*
+ * /api/v1/auth 路由（B1-AC-03）：
+ * - 只复用 src/auth.js 门面导出的 core 服务（懒加载，导入无 DB 副作用）；
+ * - 根路径与 /deck 由 surface 同一插件双挂载；全部 auth:false 公开但受 CSRF 保护；
+ * - Cookie 名/有效期取 auth 服务常量；401/429 不设 Cookie；logout 幂等 204；
+ * - 审计通过可注入 auditSink(event)，默认 no-op，不写密码/token/body。
+ */
+import { VERSION } from '../../infra/config.js';
+import { resolveClientIp } from '../../infra/client-ip.js';
+import { createApiError, sanitizeText } from './errors.js';
+import { isHttpsRequest } from './security.js';
+import { LOGIN_REQUEST, SETUP_REQUEST } from './contracts/auth-contracts.js';
+
+const COOKIE_DOMAIN_PATTERN = /^\.?[A-Za-z0-9.-]+$/;
+const SETUP_USERNAME_MESSAGE = '账号需要 3 到 32 个字符，且不能包含空格';
+
+function validDomain(domain) {
+  const text = String(domain || '').trim();
+  return COOKIE_DOMAIN_PATTERN.test(text) ? text : '';
+}
+
+export function buildSessionCookie(name, token, maxAge, { secure, domain } = {}) {
+  const parts = [`${name}=${token ? encodeURIComponent(token) : ''}`, 'Path=/'];
+  const domainPart = validDomain(domain);
+  if (domainPart) parts.push(`Domain=${domainPart}`);
+  parts.push('HttpOnly', 'SameSite=Lax', `Max-Age=${maxAge}`);
+  if (secure) parts.push('Secure');
+  return parts.join('; ');
+}
+
+function setSessionCookie(reply, request, service, token, domain) {
+  reply.header(
+    'Set-Cookie',
+    buildSessionCookie(service.SESSION_COOKIE, token, service.SESSION_MAX_AGE, {
+      secure: isHttpsRequest(request.raw),
+      domain,
+    }),
+  );
+}
+
+function clearSessionCookie(reply, request, service, domain) {
+  reply.header(
+    'Set-Cookie',
+    buildSessionCookie(service.SESSION_COOKIE, '', 0, {
+      secure: isHttpsRequest(request.raw),
+      domain,
+    }),
+  );
+}
+
+function emitAudit(sink, action, { username, request, ip }) {
+  const event = {
+    action,
+    username: sanitizeText(username, 64),
+    requestId: sanitizeText(request?.id || '', 128),
+    ip,
+  };
+  try {
+    sink(event);
+  } catch {
+    // 审计失败不影响认证响应，也不回写敏感信息。
+  }
+}
+
+function sessionToken(request, service) {
+  const value = request.cookies?.[service.SESSION_COOKIE];
+  return typeof value === 'string' ? value : '';
+}
+
+function usernameFieldError() {
+  return createApiError(422, 'validation_failed', SETUP_USERNAME_MESSAGE, {
+    fieldErrors: [{ path: 'body.username', message: SETUP_USERNAME_MESSAGE }],
+  });
+}
+
+async function handleMe(request, reply, context) {
+  const service = await context.getAuthService();
+  const token = sessionToken(request, service);
+  const authenticated = Boolean(token && service.getSession(token));
+  const data = {
+    initialized: service.isInitialized(),
+    authenticated,
+    username: authenticated ? service.getAdminUsername() : null,
+    version: VERSION,
+  };
+  reply.header('Cache-Control', 'no-store').type('application/json; charset=utf-8');
+  return reply.send({ data });
+}
+
+async function handleSetup(request, reply, context) {
+  const service = await context.getAuthService();
+  if (service.isInitialized()) throw createApiError(409, 'already_initialized');
+  const body = request.body && typeof request.body === 'object' ? request.body : {};
+  const username = String(body.username ?? '').trim();
+  const password = String(body.password ?? '');
+  if (!service.isValidAdminUsername(username)) throw usernameFieldError();
+  if (password.length < 6 || password.length > 128) {
+    throw createApiError(422, 'validation_failed', '密码长度为 6 到 128 个字符', {
+      fieldErrors: [{ path: 'body.password', message: '密码长度为 6 到 128 个字符' }],
+    });
+  }
+  const created = await service.initializeAdmin(username, password);
+  if (!created) throw createApiError(409, 'already_initialized');
+  const ip = resolveClientIp(request.raw);
+  if (typeof service.clearLoginFailures === 'function') service.clearLoginFailures(ip);
+  setSessionCookie(reply, request, service, service.createSession(), context.cookieDomain);
+  emitAudit(context.auditSink, 'setup', { username, request, ip });
+  reply.header('Cache-Control', 'no-store').type('application/json; charset=utf-8');
+  return reply.code(201).send({ data: { user: { username } } });
+}
+
+/**
+ * 登录限流占位前移到 onRequest（L6 返工）：在 body 解析/校验之前占用一次尝试名额，
+ * 避免未限流就解析 8 MiB body。占位与 auth service 的 6 次/60s 语义共用同一计数。
+ */
+async function reserveLoginAttempt(request, context) {
+  const service = await context.getAuthService();
+  if (typeof service.beginLoginAttempt !== 'function') return;
+  if (typeof service.isInitialized === 'function' && !service.isInitialized()) return;
+  const ip = resolveClientIp(request.raw);
+  if (!service.beginLoginAttempt(ip)) throw createApiError(429, 'rate_limited');
+  request.loginAttempt = { service, ip, settled: false };
+}
+
+/** body 解析/校验/CSRF 之后失败时释放占位，不把坏请求算成密码失败。 */
+function releaseLoginAttempt(request) {
+  const attempt = request.loginAttempt;
+  if (!attempt || attempt.settled) return;
+  attempt.settled = true;
+  try {
+    attempt.service.abandonLoginAttempt?.(attempt.ip);
+  } catch {
+    // 释放失败不影响已发送的响应。
+  }
+}
+
+function settleLoginAttempt(request, success) {
+  const attempt = request.loginAttempt;
+  if (!attempt || attempt.settled) return;
+  attempt.settled = true;
+  try {
+    attempt.service.finishLoginAttempt?.(attempt.ip, success);
+  } catch {
+    // 计数失败不影响认证响应。
+  }
+}
+
+async function handleLogin(request, reply, context) {
+  const service = await context.getAuthService();
+  if (!service.isInitialized()) throw createApiError(409, 'not_initialized');
+  const body = request.body && typeof request.body === 'object' ? request.body : {};
+  const username = String(body.username ?? '');
+  const password = String(body.password ?? '');
+  let ip = request.loginAttempt?.ip;
+  if (!request.loginAttempt) {
+    // 兼容没有 pre-body 钩子的注入服务（如自定义 stub）：退回 handler 内占位。
+    ip = resolveClientIp(request.raw);
+    if (typeof service.beginLoginAttempt === 'function') {
+      if (!service.beginLoginAttempt(ip)) throw createApiError(429, 'rate_limited');
+      request.loginAttempt = { service, ip, settled: false };
+    }
+  }
+  let ok;
+  try {
+    ok = await service.verifyAdminCredentials(username, password);
+  } catch (error) {
+    releaseLoginAttempt(request);
+    throw error;
+  }
+  settleLoginAttempt(request, ok);
+  if (!ok) {
+    emitAudit(context.auditSink, 'login_failed', { username, request, ip });
+    throw createApiError(401, 'invalid_credentials');
+  }
+  const adminUsername = service.getAdminUsername();
+  setSessionCookie(reply, request, service, service.createSession(), context.cookieDomain);
+  emitAudit(context.auditSink, 'login', { username: adminUsername, request, ip });
+  reply.header('Cache-Control', 'no-store').type('application/json; charset=utf-8');
+  return reply.code(200).send({ data: { user: { username: adminUsername } } });
+}
+
+async function handleLogout(request, reply, context) {
+  const service = await context.getAuthService();
+  const token = sessionToken(request, service);
+  if (token) service.destroySession(token);
+  clearSessionCookie(reply, request, service, context.cookieDomain);
+  emitAudit(context.auditSink, 'logout', {
+    username: service.getAdminUsername(),
+    request,
+    ip: resolveClientIp(request.raw),
+  });
+  reply.header('Cache-Control', 'no-store');
+  return reply.code(204).send();
+}
+
+export function registerAuthRoutes(app, options = {}) {
+  const context = {
+    getAuthService: options.getAuthService,
+    auditSink: typeof options.auditSink === 'function' ? options.auditSink : () => {},
+    cookieDomain: options.cookieDomain || '',
+  };
+  app.post(
+    '/api/v1/auth/setup',
+    { config: { auth: false }, schema: { body: SETUP_REQUEST } },
+    (request, reply) => handleSetup(request, reply, context),
+  );
+  app.post(
+    '/api/v1/auth/login',
+    {
+      config: { auth: false },
+      schema: { body: LOGIN_REQUEST },
+      onRequest: (request) => reserveLoginAttempt(request, context),
+      onError: (request, reply, error, done) => {
+        releaseLoginAttempt(request);
+        done();
+      },
+      onResponse: (request, reply, done) => {
+        releaseLoginAttempt(request);
+        done();
+      },
+      // 客户端在 body 中途断开会跳过 onResponse/onError；必须释放占位，避免 pending 泄漏锁死 IP。
+      onRequestAbort: (request) => {
+        releaseLoginAttempt(request);
+      },
+    },
+    (request, reply) => handleLogin(request, reply, context),
+  );
+  app.post('/api/v1/auth/logout', { config: { auth: false } }, (request, reply) =>
+    handleLogout(request, reply, context),
+  );
+  app.get('/api/v1/auth/me', { config: { auth: false } }, (request, reply) =>
+    handleMe(request, reply, context),
+  );
+}

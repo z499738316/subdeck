@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const installScript = path.join(root, 'agent', 'install.sh');
-const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+import { AGENT_VERSION as version } from '../src/shared/agent-version.js';
 const { buildStandaloneAgentScript } =
   await import('../src/modules/monitor-hosts/install-script.js');
 const token = `hk_${'a'.repeat(32)}`;

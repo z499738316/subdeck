@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
  * install.sh 与两个二进制；`.sig` 不进入清单、离线包或公开路由。
  */
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+import { AGENT_VERSION as version } from '../src/shared/agent-version.js';
 const artifactDir = path.join(root, 'public', 'agent', version);
 const publicFiles = ['SHA256SUMS', 'install.sh', 'linux-amd64', 'linux-arm64'];
 const signatureFiles = ['linux-amd64.sig', 'linux-arm64.sig'];

@@ -12,7 +12,15 @@ supersedes: []
 
 ## 1. 形态
 
-Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vite 构建的静态前端、公开资源/聚合端点、内置 MCP 与 AI 聚合；SQLite 持久化，无外部数据库、消息队列或 npm 运行时依赖。单 Docker 镜像、单容器，适合个人/小团队。
+Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vite 构建的静态前端、公开资源/聚合端点、内置 MCP 与 AI 聚合；SQLite 持久化，无外部数据库或消息队列；运行时依赖白名单 `fastify` + `@fastify/cookie`（3.0-B0 起）。单 Docker 镜像、单容器，适合个人/小团队。
+
+当前生产入口仍是旧 HTTP（`server.js` → `src/app.js` → `src/http/server.js`）；`src/composition/fastify-app.js` 是 3.0 Fastify 目标骨架，B0 只通过测试 `inject` 验证，尚未切换。
+
+### 1.1 3.0 横切与数据基线（B1/B2，未切生产）
+
+- Fastify 骨架已装配 B1 横切：requestId（`x-request-id` 与 `error.requestId`）、统一错误体 `{error:{code,message,fieldErrors,requestId,details?}}`、认证/Cookie/登录限流、CSRF Origin 校验、访问日志/499/hijack、安全头、404/405+`Allow`、body/query 语义与限流骨架；仅通过测试与临时实例验证，`server.js` 未切换。
+- 3.0 数据入口是 `src/platform/db.js` 的 `initDb()`：只在显式调用/CLI 时建库、校验 `secret.key` 并应用 baseline；`docs/schema-3.0.md` 是 3.0 schema 唯一契约；2.10.2→3.0 用 `scripts/migrate-2.10.2-to-3.0.mjs`，备份/恢复用 `scripts/db-backup.mjs`/`scripts/db-restore.mjs`。旧 HTTP/旧 DB 仍承担生产读写。
+- B1 的 requestId 与 B2 `access_logs.request_id`/`audit_logs.request_id` 同名；`auth_sessions` 为预留空表，B1 仍用内存会话，切换后旧会话需重新登录。
 
 ## 2. 进程与端口
 

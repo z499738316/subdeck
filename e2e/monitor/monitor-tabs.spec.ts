@@ -180,9 +180,15 @@ test('响应式 390/900/1440：卡高 440/480/480、按钮 40/32/32 且无横向
   }
 });
 
+// 构造严格低于 latest 的上一版本（三段数字，避免出现负数/高于 latest 的版本）：
+// patch>0 → x.y.(patch-1)；patch=0 且 minor>0 → x.(minor-1).9；
+// patch=0 且 minor=0 → (major-1).9.9；major=0 时退化为 0.0.0（当前采集器版本 ≥1，不会触发）。
 function previousVersion(latest: string): string {
   const [major, minor, patch] = latest.split('.').map(Number);
-  return patch > 0 ? `${major}.${minor}.${patch - 1}` : `${major}.${Math.max(0, minor - 1)}.9`;
+  if (patch > 0) return `${major}.${minor}.${patch - 1}`;
+  if (minor > 0) return `${major}.${minor - 1}.9`;
+  if (major > 0) return `${major - 1}.9.9`;
+  return '0.0.0';
 }
 
 async function createReportableHost(): Promise<{ id: number; token: string; latest: string }> {

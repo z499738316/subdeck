@@ -1,5 +1,5 @@
 import { HttpError } from '../../errors.js';
-import { VERSION } from '../../infra/config.js';
+import { AGENT_VERSION } from '../../shared/agent-version.js';
 import {
   assertSafeBase,
   assertSafePingTarget,
@@ -59,7 +59,7 @@ function stripShebang(script) {
 }
 
 /** 一次性链接兑换响应体：root 形态在线安装命令，token 内嵌。 */
-export function buildInstallBootstrap({ base, token, version = VERSION, pingTarget }) {
+export function buildInstallBootstrap({ base, token, version = AGENT_VERSION, pingTarget }) {
   return `${buildInstallCommands({ base, token, version, pingTarget }).root}\n`;
 }
 
@@ -75,7 +75,7 @@ export function buildInstallBootstrap({ base, token, version = VERSION, pingTarg
 export function buildStandaloneAgentScript({
   base,
   token,
-  version = VERSION,
+  version = AGENT_VERSION,
   pingTarget,
   installScript,
   offlinePackage = false,

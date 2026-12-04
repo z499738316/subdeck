@@ -67,6 +67,15 @@ RUN --mount=type=secret,id=agent_signing_key,required=true \
 FROM victoriametrics/victoria-metrics:v1.157.0 AS vm
 
 # ---------------------------------------------------------------------------
+# 生产依赖（运行镜像只复制本阶段 node_modules；不安装 devDependencies）
+# ---------------------------------------------------------------------------
+FROM node:26.13.0-alpine AS deps
+
+WORKDIR /app
+COPY package.json package-lock.json .npmrc ./
+RUN npm ci --omit=dev
+
+# ---------------------------------------------------------------------------
 # Sub-Deck
 # ---------------------------------------------------------------------------
 FROM node:26.13.0-alpine
@@ -95,6 +104,8 @@ RUN apk add --no-cache su-exec \
 
 COPY package.json server.js ./
 COPY src ./src
+# 生产依赖：白名单 fastify + @fastify/cookie 及其传递依赖；不含前端 devDependencies。
+COPY --from=deps /app/node_modules ./node_modules
 # 迁移 CLI（P9 slug 全量重随机）：只复制离线迁移入口的 import 闭包，
 # 不复制 scripts 中的门禁/格式化脚本（它们依赖 devDependencies，运行镜像未安装）。
 COPY scripts/migrate-slug-rerandom.js ./scripts/

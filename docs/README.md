@@ -36,6 +36,8 @@ supersedes: []
 | `docs/coding-standards.md` | 代码规范 | v3.3；后端/前端/测试/门禁/AI 研发约定 |
 | `docs/usage.md` | 使用说明 | 部署、初始化、资源/聚合/监控/MCP/AI 网关、反代、备份等操作说明 |
 | `docs/subscription-content-fallback.md` | subscription-content-fallback（代理订阅内容快照兜底） | 签名、回退边界、冷却、响应头、管理端、迁移与已知限制 |
+| `docs/schema-3.0.md` | schema-3.0（3.0 baseline 数据库） | 表/列/类型/约束/索引/JSON 形状/领域分类/ER 说明；3.0 唯一 schema 契约 |
+| `docs/migrations/3.0-upgrade.md` | migration-3.0-upgrade（2.10.2→3.0 升级） | 升级/备份/恢复/回滚步骤与退出码；不原地降级 |
 | `docs/ai-assistant-mcp.md` | AI 助手与 MCP | 现状、调用链与边界 |
 | `docs/ai-model-types.md` | AI 模型类型 | 8 类模型、端点矩阵、计费与预算口径 |
 | `docs/test-data-fixture.md` | 测试夹具 | `.testdata/` 脱敏夹具的生成与校验 |
@@ -54,6 +56,9 @@ supersedes: []
 - `docs/reports/s6-closing-2026-11-25.md`
 - `docs/reports/s6-opt-1-baseline-2026-11-25.md`
 - `docs/reports/s6-opt-3-report-2026-11-25.md`
+- `docs/reports/rewrite-3.0/b0-report.md`
+- `docs/reports/rewrite-3.0/b1-report.md`
+- `docs/reports/rewrite-3.0/b2-migration-report.md`
 
 ## 归档文档（archived，禁止作为当前规范）
 

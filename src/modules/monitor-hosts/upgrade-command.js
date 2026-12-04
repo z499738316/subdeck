@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { getSetting } from '../../db.js';
 import { isTrustedProxyRequest } from '../../infra/client-ip.js';
-import { VERSION } from '../../infra/config.js';
 import { resolvePublicUrl } from '../../infra/public-url.js';
+import { AGENT_VERSION } from '../../shared/agent-version.js';
 import { resolveAgentUpgradeAssets } from './agent-assets.js';
 
 /*
@@ -131,7 +131,7 @@ function computeFacts(assets, arch) {
 }
 
 function assetFacts(assets, arch) {
-  const key = `${VERSION}/${arch}`;
+  const key = `${AGENT_VERSION}/${arch}`;
   let stamps;
   try {
     stamps = `${fileStamp(assets.binaryPath)}|${fileStamp(assets.signaturePath)}|${fileStamp(assets.manifestPath)}`;
@@ -157,19 +157,19 @@ function assetFacts(assets, arch) {
 export function buildUpgradeCommand({ req, hostRow, agentVersion, arch }) {
   if (!hostRow || hostRow.auto_update !== 1) return null;
   const current = parseVersion(agentVersion);
-  const target = parseVersion(VERSION);
+  const target = parseVersion(AGENT_VERSION);
   if (!current || !target || compareVersion(current, target) >= 0) return null;
   const archName = mapReportArch(arch);
   if (!archName) return null;
-  const assets = resolveAgentUpgradeAssets(VERSION, archName);
+  const assets = resolveAgentUpgradeAssets(AGENT_VERSION, archName);
   if (!assets) return null;
   const facts = assetFacts(assets, archName);
   if (!facts) return null;
   const baseUrl = resolveUpgradeBaseUrl(req);
   if (!baseUrl) return null;
   return {
-    version: VERSION,
-    url: `${baseUrl}/api/host/agent/${VERSION}/${archName}`,
+    version: AGENT_VERSION,
+    url: `${baseUrl}/api/host/agent/${AGENT_VERSION}/${archName}`,
     sha256: facts.sha256,
     arch: archName,
     signature: facts.signature,

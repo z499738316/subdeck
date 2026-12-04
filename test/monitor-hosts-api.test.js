@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { AGENT_VERSION } from '../src/shared/agent-version.js';
 import {
   HOST_NAME_PREFIX,
   buildReportPayload,
@@ -130,12 +131,11 @@ test('管理 API 未登录与 hk_ Bearer 一律 401', async () => {
   }
 });
 
-test('GET /api/hosts 顶层 agentLatestVersion 等于当前发布版本', async () => {
-  const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+test('GET /api/hosts 顶层 agentLatestVersion 等于采集器版本', async () => {
   const list = await world.request('/api/hosts');
   assert.equal(list.status, 200);
   assert.match(list.body.agentLatestVersion, /^\d+\.\d+\.\d+$/);
-  assert.equal(list.body.agentLatestVersion, pkg.version);
+  assert.equal(list.body.agentLatestVersion, AGENT_VERSION);
   assert.ok(Array.isArray(list.body.hosts));
   assert.equal(typeof list.body.summary, 'object');
 });
