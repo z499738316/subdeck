@@ -4,6 +4,7 @@ import { db } from '../../../db.js';
 import { errText, moduleLogger } from '../../../infra/logger.js';
 import { nonNegInt, safeDetail, truncate } from '../../../infra/access-log-detail.js';
 import { LOG_MODULE, logsLogger } from './logger.js';
+import { insertAuditLog } from '../audit/insert.js';
 
 /*
  * ACCESS_RETENTION_DAYS 现在是「默认」保留天数：实际清理由设置页
@@ -146,42 +147,6 @@ export function recordAccessLog({
   scheduleAccessFlush();
 }
 
-export function recordAuditLog(
-  {
-    createdAt = new Date().toISOString(),
-    action,
-    targetType = '',
-    targetId: id,
-    targetName = '',
-    detail = {},
-    username = '',
-    ip = '',
-    userAgent = '',
-  } = {},
-  { logger = logsLogger } = {},
-) {
-  if (!action) return;
-  try {
-    db.prepare(
-      `INSERT INTO audit_logs
-        (created_at, action, target_type, target_id, target_name, detail,
-         username, ip, user_agent)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      createdAt,
-      truncate(action, 60),
-      truncate(targetType, 24),
-      targetId(id),
-      truncate(targetName, 200),
-      safeDetail(detail),
-      truncate(username, 64),
-      truncate(ip, 80),
-      truncate(userAgent, 300),
-    );
-  } catch (err) {
-    moduleLogger(LOG_MODULE, logger).error('写入操作日志失败', {
-      action: truncate(action, 60),
-      error: errText(err),
-    });
-  }
+export function recordAuditLog(input = {}, { logger = logsLogger } = {}) {
+  insertAuditLog(db, input, { requestId: null, logger });
 }

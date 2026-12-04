@@ -1,24 +1,22 @@
 /*
- * 节假日日历读取（叶子模块）：DB 覆盖表 + 远程缓存 → 可求值日历。
- *
- * holidays（写入/缓存 memo）与 holiday-describe（描述输出）都消费本模块；
- * 下沉到叶子模块后，两者之间不再互相 import。
+ * 节假日日历读取工厂（3.0-B3a 参数化，叶子模块）：
+ * DB 覆盖表 + 远程缓存 → 可求值日历。getSetting 与快照读取由调用方注入；
+ * 旧门面 service.js 绑定旧实现，3.0 组合根绑定 3.0 连接。
  */
-import { getSetting } from '../../db.js';
 import {
   HOLIDAY_MAX_DATES_PER_KIND,
+  HOLIDAY_OVERRIDE_MAX_BYTES,
   HOLIDAY_OVERRIDES_SETTING,
   validateHolidayOverrides,
 } from '../../shared/ai/holidays/index.js';
 import { BUILTIN_SETS } from '../../shared/ai/holidays/builtin.js';
 import { dateFromString } from '../../shared/ai/holidays/dates.js';
-import { readHolidayCacheSnapshot } from '../../holiday-fetch.js';
 
 /** 读取并校验 DB 中的覆盖表；脏数据忽略并给出 warning，不影响内置表。 */
-export function readHolidayOverrides() {
+function readHolidayOverrides(getSetting, maxOverrideBytes = HOLIDAY_OVERRIDE_MAX_BYTES) {
   const raw = String(getSetting(HOLIDAY_OVERRIDES_SETTING, '') || '').trim();
   if (!raw) return { value: null, raw: '', warnings: [] };
-  const result = validateHolidayOverrides(raw);
+  const result = validateHolidayOverrides(raw, { maxBytes: maxOverrideBytes });
   if (!result.ok) {
     return {
       value: null,
@@ -56,52 +54,63 @@ function cacheRowSets(row) {
   return { ok: true, holidays, workdays };
 }
 
-export function buildHolidayCalendar(now = Date.now()) {
-  const stored = readHolidayOverrides();
-  const snapshot = readHolidayCacheSnapshot({ now });
-  const years = new Map();
-  const sources = new Map();
-  for (const [year, sets] of BUILTIN_SETS) {
-    years.set(year, { holidays: new Set(sets.holidays), workdays: new Set(sets.workdays) });
-    sources.set(year, 'builtin');
+export function createHolidayCalendarAccess({
+  getSetting,
+  readHolidayCacheSnapshot,
+  maxOverrideBytes = HOLIDAY_OVERRIDE_MAX_BYTES,
+}) {
+  function buildHolidayCalendar(now = Date.now()) {
+    const stored = readHolidayOverrides(getSetting, maxOverrideBytes);
+    const snapshot = readHolidayCacheSnapshot({ now });
+    const years = new Map();
+    const sources = new Map();
+    for (const [year, sets] of BUILTIN_SETS) {
+      years.set(year, { holidays: new Set(sets.holidays), workdays: new Set(sets.workdays) });
+      sources.set(year, 'builtin');
+    }
+    const warnings = [...stored.warnings];
+    const remoteYears = new Map();
+    for (const [year, row] of snapshot.rows) {
+      remoteYears.set(year, row);
+      if (snapshot.conflictYears.has(year)) {
+        warnings.push(`${year} 年远程节假日存在跨年冲突，已回退内置表`);
+        continue;
+      }
+      const sets = cacheRowSets(row);
+      if (!sets.ok) {
+        warnings.push(`${year} 年远程缓存数据无效，已回退内置表`);
+        continue;
+      }
+      // 远程按年整体替换内置；fresh/stale 都优先于内置（stale 是上次成功数据）。
+      years.set(year, { holidays: sets.holidays, workdays: sets.workdays });
+      sources.set(year, 'remote');
+      if (row.status === 'stale') {
+        warnings.push(`${year} 年远程缓存已过期，仍使用上次成功数据`);
+      }
+    }
+    if (stored.value) {
+      for (const [yearText, value] of Object.entries(stored.value.years)) {
+        years.set(Number(yearText), {
+          holidays: new Set(value.holidays),
+          workdays: new Set(value.workdays),
+        });
+        sources.set(Number(yearText), 'manual');
+      }
+    }
+    return {
+      years,
+      overrides: stored.value,
+      warnings: [...new Set(warnings)],
+      sources,
+      remoteYears,
+      conflictYears: snapshot.conflictYears,
+      remoteSnapshot: snapshot,
+      now,
+    };
   }
-  const warnings = [...stored.warnings];
-  const remoteYears = new Map();
-  for (const [year, row] of snapshot.rows) {
-    remoteYears.set(year, row);
-    if (snapshot.conflictYears.has(year)) {
-      warnings.push(`${year} 年远程节假日存在跨年冲突，已回退内置表`);
-      continue;
-    }
-    const sets = cacheRowSets(row);
-    if (!sets.ok) {
-      warnings.push(`${year} 年远程缓存数据无效，已回退内置表`);
-      continue;
-    }
-    // 远程按年整体替换内置；fresh/stale 都优先于内置（stale 是上次成功数据）。
-    years.set(year, { holidays: sets.holidays, workdays: sets.workdays });
-    sources.set(year, 'remote');
-    if (row.status === 'stale') {
-      warnings.push(`${year} 年远程缓存已过期，仍使用上次成功数据`);
-    }
-  }
-  if (stored.value) {
-    for (const [yearText, value] of Object.entries(stored.value.years)) {
-      years.set(Number(yearText), {
-        holidays: new Set(value.holidays),
-        workdays: new Set(value.workdays),
-      });
-      sources.set(Number(yearText), 'manual');
-    }
-  }
+
   return {
-    years,
-    overrides: stored.value,
-    warnings: [...new Set(warnings)],
-    sources,
-    remoteYears,
-    conflictYears: snapshot.conflictYears,
-    remoteSnapshot: snapshot,
-    now,
+    readHolidayOverrides: () => readHolidayOverrides(getSetting, maxOverrideBytes),
+    buildHolidayCalendar,
   };
 }

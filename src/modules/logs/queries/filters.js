@@ -6,7 +6,6 @@
  * 由本文件唯一决定，不得在改动时"顺手简化"（插值进 SQL、丢 ESCAPE、改
  * 白名单/截断/钳制都会同时改变过滤口径与资源耗尽上限）。
  */
-import { db } from '../../../db.js';
 import { normalizeRange } from '../traffic-stats/window.js';
 
 export const ACCESS_LOG_RANGES = ['24h', '7d', '30d', '90d'];
@@ -43,7 +42,7 @@ export function likePattern(q) {
  * resource_id / resource_slug / 历史名称三者只取一个生效；历史名称只在
  * 没有稳定 ID/slug 的行上匹配，避免把已绑定资源的记录重复算到历史渠道。
  */
-function applyResourceChannelFilters(clauses, params, { resourceId, resourceSlug, channel }) {
+function applyResourceChannelFilters(clauses, params, { resourceId, resourceSlug, channel, db }) {
   const wantedId = Number(resourceId);
   const slug = String(resourceSlug || '')
     .trim()
@@ -128,6 +127,24 @@ function applyChannelNameFilters(clauses, params, channelName) {
   }
 }
 
+function applyStatusAndKeyword(clauses, params, { status, q }) {
+  if (status === 'error') clauses.push('status >= 400');
+  else if (status === 'success') clauses.push('status < 400');
+  const keyword = String(q || '')
+    .trim()
+    .slice(0, 100);
+  if (!keyword) return;
+  // detail 也参与搜索：AI 网关的请求 ID / 上游请求 ID 只存在 detail JSON 里，
+  // 客户端报错后可以直接把 request-id 粘进搜索框反查对应日志行。
+  clauses.push(
+    `(target_name LIKE ? ESCAPE '\\' OR slug LIKE ? ESCAPE '\\'
+      OR path LIKE ? ESCAPE '\\' OR variant LIKE ? ESCAPE '\\'
+      OR detail LIKE ? ESCAPE '\\')`,
+  );
+  const pattern = likePattern(keyword);
+  params.push(pattern, pattern, pattern, pattern, pattern);
+}
+
 export function accessFilters({
   range,
   kind,
@@ -138,6 +155,7 @@ export function accessFilters({
   resourceId,
   resourceSlug,
   channel,
+  db,
   now,
 }) {
   const clauses = [];
@@ -165,23 +183,8 @@ export function accessFilters({
   if (stream === true || stream === 1 || stream === '1') {
     clauses.push('is_stream = 1');
   }
-  applyResourceChannelFilters(clauses, params, { resourceId, resourceSlug, channel });
-  if (status === 'error') clauses.push('status >= 400');
-  else if (status === 'success') clauses.push('status < 400');
-  const keyword = String(q || '')
-    .trim()
-    .slice(0, 100);
-  if (keyword) {
-    // detail 也参与搜索：AI 网关的请求 ID / 上游请求 ID 只存在 detail JSON 里，
-    // 客户端报错后可以直接把 request-id 粘进搜索框反查对应日志行。
-    clauses.push(
-      `(target_name LIKE ? ESCAPE '\\' OR slug LIKE ? ESCAPE '\\'
-        OR path LIKE ? ESCAPE '\\' OR variant LIKE ? ESCAPE '\\'
-        OR detail LIKE ? ESCAPE '\\')`,
-    );
-    const pattern = likePattern(keyword);
-    params.push(pattern, pattern, pattern, pattern, pattern);
-  }
+  applyResourceChannelFilters(clauses, params, { resourceId, resourceSlug, channel, db });
+  applyStatusAndKeyword(clauses, params, { status, q });
   return {
     where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '',
     params,

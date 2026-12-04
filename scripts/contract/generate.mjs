@@ -8,12 +8,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as prettier from 'prettier';
-import { API_SCHEMAS, AUTH_ROUTES } from '../../src/http/fastify/contracts/auth-contracts.js';
+import { API_ROUTES, API_SCHEMAS } from '../../src/http/fastify/contracts/index.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const OPENAPI_REL_PATH = 'contracts/openapi.json';
 const TYPES_REL_PATH = 'web/src/lib/contracts/generated.ts';
-const API_TITLE = 'Subdeck API (B1)';
+const API_TITLE = 'Subdeck API (3.0)';
 const JSON_INDENT = 2;
 
 const TYPES_HEADER = `/*
@@ -30,6 +30,8 @@ const ERROR_DESCRIPTIONS = {
   415: '不支持的内容类型',
   422: '参数校验失败',
   429: '请求过于频繁（Retry-After 只在响应头）',
+  502: '上游服务错误（固定安全文案）',
+  504: '上游服务超时（固定安全文案）',
   500: '服务器内部错误',
 };
 
@@ -102,7 +104,7 @@ function toOpenApiPath(routePath) {
 
 function buildPaths() {
   const paths = {};
-  for (const route of AUTH_ROUTES) {
+  for (const route of API_ROUTES) {
     const openApiPath = toOpenApiPath(route.path);
     paths[openApiPath] ??= {};
     paths[openApiPath][route.method.toLowerCase()] = buildOperation(route);
@@ -167,17 +169,17 @@ function renderObjectType(schema) {
     const optional = required.has(name) ? '' : '?';
     return `${name}${optional}: ${renderType(property)};`;
   });
-  return properties.length ? `{ ${properties.join(' ')} }` : 'Record<string, never>';
+  if (properties.length) return `{ ${properties.join(' ')} }`;
+  if (schema.additionalProperties === true) return 'Record<string, unknown>';
+  return 'Record<string, never>';
 }
 
 function renderNamedType(name, schema) {
-  if (schema.type === 'object' || schema.properties) {
-    return `export interface ${name} ${renderObjectType(schema)}`;
-  }
   return `export type ${name} = ${renderType(schema)};`;
 }
 
 // 只消费已写出的 OpenAPI 文档，确保链路是 OpenAPI -> TypeScript 而不是直接读 registry。
+// 单文件输出；类型别名配合 .prettierrc.json 对该生成物的 printWidth override 控制行数。
 function renderTypesDocument(openApi) {
   const schemas = openApi.components?.schemas ?? {};
   const blocks = Object.entries(schemas).map(([name, schema]) => renderNamedType(name, schema));
@@ -209,10 +211,12 @@ async function generateFiles(openApiFile, typesFile) {
   writeFileEnsuringDir(openApiFile, openApiSource);
 
   const writtenOpenApi = JSON.parse(fs.readFileSync(openApiFile, 'utf8'));
+  // 生成物固定单行紧凑类型别名（格式门禁由 .prettierrc.json 的 override 对齐）。
+  const typeOptions = { ...options, printWidth: 20000 };
   const typesSource = await formatSource(
     renderTypesDocument(writtenOpenApi),
     'typescript',
-    options,
+    typeOptions,
   );
   writeFileEnsuringDir(typesFile, typesSource);
 }

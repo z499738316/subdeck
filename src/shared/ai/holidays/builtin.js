@@ -3,7 +3,15 @@ import { dateFromString, formatDateParts } from './dates.js';
 export const BUILTIN_HOLIDAY_VERSION = 'builtin-2026-2027.1';
 export const BUILTIN_HOLIDAY_SOURCE = '国务院办公厅';
 export const HOLIDAY_OVERRIDES_SETTING = 'ai_holiday_overrides';
+/*
+ * 覆盖数据上限分两层，口径必须成对使用：
+ * - HOLIDAY_OVERRIDE_MAX_BYTES：旧门面/默认（source 数据与旧 HTTP）校验上限，保持 64KiB；
+ * - HOLIDAY_OVERRIDE_STORE_MAX_BYTES：3.0 覆盖保存与读取共用上限 256KiB；
+ * 保存端会把归一化（2 空格缩进）后的存储文本再按同一上限校验，保证写进去的数据
+ * 一定能被读取路径校验通过。
+ */
 export const HOLIDAY_OVERRIDE_MAX_BYTES = 64 * 1024;
+export const HOLIDAY_OVERRIDE_STORE_MAX_BYTES = 256 * 1024;
 export const HOLIDAY_MAX_YEARS = 20;
 export const HOLIDAY_MAX_DATES_PER_KIND = 400;
 

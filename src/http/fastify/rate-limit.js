@@ -72,6 +72,11 @@ function readConfig(config) {
   return { max, windowMs, kind: config.key === 'subject' ? 'subject' : 'ip' };
 }
 
+function normalizedRouteKey(routeUrl) {
+  // 根与 /deck 是同一插件的两个挂载点：按归一化路径共享桶，避免额度翻倍。
+  return routeUrl.startsWith('/deck/') ? routeUrl.slice('/deck'.length) : routeUrl;
+}
+
 export function registerRateLimit(app, { now } = {}) {
   const limiter = createRateLimiter({ now });
   app.addHook('onRequest', async (request, reply) => {
@@ -81,7 +86,7 @@ export function registerRateLimit(app, { now } = {}) {
     if (config === false) return;
     const settings = readConfig(config);
     if (!settings) return;
-    const key = `${routeUrl}|${settings.kind}|${bucketIdentity(request, settings.kind)}`;
+    const key = `${normalizedRouteKey(routeUrl)}|${settings.kind}|${bucketIdentity(request, settings.kind)}`;
     const result = limiter.hit(key, settings.max, settings.windowMs);
     if (result.ok) return;
     sendApiError(reply, request, {

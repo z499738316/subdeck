@@ -39,6 +39,22 @@ function applyDeclaredValue(query, meta, key, property) {
     if (value === 'true') query[key] = true;
     else if (value === 'false') query[key] = false;
     else throw booleanParamError(key);
+    return;
+  }
+  // B3a：声明 integer/number 的 query 在 AJV(coerceTypes:false) 之前做严格转换；
+  // 非法字面量保持字符串，由 schema 校验返回 422，不静默回落。
+  if (typeof value === 'string' && property?.type === 'integer') {
+    if (/^-?\d+$/.test(value)) {
+      const parsed = Number(value);
+      if (Number.isSafeInteger(parsed)) query[key] = parsed;
+    }
+    return;
+  }
+  if (typeof value === 'string' && property?.type === 'number') {
+    if (/^-?(?:\d+)(?:\.\d+)?$/.test(value)) {
+      const parsed = Number(value);
+      if (Number.isFinite(parsed)) query[key] = parsed;
+    }
   }
 }
 

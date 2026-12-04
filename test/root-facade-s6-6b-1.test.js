@@ -608,7 +608,12 @@ test('AC-07/H-4：新 core 目录只被 owner 与目录内部引用；根门面�
         if (!inside) importers.add(from);
       }
     }
-    assert.deepEqual([...importers].sort(), [owner], `${dir} importer`);
+    // B3a：3.0 组合根显式引用 settings core 的注入实现（旧根门面仍是 owner）。
+    const expected =
+      dir === 'src/modules/settings/core/'
+        ? [owner, 'src/composition/b3a-services.js'].sort()
+        : [owner];
+    assert.deepEqual([...importers].sort(), expected, `${dir} importer`);
   }
   for (const rel of FACADE_FILES) {
     for (const spec of importSpecifiers(read(rel))) {

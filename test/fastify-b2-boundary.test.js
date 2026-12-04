@@ -6,19 +6,25 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 /*
- * B2-AC-08：不切换业务读写与边界。旧入口/旧 HTTP/旧 DB/web 相对 2.10.2 基线零 diff；
+ * B2-AC-08 / B3a-AC-09：不切换业务读写与边界。
+ * 旧入口/旧 HTTP/旧 DB/web 页面相对 2.10.2 基线零 diff；3.0 新增的 fastify 面、
+ * composition 装配、contracts 与生成类型允许演进（B3a 自身就要改这些）。
  * 业务代码不 import 平台层；auth_sessions 无运行时读写；依赖白名单不变。
  */
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const BASELINE_COMMIT = '9652e8e';
+// B3a 任务基线（B0+B1+B2 已提交）；旧 HTTP/旧 DB/页面仍按该基线零 diff。
+const BASELINE_COMMIT = '8988a4f';
 const PROTECTED_PATHS = [
   'server.js',
   'src/app.js',
   'src/db.js',
   'src/db',
-  'src/http',
-  'src/composition/fastify-app.js',
-  'web',
+  'src/http/routes',
+  'src/http/router.js',
+  'src/http/server.js',
+  'src/http/response.js',
+  'src/http/middleware',
+  'web/src/pages',
 ];
 
 function git(args) {
@@ -47,20 +53,11 @@ function runtimeSourceFiles() {
   return files.filter((file) => /\.(js|mjs)$/.test(file));
 }
 
-test('旧入口/旧 HTTP/旧 DB/旧装配/web 相对 2.10.2 基线零 diff', () => {
+test('旧入口/旧 HTTP/旧 DB/页面相对 B3a 基线零 diff', () => {
   const result = git(['diff', '--exit-code', BASELINE_COMMIT, '--', ...PROTECTED_PATHS]);
   assert.equal(result.status, 0, result.stdout || result.stderr);
   const untracked = git(['status', '--porcelain', '--', ...PROTECTED_PATHS]).stdout.trim();
-  const allowed = [
-    '?? src/http/fastify/',
-    '?? src/composition/fastify-app.js',
-    '?? web/src/lib/contracts/',
-  ];
-  for (const line of untracked ? untracked.split('\n') : []) {
-    const ok =
-      allowed.some((prefix) => line.startsWith(prefix)) || /^\?\? src\/http\/fastify\//.test(line);
-    assert.equal(ok, true, `B2 不应改动受保护路径：${line}`);
-  }
+  assert.equal(untracked, '', `B3a 不应改动受保护路径：\n${untracked}`);
 });
 
 test('业务代码不 import/引用平台层、schema_migrations 或 auth_sessions', () => {

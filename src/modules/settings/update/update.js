@@ -15,7 +15,8 @@
  *   applyAiKeyAndRetention；每段只消费原函数的连续字段区间，写入顺序不变。
  *
  * 无环接线（01 §3.2 / test-plan §0.3）：
- * - HttpError / encryptSecret / normalizePublicBaseUrl 为无环叶依赖，直接 import；
+ * - HttpError / encryptSecret 由 deps 注入（3.0 使用固定安全错误与平台密钥）；
+ *   normalizePublicBaseUrl 是无环叶依赖，直接 import；
  * - 读取域 helper 与常量（parseLogRetentionDays / parseThinkingThreshold /
  *   parseBoundedInt / parseRetentionValue / normalizeFilingNumber /
  *   getSettingsForClient / setSetting / 白名单与默认常量）由根门面组装为同一
@@ -24,13 +25,11 @@
  * - AI Key 语义不变：undefined/未提供保持；空串（含纯空白 trim 后）清除；
  *   其他 trim 后 encryptSecret 保存；非法 publicBaseUrl 抛出前已写字段不回滚。
  */
-import { HttpError } from '../../../errors.js';
-import { encryptSecret } from '../../../infra/crypto.js';
 import { normalizePublicBaseUrl } from '../../../infra/public-url.js';
 
 // aiBaseUrl → aiModel → publicBaseUrl → icpNumber → policeNumber。
 function applyPublicSettings(deps, input) {
-  const { DEFAULT_AI_BASE_URL, normalizeFilingNumber, setSetting } = deps;
+  const { DEFAULT_AI_BASE_URL, HttpError, normalizeFilingNumber, setSetting } = deps;
   if (typeof input.aiBaseUrl === 'string') {
     const value = input.aiBaseUrl.trim() || DEFAULT_AI_BASE_URL;
     setSetting('ai_base_url', value.replace(/\/+$/, ''));
@@ -155,6 +154,7 @@ function applyAiKeyAndRetention(deps, input) {
     VERSION_RETENTION_COUNT_MIN,
     VERSION_RETENTION_DAYS_MAX,
     VERSION_RETENTION_DAYS_MIN,
+    encryptSecret,
     parseRetentionValue,
     setSetting,
   } = deps;

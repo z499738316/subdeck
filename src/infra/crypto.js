@@ -2,6 +2,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from './paths.js';
+import { hashPassword, maskSecret, randomToken, verifyPassword } from './passwords.js';
+
+export { hashPassword, maskSecret, randomToken, verifyPassword };
 
 // 访问令牌统一格式的唯一实现在 src/shared/token-format.js（scripts 也直接 import）。
 export { generateAccessToken, randomBase62 } from '../shared/token-format.js';
@@ -60,38 +63,8 @@ export function getSecretKey() {
   return key;
 }
 
-export function randomToken(bytes = 24) {
-  return crypto.randomBytes(bytes).toString('base64url');
-}
-
 export function sha1(text) {
   return crypto.createHash('sha1').update(text).digest('hex');
-}
-
-/** scrypt 密码哈希，存储格式：scrypt$<salt>$<hash> */
-export async function hashPassword(password) {
-  const salt = crypto.randomBytes(16);
-  const hash = await new Promise((resolve, reject) => {
-    crypto.scrypt(String(password), salt, 64, (err, derived) =>
-      err ? reject(err) : resolve(derived),
-    );
-  });
-  return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
-}
-
-export async function verifyPassword(password, stored) {
-  if (!stored) return false;
-  const [scheme, saltHex, hashHex] = String(stored).split('$');
-  if (scheme !== 'scrypt' || !saltHex || !hashHex) return false;
-  const salt = Buffer.from(saltHex, 'hex');
-  const expected = Buffer.from(hashHex, 'hex');
-  if (expected.length === 0) return false;
-  const actual = await new Promise((resolve, reject) => {
-    crypto.scrypt(String(password), salt, expected.length, (err, derived) =>
-      err ? reject(err) : resolve(derived),
-    );
-  });
-  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
 }
 
 /** AES-256-GCM 加密，用于持久化 AI Key。 */
@@ -122,12 +95,6 @@ export function decryptSecret(payload) {
   } catch {
     return null;
   }
-}
-
-export function maskSecret(value) {
-  if (!value) return '';
-  if (value.length <= 8) return '****';
-  return `${value.slice(0, 4)}…${value.slice(-4)}`;
 }
 
 export function safeEqual(a, b) {

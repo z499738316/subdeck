@@ -29,6 +29,7 @@ import { registerJsonParser } from '../http/fastify/json-parser.js';
 import { parseQuery } from '../http/fastify/query-parser.js';
 import { registerQuerySemantics } from '../http/fastify/query-semantics.js';
 import { registerSurface } from '../http/fastify/surface.js';
+import { createB3aServices } from './b3a-services.js';
 
 export { MAX_PARAM_LENGTH };
 
@@ -47,6 +48,21 @@ const AJV_CUSTOM_OPTIONS = {
 function createAuthServiceProvider(authService) {
   if (authService) return async () => authService;
   return () => loadDefaultAuthService();
+}
+
+function createAuditSink(auditSink, services) {
+  if (typeof auditSink === 'function') return auditSink;
+  if (!services) return undefined;
+  return (event) => {
+    services.auditWriter.write({
+      action: event.action,
+      targetType: 'auth',
+      targetName: event.username || '',
+      username: event.username || '',
+      ip: event.ip || '',
+      requestId: event.requestId || '',
+    });
+  };
 }
 
 /**
@@ -91,6 +107,7 @@ function registerRouteManifest(app) {
       url: route.url,
       config: route.config || {},
       auth: route.config?.auth,
+      schema: route.schema || null,
     });
   });
   return routeManifest;
@@ -125,10 +142,32 @@ async function registerCrossCutting(app, options) {
   registerQuerySemantics(app);
 }
 
+async function registerMountedSurfaces(app, surfaceOptions) {
+  await app.register(registerSurface, { ...surfaceOptions, mountPath: '/' });
+  await app.register(registerSurface, {
+    ...surfaceOptions,
+    mountPath: '/deck',
+    prefix: '/deck',
+  });
+}
+
+function registerServiceLifecycle(app, services) {
+  if (!services?.dispose) return;
+  app.addHook('onClose', async () => {
+    services.dispose();
+  });
+}
+
 export async function buildApp(options = {}) {
   const {
     staticRoot = DEFAULT_STATIC_ROOT,
-    authService,
+    db = null,
+    dataDir = '',
+    keyPath = '',
+    holidaysFetchForYear = null,
+    onRetentionChange = null,
+    aiTestTimeoutMs = 30000,
+    authService: injectedAuthService,
     resolveSession,
     sessionCookieName,
     cookieDomain = process.env.COOKIE_DOMAIN || '',
@@ -142,6 +181,19 @@ export async function buildApp(options = {}) {
   } = options;
   const app = createFastifyInstance(fastifyOptions, internalErrorSink);
   registerRouteManifest(app);
+  const services = db
+    ? createB3aServices({
+        db,
+        dataDir,
+        keyPath,
+        authService: injectedAuthService,
+        holidaysFetchForYear,
+        onRetentionChange,
+        aiTestTimeoutMs,
+      })
+    : null;
+  const authService = services?.authService || injectedAuthService;
+  registerServiceLifecycle(app, services);
   await registerCrossCutting(app, {
     authService,
     resolveSession,
@@ -155,14 +207,11 @@ export async function buildApp(options = {}) {
   const surfaceOptions = {
     staticRoot,
     getAuthService: createAuthServiceProvider(authService),
-    auditSink,
+    auditSink: createAuditSink(auditSink, services),
     cookieDomain,
+    services,
+    getFilingNumbers: services?.getFilingNumbers,
   };
-  await app.register(registerSurface, { ...surfaceOptions, mountPath: '/' });
-  await app.register(registerSurface, {
-    ...surfaceOptions,
-    mountPath: '/deck',
-    prefix: '/deck',
-  });
+  await registerMountedSurfaces(app, surfaceOptions);
   return app;
 }

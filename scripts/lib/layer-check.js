@@ -146,10 +146,24 @@ export const PRIVATE_DIRS = [
   { dir: 'src/composition/', owner: 'src/app.js' },
 ];
 
+// B3a：3.0 组合根/路由/域内公共文件需要引用可注入实现；
+// 逐条登记，禁止通配。保持 PRIVATE_DIRS 条目数与 owner 不变。
+export const PRIVATE_DIR_EXTRA_IMPORTERS = Object.freeze({
+  'src/composition/b3a-services.js': new Set([
+    'src/modules/auth/core/',
+    'src/modules/holidays/core/',
+    'src/modules/logs/queries/',
+    'src/modules/settings/core/',
+  ]),
+  'src/http/fastify/routes/settings-routes.js': new Set(['src/modules/audit-detail/core/']),
+  'src/modules/holidays/describe.js': new Set(['src/modules/holidays/core/']),
+});
+
 export function privateDirViolation(from, to) {
   for (const { dir, owner } of PRIVATE_DIRS) {
     if (!to.startsWith(dir)) continue;
     if (from === owner || from.startsWith(dir)) return null;
+    if (PRIVATE_DIR_EXTRA_IMPORTERS[from]?.has(dir)) return null;
     return { from, to, rule: `private ${dir}`, private: true };
   }
   return null;

@@ -132,7 +132,8 @@ test('setup 成功 201 + Cookie；重复 setup 409 already_initialized', async (
   assert.doesNotMatch(cookie.raw, /Secure/);
   assert.ok(!res.text.includes(cookie.value), '会话 token 不得出现在 JSON');
   sessionCookie = cookie.value;
-  assert.ok(auditEvents.some((event) => event.action === 'setup' && event.requestId));
+  // B3a 裁决：审计动作统一 auth.* 前缀，不再出现裸 setup。
+  assert.ok(auditEvents.some((event) => event.action === 'auth.setup' && event.requestId));
   const repeat = await send('/api/v1/auth/setup', {
     method: 'POST',
     headers: jsonBody(),

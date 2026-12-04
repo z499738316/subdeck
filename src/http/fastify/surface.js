@@ -5,6 +5,9 @@
 import { registerHealth } from './health.js';
 import { registerAuthRoutes } from './auth-routes.js';
 import { registerStatic } from './static.js';
+import { registerSettingsRoutes } from './routes/settings-routes.js';
+import { registerHolidayRoutes } from './routes/holiday-routes.js';
+import { registerLogsRoutes } from './routes/logs-routes.js';
 
 export async function registerSurface(app, options = {}) {
   registerHealth(app);
@@ -12,6 +15,18 @@ export async function registerSurface(app, options = {}) {
     getAuthService: options.getAuthService,
     auditSink: options.auditSink,
     cookieDomain: options.cookieDomain,
+    getFilingNumbers: options.getFilingNumbers,
   });
+  if (options.services) {
+    const routeContext = {
+      services: options.services,
+      getAuthService: options.getAuthService,
+      auditWriter: options.services.auditWriter,
+      cookieDomain: options.cookieDomain,
+    };
+    registerSettingsRoutes(app, routeContext);
+    registerHolidayRoutes(app, routeContext);
+    registerLogsRoutes(app, routeContext);
+  }
   registerStatic(app, { staticRoot: options.staticRoot, mountPath: options.mountPath });
 }

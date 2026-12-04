@@ -4,7 +4,6 @@
  * since 一律走 ? 绑定；模板插值只有 sql.js 的模块常量与 bucketExpression()
  * 用 clamp 过的整数拼出的分桶表达式。较长的 SQL 放在模块常量里，只为满足函数行数上限。
  */
-import { db } from '../../../db.js';
 import { AI_PROBE_EXCLUDED_CONDITION } from '../../../shared/access-log-stats.js';
 import {
   AI_BILLABLE_REQUEST_CONDITION,
@@ -154,11 +153,11 @@ const AI_CHANNELS_SQL = `WITH ai_rows AS (
          FROM flags
         GROUP BY channel_key, model`;
 
-export function queryAiTotals(since) {
+export function queryAiTotals(db, since) {
   return db.prepare(AI_TOTALS_SQL).get(since);
 }
 
-export function queryAiModels(since) {
+export function queryAiModels(db, since) {
   return db
     .prepare(
       `SELECT model,
@@ -186,7 +185,7 @@ export function queryAiModels(since) {
     }));
 }
 
-export function queryAiChannels(since) {
+export function queryAiChannels(db, since) {
   return db.prepare(AI_CHANNELS_SQL).all(since);
 }
 
@@ -252,7 +251,7 @@ const AI_AGGREGATES_SQL = `WITH ai_rows AS (
          FROM flags
         GROUP BY target_id, slug, target_name`;
 
-export function queryAiAggregateRows(since) {
+export function queryAiAggregateRows(db, since) {
   return db.prepare(AI_AGGREGATES_SQL).all(since);
 }
 
@@ -260,11 +259,11 @@ export function queryAiAggregateRows(since) {
  * 当前聚合目录（id / slug / name）。不过滤 kind / enabled / hidden：归一阶梯
  * 只做身份解析（06-decision 裁决），停用与隐藏聚合的流量仍要合并进各自行。
  */
-export function queryAggregates() {
+export function queryAggregates(db) {
   return db.prepare('SELECT id, slug, name FROM aggregates').all();
 }
 
-export function queryAiResources() {
+export function queryAiResources(db) {
   return db
     .prepare(
       `SELECT id, slug, name,
@@ -278,7 +277,7 @@ export function queryAiResources() {
     .all();
 }
 
-export function queryAiSeriesRows(bucketExpr, since) {
+export function queryAiSeriesRows(db, bucketExpr, since) {
   return db
     .prepare(
       `SELECT ${bucketExpr} AS bucket,

@@ -1,5 +1,4 @@
-// 设置解析 helper（S6-6b-1 自 src/settings.js 搬入）。
-import { getSetting } from '../../../db.js';
+// 设置解析 helper（S6-6b-1 自 src/settings.js 搬入；B3a 去掉 db 依赖，保持纯函数）。
 import {
   FILING_NUMBER_MAX_LENGTH,
   LOG_RETENTION_DAYS_MAX,
@@ -32,8 +31,8 @@ export function parseBoundedInt(raw, min, max) {
   return parsed;
 }
 
-export function readBooleanSetting(key, fallback) {
-  const value = String(getSetting(key, '') || '').trim();
+export function readBooleanSetting(raw, fallback) {
+  const value = String(raw ?? '').trim();
   if (value === '1' || value === 'true') return true;
   if (value === '0' || value === 'false') return false;
   return fallback;

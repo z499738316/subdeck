@@ -9,11 +9,7 @@ import {
   HOLIDAY_BACKUP_SOURCE,
   HOLIDAY_PRIMARY_HOSTS,
   HOLIDAY_PRIMARY_SOURCE,
-  holidayWindowYears,
-  listHolidayFetchStates,
-  readHolidayRemoteConfig,
-} from '../../holiday-fetch.js';
-import { buildHolidayCalendar, readHolidayOverrides } from './calendar.js';
+} from './constants.js';
 
 function yearRangeText(years) {
   if (!years.length) return '';
@@ -80,8 +76,8 @@ function yearFetchStatus(calendar, year, state, config) {
   return calendar.years.has(year) ? 'builtin' : 'weekday';
 }
 
-function collectDescribeYears(calendar, states, now) {
-  const windowYears = holidayWindowYears(now);
+function collectDescribeYears(deps, calendar, states, now) {
+  const windowYears = deps.holidayWindowYears(now);
   const builtinYears = BUILTIN_HOLIDAY_YEARS;
   const overrideYears = calendar.overrides ? Object.keys(calendar.overrides.years).map(Number) : [];
   const years = [
@@ -226,8 +222,8 @@ function nextRefreshAt(calendar, states, config, now, windowYears) {
   return nextCandidates.length ? new Date(Math.min(...nextCandidates)).toISOString() : '';
 }
 
-function describeRemoteBlock(calendar, states, config, now) {
-  const { windowYears, years } = collectDescribeYears(calendar, states, now);
+function describeRemoteBlock(deps, calendar, states, config, now) {
+  const { windowYears, years } = collectDescribeYears(deps, calendar, states, now);
   const yearRows = years.map((year) => describeYearRow(calendar, year, states, config, now));
   const sourceStates = describeSourceStates(states);
   const lastAttempt = describeLastAttempt(states);
@@ -272,33 +268,42 @@ function describeRemoteBlock(calendar, states, config, now) {
 }
 
 /** 设置页/管理接口使用的完整日历描述；不含任何密钥或响应原文。 */
-export function describeHolidayCalendar({ now = Date.now() } = {}) {
-  const stored = readHolidayOverrides();
-  const calendar = buildHolidayCalendar(now);
-  const overrideYears = stored.value
-    ? Object.keys(stored.value.years)
-        .map(Number)
-        .sort((a, b) => a - b)
-    : [];
-  const config = readHolidayRemoteConfig();
-  const states = listHolidayFetchStates();
-  return {
-    builtin: {
-      version: BUILTIN_HOLIDAY_VERSION,
-      source: BUILTIN_HOLIDAY_SOURCE,
-      years: BUILTIN_HOLIDAY_YEARS,
-      yearsText: yearRangeText(BUILTIN_HOLIDAY_YEARS),
-    },
-    overrides: stored.value
-      ? {
-          version: stored.value.version,
-          source: stored.value.source,
-          years: overrideYears,
-          yearsText: yearRangeText(overrideYears),
-        }
-      : null,
-    remote: describeRemoteBlock(calendar, states, config, now),
-    json: stored.raw,
-    warnings: calendar.warnings,
+export function createHolidayDescriber(deps) {
+  const {
+    readHolidayOverrides,
+    buildHolidayCalendar,
+    readHolidayRemoteConfig,
+    listHolidayFetchStates,
+  } = deps;
+
+  return function describeHolidayCalendar({ now = Date.now() } = {}) {
+    const stored = readHolidayOverrides();
+    const calendar = buildHolidayCalendar(now);
+    const overrideYears = stored.value
+      ? Object.keys(stored.value.years)
+          .map(Number)
+          .sort((a, b) => a - b)
+      : [];
+    const config = readHolidayRemoteConfig();
+    const states = listHolidayFetchStates();
+    return {
+      builtin: {
+        version: BUILTIN_HOLIDAY_VERSION,
+        source: BUILTIN_HOLIDAY_SOURCE,
+        years: BUILTIN_HOLIDAY_YEARS,
+        yearsText: yearRangeText(BUILTIN_HOLIDAY_YEARS),
+      },
+      overrides: stored.value
+        ? {
+            version: stored.value.version,
+            source: stored.value.source,
+            years: overrideYears,
+            yearsText: yearRangeText(overrideYears),
+          }
+        : null,
+      remote: describeRemoteBlock(deps, calendar, states, config, now),
+      json: stored.raw,
+      warnings: calendar.warnings,
+    };
   };
 }

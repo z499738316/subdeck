@@ -52,16 +52,25 @@ const SETTINGS_FIELDS = [
   ['bookSourceCheckAutoEnabled', '书源自动体检', 'bool'],
   ['bookSourceCheckIntervalHours', '书源体检间隔', 'number'],
   ['notificationDedupeMinutes', '通知去重分钟数', 'number'],
+  ['aiBudgetEnforcement', 'AI 预算执行', 'bool'],
   ['versionRetentionCount', '版本保留数量', 'number'],
   ['versionRetentionDays', '版本保留天数', 'number'],
 ];
 
 const SETTINGS_REQUEST_FIELDS = new Set([...SETTINGS_FIELDS.map(([field]) => field), 'aiApiKey']);
+/*
+ * 3.0 SettingsUpdate 使用与响应一致的短字段名（autoEnabled/…）；旧 HTTP 仍用
+ * check* 规范键与旧字段摘要。由 3.0 路由显式 opt-in，避免改变旧审计快照。
+ */
+const SETTINGS_REQUEST_FIELDS_B3A = new Set([
+  ...SETTINGS_REQUEST_FIELDS,
+  ...Object.values(SETTINGS_FIELD_ALIASES),
+]);
 
 function settingsUpdateAudit(
   beforeSettings,
   afterSettings,
-  { input = {}, beforeApiKey = '', afterApiKey = '' } = {},
+  { input = {}, beforeApiKey = '', afterApiKey = '', acceptShortFieldNames = false } = {},
 ) {
   const before = beforeSettings && typeof beforeSettings === 'object' ? beforeSettings : {};
   const after = afterSettings && typeof afterSettings === 'object' ? afterSettings : {};
@@ -90,8 +99,11 @@ function settingsUpdateAudit(
     pushSecret(changes, { field: 'aiApiKey', label: 'AI 密钥', change: aiKeyChange });
   }
 
+  const allowedFields = acceptShortFieldNames
+    ? SETTINGS_REQUEST_FIELDS_B3A
+    : SETTINGS_REQUEST_FIELDS;
   const fields = Object.keys(input && typeof input === 'object' ? input : {}).filter((key) =>
-    SETTINGS_REQUEST_FIELDS.has(key),
+    allowedFields.has(key),
   );
   return buildAuditDetail({
     changes,

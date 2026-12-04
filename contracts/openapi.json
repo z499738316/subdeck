@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Subdeck API (B1)",
+    "title": "Subdeck API (3.0)",
     "version": "3.0.0-alpha.1"
   },
   "paths": {
@@ -359,6 +359,1589 @@
           }
         }
       }
+    },
+    "/api/v1/settings": {
+      "get": {
+        "operationId": "settingsGet",
+        "summary": "读取系统设置与公开地址",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "settingsUpdate",
+        "summary": "更新系统设置（整单校验）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsUpdate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/secrets/ai-key/reveal": {
+      "post": {
+        "operationId": "settingsRevealAiKey",
+        "summary": "读取 AI Key 明文（审计 + no-store）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiKeyRevealResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyBody"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/password": {
+      "put": {
+        "operationId": "settingsUpdatePassword",
+        "summary": "修改管理员账号或密码",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordUpdateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordUpdateRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/ai/test": {
+      "post": {
+        "operationId": "settingsTestAi",
+        "summary": "测试已保存的 AI 连接",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiTestResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游服务错误（固定安全文案）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "上游服务超时（固定安全文案）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyBody"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/pricing/preview": {
+      "post": {
+        "operationId": "aiPricingPreview",
+        "summary": "计费表达式试算",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PricingPreviewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PricingPreviewRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/ai-holidays": {
+      "get": {
+        "operationId": "holidaysGet",
+        "summary": "读取节假日日历",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HolidayCalendarResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "holidaysSave",
+        "summary": "保存节假日覆盖",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HolidayCalendarResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HolidaySaveRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/ai-holidays/reset": {
+      "post": {
+        "operationId": "holidaysReset",
+        "summary": "重置节假日覆盖",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HolidayCalendarResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyBody"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/ai-holidays/refresh": {
+      "post": {
+        "operationId": "holidaysRefresh",
+        "summary": "手动刷新远程节假日",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HolidayRefreshResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HolidayRefreshRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/ai-holidays/source": {
+      "put": {
+        "operationId": "holidaysSource",
+        "summary": "更新节假日远程源配置",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HolidaySourceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HolidaySourceRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/ai-holidays/cache": {
+      "delete": {
+        "operationId": "holidaysClearCache",
+        "summary": "清空节假日远程缓存（幂等）",
+        "responses": {
+          "204": {
+            "description": "成功"
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/logs/access": {
+      "get": {
+        "operationId": "logsAccess",
+        "summary": "访问日志查询",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessLogsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["24h", "7d", "30d", "90d"]
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "subscription",
+                "rules",
+                "replacerule",
+                "tocrule",
+                "tvbox",
+                "booksource",
+                "raw",
+                "ai",
+                "family"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["all", "success", "error"]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120
+            }
+          },
+          {
+            "name": "stream",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "resourceId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          {
+            "name": "resourceSlug",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "channel",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/logs/audit": {
+      "get": {
+        "operationId": "logsAudit",
+        "summary": "操作日志查询",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditLogsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["7d", "30d", "90d", "all"]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/stats/traffic": {
+      "get": {
+        "operationId": "statsTraffic",
+        "summary": "流量统计",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrafficResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["24h", "7d", "30d"]
+            }
+          },
+          {
+            "name": "tzMinutes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": -1439,
+              "maximum": 1439
+            }
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -427,7 +2010,14 @@
         "properties": {
           "data": {
             "type": "object",
-            "required": ["initialized", "authenticated", "username", "version"],
+            "required": [
+              "initialized",
+              "authenticated",
+              "username",
+              "version",
+              "icpNumber",
+              "policeNumber"
+            ],
             "additionalProperties": false,
             "properties": {
               "initialized": {
@@ -440,6 +2030,12 @@
                 "type": ["string", "null"]
               },
               "version": {
+                "type": "string"
+              },
+              "icpNumber": {
+                "type": "string"
+              },
+              "policeNumber": {
                 "type": "string"
               }
             }
@@ -477,6 +2073,14 @@
                 "properties": {
                   "parameter": {
                     "type": "string"
+                  },
+                  "index": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "length": {
+                    "type": "integer",
+                    "minimum": 1
                   }
                 }
               }
@@ -496,6 +2100,3964 @@
             "type": "string"
           }
         }
+      },
+      "Pagination": {
+        "type": "object",
+        "required": ["page", "pageSize", "total", "totalPages", "hasMore"],
+        "additionalProperties": false,
+        "properties": {
+          "page": {
+            "type": "integer"
+          },
+          "pageSize": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "totalPages": {
+            "type": "integer"
+          },
+          "hasMore": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PublicBaseView": {
+        "type": "object",
+        "required": ["baseUrl", "urlSource", "publicUrlAvailable", "warning", "configuredInvalid"],
+        "additionalProperties": false,
+        "properties": {
+          "baseUrl": {
+            "type": "string"
+          },
+          "urlSource": {
+            "type": "string",
+            "enum": ["configured", "request", "relative"]
+          },
+          "publicUrlAvailable": {
+            "type": "boolean"
+          },
+          "warning": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["code", "message"],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            }
+          },
+          "configuredInvalid": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SettingsView": {
+        "type": "object",
+        "required": [
+          "aiBaseUrl",
+          "aiModel",
+          "aiApiKeySet",
+          "aiApiKeyMask",
+          "aiThinkingOverride",
+          "aiThinkingMode",
+          "aiThinkingMinMaxTokens",
+          "aiBudgetEnforcement",
+          "logRetentionDays",
+          "publicBaseUrl",
+          "icpNumber",
+          "policeNumber",
+          "autoEnabled",
+          "intervalHours",
+          "flowThreshold",
+          "expireDays",
+          "notificationDedupeMinutes",
+          "bookSourceCheckAutoEnabled",
+          "bookSourceCheckIntervalHours",
+          "versionRetentionCount",
+          "versionRetentionDays"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "aiBaseUrl": {
+            "type": "string"
+          },
+          "aiModel": {
+            "type": "string"
+          },
+          "aiApiKeySet": {
+            "type": "boolean"
+          },
+          "aiApiKeyMask": {
+            "type": "string"
+          },
+          "aiThinkingOverride": {
+            "type": "string",
+            "enum": ["none", "always", "never"]
+          },
+          "aiThinkingMode": {
+            "type": "string",
+            "enum": ["", "off", "passthrough"]
+          },
+          "aiThinkingMinMaxTokens": {
+            "type": "string"
+          },
+          "aiBudgetEnforcement": {
+            "type": "boolean"
+          },
+          "logRetentionDays": {
+            "type": "string"
+          },
+          "publicBaseUrl": {
+            "type": "string"
+          },
+          "icpNumber": {
+            "type": "string"
+          },
+          "policeNumber": {
+            "type": "string"
+          },
+          "autoEnabled": {
+            "type": "boolean"
+          },
+          "intervalHours": {
+            "type": "integer"
+          },
+          "flowThreshold": {
+            "type": "integer"
+          },
+          "expireDays": {
+            "type": "integer"
+          },
+          "notificationDedupeMinutes": {
+            "type": "integer"
+          },
+          "bookSourceCheckAutoEnabled": {
+            "type": "boolean"
+          },
+          "bookSourceCheckIntervalHours": {
+            "type": "integer"
+          },
+          "versionRetentionCount": {
+            "type": "integer"
+          },
+          "versionRetentionDays": {
+            "type": "integer"
+          }
+        }
+      },
+      "SettingsUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "aiBaseUrl": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "aiModel": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "publicBaseUrl": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "icpNumber": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "policeNumber": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "aiThinkingOverride": {
+            "type": "string",
+            "enum": ["none", "always", "never"]
+          },
+          "aiThinkingMode": {
+            "type": "string",
+            "enum": ["", "off", "passthrough"]
+          },
+          "aiThinkingMinMaxTokens": {
+            "type": "string",
+            "maxLength": 16,
+            "pattern": "^$|^\\d+$"
+          },
+          "logRetentionDays": {
+            "type": "string",
+            "maxLength": 3,
+            "pattern": "^$|^\\d+$"
+          },
+          "autoEnabled": {
+            "type": "boolean"
+          },
+          "intervalHours": {
+            "type": "integer",
+            "enum": [6, 12, 24]
+          },
+          "flowThreshold": {
+            "type": "integer",
+            "minimum": 50,
+            "maximum": 95
+          },
+          "expireDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30
+          },
+          "notificationDedupeMinutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
+          },
+          "bookSourceCheckAutoEnabled": {
+            "type": "boolean"
+          },
+          "aiBudgetEnforcement": {
+            "type": "boolean"
+          },
+          "bookSourceCheckIntervalHours": {
+            "type": "integer",
+            "enum": [24, 72, 168]
+          },
+          "aiApiKey": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "versionRetentionCount": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 200
+          },
+          "versionRetentionDays": {
+            "type": "integer",
+            "minimum": 30,
+            "maximum": 365
+          }
+        }
+      },
+      "SettingsResponse": {
+        "type": "object",
+        "required": ["data"],
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": ["settings", "publicBase"],
+            "additionalProperties": false,
+            "properties": {
+              "settings": {
+                "type": "object",
+                "required": [
+                  "aiBaseUrl",
+                  "aiModel",
+                  "aiApiKeySet",
+                  "aiApiKeyMask",
+                  "aiThinkingOverride",
+                  "aiThinkingMode",
+                  "aiThinkingMinMaxTokens",
+                  "aiBudgetEnforcement",
+                  "logRetentionDays",
+                  "publicBaseUrl",
+                  "icpNumber",
+                  "policeNumber",
+                  "autoEnabled",
+                  "intervalHours",
+                  "flowThreshold",
+                  "expireDays",
+                  "notificationDedupeMinutes",
+                  "bookSourceCheckAutoEnabled",
+                  "bookSourceCheckIntervalHours",
+                  "versionRetentionCount",
+                  "versionRetentionDays"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "aiBaseUrl": {
+                    "type": "string"
+                  },
+                  "aiModel": {
+                    "type": "string"
+                  },
+                  "aiApiKeySet": {
+                    "type": "boolean"
+                  },
+                  "aiApiKeyMask": {
+                    "type": "string"
+                  },
+                  "aiThinkingOverride": {
+                    "type": "string",
+                    "enum": ["none", "always", "never"]
+                  },
+                  "aiThinkingMode": {
+                    "type": "string",
+                    "enum": ["", "off", "passthrough"]
+                  },
+                  "aiThinkingMinMaxTokens": {
+                    "type": "string"
+                  },
+                  "aiBudgetEnforcement": {
+                    "type": "boolean"
+                  },
+                  "logRetentionDays": {
+                    "type": "string"
+                  },
+                  "publicBaseUrl": {
+                    "type": "string"
+                  },
+                  "icpNumber": {
+                    "type": "string"
+                  },
+                  "policeNumber": {
+                    "type": "string"
+                  },
+                  "autoEnabled": {
+                    "type": "boolean"
+                  },
+                  "intervalHours": {
+                    "type": "integer"
+                  },
+                  "flowThreshold": {
+                    "type": "integer"
+                  },
+                  "expireDays": {
+                    "type": "integer"
+                  },
+                  "notificationDedupeMinutes": {
+                    "type": "integer"
+                  },
+                  "bookSourceCheckAutoEnabled": {
+                    "type": "boolean"
+                  },
+                  "bookSourceCheckIntervalHours": {
+                    "type": "integer"
+                  },
+                  "versionRetentionCount": {
+                    "type": "integer"
+                  },
+                  "versionRetentionDays": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "publicBase": {
+                "type": "object",
+                "required": [
+                  "baseUrl",
+                  "urlSource",
+                  "publicUrlAvailable",
+                  "warning",
+                  "configuredInvalid"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "baseUrl": {
+                    "type": "string"
+                  },
+                  "urlSource": {
+                    "type": "string",
+                    "enum": ["configured", "request", "relative"]
+                  },
+                  "publicUrlAvailable": {
+                    "type": "boolean"
+                  },
+                  "warning": {
+                    "type": ["object", "null"],
+                    "additionalProperties": false,
+                    "required": ["code", "message"],
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "message": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "configuredInvalid": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "AiKeyRevealResponse": {
+        "type": "object",
+        "required": ["data"],
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": ["apiKey"],
+            "additionalProperties": false,
+            "properties": {
+              "apiKey": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "PasswordUpdateRequest": {
+        "type": "object",
+        "required": ["currentPassword"],
+        "additionalProperties": false,
+        "properties": {
+          "currentPassword": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "newPassword": {
+            "type": "string",
+            "minLength": 6,
+            "maxLength": 128
+          },
+          "username": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 32,
+            "pattern": "^\\S+$"
+          }
+        }
+      },
+      "PasswordUpdateResponse": {
+        "type": "object",
+        "required": ["data"],
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": ["username", "passwordChanged"],
+            "additionalProperties": false,
+            "properties": {
+              "username": {
+                "type": "string"
+              },
+              "passwordChanged": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "AiTestResponse": {
+        "type": "object",
+        "required": ["data"],
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": ["ok", "model", "latencyMs"],
+            "additionalProperties": false,
+            "properties": {
+              "ok": {
+                "const": true
+              },
+              "model": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "latencyMs": {
+                "type": "number",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      },
+      "PricingPreviewRequest": {
+        "type": "object",
+        "required": ["expression"],
+        "additionalProperties": false,
+        "properties": {
+          "expression": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "usage": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "input": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000000000
+              },
+              "output": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000000000
+              },
+              "cacheRead": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000000000
+              },
+              "cacheWrite": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000000000
+              },
+              "characters": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000000000
+              },
+              "images": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000000000
+              },
+              "requests": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000000000
+              },
+              "audioSeconds": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1000000000000
+              },
+              "videoSeconds": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1000000000000
+              },
+              "units": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1000000000000
+              },
+              "protocol": {
+                "type": "string",
+                "enum": ["anthropic", "openai"]
+              }
+            }
+          },
+          "time": {
+            "type": "string",
+            "maxLength": 64
+          }
+        }
+      },
+      "PricingPreviewResponse": {
+        "type": "object",
+        "required": ["data"],
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "cost",
+              "tier",
+              "holiday",
+              "workday",
+              "time",
+              "weekday",
+              "variables",
+              "warnings",
+              "usage"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "cost": {
+                "type": "number"
+              },
+              "tier": {
+                "type": "string"
+              },
+              "holiday": {
+                "type": "boolean"
+              },
+              "workday": {
+                "type": "boolean"
+              },
+              "time": {
+                "type": "string"
+              },
+              "weekday": {
+                "type": "number"
+              },
+              "variables": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "usage": {
+                "type": "object",
+                "required": [
+                  "input",
+                  "output",
+                  "cacheRead",
+                  "cacheWrite",
+                  "characters",
+                  "audioSeconds",
+                  "images",
+                  "videoSeconds",
+                  "units",
+                  "requests",
+                  "protocol",
+                  "billableInput"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "input": {
+                    "type": "integer"
+                  },
+                  "output": {
+                    "type": "integer"
+                  },
+                  "cacheRead": {
+                    "type": "integer"
+                  },
+                  "cacheWrite": {
+                    "type": "integer"
+                  },
+                  "characters": {
+                    "type": "integer"
+                  },
+                  "audioSeconds": {
+                    "type": "number"
+                  },
+                  "images": {
+                    "type": "integer"
+                  },
+                  "videoSeconds": {
+                    "type": "number"
+                  },
+                  "units": {
+                    "type": "number"
+                  },
+                  "requests": {
+                    "type": "integer"
+                  },
+                  "protocol": {
+                    "type": "string",
+                    "enum": ["anthropic", "openai"]
+                  },
+                  "billableInput": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "HolidayCalendar": {
+        "type": "object",
+        "required": ["builtin", "overrides", "remote", "json", "warnings"],
+        "additionalProperties": false,
+        "properties": {
+          "builtin": {
+            "type": "object",
+            "required": ["version", "source", "years", "yearsText"],
+            "additionalProperties": false,
+            "properties": {
+              "version": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "years": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "yearsText": {
+                "type": "string"
+              }
+            }
+          },
+          "overrides": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["version", "source", "years", "yearsText"],
+            "properties": {
+              "version": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "years": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "yearsText": {
+                "type": "string"
+              }
+            }
+          },
+          "remote": {
+            "type": "object",
+            "required": [
+              "enabled",
+              "refreshHours",
+              "lastManualRefreshAt",
+              "primary",
+              "backup",
+              "windowYears",
+              "years",
+              "effectiveYears",
+              "conflictYears",
+              "lastAttempt",
+              "lastError",
+              "nextRefreshAt",
+              "sourceStates"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "refreshHours": {
+                "type": "integer"
+              },
+              "lastManualRefreshAt": {
+                "type": "string"
+              },
+              "primary": {
+                "type": "object",
+                "required": ["source", "label", "description", "hosts"],
+                "additionalProperties": false,
+                "properties": {
+                  "source": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "hosts": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "backup": {
+                "type": "object",
+                "required": ["source", "label", "description", "hosts"],
+                "additionalProperties": false,
+                "properties": {
+                  "source": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "hosts": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "windowYears": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "years": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "year",
+                    "source",
+                    "sourceLabel",
+                    "status",
+                    "remoteStatus",
+                    "remoteSource",
+                    "remoteActive",
+                    "remoteCovered",
+                    "fetchedAt",
+                    "checkedAt",
+                    "holidays",
+                    "workdays",
+                    "entries",
+                    "payloadBytes",
+                    "lastError",
+                    "lastAttemptAt",
+                    "nextRetryAt",
+                    "warnings"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "year": {
+                      "type": "integer"
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "sourceLabel": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "remoteStatus": {
+                      "type": "string"
+                    },
+                    "remoteSource": {
+                      "type": "string"
+                    },
+                    "remoteActive": {
+                      "type": "boolean"
+                    },
+                    "remoteCovered": {
+                      "type": "boolean"
+                    },
+                    "fetchedAt": {
+                      "type": "string"
+                    },
+                    "checkedAt": {
+                      "type": "string"
+                    },
+                    "holidays": {
+                      "type": "integer"
+                    },
+                    "workdays": {
+                      "type": "integer"
+                    },
+                    "entries": {
+                      "type": "integer"
+                    },
+                    "payloadBytes": {
+                      "type": "integer"
+                    },
+                    "lastError": {
+                      "type": ["object", "null"],
+                      "additionalProperties": false,
+                      "required": ["code", "host", "httpStatus", "at", "source"],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "host": {
+                          "type": "string"
+                        },
+                        "httpStatus": {
+                          "type": "integer"
+                        },
+                        "at": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "lastAttemptAt": {
+                      "type": "string"
+                    },
+                    "nextRetryAt": {
+                      "type": "string"
+                    },
+                    "warnings": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              },
+              "effectiveYears": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "conflictYears": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "lastAttempt": {
+                "type": "string"
+              },
+              "lastError": {
+                "type": ["object", "null"],
+                "additionalProperties": false,
+                "required": ["code", "host", "httpStatus", "at", "source", "year"],
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "host": {
+                    "type": "string"
+                  },
+                  "httpStatus": {
+                    "type": "integer"
+                  },
+                  "at": {
+                    "type": "string"
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "year": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "nextRefreshAt": {
+                "type": "string"
+              },
+              "sourceStates": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "source",
+                    "label",
+                    "hosts",
+                    "lastAttempt",
+                    "lastSuccess",
+                    "lastError",
+                    "nextRetryAt",
+                    "consecutiveFailures"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "source": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "hosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "lastAttempt": {
+                      "type": "string"
+                    },
+                    "lastSuccess": {
+                      "type": "string"
+                    },
+                    "lastError": {
+                      "type": ["object", "null"],
+                      "additionalProperties": false,
+                      "required": ["code", "host", "httpStatus", "at", "year"],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "host": {
+                          "type": "string"
+                        },
+                        "httpStatus": {
+                          "type": "integer"
+                        },
+                        "at": {
+                          "type": "string"
+                        },
+                        "year": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "nextRetryAt": {
+                      "type": "string"
+                    },
+                    "consecutiveFailures": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "json": {
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "HolidayRemote": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "refreshHours",
+          "lastManualRefreshAt",
+          "primary",
+          "backup",
+          "windowYears",
+          "years",
+          "effectiveYears",
+          "conflictYears",
+          "lastAttempt",
+          "lastError",
+          "nextRefreshAt",
+          "sourceStates"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "refreshHours": {
+            "type": "integer"
+          },
+          "lastManualRefreshAt": {
+            "type": "string"
+          },
+          "primary": {
+            "type": "object",
+            "required": ["source", "label", "description", "hosts"],
+            "additionalProperties": false,
+            "properties": {
+              "source": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "hosts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "backup": {
+            "type": "object",
+            "required": ["source", "label", "description", "hosts"],
+            "additionalProperties": false,
+            "properties": {
+              "source": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "hosts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "windowYears": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "years": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "year",
+                "source",
+                "sourceLabel",
+                "status",
+                "remoteStatus",
+                "remoteSource",
+                "remoteActive",
+                "remoteCovered",
+                "fetchedAt",
+                "checkedAt",
+                "holidays",
+                "workdays",
+                "entries",
+                "payloadBytes",
+                "lastError",
+                "lastAttemptAt",
+                "nextRetryAt",
+                "warnings"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "year": {
+                  "type": "integer"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "sourceLabel": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "remoteStatus": {
+                  "type": "string"
+                },
+                "remoteSource": {
+                  "type": "string"
+                },
+                "remoteActive": {
+                  "type": "boolean"
+                },
+                "remoteCovered": {
+                  "type": "boolean"
+                },
+                "fetchedAt": {
+                  "type": "string"
+                },
+                "checkedAt": {
+                  "type": "string"
+                },
+                "holidays": {
+                  "type": "integer"
+                },
+                "workdays": {
+                  "type": "integer"
+                },
+                "entries": {
+                  "type": "integer"
+                },
+                "payloadBytes": {
+                  "type": "integer"
+                },
+                "lastError": {
+                  "type": ["object", "null"],
+                  "additionalProperties": false,
+                  "required": ["code", "host", "httpStatus", "at", "source"],
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "host": {
+                      "type": "string"
+                    },
+                    "httpStatus": {
+                      "type": "integer"
+                    },
+                    "at": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "lastAttemptAt": {
+                  "type": "string"
+                },
+                "nextRetryAt": {
+                  "type": "string"
+                },
+                "warnings": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "effectiveYears": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "conflictYears": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "lastAttempt": {
+            "type": "string"
+          },
+          "lastError": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["code", "host", "httpStatus", "at", "source", "year"],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "host": {
+                "type": "string"
+              },
+              "httpStatus": {
+                "type": "integer"
+              },
+              "at": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "year": {
+                "type": "integer"
+              }
+            }
+          },
+          "nextRefreshAt": {
+            "type": "string"
+          },
+          "sourceStates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "source",
+                "label",
+                "hosts",
+                "lastAttempt",
+                "lastSuccess",
+                "lastError",
+                "nextRetryAt",
+                "consecutiveFailures"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "source": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "hosts": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "lastAttempt": {
+                  "type": "string"
+                },
+                "lastSuccess": {
+                  "type": "string"
+                },
+                "lastError": {
+                  "type": ["object", "null"],
+                  "additionalProperties": false,
+                  "required": ["code", "host", "httpStatus", "at", "year"],
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "host": {
+                      "type": "string"
+                    },
+                    "httpStatus": {
+                      "type": "integer"
+                    },
+                    "at": {
+                      "type": "string"
+                    },
+                    "year": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "nextRetryAt": {
+                  "type": "string"
+                },
+                "consecutiveFailures": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
+      },
+      "HolidayCalendarResponse": {
+        "type": "object",
+        "required": ["data"],
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": ["builtin", "overrides", "remote", "json", "warnings"],
+            "additionalProperties": false,
+            "properties": {
+              "builtin": {
+                "type": "object",
+                "required": ["version", "source", "years", "yearsText"],
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "years": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "yearsText": {
+                    "type": "string"
+                  }
+                }
+              },
+              "overrides": {
+                "type": ["object", "null"],
+                "additionalProperties": false,
+                "required": ["version", "source", "years", "yearsText"],
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "years": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "yearsText": {
+                    "type": "string"
+                  }
+                }
+              },
+              "remote": {
+                "type": "object",
+                "required": [
+                  "enabled",
+                  "refreshHours",
+                  "lastManualRefreshAt",
+                  "primary",
+                  "backup",
+                  "windowYears",
+                  "years",
+                  "effectiveYears",
+                  "conflictYears",
+                  "lastAttempt",
+                  "lastError",
+                  "nextRefreshAt",
+                  "sourceStates"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "refreshHours": {
+                    "type": "integer"
+                  },
+                  "lastManualRefreshAt": {
+                    "type": "string"
+                  },
+                  "primary": {
+                    "type": "object",
+                    "required": ["source", "label", "description", "hosts"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "source": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "hosts": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "backup": {
+                    "type": "object",
+                    "required": ["source", "label", "description", "hosts"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "source": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "hosts": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "windowYears": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "years": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "year",
+                        "source",
+                        "sourceLabel",
+                        "status",
+                        "remoteStatus",
+                        "remoteSource",
+                        "remoteActive",
+                        "remoteCovered",
+                        "fetchedAt",
+                        "checkedAt",
+                        "holidays",
+                        "workdays",
+                        "entries",
+                        "payloadBytes",
+                        "lastError",
+                        "lastAttemptAt",
+                        "nextRetryAt",
+                        "warnings"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "year": {
+                          "type": "integer"
+                        },
+                        "source": {
+                          "type": "string"
+                        },
+                        "sourceLabel": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "remoteStatus": {
+                          "type": "string"
+                        },
+                        "remoteSource": {
+                          "type": "string"
+                        },
+                        "remoteActive": {
+                          "type": "boolean"
+                        },
+                        "remoteCovered": {
+                          "type": "boolean"
+                        },
+                        "fetchedAt": {
+                          "type": "string"
+                        },
+                        "checkedAt": {
+                          "type": "string"
+                        },
+                        "holidays": {
+                          "type": "integer"
+                        },
+                        "workdays": {
+                          "type": "integer"
+                        },
+                        "entries": {
+                          "type": "integer"
+                        },
+                        "payloadBytes": {
+                          "type": "integer"
+                        },
+                        "lastError": {
+                          "type": ["object", "null"],
+                          "additionalProperties": false,
+                          "required": ["code", "host", "httpStatus", "at", "source"],
+                          "properties": {
+                            "code": {
+                              "type": "string"
+                            },
+                            "host": {
+                              "type": "string"
+                            },
+                            "httpStatus": {
+                              "type": "integer"
+                            },
+                            "at": {
+                              "type": "string"
+                            },
+                            "source": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "lastAttemptAt": {
+                          "type": "string"
+                        },
+                        "nextRetryAt": {
+                          "type": "string"
+                        },
+                        "warnings": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "effectiveYears": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "conflictYears": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "lastAttempt": {
+                    "type": "string"
+                  },
+                  "lastError": {
+                    "type": ["object", "null"],
+                    "additionalProperties": false,
+                    "required": ["code", "host", "httpStatus", "at", "source", "year"],
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "host": {
+                        "type": "string"
+                      },
+                      "httpStatus": {
+                        "type": "integer"
+                      },
+                      "at": {
+                        "type": "string"
+                      },
+                      "source": {
+                        "type": "string"
+                      },
+                      "year": {
+                        "type": "integer"
+                      }
+                    }
+                  },
+                  "nextRefreshAt": {
+                    "type": "string"
+                  },
+                  "sourceStates": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "source",
+                        "label",
+                        "hosts",
+                        "lastAttempt",
+                        "lastSuccess",
+                        "lastError",
+                        "nextRetryAt",
+                        "consecutiveFailures"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "source": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "hosts": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "lastAttempt": {
+                          "type": "string"
+                        },
+                        "lastSuccess": {
+                          "type": "string"
+                        },
+                        "lastError": {
+                          "type": ["object", "null"],
+                          "additionalProperties": false,
+                          "required": ["code", "host", "httpStatus", "at", "year"],
+                          "properties": {
+                            "code": {
+                              "type": "string"
+                            },
+                            "host": {
+                              "type": "string"
+                            },
+                            "httpStatus": {
+                              "type": "integer"
+                            },
+                            "at": {
+                              "type": "string"
+                            },
+                            "year": {
+                              "type": "integer"
+                            }
+                          }
+                        },
+                        "nextRetryAt": {
+                          "type": "string"
+                        },
+                        "consecutiveFailures": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "json": {
+                "type": "string"
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "HolidaySaveRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "json": {}
+        }
+      },
+      "HolidayRefreshRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "year": {}
+        }
+      },
+      "HolidayRefreshResponse": {
+        "type": "object",
+        "required": ["data"],
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": ["years", "results", "conflictYears", "remote"],
+            "additionalProperties": false,
+            "properties": {
+              "years": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "results": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "year",
+                    "status",
+                    "source",
+                    "code",
+                    "host",
+                    "httpStatus",
+                    "durationMs",
+                    "bytes",
+                    "entries",
+                    "primaryError"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "year": {
+                      "type": "integer"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "host": {
+                      "type": "string"
+                    },
+                    "httpStatus": {
+                      "type": "integer"
+                    },
+                    "durationMs": {
+                      "type": "integer"
+                    },
+                    "bytes": {
+                      "type": "integer"
+                    },
+                    "entries": {
+                      "type": "integer"
+                    },
+                    "primaryError": {
+                      "type": ["object", "null"],
+                      "additionalProperties": false,
+                      "required": ["code", "host", "httpStatus"],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "host": {
+                          "type": "string"
+                        },
+                        "httpStatus": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "conflictYears": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "remote": {
+                "type": "object",
+                "required": [
+                  "enabled",
+                  "refreshHours",
+                  "lastManualRefreshAt",
+                  "primary",
+                  "backup",
+                  "windowYears",
+                  "years",
+                  "effectiveYears",
+                  "conflictYears",
+                  "lastAttempt",
+                  "lastError",
+                  "nextRefreshAt",
+                  "sourceStates"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "refreshHours": {
+                    "type": "integer"
+                  },
+                  "lastManualRefreshAt": {
+                    "type": "string"
+                  },
+                  "primary": {
+                    "type": "object",
+                    "required": ["source", "label", "description", "hosts"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "source": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "hosts": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "backup": {
+                    "type": "object",
+                    "required": ["source", "label", "description", "hosts"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "source": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "hosts": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "windowYears": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "years": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "year",
+                        "source",
+                        "sourceLabel",
+                        "status",
+                        "remoteStatus",
+                        "remoteSource",
+                        "remoteActive",
+                        "remoteCovered",
+                        "fetchedAt",
+                        "checkedAt",
+                        "holidays",
+                        "workdays",
+                        "entries",
+                        "payloadBytes",
+                        "lastError",
+                        "lastAttemptAt",
+                        "nextRetryAt",
+                        "warnings"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "year": {
+                          "type": "integer"
+                        },
+                        "source": {
+                          "type": "string"
+                        },
+                        "sourceLabel": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "remoteStatus": {
+                          "type": "string"
+                        },
+                        "remoteSource": {
+                          "type": "string"
+                        },
+                        "remoteActive": {
+                          "type": "boolean"
+                        },
+                        "remoteCovered": {
+                          "type": "boolean"
+                        },
+                        "fetchedAt": {
+                          "type": "string"
+                        },
+                        "checkedAt": {
+                          "type": "string"
+                        },
+                        "holidays": {
+                          "type": "integer"
+                        },
+                        "workdays": {
+                          "type": "integer"
+                        },
+                        "entries": {
+                          "type": "integer"
+                        },
+                        "payloadBytes": {
+                          "type": "integer"
+                        },
+                        "lastError": {
+                          "type": ["object", "null"],
+                          "additionalProperties": false,
+                          "required": ["code", "host", "httpStatus", "at", "source"],
+                          "properties": {
+                            "code": {
+                              "type": "string"
+                            },
+                            "host": {
+                              "type": "string"
+                            },
+                            "httpStatus": {
+                              "type": "integer"
+                            },
+                            "at": {
+                              "type": "string"
+                            },
+                            "source": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "lastAttemptAt": {
+                          "type": "string"
+                        },
+                        "nextRetryAt": {
+                          "type": "string"
+                        },
+                        "warnings": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "effectiveYears": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "conflictYears": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "lastAttempt": {
+                    "type": "string"
+                  },
+                  "lastError": {
+                    "type": ["object", "null"],
+                    "additionalProperties": false,
+                    "required": ["code", "host", "httpStatus", "at", "source", "year"],
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "host": {
+                        "type": "string"
+                      },
+                      "httpStatus": {
+                        "type": "integer"
+                      },
+                      "at": {
+                        "type": "string"
+                      },
+                      "source": {
+                        "type": "string"
+                      },
+                      "year": {
+                        "type": "integer"
+                      }
+                    }
+                  },
+                  "nextRefreshAt": {
+                    "type": "string"
+                  },
+                  "sourceStates": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "source",
+                        "label",
+                        "hosts",
+                        "lastAttempt",
+                        "lastSuccess",
+                        "lastError",
+                        "nextRetryAt",
+                        "consecutiveFailures"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "source": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "hosts": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "lastAttempt": {
+                          "type": "string"
+                        },
+                        "lastSuccess": {
+                          "type": "string"
+                        },
+                        "lastError": {
+                          "type": ["object", "null"],
+                          "additionalProperties": false,
+                          "required": ["code", "host", "httpStatus", "at", "year"],
+                          "properties": {
+                            "code": {
+                              "type": "string"
+                            },
+                            "host": {
+                              "type": "string"
+                            },
+                            "httpStatus": {
+                              "type": "integer"
+                            },
+                            "at": {
+                              "type": "string"
+                            },
+                            "year": {
+                              "type": "integer"
+                            }
+                          }
+                        },
+                        "nextRetryAt": {
+                          "type": "string"
+                        },
+                        "consecutiveFailures": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "HolidaySourceRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {},
+          "refreshHours": {}
+        }
+      },
+      "HolidaySourceResponse": {
+        "type": "object",
+        "required": ["data"],
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": ["remote"],
+            "additionalProperties": false,
+            "properties": {
+              "remote": {
+                "type": "object",
+                "required": [
+                  "enabled",
+                  "refreshHours",
+                  "lastManualRefreshAt",
+                  "primary",
+                  "backup",
+                  "windowYears",
+                  "years",
+                  "effectiveYears",
+                  "conflictYears",
+                  "lastAttempt",
+                  "lastError",
+                  "nextRefreshAt",
+                  "sourceStates"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "refreshHours": {
+                    "type": "integer"
+                  },
+                  "lastManualRefreshAt": {
+                    "type": "string"
+                  },
+                  "primary": {
+                    "type": "object",
+                    "required": ["source", "label", "description", "hosts"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "source": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "hosts": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "backup": {
+                    "type": "object",
+                    "required": ["source", "label", "description", "hosts"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "source": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "hosts": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "windowYears": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "years": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "year",
+                        "source",
+                        "sourceLabel",
+                        "status",
+                        "remoteStatus",
+                        "remoteSource",
+                        "remoteActive",
+                        "remoteCovered",
+                        "fetchedAt",
+                        "checkedAt",
+                        "holidays",
+                        "workdays",
+                        "entries",
+                        "payloadBytes",
+                        "lastError",
+                        "lastAttemptAt",
+                        "nextRetryAt",
+                        "warnings"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "year": {
+                          "type": "integer"
+                        },
+                        "source": {
+                          "type": "string"
+                        },
+                        "sourceLabel": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "remoteStatus": {
+                          "type": "string"
+                        },
+                        "remoteSource": {
+                          "type": "string"
+                        },
+                        "remoteActive": {
+                          "type": "boolean"
+                        },
+                        "remoteCovered": {
+                          "type": "boolean"
+                        },
+                        "fetchedAt": {
+                          "type": "string"
+                        },
+                        "checkedAt": {
+                          "type": "string"
+                        },
+                        "holidays": {
+                          "type": "integer"
+                        },
+                        "workdays": {
+                          "type": "integer"
+                        },
+                        "entries": {
+                          "type": "integer"
+                        },
+                        "payloadBytes": {
+                          "type": "integer"
+                        },
+                        "lastError": {
+                          "type": ["object", "null"],
+                          "additionalProperties": false,
+                          "required": ["code", "host", "httpStatus", "at", "source"],
+                          "properties": {
+                            "code": {
+                              "type": "string"
+                            },
+                            "host": {
+                              "type": "string"
+                            },
+                            "httpStatus": {
+                              "type": "integer"
+                            },
+                            "at": {
+                              "type": "string"
+                            },
+                            "source": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "lastAttemptAt": {
+                          "type": "string"
+                        },
+                        "nextRetryAt": {
+                          "type": "string"
+                        },
+                        "warnings": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "effectiveYears": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "conflictYears": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "lastAttempt": {
+                    "type": "string"
+                  },
+                  "lastError": {
+                    "type": ["object", "null"],
+                    "additionalProperties": false,
+                    "required": ["code", "host", "httpStatus", "at", "source", "year"],
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "host": {
+                        "type": "string"
+                      },
+                      "httpStatus": {
+                        "type": "integer"
+                      },
+                      "at": {
+                        "type": "string"
+                      },
+                      "source": {
+                        "type": "string"
+                      },
+                      "year": {
+                        "type": "integer"
+                      }
+                    }
+                  },
+                  "nextRefreshAt": {
+                    "type": "string"
+                  },
+                  "sourceStates": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "source",
+                        "label",
+                        "hosts",
+                        "lastAttempt",
+                        "lastSuccess",
+                        "lastError",
+                        "nextRetryAt",
+                        "consecutiveFailures"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "source": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "hosts": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "lastAttempt": {
+                          "type": "string"
+                        },
+                        "lastSuccess": {
+                          "type": "string"
+                        },
+                        "lastError": {
+                          "type": ["object", "null"],
+                          "additionalProperties": false,
+                          "required": ["code", "host", "httpStatus", "at", "year"],
+                          "properties": {
+                            "code": {
+                              "type": "string"
+                            },
+                            "host": {
+                              "type": "string"
+                            },
+                            "httpStatus": {
+                              "type": "integer"
+                            },
+                            "at": {
+                              "type": "string"
+                            },
+                            "year": {
+                              "type": "integer"
+                            }
+                          }
+                        },
+                        "nextRetryAt": {
+                          "type": "string"
+                        },
+                        "consecutiveFailures": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "AccessLogQuery": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "range": {
+            "type": "string",
+            "enum": ["24h", "7d", "30d", "90d"]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "subscription",
+              "rules",
+              "replacerule",
+              "tocrule",
+              "tvbox",
+              "booksource",
+              "raw",
+              "ai",
+              "family"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": ["all", "success", "error"]
+          },
+          "q": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "stream": {
+            "type": "boolean"
+          },
+          "resourceId": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "resourceSlug": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "channel": {
+            "type": "string",
+            "maxLength": 200
+          }
+        }
+      },
+      "AuditLogQuery": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "range": {
+            "type": "string",
+            "enum": ["7d", "30d", "90d", "all"]
+          },
+          "q": {
+            "type": "string",
+            "maxLength": 100
+          }
+        }
+      },
+      "TrafficQuery": {
+        "type": "object",
+        "properties": {
+          "range": {
+            "type": "string",
+            "enum": ["24h", "7d", "30d"]
+          },
+          "tzMinutes": {
+            "type": "integer",
+            "minimum": -1439,
+            "maximum": 1439
+          }
+        }
+      },
+      "AccessLogsResponse": {
+        "type": "object",
+        "required": ["data", "pagination"],
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "createdAt",
+                "kind",
+                "targetType",
+                "targetId",
+                "targetName",
+                "slug",
+                "variant",
+                "method",
+                "path",
+                "status",
+                "bytes",
+                "durationMs",
+                "ip",
+                "userAgent",
+                "model",
+                "upstreamModel",
+                "inputTokens",
+                "outputTokens",
+                "isStream",
+                "firstByteMs",
+                "channelName",
+                "requestId",
+                "detail"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "targetType": {
+                  "type": "string"
+                },
+                "targetId": {
+                  "type": ["integer", "null"]
+                },
+                "targetName": {
+                  "type": "string"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "variant": {
+                  "type": "string"
+                },
+                "method": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "integer"
+                },
+                "bytes": {
+                  "type": "integer"
+                },
+                "durationMs": {
+                  "type": "integer"
+                },
+                "ip": {
+                  "type": "string"
+                },
+                "userAgent": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "upstreamModel": {
+                  "type": "string"
+                },
+                "inputTokens": {
+                  "type": "integer"
+                },
+                "outputTokens": {
+                  "type": "integer"
+                },
+                "isStream": {
+                  "type": "boolean"
+                },
+                "firstByteMs": {
+                  "type": "integer"
+                },
+                "channelName": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": ["object", "null"],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "pagination": {
+            "type": "object",
+            "required": ["page", "pageSize", "total", "totalPages", "hasMore"],
+            "additionalProperties": false,
+            "properties": {
+              "page": {
+                "type": "integer"
+              },
+              "pageSize": {
+                "type": "integer"
+              },
+              "total": {
+                "type": "integer"
+              },
+              "totalPages": {
+                "type": "integer"
+              },
+              "hasMore": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "AuditLogsResponse": {
+        "type": "object",
+        "required": ["data", "pagination"],
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "createdAt",
+                "action",
+                "targetType",
+                "targetId",
+                "targetName",
+                "detail",
+                "username",
+                "ip",
+                "userAgent",
+                "requestId"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "action": {
+                  "type": "string"
+                },
+                "targetType": {
+                  "type": "string"
+                },
+                "targetId": {
+                  "type": ["integer", "null"]
+                },
+                "targetName": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": ["object", "null"],
+                  "additionalProperties": true
+                },
+                "username": {
+                  "type": "string"
+                },
+                "ip": {
+                  "type": "string"
+                },
+                "userAgent": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "pagination": {
+            "type": "object",
+            "required": ["page", "pageSize", "total", "totalPages", "hasMore"],
+            "additionalProperties": false,
+            "properties": {
+              "page": {
+                "type": "integer"
+              },
+              "pageSize": {
+                "type": "integer"
+              },
+              "total": {
+                "type": "integer"
+              },
+              "totalPages": {
+                "type": "integer"
+              },
+              "hasMore": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "TrafficStats": {
+        "type": "object",
+        "required": ["range", "since", "totals", "series", "kinds", "targets", "variants", "ai"],
+        "additionalProperties": false,
+        "properties": {
+          "range": {
+            "type": "string"
+          },
+          "since": {
+            "type": "string"
+          },
+          "totals": {
+            "type": "object",
+            "required": ["requests", "bytes", "errors", "targets", "aiRequests"],
+            "additionalProperties": false,
+            "properties": {
+              "requests": {
+                "type": "integer"
+              },
+              "bytes": {
+                "type": "integer"
+              },
+              "errors": {
+                "type": "integer"
+              },
+              "targets": {
+                "type": "integer"
+              },
+              "aiRequests": {
+                "type": "integer"
+              }
+            }
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["bucket", "label", "requests", "bytes", "errors"],
+              "additionalProperties": false,
+              "properties": {
+                "bucket": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "requests": {
+                  "type": "integer"
+                },
+                "bytes": {
+                  "type": "integer"
+                },
+                "errors": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["kind", "requests", "bytes", "errors"],
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "requests": {
+                  "type": "integer"
+                },
+                "bytes": {
+                  "type": "integer"
+                },
+                "errors": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "targetType",
+                "targetId",
+                "targetName",
+                "slug",
+                "requests",
+                "bytes",
+                "errors",
+                "lastAt"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "targetType": {
+                  "type": "string"
+                },
+                "targetId": {
+                  "type": ["integer", "null"]
+                },
+                "targetName": {
+                  "type": "string"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "requests": {
+                  "type": "integer"
+                },
+                "bytes": {
+                  "type": "integer"
+                },
+                "errors": {
+                  "type": "integer"
+                },
+                "lastAt": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "variants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["kind", "variant", "requests", "bytes"],
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "variant": {
+                  "type": "string"
+                },
+                "requests": {
+                  "type": "integer"
+                },
+                "bytes": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "ai": {
+            "type": "object",
+            "required": [
+              "requests",
+              "billableRequests",
+              "countRequests",
+              "errors",
+              "tokens",
+              "streamRequests",
+              "streamRatio",
+              "units",
+              "avgFirstByteMs",
+              "models",
+              "channels",
+              "aggregates",
+              "unattributedAggregateRequests",
+              "accessChannels",
+              "unattributedRequests",
+              "costStatus",
+              "estimatedCost",
+              "costPartial",
+              "holidayData",
+              "series"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "requests": {
+                "type": "integer"
+              },
+              "billableRequests": {
+                "type": "integer"
+              },
+              "countRequests": {
+                "type": "integer"
+              },
+              "errors": {
+                "type": "integer"
+              },
+              "tokens": {
+                "type": "object",
+                "required": [
+                  "input",
+                  "billableInput",
+                  "output",
+                  "cacheRead",
+                  "cacheWrite",
+                  "total"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "input": {
+                    "type": "integer"
+                  },
+                  "billableInput": {
+                    "type": "integer"
+                  },
+                  "output": {
+                    "type": "integer"
+                  },
+                  "cacheRead": {
+                    "type": "integer"
+                  },
+                  "cacheWrite": {
+                    "type": "integer"
+                  },
+                  "total": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "streamRequests": {
+                "type": "integer"
+              },
+              "streamRatio": {
+                "type": "number"
+              },
+              "units": {
+                "type": "object",
+                "required": [
+                  "characters",
+                  "audioSeconds",
+                  "images",
+                  "videoSeconds",
+                  "requests",
+                  "estimatedRequests",
+                  "costUnknownRequests"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "characters": {
+                    "type": "integer"
+                  },
+                  "audioSeconds": {
+                    "type": "number"
+                  },
+                  "images": {
+                    "type": "integer"
+                  },
+                  "videoSeconds": {
+                    "type": "number"
+                  },
+                  "requests": {
+                    "type": "integer"
+                  },
+                  "estimatedRequests": {
+                    "type": "integer"
+                  },
+                  "costUnknownRequests": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "avgFirstByteMs": {
+                "type": "integer"
+              },
+              "models": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "model",
+                    "requests",
+                    "inputTokens",
+                    "outputTokens",
+                    "errors",
+                    "avgFirstByteMs",
+                    "streamRequests"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "model": {
+                      "type": "string"
+                    },
+                    "requests": {
+                      "type": "integer"
+                    },
+                    "inputTokens": {
+                      "type": "integer"
+                    },
+                    "outputTokens": {
+                      "type": "integer"
+                    },
+                    "errors": {
+                      "type": "integer"
+                    },
+                    "avgFirstByteMs": {
+                      "type": "integer"
+                    },
+                    "streamRequests": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              },
+              "channels": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "channelKey",
+                    "channel",
+                    "model",
+                    "modelType",
+                    "requests",
+                    "billableRequests",
+                    "units",
+                    "estimatedRequests",
+                    "costUnknownRequests",
+                    "inputTokens",
+                    "billableInputTokens",
+                    "outputTokens",
+                    "cacheReadTokens",
+                    "cacheWriteTokens",
+                    "errors",
+                    "avgFirstByteMs",
+                    "streamRequests",
+                    "pricingConfigured",
+                    "billingConfigured",
+                    "billingMode",
+                    "costStatus",
+                    "estimatedCost",
+                    "costEvaluatedRequests",
+                    "costTotalRequests",
+                    "expressionErrorRequests",
+                    "costPartial",
+                    "costMessage"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "channelKey": {
+                      "type": "string"
+                    },
+                    "channel": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "modelType": {
+                      "type": "string"
+                    },
+                    "requests": {
+                      "type": "integer"
+                    },
+                    "billableRequests": {
+                      "type": "integer"
+                    },
+                    "units": {
+                      "type": "object",
+                      "required": [
+                        "characters",
+                        "audioSeconds",
+                        "images",
+                        "videoSeconds",
+                        "requests",
+                        "estimatedRequests",
+                        "costUnknownRequests"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "characters": {
+                          "type": "integer"
+                        },
+                        "audioSeconds": {
+                          "type": "number"
+                        },
+                        "images": {
+                          "type": "integer"
+                        },
+                        "videoSeconds": {
+                          "type": "number"
+                        },
+                        "requests": {
+                          "type": "integer"
+                        },
+                        "estimatedRequests": {
+                          "type": "integer"
+                        },
+                        "costUnknownRequests": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "estimatedRequests": {
+                      "type": "integer"
+                    },
+                    "costUnknownRequests": {
+                      "type": "integer"
+                    },
+                    "inputTokens": {
+                      "type": "integer"
+                    },
+                    "billableInputTokens": {
+                      "type": "integer"
+                    },
+                    "outputTokens": {
+                      "type": "integer"
+                    },
+                    "cacheReadTokens": {
+                      "type": "integer"
+                    },
+                    "cacheWriteTokens": {
+                      "type": "integer"
+                    },
+                    "errors": {
+                      "type": "integer"
+                    },
+                    "avgFirstByteMs": {
+                      "type": "integer"
+                    },
+                    "streamRequests": {
+                      "type": "integer"
+                    },
+                    "pricingConfigured": {
+                      "type": "boolean"
+                    },
+                    "billingConfigured": {
+                      "type": "boolean"
+                    },
+                    "billingMode": {
+                      "type": "string"
+                    },
+                    "costStatus": {
+                      "type": "string"
+                    },
+                    "estimatedCost": {
+                      "type": ["number", "null"]
+                    },
+                    "costEvaluatedRequests": {
+                      "type": "integer"
+                    },
+                    "costTotalRequests": {
+                      "type": "integer"
+                    },
+                    "expressionErrorRequests": {
+                      "type": "integer"
+                    },
+                    "costPartial": {
+                      "type": "boolean"
+                    },
+                    "costMessage": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "aggregates": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "aggregateKey",
+                    "aggregate",
+                    "aggregateId",
+                    "requests",
+                    "errors",
+                    "totalTokens",
+                    "estimatedCost",
+                    "costStatus",
+                    "costPartial",
+                    "costEvaluatedRequests",
+                    "costUnknownRequests",
+                    "lastAt"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "aggregateKey": {
+                      "type": "string"
+                    },
+                    "aggregate": {
+                      "type": "string"
+                    },
+                    "aggregateId": {
+                      "type": ["integer", "null"]
+                    },
+                    "requests": {
+                      "type": "integer"
+                    },
+                    "errors": {
+                      "type": "integer"
+                    },
+                    "totalTokens": {
+                      "type": "integer"
+                    },
+                    "estimatedCost": {
+                      "type": ["number", "null"]
+                    },
+                    "costStatus": {
+                      "type": "string"
+                    },
+                    "costPartial": {
+                      "type": "boolean"
+                    },
+                    "costEvaluatedRequests": {
+                      "type": "integer"
+                    },
+                    "costUnknownRequests": {
+                      "type": "integer"
+                    },
+                    "lastAt": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "unattributedAggregateRequests": {
+                "type": "integer"
+              },
+              "accessChannels": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["channelKey", "channel", "model", "requests"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "channelKey": {
+                      "type": "string"
+                    },
+                    "channel": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "requests": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              },
+              "unattributedRequests": {
+                "type": "integer"
+              },
+              "costStatus": {
+                "type": "string"
+              },
+              "estimatedCost": {
+                "type": ["number", "null"]
+              },
+              "costPartial": {
+                "type": "boolean"
+              },
+              "holidayData": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["year", "source", "sourceLabel", "status"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "year": {
+                      "type": "integer"
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "sourceLabel": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "series": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "bucket",
+                    "label",
+                    "input",
+                    "rawInput",
+                    "output",
+                    "cacheRead",
+                    "cacheWrite",
+                    "total"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "bucket": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "input": {
+                      "type": "integer"
+                    },
+                    "rawInput": {
+                      "type": "integer"
+                    },
+                    "output": {
+                      "type": "integer"
+                    },
+                    "cacheRead": {
+                      "type": "integer"
+                    },
+                    "cacheWrite": {
+                      "type": "integer"
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "TrafficResponse": {
+        "type": "object",
+        "required": ["data"],
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "range",
+              "since",
+              "totals",
+              "series",
+              "kinds",
+              "targets",
+              "variants",
+              "ai"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "range": {
+                "type": "string"
+              },
+              "since": {
+                "type": "string"
+              },
+              "totals": {
+                "type": "object",
+                "required": ["requests", "bytes", "errors", "targets", "aiRequests"],
+                "additionalProperties": false,
+                "properties": {
+                  "requests": {
+                    "type": "integer"
+                  },
+                  "bytes": {
+                    "type": "integer"
+                  },
+                  "errors": {
+                    "type": "integer"
+                  },
+                  "targets": {
+                    "type": "integer"
+                  },
+                  "aiRequests": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "series": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["bucket", "label", "requests", "bytes", "errors"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "bucket": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "requests": {
+                      "type": "integer"
+                    },
+                    "bytes": {
+                      "type": "integer"
+                    },
+                    "errors": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              },
+              "kinds": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["kind", "requests", "bytes", "errors"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "requests": {
+                      "type": "integer"
+                    },
+                    "bytes": {
+                      "type": "integer"
+                    },
+                    "errors": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              },
+              "targets": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "kind",
+                    "targetType",
+                    "targetId",
+                    "targetName",
+                    "slug",
+                    "requests",
+                    "bytes",
+                    "errors",
+                    "lastAt"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "targetType": {
+                      "type": "string"
+                    },
+                    "targetId": {
+                      "type": ["integer", "null"]
+                    },
+                    "targetName": {
+                      "type": "string"
+                    },
+                    "slug": {
+                      "type": "string"
+                    },
+                    "requests": {
+                      "type": "integer"
+                    },
+                    "bytes": {
+                      "type": "integer"
+                    },
+                    "errors": {
+                      "type": "integer"
+                    },
+                    "lastAt": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "variants": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["kind", "variant", "requests", "bytes"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "variant": {
+                      "type": "string"
+                    },
+                    "requests": {
+                      "type": "integer"
+                    },
+                    "bytes": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              },
+              "ai": {
+                "type": "object",
+                "required": [
+                  "requests",
+                  "billableRequests",
+                  "countRequests",
+                  "errors",
+                  "tokens",
+                  "streamRequests",
+                  "streamRatio",
+                  "units",
+                  "avgFirstByteMs",
+                  "models",
+                  "channels",
+                  "aggregates",
+                  "unattributedAggregateRequests",
+                  "accessChannels",
+                  "unattributedRequests",
+                  "costStatus",
+                  "estimatedCost",
+                  "costPartial",
+                  "holidayData",
+                  "series"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "requests": {
+                    "type": "integer"
+                  },
+                  "billableRequests": {
+                    "type": "integer"
+                  },
+                  "countRequests": {
+                    "type": "integer"
+                  },
+                  "errors": {
+                    "type": "integer"
+                  },
+                  "tokens": {
+                    "type": "object",
+                    "required": [
+                      "input",
+                      "billableInput",
+                      "output",
+                      "cacheRead",
+                      "cacheWrite",
+                      "total"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "input": {
+                        "type": "integer"
+                      },
+                      "billableInput": {
+                        "type": "integer"
+                      },
+                      "output": {
+                        "type": "integer"
+                      },
+                      "cacheRead": {
+                        "type": "integer"
+                      },
+                      "cacheWrite": {
+                        "type": "integer"
+                      },
+                      "total": {
+                        "type": "integer"
+                      }
+                    }
+                  },
+                  "streamRequests": {
+                    "type": "integer"
+                  },
+                  "streamRatio": {
+                    "type": "number"
+                  },
+                  "units": {
+                    "type": "object",
+                    "required": [
+                      "characters",
+                      "audioSeconds",
+                      "images",
+                      "videoSeconds",
+                      "requests",
+                      "estimatedRequests",
+                      "costUnknownRequests"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "characters": {
+                        "type": "integer"
+                      },
+                      "audioSeconds": {
+                        "type": "number"
+                      },
+                      "images": {
+                        "type": "integer"
+                      },
+                      "videoSeconds": {
+                        "type": "number"
+                      },
+                      "requests": {
+                        "type": "integer"
+                      },
+                      "estimatedRequests": {
+                        "type": "integer"
+                      },
+                      "costUnknownRequests": {
+                        "type": "integer"
+                      }
+                    }
+                  },
+                  "avgFirstByteMs": {
+                    "type": "integer"
+                  },
+                  "models": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "model",
+                        "requests",
+                        "inputTokens",
+                        "outputTokens",
+                        "errors",
+                        "avgFirstByteMs",
+                        "streamRequests"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "model": {
+                          "type": "string"
+                        },
+                        "requests": {
+                          "type": "integer"
+                        },
+                        "inputTokens": {
+                          "type": "integer"
+                        },
+                        "outputTokens": {
+                          "type": "integer"
+                        },
+                        "errors": {
+                          "type": "integer"
+                        },
+                        "avgFirstByteMs": {
+                          "type": "integer"
+                        },
+                        "streamRequests": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  },
+                  "channels": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "channelKey",
+                        "channel",
+                        "model",
+                        "modelType",
+                        "requests",
+                        "billableRequests",
+                        "units",
+                        "estimatedRequests",
+                        "costUnknownRequests",
+                        "inputTokens",
+                        "billableInputTokens",
+                        "outputTokens",
+                        "cacheReadTokens",
+                        "cacheWriteTokens",
+                        "errors",
+                        "avgFirstByteMs",
+                        "streamRequests",
+                        "pricingConfigured",
+                        "billingConfigured",
+                        "billingMode",
+                        "costStatus",
+                        "estimatedCost",
+                        "costEvaluatedRequests",
+                        "costTotalRequests",
+                        "expressionErrorRequests",
+                        "costPartial",
+                        "costMessage"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "channelKey": {
+                          "type": "string"
+                        },
+                        "channel": {
+                          "type": "string"
+                        },
+                        "model": {
+                          "type": "string"
+                        },
+                        "modelType": {
+                          "type": "string"
+                        },
+                        "requests": {
+                          "type": "integer"
+                        },
+                        "billableRequests": {
+                          "type": "integer"
+                        },
+                        "units": {
+                          "type": "object",
+                          "required": [
+                            "characters",
+                            "audioSeconds",
+                            "images",
+                            "videoSeconds",
+                            "requests",
+                            "estimatedRequests",
+                            "costUnknownRequests"
+                          ],
+                          "additionalProperties": false,
+                          "properties": {
+                            "characters": {
+                              "type": "integer"
+                            },
+                            "audioSeconds": {
+                              "type": "number"
+                            },
+                            "images": {
+                              "type": "integer"
+                            },
+                            "videoSeconds": {
+                              "type": "number"
+                            },
+                            "requests": {
+                              "type": "integer"
+                            },
+                            "estimatedRequests": {
+                              "type": "integer"
+                            },
+                            "costUnknownRequests": {
+                              "type": "integer"
+                            }
+                          }
+                        },
+                        "estimatedRequests": {
+                          "type": "integer"
+                        },
+                        "costUnknownRequests": {
+                          "type": "integer"
+                        },
+                        "inputTokens": {
+                          "type": "integer"
+                        },
+                        "billableInputTokens": {
+                          "type": "integer"
+                        },
+                        "outputTokens": {
+                          "type": "integer"
+                        },
+                        "cacheReadTokens": {
+                          "type": "integer"
+                        },
+                        "cacheWriteTokens": {
+                          "type": "integer"
+                        },
+                        "errors": {
+                          "type": "integer"
+                        },
+                        "avgFirstByteMs": {
+                          "type": "integer"
+                        },
+                        "streamRequests": {
+                          "type": "integer"
+                        },
+                        "pricingConfigured": {
+                          "type": "boolean"
+                        },
+                        "billingConfigured": {
+                          "type": "boolean"
+                        },
+                        "billingMode": {
+                          "type": "string"
+                        },
+                        "costStatus": {
+                          "type": "string"
+                        },
+                        "estimatedCost": {
+                          "type": ["number", "null"]
+                        },
+                        "costEvaluatedRequests": {
+                          "type": "integer"
+                        },
+                        "costTotalRequests": {
+                          "type": "integer"
+                        },
+                        "expressionErrorRequests": {
+                          "type": "integer"
+                        },
+                        "costPartial": {
+                          "type": "boolean"
+                        },
+                        "costMessage": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "aggregates": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "aggregateKey",
+                        "aggregate",
+                        "aggregateId",
+                        "requests",
+                        "errors",
+                        "totalTokens",
+                        "estimatedCost",
+                        "costStatus",
+                        "costPartial",
+                        "costEvaluatedRequests",
+                        "costUnknownRequests",
+                        "lastAt"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "aggregateKey": {
+                          "type": "string"
+                        },
+                        "aggregate": {
+                          "type": "string"
+                        },
+                        "aggregateId": {
+                          "type": ["integer", "null"]
+                        },
+                        "requests": {
+                          "type": "integer"
+                        },
+                        "errors": {
+                          "type": "integer"
+                        },
+                        "totalTokens": {
+                          "type": "integer"
+                        },
+                        "estimatedCost": {
+                          "type": ["number", "null"]
+                        },
+                        "costStatus": {
+                          "type": "string"
+                        },
+                        "costPartial": {
+                          "type": "boolean"
+                        },
+                        "costEvaluatedRequests": {
+                          "type": "integer"
+                        },
+                        "costUnknownRequests": {
+                          "type": "integer"
+                        },
+                        "lastAt": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "unattributedAggregateRequests": {
+                    "type": "integer"
+                  },
+                  "accessChannels": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["channelKey", "channel", "model", "requests"],
+                      "additionalProperties": false,
+                      "properties": {
+                        "channelKey": {
+                          "type": "string"
+                        },
+                        "channel": {
+                          "type": "string"
+                        },
+                        "model": {
+                          "type": "string"
+                        },
+                        "requests": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  },
+                  "unattributedRequests": {
+                    "type": "integer"
+                  },
+                  "costStatus": {
+                    "type": "string"
+                  },
+                  "estimatedCost": {
+                    "type": ["number", "null"]
+                  },
+                  "costPartial": {
+                    "type": "boolean"
+                  },
+                  "holidayData": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["year", "source", "sourceLabel", "status"],
+                      "additionalProperties": false,
+                      "properties": {
+                        "year": {
+                          "type": "integer"
+                        },
+                        "source": {
+                          "type": "string"
+                        },
+                        "sourceLabel": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "series": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "bucket",
+                        "label",
+                        "input",
+                        "rawInput",
+                        "output",
+                        "cacheRead",
+                        "cacheWrite",
+                        "total"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "bucket": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "input": {
+                          "type": "integer"
+                        },
+                        "rawInput": {
+                          "type": "integer"
+                        },
+                        "output": {
+                          "type": "integer"
+                        },
+                        "cacheRead": {
+                          "type": "integer"
+                        },
+                        "cacheWrite": {
+                          "type": "integer"
+                        },
+                        "total": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "EmptyQuery": {
+        "type": "object",
+        "properties": {}
+      },
+      "EmptyBody": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
       }
     }
   }

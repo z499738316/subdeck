@@ -6,28 +6,39 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { API_SCHEMAS } from '../src/http/fastify/contracts/index.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SECRET_PATTERNS = ['hk_', 'spt_', 'sk-', 'Bearer '];
 const LEGACY_ROUTE_MARKERS = [
   '/api/resources',
   '/api/aggregates',
+  '/api/auth/',
+  '/api/settings',
+  '/api/logs/',
+  '/api/stats/',
   '/api/v1/ping',
   '/api/v1/secure',
 ];
-const SCHEMA_NAMES = [
-  'SetupRequest',
-  'LoginRequest',
-  'AuthUserResponse',
-  'MeResponse',
-  'ApiError',
-  'FieldError',
-];
-const AUTH_PATHS = [
+const SCHEMA_NAMES = Object.keys(API_SCHEMAS);
+const B3A_PATHS = [
   '/api/v1/auth/setup',
   '/api/v1/auth/login',
   '/api/v1/auth/logout',
   '/api/v1/auth/me',
+  '/api/v1/settings',
+  '/api/v1/settings/secrets/ai-key/reveal',
+  '/api/v1/settings/password',
+  '/api/v1/settings/ai/test',
+  '/api/v1/ai/pricing/preview',
+  '/api/v1/settings/ai-holidays',
+  '/api/v1/settings/ai-holidays/reset',
+  '/api/v1/settings/ai-holidays/refresh',
+  '/api/v1/settings/ai-holidays/source',
+  '/api/v1/settings/ai-holidays/cache',
+  '/api/v1/logs/access',
+  '/api/v1/logs/audit',
+  '/api/v1/stats/traffic',
 ];
 
 let tempDirs = [];
@@ -53,9 +64,14 @@ before(() => {
   runs = tempDirs.map((dir) => {
     const result = runGenerator(dir);
     assert.equal(result.status, 0, result.stderr);
+    const typesFiles = fs
+      .readdirSync(dir)
+      .filter((name) => name.endsWith('.ts'))
+      .sort();
     return {
       openApiText: fs.readFileSync(path.join(dir, 'openapi.json'), 'utf8'),
-      typesText: fs.readFileSync(path.join(dir, 'generated.ts'), 'utf8'),
+      typesText: typesFiles.map((name) => fs.readFileSync(path.join(dir, name), 'utf8')).join('\n'),
+      typesFiles,
     };
   });
 });
@@ -74,23 +90,25 @@ test('两次生成产物逐字节一致', () => {
   }
 });
 
-test('OpenAPI 3.1 只包含 B1 auth 路由与错误契约', () => {
-  const doc = JSON.parse(runs[0].openApiText);
-  const pkg = JSON.parse(readText('package.json'));
+function assertOpenApiPaths(doc) {
   assert.match(doc.openapi, /^3\.1/);
-  assert.equal(doc.info.title, 'Subdeck API (B1)');
+  const pkg = JSON.parse(readText('package.json'));
+  assert.equal(doc.info.title, 'Subdeck API (3.0)');
   assert.equal(doc.info.version, pkg.version);
   assert.equal(doc.servers, undefined);
-
-  assert.deepEqual(Object.keys(doc.paths).sort(), [...AUTH_PATHS].sort());
-  assert.ok(doc.paths['/api/v1/auth/setup'].post, '缺少 POST /api/v1/auth/setup');
-  assert.ok(doc.paths['/api/v1/auth/login'].post, '缺少 POST /api/v1/auth/login');
-  assert.ok(doc.paths['/api/v1/auth/logout'].post, '缺少 POST /api/v1/auth/logout');
-  assert.ok(doc.paths['/api/v1/auth/me'].get, '缺少 GET /api/v1/auth/me');
+  assert.deepEqual(Object.keys(doc.paths).sort(), [...B3A_PATHS].sort());
+  const operationCount = Object.values(doc.paths).reduce(
+    (sum, pathItem) => sum + Object.keys(pathItem).length,
+    0,
+  );
+  assert.equal(operationCount, 19, 'B3a 必须恰有 19 条操作（17 条路径）');
+  assert.equal(
+    Object.keys(doc.paths).some((path) => path.startsWith('/deck')),
+    false,
+  );
   for (const legacy of LEGACY_ROUTE_MARKERS) {
     assert.equal(doc.paths[legacy], undefined, `不应生成旧业务/PoC 路由 ${legacy}`);
   }
-
   const setup = doc.paths['/api/v1/auth/setup'].post;
   assert.equal(setup.operationId, 'authSetup');
   assert.deepEqual(setup.requestBody.content['application/json'].schema, {
@@ -102,14 +120,15 @@ test('OpenAPI 3.1 只包含 B1 auth 路由与错误契约', () => {
   assert.deepEqual(setup.responses['409'].content['application/json'].schema, {
     $ref: '#/components/schemas/ApiError',
   });
-
   const logout = doc.paths['/api/v1/auth/logout'].post;
   assert.equal(logout.responses['204'].content, undefined, 'logout 204 不得有响应体');
   const me = doc.paths['/api/v1/auth/me'].get;
   assert.deepEqual(me.responses['200'].content['application/json'].schema, {
     $ref: '#/components/schemas/MeResponse',
   });
+}
 
+function assertOpenApiComponents(doc) {
   for (const name of SCHEMA_NAMES) {
     assert.ok(doc.components.schemas[name], `缺少 components.schemas.${name}`);
   }
@@ -119,9 +138,48 @@ test('OpenAPI 3.1 只包含 B1 auth 路由与错误契约', () => {
   assert.deepEqual(apiError.properties.fieldErrors.items, {
     $ref: '#/components/schemas/FieldError',
   });
+  assert.deepEqual(Object.keys(apiError.properties.details.properties).sort(), [
+    'index',
+    'length',
+    'parameter',
+  ]);
+  const meData = doc.components.schemas.MeResponse.properties.data;
+  assert.ok(meData.required.includes('icpNumber'));
+  assert.ok(meData.required.includes('policeNumber'));
+  for (const name of [
+    'SetupRequest',
+    'LoginRequest',
+    'AuthUserResponse',
+    'MeResponse',
+    'SettingsResponse',
+    'HolidayCalendar',
+    'AccessLogsResponse',
+    'TrafficResponse',
+  ]) {
+    assert.ok(doc.components.schemas[name], `缺少 schema ${name}`);
+  }
+  const settings = doc.paths['/api/v1/settings'];
+  assert.deepEqual(settings.get.responses['200'].content['application/json'].schema, {
+    $ref: '#/components/schemas/SettingsResponse',
+  });
+  assert.deepEqual(settings.get.responses['401'].content['application/json'].schema, {
+    $ref: '#/components/schemas/ApiError',
+  });
+  assert.equal(
+    settings.put.requestBody.content['application/json'].schema.$ref,
+    '#/components/schemas/SettingsUpdate',
+  );
+  const cache = doc.paths['/api/v1/settings/ai-holidays/cache'];
+  assert.equal(cache.delete.responses['204'].content, undefined, 'DELETE cache 204 不得有响应体');
+}
+
+test('OpenAPI 3.1 只包含 B3a 19 条路由与错误契约', () => {
+  const doc = JSON.parse(runs[0].openApiText);
+  assertOpenApiPaths(doc);
+  assertOpenApiComponents(doc);
 });
 
-test('前端类型由 OpenAPI 生成并覆盖 B1 schema', () => {
+test('前端类型由 OpenAPI 生成并覆盖全部 B3a schema', () => {
   const types = runs[0].typesText;
   assert.match(types, /contracts\/openapi\.json/);
   assert.match(types, /npm run contract:generate/);
@@ -132,8 +190,12 @@ test('前端类型由 OpenAPI 生成并覆盖 B1 schema', () => {
     );
   }
   assert.match(types, /username: string/);
-  assert.match(types, /password: string;/);
+  assert.match(types, /password: string/);
   assert.match(types, /username: string \| null;/);
+  assert.match(types, /icpNumber: string;/);
+  assert.match(types, /policeNumber: string;/);
+  assert.match(types, /index\?: number;/);
+  assert.match(types, /hasMore: boolean/);
   assert.match(types, /fieldErrors: Array<FieldError>;/);
   assert.match(types, /requestId: string;/);
   for (const legacy of LEGACY_ROUTE_MARKERS) {

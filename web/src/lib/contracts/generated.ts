@@ -3,35 +3,70 @@
  * 重新生成：npm run contract:generate
  */
 
-export interface SetupRequest {
-  username: string;
-  password: string;
-}
+export type SetupRequest = { username: string; password: string };
 
-export interface LoginRequest {
-  username: string;
-  password: string;
-}
+export type LoginRequest = { username: string; password: string };
 
-export interface AuthUserResponse {
-  data: { user: { username: string } };
-}
+export type AuthUserResponse = { data: { user: { username: string } } };
 
-export interface MeResponse {
-  data: { initialized: boolean; authenticated: boolean; username: string | null; version: string };
-}
+export type MeResponse = { data: { initialized: boolean; authenticated: boolean; username: string | null; version: string; icpNumber: string; policeNumber: string } };
 
-export interface ApiError {
-  error: {
-    code: string;
-    message: string;
-    fieldErrors: Array<FieldError>;
-    requestId: string;
-    details?: { parameter?: string };
-  };
-}
+export type ApiError = { error: { code: string; message: string; fieldErrors: Array<FieldError>; requestId: string; details?: { parameter?: string; index?: number; length?: number } } };
 
-export interface FieldError {
-  path: string;
-  message: string;
-}
+export type FieldError = { path: string; message: string };
+
+export type Pagination = { page: number; pageSize: number; total: number; totalPages: number; hasMore: boolean };
+
+export type PublicBaseView = { baseUrl: string; urlSource: 'configured' | 'request' | 'relative'; publicUrlAvailable: boolean; warning: { code: string; message: string } | null; configuredInvalid: boolean };
+
+export type SettingsView = { aiBaseUrl: string; aiModel: string; aiApiKeySet: boolean; aiApiKeyMask: string; aiThinkingOverride: 'none' | 'always' | 'never'; aiThinkingMode: '' | 'off' | 'passthrough'; aiThinkingMinMaxTokens: string; aiBudgetEnforcement: boolean; logRetentionDays: string; publicBaseUrl: string; icpNumber: string; policeNumber: string; autoEnabled: boolean; intervalHours: number; flowThreshold: number; expireDays: number; notificationDedupeMinutes: number; bookSourceCheckAutoEnabled: boolean; bookSourceCheckIntervalHours: number; versionRetentionCount: number; versionRetentionDays: number };
+
+export type SettingsUpdate = { aiBaseUrl?: string; aiModel?: string; publicBaseUrl?: string; icpNumber?: string; policeNumber?: string; aiThinkingOverride?: 'none' | 'always' | 'never'; aiThinkingMode?: '' | 'off' | 'passthrough'; aiThinkingMinMaxTokens?: string; logRetentionDays?: string; autoEnabled?: boolean; intervalHours?: 6 | 12 | 24; flowThreshold?: number; expireDays?: number; notificationDedupeMinutes?: number; bookSourceCheckAutoEnabled?: boolean; aiBudgetEnforcement?: boolean; bookSourceCheckIntervalHours?: 24 | 72 | 168; aiApiKey?: string; versionRetentionCount?: number; versionRetentionDays?: number };
+
+export type SettingsResponse = { data: { settings: { aiBaseUrl: string; aiModel: string; aiApiKeySet: boolean; aiApiKeyMask: string; aiThinkingOverride: 'none' | 'always' | 'never'; aiThinkingMode: '' | 'off' | 'passthrough'; aiThinkingMinMaxTokens: string; aiBudgetEnforcement: boolean; logRetentionDays: string; publicBaseUrl: string; icpNumber: string; policeNumber: string; autoEnabled: boolean; intervalHours: number; flowThreshold: number; expireDays: number; notificationDedupeMinutes: number; bookSourceCheckAutoEnabled: boolean; bookSourceCheckIntervalHours: number; versionRetentionCount: number; versionRetentionDays: number }; publicBase: { baseUrl: string; urlSource: 'configured' | 'request' | 'relative'; publicUrlAvailable: boolean; warning: { code: string; message: string } | null; configuredInvalid: boolean } } };
+
+export type AiKeyRevealResponse = { data: { apiKey: string } };
+
+export type PasswordUpdateRequest = { currentPassword: string; newPassword?: string; username?: string };
+
+export type PasswordUpdateResponse = { data: { username: string; passwordChanged: boolean } };
+
+export type AiTestResponse = { data: { ok: true; model: string; latencyMs: number } };
+
+export type PricingPreviewRequest = { expression: string; usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; characters?: number; images?: number; requests?: number; audioSeconds?: number; videoSeconds?: number; units?: number; protocol?: 'anthropic' | 'openai' }; time?: string };
+
+export type PricingPreviewResponse = { data: { cost: number; tier: string; holiday: boolean; workday: boolean; time: string; weekday: number; variables: Record<string, unknown>; warnings: Array<string>; usage: { input: number; output: number; cacheRead: number; cacheWrite: number; characters: number; audioSeconds: number; images: number; videoSeconds: number; units: number; requests: number; protocol: 'anthropic' | 'openai'; billableInput: number } } };
+
+export type HolidayCalendar = { builtin: { version: string; source: string; years: Array<number>; yearsText: string }; overrides: { version: string; source: string; years: Array<number>; yearsText: string } | null; remote: { enabled: boolean; refreshHours: number; lastManualRefreshAt: string; primary: { source: string; label: string; description: string; hosts: Array<string> }; backup: { source: string; label: string; description: string; hosts: Array<string> }; windowYears: Array<number>; years: Array<{ year: number; source: string; sourceLabel: string; status: string; remoteStatus: string; remoteSource: string; remoteActive: boolean; remoteCovered: boolean; fetchedAt: string; checkedAt: string; holidays: number; workdays: number; entries: number; payloadBytes: number; lastError: { code: string; host: string; httpStatus: number; at: string; source: string } | null; lastAttemptAt: string; nextRetryAt: string; warnings: Array<string> }>; effectiveYears: Array<number>; conflictYears: Array<number>; lastAttempt: string; lastError: { code: string; host: string; httpStatus: number; at: string; source: string; year: number } | null; nextRefreshAt: string; sourceStates: Array<{ source: string; label: string; hosts: Array<string>; lastAttempt: string; lastSuccess: string; lastError: { code: string; host: string; httpStatus: number; at: string; year: number } | null; nextRetryAt: string; consecutiveFailures: number }> }; json: string; warnings: Array<string> };
+
+export type HolidayRemote = { enabled: boolean; refreshHours: number; lastManualRefreshAt: string; primary: { source: string; label: string; description: string; hosts: Array<string> }; backup: { source: string; label: string; description: string; hosts: Array<string> }; windowYears: Array<number>; years: Array<{ year: number; source: string; sourceLabel: string; status: string; remoteStatus: string; remoteSource: string; remoteActive: boolean; remoteCovered: boolean; fetchedAt: string; checkedAt: string; holidays: number; workdays: number; entries: number; payloadBytes: number; lastError: { code: string; host: string; httpStatus: number; at: string; source: string } | null; lastAttemptAt: string; nextRetryAt: string; warnings: Array<string> }>; effectiveYears: Array<number>; conflictYears: Array<number>; lastAttempt: string; lastError: { code: string; host: string; httpStatus: number; at: string; source: string; year: number } | null; nextRefreshAt: string; sourceStates: Array<{ source: string; label: string; hosts: Array<string>; lastAttempt: string; lastSuccess: string; lastError: { code: string; host: string; httpStatus: number; at: string; year: number } | null; nextRetryAt: string; consecutiveFailures: number }> };
+
+export type HolidayCalendarResponse = { data: { builtin: { version: string; source: string; years: Array<number>; yearsText: string }; overrides: { version: string; source: string; years: Array<number>; yearsText: string } | null; remote: { enabled: boolean; refreshHours: number; lastManualRefreshAt: string; primary: { source: string; label: string; description: string; hosts: Array<string> }; backup: { source: string; label: string; description: string; hosts: Array<string> }; windowYears: Array<number>; years: Array<{ year: number; source: string; sourceLabel: string; status: string; remoteStatus: string; remoteSource: string; remoteActive: boolean; remoteCovered: boolean; fetchedAt: string; checkedAt: string; holidays: number; workdays: number; entries: number; payloadBytes: number; lastError: { code: string; host: string; httpStatus: number; at: string; source: string } | null; lastAttemptAt: string; nextRetryAt: string; warnings: Array<string> }>; effectiveYears: Array<number>; conflictYears: Array<number>; lastAttempt: string; lastError: { code: string; host: string; httpStatus: number; at: string; source: string; year: number } | null; nextRefreshAt: string; sourceStates: Array<{ source: string; label: string; hosts: Array<string>; lastAttempt: string; lastSuccess: string; lastError: { code: string; host: string; httpStatus: number; at: string; year: number } | null; nextRetryAt: string; consecutiveFailures: number }> }; json: string; warnings: Array<string> } };
+
+export type HolidaySaveRequest = { json?: unknown };
+
+export type HolidayRefreshRequest = { year?: unknown };
+
+export type HolidayRefreshResponse = { data: { years: Array<number>; results: Array<{ year: number; status: string; source: string; code: string; host: string; httpStatus: number; durationMs: number; bytes: number; entries: number; primaryError: { code: string; host: string; httpStatus: number } | null }>; conflictYears: Array<number>; remote: { enabled: boolean; refreshHours: number; lastManualRefreshAt: string; primary: { source: string; label: string; description: string; hosts: Array<string> }; backup: { source: string; label: string; description: string; hosts: Array<string> }; windowYears: Array<number>; years: Array<{ year: number; source: string; sourceLabel: string; status: string; remoteStatus: string; remoteSource: string; remoteActive: boolean; remoteCovered: boolean; fetchedAt: string; checkedAt: string; holidays: number; workdays: number; entries: number; payloadBytes: number; lastError: { code: string; host: string; httpStatus: number; at: string; source: string } | null; lastAttemptAt: string; nextRetryAt: string; warnings: Array<string> }>; effectiveYears: Array<number>; conflictYears: Array<number>; lastAttempt: string; lastError: { code: string; host: string; httpStatus: number; at: string; source: string; year: number } | null; nextRefreshAt: string; sourceStates: Array<{ source: string; label: string; hosts: Array<string>; lastAttempt: string; lastSuccess: string; lastError: { code: string; host: string; httpStatus: number; at: string; year: number } | null; nextRetryAt: string; consecutiveFailures: number }> } } };
+
+export type HolidaySourceRequest = { enabled?: unknown; refreshHours?: unknown };
+
+export type HolidaySourceResponse = { data: { remote: { enabled: boolean; refreshHours: number; lastManualRefreshAt: string; primary: { source: string; label: string; description: string; hosts: Array<string> }; backup: { source: string; label: string; description: string; hosts: Array<string> }; windowYears: Array<number>; years: Array<{ year: number; source: string; sourceLabel: string; status: string; remoteStatus: string; remoteSource: string; remoteActive: boolean; remoteCovered: boolean; fetchedAt: string; checkedAt: string; holidays: number; workdays: number; entries: number; payloadBytes: number; lastError: { code: string; host: string; httpStatus: number; at: string; source: string } | null; lastAttemptAt: string; nextRetryAt: string; warnings: Array<string> }>; effectiveYears: Array<number>; conflictYears: Array<number>; lastAttempt: string; lastError: { code: string; host: string; httpStatus: number; at: string; source: string; year: number } | null; nextRefreshAt: string; sourceStates: Array<{ source: string; label: string; hosts: Array<string>; lastAttempt: string; lastSuccess: string; lastError: { code: string; host: string; httpStatus: number; at: string; year: number } | null; nextRetryAt: string; consecutiveFailures: number }> } } };
+
+export type AccessLogQuery = { page?: number; pageSize?: number; range?: '24h' | '7d' | '30d' | '90d'; kind?: 'subscription' | 'rules' | 'replacerule' | 'tocrule' | 'tvbox' | 'booksource' | 'raw' | 'ai' | 'family'; status?: 'all' | 'success' | 'error'; q?: string; model?: string; stream?: boolean; resourceId?: number; resourceSlug?: string; channel?: string };
+
+export type AuditLogQuery = { page?: number; pageSize?: number; range?: '7d' | '30d' | '90d' | 'all'; q?: string };
+
+export type TrafficQuery = { range?: '24h' | '7d' | '30d'; tzMinutes?: number };
+
+export type AccessLogsResponse = { data: Array<{ id: number; createdAt: string; kind: string; targetType: string; targetId: number | null; targetName: string; slug: string; variant: string; method: string; path: string; status: number; bytes: number; durationMs: number; ip: string; userAgent: string; model: string; upstreamModel: string; inputTokens: number; outputTokens: number; isStream: boolean; firstByteMs: number; channelName: string; requestId: string; detail: Record<string, unknown> | null }>; pagination: { page: number; pageSize: number; total: number; totalPages: number; hasMore: boolean } };
+
+export type AuditLogsResponse = { data: Array<{ id: number; createdAt: string; action: string; targetType: string; targetId: number | null; targetName: string; detail: Record<string, unknown> | null; username: string; ip: string; userAgent: string; requestId: string }>; pagination: { page: number; pageSize: number; total: number; totalPages: number; hasMore: boolean } };
+
+export type TrafficStats = { range: string; since: string; totals: { requests: number; bytes: number; errors: number; targets: number; aiRequests: number }; series: Array<{ bucket: string; label: string; requests: number; bytes: number; errors: number }>; kinds: Array<{ kind: string; requests: number; bytes: number; errors: number }>; targets: Array<{ kind: string; targetType: string; targetId: number | null; targetName: string; slug: string; requests: number; bytes: number; errors: number; lastAt: string }>; variants: Array<{ kind: string; variant: string; requests: number; bytes: number }>; ai: { requests: number; billableRequests: number; countRequests: number; errors: number; tokens: { input: number; billableInput: number; output: number; cacheRead: number; cacheWrite: number; total: number }; streamRequests: number; streamRatio: number; units: { characters: number; audioSeconds: number; images: number; videoSeconds: number; requests: number; estimatedRequests: number; costUnknownRequests: number }; avgFirstByteMs: number; models: Array<{ model: string; requests: number; inputTokens: number; outputTokens: number; errors: number; avgFirstByteMs: number; streamRequests: number }>; channels: Array<{ channelKey: string; channel: string; model: string; modelType: string; requests: number; billableRequests: number; units: { characters: number; audioSeconds: number; images: number; videoSeconds: number; requests: number; estimatedRequests: number; costUnknownRequests: number }; estimatedRequests: number; costUnknownRequests: number; inputTokens: number; billableInputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; errors: number; avgFirstByteMs: number; streamRequests: number; pricingConfigured: boolean; billingConfigured: boolean; billingMode: string; costStatus: string; estimatedCost: number | null; costEvaluatedRequests: number; costTotalRequests: number; expressionErrorRequests: number; costPartial: boolean; costMessage: string }>; aggregates: Array<{ aggregateKey: string; aggregate: string; aggregateId: number | null; requests: number; errors: number; totalTokens: number; estimatedCost: number | null; costStatus: string; costPartial: boolean; costEvaluatedRequests: number; costUnknownRequests: number; lastAt: string }>; unattributedAggregateRequests: number; accessChannels: Array<{ channelKey: string; channel: string; model: string; requests: number }>; unattributedRequests: number; costStatus: string; estimatedCost: number | null; costPartial: boolean; holidayData: Array<{ year: number; source: string; sourceLabel: string; status: string }>; series: Array<{ bucket: string; label: string; input: number; rawInput: number; output: number; cacheRead: number; cacheWrite: number; total: number }> } };
+
+export type TrafficResponse = { data: { range: string; since: string; totals: { requests: number; bytes: number; errors: number; targets: number; aiRequests: number }; series: Array<{ bucket: string; label: string; requests: number; bytes: number; errors: number }>; kinds: Array<{ kind: string; requests: number; bytes: number; errors: number }>; targets: Array<{ kind: string; targetType: string; targetId: number | null; targetName: string; slug: string; requests: number; bytes: number; errors: number; lastAt: string }>; variants: Array<{ kind: string; variant: string; requests: number; bytes: number }>; ai: { requests: number; billableRequests: number; countRequests: number; errors: number; tokens: { input: number; billableInput: number; output: number; cacheRead: number; cacheWrite: number; total: number }; streamRequests: number; streamRatio: number; units: { characters: number; audioSeconds: number; images: number; videoSeconds: number; requests: number; estimatedRequests: number; costUnknownRequests: number }; avgFirstByteMs: number; models: Array<{ model: string; requests: number; inputTokens: number; outputTokens: number; errors: number; avgFirstByteMs: number; streamRequests: number }>; channels: Array<{ channelKey: string; channel: string; model: string; modelType: string; requests: number; billableRequests: number; units: { characters: number; audioSeconds: number; images: number; videoSeconds: number; requests: number; estimatedRequests: number; costUnknownRequests: number }; estimatedRequests: number; costUnknownRequests: number; inputTokens: number; billableInputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; errors: number; avgFirstByteMs: number; streamRequests: number; pricingConfigured: boolean; billingConfigured: boolean; billingMode: string; costStatus: string; estimatedCost: number | null; costEvaluatedRequests: number; costTotalRequests: number; expressionErrorRequests: number; costPartial: boolean; costMessage: string }>; aggregates: Array<{ aggregateKey: string; aggregate: string; aggregateId: number | null; requests: number; errors: number; totalTokens: number; estimatedCost: number | null; costStatus: string; costPartial: boolean; costEvaluatedRequests: number; costUnknownRequests: number; lastAt: string }>; unattributedAggregateRequests: number; accessChannels: Array<{ channelKey: string; channel: string; model: string; requests: number }>; unattributedRequests: number; costStatus: string; estimatedCost: number | null; costPartial: boolean; holidayData: Array<{ year: number; source: string; sourceLabel: string; status: string }>; series: Array<{ bucket: string; label: string; input: number; rawInput: number; output: number; cacheRead: number; cacheWrite: number; total: number }> } } };
+
+export type EmptyQuery = Record<string, never>;
+
+export type EmptyBody = Record<string, never>;

@@ -1,11 +1,11 @@
-/* S4-23 C2：拉取状态与缓存行写入；db 直连、版本递增/时间工具由根门面注入。 */
-import { db } from '../../../db.js';
+/* S4-23 C2：拉取状态与缓存行写入；db 由调用方注入（B3a 参数化）。 */
 
-export function cacheRows(year) {
+export function cacheRows(db, year) {
   return db.prepare('SELECT * FROM holiday_cache WHERE year = ?').get(Number(year));
 }
 
 export function writeCacheRow(
+  db,
   bumpCacheVersion,
   {
     year,
@@ -64,7 +64,7 @@ export function writeCacheRow(
 }
 
 /** 304：只延长新鲜期，不重写放假/补班数据。 */
-export function touchCacheChecked(nowIso, bumpCacheVersion, year, now, result) {
+export function touchCacheChecked(db, nowIso, bumpCacheVersion, year, now, result) {
   db.prepare(
     `UPDATE holiday_cache
         SET checked_at = ?, status = 'ok', etag = ?, last_modified = ?
@@ -74,6 +74,7 @@ export function touchCacheChecked(nowIso, bumpCacheVersion, year, now, result) {
 }
 
 export function writeFetchState(
+  db,
   nowIso,
   HOLIDAY_RETRY_MS,
   source,
@@ -120,7 +121,7 @@ export function writeFetchState(
   );
 }
 
-export function listHolidayFetchStates() {
+export function listHolidayFetchStates(db) {
   const rows = db.prepare('SELECT * FROM holiday_fetch_state ORDER BY year ASC, source ASC').all();
   return rows.map((row) => ({
     source: row.source,

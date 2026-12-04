@@ -15,15 +15,15 @@ function jsonErrorIndex(error) {
   return match ? Number(match[1]) : 0;
 }
 
-function parseOverrideText(text) {
+function parseOverrideText(text, maxBytes = HOLIDAY_OVERRIDE_MAX_BYTES) {
   const bytes = validateJsonSize(text);
-  if (bytes > HOLIDAY_OVERRIDE_MAX_BYTES) {
+  if (bytes > maxBytes) {
     return {
       ok: false,
       errors: [
         {
-          message: `覆盖数据不能超过 64 KB（当前 ${(bytes / 1024).toFixed(1)} KB）`,
-          index: HOLIDAY_OVERRIDE_MAX_BYTES,
+          message: `覆盖数据不能超过 ${Math.round(maxBytes / 1024)} KB（当前 ${(bytes / 1024).toFixed(1)} KB）`,
+          index: maxBytes,
           length: 1,
         },
       ],
@@ -177,9 +177,9 @@ function validateYears(yearsInput, errors, warnings) {
  * 返回 { ok:true, value, warnings } 或 { ok:false, errors }。
  * errors[] 尽量带 index/length（JSON 语法错误）或 year/date（业务错误）。
  */
-export function validateHolidayOverrides(rawText) {
+export function validateHolidayOverrides(rawText, { maxBytes = HOLIDAY_OVERRIDE_MAX_BYTES } = {}) {
   const text = String(rawText == null ? '' : rawText);
-  const parsed = parseOverrideText(text);
+  const parsed = parseOverrideText(text, maxBytes);
   if (!parsed.ok) return { ok: false, errors: parsed.errors };
 
   const data = parsed.parsed;

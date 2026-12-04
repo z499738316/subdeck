@@ -58,7 +58,13 @@ export const DEFAULT_CODE_BY_STATUS = Object.freeze({
   422: 'validation_failed',
   429: 'rate_limited',
   500: 'internal_error',
+  502: 'upstream_error',
+  503: 'unavailable',
+  504: 'timeout',
 });
+
+// 5xx 只允许固定安全文案；未知 code 回落 internal_error。
+const SAFE_5XX_CODES = new Set(['internal_error', 'upstream_error', 'unavailable', 'timeout']);
 
 const BUILTIN_ERRORS = Object.freeze({
   FST_ERR_CTP_BODY_TOO_LARGE: [413, 'payload_too_large'],
@@ -69,7 +75,6 @@ const BUILTIN_ERRORS = Object.freeze({
   FST_ERR_BAD_URL: [400, 'invalid_query'],
   FST_ERR_MAX_PARAM_LENGTH: [414, 'uri_too_long'],
 });
-
 export function sanitizeText(value, max = 200) {
   return String(value ?? '')
     .replace(CONTROL_PATTERN, ' ')
@@ -184,14 +189,19 @@ function normalizeError(error) {
         ? error.status
         : 500;
     const code = normalizeCode(error.extra?.code, status);
+    const safe5xx = SAFE_5XX_CODES.has(code) ? code : 'internal_error';
     return {
       status,
-      code,
-      message: status >= 500 ? ERROR_MESSAGES.internal_error : sanitizeText(error.message, 200),
+      code: status >= 500 ? safe5xx : code,
+      message:
+        status >= 500
+          ? ERROR_MESSAGES[safe5xx] || ERROR_MESSAGES.internal_error
+          : sanitizeText(error.message, 200),
       fieldErrors: sanitizeFieldErrors(error.extra?.fieldErrors),
       details: error.extra?.details,
-      // 429 统一通过 Retry-After 头给整数秒（登录限流抛 HttpError 时也要保留）。
-      retryAfter: status === 429 ? error.extra?.retryAfter : undefined,
+      // 429 统一通过 Retry-After 头给整数秒；domain 429 可用 retryAfterSeconds。
+      retryAfter:
+        status === 429 ? (error.extra?.retryAfter ?? error.extra?.retryAfterSeconds) : undefined,
       log: status >= 500,
     };
   }
@@ -220,9 +230,20 @@ function normalizeError(error) {
 }
 
 function normalizeDetails(code, details) {
-  if (code !== 'unknown_query_parameter') return null;
-  const parameter = sanitizeText(details?.parameter, 128);
-  return parameter ? { parameter } : null;
+  if (code === 'unknown_query_parameter') {
+    const parameter = sanitizeText(details?.parameter, 128);
+    return parameter ? { parameter } : null;
+  }
+  if (code === 'invalid_expression') {
+    const index = Number(details?.index);
+    const length = Number(details?.length);
+    return {
+      index: Number.isFinite(index) && index >= 0 ? Math.min(Math.floor(index), 1_000_000_000) : 0,
+      length:
+        Number.isFinite(length) && length >= 1 ? Math.min(Math.floor(length), 1_000_000_000) : 1,
+    };
+  }
+  return null;
 }
 
 function normalizeRetryAfter(value) {

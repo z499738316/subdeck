@@ -1,0 +1,212 @@
+/*
+ * B3a-AC-07：契约产物与路由集合。OpenAPI 两次生成一致、committed 生成物一致、
+ * 19 条操作、公开集合 8、无 csrf:false、旧路径 404、405+Allow、响应 schema 严格。
+ */
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { buildApp } from '../src/composition/fastify-app.js';
+import { API_ROUTES, API_SCHEMAS } from '../src/http/fastify/contracts/index.js';
+import { closeB3a, createB3aApp, setupAdmin } from './helpers/b3a-app.js';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const OLD_PATHS = [
+  '/api/auth/setup',
+  '/api/auth/login',
+  '/api/auth/logout',
+  '/api/auth/me',
+  '/api/settings',
+  '/api/settings/ai-key',
+  '/api/settings/password',
+  '/api/settings/ai/test',
+  '/api/ai/pricing/preview',
+  '/api/settings/ai-holidays',
+  '/api/settings/ai-holidays/reset',
+  '/api/settings/ai-holidays/refresh',
+  '/api/settings/ai-holidays/source',
+  '/api/settings/ai-holidays/cache',
+  '/api/logs/access',
+  '/api/logs/audit',
+  '/api/stats/traffic',
+];
+
+function sha256(text) {
+  return createHash('sha256').update(text).digest('hex');
+}
+
+function generate(outDir) {
+  return spawnSync(process.execPath, ['scripts/contract/generate.mjs', '--out', outDir], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+  });
+}
+
+function strictObjectExceptions(propertyName) {
+  return propertyName === 'detail' || propertyName === 'variables';
+}
+
+function assertStrictObjects(schema, trail, errors) {
+  if (!schema || typeof schema !== 'object') return;
+  if (Array.isArray(schema.type) ? schema.type.includes('object') : schema.type === 'object') {
+    if (schema.additionalProperties !== false && !strictObjectExceptions(trail.at(-1))) {
+      errors.push(`${trail.join('.')} 缺少 additionalProperties:false`);
+    }
+  }
+  for (const [key, child] of Object.entries(schema.properties || {})) {
+    assertStrictObjects(child, [...trail, key], errors);
+  }
+  if (schema.items) assertStrictObjects(schema.items, [...trail, '[]'], errors);
+}
+
+test('生成器两次逐字节一致且与 committed 生成物一致', () => {
+  const dirs = [0, 1].map(() => fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-b3a-contract-')));
+  try {
+    const runs = dirs.map((dir) => {
+      const result = generate(dir);
+      assert.equal(result.status, 0, result.stderr);
+      return {
+        openapi: fs.readFileSync(path.join(dir, 'openapi.json'), 'utf8'),
+        types: fs.readFileSync(path.join(dir, 'generated.ts'), 'utf8'),
+      };
+    });
+    assert.equal(sha256(runs[0].openapi), sha256(runs[1].openapi));
+    assert.equal(sha256(runs[0].types), sha256(runs[1].types));
+    assert.equal(
+      runs[0].openapi,
+      fs.readFileSync(path.join(REPO_ROOT, 'contracts/openapi.json'), 'utf8'),
+      'contracts/openapi.json 与重新生成不一致，请运行 npm run contract:generate',
+    );
+    assert.equal(
+      runs[0].types,
+      fs.readFileSync(path.join(REPO_ROOT, 'web/src/lib/contracts/generated.ts'), 'utf8'),
+      'generated.ts 与重新生成不一致，请运行 npm run contract:generate',
+    );
+    const doc = JSON.parse(runs[0].openapi);
+    const operations = Object.values(doc.paths).reduce(
+      (sum, item) => sum + Object.keys(item).length,
+      0,
+    );
+    assert.equal(operations, 19);
+    assert.equal(doc.servers, undefined);
+    assert.equal(
+      Object.keys(doc.paths).some((item) => item.startsWith('/deck')),
+      false,
+    );
+  } finally {
+    for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('路由集合：19×2、公开 8、无 csrf:false、响应 schema 严格', async (t) => {
+  const context = await createB3aApp();
+  t.after(() => closeB3a(context));
+  const { app } = context;
+  const apiRoutes = app.routeManifest.filter((route) => /\/api\/v1\//.test(route.url));
+  const root = apiRoutes.filter((route) => route.url.startsWith('/api/v1/'));
+  const deck = apiRoutes.filter((route) => route.url.startsWith('/deck/api/v1/'));
+  assert.equal(root.length, 19);
+  assert.equal(deck.length, 19);
+
+  const publicRoutes = apiRoutes.filter((route) => route.config?.auth === false);
+  assert.equal(publicRoutes.length, 8);
+  assert.equal(
+    publicRoutes.every((route) => route.url.includes('/auth/')),
+    true,
+  );
+  assert.equal(
+    apiRoutes.some((route) => route.config?.csrf === false),
+    false,
+  );
+
+  for (const route of root) {
+    assert.ok(route.schema, `${route.url} 缺少 schema`);
+    const meta = API_ROUTES.find(
+      (item) => item.path === route.url && route.methods.includes(item.method),
+    );
+    assert.ok(meta, `${route.url} 不在契约 registry`);
+    const successStatus = String(meta.success.status);
+    const success = route.schema?.response;
+    if (successStatus === '204') {
+      assert.equal(success?.['204'], undefined, `${route.url} 204 不应有响应体 schema`);
+      continue;
+    }
+    assert.ok(success?.[successStatus], `${route.url} 缺少 ${successStatus} response schema`);
+    const errors = [];
+    assertStrictObjects(success[successStatus], [route.url, successStatus], errors);
+    assert.deepEqual(errors, [], errors.join('\n'));
+  }
+  for (const name of ['SettingsResponse', 'AccessLogsResponse', 'TrafficResponse']) {
+    assert.ok(API_SCHEMAS[name], name);
+  }
+});
+
+test('旧路径 404、HEAD/OPTIONS 405+Allow、根/deck 同输入同状态', async (t) => {
+  const context = await createB3aApp();
+  t.after(() => closeB3a(context));
+  const { app } = context;
+  const { cookie } = await setupAdmin(app);
+  for (const pathname of OLD_PATHS) {
+    for (const url of [pathname, `/deck${pathname}`]) {
+      const res = await app.inject({ method: 'GET', url, headers: { cookie } });
+      assert.equal(res.statusCode, 404, url);
+      assert.equal(JSON.parse(res.payload).error.code, 'not_found', url);
+    }
+  }
+
+  const headSettings = await app.inject({ method: 'HEAD', url: '/api/v1/settings' });
+  assert.equal(headSettings.statusCode, 405);
+  assert.equal(headSettings.headers.allow, 'GET, PUT');
+  const headLogs = await app.inject({ method: 'HEAD', url: '/api/v1/logs/access' });
+  assert.equal(headLogs.statusCode, 405);
+  assert.equal(headLogs.headers.allow, 'GET');
+  const headMe = await app.inject({ method: 'HEAD', url: '/api/v1/auth/me' });
+  assert.equal(headMe.statusCode, 405);
+  assert.equal(headMe.headers.allow, 'GET');
+
+  const rootMe = await app.inject({ method: 'GET', url: '/api/v1/auth/me', headers: { cookie } });
+  const deckMe = await app.inject({
+    method: 'GET',
+    url: '/deck/api/v1/auth/me',
+    headers: { cookie },
+  });
+  assert.deepEqual(JSON.parse(deckMe.payload).data, JSON.parse(rootMe.payload).data);
+
+  const rootSettings = await app.inject({
+    method: 'GET',
+    url: '/api/v1/settings',
+    headers: { cookie },
+  });
+  const deckSettings = await app.inject({
+    method: 'GET',
+    url: '/deck/api/v1/settings',
+    headers: { cookie },
+  });
+  assert.equal(rootSettings.statusCode, 200);
+  assert.equal(deckSettings.statusCode, 200);
+  const rootBody = JSON.parse(rootSettings.payload);
+  const deckBody = JSON.parse(deckSettings.payload);
+  assert.deepEqual(rootBody.data.settings, deckBody.data.settings);
+});
+
+test('buildApp() 无 db 仍只提供 B1 auth 面', async () => {
+  const app = await buildApp();
+  try {
+    const urls = app.routeManifest
+      .filter((route) => /\/api\/v1\//.test(route.url))
+      .map((route) => route.url);
+    assert.equal(
+      urls.every((url) => url.includes('/auth/')),
+      true,
+      urls.join(','),
+    );
+    const settings = await app.inject({ method: 'GET', url: '/api/v1/settings' });
+    assert.equal(settings.statusCode, 404);
+  } finally {
+    await app.close();
+  }
+});

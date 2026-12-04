@@ -1,5 +1,4 @@
-/* S4-23 C2：缓存快照（只读）；启用/禁用分支与键序保持 BASE。 */
-import { db } from '../../../db.js';
+/* S4-23 C2：缓存快照（只读）；db 由调用方注入（B3a 参数化）。 */
 
 function parseJsonArray(value) {
   try {
@@ -30,7 +29,7 @@ function disabledRawRow(row) {
   };
 }
 
-function readDisabledSnapshot(snapshot) {
+function readDisabledSnapshot(db, snapshot) {
   // 关闭远程拉取仍保留并展示缓存原貌（只读），但不参与求值。
   const cached = db.prepare('SELECT * FROM holiday_cache ORDER BY year ASC').all();
   for (const row of cached) {
@@ -62,7 +61,7 @@ function rawRow(row) {
   return raw;
 }
 
-function readEnabledSnapshot(snapshot, config, now) {
+function readEnabledSnapshot(db, snapshot, config, now) {
   const rows = db.prepare('SELECT * FROM holiday_cache ORDER BY year ASC').all();
   for (const row of rows) {
     const raw = rawRow(row);
@@ -102,6 +101,6 @@ export function readHolidayCacheSnapshot(deps, { now = Date.now() } = {}) {
     conflictYears: new Set(),
     rawRows: new Map(),
   };
-  if (!config.enabled) return readDisabledSnapshot(snapshot);
-  return readEnabledSnapshot(snapshot, config, now);
+  if (!config.enabled) return readDisabledSnapshot(deps.db, snapshot);
+  return readEnabledSnapshot(deps.db, snapshot, config, now);
 }

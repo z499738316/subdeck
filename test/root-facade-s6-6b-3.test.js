@@ -461,7 +461,12 @@ test('AC-03/07：新目录只被 owner 与目录内部引用；core 不反向 im
     ['src/legado.js', 'src/modules/legado/core/'],
     ['src/app.js', 'src/composition/'],
   ]) {
-    assert.deepEqual(externalImporters(dir), [owner], dir + ' importer');
+    // B3a：3.0 组合根是 holiday core 的第二个显式 importer（旧门面仍是 owner）。
+    const expected =
+      dir === 'src/modules/holidays/core/'
+        ? [owner, 'src/composition/b3a-services.js'].sort()
+        : [owner];
+    assert.deepEqual(externalImporters(dir), expected, dir + ' importer');
   }
   for (const [facade, dir] of FACADE_FOR_DIR) {
     for (const file of listJsFiles(path.join(ROOT, dir))) {

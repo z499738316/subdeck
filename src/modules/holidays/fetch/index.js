@@ -19,7 +19,7 @@ function sourceUrls(source, year, { HOLIDAY_PRIMARY_SOURCE }) {
 }
 
 async function fetchPrimaryForYear(deps, year, { deadline }) {
-  const cacheRow = cacheRows(year);
+  const cacheRow = cacheRows(deps.db, year);
   const conditional = cacheRow && cacheRow.status !== 'conflict' ? cacheRow : null;
   let primaryError = null;
   let primaryResult = null;
@@ -58,6 +58,7 @@ async function fetchBackupForYear(
     );
     if (result.ok || result.notPublished) {
       writeFetchState(
+        deps.db,
         deps.nowIso,
         deps.HOLIDAY_RETRY_MS,
         deps.HOLIDAY_BACKUP_SOURCE,
@@ -74,6 +75,7 @@ async function fetchBackupForYear(
     backupError = result;
   }
   writeFetchState(
+    deps.db,
     deps.nowIso,
     deps.HOLIDAY_RETRY_MS,
     deps.HOLIDAY_BACKUP_SOURCE,
@@ -94,6 +96,7 @@ async function fetchForYear(deps, year, { now, deadline, refreshHours }) {
   const { primaryResult, primaryError, conditional } = primary;
   if (primaryResult) {
     writeFetchState(
+      deps.db,
       deps.nowIso,
       deps.HOLIDAY_RETRY_MS,
       deps.HOLIDAY_PRIMARY_SOURCE,
@@ -104,6 +107,7 @@ async function fetchForYear(deps, year, { now, deadline, refreshHours }) {
     return { ...primaryResult, requestedYear: year };
   }
   writeFetchState(
+    deps.db,
     deps.nowIso,
     deps.HOLIDAY_RETRY_MS,
     deps.HOLIDAY_PRIMARY_SOURCE,
@@ -118,10 +122,10 @@ export function createHolidayFetchDomain(deps) {
   return {
     sourceUrls: (source, year) => sourceUrls(source, year, deps),
     fetchForYear: (year, options) => fetchForYear(deps, year, options),
-    writeCacheRow: (input) => writeCacheRow(deps.bumpCacheVersion, input),
+    writeCacheRow: (input) => writeCacheRow(deps.db, deps.bumpCacheVersion, input),
     touchCacheChecked: (year, now, result) =>
-      touchCacheChecked(deps.nowIso, deps.bumpCacheVersion, year, now, result),
-    cacheRows,
-    listHolidayFetchStates,
+      touchCacheChecked(deps.db, deps.nowIso, deps.bumpCacheVersion, year, now, result),
+    cacheRows: (year) => cacheRows(deps.db, year),
+    listHolidayFetchStates: () => listHolidayFetchStates(deps.db),
   };
 }

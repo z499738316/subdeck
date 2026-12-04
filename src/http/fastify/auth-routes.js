@@ -9,7 +9,13 @@ import { VERSION } from '../../infra/config.js';
 import { resolveClientIp } from '../../infra/client-ip.js';
 import { createApiError, sanitizeText } from './errors.js';
 import { isHttpsRequest } from './security.js';
-import { LOGIN_REQUEST, SETUP_REQUEST } from './contracts/auth-contracts.js';
+import {
+  AUTH_USER_RESPONSE,
+  EMPTY_QUERY,
+  LOGIN_REQUEST,
+  ME_RESPONSE,
+  SETUP_REQUEST,
+} from './contracts/auth-contracts.js';
 
 const COOKIE_DOMAIN_PATTERN = /^\.?[A-Za-z0-9.-]+$/;
 const SETUP_USERNAME_MESSAGE = '账号需要 3 到 32 个字符，且不能包含空格';
@@ -50,7 +56,8 @@ function clearSessionCookie(reply, request, service, domain) {
 
 function emitAudit(sink, action, { username, request, ip }) {
   const event = {
-    action,
+    // 3.0 审计动作统一 auth.*（旧 HTTP 已是该命名），不出现两套 action。
+    action: action.startsWith('auth.') ? action : `auth.${action}`,
     username: sanitizeText(username, 64),
     requestId: sanitizeText(request?.id || '', 128),
     ip,
@@ -77,11 +84,14 @@ async function handleMe(request, reply, context) {
   const service = await context.getAuthService();
   const token = sessionToken(request, service);
   const authenticated = Boolean(token && service.getSession(token));
+  const filing = typeof context.getFilingNumbers === 'function' ? context.getFilingNumbers() : {};
   const data = {
     initialized: service.isInitialized(),
     authenticated,
     username: authenticated ? service.getAdminUsername() : null,
     version: VERSION,
+    icpNumber: sanitizeText(filing?.icpNumber, 64),
+    policeNumber: sanitizeText(filing?.policeNumber, 64),
   };
   reply.header('Cache-Control', 'no-store').type('application/json; charset=utf-8');
   return reply.send({ data });
@@ -198,17 +208,29 @@ export function registerAuthRoutes(app, options = {}) {
     getAuthService: options.getAuthService,
     auditSink: typeof options.auditSink === 'function' ? options.auditSink : () => {},
     cookieDomain: options.cookieDomain || '',
+    getFilingNumbers: options.getFilingNumbers,
   };
   app.post(
     '/api/v1/auth/setup',
-    { config: { auth: false }, schema: { body: SETUP_REQUEST } },
+    {
+      config: { auth: false },
+      schema: {
+        body: SETUP_REQUEST,
+        querystring: EMPTY_QUERY,
+        response: { 201: AUTH_USER_RESPONSE },
+      },
+    },
     (request, reply) => handleSetup(request, reply, context),
   );
   app.post(
     '/api/v1/auth/login',
     {
       config: { auth: false },
-      schema: { body: LOGIN_REQUEST },
+      schema: {
+        body: LOGIN_REQUEST,
+        querystring: EMPTY_QUERY,
+        response: { 200: AUTH_USER_RESPONSE },
+      },
       onRequest: (request) => reserveLoginAttempt(request, context),
       onError: (request, reply, error, done) => {
         releaseLoginAttempt(request);
@@ -225,10 +247,17 @@ export function registerAuthRoutes(app, options = {}) {
     },
     (request, reply) => handleLogin(request, reply, context),
   );
-  app.post('/api/v1/auth/logout', { config: { auth: false } }, (request, reply) =>
-    handleLogout(request, reply, context),
+  app.post(
+    '/api/v1/auth/logout',
+    { config: { auth: false }, schema: { querystring: EMPTY_QUERY } },
+    (request, reply) => handleLogout(request, reply, context),
   );
-  app.get('/api/v1/auth/me', { config: { auth: false } }, (request, reply) =>
-    handleMe(request, reply, context),
+  app.get(
+    '/api/v1/auth/me',
+    {
+      config: { auth: false },
+      schema: { querystring: EMPTY_QUERY, response: { 200: ME_RESPONSE } },
+    },
+    (request, reply) => handleMe(request, reply, context),
   );
 }

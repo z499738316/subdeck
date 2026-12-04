@@ -4,6 +4,8 @@
  * 纯常量、无副作用，不包含任何密钥/真实地址。
  */
 
+export const EMPTY_QUERY = { type: 'object', properties: {} };
+
 export const FIELD_ERROR = {
   type: 'object',
   required: ['path', 'message'],
@@ -31,7 +33,11 @@ export const API_ERROR = {
         details: {
           type: 'object',
           additionalProperties: false,
-          properties: { parameter: { type: 'string' } },
+          properties: {
+            parameter: { type: 'string' },
+            index: { type: 'integer', minimum: 0 },
+            length: { type: 'integer', minimum: 1 },
+          },
         },
       },
     },
@@ -86,13 +92,22 @@ export const ME_RESPONSE = {
   properties: {
     data: {
       type: 'object',
-      required: ['initialized', 'authenticated', 'username', 'version'],
+      required: [
+        'initialized',
+        'authenticated',
+        'username',
+        'version',
+        'icpNumber',
+        'policeNumber',
+      ],
       additionalProperties: false,
       properties: {
         initialized: { type: 'boolean' },
         authenticated: { type: 'boolean' },
         username: { type: ['string', 'null'] },
         version: { type: 'string' },
+        icpNumber: { type: 'string' },
+        policeNumber: { type: 'string' },
       },
     },
   },
