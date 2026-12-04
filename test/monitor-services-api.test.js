@@ -20,6 +20,31 @@ function fields(name, overrides = {}) {
   return { name, type: 'http', target: 'http://10.9.8.7:8123/health', ...overrides };
 }
 
+async function createProbedMonitor(world, label) {
+  const name = uniqueName(label);
+  const created = await world.call('handleCreateMonitor', {
+    body: fields(name, { notifyEnabled: true }),
+  });
+  assert.equal(created.status, 201);
+  const id = created.json().monitor.id;
+  const seed = store.getMonitorRow(id);
+  store.applyProbeResult({
+    monitorId: id,
+    targetVersion: seed.target_version,
+    status: 'up',
+    checkedAt: new Date().toISOString(),
+    responseMs: 5,
+    attempts: 1,
+    errorType: '',
+    httpStatus: 200,
+    certExpiresAt: null,
+    redirects: 0,
+  });
+  const rowBefore = store.getMonitorRow(id);
+  assert.equal(rowBefore.status, 'up');
+  return { id, name, rowBefore };
+}
+
 test('API：创建 HTTP/TCP/Ping 与列表摘要/审计', async () => {
   cleanupWorld();
   const world = createHandlerWorld();
@@ -208,6 +233,165 @@ test('API：PUT notifyEnabled 非布尔 400 且不部分写入、不写审计', 
     assert.equal(row.name, originalName, '名称未被部分写入');
     assert.equal(row.notify_enabled, 1);
     assert.equal(updates(), auditBefore, '400 不写成功更新审计');
+  } finally {
+    cleanupWorld();
+  }
+});
+
+test('API：POST enabled 严格布尔：缺省启用，true/false 落库，非布尔 400 不建行不写审计', async () => {
+  cleanupWorld();
+  const world = createHandlerWorld();
+  try {
+    const ownCount = () => store.listMonitorRows().filter((row) => isOwnName(row.name)).length;
+    const createdAudits = () =>
+      world.audits.filter((entry) => entry.action === 'monitor.create').length;
+    const before = ownCount();
+    const auditBefore = createdAudits();
+
+    for (const value of ['false', 'true', 1, 0, null, [], {}, '']) {
+      const label = JSON.stringify(value);
+      const response = await world.call('handleCreateMonitor', {
+        body: fields(uniqueName('enabled-bad'), { enabled: value }),
+      });
+      assert.equal(response.status, 400, `非布尔 enabled 应 400：${label}`);
+      assert.match(response.json().error.message, /enabled/, label);
+      assert.equal(ownCount(), before, `400 不得创建行：${label}`);
+      assert.equal(createdAudits(), auditBefore, `400 不得写创建审计：${label}`);
+    }
+
+    const mixed = await world.call('handleCreateMonitor', {
+      body: fields(uniqueName('enabled-mixed'), { enabled: 'false', notifyEnabled: true }),
+    });
+    assert.equal(mixed.status, 400, '混合非法请求整体 400');
+    assert.equal(ownCount(), before, '混合请求不得部分创建');
+    assert.equal(createdAudits(), auditBefore);
+
+    const omitted = await world.call('handleCreateMonitor', {
+      body: fields(uniqueName('enabled-default')),
+    });
+    assert.equal(omitted.status, 201);
+    assert.equal(omitted.json().monitor.enabled, true, '缺省仍按启用');
+    assert.equal(store.getMonitorRow(omitted.json().monitor.id).enabled, 1);
+
+    const off = await world.call('handleCreateMonitor', {
+      body: fields(uniqueName('enabled-false'), { enabled: false, notifyEnabled: 'true' }),
+    });
+    assert.equal(off.status, 201);
+    assert.equal(off.json().monitor.enabled, false);
+    const offRow = store.getMonitorRow(off.json().monitor.id);
+    assert.equal(offRow.enabled, 0);
+    assert.equal(offRow.status, 'paused');
+    assert.equal(offRow.notify_enabled, 0, 'notifyEnabled 语义不变：非布尔按关闭');
+
+    const on = await world.call('handleCreateMonitor', {
+      body: fields(uniqueName('enabled-true'), { enabled: true }),
+    });
+    assert.equal(on.status, 201);
+    assert.equal(on.json().monitor.enabled, true);
+    assert.equal(store.getMonitorRow(on.json().monitor.id).enabled, 1);
+  } finally {
+    cleanupWorld();
+  }
+});
+
+test('API：PUT enabled 非布尔 400：不落库、不写成功审计、不部分写入', async () => {
+  cleanupWorld();
+  const world = createHandlerWorld();
+  try {
+    const { id, name, rowBefore } = await createProbedMonitor(world, 'enabled-put');
+    const updates = () => world.audits.filter((entry) => entry.action === 'monitor.update').length;
+    const auditBefore = updates();
+
+    for (const value of ['false', 'true', 1, 0, null, [], {}, '']) {
+      const label = JSON.stringify(value);
+      const response = await world.call('handleUpdateMonitor', {
+        params: [String(id)],
+        body: { enabled: value },
+      });
+      assert.equal(response.status, 400, `非布尔 enabled 应 400：${label}`);
+      assert.match(response.json().error.message, /enabled/, label);
+      const row = store.getMonitorRow(id);
+      assert.equal(row.enabled, rowBefore.enabled, `非法值不应写库：${label}`);
+      assert.equal(row.status, rowBefore.status, `非法值不应改状态：${label}`);
+      assert.equal(row.last_checked_at, rowBefore.last_checked_at);
+      assert.equal(row.notify_enabled, rowBefore.notify_enabled);
+      assert.equal(row.name, name);
+      assert.equal(updates(), auditBefore, `400 不写成功更新审计：${label}`);
+    }
+
+    const mixed = await world.call('handleUpdateMonitor', {
+      params: [String(id)],
+      body: { name: uniqueName('enabled-mixed'), enabled: 'false' },
+    });
+    assert.equal(mixed.status, 400);
+    assert.equal(store.getMonitorRow(id).name, name, '名称未被部分写入');
+    assert.equal(store.getMonitorRow(id).enabled, rowBefore.enabled);
+    assert.equal(updates(), auditBefore);
+
+    for (const value of ['false', 'true', 0, 1, null, [], {}]) {
+      const response = await world.call('handleUpdateMonitor', {
+        params: [String(id)],
+        body: { notifyEnabled: value },
+      });
+      assert.equal(response.status, 400, `notifyEnabled 非布尔仍 400：${JSON.stringify(value)}`);
+    }
+    assert.equal(store.getMonitorRow(id).notify_enabled, rowBefore.notify_enabled);
+    assert.equal(updates(), auditBefore, 'notifyEnabled 400 不写成功审计');
+  } finally {
+    cleanupWorld();
+  }
+});
+
+test('API：PUT enabled 布尔生效与缺省保持：启停状态按既有语义转换', async () => {
+  cleanupWorld();
+  const world = createHandlerWorld();
+  try {
+    const { id, name, rowBefore } = await createProbedMonitor(world, 'enabled-put');
+    const unchanged = await world.call('handleUpdateMonitor', {
+      params: [String(id)],
+      body: { enabled: true },
+    });
+    assert.equal(unchanged.status, 200);
+    const rowAfterUnchanged = store.getMonitorRow(id);
+    assert.equal(rowAfterUnchanged.enabled, 1);
+    assert.equal(rowAfterUnchanged.status, 'up', '值未变化时不重复写启停状态');
+    assert.equal(rowAfterUnchanged.last_checked_at, rowBefore.last_checked_at);
+
+    const paused = await world.call('handleUpdateMonitor', {
+      params: [String(id)],
+      body: { enabled: false },
+    });
+    assert.equal(paused.status, 200);
+    assert.equal(paused.json().monitor.enabled, false);
+    const pausedRow = store.getMonitorRow(id);
+    assert.equal(pausedRow.enabled, 0);
+    assert.equal(pausedRow.status, 'paused', '启用→禁用按暂停语义');
+
+    const keepOff = await world.call('handleUpdateMonitor', {
+      params: [String(id)],
+      body: { group: '保留' },
+    });
+    assert.equal(keepOff.status, 200);
+    assert.equal(keepOff.json().monitor.enabled, false, '不传保持 false');
+
+    const resumed = await world.call('handleUpdateMonitor', {
+      params: [String(id)],
+      body: { enabled: true },
+    });
+    assert.equal(resumed.status, 200);
+    assert.equal(resumed.json().monitor.enabled, true);
+    const resumedRow = store.getMonitorRow(id);
+    assert.equal(resumedRow.enabled, 1);
+    assert.equal(resumedRow.status, 'pending', '禁用→启用按恢复语义');
+    assert.equal(resumedRow.last_checked_at, null);
+
+    const keepOn = await world.call('handleUpdateMonitor', {
+      params: [String(id)],
+      body: { group: '' },
+    });
+    assert.equal(keepOn.status, 200);
+    assert.equal(keepOn.json().monitor.enabled, true, '不传保持 true');
+    assert.equal(store.getMonitorRow(id).name, name);
   } finally {
     cleanupWorld();
   }

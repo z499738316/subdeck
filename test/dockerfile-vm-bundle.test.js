@@ -103,7 +103,10 @@ test('监督脚本：固定二进制/版本、兼容 POSIX sh、无调试与注�
   assert.match(script, /^#!\/bin\/sh\n/);
   assert.match(script, /^VM_BIN=\/usr\/local\/bin\/victoria-metrics$/m);
   assert.match(script, /^VM_VERSION=v1\.157\.0$/m);
-  assert.match(script, /\[ "\$\{VM_ENABLED:-1\}" = "0" \]/);
+  assert.match(script, /\[ "\$\{VM_ENABLED\+x\}" = "x" \]/, '区分未设置与显式空值');
+  assert.match(script, /0\) exec "\$@" ;;/, 'VM_ENABLED=0 在任何 mkdir/日志前直接 exec');
+  assert.match(script, /VM_ENABLED 值非法，按默认启用/);
+  assert.match(script, /trim_ascii_ws/, 'VM_ENABLED 与延迟参数共用 ASCII trim');
   assert.doesNotMatch(script, /set -x|\beval\b|sh -c/, '禁止调试/拼接执行');
   assert.match(script, /-storageDataPath="\$storage"/);
   assert.match(script, /-httpListenAddr="\$\{vm_host\}:\$\{vm_port\}"/);

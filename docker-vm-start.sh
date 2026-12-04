@@ -12,10 +12,47 @@ log() {
   printf '[vm-start] %s\n' "$*"
 }
 
-# 仅字面量 0 关闭；空值或其他值（如 1、false）都按开启处理，且必须在
-# 任何 mkdir/日志之前直接 exec，保证禁用路径与旧入口完全一致。
-if [ "${VM_ENABLED:-1}" = "0" ]; then
-  exec "$@"
+# 仅 ASCII 空白（空格/制表符/换行/回车/垂直制表/换页）可去除；NBSP、全角空格、
+# BOM 等非 ASCII 空白不 trim，按非法处理。应用侧使用同一 ASCII 空白集合。
+TAB=$(printf '\t')
+LF='
+'
+CR=$(printf '\r')
+VT=$(printf '\v')
+FF=$(printf '\f')
+
+is_ascii_ws() {
+  case "$1" in
+    ' '|"$TAB"|"$LF"|"$CR"|"$VT"|"$FF") return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+trim_ascii_ws() {
+  value=$1
+  while [ -n "$value" ]; do
+    first=${value%"${value#?}"}
+    is_ascii_ws "$first" || break
+    value=${value#?}
+  done
+  while [ -n "$value" ]; do
+    last=${value#"${value%?}"}
+    is_ascii_ws "$last" || break
+    value=${value%?}
+  done
+  printf '%s' "$value"
+}
+
+# VM_ENABLED：先 ASCII trim；仅 1/0 有效。0（含 " 0 "）必须在任何 mkdir/日志之前
+# 直接 exec，保证禁用路径与旧入口一致；未设置默认启用且不告警；空/纯空白/非法值
+# （含非 ASCII 空白）按默认启用并只记类别日志，不打印原始值。
+if [ "${VM_ENABLED+x}" = "x" ]; then
+  vm_enabled=$(trim_ascii_ws "$VM_ENABLED")
+  case "$vm_enabled" in
+    0) exec "$@" ;;
+    1) : ;;
+    *) log 'VM_ENABLED 值非法，按默认启用 VictoriaMetrics' ;;
+  esac
 fi
 
 stopping=0
@@ -124,30 +161,11 @@ resolve_addr() {
   return 0
 }
 
-# 去掉两端空白（POSIX space：空格/制表符/换行等），中间空白保留；
-# 应用侧同用 trim 口径，避免 shell 误判带空白的合法值。
-trim_ws() {
-  value=$1
-  while :; do
-    case "$value" in
-      [[:space:]]*) value=${value#?} ;;
-      *) break ;;
-    esac
-  done
-  while :; do
-    case "$value" in
-      *[[:space:]]) value=${value%?} ;;
-      *) break ;;
-    esac
-  done
-  printf '%s' "$value"
-}
-
-# 解析 VM_LATENCY_OFFSET：两端空白先去除；整数 + s/m/h，换算后 1–300 秒。
-# trim 后为空按未设置取默认 10s（不告警）；非法值回退 10s 并返回 1
-# （调用方只记类别日志，不打印原始值）。
+# 解析 VM_LATENCY_OFFSET：两端 ASCII 空白先去除（非 ASCII 空白按非法处理）；
+# 整数 + s/m/h，换算后 1–300 秒。trim 后为空按未设置取默认 10s（不告警）；
+# 非法值回退 10s 并返回 1（调用方只记类别日志，不打印原始值）。
 resolve_latency() {
-  latency=$(trim_ws "${VM_LATENCY_OFFSET:-$DEFAULT_VM_LATENCY}")
+  latency=$(trim_ascii_ws "${VM_LATENCY_OFFSET:-$DEFAULT_VM_LATENCY}")
   if [ -z "$latency" ]; then
     latency=$DEFAULT_VM_LATENCY
     return 0

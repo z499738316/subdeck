@@ -250,6 +250,36 @@ test('AC-01 延迟参数两端空白：API 生效秒数与 shell trim 后一致'
   }
 });
 
+test('AC-06 非 ASCII 空白不 trim：API 生效秒数与 shell 一致回退 10', async (t) => {
+  const NBSP = '\u00a0';
+  const IDEOGRAPHIC_SPACE = '\u3000';
+  const BOM = '\ufeff';
+  for (const [raw, expected] of [
+    [`${NBSP}30s`, 10],
+    [`30s${NBSP}`, 10],
+    [`${IDEOGRAPHIC_SPACE}30s`, 10],
+    [`${BOM}30s`, 10],
+    [` ${NBSP}1m${NBSP} `, 10],
+    ['\v30s\f', 30],
+  ]) {
+    const world = await startHostsWorld({
+      env: { ...RELAXED, VM_ENABLED: '0', VM_URL: 'http://127.0.0.1:1', VM_LATENCY_OFFSET: raw },
+    });
+    t.after(() => world.dispose());
+    const host = await world.request('/api/hosts', {
+      method: 'POST',
+      body: { name: 'T2VM-NONASCII' },
+    });
+    const response = await world.request(`/api/hosts/${host.body.host.id}/metrics?range=1h`);
+    assert.equal(response.status, 200);
+    assert.equal(
+      response.body.latencyOffsetSeconds,
+      expected,
+      `VM_LATENCY_OFFSET=${JSON.stringify(raw)}`,
+    );
+  }
+});
+
 test('AC-04 VM 不可达：固定 503，不回显地址/上游错误', async (t) => {
   const down = await startHostsWorld({ env: { ...RELAXED, VM_URL: 'http://127.0.0.1:1' } });
   t.after(() => down.dispose());

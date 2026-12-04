@@ -61,8 +61,16 @@ async function listMonitors(req, res, ctx) {
   });
 }
 
+function assertBooleanField(value, field) {
+  if (typeof value !== 'boolean') {
+    throw new HttpError(400, `${field} 必须是布尔值`, { errors: [`${field} 必须是布尔值`] });
+  }
+}
+
 async function createMonitor(req, res, ctx) {
   const body = await ctx.readJson(req);
+  // enabled 严格布尔：非布尔 400，且在任何落库/审计之前拒绝；缺省仍按启用。
+  if (body.enabled !== undefined) assertBooleanField(body.enabled, 'enabled');
   const name = validateName(body.name);
   if (name.error) throw new HttpError(400, name.error);
   const group = validateGroup(body.group);
@@ -77,7 +85,7 @@ async function createMonitor(req, res, ctx) {
   }
   assertNameAvailable(name.value);
   const resolved = await resolveNewTarget(type.value, body.target);
-  const enabled = body.enabled !== false;
+  const enabled = body.enabled === undefined ? true : body.enabled;
   const row = createRowInput({
     name: name.value,
     group: group.value,
@@ -107,6 +115,9 @@ async function createMonitor(req, res, ctx) {
 }
 
 function collectFieldChanges(body, row) {
+  // enabled 严格布尔：与 notifyEnabled 一致，非布尔在任何写库/审计之前 400；
+  // 缺省不改变（实际应用见 applyEnabledChange）。
+  if (body.enabled !== undefined) assertBooleanField(body.enabled, 'enabled');
   const changes = {};
   if (body.name !== undefined) {
     const name = validateName(body.name);
@@ -137,11 +148,7 @@ function collectFieldChanges(body, row) {
   if (body.notifyEnabled !== undefined) {
     // 与 POST 的“仅布尔 true 开启”口径区分：编辑接口不猜真值，非布尔直接 400，
     // 且在写库前拒绝，避免 "false" 被写成 1 或与同请求其他字段部分落库。
-    if (typeof body.notifyEnabled !== 'boolean') {
-      throw new HttpError(400, 'notifyEnabled 必须是布尔值', {
-        errors: ['notifyEnabled 必须是布尔值'],
-      });
-    }
+    assertBooleanField(body.notifyEnabled, 'notifyEnabled');
     changes.notify_enabled = body.notifyEnabled ? 1 : 0;
   }
   return changes;
@@ -168,7 +175,8 @@ async function prepareTargetChange(body, row) {
 
 function applyEnabledChange(body, row) {
   if (body.enabled === undefined) return false;
-  const enabled = Boolean(body.enabled);
+  // collectFieldChanges 已保证此处为布尔；不再按 JS 真值猜测。
+  const enabled = body.enabled;
   if (enabled === Boolean(row.enabled)) return false;
   store.setMonitorEnabled(row.id, enabled, {
     status: enabled ? 'pending' : 'paused',

@@ -3,12 +3,14 @@ import { moduleLogger } from '../../infra/logger.js';
 /*
  * VictoriaMetrics 集成配置（T2 / 2.10.1）。
  *
- * 关闭优先：VM_ENABLED 严格等于 '0' 时完全不写不查，即使 VM_URL 存在。
+ * 关闭优先：VM_ENABLED 先做 ASCII trim，仅 '1'/'0' 有效；'0' 时完全不写不查，
+ * 即使 VM_URL 存在。空/纯空白/非法值按默认启用并只记类别日志（不打印原始值）。
  * 地址边界：只允许 http + loopback 主机（127.0.0.1 / localhost / [::1]），
  * 无 userinfo/query/hash、路径只能是根；非 loopback 按禁用处理（fail closed）
  * 且只记一次类别日志（不打印地址）。不支持远程 VM。
  * 延迟：VM_LATENCY_OFFSET 默认 10s，允许整数 s/m/h 且换算后 1–300 秒；
- * 非法值回退 10 秒，只记「延迟参数非法」类别日志，不打印原始环境值。
+ * 两端只 trim ASCII 空白（非 ASCII 空白按非法处理）；非法值回退 10 秒，
+ * 只记「延迟参数非法」类别日志，不打印原始环境值。
  */
 
 export const VM_DEFAULTS = Object.freeze({
@@ -32,6 +34,13 @@ const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 const LATENCY_UNIT_SECONDS = Object.freeze({ s: 1, m: 60, h: 3600 });
 const LATENCY_MIN_SECONDS = 1;
 const LATENCY_MAX_SECONDS = 300;
+// 只去除 ASCII 空白（空格/制表符/换行/回车/垂直制表/换页）；NBSP(U+00A0)、
+// 全角空格(U+3000)、BOM(U+FEFF) 等非 ASCII 空白不 trim，按非法处理，与容器入口脚本一致。
+const ASCII_WHITESPACE_TRIM = /^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g;
+
+function trimAsciiWhitespace(value) {
+  return String(value).replace(ASCII_WHITESPACE_TRIM, '');
+}
 
 export function parseQueueMax(value) {
   if (typeof value !== 'string' && typeof value !== 'number') return VM_DEFAULTS.queueMax;
@@ -46,9 +55,10 @@ export function parseQueueMax(value) {
  * 解析 VM_LATENCY_OFFSET（整数 + s/m/h，换算后 1–300 秒）。
  * 返回 { seconds, valid }；空值/未设置按默认 10 秒且 valid=true，
  * 格式或范围非法时 valid=false 并把 seconds 回退为默认值。
+ * 只 trim ASCII 空白；含 NBSP/全角空格/BOM 等非 ASCII 空白按非法处理。
  */
 export function parseLatencyOffset(raw) {
-  const text = typeof raw === 'string' || typeof raw === 'number' ? String(raw).trim() : '';
+  const text = typeof raw === 'string' || typeof raw === 'number' ? trimAsciiWhitespace(raw) : '';
   if (!text) return { seconds: VM_DEFAULTS.latencyOffsetSeconds, valid: true };
   const match = /^([0-9]+)([smh])$/.exec(text);
   if (!match) return { seconds: VM_DEFAULTS.latencyOffsetSeconds, valid: false };
@@ -61,6 +71,19 @@ export function parseLatencyOffset(raw) {
     return { seconds: VM_DEFAULTS.latencyOffsetSeconds, valid: false };
   }
   return { seconds, valid: true };
+}
+
+/**
+ * 解析 VM_ENABLED：先 ASCII trim，仅 '1'/'0' 有效；未设置默认启用。
+ * 返回 { enabled, valid }；空/纯空白/非法值（含非 ASCII 空白）按默认启用
+ * 且 valid=false（调用方只记类别日志，不打印原值）。
+ */
+export function parseVmEnabled(raw) {
+  if (raw === undefined || raw === null) return { enabled: true, valid: true };
+  const text = trimAsciiWhitespace(raw);
+  if (text === '0') return { enabled: false, valid: true };
+  if (text === '1') return { enabled: true, valid: true };
+  return { enabled: true, valid: false };
 }
 
 /**
@@ -96,8 +119,7 @@ export function isLoopbackAddress(baseUrl) {
 /** 纯函数：只读环境变量，便于单测；不产生日志/副作用。 */
 export function readVmConfig(env = process.env) {
   const latency = parseLatencyOffset(env.VM_LATENCY_OFFSET);
-  const enabledFlag = String(env.VM_ENABLED ?? '1').trim();
-  if (enabledFlag === '0') {
+  if (!parseVmEnabled(env.VM_ENABLED).enabled) {
     return {
       enabled: false,
       reason: 'disabled',
@@ -135,6 +157,11 @@ export function getVmConfig() {
   if (!parseLatencyOffset(process.env.VM_LATENCY_OFFSET).valid) {
     logger.warn('VM_LATENCY_OFFSET 延迟参数非法，已回退 10 秒', {
       category: 'invalid_latency_offset',
+    });
+  }
+  if (!parseVmEnabled(process.env.VM_ENABLED).valid) {
+    logger.warn('VM_ENABLED 值非法，按默认启用 VictoriaMetrics', {
+      category: 'invalid_vm_enabled',
     });
   }
   const config = readVmConfig(process.env);
