@@ -1,0 +1,236 @@
+/* B3c-AC-08/AC-10：baseline 42 表、双 DATA_DIR 隔离、import 图、边界 diff、只读 GET。 */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { initDb } from '../src/platform/db.js';
+import { closeB3c, createB3cApp, json, makeTempDir, waitFor } from './helpers/b3c-app.js';
+import { createFetchStub, createSubstoreStub, responseText } from './helpers/b3c-stubs.js';
+import { bookSource, seedBookSourceResource, seedUsageCounter } from './helpers/b3c-seed.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BASE = '536d56d';
+const CHECK_TABLES = [
+  'subscription_checks',
+  'book_source_check_runs',
+  'book_source_checks',
+  'tvbox_check_runs',
+  'tvbox_checks',
+  'tvbox_live_channels',
+];
+
+function tableNames(db) {
+  return db
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+    .all()
+    .map((row) => row.name)
+    .sort();
+}
+
+async function makeApp(t, dir, options = {}) {
+  const ctx = await createB3cApp({
+    dataDir: dir,
+    substoreClient: createSubstoreStub([]),
+    fetchImpl: createFetchStub(() => responseText('ok')).fetchImpl,
+    ...options,
+  });
+  t.after(() => closeB3c(ctx));
+  return ctx;
+}
+
+function localImports(file, seen) {
+  if (seen.has(file)) return;
+  seen.add(file);
+  const source = fs.readFileSync(file, 'utf8');
+  const specs = [
+    ...source.matchAll(/^\s*(?:import|export)[\s\S]*?from\s+['"]([^'"]+)['"]/gm),
+    ...source.matchAll(/^\s*import\s+['"]([^'"]+)['"]/gm),
+    ...source.matchAll(/import\(\s*['"]([^'"]+)['"]\s*\)/g),
+  ].map((match) => match[1]);
+  for (const spec of specs) {
+    if (!spec.startsWith('.')) continue;
+    const resolved = path.resolve(path.dirname(file), spec);
+    if (fs.existsSync(resolved)) localImports(resolved, seen);
+  }
+}
+
+test('baseline 42 表 + 体检表初始 0 行 + 不新增表', async (t) => {
+  const dir = makeTempDir();
+  const { db } = initDb({ dataDir: dir });
+  t.after(() => {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  assert.equal(tableNames(db).length, 42);
+  assert.equal(tableNames(db).includes('check_runs'), false);
+  for (const table of CHECK_TABLES) {
+    assert.equal(Number(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n), 0, table);
+  }
+  assert.equal(Number(db.prepare('SELECT COUNT(*) AS n FROM notification_deliveries').get().n), 0);
+});
+
+test('双 DATA_DIR：A 的作业/导出在 B 不可见，A ID 在 B 404，表集合不变', async (t) => {
+  const dirA = makeTempDir('subdeck-b3c-a-');
+  const dirB = makeTempDir('subdeck-b3c-b-');
+  t.after(() => {
+    fs.rmSync(dirA, { recursive: true, force: true });
+    fs.rmSync(dirB, { recursive: true, force: true });
+  });
+  const a = await makeApp(t, dirA);
+  const b = await makeApp(t, dirB);
+  seedBookSourceResource(a.db, {
+    name: 'A 合集',
+    sources: [bookSource('A 源', 'https://a.example.test/s')],
+  });
+  seedBookSourceResource(b.db, {
+    name: 'B 合集',
+    sources: [bookSource('B 源', 'https://b.example.test/s')],
+  });
+  const createA = await a.request('POST', '/api/v1/check-runs', {
+    body: { type: 'book-source', scope: { mode: 'all' } },
+  });
+  assert.equal(createA.statusCode, 202, createA.payload);
+  const idA = json(createA).data.id;
+  await waitFor(async () => {
+    const body = json(await a.request('GET', `/api/v1/check-runs/${idA}`)).data;
+    return body.status === 'finished' ? body : null;
+  });
+  const exportA = await a.request('GET', `/api/v1/check-runs/${idA}/export?format=csv`);
+  assert.equal(exportA.statusCode, 200, exportA.payload);
+
+  assert.deepEqual(json(await b.request('GET', '/api/v1/check-runs')).data, []);
+  assert.equal(json(await b.request('GET', '/api/v1/book-source-checks')).data.length, 1);
+  assert.equal(json(await b.request('GET', '/api/v1/book-source-checks')).data[0].name, 'B 源');
+  assert.equal((await b.request('GET', `/api/v1/check-runs/${idA}`)).statusCode, 404);
+  assert.equal(
+    (await b.request('GET', `/api/v1/check-runs/${idA}/export?format=csv`)).statusCode,
+    404,
+  );
+
+  const createB = await b.request('POST', '/api/v1/check-runs', {
+    body: { type: 'book-source', scope: { mode: 'all' } },
+  });
+  const idB = json(createB).data.id;
+  assert.equal((await a.request('GET', `/api/v1/check-runs/${idB}`)).statusCode, 404);
+
+  const createAudit = a.db
+    .prepare("SELECT request_id FROM audit_logs WHERE action = 'check_run.create'")
+    .get();
+  assert.ok(createAudit.request_id);
+  assert.equal(createA.headers['x-request-id'], createAudit.request_id);
+  assert.equal(
+    Number(a.db.prepare('SELECT COUNT(*) AS n FROM notification_deliveries').get().n),
+    0,
+  );
+  assert.equal(tableNames(a.db).length, 42);
+  assert.equal(tableNames(b.db).length, 42);
+});
+
+test('GET /ai/usage 只读：不删不改计数、不写 aggregates/resources/settings', async (t) => {
+  const dir = makeTempDir('subdeck-b3c-ai-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ctx = await makeApp(t, dir);
+  const now = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  ctx.db
+    .prepare(
+      `INSERT INTO aggregates (slug, name, collection, kind, config, created_at, updated_at)
+       VALUES ('a', 'A', 'x', 'ai', ?, '2026-01-01', '2026-01-01')`,
+    )
+    .run(JSON.stringify({ budget: { enabled: true, dailyCost: 1 } }));
+  const aggregateId = Number(ctx.db.prepare('SELECT id FROM aggregates').get().id);
+  seedUsageCounter(ctx.db, { scopeId: aggregateId, periodKey: now, values: { cost: 1 } });
+  seedUsageCounter(ctx.db, { scopeId: aggregateId, periodKey: '2024-01-01', values: { cost: 9 } });
+  const snapshot = ctx.db.prepare('SELECT * FROM ai_usage_counters ORDER BY period_key').all();
+  const settings = ctx.db.prepare('SELECT * FROM settings ORDER BY key').all();
+  const resources = ctx.db.prepare('SELECT * FROM resources ORDER BY id').all();
+  const res = await ctx.request('GET', '/api/v1/ai/usage');
+  assert.equal(res.statusCode, 200, res.payload);
+  assert.deepEqual(
+    ctx.db.prepare('SELECT * FROM ai_usage_counters ORDER BY period_key').all(),
+    snapshot,
+  );
+  assert.deepEqual(ctx.db.prepare('SELECT * FROM settings ORDER BY key').all(), settings);
+  assert.deepEqual(ctx.db.prepare('SELECT * FROM resources ORDER BY id').all(), resources);
+});
+
+test('import 图：新组合根/路由/服务不命中旧 db/crypto/paths/门面/AI 服务', () => {
+  const roots = [
+    'src/composition/b3c-services.js',
+    'src/http/fastify/routes/b3c-check-runs-routes.js',
+    'src/http/fastify/routes/b3c-check-view-routes.js',
+    'src/http/fastify/routes/b3c-ai-routes.js',
+    ...fs
+      .readdirSync(path.join(ROOT, 'src/modules/b3c'), { recursive: true })
+      .filter((name) => String(name).endsWith('.js'))
+      .map((name) => path.join('src/modules/b3c', String(name))),
+  ];
+  const seen = new Set();
+  for (const root of roots) localImports(path.join(ROOT, root), seen);
+  const forbidden = [
+    'src/db.js',
+    'src/infra/crypto.js',
+    'src/infra/paths.js',
+    'src/subscription-checks.js',
+    'src/book-source-checks.js',
+    'src/tvbox-checks.js',
+    'src/notifications.js',
+    'src/modules/ai-gateway/service.js',
+    'src/modules/ai-gateway/usage/report.js',
+    'src/modules/ai-gateway/usage/counters.js',
+    'src/modules/ai-gateway/usage/budget.js',
+    'src/modules/ai-gateway/fetch-models.js',
+    'src/modules/ai-gateway/upstream-keys.js',
+  ];
+  const rel = (file) => path.relative(ROOT, file).split(path.sep).join('/');
+  const hits = [...seen].map(rel).filter((file) => forbidden.includes(file));
+  assert.deepEqual(hits, []);
+  assert.ok([...seen].length > 20);
+});
+
+test('旧 HTTP/前端页面零 diff；package.json 与平台迁移零 diff', () => {
+  const run = (args) => spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
+  const paths = [
+    'server.js',
+    'src/app.js',
+    'src/http/routes',
+    'src/http/server.js',
+    'src/http/router.js',
+    'src/http/static.js',
+    'src/http/body.js',
+    'src/http/response.js',
+    'src/http/middleware',
+    'src/db.js',
+    'src/db',
+    'src/infra/crypto.js',
+    'src/infra/paths.js',
+    'web/src/pages',
+  ];
+  const diff = run(['diff', '--exit-code', BASE, '--', ...paths]);
+  assert.equal(diff.status, 0, diff.stdout + diff.stderr);
+  const platform = run([
+    'diff',
+    '--exit-code',
+    BASE,
+    '--',
+    'src/platform',
+    'src/platform/migrations',
+  ]);
+  assert.equal(platform.status, 0, platform.stdout + platform.stderr);
+  const pkg = run(['diff', '--exit-code', BASE, '--', 'package.json', 'package-lock.json']);
+  assert.equal(pkg.status, 0, pkg.stdout + pkg.stderr);
+});
+
+test('app.close 后临时目录可删除且无 secret.key 外泄', async () => {
+  const dir = makeTempDir('subdeck-b3c-clean-');
+  const ctx = await createB3cApp({
+    dataDir: dir,
+    substoreClient: createSubstoreStub([]),
+    fetchImpl: createFetchStub(() => responseText('ok')).fetchImpl,
+  });
+  assert.ok(fs.existsSync(path.join(dir, 'secret.key')));
+  await closeB3c({ ...ctx, ownsDir: false });
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.equal(fs.existsSync(dir), false);
+});

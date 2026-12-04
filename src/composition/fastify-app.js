@@ -31,6 +31,7 @@ import { registerQuerySemantics } from '../http/fastify/query-semantics.js';
 import { registerSurface } from '../http/fastify/surface.js';
 import { createB3aServices } from './b3a-services.js';
 import { createB3bServices } from './b3b-services.js';
+import { createB3cServices } from './b3c-services.js';
 
 export { MAX_PARAM_LENGTH };
 
@@ -159,6 +160,7 @@ async function registerMountedSurfaces(app, surfaceOptions) {
 function registerServiceLifecycle(app, services) {
   if (!services?.dispose && !services?.b3b?.dispose) return;
   app.addHook('onClose', async () => {
+    services?.b3c?.dispose?.();
     services?.b3b?.dispose?.();
     services?.dispose?.();
   });
@@ -179,6 +181,9 @@ function createRuntimeServices(options) {
     notificationDelivery = null,
     b3bClock = Date.now,
     crypto = null,
+    b3cClock = Date.now,
+    dnsLookup = undefined,
+    b3cTiming = null,
   } = options;
   if (!db) return null;
   return {
@@ -190,6 +195,19 @@ function createRuntimeServices(options) {
       holidaysFetchForYear,
       onRetentionChange,
       aiTestTimeoutMs,
+    }),
+    b3c: createB3cServices({
+      db,
+      dataDir,
+      keyPath,
+      substoreBaseUrl,
+      substoreClient,
+      fetchImpl,
+      notificationDelivery,
+      crypto,
+      clock: b3cClock,
+      dnsLookup,
+      timing: b3cTiming,
     }),
     b3b: createB3bServices({
       db,
@@ -218,6 +236,9 @@ const SERVICE_OPTION_KEYS = [
   'notificationDelivery',
   'b3bClock',
   'crypto',
+  'b3cClock',
+  'dnsLookup',
+  'b3cTiming',
 ];
 
 function splitAppOptions(options) {

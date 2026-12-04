@@ -274,7 +274,61 @@ function buildEndpointTestError(err, { label, key, config, semantic }) {
   );
 }
 
-async function runEndpointTest({ config, key, signal, endpoint, modelType, results, fetchImpl }) {
+/** B3c 管理员测试可传入每端点上限；默认沿用各语义原超时（旧行为不变）。 */
+function capEndpointTimeout(defaultMs, override) {
+  const value = Number(override);
+  if (!Number.isFinite(value) || value <= 0) return defaultMs;
+  return Math.min(defaultMs, value);
+}
+
+async function runNonChatTest({
+  config,
+  key,
+  signal,
+  endpoint,
+  semantic,
+  modelType,
+  results,
+  started,
+  fetchImpl,
+  endpointTimeoutMs,
+  label,
+}) {
+  const timeoutMs = capEndpointTimeout(
+    NONCHAT_TEST_TIMEOUTS[semantic] || TEST_TIMEOUT_MS,
+    endpointTimeoutMs,
+  );
+  const probe = await probeNonChatEndpoint({
+    config,
+    key,
+    signal,
+    endpoint,
+    semantic,
+    timeoutMs,
+    label,
+    includeAudio: modelType === 'tts' && results.length === 0,
+    fetchImpl,
+  });
+  recordEndpointSuccess(
+    results,
+    endpoint,
+    started,
+    probe.responseStatus || probe.response.status,
+    probe.audioBytes,
+  );
+  return probe.testAudio;
+}
+
+async function runEndpointTest({
+  config,
+  key,
+  signal,
+  endpoint,
+  modelType,
+  results,
+  fetchImpl,
+  endpointTimeoutMs = 0,
+}) {
   const semantic = aiEndpointSemantic(endpoint);
   const label = aiEndpointInfo(endpoint.type)?.label || endpoint.type;
   const started = Date.now();
@@ -293,31 +347,26 @@ async function runEndpointTest({ config, key, signal, endpoint, modelType, resul
         signal,
         endpoint,
         semantic,
+        timeoutMs: capEndpointTimeout(TEST_TIMEOUT_MS, endpointTimeoutMs),
         fetchImpl,
       });
       recordEndpointSuccess(results, endpoint, started, response.status, 0);
       return null;
     }
-    const timeoutMs = NONCHAT_TEST_TIMEOUTS[semantic] || TEST_TIMEOUT_MS;
-    const probe = await probeNonChatEndpoint({
+    const audio = await runNonChatTest({
       config,
       key,
       signal,
       endpoint,
       semantic,
-      timeoutMs,
-      label,
-      includeAudio: modelType === 'tts' && results.length === 0,
-      fetchImpl,
-    });
-    recordEndpointSuccess(
+      modelType,
       results,
-      endpoint,
       started,
-      probe.responseStatus || probe.response.status,
-      probe.audioBytes,
-    );
-    return probe.testAudio;
+      fetchImpl,
+      endpointTimeoutMs,
+      label,
+    });
+    return audio;
   } catch (err) {
     throw buildEndpointTestError(err, { label, key, config, semantic });
   }
@@ -347,7 +396,17 @@ function buildTestResult(config, results, testAudio) {
   };
 }
 
-export async function testAiUpstream({ resource, ai, apiKey, signal, resolveKey, fetchImpl }) {
+export async function testAiUpstream({
+  resource,
+  ai,
+  apiKey,
+  signal,
+  resolveKey,
+  fetchImpl,
+  endpointTimeoutMs = 0,
+  deadlineAt = 0,
+  now = Date.now,
+}) {
   const config = ai || resource?.ai;
   if (!config?.baseUrl || !config?.model) {
     throw new HttpError(400, '请先填写接口地址和模型名称');
@@ -363,6 +422,10 @@ export async function testAiUpstream({ resource, ai, apiKey, signal, resolveKey,
   // 仅管理员 TTS 测试：保存首个端点的本次音频，供 test 响应直接试听，不二次合成。
   let testAudio = null;
   for (const endpoint of endpoints) {
+    // 总 deadline：端点之间不再启动新请求；超时固定 504（调用方映射为固定文案）。
+    if (deadlineAt && now() >= deadlineAt) {
+      throw new HttpError(504, '上游服务超时', { code: 'timeout' });
+    }
     const audio = await runEndpointTest({
       config,
       key,
@@ -371,6 +434,7 @@ export async function testAiUpstream({ resource, ai, apiKey, signal, resolveKey,
       modelType,
       results,
       fetchImpl,
+      endpointTimeoutMs,
     });
     if (audio) testAudio = audio;
   }

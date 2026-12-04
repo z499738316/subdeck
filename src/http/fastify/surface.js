@@ -12,6 +12,9 @@ import { registerResourcesRoutes } from './routes/resources-routes.js';
 import { registerAggregatesRoutes } from './routes/aggregates-routes.js';
 import { registerSubscriptionsRoutes } from './routes/subscriptions-routes.js';
 import { registerNotificationsRoutes } from './routes/notifications-routes.js';
+import { registerB3cCheckRunRoutes } from './routes/b3c-check-runs-routes.js';
+import { registerB3cCheckViewRoutes } from './routes/b3c-check-view-routes.js';
+import { registerB3cAiRoutes } from './routes/b3c-ai-routes.js';
 
 export async function registerSurface(app, options = {}) {
   registerHealth(app);
@@ -31,6 +34,12 @@ export async function registerSurface(app, options = {}) {
     registerSettingsRoutes(app, routeContext);
     registerHolidayRoutes(app, routeContext);
     registerLogsRoutes(app, routeContext);
+    if (options.services.b3c) {
+      const b3cContext = { ...routeContext, b3c: options.services.b3c };
+      registerB3cCheckRunRoutes(app, b3cContext);
+      registerB3cCheckViewRoutes(app, b3cContext);
+      registerB3cAiRoutes(app, b3cContext);
+    }
     if (options.services.b3b) {
       const b3bContext = { ...routeContext, b3b: options.services.b3b };
       registerResourcesRoutes(app, b3bContext);

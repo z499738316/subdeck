@@ -194,6 +194,8 @@ test('P5 结构：模块边界与依赖方向正确（跨模块只走 service.js
           'src/modules/ai-gateway/service.js',
           // B3b：资源域只做单密钥测试，使用不含预算/通知依赖的纯入口。
           'src/modules/ai-gateway/test/service.js',
+          // B3c：AI 管理 test/fetch 的纯入口（不携带网关/预算/通知依赖）。
+          'src/modules/ai-gateway/b3c-admin/service.js',
         ]);
         if (!AI_ENTRY_SERVICES.has(to)) {
           violations.push(`${from} -> ${to}（AI 网关外部只允许 service.js）`);
@@ -270,6 +272,8 @@ const MODULE_ENTRY_FORWARDERS = new Set([
   'src/modules/versions/core/index.js',
   // B3b：跨模块只经 service.js 的专用纯入口（目标为本模块核心实现，无兼容语义）。
   'src/modules/ai-gateway/test/service.js',
+  // B3c：AI 管理 test/fetch 的纯入口（不携带网关/预算/通知依赖）。
+  'src/modules/ai-gateway/b3c-admin/service.js',
 ]);
 
 test('P5 结构：不存在兼容转发层（纯 re-export 指向自身目录之外）', () => {

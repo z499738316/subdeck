@@ -61,6 +61,7 @@ supersedes: []
 - `docs/reports/rewrite-3.0/b2-migration-report.md`
 - `docs/reports/rewrite-3.0/b3a-report.md`
 - `docs/reports/rewrite-3.0/b3b-report.md`
+- `docs/reports/rewrite-3.0/b3c-report.md`
 
 ## 归档文档（archived，禁止作为当前规范）
 

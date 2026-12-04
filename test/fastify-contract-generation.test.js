@@ -21,7 +21,7 @@ const LEGACY_ROUTE_MARKERS = [
   '/api/v1/secure',
 ];
 const SCHEMA_NAMES = Object.keys(API_SCHEMAS);
-// B3a 17 路径 + B3b 44 路径 = 61；操作 19 + 58 = 77。
+// B3a 17 路径 + B3b 44 路径 + B3c 16 路径 = 77；操作 19 + 58 + 17 = 94。
 const B3_PATHS = [
   '/api/v1/aggregates',
   '/api/v1/aggregates/preview',
@@ -41,6 +41,22 @@ const B3_PATHS = [
   '/api/v1/auth/logout',
   '/api/v1/auth/me',
   '/api/v1/auth/setup',
+  '/api/v1/ai/models/actions/fetch',
+  '/api/v1/ai/models/actions/test',
+  '/api/v1/ai/usage',
+  '/api/v1/book-source-checks',
+  '/api/v1/book-source-checks/aggregate-preview',
+  '/api/v1/book-source-checks/estimate',
+  '/api/v1/book-source-checks/{hash}',
+  '/api/v1/book-source-checks/{hash}/actions/check',
+  '/api/v1/check-runs',
+  '/api/v1/check-runs/{id}',
+  '/api/v1/check-runs/{id}/actions/cancel',
+  '/api/v1/check-runs/{id}/export',
+  '/api/v1/subscription-checks/overview',
+  '/api/v1/subscription-checks/{id}',
+  '/api/v1/tvbox-checks/summary',
+  '/api/v1/tvbox/preview',
   '/api/v1/logs/access',
   '/api/v1/logs/audit',
   '/api/v1/notification-channels',
@@ -146,7 +162,7 @@ function assertOpenApiPaths(doc) {
     (sum, pathItem) => sum + Object.keys(pathItem).length,
     0,
   );
-  assert.equal(operationCount, 77, 'B3a+B3b 必须恰有 77 条操作（61 条路径）');
+  assert.equal(operationCount, 94, 'B3a+B3b+B3c 必须恰有 94 条操作（77 条路径）');
   assert.equal(
     Object.keys(doc.paths).some((path) => path.startsWith('/deck')),
     false,
@@ -184,10 +200,16 @@ function assertOpenApiComponents(doc) {
     $ref: '#/components/schemas/FieldError',
   });
   assert.deepEqual(Object.keys(apiError.properties.details.properties).sort(), [
+    'activeRunId',
     'index',
     'length',
     'missing',
+    'nextAllowedAt',
     'parameter',
+    'reason',
+    'reasons',
+    'status',
+    'type',
   ]);
   const meData = doc.components.schemas.MeResponse.properties.data;
   assert.ok(meData.required.includes('icpNumber'));
@@ -219,7 +241,7 @@ function assertOpenApiComponents(doc) {
   assert.equal(cache.delete.responses['204'].content, undefined, 'DELETE cache 204 不得有响应体');
 }
 
-test('OpenAPI 3.1 只包含 B3a+B3b 77 条路由与错误契约', () => {
+test('OpenAPI 3.1 只包含 B3a+B3b+B3c 94 条路由与错误契约', () => {
   const doc = JSON.parse(runs[0].openApiText);
   assertOpenApiPaths(doc);
   assertOpenApiComponents(doc);

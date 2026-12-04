@@ -11,6 +11,8 @@ export {
 } from './pagination.js';
 export { etagForRevision, parseIfMatch, preconditionFailed, assertIfMatch } from './etag.js';
 export { createB3bCrypto } from './crypto.js';
+export { aiView } from './resources/view.js';
+export { normalizeAiModelConfig } from './resources/ai-config/model-config.js';
 export { readSetting, readVersionRetention, NOTIFICATION_RETENTION_DAYS } from './settings.js';
 export { clampText, hasControlChar, auditName } from './text.js';
 export {

@@ -56,12 +56,14 @@ import {
   SCHEMAS as NOTIFICATIONS_SCHEMAS,
   ROUTES as NOTIFICATIONS_ROUTES,
 } from './notifications-contracts.js';
+import { SCHEMAS as B3C_SCHEMAS, ROUTES as B3C_ROUTES } from './b3c-contracts.js';
 
 export const API_SCHEMAS = Object.freeze({
   ...RESOURCES_SCHEMAS,
   ...AGGREGATES_SCHEMAS,
   ...SUBSCRIPTIONS_SCHEMAS,
   ...NOTIFICATIONS_SCHEMAS,
+  ...B3C_SCHEMAS,
   SetupRequest: SETUP_REQUEST,
   LoginRequest: LOGIN_REQUEST,
   AuthUserResponse: AUTH_USER_RESPONSE,
@@ -254,4 +256,5 @@ export const API_ROUTES = Object.freeze([
   ...AGGREGATES_ROUTES,
   ...SUBSCRIPTIONS_ROUTES,
   ...NOTIFICATIONS_ROUTES,
+  ...B3C_ROUTES,
 ]);

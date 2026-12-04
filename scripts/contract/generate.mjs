@@ -63,7 +63,18 @@ function buildPropertyParameters(componentName, location) {
 }
 
 function successResponse(success) {
-  const description = success.status === 201 ? '已创建' : '成功';
+  const description =
+    success.status === 201 ? '已创建' : success.status === 202 ? '已接受' : '成功';
+  if (success.contentType) {
+    return {
+      description,
+      content: {
+        [success.contentType]: {
+          schema: success.schema ? schemaRef(success.schema) : { type: 'string' },
+        },
+      },
+    };
+  }
   if (!success.schema) return { description, headers: undefined };
   return { description, content: jsonContent(schemaRef(success.schema)) };
 }
