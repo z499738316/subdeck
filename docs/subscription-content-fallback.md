@@ -8,7 +8,7 @@ supersedes: []
 
 # 代理订阅内容快照兜底（Subscription Content Snapshot）
 
-> 状态：current，2.7.0 起实现。签名、回退边界、冷却、响应头、管理端与迁移以本文为准；实现入口 `src/modules/aggregates/core/content-cache.js`、`src/db/subscription-content-cache.js`、`src/modules/subscriptions/public-content.js`。
+> 状态：current，2.7.0 起实现。签名、回退边界、冷却、响应头、管理端与迁移以本文为准；实现入口 `src/modules/b6a/public/cache.js`（快照读写直接走 3.0 连接）与 `src/modules/b3b/aggregates/repository-data.js` 的查询/清理 SQL。
 
 ## 背景
 
@@ -112,8 +112,8 @@ CREATE TABLE IF NOT EXISTS subscription_content_cache (
 
 ## 管理端
 
-- `GET /api/aggregates/:id`：订阅聚合额外返回 `contentCache` 数组；每项固定字段 `formatId`、`bytes`（UTF-8 字节数）、`cachedAt`（ISO）、`lastFailedAt`（ISO 或 null）、`lastError`（脱敏，无错误为空串）。无快照为 `[]`；不返回 `content`/`signature`。列表接口省略该字段。
-- `DELETE /api/aggregates/:id/content-cache`：清除该聚合全部格式快照；`{ ok: true, cleared: <数量> }`；未登录 401、非订阅聚合 400、聚合不存在 404；幂等，重复清除 `cleared: 0`；单条 `DELETE ... WHERE aggregate_id = ?`，不做部分清除。
+- `GET /api/v1/aggregates/:id`：订阅聚合额外返回 `contentCache` 数组；每项固定字段 `formatId`、`bytes`（UTF-8 字节数）、`cachedAt`（ISO）、`lastFailedAt`（ISO 或 null）、`lastError`（脱敏，无错误为空串）。无快照为 `[]`；不返回 `content`/`signature`。列表接口省略该字段。
+- `DELETE /api/v1/aggregates/:id/content-cache`：清除该聚合全部格式快照；`{ ok: true, cleared: <数量> }`；未登录 401、非订阅聚合 400、聚合不存在 404；幂等，重复清除 `cleared: 0`；单条 `DELETE ... WHERE aggregate_id = ?`，不做部分清除。
 - 审计：action `aggregate.content_cache_clear`、targetType `aggregate`、记录聚合 id/名称与 `cleared`；0 行也记录；不含内容、`last_error`、签名或上游信息。
 - 界面：订阅聚合「格式」→「订阅链接」对话框底部「内容快照」区，展示每格式大小、缓存时间、上次失败与脱敏错误；「清除内容快照」二次确认，清全部格式。
 
@@ -147,7 +147,7 @@ CREATE TABLE IF NOT EXISTS subscription_content_cache (
 4. 配置变更/启停后：无快照概念 → 保存编辑/启停清空该聚合快照；若源同时故障，下一次成功生成前返回 502。
 5. 升级/发布迁移后：无快照 → 整表清空一次；首次成功前无回退。
 6. 管理端：订阅聚合无缓存信息/清除入口 → 对话框显示缓存元数据，并提供带审计的「清除内容快照」。
-7. 管理 API：`GET /api/aggregates/:id` 订阅聚合新增 `contentCache`；新增 `DELETE /api/aggregates/:id/content-cache`。
+7. 管理 API：`GET /api/v1/aggregates/:id` 订阅聚合新增 `contentCache`；新增 `DELETE /api/v1/aggregates/:id/content-cache`。
 8. 访问日志：stale 请求 `detail` 新增 `cache: "stale"`；fresh/错误不变。
 9. 引擎未启动：有快照时由 503 → 200 stale；无快照时维持 503 文案。
 10. 全部停用：维持 503、不使用快照。

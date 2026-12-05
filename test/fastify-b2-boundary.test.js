@@ -1,22 +1,17 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 /*
- * B2-AC-08 / B3a-AC-09：不切换业务读写与边界。
- * 旧入口/旧 HTTP/旧 DB/web 页面相对 2.10.2 基线零 diff；3.0 新增的 fastify 面、
- * composition 装配、contracts 与生成类型允许演进（B3a 自身就要改这些）。
- * 业务代码不 import 平台层；auth_sessions 无运行时读写；依赖白名单不变。
+ * B2-AC-08 / B3a-AC-09 / B7：边界不变量。
+ * B7 起旧 HTTP/旧 DB 已删除：断言文件不存在、server.js 只有 Fastify 默认入口、
+ * 业务代码不 import 平台层、auth_sessions 无运行时读写、依赖白名单不变。
  */
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-// B3a 任务基线（B0+B1+B2 已提交）；旧 HTTP/旧 DB/页面仍按该基线零 diff。
-// B6a 入口切换：server.js / src/app.js / web/src/pages 是授权变更，不再冻结；
-// 旧 HTTP 路由/中间件/旧 db 仍必须零 diff（B7 才删）。
-const BASELINE_COMMIT = '8988a4f';
-const PROTECTED_PATHS = [
+// B7：旧 HTTP/旧 DB 路径必须全部不存在（删除项，不得回流）。
+const REMOVED_PATHS = [
   'src/db.js',
   'src/db',
   'src/http/routes',
@@ -24,11 +19,13 @@ const PROTECTED_PATHS = [
   'src/http/server.js',
   'src/http/response.js',
   'src/http/middleware',
+  'src/app.js',
+  'src/composition/app.js',
+  'src/entry/legacy-entry.js',
+  'src/infra/lifecycle.js',
+  'src/infra/shutdown.js',
+  'src/infra/background-tasks.js',
 ];
-
-function git(args) {
-  return spawnSync('git', args, { cwd: REPO_ROOT, encoding: 'utf8' });
-}
 
 function walkFiles(dir) {
   if (!fs.existsSync(dir)) return [];
@@ -42,7 +39,6 @@ function walkFiles(dir) {
 function runtimeSourceFiles() {
   // src/entry 是 3.0 进程入口，允许 initDb/buildApp；业务代码不得 import 平台层。
   const files = [
-    path.join(REPO_ROOT, 'src', 'app.js'),
     ...walkFiles(path.join(REPO_ROOT, 'src', 'http')),
     ...walkFiles(path.join(REPO_ROOT, 'src', 'modules')),
     ...walkFiles(path.join(REPO_ROOT, 'src')).filter(
@@ -52,24 +48,17 @@ function runtimeSourceFiles() {
   return files.filter((file) => /\.(js|mjs)$/.test(file));
 }
 
-test('旧入口/旧 HTTP/旧 DB/页面相对 B3a 基线零 diff（B6a 入口文件除外）', () => {
-  const result = git(['diff', '--exit-code', BASELINE_COMMIT, '--', ...PROTECTED_PATHS]);
-  assert.equal(result.status, 0, result.stdout || result.stderr);
-  const untracked = git(['status', '--porcelain', '--', ...PROTECTED_PATHS]).stdout.trim();
-  assert.equal(untracked, '', `不应改动受保护路径：\n${untracked}`);
-
-  // B6a：默认入口是 Fastify；旧入口只在严格 '1' 时动态加载。
+test('B7：旧入口/旧 HTTP/旧 DB 文件全部不存在；server.js 只保留 Fastify 默认入口', () => {
+  for (const rel of REMOVED_PATHS) {
+    assert.equal(fs.existsSync(path.join(REPO_ROOT, rel)), false, `${rel} 必须不存在`);
+  }
   const serverSource = fs.readFileSync(path.join(REPO_ROOT, 'server.js'), 'utf8');
-  assert.match(serverSource, /SUB_DECK_LEGACY_HTTP === '1'/);
+  assert.doesNotMatch(serverSource, /SUB_DECK_LEGACY_HTTP/);
+  assert.doesNotMatch(serverSource, /legacy-entry/);
   assert.match(serverSource, /import\('\.\/src\/entry\/fastify-entry\.js'\)/);
-  assert.match(serverSource, /import\('\.\/src\/entry\/legacy-entry\.js'\)/);
   assert.doesNotMatch(serverSource, /^import .*src\/db\.js/m);
   assert.doesNotMatch(serverSource, /^import .*src\/composition\/app\.js/m);
   assert.doesNotMatch(serverSource, /^import .*src\/http\/server\.js/m);
-
-  const appSource = fs.readFileSync(path.join(REPO_ROOT, 'src/app.js'), 'utf8');
-  assert.equal(appSource.match(/^export /gm)?.length, 1, 'src/app.js 只允许一个导出');
-  assert.match(appSource, /export \{ buildApp \} from '\.\/composition\/fastify-app\.js'/);
 });
 
 test('业务代码不 import/引用平台层、schema_migrations 或 auth_sessions', () => {

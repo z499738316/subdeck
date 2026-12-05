@@ -5,7 +5,11 @@
  */
 import { HttpError } from '../../../infra/errors.js';
 import { buildTvboxIndex } from '../../b3b/aggregates/tvbox-index/build.js';
-import { buildTvboxConfig, normalizeTvboxSpec, parseTvboxSpecContent } from '../../../tvbox.js';
+import {
+  buildTvboxConfig,
+  normalizeTvboxSpec,
+  parseTvboxSpecContent,
+} from '../../tvbox/core/index.js';
 import { sha1 } from './util.js';
 
 const TVBOX_INDEX_GENERATOR = 'tvbox-index-v2';

@@ -7,20 +7,22 @@ import test from 'node:test';
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-auth-guard-test-'));
 process.env.DATA_DIR = dataDir;
 
-const {
-  beginLoginAttempt,
-  finishLoginAttempt,
-  abandonLoginAttempt,
-  clearLoginFailures,
-} = await import('../src/auth.js');
-const { db } = await import('../src/db.js');
+// B7：改指 3.0 注入式 auth 服务（createAuthService），不再使用旧门面/旧 DB。
+const { createAuthService } = await import('../src/modules/auth/core/service.js');
+const memorySettings = (() => {
+  const values = new Map();
+  return {
+    get: (key) => values.get(key),
+    set: (key, value) => {
+      values.set(key, value);
+    },
+  };
+})();
+const auth = createAuthService({ settings: memorySettings, dataDir, env: {} });
+const { beginLoginAttempt, finishLoginAttempt, abandonLoginAttempt, clearLoginFailures } = auth;
 
 test.after(() => {
-  try {
-    db.close();
-  } catch {
-    /* already closed */
-  }
+  auth.dispose();
   try {
     fs.rmSync(dataDir, { recursive: true, force: true });
   } catch {

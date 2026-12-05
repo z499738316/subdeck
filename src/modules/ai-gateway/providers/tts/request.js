@@ -1,4 +1,4 @@
-import { HttpError } from '../../../../errors.js';
+import { HttpError } from '../../../../infra/errors.js';
 import { AiUpstreamError } from '../../errors.js';
 import {
   TTS_CONTROL_RE,

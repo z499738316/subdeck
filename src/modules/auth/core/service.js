@@ -1,8 +1,8 @@
 /*
  * 可注入的认证服务（3.0-B3a）：密码哈希、会话、登录失败限流与初始化状态
- * 只有这一份实现；旧门面 src/modules/auth/core/index.js 用旧 settings/crypto
- * 绑定默认实例，3.0 组合根用 3.0 数据基线绑定自己的实例。
- * 本文件不 import 旧 src/db.js、src/infra/crypto.js 或 src/infra/paths.js。
+ * 只有这一份实现；3.0 组合根（src/composition/b3a-services.js）用 3.0 数据
+ * 基线注入依赖并绑定自己的实例。
+ * 本文件不依赖 3.0 之前的 DB/crypto/paths 单例。
  */
 import fs from 'node:fs';
 import path from 'node:path';

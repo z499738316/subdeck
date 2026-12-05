@@ -6,7 +6,11 @@
  * 私有能力，由 src/aggregates.js 以冻结 deps 注入（S4-7 先例）。
  * 本目录只允许 src/aggregates.js 引用。
  */
-import { RULE_TYPE_PROXY, legadoRuleLabel, normalizeRuleType } from '../../../../legado-rules.js';
+import {
+  RULE_TYPE_PROXY,
+  legadoRuleLabel,
+  normalizeRuleType,
+} from '../../../legado/rules/index.js';
 import { OPML_KIND, parseOpmlContent } from '../../../../shared/opml.js';
 import {
   resolveAggregateTargets,

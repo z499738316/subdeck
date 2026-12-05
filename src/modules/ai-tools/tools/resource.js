@@ -1,7 +1,7 @@
-import { isLegadoRuleType, RULE_TYPE_PROXY } from '../../../legado-rules.js';
+import { isLegadoRuleType, RULE_TYPE_PROXY } from '../../legado/rules/index.js';
 import { KINDS } from '../../b3b/resources/constants.js';
 import { computeStats } from '../../b3b/resources/content.js';
-import { parseTvboxJson, validateTvboxConfig } from '../../../tvbox.js';
+import { parseTvboxJson, validateTvboxConfig } from '../../tvbox/core/index.js';
 import {
   FETCH_MAX_BYTES,
   FETCH_TIMEOUT_MS,

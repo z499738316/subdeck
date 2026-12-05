@@ -1,7 +1,7 @@
 // AI 资源上下文（S6-6b-1 自 src/resources.js 搬入）。
 import { aiEndpointInfo, defaultAiEndpoints } from '../../../shared/ai/protocol/index.js';
 import { aiEndpointUnion, aiModelRows } from '../../../shared/ai/models.js';
-import { RULE_TYPE_PROXY, legadoRuleLabel, normalizeRuleType } from '../../../legado-rules.js';
+import { RULE_TYPE_PROXY, legadoRuleLabel, normalizeRuleType } from '../../legado/rules/index.js';
 import { KIND_INFO } from './kind-info.js';
 
 /* 模型摘要：对外名（映射）优先；多模型列「上游名 → 对外名」与总数。 */

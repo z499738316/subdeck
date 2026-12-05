@@ -1,4 +1,4 @@
-import { HttpError } from '../../../errors.js';
+import { HttpError } from '../../../infra/errors.js';
 import { aiWithRowOverrides } from '../../../shared/ai/models.js';
 import { MAX_IMAGE_COUNT, NONCHAT_TIMEOUTS } from '../constants.js';
 import {

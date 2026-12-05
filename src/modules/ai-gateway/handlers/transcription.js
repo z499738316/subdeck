@@ -1,4 +1,4 @@
-import { HttpError } from '../../../errors.js';
+import { HttpError } from '../../../infra/errors.js';
 import { NONCHAT_TIMEOUTS } from '../constants.js';
 import {
   nonChatCostUnknown,

@@ -21,6 +21,10 @@ const DEFAULT_BUNDLE_PATH = path.join(APP_ROOT, 'substore', 'sub-store.bundle.cj
 const READY_TIMEOUT = 30 * 1000;
 const READY_POLL_INTERVAL = 200;
 const LOG_BUFFER_LINES = 60;
+// SIGTERM→SIGKILL 升级窗口；SIGKILL 之后再有界等待 exit 事件，避免引用悬挂。
+const DEFAULT_SIGKILL_AFTER_MS = 4000;
+const SIGKILL_WAIT_MS = 1000;
+const READY_TIMEOUT_SIGKILL_AFTER_MS = 1000;
 
 let child = null;
 let childUrl = '';
@@ -111,6 +115,48 @@ async function waitForReady(url, deadline) {
     await sleep(READY_POLL_INTERVAL);
   }
   return false;
+}
+
+/** 等待子进程退出；超时返回 false，并移除临时监听器。 */
+function waitForExit(proc, timeoutMs) {
+  if (proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let timer = null;
+    const onExit = () => {
+      if (timer) clearTimeout(timer);
+      resolve(true);
+    };
+    proc.once('exit', onExit);
+    timer = setTimeout(() => {
+      proc.off('exit', onExit);
+      resolve(false);
+    }, timeoutMs);
+    timer.unref?.();
+  });
+}
+
+/**
+ * SIGTERM → 等 exit → 超窗 SIGKILL → 有界等 exit。
+ * 不提前丢失 child 引用；调用方在流程结束后再置空，保证 force 兜底仍能找到该进程。
+ */
+async function terminateChild(proc, { sigkillAfterMs = DEFAULT_SIGKILL_AFTER_MS } = {}) {
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
+  const windowMs =
+    Number.isFinite(sigkillAfterMs) && sigkillAfterMs >= 0
+      ? sigkillAfterMs
+      : DEFAULT_SIGKILL_AFTER_MS;
+  try {
+    proc.kill('SIGTERM');
+  } catch {
+    return;
+  }
+  if (await waitForExit(proc, windowMs)) return;
+  try {
+    proc.kill('SIGKILL');
+  } catch {
+    return;
+  }
+  await waitForExit(proc, SIGKILL_WAIT_MS);
 }
 
 // 子进程只继承运行所需的白名单环境：第三方 bundle 不需要也不得拿到
@@ -210,7 +256,11 @@ function scheduleRestart() {
  * 启动内置转换核心。成功时返回内部 API 地址；未启用、缺少 bundle 或
  * 启动失败时返回 null，由调用方决定是否回退到外部 SUBSTORE_API_URL。
  */
-export async function startEmbeddedSubStore({ quiet = false, logger } = {}) {
+export async function startEmbeddedSubStore({
+  quiet = false,
+  logger,
+  readyTimeoutMs = READY_TIMEOUT,
+} = {}) {
   if (logger) substoreLogger = moduleLogger(LOG_MODULE, logger);
   if (!enabled()) return null;
   if (child) return childUrl;
@@ -232,9 +282,17 @@ export async function startEmbeddedSubStore({ quiet = false, logger } = {}) {
   child = proc;
   childUrl = url;
 
-  const ready = await waitForReady(url, Date.now() + READY_TIMEOUT);
+  let ready;
+  try {
+    ready = await waitForReady(url, Date.now() + readyTimeoutMs);
+  } catch (err) {
+    if (child === proc) child = null;
+    childUrl = '';
+    throw err;
+  }
   if (!ready) {
-    proc.kill('SIGTERM');
+    // 超时同样要等子进程真正退出：忽略 SIGTERM 时 1 秒后 SIGKILL，避免留下孤儿。
+    await terminateChild(proc, { sigkillAfterMs: READY_TIMEOUT_SIGKILL_AFTER_MS });
     if (child === proc) child = null;
     childUrl = '';
     const tail = logLines.slice(-8).join('\n');
@@ -253,7 +311,33 @@ export async function startEmbeddedSubStore({ quiet = false, logger } = {}) {
   return url;
 }
 
-export async function stopEmbeddedSubStore() {
+export async function stopEmbeddedSubStore({ sigkillAfterMs = DEFAULT_SIGKILL_AFTER_MS } = {}) {
+  stopping = true;
+  if (restartTimer) {
+    clearTimeout(restartTimer);
+    restartTimer = null;
+  }
+  if (restartResetTimer) {
+    clearTimeout(restartResetTimer);
+    restartResetTimer = null;
+  }
+  const proc = child;
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) {
+    child = null;
+    childUrl = '';
+    return;
+  }
+  // child 引用保留到进程真正退出（exit 事件里置空），force 兜底仍能找到它。
+  await terminateChild(proc, { sigkillAfterMs });
+  if (child === proc) child = null;
+  childUrl = '';
+}
+
+/**
+ * 强制停止内嵌订阅引擎（5 秒兜底路径）：同步 SIGKILL，保证不留下孤儿进程。
+ * 正常关闭优先用 stopEmbeddedSubStore()，它先 SIGTERM 再在 4 秒后 SIGKILL。
+ */
+export function forceStopEmbeddedSubStore() {
   stopping = true;
   if (restartTimer) {
     clearTimeout(restartTimer);
@@ -267,27 +351,11 @@ export async function stopEmbeddedSubStore() {
   child = null;
   childUrl = '';
   if (!proc || proc.exitCode !== null) return;
-
-  await new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      try {
-        proc.kill('SIGKILL');
-      } catch {
-        /* ignore */
-      }
-      resolve();
-    }, 4000);
-    proc.once('exit', () => {
-      clearTimeout(timer);
-      resolve();
-    });
-    try {
-      proc.kill('SIGTERM');
-    } catch {
-      clearTimeout(timer);
-      resolve();
-    }
-  });
+  try {
+    proc.kill('SIGKILL');
+  } catch {
+    /* ignore */
+  }
 }
 
 export function getEmbeddedSubStoreStatus() {

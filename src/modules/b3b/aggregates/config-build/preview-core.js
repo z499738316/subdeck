@@ -6,7 +6,7 @@
  * buildAggregateConfig / renderAggregateContent / findResourceById。
  * 旧 wrapper（./preview.js）注入旧 db/门面实现。
  */
-import { HttpError } from '../../../../errors.js';
+import { HttpError } from '../../../../infra/errors.js';
 import {
   resolveAggregateTargets,
   resolveTargetRow,

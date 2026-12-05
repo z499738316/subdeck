@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import test from 'node:test';
-import { getPrivateIpv4, probeTcp, startHttpServer } from './helpers/monitor-services-world.js';
+import { getPrivateIpv4, startHttpServer } from './helpers/monitor-probes.js';
+import { probeTcp } from '../src/modules/monitor-services/probe-tcp.js';
 
 const PRIVATE_IP = getPrivateIpv4();
 

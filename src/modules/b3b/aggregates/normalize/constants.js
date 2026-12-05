@@ -2,7 +2,7 @@
  * 聚合归一化共享常量（S4-3 从 src/aggregates.js 搬移，唯一定义）。
  * src/aggregates.js 从这里 import 并以同名再导出；本目录不反向 import aggregates.js。
  */
-import { RULE_TYPE_PROXY } from '../../../../legado-rules.js';
+import { RULE_TYPE_PROXY } from '../../../legado/rules/index.js';
 
 /*
  * AI 聚合新目标模型（2.6.0）：唯一事实源在 shared/ai/aggregate-targets.js。

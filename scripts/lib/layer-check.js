@@ -1,7 +1,7 @@
 // 分层依赖检查（coding-standards 2.2）：全图生效，不受变更集限制，不提供行内忽略注释。
 // 分层：src/shared=shared、src/infra=infra、src/http=http、src/modules 与 legacy 根模块 src/*.js=modules；
-// 组装根 server.js（进程入口）与 src/app.js（路由/handler 装配）不受分层限制（目录私有规则除外）。
-// 规则：shared 不得依赖 infra/modules/http；modules 不得依赖 http（响应 helper 例外）；
+// 组装根 server.js（进程入口）与 src/entry/fastify-entry.js 不受分层限制（目录私有规则除外）。
+// 规则：shared 不得依赖 infra/modules/http；modules 不得依赖 http；
 // infra 不得依赖 modules。存量违规登记在 .quality/layer-allowlist.json：只减不增、过期即失败。
 // 目录私有（S4-4/S4-5）：拆分出的实现目录只能被各自入口文件与目录内部引用；组装根同样受限，
 // 且该类违规不可登记白名单（evaluateLayers 对 private 违规始终报错）。
@@ -13,7 +13,8 @@ import { buildGraphFromSources, buildImportGraph } from './import-cycles.js';
 export const LAYER_ROOTS = ['server.js', 'src'];
 export const LAYER_ALLOWLIST = '.quality/layer-allowlist.json';
 // 规范例外：modules 的 handler / public-* 文件可以使用 http 的响应发送 helper（含 res 写出逻辑）。
-export const RESPONSE_HELPERS = new Set(['src/http/public-content.js']);
+// B7：旧 HTTP 响应 helper（src/http/public-content.js）已删除，永久例外清零。
+export const RESPONSE_HELPERS = new Set();
 const EXCEPTION_FROM = /^src\/modules\/(?:.+\/)?(?:public-[^/]+|[^/]*handlers?)\.js$/;
 const EXCEPTION_FROM_DIR = /^src\/modules\/(?:.+\/)?handlers\/[^/]+\.js$/;
 const SOURCE_EXT = /\.(js|mjs|cjs|ts|tsx)$/;
@@ -24,150 +25,32 @@ const FORBIDDEN = {
   infra: new Set(['modules']),
 };
 
-export const COMPOSITION_ROOTS = new Set([
-  'server.js',
-  'src/app.js',
-  'src/composition/app.js',
-  'src/entry/fastify-entry.js',
-  'src/entry/legacy-entry.js',
-]);
+export const COMPOSITION_ROOTS = new Set(['server.js', 'src/entry/fastify-entry.js']);
 
 // dir 必须以 / 结尾：避免 ai-config-x/ 之类同前缀目录被误判为目录内部。
+// B7：旧根门面删除后，域 core/index.js 与 service.js 即公共入口；只保留
+// "内部实现子目录"（由同域 core/shared-deps.js 桥接）与 composition 的私有限制。
+// 多数 core 已公开；auth/core 仍私有（owner service.js，唯一外部 importer 为
+// src/composition/b3a-services.js），按 06-decision-02「owner 改挂不删」登记。
 export const PRIVATE_DIRS = [
-  { dir: 'src/db/', owner: 'src/db.js' },
-  { dir: 'src/modules/aggregates/normalize/', owner: 'src/modules/aggregates/core/shared-deps.js' },
-  {
-    dir: 'src/modules/aggregates/config-build/',
-    owner: 'src/modules/aggregates/core/shared-deps.js',
-  },
-  { dir: 'src/modules/aggregates/stats/', owner: 'src/modules/aggregates/core/shared-deps.js' },
-  { dir: 'src/modules/resources/ai-config/', owner: 'src/modules/resources/core/shared-deps.js' },
-  { dir: 'src/modules/resources/normalize/', owner: 'src/modules/resources/core/shared-deps.js' },
-  { dir: 'src/modules/logs/queries/', owner: 'src/modules/logs/core/shared-deps.js' },
-  { dir: 'src/modules/tvbox/core/', owner: 'src/tvbox.js' },
   { dir: 'src/modules/tvbox/config/', owner: 'src/modules/tvbox/core/shared-deps.js' },
   { dir: 'src/modules/tvbox/normalize/', owner: 'src/modules/tvbox/core/shared-deps.js' },
   { dir: 'src/modules/tvbox/merge/', owner: 'src/modules/tvbox/core/shared-deps.js' },
-  { dir: 'src/modules/mcp-server/profiles/', owner: 'src/modules/mcp-server/core/shared-deps.js' },
-  { dir: 'src/modules/mcp-server/normalize/', owner: 'src/modules/mcp-server/service.js' },
-  { dir: 'src/modules/mcp-server/export/', owner: 'src/modules/mcp-server/service.js' },
-  { dir: 'src/modules/mcp/core/', owner: 'src/mcp.js' },
-  { dir: 'src/modules/mcp/upstream/', owner: 'src/mcp-upstream.js' },
-  { dir: 'src/modules/mcp/gateway/', owner: 'src/mcp-gateway.js' },
-  { dir: 'src/modules/mcp/token-store/', owner: 'src/mcp-tokens.js' },
-  { dir: 'src/modules/substore/hidden-links/', owner: 'src/modules/substore/core/shared-deps.js' },
-  { dir: 'src/modules/settings/update/', owner: 'src/modules/settings/core/shared-deps.js' },
-  { dir: 'src/modules/versions/', owner: 'src/versions.js' },
-  { dir: 'src/modules/tvbox-aggregates/core/', owner: 'src/tvbox-aggregates.js' },
-  {
-    dir: 'src/modules/tvbox-aggregates/index/',
-    owner: 'src/modules/tvbox-aggregates/core/shared-deps.js',
-  },
-  {
-    dir: 'src/modules/notifications/normalize/',
-    owner: 'src/modules/notifications/core/shared-deps.js',
-  },
-  {
-    dir: 'src/modules/notifications/delivery/',
-    owner: 'src/modules/notifications/core/shared-deps.js',
-  },
-  {
-    dir: 'src/modules/audit-detail/resources/',
-    owner: 'src/modules/audit-detail/core/shared-deps.js',
-  },
-  {
-    dir: 'src/modules/audit-detail/aggregates/',
-    owner: 'src/modules/audit-detail/core/shared-deps.js',
-  },
-  {
-    dir: 'src/modules/audit-detail/subscriptions/',
-    owner: 'src/modules/audit-detail/core/shared-deps.js',
-  },
-  {
-    dir: 'src/modules/audit-detail/notifications/',
-    owner: 'src/modules/audit-detail/core/shared-deps.js',
-  },
-  { dir: 'src/modules/audit-detail/ai/', owner: 'src/modules/audit-detail/core/shared-deps.js' },
-  { dir: 'src/modules/audit-detail/core/', owner: 'src/audit-detail.js' },
-  { dir: 'src/modules/book-source-checks/core/', owner: 'src/book-source-checks.js' },
-  {
-    dir: 'src/modules/book-source-checks/fetch/',
-    owner: 'src/modules/book-source-checks/core/shared-deps.js',
-  },
-  {
-    dir: 'src/modules/book-source-checks/run/',
-    owner: 'src/modules/book-source-checks/core/shared-deps.js',
-  },
-  {
-    dir: 'src/modules/book-source-checks/overview/',
-    owner: 'src/modules/book-source-checks/core/shared-deps.js',
-  },
-  {
-    dir: 'src/modules/book-source-checks/export/',
-    owner: 'src/modules/book-source-checks/core/shared-deps.js',
-  },
-  {
-    dir: 'src/modules/book-source-checks/detail/',
-    owner: 'src/modules/book-source-checks/core/shared-deps.js',
-  },
-  {
-    dir: 'src/modules/book-source-checks/maintenance/',
-    owner: 'src/modules/book-source-checks/core/shared-deps.js',
-  },
-  {
-    dir: 'src/modules/book-source-checks/auto/',
-    owner: 'src/modules/book-source-checks/core/shared-deps.js',
-  },
-  { dir: 'src/modules/tvbox-checks/core/', owner: 'src/tvbox-checks.js' },
-  { dir: 'src/modules/tvbox-checks/fetch/', owner: 'src/modules/tvbox-checks/core/shared-deps.js' },
-  { dir: 'src/modules/tvbox-checks/run/', owner: 'src/modules/tvbox-checks/core/shared-deps.js' },
-  {
-    dir: 'src/modules/subscription-checks/probe/',
-    owner: 'src/modules/subscription-checks/core/shared-deps.js',
-  },
-  {
-    dir: 'src/modules/subscription-checks/run/',
-    owner: 'src/modules/subscription-checks/core/shared-deps.js',
-  },
-  { dir: 'src/modules/subscription-checks/core/', owner: 'src/subscription-checks.js' },
-  { dir: 'src/modules/holidays/core/', owner: 'src/holiday-fetch.js' },
   { dir: 'src/modules/holidays/parse/', owner: 'src/modules/holidays/core/shared-deps.js' },
   { dir: 'src/modules/holidays/fetch/', owner: 'src/modules/holidays/core/shared-deps.js' },
   { dir: 'src/modules/holidays/window/', owner: 'src/modules/holidays/core/shared-deps.js' },
-  { dir: 'src/modules/auth/core/', owner: 'src/auth.js' },
-  { dir: 'src/modules/resources/import/', owner: 'src/resource-import.js' },
-  { dir: 'src/modules/resources/sync/', owner: 'src/resource-sync.js' },
-  { dir: 'src/modules/legado/core/', owner: 'src/legado.js' },
   { dir: 'src/modules/legado/parse/', owner: 'src/modules/legado/core/shared-deps.js' },
-  { dir: 'src/modules/legado/rules/', owner: 'src/legado-rules.js' },
-  { dir: 'src/modules/profile/core/', owner: 'src/profile.js' },
-  { dir: 'src/modules/aggregate-versions/', owner: 'src/aggregate-versions.js' },
-  { dir: 'src/modules/mcp-server/core/', owner: 'src/mcp-server.js' },
-  { dir: 'src/modules/resources/core/', owner: 'src/resources.js' },
-  { dir: 'src/modules/aggregates/core/', owner: 'src/aggregates.js' },
-  { dir: 'src/modules/logs/core/', owner: 'src/logs.js' },
-  { dir: 'src/modules/substore/core/', owner: 'src/substore.js' },
-  { dir: 'src/modules/settings/core/', owner: 'src/settings.js' },
-  { dir: 'src/modules/notifications/core/', owner: 'src/notifications.js' },
-  { dir: 'src/composition/', owner: 'src/app.js' },
+  { dir: 'src/modules/settings/update/', owner: 'src/modules/settings/core/shared-deps.js' },
+  { dir: 'src/modules/auth/core/', owner: 'src/modules/auth/core/service.js' },
+  { dir: 'src/composition/', owner: 'src/composition/fastify-app.js' },
 ];
 
-// B3a：3.0 组合根/路由/域内公共文件需要引用可注入实现；
-// 逐条登记，禁止通配。保持 PRIVATE_DIRS 条目数与 owner 不变。
+// 3.0 组合根/入口的显式额外 importer；逐条登记，禁止通配。
 export const PRIVATE_DIR_EXTRA_IMPORTERS = Object.freeze({
   // B6a：入口编排是新的组装根，只允许读取 composition 装配根。
   'src/entry/fastify-entry.js': new Set(['src/composition/']),
-  'src/entry/legacy-entry.js': new Set(['src/composition/']),
-  // B6a：通知派发复用 notifications 的纯投递链（不 import 旧 db）。
-  'src/modules/b6a/notifications.js': new Set(['src/modules/notifications/delivery/']),
-  'src/composition/b3a-services.js': new Set([
-    'src/modules/auth/core/',
-    'src/modules/holidays/core/',
-    'src/modules/logs/queries/',
-    'src/modules/settings/core/',
-  ]),
-  'src/http/fastify/routes/settings-routes.js': new Set(['src/modules/audit-detail/core/']),
-  'src/modules/holidays/describe.js': new Set(['src/modules/holidays/core/']),
+  // B7：auth/core 的内部实现在 3.0 由 b3a-services 装配为公共 auth 服务。
+  'src/composition/b3a-services.js': new Set(['src/modules/auth/core/']),
 });
 
 export function privateDirViolation(from, to) {

@@ -2,7 +2,7 @@
  * 书源订阅（book_source）归一化分支（S4-3 从 src/aggregates.js 搬移）：
  * mode / resourceIds / healthFilter 按字段回落 existing.config（仅 existing 同为 book_source）。
  */
-import { LEGADO_BOOK_SOURCE_KIND } from '../../../../legado.js';
+import { LEGADO_BOOK_SOURCE_KIND } from '../../../legado/core/index.js';
 
 function collectBookSources(mode, input, existing, sourceConfig, ctx) {
   const { errors, warnings } = ctx;

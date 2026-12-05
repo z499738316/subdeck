@@ -6,7 +6,7 @@
  * aggregates/core 的 shared-deps 会静态拉到旧 db/substore，破坏 AI 工具
  * 纯入口的依赖边界。待 3.0 聚合域提供纯叶子后改回引用。
  */
-import { normalizeRuleType } from '../../legado-rules.js';
+import { normalizeRuleType } from '../legado/rules/index.js';
 
 export function aggregatePublicPath(aggregate) {
   if (aggregate?.kind === 'profile') return `/profile/${aggregate?.slug || ''}.yaml`;

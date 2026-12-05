@@ -4,6 +4,7 @@ import test from 'node:test';
 import { buildApp } from '../src/composition/fastify-app.js';
 import { isPublicRouteConfig } from '../src/http/fastify/auth.js';
 import { createStaticFixture } from './helpers/static-fixture.js';
+import { createStubAuthService } from './helpers/fastify-test-app.js';
 
 /*
  * AC-03 onRequest 鉴权先于 body：
@@ -17,6 +18,7 @@ const fixture = createStaticFixture('subdeck-b1-auth-');
 let parseCount = 0;
 const app = await buildApp({
   staticRoot: fixture.root,
+  authService: createStubAuthService(),
   resolveSession: async (token) => (token === 'test-session' ? { id: 'test-admin' } : null),
   contentTypeParsers: {
     'application/x-b1-probe': (request, body, done) => {

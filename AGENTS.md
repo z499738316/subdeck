@@ -4,8 +4,8 @@ Subdeck（订阅控制台）是自托管的订阅聚合与 AI 网关管理台：
 
 ## 技术栈
 
-- 运行时：Node.js 26（以 `package.json` 的 `engines` 为准），ESM；运行时依赖白名单 `fastify` + `@fastify/cookie`。3.0-B6a 起默认入口是 Fastify（`server.js` → `src/entry/fastify-entry.js` → `src/composition/fastify-app.js`）；旧 HTTP 仅在 `SUB_DECK_LEGACY_HTTP=1` 时动态加载，B7 删除。
-- 后端：`server.js`、`src/http/`（路由/中间件）、`src/infra/`（配置/生命周期/日志）、`src/modules/`（领域模块）、`node:sqlite`；`src/*.js` 仍有迁移中的 legacy 模块。
+- 运行时：Node.js 26（以 `package.json` 的 `engines` 为准），ESM；运行时依赖白名单 `fastify` + `@fastify/cookie`。默认入口是 Fastify（`server.js` → `src/entry/fastify-entry.js` → `src/composition/fastify-app.js`），无旧 HTTP 回退。
+- 后端：`server.js`、`src/entry/`、`src/composition/`、`src/http/fastify/`（路由/插件）、`src/platform/`（DB/迁移/密钥）、`src/shared/`、`src/infra/`、`src/modules/`（领域模块）、`node:sqlite`。
 - 前端：`web/`（Vite + React 19 + TypeScript + Tailwind CSS v4 + shadcn/ui/Radix），构建产物写入 `public/`。
 - 测试：`node:test`、Vitest + React Testing Library、Playwright。
 - 数据：SQLite `subdeck.db` + `secret.key`；测试必须用临时 `DATA_DIR`，不得碰仓库 `data/`。
@@ -45,11 +45,11 @@ node scripts/check-pipeline-artifacts.mjs --stage dev   # 产物衔接检查（�
 
 | 路径 | 作用 |
 | --- | --- |
-| `server.js` | 进程入口：默认 Fastify 编排（`src/entry/`），旧 HTTP 仅 `SUB_DECK_LEGACY_HTTP=1` 动态加载 |
-| `src/http/` | 路由表、handler、中间件、静态文件、公开响应 |
-| `src/infra/` | 配置、路径、客户端 IP、生命周期、后台任务、日志、代理 socket、关闭 |
-| `src/modules/` | 领域模块（resources/aggregates/mcp/ai-*/auth/…） |
-| `src/*.js` | 迁移中的 legacy 领域模块（数量以实际树为准） |
+| `server.js` | 进程入口：Fastify 编排（`src/entry/fastify-entry.js`） |
+| `src/http/fastify/` | Fastify 路由、插件、中间件、静态文件、公开响应 |
+| `src/infra/` | 配置、客户端 IP、日志、代理 socket、内嵌 Sub-Store |
+| `src/modules/` | 领域模块（b3b/b3c/b4/b5a/b5b/b6a + auth/holidays/logs/…） |
+| `src/platform/` | 3.0 db/迁移/备份/密钥（唯一 `initDb()` 注入） |
 | `web/src/` | 前端源码（app/pages/components/styles/lib/hooks） |
 | `public/` | Vite 构建产物与静态资源；不手写页面 JS/CSS |
 | `test/`、`web/src/**/*.test.*`、`e2e/` | 后端/前端/e2e 测试 |

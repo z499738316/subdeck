@@ -4,9 +4,9 @@
 
 ## 技术栈与代码地图
 
-- Node.js 26（`package.json engines`），ESM，后端零 npm 运行时依赖；`node:http` + `node:sqlite`。
-- `server.js` 只做进程入口；`src/app.js` 装配；`src/http/` 路由/中间件/静态/公开响应；`src/infra/` 配置/生命周期/日志/关闭；`src/modules/` 领域模块。
-- AI 网关在 `src/modules/ai-gateway/`（routing/stream/providers/handlers/usage），AI 工具在 `src/modules/ai-tools/`，MCP 在 `src/modules/mcp/`；`src/*.js` 仍有 46 个迁移中的 legacy 模块，新代码优先进 modules。
+- Node.js 26（`package.json engines`），ESM，运行时依赖白名单 `fastify` + `@fastify/cookie`；`node:sqlite`。
+- `server.js` 只做进程入口；`src/entry/fastify-entry.js` 编排；`src/composition/fastify-app.js` 装配；`src/http/fastify/` 路由/中间件/静态/公开响应；`src/platform/` DB/迁移；`src/infra/` 配置/日志/socket；`src/modules/` 领域模块。
+- AI 网关在 `src/modules/ai-gateway/` 与 `src/modules/b5a/`，AI 工具在 `src/modules/ai-tools/` 与 `src/modules/b5b/`，MCP 在 `src/modules/mcp/` 与 `src/modules/b5b/mcp/`；无 `src/*.js` 根门面。
 - 前端 `web/src/`：`app/` 壳与路由、`pages/` 页面、`components/` 组件、`lib/api.ts` 请求、`styles/tokens.css` 与 `scene.css`。
 - 测试：后端 `node:test`；前端 Vitest + RTL；e2e Playwright。`public/` 只放构建产物。
 

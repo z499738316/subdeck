@@ -1,4 +1,4 @@
-import { HttpError } from '../../../../errors.js';
+import { HttpError } from '../../../../infra/errors.js';
 import {
   TTS_CONTROL_RE,
   TTS_DEFAULT_AUTH_MODE,

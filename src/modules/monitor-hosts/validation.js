@@ -1,5 +1,5 @@
 import net from 'node:net';
-import { HttpError } from '../../errors.js';
+import { HttpError } from '../../infra/errors.js';
 
 /*
  * 主机管理/上报的输入校验（唯一实现）。

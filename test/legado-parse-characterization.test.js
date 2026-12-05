@@ -10,8 +10,8 @@ import test from 'node:test';
  * 且 legado.js 透传——不是 400；本文件按 502 冻结，catch 内 400 wrap 为死分支。
  */
 
-const { parseBookSourceDocument } = await import('../src/legado.js');
-const { HttpError } = await import('../src/errors.js');
+const { parseBookSourceDocument } = await import('../src/modules/legado/core/index.js');
+const { HttpError } = await import('../src/infra/errors.js');
 
 const STATUS_STATS_KEYS = [
   'bookSources',

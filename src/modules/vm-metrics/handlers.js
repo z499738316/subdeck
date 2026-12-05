@@ -1,4 +1,4 @@
-import { HttpError } from '../../errors.js';
+import { HttpError } from '../../infra/errors.js';
 import { moduleLogger } from '../../infra/logger.js';
 import { createMetricsCache } from './cache.js';
 import { vmErrorCategory } from './client.js';
@@ -56,7 +56,7 @@ export function metricsCacheKey(kind, id, args, entity) {
   return `host:${id}:${args.range}:${args.effectiveStep}`;
 }
 
-export function createMetricsHandlers({ sendJson, findHost, findMonitor, cache } = {}) {
+export function createMetricsHandlers({ sendResponse, findHost, findMonitor, cache } = {}) {
   const metricsCache = cache || createMetricsCache();
 
   async function handleWithEntity(req, res, { params, query }, { kind, find, compute }) {
@@ -66,20 +66,20 @@ export function createMetricsHandlers({ sendJson, findHost, findMonitor, cache }
     const args = parseMetricsQuery(query);
     const config = getVmConfig();
     if (!config.enabled) {
-      sendJson(res, 200, disabledPayload(args, config));
+      sendResponse(res, 200, disabledPayload(args, config));
       return;
     }
     const key = metricsCacheKey(kind, id, args, entity);
     const cached = metricsCache.get(key);
     if (cached) {
-      sendJson(res, 200, cached);
+      sendResponse(res, 200, cached);
       return;
     }
     try {
       const series = await compute({ id, entity, args, config });
       const payload = successPayload(args, config, series);
       metricsCache.set(key, payload);
-      sendJson(res, 200, payload);
+      sendResponse(res, 200, payload);
     } catch (error) {
       if (error instanceof HttpError) throw error;
       logger.warn('指标查询失败', { category: vmErrorCategory(error) });

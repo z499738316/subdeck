@@ -1,5 +1,5 @@
 /* TVBox 响应正文分类（复制旧 judge，挑战识别走 b3c 副本）。 */
-import { parseTvboxJson } from '../../../tvbox.js';
+import { parseTvboxJson } from '../../tvbox/core/index.js';
 import { detectBookSourceChallenge } from '../book-source/challenge.js';
 import { SNIFF_LIMIT } from './outcome.js';
 

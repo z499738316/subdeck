@@ -32,7 +32,7 @@ const {
   normalizeTvboxMultiRepoUrls,
   normalizeTvboxSpec,
   resolveRelativeTvboxUrls,
-} = await import('../src/tvbox.js');
+} = await import('../src/modules/tvbox/core/index.js');
 
 const fixturePath = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -473,7 +473,10 @@ test('T5 M4 mergeTopLevel：各字段去重 / 冲突 / 非数组 / 回填与 spi
 /* ------------------------------------------------------------------ */
 
 test('T6 tvbox 导出面', async () => {
-  expectSnapshot('t6/export-names', Object.keys(await import('../src/tvbox.js')).sort());
+  expectSnapshot(
+    't6/export-names',
+    Object.keys(await import('../src/modules/tvbox/core/index.js')).sort(),
+  );
 });
 
 test('快照文件存在，且与本文件用到的用例一一对应', () => {

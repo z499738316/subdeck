@@ -38,13 +38,24 @@ stubApp.get('/api/v1/__rl/subject', subjectRoute, async () => ({ data: { ok: tru
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-b1-rl-'));
 process.env.DATA_DIR = dataDir;
-const realApp = await buildApp();
+const { createAuthService } = await import('../src/modules/auth/core/service.js');
+const realSettings = new Map();
+const realAuthService = createAuthService({
+  settings: {
+    get: (key) => realSettings.get(key),
+    set: (key, value) => {
+      realSettings.set(key, value);
+    },
+  },
+  dataDir,
+  env: {},
+});
+const realApp = await buildApp({ authService: realAuthService });
 
 after(async () => {
   await stubApp.close();
   await realApp.close();
-  const { db } = await import('../src/db.js');
-  db.close();
+  realAuthService.dispose();
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 

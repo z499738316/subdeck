@@ -25,10 +25,10 @@ tools: Read, Grep, Glob, WebSearch, WebFetch, Bash
 
 - `src/modules/ai-gateway/routing/`（候选排序、冷却、故障转移）
 - `src/modules/ai-gateway/stream/`（Anthropic/OpenAI/Responses 流式、错误与脱敏）
-- `src/modules/ai-gateway/handlers/` 与 `public/dispatch.js`（`/cc` 入口、鉴权、请求体限制）
+- `src/modules/ai-gateway/handlers/` 与 `src/modules/b5a/gateway/`（`/cc` 插件入口、鉴权、请求体限制）
 - `src/modules/ai-gateway/protocol/`、`models.js`、`sanitize.js`、`usage/`
-- `src/http/server.js` 的 `/cc` 路由；`src/modules/ai-tools/` 与网关相关的工具定义
-- `test/ai-gateway*.test.js`、`test/ai-protocol.test.js`、`test/ai-tools*.test.js` 现有覆盖
+- `/cc` 注册点在 `src/modules/b5a/gateway/plugin.js`；`src/modules/ai-tools/` 与网关相关的工具定义
+- `test/fastify-b5a-*.test.js`、`test/ai-protocol.test.js`、`test/fastify-b5a-ai-tools.test.js` 现有覆盖
 
 ## 决断规则
 

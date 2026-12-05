@@ -58,10 +58,8 @@ test('安装命令默认使用 AGENT_VERSION，不使用应用预发布版本', 
 
 test('采集器相关模块与构建脚本统一使用 AGENT_VERSION', () => {
   const files = [
-    'src/modules/monitor-hosts/handlers.js',
     'src/modules/monitor-hosts/install-command.js',
     'src/modules/monitor-hosts/install-script.js',
-    'src/modules/monitor-hosts/upgrade-command.js',
   ];
   for (const file of files) {
     const source = read(file);

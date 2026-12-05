@@ -1,4 +1,4 @@
-import { isTvboxMultiRepo, parseTvboxJson } from '../../../tvbox.js';
+import { isTvboxMultiRepo, parseTvboxJson } from '../../tvbox/core/index.js';
 import { resolveToolData } from '../data.js';
 import { normalizeResourceInput } from '../resource-normalize.js';
 import {

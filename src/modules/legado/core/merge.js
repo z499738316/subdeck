@@ -5,7 +5,7 @@
  * mergeBookSources 按原求值顺序/异常文案/返回键序分段：收集（遍历/跳过/去重/统计）
  * → 空结果错误 → 组返回；解析/唯一标识仍由 ../parse/ 经 ./shared-deps.js 提供。
  */
-import { HttpError } from '../../../errors.js';
+import { HttpError } from '../../../infra/errors.js';
 import { parseBookSourceDocument, sourceKey } from './shared-deps.js';
 
 export const LEGADO_BOOK_SOURCE_KIND = 'legado_book_source';

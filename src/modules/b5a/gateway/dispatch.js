@@ -259,13 +259,13 @@ function dispatchAuthorized(gw) {
 
 async function handleRootRequest({ req, res, rawUrl, pathname, requestId, runtime, log }) {
   if (pathname === '/cc' || pathname === '/cc/') {
-    const sendError = (status, message, headers = {}) =>
+    const sendRootError = (status, message, headers = {}) =>
       sendAnthropicError(res, status, message, {
         ...headers,
         'request-id': requestId,
         'x-request-id': requestId,
       });
-    sendError(404, 'Not Found', { 'Cache-Control': 'no-store' });
+    sendRootError(404, 'Not Found', { 'Cache-Control': 'no-store' });
     return;
   }
   const target = parseTarget(pathname);

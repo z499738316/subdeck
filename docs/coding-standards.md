@@ -52,68 +52,29 @@ module.exports = { ... };
 
 ## 2. 目录与依赖边界
 
-### 2.1 目标结构（目标；当前部分迁移中）
+### 2.1 目录结构（3.0 已落地）
 
-> 下面是目标结构，不是当前完整现状。当前 `src/*.js` 仍有 30 个迁移中的 legacy 根模块（含 `app.js`、`db.js`、`aggregates.js`、`mcp*.js` 等），新代码优先进入 `src/http/`、`src/infra/`、`src/modules/`；迁移时不得把“目标结构”当成已全部落地。
+> 3.0 结构已全部落地：无 `src/*.js` 根门面、无旧 HTTP 层与旧装配；新代码进入
+> `src/entry/`、`src/composition/`、`src/http/fastify/`、`src/platform/`、`src/infra/`、
+> `src/modules/`、`src/shared/`。替代旧功能时直接采用新路径，不建同义门面。
 
 ```text
-server.js                 # 组装根：读配置、装配、启动、优雅退出（≤300 行）
+server.js                 # 进程入口：只动态加载 src/entry/fastify-entry.js
 src/
-  http/                   # 路由、鉴权、请求体、响应、错误映射
-    router.js
-    response.js
-    middleware/
-      auth.js
-      body.js
-      access-log.js
-      error.js
-      access-token.js
+  entry/                  # Fastify 入口编排（initDb/buildApp/listen/关闭）
+  composition/            # fastify-app 装配根 + runtime-services + b3a..b5b services
+  http/fastify/           # 横切插件、routes/ 路由插件、contracts/ 契约与 schema
+  platform/               # db.js(initDb)/migrations/migrator/backup/restore/crypto
+  infra/                  # 配置、客户端 IP、日志、代理 socket、内嵌 Sub-Store
   modules/
-    auth/                 # routes / service / repository
-    settings/
-    resources/
-      kinds/              # 每种资源类型的校验、渲染、公开路径
-    aggregates/
-      formats/            # mihomo / sing-box / json / ...
-      public-routes.js
-    subscriptions/        # Sub-Store 对接与订阅检查
-    ai-gateway/
-      protocol/           # openai-chat / responses / anthropic / gemini
-      routing/            # targets / primary_backup / regular / failover
-      billing/            # 价格、预算、表达式
-      usage/              # token / 字符 / 秒 / 张
-      stream/             # SSE 与分块转换
-      providers/          # TTS / ASR / 图片 / 视频
-    ai-tools/
-      tools/
-    mcp/
-      tools/
-    family/
-    notifications/
-    logs/
-  infra/
-    db.js
-    crypto.js
-    logger.js
-    http-client.js
-    clock.js
-    scheduler.js
-  shared/
-    slug.js
-    errors.js
-    validation.js
-    text.js
+    b3b/ b3c/ b4/ b5a/ b5b/ b6a/  # 3.0 业务域（资源/聚合/订阅/设置/日志/体检/监控/AI/MCP/公开订阅）
+    auth/ holidays/ logs/ notifications/ settings/ tvbox/ legado/ profile/ proxy/
+    rule-formats/ slug/ ai-gateway/ ai-tools/ ai-assistant/ mcp/ mcp-server/
+    monitor-hosts/ monitor-services/ vm-metrics/
+  shared/                 # 无副作用共享纯函数
 web/
   index.html
-  vite.config.ts
-  src/
-    main.tsx
-    app/                  # 壳、路由表、Provider
-    pages/                # 页面（每页一个目录）
-    components/           # ui/（shadcn）与业务组件
-    lib/                  # api.ts、query、schema、format
-    hooks/
-    styles/               # tokens.css、globals.css
+  src/{app,pages,components,lib,hooks,styles}
 public/                   # Vite 构建产物（index.html、assets/），不手写源码
 ```
 
@@ -131,10 +92,10 @@ public               # 只存构建产物，不手写页面代码
 - 禁止循环依赖，**已纳入门禁**，要求全仓 0 环：未安装 `import-x/no-cycle`，改用内置实现的等价脚本 `node scripts/check-import-cycles.mjs`（`npm run lint` 每次先跑、对全图生效，不受变更集限制，进而进入 `gate:dev`）。扫描 `server.js`、`src/`、`scripts/`、`web/src/`；计入静态 `import`、`export ... from`、副作用 `import '…'`、字面量 `import('…')`、`@/` 别名与目录 `index`；不计 `import type`/`export type`、裸包名与非字面量动态 import。
 - `shared/` 只放纯函数与常量：不读环境变量、不读写文件、不访问数据库、不打日志。
 - 分层检查（S3-6c 起，**已纳入门禁**）：`npm run lint` 每次对 `server.js` + `src/` 全图执行（`scripts/lib/layer-check.js`，与导入环同口径计边，不受变更集限制，不提供行内忽略注释）。
-  - 分层：`src/shared/**`=shared、`src/infra/**`=infra、`src/http/**`=http、`src/modules/**`=modules；legacy 根模块 `src/*.js` 按 modules 层检查；组装根 `server.js`（进程入口）与 `src/app.js`（路由/handler 装配；S6-6b-3 起实现位于 `src/composition/app.js`，`COMPOSITION_ROOTS` 显式登记两文件）不受限制。
-  - 目录私有（S4-4 起）：拆分出的实现目录只能被各自入口文件和目录内部引用，`src/modules/aggregates/normalize/**`、`src/modules/aggregates/config-build/**` 与 `src/modules/aggregates/stats/**`（S4-10；S6-6b-1 起 owner 为 `src/modules/aggregates/core/shared-deps.js`），`src/modules/resources/ai-config/**` 和 `src/modules/resources/normalize/**`（S4-5；S6-6b-1 起 owner 为 `src/modules/resources/core/shared-deps.js`），`src/modules/logs/queries/**`（S4-11；S6-6b-1 起 owner 为 `src/modules/logs/core/shared-deps.js`），`src/modules/tvbox/core/**`（S6-6b-2）只给 `src/tvbox.js`，`src/modules/tvbox/config/**`、`src/modules/tvbox/normalize/**` 与 `src/modules/tvbox/merge/**`（S4-11 后两者；S6-6b-2 起 owner 为 `src/modules/tvbox/core/shared-deps.js`）、`src/modules/tvbox-aggregates/index/**`（S4-7 原 `src/modules/tvbox/index/**`，S6-6b-2 整目录迁入；owner 为 `src/modules/tvbox-aggregates/core/shared-deps.js`）与 `src/modules/tvbox-aggregates/core/**`（S6-6b-2，只给 `src/tvbox-aggregates.js`），`src/modules/mcp-server/profiles/**`（S4-12；S6-6b-1 起 owner 为 `src/modules/mcp-server/core/shared-deps.js`），`src/modules/substore/hidden-links/**`（S4-13；S6-6b-1 起 owner 为 `src/modules/substore/core/shared-deps.js`），`src/modules/settings/update/**`（S4-13；S6-6b-1 起 owner 为 `src/modules/settings/core/shared-deps.js`），`src/modules/versions/**`（S4-14；S6-2 新增 payload/redact/summary/record/retention 五域与私有 `shared.js`；S6-6b-2 新增 core/ 由父条目覆盖）只给 `src/versions.js`，`src/modules/notifications/normalize/**` 与 `src/modules/notifications/delivery/**`（S4-15；S6-6b-1 起 owner 为 `src/modules/notifications/core/shared-deps.js`），`src/modules/audit-detail/{resources,aggregates,subscriptions,notifications,ai}/**`（S4-16；S6-6b-2 起 owner 为 `src/modules/audit-detail/core/shared-deps.js`），`src/modules/book-source-checks/{fetch,run,overview,export,detail,maintenance,auto}/**`（S4-17；S6-1 新增 overview/export/detail/maintenance/auto 五域；S6-6b-2 起 owner 为 `src/modules/book-source-checks/core/shared-deps.js`）与 `src/modules/book-source-checks/core/**`（S6-6b-2，只给 `src/book-source-checks.js`），`src/modules/mcp-server/normalize/**` 与 `src/modules/mcp-server/export/**`（S4-18；S6-6b-2 起 owner 为 `src/modules/mcp-server/service.js` 纯转发桥，p5 跨模块唯一入口），`src/modules/mcp/core/**`（S6-3，8 文件：config/shared/rows/serialize/cache/resource-crud/aggregation-crud/prefs）只给 `src/mcp.js`，`src/modules/family/core/**`（S6-6b-3，只给 `src/family.js`；`src/modules/family/{normalize,probe,render}/**` 的 owner 改为 `src/modules/family/core/shared-deps.js`）、`src/modules/holidays/core/**`（S6-6b-3，只给 `src/holiday-fetch.js`；`src/modules/holidays/{parse,fetch,window}/**` 的 owner 改为 `src/modules/holidays/core/shared-deps.js`）、`src/modules/profile/core/**`（S6-6b-3，只给 `src/profile.js`）、`src/modules/legado/core/**`（S6-6b-3，只给 `src/legado.js`；`src/modules/legado/parse/**` 的 owner 改为 `src/modules/legado/core/shared-deps.js`）、`src/modules/legado/rules/**`（S4-24；S6-6b-3 增补 merge.js，owner 仍为 `src/legado-rules.js`）、`src/composition/**`（S6-6b-3 独立装配层，只给 `src/app.js`），`src/modules/auth/core/**`（S4-19）只给 `src/auth.js`，`src/modules/resources/import/**` 与 `src/modules/resources/sync/**`（S4-19）只给 `src/resource-import.js` / `src/resource-sync.js`，`src/modules/mcp/upstream/**`（S4-20；S6-6b-3 增补 constants.js/bind.js）、`src/modules/mcp/gateway/**` 与 `src/modules/mcp/token-store/**`（S4-20）分别只给 `src/mcp-upstream.js`、`src/mcp-gateway.js`、`src/mcp-tokens.js`，`src/modules/tvbox-checks/{fetch,run}/**`（S4-22；S6-6b-2 起 owner 为 `src/modules/tvbox-checks/core/shared-deps.js`）与 `src/modules/tvbox-checks/core/**`（S6-6b-2，只给 `src/tvbox-checks.js`），`src/modules/subscription-checks/{probe,run}/**`（S4-21；S6-6b-2 起 owner 为 `src/modules/subscription-checks/core/shared-deps.js`），`src/modules/audit-detail/core/**`（S6-4，3 文件：constants/sanitize/settings）只给 `src/audit-detail.js`，`src/modules/subscription-checks/core/**`（S6-4 起 rows/overview，S6-6b-2 增补常量/标签/阈值/条目组装/域接线）只给 `src/subscription-checks.js`，`src/modules/{mcp-server,resources,aggregates,logs,substore,settings,notifications}/core/**`（S6-6b-1，7 个目录）分别只给对应根门面 `src/{mcp-server,resources,aggregates,logs,substore,settings,notifications}.js`，core 内 `shared-deps.js` 是上述移交目录的唯一 owner 与唯一桥接（只 import/re-export；mcp-server 两域为同域 `service.js` 纯转发桥）；`src/db/**` 只给 `src/db.js`，目录内部允许互引及引用 `infra/**`、`shared/**`，禁止依赖 `modules/**` 业务实现、`http/**` 或反向引用门面（S4-8）；组装根同样受限，`test/` 不在检查图内。清单是 `scripts/lib/layer-check.js` 的 `PRIVATE_DIRS`（目录以 `/` 结尾，同前缀兄弟目录不算内部）；该类违规不能登记白名单。
-  - 规则：shared 不得依赖 infra/modules/http；modules（含 legacy）不得依赖 http；infra 不得依赖 modules（含 legacy）。infra 需要业务能力时由组装根注入（例：后台任务函数由 `server.js` 经 `startApplication({ backgroundTasks })` 透传给 `src/infra/background-tasks.js`，漏注入启动即报错）。
-  - 永久例外（不进白名单）：`src/modules/**` 的 handler（`handlers.js`/`*-handler(s).js`/`handlers/**`）与 `public-*` 文件可以引用 http 的**响应发送 helper**（含 `res` 写出逻辑），当前只有 `src/http/public-content.js`；纯函数工具一律放 `src/shared/`（如 `src/shared/query-flag.js`）。
+  - 分层：`src/shared/**`=shared、`src/infra/**`=infra、`src/http/**`=http、`src/modules/**`=modules；组装根 `server.js` 与 `src/entry/fastify-entry.js` 不受限制（`COMPOSITION_ROOTS`）。`src/composition/**` 是私有装配层，只给 `src/composition/fastify-app.js` 与入口。
+  - 目录私有（B7 收敛）：只保留“内部实现子目录 + 同域 shared-deps 桥接”的限制；域 `core/index.js` 与 `service.js` 是公开入口，不再限制。当前 `PRIVATE_DIRS`：`src/modules/tvbox/{config,normalize,merge}/**` 只给 `src/modules/tvbox/core/shared-deps.js`；`src/modules/holidays/{parse,fetch,window}/**` 只给 `src/modules/holidays/core/shared-deps.js`；`src/modules/legado/parse/**` 只给 `src/modules/legado/core/shared-deps.js`；`src/modules/settings/update/**` 只给 `src/modules/settings/core/shared-deps.js`；`src/composition/**` 只给 `src/composition/fastify-app.js` 与入口。清单以 `scripts/lib/layer-check.js` 为准；owner 必须是最终树中存在的文件，不得用通配或注释绕过，该类违规不能登记白名单。
+  - 规则：shared 不得依赖 infra/modules/http；modules 不得依赖 http；infra 不得依赖 modules。infra 需要业务能力时由组合根注入（例：`src/infra/proxy-socket.js` 通过参数接收请求处理函数；内嵌 Sub-Store 只由入口编排）。
+  - 永久例外：无。旧 HTTP 响应 helper 例外随 `src/http/public-content.js` 删除（B7）；modules→http 必须为 0，外部面写响应只允许通过 `config.external === true` 的 Fastify 路由与 `src/http/fastify/external-framework.js`。
   - 白名单：存量违规按边登记在 `.quality/layer-allowlist.json`（`from`/`to`/`reason`/`task`），是临时债务（清单见 `docs/tech-debt.md`）：未登记的违规失败；条目对应的违规已消失（过期）失败，必须删除；与门禁 base 版本对比只减不增，base 无该文件时条目必须是 base 代码实测违规的子集。
 - 禁止用注释绕过关键规则（S3-6c 起；2026-12-02 技术债修复批把扫描面扩到 `web/src/**` 并把 jsx-a11y 纳入保护）：`npm run lint` 对 `src/**` + `web/src/**` 全量扫描（`scripts/lib/disable-comments.js`），覆盖 `.js/.mjs/.cjs/.ts/.tsx`，含未跟踪文件，不受变更集限制。受保护规则为 `no-console`、`max-statements-per-line` 与全部 `jsx-a11y/*`（ESLint 规则名大小写敏感）。`eslint-disable`/`eslint-disable-line`/`eslint-disable-next-line`（行注释或块注释）只要涉及受保护规则，或不带规则名（整体关闭），一律失败；解析与 ESLint 对齐——先按理由分隔符 `\s-{2,}\s`（至少两个短横、两侧空白）剥离理由，再按逗号拆规则、trim、剥成对引号后比较。例外仅 `jsx-a11y/no-autofocus`、`jsx-a11y/media-has-caption`、`jsx-a11y/no-noninteractive-tabindex` 的 `eslint-disable-next-line` 形式（行注释或 JSX 块注释）且理由非空；`eslint-disable-line`、整文件 `eslint-disable`、块式整体关闭、无理由/空理由、与其它 jsx-a11y 规则混写一律失败。块注释行内配置 `/* eslint <受保护规则>: … */`（含带引号/多规则/数组值）一律失败；`eslint-enable` 不是 disable。其他规则带规则名的 disable（如 `no-control-regex`、`react-hooks/exhaustive-deps`）与非保护规则的行内配置不受影响。分层检查本身没有可关闭的注释。
 - 跨模块调用只能通过对方 `service` 的公开函数；不得直接读对方表。
@@ -227,11 +188,12 @@ public               # 只存构建产物，不手写页面代码
 - 早返回优先，避免 `if` 金字塔。
 
 ```js
-// 好：路由只做编排
-async function handleCreateResource(req, res) {
-  const input = await readJson(req);
-  const result = await resourceService.create(input, { actor: getActor(req) });
-  sendJson(res, 201, result);
+// 好：Fastify 路由只做编排（schema 已校验 body）
+async function handleCreateResource(request, reply) {
+  const result = await resourceService.create(request.body, {
+    actor: request.session?.username,
+  });
+  return reply.code(201).send({ data: result });
 }
 ```
 
@@ -240,7 +202,7 @@ async function handleCreateResource(req, res) {
 ## 6. 错误处理
 
 - HTTP 业务错误统一抛 `HttpError(status, message, extra)`；禁止抛字符串/普通对象。
-- 未知异常由统一错误中间件捕获：记录 `requestId + method + path + message + stack`，对外只返回通用消息。
+- 未知异常由 Fastify 统一错误出口捕获：`internalErrorSink` 只记 `name/code/requestId`（不记 stack/URL/query/token），对外只返回 `internal_error` 通用消息。
 - 禁止空 `catch`；确实要忽略时必须写原因。
 - 禁止 `catch (err) { return null; }` 静默吞错；要么抛出，要么返回带 `error` 的结果。
 - 异步调用必须 `await` 或显式 `.catch()`；禁止“发出去就不管”的 Promise。
@@ -252,13 +214,13 @@ async function handleCreateResource(req, res) {
 
 ## 7. HTTP API
 
-- API 前缀 `/api/`；公开文件路径与 API 路径不得互相遮蔽。
-- 路由集中在 `apiRoutes` 注册表；新增路由必须声明 `method`、`path`、`auth`、`handler`。
-- 路径参数用正则捕获；禁止在 handler 里手工 `split('/')` 解析路径。
-- 响应格式沿用现有约定：
-  - 成功：`200/201` + 业务 JSON（列表用 `{ items, total }` 或现有同域格式）
-  - 失败（3.0 Fastify 骨架）：`{ error: { code, message, fieldErrors: [{ path, message }], requestId, details? } }`；`fieldErrors` 恒为数组，`path` 用 `body.x`/`query.x`/`params.x`，`details` 只放结构化非敏感字段；错误响应 `no-store`，成功响应不含 `error`
-  - 旧 HTTP 路由在 B7 切换前仍用 `{ error: { message, code?, errors?, field? } }`；新代码不再新增旧形状
+- 管理 API 唯一前缀 `/api/v1`（根与 `/deck/api/v1` 同一实现）；旧 `/api` 管理路径 404。公开文件路径与 API 路径不得互相遮蔽。
+- 路由以 Fastify 插件注册在 `src/http/fastify/routes/**`，契约与 OpenAPI schema 在 `src/http/fastify/contracts/**`；新增路由必须同时登记契约（method/path/operationId/schema）并通过 `npm run contract:check`。
+- 路径参数用 Fastify schema `params`；禁止在 handler 里手工 `split('/')` 解析路径。
+- 响应格式（冻结）：
+  - 成功：`200/201` + `{ data }`（列表加 `pagination { page, pageSize, total, totalPages }`）；AI chat 等既有协议端点保持顶层形状。
+  - 失败：`{ error: { code, message, fieldErrors: [{ path, message }], requestId, details? } }`；`fieldErrors` 恒为数组，`path` 用 `body.x`/`query.x`/`params.x`，`details` 只放结构化非敏感字段；错误响应 `no-store`，成功响应不含 `error`。
+  - 外部冻结面（`/cc`、`/mcp`、公开订阅、`/i`、`/status-page`、`/api/host/report`、agent）按各自协议原生错误体，由 `config.external === true` 路由与 `external-framework.js` 输出，禁止套用 3.0 JSON 错误体。
 - 3.0 路由 config 冻结键：`auth`/`csrf`（严格布尔 `false` 才公开/豁免）、`accessLog`（严格布尔 `true` 才记录）、`rateLimit`（`{max,windowMs,key}` 或 `false`）、`allowUnknownQuery`（严格布尔 `true` 才放行未知 query）；禁止前缀/正则白名单。
 - 状态码：`400` 参数、`401` 未登录、`403` 无权限、`404` 不存在、`409` 冲突、`413` 过大、`429` 限流、`5xx` 服务端。
 - 所有写接口必须鉴权；公开读取端点必须显式标注并做访问控制。
@@ -317,7 +279,7 @@ async function handleCreateResource(req, res) {
 
 - Token 使用 `crypto.randomBytes` 生成，长度 ≥24 字节。
 - 比较使用 `safeEqual`，禁止普通字符串比较。
-- 公开端点统一走 `requireAccessToken` 中间件。
+- 公开端点由 Fastify 公开面逐路由校验访问令牌：公开订阅走 `src/modules/b6a/public/**`（`access.js` 的 `safeEqual` 判定），外部冻结面的框架级错误出口在 `src/http/fastify/external-framework.js`；3.0 不再有统一 `requireAccessToken` 中间件。
 - `?token=` 继续保留给订阅客户端；访问日志必须脱敏，禁止记录完整 URL。
 - 列表、日志、审计、接口响应只返回掩码，不返回明文。
 - 迁移补齐的 Token 明文只写入 `data/secrets/access-tokens-<timestamp>.json`（0600），不进入普通报告/日志。
@@ -360,11 +322,11 @@ async function handleCreateResource(req, res) {
 |---|---|---|
 | 多种上游协议（OpenAI/Anthropic/Responses/Gemini） | Strategy + Adapter | `modules/ai-gateway/protocol/` |
 | 多供应商 TTS/ASR/图片/视频 | Strategy + Registry | `modules/ai-gateway/providers/` |
-| 资源类型渲染/校验/公开路径 | Factory + Registry | `modules/resources/kinds/` |
-| 聚合输出格式（mihomo/sing-box/JSON...） | Strategy | `modules/aggregates/formats/` |
+| 资源类型渲染/校验/公开路径 | Factory + Registry | `src/modules/b3b/resources/`（`kind-info.js`/`content.js`） |
+| 聚合输出格式（mihomo/sing-box/JSON...） | Strategy | `src/modules/b3b/aggregates/`（`links.js`/`config-build/`） |
 | 数据库访问 | Repository | `modules/*/repository.js` |
-| 请求鉴权/限流/日志 | Middleware chain | `src/http/middleware/` |
-| 路由注册 | Registry | `src/http/router.js` |
+| 请求鉴权/限流/日志 | Plugin hooks | `src/http/fastify/`（`auth.js`/`csrf.js`/`request-guards.js`/`access-log.js`） |
+| 路由注册 | Registry | `src/http/fastify/surface.js` + `routes/` |
 | MCP 工具定义 | Registry | `modules/mcp/tools/` |
 | AI 工具定义 | Registry | `modules/ai-tools/registry.js` |
 
@@ -390,7 +352,7 @@ async function handleCreateResource(req, res) {
 - **小步提交**：一次只做一类变化；功能变更与结构重构不混在一个提交。
 - **不做长期 Strangler**：本项目明确不做旧版兼容；每域新实现验证通过后即删除旧代码。
 - **先抽接口，再搬实现**：确定输入/输出/错误契约后再移动文件。
-- **每次搬迁必须可回滚**：保留旧入口直到新入口验证通过。
+- **每次搬迁必须可回滚**：删除旧入口/旧门面后以 git 历史恢复；不得保留过渡门面或双写分支。
 - **不顺手改业务逻辑**：发现 bug 单独记录、单独修复。
 - **文件拆分顺序**：纯函数 → 数据访问 → 业务服务 → 路由 handler → 启动装配。
 - **删除优于保留**：旧分支、旧参数、旧字段、旧代码直接删。
@@ -721,7 +683,7 @@ npm run e2e           # Playwright 真实 Chromium
 
 ### 26.2 双入口默认暴露
 
-- **AI 助手**：`AI_TOOL_SPECS` 由 `AI_TOOL_REGISTRY` 派生，`/api/ai/chat` 每次请求全量下发，注册即生效。
+- **AI 助手**：`AI_TOOL_SPECS` 由 `AI_TOOL_REGISTRY` 派生，`/api/v1/ai/chat`（B5a）每次请求全量下发，注册即生效。
 - **内置 MCP**：`mcpExposed` 默认 `true`。非写工具自动进入 `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` 的 `tools/list`；写工具只对带 `write` scope 的 Token 可见。Profile、分类与单工具开关只做收窄。
 - `risk` 只能取 `read` / `network` / `write`；`category` 必须取现有 `TOOL_CATEGORIES`，新增分类要同时扩展 `TOOL_CATEGORY_LABELS` 和前端筛选。
 - **写能力必须可开**：MCP 不是只读通道。Token 增加显式 `write` scope（默认仍为 `read`）；只有创建 / 轮换时明确勾选“允许写入”的 Token 才能在 `tools/list` 看到写工具并调用。只读 Token 的 `tools/list` 不出现写工具。
@@ -731,7 +693,7 @@ npm run e2e           # Playwright 真实 Chromium
 
 ### 26.3 同步更新
 
-- 更新数量与契约测试：`test/tool-registry.test.js`、`test/mcp-builtin.test.js`、`test/mcp-p4-contract.test.js`、`test/mcp-p4-tools-export.test.js`、`test/mcp-p4-admin-api.test.js`、`test/ai-gateway-p5-structure.test.js`、`test/mcp-endpoints.test.js`。
+- 更新数量与契约测试：`test/fastify-b5a-ai-tools.test.js`、`test/fastify-b5b-mcp-contracts.test.js`、`test/mcp-p4-tools-export.test.js`、`test/mcp-endpoints.test.js`、`test/fastify-b5b-mcp-servers.test.js`。
 - 更新 `docs/ai-assistant-mcp.md` 的工具表与数量；README 中涉及工具数量的口径同步。
 - 新增工具必须补测试：schema 校验、handler 成功 / 失败、MCP `tools/list` 可见性、`AI_TOOL_SPECS` 可见性；写提案工具额外验证“不落库”。
 - 写工具必须补 MCP 专项测试：只读 Token 看不到 / 调不到写工具；`write` Token 可以；破坏性操作缺 `confirm` 被拒；每次写调用有 `mcp.write` 审计（参数摘要、before / after、结果）。

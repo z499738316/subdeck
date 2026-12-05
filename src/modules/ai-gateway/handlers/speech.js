@@ -1,4 +1,4 @@
-import { HttpError } from '../../../errors.js';
+import { HttpError } from '../../../infra/errors.js';
 import { AI_TTS_RESAVE_REASON_TEXT, ttsResaveReasons } from '../../../shared/ai/protocol/index.js';
 import { aiWithRowOverrides } from '../../../shared/ai/models.js';
 import { NONCHAT_TIMEOUTS, TTS_MAX_RESPONSE_BYTES } from '../constants.js';

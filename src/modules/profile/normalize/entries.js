@@ -3,7 +3,7 @@
  * reporter.addError / addWarning 由 normalizeProfileConfig 按 strict 创建；
  * 每个条目最多报一个错误（forEach 内 return 只跳过当前条目）。
  */
-import { normalizeRuleType, RULE_TYPE_PROXY } from '../../../legado-rules.js';
+import { normalizeRuleType, RULE_TYPE_PROXY } from '../../legado/rules/index.js';
 import { MAX_SUBSCRIPTION_NAME, PROFILE_LIMITS } from '../constants.js';
 import {
   hasForbiddenNameChar,

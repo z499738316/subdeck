@@ -11,7 +11,7 @@
 import { HttpError } from '../../../infra/errors.js';
 import { isAggregateExpired } from '../../../shared/aggregate-expiry.js';
 import { aggregateProviderKey } from '../../../shared/aggregate-provider-key.js';
-import { RULE_TYPE_PROXY, normalizeRuleType } from '../../../legado-rules.js';
+import { RULE_TYPE_PROXY, normalizeRuleType } from '../../legado/rules/index.js';
 import { resolveAggregateFormat } from '../../b3b/aggregates/links.js';
 import { renderPublicContent } from '../../b3b/resources/content.js';
 import { findAggregate, getPublicAggregate, mark, notFound, rulesAggregateFor } from './access.js';

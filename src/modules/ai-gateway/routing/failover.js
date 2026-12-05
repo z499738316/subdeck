@@ -4,7 +4,7 @@ import {
   openAiToAnthropicRequest,
 } from '../../../shared/ai/protocol/index.js';
 import { matchedMappingOf } from '../../../shared/ai/models.js';
-import { HttpError } from '../../../errors.js';
+import { HttpError } from '../../../infra/errors.js';
 import { activeAbortTracker, markCandidateSelected } from '../abort-tracker.js';
 import { AiUpstreamError } from '../errors.js';
 import { fetchAiUpstream, sanitizeUpstreamError, upstreamRedactValues } from '../http.js';

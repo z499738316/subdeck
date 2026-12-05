@@ -1,0 +1,257 @@
+// B7 守卫：旧层不得回流。
+// - 旧 HTTP/旧装配/旧入口/旧门面/旧 DB 路径不存在；src 根 0 个 .js；
+// - 所有相对 import 解析目标真实存在且不指向已删除路径（失败给文件+行号）；
+// - 当前源码/脚本/文档/角色/skill 无旧入口/旧开关/旧符号；
+// - 运行时依赖白名单与 Docker healthcheck 不变；node:http 只允许合法文件。
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+
+const root = path.resolve(import.meta.dirname, '..');
+const rel = (file) => path.relative(root, file).split(path.sep).join('/');
+
+const REMOVED_FILES = [
+  'src/app.js',
+  'src/db.js',
+  'src/db',
+  'src/entry/legacy-entry.js',
+  'src/composition/app.js',
+  'src/infra/lifecycle.js',
+  'src/infra/shutdown.js',
+  'src/infra/background-tasks.js',
+  'src/http/server.js',
+  'src/http/router.js',
+  'src/http/body.js',
+  'src/http/response.js',
+  'src/http/static.js',
+  'src/http/public-base.js',
+  'src/http/public-content.js',
+  'src/http/route-params.js',
+  'src/http/middleware',
+  'src/http/routes',
+  'src/modules/subscriptions/public-routes.js',
+  'src/modules/subscriptions/public-content.js',
+  'src/modules/subscriptions/public-rules.js',
+  'src/modules/subscriptions/public-tvbox.js',
+  'src/modules/subscriptions/public-booksource.js',
+  'src/modules/subscriptions/public-providers.js',
+  'src/modules/subscriptions/public-file.js',
+  'src/modules/subscriptions/public-access.js',
+  'src/modules/monitor-services/public-status-page-legacy.js',
+  'src/modules/ai-tools/legacy-data.js',
+  'src/modules/ai-tools/default-data.js',
+  'test/helpers/route-registry.js',
+  'test/helpers/s423-holiday-contract.js',
+];
+
+const OLD_ROOT_FACADES = [
+  'aggregate-versions',
+  'aggregates',
+  'app',
+  'audit-detail',
+  'auth',
+  'book-source-checks',
+  'db',
+  'errors',
+  'holiday-fetch',
+  'legado-rules',
+  'legado',
+  'logs',
+  'mcp-gateway',
+  'mcp-server',
+  'mcp-tokens',
+  'mcp-upstream',
+  'mcp',
+  'notifications',
+  'profile',
+  'resource-import',
+  'resource-sync',
+  'resources',
+  'settings',
+  'subscription-checks',
+  'substore',
+  'tvbox-aggregates',
+  'tvbox-checks',
+  'tvbox',
+  'versions',
+];
+
+// 历史/报告/归档白名单：不得扩大。
+const HISTORICAL_DIRS = ['docs/reports/', 'docs/archive/', '.claude/pipeline/'];
+// tech-debt.md 是历史债务日志：旧符号只允许出现在明确标注“历史/B7 已删除”的小节。
+const CURRENT_DOCS = [
+  'AGENTS.md',
+  'README.md',
+  'docs/README.md',
+  'docs/architecture.md',
+  'docs/coding-standards.md',
+  'docs/usage.md',
+  'docs/ai-assistant-mcp.md',
+];
+const CURRENT_ROLE_FILES = [
+  '.claude/agents/dev.md',
+  '.claude/agents/context/dev.md',
+  '.claude/agents/context/shared.md',
+  '.claude/agents/ai-gateway-judge.md',
+  '.claude/agents/ai-gateway-tester.md',
+  '.claude/agents/ai-gateway-fixer.md',
+  '.claude/skills/ai-gateway-audit/SKILL.md',
+];
+const FORBIDDEN_SYMBOLS =
+  /SUB_DECK_LEGACY_HTTP|isLegacyEnabled|detectThreePointZeroDatabase|legacy-entry|legacy_entry|createRequestHandler|createApiHandler|createApiRoutes|startApplication|setupGracefulShutdown|startBackgroundTasks|\bsendJson\b|\bsendText\b|\bsendError\b/;
+
+function walk(dir, out = []) {
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (['node_modules', '.git'].includes(entry.name)) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walk(full, out);
+    else if (/\.(m?js|ts|tsx)$/.test(entry.name)) out.push(full);
+  }
+  return out;
+}
+
+function sourceFiles() {
+  return [
+    path.join(root, 'server.js'),
+    ...walk(path.join(root, 'src')),
+    ...walk(path.join(root, 'scripts')),
+    ...walk(path.join(root, 'test')),
+    ...walk(path.join(root, 'e2e')),
+  ];
+}
+
+const SPEC_RE = /(?:from\s+|import\(\s*)['"](\.[^'"]+)['"]/g;
+
+function resolveSpecifier(fromFile, spec) {
+  const abs = path.resolve(path.dirname(fromFile), spec);
+  for (const candidate of [
+    abs,
+    `${abs}.js`,
+    `${abs}.mjs`,
+    `${abs}.ts`,
+    `${abs}.tsx`,
+    path.join(abs, 'index.js'),
+  ]) {
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+  }
+  return null;
+}
+
+test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
+  for (const file of REMOVED_FILES) {
+    assert.equal(fs.existsSync(path.join(root, file)), false, `${file} 必须不存在`);
+  }
+  for (const name of OLD_ROOT_FACADES) {
+    assert.equal(
+      fs.existsSync(path.join(root, `src/${name}.js`)),
+      false,
+      `src/${name}.js 必须不存在`,
+    );
+  }
+  const rootJs = fs
+    .readdirSync(path.join(root, 'src'), { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
+    .map((entry) => entry.name);
+  assert.deepEqual(rootJs, [], 'src 根不得有 .js');
+});
+
+test('相对 import 目标真实存在，且不指向已删除路径（文件+行号）', () => {
+  const removedAbs = new Set(REMOVED_FILES.map((file) => path.join(root, file)));
+  const failures = [];
+  const IMPORT_FIXTURES = new Set(['test/layer-check.test.js']);
+  for (const file of sourceFiles()) {
+    if (IMPORT_FIXTURES.has(rel(file))) continue;
+    const source = fs.readFileSync(file, 'utf8');
+    let match;
+    SPEC_RE.lastIndex = 0;
+    while ((match = SPEC_RE.exec(source))) {
+      const target = resolveSpecifier(file, match[1]);
+      const line = source.slice(0, match.index).split('\n').length;
+      if (!target) {
+        failures.push(`${rel(file)}:${line} 无法解析 ${match[1]}`);
+        continue;
+      }
+      if (removedAbs.has(target)) {
+        failures.push(`${rel(file)}:${line} 指向已删除路径 ${rel(target)}`);
+      }
+    }
+  }
+  assert.deepEqual(failures, [], failures.join('\n'));
+});
+
+test('源码/脚本/文档/角色/skill 无旧入口/旧开关/旧符号（历史白名单除外）', () => {
+  const current = [
+    ...walk(path.join(root, 'src')),
+    ...walk(path.join(root, 'scripts')),
+    ...walk(path.join(root, 'e2e')),
+    path.join(root, 'server.js'),
+    ...CURRENT_DOCS.map((file) => path.join(root, file)),
+    ...CURRENT_ROLE_FILES.map((file) => path.join(root, file)),
+  ];
+  const hits = [];
+  for (const file of current) {
+    if (!fs.existsSync(file)) continue;
+    const relPath = rel(file);
+    if (HISTORICAL_DIRS.some((prefix) => relPath.startsWith(prefix))) continue;
+    const source = fs.readFileSync(file, 'utf8');
+    source.split('\n').forEach((line, index) => {
+      if (FORBIDDEN_SYMBOLS.test(line)) hits.push(`${relPath}:${index + 1} ${line.trim()}`);
+    });
+  }
+  assert.deepEqual(hits, [], hits.join('\n'));
+});
+
+test('运行时依赖白名单与 Docker healthcheck 不变', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  assert.deepEqual(Object.keys(pkg.dependencies || {}).sort(), ['@fastify/cookie', 'fastify']);
+  const dockerfile = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8');
+  assert.match(dockerfile, /HEALTHCHECK[\s\S]*?\/health/);
+  for (const file of ['e2e/playwright.config.ts', 'e2e/ui-check.config.ts']) {
+    assert.match(fs.readFileSync(path.join(root, file), 'utf8'), /\/health/, file);
+  }
+});
+
+test('node:http 运行期 import 只允许代理 socket 与出站探测', () => {
+  const allowed = new Set([
+    'src/infra/proxy-socket.js',
+    'src/modules/monitor-services/probe-http.js',
+  ]);
+  const hits = [];
+  for (const file of walk(path.join(root, 'src'))) {
+    const relPath = rel(file);
+    const source = fs.readFileSync(file, 'utf8');
+    if (
+      /from\s+['"]node:http['"]|import\(\s*['"]node:http['"]\s*\)/.test(source) &&
+      !allowed.has(relPath)
+    ) {
+      hits.push(relPath);
+    }
+  }
+  assert.deepEqual(hits, []);
+});
+
+test('src/server.js/scripts 无 createRequire / require(...) 旧懒加载', () => {
+  const files = [
+    path.join(root, 'server.js'),
+    ...walk(path.join(root, 'src')),
+    ...walk(path.join(root, 'scripts')),
+  ];
+  const hits = [];
+  for (const file of files) {
+    const source = fs.readFileSync(file, 'utf8');
+    for (const [index, line] of source.split('\n').entries()) {
+      if (/createRequire\b|\brequire\s*\(/.test(line)) {
+        hits.push(`${rel(file)}:${index + 1} ${line.trim()}`);
+      }
+    }
+  }
+  assert.deepEqual(hits, [], hits.join('\n'));
+});
+
+test('ai-assistant/result.js 不再包含旧 slug 懒加载兜底', () => {
+  const source = fs.readFileSync(path.join(root, 'src/modules/ai-assistant/result.js'), 'utf8');
+  assert.doesNotMatch(source, /createRequire|legacySlugAccess|legacySlug\b/);
+  assert.match(source, /AI 结果数据未注入/);
+});

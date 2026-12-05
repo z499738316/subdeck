@@ -1,41 +1,15 @@
 /*
  * AI 工具数据 seam 解析。
  *
- * 优先级：上下文显式注入的 data（3.0 组合根） > 旧门面绑定的模块级默认
- * provider（service.js） > 旧实现懒加载兜底。
- *
- * 旧测试仍会直接调用单个 handler（不经过 service.js），此时既没有注入
- * data 也没有默认 provider；用 createRequire 按需加载 legacy-data，
- * 保持旧行为。这一兜底是运行时加载，不出现在 core.js 的静态 import 图里；
- * 3.0 组合根只要按接口注入 data，就不会触达旧模块。
+ * 只接受 3.0 组合根显式注入的 data（ctx.data）；未注入即 fail-closed，
+ * 不再懒加载旧 service/旧数据模块，也不打开旧 DB。生产组合根始终注入；
+ * 单 handler 测试必须自行注入最小 data。
  */
-import { createRequire } from 'node:module';
-import { getDefaultAiToolData } from './default-data.js';
-
-let legacyData = null;
-let legacyLoadError = null;
-
-function loadLegacyData() {
-  if (legacyData) return legacyData;
-  if (legacyLoadError) throw legacyLoadError;
-  try {
-    const require = createRequire(import.meta.url);
-    const module = require('./legacy-data.js');
-    legacyData = module.createLegacyToolData();
-    return legacyData;
-  } catch (err) {
-    legacyLoadError = err;
-    throw err;
-  }
-}
-
-/** handler 统一从这里取数据能力；ctx.data 优先。 */
+/** handler 统一从这里取数据能力；ctx.data 必须由调用方注入。 */
 export function resolveToolData(ctx) {
   const injected = ctx?.data;
   if (injected) return injected;
-  const fallback = getDefaultAiToolData();
-  if (fallback) return fallback;
-  return loadLegacyData();
+  throw new Error('AI 工具数据未注入：3.0 组合根必须提供 data seam');
 }
 
 /**

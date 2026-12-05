@@ -7,7 +7,7 @@ import {
   isValidSlug,
   isReservedSlug,
 } from '../../../shared/slug.js';
-import { normalizeTvboxSpec } from '../../../tvbox.js';
+import { normalizeTvboxSpec } from '../../tvbox/core/index.js';
 import { AGGREGATE_KINDS, DEFAULT_AGGREGATE_OPTIONS } from './normalize/constants.js';
 import { normalizeAiModelWeights, normalizeAiStrategy } from './normalize/ai-weights.js';
 import { normalizeAggregateWithDeps } from './normalize/core.js';

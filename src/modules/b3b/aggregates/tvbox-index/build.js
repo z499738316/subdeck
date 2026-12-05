@@ -2,8 +2,8 @@
  * buildTvboxIndex 实现（S4-7 从 src/tvbox-aggregates.js 搬移）。保持同步；
  * 公开入口由 src/tvbox-aggregates.js 原名再导出，本目录只允许该文件引用。
  */
-import { HttpError } from '../../../../errors.js';
-import { normalizeTvboxSpec } from '../../../../tvbox.js';
+import { HttpError } from '../../../../infra/errors.js';
+import { normalizeTvboxSpec } from '../../../tvbox/core/index.js';
 import { addEntry, createIndexContext } from './entries.js';
 import { addIndexResource } from './resources.js';
 

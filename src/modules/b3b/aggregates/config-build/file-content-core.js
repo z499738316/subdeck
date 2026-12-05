@@ -6,7 +6,7 @@
  * OPML 一律“解析规范化 JSON → 合并 feeds → 重新渲染”，不拼接原始 XML；
  * raw 为纯文本，单资源逐字一致，多资源按顺序拼接并补足单个换行。
  */
-import { HttpError } from '../../../../errors.js';
+import { HttpError } from '../../../../infra/errors.js';
 import {
   OPML_CONTENT_TYPE,
   OPML_KIND,

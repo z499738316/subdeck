@@ -28,12 +28,36 @@ export function hasRequestBody(rawRequest) {
   return length > 0;
 }
 
+const HEALTH_PATHS = new Set(['/health', '/deck/health']);
+
+function rawPathname(rawUrl) {
+  const value = typeof rawUrl === 'string' ? rawUrl : '';
+  const query = value.indexOf('?');
+  return query === -1 ? value : value.slice(0, query);
+}
+
+function isReadMethod(method) {
+  const value = String(method || '').toUpperCase();
+  return value === 'GET' || value === 'HEAD';
+}
+
 export function registerRequestGuards(app, { contentTypes = [] } = {}) {
   const allowed = new Set(contentTypes.map((item) => String(item).toLowerCase()));
   app.addHook('onRequest', async (request, reply) => {
     // 外部冻结面（report/agent/i/status-page/公开订阅）自行实现旧准入顺序与协议原生错误；
     // 只认逐条路由显式 config.external === true，禁止按前缀/正则放行 /api/*。
     if (request.routeOptions?.config?.external === true) return;
+    // L3：/health 与 /deck/health 的非 GET/HEAD 必须先于 query/body 预检返回 405，
+    // 不能因非法 query 先 400 或非 JSON body 先 415/413；GET/HEAD 语义不变。
+    if (HEALTH_PATHS.has(rawPathname(request.raw?.url)) && !isReadMethod(request.method)) {
+      reply
+        .code(405)
+        .header('cache-control', 'no-store')
+        .header('allow', 'GET, HEAD')
+        .type('text/plain; charset=utf-8')
+        .send('Method Not Allowed');
+      return reply;
+    }
     // 访问 query 触发解析；parser 本身绝不抛错。
     const meta = request.query?.[QUERY_META];
     if (meta && meta.invalid.length > 0) {

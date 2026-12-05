@@ -1,6 +1,6 @@
 /* B3b aggregates 预览接线：只读，不写本地库/不建隐藏链接，token 一律掩码。 */
 import { HttpError } from '../../../infra/errors.js';
-import { mergeBookSources } from '../../../legado.js';
+import { mergeBookSources } from '../../legado/core/index.js';
 import { previewConfigFromInput } from './config-build/preview-core.js';
 import { buildRulesAggregateContentWithDeps } from './config-build/rules-content-core.js';
 import { buildFileAggregateContentWithDeps } from './config-build/file-content-core.js';

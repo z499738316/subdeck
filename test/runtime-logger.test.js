@@ -1,34 +1,29 @@
-// S3-6b：其余运行期 console 改注入式 logger 后的日志契约。
-// 测试只注入带 sink 的 logger（不设 module），断言源码设置的默认 module、级别、context 键与脱敏。
+// B7：运行期日志契约改指 3.0 错误出口（internalErrorSink / Fastify 500）与保留模块；
+// 断言 500 只记 name/code/requestId，不记 stack/URL/token/query（S3-6b 安全口径不变）。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { buildApp } from '../src/composition/fastify-app.js';
+import { createLogger } from '../src/infra/logger.js';
+import { createStaticFixture } from './helpers/static-fixture.js';
+import { createStubAuthService } from './helpers/fastify-test-app.js';
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-runtime-logger-'));
 process.env.DATA_DIR = dataDir;
 
-const { createLogger } = await import('../src/infra/logger.js');
-const { db } = await import('../src/db.js');
-const { rpcInternalError } = await import('../src/mcp-gateway.js');
-const { createLogErrorAdapter } = await import('../src/composition/app.js');
-const { createRequestHandler } = await import('../src/http/server.js');
+const { rpcInternalError } = await import('../src/modules/mcp/gateway/rpc.js');
 const { startEmbeddedSubStore } = await import('../src/infra/substore-embedded.js');
-const { recordAiGatewayFailure } = await import('../src/modules/ai-gateway/alerts.js');
-const { createSendGatewayFailure } = await import('../src/modules/ai-gateway/public/dispatch.js');
 const { createAiGatewayFailureReporter } =
-  await import('../src/modules/ai-gateway/public/usage-context.js');
+  await import('../src/modules/ai-gateway/public/usage-context-core.js');
 
 test.after(() => {
-  try {
-    db.close();
-  } catch {
-    /* already closed */
-  }
+  fixture.cleanup();
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
+
+const fixture = createStaticFixture('subdeck-runtime-logger-static-');
 
 const PATH_TOKEN = 's36b-path-tok';
 const QUERY_TOKEN = 's36b-query-tok';
@@ -50,7 +45,7 @@ function assertRedacted(lines) {
   assert.ok(!text.includes('evil.s36b.example/p'), '不得包含假域名完整路径');
 }
 
-test('mcp-gateway 处理请求失败：返回 -32603，error 级、module=mcp-gateway、不含 URL/token', () => {
+test('mcp 网关处理请求失败：返回 -32603，error 级、module=mcp-gateway、不含 URL/token', () => {
   const { lines, logger } = sinkLogger();
   const result = rpcInternalError(new Error(`upstream ${FAKE_URL} 崩溃`), 'tools/call', logger);
   assert.deepEqual(result, {
@@ -67,48 +62,34 @@ test('mcp-gateway 处理请求失败：返回 -32603，error 级、module=mcp-ga
   assertRedacted(lines);
 });
 
-test('app logError 适配器：首参作 message，其余参数去 URL 放进 details，module=app', () => {
-  const { lines, logger } = sinkLogger();
-  const logError = createLogErrorAdapter(logger);
-  logError('[aggregate] 「s36b 聚合」格式 clash 生成失败:', `fetch ${FAKE_URL} failed`);
-  const [record] = parse(lines);
-  assert.equal(record.level, 'error');
-  assert.equal(record.module, 'app');
-  assert.equal(record.message, '[aggregate] 「s36b 聚合」格式 clash 生成失败:');
-  assert.deepEqual(record.context.details, ['fetch [url] failed']);
-  assertRedacted(lines);
-});
-
-async function requestThrough(handler, pathname) {
-  const server = http.createServer(handler);
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  try {
-    const { port } = server.address();
-    const res = await fetch(`http://127.0.0.1:${port}${pathname}`, { method: 'POST' });
-    return { status: res.status, body: await res.text() };
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-  }
-}
-
-test('http/server 500：只记 name + 去 URL 的 message，不记 stack；响应体不变', async () => {
-  const { lines, logger } = sinkLogger();
-  const handler = createRequestHandler({
-    logger,
-    handleApi: async () => {
-      throw new TypeError(`读取 ${FAKE_URL} 失败`);
-    },
+test('Fastify 500：internalErrorSink 只记 name/code/requestId，不记 stack/URL/token；响应固定文案', async () => {
+  const internalErrors = [];
+  const app = await buildApp({
+    staticRoot: fixture.root,
+    authService: createStubAuthService(),
+    internalErrorSink: (record) => internalErrors.push(record),
   });
-  const response = await requestThrough(handler, '/api/s36b');
-  assert.equal(response.status, 500);
-  assert.match(response.body, /服务器内部错误/);
-  const [record] = parse(lines);
-  assert.equal(record.level, 'error');
-  assert.equal(record.module, 'server');
-  assert.deepEqual(Object.keys(record.context).sort(), ['error', 'name']);
-  assert.equal(record.context.name, 'TypeError');
-  assert.ok(!JSON.stringify(record).includes('stack'), '不得记录 stack');
-  assertRedacted(lines);
+  app.get('/api/v1/__logger/boom', { config: { auth: false } }, async () => {
+    throw new TypeError(`读取 ${FAKE_URL} 失败`);
+  });
+  try {
+    const response = await app.inject({ method: 'GET', url: '/api/v1/__logger/boom' });
+    assert.equal(response.statusCode, 500);
+    const body = response.json();
+    assert.equal(body.error.code, 'internal_error');
+    assert.equal(body.error.message, '服务器内部错误');
+    assert.equal(internalErrors.length, 1);
+    const record = internalErrors[0];
+    assert.deepEqual(Object.keys(record).sort(), ['code', 'name', 'requestId']);
+    assert.equal(record.name, 'TypeError');
+    const text = JSON.stringify(record);
+    assert.ok(!text.includes(PATH_TOKEN), '不得包含路径 token');
+    assert.ok(!text.includes(QUERY_TOKEN), '不得包含 query token');
+    assert.ok(!text.includes('stack'), '不得记录 stack');
+    assertRedacted([text]);
+  } finally {
+    await app.close();
+  }
 });
 
 test('substore-embedded 未找到转换核心：info 级、module=substore、context 带 bundle', async () => {
@@ -129,41 +110,6 @@ test('substore-embedded 未找到转换核心：info 级、module=substore、con
   assert.equal(records[0].context.bundle, missing);
 });
 
-test('ai-gateway-alert 计数异常：warn 级、module=ai-gateway-alert、带 aggregateId，不抛出', () => {
-  const { lines, logger } = sinkLogger();
-  const boom = {
-    valueOf() {
-      throw new Error(`计数失败 ${FAKE_URL}`);
-    },
-  };
-  const result = recordAiGatewayFailure({ aggregateId: 7, clientStatus: boom }, { logger });
-  assert.equal(result.counted, false);
-  const [record] = parse(lines);
-  assert.equal(record.level, 'warn');
-  assert.equal(record.module, 'ai-gateway-alert');
-  assert.deepEqual(Object.keys(record.context).sort(), ['aggregateId', 'error']);
-  assert.equal(record.context.aggregateId, 7);
-  assertRedacted(lines);
-});
-
-test('ai-gateway 兜底 500：error 级、module=ai-gateway、message 为兜底文案，响应仍为 500', () => {
-  const { lines, logger } = sinkLogger();
-  const sent = [];
-  const sendFailure = createSendGatewayFailure({
-    nonChatInbound: false,
-    sendGatewayError: (status, message) => sent.push({ status, message }),
-    logger,
-  });
-  sendFailure(new Error(`上游 ${FAKE_URL} 断开`), '网关内部错误');
-  assert.deepEqual(sent, [{ status: 500, message: '网关内部错误' }]);
-  const [record] = parse(lines);
-  assert.equal(record.level, 'error');
-  assert.equal(record.module, 'ai-gateway');
-  assert.equal(record.message, '网关内部错误');
-  assert.deepEqual(Object.keys(record.context), ['error']);
-  assertRedacted(lines);
-});
-
 test('ai-gateway 报错通知接入失败：warn 级、module=ai-gateway、带 aggregateId/requestId', () => {
   const { lines, logger } = sinkLogger();
   const report = createAiGatewayFailureReporter({
@@ -172,6 +118,10 @@ test('ai-gateway 报错通知接入失败：warn 级、module=ai-gateway、带 a
     requestId: 's36b-req',
     res: { writableEnded: true, destroyed: false },
     logger,
+    notifyFailure: (failure) => {
+      // 读取 clientStatus 时抛错，验证包装层的 warn 与脱敏。
+      void failure.clientStatus;
+    },
   });
   report({
     get clientStatus() {

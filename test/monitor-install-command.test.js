@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { HttpError } from '../src/errors.js';
+import { HttpError } from '../src/infra/errors.js';
 import { AGENT_VERSION, isAgentVersion } from '../src/shared/agent-version.js';
 import {
   buildInstallCommands,

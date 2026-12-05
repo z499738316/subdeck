@@ -5,7 +5,7 @@
  * 公开入口仍是 src/tvbox.js 的 buildTvboxConfig(spec, { resolveResource })，
  * 它把私有依赖以冻结 deps 注入本函数；本目录只允许 src/tvbox.js 引用。
  */
-import { HttpError } from '../../../errors.js';
+import { HttpError } from '../../../infra/errors.js';
 import {
   addBranchResult,
   createBuildContext,

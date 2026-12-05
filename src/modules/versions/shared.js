@@ -3,7 +3,7 @@
  * 只放跨域基础常量与无副作用 helper：公共常量、日志单例、错误构造、解析与文本工具。
  * 本文件不 import 任何业务域或根门面，也不读写 DB/文件/环境变量/网络。
  */
-import { HttpError } from '../../errors.js';
+import { HttpError } from '../../infra/errors.js';
 import { createLogger, moduleLogger } from '../../infra/logger.js';
 
 export const VERSION_PAYLOAD_VERSION = 1;

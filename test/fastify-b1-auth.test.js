@@ -17,9 +17,22 @@ import { cookieHeader, readCookie, request } from './helpers/fastify-instance.js
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-b1-auth-'));
 process.env.DATA_DIR = dataDir;
 const fixture = createStaticFixture('subdeck-b1-auth-static-');
+const { createAuthService } = await import('../src/modules/auth/core/service.js');
+const settingsValues = new Map();
+const authService = createAuthService({
+  settings: {
+    get: (key) => settingsValues.get(key),
+    set: (key, value) => {
+      settingsValues.set(key, value);
+    },
+  },
+  dataDir,
+  env: {},
+});
 const auditEvents = [];
 const app = await buildApp({
   staticRoot: fixture.root,
+  authService,
   auditSink: (event) => auditEvents.push(event),
 });
 const protectedHandler = async (request) => ({
@@ -37,8 +50,7 @@ before(async () => {
 
 after(async () => {
   await app.close();
-  const { db } = await import('../src/db.js');
-  db.close();
+  authService.dispose();
   fixture.cleanup();
   fs.rmSync(dataDir, { recursive: true, force: true });
 });

@@ -3,7 +3,7 @@
  *
  * 从旧 src/ai-tools.js 原样搬运，文案、参数 schema 与内容保持逐字节等价。
  */
-import { RULE_TYPES } from '../../../legado-rules.js';
+import { RULE_TYPES } from '../../legado/rules/index.js';
 import { BEHAVIORS, FORMATS } from '../../b3b/resources/constants.js';
 import { LIVE_PROPERTIES, SITE_PROPERTIES } from './shared.js';
 

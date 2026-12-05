@@ -3,7 +3,7 @@
  * 规则 behavior / format 枚举回落与警告、其余通用字段的取值与回落。
  * 常量与区间函数由 src/resources.js 经 deps 注入（同一绑定），本目录不反向引用 resources.js。
  */
-import { RULE_TYPE_PROXY, RULE_TYPES, normalizeRuleType } from '../../../../legado-rules.js';
+import { RULE_TYPE_PROXY, RULE_TYPES, normalizeRuleType } from '../../../legado/rules/index.js';
 
 export function resolveKindAndRuleType(input, existing, warnings) {
   // 资源类型创建后不可变更；更新时忽略客户端传来的 kind，避免用另一种

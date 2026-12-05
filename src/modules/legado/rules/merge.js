@@ -4,7 +4,7 @@
  * mergeLegadoRules 按原求值顺序/异常文案/返回键序分段：类型校验 → 收集（遍历/跳过/
  * 去重/统计）→ 空结果错误 → ID 唯一化 → 组返回。规则解析/归一化仍由 ./index.js 提供。
  */
-import { HttpError } from '../../../errors.js';
+import { HttpError } from '../../../infra/errors.js';
 import {
   ensureUniqueRuleIds,
   isLegadoRuleType,

@@ -3,7 +3,7 @@
  */
 import { isAggregateExpired } from '../../../shared/aggregate-expiry.js';
 import { setAccessContext } from '../../../shared/access-context.js';
-import { normalizeRuleType } from '../../../legado-rules.js';
+import { normalizeRuleType } from '../../legado/rules/index.js';
 import { safeEqual, publicToken, sendPublicText } from './util.js';
 
 export function findAggregate(aggregates, slug, kind) {

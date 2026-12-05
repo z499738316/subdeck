@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { Readable } from 'node:stream';
 import zlib from 'node:zlib';
-import { HttpError } from '../../errors.js';
+import { HttpError } from '../../infra/errors.js';
 
 /*
  * 离线安装包生成（2.8.1）：`subdeck-agent-<主机名>-<版本>.tar.gz`。

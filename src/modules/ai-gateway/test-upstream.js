@@ -15,7 +15,7 @@ import {
   resolveTtsRequest,
 } from './providers/tts/index.js';
 import { ttsContentTypeForProvider } from './providers/tts/request.js';
-import { HttpError } from '../../errors.js';
+import { HttpError } from '../../infra/errors.js';
 import {
   TEST_TIMEOUT_MS,
   TTS_TEST_AUDIO_MAX_BYTES,

@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { HttpError } from '../../../errors.js';
+import { HttpError } from '../../../infra/errors.js';
 import { aiEndpointSemantic } from '../../../shared/ai/protocol/index.js';
 import {
   MAX_VIDEO_SECONDS,

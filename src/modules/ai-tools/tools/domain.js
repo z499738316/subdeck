@@ -1,6 +1,6 @@
-import { HttpError } from '../../../errors.js';
-import { parseBookSourceDocument } from '../../../legado.js';
-import { parseTvboxJson, validateTvboxConfig } from '../../../tvbox.js';
+import { HttpError } from '../../../infra/errors.js';
+import { parseBookSourceDocument } from '../../legado/core/index.js';
+import { parseTvboxJson, validateTvboxConfig } from '../../tvbox/core/index.js';
 import { registerDomainPack } from '../domain-packs.js';
 import { toolTestLegadoBookSource } from './check/legado-book-source.js';
 import { toolTestTvboxSite } from './check/tvbox-site.js';

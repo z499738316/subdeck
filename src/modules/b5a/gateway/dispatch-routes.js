@@ -103,11 +103,11 @@ export async function runNonChat(gw, handler, options = {}) {
   }
 }
 
-export async function readRequestBody(gw, sendError) {
+export async function readRequestBody(gw, fail) {
   try {
     return await readJsonBody(gw.req, JSON_LIMIT);
   } catch (err) {
-    sendError(
+    fail(
       gw.res,
       err instanceof HttpError ? err.status : 400,
       err.message || '请求体不合法',

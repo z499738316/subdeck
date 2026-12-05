@@ -1,4 +1,4 @@
-import { HttpError } from '../../../errors.js';
+import { HttpError } from '../../../infra/errors.js';
 import { normalizeMultiRepoChildren } from './shared-deps.js';
 
 /*

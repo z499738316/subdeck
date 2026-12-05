@@ -1,6 +1,6 @@
 ---
 name: ai-gateway-audit
-description: Sub-Deck AI 网关「测试→决策→修复→复核」闭环，仅在研发/测试阶段内部由对应角色显式调用。当任务要求测试、验收、审查或修复 AI 模型资源/AI 聚合网关（/cc 路由、Anthropic/OpenAI 协议转换、thinking、count_tokens、错误映射、鉴权/CORS、故障转移），或改动 src/modules/ai-gateway/**、src/modules/ai-tools/**、src/http/server.js 的 /cc 路由、test/ai-gateway*.test.js 时使用。只改代码和测试，不提交、不推送、不部署，不绕过流水线门禁。
+description: Sub-Deck AI 网关「测试→决策→修复→复核」闭环，仅在研发/测试阶段内部由对应角色显式调用。当任务要求测试、验收、审查或修复 AI 模型资源/AI 聚合网关（/cc 路由、Anthropic/OpenAI 协议转换、thinking、count_tokens、错误映射、鉴权/CORS、故障转移），或改动 src/modules/ai-gateway/**、src/modules/ai-tools/**、src/modules/b5a/gateway/**、test/fastify-b5a-*.test.js 时使用。只改代码和测试，不提交、不推送、不部署，不绕过流水线门禁。
 ---
 
 # AI 网关测试-决策-修复-复核
@@ -18,7 +18,7 @@ description: Sub-Deck AI 网关「测试→决策→修复→复核」闭环，�
 本 skill 不自动启用、不监听文件保存。只有研发/测试角色在对应阶段内、且任务确实涉及 AI 网关时才显式调用；它不创建或推进流水线阶段，不替代 `feishu-pipeline` 门禁，不能因“修复完成”自行进入测试或部署。典型场景：
 
 - 用户要求测试/验收/审查/修复 AI 网关；
-- 改动 `src/modules/ai-gateway/**`、`src/modules/ai-tools/**`、`src/http/server.js` 的 `/cc` 路由、`test/ai-gateway*.test.js` 后需要验收；
+- 改动 `src/modules/ai-gateway/**`、`src/modules/ai-tools/**`、`src/modules/b5a/gateway/**`、`test/fastify-b5a-*.test.js` 后需要验收；
 - 发布前检查 AI 网关回归（仍由测试/部署阶段执行门禁）。
 
 只有以下操作需要用户明确授权：提交、推送、打 tag、部署、访问生产、重置管理员密码、删除数据。概念性问题直接回答，不启动闭环。
@@ -48,7 +48,7 @@ description: Sub-Deck AI 网关「测试→决策→修复→复核」闭环，�
 启动 `ai-gateway-tester`，要求它返回结构化结果：ID、严重度、区域、最小复现、实际结果、期望结果、是否回归。测试必须包含：
 
 - `npm test`；
-- `node --test test/ai-gateway-http.test.js`（真实 `server.js` + mock 上游的路由级测试）；
+- `node --test test/fastify-b5a-cc-external.test.js`（真实 `server.js` + mock 上游的路由级测试）；
 - `node --test test/auth-login-guard.test.js`（登录限流占位与并发边界）；
 - `node --test test/ai-protocol.test.js test/ai-tools*.test.js`（协议转换与工具定义）；
 - `.tmp-ai-test/run-live-suite.mjs`（若存在，且用户允许访问真实测试上游）；

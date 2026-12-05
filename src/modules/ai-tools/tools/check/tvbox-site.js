@@ -1,4 +1,4 @@
-import { HttpError } from '../../../../errors.js';
+import { HttpError } from '../../../../infra/errors.js';
 import { resolveToolIo } from '../../io.js';
 import { TOOL_RESPONSE_HARD_LIMIT_BYTES, readResponseBuffer } from '../../read-limited.js';
 import { parseCmsJson, summarizeCmsJson, summarizeCmsXml } from '../cms.js';

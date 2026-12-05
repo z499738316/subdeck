@@ -1,4 +1,4 @@
-import { normalizeRuleType, RULE_TYPE_PROXY } from '../../../legado-rules.js';
+import { normalizeRuleType, RULE_TYPE_PROXY } from '../../legado/rules/index.js';
 import { resolveAggregateTargets, resolveTargetRow } from '../../../shared/ai/aggregate-targets.js';
 import { RULE_TYPE_LABELS } from '../labels.js';
 import { MAX_LISTED_AGGREGATES, MAX_RESOURCE_REFS } from '../constants.js';

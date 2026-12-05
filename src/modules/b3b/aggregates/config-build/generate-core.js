@@ -3,7 +3,7 @@
  * aggregateSubscriptionNames / DEFAULT_AGGREGATE_OPTIONS 以及 collection deps。
  * 旧 wrapper（./generate.js）注入旧 substore 实现。
  */
-import { HttpError } from '../../../../errors.js';
+import { HttpError } from '../../../../infra/errors.js';
 import { AGGREGATE_GROUPS, comment, pushGroup, quote, uniqueNodeName } from './yaml.js';
 import { resolveAggregateCollectionWithDeps } from './collection-core.js';
 

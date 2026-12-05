@@ -1,4 +1,4 @@
-import { HttpError } from '../../errors.js';
+import { HttpError } from '../../infra/errors.js';
 import { AGENT_VERSION } from '../../shared/agent-version.js';
 import {
   assertSafeBase,

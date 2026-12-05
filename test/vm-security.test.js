@@ -11,13 +11,23 @@ import test from 'node:test';
 const root = path.resolve(import.meta.dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
-test('metrics 路由只有两个管理员 GET，且不在公开路由文件', () => {
-  const routes = read('src/http/routes/metrics.js');
-  assert.match(routes, /authRoute\('GET', \/\^\\\/api\\\/hosts/);
-  assert.match(routes, /authRoute\('GET', \/\^\\\/api\\\/monitors/);
-  assert.doesNotMatch(routes, /POST|PUT|DELETE/);
-  assert.doesNotMatch(read('src/http/routes/hosts-public.js'), /metrics/);
-  assert.doesNotMatch(read('src/http/routes/index.js'), /openM|anonymous/i);
+test('metrics 路由只有两个管理员 GET，注册表无写方法', () => {
+  const hostsContract = read('src/http/fastify/contracts/b4-hosts-routes-contracts.js');
+  assert.match(hostsContract, /method: 'GET',\s*path: `\/api\/v1\/hosts\$\{ID_PATH\}\/metrics`/);
+  assert.match(hostsContract, /operationId: 'hostsMetrics'/);
+  const monitorsContract = read('src/http/fastify/contracts/b4-monitors-contracts.js');
+  assert.match(
+    monitorsContract,
+    /method: 'GET',\s*path: `\/api\/v1\/monitors\$\{ID_PATH\}\/metrics`/,
+  );
+  assert.match(monitorsContract, /operationId: 'monitorsMetrics'/);
+  const hostsRoutes = read('src/http/fastify/routes/b4-hosts-routes.js');
+  assert.match(hostsRoutes, /metrics/);
+  const monitorsRoutes = read('src/http/fastify/routes/b4-monitors-routes.js');
+  assert.match(monitorsRoutes, /metrics/);
+  for (const rel of ['src/http/routes/metrics.js', 'src/http/routes/hosts-public.js']) {
+    assert.equal(fs.existsSync(path.join(root, rel)), false, `${rel} 必须不存在`);
+  }
 });
 
 test('vm-metrics 不 import db/http/target/token，不接受任意 PromQL 参数', () => {
@@ -55,10 +65,10 @@ test('writer/客户端日志不拼接标签值或上游正文', () => {
 });
 
 test('入队调用点只传最小对象，不把完整行交给 vm-metrics', () => {
-  const report = read('src/modules/monitor-hosts/report.js');
-  assert.doesNotMatch(report, /enqueueHostReportMetrics\(\s*current\s*,/);
-  const scheduler = read('src/modules/monitor-services/scheduler.js');
-  assert.doesNotMatch(scheduler, /enqueueServiceProbeMetrics\(\s*applied\.monitor\s*,/);
+  const entry = read('src/entry/fastify-entry.js');
+  assert.doesNotMatch(entry, /enqueueHostReportMetrics\(\s*current\s*,/);
+  const monitorTasks = read('src/modules/b6a/tasks-monitor.js');
+  assert.doesNotMatch(monitorTasks, /enqueueServiceProbeMetrics\(\s*applied\.monitor\s*,/);
   const service = read('src/modules/vm-metrics/service.js');
   assert.match(service, /function hostMetricFields/);
   assert.match(service, /function serviceMetricFields/);

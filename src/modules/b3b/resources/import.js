@@ -10,19 +10,20 @@
  * 依赖集合与 base 相同（legado/legado-rules/proxy-rules/resources 的 KINDS/
  * tvbox/errors），仅改相对路径；本目录不复制 KINDS，不反向 import 根门面。
  */
-import { HttpError } from '../../../errors.js';
+import { HttpError } from '../../../infra/errors.js';
 import {
   LEGADO_BOOK_SOURCE_KIND,
   parseBookSourceDocument,
   stringifyBookSources,
-} from '../../../legado.js';
+} from '../../legado/core/index.js';
 import {
   RULE_TYPE_PROXY,
   isLegadoRuleType,
   normalizeRuleType,
   parseLegadoRuleDocument,
-  stringifyLegadoRules,
-} from '../../../legado-rules.js';
+} from '../../legado/rules/index.js';
+
+import { stringifyLegadoRules } from '../../legado/rules/merge.js';
 import { normalizeRuleProviderYaml } from '../../proxy/service.js';
 import { KINDS } from './constants.js';
 import {
@@ -34,7 +35,7 @@ import {
   parseTvboxJson,
   resolveRelativeTvboxUrls,
   validateTvboxConfig,
-} from '../../../tvbox.js';
+} from '../../tvbox/core/index.js';
 
 /**
  * GitHub 的 blob / raw 页面地址返回 HTML，直接导入会失败。

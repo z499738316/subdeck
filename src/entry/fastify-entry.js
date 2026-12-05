@@ -1,28 +1,49 @@
 /*
- * B6a 默认入口（Fastify）：initDb → buildApp → listen → 后台任务 → 优雅关闭。
- * 不静态 import 旧 db/旧 HTTP/旧装配；旧入口只在 SUB_DECK_LEGACY_HTTP === '1' 时由
- * server.js 动态加载。
+ * 3.0 默认入口（Fastify）：initDb → 内嵌 Sub-Store → buildApp → ensureAdminPassword/
+ * TRUST_PROXY → PROXY_SOCKET → listen → 后台任务 → 优雅关闭。不 import 旧 HTTP/旧 DB/旧装配。
+ * 启动失败（DB/装配/内嵌/代理 socket/listen）统一走 cleanupResources：预算感知窗口后
+ * 同步 forceStopEmbeddedSubStore 兜底；内嵌启动前注册早停钩子，启动等待期间收到
+ * SIGINT/SIGTERM 也走同一清理链并 exit(0)（B7-L1/M1）。
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HOST, PORT, PROXY_SOCKET } from '../infra/config.js';
 import { moduleLogger } from '../infra/logger.js';
 import { initDb } from '../platform/db.js';
 import { buildApp } from '../composition/fastify-app.js';
-import { startEmbeddedSubStore } from '../infra/substore-embedded.js';
+import {
+  forceStopEmbeddedSubStore,
+  startEmbeddedSubStore,
+  stopEmbeddedSubStore,
+} from '../infra/substore-embedded.js';
 import { enqueueHostReportMetrics } from '../modules/vm-metrics/service.js';
 import { createB3bCrypto } from '../modules/b3b/crypto.js';
 import { createNotificationDispatcher } from '../modules/b6a/notifications.js';
 import { createAccessLogSink } from '../modules/b6a/access-log.js';
 import { createBackgroundTasks } from '../modules/b6a/tasks.js';
-import { setupFastifyShutdown, startFastifyServer } from '../modules/b6a/lifecycle.js';
+import {
+  cleanupResources,
+  setupEarlyShutdown,
+  setupFastifyShutdown,
+  startFastifyServer,
+} from '../modules/b6a/lifecycle.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const LOG = 'b6a-entry';
+const STARTUP_CLEANUP_MS = 2000;
+// 清理预算要小于进程 SIGTERM→SIGKILL 的总窗口，并给同步 force 兜底留 250ms。
+const STARTUP_CLEANUP_WINDOW_MS = STARTUP_CLEANUP_MS - 250;
 
 function fail(message, err) {
   const log = moduleLogger(LOG);
   log.error(message, { name: err?.name, code: err?.code });
+  // 管道下 stdout 是异步写，process.exit 可能丢日志；固定错误文案用同步 stderr 兜底。
+  try {
+    fs.writeSync(2, `${message}\n`);
+  } catch {
+    /* ignore */
+  }
   process.exit(1);
 }
 
@@ -55,79 +76,92 @@ async function startEmbedded() {
   return { embeddedUrl, substoreBaseUrl };
 }
 
-async function buildAppOrFail(connection, paths, substoreBaseUrl) {
-  try {
-    const notifier = createNotificationDispatcher({
-      db: connection.db,
-      crypto: createB3bCrypto(paths.keyPath),
-    });
-    connection.notifier = notifier;
-    return await buildApp({
-      db: connection.db,
-      dataDir: connection.dataDir,
-      keyPath: paths.keyPath,
-      substoreBaseUrl,
-      accessLogSink: createAccessLogSink(connection.db),
-      b4ReportEnqueue: enqueueHostReportMetrics,
-      notificationDelivery: notifier,
-      failWithoutDb: true,
-    });
-  } catch (err) {
-    closeQuietly(connection.db);
-    fail('3.0 服务装配失败，进程退出', err);
-    return null;
-  }
+async function buildApplication(connection, paths, substoreBaseUrl) {
+  const notifier = createNotificationDispatcher({
+    db: connection.db,
+    crypto: createB3bCrypto(paths.keyPath),
+  });
+  connection.notifier = notifier;
+  return buildApp({
+    db: connection.db,
+    dataDir: connection.dataDir,
+    keyPath: paths.keyPath,
+    substoreBaseUrl,
+    accessLogSink: createAccessLogSink(connection.db),
+    b4ReportEnqueue: enqueueHostReportMetrics,
+    notificationDelivery: notifier,
+    failWithoutDb: true,
+  });
 }
 
-function closeQuietly(db) {
+/** 启动失败清理：预算感知窗口 + 同步 force 兜底；清理失败不覆盖启动错误。 */
+async function cleanupStartupFailure(state, err) {
   try {
-    db.close();
+    await cleanupResources(
+      {
+        ...state,
+        stopEmbedded: () => stopEmbeddedSubStore({ sigkillAfterMs: STARTUP_CLEANUP_WINDOW_MS }),
+      },
+      { budgetMs: STARTUP_CLEANUP_WINDOW_MS },
+    );
+  } catch {
+    /* 清理失败不覆盖启动错误 */
+  }
+  try {
+    forceStopEmbeddedSubStore();
   } catch {
     /* ignore */
   }
+  fail('3.0 入口启动失败，进程退出', err);
 }
 
 export async function runFastifyEntry() {
   const paths = resolvePaths();
   const connection = await openConnection(paths);
   if (!connection) return;
-  const { embeddedUrl, substoreBaseUrl } = await startEmbedded();
-  const app = await buildAppOrFail(connection, paths, substoreBaseUrl);
-  if (!app) return;
-  const tasks = createBackgroundTasks({
+  const state = {
+    app: null,
+    proxySocketServer: null,
+    proxySocket: PROXY_SOCKET,
     db: connection.db,
-    services: app.services,
-    env: process.env,
-  });
-  let started;
+    tasks: null,
+    notifier: null,
+    shuttingDown: false,
+  };
+  const early = setupEarlyShutdown(state);
   try {
-    started = await startFastifyServer({
+    const { embeddedUrl, substoreBaseUrl } = await startEmbedded();
+    if (state.shuttingDown) return;
+    const app = await buildApplication(connection, paths, substoreBaseUrl);
+    if (state.shuttingDown) return;
+    state.app = app;
+    state.notifier = connection.notifier || null;
+    const tasks = createBackgroundTasks({
+      db: connection.db,
+      services: app.services,
+      env: process.env,
+    });
+    state.tasks = tasks;
+    const started = await startFastifyServer({
       app,
       port: PORT,
       host: HOST,
       proxySocket: PROXY_SOCKET,
       tasks,
       embeddedUrl,
+      onProxySocketServer: (server) => {
+        state.proxySocketServer = server;
+      },
     });
+    if (state.shuttingDown) return;
+    state.proxySocketServer = started.proxySocketServer;
+    early.remove();
+    setupFastifyShutdown(state);
   } catch (err) {
-    try {
-      tasks.stopAll();
-      await app.close();
-      connection.db.close();
-    } catch {
-      /* ignore */
-    }
-    fail('3.0 入口启动失败，进程退出', err);
-    return;
+    early.remove();
+    if (state.shuttingDown) return;
+    await cleanupStartupFailure(state, err);
   }
-  setupFastifyShutdown({
-    app,
-    proxySocketServer: started.proxySocketServer,
-    proxySocket: PROXY_SOCKET,
-    db: connection.db,
-    tasks,
-    notifier: connection.notifier || null,
-  });
 }
 
 const isDirect =

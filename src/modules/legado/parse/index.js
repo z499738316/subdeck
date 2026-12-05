@@ -5,9 +5,9 @@
  * 去重保首、http/https 校验、字段类型告警、header JSON / @js / <js> 表达式豁免。
  * 只做 JSON 解析、字段校验和按 bookSourceUrl 去重，不执行书源中的任何 JS 规则。
  */
-import { HttpError } from '../../../errors.js';
+import { HttpError } from '../../../infra/errors.js';
 import { isPlainObject } from '../../../shared/object.js';
-import { parseJsonDocument } from '../../../tvbox.js';
+import { parseJsonDocument } from '../../tvbox/core/index.js';
 
 export const LEGADO_BOOK_SOURCE_MAX = 5000;
 

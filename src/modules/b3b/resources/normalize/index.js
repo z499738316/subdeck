@@ -8,8 +8,8 @@
  * normalizeSourceInterval / SOURCE_SYNC_DEFAULT_INTERVAL / normalizeAiModelConfig），
  * 本目录不反向引用 resources.js，也不直接引用 ai-config/。
  */
-import { LEGADO_BOOK_SOURCE_KIND } from '../../../../legado.js';
-import { RULE_TYPE_PROXY, isLegadoRuleType } from '../../../../legado-rules.js';
+import { LEGADO_BOOK_SOURCE_KIND } from '../../../legado/core/index.js';
+import { RULE_TYPE_PROXY, isLegadoRuleType } from '../../../legado/rules/index.js';
 import { OPML_KIND } from '../../../../shared/opml.js';
 import { applyAiModel } from './ai-model.js';
 import { checkSourceUrl } from './checks.js';

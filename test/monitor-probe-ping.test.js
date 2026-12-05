@@ -1,23 +1,12 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import {
-  cleanupWorld,
-  createHandlerWorld,
-  createScopedStore,
   detectPingCapability,
   ensurePingCapability,
   probePing,
   resetPingCapabilityForTest,
-  resetSchedulerForTest,
-  runDueMonitors,
   setPingCapabilityForTest,
-  store,
-  uniqueName,
-} from './helpers/monitor-services-world.js';
-import assert from 'node:assert/strict';
-import test from 'node:test';
-
-function schedulerDeps(probes) {
-  return { probes, store: createScopedStore(), notify: async () => ({ result: 'none' }) };
-}
+} from '../src/modules/monitor-services/probe-ping.js';
 
 test('Ping 探测：成功/失败/超时/无权限注入', async () => {
   setPingCapabilityForTest({ supported: true });
@@ -95,46 +84,4 @@ test('Ping 能力检测：二进制缺失/权限/成功与 60 秒缓存', async 
   assert.equal(second.supported, true);
   assert.equal(runs, 1, '60 秒内复用缓存');
   resetPingCapabilityForTest();
-});
-
-test('Ping 能力不可用：新增返回 400，已有项 unsupported 不判离线，恢复后自动恢复', async () => {
-  resetSchedulerForTest();
-  const world = createHandlerWorld();
-  const httpName = uniqueName('ping-http');
-  const pingName = uniqueName('ping-target');
-  try {
-    setPingCapabilityForTest({ supported: true });
-    const httpResponse = await world.call('handleCreateMonitor', {
-      body: { name: httpName, type: 'http', target: 'http://172.16.0.9/x' },
-    });
-    assert.equal(httpResponse.status, 201);
-    const pingResponse = await world.call('handleCreateMonitor', {
-      body: { name: pingName, type: 'ping', target: '172.16.0.9' },
-    });
-    assert.equal(pingResponse.status, 201);
-    const pingId = pingResponse.json().monitor.id;
-    setPingCapabilityForTest({ supported: false, reason: 'missing' });
-    const rejected = await world.call('handleCreateMonitor', {
-      body: { name: uniqueName('ping-new'), type: 'ping', target: '172.16.0.9' },
-    });
-    assert.equal(rejected.status, 400);
-    assert.match(rejected.json().error.message, /不支持 Ping/);
-    const probes = {
-      http: async () => ({ ok: true, responseMs: 3, errorType: '', httpStatus: 200 }),
-      ping: async () => ({ ok: true, responseMs: 2, errorType: '' }),
-    };
-    let run = await runDueMonitors({ deps: schedulerDeps(probes) });
-    await Promise.all(run.tasks);
-    assert.equal(store.getMonitorRow(pingId).status, 'unsupported');
-    assert.equal(store.listRecentHeartbeats(pingId).length, 0);
-    setPingCapabilityForTest({ supported: true });
-    run = await runDueMonitors({ deps: schedulerDeps(probes) });
-    await Promise.all(run.tasks);
-    assert.equal(store.getMonitorRow(pingId).status, 'up');
-    assert.equal(store.listRecentHeartbeats(pingId).length, 1);
-  } finally {
-    resetPingCapabilityForTest();
-    resetSchedulerForTest();
-    cleanupWorld();
-  }
 });

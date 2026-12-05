@@ -5,7 +5,8 @@ import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { getPrivateIpv4, probeHttp, startHttpServer } from './helpers/monitor-services-world.js';
+import { getPrivateIpv4, startHttpServer } from './helpers/monitor-probes.js';
+import { probeHttp } from '../src/modules/monitor-services/probe-http.js';
 
 const PRIVATE_IP = getPrivateIpv4();
 

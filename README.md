@@ -45,7 +45,7 @@ DATA_DIR=/tmp/subdeck-data npm run dev
 npm run dev:web
 ```
 
-3.0 的 `initDb` 拒绝仓库内 `data/`，本地运行必须用仓库外目录（上例 `/tmp/subdeck-data`）；容器内使用挂载的 `/data`。前端构建：`npm run build:web`，产物写入 `public/`；运行镜像只包含构建产物、后端源码与生产 `node_modules`。3.0-B6a 起默认入口是 Fastify（`server.js` → `src/entry/fastify-entry.js`）；旧 HTTP 仅 `SUB_DECK_LEGACY_HTTP=1` 且配套 2.10.2 数据时可用，B7 删除。
+3.0 的 `initDb` 拒绝仓库内 `data/`，本地运行必须用仓库外目录（上例 `/tmp/subdeck-data`）；容器内使用挂载的 `/data`。前端构建：`npm run build:web`，产物写入 `public/`；运行镜像只包含构建产物、后端源码与生产 `node_modules`。默认入口是 Fastify（`server.js` → `src/entry/fastify-entry.js`），无旧 HTTP 回退；2.10.2 数据需先经 `npm run db:migrate:2.10.2` 迁移到 3.0（未迁移库由入口 fail-fast）。
 
 ### 环境变量（常用）
 
@@ -85,18 +85,18 @@ npm run dev:web
 
 更多截图见 [`docs/usage.md`](docs/usage.md) 的「界面预览」。视觉与交互契约见 [`DESIGN.md`](DESIGN.md)。
 
-## 项目结构（当前，部分迁移中）
+## 项目结构（3.0）
 
 ```text
 server.js                 # 进程入口：默认 Fastify（initDb → buildApp → listen → 后台任务）与优雅退出
 src/
-  entry/                  # 默认 Fastify 入口与旧入口动态加载（仅 SUB_DECK_LEGACY_HTTP=1）
-  app.js                  # 应用装配门面
-  http/                   # 路由、鉴权、中间件、静态与公开响应
-  infra/                  # 配置、生命周期、日志、关闭
-  modules/                # 领域模块（auth/resources/aggregates/ai-gateway/ai-tools/mcp/...）
+  entry/                  # Fastify 进程入口（fastify-entry）
+  composition/            # 应用装配根与 b3a/b3b/b3c/b4/b5a/b5b 服务组合
+  http/fastify/           # Fastify 路由、鉴权、中间件、静态与公开响应
+  platform/               # 3.0 DB/迁移/备份/恢复/密钥（initDb 注入）
+  infra/                  # 配置、客户端 IP、日志、代理 socket、内嵌 Sub-Store
+  modules/                # 领域模块（b3b/b3c/b4/b5a/b5b/b6a + auth/holidays/logs/...）
   shared/                 # 无副作用共享工具
-  *.js                    # 29 个迁移中的 legacy 根模块（db/auth/resources/aggregates/mcp...）
 web/                      # React 19 + Vite + TypeScript + Tailwind v4 源码
   src/{app,pages,components,lib,hooks,styles}
 public/                   # Vite 构建产物，不手写

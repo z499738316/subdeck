@@ -1,4 +1,4 @@
-import { HttpError } from '../../../errors.js';
+import { HttpError } from '../../../infra/errors.js';
 import {
   CONTROL_RE,
   HEADER_VALUE_CONTROL_RE,

@@ -3,7 +3,7 @@
  * isSubscriptionEnabled / findResourceById / readAggregateRow / subscriptionLinkInfo。
  * 旧 wrapper（./index.js）注入旧 db/门面实现，签名不变。
  */
-import { HttpError } from '../../../errors.js';
+import { HttpError } from '../../../infra/errors.js';
 import { planGroups, resolvePolicies } from './groups.js';
 import { renderProfileLines } from './render.js';
 import { buildProxyProviders, buildRuleProviders } from './sources.js';

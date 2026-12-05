@@ -8,7 +8,7 @@ process.env.DATA_DIR = dataDir;
 test.after(() => cleanupTempDir(dataDir, { prefix: NET_GUARD_PREFIX }));
 
 const guard = await import('../src/shared/net-guard.js');
-const tvbox = await import('../src/tvbox.js');
+const tvbox = await import('../src/modules/tvbox/core/index.js');
 
 test('tvbox 再导出的判定函数与共享模块是同一实现', () => {
   assert.equal(tvbox.isBlockedHostname, guard.isBlockedHostname);

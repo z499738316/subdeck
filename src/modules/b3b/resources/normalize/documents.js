@@ -2,8 +2,10 @@
  * 文档类资源分支（S4-5 从 src/resources.js 搬移）：书源合集、订阅清单、Legado 规则
  * （净化 / 目录）、代理规则。前三类固定 classical / text / 86400；解析异常的 message 进入 errors。
  */
-import { parseBookSourceDocument, stringifyBookSources } from '../../../../legado.js';
-import { parseLegadoRuleDocument, stringifyLegadoRules } from '../../../../legado-rules.js';
+import { parseBookSourceDocument, stringifyBookSources } from '../../../legado/core/index.js';
+import { parseLegadoRuleDocument } from '../../../legado/rules/index.js';
+
+import { stringifyLegadoRules } from '../../../legado/rules/merge.js';
 import { normalizeOpmlContent } from '../../../../shared/opml.js';
 import { analyzeProxyRules, normalizeRuleProviderYaml } from '../../../proxy/service.js';
 

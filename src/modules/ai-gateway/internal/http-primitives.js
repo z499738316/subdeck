@@ -4,7 +4,7 @@ import {
   defaultAnthropicVersion,
   normalizeAiAuthMode,
 } from '../../../shared/ai/protocol/index.js';
-import { assertSafeUrl } from '../../../tvbox.js';
+import { assertSafeUrl } from '../../tvbox/core/index.js';
 import { AiUpstreamError } from '../errors.js';
 import { ERROR_BODY_LIMIT, GATEWAY_USER_AGENT, MAX_UPSTREAM_BYTES } from '../constants.js';
 

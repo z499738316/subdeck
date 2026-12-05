@@ -293,10 +293,16 @@ export async function fetchHolidayDocument(source, url, year, options, deps) {
   const started = Date.now();
   let target;
   try {
+    // 先做 SSRF 校验（私网/协议/userinfo 的既有 code 保持不变），再校验固定 host
+    // 白名单；生产调用方只构造白名单 URL，这里 fail-closed 防止未来调用方绕过。
     target = await deps.assertSafeUrl(url, { allowPrivate: false });
   } catch (err) {
     const code = classifySafeUrlFailure(err);
     return failure(code, { host: safeHost(url), durationMs: Date.now() - started });
+  }
+  const checked = checkSourceUrl(url, source, {}, deps);
+  if (checked.error) {
+    return failure(checked.error, { host: safeHost(url), durationMs: Date.now() - started });
   }
   return fetchFromTarget(target, source, year, options, deps, started);
 }

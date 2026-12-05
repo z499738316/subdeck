@@ -2,8 +2,8 @@
  * B3b aggregates 公开链接生成（A17）：唯一返回含 token 完整 URL 的入口。
  * 公开路径格式与 2.x 保持一致；只读、不写库；token 只允许出现在响应体。
  */
-import { HttpError } from '../../../errors.js';
-import { normalizeRuleType } from '../../../legado-rules.js';
+import { HttpError } from '../../../infra/errors.js';
+import { normalizeRuleType } from '../../legado/rules/index.js';
 
 export const AGGREGATE_FORMAT_LIST = Object.freeze([
   {

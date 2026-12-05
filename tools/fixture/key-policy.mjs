@@ -1,5 +1,5 @@
 // 敏感键判定：键名 lower + 去 `-`/`_`/空白 归一化，供 JSON/文本扫描/等值检查共用。
-// 基础集合与 src/modules/versions/redact/index.js 的 SENSITIVE_JSON_KEYS / SENSITIVE_URL_PARAMS 保持同步；
+// 基础集合与 src/modules/b3b/resources/versions/redact.js 的 SENSITIVE_JSON_KEYS / SENSITIVE_URL_PARAMS 保持同步；
 // 不直接 import 业务模块，由测试静态对齐。
 
 export function normalizeKey(key) {

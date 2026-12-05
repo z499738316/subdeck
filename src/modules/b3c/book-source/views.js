@@ -1,7 +1,7 @@
 /* 书源体检只读视图（01 §5.3）：概览/详情/聚合预览。 */
 import { HttpError } from '../../../infra/errors.js';
 import { paginationOf, readPagination } from '../../b3b/service.js';
-import { mergeBookSources } from '../../../legado.js';
+import { mergeBookSources } from '../../legado/core/index.js';
 import { bookSourceRunView } from '../check-run-view.js';
 import { readBookSourceCheckSettings } from '../settings.js';
 import { safeHost } from '../../../shared/net-guard.js';
@@ -9,7 +9,7 @@ import { BOOK_SOURCE_CHECK_MAX_REQUESTS, reasonLabel, statusLabel } from './cons
 import { analyzeBookSourceTarget } from './challenge.js';
 import { buildBookSourceUniverse } from './universe.js';
 import { listResourceRowsByKind } from '../repository.js';
-import { LEGADO_BOOK_SOURCE_KIND } from '../../../legado.js';
+import { LEGADO_BOOK_SOURCE_KIND } from '../../legado/core/index.js';
 import {
   latestMap,
   latestSingleRows,

@@ -8,10 +8,10 @@ import { buildRulesAggregateContentWithDeps } from '../../b3b/aggregates/config-
 import { buildFileAggregateContentWithDeps } from '../../b3b/aggregates/config-build/file-content-core.js';
 import { resolveAggregateCollectionWithDeps } from '../../b3b/aggregates/config-build/collection-core.js';
 import { renderAggregateContent } from '../../b3b/aggregates/config-build/yaml.js';
-import { mergeBookSources } from '../../../legado.js';
+import { mergeBookSources } from '../../legado/core/index.js';
 import { convertRuleSources } from '../../rule-formats/service.js';
 import { createResourceAggregateLinks } from '../../../shared/resource-aggregate-links.js';
-import { RULE_TYPE_PROXY, normalizeRuleType } from '../../../legado-rules.js';
+import { RULE_TYPE_PROXY, normalizeRuleType } from '../../legado/rules/index.js';
 import { normalizeStrategy } from '../../rule-formats/service.js';
 import {
   inspectAggregateContentCache,

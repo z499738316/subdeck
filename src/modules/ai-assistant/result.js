@@ -1,6 +1,5 @@
-import { createRequire } from 'node:module';
 import { BEHAVIORS, FORMATS, KINDS } from '../b3b/resources/constants.js';
-import { normalizeRuleType } from '../../legado-rules.js';
+import { normalizeRuleType } from '../legado/rules/index.js';
 import {
   allocateSlug,
   isReservedSlug,
@@ -10,46 +9,45 @@ import {
 import { composeBudgetNotice } from './budgets.js';
 
 const SLUG_ERROR_MESSAGE = '公开链接只能包含小写字母、数字和短横线，且不超过 56 个字符';
+const RESULT_DATA_REQUIRED = 'AI 结果数据未注入：3.0 组合根必须提供 slug seam';
 
-let legacySlug = null;
-
-/** 旧直接调用（不注入 data）的懒加载兜底；3.0 组合根始终注入 data。 */
-function legacySlugAccess() {
-  if (legacySlug) return legacySlug;
-  const require = createRequire(import.meta.url);
-  legacySlug = require('../slug/service.js');
-  return legacySlug;
+/** 3.0 组合根必须注入 slug seam；缺失即 fail-closed，不再懒加载旧 slug service。 */
+function requireSlugSeam(data) {
+  if (
+    typeof data?.resourceSlugTaken === 'function' ||
+    typeof data?.assertSubmittedResourceSlug === 'function'
+  ) {
+    return data;
+  }
+  throw new Error(RESULT_DATA_REQUIRED);
 }
 
 function slugTaken(data, candidate) {
-  if (typeof data?.resourceSlugTaken === 'function')
-    return Boolean(data.resourceSlugTaken(candidate));
+  const seam = requireSlugSeam(data);
+  if (typeof seam.resourceSlugTaken === 'function')
+    return Boolean(seam.resourceSlugTaken(candidate));
   try {
-    return Boolean(legacySlugAccess().resourceSlugTaken(candidate));
-  } catch {
+    seam.assertSubmittedResourceSlug(candidate);
     return false;
+  } catch (err) {
+    if (err?.status === 409) return true;
+    throw err;
   }
 }
 
 function resolveSubmittedSlug(value, data) {
   const submitted = String(value ?? '').trim();
   if (!submitted) return '';
-  if (typeof data?.assertSubmittedResourceSlug === 'function') {
-    return data.assertSubmittedResourceSlug(submitted);
-  }
-  if (!data) {
-    try {
-      return legacySlugAccess().assertSubmittedResourceSlug(submitted);
-    } catch (err) {
-      if (err?.status) throw err;
-    }
+  const seam = requireSlugSeam(data);
+  if (typeof seam.assertSubmittedResourceSlug === 'function') {
+    return seam.assertSubmittedResourceSlug(submitted);
   }
   if (!isValidSlug(submitted) || isReservedSlug(submitted)) {
     const error = new Error(SLUG_ERROR_MESSAGE);
     error.status = 400;
     throw error;
   }
-  if (typeof data?.resourceSlugTaken === 'function' && data.resourceSlugTaken(submitted)) {
+  if (typeof seam.resourceSlugTaken === 'function' && seam.resourceSlugTaken(submitted)) {
     const error = new Error('该公开链接已被使用');
     error.status = 409;
     throw error;

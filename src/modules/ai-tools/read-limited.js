@@ -3,7 +3,7 @@
  * 所有 ai-tools 远程读取共用一个硬上限（默认 4 MiB）；调用方可用更小的
  * maxBytes 截断，但达到硬上限一律固定错误。
  */
-import { HttpError } from '../../errors.js';
+import { HttpError } from '../../infra/errors.js';
 
 export const TOOL_RESPONSE_HARD_LIMIT_BYTES = 4 * 1024 * 1024;
 

@@ -7,7 +7,7 @@
  * 301/302/303 仅对 Webhook 改为 GET 且丢弃 body（body 头与签名头同跳移除），
  * 307/308 保持当前跳的方法与 body；非 Webhook 保持原有 POST + 原 body 口径。
  */
-import { assertSafeUrl } from '../../../../tvbox.js';
+import { assertSafeUrl } from '../../../tvbox/core/index.js';
 import { timing } from './timing.js';
 import { ERROR_MESSAGES, classifyFetchError, classifySafeUrlError, errorReason } from './errors.js';
 import { buildChannelRequestWithDeps } from './request.js';

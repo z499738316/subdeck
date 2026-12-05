@@ -1,4 +1,4 @@
-import { MCP_TOOLS_PAGE_SIZE } from '../../../mcp-server.js';
+import { MCP_TOOLS_PAGE_SIZE } from '../../mcp-server/core/constants.js';
 import { errText, moduleLogger } from '../../../infra/logger.js';
 
 export const MCP_BODY_LIMIT = 1024 * 1024;

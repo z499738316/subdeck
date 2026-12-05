@@ -1,4 +1,4 @@
-import { HttpError } from '../../../errors.js';
+import { HttpError } from '../../../infra/errors.js';
 import { MAX_VIDEO_CONTENT_BYTES, NONCHAT_TIMEOUTS, VIDEO_QUERY_TIMEOUT_MS } from '../constants.js';
 import {
   nonChatCostUnknown,

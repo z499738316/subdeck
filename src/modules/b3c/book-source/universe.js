@@ -1,5 +1,5 @@
 /* 书源全集构建（注入 db + legado 解析；URL/header 只用于本次探测，不落库）。 */
-import { LEGADO_BOOK_SOURCE_KIND, parseBookSourceDocument } from '../../../legado.js';
+import { LEGADO_BOOK_SOURCE_KIND, parseBookSourceDocument } from '../../legado/core/index.js';
 import { safeHost } from '../../../shared/net-guard.js';
 import { listResourceRowsByKind, toResourceView } from '../repository.js';
 import { sha1Hex } from '../hash.js';

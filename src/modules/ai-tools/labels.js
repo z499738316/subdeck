@@ -5,12 +5,12 @@
  * AI 工具不得直接 import（layer-check），这里只保留工具实际用到的 label，结构变化在
  * 资源管理端统一校验。3.0 资源域提供公开纯叶子后可改回引用。
  */
-import { LEGADO_BOOK_SOURCE_KIND } from '../../legado.js';
+import { LEGADO_BOOK_SOURCE_KIND } from '../legado/core/index.js';
 import {
   LEGADO_RULE_TYPE_REPLACE,
   LEGADO_RULE_TYPE_TOC,
   RULE_TYPE_PROXY,
-} from '../../legado-rules.js';
+} from '../legado/rules/index.js';
 import { OPML_KIND } from '../../shared/opml.js';
 
 export const RULE_TYPE_LABELS = {

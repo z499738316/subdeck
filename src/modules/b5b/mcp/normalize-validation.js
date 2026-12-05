@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { HttpError } from '../../../infra/errors.js';
-import { isPrivateIp } from '../../../tvbox.js';
+import { isPrivateIp } from '../../tvbox/core/index.js';
 import {
   MCP_ARG_MAX,
   MCP_ARGS_MAX,

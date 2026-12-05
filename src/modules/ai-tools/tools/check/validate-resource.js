@@ -1,5 +1,5 @@
-import { HttpError } from '../../../../errors.js';
-import { normalizeRuleType, parseLegadoRuleDocument } from '../../../../legado-rules.js';
+import { HttpError } from '../../../../infra/errors.js';
+import { normalizeRuleType, parseLegadoRuleDocument } from '../../../legado/rules/index.js';
 import { normalizeOpmlContent } from '../../../../shared/opml.js';
 import { parseRuleSource } from '../../../rule-formats/service.js';
 import { getDomainPack } from '../../domain-packs.js';

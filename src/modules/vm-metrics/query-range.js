@@ -1,4 +1,4 @@
-import { HttpError } from '../../errors.js';
+import { HttpError } from '../../infra/errors.js';
 import {
   HOST_METRICS,
   HOST_METRIC_NAMES,

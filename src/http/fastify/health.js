@@ -1,4 +1,4 @@
-/* 探活：与旧入口一致，GET/HEAD 返回版本，其他方法 405 + Allow + no-store。 */
+/* 探活：GET/HEAD 返回版本；非读方法在 request-guards 预检前统一 405 + Allow + no-store（L3）。 */
 import { VERSION } from '../../infra/config.js';
 
 const HEALTH_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];

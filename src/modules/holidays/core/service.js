@@ -5,7 +5,7 @@
  */
 import { HttpError } from '../../../infra/errors.js';
 import { moduleLogger } from '../../../infra/logger.js';
-import { assertSafeUrl } from '../../../tvbox.js';
+import { assertSafeUrl } from '../../tvbox/core/index.js';
 import {
   MAX_ENTRIES_PER_KIND,
   MAX_YEAR,

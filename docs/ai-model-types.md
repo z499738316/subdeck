@@ -103,7 +103,7 @@ AI 聚合 `config = { mode, targets[], budget? }`：
 - TTS 计费：按 `characters` 计费；MiniMax 优先 `extra_info.usage_characters`（异常放大按 300 夹取）。五 provider 都只在完整音频成功产出后计费一次；失败、空音频、超时、解析失败、配置错误、迁移未完成与客户端断开均 0 计费。openai/azure 也必须完整缓冲后才计费。
 - openai/azure 的 4xx 保留上游状态码，但响应体由网关生成统一 OpenAI 风格 JSON，不再透传上游 JSON；适配型 provider 的 401/403/404/405/415 映射 502、413/422 映射 400。200 非音频响应（JSON/HTML/文本）一律 502 且不计费。
 - TTS 音色：请求 `voice` 优先，空白回退 `typeConfig.defaultVoice`；不拉取音色列表，未知音色透传。v3 2.0 资源下 OpenAI 别名回落到默认音色（小何 2.0），默认音色明显为 1.0 时返回 502 且不触达上游。
-- 管理员连接测试：TTS 固定用「你好，这是 Subdeck TTS 试听」（20 码点）与资源 `defaultVoice` 发起一次上游请求；成功时 `POST /api/ai/models/test` 复用该响应返回 `result.audio`（标准 Base64，无 `data:` 前缀/换行）、`result.audioContentType` 与 `result.audioBytes`，不二次合成。解码后音频 ≤2MiB 才返回 Base64；超限仍 HTTP 200 并返回 `audioBytes` 与 `result.audioError.code=tts_test_audio_too_large`，不返回半截音频；空音频/解码失败返回 502 `tts_test_audio_empty` / `tts_test_audio_invalid`。测试响应 `cache-control: no-store`，不写用量/审计/版本，不记录音频、Base64、Key 或 `Authorization`，也不计费。
+- 管理员连接测试：TTS 固定用「你好，这是 Subdeck TTS 试听」（20 码点）与资源 `defaultVoice` 发起一次上游请求；成功时 `POST /api/v1/ai/models/actions/test` 复用该响应返回 `result.audio`（标准 Base64，无 `data:` 前缀/换行）、`result.audioContentType` 与 `result.audioBytes`，不二次合成。解码后音频 ≤2MiB 才返回 Base64；超限仍 HTTP 200 并返回 `audioBytes` 与 `result.audioError.code=tts_test_audio_too_large`，不返回半截音频；空音频/解码失败返回 502 `tts_test_audio_empty` / `tts_test_audio_invalid`。测试响应 `cache-control: no-store`，不写用量/审计/版本，不记录音频、Base64、Key 或 `Authorization`，也不计费。
 - 管理页试听：仅 TTS 连接测试成功且带 `result.audio` 时显示「试听」；点击后才在浏览器内 Base64→Blob 并挂 `<audio controls>`，不自动播放、不下载/保存/转存，不走 `localStorage`/`sessionStorage`/页面 URL。重测、关闭编辑器、路由离开、`pagehide`/`unload` 时移除播放器、清 `src` 并 `URL.revokeObjectURL`。超过 2MiB 禁用试听并提示，空/非法/播放失败显示可读提示；管理页 CSP 以 `media-src 'self' blob:` 允许本地 Blob 音频。公开 `/cc/<slug>/v1/audio/speech` 的二进制契约、32MB 上限、计费与失败切换不变。
 - 旧 `volc-tts` 端点类型、`voices/formats/sampleRates/strictVoices/speaker` 字段不再读取或归一。启动迁移会为旧资源回填 `provider=openai`、把 `voices[0]` 转为 `defaultVoice` 并清理旧字段；不可迁移资源保留原值，编辑页显示「需重新保存」，公开请求 502。
 - 视频内容、音频内容、声纹、上游 Key / 管理员凭据不写入日志、数据库、审计、版本快照或导出。
@@ -170,13 +170,13 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
   - embedding / rerank / moderation 的 tokens 模式；
   - 非 token 类型在预算编辑器中隐藏 token 输入，已保存的 token 限额保留但不参与拦截 / 告警；
   - `per_request`、`expression`、非 tokens 的 `per_unit` 不参与 token 预算。
-- 资源级预算自 P1a 1a 起停止配置与执行：`GET /api/resources/:id/ai-budget` 只读保留旧值，`PUT` 返回 400；UI 不提供资源级预算入口，网关不按资源预算拦截。
+- 资源级预算自 P1a 1a 起停止配置与执行：`GET /api/v1/resources/:id/ai-budget` 只读保留旧值，`PUT` 返回 400；UI 不提供资源级预算入口，网关不按资源预算拦截。
 - 模型级预算 `ai_models[i].budget` 本轮只保存/回读/版本/审计，**不执行**；`ai_usage_counters` 结构不变。
 - 聚合预算继续执行：硬限额 429、`warn` 只告警、全局执行开关不变。
 
 ### 4.6 统计与报表
 
-- `/api/stats` 的 `ai.units` 新增：`characters`、`audioSeconds`、`images`、`videoSeconds`、`requests`、`estimatedRequests`、`costUnknownRequests`。
+- `/api/v1/stats/traffic` 的 `ai.units` 新增：`characters`、`audioSeconds`、`images`、`videoSeconds`、`requests`、`estimatedRequests`、`costUnknownRequests`。
 - `ai.channels[]` 新增 `modelType` 与 `units`（含上述字段）。
 - **统计只读定格费用（AI-3）**：渠道行费用 = 计费行合法定格 `cost` 之和；没有合法定格金额的计费行（`cost` 缺失或非法、`cost_unknown`、无键行）按「费用未知」计入 `costUnknownRequests` 与 `costTotalRequests`，不按当前价格回算；未计费行（`cost_unbilled`）在费用统计里视同不存在；非计费行即使带费用键也不计入。`costEvaluatedRequests` 是有合法定格金额的行数，`expressionErrorRequests` 固定 0。改价只影响之后的请求。统计接口不返回 `legacyCostRequests`、`holidayDataMissingYears` 与渠道行 `missingYears`；`holidayData` 保留。
 - **上线清理**：本版本上线时由发版任务在切完新镜像后清空既有 `access_logs`（AI 调用与订阅 / 公开链接访问）与 `ai_usage_counters`，保留 `audit_logs`；清理前先备份。统计从空开始，不回填、不兼容上线前的调用记录。
@@ -197,15 +197,15 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
 
 - `ai_upstream_keys` 是唯一密钥列表（含原 `resources.ai_key` 迁移的第一行）；按 `sort ASC, id ASC` 展示与选择，**第一个启用密钥优先**；无默认密钥、无权重、无 rotate/first 策略。
 - 启动迁移：`ai_key` 非空且表中无相同明文时插入第一行「密钥 1」并顺延既有 `sort`；按明文比对幂等，`ai_key` 保留供回滚读取。
-- 支持启用/禁用、上移/下移（`PUT /api/resources/:id/ai-upstream-keys/order`，body `{ids}` 必须覆盖全部密钥）、新增/编辑/删除；上限 10；`auth=auto` 时最后一个启用密钥禁止禁用/删除（400）。
+- 支持启用/禁用、上移/下移（`PUT /api/v1/resources/:id/ai-upstream-keys/order`，body `{ids}` 必须覆盖全部密钥）、新增/编辑/删除；上限 10；`auth=auto` 时最后一个启用密钥禁止禁用/删除（400）。
 - 失败只进入短期冷却（401/403 300s、429 30s、5xx/超时 15s），不自动禁用；单请求最多尝试 3 个；全部冷却/无启用密钥时跳过该模型。其他 4xx 不冷却密钥。
-- **单密钥测试（2.6.6）**：每把已保存密钥行提供「测试」，只对对话 / 向量 / 重排 / 语音合成 / 语音识别 / 图像 / 内容审核类型显示（视频不支持）；接口 `POST /api/resources/:id/ai-upstream-keys/:keyId/test` 只认路径密钥标识与可选 `modelRowId`，上游地址/端点/请求体只取该资源已保存配置，一次点击只发一次最小请求。测试成功清除该密钥冷却与失败次数（启用/停用不变），失败只返回状态码/超时/网络错误，不改变密钥状态。
+- **单密钥测试（2.6.6）**：每把已保存密钥行提供「测试」，只对对话 / 向量 / 重排 / 语音合成 / 语音识别 / 图像 / 内容审核类型显示（视频不支持）；接口 `POST /api/v1/resources/:id/ai-upstream-keys/:keyId/actions/test` 只认路径密钥标识与可选 `modelRowId`，上游地址/端点/请求体只取该资源已保存配置，一次点击只发一次最小请求。测试成功清除该密钥冷却与失败次数（启用/停用不变），失败只返回状态码/超时/网络错误，不改变密钥状态。
 - 密钥状态在页面上显示为「启用 / 停用 / 冷却 · 剩 N 分钟（秒）」，优先级「停用 > 冷却 > 启用」；面板说明写明 401/403 5 分钟、429 30 秒、5xx 与网络错误 15 秒、冷却结束自动恢复。「未使用」只在从未使用且失败 0 次时显示。
 - 密钥仍加密存储，列表只返回掩码；现有「测试连接」/FetchModels 仍使用第一个启用密钥。
 
 ### 4.9 FetchModels
 
-- `POST /api/ai/models/fetch`（仅登录管理端）：按当前草稿 `baseUrl`/`auth` 与提交 `apiKey` 或第一个启用密钥，`GET {baseUrl}/v1/models`（base 以 `/v1` 结尾不重复）；只读，不写资源/用量/计费，不跟随重定向，`allowPrivate` 恒 true。
+- `POST /api/v1/ai/models/actions/fetch`（仅登录管理端）：按当前草稿 `baseUrl`/`auth` 与提交 `apiKey` 或第一个启用密钥，`GET {baseUrl}/v1/models`（base 以 `/v1` 结尾不重复）；只读，不写资源/用量/计费，不跟随重定向，`allowPrivate` 恒 true。
 - 响应从 `data[].id`（兼容顶层数组）读取，去重/trim；401/403、非 JSON、网络/超时、缺 baseUrl/密钥返回可读错误。UI 勾选后只新增 `model=id,mappings=[id],type=chat,endpoints=[]`，端点/类型需手动补。
 
 ### 4.10 同 base URL 资源合并（2.6.0 一次性）

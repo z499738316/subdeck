@@ -5,7 +5,7 @@
  * 跨源剥离与方法改写口径与 shared/redirect-headers 一致。
  */
 import { buildRedirectRequest, isFollowableRedirect } from '../../../../shared/redirect-headers.js';
-import { assertSafeUrl } from '../../../../tvbox.js';
+import { assertSafeUrl } from '../../../tvbox/core/index.js';
 import { sanitizeUpstreamMessage } from '../text.js';
 import { MCP_PROTOCOL_VERSION, MCP_REDIRECT_LIMIT } from './constants.js';
 

@@ -1,4 +1,4 @@
-import { HttpError } from '../../../errors.js';
+import { HttpError } from '../../../infra/errors.js';
 import { normalizeAiAuthMode } from '../../../shared/ai/protocol/index.js';
 import { activeAbortTracker, markCandidateSelected } from '../abort-tracker.js';
 import { UPSTREAM_TIMEOUT_MS } from '../constants.js';

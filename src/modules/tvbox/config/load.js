@@ -1,10 +1,10 @@
 /*
- * buildTvboxConfig 的分支加载（S4-7 从 src/tvbox.js 搬移）：本机源、内联 custom、
- * 远程 sources 与多仓子源。外部请求只经 ctx.deps.fetchRemoteText（src/tvbox.js 内唯一的
- * 拉取实现，含 SSRF 逐跳校验、超时、重定向与大小上限）；认领（claimRemoteUrl）在
+ * buildTvboxConfig 的分支加载（S4-7 从 TVBox 域拆出）：本机源、内联 custom、
+ * 远程 sources 与多仓子源。外部请求只经 ctx.deps.fetchRemoteText（src/modules/tvbox/core/fetch.js
+ * 的唯一拉取实现，含 SSRF 逐跳校验、超时、重定向与大小上限）；认领（claimRemoteUrl）在
  * 发起请求前同步完成，两者之间没有 await。
  */
-import { HttpError } from '../../../errors.js';
+import { HttpError } from '../../../infra/errors.js';
 import { applyTvboxTemplates } from '../../tvbox/service.js';
 import { claimRemoteUrl, pushCriticalError, sourceErrorMessage } from './context.js';
 

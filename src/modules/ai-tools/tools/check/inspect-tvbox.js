@@ -1,4 +1,4 @@
-import { isTvboxMultiRepo, parseTvboxJson } from '../../../../tvbox.js';
+import { isTvboxMultiRepo, parseTvboxJson } from '../../../tvbox/core/index.js';
 import { HEALTH_CONCURRENCY, HEALTH_DEFAULT_SITES, HEALTH_MAX_SITES } from '../../constants.js';
 import { probeCmsSite } from '../cms.js';
 import {

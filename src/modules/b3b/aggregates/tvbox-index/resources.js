@@ -7,7 +7,7 @@ import {
   normalizeTvboxMultiRepoUrls,
   parseTvboxJson,
   validateTvboxConfig,
-} from '../../../../tvbox.js';
+} from '../../../tvbox/core/index.js';
 import { addEntry, aggregateResourceUrl } from './entries.js';
 
 /** 读取一个本机资源；不可用或已停用时记录错误/警告并返回 undefined。 */

@@ -4,6 +4,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
+import net from 'node:net';
 import { Database } from 'node:sqlite';
 import test from 'node:test';
 import { TABLE_NAMES, TOOL_NAME, TOOL_VERSION } from '../tools/fixture/constants.mjs';
@@ -114,27 +116,75 @@ function fixtureHasSchemaMigrations(dir) {
   }
 }
 
-async function assertLegacyEntry(instance, password) {
-  const username =
-    instance.queryReadOnly("SELECT value FROM settings WHERE key = 'admin_username'")[0]?.value ||
-    'admin';
-  const login = await instance.request('/api/auth/login', {
-    method: 'POST',
-    auth: false,
-    body: { username, password },
+function freeLoopbackPort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
   });
-  assert.equal(login.status, 200);
-  const cookie = String((login.headers.getSetCookie?.() || [])[0] || '').split(';')[0];
-  assert.ok(cookie);
-  const me = await instance.request('/api/auth/me', { headers: { cookie } });
-  assert.equal(me.status, 200);
-  assert.equal(me.body.authenticated, true);
-  const resources = await instance.request('/api/resources', { headers: { cookie } });
-  assert.equal(resources.status, 200);
-  const settings = await instance.request('/api/settings', { headers: { cookie } });
-  assert.equal(settings.status, 200);
-  const v1 = await instance.request('/api/v1/resources', { headers: { cookie } });
-  assert.equal(v1.status, 404);
+}
+
+/**
+ * L5 进程级证据：2.10.2 夹具复制到临时目录后，用默认入口启动（带 SUB_DECK_LEGACY_HTTP=1
+ * 证明环境变量已被忽略），断言固定失败文案与退出码，且不写 schema_migrations、不改原夹具。
+ */
+async function runLegacyFixtureFailFast() {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-b7-failfast-'));
+  const port = await freeLoopbackPort();
+  let stderr = '';
+  try {
+    fs.copyFileSync(path.join(FIXTURE_DIR, 'subdeck.db'), path.join(dataDir, 'subdeck.db'));
+    fs.copyFileSync(path.join(FIXTURE_DIR, 'secret.key'), path.join(dataDir, 'secret.key'));
+    fs.chmodSync(path.join(dataDir, 'secret.key'), 0o600);
+    const child = spawn(process.execPath, ['--no-warnings', 'server.js'], {
+      cwd: path.join(import.meta.dirname, '..'),
+      env: {
+        ...process.env,
+        DATA_DIR: dataDir,
+        PORT: String(port),
+        HOST: '127.0.0.1',
+        SUBSTORE_EMBEDDED: 'false',
+        SUB_DECK_HOLIDAY_SCHEDULER: '0',
+        SUB_DECK_LEGACY_HTTP: '1',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.stderr.setEncoding('utf8');
+    child.stdout.setEncoding('utf8');
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+    });
+    child.stdout.on('data', () => {});
+    const code = await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL');
+        resolve('timeout');
+      }, 30_000);
+      child.once('exit', (exitCode) => {
+        clearTimeout(timer);
+        resolve(exitCode);
+      });
+    });
+    const db = new Database(path.join(dataDir, 'subdeck.db'), { readOnly: true });
+    let schemaMigrationsCreated;
+    try {
+      schemaMigrationsCreated = Boolean(
+        db
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'",
+          )
+          .get(),
+      );
+    } finally {
+      db.close();
+    }
+    return { code, stderr, schemaMigrationsCreated };
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
 }
 
 async function assertModernEntry(instance) {
@@ -145,35 +195,32 @@ async function assertModernEntry(instance) {
   assert.equal(settings.status, 200);
 }
 
-test('真实夹具实例：健康检查、登录与只读查询', async (t) => {
+test('真实夹具实例：3.0 夹具走默认入口；2.10.2 夹具在默认入口 fail-fast', async (t) => {
   if (!fixtureExists()) {
     t.skip(`未找到 .testdata；先生成夹具：${FIXTURE_GENERATE_COMMAND}`);
     return;
   }
   const dbSha = fileDigest(path.join(FIXTURE_DIR, 'subdeck.db')).sha256;
   const keySha = fileDigest(path.join(FIXTURE_DIR, 'secret.key')).sha256;
-  // 2.10.2 夹具没有 schema_migrations：3.0 默认入口会 fail-fast
-  // （DATABASE_NOT_EMPTY_UNMIGRATED），只能用 SUB_DECK_LEGACY_HTTP=1 回退入口。
-  const legacy = !fixtureHasSchemaMigrations(FIXTURE_DIR);
-  const password = crypto.randomBytes(18).toString('base64url');
-  const instance = await createFixtureInstance(
-    legacy
-      ? {
-          env: {
-            SUB_DECK_LEGACY_HTTP: '1',
-            ADMIN_PASSWORD: password,
-            SUB_DECK_HOLIDAY_SCHEDULER: '0',
-          },
-        }
-      : {},
-  );
+  const hasMigrations = fixtureHasSchemaMigrations(FIXTURE_DIR);
+  if (!hasMigrations) {
+    // L5：2.10.2 库不再有旧入口回退；即使 SUB_DECK_LEGACY_HTTP=1 也由默认入口
+    // fail-fast（DATABASE_NOT_EMPTY_UNMIGRATED），且不改动原夹具。
+    const result = await runLegacyFixtureFailFast();
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /3\.0 数据库初始化失败，进程退出/);
+    assert.equal(result.schemaMigrationsCreated, false);
+    assert.equal(fileDigest(path.join(FIXTURE_DIR, 'subdeck.db')).sha256, dbSha);
+    assert.equal(fileDigest(path.join(FIXTURE_DIR, 'secret.key')).sha256, keySha);
+    return;
+  }
+  const instance = await createFixtureInstance();
   let disposed = false;
   try {
     assert.ok(instance.manifest.tool.name === TOOL_NAME);
     const health = await instance.request('/health');
     assert.equal(health.status, 200);
-    if (legacy) await assertLegacyEntry(instance, password);
-    else await assertModernEntry(instance);
+    await assertModernEntry(instance);
     const tables = instance.queryReadOnly(
       "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
     );

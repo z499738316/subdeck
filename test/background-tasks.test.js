@@ -153,15 +153,15 @@ test('SIGTERM/SIGINT：stopAll → app.close → db.close → exit(0)，两条�
   assert.deepEqual(exits, [0]);
 });
 
-test('装配链路：默认入口注入 b6a tasks；旧 HTTP 仅 SUB_DECK_LEGACY_HTTP=1 动态加载', () => {
+test('装配链路：默认入口注入 b6a tasks；无旧 HTTP 回退', () => {
   assert.match(fastifyEntrySource, /createBackgroundTasks/);
   assert.match(fastifyEntrySource, /from '\.\.\/modules\/b6a\/tasks\.js'/);
   for (const name of BACKGROUND_TASK_NAMES) {
     assert.match(lifecycleSource, new RegExp(`tasks\\.${name}\\(\\)`), `lifecycle 未启动 ${name}`);
   }
-  assert.match(lifecycleSource, /tasks\.stopAll\(\)/);
-  assert.match(serverSource, /SUB_DECK_LEGACY_HTTP === '1'/);
-  assert.doesNotMatch(serverSource, /^import .*legacy-entry/m, '旧入口必须动态 import');
+  assert.match(lifecycleSource, /tasks\??\.stopAll/);
+  assert.doesNotMatch(serverSource, /SUB_DECK_LEGACY_HTTP|legacy-entry|isLegacyEnabled/);
+  assert.match(serverSource, /import\('\.\/src\/entry\/fastify-entry\.js'\)/);
   assert.doesNotMatch(tasksSource, /src\/db\.js|infra\/background-tasks/, 'b6a tasks 不得引用旧层');
   assert.doesNotMatch(tasksSource, /^import .*modules\/(?:monitor|resource-sync|versions)/m);
 });

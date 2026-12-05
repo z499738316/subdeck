@@ -1,6 +1,6 @@
 /*
  * B3b-AC-11 数据与边界：3.0 empty baseline、2.10.2 夹具迁移资产保持、
- * 双 DATA_DIR 隔离、旧 HTTP 零 diff、新代码 import 图无旧 db/crypto/门面。
+ * 双 DATA_DIR 隔离、旧 HTTP/旧 DB 已删除、新代码 import 图无旧 db/crypto/门面。
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -24,8 +24,6 @@ import {
 import { startSubstoreStub } from './helpers/b3b-stubs.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const BASE_COMMIT = '7ee2cc3ef9b81fcbd5c2c39329bb28debbbe531e';
-// B6a 入口切换授权修改 server.js / src/app.js / web 页面；旧 HTTP 路由与旧 DB 仍冻结。
 const LEGACY_HTTP_PATHS = [
   'src/http/server.js',
   'src/http/router.js',
@@ -317,7 +315,7 @@ function scanImportGraph(roots, { allowDynamic = false } = {}) {
   return { checked: [...seen], forbidden };
 }
 
-test('新代码 import 图无旧 db/crypto/paths/门面；旧 HTTP 相对 base 零 diff', () => {
+test('新代码 import 图无旧 db/crypto/paths/门面；旧 HTTP/旧 DB 路径不存在', () => {
   const roots = [
     'src/composition/b3b-services.js',
     'src/http/fastify/routes/resources-routes.js',
@@ -329,14 +327,13 @@ test('新代码 import 图无旧 db/crypto/paths/门面；旧 HTTP 相对 base �
   assert.ok(checked.length > 40, `扫描文件过少：${checked.length}`);
   assert.deepEqual(forbidden, []);
   // 装配根静态 import 图同样不得携带旧 db/crypto/paths/门面；
-  // 唯一动态 import 是 B1 默认 auth 懒加载（注入 seam 时走不到，见 injection 测试）。
-  const composition = scanImportGraph([path.join(ROOT, 'src/composition/fastify-app.js')], {
-    allowDynamic: true,
-  });
+  // B7 起 auth 只接受注入，不再有懒加载旧门面的动态 import。
+  const composition = scanImportGraph([path.join(ROOT, 'src/composition/fastify-app.js')]);
   assert.ok(composition.checked.length > checked.length, '装配根扫描范围应覆盖 B3b');
   assert.deepEqual(composition.forbidden, []);
-  const diff = run('git', ['diff', '--exit-code', BASE_COMMIT, '--', ...LEGACY_HTTP_PATHS]);
-  assert.equal(diff.status, 0, `旧 HTTP/前端页面出现 diff：\n${diff.stdout}`);
+  for (const rel of LEGACY_HTTP_PATHS) {
+    assert.equal(fs.existsSync(path.join(ROOT, rel)), false, `${rel} 必须不存在`);
+  }
   for (const rel of checked) {
     const source = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     assert.equal(/from\s+['"].*src\/db\.js['"]/.test(source), false, rel);

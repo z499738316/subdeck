@@ -1,12 +1,11 @@
 /*
  * 资源输入归一化的纯封装（AI 工具专用）。
  *
- * 复用 3.0 B3b 的纯归一核心（deps 注入 slug 解析，不 import 旧
- * src/modules/slug/service.js 或旧 resources 私有目录），deps 与旧
- * resources/core/normalize.js 完全一致；AI 工具只用于 rules / tvbox / raw /
- * legado_book_source，不创建或修改 ai_model。
+ * 复用 3.0 B3b 的纯归一核心（src/modules/b3b/resources/normalize/index.js，
+ * deps 注入 slug 解析），不依赖旧 resources 门面/私有目录；AI 工具只用于
+ * rules / tvbox / raw / legado_book_source，不创建或修改 ai_model。
  */
-import { HttpError } from '../../errors.js';
+import { HttpError } from '../../infra/errors.js';
 import {
   allocateSlug,
   isReservedSlug,

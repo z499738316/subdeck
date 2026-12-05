@@ -1,5 +1,9 @@
 /* B3c TVBox 目标提取（复制旧实现，hash 走 b3c/hash）。 */
-import { isTvboxMultiRepo, normalizeTvboxMultiRepoUrls, parseTvboxJson } from '../../../tvbox.js';
+import {
+  isTvboxMultiRepo,
+  normalizeTvboxMultiRepoUrls,
+  parseTvboxJson,
+} from '../../tvbox/core/index.js';
 import { sha1Hex } from '../hash.js';
 
 const MAX_URL_LENGTH = 2048;

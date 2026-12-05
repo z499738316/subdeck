@@ -189,11 +189,10 @@ test('import 图：新组合根/路由/服务不命中旧 db/crypto/paths/门面
   assert.ok([...seen].length > 20);
 });
 
-test('旧 HTTP/旧 DB/旧 infra 零 diff；package 依赖白名单不变', () => {
+test('B7：旧 HTTP/旧 DB 路径不存在；schema 迁移不变；package 依赖白名单不变', () => {
   const run = (args) => spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
-  // B6a 入口切换授权修改 server.js / src/app.js / web 页面 / src/platform 的 data-root 策略；
-  // 旧 HTTP 路由、旧 DB、旧 infra crypto/paths 仍冻结到 B7。
-  const paths = [
+  // B7 删除旧 HTTP/旧 DB；src/infra/{crypto,paths} 按 01 §5.1 保留并受 import 图守卫约束。
+  const removed = [
     'src/http/routes',
     'src/http/server.js',
     'src/http/router.js',
@@ -203,11 +202,10 @@ test('旧 HTTP/旧 DB/旧 infra 零 diff；package 依赖白名单不变', () =>
     'src/http/middleware',
     'src/db.js',
     'src/db',
-    'src/infra/crypto.js',
-    'src/infra/paths.js',
   ];
-  const diff = run(['diff', '--exit-code', BASE, '--', ...paths]);
-  assert.equal(diff.status, 0, diff.stdout + diff.stderr);
+  for (const rel of removed) {
+    assert.equal(fs.existsSync(path.join(ROOT, rel)), false, `${rel} 必须不存在`);
+  }
   const platform = run(['diff', '--exit-code', BASE, '--', 'src/platform/migrations']);
   assert.equal(platform.status, 0, platform.stdout + platform.stderr);
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));

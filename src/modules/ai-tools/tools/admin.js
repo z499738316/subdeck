@@ -1,5 +1,5 @@
-import { HttpError } from '../../../errors.js';
-import { RULE_TYPES, isLegadoRuleType, normalizeRuleType } from '../../../legado-rules.js';
+import { HttpError } from '../../../infra/errors.js';
+import { RULE_TYPES, isLegadoRuleType, normalizeRuleType } from '../../legado/rules/index.js';
 import { allocateSlug, resourceSlugPrefix } from '../../../shared/slug.js';
 import { KINDS } from '../../b3b/resources/constants.js';
 import { computeStats } from '../../b3b/resources/content.js';

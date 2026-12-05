@@ -1,4 +1,4 @@
-import { HttpError } from '../../errors.js';
+import { HttpError } from '../../infra/errors.js';
 import { AGENT_VERSION, isAgentVersion } from '../../shared/agent-version.js';
 import { HOST_TOKEN_PATTERN } from '../../shared/host-token.js';
 

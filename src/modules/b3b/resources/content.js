@@ -6,19 +6,19 @@ import {
   LEGADO_BOOK_SOURCE_KIND,
   parseBookSourceDocument,
   stringifyBookSources,
-} from '../../../legado.js';
+} from '../../legado/core/index.js';
 import {
-  LEGADO_RULE_CONTENT_TYPE,
   isLegadoRuleType,
   normalizeRuleType,
   parseLegadoRuleDocument,
-  stringifyLegadoRules,
-} from '../../../legado-rules.js';
+} from '../../legado/rules/index.js';
+
+import { LEGADO_RULE_CONTENT_TYPE, stringifyLegadoRules } from '../../legado/rules/merge.js';
 import { normalizeRuleProviderYaml } from '../../proxy/service.js';
 import { OPML_CONTENT_TYPE, OPML_KIND, opmlStats, renderOpmlXml } from '../../../shared/opml.js';
-import { parseTvboxJson, resolveRelativeTvboxUrls } from '../../../tvbox.js';
+import { parseTvboxJson, resolveRelativeTvboxUrls } from '../../tvbox/core/index.js';
 import { applyTvboxTemplates } from '../../tvbox/service.js';
-import { HttpError } from '../../../errors.js';
+import { HttpError } from '../../../infra/errors.js';
 
 export function splitLines(content) {
   if (!content) return [];

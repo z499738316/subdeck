@@ -21,9 +21,9 @@ tools: Bash, Read, Edit, Write, Grep, Glob
 
 ## 代码位置
 
-- 网关：`src/modules/ai-gateway/`（`routing/`、`stream/`、`handlers/`、`public/`、`providers/`、`usage/`、`models.js`、`sanitize.js`）。
-- 协议/校验：`src/modules/ai-gateway/protocol/`；工具：`src/modules/ai-tools/`；`/cc` 入口在 `src/http/server.js`。
-- 测试：`test/ai-gateway*.test.js`、`test/ai-protocol.test.js`、`test/ai-tools*.test.js`。测试文件数量以脚本发现为准，不写死。
+- 网关：`src/modules/ai-gateway/`（`routing/`、`stream/`、`handlers/`、`providers/`、`usage/`、`sanitize.js`）与 `src/modules/b5a/gateway/`。
+- 协议/校验：`src/modules/ai-gateway/protocol/`；工具：`src/modules/ai-tools/`；`/cc` 入口在 `src/modules/b5a/gateway/plugin.js`。
+- 测试：`test/fastify-b5a-*.test.js`、`test/ai-protocol.test.js`、`test/fastify-b5a-ai-tools.test.js`。测试文件数量以脚本发现为准，不写死。
 
 ## 规则
 

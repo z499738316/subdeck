@@ -1,4 +1,4 @@
-import { parseTvboxJson } from '../../../tvbox.js';
+import { parseTvboxJson } from '../../tvbox/core/index.js';
 import { resolveToolData } from '../data.js';
 
 export function yamlSafeName(value) {

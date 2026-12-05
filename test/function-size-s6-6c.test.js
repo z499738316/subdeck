@@ -3,8 +3,8 @@
  *
  * - 用 `git ls-files -z src`（与 docs/tech-debt.md §0.7 / check:size 同源）枚举
  *   src/**\/*.{js,mjs,cjs}，全量 `parseFunctions`：>60 = 0、解析失败 0；
- * - 4 个改造文件所有函数 ≤60；
- * - 8 个具名原函数仍可定位（opml 的 feeds.forEach 匿名回调已提为命名 helper，不按匿名 key 断言）；
+ * - 3 个改造文件所有函数 ≤60（B7 删除 source-eval 后的保留项）；
+ * - 6 个具名原函数仍可定位（opml 的 feeds.forEach 匿名回调已提为命名 helper，不按匿名 key 断言）；
  * - 本测试自身函数 ≤60。
  *
  * 只读源码，不联网、不写仓库 data/、无全局副作用；负向自证在 /tmp 调用导出的
@@ -24,14 +24,12 @@ const MAX_FUNCTION_LINES = 60;
 
 const REFACTORED_FILES = [
   'src/shared/opml.js',
-  'src/modules/resources/source-eval.js',
   'src/modules/rule-formats/service.js',
   'src/modules/proxy/service.js',
 ];
 
 const REQUIRED_FUNCTIONS = {
   'src/shared/opml.js': ['normalizeOpmlContent', 'renderOpmlXml'],
-  'src/modules/resources/source-eval.js': ['runLiveEvaluation', 'runOfflineEvaluation'],
   'src/modules/rule-formats/service.js': ['renderAdGuard', 'parseRuleSource'],
   'src/modules/proxy/service.js': ['analyzeProxyRules'],
 };
@@ -93,7 +91,7 @@ test('src 全域 >60 行函数为 0，且解析失败为 0（AC-01/AC-08）', ()
   assert.deepEqual(findFunctionViolations(records), []);
 });
 
-test('4 个改造文件所有函数 ≤60（AC-01/AC-04）', () => {
+test('3 个改造文件所有函数 ≤60（AC-01/AC-04）', () => {
   for (const rel of REFACTORED_FILES) {
     const record = scanSourceFile(path.join(ROOT, rel));
     assert.equal(record.error, null, `${rel} 解析失败：${record.error}`);
@@ -101,7 +99,7 @@ test('4 个改造文件所有函数 ≤60（AC-01/AC-04）', () => {
   }
 });
 
-test('8 个具名原函数仍在各自文件中（AC-02/AC-08）', () => {
+test('6 个具名原函数仍在各自文件中（AC-02/AC-08）', () => {
   for (const [rel, names] of Object.entries(REQUIRED_FUNCTIONS)) {
     const present = new Set(scanSourceFile(path.join(ROOT, rel)).functions.map((fn) => fn.name));
     for (const name of names) assert.ok(present.has(name), `${rel} 缺少函数 ${name}`);

@@ -1,11 +1,11 @@
-import { HttpError } from '../../errors.js';
+import { HttpError } from '../../infra/errors.js';
 import { isFollowableRedirect, stripCrossOriginHeaders } from '../../shared/redirect-headers.js';
 import {
   TVBOX_FETCH_TIMEOUT_MS,
   TVBOX_MAX_BYTES,
   assertSafeUrl as defaultAssertSafeUrl,
   fetchRemoteText as defaultFetchRemoteText,
-} from '../../tvbox.js';
+} from '../tvbox/core/index.js';
 import { readResponseBuffer } from './read-limited.js';
 
 /*

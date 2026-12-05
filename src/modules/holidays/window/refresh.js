@@ -1,5 +1,5 @@
 /* S4-23 C2：刷新主体（幂等/冷却/跨年冲突/缓存写入）；单例状态由根门面注入。 */
-import { HttpError } from '../../../errors.js';
+import { HttpError } from '../../../infra/errors.js';
 import { moduleLogger, redactUrls } from '../../../infra/logger.js';
 
 function collectConflict(fetched) {

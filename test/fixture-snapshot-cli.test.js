@@ -66,9 +66,9 @@ test('AC-07 输出已存在拒绝覆盖，--force 后可重建', () => {
     (err) => err instanceof FixtureError && err.exitCode === 2,
   );
   assert.equal(fileDigest(path.join(out, 'subdeck.db')).sha256, dbSha);
-  // 发布口径转换、AI 资源 base URL 合并与内容快照清空在启动迁移时各写入一次性 marker，
-  // 因此当前 schema 建库后的 settings 行数比迁移前多 3。
-  assert.equal(first.manifest.output.db.row_counts.settings, 16);
+  // B7 起夹具源库直接使用冻结的 2.10.2 schema.sql，不再经过旧启动迁移，
+  // settings 行数即合成种子值（12）；旧迁移 marker 不属于 2.10.2 数据面。
+  assert.equal(first.manifest.output.db.row_counts.settings, 12);
   generateFixture({ source: ctx.source, out, force: true, quiet: true, logger: () => {} });
   const manifest = JSON.parse(fs.readFileSync(path.join(out, 'manifest.json'), 'utf8'));
   assert.equal(manifest.output.db.table_count, TABLE_NAMES.length);

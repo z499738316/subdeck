@@ -295,7 +295,6 @@ test('auth_sessions 只在 schema/迁移/文档/测试出现，不被运行时�
   const roots = ['src/http', 'src/modules', 'web/src', 'test'];
   const files = [
     path.join(REPO_ROOT, 'server.js'),
-    path.join(REPO_ROOT, 'src', 'app.js'),
     ...roots
       .flatMap((root) => walkFiles(path.join(REPO_ROOT, root)))
       .filter((file) => /\.(js|mjs|ts|tsx)$/.test(file)),

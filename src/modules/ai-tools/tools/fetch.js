@@ -1,4 +1,4 @@
-import { HttpError } from '../../../errors.js';
+import { HttpError } from '../../../infra/errors.js';
 import { buildRedirectRequest, isFollowableRedirect } from '../../../shared/redirect-headers.js';
 import {
   FETCH_MAX_BYTES,

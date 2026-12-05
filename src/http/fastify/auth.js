@@ -3,19 +3,20 @@
  *
  * - 默认受保护：只有路由 config.auth === false（严格布尔）才公开；
  * - 未匹配路由交给 404/405 处理器，保持匿名判定；
- * - 默认会话实现懒加载 src/auth.js（buildApp/inject 导入无 DB 副作用）；
- *   测试可注入 authService 或 B0 的 resolveSession；
+ * - 会话实现只接受 3.0 组合根注入（`buildApp({ db })` 内部用 createAuthService 构造）；
+ *   未注入时 fail closed，禁止回退旧 auth/旧 DB；
  * - 401 不读取 body、不设置 Cookie、不泄漏会话细节；查询异常 fail closed。
  */
 import { sendApiError } from './errors.js';
 
-// 仅在注入 resolveSession（B0 兼容）时作为兜底；真实默认取 src/auth.js 的 SESSION_COOKIE。
+// 仅在注入 resolveSession（B0 兼容）时作为兜底；默认取注入服务的 SESSION_COOKIE。
 const FALLBACK_SESSION_COOKIE = 'cd_session';
-let defaultAuthServicePromise;
 
-export function loadDefaultAuthService() {
-  defaultAuthServicePromise ??= import('../../auth.js');
-  return defaultAuthServicePromise;
+export class AuthServiceMissingError extends Error {
+  constructor() {
+    super('auth service 未注入');
+    this.name = 'AuthServiceMissingError';
+  }
 }
 
 /** 路由是否显式公开：只接受严格布尔 false。 */
@@ -37,10 +38,10 @@ async function resolveGuardContext({ authService, resolveSession, sessionCookieN
       cookieName: sessionCookieName || FALLBACK_SESSION_COOKIE,
     };
   }
-  const service = authService || (await loadDefaultAuthService());
+  if (!authService) throw new AuthServiceMissingError();
   return {
-    service,
-    cookieName: sessionCookieName || service.SESSION_COOKIE || FALLBACK_SESSION_COOKIE,
+    service: authService,
+    cookieName: sessionCookieName || authService.SESSION_COOKIE || FALLBACK_SESSION_COOKIE,
   };
 }
 
@@ -59,8 +60,20 @@ export function registerAuthGuard(app, options = {}) {
   app.addHook('onRequest', async (request, reply) => {
     if (typeof request.routeOptions?.url !== 'string') return;
     if (isPublicRouteConfig(request.routeOptions.config)) return;
-    // 受保护路由才需要会话实现；公开路由（/health、静态）不触发懒加载。
-    const context = await resolveGuardContext(options);
+    let context;
+    try {
+      // 受保护路由才需要会话实现；公开路由（/health、静态）不触发。
+      context = await resolveGuardContext(options);
+    } catch (err) {
+      if (!(err instanceof AuthServiceMissingError)) throw err;
+      // 装配缺陷必须 fail closed；固定文案不回显路径/凭据。
+      sendApiError(reply, request, {
+        status: 500,
+        code: 'internal_error',
+        message: '服务器内部错误',
+      });
+      return reply;
+    }
     const token = cookieValue(request.cookies, context.cookieName);
     const session = await findSession(context, token, request);
     if (session) {

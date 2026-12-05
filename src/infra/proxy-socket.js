@@ -10,13 +10,15 @@ const LOG_MODULE = 'proxy-socket';
 /*
  * 独立的 Unix socket 入口，只给反向代理使用。连接上带可信标记后，
  * resolveClientIp() 才会解析 X-Forwarded-For；TCP 端口上的请求一律记录
- * socket 对端地址。启动失败必须让进程退出，避免半可用状态。
+ * socket 对端地址。启动失败必须抛错给入口统一清理，避免半可用状态；
+ * 本模块不在内部 process.exit（B7-L1），避免绕过子进程/socket/DB 清理。
  */
-export function startProxySocket(proxySocket, handleRequest, logger) {
+export async function startProxySocket(proxySocket, handleRequest, logger) {
   if (!proxySocket) return null;
   const log = moduleLogger(LOG_MODULE, logger);
   // Windows 上的本地域套接字是命名管道（\\.\pipe\...），没有文件系统路径。
   const socketIsPipe = process.platform === 'win32';
+  let server;
   try {
     if (!socketIsPipe) {
       fs.mkdirSync(path.dirname(proxySocket), { recursive: true });
@@ -27,29 +29,42 @@ export function startProxySocket(proxySocket, handleRequest, logger) {
         if (err.code !== 'ENOENT') throw err;
       }
     }
-    const server = http.createServer(handleRequest);
+    server = http.createServer(handleRequest);
     server.on('connection', (socket) => {
       socket[TRUSTED_PROXY_SOCKET] = true;
     });
-    server.on('error', (err) => {
-      log.error('代理 socket 监听失败', { error: errText(err) });
-      process.exit(1);
-    });
-    server.listen(proxySocket, () => {
-      if (!socketIsPipe) {
-        try {
-          // nginx worker 与 Sub-Deck 可能不是同一用户，用 0666 让双方都能连接。
-          fs.chmodSync(proxySocket, 0o666);
-        } catch (err) {
-          log.warn('无法设置代理 socket 权限', { error: errText(err) });
-        }
+    await new Promise((resolve, reject) => {
+      const onError = (err) => {
+        server.off('listening', onListening);
+        log.error('代理 socket 监听失败', { error: errText(err) });
+        reject(err);
+      };
+      const onListening = () => {
+        server.off('error', onError);
+        resolve();
+      };
+      server.once('error', onError);
+      server.once('listening', onListening);
+      try {
+        server.listen(proxySocket);
+      } catch (err) {
+        onError(err);
       }
-      logProxySocket(proxySocket);
     });
-    return server;
   } catch (err) {
     log.error('代理 socket 初始化失败', { error: errText(err) });
-    process.exit(1);
-    return null;
+    throw err;
   }
+  // 启动后的事件错误只记录，不再在 infra 内部 process.exit，交给入口统一清理。
+  server.on('error', (err) => log.error('代理 socket 运行错误', { error: errText(err) }));
+  if (!socketIsPipe) {
+    try {
+      // nginx worker 与 Sub-Deck 可能不是同一用户，用 0666 让双方都能连接。
+      fs.chmodSync(proxySocket, 0o666);
+    } catch (err) {
+      log.warn('无法设置代理 socket 权限', { error: errText(err) });
+    }
+  }
+  logProxySocket(proxySocket);
+  return server;
 }

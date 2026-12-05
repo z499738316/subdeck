@@ -202,15 +202,15 @@ Docker 镜像内置固定版本 VictoriaMetrics（`v1.157.0`，Apache-2.0），�
   - 服务 4 个：`subdeck_service_up`（1/0）、`latency_ms`（仅成功）、`http_status`（仅 HTTP 类型且收到实际状态码）、`cert_expires_timestamp_seconds`（仅 HTTPS 读到证书）。
   - 标签只有 `host_id/host_name/group`、`monitor_id/name/group`；不写 token、目标 URL、错误原文、响应正文。名称/分组中的 `\`、`"`、换行按 Prometheus 规则转义。
 - **查询 API**（管理员会话，仅 GET，不接受任意 PromQL、起止时间）：
-  - `GET /api/hosts/:id/metrics?range=1h|24h|7d|30d&step=30..86400`
-  - `GET /api/monitors/:id/metrics?range=1h|24h|7d|30d&step=30..86400`
+  - `GET /api/v1/hosts/:id/metrics?range=1h|24h|7d|30d&step=30..86400`
+  - `GET /api/v1/monitors/:id/metrics?range=1h|24h|7d|30d&step=30..86400`
   - 返回 `{enabled, range, step, latencyOffsetSeconds, series:[{metric, points:[[ts,value]]}]}`；`latencyOffsetSeconds` 是当前生效的延迟窗口整数秒（默认 10，`VM_LATENCY_OFFSET=1m` 时为 60），前端历史对话框按该值显示「最新点可能延迟约 N 秒」；每条序列 ≤1001 点，超限自动提升 step 并回显实际值；成功结果缓存 10 秒。主机网络返回 `_bytes_per_second` 派生速率，不返回累计值。
   - 查询层对每次 VM `query_range` 请求带 `nocache=1`，绕过 VictoriaMetrics 结果缓存。VM 默认缓存会按缓存网格对齐求值时间，新写入样本在 24h/7d/30d 等长范围可能返回空；只对这几条固定查询禁用缓存，不改 VM 全局启动参数（不影响其它查询的缓存性能）。
   - VM 未启用（`VM_ENABLED=0`、空/非法 `VM_URL` 或非 loopback `VM_URL`）返回 200 `enabled:false`（仍带生效延迟秒数）；已启用但不可达/超时返回 503 `vm_unavailable`（固定文案，不回显 VM 地址或上游响应）。
 - **页面入口**：主机卡底部「历史」图标、服务详情「历史」按钮；对话框支持 1h/24h/7d/30d（默认 24h）。VM 未启用显示「长期历史未启用」，不可用显示「长期历史暂不可用」+ 重试，均不遮挡现有卡片/详情。
 - **写入队列**：有界队列默认 2000 行 + 单飞 flush；单次写入超时 2 秒，失败丢弃该批并退避约 5 秒；队列满丢弃并计数。成功 / 失败日志只含计数与类别，不含名称、token 或目标。
 - **可见延迟**：2.10.1 起默认 `VM_LATENCY_OFFSET=10s`（可调 1–300 秒），1h 图末端仍可能有约 10 秒滞后；历史对话框提示按查询响应里的 `latencyOffsetSeconds` 显示，不再写死 30 秒。
-- **AI 工具豁免（coding-standards §26）**：2.10.1 决定不注册 AI/MCP 指标查询工具。理由：长期历史属于主机/服务运维元数据，交给 AI 助手或 MCP Token 读取会扩大暴露面；影响：AI 助手不能查询长期指标；替代：管理员历史对话框与 `GET /api/hosts/:id/metrics`、`GET /api/monitors/:id/metrics` 两个查询 API 已满足页面与脚本需求。该豁免在 `01-requirements.md` 与 `03-dev.md` 记录，并由测试确认工具注册表数量不变。
+- **AI 工具豁免（coding-standards §26）**：2.10.1 决定不注册 AI/MCP 指标查询工具。理由：长期历史属于主机/服务运维元数据，交给 AI 助手或 MCP Token 读取会扩大暴露面；影响：AI 助手不能查询长期指标；替代：管理员历史对话框与 `GET /api/v1/hosts/:id/metrics`、`GET /api/v1/monitors/:id/metrics` 两个查询 API 已满足页面与脚本需求。该豁免在 `01-requirements.md` 与 `03-dev.md` 记录，并由测试确认工具注册表数量不变。
 - **容量估算**：8 台现状约 112 样本/分钟；100 台主机 + 100 个服务约 1800 样本/分钟（30 行/秒、2.59M/天、约 233M 样本/90d），按压缩后 1–2 字节/样本估算约 0.23–0.47 GB/90d，另加索引与缓存；8 台约 16 万样本/天。队列 2000 行约覆盖 100+100 峰值 66 秒。小磁盘/小内存机器可缩短 `VM_RETENTION_PERIOD` 或 `VM_ENABLED=0`。
 - **关闭与回滚**：`VM_ENABLED=0` 或显式空 `VM_URL`（`.env` 中写 `VM_URL=`，不要删掉整行）后重建容器即停止写入与查询，行为回到 2.9.2；Compose 对 `VM_URL` 使用“仅未设置时取默认”的单横线写法，显式空值会传入容器并禁用集成。`victoriametrics/` 保留不删除，重新启用从新点继续。不回填 SQLite 中的历史数据。
 - **安全边界**：VM 只在容器内 `127.0.0.1:8428`，无鉴权（没有 HTTP 认证/加密层），作为残余风险接受；信任边界是「仅 loopback + 同容器进程」，任何能进入容器或使用 host 网络的进程都能读取这些指标。不要映射 8428、不要使用 host 网络；应用侧非 loopback `VM_URL` 会被拒绝并禁用集成（不是仅告警），不支持远程 VM。变更前评估主机名/分组的暴露范围。
@@ -382,7 +382,7 @@ legado://import/txtTocRule?src=<URL 编码后的订阅地址>
 
 ### 4. 聚合配置
 
-聚合配置与资源是两个独立概念：资源保存具体内容，聚合把多个来源组合成一个固定公开地址；**资源不直接发布，公开链接只由聚合创建**。创建聚合时在「聚合」列表页点击「新建」先选类型（6 类：规则 / TVBox / 书源 / AI 聚合 / 整包配置 / 文件），或进入 `?kind=` 类型页直接创建；代理订阅与 MCP 聚合保留类型页直达。类型创建后不可变更，避免公开路径与客户端配置发生意外变化；MCP 聚合也在同一列表与类型选择器中就地创建，与通用聚合共用 `#/aggregates` 网格、筛选、统计与搜索，详情使用独立的成员编辑器 `#/aggregates/mcp/<id>`，返回 `#/aggregates?kind=mcp`，成员数据仍走 MCP 专用 API，不进入 `/api/aggregates`。
+聚合配置与资源是两个独立概念：资源保存具体内容，聚合把多个来源组合成一个固定公开地址；**资源不直接发布，公开链接只由聚合创建**。创建聚合时在「聚合」列表页点击「新建」先选类型（6 类：规则 / TVBox / 书源 / AI 聚合 / 整包配置 / 文件），或进入 `?kind=` 类型页直接创建；代理订阅与 MCP 聚合保留类型页直达。类型创建后不可变更，避免公开路径与客户端配置发生意外变化；MCP 聚合也在同一列表与类型选择器中就地创建，与通用聚合共用 `#/aggregates` 网格、筛选、统计与搜索，详情使用独立的成员编辑器 `#/aggregates/mcp/<id>`，返回 `#/aggregates?kind=mcp`，成员数据仍走 MCP 专用 API，不进入 `/api/v1/aggregates`。
 
 通用设置：
 
@@ -739,7 +739,7 @@ OpenAI 客户端请求 `/v1/chat/completions`，网关会把消息、工具调�
 
 **预算 / 限额 / 上游多 key（1.30.0）**
 
-- **预算**：聚合可配置日 / 月预算（元）、软阈值（默认 80%）与硬限额动作（`reject` 默认 / `warn`）。日 / 月窗口固定按北京时间（Asia/Shanghai）划分；达到硬限额且动作为 `reject` 时返回协议对应的 429，并带 `Retry-After`（最大 86400 秒）与 `resetAt`，不会请求上游。`warn` 只发送一次告警并放行。聚合预算默认关闭，空值不限制、0 表示零额度。**资源级预算自 P1a 1a 起停止配置与执行**：UI 无入口，`PUT /api/resources/:id/ai-budget` 返回 400，旧值只读保留；模型抽屉的预算字段本轮只保存/回读/版本，不执行。
+- **预算**：聚合可配置日 / 月预算（元）、软阈值（默认 80%）与硬限额动作（`reject` 默认 / `warn`）。日 / 月窗口固定按北京时间（Asia/Shanghai）划分；达到硬限额且动作为 `reject` 时返回协议对应的 429，并带 `Retry-After`（最大 86400 秒）与 `resetAt`，不会请求上游。`warn` 只发送一次告警并放行。聚合预算默认关闭，空值不限制、0 表示零额度。**资源级预算自 P1a 1a 起停止配置与执行**：UI 无入口，`PUT /api/v1/resources/:id/ai-budget` 返回 400，旧值只读保留；模型抽屉的预算字段本轮只保存/回读/版本，不执行。
 - **全局执行开关**：设置页「AI 计费 → AI 预算执行」默认开启；关闭后不返回 429、不发预算告警，但用量计数继续记录，重新打开立即恢复拦截，不删除配置。
 - **上游密钥**：每个 AI 模型资源维护一个有序密钥列表（1–10 个，原 `ai_key` 启动迁移为第一行），按 `sort` 使用，第一个启用优先；可启停/排序/增删改，最后一个启用密钥禁止禁用/删除。401/403 冷却 300 秒、429 冷却 30 秒、5xx / 超时冷却 15 秒；其他 4xx 不冷却。某个 key 失败后按顺序尝试下一个，全部冷却/无启用密钥时跳过该模型走既有故障转移。key 使用 AES-256-GCM 加密，页面、接口、审计与导出只返回掩码或状态。
 - **用量**：统计页 AI tab 新增预算用量卡片，可切换日 / 月查看已用、上限、百分比与费用未知标记；费用按当次定格值累计（按量、按次统一 6 位小数；零用量与超上限记「费用未知」，不计入金额），不等于上游账单。
@@ -785,9 +785,9 @@ MCP 聚合不计入七种通用聚合类型，但与它们在 `#/aggregates` 同
 https://subdeck.example.com/mcp/g/<slug>
 ```
 
-工具名始终为 `<成员slug>__<工具名>`，调用按前缀路由；成员停用后其工具立即不可用，聚合 Token 不能访问资源直连或其他聚合。空聚合仍可启用并返回空 `tools/list`，`tools/call` 返回 `tool_not_found`。创建时只填写名称、slug（可选）、描述与启用状态，成员在专用详情页 `#/aggregates/mcp/<id>` 添加/编辑/删除/启停；删除聚合级联清理成员、工具开关、缓存与 Token，不影响资源层 MCP 或其他聚合。MCP 聚合不进入通用聚合的 `/api/aggregates` 数据，也不提供版本历史、来源勾选、整包或访问密钥等通用能力。
+工具名始终为 `<成员slug>__<工具名>`，调用按前缀路由；成员停用后其工具立即不可用，聚合 Token 不能访问资源直连或其他聚合。空聚合仍可启用并返回空 `tools/list`，`tools/call` 返回 `tool_not_found`。创建时只填写名称、slug（可选）、描述与启用状态，成员在专用详情页 `#/aggregates/mcp/<id>` 添加/编辑/删除/启停；删除聚合级联清理成员、工具开关、缓存与 Token，不影响资源层 MCP 或其他聚合。MCP 聚合不进入通用聚合的 `/api/v1/aggregates` 数据，也不提供版本历史、来源勾选、整包或访问密钥等通用能力。
 
-内置 MCP 与网页 AI 助手共用 `AI_TOOL_REGISTRY` 与 `executeAiTool`，但入口不同：MCP 只暴露非写工具，使用 Bearer Token、端点绑定、Profile / 工具开关与四维限流；网页 AI 助手走 `/api/ai/chat` 登录 session 与进程内 function calling，不使用 MCP 协议，也不持有 MCP Token。MCP 工具调用不计费，只计限流与审计。详细现状、工具数量与安全边界见 [`docs/ai-assistant-mcp.md`](ai-assistant-mcp.md)。
+内置 MCP 与网页 AI 助手共用 `AI_TOOL_REGISTRY` 与 `executeAiTool`，但入口不同：MCP 只暴露非写工具，使用 Bearer Token、端点绑定、Profile / 工具开关与四维限流；网页 AI 助手走 `/api/v1/ai/chat` 登录 session 与进程内 function calling，不使用 MCP 协议，也不持有 MCP Token。MCP 工具调用不计费，只计限流与审计。详细现状、工具数量与安全边界见 [`docs/ai-assistant-mcp.md`](ai-assistant-mcp.md)。
 
 #### 4.8 文件聚合（OPML / raw）
 
@@ -829,7 +829,7 @@ https://subdeck.example.com/mcp/g/<slug>
 - AI 助手**不走 MCP transport/client**，不会调用 `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>`；它使用进程内 function calling（`AI_TOOL_SPECS` + `executeAiTool`）。
 - 它与内置 MCP server 共用同一套工具注册表与执行器（`AI_TOOL_REGISTRY`），因此“能力来源相同”，但“按 MCP 协议接入”不成立——**功能等价但不走 MCP**。
 - 助手可用 26 个工具：12 个本地只读、10 个联网只读、4 个写提案；写操作只生成待确认提案，落库仍由用户在网页确认。内置 MCP 只暴露 22 个非写工具（readonly Profile 12 个，默认可用约 21 个），`propose_*` 永不出现在 `tools/list`。
-- 鉴权不同：工作台 `/api/ai/chat` 用登录 session；MCP 用 `Authorization: Bearer sk-…`，Token 绑定端点、scope 固定只读、按 Token 限流（默认 60 次/分钟，可配 1–600）。助手拿不到 MCP Token。
+- 鉴权不同：工作台 `/api/v1/ai/chat` 用登录 session；MCP 用 `Authorization: Bearer sk-…`，Token 绑定端点、scope 固定只读、按 Token 限流（默认 60 次/分钟，可配 1–600）。助手拿不到 MCP Token。
 - 令牌用途不同：Subdeck 生成的 `sk-` 令牌用于访问 Subdeck 自身（MCP / 公开链接），不是上游模型服务商 API Key，不要混用。
 - 计费不同：助手调用不进入 AI 网关计费 / 预算，只有任务级轮次 / 工具次数 / 时间预算；MCP 工具调用不计费，只计限流与审计。
 - 一句话：**部分成立（仅共用工具注册表 / 执行器）；按 MCP 协议口径不成立；本轮未实现 MCP client。** 若以后要让助手走自家 MCP 调试，需单独立项、风险“极高”，明确 Token 获取、scope、端点绑定、限流、审计与写工具边界；本轮不实现。详见 [`docs/ai-assistant-mcp.md`](ai-assistant-mcp.md)。
@@ -920,7 +920,7 @@ https://subdeck.example.com/mcp/g/<slug>
 需要批量检查升级前保存的旧资源时，登录后请求：
 
 ```
-GET /api/resources/validation
+GET /api/v1/resources/validation
 ```
 
 返回全库资源的错误数、警告数和问题明细，按错误 / 警告数量排序；只包含资源 ID、名称、slug、类型、启停状态与问题文本，不返回资源内容、来源链接、访问密钥或 AI Key。该接口是只读的，不会修改任何资源。
@@ -933,7 +933,7 @@ GET /api/resources/validation
 
 - **主机记录**：名称 1–32 字符且唯一，分组 0–20 字符，到期日期可选（1970-01-01–2100-12-31），标签最多 3 个、每个 1–16 字符且不重复。到期与标签只用于展示/筛选。
 - **状态与指标**：以服务端最近一次接收时间判定在线（2 分钟内）、离线（超过 2 分钟）或待接入（从未上报）；离线保留最后指标并标记数据陈旧。卡片展示 CPU/内存/磁盘/负载、网络实时上下行与累计出站/入站（无曲线）、运行时长、系统/架构/虚拟化、IP 与最近上报；延迟/丢包来自采集器每周期的 3 个 ICMP echo，缺失时显示「—」，不按 0 处理。
-- **采集器版本与升级**：卡片系统信息第 2 行末尾显示 `agent <版本>`，低于当前发布版本时显示 `agent <当前> · 可升级 <最新>`；`GET /api/hosts` 顶层新增 `agentLatestVersion`，与安装命令/产物同版本（`package.json`）。手动升级方式是在目标主机重新执行当前安装命令（短命令 / `.sh` / 离线包 / 完整命令），不更换 token、不修改主机记录；缺失、非 `x.y.z` 或未上报显示 `agent —`，不误报。底部操作是复制短命令、接入信息与「更多」（复制完整命令 / 编辑 / 轮换 token / 删除主机）图标按钮。2.9.0 起另提供每主机可选的自动升级（默认关闭，见下一条）。
+- **采集器版本与升级**：卡片系统信息第 2 行末尾显示 `agent <版本>`，低于当前发布版本时显示 `agent <当前> · 可升级 <最新>`；`GET /api/v1/hosts` 顶层新增 `agentLatestVersion`，与安装命令/产物同版本（`package.json`）。手动升级方式是在目标主机重新执行当前安装命令（短命令 / `.sh` / 离线包 / 完整命令），不更换 token、不修改主机记录；缺失、非 `x.y.z` 或未上报显示 `agent —`，不误报。底部操作是复制短命令、接入信息与「更多」（复制完整命令 / 编辑 / 轮换 token / 删除主机）图标按钮。2.9.0 起另提供每主机可选的自动升级（默认关闭，见下一条）。
 - **自动升级（2.9.0，默认关闭、逐主机）**：接入信息与编辑对话框提供「自动升级」开关，卡片标签行只读显示 `自动升级 开/关`（开启且最近失败追加 `· 失败`）；开启前必须确认「后台下载并替换自身二进制（root 运行）」风险，关闭不确认、下一次上报起不再下发升级指令。审计动作 `host.auto_update` 只在实际变化时写，detail 仅 `{enabled}`。开启后采集器在每次成功上报的 200 响应中按条件收到 `upgrade{version,url,sha256,arch,signature}`：仅当版本严格低于当前发布版本、架构为 linux-amd64/linux-arm64、官方产物与 Ed25519 签名/哈希齐全一致且公开地址为 HTTPS 时返回；URL 只由服务端官方版本化产物路径构造（根或 `/deck`），不接受用户输入。采集器只接受 HTTPS 同源、严格版本递增、大小 ≤32 MiB、SHA-256 与 Ed25519 校验通过、`--version` 精确匹配的产物，先保留 `subdeck-agent.prev` 再原子替换；失败保留旧版并按枚举码回报 `upgrade_result`（只存最近一条枚举/版本/服务端时间，页面中文展示）。同一目标版本 24 小时内最多尝试一次；关闭开关不能取消已开始的下载/替换。旧采集器（<2.9.0）忽略升级字段，需先手动重新执行一次安装命令升级到 2.9.0+ 才能生效；2.9.0 发布后首次真实自动升级发生在下一版本（如 2.9.1）。不提供「立即升级/批量升级/远程命令/升级 URL」；签名 key 丢失时只能手动安装携带新公钥的版本，上一版本可用 `subdeck-agent.prev` 人工恢复。
 - **卡片复制短命令**：卡片底部最左侧复制图标默认生成一次性短命令并复制接口返回的兼容命令 `curl -fsSL '<链接>' | sh -c '<root/sudo 判断>'`：root 直接以 `sh` 执行，非 root 有 sudo 用 `sudo sh`，非 root 无 sudo 输出「需要 root 或 sudo 权限」并非零退出（30 分钟内有效、仅能成功打开一次；勿在聊天或浏览器预览，打开即消耗；生成后直接到终端执行；每次点击生成新链接，重新生成立即作废旧链接；不依赖 bash）。生成中图标显示 loading 且按钮禁用；生成失败弹出「复制短命令失败」对话框，提示「执行报 404 时链接可能已被打开或重新生成」，可「重试生成」「复制完整命令」或取消，不会自动复制完整命令；剪贴板被拒时弹出只读手动面板展示本次兼容短命令，重试只复制同一条、不重新生成，关闭即清。非 HTTPS 管理页该图标禁用并说明需要 HTTPS，完整命令从「更多 → 复制完整命令」或接入信息「高级」复制（HTTP 下二次确认）；短链接与 token 只在内存和剪贴板，不进入页面 URL、localStorage/sessionStorage 或日志。
 - **接入信息**：每台主机有独立 `hk_` token；列表只显示掩码。对话框核心区精简为升级提示（有新版时）、快捷接入（短命令、下载 `.sh`、离线包）、token 只读行与「高级」入口；完整安装命令（root/sudo）、卸载命令、支持范围与安装失败处理、延迟探测说明收进「高级」折叠区，默认收起。token 以只读文本展示（非输入框，可聚焦全选），行内提供查看/复制与显眼「轮换」按钮；轮换复用确认流程，成功后保持对话框打开、刷新主机数据并清除旧 token 与已展示短命令。完整 token 只在「查看」「复制」时读取，通过标准输入传给安装脚本，不进入 argv。
@@ -957,7 +957,7 @@ GET /api/resources/validation
 - **列表与详情**：状态为正常/离线/待检测/暂停/环境不支持；展示目标摘要（HTTP 只到 scheme+host+端口，TCP 为 host:port，Ping 为 host）、间隔、最后检查、最近 50 次心跳、24h/30d 可用率、响应时间与证书剩余天数。可用率按 `up / (up + down)` 滚动窗口计算，暂停与环境不支持不计入分母；证书 ≤30 天标警示，不单独发证书通知。行内展开显示 6 项指标、大心跳条、24 小时响应曲线（5 分钟桶）与最近心跳表，不新增独立路由。
 - **暂停、编辑与删除**：暂停立即停止调度与通知并保留历史，恢复后状态回到待检测并在 5 秒内触发一次探测；删除需输入监控名称完全匹配，删除后心跳、可用率与状态页条目一并清理。
 - **探测限制**：允许私网目标，但始终阻断云元数据、回环、link-local、未指定、组播与广播地址；保存、DNS 解析结果、每跳重定向与连接都复用同一判定，解析失败按阻断处理。HTTP 只允许 GET/HEAD、最多 5 跳、不读取响应正文（≤64 KiB 上限）、TLS 默认校验且不可关闭；TCP 只做 connect；Ping 使用系统 `ping`，能力检测失败时显示「环境不支持」，不判离线、不计可用率。调度约 5 秒 tick，全局在途 ≤10，每项同一时刻最多 1 个周期。
-- **通知**：新增「服务离线」「服务恢复」两类事件；只在状态变化时发送，同一状态不重复，两条通知至少间隔 60 秒，冷却结束后按最后状态补发；正文只含名称、分组、类型、状态、本地时间、响应时间或错误类型，不含目标、URL、IP、端口、header 或 token。既有渠道不会自动订阅，需在通知渠道中手动勾选；主机离线不触发服务通知。编辑接口 `PUT /api/monitors/:id` 的 `notifyEnabled` 只接受布尔 `true`/`false`（2.10.2 起）；字符串、数字、`null` 等非布尔值返回 400 且不写库，不传保持原值。`enabled` 在 `PUT`/`POST /api/monitors` 同样只接受布尔 `true`/`false`（2.10.2 起）：`PUT` 非布尔 400 且不部分写入、不传保持；`POST` 非布尔 400 且不创建，缺省仍按启用。Web 表单一直发送布尔，无前端变化。
+- **通知**：新增「服务离线」「服务恢复」两类事件；只在状态变化时发送，同一状态不重复，两条通知至少间隔 60 秒，冷却结束后按最后状态补发；正文只含名称、分组、类型、状态、本地时间、响应时间或错误类型，不含目标、URL、IP、端口、header 或 token。既有渠道不会自动订阅，需在通知渠道中手动勾选；主机离线不触发服务通知。编辑接口 `PUT /api/v1/monitors/:id` 的 `notifyEnabled` 只接受布尔 `true`/`false`（2.10.2 起）；字符串、数字、`null` 等非布尔值返回 400 且不写库，不传保持原值。`enabled` 在 `PUT`/`POST /api/v1/monitors` 同样只接受布尔 `true`/`false`（2.10.2 起）：`PUT` 非布尔 400 且不部分写入、不传保持；`POST` 非布尔 400 且不创建，缺省仍按启用。Web 表单一直发送布尔，无前端变化。
 - **公开状态页**：在服务 tab 的「状态页设置」中启用、设置 token 保护与地址，可复制/打开、重置地址、轮换 token；默认关闭。关闭、slug 不存在或 token 错误统一 404 `no-store`。关闭后重新启用会重置 slug 并轮换已有 token，旧分享链接不复活。页面无应用壳、跟随系统深浅色，只显示名称、分组、状态、24h/30d 可用率、最近 50 次心跳与最近检查；不显示目标、响应、HTTP 状态码、错误详情或证书；暂停/环境不支持不出现，待检测显示「检测中」。服务端对授权通过的页面缓存渲染结果 30 秒（客户端仍 `no-store`），公开页高频访问不会每次重扫 30 天心跳。
 
 **数据、备份与不兼容变更**
@@ -965,7 +965,7 @@ GET /api/resources/validation
 - 主机 token、服务目标/摘要、状态页 token 都加密保存；`secret.key` 缺失或与已保存密文不匹配时，列表摘要显示「无法解密」、查看完整目标/新建目标/状态页 token 写入返回 503（不静默改用新 key、不回显密文）。`subdeck.db` 与 `secret.key` 必须成对备份；主机采样只保留 24 小时，心跳保留 30 天。
 - **通知开关列默认值**：`service_monitors.notify_enabled` 列仍为 `INTEGER NOT NULL DEFAULT 1`，2.10.2 决定不迁移。运行时唯一插入路径（`insertMonitorRow`）显式写 `0`/`1`：创建缺省 `false` 存 `0`，布尔 `true` 存 `1`；绕过 API 直接 `INSERT` 且省略该列会得到 `1`，当前无其他插入路径。SQLite 修改列默认值需重建表/迁移，风险大于收益，暂不接受；需要时另立 schema 任务（先备份 DB/`secret.key` 并可回滚）。
 - 旧 `family_services` / `family_service_checks` 与 family settings 保留在库中，新代码不读写、不展示、不 DROP；如需清空须另行确认。
-- 反向代理需放行 `POST /api/host/report`、`GET/HEAD /api/host/agent/<version>/*`、`GET /i/<id>`（根路径或 `/deck` 前缀）、`GET /api/hosts/<id>/install-script`、`GET /api/hosts/<id>/offline-package` 与 `/status-page/<slug>`，并确认 `Authorization` 与 `X-Subdeck-Base` 请求头透传、请求体上限 ≥32 KiB；`/i/` 关闭访问日志，两个下载接口与 `/i/` 关闭缓存/缓冲，详见「反向代理 → 主机接入短链接与下载接口」。
+- 反向代理需放行 `POST /api/host/report`、`GET/HEAD /api/host/agent/<version>/*`、`GET /i/<id>`（根路径或 `/deck` 前缀）、`GET /api/v1/hosts/<id>/install-script`、`GET /api/v1/hosts/<id>/offline-package` 与 `/status-page/<slug>`，并确认 `Authorization` 与 `X-Subdeck-Base` 请求头透传、请求体上限 ≥32 KiB；`/i/` 关闭访问日志，两个下载接口与 `/i/` 关闭缓存/缓冲，详见「反向代理 → 主机接入短链接与下载接口」。
 
 ### 9. 设置、改密与通知（2.6.6）
 

@@ -1,5 +1,5 @@
 // 资源类型/行为/协议常量（S6-6b-1 自 src/resources.js 搬入）。
-import { LEGADO_BOOK_SOURCE_KIND } from '../../../legado.js';
+import { LEGADO_BOOK_SOURCE_KIND } from '../../legado/core/index.js';
 import { OPML_KIND } from '../../../shared/opml.js';
 
 export const KINDS = ['rules', 'tvbox_json', LEGADO_BOOK_SOURCE_KIND, OPML_KIND, 'raw', 'ai_model'];

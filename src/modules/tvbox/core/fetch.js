@@ -1,6 +1,6 @@
 import dns from 'node:dns/promises';
 import net from 'node:net';
-import { HttpError } from '../../../errors.js';
+import { HttpError } from '../../../infra/errors.js';
 import { isBlockedHostname, isPrivateIp } from '../../../shared/net-guard.js';
 import { isFollowableRedirect, stripCrossOriginHeaders } from '../../../shared/redirect-headers.js';
 import { MAX_REDIRECTS, TVBOX_FETCH_TIMEOUT_MS, TVBOX_MAX_BYTES } from './constants.js';

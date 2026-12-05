@@ -8,7 +8,7 @@ import {
   RULE_TYPE_PROXY,
   legadoRuleLabel,
   normalizeRuleType,
-} from '../../../../legado-rules.js';
+} from '../../../legado/rules/index.js';
 import { DEFAULT_RULES_AGGREGATE_CONFIG } from './constants.js';
 
 function readRulesConfig(input, existing, ctx) {

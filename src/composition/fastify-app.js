@@ -1,12 +1,12 @@
 /*
  * Fastify 应用装配根（3.0 重写，B1 横切契约）。
  * 只负责创建实例、注册全局插件与公共面；业务域路由由后续批次注册到这里。
- * 生产入口仍是旧 HTTP（server.js → src/app.js），B1 不切换。
+ * 默认入口是 server.js → src/entry/fastify-entry.js（B6a 起）。
  *
  * 装配顺序（语义冻结）：cookie → requestId → security → access-log 上下文
  * → csrf → auth guard → body/query 准入 → rate limit → 错误处理器/404/405
  * → JSON parser → query 语义(preValidation) → 根与 /deck surface。
- * 默认不产生 DB/文件副作用：auth 服务在第一次需要时才懒加载 src/auth.js。
+ * 默认不产生 DB/文件副作用：auth 服务由 3.0 组合根（db 注入）构造。
  * 领域服务构建在 runtime-services.js，B5b runtime 由 b5b-services.js 组装。
  */
 import path from 'node:path';
@@ -18,7 +18,7 @@ import { registerRequestId, genReqId } from '../http/fastify/request-id.js';
 import { registerSecurityHeaders } from '../http/fastify/security.js';
 import { registerAccessLog } from '../http/fastify/access-log.js';
 import { registerCsrf } from '../http/fastify/csrf.js';
-import { registerAuthGuard, loadDefaultAuthService } from '../http/fastify/auth.js';
+import { registerAuthGuard, AuthServiceMissingError } from '../http/fastify/auth.js';
 import { registerRequestGuards } from '../http/fastify/request-guards.js';
 import { registerRateLimit } from '../http/fastify/rate-limit.js';
 import {
@@ -54,7 +54,10 @@ const AJV_CUSTOM_OPTIONS = {
 
 function createAuthServiceProvider(authService) {
   if (authService) return async () => authService;
-  return () => loadDefaultAuthService();
+  // 未注入说明装配缺陷：fail closed，禁止回退旧 auth/旧 DB。
+  return async () => {
+    throw new AuthServiceMissingError();
+  };
 }
 
 function createAuditSink(auditSink, services) {
@@ -75,7 +78,7 @@ function createAuditSink(auditSink, services) {
 /**
  * @param {object} [options]
  * @param {string} [options.staticRoot] 静态根目录（测试注入临时夹具，默认仓库 public/）
- * @param {object} [options.authService] 注入 auth 服务（测试用；默认懒加载 src/auth.js）
+ * @param {object} [options.authService] 注入 auth 服务（测试用；默认由 db 组合根构造）
  * @param {(token: string, request: object) => Promise<object|null>} [options.resolveSession] B0 兼容的会话查询
  * @param {string} [options.sessionCookieName] 会话 Cookie 名（默认取 auth 服务 SESSION_COOKIE）
  * @param {string} [options.cookieDomain] Set-Cookie Domain（默认取 infra/config 的 COOKIE_DOMAIN）
@@ -178,7 +181,7 @@ function registerServiceLifecycle(app, services) {
 function prepareServiceOptions(transportOptions, { authService, staticRoot }) {
   const { serviceOptions, fastifyOptions } = splitAppOptions(transportOptions);
   // authService 既用于横切 guard/路由，也必须回传给 B3a/B3b 服务装配；
-  // 否则 createB3aServices 会懒加载默认 src/auth.js，覆盖注入的 stub。
+  // 否则 createB3aServices 会自行构造默认 auth，覆盖注入的 stub。
   serviceOptions.authService = authService;
   // B4 采集器产物默认根与静态根一致（public/agent）；测试可注入独立根。
   serviceOptions.staticRoot = staticRoot;

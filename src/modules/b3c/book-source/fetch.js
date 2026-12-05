@@ -8,8 +8,9 @@
  * - 每跳 fetch 恒 { method:'GET', redirect:'manual', headers:{'user-agent': ua} }，无请求体；
  * - 跳转前 response.body.cancel()；缺/无效 Location → redirect_error；超限 → redirects。
  *
- * 接线：assertSafeUrl 仍直接 import src/tvbox.js（modules→modules）；safeHost、
- * detectBookSourceChallenge 与 timing 活引用（deps.getTiming()）由根门面注入。
+ * 接线：assertSafeUrl 由 3.0 组合根 src/composition/b3c-services.js 注入
+ * （createSafeUrl 来自 src/modules/b3c/safe-url.js）；safeHost、detectBookSourceChallenge
+ * 与 timing 活引用（deps.getTiming()）由同域 service 注入。
  */
 import {
   abortOutcome,

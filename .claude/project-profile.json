@@ -33,8 +33,17 @@
     "smoke": "curl -fsS http://127.0.0.1:${PORT:-8787}/health"
   },
   "riskPaths": [
-    "(^|/)src/(db|auth|mcp|routes)",
     "^server\\.js$",
+    "^src/entry/",
+    "^src/composition/",
+    "^src/http/fastify/",
+    "^src/platform/",
+    "^src/modules/b6a/",
+    "^src/modules/auth/",
+    "^src/modules/b5a/gateway/",
+    "^src/modules/b5b/mcp/gateway/",
+    "^src/infra/",
+    "^src/modules/tvbox/core/",
     "(^|/)(nginx|deploy|billing|payment)"
   ],
   "autoUpgrade": {

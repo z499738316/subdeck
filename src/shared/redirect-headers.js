@@ -1,5 +1,5 @@
 // 手动跟随 HTTP 重定向时的跨源判定、请求头剥离与方法改写（纯函数，无 IO）。
-// MCP 上游（src/mcp-upstream.js）与远程文本拉取（src/tvbox.js fetchRemoteText、
+// MCP 上游（src/modules/b5b/mcp/upstream/）与远程文本拉取（src/modules/tvbox/core/fetch.js、
 // src/modules/ai-tools/io.js）共用同一口径，避免凭据在跨源跳转时泄露给第三方。
 
 /** 只跟随这 5 个状态码；300/304/305/306 等不跟随。 */

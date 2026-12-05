@@ -8,7 +8,7 @@ import {
   normalizeTvboxMultiRepoUrls,
   parseTvboxJson,
   resolveRelativeTvboxUrls,
-} from '../../../../tvbox.js';
+} from '../../../tvbox/core/index.js';
 
 function applyMultiRepo(state, parsed, { errors, warnings }) {
   /*

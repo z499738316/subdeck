@@ -200,17 +200,18 @@ test('B5b-AC-08：B5b 组合根/路由/契约递归 import 图 0 命中旧模块
     assert.ok(graph.files.includes(allowed), `缺少允许的纯模块：${allowed}`);
   }
 
-  // 已知例外（显式登记，不参与静态 import 命中）：
-  // src/modules/ai-tools/data.js 用 createRequire + require('./legacy-data.js') 做
-  // 旧测试的懒加载兜底；3.0 组合根注入 ctx.data 不会走该分支。这里只单独断言
-  // 该 require 文案仅存在于 data.js，禁止清单仍要求 0 静态命中。
+  // B7：旧懒加载兜底已删除——src 内不得再出现 require('./legacy-data.js')、
+  // legacy-data.js 或 default-data.js；data seam 未注入时 fail-closed。
   const legacyRequire = "require('./legacy-data.js')";
-  const requireFiles = listSourceFiles(path.join(ROOT, 'src'))
-    .filter((file) => fs.readFileSync(path.join(ROOT, file), 'utf8').includes(legacyRequire))
-    .sort();
-  assert.deepEqual(requireFiles, ['src/modules/ai-tools/data.js']);
-  assert.ok(graph.files.includes('src/modules/ai-tools/data.js'));
-  assert.equal(graph.files.includes('src/modules/ai-tools/legacy-data.js'), false);
+  const requireFiles = listSourceFiles(path.join(ROOT, 'src')).filter((file) =>
+    fs.readFileSync(path.join(ROOT, file), 'utf8').includes(legacyRequire),
+  );
+  assert.deepEqual(requireFiles, []);
+  assert.equal(fs.existsSync(path.join(ROOT, 'src/modules/ai-tools/legacy-data.js')), false);
+  assert.equal(fs.existsSync(path.join(ROOT, 'src/modules/ai-tools/default-data.js')), false);
+  const dataSource = fs.readFileSync(path.join(ROOT, 'src/modules/ai-tools/data.js'), 'utf8');
+  assert.doesNotMatch(dataSource, /createRequire|legacy-data|default-data/);
+  assert.match(dataSource, /数据未注入/);
 });
 
 async function assertTokenIsolation(appA, appB, baseA, baseB) {

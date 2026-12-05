@@ -2,7 +2,7 @@
  * 资源版本恢复域（S4-14 自 src/versions.js 原样移出）。
  * CAS、no_change、事务、错误映射和提交后清理顺序不变；共享 helper 由根门面窄接线注入。
  */
-import { HttpError } from '../../../../errors.js';
+import { HttpError } from '../../../../infra/errors.js';
 import {
   aiBillingUnitCompatible,
   aiDefaultBillingUnit,

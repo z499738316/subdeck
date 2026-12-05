@@ -8,7 +8,7 @@ import {
   parseTvboxJson,
   parseTvboxSpecContent,
   validateTvboxConfig,
-} from '../../../tvbox.js';
+} from '../../tvbox/core/index.js';
 import { findResourceById } from '../repository.js';
 
 const MASK = '?****';

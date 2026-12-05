@@ -3,7 +3,7 @@
  * aggregateSubscriptionNames / isSubscriptionEnabled / ensureAggregateCollection /
  * aggregateCollectionName。旧 wrapper（./collection.js）注入旧 db/substore 实现。
  */
-import { HttpError } from '../../../../errors.js';
+import { HttpError } from '../../../../infra/errors.js';
 
 /** 全停用错误来源标记：公开快照兜底按来源区分，不只看 503 状态码。 */
 export const ALL_MEMBERS_DISABLED_CODE = 'aggregate_members_all_disabled';

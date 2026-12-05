@@ -6,9 +6,9 @@
  * 9e12 保留段 ID 唯一化。Sub-Deck 只负责 JSON 结构校验、去重和 ID 唯一化，
  * 不执行规则本身。
  */
-import { HttpError } from '../../../errors.js';
+import { HttpError } from '../../../infra/errors.js';
 import { isPlainObject } from '../../../shared/object.js';
-import { parseJsonDocument } from '../../../tvbox.js';
+import { parseJsonDocument } from '../../tvbox/core/index.js';
 
 export const LEGADO_RULE_TYPE_REPLACE = 'replace';
 export const LEGADO_RULE_TYPE_TOC = 'toc';

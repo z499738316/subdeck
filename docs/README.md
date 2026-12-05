@@ -41,7 +41,7 @@ supersedes: []
 | `docs/ai-assistant-mcp.md` | AI 助手与 MCP | 现状、调用链与边界 |
 | `docs/ai-model-types.md` | AI 模型类型 | 8 类模型、端点矩阵、计费与预算口径 |
 | `docs/test-data-fixture.md` | 测试夹具 | `.testdata/` 脱敏夹具的生成与校验 |
-| `docs/tech-debt.md` | tech-debt（技术债） | 大文件/长函数/legacy 根模块/导入环清单与拆分顺序；前端 a11y 存量登记（§8） |
+| `docs/tech-debt.md` | tech-debt（技术债） | 大文件/长函数/导入环清单与拆分顺序；B7 已删除的根门面/旧 HTTP 仅作历史追溯；前端 a11y 存量登记（§8） |
 | `.claude/agents/context/role-cards.md` | 角色门槛速查 | 助理 + 5 角色的 DoR/DoD 速查；细则以各 playbook/context 为准 |
 
 ## 草稿（draft，只作讨论）
@@ -66,6 +66,7 @@ supersedes: []
 - `docs/reports/rewrite-3.0/b5a-report.md`
 - `docs/reports/rewrite-3.0/b5b-report.md`
 - `docs/reports/rewrite-3.0/b6a-report.md`
+- `docs/reports/rewrite-3.0/b7-report.md`
 
 ## 归档文档（archived，禁止作为当前规范）
 
@@ -84,7 +85,7 @@ supersedes: []
 2. 文档头部必须带 `status`、`owner`、`updated`、`canonical_for`；`current` 必须至少一个主题。
 3. 当前文档不得链接 `docs/archive/**`；历史内容只归档、不删除。
 4. 版本号只从 `package.json` 读取；测试文件数量由脚本统计，不写死。
-5. 代码地图区分“目标/迁移中”，不把目标结构当成当前事实；legacy 根模块以实际文件为准。
+5. 代码地图只描述当前 3.0 结构；已删除的旧路径/旧门面只在 `docs/reports/**` 与历史归档中追溯。
 6. 变更后运行 `npm run docs:check`；链接、行数、过期路径/版本、疑似密钥由脚本校验。
 
 ## 维护

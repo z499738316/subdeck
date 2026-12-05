@@ -5,7 +5,7 @@
  * 门面与 normalize/ 私有目录，由 src/aggregates.js 以冻结 deps 注入（S4-7 先例）。
  * 本目录只允许 src/aggregates.js 引用。
  */
-import { isLegadoRuleType, normalizeRuleType } from '../../../../legado-rules.js';
+import { isLegadoRuleType, normalizeRuleType } from '../../../legado/rules/index.js';
 import { budgetHasConfig, normalizeAiBudget } from '../../../../shared/ai/budget-config.js';
 import {
   legacyAiConfigKeys,

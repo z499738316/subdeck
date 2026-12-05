@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { HttpError } from '../../../errors.js';
+import { HttpError } from '../../../infra/errors.js';
 import { normalizeTvboxSpec } from './shared-deps.js';
 
 /*

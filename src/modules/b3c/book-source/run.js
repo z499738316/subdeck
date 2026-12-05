@@ -4,7 +4,7 @@ import { newCheckRunId } from '../ids.js';
 import { bookSourceRunView } from '../check-run-view.js';
 import { buildBookSourceUniverse } from './universe.js';
 import { findResourceRowById } from '../repository.js';
-import { LEGADO_BOOK_SOURCE_KIND } from '../../../legado.js';
+import { LEGADO_BOOK_SOURCE_KIND } from '../../legado/core/index.js';
 import {
   BOOK_SOURCE_CHECK_MAX_REQUESTS,
   BOOK_SOURCE_CHECK_MAX_SOURCES,

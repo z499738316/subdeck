@@ -29,8 +29,8 @@ test('usage 文档覆盖 VM 变量、指标、查询、保留、估算、备份�
     '长期指标',
     'subdeck_host_cpu_percent',
     'subdeck_service_up',
-    '/api/hosts/:id/metrics',
-    '/api/monitors/:id/metrics',
+    '/api/v1/hosts/:id/metrics',
+    '/api/v1/monitors/:id/metrics',
     '10 秒',
     '2000',
     '233M',
@@ -77,6 +77,6 @@ test('无 schema/迁移改动：vm-metrics 不建表、不写 SQLite', () => {
     const source = fs.readFileSync(path.join(dir, name), 'utf8');
     assert.doesNotMatch(source, /CREATE TABLE|ALTER TABLE|INSERT INTO|UPDATE\s+\w+\s+SET/i, name);
   }
-  const schema = read('src/db/schema-runtime.js');
+  const schema = read('src/platform/migrations/sql/001_baseline_3_0.sql');
   assert.doesNotMatch(schema, /vm_metrics|metric_samples|victoria/i, '不得新增指标表');
 });

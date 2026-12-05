@@ -12,7 +12,7 @@
 import { aiEndpointSemantic, aiEndpointsOf } from '../../../shared/ai/protocol/index.js';
 import { aiEndpointsForModelType } from '../../../shared/ai/models.js';
 import { resolveAggregateTargets, resolveTargetRow } from '../../../shared/ai/aggregate-targets.js';
-import { HttpError } from '../../../errors.js';
+import { HttpError } from '../../../infra/errors.js';
 import { getCooldownUntil, nextRandom } from '../state.js';
 
 const LEGACY_STATE = {

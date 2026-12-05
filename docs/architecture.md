@@ -14,23 +14,23 @@ supersedes: []
 
 Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vite 构建的静态前端、公开资源/聚合端点、内置 MCP 与 AI 聚合；SQLite 持久化，无外部数据库或消息队列；运行时依赖白名单 `fastify` + `@fastify/cookie`（3.0-B0 起）。单 Docker 镜像、单容器，适合个人/小团队。
 
-3.0-B6a 起默认入口是 Fastify：`server.js` → `src/entry/fastify-entry.js`（`initDb` → `buildApp` → listen → 后台任务）；管理 API 为 `/api/v1` 与 `/deck/api/v1`，旧 `/api` 管理路径 404。旧 HTTP（`src/composition/app.js` → `src/http/server.js`）只在 `SUB_DECK_LEGACY_HTTP=1` 时动态加载，且遇 3.0 库 fail-fast；B7 删除。
+默认入口是 Fastify：`server.js` → `src/entry/fastify-entry.js`（`initDb` → `buildApp` → listen → 后台任务）；管理 API 为 `/api/v1` 与 `/deck/api/v1`，旧 `/api` 管理路径 404。B7 起旧 HTTP/旧装配/旧门面已删除，无回退开关；未迁移的 2.10.2 库由 `initDb` fail-fast（`DATABASE_NOT_EMPTY_UNMIGRATED`）。
 
 ### 1.1 3.0 横切与数据基线（B1/B2；B6a 起接入默认入口）
 
 - Fastify 入口已装配 B1 横切：requestId（`x-request-id` 与 `error.requestId`）、统一错误体 `{error:{code,message,fieldErrors,requestId,details?}}`、认证/Cookie/登录限流、CSRF Origin 校验、访问日志/499/hijack、安全头、404/405+`Allow`、body/query 语义与限流骨架。B6a 起 `server.js` 默认加载该入口，不再经过旧 HTTP 层；此前 B1/B2 的骨架与测试状态到此结束。
-- 3.0 数据入口是 `src/platform/db.js` 的 `initDb()`：默认入口启动时显式调用；只在显式调用/CLI 时建库、校验 `secret.key` 并应用 baseline；`docs/schema-3.0.md` 是 3.0 schema 唯一契约；2.10.2→3.0 用 `scripts/migrate-2.10.2-to-3.0.mjs`，备份/恢复用 `scripts/db-backup.mjs`/`scripts/db-restore.mjs`。旧 HTTP/旧 DB 不再承担默认读写；旧入口仅配合 2.10.2 数据回退，B7 删除。
+- 3.0 数据入口是 `src/platform/db.js` 的 `initDb()`：默认入口启动时显式调用；只在显式调用/CLI 时建库、校验 `secret.key` 并应用 baseline；`docs/schema-3.0.md` 是 3.0 schema 唯一契约；2.10.2→3.0 用 `scripts/migrate-2.10.2-to-3.0.mjs`，备份/恢复用 `scripts/db-backup.mjs`/`scripts/db-restore.mjs`。旧 HTTP/旧 DB 已随 B7 删除，不再承担默认读写；2.10.2 数据必须先迁移，未迁移库由默认入口 fail-fast。
 - B1 的 requestId 与 B2 `access_logs.request_id`/`audit_logs.request_id` 同名；`auth_sessions` 为预留空表，B6a 起默认入口仍用进程内会话，从旧入口切换后需重新登录。
 
 ## 2. 进程与端口
 
-- 入口 `server.js`：默认 `src/entry/fastify-entry.js`（`initDb` → `buildApp` → `listen` → `startFastifyServer`/`setupFastifyShutdown`）；旧入口 `src/entry/legacy-entry.js` 仅 `SUB_DECK_LEGACY_HTTP=1`。
+- 入口 `server.js`：唯一入口 `src/entry/fastify-entry.js`（`initDb` → `buildApp` → `listen` → `startFastifyServer`/`setupFastifyShutdown`）；无旧入口。
 - Docker 镜像的 PID 1 是监督脚本 `subdeck-vm-start`：默认启动内置 VictoriaMetrics（固定 `v1.157.0`，仅监听 `127.0.0.1:8428`，`-search.latencyOffset` 由 `VM_LATENCY_OFFSET` 控制，默认 `10s`、范围 1–300 秒、非法回退）与 `node --no-warnings server.js` 两个子进程；TERM/INT 转发给两者，Node 退出后终止 VM 并透传退出码。`VM_ENABLED=0` 时在 mkdir/日志前直接 exec 原命令（PID 1 为 Node）。本地 `npm start` / `npm run dev` 不启动 VM；容器仍只 `EXPOSE 8787`，不新增公开端点。
 - `HOST` 默认 `0.0.0.0`，`PORT` 默认 `8787`；`PROXY_SOCKET`（可选 Unix socket）仅供反向代理，TCP 端口仍用于直连与健康检查。
 - 请求体上限：普通 `8 MiB`，AI `32 MiB`；ASR 上传读取超时 60s。
-- 后台任务：节假日调度、资源/订阅/书源/TVBox 体检、主机采样保留（`startHostRetention`，每小时清理、只保留最近 24 小时，并清理已用/过期超过 1 小时的一次性安装短链接）、服务监控探测与心跳保留（`startMonitorScheduler` / `startMonitorRetention`，约 5 秒 tick，全局在途 ≤10，每项同一时刻最多 1 个周期；心跳保留 30 天）、通知与 AI 用量计数。3.0 默认入口的唯一注册点是 `src/modules/b6a/tasks.js`：`BACKGROUND_TASK_NAMES` 固定 14 项（13 个 `start*` 调度 + `readHolidayRemoteConfig`），覆盖服务监控 HTTP/TCP/Ping 探测与状态变化通知、B3c 体检、B5b MCP 与来源同步通知；入口创建任务集并在关闭时 `stopAll()`。`src/infra/background-tasks.js` 只属旧入口，B7 删除。
-- 启动/关闭由 B6a 入口编排：启动 `initDb` → 内嵌 Sub-Store（可降级，得到 `substoreBaseUrl`）→ `buildApp({db,dataDir,keyPath,substoreBaseUrl,accessLogSink,b4ReportEnqueue,notificationDelivery,failWithoutDb:true})` → `ensureAdminPassword` → `PROXY_SOCKET` → `listen` → 后台任务；关闭 `stopAll()` → `app.close()`（含 MCP SSE/services dispose）→ 停内嵌 Sub-Store → 通知/访问日志 flush 与 `flushVmMetrics` → 关代理 socket 并清理文件 → 关库 → `exit(0)`，5 秒兜底。任一步失败必须早于监听且不留半启动进程；VM 收尾最多尝试一次，不延长 5 秒关闭窗口。
-- 健康检查 `GET /health` 返回 `{"status":"ok","version":"<package.json version>"}`；版本只在 `src/infra/config.js` 从 `package.json` 读取。
+- 后台任务：节假日调度、资源/订阅/书源/TVBox 体检、主机采样保留（`startHostRetention`，每小时清理、只保留最近 24 小时，并清理已用/过期超过 1 小时的一次性安装短链接）、服务监控探测与心跳保留（`startMonitorScheduler` / `startMonitorRetention`，约 5 秒 tick，全局在途 ≤10，每项同一时刻最多 1 个周期；心跳保留 30 天）、通知与 AI 用量计数。3.0 默认入口的唯一注册点是 `src/modules/b6a/tasks.js`：`BACKGROUND_TASK_NAMES` 固定 14 项（13 个 `start*` 调度 + `readHolidayRemoteConfig`），覆盖服务监控 HTTP/TCP/Ping 探测与状态变化通知、B3c 体检、B5b MCP 与来源同步通知；入口创建任务集并在关闭时 `stopAll()`；任务注册唯一来源就是该文件。
+- 启动/关闭由 B6a 入口编排：启动 `initDb` → 内嵌 Sub-Store（可降级，得到 `substoreBaseUrl`）→ `buildApp({db,dataDir,keyPath,substoreBaseUrl,accessLogSink,b4ReportEnqueue,notificationDelivery,failWithoutDb:true})` → `ensureAdminPassword` → `TRUST_PROXY` 主机名解析（30s 刷新）→ `PROXY_SOCKET` → `listen` → 后台任务；关闭 `stopAll()` → `app.close()`（含 MCP SSE/services dispose）→ 停内嵌 Sub-Store → **await** 通知 flush 与 `flushVmMetrics`（各自在剩余预算内，单次通知 flush 上限 500ms）→ 关代理 socket 并 unlink → 关库 → `exit(0)`，总预算 5 秒。启动失败（DB/装配/代理 socket/listen）与 5 秒兜底共用同一清理链：停任务/子进程（兜底 SIGKILL）、删 socket、关库；不留半启动进程。
+- 健康检查 `GET /health` 返回 `{"status":"ok","version":"<package.json version>"}`；版本只在 `src/infra/config.js` 从 `package.json` 读取。非 GET/HEAD（含 TRACE/PROPFIND 与非法 query/body）在 body/query 预检前统一 `405` + `Allow: GET, HEAD` + `no-store` + `text/plain`。
 
 ## 3. 目录与数据
 
@@ -62,50 +62,27 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 ## 5. 仓库地图
 
 ```text
-server.js                 进程入口
-src/entry/                默认 Fastify 入口（fastify-entry）与旧入口动态加载（legacy-entry）
-src/app.js                应用装配门面（S6-6b-3 起只做 re-export）
-src/composition/          路由/handler 装配实现（S6-6b-3；owner=src/app.js；COMPOSITION_ROOTS 登记 app.js）
-src/http/                 路由表、handler、中间件、静态文件、公开响应
-  routes/                 按领域拆分的绝对路由表
-  middleware/             访问 token、错误处理
-src/infra/                配置、路径、客户端 IP、加密（secret.key/AES-GCM）、错误类型（HttpError）、生命周期、后台任务、日志、代理 socket、关闭、内置订阅转换引擎子进程
-src/modules/              领域模块：resources/aggregates/mcp/ai-gateway/ai-tools/ai-assistant/proxy/rule-formats/slug/b6a/...
-  b6a/                    3.0 默认入口编排：后台任务（tasks）、通知、生命周期、公开订阅、访问日志
-  mcp/upstream/          上游 HTTP/SSE/WS/stdio 与工具检查 + 限额常量/冻结 deps 工厂绑定（S4-20；S6-6b-3 增补 constants.js/bind.js；owner=src/mcp-upstream.js）
-  mcp/gateway/           MCP 路由/鉴权/限流/审计/SSE（owner=src/mcp-gateway.js）
-  mcp/token-store/       Token 归一化/哈希存储/轮换/鉴权（owner=src/mcp-tokens.js）
-  tvbox/core/            TVBox 解析/校验/远程拉取/构建编排（S6-6b-2；owner=src/tvbox.js；shared-deps.js 承接 config/normalize/merge owner）
-  book-source-checks/core/  书源体检常量/分析/全集/健康查询/域接线（S6-6b-2；owner=src/book-source-checks.js；shared-deps.js 承接 7 个既有目录 owner）
-  versions/core/         版本列表/diff/恢复装配（S6-6b-2；父条目 src/modules/versions/ 覆盖，owner=src/versions.js）
-  mcp/core/              MCP 配置解析/行查询/序列化/工具缓存/资源与聚合 CRUD/工具开关（S6-3 8 文件；S6-6b-2 增补 wiring/shared-deps/index；owner=src/mcp.js）
-  mcp-server/service.js  MCP 归一化/导出域纯转发桥（S6-6b-2；p5 跨模块唯一入口；owner 指向 normalize/export 两私有目录）
-  audit-detail/core/     审计白名单常量/清洗与掩码/结构构建/预算压缩/字段推送/工厂装配（S6-4 3 文件 + S6-6b-2 detail-builder/push/audits；owner=src/audit-detail.js）
-  subscription-checks/probe/  远程探测、SSRF 重定向与错误/userinfo 解析（owner=subscription-checks/core/shared-deps.js，S6-6b-2 起）
-  subscription-checks/run/    单条/批次运行、共享运行状态、自动调度与清理（owner=subscription-checks/core/shared-deps.js，S6-6b-2 起）
-  subscription-checks/core/  体检 DB 行读写/看板概览与详情 + 常量/标签/阈值/条目组装/域接线（S6-4 + S6-6b-2；owner=src/subscription-checks.js）
-  book-source-checks/    书源体检 7 个私有目录：fetch/run（探测内核、批次执行）+ overview/export/detail/maintenance/auto（owner=book-source-checks/core/shared-deps.js，S6-6b-2 起）
-  tvbox-checks/core/     TVBox 体检常量/标签/timing 单例/行映射/频道查询/看板/详情/域接线（S6-6b-2；owner=src/tvbox-checks.js；fetch/run owner 归 core/shared-deps.js）
-  tvbox-aggregates/core/ TVBox 聚合规格解析/缓存/多仓与单仓构建/预览（S6-6b-2；owner=src/tvbox-aggregates.js）
-  tvbox-aggregates/index/ 多仓索引构建 3 文件（S4-7 原 modules/tvbox/index/，S6-6b-2 整目录迁入；owner=tvbox-aggregates/core/shared-deps.js）
-  versions/              版本历史 5 个私有域：payload/redact/summary/record/retention + 私有 shared.js（共享常量/日志/错误/序列化）（owner=src/versions.js）
-  monitor-hosts/         主机 CRUD/token（`hk_`）/安装命令/一次性短链接/`.sh` 与离线包生成/公开上报/采集器产物/采样保留（owner 即本目录；无 legacy 根门面）
-  monitor-services/      服务监控 CRUD/目标守卫/HTTP/TCP/Ping 探测/调度/心跳/通知/公开状态页（owner 即本目录；无 legacy 根门面）
-  vm-metrics/            VictoriaMetrics 配置（loopback-only + 延迟窗口）/文本格式/有界写入队列/固定 PromQL 查询/10s 缓存/两个管理员查询 handler（2.10.0；2.10.1 增 `latencyOffsetSeconds`；零 npm 依赖）
-  holidays/core/         节假日常量/远程配置/刷新编排/缓存版本/清缓存/调度/测试钩子（S6-6b-3；owner=src/holiday-fetch.js；shared-deps.js 承接 parse/fetch/window owner）
-  profile/core/          整包配置默认值/{{BASE}} 回调替换/版本快照摘要（S6-6b-3；owner=src/profile.js）
-  legado/core/           书源 stringify/merge（mergeBookSources 分段）与 parse 桥（S6-6b-3；owner=src/legado.js；shared-deps.js 承接 parse owner）
-  legado/rules/          规则解析/归一化/ID 唯一化 + merge/stringify（S4-24；S6-6b-3 增补 merge.js；owner=src/legado-rules.js）
-  {mcp-server,resources,aggregates,logs,substore,settings,notifications}/core/  根门面化实现域（S6-6b-1；owner=对应根门面；core/shared-deps.js 承接同域既有私有目录的 owner 与桥接，只做 import/re-export）
-src/shared/               跨模块共享的纯函数/类型
-src/*.js                  29 个 legacy 根模块（S6-6b-3 起全部为 ≤100 行纯 re-export 门面）；新代码优先进 modules
+server.js                 进程入口（只动态加载 src/entry/fastify-entry.js）
+src/entry/                Fastify 入口编排：initDb/buildApp/TRUST_PROXY/内嵌引擎/PROXY_SOCKET/listen/关闭
+src/composition/         fastify-app.js 装配根 + runtime-services + b3a/b3b/b3c/b4/b5a/b5b services
+src/http/fastify/        Fastify 横切与路由：auth/csrf/request-guards/rate-limit/errors/static/health
+  contracts/             /api/v1 路由契约（157 操作）与 OpenAPI schema
+  routes/                按领域拆分的路由插件（b3c/b4/b5a/b5b/资源/聚合/订阅/通知/日志/设置）
+src/platform/            3.0 数据基线：db.js(initDb)、migrations、migrator、backup/restore、crypto
+src/infra/               配置、客户端 IP/TRUST_PROXY、日志、代理 socket、内嵌 Sub-Store、banners
+src/modules/             领域模块
+  b3b/ b3c/ b4/ b5a/ b5b/ b6a/  3.0 业务域（资源/聚合/订阅/设置/日志/体检/监控/AI/MCP/公开订阅）
+  auth/ holidays/ logs/ notifications/ settings/ tvbox/ legado/ profile/ proxy/ rule-formats/ slug/
+  ai-gateway/ ai-tools/ ai-assistant/   保留的 AI 核心（3.0 组合根注入依赖）
+  mcp/ mcp-server/       保留的 MCP 核心（上游传输/内置协议；Token 存储归 b5b）
+  monitor-hosts/ monitor-services/ vm-metrics/  监控宿主/服务探测与 VictoriaMetrics
+src/shared/               跨模块共享纯函数（net-guard/redirect-headers/conditional-request 等）
 web/src/                  React 19 + Vite + TypeScript + Tailwind v4
-  app/                    应用壳：浮动玻璃菜单卡、顶栏品牌/面包屑、会话 pill 标签、移动顶栏/底栏、页脚
-  pages/ components/ lib/ hooks/ styles/
+  app/ pages/ components/ lib/ hooks/ styles/
 test/                     node:test 后端测试（文件数由脚本发现）
 web/src/**/*.test.*       Vitest/RTL 前端测试
 e2e/                      Playwright（真实 Chromium、临时 DATA_DIR）
-scripts/                  构建/门禁/格式/文档/迁移脚本
+scripts/                  构建/门禁/格式/文档/迁移/契约脚本
 docs/                     长期文档；索引 docs/README.md；历史 docs/archive/
 DESIGN.md                 视觉契约（值以 web/src/styles/tokens.css 为准）
 ```

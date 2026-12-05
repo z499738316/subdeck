@@ -2,7 +2,7 @@
  * 整包配置的 proxy-providers 与 rule-providers：跳过停用/不可用成员并记录 warnings/skipped，
  * 生成去重后的 provider 名称与客户端落盘路径；URL 中的 token 按 maskTokens 掩码。
  */
-import { normalizeRuleType, RULE_TYPE_PROXY } from '../../../legado-rules.js';
+import { normalizeRuleType, RULE_TYPE_PROXY } from '../../legado/rules/index.js';
 import { normalizeInterval } from '../interval.js';
 import {
   aggregateProviderKey,

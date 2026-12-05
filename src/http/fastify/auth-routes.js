@@ -1,6 +1,6 @@
 /*
  * /api/v1/auth 路由（B1-AC-03）：
- * - 只复用 src/auth.js 门面导出的 core 服务（懒加载，导入无 DB 副作用）；
+ * - 只使用 3.0 组合根注入的 auth 服务（不触碰旧 DB）；
  * - 根路径与 /deck 由 surface 同一插件双挂载；全部 auth:false 公开但受 CSRF 保护；
  * - Cookie 名/有效期取 auth 服务常量；401/429 不设 Cookie；logout 幂等 204；
  * - 审计通过可注入 auditSink(event)，默认 no-op，不写密码/token/body。

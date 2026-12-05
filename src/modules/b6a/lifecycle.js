@@ -1,14 +1,50 @@
 /*
  * B6a Fastify 默认入口生命周期：
- * 启动顺序 initDb → buildApp → startup 依赖 → 内嵌 Sub-Store → PROXY_SOCKET → listen → 后台任务；
- * 关闭顺序 停任务 → 关 SSE（app.close）→ 关代理 socket → 停内嵌引擎 → flush 日志 → 关库 → exit(0)。
- * 任一步失败不得留下半启动进程；5 秒兜底。
+ * 启动顺序 initDb → 内嵌 Sub-Store → buildApp → ensureAdminPassword/TRUST_PROXY
+ *          → PROXY_SOCKET → listen → 后台任务；
+ * 关闭顺序 停任务 → 关 SSE（app.close）→ 停内嵌引擎 → flush 通知/VM → 关代理 socket
+ *          → 关库 → exit(0)；总预算 5 秒，超时走强制清理（SIGKILL 子进程 + unlink socket）。
+ * 启动失败/强制关闭与正常关闭共用同一清理链（B7-L1/L2），不得留下孤儿进程或 socket 文件。
+ * 内嵌启动前注册早停钩子：启动等待期间收到 SIGINT/SIGTERM 也走同一清理链并 exit(0)。
  */
 import fs from 'node:fs';
+import { refreshTrustProxyHosts, TRUST_PROXY_HOST_REFRESH_MS } from '../../infra/client-ip.js';
 import { startProxySocket } from '../../infra/proxy-socket.js';
-import { stopEmbeddedSubStore } from '../../infra/substore-embedded.js';
+import { stopEmbeddedSubStore, forceStopEmbeddedSubStore } from '../../infra/substore-embedded.js';
 import { logBanner, logShutdownBanner, writeStartupLine } from '../../infra/banners.js';
+import { moduleLogger, errText } from '../../infra/logger.js';
 import { flushVmMetricsOnShutdown } from '../vm-metrics/service.js';
+
+const LOG_MODULE = 'b6a-lifecycle';
+export const SHUTDOWN_FORCE_MS = 5000;
+const NOTIFY_FLUSH_MS = 500;
+
+/** 解析 TRUST_PROXY 中的主机名并每 30 秒刷新；失败只记录，不中断启动。 */
+export async function setupTrustProxyHosts(
+  logger,
+  { refresh = refreshTrustProxyHosts, intervalMs = TRUST_PROXY_HOST_REFRESH_MS } = {},
+) {
+  const log = moduleLogger(LOG_MODULE, logger);
+  let lastUnresolved = null;
+  const report = ({ hosts, unresolved }) => {
+    const key = unresolved.join(',');
+    if (key === lastUnresolved) return;
+    lastUnresolved = key;
+    if (unresolved.length) {
+      log.warn(`TRUST_PROXY 主机名解析失败，暂不信任其地址：${unresolved.join(', ')}`);
+    } else if (hosts.length) {
+      log.info(`TRUST_PROXY 主机名已解析：${hosts.join(', ')}`);
+    }
+  };
+  const refreshHosts = () =>
+    refresh()
+      .then(report)
+      .catch((err) => log.error('刷新 TRUST_PROXY 主机名失败', { error: errText(err) }));
+  await refreshHosts();
+  const timer = setInterval(refreshHosts, intervalMs);
+  timer.unref?.();
+  return timer;
+}
 
 export async function startFastifyServer({
   app,
@@ -18,17 +54,20 @@ export async function startFastifyServer({
   tasks,
   embeddedUrl = '',
   logger,
+  onProxySocketServer,
 }) {
   const services = app.services;
   if (!services?.authService) throw new Error('3.0 服务未装配：authService 缺失');
   await services.authService.ensureAdminPassword(writeStartupLine);
+  await setupTrustProxyHosts(logger);
   let proxySocketServer = null;
   if (proxySocket) {
-    proxySocketServer = startProxySocket(
+    proxySocketServer = await startProxySocket(
       proxySocket,
       (request, response) => app.server.emit('request', request, response),
       logger,
     );
+    onProxySocketServer?.(proxySocketServer);
   }
   await app.listen({ port, host });
   tasks.startResourceSync();
@@ -49,61 +88,155 @@ export async function startFastifyServer({
   return { proxySocketServer, embeddedUrl };
 }
 
-function finishShutdown(ctx) {
-  const { proxySocketServer, proxySocket, db, notifier, force } = ctx;
+function safeUnlinkSocket(proxySocket) {
+  if (!proxySocket || process.platform === 'win32') return;
   try {
-    notifier?.flush?.(500);
+    fs.unlinkSync(proxySocket);
   } catch {
-    /* 通知收尾失败不改变退出语义 */
+    /* ignore */
   }
-  try {
-    flushVmMetricsOnShutdown();
-  } catch {
-    /* VM 收尾失败不改变退出语义 */
-  }
+}
+
+function closeProxySocket(proxySocketServer, proxySocket) {
   try {
     proxySocketServer?.close();
   } catch {
     /* ignore */
   }
-  if (proxySocket && process.platform !== 'win32') {
-    try {
-      fs.unlinkSync(proxySocket);
-    } catch {
-      /* ignore */
-    }
-  }
+  safeUnlinkSocket(proxySocket);
+}
+
+function closeDb(db) {
   try {
-    db.close();
+    db?.close?.();
   } catch {
     /* ignore */
   }
-  clearTimeout(force);
-  process.exit(0);
 }
 
-function beginShutdown(ctx) {
-  logShutdownBanner();
+/**
+ * 在剩余预算内等待一个清理步骤；超时或抛错都不阻塞后续步骤，也不产生未处理 rejection。
+ * @returns {Promise<boolean>} true=完成，false=超时/失败
+ */
+async function settleWithin(factory, deadline, onError) {
+  const remaining = Math.max(0, deadline - Date.now());
+  if (remaining <= 0) return false;
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(false), remaining);
+    timer.unref?.();
+  });
+  const work = Promise.resolve()
+    .then(factory)
+    .then(
+      () => true,
+      (err) => {
+        onError?.(err);
+        return false;
+      },
+    );
   try {
-    ctx.tasks.stopAll();
-  } catch {
-    /* 停止任务失败不阻塞关闭 */
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
   }
-  const force = setTimeout(() => {
-    try {
-      ctx.db.close();
-    } catch {
-      /* ignore */
-    }
-    process.exit(0);
-  }, 5000);
-  force.unref();
-  const finish = () => finishShutdown({ ...ctx, force });
-  ctx.app
-    .close()
-    .catch(() => {})
-    .then(() => stopEmbeddedSubStore().catch(() => {}))
-    .finally(finish);
+}
+
+/** 5 秒兜底：同步尽力清理（SIGKILL 子进程、unlink socket、关库），不再等待异步完成。 */
+export function forceCleanupResources({
+  proxySocketServer,
+  proxySocket,
+  db,
+  tasks,
+  stopEmbedded = forceStopEmbeddedSubStore,
+}) {
+  try {
+    tasks?.stopAll?.();
+  } catch {
+    /* ignore */
+  }
+  closeProxySocket(proxySocketServer, proxySocket);
+  try {
+    stopEmbedded?.();
+  } catch {
+    /* ignore */
+  }
+  closeDb(db);
+}
+
+/**
+ * 统一清理链（正常关闭与启动失败共用）：
+ * stopAll → app.close → 停内嵌 → flush 通知 → flush VM → 关代理 socket/unlink → 关库。
+ * 总预算 budgetMs；每步最多等到 deadline，不抛错、不产生未处理 rejection。
+ */
+export async function cleanupResources(
+  {
+    app,
+    proxySocketServer,
+    proxySocket,
+    db,
+    tasks,
+    notifier,
+    logger,
+    stopEmbedded = stopEmbeddedSubStore,
+    flushVm = flushVmMetricsOnShutdown,
+  },
+  { budgetMs = SHUTDOWN_FORCE_MS } = {},
+) {
+  const log = moduleLogger(LOG_MODULE, logger);
+  const deadline = Date.now() + budgetMs;
+  try {
+    tasks?.stopAll?.();
+  } catch {
+    /* ignore */
+  }
+  await settleWithin(
+    () => app?.close?.(),
+    deadline,
+    (err) => log.error('关闭 SSE/服务失败', { error: errText(err) }),
+  );
+  await settleWithin(
+    () => stopEmbedded?.(),
+    deadline,
+    (err) => log.error('停止内嵌订阅引擎失败', { error: errText(err) }),
+  );
+  await settleWithin(
+    () => notifier?.flush?.(NOTIFY_FLUSH_MS),
+    deadline,
+    (err) => log.error('通知 flush 失败', { error: errText(err) }),
+  );
+  await settleWithin(
+    () => flushVm?.(),
+    deadline,
+    (err) => log.error('VM 指标 flush 失败', { error: errText(err) }),
+  );
+  closeProxySocket(proxySocketServer, proxySocket);
+  closeDb(db);
+}
+
+/** 关闭控制器：cleanupResources + 同一预算的 force 定时器，保证只 exit 一次。 */
+function createShutdownController(resolveCtx, { forceMs, exit }) {
+  let exited = false;
+  const finishExit = (code) => {
+    if (exited) return;
+    exited = true;
+    exit(code);
+  };
+  const run = () => {
+    logShutdownBanner();
+    const force = setTimeout(() => {
+      forceCleanupResources(resolveCtx());
+      finishExit(0);
+    }, forceMs);
+    force.unref?.();
+    cleanupResources(resolveCtx(), { budgetMs: forceMs })
+      .catch(() => {})
+      .finally(() => {
+        clearTimeout(force);
+        finishExit(0);
+      });
+  };
+  return { run, finishExit };
 }
 
 export function setupFastifyShutdown({
@@ -114,15 +247,58 @@ export function setupFastifyShutdown({
   tasks,
   notifier = null,
   logger,
+  stopEmbedded,
+  flushVm,
+  forceMs = SHUTDOWN_FORCE_MS,
+  exit = (code) => process.exit(code),
 }) {
-  const ctx = { app, proxySocketServer, proxySocket, db, tasks, notifier, logger };
+  const ctx = {
+    app,
+    proxySocketServer,
+    proxySocket,
+    db,
+    tasks,
+    notifier,
+    logger,
+    stopEmbedded,
+    flushVm,
+  };
+  const controller = createShutdownController(() => ctx, { forceMs, exit });
   let shuttingDown = false;
   const handleShutdown = () => {
     if (shuttingDown) return;
     shuttingDown = true;
-    beginShutdown(ctx);
+    controller.run();
   };
   process.on('SIGINT', handleShutdown);
   process.on('SIGTERM', handleShutdown);
   return handleShutdown;
+}
+
+/**
+ * 启动阶段早停钩子（B7-L1/M1）：内嵌 Sub-Store 启动前注册，启动等待期间收到
+ * SIGINT/SIGTERM 也走统一清理链并 exit(0)。正常进入 setupFastifyShutdown 前
+ * 调用 remove() 摘除；state 上写入 shuttingDown，入口在每个 await 后检查。
+ */
+export function setupEarlyShutdown(
+  state,
+  { budgetMs = SHUTDOWN_FORCE_MS, exit = (code) => process.exit(code) } = {},
+) {
+  const controller = createShutdownController(() => state, { forceMs: budgetMs, exit });
+  const handleShutdown = () => {
+    if (state.shuttingDown) return;
+    state.shuttingDown = true;
+    controller.run();
+  };
+  process.on('SIGINT', handleShutdown);
+  process.on('SIGTERM', handleShutdown);
+  return {
+    remove() {
+      process.off('SIGINT', handleShutdown);
+      process.off('SIGTERM', handleShutdown);
+    },
+    get shuttingDown() {
+      return Boolean(state.shuttingDown);
+    },
+  };
 }

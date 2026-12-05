@@ -125,7 +125,7 @@ if (!fixtureExists()) {
   const instance = await createFixtureInstance();
   try {
     await instance.login();
-    const res = await instance.request('/api/resources');
+    const res = await instance.request('/api/v1/resources');
     const rows = instance.queryReadOnly('SELECT COUNT(*) AS n FROM resources');
   } finally {
     await instance.dispose();

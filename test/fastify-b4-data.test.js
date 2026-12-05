@@ -24,7 +24,6 @@ import {
 } from './helpers/b4-app.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const BASE_COMMIT = '2870e990190bd39b2d7941c89ec0a8358cf96bae';
 // B6a 入口切换授权修改 server.js / src/app.js / src/platform（data-root 策略）/
 // web 页面 / public 构建产物 / package scripts；旧 HTTP 与旧 DB 仍冻结到 B7。
 const OLD_HTTP_PATHS = [
@@ -472,9 +471,15 @@ test('HOST_AGENT_ASSET_DIR：拒绝相对路径，绝对路径归一化后作为
   assert.deepEqual(defaultAgentAssetRoots({ env: { HOST_AGENT_ASSET_DIR: '  ' } }), []);
 });
 
-test('AC-10 边界：旧 HTTP/入口/web/paths/package 相对 base 零 diff；依赖白名单', () => {
-  const diff = run('git', ['diff', '--exit-code', BASE_COMMIT, '--', ...OLD_HTTP_PATHS]);
-  assert.equal(diff.status, 0, diff.stdout || diff.stderr);
+test('AC-10 边界：旧 HTTP/入口路径不存在；依赖白名单', () => {
+  // B7 只删除旧 HTTP/旧 DB；src/infra/{crypto,paths}、shared/agent-version 与
+  // src/platform/migrations 按 01 §5.1 保留，不在“必须不存在”清单内。
+  const removed = OLD_HTTP_PATHS.filter(
+    (rel) => rel.startsWith('src/http/') || rel === 'src/db' || rel === 'src/db.js',
+  );
+  for (const rel of removed) {
+    assert.equal(fs.existsSync(path.join(ROOT, rel)), false, `${rel} 必须不存在`);
+  }
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['@fastify/cookie', 'fastify']);
   const listed = run('npm', ['ls', '--omit=dev', '--depth=0', '--json']);

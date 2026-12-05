@@ -7,10 +7,11 @@ import {
   RULE_TYPE_PROXY,
   isLegadoRuleType,
   legadoRuleLabel,
-  mergeLegadoRules,
   normalizeRuleType,
-} from '../../../../legado-rules.js';
-import { HttpError } from '../../../../errors.js';
+} from '../../../legado/rules/index.js';
+
+import { mergeLegadoRules } from '../../../legado/rules/merge.js';
+import { HttpError } from '../../../../infra/errors.js';
 import { comment } from './yaml.js';
 
 function buildLegadoRulesResult(aggregate, ruleType, deps) {

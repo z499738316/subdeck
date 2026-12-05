@@ -2,17 +2,17 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 /*
- * S4-24 C1：src/legado-rules.js parseLegadoRuleDocument / 归一化特征测试（BASE=dec403c 冻结）。
- * 纯函数直调、内联合成数据，无 DB/网络/临时目录；与既有 test/legado-rules.test.js、
- * test/control-char-bom-validation.test.js 已覆盖的分支（BOM 三态、空内容、未知子类型、
+ * S4-24 C1：Legado 文本规则 parseLegadoRuleDocument / 归一化特征测试（B7 改指最终实现）。
+ * 纯函数直调、内联合成数据，无 DB/网络/临时目录；与已删除的旧门面特征测试相比，
+ * 本文件保留非法 JSON/竖线/id 保留段等分支（BOM 三态、空内容、未知子类型、
  * 竖线结尾三分支、ID 保留段基础段）只做变体复跑或精确 message 断言，不重复展开。
  * 勘误登记（prep 实测）：非法 JSON 规则侧强制 wrap 成 400（文案透传 parseJsonDocument
  * 的 502 消息原文）；normalize 输出 replace 13 键 / toc 7 键；stats 3 键。
  */
 
 const { LEGADO_RULE_FALLBACK_ID_BASE, parseLegadoRuleDocument } =
-  await import('../src/legado-rules.js');
-const { HttpError } = await import('../src/errors.js');
+  await import('../src/modules/legado/rules/index.js');
+const { HttpError } = await import('../src/infra/errors.js');
 
 const REPLACE_KEYS = [
   'id',

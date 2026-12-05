@@ -22,8 +22,6 @@
     "test:web": "vitest run --config web/vitest.config.ts",
     "e2e": "playwright test --config e2e/playwright.config.ts",
     "e2e:sharded": "node --no-warnings scripts/e2e-sharded.mjs",
-    "eval:offline": "node --no-warnings scripts/eval-sources.js --mode offline",
-    "eval:live": "node --no-warnings scripts/eval-sources.js --mode live",
     "lint": "node --no-warnings scripts/lint-changed.js",
     "lint:all": "eslint .",
     "format": "node --no-warnings scripts/format-changed.js",

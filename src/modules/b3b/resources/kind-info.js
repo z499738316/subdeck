@@ -1,11 +1,11 @@
 // 资源类型展示/公开路径（S6-6b-1 自 src/resources.js 搬入）。
-import { LEGADO_BOOK_SOURCE_KIND } from '../../../legado.js';
+import { LEGADO_BOOK_SOURCE_KIND } from '../../legado/core/index.js';
 import {
   LEGADO_RULE_TYPE_REPLACE,
   LEGADO_RULE_TYPE_TOC,
   RULE_TYPE_PROXY,
   normalizeRuleType,
-} from '../../../legado-rules.js';
+} from '../../legado/rules/index.js';
 import { OPML_KIND } from '../../../shared/opml.js';
 
 /**
