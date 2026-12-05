@@ -37,8 +37,8 @@ async function makeApp(t) {
   return ctx;
 }
 
-test('registry：94 操作/77 路径，B3c 恰 17，全部受保护、无 csrf:false/HEAD/accessLog', async (t) => {
-  assert.equal(API_ROUTES.length, 94);
+test('registry：119 操作/95 路径，B3c 恰 17，全部受保护、无 csrf:false/HEAD/accessLog', async (t) => {
+  assert.equal(API_ROUTES.length, 119);
   const b3c = API_ROUTES.filter((route) => isB3c(route.path));
   assert.equal(b3c.length, 17);
   assert.equal(new Set(b3c.map((route) => route.path)).size, 16);
@@ -46,8 +46,8 @@ test('registry：94 操作/77 路径，B3c 恰 17，全部受保护、无 csrf:f
   const apiRoutes = ctx.app.routeManifest.filter((route) => /\/api\/v1\//.test(route.url));
   const root = apiRoutes.filter((route) => route.url.startsWith('/api/v1/'));
   const deck = apiRoutes.filter((route) => route.url.startsWith('/deck/api/v1/'));
-  assert.equal(root.length, 94);
-  assert.equal(deck.length, 94);
+  assert.equal(root.length, 119);
+  assert.equal(deck.length, 119);
   for (const route of ctx.app.routeManifest) {
     if (!isB3c(route.url.replace('/deck', ''))) continue;
     assert.notEqual(route.config?.auth, false, `${route.url} 不得公开`);
@@ -165,8 +165,8 @@ test('OpenAPI：16 路径/17 操作、无 /deck、CSV content、pricing 恰一�
     (sum, item) => sum + Object.keys(item).length,
     0,
   );
-  assert.equal(Object.keys(doc.paths).length, 77);
-  assert.equal(operations, 94);
+  assert.equal(Object.keys(doc.paths).length, 95);
+  assert.equal(operations, 119);
   assert.equal(
     Object.keys(doc.paths).some((item) => item.startsWith('/deck')),
     false,

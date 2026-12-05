@@ -15,6 +15,10 @@ import { registerNotificationsRoutes } from './routes/notifications-routes.js';
 import { registerB3cCheckRunRoutes } from './routes/b3c-check-runs-routes.js';
 import { registerB3cCheckViewRoutes } from './routes/b3c-check-view-routes.js';
 import { registerB3cAiRoutes } from './routes/b3c-ai-routes.js';
+import { registerB4HostsRoutes } from './routes/b4-hosts-routes.js';
+import { registerB4MonitorsRoutes } from './routes/b4-monitors-routes.js';
+import { registerB4StatusPagesRoutes } from './routes/b4-status-pages-routes.js';
+import { registerB4ExternalRoutes } from './routes/b4-external-routes.js';
 
 export async function registerSurface(app, options = {}) {
   registerHealth(app);
@@ -46,6 +50,14 @@ export async function registerSurface(app, options = {}) {
       registerAggregatesRoutes(app, b3bContext);
       registerSubscriptionsRoutes(app, b3bContext);
       registerNotificationsRoutes(app, b3bContext);
+    }
+    if (options.services.b4) {
+      const b4Context = { ...routeContext, b4: options.services.b4 };
+      registerB4HostsRoutes(app, b4Context);
+      registerB4MonitorsRoutes(app, b4Context);
+      registerB4StatusPagesRoutes(app, b4Context);
+      // 外部冻结面逐方法显式注册；根与 /deck 由 surface 双挂载同实现。
+      registerB4ExternalRoutes(app, b4Context);
     }
   }
   registerStatic(app, { staticRoot: options.staticRoot, mountPath: options.mountPath });

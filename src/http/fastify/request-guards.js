@@ -31,6 +31,9 @@ export function hasRequestBody(rawRequest) {
 export function registerRequestGuards(app, { contentTypes = [] } = {}) {
   const allowed = new Set(contentTypes.map((item) => String(item).toLowerCase()));
   app.addHook('onRequest', async (request, reply) => {
+    // 外部冻结面（report/agent/i/status-page）自行实现旧准入顺序与协议原生错误；
+    // 只认逐条路由显式 config.external === true，禁止按前缀/正则放行 /api/*。
+    if (request.routeOptions?.config?.external === true) return;
     // 访问 query 触发解析；parser 本身绝不抛错。
     const meta = request.query?.[QUERY_META];
     if (meta && meta.invalid.length > 0) {

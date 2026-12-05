@@ -2,14 +2,17 @@
  * 公开服务状态页 /status-page/<slug>（R-09…R-13）。
  *
  * 默认关闭；关闭/slug 不存在/token 缺失或错误/轮换或重置后统一 404（同 body/headers）。
- * 先校验 slug 再校验 token，二者都用 safeEqual（空值 fail-closed）；校验通过前不查询
+ * 先校验 slug 再校验 token，二者都常量时间比较（空值 fail-closed）；校验通过前不查询
  * 监控数据。专用响应：no-store、固定 CSP、no-referrer、noindex，无 ETag/CORS。
  * 授权通过后渲染结果缓存 30 秒（STATUS_PAGE_CACHE_TTL_MS），吸收公开链接高频访问；
  * 客户端响应仍始终 no-store，设置变化（重置/轮换/开关）使缓存键失效。
  * 页面只渲染名称/分组/状态/可用率/心跳条/最近检查时间，不读取也不输出目标。
+ *
+ * B4 起本模块为纯渲染/授权规则：store 与 token 解密由调用方注入（旧 HTTP 门面注入
+ * 旧 store/crypto，3.0-B4 注入 3.0 连接与平台 crypto），本文件不 import 旧
+ * db/crypto/store，避免 B4 递归 import 图命中旧单例。
  */
-import { assertSecretKeyAvailable, decryptSecret, safeEqual } from '../../infra/crypto.js';
-import * as store from './store.js';
+import crypto from 'node:crypto';
 
 const SLUG_PREFIX = '/status-page/';
 // 公开页聚合查询（每项 24h/30d COUNT + 50 条心跳）代价高；授权通过后缓存渲染结果
@@ -28,6 +31,9 @@ const NOT_FOUND_HTML =
   '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">' +
   '<meta name="robots" content="noindex, nofollow"><title>页面不存在</title></head>' +
   '<body><p>页面不存在</p></body></html>';
+/** 3.0 外部框架错误出口复用同一 404 体/头，保证与正常 404 逐字节一致。 */
+export const STATUS_PAGE_NOT_FOUND_HTML = NOT_FOUND_HTML;
+export const STATUS_PAGE_404_HEADERS = PAGE_HEADERS;
 const STYLE = `
 :root{color-scheme:light dark;--bg:#f8fafc;--fg:#0f172a;--muted:#64748b;--card:#fff;--line:#e2e8f0;--up:#16a34a;--down:#dc2626;--pending:#d97706}
 @media (prefers-color-scheme: dark){:root{--bg:#0b1220;--fg:#e2e8f0;--muted:#94a3b8;--card:#111a2b;--line:#1f2b3d}}
@@ -48,6 +54,14 @@ function escapeHtml(value) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+/** 常量时间比较；长度不同直接 false。 */
+export function safeEqualText(left, right) {
+  const a = Buffer.from(String(left ?? ''));
+  const b = Buffer.from(String(right ?? ''));
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
 }
 
 function formatLocalTime(value) {
@@ -159,11 +173,15 @@ function notFound(req, res) {
   sendPage(req, res, 404, NOT_FOUND_HTML);
 }
 
-function readExpectedToken(settings) {
+/** 供 3.0 公开路由在 URL 解析失败等场景输出与关闭/错误 token 相同的 404。 */
+export function sendStatusPageNotFound(req, res) {
+  notFound(req, res);
+}
+
+function readExpectedToken(settings, context) {
   if (!settings.tokenCipher) return '';
   try {
-    assertSecretKeyAvailable();
-    return decryptSecret(settings.tokenCipher) || '';
+    return context.decryptToken(settings.tokenCipher) || '';
   } catch {
     return '';
   }
@@ -175,15 +193,15 @@ function tokenMatches(req, query, expected) {
   const fromHeader = req.headers?.['x-access-token'];
   const provided = typeof fromQuery === 'string' && fromQuery ? fromQuery : fromHeader;
   if (typeof provided !== 'string' || !provided) return false;
-  return safeEqual(provided, expected);
+  return safeEqualText(provided, expected);
 }
 
-function authorizedSettings(req, query, slug, dataStore) {
+function authorizedSettings(req, query, slug, dataStore, context) {
   const settings = dataStore.readStatusPageSettings();
   if (!settings.enabled || !settings.slug) return null;
-  if (!safeEqual(String(slug), String(settings.slug))) return null;
+  if (!safeEqualText(String(slug), String(settings.slug))) return null;
   if (!settings.tokenRequired) return settings;
-  return tokenMatches(req, query, readExpectedToken(settings)) ? settings : null;
+  return tokenMatches(req, query, readExpectedToken(settings, context)) ? settings : null;
 }
 
 function parseSlug(pathname) {
@@ -216,7 +234,7 @@ async function handleStatusPage(req, res, pathname, query, context) {
   }
   const { dataStore, now, cacheTtlMs, cacheState } = context;
   const slug = parseSlug(pathname);
-  const settings = slug ? authorizedSettings(req, query, slug, dataStore) : null;
+  const settings = slug ? authorizedSettings(req, query, slug, dataStore, context) : null;
   if (!settings) {
     notFound(req, res);
     return;
@@ -231,10 +249,20 @@ async function handleStatusPage(req, res, pathname, query, context) {
   );
 }
 
-/** 工厂参数保持与组装根契约一致；deps.store/now/cacheTtlMs 仅供测试注入。 */
+/**
+ * @param {object} deps
+ * @param {{readStatusPageSettings:Function,listStatusPageRows:Function,listRecentHeartbeats:Function,availability:Function}} deps.store 数据源
+ * @param {(cipher:string)=>string|null} deps.decryptToken 状态页 token 解密（缺 key 返回 null）
+ * @param {()=>number} [deps.now] 时钟（缓存/TTL/可用率窗口）
+ * @param {number} [deps.cacheTtlMs] 渲染缓存 TTL（默认 30 秒）
+ */
 export function createMonitorStatusPageHandler(deps = {}) {
+  if (!deps.store || typeof deps.store.readStatusPageSettings !== 'function') {
+    throw new Error('createMonitorStatusPageHandler 需要注入 store');
+  }
   const context = {
-    dataStore: deps.store || store,
+    dataStore: deps.store,
+    decryptToken: typeof deps.decryptToken === 'function' ? deps.decryptToken : () => null,
     now: typeof deps.now === 'function' ? deps.now : () => Date.now(),
     cacheTtlMs: Number.isFinite(deps.cacheTtlMs) ? deps.cacheTtlMs : STATUS_PAGE_CACHE_TTL_MS,
     cacheState: { cache: null },

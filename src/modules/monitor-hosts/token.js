@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import {
   assertSecretKeyAvailable,
   decryptSecret,
@@ -6,6 +5,15 @@ import {
   randomBase62,
   safeEqual,
 } from '../../infra/crypto.js';
+import {
+  HOST_TOKEN_BODY_LENGTH,
+  HOST_TOKEN_PATTERN,
+  HOST_TOKEN_PREFIX,
+  extractBearerHostToken,
+  hashHostToken,
+  hostTokenHint,
+  maskHostToken,
+} from '../../shared/host-token.js';
 import { db } from '../../db.js';
 
 /*
@@ -16,40 +24,27 @@ import { db } from '../../db.js';
  *   + 末 4 位提示（token_hint），数据库不落明文；
  * - 查找：按哈希取单条，再解密后 safeEqual 复核，避免内容差异带来可测时序；
  * - secret.key 缺失且库里已有密文时拒绝加密/解密，返回可操作错误，不静默换 key。
+ *
+ * 格式/掩码/哈希/头解析规则已移到 `shared/host-token.js`（纯模块）：
+ * 3.0-B4 服务直接复用同一份规则，不再经本文件传递 import 旧 db/crypto。
  */
 
-export const HOST_TOKEN_PREFIX = 'hk_';
-export const HOST_TOKEN_BODY_LENGTH = 32;
-export const HOST_TOKEN_PATTERN = /^hk_[A-Za-z0-9]{32,}$/;
-export const HOST_SECRET_ERROR_MESSAGE =
-  '本地密钥 secret.key 缺失或不可用，无法解密主机凭据；请恢复 secret.key 备份后重试';
+export {
+  HOST_TOKEN_BODY_LENGTH,
+  HOST_TOKEN_PATTERN,
+  HOST_TOKEN_PREFIX,
+  extractBearerHostToken,
+  hashHostToken,
+  hostTokenHint,
+  maskHostToken,
+};
 
 export function generateHostToken() {
   return `${HOST_TOKEN_PREFIX}${randomBase62(HOST_TOKEN_BODY_LENGTH)}`;
 }
 
-export function hashHostToken(token) {
-  return crypto.createHash('sha256').update(String(token)).digest('hex');
-}
-
-export function hostTokenHint(token) {
-  return String(token).slice(-4);
-}
-
-/** 列表/卡片只展示 `hk_••••1a2b`，完整 token 不进列表响应。 */
-export function maskHostToken(hint) {
-  return `${HOST_TOKEN_PREFIX}••••${String(hint || '')}`;
-}
-
-/** 只接受 `Authorization: Bearer hk_...`；Cookie/query/其他头一律不认。 */
-export function extractBearerHostToken(req) {
-  const raw = req?.headers?.authorization;
-  const header = Array.isArray(raw) ? raw[0] : raw;
-  if (typeof header !== 'string') return null;
-  const match = /^Bearer[ \t]+(\S+)$/i.exec(header.trim());
-  if (!match) return null;
-  return HOST_TOKEN_PATTERN.test(match[1]) ? match[1] : null;
-}
+const HOST_SECRET_ERROR_MESSAGE =
+  '本地密钥 secret.key 缺失或不可用，无法解密主机凭据；请恢复 secret.key 备份后重试';
 
 function secretKeyError() {
   const error = new Error(HOST_SECRET_ERROR_MESSAGE);

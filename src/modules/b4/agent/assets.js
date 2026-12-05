@@ -1,0 +1,239 @@
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { isAgentVersion } from '../../../shared/agent-version.js';
+
+/*
+ * 3.0-B4 采集器产物定位（GET/HEAD 公开 + 自动升级内部读取）。
+ *
+ * - 查找顺序由注入的 roots 决定：镜像内置 `public/agent` 优先，
+ *   `HOST_AGENT_ASSET_DIR` 作为旧版本只读回退目录；
+ * - 只允许 install.sh / SHA256SUMS / linux-amd64 / linux-arm64；版本必须 x.y.z；
+ * - 拒绝目录穿越、目录、符号链接（含父目录组件），并用 realpath 做根包含校验；
+ * - `.sig` 不在公开白名单，只能由升级生成器在同一根/版本目录内解析；
+ * - 版本化路径不可变：二进制与安装脚本长缓存 immutable，SHA256SUMS 必须 no-store。
+ */
+
+export const ALLOWED_FILES = Object.freeze([
+  'install.sh',
+  'SHA256SUMS',
+  'linux-amd64',
+  'linux-arm64',
+]);
+const ALLOWED_SET = new Set(ALLOWED_FILES);
+const UPGRADE_ARCHES = new Set(['linux-amd64', 'linux-arm64']);
+const CONTENT_TYPES = Object.freeze({
+  'install.sh': 'text/x-shellscript',
+  SHA256SUMS: 'text/plain',
+  'linux-amd64': 'application/octet-stream',
+  'linux-arm64': 'application/octet-stream',
+});
+const IMMUTABLE_CACHE = 'public, max-age=31536000, immutable';
+const MANIFEST_LINE = /^([0-9a-f]{64}) {2}(install\.sh|linux-amd64|linux-arm64)$/;
+const SIGNATURE_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
+const SIGNATURE_BYTES = 64;
+const CACHE_LIMIT = 8;
+
+const VERSION_PATTERN = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
+
+function isRegularFile(filePath) {
+  try {
+    const stat = fs.lstatSync(filePath);
+    return stat.isFile() && !stat.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function isPlainDirectory(dirPath) {
+  try {
+    const stat = fs.lstatSync(dirPath);
+    return stat.isDirectory() && !stat.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/** 逐级拒绝符号链接 + realpath 根包含校验；返回真实文件路径或 null。 */
+function resolveInRoot(root, version, fileName) {
+  if (!path.isAbsolute(root)) return null;
+  const rootReal = fs.existsSync(root) ? fs.realpathSync(root) : null;
+  if (!rootReal) return null;
+  if (!isPlainDirectory(root)) return null;
+  const versionDir = path.join(root, version);
+  if (!isPlainDirectory(versionDir)) return null;
+  const versionReal = fs.realpathSync(versionDir);
+  if (versionReal !== rootReal && !versionReal.startsWith(`${rootReal}${path.sep}`)) return null;
+  const candidate = path.join(versionDir, fileName);
+  if (!candidate.startsWith(`${versionDir}${path.sep}`)) return null;
+  if (!isRegularFile(candidate)) return null;
+  let real;
+  try {
+    real = fs.realpathSync(candidate);
+  } catch {
+    return null;
+  }
+  if (real !== rootReal && !real.startsWith(`${rootReal}${path.sep}`)) return null;
+  return real;
+}
+
+function parseVersion(value) {
+  if (typeof value !== 'string' || value.length > 32) return null;
+  const match = VERSION_PATTERN.exec(value);
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+export function compareVersions(left, right) {
+  for (let index = 0; index < 3; index += 1) {
+    if (left[index] !== right[index]) return left[index] - right[index];
+  }
+  return 0;
+}
+
+const ARCH_MAP = new Map([
+  ['x86_64', 'linux-amd64'],
+  ['amd64', 'linux-amd64'],
+  ['aarch64', 'linux-arm64'],
+  ['arm64', 'linux-arm64'],
+]);
+
+export function mapReportArch(value) {
+  if (typeof value !== 'string') return null;
+  return ARCH_MAP.get(value.trim().toLowerCase()) || null;
+}
+
+export function isNewerVersion(reported, target) {
+  const current = parseVersion(reported);
+  const expected = parseVersion(target);
+  if (!current || !expected) return false;
+  return compareVersions(current, expected) < 0;
+}
+
+function readSignatureText(file) {
+  try {
+    const text = fs.readFileSync(file, 'utf8').trim();
+    if (!text || text.length > 128 || text.length % 4 !== 0) return null;
+    if (!SIGNATURE_PATTERN.test(text)) return null;
+    const bytes = Buffer.from(text, 'base64');
+    if (bytes.length !== SIGNATURE_BYTES) return null;
+    return bytes.toString('base64') === text ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+function readManifestHash(file, arch) {
+  try {
+    const entries = new Map();
+    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+      if (!line) continue;
+      const match = MANIFEST_LINE.exec(line);
+      if (!match) return null;
+      if (entries.has(match[2])) return null;
+      entries.set(match[2], match[1]);
+    }
+    return entries.get(arch) || null;
+  } catch {
+    return null;
+  }
+}
+
+function fileStamp(file) {
+  const stat = fs.lstatSync(file);
+  return `${stat.ino}:${stat.size}:${stat.mtimeMs}`;
+}
+
+function computeFacts(assets, arch) {
+  try {
+    const actual = createHash('sha256').update(fs.readFileSync(assets.binaryPath)).digest('hex');
+    if (readManifestHash(assets.manifestPath, arch) !== actual) return null;
+    const signature = readSignatureText(assets.signaturePath);
+    return signature ? { sha256: actual, signature } : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolvePathIn(state, version, fileName) {
+  if (!isAgentVersion(version)) return null;
+  if (typeof fileName !== 'string' || !ALLOWED_SET.has(fileName)) return null;
+  for (const root of state.rootList) {
+    const resolved = resolveInRoot(root, version, fileName);
+    if (resolved) return resolved;
+  }
+  return null;
+}
+
+function openIn(state, version, fileName) {
+  const filePath = resolvePathIn(state, version, fileName);
+  if (!filePath) return null;
+  let stat;
+  try {
+    stat = fs.lstatSync(filePath);
+  } catch {
+    return null;
+  }
+  if (!stat.isFile() || stat.isSymbolicLink()) return null;
+  return {
+    filePath,
+    size: stat.size,
+    contentType: CONTENT_TYPES[fileName],
+    cacheControl: fileName === 'SHA256SUMS' ? 'no-store' : IMMUTABLE_CACHE,
+  };
+}
+
+function resolveUpgradeIn(state, version, arch) {
+  if (!isAgentVersion(version)) return null;
+  if (typeof arch !== 'string' || !UPGRADE_ARCHES.has(arch)) return null;
+  for (const root of state.rootList) {
+    const binaryPath = resolveInRoot(root, version, arch);
+    if (!binaryPath) continue;
+    const signaturePath = resolveInRoot(root, version, `${arch}.sig`);
+    if (!signaturePath) continue;
+    const manifestPath = resolveInRoot(root, version, 'SHA256SUMS');
+    if (!manifestPath) continue;
+    return { root, binaryPath, signaturePath, manifestPath };
+  }
+  return null;
+}
+
+function upgradeFactsIn(state, version, arch) {
+  const assets = resolveUpgradeIn(state, version, arch);
+  if (!assets) return null;
+  const key = `${version}/${arch}`;
+  let stamps;
+  try {
+    stamps = `${fileStamp(assets.binaryPath)}|${fileStamp(assets.signaturePath)}|${fileStamp(assets.manifestPath)}`;
+  } catch {
+    return null;
+  }
+  const cached = state.cache.get(key);
+  if (cached && cached.stamps === stamps) return cached.facts;
+  const facts = computeFacts(assets, arch);
+  if (!facts) {
+    state.cache.delete(key);
+    return null;
+  }
+  state.cache.set(key, { stamps, facts });
+  if (state.cache.size > CACHE_LIMIT) state.cache.delete(state.cache.keys().next().value);
+  return facts;
+}
+
+/**
+ * @param {object} options
+ * @param {string[]} options.roots 绝对路径根（按优先级）；不读环境变量
+ */
+export function createAgentAssets({ roots = [] } = {}) {
+  const state = {
+    rootList: roots.filter((root) => typeof root === 'string' && path.isAbsolute(root)),
+    cache: new Map(),
+  };
+  return {
+    roots: state.rootList,
+    resolvePath: (version, fileName) => resolvePathIn(state, version, fileName),
+    open: (version, fileName) => openIn(state, version, fileName),
+    resolveUpgradeAssets: (version, arch) => resolveUpgradeIn(state, version, arch),
+    upgradeFacts: (version, arch) => upgradeFactsIn(state, version, arch),
+  };
+}

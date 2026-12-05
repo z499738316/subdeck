@@ -194,7 +194,7 @@ function renderNamedType(name, schema) {
 function renderTypesDocument(openApi) {
   const schemas = openApi.components?.schemas ?? {};
   const blocks = Object.entries(schemas).map(([name, schema]) => renderNamedType(name, schema));
-  return [TYPES_HEADER, ...blocks].join('\n\n');
+  return [TYPES_HEADER, ...blocks].join('\n');
 }
 
 async function loadPrettierOptions() {

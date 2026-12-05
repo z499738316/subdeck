@@ -1,6 +1,6 @@
 /*
  * B3a-AC-07 + B3b-AC-10：契约产物与路由集合。OpenAPI 两次生成一致、committed 生成物一致、
- * 94 条操作（B3a 19 + B3b 58 + B3c 17）、公开集合 8、无 csrf:false、旧路径 404、405+Allow、响应 schema 严格。
+ * 119 条操作（B3a 19 + B3b 58 + B3c 17 + B4 25）、公开集合 8、无 csrf:false、旧路径 404、405+Allow、响应 schema 严格。
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -79,6 +79,26 @@ const OLD_PATHS = [
   '/api/notification-channels/1/test',
   '/api/notification-channels/1/enabled',
   '/api/notification-deliveries',
+  // B4 旧监控内部路径（新应用 404，无别名/重定向）
+  '/api/hosts',
+  '/api/hosts/1',
+  '/api/hosts/1/rotate',
+  '/api/hosts/1/token',
+  '/api/hosts/1/install-command',
+  '/api/hosts/1/install-link',
+  '/api/hosts/1/install-script',
+  '/api/hosts/1/offline-package',
+  '/api/hosts/1/metrics',
+  '/api/monitors',
+  '/api/monitors/1',
+  '/api/monitors/1/pause',
+  '/api/monitors/1/resume',
+  '/api/monitors/1/target',
+  '/api/monitors/1/metrics',
+  '/api/monitors/status-page',
+  '/api/monitors/status-page/token',
+  '/api/monitors/status-page/rotate-token',
+  '/api/monitors/status-page/reset-slug',
 ];
 
 function sha256(text) {
@@ -137,7 +157,7 @@ test('生成器两次逐字节一致且与 committed 生成物一致', () => {
       (sum, item) => sum + Object.keys(item).length,
       0,
     );
-    assert.equal(operations, 94);
+    assert.equal(operations, 119);
     assert.equal(doc.servers, undefined);
     assert.equal(
       Object.keys(doc.paths).some((item) => item.startsWith('/deck')),
@@ -148,15 +168,15 @@ test('生成器两次逐字节一致且与 committed 生成物一致', () => {
   }
 });
 
-test('路由集合：94×2、公开 8、无 csrf:false、响应 schema 严格', async (t) => {
+test('路由集合：119×2、公开 8、无 csrf:false、响应 schema 严格', async (t) => {
   const context = await createB3aApp();
   t.after(() => closeB3a(context));
   const { app } = context;
   const apiRoutes = app.routeManifest.filter((route) => /\/api\/v1\//.test(route.url));
   const root = apiRoutes.filter((route) => route.url.startsWith('/api/v1/'));
   const deck = apiRoutes.filter((route) => route.url.startsWith('/deck/api/v1/'));
-  assert.equal(root.length, 94);
-  assert.equal(deck.length, 94);
+  assert.equal(root.length, 119);
+  assert.equal(deck.length, 119);
 
   const publicRoutes = apiRoutes.filter((route) => route.config?.auth === false);
   assert.equal(publicRoutes.length, 8);
@@ -177,6 +197,8 @@ test('路由集合：94×2、公开 8、无 csrf:false、响应 schema 严格', 
     assert.ok(meta, `${route.url} 不在契约 registry`);
     const successStatus = String(meta.success.status);
     const success = route.schema?.response;
+    // 下载/流式/CSV 等非 JSON 成功响应不注册 response schema（契约 registry 不描述 body）。
+    if (meta.success.contentType || !meta.success.schema) continue;
     if (successStatus === '204') {
       assert.equal(success?.['204'], undefined, `${route.url} 204 不应有响应体 schema`);
       continue;

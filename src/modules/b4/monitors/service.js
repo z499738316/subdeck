@@ -1,0 +1,361 @@
+import { HttpError } from '../../../infra/errors.js';
+import { conflict, validationFailed } from '../common/errors.js';
+import {
+  formatTargetSummary,
+  validateGroup,
+  validateMonitorOptions,
+  validateName,
+  validateTargetForSave,
+  validateType,
+} from '../../monitor-services/validation.js';
+import { createMonitorStore } from './store.js';
+
+/*
+ * 3.0-B4 服务监控管理服务（注入 db/crypto/clock/能力探测）。
+ *
+ * - 目标与摘要加密保存；视图只给 targetSummary，完整目标仅 reveal 返回；
+ * - 保存/编辑复用旧纯校验器（target-guard 分类、参数白名单），不 import 旧
+ *   store/handlers/notifications/scheduler；
+ * - 目标/类型变更清空心跳并 target_version+1；enabled 只走专用端点；
+ * - notifyMissing 只读 3.0 notification_channels。
+ */
+
+export const MAX_MONITORS = 50;
+const LAST_NOTIFICATION_RESULTS = new Set(['success', 'failed', 'skipped', 'none']);
+
+function nameKeyOf(name) {
+  return String(name).toLowerCase();
+}
+
+function effectiveStatus(row) {
+  if (!row.enabled || row.status === 'paused') return 'paused';
+  return row.status;
+}
+
+export function buildMonitorsSummary(rows) {
+  const summary = { total: rows.length, up: 0, down: 0, paused: 0, unsupported: 0, pending: 0 };
+  for (const row of rows) summary[effectiveStatus(row)] += 1;
+  let overall = 'normal';
+  if (summary.down > 0) overall = 'abnormal';
+  else if (summary.pending > 0) overall = 'checking';
+  else if (summary.up === 0) overall = 'none';
+  return { ...summary, overall };
+}
+
+function targetValidation(error) {
+  return validationFailed(error, 'body.target', error);
+}
+
+function nowMs(state) {
+  return Number(state.clock());
+}
+
+function nowIso(state) {
+  return new Date(nowMs(state)).toISOString();
+}
+
+function assertCanEncrypt(state) {
+  const sample =
+    state.db
+      .prepare("SELECT target_cipher FROM service_monitors WHERE target_cipher <> '' LIMIT 1")
+      .get()?.target_cipher || state.statusPageStore.readStatusPageSettings().tokenCipher;
+  if (!state.crypto.keyPresent) throw new HttpError(503, '服务不可用', { code: 'unavailable' });
+  if (sample && state.crypto.decrypt(sample) === null) {
+    throw new HttpError(503, '服务不可用', { code: 'unavailable' });
+  }
+}
+
+function decryptExistingTarget(state, row) {
+  const target = state.store.decryptMonitorTarget(row);
+  if (target === null) throw new HttpError(503, '服务不可用', { code: 'unavailable' });
+  return target;
+}
+
+function ensurePingSupported(state) {
+  return Boolean(state.pingCapability?.supported);
+}
+
+async function resolveNewTarget(state, type, rawTarget) {
+  const result = await validateTargetForSave(type, String(rawTarget ?? ''), {
+    resolver: state.dnsLookup,
+  });
+  if (!result.ok) throw targetValidation(result.message);
+  if (type === 'ping' && !(await ensurePingSupported(state))) {
+    throw validationFailed('当前环境不支持 Ping，可使用 HTTP/TCP 监控', 'body.type', 'Ping 不支持');
+  }
+  assertCanEncrypt(state);
+  return { canonical: result.canonical, summary: formatTargetSummary(type, result.canonical) };
+}
+
+function encryptFields(state, canonical, summary) {
+  assertCanEncrypt(state);
+  return {
+    targetCipher: state.crypto.encrypt(String(canonical)),
+    targetSummaryCipher: state.crypto.encrypt(String(summary)),
+  };
+}
+
+function buildMonitorItem(state, row) {
+  const now = nowMs(state);
+  const day = new Date(now - 86400_000).toISOString();
+  const month = new Date(now - 30 * 86400_000).toISOString();
+  return {
+    id: Number(row.id),
+    name: row.name,
+    group: row.group_name || '',
+    type: row.type,
+    status: effectiveStatus(row),
+    targetSummary: state.store.targetSummaryOf(row),
+    method: row.method || '',
+    expectedStatus: Number(row.expected_status) || 0,
+    intervalSeconds: Number(row.interval_seconds),
+    timeoutSeconds: Number(row.timeout_seconds),
+    retries: Number(row.retries),
+    notifyEnabled: Boolean(row.notify_enabled),
+    enabled: Boolean(row.enabled),
+    lastCheckedAt: row.last_checked_at || null,
+    lastResponseMs:
+      row.last_response_ms === null || row.last_response_ms === undefined
+        ? null
+        : Number(row.last_response_ms),
+    lastErrorType: row.last_error_type || '',
+    lastHttpStatus: Number(row.last_http_status) || 0,
+    certExpiresAt: row.cert_expires_at || null,
+    availability24h: state.store.availability(row.id, day),
+    availability30d: state.store.availability(row.id, month),
+    heartbeats: state.store.listRecentHeartbeats(row.id, 50),
+  };
+}
+
+function lastNotificationOf(row) {
+  const result = LAST_NOTIFICATION_RESULTS.has(row.last_notify_result)
+    ? row.last_notify_result
+    : 'none';
+  return { result, detail: row.last_notify_detail || '', at: row.last_notified_at || null };
+}
+
+function notifyMissing(state, rows) {
+  const anyNotify = rows.some((row) => row.enabled && row.notify_enabled);
+  if (!anyNotify || !state.crypto.keyPresent) return false;
+  return !state.store.hasServiceDownChannel();
+}
+
+function statusPageState(state) {
+  const settings = state.statusPageStore.readStatusPageSettings();
+  return {
+    enabled: Boolean(settings.enabled),
+    tokenRequired: Boolean(settings.tokenRequired),
+    path: settings.slug ? `/status-page/${settings.slug}` : '',
+    tokenHint: settings.tokenHint || '',
+  };
+}
+
+function requireRow(state, id) {
+  const row = state.store.getMonitorRow(Number(id));
+  if (!row) throw new HttpError(404, '监控项不存在', { code: 'not_found' });
+  return row;
+}
+
+function assertNameAvailable(state, name, excludeId = null) {
+  const existing = state.store.findMonitorByNameKey(nameKeyOf(name));
+  if (existing && Number(existing.id) !== Number(excludeId)) {
+    throw conflict('监控名称已存在（不区分大小写）');
+  }
+}
+
+function listMonitors(state, { pageSize, offset }) {
+  const rows = state.store.listMonitorRows();
+  const items = rows.map((row) => buildMonitorItem(state, row));
+  return {
+    items: items.slice(offset, offset + pageSize),
+    total: rows.length,
+    summary: buildMonitorsSummary(rows),
+    pingSupported: Boolean(state.pingCapability?.supported),
+    notifyMissing: notifyMissing(state, rows),
+    statusPage: statusPageState(state),
+  };
+}
+
+function getMonitor(state, id) {
+  const row = requireRow(state, id);
+  return {
+    view: buildMonitorItem(state, row),
+    chart: state.store.chartSeries(row.id, nowMs(state)),
+    lastNotification: lastNotificationOf(row),
+    row,
+  };
+}
+
+async function createMonitor(state, input) {
+  const name = validateName(input.name);
+  if (name.error) throw validationFailed(name.error, 'body.name', name.error);
+  const group = validateGroup(input.group);
+  if (group.error) throw validationFailed(group.error, 'body.group', group.error);
+  const type = validateType(input.type);
+  if (type.error) throw validationFailed(type.error, 'body.type', type.error);
+  const options = validateMonitorOptions(input);
+  if (options.errors.length) throw validationFailed(options.errors[0], 'body', options.errors[0]);
+  if (state.store.countMonitors() >= MAX_MONITORS) {
+    throw validationFailed(`最多只能创建 ${MAX_MONITORS} 个监控项`, 'body', '超过监控数量上限');
+  }
+  assertNameAvailable(state, name.value);
+  const resolved = await resolveNewTarget(state, type.value, input.target);
+  const enabled = input.enabled === undefined ? true : input.enabled;
+  const cipher = encryptFields(state, resolved.canonical, resolved.summary);
+  const id = state.store.insertMonitorRow({
+    name: name.value,
+    nameKey: nameKeyOf(name.value),
+    type: type.value,
+    group: group.value,
+    targetCipher: cipher.targetCipher,
+    targetSummaryCipher: cipher.targetSummaryCipher,
+    method: type.value === 'http' ? options.value.method : 'GET',
+    expectedStatus: type.value === 'http' ? options.value.expectedStatus : 200,
+    intervalSeconds: options.value.intervalSeconds,
+    timeoutSeconds: options.value.timeoutSeconds,
+    retries: options.value.retries,
+    notifyEnabled: input.notifyEnabled === true,
+    enabled,
+    status: enabled ? 'pending' : 'paused',
+    targetVersion: 1,
+    nowIso: nowIso(state),
+  });
+  const row = state.store.getMonitorRow(id);
+  return { view: buildMonitorItem(state, row), row };
+}
+
+function collectFieldChanges(state, input, row) {
+  const changes = {};
+  const fields = [];
+  if (input.name !== undefined) {
+    const name = validateName(input.name);
+    if (name.error) throw validationFailed(name.error, 'body.name', name.error);
+    assertNameAvailable(state, name.value, row.id);
+    changes.name = name.value;
+    changes.name_key = nameKeyOf(name.value);
+    fields.push('name');
+  }
+  if (input.group !== undefined) {
+    const group = validateGroup(input.group);
+    if (group.error) throw validationFailed(group.error, 'body.group', group.error);
+    changes.group_name = group.value;
+    fields.push('group');
+  }
+  const options = validateMonitorOptions(input, { partial: true });
+  if (options.errors.length) throw validationFailed(options.errors[0], 'body', options.errors[0]);
+  const mapping = [
+    ['intervalSeconds', 'interval_seconds'],
+    ['timeoutSeconds', 'timeout_seconds'],
+    ['retries', 'retries'],
+    ['method', 'method'],
+    ['expectedStatus', 'expected_status'],
+  ];
+  for (const [inputKey, column] of mapping) {
+    if (options.value[inputKey] !== undefined) {
+      changes[column] = options.value[inputKey];
+      fields.push(inputKey);
+    }
+  }
+  if (input.notifyEnabled !== undefined) {
+    changes.notify_enabled = input.notifyEnabled ? 1 : 0;
+    fields.push('notifyEnabled');
+  }
+  return { changes, fields };
+}
+
+async function prepareTargetChange(state, input, row) {
+  const typeResult = input.type === undefined ? null : validateType(input.type);
+  if (typeResult?.error) throw validationFailed(typeResult.error, 'body.type', typeResult.error);
+  const nextType = typeResult ? typeResult.value : row.type;
+  const changing =
+    (input.type !== undefined && nextType !== row.type) || input.target !== undefined;
+  if (!changing) return null;
+  if (input.confirmTargetChange !== true) {
+    throw conflict('修改类型或目标会清空历史心跳，需确认后重试');
+  }
+  const rawTarget =
+    input.target !== undefined ? String(input.target) : decryptExistingTarget(state, row);
+  const resolved = await resolveNewTarget(state, nextType, rawTarget);
+  const cipher = encryptFields(state, resolved.canonical, resolved.summary);
+  return {
+    type: nextType,
+    targetCipher: cipher.targetCipher,
+    targetSummaryCipher: cipher.targetSummaryCipher,
+  };
+}
+
+async function updateMonitor(state, id, input) {
+  const row = requireRow(state, id);
+  const { changes, fields } = collectFieldChanges(state, input, row);
+  const targetChange = await prepareTargetChange(state, input, row);
+  const hasFields = Object.keys(changes).length > 0;
+  // 目标替换（清心跳/版本+1）与普通字段同一事务，失败时不留下半套状态。
+  if (targetChange || hasFields) {
+    state.store.withTransaction(() => {
+      if (targetChange) {
+        state.store.replaceMonitorTarget(row.id, { ...targetChange, nowIso: nowIso(state) });
+      }
+      if (hasFields) state.store.updateMonitorRow(row.id, changes);
+    });
+  }
+  if (targetChange) fields.push('type', 'target');
+  const updated = state.store.getMonitorRow(row.id);
+  return { view: buildMonitorItem(state, updated), row: updated, fields };
+}
+
+function removeMonitor(state, id, confirmName) {
+  const row = requireRow(state, id);
+  if (confirmName !== row.name) {
+    throw validationFailed('名称不一致，未删除监控项', 'query.confirmName', '名称不一致');
+  }
+  state.store.deleteMonitorRow(row.id);
+  return row;
+}
+
+function setEnabled(state, id, enabled) {
+  const row = requireRow(state, id);
+  const changed = enabled !== Boolean(row.enabled);
+  if (changed) {
+    state.store.setMonitorEnabled(row.id, enabled, {
+      status: enabled ? 'pending' : 'paused',
+      nowIso: nowIso(state),
+    });
+  }
+  const updated = state.store.getMonitorRow(row.id);
+  return { view: buildMonitorItem(state, updated), row: updated, changed };
+}
+
+function revealTarget(state, id) {
+  const row = requireRow(state, id);
+  return { target: decryptExistingTarget(state, row), row };
+}
+
+export function createMonitorServices({
+  db,
+  crypto,
+  clock = Date.now,
+  statusPageStore,
+  pingCapability = null,
+  dnsLookup = undefined,
+}) {
+  if (!db) throw new Error('createMonitorServices 需要 db');
+  if (!crypto) throw new Error('createMonitorServices 需要 crypto');
+  if (!statusPageStore) throw new Error('createMonitorServices 需要 statusPageStore');
+  const store = createMonitorStore({ db, crypto });
+  const state = { db, crypto, clock, statusPageStore, pingCapability, dnsLookup, store };
+  return {
+    store,
+    list: (query) => listMonitors(state, query),
+    get: (id) => getMonitor(state, id),
+    create: (input) => createMonitor(state, input),
+    update: (id, input) => updateMonitor(state, id, input),
+    remove: (id, confirmName) => removeMonitor(state, id, confirmName),
+    setEnabled: (id, enabled) => setEnabled(state, id, enabled),
+    revealTarget: (id) => revealTarget(state, id),
+    requireRow: (id) => requireRow(state, id),
+    buildMonitorItem: (row) => buildMonitorItem(state, row),
+    metricsEntity: (id) => store.getMonitorRow(Number(id)),
+    buildMonitorsSummary,
+    statusPageState: () => statusPageState(state),
+  };
+}

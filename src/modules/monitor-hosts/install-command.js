@@ -1,6 +1,6 @@
 import { HttpError } from '../../errors.js';
 import { AGENT_VERSION, isAgentVersion } from '../../shared/agent-version.js';
-import { HOST_TOKEN_PATTERN } from './token.js';
+import { HOST_TOKEN_PATTERN } from '../../shared/host-token.js';
 
 /*
  * 一条可粘贴的 POSIX sh 安装/卸载命令（同源 HTTPS 下载 + SHA-256 校验后才执行）。

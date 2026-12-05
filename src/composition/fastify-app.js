@@ -13,6 +13,8 @@ import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import { BODY_LIMIT } from '../infra/config.js';
+import { resolvePublicUrl } from '../infra/public-url.js';
+import { isTrustedProxyRequest } from '../infra/client-ip.js';
 import { registerRequestId, genReqId } from '../http/fastify/request-id.js';
 import { registerSecurityHeaders } from '../http/fastify/security.js';
 import { registerAccessLog } from '../http/fastify/access-log.js';
@@ -32,6 +34,7 @@ import { registerSurface } from '../http/fastify/surface.js';
 import { createB3aServices } from './b3a-services.js';
 import { createB3bServices } from './b3b-services.js';
 import { createB3cServices } from './b3c-services.js';
+import { createB4Services } from './b4-services.js';
 
 export { MAX_PARAM_LENGTH };
 
@@ -158,68 +161,120 @@ async function registerMountedSurfaces(app, surfaceOptions) {
 }
 
 function registerServiceLifecycle(app, services) {
-  if (!services?.dispose && !services?.b3b?.dispose) return;
+  if (!services?.dispose && !services?.b3b?.dispose && !services?.b4?.dispose) return;
   app.addHook('onClose', async () => {
+    services?.b4?.dispose?.();
     services?.b3c?.dispose?.();
     services?.b3b?.dispose?.();
     services?.dispose?.();
   });
 }
 
-function createRuntimeServices(options) {
-  const {
-    db = null,
-    dataDir = '',
-    keyPath = '',
-    authService = undefined,
-    holidaysFetchForYear = null,
-    onRetentionChange = null,
-    aiTestTimeoutMs = 30000,
-    substoreBaseUrl = '',
-    substoreClient = null,
-    fetchImpl = globalThis.fetch,
-    notificationDelivery = null,
-    b3bClock = Date.now,
-    crypto = null,
-    b3cClock = Date.now,
-    dnsLookup = undefined,
-    b3cTiming = null,
-  } = options;
-  if (!db) return null;
+function buildB3aRuntime(db, options) {
+  return createB3aServices({
+    db,
+    dataDir: options.dataDir,
+    keyPath: options.keyPath,
+    authService: options.authService,
+    holidaysFetchForYear: options.holidaysFetchForYear,
+    onRetentionChange: options.onRetentionChange,
+    aiTestTimeoutMs: options.aiTestTimeoutMs,
+  });
+}
+
+function buildB3bRuntime(db, options) {
+  return createB3bServices({
+    db,
+    dataDir: options.dataDir,
+    keyPath: options.keyPath,
+    substoreBaseUrl: options.substoreBaseUrl,
+    substoreClient: options.substoreClient,
+    fetchImpl: options.fetchImpl,
+    notificationDelivery: options.notificationDelivery,
+    clock: options.b3bClock,
+    crypto: options.crypto,
+  });
+}
+
+function buildB3cRuntime(db, options) {
+  return createB3cServices({
+    db,
+    dataDir: options.dataDir,
+    keyPath: options.keyPath,
+    substoreBaseUrl: options.substoreBaseUrl,
+    substoreClient: options.substoreClient,
+    fetchImpl: options.fetchImpl,
+    notificationDelivery: options.notificationDelivery,
+    crypto: options.crypto,
+    clock: options.b3cClock,
+    dnsLookup: options.dnsLookup,
+    timing: options.b3cTiming,
+  });
+}
+
+function buildB4PublicUrlSeam(env) {
+  const trustProxy = env?.TRUST_PROXY;
+  const proxySecret = env?.PROXY_SECRET;
   return {
-    ...createB3aServices({
-      db,
-      dataDir,
-      keyPath,
-      authService,
-      holidaysFetchForYear,
-      onRetentionChange,
-      aiTestTimeoutMs,
-    }),
-    b3c: createB3cServices({
-      db,
-      dataDir,
-      keyPath,
-      substoreBaseUrl,
-      substoreClient,
-      fetchImpl,
-      notificationDelivery,
-      crypto,
-      clock: b3cClock,
-      dnsLookup,
-      timing: b3cTiming,
-    }),
-    b3b: createB3bServices({
-      db,
-      dataDir,
-      keyPath,
-      substoreBaseUrl,
-      substoreClient,
-      fetchImpl,
-      notificationDelivery,
-      clock: b3bClock,
-      crypto,
-    }),
+    resolvePublicUrl: (request, options = {}) =>
+      resolvePublicUrl(request, { ...options, trustProxy, proxySecret }),
+    isTrustedProxyRequest: (request) => isTrustedProxyRequest(request, { trustProxy, proxySecret }),
+  };
+}
+
+function buildB4Runtime(db, options) {
+  return createB4Services({
+    db,
+    dataDir: options.dataDir,
+    keyPath: options.keyPath,
+    staticRoot: options.staticRoot,
+    crypto: options.b4Crypto,
+    clock: options.b4Clock,
+    agentAssetRoots: options.b4AgentAssetRoots,
+    vmConfig: options.b4VmConfig,
+    fetchImpl: options.fetchImpl,
+    pingCapability: options.b4PingCapability,
+    dnsLookup: options.b4DnsLookup,
+    enqueueMetrics: options.b4ReportEnqueue,
+    env: options.b4Env ?? process.env,
+    publicUrl: buildB4PublicUrlSeam(options.b4Env ?? process.env),
+  });
+}
+
+function createRuntimeServices(options) {
+  const runtime = {
+    db: options.db ?? null,
+    dataDir: options.dataDir ?? '',
+    keyPath: options.keyPath ?? '',
+    authService: options.authService,
+    holidaysFetchForYear: options.holidaysFetchForYear ?? null,
+    onRetentionChange: options.onRetentionChange ?? null,
+    aiTestTimeoutMs: options.aiTestTimeoutMs ?? 30000,
+    substoreBaseUrl: options.substoreBaseUrl ?? '',
+    substoreClient: options.substoreClient ?? null,
+    fetchImpl: options.fetchImpl ?? globalThis.fetch,
+    notificationDelivery: options.notificationDelivery ?? null,
+    b3bClock: options.b3bClock ?? Date.now,
+    crypto: options.crypto ?? null,
+    b3cClock: options.b3cClock ?? Date.now,
+    dnsLookup: options.dnsLookup,
+    b3cTiming: options.b3cTiming ?? null,
+    staticRoot: options.staticRoot ?? '',
+    b4Clock: options.b4Clock ?? Date.now,
+    b4AgentAssetRoots: options.b4AgentAssetRoots ?? null,
+    b4VmConfig: options.b4VmConfig ?? null,
+    b4PingCapability: options.b4PingCapability ?? null,
+    b4ReportEnqueue: options.b4ReportEnqueue ?? null,
+    b4Crypto: options.b4Crypto ?? null,
+    b4DnsLookup: options.b4DnsLookup,
+    b4Env: options.b4Env ?? null,
+  };
+  if (!runtime.db) return null;
+  return {
+    ...buildB3aRuntime(runtime.db, runtime),
+    b3c: buildB3cRuntime(runtime.db, runtime),
+    b3b: buildB3bRuntime(runtime.db, runtime),
+    b4: buildB4Runtime(runtime.db, runtime),
   };
 }
 
@@ -239,6 +294,15 @@ const SERVICE_OPTION_KEYS = [
   'b3cClock',
   'dnsLookup',
   'b3cTiming',
+  'staticRoot',
+  'b4Clock',
+  'b4AgentAssetRoots',
+  'b4VmConfig',
+  'b4PingCapability',
+  'b4ReportEnqueue',
+  'b4Crypto',
+  'b4DnsLookup',
+  'b4Env',
 ];
 
 function splitAppOptions(options) {
@@ -270,6 +334,8 @@ export async function buildApp(options = {}) {
   // authService 既用于横切 guard/路由，也必须回传给 B3a/B3b 服务装配；
   // 否则 createB3aServices 会懒加载默认 src/auth.js，覆盖注入的 stub。
   serviceOptions.authService = injectedAuthService;
+  // B4 采集器产物默认根与静态根一致（public/agent）；测试可注入独立根。
+  serviceOptions.staticRoot = staticRoot;
   const app = createFastifyInstance(fastifyOptions, internalErrorSink);
   registerRouteManifest(app);
   const services = createRuntimeServices(serviceOptions);

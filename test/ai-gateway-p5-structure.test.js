@@ -175,6 +175,25 @@ test('P5 结构：旧单体文件已删除，源码与入口不再引用旧路�
   assert.deepEqual(violations, [], '仍存在旧模块引用');
 });
 
+// 3.0-B4 监控域按 01 §4.3/prep 白名单显式复用旧监控模块中的纯规则
+// （validation/install-command/install-script/offline-package/query-range/cache/queries）；
+// 只登记精确的 from -> to，不改变跨模块默认规则，新增未登记依赖仍失败。
+const B4_PURE_RULE_IMPORTS = new Set([
+  'src/modules/b4/hosts/series.js -> src/modules/monitor-hosts/validation.js',
+  'src/modules/b4/hosts/service.js -> src/modules/monitor-hosts/install-command.js',
+  'src/modules/b4/hosts/service.js -> src/modules/monitor-hosts/install-script.js',
+  'src/modules/b4/hosts/service.js -> src/modules/monitor-hosts/offline-package.js',
+  'src/modules/b4/hosts/service.js -> src/modules/monitor-hosts/validation.js',
+  'src/modules/b4/hosts/store.js -> src/modules/monitor-hosts/validation.js',
+  'src/modules/b4/metrics/service.js -> src/modules/vm-metrics/cache.js',
+  'src/modules/b4/metrics/service.js -> src/modules/vm-metrics/query-range.js',
+  'src/modules/b4/metrics/service.js -> src/modules/vm-metrics/queries.js',
+  'src/modules/b4/monitors/service.js -> src/modules/monitor-services/validation.js',
+  'src/modules/b4/monitors/store.js -> src/modules/monitor-services/validation.js',
+  'src/modules/b4/report/service.js -> src/modules/monitor-hosts/validation.js',
+  'src/modules/b4/status-page/store.js -> src/modules/monitor-services/validation.js',
+]);
+
 test('P5 结构：模块边界与依赖方向正确（跨模块只走 service.js）', () => {
   const { files, byPath } = buildImportGraph();
   const violations = [];
@@ -185,7 +204,8 @@ test('P5 结构：模块边界与依赖方向正确（跨模块只走 service.js
       const to = relative(target);
       const targetModule = to.match(/^src\/modules\/([^/]+)\//)?.[1] || '';
       if (sourceModule && targetModule && targetModule !== sourceModule) {
-        if (!to.endsWith('/service.js')) {
+        const allowedPureRule = B4_PURE_RULE_IMPORTS.has(`${from} -> ${to}`);
+        if (!allowedPureRule && !to.endsWith('/service.js')) {
           violations.push(`${from} -> ${to}（跨模块只允许对方 service.js）`);
         }
       }

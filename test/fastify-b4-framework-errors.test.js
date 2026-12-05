@@ -1,0 +1,195 @@
+/*
+ * B4 安审打回 C1/C3/C6：外部冻结面的框架级错误与兜底出口。
+ *
+ * - 路由匹配前的非法百分号/超长参数不得被改写成 3.0 JSON；
+ *   按严格前缀/逐方法返回旧协议响应（status-page HTML、/i 文本或 405、
+ *   report JSON、agent 文本），并带全局安全头。
+ * - 状态页 URL 解析兜底也必须经过同一包装层（CSP/frame/permissions/requestId）。
+ * - 外部路由未预期异常保持纯文本 500（不 JSON）。
+ */
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { closeB4, createB4App } from './helpers/b4-app.js';
+import { seedStatusPage } from './helpers/b4-fixtures.js';
+import { rawRequest } from './helpers/b4-raw-http.js';
+import { handleStatusPage } from '../src/http/fastify/routes/b4-external-routes.js';
+
+const CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+const LONG = 'a'.repeat(5000);
+const FIXTURE_SLUG = `sp-${'cd'.repeat(16)}`;
+
+function assertGlobalHeaders(response) {
+  assert.equal(response.headers['x-content-type-options'], 'nosniff');
+  assert.equal(response.headers['referrer-policy'], 'no-referrer');
+  assert.equal(response.headers['x-frame-options'], 'DENY');
+  assert.ok(response.headers['permissions-policy']);
+  assert.ok(response.headers['x-request-id']);
+}
+
+function assertPlain404(response) {
+  assert.equal(response.status, 404);
+  assert.equal(response.headers['content-type'], 'text/plain; charset=utf-8');
+  assert.equal(response.headers['cache-control'], 'no-store');
+  assert.equal(response.text, 'Not Found');
+  assertGlobalHeaders(response);
+}
+
+function assertOldJson404(response) {
+  assert.equal(response.status, 404);
+  assert.equal(response.headers['content-type'], 'application/json; charset=utf-8');
+  assert.equal(response.headers['cache-control'], 'no-store');
+  assert.equal(response.text, JSON.stringify({ error: { message: '接口不存在' } }));
+  assertGlobalHeaders(response);
+}
+
+function assertHtml404(response, expectedBody) {
+  assert.equal(response.status, 404);
+  assert.equal(response.headers['content-type'], 'text/html; charset=utf-8');
+  assert.equal(response.headers['cache-control'], 'no-store');
+  assert.equal(response.headers['content-security-policy'], CSP);
+  assert.equal(response.headers['x-robots-tag'], 'noindex, nofollow');
+  assert.equal(response.headers['content-length'], String(response.raw.length));
+  assertGlobalHeaders(response);
+  assert.ok(response.text.includes('页面不存在'));
+  if (expectedBody) assert.deepEqual(response.raw, expectedBody);
+}
+
+async function setup(t, extra = {}) {
+  const context = await createB4App(extra);
+  t.after(() => closeB4(context));
+  seedStatusPage(context.db, context.key, {
+    enabled: true,
+    tokenRequired: false,
+    slug: FIXTURE_SLUG,
+  });
+  const port = Number(new URL(await context.listen()).port);
+  return { context, port };
+}
+
+test('非法百分号：status-page 404 HTML、/i 404/405 文本、report 404 JSON、agent 文本', async (t) => {
+  const { port } = await setup(t);
+  const baseline = await rawRequest(port, { path: `/status-page/${FIXTURE_SLUG}-unknown` });
+  assertHtml404(baseline);
+
+  const status = await rawRequest(port, { path: '/status-page/%zz' });
+  assertHtml404(status, baseline.raw);
+  const statusHead = await rawRequest(port, { method: 'HEAD', path: '/status-page/%zz' });
+  assert.equal(statusHead.status, 404);
+  assert.equal(statusHead.raw.length, 0);
+  assert.equal(statusHead.headers['content-type'], 'text/html; charset=utf-8');
+  assert.equal(statusHead.headers['content-security-policy'], CSP);
+  assert.equal(statusHead.headers['content-length'], status.headers['content-length']);
+  assertGlobalHeaders(statusHead);
+  const deckStatus = await rawRequest(port, { path: '/deck/status-page/%zz' });
+  assertHtml404(deckStatus, baseline.raw);
+
+  assertPlain404(await rawRequest(port, { path: '/i/%zz' }));
+  const iHead = await rawRequest(port, { method: 'HEAD', path: '/i/%zz' });
+  assert.equal(iHead.status, 405);
+  assert.equal(iHead.headers.allow, 'GET');
+  assert.equal(iHead.raw.length, 0);
+  const iPost = await rawRequest(port, { method: 'POST', path: '/i/%zz', body: 'x' });
+  assert.equal(iPost.status, 405);
+  assert.equal(iPost.headers.allow, 'GET');
+  assert.equal(iPost.text, 'Method Not Allowed');
+  assertGlobalHeaders(iPost);
+
+  assertOldJson404(await rawRequest(port, { method: 'POST', path: '/api/host/report/%zz' }));
+  assertOldJson404(await rawRequest(port, { method: 'GET', path: '/api/host/report/%zz' }));
+  assertOldJson404(await rawRequest(port, { method: 'POST', path: '/deck/api/host/report/%zz' }));
+
+  assertPlain404(await rawRequest(port, { path: '/api/host/agent/%zz' }));
+  assertPlain404(await rawRequest(port, { path: '/api/host/agent/3.0.0/%zz' }));
+  assertOldJson404(await rawRequest(port, { method: 'POST', path: '/api/host/agent/3.0.0/%zz' }));
+});
+
+test('超长路径参数：外部面 404 协议原生响应，内部 /api/v1 仍是 414 统一错误', async (t) => {
+  const { port } = await setup(t);
+  assertHtml404(await rawRequest(port, { path: `/status-page/${LONG}` }));
+  assertPlain404(await rawRequest(port, { path: `/i/${LONG}` }));
+  assertOldJson404(await rawRequest(port, { method: 'GET', path: `/api/host/report/${LONG}` }));
+  assertPlain404(await rawRequest(port, { path: `/api/host/agent/${LONG}/linux-amd64` }));
+
+  const internalBad = await rawRequest(port, { path: '/api/v1/hosts/%zz' });
+  assert.equal(internalBad.status, 400);
+  assert.equal(internalBad.headers['content-type'], 'application/json; charset=utf-8');
+  assert.equal(JSON.parse(internalBad.text).error.code, 'invalid_query');
+
+  const internalLong = await rawRequest(port, { path: `/api/v1/hosts/${LONG}` });
+  assert.equal(internalLong.status, 414);
+  assert.equal(JSON.parse(internalLong.text).error.code, 'uri_too_long');
+
+  // 近似前缀（reportx/xxx）不得被外部面放行；仍是内部框架错误出口。
+  const nearPrefix = await rawRequest(port, { path: '/api/host/reportx/%zz' });
+  assert.equal(nearPrefix.status, 400);
+  assert.equal(nearPrefix.headers['content-type'], 'application/json; charset=utf-8');
+  assert.equal(JSON.parse(nearPrefix.text).error.code, 'invalid_query');
+  assert.equal(nearPrefix.text.includes('页面不存在'), false);
+});
+
+test('状态页 URL 解析兜底也带全局安全头（C3）', async () => {
+  const captured = { status: 0, headers: {}, body: null };
+  const reply = {
+    raw: {
+      headersSent: false,
+      writeHead(status, headers) {
+        captured.status = status;
+        captured.headers = headers;
+      },
+      end(body) {
+        captured.body = body === undefined ? Buffer.alloc(0) : Buffer.from(body);
+      },
+    },
+  };
+  const request = {
+    id: 'fallback-request-id',
+    method: 'GET',
+    raw: { url: 'http://[', method: 'GET', headers: {}, socket: {} },
+  };
+  let rendererCalled = false;
+  await handleStatusPage(request, reply, {
+    statusPageRenderer: async () => {
+      rendererCalled = true;
+    },
+  });
+  assert.equal(rendererCalled, false);
+  assert.equal(captured.status, 404);
+  assert.equal(captured.headers['Content-Type'], 'text/html; charset=utf-8');
+  assert.equal(captured.headers['Content-Security-Policy'], CSP);
+  assert.equal(captured.headers['X-Frame-Options'], 'DENY');
+  assert.equal(captured.headers['Referrer-Policy'], 'no-referrer');
+  assert.equal(captured.headers['X-Content-Type-Options'], 'nosniff');
+  assert.equal(captured.headers['X-Robots-Tag'], 'noindex, nofollow');
+  assert.equal(captured.headers['x-request-id'], 'fallback-request-id');
+  assert.equal(captured.headers['Cache-Control'], 'no-store');
+  assert.ok(captured.headers['Permissions-Policy']);
+  assert.equal(String(captured.headers['Content-Length']), String(captured.body.length));
+  assert.ok(captured.body.toString('utf8').includes('页面不存在'));
+});
+
+test('外部路由未预期异常：纯文本 500 + 安全头，不返回 3.0 JSON（C6）', async (t) => {
+  let calls = 0;
+  const context = await createB4App({
+    b4Clock: () => {
+      calls += 1;
+      throw new Error('clock down');
+    },
+  });
+  t.after(() => closeB4(context));
+  seedStatusPage(context.db, context.key, {
+    enabled: true,
+    tokenRequired: false,
+    slug: FIXTURE_SLUG,
+  });
+  const port = Number(new URL(await context.listen()).port);
+  const response = await rawRequest(port, { path: `/status-page/${FIXTURE_SLUG}` });
+  assert.ok(calls > 0, '应触发注入时钟异常');
+  assert.equal(response.status, 500);
+  assert.equal(response.headers['content-type'], 'text/plain; charset=utf-8');
+  assert.equal(response.text, 'Internal Server Error');
+  assert.equal(response.headers['cache-control'], 'no-store');
+  assertGlobalHeaders(response);
+  assert.equal(response.text.includes('"error"'), false);
+  const health = await rawRequest(port, { path: '/health' });
+  assert.equal(health.status, 200);
+});

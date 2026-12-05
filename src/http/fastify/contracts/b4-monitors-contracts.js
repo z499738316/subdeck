@@ -1,0 +1,337 @@
+/*
+ * 3.0-B4 monitors 管理契约（纯常量）。
+ * 视图只给 targetSummary；完整 target 只在 reveal 响应出现。
+ */
+import { B4_STATUS_PAGE_VIEW } from './b4-common-contracts.js';
+
+const NULLABLE_NUMBER = { type: ['number', 'null'] };
+const NULLABLE_STRING = { type: ['string', 'null'] };
+
+export const B4_MONITOR_HEARTBEAT = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['status', 'checkedAt', 'responseMs', 'attempts', 'errorType', 'httpStatus'],
+  properties: {
+    status: { type: 'string', enum: ['up', 'down'] },
+    checkedAt: { type: 'string' },
+    responseMs: NULLABLE_NUMBER,
+    attempts: { type: 'integer' },
+    errorType: { type: 'string' },
+    httpStatus: { type: 'integer' },
+  },
+};
+
+export const B4_MONITOR_VIEW = {
+  type: 'object',
+  additionalProperties: false,
+  required: [
+    'id',
+    'name',
+    'group',
+    'type',
+    'status',
+    'targetSummary',
+    'method',
+    'expectedStatus',
+    'intervalSeconds',
+    'timeoutSeconds',
+    'retries',
+    'notifyEnabled',
+    'enabled',
+    'lastCheckedAt',
+    'lastResponseMs',
+    'lastErrorType',
+    'lastHttpStatus',
+    'certExpiresAt',
+    'availability24h',
+    'availability30d',
+    'heartbeats',
+  ],
+  properties: {
+    id: { type: 'integer' },
+    name: { type: 'string' },
+    group: { type: 'string' },
+    type: { type: 'string', enum: ['http', 'tcp', 'ping'] },
+    status: { type: 'string', enum: ['up', 'down', 'pending', 'paused', 'unsupported'] },
+    targetSummary: { type: 'string' },
+    method: { type: 'string' },
+    expectedStatus: { type: 'integer' },
+    intervalSeconds: { type: 'integer' },
+    timeoutSeconds: { type: 'integer' },
+    retries: { type: 'integer' },
+    notifyEnabled: { type: 'boolean' },
+    enabled: { type: 'boolean' },
+    lastCheckedAt: NULLABLE_STRING,
+    lastResponseMs: NULLABLE_NUMBER,
+    lastErrorType: { type: 'string' },
+    lastHttpStatus: { type: 'integer' },
+    certExpiresAt: NULLABLE_STRING,
+    availability24h: NULLABLE_NUMBER,
+    availability30d: NULLABLE_NUMBER,
+    heartbeats: { type: 'array', items: { $ref: '#/components/schemas/B4MonitorHeartbeat' } },
+  },
+};
+
+export const B4_MONITOR_DETAIL_VIEW = {
+  ...B4_MONITOR_VIEW,
+  required: [...B4_MONITOR_VIEW.required, 'chart', 'lastNotification'],
+  properties: {
+    ...B4_MONITOR_VIEW.properties,
+    chart: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['at', 'ms'],
+        properties: { at: { type: 'integer' }, ms: { type: 'integer' } },
+      },
+    },
+    lastNotification: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['result', 'detail', 'at'],
+      properties: {
+        result: { type: 'string', enum: ['success', 'failed', 'skipped', 'none'] },
+        detail: { type: 'string' },
+        at: NULLABLE_STRING,
+      },
+    },
+  },
+};
+
+export const B4_MONITOR_SUMMARY = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['total', 'up', 'down', 'paused', 'unsupported', 'pending', 'overall'],
+  properties: {
+    total: { type: 'integer' },
+    up: { type: 'integer' },
+    down: { type: 'integer' },
+    paused: { type: 'integer' },
+    unsupported: { type: 'integer' },
+    pending: { type: 'integer' },
+    overall: { type: 'string', enum: ['normal', 'abnormal', 'checking', 'none'] },
+  },
+};
+
+export const B4_MONITOR_LIST_RESPONSE = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['data', 'pagination', 'meta'],
+  properties: {
+    data: { type: 'array', items: { $ref: '#/components/schemas/B4MonitorView' } },
+    pagination: { $ref: '#/components/schemas/Pagination' },
+    meta: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['summary', 'pingSupported', 'notifyMissing', 'statusPage'],
+      properties: {
+        summary: { $ref: '#/components/schemas/B4MonitorSummary' },
+        pingSupported: { type: 'boolean' },
+        notifyMissing: { type: 'boolean' },
+        statusPage: { $ref: '#/components/schemas/B4StatusPageView' },
+      },
+    },
+  },
+};
+
+export const B4_MONITOR_RESPONSE = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['data'],
+  properties: { data: { $ref: '#/components/schemas/B4MonitorView' } },
+};
+
+export const B4_MONITOR_DETAIL_RESPONSE = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['data'],
+  properties: { data: { $ref: '#/components/schemas/B4MonitorDetailView' } },
+};
+
+export const B4_MONITOR_CREATE = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['name', 'type', 'target'],
+  properties: {
+    name: { type: 'string', minLength: 1, maxLength: 32 },
+    type: { type: 'string', enum: ['http', 'tcp', 'ping'] },
+    target: { type: 'string', minLength: 1, maxLength: 2000 },
+    group: { type: 'string', maxLength: 20 },
+    enabled: { type: 'boolean' },
+    notifyEnabled: { type: 'boolean' },
+    intervalSeconds: { type: 'integer' },
+    timeoutSeconds: { type: 'integer' },
+    retries: { type: 'integer' },
+    method: { type: 'string', enum: ['GET', 'HEAD'] },
+    expectedStatus: { type: 'integer', minimum: 100, maximum: 599 },
+  },
+};
+
+export const B4_MONITOR_UPDATE = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    name: { type: 'string', minLength: 1, maxLength: 32 },
+    type: { type: 'string', enum: ['http', 'tcp', 'ping'] },
+    target: { type: 'string', minLength: 1, maxLength: 2000 },
+    group: { type: 'string', maxLength: 20 },
+    notifyEnabled: { type: 'boolean' },
+    intervalSeconds: { type: 'integer' },
+    timeoutSeconds: { type: 'integer' },
+    retries: { type: 'integer' },
+    method: { type: 'string', enum: ['GET', 'HEAD'] },
+    expectedStatus: { type: 'integer', minimum: 100, maximum: 599 },
+    confirmTargetChange: { type: 'boolean' },
+  },
+};
+
+export const B4_MONITOR_ENABLED = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['enabled'],
+  properties: { enabled: { type: 'boolean' } },
+};
+
+export const B4_MONITOR_TARGET_REVEAL_RESPONSE = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['data'],
+  properties: {
+    data: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['target'],
+      properties: { target: { type: 'string' } },
+    },
+  },
+};
+
+export const B4_MONITOR_PAGINATION_QUERY = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    page: { type: 'integer', minimum: 1, maximum: 1_000_000 },
+    pageSize: { type: 'integer', minimum: 1, maximum: 200 },
+  },
+};
+
+export const B4_MONITOR_DELETE_QUERY = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['confirmName'],
+  properties: { confirmName: { type: 'string', maxLength: 32 } },
+};
+
+export const B4_MONITOR_ID_PARAMS = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['id'],
+  properties: { id: { type: 'string', pattern: '^[1-9][0-9]{0,11}$' } },
+};
+
+const ID_PATH = '/:id';
+const COMMON_ERRORS = [401, 403, 405, 413, 415, 422, 500];
+
+export const SCHEMAS = {
+  B4MonitorHeartbeat: B4_MONITOR_HEARTBEAT,
+  B4MonitorView: B4_MONITOR_VIEW,
+  B4MonitorDetailView: B4_MONITOR_DETAIL_VIEW,
+  B4MonitorSummary: B4_MONITOR_SUMMARY,
+  B4MonitorListResponse: B4_MONITOR_LIST_RESPONSE,
+  B4MonitorResponse: B4_MONITOR_RESPONSE,
+  B4MonitorDetailResponse: B4_MONITOR_DETAIL_RESPONSE,
+  B4MonitorCreate: B4_MONITOR_CREATE,
+  B4MonitorUpdate: B4_MONITOR_UPDATE,
+  B4MonitorEnabled: B4_MONITOR_ENABLED,
+  B4MonitorTargetRevealResponse: B4_MONITOR_TARGET_REVEAL_RESPONSE,
+  B4MonitorPaginationQuery: B4_MONITOR_PAGINATION_QUERY,
+  B4MonitorDeleteQuery: B4_MONITOR_DELETE_QUERY,
+  B4MonitorIdParams: B4_MONITOR_ID_PARAMS,
+  B4StatusPageView: B4_STATUS_PAGE_VIEW,
+};
+
+export const ROUTES = [
+  {
+    method: 'GET',
+    path: '/api/v1/monitors',
+    operationId: 'monitorsList',
+    summary: '服务监控列表（分页 + 汇总）',
+    query: 'B4MonitorPaginationQuery',
+    success: { status: 200, schema: 'B4MonitorListResponse' },
+    errors: COMMON_ERRORS,
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/monitors',
+    operationId: 'monitorsCreate',
+    summary: '创建服务监控',
+    query: 'EmptyQuery',
+    body: 'B4MonitorCreate',
+    success: { status: 201, schema: 'B4MonitorResponse' },
+    errors: [401, 403, 405, 409, 413, 415, 422, 429, 500, 503],
+  },
+  {
+    method: 'GET',
+    path: `/api/v1/monitors${ID_PATH}`,
+    operationId: 'monitorsGet',
+    summary: '服务监控详情（chart + lastNotification）',
+    query: 'EmptyQuery',
+    params: 'B4MonitorIdParams',
+    success: { status: 200, schema: 'B4MonitorDetailResponse' },
+    errors: COMMON_ERRORS,
+  },
+  {
+    method: 'PUT',
+    path: `/api/v1/monitors${ID_PATH}`,
+    operationId: 'monitorsUpdate',
+    summary: '更新服务监控（目标变更需确认）',
+    query: 'EmptyQuery',
+    params: 'B4MonitorIdParams',
+    body: 'B4MonitorUpdate',
+    success: { status: 200, schema: 'B4MonitorResponse' },
+    errors: [401, 403, 405, 409, 413, 415, 422, 429, 500, 503],
+  },
+  {
+    method: 'DELETE',
+    path: `/api/v1/monitors${ID_PATH}`,
+    operationId: 'monitorsDelete',
+    summary: '删除服务监控（confirmName）',
+    query: 'B4MonitorDeleteQuery',
+    params: 'B4MonitorIdParams',
+    success: { status: 204, schema: null },
+    errors: [401, 403, 405, 409, 413, 415, 422, 429, 500],
+  },
+  {
+    method: 'PUT',
+    path: `/api/v1/monitors${ID_PATH}/enabled`,
+    operationId: 'monitorsEnabled',
+    summary: '启用/暂停服务监控（严格布尔）',
+    query: 'EmptyQuery',
+    params: 'B4MonitorIdParams',
+    body: 'B4MonitorEnabled',
+    success: { status: 200, schema: 'B4MonitorResponse' },
+    errors: [401, 403, 405, 413, 415, 422, 429, 500],
+  },
+  {
+    method: 'POST',
+    path: `/api/v1/monitors${ID_PATH}/secrets/target/reveal`,
+    operationId: 'monitorsRevealTarget',
+    summary: '读取监控目标明文（审计 + no-store）',
+    query: 'EmptyQuery',
+    params: 'B4MonitorIdParams',
+    body: 'EmptyBody',
+    success: { status: 200, schema: 'B4MonitorTargetRevealResponse' },
+    errors: [401, 403, 405, 413, 415, 422, 429, 500, 503],
+  },
+  {
+    method: 'GET',
+    path: `/api/v1/monitors${ID_PATH}/metrics`,
+    operationId: 'monitorsMetrics',
+    summary: '服务监控长期指标',
+    query: 'B4MetricsQuery',
+    params: 'B4MonitorIdParams',
+    success: { status: 200, schema: 'B4MetricsResponse' },
+    errors: [401, 403, 405, 422, 500, 503],
+  },
+];

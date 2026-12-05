@@ -1,5 +1,5 @@
 /*
- * B3b-AC-10 通用契约：94 操作/58 B3b 路由、认证/CSRF/404/405/422/429、分页边界、
+ * B3b-AC-10 通用契约：119 操作/58 B3b 路由、认证/CSRF/404/405/422/429、分页边界、
  * no-store/requestId、限流集合、OpenAPI 产物一致。
  */
 import assert from 'node:assert/strict';
@@ -33,20 +33,50 @@ function paramPath(routePath) {
     .replace(/:vid/g, '1');
 }
 
-test('路由清单：94 操作、B3b 恰 58、全部受保护、无 csrf:false/HEAD/accessLog', async (t) => {
+// B4 监控域受限路由（写/动作/reveal 30、下载 20/5、metrics 60）
+const B4_RATE_ROUTES = [
+  'POST /api/v1/hosts',
+  'PUT /api/v1/hosts/:id',
+  'DELETE /api/v1/hosts/:id',
+  'POST /api/v1/hosts/:id/actions/rotate-token',
+  'POST /api/v1/hosts/:id/secrets/token/reveal',
+  'POST /api/v1/hosts/:id/actions/install-command',
+  'POST /api/v1/hosts/:id/actions/install-link',
+  'GET /api/v1/hosts/:id/install-script',
+  'GET /api/v1/hosts/:id/offline-package',
+  'GET /api/v1/hosts/:id/metrics',
+  'POST /api/v1/monitors',
+  'PUT /api/v1/monitors/:id',
+  'DELETE /api/v1/monitors/:id',
+  'PUT /api/v1/monitors/:id/enabled',
+  'POST /api/v1/monitors/:id/secrets/target/reveal',
+  'GET /api/v1/monitors/:id/metrics',
+  'PUT /api/v1/status-pages/current',
+  'POST /api/v1/status-pages/current/secrets/token/reveal',
+  'POST /api/v1/status-pages/current/actions/rotate-token',
+  'POST /api/v1/status-pages/current/actions/reset-slug',
+];
+
+test('路由清单：119 操作、B3b 恰 58、全部受保护、无 csrf:false/accessLog（HEAD 仅 B4 下载）', async (t) => {
   const ctx = await createB3bApp();
   t.after(() => closeB3b(ctx));
   const apiRoutes = ctx.app.routeManifest.filter((route) => /\/api\/v1\//.test(route.url));
   const root = apiRoutes.filter((route) => route.url.startsWith('/api/v1/'));
   const deck = apiRoutes.filter((route) => route.url.startsWith('/deck/api/v1/'));
-  assert.equal(root.length, 94);
-  assert.equal(deck.length, 94);
-  assert.equal(API_ROUTES.length, 94);
+  assert.equal(root.length, 119);
+  assert.equal(deck.length, 119);
+  assert.equal(API_ROUTES.length, 119);
   const b3bOps = API_ROUTES.filter((route) => isB3b(route.path));
   assert.equal(b3bOps.length, 58);
-  assert.equal(
-    apiRoutes.some((route) => route.methods.includes('HEAD')),
-    false,
+  const headRoutes = apiRoutes.filter((route) => route.methods.includes('HEAD'));
+  assert.deepEqual(
+    [...new Set(headRoutes.map((route) => route.url))].sort(),
+    [
+      '/api/v1/hosts/:id/install-script',
+      '/api/v1/hosts/:id/offline-package',
+      '/deck/api/v1/hosts/:id/install-script',
+      '/deck/api/v1/hosts/:id/offline-package',
+    ].sort(),
   );
   assert.equal(
     apiRoutes.some((route) => route.config?.csrf === false),
@@ -176,6 +206,7 @@ test('限流集合恰为 01 登记路由；429 带整数 Retry-After 且只在�
     'GET /api/v1/ai/usage',
     'POST /api/v1/ai/models/actions/test',
     'POST /api/v1/ai/models/actions/fetch',
+    ...B4_RATE_ROUTES,
   ]);
   let now = 1_000_000;
   const ctx = await createB3bApp({ rateLimitNow: () => now });
@@ -202,15 +233,15 @@ test('限流集合恰为 01 登记路由；429 带整数 Retry-After 且只在�
   assert.equal(recovered.statusCode, 200, recovered.payload);
 });
 
-test('OpenAPI committed 产物：77 路径/94 操作、无 /deck、类型含新 schema', () => {
+test('OpenAPI committed 产物：95 路径/119 操作、无 /deck、类型含新 schema', () => {
   const doc = JSON.parse(fs.readFileSync(path.join(ROOT, 'contracts/openapi.json'), 'utf8'));
   assert.match(doc.openapi, /^3\.1/);
   const operations = Object.values(doc.paths).reduce(
     (sum, item) => sum + Object.keys(item).length,
     0,
   );
-  assert.equal(Object.keys(doc.paths).length, 77);
-  assert.equal(operations, 94);
+  assert.equal(Object.keys(doc.paths).length, 95);
+  assert.equal(operations, 119);
   assert.equal(
     Object.keys(doc.paths).some((item) => item.startsWith('/deck')),
     false,

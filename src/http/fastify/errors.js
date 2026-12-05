@@ -13,14 +13,21 @@ import { applyRequestIdHeader } from './request-id.js';
 import { applySecurityHeaders } from './security.js';
 import { normalizeDetails } from './error-details.js';
 import { sanitizeText } from './text.js';
+import { decodePathname, isApiPath, isExternalPath, matchApiRoute } from './route-path.js';
+import { externalFrameworkKind, sendExternalFrameworkError } from './external-framework.js';
 
 export { sanitizeText };
+export {
+  MAX_PARAM_LENGTH,
+  decodePathname,
+  isApiPath,
+  isExternalPath,
+  matchApiRoute,
+  rawPathname,
+} from './route-path.js';
 
 const LOG_MODULE = 'http-errors';
-const API_ROUTE_PATTERN = /^\/(?:deck\/)?api(?:\/|$)/;
 const CODE_PATTERN = /^[a-z][a-z0-9_]{1,63}$/;
-// 与 fastify-app.js 注册的 routerOptions.maxParamLength 保持一致（单来源在本文件）。
-export const MAX_PARAM_LENGTH = 4096;
 
 export const ERROR_MESSAGES = Object.freeze({
   invalid_json: '请求体不是合法 JSON',
@@ -46,7 +53,6 @@ export const ERROR_MESSAGES = Object.freeze({
   unavailable: '服务不可用',
   timeout: '上游服务超时',
 });
-
 export const DEFAULT_CODE_BY_STATUS = Object.freeze({
   400: 'invalid_query',
   401: 'unauthorized',
@@ -255,65 +261,6 @@ export function sendApiError(reply, request, options = {}) {
   return reply.send(body);
 }
 
-export function rawPathname(rawUrl) {
-  const text = String(rawUrl ?? '');
-  const index = text.indexOf('?');
-  return index < 0 ? text : text.slice(0, index);
-}
-
-/** 只解码一次；非法百分号编码返回 null。 */
-export function decodePathname(rawUrl) {
-  const raw = rawPathname(rawUrl);
-  if (!raw.startsWith('/')) return null;
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return null;
-  }
-}
-
-export function isApiPath(pathname) {
-  return API_ROUTE_PATTERN.test(String(pathname || ''));
-}
-
-/**
- * 匹配显式 API 路由模板（`/:param` 段）。返回 { overlong }：
- * overlong 表示路径段超过 maxParamLength——静态 wildcard 会先兜住超长参数，
- * 使 find-my-way 的 onMaxParamLength 不可达，这里按同一语义补发 414。
- */
-function matchRoute(routeUrl, pathname, maxParamLength) {
-  const routeSegments = String(routeUrl).split('/');
-  const pathSegments = String(pathname).split('/');
-  if (routeSegments.length !== pathSegments.length) return null;
-  let overlong = false;
-  for (let index = 0; index < routeSegments.length; index += 1) {
-    const routeSegment = routeSegments[index];
-    const value = pathSegments[index];
-    if (routeSegment === '*') return { overlong };
-    if (routeSegment.startsWith(':')) {
-      if (!value) return null;
-      if (value.length > maxParamLength) overlong = true;
-    } else if (routeSegment !== value) {
-      return null;
-    }
-  }
-  return { overlong };
-}
-
-/** 405/414 共用：只匹配显式 API 路由（静态 wildcard/挂载根不在白名单内）。 */
-export function matchApiRoute(routeManifest, pathname, maxParamLength = MAX_PARAM_LENGTH) {
-  const methods = new Set();
-  let overlong = false;
-  for (const route of routeManifest || []) {
-    if (!API_ROUTE_PATTERN.test(route.url)) continue;
-    const match = matchRoute(route.url, pathname, maxParamLength);
-    if (!match) continue;
-    if (match.overlong) overlong = true;
-    for (const method of route.methods || []) methods.add(String(method).toUpperCase());
-  }
-  return { methods: [...methods].sort(), overlong };
-}
-
 function sendTextNotFound(reply) {
   return reply
     .code(404)
@@ -325,6 +272,20 @@ function sendTextNotFound(reply) {
 /** Fastify frameworkErrors 回调：不执行 onRequest/onSend，必须手动补齐安全出口。 */
 export function createFrameworkErrors({ internalErrorSink } = {}) {
   return function frameworkErrors(error, request, reply) {
+    const externalKind = externalFrameworkKind(request?.raw?.url);
+    if (externalKind) {
+      try {
+        reply.hijack();
+        sendExternalFrameworkError(externalKind, request, reply);
+      } catch {
+        try {
+          reply.raw.destroy();
+        } catch {
+          /* 连接已不可写，忽略。 */
+        }
+      }
+      return;
+    }
     let status = 400;
     let code = 'invalid_query';
     if (error?.code === 'FST_ERR_MAX_PARAM_LENGTH') {
@@ -352,6 +313,19 @@ export function createFrameworkErrors({ internalErrorSink } = {}) {
 export function registerErrorHandling(app, { internalErrorSink, routeManifest } = {}) {
   app.setErrorHandler((error, request, reply) => {
     if (reply.sent) return;
+    // 外部冻结面不被 3.0 错误体改写；路由应自行输出协议原生错误，这里只做兜底。
+    if (request.routeOptions?.config?.external === true) {
+      if (reply.raw?.headersSent) {
+        try {
+          reply.raw.destroy();
+        } catch {
+          /* 连接已断开 */
+        }
+        return;
+      }
+      reply.code(500).header('Cache-Control', 'no-store').type('text/plain; charset=utf-8');
+      return reply.send('Internal Server Error');
+    }
     const normalized = normalizeError(error);
     if (normalized.log) logInternalError(internalErrorSink, error, request);
     sendApiError(reply, request, normalized);
@@ -360,6 +334,8 @@ export function registerErrorHandling(app, { internalErrorSink, routeManifest } 
   app.setNotFoundHandler((request, reply) => {
     const pathname = decodePathname(request.raw?.url);
     if (pathname === null || !isApiPath(pathname)) return sendTextNotFound(reply);
+    // 外部路径逐条显式注册并自行输出协议原生 404；兜底也绝不用 3.0 JSON 体。
+    if (isExternalPath(pathname)) return sendTextNotFound(reply);
     const { methods, overlong } = matchApiRoute(routeManifest, pathname);
     if (overlong) {
       return sendApiError(reply, request, { status: 414, code: 'uri_too_long' });

@@ -33,8 +33,9 @@ import { createHostsHandlers } from '../modules/monitor-hosts/handlers.js';
 import { findHostRowById } from '../modules/monitor-hosts/index.js';
 import { createMonitorHandlers } from '../modules/monitor-services/handlers.js';
 import { getMonitorRow } from '../modules/monitor-services/index.js';
+import * as monitorServiceStore from '../modules/monitor-services/store.js';
 import { createMetricsHandlers } from '../modules/vm-metrics/handlers.js';
-import { createMonitorStatusPageHandler } from '../modules/monitor-services/public-status-page.js';
+import { createMonitorStatusPageHandler } from '../modules/monitor-services/public-status-page-legacy.js';
 import { createSettingsHandlers } from '../modules/settings/handlers.js';
 import { createMcpHandlers } from '../modules/mcp/handlers.js';
 import { createResourcesHandlers } from '../modules/resources/handlers.js';
@@ -172,7 +173,9 @@ export function createApp() {
   const domainHandlers = createDomainHandlers(handlerDeps);
   const apiRoutes = createApiRoutes(buildRouteBag(domainHandlers));
   const handleApi = createApiHandler({ apiRoutes, getAuth, sendError });
-  const monitorStatusPage = createMonitorStatusPageHandler({ sendText, sendJson });
+  const monitorStatusPage = createMonitorStatusPageHandler({
+    store: monitorServiceStore,
+  });
   const handleRequest = createRequestHandler({
     handleApi,
     handleAiGateway,

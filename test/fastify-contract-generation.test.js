@@ -11,6 +11,9 @@ import { API_SCHEMAS } from '../src/http/fastify/contracts/index.js';
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SECRET_PATTERNS = ['hk_', 'spt_', 'sk-', 'Bearer '];
 const LEGACY_ROUTE_MARKERS = [
+  '/api/hosts',
+  '/api/monitors',
+  '/api/monitors/status-page',
   '/api/resources',
   '/api/aggregates',
   '/api/auth/',
@@ -21,8 +24,26 @@ const LEGACY_ROUTE_MARKERS = [
   '/api/v1/secure',
 ];
 const SCHEMA_NAMES = Object.keys(API_SCHEMAS);
-// B3a 17 路径 + B3b 44 路径 + B3c 16 路径 = 77；操作 19 + 58 + 17 = 94。
+// B3a 17 + B3b 44 + B3c 16 + B4 18 = 95 路径；操作 19 + 58 + 17 + 25 = 119。
 const B3_PATHS = [
+  '/api/v1/hosts',
+  '/api/v1/hosts/{id}',
+  '/api/v1/hosts/{id}/actions/install-command',
+  '/api/v1/hosts/{id}/actions/install-link',
+  '/api/v1/hosts/{id}/actions/rotate-token',
+  '/api/v1/hosts/{id}/install-script',
+  '/api/v1/hosts/{id}/metrics',
+  '/api/v1/hosts/{id}/offline-package',
+  '/api/v1/hosts/{id}/secrets/token/reveal',
+  '/api/v1/monitors',
+  '/api/v1/monitors/{id}',
+  '/api/v1/monitors/{id}/enabled',
+  '/api/v1/monitors/{id}/metrics',
+  '/api/v1/monitors/{id}/secrets/target/reveal',
+  '/api/v1/status-pages/current',
+  '/api/v1/status-pages/current/actions/reset-slug',
+  '/api/v1/status-pages/current/actions/rotate-token',
+  '/api/v1/status-pages/current/secrets/token/reveal',
   '/api/v1/aggregates',
   '/api/v1/aggregates/preview',
   '/api/v1/aggregates/{id}',
@@ -162,7 +183,7 @@ function assertOpenApiPaths(doc) {
     (sum, pathItem) => sum + Object.keys(pathItem).length,
     0,
   );
-  assert.equal(operationCount, 94, 'B3a+B3b+B3c 必须恰有 94 条操作（77 条路径）');
+  assert.equal(operationCount, 119, 'B3a+B3b+B3c+B4 必须恰有 119 条操作（95 条路径）');
   assert.equal(
     Object.keys(doc.paths).some((path) => path.startsWith('/deck')),
     false,
@@ -241,13 +262,13 @@ function assertOpenApiComponents(doc) {
   assert.equal(cache.delete.responses['204'].content, undefined, 'DELETE cache 204 不得有响应体');
 }
 
-test('OpenAPI 3.1 只包含 B3a+B3b+B3c 94 条路由与错误契约', () => {
+test('OpenAPI 3.1 只包含 B3a+B3b+B3c+B4 119 条路由与错误契约', () => {
   const doc = JSON.parse(runs[0].openApiText);
   assertOpenApiPaths(doc);
   assertOpenApiComponents(doc);
 });
 
-test('前端类型由 OpenAPI 生成并覆盖全部 B3a+B3b schema', () => {
+test('前端类型由 OpenAPI 生成并覆盖全部管理面 schema', () => {
   const types = runs[0].typesText;
   assert.match(types, /contracts\/openapi\.json/);
   assert.match(types, /npm run contract:generate/);

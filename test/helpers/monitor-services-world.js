@@ -82,7 +82,7 @@ const MODULE_URLS = {
   probeTcp: '../../src/modules/monitor-services/probe-tcp.js',
   probePing: '../../src/modules/monitor-services/probe-ping.js',
   notify: '../../src/modules/monitor-services/notify.js',
-  statusPage: '../../src/modules/monitor-services/public-status-page.js',
+  statusPage: '../../src/modules/monitor-services/public-status-page-legacy.js',
   notifications: '../../src/notifications.js',
   vm: '../../src/modules/vm-metrics/service.js',
 };

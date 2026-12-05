@@ -57,6 +57,16 @@ import {
   ROUTES as NOTIFICATIONS_ROUTES,
 } from './notifications-contracts.js';
 import { SCHEMAS as B3C_SCHEMAS, ROUTES as B3C_ROUTES } from './b3c-contracts.js';
+import { SCHEMAS as B4_HOSTS_SCHEMAS } from './b4-hosts-contracts.js';
+import { ROUTES as B4_HOSTS_ROUTES } from './b4-hosts-routes-contracts.js';
+import {
+  SCHEMAS as B4_MONITORS_SCHEMAS,
+  ROUTES as B4_MONITORS_ROUTES,
+} from './b4-monitors-contracts.js';
+import {
+  SCHEMAS as B4_STATUS_PAGES_SCHEMAS,
+  ROUTES as B4_STATUS_PAGES_ROUTES,
+} from './b4-status-pages-contracts.js';
 
 export const API_SCHEMAS = Object.freeze({
   ...RESOURCES_SCHEMAS,
@@ -64,6 +74,9 @@ export const API_SCHEMAS = Object.freeze({
   ...SUBSCRIPTIONS_SCHEMAS,
   ...NOTIFICATIONS_SCHEMAS,
   ...B3C_SCHEMAS,
+  ...B4_HOSTS_SCHEMAS,
+  ...B4_MONITORS_SCHEMAS,
+  ...B4_STATUS_PAGES_SCHEMAS,
   SetupRequest: SETUP_REQUEST,
   LoginRequest: LOGIN_REQUEST,
   AuthUserResponse: AUTH_USER_RESPONSE,
@@ -257,4 +270,7 @@ export const API_ROUTES = Object.freeze([
   ...SUBSCRIPTIONS_ROUTES,
   ...NOTIFICATIONS_ROUTES,
   ...B3C_ROUTES,
+  ...B4_HOSTS_ROUTES,
+  ...B4_MONITORS_ROUTES,
+  ...B4_STATUS_PAGES_ROUTES,
 ]);
