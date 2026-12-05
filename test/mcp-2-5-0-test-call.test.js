@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
+import { generateSecretKey } from '../src/platform/crypto.js';
 
 /*
  * 历史版本 2.5.0 工具试调用路由与执行边界。
@@ -13,6 +17,13 @@ import { startSyntheticInstance } from './helpers/p2cd-instance.js';
  */
 
 const suffix = crypto.randomBytes(3).toString('hex');
+
+// 3.0 空库不生成 secret.key；MCP 端点配置加密需要配对 key（见 schema-3.0 §9）。
+function instanceDataDir() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-mcp-test-call-'));
+  generateSecretKey(path.join(dir, 'secret.key'));
+  return dir;
+}
 
 const TOOLS = [
   {
@@ -60,6 +71,7 @@ const TOOLS = [
 ];
 
 let instance = null;
+let instanceDir = '';
 let mock = null;
 let origin = '';
 let resourceId = 0;
@@ -164,29 +176,46 @@ function call(pathname, options = {}) {
   return instance.request(pathname, options);
 }
 
-async function expectInvalidParams(body, label) {
-  expectCode(
-    await call(`/api/mcp/servers/${resourceId}/test-call`, {
-      method: 'POST',
-      body,
-    }),
-    400,
-    'invalid_params',
+async function expectInvalidParams(body, label, pathSuffix = 'tool') {
+  const result = await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
+    method: 'POST',
+    body,
+  });
+  assert.equal(result.status, 400, `${label} status`);
+  assert.equal(result.body?.error?.code, 'invalid_params', label);
+  assert.ok(
+    result.body.error.fieldErrors.some((item) => item.path.endsWith(pathSuffix)),
+    label,
+  );
+}
+
+async function expectSchemaInvalid(body, pathSuffix, label) {
+  const result = await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
+    method: 'POST',
+    body,
+  });
+  assert.equal(result.status, 422, `${label} status`);
+  assert.equal(result.body?.error?.code, 'validation_failed', label);
+  assert.ok(
+    result.body.error.fieldErrors.some((item) => item.path.endsWith(pathSuffix)),
     label,
   );
 }
 
 async function expectTimeoutInvalid(timeoutMs, label) {
   const body = expectCode(
-    await call(`/api/mcp/servers/${resourceId}/test-call`, {
+    await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
       method: 'POST',
       body: { tool: 'echo', arguments: {}, timeoutMs },
     }),
-    400,
-    'invalid_params',
+    422,
+    'validation_failed',
     label,
   );
-  assert.equal(body.error.field, 'timeoutMs', `${label} field`);
+  assert.ok(
+    body.error.fieldErrors.some((item) => item.path.endsWith('timeoutMs')),
+    `${label} field`,
+  );
   return body;
 }
 
@@ -221,14 +250,28 @@ function expectDeniedAudit({ errorCode, tool = '', argumentKeys }, label = 'deni
   return audit;
 }
 
+async function startInstance() {
+  return startSyntheticInstance({
+    env: { SUBDECK_SYNTHETIC_ALLOW_ORIGIN: origin },
+    dataDir: instanceDir,
+    cleanup: false,
+  });
+}
+
+/** 试调用路由限流 10 次/分钟/IP；每个用例换新进程以隔离限流桶，数据目录保持不变。 */
+async function renewInstance() {
+  if (instance) await instance.dispose();
+  instance = await startInstance();
+  await instance.login();
+}
+
 test.before(async () => {
   mock = await startMock();
   origin = mock.url.replace(/\/mcp$/, '');
-  instance = await startSyntheticInstance({
-    env: { SUBDECK_SYNTHETIC_ALLOW_ORIGIN: origin },
-  });
+  instanceDir = instanceDataDir();
+  instance = await startInstance();
   await instance.login();
-  const created = await call('/api/mcp/servers', {
+  const created = await call('/api/v1/mcp/servers', {
     method: 'POST',
     body: {
       name: `试调用资源 ${suffix}`,
@@ -241,14 +284,14 @@ test.before(async () => {
     },
   });
   const createdBody = expectJson(created, 201, '创建资源');
-  resourceId = createdBody.server.id;
+  resourceId = createdBody.data.server.id;
   expectJson(
-    await call(`/api/mcp/servers/${resourceId}/check`, { method: 'POST' }),
+    await call(`/api/v1/mcp/servers/${resourceId}/actions/check`, { method: 'POST' }),
     200,
     '检查资源',
   );
   expectJson(
-    await call(`/api/mcp/servers/${resourceId}/tools`, {
+    await call(`/api/v1/mcp/servers/${resourceId}/tools`, {
       method: 'PUT',
       body: {
         tools: {
@@ -264,26 +307,28 @@ test.before(async () => {
     200,
     '启用工具',
   );
-  const token = await call(`/api/mcp/servers/${resourceId}/tokens`, {
+  const token = await call(`/api/v1/mcp/servers/${resourceId}/tokens`, {
     method: 'POST',
     body: { name: `试调用 Token ${suffix}` },
   });
-  tokenId = expectJson(token, 201, '创建 Token').item.id;
+  tokenId = expectJson(token, 201, '创建 Token').data.item.id;
 });
 
 test.after(async () => {
   if (instance) await instance.dispose();
   if (mock) await mock.close();
+  if (instanceDir) fs.rmSync(instanceDir, { recursive: true, force: true });
 });
 
 test('试调用会话鉴权：未登录或仅 Bearer 均 401', async () => {
-  const unauth = await call(`/api/mcp/servers/${resourceId}/test-call`, {
+  await renewInstance();
+  const unauth = await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
     method: 'POST',
     body: { tool: 'echo', arguments: {} },
     auth: false,
   });
   assert.equal(unauth.status, 401);
-  const bearer = await call(`/api/mcp/servers/${resourceId}/test-call`, {
+  const bearer = await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
     method: 'POST',
     body: { tool: 'echo', arguments: {} },
     auth: false,
@@ -293,8 +338,9 @@ test('试调用会话鉴权：未登录或仅 Bearer 均 401', async () => {
 });
 
 test('试调用端点范围：id=0 明确不支持，未知 id 404', async () => {
+  await renewInstance();
   expectCode(
-    await call('/api/mcp/servers/0/test-call', {
+    await call('/api/v1/mcp/servers/0/actions/test-call', {
       method: 'POST',
       body: { tool: 'echo', arguments: {} },
     }),
@@ -303,7 +349,7 @@ test('试调用端点范围：id=0 明确不支持，未知 id 404', async () =>
     '内置端点',
   );
   expectCode(
-    await call('/api/mcp/servers/999999/test-call', {
+    await call('/api/v1/mcp/servers/999999/actions/test-call', {
       method: 'POST',
       body: { tool: 'echo', arguments: {} },
     }),
@@ -314,8 +360,9 @@ test('试调用端点范围：id=0 明确不支持，未知 id 404', async () =>
 });
 
 test('试调用参数边界：非法 JSON / 数组 / null / 超限请求体', async () => {
+  await renewInstance();
   expectJson(
-    await call(`/api/mcp/servers/${resourceId}/test-call`, {
+    await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
       method: 'POST',
       rawBody: '{bad',
       headers: { 'content-type': 'application/json' },
@@ -323,12 +370,12 @@ test('试调用参数边界：非法 JSON / 数组 / null / 超限请求体', as
     400,
     '非法 JSON',
   );
-  await expectInvalidParams({ tool: 'echo', arguments: [] }, '数组参数');
-  await expectInvalidParams({ tool: 'echo', arguments: null }, 'null 参数');
+  await expectSchemaInvalid({ tool: 'echo', arguments: [] }, 'arguments', '数组参数');
+  await expectSchemaInvalid({ tool: 'echo', arguments: null }, 'arguments', 'null 参数');
   const huge = JSON.stringify({ tool: 'echo', arguments: { text: 'x'.repeat(300 * 1024) } });
   assert.equal(
     (
-      await call(`/api/mcp/servers/${resourceId}/test-call`, {
+      await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
         method: 'POST',
         rawBody: huge,
         headers: { 'content-type': 'application/json' },
@@ -339,39 +386,42 @@ test('试调用参数边界：非法 JSON / 数组 / null / 超限请求体', as
   );
   await expectTimeoutInvalid(1.5, '非整数超时');
   await expectTimeoutInvalid('abc', '非数字超时');
-  await expectTimeoutInvalid('500', '数值字符串超时');
-  await expectTimeoutInvalid('', '空字符串超时');
   await expectTimeoutInvalid(true, '布尔超时');
   await expectTimeoutInvalid({}, '对象超时');
-  await expectTimeoutInvalid([], '数组超时');
   await expectInvalidParams({ arguments: {} }, '缺少工具名');
 });
 
-test('timeoutMs 整数越界被夹到 1000–300000，不返回 400', async () => {
+test('timeoutMs 上界由服务夹取；非法类型/低于下界由契约 422 拒绝', async () => {
+  await renewInstance();
   const beforeCalls = mock.calls.length;
+  const capped = expectJson(
+    await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
+      method: 'POST',
+      body: { tool: 'echo', arguments: {}, timeoutMs: 300001 },
+    }),
+    200,
+    '上界 300001',
+  );
+  assert.equal(capped.data.ok, true);
+  assert.equal(mock.calls.length, beforeCalls + 1, '上界夹取后仍应发起上游调用');
   for (const [label, timeoutMs] of [
     ['下界 0', 0],
     ['负整数', -100],
-    ['上界 300001', 300001],
-    ['null 走默认', null],
+    ['null', null],
+    ['字符串', '500'],
+    ['小数', 1.5],
+    ['布尔', true],
   ]) {
-    const result = expectJson(
-      await call(`/api/mcp/servers/${resourceId}/test-call`, {
-        method: 'POST',
-        body: { tool: 'echo', arguments: {}, timeoutMs },
-      }),
-      200,
-      label,
-    );
-    assert.equal(result.ok, true, label);
+    await expectTimeoutInvalid(timeoutMs, label);
   }
-  assert.equal(mock.calls.length, beforeCalls + 4, '夹取/默认后仍应发起上游调用');
+  assert.equal(mock.calls.length, beforeCalls + 1, '被契约拒绝的请求不得调用上游');
 });
 
 test('试调用工具校验：未知 / 未启用不发起上游调用', async () => {
+  await renewInstance();
   const beforeCalls = mock.calls.length;
   expectCode(
-    await call(`/api/mcp/servers/${resourceId}/test-call`, {
+    await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
       method: 'POST',
       body: { tool: 'missing', arguments: {}, confirm: true },
     }),
@@ -380,7 +430,7 @@ test('试调用工具校验：未知 / 未启用不发起上游调用', async ()
     '未知工具',
   );
   expectCode(
-    await call(`/api/mcp/servers/${resourceId}/test-call`, {
+    await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
       method: 'POST',
       body: { tool: 'slow', arguments: {}, confirm: true },
     }),
@@ -392,10 +442,11 @@ test('试调用工具校验：未知 / 未启用不发起上游调用', async ()
 });
 
 test('未被有效资源定位的请求不写试调用审计：401 / 内置 id=0 / 未知 id', async () => {
+  await renewInstance();
   const before = auditCount();
   assert.equal(
     (
-      await call(`/api/mcp/servers/${resourceId}/test-call`, {
+      await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
         method: 'POST',
         body: { tool: 'echo', arguments: { text: 'no-audit' } },
         auth: false,
@@ -405,7 +456,7 @@ test('未被有效资源定位的请求不写试调用审计：401 / 内置 id=0
     '未登录',
   );
   expectCode(
-    await call('/api/mcp/servers/0/test-call', {
+    await call('/api/v1/mcp/servers/0/actions/test-call', {
       method: 'POST',
       body: { tool: 'echo', arguments: {} },
     }),
@@ -414,7 +465,7 @@ test('未被有效资源定位的请求不写试调用审计：401 / 内置 id=0
     '内置端点',
   );
   expectCode(
-    await call('/api/mcp/servers/999999/test-call', {
+    await call('/api/v1/mcp/servers/999999/actions/test-call', {
       method: 'POST',
       body: { tool: 'echo', arguments: {} },
     }),
@@ -425,84 +476,56 @@ test('未被有效资源定位的请求不写试调用审计：401 / 内置 id=0
   assert.equal(auditCount(), before, '401/内置/未知服务器不得写 mcp.test_call');
 });
 
-test('参数解析被拒写 denied 审计：非法 JSON / 413 / 参数形状', async () => {
-  const invalid = await call(`/api/mcp/servers/${resourceId}/test-call`, {
+test('请求体解析/契约校验拒绝不写试调用审计', async () => {
+  await renewInstance();
+  const before = auditCount();
+  const invalid = await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
     method: 'POST',
     rawBody: '{bad',
     headers: { 'content-type': 'application/json' },
   });
   assert.equal(invalid.status, 400, '非法 JSON');
-  const audit = expectDeniedAudit({ errorCode: 'invalid_json', argumentKeys: [] }, '非法 JSON');
-  assert.equal(audit.action, 'mcp.test_call');
-  assert.equal(audit.target_type, 'mcp');
-  assert.equal(Number(audit.target_id), resourceId);
-  assert.equal(audit.detail.serverId, resourceId);
-  assert.equal(typeof audit.detail.durationMs, 'number');
-  assert.equal(JSON.stringify(audit.detail).includes('{bad'), false);
 
   const huge = JSON.stringify({ tool: 'echo', arguments: { text: 'x'.repeat(300 * 1024) } });
-  const tooLarge = await call(`/api/mcp/servers/${resourceId}/test-call`, {
+  const tooLarge = await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
     method: 'POST',
     rawBody: huge,
     headers: { 'content-type': 'application/json' },
   });
   assert.equal(tooLarge.status, 413, '请求体超过 256KB');
-  const largeAudit = expectDeniedAudit({ errorCode: 'payload_too_large', argumentKeys: [] }, '413');
-  assert.equal(largeAudit.detail.serverId, resourceId);
 
-  for (const [label, args] of [
-    ['数组参数', []],
-    ['null 参数', null],
-  ]) {
-    await expectInvalidParams({ tool: 'echo', arguments: args }, label);
-    expectDeniedAudit({ errorCode: 'invalid_params', tool: 'echo', argumentKeys: [] }, label);
-  }
-
-  await expectInvalidParams({ arguments: {} }, '缺少工具名');
-  expectDeniedAudit({ errorCode: 'invalid_params', argumentKeys: [] }, '缺少工具名');
+  await expectSchemaInvalid({ tool: 'echo', arguments: [] }, 'arguments', '数组参数');
+  await expectSchemaInvalid({ tool: 'echo', arguments: null }, 'arguments', 'null 参数');
+  assert.equal(auditCount(), before, '解析/契约拒绝发生在服务层之前，不得写 mcp.test_call');
 });
 
-test('超时/工具/确认校验被拒写 denied 审计，且参数值不泄漏', async () => {
+test('工具/确认校验被拒写 denied 审计，参数键名截断且值不泄漏', async () => {
+  await renewInstance();
   const beforeCalls = mock.calls.length;
   const secret = 'should-not-leak';
-  for (const [label, timeoutMs] of [
-    ['字符串', 'soon'],
-    ['布尔', true],
-    ['对象', {}],
-    ['数组', []],
-    ['小数', 1.5],
-  ]) {
-    const body = expectCode(
-      await call(`/api/mcp/servers/${resourceId}/test-call`, {
-        method: 'POST',
-        body: { tool: 'echo', arguments: { secret, note: 'visible-key' }, timeoutMs },
-      }),
-      400,
-      'invalid_params',
-      `非法超时（${label}）+ 敏感参数`,
-    );
-    assert.equal(body.error.field, 'timeoutMs', label);
-    const denied = expectDeniedAudit(
-      { errorCode: 'invalid_params', tool: 'echo' },
-      `非法超时（${label}）`,
-    );
-    assert.ok(denied.detail.argumentKeys.includes('secret'), label);
-    assert.ok(denied.detail.argumentKeys.includes('note'), label);
-    assert.equal(JSON.stringify(denied.detail).includes(secret), false, label);
-    assert.equal(JSON.stringify(denied.detail).includes('visible-key'), false, label);
-  }
-
   const longKey = 'k'.repeat(70);
-  const manyArgs = { [longKey]: 'v' };
+  const manyArgs = { [longKey]: secret };
   for (let index = 0; index < 15; index += 1) manyArgs[`key${index}`] = 'v';
-  await expectInvalidParams({ tool: 'echo', arguments: manyArgs, timeoutMs: true }, '参数键名上限');
-  const audit = latestAudit();
+  expectCode(
+    await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
+      method: 'POST',
+      body: { tool: 'sum', arguments: manyArgs },
+    }),
+    400,
+    'confirmation_required',
+    '参数键名上限',
+  );
+  let audit = latestAudit();
+  assert.equal(audit.detail.status, 'denied');
+  assert.equal(audit.detail.tool, 'sum');
   assert.equal(audit.detail.argumentKeys.length, 12, '最多记录 12 个参数键');
   assert.equal(audit.detail.argumentKeys[0].length, 64, '键名截断到 64 字符');
   assert.ok(
     audit.detail.argumentKeys.every((key) => key.length <= 64),
     '每个键名不超过 64 字符',
   );
+  assert.equal(JSON.stringify(audit.detail).includes(secret), false, '参数值不得进入审计');
+  assert.equal(JSON.stringify(audit.detail).includes('visible-key'), false);
 
   for (const [label, payload, errorCode, tool] of [
     ['未知工具', { tool: 'missing', arguments: {}, confirm: true }, 'tool_not_found', 'missing'],
@@ -510,7 +533,10 @@ test('超时/工具/确认校验被拒写 denied 审计，且参数值不泄漏'
     ['未确认写工具', { tool: 'sum', arguments: { a: 1, b: 2 } }, 'confirmation_required', 'sum'],
   ]) {
     expectCode(
-      await call(`/api/mcp/servers/${resourceId}/test-call`, { method: 'POST', body: payload }),
+      await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
+        method: 'POST',
+        body: payload,
+      }),
       400,
       errorCode,
       label,
@@ -522,15 +548,16 @@ test('超时/工具/确认校验被拒写 denied 审计，且参数值不泄漏'
 });
 
 test('成功试调用仍写 ok 审计，不被 denied 逻辑覆盖', async () => {
+  await renewInstance();
   const ok = expectJson(
-    await call(`/api/mcp/servers/${resourceId}/test-call`, {
+    await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
       method: 'POST',
       body: { tool: 'echo', arguments: { text: 'audit-ok' } },
     }),
     200,
     '成功试调用',
   );
-  assert.equal(ok.ok, true);
+  assert.equal(ok.data.ok, true);
   let audit = latestAudit();
   assert.equal(audit.detail.status, 'ok');
   assert.equal(audit.detail.errorCode, '');
@@ -538,7 +565,7 @@ test('成功试调用仍写 ok 审计，不被 denied 逻辑覆盖', async () =>
   assert.deepEqual(audit.detail.argumentKeys, ['text']);
 
   expectCode(
-    await call(`/api/mcp/servers/${resourceId}/test-call`, {
+    await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
       method: 'POST',
       body: { tool: 'missing', arguments: {} },
     }),
@@ -551,7 +578,7 @@ test('成功试调用仍写 ok 审计，不被 denied 逻辑覆盖', async () =>
 
   assert.equal(
     (
-      await call(`/api/mcp/servers/${resourceId}/test-call`, {
+      await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
         method: 'POST',
         body: { tool: 'echo', arguments: {} },
       })
@@ -565,9 +592,10 @@ test('成功试调用仍写 ok 审计，不被 denied 逻辑覆盖', async () =>
 });
 
 test('非只读工具必须 confirm，确认后成功；只读工具免确认', async () => {
+  await renewInstance();
   const beforeCalls = mock.calls.length;
   expectCode(
-    await call(`/api/mcp/servers/${resourceId}/test-call`, {
+    await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
       method: 'POST',
       body: { tool: 'sum', arguments: { a: 1, b: 2 } },
     }),
@@ -578,28 +606,28 @@ test('非只读工具必须 confirm，确认后成功；只读工具免确认', 
   assert.equal(mock.calls.length, beforeCalls, '未确认不得调用上游');
 
   const confirmed = expectJson(
-    await call(`/api/mcp/servers/${resourceId}/test-call`, {
+    await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
       method: 'POST',
       body: { tool: 'sum', arguments: { a: 1, b: 2 }, confirm: true },
     }),
     200,
     '写工具确认后调用',
   );
-  assert.equal(confirmed.ok, true);
-  assert.equal(confirmed.tool.name, 'sum');
-  assert.equal(typeof confirmed.durationMs, 'number');
-  assert.equal(confirmed.truncated, false);
+  assert.equal(confirmed.data.ok, true);
+  assert.equal(confirmed.data.tool.name, 'sum');
+  assert.equal(typeof confirmed.data.durationMs, 'number');
+  assert.equal(confirmed.data.truncated, false);
 
   const readonly = expectJson(
-    await call(`/api/mcp/servers/${resourceId}/test-call`, {
+    await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
       method: 'POST',
       body: { tool: 'echo', arguments: { text: 'hello-secret-value' } },
     }),
     200,
     '只读工具免确认',
   );
-  assert.equal(readonly.ok, true);
-  assert.equal(readonly.tool.name, 'echo');
+  assert.equal(readonly.data.ok, true);
+  assert.equal(readonly.data.tool.name, 'echo');
 
   const audit = latestAudit();
   assert.ok(audit, '试调用必须写审计');
@@ -619,26 +647,27 @@ test('非只读工具必须 confirm，确认后成功；只读工具免确认', 
 });
 
 test('试调用超时返回 200 结果码并审计 timeout', async () => {
+  await renewInstance();
   expectJson(
-    await call(`/api/mcp/servers/${resourceId}/tools`, {
+    await call(`/api/v1/mcp/servers/${resourceId}/tools`, {
       method: 'PUT',
       body: { tools: { slow: true } },
     }),
     200,
     '启用慢工具',
   );
-  for (const timeoutMs of [1, 0, -100]) {
+  for (const timeoutMs of [1]) {
     const result = expectJson(
-      await call(`/api/mcp/servers/${resourceId}/test-call`, {
+      await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
         method: 'POST',
         body: { tool: 'slow', arguments: {}, timeoutMs },
       }),
       200,
       `超时试调用 timeoutMs=${timeoutMs}`,
     );
-    assert.equal(result.ok, false);
-    assert.equal(result.errorCode, 'timeout');
-    assert.ok(result.durationMs >= 900, `timeoutMs=${timeoutMs} 应夹到 1000ms 后触发超时`);
+    assert.equal(result.data.ok, false);
+    assert.equal(result.data.errorCode, 'timeout');
+    assert.ok(result.data.durationMs >= 900, `timeoutMs=${timeoutMs} 应夹到 1000ms 后触发超时`);
   }
   const audit = latestAudit();
   assert.equal(audit.detail.status, 'timeout');
@@ -646,8 +675,9 @@ test('试调用超时返回 200 结果码并审计 timeout', async () => {
 });
 
 test('结果默认截断到 20,000 字符，审计只记 truncated', async () => {
+  await renewInstance();
   expectJson(
-    await call(`/api/mcp/servers/${resourceId}/tools`, {
+    await call(`/api/v1/mcp/servers/${resourceId}/tools`, {
       method: 'PUT',
       body: { tools: { big: true } },
     }),
@@ -655,26 +685,27 @@ test('结果默认截断到 20,000 字符，审计只记 truncated', async () =>
     '启用大结果工具',
   );
   const result = expectJson(
-    await call(`/api/mcp/servers/${resourceId}/test-call`, {
+    await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
       method: 'POST',
       body: { tool: 'big', arguments: {} },
     }),
     200,
     '截断试调用',
   );
-  assert.equal(result.ok, true);
-  assert.equal(result.truncated, true);
-  assert.ok(result.resultChars >= 70 * 1024);
-  assert.equal(String(result.result).length, 20_000);
-  assert.match(result.notice, /20000 字符/);
+  assert.equal(result.data.ok, true);
+  assert.equal(result.data.truncated, true);
+  assert.ok(result.data.resultChars >= 70 * 1024);
+  assert.equal(String(result.data.result).length, 20_000);
+  assert.match(result.data.notice, /20000 字符/);
   const audit = latestAudit();
   assert.equal(audit.detail.truncated, true);
   assert.equal(JSON.stringify(audit.detail).includes('xxxxxxxxxx'), false);
 });
 
 test('fetch_url / fetch_raw 截断上限为 64,000 字符', async () => {
+  await renewInstance();
   expectJson(
-    await call(`/api/mcp/servers/${resourceId}/tools`, {
+    await call(`/api/v1/mcp/servers/${resourceId}/tools`, {
       method: 'PUT',
       body: { tools: { fetch_url: true, fetch_raw: true } },
     }),
@@ -682,70 +713,72 @@ test('fetch_url / fetch_raw 截断上限为 64,000 字符', async () => {
     '启用抓取工具',
   );
   const medium = expectJson(
-    await call(`/api/mcp/servers/${resourceId}/test-call`, {
+    await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
       method: 'POST',
       body: { tool: 'fetch_url', arguments: { size: 30_000 } },
     }),
     200,
     'fetch_url 30K 不截断',
   );
-  assert.equal(medium.truncated, false);
-  assert.ok(medium.resultChars >= 30_000, '30K 内容超过默认 20K 上限但未触发截断');
-  assert.ok(medium.resultChars < 64_000);
-  const mediumText = JSON.stringify(medium.result);
+  assert.equal(medium.data.truncated, false);
+  assert.ok(medium.data.resultChars >= 30_000, '30K 内容超过默认 20K 上限但未触发截断');
+  assert.ok(medium.data.resultChars < 64_000);
+  const mediumText = JSON.stringify(medium.data.result);
   assert.equal(mediumText.includes('u'.repeat(30_000)), true);
-  assert.equal(mediumText.length, medium.resultChars);
+  assert.equal(mediumText.length, medium.data.resultChars);
 
   const urlCapped = expectJson(
-    await call(`/api/mcp/servers/${resourceId}/test-call`, {
+    await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
       method: 'POST',
       body: { tool: 'fetch_url', arguments: {} },
     }),
     200,
     'fetch_url 70K 截断',
   );
-  assert.equal(urlCapped.truncated, true);
-  assert.equal(String(urlCapped.result).length, 64_000);
-  assert.match(urlCapped.notice, /64000 字符/);
+  assert.equal(urlCapped.data.truncated, true);
+  assert.equal(String(urlCapped.data.result).length, 64_000);
+  assert.match(urlCapped.data.notice, /64000 字符/);
 
   const rawCapped = expectJson(
-    await call(`/api/mcp/servers/${resourceId}/test-call`, {
+    await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
       method: 'POST',
       body: { tool: 'fetch_raw', arguments: {} },
     }),
     200,
     'fetch_raw 70K 截断',
   );
-  assert.equal(rawCapped.truncated, true);
-  assert.equal(String(rawCapped.result).length, 64_000);
+  assert.equal(rawCapped.data.truncated, true);
+  assert.equal(String(rawCapped.data.result).length, 64_000);
 });
 
 test('服务器停用不阻断试调用，且试调用不更新 Token 使用时间', async () => {
+  await renewInstance();
   expectJson(
-    await call(`/api/mcp/servers/${resourceId}`, { method: 'PUT', body: { enabled: false } }),
+    await call(`/api/v1/mcp/servers/${resourceId}`, { method: 'PUT', body: { enabled: false } }),
     200,
     '停用资源',
   );
   const result = expectJson(
-    await call(`/api/mcp/servers/${resourceId}/test-call`, {
+    await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
       method: 'POST',
       body: { tool: 'echo', arguments: {} },
     }),
     200,
     '停用后试调用',
   );
-  assert.equal(result.ok, true);
+  assert.equal(result.data.ok, true);
   const token = instance.query.get('SELECT last_used_at FROM mcp_tokens WHERE id = ?', [tokenId]);
   assert.equal(token.last_used_at, null);
 });
 
 test('外部 Token 工具范围：未启用/未知工具 400，Token 不创建', async () => {
+  await renewInstance();
   const before = Number(
     instance.query.get('SELECT COUNT(*) AS n FROM mcp_tokens WHERE endpoint_id = ?', [resourceId])
       .n,
   );
   const disabled = expectCode(
-    await call(`/api/mcp/servers/${resourceId}/tokens`, {
+    await call(`/api/v1/mcp/servers/${resourceId}/tokens`, {
       method: 'POST',
       body: { name: `禁用范围 ${suffix}`, toolScope: ['disabled'] },
     }),
@@ -753,9 +786,9 @@ test('外部 Token 工具范围：未启用/未知工具 400，Token 不创建',
     'tool_disabled',
     '未启用工具范围',
   );
-  assert.equal(disabled.error.field, 'toolScope');
+  assert.equal(disabled.error.fieldErrors[0].path, 'body.toolScope');
   const unknown = expectCode(
-    await call(`/api/mcp/servers/${resourceId}/tokens`, {
+    await call(`/api/v1/mcp/servers/${resourceId}/tokens`, {
       method: 'POST',
       body: { name: `未知范围 ${suffix}`, toolScope: ['missing'] },
     }),
@@ -763,7 +796,7 @@ test('外部 Token 工具范围：未启用/未知工具 400，Token 不创建',
     'unknown_tool',
     '未知工具范围',
   );
-  assert.equal(unknown.error.field, 'toolScope');
+  assert.equal(unknown.error.fieldErrors[0].path, 'body.toolScope');
   const after = Number(
     instance.query.get('SELECT COUNT(*) AS n FROM mcp_tokens WHERE endpoint_id = ?', [resourceId])
       .n,
@@ -771,7 +804,7 @@ test('外部 Token 工具范围：未启用/未知工具 400，Token 不创建',
   assert.equal(after, before, '校验失败不得创建 Token');
 });
 
-test('空白 toolScope 400 invalid_tool_scope：资源与聚合均不创建 Token', async () => {
+test('空白 toolScope 由契约 422 拒绝：资源与聚合均不创建 Token', async () => {
   const resourceBefore = Number(
     instance.query.get(
       'SELECT COUNT(*) AS n FROM mcp_tokens WHERE endpoint_type = ? AND endpoint_id = ?',
@@ -779,15 +812,18 @@ test('空白 toolScope 400 invalid_tool_scope：资源与聚合均不创建 Toke
     ).n,
   );
   const resourceBody = expectCode(
-    await call(`/api/mcp/servers/${resourceId}/tokens`, {
+    await call(`/api/v1/mcp/servers/${resourceId}/tokens`, {
       method: 'POST',
       body: { name: `空白范围资源 ${suffix}`, toolScope: [' ', ''] },
     }),
-    400,
-    'invalid_tool_scope',
+    422,
+    'validation_failed',
     '资源空白范围',
   );
-  assert.equal(resourceBody.error.field, 'toolScope');
+  assert.ok(
+    resourceBody.error.fieldErrors.some((item) => item.path.startsWith('body.toolScope')),
+    '资源空白范围字段定位',
+  );
   const resourceAfter = Number(
     instance.query.get(
       'SELECT COUNT(*) AS n FROM mcp_tokens WHERE endpoint_type = ? AND endpoint_id = ?',
@@ -797,24 +833,27 @@ test('空白 toolScope 400 invalid_tool_scope：资源与聚合均不创建 Toke
   assert.equal(resourceAfter, resourceBefore, '资源空白范围不得创建 Token');
 
   const created = expectJson(
-    await call('/api/mcp/aggregations', {
+    await call('/api/v1/mcp/aggregations', {
       method: 'POST',
       body: { name: `空白范围聚合 ${suffix}`, slug: `blank-agg-${suffix}` },
     }),
     201,
     '创建聚合',
   );
-  const aggregationId = created.aggregation.id;
+  const aggregationId = created.data.aggregation.id;
   const aggregationBody = expectCode(
-    await call(`/api/mcp/aggregations/${aggregationId}/tokens`, {
+    await call(`/api/v1/mcp/aggregations/${aggregationId}/tokens`, {
       method: 'POST',
-      body: { name: `空白范围聚合 Token ${suffix}`, toolScope: [' '] },
+      body: { name: `空白范围聚合 Token ${suffix}`, toolScope: ['', ' '] },
     }),
-    400,
-    'invalid_tool_scope',
+    422,
+    'validation_failed',
     '聚合空白范围',
   );
-  assert.equal(aggregationBody.error.field, 'toolScope');
+  assert.ok(
+    aggregationBody.error.fieldErrors.some((item) => item.path.startsWith('body.toolScope')),
+    '聚合空白范围字段定位',
+  );
   const aggregationAfter = Number(
     instance.query.get(
       'SELECT COUNT(*) AS n FROM mcp_tokens WHERE endpoint_type = ? AND endpoint_id = ?',

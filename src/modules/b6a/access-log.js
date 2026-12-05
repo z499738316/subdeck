@@ -1,0 +1,53 @@
+/*
+ * B6a 3.0 访问日志 sink：Fastify access-log 记录 → access_logs。
+ * 只写登记字段；路径已由 access-log 脱敏（去 query/控制字符），variant 再截断。
+ */
+import { moduleLogger } from '../../infra/logger.js';
+import { sanitizeAccessVariant } from '../../shared/access-path.js';
+
+const LOG_MODULE = 'b6a-access-log';
+
+function clean(value, max = 200) {
+  return String(value ?? '')
+    .replace(
+      // eslint-disable-next-line no-control-regex -- 剥离 C0/DEL 防日志注入
+      /[\u0000-\u001f\u007f]/g,
+      '',
+    )
+    .slice(0, max);
+}
+
+export function createAccessLogSink(db) {
+  const log = moduleLogger(LOG_MODULE);
+  return (record) => {
+    const context = record.context || {};
+    try {
+      db.prepare(
+        `INSERT INTO access_logs
+           (created_at, kind, target_type, target_id, target_name, slug, variant, method, path,
+            status, bytes, duration_ms, ip, user_agent, detail, first_byte_ms, request_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        record.createdAt,
+        clean(context.kind || 'http', 32),
+        clean(context.targetType || 'public', 32),
+        Number.isInteger(Number(context.targetId)) ? Number(context.targetId) : null,
+        clean(context.targetName || '', 200),
+        clean(context.slug || '', 200),
+        sanitizeAccessVariant(context.variant, { maxLength: 80 }),
+        clean(record.method, 16),
+        record.path,
+        Number(record.status) || 0,
+        Number(record.bytes) || 0,
+        Math.max(0, Math.round(Number(record.durationMs) || 0)),
+        clean(record.ip, 64),
+        clean(record.userAgent, 300),
+        JSON.stringify(context.detail || {}),
+        Math.max(0, Math.round(Number(record.firstByteMs) || 0)),
+        clean(record.requestId, 100),
+      );
+    } catch (err) {
+      log.warn('访问日志写入失败', { name: err?.name, code: err?.code });
+    }
+  };
+}

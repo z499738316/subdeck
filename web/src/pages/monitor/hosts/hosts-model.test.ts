@@ -211,7 +211,7 @@ describe('hosts-model 自动升级', () => {
     expect(hostLastUpgradeResult(makeHost({ lastUpgrade: null }))).toBe('none');
     expect(
       hostLastUpgradeResult(
-        makeHost({ lastUpgrade: { result: 'other' as never, from: '', to: '', at } }),
+        makeHost({ lastUpgrade: { result: 'other' as never, from: '', to: '', at, error: '' } }),
       ),
     ).toBe('none');
     expect(hostLastUpgradeResult(makeHost({ lastUpgrade: makeLastUpgrade() }))).toBe('success');

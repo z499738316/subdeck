@@ -1,6 +1,7 @@
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import type { AggregateDetail } from '@/lib/api-types';
+import type { AggregateDetail } from '@/pages/aggregates/aggregate-types';
+import { toAggregate } from '@/pages/aggregates/aggregate-types';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
@@ -15,7 +16,9 @@ export default function ProfileEditorPage() {
     queryFn: () => api.aggregate(id),
     enabled: Boolean(id),
   });
-  const aggregate = aggregateQuery.data?.aggregate as AggregateDetail | undefined;
+  const aggregate: AggregateDetail | undefined = aggregateQuery.data
+    ? toAggregate(aggregateQuery.data.data)
+    : undefined;
   if (aggregateQuery.isPending) return <LoadingState variant="form" rows={8} />;
   if (aggregateQuery.isError || !aggregate || aggregate.kind !== 'profile') {
     return (

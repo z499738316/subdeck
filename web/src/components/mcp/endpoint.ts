@@ -1,6 +1,8 @@
 import { api } from '@/lib/api';
-import type { JsonObject } from '@/lib/api-types';
+import { ApiError } from '@/lib/errors';
+import type { JsonObject } from '@/lib/types';
 import type { McpEndpointRef } from './types';
+import type { ToolsConfigData } from './tools-model';
 
 export interface ToolChange {
   name: string;
@@ -26,10 +28,13 @@ export function createEndpointToken(endpoint: McpEndpointRef, input: JsonObject)
     : api.createMcpServerToken(endpoint.id, input);
 }
 
-export function listEndpointTools(endpoint: McpEndpointRef) {
-  return endpoint.type === 'aggregation'
-    ? api.mcpAggregationTools(endpoint.id)
-    : api.mcpServerTools(endpoint.id);
+/** 工具响应统一去掉 `{data}` 包裹；内置项走同一端点，字段集合更宽。 */
+export async function listEndpointTools(endpoint: McpEndpointRef): Promise<ToolsConfigData> {
+  const response =
+    endpoint.type === 'aggregation'
+      ? await api.mcpAggregationTools(endpoint.id)
+      : await api.mcpServerTools(endpoint.id);
+  return response.data;
 }
 
 export function saveEndpointTools(endpoint: McpEndpointRef, input: JsonObject) {
@@ -93,25 +98,18 @@ export function exportFileName(endpoint: McpEndpointRef, format: string): string
   return `${safeName || endpoint.type}-${format}.json`;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
-/** 后端 MCP 校验错误在 error.errorDetails（数组），这里按 field 收敛成表单错误。 */
-export function extractMcpFieldErrors(error: unknown): Record<string, string> {
+/**
+ * 契约 `fieldErrors[{ path, message }]` → 表单字段错误。
+ * path 形如 `body.name`、`body.env[0].key`；只取顶层字段名并按首次出现收敛。
+ */
+export function mcpFieldErrors(error: unknown): Record<string, string> {
   const out: Record<string, string> = {};
-  if (!isRecord(error)) return out;
-  const data = (error as { data?: unknown }).data;
-  if (!isRecord(data) || !isRecord(data.error)) return out;
-  const details = data.error.errorDetails;
-  if (!Array.isArray(details)) return out;
-  for (const item of details) {
-    if (!isRecord(item) || typeof item.field !== 'string') continue;
-    if (typeof item.message === 'string' && !out[item.field]) out[item.field] = item.message;
-  }
-  // HttpError 的额外字段直接展开在 error 上（如 toolScope 校验的 code/field/tool）。
-  if (typeof data.error.field === 'string' && typeof data.error.message === 'string') {
-    if (!out[data.error.field]) out[data.error.field] = data.error.message;
+  if (!(error instanceof ApiError)) return out;
+  for (const item of error.fieldErrors) {
+    const path = String(item.path ?? '').replace(/^body\./, '');
+    const top = path.split(/[.[]/)[0];
+    if (!top || out[top]) continue;
+    if (item.message) out[top] = item.message;
   }
   return out;
 }

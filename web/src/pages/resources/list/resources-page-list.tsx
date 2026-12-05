@@ -5,7 +5,7 @@ import { ResourceCardGrid, ResourceCardSkeletons } from '@/components/common/res
 import { cardEntryStyle } from '@/components/common/card-entry';
 import { Button } from '@/components/ui/button';
 import { useMediaQuery } from '@/hooks/use-ui';
-import type { Resource } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
 import type { ResourceView } from './constants';
 import type { ResourceListMcpSection } from './resource-list-types';
 import { ResourceCard, type ResourceCardHandlers } from './resource-card';
@@ -65,7 +65,7 @@ function resourcesGrid({
   query,
   extraCards,
 }: {
-  items: Resource[];
+  items: ResourceSummary[];
   handlers: ResourceCardHandlers;
   query: string;
   extraCards?: ReactNode;
@@ -102,7 +102,7 @@ function tableWithExtras({
   extraCards,
   hasExtras,
 }: {
-  items: Resource[];
+  items: ResourceSummary[];
   handlers: ResourceCardHandlers;
   extraCards?: ReactNode;
   hasExtras: boolean;
@@ -123,7 +123,7 @@ export interface ResourcesPageListProps {
   filter: FilterKey;
   query: string;
   aiType: AiTypeFilter;
-  items: Resource[];
+  items: ResourceSummary[];
   loading: boolean;
   error: unknown;
   view: ResourceView;

@@ -1,3 +1,8 @@
+import type { CheckRunView } from '@/lib/contracts/generated';
+
+/** check-runs 汇总里的单条问题（解析失败/跳过）。 */
+export type TvboxRunIssue = NonNullable<CheckRunView['summary']['parseErrors']>[number];
+
 export interface TvboxRun {
   runId: string;
   trigger?: string;
@@ -31,53 +36,17 @@ export interface TvboxSummary {
   totalResources?: number;
   multiRepoResources?: number;
   targets?: number;
-  pass?: number;
+  passed?: number;
   suspect?: number;
   unknown?: number;
   unchecked?: number;
   lastCheckedAt?: string;
   lastRun?: TvboxRun | null;
   activeRun?: TvboxRun | null;
-  parseErrors?: unknown[];
+  parseErrors?: TvboxRunIssue[];
   autoEnabled?: boolean;
   templateResources?: number;
-  limits?: Record<string, number>;
-  [key: string]: unknown;
-}
-
-export interface TvboxCheckItem {
-  id?: number;
-  resourceId?: number | null;
-  resourceName?: string;
-  targetHash?: string;
-  targetType?: string;
-  targetTypeLabel?: string;
-  targetName?: string;
-  host?: string;
-  status?: string;
-  statusLabel?: string;
-  reasonCode?: string;
-  reasonLabel?: string;
-  httpStatus?: number;
-  redirects?: number;
-  elapsedMs?: number;
-  bodyBytes?: number;
-  attempts?: number;
-  channelCount?: number;
-  groupCount?: number;
-  badLineCount?: number;
-  parseStatus?: string;
-  checkedAt?: string;
-  [key: string]: unknown;
-}
-
-export interface TvboxChannel {
-  name?: string;
-  group?: string;
-  tvgId?: string;
-  epg?: string;
-  logo?: string;
-  url?: string;
+  limits?: Record<string, number | undefined>;
   [key: string]: unknown;
 }
 
@@ -87,14 +56,13 @@ export interface TvboxTemplateInfo {
   epgTemplate?: string;
   logoTemplate?: string;
   multiRepo?: boolean;
-  preview?: TvboxChannel[];
 }
 
 export interface TvboxDetail {
-  run?: TvboxRun;
-  checks?: TvboxCheckItem[];
-  liveLists?: (TvboxCheckItem & { channels?: TvboxChannel[] })[];
-  templates?: TvboxTemplateInfo[];
+  run: TvboxRun;
+  /** 解析失败/跳过的资源（契约只有汇总，没有逐目标 checks）。 */
+  parseErrors: TvboxRunIssue[];
+  skipped: TvboxRunIssue[];
 }
 
 export interface TvboxTemplatePreview {

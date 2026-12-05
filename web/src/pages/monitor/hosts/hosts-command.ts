@@ -1,15 +1,12 @@
-import type { HostInstallCommand } from '@/lib/api-types';
+import type { HostInstallCommand } from '../monitor-types';
 import { api } from '@/lib/api';
 
 /**
- * 安装命令基地址：当前 origin + 当前 pathname 的部署前缀（仅 /deck）。
- * 不读取 Host / X-Forwarded-*，避免被伪造头影响（02-ui §5.6、01 §7.4）。
+ * 安装命令基地址：当前 origin + 构建期部署前缀（`import.meta.env.BASE_URL`）。
+ * 不嗅探 pathname、不读取 Host / X-Forwarded-*（01 §6.3、02-ui §5.6）。
  */
-export function hostBaseUrl(
-  location: Pick<Location, 'origin' | 'pathname'> = window.location,
-): string {
-  const pathname = location.pathname || '/';
-  const prefix = pathname.startsWith('/deck') ? '/deck' : '';
+export function hostBaseUrl(location: Pick<Location, 'origin'> = window.location): string {
+  const prefix = import.meta.env.BASE_URL.replace(/\/+$/, '');
   return `${location.origin}${prefix}`;
 }
 
@@ -17,15 +14,16 @@ export function hostIsHttps(location: Pick<Location, 'protocol'> = window.locati
   return location.protocol === 'https:';
 }
 
-export function hostCommandBase(location?: Pick<Location, 'origin' | 'pathname'>): string {
+export function hostCommandBase(location?: Pick<Location, 'origin'>): string {
   return hostBaseUrl(location ?? window.location);
 }
 
 export async function fetchHostInstallCommand(
   id: number | string,
-  location?: Pick<Location, 'origin' | 'pathname'>,
+  location?: Pick<Location, 'origin'>,
 ): Promise<HostInstallCommand> {
-  return api.hostInstallCommand(id, hostBaseUrl(location ?? window.location));
+  const response = await api.hostInstallCommand(id, hostBaseUrl(location ?? window.location));
+  return response.data;
 }
 
 /** 展示用脱敏命令：只替换命令文本中的完整 token，不拼接/改写 shell。 */

@@ -63,7 +63,7 @@ async function waitForReady(baseUrl, child, getLog, { timeoutMs = 30_000, silent
       );
     }
     try {
-      const response = await fetch(`${baseUrl}/api/auth/me`);
+      const response = await fetch(`${baseUrl}/api/v1/auth/me`);
       if (response.ok) return;
     } catch {
       /* 服务尚未就绪 */
@@ -135,7 +135,7 @@ function makeRequester(baseUrl, state) {
 
 function makeLogin(baseUrl, state, password) {
   return async function login(username = 'admin') {
-    const response = await fetch(`${baseUrl}/api/auth/login`, {
+    const response = await fetch(`${baseUrl}/api/v1/auth/login`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ username, password }),

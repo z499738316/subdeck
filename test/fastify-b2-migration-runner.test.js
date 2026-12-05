@@ -315,6 +315,54 @@ test('dataDir 策略：符号链接/根//data/仓库 data 拒绝，realpath 复�
   assert.equal(fs.statSync(dbPath).mode & 0o777, 0o600);
 });
 
+test('B6a dataDir 策略：运行时允许显式 /data；系统目录/仓库 data 始终禁止；CLI 默认拒绝 /data', (t) => {
+  // 运行时 initDb 默认 allowDataRoot=true（容器标准 DATA_DIR=/data），显式 path 校验通过。
+  assert.deepEqual(assertAllowedDataDirPath('/data', { allowDataRoot: true }).literal, '/data');
+  assert.deepEqual(
+    assertAllowedDataDirPath('/data/subdeck', { allowDataRoot: true }).literal,
+    '/data/subdeck',
+  );
+  // 低层默认仍是禁止 /data（CLI 未显式开启时的口径）。
+  for (const candidate of ['/data', '/data/subdeck']) {
+    assert.throws(
+      () => assertAllowedDataDirPath(candidate),
+      (error) => error instanceof PlatformError && error.code === 'DATA_DIR_FORBIDDEN',
+      candidate,
+    );
+  }
+  // 系统目录与仓库 data 始终禁止，即使显式 allowDataRoot。
+  for (const candidate of [
+    '/etc',
+    '/etc/subdeck',
+    '/usr/local/subdeck',
+    '/proc/1',
+    REPO_DATA_DIR,
+  ]) {
+    assert.throws(
+      () => assertAllowedDataDirPath(candidate, { allowDataRoot: true }),
+      (error) => error instanceof PlatformError && error.code === 'DATA_DIR_FORBIDDEN',
+      candidate,
+    );
+  }
+  assert.throws(
+    () => assertAllowedDataDirPath(path.parse(REPO_ROOT).root, { allowDataRoot: true }),
+    (error) => error instanceof PlatformError && error.code === 'DATA_DIR_INVALID',
+  );
+
+  // CLI 默认拒绝 /data（退出 2），且不得改变 /data/subdeck.db 的存在性。
+  const existedBefore = fs.existsSync('/data/subdeck.db');
+  const cliDenied = runCli(['apply', '--data-dir', '/data']);
+  assertExit(cliDenied, 2);
+  assert.match(cliDenied.stderr, /\/data/);
+  const cliDeniedEquals = runCli(['apply', '--data-dir=/data']);
+  assertExit(cliDeniedEquals, 2);
+  assert.equal(fs.existsSync('/data/subdeck.db'), existedBefore);
+
+  // 正常临时目录仍可迁移（回归）。
+  const dataDir = makeTempDir(t);
+  assertExit(runCli(['apply', '--data-dir', dataDir]), 0);
+});
+
 test('CLI 退出码与 DB 目标：用法 2、符号链接拒绝、新文件 0600', (t) => {
   const dataDir = makeTempDir(t);
   assertExit(runCli(['apply']), 2);

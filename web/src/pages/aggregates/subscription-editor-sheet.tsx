@@ -1,5 +1,4 @@
 import * as React from 'react';
-import type { JsonObject } from '@/lib/api-types';
 import {
   Dialog,
   DialogBody,
@@ -59,7 +58,7 @@ export interface SubscriptionEditorSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   subscription: SubscriptionSummary | null;
-  onSaved: (detail: JsonObject, oneTimeLink: string) => void;
+  onSaved: (subscription: SubscriptionSummary) => void;
 }
 
 /** 聚合页订阅管理器使用的 Sheet；编辑/新建页复用同一套编辑器状态与分区。 */

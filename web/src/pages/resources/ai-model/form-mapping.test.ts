@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { AiModelEntry, ResourceAi, ResourceDetail } from '@/lib/api-types';
+import type { AiModelEntry } from '@/lib/ai-models';
+import type { ResourceAi } from '@/lib/contracts/generated';
+import type { ResourceView } from '@/lib/contracts/generated';
 import {
   budgetFromAi,
   budgetZeroTransitions,
@@ -17,7 +19,7 @@ import { emptyRowPricing } from './schema';
 import { emptyRowBudget } from '@/lib/ai-model-budget';
 import type { AiModelFormValues, AiModelRowValues } from './schema';
 
-function legacyFixture(): ResourceDetail {
+function legacyFixture(): ResourceView {
   return {
     id: 7,
     revision: 3,
@@ -62,7 +64,7 @@ function legacyFixture(): ResourceDetail {
         unitPrice: 0,
       },
     },
-  } as unknown as ResourceDetail;
+  } as unknown as ResourceView;
 }
 
 function multiRows(): AiModelEntry[] {
@@ -94,11 +96,11 @@ function multiRows(): AiModelEntry[] {
   ];
 }
 
-function multiFixture(): ResourceDetail {
+function multiFixture(): ResourceView {
   return {
     ...legacyFixture(),
     ai: { ...legacyFixture().ai, models: multiRows(), model: 'glm-4.6' } as ResourceAi,
-  } as ResourceDetail;
+  } as ResourceView;
 }
 
 function formRow(overrides: Partial<AiModelRowValues> = {}): AiModelRowValues {
@@ -212,9 +214,10 @@ describe('readRowPricing', () => {
 });
 
 describe('buildAiPayload / buildUpdatePayload', () => {
-  it('只写连接、models、镜像 model 与预算；不写资源级计费/能力/typeConfig/thinking/allowPrivate', () => {
-    const payload = buildUpdatePayload(legacyFixture(), baseValues());
-    expect(payload).toMatchObject({ name: 'GPT 主力', enabled: true, revision: 3 });
+  it('只写连接、models、镜像 model 与预算；body 不含 revision（If-Match 由调用第三参发送）', () => {
+    const payload = buildUpdatePayload(baseValues());
+    expect(payload).toMatchObject({ name: 'GPT 主力', enabled: true });
+    expect(payload).not.toHaveProperty('revision');
     const ai = payload.ai as Record<string, unknown>;
     expect(Object.keys(ai).sort()).toEqual(['auth', 'baseUrl', 'model', 'models'].sort());
     expect(ai.model).toBe('glm-4.6');

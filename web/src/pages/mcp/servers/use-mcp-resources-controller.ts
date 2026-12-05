@@ -1,6 +1,6 @@
 import * as React from 'react';
 import type { McpEndpointRef } from '@/components/mcp/types';
-import type { McpServer } from '@/lib/api-types';
+import type { McpServer } from '@/components/mcp/types';
 import type { useResourcePageData } from '@/pages/resources/list/use-resource-page-data';
 import type { ResourcePageParams } from '@/pages/resources/list/use-resources-page';
 import type { CheckOutcome } from '@/components/mcp/check-model';

@@ -52,6 +52,7 @@ export const ERROR_MESSAGES = Object.freeze({
   upstream_error: '上游服务错误',
   unavailable: '服务不可用',
   timeout: '上游服务超时',
+  vm_unavailable: '长期历史暂不可用',
 });
 export const DEFAULT_CODE_BY_STATUS = Object.freeze({
   400: 'invalid_query',
@@ -73,7 +74,13 @@ export const DEFAULT_CODE_BY_STATUS = Object.freeze({
 });
 
 // 5xx 只允许固定安全文案；未知 code 回落 internal_error。
-const SAFE_5XX_CODES = new Set(['internal_error', 'upstream_error', 'unavailable', 'timeout']);
+const SAFE_5XX_CODES = new Set([
+  'internal_error',
+  'upstream_error',
+  'unavailable',
+  'timeout',
+  'vm_unavailable',
+]);
 
 const BUILTIN_ERRORS = Object.freeze({
   FST_ERR_CTP_BODY_TOO_LARGE: [413, 'payload_too_large'],
@@ -310,6 +317,35 @@ export function createFrameworkErrors({ internalErrorSink } = {}) {
   };
 }
 
+function handleApiNotFound(request, reply, { routeManifest }) {
+  const pathname = decodePathname(request.raw?.url);
+  // B6a：/health 所有非 GET/HEAD（含 TRACE/PROPFIND 等未注册方法）兜底 405 + Allow。
+  if (pathname === '/health' || pathname === '/deck/health') {
+    return reply
+      .code(405)
+      .header('Cache-Control', 'no-store')
+      .header('Allow', 'GET, HEAD')
+      .type('text/plain; charset=utf-8')
+      .send('Method Not Allowed');
+  }
+  if (pathname === null || !isApiPath(pathname)) return sendTextNotFound(reply);
+  // 外部路径逐条显式注册并自行输出协议原生 404；兜底也绝不用 3.0 JSON 体。
+  if (isExternalPath(pathname)) return sendTextNotFound(reply);
+  const { methods, overlong } = matchApiRoute(routeManifest, pathname);
+  if (overlong) return sendApiError(reply, request, { status: 414, code: 'uri_too_long' });
+  // 405 的 Allow 不应包含本次请求方法（GET 命中 GET-only 模板时是 404，不是 405）。
+  const requestMethod = String(request.method || '').toUpperCase();
+  const allow = methods.filter((method) => method !== requestMethod);
+  if (allow.length > 0) {
+    return sendApiError(reply, request, {
+      status: 405,
+      code: 'method_not_allowed',
+      allow: allow.join(', '),
+    });
+  }
+  return sendApiError(reply, request, { status: 404, code: 'not_found' });
+}
+
 export function registerErrorHandling(
   app,
   { internalErrorSink, routeManifest, mcpFallback = null } = {},
@@ -335,30 +371,10 @@ export function registerErrorHandling(
   });
 
   app.setNotFoundHandler(async (request, reply) => {
-    // `/mcp` 外部面：未注册方法（TRACE/PROPFIND 等）仍由 MCP 协议处理器输出
-    // 旧协议 405/404 JSON，不落外层 text/plain 404；`/mcpfoo`/`/deck/mcp` 不命中。
     if (mcpFallback && externalFrameworkKind(request.raw?.url) === 'mcp') {
       await mcpFallback(request, reply);
       return;
     }
-    const pathname = decodePathname(request.raw?.url);
-    if (pathname === null || !isApiPath(pathname)) return sendTextNotFound(reply);
-    // 外部路径逐条显式注册并自行输出协议原生 404；兜底也绝不用 3.0 JSON 体。
-    if (isExternalPath(pathname)) return sendTextNotFound(reply);
-    const { methods, overlong } = matchApiRoute(routeManifest, pathname);
-    if (overlong) {
-      return sendApiError(reply, request, { status: 414, code: 'uri_too_long' });
-    }
-    // 405 的 Allow 不应包含本次请求方法（GET 命中 GET-only 模板时是 404，不是 405）。
-    const requestMethod = String(request.method || '').toUpperCase();
-    const allow = methods.filter((method) => method !== requestMethod);
-    if (allow.length > 0) {
-      return sendApiError(reply, request, {
-        status: 405,
-        code: 'method_not_allowed',
-        allow: allow.join(', '),
-      });
-    }
-    return sendApiError(reply, request, { status: 404, code: 'not_found' });
+    return handleApiNotFound(request, reply, { routeManifest });
   });
 }

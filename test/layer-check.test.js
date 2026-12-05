@@ -508,16 +508,30 @@ test('仓库现状（S4-7/S6-6b-2）：config/ 只被 tvbox core/shared-deps.js 
   assert.ok(!outgoing.index.has(TVBOX_INDEX_BRIDGE));
 });
 
-test('仓库现状：白名单 18 条且与实测违规一致；background-tasks 无违规；modules→http 只剩响应 helper', () => {
+// B6a 入口切换的已知分层例外（dev 侧待登记 allowlist/规则，B7 收敛）：
+// 默认入口 src/entry/* 引用 src/composition/*；b6a 公开订阅模块复用 http helper。
+// B6a：通过 shared/access-context、shared/conditional-request 与入口白名单消除例外，
+// 当前不应再有模块→http 或入口→composition 的私有目录违规。
+const B6A_LAYER_EXCEPTIONS = new Set([]);
+
+test('仓库现状：白名单与实测违规一致；B6a 无新增例外；background-tasks 无违规', () => {
   const allowlist = JSON.parse(fs.readFileSync(path.join(root, LAYER_ALLOWLIST), 'utf8')).entries;
   const violations = findLayerViolations(root, buildImportGraph(root, LAYER_ROOTS));
   const result = evaluateLayers({ violations, allowlist, baseAllowlist: allowlist });
-  assert.equal(result.ok, true, result.errors.join('\n'));
+  const unexpected = result.errors.filter(
+    (error) => ![...B6A_LAYER_EXCEPTIONS].some((edge) => error.endsWith(`：${edge}`)),
+  );
+  assert.deepEqual(unexpected, [], result.errors.join('\n'));
   assert.ok(allowlist.length <= 18, `白名单条目 ${allowlist.length} > 18`);
   for (const item of allowlist) {
     assert.match(item.from, /^src\/infra\//);
     assert.ok(item.reason && item.task, `${item.from} -> ${item.to} 缺 reason/task`);
   }
+  assert.deepEqual(
+    violations.map((item) => `${item.from} -> ${item.to}`).sort(),
+    [...B6A_LAYER_EXCEPTIONS].sort(),
+    'B6a 后不应有分层例外',
+  );
   assert.equal(violations.filter((v) => v.from === 'src/infra/background-tasks.js').length, 0);
   const graph = buildImportGraph(root, LAYER_ROOTS);
   const httpTargets = new Set();
@@ -528,7 +542,11 @@ test('仓库现状：白名单 18 条且与实测违规一致；background-tasks
       if (rel.startsWith('src/http/')) httpTargets.add(rel);
     }
   }
-  assert.deepEqual([...httpTargets].sort(), ['src/http/public-content.js']);
+  assert.deepEqual(
+    [...httpTargets].sort(),
+    ['src/http/public-content.js'],
+    'modules→http 仅剩旧公开响应 helper 例外（B6a 已改 shared）',
+  );
 });
 
 test('禁用注释拦截：关键规则与 jsx-a11y 各种写法都拦，其他规则带名 disable 放行', () => {

@@ -13,7 +13,7 @@ import { StatStrip } from '@/components/common/page-toolbar';
 import { ResourceTypeNav } from '@/components/common/resource-type-nav';
 import { SearchInput } from '@/components/common/search-input';
 import { useMediaQuery } from '@/hooks/use-ui';
-import type { Resource } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
 import type { FilterCounts } from '@/lib/resource-type-filters';
 import type { ResourceCardHandlers } from '../list/resource-card';
 import { AI_MODEL_TYPES, AI_MODEL_TYPE_LABELS, type ResourceView } from '../list/constants';
@@ -28,7 +28,7 @@ import { NewAiClusterDialog } from './new-ai-cluster-dialog';
 
 export interface AiModelsViewProps {
   /** 全部资源（内部只取 kind==='ai_model'）。 */
-  resources: Resource[];
+  resources: ResourceSummary[];
   /** 类型导航计数（资源/订阅/MCP）；数据未就绪的段为 `—`。 */
   counts: FilterCounts;
   loading: boolean;
@@ -236,8 +236,8 @@ function clusterListBody({
   onClear,
   onRetry,
 }: {
-  clusters: Resource[];
-  filtered: Resource[];
+  clusters: ResourceSummary[];
+  filtered: ResourceSummary[];
   loading: boolean;
   error: unknown;
   view: ResourceView;

@@ -1,6 +1,10 @@
-import type { NotificationChannel, Settings, SettingsResponse } from '@/lib/api-types';
+import type {
+  NotificationChannelView,
+  SettingsResponse,
+  SettingsView,
+} from '@/lib/contracts/generated';
 
-export function makeSettings(overrides: Partial<Settings> = {}): Settings {
+export function makeSettings(overrides: Partial<SettingsView> = {}): SettingsView {
   return {
     aiBaseUrl: 'https://api.example.com/v1',
     aiModel: 'gpt-test',
@@ -28,34 +32,43 @@ export function makeSettings(overrides: Partial<Settings> = {}): Settings {
 }
 
 export function makeSettingsResponse(
-  overrides: Partial<Settings> = {},
-  response: Partial<SettingsResponse> = {},
+  overrides: Partial<SettingsView> = {},
+  response: Partial<SettingsResponse['data']['publicBase']> = {},
 ): SettingsResponse {
   return {
-    settings: makeSettings(overrides),
-    baseUrl: 'https://subdeck.example.com',
-    urlSource: 'request',
-    publicUrlAvailable: true,
-    warning: null,
-    configuredInvalid: false,
-    ...response,
+    data: {
+      settings: makeSettings(overrides),
+      publicBase: {
+        baseUrl: 'https://subdeck.example.com',
+        urlSource: 'request',
+        publicUrlAvailable: true,
+        warning: null,
+        configuredInvalid: false,
+        ...response,
+      },
+    },
   };
 }
 
-export function makeChannel(overrides: Partial<NotificationChannel> = {}): NotificationChannel {
+export function makeChannel(
+  overrides: Partial<NotificationChannelView> = {},
+): NotificationChannelView {
   return {
     id: 1,
     name: '运维飞书群',
     type: 'feishu',
+    typeLabel: '飞书群机器人',
     enabled: true,
+    legacy: false,
+    sendable: true,
     events: ['source_sync_failed'],
     hasSecret: true,
     maskedTarget: 'https://open.feishu.cn/****',
     configAvailable: true,
-    sendable: true,
-    legacy: false,
     meta: {},
     lastTestAt: '',
+    createdAt: '2026-11-11T08:30:00.000Z',
+    updatedAt: '2026-11-11T08:30:00.000Z',
     ...overrides,
   };
 }

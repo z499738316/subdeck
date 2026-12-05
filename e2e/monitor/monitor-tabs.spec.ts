@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext } from '@playwright/test';
+import { e2eApiContext, expect, test, type APIRequestContext } from '../helpers/playwright';
 import { gotoHash, loginApi, uniqueSuffix } from '../helpers/e2e-helpers';
 
 /*
@@ -12,14 +12,14 @@ let monitorId = 0;
 let upgradeHostId = 0;
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
-  const host = await api.post('/deck/api/hosts', {
+  const host = await api.post('/deck/api/v1/hosts', {
     data: { name: `${PREFIX}host`, group: 'e2e', tags: ['lab'] },
   });
   expect(host.status(), await host.text()).toBe(201);
-  hostId = (await host.json()).host.id;
-  const monitor = await api.post('/deck/api/monitors', {
+  hostId = (await host.json()).data.id;
+  const monitor = await api.post('/deck/api/v1/monitors', {
     data: {
       name: `${PREFIX}mon`,
       type: 'tcp',
@@ -31,24 +31,24 @@ test.beforeAll(async ({ playwright, baseURL }) => {
     },
   });
   expect(monitor.status(), await monitor.text()).toBe(201);
-  monitorId = (await monitor.json()).monitor.id;
+  monitorId = (await monitor.json()).data.id;
 });
 
 test.afterAll(async () => {
   if (upgradeHostId) {
-    await api.delete(`/deck/api/hosts/${upgradeHostId}`, {
-      data: { confirmName: `${PREFIX}upgrade` },
-    });
+    await api.delete(
+      `/deck/api/v1/hosts/${upgradeHostId}?confirmName=${encodeURIComponent(`${PREFIX}upgrade`)}`,
+    );
   }
   if (monitorId) {
-    await api.delete(`/deck/api/monitors/${monitorId}`, {
-      data: { confirmName: `${PREFIX}mon` },
-    });
+    await api.delete(
+      `/deck/api/v1/monitors/${monitorId}?confirmName=${encodeURIComponent(`${PREFIX}mon`)}`,
+    );
   }
   if (hostId) {
-    await api.delete(`/deck/api/hosts/${hostId}`, {
-      data: { confirmName: `${PREFIX}host` },
-    });
+    await api.delete(
+      `/deck/api/v1/hosts/${hostId}?confirmName=${encodeURIComponent(`${PREFIX}host`)}`,
+    );
   }
   await api.dispose();
 });
@@ -192,16 +192,18 @@ function previousVersion(latest: string): string {
 }
 
 async function createReportableHost(): Promise<{ id: number; token: string; latest: string }> {
-  const created = await api.post('/deck/api/hosts', {
+  const created = await api.post('/deck/api/v1/hosts', {
     data: { name: `${PREFIX}upgrade`, group: 'e2e' },
   });
   expect(created.status(), await created.text()).toBe(201);
-  const { host } = await created.json();
+  const host = (await created.json()).data;
   upgradeHostId = host.id;
-  const tokenResponse = await api.post(`/deck/api/hosts/${host.id}/token`);
-  const { token } = await tokenResponse.json();
-  const latestResponse = await api.get('/deck/api/hosts');
-  const latest: string = (await latestResponse.json()).agentLatestVersion;
+  const tokenResponse = await api.post(`/deck/api/v1/hosts/${host.id}/secrets/token/reveal`, {
+    data: {},
+  });
+  const { token } = (await tokenResponse.json()).data;
+  const latestResponse = await api.get('/deck/api/v1/hosts');
+  const latest: string = (await latestResponse.json()).meta.agentLatestVersion;
   return { id: host.id, token, latest };
 }
 
@@ -264,7 +266,9 @@ test('低版本上报：卡片显示可升级，接入信息出现升级提示',
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
   } finally {
-    await api.delete(`/deck/api/hosts/${id}`, { data: { confirmName: `${PREFIX}upgrade` } });
+    await api.delete(
+      `/deck/api/v1/hosts/${id}?confirmName=${encodeURIComponent(`${PREFIX}upgrade`)}`,
+    );
     upgradeHostId = 0;
   }
 });

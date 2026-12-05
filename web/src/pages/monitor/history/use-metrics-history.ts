@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import type { MetricsRange, MetricsResponse } from '@/lib/api-types';
+import type { MetricsRange, MetricsResponse } from '../monitor-types';
 import { api } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 
@@ -22,12 +22,13 @@ export function useMetricsHistory({
   const query = useQuery<MetricsResponse>({
     queryKey:
       kind === 'host'
-        ? queryKeys.hostMetrics(id ?? 0, range)
-        : queryKeys.monitorMetrics(id ?? 0, range),
-    queryFn: () =>
-      kind === 'host'
-        ? api.hostMetrics(id as number, range)
-        : api.monitorMetrics(id as number, range),
+        ? queryKeys.hostMetrics(id ?? 0, { range })
+        : queryKeys.monitorMetrics(id ?? 0, { range }),
+    queryFn: async () =>
+      (kind === 'host'
+        ? await api.hostMetrics(id as number, range)
+        : await api.monitorMetrics(id as number, range)
+      ).data,
     enabled,
     staleTime: 10_000,
     gcTime: 60_000,

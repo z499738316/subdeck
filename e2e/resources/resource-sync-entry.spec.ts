@@ -1,7 +1,8 @@
-import { expect, test, type APIRequestContext } from '@playwright/test';
+import { e2eApiContext, expect, test, type APIRequestContext } from '../helpers/playwright';
 import {
   cleanupFixtures,
   createResource,
+  deleteEntity,
   expectNoFixtureResidue,
   expectNoPageOverflow,
   gotoHash,
@@ -32,7 +33,7 @@ let withSource: ResourceFixture;
 let withoutSource: ResourceFixture;
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
   fixtures = await seedFixtures(api, PREFIX);
   withSource = await createResource(api, {
@@ -55,8 +56,8 @@ test.beforeAll(async ({ playwright, baseURL }) => {
 test.afterAll(async () => {
   for (const resource of [withSource, withoutSource]) {
     if (!resource) continue;
-    const response = await api.delete(`/deck/api/resources/${resource.id}`);
-    expect([200, 204, 404], `清理 ${resource.id}`).toContain(response.status());
+    const response = await deleteEntity(api, `/deck/api/v1/resources/${resource.id}`);
+    expect([200, 204, 404], `清理 ${resource.id}`).toContain(response.status);
   }
   if (fixtures) {
     const leftovers = await cleanupFixtures(api, fixtures);
@@ -67,7 +68,7 @@ test.afterAll(async () => {
 });
 
 function syncRoute(id: number): RegExp {
-  return new RegExp(`/deck/api/resources/${id}/sync(\\?.*)?$`);
+  return new RegExp(`/deck/api/v1/resources/${id}/actions/sync(\\?.*)?$`);
 }
 
 test('卡片：有来源地址显示同步按钮，自定义资源不渲染', async ({ page }) => {
@@ -105,7 +106,7 @@ test('卡片：未确认不发请求，确认后恰好一次且请求体为空�
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ changed: true }),
+      body: JSON.stringify({ data: { changed: true, warnings: [] } }),
     });
   });
   await gotoHash(page, '#/tvbox');
@@ -119,7 +120,7 @@ test('卡片：未确认不发请求，确认后恰好一次且请求体为空�
   await card.getByTestId(`action-sync-resource-${withSource.id}`).click();
   await page.getByRole('alertdialog').getByRole('button', { name: '继续更新' }).click();
   await expect.poll(() => bodies.length, '确认后恰好一次').toBe(1);
-  expect(JSON.parse(bodies[0]), '卡片请求体为空对象').toEqual({});
+  expect(bodies[0], '卡片同步不携带请求体').toBe('');
   await page.unroute(syncRoute(withSource.id));
 });
 
@@ -133,7 +134,7 @@ test('表格视图：行内有可见同步按钮，自定义资源不渲染', as
   await expect(page.getByTestId(`action-sync-resource-${withoutSource.id}`)).toHaveCount(0);
 });
 
-test('编辑器：工具栏「同步」可见，确认后请求体带 revision；自定义资源无入口', async ({ page }) => {
+test('编辑器：工具栏「同步」可见，确认后请求不带 revision；自定义资源无入口', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(themeInitScript('dark'));
   await loginApi(page.request);
@@ -148,7 +149,7 @@ test('编辑器：工具栏「同步」可见，确认后请求体带 revision�
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ changed: false }),
+      body: JSON.stringify({ data: { changed: false, warnings: [] } }),
     });
   });
   await gotoHash(page, `#/r/${withSource.id}`);
@@ -163,8 +164,7 @@ test('编辑器：工具栏「同步」可见，确认后请求体带 revision�
   await expect(confirm).toContainText('未保存修改会丢失');
   await confirm.getByRole('button', { name: '开始同步' }).click();
   await expect.poll(() => bodies.length, '编辑器同步恰好一次').toBe(1);
-  const payload = JSON.parse(bodies[0]) as { revision?: number };
-  expect(typeof payload.revision, '编辑器请求体带 revision').toBe('number');
+  expect(bodies[0], '编辑器同步不带 revision（3.0 用服务端当前修订）').toBe('');
   await page.unroute(syncRoute(withSource.id));
 
   await gotoHash(page, `#/r/${withoutSource.id}`);

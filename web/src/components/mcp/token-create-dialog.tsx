@@ -8,7 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import type { McpProfile } from '@/lib/api-types';
+import type { McpProfile } from './types';
 import { TokenCreateFields } from './token-create-fields';
 import { useTokenCreateController } from './token-create-controller';
 import type { McpEndpointRef } from './types';

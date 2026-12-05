@@ -1,5 +1,5 @@
 import { Link2, Radio, Server } from 'lucide-react';
-import type { MonitorType } from '@/lib/api-types';
+import type { MonitorType } from '../monitor-types';
 import { Input, NativeSelect } from '@/components/ui/input';
 import { FormField } from '@/components/common/form-field';
 import { Switch } from '@/components/ui/switch';

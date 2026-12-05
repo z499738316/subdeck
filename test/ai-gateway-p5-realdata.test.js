@@ -263,37 +263,45 @@ test('R05 方法与 CORS/415：OPTIONS 204、405 Allow、未知子路径 404、A
 
 test('R06 管理端读取：资源仅 hasKey、聚合与预算可读、上游 Key 仅掩码', { skip }, async () => {
   requireReal();
-  const resources = await instance.request('/api/resources');
+  const resources = await instance.request('/api/v1/resources');
   expectJson(resources, '资源列表');
-  assert.equal(Array.isArray(resources.body.items), true);
+  assert.equal(Array.isArray(resources.body.data), true);
   assert.equal(resources.text.includes('"ai_key"'), false, '资源列表泄露 ai_key');
   assert.equal(resources.text.includes('key_cipher'), false, '资源列表泄露 key_cipher');
-  const aiModels = resources.body.items.filter((item) => item.kind === 'ai_model');
+  const aiModels = resources.body.data.filter((item) => item.kind === 'ai_model');
   if (aiModels.length === 0) gaps.push('resources:no-ai-model');
   for (const item of aiModels) assert.equal(typeof item.ai?.hasKey, 'boolean');
   const resourceWithKey =
     instance.query.get(
-      "SELECT id FROM resources WHERE kind = 'ai_model' AND ai_key <> '' ORDER BY id LIMIT 1",
+      "SELECT id FROM resources WHERE kind = 'ai_model' AND EXISTS (SELECT 1 FROM ai_upstream_keys k WHERE k.resource_id = resources.id) ORDER BY id LIMIT 1",
     ) || instance.query.get("SELECT id FROM resources WHERE kind = 'ai_model' ORDER BY id LIMIT 1");
   if (resourceWithKey) {
-    const budget = await instance.request(`/api/resources/${resourceWithKey.id}/ai-budget`);
+    const budget = await instance.request(`/api/v1/resources/${resourceWithKey.id}/ai-budget`);
     expectJson(budget, '资源预算');
     for (const period of ['day', 'month']) {
-      assert.equal(typeof budget.body.usage?.[period]?.tokens, 'number');
+      assert.equal(typeof budget.body.data.usage?.[period]?.tokens, 'number');
     }
-    const keys = await instance.request(`/api/resources/${resourceWithKey.id}/ai-upstream-keys`);
+    const keys = await instance.request(`/api/v1/resources/${resourceWithKey.id}/ai-upstream-keys`);
     expectJson(keys, '上游 Key 列表');
     // 2.6.0 去掉默认密钥概念：只返回有序密钥列表（sort ASC, id ASC）与计数。
-    assert.equal(Object.hasOwn(keys.body, 'defaultKey'), false, '上游 Key 列表不应再有默认密钥');
-    assert.equal(Array.isArray(keys.body.items), true);
-    assert.equal(keys.body.count, keys.body.items.length, '上游 Key 列表计数与条目数一致');
-    const sorts = keys.body.items.map((item) => item.sort);
+    assert.equal(
+      Object.hasOwn(keys.body.data, 'defaultKey'),
+      false,
+      '上游 Key 列表不应再有默认密钥',
+    );
+    assert.equal(Array.isArray(keys.body.data.items), true);
+    assert.equal(
+      keys.body.data.count,
+      keys.body.data.items.length,
+      '上游 Key 列表计数与条目数一致',
+    );
+    const sorts = keys.body.data.items.map((item) => item.sort);
     assert.deepEqual(
       sorts,
       [...sorts].sort((a, b) => a - b),
       '上游 Key 列表必须按 sort 升序',
     );
-    for (const item of keys.body.items) {
+    for (const item of keys.body.data.items) {
       assert.equal(typeof item.mask, 'string', '上游 Key 掩码字段类型不合法');
       assert.equal(Object.hasOwn(item, 'key_cipher'), false, '上游 Key 条目泄露密文');
     }
@@ -301,36 +309,40 @@ test('R06 管理端读取：资源仅 hasKey、聚合与预算可读、上游 Ke
   } else {
     gaps.push('resources:no-resource-for-budget');
   }
+  evidence.adminReadsChecked = true;
+});
+
+test('R06b 管理端读取：AI 聚合与预算可读', { skip }, async () => {
+  requireReal();
   if (aiAggregate) {
-    const list = await instance.request('/api/aggregates');
+    const list = await instance.request('/api/v1/aggregates');
     expectJson(list, '聚合列表');
     assert.equal(
-      list.body.items.some((item) => item.id === aiAggregate.id && item.kind === 'ai'),
+      list.body.data.some((item) => item.id === aiAggregate.id && item.kind === 'ai'),
       true,
     );
-    const detail = await instance.request(`/api/aggregates/${aiAggregate.id}`);
+    const detail = await instance.request(`/api/v1/aggregates/${aiAggregate.id}`);
     expectJson(detail, '聚合详情');
-    const budget = await instance.request(`/api/aggregates/${aiAggregate.id}/ai-budget`);
+    const budget = await instance.request(`/api/v1/aggregates/${aiAggregate.id}/ai-budget`);
     expectJson(budget, '聚合预算');
-    assert.equal(typeof budget.body.usage?.day?.tokens, 'number');
+    assert.equal(typeof budget.body.data.usage?.day?.tokens, 'number');
   } else {
     gaps.push('aggregates:no-ai-aggregate');
   }
-  evidence.adminReadsChecked = true;
 });
 
 test('R07 设置读取：aiApiKeySet/Mask 不含明文、节假日只读成功', { skip }, async () => {
   requireReal();
-  const settings = await instance.request('/api/settings');
+  const settings = await instance.request('/api/v1/settings');
   expectJson(settings, '设置');
-  const value = settings.body.settings;
+  const value = settings.body.data.settings;
   assert.equal(typeof value, 'object');
   assert.notEqual(value, null);
   assert.equal(typeof value.aiApiKeySet, 'boolean');
   assert.equal(typeof value.aiApiKeyMask, 'string');
   assert.equal(Object.hasOwn(value, 'aiApiKey'), false);
   assert.equal(Object.hasOwn(value, 'apiKey'), false);
-  const holidays = await instance.request('/api/settings/ai-holidays');
+  const holidays = await instance.request('/api/v1/settings/ai-holidays');
   expectJson(holidays, '节假日');
   assert.equal(typeof holidays.body, 'object');
   assert.notEqual(holidays.body, null);
@@ -341,14 +353,14 @@ test('R08 用量报表：aggregate/model × day/month 结构合法', { skip }, a
   requireReal();
   for (const scope of ['aggregate', 'model']) {
     for (const period of ['day', 'month']) {
-      const result = await instance.request(`/api/ai/usage?scope=${scope}&period=${period}`);
+      const result = await instance.request(`/api/v1/ai/usage?scope=${scope}&period=${period}`);
       expectJson(result, '用量报表');
-      assert.equal(result.body.scope, scope);
-      assert.equal(result.body.period, period);
-      assert.equal(typeof result.body.periodKey, 'string');
-      assert.equal(typeof result.body.enforcement, 'boolean');
-      assert.equal(Array.isArray(result.body.items), true);
-      for (const item of result.body.items) {
+      assert.equal(result.body.meta.scope, scope);
+      assert.equal(result.body.meta.period, period);
+      assert.equal(typeof result.body.meta.periodKey, 'string');
+      assert.equal(typeof result.body.meta.enforcement, 'boolean');
+      assert.equal(Array.isArray(result.body.data), true);
+      for (const item of result.body.data) {
         assert.equal(item.scope, scope);
         assert.equal(item.period, period);
         assert.equal(typeof item.name === 'string', true, '用量报表 name 字段类型不合法');

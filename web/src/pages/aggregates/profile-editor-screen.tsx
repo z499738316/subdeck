@@ -1,11 +1,12 @@
 import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { AggregateDetail, JsonObject } from '@/lib/api-types';
+import type { AggregateDetail } from '@/pages/aggregates/aggregate-types';
 import { api } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 import { useDirtyGuard } from '@/hooks/use-dirty-guard';
 import { useEnumParam } from '@/hooks/use-url-state';
 import { DirtyGuardDialog } from '@/components/common/dirty-guard-dialog';
+import { toAggregate } from './aggregate-types';
 import { PROFILE_SECTION_KEYS, type ProfileSection } from './aggregate-model';
 import {
   ProfileEditorHeader,
@@ -24,12 +25,12 @@ function useProfileEditorData() {
     queryKey: queryKeys.subscriptions,
     queryFn: () => api.subscriptions(),
   });
-  const subscriptionNames = ((subscriptions.data?.items || []) as JsonObject[])
+  const subscriptionNames = (subscriptions.data?.data || [])
     .map((item) => String(item.name || ''))
     .filter(Boolean);
   return {
-    resources: resources.data?.items || [],
-    aggregates: aggregates.data?.items || [],
+    resources: resources.data?.data || [],
+    aggregates: (aggregates.data?.data || []).map(toAggregate),
     subscriptionNames,
   };
 }
@@ -70,7 +71,8 @@ function ProfileEditorOverlays({
       }}
       onForceSave={() => {
         saveState.setConflictOpen(false);
-        void saveState.save(true);
+        // 412 已触发详情刷新；再次保存使用最新 revision，不发送 force。
+        void saveState.save();
       }}
     >
       <DirtyGuardDialog

@@ -1,9 +1,8 @@
-import type { Aggregate } from '@/lib/api-types';
+import type { Aggregate } from '@/pages/aggregates/aggregate-types';
 import { CopyButton } from '@/components/common/copy-button';
 import { FormField } from '@/components/common/form-field';
 import { Input, NativeSelect } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
-import { aggregateUrl } from './aggregate-model';
 import {
   PROFILE_SETTING_FIELDS,
   profileFinalOptions,
@@ -23,7 +22,7 @@ function profileAccessKeyPanel({ aggregate }: { aggregate: Aggregate }) {
         已保存密钥不会显示。请在聚合编辑器轮换或重新生成；复制链接时若需要 token，请先轮换并保存。
       </InlineNote>
       <CopyButton
-        value={aggregateUrl(aggregate.publicPath)}
+        value={aggregate.publicPath}
         label="复制公开地址（不含密钥）"
         variant="secondary"
         size="sm"
@@ -92,7 +91,13 @@ export function ProfileBaseSection({
           htmlFor="profile-path"
           hint="公开路径不可修改；一次性全量迁移会将其重随机，旧链接将失效。"
         >
-          <Input id="profile-path" value={profilePath(aggregate)} readOnly className="font-mono" />
+          <Input
+            id="profile-path"
+            value={profilePath(aggregate)}
+            placeholder="暂无公开路径"
+            readOnly
+            className="font-mono"
+          />
         </FormField>
       </div>
       {profileAccessKeyPanel({ aggregate })}

@@ -1,13 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Aggregate, AiModelEntry, Resource } from '@/lib/api-types';
-import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
+import type { Aggregate, AiModelEntry, Resource } from '@/pages/aggregates/aggregate-types';
 import {
   aggregateDeleteDescription,
   aggregateMatches,
   aggregateMeta,
   aggregateModelOptionMeta,
   aggregateSelectedModelMeta,
-  aggregateUrl,
   buildAggregatePayload,
   bookSourceMemberCount,
   createAggregateForm,
@@ -18,21 +16,15 @@ import {
   generateAccessToken,
   generateSkAccessToken,
   isSingleModelResource,
-  maskTokenUrl,
   modelDetailText,
   modelListTitle,
   modelTypeOf,
   tvboxMemberStats,
   validateAggregateForm,
-  withToken,
   type AiTargetForm,
 } from './aggregate-model';
 import { aggregateHasStoredToken } from './aggregate-token';
 import { endOfLocalDay, localDateValue } from './aggregate-expiry-model';
-
-afterEach(() => {
-  secretVault.clear();
-});
 
 function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
   return {
@@ -53,6 +45,7 @@ function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     updatedAt: '2026-11-10T00:00:00.000Z',
     subscriptions: ['主力节点', '备用节点'],
     publicPath: '/sub/team-main',
+    hasAccessToken: true,
     stats: { hasAccessToken: true },
     ...overrides,
   };
@@ -93,7 +86,7 @@ describe('buildAggregatePayload', () => {
     const payload = buildAggregatePayload(form, aggregate());
     expect(payload.name).toBe('新名字');
     expect(payload.slug).toBe('team-main');
-    expect(payload.revision).toBe(3);
+    expect(payload).not.toHaveProperty('revision');
     expect(payload).not.toHaveProperty('accessToken');
     expect(payload.subscriptions).toEqual(['主力节点', '备用节点']);
   });
@@ -122,7 +115,8 @@ describe('buildAggregatePayload', () => {
     const rules = createAggregateForm(aggregate({ kind: 'rules', ruleIds: [1, 2] }));
     const rulesPayload = buildAggregatePayload(rules, aggregate({ kind: 'rules' }));
     expect(rulesPayload.ruleIds).toEqual([1, 2]);
-    expect(rulesPayload.rulePolicies).toEqual({});
+    // 3.0 契约不接受 rulePolicies；策略由服务端按资源派生。
+    expect(rulesPayload).not.toHaveProperty('rulePolicies');
   });
 });
 
@@ -287,7 +281,7 @@ describe('validateAggregateForm 密钥开关（D-1）', () => {
     form.tokenKind = 'keep';
     const missing = '访问密钥已开启，请填写密钥或关闭开关';
     expect(validateAggregateForm(form)).toContain(missing);
-    expect(validateAggregateForm(form, aggregate({ stats: { hasAccessToken: false } }))).toContain(
+    expect(validateAggregateForm(form, aggregate({ hasAccessToken: false, stats: {} }))).toContain(
       missing,
     );
     expect(validateAggregateForm(form, aggregate())).not.toContain(missing);
@@ -297,7 +291,7 @@ describe('validateAggregateForm 密钥开关（D-1）', () => {
   });
 
   it('AI 聚合与整包配置由服务端生成密钥，允许留空', () => {
-    const existing = aggregate({ kind: 'ai', stats: { hasAccessToken: false }, config: {} });
+    const existing = aggregate({ kind: 'ai', hasAccessToken: false, stats: {}, config: {} });
     const form = createAggregateForm(existing);
     form.name = 'AI';
     form.aiTargets = [aiTarget()];
@@ -316,7 +310,6 @@ describe('validateAggregateForm 密钥 trim（N1）', () => {
     form.tokenKind = 'set';
     form.tokenValue = '      ';
     const errors = validateAggregateForm(form, existing);
-    expect(errors).toContain('访问密钥已开启，请填写密钥或关闭开关');
     expect(errors).toContain('访问密钥至少需要 6 个字符');
     expect(buildAggregatePayload(form, existing)).not.toHaveProperty('accessToken');
   });
@@ -331,7 +324,7 @@ describe('validateAggregateForm 密钥 trim（N1）', () => {
   });
 
   it('AI 聚合/整包允许 set 空白并由服务端自动生成', () => {
-    const existing = aggregate({ kind: 'ai', stats: { hasAccessToken: false }, config: {} });
+    const existing = aggregate({ kind: 'ai', hasAccessToken: false, stats: {}, config: {} });
     const form = createAggregateForm(existing);
     form.name = 'AI';
     form.aiTargets = [aiTarget()];
@@ -343,9 +336,8 @@ describe('validateAggregateForm 密钥 trim（N1）', () => {
 });
 
 describe('聚合已有访问密钥判定（N4）', () => {
-  it('非 profile 聚合 stats 无标记但 vault 有密钥时表单开关为开', () => {
-    const existing = aggregate({ id: 91, kind: 'rules', ruleIds: [1], stats: {} });
-    secretVault.set(aggregateSecretKey(91), 'stored-secret');
+  it('服务端 hasAccessToken 为真时表单开关为开', () => {
+    const existing = aggregate({ id: 91, kind: 'rules', ruleIds: [1], hasAccessToken: true });
     expect(aggregateHasStoredToken(existing)).toBe(true);
     const form = createAggregateForm(existing);
     expect(form.tokenEnabled).toBe(true);
@@ -355,58 +347,37 @@ describe('聚合已有访问密钥判定（N4）', () => {
     );
   });
 
-  it('stats 已标记或 vault 有值任一成立即视为受保护，都没有则为未启用', () => {
-    expect(aggregateHasStoredToken(aggregate({ id: 94, stats: { hasAccessToken: true } }))).toBe(
-      true,
-    );
-    expect(aggregateHasStoredToken(aggregate({ id: 95, stats: { hasAccessToken: false } }))).toBe(
-      false,
-    );
+  it('只有 hasAccessToken 为真才视为受保护', () => {
+    expect(aggregateHasStoredToken(aggregate({ id: 94, hasAccessToken: true }))).toBe(true);
+    expect(aggregateHasStoredToken(aggregate({ id: 95, hasAccessToken: false }))).toBe(false);
     expect(aggregateHasStoredToken(null)).toBe(false);
-    secretVault.set(aggregateSecretKey(95), 'stored-secret');
-    expect(aggregateHasStoredToken(aggregate({ id: 95, stats: { hasAccessToken: false } }))).toBe(
-      true,
-    );
   });
 
-  it('vault 无密钥且 stats 无标记时，打开开关但不填新密钥仍阻止保存', () => {
-    const existing = aggregate({ id: 92, stats: {} });
+  it('未启用密钥时，打开开关但不填新密钥仍阻止保存', () => {
+    const existing = aggregate({ id: 92, hasAccessToken: false });
     const form = createAggregateForm(existing);
     expect(form.tokenEnabled).toBe(false);
     form.tokenEnabled = true;
     expect(validateAggregateForm(form, existing)).toContain('访问密钥已开启，请填写密钥或关闭开关');
   });
 
-  it('vault 有密钥时纯空白新密钥仍阻断且 payload 不含 accessToken（N1 回归）', () => {
+  it('已存密钥时纯空白新密钥仍阻断且 payload 不含 accessToken（N1 回归）', () => {
     const existing = aggregate({
       id: 93,
       kind: 'book_source',
-      stats: {},
+      hasAccessToken: true,
       config: { mode: 'all' },
     });
-    secretVault.set(aggregateSecretKey(93), 'stored-secret');
     const form = createAggregateForm(existing);
     form.tokenKind = 'set';
     form.tokenValue = '      ';
     const errors = validateAggregateForm(form, existing);
-    expect(errors).toContain('访问密钥已开启，请填写密钥或关闭开关');
     expect(errors).toContain('访问密钥至少需要 6 个字符');
     expect(buildAggregatePayload(form, existing)).not.toHaveProperty('accessToken');
   });
 });
 
 describe('links and metadata', () => {
-  it('builds absolute public URLs and never exposes a token by default', () => {
-    expect(aggregateUrl('/sub/team-main')).toBe(`${window.location.origin}/sub/team-main`);
-    expect(aggregateUrl('https://cdn.example.com/a')).toBe('https://cdn.example.com/a');
-    expect(maskTokenUrl('https://x.test/a?token=secret&x=1')).not.toContain('secret');
-  });
-
-  it('adds a token only when explicitly passed', () => {
-    expect(withToken('https://x.test/a', 'tok')).toContain('token=tok');
-    expect(withToken('https://x.test/a', '')).toBe('https://x.test/a');
-  });
-
   it('describes tvbox fallback without the removed cache copy', () => {
     const tvbox = aggregate({ kind: 'tvbox', cachedAt: '2026-11-11T00:00:00Z' });
     expect(aggregateMeta(tvbox)).toEqual(['0 个源', '0 个资源']);

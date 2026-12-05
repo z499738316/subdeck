@@ -14,18 +14,18 @@ import { BookSourceCheckPanel } from '../book-source-check-panel';
 import { TvboxCheckPanel } from '../tvbox-check-panel';
 import { ResourceEditorShell, type ResourceEditorSection } from '../shell/resource-editor-shell';
 import { useEditorSection } from '../shell/use-editor-section';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 
 export type EditorPageState = ReturnType<typeof useEditorPage>;
 
 const CONTENT_ONLY = ['content'] as const;
 const CONTENT_AND_CHECKS = ['content', 'checks'] as const;
 
-function isChecksKind(resource: ResourceDetail): boolean {
+function isChecksKind(resource: ResourceView): boolean {
   return resource.kind === 'tvbox_json' || resource.kind === 'legado_book_source';
 }
 
-function isProxyRules(resource: ResourceDetail): boolean {
+function isProxyRules(resource: ResourceView): boolean {
   return resource.kind === 'rules' && resource.ruleType === 'proxy';
 }
 
@@ -51,7 +51,7 @@ function pageBanners(page: EditorPageState) {
 }
 
 function contentRender(
-  resource: ResourceDetail,
+  resource: ResourceView,
   page: EditorPageState,
   sync: SourceSync,
   onOpenChecks: () => void,
@@ -93,7 +93,7 @@ function contentRender(
 }
 
 function editorSections(
-  resource: ResourceDetail,
+  resource: ResourceView,
   page: EditorPageState,
   sync: SourceSync,
   onOpenChecks: () => void,
@@ -127,7 +127,7 @@ function EditorPageDialogs({
   page,
   sync,
 }: {
-  resource: ResourceDetail;
+  resource: ResourceView;
   reload: () => Promise<unknown>;
   page: EditorPageState;
   sync: SourceSync;
@@ -180,7 +180,7 @@ export function EditorPageView({
   reload,
   page,
 }: {
-  resource: ResourceDetail;
+  resource: ResourceView;
   reload: () => Promise<unknown>;
   page: EditorPageState;
 }) {

@@ -1,15 +1,24 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import {
+  e2eApiContext,
+  expect,
+  test,
+  type APIRequestContext,
+  type Locator,
+  type Page,
+} from '../helpers/playwright';
 import {
   BASE_PATH,
   createAggregate,
   createResource,
+  deleteEntity,
   expectNoFixtureResidue,
   expectNoPageOverflow,
   gotoHash,
   loginApi,
+  seedSubstoreAggregate,
   themeInitScript,
   uniqueSuffix,
   type AggregateFixture,
@@ -45,9 +54,9 @@ const LONG_PREFIX = `${CORE}长名-`;
 const LONG_NAME = `${LONG_PREFIX}${'长'.repeat(80 - LONG_PREFIX.length)}`;
 const MCP_NAME = `${PREFIX}MCP聚合`;
 const CARD_SELECTOR = '[data-testid="page-aggregates"] article[data-testid^="card-"]';
-const AGGREGATES_ROUTE = /\/deck\/api\/aggregates(\?.*)?$/;
-const MCP_AGGREGATIONS_ROUTE = /\/deck\/api\/mcp\/aggregations(\?.*)?$/;
-const TOGGLE_ROUTE = /\/deck\/api\/aggregates\/\d+\/enabled$/;
+const AGGREGATES_ROUTE = /\/deck\/api\/v1\/aggregates(\?.*)?$/;
+const MCP_AGGREGATIONS_ROUTE = /\/deck\/api\/v1\/mcp\/aggregations(\?.*)?$/;
+const TOGGLE_ROUTE = /\/deck\/api\/v1\/aggregates\/\d+\/enabled$/;
 
 let api: APIRequestContext;
 const resources: ResourceFixture[] = [];
@@ -190,18 +199,18 @@ async function seedList(prefix: string, count: number): Promise<void> {
 }
 
 async function seedMcpAggregation(): Promise<{ id: number; name: string; slug: string }> {
-  const response = await api.post(`${BASE_PATH}/api/mcp/aggregations`, {
+  const response = await api.post(`${BASE_PATH}/api/v1/mcp/aggregations`, {
     data: { name: MCP_NAME, slug: `r6v${compactSuffix()}mcp-agg` },
   });
   expect(response.status(), await response.text()).toBe(201);
   const payload = (await response.json()) as {
-    aggregation: { id: number; name: string; slug: string };
+    data: { aggregation: { id: number; name: string; slug: string } };
   };
-  return payload.aggregation;
+  return payload.data.aggregation;
 }
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
   const seeds = await seedResources();
   await seedCoreRules(seeds);
@@ -215,17 +224,17 @@ test.afterAll(async () => {
   const mcpFixture = mcpAggregation;
   if (mcpFixture) {
     const response = await api.delete(
-      `${BASE_PATH}/api/mcp/aggregations/${mcpFixture.id}?confirm=true`,
+      `${BASE_PATH}/api/v1/mcp/aggregations/${mcpFixture.id}?confirm=true`,
     );
     expect([200, 204, 404], '清理 R6V-T- 测试 MCP 聚合').toContain(response.status());
   }
   for (const aggregate of createdAggregates) {
-    const response = await api.delete(`${BASE_PATH}/api/aggregates/${aggregate.id}`);
-    expect([200, 204, 404], '清理 R6V-T- 测试聚合').toContain(response.status());
+    const response = await deleteEntity(api, `${BASE_PATH}/api/v1/aggregates/${aggregate.id}`);
+    expect([200, 204, 404], '清理 R6V-T- 测试聚合').toContain(response.status);
   }
   for (const resource of resources) {
-    const response = await api.delete(`${BASE_PATH}/api/resources/${resource.id}`);
-    expect([200, 204, 404], '清理 R6V-T- 测试资源').toContain(response.status());
+    const response = await deleteEntity(api, `${BASE_PATH}/api/v1/resources/${resource.id}`);
+    expect([200, 204, 404], '清理 R6V-T- 测试资源').toContain(response.status);
   }
   await expectNoFixtureResidue(api, PREFIX);
   await api?.dispose();
@@ -541,10 +550,69 @@ test('S1 390 骨架：6 块、等宽、与真实卡同高 260、无横向溢出'
   await page.unroute(AGGREGATES_ROUTE);
 });
 
+async function expectNormalAggregateFailureInline(
+  page: Page,
+  chip: Locator,
+  mcpTotal: number,
+): Promise<void> {
+  await page.route(AGGREGATES_ROUTE, async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.continue();
+      return;
+    }
+    await route.fulfill({
+      status: 500,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        error: {
+          code: 'internal_error',
+          message: 'R6V-T 模拟普通聚合接口失败',
+          fieldErrors: [],
+          requestId: 'r1-e2e',
+        },
+      }),
+    });
+  });
+  await page.reload();
+  await expect(page.getByTestId('error-normal-inline')).toBeVisible();
+  await expect(page.getByTestId('state-error')).toHaveCount(0);
+  await expect(chip.locator('span.num')).toHaveText(String(mcpTotal));
+  await page.unroute(AGGREGATES_ROUTE);
+}
+
+async function expectMcpAggregateFailureInline(page: Page, chip: Locator): Promise<void> {
+  await fulfillMcpList(
+    page,
+    500,
+    JSON.stringify({
+      error: {
+        code: 'internal_error',
+        message: 'R6V-T 模拟 MCP 聚合接口失败',
+        fieldErrors: [],
+        requestId: 'r1-e2e',
+      },
+    }),
+  );
+  await page.reload();
+  await expect(page.getByTestId('error-mcp-inline')).toBeVisible();
+  await expect(chip).toBeVisible();
+  await expect(chip).not.toHaveText(/—/);
+  await expect(chip.locator('span.num'), 'MCP 失败不显示假 0').toHaveCount(0);
+  await expect(chip).toHaveAttribute('title', 'MCP 聚合不可用');
+  for (const key of ['all', 'rules', 'ai', 'tvbox', 'profile', 'book_source', 'substore']) {
+    await expect(
+      page.getByTestId(`filter-${key}`).locator('span.num'),
+      `${key} 类型保持数字计数`,
+    ).toHaveText(/^\d+$/);
+  }
+  await expect(page.locator(CARD_SELECTOR)).toHaveCount(6);
+  await unrouteMcpList(page);
+}
+
 test('M1 加载/错误态 MCP 计数不显示假 0 或裸 —，其他类型保持数字', async ({ page }) => {
-  const listResponse = await api.get(`${BASE_PATH}/api/mcp/aggregations`);
+  const listResponse = await api.get(`${BASE_PATH}/api/v1/mcp/aggregations`);
   expect(listResponse.status()).toBe(200);
-  const mcpTotal = ((await listResponse.json()) as { items: unknown[] }).items.length;
+  const mcpTotal = ((await listResponse.json()) as { data: unknown[] }).data.length;
   expect(mcpTotal, 'R6V-T- MCP 夹具').toBeGreaterThanOrEqual(1);
   await loginApi(page.request);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -564,40 +632,8 @@ test('M1 加载/错误态 MCP 计数不显示假 0 或裸 —，其他类型保�
   await page.unroute(AGGREGATES_ROUTE);
   await unrouteMcpList(page);
 
-  // 仅普通聚合失败：行内错误，MCP 计数仍为真实值，不占用页面级错误态。
-  await page.route(AGGREGATES_ROUTE, async (route) => {
-    if (route.request().method() !== 'GET') {
-      await route.continue();
-      return;
-    }
-    await route.fulfill({
-      status: 500,
-      contentType: 'application/json',
-      body: JSON.stringify({ error: 'R6V-T 模拟普通聚合接口失败' }),
-    });
-  });
-  await page.reload();
-  await expect(page.getByTestId('error-normal-inline')).toBeVisible();
-  await expect(page.getByTestId('state-error')).toHaveCount(0);
-  await expect(chip.locator('span.num')).toHaveText(String(mcpTotal));
-  await page.unroute(AGGREGATES_ROUTE);
-
-  // 仅 MCP 失败：MCP 行内错误，chip 不显示数字也不出现裸 —，其他类型保持数字。
-  await fulfillMcpList(page, 500, JSON.stringify({ error: 'R6V-T 模拟 MCP 聚合接口失败' }));
-  await page.reload();
-  await expect(page.getByTestId('error-mcp-inline')).toBeVisible();
-  await expect(chip).toBeVisible();
-  await expect(chip).not.toHaveText(/—/);
-  await expect(chip.locator('span.num'), 'MCP 失败不显示假 0').toHaveCount(0);
-  await expect(chip).toHaveAttribute('title', 'MCP 聚合不可用');
-  for (const key of ['all', 'rules', 'ai', 'tvbox', 'profile', 'book_source', 'substore']) {
-    await expect(
-      page.getByTestId(`filter-${key}`).locator('span.num'),
-      `${key} 类型保持数字计数`,
-    ).toHaveText(/^\d+$/);
-  }
-  await expect(page.locator(CARD_SELECTOR)).toHaveCount(6);
-  await unrouteMcpList(page);
+  await expectNormalAggregateFailureInline(page, chip, mcpTotal);
+  await expectMcpAggregateFailureInline(page, chip);
 });
 
 test('M2 MCP 类型筛选进入同一网格，管理入口到达详情并可返回筛选列表', async ({ page }) => {
@@ -706,13 +742,12 @@ test('O3 点击行为 390：同一组操作均可达且不溢出', async ({ page
 
 test('O3 substore 格式：1440 打开「订阅链接」对话框（390 由 r6 spec 覆盖）', async ({ page }) => {
   const suffix = compactSuffix();
-  const fixture = await trackAggregate({
+  const fixture = seedSubstoreAggregate({
     name: `${PREFIX}订阅-格式`,
     slug: `r6v${suffix}agg-substore`,
-    kind: 'substore',
-    collection: `${PREFIX}虚构组合`,
     accessToken: crypto.randomBytes(16).toString('hex'),
   });
+  createdAggregates.push(fixture);
   try {
     await openList(page, { width: 1440, height: 900 }, `${PREFIX}订阅-格式`);
     const card = page.getByTestId(`card-substore-${fixture.id}`);
@@ -735,8 +770,8 @@ test('O3 substore 格式：1440 打开「订阅链接」对话框（390 由 r6 s
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
   } finally {
-    const response = await api.delete(`${BASE_PATH}/api/aggregates/${fixture.id}`);
-    expect([200, 204, 404], '清理 substore 夹具').toContain(response.status());
+    const response = await deleteEntity(api, `${BASE_PATH}/api/v1/aggregates/${fixture.id}`);
+    expect([200, 204, 404], '清理 substore 夹具').toContain(response.status);
     const index = createdAggregates.findIndex((item) => item.id === fixture.id);
     if (index >= 0) createdAggregates.splice(index, 1);
   }
@@ -752,7 +787,14 @@ test('O4 启停失败：Toast 提示、开关回退且卡片几何不变', async
     route.fulfill({
       status: 500,
       contentType: 'application/json',
-      body: JSON.stringify({ error: 'R6V-T 模拟启停失败' }),
+      body: JSON.stringify({
+        error: {
+          code: 'internal_error',
+          message: 'R6V-T 模拟启停失败',
+          fieldErrors: [],
+          requestId: 'r1-e2e',
+        },
+      }),
     }),
   );
   await toggle.click();
@@ -844,9 +886,9 @@ test('R4 版本链路运行时：/health、/api/auth/me、页脚、侧栏与关�
   const health = await page.request.get('/health');
   expect(health.status()).toBe(200);
   expect((await health.json()).version, '/health 版本').toBe(APP_VERSION);
-  const me = await page.request.get(`${BASE_PATH}/api/auth/me`);
+  const me = await page.request.get(`${BASE_PATH}/api/v1/auth/me`);
   expect(me.status()).toBe(200);
-  expect((await me.json()).version, '/api/auth/me 版本').toBe(APP_VERSION);
+  expect((await me.json()).data.version, '/api/v1/auth/me 版本').toBe(APP_VERSION);
 
   await openList(page, { width: 1440, height: 900 }, CORE);
   await expect(page.getByTestId('shell-footer-version')).toHaveText(`v${APP_VERSION}`);

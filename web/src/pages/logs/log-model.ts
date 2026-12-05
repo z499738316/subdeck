@@ -1,4 +1,10 @@
-import type { AiUsageResponse, JsonObject, NotificationDelivery, PagedLogs } from '@/lib/api-types';
+import type {
+  AccessLogsResponse,
+  AiUsageResponse,
+  AuditLogsResponse,
+  NotificationDeliveryListResponse,
+} from '@/lib/contracts/generated';
+import type { JsonObject } from '@/lib/types';
 import { num, optNumber, optText, record, records, text } from './logs-util';
 import { parseUnits, type AiUnitTotals } from './traffic-model';
 
@@ -79,7 +85,6 @@ export interface LogPage<T> {
   page: number;
   pageSize: number;
   totalPages: number;
-  retentionDays: number | null;
 }
 
 export interface NotifyLog {
@@ -214,39 +219,60 @@ function parseAuditItem(value: JsonObject): AuditLog {
   };
 }
 
-function parsePage<T>(raw: PagedLogs<JsonObject>, parseItem: (item: JsonObject) => T): LogPage<T> {
-  const pageSize = Math.max(1, num(raw.pageSize) || 50);
-  const total = Math.max(0, num(raw.total));
+export function parseAccessPage(raw: AccessLogsResponse): LogPage<AccessLog> {
   return {
-    items: records(raw.items).map(parseItem),
-    total,
-    page: Math.max(1, num(raw.page) || 1),
-    pageSize,
-    totalPages: Math.max(1, num(raw.totalPages) || Math.ceil(total / pageSize)),
-    retentionDays: optNumber(raw.retentionDays),
+    items: raw.data.map(parseAccessItem),
+    total: raw.pagination.total,
+    page: raw.pagination.page,
+    pageSize: raw.pagination.pageSize,
+    totalPages: raw.pagination.totalPages,
   };
 }
 
-export function parseAccessPage(raw: PagedLogs<JsonObject>): LogPage<AccessLog> {
-  return parsePage(raw, parseAccessItem);
+export function parseAuditPage(raw: AuditLogsResponse): LogPage<AuditLog> {
+  return {
+    items: raw.data.map(parseAuditItem),
+    total: raw.pagination.total,
+    page: raw.pagination.page,
+    pageSize: raw.pagination.pageSize,
+    totalPages: raw.pagination.totalPages,
+  };
 }
 
-export function parseAuditPage(raw: PagedLogs<JsonObject>): LogPage<AuditLog> {
-  return parsePage(raw, parseAuditItem);
+export interface NotifyPage {
+  items: NotifyLog[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasMore: boolean;
+  retentionDays: number | null;
 }
 
-export function parseNotifyItems(items: NotificationDelivery[]): NotifyLog[] {
-  return records(items).map((item) => ({
+function parseNotifyItem(item: JsonObject): NotifyLog {
+  return {
     id: num(item.id),
     createdAt: text(item.createdAt),
-    eventLabel: text(item.eventLabel) || text(item.event) || text(item.eventType) || '—',
+    eventLabel: text(item.eventLabel) || '—',
     objectName: text(item.objectName),
     channelName: text(item.channelName) || '—',
-    result: text(item.result) || text(item.status) || 'skipped',
-    reason: text(item.reason) || text(item.error),
+    result: text(item.result) || 'skipped',
+    reason: text(item.reason),
     attempts: num(item.attempts),
     durationMs: num(item.durationMs),
-  }));
+  };
+}
+
+export function parseNotifyPage(raw: NotificationDeliveryListResponse): NotifyPage {
+  return {
+    items: raw.data.map(parseNotifyItem),
+    total: raw.pagination.total,
+    page: raw.pagination.page,
+    pageSize: raw.pagination.pageSize,
+    totalPages: raw.pagination.totalPages,
+    hasMore: raw.pagination.hasMore,
+    retentionDays: optNumber(raw.meta.retentionDays),
+  };
 }
 
 function parseBudgetItem(value: JsonObject): AiBudgetRow {
@@ -277,14 +303,13 @@ function parseBudgetItem(value: JsonObject): AiBudgetRow {
 }
 
 export function parseAiUsage(raw: AiUsageResponse): AiUsageData {
-  const value = raw as JsonObject;
   return {
-    scope: text(value.scope),
-    period: text(value.period),
-    periodKey: text(value.periodKey),
-    resetAt: text(value.resetAt),
-    enforcement: value.enforcement !== false,
-    items: records(value.items).map(parseBudgetItem),
+    scope: raw.meta.scope,
+    period: raw.meta.period,
+    periodKey: raw.meta.periodKey,
+    resetAt: raw.meta.resetAt,
+    enforcement: raw.meta.enforcement,
+    items: raw.data.map(parseBudgetItem),
   };
 }
 

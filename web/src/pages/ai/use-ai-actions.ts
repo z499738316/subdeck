@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import type { Resource } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
 import { errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
@@ -29,7 +29,7 @@ export function actionKey(messageId: string, id: string): string {
 
 interface UseAiActionsOptions {
   updateMessage: (id: string, updater: (message: ChatMessage) => ChatMessage) => void;
-  onCreated?: (resource: Resource) => void;
+  onCreated?: (resource: ResourceSummary) => void;
 }
 
 type AiQueryClient = ReturnType<typeof useQueryClient>;
@@ -49,6 +49,23 @@ async function refreshResources(runtime: ActionRuntime, resourceId?: number) {
     await runtime.queryClient.invalidateQueries({ queryKey: queryKeys.resource(resourceId) });
 }
 
+interface UpdateTarget {
+  name: string;
+  revision: number;
+}
+
+/** 3.0 PUT 的 name 必填、revision 只走 If-Match；提案缺少字段时读一次资源详情补齐。 */
+async function resolveUpdateTarget(action: AiAction, resourceId: number): Promise<UpdateTarget> {
+  if (action.name && typeof action.revision === 'number') {
+    return { name: action.name, revision: action.revision };
+  }
+  const detail = await api.resource(resourceId);
+  return {
+    name: action.name ?? detail.data.name,
+    revision: typeof action.revision === 'number' ? action.revision : Number(detail.data.revision),
+  };
+}
+
 async function runSaveUpdate(runtime: ActionRuntime, messageId: string, action: AiAction) {
   const key = actionKey(messageId, action.id);
   if (runtime.pending[key]) return;
@@ -59,11 +76,17 @@ async function runSaveUpdate(runtime: ActionRuntime, messageId: string, action: 
   }
   runtime.markPending(key, 'save');
   try {
-    await api.updateResource(action.resourceId, {
-      content: action.content,
-      revision: action.revision,
-      origin: 'ai',
-    });
+    const target = await resolveUpdateTarget(action, action.resourceId);
+    if (!target.name || !Number.isFinite(target.revision) || target.revision < 1) {
+      runtime.markError(key, '提案缺少资源名称或修订号，请刷新后重新生成提案');
+      return;
+    }
+    // 请求体带必填 name + 新内容；其余字段由服务端按现有资源合并，origin 由审计记录。
+    await api.updateResource(
+      action.resourceId,
+      { name: target.name, content: action.content },
+      target.revision,
+    );
     runtime.updateMessage(messageId, (message) => ({
       ...message,
       savedActionIds: [...(message.savedActionIds ?? []), action.id],
@@ -71,8 +94,9 @@ async function runSaveUpdate(runtime: ActionRuntime, messageId: string, action: 
     toast.success('修改已保存');
     await refreshResources(runtime, action.resourceId);
   } catch (error) {
+    const status = (error as { status?: number }).status;
     const message =
-      (error as { status?: number }).status === 409
+      status === 409 || status === 412
         ? '该资源已在其他地方被修改，请刷新后重新生成提案'
         : errorMessage(error);
     runtime.markError(key, message);
@@ -105,7 +129,7 @@ async function runCreate(
     );
     toast.success('资源已创建');
     await refreshResources(runtime);
-    runtime.onCreated?.(response.resource);
+    runtime.onCreated?.(response.data.resource);
   } catch (error) {
     runtime.markError(key, errorMessage(error));
   } finally {

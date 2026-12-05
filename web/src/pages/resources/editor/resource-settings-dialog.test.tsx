@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { formFromResource, type EditorForm } from './editor-schema';
 import {
   ResourceSettingsDialog,
@@ -29,8 +29,9 @@ const resource = {
   revision: 1,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-02T00:00:00.000Z',
-  stats: { hasAccessToken: true },
-} as ResourceDetail;
+  stats: {},
+  content: '',
+} as ResourceView;
 
 function syncMock(overrides: Partial<ResourceSettingsDialogProps['sync']> = {}) {
   return {

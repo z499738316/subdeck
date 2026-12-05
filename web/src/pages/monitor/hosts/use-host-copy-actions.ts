@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
-import type { HostItem } from '@/lib/api-types';
+import type { HostItem } from '../monitor-types';
 import { api } from '@/lib/api';
 import { copyText } from '@/lib/copy';
 import { errorMessage } from '@/lib/errors';
@@ -54,7 +54,11 @@ async function runShortRequest(args: ShortRequestArgs): Promise<void> {
   requests.current.set(host.id, controller);
   markBusy(host.id, true);
   try {
-    const link = await api.createHostInstallLink(host.id, hostBaseUrl(), controller.signal);
+    const { data: link } = await api.createHostInstallLink(
+      host.id,
+      hostBaseUrl(),
+      controller.signal,
+    );
     if (controller.signal.aborted) return;
     if (!link.compat) {
       args.onError({ host, message: '短命令生成失败：响应缺少命令文本，请稍后重试。' });

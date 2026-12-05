@@ -1,4 +1,5 @@
-import type { JsonObject } from '@/lib/api-types';
+import type { JsonObject } from '@/pages/aggregates/aggregate-types';
+import { asRecord } from './aggregate-model';
 
 export interface VersionMeta {
   id: number;
@@ -11,7 +12,8 @@ export interface VersionMeta {
   restoredFromVersionNo: number | null;
 }
 
-export function toVersion(value: JsonObject): VersionMeta {
+export function toVersion(input: unknown): VersionMeta {
+  const value: JsonObject = asRecord(input);
   return {
     id: Number(value.id) || 0,
     versionNo: Number(value.versionNo) || 0,

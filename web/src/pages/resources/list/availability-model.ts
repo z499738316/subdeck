@@ -1,4 +1,4 @@
-import type { JsonObject, ResourceAi } from '@/lib/api-types';
+import type { ResourceAi, ResourceAvailabilityResponse } from '@/lib/contracts/generated';
 import { aiModelRows } from '@/lib/ai-models';
 
 export interface AvailabilityTotals {
@@ -91,26 +91,20 @@ function totalsOf(raw: unknown): AvailabilityTotals {
   };
 }
 
-export function normalizeAvailability(raw: JsonObject | undefined): AvailabilityData {
-  const input = raw || {};
-  const buckets = Array.isArray(input.buckets)
-    ? (input.buckets as unknown[]).map((item) => {
-        const record = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
-        return {
-          ...totalsOf(record),
-          bucket: str(record.bucket),
-          label: str(record.label),
-        };
-      })
-    : [];
+export function normalizeAvailability(response: ResourceAvailabilityResponse): AvailabilityData {
+  const input = response.data;
   return {
-    resourceId: typeof input.resourceId === 'number' ? input.resourceId : null,
-    resourceName: str(input.resourceName),
-    model: str(input.model),
-    range: str(input.range),
-    since: str(input.since),
-    labels: Array.isArray(input.labels) ? input.labels.map(String) : [],
-    buckets,
+    resourceId: input.resourceId,
+    resourceName: input.resourceName,
+    model: input.model,
+    range: input.range,
+    since: input.since,
+    labels: input.labels,
+    buckets: input.buckets.map((item) => ({
+      ...totalsOf(item),
+      bucket: item.bucket,
+      label: item.label,
+    })),
     current: totalsOf(input.current),
     totals: totalsOf(input.totals),
   };

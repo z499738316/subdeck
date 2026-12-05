@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Target } from 'lucide-react';
-import type { Aggregate, Resource } from '@/lib/api-types';
+import type { Aggregate, Resource } from '@/pages/aggregates/aggregate-types';
 import { Button } from '@/components/ui/button';
 import { LoadingState } from '@/components/common/loading-state';
 import { SectionPanel } from '@/components/common/section-panel';

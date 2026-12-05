@@ -2,10 +2,10 @@ import { MemoryRouter } from 'react-router-dom';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { Resource } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
 import { ResourceCard, type ResourceCardHandlers } from './resource-card';
 
-const baseResource = {
+const baseResource: ResourceSummary = {
   id: 101,
   slug: 'demo-deck',
   name: '资源 A',
@@ -22,9 +22,9 @@ const baseResource = {
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-02T00:00:00.000Z',
   stats: {},
-} as unknown as Resource;
+};
 
-const aiResource = {
+const aiResource: ResourceSummary = {
   ...baseResource,
   id: 202,
   slug: 'demo-ai',
@@ -76,23 +76,21 @@ const aiResource = {
     typeConfig: {},
     limits: {},
     auth: 'none',
-    allowPrivate: true,
     thinkingPolicy: '',
     hasKey: false,
     budget: {},
-    keyStrategy: '',
     pricing: {},
   },
-} as unknown as Resource;
+};
 
-const sourceResource = {
+const sourceResource: ResourceSummary = {
   ...baseResource,
   id: 303,
   slug: 'demo-source',
   name: '来源资源 B',
   sourceUrl: 'https://upstream.example/demo.txt',
   sourceAutoUpdate: true,
-} as unknown as Resource;
+};
 
 function makeHandlers(): ResourceCardHandlers {
   return {
@@ -105,7 +103,7 @@ function makeHandlers(): ResourceCardHandlers {
 }
 
 function renderCard(
-  resource: Resource = baseResource,
+  resource: ResourceSummary = baseResource,
   handlers: ResourceCardHandlers = makeHandlers(),
 ) {
   const view = render(
@@ -201,14 +199,14 @@ describe('ResourceCard 统一卡外框与槽位', () => {
   });
 
   it('类型徽标显示中文类型，规则子类型用独立 Badge（不再显示大写代码）', () => {
-    const ruleResource = {
+    const ruleResource: ResourceSummary = {
       ...baseResource,
       id: 404,
       slug: 'demo-rule',
       name: '代理规则 A',
       kind: 'rules',
       ruleType: 'proxy',
-    } as unknown as Resource;
+    };
     renderCard(ruleResource);
     const card = screen.getByTestId('card-rules-404');
     const head = card.firstElementChild as HTMLElement;
@@ -419,7 +417,7 @@ describe('ResourceCard 状态去「已」', () => {
   });
 
   it('停用状态的 chip 与 title 不出现「已」', () => {
-    const disabled = { ...baseResource, id: 106, enabled: false } as unknown as Resource;
+    const disabled: ResourceSummary = { ...baseResource, id: 106, enabled: false };
     renderCard(disabled);
     const meta = document.querySelector('.sd-card-meta') as HTMLElement;
     expect(meta.textContent).toContain('停用');
@@ -429,15 +427,18 @@ describe('ResourceCard 状态去「已」', () => {
   });
 });
 
-function aiWith(ai: Record<string, unknown>, overrides: Partial<Resource> = {}): Resource {
+function aiWith(
+  ai: Partial<NonNullable<ResourceSummary['ai']>>,
+  overrides: Partial<ResourceSummary> = {},
+): ResourceSummary {
   return {
     ...aiResource,
     ...overrides,
-    ai: { ...(aiResource.ai as object), ...ai },
-  } as unknown as Resource;
+    ai: { ...(aiResource.ai ?? {}), ...ai },
+  };
 }
 
-function cardMeta(resource: Resource): HTMLElement {
+function cardMeta(resource: ResourceSummary): HTMLElement {
   renderCard(resource);
   return screen.getByTestId(`card-ai_model-${resource.id}`);
 }
@@ -513,7 +514,7 @@ describe('ResourceCard AI 多模型元信息', () => {
 
 describe('ResourceCard 事实区按类型 3 项', () => {
   it('代理规则/书源/TVBox/OPML 都渲染 3 项真实事实', () => {
-    const proxy = {
+    const proxy: ResourceSummary = {
       ...baseResource,
       id: 501,
       name: '代理规则 A',
@@ -521,7 +522,7 @@ describe('ResourceCard 事实区按类型 3 项', () => {
       ruleType: 'proxy',
       format: 'yaml',
       stats: { entries: 3, bytes: 1024 },
-    } as unknown as Resource;
+    };
     const proxyView = renderCard(proxy);
     expect(proxyView.getByTestId('card-facts-501').textContent).toContain('条目');
     expect(proxyView.getByTestId('card-facts-501').textContent).toContain('3');
@@ -529,39 +530,39 @@ describe('ResourceCard 事实区按类型 3 项', () => {
     expect(proxyView.getByTestId('card-facts-501').textContent).toContain('大小');
     proxyView.unmount();
 
-    const book = {
+    const book: ResourceSummary = {
       ...baseResource,
       id: 502,
       name: '书源合集 A',
       kind: 'legado_book_source',
       stats: { bookSources: 8, duplicates: 0, bytes: 2048 },
-    } as unknown as Resource;
+    };
     const bookView = renderCard(book);
     for (const text of ['书源', '8', '重复', '0', '大小']) {
       expect(bookView.getByTestId('card-facts-502').textContent).toContain(text);
     }
     bookView.unmount();
 
-    const tvbox = {
+    const tvbox: ResourceSummary = {
       ...baseResource,
       id: 503,
       name: 'TVBox A',
       kind: 'tvbox_json',
       stats: { sites: 4, lives: 0, bytes: 100 },
-    } as unknown as Resource;
+    };
     const tvboxView = renderCard(tvbox);
     for (const text of ['站点', '4', '直播', '0', '大小']) {
       expect(tvboxView.getByTestId('card-facts-503').textContent).toContain(text);
     }
     tvboxView.unmount();
 
-    const opml = {
+    const opml: ResourceSummary = {
       ...baseResource,
       id: 504,
       name: 'OPML A',
       kind: 'opml',
       stats: { feeds: 5, categories: 0, bytes: 100 },
-    } as unknown as Resource;
+    };
     const opmlView = renderCard(opml);
     for (const text of ['订阅', '5', '分类', '0', '大小']) {
       expect(opmlView.getByTestId('card-facts-504').textContent).toContain(text);
@@ -572,10 +573,10 @@ describe('ResourceCard 事实区按类型 3 项', () => {
 
 describe('ResourceCard 描述槽', () => {
   it('sourceError 优先占用描述槽并带 title', () => {
-    const errored = {
+    const errored: ResourceSummary = {
       ...baseResource,
       sourceError: '来源解析失败：超时',
-    } as unknown as Resource;
+    };
     renderCard(errored);
 
     const desc = screen.getByText('来源解析失败：超时');

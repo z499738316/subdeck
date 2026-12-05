@@ -1,5 +1,5 @@
 import * as React from 'react';
-import type { Aggregate, Resource } from '@/lib/api-types';
+import type { Aggregate, Resource } from '@/pages/aggregates/aggregate-types';
 import { formatBytes } from '@/lib/format';
 import {
   asNumberArray,

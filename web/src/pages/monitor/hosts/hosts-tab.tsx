@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 import type { RefObject } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { HostItem } from '@/lib/api-types';
+import type { HostItem } from '../monitor-types';
 import { HostsContent, type HostsContentMode } from './hosts-content';
 import { HostsActionLayer, HostsFormLayer } from './hosts-dialogs';
 import { HostsRefreshBanner } from './hosts-refresh-banner';

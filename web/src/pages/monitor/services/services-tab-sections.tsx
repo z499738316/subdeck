@@ -1,5 +1,5 @@
 import { RefreshCw } from 'lucide-react';
-import type { MonitorItem } from '@/lib/api-types';
+import type { MonitorItem } from '../monitor-types';
 import { Button } from '@/components/ui/button';
 import { formatDateTime } from '@/lib/format';
 import { MonitorDetail } from './monitor-detail';
@@ -70,7 +70,7 @@ export function ServicesStatusSection({ query }: { query: ServicesQuery }) {
         failed={monitorsQuery.firstLoadFailed}
         stale={monitorsQuery.refreshFailed}
       />
-      {monitorsQuery.data?.notifyMissing ? <ServiceNotifyNotice /> : null}
+      {monitorsQuery.data?.meta.notifyMissing ? <ServiceNotifyNotice /> : null}
     </>
   );
 }

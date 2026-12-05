@@ -1,5 +1,8 @@
 import { GitCompare, RotateCcw } from 'lucide-react';
-import type { JsonObject } from '@/lib/api-types';
+import type {
+  AggregateDiffResponse,
+  AggregateVersionListResponse,
+} from '@/lib/contracts/generated';
 import { formatDateTime } from '@/lib/format';
 import { Button } from '@/components/ui/button';
 import { CodeEditor } from '@/components/common/code-editor';
@@ -57,15 +60,17 @@ function VersionRows({
   );
 }
 
-function DiffView({ diff }: { diff: JsonObject }) {
-  const summary = (diff.summary as JsonObject) || {};
+function DiffView({ diff }: { diff: AggregateDiffResponse['data'] }) {
+  const summary =
+    diff.summary && typeof diff.summary === 'object'
+      ? (diff.summary as { changed?: unknown[] })
+      : {};
   const changed = Array.isArray(summary.changed) ? summary.changed : [];
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2 text-meta text-muted">
         <span>
-          对比 v{Number((diff.from as JsonObject)?.versionNo) || '—'} → v
-          {Number((diff.to as JsonObject)?.versionNo) || '—'}
+          对比 v{diff.from?.versionNo ?? '—'} → v{diff.to?.versionNo ?? '—'}
         </span>
         {changed.length ? (
           <span>变更：{changed.map((item) => String(item)).join('、')}</span>
@@ -95,7 +100,7 @@ export function VersionBody({
   onRestore,
 }: {
   versions: {
-    data?: JsonObject;
+    data?: AggregateVersionListResponse;
     isPending: boolean;
     isError: boolean;
     error: unknown;
@@ -103,7 +108,7 @@ export function VersionBody({
   };
   items: VersionMeta[];
   diff: {
-    data?: JsonObject;
+    data?: AggregateDiffResponse;
     isPending: boolean;
     isError: boolean;
     error: unknown;
@@ -130,7 +135,7 @@ export function VersionBody({
         <>
           {diff.isPending ? <LoadingState variant="form" rows={4} /> : null}
           {diff.isError ? <ErrorState compact error={diff.error} onRetry={diff.refetch} /> : null}
-          {diff.data ? <DiffView diff={diff.data} /> : null}
+          {diff.data ? <DiffView diff={diff.data.data} /> : null}
         </>
       ) : null}
     </div>

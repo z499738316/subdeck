@@ -86,8 +86,10 @@ describe('节假日 JSON 面板', () => {
     const user = userEvent.setup();
     const onChanged = vi.fn();
     apiMocks.saveAiHolidays.mockRejectedValueOnce(
-      new ApiError('invalid holidays', 400, {
-        error: { errors: [{ message: 'years.2026.holidays[0] 日期非法', index: 0, length: 1 }] },
+      new ApiError({
+        message: 'invalid holidays',
+        status: 400,
+        fieldErrors: [{ path: 'json', message: 'years.2026.holidays[0] 日期非法' }],
       }),
     );
     renderWithProviders(
@@ -105,7 +107,7 @@ describe('节假日 JSON 面板', () => {
       overrides: { version: 'custom', source: '测试', years: [2026], yearsText: '2026' },
       json: '{"years":{"2026":{"holidays":["2026-01-01"]}}}',
     });
-    apiMocks.saveAiHolidays.mockResolvedValueOnce(JSON.parse(JSON.stringify(saved)));
+    apiMocks.saveAiHolidays.mockResolvedValueOnce({ data: JSON.parse(JSON.stringify(saved)) });
     await user.click(screen.getByTestId('action-save-holidays'));
     await waitFor(() =>
       expect(onChanged).toHaveBeenCalledWith(expect.objectContaining({ json: saved.json })),

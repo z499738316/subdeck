@@ -17,7 +17,7 @@ import { TestCallResult } from './tool-test-call-result';
 import { submitTestCall, useTestCallForm, useTestCallRunner } from './tool-test-call-hooks';
 import { analyzeSchema, type SchemaModel } from './test-call-model';
 import type { TestCallOutcome } from './test-call-outcome';
-import type { ToolEntry } from './tools-model';
+import { readOnlyHintOf, type ToolEntry } from './tools-model';
 import type { McpEndpointRef } from './types';
 
 export interface McpToolTestCallDialogProps {
@@ -207,7 +207,7 @@ function renderTestCallDialog({
 export function McpToolTestCallDialog(props: McpToolTestCallDialogProps) {
   const { open, onOpenChange, endpoint, tool, serverEnabled } = props;
   const supported = endpoint.type === 'server' && Number(endpoint.id) !== 0 && Boolean(tool);
-  const readOnly = tool?.annotations?.readOnlyHint === true;
+  const readOnly = readOnlyHintOf(tool?.annotations) === true;
   const model = React.useMemo(() => analyzeSchema(tool?.inputSchema), [tool]);
   const form = useTestCallForm(model, open);
   const runner = useTestCallRunner(endpoint, tool, readOnly, form.timeoutSeconds);

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Boxes, CheckCircle2, CircleOff, Layers } from 'lucide-react';
 import type { StatItem } from '@/components/common/page-toolbar';
-import type { Resource } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
 import { matchesFilter, type FilterKey } from './resource-filters';
 import { LIST_TITLES } from './resource-list-copy';
 
@@ -16,16 +16,19 @@ function statValue(
   return { value: '—', hint: state === 'loading' ? '加载中' : reason };
 }
 
-function countBy(items: Resource[], predicate: (resource: Resource) => boolean): number {
+function countBy(
+  items: ResourceSummary[],
+  predicate: (resource: ResourceSummary) => boolean,
+): number {
   return items.filter(predicate).length;
 }
 
 function resourceTypeStats(
-  scope: Resource[],
+  scope: ResourceSummary[],
   state: ResourceSourceState,
   label: string,
 ): StatItem[] {
-  const enabled = countBy(scope, (resource) => resource.enabled);
+  const enabled = countBy(scope, (resource) => resource.enabled === true);
   return [
     { key: 'resource-type', label, ...statValue(state, scope.length, '资源不可用') },
     {
@@ -53,7 +56,7 @@ function resourceTypeStats(
 }
 
 function ruleTypeStats(
-  items: Resource[],
+  items: ResourceSummary[],
   filter: FilterKey,
   state: ResourceSourceState,
 ): StatItem[] {
@@ -84,12 +87,12 @@ function ruleTypeStats(
 
 /** 列表统计（02-ui §5.2）：按已加载资源派生，数据未就绪显示 `—`。 */
 export function resourceListStats(
-  items: Resource[],
+  items: ResourceSummary[],
   filter: FilterKey,
   state: ResourceSourceState,
 ): StatItem[] {
   if (filter === 'all') {
-    const enabled = countBy(items, (resource) => resource.enabled);
+    const enabled = countBy(items, (resource) => resource.enabled === true);
     return [
       {
         key: 'resource-total',

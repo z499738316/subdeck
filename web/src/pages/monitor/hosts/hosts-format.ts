@@ -1,4 +1,4 @@
-import type { HostLastSample } from '@/lib/api-types';
+import type { HostLastSample } from '../monitor-types';
 
 /** 主机卡字段格式化（02-ui §5.4 / §10.2）：百分比、速率、容量、负载、延迟、到期、时间。 */
 

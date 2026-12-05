@@ -182,7 +182,15 @@ async function update({ repo, engine }, id, input = {}) {
 
 async function remove({ repo, engine }, id) {
   if (!engine.configured) throw unavailable();
-  const { name, raw } = await resolveRaw({ repo, engine }, id);
+  let name;
+  let raw = null;
+  try {
+    ({ name, raw } = await resolveRaw({ repo, engine }, id));
+  } catch (err) {
+    // 引擎不可达时按本地引用反查名称（与旧降级口径一致）；查不到才按 404/502 处理。
+    name = repo.findNameById?.(id) || null;
+    if (!name) throw err;
+  }
   await engine.remove(name);
   repo.deleteState(name);
   repo.setToken(name, '');

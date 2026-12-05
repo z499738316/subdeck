@@ -1,5 +1,5 @@
 export interface VersionDiffLine {
-  type: 'equal' | 'add' | 'del' | 'gap';
+  type?: 'equal' | 'add' | 'del' | 'gap';
   oldNo?: number | null;
   newNo?: number | null;
   text?: string;
@@ -8,15 +8,15 @@ export interface VersionDiffLine {
 }
 
 export interface VersionDiffField {
-  key: string;
-  label: string;
+  key?: string;
+  label?: string;
   oldValue?: unknown;
   newValue?: unknown;
 }
 
 export interface VersionDiffPayload {
-  from?: { id?: number; versionNo?: number } | null;
-  to?: { id?: number; versionNo?: number } | null;
+  from?: unknown;
+  to?: unknown;
   identical?: boolean;
   truncated?: boolean;
   lines?: VersionDiffLine[];
@@ -33,6 +33,11 @@ export function diffLineTexts(lines: VersionDiffLine[] | undefined): {
   const oldLines: string[] = [];
   const newLines: string[] = [];
   for (const line of lines || []) {
+    if (!line.type) {
+      oldLines.push(line.text ?? '');
+      newLines.push(line.text ?? '');
+      continue;
+    }
     if (line.type === 'gap') {
       oldLines.push('…');
       newLines.push('…');

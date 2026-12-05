@@ -58,7 +58,7 @@ export const AGGREGATE_FORMAT_LIST = Object.freeze([
     ext: 'conf',
     contentType: 'text/plain; charset=utf-8',
     aggregate: false,
-    description: 'SurgeMac 配置',
+    description: 'SurgeMac 配置，必要时由 mihomo 接管不支持的协议',
   },
   {
     id: 'loon',
@@ -81,15 +81,16 @@ export const AGGREGATE_FORMAT_LIST = Object.freeze([
   {
     id: 'shadowrocket',
     label: 'Shadowrocket',
-    target: 'Shadowrocket',
-    ext: 'conf',
+    // Shadowrocket 订阅形态是 Base64 URI 列表；引擎 V2Ray target 与其一致。
+    target: 'V2Ray',
+    ext: 'txt',
     contentType: 'text/plain; charset=utf-8',
     aggregate: false,
-    description: 'Shadowrocket 配置',
+    description: 'Base64 URI 列表',
   },
   {
     id: 'quantumultx',
-    label: 'Quantumult X',
+    label: 'QX (Quantumult X)',
     target: 'QuantumultX',
     ext: 'conf',
     contentType: 'text/plain; charset=utf-8',
@@ -99,7 +100,7 @@ export const AGGREGATE_FORMAT_LIST = Object.freeze([
   {
     id: 'singbox',
     label: 'sing-box',
-    target: 'sing-box',
+    target: 'singbox',
     ext: 'json',
     contentType: 'application/json; charset=utf-8',
     aggregate: false,
@@ -112,16 +113,16 @@ export const AGGREGATE_FORMAT_LIST = Object.freeze([
     ext: 'txt',
     contentType: 'text/plain; charset=utf-8',
     aggregate: false,
-    description: 'V2Ray 订阅',
+    description: 'Base64 编码的节点 URI 列表',
   },
   {
     id: 'uri',
-    label: 'URI',
+    label: 'V2Ray URI',
     target: 'URI',
     ext: 'txt',
     contentType: 'text/plain; charset=utf-8',
     aggregate: false,
-    description: '节点 URI 列表',
+    description: '逐行节点 URI',
   },
   {
     id: 'default',
@@ -130,7 +131,7 @@ export const AGGREGATE_FORMAT_LIST = Object.freeze([
     ext: 'txt',
     contentType: 'text/plain; charset=utf-8',
     aggregate: true,
-    description: 'Sub-Store 默认输出',
+    description: 'Sub-Store 默认输出，通常为 Base64 节点列表',
   },
 ]);
 

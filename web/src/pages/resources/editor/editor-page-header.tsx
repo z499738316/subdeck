@@ -27,7 +27,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Switch } from '@/components/ui/switch';
 import { formatBytes } from '@/lib/format';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { contentLanguageLabel, type ContentStats } from './editor-stats';
 import { editorBackTarget } from './editor-back-target';
 import {
@@ -42,7 +42,7 @@ function editorSaveState(saving: boolean, dirty: boolean): ResourceEditorSaveSta
   return { status: 'ok', label: '已保存' };
 }
 
-function editorSummary(resource: ResourceDetail, stats: ContentStats): string {
+function editorSummary(resource: ResourceView, stats: ContentStats): string {
   return `${contentLanguageLabel(resource)} · ${stats.lines} 行 · ${formatBytes(stats.bytes)}`;
 }
 
@@ -88,7 +88,7 @@ function AggregatePublishLink() {
 }
 
 export interface EditorPageHeaderProps {
-  resource: ResourceDetail;
+  resource: ResourceView;
   dirty: boolean;
   saving: boolean;
   enabled: boolean;
@@ -104,11 +104,11 @@ export interface EditorPageHeaderProps {
   onDelete: () => void;
 }
 
-function HeaderBadges({ resource }: { resource: ResourceDetail }) {
+function HeaderBadges({ resource }: { resource: ResourceView }) {
   return (
     <>
       <TypeBadge code={resource.kind} />
-      {resource.kind === 'rules' ? (
+      {resource.kind === 'rules' && resource.ruleType ? (
         <TypeBadge code={resource.ruleType} label={RULE_TYPE_LABELS[resource.ruleType]} />
       ) : null}
     </>

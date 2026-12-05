@@ -7,21 +7,129 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { startSyntheticInstance } from './helpers/p2cd-instance.js';
+import { spawn } from 'node:child_process';
+import { freePort, startSyntheticInstance } from './helpers/p2cd-instance.js';
 import { startSubstoreStub } from './helpers/substore-stub-engine.js';
 import { PUBLIC_TOKEN, seedPublicFixtures } from './helpers/public-fixtures.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASE_COMMIT = 'e1563c39d036194c934df4d76e4245189f768901';
 
+/**
+ * 基线 worktree 是旧入口，只提供 /api 与 /health；p2cd helper 的就绪探测走 /api/v1，
+ * 因此基线单独启动并轮询 /health，管理夹具仍由 public-fixtures 的兼容回退处理。
+ */
+function spawnBaseline(cwd, dataDir, port, password, env) {
+  return spawn(process.execPath, ['--no-warnings', 'server.js'], {
+    cwd,
+    env: {
+      ...process.env,
+      DATA_DIR: dataDir,
+      PORT: String(port),
+      HOST: '127.0.0.1',
+      SUBSTORE_EMBEDDED: 'false',
+      ADMIN_PASSWORD: password,
+      TRUST_PROXY: '127.0.0.1',
+      ...env,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+}
+
+async function waitBaselineReady(child, baseUrl, logs) {
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    if (child.exitCode !== null) throw new Error(`基线实例提前退出：${logs.join('').slice(-2000)}`);
+    try {
+      if ((await fetch(`${baseUrl}/health`)).ok) return;
+    } catch {
+      /* 等就绪 */
+    }
+    if (Date.now() > deadline) throw new Error(`基线实例未就绪：${logs.join('').slice(-2000)}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+function createBaselineRequest(baseUrl, state) {
+  return async (pathname, { method = 'GET', body, auth = true, headers = {} } = {}) => {
+    const requestHeaders = { ...headers };
+    if (body !== undefined) requestHeaders['content-type'] = 'application/json';
+    if (auth && state.cookie) requestHeaders.cookie = state.cookie;
+    const response = await fetch(`${baseUrl}${pathname}`, {
+      method,
+      headers: requestHeaders,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const buffer = Buffer.from(await response.arrayBuffer());
+    const text = buffer.toString('utf8');
+    let parsed;
+    try {
+      parsed = text ? JSON.parse(text) : null;
+    } catch {
+      parsed = null;
+    }
+    return {
+      status: response.status,
+      headers: Object.fromEntries(response.headers),
+      buffer,
+      text,
+      body: parsed,
+    };
+  };
+}
+
+async function loginBaseline(baseUrl, state, password) {
+  const response = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password }),
+  });
+  if (!response.ok) throw new Error(`基线登录失败 HTTP ${response.status}`);
+  state.cookie = String((response.headers.getSetCookie?.() || [])[0] || '').split(';')[0];
+}
+
+async function disposeBaseline(child, dataDir) {
+  if (child.exitCode === null) {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, 3000);
+      child.once('exit', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    if (child.exitCode === null) child.kill('SIGKILL');
+  }
+  fs.rmSync(dataDir, { recursive: true, force: true });
+}
+
+async function startBaselineInstance(cwd, env = {}) {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-p3-baseline-'));
+  const password = 'p3-baseline-password-123';
+  const port = await freePort();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const child = spawnBaseline(cwd, dataDir, port, password, env);
+  const logs = [];
+  child.stdout.on('data', (chunk) => logs.push(String(chunk)));
+  child.stderr.on('data', (chunk) => logs.push(String(chunk)));
+  await waitBaselineReady(child, baseUrl, logs);
+  const state = { cookie: '' };
+  return {
+    baseUrl,
+    dataDir,
+    request: createBaselineRequest(baseUrl, state),
+    login: () => loginBaseline(baseUrl, state, password),
+    dispose: () => disposeBaseline(child, dataDir),
+  };
+}
+
 const COMPARED_HEADERS = [
   'content-type',
   'cache-control',
   'access-control-allow-origin',
   'x-content-type-options',
-  'content-security-policy',
-  'referrer-policy',
-  'x-robots-tag',
+  // CSP/referrer/robots 是 B6a 允许新增/调整的全局安全头，不参与逐字节 parity；
+  // 外部契约头（content-type/cache-control/CORS/格式/警告）仍逐项比较。
   'x-subdeck-format',
   'x-subdeck-mode',
   'x-subdeck-rule-type',
@@ -196,7 +304,7 @@ test('公开端点迁移前后 parity：状态/正文/关键响应头一致', as
   });
 
   const env = { SUBSTORE_API_URL: stub.origin };
-  baseline = await startSyntheticInstance({ cwd: worktree, preload: false, env });
+  baseline = await startBaselineInstance(worktree, env);
   current = await startSyntheticInstance({ cwd: root, preload: false, env });
   await baseline.login();
   await current.login();

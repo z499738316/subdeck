@@ -1,5 +1,5 @@
 import { BookOpen, Cpu, FileCode2, FileText, Rss, Tv, type LucideIcon } from 'lucide-react';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import type { IconPodKind } from '@/components/common/icon-pod';
 
 const EDITOR_ICON: Record<string, { icon: LucideIcon; kind: IconPodKind }> = {
@@ -11,6 +11,6 @@ const EDITOR_ICON: Record<string, { icon: LucideIcon; kind: IconPodKind }> = {
   ai_model: { icon: Cpu, kind: 'ai' },
 };
 
-export function editorIconFor(resource: ResourceDetail) {
+export function editorIconFor(resource: ResourceView) {
   return EDITOR_ICON[resource.kind] ?? { icon: FileText, kind: 'generic' as const };
 }

@@ -1,9 +1,9 @@
 import * as React from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Radar, RefreshCw } from 'lucide-react';
-import type { JsonObject } from '@/lib/api-types';
+import { Radar, RefreshCw, XCircle } from 'lucide-react';
+import type { CheckRunView, SubscriptionOverviewResponse } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
-import { errorMessage } from '@/lib/errors';
+import { ApiError, errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
 import {
@@ -20,8 +20,12 @@ import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
 import { InlineNote } from './ui-bits';
 
-function SummaryChips({ summary }: { summary: JsonObject }) {
-  const entries: [string, string, string][] = [
+type Summary = SubscriptionOverviewResponse['meta']['summary'];
+
+const TERMINAL = new Set(['finished', 'failed', 'cancelled']);
+
+function SummaryChips({ summary }: { summary: Summary }) {
+  const entries: [keyof Summary, string, string][] = [
     ['total', '总数', 'text-text'],
     ['ok', '正常', 'text-success'],
     ['failed', '失败', 'text-danger'],
@@ -43,130 +47,154 @@ function SummaryChips({ summary }: { summary: JsonObject }) {
   );
 }
 
-function RunProgress({ run }: { run: JsonObject }) {
-  const total = Math.max(1, Number(run.total) || 0);
-  const done = Number(run.done) || 0;
+function RunProgress({ run }: { run: CheckRunView }) {
+  const total = Math.max(1, run.progress.total);
+  const done = run.progress.checked;
   const percent = Math.min(100, Math.round((done / total) * 100));
+  const items = run.summary.items ?? [];
   return (
     <div className="flex flex-col gap-1 rounded-sm border border-info/40 bg-info-soft p-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-meta">
         <span className="text-info">
-          {run.finished ? '本次体检已完成' : '体检进行中'}：{done}/{total}
+          {TERMINAL.has(run.status) ? '本次体检已结束' : '体检进行中'}：{done}/{total}
         </span>
         <span className="font-mono text-muted">
-          正常 {Number(run.ok) || 0} · 失败 {Number(run.failed) || 0} · 未完成{' '}
-          {Number(run.incomplete) || 0}
+          正常 {Number(run.summary.ok) || 0} · 失败 {Number(run.summary.failed) || 0} · 未完成{' '}
+          {Number(run.summary.incomplete) || 0}
         </span>
       </div>
       <div className="h-1.5 overflow-hidden rounded-full bg-surface-active">
         <div className="h-full bg-info transition-[width]" style={{ width: `${percent}%` }} />
       </div>
-      {Array.isArray(run.items) ? (
+      {items.length ? (
         <ul className="max-h-40 overflow-auto text-meta text-text-soft">
-          {run.items.map((item) => {
-            const row = item as JsonObject;
-            return (
-              <li
-                key={String(row.name)}
-                className="flex justify-between gap-2 border-t border-border-soft py-1"
-              >
-                <span className="truncate">{String(row.displayName || row.name || '')}</span>
-                <span className="shrink-0 font-mono text-muted">{String(row.status || '')}</span>
-              </li>
-            );
-          })}
+          {items.map((row) => (
+            <li
+              key={row.subscriptionId || row.name}
+              className="flex justify-between gap-2 border-t border-border-soft py-1"
+            >
+              <span className="truncate">{row.displayName || row.name || ''}</span>
+              <span className="shrink-0 font-mono text-muted">{row.status || ''}</span>
+            </li>
+          ))}
         </ul>
       ) : null}
+      {run.error ? <span className="text-meta text-danger">{run.error.message}</span> : null}
     </div>
   );
 }
 
-function useSubscriptionCheckRun(open: boolean, activeRun: JsonObject | null) {
+function useSubscriptionCheckRun(open: boolean, activeRunId: string) {
   const queryClient = useQueryClient();
   const [runId, setRunId] = React.useState('');
   const [busy, setBusy] = React.useState(false);
+  const [expired, setExpired] = React.useState(false);
+
   React.useEffect(() => {
-    if (activeRun?.runId && !activeRun.finished) setRunId(String(activeRun.runId));
-  }, [activeRun]);
+    if (activeRunId) setRunId(activeRunId);
+  }, [activeRunId]);
+
   const runQuery = useQuery({
-    queryKey: ['subscription-check-run', runId],
-    queryFn: () => api.subscriptionCheckRun(runId),
+    queryKey: queryKeys.checkRun(runId),
+    queryFn: () => api.checkRun(runId),
     enabled: open && Boolean(runId),
-    refetchInterval: (run) => (run.state.data?.finished ? false : 2000),
+    refetchInterval: (query) =>
+      query.state.data && TERMINAL.has(query.state.data.data.status) ? false : 2000,
   });
+
   React.useEffect(() => {
-    if (!runQuery.data?.finished) return;
+    if (!(runQuery.error instanceof ApiError) || runQuery.error.status !== 404) return;
+    setExpired(true);
+    setRunId('');
+  }, [runQuery.error]);
+
+  const run = runQuery.data?.data ?? null;
+
+  React.useEffect(() => {
+    if (!run || !TERMINAL.has(run.status)) return;
     void queryClient.invalidateQueries({ queryKey: queryKeys.subscriptionChecks });
     void queryClient.invalidateQueries({ queryKey: queryKeys.subscriptions });
     setBusy(false);
-  }, [runQuery.data, queryClient]);
+  }, [run, queryClient]);
+
   const runAll = async () => {
     setBusy(true);
+    setExpired(false);
     try {
-      const run = await api.runAllSubscriptionChecks();
-      setRunId(String(run.runId || ''));
+      const created = await api.createCheckRun({ type: 'subscription', scope: { mode: 'all' } });
+      setRunId(created.data.id);
       toast.success('全部体检已发起', '后台会并发执行，进度会自动刷新。');
     } catch (err) {
       toast.error('发起全部体检失败', errorMessage(err));
       setBusy(false);
     }
   };
-  return { busy, runAll, activeRun: runQuery.data || activeRun };
+
+  const cancel = async () => {
+    if (!run) return;
+    try {
+      await api.cancelCheckRun(run.id);
+      await runQuery.refetch();
+    } catch (err) {
+      toast.error('取消失败', errorMessage(err));
+    }
+  };
+
+  return { busy, expired, run, running: Boolean(run && !TERMINAL.has(run.status)), runAll, cancel };
 }
 
 function ChecksContent({
   query,
-  busy,
-  activeRun,
-  onRunAll,
+  runner,
 }: {
-  query: {
-    data?: {
-      summary: unknown;
-      lastCheckedAt: string;
-      auto?: { enabled?: boolean };
-      engineReady: boolean;
-    };
-    isPending: boolean;
-    isError: boolean;
-    error: unknown;
-    refetch: () => void;
-  };
-  busy: boolean;
-  activeRun: JsonObject | null;
-  onRunAll: () => void;
+  query: ReturnType<typeof useSubscriptionOverview>;
+  runner: ReturnType<typeof useSubscriptionCheckRun>;
 }) {
   if (query.isPending) return <LoadingState variant="form" rows={5} />;
   if (query.isError) return <ErrorState compact error={query.error} onRetry={query.refetch} />;
   if (!query.data) return null;
+  const meta = query.data.meta;
   return (
     <>
-      <SummaryChips summary={query.data.summary as unknown as JsonObject} />
+      <SummaryChips summary={meta.summary} />
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="secondary"
-          loading={busy}
-          disabled={busy || Boolean(activeRun && !activeRun.finished)}
-          onClick={onRunAll}
+          loading={runner.busy}
+          disabled={runner.busy || runner.running}
+          onClick={runner.runAll}
         >
           <Radar aria-hidden className="size-3.5" />
           全部体检
         </Button>
-        <Button variant="ghost" size="sm" onClick={query.refetch}>
+        {runner.running ? (
+          <Button variant="ghost" size="sm" onClick={() => void runner.cancel()}>
+            <XCircle aria-hidden className="size-3.5" />
+            取消
+          </Button>
+        ) : null}
+        <Button variant="ghost" size="sm" onClick={() => void query.refetch()}>
           <RefreshCw aria-hidden className="size-3.5" />
           刷新
         </Button>
         <InlineNote>
-          上次完成 {query.data.lastCheckedAt || '暂无'} · 自动体检{' '}
-          {query.data.auto?.enabled ? '启用' : '未启用'}
+          上次完成 {meta.lastCheckedAt || '暂无'} · 自动体检{' '}
+          {meta.auto?.enabled ? '启用' : '未启用'}
         </InlineNote>
       </div>
-      {activeRun ? <RunProgress run={activeRun} /> : null}
-      {!query.data.engineReady ? (
-        <InlineNote>订阅引擎未就绪，当前只展示历史结果。</InlineNote>
-      ) : null}
+      {runner.expired ? <InlineNote>该体检作业已过期，请重新发起。</InlineNote> : null}
+      {runner.run ? <RunProgress run={runner.run} /> : null}
+      {!meta.engineReady ? <InlineNote>订阅引擎未就绪，当前只展示历史结果。</InlineNote> : null}
     </>
   );
+}
+
+function useSubscriptionOverview(open: boolean) {
+  return useQuery({
+    queryKey: queryKeys.subscriptionChecks,
+    queryFn: () => api.subscriptionChecks({}),
+    enabled: open,
+  });
 }
 
 export function SubscriptionChecksDialog({
@@ -176,13 +204,13 @@ export function SubscriptionChecksDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const query = useQuery({
-    queryKey: queryKeys.subscriptionChecks,
-    queryFn: () => api.subscriptionChecks(),
-    enabled: open,
-  });
-  const activeRun = (query.data?.activeRun as JsonObject | null) || null;
-  const runner = useSubscriptionCheckRun(open, activeRun);
+  const query = useSubscriptionOverview(open);
+  const activeRun = query.data?.meta.activeRun;
+  const activeRunId =
+    activeRun && typeof activeRun === 'object' && 'id' in activeRun
+      ? String((activeRun as { id?: unknown }).id || '')
+      : '';
+  const runner = useSubscriptionCheckRun(open, activeRunId);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -198,12 +226,7 @@ export function SubscriptionChecksDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="flex flex-col gap-3">
-          <ChecksContent
-            query={query}
-            busy={runner.busy}
-            activeRun={runner.activeRun}
-            onRunAll={() => void runner.runAll()}
-          />
+          <ChecksContent query={query} runner={runner} />
         </DialogBody>
         <DialogFooter>
           <Button variant="secondary" onClick={() => onOpenChange(false)}>

@@ -30,18 +30,18 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import type { Resource } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
 import { useListBackState } from '@/app/use-list-back-state';
 import type { ResourceCardHandlers } from './resource-card';
 import { formatResourceStats, kindCode, resourceAddress, updatedText } from './resource-stats';
 
-type ResourceColumn = ColumnDef<typeof dataTableFeatures, Resource>;
+type ResourceColumn = ColumnDef<typeof dataTableFeatures, ResourceSummary>;
 
 function TableRowMenu({
   resource,
   handlers,
 }: {
-  resource: Resource;
+  resource: ResourceSummary;
   handlers: ResourceCardHandlers;
 }) {
   return (
@@ -76,7 +76,7 @@ function TableRowActions({
   resource,
   handlers,
 }: {
-  resource: Resource;
+  resource: ResourceSummary;
   handlers: ResourceCardHandlers;
 }) {
   const listBack = useListBackState();
@@ -122,7 +122,7 @@ const TABLE_ICONS: Record<string, { icon: LucideIcon; kind: IconPodKind }> = {
   ai_model: { icon: Cpu, kind: 'ai' },
 };
 
-function RowNameLink({ resource }: { resource: Resource }) {
+function RowNameLink({ resource }: { resource: ResourceSummary }) {
   const listBack = useListBackState();
   const icon = TABLE_ICONS[resource.kind] ?? { icon: FileText, kind: 'generic' as const };
   return (
@@ -259,7 +259,7 @@ export function ResourceTable({
   handlers,
   loading,
 }: {
-  resources: Resource[];
+  resources: ResourceSummary[];
   handlers: ResourceCardHandlers;
   loading?: boolean;
 }) {

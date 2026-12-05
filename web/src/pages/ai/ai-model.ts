@@ -1,7 +1,10 @@
-import type { AiChatAction, AiChatMessage, AiChatResult, JsonObject } from '@/lib/api-types';
+import type { AiChatRequest, AiChatResponse } from '@/lib/contracts/generated';
+import type { JsonObject } from '@/lib/types';
 import { formatBytes } from '@/lib/format';
 import { numberValue, type AiBudgetInfo } from './ai-budget-model';
 
+export type AiChatMessage = AiChatRequest['messages'][number];
+export type AiChatResult = AiChatResponse;
 export type AiTask = 'chat' | 'diagnose' | 'generate_source';
 
 export interface AiTaskDef {
@@ -72,8 +75,18 @@ export interface AiMergeInfo {
   [key: string]: unknown;
 }
 
-export interface AiAction extends AiChatAction {
+export interface AiAction extends Record<string, unknown> {
   id: string;
+  type?: string;
+  summary?: string;
+  content?: string;
+  resourceId?: number;
+  name?: string;
+  slug?: string;
+  kind?: string;
+  ruleType?: string;
+  behavior?: string;
+  format?: string;
   revision?: number;
   interval?: number;
   description?: string;
@@ -209,7 +222,12 @@ export function assistantMessage(result: AiChatResult, requestedTask: AiTask): C
     task,
     proposal: result.proposal ?? null,
     newResource: result.newResource ?? null,
-    actions: Array.isArray(result.actions) ? (result.actions as AiAction[]) : [],
+    actions: Array.isArray(result.actions)
+      ? result.actions.map((action, index) => ({
+          ...action,
+          id: typeof action.id === 'string' ? action.id : makeId(`action-${index}`),
+        }))
+      : [],
     steps: Array.isArray(result.steps) ? result.steps : [],
     budget: result.budget ? (result.budget as AiBudgetInfo) : null,
     model: result.model ?? '',
@@ -272,20 +290,25 @@ export interface CreateSource {
 }
 
 export function createPayload(source: CreateSource): JsonObject {
-  return {
+  // 3.0 POST /resources 是 strict schema：accessToken/origin 已删除，
+  // AI 来源由服务端审计记录，不再作为未定义 body 字段传递。
+  const payload: JsonObject = {
     name: source.name,
     slug: source.slug,
     kind: source.kind,
-    ruleType: source.ruleType,
-    behavior: source.behavior,
-    format: source.format,
     interval: source.interval || 86400,
     description: source.description || '由 AI 生成',
     content: source.content,
-    accessToken: '',
     enabled: true,
-    origin: 'ai',
   };
+  // 服务端对非规则提案返回 ruleType:''（且 behavior/format 只对代理规则有意义）；
+  // 空串不是合法枚举会 422，因此只为规则提案发送条件字段。
+  if (source.kind === 'rules' && source.ruleType) payload.ruleType = source.ruleType;
+  if (source.kind === 'rules' && source.ruleType === 'proxy') {
+    if (source.behavior) payload.behavior = source.behavior;
+    if (source.format) payload.format = source.format;
+  }
+  return payload;
 }
 
 export function kindLabel(kind: string | undefined, ruleType?: string): string {

@@ -4,16 +4,16 @@ import { SectionPanel } from '@/components/common/section-panel';
 import { StatusChip } from '@/components/common/status-chip';
 import { Button } from '@/components/ui/button';
 import { formatDuration, formatRelative } from '@/lib/format';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import type { ContentStats } from './editor-stats';
 
 export interface EditorInspectorProps {
-  resource: ResourceDetail;
+  resource: ResourceView;
   stats: ContentStats;
   onOpenVersions: () => void;
 }
 
-function publishPanel({ resource }: { resource: ResourceDetail }) {
+function publishPanel({ resource }: { resource: ResourceView }) {
   return (
     <SectionPanel title="发布" dense>
       <div className="flex flex-col gap-2 text-meta">
@@ -33,7 +33,7 @@ function publishPanel({ resource }: { resource: ResourceDetail }) {
   );
 }
 
-function sourcePanel({ resource }: { resource: ResourceDetail }) {
+function sourcePanel({ resource }: { resource: ResourceView }) {
   return (
     <SectionPanel title="来源与更新" dense>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-meta">

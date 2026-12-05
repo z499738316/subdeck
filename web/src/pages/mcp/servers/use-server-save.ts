@@ -1,10 +1,11 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import type { JsonObject, McpServer } from '@/lib/api-types';
+import type { JsonObject } from '@/lib/types';
+import type { McpServer } from '@/components/mcp/types';
 import { errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
-import { extractMcpFieldErrors } from '@/components/mcp/endpoint';
+import { mcpFieldErrors } from '@/components/mcp/endpoint';
 
 const FIELD_ALIASES: Record<string, string> = {
   env: 'env',
@@ -20,7 +21,7 @@ const FIELD_ALIASES: Record<string, string> = {
 };
 
 function mapFieldErrors(error: unknown): Record<string, string> {
-  const raw = extractMcpFieldErrors(error);
+  const raw = mcpFieldErrors(error);
   const out: Record<string, string> = {};
   for (const [field, message] of Object.entries(raw)) {
     const top = field.split(/[.[]/)[0];
@@ -46,10 +47,10 @@ export function useServerSave({
     mutationFn: (payload: JsonObject) =>
       server ? api.updateMcpServer(server.id, payload) : api.createMcpServer(payload),
     onSuccess: (data) => {
-      toast.success(server ? 'MCP 已更新' : 'MCP 已创建', data.server?.name);
+      toast.success(server ? 'MCP 已更新' : 'MCP 已创建', data.data.server?.name);
       void queryClient.invalidateQueries({ queryKey: queryKeys.mcpServers });
-      if (data.server?.id) {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.mcpServer(data.server.id) });
+      if (data.data.server?.id) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.mcpServer(data.data.server.id) });
       }
       onActionError(null);
       onOpenChange(false);

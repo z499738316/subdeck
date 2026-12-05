@@ -1,4 +1,10 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import {
+  e2eApiContext,
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+} from '../helpers/playwright';
 import { gotoHash, loginApi, uniqueSuffix } from '../helpers/e2e-helpers';
 
 /*
@@ -39,11 +45,13 @@ function reportPayload(agentVersion: string) {
 
 async function createHost(suffix: string) {
   const name = `${PREFIX}${suffix}`;
-  const created = await api.post('/deck/api/hosts', { data: { name, group: 'e2e' } });
+  const created = await api.post('/deck/api/v1/hosts', { data: { name, group: 'e2e' } });
   expect(created.status(), await created.text()).toBe(201);
-  const { host } = await created.json();
-  const tokenResponse = await api.post(`/deck/api/hosts/${host.id}/token`);
-  const { token } = await tokenResponse.json();
+  const host = (await created.json()).data;
+  const tokenResponse = await api.post(`/deck/api/v1/hosts/${host.id}/secrets/token/reveal`, {
+    data: {},
+  });
+  const { token } = (await tokenResponse.json()).data;
   const reported = await api.post('/deck/api/host/report', {
     headers: { authorization: `Bearer ${token}` },
     data: reportPayload('2.8.9'),
@@ -68,7 +76,7 @@ async function openEdit(page: Page, id: number) {
 }
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
   hostA = await createHost('a');
   hostB = await createHost('b');
@@ -77,7 +85,9 @@ test.beforeAll(async ({ playwright, baseURL }) => {
 test.afterAll(async () => {
   for (const host of [hostA, hostB]) {
     if (host.id) {
-      await api.delete(`/deck/api/hosts/${host.id}`, { data: { confirmName: host.name } });
+      await api.delete(
+        `/deck/api/v1/hosts/${host.id}?confirmName=${encodeURIComponent(host.name)}`,
+      );
     }
   }
   await api.dispose();
@@ -131,7 +141,7 @@ test('开启确认与按主机独立：取消不发请求，确认只发一次 P
   await gotoHash(page, '#/monitor/hosts');
   const requests: string[] = [];
   page.on('request', (request) => {
-    if (request.method() === 'PUT' && request.url().includes(`/api/hosts/${hostA.id}`)) {
+    if (request.method() === 'PUT' && request.url().includes(`/api/v1/hosts/${hostA.id}`)) {
       requests.push(request.postData() || '');
     }
   });
@@ -158,7 +168,8 @@ test('开启确认与按主机独立：取消不发请求，确认只发一次 P
   await panel.getByTestId('host-auto-update-switch').click();
   const [response] = await Promise.all([
     page.waitForResponse(
-      (item) => item.request().method() === 'PUT' && item.url().includes(`/api/hosts/${hostA.id}`),
+      (item) =>
+        item.request().method() === 'PUT' && item.url().includes(`/api/v1/hosts/${hostA.id}`),
     ),
     page.getByTestId('host-auto-update-confirm').click(),
   ]);
@@ -185,7 +196,8 @@ test('关闭立即生效：不弹确认、只发 PUT autoUpdate:false，卡片�
 
   const [response] = await Promise.all([
     page.waitForResponse(
-      (item) => item.request().method() === 'PUT' && item.url().includes(`/api/hosts/${hostA.id}`),
+      (item) =>
+        item.request().method() === 'PUT' && item.url().includes(`/api/v1/hosts/${hostA.id}`),
     ),
     panel.getByTestId('host-auto-update-switch').click(),
   ]);
@@ -204,7 +216,7 @@ test('编辑保存 gate：off→on 取消不提交且开关回退，确认后同
   await gotoHash(page, '#/monitor/hosts');
   const requests: string[] = [];
   page.on('request', (request) => {
-    if (request.method() === 'PUT' && request.url().includes(`/api/hosts/${hostA.id}`)) {
+    if (request.method() === 'PUT' && request.url().includes(`/api/v1/hosts/${hostA.id}`)) {
       requests.push(request.postData() || '');
     }
   });
@@ -226,7 +238,8 @@ test('编辑保存 gate：off→on 取消不提交且开关回退，确认后同
   await edit.getByRole('button', { name: '保存修改' }).click();
   const [response] = await Promise.all([
     page.waitForResponse(
-      (item) => item.request().method() === 'PUT' && item.url().includes(`/api/hosts/${hostA.id}`),
+      (item) =>
+        item.request().method() === 'PUT' && item.url().includes(`/api/v1/hosts/${hostA.id}`),
     ),
     page.getByTestId('host-auto-update-confirm').click(),
   ]);

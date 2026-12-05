@@ -1,4 +1,4 @@
-import type { Aggregate } from '@/lib/api-types';
+import type { Aggregate } from '@/pages/aggregates/aggregate-types';
 import type { AggregateFormState } from './aggregate-model';
 import { Button } from '@/components/ui/button';
 import { Link } from 'react-router-dom';

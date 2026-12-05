@@ -1,4 +1,4 @@
-import type { MetricsPoint, MetricsRange, MetricsSeries, MonitorType } from '@/lib/api-types';
+import type { MetricsPoint, MetricsRange, MetricsSeries, MonitorType } from '../monitor-types';
 import {
   formatPointTime,
   metricsRangeLabel,

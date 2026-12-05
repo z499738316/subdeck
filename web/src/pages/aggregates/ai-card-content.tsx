@@ -4,9 +4,7 @@
  * 健康为静态判定（资源/行启用 + 有可用密钥 + 目标可唯一定位），不伪造运行时冷却。
  */
 import { KeyRound, Pencil, Trash2, Waypoints } from 'lucide-react';
-import type { Aggregate, Resource } from '@/lib/api-types';
-import { api } from '@/lib/api';
-import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
+import type { Aggregate, Resource } from '@/pages/aggregates/aggregate-types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -14,7 +12,6 @@ import { TypeBadge } from '@/components/common/type-badge';
 import { StatusChip } from '@/components/common/status-chip';
 import { IconPod } from '@/components/common/icon-pod';
 import { ProtectedCopyButton } from '@/components/common/copy-button';
-import { useProtectedCopy } from '@/components/common/use-protected-copy';
 import { CardFacts } from '@/components/common/card-facts';
 import {
   CardActions,
@@ -25,12 +22,13 @@ import {
 } from '@/components/common/card-frame';
 import { formatRelative } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { aggregateUrl, withToken, type AggregateResourcesState } from './aggregate-model';
+import type { AggregateResourcesState } from './aggregate-model';
 import { aggregateHasStoredToken } from './aggregate-token';
 import { ExpiryBadge } from './aggregate-expiry';
 import { effectiveEnabled, expiryBadgeView } from './aggregate-expiry-model';
 import { aiHealthText } from './ai-aggregate-model';
 import { aiCardSummary, type AiCardSummary } from './ai-card-summary';
+import { useAggregateLinkCopy } from './use-aggregate-link-copy';
 
 export interface AiCardContentProps {
   aggregate: Aggregate;
@@ -151,16 +149,7 @@ function AiCardMeta({ aggregate, summary }: { aggregate: Aggregate; summary: AiC
 }
 
 function useAiCardCopy(aggregate: Aggregate) {
-  const key = aggregateSecretKey(aggregate.id);
-  return useProtectedCopy({
-    objectKey: key,
-    getToken: () => secretVault.get(key),
-    refresh: async () => {
-      await api.aggregate(aggregate.id);
-    },
-    buildUrl: (token) => withToken(aggregateUrl(aggregate.publicPath), token),
-    hasToken: aggregateHasStoredToken(aggregate),
-  });
+  return useAggregateLinkCopy(aggregate);
 }
 
 function AiCardLeftActions({

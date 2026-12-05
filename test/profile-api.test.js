@@ -6,12 +6,25 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { Database } from 'node:sqlite';
+import { startSubstoreStub } from './helpers/substore-stub-engine.js';
+import { generateSecretKey } from '../src/platform/crypto.js';
+import { subscriptionIdForName } from '../src/modules/b3b/subscription-id.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-profile-api-test-'));
 process.env.DATA_DIR = dataDir;
 
-const { db, setSubscriptionAccessToken, setSubscriptionEnabled } = await import('../src/db.js');
+let db = null;
+let stub = null;
+
+async function setSubscriptionEnabled(name, enabled) {
+  const result = await api(`/api/v1/subscriptions/${subscriptionIdForName(name)}/enabled`, {
+    method: 'PUT',
+    body: { enabled },
+  });
+  assert.equal(result.response.status, 200, result.text);
+}
 
 const SUBSCRIPTION = '主订阅';
 const SUBSCRIPTION_TOKEN = 'sub-secret-token';
@@ -40,7 +53,7 @@ async function waitForServer(timeoutMs = 30_000) {
       throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
     }
     try {
-      const response = await fetch(`${base}/api/auth/me`);
+      const response = await fetch(`${base}/api/v1/auth/me`);
       if (response.ok) return;
     } catch {
       /* 等就绪 */
@@ -76,14 +89,14 @@ async function publicGet(pathname, headers = {}, method = 'GET') {
 }
 
 async function createResource(body) {
-  const result = await api('/api/resources', { method: 'POST', body });
+  const result = await api('/api/v1/resources', { method: 'POST', body });
   assert.equal(result.response.status, 201, result.text);
-  return result.json.resource;
+  return result.json.data.resource;
 }
 
 function profileConfig(ruleIds, patch = {}) {
   return {
-    subscriptions: [{ name: SUBSCRIPTION, interval: 3600 }],
+    subscriptions: [SUBSCRIPTION],
     rules: ruleIds.map((id) => ({ type: 'resource', id, interval: 86400 })),
     groups: [
       {
@@ -117,7 +130,8 @@ function profileConfig(ruleIds, patch = {}) {
 }
 
 test.before(async () => {
-  setSubscriptionAccessToken(SUBSCRIPTION, SUBSCRIPTION_TOKEN);
+  generateSecretKey(path.join(dataDir, 'secret.key'));
+  stub = await startSubstoreStub();
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;
   child = spawn(process.execPath, ['--no-warnings', 'server.js'], {
@@ -128,6 +142,7 @@ test.before(async () => {
       PORT: String(port),
       HOST: '127.0.0.1',
       SUBSTORE_EMBEDDED: 'false',
+      SUBSTORE_API_URL: stub.origin,
       ADMIN_PASSWORD: '',
       PROXY_SECRET: '',
       TRUST_PROXY: '127.0.0.1',
@@ -142,7 +157,7 @@ test.before(async () => {
     serverLog += chunk;
   });
   await waitForServer();
-  const setup = await api('/api/auth/setup', {
+  const setup = await api('/api/v1/auth/setup', {
     method: 'POST',
     auth: false,
     body: { username: 'profiletest', password: 'profile-test-password-123' },
@@ -152,9 +167,26 @@ test.before(async () => {
     .getSetCookie()
     .map((item) => item.split(';')[0])
     .join('; ');
+  db = new Database(path.join(dataDir, 'subdeck.db'));
+  const subscription = await api('/api/v1/subscriptions', {
+    method: 'POST',
+    body: {
+      name: SUBSCRIPTION,
+      source: 'remote',
+      url: 'https://upstream.example/profile-sub',
+      accessToken: SUBSCRIPTION_TOKEN,
+    },
+  });
+  assert.equal(subscription.response.status, 201, subscription.text);
 });
 
 test.after(async () => {
+  try {
+    db?.close();
+  } catch {
+    /* ignore */
+  }
+  if (stub) await stub.close();
   if (child && child.exitCode === null) {
     child.kill('SIGTERM');
     await new Promise((resolve) => {
@@ -188,7 +220,7 @@ async function createProfileAggregate() {
     format: 'text',
     content: 'DOMAIN-SUFFIX,two.example',
   });
-  const created = await api('/api/aggregates', {
+  const created = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: '家庭整包',
@@ -198,7 +230,10 @@ async function createProfileAggregate() {
     },
   });
   assert.equal(created.response.status, 201, created.text);
-  const aggregate = created.json.aggregate;
+  const aggregate = created.json.data.aggregate;
+  aggregate.accessToken = db
+    .prepare('SELECT access_token FROM aggregates WHERE id = ?')
+    .get(aggregate.id).access_token;
   assert.equal(aggregate.kind, 'profile');
   assert.equal(aggregate.publicPath, `/profile/${PROFILE_SLUG}.yaml`);
   assert.ok(aggregate.accessToken.length >= 6);
@@ -206,20 +241,20 @@ async function createProfileAggregate() {
   assert.equal(aggregate.stats.rules, 2);
   assert.equal(aggregate.stats.groups, 4);
   assert.equal(aggregate.config.final, 'PROXY');
-  assert.match(created.json.warnings.join('\n'), /自动生成/);
+  assert.match(created.json.data.warnings.join('\n'), /自动生成/);
   return { r1, r2, aggregate };
 }
 
 async function assertProfilePreviewAndDownload(aggregate) {
-  const versionList = await api(`/api/aggregates/${aggregate.id}/profile/versions`);
+  const versionList = await api(`/api/v1/aggregates/${aggregate.id}/profile/versions`);
   assert.equal(versionList.response.status, 200, versionList.text);
-  assert.equal(versionList.json.total, 1);
+  assert.equal(versionList.json.pagination.total, 1);
 
-  const preview = await api(`/api/aggregates/${aggregate.id}/profile/preview`);
+  const preview = await api(`/api/v1/aggregates/${aggregate.id}/profile/preview`);
   assert.equal(preview.response.status, 200, preview.text);
-  assert.equal(preview.json.tokensMasked, true);
-  assert.match(preview.json.contentType, /text\/yaml/);
-  const content = preview.json.content;
+  assert.equal(preview.json.data.tokensMasked, true);
+  assert.match(preview.json.data.contentType, /text\/yaml/);
+  const content = preview.json.data.content;
   assert.match(content, /^proxy-providers:/m);
   assert.match(content, /^proxy-groups:/m);
   // 订阅 provider URL 统一为无后缀 /sub/<slug>，不得再出现旧 .yaml 订阅链接。
@@ -229,10 +264,15 @@ async function assertProfilePreviewAndDownload(aggregate) {
   assert.match(content, /^rules:/m);
   assert.ok(!content.includes(SUBSCRIPTION_TOKEN));
   assert.match(content, /token=\*\*\*\*/);
-  const previewAgain = await api(`/api/aggregates/${aggregate.id}/profile/preview`);
-  assert.equal(previewAgain.json.content, content);
+  const previewAgain = await api(`/api/v1/aggregates/${aggregate.id}/profile/preview`);
+  assert.equal(previewAgain.json.data.content, content);
 
-  const download = await api(`/api/aggregates/${aggregate.id}/profile/download`);
+  const prepared = await api(`/api/v1/aggregates/${aggregate.id}/actions/prepare-links`, {
+    method: 'POST',
+    body: {},
+  });
+  assert.equal(prepared.response.status, 200, prepared.text);
+  const download = await api(`/api/v1/aggregates/${aggregate.id}/profile/download`);
   assert.equal(download.response.status, 200, download.text);
   assert.match(download.response.headers.get('content-type'), /text\/yaml/);
   assert.match(
@@ -284,8 +324,10 @@ async function assertProfilePublicAccess(aggregate) {
 async function assertProfileEnabledToggle(aggregate) {
   // 停用后公开链接 404，恢复后可用。
   const publicPath = PROFILE_PUBLIC_PATH;
-  const disabled = await api(`/api/aggregates/${aggregate.id}/enabled`, {
-    method: 'PATCH',
+  const current = await api(`/api/v1/aggregates/${aggregate.id}`);
+  const disabled = await api(`/api/v1/aggregates/${aggregate.id}/enabled`, {
+    method: 'PUT',
+    headers: { 'if-match': current.response.headers.get('etag') },
     body: { enabled: false },
   });
   assert.equal(disabled.response.status, 200, disabled.text);
@@ -293,8 +335,10 @@ async function assertProfileEnabledToggle(aggregate) {
     `${publicPath}?token=${encodeURIComponent(aggregate.accessToken)}`,
   );
   assert.equal(disabledPublic.response.status, 404);
-  await api(`/api/aggregates/${aggregate.id}/enabled`, {
-    method: 'PATCH',
+  const disabledNow = await api(`/api/v1/aggregates/${aggregate.id}`);
+  await api(`/api/v1/aggregates/${aggregate.id}/enabled`, {
+    method: 'PUT',
+    headers: { 'if-match': disabledNow.response.headers.get('etag') },
     body: { enabled: true },
   });
 }
@@ -302,26 +346,28 @@ async function assertProfileEnabledToggle(aggregate) {
 async function assertProfileMemberDisabledPreview(r1, r2, aggregate) {
   // 成员停用：预览仍可用但出现警告；全部停用 409。
   db.prepare('UPDATE resources SET enabled = 0 WHERE id IN (?, ?)').run(r1.id, r2.id);
-  const partial = await api(`/api/aggregates/${aggregate.id}/profile/preview`);
+  const partial = await api(`/api/v1/aggregates/${aggregate.id}/profile/preview`);
   assert.equal(partial.response.status, 200, partial.text);
-  assert.ok(partial.json.warnings.some((message) => message.includes('停用')));
-  assert.equal(partial.json.stats.enabledRules, 0);
-  setSubscriptionEnabled(SUBSCRIPTION, false);
-  const allDisabled = await api(`/api/aggregates/${aggregate.id}/profile/preview`);
+  assert.ok(partial.json.data.warnings.some((message) => message.includes('停用')));
+  assert.equal(partial.json.data.stats.enabledRules, 0);
+  await setSubscriptionEnabled(SUBSCRIPTION, false);
+  const allDisabled = await api(`/api/v1/aggregates/${aggregate.id}/profile/preview`);
   assert.equal(allDisabled.response.status, 409, allDisabled.text);
+  assert.equal(allDisabled.json.error.code, 'profile_no_members');
   assert.match(allDisabled.json.error.message, /没有可用成员/);
-  setSubscriptionEnabled(SUBSCRIPTION, true);
+  await setSubscriptionEnabled(SUBSCRIPTION, true);
   db.prepare('UPDATE resources SET enabled = 1 WHERE id IN (?, ?)').run(r1.id, r2.id);
 }
 
 async function updateProfileVersions(r1, r2, aggregate) {
   // 版本、diff、恢复。
-  const getCurrent = await api(`/api/aggregates/${aggregate.id}`);
-  const currentRevision = getCurrent.json.aggregate.revision;
-  const updateOne = await api(`/api/aggregates/${aggregate.id}`, {
+  const getCurrent = await api(`/api/v1/aggregates/${aggregate.id}`);
+
+  const updateOne = await api(`/api/v1/aggregates/${aggregate.id}`, {
     method: 'PUT',
+    headers: { 'if-match': getCurrent.response.headers.get('etag') },
     body: {
-      revision: currentRevision,
+      name: aggregate.name,
       config: profileConfig([r2.id, r1.id], {
         settings: {
           ...profileConfig([]).settings,
@@ -331,66 +377,78 @@ async function updateProfileVersions(r1, r2, aggregate) {
     },
   });
   assert.equal(updateOne.response.status, 200, updateOne.text);
-  const updateTwo = await api(`/api/aggregates/${aggregate.id}`, {
+  const afterOne = await api(`/api/v1/aggregates/${aggregate.id}`);
+  const updateTwo = await api(`/api/v1/aggregates/${aggregate.id}`, {
     method: 'PUT',
+    headers: { 'if-match': afterOne.response.headers.get('etag') },
     body: {
-      revision: updateOne.json.aggregate.revision,
+      name: aggregate.name,
       config: profileConfig([r2.id, r1.id], {
         settings: { ...profileConfig([]).settings, 'mixed-port': 7892 },
       }),
     },
   });
   assert.equal(updateTwo.response.status, 200, updateTwo.text);
-  const versionsAfter = await api(`/api/aggregates/${aggregate.id}/profile/versions`);
-  assert.equal(versionsAfter.json.total, 3);
-  const newest = versionsAfter.json.items[0];
-  const oldest = versionsAfter.json.items[2];
-  return { oldest, newest, updateTwo };
+  const versionsAfter = await api(`/api/v1/aggregates/${aggregate.id}/profile/versions`);
+  assert.equal(versionsAfter.json.pagination.total, 3);
+  const newest = versionsAfter.json.data[0];
+  const oldest = versionsAfter.json.data[2];
+  return { oldest, newest };
 }
 
-async function assertProfileVersionDiffAndRestore(aggregate, oldest, newest, updateTwo) {
+async function assertProfileVersionDiffAndRestore(aggregate, oldest, newest) {
   const diff = await api(
-    `/api/aggregates/${aggregate.id}/profile/versions/diff?from=${oldest.id}&to=${newest.id}`,
+    `/api/v1/aggregates/${aggregate.id}/profile/versions/diff?from=${oldest.id}&to=${newest.id}`,
   );
   assert.equal(diff.response.status, 200, diff.text);
-  assert.equal(diff.json.identical, false);
-  assert.match(diff.json.toText, /7892/);
-  assert.ok(!diff.json.toText.includes(aggregate.accessToken));
-  assert.ok(!diff.json.toText.includes(SUBSCRIPTION_TOKEN));
+  assert.equal(diff.json.data.identical, false);
+  assert.match(diff.json.data.toText, /7892/);
+  assert.ok(!diff.json.data.toText.includes(aggregate.accessToken));
+  assert.ok(!diff.json.data.toText.includes(SUBSCRIPTION_TOKEN));
 
+  const updateTwoDetail = await api(`/api/v1/aggregates/${aggregate.id}`);
   const restored = await api(
-    `/api/aggregates/${aggregate.id}/profile/versions/${oldest.id}/restore`,
+    `/api/v1/aggregates/${aggregate.id}/profile/versions/${oldest.id}/actions/restore`,
     {
       method: 'POST',
-      body: { revision: updateTwo.json.aggregate.revision },
+      headers: { 'if-match': updateTwoDetail.response.headers.get('etag') },
     },
   );
   assert.equal(restored.response.status, 200, restored.text);
-  assert.equal(restored.json.aggregate.slug, PROFILE_SLUG);
-  assert.equal(restored.json.aggregate.accessToken, aggregate.accessToken);
-  assert.equal(restored.json.aggregate.config.settings['mixed-port'], 7890);
-  assert.equal(restored.json.version.source, 'restore');
-  assert.equal(restored.json.version.versionNo, 4);
-  assert.equal(restored.json.restoredFromVersionNo, 1);
+  assert.equal(restored.json.data.aggregate.slug, PROFILE_SLUG);
+  assert.equal(restored.json.data.aggregate.id, aggregate.id);
+  assert.equal(restored.json.data.aggregate.config.settings['mixed-port'], 7890);
+  assert.equal(restored.json.data.version.source, 'restore');
+  assert.equal(restored.json.data.version.versionNo, 4);
+  assert.equal(restored.json.data.restoredFromVersionNo, 1);
 }
 
 async function assertProfileVersionAfterMemberDelete(r1, aggregate, oldest, newest) {
   // 删除成员后旧版本仍可查看与恢复。
-  const deleted = await api(`/api/resources/${r1.id}`, { method: 'DELETE' });
-  assert.equal(deleted.response.status, 200, deleted.text);
-  const afterDelete = await api(`/api/aggregates/${aggregate.id}/profile/versions`);
+  const resourceDetail = await api(`/api/v1/resources/${r1.id}`);
+  const deleted = await api(`/api/v1/resources/${r1.id}`, {
+    method: 'DELETE',
+    headers: { 'if-match': resourceDetail.response.headers.get('etag') },
+  });
+  assert.equal(deleted.response.status, 204, deleted.text);
+  const afterDelete = await api(`/api/v1/aggregates/${aggregate.id}/profile/versions`);
   assert.equal(afterDelete.response.status, 200, afterDelete.text);
-  assert.equal(afterDelete.json.total, 4);
+  assert.equal(afterDelete.json.pagination.total, 4);
   const diffAfterDelete = await api(
-    `/api/aggregates/${aggregate.id}/profile/versions/diff?from=${oldest.id}&to=${newest.id}`,
+    `/api/v1/aggregates/${aggregate.id}/profile/versions/diff?from=${oldest.id}&to=${newest.id}`,
   );
   assert.equal(diffAfterDelete.response.status, 200, diffAfterDelete.text);
+  const currentForRestore = await api(`/api/v1/aggregates/${aggregate.id}`);
   const restoreAfterDelete = await api(
-    `/api/aggregates/${aggregate.id}/profile/versions/${oldest.id}/restore`,
-    { method: 'POST', body: {} },
+    `/api/v1/aggregates/${aggregate.id}/profile/versions/${oldest.id}/actions/restore`,
+    {
+      method: 'POST',
+      headers: { 'if-match': currentForRestore.response.headers.get('etag') },
+      body: {},
+    },
   );
   assert.equal(restoreAfterDelete.response.status, 200, restoreAfterDelete.text);
-  assert.equal(restoreAfterDelete.json.version.restoredFromVersionNo, 1);
+  assert.equal(restoreAfterDelete.json.data.restoredFromVersionNo, 1);
 }
 
 async function assertProfileLogsNoTokenLeak(aggregate) {
@@ -411,8 +469,8 @@ test('AC-D1-01/02/03 创建、预览、下载、公开访问与鉴权', async ()
   await assertProfilePublicAccess(aggregate);
   await assertProfileEnabledToggle(aggregate);
   await assertProfileMemberDisabledPreview(r1, r2, aggregate);
-  const { oldest, newest, updateTwo } = await updateProfileVersions(r1, r2, aggregate);
-  await assertProfileVersionDiffAndRestore(aggregate, oldest, newest, updateTwo);
+  const { oldest, newest } = await updateProfileVersions(r1, r2, aggregate);
+  await assertProfileVersionDiffAndRestore(aggregate, oldest, newest);
   await assertProfileVersionAfterMemberDelete(r1, aggregate, oldest, newest);
   await assertProfileLogsNoTokenLeak(aggregate);
 });
@@ -427,7 +485,7 @@ async function createProfileValidationAggregate() {
     format: 'text',
     content: 'DOMAIN,validate.example,REJECT',
   });
-  const created = await api('/api/aggregates', {
+  const created = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: '校验整包',
@@ -437,9 +495,9 @@ async function createProfileValidationAggregate() {
     },
   });
   assert.equal(created.response.status, 201, created.text);
-  const id = created.json.aggregate.id;
-  const before = await api(`/api/aggregates/${id}`);
-  const revision = before.json.aggregate.revision;
+  const id = created.json.data.aggregate.id;
+  const before = await api(`/api/v1/aggregates/${id}`);
+  const revision = before.json.data.revision;
   return { r1, id, before, revision };
 }
 
@@ -493,19 +551,20 @@ function buildProfileValidationCases(r1) {
 
 async function assertProfileValidationRejects(id, revision, before, cases) {
   for (const item of cases) {
-    const result = await api(`/api/aggregates/${id}`, {
+    const result = await api(`/api/v1/aggregates/${id}`, {
       method: 'PUT',
-      body: { revision, config: item.config },
+      headers: { 'if-match': before.response.headers.get('etag') },
+      body: { name: before.json.data.name, config: item.config },
     });
-    assert.equal(result.response.status, 400, `${item.name}: ${result.text}`);
+    assert.equal(result.response.status, 422, `${item.name}: ${result.text}`);
     assert.ok(
       Array.isArray(result.json.error.fieldErrors) &&
-        result.json.error.fieldErrors.some((field) => field.field === item.field),
+        result.json.error.fieldErrors.some((field) => String(field.path).endsWith(item.field)),
       `${item.name}: ${result.text}`,
     );
-    const after = await api(`/api/aggregates/${id}`);
-    assert.equal(after.json.aggregate.revision, revision, `${item.name} 不应写库`);
-    assert.deepEqual(after.json.aggregate.config, before.json.aggregate.config);
+    const after = await api(`/api/v1/aggregates/${id}`);
+    assert.equal(after.json.data.revision, revision, `${item.name} 不应写库`);
+    assert.deepEqual(after.json.data.config, before.json.data.config);
   }
 }
 
@@ -535,7 +594,7 @@ test('AC-D1-07 旧规则资源直链停止发布，聚合链接仍可用', async
   assert.equal(denied.response.headers.get('location'), null);
 
   // 发布出口只在聚合：同内容规则聚合路径 200 且带公开响应头。
-  const aggregate = await api('/api/aggregates', {
+  const aggregate = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: '旧规则聚合',

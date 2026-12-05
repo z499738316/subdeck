@@ -1,11 +1,19 @@
-import type { JsonObject, PagedLogs, TrafficStats } from '../api-types';
-import { request, withQuery } from './client';
+import type {
+  AccessLogQuery,
+  AccessLogsResponse,
+  AuditLogQuery,
+  AuditLogsResponse,
+  TrafficQuery,
+  TrafficResponse,
+} from '../contracts/generated';
+import { request } from './client';
 
+/** 日志/统计：camelCase 筛选、page/pageSize、空集合 totalPages=1 由服务端保证。 */
 export const logsApi = {
-  trafficStats: (params: JsonObject = {}) =>
-    request<TrafficStats>(withQuery('/api/stats/traffic', params)),
-  accessLogs: (params: JsonObject = {}) =>
-    request<PagedLogs<JsonObject>>(withQuery('/api/logs/access', params)),
-  auditLogs: (params: JsonObject = {}) =>
-    request<PagedLogs<JsonObject>>(withQuery('/api/logs/audit', params)),
+  accessLogs: (params: AccessLogQuery = {}, signal?: AbortSignal) =>
+    request<AccessLogsResponse>('logsAccess', { query: { ...params }, signal }),
+  auditLogs: (params: AuditLogQuery = {}, signal?: AbortSignal) =>
+    request<AuditLogsResponse>('logsAudit', { query: { ...params }, signal }),
+  trafficStats: (params: TrafficQuery = {}, signal?: AbortSignal) =>
+    request<TrafficResponse>('statsTraffic', { query: { ...params }, signal }),
 };

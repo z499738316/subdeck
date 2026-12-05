@@ -1,4 +1,4 @@
-import type { RuleType } from '@/lib/api-types';
+import type { RuleType } from '@/lib/types';
 
 /** 规则子筛选：第一条是「全部规则」，不按 ruleType 过滤。 */
 export interface RuleFilterDef {

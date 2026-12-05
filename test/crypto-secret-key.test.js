@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { initDb } from '../src/platform/db.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -106,9 +107,15 @@ test('secret.key 已有 32 字节时复用，不重新生成', () => {
   }
 });
 
-test('secret.key 长度异常时服务启动即失败，而不是首次加密时才报错', () => {
+test('secret.key 长度异常且库内有密文时：服务启动即失败，而不是首次加密才报错', () => {
   const dataDir = tempDir();
   try {
+    // 3.0 平台口径：空库无密文不要求 key；有密文时缺 key/长度异常必须早于监听失败。
+    const { db } = initDb({ dataDir });
+    db.prepare(
+      "INSERT INTO settings (key, value) VALUES ('ai_api_key', 'v1.aaaa.bbbb.cccc')",
+    ).run();
+    db.close();
     fs.writeFileSync(path.join(dataDir, 'secret.key'), Buffer.alloc(16, 0x7a));
     const result = spawnSync(process.execPath, ['--no-warnings', 'server.js'], {
       cwd: root,
@@ -124,7 +131,10 @@ test('secret.key 长度异常时服务启动即失败，而不是首次加密时
       timeout: 20_000,
     });
     assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
-    assert.match(`${result.stdout}${result.stderr}`, /本地密钥校验失败/);
+    const output = `${result.stdout}${result.stderr}`;
+    assert.match(output, /3\.0 数据库初始化失败/);
+    assert.match(output, /SECRET_KEY_INVALID/);
+    assert.equal(fs.readFileSync(path.join(dataDir, 'secret.key')).length, 16, '不得覆盖原 key');
   } finally {
     fs.rmSync(dataDir, { recursive: true, force: true });
   }

@@ -31,10 +31,17 @@ function parseInteger(value, flag) {
 function parseArgs(argv) {
   if (argv[0] === '--help' || argv[0] === '-h') return { help: true };
   if (argv[0] !== 'apply') throw new UsageError('仅支持 apply 子命令');
-  const options = { dataDir: '', migrationsDir: undefined, busyTimeoutMs: undefined };
+  const options = {
+    dataDir: '',
+    migrationsDir: undefined,
+    busyTimeoutMs: undefined,
+    allowDataRoot: false,
+  };
   for (let index = 1; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (arg === '--data-dir') {
+    if (arg === '--allow-data-root') {
+      options.allowDataRoot = true;
+    } else if (arg === '--data-dir') {
       options.dataDir = readValue(argv, index, '--data-dir');
       index += 1;
     } else if (arg.startsWith('--data-dir=')) {
@@ -60,11 +67,11 @@ function parseArgs(argv) {
   return options;
 }
 
-function assertDataDirAllowed(dataDir) {
+function assertDataDirAllowed(dataDir, allowDataRoot = false) {
   if (!path.isAbsolute(dataDir)) throw new UsageError('--data-dir 必须是绝对路径');
   try {
     // 字面路径 + realpath 同查：拒符号链接/根//data/仓库 data（解析后也不能绕过）。
-    assertAllowedDataDirPath(dataDir, { label: '--data-dir' });
+    assertAllowedDataDirPath(dataDir, { label: '--data-dir', allowDataRoot });
   } catch (err) {
     if (err instanceof PlatformError) throw new UsageError(err.message);
     throw err;
@@ -83,7 +90,7 @@ function main(argv) {
     console.log(USAGE);
     return;
   }
-  assertDataDirAllowed(options.dataDir);
+  assertDataDirAllowed(options.dataDir, options.allowDataRoot);
   if (options.migrationsDir !== undefined) {
     if (!path.isAbsolute(options.migrationsDir))
       throw new UsageError('--migrations 必须是绝对路径');
@@ -98,6 +105,7 @@ function main(argv) {
     dataDir: options.dataDir,
     migrationsDir: options.migrationsDir,
     busyTimeoutMs: options.busyTimeoutMs,
+    allowDataRoot: options.allowDataRoot,
   });
   try {
     printResult(result);

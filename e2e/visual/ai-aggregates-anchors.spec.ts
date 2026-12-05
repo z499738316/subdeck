@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../helpers/playwright';
 import { gotoHash, loginApi, themeInitScript } from '../helpers/e2e-helpers';
 
 /*
@@ -56,7 +56,7 @@ function aggregateRecord(input: AnchorAggregate, updatedAt: string) {
 function aggregateList() {
   const updatedAt = fixedUpdatedAt();
   return {
-    items: [
+    data: [
       aggregateRecord(
         {
           id: 9101,
@@ -93,7 +93,8 @@ function aggregateList() {
         updatedAt,
       ),
     ],
-    formats: [],
+    pagination: { page: 1, pageSize: 200, total: 2, totalPages: 1, hasMore: false },
+    meta: { formats: [] },
   };
 }
 
@@ -153,7 +154,7 @@ function modelResource(input: {
 
 function resourceList() {
   return {
-    items: [
+    data: [
       modelResource({
         id: 9201,
         slug: 'ai-anchor-model-a',
@@ -174,26 +175,53 @@ function resourceList() {
         models: [modelRow('claude-5', ['family-backup'], 'chat')],
       }),
     ],
+    pagination: { page: 1, pageSize: 200, total: 2, totalPages: 1, hasMore: false },
   };
 }
 
 async function stubAiListApis(page: Page): Promise<void> {
-  await page.route(/\/deck\/api\/aggregates(\?.*)?$/, (route) =>
+  await page.route(/\/deck\/api\/v1\/aggregates(\?.*)?$/, (route) =>
     route.fulfill({ json: aggregateList() }),
   );
-  await page.route(/\/deck\/api\/resources(\?.*)?$/, (route) =>
+  await page.route(/\/deck\/api\/v1\/resources(\?.*)?$/, (route) =>
     route.fulfill({ json: resourceList() }),
   );
-  await page.route(/\/deck\/api\/mcp\/aggregations(\?.*)?$/, (route) =>
-    route.fulfill({ json: { items: [] } }),
-  );
-  await page.route(/\/deck\/api\/substore\/overview$/, (route) =>
+  await page.route(/\/deck\/api\/v1\/mcp\/aggregations(\?.*)?$/, (route) =>
     route.fulfill({
-      json: { configured: false, reachable: false, collections: [], subscriptions: [], error: '' },
+      json: {
+        data: [],
+        pagination: { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false },
+        meta: {
+          baseUrl: '',
+          urlSource: 'relative',
+          publicUrlAvailable: false,
+          warning: null,
+          configuredInvalid: false,
+          aggregationCount: 0,
+        },
+      },
     }),
   );
-  await page.route(/\/deck\/api\/substore\/subscriptions$/, (route) =>
-    route.fulfill({ json: { items: [] } }),
+  await page.route(/\/deck\/api\/v1\/subscriptions\/overview$/, (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          configured: false,
+          reachable: false,
+          collections: [],
+          subscriptions: [],
+          error: '',
+        },
+      },
+    }),
+  );
+  await page.route(/\/deck\/api\/v1\/subscriptions(\?.*)?$/, (route) =>
+    route.fulfill({
+      json: {
+        data: [],
+        pagination: { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false },
+      },
+    }),
   );
 }
 

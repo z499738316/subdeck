@@ -3,12 +3,16 @@ import { PAGINATION, PUBLIC_BASE_VIEW } from './common-contracts.js';
 import {
   CHECK_RESULT,
   DIFF,
+  MCP_AGGREGATION_CHECK_RESULT,
   MCP_AGGREGATION_TOOL_VIEW,
   MCP_AGGREGATION_VIEW,
+  MCP_BUILTIN_SERVER_VIEW,
   MCP_MEMBER_VIEW,
   MCP_PROFILE_VIEW,
   MCP_RESOURCE_TOOL_VIEW,
+  MCP_SERVER_VIEW,
   MCP_TOKEN_VIEW,
+  MCP_TOOL_CONFIG_VIEW,
   TOOL_PREVIEW_VIEW,
   arr,
   bool,
@@ -58,8 +62,8 @@ const MCP_CATEGORY_VIEW = obj(
 
 const WARNING = obj({ code: str(), message: str() }, ['code', 'message']);
 
-export const MCP_SERVER_RESPONSE = dataOf({ server: {} });
-export const MCP_BUILTIN_UPDATE_RESPONSE = dataOf({ server: {} });
+export const MCP_SERVER_RESPONSE = dataOf({ server: MCP_SERVER_VIEW });
+export const MCP_BUILTIN_UPDATE_RESPONSE = dataOf({ server: MCP_BUILTIN_SERVER_VIEW });
 
 const SERVERS_META = obj(
   {
@@ -68,7 +72,7 @@ const SERVERS_META = obj(
     publicUrlAvailable: bool(),
     warning: nullable(WARNING),
     configuredInvalid: bool(),
-    builtin: {},
+    builtin: MCP_BUILTIN_SERVER_VIEW,
     builtinCount: int({ minimum: 0 }),
     serverCount: int({ minimum: 0 }),
   },
@@ -85,12 +89,12 @@ const SERVERS_META = obj(
 );
 
 export const MCP_SERVER_LIST_RESPONSE = obj(
-  { data: arr({}), pagination: PAGINATION, meta: SERVERS_META },
+  { data: arr(MCP_SERVER_VIEW), pagination: PAGINATION, meta: SERVERS_META },
   ['data', 'pagination', 'meta'],
 );
 
 export const MCP_RESOURCE_TOOLS_RESPONSE = dataOf({
-  server: {},
+  server: MCP_SERVER_VIEW,
   tools: arr(MCP_RESOURCE_TOOL_VIEW),
   toolCount: int({ minimum: 0 }),
   enabledCount: int({ minimum: 0 }),
@@ -105,8 +109,8 @@ export const MCP_BUILTIN_TOOLS_RESPONSE = dataOf({
   publicUrlAvailable: bool(),
   warning: nullable(WARNING),
   configuredInvalid: bool(),
-  server: {},
-  tools: arr({}),
+  server: MCP_BUILTIN_SERVER_VIEW,
+  tools: arr(MCP_TOOL_CONFIG_VIEW),
   categories: arr(MCP_CATEGORY_VIEW),
   profiles: arr(MCP_PROFILE_VIEW),
   effectiveCount: int({ minimum: 0 }),
@@ -124,10 +128,10 @@ export const MCP_BUILTIN_TOOLS_RESPONSE = dataOf({
 });
 
 export const MCP_SERVER_TOOLS_RESPONSE = dataOf({
-  server: {},
-  tools: arr({}),
-  categories: arr({}),
-  profiles: arr({}),
+  server: MCP_SERVER_VIEW,
+  tools: arr(MCP_TOOL_CONFIG_VIEW),
+  categories: arr(MCP_CATEGORY_VIEW),
+  profiles: arr(MCP_PROFILE_VIEW),
   toolCount: int({ minimum: 0 }),
   enabledCount: int({ minimum: 0 }),
   cachedAt: str(),
@@ -305,7 +309,7 @@ export const MCP_AGGREGATION_TOOLS_RESPONSE = dataOf({
 });
 
 export const MCP_SERVER_CHECK_RESPONSE = dataOf({
-  server: {},
+  server: MCP_SERVER_VIEW,
   diff: nullable(DIFF),
   result: CHECK_RESULT,
 });
@@ -317,8 +321,8 @@ export const MCP_MEMBER_CHECK_RESPONSE = dataOf({
 });
 
 export const MCP_AGGREGATION_CHECK_RESPONSE = dataOf({
-  aggregation: {},
-  results: arr({}),
+  aggregation: MCP_AGGREGATION_VIEW,
+  results: arr(MCP_AGGREGATION_CHECK_RESULT),
 });
 
 const TEST_CALL_TOOL = obj({ name: str(), originalName: str() }, ['name', 'originalName']);

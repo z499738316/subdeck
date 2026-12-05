@@ -1,4 +1,4 @@
-import type { MonitorItem } from '@/lib/api-types';
+import type { MonitorItem } from '../monitor-types';
 import { MonitorDetailMetrics } from './monitor-detail-metrics';
 import { useMonitorTargetReveal } from './monitor-detail-hooks';
 import {
@@ -33,7 +33,8 @@ export function MonitorDetail({
   onHistoryOpenChange,
 }: MonitorDetailProps) {
   const detail = useMonitorDetail(monitor.id);
-  const live = detail.data?.monitor ?? monitor;
+  const detailData = detail.data?.data;
+  const live = detailData ?? monitor;
   const targetState = useMonitorTargetReveal(monitor.id);
   const paused = live.status === 'paused';
   const downError = live.status === 'down' ? monitorErrorLabel(live.lastErrorType) : '';
@@ -70,12 +71,12 @@ export function MonitorDetail({
         now={now}
         isError={detail.isError}
         isPending={detail.isPending}
-        chartPoints={detail.data?.chart ?? []}
+        chartPoints={detailData?.chart ?? []}
         onRetry={() => void detail.refetch()}
       />
 
       <MonitorDetailNotification
-        notification={detail.data?.lastNotification}
+        notification={detailData?.lastNotification}
         loading={detail.isPending}
       />
     </div>

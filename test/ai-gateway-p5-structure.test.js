@@ -206,6 +206,28 @@ const B5A_PURE_RULE_IMPORTS = new Set([
   'src/modules/ai-tools/tools/resource.js -> src/modules/b3b/resources/content.js',
 ]);
 
+// 3.0-B6a：Fastify 公开订阅插件显式复用 B3b 纯渲染/构造叶子（逐条精确登记）。
+const B6A_PURE_RULE_IMPORTS = new Set([
+  'src/modules/b6a/public/content.js -> src/modules/b3b/aggregates/config-build/rules-content-core.js',
+  'src/modules/b6a/public/content.js -> src/modules/b3b/aggregates/config-build/file-content-core.js',
+  'src/modules/b6a/public/content.js -> src/modules/b3b/aggregates/config-build/collection-core.js',
+  'src/modules/b6a/public/content.js -> src/modules/b3b/aggregates/config-build/yaml.js',
+  'src/modules/b6a/public/plugin.js -> src/modules/b3b/aggregates/links.js',
+  'src/modules/b6a/public/plugin.js -> src/modules/b3b/resources/content.js',
+  'src/modules/b6a/public/tvbox-builder.js -> src/modules/b3b/aggregates/tvbox-index/build.js',
+  'src/modules/b6a/public/source.js -> src/modules/b3b/resources/content.js',
+  // B6a 通知派发：只复用 3.0 纯投递/渠道常量，不 import 旧 db/通知门面。
+  'src/modules/b6a/notifications.js -> src/modules/b3b/text.js',
+  'src/modules/b6a/notifications.js -> src/modules/b3b/notifications/normalize/index.js',
+  'src/modules/b6a/notifications.js -> src/modules/b3b/notifications/normalize/readers.js',
+  'src/modules/b6a/notifications.js -> src/modules/notifications/delivery/request.js',
+  'src/modules/b6a/notifications.js -> src/modules/notifications/delivery/deliver.js',
+  // B6a 服务监控：只复用 monitor-services 的纯探测链（不 import 旧 store/notify/scheduler/旧 db）。
+  'src/modules/b6a/tasks-monitor.js -> src/modules/monitor-services/probe-http.js',
+  'src/modules/b6a/tasks-monitor.js -> src/modules/monitor-services/probe-tcp.js',
+  'src/modules/b6a/tasks-monitor.js -> src/modules/monitor-services/probe-ping.js',
+]);
+
 const B4_PURE_RULE_IMPORTS = new Set([
   'src/modules/b4/hosts/series.js -> src/modules/monitor-hosts/validation.js',
   'src/modules/b4/hosts/service.js -> src/modules/monitor-hosts/install-command.js',
@@ -233,7 +255,10 @@ test('P5 结构：模块边界与依赖方向正确（跨模块只走 service.js
       const targetModule = to.match(/^src\/modules\/([^/]+)\//)?.[1] || '';
       if (sourceModule && targetModule && targetModule !== sourceModule) {
         const edge = `${from} -> ${to}`;
-        const allowedPureRule = B4_PURE_RULE_IMPORTS.has(edge) || B5A_PURE_RULE_IMPORTS.has(edge);
+        const allowedPureRule =
+          B4_PURE_RULE_IMPORTS.has(edge) ||
+          B5A_PURE_RULE_IMPORTS.has(edge) ||
+          B6A_PURE_RULE_IMPORTS.has(edge);
         if (!allowedPureRule && !to.endsWith('/service.js')) {
           violations.push(`${from} -> ${to}（跨模块只允许对方 service.js）`);
         }

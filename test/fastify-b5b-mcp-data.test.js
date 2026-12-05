@@ -359,8 +359,13 @@ async function assertBuiltinVirtualServer(ctx) {
   assert.equal(tableCount(ctx.db, 'mcp_servers'), 0, '内置端点不应写入 mcp_servers 物理行');
   const list = await ctx.request('GET', '/api/v1/mcp/servers');
   assert.equal(list.status, 200);
-  const builtin = list.json.data.find((item) => item.id === 0);
-  assert.ok(builtin, '列表应包含内置 id=0');
+  // B6a 01 §3：data 只含外部项，内置项在 meta.builtin。
+  const builtin = list.json.meta.builtin;
+  assert.equal(builtin.id, 0);
+  assert.equal(
+    list.json.data.some((item) => item.id === 0),
+    false,
+  );
   assert.equal(builtin.builtin, true);
   assert.equal(builtin.slug, 'subdeck');
   assert.equal(tableCount(ctx.db, 'mcp_servers'), 0);

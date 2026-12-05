@@ -38,6 +38,7 @@
     "ui:check": "node --no-warnings scripts/ui-check.mjs",
     "build:agent": "node --no-warnings scripts/build-agent.mjs",
     "contract:generate": "node --no-warnings scripts/contract/generate.mjs",
+    "contract:check": "node --no-warnings scripts/contract/check.mjs",
     "db:migrate": "node --no-warnings scripts/db-migrate.mjs",
     "db:backup": "node --no-warnings scripts/db-backup.mjs",
     "db:restore": "node --no-warnings scripts/db-restore.mjs",

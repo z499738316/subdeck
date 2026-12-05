@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { McpTokenListResponse } from '@/lib/api-types';
+import type { McpToken, McpTokenListResponse } from '@/components/mcp/types';
 import { renderWithProviders } from '@/test/utils';
 import { McpTokenDialog } from '@/components/mcp/token-dialog';
 
@@ -30,14 +30,18 @@ const profiles = [
   },
 ];
 
-function tokenList(tokens: McpTokenListResponse['items']): McpTokenListResponse {
+function tokenList(tokens: McpToken[]): McpTokenListResponse {
   const summary = { active: 0, expired: 0, revoked: 0 };
   for (const token of tokens) {
     const status =
       token.status === 'revoked' ? 'revoked' : token.status === 'expired' ? 'expired' : 'active';
     summary[status as keyof typeof summary] += 1;
   }
-  return { items: tokens, summary, endpointType: 'resource', endpointId: 2, profiles };
+  return {
+    data: tokens,
+    pagination: { page: 1, pageSize: 200, total: tokens.length, totalPages: 1, hasMore: false },
+    meta: { summary, endpointType: 'resource', endpointId: 2, profiles },
+  } as unknown as McpTokenListResponse;
 }
 
 const activeToken = {

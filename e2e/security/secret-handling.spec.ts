@@ -1,9 +1,17 @@
-import { expect, test, type APIRequestContext, type Page, type Request } from '@playwright/test';
+import {
+  e2eApiContext,
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+  type Request,
+} from '../helpers/playwright';
 import {
   BASE_PATH,
   cleanupFixtures,
   createAggregate,
   createResource,
+  deleteEntity,
   expectNoFixtureResidue,
   gotoHash,
   loginApi,
@@ -25,7 +33,7 @@ let extraResourceId: number | null = null;
 let aiKeyValue = '';
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
   fixtures = await seedFixtures(api, PREFIX);
   aiKeyValue = `r1-test-ai-key-${uniqueSuffix()}`;
@@ -49,8 +57,8 @@ test.beforeAll(async ({ playwright, baseURL }) => {
 
 test.afterAll(async () => {
   if (extraResourceId !== null) {
-    const response = await api.delete(`${BASE_PATH}/api/resources/${extraResourceId}`);
-    expect([200, 204, 404]).toContain(response.status());
+    const response = await deleteEntity(api, `${BASE_PATH}/api/v1/resources/${extraResourceId}`);
+    expect([200, 204, 404]).toContain(response.status);
   }
   if (fixtures) {
     const leftovers = await cleanupFixtures(api, fixtures);
@@ -205,12 +213,15 @@ test('SEC-03 console 无明文密钥', async ({ page }) => {
 
 test('SEC-04 聚合轮换后旧 token 立即失效', async ({ page }) => {
   await loginApi(page.request);
-  const current = await api.get(`/deck/api/aggregates/${fixtures.aggRules.id}`);
-  const payload = (await current.json()) as { aggregate: { revision: number } };
+  const current = await api.get(`/deck/api/v1/aggregates/${fixtures.aggRules.id}`);
+  const payload = (await current.json()) as {
+    data: { revision: number; name: string; config: unknown };
+  };
   const newToken = `R1-T-rotated-${uniqueSuffix()}`;
   fixtures.secrets.push(newToken);
-  const updated = await api.put(`/deck/api/aggregates/${fixtures.aggRules.id}`, {
-    data: { revision: payload.aggregate.revision, accessToken: newToken },
+  const updated = await api.put(`/deck/api/v1/aggregates/${fixtures.aggRules.id}`, {
+    headers: { 'If-Match': `"rev-${payload.data.revision}"` },
+    data: { name: payload.data.name, config: payload.data.config, accessToken: newToken },
   });
   expect(updated.status(), await updated.text()).toBe(200);
 
@@ -339,7 +350,7 @@ test('SEC-08 MCP 明文导出强确认且不持久化', async ({ page }) => {
 });
 
 test('SEC-09 撤销最后一个 Token 需强确认', async ({ page }) => {
-  const serverResponse = await api.post(`${BASE_PATH}/api/mcp/servers`, {
+  const serverResponse = await api.post(`${BASE_PATH}/api/v1/mcp/servers`, {
     data: {
       name: `${PREFIX}末尾Token服务`,
       slug: `${PREFIX.toLowerCase()}last-token`,
@@ -350,19 +361,19 @@ test('SEC-09 撤销最后一个 Token 需强确认', async ({ page }) => {
     },
   });
   expect(serverResponse.status(), await serverResponse.text()).toBe(201);
-  const server = (await serverResponse.json()) as { server: { id: number } };
+  const serverId = ((await serverResponse.json()) as { data: { server: { id: number } } }).data
+    .server.id;
   try {
-    const tokenResponse = await api.post(
-      `${BASE_PATH}/api/mcp/servers/${server.server.id}/tokens`,
-      { data: { name: `${PREFIX}唯一个Token`, profile: 'readonly' } },
-    );
+    const tokenResponse = await api.post(`${BASE_PATH}/api/v1/mcp/servers/${serverId}/tokens`, {
+      data: { name: `${PREFIX}唯一个Token`, profile: 'readonly' },
+    });
     expect(tokenResponse.status(), await tokenResponse.text()).toBe(201);
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginApi(page.request);
     await gotoHash(page, '#/mcp');
     await expect(page.getByTestId('page-mcp')).toBeVisible();
-    const card = page.getByTestId(`mcp-server-card-${server.server.id}`);
+    const card = page.getByTestId(`mcp-server-card-${serverId}`);
     await card.getByRole('button', { name: 'Token', exact: true }).click();
     const dialog = page.getByTestId('dialog-mcp-token');
     await expect(dialog).toBeVisible();
@@ -378,7 +389,7 @@ test('SEC-09 撤销最后一个 Token 需强确认', async ({ page }) => {
     await confirm.getByRole('button', { name: '取消' }).click();
     await expect(confirm).toBeHidden();
   } finally {
-    const removed = await api.delete(`${BASE_PATH}/api/mcp/servers/${server.server.id}`);
+    const removed = await api.delete(`${BASE_PATH}/api/v1/mcp/servers/${serverId}`);
     expect([200, 204, 404]).toContain(removed.status());
   }
 });
@@ -422,10 +433,10 @@ test('SEC-11 资源发布控件移除；聚合访问密钥仍按 D-1 校验', as
     await expectResourcePublishRemoved(page, raw);
     await expectAggregateKeyRequired(page, aggregate);
   } finally {
-    const removedAgg = await api.delete(`${BASE_PATH}/api/aggregates/${aggregate.id}`);
-    expect([200, 204, 404]).toContain(removedAgg.status());
-    const removedRaw = await api.delete(`${BASE_PATH}/api/resources/${raw.id}`);
-    expect([200, 204, 404]).toContain(removedRaw.status());
+    const removedAgg = await deleteEntity(api, `${BASE_PATH}/api/v1/aggregates/${aggregate.id}`);
+    expect([200, 204, 404]).toContain(removedAgg.status);
+    const removedRaw = await deleteEntity(api, `${BASE_PATH}/api/v1/resources/${raw.id}`);
+    expect([200, 204, 404]).toContain(removedRaw.status);
   }
 });
 
@@ -440,7 +451,7 @@ function aggregateEditor(page: Page) {
 function trackAggregateListRequests(page: Page): { urls: string[]; stop: () => void } {
   const urls: string[] = [];
   const listener = (request: Request): void => {
-    if (request.method() === 'GET' && request.url().endsWith(`${BASE_PATH}/api/aggregates`)) {
+    if (request.method() === 'GET' && request.url().includes('/api/v1/aggregates')) {
       urls.push(request.url());
     }
   };
@@ -584,8 +595,8 @@ test('SEC-12 非 profile 聚合已有密钥可被识别，轮换/清除后状态
     );
     await expectClearTokenRestoresPublic(page, aggregate, publicPath);
   } finally {
-    const removedAgg = await api.delete(`${BASE_PATH}/api/aggregates/${aggregate.id}`);
-    expect([200, 204, 404]).toContain(removedAgg.status());
+    const removedAgg = await deleteEntity(api, `${BASE_PATH}/api/v1/aggregates/${aggregate.id}`);
+    expect([200, 204, 404]).toContain(removedAgg.status);
   }
 });
 
@@ -636,7 +647,7 @@ test('SEC-13 受保护聚合路由往返/刷新后仍识别已存密钥（N4-f�
     await expectNoLeak(page, '刷新后的聚合页');
   } finally {
     tracker.stop();
-    const removedAgg = await api.delete(`${BASE_PATH}/api/aggregates/${aggregate.id}`);
-    expect([200, 204, 404]).toContain(removedAgg.status());
+    const removedAgg = await deleteEntity(api, `${BASE_PATH}/api/v1/aggregates/${aggregate.id}`);
+    expect([200, 204, 404]).toContain(removedAgg.status);
   }
 });

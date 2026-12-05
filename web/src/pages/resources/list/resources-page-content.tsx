@@ -1,12 +1,11 @@
-import { useState } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useListBackState } from '@/app/use-list-back-state';
 import { Button } from '@/components/ui/button';
 import { cardEntryStyle } from '@/components/common/card-entry';
 import { StatStrip } from '@/components/common/page-toolbar';
 import { errorMessage } from '@/lib/errors';
-import type { McpServer } from '@/lib/api-types';
-import type { Resource } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
 import { McpResourcesDialogs } from '@/pages/mcp/servers/mcp-resources-dialogs';
 import { McpResourcesView } from '@/pages/mcp/servers/mcp-resources-view';
 import { filterServers } from '@/pages/mcp/servers/server-model';
@@ -48,10 +47,10 @@ interface ResourceListBodyProps {
   data: ResourcePageData;
   handlers: ResourceCardHandlers;
   /** 当前类型页固定创建的资源类型；「全部」不传。 */
-  createKind?: Resource['kind'];
+  createKind?: ResourceSummary['kind'];
   /** 「全部」页打开类型选择；类型页直接 onCreate。 */
   onPickType?: () => void;
-  onCreate: (kind: Resource['kind']) => void;
+  onCreate: (kind: ResourceSummary['kind']) => void;
   onClear: () => void;
   onRefresh: () => void;
   refreshing: boolean;
@@ -92,6 +91,11 @@ function resourceListToolbar(
       view={params.view}
       onViewChange={params.setView}
       resultCount={options.resultCount}
+      truncatedTotal={
+        data.resourceTotal !== null && data.resourceTotal > data.items.length
+          ? data.resourceTotal
+          : null
+      }
       loading={data.resources.isPending}
       onRefresh={options.onRefresh}
       refreshing={options.refreshing}
@@ -156,7 +160,7 @@ function ResourceListBody({
 
 function buildHandlers(
   actions: ReturnType<typeof useResourceActions>,
-  onAvailability: (resource: Resource) => void,
+  onAvailability: (resource: ResourceSummary) => void,
 ): ResourceCardHandlers {
   return {
     onToggle: (resource) => void actions.enable(resource),
@@ -210,12 +214,12 @@ function useResourcesPageState() {
   const data = useResourcePageData(params);
   const actions = useResourceActions();
   const [newOpen, setNewOpen] = useState(false);
-  const [newKind, setNewKind] = useState<Resource['kind']>('rules');
+  const [newKind, setNewKind] = useState<ResourceSummary['kind']>('rules');
   const [typePickerOpen, setTypePickerOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
-  const [availability, setAvailability] = useState<Resource | null>(null);
+  const [availability, setAvailability] = useState<ResourceSummary | null>(null);
   const [range, setRange] = useState<AvailabilityRange>('24h');
-  const openAvailability = (resource: Resource) => {
+  const openAvailability = (resource: ResourceSummary) => {
     setRange('24h');
     setAvailability(resource);
   };
@@ -300,8 +304,8 @@ function AllMcpCards({
   offset,
 }: {
   controller: ReturnType<typeof useMcpResourcesController>;
-  servers: McpServer[];
-  builtin: McpServer | undefined;
+  servers: Array<ComponentProps<typeof McpServerCard>['server']>;
+  builtin: ComponentProps<typeof BuiltinServerCard>['server'] | undefined;
   offset: number;
 }) {
   return (

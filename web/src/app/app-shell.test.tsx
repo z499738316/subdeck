@@ -9,15 +9,17 @@ vi.mock('@/hooks/use-data', () => ({
     isPending: false,
     isError: false,
     data: {
-      authenticated: true,
-      username: 'tester',
-      version: '0.0.0-test', // 虚构版本：不依赖当前真实版本，断言用同值 MOCK_VERSION
-      icpNumber: '渝ICP备00000000号-1',
-      policeNumber: '渝公网安备00000000000000',
+      data: {
+        authenticated: true,
+        username: 'tester',
+        version: '0.0.0-test', // 虚构版本：不依赖当前真实版本，断言用同值 MOCK_VERSION
+        icpNumber: '渝ICP备00000000号-1',
+        policeNumber: '渝公网安备00000000000000',
+      },
     },
   }),
-  useResources: () => ({ isPending: false, isError: false, data: { items: [] } }),
-  useAggregates: () => ({ isPending: false, isError: false, data: { items: [] } }),
+  useResources: () => ({ isPending: false, isError: false, data: { data: [] } }),
+  useAggregates: () => ({ isPending: false, isError: false, data: { data: [] } }),
 }));
 
 import { AppShell } from './app-shell';

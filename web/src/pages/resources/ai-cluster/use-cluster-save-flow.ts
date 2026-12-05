@@ -4,7 +4,7 @@
  */
 import { useCallback, useMemo } from 'react';
 import { toast } from '@/lib/toast';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import type { SaveResponse } from '../ai-model/use-editor-save';
 import type { EditorFormState } from '../ai-model/use-editor-form';
 import type { ModelTestState } from '../ai-model/use-model-test';
@@ -28,15 +28,16 @@ function useClusterSaveSuccess(input: SaveSuccessInput): (response: SaveResponse
   const { formState, test, keys, drawer, filters, reload } = input;
   return useCallback(
     async (response: SaveResponse) => {
-      formState.resetForm(response.resource);
+      formState.resetForm(response.data.resource);
       test.close();
       drawer.closeNow();
       filters.clearModelFilter();
       filters.clearMappingQuery();
       keys.refetch();
       toast.success('集群已保存');
-      if (response.warnings?.length) {
-        toast.warn('保存完成，但有提醒', response.warnings.join('；'));
+      const warnings = response.data.warnings;
+      if (warnings.length) {
+        toast.warn('保存完成，但有提醒', warnings.join('；'));
       }
       await reload();
     },
@@ -84,7 +85,7 @@ function useClusterReset(input: ResetInput): () => void {
 }
 
 type SaveFlowInput = Omit<ResetInput, 'saveState'> & {
-  resource: ResourceDetail;
+  resource: ResourceView;
   reload: () => Promise<unknown>;
   goToField: (path: string) => void;
   setTab: (tab: ClusterTab) => void;

@@ -103,7 +103,7 @@ export const ROUTES = Object.freeze([
     summary: 'AI 助手对话（一次性 JSON）',
     query: 'EmptyQuery',
     body: 'AiChatRequest',
-    success: { status: 200 },
+    success: { status: 200, schema: 'AiChatResponse' },
     errors: [400, 401, 403, 404, 422, 429, 500, 502, 504],
   },
 ]);

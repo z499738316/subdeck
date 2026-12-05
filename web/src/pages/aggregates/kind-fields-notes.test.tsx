@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { Resource } from '@/lib/api-types';
+import type { Resource } from '@/pages/aggregates/aggregate-types';
 import { createAggregateForm } from './aggregate-model';
 import { AiFields } from './kind-fields-ai';
 import { BookSourceFields } from './kind-fields-book-source';
@@ -115,7 +115,22 @@ describe('AI 与 Sub-Store 关联说明', () => {
         form={form}
         patch={vi.fn()}
         subscriptions={[
-          { name: 'sub-internal-1', displayName: '订阅甲', enabled: true, host: 'sub.local' },
+          {
+            id: 'sub-1',
+            name: 'sub-internal-1',
+            displayName: '订阅甲',
+            remark: '',
+            source: 'remote',
+            host: 'sub.local',
+            tag: [],
+            noCache: false,
+            noFlow: false,
+            mergeSources: '',
+            processCount: 0,
+            enabled: true,
+            hasAccessToken: false,
+            link: null,
+          },
         ]}
       />,
     );

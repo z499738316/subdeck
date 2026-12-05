@@ -28,6 +28,7 @@ vi.mock('@/lib/toast', () => ({
 const EXPIRE_MS = new Date(2027, 2, 15, 12, 0, 0).getTime();
 
 const subscriptionItem = {
+  subscriptionId: 'sub_01home',
   name: 'sub-home',
   displayName: '家庭订阅',
   source: 'remote',
@@ -51,30 +52,62 @@ const subscriptionItem = {
   latest: null,
 };
 
-const checksPayload = {
-  engineReady: true,
-  items: [subscriptionItem],
-  summary: { total: 1, ok: 1 },
-  lastCheckedAt: '2026-11-26T08:00:00.000Z',
-  generatedAt: '2026-11-26T08:00:00.000Z',
-  activeRun: false,
-};
+const PAGINATION = { page: 1, pageSize: 200, total: 0, totalPages: 0, hasMore: false };
+
+function checksPayloadOf(
+  items: unknown[],
+  summary: Record<string, number> = { total: items.length },
+) {
+  return {
+    data: items,
+    pagination: { ...PAGINATION, total: items.length },
+    meta: {
+      engineReady: true,
+      summary,
+      lastCheckedAt: '2026-11-26T08:00:00.000Z',
+      settings: { autoEnabled: false, intervalHours: 24, flowThreshold: 80, expireDays: 3 },
+      auto: { enabled: false, intervalHours: 24, lastRunAt: '', nextRunAt: '', dueInSeconds: null },
+      activeRun: null,
+      generatedAt: '2026-11-26T08:00:00.000Z',
+    },
+  };
+}
+
+const checksPayload = checksPayloadOf([subscriptionItem], { total: 1, ok: 1 });
 
 function resetDefaults(): void {
   vi.clearAllMocks();
-  apiMocks.resources.mockResolvedValue({ items: [] });
-  apiMocks.settings.mockResolvedValue({ baseUrl: 'https://deck.example.com' });
-  apiMocks.subscriptionChecks.mockResolvedValue(checksPayload);
-  apiMocks.validateResources.mockResolvedValue({ items: [] });
-  apiMocks.mcpServers.mockResolvedValue({
-    items: [],
-    baseUrl: 'https://deck.example.com',
-    warning: null,
-    builtin: undefined,
+  apiMocks.resources.mockResolvedValue({
+    data: [],
+    pagination: { ...PAGINATION, total: 0 },
   });
-  apiMocks.createSubscription.mockResolvedValue({ subscription: { name: 'new-sub' } });
+  apiMocks.settings.mockResolvedValue({ data: { settings: {} } });
+  apiMocks.subscriptionChecks.mockResolvedValue(checksPayload);
+  apiMocks.validateResources.mockResolvedValue({
+    data: [],
+    pagination: PAGINATION,
+    meta: { summary: {} },
+  });
+  apiMocks.mcpServers.mockResolvedValue({
+    data: [],
+    pagination: { ...PAGINATION, total: 0 },
+    meta: {
+      baseUrl: 'https://deck.example.com',
+      urlSource: 'setting',
+      publicUrlAvailable: true,
+      warning: null,
+      configuredInvalid: false,
+      builtin: undefined,
+      builtinCount: 0,
+      serverCount: 0,
+    },
+  });
+  apiMocks.createSubscription.mockResolvedValue({
+    data: { subscription: { name: 'new-sub' } },
+  });
   apiMocks.subscription.mockResolvedValue({
-    subscription: {
+    data: {
+      id: 'sub-home',
       name: 'sub-home',
       displayName: '家庭订阅',
       source: 'remote',
@@ -84,9 +117,11 @@ function resetDefaults(): void {
       processCount: 0,
     },
   });
-  apiMocks.setSubscriptionEnabled.mockResolvedValue({ ok: true });
-  apiMocks.runSubscriptionCheck.mockResolvedValue({ ok: true, check: { status: 'ok' } });
-  apiMocks.deleteSubscription.mockResolvedValue({ ok: true });
+  apiMocks.setSubscriptionEnabled.mockResolvedValue({ data: { subscription: {} } });
+  apiMocks.runSubscriptionCheck.mockResolvedValue({
+    data: { id: 'run-1', status: 'queued', progress: { percent: 0 } },
+  });
+  apiMocks.deleteSubscription.mockResolvedValue(undefined);
 }
 
 function LocationProbe() {
@@ -118,7 +153,7 @@ function expectSubscriptionCardActions(card: HTMLElement): void {
   expect(check.querySelector('svg')?.getAttribute('class')).toContain('size-4');
   expect(within(card).getByRole('button', { name: '删除订阅 家庭订阅' })).toBeInTheDocument();
   const edit = within(card).getByRole('link', { name: '编辑订阅 家庭订阅' });
-  expect(edit).toHaveAttribute('href', '/subscriptions/sub-home');
+  expect(edit).toHaveAttribute('href', '/subscriptions/sub_01home');
   const toggle = within(card).getByRole('switch', { name: '停用订阅 家庭订阅' });
   expect(toggle).toHaveAttribute('aria-checked', 'true');
   expect(within(card).queryByRole('link', { name: /管理订阅|查看订阅体检/ })).toBeNull();
@@ -157,19 +192,20 @@ describe('/subscriptions 订阅卡', () => {
   });
 
   it('本地订阅无 host 时显示「本地订阅」，不展示内部标识', async () => {
-    apiMocks.subscriptionChecks.mockResolvedValue({
-      ...checksPayload,
-      items: [
-        {
-          ...subscriptionItem,
-          name: 'local-secret',
-          displayName: '本地节点',
-          source: 'local',
-          host: '',
-        },
-      ],
-      summary: { total: 1, ok: 1 },
-    });
+    apiMocks.subscriptionChecks.mockResolvedValue(
+      checksPayloadOf(
+        [
+          {
+            ...subscriptionItem,
+            name: 'local-secret',
+            displayName: '本地节点',
+            source: 'local',
+            host: '',
+          },
+        ],
+        { total: 1, ok: 1 },
+      ),
+    );
     renderSubscriptions('/subscriptions');
     const card = await screen.findByTestId('subscription-card-local-secret');
     expect(card.textContent).toContain('本地节点');
@@ -211,17 +247,16 @@ describe('/subscriptions 新建入口', () => {
 
 const secondItem = {
   ...subscriptionItem,
+  subscriptionId: 'sub_02office',
   name: 'sub-office',
   displayName: '办公室订阅',
   host: 'office.example.net',
 };
 
 function withTwoItems(): void {
-  apiMocks.subscriptionChecks.mockResolvedValue({
-    ...checksPayload,
-    items: [subscriptionItem, secondItem],
-    summary: { total: 2, ok: 2 },
-  });
+  apiMocks.subscriptionChecks.mockResolvedValue(
+    checksPayloadOf([subscriptionItem, secondItem], { total: 2, ok: 2 }),
+  );
 }
 
 describe('/subscriptions 搜索', () => {
@@ -289,7 +324,7 @@ describe('/subscriptions 卡片直连操作', () => {
     const before = apiMocks.subscriptionChecks.mock.calls.length;
     await user.click(within(card).getByRole('switch', { name: '停用订阅 家庭订阅' }));
     await waitFor(() =>
-      expect(apiMocks.setSubscriptionEnabled).toHaveBeenCalledWith('sub-home', false),
+      expect(apiMocks.setSubscriptionEnabled).toHaveBeenCalledWith('sub_01home', false),
     );
     await waitFor(() =>
       expect(apiMocks.subscriptionChecks.mock.calls.length).toBeGreaterThan(before),
@@ -325,7 +360,7 @@ describe('/subscriptions 卡片体检、编辑与删除', () => {
     const card = await screen.findByTestId('subscription-card-sub-home');
     const before = apiMocks.subscriptionChecks.mock.calls.length;
     await user.click(within(card).getByRole('button', { name: '体检订阅 家庭订阅' }));
-    await waitFor(() => expect(apiMocks.runSubscriptionCheck).toHaveBeenCalledWith('sub-home'));
+    await waitFor(() => expect(apiMocks.runSubscriptionCheck).toHaveBeenCalledWith('sub_01home'));
     await waitFor(() =>
       expect(apiMocks.subscriptionChecks.mock.calls.length).toBeGreaterThan(before),
     );
@@ -337,7 +372,7 @@ describe('/subscriptions 卡片体检、编辑与删除', () => {
     const card = await screen.findByTestId('subscription-card-sub-home');
     await user.click(within(card).getByRole('link', { name: '编辑订阅 家庭订阅' }));
     await waitFor(() =>
-      expect(screen.getByTestId('location').textContent).toBe('/subscriptions/sub-home'),
+      expect(screen.getByTestId('location').textContent).toBe('/subscriptions/sub_01home'),
     );
     expect(screen.queryByTestId('sheet-subscription')).toBeNull();
     expect(apiMocks.subscription).not.toHaveBeenCalled();
@@ -351,7 +386,7 @@ describe('/subscriptions 卡片体检、编辑与删除', () => {
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog.textContent).toContain('删除订阅「家庭订阅」？');
     await user.click(within(dialog).getByRole('button', { name: '删除订阅' }));
-    await waitFor(() => expect(apiMocks.deleteSubscription).toHaveBeenCalledWith('sub-home'));
+    await waitFor(() => expect(apiMocks.deleteSubscription).toHaveBeenCalledWith('sub_01home'));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   });
 });
@@ -393,14 +428,7 @@ describe('/subscriptions 加载、失败与空态', () => {
   });
 
   it('空列表显示页面内空态，不出现第二个创建入口', async () => {
-    apiMocks.subscriptionChecks.mockResolvedValue({
-      engineReady: true,
-      items: [],
-      summary: { total: 0 },
-      lastCheckedAt: '',
-      generatedAt: '',
-      activeRun: false,
-    });
+    apiMocks.subscriptionChecks.mockResolvedValue(checksPayloadOf([], { total: 0 }));
     renderSubscriptions('/subscriptions');
     expect(await screen.findByTestId('state-empty')).toBeInTheDocument();
     expect(screen.getByText('暂无代理订阅。')).toBeInTheDocument();

@@ -1,4 +1,4 @@
-import type { HostsSummary } from '@/lib/api-types';
+import type { HostsSummary } from '../monitor-types';
 import { formatHostRate, hostRateParts } from './hosts-model';
 
 export type HostsSummaryState = 'loading' | 'ready' | 'stale' | 'empty' | 'error';

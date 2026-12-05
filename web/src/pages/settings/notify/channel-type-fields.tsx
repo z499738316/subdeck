@@ -1,7 +1,7 @@
 import type { UseFormReturn } from 'react-hook-form';
 import { FormField } from '@/components/common/form-field';
 import { Input } from '@/components/ui/input';
-import type { NotificationChannel } from '@/lib/api-types';
+import type { NotificationChannelView } from '@/lib/contracts/generated';
 import { ChannelSecretField } from './channel-secret-field';
 import { errorOf, hasSecret, metaFlag, savedMask, type Shared } from './channel-type-shared';
 import { BarkFields, GotifyFields, NtfyFields } from './channel-type-extra-fields';
@@ -9,7 +9,7 @@ import type { ChannelFormValues, ClearFlags } from './notify-model';
 
 export interface ChannelTypeFieldsProps {
   form: UseFormReturn<ChannelFormValues>;
-  channel: NotificationChannel | null;
+  channel: NotificationChannelView | null;
   saved: boolean;
   clear: ClearFlags;
   onRequestClear: (field: keyof ClearFlags) => void;

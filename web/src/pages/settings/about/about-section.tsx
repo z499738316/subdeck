@@ -13,7 +13,8 @@ const TAGS = [
 
 export function AboutSection() {
   const me = useMe();
-  const version = typeof me.data?.version === 'string' && me.data.version ? me.data.version : '—';
+  const version =
+    typeof me.data?.data.version === 'string' && me.data.data.version ? me.data.data.version : '—';
   return (
     <div data-testid="section-about" className="flex flex-col gap-4">
       <SectionPanel

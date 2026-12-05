@@ -7,7 +7,7 @@ import {
   AlertDialogDescription,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import type { HostItem } from '@/lib/api-types';
+import type { HostItem } from '../monitor-types';
 import { formatHostDateTime } from './hosts-model';
 
 /** 轮换 token：取消为初始焦点；确认 loading；成功后由调用方打开接入信息。 */

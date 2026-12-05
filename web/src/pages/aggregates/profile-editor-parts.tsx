@@ -1,21 +1,18 @@
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { Aggregate, AggregateDetail, Resource } from '@/lib/api-types';
+import type { Aggregate, AggregateDetail, Resource } from '@/pages/aggregates/aggregate-types';
 import { History, KeyRound, Save, Sparkles } from 'lucide-react';
 import { IconPod } from '@/components/common/icon-pod';
 import { PageHeader } from '@/components/common/page-header';
 import { shouldInterceptBackClick } from '@/components/common/page-header-model';
 import { ProtectedCopyButton } from '@/components/common/copy-button';
-import { useProtectedCopy } from '@/components/common/use-protected-copy';
+import type { ProtectedCopyController } from '@/components/common/use-protected-copy';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { SectionNav } from '@/components/common/section-nav';
 import { formatRelative } from '@/lib/format';
-import { api } from '@/lib/api';
-import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
-import { aggregateHasStoredToken } from './aggregate-token';
 import { useEditorBack } from '@/app/use-editor-back';
-import { aggregateUrl, withToken, PROFILE_SECTIONS, type ProfileSection } from './aggregate-model';
+import { PROFILE_SECTIONS, type ProfileSection } from './aggregate-model';
 import { profileStats, type ProfileConfig } from './profile-model';
 import {
   ProfileBaseSection,
@@ -29,6 +26,7 @@ import { ProfilePreviewSection } from './profile-preview-section';
 import { ProfileVersionDialog } from './profile-version-dialog';
 import { Alert, InlineNote } from './ui-bits';
 import type { ProfileDraft } from './profile-editor-state';
+import { useAggregateLinkCopy } from './use-aggregate-link-copy';
 
 function profileHeaderActions({
   copy,
@@ -37,7 +35,7 @@ function profileHeaderActions({
   onPreview,
   onSave,
 }: {
-  copy: ReturnType<typeof useProtectedCopy>;
+  copy: ProtectedCopyController;
   saving: boolean;
   onHistory: () => void;
   onPreview: () => void;
@@ -83,17 +81,8 @@ export function ProfileEditorHeader({
   onPreview: () => void;
   onSave: () => void;
 }) {
-  const vaultKey = aggregateSecretKey(aggregate.id);
   const back = useEditorBack('/aggregates?kind=profile');
-  const copy = useProtectedCopy({
-    objectKey: vaultKey,
-    getToken: () => secretVault.get(vaultKey),
-    refresh: async () => {
-      await api.aggregate(aggregate.id);
-    },
-    buildUrl: (token) => withToken(aggregateUrl(aggregate.publicPath), token),
-    hasToken: aggregateHasStoredToken(aggregate),
-  });
+  const copy = useAggregateLinkCopy(aggregate);
   return (
     <PageHeader
       title={

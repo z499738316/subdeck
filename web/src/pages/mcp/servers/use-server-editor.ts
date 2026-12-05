@@ -1,5 +1,5 @@
 import * as React from 'react';
-import type { McpServer } from '@/lib/api-types';
+import type { McpServer } from '@/components/mcp/types';
 import type { KeyValueRow } from '@/components/common/key-value-editor';
 import {
   buildServerPayload,

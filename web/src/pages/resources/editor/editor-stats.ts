@@ -1,4 +1,4 @@
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { parseOpmlContent } from './opml-content';
 
 export interface ContentStats {
@@ -72,7 +72,7 @@ function validateXml(content: string): ContentValidation {
   return error ? { ok: false, message: error.textContent?.trim() || 'XML 解析失败' } : { ok: true };
 }
 
-export function validateContent(resource: ResourceDetail, content: string): ContentValidation {
+export function validateContent(resource: ResourceView, content: string): ContentValidation {
   if (resource.kind === 'opml') {
     const parsed = parseOpmlContent(content);
     return parsed.ok ? { ok: true } : { ok: false, message: parsed.error };
@@ -102,11 +102,11 @@ export function formatJsonContent(content: string): ContentValidation & { value?
   }
 }
 
-export function supportsJsonFormat(resource: ResourceDetail): boolean {
+export function supportsJsonFormat(resource: ResourceView): boolean {
   return ['tvbox_json', 'legado_book_source'].includes(resource.kind);
 }
 
-export function contentLanguageLabel(resource: ResourceDetail): string {
+export function contentLanguageLabel(resource: ResourceView): string {
   if (resource.kind === 'opml') return 'OPML';
   if (resource.kind === 'tvbox_json' || resource.kind === 'legado_book_source') return 'JSON';
   if (resource.kind === 'rules') return resource.format === 'yaml' ? 'YAML' : 'Text';

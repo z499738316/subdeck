@@ -1,4 +1,5 @@
 /* 书源体检批次执行器（DB 写 run/check 行；取消/超时冻结计数）。 */
+import { notifyBookSourceRun } from './notify.js';
 import { insertCheckRow, purgeBookSourceCheckData } from './rows.js';
 
 function insertRunRow(db, state, scope, resourceIds, scopeNames, skippedResources) {
@@ -80,8 +81,14 @@ function recordResult(db, state, entry, result) {
   insertCheckRow(db, result);
   state.checked += 1;
   if (result.status === 'pass') state.passed += 1;
-  else if (result.status === 'suspect') state.suspect += 1;
-  else state.unknown += 1;
+  else if (result.status === 'suspect') {
+    state.suspect += 1;
+    for (const collection of entry.collections || []) {
+      if (collection?.name && !state.suspectCollections.includes(collection.name)) {
+        state.suspectCollections.push(collection.name);
+      }
+    }
+  } else state.unknown += 1;
   updateCounts(db, state);
 }
 
@@ -179,6 +186,9 @@ async function executeRun(ctx, state) {
     if (!state.finished) {
       finalizeRun(ctx.db, state, ctx.now());
       state.status = 'finished';
+      if (!state.cancelled && !state.timedOut && !state.capReached) {
+        notifyBookSourceRun(state, ctx.notify);
+      }
     }
     ctx.clearActive?.(state);
   } catch {

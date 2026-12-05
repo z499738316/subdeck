@@ -1,4 +1,9 @@
-import type { Aggregate, AggregateKind, JsonObject, Resource } from '@/lib/api-types';
+import type {
+  Aggregate,
+  AggregateKind,
+  JsonObject,
+  Resource,
+} from '@/pages/aggregates/aggregate-types';
 import {
   aiModelRows,
   enabledModelCountOf,
@@ -212,7 +217,7 @@ export function createAggregateForm(
 ): AggregateFormState {
   const config = asRecord(existing?.config);
   const sources: TvboxSourceForm[] = Array.isArray(config.sources)
-    ? config.sources.map((item) => {
+    ? config.sources.map((item: unknown) => {
         const source = asRecord(item);
         return {
           name: toText(source.name),
@@ -325,14 +330,13 @@ export function buildAggregatePayload(
     // 永久 null；快捷按保存时刻 + N 天；自定义按所选日期当天结束（浏览器本地时区）。
     expiresAt: expiryPayload(form.expiry),
   };
-  if (existing?.revision !== undefined) payload.revision = existing.revision;
   const tokenValue = form.tokenValue.trim();
   if (form.tokenKind === 'clear') payload.accessToken = '';
   else if (form.tokenKind === 'set' && tokenValue) payload.accessToken = tokenValue;
   if (form.kind === 'substore') payload.subscriptions = form.subscriptions;
   if (form.kind === 'rules') {
     payload.ruleIds = form.ruleIds;
-    payload.rulePolicies = form.rulePolicies;
+    // 3.0 不再接受 rulePolicies：规则策略由服务端按资源派生，旧字段只存在于视图。
   }
   payload.config = kindConfig(form, existing);
   return payload;
@@ -506,21 +510,6 @@ export function aggregateMeta(aggregate: Aggregate, resources?: Resource[] | nul
 function ruleTypeText(aggregate: Aggregate): string {
   if (aggregate.kind !== 'rules') return '';
   return RULE_TYPE_LABELS[toText(aggregate.config?.ruleType, 'proxy')] || '代理规则';
-}
-
-export function aggregateUrl(publicPath: string): string {
-  if (!publicPath) return '';
-  if (/^https?:\/\//i.test(publicPath)) return publicPath;
-  return `${window.location.origin.replace(/\/+$/, '')}${publicPath}`;
-}
-
-export function withToken(url: string, token: string | null | undefined): string {
-  if (!token) return url;
-  return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`;
-}
-
-export function maskTokenUrl(url: string): string {
-  return url.replace(/([?&]token=)[^&]*/i, '$1****');
 }
 
 /** 仅用于旧单模型标签：首个条目的有效类型；无模型时回退资源级类型。 */

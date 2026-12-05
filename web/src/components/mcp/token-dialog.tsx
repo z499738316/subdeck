@@ -16,7 +16,7 @@ import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
 import { OneTimeSecret } from '@/components/common/one-time-secret';
 import { queryKeys } from '@/lib/query-keys';
-import type { McpProfile, McpToken, McpTokenListResponse } from '@/lib/api-types';
+import type { McpProfile, McpToken, McpTokenListResponse } from './types';
 import { listEndpointTokens } from './endpoint';
 import { isLastActiveToken } from './token-model';
 import { TokenCreateDialog } from './token-create-dialog';
@@ -86,7 +86,7 @@ function TokenDialogBody({
   onRevoke: (token: McpToken) => void;
   onPreview: (token: McpToken) => void;
 }) {
-  const profiles: McpProfile[] = data?.profiles ?? [];
+  const profiles: McpProfile[] = data?.meta.profiles ?? [];
   return (
     <DialogBody className="flex flex-col gap-3">
       {loading ? <LoadingState variant="table" rows={4} /> : null}
@@ -98,12 +98,12 @@ function TokenDialogBody({
           <p>如需调整范围，请新建 Token 并撤销旧 Token。</p>
         </div>
       ) : null}
-      {data ? <TokenSummary summary={data.summary} /> : null}
+      {data ? <TokenSummary summary={data.meta.summary} /> : null}
       {renderOneTimeToken({ oneTime, onDismissOneTime })}
       {renderTokenActionError(actionError)}
       {data ? (
         <TokenTable
-          tokens={data.items}
+          tokens={data.data}
           profiles={profiles}
           builtin={builtin}
           loading={loading}
@@ -313,7 +313,7 @@ function renderTokenDialog(props: TokenDialogRenderProps) {
         createOpen={props.createOpen}
         onCreateOpenChange={props.setCreateOpen}
         endpoint={props.endpoint}
-        profiles={props.tokensQuery.data?.profiles ?? []}
+        profiles={props.tokensQuery.data?.meta.profiles ?? []}
         onCreated={(value, name) => {
           props.setOneTime({ name, value });
           void props.tokensQuery.refetch();
@@ -335,11 +335,11 @@ export function McpTokenDialog({ open, onOpenChange, endpoint }: McpDialogProps)
   const [actionError, setActionError] = React.useState<string | null>(null);
 
   const tokensQuery = useQuery({
-    queryKey: [...queryKeys.mcpTokens, endpoint.type, String(endpoint.id)],
+    queryKey: queryKeys.mcpResourceTokens(endpoint.type, endpoint.id),
     queryFn: () => listEndpointTokens(endpoint),
     enabled: open,
   });
-  const tokens = tokensQuery.data?.items ?? [];
+  const tokens = tokensQuery.data?.data ?? [];
   const { rotateMutation, revokeMutation } = useTokenActions({
     onNewToken: (name, value) => {
       setRotateTarget(null);

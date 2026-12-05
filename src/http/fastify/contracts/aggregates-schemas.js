@@ -167,7 +167,10 @@ const LIST_QUERY = obj({
   q: str({ maxLength: 100 }),
 });
 const CONFIG_KEYS = {
-  subscriptions: arr(str()),
+  // 整包 profile 的成员是 {name,interval} 对象（2.x 数据形态）；顶层 subscriptions 才是字符串。
+  subscriptions: arr(anyObject),
+  // 旧数据/详情回写时 config 可能带 options（TVBox 等），接受为自由对象。
+  options: anyObject,
   ruleType: str(),
   behavior: str(),
   format: str(),

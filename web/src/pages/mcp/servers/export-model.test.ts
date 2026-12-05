@@ -15,9 +15,17 @@ const result: ExportResult = {
   format: 'claude',
   plaintext: false,
   publicUrlAvailable: false,
-  warning: '相对地址',
+  warning: { code: 'public_url_unavailable', message: '相对地址' },
   serverCount: 1,
-  variables: [{ name: 'SUB_DECK_MCP_GITHUB_TOKEN', key: 'GITHUB_TOKEN', kind: 'env' }],
+  variables: [
+    {
+      name: 'SUB_DECK_MCP_GITHUB_TOKEN',
+      key: 'GITHUB_TOKEN',
+      kind: 'env',
+      serverId: 2,
+      serverName: 'GitHub MCP',
+    },
+  ],
   warnings: [{ code: 'endpoint_disabled', message: '该资源未开启直连' }],
   content: {
     mcpServers: {
@@ -54,7 +62,10 @@ describe('export model', () => {
       '该资源未开启直连',
       '无法生成绝对地址，已使用相对路径；请配置对外地址或通过域名访问',
     ]);
-    const duplicated = exportWarnings({ ...result, warning: '该资源未开启直连' });
+    const duplicated = exportWarnings({
+      ...result,
+      warning: { code: 'endpoint_disabled', message: '该资源未开启直连' },
+    });
     expect(duplicated.filter((item) => item === '该资源未开启直连')).toHaveLength(1);
     const objectWarning = exportWarnings({
       ...result,

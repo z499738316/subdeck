@@ -10,7 +10,7 @@ import { AiActionCard } from './ai-action-card';
 import { AiNewResourceCard } from './ai-new-resource-card';
 import { AiProposalCard } from './ai-proposal-card';
 import { useAiActions } from './use-ai-actions';
-import type { AiAction, ChatMessage } from './ai-model';
+import type { AiAction, AiNewResource, ChatMessage } from './ai-model';
 
 const apiMocks = vi.hoisted(() => ({
   createResource: vi.fn(),
@@ -84,7 +84,18 @@ function ActionHarness({ initial, action }: { initial: ChatMessage; action: AiAc
   );
 }
 
-function NewResourceHarness({ initial }: { initial: ChatMessage }) {
+function NewResourceHarness({
+  initial,
+  resource = {
+    name: '新 TVBox 源',
+    slug: 'new-tvbox',
+    kind: 'tvbox_json',
+    content: '{"sites":[]}',
+  },
+}: {
+  initial: ChatMessage;
+  resource?: AiNewResource;
+}) {
   const [current, setCurrent] = useState(initial);
   const actions = useAiActions({
     updateMessage: (_id, updater) => setCurrent((value) => updater(value)),
@@ -93,12 +104,7 @@ function NewResourceHarness({ initial }: { initial: ChatMessage }) {
     <AiNewResourceCard
       messageId={current.id}
       message={current}
-      resource={{
-        name: '新 TVBox 源',
-        slug: 'new-tvbox',
-        kind: 'tvbox_json',
-        content: '{"sites":[]}',
-      }}
+      resource={resource}
       actions={actions}
     />
   );
@@ -152,50 +158,49 @@ describe('AI action cards', () => {
   });
 });
 
-describe('AI action cards · 写入', () => {
-  it('saves an update with revision and origin ai', async () => {
+describe('AI action cards · 保存修改', () => {
+  it('saves an update with required name + content; revision goes through If-Match', async () => {
     const user = userEvent.setup();
     apiMocks.updateResource.mockResolvedValue({ resource: { id: 5 }, warnings: [] });
     renderWithProviders(<ActionHarness initial={message()} action={updateAction()} />);
     await user.click(screen.getByRole('button', { name: '保存修改' }));
     await waitFor(() =>
-      expect(apiMocks.updateResource).toHaveBeenCalledWith(5, {
-        content: 'new-content',
-        revision: 3,
-        origin: 'ai',
-      }),
+      expect(apiMocks.updateResource).toHaveBeenCalledWith(
+        5,
+        { name: '演示规则', content: 'new-content' },
+        3,
+      ),
     );
+    expect(apiMocks.resource).not.toHaveBeenCalled();
     expect(await screen.findByRole('button', { name: '已保存' })).toBeDisabled();
     expect(toastMocks.success).toHaveBeenCalledWith('修改已保存');
   });
 
-  it('creates a resource through the explicit create action only', async () => {
+  it('falls back to the resource detail when the proposal lacks name/revision', async () => {
     const user = userEvent.setup();
-    apiMocks.createResource.mockResolvedValue({ resource: { id: 9 } });
-    renderWithProviders(<ActionHarness initial={message()} action={createAction()} />);
-    expect(apiMocks.createResource).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: '创建资源' }));
+    apiMocks.resource.mockResolvedValue({
+      data: { id: 5, name: '服务端资源名', revision: 7, content: 'old' },
+    });
+    apiMocks.updateResource.mockResolvedValue({ resource: { id: 5 }, warnings: [] });
+    renderWithProviders(
+      <ActionHarness
+        initial={message()}
+        action={updateAction({ name: undefined, revision: undefined })}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: '保存修改' }));
     await waitFor(() =>
-      expect(apiMocks.createResource).toHaveBeenCalledWith(
-        expect.objectContaining({
-          name: '新规则',
-          slug: 'new-rules',
-          kind: 'rules',
-          ruleType: 'proxy',
-          content: 'payload',
-          interval: 3600,
-          accessToken: '',
-          enabled: true,
-          origin: 'ai',
-        }),
+      expect(apiMocks.updateResource).toHaveBeenCalledWith(
+        5,
+        { name: '服务端资源名', content: 'new-content' },
+        7,
       ),
     );
-    expect(await screen.findByRole('button', { name: '已创建' })).toBeDisabled();
   });
 
   it('shows a conflict message when saving against a stale revision', async () => {
     const user = userEvent.setup();
-    apiMocks.updateResource.mockRejectedValue(new ApiError('conflict', 409));
+    apiMocks.updateResource.mockRejectedValue(new ApiError({ message: 'conflict', status: 412 }));
     renderWithProviders(<ActionHarness initial={message()} action={updateAction()} />);
     await user.click(screen.getByRole('button', { name: '保存修改' }));
     expect(
@@ -205,18 +210,108 @@ describe('AI action cards · 写入', () => {
   });
 });
 
+describe('AI action cards · 新建资源', () => {
+  it('creates a resource through the explicit create action only', async () => {
+    const user = userEvent.setup();
+    apiMocks.createResource.mockResolvedValue({ data: { resource: { id: 9 }, warnings: [] } });
+    renderWithProviders(<ActionHarness initial={message()} action={createAction()} />);
+    expect(apiMocks.createResource).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '创建资源' }));
+    await waitFor(() =>
+      expect(apiMocks.createResource).toHaveBeenCalledWith({
+        name: '新规则',
+        slug: 'new-rules',
+        kind: 'rules',
+        ruleType: 'proxy',
+        interval: 3600,
+        description: '由 AI 生成',
+        content: 'payload',
+        enabled: true,
+      }),
+    );
+    expect(await screen.findByRole('button', { name: '已创建' })).toBeDisabled();
+  });
+
+  it('omits empty ruleType when the create action proposes a non-rule resource', async () => {
+    const user = userEvent.setup();
+    apiMocks.createResource.mockResolvedValue({ data: { resource: { id: 10 }, warnings: [] } });
+    renderWithProviders(
+      <ActionHarness
+        initial={message()}
+        action={createAction({
+          name: '新 TVBox 源',
+          slug: 'new-tvbox',
+          kind: 'tvbox_json',
+          ruleType: '',
+          content: '{"sites":[]}',
+          interval: 86400,
+        })}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: '创建资源' }));
+    await waitFor(() =>
+      expect(apiMocks.createResource).toHaveBeenCalledWith({
+        name: '新 TVBox 源',
+        slug: 'new-tvbox',
+        kind: 'tvbox_json',
+        interval: 86400,
+        description: '由 AI 生成',
+        content: '{"sites":[]}',
+        enabled: true,
+      }),
+    );
+  });
+});
+
 describe('AI new resource card', () => {
   it('creates the proposed resource after confirmation', async () => {
     const user = userEvent.setup();
-    apiMocks.createResource.mockResolvedValue({ resource: { id: 11 } });
+    apiMocks.createResource.mockResolvedValue({ data: { resource: { id: 11 }, warnings: [] } });
     renderWithProviders(<NewResourceHarness initial={message()} />);
     expect(apiMocks.createResource).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: '创建资源' }));
     await waitFor(() =>
-      expect(apiMocks.createResource).toHaveBeenCalledWith(
-        expect.objectContaining({ name: '新 TVBox 源', slug: 'new-tvbox', kind: 'tvbox_json' }),
-      ),
+      expect(apiMocks.createResource).toHaveBeenCalledWith({
+        name: '新 TVBox 源',
+        slug: 'new-tvbox',
+        kind: 'tvbox_json',
+        interval: 86400,
+        description: '由 AI 生成',
+        content: '{"sites":[]}',
+        enabled: true,
+      }),
     );
     expect(await screen.findByRole('button', { name: '已创建' })).toBeDisabled();
+  });
+
+  it('omits empty ruleType from non-rule proposals (server returns ruleType: "")', async () => {
+    const user = userEvent.setup();
+    apiMocks.createResource.mockResolvedValue({ data: { resource: { id: 12 }, warnings: [] } });
+    renderWithProviders(
+      <NewResourceHarness
+        initial={message()}
+        resource={{
+          name: '新 TVBox 源',
+          slug: 'new-tvbox',
+          kind: 'tvbox_json',
+          ruleType: '',
+          behavior: 'classical',
+          format: 'text',
+          content: '{"sites":[]}',
+        }}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: '创建资源' }));
+    await waitFor(() =>
+      expect(apiMocks.createResource).toHaveBeenCalledWith({
+        name: '新 TVBox 源',
+        slug: 'new-tvbox',
+        kind: 'tvbox_json',
+        interval: 86400,
+        description: '由 AI 生成',
+        content: '{"sites":[]}',
+        enabled: true,
+      }),
+    );
   });
 });

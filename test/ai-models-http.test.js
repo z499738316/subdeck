@@ -14,10 +14,13 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { cleanupTempDir, createTempDir } from './helpers/temp-dir.js';
+import { generateSecretKey } from '../src/platform/crypto.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_PREFIX = 'subdeck-ai-models-http-';
 const dataDir = createTempDir(DATA_PREFIX);
+// 3.0 空库不生成 secret.key；写 API Key 需要配对 key（见 schema-3.0 §9）。
+generateSecretKey(path.join(dataDir, 'secret.key'));
 const TOKEN = 'ai-models-http-token';
 const UPSTREAM_KEY = 'ai-models-http-upstream-key';
 const SLUG = 'ai-models-http';
@@ -65,7 +68,7 @@ async function waitForServer(timeoutMs = 30_000) {
       throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
     }
     try {
-      const response = await fetch(`${base}/api/auth/me`);
+      const response = await fetch(`${base}/api/v1/auth/me`);
       if (response.ok) return;
     } catch {
       /* 服务尚未就绪 */
@@ -206,7 +209,7 @@ test.after(async () => {
 });
 
 async function setupAdmin() {
-  const setup = await api('/api/auth/setup', {
+  const setup = await api('/api/v1/auth/setup', {
     method: 'POST',
     body: { username: 'multitest', password: 'multi-test-password-123' },
   });
@@ -258,7 +261,7 @@ function multiModelRows() {
 }
 
 async function createMultiResource() {
-  const created = await api('/api/resources', {
+  const created = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: 'Multi Model',
@@ -278,7 +281,7 @@ async function createMultiResource() {
     },
   });
   assert.equal(created.response.status, 201, created.text);
-  const ai = created.json.resource.ai;
+  const ai = created.json.data.resource.ai;
   assert.equal(ai.model, 'chat-logical');
   assert.equal(ai.models.length, 4);
   // 行端点原样回读：同类型两 chat 行各自 path/method，embedding 行独立端点
@@ -302,11 +305,11 @@ async function createMultiResource() {
   assert.equal(Object.hasOwn(ai.models[0], 'upstream'), false);
   assert.equal(Object.hasOwn(ai.models[0], 'capabilities'), false);
   assert.equal(ai.models[3].enabled, false);
-  return created.json.resource;
+  return created.json.data.resource;
 }
 
-async function createAggregate(slug, id, scene) {
-  const created = await api('/api/aggregates', {
+async function createAggregate(slug, id) {
+  const created = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: `Agg ${slug}`,
@@ -314,14 +317,14 @@ async function createAggregate(slug, id, scene) {
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: { scene, modelIds: [id], strategy: 'normal', failover: false },
+      config: { modelIds: [id], strategy: 'normal', failover: false },
     },
   });
   assert.equal(created.response.status, 201, created.text);
 }
 
 async function createLegacyResource() {
-  const created = await api('/api/resources', {
+  const created = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: 'Legacy Single',
@@ -341,13 +344,13 @@ async function createLegacyResource() {
     },
   });
   assert.equal(created.response.status, 201, created.text);
-  return created.json.resource;
+  return created.json.data.resource;
 }
 
 async function findAccessRow(pathname, predicate = () => true, attempts = 30) {
   for (let i = 0; i < attempts; i += 1) {
-    const listed = await api('/api/logs/access?kind=ai&range=24h&pageSize=50');
-    const row = (listed.json?.items || []).find(
+    const listed = await api('/api/v1/logs/access?kind=ai&range=24h&pageSize=50');
+    const row = (listed.json?.data || []).find(
       (entry) => entry.path === pathname && predicate(entry),
     );
     if (row) return row;

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import type { MetricsSeries } from '@/lib/api-types';
+import type { MetricsSeries } from '../monitor-types';
 import { seriesPoints } from '../history/history-model';
 import { buildHostHistory } from './host-history-model';
 

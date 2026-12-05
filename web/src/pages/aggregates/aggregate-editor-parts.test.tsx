@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { Aggregate, AiModelEntry, Resource } from '@/lib/api-types';
+import type { Aggregate, AiModelEntry, Resource } from '@/pages/aggregates/aggregate-types';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { createAggregateForm } from './aggregate-model';
 import { EditorBody, EditorConfirms, EditorFooter, EditorHeader } from './aggregate-editor-parts';

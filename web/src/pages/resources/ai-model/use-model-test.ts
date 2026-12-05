@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { useForm } from 'react-hook-form';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
 import { buildTestPayload } from './form-mapping';
 import { validateConnectionFields } from './schema';
 import { formModelRows } from './form-models';
 import { describeTestError } from './editor-api-errors';
 import type { AiModelFormValues } from './schema';
-import type { TestResponse, TestResultPayload } from './types';
+import type { TestResultPayload } from './types';
 
 const CONNECTION_FIELDS_ERROR = '请先修正上游连接字段与当前模型，再测试连接。';
 
@@ -46,7 +46,7 @@ function nowLabel(): string {
 }
 
 interface RunInput {
-  resource: ResourceDetail;
+  resource: ResourceView;
   form: ReturnType<typeof useForm<AiModelFormValues>>;
   applyIssues: (issues: { path: string; message: string }[]) => void;
   goToField: (path: string) => void;
@@ -100,14 +100,14 @@ async function requestTest(input: RunInput, index: number, signal: AbortSignal) 
     input.goToField(issues[0].path);
     return { kind: 'error' as const, message: CONNECTION_FIELDS_ERROR };
   }
-  const response = (await api.testAiResource(
+  const response = await api.testAiResource(
     buildTestPayload(input.resource, values, index),
     signal,
-  )) as unknown as TestResponse;
+  );
   return {
     kind: 'done' as const,
-    result: response.result ?? null,
-    warnings: response.warnings ?? [],
+    result: response.data.result,
+    warnings: response.data.warnings,
   };
 }
 

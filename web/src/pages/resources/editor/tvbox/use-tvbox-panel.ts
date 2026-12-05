@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
@@ -39,19 +39,19 @@ function useTvboxPanelDialogs() {
 }
 
 function useTvboxStartAction(
-  resource: ResourceDetail,
+  resource: ResourceView,
   invalidate: () => void,
   onStarted: (runId: string) => void,
 ) {
   return async (mode: 'all' | 'selected', sample: boolean) => {
     try {
-      const result = (await api.runTvboxChecks({
+      const result = await api.runTvboxChecks({
         scope: { mode, resourceIds: mode === 'selected' ? [resource.id] : [] },
         sampleChannels: sample,
-      })) as { run?: TvboxRun };
-      toast.success('TVBox 体检已启动', `批次 ${result.run?.runId ?? ''}`);
+      });
+      toast.success('TVBox 体检已启动', `批次 ${result.data.id}`);
       invalidate();
-      if (result.run?.runId) onStarted(result.run.runId);
+      onStarted(result.data.id);
       return true;
     } catch (error) {
       toast.error('无法启动体检', errorMessage(error));
@@ -76,7 +76,7 @@ function useTvboxCancelAction(
   };
 }
 
-export function useTvboxPanel(resource: ResourceDetail) {
+export function useTvboxPanel(resource: ResourceView) {
   const queries = useTvboxPanelQueries();
   const dialogs = useTvboxPanelDialogs();
   const start = useTvboxStartAction(resource, queries.invalidate, dialogs.setDetailRunId);

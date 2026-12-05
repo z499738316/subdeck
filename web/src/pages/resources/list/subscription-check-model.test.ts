@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { SubscriptionOverviewResponse } from '@/lib/contracts/generated';
 import {
   expireDateText,
   expireText,
@@ -47,32 +48,37 @@ function rawItem(overrides: Record<string, unknown> = {}): Record<string, unknow
   };
 }
 
-function rawChecks(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function rawChecks(overrides: Record<string, unknown> = {}): SubscriptionOverviewResponse {
   return {
-    engineReady: true,
-    items: [rawItem()],
-    summary: {
-      total: 1,
-      ok: 1,
-      failed: 0,
-      unknown: 0,
-      local: 0,
-      attention: 1,
-      flowWarn: 1,
-      expireWarn: 0,
-      never: 0,
-      configChanged: 0,
-      running: 0,
+    data: [rawItem()],
+    pagination: { page: 1, pageSize: 200, total: 1, totalPages: 1, hasMore: false },
+    meta: {
+      engineReady: true,
+      summary: {
+        total: 1,
+        ok: 1,
+        failed: 0,
+        unknown: 0,
+        local: 0,
+        attention: 1,
+        flowWarn: 1,
+        expireWarn: 0,
+        never: 0,
+        configChanged: 0,
+        running: 0,
+      },
+      lastCheckedAt: '2026-11-10T10:00:00.000Z',
+      settings: { autoEnabled: false, intervalHours: 24, flowThreshold: 80, expireDays: 3 },
+      auto: { enabled: false, intervalHours: 24, lastRunAt: '', nextRunAt: '', dueInSeconds: null },
+      activeRun: null,
+      generatedAt: '2026-11-10T10:01:00.000Z',
     },
-    lastCheckedAt: '2026-11-10T10:00:00.000Z',
-    generatedAt: '2026-11-10T10:01:00.000Z',
-    activeRun: null,
     ...overrides,
-  };
+  } as SubscriptionOverviewResponse;
 }
 
 function view(overrides: Record<string, unknown> = {}): SubscriptionCheckView {
-  return normalizeSubscriptionChecks(rawChecks({ items: [rawItem(overrides)] })).items[0];
+  return normalizeSubscriptionChecks(rawChecks({ data: [rawItem(overrides)] })).items[0];
 }
 
 describe('normalizeSubscriptionChecks', () => {
@@ -98,8 +104,28 @@ describe('normalizeSubscriptionChecks', () => {
     expect(item.latest?.httpStatus).toBe(200);
   });
 
-  it('treats missing structures as empty', () => {
-    const checks = normalizeSubscriptionChecks({});
+  it('keeps empty lists and zero summary', () => {
+    const checks = normalizeSubscriptionChecks(
+      rawChecks({
+        data: [],
+        pagination: { page: 1, pageSize: 200, total: 0, totalPages: 0, hasMore: false },
+        meta: {
+          engineReady: false,
+          summary: {},
+          lastCheckedAt: '',
+          settings: { autoEnabled: false, intervalHours: 24, flowThreshold: 80, expireDays: 3 },
+          auto: {
+            enabled: false,
+            intervalHours: 24,
+            lastRunAt: '',
+            nextRunAt: '',
+            dueInSeconds: null,
+          },
+          activeRun: null,
+          generatedAt: '',
+        },
+      }),
+    );
     expect(checks.engineReady).toBe(false);
     expect(checks.items).toEqual([]);
     expect(checks.summary.total).toBe(0);

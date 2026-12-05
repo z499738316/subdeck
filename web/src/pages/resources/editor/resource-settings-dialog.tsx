@@ -13,7 +13,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { validateEditorForm, type EditorFieldErrors, type EditorForm } from './editor-schema';
 import type { SourceSync } from './hooks/use-source-sync';
 import { RuleShapeFields } from './rule-shape-fields';
@@ -22,7 +22,7 @@ import { SwitchRow } from './settings-switch-row';
 export interface ResourceSettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  resource: ResourceDetail;
+  resource: ResourceView;
   form: EditorForm;
   saving: boolean;
   submitError: string | null;
@@ -164,7 +164,7 @@ function SettingsSource({
   update,
   sync,
 }: {
-  resource: ResourceDetail;
+  resource: ResourceView;
   local: EditorForm;
   errors: EditorFieldErrors;
   update: (patch: Partial<EditorForm>) => void;
@@ -254,7 +254,7 @@ function sourceIntervalFields({
   );
 }
 
-function sourceSyncAction({ resource, sync }: { resource: ResourceDetail; sync: SourceSync }) {
+function sourceSyncAction({ resource, sync }: { resource: ResourceView; sync: SourceSync }) {
   return (
     <div className="flex flex-wrap items-end gap-2">
       <Button
@@ -279,7 +279,7 @@ function SourceFields({
   update,
   sync,
 }: {
-  resource: ResourceDetail;
+  resource: ResourceView;
   local: EditorForm;
   errors: EditorFieldErrors;
   update: (patch: Partial<EditorForm>) => void;

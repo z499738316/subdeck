@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { AiEndpoint } from './ai-endpoint-catalog';
 import {
   parseEndpointJsonLine,
   serializeEndpointJsonLine,
@@ -117,7 +118,7 @@ describe('AI 端点默认值、兼容与归一', () => {
 
 describe('AI 端点兼容与 chat 协议', () => {
   it('兼容过滤与回退：资源级兼容子集 → 类型默认', () => {
-    const mirror = [
+    const mirror: AiEndpoint[] = [
       { name: 'Chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' },
       { name: 'Embed', type: 'embeddings', path: '/v1/embeddings', method: 'POST' },
       { name: '自定义', type: 'my-custom', path: '/custom', method: 'POST' },
@@ -242,7 +243,7 @@ describe('端点 JSON 双表示', () => {
   });
 
   it('序列化使用 2 空格缩进并可往返', () => {
-    const endpoints = [
+    const endpoints: AiEndpoint[] = [
       { name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' },
     ];
     const text = serializeEndpointsJson(endpoints);

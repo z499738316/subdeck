@@ -1,4 +1,4 @@
-import type { JsonObject } from '@/lib/api-types';
+import type { ResourceValidationResponse } from '@/lib/contracts/generated';
 
 export interface ValidationFinding {
   name: string;
@@ -19,68 +19,50 @@ export interface ValidationSummaryView {
 export interface ValidationView {
   summary: ValidationSummaryView;
   items: ValidationFinding[];
-  checkedAt: string | null;
 }
 
-function num(value: unknown): number {
+function num(value: number | undefined): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
-function str(value: unknown): string {
-  return typeof value === 'string' ? value : '';
-}
-
-function messagesOf(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .map((item) => {
-      if (typeof item === 'string') return item;
-      if (item && typeof item === 'object') {
-        const record = item as Record<string, unknown>;
-        return str(record.message) || str(record.msg) || str(record.detail);
-      }
-      return '';
-    })
+function messagesOf(
+  issues: ResourceValidationResponse['data'][number]['issues'],
+  level: 'error' | 'warning',
+): string[] {
+  return (issues ?? [])
+    .filter((issue) => issue.level === level)
+    .map((issue) => issue.message)
     .filter(Boolean);
 }
 
-function findingOf(raw: unknown): ValidationFinding {
-  const record = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+function findingOf(item: ResourceValidationResponse['data'][number]): ValidationFinding {
   return {
-    name: str(record.name),
-    slug: str(record.slug),
-    kind: str(record.kind),
-    errors: messagesOf(record.errors),
-    warnings: messagesOf(record.warnings),
+    name: item.name || '未命名资源',
+    slug: item.slug ?? '',
+    kind: item.kind ?? '',
+    errors: messagesOf(item.issues, 'error'),
+    warnings: messagesOf(item.issues, 'warning'),
   };
 }
 
-/** 把后端只读校验响应当作不可信数据解析；字段缺失时按空处理。 */
-export function normalizeValidation(raw: JsonObject | undefined): ValidationView {
-  const input = raw || {};
-  const list = Array.isArray(input.items)
-    ? input.items
-    : Array.isArray(input.issues)
-      ? input.issues
-      : [];
-  const items = (list as unknown[]).map(findingOf);
-  const summary = (
-    input.summary && typeof input.summary === 'object' ? input.summary : {}
-  ) as Record<string, unknown>;
+/** 契约校验响应 → 列表横幅视图；计数优先取 meta.summary，缺失时按条目本地汇总。 */
+export function normalizeValidation(response: ResourceValidationResponse): ValidationView {
+  const summary = response.meta.summary;
+  const items = response.data.map(findingOf);
   const errors = num(summary.errors) || items.reduce((sum, item) => sum + item.errors.length, 0);
   const warnings =
     num(summary.warnings) || items.reduce((sum, item) => sum + item.warnings.length, 0);
   const withIssues = num(summary.withIssues) || items.filter(hasFinding).length;
+  const resources = num(summary.resources) || response.pagination.total;
   return {
     summary: {
-      resources: num(summary.resources),
-      clean: num(summary.clean) || Math.max(0, num(summary.resources) - withIssues),
+      resources,
+      clean: num(summary.clean) || Math.max(0, resources - withIssues),
       withIssues,
       errors,
       warnings,
     },
     items,
-    checkedAt: str(input.checkedAt) || null,
   };
 }
 

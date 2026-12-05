@@ -61,10 +61,9 @@ function renderDialog() {
 describe('外部 Token 创建 · 工具范围', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    apiMocks.mcpServerTools.mockResolvedValue({ tools });
+    apiMocks.mcpServerTools.mockResolvedValue({ data: { tools } });
     apiMocks.createMcpServerToken.mockResolvedValue({
-      token: 'mcp_plain_once',
-      item: { name: 'ci' },
+      data: { plaintext: 'mcp_plain_once', item: { name: 'ci' } },
     });
   });
 
@@ -119,10 +118,9 @@ describe('外部 Token 创建 · 工具范围', () => {
 describe('外部 Token 创建 · 工具范围边界', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    apiMocks.mcpServerTools.mockResolvedValue({ tools });
+    apiMocks.mcpServerTools.mockResolvedValue({ data: { tools } });
     apiMocks.createMcpServerToken.mockResolvedValue({
-      token: 'mcp_plain_once',
-      item: { name: 'ci' },
+      data: { plaintext: 'mcp_plain_once', item: { name: 'ci' } },
     });
   });
 
@@ -134,7 +132,7 @@ describe('外部 Token 创建 · 工具范围边界', () => {
     expect(screen.getByText('正在读取工具列表…')).toBeInTheDocument();
     first.unmount();
 
-    apiMocks.mcpServerTools.mockResolvedValue({ tools: [] });
+    apiMocks.mcpServerTools.mockResolvedValue({ data: { tools: [] } });
     renderDialog();
     expect(await screen.findByText(/当前没有启用的工具，自定义范围不可用/)).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /自定义工具/ })).toBeDisabled();
@@ -157,7 +155,7 @@ describe('外部 Token 创建 · 工具范围边界', () => {
 describe('Token 创建表单 a11y', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    apiMocks.mcpServerTools.mockResolvedValue({ tools });
+    apiMocks.mcpServerTools.mockResolvedValue({ data: { tools } });
   });
 
   it('工具范围单选可被 label 定位且切换生效', async () => {

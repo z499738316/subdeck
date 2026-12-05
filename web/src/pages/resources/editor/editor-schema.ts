@@ -1,4 +1,7 @@
-import type { JsonObject, ResourceBehavior, ResourceDetail, ResourceFormat } from '@/lib/api-types';
+import type { JsonObject } from '@/lib/types';
+import type { ResourceBehavior } from '@/lib/types';
+import type { ResourceView } from '@/lib/contracts/generated';
+import type { ResourceFormat } from '@/lib/types';
 
 export interface EditorForm {
   name: string;
@@ -25,7 +28,7 @@ const MAX_SOURCE_INTERVAL_MINUTES = 43200;
 const MIN_PULL_INTERVAL_SECONDS = 60;
 const MAX_PULL_INTERVAL_SECONDS = 30 * 24 * 3600;
 
-export function formFromResource(resource: ResourceDetail): EditorForm {
+export function formFromResource(resource: ResourceView): EditorForm {
   return {
     name: resource.name,
     description: resource.description || '',
@@ -86,18 +89,16 @@ export function validateEditorForm(form: EditorForm): EditorFieldErrors {
 }
 
 export function buildUpdatePayload({
-  resource,
   form,
   content,
-  force,
 }: {
-  resource: ResourceDetail;
+  /** 3.0 兼容保留：修订号通过 ETag/If-Match 传递，不再写入请求体。 */
+  resource?: ResourceView;
   form: EditorForm;
   content: string;
   force?: boolean;
 }): JsonObject {
   const payload: JsonObject = {
-    revision: resource.revision,
     name: form.name.trim(),
     description: form.description,
     sourceUrl: form.sourceUrl.trim(),
@@ -109,15 +110,10 @@ export function buildUpdatePayload({
     enabled: form.enabled,
     content,
   };
-  if (force) payload.force = true;
   return payload;
 }
 
-export function isEditorDirty(
-  form: EditorForm,
-  resource: ResourceDetail,
-  content: string,
-): boolean {
+export function isEditorDirty(form: EditorForm, resource: ResourceView, content: string): boolean {
   const base = formFromResource(resource);
   const keys = Object.keys(base) as EditorField[];
   return keys.some((key) => form[key] !== base[key]) || content !== (resource.content ?? '');

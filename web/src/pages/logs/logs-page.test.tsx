@@ -7,7 +7,7 @@ import {
   makeAccessPage,
   makeAiUsage,
   makeAuditPage,
-  makeDeliveries,
+  makeDeliveriesPage,
   makeSettingsResponse,
   makeTraffic,
 } from './logs-fixtures';
@@ -63,7 +63,7 @@ beforeEach(() => {
   apiMocks.aiUsage.mockResolvedValue(makeAiUsage());
   apiMocks.accessLogs.mockResolvedValue(makeAccessPage({ items: [] }));
   apiMocks.auditLogs.mockResolvedValue(makeAuditPage({ items: [] }));
-  apiMocks.notificationDeliveries.mockResolvedValue({ items: makeDeliveries(3) });
+  apiMocks.notificationDeliveries.mockResolvedValue(makeDeliveriesPage(3));
   apiMocks.settings.mockResolvedValue(makeSettingsResponse());
 });
 

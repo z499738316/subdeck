@@ -1,16 +1,14 @@
 import * as React from 'react';
 import { Copy, RefreshCw } from 'lucide-react';
-import type { Aggregate, AggregateKind } from '@/lib/api-types';
+import type { Aggregate, AggregateKind } from '@/pages/aggregates/aggregate-types';
 import type { AggregateFormState } from './aggregate-model';
-import { aggregateUrl, generateSkAccessToken, withToken } from './aggregate-model';
+import { generateSkAccessToken } from './aggregate-model';
 import { aggregateHasStoredToken } from './aggregate-token';
-import { api } from '@/lib/api';
-import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
 import { SecretField } from '@/components/common/secret-field';
 import { Button } from '@/components/ui/button';
 import { ProtectedCopyConfirm } from '@/components/common/copy-button';
-import { useProtectedCopy } from '@/components/common/use-protected-copy';
 import { Switch } from '@/components/ui/switch';
+import { useAggregateLinkCopy } from './use-aggregate-link-copy';
 import { Alert, InlineNote } from './ui-bits';
 
 const FORCED_KINDS: AggregateKind[] = ['ai', 'profile'];
@@ -30,15 +28,7 @@ function StoredTokenArea({
   forced: boolean;
   existing: Aggregate;
 }) {
-  const vaultKey = aggregateSecretKey(existing.id);
-  const copy = useProtectedCopy({
-    objectKey: vaultKey,
-    getToken: () => secretVault.get(vaultKey),
-    refresh: async () => {
-      await api.aggregate(existing.id);
-    },
-    buildUrl: (token) => withToken(aggregateUrl(existing.publicPath), token),
-    hasToken: true,
+  const copy = useAggregateLinkCopy(existing, {
     disabledReason: form.tokenKind === 'set' ? '保存后可用' : undefined,
   });
   return (

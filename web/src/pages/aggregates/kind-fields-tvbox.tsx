@@ -1,4 +1,4 @@
-import type { Resource } from '@/lib/api-types';
+import type { Resource } from '@/pages/aggregates/aggregate-types';
 import type { AggregateFormState, TvboxSourceForm } from './aggregate-model';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';

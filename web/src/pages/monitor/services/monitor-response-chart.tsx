@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
-import type { MonitorChartPoint } from '@/lib/api-types';
+import type { MonitorChartPoint } from '../monitor-types';
 import { ChartBody } from '@/components/common/chart-body';
 import { ChartDataTable } from '@/components/common/chart-data-table';
 import type { ChartSeries } from '@/components/common/chart-panel';

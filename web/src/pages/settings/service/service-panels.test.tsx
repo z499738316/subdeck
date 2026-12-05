@@ -62,12 +62,16 @@ describe('对外地址面板', () => {
     );
     expect(queryClient.getQueryData(['settings'])).toBeTruthy();
   });
+});
 
+describe('对外地址面板·错误映射', () => {
   it('后端 invalid_public_base_url 映射为字段错误', async () => {
     const user = userEvent.setup();
     apiMocks.saveSettings.mockRejectedValueOnce(
-      new ApiError('invalid public base url', 400, {
-        error: { code: 'invalid_public_base_url', message: 'invalid' },
+      new ApiError({
+        message: 'invalid public base url',
+        status: 400,
+        code: 'invalid_public_base_url',
       }),
     );
     renderWithProviders(<PublicBasePanel data={makeSettingsResponse()} />);
@@ -134,8 +138,7 @@ describe('资源校验面板', () => {
     expect(await screen.findByText('正在校验全部资源…')).toBeInTheDocument();
 
     resolveValidation({
-      summary: { resources: 1, clean: 0, withIssues: 1, errors: 1, warnings: 0 },
-      items: [
+      data: [
         {
           id: 1,
           name: '测试资源',
@@ -146,6 +149,8 @@ describe('资源校验面板', () => {
           issues: [{ level: 'error', message: '格式不合法' }],
         },
       ],
+      pagination: { page: 1, pageSize: 50, total: 1, totalPages: 1, hasMore: false },
+      meta: { summary: { resources: 1, clean: 0, withIssues: 1, errors: 1, warnings: 0 } },
     });
     expect(await screen.findByText('测试资源')).toBeInTheDocument();
     expect(screen.getByText('格式不合法')).toBeInTheDocument();

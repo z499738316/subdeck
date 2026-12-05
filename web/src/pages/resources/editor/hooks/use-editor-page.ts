@@ -1,5 +1,5 @@
 import * as React from 'react';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { useDirtyGuard } from '@/hooks/use-dirty-guard';
 import { useResourceEditor } from './use-resource-editor';
 import { computeContentStats } from '../editor-stats';
@@ -8,7 +8,7 @@ import { useEditorContentActions } from './use-editor-content-actions';
 import { useEditorDraft } from './use-editor-draft';
 import { useEditorNavigation } from './use-editor-navigation';
 
-export function useEditorPage(resource: ResourceDetail, reload: () => Promise<unknown>) {
+export function useEditorPage(resource: ResourceView, reload: () => Promise<unknown>) {
   const editor = useResourceEditor(resource, reload);
   const dirty = isEditorDirty(editor.form, resource, editor.content);
   const guard = useDirtyGuard(dirty);

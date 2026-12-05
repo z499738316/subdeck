@@ -10,7 +10,7 @@ import {
   AlertDialogDescription,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import type { HostItem } from '@/lib/api-types';
+import type { HostItem } from '../monitor-types';
 
 function DeleteNameField({
   hostName,

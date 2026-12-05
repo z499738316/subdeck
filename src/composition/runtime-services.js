@@ -11,6 +11,8 @@ import { createB3cServices } from './b3c-services.js';
 import { createB4Services } from './b4-services.js';
 import { createB5aServicesFromApp } from './b5a-services.js';
 import { buildB5bRuntime } from './b5b-services.js';
+import { createPublicContent } from '../modules/b6a/public/content.js';
+import { createTvboxBuilder } from '../modules/b6a/public/tvbox-builder.js';
 
 const SERVICE_OPTION_KEYS = [
   'db',
@@ -178,7 +180,9 @@ function buildB5bRuntimeFromOptions(runtime, b3a, b3b, b5a) {
     fetchImpl: runtime.fetchImpl,
     clock: runtime.b5bClock ?? Date.now,
     dataDir: runtime.dataDir,
-    // B5b 不接线通知派发：不转发 app options 的 notificationDelivery（B7 再显式打开）。
+    // B6a 起 B5b 巡检事件接入通知派发；未注入 seam 时适配器仍是 no-op。
+    notification: runtime.notificationDelivery,
+    notificationsEnabled: true,
     auditWriter: b3a.auditWriter,
     toolData: b5a.aiChat?.toolData ?? null,
     toolAssertSafeUrl: runtime.b5bToolAssertSafeUrl,
@@ -197,6 +201,19 @@ export function createRuntimeServices(options) {
   const b4 = buildB4Runtime(runtime.db, runtime);
   const b5a = buildB5aRuntime(runtime, b3a, b3b);
   const b5b = buildB5bRuntimeFromOptions(runtime, b3a, b3b, b5a);
+  const tvboxBuilder = createTvboxBuilder({
+    db: runtime.db,
+    resolveResource: (id) => b3b.aggregates.findPublicResource(id),
+  });
+  const b6a = {
+    publicContent: createPublicContent({
+      db: runtime.db,
+      aggregates: b3b.aggregates,
+      resources: b3b.resources,
+      tvboxBuilder,
+      publicSubstore: b3b.aggregates.publicSubstore,
+    }),
+  };
   return {
     ...b3a,
     b3c: buildB3cRuntime(runtime.db, runtime),
@@ -204,6 +221,9 @@ export function createRuntimeServices(options) {
     b4,
     b5a,
     b5b,
+    b6a,
+    // 供 b6a 后台任务（监控状态变化/来源同步）复用同一通知派发 seam。
+    notificationDelivery: runtime.notificationDelivery,
   };
 }
 

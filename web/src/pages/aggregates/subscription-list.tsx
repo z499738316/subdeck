@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 import { ExternalLink, KeyRound, Link2, Pencil, Radar, Trash2 } from 'lucide-react';
-import type { JsonObject } from '@/lib/api-types';
+import type { JsonObject } from '@/pages/aggregates/aggregate-types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -89,12 +89,8 @@ function subscriptionPath(subscription: SubscriptionSummary): string {
 /** 「打开」只在订阅与隐藏链接都启用、且链接公开时渲染；受保护链接的完整 URL 只走复制。 */
 function openableSubscriptionLink(subscription: SubscriptionSummary): string | null {
   if (subscription.enabled === false) return null;
-  const link = subscription.link;
-  const slug = String(link?.slug || '');
-  if (!link || !slug) return null;
-  if (link.enabled === false) return null;
-  if (link.hasAccessToken === true) return null;
-  return `/sub/${slug}`;
+  if (subscription.hasAccessToken) return null;
+  return subscription.link?.publicPath || null;
 }
 
 function SubscriptionContentActions({

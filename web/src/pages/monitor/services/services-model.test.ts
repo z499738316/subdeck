@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { MonitorHeartbeat, MonitorItem } from '@/lib/api-types';
+import type { MonitorHeartbeat, MonitorItem } from '../monitor-types';
 import {
   certificateState,
   filterMonitors,

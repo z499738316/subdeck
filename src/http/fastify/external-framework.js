@@ -1,10 +1,12 @@
 /*
- * 外部冻结面（report/agent/i/status-page）的框架级错误出口。
+ * 外部冻结面（report/agent/i/status-page/public）的框架级错误出口。
  *
  * Fastify 在路由匹配前抛出 FST_ERR_BAD_URL / FST_ERR_MAX_PARAM_LENGTH 时不会执行
  * onRequest/onSend，也不带路由 config.external；这里按原始 URL 的严格字面前缀
  * （含 `/deck` 前缀，禁止 `/api/*` 通配）识别外部面，按旧协议原生响应返回：
- * status-page 404 HTML、/i 404 文本或 405、report 404 JSON、agent 404 文本/JSON。
+ * status-page 404 HTML、/i 404 文本或 405、report 404 JSON、agent 404 文本/JSON；
+ * 公开订阅家族（/sub、/profile、/rules、/tvbox、/booksource、/opml、/raw，含 `/deck`
+ * 前缀）一律 404 纯文本，与旧入口框架级失败一致，不落 3.0 JSON 400/414。
  */
 import { randomUUID } from 'node:crypto';
 import { AI_CORS_HEADERS } from '../../modules/ai-gateway/core.js';
@@ -116,6 +118,11 @@ export function sendExternalFrameworkError(kind, request, reply) {
     });
   }
   if (kind === 'status-page') return sendStatusPage404(request, raw);
+  if (kind === 'public') {
+    // 公开订阅家族：旧入口框架级解析失败是 404 纯文本；任何方法（含 POST/HEAD）都
+    // 不新增 405/OPTIONS，也不输出 ETag/CORS/Last-Modified。
+    return sendTextExternal(request, raw, 404, 'Not Found');
+  }
   const pathname = stripDeckPrefix(rawPathname(request.raw?.url));
   if (kind === 'report') {
     return sendJsonOld(request, raw, 404, { error: { message: '接口不存在' } });

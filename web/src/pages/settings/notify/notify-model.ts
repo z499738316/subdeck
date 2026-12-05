@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import type { JsonObject, NotificationChannel } from '@/lib/api-types';
+import type { NotificationChannelView } from '@/lib/contracts/generated';
+import type { JsonObject } from '@/lib/types';
 
 export const CHANNEL_TYPES = ['feishu', 'pushplus', 'webhook', 'ntfy', 'bark', 'gotify'] as const;
 export type ChannelType = (typeof CHANNEL_TYPES)[number];
@@ -76,7 +77,7 @@ export interface ChannelMeta {
 }
 
 export interface ChannelView {
-  raw: NotificationChannel;
+  raw: NotificationChannelView;
   id: number;
   name: string;
   type: string;
@@ -101,7 +102,7 @@ function pickString(source: Record<string, unknown>, key: string): string {
   return typeof value === 'string' ? value : '';
 }
 
-function readMeta(channel: NotificationChannel): ChannelMeta {
+function readMeta(channel: NotificationChannelView): ChannelMeta {
   const meta = asRecord(channel.meta);
   return {
     headerName: pickString(meta, 'headerName') || undefined,
@@ -117,24 +118,22 @@ function readMeta(channel: NotificationChannel): ChannelMeta {
   };
 }
 
-export function toChannelView(channel: NotificationChannel): ChannelView {
-  const configAvailable = channel.configAvailable !== false;
+export function toChannelView(channel: NotificationChannelView): ChannelView {
+  const configAvailable = channel.configAvailable === true;
   const legacy = channel.legacy === true;
   return {
     raw: channel,
     id: Number(channel.id),
     name: String(channel.name ?? ''),
     type: String(channel.type ?? ''),
-    typeLabel: channelTypeLabel(String(channel.type ?? '')),
+    typeLabel: channel.typeLabel || channelTypeLabel(String(channel.type ?? '')),
     legacy,
     enabled: channel.enabled === true,
-    sendable: !legacy && configAvailable && channel.sendable !== false,
+    sendable: channel.sendable === true,
     configAvailable,
     maskedTarget: typeof channel.maskedTarget === 'string' ? channel.maskedTarget : '',
     hasSecret: channel.hasSecret === true,
-    events: Array.isArray(channel.events)
-      ? channel.events.filter((item): item is string => typeof item === 'string')
-      : [],
+    events: [...channel.events],
     meta: readMeta(channel),
     lastTestAt: typeof channel.lastTestAt === 'string' ? channel.lastTestAt : '',
   };
@@ -168,7 +167,7 @@ export function splitTags(value: string): string[] {
     .filter(Boolean);
 }
 
-export function channelFormDefaults(channel: NotificationChannel | null): ChannelFormValues {
+export function channelFormDefaults(channel: NotificationChannelView | null): ChannelFormValues {
   const view = channel ? toChannelView(channel) : null;
   const type =
     view && isChannelType(view.type) && !view.legacy ? (view.type as ChannelType) : 'feishu';
@@ -200,18 +199,17 @@ export function channelFormDefaults(channel: NotificationChannel | null): Channe
   };
 }
 
-export function buildChannelPayload(
-  values: ChannelFormValues,
-  editingId: number | string | undefined,
-  clear: ClearFlags,
-): JsonObject {
+/**
+ * 创建/更新渠道的请求体：3.0 update strict schema 不接受 `id`（id 只在路径），
+ * 编辑草稿测试需要的 `id` 由调用方在测试 payload 上单独补，不复用为写路径字段。
+ */
+export function buildChannelPayload(values: ChannelFormValues, clear: ClearFlags): JsonObject {
   const payload: JsonObject = {
     type: values.type,
     name: values.name.trim(),
     events: values.events,
     enabled: values.enabled,
   };
-  if (editingId !== undefined) payload.id = editingId;
   const url = values.url.trim();
   if (url) payload.url = url;
   if (clear.url) payload.clearUrl = true;
@@ -260,7 +258,7 @@ export interface TestResultView {
 
 export function readTestResult(payload: unknown): TestResultView {
   const envelope = asRecord(payload);
-  const result = asRecord(envelope.result ?? payload);
+  const result = asRecord(envelope.data);
   const ok = result.ok === true;
   const message =
     typeof result.message === 'string' && result.message

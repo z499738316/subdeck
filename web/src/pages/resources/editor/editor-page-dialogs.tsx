@@ -1,6 +1,6 @@
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { DirtyGuardDialog } from '@/components/common/dirty-guard-dialog';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import type { DirtyGuard } from '@/hooks/use-dirty-guard';
 import type { EditorFieldErrors, EditorForm } from './editor-schema';
 import type { SourceSync } from './hooks/use-source-sync';
@@ -20,7 +20,7 @@ function settingsSecondaryDialogs({
 }: {
   versionsOpen: boolean;
   onVersionsOpenChange: (open: boolean) => void;
-  resource: ResourceDetail;
+  resource: ResourceView;
   onSynced: () => Promise<unknown>;
   ruleFormatOpen: boolean;
   onRuleFormatOpenChange: (open: boolean) => void;
@@ -60,7 +60,7 @@ export function EditorSettingsDialogs({
   ruleFormatOpen,
   onRuleFormatOpenChange,
 }: {
-  resource: ResourceDetail;
+  resource: ResourceView;
   form: EditorForm;
   saving: boolean;
   submitError: string | null;
@@ -109,7 +109,7 @@ export function EditorSaveDialogs({
   onOverwrite,
   guard,
 }: {
-  resource: ResourceDetail;
+  resource: ResourceView;
   conflict: SaveConflict | null;
   saving: boolean;
   onDismissConflict: () => void;
@@ -144,7 +144,7 @@ export function EditorDangerDialogs({
   deleting,
   onConfirmDelete,
 }: {
-  resource: ResourceDetail;
+  resource: ResourceView;
   duplicateOpen: boolean;
   onDuplicateOpenChange: (open: boolean) => void;
   onConfirmDuplicate: () => void;

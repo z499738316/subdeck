@@ -1,10 +1,4 @@
-import type {
-  Aggregate,
-  AggregateKind,
-  JsonObject,
-  Resource,
-  SubStoreOverview,
-} from '@/lib/api-types';
+import type { Aggregate, AggregateKind, Resource } from '@/pages/aggregates/aggregate-types';
 import {
   DialogBody,
   DialogDescription,
@@ -19,6 +13,8 @@ import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { Waypoints } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Alert, InlineNote } from './ui-bits';
+import type { SubscriptionEngineEnvelope } from '@/lib/api/aggregates';
+import type { SubscriptionSummary } from './subscription-model';
 import { AggregateKindFields } from './aggregate-kind-fields';
 import { AggregateTokenField } from './aggregate-token-field';
 import { ExpiryField } from './aggregate-expiry-field';
@@ -40,8 +36,8 @@ export interface EditorBodyProps {
   patch: Patch;
   existing?: Aggregate | null;
   resources: Resource[];
-  subscriptions: JsonObject[];
-  overview?: SubStoreOverview;
+  subscriptions: SubscriptionSummary[];
+  overview?: SubscriptionEngineEnvelope;
   errors: string[];
   resourcesState?: AggregateResourcesState;
 }

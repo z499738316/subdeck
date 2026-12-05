@@ -48,8 +48,8 @@ test('architecture 文档记录异步写入、查询端点与关闭依赖', () =
   for (const needle of [
     'vm-metrics',
     'import/prometheus',
-    '/api/hosts/<id>/metrics',
-    '/api/monitors/<id>/metrics',
+    '/api/v1/hosts/<id>/metrics',
+    '/api/v1/monitors/<id>/metrics',
     'enabled:false',
     'vm_unavailable',
     'latencyOffsetSeconds',

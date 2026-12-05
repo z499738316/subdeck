@@ -189,11 +189,11 @@ test('import 图：新组合根/路由/服务不命中旧 db/crypto/paths/门面
   assert.ok([...seen].length > 20);
 });
 
-test('旧 HTTP/前端页面零 diff；package.json 与平台迁移零 diff', () => {
+test('旧 HTTP/旧 DB/旧 infra 零 diff；package 依赖白名单不变', () => {
   const run = (args) => spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
+  // B6a 入口切换授权修改 server.js / src/app.js / web 页面 / src/platform 的 data-root 策略；
+  // 旧 HTTP 路由、旧 DB、旧 infra crypto/paths 仍冻结到 B7。
   const paths = [
-    'server.js',
-    'src/app.js',
     'src/http/routes',
     'src/http/server.js',
     'src/http/router.js',
@@ -205,21 +205,13 @@ test('旧 HTTP/前端页面零 diff；package.json 与平台迁移零 diff', () 
     'src/db',
     'src/infra/crypto.js',
     'src/infra/paths.js',
-    'web/src/pages',
   ];
   const diff = run(['diff', '--exit-code', BASE, '--', ...paths]);
   assert.equal(diff.status, 0, diff.stdout + diff.stderr);
-  const platform = run([
-    'diff',
-    '--exit-code',
-    BASE,
-    '--',
-    'src/platform',
-    'src/platform/migrations',
-  ]);
+  const platform = run(['diff', '--exit-code', BASE, '--', 'src/platform/migrations']);
   assert.equal(platform.status, 0, platform.stdout + platform.stderr);
-  const pkg = run(['diff', '--exit-code', BASE, '--', 'package.json', 'package-lock.json']);
-  assert.equal(pkg.status, 0, pkg.stdout + pkg.stderr);
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.deepEqual(Object.keys(pkg.dependencies || {}).sort(), ['@fastify/cookie', 'fastify']);
 });
 
 test('app.close 后临时目录可删除且无 secret.key 外泄', async () => {

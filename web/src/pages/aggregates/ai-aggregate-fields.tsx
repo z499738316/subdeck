@@ -6,7 +6,7 @@ import { FormField } from '@/components/common/form-field';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
-import type { Aggregate } from '@/lib/api-types';
+import type { Aggregate } from '@/pages/aggregates/aggregate-types';
 import { AggregateTokenField } from './aggregate-token-field';
 import { BudgetFields } from './budget-fields';
 import { ExpiryField } from './aggregate-expiry-field';

@@ -1,17 +1,17 @@
 import * as React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { McpAggregationView } from '@/lib/contracts/generated';
 import type {
   Aggregate,
   AggregateKind,
   JsonObject,
-  McpAggregation,
   RuleFormat,
-} from '@/lib/api-types';
+} from '@/pages/aggregates/aggregate-types';
+import { toAggregate } from '@/pages/aggregates/aggregate-types';
 import { api } from '@/lib/api';
-import { errorMessage } from '@/lib/errors';
+import { ApiError, errorMessage } from '@/lib/errors';
 import { warningText } from '@/lib/warning-text';
 import { queryKeys } from '@/lib/query-keys';
-import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
 import { toast } from '@/lib/toast';
 import { useEnumParam, useStringParam } from '@/hooks/use-url-state';
 import {
@@ -21,7 +21,6 @@ import {
   type AggregateFilter,
   type AggregateResourcesState,
 } from './aggregate-model';
-import { aggregateHasStoredToken } from './aggregate-token';
 import { isExpired, useExpiryNow } from './aggregate-expiry-model';
 import { filterAggregations, membersOf } from '@/pages/mcp/aggregations/aggregation-model';
 import { notifyAggregationCheck } from '@/pages/mcp/aggregations/check-notify';
@@ -54,7 +53,7 @@ function refreshAggregateSources(
 
 interface DerivedInput {
   items: Aggregate[];
-  mcpItems: McpAggregation[];
+  mcpItems: McpAggregationView[];
   kind: AggregateFilter;
   search: string;
   aggregates: QueryState;
@@ -83,7 +82,7 @@ function useAggregateDerived(input: DerivedInput) {
           ? mcpItems.filter((item) => item.enabled && !isExpired(item.expiresAt, now)).length
           : 0),
       protected:
-        items.filter((item) => aggregateHasStoredToken(item)).length +
+        items.filter((item) => item.hasAccessToken).length +
         (mcpReady ? mcpItems.filter((item) => Number(item.activeTokenCount) > 0).length : 0),
       // 已到期口径与「聚合总数」一致：普通聚合 + MCP，按到期时刻判断，不等后台改写开关。
       expired:
@@ -142,7 +141,11 @@ function useAiPageData(
  * 只对「上一次未到期、现在到期」的聚合触发；首帧或新数据里已到期的聚合不额外请求。
  * 展示本身按 derived expired，不回弹。
  */
-function useExpiryInvalidation(items: Aggregate[], mcpItems: McpAggregation[], now: number): void {
+function useExpiryInvalidation(
+  items: Aggregate[],
+  mcpItems: McpAggregationView[],
+  now: number,
+): void {
   const queryClient = useQueryClient();
   const signature = React.useMemo(() => {
     const entries: string[] = [];
@@ -196,26 +199,34 @@ function useAggregateQueries() {
   });
   const resources = useQuery({ queryKey: queryKeys.resources, queryFn: () => api.resources() });
   const overview = useQuery({
-    queryKey: ['substore', 'overview'],
+    queryKey: queryKeys.subscriptionsOverview,
     queryFn: () => api.substoreOverview(),
   });
   return { aggregates, mcpAggregations, subscriptions, resources, overview };
+}
+
+/** 到期时钟只关心所有聚合的到期时刻；抽出来保持主 hook 行数。 */
+function expiryKeysOf(
+  items: Aggregate[],
+  mcpItems: McpAggregationView[],
+): Array<string | null | undefined> {
+  return [...items.map((item) => item.expiresAt), ...mcpItems.map((item) => item.expiresAt)];
 }
 
 export function useAggregatesData() {
   const [kind, setKind] = useEnumParam<AggregateFilter>('kind', FILTERS, 'all');
   const [search, setSearch] = useStringParam('q');
   const { aggregates, mcpAggregations, subscriptions, resources, overview } = useAggregateQueries();
-  const items = React.useMemo(() => aggregates.data?.items || [], [aggregates.data]);
-  const mcpItems = React.useMemo(() => mcpAggregations.data?.items || [], [mcpAggregations.data]);
+  const items = React.useMemo(
+    () => (aggregates.data?.data || []).map(toAggregate),
+    [aggregates.data],
+  );
+  const mcpItems = React.useMemo(() => mcpAggregations.data?.data || [], [mcpAggregations.data]);
   // 统一到期时钟：30 秒重算 + 60 秒内到期的一次性定时器；统计与卡片共用同一 now。
-  const expiryNow = useExpiryNow([
-    ...items.map((item) => item.expiresAt),
-    ...mcpItems.map((item) => item.expiresAt),
-  ]);
+  const expiryNow = useExpiryNow(expiryKeysOf(items, mcpItems));
   useExpiryInvalidation(items, mcpItems, expiryNow);
   const formats: RuleFormat[] = React.useMemo(
-    () => aggregates.data?.formats || [],
+    () => aggregates.data?.meta.formats || [],
     [aggregates.data],
   );
   const { counts, totals, filtered, filteredMcp, resultCount, normalState, mcpState } =
@@ -257,7 +268,7 @@ export function useAggregatesData() {
     normalState,
     mcpState,
     expiryNow,
-    mcpWarning: warningText(mcpAggregations.data?.warning),
+    mcpWarning: warningText(mcpAggregations.data?.meta.warning),
     refreshAll,
   };
 }
@@ -267,7 +278,7 @@ function useAggregateEditorTargets() {
   const [editing, setEditing] = React.useState<Aggregate | null>(null);
   const [createKind, setCreateKind] = React.useState<AggregateKind | undefined>(undefined);
   const [mcpEditorOpen, setMcpEditorOpen] = React.useState(false);
-  const [mcpEditing, setMcpEditing] = React.useState<McpAggregation | null>(null);
+  const [mcpEditing, setMcpEditing] = React.useState<McpAggregationView | null>(null);
   const returnFocusRef = React.useRef<HTMLElement | null>(null);
   const openEditor = (
     aggregate: Aggregate | null,
@@ -285,7 +296,7 @@ function useAggregateEditorTargets() {
     setCreateKind(aggregate ? undefined : kind);
     setEditorOpen(true);
   };
-  const openMcpEditor = (aggregation: McpAggregation | null) => {
+  const openMcpEditor = (aggregation: McpAggregationView | null) => {
     returnFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setEditorOpen(false);
@@ -314,7 +325,7 @@ function useAggregateDialogTargets() {
   const [aiTarget, setAiTarget] = React.useState<Aggregate | null>(null);
   const [subscriptionsOpen, setSubscriptionsOpen] = React.useState(false);
   const [deleteTarget, setDeleteTarget] = React.useState<Aggregate | null>(null);
-  const [mcpDeleteTarget, setMcpDeleteTarget] = React.useState<McpAggregation | null>(null);
+  const [mcpDeleteTarget, setMcpDeleteTarget] = React.useState<McpAggregationView | null>(null);
   return {
     formatsTarget,
     setFormatsTarget,
@@ -340,16 +351,20 @@ export function useAggregateMutations(
   deleteTarget: Aggregate | null,
   setDeleteTarget: (value: Aggregate | null) => void,
 ) {
+  const queryClient = useQueryClient();
   const [deleting, setDeleting] = React.useState(false);
   const [togglingId, setTogglingId] = React.useState<number | null>(null);
   const toggle = async (aggregate: Aggregate, enabled: boolean) => {
     setTogglingId(aggregate.id);
     try {
-      await api.setAggregateEnabled(aggregate.id, enabled);
+      await api.setAggregateEnabled(aggregate.id, enabled, aggregate.revision);
       await invalidate();
       toast.success(enabled ? '聚合已发布' : '聚合停用');
     } catch (err) {
       toast.error('切换失败', errorMessage(err));
+      if (err instanceof ApiError && (err.status === 409 || err.status === 412)) {
+        await queryClient.invalidateQueries({ queryKey: queryKeys.aggregates });
+      }
     } finally {
       setTogglingId(null);
     }
@@ -358,8 +373,7 @@ export function useAggregateMutations(
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      await api.deleteAggregate(deleteTarget.id);
-      secretVault.delete(aggregateSecretKey(deleteTarget.id));
+      await api.deleteAggregate(deleteTarget.id, deleteTarget.revision);
       await invalidate();
       toast.success('聚合已删除');
       setDeleteTarget(null);
@@ -381,7 +395,7 @@ export function useMcpAggregationMutations(onDeleted: () => void) {
     outcomes: CheckOutcome[];
   } | null>(null);
   const checkMutation = useMutation({
-    mutationFn: (aggregation: McpAggregation) => api.checkMcpAggregation(aggregation.id),
+    mutationFn: (aggregation: McpAggregationView) => api.checkMcpAggregation(aggregation.id),
     onSuccess: (data, aggregation) => {
       const outcomes = notifyAggregationCheck(data, membersOf(aggregation));
       setCheckResult(outcomes.some(hasCheckFeedback) ? { name: aggregation.name, outcomes } : null);
@@ -399,7 +413,7 @@ export function useMcpAggregationMutations(onDeleted: () => void) {
     onError: (error) => toast.error('切换失败', errorMessage(error)),
   });
   const deleteMutation = useMutation({
-    mutationFn: (aggregation: McpAggregation) => api.deleteMcpAggregation(aggregation.id),
+    mutationFn: (aggregation: McpAggregationView) => api.deleteMcpAggregation(aggregation.id),
     onSuccess: (_data, aggregation) => {
       toast.success('MCP 聚合已删除', `${aggregation.name} 的成员与 Token 已全部删除`);
       void invalidate();

@@ -10,7 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import type { NotificationChannel } from '@/lib/api-types';
+import type { NotificationChannelView } from '@/lib/contracts/generated';
 import type { ChannelFormValues, ClearFlags } from './notify-model';
 import { EMPTY_CLEAR_FLAGS } from './notify-model';
 import { ChannelFields } from './channel-fields';
@@ -32,7 +32,7 @@ const CLEAR_LABELS: Record<keyof ClearFlags, string> = {
 
 interface BodyProps {
   form: UseFormReturn<ChannelFormValues>;
-  channel: NotificationChannel | null;
+  channel: NotificationChannelView | null;
   clear: ClearFlags;
   note: ChannelDialogNote;
   onRequestClear: (field: keyof ClearFlags) => void;
@@ -75,7 +75,7 @@ function ChannelDialogFooter({
   onClose,
   onTest,
 }: {
-  channel: NotificationChannel | null;
+  channel: NotificationChannelView | null;
   saving: boolean;
   testing: boolean;
   onClose: () => void;
@@ -146,7 +146,7 @@ function ChannelClearConfirm({
   );
 }
 
-function ChannelDialogHeading({ channel }: { channel: NotificationChannel | null }) {
+function ChannelDialogHeading({ channel }: { channel: NotificationChannelView | null }) {
   return (
     <DialogHeader>
       <DialogTitle>{channel ? '编辑通知渠道' : '添加通知渠道'}</DialogTitle>
@@ -173,7 +173,7 @@ function ChannelDialogForm({
   onClose,
   onSaved,
 }: {
-  channel: NotificationChannel | null;
+  channel: NotificationChannelView | null;
   existingNames: string[];
   onClose: () => void;
   onSaved: () => void;
@@ -223,7 +223,7 @@ function ChannelDialogForm({
 
 export interface ChannelDialogProps {
   open: boolean;
-  channel: NotificationChannel | null;
+  channel: NotificationChannelView | null;
   existingNames: string[];
   onClose: () => void;
   onSaved: () => void;

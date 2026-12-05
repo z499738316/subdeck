@@ -17,7 +17,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { errorMessage } from '@/lib/errors';
 import { formatDateTime, formatNumber } from '@/lib/format';
 import { useTvboxRuns } from './use-tvbox-data';
@@ -91,7 +91,7 @@ export function TvboxStartDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  resource: ResourceDetail;
+  resource: ResourceView;
   onStart: (mode: 'all' | 'selected', sample: boolean) => Promise<boolean>;
 }) {
   const [mode, setMode] = React.useState<'all' | 'selected'>('all');
@@ -248,7 +248,7 @@ export function TvboxTemplateDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  resource: ResourceDetail;
+  resource: ResourceView;
   initial?: Pick<TvboxTemplateInfo, 'epgTemplate' | 'logoTemplate'> | null;
   onSaved?: () => void;
 }) {

@@ -421,12 +421,12 @@ test('B5b-AC-08：缺 secret.key 时 Token 创建/轮换固定 503 且不写库'
   assert.equal(fs.existsSync(path.join(ctx.dir, 'secret.key')), false);
 });
 
-test('B5b-AC-08：notification seam 强制 no-op，注入 delivery 也不派发', async (t) => {
-  let delivered = 0;
+test('B5b-AC-08：notification seam 在 B6a 起适配派发，无变更事件不派发', async (t) => {
+  const delivered = [];
   const ctx = await createB5bApp({
     withAdmin: true,
-    notificationDelivery: () => {
-      delivered += 1;
+    notificationDelivery: (payload) => {
+      delivered.push(payload);
     },
   });
   t.after(() => closeB5b(ctx));
@@ -446,5 +446,8 @@ test('B5b-AC-08：notification seam 强制 no-op，注入 delivery 也不派发'
   );
   assert.equal(checked.status, 200, checked.text);
   assert.ok(['bad', 'warn'].includes(checked.json.data.result.status));
-  assert.equal(delivered, 0, 'B5b 不得派发真实通知');
+  assert.equal(delivered.length, 1, 'B6a 起 B5b 巡检失败按注入 seam 派发');
+  assert.equal(delivered[0].eventType, 'mcp_check_failed');
+  assert.match(delivered[0].title, /MCP 巡检失败/);
+  assert.equal(delivered[0].eventKey, `resource:${created.json.data.server.id}`);
 });

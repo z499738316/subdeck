@@ -1,7 +1,8 @@
 import { act, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Resource } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
 import { toast } from '@/lib/toast';
 import { useResourceActions } from './use-resource-actions';
 
@@ -37,12 +38,14 @@ vi.mock('@/lib/toast', () => ({
   toast: { success: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn(), dismissAll: vi.fn() },
 }));
 
-const resource = {
+const resource: ResourceSummary = {
   id: 101,
+  slug: 'r-101',
   name: '资源 A',
+  kind: 'raw',
   enabled: true,
   revision: 3,
-} as unknown as Resource;
+};
 
 let latest: ReturnType<typeof useResourceActions> | null = null;
 
@@ -52,10 +55,13 @@ function Harness() {
 }
 
 function renderHarness() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <MemoryRouter>
-      <Harness />
-    </MemoryRouter>,
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <Harness />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -89,9 +95,8 @@ describe('useResourceActions 启停 pending', () => {
 
     expect(mutations.update).toHaveBeenCalledTimes(1);
     expect(mutations.update).toHaveBeenCalledWith({
-      id: 101,
+      resource,
       enabled: false,
-      revision: 3,
     });
     expect(latest?.togglingId).toBe(101);
     expect(screen.getByTestId('toggling').textContent).toBe('101');

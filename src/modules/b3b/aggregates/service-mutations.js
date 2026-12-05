@@ -139,6 +139,8 @@ function setEnabled(ctx, id, enabled, expectedRevision) {
       currentRevision: Number(ctx.repository.findRowById(id)?.revision || 0),
     };
   }
+  // 启停变化后旧公开快照失效。
+  ctx.repository.clearSubscriptionContentCache(id);
   const updated = ctx.views.rowToAggregate(ctx.repository.findRowById(id));
   return {
     aggregate: ctx.views.serializeView(updated, { detail: true }),

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import type { MonitorStatus } from '@/lib/api-types';
+import type { MonitorStatus } from '../monitor-types';
 import type { MonitorSort } from './services-model';
 import { MONITOR_SORTS } from './services-model';
 

@@ -35,12 +35,14 @@ beforeEach(() => {
   vi.clearAllMocks();
   apiMocks.settings.mockResolvedValue(makeSettingsResponse());
   apiMocks.me.mockResolvedValue({
-    authenticated: true,
-    initialized: true,
-    version: '2.6.0-test',
-    username: 'admin',
-    icpNumber: '',
-    policeNumber: '',
+    data: {
+      authenticated: true,
+      initialized: true,
+      version: '2.6.0-test',
+      username: 'admin',
+      icpNumber: '',
+      policeNumber: '',
+    },
   });
 });
 

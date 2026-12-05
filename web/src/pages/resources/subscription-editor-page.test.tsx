@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   createMemoryRouter,
@@ -9,7 +9,6 @@ import {
 } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/lib/errors';
-import { copyText } from '@/lib/copy';
 import SubscriptionEditorPage from './subscription-editor-page';
 
 const apiMocks = vi.hoisted(() => ({
@@ -19,12 +18,12 @@ const apiMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
-vi.mock('@/lib/copy', () => ({ copyText: vi.fn() }));
 vi.mock('@/lib/toast', () => ({
   toast: { success: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn() },
 }));
 
 const detail = {
+  id: 'sub-home',
   name: 'sub-home',
   displayName: '家庭订阅',
   remark: '',
@@ -38,6 +37,7 @@ const detail = {
   process: [],
   enabled: true,
   hasAccessToken: false,
+  link: null,
   url: 'https://example.com/sub',
   ua: '',
   subUserinfo: '',
@@ -65,7 +65,7 @@ function renderPage(
     [
       { path: '/subscriptions', element: <ListProbe /> },
       { path: '/subscriptions/new', element: <SubscriptionEditorPage /> },
-      { path: '/subscriptions/:name', element: <SubscriptionEditorPage /> },
+      { path: '/subscriptions/:id', element: <SubscriptionEditorPage /> },
     ],
     {
       initialEntries,
@@ -86,14 +86,15 @@ function visibleNameInput() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  apiMocks.subscription.mockResolvedValue({ subscription: detail });
-  apiMocks.updateSubscription.mockResolvedValue({ subscription: detail });
-  apiMocks.createSubscription.mockResolvedValue({ subscription: { name: 'new-sub' } });
-  vi.mocked(copyText).mockResolvedValue({ ok: true });
+  apiMocks.subscription.mockResolvedValue({ data: detail });
+  apiMocks.updateSubscription.mockResolvedValue({ data: { subscription: detail } });
+  apiMocks.createSubscription.mockResolvedValue({
+    data: { subscription: { ...detail, id: 'sub-new', name: 'new-sub' } },
+  });
 });
 
 describe('代理订阅编辑独立页', () => {
-  it('按路由名称加载详情，渲染页面编辑器而不是 Sheet', async () => {
+  it('按路由 ID 加载详情，渲染页面编辑器而不是 Sheet', async () => {
     renderPage('/subscriptions/sub-home');
     expect(await screen.findByTestId('page-subscription')).toBeInTheDocument();
     expect(screen.queryByTestId('sheet-subscription')).toBeNull();
@@ -117,7 +118,7 @@ describe('代理订阅编辑独立页', () => {
 });
 
 describe('代理订阅编辑页保存', () => {
-  it('保存编辑后回到订阅列表', async () => {
+  it('保存编辑后回到订阅列表，更新不提交不可变 name', async () => {
     const user = userEvent.setup();
     const router = renderPage('/subscriptions/sub-home');
     await screen.findByTestId('page-subscription');
@@ -128,15 +129,18 @@ describe('代理订阅编辑页保存', () => {
     await waitFor(() => expect(apiMocks.updateSubscription).toHaveBeenCalledTimes(1));
     expect(apiMocks.updateSubscription.mock.calls[0][0]).toBe('sub-home');
     expect(apiMocks.updateSubscription.mock.calls[0][1]).toMatchObject({
-      name: 'sub-home',
       displayName: '新名称',
     });
+    expect(apiMocks.updateSubscription.mock.calls[0][1]).not.toHaveProperty('name');
     await waitFor(() => expect(router.state.location.pathname).toBe('/subscriptions'));
     expect(await screen.findByTestId('subscriptions-list')).toBeInTheDocument();
   });
 
-  it('创建保存后回到订阅列表，内部标识随机且名称来自用户输入', async () => {
+  it('创建保存后收敛为服务端 ID 的编辑地址，内部标识随机且名称来自用户输入', async () => {
     const user = userEvent.setup();
+    apiMocks.subscription.mockImplementation(async (id: string) => ({
+      data: { ...detail, id, displayName: '新订阅' },
+    }));
     const router = renderPage('/subscriptions/new');
     await screen.findByTestId('page-subscription');
     await user.type(visibleNameInput(), '新订阅');
@@ -148,7 +152,8 @@ describe('代理订阅编辑页保存', () => {
     expect(payload.displayName).toBe('新订阅');
     expect(String(payload.name)).toMatch(/^sub-[A-Za-z0-9_-]{12,16}$/);
     expect(payload.url).toBe('https://example.com/sub');
-    await waitFor(() => expect(router.state.location.pathname).toBe('/subscriptions'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/subscriptions/sub-new'));
+    expect(await screen.findByRole('heading', { name: '编辑代理订阅' })).toBeInTheDocument();
   });
 });
 
@@ -183,41 +188,13 @@ describe('代理订阅编辑页守卫与错误态', () => {
 
   it('订阅不存在时显示错误页并可返回列表', async () => {
     const user = userEvent.setup();
-    apiMocks.subscription.mockRejectedValue(new ApiError('订阅「missing」不存在', 404));
+    apiMocks.subscription.mockRejectedValue(
+      new ApiError({ message: '订阅「missing」不存在', status: 404, code: 'not_found' }),
+    );
     const router = renderPage('/subscriptions/missing');
     expect(await screen.findByText('代理订阅不存在')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '返回代理订阅' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/subscriptions'));
-  });
-});
-
-describe('代理订阅编辑页一次性链接保存', () => {
-  it('创建返回一次性链接后留在编辑页并收敛为编辑地址，不自动弹确认', async () => {
-    const user = userEvent.setup();
-    apiMocks.subscription.mockImplementation(async (name: string) => ({
-      subscription: { ...detail, name, displayName: 'new-sub' },
-    }));
-    apiMocks.createSubscription.mockResolvedValue({
-      subscription: { name: 'new-sub' },
-      oneTimeLink: 'https://deck.example.com/sub/new-sub?token=one-time',
-    });
-    const router = renderPage('/subscriptions/new');
-    await screen.findByTestId('page-subscription');
-    await user.type(visibleNameInput(), 'new-sub');
-    await user.click(screen.getByRole('tab', { name: '来源' }));
-    await user.type(screen.getByLabelText(/订阅地址/), 'https://example.com/sub');
-    await user.click(screen.getByTestId('action-save-subscription'));
-    expect(await screen.findByText('一次性订阅链接')).toBeInTheDocument();
-    await waitFor(() => expect(router.state.location.pathname).toBe('/subscriptions/new-sub'));
-    expect(await screen.findByRole('heading', { name: '编辑代理订阅' })).toBeInTheDocument();
-    expect(screen.queryByRole('alertdialog')).toBeNull();
-    expect(
-      screen.getByText('仅显示一次，关闭后无法再次查看，请立即复制保存。'),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByText('包含访问密钥，关闭后不再显示；请立即复制。'),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByTestId('sheet-subscription')).toBeNull();
   });
 });
 
@@ -269,61 +246,5 @@ describe('代理订阅编辑页返回', () => {
     expect(router.state.location.pathname).toBe('/subscriptions');
     // 来路被白名单拒绝后不 POP（否则会回到不可信的上一条），按无来路 REPLACE 回静态 fallback。
     expect(list).toHaveAttribute('data-navigation-type', 'REPLACE');
-  });
-});
-
-describe('代理订阅编辑页一次性链接返回守卫', () => {
-  async function saveNewWithOneTimeLink() {
-    const user = userEvent.setup();
-    apiMocks.subscription.mockImplementation(async (name: string) => ({
-      subscription: { ...detail, name, displayName: 'new-sub' },
-    }));
-    apiMocks.createSubscription.mockResolvedValue({
-      subscription: { name: 'new-sub' },
-      oneTimeLink: 'https://deck.example.com/sub/new-sub?token=one-time',
-    });
-    const router = renderPage('/subscriptions/new');
-    await screen.findByTestId('page-subscription');
-    await user.type(visibleNameInput(), 'new-sub');
-    await user.click(screen.getByRole('tab', { name: '来源' }));
-    await user.type(screen.getByLabelText(/订阅地址/), 'https://example.com/sub');
-    await user.click(screen.getByTestId('action-save-subscription'));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/subscriptions/new-sub'));
-    expect(await screen.findByText('一次性订阅链接')).toBeInTheDocument();
-    return { router, user };
-  }
-
-  it('未复制点返回：弹一次性链接警告，「留下」留在编辑页，链接仍在', async () => {
-    const { router, user } = await saveNewWithOneTimeLink();
-    await user.click(screen.getByTestId('action-back'));
-    const dialog = await screen.findByRole('alertdialog');
-    expect(dialog.textContent).toContain('一次性链接尚未复制，确定离开？');
-    expect(dialog.textContent).toContain(
-      '离开后链接会从内存清除，无法再次查看；未保存的修改也会丢失。',
-    );
-    const stay = within(dialog).getByRole('button', { name: '留下' });
-    expect(stay).toHaveFocus();
-    await user.click(stay);
-    expect(router.state.location.pathname).toBe('/subscriptions/new-sub');
-    expect(screen.getByText('一次性订阅链接')).toBeInTheDocument();
-  });
-
-  it('未复制点返回后选「离开」回列表', async () => {
-    const { router, user } = await saveNewWithOneTimeLink();
-    await user.click(screen.getByTestId('action-back'));
-    const dialog = await screen.findByRole('alertdialog');
-    await user.click(within(dialog).getByRole('button', { name: '离开' }));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/subscriptions'));
-    expect(await screen.findByTestId('subscriptions-list')).toBeInTheDocument();
-  });
-
-  it('复制后点返回：不弹确认，直接回列表', async () => {
-    const { router, user } = await saveNewWithOneTimeLink();
-    await user.click(screen.getByRole('button', { name: '复制链接' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: '已复制' })).toBeInTheDocument());
-    await user.click(screen.getByTestId('action-back'));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/subscriptions'));
-    expect(screen.queryByRole('alertdialog')).toBeNull();
-    expect(await screen.findByTestId('subscriptions-list')).toBeInTheDocument();
   });
 });

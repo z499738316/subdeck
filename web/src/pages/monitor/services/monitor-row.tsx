@@ -1,5 +1,5 @@
 import { ChevronDown, MoreHorizontal, Pause, Pencil, Play, Trash2 } from 'lucide-react';
-import type { MonitorItem } from '@/lib/api-types';
+import type { MonitorItem } from '../monitor-types';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,

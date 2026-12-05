@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AiEndpoint } from '@/lib/api-types';
+import type { AiEndpoint } from '@/lib/ai-endpoints';
 import { inheritedEndpointLabel, rowEndpointIssues, rowEndpointSummary } from './row-endpoints';
 
 function endpoint(partial: Partial<AiEndpoint>): AiEndpoint {

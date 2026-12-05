@@ -3,7 +3,8 @@
  * 元信息行、集群/模型/对外名总数。集群级派生只读 lib/ai-cluster，不复制其实现，
  * 也不写回表单或保存 payload。
  */
-import type { Resource, ResourceAi } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
+import type { ResourceAi } from '@/lib/contracts/generated';
 import {
   CLUSTER_KEY_STATUS_LABELS,
   clusterEndpointSummary,
@@ -146,7 +147,7 @@ export interface ClusterMetaLine {
 }
 
 /** 元信息单行：模型数（启用数）+ 对外名数 + 端点并集 + 更新时间；title 给全量。 */
-export function clusterMetaLine(resource: Resource): ClusterMetaLine {
+export function clusterMetaLine(resource: ResourceSummary): ClusterMetaLine {
   const stats = clusterModelStats(resource.ai);
   const count = clusterModelCountText(stats.modelCount, stats.enabledCount);
   const mappings = `${stats.mappingCount} 个对外名`;
@@ -167,7 +168,7 @@ export interface ClusterTotals {
 }
 
 /** 全量 AI 集群数/模型总数/对外名总数（含停用），用于页头 pill。 */
-export function clusterTotals(resources: readonly Resource[]): ClusterTotals {
+export function clusterTotals(resources: readonly ResourceSummary[]): ClusterTotals {
   let clusters = 0;
   let models = 0;
   let mappings = 0;
@@ -183,7 +184,7 @@ export function clusterTotals(resources: readonly Resource[]): ClusterTotals {
 
 /** AI 模型页统计卡（02-ui §5.3）：模型资源/模型行/端点/已启用；未就绪显示 —。 */
 export function aiClusterStatItems(
-  resources: readonly Resource[],
+  resources: readonly ResourceSummary[],
   state: 'ready' | 'loading' | 'error',
 ): StatItem[] {
   let clusters = 0;

@@ -1,6 +1,6 @@
 import { Badge } from '@/components/ui/badge';
 import { StatusLamp } from '@/components/common/status-lamp';
-import type { McpServer } from '@/lib/api-types';
+import type { McpServer } from '@/components/mcp/types';
 import { checkCategory } from '@/components/mcp/check-model';
 import { errorSummary, healthLamp, lastCheckLabel, serverStatus } from './server-model';
 

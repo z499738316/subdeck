@@ -4,7 +4,7 @@
  */
 import type { ReactNode } from 'react';
 import { Crosshair, HeartPulse, Tags, Waypoints } from 'lucide-react';
-import type { Aggregate, Resource } from '@/lib/api-types';
+import type { Aggregate, Resource } from '@/pages/aggregates/aggregate-types';
 import { StatStrip, type StatItem } from '@/components/common/page-toolbar';
 import { AI_MODEL_TYPES } from '@/lib/ai-models';
 import type { AggregateResourcesState } from './aggregate-model';

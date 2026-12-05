@@ -1,5 +1,11 @@
 import fs from 'node:fs';
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import {
+  e2eApiContext,
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+} from '../helpers/playwright';
 import {
   E2E_SCREENSHOT_DIR,
   cleanupFixtures,
@@ -29,7 +35,7 @@ let api: APIRequestContext;
 let fixtures: Fixtures;
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
   fixtures = await seedFixtures(api, PREFIX);
 });
@@ -43,11 +49,12 @@ test.afterAll(async () => {
   await api?.dispose();
 });
 
-const RESOURCES_ROUTE = /\/deck\/api\/resources(\?.*)?$/;
-const AGGREGATES_ROUTE = /\/deck\/api\/aggregates(\?.*)?$/;
-const MCP_AGGREGATIONS_ROUTE = /\/deck\/api\/mcp\/aggregations(\?.*)?$/;
-const MCP_SERVERS_ROUTE = /\/deck\/api\/mcp\/servers(\?.*)?$/;
-const SUBSCRIPTION_CHECKS_ROUTE = /\/deck\/api\/subscription-checks(\?.*)?$/;
+const RESOURCES_ROUTE = /\/deck\/api\/v1\/resources(\?.*)?$/;
+const AGGREGATES_ROUTE = /\/deck\/api\/v1\/aggregates(\?.*)?$/;
+const MCP_AGGREGATIONS_ROUTE = /\/deck\/api\/v1\/mcp\/aggregations(\?.*)?$/;
+const MCP_SERVERS_ROUTE = /\/deck\/api\/v1\/mcp\/servers(\?.*)?$/;
+const SUBSCRIPTION_CHECKS_ROUTE = /\/deck\/api\/v1\/subscription-checks\/overview(\?.*)?$/;
+const EMPTY_PAGINATION = { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false };
 
 async function openApp(
   page: Page,
@@ -63,11 +70,39 @@ async function openApp(
 
 async function stubEmptyLists(page: Page): Promise<void> {
   for (const [pattern, body] of [
-    [RESOURCES_ROUTE, { items: [] }],
-    [AGGREGATES_ROUTE, { items: [], formats: [] }],
-    [MCP_AGGREGATIONS_ROUTE, { items: [] }],
-    [MCP_SERVERS_ROUTE, { items: [], builtinCount: 0, serverCount: 0 }],
-    [SUBSCRIPTION_CHECKS_ROUTE, { items: [], summary: { total: 0 } }],
+    [RESOURCES_ROUTE, { data: [], pagination: EMPTY_PAGINATION }],
+    [AGGREGATES_ROUTE, { data: [], pagination: EMPTY_PAGINATION, meta: { formats: [] } }],
+    [
+      MCP_AGGREGATIONS_ROUTE,
+      {
+        data: [],
+        pagination: EMPTY_PAGINATION,
+        meta: {
+          baseUrl: '',
+          urlSource: 'relative',
+          publicUrlAvailable: false,
+          warning: null,
+          configuredInvalid: false,
+          aggregationCount: 0,
+        },
+      },
+    ],
+    [
+      MCP_SERVERS_ROUTE,
+      {
+        data: [],
+        pagination: EMPTY_PAGINATION,
+        meta: { builtin: null, builtinCount: 0, serverCount: 0 },
+      },
+    ],
+    [
+      SUBSCRIPTION_CHECKS_ROUTE,
+      {
+        data: [],
+        pagination: EMPTY_PAGINATION,
+        meta: { engineReady: true, summary: { total: 0 }, activeRun: false },
+      },
+    ],
   ] as const) {
     await page.route(pattern, async (route) => {
       if (route.request().method() !== 'GET') {

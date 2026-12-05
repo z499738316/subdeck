@@ -1073,7 +1073,7 @@ test('B4-AC-04 monitors metrics：未知 id + 非法 range 仍应 404（实体�
   assert.equal(json(res).error.code, 'not_found');
 });
 
-test('B4-AC-04 monitors metrics：VM 不可达 503 unavailable 固定文案且不泄漏上游地址', async (t) => {
+test('B4-AC-04 monitors metrics：VM 不可达 503 vm_unavailable 固定文案且不泄漏上游地址', async (t) => {
   const fetchImpl = async () => {
     throw new Error('vm connect refused');
   };
@@ -1093,8 +1093,8 @@ test('B4-AC-04 monitors metrics：VM 不可达 503 unavailable 固定文案且�
   });
 
   const res = await ctx.request('GET', `/api/v1/monitors/${monitor.id}/metrics`);
-  const body = assertApiError(res, 503, 'unavailable');
-  assert.equal(body.error.message, '服务不可用');
+  const body = assertApiError(res, 503, 'vm_unavailable');
+  assert.equal(body.error.message, '长期历史暂不可用');
   assert.deepEqual(body.error.fieldErrors, []);
   assert.equal(res.payload.includes('8428'), false);
   assert.equal(res.payload.includes('127.0.0.1'), false);

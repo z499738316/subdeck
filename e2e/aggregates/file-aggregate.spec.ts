@@ -1,14 +1,16 @@
 import {
+  e2eApiContext,
   expect,
   test,
   type APIRequestContext,
   type APIResponse,
   type Page,
-} from '@playwright/test';
+} from '../helpers/playwright';
 import {
   BASE_PATH,
   createAggregate,
   createResource,
+  deleteEntity,
   expectNoFixtureResidue,
   expectNoPageOverflow,
   gotoHash,
@@ -61,12 +63,12 @@ function trackResource(resource: ResourceFixture): ResourceFixture {
 
 async function cleanupTracked(): Promise<void> {
   for (const id of trackedAggregates.splice(0).reverse()) {
-    const response = await api.delete(`${BASE_PATH}/api/aggregates/${id}`);
-    expect([200, 204, 404], `清理文件聚合 #${id}`).toContain(response.status());
+    const response = await deleteEntity(api, `${BASE_PATH}/api/v1/aggregates/${id}`);
+    expect([200, 204, 404], `清理文件聚合 #${id}`).toContain(response.status);
   }
   for (const id of trackedResources.splice(0)) {
-    const response = await api.delete(`${BASE_PATH}/api/resources/${id}`);
-    expect([200, 204, 404], `清理文件聚合资源 #${id}`).toContain(response.status());
+    const response = await deleteEntity(api, `${BASE_PATH}/api/v1/resources/${id}`);
+    expect([200, 204, 404], `清理文件聚合资源 #${id}`).toContain(response.status);
   }
 }
 
@@ -118,9 +120,9 @@ async function createFileAggregate(
 }
 
 async function aggregateDetail(id: number): Promise<FileAggregate> {
-  const response = await api.get(`${BASE_PATH}/api/aggregates/${id}`);
+  const response = await api.get(`${BASE_PATH}/api/v1/aggregates/${id}`);
   expect(response.status(), await response.text()).toBe(200);
-  return ((await response.json()) as { aggregate: FileAggregate }).aggregate;
+  return ((await response.json()) as { data: FileAggregate }).data;
 }
 
 async function updateAggregate(
@@ -129,26 +131,32 @@ async function updateAggregate(
   config?: FileAggregate['config'],
 ): Promise<APIResponse> {
   const current = await aggregateDetail(id);
-  return api.put(`${BASE_PATH}/api/aggregates/${id}`, {
-    data: { revision: current.revision, ...patch, ...(config ? { config } : {}) },
+  return api.put(`${BASE_PATH}/api/v1/aggregates/${id}`, {
+    headers: { 'If-Match': `"rev-${current.revision}"` },
+    data: {
+      name: current.name,
+      ...patch,
+      ...(config ? { config } : { config: current.config }),
+    },
   });
 }
 
 async function setResourceEnabled(id: number, enabled: boolean): Promise<void> {
-  const current = await api.get(`${BASE_PATH}/api/resources/${id}`);
+  const current = await api.get(`${BASE_PATH}/api/v1/resources/${id}`);
   expect(current.status(), await current.text()).toBe(200);
-  const payload = (await current.json()) as { resource: { revision: number } };
-  const response = await api.put(`${BASE_PATH}/api/resources/${id}`, {
-    data: { revision: payload.resource.revision, enabled },
+  const payload = (await current.json()) as { data: { revision: number; name: string } };
+  const response = await api.put(`${BASE_PATH}/api/v1/resources/${id}`, {
+    headers: { 'If-Match': `"rev-${payload.data.revision}"` },
+    data: { name: payload.data.name, enabled },
   });
   expect(response.status(), await response.text()).toBe(200);
 }
 
 async function listFileAggregates(): Promise<FileAggregate[]> {
-  const response = await api.get(`${BASE_PATH}/api/aggregates?kind=file`);
+  const response = await api.get(`${BASE_PATH}/api/v1/aggregates?kind=file`);
   expect(response.status(), await response.text()).toBe(200);
-  const payload = (await response.json()) as { items: FileAggregate[] };
-  return payload.items.filter((item) => item.kind === 'file');
+  const payload = (await response.json()) as { data: FileAggregate[] };
+  return payload.data.filter((item) => item.kind === 'file');
 }
 
 async function getPublicText(path: string): Promise<string> {
@@ -211,25 +219,37 @@ async function createOpmlThroughUi(
   opml: ResourceFixture,
   name: string,
 ): Promise<FileAggregate> {
-  await openFileList(page);
-  await expect(page.getByTestId('filter-file')).toHaveAttribute('aria-pressed', 'true');
-  await page.getByTestId('action-new-aggregate').click();
-  const dialog = page.getByTestId('dialog-aggregate');
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText('新建文件聚合');
-  await expect(dialog.getByRole('radiogroup', { name: '聚合类型' })).toHaveCount(0);
-  await dialog.locator('#aggregate-name').fill(name);
-  const formatGroup = dialog.getByRole('radiogroup', { name: '文件格式' });
-  await expect(formatGroup.getByRole('radio', { name: /^OPML/ })).toHaveAttribute(
-    'aria-checked',
-    'true',
-  );
-  await dialog.getByRole('checkbox', { name: new RegExp(escapeRegExp(opml.name)) }).click();
-  await expect(
-    dialog.getByRole('list', { name: '已选资源顺序' }).getByRole('listitem'),
-  ).toHaveCount(1);
-  await dialog.getByRole('button', { name: '创建聚合' }).click();
-  await expect(dialog).toBeHidden();
+  // 3.0 不再回显访问密钥：从 UI 创建请求体捕获本次提交的 token（仅测试内存）。
+  let submittedToken = '';
+  const record = (request: import('@playwright/test').Request) => {
+    if (request.method() !== 'POST' || !request.url().endsWith('/api/v1/aggregates')) return;
+    const body = request.postDataJSON() as { accessToken?: string } | null;
+    if (body?.accessToken) submittedToken = body.accessToken;
+  };
+  page.on('request', record);
+  try {
+    await openFileList(page);
+    await expect(page.getByTestId('filter-file')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('action-new-aggregate').click();
+    const dialog = page.getByTestId('dialog-aggregate');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('新建文件聚合');
+    await expect(dialog.getByRole('radiogroup', { name: '聚合类型' })).toHaveCount(0);
+    await dialog.locator('#aggregate-name').fill(name);
+    const formatGroup = dialog.getByRole('radiogroup', { name: '文件格式' });
+    await expect(formatGroup.getByRole('radio', { name: /^OPML/ })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    await dialog.getByRole('checkbox', { name: new RegExp(escapeRegExp(opml.name)) }).click();
+    await expect(
+      dialog.getByRole('list', { name: '已选资源顺序' }).getByRole('listitem'),
+    ).toHaveCount(1);
+    await dialog.getByRole('button', { name: '创建聚合' }).click();
+    await expect(dialog).toBeHidden();
+  } finally {
+    page.off('request', record);
+  }
   const created = await findFileAggregate(name);
   trackedAggregates.push(created.id);
   expect(created.kind).toBe('file');
@@ -238,9 +258,9 @@ async function createOpmlThroughUi(
   expect(created.config.resourceIds).toEqual([opml.id]);
   expect(created.publicPath).toBe(`/opml/${created.slug}.xml`);
   // 2.6.0 新建聚合默认启用访问密钥（用户要求）：UI 创建后公开地址必须受 token 保护。
-  // 统一令牌格式：sk- + 48 位 base62。
-  expect(created.accessToken, '新建聚合默认带 sk- 访问密钥').toMatch(/^sk-[A-Za-z0-9]{48}$/);
-  return created;
+  // 统一令牌格式：sk- + 48 位 base62；3.0 响应不回显，token 取自提交请求体。
+  expect(submittedToken, '新建聚合默认带 sk- 访问密钥').toMatch(/^sk-[A-Za-z0-9]{48}$/);
+  return { ...created, accessToken: submittedToken };
 }
 
 async function expectFileCardBasics(
@@ -404,7 +424,7 @@ async function expectOpmlMergeAndRotation(
 }
 
 async function expectShortFileTokenRejected(opml: ResourceFixture): Promise<void> {
-  const shortToken = await api.post(`${BASE_PATH}/api/aggregates`, {
+  const shortToken = await api.post(`${BASE_PATH}/api/v1/aggregates`, {
     data: {
       name: label('短 token 文件聚合'),
       kind: 'file',
@@ -413,7 +433,7 @@ async function expectShortFileTokenRejected(opml: ResourceFixture): Promise<void
       enabled: true,
     },
   });
-  expect(shortToken.status(), await shortToken.text()).toBe(400);
+  expect(shortToken.status(), await shortToken.text()).toBe(422);
 }
 
 async function expectRawBody(path: string, expected: string): Promise<void> {
@@ -496,9 +516,9 @@ async function seedListScenario(): Promise<ListScenario> {
   });
   trackedAggregates.push(otherAggregate.id);
 
-  const filteredResponse = await api.get(`${BASE_PATH}/api/aggregates?kind=file`);
+  const filteredResponse = await api.get(`${BASE_PATH}/api/v1/aggregates?kind=file`);
   expect(filteredResponse.status(), await filteredResponse.text()).toBe(200);
-  const filteredItems = ((await filteredResponse.json()) as { items: FileAggregate[] }).items;
+  const filteredItems = ((await filteredResponse.json()) as { data: FileAggregate[] }).data;
   expect(
     filteredItems.every((item) => item.kind === 'file'),
     'kind=file 只返回文件聚合',
@@ -547,7 +567,7 @@ async function expectFileDeleteCopy(page: Page, aggregate: FileAggregate): Promi
   await expect(confirm).not.toContainText('隐藏订阅链接');
   await confirm.getByRole('button', { name: '取消', exact: true }).click();
   await expect(confirm).toBeHidden();
-  expect((await api.get(`${BASE_PATH}/api/aggregates/${aggregate.id}`)).status()).toBe(200);
+  expect((await api.get(`${BASE_PATH}/api/v1/aggregates/${aggregate.id}`)).status()).toBe(200);
 }
 
 async function expectScopedFileSelector(page: Page, scenario: ListScenario): Promise<void> {
@@ -668,7 +688,7 @@ async function expectFileCreateKeyboard(page: Page, opml: ResourceFixture): Prom
 }
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
 });
 
@@ -793,8 +813,8 @@ test('文件聚合校验：空选择被拒、格式切换清空已选、错 kind
       },
     ];
     for (const body of invalidBodies) {
-      const response = await api.post(`${BASE_PATH}/api/aggregates`, { data: body });
-      expect(response.status(), await response.text()).toBe(400);
+      const response = await api.post(`${BASE_PATH}/api/v1/aggregates`, { data: body });
+      expect(response.status(), await response.text()).toBe(422);
     }
     const names = (await listFileAggregates()).map((item) => item.name);
     expect(names).not.toContain(label('API 空选择'));
@@ -843,7 +863,7 @@ test('文件聚合编辑器：编辑态格式锁定、只列同格式资源、�
         resourceIds: [opmlA.id],
       },
     );
-    expect(change.status(), await change.text()).toBe(400);
+    expect(change.status(), await change.text()).toBe(422);
     const after = await aggregateDetail(opmlAggregate.id);
     expect(after.config.format).toBe('opml');
     expect(after.config.resourceIds).toEqual([opmlA.id]);

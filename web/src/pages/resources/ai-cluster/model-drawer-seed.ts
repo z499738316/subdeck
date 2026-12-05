@@ -3,7 +3,7 @@
  * 端点同时生成逐行单行 JSON：path 可推导时省略 type（旧冲突值收敛），无法推导时带旧 type。
  * 从 model-drawer-draft.ts 拆出；对外仍经该模块再导出。
  */
-import type { AiEndpoint } from '@/lib/api-types';
+import type { AiEndpoint } from '@/lib/ai-endpoints';
 import {
   defaultEndpointValuesForType,
   normalizeEndpointValue,

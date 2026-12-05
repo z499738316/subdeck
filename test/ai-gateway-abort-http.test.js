@@ -7,6 +7,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { generateSecretKey } from '../src/platform/crypto.js';
 
 /*
  * 真实 HTTP 链路的 499 排障上下文回归：
@@ -32,6 +33,8 @@ const IP_CANARY = '203.0.113.77';
 const FIRST_FRAME_DELAY_MS = 1500;
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-abort-http-'));
+// 3.0 空库不生成 secret.key；AI 资源写 API Key 需要配对 key（见 schema-3.0 §9）。
+generateSecretKey(path.join(dataDir, 'secret.key'));
 
 let mock = null;
 let mockPort = 0;
@@ -88,7 +91,7 @@ async function waitForServer(timeoutMs = 30_000) {
       throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
     }
     try {
-      const response = await fetch(`${base}/api/auth/me`);
+      const response = await fetch(`${base}/api/v1/auth/me`);
       if (response.ok) return;
     } catch {
       /* 服务尚未就绪 */
@@ -109,10 +112,10 @@ async function waitFor(predicate, timeoutMs = 5000) {
 async function findAccessRow(pathname, predicate = () => true, attempts = 40) {
   for (let index = 0; index < attempts; index += 1) {
     const listed = await api(
-      `/api/logs/access?kind=ai&range=24h&pageSize=100&q=${encodeURIComponent(RUN)}`,
+      `/api/v1/logs/access?kind=ai&range=24h&pageSize=100&q=${encodeURIComponent(RUN)}`,
     );
     assert.equal(listed.response.status, 200, listed.text);
-    const row = (listed.json?.items || []).find(
+    const row = (listed.json?.data || []).find(
       (entry) => entry.path === pathname && predicate(entry),
     );
     if (row) return row;
@@ -195,7 +198,7 @@ async function startTestServer() {
 }
 
 async function setupAdmin() {
-  const setup = await api('/api/auth/setup', {
+  const setup = await api('/api/v1/auth/setup', {
     method: 'POST',
     body: { username: 'aborttest', password: `${RUN}-admin-password` },
   });
@@ -208,7 +211,7 @@ async function setupAdmin() {
 }
 
 async function setupAggregate() {
-  const resource = await api('/api/resources', {
+  const resource = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: `Abort HTTP Mock ${RUN}`,
@@ -234,11 +237,11 @@ async function setupAggregate() {
     },
   });
   assert.equal(resource.response.status, 201, resource.text);
-  const keys = await api(`/api/resources/${resource.json.resource.id}/ai-upstream-keys`);
+  const keys = await api(`/api/v1/resources/${resource.json.data.resource.id}/ai-upstream-keys`);
   assert.equal(keys.response.status, 200, keys.text);
-  upstreamKeyId = keys.json.items[0].id;
-  upstreamKeyName = keys.json.items[0].name;
-  const aggregate = await api('/api/aggregates', {
+  upstreamKeyId = keys.json.data.items[0].id;
+  upstreamKeyName = keys.json.data.items[0].name;
+  const aggregate = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: `Abort HTTP ${RUN}`,
@@ -246,7 +249,7 @@ async function setupAggregate() {
       kind: 'ai',
       enabled: true,
       accessToken: ACCESS_TOKEN,
-      config: { modelIds: [resource.json.resource.id], strategy: 'first', failover: false },
+      config: { modelIds: [resource.json.data.resource.id], strategy: 'first', failover: false },
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);

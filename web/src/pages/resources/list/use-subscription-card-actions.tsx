@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import type { JsonObject } from '@/lib/api-types';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
@@ -42,8 +41,9 @@ function toggleSubscription(
   enabled: boolean,
 ): void {
   setBusy('toggle');
+  // 3.0 订阅路由身份是不可变 ID（sub_...）；name 只用于展示/搜索。
   void api
-    .setSubscriptionEnabled(item.name, enabled)
+    .setSubscriptionEnabled(item.id, enabled)
     .then(async () => {
       await invalidate();
       toast.success(enabled ? '订阅启用' : '订阅停用');
@@ -60,14 +60,15 @@ function runSubscriptionCheck(
   const title = item.displayName || item.name;
   setBusy('check');
   void api
-    .runSubscriptionCheck(item.name)
+    .runSubscriptionCheck(item.id)
     .then(async (result) => {
-      const outcome =
-        result.check && typeof result.check === 'object' ? (result.check as JsonObject) : {};
+      const run = result.data;
       await invalidate();
-      if (result.ok) return toast.success('体检完成', `${title}：正常`);
-      const detail = `${String(outcome.status || '未知')} ${String(result.notice || '')}`.trim();
-      toast.error('体检失败', `${title}：${detail}`);
+      if (run.status === 'failed') {
+        toast.error('体检失败', `${title}：${run.error?.message ?? '未知错误'}`);
+        return;
+      }
+      toast.success('体检已启动', `${title}：${run.progress.percent}%`);
     })
     .catch((err: unknown) => toast.error('体检失败', errorMessage(err)))
     .finally(() => setBusy(null));
@@ -81,7 +82,7 @@ function deleteSubscription(
 ): void {
   setBusy('delete');
   void api
-    .deleteSubscription(item.name)
+    .deleteSubscription(item.id)
     .then(async () => {
       await invalidate();
       toast.success('订阅已删除');
@@ -115,7 +116,7 @@ export function useSubscriptionCardActions(item: SubscriptionCheckView): Subscri
     deleting: busy === 'delete',
     toggle: (enabled) => toggleSubscription(item, invalidate, setBusy, enabled),
     check: () => runSubscriptionCheck(item, invalidate, setBusy),
-    requestEdit: () => navigate(`/subscriptions/${encodeURIComponent(item.name)}`),
+    requestEdit: () => navigate(`/subscriptions/${encodeURIComponent(item.id)}`),
     requestDelete: () => setDeleteOpen(true),
     dialogs,
   };

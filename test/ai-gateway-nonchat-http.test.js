@@ -8,11 +8,14 @@ import { spawn } from 'node:child_process';
 import { Database } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { generateSecretKey } from '../src/platform/crypto.js';
 
 import { sendJson, startFakeServer } from './helpers/fake-http-server.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-nonchat-http-'));
+// 3.0 空库不生成 secret.key；AI 资源写 API Key 需要配对 key（见 schema-3.0 §9）。
+generateSecretKey(path.join(dataDir, 'secret.key'));
 const TOKEN = 'nonchat-http-access-token';
 const UPSTREAM_KEY = 'nonchat-http-upstream-key-5c1f';
 const AUDIO_MARKER = 'AUDIO_SECRET_BYTES_MARKER_2f8d';
@@ -21,10 +24,7 @@ const TRANSCRIPT_MARKER = 'ASR_SECRET_TRANSCRIPT_9f3a';
 const SPEAKER_MARKER = 'SPEAKER_SECRET_ID_77bd';
 const BOUNDARY = '----subdeck-e2e-asr-boundary-42';
 
-const VIDEO_BYTES = Buffer.concat([
-  Buffer.from(VIDEO_MARKER),
-  Buffer.alloc(2048, 0x5a),
-]);
+const VIDEO_BYTES = Buffer.concat([Buffer.from(VIDEO_MARKER), Buffer.alloc(2048, 0x5a)]);
 const AUDIO_BYTES = Buffer.alloc(512, 0x33);
 
 function buildWav(seconds, sampleRate = 8000) {
@@ -52,10 +52,10 @@ function buildWav(seconds, sampleRate = 8000) {
 function buildMultipartAudio(wav, model = 'asr-model') {
   return Buffer.concat([
     Buffer.from(
-      `--${BOUNDARY}\r\nContent-Disposition: form-data; name="model"\r\n\r\n${model}\r\n`
+      `--${BOUNDARY}\r\nContent-Disposition: form-data; name="model"\r\n\r\n${model}\r\n`,
     ),
     Buffer.from(
-      `--${BOUNDARY}\r\nContent-Disposition: form-data; name="file"; filename="sample.wav"\r\nContent-Type: audio/wav\r\n\r\n`
+      `--${BOUNDARY}\r\nContent-Disposition: form-data; name="file"; filename="sample.wav"\r\nContent-Type: audio/wav\r\n\r\n`,
     ),
     wav,
     Buffer.from(`\r\n--${BOUNDARY}--\r\n`),
@@ -67,14 +67,14 @@ function buildMultipartWithModels(models, wav) {
   for (const model of models) {
     parts.push(
       Buffer.from(
-        `--${BOUNDARY}\r\nContent-Disposition: form-data; name="model"\r\n\r\n${model}\r\n`
-      )
+        `--${BOUNDARY}\r\nContent-Disposition: form-data; name="model"\r\n\r\n${model}\r\n`,
+      ),
     );
   }
   parts.push(
     Buffer.from(
-      `--${BOUNDARY}\r\nContent-Disposition: form-data; name="file"; filename="sample.wav"\r\nContent-Type: audio/wav\r\n\r\n`
-    )
+      `--${BOUNDARY}\r\nContent-Disposition: form-data; name="file"; filename="sample.wav"\r\nContent-Type: audio/wav\r\n\r\n`,
+    ),
   );
   parts.push(wav);
   parts.push(Buffer.from(`\r\n--${BOUNDARY}--\r\n`));
@@ -126,9 +126,9 @@ function openSlowAsr(rawBody, splitAt, slug = 'nonchat-speech') {
           resolve({
             status: res.statusCode,
             text: Buffer.concat(chunks).toString('utf8'),
-          })
+          }),
         );
-      }
+      },
     );
     req.setTimeout(10_000, () => req.destroy(new Error('slow ASR request timeout')));
     req.on('error', reject);
@@ -144,7 +144,7 @@ function openSlowAsr(rawBody, splitAt, slug = 'nonchat-speech') {
       Promise.race([
         response,
         new Promise((_, reject) =>
-          setTimeout(() => reject(new Error('等待响应超时')), timeoutMs).unref()
+          setTimeout(() => reject(new Error('等待响应超时')), timeoutMs).unref(),
         ),
       ]),
     abort: () => {
@@ -182,7 +182,7 @@ async function waitForServer(timeoutMs = 30_000) {
       throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
     }
     try {
-      const response = await fetch(`${base}/api/auth/me`);
+      const response = await fetch(`${base}/api/v1/auth/me`);
       if (response.ok) return;
     } catch {
       /* 尚未就绪 */
@@ -211,7 +211,11 @@ async function api(pathname, { method = 'GET', body } = {}) {
   return { response, text, json };
 }
 
-async function gateway(slug, pathname, { method = 'POST', headers = {}, body, rawBody, contentType } = {}) {
+async function gateway(
+  slug,
+  pathname,
+  { method = 'POST', headers = {}, body, rawBody, contentType } = {},
+) {
   const finalHeaders = { ...headers };
   if (body !== undefined) finalHeaders['content-type'] = 'application/json';
   if (contentType) finalHeaders['content-type'] = contentType;
@@ -411,7 +415,7 @@ async function startNonChatHttpServer() {
   });
   await waitForServer();
 
-  const setup = await api('/api/auth/setup', {
+  const setup = await api('/api/v1/auth/setup', {
     method: 'POST',
     body: { username: 'nonchattest', password: 'non-chat-http-password-123' },
   });
@@ -424,7 +428,7 @@ async function startNonChatHttpServer() {
 }
 
 async function createResource(key, modelType, model, endpoints, extraAi = {}) {
-  const created = await api('/api/resources', {
+  const created = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: `非对话 ${key}`,
@@ -445,8 +449,8 @@ async function createResource(key, modelType, model, endpoints, extraAi = {}) {
     },
   });
   assert.equal(created.response.status, 201, created.text);
-  ids[key] = created.json.resource.id;
-  return created.json.resource;
+  ids[key] = created.json.data.resource.id;
+  return created.json.data.resource;
 }
 
 /* 行/资源级 typeConfig 已冻结：新保存不再写资源级 TTS 配置；这里直接写旧列模拟升级前 TTS 资源。 */
@@ -504,7 +508,7 @@ async function createNonChatResources() {
 
 async function createNonChatVolcResource() {
   // 火山 v1 组合 Key：对外契约是 appid|access_token，公开错误体只能出现脱敏后的内容。
-  const volcTts = await api('/api/resources', {
+  const volcTts = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: '非对话 volc 脱敏',
@@ -524,7 +528,7 @@ async function createNonChatVolcResource() {
     },
   });
   assert.equal(volcTts.response.status, 201, volcTts.text);
-  ids.volcTts = volcTts.json.resource.id;
+  ids.volcTts = volcTts.json.data.resource.id;
   setLegacyTypeConfig('volcTts', {
     provider: 'volcengine-v1',
     defaultVoice: 'zh_male_custom_bigtts',
@@ -535,8 +539,8 @@ async function createNonChatVolcResource() {
 }
 
 async function createNonChatAggregates() {
-  const createAggregate = async (slug, modelIds, { enabled = true, scene = 'chat' } = {}) => {
-    const created = await api('/api/aggregates', {
+  const createAggregate = async (slug, modelIds, { enabled = true } = {}) => {
+    const created = await api('/api/v1/aggregates', {
       method: 'POST',
       body: {
         name: slug,
@@ -544,11 +548,11 @@ async function createNonChatAggregates() {
         kind: 'ai',
         enabled,
         accessToken: TOKEN,
-        config: { modelIds, strategy: 'first', failover: false, scene },
+        config: { modelIds, strategy: 'first', failover: false },
       },
     });
     assert.equal(created.response.status, 201, created.text);
-    return created.json.aggregate;
+    return created.json.data.aggregate;
   };
 
   await createAggregate('nonchat-embedding', [ids.embedding], { scene: 'embedding' });
@@ -567,7 +571,7 @@ async function createNonChatAggregates() {
   ids.azureAgg = azureAgg.id;
   ids.azureSlowAgg = azureSlowAgg.id;
   for (const agg of [azureAgg, azureSlowAgg]) {
-    const saved = await api(`/api/aggregates/${agg.id}/ai-budget`, {
+    const saved = await api(`/api/v1/aggregates/${agg.id}/ai-budget`, {
       method: 'PUT',
       body: { budget: { enabled: true, dailyTokens: 1 } },
     });
@@ -580,7 +584,7 @@ async function createNonChatAggregates() {
   const budget = await createAggregate('nonchat-budget', [ids.embedding], {
     scene: 'embedding',
   });
-  const saved = await api(`/api/aggregates/${budget.id}/ai-budget`, {
+  const saved = await api(`/api/v1/aggregates/${budget.id}/ai-budget`, {
     method: 'PUT',
     body: { budget: { enabled: true, dailyTokens: 1 } },
   });
@@ -690,9 +694,9 @@ test('azure TTS：完整音频成功后计费一次，客户端断开 0 计费�
   assert.equal(ok.response.headers.get('cache-control'), 'no-store');
   assert.deepEqual(ok.buffer, AUDIO_BYTES);
 
-  const usage = await api('/api/ai/usage?scope=aggregate&period=day');
+  const usage = await api('/api/v1/ai/usage?scope=aggregate&period=day');
   assert.equal(usage.response.status, 200, usage.text);
-  const billing = usage.json.items.find((item) => item.scopeId === ids.azureAgg);
+  const billing = usage.json.data.find((item) => item.scopeId === ids.azureAgg);
   assert.ok(billing, 'azure 聚合应出现在用量报表');
   assert.equal(billing.characters, 2);
   assert.equal(billing.requests, 1);
@@ -715,7 +719,7 @@ test('azure TTS：完整音频成功后计费一次，客户端断开 0 计费�
       (res) => {
         res.resume();
         res.on('end', resolve);
-      }
+      },
     );
     req.on('error', () => resolve());
     req.end(JSON.stringify({ model: 'azure-slow', input: '你好', voice: 'alloy' }));
@@ -724,11 +728,11 @@ test('azure TTS：完整音频成功后计费一次，客户端断开 0 计费�
   await Promise.race([
     closed,
     new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('客户端断开后上游连接未取消')), 3000)
+      setTimeout(() => reject(new Error('客户端断开后上游连接未取消')), 3000),
     ),
   ]);
-  const after = await api('/api/ai/usage?scope=aggregate&period=day');
-  const slowBilling = after.json.items.find((item) => item.scopeId === ids.azureSlowAgg);
+  const after = await api('/api/v1/ai/usage?scope=aggregate&period=day');
+  const slowBilling = after.json.data.find((item) => item.scopeId === ids.azureSlowAgg);
   assert.ok(slowBilling, '慢 azure 聚合应出现在用量报表');
   assert.equal(slowBilling.characters, 0);
   assert.equal(slowBilling.requests, 0);
@@ -785,7 +789,10 @@ test('ASR：first 策略把客户端 model 改写为选中上游模型，重复 
 test('ASR：HTTP 层头块歧义不能绕过 model 改写，省略 model 时由网关注入', async () => {
   const wav = buildWav(1);
   const filePart = {
-    headers: ['Content-Disposition: form-data; name="file"; filename="sample.wav"', 'Content-Type: audio/wav'],
+    headers: [
+      'Content-Disposition: form-data; name="file"; filename="sample.wav"',
+      'Content-Type: audio/wav',
+    ],
     body: wav,
   };
 
@@ -855,12 +862,7 @@ function buildAsrBadContentTypeCases(rawWith) {
       rawWith(BOUNDARY),
       400,
     ],
-    [
-      '媒体类型前缀',
-      `multipart/form-datax; boundary=${BOUNDARY}`,
-      rawWith(BOUNDARY),
-      415,
-    ],
+    ['媒体类型前缀', `multipart/form-datax; boundary=${BOUNDARY}`, rawWith(BOUNDARY), 415],
     [
       'body boundary 不一致',
       `multipart/form-data; boundary=${BOUNDARY}`,
@@ -914,7 +916,7 @@ async function runAsrCanonicalContentTypeCase(rawWith) {
   assert.equal(
     upstream.headers['content-type'],
     `multipart/form-data; boundary=${BOUNDARY}`,
-    '上游必须收到重建后的 canonical Content-Type'
+    '上游必须收到重建后的 canonical Content-Type',
   );
   assert.equal(upstreamModelValue(upstream.rawBody), 'asr-model');
   assert.ok(!upstream.rawBody.includes(Buffer.from('asr-public')));
@@ -927,10 +929,10 @@ test('ASR：Content-Type 歧义 400/415，body 与 boundary 不匹配 400，合�
     Buffer.concat([
       Buffer.from(preamble),
       Buffer.from(
-        `--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\nasr-public\r\n`
+        `--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\nasr-public\r\n`,
       ),
       Buffer.from(
-        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="sample.wav"\r\nContent-Type: audio/wav\r\n\r\n`
+        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="sample.wav"\r\nContent-Type: audio/wav\r\n\r\n`,
       ),
       wav,
       Buffer.from(close ? `\r\n--${boundary}--\r\n` : '\r\n'),
@@ -1030,7 +1032,7 @@ test('ASR：非 multipart 415、超限 413，均不触达上游', async () => {
       (res) => {
         res.resume();
         res.on('end', () => resolve(res.statusCode));
-      }
+      },
     );
     req.on('error', reject);
     req.end();
@@ -1051,7 +1053,7 @@ test('视频：创建/查询/下载全链路，URL 改写为签名 ID 且 GET on
   for (const key of ['url', 'content_url', 'video_url']) {
     assert.equal(
       created.json[key],
-      `/cc/nonchat-video/v1/videos/${encodeURIComponent(videoToken)}/content`
+      `/cc/nonchat-video/v1/videos/${encodeURIComponent(videoToken)}/content`,
     );
   }
 
@@ -1063,7 +1065,7 @@ test('视频：创建/查询/下载全链路，URL 改写为签名 ID 且 GET on
   assert.equal(query.json.id, videoToken);
   assert.equal(
     query.json.url,
-    `/cc/nonchat-video/v1/videos/${encodeURIComponent(videoToken)}/content`
+    `/cc/nonchat-video/v1/videos/${encodeURIComponent(videoToken)}/content`,
   );
 
   const content = await gateway(
@@ -1072,7 +1074,7 @@ test('视频：创建/查询/下载全链路，URL 改写为签名 ID 且 GET on
     {
       method: 'GET',
       headers: auth,
-    }
+    },
   );
   assert.equal(content.response.status, 200, content.text);
   assert.equal(content.response.headers.get('content-type'), 'video/mp4');
@@ -1085,7 +1087,7 @@ test('视频：创建/查询/下载全链路，URL 改写为签名 ID 且 GET on
       'POST /v1/videos',
       'GET /v1/videos/upstream-video-e2e',
       'GET /v1/videos/upstream-video-e2e/content',
-    ]
+    ],
   );
 });
 
@@ -1093,14 +1095,14 @@ test('视频：HEAD/篡改 ID/未知路径/方法错误的状态与 Allow 头', 
   const baseline = mock.requests.length;
   const head = await fetch(
     `${base}/cc/nonchat-video/v1/videos/${encodeURIComponent(videoToken)}/content`,
-    { method: 'HEAD', headers: auth }
+    { method: 'HEAD', headers: auth },
   );
   assert.equal(head.status, 405);
   assert.equal(head.headers.get('allow'), 'GET, OPTIONS');
 
   const postQuery = await fetch(
     `${base}/cc/nonchat-video/v1/videos/${encodeURIComponent(videoToken)}`,
-    { method: 'POST', headers: auth }
+    { method: 'POST', headers: auth },
   );
   assert.equal(postQuery.status, 405);
   assert.equal(postQuery.headers.get('allow'), 'GET, OPTIONS');
@@ -1249,7 +1251,7 @@ test('AC-10/H-1：公开 TTS 入口不泄露组合 Key 的 token 与 appid', asy
 });
 
 test('隐私：日志与数据库不落上游 Key、音频/视频字节、转写与声纹', async () => {
-  const logs = await api('/api/logs/access?kind=ai&range=24h&pageSize=100');
+  const logs = await api('/api/v1/logs/access?kind=ai&range=24h&pageSize=100');
   assert.equal(logs.response.status, 200, logs.text);
   const serialized = logs.text;
   for (const secret of [

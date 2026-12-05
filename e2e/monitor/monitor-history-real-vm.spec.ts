@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext } from '@playwright/test';
+import { e2eApiContext, expect, test, type APIRequestContext } from '../helpers/playwright';
 import { gotoHash, loginApi, uniqueSuffix } from '../helpers/e2e-helpers';
 
 /*
@@ -39,13 +39,15 @@ function reportPayload() {
 }
 
 async function createHostAndReport(api: APIRequestContext): Promise<number> {
-  const created = await api.post('/deck/api/hosts', {
+  const created = await api.post('/deck/api/v1/hosts', {
     data: { name: HOST_NAME, group: 't2-real-vm' },
   });
   expect(created.status(), await created.text()).toBe(201);
-  const hostId: number = (await created.json()).host.id;
-  const tokenResponse = await api.post(`/deck/api/hosts/${hostId}/token`);
-  const { token } = await tokenResponse.json();
+  const hostId: number = (await created.json()).data.id;
+  const tokenResponse = await api.post(`/deck/api/v1/hosts/${hostId}/secrets/token/reveal`, {
+    data: {},
+  });
+  const { token } = (await tokenResponse.json()).data;
   const reported = await api.post('/deck/api/host/report', {
     headers: { authorization: `Bearer ${token}` },
     data: reportPayload(),
@@ -59,10 +61,10 @@ async function waitMetricsVisible(api: APIRequestContext, hostId: number) {
   await expect
     .poll(
       async () => {
-        const response = await api.get(`/deck/api/hosts/${hostId}/metrics?range=1h`);
+        const response = await api.get(`/deck/api/v1/hosts/${hostId}/metrics?range=1h`);
         if (response.status() !== 200) return 0;
         const body = await response.json();
-        return Array.isArray(body.series) ? body.series.length : 0;
+        return Array.isArray(body.data?.series) ? body.data.series.length : 0;
       },
       { timeout: 45_000, intervals: [500, 1000, 2000] },
     )
@@ -76,7 +78,7 @@ test.describe('真实 VictoriaMetrics 历史对话框', () => {
   let hostId = 0;
 
   test.beforeAll(async ({ playwright, baseURL }) => {
-    api = await playwright.request.newContext({ baseURL });
+    api = await e2eApiContext(playwright, baseURL);
     await loginApi(api);
     hostId = await createHostAndReport(api);
     await waitMetricsVisible(api, hostId);
@@ -84,7 +86,7 @@ test.describe('真实 VictoriaMetrics 历史对话框', () => {
 
   test.afterAll(async () => {
     if (hostId) {
-      await api.delete(`/deck/api/hosts/${hostId}`, { data: { confirmName: HOST_NAME } });
+      await api.delete(`/deck/api/v1/hosts/${hostId}?confirmName=${encodeURIComponent(HOST_NAME)}`);
     }
     await api.dispose();
   });

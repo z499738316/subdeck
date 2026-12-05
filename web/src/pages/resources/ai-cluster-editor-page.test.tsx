@@ -11,7 +11,9 @@ import {
   type InitialEntry,
 } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AiEndpoint, ResourceDetail } from '@/lib/api-types';
+import type { AiEndpoint } from '@/lib/ai-endpoints';
+import type { AiPricing } from '@/lib/ai-models';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { ApiError } from '@/lib/errors';
 import type { ResourceEditorPageProps } from './types';
 
@@ -72,9 +74,11 @@ const embeddingEndpoint: AiEndpoint = {
   method: 'POST',
 };
 
+type FixtureModel = NonNullable<NonNullable<ResourceView['ai']>['models']>[number];
+
 interface FixtureOptions {
   /** null = 不写 ai.models（旧单模型资源）；缺省 = 两行 chat+embedding。 */
-  models?: unknown[] | null;
+  models?: FixtureModel[] | null;
   model?: string;
   endpoints?: AiEndpoint[];
   name?: string;
@@ -83,7 +87,7 @@ interface FixtureOptions {
   pricingConfigured?: boolean;
 }
 
-function defaultModels(): unknown[] {
+function defaultModels(): FixtureModel[] {
   return [
     {
       model: 'gpt-4o',
@@ -102,12 +106,12 @@ function defaultModels(): unknown[] {
   ];
 }
 
-function configuredPricing(input = '1') {
+function configuredPricing(input = 1): Partial<AiPricing> {
   return {
     mode: 'usage',
     expression: '',
     input,
-    output: '2',
+    output: 2,
     cacheWrite: 0,
     cacheRead: 0,
     request: 0,
@@ -119,9 +123,9 @@ function configuredPricing(input = '1') {
   };
 }
 
-function fixtureAi(options: FixtureOptions = {}): NonNullable<ResourceDetail['ai']> {
+function fixtureAi(options: FixtureOptions = {}): NonNullable<ResourceView['ai']> {
   const models = options.models === null ? undefined : (options.models ?? defaultModels());
-  const ai: Record<string, unknown> = {
+  const ai: NonNullable<ResourceView['ai']> = {
     protocol: 'anthropic',
     endpoints: options.endpoints ?? [chatEndpoint],
     baseUrl: 'https://api.example.com/v1',
@@ -131,7 +135,6 @@ function fixtureAi(options: FixtureOptions = {}): NonNullable<ResourceDetail['ai
     typeConfig: {},
     limits: {},
     auth: options.auth ?? 'auto',
-    allowPrivate: false,
     thinkingPolicy: 'auto',
     hasKey: options.hasKey ?? true,
     budget: {
@@ -143,13 +146,13 @@ function fixtureAi(options: FixtureOptions = {}): NonNullable<ResourceDetail['ai
       softPercent: 80,
       hardAction: 'reject',
     },
-    pricing: configuredPricing('9'),
+    pricing: configuredPricing(9),
   };
   if (models) ai.models = models;
-  return ai as unknown as NonNullable<ResourceDetail['ai']>;
+  return ai;
 }
 
-function fixture(options: FixtureOptions = {}): ResourceDetail {
+function fixture(options: FixtureOptions = {}): ResourceView {
   return {
     id: 2,
     slug: 'demo-cluster',
@@ -173,10 +176,11 @@ function fixture(options: FixtureOptions = {}): ResourceDetail {
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
     stats: {},
-  } as unknown as ResourceDetail;
+    content: '',
+  };
 }
 
-function pricingFixture(): ResourceDetail {
+function pricingFixture(): ResourceView {
   return fixture({
     models: [
       {
@@ -185,14 +189,14 @@ function pricingFixture(): ResourceDetail {
         enabled: true,
         type: 'chat',
         endpoints: [chatEndpoint],
-        pricing: configuredPricing('1'),
+        pricing: configuredPricing(1),
       },
       defaultModels()[1],
     ],
   });
 }
 
-function legacyFixture(): ResourceDetail {
+function legacyFixture(): ResourceView {
   return fixture({
     models: null,
     model: 'legacy-chat',
@@ -252,7 +256,7 @@ function CopyProbe() {
 }
 
 async function renderPage(
-  resource: ResourceDetail = fixture(),
+  resource: ResourceView = fixture(),
   initialEntry: InitialEntry | InitialEntry[] = '/',
   initialIndex?: number,
 ): Promise<ReturnType<typeof createMemoryRouter>> {
@@ -367,15 +371,17 @@ function savedAiPayload(): Record<string, unknown> {
 
 function mockSuccessfulTestResult(): void {
   apiMocks.testAiResource.mockResolvedValue({
-    result: {
-      ok: true,
-      model: 'gpt-4o',
-      latencyMs: 12,
-      status: 200,
-      protocol: 'anthropic',
-      results: [{ type: 'anthropic', status: 200, latencyMs: 10 }],
+    data: {
+      result: {
+        ok: true,
+        model: 'gpt-4o',
+        latencyMs: 12,
+        status: 200,
+        protocol: 'anthropic',
+        results: [{ type: 'anthropic', status: 200, latencyMs: 10 }],
+      },
+      warnings: [],
     },
-    warnings: [],
   });
 }
 
@@ -388,27 +394,35 @@ beforeEach(() => {
   toastMocks.error.mockReset();
   toastMocks.warn.mockReset();
   apiMocks.resourceUpstreamKeys.mockResolvedValue({
-    max: 10,
-    count: 2,
-    enabledCount: 2,
-    items: [
-      { id: 10, name: '密钥 1', mask: '****', enabled: true, sort: 0 },
-      { id: 11, name: '备用', mask: '******', enabled: true, sort: 1 },
-    ],
+    data: {
+      max: 10,
+      count: 2,
+      enabledCount: 2,
+      items: [
+        { id: 10, name: '密钥 1', keyPrefix: '****', enabled: true, sort: 0 },
+        { id: 11, name: '备用', keyPrefix: '******', enabled: true, sort: 1 },
+      ],
+    },
   });
   apiMocks.fetchAiModels.mockResolvedValue({
-    ok: true,
-    baseUrl: 'https://api.example.com',
-    models: [{ id: 'new-model' }],
-    count: 1,
+    data: {
+      ok: true,
+      baseUrl: 'https://api.example.com',
+      models: [{ id: 'new-model' }],
+      count: 1,
+      truncated: false,
+      emptyMessage: '',
+    },
   });
   apiMocks.addResourceUpstreamKey.mockResolvedValue({ keys: [] });
   apiMocks.updateResourceUpstreamKey.mockResolvedValue({ keys: [] });
   apiMocks.deleteResourceUpstreamKey.mockResolvedValue({ deleted: true });
   apiMocks.reorderResourceUpstreamKeys.mockResolvedValue({ keys: [] });
-  apiMocks.updateResource.mockResolvedValue({ resource: fixture(), warnings: [] });
-  apiMocks.deleteResource.mockResolvedValue({ ok: true });
-  apiMocks.duplicateResource.mockResolvedValue({ resource: { ...fixture(), id: 99 } });
+  apiMocks.updateResource.mockResolvedValue({ data: { resource: fixture(), warnings: [] } });
+  apiMocks.deleteResource.mockResolvedValue(undefined);
+  apiMocks.duplicateResource.mockResolvedValue({
+    data: { resource: { ...fixture(), id: 99 }, warnings: [] },
+  });
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -500,7 +514,7 @@ describe('集群删除/副本导航不被残留守卫拦截（R2）', () => {
     await user.click(within(dialog).getByRole('checkbox'));
     await user.click(within(dialog).getByRole('button', { name: '删除 AI 模型' }));
     await waitFor(() => Boolean(query('list-destination')), '删除后回 AI 模型列表');
-    expect(apiMocks.deleteResource).toHaveBeenCalledWith(2);
+    expect(apiMocks.deleteResource).toHaveBeenCalledWith(2, 4);
     expect(router.state.location.pathname).toBe('/ai-models');
     expect(query('list-destination')?.getAttribute('data-navigation-type')).toBe('REPLACE');
     expect(container.ownerDocument.body.textContent).not.toContain('有未保存的修改');
@@ -721,6 +735,35 @@ describe('模型映射 Tab', () => {
   });
 });
 
+function expectNoLegacyAiKeys(value: Record<string, unknown>, keys: string[]): void {
+  for (const key of keys) expect(value).not.toHaveProperty(key);
+}
+
+function expectSavedModelPayload(ai: Record<string, unknown>): void {
+  const models = ai.models as Record<string, unknown>[];
+  expect(models[0]).toMatchObject({
+    model: 'gpt-4o',
+    mappings: ['gpt-4o', 'alias-new'],
+    enabled: true,
+    type: 'chat',
+  });
+  expect(models[0].endpoints).toEqual([
+    { name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' },
+  ]);
+  expect(ai.model).toBe('gpt-4o');
+  expectNoLegacyAiKeys(ai, [
+    'capabilities',
+    'typeConfig',
+    'thinkingPolicy',
+    'allowPrivate',
+    'pricing',
+    'budget',
+    'keyStrategy',
+    'apiKey',
+    'clearKey',
+  ]);
+}
+
 describe('保存与测试连接', () => {
   it('保存 payload 含模型行与预算，不写资源级预算/key 策略/密钥', async () => {
     await renderPage();
@@ -728,31 +771,15 @@ describe('保存与测试连接', () => {
     await setInput(element<HTMLInputElement>('mapping-original-1'), 'alias-new');
     await click(element('action-save-cluster'));
     await waitFor(() => apiMocks.updateResource.mock.calls.length === 1, '保存请求');
-    const ai = savedAiPayload();
-    const models = ai.models as Record<string, unknown>[];
-    expect(models[0]).toMatchObject({
-      model: 'gpt-4o',
-      mappings: ['gpt-4o', 'alias-new'],
-      enabled: true,
-      type: 'chat',
-    });
-    expect(models[0].endpoints).toEqual([
-      { name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' },
-    ]);
-    expect(ai.model).toBe('gpt-4o');
-    for (const key of [
-      'capabilities',
-      'typeConfig',
-      'thinkingPolicy',
-      'allowPrivate',
-      'pricing',
-      'budget',
-      'keyStrategy',
-      'apiKey',
-      'clearKey',
-    ]) {
-      expect(ai).not.toHaveProperty(key);
-    }
+    const [savedId, savedBody, savedRevision] = apiMocks.updateResource.mock.calls[0] as [
+      number,
+      Record<string, unknown>,
+      number,
+    ];
+    expect(savedId).toBe(2);
+    expect(savedBody).not.toHaveProperty('revision');
+    expect(savedRevision).toBe(4);
+    expectSavedModelPayload(savedAiPayload());
   });
 
   it('卡片测试连接使用选中行当前草稿，结果在弹窗展示', async () => {
@@ -778,7 +805,7 @@ describe('保存与测试连接', () => {
   });
 });
 
-function emptyEndpointsFixture(): ResourceDetail {
+function emptyEndpointsFixture(): ResourceView {
   return fixture({
     models: [
       {
@@ -844,7 +871,7 @@ describe('顶部保存与错误', () => {
   });
 
   it('409 冲突横幅提供重新加载入口', async () => {
-    apiMocks.updateResource.mockRejectedValue(new ApiError('conflict', 409));
+    apiMocks.updateResource.mockRejectedValue(new ApiError({ message: 'conflict', status: 409 }));
     await renderPage();
     await click(docEl('cluster-enabled'));
     await click(element('action-save-cluster'));

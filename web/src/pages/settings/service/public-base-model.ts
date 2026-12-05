@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { SettingsResponse } from '@/lib/api-types';
+import type { SettingsResponse } from '@/lib/contracts/generated';
 
 export const PUBLIC_BASE_INVALID_MESSAGE =
   '请填写完整的 http(s) 地址，不能包含查询参数、锚点或账号密码。';
@@ -68,10 +68,12 @@ export function publicPreview(baseUrl: string): { mcp: string; subscription: str
 /** 公开地址警告：只用可读文案，不回显内部字段或上游响应。 */
 export function publicWarnings(data: SettingsResponse): string[] {
   const warnings: string[] = [];
-  if (data.configuredInvalid) {
+  const publicBase = data.data.publicBase;
+  if (publicBase.warning?.message) warnings.push(publicBase.warning.message);
+  if (publicBase.configuredInvalid) {
     warnings.push('已保存的对外地址无效，当前已回退到按访问地址生成。请修正后保存。');
   }
-  if (data.publicUrlAvailable === false) {
+  if (publicBase.publicUrlAvailable === false) {
     warnings.push(
       '无法生成绝对地址。复制时会使用当前访问地址；导出将使用相对路径。可在上方填写对外地址。',
     );

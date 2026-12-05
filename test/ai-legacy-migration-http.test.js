@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { Database } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { generateSecretKey } from '../src/platform/crypto.js';
 
 /*
  * AC-08 真实 HTTP 回归：1.32.2 旧 AI 资源（openai /v1/chat/completions +
@@ -93,10 +94,11 @@ async function stopServer(handle) {
   });
 }
 
-async function api(base, cookie, url, { method = 'GET', body } = {}) {
+async function api(base, cookie, url, { method = 'GET', body, headers = {} } = {}) {
   const response = await fetch(`${base}${url}`, {
     method,
     headers: {
+      ...headers,
       'content-type': 'application/json',
       ...(cookie ? { cookie } : {}),
     },
@@ -109,11 +111,11 @@ async function api(base, cookie, url, { method = 'GET', body } = {}) {
   } catch {
     data = null;
   }
-  return { status: response.status, data, text };
+  return { status: response.status, headers: response.headers, data, text };
 }
 
 async function login(base) {
-  const response = await fetch(`${base}/api/auth/login`, {
+  const response = await fetch(`${base}/api/v1/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ username: USERNAME, password: PASSWORD }),
@@ -171,6 +173,8 @@ async function runLegacyMigrationHttpFlow() {
     dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-legacy-http-')),
     handle: null,
   };
+  // 3.0 空库不生成 secret.key；写 API Key 需要配对 key（见 schema-3.0 §9）。
+  generateSecretKey(path.join(ctx.dataDir, 'secret.key'));
   try {
     await createLegacyMigrationResources(ctx);
     await migrateLegacyChatResource(ctx);
@@ -188,7 +192,7 @@ async function createLegacyMigrationResources(ctx) {
   const base = `http://127.0.0.1:${port}`;
   ctx.handle = await startServer(ctx.dataDir, port);
 
-  const setup = await fetch(`${base}/api/auth/setup`, {
+  const setup = await fetch(`${base}/api/v1/auth/setup`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ username: USERNAME, password: PASSWORD }),
@@ -197,7 +201,7 @@ async function createLegacyMigrationResources(ctx) {
   assert.ok([200, 201].includes(setup.status), `初始化管理员失败：${setup.status}`);
   let cookie = await login(base);
 
-  const createdBge = await api(base, cookie, '/api/resources', {
+  const createdBge = await api(base, cookie, '/api/v1/resources', {
     method: 'POST',
     body: {
       name: 'legacy-bge',
@@ -209,9 +213,9 @@ async function createLegacyMigrationResources(ctx) {
     },
   });
   assert.equal(createdBge.status, 201, createdBge.text);
-  const bgeId = createdBge.data.resource.id;
+  const bgeId = createdBge.data.data.resource.id;
 
-  const createdGpt = await api(base, cookie, '/api/resources', {
+  const createdGpt = await api(base, cookie, '/api/v1/resources', {
     method: 'POST',
     body: {
       name: 'legacy-gpt',
@@ -222,7 +226,7 @@ async function createLegacyMigrationResources(ctx) {
     },
   });
   assert.equal(createdGpt.status, 201, createdGpt.text);
-  const gptId = createdGpt.data.resource.id;
+  const gptId = createdGpt.data.data.resource.id;
 
   // 模拟 1.32.2 旧行：只有旧的对话端点与模型名，没有模型类型。
   await stopServer(ctx.handle);
@@ -230,27 +234,28 @@ async function createLegacyMigrationResources(ctx) {
   const db = new Database(path.join(ctx.dataDir, 'subdeck.db'));
   try {
     db.exec('PRAGMA busy_timeout = 5000');
-    db.prepare("UPDATE resources SET ai_model_type = '' WHERE id IN (?, ?)").run(
-      bgeId,
-      gptId
-    );
+    db.prepare("UPDATE resources SET ai_model_type = '' WHERE id IN (?, ?)").run(bgeId, gptId);
   } finally {
     db.close();
   }
-  ctx.base = base; ctx.port = port; ctx.cookie = cookie; ctx.bgeId = bgeId; ctx.gptId = gptId;
+  ctx.base = base;
+  ctx.port = port;
+  ctx.cookie = cookie;
+  ctx.bgeId = bgeId;
+  ctx.gptId = gptId;
 }
 
 async function migrateLegacyChatResource(ctx) {
   // 第一次启动触发迁移回填。
   ctx.handle = await startServer(ctx.dataDir, ctx.port);
   ctx.cookie = await login(ctx.base);
-  const firstGet = await api(ctx.base, ctx.cookie, `/api/resources/${ctx.bgeId}`);
+  const firstGet = await api(ctx.base, ctx.cookie, `/api/v1/resources/${ctx.bgeId}`);
   assert.equal(firstGet.status, 200, firstGet.text);
-  const firstAi = firstGet.data.resource.ai;
+  const firstAi = firstGet.data.data.ai;
   assert.equal(
     firstAi.modelType,
     'chat',
-    `对话端点必须优先于模型名推断：${JSON.stringify(firstAi.endpoints)} model=${firstAi.model}`
+    `对话端点必须优先于模型名推断：${JSON.stringify(firstAi.endpoints)} model=${firstAi.model}`,
   );
   assert.deepEqual(firstAi.endpoints, expectedEndpoints, '迁移不得改端点 path/method，只补 name');
   assert.equal(firstAi.model, 'bge-m3');
@@ -268,35 +273,38 @@ async function migrateLegacyChatResource(ctx) {
   await stopServer(ctx.handle);
   ctx.handle = await startServer(ctx.dataDir, ctx.port);
   ctx.cookie = await login(ctx.base);
-  const secondGet = await api(ctx.base, ctx.cookie, `/api/resources/${ctx.bgeId}`);
+  const secondGet = await api(ctx.base, ctx.cookie, `/api/v1/resources/${ctx.bgeId}`);
   assert.equal(secondGet.status, 200, secondGet.text);
-  assert.equal(secondGet.data.resource.ai.modelType, 'chat');
+  assert.equal(secondGet.data.data.ai.modelType, 'chat');
   assert.deepEqual(
-    aiSnapshot(secondGet.data.resource),
-    aiSnapshot(firstGet.data.resource),
-    '重复启动不应改变迁移结果'
+    aiSnapshot(secondGet.data.data),
+    aiSnapshot(firstGet.data.data),
+    '重复启动不应改变迁移结果',
   );
   ctx.firstGet = firstGet;
+  ctx.currentEtag = secondGet.headers.get('etag');
 }
 
 async function assertDescriptionSave(ctx, firstGet) {
   // AC-08：仅改描述保存。
-  const descriptionSave = await api(ctx.base, ctx.cookie, `/api/resources/${ctx.bgeId}`, {
+  const descriptionSave = await api(ctx.base, ctx.cookie, `/api/v1/resources/${ctx.bgeId}`, {
     method: 'PUT',
-    body: { description: 'legacy row edited' },
+    headers: { 'if-match': ctx.currentEtag },
+    body: { name: firstGet.data.data.name, description: 'legacy row edited' },
   });
   assert.equal(
     descriptionSave.status,
     200,
-    `仅改描述必须 200：${descriptionSave.status} ${descriptionSave.text}`
+    `仅改描述必须 200：${descriptionSave.status} ${descriptionSave.text}`,
   );
-  assert.equal(descriptionSave.data.resource.description, 'legacy row edited');
+  assert.equal(descriptionSave.data.data.resource.description, 'legacy row edited');
   assert.deepEqual(
-    aiSnapshot(descriptionSave.data.resource),
-    aiSnapshot(firstGet.data.resource),
-    '仅改描述不得丢失端点/Key/计费/预算/密钥策略'
+    aiSnapshot(descriptionSave.data.data.resource),
+    aiSnapshot(firstGet.data.data),
+    '仅改描述不得丢失端点/Key/计费/预算/密钥策略',
   );
-  ctx.descriptionResource = descriptionSave.data.resource;
+  ctx.descriptionResource = descriptionSave.data.data.resource;
+  ctx.descriptionEtag = descriptionSave.headers.get('etag');
 }
 
 async function assertFullPayloadSave(ctx) {
@@ -323,36 +331,34 @@ async function assertFullPayloadSave(ctx) {
       budget: before.ai.budget,
       thinkingPolicy: before.ai.thinkingPolicy,
     },
-    revision: before.revision,
   };
-  const fullSave = await api(ctx.base, ctx.cookie, `/api/resources/${ctx.bgeId}`, {
+  const fullSave = await api(ctx.base, ctx.cookie, `/api/v1/resources/${ctx.bgeId}`, {
     method: 'PUT',
+    headers: { 'if-match': ctx.descriptionEtag },
     body: fullBody,
   });
   assert.equal(
     fullSave.status,
     200,
-    `UI 完整 payload 必须 200：${fullSave.status} ${fullSave.text}`
+    `UI 完整 payload 必须 200：${fullSave.status} ${fullSave.text}`,
   );
-  assert.equal(
-    fullSave.data.resource.description,
-    'legacy row edited via full payload'
-  );
+  assert.equal(fullSave.data.data.resource.description, 'legacy row edited via full payload');
   assert.deepEqual(
-    aiSnapshot(fullSave.data.resource),
+    aiSnapshot(fullSave.data.data.resource),
     aiSnapshot(before),
-    '完整 payload 保存不得丢失端点/Key/计费/预算/密钥策略'
+    '完整 payload 保存不得丢失端点/Key/计费/预算/密钥策略',
   );
 }
 
 async function assertLegacyControlAndDatabase(ctx) {
   // 对照：旧资源 gpt-4o-mini 仍为 chat 且可保存。
-  const gptGet = await api(ctx.base, ctx.cookie, `/api/resources/${ctx.gptId}`);
+  const gptGet = await api(ctx.base, ctx.cookie, `/api/v1/resources/${ctx.gptId}`);
   assert.equal(gptGet.status, 200, gptGet.text);
-  assert.equal(gptGet.data.resource.ai.modelType, 'chat');
-  const gptSave = await api(ctx.base, ctx.cookie, `/api/resources/${ctx.gptId}`, {
+  assert.equal(gptGet.data.data.ai.modelType, 'chat');
+  const gptSave = await api(ctx.base, ctx.cookie, `/api/v1/resources/${ctx.gptId}`, {
     method: 'PUT',
-    body: { description: 'control edited' },
+    headers: { 'if-match': gptGet.headers.get('etag') },
+    body: { name: gptGet.data.data.name, description: 'control edited' },
   });
   assert.equal(gptSave.status, 200, gptSave.text);
 
@@ -363,11 +369,17 @@ async function assertLegacyControlAndDatabase(ctx) {
   try {
     verifyDb.exec('PRAGMA busy_timeout = 5000');
     const row = verifyDb
-      .prepare('SELECT ai_model_type, ai_endpoints, ai_model, ai_key FROM resources WHERE id = ?')
+      .prepare('SELECT ai_model_type, ai_endpoints, ai_model FROM resources WHERE id = ?')
       .get(ctx.bgeId);
     assert.equal(row.ai_model_type, 'chat');
     assert.equal(row.ai_model, 'bge-m3');
-    assert.ok(row.ai_key, 'Key 密文不得被保存流程清空');
+    const keyRows = verifyDb
+      .prepare('SELECT key_cipher FROM ai_upstream_keys WHERE resource_id = ?')
+      .all(ctx.bgeId);
+    assert.ok(
+      keyRows.length > 0 && keyRows.every((item) => item.key_cipher),
+      'Key 密文不得被保存流程清空',
+    );
     assert.deepEqual(JSON.parse(row.ai_endpoints), expectedEndpoints);
   } finally {
     verifyDb.close();
@@ -379,5 +391,5 @@ test(
   { timeout: 180_000 },
   async () => {
     await runLegacyMigrationHttpFlow();
-  }
+  },
 );

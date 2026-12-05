@@ -1,9 +1,10 @@
 import * as React from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Radar } from 'lucide-react';
-import type { Aggregate, JsonObject } from '@/lib/api-types';
+import { Radar, XCircle } from 'lucide-react';
+import type { CheckRunView, TvboxSummaryResponse } from '@/lib/contracts/generated';
+import type { Aggregate } from './aggregate-types';
 import { api } from '@/lib/api';
-import { errorMessage } from '@/lib/errors';
+import { ApiError, errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
 import {
@@ -20,10 +21,13 @@ import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
 import { InlineNote } from './ui-bits';
 
-function Counts({ summary }: { summary: JsonObject }) {
-  const entries: [string, string, string][] = [
+type TvboxSummary = TvboxSummaryResponse['data'];
+const TERMINAL = new Set(['finished', 'failed', 'cancelled']);
+
+function Counts({ summary }: { summary: TvboxSummary }) {
+  const entries: [keyof TvboxSummary, string, string][] = [
     ['targets', '目标', 'text-text'],
-    ['pass', '通过', 'text-success'],
+    ['passed', '通过', 'text-success'],
     ['suspect', '疑似失效', 'text-warn'],
     ['unknown', '未知', 'text-muted'],
     ['unchecked', '未体检', 'text-dim'],
@@ -46,66 +50,105 @@ function scopeOf(aggregate: Aggregate | null) {
   const ids = Array.isArray(aggregate?.config?.customResourceIds)
     ? aggregate!.config.customResourceIds
     : [];
+  const numeric = ids.map(Number).filter((id) => Number.isInteger(id) && id > 0);
   return {
-    ids,
-    scope: ids.length ? { mode: 'selected', resourceIds: ids } : { mode: 'all' },
-    text: ids.length
-      ? `仅检查该聚合引用的 ${ids.length} 个 TVBox 资源`
-      : '该聚合没有自定义资源，体检会覆盖全部启用的 TVBox 资源',
+    scope:
+      numeric.length > 0
+        ? { mode: 'selected' as const, resourceIds: numeric }
+        : { mode: 'all' as const },
+    text:
+      numeric.length > 0
+        ? `仅检查该聚合引用的 ${numeric.length} 个 TVBox 资源`
+        : '该聚合没有自定义资源，体检会覆盖全部启用的 TVBox 资源',
   };
+}
+
+/** 终态：刷新汇总/列表并解除按钮 busy；与轮询解耦便于控制函数行数。 */
+function useTvboxRunTerminal(
+  run: CheckRunView | null,
+  queryClient: ReturnType<typeof useQueryClient>,
+  setBusy: (value: boolean) => void,
+) {
+  React.useEffect(() => {
+    if (!run || !TERMINAL.has(run.status)) return;
+    void queryClient.invalidateQueries({ queryKey: queryKeys.tvboxCheckSummary });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.checkRuns({ type: 'tvbox' }) });
+    setBusy(false);
+  }, [run, queryClient, setBusy]);
 }
 
 function useTvboxRun(open: boolean, aggregate: Aggregate | null) {
   const queryClient = useQueryClient();
   const [runId, setRunId] = React.useState('');
   const [busy, setBusy] = React.useState(false);
-  const run = useQuery({
-    queryKey: ['tvbox-check-run', runId],
-    queryFn: () => api.tvboxCheckRun(runId),
+  const [expired, setExpired] = React.useState(false);
+  const runQuery = useQuery({
+    queryKey: queryKeys.checkRun(runId),
+    queryFn: () => api.checkRun(runId),
     enabled: open && Boolean(runId),
-    refetchInterval: (query) => (query.state.data?.finished ? false : 2000),
+    refetchInterval: (query) =>
+      query.state.data && TERMINAL.has(query.state.data.data.status) ? false : 2000,
   });
+
   React.useEffect(() => {
-    if (!run.data?.finished) return;
-    void queryClient.invalidateQueries({ queryKey: queryKeys.tvboxCheckSummary });
-    setBusy(false);
-  }, [run.data, queryClient]);
+    if (!(runQuery.error instanceof ApiError) || runQuery.error.status !== 404) return;
+    setExpired(true);
+    setRunId('');
+  }, [runQuery.error]);
+
+  const run = runQuery.data?.data ?? null;
+  useTvboxRunTerminal(run, queryClient, setBusy);
+
   const start = async () => {
     setBusy(true);
+    setExpired(false);
     try {
-      const result = await api.runTvboxChecks({
-        scope: scopeOf(aggregate).scope,
-        sampleChannels: false,
+      const created = await api.createCheckRun({
+        type: 'tvbox',
+        scope: { ...scopeOf(aggregate).scope, sampleChannels: false },
       });
-      const runData = result.run as JsonObject | undefined;
-      setRunId(String(runData?.runId || ''));
+      setRunId(created.data.id);
       toast.success('TVBox 体检已发起', '进度会自动刷新。');
     } catch (err) {
       toast.error('发起体检失败', errorMessage(err));
       setBusy(false);
     }
   };
-  return { run, busy, start };
+
+  const cancel = async () => {
+    if (!run) return;
+    try {
+      await api.cancelCheckRun(run.id);
+      await runQuery.refetch();
+    } catch (err) {
+      toast.error('取消失败', errorMessage(err));
+    }
+  };
+
+  return {
+    run,
+    busy,
+    expired,
+    running: Boolean(run && !TERMINAL.has(run.status)),
+    start,
+    cancel,
+  };
 }
 
 function TvboxStatus({
   summary,
-  run,
-  busy,
+  runner,
   scopeText,
-  onStart,
 }: {
   summary: {
-    data?: { summary: JsonObject };
+    data?: TvboxSummaryResponse;
     isPending: boolean;
     isError: boolean;
     error: unknown;
     refetch: () => void;
   };
-  run: { data?: JsonObject };
-  busy: boolean;
+  runner: ReturnType<typeof useTvboxRun>;
   scopeText: string;
-  onStart: () => void;
 }) {
   if (summary.isPending) return <LoadingState variant="form" rows={3} />;
   if (summary.isError)
@@ -113,30 +156,42 @@ function TvboxStatus({
   if (!summary.data) return null;
   return (
     <>
-      <Counts summary={summary.data.summary || {}} />
+      <Counts summary={summary.data.data} />
       <InlineNote>{scopeText}</InlineNote>
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="secondary"
-          loading={busy}
-          disabled={busy || Boolean(run.data && !run.data.finished)}
-          onClick={onStart}
+          loading={runner.busy}
+          disabled={runner.busy || runner.running}
+          onClick={() => void runner.start()}
         >
           <Radar aria-hidden className="size-3.5" />
           发起体检
         </Button>
+        {runner.running ? (
+          <Button variant="ghost" size="sm" onClick={() => void runner.cancel()}>
+            <XCircle aria-hidden className="size-3.5" />
+            取消
+          </Button>
+        ) : null}
         <Button variant="ghost" size="sm" onClick={summary.refetch}>
           刷新概览
         </Button>
       </div>
-      {run.data ? (
-        <div className="rounded-sm border border-info/40 bg-info-soft p-3 text-meta text-info">
-          {run.data.finished ? '体检完成' : '体检进行中'}：{Number(run.data.checked) || 0}/
-          {Number(run.data.total) || 0} · 通过 {Number(run.data.passed) || 0} · 疑似{' '}
-          {Number(run.data.suspect) || 0}
-        </div>
-      ) : null}
+      {runner.expired ? <InlineNote>该体检作业已过期，请重新发起。</InlineNote> : null}
+      {runner.run ? <RunLine run={runner.run} /> : null}
     </>
+  );
+}
+
+function RunLine({ run }: { run: CheckRunView }) {
+  return (
+    <div className="rounded-sm border border-info/40 bg-info-soft p-3 text-meta text-info">
+      {TERMINAL.has(run.status) ? '体检完成' : '体检进行中'}：{run.progress.checked}/
+      {run.progress.total} · 通过 {Number(run.summary.passed) || 0} · 疑似{' '}
+      {Number(run.summary.suspect) || 0}
+      {run.error ? <div className="text-danger">{run.error.message}</div> : null}
+    </div>
   );
 }
 
@@ -168,13 +223,7 @@ export function TvboxCheckDialog({
           <DialogDescription>{aggregate?.name || 'TVBox 聚合'}</DialogDescription>
         </DialogHeader>
         <DialogBody className="flex flex-col gap-3">
-          <TvboxStatus
-            summary={summary}
-            run={runner.run}
-            busy={runner.busy}
-            scopeText={scopeOf(aggregate).text}
-            onStart={() => void runner.start()}
-          />
+          <TvboxStatus summary={summary} runner={runner} scopeText={scopeOf(aggregate).text} />
         </DialogBody>
         <DialogFooter>
           <Button variant="secondary" onClick={() => onOpenChange(false)}>

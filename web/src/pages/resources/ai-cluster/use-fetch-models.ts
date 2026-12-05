@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import type { useForm } from 'react-hook-form';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
 import type { AiModelFormValues, AiModelRowValues } from '../ai-model/schema';
@@ -27,7 +27,7 @@ export interface FetchModelsState {
 }
 
 interface FetchInput {
-  resource: ResourceDetail;
+  resource: ResourceView;
   form: ReturnType<typeof useForm<AiModelFormValues>>;
   hasEnabledKey: boolean;
   disabled?: boolean;
@@ -123,7 +123,7 @@ function useModelStatus(form: AiModelForm) {
 function useModelLoader(options: {
   form: AiModelForm;
   hasEnabledKey: boolean;
-  resourceId: ResourceDetail['id'];
+  resourceId: ResourceView['id'];
   abortRef: { current: AbortController | null };
   setBlocked: (value: string | null) => void;
   setLoading: (value: boolean) => void;
@@ -152,7 +152,7 @@ function useModelLoader(options: {
         controller.signal,
       );
       if (controller.signal.aborted) return;
-      setModels(result.models.map((item) => item.id));
+      setModels(result.data.models.map((item) => item.id));
     } catch (err) {
       if (controller.signal.aborted) return;
       setError(errorMessage(err));

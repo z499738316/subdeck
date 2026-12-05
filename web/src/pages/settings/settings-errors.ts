@@ -1,30 +1,23 @@
-import { ApiError } from '@/lib/errors';
+import { ApiError, fieldErrorMap } from '@/lib/errors';
 
-function errorPayload(error: unknown): Record<string, unknown> | null {
-  if (!(error instanceof ApiError)) return null;
-  const data = error.data;
-  if (!data || typeof data !== 'object') return null;
-  const payload = (data as Record<string, unknown>).error;
-  return payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null;
-}
-
+/** 3.0 错误码直接来自 `ApiError.code`。 */
 export function apiErrorCode(error: unknown): string {
-  const code = errorPayload(error)?.code;
-  return typeof code === 'string' ? code : '';
+  return error instanceof ApiError ? error.code : '';
 }
 
-/** 后端 errors[] 可能是字符串或 {message}；只提取可读文案。 */
+/** 契约 `fieldErrors[{path,message}]` 的可读文案；旧 `errors[]` 已删除。 */
 export function apiErrorMessages(error: unknown): string[] {
-  const raw = errorPayload(error)?.errors;
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .map((item) => {
-      if (typeof item === 'string') return item;
-      if (item && typeof item === 'object') {
-        const message = (item as Record<string, unknown>).message;
-        return typeof message === 'string' ? message : '';
-      }
-      return '';
-    })
-    .filter(Boolean);
+  if (!(error instanceof ApiError)) return [];
+  return error.fieldErrors.map((item) => item.message || item.path).filter(Boolean);
+}
+
+/** 把 `fieldErrors[].path` 映射到表单字段；不存在的路径交给页面级提示。 */
+export function applyApiFieldErrors(
+  error: unknown,
+  fields: Record<string, unknown>,
+  setError: (path: string, message: string) => void,
+): void {
+  for (const [path, message] of Object.entries(fieldErrorMap(error))) {
+    if (path in fields) setError(path, message);
+  }
 }

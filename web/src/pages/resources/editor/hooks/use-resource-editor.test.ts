@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { useResourceEditor } from './use-resource-editor';
 
 const mocks = vi.hoisted(() => ({ updateResource: vi.fn() }));
@@ -9,7 +9,7 @@ vi.mock('@/lib/api', () => ({ api: { updateResource: mocks.updateResource } }));
 
 const ID = 7;
 
-function resource(overrides: Partial<ResourceDetail> = {}): ResourceDetail {
+function resource(overrides: Partial<ResourceView> = {}): ResourceView {
   return {
     id: ID,
     slug: 'raw-7k2m9q1x',
@@ -49,8 +49,7 @@ describe('useResourceEditor 保存不再提交资源访问密钥', () => {
   it('payload 不含 accessToken / tokenAction，只提交资源内容与表单字段', async () => {
     const current = resource();
     mocks.updateResource.mockResolvedValue({
-      resource: { ...current, name: '新名字', content: 'next' },
-      warnings: [],
+      data: { resource: { ...current, name: '新名字', content: 'next' }, warnings: [] },
     });
     const { result } = renderHook(() => useResourceEditor(current, reload));
 

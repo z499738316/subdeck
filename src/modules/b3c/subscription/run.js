@@ -7,6 +7,7 @@
 import { HttpError } from '../../../infra/errors.js';
 import { newCheckRunId } from '../ids.js';
 import { firstUrlLine, hostOf, signatureOf } from './helpers.js';
+import { notifySubscriptionThreshold } from './notify.js';
 import { insertCheckRow } from './rows.js';
 
 const RUN_STATE_TTL_MS = 10 * 60 * 1000;
@@ -115,7 +116,7 @@ function failState(state, code, now) {
 }
 
 function recordOutcome(state, entry, outcome, now) {
-  if (state.finished) return;
+  if (state.finished) return false;
   const item = state.summary.items.find((candidate) => candidate.name === entry.name);
   const ok = outcome.probe.status === 'ok';
   if (item) {
@@ -146,6 +147,7 @@ function recordOutcome(state, entry, outcome, now) {
     },
     { now },
   );
+  return true;
 }
 
 function recordFailure(state, entry, err) {
@@ -179,7 +181,17 @@ async function runWorker(ctx, state, queue) {
         timeoutMs: Math.max(1, Math.min(PROBE_TIMEOUT_MS, ctx.deadlineAt - ctx.now())),
         signal: state.controller.signal,
       });
-      recordOutcome(state, entry, { probe }, ctx.now());
+      const recorded = recordOutcome(state, entry, { probe }, ctx.now());
+      if (recorded && probe.status === 'ok') {
+        const notifyProbe = { ...probe, noFlow: Boolean(entry.noFlow) };
+        notifySubscriptionThreshold({
+          db: state.db,
+          dispatch: ctx.notify,
+          entry,
+          probe: notifyProbe,
+          now: ctx.now(),
+        });
+      }
     } catch (err) {
       recordFailure(state, entry, err);
     }
@@ -247,7 +259,13 @@ function completeStart(ctx, state, selected, now) {
   state.status = 'running';
   state.startedAt = new Date(now).toISOString();
   const entries = selected.map((subscription) => entryFor(subscription));
-  const workerCtx = { db: ctx.db, probe: ctx.probe, now: ctx.clock, deadlineAt: now + ctx.budget };
+  const workerCtx = {
+    db: ctx.db,
+    probe: ctx.probe,
+    notify: ctx.notify,
+    now: ctx.clock,
+    deadlineAt: now + ctx.budget,
+  };
   const queue = entries.slice();
   const workers = Math.min(CONCURRENCY, queue.length);
   Promise.all(Array.from({ length: workers }, () => runWorker(workerCtx, state, queue)))
@@ -310,6 +328,7 @@ export function createSubscriptionRuns({
   db,
   directory,
   probe,
+  notify = null,
   clock = Date.now,
   runBudgetMs,
   runTtlMs,
@@ -321,6 +340,7 @@ export function createSubscriptionRuns({
     db,
     directory,
     probe,
+    notify: typeof notify === 'function' ? notify : null,
     clock,
     runs: new Map(),
     budget: Number(runBudgetMs) || RUN_BUDGET_MS,

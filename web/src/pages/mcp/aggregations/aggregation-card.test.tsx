@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { McpAggregation } from '@/lib/api-types';
+import type { McpAggregation } from '@/components/mcp/types';
 import { copyText } from '@/lib/copy';
 import { toast } from '@/lib/toast';
 import { renderWithProviders } from '@/test/utils';
@@ -23,6 +23,7 @@ function aggregation(partial: Partial<McpAggregation> = {}): McpAggregation {
     slug: 'demo-deck',
     description: '演示聚合说明',
     enabled: true,
+    expiresAt: null,
     path: '/mcp/g/demo',
     directPath: '/mcp/g/demo',
     url: PUBLIC_URL,
@@ -298,7 +299,7 @@ describe('AggregationCard 说明与错误槽', () => {
     renderCard({
       aggregation: aggregation({
         description: '',
-        health: { status: 'bad', lastCheckAt: LAST_CHECK_AT, lastError: longError },
+        health: { status: 'bad', lastCheckAt: LAST_CHECK_AT, lastError: longError, toolCount: 0 },
       }),
     });
 

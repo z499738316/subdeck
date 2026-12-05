@@ -5,8 +5,9 @@ import { SectionPanel } from '@/components/common/section-panel';
 import { StatusLamp, type LampStatus } from '@/components/common/status-lamp';
 import { Button } from '@/components/ui/button';
 import { api } from '@/lib/api';
-import type { SubStoreOverview } from '@/lib/api-types';
+import type { SubscriptionEngineEnvelope } from '@/lib/api/aggregates';
 import { errorMessage } from '@/lib/errors';
+import { queryKeys } from '@/lib/query-keys';
 
 interface EngineView {
   status: LampStatus;
@@ -17,7 +18,7 @@ interface EngineView {
 }
 
 function engineView(
-  overview: SubStoreOverview | undefined,
+  overview: SubscriptionEngineEnvelope | undefined,
   error: unknown,
   pending: boolean,
 ): EngineView {
@@ -39,7 +40,7 @@ function engineView(
       facts: [],
     };
   }
-  if (!overview?.configured) {
+  if (!overview?.data.configured) {
     return {
       status: 'warn',
       label: '未就绪',
@@ -48,27 +49,24 @@ function engineView(
       facts: [],
     };
   }
-  if (!overview.reachable) {
+  if (!overview.data.reachable) {
     return {
       status: 'error',
       label: '连接失败',
       title: '无法连接订阅引擎',
-      description: overview.error || '请查看容器日志，确认内置转换核心是否正常启动。',
+      description: overview.data.error || '请查看容器日志，确认内置转换核心是否正常启动。',
       facts: [],
     };
   }
-  const subscriptions = Array.isArray(overview.subscriptions) ? overview.subscriptions : [];
-  const collections = Array.isArray(overview.collections)
-    ? overview.collections.filter((name) => !String(name).startsWith('__subdeck_'))
-    : [];
+  const summary = overview.data;
   return {
     status: 'ok',
     label: '可用',
     title: '订阅引擎已就绪',
     description: '订阅转换与组合功能运行正常。',
     facts: [
-      { label: '代理订阅', value: String(subscriptions.length) },
-      { label: '组合订阅', value: String(collections.length) },
+      { label: '代理订阅', value: String(summary.subscriptions.length) },
+      { label: '组合订阅', value: String(summary.collections.length) },
       { label: '连接方式', value: '内置' },
     ],
   };
@@ -76,8 +74,8 @@ function engineView(
 
 export function EnginePanel() {
   const query = useQuery({
-    queryKey: ['settings', 'engine-overview'],
-    queryFn: () => api.substoreOverview(),
+    queryKey: queryKeys.engineOverview,
+    queryFn: (): Promise<SubscriptionEngineEnvelope> => api.substoreOverview(),
     staleTime: 15_000,
   });
   const view = engineView(query.data, query.error, query.isPending || query.isFetching);

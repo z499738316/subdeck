@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import type { MonitorItem } from '@/lib/api-types';
+import type { MonitorItem } from '../monitor-types';
 import {
   AlertDialog,
   AlertDialogAction,

@@ -1,4 +1,4 @@
-import type { HostItem } from '@/lib/api-types';
+import type { HostItem } from '../monitor-types';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';

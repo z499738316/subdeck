@@ -29,7 +29,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import type { Resource, ResourceAi } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
+import type { ResourceAi } from '@/lib/contracts/generated';
 import { clusterBaseHost, clusterKeyStatus, clusterModelStats } from '@/lib/ai-cluster';
 import { endpointUnionOfAi } from '@/lib/ai-models';
 import { cn } from '@/lib/utils';
@@ -88,7 +89,7 @@ function ClusterCardHead({
   resource,
   handlers,
 }: {
-  resource: Resource;
+  resource: ResourceSummary;
   handlers: ResourceCardHandlers;
 }) {
   const toggling = handlers.togglingId === resource.id;
@@ -115,7 +116,7 @@ function ClusterCardHead({
   );
 }
 
-function ClusterCardDesc({ resource, query }: { resource: Resource; query: string }) {
+function ClusterCardDesc({ resource, query }: { resource: ResourceSummary; query: string }) {
   const line = clusterModelLine(resource.ai, query);
   const chipsTitle = clusterTypeChipData(resource.ai).title;
   return (
@@ -128,7 +129,7 @@ function ClusterCardDesc({ resource, query }: { resource: Resource; query: strin
   );
 }
 
-function ClusterCardMeta({ resource }: { resource: Resource }) {
+function ClusterCardMeta({ resource }: { resource: ResourceSummary }) {
   const meta = clusterMetaLine(resource);
   return (
     <CardMeta title={meta.title}>
@@ -141,7 +142,7 @@ function ClusterCardMeta({ resource }: { resource: Resource }) {
   );
 }
 
-function ClusterFacts({ resource }: { resource: Resource }) {
+function ClusterFacts({ resource }: { resource: ResourceSummary }) {
   const stats = clusterModelStats(resource.ai);
   return (
     <CardFacts
@@ -159,7 +160,7 @@ function ClusterCardLeftActions({
   resource,
   handlers,
 }: {
-  resource: Resource;
+  resource: ResourceSummary;
   handlers: ResourceCardHandlers;
 }) {
   return (
@@ -199,7 +200,7 @@ function ClusterCardRightActions({
   handlers,
   backState,
 }: {
-  resource: Resource;
+  resource: ResourceSummary;
   handlers: ResourceCardHandlers;
   backState: ListBackState;
 }) {
@@ -230,7 +231,7 @@ export function AiClusterCard({
   query,
   style,
 }: {
-  resource: Resource;
+  resource: ResourceSummary;
   handlers: ResourceCardHandlers;
   query: string;
   style?: CSSProperties;
@@ -270,7 +271,7 @@ export function AiClustersGrid({
   handlers,
   query,
 }: {
-  clusters: Resource[];
+  clusters: ResourceSummary[];
   handlers: ResourceCardHandlers;
   query: string;
 }) {

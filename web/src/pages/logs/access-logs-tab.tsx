@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { DataTable } from '@/components/common/data-table';
-import type { JsonObject } from '@/lib/api-types';
+import type { AccessLogQuery } from '@/lib/contracts/generated';
 import { AccessLogDetail } from './access-log-detail';
 import { AccessFilters } from './access-filters';
 import { comboQuery } from './access-combo';
@@ -11,7 +11,7 @@ import {
   ACCESS_STATUS_OPTIONS,
   type AccessRange,
 } from './logs-labels';
-import { useAccessLogs, useTraffic } from './logs-queries';
+import { useAccessLogs, useSettingsQuery, useTraffic } from './logs-queries';
 import { enumParam, pageParam, pagePatch, stringParam, useLogsSearch } from './logs-url';
 import type { LogsPatch } from './logs-url';
 import { LogsPager } from './logs-pager';
@@ -140,18 +140,20 @@ export function AccessLogsTab() {
 
   const statsRange = range === '90d' ? '30d' : range;
   const stats = useTraffic(statsRange, kind === 'ai');
-  const queryParams: JsonObject = {
+  const settings = useSettingsQuery();
+  const queryParams: AccessLogQuery = {
     range,
-    kind: kind === 'all' ? '' : kind,
+    kind: kind === 'all' ? undefined : kind,
     status,
-    q,
+    q: q || undefined,
     page,
     pageSize: 50,
   };
-  if (kind === 'ai' && stream) queryParams.stream = '1';
+  if (kind === 'ai' && stream) queryParams.stream = true;
   if (kind === 'ai') Object.assign(queryParams, comboQuery(combo));
   const query = useAccessLogs(queryParams);
   const data = query.data;
+  const retentionDays = settings.data?.data.settings.logRetentionDays || '90';
 
   return (
     <div className="flex flex-col gap-3" data-testid="tab-access">
@@ -175,8 +177,8 @@ export function AccessLogsTab() {
         onPageChange={(next) => patch(pagePatch(next))}
       />
       <p className="text-meta text-muted">
-        访问日志保留 {data?.retentionDays ?? 90} 天（可在「日志设置」调整）；查询参数不会记录，
-        公开链接中的 token 不会进入日志。点击「查看」可打开完整详情。
+        访问日志保留 {retentionDays} 天（可在「日志设置」调整）；查询参数不会记录， 公开链接中的
+        token 不会进入日志。点击「查看」可打开完整详情。
       </p>
       <AccessLogDetail log={selected} onOpenChange={(open) => !open && setSelected(null)} />
     </div>

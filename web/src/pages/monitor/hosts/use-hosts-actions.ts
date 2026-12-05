@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
-import type { HostItem, HostMutationInput, HostsResponse } from '@/lib/api-types';
+import type { HostItem, HostMutationInput, HostsResponse } from '../monitor-types';
 import { api } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 import { errorMessage } from '@/lib/errors';
@@ -21,13 +21,13 @@ export function useHostsFiltering(hosts: HostItem[], state: HostsUrlState) {
 }
 
 export function updateHostCache(client: QueryClient, host: HostItem): void {
-  client.setQueryData<HostsResponse>(queryKeys.hosts, (previous) => {
+  client.setQueryData<HostsResponse>(queryKeys.hosts(), (previous) => {
     if (!previous) return previous;
-    const exists = previous.hosts.some((item) => item.id === host.id);
+    const exists = previous.data.some((item) => item.id === host.id);
     const hosts = exists
-      ? previous.hosts.map((item) => (item.id === host.id ? host : item))
-      : [...previous.hosts, host];
-    return { ...previous, hosts, summary: summarizeHosts(hosts) };
+      ? previous.data.map((item) => (item.id === host.id ? host : item))
+      : [...previous.data, host];
+    return { ...previous, data: hosts, meta: { ...previous.meta, summary: summarizeHosts(hosts) } };
   });
 }
 
@@ -62,7 +62,7 @@ export function useHostsForm({
   const submit = useCallback(
     async (input: HostMutationInput) => {
       if (editing) {
-        const { host } = await api.updateHost(editing.id, input);
+        const { data: host } = await api.updateHost(editing.id, input);
         updateHostCache(queryClient, host);
         setOpen(false);
         toast.success('保存完成');
@@ -71,7 +71,7 @@ export function useHostsForm({
         if (group && group !== '__none__' && !groups.includes(group)) onGroupGone();
         return;
       }
-      const { host } = await api.createHost(input);
+      const { data: host } = await api.createHost(input);
       updateHostCache(queryClient, host);
       setOpen(false);
       onCreated(host);
@@ -123,10 +123,10 @@ export function useHostsRotate({
       const result = await api.rotateHostToken(target.id);
       await refresh();
       const latest = queryClient
-        .getQueryData<HostsResponse>(queryKeys.hosts)
-        ?.hosts.find((item) => item.id === target.id) ?? {
+        .getQueryData<HostsResponse>(queryKeys.hosts())
+        ?.data.find((item) => item.id === target.id) ?? {
         ...target,
-        lastRotatedAt: result.lastRotatedAt,
+        lastRotatedAt: result.data.lastRotatedAt,
       };
       setOpen(false);
       toast.success('轮换完成');

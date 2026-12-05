@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { editorBackTarget } from './editor-back-target';
 
-type Target = Pick<ResourceDetail, 'kind' | 'ruleType'>;
+type Target = Pick<ResourceView, 'kind' | 'ruleType'>;
 
 function target(kind: string, ruleType?: string): Target {
   return { kind, ruleType } as Target;

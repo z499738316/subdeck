@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { Database } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { generateSecretKey } from '../src/platform/crypto.js';
 
 /*
  * AI 网关批量报错通知的真实链路验证：临时 server 进程 + fake 上游 + 本地
@@ -19,6 +20,8 @@ const TOKEN = 'alerts-e2e-gateway-token';
 const UPSTREAM_KEY = 'sk-e2e-upstream-secret';
 const SECRET_MARKER = 'SUBDECK_SECRET_MARKER';
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-alerts-e2e-'));
+// 3.0 空库不生成 secret.key；AI 资源写 API Key 需要配对 key（见 schema-3.0 §9）。
+generateSecretKey(path.join(dataDir, 'secret.key'));
 
 let upstream = null;
 let upstreamPort = 0;
@@ -69,7 +72,7 @@ async function waitForServer(timeoutMs = 30_000) {
       throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
     }
     try {
-      const response = await fetch(`${base}/api/auth/me`);
+      const response = await fetch(`${base}/api/v1/auth/me`);
       if (response.ok) return;
     } catch {
       /* 服务尚未就绪 */
@@ -177,7 +180,7 @@ function handleAlertsUpstream(req, res) {
               type: 'api_error',
               message: `${SECRET_MARKER} stream failure at http://127.0.0.1:${upstreamPort}`,
             },
-          })}\n\n`
+          })}\n\n`,
         );
         return;
       }
@@ -247,12 +250,15 @@ async function startAlertsE2eServer() {
   });
   await waitForServer();
 
-  const setup = await api('/api/auth/setup', {
+  const setup = await api('/api/v1/auth/setup', {
     method: 'POST',
     body: { username: 'alertse2e', password: 'alerts-e2e-password-123' },
   });
   assert.equal(setup.response.status, 201, setup.text);
-  cookie = setup.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
+  cookie = setup.response.headers
+    .getSetCookie()
+    .map((item) => item.split(';')[0])
+    .join('; ');
 }
 
 const ALERT_MAPPINGS = [
@@ -267,7 +273,7 @@ const ALERT_MAPPINGS = [
 ];
 
 async function createAlertModel(index) {
-  const resource = await api('/api/resources', {
+  const resource = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: `E2E Alerts Model ${index}`,
@@ -286,11 +292,11 @@ async function createAlertModel(index) {
     },
   });
   assert.equal(resource.response.status, 201, resource.text);
-  return resource.json.resource.id;
+  return resource.json.data.resource.id;
 }
 
 async function createAlertsAggregate(resourceIds) {
-  const aggregate = await api('/api/aggregates', {
+  const aggregate = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: 'E2E AI Alerts',
@@ -305,13 +311,12 @@ async function createAlertsAggregate(resourceIds) {
 }
 
 async function createAlertsChannel() {
-  const channel = await api('/api/notification-channels', {
+  const channel = await api('/api/v1/notification-channels', {
     method: 'POST',
     body: {
       name: 'E2E 接收端',
       type: 'webhook',
       enabled: true,
-      allowPrivate: true,
       url: `http://127.0.0.1:${receiverPort}/hook`,
       events: ['ai_gateway_error_burst'],
     },
@@ -452,7 +457,7 @@ test('本地请求体校验 400 不计入', async () => {
 
 test('通知投递失败只写发送记录，不影响 AI 响应', async () => {
   // 新增一个指向关闭端口的 Webhook：投递在入队后失败并记录，不影响 AI 响应。
-  const blocked = await api('/api/notification-channels', {
+  const blocked = await api('/api/v1/notification-channels', {
     method: 'POST',
     body: {
       name: 'E2E 阻断渠道',
@@ -473,12 +478,12 @@ test('通知投递失败只写发送记录，不影响 AI 响应', async () => {
   const deadline = Date.now() + 15_000;
   let failed = null;
   while (Date.now() < deadline) {
-    const list = await api('/api/notification-deliveries');
-    failed = list.json.items.find(
+    const list = await api('/api/v1/notification-deliveries');
+    failed = list.json.data.find(
       (item) =>
         item.eventType === 'ai_gateway_error_burst' &&
         item.channelName === 'E2E 阻断渠道' &&
-        item.result === 'failed'
+        item.result === 'failed',
     );
     if (failed) break;
     await sleep(50);

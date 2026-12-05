@@ -139,7 +139,7 @@ function makeRequester(baseUrl, state) {
 }
 
 async function login(baseUrl, state) {
-  const response = await fetch(`${baseUrl}/api/auth/login`, {
+  const response = await fetch(`${baseUrl}/api/v1/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ username: 'admin', password: WORLD_PASSWORD }),

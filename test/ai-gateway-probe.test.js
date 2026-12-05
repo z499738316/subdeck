@@ -15,11 +15,14 @@ import { spawn } from 'node:child_process';
 import { Database } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { generateSecretKey } from '../src/platform/crypto.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOKEN = 'probe-test-gateway-token';
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-probe-test-'));
 const dbPath = path.join(dataDir, 'subdeck.db');
+// 3.0 空库不生成 secret.key；AI 资源写 API Key 需要配对 key（见 schema-3.0 §9）。
+generateSecretKey(path.join(dataDir, 'secret.key'));
 
 let mock = null;
 let mockPort = 0;
@@ -55,7 +58,7 @@ async function waitForServer(timeoutMs = 30_000) {
       throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
     }
     try {
-      const response = await fetch(`${base}/api/auth/me`);
+      const response = await fetch(`${base}/api/v1/auth/me`);
       if (response.ok) return;
     } catch {
       /* 服务尚未就绪 */
@@ -193,7 +196,7 @@ function handleMockRequest(req, res) {
 }
 
 async function createResource() {
-  const resource = await api('/api/resources', {
+  const resource = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: 'Probe Mock',
@@ -212,17 +215,17 @@ async function createResource() {
     },
   });
   assert.equal(resource.response.status, 201, resource.text);
-  return resource.json.resource;
+  return resource.json.data.resource;
 }
 
 async function createAggregate(body) {
-  const created = await api('/api/aggregates', { method: 'POST', body });
+  const created = await api('/api/v1/aggregates', { method: 'POST', body });
   assert.equal(created.response.status, 201, created.text);
-  return created.json.aggregate;
+  return created.json.data.aggregate;
 }
 
 async function flushViaAdminApi() {
-  const result = await api('/api/stats/traffic?range=24h');
+  const result = await api('/api/v1/stats/traffic?range=24h');
   assert.equal(result.response.status, 200, result.text);
 }
 
@@ -303,7 +306,7 @@ test.before(async () => {
   });
   await waitForServer();
 
-  const setup = await api('/api/auth/setup', {
+  const setup = await api('/api/v1/auth/setup', {
     method: 'POST',
     body: { username: 'probetest', password: 'probe-password-123' },
   });
@@ -505,12 +508,12 @@ test('AC-05：管理端流量统计与 AI 消耗接口不含探测行', async ()
     database.close();
   }
 
-  const result = await api('/api/stats/traffic?range=7d');
+  const result = await api('/api/v1/stats/traffic?range=7d');
   assert.equal(result.response.status, 200, result.text);
-  assert.equal(result.json.totals.requests, Number(expected.requests));
-  assert.equal(result.json.totals.errors, Number(expected.errors));
-  assert.equal(result.json.totals.aiRequests, Number(expected.ai_requests));
-  assert.equal(result.json.ai.requests, Number(expected.ai_requests));
+  assert.equal(result.json.data.totals.requests, Number(expected.requests));
+  assert.equal(result.json.data.totals.errors, Number(expected.errors));
+  assert.equal(result.json.data.totals.aiRequests, Number(expected.ai_requests));
+  assert.equal(result.json.data.ai.requests, Number(expected.ai_requests));
 });
 
 test('AC-04：探测行照记访问日志，字段口径不变', async () => {

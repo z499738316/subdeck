@@ -8,11 +8,19 @@
 const API_ROUTE_PATTERN = /^\/(?:deck\/)?api(?:\/|$)/;
 
 // 外部冻结面（严格前缀 + 段边界；禁止 `/api/*` 通配）。notFound 与框架错误出口共用。
+// public：B6a 公开订阅家族（根路径，旧入口在框架级解析失败时输出纯文本 404，不落 3.0 JSON）。
 const EXTERNAL_PREFIXES = Object.freeze([
   ['report', '/api/host/report'],
   ['agent', '/api/host/agent'],
   ['install-link', '/i'],
   ['status-page', '/status-page'],
+  ['public', '/sub'],
+  ['public', '/profile'],
+  ['public', '/rules'],
+  ['public', '/tvbox'],
+  ['public', '/booksource'],
+  ['public', '/opml'],
+  ['public', '/raw'],
 ]);
 
 // 与 fastify-app.js 注册的 routerOptions.maxParamLength 保持一致（单来源在本文件）。
@@ -45,7 +53,7 @@ export function isApiPath(pathname) {
   return API_ROUTE_PATTERN.test(String(pathname || ''));
 }
 
-/** 返回外部面类别（report/agent/install-link/status-page/cc/mcp）或 null。 */
+/** 返回外部面类别（report/agent/install-link/status-page/public/cc/mcp）或 null。 */
 export function externalKindOfPathname(pathname) {
   const raw = String(pathname ?? '');
   // `/cc` 与 `/mcp` 只按原始 URL 严格字面识别：不 strip `/deck`，`/deck/mcp` 仍不是网关；

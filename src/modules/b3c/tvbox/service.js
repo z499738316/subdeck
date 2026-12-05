@@ -18,6 +18,7 @@ export function createTvboxServices({
   db,
   fetchImpl,
   assertSafeUrl,
+  dispatch = null,
   clock = Date.now,
   timing: timingOverride = null,
   maxRequests = TVBOX_CHECK_MAX_REQUESTS,
@@ -52,6 +53,7 @@ export function createTvboxServices({
   const runs = createTvboxRuns({
     db,
     probeTarget,
+    notify: dispatch,
     fetchImpl,
     assertSafeUrl,
     clock,

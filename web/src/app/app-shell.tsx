@@ -52,11 +52,11 @@ function shellCounts(
 ) {
   return {
     resources:
-      resources.isPending || resources.isError ? '—' : String(resources.data?.items.length ?? '—'),
+      resources.isPending || resources.isError ? '—' : String(resources.data?.data.length ?? '—'),
     aggregates:
       aggregates.isPending || aggregates.isError
         ? '—'
-        : String(aggregates.data?.items.length ?? '—'),
+        : String(aggregates.data?.data.length ?? '—'),
     resourcesFailed: resources.isError,
     aggregatesFailed: aggregates.isError,
   };
@@ -127,15 +127,15 @@ export function AppShell() {
       <RouteEffects mainRef={mainRef} scrollRef={scrollRef} />
       {/* DOM 顺序 = 视觉/键盘顺序：顶栏 → 居中 body（菜单卡 → 内容）。 */}
       <DesktopTopBar
-        username={me.data?.username ?? ''}
+        username={me.data?.data.username ?? ''}
         expanded={expanded}
         onToggle={toggleSidebar}
       />
-      <MobileTopBar username={me.data?.username ?? ''} />
+      <MobileTopBar username={me.data?.data.username ?? ''} />
       <div data-testid="shell-body" className="sd-shell-body">
         <ShellSidebar
           counts={shellCounts(resources, aggregates)}
-          version={me.data?.version ?? ''}
+          version={me.data?.data.version ?? ''}
           expanded={expanded}
         />
         <ShellContent
@@ -147,8 +147,8 @@ export function AppShell() {
       </div>
       <MobileNav />
       <ShellFooter
-        icpNumber={me.data?.icpNumber ?? ''}
-        policeNumber={me.data?.policeNumber ?? ''}
+        icpNumber={me.data?.data.icpNumber ?? ''}
+        policeNumber={me.data?.data.policeNumber ?? ''}
       />
     </div>
   );

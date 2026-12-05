@@ -1,21 +1,21 @@
 import type { CodeLanguage } from '@/components/common/code-editor';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 
 const MAX_IMPORT_BYTES = 4 * 1024 * 1024;
 
-export function languageForResource(resource: ResourceDetail): CodeLanguage {
+export function languageForResource(resource: ResourceView): CodeLanguage {
   if (resource.kind === 'opml') return 'xml';
   if (resource.kind === 'tvbox_json' || resource.kind === 'legado_book_source') return 'json';
   if (resource.kind === 'rules') return resource.format === 'yaml' ? 'yaml' : 'text';
   return 'text';
 }
 
-export function isOpmlResource(resource: ResourceDetail): boolean {
+export function isOpmlResource(resource: ResourceView): boolean {
   return resource.kind === 'opml';
 }
 
 /** 下载文件名内的格式后缀；不再从公开路径取文件名。 */
-function extensionForResource(resource: ResourceDetail): string {
+function extensionForResource(resource: ResourceView): string {
   if (resource.kind === 'opml') return 'xml';
   if (
     resource.kind === 'tvbox_json' ||
@@ -28,7 +28,7 @@ function extensionForResource(resource: ResourceDetail): string {
   return 'txt';
 }
 
-export function filenameForResource(resource: ResourceDetail): string {
+export function filenameForResource(resource: ResourceView): string {
   return `${resource.slug || resource.name || 'resource'}.${extensionForResource(resource)}`;
 }
 

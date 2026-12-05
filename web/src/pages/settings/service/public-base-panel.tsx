@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { SectionPanel } from '@/components/common/section-panel';
-import type { SettingsResponse } from '@/lib/api-types';
+import type { SettingsResponse } from '@/lib/contracts/generated';
 import { publicBaseSchema, type PublicBaseValues } from './public-base-model';
 import { PublicBaseActions } from './public-base-actions';
 import { PublicBaseFields } from './public-base-fields';
@@ -15,7 +15,7 @@ export function PublicBasePanel({ data }: { data: SettingsResponse }) {
   const [note, setNote] = useState<PublicBaseNote>(null);
   const form = useForm<PublicBaseValues>({
     resolver: zodResolver(publicBaseSchema),
-    defaultValues: { publicBaseUrl: data.settings.publicBaseUrl ?? '' },
+    defaultValues: { publicBaseUrl: data.data.settings.publicBaseUrl ?? '' },
   });
   const typed = form.watch('publicBaseUrl') ?? '';
   const { submit, save } = usePublicBaseSave({

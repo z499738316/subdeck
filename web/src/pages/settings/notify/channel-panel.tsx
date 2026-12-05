@@ -7,7 +7,7 @@ import { LoadingState } from '@/components/common/loading-state';
 import { SectionPanel } from '@/components/common/section-panel';
 import { Button } from '@/components/ui/button';
 import { api } from '@/lib/api';
-import type { NotificationChannel } from '@/lib/api-types';
+import type { NotificationChannelView } from '@/lib/contracts/generated';
 import { queryKeys } from '@/lib/query-keys';
 import { ChannelDialog } from './channel-dialog';
 import { ChannelRow } from './channel-row';
@@ -26,8 +26,8 @@ function ChannelList({
   channels,
   onEdit,
 }: {
-  channels: NotificationChannel[];
-  onEdit: (channel: NotificationChannel) => void;
+  channels: NotificationChannelView[];
+  onEdit: (channel: NotificationChannelView) => void;
 }) {
   return (
     <div className="overflow-hidden rounded-lg border border-border-soft bg-surface">
@@ -50,10 +50,10 @@ function ChannelPanelBody({
   onEdit,
 }: {
   query: ReturnType<typeof useChannelList>;
-  channels: NotificationChannel[];
+  channels: NotificationChannelView[];
   full: boolean;
   onCreate: () => void;
-  onEdit: (channel: NotificationChannel) => void;
+  onEdit: (channel: NotificationChannelView) => void;
 }) {
   return (
     <>
@@ -95,8 +95,8 @@ function ChannelPanelBody({
 export function ChannelPanel() {
   const query = useChannelList();
   const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState<NotificationChannel | null>(null);
-  const channels = query.data?.items ?? [];
+  const [editing, setEditing] = useState<NotificationChannelView | null>(null);
+  const channels = query.data?.data ?? [];
   const full = channels.length >= MAX_CHANNELS;
   const existingNames = channels
     .filter((channel) => channel.id !== editing?.id)

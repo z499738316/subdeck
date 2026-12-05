@@ -1,5 +1,4 @@
-import type { Aggregate } from '@/lib/api-types';
-import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
+import type { Aggregate } from './aggregate-types';
 import type { AggregateFormState } from './aggregate-model';
 
 const TOKEN_REQUIRED = '访问密钥已开启，请填写密钥或关闭开关';
@@ -10,19 +9,11 @@ function isForcedKind(form: AggregateFormState): boolean {
   return form.kind === 'ai' || form.kind === 'profile';
 }
 
-/**
- * 聚合是否已有访问密钥：`stats.hasAccessToken` 与 secretVault 中的明文密钥取并集。
- * profile 的标记由服务端下发；非 profile 的标记由 sanitize 在响应进入 Query 缓存前
- * 按“本次响应是否带非空 accessToken”写入布尔（token 本身只进 vault），因此路由往返
- * 命中缓存、vault 已清空时仍能识别“已设置”。
- */
+/** 聚合是否已有访问密钥：3.0 只信任服务端 `hasAccessToken`，前端不再持有明文。 */
 export function aggregateHasStoredToken(
-  aggregate: Pick<Aggregate, 'id' | 'stats'> | null | undefined,
+  aggregate: Pick<Aggregate, 'hasAccessToken'> | null | undefined,
 ): boolean {
-  if (!aggregate) return false;
-  return (
-    Boolean(aggregate.stats?.hasAccessToken) || secretVault.has(aggregateSecretKey(aggregate.id))
-  );
+  return Boolean(aggregate?.hasAccessToken);
 }
 
 /**

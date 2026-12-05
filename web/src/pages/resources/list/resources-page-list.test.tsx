@@ -2,7 +2,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Resource } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
 import { RESOURCE_CARD_GRID_CLASS } from '@/components/common/resource-card-grid';
 import { ResourcesPageList } from './resources-page-list';
 
@@ -43,7 +43,7 @@ function expectSharedGridClass(element: Element | null): void {
 
 type ListProps = Parameters<typeof ResourcesPageList>[0];
 
-const resource = {
+const resource: ResourceSummary = {
   id: 101,
   slug: 'demo',
   name: '演示配置',
@@ -60,7 +60,7 @@ const resource = {
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-02T00:00:00.000Z',
   stats: {},
-} as unknown as Resource;
+};
 
 function baseProps(): ListProps {
   return {
@@ -273,7 +273,7 @@ describe('ResourcesPageList <900 强制卡片栅格', () => {
 
 describe('ResourcesPageList 表格地址列', () => {
   it('AI 行显示主机名+路径，可见文字与 title 都不带参数；空地址显示未填写接口地址', async () => {
-    const aiBase = {
+    const aiBase: ResourceSummary = {
       ...resource,
       id: 401,
       slug: 'ai-address',
@@ -284,15 +284,15 @@ describe('ResourcesPageList 表格地址列', () => {
         modelType: 'chat',
         models: [],
       },
-    } as unknown as Resource;
-    const emptyAi = {
+    };
+    const emptyAi: ResourceSummary = {
       ...resource,
       id: 402,
       slug: 'ai-address-empty',
       name: 'AI 空地址',
       kind: 'ai_model',
       ai: { baseUrl: '', modelType: 'chat', models: [] },
-    } as unknown as Resource;
+    };
     const container = await renderList({ items: [aiBase, emptyAi], view: 'table' });
     const address = container.querySelector('[title="api.example.com/v1"]');
     expect(address).not.toBeNull();
@@ -306,7 +306,7 @@ describe('ResourcesPageList 表格地址列', () => {
 
 describe('ResourcesPageList AI 卡片统计', () => {
   it('「全部」页 AI 模型使用 AiClusterCard，而不是通用 ResourceCard', async () => {
-    const aiBase = {
+    const aiBase: ResourceSummary = {
       ...resource,
       kind: 'ai_model',
       id: 201,
@@ -322,11 +322,9 @@ describe('ResourcesPageList AI 卡片统计', () => {
         typeConfig: {},
         limits: {},
         auth: 'auto',
-        allowPrivate: false,
         thinkingPolicy: '',
         hasKey: true,
         budget: {},
-        keyStrategy: '',
         pricing: {},
       },
     };
@@ -364,7 +362,7 @@ describe('ResourcesPageList 表格同步入口', () => {
       ...resource,
       id: 303,
       sourceUrl: 'https://upstream.example/demo.txt',
-    } as unknown as Resource;
+    };
     const container = await renderList({ items: [withSource], view: 'table' });
     const sync = container.querySelector('[data-testid="action-sync-resource-303"]');
     expect(sync).not.toBeNull();

@@ -7,9 +7,12 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { generateSecretKey } from '../src/platform/crypto.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-pricing-api-test-'));
+// 3.0 空库不生成 secret.key；写 API Key/密文需要配对 key（见 schema-3.0 §9）。
+generateSecretKey(path.join(dataDir, 'secret.key'));
 const USERNAME = 'pricingtest';
 const PASSWORD = 'pricing-test-password-123';
 const TOKEN = 'pricing-api-gateway-token';
@@ -41,7 +44,7 @@ async function waitForServer(timeoutMs = 30_000) {
       throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
     }
     try {
-      const response = await fetch(`${base}/api/auth/me`);
+      const response = await fetch(`${base}/api/v1/auth/me`);
       if (response.ok) return;
     } catch {
       /* 服务尚未就绪 */
@@ -85,8 +88,11 @@ async function stopServer() {
   await new Promise((resolve) => current.once('exit', resolve));
 }
 
-async function api(pathname, { method = 'GET', body, auth = true } = {}) {
-  const headers = {};
+async function api(
+  pathname,
+  { method = 'GET', body, auth = true, headers: extraHeaders = {} } = {},
+) {
+  const headers = { ...extraHeaders };
   if (body !== undefined) headers['content-type'] = 'application/json';
   if (auth && cookie) headers.cookie = cookie;
   const response = await fetch(`${base}${pathname}`, {
@@ -110,6 +116,18 @@ async function gateway(pathname) {
   });
   const text = await response.text();
   return { response, text };
+}
+
+/** 3.0 资源更新是整单 PUT + If-Match：先取当前 ETag 与必填 name。 */
+async function updateResource(id, body) {
+  const current = await api(`/api/v1/resources/${id}`);
+  assert.equal(current.response.status, 200, current.text);
+  const headers = { 'if-match': current.response.headers.get('etag') };
+  return api(`/api/v1/resources/${id}`, {
+    method: 'PUT',
+    headers,
+    body: { name: current.data.data.name, ...body },
+  });
 }
 
 const BILLING_KEYS = new Set([
@@ -161,7 +179,9 @@ async function startPricingApiMock() {
         id: 'mock-completion',
         object: 'chat.completion',
         model: 'api-mock-model',
-        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+        choices: [
+          { index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' },
+        ],
         usage: { prompt_tokens: 1, completion_tokens: 1 },
       });
       res.writeHead(200, {
@@ -177,15 +197,18 @@ async function startPricingApiMock() {
 
 async function seedPricingApiResource() {
   await startServer();
-  const setup = await api('/api/auth/setup', {
+  const setup = await api('/api/v1/auth/setup', {
     method: 'POST',
     auth: false,
     body: { username: USERNAME, password: PASSWORD },
   });
   assert.equal(setup.response.status, 201, setup.text);
-  cookie = setup.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
+  cookie = setup.response.headers
+    .getSetCookie()
+    .map((item) => item.split(';')[0])
+    .join('; ');
 
-  const created = await api('/api/resources', {
+  const created = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: 'API 计费模型',
@@ -200,20 +223,21 @@ async function seedPricingApiResource() {
         auth: 'none',
         allowPrivate: true,
         pricing: {
-          enabled: true,
-          inputPrice: '1',
-          outputPrice: '2',
-          cacheWritePrice: '0.5',
-          cacheReadPrice: '0.1',
-          requestPrice: '0.75',
-          multiplier: '2',
+          mode: 'usage',
+          configured: true,
+          input: 1,
+          output: 2,
+          cacheWrite: 0.5,
+          cacheRead: 0.1,
+          request: 0.75,
+          multiplier: 2,
         },
       },
     },
   });
   assert.equal(created.response.status, 201, created.text);
-  resourceId = created.data.resource.id;
-  assert.deepEqual(created.data.resource.ai.pricing, {
+  resourceId = created.data.data.resource.id;
+  assert.deepEqual(created.data.data.resource.ai.pricing, {
     mode: 'usage',
     expression: '',
     input: 1,
@@ -227,7 +251,7 @@ async function seedPricingApiResource() {
 }
 
 async function seedPricingApiAggregate() {
-  const aggregate = await api('/api/aggregates', {
+  const aggregate = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: 'API 计费聚合',
@@ -250,9 +274,9 @@ test.after(async () => {
 });
 
 test('管理员接口返回计费字段，列表接口不丢失', async () => {
-  const listed = await api('/api/resources');
+  const listed = await api('/api/v1/resources');
   assert.equal(listed.response.status, 200, listed.text);
-  const item = listed.data.items.find((row) => row.id === resourceId);
+  const item = listed.data.data.find((row) => row.id === resourceId);
   assert.ok(item);
   assert.deepEqual(item.ai.pricing, {
     mode: 'usage',
@@ -268,77 +292,63 @@ test('管理员接口返回计费字段，列表接口不丢失', async () => {
 });
 
 test('服务端拒绝非法计费输入，错误可读', async () => {
-  const current = await api(`/api/resources/${resourceId}`);
-  assert.equal(current.response.status, 200, current.text);
-  const invalid = await api(`/api/resources/${resourceId}`, {
-    method: 'PUT',
-    body: {
-      name: current.data.resource.name,
-      revision: current.data.resource.revision,
-      ai: { pricing: { enabled: true, inputPrice: 'abc' } },
-    },
+  const invalid = await updateResource(resourceId, {
+    ai: { pricing: { input: 1.1234567 } },
   });
-  assert.equal(invalid.response.status, 400, invalid.text);
-  assert.ok(invalid.data.error.errors.some((message) => message.includes('半角数字')));
+  assert.equal(invalid.response.status, 422, invalid.text);
+  assert.equal(invalid.data.error.code, 'validation_failed');
+  assert.ok(
+    invalid.data.error.fieldErrors.some((item) => item.message.includes('最多 6 位小数')),
+    invalid.text,
+  );
 
-  const after = await api(`/api/resources/${resourceId}`);
-  assert.deepEqual(after.data.resource.ai.pricing, {
-    mode: 'usage',
-    expression: '',
-    input: 1,
-    output: 2,
-    cacheWrite: 0.5,
-    cacheRead: 0.1,
-    request: 0.75,
-    multiplier: 2,
-    configured: true,
-  }, '非法保存不能改动已保存计费');
+  const after = await api(`/api/v1/resources/${resourceId}`);
+  assert.deepEqual(
+    after.data.data.ai.pricing,
+    {
+      mode: 'usage',
+      expression: '',
+      input: 1,
+      output: 2,
+      cacheWrite: 0.5,
+      cacheRead: 0.1,
+      request: 0.75,
+      multiplier: 2,
+      configured: true,
+    },
+    '非法保存不能改动已保存计费',
+  );
 });
 
-test('请求价格支持别名、未提交保留与空白归零', async () => {
-  const current = await api(`/api/resources/${resourceId}`);
-  assert.equal(current.response.status, 200, current.text);
-  const base = current.data.resource;
-  const update = (ai) => api(`/api/resources/${resourceId}`, {
-    method: 'PUT',
-    body: { name: base.name, ai },
-  });
+test('请求价格未提交保留与显式 0 覆盖', async () => {
+  const update = (ai) => updateResource(resourceId, { ai });
 
-  // 主入参：嵌套 ai.pricing.requestPrice。
-  let saved = await update({ pricing: { requestPrice: '0.25' } });
+  // 主入参：嵌套 ai.pricing.request。
+  let saved = await update({ pricing: { request: 0.25 } });
   assert.equal(saved.response.status, 200, saved.text);
-  assert.equal(saved.data.resource.ai.pricing.request, 0.25);
+  assert.equal(saved.data.data.resource.ai.pricing.request, 0.25);
 
   // 只改其他计费字段时，未提交的请求价格保留旧值。
-  saved = await update({ pricing: { inputPrice: '1' } });
+  saved = await update({ pricing: { input: 1 } });
   assert.equal(saved.response.status, 200, saved.text);
-  assert.equal(saved.data.resource.ai.pricing.request, 0.25);
+  assert.equal(saved.data.data.resource.ai.pricing.request, 0.25);
 
-  // 兼容 ai.pricing.request 与平铺 ai.requestPrice 两种旧写法。
-  saved = await update({ pricing: { request: '0.5' } });
+  // 显式 0 允许把请求费清零。
+  saved = await update({ pricing: { request: 0 } });
   assert.equal(saved.response.status, 200, saved.text);
-  assert.equal(saved.data.resource.ai.pricing.request, 0.5);
-
-  saved = await update({ requestPrice: '0.6' });
-  assert.equal(saved.response.status, 200, saved.text);
-  assert.equal(saved.data.resource.ai.pricing.request, 0.6);
-
-  // 显式空白按 0，允许把请求费清零。
-  saved = await update({ pricing: { requestPrice: '   ' } });
-  assert.equal(saved.response.status, 200, saved.text);
-  assert.equal(saved.data.resource.ai.pricing.request, 0);
+  assert.equal(saved.data.data.resource.ai.pricing.request, 0);
 
   // 恢复 0.75，供后面的重启持久化断言使用。
-  saved = await update({ pricing: { requestPrice: '0.75' } });
+  saved = await update({ pricing: { request: 0.75 } });
   assert.equal(saved.response.status, 200, saved.text);
 
-  // 非法请求价格给出带字段名的可读错误，且不改动已保存值。
-  const invalid = await update({ pricing: { requestPrice: '1e3' } });
-  assert.equal(invalid.response.status, 400, invalid.text);
-  assert.ok(invalid.data.error.errors.some((message) => message.includes('每次请求价格')));
-  const after = await api(`/api/resources/${resourceId}`);
+  // 非法类型由契约 422 拒绝，且不改动已保存值。
+  const invalid = await update({ pricing: { request: '1e3' } });
+  assert.equal(invalid.response.status, 422, invalid.text);
+  assert.equal(invalid.data.error.code, 'validation_failed');
+  const after = await api(`/api/v1/resources/${resourceId}`);
   assert.equal(after.response.status, 200, after.text);
-  assert.equal(after.data.resource.ai.pricing.request, 0.75);
+  assert.equal(after.data.data.ai.pricing.request, 0.75);
 });
 
 const EXPRESSION = [
@@ -356,7 +366,7 @@ test('计费方式与表达式保存、读取、未提交保留与非法输入 4
 });
 
 async function createExpressionPricingResource() {
-  const created = await api('/api/resources', {
+  const created = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: '表达式计费模型',
@@ -371,26 +381,28 @@ async function createExpressionPricingResource() {
         auth: 'none',
         allowPrivate: true,
         pricing: {
-          enabled: true,
           mode: 'expression',
           expression: EXPRESSION,
-          inputPrice: '1',
-          outputPrice: '2',
-          cacheWritePrice: '0.5',
-          cacheReadPrice: '0.1',
-          requestPrice: '0.75',
-          multiplier: '2',
+          configured: true,
+          input: 1,
+          output: 2,
+          cacheWrite: 0.5,
+          cacheRead: 0.1,
+          request: 0.75,
+          multiplier: 2,
         },
       },
     },
   });
   assert.equal(created.response.status, 201, created.text);
   assert.ok(
-    !(created.data.warnings || []).some((message) => message.includes('2028 年节假日数据缺失')),
-    '保存校验内部使用的 2028 样例向量不应进入保存响应的 warnings'
+    !(created.data.data.warnings || []).some((message) =>
+      message.includes('2028 年节假日数据缺失'),
+    ),
+    '保存校验内部使用的 2028 样例向量不应进入保存响应的 warnings',
   );
-  expressionResourceId = created.data.resource.id;
-  assert.deepEqual(created.data.resource.ai.pricing, {
+  expressionResourceId = created.data.data.resource.id;
+  assert.deepEqual(created.data.data.resource.ai.pricing, {
     mode: 'expression',
     expression: EXPRESSION,
     input: 1,
@@ -402,122 +414,103 @@ async function createExpressionPricingResource() {
     configured: true,
   });
 
-  const read = await api(`/api/resources/${expressionResourceId}`);
+  const read = await api(`/api/v1/resources/${expressionResourceId}`);
   assert.equal(read.response.status, 200, read.text);
-  assert.equal(read.data.resource.ai.pricing.mode, 'expression');
-  assert.equal(read.data.resource.ai.pricing.expression, EXPRESSION);
+  assert.equal(read.data.data.ai.pricing.mode, 'expression');
+  assert.equal(read.data.data.ai.pricing.expression, EXPRESSION);
 }
 
 async function assertExpressionPricingUpdates() {
   // 未提交 mode / expression 时保留；只提交价格也不丢失。
-  let saved = await api(`/api/resources/${expressionResourceId}`, {
-    method: 'PUT',
-    body: { ai: { pricing: { inputPrice: '1.5' } } },
+  let saved = await updateResource(expressionResourceId, {
+    ai: { pricing: { input: 1.5 } },
   });
   assert.equal(saved.response.status, 200, saved.text);
-  assert.equal(saved.data.resource.ai.pricing.mode, 'expression');
-  assert.equal(saved.data.resource.ai.pricing.expression, EXPRESSION);
+  assert.equal(saved.data.data.resource.ai.pricing.mode, 'expression');
+  assert.equal(saved.data.data.resource.ai.pricing.expression, EXPRESSION);
   assert.ok(
-    !(saved.data.warnings || []).some((message) => message.includes('2028 年节假日数据缺失')),
-    '更新表达式模型不应返回内部样例的 2028 缺失 warning'
+    !(saved.data.data.warnings || []).some((message) => message.includes('2028 年节假日数据缺失')),
+    '更新表达式模型不应返回内部样例的 2028 缺失 warning',
   );
 
   // 切到按次时表达式仍保留，只是不再参与计算；再切回表达式无需重填。
-  saved = await api(`/api/resources/${expressionResourceId}`, {
-    method: 'PUT',
-    body: { ai: { pricing: { mode: 'per_request', requestPrice: '0.9' } } },
+  saved = await updateResource(expressionResourceId, {
+    ai: { pricing: { mode: 'per_request', request: 0.9 } },
   });
   assert.equal(saved.response.status, 200, saved.text);
-  assert.equal(saved.data.resource.ai.pricing.mode, 'per_request');
-  assert.equal(saved.data.resource.ai.pricing.expression, EXPRESSION);
-  assert.equal(saved.data.resource.ai.pricing.request, 0.9);
+  assert.equal(saved.data.data.resource.ai.pricing.mode, 'per_request');
+  assert.equal(saved.data.data.resource.ai.pricing.expression, EXPRESSION);
+  assert.equal(saved.data.data.resource.ai.pricing.request, 0.9);
 
-  saved = await api(`/api/resources/${expressionResourceId}`, {
-    method: 'PUT',
-    body: { ai: { pricing: { mode: 'expression' } } },
+  saved = await updateResource(expressionResourceId, {
+    ai: { pricing: { mode: 'expression' } },
   });
   assert.equal(saved.response.status, 200, saved.text);
-  assert.equal(saved.data.resource.ai.pricing.mode, 'expression');
+  assert.equal(saved.data.data.resource.ai.pricing.mode, 'expression');
 }
 
 async function assertExpressionPricingErrors() {
   // 非法 mode：字段可定位，且不改动已保存值。
-  const badMode = await api(`/api/resources/${expressionResourceId}`, {
-    method: 'PUT',
-    body: { ai: { pricing: { mode: 'token' } } },
+  const badMode = await updateResource(expressionResourceId, {
+    ai: { pricing: { mode: 'token' } },
   });
-  assert.equal(badMode.response.status, 400, badMode.text);
-  assert.equal(badMode.data.error.errorDetails[0].field, 'ai.pricing.mode');
-  let after = await api(`/api/resources/${expressionResourceId}`);
-  assert.equal(after.data.resource.ai.pricing.mode, 'expression');
-  assert.equal(after.data.resource.ai.pricing.expression, EXPRESSION);
+  assert.equal(badMode.response.status, 422, badMode.text);
+  assert.equal(badMode.data.error.code, 'validation_failed');
+  let after = await api(`/api/v1/resources/${expressionResourceId}`);
+  assert.equal(after.data.data.ai.pricing.mode, 'expression');
+  assert.equal(after.data.data.ai.pricing.expression, EXPRESSION);
 
-  // 非法表达式：400 + field/index/length，旧值不变。
-  const badExpression = await api(`/api/resources/${expressionResourceId}`, {
-    method: 'PUT',
-    body: { ai: { pricing: { expression: 'foo + 1' } } },
+  // 非法表达式：422 + 字段定位，旧值不变。
+  const badExpression = await updateResource(expressionResourceId, {
+    ai: { pricing: { expression: 'foo + 1' } },
   });
-  assert.equal(badExpression.response.status, 400, badExpression.text);
-  const badDetail = badExpression.data.error.errorDetails.find(
-    (item) => item.field === 'ai.pricing.expression'
+  assert.equal(badExpression.response.status, 422, badExpression.text);
+  const badDetail = badExpression.data.error.fieldErrors.find((item) =>
+    item.path.endsWith('ai.pricing.expression'),
   );
   assert.ok(badDetail, badExpression.text);
-  assert.equal(badDetail.index, 0);
-  assert.equal(badDetail.length, 3);
   assert.match(badDetail.message, /未知变量/);
-  after = await api(`/api/resources/${expressionResourceId}`);
-  assert.equal(after.data.resource.ai.pricing.expression, EXPRESSION);
+  after = await api(`/api/v1/resources/${expressionResourceId}`);
+  assert.equal(after.data.data.ai.pricing.expression, EXPRESSION);
 }
 
 async function assertExpressionPricingInjection() {
   // 表达式模式下启用计费却填空表达式：拒绝。
-  const emptyExpression = await api(`/api/resources/${expressionResourceId}`, {
-    method: 'PUT',
-    body: { ai: { pricing: { mode: 'expression', expression: '   ' } } },
+  const emptyExpression = await updateResource(expressionResourceId, {
+    ai: { pricing: { mode: 'expression', expression: '   ' } },
   });
-  assert.equal(emptyExpression.response.status, 400, emptyExpression.text);
+  assert.equal(emptyExpression.response.status, 422, emptyExpression.text);
   assert.ok(
-    emptyExpression.data.error.errors.some((message) => message.includes('必须填写表达式')),
-    emptyExpression.text
+    emptyExpression.data.error.fieldErrors.some((item) => item.message.includes('必须填写表达式')),
+    emptyExpression.text,
   );
 
-  // 超过 2,000 个字符，错误位置指向 2,001 个字符处。
-  const tooLong = await api(`/api/resources/${expressionResourceId}`, {
-    method: 'PUT',
-    body: { ai: { pricing: { expression: `fixed(0.01)${' '.repeat(1988)}+1` } } },
+  // 超过 2,000 个字符被拒绝。
+  const tooLong = await updateResource(expressionResourceId, {
+    ai: { pricing: { expression: `fixed(0.01)${' '.repeat(1988)}+1` } },
   });
-  assert.equal(tooLong.response.status, 400, tooLong.text);
-  const longDetail = tooLong.data.error.errorDetails.find(
-    (item) => item.field === 'ai.pricing.expression'
+  assert.equal(tooLong.response.status, 422, tooLong.text);
+  assert.ok(
+    tooLong.data.error.fieldErrors.some((item) => /2,000 个字符/.test(item.message)),
+    tooLong.text,
   );
-  assert.equal(longDetail.index, 2000);
-  assert.equal(longDetail.length, 1);
 
   // 注入和属性访问同样在保存入口被拒绝。
-  for (const expression of [
-    'eval("1")',
-    'p.constructor',
-    'process.env',
-    'tier("a" + "b", 1)',
-  ]) {
-    const rejected = await api(`/api/resources/${expressionResourceId}`, {
-      method: 'PUT',
-      body: { ai: { pricing: { expression } } },
+  for (const expression of ['eval("1")', 'p.constructor', 'process.env', 'tier("a" + "b", 1)']) {
+    const rejected = await updateResource(expressionResourceId, {
+      ai: { pricing: { expression } },
     });
-    assert.equal(rejected.response.status, 400, `${expression}: ${rejected.text}`);
+    assert.equal(rejected.response.status, 422, `${expression}: ${rejected.text}`);
   }
 
   // 收尾：恢复表达式与按次价格，供重启持久化断言。
-  const saved = await api(`/api/resources/${expressionResourceId}`, {
-    method: 'PUT',
-    body: {
-      ai: {
-        pricing: {
-          mode: 'expression',
-          expression: EXPRESSION,
-          inputPrice: '1',
-          requestPrice: '0.75',
-        },
+  const saved = await updateResource(expressionResourceId, {
+    ai: {
+      pricing: {
+        mode: 'expression',
+        expression: EXPRESSION,
+        input: 1,
+        request: 0.75,
       },
     },
   });
@@ -531,10 +524,10 @@ test('表达式试算接口：成功、错误定位、不落库', async () => {
 });
 
 async function assertPricingPreviewSuccess() {
-  const before = await api('/api/resources');
-  const beforeCount = before.data.items.length;
+  const before = await api('/api/v1/resources');
+  const beforeCount = before.data.data.length;
 
-  const preview = await api('/api/ai/pricing/preview', {
+  const preview = await api('/api/v1/ai/pricing/preview', {
     method: 'POST',
     body: {
       expression: EXPRESSION,
@@ -543,12 +536,12 @@ async function assertPricingPreviewSuccess() {
     },
   });
   assert.equal(preview.response.status, 200, preview.text);
-  assert.equal(preview.data.cost, 0.006008);
-  assert.equal(preview.data.tier, 'peak');
-  assert.equal(preview.data.holiday, false);
-  assert.equal(preview.data.workday, true);
-  assert.equal(preview.data.time, '2026-01-05 09:00');
-  assert.deepEqual(preview.data.variables, {
+  assert.equal(preview.data.data.cost, 0.006008);
+  assert.equal(preview.data.data.tier, 'peak');
+  assert.equal(preview.data.data.holiday, false);
+  assert.equal(preview.data.data.workday, true);
+  assert.equal(preview.data.data.time, '2026-01-05 09:00');
+  assert.deepEqual(preview.data.data.variables, {
     p: 0.001,
     c: 0.0005,
     cr: 0.0002,
@@ -562,17 +555,17 @@ async function assertPricingPreviewSuccess() {
     date: 20260105,
   });
   assert.deepEqual(
-    preview.data.warnings,
+    preview.data.data.warnings,
     [],
-    '2026 试算不应带出保存校验内部样例的 2028 缺失年份 warning'
+    '2026 试算不应带出保存校验内部样例的 2028 缺失年份 warning',
   );
-  assert.equal(preview.data.usage.billableInput, 1000);
+  assert.equal(preview.data.data.usage.billableInput, 1000);
   return beforeCount;
 }
 
 async function assertPricingPreviewWarningsAndProtocols() {
   // 2027 已知年份同样不应出现 2028 缺失提示；只有实际使用 2028 时才提示。
-  const preview2027 = await api('/api/ai/pricing/preview', {
+  const preview2027 = await api('/api/v1/ai/pricing/preview', {
     method: 'POST',
     body: {
       expression: EXPRESSION,
@@ -581,9 +574,9 @@ async function assertPricingPreviewWarningsAndProtocols() {
     },
   });
   assert.equal(preview2027.response.status, 200, preview2027.text);
-  assert.deepEqual(preview2027.data.warnings, [], '2027 试算不应提示 2028 缺失');
+  assert.deepEqual(preview2027.data.data.warnings, [], '2027 试算不应提示 2028 缺失');
 
-  const preview2028 = await api('/api/ai/pricing/preview', {
+  const preview2028 = await api('/api/v1/ai/pricing/preview', {
     method: 'POST',
     body: {
       expression: EXPRESSION,
@@ -593,12 +586,12 @@ async function assertPricingPreviewWarningsAndProtocols() {
   });
   assert.equal(preview2028.response.status, 200, preview2028.text);
   assert.ok(
-    preview2028.data.warnings.some((message) => message.includes('2028 年节假日数据缺失')),
-    preview2028.text
+    preview2028.data.data.warnings.some((message) => message.includes('2028 年节假日数据缺失')),
+    preview2028.text,
   );
 
   // OpenAI 协议下计费输入扣除缓存读，但 len 保持完整输入。
-  const openai = await api('/api/ai/pricing/preview', {
+  const openai = await api('/api/v1/ai/pricing/preview', {
     method: 'POST',
     body: {
       expression: 'p * 1000 + len / 1000000',
@@ -607,37 +600,44 @@ async function assertPricingPreviewWarningsAndProtocols() {
     },
   });
   assert.equal(openai.response.status, 200, openai.text);
-  assert.equal(openai.data.cost, 0.8011);
-  assert.equal(openai.data.usage.billableInput, 800);
-  assert.equal(openai.data.variables.p, 0.0008);
-  assert.equal(openai.data.variables.len, 1100);
+  assert.equal(openai.data.data.cost, 0.8011);
+  assert.equal(openai.data.data.usage.billableInput, 800);
+  assert.equal(openai.data.data.variables.p, 0.0008);
+  assert.equal(openai.data.data.variables.len, 1100);
 
-  const unknown = await api('/api/ai/pricing/preview', {
+  const unknown = await api('/api/v1/ai/pricing/preview', {
     method: 'POST',
     body: { expression: 'foo + 1', time: '2026-01-05 09:00' },
   });
-  assert.equal(unknown.response.status, 400, unknown.text);
+  assert.equal(unknown.response.status, 422, unknown.text);
   assert.equal(unknown.data.error.code, 'invalid_expression');
-  assert.equal(unknown.data.error.field, 'ai.pricing.expression');
-  assert.equal(unknown.data.error.index, 0);
-  assert.equal(unknown.data.error.length, 3);
+  assert.equal(unknown.data.error.details.index, 0);
+  assert.equal(unknown.data.error.details.length, 3);
 }
 
 async function assertPricingPreviewInvalid(beforeCount) {
+  // 契约层非法 usage（负数/小数）由 schema 422 拒绝。
   for (const body of [
     { expression: 'p * 2', usage: { input: -1 } },
     { expression: 'p * 2', usage: { input: 1.5 } },
+  ]) {
+    const bad = await api('/api/v1/ai/pricing/preview', { method: 'POST', body });
+    assert.equal(bad.response.status, 422, JSON.stringify(body));
+    assert.equal(bad.data.error.code, 'validation_failed');
+  }
+  // 表达式/时间业务错误统一 422 invalid_expression。
+  for (const body of [
     { expression: 'p * 2', time: '2026-13-01 09:00' },
     { expression: 'p.toString()' },
     { expression: '' },
   ]) {
-    const bad = await api('/api/ai/pricing/preview', { method: 'POST', body });
-    assert.equal(bad.response.status, 400, JSON.stringify(body));
+    const bad = await api('/api/v1/ai/pricing/preview', { method: 'POST', body });
+    assert.equal(bad.response.status, 422, JSON.stringify(body));
     assert.equal(bad.data.error.code, 'invalid_expression');
   }
 
-  const after = await api('/api/resources');
-  assert.equal(after.data.items.length, beforeCount, '试算不得创建资源');
+  const after = await api('/api/v1/resources');
+  assert.equal(after.data.data.length, beforeCount, '试算不得创建资源');
 }
 
 test('节假日管理接口：读取、校验、保存、错误不覆盖、恢复内置', async () => {
@@ -648,27 +648,28 @@ test('节假日管理接口：读取、校验、保存、错误不覆盖、恢�
 });
 
 async function assertHolidayAdminSave() {
-  const initial = await api('/api/settings/ai-holidays');
+  const initial = await api('/api/v1/settings/ai-holidays');
   assert.equal(initial.response.status, 200, initial.text);
-  assert.equal(initial.data.builtin.version, 'builtin-2026-2027.1');
-  assert.deepEqual(initial.data.builtin.years, [2026, 2027]);
-  assert.equal(initial.data.overrides, null);
-  assert.equal(initial.data.json, '');
+  assert.equal(initial.data.data.builtin.version, 'builtin-2026-2027.1');
+  assert.deepEqual(initial.data.data.builtin.years, [2026, 2027]);
+  assert.equal(initial.data.data.overrides, null);
+  assert.equal(initial.data.data.json, '');
 
-  const nonString = await api('/api/settings/ai-holidays', {
+  const nonString = await api('/api/v1/settings/ai-holidays', {
     method: 'PUT',
     body: { json: { version: 'x' } },
   });
-  assert.equal(nonString.response.status, 400, nonString.text);
+  assert.equal(nonString.response.status, 422, nonString.text);
   assert.equal(nonString.data.error.code, 'invalid_holidays');
 
-  const invalidJson = await api('/api/settings/ai-holidays', {
+  const invalidJson = await api('/api/v1/settings/ai-holidays', {
     method: 'PUT',
     body: { json: '{bad json' },
   });
-  assert.equal(invalidJson.response.status, 400, invalidJson.text);
-  assert.ok(Array.isArray(invalidJson.data.error.errors));
-  assert.ok(invalidJson.data.error.errors.length >= 1);
+  assert.equal(invalidJson.response.status, 422, invalidJson.text);
+  assert.equal(invalidJson.data.error.code, 'invalid_holidays');
+  assert.ok(Array.isArray(invalidJson.data.error.fieldErrors));
+  assert.ok(invalidJson.data.error.fieldErrors.length >= 1);
 
   const custom = {
     version: 'custom-2028.1',
@@ -680,20 +681,20 @@ async function assertHolidayAdminSave() {
       },
     },
   };
-  const saved = await api('/api/settings/ai-holidays', {
+  const saved = await api('/api/v1/settings/ai-holidays', {
     method: 'PUT',
     body: { json: JSON.stringify(custom) },
   });
   assert.equal(saved.response.status, 200, saved.text);
-  assert.deepEqual(saved.data.overrides.years, [2028]);
-  assert.equal(saved.data.overrides.version, 'custom-2028.1');
-  assert.match(saved.data.json, /custom-2028\.1/);
+  assert.deepEqual(saved.data.data.overrides.years, [2028]);
+  assert.equal(saved.data.data.overrides.version, 'custom-2028.1');
+  assert.match(saved.data.data.json, /custom-2028\.1/);
 }
 
 function createHolidayPreviewCaller() {
   const expression = 'holiday ? fixed(1) : fixed(2)';
   const holidayAt = (time) =>
-    api('/api/ai/pricing/preview', {
+    api('/api/v1/ai/pricing/preview', {
       method: 'POST',
       body: { expression, time },
     });
@@ -702,14 +703,14 @@ function createHolidayPreviewCaller() {
 
 async function assertHolidayOverrideActive(holidayAt) {
   const jan1 = await holidayAt('2028-01-01 10:00');
-  assert.equal(jan1.data.cost, 1);
-  assert.equal(jan1.data.holiday, true);
-  assert.deepEqual(jan1.data.warnings, [], '覆盖 2028 后不应再提示缺失');
+  assert.equal(jan1.data.data.cost, 1);
+  assert.equal(jan1.data.data.holiday, true);
+  assert.deepEqual(jan1.data.data.warnings, [], '覆盖 2028 后不应再提示缺失');
   const jan3 = await holidayAt('2028-01-03 10:00');
-  assert.equal(jan3.data.cost, 2);
-  assert.equal(jan3.data.holiday, false);
-  assert.equal(jan3.data.workday, true);
-  assert.equal(jan3.data.weekday, 1);
+  assert.equal(jan3.data.data.cost, 2);
+  assert.equal(jan3.data.data.holiday, false);
+  assert.equal(jan3.data.data.workday, true);
+  assert.equal(jan3.data.data.weekday, 1);
 }
 
 async function assertHolidayOverrideLimits(holidayAt) {
@@ -720,59 +721,55 @@ async function assertHolidayOverrideLimits(holidayAt) {
       2028: { holidays: ['2028-01-01'], workdays: ['2028-01-01'] },
     },
   };
-  const rejected = await api('/api/settings/ai-holidays', {
+  const rejected = await api('/api/v1/settings/ai-holidays', {
     method: 'PUT',
     body: { json: JSON.stringify(overlapping) },
   });
-  assert.equal(rejected.response.status, 400, rejected.text);
+  assert.equal(rejected.response.status, 422, rejected.text);
   assert.ok(
-    rejected.data.error.errors.some((item) => /同时出现/.test(item.message)),
-    rejected.text
+    rejected.data.error.fieldErrors.some((item) => /同时出现/.test(item.message)),
+    rejected.text,
   );
-  const stillCustom = await api('/api/settings/ai-holidays');
-  assert.equal(stillCustom.data.overrides.version, 'custom-2028.1');
+  const stillCustom = await api('/api/v1/settings/ai-holidays');
+  assert.equal(stillCustom.data.data.overrides.version, 'custom-2028.1');
   const stillHoliday = await holidayAt('2028-01-01 10:00');
-  assert.equal(stillHoliday.data.cost, 1);
+  assert.equal(stillHoliday.data.data.cost, 1);
 
-  // 64 KB 上限由接口返回 400，不落库。
-  const oversize = await api('/api/settings/ai-holidays', {
+  // 3.0 覆盖存储上限 256 KiB，由接口返回 413，不落库。
+  const oversize = await api('/api/v1/settings/ai-holidays', {
     method: 'PUT',
     body: {
       json: JSON.stringify({
         version: 'v',
-        source: 'x'.repeat(70 * 1024),
+        source: 'x'.repeat(300 * 1024),
         years: { 2028: { holidays: [], workdays: [] } },
       }),
     },
   });
-  assert.equal(oversize.response.status, 400, oversize.text);
-  assert.ok(oversize.data.error.errors.some((item) => /64 KB/.test(item.message)));
+  assert.equal(oversize.response.status, 413, oversize.text);
+  assert.equal(oversize.data.error.code, 'payload_too_large');
 
-  const reset = await api('/api/settings/ai-holidays/reset', { method: 'POST' });
+  const reset = await api('/api/v1/settings/ai-holidays/reset', { method: 'POST' });
   assert.equal(reset.response.status, 200, reset.text);
-  assert.equal(reset.data.overrides, null);
-  assert.equal(reset.data.json, '');
+  assert.equal(reset.data.data.overrides, null);
+  assert.equal(reset.data.data.json, '');
 
   const missing = await holidayAt('2028-01-01 10:00');
-  assert.equal(missing.data.cost, 2);
-  assert.equal(missing.data.holiday, false);
+  assert.equal(missing.data.data.cost, 2);
+  assert.equal(missing.data.data.holiday, false);
   assert.ok(
-    missing.data.warnings.some((message) => message.includes('2028 年节假日数据缺失')),
-    missing.text
+    missing.data.data.warnings.some((message) => message.includes('2028 年节假日数据缺失')),
+    missing.text,
   );
 }
 
 test('公开网关不泄露表达式内容与新增计费字段', async () => {
   const marker = 'BILLING_SECRET_MARKER_9f31';
-  const current = await api(`/api/resources/${resourceId}`);
-  const saved = await api(`/api/resources/${resourceId}`, {
-    method: 'PUT',
-    body: {
-      ai: {
-        pricing: {
-          mode: 'expression',
-          expression: `tier("${marker}", fixed(0.01))`,
-        },
+  const saved = await updateResource(resourceId, {
+    ai: {
+      pricing: {
+        mode: 'expression',
+        expression: `tier("${marker}", fixed(0.01))`,
       },
     },
   });
@@ -785,30 +782,26 @@ test('公开网关不泄露表达式内容与新增计费字段', async () => {
       assertNoBillingFields(JSON.parse(result.text));
     }
   } finally {
-    const restored = await api(`/api/resources/${resourceId}`, {
-      method: 'PUT',
-      body: {
-        ai: {
-          pricing: {
-            mode: 'usage',
-            expression: '',
-            inputPrice: '1',
-            outputPrice: '2',
-            cacheWritePrice: '0.5',
-            cacheReadPrice: '0.1',
-            requestPrice: '0.75',
-            multiplier: '2',
-          },
+    const restored = await updateResource(resourceId, {
+      ai: {
+        pricing: {
+          mode: 'usage',
+          expression: '',
+          input: 1,
+          output: 2,
+          cacheWrite: 0.5,
+          cacheRead: 0.1,
+          request: 0.75,
+          multiplier: 2,
         },
       },
     });
     assert.equal(restored.response.status, 200, restored.text);
   }
-  void current;
 });
 
 test('测试连接不受计费输入影响', async () => {
-  const result = await api('/api/ai/models/test', {
+  const result = await api('/api/v1/ai/models/actions/test', {
     method: 'POST',
     body: {
       resourceId,
@@ -818,12 +811,13 @@ test('测试连接不受计费输入影响', async () => {
         model: 'api-mock-model',
         auth: 'none',
         allowPrivate: true,
-        pricing: { enabled: true, inputPrice: 'not-a-number', multiplier: '1e3' },
+        // 非法表达式在“测试连接”路径不参与校验（validatePricing:false）。
+        pricing: { mode: 'expression', expression: 'not valid +' },
       },
     },
   });
   assert.equal(result.response.status, 200, result.text);
-  assert.equal(result.data.result.ok, true);
+  assert.equal(result.data.data.result.ok, true);
 });
 
 test('公开网关信息与模型列表不泄露计费字段', async () => {
@@ -838,16 +832,19 @@ test('公开网关信息与模型列表不泄露计费字段', async () => {
 test('重启服务后三种计费字段保留，新增列迁移幂等', async () => {
   await stopServer();
   await startServer();
-  const login = await api('/api/auth/login', {
+  const login = await api('/api/v1/auth/login', {
     method: 'POST',
     auth: false,
     body: { username: USERNAME, password: PASSWORD },
   });
   assert.equal(login.response.status, 200, login.text);
-  cookie = login.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
-  const read = await api(`/api/resources/${resourceId}`);
+  cookie = login.response.headers
+    .getSetCookie()
+    .map((item) => item.split(';')[0])
+    .join('; ');
+  const read = await api(`/api/v1/resources/${resourceId}`);
   assert.equal(read.response.status, 200, read.text);
-  assert.deepEqual(read.data.resource.ai.pricing, {
+  assert.deepEqual(read.data.data.ai.pricing, {
     mode: 'usage',
     expression: '',
     input: 1,
@@ -859,10 +856,10 @@ test('重启服务后三种计费字段保留，新增列迁移幂等', async ()
     configured: true,
   });
 
-  const expressionRead = await api(`/api/resources/${expressionResourceId}`);
+  const expressionRead = await api(`/api/v1/resources/${expressionResourceId}`);
   assert.equal(expressionRead.response.status, 200, expressionRead.text);
-  assert.equal(expressionRead.data.resource.ai.pricing.mode, 'expression');
-  assert.equal(expressionRead.data.resource.ai.pricing.expression, EXPRESSION);
-  assert.equal(expressionRead.data.resource.ai.pricing.input, 1);
-  assert.equal(expressionRead.data.resource.ai.pricing.request, 0.75);
+  assert.equal(expressionRead.data.data.ai.pricing.mode, 'expression');
+  assert.equal(expressionRead.data.data.ai.pricing.expression, EXPRESSION);
+  assert.equal(expressionRead.data.data.ai.pricing.input, 1);
+  assert.equal(expressionRead.data.data.ai.pricing.request, 0.75);
 });

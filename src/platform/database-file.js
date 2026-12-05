@@ -19,7 +19,24 @@ export const DEFAULT_BUSY_TIMEOUT_MS = 5000;
 const PLATFORM_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(PLATFORM_DIR, '../..');
 export const REPO_DATA_DIR = path.join(REPO_ROOT, 'data');
-export const FORBIDDEN_DATA_DIR_PREFIXES = Object.freeze(['/data']);
+/*
+ * B6a 裁决 2：运行时 initDb 允许容器标准 DATA_DIR=/data（显式 opt-in）；
+ * 迁移/备份/恢复 CLI 仍默认禁止 /data，除非显式 --allow-data-root。
+ * 系统目录始终禁止，避免把数据库写进 /etc、/usr 等位置。
+ */
+export const FORBIDDEN_DATA_DIR_PREFIXES = Object.freeze([
+  '/etc',
+  '/usr',
+  '/bin',
+  '/sbin',
+  '/boot',
+  '/proc',
+  '/sys',
+  '/dev',
+  '/lib',
+  '/lib64',
+]);
+export const CONTAINER_DATA_ROOT = '/data';
 
 export function assertAbsolutePath(value, label) {
   if (typeof value !== 'string' || value.length === 0 || !path.isAbsolute(value)) {
@@ -60,14 +77,20 @@ function isSameOrInside(candidate, base) {
   return candidate === normalized || candidate.startsWith(`${normalized}${path.sep}`);
 }
 
-function assertNotForbiddenDataDir(candidate, label) {
+function assertNotForbiddenDataDir(candidate, label, { allowDataRoot = false } = {}) {
   if (candidate === path.parse(candidate).root) {
     throw new PlatformError('DATA_DIR_INVALID', `${label} 不能是文件系统根目录`);
   }
   for (const prefix of FORBIDDEN_DATA_DIR_PREFIXES) {
     if (isSameOrInside(candidate, prefix)) {
-      throw new PlatformError('DATA_DIR_FORBIDDEN', `${label} 不能指向 /data`);
+      throw new PlatformError('DATA_DIR_FORBIDDEN', `${label} 不能指向系统目录`);
     }
+  }
+  if (!allowDataRoot && isSameOrInside(candidate, CONTAINER_DATA_ROOT)) {
+    throw new PlatformError(
+      'DATA_DIR_FORBIDDEN',
+      `${label} 不能指向 /data（需显式允许容器数据根）`,
+    );
   }
   if (isSameOrInside(candidate, REPO_DATA_DIR) || isSameOrInside(candidate, realRepoDataDir())) {
     throw new PlatformError('DATA_DIR_FORBIDDEN', `${label} 不能指向仓库 data`);
@@ -86,7 +109,10 @@ function realRepoDataDir() {
  * 校验 dataDir 的字面路径与 realpath 均落在允许范围；不创建目录、不写文件系统。
  * 返回 { literal, real, existed }，调用方负责建目录并再次 realpath。
  */
-export function assertAllowedDataDirPath(dataDir, { label = 'dataDir' } = {}) {
+export function assertAllowedDataDirPath(
+  dataDir,
+  { label = 'dataDir', allowDataRoot = false } = {},
+) {
   assertAbsolutePath(dataDir, label);
   const literal = path.resolve(dataDir);
   let stat = null;
@@ -105,7 +131,7 @@ export function assertAllowedDataDirPath(dataDir, { label = 'dataDir' } = {}) {
   }
   const real = realpathAllowMissing(literal, label);
   for (const candidate of new Set([literal, real])) {
-    assertNotForbiddenDataDir(candidate, label);
+    assertNotForbiddenDataDir(candidate, label, { allowDataRoot });
   }
   return { literal, real, existed: Boolean(stat) };
 }

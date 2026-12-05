@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { ifNoneMatchMatches } from '../src/http/http-conditional.js';
+import { ifNoneMatchMatches } from '../src/shared/conditional-request.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-conditional-test-'));
@@ -34,7 +34,7 @@ async function waitForServer(timeoutMs = 30_000) {
       throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
     }
     try {
-      const response = await fetch(`${base}/api/auth/me`);
+      const response = await fetch(`${base}/api/v1/auth/me`);
       if (response.ok) return;
     } catch {
       /* 服务尚未就绪 */
@@ -44,8 +44,11 @@ async function waitForServer(timeoutMs = 30_000) {
   throw new Error(`临时服务未就绪：\n${serverLog}`);
 }
 
-async function api(pathname, { method = 'GET', body, auth = true } = {}) {
-  const headers = {};
+async function api(
+  pathname,
+  { method = 'GET', body, auth = true, headers: extraHeaders = {} } = {},
+) {
+  const headers = { ...extraHeaders };
   if (body !== undefined) headers['content-type'] = 'application/json';
   if (auth && cookie) headers.cookie = cookie;
   const response = await fetch(`${base}${pathname}`, {
@@ -94,7 +97,7 @@ test.before(async () => {
     serverLog += chunk;
   });
   await waitForServer();
-  const setup = await api('/api/auth/setup', {
+  const setup = await api('/api/v1/auth/setup', {
     method: 'POST',
     auth: false,
     body: { username: 'condtest', password: 'cond-password-123' },
@@ -161,9 +164,9 @@ test('If-None-Match 弱比较：强弱标签、多值、通配与非法值', () 
 });
 
 async function createResource(body) {
-  const result = await api('/api/resources', { method: 'POST', body });
+  const result = await api('/api/v1/resources', { method: 'POST', body });
   assert.equal(result.response.status, 201, result.text);
-  return result.json.resource;
+  return result.json.data.resource;
 }
 
 async function createConditionalRequestResource() {
@@ -181,7 +184,7 @@ async function createConditionalRequestResource() {
   // 资源直链已停用：条件请求行为在规则聚合公开路径上验证。
   assert.equal(Object.hasOwn(resource, 'publicPath'), false);
   assert.equal((await publicGet('/rules/proxy/cond-rules.list')).status, 404);
-  const aggregate = await api('/api/aggregates', {
+  const aggregate = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: '条件请求规则聚合',
@@ -236,9 +239,11 @@ async function assertConditionalRequestBehavior(resource, publicPath, etag) {
   assert.equal(await headPlain.text(), '');
 
   // 内容变化必须返回 200 和新 ETag，不能误判 304。
-  const updated = await api(`/api/resources/${resource.id}`, {
+  const current = await api(`/api/v1/resources/${resource.id}`);
+  const updated = await api(`/api/v1/resources/${resource.id}`, {
     method: 'PUT',
-    body: { content: 'DOMAIN-SUFFIX,cond2.example,PROXY\n' },
+    body: { name: resource.name, content: 'DOMAIN-SUFFIX,cond2.example,PROXY\n' },
+    headers: { 'if-match': current.response.headers.get('etag') },
   });
   assert.equal(updated.response.status, 200, updated.text);
   const changed = await publicGet(publicPath, { 'if-none-match': etag });
@@ -265,11 +270,10 @@ async function createSecretAggregateFixture() {
     format: 'text',
     interval: 86400,
     content: 'DOMAIN-SUFFIX,secret.example,PROXY\n',
-    // 资源 accessToken 输入被忽略；token 只配置在聚合上。
-    accessToken: 'cond-secret-value',
+    // 3.0 资源不再有 accessToken；token 只配置在聚合上。
     enabled: true,
   });
-  const aggregate = await api('/api/aggregates', {
+  const aggregate = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: '条件请求密钥聚合',
@@ -303,9 +307,12 @@ async function assertSecretAggregateAccess(publicPath, aggregate) {
   );
   assert.equal((await publicGet(publicPath, { 'if-none-match': etag })).status, 404);
 
-  const disabled = await api(`/api/aggregates/${aggregate.json.aggregate.id}/enabled`, {
-    method: 'PATCH',
-    body: { enabled: false, revision: aggregate.json.aggregate.revision },
+  const created = aggregate.json.data.aggregate;
+  const detail = await api(`/api/v1/aggregates/${created.id}`);
+  const disabled = await api(`/api/v1/aggregates/${created.id}/enabled`, {
+    method: 'PUT',
+    body: { enabled: false },
+    headers: { 'if-match': detail.response.headers.get('etag') },
   });
   assert.equal(disabled.response.status, 200, disabled.text);
   assert.equal(
@@ -319,7 +326,7 @@ async function assertNoConditionalForUnknownAndApi() {
     (await publicGet('/rules/proxy/no-such-resource.list', { 'if-none-match': '*' })).status,
     404,
   );
-  const apiResponse = await fetch(`${base}/api/auth/me`, {
+  const apiResponse = await fetch(`${base}/api/v1/auth/me`, {
     headers: { 'if-none-match': '*' },
   });
   assert.notEqual(apiResponse.status, 304);

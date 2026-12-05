@@ -1,6 +1,7 @@
 import type { AggregateFormState } from './aggregate-model';
 import { asRecord, toText } from './aggregate-model';
-import type { JsonObject, SubStoreOverview } from '@/lib/api-types';
+import type { SubscriptionEngineEnvelope } from '@/lib/api/aggregates';
+import type { SubscriptionSummary } from './subscription-model';
 import { SelectorList, type SelectorOption } from './selector-list';
 import { Alert, InlineNote } from './ui-bits';
 
@@ -14,7 +15,10 @@ export function SubstoreFields({
   patch,
   subscriptions,
   overview,
-}: CommonKindProps & { subscriptions: JsonObject[]; overview?: SubStoreOverview }) {
+}: CommonKindProps & {
+  subscriptions: SubscriptionSummary[];
+  overview?: SubscriptionEngineEnvelope;
+}) {
   const options: SelectorOption[] = subscriptions.map((raw) => {
     const item = asRecord(raw);
     const name = toText(item.name);
@@ -36,12 +40,13 @@ export function SubstoreFields({
   });
   const known = new Set(options.map((option) => String(option.id)));
   const missing = form.subscriptions.filter((name) => !known.has(name));
-  const ready = overview ? overview.configured && overview.reachable : true;
+  const ready = overview ? overview.data.configured && overview.data.reachable : true;
   return (
     <div className="flex flex-col gap-3">
       {overview && !ready ? (
         <Alert tone="warn" title="订阅引擎不可用">
-          {overview.error || '无法连接 Sub-Store，订阅类型暂时无法保存。请到设置检查引擎配置。'}
+          {overview?.data.error ||
+            '无法连接 Sub-Store，订阅类型暂时无法保存。请到设置检查引擎配置。'}
         </Alert>
       ) : null}
       {missing.length ? (

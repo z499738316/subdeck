@@ -1,12 +1,12 @@
 import { toast } from '@/lib/toast';
 import type { CheckOutcome } from '@/components/mcp/check-model';
+import type { McpAggregationCheckResponse, McpCheckResponse } from '@/components/mcp/types';
 import {
   aggregationCheckToast,
   checkResultToast,
   normalizeAggregationCheckOutcomes,
   normalizeMemberCheckOutcome,
   type AggregationMember,
-  type CheckResult,
 } from './aggregation-model';
 
 function showToast(summary: ReturnType<typeof checkResultToast>): void {
@@ -15,23 +15,26 @@ function showToast(summary: ReturnType<typeof checkResultToast>): void {
   else toast.error(summary.title, summary.description);
 }
 
+function aggregationBody(payload: unknown): McpAggregationCheckResponse | undefined {
+  return (payload as { data?: McpAggregationCheckResponse } | undefined)?.data;
+}
+
+function checkBody(payload: unknown): McpCheckResponse | undefined {
+  return (payload as { data?: McpCheckResponse } | undefined)?.data;
+}
+
 /** toast 与弹窗/成员反馈共用一次响应；不改调用方的 toast 方式。 */
 export function notifyAggregationCheck(
   payload: unknown,
   previous: AggregationMember[] = [],
 ): CheckOutcome[] {
-  showToast(aggregationCheckToast(payload as { results?: { result?: CheckResult }[] }));
-  return normalizeAggregationCheckOutcomes(
-    payload as Parameters<typeof normalizeAggregationCheckOutcomes>[0],
-    previous,
-  );
+  const body = aggregationBody(payload);
+  showToast(aggregationCheckToast(body ?? {}));
+  return normalizeAggregationCheckOutcomes(body, previous);
 }
 
 export function notifyMemberCheck(payload: unknown, member: AggregationMember): CheckOutcome {
-  const result = (payload as { result?: CheckResult })?.result;
-  showToast(checkResultToast(result));
-  return normalizeMemberCheckOutcome(
-    payload as Parameters<typeof normalizeMemberCheckOutcome>[0],
-    member,
-  );
+  const body = checkBody(payload);
+  showToast(checkResultToast(body?.result));
+  return normalizeMemberCheckOutcome(body, member);
 }

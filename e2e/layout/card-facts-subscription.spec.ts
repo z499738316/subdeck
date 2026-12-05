@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '../helpers/playwright';
 import { expectNoPageOverflow, gotoHash, loginApi } from '../helpers/e2e-helpers';
 
 /*
@@ -8,7 +8,8 @@ import { expectNoPageOverflow, gotoHash, loginApi } from '../helpers/e2e-helpers
  * 本机无 Sub-Store 引擎，订阅体检数据用只读路由桩；不写库、不新增夹具。
  */
 
-const CHECKS_ROUTE = /\/deck\/api\/subscription-checks$/;
+const CHECKS_ROUTE = /\/deck\/api\/v1\/subscription-checks\/overview(\?.*)?$/;
+const PAGINATION = { page: 1, pageSize: 200, total: 1, totalPages: 1, hasMore: false };
 const GB = 1024 ** 3;
 const VIEWPORTS = [
   { width: 390, height: 844 },
@@ -16,46 +17,60 @@ const VIEWPORTS = [
   { width: 1440, height: 900 },
 ] as const;
 
-function subscriptionChecksBody() {
-  const now = Date.now();
+function subscriptionCheckItem(now: number) {
+  return {
+    subscriptionId: 'sub_mock-long-flow',
+    name: 'mock-long-flow',
+    displayName: '长流量订阅',
+    remark: '',
+    source: 'remote',
+    host: 'sub.invalid',
+    enabled: true,
+    multiAddress: false,
+    noFlow: false,
+    engineReady: true,
+    running: false,
+    status: 'ok',
+    statusLabel: '正常',
+    checkState: 'ok',
+    latest: {
+      status: 'ok',
+      statusLabel: '正常',
+      httpStatus: 200,
+      ttfbMs: 180,
+      checkedAt: new Date(now - 3_600_000).toISOString(),
+    },
+    lastSuccessAt: new Date(now - 3_600_000).toISOString(),
+    configChanged: false,
+    currentSignature: '',
+    ttfb: { recent: 180, median: 180, sampleCount: 3, sampleLimit: 20, medianAt: '' },
+    traffic: {
+      present: true,
+      used: 999.9 * GB,
+      total: 2048 * GB,
+      percent: 0.488,
+      noFlow: false,
+      upload: null,
+      download: null,
+      stale: false,
+      sourceAt: '',
+    },
+    expire: {
+      known: true,
+      expired: false,
+      daysLeft: 300,
+      noExpiry: false,
+      value: now + 300 * 86_400_000,
+      stale: false,
+      sourceAt: '',
+    },
+    attention: { any: false, flowHit: false, expireHit: false, reasons: [] },
+  };
+}
+
+function subscriptionChecksMeta(now: number) {
   return {
     engineReady: true,
-    items: [
-      {
-        name: 'mock-long-flow',
-        displayName: '长流量订阅',
-        source: 'remote',
-        host: 'sub.invalid',
-        enabled: true,
-        status: 'ok',
-        statusLabel: '正常',
-        checkState: 'ok',
-        traffic: {
-          present: true,
-          used: 999.9 * GB,
-          total: 2048 * GB,
-          percent: 0.488,
-          noFlow: false,
-        },
-        expire: {
-          known: true,
-          expired: false,
-          daysLeft: 300,
-          noExpiry: false,
-          value: now + 300 * 86_400_000,
-        },
-        attention: { any: false, flowHit: false, expireHit: false, reasons: [] },
-        ttfb: { recent: 180, median: 180, sampleCount: 3 },
-        lastSuccessAt: new Date(now - 3_600_000).toISOString(),
-        latest: {
-          status: 'ok',
-          statusLabel: '正常',
-          httpStatus: 200,
-          ttfbMs: 180,
-          checkedAt: new Date(now - 3_600_000).toISOString(),
-        },
-      },
-    ],
     summary: {
       total: 1,
       ok: 1,
@@ -70,8 +85,19 @@ function subscriptionChecksBody() {
       running: 0,
     },
     lastCheckedAt: new Date(now).toISOString(),
-    generatedAt: new Date(now).toISOString(),
+    settings: { autoEnabled: false, intervalHours: 24, flowThreshold: 80, expireDays: 3 },
+    auto: { enabled: false, intervalHours: 24, lastRunAt: '', nextRunAt: '', dueInSeconds: null },
     activeRun: false,
+    generatedAt: new Date(now).toISOString(),
+  };
+}
+
+function subscriptionChecksBody() {
+  const now = Date.now();
+  return {
+    data: [subscriptionCheckItem(now)],
+    pagination: PAGINATION,
+    meta: subscriptionChecksMeta(now),
   };
 }
 

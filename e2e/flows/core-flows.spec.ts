@@ -1,4 +1,10 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import {
+  e2eApiContext,
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+} from '../helpers/playwright';
 import {
   cleanupFixtures,
   expectNoFixtureResidue,
@@ -21,7 +27,7 @@ let api: APIRequestContext;
 let fixtures: Fixtures;
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
   fixtures = await seedFixtures(api, PREFIX);
 });
@@ -276,6 +282,50 @@ test('F08 日志：访问/操作详情与日志设置', async ({ page }) => {
   await expect(page.getByTestId('field-logRetentionDays')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('dialog-log-settings')).toBeHidden();
+});
+
+test('F11 写路径：TVBox 新建与已保存通知渠道编辑真实返回 201/200', async ({ page }) => {
+  const name = `${PREFIX}TVBOX-${uniqueSuffix()}`;
+  await openPage(page, '#/tvbox', 'page-resources');
+  await page.getByTestId('action-new-resource').click();
+  const dialog = page.getByTestId('dialog-new-resource');
+  await expect(dialog).toBeVisible();
+  await page.getByTestId('field-name').fill(name);
+  const [created] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.url().includes('/api/v1/resources') && response.request().method() === 'POST',
+    ),
+    dialog.getByRole('button', { name: /创建并编辑/ }).click(),
+  ]);
+  expect(created.status(), await created.text()).toBe(201);
+  const createdBody = (await created.json()) as { data: { resource: { id: number } } };
+  const resourceId = createdBody.data.resource.id;
+  await expect(page).toHaveURL(new RegExp(`#/r/${resourceId}`));
+
+  const detail = await api.get(`/api/v1/resources/${resourceId}`);
+  expect(detail.status()).toBe(200);
+  const revision = ((await detail.json()) as { data: { revision: number } }).data.revision;
+  const deleted = await api.delete(`/api/v1/resources/${resourceId}`, {
+    headers: { 'If-Match': `"rev-${revision}"` },
+  });
+  expect([200, 204], '清理新建资源').toContain(deleted.status());
+
+  await gotoHash(page, '#/settings?section=notify');
+  await expect(page.getByTestId('section-notify')).toBeVisible();
+  await page.getByTestId(`action-edit-channel-${fixtures.channel.channelId}`).click();
+  const channel = page.getByTestId('dialog-channel');
+  await expect(channel).toBeVisible();
+  const [updated] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.url().includes(`/api/v1/notification-channels/${fixtures.channel.channelId}`) &&
+        response.request().method() === 'PUT',
+    ),
+    channel.getByTestId('action-save-channel').click(),
+  ]);
+  expect(updated.status(), await updated.text()).toBe(200);
+  await expect(channel).toBeHidden();
 });
 
 test('F09 设置：公开地址校验、通知渠道、安全面板', async ({ page }) => {

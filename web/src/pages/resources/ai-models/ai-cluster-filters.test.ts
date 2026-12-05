@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Resource, ResourceAi } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
+import type { ResourceAi } from '@/lib/contracts/generated';
 import {
   aiClusterResources,
   aiEnabledCounts,
@@ -49,7 +50,7 @@ function ai(partial: Partial<ResourceAi> = {}): ResourceAi {
   } as ResourceAi;
 }
 
-function resource(partial: Partial<Resource> = {}): Resource {
+function resource(partial: Partial<ResourceSummary> = {}): ResourceSummary {
   return {
     id: 1,
     slug: 'demo',
@@ -74,7 +75,7 @@ function resource(partial: Partial<Resource> = {}): Resource {
     updatedAt: '2026-01-01T00:00:00.000Z',
     stats: {},
     ...partial,
-  } as Resource;
+  } as ResourceSummary;
 }
 
 const models = [

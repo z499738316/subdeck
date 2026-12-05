@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import type { Aggregate, AiModelEntry, Resource } from '@/lib/api-types';
+import type { Aggregate, AiModelEntry, Resource } from '@/pages/aggregates/aggregate-types';
 import { AiAggregatesOverview } from './ai-aggregates-overview';
 
 function entry(partial: Partial<AiModelEntry>): AiModelEntry {

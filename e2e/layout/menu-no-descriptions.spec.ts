@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../helpers/playwright';
 import { expectNoPageOverflow, gotoHash, loginApi, themeInitScript } from '../helpers/e2e-helpers';
 
 /*

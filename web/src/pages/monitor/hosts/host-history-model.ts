@@ -1,4 +1,4 @@
-import type { MetricsPoint, MetricsRange, MetricsSeries } from '@/lib/api-types';
+import type { MetricsPoint, MetricsRange, MetricsSeries } from '../monitor-types';
 import {
   formatPointTime,
   historyFixed,

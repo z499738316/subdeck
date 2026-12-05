@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useForm, useWatch, type FieldPath } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { aiModelFormSchema, type AiModelFormValues } from './schema';
 import { resourceToForm } from './form-mapping';
 import { flattenFormErrors } from './error-map';
@@ -14,10 +14,10 @@ export interface EditorFormState {
   setSubmitAttempted: (value: boolean) => void;
   summaryErrors: ReturnType<typeof flattenFormErrors>;
   applyIssues: (issues: { path: string; message: string }[]) => void;
-  resetForm: (next?: ResourceDetail) => void;
+  resetForm: (next?: ResourceView) => void;
 }
 
-export function useEditorForm(resource: ResourceDetail): EditorFormState {
+export function useEditorForm(resource: ResourceView): EditorFormState {
   const form = useForm<AiModelFormValues>({
     defaultValues: resourceToForm(resource),
     resolver: zodResolver(aiModelFormSchema),
@@ -40,7 +40,7 @@ export function useEditorForm(resource: ResourceDetail): EditorFormState {
   );
 
   const resetForm = useCallback(
-    (next?: ResourceDetail) => {
+    (next?: ResourceView) => {
       form.reset(resourceToForm(next ?? resource));
       setSubmitAttempted(false);
     },

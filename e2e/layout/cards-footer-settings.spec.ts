@@ -1,9 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import {
+  e2eApiContext,
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+} from '../helpers/playwright';
 import {
   BASE_PATH,
   createResource,
+  deleteEntity,
   expectNoFixtureResidue,
   expectNoPageOverflow,
   gotoHash,
@@ -37,19 +44,19 @@ let resources: { id: number }[] = [];
 let filingBackup: { icpNumber: string; policeNumber: string } | null = null;
 
 async function readFiling(request: APIRequestContext) {
-  const response = await request.get(`${BASE_PATH}/api/settings`);
+  const response = await request.get(`${BASE_PATH}/api/v1/settings`);
   expect(response.status(), await response.text()).toBe(200);
   const payload = (await response.json()) as {
-    settings: { icpNumber?: string; policeNumber?: string };
+    data: { settings: { icpNumber?: string; policeNumber?: string } };
   };
   return {
-    icpNumber: payload.settings.icpNumber ?? '',
-    policeNumber: payload.settings.policeNumber ?? '',
+    icpNumber: payload.data.settings.icpNumber ?? '',
+    policeNumber: payload.data.settings.policeNumber ?? '',
   };
 }
 
 async function writeFiling(request: APIRequestContext, icpNumber: string, policeNumber: string) {
-  const response = await request.put(`${BASE_PATH}/api/settings`, {
+  const response = await request.put(`${BASE_PATH}/api/v1/settings`, {
     data: { icpNumber, policeNumber },
   });
   expect(response.status(), await response.text()).toBe(200);
@@ -73,7 +80,7 @@ async function seedResources(): Promise<{ id: number }[]> {
 }
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
   filingBackup = await readFiling(api);
   await writeFiling(api, FAKE_ICP, FAKE_POLICE);
@@ -83,8 +90,8 @@ test.beforeAll(async ({ playwright, baseURL }) => {
 test.afterAll(async () => {
   if (filingBackup) await writeFiling(api, filingBackup.icpNumber, filingBackup.policeNumber);
   for (const resource of resources) {
-    const response = await api.delete(`${BASE_PATH}/api/resources/${resource.id}`);
-    expect([200, 204, 404], '清理 R5-T- 测试资源').toContain(response.status());
+    const response = await deleteEntity(api, `${BASE_PATH}/api/v1/resources/${resource.id}`);
+    expect([200, 204, 404], '清理 R5-T- 测试资源').toContain(response.status);
   }
   await expectNoFixtureResidue(api, PREFIX);
   await api?.dispose();

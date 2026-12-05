@@ -1,64 +1,93 @@
 import type {
   AiChatRequest,
-  AiChatResult,
-  JsonObject,
-  NotificationChannel,
-  NotificationDelivery,
+  AiChatResponse,
+  AiTestResponse,
+  HolidayCalendarResponse,
+  HolidayRefreshResponse,
+  HolidaySourceResponse,
+  NotificationChannelListResponse,
+  NotificationChannelMutationResponse,
+  NotificationDeliveryListResponse,
+  NotificationTestResponse,
+  PasswordUpdateResponse,
+  PricingPreviewResponse,
+  RuleFormatPreviewResponse,
   SettingsResponse,
-} from '../api-types';
-import { request, withQuery } from './client';
+} from '../contracts/generated';
+import { request } from './client';
 
+type Body = Record<string, unknown>;
+
+/** 设置/通知/节假日/AI 计费与助手：错误字段统一 fieldErrors，密钥只 reveal。 */
 export const settingsApi = {
-  notificationChannels: () =>
-    request<{ items: NotificationChannel[] }>('/api/notification-channels'),
-  createNotificationChannel: (input: JsonObject) =>
-    request<{ channel: NotificationChannel }>('/api/notification-channels', {
+  notificationChannels: (signal?: AbortSignal) =>
+    request<NotificationChannelListResponse>('notificationChannelsList', { signal }),
+  createNotificationChannel: (input: Body) =>
+    request<NotificationChannelMutationResponse>('notificationChannelsCreate', {
       method: 'POST',
       body: input,
     }),
-  updateNotificationChannel: (id: number | string, input: JsonObject) =>
-    request<{ channel: NotificationChannel }>(`/api/notification-channels/${id}`, {
+  updateNotificationChannel: (id: number | string, input: Body) =>
+    request<NotificationChannelMutationResponse>('notificationChannelUpdate', {
       method: 'PUT',
+      params: { id },
       body: input,
     }),
   deleteNotificationChannel: (id: number | string) =>
-    request<{ ok: boolean }>(`/api/notification-channels/${id}`, { method: 'DELETE' }),
+    request<void>('notificationChannelDelete', { method: 'DELETE', params: { id } }),
   setNotificationChannelEnabled: (id: number | string, enabled: boolean) =>
-    request<{ channel: NotificationChannel }>(`/api/notification-channels/${id}/enabled`, {
-      method: 'PATCH',
+    request<NotificationChannelMutationResponse>('notificationChannelSetEnabled', {
+      method: 'PUT',
+      params: { id },
       body: { enabled },
     }),
   testNotificationChannel: (id: number | string) =>
-    request<JsonObject>(`/api/notification-channels/${id}/test`, { method: 'POST' }),
-  testNotificationDraft: (input: JsonObject) =>
-    request<JsonObject>('/api/notification-channels/test', { method: 'POST', body: input }),
-  notificationDeliveries: () =>
-    request<{ items: NotificationDelivery[] }>('/api/notification-deliveries'),
-
-  settings: (signal?: AbortSignal) => request<SettingsResponse>('/api/settings', { signal }),
-  saveSettings: (input: JsonObject) =>
-    request<SettingsResponse>('/api/settings', { method: 'PUT', body: input }),
-  testAiSettings: () => request<JsonObject>('/api/settings/ai/test', { method: 'POST' }),
-  changePassword: (input: { currentPassword: string; newPassword: string; username?: string }) =>
-    request<{ ok: boolean; message?: string }>('/api/settings/password', {
-      method: 'PUT',
+    request<NotificationTestResponse>('notificationChannelTest', {
+      method: 'POST',
+      params: { id },
+      body: {},
+    }),
+  testNotificationDraft: (input: Body) =>
+    request<NotificationTestResponse>('notificationChannelsTestDraft', {
+      method: 'POST',
       body: input,
     }),
-  previewAiPricing: (input: JsonObject) =>
-    request<JsonObject>('/api/ai/pricing/preview', { method: 'POST', body: input }),
-  aiHolidays: () => request<JsonObject>('/api/settings/ai-holidays'),
-  saveAiHolidays: (input: JsonObject) =>
-    request<JsonObject>('/api/settings/ai-holidays', { method: 'PUT', body: input }),
-  resetAiHolidays: () => request<JsonObject>('/api/settings/ai-holidays/reset', { method: 'POST' }),
-  refreshAiHolidays: (input: JsonObject = {}) =>
-    request<JsonObject>('/api/settings/ai-holidays/refresh', { method: 'POST', body: input }),
-  saveAiHolidaySource: (input: JsonObject) =>
-    request<JsonObject>('/api/settings/ai-holidays/source', { method: 'PUT', body: input }),
-  clearAiHolidayCache: () =>
-    request<JsonObject>('/api/settings/ai-holidays/cache', { method: 'DELETE' }),
+  notificationDeliveries: (params: Record<string, unknown> = {}) =>
+    request<NotificationDeliveryListResponse>('notificationDeliveriesList', {
+      query: {
+        page: params.page as number | undefined,
+        pageSize: params.pageSize as number | undefined,
+      },
+    }),
+
+  settings: (signal?: AbortSignal) => request<SettingsResponse>('settingsGet', { signal }),
+  saveSettings: (input: Body) =>
+    request<SettingsResponse>('settingsUpdate', { method: 'PUT', body: input }),
+  testAiSettings: () => request<AiTestResponse>('settingsTestAi', { method: 'POST', body: {} }),
+  changePassword: (input: { currentPassword: string; newPassword?: string; username?: string }) =>
+    request<PasswordUpdateResponse>('settingsUpdatePassword', { method: 'PUT', body: input }),
+  previewAiPricing: (input: Body) =>
+    request<PricingPreviewResponse>('aiPricingPreview', { method: 'POST', body: input }),
+  aiHolidays: (signal?: AbortSignal) => request<HolidayCalendarResponse>('holidaysGet', { signal }),
+  saveAiHolidays: (input: Body) =>
+    request<HolidayCalendarResponse>('holidaysSave', { method: 'PUT', body: input }),
+  resetAiHolidays: () =>
+    request<HolidayCalendarResponse>('holidaysReset', { method: 'POST', body: {} }),
+  refreshAiHolidays: (input: Body = {}) =>
+    request<HolidayRefreshResponse>('holidaysRefresh', { method: 'POST', body: input }),
+  saveAiHolidaySource: (input: Body) =>
+    request<HolidaySourceResponse>('holidaysSource', { method: 'PUT', body: input }),
+  clearAiHolidayCache: () => request<void>('holidaysClearCache', { method: 'DELETE' }),
 
   aiChat: (input: AiChatRequest, signal?: AbortSignal) =>
-    request<AiChatResult>('/api/ai/chat', { method: 'POST', body: input, signal }),
-  ruleFormatPreview: (params: JsonObject = {}) =>
-    request<JsonObject>(withQuery('/api/rule-formats/preview', params)),
+    request<AiChatResponse>('aiChat', { method: 'POST', body: input, signal, timeoutMs: 120_000 }),
+  ruleFormatPreview: (params: Record<string, unknown>) =>
+    request<RuleFormatPreviewResponse>('resourcesRuleFormatPreview', {
+      query: {
+        format: params.format as 'mihomo-text' | 'mihomo-yaml' | 'sing-box' | 'adguard',
+        resourceId: params.resourceId as number | undefined,
+        aggregateId: params.aggregateId as number | undefined,
+        strategy: params.strategy as string | undefined,
+      },
+    }),
 };

@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import type { Aggregate } from '@/lib/api-types';
+import type { Aggregate } from '@/pages/aggregates/aggregate-types';
 import { asProfileConfig } from './profile-model';
 import { ProfileEditorFooter, ProfileEditorHeader } from './profile-editor-parts';
 

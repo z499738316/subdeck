@@ -1,4 +1,4 @@
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { BookSourceDetailDialog } from './book-source-detail-dialog';
 import { BookSourceHistoryDialog } from './book-source-history-dialog';
@@ -10,7 +10,7 @@ export function BookSourcePanelDialogs({
   resource,
   panel,
 }: {
-  resource: ResourceDetail;
+  resource: ResourceView;
   panel: ReturnType<typeof useBookSourcePanel>;
 }) {
   return (

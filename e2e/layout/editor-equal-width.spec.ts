@@ -1,5 +1,11 @@
 import fs from 'node:fs';
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import {
+  e2eApiContext,
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+} from '../helpers/playwright';
 import {
   cleanupFixtures,
   E2E_SCREENSHOT_DIR,
@@ -35,7 +41,7 @@ let api: APIRequestContext;
 let fixtures: Fixtures;
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
   fixtures = await seedFixtures(api, PREFIX);
 });
@@ -179,14 +185,25 @@ test('加载中与加载失败：内容框几何与列表页一致', async ({ pa
   await open(page, '#/rules/proxy', 'page-resources');
   const list = await frameBox(page);
 
-  const detailRoute = /\/deck\/api\/resources\/\d+(\?.*)?$/;
+  const detailRoute = /\/deck\/api\/v1\/resources\/\d+(\?.*)?$/;
   await page.route(detailRoute, async (route) => {
     if (route.request().method() !== 'GET') {
       await route.continue();
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, 1500));
-    await route.fulfill({ status: 500, contentType: 'application/json', body: '{}' });
+    await route.fulfill({
+      status: 500,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        error: {
+          code: 'internal_error',
+          message: 'R1 模拟资源接口失败',
+          fieldErrors: [],
+          requestId: 'r1-e2e',
+        },
+      }),
+    });
   });
   await gotoHash(page, `#/r/${fixtures.ruleProxy.id}`);
   await expect(page.getByTestId('editor-error')).toBeVisible({ timeout: 10_000 });

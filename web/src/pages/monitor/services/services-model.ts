@@ -4,7 +4,7 @@ import type {
   MonitorStatus,
   MonitorType,
   MonitorsSummary,
-} from '@/lib/api-types';
+} from '../monitor-types';
 import type { StatusChipTone } from '@/components/common/status-chip';
 
 /** 服务 tab 的纯展示/排序/格式化模型（02-ui §6.5–§6.7、§10）。 */

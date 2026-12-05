@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { JsonObject, ResourceDetail } from '@/lib/api-types';
+import type { ResourceUpstreamKeyListResponse, ResourceView } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
@@ -31,33 +31,48 @@ export interface UpstreamKeysEditor {
 }
 
 /** 乐观更新缓存里的这一行：先用测试返回的最新密钥行覆盖，再 refetch 确认。 */
-function patchKeyInResponse(current: JsonObject, tested: UpstreamKeyItem): JsonObject {
-  const items = Array.isArray(current.items) ? current.items : null;
-  if (!items) return current;
+function patchKeyInResponse(
+  current: ResourceUpstreamKeyListResponse,
+  tested: UpstreamKeyItem,
+): ResourceUpstreamKeyListResponse {
   return {
     ...current,
-    items: items.map((item) => {
-      if (!item || typeof item !== 'object') return item;
-      const row = item as JsonObject;
-      return String(row.id) === String(tested.id) ? { ...row, ...tested } : item;
-    }),
+    data: {
+      ...current.data,
+      items: current.data.items.map((item) =>
+        String(item.id) === String(tested.id)
+          ? {
+              ...item,
+              name: tested.name,
+              keyPrefix: tested.mask,
+              enabled: tested.enabled,
+              sort: tested.sort,
+              lastUsedAt: tested.lastUsedAt,
+              cooldownUntil: tested.cooldownUntil,
+              failureCount: tested.failureCount,
+              lastErrorCode: tested.lastErrorCode,
+              createdAt: tested.createdAt,
+            }
+          : item,
+      ),
+    },
   };
 }
 
-export function useUpstreamKeys(resource: ResourceDetail): UpstreamKeysEditor {
+export function useUpstreamKeys(resource: ResourceView): UpstreamKeysEditor {
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: queryKeys.resourceUpstreamKeys(resource.id),
     queryFn: () => api.resourceUpstreamKeys(resource.id),
   });
   const data = useMemo(
-    () => (query.data === undefined ? null : normalizeUpstreamKeysResponse(query.data)),
+    () => (query.data === undefined ? null : normalizeUpstreamKeysResponse(query.data.data)),
     [query.data],
   );
   const applyTestedKey = useCallback(
     (tested: UpstreamKeyItem) => {
       const queryKey = queryKeys.resourceUpstreamKeys(resource.id);
-      const current = queryClient.getQueryData<JsonObject>(queryKey);
+      const current = queryClient.getQueryData<ResourceUpstreamKeyListResponse>(queryKey);
       if (!current) return;
       queryClient.setQueryData(queryKey, patchKeyInResponse(current, tested));
     },

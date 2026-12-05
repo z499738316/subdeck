@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { JsonObject } from '@/lib/api-types';
 import { queryKeys } from '@/lib/query-keys';
 import { errorMessage } from '@/lib/errors';
 import { AggregateToolbar } from './aggregate-toolbar';
@@ -93,9 +92,9 @@ function AggregatesPageDialogs({
         returnFocusRef={targets.returnFocusRef}
         editing={targets.editing}
         defaultKind={targets.createKind}
-        resources={data.resources.data?.items || []}
+        resources={data.resources.data?.data || []}
         resourcesState={resourcesState}
-        subscriptions={(data.subscriptions.data?.items || []) as JsonObject[]}
+        subscriptions={data.subscriptions.data?.data || []}
         overview={data.overview.data}
         onSaved={() => void queryClient.invalidateQueries({ queryKey: queryKeys.aggregates })}
         onSwitchToMcp={() => targets.openMcpEditor(null)}
@@ -123,7 +122,7 @@ function aiOverview(data: AggregatesData) {
   return (
     <AiAggregatesOverview
       aggregates={data.aiAggregates}
-      resources={data.resources.data?.items ?? null}
+      resources={data.resources.data?.data ?? null}
       resourcesState={data.resourcesState}
       loading={data.aggregates.isPending}
     />
@@ -177,7 +176,7 @@ function aggregatesMain({
         mcpLoading={data.mcpAggregations.isPending}
         mcpError={data.mcpAggregations.error}
         mcpWarning={data.mcpWarning}
-        resources={data.resources.data?.items ?? null}
+        resources={data.resources.data?.data ?? null}
         resourcesState={data.resourcesState}
         now={data.expiryNow}
         togglingId={mutations.togglingId}

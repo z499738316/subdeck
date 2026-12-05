@@ -25,9 +25,8 @@ import { startSubstoreStub } from './helpers/b3b-stubs.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASE_COMMIT = '7ee2cc3ef9b81fcbd5c2c39329bb28debbbe531e';
+// B6a 入口切换授权修改 server.js / src/app.js / web 页面；旧 HTTP 路由与旧 DB 仍冻结。
 const LEGACY_HTTP_PATHS = [
-  'server.js',
-  'src/app.js',
   'src/http/server.js',
   'src/http/router.js',
   'src/http/routes',
@@ -35,7 +34,8 @@ const LEGACY_HTTP_PATHS = [
   'src/http/body.js',
   'src/http/response.js',
   'src/http/middleware',
-  'web/src/pages',
+  'src/db.js',
+  'src/db',
 ];
 
 function makeTempDir(prefix = 'subdeck-b3b-data-') {

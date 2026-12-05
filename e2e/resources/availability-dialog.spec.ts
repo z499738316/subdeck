@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { Database } from 'node:sqlite';
-import { expect, test, type APIRequestContext } from '@playwright/test';
+import { e2eApiContext, expect, test, type APIRequestContext } from '../helpers/playwright';
 import {
   cleanupFixtures,
   expectNoFixtureResidue,
@@ -69,7 +69,7 @@ function chartPanelRequests(urls: string[]): string[] {
 }
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
   fixtures = await seedFixtures(api, PREFIX);
   seededRowId = seedAvailabilityRow(fixtures.aiModel.id);

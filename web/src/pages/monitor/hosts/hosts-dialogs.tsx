@@ -1,4 +1,4 @@
-import type { HostItem } from '@/lib/api-types';
+import type { HostItem } from '../monitor-types';
 import { HostAccessDialog } from './host-access-dialog';
 import { HostCopyFallbackDialog } from './host-copy-fallback-dialog';
 import { HostCopyShortErrorDialog } from './host-copy-short-error-dialog';

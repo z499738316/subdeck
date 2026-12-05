@@ -35,6 +35,7 @@ function parseArgs(argv) {
     backupDir: '',
     dataDir: '',
     force: false,
+    allowDataRoot: false,
     busyTimeoutMs: undefined,
     help: false,
   };
@@ -44,6 +45,8 @@ function parseArgs(argv) {
       options.help = true;
     } else if (arg === '--force') {
       options.force = true;
+    } else if (arg === '--allow-data-root') {
+      options.allowDataRoot = true;
     } else if (arg === '--backup') {
       options.backupDir = readValue(argv, index, '--backup');
       index += 1;
@@ -99,7 +102,10 @@ function main(argv) {
   }
   try {
     // 与 db-migrate 同口径：字面 + realpath 都不得是根//data/仓库 data，dataDir 不允许符号链接。
-    assertAllowedDataDirPath(options.dataDir, { label: '--data-dir' });
+    assertAllowedDataDirPath(options.dataDir, {
+      label: '--data-dir',
+      allowDataRoot: options.allowDataRoot,
+    });
   } catch (err) {
     if (err instanceof PlatformError) throw new UsageError(err.message);
     throw err;
@@ -110,6 +116,7 @@ function main(argv) {
     force: options.force,
     appVersion: packageVersion(),
     busyTimeoutMs: options.busyTimeoutMs,
+    allowDataRoot: options.allowDataRoot,
   });
   printResult(result);
 }

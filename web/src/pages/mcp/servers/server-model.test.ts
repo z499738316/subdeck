@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { McpServer, McpServerListResponse } from '@/lib/api-types';
+import type { McpServer, McpServerListResponse } from '@/components/mcp/types';
 import {
   buildServerPayload,
   checkResultToast,
@@ -24,6 +24,7 @@ function makeServer(partial: Partial<McpServer> = {}): McpServer {
     locked: false,
     transport: 'stdio',
     directPath: '/mcp/s/github-mcp',
+    url: 'https://example.test/mcp/s/github-mcp',
     directEnabled: true,
     enabled: true,
     allowPrivate: false,
@@ -178,23 +179,24 @@ describe('parsing, filtering and status', () => {
       locked: true,
     });
     const external = makeServer();
-    const base: Omit<McpServerListResponse, 'items'> = {
-      baseUrl: '',
-      urlSource: 'setting',
-      publicUrlAvailable: true,
-      warning: null,
-      configuredInvalid: false,
-      builtin,
-    };
-    const withBuiltin = mcpServerParts({ ...base, items: [builtin, external] });
-    expect(withBuiltin.builtin).toBe(builtin);
-    expect(withBuiltin.external).toEqual([external]);
-    expect(withBuiltin.total).toBe(2);
-
-    // 兼容内置单列返回：items 只含外部时仍计入内置。
-    const builtinSeparate = mcpServerParts({ ...base, items: [external] });
-    expect(builtinSeparate.external).toEqual([external]);
-    expect(builtinSeparate.total).toBe(2);
+    const payload = {
+      data: [external],
+      pagination: { page: 1, pageSize: 200, total: 1, totalPages: 1, hasMore: false },
+      meta: {
+        baseUrl: '',
+        urlSource: 'setting',
+        publicUrlAvailable: true,
+        warning: null,
+        configuredInvalid: false,
+        builtin,
+        builtinCount: 1,
+        serverCount: 1,
+      },
+    } as unknown as McpServerListResponse;
+    const parts = mcpServerParts(payload);
+    expect(parts.builtin).toBe(builtin);
+    expect(parts.external).toEqual([external]);
+    expect(parts.total).toBe(2);
 
     expect(mcpServerParts(undefined)).toEqual({ builtin: undefined, external: [], total: 0 });
   });

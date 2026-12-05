@@ -154,8 +154,11 @@ function makePrivateDir(dirPath) {
   fs.chmodSync(dirPath, 0o700);
 }
 
-function resolveTargetDataDir(dataDir) {
-  const { literal, existed } = assertAllowedDataDirPath(dataDir, { label: 'dataDir' });
+function resolveTargetDataDir(dataDir, { allowDataRoot = false } = {}) {
+  const { literal, existed } = assertAllowedDataDirPath(dataDir, {
+    label: 'dataDir',
+    allowDataRoot,
+  });
   if (existed) return fs.realpathSync(literal);
   makePrivateDir(literal);
   return fs.realpathSync(literal);
@@ -239,6 +242,7 @@ export function restoreBackup({
   force = false,
   appVersion = '',
   busyTimeoutMs,
+  allowDataRoot = false,
 } = {}) {
   const timeout = validateBusyTimeout(busyTimeoutMs);
   assertAbsolutePath(backupDir, 'backupDir');
@@ -254,7 +258,7 @@ export function restoreBackup({
   const realBackupDir = fs.realpathSync(backupDir);
   const manifest = readManifest(realBackupDir);
   const verified = verifyBundle(realBackupDir, manifest);
-  const targetDir = resolveTargetDataDir(dataDir);
+  const targetDir = resolveTargetDataDir(dataDir, { allowDataRoot });
   let preRestore = null;
   if (hasLiveData(targetDir)) {
     if (!force) {

@@ -10,15 +10,15 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
-import type { Settings } from '@/lib/api-types';
+import type { SettingsView } from '@/lib/contracts/generated';
 import { AiSettingsFields } from './ai-settings-fields';
 import { useAiSettingsForm, type AiSettingsNote } from './use-ai-settings-form';
 
 export interface AiSettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  settings: Settings | null;
-  onSaved: (settings: Settings) => void;
+  settings: SettingsView | null;
+  onSaved: (settings: SettingsView) => void;
 }
 
 const noteClass: Record<AiSettingsNote['tone'], string> = {

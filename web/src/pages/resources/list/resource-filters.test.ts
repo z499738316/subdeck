@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Resource, ResourceKind } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
+import type { ResourceKind } from '@/lib/types';
 import {
   aiTypeCounts,
   applyFilters,
@@ -10,7 +11,9 @@ import {
   searchResources,
 } from './resource-filters';
 
-function makeResource(partial: Partial<Resource> & { id: number; kind: ResourceKind }): Resource {
+function makeResource(
+  partial: Partial<ResourceSummary> & { id: number; kind: ResourceKind },
+): ResourceSummary {
   return {
     slug: `r-${partial.id}`,
     name: `资源 ${partial.id}`,
@@ -46,12 +49,12 @@ const resources = [
   makeResource({
     id: 7,
     kind: 'ai_model',
-    ai: { modelType: 'chat', model: 'm1' } as unknown as Resource['ai'],
+    ai: { modelType: 'chat', model: 'm1' },
   }),
   makeResource({
     id: 8,
     kind: 'ai_model',
-    ai: { modelType: 'embedding', model: 'm2' } as unknown as Resource['ai'],
+    ai: { modelType: 'embedding', model: 'm2' },
   }),
   makeResource({ id: 9, kind: 'raw', description: '配置文件' }),
 ];

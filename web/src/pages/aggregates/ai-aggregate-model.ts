@@ -8,7 +8,7 @@
  * 本文件只做纯计算：表单归一、目标到模型行解析、静态健康、分组、预览派生。
  * 不请求接口、不写日志、不伪造运行时冷却。
  */
-import type { JsonObject, Resource } from '@/lib/api-types';
+import type { JsonObject, Resource } from '@/pages/aggregates/aggregate-types';
 import { aiModelRows, AI_MODEL_TYPE_SHORT, type AiModelRowView } from '@/lib/ai-models';
 
 export type AiAggregateMode = 'primary_backup' | 'regular';

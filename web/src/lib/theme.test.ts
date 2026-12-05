@@ -2,7 +2,6 @@ import initScript from '../../public/theme-init.js?raw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const THEME_KEY = 'subdeck:theme';
-const LEGACY_THEME_KEY = 'configdeck:theme';
 
 function mockSystemTheme(theme: 'light' | 'dark'): void {
   vi.spyOn(window, 'matchMedia').mockImplementation(
@@ -52,13 +51,13 @@ afterEach(() => {
 });
 
 describe('主题归一化与解析', () => {
-  it('normalize：system→auto，neon→dark，未知值回退 auto', async () => {
+  it('normalize：只接受 light/dark，其余一律 auto', async () => {
     const { normalizeThemeMode } = await loadTheme();
-    expect(normalizeThemeMode('system')).toBe('auto');
     expect(normalizeThemeMode('auto')).toBe('auto');
     expect(normalizeThemeMode('light')).toBe('light');
     expect(normalizeThemeMode('dark')).toBe('dark');
-    expect(normalizeThemeMode('neon')).toBe('dark');
+    expect(normalizeThemeMode('system')).toBe('auto');
+    expect(normalizeThemeMode('neon')).toBe('auto');
     expect(normalizeThemeMode('cyber')).toBe('auto');
     expect(normalizeThemeMode(null)).toBe('auto');
   });
@@ -72,12 +71,12 @@ describe('主题归一化与解析', () => {
     expect(resolveTheme()).toBe('dark');
   });
 
-  it('已存 neon：加载时回落 dark 并改写存储值', async () => {
+  it('已存旧值 neon：加载时回落 auto，不改写存储', async () => {
     localStorage.setItem(THEME_KEY, 'neon');
     const { getThemeMode } = await loadTheme();
 
-    expect(getThemeMode()).toBe('dark');
-    expect(localStorage.getItem(THEME_KEY)).toBe('dark');
+    expect(getThemeMode()).toBe('auto');
+    expect(localStorage.getItem(THEME_KEY)).toBe('neon');
   });
 });
 
@@ -125,59 +124,36 @@ describe('主题应用与持久化', () => {
   });
 });
 
-describe('legacy 主题键迁移', () => {
-  it('legacy key 迁移：system 归一化为 auto，不透传旧写法', async () => {
-    localStorage.setItem(LEGACY_THEME_KEY, 'system');
-    const { getThemeMode } = await loadTheme();
-
-    expect(getThemeMode()).toBe('auto');
-    expect(localStorage.getItem(THEME_KEY)).toBe('auto');
-    expect(localStorage.getItem(LEGACY_THEME_KEY)).toBeNull();
-  });
-
-  it('legacy key 为 neon：迁移为 dark，不重新引入霓虹', async () => {
-    localStorage.setItem(LEGACY_THEME_KEY, 'neon');
-    const { getThemeMode } = await loadTheme();
-
-    expect(getThemeMode()).toBe('dark');
-    expect(localStorage.getItem(THEME_KEY)).toBe('dark');
-    expect(localStorage.getItem(LEGACY_THEME_KEY)).toBeNull();
-  });
-});
-
 describe('theme-init 首帧脚本', () => {
-  it('已保存 neon：首帧即 dark、改写存储为 dark，不落霓虹 meta', () => {
+  it('旧值 neon：首帧按 auto 跟随系统，不改写存储', () => {
     mockSystemTheme('light');
     localStorage.setItem(THEME_KEY, 'neon');
     const meta = addThemeMeta();
 
     runThemeInit();
 
-    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
-    expect(document.documentElement.getAttribute('data-theme-mode')).toBe('dark');
-    expect(localStorage.getItem(THEME_KEY)).toBe('dark');
-    expect(meta.getAttribute('content')).toBe('#0a1220');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    expect(document.documentElement.getAttribute('data-theme-mode')).toBe('auto');
+    expect(localStorage.getItem(THEME_KEY)).toBe('neon');
+    expect(meta.getAttribute('content')).toBe('#dbe8f2');
   });
 
-  it('旧值 system：归一化为 auto 并回写存储', () => {
+  it('旧值 system：首帧按 auto 跟随系统，不改写存储', () => {
     mockSystemTheme('dark');
     localStorage.setItem(THEME_KEY, 'system');
 
     runThemeInit();
 
-    expect(localStorage.getItem(THEME_KEY)).toBe('auto');
+    expect(localStorage.getItem(THEME_KEY)).toBe('system');
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     expect(document.documentElement.getAttribute('data-theme-mode')).toBe('auto');
   });
 
-  it('legacy auto：迁移到 subdeck:theme 并清理旧键', () => {
+  it('未保存主题：首帧 auto 跟随系统', () => {
     mockSystemTheme('light');
-    localStorage.setItem(LEGACY_THEME_KEY, 'auto');
 
     runThemeInit();
 
-    expect(localStorage.getItem(THEME_KEY)).toBe('auto');
-    expect(localStorage.getItem(LEGACY_THEME_KEY)).toBeNull();
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
     expect(document.documentElement.getAttribute('data-theme-mode')).toBe('auto');
   });

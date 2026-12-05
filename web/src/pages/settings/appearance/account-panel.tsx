@@ -5,7 +5,6 @@ import { useNavigate } from 'react-router-dom';
 import { SectionPanel } from '@/components/common/section-panel';
 import { Button } from '@/components/ui/button';
 import { api } from '@/lib/api';
-import { secretVault } from '@/lib/secret-vault';
 import { toast } from '@/lib/toast';
 
 export function AccountPanel({ username }: { username: string }) {
@@ -20,7 +19,6 @@ export function AccountPanel({ username }: { username: string }) {
     } catch {
       toast.warn('退出请求未完成，本地会话已清理');
     } finally {
-      secretVault.clear();
       queryClient.clear();
       setLoading(false);
       navigate('/login', { replace: true });

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import type { LampStatus } from '@/components/common/status-lamp';
 import { useSettings } from '@/hooks/use-data';
-import type { Resource, Settings, SettingsResponse } from '@/lib/api-types';
+import type { ResourceSummary, SettingsResponse, SettingsView } from '@/lib/contracts/generated';
 import { queryKeys } from '@/lib/query-keys';
 import { suggestionsFor, type AiTask } from './ai-model';
 import { useAiActions } from './use-ai-actions';
@@ -14,7 +14,7 @@ export function useAiAssistant() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const settingsQuery = useSettings();
-  const settings = settingsQuery.data?.settings ?? null;
+  const settings = settingsQuery.data?.data.settings ?? null;
   const configured = Boolean(settings?.aiApiKeySet);
   const [task, setTask] = useState<AiTask>('chat');
   const [desiredKind, setDesiredKind] = useState('');
@@ -24,7 +24,7 @@ export function useAiAssistant() {
   const chat = useAiChat(configured);
   const actions = useAiActions({
     updateMessage: chat.updateMessage,
-    onCreated: (resource: Resource) => navigate(`/r/${resource.id}`),
+    onCreated: (resource: ResourceSummary) => navigate(`/r/${resource.id}`),
   });
   const composer = useAiComposer({ task, desiredKind, chat, setTask });
   const suggestions = suggestionsFor(task, configured, chat.busy, chat.messages.length > 0);
@@ -35,9 +35,9 @@ export function useAiAssistant() {
     settings,
   );
 
-  function handleSaved(saved: Settings) {
+  function handleSaved(saved: SettingsView) {
     queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (current) =>
-      current ? { ...current, settings: saved } : current,
+      current ? { ...current, data: { ...current.data, settings: saved } } : current,
     );
   }
 
@@ -66,7 +66,7 @@ function resolveStatus(
   pending: boolean,
   failed: boolean,
   configured: boolean,
-  settings: Settings | null,
+  settings: SettingsView | null,
 ): { status: LampStatus; label: string; detail?: string } {
   if (pending) return { status: 'busy', label: '读取配置中' };
   if (failed) return { status: 'error', label: '配置读取失败' };

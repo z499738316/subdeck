@@ -1,4 +1,4 @@
-import type { McpCheckResponse, McpToolDiff } from '@/lib/api-types';
+import type { McpCheckResponse, McpToolDiff } from './types';
 
 /*
  * 巡检结果 UI 模型（2.5.0）：只做归一化与中文类别映射，不猜后端未返回的 diff。
@@ -44,7 +44,7 @@ export function checkStatusLabel(status: string, recovered?: boolean): string {
   return '检查结果';
 }
 
-function normalizeDiff(raw: McpToolDiff | undefined): McpToolDiff | undefined {
+function normalizeDiff(raw: McpToolDiff | null | undefined): McpToolDiff | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const added = Array.isArray(raw.added) ? raw.added.map(String) : [];
   const removed = Array.isArray(raw.removed) ? raw.removed.map(String) : [];

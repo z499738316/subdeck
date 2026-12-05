@@ -1,5 +1,5 @@
 import { Info } from 'lucide-react';
-import type { MetricsRange } from '@/lib/api-types';
+import type { MetricsRange } from '../monitor-types';
 import { FilterChip } from '@/components/common/filter-bar';
 import { HISTORY_RANGES } from './history-range-model';
 import { formatLagNote, normalizeLagSeconds } from './history-model';

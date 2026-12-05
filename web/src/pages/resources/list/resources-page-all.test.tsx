@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useLocation } from 'react-router-dom';
-import type { McpServer } from '@/lib/api-types';
+import type { McpServerView } from '@/lib/contracts/generated';
 import ResourcesPage from '@/pages/resources/resources-page';
 import { RESOURCE_CARD_GRID_CLASS } from '@/components/common/resource-card-grid';
 import { renderWithProviders } from '@/test/utils';
@@ -26,23 +26,37 @@ function LocationProbe() {
 }
 
 function server(
-  partial: Partial<McpServer> & { id: number; name: string; slug: string },
-): McpServer {
+  partial: Partial<McpServerView> & { id: number; name: string; slug: string },
+): McpServerView {
   return {
     builtin: false,
     locked: false,
     transport: 'http',
+    host: 'deck.example.com',
+    path: `/mcp/s/${partial.slug}`,
     directPath: `/mcp/s/${partial.slug}`,
     url: `https://deck.example.com/mcp/s/${partial.slug}`,
+    urlSource: 'request',
+    publicUrlAvailable: true,
+    warning: null,
     directEnabled: true,
     enabled: true,
     allowPrivate: false,
+    envCount: 0,
+    headerCount: 0,
+    hasConfig: true,
+    timeout: 30_000,
+    lastCheckStatus: 'ok',
+    lastCheckAt: '2026-11-10T10:00:00.000Z',
+    lastError: '',
+    lastErrorCode: '',
+    toolCacheAt: '2026-11-10T10:00:00.000Z',
     toolCount: 4,
     tokenCount: 2,
     activeTokenCount: 1,
     expiredTokenCount: 1,
     revokedTokenCount: 0,
-    health: { status: 'on', lastCheckAt: '2026-11-10T10:00:00.000Z', lastError: '' },
+    health: { status: 'on', lastCheckAt: '2026-11-10T10:00:00.000Z', lastError: '', toolCount: 4 },
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
     ...partial,
@@ -56,11 +70,6 @@ const builtin = server({
   builtin: true,
   locked: true,
   directPath: '/mcp/s/subdeck',
-  aliasPath: '/mcp',
-  aliasUrl: 'https://deck.example.com/mcp',
-  availableToolCount: 20,
-  exposedToolCount: 12,
-  totalToolCount: 26,
 });
 
 const github = server({ id: 2, name: 'GitHub MCP', slug: 'github-mcp' });
@@ -91,14 +100,21 @@ const ruleResource = {
   stats: {},
 };
 
+const MCP_PAGINATION = { page: 1, pageSize: 200, total: 1, totalPages: 1, hasMore: false };
+
 const listPayload = {
-  items: [builtin, github],
-  baseUrl: 'https://deck.example.com',
-  urlSource: 'setting',
-  publicUrlAvailable: true,
-  warning: null,
-  configuredInvalid: false,
-  builtin,
+  data: [github],
+  pagination: MCP_PAGINATION,
+  meta: {
+    baseUrl: 'https://deck.example.com',
+    urlSource: 'setting',
+    publicUrlAvailable: true,
+    warning: null,
+    configuredInvalid: false,
+    builtin,
+    builtinCount: 1,
+    serverCount: 1,
+  },
 };
 
 /** 本地 2027-03-15 中午，避免时区把日期推到前后一天。 */
@@ -128,16 +144,41 @@ const subscriptionItem = {
   latest: null,
 };
 
+const PAGINATION = { page: 1, pageSize: 200, total: 0, totalPages: 0, hasMore: false };
+
+function checksPayload(items: unknown[], total = items.length) {
+  return {
+    data: items,
+    pagination: { ...PAGINATION, total },
+    meta: {
+      engineReady: true,
+      summary: { total },
+      lastCheckedAt: '',
+      settings: { autoEnabled: false, intervalHours: 24, flowThreshold: 80, expireDays: 3 },
+      auto: { enabled: false, intervalHours: 24, lastRunAt: '', nextRunAt: '', dueInSeconds: null },
+      activeRun: null,
+      generatedAt: '',
+    },
+  };
+}
+
 function chipText(testId: string): string {
   return screen.getByTestId(testId).closest('button')?.textContent ?? '';
 }
 
 function resetDefaults(): void {
   vi.clearAllMocks();
-  apiMocks.resources.mockResolvedValue({ items: [ruleResource] });
-  apiMocks.settings.mockResolvedValue({ baseUrl: 'https://deck.example.com' });
-  apiMocks.subscriptionChecks.mockResolvedValue({ items: [], summary: { total: 1 } });
-  apiMocks.validateResources.mockResolvedValue({ items: [] });
+  apiMocks.resources.mockResolvedValue({
+    data: [ruleResource],
+    pagination: { ...PAGINATION, total: 1 },
+  });
+  apiMocks.settings.mockResolvedValue({ data: { settings: {} } });
+  apiMocks.subscriptionChecks.mockResolvedValue(checksPayload([], 1));
+  apiMocks.validateResources.mockResolvedValue({
+    data: [],
+    pagination: PAGINATION,
+    meta: { summary: {} },
+  });
   apiMocks.mcpServers.mockResolvedValue(listPayload);
 }
 
@@ -191,7 +232,10 @@ describe('「全部」列表·MCP 纳入与统一卡片', () => {
   });
 
   it('「全部」页 AI 模型卡使用 AiClusterCard，而不是通用资源卡', async () => {
-    apiMocks.resources.mockResolvedValue({ items: [ruleResource, aiResource] });
+    apiMocks.resources.mockResolvedValue({
+      data: [ruleResource, aiResource],
+      pagination: { ...PAGINATION, total: 2 },
+    });
     renderWithProviders(<ResourcesPage />, { route: '/' });
     const card = await screen.findByTestId('ai-cluster-card-21');
     expect(card).toHaveAttribute('data-kind', 'ai_model');
@@ -200,7 +244,11 @@ describe('「全部」列表·MCP 纳入与统一卡片', () => {
   });
 
   it('filters external MCP with the same search term and hides builtin while searching', async () => {
-    apiMocks.mcpServers.mockResolvedValue({ ...listPayload, items: [builtin, github, weather] });
+    apiMocks.mcpServers.mockResolvedValue({
+      ...listPayload,
+      data: [github, weather],
+      pagination: { ...MCP_PAGINATION, total: 2, totalPages: 1 },
+    });
     await renderWithProviders(<ResourcesPage />, { route: '/?q=weather' });
     expect(await screen.findByTestId('mcp-server-card-3')).toBeInTheDocument();
     expect(screen.queryByTestId('mcp-server-card-2')).toBeNull();
@@ -208,7 +256,9 @@ describe('「全部」列表·MCP 纳入与统一卡片', () => {
     expect(screen.queryByTestId('state-empty')).toBeNull();
     expect(screen.getByText('1 个结果')).toBeInTheDocument();
   });
+});
 
+describe('「全部」列表·MCP 加载与失败', () => {
   it('shows an inline loading note and a dash total while MCP is pending', async () => {
     apiMocks.mcpServers.mockReturnValue(new Promise(() => {}));
     renderWithProviders(<ResourcesPage />, { route: '/' });
@@ -231,10 +281,7 @@ describe('「全部」列表·订阅卡与新建入口', () => {
   beforeEach(resetDefaults);
 
   it('订阅卡进入「全部」共享栅格，结果数与计数同步包含订阅', async () => {
-    apiMocks.subscriptionChecks.mockResolvedValue({
-      items: [subscriptionItem],
-      summary: { total: 1 },
-    });
+    apiMocks.subscriptionChecks.mockResolvedValue(checksPayload([subscriptionItem], 1));
     renderWithProviders(<ResourcesPage />, { route: '/' });
     const card = await screen.findByTestId('subscription-card-sub-home');
     expect(card.closest('[data-testid="resources-grid"]')).not.toBeNull();
@@ -253,10 +300,7 @@ describe('「全部」列表·订阅卡与新建入口', () => {
   });
 
   it('「全部」搜索同时过滤订阅卡，计数仍为总数', async () => {
-    apiMocks.subscriptionChecks.mockResolvedValue({
-      items: [subscriptionItem],
-      summary: { total: 1 },
-    });
+    apiMocks.subscriptionChecks.mockResolvedValue(checksPayload([subscriptionItem], 1));
     await renderWithProviders(<ResourcesPage />, { route: '/?q=家庭' });
     expect(await screen.findByTestId('subscription-card-sub-home')).toBeInTheDocument();
     expect(screen.queryByTestId('card-rules-11')).toBeNull();
@@ -387,7 +431,10 @@ describe('「全部」列表·R6 AI 卡密钥不外露', () => {
       name: 'AI 密钥卡',
       ai: { ...aiResource.ai, baseUrl: 'https://api.example.test/v1?key=SECRET' },
     };
-    apiMocks.resources.mockResolvedValue({ items: [secretResource] });
+    apiMocks.resources.mockResolvedValue({
+      data: [secretResource],
+      pagination: { ...PAGINATION, total: 1 },
+    });
     renderWithProviders(<ResourcesPage />, { route: '/' });
     const card = await screen.findByTestId('ai-cluster-card-22');
     expect(card.textContent).toContain('api.example.test/v1');

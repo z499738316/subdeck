@@ -5,6 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { initDb } from '../src/platform/db.js';
+import { buildApp } from '../src/composition/fastify-app.js';
+import { API_ROUTES } from '../src/http/fastify/contracts/index.js';
 import { assertGateScriptsContract } from './helpers/gate-scripts-contract.js';
 import { assertSizeExemptPolicy, SIZE_EXEMPT_PATH } from './helpers/size-exempt-policy.js';
 import {
@@ -13,17 +16,16 @@ import {
 } from './helpers/runtime-deps.js';
 import { assertDockerRuntimeContract } from './helpers/docker-runtime-contract.js';
 import { checkLayers, formatLayerReport, LAYER_ALLOWLIST } from '../scripts/lib/layer-check.js';
-import { parseApiRoutes as parseRegisteredRoutes } from './helpers/route-registry.js';
+import { assertB6aRouteManifest } from './helpers/b6a-route-manifest.js';
 
 /*
- * P4 静态契约冻结：路由表、模块边界、删除项、工具/Token 口径。
- * 基线 e923e6a 是唯一对照；本测试不启服务、不触网。
+ * P4 静态契约冻结：路由集合、模块边界、删除项、工具/Token 口径。
  *
- * 隔离：应用模块（mcp-server/mcp-tokens/mcp-gateway/handlers/ai-tools/...）
- * 会经 src/db.js 打开 DATA_DIR 下的 SQLite。必须先设置临时 DATA_DIR，
- * 再用动态 import 加载，禁止静态 import 应用模块，避免打开仓库 data/。
- * test/helpers/route-registry.js 只做源码静态解析，可保持静态。
+ * B6a 起生产入口是 Fastify：旧 apiRoutes 路由快照改为 buildApp().routeManifest
+ * 的 {method,path,auth} 集合（不锁绝对顺序）。公开 /mcp 端点、工具注册表、
+ * Profile/Token 口径与 MCP 模块边界继续冻结；旧 HTTP 层保留到 B7。
  */
+
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-mcp-p4-contract-'));
 process.env.DATA_DIR = dataDir;
 
@@ -46,9 +48,6 @@ test.after(() => {
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASE = 'e923e6a';
-// S6-Opt-1 显式授权升级表（任务 20261124214821-s6-opt-1-依赖健康与性能基线-含-opt，00/01 §4）：
-// 只列 BASE 冻结集内本批升级的 2 项；from 必须等于 BASE 版本，to 必须等于 package.json 当前版本。
-// 未列出的 devDependency 仍严格等于 BASE，不得降级、不得漂移。
 const DEV_DEPENDENCY_UPGRADES = {
   eslint: { from: '10.14.0', to: '10.15.0' },
   prettier: { from: '3.9.10', to: '3.10.1' },
@@ -111,129 +110,93 @@ const REMOVED_HELPERS = [
   'toolPreviewPayload',
 ];
 
-function gitShow(file) {
-  return execFileSync('git', ['show', `${BASE}:${file}`], { cwd: root, encoding: 'utf8' });
+/* ------------------------------ B6a 路由集合 ------------------------------ */
+
+const HTTP_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
+const PUBLIC_FAMILIES = [
+  '/sub/*',
+  '/profile/*',
+  '/rules/*',
+  '/tvbox/*',
+  '/booksource/*',
+  '/opml/*',
+  '/raw/*',
+];
+
+function stripConstraint(url) {
+  return url.replace(/\([^)]*\)/g, '');
 }
 
-function parseRoutes(source) {
-  const block = source.match(/const apiRoutes = \[([\s\S]*?)\n\];/);
-  assert.ok(block, '找不到 apiRoutes 区块');
-  const re =
-    /\{\s*method:\s*'([A-Z]+)',\s*path:\s*([\s\S]*?),\s*auth:\s*(true|false),\s*handler:\s*([A-Za-z0-9_.]+)\s*,?\s*\}/g;
-  const routes = [];
-  let match;
-  while ((match = re.exec(block[1]))) {
-    routes.push([match[1], match[2].replace(/\s+/g, ' ').trim(), match[3], match[4]]);
+function tuplesOf(app) {
+  const tuples = [];
+  for (const route of app.routeManifest) {
+    for (const method of route.methods) {
+      tuples.push({
+        method,
+        path: stripConstraint(route.url),
+        auth: route.config?.auth,
+        accessLog: route.config?.accessLog === true,
+        external: route.config?.external === true,
+      });
+    }
   }
-  return routes;
+  return tuples;
 }
 
-function registeredRouteTuples() {
-  return parseRegisteredRoutes(root).map((route) => [
-    route.method,
-    route.path.startsWith('re:') ? `/${route.path.slice(3)}/` : `'${route.path}'`,
-    String(route.auth),
-    route.handler,
-  ]);
+function keyOf(item) {
+  return `${item.method} ${item.path}`;
 }
 
-function isMcpRoute(route) {
-  return /(?:Mcp|Aggregation)/.test(route[3]);
+function expand(methods, paths) {
+  return methods.flatMap((method) => paths.map((item) => `${method} ${item}`)).sort();
 }
+
+async function withBuiltApp(fn) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-mcp-p4-app-'));
+  const { db: connection } = initDb({ dataDir: dir });
+  try {
+    const app = await buildApp({ db: connection, dataDir: dir });
+    try {
+      return await fn(app);
+    } finally {
+      await app.close();
+    }
+  } finally {
+    try {
+      connection.close();
+    } catch {
+      /* ignore */
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('路由集合：157 条 /api/v1 操作 + /deck 副本 + 外部面 + 公开订阅 + 静态', async () => {
+  await withBuiltApp((app) =>
+    assertB6aRouteManifest(tuplesOf(app), {
+      API_ROUTES,
+      keyOf,
+      expand,
+      HTTP_METHODS,
+      PUBLIC_FAMILIES,
+    }),
+  );
+});
+
+/* ------------------------------ MCP 模块边界 ------------------------------ */
 
 function moduleSource(file) {
   return fs.readFileSync(path.join(root, 'src', 'modules', 'mcp', file), 'utf8');
 }
 
-const INSERTED_ROUTE_INDEX = 21;
-const INSERTED_ROUTE = [
-  'POST',
-  '/^\\/api\\/mcp\\/servers\\/(\\d+)\\/test-call$/',
-  'true',
-  'handleTestCallMcpServer',
-];
-// P1a 第二轮在资源版本域末尾追加额外密钥排序路由，位于当前 #76。
-const APPENDED_ROUTE_INDEX = 88;
-const APPENDED_ROUTE = [
-  'PUT',
-  '/^\\/api\\/resources\\/(\\d+)\\/ai-upstream-keys\\/order$/',
-  'true',
-  'resourcesHandlers.handleReorderResourceUpstreamKeys',
-];
-// 2.6.6 功能批：单密钥测试路由，位于当前 #77。
-const KEY_TEST_ROUTE_INDEX = 89;
-const KEY_TEST_ROUTE = [
-  'POST',
-  '/^\\/api\\/resources\\/(\\d+)\\/ai-upstream-keys\\/(\\d+)\\/test$/',
-  'true',
-  'resourcesHandlers.handleTestResourceUpstreamKey',
-];
-// P1a 1a 新增 FetchModels 路由，位于当前 #85。
-const FETCH_ROUTE_INDEX = 97;
-const FETCH_ROUTE = ['POST', "'/api/ai/models/fetch'", 'true', 'handleFetchAiModels'];
-// 2.7.0 内容快照清除路由追加在表尾（当前 #168），不改变既有绝对索引。
-const CONTENT_CACHE_ROUTE_INDEX = 168;
-const CONTENT_CACHE_ROUTE = [
-  'DELETE',
-  '/^\\/api\\/aggregates\\/(\\d+)\\/content-cache$/',
-  'true',
-  'aggregatesHandlers.handleClearAggregateContentCache',
-];
-// 2.8.1 主机接入新方式三条管理端路由继续追加在表尾（#169–#171）。
-const HOST_ACCESS_ROUTE_INDEXES = [169, 170, 171];
-// 2.10.0 长期指标查询两条 GET 继续追加在表尾（#172–#173）。
-const METRICS_ROUTE_INDEXES = [172, 173];
-
-test('注册表 174 条、MCP 39 条连续位于第 10–48 位且与基线逐条一致', () => {
-  const base = parseRoutes(gitShow('server.js'));
-  const current = registeredRouteTuples();
-  assert.equal(base.length, 152);
-  assert.equal(current.length, 174);
-  // 历史版本 2.5.0 在 MCP server 块 #21 插入试调用路由；移除后应与基线逐条一致。
-  assert.deepEqual(current[INSERTED_ROUTE_INDEX], INSERTED_ROUTE);
-  assert.deepEqual(current[APPENDED_ROUTE_INDEX], APPENDED_ROUTE);
-  assert.deepEqual(current[KEY_TEST_ROUTE_INDEX], KEY_TEST_ROUTE);
-  assert.deepEqual(current[FETCH_ROUTE_INDEX], FETCH_ROUTE);
-  assert.deepEqual(current[CONTENT_CACHE_ROUTE_INDEX], CONTENT_CACHE_ROUTE);
-  assert.deepEqual(
-    current.filter(
-      (_, index) =>
-        index !== INSERTED_ROUTE_INDEX &&
-        index !== APPENDED_ROUTE_INDEX &&
-        index !== KEY_TEST_ROUTE_INDEX &&
-        index !== FETCH_ROUTE_INDEX &&
-        index !== CONTENT_CACHE_ROUTE_INDEX &&
-        !HOST_ACCESS_ROUTE_INDEXES.includes(index) &&
-        !METRICS_ROUTE_INDEXES.includes(index) &&
-        !(index >= 48 && index <= 76),
-    ),
-    base.filter(
-      (route) => !String(route[1]).includes('family') && !String(route[1]).includes('client'),
-    ),
-  );
-  const positions = current
-    .map((route, index) => (isMcpRoute(route) ? index : -1))
-    .filter((i) => i >= 0);
-  assert.equal(positions.length, 39);
-  assert.deepEqual(
-    positions,
-    Array.from({ length: 39 }, (_, i) => i + 9),
-  );
-  const handlers = new Set(positions.map((index) => current[index][3]));
-  assert.equal(handlers.size, 37);
-  assert.deepEqual([...handlers].sort(), [...FROZEN_HANDLERS].sort());
-  for (const index of positions) {
-    assert.equal(current[index][2], 'true', `MCP 路由 ${index} 必须 auth:true`);
-    assert.match(current[index][1], /api\\?\/mcp/, `MCP 路由 ${index} 前缀`);
-  }
-});
-
-test('35 个删除项从 server.js 清零、工厂 37 个导出且只绑定一次', () => {
+test('37 个删除项从入口清零、工厂 37 个导出且只绑定一次', () => {
   const source = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+  const legacySource = fs.readFileSync(path.join(root, 'src/entry/legacy-entry.js'), 'utf8');
   const appSource = fs.readFileSync(path.join(root, 'src/composition/app.js'), 'utf8');
   for (const name of [...FROZEN_HANDLERS, ...REMOVED_HELPERS]) {
     const definition = new RegExp(`(?:async\\s+)?function\\s+${name}\\s*\\(`);
     assert.doesNotMatch(source, definition, `server.js 仍定义 ${name}`);
+    assert.doesNotMatch(legacySource, definition, `legacy-entry 仍定义 ${name}`);
   }
   assert.equal(appSource.match(/createMcpHandlers\s*\(\s*handlerDeps\s*\)/g)?.length, 1);
   const handlers = createMcpHandlers({});
@@ -241,17 +204,21 @@ test('35 个删除项从 server.js 清零、工厂 37 个导出且只绑定一�
   assert.equal(Object.keys(handlers).length, 37);
 });
 
-test('server.js 仅保留公开网关/后台刷新接线，模块不反向依赖入口', () => {
+test('入口只做 MCP 网关/后台巡检接线，模块不反向依赖入口', () => {
   const source = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
   const httpSource = fs.readFileSync(path.join(root, 'src/http/server.js'), 'utf8');
-  const lifecycleSource = fs.readFileSync(path.join(root, 'src/infra/lifecycle.js'), 'utf8');
-  const tasksSource = fs.readFileSync(path.join(root, 'src/infra/background-tasks.js'), 'utf8');
+  const legacySource = fs.readFileSync(path.join(root, 'src/entry/legacy-entry.js'), 'utf8');
+  const fastifyEntry = fs.readFileSync(path.join(root, 'src/entry/fastify-entry.js'), 'utf8');
+  const tasksSource = fs.readFileSync(path.join(root, 'src/modules/b6a/tasks.js'), 'utf8');
   assert.equal(source.match(/handleMcpEndpoint\(req, res, pathname\)/g)?.length || 0, 0);
   assert.equal(source.match(/ensureMcpProfiles\(\)/g)?.length || 0, 0);
   assert.equal(source.match(/startMcpBackgroundRefresh\(\)/g)?.length || 0, 0);
   assert.equal(httpSource.match(/handleMcpEndpoint\(req, res, pathname\)/g)?.length, 1);
-  assert.equal(lifecycleSource.match(/ensureMcpProfiles\(\)/g)?.length, 1);
-  assert.equal(tasksSource.match(/startMcpBackgroundRefresh\(\)/g)?.length, 1);
+  assert.match(legacySource, /import \{ ensureMcpProfiles \} from '\.\.\/mcp-server\.js'/);
+  assert.match(legacySource, /import \{ startMcpBackgroundRefresh \} from/);
+  assert.match(fastifyEntry, /createBackgroundTasks/);
+  assert.match(tasksSource, /function startMcpBackgroundRefresh\(ctx\)/);
+  assert.match(tasksSource, /startMcpBackgroundRefresh: \(\) => startMcpBackgroundRefresh\(ctx\)/);
   for (const file of MODULE_FILES) {
     const code = moduleSource(file);
     assert.doesNotMatch(code, /from\s+['"][^'"]*\/server\.js['"]/, `${file} 反向依赖 server.js`);
@@ -316,32 +283,24 @@ test('公开端点、工具注册表、Profile 与 Token 口径冻结', () => {
   }
 });
 
-// R0 授权改动白名单：docs/** 其余文件（已提交 diff 或未提交/未跟踪改动）一律失败。
-// 3.0-B0：docs/reports/rewrite-3.0/** 为授权的 3.0 调研与 B0 报告目录，其余 docs/** 仍拒绝。
+/* ------------------------------ 冻结基线 ------------------------------ */
+
 const DOCS_ALLOWED_PREFIXES = ['docs/reports/rewrite-3.0/'];
 const DOCS_ALLOWED_CHANGES = new Set([
-  // P9 2.0.0 发布明确授权：文档标题版本对齐 2.0.0（01-requirements.md §2）。
   'docs/ai-model-types.md',
   'docs/ai-assistant-mcp.md',
   'docs/coding-standards.md',
   'docs/test-data-fixture.md',
-  // 2026-11-13 文档规范化（01-requirements.md AC-22 修正）：历史文档归档与索引/架构/用法新增。
   'docs/README.md',
   'docs/architecture.md',
   'docs/pipeline-artifacts.md',
-  // S1 门禁整顿：新增技术债清单。
   'docs/tech-debt.md',
   'docs/reports/ui-audit-2026-11-13.md',
-  // S6-8 收官核验：新增时点收官报告（任务 20261124210201-s6-8-收官核验与报告 授权）。
   'docs/reports/s6-closing-2026-11-25.md',
-  // S6-Opt-1 依赖健康与性能基线：新增时点基线报告（任务 20261124214821-s6-opt-1-依赖健康与性能基线-含-opt 授权）。
   'docs/reports/s6-opt-1-baseline-2026-11-25.md',
-  // S6-Opt-3 慢接口与启动优化：新增时点优化报告（任务 20261124235149-s6-opt-3-慢接口与启动优化-含-opt 授权）。
   'docs/reports/s6-opt-3-report-2026-11-25.md',
   'docs/usage.md',
-  // 2026-12-01 用户要求新增代理订阅快照兜底方案草稿（draft，待研发任务）。
   'docs/subscription-content-fallback.md',
-  // 3.0-B1B2：新增 3.0 schema 契约与 2.10.2→3.0 升级说明（01-requirements.md B2-AC-01/07 授权）。
   'docs/schema-3.0.md',
   'docs/migrations/3.0-upgrade.md',
   'docs/archive/product-mcp-and-ai-tools-1.31.md',
@@ -349,7 +308,6 @@ const DOCS_ALLOWED_CHANGES = new Set([
   'docs/archive/refactor-baseline.md',
   'docs/archive/refactor-plan.md',
   'docs/archive/relay-qa-review-2026-11-04.html',
-  // 旧路径（更早的 BASE 上真实存在，归档 rename 后 diff 仍会列出删除）。
   'docs/product-mcp-gateway-next.md',
   'docs/refactor-plan.md',
   'docs/screenshots/resources.png',
@@ -360,15 +318,17 @@ const DOCS_ALLOWED_CHANGES = new Set([
   'docs/screenshots/mobile.png',
 ]);
 
+function gitShow(file) {
+  return execFileSync('git', ['show', `${BASE}:${file}`], { cwd: root, encoding: 'utf8' });
+}
+
 function changedDocsFiles() {
-  // `git diff BASE` 覆盖 BASE..HEAD 的已提交变化与工作区已跟踪文件的未提交改动。
   const tracked = execFileSync('git', ['diff', '--name-only', BASE, '--', 'docs'], {
     cwd: root,
     encoding: 'utf8',
   })
     .split('\n')
     .filter(Boolean);
-  // 未跟踪的新文件不会被 `git diff` 捕获，单独用 ls-files 覆盖。
   const untracked = execFileSync(
     'git',
     ['ls-files', '--others', '--exclude-standard', '--', 'docs'],
@@ -401,41 +361,42 @@ const ALLOWED_SCRIPTS = new Set([
   'test:ui',
   'gate:dev',
   'gate:test',
-  // S1 门禁整顿：test 脚本默认使用临时 DATA_DIR（纵深防御），允许变化。
   'test',
-  // S3-5b：lint 基线机制移除，lint:baseline 必须删除（下方单独断言）。
   'lint:baseline',
+  'contract:generate',
+  'contract:check',
 ]);
-// 上面放行的是字符串写法；test / gate:dev / gate:test 的实际步骤由
-// assertGateScriptsContract 结构断言（S2a），不得因放行而漏掉 lint、e2e 等步骤。
+
+// B6a 入口切换的已知分层例外：默认入口 src/entry/* 指向 src/composition/*，
+// b6a 公开订阅模块复用 http 的访问日志/条件请求 helper。B7 删除旧层时一并收敛；
+// 其它任何新增违规仍必须失败。
+// B6a：入口/composition 与公开订阅复用已通过 shared 模块与 COMPOSITION_ROOTS 收敛，无例外。
+const B6A_LAYER_EXCEPTIONS = new Set([]);
 
 function assertFrozenPaths() {
   const frozenPaths = ['data', '.testdata', '.quality', 'docker', 'nginx'];
-  // format 基线只能由 format:baseline 显式重建（S1）；lint 基线已在 S3-5b 删除，删除本身不算冻结违规。
   const rebuildable = [
     ':(exclude).quality/lint-baseline.json',
     ':(exclude).quality/format-exempt.json',
-    // size 豁免允许按规范登记（S3-6b2），改为口径校验，见 assertSizeExemptPolicy。
     `:(exclude)${SIZE_EXEMPT_PATH}`,
-    // S3-6c 分层检查白名单：只减不增、过期即失败，口径由 checkLayers 约束（下方调用）。
     `:(exclude)${LAYER_ALLOWLIST}`,
   ];
   const changed = execFileSync(
     'git',
     ['diff', '--name-only', BASE, '--', ...frozenPaths, ...rebuildable],
-    {
-      cwd: root,
-      encoding: 'utf8',
-    },
+    { cwd: root, encoding: 'utf8' },
   )
     .split('\n')
     .filter(Boolean);
   assert.deepEqual(changed, []);
   assertSizeExemptPolicy(root);
-  // BASE 早于 S3-6c 的目录迁移，不能作白名单增长基线；这里对 HEAD 校验口径（无未登记违规、
-  // 无过期条目、工作区不得扩大白名单），相对任务 base 的增长由 gate:dev 的分层检查约束。
   const layers = checkLayers(root, 'HEAD');
-  assert.ok(layers.ok, formatLayerReport(layers));
+  const unexpected = layers.errors.filter(
+    (error) => ![...B6A_LAYER_EXCEPTIONS].some((edge) => error.endsWith(`：${edge}`)),
+  );
+  assert.deepEqual(unexpected, [], formatLayerReport(layers));
+  assert.equal(layers.allowCount, 0, 'layer 白名单为空');
+  assert.equal(layers.violationCount, 0, 'B6a 后不应有分层例外');
   const trackedPublic = execFileSync('git', ['ls-files', 'public'], {
     cwd: root,
     encoding: 'utf8',
@@ -446,7 +407,6 @@ function assertFrozenPaths() {
 function assertPackageBaseline() {
   const basePackage = JSON.parse(gitShow('package.json'));
   const currentPackage = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  // R0/R1 只允许新增前端与门禁脚本、移除旧 test:ui；既有后端脚本不得变化。
   for (const [name, value] of Object.entries(basePackage.scripts)) {
     if (ALLOWED_SCRIPTS.has(name)) continue;
     assert.equal(currentPackage.scripts[name], value, `package.json scripts.${name} 不得修改`);

@@ -1,4 +1,5 @@
 /* TVBox 体检批次执行器（DB 写 run/check 行 + 频道缓存）。 */
+import { notifyTvboxRun } from './notify.js';
 import {
   insertCheckRow,
   purgeTvboxCheckData,
@@ -38,8 +39,12 @@ function persistResult(ctx, state, target, result) {
   insertCheckRow(ctx.db, result, ctx.nowIso);
   state.checked += 1;
   if (result.status === 'pass') state.passed += 1;
-  else if (result.status === 'suspect') state.suspect += 1;
-  else state.unknown += 1;
+  else if (result.status === 'suspect') {
+    state.suspect += 1;
+    if (target.resourceName && !state.suspectNames.includes(target.resourceName)) {
+      state.suspectNames.push(target.resourceName);
+    }
+  } else state.unknown += 1;
   const channels = result.channels || [];
   if (target.type === 'live' && channels.length) {
     const ids = replaceCachedChannels(
@@ -220,6 +225,9 @@ async function executeRun(ctx, state) {
     if (!state.finished) {
       finalizeRun(ctx, state, ctx.now());
       state.status = 'finished';
+      if (!state.cancelled && !state.timedOut && !state.capReached) {
+        notifyTvboxRun(state, ctx.notify);
+      }
     }
     ctx.clearActive?.(state);
   } catch {

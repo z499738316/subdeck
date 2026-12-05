@@ -2,11 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { warningText } from './warning-text';
 
 describe('warningText', () => {
-  it('returns trimmed strings as-is', () => {
-    expect(warningText('  对外地址未配置  ')).toBe('对外地址未配置');
-    expect(warningText('')).toBe('');
-  });
-
   it('prefers the message of a backend warning object', () => {
     expect(
       warningText({
@@ -23,11 +18,9 @@ describe('warningText', () => {
     );
   });
 
-  it('returns an empty string for null, undefined and non-warning values', () => {
+  it('returns an empty string for null and empty warnings', () => {
     expect(warningText(null)).toBe('');
     expect(warningText(undefined)).toBe('');
-    expect(warningText(0)).toBe('');
     expect(warningText({})).toBe('');
-    expect(warningText({ message: 42, code: 7 })).toBe('');
   });
 });

@@ -38,7 +38,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import type { Resource } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
 import { clusterBaseHost } from '@/lib/ai-cluster';
 import {
   aiModelTypeLabel,
@@ -50,11 +50,11 @@ import {
 } from './resource-stats';
 
 export interface ResourceCardHandlers {
-  onToggle: (resource: Resource) => void;
-  onDuplicate: (resource: Resource) => void;
-  onSync: (resource: Resource) => void;
-  onDelete: (resource: Resource) => void;
-  onAvailability: (resource: Resource) => void;
+  onToggle: (resource: ResourceSummary) => void;
+  onDuplicate: (resource: ResourceSummary) => void;
+  onSync: (resource: ResourceSummary) => void;
+  onDelete: (resource: ResourceSummary) => void;
+  onAvailability: (resource: ResourceSummary) => void;
   /** 正在执行启停的资源 id；该卡 Switch 进入 pending。 */
   togglingId?: number | null;
   /** 正在同步的资源 id；同一时间只允许一个同步，其余同步按钮禁用。 */
@@ -82,14 +82,14 @@ const KIND_TONE: Record<string, IconPodKind> = {
 /**
  * 顶部徽标 ≤2：类型 + 子类型/来源。资源不再对外发布，因此不显示公开链接/访问密钥相关徽标。
  */
-function ResourceCardBadges({ resource }: { resource: Resource }) {
+function ResourceCardBadges({ resource }: { resource: ResourceSummary }) {
   const hasSubtype = resource.kind === 'rules' && Boolean(resource.ruleType);
   return (
     <>
       <TypeBadge code={resource.kind} className="shrink-0 overflow-hidden" />
       {hasSubtype ? (
         <Badge tone="neutral" className="shrink-0">
-          {RULE_TYPE_LABELS[resource.ruleType] ?? resource.ruleType}
+          {RULE_TYPE_LABELS[resource.ruleType ?? ''] ?? resource.ruleType}
         </Badge>
       ) : (
         <Badge tone={resource.sourceUrl ? 'info' : 'neutral'} className="shrink-0">
@@ -104,7 +104,7 @@ function ResourceCardMenu({
   resource,
   handlers,
 }: {
-  resource: Resource;
+  resource: ResourceSummary;
   handlers: ResourceCardHandlers;
 }) {
   return (
@@ -134,7 +134,7 @@ function ResourceContentActions({
   resource,
   handlers,
 }: {
-  resource: Resource;
+  resource: ResourceSummary;
   handlers: ResourceCardHandlers;
 }) {
   return (
@@ -169,7 +169,7 @@ function resourceCardActions({
   handlers,
   listBack,
 }: {
-  resource: Resource;
+  resource: ResourceSummary;
   handlers: ResourceCardHandlers;
   listBack: object;
 }) {
@@ -200,7 +200,7 @@ function resourceCardActions({
   );
 }
 
-function cardSubtitle(resource: Resource): { text: string; title: string } {
+function cardSubtitle(resource: ResourceSummary): { text: string; title: string } {
   // R6：卡片路径只显示 base host（host+path，无 query），不带完整 baseUrl。
   if (resource.kind === 'ai_model') {
     const host = clusterBaseHost(resource.ai);
@@ -210,7 +210,7 @@ function cardSubtitle(resource: Resource): { text: string; title: string } {
   return { text, title: text };
 }
 
-function ResourceIdentity({ resource }: { resource: Resource }) {
+function ResourceIdentity({ resource }: { resource: ResourceSummary }) {
   const Icon = KIND_ICON[resource.kind] ?? FileText;
   const kind = KIND_TONE[resource.kind] ?? 'generic';
   const subtitle = cardSubtitle(resource);
@@ -230,7 +230,7 @@ export function ResourceCard({
   handlers,
   style,
 }: {
-  resource: Resource;
+  resource: ResourceSummary;
   handlers: ResourceCardHandlers;
   style?: CSSProperties;
 }) {

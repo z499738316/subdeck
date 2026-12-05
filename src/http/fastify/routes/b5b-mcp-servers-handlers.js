@@ -44,13 +44,13 @@ export async function handleListServers(context, request, reply) {
     .listResourceRows()
     .map((row) => context.b5b.admin.resources.serialize(row, info));
   const builtin = context.b5b.admin.builtinConfig.builtinMcpServerItem(info);
-  const items = [builtin, ...resources];
-  const page = slice(items, request.query);
+  // 01 §3：data 只含外部项，内置项放 meta.builtin（不再双份）。
+  const page = slice(resources, request.query);
   return sendList(reply, page.page, page.pagination, {
     ...info,
     builtin,
     builtinCount: 1,
-    serverCount: resources.length + 1,
+    serverCount: resources.length,
   });
 }
 

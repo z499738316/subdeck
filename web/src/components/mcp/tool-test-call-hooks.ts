@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import type { McpTestCallInput } from '@/lib/api-types';
+import type { McpTestCallInput } from './types';
 import {
   buildArguments,
   formToJsonText,
@@ -145,7 +145,7 @@ export function useTestCallRunner(
   const [result, setResult] = React.useState<TestCallOutcome | null>(null);
   const mutation = useMutation({
     mutationFn: (input: McpTestCallInput) => api.testCallMcpServer(endpoint.id, input),
-    onSuccess: (data) => setResult(outcomeFromResponse(data)),
+    onSuccess: (data) => setResult(outcomeFromResponse(data.data)),
     onError: (error) => setResult(outcomeFromError(error, timeoutSeconds)),
   });
   const run = (args: Record<string, unknown>) => {

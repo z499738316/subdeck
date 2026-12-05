@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { AiModelEntry, Resource } from '@/lib/api-types';
+import type { AiModelEntry, Resource } from '@/pages/aggregates/aggregate-types';
 import type { AiTargetForm } from './ai-aggregate-model';
 import { AiTargetPicker } from './ai-target-picker';
 

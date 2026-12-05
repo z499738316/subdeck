@@ -4,7 +4,7 @@ import { CodeEditor } from '@/components/common/code-editor';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
-import type { ResourceVersion } from '@/lib/api-types';
+import type { ResourceVersionMeta } from '@/lib/contracts/generated';
 import type { api } from '@/lib/api';
 import {
   diffLineTexts,
@@ -19,8 +19,8 @@ export function DiffPanel({
   to,
 }: {
   diff: ReturnType<typeof useQuery<Awaited<ReturnType<typeof api.resourceVersionDiff>>>>;
-  from?: ResourceVersion;
-  to?: ResourceVersion;
+  from?: ResourceVersionMeta;
+  to?: ResourceVersionMeta;
 }) {
   if (!from || !to) {
     return (
@@ -33,7 +33,7 @@ export function DiffPanel({
   if (diff.isError) {
     return <ErrorState error={diff.error} compact onRetry={() => void diff.refetch()} />;
   }
-  const payload = diff.data as unknown as VersionDiffPayload;
+  const payload = diff.data.data;
   const texts = diffLineTexts(payload.lines);
   return (
     <div className="flex min-h-0 flex-col gap-2">
@@ -66,8 +66,8 @@ function DiffMeta({
   to,
 }: {
   payload: VersionDiffPayload;
-  from: ResourceVersion;
-  to: ResourceVersion;
+  from: ResourceVersionMeta;
+  to: ResourceVersionMeta;
 }) {
   return (
     <>

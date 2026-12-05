@@ -6,7 +6,7 @@ import type {
   HostsSummary,
   HostStatus,
   HostVirt,
-} from '@/lib/api-types';
+} from '../monitor-types';
 
 export function makeSample(overrides: Partial<HostLastSample> = {}): HostLastSample {
   return {
@@ -90,7 +90,17 @@ export function makeHostsResponse(
   summary = makeSummary(),
   agentLatestVersion = '0.1.0',
 ): HostsResponse {
-  return { hosts, summary, agentLatestVersion };
+  return {
+    data: hosts,
+    pagination: {
+      page: 1,
+      pageSize: 200,
+      total: hosts.length,
+      totalPages: 1,
+      hasMore: false,
+    },
+    meta: { summary, agentLatestVersion },
+  };
 }
 
 export const HOST_VIRT_VALUES: HostVirt[] = ['kvm', 'lxc', 'docker', 'physical', 'unknown'];

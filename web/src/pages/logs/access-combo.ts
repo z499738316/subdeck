@@ -1,4 +1,4 @@
-import type { JsonObject } from '@/lib/api-types';
+import type { JsonObject } from '@/lib/types';
 import type { AiAccessChannel } from './traffic-model';
 
 function comboValue(channelKey: string, model: string): string {
@@ -23,9 +23,12 @@ export function comboQuery(raw: string): JsonObject {
   const combo = parseCombo(raw);
   if (!combo) return {};
   const query: JsonObject = {};
-  if (combo.channelKey.startsWith('id:')) query.resource_id = combo.channelKey.slice(3);
-  else if (combo.channelKey.startsWith('slug:')) query.resource_slug = combo.channelKey.slice(5);
-  else if (combo.channelKey.startsWith('hist:')) query.channel = combo.channelKey.slice(5);
+  if (combo.channelKey.startsWith('id:')) {
+    const id = Number(combo.channelKey.slice(3));
+    if (Number.isInteger(id) && id > 0) query.resourceId = id;
+  } else if (combo.channelKey.startsWith('slug:')) {
+    query.resourceSlug = combo.channelKey.slice(5);
+  } else if (combo.channelKey.startsWith('hist:')) query.channel = combo.channelKey.slice(5);
   else if (!combo.channelKey) query.channel = '__none__';
   if (combo.model) query.model = combo.model;
   return query;

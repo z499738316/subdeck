@@ -1,7 +1,7 @@
 import { Button } from '@/components/ui/button';
 import { Input, NativeSelect } from '@/components/ui/input';
 import { FormField } from '@/components/common/form-field';
-import type { McpProfile } from '@/lib/api-types';
+import type { McpProfile } from './types';
 import { isBuiltinEndpoint } from './endpoint';
 import { TokenScopeField } from './token-scope-field';
 import type { ToolEntry } from './tools-model';

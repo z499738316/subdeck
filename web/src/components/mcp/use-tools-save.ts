@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
 import { errorMessage } from '@/lib/errors';
 import { buildToolSavePayload, resetEndpointTools, saveEndpointTools } from './endpoint';
@@ -22,9 +23,12 @@ export function useToolsSave({
 }) {
   const queryClient = useQueryClient();
   const invalidate = () => {
-    void queryClient.invalidateQueries({ queryKey: ['mcp', endpoint.type, String(endpoint.id)] });
-    void queryClient.invalidateQueries({ queryKey: ['mcp', 'servers'] });
-    void queryClient.invalidateQueries({ queryKey: ['mcp', 'aggregations'] });
+    void queryClient.invalidateQueries({
+      queryKey: queryKeys.mcpResourceTools(endpoint.type, endpoint.id),
+    });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.mcpServers });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.mcpAggregations });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.mcpTokens() });
   };
   const saveMutation = useMutation({
     mutationFn: () => {

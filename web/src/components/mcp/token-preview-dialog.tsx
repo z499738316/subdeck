@@ -11,7 +11,8 @@ import { Badge } from '@/components/ui/badge';
 import { LoadingState } from '@/components/common/loading-state';
 import { ErrorState } from '@/components/common/error-state';
 import { api } from '@/lib/api';
-import type { McpToken } from '@/lib/api-types';
+import { queryKeys } from '@/lib/query-keys';
+import type { McpToken } from './types';
 
 interface PreviewTool {
   name: string;
@@ -29,11 +30,11 @@ export interface TokenPreviewDialogProps {
 
 export function TokenPreviewDialog({ open, onOpenChange, token }: TokenPreviewDialogProps) {
   const query = useQuery({
-    queryKey: ['mcp', 'token-tools', token?.id ?? 'none'],
+    queryKey: queryKeys.mcpTokenTools(token?.id ?? 0),
     queryFn: () => api.mcpTokenTools(token?.id ?? 0),
     enabled: open && Boolean(token),
   });
-  const tools = (query.data?.tools as PreviewTool[] | undefined) ?? [];
+  const tools = (query.data?.data.tools as PreviewTool[] | undefined) ?? [];
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="md" className="max-w-[640px]" data-testid="dialog-mcp-token-preview">

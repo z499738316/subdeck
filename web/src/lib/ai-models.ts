@@ -6,7 +6,10 @@
  * 不得写回表单或保存 payload。ai.models 缺失/损坏时回退 ai.model 单行单映射。
  * 端点属于模型行：行端点缺省时仅旧数据回退资源级兼容子集/类型默认。
  */
-import type { AiEndpoint, AiPricing, Resource, ResourceAi } from './api-types/resources';
+import type { ResourceAi, ResourceSummary } from './contracts/generated';
+import type { AiEndpoint } from './ai-endpoint-catalog';
+import type { AiBudget } from './ai-model-budget';
+import type { AiPricing } from './ai-model-pricing';
 import {
   endpointSemanticOf,
   fallbackEndpointsForType,
@@ -35,6 +38,7 @@ export {
 export type {
   AiBillingUnit,
   AiEffectivePricing,
+  AiPricing,
   AiPricingMode,
   AiPricingSource,
   AiRowPricingView,
@@ -104,10 +108,33 @@ export function normalizeModelType(value: unknown, fallback = 'chat'): string {
   return (AI_MODEL_TYPES as readonly string[]).includes(type) ? type : fallback;
 }
 
+/** aiModelRows 只读取这些字段；表单视图与契约视图都可传入。 */
+export interface AiModelSource {
+  model?: string;
+  models?: ReadonlyArray<unknown>;
+  protocol?: string;
+  modelType?: string;
+  endpoints?: unknown;
+}
+
 /** 行类型原始值：合法类型 → 小写值；空/未知 → ''（读取时回退资源级类型）。 */
 function rawModelType(value: unknown): string {
   const type = text(value).toLowerCase();
   return (AI_MODEL_TYPES as readonly string[]).includes(type) ? type : '';
+}
+
+/**
+ * 模型行原始值（表单/保存 payload 用）：
+ * model=上游模型名（实际发给上游），mappings=对外名；type 留空回退资源级类型。
+ */
+export interface AiModelEntry {
+  model: string;
+  mappings: string[];
+  enabled: boolean;
+  type: string;
+  endpoints?: AiEndpoint[];
+  pricing?: Partial<AiPricing>;
+  budget?: Partial<AiBudget>;
 }
 
 /** 原始条目归一（读取容错）；用于把接口/表单值统一成行结构。 */
@@ -151,13 +178,13 @@ export interface AiModelRowView {
   pricingSource: AiPricingSource;
 }
 
-export function aiModelRows(ai: ResourceAi | null | undefined): AiModelRowView[] {
+export function aiModelRows(ai: AiModelSource | null | undefined): AiModelRowView[] {
   const source = ai || ({} as ResourceAi);
   const rawList = Array.isArray(source.models) && source.models.length ? source.models : [];
   const fallback = text(source.model);
   const list = rawList.length ? rawList : fallback ? [{ model: fallback }] : [];
   const resourceType = normalizeModelType(source.modelType);
-  const resourceEndpoints = Array.isArray(source.endpoints) ? source.endpoints : [];
+  const resourceEndpoints = normalizeEndpointValues(source.endpoints);
   return list.map((raw, index) => {
     const entry = normalizeAiModelEntry(raw);
     const effectiveType = normalizeModelType(entry.type || resourceType);
@@ -238,17 +265,17 @@ export interface PrimaryMappingRow {
 }
 
 /** 模型数（含停用）；无模型返回 0。 */
-export function modelCountOf(resource: Resource | null | undefined): number {
+export function modelCountOf(resource: ResourceSummary | null | undefined): number {
   return aiModelRows(resource?.ai).length;
 }
 
 /** 资源内出现的有效类型（去重，含停用行）。 */
-export function modelTypesOf(resource: Resource | null | undefined): string[] {
+export function modelTypesOf(resource: ResourceSummary | null | undefined): string[] {
   return [...new Set(aiModelRows(resource?.ai).map((row) => row.effectiveType))];
 }
 
 /** 启用行的有效类型（去重）。 */
-export function enabledTypesOf(resource: Resource | null | undefined): string[] {
+export function enabledTypesOf(resource: ResourceSummary | null | undefined): string[] {
   return [
     ...new Set(
       aiModelRows(resource?.ai)
@@ -260,7 +287,7 @@ export function enabledTypesOf(resource: Resource | null | undefined): string[] 
 
 /** 类型摘要：label 模式用中文短标签，raw 模式用原始类型值。 */
 export function typeSummaryOf(
-  resource: Resource | null | undefined,
+  resource: ResourceSummary | null | undefined,
   mode: 'label' | 'raw' = 'label',
 ): string {
   const types = modelTypesOf(resource);
@@ -272,7 +299,7 @@ export function typeSummaryOf(
 
 /** 该场景类型的行（含停用）。 */
 export function sceneRowsOf(
-  resource: Resource | null | undefined,
+  resource: ResourceSummary | null | undefined,
   scene: string,
 ): AiModelRowView[] {
   const accepted = new Set(AI_SCENE_MODEL_TYPES[scene] || []);
@@ -282,7 +309,7 @@ export function sceneRowsOf(
 
 /** none=没有该场景类型的行；disabled=有但全停用；ready=至少 1 个启用行。 */
 export function sceneStateOf(
-  resource: Resource | null | undefined,
+  resource: ResourceSummary | null | undefined,
   scene: string,
 ): 'none' | 'disabled' | 'ready' {
   const rows = sceneRowsOf(resource, scene);
@@ -291,12 +318,12 @@ export function sceneStateOf(
 }
 
 /** 启用行数（含所有类型）。 */
-export function enabledModelCountOf(resource: Resource | null | undefined): number {
+export function enabledModelCountOf(resource: ResourceSummary | null | undefined): number {
   return aiModelRows(resource?.ai).filter((row) => row.enabled).length;
 }
 
 /** 所有行端点并集（含停用行），按 type 不区分大小写去重、保留首次顺序。 */
-export function endpointUnionOf(resource: Resource | null | undefined): AiEndpoint[] {
+export function endpointUnionOf(resource: ResourceSummary | null | undefined): AiEndpoint[] {
   return endpointUnionOfAi(resource?.ai);
 }
 
@@ -315,12 +342,12 @@ export function endpointUnionOfAi(ai: ResourceAi | null | undefined): AiEndpoint
 }
 
 /** 所有行端点类型并集（去重）；单模型资源与镜像端点等价。 */
-export function endpointTypeUnionOf(resource: Resource | null | undefined): string[] {
+export function endpointTypeUnionOf(resource: ResourceSummary | null | undefined): string[] {
   return [...new Set(endpointUnionOf(resource).map((endpoint) => endpoint.type))];
 }
 
 /** 所有行端点总数（含停用行）；用于“M 条端点 · 按模型配置”。 */
-export function endpointCountOf(resource: Resource | null | undefined): number {
+export function endpointCountOf(resource: ResourceSummary | null | undefined): number {
   return aiModelRows(resource?.ai).reduce((sum, row) => sum + row.effectiveEndpoints.length, 0);
 }
 
@@ -342,7 +369,7 @@ export function firstDisplayEndpointPath(ai: ResourceAi | null | undefined): str
 
 /** 行端点是否有未按模型行保存（旧数据回退）：仅 UI 提示用。 */
 export function rowEndpointsInherited(
-  resource: Resource | null | undefined,
+  resource: ResourceSummary | null | undefined,
   index: number,
 ): boolean {
   const rawModels = Array.isArray(resource?.ai?.models) ? resource.ai.models : [];

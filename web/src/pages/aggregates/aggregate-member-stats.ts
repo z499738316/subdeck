@@ -1,4 +1,4 @@
-import type { Aggregate, Resource } from '@/lib/api-types';
+import type { Aggregate, Resource } from '@/pages/aggregates/aggregate-types';
 
 /** TVBox 聚合成员统计：customResourceIds 关联已启用的 TVBox 资源，汇总站点/直播。 */
 export interface TvboxMemberStats {
@@ -13,7 +13,7 @@ function numberIds(value: unknown): number[] {
 }
 
 function resourceNumber(resource: Resource, key: string): number {
-  const value = resource.stats?.[key];
+  const value = (resource.stats as Record<string, unknown> | undefined)?.[key];
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 

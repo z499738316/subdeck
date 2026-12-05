@@ -1,6 +1,6 @@
 import { RefreshCw, Download } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import type { Aggregate, JsonObject } from '@/lib/api-types';
+import type { Aggregate, JsonObject } from '@/pages/aggregates/aggregate-types';
 import { api } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 import { Button } from '@/components/ui/button';
@@ -92,7 +92,7 @@ export function ProfilePreviewSection({
   onDownload: () => void;
 }) {
   const preview = useQuery({
-    queryKey: [...queryKeys.aggregate(aggregate.id), 'profile-preview'],
+    queryKey: queryKeys.aggregateProfilePreview(aggregate.id),
     queryFn: () => api.aggregateProfilePreview(aggregate.id),
     enabled: active,
   });
@@ -100,7 +100,7 @@ export function ProfilePreviewSection({
     <div className="flex flex-col gap-3">
       {previewToolbar({
         fetching: preview.isFetching,
-        content: preview.data?.content ? String(preview.data.content) : undefined,
+        content: preview.data?.data.content ? String(preview.data.data.content) : undefined,
         onRefresh: () => void preview.refetch(),
         onDownload,
       })}
@@ -110,16 +110,17 @@ export function ProfilePreviewSection({
       ) : null}
       {preview.data ? (
         <>
-          <Stats stats={(preview.data.stats as JsonObject) || {}} />
-          {Array.isArray(preview.data.warnings) && preview.data.warnings.length
-            ? warningList(preview.data.warnings as unknown[])
+          <Stats stats={(preview.data.data.stats as JsonObject) || {}} />
+          {preview.data.data.warnings.length ? warningList(preview.data.data.warnings) : null}
+          {Array.isArray(preview.data.data.skipped) && preview.data.data.skipped.length
+            ? skippedList(preview.data.data.skipped)
             : null}
-          {Array.isArray(preview.data.skipped) && preview.data.skipped.length
-            ? skippedList(preview.data.skipped as unknown[])
-            : null}
+          {!preview.data.data.linksPrepared ? (
+            <InlineNote>部分订阅链接尚未创建；下载完整 YAML 前会在服务端自动补建。</InlineNote>
+          ) : null}
           <CodeEditor
             language="yaml"
-            value={String(preview.data.content || '')}
+            value={String(preview.data.data.content || '')}
             readOnly
             height={480}
             ariaLabel="整包配置脱敏预览"

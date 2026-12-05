@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import type { Aggregate, AggregateKind, Resource } from '@/lib/api-types';
+import type { Aggregate, AggregateKind, Resource } from '@/pages/aggregates/aggregate-types';
 import { createAggregateForm, type AggregateFormState } from './aggregate-model';
 import { deleteAggregateEditor, saveAggregateEditor } from './aggregate-editor-actions';
 import { newFormForKind } from './aggregate-editor-forms';
@@ -69,11 +69,26 @@ export function useAggregateEditorActions(options: {
   const { state, existing, onOpenChange, onSaved, onSwitchToMcp, resources } = options;
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const save = (force = false) =>
+  const save = () =>
     void saveAggregateEditor({
       form: state.form,
       existing,
-      force,
+      queryClient,
+      navigate,
+      onOpenChange,
+      onSaved,
+      setSaving: state.setSaving,
+      setErrors: state.setErrors,
+      setDirty: state.setDirty,
+      setConflictOpen: state.setConflictOpen,
+      resources,
+    });
+  /** 冲突弹窗确认：基于最新 revision 重新保存，不发送 force。 */
+  const retryConflict = () =>
+    void saveAggregateEditor({
+      form: state.form,
+      existing,
+      conflictRetry: true,
       queryClient,
       navigate,
       onOpenChange,
@@ -98,5 +113,5 @@ export function useAggregateEditorActions(options: {
     else onOpenChange(false);
   };
   const switchToMcp = () => onSwitchToMcp?.();
-  return { save, remove, requestClose, switchToMcp };
+  return { save, retryConflict, remove, requestClose, switchToMcp };
 }

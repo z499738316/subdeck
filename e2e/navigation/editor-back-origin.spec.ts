@@ -1,4 +1,10 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import {
+  e2eApiContext,
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+} from '../helpers/playwright';
 import {
   cleanupFixtures,
   createResource,
@@ -31,7 +37,7 @@ let fixtures: Fixtures;
 const extra: ResourceFixture[] = [];
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
   fixtures = await seedFixtures(api, PREFIX);
   // 12 条代理规则让类型页可滚（3 列 × 4 行，356 高/行）。
@@ -53,7 +59,14 @@ test.beforeAll(async ({ playwright, baseURL }) => {
 
 test.afterAll(async () => {
   for (const resource of extra) {
-    const response = await api.delete(`/deck/api/resources/${resource.id}`);
+    const detail = await api.get(`/deck/api/v1/resources/${resource.id}`);
+    if (detail.status() === 404) continue;
+    const revision = Number(
+      ((await detail.json()) as { data?: { revision?: number } }).data?.revision,
+    );
+    const response = await api.delete(`/deck/api/v1/resources/${resource.id}`, {
+      headers: { 'If-Match': `"rev-${Number.isFinite(revision) && revision > 0 ? revision : 1}"` },
+    });
     expect([200, 204, 404], `清理 ${resource.id}`).toContain(response.status());
   }
   if (fixtures) {
@@ -182,13 +195,24 @@ test('删除资源后回所属类型页顶部', async ({ page }) => {
 test('加载失败后返回：回来时页面，不丢来路', async ({ page }) => {
   await openApp(page, TYPE_PAGE);
   await expect(page.getByTestId('page-resources')).toBeVisible();
-  const detailRoute = /\/deck\/api\/resources\/\d+(\?.*)?$/;
+  const detailRoute = /\/deck\/api\/v1\/resources\/\d+(\?.*)?$/;
   await page.route(detailRoute, async (route) => {
     if (route.request().method() !== 'GET') {
       await route.continue();
       return;
     }
-    await route.fulfill({ status: 500, contentType: 'application/json', body: '{}' });
+    await route.fulfill({
+      status: 500,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        error: {
+          code: 'internal_error',
+          message: 'R1 模拟资源接口失败',
+          fieldErrors: [],
+          requestId: 'r1-e2e',
+        },
+      }),
+    });
   });
   await page.getByTestId(`action-edit-resource-${extra[3].id}`).click();
   await expect(page.getByTestId('editor-error')).toBeVisible();

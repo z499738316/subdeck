@@ -253,7 +253,7 @@ function AiDiffPanel({
     api
       .resource(resourceId)
       .then((response) => {
-        if (!cancelled) setPrevious(response.resource.content ?? '');
+        if (!cancelled) setPrevious(response.data.content ?? '');
       })
       .catch((err: unknown) => {
         if (!cancelled) setError(errorMessage(err));

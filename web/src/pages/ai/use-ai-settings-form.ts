@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
-import type { JsonObject, Settings } from '@/lib/api-types';
+import type { SettingsView } from '@/lib/contracts/generated';
+import type { JsonObject } from '@/lib/types';
 import { errorMessage } from '@/lib/errors';
 import { toast } from '@/lib/toast';
 import { EMPTY_AI_SETTINGS_FORM, type AiSettingsForm } from './ai-settings-model';
@@ -10,7 +11,7 @@ export interface AiSettingsNote {
   text: string;
 }
 
-function formFromSettings(settings: Settings | null): AiSettingsForm {
+function formFromSettings(settings: SettingsView | null): AiSettingsForm {
   if (!settings) return { ...EMPTY_AI_SETTINGS_FORM };
   return {
     baseUrl: settings.aiBaseUrl ?? '',
@@ -57,7 +58,7 @@ function formDirty(keyValue: string, form: AiSettingsForm, initial: AiSettingsFo
 }
 
 function applySavedForm(
-  saved: Settings,
+  saved: SettingsView,
   setForm: (form: AiSettingsForm) => void,
   setInitial: (form: AiSettingsForm) => void,
   setKeyValue: (value: string) => void,
@@ -76,8 +77,8 @@ interface SettingsFormRuntime {
   saving: boolean;
   setSaving: (value: boolean) => void;
   setNote: (note: AiSettingsNote | null) => void;
-  applySaved: (saved: Settings) => void;
-  onSaved: (saved: Settings) => void;
+  applySaved: (saved: SettingsView) => void;
+  onSaved: (saved: SettingsView) => void;
 }
 
 async function persistSettings(runtime: SettingsFormRuntime, test: boolean): Promise<boolean> {
@@ -96,15 +97,15 @@ async function persistSettings(runtime: SettingsFormRuntime, test: boolean): Pro
   runtime.setNote({ tone: 'info', text: test ? '正在保存并测试连接…' : '正在保存…' });
   try {
     const saved = await api.saveSettings(payloadFor(runtime.form, key));
-    runtime.applySaved(saved.settings);
-    runtime.onSaved(saved.settings);
+    runtime.applySaved(saved.data.settings);
+    runtime.onSaved(saved.data.settings);
     toast.success('AI 设置已保存');
     if (!test) return true;
     runtime.setNote({ tone: 'info', text: '正在测试 AI 接口连接…' });
     try {
       const result = await api.testAiSettings();
-      const model = String(result.model ?? '');
-      const latency = Number(result.latencyMs ?? 0);
+      const model = String(result.data.model ?? '');
+      const latency = Number(result.data.latencyMs ?? 0);
       runtime.setNote({ tone: 'success', text: `连接成功 · ${model} · ${latency} ms` });
       toast.success('AI 接口连接正常');
     } catch (error) {
@@ -126,8 +127,8 @@ async function clearSettingsKey(runtime: SettingsFormRuntime): Promise<boolean> 
   runtime.setNote({ tone: 'info', text: '正在清除 API Key…' });
   try {
     const saved = await api.saveSettings({ aiApiKey: '' });
-    runtime.applySaved(saved.settings);
-    runtime.onSaved(saved.settings);
+    runtime.applySaved(saved.data.settings);
+    runtime.onSaved(saved.data.settings);
     runtime.setNote({ tone: 'success', text: 'API Key 已清除' });
     toast.success('API Key 已清除');
     return true;
@@ -141,8 +142,8 @@ async function clearSettingsKey(runtime: SettingsFormRuntime): Promise<boolean> 
 
 interface UseAiSettingsFormOptions {
   open: boolean;
-  settings: Settings | null;
-  onSaved: (settings: Settings) => void;
+  settings: SettingsView | null;
+  onSaved: (settings: SettingsView) => void;
 }
 
 export function useAiSettingsForm({ open, settings, onSaved }: UseAiSettingsFormOptions) {
@@ -178,7 +179,7 @@ export function useAiSettingsForm({ open, settings, onSaved }: UseAiSettingsForm
     setNote(null);
   }
 
-  const applySaved = (saved: Settings) =>
+  const applySaved = (saved: SettingsView) =>
     applySavedForm(saved, setForm, setInitial, setKeyValue, setHasKey);
 
   const runtime: SettingsFormRuntime = {

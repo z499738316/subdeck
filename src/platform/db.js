@@ -32,8 +32,12 @@ function makeDataDir(dataDir) {
   fs.chmodSync(dataDir, 0o700);
 }
 
-function resolveDataDir(dataDir) {
-  const { literal, existed } = assertAllowedDataDirPath(dataDir, { label: 'dataDir' });
+function resolveDataDir(dataDir, allowDataRoot) {
+  const { literal, existed } = assertAllowedDataDirPath(dataDir, {
+    label: 'dataDir',
+    // 运行时允许容器标准 DATA_DIR=/data；CLI 通过 --allow-data-root 显式开启。
+    allowDataRoot: allowDataRoot === true,
+  });
   if (!existed) makeDataDir(literal);
   return fs.realpathSync(literal);
 }
@@ -46,9 +50,15 @@ function validateKeyPath(keyPath) {
  * 初始化 3.0 数据库：校验参数与 key，应用基线/迁移，返回打开的连接。
  * 调用方负责关闭返回的 db。
  */
-export function initDb({ dataDir, migrationsDir, busyTimeoutMs, keyPath } = {}) {
+export function initDb({
+  dataDir,
+  migrationsDir,
+  busyTimeoutMs,
+  keyPath,
+  allowDataRoot = true,
+} = {}) {
   const timeout = validateBusyTimeout(busyTimeoutMs);
-  const resolvedDataDir = resolveDataDir(dataDir);
+  const resolvedDataDir = resolveDataDir(dataDir, allowDataRoot);
   const resolvedMigrationsDir =
     migrationsDir === undefined ? DEFAULT_MIGRATIONS_DIR : String(migrationsDir);
   const dbPath = path.join(resolvedDataDir, DB_FILE_NAME);

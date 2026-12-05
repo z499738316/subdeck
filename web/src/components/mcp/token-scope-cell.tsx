@@ -1,7 +1,7 @@
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import type { McpToken } from '@/lib/api-types';
+import type { McpToken } from './types';
 
 const NAME_LIMIT = 50;
 

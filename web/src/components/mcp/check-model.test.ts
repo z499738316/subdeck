@@ -9,7 +9,7 @@ import {
 } from '@/components/mcp/check-model';
 import { normalizeAggregationCheckOutcomes } from '@/pages/mcp/aggregations/aggregation-model';
 import type { AggregationMember } from '@/pages/mcp/aggregations/aggregation-model';
-import type { McpCheckResponse } from '@/lib/api-types';
+import type { McpCheckResponse } from '@/components/mcp/types';
 
 function response(partial: Partial<McpCheckResponse> & { status?: string }): McpCheckResponse {
   return {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { MetricsSeries } from '@/lib/api-types';
+import type { MetricsSeries } from '../monitor-types';
 import { buildServiceHistory } from './service-history-model';
 
 function series(metric: string, points: [number, number][]): MetricsSeries {

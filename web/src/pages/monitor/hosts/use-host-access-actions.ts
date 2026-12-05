@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { HostItem } from '@/lib/api-types';
+import type { HostItem } from '../monitor-types';
 import { errorMessage } from '@/lib/errors';
 import { api } from '@/lib/api';
 import { copyText } from '@/lib/copy';
@@ -211,8 +211,8 @@ function useHostTokenValue(host: HostItem): HostTokenValue {
     setError(false);
     try {
       const result = await api.hostToken(host.id);
-      setToken(result.token);
-      return result.token;
+      setToken(result.data.token);
+      return result.data.token;
     } catch {
       setError(true);
       return null;

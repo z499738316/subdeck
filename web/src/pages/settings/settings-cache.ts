@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query';
-import type { AuthMe, SettingsResponse } from '@/lib/api-types';
+import type { MeResponse, SettingsResponse } from '@/lib/contracts/generated';
 import { queryKeys } from '@/lib/query-keys';
 
 /** 保存设置后用服务端响应更新缓存，避免全局页脚/表单读到旧值。 */
@@ -13,7 +13,7 @@ export function applyFilingToMe(
   icpNumber: string,
   policeNumber: string,
 ): void {
-  queryClient.setQueryData<AuthMe>(queryKeys.me, (previous) =>
-    previous ? { ...previous, icpNumber, policeNumber } : previous,
+  queryClient.setQueryData<MeResponse>(queryKeys.me, (previous) =>
+    previous ? { ...previous, data: { ...previous.data, icpNumber, policeNumber } } : previous,
   );
 }

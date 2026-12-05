@@ -27,14 +27,14 @@ vi.mock('@/lib/toast', () => ({ toast: toastMocks }));
 describe('通知渠道面板 · 上限与新增', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    apiMocks.notificationChannels.mockResolvedValue({ items: [] });
+    apiMocks.notificationChannels.mockResolvedValue({ data: [] });
   });
 
   it('满 10 个渠道时禁用新增并说明上限', async () => {
     const items = Array.from({ length: 10 }, (_, index) =>
       makeChannel({ id: index + 1, name: `渠道 ${index + 1}` }),
     );
-    apiMocks.notificationChannels.mockResolvedValue({ items });
+    apiMocks.notificationChannels.mockResolvedValue({ data: items });
     renderWithProviders(<ChannelPanel />);
 
     expect(await screen.findByText('10/10')).toBeInTheDocument();
@@ -45,7 +45,7 @@ describe('通知渠道面板 · 上限与新增', () => {
   it('新增 Webhook 渠道展示类型字段、10 类事件与测试请求', async () => {
     const user = userEvent.setup();
     apiMocks.testNotificationDraft.mockResolvedValue({
-      result: { ok: true, message: '测试通知已发送' },
+      data: { ok: true, message: '测试通知已发送' },
     });
     renderWithProviders(<ChannelPanel />);
     await user.click(await screen.findByTestId('action-add-channel'));
@@ -85,12 +85,12 @@ describe('通知渠道面板 · 上限与新增', () => {
 describe('通知渠道面板 · 内网地址可保存', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    apiMocks.notificationChannels.mockResolvedValue({ items: [] });
+    apiMocks.notificationChannels.mockResolvedValue({ data: [] });
   });
 
   it('指向内网/本机的 Webhook 可以保存，payload 不含 allowPrivate', async () => {
     const user = userEvent.setup();
-    apiMocks.createNotificationChannel.mockResolvedValue({ channel: makeChannel() });
+    apiMocks.createNotificationChannel.mockResolvedValue({ data: { channel: makeChannel() } });
     renderWithProviders(<ChannelPanel />);
     await user.click(await screen.findByTestId('action-add-channel'));
     await user.type(screen.getByTestId('field-channel-name'), '本机接收端');
@@ -115,7 +115,7 @@ describe('通知渠道面板 · 内网地址可保存', () => {
 describe('通知渠道面板 · 校验与编辑', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    apiMocks.notificationChannels.mockResolvedValue({ items: [] });
+    apiMocks.notificationChannels.mockResolvedValue({ data: [] });
   });
 
   it('缺少必填地址时阻止提交并给出字段错误', async () => {
@@ -132,7 +132,7 @@ describe('通知渠道面板 · 校验与编辑', () => {
   it('does not auto-select new MCP events when editing an existing channel', async () => {
     const user = userEvent.setup();
     apiMocks.notificationChannels.mockResolvedValue({
-      items: [makeChannel({ events: ['source_sync_failed', 'tvbox_check_failed'] })],
+      data: [makeChannel({ events: ['source_sync_failed', 'tvbox_check_failed'] })],
     });
     renderWithProviders(<ChannelPanel />);
     await user.click(await screen.findByTestId('action-edit-channel-1'));
@@ -151,7 +151,7 @@ describe('通知渠道面板 · 校验与编辑', () => {
 describe('通知渠道面板 · 事件布局', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    apiMocks.notificationChannels.mockResolvedValue({ items: [] });
+    apiMocks.notificationChannels.mockResolvedValue({ data: [] });
   });
 
   it('renders event labels in a single column on narrow screens', async () => {
@@ -166,8 +166,8 @@ describe('通知渠道面板 · 事件布局', () => {
 
   it('编辑已保存渠道清除凭据需确认，保存提交 clearUrl', async () => {
     const user = userEvent.setup();
-    apiMocks.notificationChannels.mockResolvedValue({ items: [makeChannel()] });
-    apiMocks.updateNotificationChannel.mockResolvedValue({ channel: makeChannel() });
+    apiMocks.notificationChannels.mockResolvedValue({ data: [makeChannel()] });
+    apiMocks.updateNotificationChannel.mockResolvedValue({ data: { channel: makeChannel() } });
     renderWithProviders(<ChannelPanel />);
     await user.click(await screen.findByTestId('action-edit-channel-1'));
     expect(screen.getByTestId('field-channel-url')).toBeInTheDocument();
@@ -188,5 +188,31 @@ describe('通知渠道面板 · 事件布局', () => {
       ),
     );
     expect(apiMocks.updateNotificationChannel.mock.calls[0][1]).not.toHaveProperty('allowPrivate');
+    expect(apiMocks.updateNotificationChannel.mock.calls[0][1]).not.toHaveProperty('id');
+  });
+});
+
+describe('通知渠道面板 · 编辑写路径', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    apiMocks.notificationChannels.mockResolvedValue({ data: [] });
+  });
+
+  it('编辑已保存渠道：草稿测试带 id 作为审计目标，保存不再带 id', async () => {
+    const user = userEvent.setup();
+    apiMocks.notificationChannels.mockResolvedValue({ data: [makeChannel()] });
+    apiMocks.testNotificationDraft.mockResolvedValue({ data: { ok: true } });
+    apiMocks.updateNotificationChannel.mockResolvedValue({ data: { channel: makeChannel() } });
+    renderWithProviders(<ChannelPanel />);
+    await user.click(await screen.findByTestId('action-edit-channel-1'));
+
+    await user.click(screen.getByTestId('action-test-draft-channel'));
+    await waitFor(() => expect(apiMocks.testNotificationDraft).toHaveBeenCalledTimes(1));
+    expect(apiMocks.testNotificationDraft.mock.calls[0][0]).toMatchObject({ id: 1 });
+
+    await user.click(screen.getByTestId('action-save-channel'));
+    await waitFor(() => expect(apiMocks.updateNotificationChannel).toHaveBeenCalledTimes(1));
+    expect(apiMocks.updateNotificationChannel.mock.calls[0][0]).toBe(1);
+    expect(apiMocks.updateNotificationChannel.mock.calls[0][1]).not.toHaveProperty('id');
   });
 });

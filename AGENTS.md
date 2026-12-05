@@ -4,7 +4,7 @@ Subdeck（订阅控制台）是自托管的订阅聚合与 AI 网关管理台：
 
 ## 技术栈
 
-- 运行时：Node.js 26（以 `package.json` 的 `engines` 为准），ESM；运行时依赖白名单 `fastify` + `@fastify/cookie`（3.0-B0 起）。生产入口仍是 2.x 旧 HTTP（`server.js` → `src/app.js`）；`src/composition/fastify-app.js` 是 3.0 目标骨架，B0 未切换。
+- 运行时：Node.js 26（以 `package.json` 的 `engines` 为准），ESM；运行时依赖白名单 `fastify` + `@fastify/cookie`。3.0-B6a 起默认入口是 Fastify（`server.js` → `src/entry/fastify-entry.js` → `src/composition/fastify-app.js`）；旧 HTTP 仅在 `SUB_DECK_LEGACY_HTTP=1` 时动态加载，B7 删除。
 - 后端：`server.js`、`src/http/`（路由/中间件）、`src/infra/`（配置/生命周期/日志）、`src/modules/`（领域模块）、`node:sqlite`；`src/*.js` 仍有迁移中的 legacy 模块。
 - 前端：`web/`（Vite + React 19 + TypeScript + Tailwind CSS v4 + shadcn/ui/Radix），构建产物写入 `public/`。
 - 测试：`node:test`、Vitest + React Testing Library、Playwright。
@@ -45,7 +45,7 @@ node scripts/check-pipeline-artifacts.mjs --stage dev   # 产物衔接检查（�
 
 | 路径 | 作用 |
 | --- | --- |
-| `server.js` | 进程入口：创建 HTTP server、启动编排、优雅退出 |
+| `server.js` | 进程入口：默认 Fastify 编排（`src/entry/`），旧 HTTP 仅 `SUB_DECK_LEGACY_HTTP=1` 动态加载 |
 | `src/http/` | 路由表、handler、中间件、静态文件、公开响应 |
 | `src/infra/` | 配置、路径、客户端 IP、生命周期、后台任务、日志、代理 socket、关闭 |
 | `src/modules/` | 领域模块（resources/aggregates/mcp/ai-*/auth/…） |

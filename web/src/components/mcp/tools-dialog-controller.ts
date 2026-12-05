@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { queryKeys } from '@/lib/query-keys';
 import {
   enabledMap,
   groupTools,
@@ -86,7 +87,7 @@ export function useToolsDialogState(endpoint: McpEndpointRef, open: boolean) {
   } | null>(null);
   const [testTool, setTestTool] = React.useState<ToolEntry | null>(null);
   const toolsQuery = useQuery({
-    queryKey: ['mcp', endpoint.type, String(endpoint.id), 'tools'],
+    queryKey: queryKeys.mcpResourceTools(endpoint.type, endpoint.id),
     queryFn: () => listEndpointTools(endpoint),
     enabled: open,
   });

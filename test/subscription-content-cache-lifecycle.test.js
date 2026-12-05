@@ -7,6 +7,8 @@ import path from 'node:path';
 import { Database } from 'node:sqlite';
 import test from 'node:test';
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
+import { generateSecretKey } from '../src/platform/crypto.js';
+import { subscriptionIdForName } from '../src/modules/b3b/subscription-id.js';
 import { startSubstoreStub } from './helpers/substore-stub-engine.js';
 import {
   cacheHeaderValues,
@@ -68,8 +70,11 @@ test.before(async () => {
   stub = await startSubstoreStub({
     subscriptions: [{ name: SOURCE, source: 'remote', url: 'https://upstream.example/scf' }],
   });
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-scf-lifecycle-'));
+  generateSecretKey(path.join(dataDir, 'secret.key'));
   instance = await startSyntheticInstance({
     preload: false,
+    dataDir,
     env: { SUBSTORE_API_URL: stub.origin },
   });
   await instance.login();
@@ -280,12 +285,12 @@ async function seedMultiFormatWorld(slugA, slugB) {
   await publicGet(`/sub/${slugA}?target=shadowrocket`);
   await publicGet(`/sub/${slugB}`);
   const link = await instance.request(
-    `/api/substore/subscriptions/${encodeURIComponent(SOURCE)}/link`,
+    `/api/v1/subscriptions/${subscriptionIdForName(SOURCE)}/actions/create-link`,
     { method: 'POST', body: {} },
   );
   assert.equal(link.status, 200, link.text);
-  await publicGet(`/sub/${link.body.link.slug}`);
-  return { hiddenId: link.body.link.id, hiddenSlug: link.body.link.slug };
+  await publicGet(`/sub/${link.body.data.link.slug}`);
+  return { hiddenId: link.body.data.link.id, hiddenSlug: link.body.data.link.slug };
 }
 
 async function assertMultiFormatIsolation({ slugA, slugB, aggA, hiddenSlug }) {
@@ -366,26 +371,22 @@ test('AC-07：多格式/跨聚合/隐藏链接隔离；删除 A 不影响 B/H', 
 });
 
 async function toggleAggregateEnabled(aggregateId, enabled) {
-  const result = await instance.request(`/api/aggregates/${aggregateId}/enabled`, {
-    method: 'PATCH',
+  const current = await instance.request(`/api/v1/aggregates/${aggregateId}`);
+  const result = await instance.request(`/api/v1/aggregates/${aggregateId}/enabled`, {
+    method: 'PUT',
+    headers: { 'if-match': current.headers.etag },
     body: { enabled },
   });
   assert.equal(result.status, 200, result.text);
 }
 
 async function saveSameAggregateEdit(aggregateId) {
-  const detail = await instance.request(`/api/aggregates/${aggregateId}`);
-  const current = detail.body.aggregate;
-  const saved = await instance.request(`/api/aggregates/${aggregateId}`, {
+  const detail = await instance.request(`/api/v1/aggregates/${aggregateId}`);
+  const current = detail.body.data;
+  const saved = await instance.request(`/api/v1/aggregates/${aggregateId}`, {
     method: 'PUT',
-    body: {
-      name: current.name,
-      slug: current.slug,
-      kind: 'substore',
-      subscriptions: current.subscriptions,
-      options: current.options,
-      revision: current.revision,
-    },
+    headers: { 'if-match': detail.headers.etag },
+    body: { name: current.name, config: current.config },
   });
   assert.equal(saved.status, 200, saved.text);
 }
@@ -443,23 +444,23 @@ test('AC-05 补充：隐藏链接同步令牌不增 revision 也失配；不同 
     const snapshot = readCacheRow(instance, aggregate.id, 'mihomo');
     assert.ok(snapshot);
     const link = await instance.request(
-      `/api/substore/subscriptions/${encodeURIComponent(SOURCE)}/link`,
+      `/api/v1/subscriptions/${subscriptionIdForName(SOURCE)}/actions/create-link`,
       { method: 'POST', body: {} },
     );
-    hiddenId = link.body.link.id;
-    await publicGet(`/sub/${link.body.link.slug}`);
+    hiddenId = link.body.data.link.id;
+    await publicGet(`/sub/${link.body.data.link.slug}`);
     const hiddenSnapshot = readCacheRow(instance, hiddenId, 'mihomo');
     assert.ok(hiddenSnapshot);
 
-    const token = await instance.request(
-      `/api/substore/subscriptions/${encodeURIComponent(SOURCE)}`,
-      { method: 'PUT', body: { accessToken: 'scf-hidden-token' } },
-    );
+    const token = await instance.request(`/api/v1/subscriptions/${subscriptionIdForName(SOURCE)}`, {
+      method: 'PUT',
+      body: { accessToken: 'scf-hidden-token' },
+    });
     assert.equal(token.status, 200, token.text);
-    const revisionBefore = await instance.request(`/api/aggregates/${hiddenId}`);
-    assert.equal(revisionBefore.body.aggregate.revision, 1, '同步令牌不增 revision');
+    const revisionBefore = await instance.request(`/api/v1/aggregates/${hiddenId}`);
+    assert.equal(revisionBefore.body.data.revision, 1, '同步令牌不增 revision');
     stub.setBehavior({ kind: 'http-error', status: 404 });
-    const afterToken = await instance.request(`/sub/${link.body.link.slug}`, {
+    const afterToken = await instance.request(`/sub/${link.body.data.link.slug}`, {
       auth: false,
       headers: { 'x-access-token': 'scf-hidden-token' },
     });

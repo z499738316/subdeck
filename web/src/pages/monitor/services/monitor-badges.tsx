@@ -1,4 +1,4 @@
-import type { MonitorStatus, MonitorType } from '@/lib/api-types';
+import type { MonitorStatus, MonitorType } from '../monitor-types';
 import { StatusChip } from '@/components/common/status-chip';
 import { monitorStatusLabel, monitorStatusTone, monitorTypeLabel } from './services-model';
 

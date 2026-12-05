@@ -1,4 +1,4 @@
-import type { AggregateKind } from '@/lib/api-types';
+import type { AggregateKind } from '@/pages/aggregates/aggregate-types';
 
 export type AggregateFilter = 'all' | AggregateKind | 'mcp';
 

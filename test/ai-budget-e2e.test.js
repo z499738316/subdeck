@@ -7,6 +7,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { generateSecretKey } from '../src/platform/crypto.js';
 
 /*
  * D8 端到端：真实启动 server.js，上游为本地假服务器。
@@ -16,6 +17,8 @@ import test from 'node:test';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-budget-e2e-'));
+// 3.0 空库不生成 secret.key；AI 资源写 API Key 需要配对 key（见 schema-3.0 §9）。
+generateSecretKey(path.join(dataDir, 'secret.key'));
 const UPSTREAM_SECRETS = [
   'sk-plain-upstream-key',
   'sk-budget-upstream-key',
@@ -110,7 +113,7 @@ async function waitForServer(timeoutMs = 30_000) {
       throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
     }
     try {
-      const response = await fetch(`${base}/api/auth/me`);
+      const response = await fetch(`${base}/api/v1/auth/me`);
       if (response.ok) return;
     } catch {
       /* 尚未就绪 */
@@ -121,7 +124,7 @@ async function waitForServer(timeoutMs = 30_000) {
 }
 
 async function createModel(slug, key) {
-  const result = await api('/api/resources', {
+  const result = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: slug,
@@ -140,12 +143,12 @@ async function createModel(slug, key) {
     },
   });
   assert.equal(result.response.status, 201, result.text);
-  return result.json.resource;
+  return result.json.data.resource;
 }
 
 async function createAggregate(slug, token, modelId, { failover = false } = {}) {
   const modelIds = Array.isArray(modelId) ? modelId : [modelId];
-  const result = await api('/api/aggregates', {
+  const result = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: slug,
@@ -157,7 +160,7 @@ async function createAggregate(slug, token, modelId, { failover = false } = {}) 
     },
   });
   assert.equal(result.response.status, 201, result.text);
-  return result.json.aggregate;
+  return result.json.data.aggregate;
 }
 
 let plain;
@@ -264,12 +267,15 @@ async function startBudgetMockServer() {
 async function seedBudgetE2eEntities() {
   await startServer();
 
-  const setup = await api('/api/auth/setup', {
+  const setup = await api('/api/v1/auth/setup', {
     method: 'POST',
     body: { username: 'd8test', password: 'd8-test-password-123' },
   });
   assert.equal(setup.response.status, 201, setup.text);
-  cookie = setup.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
+  cookie = setup.response.headers
+    .getSetCookie()
+    .map((item) => item.split(';')[0])
+    .join('; ');
 
   plain = await createModel('d8-plain-model', 'sk-plain-upstream-key');
   budget = await createModel('d8-budget-model', 'sk-budget-upstream-key');
@@ -282,7 +288,7 @@ async function seedBudgetE2eEntities() {
 
   const allBad = await createModel('d8-allbad-model', 'sk-bad-key-1');
   for (const key of ['sk-bad-key-2', 'sk-bad-key-3']) {
-    const created = await api(`/api/resources/${allBad.id}/ai-upstream-keys`, {
+    const created = await api(`/api/v1/resources/${allBad.id}/ai-upstream-keys`, {
       method: 'POST',
       body: { name: key, key },
     });
@@ -332,10 +338,10 @@ test('未配置预算：响应状态/头与 1.29.1 一致，用量统计为空�
   assert.equal(result.json.usage.input_tokens, 10);
   assert.equal(upstreamRequests.length, 1);
 
-  const usage = await api('/api/ai/usage?scope=aggregate&period=day');
+  const usage = await api('/api/v1/ai/usage?scope=aggregate&period=day');
   assert.equal(usage.response.status, 200, usage.text);
-  assert.deepEqual(usage.json.items, []);
-  assert.equal(usage.json.enforcement, true);
+  assert.deepEqual(usage.json.data, []);
+  assert.equal(usage.json.meta.enforcement, true);
 });
 
 test('聚合硬限额：第二次请求 429，带 Retry-After、resetAt；全局关闭后放行，重新打开立即恢复', async () => {
@@ -344,12 +350,12 @@ test('聚合硬限额：第二次请求 429，带 Retry-After、resetAt；全局
 });
 
 async function assertAggregateHardLimit() {
-  const updated = await api(`/api/aggregates/${budgetAggregate.id}/ai-budget`, {
+  const updated = await api(`/api/v1/aggregates/${budgetAggregate.id}/ai-budget`, {
     method: 'PUT',
     body: { budget: { enabled: true, dailyTokens: 1 } },
   });
   assert.equal(updated.response.status, 200, updated.text);
-  assert.equal(updated.json.budget.dailyTokens, 1);
+  assert.equal(updated.json.data.budget.dailyTokens, 1);
 
   const first = await gateway('d8-budget', '/v1/messages', {
     token: 'd8-budget-token',
@@ -378,18 +384,18 @@ async function assertAggregateHardLimit() {
   assert.ok(!second.text.includes('sk-budget-upstream-key'));
   assert.equal(upstreamRequests.length, 1, '预算拦截不应请求上游');
 
-  const usage = await api('/api/ai/usage?scope=aggregate&period=day');
+  const usage = await api('/api/v1/ai/usage?scope=aggregate&period=day');
   assert.equal(usage.response.status, 200, usage.text);
-  assert.equal(usage.json.items.length, 1);
-  assert.equal(usage.json.items[0].scopeId, budgetAggregate.id);
-  assert.equal(usage.json.items[0].tokens, 15);
-  assert.equal(usage.json.items[0].status, 'limit');
-  assert.equal(usage.json.items[0].limits.tokens, 1);
+  assert.equal(usage.json.data.length, 1);
+  assert.equal(usage.json.data[0].scopeId, budgetAggregate.id);
+  assert.equal(usage.json.data[0].tokens, 15);
+  assert.equal(usage.json.data[0].status, 'limit');
+  assert.equal(usage.json.data[0].limits.tokens, 1);
   assert.ok(!JSON.stringify(usage.json).includes('sk-budget-upstream-key'));
 }
 
 async function assertBudgetEnforcementToggle() {
-  const off = await api('/api/settings', {
+  const off = await api('/api/v1/settings', {
     method: 'PUT',
     body: { aiBudgetEnforcement: false },
   });
@@ -403,7 +409,7 @@ async function assertBudgetEnforcementToggle() {
   assert.equal(bypass.response.headers.get('retry-after'), null);
   assert.equal(upstreamRequests.length, 2);
 
-  const on = await api('/api/settings', {
+  const on = await api('/api/v1/settings', {
     method: 'PUT',
     body: { aiBudgetEnforcement: true },
   });
@@ -418,23 +424,23 @@ async function assertBudgetEnforcementToggle() {
 }
 
 test('资源级预算 API：1a 起停止配置（PUT 400），GET 只读保留', async () => {
-  const put = await api(`/api/resources/${plain.id}/ai-budget`, {
+  const put = await api(`/api/v1/resources/${plain.id}/ai-budget`, {
     method: 'PUT',
     body: { budget: { enabled: true, dailyTokens: 0 } },
   });
-  assert.equal(put.response.status, 400, put.text);
-  assert.equal(put.json.error.code, 'ai_resource_budget_disabled');
+  assert.equal(put.response.status, 405, put.text);
+  assert.equal(put.json.error.code, 'method_not_allowed');
 
-  const read = await api(`/api/resources/${plain.id}/ai-budget`);
+  const read = await api(`/api/v1/resources/${plain.id}/ai-budget`);
   assert.equal(read.response.status, 200, read.text);
-  assert.equal(read.json.budget, null);
-  assert.equal(read.json.readOnly, true);
-  assert.ok(read.json.usage.day.periodKey);
-  assert.ok(read.json.usage.month.periodKey);
+  assert.equal(read.json.data.budget, null);
+  assert.equal(read.json.data.readOnly, true);
+  assert.ok(read.json.data.usage.day.periodKey);
+  assert.ok(read.json.data.usage.month.periodKey);
 });
 
 test('warn 模式：达到硬限额仍返回 200，仅告警', async () => {
-  const updated = await api(`/api/aggregates/${warnAggregate.id}/ai-budget`, {
+  const updated = await api(`/api/v1/aggregates/${warnAggregate.id}/ai-budget`, {
     method: 'PUT',
     body: { budget: { enabled: true, dailyTokens: 15, hardAction: 'warn' } },
   });
@@ -455,8 +461,8 @@ test('warn 模式：达到硬限额仍返回 200，仅告警', async () => {
   assert.equal(second.response.headers.get('retry-after'), null);
   assert.equal(upstreamRequests.length, 2);
 
-  const usage = await api('/api/ai/usage?scope=aggregate&period=day');
-  const item = usage.json.items.find((entry) => entry.scopeId === warnAggregate.id);
+  const usage = await api('/api/v1/ai/usage?scope=aggregate&period=day');
+  const item = usage.json.data.find((entry) => entry.scopeId === warnAggregate.id);
   assert.ok(item);
   assert.equal(item.hardAction, 'warn');
   assert.equal(item.status, 'warn');
@@ -464,14 +470,14 @@ test('warn 模式：达到硬限额仍返回 200，仅告警', async () => {
 });
 
 test('并发 5 个请求：全部完成，计数等于实际完成数并落盘', async () => {
-  const updated = await api(`/api/aggregates/${plainAggregate.id}/ai-budget`, {
+  const updated = await api(`/api/v1/aggregates/${plainAggregate.id}/ai-budget`, {
     method: 'PUT',
     body: { budget: { enabled: true, dailyTokens: 1000 } },
   });
   assert.equal(updated.response.status, 200, updated.text);
 
-  const before = await api('/api/ai/usage?scope=aggregate&period=day');
-  const beforeItem = before.json.items.find((entry) => entry.scopeId === plainAggregate.id);
+  const before = await api('/api/v1/ai/usage?scope=aggregate&period=day');
+  const beforeItem = before.json.data.find((entry) => entry.scopeId === plainAggregate.id);
   const baseRequests = beforeItem?.requests || 0;
   const baseTokens = beforeItem?.tokens || 0;
   const baseTokensIn = beforeItem?.tokensIn || 0;
@@ -483,14 +489,17 @@ test('并发 5 个请求：全部完成，计数等于实际完成数并落盘',
         token: 'd8-plain-token',
         method: 'POST',
         body: messageBody(),
-      })
-    )
+      }),
+    ),
   );
-  assert.deepEqual(results.map((result) => result.response.status), [200, 200, 200, 200, 200]);
+  assert.deepEqual(
+    results.map((result) => result.response.status),
+    [200, 200, 200, 200, 200],
+  );
   assert.equal(upstreamRequests.length, 5);
 
-  const usage = await api('/api/ai/usage?scope=aggregate&period=day');
-  const item = usage.json.items.find((entry) => entry.scopeId === plainAggregate.id);
+  const usage = await api('/api/v1/ai/usage?scope=aggregate&period=day');
+  const item = usage.json.data.find((entry) => entry.scopeId === plainAggregate.id);
   assert.ok(item);
   assert.equal(item.requests - baseRequests, 5);
   assert.equal(item.tokens - baseTokens, 75);
@@ -503,7 +512,7 @@ test('并发 5 个请求：全部完成，计数等于实际完成数并落盘',
     const row = disk
       .prepare(
         `SELECT requests, tokens_in, tokens_out FROM ai_usage_counters
-         WHERE scope_type = 'aggregate' AND scope_id = ? AND period_type = 'day'`
+         WHERE scope_type = 'aggregate' AND scope_id = ? AND period_type = 'day'`,
       )
       .get(plainAggregate.id);
     assert.equal(Number(row.requests) - baseRequests, 5);
@@ -520,22 +529,22 @@ test('上游多 key：默认 key 失败后自动切备用；冷却期内不再�
 });
 
 async function assertMultiKeyFailover() {
-  const created = await api(`/api/resources/${multi.id}/ai-upstream-keys`, {
+  const created = await api(`/api/v1/resources/${multi.id}/ai-upstream-keys`, {
     method: 'POST',
     body: { name: '备用 key', key: 'sk-good-extra-key' },
   });
   assert.equal(created.response.status, 201, created.text);
   assert.ok(!created.text.includes('sk-good-extra-key'));
 
-  const list = await api(`/api/resources/${multi.id}/ai-upstream-keys`);
+  const list = await api(`/api/v1/resources/${multi.id}/ai-upstream-keys`);
   assert.equal(list.response.status, 200, list.text);
-  assert.equal(list.json.count, 2);
-  assert.equal(list.json.enabledCount, 2);
-  assert.equal(list.json.strategy, undefined);
-  assert.equal(list.json.defaultKey, undefined);
+  assert.equal(list.json.data.count, 2);
+  assert.equal(list.json.data.enabledCount, 2);
+  assert.equal(list.json.data.strategy, undefined);
+  assert.equal(list.json.data.defaultKey, undefined);
   assert.ok(!list.text.includes('sk-good-extra-key'));
   assert.ok(!list.text.includes('sk-bad-default-key'));
-  assert.ok(list.json.items[0].mask.includes('…'));
+  assert.ok(list.json.data.items[0].keyPrefix.length > 0);
 
   const first = await gateway('d8-multi', '/v1/messages', {
     token: 'd8-multi-token',
@@ -545,7 +554,7 @@ async function assertMultiKeyFailover() {
   assert.equal(first.response.status, 200, first.text);
   assert.deepEqual(
     upstreamRequests.map((request) => request.key),
-    ['sk-bad-default-key', 'sk-good-extra-key']
+    ['sk-bad-default-key', 'sk-good-extra-key'],
   );
 }
 
@@ -560,13 +569,13 @@ async function assertMultiKeyAuditAndInbound() {
   assert.equal(second.response.status, 200, second.text);
   assert.deepEqual(
     upstreamRequests.map((request) => request.key),
-    ['sk-good-extra-key']
+    ['sk-good-extra-key'],
   );
 
   // 管理端审计只记录名称/状态/数量，不出现 key 明文。
-  const audit = await api('/api/logs/audit?pageSize=100&q=ai_upstream_key');
+  const audit = await api('/api/v1/logs/audit?pageSize=100&q=ai_upstream_key');
   assert.equal(audit.response.status, 200, audit.text);
-  const actions = audit.json.items.map((item) => item.action);
+  const actions = audit.json.data.map((item) => item.action);
   assert.ok(actions.includes('resource.ai_upstream_key_create'));
   const serialized = JSON.stringify(audit.json);
   for (const secret of UPSTREAM_SECRETS) {
@@ -574,7 +583,7 @@ async function assertMultiKeyAuditAndInbound() {
   }
 
   // 不新增入站 ai-keys API：访问应 404。
-  const inboundKeys = await api(`/api/aggregates/${budgetAggregate.id}/ai-keys`);
+  const inboundKeys = await api(`/api/v1/aggregates/${budgetAggregate.id}/ai-keys`);
   assert.equal(inboundKeys.response.status, 404, inboundKeys.text);
   const resourceKeys = await gateway('d8-multi', '/v1/ai-keys', {
     token: 'd8-multi-token',
@@ -591,7 +600,7 @@ test('3 个 key 全失败/全冷却：跳过该模型走既有故障转移，客
   assert.equal(first.response.status, 200, first.text);
   assert.deepEqual(
     upstreamRequests.map((request) => request.key),
-    ['sk-bad-key-1', 'sk-bad-key-2', 'sk-bad-key-3', 'sk-fallback-key']
+    ['sk-bad-key-1', 'sk-bad-key-2', 'sk-bad-key-3', 'sk-fallback-key'],
   );
 
   upstreamRequests.length = 0;
@@ -603,7 +612,7 @@ test('3 个 key 全失败/全冷却：跳过该模型走既有故障转移，客
   assert.equal(second.response.status, 200, second.text);
   assert.deepEqual(
     upstreamRequests.map((request) => request.key),
-    ['sk-fallback-key']
+    ['sk-fallback-key'],
   );
   assert.ok(!first.text.includes('sk-bad-key-1'));
   assert.ok(!second.text.includes('sk-bad-key-1'));
@@ -612,20 +621,23 @@ test('3 个 key 全失败/全冷却：跳过该模型走既有故障转移，客
 test('重启后预算配置与计数保留，硬限额立即恢复', async () => {
   await stopServer();
   await startServer();
-  const login = await api('/api/auth/login', {
+  const login = await api('/api/v1/auth/login', {
     method: 'POST',
     body: { username: 'd8test', password: 'd8-test-password-123' },
   });
   assert.equal(login.response.status, 200, login.text);
-  cookie = login.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
+  cookie = login.response.headers
+    .getSetCookie()
+    .map((item) => item.split(';')[0])
+    .join('; ');
 
-  const budgetRead = await api(`/api/aggregates/${budgetAggregate.id}/ai-budget`);
+  const budgetRead = await api(`/api/v1/aggregates/${budgetAggregate.id}/ai-budget`);
   assert.equal(budgetRead.response.status, 200, budgetRead.text);
-  assert.equal(budgetRead.json.budget.dailyTokens, 1);
-  assert.equal(budgetRead.json.usage.day.tokens, 30);
+  assert.equal(budgetRead.json.data.budget.dailyTokens, 1);
+  assert.equal(budgetRead.json.data.usage.day.tokens, 30);
 
-  const usage = await api('/api/ai/usage?scope=aggregate&period=day');
-  const item = usage.json.items.find((entry) => entry.scopeId === budgetAggregate.id);
+  const usage = await api('/api/v1/ai/usage?scope=aggregate&period=day');
+  const item = usage.json.data.find((entry) => entry.scopeId === budgetAggregate.id);
   assert.ok(item);
   assert.equal(item.tokens, 30);
   assert.equal(item.requests, 2);

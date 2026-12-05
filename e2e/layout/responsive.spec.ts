@@ -1,4 +1,11 @@
-import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import {
+  e2eApiContext,
+  expect,
+  test,
+  type APIRequestContext,
+  type Locator,
+  type Page,
+} from '../helpers/playwright';
 import {
   cleanupFixtures,
   expectNoFixtureResidue,
@@ -75,7 +82,7 @@ let api: APIRequestContext;
 let fixtures: Fixtures;
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
   fixtures = await seedFixtures(api, PREFIX);
 });

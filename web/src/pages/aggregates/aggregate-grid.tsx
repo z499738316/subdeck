@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
-import type { Aggregate, McpAggregation, Resource } from '@/lib/api-types';
+import type { McpAggregationView } from '@/lib/contracts/generated';
+import type { Aggregate, Resource } from '@/pages/aggregates/aggregate-types';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
 import { InlineError } from '@/components/common/inline-error';
@@ -11,7 +12,7 @@ import type { AggregateFilter, AggregateResourcesState } from './aggregate-model
 
 export interface AggregateGridProps {
   aggregates: Aggregate[];
-  mcpAggregations: McpAggregation[];
+  mcpAggregations: McpAggregationView[];
   kind: AggregateFilter;
   search: string;
   loading: boolean;
@@ -36,10 +37,10 @@ export interface AggregateGridProps {
   onAiInfo: (aggregate: Aggregate) => void;
   onDelete: (aggregate: Aggregate) => void;
   onToggle: (aggregate: Aggregate, enabled: boolean) => void;
-  onMcpEdit: (aggregation: McpAggregation) => void;
-  onMcpDelete: (aggregation: McpAggregation) => void;
-  onMcpCheck: (aggregation: McpAggregation) => void;
-  onMcpToggle: (aggregation: McpAggregation, enabled: boolean) => void;
+  onMcpEdit: (aggregation: McpAggregationView) => void;
+  onMcpDelete: (aggregation: McpAggregationView) => void;
+  onMcpCheck: (aggregation: McpAggregationView) => void;
+  onMcpToggle: (aggregation: McpAggregationView, enabled: boolean) => void;
 }
 
 /** 骨架与真实网格同列同高，数据到达后不跳版（02-ui §6.4）。 */

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import type { MetricsRange } from '@/lib/api-types';
+import type { MetricsRange } from '../monitor-types';
 import {
   Dialog,
   DialogBody,

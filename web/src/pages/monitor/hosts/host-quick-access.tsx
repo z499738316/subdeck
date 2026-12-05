@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { Check, Download, Link2, Package } from 'lucide-react';
-import type { HostInstallLink } from '@/lib/api-types';
+import type { HostInstallLink } from '../monitor-types';
 import { Button } from '@/components/ui/button';
 import { copyText } from '@/lib/copy';
 import { toast } from '@/lib/toast';

@@ -1,4 +1,4 @@
-import type { HostItem, HostStatus, HostsSummary } from '@/lib/api-types';
+import type { HostItem, HostStatus, HostsSummary } from '../monitor-types';
 import type { StatusChipTone } from '@/components/common/status-chip';
 import {
   formatHostDateTime,

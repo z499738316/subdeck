@@ -25,9 +25,9 @@ import {
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASE_COMMIT = '2870e990190bd39b2d7941c89ec0a8358cf96bae';
+// B6a 入口切换授权修改 server.js / src/app.js / src/platform（data-root 策略）/
+// web 页面 / public 构建产物 / package scripts；旧 HTTP 与旧 DB 仍冻结到 B7。
 const OLD_HTTP_PATHS = [
-  'server.js',
-  'src/app.js',
   'src/http/server.js',
   'src/http/router.js',
   'src/http/routes',
@@ -39,12 +39,8 @@ const OLD_HTTP_PATHS = [
   'src/db.js',
   'src/infra/crypto.js',
   'src/infra/paths.js',
-  'src/platform',
   'src/shared/agent-version.js',
-  'web/src/pages',
-  'public',
-  'package.json',
-  'package-lock.json',
+  'src/platform/migrations',
 ];
 
 function makeTempDir(prefix = 'subdeck-b4-data-') {

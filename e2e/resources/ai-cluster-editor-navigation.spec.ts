@@ -1,5 +1,11 @@
-import { expect, test, type Page } from '@playwright/test';
-import { BASE_PATH, createResource, gotoHash, loginApi } from '../helpers/e2e-helpers';
+import { expect, test, type Page } from '../helpers/playwright';
+import {
+  BASE_PATH,
+  createResource,
+  deleteEntity,
+  gotoHash,
+  loginApi,
+} from '../helpers/e2e-helpers';
 
 /*
  * AC-24-2：AI 模型编辑器有未保存修改时删除/创建副本后的导航。
@@ -30,7 +36,7 @@ async function makeDirty(page: Page): Promise<void> {
 }
 
 async function deleteResource(page: Page, id: number | string): Promise<void> {
-  await page.request.delete(`${BASE_PATH}/api/resources/${id}`).catch(() => undefined);
+  await deleteEntity(page.request, `${BASE_PATH}/api/v1/resources/${id}`).catch(() => undefined);
 }
 
 test('有未保存修改时删除：落到「AI 模型」页且不弹未保存确认', async ({ page }) => {

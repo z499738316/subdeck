@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { MonitorItem } from '@/lib/api-types';
-import type { MetricsResponse } from '@/lib/api-types';
+import type { MonitorItem } from '../monitor-types';
+import type { MetricsResponse } from '../monitor-types';
 import { api } from '@/lib/api';
 import { ApiError } from '@/lib/errors';
 import { renderWithProviders } from '@/test/utils';
@@ -81,7 +81,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('服务历史对话框', () => {
   it('HTTP 成功态：4 组、状态码阶梯线、证书 warn 文案', async () => {
-    vi.spyOn(api, 'monitorMetrics').mockResolvedValue(READY);
+    vi.spyOn(api, 'monitorMetrics').mockResolvedValue({ data: READY });
     renderDialog();
     await screen.findByTestId('history-chart-availability');
     for (const key of ['availability', 'latency', 'http', 'cert']) {
@@ -99,7 +99,7 @@ describe('服务历史对话框', () => {
   });
 
   it('非 HTTP：只有可用率与响应时间组', async () => {
-    vi.spyOn(api, 'monitorMetrics').mockResolvedValue(READY);
+    vi.spyOn(api, 'monitorMetrics').mockResolvedValue({ data: READY });
     renderDialog(makeMonitor({ type: 'tcp', name: 'svc-tcp' }));
     await screen.findByTestId('history-chart-availability');
     expect(screen.getByTestId('history-chart-latency')).toBeInTheDocument();
@@ -108,7 +108,9 @@ describe('服务历史对话框', () => {
   });
 
   it('未启用：隐藏范围组且无重试', async () => {
-    vi.spyOn(api, 'monitorMetrics').mockResolvedValue({ ...READY, enabled: false, series: [] });
+    vi.spyOn(api, 'monitorMetrics').mockResolvedValue({
+      data: { ...READY, enabled: false, series: [] },
+    });
     renderDialog();
     await screen.findByTestId('history-disabled');
     expect(screen.queryByTestId('history-range')).not.toBeInTheDocument();
@@ -116,7 +118,7 @@ describe('服务历史对话框', () => {
   });
 
   it('空态使用服务侧文案', async () => {
-    vi.spyOn(api, 'monitorMetrics').mockResolvedValue({ ...READY, series: [] });
+    vi.spyOn(api, 'monitorMetrics').mockResolvedValue({ data: { ...READY, series: [] } });
     renderDialog();
     const empty = await screen.findByTestId('history-empty');
     expect(empty).toHaveTextContent('等待下一次探测');
@@ -124,7 +126,9 @@ describe('服务历史对话框', () => {
   });
 
   it('错误态固定文案 + 重试', async () => {
-    vi.spyOn(api, 'monitorMetrics').mockRejectedValue(new ApiError('boom', 503, null));
+    vi.spyOn(api, 'monitorMetrics').mockRejectedValue(
+      new ApiError({ message: 'boom', status: 503 }),
+    );
     renderDialog();
     await screen.findByTestId('history-error');
     expect(screen.getByRole('alert')).toHaveTextContent('长期历史暂不可用');
@@ -137,8 +141,7 @@ describe('服务历史对话框', () => {
 
 it('延迟提示消费服务端 60 秒（1m）', async () => {
   vi.spyOn(api, 'monitorMetrics').mockResolvedValue({
-    ...READY,
-    latencyOffsetSeconds: 60,
+    data: { ...READY, latencyOffsetSeconds: 60 },
   });
   renderDialog();
   await screen.findByTestId('history-chart-availability');

@@ -4,7 +4,7 @@ import { CodeEditor } from '@/components/common/code-editor';
 import { EditorInspector } from './editor-inspector';
 import { OpmlEditor } from './opml-editor';
 import { OpmlPreviewDialog } from './opml-preview-dialog';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import type { ContentStats } from './editor-stats';
 import { isOpmlResource, languageForResource } from './editor-utils';
 import {
@@ -23,7 +23,7 @@ export function EditorWorkspace({
   onOpenVersions,
   onSave,
 }: {
-  resource: ResourceDetail;
+  resource: ResourceView;
   content: string;
   setContent: (value: string) => void;
   stats: ContentStats;
@@ -72,7 +72,7 @@ function OpmlWorkspace({
   content,
   setContent,
 }: {
-  resource: ResourceDetail;
+  resource: ResourceView;
   content: string;
   setContent: (value: string) => void;
 }) {

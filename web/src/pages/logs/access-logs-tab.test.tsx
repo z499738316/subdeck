@@ -3,10 +3,20 @@ import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { renderWithProviders } from '@/test/utils';
-import { makeAccessLog, makeAccessPage, makeAiAccessLog, makeTraffic } from './logs-fixtures';
+import {
+  makeAccessLog,
+  makeAccessPage,
+  makeAiAccessLog,
+  makeSettingsResponse,
+  makeTraffic,
+} from './logs-fixtures';
 import { AccessLogsTab } from './access-logs-tab';
 
-const apiMocks = vi.hoisted(() => ({ accessLogs: vi.fn(), trafficStats: vi.fn() }));
+const apiMocks = vi.hoisted(() => ({
+  accessLogs: vi.fn(),
+  trafficStats: vi.fn(),
+  settings: vi.fn(),
+}));
 
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
 
@@ -42,6 +52,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   apiMocks.trafficStats.mockResolvedValue(makeTraffic());
   apiMocks.accessLogs.mockResolvedValue(makeAccessPage({ items: [makeAccessLog()] }));
+  apiMocks.settings.mockResolvedValue(makeSettingsResponse('90'));
 });
 
 describe('访问日志 URL 筛选', () => {
@@ -62,8 +73,8 @@ describe('访问日志 URL 筛选', () => {
           q: 'req',
           page: 2,
           pageSize: 50,
-          stream: '1',
-          resource_id: '1',
+          stream: true,
+          resourceId: 1,
           model: 'gpt-4o-mini',
         }),
       ),

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import { generateSecretKey } from '../src/platform/crypto.js';
 import { buildReportPayload, startHostsWorld } from './helpers/monitor-hosts-world.js';
 import { startRealVm } from './helpers/vm-real.js';
 
@@ -14,6 +18,14 @@ import { startRealVm } from './helpers/vm-real.js';
 const vm = await startRealVm({ retention: '1d', latencyOffset: '30s' });
 let world = null;
 let vmStopped = false;
+const keyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-vm-long-key-'));
+const keyFile = path.join(keyDir, 'secret.key');
+generateSecretKey(keyFile);
+const startWorld = (options = {}) =>
+  startHostsWorld({
+    ...options,
+    env: { SECRET_KEY_PATH: keyFile, ...(options.env || {}) },
+  });
 
 test.after(async () => {
   await world?.dispose();
@@ -21,12 +33,13 @@ test.after(async () => {
     vmStopped = true;
     await vm.stop();
   }
+  fs.rmSync(keyDir, { recursive: true, force: true });
 });
 
 test.before(async () => {
   if (!vm) return;
   // 同一 world/VM：两个场景的主机 ID 不同，避免不同 DATA_DIR 的 host_id=1 在 VM 中撞标签。
-  world = await startHostsWorld({ env: { VM_ENABLED: '1', VM_URL: vm.url } });
+  world = await startWorld({ env: { VM_ENABLED: '1', VM_URL: vm.url } });
 });
 
 if (!vm) {
@@ -41,14 +54,17 @@ const RANGES = [
 ];
 
 async function createReportableHost(world, name) {
-  const created = await world.request('/api/hosts', {
+  const created = await world.request('/api/v1/hosts', {
     method: 'POST',
     body: { name, group: 'T2-LONG' },
   });
   assert.equal(created.status, 201, created.text);
-  const id = created.body.host.id;
-  const token = await world.request(`/api/hosts/${id}/token`, { method: 'POST', body: {} });
-  return { id, bearer: { authorization: `Bearer ${token.body.token}` } };
+  const id = created.body.data.id;
+  const token = await world.request(`/api/v1/hosts/${id}/secrets/token/reveal`, {
+    method: 'POST',
+    body: {},
+  });
+  return { id, bearer: { authorization: `Bearer ${token.body.data.token}` } };
 }
 
 async function report(world, host, payload) {
@@ -83,8 +99,8 @@ function assertPoints(series, expectedValues, range) {
 async function waitApiVisible(world, hostId) {
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
-    const response = await world.request(`/api/hosts/${hostId}/metrics?range=1h`);
-    if (response.status === 200 && response.body.series.length > 0) return;
+    const response = await world.request(`/api/v1/hosts/${hostId}/metrics?range=1h`);
+    if (response.status === 200 && response.body.data.series.length > 0) return;
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
   throw new Error('真实 VM 写入可见超时');
@@ -107,14 +123,14 @@ test('AC-04 单样本：24h/7d/30d 默认 step 均返回非空且数值正确', 
   await waitApiVisible(world, host.id);
 
   for (const { range, step, seconds } of RANGES) {
-    const response = await world.request(`/api/hosts/${host.id}/metrics?range=${range}`);
+    const response = await world.request(`/api/v1/hosts/${host.id}/metrics?range=${range}`);
     assert.equal(response.status, 200, response.text);
-    assert.equal(response.body.range, range);
-    assert.equal(response.body.step, step);
-    assert.equal(response.body.enabled, true);
-    const cpu = cpuSeries(response.body);
+    assert.equal(response.body.data.range, range);
+    assert.equal(response.body.data.step, step);
+    assert.equal(response.body.data.enabled, true);
+    const cpu = cpuSeries(response.body.data);
     assertPoints(cpu, [41.5], range);
-    const up = response.body.series.find((item) => item.metric === 'subdeck_host_up');
+    const up = response.body.data.series.find((item) => item.metric === 'subdeck_host_up');
     assert.ok(up && up.points.length >= 1, `${range} 应有 up 序列`);
     const now = Math.floor(Date.now() / 1000);
     for (const [at] of cpu.points) {
@@ -147,11 +163,11 @@ test('AC-04 连续样本：24h/7d/30d 返回连续点且网络速率无异常', 
   await waitApiVisible(world, host.id);
 
   for (const { range } of RANGES) {
-    const response = await world.request(`/api/hosts/${host.id}/metrics?range=${range}`);
+    const response = await world.request(`/api/v1/hosts/${host.id}/metrics?range=${range}`);
     assert.equal(response.status, 200, response.text);
-    const cpu = cpuSeries(response.body);
+    const cpu = cpuSeries(response.body.data);
     assertPoints(cpu, [11, 22, 33], range);
-    const receive = response.body.series.find(
+    const receive = response.body.data.series.find(
       (item) => item.metric === 'subdeck_host_network_receive_bytes_per_second',
     );
     if (receive) {
@@ -162,7 +178,7 @@ test('AC-04 连续样本：24h/7d/30d 返回连续点且网络速率无异常', 
   }
 
   // 更细的 step 下应看到多个时间点（连续样本），而不是只有单点。
-  const fine = await world.request(`/api/hosts/${host.id}/metrics?range=24h&step=120`);
+  const fine = await world.request(`/api/v1/hosts/${host.id}/metrics?range=24h&step=120`);
   assert.equal(fine.status, 200, fine.text);
-  assert.ok(cpuSeries(fine.body).points.length >= 2, '连续样本应返回多个点');
+  assert.ok(cpuSeries(fine.body.data).points.length >= 2, '连续样本应返回多个点');
 });

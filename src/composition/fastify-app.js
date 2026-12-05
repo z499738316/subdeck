@@ -30,6 +30,7 @@ import { registerJsonParser } from '../http/fastify/json-parser.js';
 import { parseQuery } from '../http/fastify/query-parser.js';
 import { registerQuerySemantics } from '../http/fastify/query-semantics.js';
 import { registerSurface } from '../http/fastify/surface.js';
+import { registerPublicSubscriptions } from '../modules/b6a/public/plugin.js';
 import { createRuntimeServices, splitAppOptions } from './runtime-services.js';
 import { registerB5aCcRoutes } from '../modules/b5a/gateway/plugin.js';
 import {
@@ -174,6 +175,45 @@ function registerServiceLifecycle(app, services) {
   });
 }
 
+function prepareServiceOptions(transportOptions, { authService, staticRoot }) {
+  const { serviceOptions, fastifyOptions } = splitAppOptions(transportOptions);
+  // authService 既用于横切 guard/路由，也必须回传给 B3a/B3b 服务装配；
+  // 否则 createB3aServices 会懒加载默认 src/auth.js，覆盖注入的 stub。
+  serviceOptions.authService = authService;
+  // B4 采集器产物默认根与静态根一致（public/agent）；测试可注入独立根。
+  serviceOptions.staticRoot = staticRoot;
+  return { serviceOptions, fastifyOptions };
+}
+
+function registerApiGateways(app, services, mcpProtocolHandler) {
+  if (services?.b5a) {
+    registerB5aCcRoutes(app, { dispatcher: services.b5a.dispatcher });
+  }
+  if (services?.b5b) {
+    registerB5bMcpGateway(app, {
+      gateway: services.b5b.gateway,
+      handleProtocolRequest: mcpProtocolHandler,
+    });
+  }
+}
+
+async function registerPublicAndSurfaces(app, context) {
+  const { services, authService, options } = context;
+  // 公开订阅只在根路径注册，先于静态 wildcard；不进入 surface（不产生 /deck/sub/*）。
+  registerPublicSubscriptions(app, {
+    services,
+    publicBase: (raw) => services?.settingsService?.publicBase?.(raw)?.baseUrl || '',
+  });
+  await registerMountedSurfaces(app, {
+    staticRoot: options.staticRoot,
+    getAuthService: createAuthServiceProvider(authService),
+    auditSink: createAuditSink(options.auditSink, services),
+    cookieDomain: options.cookieDomain,
+    services,
+    getFilingNumbers: services?.getFilingNumbers,
+  });
+}
+
 export async function buildApp(options = {}) {
   const {
     staticRoot = DEFAULT_STATIC_ROOT,
@@ -187,14 +227,16 @@ export async function buildApp(options = {}) {
     internalErrorSink,
     rateLimitNow,
     contentTypeParsers = {},
+    failWithoutDb = false,
     ...transportOptions
   } = options;
-  const { serviceOptions, fastifyOptions } = splitAppOptions(transportOptions);
-  // authService 既用于横切 guard/路由，也必须回传给 B3a/B3b 服务装配；
-  // 否则 createB3aServices 会懒加载默认 src/auth.js，覆盖注入的 stub。
-  serviceOptions.authService = injectedAuthService;
-  // B4 采集器产物默认根与静态根一致（public/agent）；测试可注入独立根。
-  serviceOptions.staticRoot = staticRoot;
+  if (failWithoutDb && !options.db) {
+    throw new Error('3.0 Fastify 入口需要 3.0 数据库连接（禁止回退旧 auth/db）');
+  }
+  const { serviceOptions, fastifyOptions } = prepareServiceOptions(transportOptions, {
+    authService: injectedAuthService,
+    staticRoot,
+  });
   const app = createFastifyInstance(fastifyOptions, internalErrorSink);
   registerRouteManifest(app);
   const services = createRuntimeServices(serviceOptions);
@@ -215,22 +257,12 @@ export async function buildApp(options = {}) {
     contentTypeParsers,
     mcpFallback: mcpProtocolHandler,
   });
-  if (services?.b5a) {
-    registerB5aCcRoutes(app, { dispatcher: services.b5a.dispatcher });
-  }
-  if (services?.b5b) {
-    registerB5bMcpGateway(app, {
-      gateway: services.b5b.gateway,
-      handleProtocolRequest: mcpProtocolHandler,
-    });
-  }
-  await registerMountedSurfaces(app, {
-    staticRoot,
-    getAuthService: createAuthServiceProvider(authService),
-    auditSink: createAuditSink(auditSink, services),
-    cookieDomain,
+  registerApiGateways(app, services, mcpProtocolHandler);
+  await registerPublicAndSurfaces(app, {
     services,
-    getFilingNumbers: services?.getFilingNumbers,
+    authService,
+    mcpProtocolHandler,
+    options: { staticRoot, cookieDomain, auditSink },
   });
   return app;
 }

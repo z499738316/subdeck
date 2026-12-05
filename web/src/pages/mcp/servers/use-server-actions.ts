@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { JsonObject, McpServer } from '@/lib/api-types';
+import type { JsonObject } from '@/lib/types';
+import type { McpServer } from '@/components/mcp/types';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
@@ -24,12 +25,12 @@ export function useServerActions(
   const checkMutation = useMutation({
     mutationFn: (server: McpServer) => api.checkMcpServer(server.id),
     onSuccess: (data, server) => {
-      const outcome = normalizeCheckOutcome(data, {
+      const outcome = normalizeCheckOutcome(data.data, {
         key: `resource:${server.id}`,
         name: server.name,
         previousStatus: server.health?.status || server.lastCheckStatus,
       });
-      const summary = checkResultToast(data.result);
+      const summary = checkResultToast(data.data.result);
       const description = checkDescriptionWithDiff(outcome, summary.description);
       if (summary.kind === 'success') toast.success(summary.title, description);
       else if (summary.kind === 'warn') toast.warn(summary.title, description);

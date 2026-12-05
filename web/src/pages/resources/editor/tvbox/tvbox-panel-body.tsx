@@ -33,7 +33,7 @@ function TvboxSummaryStrip({ summary }: { summary: TvboxSummary }) {
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-1.5 text-meta">
-        <StatusLamp status="ok" label={`通过 ${formatNumber(summary.pass ?? 0)}`} />
+        <StatusLamp status="ok" label={`通过 ${formatNumber(summary.passed ?? 0)}`} />
         <StatusLamp status="warn" label={`疑似 ${formatNumber(summary.suspect ?? 0)}`} />
         <StatusLamp status="busy" label={`未知 ${formatNumber(summary.unknown ?? 0)}`} />
         <StatusLamp status="idle" label={`未体检 ${formatNumber(summary.unchecked ?? 0)}`} />

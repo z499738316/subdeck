@@ -6,9 +6,7 @@
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Waypoints } from 'lucide-react';
-import type { Aggregate, Resource } from '@/lib/api-types';
-import { api } from '@/lib/api';
-import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
+import type { Aggregate, Resource } from '@/pages/aggregates/aggregate-types';
 import { cn } from '@/lib/utils';
 import { AI_MODEL_TYPES } from '@/lib/ai-models';
 import {
@@ -23,12 +21,11 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { CopyButton } from '@/components/common/copy-button';
-import { useProtectedCopy } from '@/components/common/use-protected-copy';
+import type { ProtectedCopyController } from '@/components/common/use-protected-copy';
 import { LoadingState } from '@/components/common/loading-state';
 import { ErrorState } from '@/components/common/error-state';
 import type { AggregateResourcesState } from './aggregate-model';
-import { aggregateUrl, withToken } from './aggregate-model';
-import { aggregateHasStoredToken } from './aggregate-token';
+import { useAggregateLinkCopy } from './use-aggregate-link-copy';
 import {
   aiHealthText,
   aiPublicModels,
@@ -56,13 +53,16 @@ interface ModelGroup {
   items: AiPublicModel[];
 }
 
+/** 公开路径只消费服务端 `publicPath`，不在前端拼 `/cc/<slug>`。 */
 function accessPath(aggregate: Aggregate): string {
-  return aggregate.publicPath || `/cc/${aggregate.slug}`;
+  return aggregate.publicPath || '';
 }
 
 function absolutePath(aggregate: Aggregate): string {
   const path = accessPath(aggregate);
-  return aggregateUrl(path) || path;
+  if (!path) return '';
+  if (/^https?:\/\//i.test(path)) return path;
+  return `${window.location.origin.replace(/\/+$/, '')}${path}`;
 }
 
 function groupModels(models: AiPublicModel[]): ModelGroup[] {
@@ -103,16 +103,8 @@ function accessStatus(aggregate: Aggregate, data: ReturnType<typeof accessData>)
   return { text: parts.join(' · '), warn: !aggregate.enabled || unavailable };
 }
 
-function useAccessCopy(aggregate: Aggregate) {
-  const key = aggregateSecretKey(aggregate.id);
-  return useProtectedCopy({
-    objectKey: key,
-    getToken: () => secretVault.get(key),
-    refresh: async () => {
-      await api.aggregate(aggregate.id);
-    },
-    buildUrl: (token) => withToken(aggregateUrl(accessPath(aggregate)), token),
-    hasToken: aggregateHasStoredToken(aggregate),
+function useAccessCopy(aggregate: Aggregate): ProtectedCopyController {
+  return useAggregateLinkCopy(aggregate, {
     disabledReason: aggregate.enabled ? undefined : '启用后可复制',
   });
 }
@@ -139,9 +131,9 @@ function AccessRow({
 
 function AuthRow({ aggregate }: { aggregate: Aggregate }) {
   const copy = useAccessCopy(aggregate);
-  const hasToken = aggregateHasStoredToken(aggregate);
+  const hasToken = aggregate.hasAccessToken;
   return (
-    <AccessRow label="鉴权" action={<AuthActions aggregate={aggregate} copy={copy} />}>
+    <AccessRow label="鉴权" action={<AuthActions copy={copy} />}>
       <div className="text-body text-text">
         {hasToken ? '访问密钥（必填，已设置）' : '访问密钥（必填，未设置）'}
       </div>
@@ -153,7 +145,9 @@ function AuthRow({ aggregate }: { aggregate: Aggregate }) {
 function AddressSection({ aggregate }: { aggregate: Aggregate }) {
   const path = accessPath(aggregate);
   const absolute = absolutePath(aggregate);
-  const disabled = !aggregate.enabled;
+  const missing = !path;
+  const disabled = !aggregate.enabled || missing;
+  const disabledTitle = missing ? '暂无公开路径' : !aggregate.enabled ? '启用后可复制' : undefined;
   return (
     <section className="flex flex-col gap-2">
       <h3 className="text-label font-semibold text-text">地址</h3>
@@ -166,12 +160,12 @@ function AddressSection({ aggregate }: { aggregate: Aggregate }) {
             variant="secondary"
             size="sm"
             disabled={disabled}
-            title={disabled ? '启用后可复制' : undefined}
+            title={disabledTitle}
           />
         }
       >
-        <div className="truncate font-mono text-body text-text" title={path}>
-          {path}
+        <div className="truncate font-mono text-body text-text" title={path || '暂无公开路径'}>
+          {path || '暂无公开路径'}
         </div>
       </AccessRow>
       <AccessRow
@@ -183,12 +177,15 @@ function AddressSection({ aggregate }: { aggregate: Aggregate }) {
             variant="secondary"
             size="sm"
             disabled={disabled}
-            title={disabled ? '启用后可复制' : undefined}
+            title={disabledTitle}
           />
         }
       >
-        <div className="truncate font-mono text-body text-text" title={`${path}/v1`}>
-          {path}/v1
+        <div
+          className="truncate font-mono text-body text-text"
+          title={missing ? '暂无公开路径' : `${path}/v1`}
+        >
+          {missing ? '暂无公开路径' : `${path}/v1`}
         </div>
       </AccessRow>
       <AuthRow aggregate={aggregate} />
@@ -365,7 +362,11 @@ export function AiAccessDialog({
               <ModelSection data={data} state={resourcesState} disabled={!aggregate.enabled} />
               <section className="flex flex-col gap-2">
                 <h3 className="text-label font-semibold text-text">客户端配置</h3>
-                <AiAccessSnippets base={absolutePath(aggregate)} />
+                {absolutePath(aggregate) ? (
+                  <AiAccessSnippets base={absolutePath(aggregate)} />
+                ) : (
+                  <p className="text-meta text-muted">暂无公开路径</p>
+                )}
               </section>
             </>
           ) : null}

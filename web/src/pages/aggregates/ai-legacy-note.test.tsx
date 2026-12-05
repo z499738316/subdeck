@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import type { Aggregate, JsonObject } from '@/lib/api-types';
+import type { Aggregate, JsonObject } from '@/pages/aggregates/aggregate-types';
 import { AiLegacyNote } from './ai-legacy-note';
 
 function aggregate(config: JsonObject, overrides: Partial<Aggregate> = {}): Aggregate {

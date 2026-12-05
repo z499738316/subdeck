@@ -1,4 +1,4 @@
-import type { Aggregate, JsonObject } from '@/lib/api-types';
+import type { Aggregate, JsonObject } from '@/pages/aggregates/aggregate-types';
 import { asNumberArray, asRecord, toText } from './aggregate-model';
 
 export interface ProfileMember {
@@ -173,11 +173,13 @@ function asProfileGroups(raw: unknown): ProfileGroup[] {
           if (!name) return null;
           const seen = new Set<string>();
           const members = Array.isArray(entry.members)
-            ? entry.members.map(asMember).filter((member): member is ProfileMember => {
-                if (!member || seen.has(member.name)) return false;
-                seen.add(member.name);
-                return true;
-              })
+            ? entry.members
+                .map(asMember)
+                .filter((member: ProfileMember | null): member is ProfileMember => {
+                  if (!member || seen.has(member.name)) return false;
+                  seen.add(member.name);
+                  return true;
+                })
             : [];
           return {
             name,
@@ -294,24 +296,32 @@ export function validateProfileConfig(config: ProfileConfig): string[] {
   return errors;
 }
 
+export interface ProfileUpdatePayload {
+  name: string;
+  slug: string;
+  kind: 'profile';
+  enabled: boolean;
+  config: ProfileConfig;
+}
+
 export function profileUpdatePayload(
   aggregate: Aggregate,
   name: string,
   enabled: boolean,
   config: ProfileConfig,
-): JsonObject {
+): ProfileUpdatePayload {
   return {
     name: name.trim(),
     slug: aggregate.slug,
     kind: 'profile',
     enabled,
-    config: config as unknown as JsonObject,
-    revision: aggregate.revision,
+    config,
   };
 }
 
+/** 公开路径只消费服务端 `publicPath`，不在前端拼 `/profile/<slug>.yaml`。 */
 export function profilePath(aggregate: Aggregate): string {
-  return aggregate.publicPath || `/profile/${aggregate.slug}.yaml`;
+  return aggregate.publicPath || '';
 }
 
 export function profileRuleName(

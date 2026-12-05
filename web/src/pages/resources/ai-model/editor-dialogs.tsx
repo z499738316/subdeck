@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { api } from '@/lib/api';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { errorMessage } from '@/lib/errors';
 import { toast } from '@/lib/toast';
 
 /** 只读取 resource.id 的结构视图；旧编辑器与集群编辑器都可传入。 */
 export interface EditorDialogView {
-  resource: Pick<ResourceDetail, 'id'>;
+  resource: Pick<ResourceView, 'id' | 'revision'>;
 }
 
 export function DuplicateModelDialog({
@@ -33,7 +33,7 @@ export function DuplicateModelDialog({
       const response = await api.duplicateResource(resourceId ?? editor?.resource.id ?? '');
       toast.success('副本已创建');
       onOpenChange(false);
-      onDuplicated(response.resource.id);
+      onDuplicated(response.data.resource.id);
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {
@@ -75,7 +75,10 @@ export function DeleteModelDialog({
     setPending(true);
     setError(null);
     try {
-      await api.deleteResource(resourceId ?? editor?.resource.id ?? '');
+      await api.deleteResource(
+        resourceId ?? editor?.resource.id ?? '',
+        editor?.resource.revision ?? null,
+      );
       toast.success('AI 模型已删除');
       onOpenChange(false);
       onDeleted();

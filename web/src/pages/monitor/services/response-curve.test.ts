@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { MonitorChartPoint } from '@/lib/api-types';
+import type { MonitorChartPoint } from '../monitor-types';
 import {
   RESPONSE_BUCKET_MS,
   bucketResponsePoints,

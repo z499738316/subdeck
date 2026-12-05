@@ -1,4 +1,4 @@
-import type { MetricsRange } from '@/lib/api-types';
+import type { MetricsRange } from '../monitor-types';
 
 /** 历史对话框范围枚举与默认值（非组件文件，避免 Fast Refresh 警告）。 */
 export const HISTORY_RANGES: ReadonlyArray<{ value: MetricsRange; label: string }> = [

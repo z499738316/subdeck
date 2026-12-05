@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { errorMessage } from '@/lib/errors';
 import { toast } from '@/lib/toast';
 import { queryKeys } from '@/lib/query-keys';
-import type { McpToken } from '@/lib/api-types';
+import type { McpToken } from './types';
 import { revokeEndpointToken, rotateEndpointToken } from './endpoint';
 
 export function useTokenActions({
@@ -14,14 +14,19 @@ export function useTokenActions({
 }) {
   const queryClient = useQueryClient();
   const invalidate = () => {
-    void queryClient.invalidateQueries({ queryKey: queryKeys.mcpTokens });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.mcpTokens() });
     void queryClient.invalidateQueries({ queryKey: queryKeys.mcpServers });
-    void queryClient.invalidateQueries({ queryKey: ['mcp', 'aggregations'] });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.mcpAggregations });
   };
   const rotateMutation = useMutation({
     mutationFn: (token: McpToken) => rotateEndpointToken(token.id),
     onSuccess: (result, token) => {
-      onNewToken(token.name, result.token);
+      const plaintext = result.data.plaintext;
+      if (!plaintext) {
+        onError('Token 已轮换但未返回明文，请重试或重新创建');
+        return;
+      }
+      onNewToken(token.name, plaintext);
       invalidate();
       toast.success('Token 已轮换', '旧值已立即失效，请更新客户端');
     },

@@ -204,6 +204,9 @@ test('路由集合：157×2、公开 8、无 csrf:false、响应 schema 严格',
     assert.ok(meta, `${route.url} 不在契约 registry`);
     const successStatus = String(meta.success.status);
     const success = route.schema?.response;
+    // AI 助手响应含开放式 actions/steps（工具运行时生成），运行时不做序列化约束；
+    // OpenAPI 仍以 AiChatResponse 描述（B6a-AC-09）。
+    if (route.url === '/api/v1/ai/chat') continue;
     // 下载/流式/CSV 等非 JSON 成功响应不注册 response schema（契约 registry 不描述 body）。
     if (meta.success.contentType || !meta.success.schema) continue;
     if (successStatus === '204') {

@@ -1,28 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { authApi } from './auth';
 
-const me = {
-  authenticated: true,
-  initialized: true,
-  version: '2.0.0',
-  icpNumber: '',
-  policeNumber: '',
-  username: 'admin',
-};
-
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function stubAuthFetch() {
+function stubAuthFetch(payload: unknown, status = 200) {
   const calls: Array<{ url: string; init?: RequestInit }> = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       calls.push({ url, init });
-      const body = calls.length === 1 ? { ok: true } : me;
-      return new Response(JSON.stringify(body), {
-        status: 200,
+      return new Response(JSON.stringify(payload), {
+        status,
         headers: { 'content-type': 'application/json' },
       });
     }),
@@ -31,17 +21,35 @@ function stubAuthFetch() {
 }
 
 describe('authApi 登录会话状态', () => {
-  it('login 提交凭据后重新读取 /auth/me', async () => {
-    const calls = stubAuthFetch();
+  it('login 提交凭据并直接返回用户（不再额外读取 /auth/me）', async () => {
+    const calls = stubAuthFetch({ data: { user: { username: 'admin' } } });
     const result = await authApi.login('admin', 'secret');
-    expect(calls.map((call) => call.url)).toEqual(['/deck/api/auth/login', '/deck/api/auth/me']);
-    expect(result).toEqual(me);
+    expect(calls.map((call) => call.url)).toEqual(['/api/v1/auth/login']);
+    expect(calls[0].init?.credentials).toBe('same-origin');
+    expect(result).toEqual({ data: { user: { username: 'admin' } } });
   });
 
-  it('setup 同样在初始化后读取 /auth/me', async () => {
-    const calls = stubAuthFetch();
+  it('setup 返回 201 用户包裹', async () => {
+    const calls = stubAuthFetch({ data: { user: { username: 'admin' } } }, 201);
     const result = await authApi.setup('admin', 'secret');
-    expect(calls.map((call) => call.url)).toEqual(['/deck/api/auth/setup', '/deck/api/auth/me']);
-    expect(result.authenticated).toBe(true);
+    expect(calls.map((call) => call.url)).toEqual(['/api/v1/auth/setup']);
+    expect(result.data.user.username).toBe('admin');
+  });
+
+  it('me 读取 `{data}` 会话对象并在 401 时跳过全局跳转', async () => {
+    const calls = stubAuthFetch({
+      data: {
+        initialized: true,
+        authenticated: false,
+        username: null,
+        version: '3.0.0',
+        icpNumber: '',
+        policeNumber: '',
+      },
+    });
+    const result = await authApi.me();
+    expect(calls.map((call) => call.url)).toEqual(['/api/v1/auth/me']);
+    expect(result.data.authenticated).toBe(false);
+    expect(result.data.version).toBe('3.0.0');
   });
 });

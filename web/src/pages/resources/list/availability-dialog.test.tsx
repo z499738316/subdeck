@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { Resource } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 import { renderWithProviders } from '@/test/utils';
@@ -14,11 +14,12 @@ vi.mock('./availability-charts', () => ({
   ),
 }));
 
-const RESOURCE = {
+const RESOURCE: ResourceSummary = {
   id: 7,
   slug: 'demo-ai',
   name: 'AI 模型 A',
   kind: 'ai_model',
+  revision: 1,
   ai: {
     model: 'demo-model',
     modelType: 'chat',
@@ -39,15 +40,15 @@ const RESOURCE = {
       },
     ],
   },
-} as unknown as Resource;
+};
 
-const EMPTY_RESOURCE = {
+const EMPTY_RESOURCE: ResourceSummary = {
   ...RESOURCE,
   id: 8,
   slug: 'empty-ai',
   name: '空集群',
   ai: { model: '', modelType: 'chat', models: [] },
-} as unknown as Resource;
+};
 
 function totals(attempted: number) {
   return {
@@ -65,19 +66,21 @@ function totals(attempted: number) {
 
 function payload(attempted: number) {
   return {
-    resourceId: 7,
-    resourceName: 'AI 模型 A',
-    model: 'demo-model',
-    range: '24h',
-    since: '2026-11-24T00:00:00.000Z',
-    labels: [],
-    buckets: [],
-    current: totals(attempted),
-    totals: totals(attempted),
+    data: {
+      resourceId: 7,
+      resourceName: 'AI 模型 A',
+      model: 'demo-model',
+      range: '24h',
+      since: '2026-11-24T00:00:00.000Z',
+      labels: [],
+      buckets: [],
+      current: totals(attempted),
+      totals: totals(attempted),
+    },
   };
 }
 
-function renderDialog(resource: Resource = RESOURCE) {
+function renderDialog(resource: ResourceSummary = RESOURCE) {
   return renderWithProviders(
     <AvailabilityDialog
       resource={resource}
@@ -124,7 +127,9 @@ describe('AvailabilityDialog 按对外名过滤', () => {
     );
     await waitFor(() =>
       expect(
-        queryClient.getQueryData(queryKeys.resourceAvailability(7, '24h', 'demo-model')),
+        queryClient.getQueryData(
+          queryKeys.resourceAvailability(7, { range: '24h', model: 'demo-model' }),
+        ),
       ).toBeTruthy(),
     );
     expect(screen.getByTestId('availability-scope')).toHaveTextContent('AI 模型 A · demo-model');
@@ -154,7 +159,9 @@ describe('AvailabilityDialog 按对外名过滤', () => {
       expect(last?.[1]).not.toHaveProperty('model');
     });
     await waitFor(() =>
-      expect(queryClient.getQueryData(queryKeys.resourceAvailability(7, '24h', ''))).toBeTruthy(),
+      expect(
+        queryClient.getQueryData(queryKeys.resourceAvailability(7, { range: '24h' })),
+      ).toBeTruthy(),
     );
     expect(screen.getByTestId('availability-scope')).toHaveTextContent('AI 模型 A · 全部模型');
   });
@@ -172,7 +179,9 @@ describe('AvailabilityDialog 按对外名过滤 · 空态与无模型', () => {
       expect(last?.[1]).not.toHaveProperty('model');
     });
     await waitFor(() =>
-      expect(queryClient.getQueryData(queryKeys.resourceAvailability(8, '24h', ''))).toBeTruthy(),
+      expect(
+        queryClient.getQueryData(queryKeys.resourceAvailability(8, { range: '24h' })),
+      ).toBeTruthy(),
     );
   });
 

@@ -9,7 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import type { ResourceVersion } from '@/lib/api-types';
+import type { ResourceVersionMeta } from '@/lib/contracts/generated';
 import {
   useRestoreVersion,
   useVersionQueries,
@@ -33,7 +33,7 @@ export function ResourceVersionsDialog({
   const queries = useVersionQueries(resourceId, open, selection, Boolean(selection.restoreTarget));
   const restore = useRestoreVersion(
     resourceId,
-    queries.current.data?.resource.revision,
+    queries.current.data?.data.revision,
     selection.restoreTarget,
     selection.setRestoreTarget,
     onRestored,
@@ -74,7 +74,7 @@ function RestoreConfirm({
   target,
   restore,
 }: {
-  target: ResourceVersion | null;
+  target: ResourceVersionMeta | null;
   restore: ReturnType<typeof useRestoreVersion>;
 }) {
   return (

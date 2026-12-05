@@ -10,6 +10,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
+import { generateSecretKey } from '../src/platform/crypto.js';
 
 /*
  * P4 迁移回归：MCP 上游四种传输（stdio / http / sse / ws）回环 stub 测试。
@@ -179,38 +180,38 @@ async function api(pathname, options = {}) {
 }
 
 async function createResource(body) {
-  const result = await api('/api/mcp/servers', { method: 'POST', body });
+  const result = await api('/api/v1/mcp/servers', { method: 'POST', body });
   assert.equal(result.status, 201, result.text);
-  return result.body.server;
+  return result.body.data.server;
 }
 
 async function loadTools(id) {
-  const result = await api(`/api/mcp/servers/${id}/tools`);
+  const result = await api(`/api/v1/mcp/servers/${id}/tools`);
   assert.equal(result.status, 200, result.text);
-  return result.body;
+  return result.body.data;
 }
 
 async function enableAllTools(id) {
   const config = await loadTools(id);
   const tools = Object.fromEntries(config.tools.map((tool) => [tool.name, true]));
-  const saved = await api(`/api/mcp/servers/${id}/tools`, { method: 'PUT', body: { tools } });
+  const saved = await api(`/api/v1/mcp/servers/${id}/tools`, { method: 'PUT', body: { tools } });
   assert.equal(saved.status, 200, saved.text);
   return config;
 }
 
 async function createToken(id) {
-  const result = await api(`/api/mcp/servers/${id}/tokens`, {
+  const result = await api(`/api/v1/mcp/servers/${id}/tokens`, {
     method: 'POST',
     body: { name: `p4-${id}-${Date.now()}`, profile: 'full', rateLimit: 600 },
   });
   assert.equal(result.status, 201, result.text);
-  return result.body.token;
+  return result.body.data.plaintext;
 }
 
 async function checkResource(id) {
-  const result = await api(`/api/mcp/servers/${id}/check`, { method: 'POST' });
+  const result = await api(`/api/v1/mcp/servers/${id}/actions/check`, { method: 'POST' });
   assert.equal(result.status, 200, result.text);
-  return result.body.result;
+  return result.body.data.result;
 }
 
 async function prepareResource(id) {
@@ -800,9 +801,22 @@ test.before(async () => {
   await Promise.all([waitForPort(httpPort), waitForPort(ssePort), waitForPort(wsPort)]);
   customHttp = await startCustomHttpServer();
   customWs = await startCustomWsServer();
-  instance = await startSyntheticInstance({ preload: false });
-  await instance.login();
+  await startFreshInstance();
 });
+
+/** 3.0 空库不生成 secret.key；MCP 端点配置加密需要配对 key（见 schema-3.0 §9）。 */
+async function startFreshInstance() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-mcp-transports-'));
+  generateSecretKey(path.join(dir, 'secret.key'));
+  instance = await startSyntheticInstance({ preload: false, dataDir: dir });
+  await instance.login();
+}
+
+/** 管理写/动作路由按 IP 限流；每个用例换新进程，避免跨用例累计 429。 */
+async function renewInstance() {
+  if (instance) await instance.dispose();
+  await startFreshInstance();
+}
 
 test.after(async () => {
   await cleanup();
@@ -811,6 +825,7 @@ test.after(async () => {
 /* -------------------------------- http -------------------------------- */
 
 test('http 上游：fixture 真实 initialize/tools/list/tools/call 回环', async () => {
+  await renewInstance();
   const server = await createResource({
     name: 'P4 HTTP 基础',
     transport: 'http',
@@ -832,6 +847,7 @@ test('http 上游：fixture 真实 initialize/tools/list/tools/call 回环', asy
 });
 
 test('http 上游：Mcp-Session-Id 透传、保持，过期后重新 initialize', async () => {
+  await renewInstance();
   const server = await createResource({
     name: 'P4 HTTP 会话',
     transport: 'http',
@@ -861,6 +877,7 @@ test('http 上游：Mcp-Session-Id 透传、保持，过期后重新 initialize'
 });
 
 test('http 上游：404/500 分别映射为 protocol/unavailable', async () => {
+  await renewInstance();
   const missing = await createResource({
     name: 'P4 HTTP 404',
     transport: 'http',
@@ -886,6 +903,7 @@ test('http 上游：404/500 分别映射为 protocol/unavailable', async () => {
 });
 
 test('http 上游：响应体超过 4 MB 拒绝并映射为 upstream_response_too_large', async () => {
+  await renewInstance();
   const server = await createResource({
     name: 'P4 HTTP 4MB',
     transport: 'http',
@@ -901,6 +919,7 @@ test('http 上游：响应体超过 4 MB 拒绝并映射为 upstream_response_to
 });
 
 test('http 上游：tools/call 超时映射为 upstream_timeout', async () => {
+  await renewInstance();
   const server = await createResource({
     name: 'P4 HTTP 超时',
     transport: 'http',
@@ -921,6 +940,7 @@ test('http 上游：tools/call 超时映射为 upstream_timeout', async () => {
 /* --------------------------------- sse --------------------------------- */
 
 test('sse 上游：fixture 真实握手、工具列表与调用回环', async () => {
+  await renewInstance();
   const server = await createResource({
     name: 'P4 SSE 基础',
     transport: 'sse',
@@ -941,6 +961,7 @@ test('sse 上游：fixture 真实握手、工具列表与调用回环', async ()
 });
 
 test('sse 上游：单条事件超过 1 MB 拒绝并映射为 upstream_response_too_large', async () => {
+  await renewInstance();
   const server = await createResource({
     name: 'P4 SSE 1MB',
     transport: 'sse',
@@ -957,6 +978,7 @@ test('sse 上游：单条事件超过 1 MB 拒绝并映射为 upstream_response_
 });
 
 test('sse 上游：调用中断线最多重连 2 次后报 upstream_unavailable', async () => {
+  await renewInstance();
   const server = await createResource({
     name: 'P4 SSE 重连',
     transport: 'sse',
@@ -979,6 +1001,7 @@ test('sse 上游：调用中断线最多重连 2 次后报 upstream_unavailable'
 });
 
 test('sse 上游：endpoint 事件复检协议，非法目标不发起 POST', async () => {
+  await renewInstance();
   const server = await createResource({
     name: 'P4 SSE endpoint 复检',
     transport: 'sse',
@@ -998,6 +1021,7 @@ test('sse 上游：endpoint 事件复检协议，非法目标不发起 POST', as
 /* ---------------------------------- ws ---------------------------------- */
 
 test('ws 上游：fixture 真实握手、工具列表与调用回环', async () => {
+  await renewInstance();
   const server = await createResource({
     name: 'P4 WS 基础',
     transport: 'ws',
@@ -1017,6 +1041,7 @@ test('ws 上游：fixture 真实握手、工具列表与调用回环', async () 
 });
 
 test('ws 上游：调用结束发送 close 帧', async () => {
+  await renewInstance();
   const server = await createResource({
     name: 'P4 WS 关闭',
     transport: 'ws',
@@ -1033,6 +1058,7 @@ test('ws 上游：调用结束发送 close 帧', async () => {
 });
 
 test('ws 上游：断线/无法连接映射为 upstream_unavailable', async () => {
+  await renewInstance();
   const server = await createResource({
     name: 'P4 WS 断线',
     transport: 'ws',
@@ -1061,6 +1087,7 @@ test('ws 上游：断线/无法连接映射为 upstream_unavailable', async () =
 /* -------------------------------- stdio -------------------------------- */
 
 test('stdio 上游：fixture initialize/tools/list/tools/call 回环', async () => {
+  await renewInstance();
   const server = await createResource({
     name: 'P4 stdio 基础',
     transport: 'stdio',
@@ -1083,6 +1110,7 @@ test('stdio 上游：fixture initialize/tools/list/tools/call 回环', async () 
 });
 
 test('stdio 上游：env 白名单隔离宿主变量，cwd 限定数据目录', async () => {
+  await renewInstance();
   const envServer = await createResource({
     name: 'P4 stdio env',
     transport: 'stdio',
@@ -1113,7 +1141,7 @@ test('stdio 上游：env 白名单隔离宿主变量，cwd 限定数据目录', 
   const cwdToken = await prepareResource(cwdServer.id);
   const cwd = await callTool(cwdServer, cwdToken, 'cwd');
   assert.equal(cwd.json.result.content[0].text, fs.realpathSync(cwdDir));
-  const escape = await api('/api/mcp/servers', {
+  const escape = await api('/api/v1/mcp/servers', {
     method: 'POST',
     body: {
       name: 'P4 cwd 逃逸',
@@ -1124,13 +1152,17 @@ test('stdio 上游：env 白名单隔离宿主变量，cwd 限定数据目录', 
     },
   });
   assert.equal(escape.status, 400, escape.text);
-  assert.equal(
-    escape.body.error.errors.some((item) => item.includes('cwd')),
-    true,
+  assert.equal(escape.body.error.code, 'invalid_config');
+  assert.ok(
+    escape.body.error.fieldErrors.some(
+      (item) => item.path.endsWith('cwd') && item.message.includes('cwd'),
+    ),
+    escape.text,
   );
 });
 
 test('stdio 上游：上游 JSON-RPC error 映射为 protocol/upstream_error', async () => {
+  await renewInstance();
   const script = writeStdioScript('mcp-p4-error.mjs', STDIO_ERROR_SCRIPT);
   const initServer = await createResource({
     name: 'P4 stdio init 错误',
@@ -1158,11 +1190,12 @@ test('stdio 上游：上游 JSON-RPC error 映射为 protocol/upstream_error', a
   const failed = await callTool(callServer, token, 'fail');
   assert.equal(failed.response.status, 200, failed.text);
   assert.equal(failed.json.error.data.error_code, 'upstream_error');
-  assert.match(failed.json.error.data.error, /boom-fail/);
+  assert.equal(failed.json.error.data.error, '[host] token=[redacted]', '上游消息按主机/凭据脱敏');
   assert.equal(failed.text.includes('leak-secret'), false, '错误消息必须脱敏');
 });
 
 test('stdio 上游：调用超时映射为 upstream_timeout 且进程回收', async () => {
+  await renewInstance();
   const server = await createResource({
     name: 'P4 stdio 超时',
     transport: 'stdio',
@@ -1179,6 +1212,7 @@ test('stdio 上游：调用超时映射为 upstream_timeout 且进程回收', as
 });
 
 test('stdio 上游：忽略 SIGTERM 时升级 SIGKILL', async () => {
+  await renewInstance();
   const server = await createResource({
     name: 'P4 stdio 忽略 SIGTERM',
     transport: 'stdio',
@@ -1194,6 +1228,7 @@ test('stdio 上游：忽略 SIGTERM 时升级 SIGKILL', async () => {
 });
 
 test('stdio 上游：stdout 超过 1 MB 映射为 upstream_output_too_large', async () => {
+  await renewInstance();
   const server = await createResource({
     name: 'P4 stdio 巨量输出',
     transport: 'stdio',
@@ -1209,6 +1244,7 @@ test('stdio 上游：stdout 超过 1 MB 映射为 upstream_output_too_large', as
 });
 
 test('stdio 上游：同配置并发请求串行，最多 1 个在途会话', async () => {
+  await renewInstance();
   const logPath = path.join(scriptsDir, 'p4-lock.log');
   const script = writeStdioScript('mcp-p4-lock.mjs', STDIO_LOCK_SCRIPT);
   const config = {
@@ -1237,6 +1273,7 @@ test('stdio 上游：同配置并发请求串行，最多 1 个在途会话', as
 });
 
 test('stdio 上游：连续 3 次启动失败后进入 30s 冷却，冷却期不再 spawn', async () => {
+  await renewInstance();
   const logPath = path.join(scriptsDir, 'p4-crash.log');
   const script = writeStdioScript('mcp-p4-crash.mjs', STDIO_CRASH_SCRIPT);
   const server = await createResource({

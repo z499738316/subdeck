@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { generateSecretKey } from '../src/platform/crypto.js';
 
 /*
  * 修复「新建 AI 模型只能配置单个端点」的真实 HTTP 回归：
@@ -17,6 +18,8 @@ import test from 'node:test';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-endpoints-http-'));
+// 3.0 空库不生成 secret.key；AI 资源写 API Key 需要配对 key（见 schema-3.0 §9）。
+generateSecretKey(path.join(dataDir, 'secret.key'));
 let child = null;
 let base = '';
 let cookie = '';
@@ -40,7 +43,7 @@ async function waitForServer(timeoutMs = 30_000) {
       throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
     }
     try {
-      const response = await fetch(`${base}/api/auth/me`);
+      const response = await fetch(`${base}/api/v1/auth/me`);
       if (response.ok) return;
     } catch {
       /* 服务尚未就绪 */
@@ -50,13 +53,13 @@ async function waitForServer(timeoutMs = 30_000) {
   throw new Error(`临时服务未就绪：\n${serverLog}`);
 }
 
-async function api(pathname, { method = 'GET', body } = {}) {
-  const headers = {};
-  if (body !== undefined) headers['content-type'] = 'application/json';
-  if (cookie) headers.cookie = cookie;
+async function api(pathname, { method = 'GET', body, headers = {} } = {}) {
+  const requestHeaders = { ...headers };
+  if (body !== undefined) requestHeaders['content-type'] = 'application/json';
+  if (cookie) requestHeaders.cookie = cookie;
   const response = await fetch(`${base}${pathname}`, {
     method,
-    headers,
+    headers: requestHeaders,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
@@ -110,12 +113,15 @@ test.before(async () => {
   });
 
   await waitForServer();
-  const setup = await api('/api/auth/setup', {
+  const setup = await api('/api/v1/auth/setup', {
     method: 'POST',
     body: { username: 'endpointtest', password: 'endpoint-test-password-123' },
   });
   assert.equal(setup.response.status, 201, setup.text);
-  cookie = setup.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
+  cookie = setup.response.headers
+    .getSetCookie()
+    .map((item) => item.split(';')[0])
+    .join('; ');
   assert.ok(cookie);
 });
 
@@ -138,7 +144,7 @@ test('HTTP：创建含 2 个端点的对话模型并读取校验', async () => {
     { name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' },
     { name: 'Chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' },
   ];
-  const created = await api('/api/resources', {
+  const created = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: 'HTTP 多端点对话模型',
@@ -149,32 +155,37 @@ test('HTTP：创建含 2 个端点的对话模型并读取校验', async () => {
     },
   });
   assert.equal(created.response.status, 201, created.text);
-  const id = created.json.resource.id;
-  assert.deepEqual(created.json.resource.ai.endpoints, endpoints);
-  assert.equal(created.json.resource.ai.modelType, 'chat');
-  assert.equal(created.json.resource.ai.protocol, 'anthropic');
+  const id = created.json.data.resource.id;
+  assert.deepEqual(created.json.data.resource.ai.endpoints, endpoints);
+  assert.equal(created.json.data.resource.ai.modelType, 'chat');
+  assert.equal(created.json.data.resource.ai.protocol, 'anthropic');
 
-  const read = await api(`/api/resources/${id}`);
+  const read = await api(`/api/v1/resources/${id}`);
   assert.equal(read.response.status, 200, read.text);
-  assert.deepEqual(read.json.resource.ai.endpoints, endpoints, '读取应完整回显两个端点');
+  assert.deepEqual(read.json.data.ai.endpoints, endpoints, '读取应完整回显两个端点');
 
-  const list = await api('/api/resources');
-  const card = (list.json.items || []).find((item) => item.id === id);
+  const list = await api('/api/v1/resources');
+  const card = (list.json.data || []).find((item) => item.id === id);
   assert.ok(card, '资源列表应包含新建的多端点模型');
   assert.deepEqual(card.ai.endpoints, endpoints);
 
-  const removed = await api(`/api/resources/${id}`, { method: 'DELETE' });
-  assert.equal(removed.response.status, 200, removed.text);
-  const after = await api('/api/resources');
+  const etag = read.response.headers.get('etag');
+  assert.ok(etag, '资源详情必须返回 ETag');
+  const removed = await api(`/api/v1/resources/${id}`, {
+    method: 'DELETE',
+    headers: { 'if-match': etag },
+  });
+  assert.equal(removed.response.status, 204, removed.text);
+  const after = await api('/api/v1/resources');
   assert.equal(
-    (after.json.items || []).some((item) => item.id === id),
+    (after.json.data || []).some((item) => item.id === id),
     false,
-    '测试资源应清理干净'
+    '测试资源应清理干净',
   );
 });
 
 test('HTTP：非对话模型仍只允许 1 个端点', async () => {
-  const created = await api('/api/resources', {
+  const created = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: 'HTTP 多端点向量模型',
@@ -191,12 +202,13 @@ test('HTTP：非对话模型仍只允许 1 个端点', async () => {
       }),
     },
   });
-  assert.equal(created.response.status, 400, created.text);
-  assert.match(created.json.error.message, /只能有 1 条端点/);
+  assert.equal(created.response.status, 422, created.text);
+  assert.equal(created.json.error.code, 'validation_failed');
+  assert.match(created.json.error.fieldErrors[0].message, /只能有 1 条端点/);
 });
 
 test('HTTP：重复端点类型被拒绝', async () => {
-  const created = await api('/api/resources', {
+  const created = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: 'HTTP 重复端点模型',
@@ -211,15 +223,19 @@ test('HTTP：重复端点类型被拒绝', async () => {
       }),
     },
   });
-  assert.equal(created.response.status, 400, created.text);
-  assert.match(created.json.error.message, /重复/);
+  assert.equal(created.response.status, 422, created.text);
+  assert.equal(created.json.error.code, 'validation_failed');
+  assert.ok(
+    created.json.error.fieldErrors.some((item) => /重复/.test(item.message)),
+    created.text,
+  );
 });
 
 test('HTTP：单端点对话模型创建与读取不回归', async () => {
   const endpoints = [
     { name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' },
   ];
-  const created = await api('/api/resources', {
+  const created = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: 'HTTP 单端点对话模型',
@@ -230,11 +246,15 @@ test('HTTP：单端点对话模型创建与读取不回归', async () => {
     },
   });
   assert.equal(created.response.status, 201, created.text);
-  const id = created.json.resource.id;
-  const read = await api(`/api/resources/${id}`);
+  const id = created.json.data.resource.id;
+  const read = await api(`/api/v1/resources/${id}`);
   assert.equal(read.response.status, 200, read.text);
-  assert.deepEqual(read.json.resource.ai.endpoints, endpoints);
+  assert.deepEqual(read.json.data.ai.endpoints, endpoints);
 
-  const removed = await api(`/api/resources/${id}`, { method: 'DELETE' });
-  assert.equal(removed.response.status, 200, removed.text);
+  const etag = read.response.headers.get('etag');
+  const removed = await api(`/api/v1/resources/${id}`, {
+    method: 'DELETE',
+    headers: { 'if-match': etag },
+  });
+  assert.equal(removed.response.status, 204, removed.text);
 });

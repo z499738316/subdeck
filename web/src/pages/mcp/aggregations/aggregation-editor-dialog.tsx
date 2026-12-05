@@ -12,7 +12,7 @@ import { Input, Textarea } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { FormField } from '@/components/common/form-field';
-import type { McpAggregation } from '@/lib/api-types';
+import type { McpAggregation } from '@/components/mcp/types';
 import { ExpiryField } from '@/pages/aggregates/aggregate-expiry-field';
 import { AGG_DESCRIPTION_MAX, AGG_NAME_MAX, AGG_SLUG_MAX } from './aggregation-model';
 import { useAggregationEditor } from './use-aggregation-editor';

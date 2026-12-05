@@ -5,12 +5,12 @@
 import { useCallback, useState } from 'react';
 import type { useForm } from 'react-hook-form';
 import type { FieldPath } from 'react-hook-form';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
 import { ApiError, errorMessage } from '@/lib/errors';
 import { toast } from '@/lib/toast';
 import { buildUpdatePayload } from '../ai-model/form-write';
-import { localizeAiTerm, serverFieldIssues } from '../ai-model/editor-api-errors';
+import { localizeAiTerm, fieldIssuesOf } from '../ai-model/editor-api-errors';
 import { mapServerFieldPath } from '../ai-model/error-map';
 import type { AiModelFormValues } from '../ai-model/schema';
 import type { SaveResponse } from '../ai-model/use-editor-save';
@@ -43,7 +43,7 @@ interface SaveFailureInput {
 function applyFieldIssues(input: SaveFailureInput): string | null {
   const { error, form, options } = input;
   let firstModelPath: string | null = null;
-  for (const issue of serverFieldIssues(error)) {
+  for (const issue of fieldIssuesOf(error)) {
     const mapped = mapServerFieldPath(issue.field);
     if (!mapped) continue;
     form.setError(mapped as FieldPath<AiModelFormValues>, {
@@ -57,7 +57,10 @@ function applyFieldIssues(input: SaveFailureInput): string | null {
 }
 
 function handleSaveFailure(input: SaveFailureInput): void {
-  if (input.error instanceof ApiError && input.error.status === 409) {
+  if (
+    input.error instanceof ApiError &&
+    (input.error.status === 409 || input.error.status === 412)
+  ) {
     input.setSaveError(CONFLICT_MESSAGE);
     input.setConflict(true);
     toast.error('保存失败', '配置已被其他页面更新');
@@ -70,7 +73,7 @@ function handleSaveFailure(input: SaveFailureInput): void {
 }
 
 export function useClusterSave(
-  resource: ResourceDetail,
+  resource: ResourceView,
   form: ReturnType<typeof useForm<AiModelFormValues>>,
   options: SaveOptions,
 ): ClusterSaveState {
@@ -83,9 +86,11 @@ export function useClusterSave(
     setSaveError(null);
     setConflict(false);
     try {
+      // 请求体不含 revision；修订号只走第三参（If-Match）。
       const response = await api.updateResource(
         resource.id,
-        buildUpdatePayload(resource, form.getValues()),
+        buildUpdatePayload(form.getValues()),
+        resource.revision,
       );
       await options.onSaved(response);
     } catch (error) {

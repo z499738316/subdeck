@@ -11,16 +11,13 @@ import {
   Waypoints,
   type LucideIcon,
 } from 'lucide-react';
-import type { Aggregate, Resource } from '@/lib/api-types';
-import { api } from '@/lib/api';
-import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
+import type { Aggregate, Resource } from '@/pages/aggregates/aggregate-types';
 import { Badge } from '@/components/ui/badge';
 import { TypeBadge } from '@/components/common/type-badge';
 import { StatusChip } from '@/components/common/status-chip';
 import { IconPod, type IconPodKind } from '@/components/common/icon-pod';
 import { CardFacts, type CardFact } from '@/components/common/card-facts';
 import { ProtectedCopyButton } from '@/components/common/copy-button';
-import { useProtectedCopy } from '@/components/common/use-protected-copy';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import {
@@ -35,19 +32,18 @@ import { useListBackState, type ListBackState } from '@/app/use-list-back-state'
 import { formatBytes, formatRelative } from '@/lib/format';
 import {
   aggregateMeta,
-  aggregateUrl,
   bookSourceMemberCount,
   fileFormatBadge,
   fileFormatOf,
   FILE_FORMAT_LABELS,
   tvboxMemberStats,
-  withToken,
   type AggregateResourcesState,
 } from './aggregate-model';
 import { aggregateHasStoredToken } from './aggregate-token';
 import { ExpiryBadge } from './aggregate-expiry';
 import { effectiveEnabled, expiryBadgeView, expiryFact } from './aggregate-expiry-model';
 import { AiCardContent } from './ai-card-content';
+import { useAggregateLinkCopy } from './use-aggregate-link-copy';
 
 export interface AggregateCardProps {
   aggregate: Aggregate;
@@ -230,16 +226,7 @@ function aggregateStatus(aggregate: Aggregate, now: number): AggregateStatusView
 }
 
 function useCardCopy(aggregate: Aggregate) {
-  const key = aggregateSecretKey(aggregate.id);
-  return useProtectedCopy({
-    objectKey: key,
-    getToken: () => secretVault.get(key),
-    refresh: async () => {
-      await api.aggregate(aggregate.id);
-    },
-    buildUrl: (token) => withToken(aggregateUrl(aggregate.publicPath), token),
-    hasToken: aggregateHasStoredToken(aggregate),
-  });
+  return useAggregateLinkCopy(aggregate);
 }
 
 function profileEditorAction(aggregate: Aggregate, backState: ListBackState) {

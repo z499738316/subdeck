@@ -1,4 +1,4 @@
-import type { SettingsResponse } from '@/lib/api-types';
+import type { SettingsResponse } from '@/lib/contracts/generated';
 import { EnginePanel } from './engine-panel';
 import { FilingPanel } from './filing-panel';
 import { PublicBasePanel } from './public-base-panel';
@@ -11,8 +11,8 @@ export function ServiceSection({ data }: { data: SettingsResponse }) {
       <PublicBasePanel data={data} />
       <EnginePanel />
       <div className="grid gap-3 xl:grid-cols-2">
-        <RetentionPanel settings={data.settings} />
-        <FilingPanel settings={data.settings} />
+        <RetentionPanel settings={data.data.settings} />
+        <FilingPanel settings={data.data.settings} />
       </div>
       <ValidationPanel />
     </div>

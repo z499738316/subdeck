@@ -1,5 +1,5 @@
 import { Calendar } from 'lucide-react';
-import type { HostItem } from '@/lib/api-types';
+import type { HostItem } from '../monitor-types';
 import { HostProbeBar } from './host-probe-bar';
 import { HostTagChip } from './host-tag-chip';
 import {

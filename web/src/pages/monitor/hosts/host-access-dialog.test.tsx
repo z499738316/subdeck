@@ -76,12 +76,14 @@ function renderDialog(
   onRotate = vi.fn(),
   onAutoUpdateChange = vi.fn(),
 ) {
-  apiMocks.hostToken.mockResolvedValue({ token: FULL_TOKEN });
+  apiMocks.hostToken.mockResolvedValue({ data: { token: FULL_TOKEN } });
   apiMocks.hostInstallCommand.mockResolvedValue({
-    root: ROOT_COMMAND,
-    sudo: SUDO_COMMAND,
-    uninstall: UNINSTALL_COMMAND,
-    version: '0.1.0',
+    data: {
+      root: ROOT_COMMAND,
+      sudo: SUDO_COMMAND,
+      uninstall: UNINSTALL_COMMAND,
+      version: '0.1.0',
+    },
   });
   return render(
     <HostAccessDialog
@@ -155,7 +157,7 @@ it('HTTPS：生成短命令、展示有效期与 root/sudo 两版 POSIX sh 命�
   const writeText = vi.fn().mockResolvedValue(undefined);
   mockClipboard(writeText);
   setLocation(true);
-  apiMocks.createHostInstallLink.mockResolvedValue(makeLink());
+  apiMocks.createHostInstallLink.mockResolvedValue({ data: makeLink() });
   renderDialog();
   const dialog = screen.getByTestId('dialog-host-access');
   expect(dialog).toHaveTextContent('短命令 30 分钟内有效，仅能成功打开一次');
@@ -163,7 +165,7 @@ it('HTTPS：生成短命令、展示有效期与 root/sudo 两版 POSIX sh 命�
   expect(dialog).toHaveTextContent('勿在聊天或浏览器预览（打开即消耗）');
   expect(dialog).toHaveTextContent('执行报 404 或安装失败时再重新生成');
   await user.click(screen.getByTestId('host-short-action'));
-  expect(apiMocks.createHostInstallLink).toHaveBeenCalledWith(1, 'https://panel.example.com/deck');
+  expect(apiMocks.createHostInstallLink).toHaveBeenCalledWith(1, 'https://panel.example.com');
   const panel = await screen.findByTestId('host-short-panel');
   expect(panel).toHaveAttribute('data-state', 'ready');
   expect(screen.getByTestId('host-short-validity')).toHaveTextContent(
@@ -199,9 +201,11 @@ it('重新生成立即移除旧命令；接口失败显示可读错误', async (
   const user = userEvent.setup();
   setLocation(true);
   apiMocks.createHostInstallLink
-    .mockResolvedValueOnce(makeLink())
-    .mockRejectedValueOnce(new ApiError('rate', 429, null, 7))
-    .mockResolvedValueOnce(makeLink({ url: `https://panel.example.com/i/${'C'.repeat(32)}` }));
+    .mockResolvedValueOnce({ data: makeLink() })
+    .mockRejectedValueOnce(new ApiError({ message: 'rate', status: 429, retryAfterSeconds: 7 }))
+    .mockResolvedValueOnce({
+      data: makeLink({ url: `https://panel.example.com/i/${'C'.repeat(32)}` }),
+    });
   renderDialog();
   await user.click(screen.getByTestId('host-short-action'));
   await screen.findByTestId('host-short-panel');
@@ -217,9 +221,9 @@ it('重新生成立即移除旧命令；接口失败显示可读错误', async (
 it('短命令到期后显示过期态并移除命令', async () => {
   const user = userEvent.setup();
   setLocation(true);
-  apiMocks.createHostInstallLink.mockResolvedValue(
-    makeLink({ expiresAt: new Date(Date.now() - 1000).toISOString() }),
-  );
+  apiMocks.createHostInstallLink.mockResolvedValue({
+    data: makeLink({ expiresAt: new Date(Date.now() - 1000).toISOString() }),
+  });
   renderDialog();
   await user.click(screen.getByTestId('host-short-action'));
   expect(await screen.findByTestId('host-short-expired')).toHaveTextContent(
@@ -239,7 +243,7 @@ it('下载安装脚本：显示服务端文件名并触发保存', async () => {
   await user.click(screen.getByTestId('host-script-action'));
   expect(apiMocks.downloadHostInstallScript).toHaveBeenCalledWith(
     1,
-    'https://panel.example.com/deck',
+    'https://panel.example.com',
     expect.any(AbortSignal),
   );
   expect(await screen.findByTestId('host-script-status')).toHaveTextContent(
@@ -251,7 +255,9 @@ it('下载安装脚本：显示服务端文件名并触发保存', async () => {
 it('下载离线包：429 显示等待秒数，按钮恢复', async () => {
   const user = userEvent.setup();
   setLocation(true);
-  apiMocks.downloadHostOfflinePackage.mockRejectedValue(new ApiError('rate', 429, null, 5));
+  apiMocks.downloadHostOfflinePackage.mockRejectedValue(
+    new ApiError({ message: 'rate', status: 429, retryAfterSeconds: 5 }),
+  );
   renderDialog();
   await user.click(screen.getByTestId('host-bundle-action'));
   expect(await screen.findByTestId('host-bundle-error')).toHaveTextContent(
@@ -356,7 +362,7 @@ it('token 行轮换按钮调用现有轮换入口', async () => {
 it('tokenHint 变化后清空已展示的旧 token 与短命令', async () => {
   const user = userEvent.setup();
   setLocation(true);
-  apiMocks.createHostInstallLink.mockResolvedValue(makeLink());
+  apiMocks.createHostInstallLink.mockResolvedValue({ data: makeLink() });
   const host = makeHost();
   const view = render(
     <HostAccessDialog
@@ -559,7 +565,7 @@ describe('自动升级开关 开启', () => {
   it('off→on：只打开确认框不发请求；取消初始焦点且无请求；确认仅 1 次 PUT', async () => {
     setLocation(true);
     const user = userEvent.setup();
-    apiMocks.updateHost.mockResolvedValue({ host: makeHost({ autoUpdate: true }) });
+    apiMocks.updateHost.mockResolvedValue({ data: makeHost({ autoUpdate: true }) });
     const onChange = vi.fn();
     renderDialog('', makeHost({ agentVersion: '2.9.0' }), vi.fn(), onChange);
     const toggle = screen.getByTestId('host-auto-update-switch');
@@ -610,7 +616,7 @@ describe('自动升级开关 开启失败', () => {
   it('开启失败：确认框保留 alert、开关不乐观翻转、toast 提示', async () => {
     setLocation(true);
     const user = userEvent.setup();
-    apiMocks.updateHost.mockRejectedValue(new ApiError('保存失败', 500));
+    apiMocks.updateHost.mockRejectedValue(new ApiError({ message: '保存失败', status: 500 }));
     renderDialog('', makeHost({ agentVersion: '2.9.0' }));
     const toggle = screen.getByTestId('host-auto-update-switch');
     await user.click(toggle);
@@ -630,7 +636,7 @@ describe('自动升级开关 关闭', () => {
   it('on→off：不弹确认立即提交；更新中开关禁用并显示更新中，成功后 toast', async () => {
     setLocation(true);
     const user = userEvent.setup();
-    let resolveUpdate: (value: { host: ReturnType<typeof makeHost> }) => void = () => undefined;
+    let resolveUpdate: (value: { data: ReturnType<typeof makeHost> }) => void = () => undefined;
     apiMocks.updateHost.mockReturnValue(
       new Promise((resolve) => {
         resolveUpdate = resolve;
@@ -649,7 +655,7 @@ describe('自动升级开关 关闭', () => {
     expect(screen.getByTestId('host-auto-update-pending')).toHaveTextContent('更新中…');
     expect(screen.getByTestId('host-auto-update-pending')).toHaveAttribute('role', 'status');
     await act(async () => {
-      resolveUpdate({ host: { ...host, autoUpdate: false } });
+      resolveUpdate({ data: { ...host, autoUpdate: false } });
     });
     await waitFor(() => expect(toggle).toBeEnabled());
     expect(screen.queryByTestId('host-auto-update-pending')).not.toBeInTheDocument();
@@ -662,7 +668,7 @@ describe('自动升级开关 关闭失败与旧采集器', () => {
   it('关闭失败：开关按服务端值仍开、行内 alert 与 toast', async () => {
     setLocation(true);
     const user = userEvent.setup();
-    apiMocks.updateHost.mockRejectedValue(new ApiError('保存失败', 500));
+    apiMocks.updateHost.mockRejectedValue(new ApiError({ message: '保存失败', status: 500 }));
     renderDialog('', makeHost({ agentVersion: '2.9.0', autoUpdate: true }));
     const toggle = screen.getByTestId('host-auto-update-switch');
     await user.click(toggle);

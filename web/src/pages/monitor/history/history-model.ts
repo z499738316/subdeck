@@ -1,4 +1,4 @@
-import type { MetricsPoint, MetricsRange, MetricsSeries } from '@/lib/api-types';
+import type { MetricsPoint, MetricsRange, MetricsSeries } from '../monitor-types';
 
 /** 历史图共用：范围文案、本地时间标签、按指标取值、有限点校验与延迟提示。 */
 export interface HistorySeriesSpec {
@@ -55,7 +55,7 @@ export function formatPointTime(ts: number, range: MetricsRange): string {
   return `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${time}`;
 }
 
-export function isFinitePoint(point: MetricsPoint): point is MetricsPoint {
+export function isFinitePoint(point: number[]): point is MetricsPoint {
   return (
     Array.isArray(point) &&
     Number.isSafeInteger(point[0]) &&

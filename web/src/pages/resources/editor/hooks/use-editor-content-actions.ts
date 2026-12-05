@@ -1,5 +1,5 @@
 import * as React from 'react';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { toast } from '@/lib/toast';
 import { formatJsonContent, supportsJsonFormat, validateContent } from '../editor-stats';
 import { downloadText, filenameForResource } from '../editor-utils';
@@ -11,7 +11,7 @@ export function useEditorContentActions({
   content,
   setContent,
 }: {
-  resource: ResourceDetail;
+  resource: ResourceView;
   content: string;
   setContent: (value: string) => void;
 }) {

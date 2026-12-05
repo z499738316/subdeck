@@ -22,7 +22,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Switch } from '@/components/ui/switch';
-import type { ResourceAi } from '@/lib/api-types';
+import type { ResourceAi } from '@/lib/contracts/generated';
 import { formTypeSummary } from './ai-model/form-models';
 import { BasicTab } from './ai-cluster/basic-tab';
 import { MappingTab } from './ai-cluster/mapping-tab';

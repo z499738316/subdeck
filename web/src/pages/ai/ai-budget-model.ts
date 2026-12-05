@@ -1,4 +1,4 @@
-import type { JsonObject } from '@/lib/api-types';
+import type { JsonObject } from '@/lib/types';
 
 const STEP_ERROR_LABELS: Record<string, string> = {
   timeout: '超时',

@@ -2,7 +2,16 @@
  * 模型级预算（P1a 1a）：只保存/回读/版本，不执行。
  * 字段与既有 AiBudget 一致；空字符串 = 未设置；表单用字符串，payload 用数字/null。
  */
-import type { AiBudget } from './api-types/resources';
+/** 行预算（只保存/回读/版本，不执行）；字段与后端 normalizeAiBudget 一致。 */
+export interface AiBudget {
+  enabled: boolean;
+  dailyTokens: number | null;
+  monthlyTokens: number | null;
+  dailyCost: number | null;
+  monthlyCost: number | null;
+  softPercent: number;
+  hardAction: 'reject' | 'warn';
+}
 
 export const BUDGET_TOKEN_MAX = 1_000_000_000_000;
 export const BUDGET_COST_MAX = 1_000_000_000;

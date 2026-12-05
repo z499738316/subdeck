@@ -1,9 +1,9 @@
-import type { Resource } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
 import { RESOURCE_FILTERS, type FilterCounts } from '@/lib/resource-type-filters';
 import { countResources } from './resource-filters';
 
 export interface FilterCountInput {
-  resources: readonly Resource[];
+  resources: readonly ResourceSummary[];
   resourceFailed: boolean;
   /** null 表示订阅计数尚未加载或读取失败。 */
   subscriptionTotal: number | null;

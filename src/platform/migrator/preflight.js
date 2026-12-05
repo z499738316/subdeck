@@ -170,10 +170,10 @@ function migratedSourceSha(targetDir) {
  * dataDir 先做字面 + realpath 策略检查（拒绝符号链接/根/`/data`/仓库 data）。
  * 返回 { targetDir, created, alreadyMigrated, previousSourceSha256 }。
  */
-export function preflightTarget({ dataDir, sourceSha256 }) {
+export function preflightTarget({ dataDir, sourceSha256, allowDataRoot = false }) {
   let resolved;
   try {
-    resolved = assertAllowedDataDirPath(dataDir, { label: 'dataDir' });
+    resolved = assertAllowedDataDirPath(dataDir, { label: 'dataDir', allowDataRoot });
   } catch (err) {
     if (err instanceof PlatformError) {
       throw new PlatformError('MIGRATOR_TARGET_INVALID', err.message);

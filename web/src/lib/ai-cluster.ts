@@ -6,7 +6,7 @@
  * 语义（P1a）：row.model = 上游模型名，row.mappings = 对外名（客户端请求名）。
  * 列表/搜索/预览以对外名为客户端可见名，同时覆盖上游名。
  */
-import type { Resource, ResourceAi } from './api-types/resources';
+import type { ResourceAi, ResourceSummary } from './contracts/generated';
 import { endpointTypeShort } from './ai-endpoints';
 import {
   AI_BILLING_UNIT_LABELS,
@@ -150,7 +150,7 @@ export function clusterTypeCounts(ai: ResourceAi | null | undefined): AiTypeCoun
 
 /** 类型分布摘要（保持首次出现顺序；>3 折叠为“多类型（N）”）。 */
 export function clusterTypeSummary(ai: ResourceAi | null | undefined): string {
-  return typeSummaryOf({ ai } as Resource, 'label');
+  return typeSummaryOf({ ai } as ResourceSummary, 'label');
 }
 
 export interface ClusterModelPreview {
@@ -249,7 +249,10 @@ export const CLUSTER_KEY_STATUS_LABELS: Record<ClusterKeyStatus, string> = {
 };
 
 /** 集群搜索文本：集群名/slug/描述/baseUrl/上游模型名/全部对外名（小写）。 */
-export function clusterSearchText(ai: ResourceAi | null | undefined, resource?: Resource): string {
+export function clusterSearchText(
+  ai: ResourceAi | null | undefined,
+  resource?: ResourceSummary,
+): string {
   const parts = [
     resource?.name ?? '',
     resource?.slug ?? '',
@@ -263,7 +266,10 @@ export function clusterSearchText(ai: ResourceAi | null | undefined, resource?: 
   return parts.filter(Boolean).join('\n').toLowerCase();
 }
 
-export function clusterMatchesQuery(resource: Resource | null | undefined, query: string): boolean {
+export function clusterMatchesQuery(
+  resource: ResourceSummary | null | undefined,
+  query: string,
+): boolean {
   const keyword = query.trim().toLowerCase();
   if (!keyword) return true;
   return clusterSearchText(resource?.ai, resource ?? undefined).includes(keyword);
@@ -297,7 +303,7 @@ export function clusterMatchedModels(ai: ResourceAi | null | undefined, query: s
 /** 类型分布是否包含指定类型（含停用行）。 */
 export function clusterHasType(ai: ResourceAi | null | undefined, type: string): boolean {
   if (!type || type === 'all') return true;
-  return modelTypesOf({ ai } as Resource).includes(type);
+  return modelTypesOf({ ai } as ResourceSummary).includes(type);
 }
 
 export interface ClusterModelStats {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { MonitorItem, MonitorMutationInput, MonitorType } from '@/lib/api-types';
+import type { MonitorItem, MonitorMutationInput, MonitorType } from '../monitor-types';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,

@@ -11,12 +11,14 @@ describe('关于面板', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     apiMocks.me.mockResolvedValue({
-      authenticated: true,
-      initialized: true,
-      version: '1.32.1',
-      username: 'admin',
-      icpNumber: '',
-      policeNumber: '',
+      data: {
+        authenticated: true,
+        initialized: true,
+        version: '1.32.1',
+        username: 'admin',
+        icpNumber: '',
+        policeNumber: '',
+      },
     });
   });
 

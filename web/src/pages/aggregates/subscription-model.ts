@@ -1,4 +1,5 @@
-import type { JsonObject } from '@/lib/api-types';
+import type { SubscriptionSummary as SubscriptionView } from '@/lib/contracts/generated';
+import type { JsonObject } from '@/pages/aggregates/aggregate-types';
 import {
   asRecord,
   asStringArray,
@@ -7,22 +8,8 @@ import {
   toText,
 } from './aggregate-model';
 
-export interface SubscriptionSummary {
-  name: string;
-  displayName: string;
-  remark: string;
-  source: 'remote' | 'local';
-  host: string;
-  tag: string[];
-  noCache: boolean;
-  noFlow: boolean;
-  mergeSources: string;
-  processCount: number;
-  enabled: boolean;
-  hasAccessToken: boolean;
-  accessTokenMask?: string;
-  link?: JsonObject | null;
-}
+/** 3.0 订阅身份是不变 `id`（sub_…）；`name` 是 Sub-Store 名称，只展示不可改。 */
+export type SubscriptionSummary = SubscriptionView;
 
 export interface SubscriptionDetail extends SubscriptionSummary {
   url?: string;
@@ -51,23 +38,31 @@ export interface SubscriptionFormState {
   tokenValue: string;
 }
 
-export function asSubscriptionSummary(value: JsonObject): SubscriptionSummary {
-  const link = value.link && typeof value.link === 'object' ? (value.link as JsonObject) : null;
+export function asSubscriptionSummary(value: unknown): SubscriptionSummary {
+  const raw = asRecord(value);
+  const link = asRecord(raw.link);
   return {
-    name: toText(value.name),
-    displayName: toText(value.displayName),
-    remark: toText(value.remark),
-    source: value.source === 'local' ? 'local' : 'remote',
-    host: toText(value.host),
-    tag: asStringArray(value.tag),
-    noCache: value.noCache === true,
-    noFlow: value.noFlow === true,
-    mergeSources: toText(value.mergeSources),
-    processCount: Number(value.processCount) || 0,
-    enabled: value.enabled !== false,
-    hasAccessToken: Boolean(value.hasAccessToken),
-    accessTokenMask: toText(value.accessTokenMask),
-    link,
+    id: toText(raw.id) || toText(raw.subscriptionId),
+    name: toText(raw.name),
+    displayName: toText(raw.displayName),
+    remark: toText(raw.remark),
+    source: raw.source === 'local' ? 'local' : 'remote',
+    host: toText(raw.host),
+    tag: asStringArray(raw.tag),
+    noCache: raw.noCache === true,
+    noFlow: raw.noFlow === true,
+    mergeSources: toText(raw.mergeSources),
+    processCount: Number(raw.processCount) || 0,
+    enabled: raw.enabled !== false,
+    hasAccessToken: Boolean(raw.hasAccessToken),
+    link: Object.keys(link).length
+      ? {
+          id: Number(link.id) || 0,
+          slug: toText(link.slug),
+          name: toText(link.name),
+          publicPath: toText(link.publicPath),
+        }
+      : null,
   };
 }
 
@@ -226,7 +221,10 @@ export function validateSubscriptionForm(
   ];
 }
 
-export function buildSubscriptionPayload(form: SubscriptionFormState): JsonObject {
+export function buildSubscriptionPayload(
+  form: SubscriptionFormState,
+  options: { includeName?: boolean } = {},
+): JsonObject {
   const tags = form.tags
     .split(/[,，\n]/)
     .map((tag) => tag.trim())
@@ -234,7 +232,6 @@ export function buildSubscriptionPayload(form: SubscriptionFormState): JsonObjec
     .slice(0, 100);
   const process = form.process.trim() ? (JSON.parse(form.process) as unknown[]) : [];
   const payload: JsonObject = {
-    name: form.name.trim(),
     displayName: form.displayName.trim(),
     remark: form.remark.trim(),
     source: form.source,
@@ -252,6 +249,7 @@ export function buildSubscriptionPayload(form: SubscriptionFormState): JsonObjec
     payload.accessToken = form.tokenValue.trim();
   }
   if (form.tokenKind === 'clear' || !form.tokenEnabled) payload.clearAccessToken = true;
+  if (options.includeName !== false) payload.name = form.name.trim();
   return payload;
 }
 
@@ -268,15 +266,13 @@ export function checkTone(status: string): 'ok' | 'error' | 'warn' | 'idle' {
 }
 
 export function subscriptionEngineError(
-  overview?: {
-    configured: boolean;
-    reachable: boolean;
-    error: string;
-  } | null,
+  overview?: { data: { configured: boolean; reachable: boolean; error: string } } | null,
 ): string {
   if (!overview) return '';
-  if (!overview.configured) return '订阅引擎尚未配置，请先在设置中检查服务。';
-  if (!overview.reachable) return overview.error || '订阅引擎不可达，订阅管理暂不可用。';
+  if (!overview.data.configured) return '订阅引擎尚未配置，请先在设置中检查服务。';
+  if (!overview.data.reachable) {
+    return overview.data.error || '订阅引擎不可达，订阅管理暂不可用。';
+  }
   return '';
 }
 

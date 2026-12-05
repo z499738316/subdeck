@@ -4,7 +4,9 @@
  * 读取接口只暴露 hasAccessToken。所有 SQL 参数化。
  */
 import { HttpError } from '../../../infra/errors.js';
+import { moduleLogger, errText } from '../../../infra/logger.js';
 import { allocateSlug } from '../../../shared/slug.js';
+import { subscriptionIdForName } from '../subscription-id.js';
 
 function nowIso(clock) {
   return new Date(Number(clock())).toISOString();
@@ -33,7 +35,13 @@ function linkFromRow(row, token) {
 
 function subscriptionNamesOf(row) {
   const config = parseConfig(row.config);
-  return Array.isArray(config.subscriptions) ? config.subscriptions.map(String) : [];
+  if (!Array.isArray(config.subscriptions)) return [];
+  // 2.x 兼容：成员既可能是字符串，也可能是 {name,interval} 对象。
+  return config.subscriptions
+    .map((item) =>
+      String(item && typeof item === 'object' ? (item.name ?? '') : (item ?? '')).trim(),
+    )
+    .filter(Boolean);
 }
 
 function listStates({ db }) {
@@ -181,15 +189,45 @@ function clearReferencedContentCaches({ db }, name) {
     .filter((row) => subscriptionNamesOf(row).includes(String(name)))
     .map((row) => Number(row.id));
   if (!ids.length) return 0;
-  const placeholders = ids.map(() => '?').join(',');
-  const result = db
-    .prepare(`DELETE FROM subscription_content_cache WHERE aggregate_id IN (${placeholders})`)
-    .run(...ids);
-  return Number(result.changes) > 0 ? ids.length : 0;
+  // 逐个清空：单个失败只减少计数，不让整个删除请求 500（旧 best-effort 语义）。
+  let cleared = 0;
+  for (const aggregateId of ids) {
+    try {
+      db.prepare('DELETE FROM subscription_content_cache WHERE aggregate_id = ?').run(
+        Number(aggregateId),
+      );
+      cleared += 1;
+    } catch (err) {
+      // 单聚合失败不回滚订阅删除；只记录聚合 id 与错误摘要，不写快照/签名。
+      moduleLogger('subscriptions').warn('清空引用聚合内容快照失败', {
+        aggregateId: Number(aggregateId),
+        error: errText(err),
+      });
+    }
+  }
+  return cleared;
 }
 
 function deleteCheckData({ db }, name) {
   db.prepare('DELETE FROM subscription_checks WHERE subscription_name = ?').run(String(name));
+}
+
+/** 引擎不可达时按本地引用反查名称：状态/令牌/聚合成员中出现且 ID 匹配即可。 */
+function findNameById({ db }, id) {
+  const names = new Set();
+  for (const row of db.prepare('SELECT name FROM subscription_states').all()) {
+    if (row?.name) names.add(String(row.name));
+  }
+  for (const row of db.prepare('SELECT name FROM subscription_access_tokens').all()) {
+    if (row?.name) names.add(String(row.name));
+  }
+  for (const row of db.prepare('SELECT config FROM aggregates').all()) {
+    for (const name of subscriptionNamesOf(row)) names.add(name);
+  }
+  for (const name of names) {
+    if (subscriptionIdForName(name) === String(id)) return name;
+  }
+  return null;
 }
 
 export function createSubscriptionRepository({ db, crypto, clock = Date.now }) {
@@ -210,5 +248,6 @@ export function createSubscriptionRepository({ db, crypto, clock = Date.now }) {
     deleteHiddenLinks: (name) => deleteHiddenLinks(ctx, name),
     clearReferencedContentCaches: (name) => clearReferencedContentCaches(ctx, name),
     deleteCheckData: (name) => deleteCheckData(ctx, name),
+    findNameById: (id) => findNameById(ctx, id),
   };
 }

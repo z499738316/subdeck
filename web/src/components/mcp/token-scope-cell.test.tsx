@@ -3,7 +3,7 @@ import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/utils';
 import { TokenScopeCell } from '@/components/mcp/token-scope-cell';
-import type { McpToken } from '@/lib/api-types';
+import type { McpToken } from '@/components/mcp/types';
 
 function token(partial: Partial<McpToken>): McpToken {
   return {

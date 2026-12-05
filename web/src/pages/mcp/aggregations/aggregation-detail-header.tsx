@@ -12,7 +12,7 @@ import { StatusChip } from '@/components/common/status-chip';
 import { IconPod } from '@/components/common/icon-pod';
 import { formatNumber } from '@/lib/format';
 import { warningText } from '@/lib/warning-text';
-import type { McpAggregation } from '@/lib/api-types';
+import type { McpAggregation } from '@/components/mcp/types';
 import {
   aggregationError,
   aggregationLink,

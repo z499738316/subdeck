@@ -85,8 +85,8 @@ function DetailHistory({ history }: { history?: BookSourceHistoryEntry[] }) {
               <td className="px-2 py-1.5 text-text-soft">{formatDateTime(entry.checkedAt)}</td>
               <td className="px-2 py-1.5">
                 <StatusLamp
-                  status={statusTone(entry.status)}
-                  label={entry.statusLabel || entry.status}
+                  status={statusTone(entry.status ?? '')}
+                  label={entry.statusLabel || entry.status || '未知'}
                 />
               </td>
               <td className="max-w-[200px] truncate px-2 py-1.5 text-muted">

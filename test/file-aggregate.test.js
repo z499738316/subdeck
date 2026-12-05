@@ -7,7 +7,6 @@ import { startSyntheticInstance } from './helpers/p2cd-instance.js';
 import { SLUG_PREFIXES } from '../src/shared/slug.js';
 
 let instance = null;
-const cleanup = [];
 
 function aggPath(aggregate) {
   return aggregate.publicPath;
@@ -18,21 +17,19 @@ async function publicGet(pathname, { method = 'GET', headers = {} } = {}) {
 }
 
 async function createResource(body) {
-  const result = await instance.request('/api/resources', { method: 'POST', body });
+  const result = await instance.request('/api/v1/resources', { method: 'POST', body });
   assert.equal(result.status, 201, result.text);
-  cleanup.push(`/api/resources/${result.body.resource.id}`);
-  return result.body.resource;
+  return result.body.data.resource;
 }
 
 async function createAggregate(body) {
-  const result = await instance.request('/api/aggregates', { method: 'POST', body });
+  const result = await instance.request('/api/v1/aggregates', { method: 'POST', body });
   assert.equal(result.status, 201, result.text);
-  cleanup.push(`/api/aggregates/${result.body.aggregate.id}`);
-  return result.body.aggregate;
+  return result.body.data.aggregate;
 }
 
 function expectRejected(result, pattern, label) {
-  assert.equal(result.status, 400, `${label}: ${result.text}`);
+  assert.equal(result.status, 422, `${label}: ${result.text}`);
   assert.match(JSON.stringify(result.body), pattern, label);
 }
 
@@ -108,7 +105,7 @@ test('创建 OPML 单资源：公开路径、slug、默认启停与统计', asyn
   assert.equal(aggregate.stats.enabledResources, 1);
   assert.equal(aggregate.stats.feeds, 2);
   assert.equal(Object.hasOwn(aggregate.stats, 'bytes'), false);
-  assert.equal(aggregate.accessToken, '');
+  assert.equal(aggregate.hasAccessToken, false);
 });
 
 test('创建 OPML 多资源：保持选择顺序，feeds 按 xmlUrl 去重计数', async () => {
@@ -153,15 +150,15 @@ test('创建 raw 单/多资源：公开路径与字节统计', async () => {
 });
 
 async function postInvalidFileAggregate(config) {
-  return instance.request('/api/aggregates', {
+  return instance.request('/api/v1/aggregates', {
     method: 'POST',
     body: { name: '文件聚合 非法', kind: 'file', config },
   });
 }
 
 test('拒绝空选择、重复 id、错 kind、混选与非法格式，且不写库', async () => {
-  const before = await instance.request('/api/aggregates?kind=file');
-  const countBefore = before.body.items.length;
+  const before = await instance.request('/api/v1/aggregates?kind=file');
+  const countBefore = before.body.data.length;
   const a = fixtures.opmlA.id;
   const raw = fixtures.rawA.id;
   const cases = [
@@ -181,8 +178,8 @@ test('拒绝空选择、重复 id、错 kind、混选与非法格式，且不写
   for (const [config, pattern, label] of cases) {
     expectRejected(await postInvalidFileAggregate(config), pattern, label);
   }
-  const after = await instance.request('/api/aggregates?kind=file');
-  assert.equal(after.body.items.length, countBefore, '非法输入不得写库');
+  const after = await instance.request('/api/v1/aggregates?kind=file');
+  assert.equal(after.body.data.length, countBefore, '非法输入不得写库');
 });
 
 test('格式创建后不可更改：编辑改 format 返回 400 且原配置不变', async () => {
@@ -191,25 +188,27 @@ test('格式创建后不可更改：编辑改 format 返回 400 且原配置不�
     kind: 'file',
     config: { format: 'opml', resourceIds: [fixtures.opmlA.id] },
   });
-  const changed = await instance.request(`/api/aggregates/${aggregate.id}`, {
+  const current = await instance.request(`/api/v1/aggregates/${aggregate.id}`);
+  const changed = await instance.request(`/api/v1/aggregates/${aggregate.id}`, {
     method: 'PUT',
+    headers: { 'if-match': current.headers.etag },
     body: {
-      revision: aggregate.revision,
+      name: aggregate.name,
       config: { format: 'raw', resourceIds: [fixtures.rawA.id] },
     },
   });
   expectRejected(changed, /文件格式创建后不可更改/, '编辑改格式');
-  const readBack = await instance.request(`/api/aggregates/${aggregate.id}`);
+  const readBack = await instance.request(`/api/v1/aggregates/${aggregate.id}`);
   assert.equal(readBack.status, 200);
-  assert.deepEqual(readBack.body.aggregate.config, {
+  assert.deepEqual(readBack.body.data.config, {
     format: 'opml',
     resourceIds: [fixtures.opmlA.id],
   });
-  assert.equal(readBack.body.aggregate.revision, aggregate.revision);
+  assert.equal(readBack.body.data.revision, aggregate.revision);
 });
 
 test('访问密钥：5 位拒绝、6 位通过且公开路径受保护', async () => {
-  const short = await instance.request('/api/aggregates', {
+  const short = await instance.request('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: '文件聚合 短密钥',
@@ -218,7 +217,7 @@ test('访问密钥：5 位拒绝、6 位通过且公开路径受保护', async (
       accessToken: '12345',
     },
   });
-  expectRejected(short, /访问密钥至少需要 6 个字符/, '5 位密钥');
+  expectRejected(short, /body\.accessToken|格式不正确/, '5 位密钥');
 
   const aggregate = await createAggregate({
     name: '文件聚合 受保护',
@@ -226,7 +225,7 @@ test('访问密钥：5 位拒绝、6 位通过且公开路径受保护', async (
     config: { format: 'raw', resourceIds: [fixtures.rawA.id] },
     accessToken: 'abc123',
   });
-  assert.equal(aggregate.accessToken, 'abc123');
+  assert.equal(aggregate.hasAccessToken, true);
 
   const denied = await publicGet(aggregate.publicPath);
   assert.equal(denied.status, 404);
@@ -244,7 +243,7 @@ test('访问密钥：5 位拒绝、6 位通过且公开路径受保护', async (
     config: { format: 'raw', resourceIds: [fixtures.rawA.id] },
     accessToken: skCustom,
   });
-  assert.equal(custom.accessToken, skCustom);
+  assert.equal(custom.hasAccessToken, true);
   assert.equal((await publicGet(`${custom.publicPath}?token=wrong`)).status, 404);
   assert.equal(
     (await publicGet(`${custom.publicPath}?token=${encodeURIComponent(skCustom)}`)).status,
@@ -253,9 +252,9 @@ test('访问密钥：5 位拒绝、6 位通过且公开路径受保护', async (
 });
 
 test('列表包含文件聚合：?kind=file 只返回文件类型，路径/统计/启停字段完整', async () => {
-  const list = await instance.request('/api/aggregates?kind=file');
+  const list = await instance.request('/api/v1/aggregates?kind=file');
   assert.equal(list.status, 200, list.text);
-  const fileItems = list.body.items;
+  const fileItems = list.body.data;
   assert.ok(fileItems.length >= 5, `file 聚合数量 ${fileItems.length}`);
   for (const item of fileItems) {
     assert.equal(item.kind, 'file');
@@ -265,13 +264,13 @@ test('列表包含文件聚合：?kind=file 只返回文件类型，路径/统�
     assert.equal(typeof item.stats.resources, 'number');
     assert.ok(Object.hasOwn(item.stats, 'feeds') || Object.hasOwn(item.stats, 'bytes'));
   }
-  const plain = await instance.request('/api/aggregates');
+  const plain = await instance.request('/api/v1/aggregates');
   assert.ok(
-    plain.body.items.some((item) => item.kind !== 'file'),
+    plain.body.data.some((item) => item.kind !== 'file'),
     '未带 kind 的列表仍包含其他聚合类型',
   );
   assert.deepEqual(
-    plain.body.items.filter((item) => item.kind === 'file').map((item) => item.id),
+    plain.body.data.filter((item) => item.kind === 'file').map((item) => item.id),
     fileItems.map((item) => item.id),
     '?kind=file 是未带筛选列表的子集',
   );
@@ -283,9 +282,11 @@ test('停用聚合：公开路径 404（no-store，无 ETag/重定向），启�
     kind: 'file',
     config: { format: 'raw', resourceIds: [fixtures.rawA.id] },
   });
-  const disabled = await instance.request(`/api/aggregates/${aggregate.id}/enabled`, {
-    method: 'PATCH',
-    body: { enabled: false, revision: aggregate.revision },
+  const detail = await instance.request(`/api/v1/aggregates/${aggregate.id}`);
+  const disabled = await instance.request(`/api/v1/aggregates/${aggregate.id}/enabled`, {
+    method: 'PUT',
+    headers: { 'if-match': detail.headers.etag },
+    body: { enabled: false },
   });
   assert.equal(disabled.status, 200, disabled.text);
   const denied = await publicGet(aggregate.publicPath);
@@ -295,9 +296,10 @@ test('停用聚合：公开路径 404（no-store，无 ETag/重定向），启�
   assert.equal(denied.headers.etag, undefined);
   assert.equal(denied.headers.location, undefined);
 
-  const enabled = await instance.request(`/api/aggregates/${aggregate.id}/enabled`, {
-    method: 'PATCH',
-    body: { enabled: true, revision: disabled.body.aggregate.revision },
+  const enabled = await instance.request(`/api/v1/aggregates/${aggregate.id}/enabled`, {
+    method: 'PUT',
+    headers: { 'if-match': disabled.headers.etag },
+    body: { enabled: true },
   });
   assert.equal(enabled.status, 200, enabled.text);
   const allowed = await publicGet(aggregate.publicPath);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { JsonObject } from '@/lib/api-types';
+import type { JsonObject } from '@/pages/aggregates/aggregate-types';
 import {
   asCheckItem,
   asSubscriptionSummary,
@@ -446,12 +446,12 @@ describe('subscription summaries and checks', () => {
     expect(item.attention.any).toBe(true);
   });
 
-  it('explains engine configuration errors', () => {
+  it('explains engine readiness errors', () => {
     expect(
-      subscriptionEngineError({ configured: false, reachable: false, error: '' }),
-    ).toBeTruthy();
+      subscriptionEngineError({ data: { configured: true, reachable: false, error: '' } }),
+    ).toContain('订阅引擎不可达');
     expect(
-      subscriptionEngineError({ configured: true, reachable: false, error: '连接被拒绝' }),
-    ).toContain('连接被拒绝');
+      subscriptionEngineError({ data: { configured: true, reachable: true, error: '' } }),
+    ).toBe('');
   });
 });

@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
 import { toast } from '@/lib/toast';
@@ -43,7 +43,7 @@ function useEditorRedirect(
 }
 
 function useDuplicateResource(
-  resource: ResourceDetail,
+  resource: ResourceView,
   dirty: boolean,
   go: (path: string, state?: { from: unknown }) => void,
 ) {
@@ -53,7 +53,7 @@ function useDuplicateResource(
       const result = await api.duplicateResource(resource.id);
       toast.success('副本已创建');
       // 原样带上来路，副本编辑器的返回按钮才能回到同一列表。
-      go(`/r/${result.resource.id}`);
+      go(`/r/${result.data.resource.id}`);
     } catch (error) {
       toast.error('创建副本失败', errorMessage(error));
     }
@@ -75,7 +75,7 @@ function useDuplicateResource(
 }
 
 function useDeleteResource(
-  resource: ResourceDetail,
+  resource: ResourceView,
   go: (path: string, state?: { from: unknown }) => void,
 ) {
   const [open, setOpen] = React.useState(false);
@@ -89,7 +89,7 @@ function useDeleteResource(
     setDeleting(true);
     setError(null);
     try {
-      await api.deleteResource(resource.id);
+      await api.deleteResource(resource.id, resource.revision);
       toast.success('资源已删除');
       // 删除后落所属类型页顶部（REPLACE，编辑页不留在历史里），与无来路 fallback 同源。
       go(editorBackTarget(resource));
@@ -118,7 +118,7 @@ export function useEditorNavigation({
   dirty,
   resetLocal,
 }: {
-  resource: ResourceDetail;
+  resource: ResourceView;
   dirty: boolean;
   resetLocal: () => void;
 }) {

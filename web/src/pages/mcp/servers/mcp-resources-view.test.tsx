@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { McpServer } from '@/lib/api-types';
+import type { McpServer } from '@/components/mcp/types';
 import { RESOURCE_CARD_GRID_CLASS } from '@/components/common/resource-card-grid';
 import type { CheckOutcome } from '@/components/mcp/check-model';
 import ResourcesPage from '@/pages/resources/resources-page';
@@ -103,13 +103,18 @@ const ruleResource = {
 };
 
 const listPayload = {
-  items: [builtin, github, weather],
-  baseUrl: 'https://deck.example.com',
-  urlSource: 'setting',
-  publicUrlAvailable: true,
-  warning: null,
-  configuredInvalid: false,
-  builtin,
+  data: [github, weather],
+  pagination: { page: 1, pageSize: 200, total: 2, totalPages: 1, hasMore: false },
+  meta: {
+    baseUrl: 'https://deck.example.com',
+    urlSource: 'setting',
+    publicUrlAvailable: true,
+    warning: null,
+    configuredInvalid: false,
+    builtin,
+    builtinCount: 1,
+    serverCount: 2,
+  },
 };
 
 function buttonText(testId: string): string {
@@ -127,10 +132,40 @@ function factsOf(testId: string): Array<[string, string]> {
 
 function resetDefaults(): void {
   vi.clearAllMocks();
-  apiMocks.resources.mockResolvedValue({ items: [ruleResource] });
-  apiMocks.settings.mockResolvedValue({ baseUrl: 'https://deck.example.com' });
-  apiMocks.subscriptionChecks.mockResolvedValue({ items: [], summary: { total: 1 } });
-  apiMocks.validateResources.mockResolvedValue({ items: [] });
+  apiMocks.resources.mockResolvedValue({
+    data: [ruleResource],
+    pagination: { page: 1, pageSize: 200, total: 1, totalPages: 1, hasMore: false },
+  });
+  apiMocks.settings.mockResolvedValue({
+    data: {
+      settings: {},
+      publicBase: {
+        baseUrl: 'https://deck.example.com',
+        urlSource: 'configured',
+        publicUrlAvailable: true,
+        warning: null,
+        configuredInvalid: false,
+      },
+    },
+  });
+  apiMocks.subscriptionChecks.mockResolvedValue({
+    data: [],
+    pagination: { page: 1, pageSize: 200, total: 1, totalPages: 1, hasMore: false },
+    meta: {
+      engineReady: true,
+      summary: { total: 1 },
+      lastCheckedAt: '',
+      settings: { autoEnabled: false, intervalHours: 24, flowThreshold: 80, expireDays: 3 },
+      auto: { enabled: false, intervalHours: 24, lastRunAt: '', nextRunAt: '', dueInSeconds: null },
+      activeRun: null,
+      generatedAt: '',
+    },
+  });
+  apiMocks.validateResources.mockResolvedValue({
+    data: [],
+    pagination: { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false },
+    meta: { summary: {} },
+  });
   apiMocks.mcpServers.mockResolvedValue(listPayload);
 }
 
@@ -411,7 +446,7 @@ describe('MCP 资源子视图·筛选与空态', () => {
   });
 
   it('keeps a single primary create action when the external list is empty', async () => {
-    apiMocks.mcpServers.mockResolvedValue({ ...listPayload, items: [builtin], builtin });
+    apiMocks.mcpServers.mockResolvedValue({ ...listPayload, data: [] });
     renderWithProviders(<ResourcesPage />, { route: '/mcp' });
     expect(await screen.findByText('还没有外部 MCP。')).toBeInTheDocument();
     expect(screen.getByText('点击右上角 + 新建 MCP 服务。')).toBeInTheDocument();

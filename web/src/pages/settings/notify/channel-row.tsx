@@ -5,7 +5,7 @@ import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { api } from '@/lib/api';
-import type { NotificationChannel } from '@/lib/api-types';
+import type { NotificationChannelView } from '@/lib/contracts/generated';
 import { errorMessage } from '@/lib/errors';
 import { formatRelative } from '@/lib/format';
 import { queryKeys } from '@/lib/query-keys';
@@ -175,7 +175,7 @@ export function ChannelRow({
   channel,
   onEdit,
 }: {
-  channel: NotificationChannel;
+  channel: NotificationChannelView;
   onEdit: () => void;
 }) {
   const view = toChannelView(channel);

@@ -5,7 +5,7 @@ import { FormField } from '@/components/common/form-field';
 import { SectionPanel } from '@/components/common/section-panel';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import type { Settings } from '@/lib/api-types';
+import type { SettingsView } from '@/lib/contracts/generated';
 import { filingSchema, type FilingValues } from './filing-model';
 import { useFilingSubmit, type FilingNote } from './use-filing-save';
 
@@ -48,7 +48,7 @@ function FilingFields({ form }: { form: UseFormReturn<FilingValues> }) {
   );
 }
 
-export function FilingPanel({ settings }: { settings: Settings }) {
+export function FilingPanel({ settings }: { settings: SettingsView }) {
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<FilingNote>(null);
   const form = useForm<FilingValues>({

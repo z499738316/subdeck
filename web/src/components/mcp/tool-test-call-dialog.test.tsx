@@ -55,13 +55,15 @@ function renderDialog(entry: ToolEntry) {
 
 function success(result: unknown, partial: Record<string, unknown> = {}) {
   return {
-    ok: true,
-    tool: { name: 'get_user', originalName: 'get_user' },
-    durationMs: 12,
-    result,
-    resultChars: 5,
-    truncated: false,
-    ...partial,
+    data: {
+      ok: true,
+      tool: { name: 'get_user', originalName: 'get_user' },
+      durationMs: 12,
+      result,
+      resultChars: 5,
+      truncated: false,
+      ...partial,
+    },
   };
 }
 
@@ -147,9 +149,7 @@ describe('MCP 工具试调用 · 确认与错误', () => {
   it('shows timeout and truncation copy', async () => {
     const user = userEvent.setup();
     apiMocks.testCallMcpServer.mockResolvedValueOnce({
-      ok: false,
-      errorCode: 'timeout',
-      durationMs: 30,
+      data: { ok: false, errorCode: 'timeout', durationMs: 30 },
     });
     const first = renderDialog(tool());
     await user.type(screen.getByLabelText('查询'), 'slow');

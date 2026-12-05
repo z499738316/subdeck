@@ -1,8 +1,9 @@
 import * as React from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
+import { invalidateByResource } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
 import { useBookSourceOverview } from './use-book-source-data';
 import type { BookSourceRun } from './types';
@@ -12,7 +13,7 @@ export type BookSourceScope = {
   resourceIds: number[];
 };
 
-function useBookSourceFilterState(resource: ResourceDetail) {
+function useBookSourceFilterState(resource: ResourceView) {
   const [status, setStatus] = React.useState('all');
   const [q, setQ] = React.useState('');
   const [page, setPage] = React.useState(1);
@@ -26,7 +27,7 @@ function useBookSourceFilterState(resource: ResourceDetail) {
 function useBookSourceRefresh(overview: ReturnType<typeof useBookSourceOverview>) {
   const queryClient = useQueryClient();
   return React.useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: ['book-source-checks'] });
+    void invalidateByResource(queryClient, 'checks');
     void overview.refetch();
   }, [queryClient, overview]);
 }
@@ -34,8 +35,8 @@ function useBookSourceRefresh(overview: ReturnType<typeof useBookSourceOverview>
 function useBookSourceStart(refresh: () => void, resetPage: () => void) {
   return async (scope: BookSourceScope) => {
     try {
-      const result = (await api.runBookSourceChecks(scope)) as { run?: BookSourceRun };
-      toast.success('书源体检已启动', `批次 ${result.run?.runId ?? ''}`);
+      const result = await api.runBookSourceChecks(scope);
+      toast.success('书源体检已启动', `批次 ${result.data.id}`);
       resetPage();
       refresh();
       return true;
@@ -79,7 +80,7 @@ function useBookSourceCancel(refresh: () => void) {
   return { cancelTarget, setCancelTarget, cancel };
 }
 
-export function useBookSourcePanel(resource: ResourceDetail) {
+export function useBookSourcePanel(resource: ResourceView) {
   const [startOpen, setStartOpen] = React.useState(false);
   const [historyOpen, setHistoryOpen] = React.useState(false);
   const [settingsOpen, setSettingsOpen] = React.useState(false);

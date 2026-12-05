@@ -11,7 +11,6 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { api } from '@/lib/api';
-import { secretVault } from '@/lib/secret-vault';
 import { toast } from '@/lib/toast';
 
 export function AccountMenu({ username, compact }: { username: string; compact?: boolean }) {
@@ -20,7 +19,6 @@ export function AccountMenu({ username, compact }: { username: string; compact?:
   const logout = useMutation({
     mutationFn: () => api.logout(),
     onSettled: () => {
-      secretVault.clear();
       queryClient.clear();
       navigate('/login', { replace: true });
     },

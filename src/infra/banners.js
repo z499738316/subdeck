@@ -3,9 +3,14 @@
  * 运行期错误一律走 src/infra/logger.js 的注入式 logger；eslint 的 no-console
  * 允许清单只登记本文件，不得扩大到其他 infra 文件。
  */
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { getEmbeddedSubStoreStatus } from './substore-embedded.js';
-import { DATA_DIR } from './paths.js';
 import { VERSION } from './config.js';
+
+// 默认数据目录与 infra/paths 同口径，但不 import paths（避免默认入口的 import 副作用）。
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
 
 export function logBanner(port, ai, isSubStoreConfigured) {
   console.log('');

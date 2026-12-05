@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Resource, ResourceKind } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
+import type { ResourceKind } from '@/lib/types';
 import { resourceListStats, type ResourceSourceState } from './resource-list-stats';
 
 /*
@@ -7,7 +8,9 @@ import { resourceListStats, type ResourceSourceState } from './resource-list-sta
  * 不得改计数口径、图标语义、`—` 占位或 加载中/资源不可用 hint。
  */
 
-function makeResource(partial: Partial<Resource> & { id: number; kind: ResourceKind }): Resource {
+function makeResource(
+  partial: Partial<ResourceSummary> & { id: number; kind: ResourceKind },
+): ResourceSummary {
   return {
     slug: `stat-${partial.id}`,
     name: `资源 ${partial.id}`,
@@ -30,7 +33,7 @@ function makeResource(partial: Partial<Resource> & { id: number; kind: ResourceK
     updatedAt: '2026-01-01T00:00:00.000Z',
     stats: {},
     ...partial,
-  } as Resource;
+  } as ResourceSummary;
 }
 
 const items = [

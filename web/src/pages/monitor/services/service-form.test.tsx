@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { MonitorItem, MonitorMutationInput } from '@/lib/api-types';
+import type { MonitorItem, MonitorMutationInput } from '../monitor-types';
 import {
   ServiceMonitorFormDialog,
   type ServiceMonitorFormDialogProps,

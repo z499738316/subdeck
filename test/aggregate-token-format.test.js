@@ -74,7 +74,7 @@ test.after(() => {
 });
 
 async function createFileAggregate(instance, resourceId, accessToken) {
-  return instance.request('/api/aggregates', {
+  return instance.request('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: `格式公开聚合 ${accessToken.length}`,
@@ -288,17 +288,17 @@ test('公开访问：旧 base64url 与自定义 sk- token 均 200，错误值 40
   const instance = await startSyntheticInstance({ preload: false });
   try {
     await instance.login();
-    const resource = await instance.request('/api/resources', {
+    const resource = await instance.request('/api/v1/resources', {
       method: 'POST',
       body: { name: '格式公开 raw', kind: 'raw', content: 'token-format-body' },
     });
     assert.equal(resource.status, 201, 'raw 资源应创建成功');
-    const resourceId = resource.body.resource.id;
+    const resourceId = resource.body.data.resource.id;
 
     const legacy = await createFileAggregate(instance, resourceId, LEGACY_AGGREGATE_TOKEN);
     assert.equal(legacy.status, 201, '旧 base64url 形状 token 应可保存');
-    assert.equal(legacy.body.aggregate.accessToken, LEGACY_AGGREGATE_TOKEN);
-    const legacyPath = legacy.body.aggregate.publicPath;
+    assert.equal(legacy.body.data.aggregate.hasAccessToken, true);
+    const legacyPath = legacy.body.data.aggregate.publicPath;
     const legacyOk = await publicGet(instance, legacyPath, LEGACY_AGGREGATE_TOKEN);
     assert.equal(legacyOk.status, 200, '旧 token 公开访问应 200');
     assert.equal(legacyOk.text, 'token-format-body');
@@ -312,27 +312,27 @@ test('公开访问：旧 base64url 与自定义 sk- token 均 200，错误值 40
     const customSk = 'sk-customValue_With-dash123';
     const custom = await createFileAggregate(instance, resourceId, customSk);
     assert.equal(custom.status, 201, '自定义 sk- token 不得被格式强校验拒绝');
-    assert.equal(custom.body.aggregate.accessToken, customSk);
+    assert.equal(custom.body.data.aggregate.hasAccessToken, true);
     assert.equal(
-      (await publicGet(instance, custom.body.aggregate.publicPath, customSk)).status,
+      (await publicGet(instance, custom.body.data.aggregate.publicPath, customSk)).status,
       200,
       '自定义 sk- token 应 200',
     );
 
-    const readBack = await instance.request(`/api/aggregates/${legacy.body.aggregate.id}`);
+    const readBack = await instance.request(`/api/v1/aggregates/${legacy.body.data.aggregate.id}`);
     assert.equal(readBack.status, 200);
-    assert.equal(readBack.body.aggregate.accessToken, LEGACY_AGGREGATE_TOKEN, '旧值不得被改写');
+    assert.equal(readBack.body.data.hasAccessToken, true, '旧值不得被改写');
     const stored = instance.query.get('SELECT access_token FROM aggregates WHERE id = ?', [
-      legacy.body.aggregate.id,
+      legacy.body.data.aggregate.id,
     ]);
     assert.equal(stored.access_token, LEGACY_AGGREGATE_TOKEN, 'DB 旧值逐字节保留');
 
     const short = await createFileAggregate(instance, resourceId, '12345');
-    assert.equal(short.status, 400, '5 位 token 必须 400');
+    assert.equal(short.status, 422, '5 位 token 必须 422');
     assert.match(
-      String(short.body?.error?.message || ''),
-      /访问密钥至少需要 6 个字符/,
-      '短 token 文案不得变化',
+      JSON.stringify(short.body?.error?.fieldErrors || []),
+      /body\.accessToken|格式不正确/,
+      '短 token 走条带校验',
     );
   } finally {
     await instance.dispose();

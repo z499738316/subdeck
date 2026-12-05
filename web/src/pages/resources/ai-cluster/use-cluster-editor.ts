@@ -5,7 +5,7 @@
 import { useCallback, useMemo } from 'react';
 import { useDirtyGuard, type DirtyGuard } from '@/hooks/use-dirty-guard';
 import type { FieldPath } from 'react-hook-form';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { normalizeModelType } from '@/lib/ai-models';
 import { formModelRows } from '../ai-model/form-models';
 import type { AiModelFormValues } from '../ai-model/schema';
@@ -32,7 +32,7 @@ import { useFetchModels, type FetchModelsState } from './use-fetch-models';
 import { useModelDrawer, type ModelDrawer } from './use-model-drawer';
 
 export interface ClusterEditor {
-  resource: ResourceDetail;
+  resource: ResourceView;
   form: EditorFormState['form'];
   values: AiModelFormValues;
   submitAttempted: boolean;
@@ -130,7 +130,7 @@ function useGoToMappings(setTab: (tab: ClusterTab) => void, clearMappingQuery: (
   );
 }
 
-function useClusterState(resource: ResourceDetail) {
+function useClusterState(resource: ResourceView) {
   const keys = useUpstreamKeys(resource);
   const formState = useEditorForm(resource);
   const rows = formModelRows(formState.values);
@@ -257,7 +257,7 @@ function composeFlow(
 }
 
 export function useClusterEditor(
-  resource: ResourceDetail,
+  resource: ResourceView,
   reload: () => Promise<unknown>,
 ): ClusterEditor {
   const state = useClusterState(resource);

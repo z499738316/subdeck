@@ -8,7 +8,7 @@ import {
   type RefObject,
   type SetStateAction,
 } from 'react';
-import type { MonitorItem, MonitorMutationInput } from '@/lib/api-types';
+import type { MonitorItem, MonitorMutationInput } from '../monitor-types';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
 import { toast } from '@/lib/toast';
@@ -123,7 +123,7 @@ export function useMonitorTarget() {
     setEditTarget(null);
     try {
       const result = await api.monitorTarget(monitor.id);
-      if (request === editRequest.current) setEditTarget(result.target);
+      if (request === editRequest.current) setEditTarget(result.data.target);
     } catch (error) {
       if (request === editRequest.current) setTargetError(errorMessage(error));
     } finally {
@@ -173,8 +173,16 @@ export function useMonitorFormActions(options: {
   };
 
   const saveMonitor = async (input: MonitorMutationInput) => {
-    if (editing) await api.updateMonitor(editing.id, input);
-    else await api.createMonitor(input);
+    if (editing) {
+      // 3.0 更新契约不再接受 enabled；启停走独立端点，仅在值变化时调用。
+      const { enabled, ...rest } = input;
+      await api.updateMonitor(editing.id, rest);
+      if (typeof enabled === 'boolean' && enabled !== editing.enabled) {
+        await api.setMonitorEnabled(editing.id, enabled);
+      }
+    } else {
+      await api.createMonitor(input);
+    }
     toast.success('保存完成');
     closeForm();
     await invalidateMonitors();
@@ -204,9 +212,9 @@ export function useMonitorRowActions(options: {
 
   const togglePause = async (monitor: MonitorItem) => {
     try {
-      if (monitor.status === 'paused') await api.resumeMonitor(monitor.id);
-      else await api.pauseMonitor(monitor.id);
-      toast.success(monitor.status === 'paused' ? '恢复完成' : '暂停完成');
+      const enable = monitor.status === 'paused';
+      await api.setMonitorEnabled(monitor.id, enable);
+      toast.success(enable ? '恢复完成' : '暂停完成');
       await invalidateMonitors();
     } catch (error) {
       toast.error(errorMessage(error));

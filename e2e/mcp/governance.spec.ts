@@ -1,4 +1,10 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import {
+  e2eApiContext,
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+} from '../helpers/playwright';
 import {
   BASE_PATH,
   expectNoFixtureResidue,
@@ -16,6 +22,7 @@ import {
 const PREFIX = `E2E-MCP-GOV-${uniqueSuffix()}`;
 const SERVER_NAME = `${PREFIX} 服务`;
 const SERVER_SLUG = `mcp-gov-${uniqueSuffix()}`;
+const EMPTY_PAGINATION = { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false };
 
 let api: APIRequestContext;
 let serverId = 0;
@@ -52,7 +59,7 @@ const TOOLS = [
 ];
 
 async function mockToolsApi(page: Page) {
-  await page.route('**/deck/api/mcp/servers/*/tools', async (route) => {
+  await page.route(/\/deck\/api\/v1\/mcp\/servers\/[^/]+\/tools(\?.*)?$/, async (route) => {
     if (route.request().method() !== 'GET') {
       await route.continue();
       return;
@@ -60,23 +67,26 @@ async function mockToolsApi(page: Page) {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ tools: TOOLS, server: { enabled: true } }),
+      body: JSON.stringify({ data: { tools: TOOLS, server: { enabled: true } } }),
     });
   });
 }
 
 async function mockTokenApi(page: Page, created: Record<string, unknown>[]) {
-  await page.route('**/deck/api/mcp/servers/*/tokens', async (route) => {
+  await page.route(/\/deck\/api\/v1\/mcp\/servers\/[^/]+\/tokens(\?.*)?$/, async (route) => {
     if (route.request().method() === 'GET') {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          items: [],
-          summary: { active: 0, expired: 0, revoked: 0 },
-          endpointType: 'resource',
-          endpointId: serverId,
-          profiles: [],
+          data: [],
+          pagination: EMPTY_PAGINATION,
+          meta: {
+            summary: { active: 0, expired: 0, revoked: 0 },
+            endpointType: 'resource',
+            endpointId: serverId,
+            profiles: [],
+          },
         }),
       });
       return;
@@ -90,8 +100,10 @@ async function mockTokenApi(page: Page, created: Record<string, unknown>[]) {
       status: 201,
       contentType: 'application/json',
       body: JSON.stringify({
-        token: 'E2E-MCP-GOV-mock-token',
-        item: { id: 999, name: 'E2E 范围 Token' },
+        data: {
+          plaintext: 'E2E-MCP-GOV-mock-token',
+          item: { id: 999, name: 'E2E 范围 Token' },
+        },
       }),
     });
   });
@@ -99,13 +111,13 @@ async function mockTokenApi(page: Page, created: Record<string, unknown>[]) {
 
 async function mockLegacyEmptyScopeTokenApi(page: Page): Promise<string[]> {
   const writes: string[] = [];
-  await page.route('**/deck/api/mcp/servers/*/tokens', async (route) => {
+  await page.route(/\/deck\/api\/v1\/mcp\/servers\/[^/]+\/tokens(\?.*)?$/, async (route) => {
     if (route.request().method() === 'GET') {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          items: [
+          data: [
             {
               id: 1001,
               name: 'E2E 旧范围 Token',
@@ -119,10 +131,13 @@ async function mockLegacyEmptyScopeTokenApi(page: Page): Promise<string[]> {
               toolScope: [],
             },
           ],
-          summary: { active: 1, expired: 0, revoked: 0 },
-          endpointType: 'resource',
-          endpointId: serverId,
-          profiles: [],
+          pagination: { ...EMPTY_PAGINATION, total: 1 },
+          meta: {
+            summary: { active: 1, expired: 0, revoked: 0 },
+            endpointType: 'resource',
+            endpointId: serverId,
+            profiles: [],
+          },
         }),
       });
       return;
@@ -131,16 +146,23 @@ async function mockLegacyEmptyScopeTokenApi(page: Page): Promise<string[]> {
     await route.fulfill({
       status: 500,
       contentType: 'application/json',
-      body: JSON.stringify({ error: 'unexpected write' }),
+      body: JSON.stringify({
+        error: {
+          code: 'internal_error',
+          message: 'unexpected write',
+          fieldErrors: [],
+          requestId: 'r1-e2e',
+        },
+      }),
     });
   });
   return writes;
 }
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
-  const response = await api.post(`${BASE_PATH}/api/mcp/servers`, {
+  const response = await api.post(`${BASE_PATH}/api/v1/mcp/servers`, {
     data: {
       name: SERVER_NAME,
       slug: SERVER_SLUG,
@@ -152,13 +174,13 @@ test.beforeAll(async ({ playwright, baseURL }) => {
     },
   });
   expect(response.status(), await response.text()).toBe(201);
-  const payload = (await response.json()) as { server: { id: number } };
-  serverId = payload.server.id;
+  const payload = (await response.json()) as { data: { server: { id: number } } };
+  serverId = payload.data.server.id;
 });
 
 test.afterAll(async () => {
   if (api) {
-    if (serverId) await api.delete(`${BASE_PATH}/api/mcp/servers/${serverId}`);
+    if (serverId) await api.delete(`${BASE_PATH}/api/v1/mcp/servers/${serverId}`);
     await expectNoFixtureResidue(api, PREFIX);
     await api.dispose();
   }
@@ -212,26 +234,28 @@ test('非只读试调用：确认前 0 次请求，确认后 1 次；结果 HTML
   await mockToolsApi(page);
   let calls = 0;
   const payloads: Record<string, unknown>[] = [];
-  await page.route('**/deck/api/mcp/servers/*/test-call', async (route) => {
+  await page.route('**/deck/api/v1/mcp/servers/*/actions/test-call', async (route) => {
     calls += 1;
     payloads.push(route.request().postDataJSON() as Record<string, unknown>);
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
-        ok: true,
-        tool: { name: 'write_item', originalName: 'write_item' },
-        durationMs: 5,
-        result: {
-          content: [
-            {
-              type: 'text',
-              text: '<img src=x onerror="window.__xss=1"><script>window.__xss=2</script>',
-            },
-          ],
+        data: {
+          ok: true,
+          tool: { name: 'write_item', originalName: 'write_item' },
+          durationMs: 5,
+          result: {
+            content: [
+              {
+                type: 'text',
+                text: '<img src=x onerror="window.__xss=1"><script>window.__xss=2</script>',
+              },
+            ],
+          },
+          resultChars: 82,
+          truncated: false,
         },
-        resultChars: 82,
-        truncated: false,
       }),
     });
   });
@@ -298,15 +322,17 @@ test('旧 Token 空范围：展示全部启用与 Profile 不适用，无 Profil
 
 test('手动检查 diff：卡片显示新增/删除，关闭后面板消失', async ({ page }) => {
   await loginApi(page.request);
-  await page.route('**/deck/api/mcp/servers/*/check', async (route) => {
+  await page.route('**/deck/api/v1/mcp/servers/*/actions/check', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
-        result: {
-          status: 'on',
-          toolCount: 3,
-          diff: { added: ['get_user'], removed: ['old_tool'], toolCount: 3 },
+        data: {
+          result: {
+            status: 'on',
+            toolCount: 3,
+            diff: { added: ['get_user'], removed: ['old_tool'], toolCount: 3 },
+          },
         },
       }),
     });

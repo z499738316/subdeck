@@ -124,3 +124,35 @@ describe('NewResourceDialog · 固定 kind 提交', () => {
     expect(apiMocks.importResource).not.toHaveBeenCalled();
   });
 });
+
+describe('NewResourceDialog · 第三方链接导入预览', () => {
+  it('TVBox 页填写第三方链接：导入预览与创建 body 都不带空 ruleType', async () => {
+    const user = userEvent.setup();
+    apiMocks.importResource.mockResolvedValue({
+      data: { content: '{"sites":[]}', warnings: [] },
+    });
+    apiMocks.createResource.mockResolvedValue({
+      data: { resource: { id: 9 }, warnings: [] },
+    });
+    renderWithProviders(<NewResourceDialog open onOpenChange={() => {}} kind="tvbox_json" />);
+    await user.type(screen.getByTestId('field-name'), '我的 TVBox');
+    await user.type(screen.getByTestId('field-sourceUrl'), 'https://example.com/tvbox.json');
+    await user.click(screen.getByRole('button', { name: '创建并编辑' }));
+
+    await waitFor(() => expect(apiMocks.importResource).toHaveBeenCalledTimes(1));
+    expect(apiMocks.importResource).toHaveBeenCalledWith({
+      url: 'https://example.com/tvbox.json',
+      kind: 'tvbox_json',
+    });
+    await waitFor(() => expect(apiMocks.createResource).toHaveBeenCalledTimes(1));
+    const body = apiMocks.createResource.mock.calls[0][0];
+    expect(body).toMatchObject({
+      kind: 'tvbox_json',
+      name: '我的 TVBox',
+      content: '{"sites":[]}',
+    });
+    expect(body).not.toHaveProperty('ruleType');
+    expect(body).not.toHaveProperty('behavior');
+    expect(body).not.toHaveProperty('format');
+  });
+});

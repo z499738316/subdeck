@@ -15,8 +15,11 @@ import path from 'node:path';
 import { Database } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
+import { generateSecretKey } from '../src/platform/crypto.js';
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-key-test-'));
+// 3.0 空库不生成 secret.key；写 API Key 需要配对 key（见 schema-3.0 §9）。
+generateSecretKey(path.join(dataDir, 'secret.key'));
 process.env.DATA_DIR = dataDir;
 
 const { startSyntheticInstance } = await import('./helpers/p2cd-instance.js');
@@ -41,7 +44,7 @@ function chatResponse(text = 'pong') {
 
 async function createAiResource({ baseUrl, models = [CHAT_MODEL], auth = 'auto' } = {}) {
   sequence += 1;
-  const response = await instance.request('/api/resources', {
+  const response = await instance.request('/api/v1/resources', {
     method: 'POST',
     body: {
       name: `R1-T-KEY-${sequence}-模型`,
@@ -61,22 +64,22 @@ async function createAiResource({ baseUrl, models = [CHAT_MODEL], auth = 'auto' 
     },
   });
   assert.equal(response.status, 201, response.text);
-  return response.body.resource;
+  return response.body.data.resource;
 }
 
 async function addKey(resourceId, name, key) {
-  const response = await instance.request(`/api/resources/${resourceId}/ai-upstream-keys`, {
+  const response = await instance.request(`/api/v1/resources/${resourceId}/ai-upstream-keys`, {
     method: 'POST',
     body: { name, key },
   });
   assert.equal(response.status, 201, response.text);
-  return response.body.key;
+  return response.body.data.key;
 }
 
 async function listKeys(resourceId) {
-  const response = await instance.request(`/api/resources/${resourceId}/ai-upstream-keys`);
+  const response = await instance.request(`/api/v1/resources/${resourceId}/ai-upstream-keys`);
   assert.equal(response.status, 200, response.text);
-  return response.body.items;
+  return response.body.data.items;
 }
 
 function setCooldown(keyId, resourceId) {
@@ -90,7 +93,7 @@ function setCooldown(keyId, resourceId) {
 }
 
 test.before(async () => {
-  instance = await startSyntheticInstance({ silent: true, preload: false });
+  instance = await startSyntheticInstance({ silent: true, preload: false, dataDir });
   await instance.login();
   writeDb = new Database(instance.dbPath);
 });
@@ -111,12 +114,12 @@ test('未登录 401；不存在的密钥 404 且不发出上游请求', async ()
     const resource = await createAiResource({ baseUrl: upstream.url });
     const key = await addKey(resource.id, 'k1', 'sk-r1-t-key-unauth-0001');
     const unauth = await instance.request(
-      `/api/resources/${resource.id}/ai-upstream-keys/${key.id}/test`,
+      `/api/v1/resources/${resource.id}/ai-upstream-keys/${key.id}/actions/test`,
       { method: 'POST', auth: false, body: {} },
     );
     assert.equal(unauth.status, 401, unauth.text);
     const missing = await instance.request(
-      `/api/resources/${resource.id}/ai-upstream-keys/999999/test`,
+      `/api/v1/resources/${resource.id}/ai-upstream-keys/999999/actions/test`,
       { method: 'POST', body: {} },
     );
     assert.equal(missing.status, 404, missing.text);
@@ -138,7 +141,7 @@ test('跨资源 keyId 404 且 0 请求；视频类型 400', async () => {
     await addKey(first.id, 'first', 'sk-r1-t-key-first-0001');
     const foreign = await addKey(second.id, 'foreign', 'sk-r1-t-key-foreign-0001');
     const cross = await instance.request(
-      `/api/resources/${first.id}/ai-upstream-keys/${foreign.id}/test`,
+      `/api/v1/resources/${first.id}/ai-upstream-keys/${foreign.id}/actions/test`,
       { method: 'POST', body: {} },
     );
     assert.equal(cross.status, 404, cross.text);
@@ -158,7 +161,7 @@ test('跨资源 keyId 404 且 0 请求；视频类型 400', async () => {
     });
     const videoKey = await addKey(video.id, 'video', 'sk-r1-t-key-video-0001');
     const rejected = await instance.request(
-      `/api/resources/${video.id}/ai-upstream-keys/${videoKey.id}/test`,
+      `/api/v1/resources/${video.id}/ai-upstream-keys/${videoKey.id}/actions/test`,
       { method: 'POST', body: {} },
     );
     assert.equal(rejected.status, 400, rejected.text);
@@ -177,14 +180,15 @@ test('通过：只发一次请求、用指定密钥、清该密钥冷却且不�
     const keyB = await addKey(resource.id, 'B', 'sk-r1-t-key-b-0001');
     setCooldown(keyB.id, resource.id);
     const beforeB = (await listKeys(resource.id)).find((item) => item.id === keyB.id);
-    assert.equal(beforeB.cooling, true);
+    assert.notEqual(beforeB.cooldownUntil, '');
+    assert.equal(beforeB.failureCount, 1);
 
-    const response = await instance.request(
-      `/api/resources/${resource.id}/ai-upstream-keys/${keyB.id}/test`,
+    const rejected = await instance.request(
+      `/api/v1/resources/${resource.id}/ai-upstream-keys/${keyB.id}/actions/test`,
       {
         method: 'POST',
         body: {
-          // R11：客户端传入的地址/密钥/请求体必须被忽略。
+          // R11：客户端传入的地址/密钥/请求体在新契约中被严格拒绝（不再静默忽略）。
           baseUrl: 'http://203.0.113.9/evil',
           apiKey: 'sk-r1-t-key-evil-0001',
           endpoint: '/evil',
@@ -192,9 +196,16 @@ test('通过：只发一次请求、用指定密钥、清该密钥冷却且不�
         },
       },
     );
+    assert.equal(rejected.status, 422, rejected.text);
+    assert.equal(upstream.requests.length, 0, '被拒绝的请求不得发出上游请求');
+
+    const response = await instance.request(
+      `/api/v1/resources/${resource.id}/ai-upstream-keys/${keyB.id}/actions/test`,
+      { method: 'POST', body: {} },
+    );
     assert.equal(response.status, 200, response.text);
-    assert.equal(response.body.ok, true, JSON.stringify(response.body));
-    assert.equal(typeof response.body.latencyMs, 'number');
+    assert.equal(response.body.data.ok, true, JSON.stringify(response.body));
+    assert.equal(typeof response.body.data.durationMs, 'number');
     assert.equal(upstream.requests.length, 1, '一次点击只发一次请求');
     assert.equal(
       upstream.requests[0].headers.authorization,
@@ -208,11 +219,10 @@ test('通过：只发一次请求、用指定密钥、清该密钥冷却且不�
     const items = await listKeys(resource.id);
     const afterB = items.find((item) => item.id === keyB.id);
     const afterA = items.find((item) => item.id === keyA.id);
-    assert.equal(afterB.cooling, false);
     assert.equal(afterB.cooldownUntil, '');
     assert.equal(afterB.failureCount, 0);
     assert.equal(afterB.enabled, true);
-    assert.equal(afterA.cooling, false);
+    assert.equal(afterA.cooldownUntil, '');
     assert.equal(afterA.failureCount, 0);
     assert.equal(afterA.lastUsedAt, '');
   } finally {
@@ -231,18 +241,17 @@ test('失败：401/429/500 只返回状态码，不改密钥状态', async () =>
       const resource = await createAiResource({ baseUrl: upstream.url });
       const key = await addKey(resource.id, `fail${status}`, `sk-r1-t-key-fail-${status}`);
       const response = await instance.request(
-        `/api/resources/${resource.id}/ai-upstream-keys/${key.id}/test`,
+        `/api/v1/resources/${resource.id}/ai-upstream-keys/${key.id}/actions/test`,
         { method: 'POST', body: {} },
       );
       assert.equal(response.status, 200, response.text);
-      assert.equal(response.body.ok, false, String(status));
-      assert.equal(response.body.status, status, String(status));
-      assert.equal(response.body.errorKind, status < 500 ? 'http_4xx' : 'http_5xx');
+      assert.equal(response.body.data.ok, false, String(status));
+      assert.equal(response.body.data.status, status, String(status));
+      assert.equal(response.body.data.errorKind, status < 500 ? 'http_4xx' : 'http_5xx');
       assert.equal(calls, 1, '失败也只发一次');
       assert.ok(!response.text.includes('upstream-secret-body'), '不回显上游响应体');
       assert.ok(!response.text.includes('127.0.0.1'), '不回显上游主机');
       const item = (await listKeys(resource.id)).find((row) => row.id === key.id);
-      assert.equal(item.cooling, false);
       assert.equal(item.cooldownUntil, '');
       assert.equal(item.failureCount, 0);
       assert.equal(item.enabled, true);
@@ -259,15 +268,15 @@ test('失败：网络错误与超时不改状态（超时用服务层短超时�
   const resource = await createAiResource({ baseUrl: closedUrl });
   const key = await addKey(resource.id, 'network', 'sk-r1-t-key-network-0001');
   const response = await instance.request(
-    `/api/resources/${resource.id}/ai-upstream-keys/${key.id}/test`,
+    `/api/v1/resources/${resource.id}/ai-upstream-keys/${key.id}/actions/test`,
     { method: 'POST', body: {} },
   );
   assert.equal(response.status, 200, response.text);
-  assert.equal(response.body.ok, false);
-  assert.equal(response.body.errorKind, 'network');
+  assert.equal(response.body.data.ok, false);
+  assert.equal(response.body.data.errorKind, 'network');
   const item = (await listKeys(resource.id)).find((row) => row.id === key.id);
   assert.equal(item.failureCount, 0);
-  assert.equal(item.cooling, false);
+  assert.equal(item.cooldownUntil, '');
 
   const slow = await startFakeServer(async (req, res) => {
     await delay(1500);
@@ -276,7 +285,7 @@ test('失败：网络错误与超时不改状态（超时用服务层短超时�
   try {
     const slowResource = await createAiResource({ baseUrl: slow.url });
     await addKey(slowResource.id, 'slow', 'sk-r1-t-key-slow-0001');
-    const config = (await instance.request(`/api/resources/${slowResource.id}`)).body.resource.ai;
+    const config = (await instance.request(`/api/v1/resources/${slowResource.id}`)).body.data.ai;
     const result = await testAiUpstreamKey({
       config,
       apiKey: 'sk-r1-t-key-slow-0001',
@@ -299,7 +308,7 @@ test('auth=none：即使库中存在密钥也拒绝单密钥测试，0 上游请
     const resource = await createAiResource({ baseUrl: upstream.url, auth: 'none' });
     const key = await addKey(resource.id, 'none-key', 'sk-r1-t-key-none-0001');
     const response = await instance.request(
-      `/api/resources/${resource.id}/ai-upstream-keys/${key.id}/test`,
+      `/api/v1/resources/${resource.id}/ai-upstream-keys/${key.id}/actions/test`,
       { method: 'POST', body: {} },
     );
     assert.equal(response.status, 400, response.text);
@@ -307,7 +316,6 @@ test('auth=none：即使库中存在密钥也拒绝单密钥测试，0 上游请
     assert.equal(calls, 0, 'auth=none 时不得向上游发请求，避免「通过但未验证密钥」');
     const item = (await listKeys(resource.id)).find((row) => row.id === key.id);
     assert.equal(item.failureCount, 0);
-    assert.equal(item.cooling, false);
   } finally {
     await upstream.close();
   }
@@ -318,7 +326,18 @@ test('全局并发上限 4：不同密钥同时测试时超出的请求返回 40
     await delay(250);
     sendJson(res, 200, chatResponse());
   });
+  // 单密钥测试路由限流 10 次/分钟/IP；本用例发 5 个并发请求，用独立实例隔离限流桶。
+  const concurrentDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-key-conc-'));
+  generateSecretKey(path.join(concurrentDir, 'secret.key'));
+  const previousInstance = instance;
+  const concurrentInstance = await startSyntheticInstance({
+    silent: true,
+    preload: false,
+    dataDir: concurrentDir,
+  });
+  instance = concurrentInstance;
   try {
+    await instance.login();
     const resource = await createAiResource({ baseUrl: upstream.url });
     const keys = [];
     for (let index = 0; index < 5; index += 1) {
@@ -326,10 +345,13 @@ test('全局并发上限 4：不同密钥同时测试时超出的请求返回 40
     }
     const responses = await Promise.all(
       keys.map((key) =>
-        instance.request(`/api/resources/${resource.id}/ai-upstream-keys/${key.id}/test`, {
-          method: 'POST',
-          body: {},
-        }),
+        instance.request(
+          `/api/v1/resources/${resource.id}/ai-upstream-keys/${key.id}/actions/test`,
+          {
+            method: 'POST',
+            body: {},
+          },
+        ),
       ),
     );
     const ok = responses.filter((response) => response.status === 200);
@@ -338,6 +360,8 @@ test('全局并发上限 4：不同密钥同时测试时超出的请求返回 40
     assert.equal(busy.length, 1, responses.map((response) => response.status).join(','));
     assert.equal(busy[0].body.error.code, 'upstream_key_test_busy');
   } finally {
+    instance = previousInstance;
+    await concurrentInstance.dispose();
     await upstream.close();
   }
 });

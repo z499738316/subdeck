@@ -1,10 +1,9 @@
+import type { JsonObject } from '@/lib/types';
 import type {
-  JsonObject,
   McpAggregation,
   McpAggregationCheckResponse,
-  McpAggregationMember,
   McpCheckResponse,
-} from '@/lib/api-types';
+} from '@/components/mcp/types';
 import type { LampStatus } from '@/components/common/status-lamp';
 import { normalizeCheckOutcome, type CheckOutcome } from '@/components/mcp/check-model';
 import { formatRelative } from '@/lib/format';
@@ -53,8 +52,8 @@ export interface AggregationMember {
   updatedAt?: string;
 }
 
-export function asMember(member: McpAggregationMember): AggregationMember {
-  return member as unknown as AggregationMember;
+export function asMember(member: unknown): AggregationMember {
+  return member as AggregationMember;
 }
 
 export function membersOf(aggregation: McpAggregation): AggregationMember[] {
@@ -85,7 +84,7 @@ export function normalizeAggregationCheckOutcomes(
   const previousById = new Map(previous.map((member) => [member.id, member]));
   return (payload?.results ?? []).map((item, index) => {
     const member = item.member ? asMember(item.member) : undefined;
-    const id = Number(member?.id ?? item.member?.serverId ?? index);
+    const id = Number(member?.id ?? index);
     return normalizeCheckOutcome(item, {
       key: `aggregation:${member?.aggregationId ?? 'x'}:${id}`,
       name: member?.name || `成员 ${index + 1}`,

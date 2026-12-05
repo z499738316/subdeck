@@ -4,7 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-// 经 lifecycle 启动的用例会读 DATA_DIR / 订阅引擎配置：先指向临时目录、关闭内嵌引擎，再动态导入。
+/*
+ * B6a 后台任务/生命周期接线（替代旧 src/infra/background-tasks.js 断言）。
+ * 任务清单以 src/modules/b6a/tasks.js 的 14 个 start 名为唯一来源：
+ * - 漏注入任一任务即启动失败；
+ * - 启动顺序固定（假日调度仅在远端开关打开时启动）；
+ * - 关闭时 stopAll 停止全部任务。
+ * 全部使用 stub，不监听真实端口、不发信号、不真实外呼/通知。
+ */
+
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-bg-tasks-'));
 process.env.DATA_DIR = dataDir;
 process.env.SUBSTORE_EMBEDDED = 'false';
@@ -12,11 +20,16 @@ process.env.TRUST_PROXY = '';
 test.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
 
 const root = path.join(import.meta.dirname, '..');
-const { BACKGROUND_TASK_NAMES, assertBackgroundTasks, startBackgroundTasks } =
-  await import('../src/infra/background-tasks.js');
+const { BACKGROUND_TASK_NAMES, createBackgroundTasks } =
+  await import('../src/modules/b6a/tasks.js');
+const { startFastifyServer, setupFastifyShutdown } =
+  await import('../src/modules/b6a/lifecycle.js');
+const tasksSource = fs.readFileSync(path.join(root, 'src/modules/b6a/tasks.js'), 'utf8');
+const lifecycleSource = fs.readFileSync(path.join(root, 'src/modules/b6a/lifecycle.js'), 'utf8');
+const fastifyEntrySource = fs.readFileSync(path.join(root, 'src/entry/fastify-entry.js'), 'utf8');
+const serverSource = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 
-// 基线顺序（S3-6c 前 background-tasks.js 内的调用顺序）；假日调度只在远端开关打开时调用。
-const BASELINE_ORDER = [
+const EXPECTED_ORDER = [
   'startResourceSync',
   'startVersionRetention',
   'startAggregateVersionRetention',
@@ -28,6 +41,7 @@ const BASELINE_ORDER = [
   'startMonitorRetention',
   'startMcpBackgroundRefresh',
   'startAggregateExpirySweeper',
+  'readHolidayRemoteConfig',
   'startHolidayRefreshScheduler',
   'startLogRetention',
 ];
@@ -41,121 +55,113 @@ function spyTasks({ holidayEnabled = true } = {}) {
       return name === 'readHolidayRemoteConfig' ? { enabled: holidayEnabled } : undefined;
     };
   }
+  tasks.stopAll = () => calls.push('stopAll');
   return { tasks, calls };
 }
 
-function scheduled(calls) {
-  return calls.filter((name) => name !== 'readHolidayRemoteConfig');
-}
-
-test('注入全部任务后按基线顺序各调用一次（假日开关打开）', () => {
-  const { tasks, calls } = spyTasks({ holidayEnabled: true });
-  startBackgroundTasks(tasks);
-  assert.deepEqual(scheduled(calls), BASELINE_ORDER);
-  assert.equal(calls.filter((name) => name === 'readHolidayRemoteConfig').length, 1);
-  // 开关读取发生在 MCP 巡检与到期兜底之后、假日调度之前，与基线一致。
-  assert.equal(
-    calls.indexOf('readHolidayRemoteConfig'),
-    calls.indexOf('startMcpBackgroundRefresh') + 2,
-  );
-});
-
-test('假日开关关闭时不调用假日调度，其余顺序不变', () => {
-  const { tasks, calls } = spyTasks({ holidayEnabled: false });
-  startBackgroundTasks(tasks);
-  const expected = BASELINE_ORDER.filter((name) => name !== 'startHolidayRefreshScheduler');
-  assert.deepEqual(scheduled(calls), expected);
-});
-
-test('漏注入任一任务即抛错并列出缺失项，且不调用任何任务', () => {
-  for (const name of BACKGROUND_TASK_NAMES) {
-    const { tasks, calls } = spyTasks();
-    delete tasks[name];
-    assert.throws(() => startBackgroundTasks(tasks), new RegExp(`后台任务未注入：${name}$`));
-    assert.deepEqual(calls, []);
-  }
-  assert.throws(() => assertBackgroundTasks(undefined), /后台任务未注入：startResourceSync, /);
-  const { tasks } = spyTasks();
-  assert.throws(
-    () => assertBackgroundTasks({ ...tasks, startLogRetention: 'x' }),
-    /startLogRetention/,
-  );
-});
-
-function fakeServer() {
-  const server = { listened: false };
-  server.listen = (port, host, callback) => {
-    server.listened = true;
-    callback();
-  };
-  server.on = () => server;
-  return server;
-}
-
-// startApplication 的启动依赖（S6-5 起由组装根注入）；这里只给满足类型校验的 stub。
-function startupStubs() {
+function fakeApp(events) {
   return {
-    ensureAdminPassword: async () => {},
-    ensureMcpProfiles: () => {},
-    readAiConfig: () => ({ apiKey: '', model: '' }),
-    isSubStoreConfigured: () => false,
-    setSubStoreApiUrl: () => {},
+    services: {
+      authService: { ensureAdminPassword: async () => events.push('ensureAdminPassword') },
+      settingsService: { readAiConfig: () => ({ apiKey: '', model: '' }) },
+    },
+    listen: async ({ port, host }) => events.push(`listen:${port}:${host}`),
+    close: async () => events.push('app.close'),
   };
 }
 
-test('经 startApplication 注入：任务透传到 startBackgroundTasks 并按基线顺序调用', async () => {
-  const { startApplication } = await import('../src/infra/lifecycle.js');
-  const { tasks, calls } = spyTasks({ holidayEnabled: true });
-  const server = fakeServer();
-  const state = await startApplication({
-    server,
-    handleRequest: () => {},
-    proxySocket: '',
-    port: 0,
-    host: '127.0.0.1',
-    backgroundTasks: tasks,
-    startup: startupStubs(),
-  });
-  assert.equal(server.listened, true);
-  assert.equal(state.server, server);
-  assert.deepEqual(scheduled(calls), BASELINE_ORDER);
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+test('任务清单：14 个 start 名固定且顺序固定', () => {
+  assert.equal(BACKGROUND_TASK_NAMES.length, 14);
+  assert.deepEqual([...BACKGROUND_TASK_NAMES], EXPECTED_ORDER);
+  assert.equal(new Set(BACKGROUND_TASK_NAMES).size, 14);
 });
 
-test('经 startApplication 漏注入时在启动编排前即失败，不监听端口', async () => {
-  const { startApplication } = await import('../src/infra/lifecycle.js');
-  const { tasks } = spyTasks();
-  delete tasks.startMonitorScheduler;
-  const server = fakeServer();
-  await assert.rejects(
-    startApplication({
-      server,
-      handleRequest: () => {},
-      port: 0,
-      host: '127.0.0.1',
-      backgroundTasks: tasks,
-      startup: startupStubs(),
-    }),
-    /后台任务未注入：startMonitorScheduler/,
-  );
-  assert.equal(server.listened, false);
-});
-
-test('装配链路：业务任务只在 server.js import；infra 不 import 业务模块', () => {
-  const tasksSource = fs.readFileSync(path.join(root, 'src/infra/background-tasks.js'), 'utf8');
-  const lifecycleSource = fs.readFileSync(path.join(root, 'src/infra/lifecycle.js'), 'utf8');
-  const serverSource = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
-  assert.doesNotMatch(tasksSource, /^import /m);
+test('createBackgroundTasks 返回全部 start/stop 与 stopAll，stop 幂等且不抛错', () => {
+  const tasks = createBackgroundTasks({ db: {}, services: {}, env: {} });
   for (const name of BACKGROUND_TASK_NAMES) {
-    assert.match(
-      serverSource,
-      new RegExp(`^import \\{[^}]*\\b${name}\\b[^}]*\\} from '\\./src/`, 'm'),
-    );
-    assert.match(serverSource, new RegExp(`^ {6}${name},$`, 'm'), `server.js 未注入 ${name}`);
-    assert.doesNotMatch(
-      lifecycleSource,
-      new RegExp(`\\b${name}\\b`),
-      `lifecycle 不应直接引用 ${name}`,
+    assert.equal(typeof tasks[name], 'function', `缺少 ${name}`);
+    const stopName = name.replace(/^start/, 'stop');
+    assert.equal(typeof tasks[stopName], 'function', `缺少 ${stopName}`);
+    tasks[stopName]();
+    tasks[stopName]();
+  }
+  assert.equal(typeof tasks.stopAll, 'function');
+  tasks.stopAll();
+});
+
+test('启动顺序固定；假日开关关闭时不启动假日调度', async () => {
+  {
+    const events = [];
+    const { tasks, calls } = spyTasks({ holidayEnabled: true });
+    await startFastifyServer({ app: fakeApp(events), port: 0, host: '127.0.0.1', tasks });
+    assert.deepEqual(calls, EXPECTED_ORDER);
+    assert.deepEqual(events, ['ensureAdminPassword', 'listen:0:127.0.0.1']);
+  }
+  {
+    const { tasks, calls } = spyTasks({ holidayEnabled: false });
+    await startFastifyServer({ app: fakeApp([]), port: 0, host: '127.0.0.1', tasks });
+    assert.deepEqual(
+      calls,
+      EXPECTED_ORDER.filter((name) => name !== 'startHolidayRefreshScheduler'),
     );
   }
-  assert.match(lifecycleSource, /startBackgroundTasks\(backgroundTasks\)/);
+});
+
+test('漏注入任一任务即启动失败（不允许静默跳过）', async () => {
+  for (const name of BACKGROUND_TASK_NAMES) {
+    const { tasks } = spyTasks();
+    delete tasks[name];
+    await assert.rejects(
+      startFastifyServer({ app: fakeApp([]), port: 0, host: '127.0.0.1', tasks }),
+      /is not a function/,
+      name,
+    );
+  }
+});
+
+test('SIGTERM/SIGINT：stopAll → app.close → db.close → exit(0)，两条信号同函数', async (t) => {
+  const events = [];
+  const signals = [];
+  const exits = [];
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(process, 'on', (event, handler) => signals.push([event, handler]));
+  t.mock.method(process, 'exit', (code) => exits.push(code));
+
+  const db = { close: () => events.push('db.close') };
+  const tasks = { stopAll: () => events.push('tasks.stopAll') };
+  const app = { close: async () => events.push('app.close') };
+  setupFastifyShutdown({
+    app,
+    proxySocketServer: null,
+    proxySocket: '',
+    db,
+    tasks,
+  });
+
+  assert.deepEqual(
+    signals.map(([event]) => event),
+    ['SIGINT', 'SIGTERM'],
+  );
+  assert.equal(signals[0][1], signals[1][1], 'SIGINT/SIGTERM 必须复用同一处理函数');
+  const handleShutdown = signals[0][1];
+  handleShutdown();
+  handleShutdown();
+  for (let index = 0; index < 10; index += 1) await flush();
+  assert.deepEqual(events, ['tasks.stopAll', 'app.close', 'db.close']);
+  assert.deepEqual(exits, [0]);
+});
+
+test('装配链路：默认入口注入 b6a tasks；旧 HTTP 仅 SUB_DECK_LEGACY_HTTP=1 动态加载', () => {
+  assert.match(fastifyEntrySource, /createBackgroundTasks/);
+  assert.match(fastifyEntrySource, /from '\.\.\/modules\/b6a\/tasks\.js'/);
+  for (const name of BACKGROUND_TASK_NAMES) {
+    assert.match(lifecycleSource, new RegExp(`tasks\\.${name}\\(\\)`), `lifecycle 未启动 ${name}`);
+  }
+  assert.match(lifecycleSource, /tasks\.stopAll\(\)/);
+  assert.match(serverSource, /SUB_DECK_LEGACY_HTTP === '1'/);
+  assert.doesNotMatch(serverSource, /^import .*legacy-entry/m, '旧入口必须动态 import');
+  assert.doesNotMatch(tasksSource, /src\/db\.js|infra\/background-tasks/, 'b6a tasks 不得引用旧层');
+  assert.doesNotMatch(tasksSource, /^import .*modules\/(?:monitor|resource-sync|versions)/m);
 });

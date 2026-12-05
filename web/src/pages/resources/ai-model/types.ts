@@ -27,11 +27,6 @@ export interface TestResultPayload {
   [key: string]: unknown;
 }
 
-export interface TestResponse {
-  result: TestResultPayload;
-  warnings?: string[];
-}
-
 export interface UpstreamKeyItem {
   id: number | string;
   name: string;

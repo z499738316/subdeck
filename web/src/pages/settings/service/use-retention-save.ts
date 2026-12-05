@@ -1,10 +1,11 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { useQueryClient } from '@tanstack/react-query';
 import type { UseFormReturn } from 'react-hook-form';
-import type { Settings } from '@/lib/api-types';
+import type { SettingsView } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
 import { toast } from '@/lib/toast';
+import { applyApiFieldErrors } from '../settings-errors';
 import { applySettingsResponse } from '../settings-cache';
 import { RETENTION_DEFAULTS, isLowerRetention, type RetentionValues } from './retention-model';
 
@@ -41,13 +42,16 @@ async function persistRetention({
     });
     applySettingsResponse(queryClient, saved);
     form.reset({
-      count: String(saved.settings.versionRetentionCount ?? count),
-      days: String(saved.settings.versionRetentionDays ?? days),
+      count: String(saved.data.settings.versionRetentionCount ?? count),
+      days: String(saved.data.settings.versionRetentionDays ?? days),
     });
     setNote({ tone: 'success', text: '已保存；超出新策略的旧版本将在后台清理。' });
     toast.success('版本保留策略已保存');
     setConfirmOpen(false);
   } catch (error) {
+    applyApiFieldErrors(error, form.getValues(), (path, message) =>
+      form.setError(path as keyof RetentionValues, { message }),
+    );
     setNote({ tone: 'error', text: errorMessage(error) });
     setConfirmOpen(false);
   } finally {
@@ -61,7 +65,7 @@ export function useRetentionSave({
   setConfirmOpen,
   setSaving,
   setNote,
-}: Setters & { settings: Settings }) {
+}: Setters & { settings: SettingsView }) {
   const queryClient = useQueryClient();
   const persist = (count: number, days: number) =>
     persistRetention({ queryClient, form, count, days, setConfirmOpen, setSaving, setNote });

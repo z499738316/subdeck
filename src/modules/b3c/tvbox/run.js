@@ -66,6 +66,7 @@ function buildState(ctx, universe, trigger, now) {
     checked: 0,
     passed: 0,
     suspect: 0,
+    suspectNames: [],
     unknown: 0,
     requestCount: 0,
     // 01 §8 冻结 1200；不做 max(1200, targets*2) 放宽，超限即 capReached 并停止推进。
@@ -153,6 +154,7 @@ function listRuns(ctx) {
 export function createTvboxRuns({
   db,
   probeTarget,
+  notify = null,
   fetchImpl,
   assertSafeUrl,
   clock = Date.now,
@@ -165,6 +167,7 @@ export function createTvboxRuns({
   const ctx = {
     db,
     probeTarget,
+    notify: typeof notify === 'function' ? notify : null,
     now: clock,
     clock,
     nowIso: () => new Date(clock()).toISOString(),

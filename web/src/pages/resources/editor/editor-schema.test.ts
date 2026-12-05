@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import {
   buildUpdatePayload,
   formFromResource,
@@ -7,7 +7,7 @@ import {
   validateEditorForm,
 } from './editor-schema';
 
-function detail(partial: Partial<ResourceDetail> = {}): ResourceDetail {
+function detail(partial: Partial<ResourceView> = {}): ResourceView {
   return {
     id: 7,
     slug: 'demo',
@@ -95,13 +95,13 @@ describe('validateEditorForm', () => {
 });
 
 describe('buildUpdatePayload', () => {
-  it('资源保存不再提交 accessToken，来源间隔按秒提交', () => {
+  it('资源保存不再提交 accessToken；修订号走 ETag 而非请求体', () => {
     const payload = buildUpdatePayload({
       resource: detail(),
       form: formFromResource(detail({ sourceInterval: 3600 })),
       content: 'abc',
     });
-    expect(payload.revision).toBe(3);
+    expect(payload).not.toHaveProperty('revision');
     expect(payload.sourceInterval).toBe(3600);
     expect(payload).not.toHaveProperty('accessToken');
     expect(payload).not.toHaveProperty('tokenAction');
@@ -109,9 +109,9 @@ describe('buildUpdatePayload', () => {
     expect(payload.content).toBe('abc');
   });
 
-  it('force 只显式开启时附加', () => {
+  it('force 不再写入请求体（3.0 用 If-Match 前置条件）', () => {
     const base = { resource: detail(), form: formFromResource(detail()), content: '' };
-    expect(buildUpdatePayload({ ...base, force: true }).force).toBe(true);
+    expect(buildUpdatePayload({ ...base, force: true })).not.toHaveProperty('force');
     expect(buildUpdatePayload({ ...base, force: false })).not.toHaveProperty('force');
   });
 });

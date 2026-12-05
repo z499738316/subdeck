@@ -1,8 +1,32 @@
-import type { McpTool, McpToolsResponse } from '@/lib/api-types';
 import type { ToolChange } from './endpoint';
 import type { McpEndpointRef } from './types';
 
-export interface ToolEntry extends McpTool {
+/**
+ * 工具条目 UI 并集：内置工具字段全部可选，资源/聚合工具必带 name。
+ * 具体响应形状由生成契约约束，这里只抽取渲染需要的字段。
+ */
+export interface ToolEntry {
+  name: string;
+  title?: string;
+  label?: string;
+  description?: string;
+  inputSchema?: unknown;
+  annotations?: unknown;
+  enabled?: boolean;
+  defaultEnabled?: boolean;
+  available?: boolean;
+  dependencyAvailable?: boolean;
+  unavailableReason?: string;
+  category?: string;
+  permission?: string;
+  risk?: string;
+  riskKind?: string;
+  riskNotes?: string;
+  scopes?: string[];
+  mcpExposed?: boolean;
+  lastUsedAt?: string;
+  settingsHash?: string;
+  firstSeen?: boolean;
   serverId?: number;
   serverSlug?: string;
   serverName?: string;
@@ -14,9 +38,21 @@ export interface ToolEntry extends McpTool {
 
 export interface ToolCategoryRow {
   key: string;
-  name: string;
+  name?: string;
+  label?: string;
+  description?: string;
   exposedCount?: number;
   unavailableReason?: string;
+}
+
+export interface ToolProfileRow {
+  key: string;
+  name: string;
+  description: string;
+  readonly: boolean;
+  toolCount: number;
+  scopes: string[];
+  available: boolean;
 }
 
 export interface ToolGroup {
@@ -30,13 +66,26 @@ export interface ToolGroup {
   allTools: ToolEntry[];
 }
 
-export interface ToolsConfigData extends McpToolsResponse {
-  categories?: ToolCategoryRow[];
+export interface ToolsConfigData {
+  server?: unknown;
+  tools?: ToolEntry[];
+  toolCount?: number;
+  enabledCount?: number;
+  cachedAt?: string;
   notice?: string;
   lastError?: string;
+  categories?: ToolCategoryRow[];
+  profiles?: ToolProfileRow[];
 }
 
 export type EnabledMap = Record<string, boolean>;
+
+/** 读取 MCP 原生 annotations.readOnlyHint（生成契约里 annotations 为 unknown）。 */
+export function readOnlyHintOf(annotations: unknown): boolean | undefined {
+  if (!annotations || typeof annotations !== 'object') return undefined;
+  const hint = (annotations as Record<string, unknown>).readOnlyHint;
+  return typeof hint === 'boolean' ? hint : undefined;
+}
 
 export function toolKey(tool: ToolEntry): string {
   return tool.finalName || tool.name;
@@ -172,9 +221,10 @@ function groupByPrefix(tools: ToolEntry[]): ToolGroup[] {
 function groupByCategory(tools: ToolEntry[], categories: ToolCategoryRow[]): ToolGroup[] {
   const map = new Map<string, ToolEntry[]>();
   for (const tool of tools) {
-    const list = map.get(tool.category) ?? [];
+    const key = String(tool.category ?? '');
+    const list = map.get(key) ?? [];
     list.push(tool);
-    map.set(tool.category, list);
+    map.set(key, list);
   }
   const order = categories.map((item) => item.key);
   const keys = [...map.keys()].sort((a, b) => {

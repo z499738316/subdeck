@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { HostFileDownload, HostInstallLink, HostItem } from '@/lib/api-types';
+import type { HostFileDownload, HostInstallLink, HostItem } from '../monitor-types';
 import { api } from '@/lib/api';
 import { ApiError } from '@/lib/errors';
 import { toast } from '@/lib/toast';
@@ -99,7 +99,7 @@ function useShortLink(hostId: number) {
     setState({ status: 'loading' });
     api
       .createHostInstallLink(hostId, hostBaseUrl())
-      .then((link) => {
+      .then(({ data: link }) => {
         if (!controller.signal.aborted) setState({ status: 'ready', link });
       })
       .catch((error: unknown) => {

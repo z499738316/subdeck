@@ -2,13 +2,13 @@ import { MemoryRouter } from 'react-router-dom';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Aggregate, AiModelEntry, Resource } from '@/lib/api-types';
+import type { Aggregate, AiModelEntry, Resource } from '@/pages/aggregates/aggregate-types';
+import { api } from '@/lib/api';
 import { copyText } from '@/lib/copy';
-import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
 import { AggregateCard } from './aggregate-card';
 
 vi.mock('@/lib/api', () => ({
-  api: { aggregate: vi.fn() },
+  api: { aggregateLink: vi.fn() },
 }));
 vi.mock('@/lib/copy', () => ({ copyText: vi.fn() }));
 vi.mock('@/lib/toast', () => ({
@@ -96,6 +96,7 @@ function aiAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     updatedAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
     subscriptions: [],
     publicPath: '/cc/demo-ai',
+    hasAccessToken: true,
     stats: { hasAccessToken: true },
     ...overrides,
   } as Aggregate;
@@ -168,7 +169,15 @@ function findDialog(title: string) {
 beforeEach(() => {
   vi.mocked(copyText).mockReset();
   vi.mocked(copyText).mockResolvedValue({ ok: true });
-  secretVault.clear();
+  vi.mocked(api.aggregateLink).mockReset();
+  vi.mocked(api.aggregateLink).mockResolvedValue({
+    data: {
+      url: 'https://deck.example.com/cc/demo-ai?token=card-token',
+      publicPath: '/cc/demo-ai',
+      kind: 'ai',
+      hasAccessToken: true,
+    },
+  });
 });
 
 describe('AI 聚合卡片内容', () => {
@@ -360,8 +369,7 @@ describe('AI 聚合卡片停用与复制', () => {
     expect(within(card).getByRole('switch')).toHaveAttribute('aria-label', '启用聚合 家庭 AI 聚合');
   });
 
-  it('confirms before copying a protected link and never renders the token', async () => {
-    secretVault.set(aggregateSecretKey(51), 'card-token');
+  it('confirms before copying a server-generated protected link and never renders the token', async () => {
     cardElement(aiAggregate(), [chatResource]);
     const card = screen.getByTestId('card-ai-51');
     within(card).getByTestId('action-copy-51').click();
@@ -372,6 +380,7 @@ describe('AI 聚合卡片停用与复制', () => {
     )!;
     confirm.click();
     await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
+    expect(api.aggregateLink).toHaveBeenCalledWith(51, {});
     expect(vi.mocked(copyText).mock.calls[0][0]).toContain('/cc/demo-ai?token=card-token');
   });
 });

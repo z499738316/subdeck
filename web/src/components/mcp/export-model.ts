@@ -1,4 +1,5 @@
 import { warningText } from '@/lib/warning-text';
+import type { MCP_EXPORT_RESPONSE } from '@/lib/contracts/generated';
 
 export interface ExportWarning {
   code: string;
@@ -7,28 +8,13 @@ export interface ExportWarning {
 
 export interface ExportVariable {
   name: string;
-  key?: string;
-  kind?: string;
-  serverId?: number;
-  serverName?: string;
+  key: string;
+  kind: 'builtin' | 'env' | 'header';
+  serverId: number;
+  serverName: string;
 }
 
-export interface ExportResult {
-  target: string;
-  id: number | null;
-  format: string;
-  plaintext: boolean;
-  baseUrl?: string;
-  urlSource?: string;
-  publicUrlAvailable?: boolean;
-  warning?: string | ExportWarning | null;
-  serverCount?: number;
-  variables?: ExportVariable[];
-  warnings?: ExportWarning[];
-  config?: Record<string, unknown>;
-  content?: Record<string, unknown>;
-  notice?: string;
-}
+export type ExportResult = MCP_EXPORT_RESPONSE['data'];
 
 export const MCP_EXPORT_FORMATS = [
   {

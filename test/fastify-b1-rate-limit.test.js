@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
 import { buildApp } from '../src/composition/fastify-app.js';
+import { generateSecretKey } from '../src/platform/crypto.js';
+import { initDb } from '../src/platform/db.js';
 import { createStubAuthService } from './helpers/fastify-test-app.js';
 
 /*
@@ -200,4 +202,75 @@ test('登录限流：6 次失败后第 7 次 429 + Retry-After 60（真实 auth 
     payload: JSON.stringify({ username: 'admin', password: 'wrong-password' }),
   });
   assert.equal(otherIp.statusCode, 401, '不同 IP 不应被锁定');
+});
+
+async function assertMethodBucketsIndependent(methodApp, cookie) {
+  const ip = '198.51.100.60';
+  const readUrl = '/api/v1/mcp/servers'; // 真实路由：GET max 120 / POST max 30，均为 key=ip
+  const read = () =>
+    methodApp.inject({ method: 'GET', url: readUrl, remoteAddress: ip, headers: { cookie } });
+  const write = () =>
+    methodApp.inject({
+      method: 'POST',
+      url: readUrl,
+      remoteAddress: ip,
+      headers: { cookie, 'content-type': 'application/json' },
+      payload: JSON.stringify({}),
+    });
+  // 31 次读：全部通过（远低于 GET max 120）。
+  for (let index = 0; index < 31; index += 1) {
+    const response = await read();
+    assert.equal(response.statusCode, 200, `第 ${index + 1} 次 GET：${response.payload}`);
+  }
+  // 读额度已用 31：写方法必须从自己的桶开始计数，不得 429。
+  const firstWrite = await write();
+  assert.notEqual(firstWrite.statusCode, 429, 'GET 不应耗尽写额度');
+  // 写桶独立计数：再写 29 次（共 30）仍放行，第 31 次写才 429。
+  for (let index = 0; index < 29; index += 1) {
+    const response = await write();
+    assert.notEqual(response.statusCode, 429, `第 ${index + 2} 次 POST 不应被限流`);
+  }
+  const limited = await write();
+  assertLimited(limited);
+  // 写桶耗尽不影响读桶：GET 仍放行。
+  const readAfterWriteLimit = await read();
+  assert.equal(readAfterWriteLimit.statusCode, 200, '写桶耗尽不应影响 GET');
+  // 读桶满 120 后，/deck 与根按归一化路由共享同方法桶。
+  for (let index = 32; index < 120; index += 1) {
+    const response = await read();
+    assert.equal(response.statusCode, 200, `第 ${index + 1} 次 GET：${response.payload}`);
+  }
+  const deckRead = await methodApp.inject({
+    method: 'GET',
+    url: '/deck/api/v1/mcp/servers',
+    remoteAddress: ip,
+    headers: { cookie },
+  });
+  assertLimited(deckRead);
+}
+
+test('桶键含方法：同 IP 同路由 31 GET 不耗尽写额度，GET/写桶互不影响', async () => {
+  const methodDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-b1-rl-method-'));
+  let methodApp = null;
+  let methodDb = null;
+  try {
+    generateSecretKey(path.join(methodDir, 'secret.key'));
+    ({ db: methodDb } = initDb({ dataDir: methodDir }));
+    methodApp = await buildApp({ db: methodDb, dataDir: methodDir });
+    const setup = await methodApp.inject({
+      method: 'POST',
+      url: '/api/v1/auth/setup',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({ username: 'admin', password: 'secret123' }),
+    });
+    assert.equal(setup.statusCode, 201);
+    await assertMethodBucketsIndependent(
+      methodApp,
+      String(setup.headers['set-cookie']).split(';')[0],
+    );
+  } finally {
+    await methodApp?.close();
+    methodDb?.close();
+    fs.rmSync(methodDir, { recursive: true, force: true });
+  }
 });

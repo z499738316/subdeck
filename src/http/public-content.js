@@ -1,5 +1,5 @@
 import { sha1 } from '../infra/crypto.js';
-import { ifNoneMatchMatches } from './http-conditional.js';
+import { ifNoneMatchMatches } from '../shared/conditional-request.js';
 
 /*
  * 公开内容响应（订阅/规则/TVBox/书源/OPML/raw/status 共用）。

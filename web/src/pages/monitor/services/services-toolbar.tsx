@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/select';
 import { PageToolbar } from '@/components/common/page-toolbar';
 import { SearchInput } from '@/components/common/search-input';
-import type { MonitorStatus } from '@/lib/api-types';
+import type { MonitorStatus } from '../monitor-types';
 import { cn } from '@/lib/utils';
 import type { MonitorSort } from './services-model';
 import { GROUP_NONE, MONITOR_STATUSES, monitorStatusLabel } from './services-model';

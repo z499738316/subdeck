@@ -1,4 +1,4 @@
-import type { MonitorChartPoint } from '@/lib/api-types';
+import type { MonitorChartPoint } from '../monitor-types';
 
 /** 响应时间曲线：24 小时、5 分钟桶、只统计成功心跳的桶内平均（02-ui §6.9）。 */
 

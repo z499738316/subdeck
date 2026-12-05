@@ -1,4 +1,5 @@
-import type { JsonObject, ResourceDetail } from '@/lib/api-types';
+import type { JsonObject } from '@/lib/types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { primaryMappingOfRows } from '@/lib/ai-models';
 import { hasRowBudgetValues, rowBudgetToPayload } from '@/lib/ai-model-budget';
 import { defaultBillingUnit, defaultUnitSize, deriveProtocol } from './constants';
@@ -111,15 +112,12 @@ export function buildAiPayload(values: AiModelFormValues): JsonObject {
   };
 }
 
-export function buildUpdatePayload(
-  resource: ResourceDetail,
-  values: AiModelFormValues,
-): JsonObject {
+/** 保存 payload：只含资源字段与 AI 配置；修订号由调用方通过 If-Match 发送。 */
+export function buildUpdatePayload(values: AiModelFormValues): JsonObject {
   return {
     name: values.name.trim(),
     description: values.description,
     enabled: values.enabled,
-    revision: resource.revision,
     ai: buildAiPayload(values),
   };
 }
@@ -131,7 +129,7 @@ export function buildUpdatePayload(
  * - 不发 mappings/pricing/budget/capabilities/typeConfig。
  */
 export function buildTestPayload(
-  resource: ResourceDetail,
+  resource: ResourceView,
   values: AiModelFormValues,
   modelIndex = 0,
 ): JsonObject {

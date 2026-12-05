@@ -1,5 +1,5 @@
 import { isRecord } from '@/lib/utils';
-import type { JsonSchemaLike, JsonSchemaProperty } from '@/lib/api-types';
+import type { JsonSchemaLike, JsonSchemaProperty } from './types';
 
 /*
  * 工具试调用（2.5.0）纯模型：schema 能力判断、表单/JSON 参数、超时与错误归一化。
@@ -67,7 +67,7 @@ function buildTemplate(fields: SchemaField[]): Record<string, unknown> {
 }
 
 /** schema → 默认模式/表单字段/JSON 模板；无 schema 或结构复杂时回退 JSON。 */
-export function analyzeSchema(schema?: JsonSchemaLike | null): SchemaModel {
+export function analyzeSchema(raw?: unknown): SchemaModel {
   const empty: SchemaModel = {
     mode: 'json',
     formSupported: false,
@@ -76,7 +76,8 @@ export function analyzeSchema(schema?: JsonSchemaLike | null): SchemaModel {
     jsonReason: '该工具未提供参数 schema；请用 JSON 手动填写参数对象。',
     additionalProperties: false,
   };
-  if (!schema || typeof schema !== 'object') return empty;
+  if (!isRecord(raw)) return empty;
+  const schema = raw as JsonSchemaLike;
   if (schema.type !== 'object') {
     return { ...empty, jsonReason: '该工具的参数 schema 不是对象，网关无法按契约调用。' };
   }

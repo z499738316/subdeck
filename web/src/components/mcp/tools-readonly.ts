@@ -1,4 +1,10 @@
-import { isToolUnavailable, toolKey, type EnabledMap, type ToolEntry } from './tools-model';
+import {
+  isToolUnavailable,
+  readOnlyHintOf,
+  toolKey,
+  type EnabledMap,
+  type ToolEntry,
+} from './tools-model';
 
 /*
  * 只读判定与只读预设（2.5.0）。
@@ -65,7 +71,7 @@ export function nameTokens(name: string): string[] {
 }
 
 export function readOnlyState(tool: ToolEntry): ReadOnlyState {
-  const hint = tool.annotations?.readOnlyHint;
+  const hint = readOnlyHintOf(tool.annotations);
   if (typeof hint === 'boolean') return hint ? 'declared' : 'none';
   if (tool.riskKind === 'read') return 'declared';
   if (tool.riskKind === 'network' || tool.riskKind === 'write') return 'none';

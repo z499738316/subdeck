@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
-import type { Resource } from '@/lib/api-types';
+import type { Resource } from '@/pages/aggregates/aggregate-types';
 import type { AggregateFormState } from './aggregate-model';
 import { Button } from '@/components/ui/button';
 import { FormField } from '@/components/common/form-field';
@@ -131,7 +131,7 @@ export function BookSourceFields({
         resourceIds: form.bookSourceIds.join(','),
         healthFilter: form.bookSourceHealth,
       });
-      setPreview(JSON.stringify(result.summary ?? result, null, 2));
+      setPreview(JSON.stringify(result.data, null, 2));
     } catch (err) {
       setError(errorMessage(err));
     } finally {

@@ -1,8 +1,8 @@
 import * as React from 'react';
-import type { Aggregate, JsonObject, RuleFormat } from '@/lib/api-types';
+import type { Aggregate, RuleFormat } from '@/pages/aggregates/aggregate-types';
+import type { RuleFormatPreviewResponse } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
-import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
 import { toast } from '@/lib/toast';
 import {
   Dialog,
@@ -16,11 +16,10 @@ import {
 import { Button } from '@/components/ui/button';
 import { NativeSelect } from '@/components/ui/input';
 import { CopyButton, ProtectedCopyButton } from '@/components/common/copy-button';
-import { useProtectedCopy } from '@/components/common/use-protected-copy';
-import { aggregateUrl, maskTokenUrl, withToken } from './aggregate-model';
 import { AggregateContentCacheSection } from './aggregate-content-cache';
 import { DEFAULT_LINK_FORMAT_ID, orderLinkFormats } from './link-format';
 import { Alert, InlineNote } from './ui-bits';
+import { useAggregateLinkCopy } from './use-aggregate-link-copy';
 
 const RULE_FORMATS = [
   { value: 'mihomo-text', label: 'mihomo text' },
@@ -28,41 +27,6 @@ const RULE_FORMATS = [
   { value: 'sing-box', label: 'sing-box' },
   { value: 'adguard', label: 'AdGuard' },
 ];
-
-/** 服务端声明有 token → true；明确无 token → false；字段缺失 → undefined（先 refetch 一次）。 */
-function declaredToken(aggregate: Aggregate): boolean | undefined {
-  const flag = aggregate.stats?.hasAccessToken;
-  if (flag === true || secretVault.has(aggregateSecretKey(aggregate.id))) return true;
-  if (flag === false) return false;
-  return undefined;
-}
-
-function formatLink(
-  aggregate: Aggregate,
-  format: RuleFormat,
-  options: Record<string, boolean>,
-  token: string | null,
-) {
-  const base = aggregateUrl(aggregate.publicPath);
-  const query: string[] = [];
-  if (format.id !== 'mihomo') query.push(`target=${encodeURIComponent(format.id)}`);
-  for (const [key, value] of Object.entries(options)) if (value) query.push(`${key}=true`);
-  const url = query.length ? `${base}${base.includes('?') ? '&' : '?'}${query.join('&')}` : base;
-  return withToken(url, token);
-}
-
-function useAggregateCopy(aggregate: Aggregate, buildUrl: (token: string | null) => string) {
-  const key = aggregateSecretKey(aggregate.id);
-  return useProtectedCopy({
-    objectKey: key,
-    getToken: () => secretVault.get(key),
-    refresh: async () => {
-      await api.aggregate(aggregate.id);
-    },
-    buildUrl,
-    hasToken: declaredToken(aggregate),
-  });
-}
 
 function FormatRow({
   aggregate,
@@ -73,15 +37,9 @@ function FormatRow({
   format: RuleFormat;
   options: Record<string, boolean>;
 }) {
-  const copy = useAggregateCopy(aggregate, (token) =>
-    formatLink(aggregate, format, options, token),
-  );
-  const full = formatLink(
-    aggregate,
-    format,
-    options,
-    secretVault.get(aggregateSecretKey(aggregate.id)),
-  );
+  const copy = useAggregateLinkCopy(aggregate, {
+    request: { format: format.id, ...options },
+  });
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-border-soft bg-surface-sunken px-2.5 py-2">
       <div className="min-w-0">
@@ -91,7 +49,9 @@ function FormatRow({
             <span className="text-meta text-accent">默认</span>
           ) : null}
         </div>
-        <div className="break-all font-mono text-meta text-muted">{maskTokenUrl(full)}</div>
+        <div className="break-all font-mono text-meta text-muted">
+          {aggregate.publicPath || '暂无公开路径'}
+        </div>
         <div className="text-meta text-dim">{format.description}</div>
       </div>
       <ProtectedCopyButton
@@ -178,7 +138,7 @@ function SubstorePreview({ aggregate }: { aggregate: Aggregate }) {
         subscriptions: aggregate.subscriptions,
         config: aggregate.config,
       });
-      setPreview(String(result.content || '(空)'));
+      setPreview(String(result.data.content || '(空)'));
     } catch (err) {
       const message = errorMessage(err);
       setError(message);
@@ -279,14 +239,19 @@ function RulePreviewControls({
 function RulesPreview({ aggregate }: { aggregate: Aggregate }) {
   const [format, setFormat] = React.useState('mihomo-text');
   const [strategy, setStrategy] = React.useState('merge');
-  const [result, setResult] = React.useState<JsonObject | null>(null);
+  const [result, setResult] = React.useState<RuleFormatPreviewResponse['data'] | null>(null);
   const [error, setError] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const run = async () => {
     setBusy(true);
     setError('');
     try {
-      setResult(await api.ruleFormatPreview({ aggregateId: aggregate.id, format, strategy }));
+      const response = await api.ruleFormatPreview({
+        aggregateId: aggregate.id,
+        format: format as 'mihomo-text' | 'mihomo-yaml' | 'sing-box' | 'adguard',
+        strategy,
+      });
+      setResult(response.data);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -314,8 +279,8 @@ function RulesPreview({ aggregate }: { aggregate: Aggregate }) {
           </pre>
           <div className="flex items-center justify-between gap-2">
             <span className="text-meta text-muted">
-              格式 {String(result.format || format)} · 转换{' '}
-              {String((result.stats as JsonObject)?.converted ?? '—')} 条
+              格式 {String(result.format || format)} · 转换 {String(result.stats?.converted ?? '—')}{' '}
+              条
             </span>
             <CopyButton getValue={() => String(result.content || '')} label="复制内容" />
           </div>
@@ -326,18 +291,12 @@ function RulesPreview({ aggregate }: { aggregate: Aggregate }) {
 }
 
 function FixedLink({ aggregate }: { aggregate: Aggregate }) {
-  const copy = useAggregateCopy(aggregate, (token) =>
-    withToken(aggregateUrl(aggregate.publicPath), token),
-  );
-  const full = withToken(
-    aggregateUrl(aggregate.publicPath),
-    secretVault.get(aggregateSecretKey(aggregate.id)),
-  );
+  const copy = useAggregateLinkCopy(aggregate);
   return (
     <div className="flex flex-col gap-3">
       <InlineNote>该类型只有固定公开链接，可直接复制或交给客户端使用。</InlineNote>
       <div className="break-all rounded-sm border border-border-soft bg-surface-sunken p-3 font-mono text-body">
-        {maskTokenUrl(full)}
+        {aggregate.publicPath || '暂无公开路径'}
       </div>
       <div>
         <ProtectedCopyButton
@@ -352,9 +311,7 @@ function FixedLink({ aggregate }: { aggregate: Aggregate }) {
 }
 
 function FooterCopy({ aggregate }: { aggregate: Aggregate }) {
-  const copy = useAggregateCopy(aggregate, (token) =>
-    withToken(aggregateUrl(aggregate.publicPath), token),
-  );
+  const copy = useAggregateLinkCopy(aggregate);
   return (
     <ProtectedCopyButton
       copy={copy}

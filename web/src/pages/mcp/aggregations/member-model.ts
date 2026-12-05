@@ -1,5 +1,5 @@
 import type { KeyValueRow } from '@/components/common/key-value-editor';
-import type { JsonObject } from '@/lib/api-types';
+import type { JsonObject } from '@/lib/types';
 import { AGG_NAME_MAX, validateAggregationSlug, type AggregationMember } from './aggregation-model';
 
 export const MEMBER_SLUG_MAX = 56;
@@ -140,6 +140,11 @@ export function buildPairPayload(
   return { pairs, error: null };
 }
 
+/** env/headers 键名不在 3.0 视图回显；未填写时省略字段，避免把已存密钥清空。 */
+function hasPairRows(rows: KeyValueRow[]): boolean {
+  return rows.some((row) => Boolean(row.key.trim() || row.value.trim()));
+}
+
 export interface MemberPayloadResult {
   payload: JsonObject;
   errors: Record<string, string>;
@@ -204,7 +209,7 @@ function buildRemotePayload(
     true,
   );
   if (headers.error) errors.headers = headers.error;
-  else payload.headers = headers.pairs;
+  else if (!editing || hasPairRows(form.headerRows)) payload.headers = headers.pairs;
 }
 
 export function buildMemberPayload(
@@ -234,7 +239,7 @@ export function buildMemberPayload(
     buildStdioPayload(form, editing, transportChanged, errors, payload);
     const env = buildPairPayload(form.envRows, form.envKeys, form.envRemoved, '环境变量', false);
     if (env.error) errors.env = env.error;
-    else payload.env = env.pairs;
+    else if (!editing || hasPairRows(form.envRows)) payload.env = env.pairs;
   } else {
     buildRemotePayload(form, editing, transportChanged, errors, payload);
   }

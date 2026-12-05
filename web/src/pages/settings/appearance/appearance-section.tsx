@@ -7,7 +7,7 @@ import { ThemePanel } from './theme-panel';
 
 export function AppearanceSection() {
   const me = useMe();
-  const username = typeof me.data?.username === 'string' ? me.data.username : '';
+  const username = typeof me.data?.data.username === 'string' ? me.data.data.username : '';
   const loading = me.isPending;
 
   return (

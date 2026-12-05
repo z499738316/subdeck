@@ -1,22 +1,25 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import * as espree from 'espree';
-import { parseApiRoutes } from './helpers/route-registry.js';
+import { initDb } from '../src/platform/db.js';
+import { buildApp } from '../src/composition/fastify-app.js';
+import { API_ROUTES } from '../src/http/fastify/contracts/index.js';
+import { assertB6aRouteManifest } from './helpers/b6a-route-manifest.js';
 
 /*
- * P2-A handler 模块化契约测试（静态部分）。
+ * P2-A handler 模块化契约测试（静态部分）+ B6a 路由集合快照。
  *
- * 迁移只改变 handler 的代码位置，不改变路由表。这里直接解析 server.js 的
- * apiRoutes 字面量，对迁移后的路由做 method/path/auth/handler 快照，
- * 并校验模块边界（无反向 import、无 console、decodeName 单一实现）。
+ * 生产入口已切到 Fastify：路由快照改为 buildApp().routeManifest 的
+ * {method,path,auth} 集合（不锁绝对顺序）；旧 apiRoutes 只保留模块边界/
+ * 审计 action 等存量断言，直到 B7 删除旧层。
  */
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const serverPath = path.join(root, 'server.js');
-const serverSource = fs.readFileSync(serverPath, 'utf8');
+const serverSource = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 const appSource = fs.readFileSync(path.join(root, 'src/composition/app.js'), 'utf8');
 
 const MODULES = {
@@ -80,240 +83,80 @@ const MODULES = {
   },
 };
 
-const EXPECTED_TOTAL_ROUTES = 174;
+/* ------------------------------ B6a 路由集合 ------------------------------ */
 
-// 历史版本 2.5.0 在 MCP server 块 #21 追加 POST /api/mcp/servers/:id/test-call，
-// 基线 #21 起的迁移路由整体后移 1 位；P1a 第二轮在资源版本域末尾追加
-// PUT /api/resources/:id/ai-upstream-keys/order（当前 #76），其后路由再后移 1 位。
-// 2.6.6 功能批：单密钥测试路由（当前 #77），其后路由再后移 1 位。
-// P1a 1a：新增 POST /api/ai/models/fetch（当前 #85），其后路由再后移 1 位。
-// 相对 base commit 29c737f 的迁移路由快照（家庭服务/客户端接入下线后按 handler 匹配）。
-const EXPECTED_ROUTES = [
-  {
-    index: 80,
-    method: 'POST',
-    path: '/api/tvbox/preview',
-    auth: true,
-    handler: 'tvboxCheckHandlers.handlePreviewTvbox',
-  },
-  {
-    index: 106,
-    method: 'GET',
-    path: '/api/subscription-checks',
-    auth: true,
-    handler: 'subscriptionCheckHandlers.handleSubscriptionCheckOverview',
-  },
-  {
-    index: 107,
-    method: 'POST',
-    path: '/api/subscription-checks/run-all',
-    auth: true,
-    handler: 'subscriptionCheckHandlers.handleRunAllSubscriptionChecks',
-  },
-  {
-    index: 108,
-    method: 'GET',
-    path: 're:^\\/api\\/subscription-checks\\/run\\/([^/]+)$',
-    auth: true,
-    handler: 'subscriptionCheckHandlers.handleGetSubscriptionCheckRun',
-  },
-  {
-    index: 109,
-    method: 'POST',
-    path: 're:^\\/api\\/subscription-checks\\/([^/]+)\\/run$',
-    auth: true,
-    handler: 'subscriptionCheckHandlers.handleRunSubscriptionCheck',
-  },
-  {
-    index: 110,
-    method: 'GET',
-    path: 're:^\\/api\\/subscription-checks\\/([^/]+)$',
-    auth: true,
-    handler: 'subscriptionCheckHandlers.handleSubscriptionCheckDetail',
-  },
-  {
-    index: 111,
-    method: 'GET',
-    path: '/api/book-source-checks',
-    auth: true,
-    handler: 'bookSourceCheckHandlers.handleBookSourceCheckOverview',
-  },
-  {
-    index: 112,
-    method: 'GET',
-    path: '/api/book-source-checks/estimate',
-    auth: true,
-    handler: 'bookSourceCheckHandlers.handleEstimateBookSourceCheck',
-  },
-  {
-    index: 113,
-    method: 'GET',
-    path: '/api/book-source-checks/aggregate-preview',
-    auth: true,
-    handler: 'bookSourceCheckHandlers.handlePreviewBookSourceHealthAggregate',
-  },
-  {
-    index: 114,
-    method: 'GET',
-    path: '/api/book-source-checks/runs',
-    auth: true,
-    handler: 'bookSourceCheckHandlers.handleListBookSourceCheckRuns',
-  },
-  {
-    index: 115,
-    method: 'POST',
-    path: '/api/book-source-checks/runs',
-    auth: true,
-    handler: 'bookSourceCheckHandlers.handleStartBookSourceCheckRun',
-  },
-  {
-    index: 116,
-    method: 'GET',
-    path: 're:^\\/api\\/book-source-checks\\/runs\\/([^/]+)\\/export$',
-    auth: true,
-    handler: 'bookSourceCheckHandlers.handleExportBookSourceCheckRun',
-  },
-  {
-    index: 117,
-    method: 'GET',
-    path: 're:^\\/api\\/book-source-checks\\/runs\\/([^/]+)$',
-    auth: true,
-    handler: 'bookSourceCheckHandlers.handleGetBookSourceCheckRun',
-  },
-  {
-    index: 118,
-    method: 'POST',
-    path: 're:^\\/api\\/book-source-checks\\/runs\\/([^/]+)\\/cancel$',
-    auth: true,
-    handler: 'bookSourceCheckHandlers.handleCancelBookSourceCheckRun',
-  },
-  {
-    index: 119,
-    method: 'POST',
-    path: 're:^\\/api\\/book-source-checks\\/([^/]+)\\/check$',
-    auth: true,
-    handler: 'bookSourceCheckHandlers.handleRecheckBookSource',
-  },
-  {
-    index: 120,
-    method: 'GET',
-    path: 're:^\\/api\\/book-source-checks\\/([^/]+)$',
-    auth: true,
-    handler: 'bookSourceCheckHandlers.handleBookSourceCheckDetail',
-  },
-  {
-    index: 121,
-    method: 'GET',
-    path: '/api/tvbox-checks/summary',
-    auth: true,
-    handler: 'tvboxCheckHandlers.handleTvboxCheckSummary',
-  },
-  {
-    index: 122,
-    method: 'GET',
-    path: '/api/tvbox-checks/runs',
-    auth: true,
-    handler: 'tvboxCheckHandlers.handleListTvboxCheckRuns',
-  },
-  {
-    index: 123,
-    method: 'POST',
-    path: '/api/tvbox-checks/runs',
-    auth: true,
-    handler: 'tvboxCheckHandlers.handleStartTvboxCheckRun',
-  },
-  {
-    index: 124,
-    method: 'POST',
-    path: 're:^\\/api\\/tvbox-checks\\/runs\\/([^/]+)\\/cancel$',
-    auth: true,
-    handler: 'tvboxCheckHandlers.handleCancelTvboxCheckRun',
-  },
-  {
-    index: 125,
-    method: 'GET',
-    path: 're:^\\/api\\/tvbox-checks\\/runs\\/([^/]+)$',
-    auth: true,
-    handler: 'tvboxCheckHandlers.handleGetTvboxCheckDetail',
-  },
-  {
-    index: 128,
-    method: 'GET',
-    path: '/api/notification-channels',
-    auth: true,
-    handler: 'notificationHandlers.handleListNotificationChannels',
-  },
-  {
-    index: 129,
-    method: 'POST',
-    path: '/api/notification-channels',
-    auth: true,
-    handler: 'notificationHandlers.handleCreateNotificationChannel',
-  },
-  {
-    index: 130,
-    method: 'POST',
-    path: '/api/notification-channels/test',
-    auth: true,
-    handler: 'notificationHandlers.handleTestNotificationDraft',
-  },
-  {
-    index: 131,
-    method: 'POST',
-    path: 're:^\\/api\\/notification-channels\\/(\\d+)\\/test$',
-    auth: true,
-    handler: 'notificationHandlers.handleTestNotificationChannel',
-  },
-  {
-    index: 132,
-    method: 'PATCH',
-    path: 're:^\\/api\\/notification-channels\\/(\\d+)\\/enabled$',
-    auth: true,
-    handler: 'notificationHandlers.handleSetNotificationChannelEnabled',
-  },
-  {
-    index: 133,
-    method: 'PUT',
-    path: 're:^\\/api\\/notification-channels\\/(\\d+)$',
-    auth: true,
-    handler: 'notificationHandlers.handleUpdateNotificationChannel',
-  },
-  {
-    index: 134,
-    method: 'DELETE',
-    path: 're:^\\/api\\/notification-channels\\/(\\d+)$',
-    auth: true,
-    handler: 'notificationHandlers.handleDeleteNotificationChannel',
-  },
-  {
-    index: 135,
-    method: 'GET',
-    path: '/api/notification-deliveries',
-    auth: true,
-    handler: 'notificationHandlers.handleListNotificationDeliveries',
-  },
-  {
-    index: 149,
-    method: 'GET',
-    path: '/api/stats/traffic',
-    auth: true,
-    handler: 'logsHandlers.handleTrafficStats',
-  },
-  {
-    index: 150,
-    method: 'GET',
-    path: '/api/logs/access',
-    auth: true,
-    handler: 'logsHandlers.handleAccessLogs',
-  },
-  {
-    index: 151,
-    method: 'GET',
-    path: '/api/logs/audit',
-    auth: true,
-    handler: 'logsHandlers.handleAuditLogs',
-  },
+const HTTP_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
+const PUBLIC_FAMILIES = [
+  '/sub/*',
+  '/profile/*',
+  '/rules/*',
+  '/tvbox/*',
+  '/booksource/*',
+  '/opml/*',
+  '/raw/*',
 ];
+
+function stripConstraint(url) {
+  return url.replace(/\([^)]*\)/g, '');
+}
+
+function tuplesOf(app) {
+  const tuples = [];
+  for (const route of app.routeManifest) {
+    for (const method of route.methods) {
+      tuples.push({
+        method,
+        path: stripConstraint(route.url),
+        auth: route.config?.auth,
+        accessLog: route.config?.accessLog === true,
+        external: route.config?.external === true,
+      });
+    }
+  }
+  return tuples;
+}
+
+function keyOf(item) {
+  return `${item.method} ${item.path}`;
+}
+
+function expand(methods, paths) {
+  return methods.flatMap((method) => paths.map((item) => `${method} ${item}`)).sort();
+}
+
+async function withBuiltApp(fn) {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-handler-contract-'));
+  const { db } = initDb({ dataDir });
+  try {
+    const app = await buildApp({ db, dataDir });
+    try {
+      return await fn(app);
+    } finally {
+      await app.close();
+    }
+  } finally {
+    try {
+      db.close();
+    } catch {
+      /* ignore */
+    }
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+}
+
+test('路由集合：157 条 /api/v1 操作 + /deck 副本 + 外部面 + 公开订阅 + 静态', async () => {
+  await withBuiltApp((app) =>
+    assertB6aRouteManifest(tuplesOf(app), {
+      API_ROUTES,
+      keyOf,
+      expand,
+      HTTP_METHODS,
+      PUBLIC_FAMILIES,
+    }),
+  );
+});
+
+/* ------------------------------ 存量模块边界 ------------------------------ */
 
 // 顺序无关地读取对象字面量的键名；允许对象定义在 createApp() 内部。
 function findVariableInit(node, variableName) {
@@ -338,7 +181,7 @@ function findVariableInit(node, variableName) {
 function parseObjectKeys(source, variableName) {
   const ast = espree.parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
   const init = findVariableInit(ast, variableName);
-  assert.ok(init, `src/app.js 必须定义 ${variableName}`);
+  assert.ok(init, `src/composition/app.js 必须定义 ${variableName}`);
   assert.equal(init.type, 'ObjectExpression', `${variableName} 必须是对象字面量`);
   return init.properties.map((property) => property.key.name || property.key.value);
 }
@@ -352,41 +195,16 @@ function listScriptFiles(dir) {
   });
 }
 
-const routes = parseApiRoutes(root);
-
-test('apiRoutes 快照：总数 174，迁移路由 method/path/auth/handler 不变', () => {
-  assert.equal(routes.length, EXPECTED_TOTAL_ROUTES);
-  for (const expected of EXPECTED_ROUTES) {
-    const actual = routes.find((route) => route.handler === expected.handler);
-    assert.ok(actual, `缺少迁移路由 ${expected.handler}`);
-    assert.equal(actual.method, expected.method, `${expected.handler} method`);
-    assert.equal(actual.path, expected.path, `${expected.handler} path`);
-    assert.equal(actual.auth, expected.auth, `${expected.handler} auth`);
-  }
-  // 主机/服务监控路由固定在 MCP 工具块之后（#48–#76）。
-  assert.equal(routes[48].path, '/api/hosts');
-  assert.equal(routes[55].path, '/api/host/report');
-  assert.equal(routes[64].path, '/api/monitors');
-  assert.equal(routes[76].handler, 'monitorHandlers.handleDeleteMonitor');
-});
-
-test('32 条迁移路由由 5 个模块工厂承接，且模块确实导出同名 handler', () => {
+test('32 个迁移 handler 仍由 5 个模块工厂导出，旧入口工厂只构造一次', () => {
   const expectedCounts = Object.fromEntries(
     Object.entries(MODULES).map(([name, spec]) => [name, spec.handlers.length]),
   );
-  const actualCounts = {};
-  for (const route of routes) {
-    const prefix = String(route.handler).split('.')[0];
-    if (!MODULES[prefix]) continue;
-    actualCounts[prefix] = (actualCounts[prefix] || 0) + 1;
-  }
-  assert.deepEqual(actualCounts, expectedCounts);
-  assert.equal(
-    Object.values(actualCounts).reduce((sum, count) => sum + count, 0),
-    Object.values(expectedCounts).reduce((sum, count) => sum + count, 0),
+  assert.deepEqual(
+    Object.values(expectedCounts).reduce((sum, n) => sum + n, 0),
+    32,
   );
 
-  for (const [prefix, spec] of Object.entries(MODULES)) {
+  for (const spec of Object.values(MODULES)) {
     const source = fs.readFileSync(path.join(root, spec.file), 'utf8');
     assert.ok(
       source.includes(`export function ${spec.factory}(`),
@@ -394,12 +212,12 @@ test('32 条迁移路由由 5 个模块工厂承接，且模块确实导出同�
     );
     for (const handler of spec.handlers) {
       assert.ok(source.includes(`function ${handler}(`), `${spec.file} 缺少 handler ${handler}`);
-      const routerRef = `${prefix}.${handler}`;
-      assert.ok(
-        routes.some((route) => route.handler === routerRef),
-        `apiRoutes 必须引用 ${routerRef}`,
-      );
     }
+    assert.deepEqual(
+      appSource.match(new RegExp(`${spec.factory}\\((\\w+)\\)`, 'g')) || [],
+      [`${spec.factory}(handlerDeps)`],
+      `${spec.factory} 必须在旧 createApp() 只构造一次并注入 handlerDeps`,
+    );
   }
 });
 
@@ -418,7 +236,7 @@ test('模块边界：无反向 import、无新增 console、decodeName 单一实
     assert.ok(!/\btrackAccess\s*\(/.test(source), `${spec.file} 不得新增 trackAccess`);
   }
 
-  // P3 起 decodeName 是共享 helper：server.js 不再定义，src/ 只允许一份实现。
+  // P3 起 decodeName 是共享 helper：入口不再定义，src/ 只允许一份实现。
   assert.equal(
     (serverSource.match(/function\s+decodeName\s*\(/g) || []).length,
     0,
@@ -443,17 +261,8 @@ test('模块边界：无反向 import、无新增 console、decodeName 单一实
   assert.match(
     appSource,
     /import\s+\{\s*decodeName\s*\}\s+from\s+['"]\.\.\/http\/route-params\.js['"]/,
-    'src/app.js 必须从共享 helper 导入 decodeName',
+    'src/composition/app.js 必须从共享 helper 导入 decodeName',
   );
-
-  for (const spec of Object.values(MODULES)) {
-    const factoryCalls = appSource.match(new RegExp(`${spec.factory}\\((\\w+)\\)`, 'g')) || [];
-    assert.deepEqual(
-      factoryCalls,
-      [`${spec.factory}(handlerDeps)`],
-      `${spec.factory} 必须在 createApp() 只构造一次并注入 handlerDeps`,
-    );
-  }
 });
 
 test('server.js 不再定义迁移的 32 个 handler 与 3 个私有 helper', () => {

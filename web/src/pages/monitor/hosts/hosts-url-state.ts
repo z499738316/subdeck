@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import type { HostStatus } from '@/lib/api-types';
+import type { HostStatus } from '../monitor-types';
 import type { HostSort } from './hosts-model';
 
 /** 主机 tab 的 URL 状态（02-ui §5.2）：q/group/status/sort；非法枚举 canonical 回默认。 */

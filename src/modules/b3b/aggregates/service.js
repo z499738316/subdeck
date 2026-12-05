@@ -201,6 +201,9 @@ async function update(ctx, id, input = {}, expectedRevision) {
     new Date(ctx.clock()).toISOString(),
   );
   if (Number(result.changes || 0) !== 1) return conflictResult(ctx.repository.findRowById(id));
+  // 配置/revision/启停变化后旧快照一律失效（与旧 updateAggregate 同口径）。
+  ctx.repository.clearSubscriptionContentCache(id);
+  ctx.repository.clearTvboxCache(id);
   let updated = internalOf(ctx, ctx.repository.findRowById(id));
   if (updated.kind === 'profile') {
     ctx.content.prepareLinks(updated.config);
@@ -335,6 +338,23 @@ export function createAggregatesServices({ db, crypto, substore, clock = Date.no
     ...mutations,
     serialize: (aggregate, options) => ctx.views.serializeView(aggregate, options),
     internalOf: (row) => internalOf(ctx, row),
+    // 公开订阅输出（B6a）复用同一套内部聚合/视图/链接生成逻辑，不直接读旧 db。
+    findInternalBySlug: (slug) => internalOf(ctx, ctx.repository.findRowBySlug(slug)),
+    findInternalById: (id) => internalOf(ctx, ctx.repository.findRowById(id)),
+    buildPublicProfileContent: (aggregate, options) =>
+      ctx.content.buildProfileContent(aggregate, options),
+    preparePublicProfileLinks: (config) => ctx.content.prepareLinks(config),
+    findPublicResource: (id) => ctx.views.findResourceById(id),
+    listPublicResourcesByKind: (kind) =>
+      ctx.repository.listResourceRowsByKind(kind).map((row) => ctx.views.rowToResource(row)),
+    isSubscriptionEnabled: (name) => ctx.repository.isSubscriptionEnabled(name),
+    publicGateway: {
+      ensureAggregateCollection: (...args) => ctx.gateway.ensureAggregateCollection(...args),
+      aggregateCollectionName: (id) => ctx.gateway.aggregateCollectionName(id),
+    },
+    publicSubstore: {
+      request: (pathname, options) => substore.request(pathname, options),
+    },
     repository: ctx.repository,
     dispose() {},
   };

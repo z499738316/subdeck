@@ -2,9 +2,9 @@ import * as React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Aggregate, Resource } from '@/lib/api-types';
+import type { Aggregate, Resource } from '@/pages/aggregates/aggregate-types';
+import { api } from '@/lib/api';
 import { copyText } from '@/lib/copy';
-import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
 import {
   createAggregateForm,
   type AggregateFormState,
@@ -12,11 +12,10 @@ import {
 } from './aggregate-model';
 import { FileFields, FilePublicLinkNote } from './kind-fields-file';
 
-vi.mock('@/lib/api', () => ({ api: { aggregate: vi.fn() } }));
+vi.mock('@/lib/api', () => ({ api: { aggregateLink: vi.fn() } }));
 vi.mock('@/lib/copy', () => ({ copyText: vi.fn() }));
 
 afterEach(() => {
-  secretVault.clear();
   vi.mocked(copyText).mockReset();
 });
 
@@ -275,6 +274,7 @@ function fileAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     updatedAt: '',
     subscriptions: [],
     publicPath: '/opml/file-7k2m9q1x.xml',
+    hasAccessToken: false,
     stats: {},
     ...overrides,
   };
@@ -306,8 +306,15 @@ describe('FilePublicLinkNote 编辑态公开链接', () => {
 
   it('受保护聚合走二次确认，token 只进剪贴板', async () => {
     vi.mocked(copyText).mockResolvedValue({ ok: true });
-    const existing = fileAggregate({ stats: { hasAccessToken: true } });
-    secretVault.set(aggregateSecretKey(existing.id), 'stored-token');
+    const existing = fileAggregate({ hasAccessToken: true });
+    vi.mocked(api.aggregateLink).mockResolvedValue({
+      data: {
+        url: 'https://deck.example.com/opml/file-7k2m9q1x.xml?token=stored-token',
+        publicPath: '/opml/file-7k2m9q1x.xml',
+        kind: 'file',
+        hasAccessToken: true,
+      },
+    });
     render(
       <MemoryRouter>
         <FilePublicLinkNote
@@ -325,7 +332,9 @@ describe('FilePublicLinkNote 编辑态公开链接', () => {
       '/opml/file-7k2m9q1x.xml?token=stored-token',
     );
   });
+});
 
+describe('FilePublicLinkNote 停用与空态', () => {
   it('停用聚合附 404 提示但复制仍可用', () => {
     render(
       <MemoryRouter>

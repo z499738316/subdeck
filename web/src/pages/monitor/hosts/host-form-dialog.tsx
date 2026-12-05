@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
-import type { HostItem, HostMutationInput } from '@/lib/api-types';
+import type { HostItem, HostMutationInput } from '../monitor-types';
 import { errorMessage } from '@/lib/errors';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';

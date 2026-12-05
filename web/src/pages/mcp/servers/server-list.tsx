@@ -3,7 +3,7 @@ import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
 import { ResourceCardGrid, ResourceCardSkeletons } from '@/components/common/resource-card-grid';
 import { cardEntryStyle } from '@/components/common/card-entry';
-import type { McpServer, McpServerListResponse } from '@/lib/api-types';
+import type { McpServer, McpServerListResponse } from '@/components/mcp/types';
 import type { CheckOutcome } from '@/components/mcp/check-model';
 import { warningText } from '@/lib/warning-text';
 import { BuiltinServerCard, McpServerCard, type ServerCallbacks } from './server-cards';
@@ -85,8 +85,8 @@ function ServerGrid({
 
 function ServerListWarning({ data }: { data: McpServerListResponse | undefined }) {
   const warning =
-    warningText(data?.warning) ||
-    (data?.publicUrlAvailable === false ? '对外地址未配置，公开链接使用相对路径' : '');
+    warningText(data?.meta.warning) ||
+    (data?.meta.publicUrlAvailable === false ? '对外地址未配置，公开链接使用相对路径' : '');
   if (!warning) return null;
   return (
     <p className="mb-3 rounded-sm border border-warn/50 bg-warn-soft px-3 py-2 text-body text-warn">

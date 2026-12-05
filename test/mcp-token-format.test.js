@@ -17,14 +17,18 @@ import test from 'node:test';
  * 断言消息只输出状态/长度/布尔，不打印完整 Token 或 hash。
  */
 
+const legacyDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-mcp-token-legacy-'));
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-mcp-token-format-'));
-process.env.DATA_DIR = dataDir;
+process.env.DATA_DIR = legacyDataDir;
 process.env.SUB_DECK_HOLIDAY_SCHEDULER = '0';
 process.env.SUB_DECK_MCP_SCHEDULER = '0';
 
 const { generateToken, MCP_TOKEN_PREFIX_LENGTH } = await import('../src/mcp-tokens.js');
 const { db } = await import('../src/db.js');
 const { startSyntheticInstance } = await import('./helpers/p2cd-instance.js');
+const { generateSecretKey } = await import('../src/platform/crypto.js');
+// 3.0 空库不生成 secret.key；MCP 端点配置加密需要配对 key（见 schema-3.0 §9）。
+generateSecretKey(path.join(dataDir, 'secret.key'));
 
 const TOKEN_PATTERN = /^sk-[A-Za-z0-9]{48}$/;
 const PREFIX_PATTERN = /^sk-[A-Za-z0-9]{9}$/;
@@ -56,8 +60,8 @@ async function createToken(pathname, name) {
     method: 'POST',
     body: { name, profile: 'readonly', rateLimit: 600 },
   });
-  assert.equal(result.status, 201, '创建 Token 应返回 201');
-  return result.body;
+  assert.equal(result.status, 201, `创建 Token 应返回 201：${result.status}`);
+  return result.body.data;
 }
 
 function tokenRow(id) {
@@ -86,7 +90,7 @@ function insertLegacyToken(plain, name) {
 }
 
 test.before(async () => {
-  instance = await startSyntheticInstance({ preload: false });
+  instance = await startSyntheticInstance({ preload: false, dataDir });
   await instance.login();
   dbWriter = new Database(instance.dbPath);
   dbWriter.exec('PRAGMA busy_timeout = 5000');
@@ -105,6 +109,7 @@ test.after(async () => {
   } catch {
     /* already closed */
   }
+  fs.rmSync(legacyDataDir, { recursive: true, force: true });
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
@@ -137,30 +142,29 @@ test('generateToken：200 次全部为 sk-+48 位 base62、唯一、覆盖 62 �
 
 test('创建/列表/审计：明文只在创建响应一次，列表与审计只含 12 位前缀', async () => {
   const name = '格式-创建列表';
-  const created = await createToken('/api/mcp/tokens', name);
-  assert.equal(created.plaintext, created.token, 'token 与 plaintext 必须一致');
-  assert.match(created.token, TOKEN_PATTERN);
-  assert.equal(created.item.tokenPrefix, created.token.slice(0, 12));
+  const created = await createToken('/api/v1/mcp/tokens', name);
+  assert.match(created.plaintext, TOKEN_PATTERN);
+  assert.equal(created.item.tokenPrefix, created.plaintext.slice(0, 12));
 
-  const serverCreated = await createToken('/api/mcp/servers/0/tokens', '格式-端点创建');
-  assert.match(serverCreated.token, TOKEN_PATTERN);
-  assert.equal(serverCreated.item.tokenPrefix, serverCreated.token.slice(0, 12));
+  const serverCreated = await createToken('/api/v1/mcp/servers/0/tokens', '格式-端点创建');
+  assert.match(serverCreated.plaintext, TOKEN_PATTERN);
+  assert.equal(serverCreated.item.tokenPrefix, serverCreated.plaintext.slice(0, 12));
 
-  const list = await instance.request('/api/mcp/tokens');
+  const list = await instance.request('/api/v1/mcp/tokens');
   assert.equal(list.status, 200);
-  const listed = list.body.items.find((item) => item.id === created.item.id);
+  const listed = list.body.data.find((item) => item.id === created.item.id);
   assert.ok(listed, '列表应包含新 Token');
   assert.match(listed.tokenPrefix, PREFIX_PATTERN);
   assert.equal(listed.tokenPrefix.length, 12);
   for (const key of ['token', 'plaintext', 'tokenHash', 'token_hash', 'hash']) {
     assert.equal(key in listed, false, `列表不得暴露 ${key}`);
   }
-  assert.equal(list.text.includes(created.token), false, '列表响应不得包含明文');
+  assert.equal(list.text.includes(created.plaintext), false, '列表响应不得包含明文');
   assert.equal(list.text.includes(tokenRow(created.item.id).token_hash), false, '列表不得含 hash');
 
   const audit = latestTokenAudit('mcp.token_create', name);
-  assert.equal(audit.detail.prefix, created.token.slice(0, 12), '审计只记 12 位前缀');
-  assert.equal(audit.raw.includes(created.token), false, '审计不得包含明文');
+  assert.equal(audit.detail.prefix, created.plaintext.slice(0, 12), '审计只记 12 位前缀');
+  assert.equal(audit.raw.includes(created.plaintext), false, '审计不得包含明文');
   assert.equal(audit.raw.includes(tokenRow(created.item.id).token_hash), false, '审计不得含 hash');
   assert.equal(Object.hasOwn(audit.detail, 'token'), false);
   assert.equal(Object.hasOwn(audit.detail, 'plaintext'), false);
@@ -169,8 +173,8 @@ test('创建/列表/审计：明文只在创建响应一次，列表与审计只
 /* ------------------------------ 调用鉴权 ------------------------------ */
 
 test('调用：正确值 ping 200；错误值/仅前缀/同前缀不同后缀 401；query token 不生效', async () => {
-  const created = await createToken('/api/mcp/servers/0/tokens', '格式-鉴权');
-  const plain = created.token;
+  const created = await createToken('/api/v1/mcp/servers/0/tokens', '格式-鉴权');
+  const plain = created.plaintext;
 
   const ok = await rpc({ token: plain });
   assert.equal(ok.status, 200, '正确 Token 必须 200');
@@ -196,23 +200,24 @@ test('调用：正确值 ping 200；错误值/仅前缀/同前缀不同后缀 40
 /* -------------------------------- 轮换 -------------------------------- */
 
 test('轮换：新值新格式、previousPrefix、旧值 401、其它 Token 200、只改目标行、审计只含前缀', async () => {
-  const target = await createToken('/api/mcp/tokens', '格式-轮换目标');
-  const other = await createToken('/api/mcp/tokens', '格式-轮换无关');
+  const target = await createToken('/api/v1/mcp/tokens', '格式-轮换目标');
+  const other = await createToken('/api/v1/mcp/tokens', '格式-轮换无关');
+  const plain = target.plaintext;
   const targetBefore = tokenRow(target.item.id);
   const otherBefore = tokenRow(other.item.id);
 
-  const rotated = await instance.request(`/api/mcp/tokens/${target.item.id}/rotate`, {
+  const rotated = await instance.request(`/api/v1/mcp/tokens/${target.item.id}/actions/rotate`, {
     method: 'POST',
   });
   assert.equal(rotated.status, 200, '轮换应 200');
-  const newPlain = rotated.body.token;
+  const newPlain = rotated.body.data.plaintext;
   assert.match(newPlain, TOKEN_PATTERN, '轮换值必须为新格式');
-  assert.equal(rotated.body.previousPrefix, target.item.tokenPrefix);
-  assert.equal(rotated.body.item.tokenPrefix, newPlain.slice(0, 12));
+  assert.equal(rotated.body.data.previousPrefix, target.item.tokenPrefix);
+  assert.equal(rotated.body.data.item.tokenPrefix, newPlain.slice(0, 12));
 
-  assert.equal((await rpc({ token: target.token })).status, 401, '旧值轮换后必须 401');
+  assert.equal((await rpc({ token: plain })).status, 401, '旧值轮换后必须 401');
   assert.equal((await rpc({ token: newPlain })).status, 200, '新值必须 200');
-  assert.equal((await rpc({ token: other.token })).status, 200, '其它 Token 不受影响');
+  assert.equal((await rpc({ token: other.plaintext })).status, 200, '其它 Token 不受影响');
 
   const targetAfter = tokenRow(target.item.id);
   const otherAfter = tokenRow(other.item.id);
@@ -226,11 +231,11 @@ test('轮换：新值新格式、previousPrefix、旧值 401、其它 Token 200�
   assert.equal(audit.detail.prefix, newPlain.slice(0, 12));
   assert.equal(audit.raw.includes(newPlain), false, '轮换审计不得包含新明文');
 
-  const revoke = await instance.request(`/api/mcp/tokens/${target.item.id}/revoke`, {
-    method: 'POST',
+  const revoke = await instance.request(`/api/v1/mcp/tokens/${target.item.id}`, {
+    method: 'DELETE',
   });
-  assert.equal(revoke.status, 200, '撤销应 200');
-  const again = await instance.request(`/api/mcp/tokens/${target.item.id}/rotate`, {
+  assert.equal(revoke.status, 204, '撤销应 204');
+  const again = await instance.request(`/api/v1/mcp/tokens/${target.item.id}/actions/rotate`, {
     method: 'POST',
   });
   assert.equal(again.status, 400, '已撤销轮换必须 400');
@@ -257,23 +262,23 @@ test('旧 sdk_ Token：继续鉴权、同前缀不同 hash 各自可用、新建
   assert.notEqual(beforeA.token_hash, beforeB.token_hash, '同前缀必须不同 hash');
 
   // 新建与轮换其他新格式 Token 后，旧行 hash/prefix 逐字节不变。
-  const fresh = await createToken('/api/mcp/tokens', '旧格式-新相邻');
-  await instance.request(`/api/mcp/tokens/${fresh.item.id}/rotate`, { method: 'POST' });
+  const fresh = await createToken('/api/v1/mcp/tokens', '旧格式-新相邻');
+  await instance.request(`/api/v1/mcp/tokens/${fresh.item.id}/actions/rotate`, { method: 'POST' });
   assert.deepEqual(tokenRow(idA), beforeA, '旧格式 A 行不得被改写');
   assert.deepEqual(tokenRow(idB), beforeB, '旧格式 B 行不得被改写');
   assert.equal((await rpc({ token: plainA })).status, 200, '新建/轮换后旧格式 A 仍 200');
 
-  const list = await instance.request('/api/mcp/servers/0/tokens');
+  const list = await instance.request('/api/v1/mcp/servers/0/tokens');
   assert.equal(list.status, 200);
   for (const id of [idA, idB]) {
-    const item = list.body.items.find((entry) => entry.id === id);
+    const item = list.body.data.find((entry) => entry.id === id);
     assert.ok(item, '列表应包含旧格式 Token');
     assert.equal(item.tokenPrefix, sharedPrefix, '列表必须显示旧前缀原值');
   }
   assert.equal(list.text.includes(plainA), false, '列表不得包含旧明文');
 
-  const revoked = await instance.request(`/api/mcp/tokens/${idA}/revoke`, { method: 'POST' });
-  assert.equal(revoked.status, 200);
+  const revoked = await instance.request(`/api/v1/mcp/tokens/${idA}`, { method: 'DELETE' });
+  assert.equal(revoked.status, 204);
   assert.equal((await rpc({ token: plainA })).status, 401, '撤销后旧格式必须 401');
   assert.equal((await rpc({ token: plainB })).status, 200, '撤销 A 不影响同前缀的 B');
   assert.deepEqual(tokenRow(idB), beforeB, '撤销 A 不得改写 B 行');

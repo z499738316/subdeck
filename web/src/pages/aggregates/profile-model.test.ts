@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Aggregate } from '@/lib/api-types';
+import type { Aggregate } from '@/pages/aggregates/aggregate-types';
 import {
   asProfileConfig,
   clampInterval,
@@ -124,7 +124,7 @@ describe('validateProfileConfig', () => {
 });
 
 describe('profile payload and helpers', () => {
-  it('includes slug, kind, enabled and the loaded revision', () => {
+  it('includes slug, kind and enabled; revision 由 If-Match 传递', () => {
     const payload = profileUpdatePayload(
       profileAggregate(),
       ' 新名字 ',
@@ -136,9 +136,9 @@ describe('profile payload and helpers', () => {
       slug: 'profile-main',
       kind: 'profile',
       enabled: false,
-      revision: 5,
     });
-    expect((payload.config as Record<string, unknown>).final).toBe('PROXY');
+    expect(payload).not.toHaveProperty('revision');
+    expect(payload.config.final).toBe('PROXY');
   });
 
   it('derives stats, final options and rule labels', () => {
@@ -156,7 +156,9 @@ describe('profile payload and helpers', () => {
       ),
     ).toBe('规则聚合');
     expect(idsOf(config)).toEqual([]);
+    // 公开路径只取服务端 publicPath；不再由 slug 拼 /profile/<slug>.yaml。
     expect(profilePath(profileAggregate())).toBe('/profile/profile-main.yaml');
+    expect(profilePath(profileAggregate({ publicPath: '' }))).toBe('');
     expect(clampInterval('999', 300, 30, 86400)).toBe(999);
     expect(clampInterval('nope', 300, 30, 86400)).toBe(300);
     expect(clampInterval('-1', 300, 30, 86400)).toBe(30);

@@ -17,6 +17,10 @@ const root = path.resolve(import.meta.dirname, '..');
 const dataDir = process.env.E2E_DATA_DIR
   ? assertTempDataDir(process.env.E2E_DATA_DIR)
   : fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-uicheck-data-'));
+// 3.0 空库不自动生成 secret.key；MCP/通知夹具需要加密写入，启动前补一把临时 key。
+if (!fs.existsSync(path.join(dataDir, 'secret.key'))) {
+  fs.writeFileSync(path.join(dataDir, 'secret.key'), crypto.randomBytes(32));
+}
 // 外部的 E2E_VISUAL_DIR 一律不沿用（可能指向 e2e 正在使用的目录），只认本工具自己的临时目录。
 const visualDir = process.env.UICHECK_VISUAL_DIR
   ? assertTempDataDir(process.env.UICHECK_VISUAL_DIR)
@@ -59,7 +63,7 @@ export default defineConfig({
   webServer: {
     command: 'npm run build:web && node --no-warnings server.js',
     cwd: root,
-    url: `${baseURL}/deck/api/auth/me`,
+    url: `${baseURL}/health`,
     reuseExistingServer: false,
     timeout: 120_000,
     env: {

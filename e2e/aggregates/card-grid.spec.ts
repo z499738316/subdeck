@@ -1,13 +1,22 @@
 import crypto from 'node:crypto';
-import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import {
+  e2eApiContext,
+  expect,
+  test,
+  type APIRequestContext,
+  type Locator,
+  type Page,
+} from '../helpers/playwright';
 import {
   BASE_PATH,
   createAggregate,
   createResource,
+  deleteEntity,
   expectNoFixtureResidue,
   expectNoPageOverflow,
   gotoHash,
   loginApi,
+  seedSubstoreAggregate,
   themeInitScript,
   uniqueSuffix,
   type AggregateFixture,
@@ -35,7 +44,8 @@ const THREE = `${PREFIX}三张-`;
 const MCP_NAME = `${PREFIX}MCP聚合`;
 const LONG_NAME = `${CORE}${'超长聚合名称'.repeat(9)}`;
 const CARD_SELECTOR = '[data-testid="page-aggregates"] article[data-testid^="card-"]';
-const MCP_AGGREGATIONS_ROUTE = /\/deck\/api\/mcp\/aggregations(\?.*)?$/;
+const MCP_AGGREGATIONS_ROUTE = /\/deck\/api\/v1\/mcp\/aggregations(\?.*)?$/;
+const EMPTY_PAGINATION = { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false };
 
 let api: APIRequestContext;
 const resources: ResourceFixture[] = [];
@@ -199,18 +209,18 @@ async function seedThree(): Promise<void> {
 }
 
 async function seedMcpAggregation(): Promise<{ id: number; name: string; slug: string }> {
-  const response = await api.post(`${BASE_PATH}/api/mcp/aggregations`, {
+  const response = await api.post(`${BASE_PATH}/api/v1/mcp/aggregations`, {
     data: { name: MCP_NAME, slug: `r6t${compactSuffix()}mcp-agg` },
   });
   expect(response.status(), await response.text()).toBe(201);
   const payload = (await response.json()) as {
-    aggregation: { id: number; name: string; slug: string };
+    data: { aggregation: { id: number; name: string; slug: string } };
   };
-  return payload.aggregation;
+  return payload.data.aggregation;
 }
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
   const seeds = await seedResources();
   await seedCore(seeds);
@@ -223,17 +233,17 @@ test.afterAll(async () => {
   const mcpFixture = mcpAggregation;
   if (mcpFixture) {
     const response = await api.delete(
-      `${BASE_PATH}/api/mcp/aggregations/${mcpFixture.id}?confirm=true`,
+      `${BASE_PATH}/api/v1/mcp/aggregations/${mcpFixture.id}?confirm=true`,
     );
     expect([200, 204, 404], '清理 R6-T- 测试 MCP 聚合').toContain(response.status());
   }
   for (const aggregate of createdAggregates) {
-    const response = await api.delete(`${BASE_PATH}/api/aggregates/${aggregate.id}`);
-    expect([200, 204, 404], '清理 R6-T- 测试聚合').toContain(response.status());
+    const response = await deleteEntity(api, `${BASE_PATH}/api/v1/aggregates/${aggregate.id}`);
+    expect([200, 204, 404], '清理 R6-T- 测试聚合').toContain(response.status);
   }
   for (const resource of resources) {
-    const response = await api.delete(`${BASE_PATH}/api/resources/${resource.id}`);
-    expect([200, 204, 404], '清理 R6-T- 测试资源').toContain(response.status());
+    const response = await deleteEntity(api, `${BASE_PATH}/api/v1/resources/${resource.id}`);
+    expect([200, 204, 404], '清理 R6-T- 测试资源').toContain(response.status);
   }
   await expectNoFixtureResidue(api, PREFIX);
   await api?.dispose();
@@ -288,7 +298,7 @@ function rows(cards: CardMetrics[]): CardMetrics[][] {
   return [...groups.values()];
 }
 
-const AGGREGATES_ROUTE = /\/deck\/api\/aggregates(\?.*)?$/;
+const AGGREGATES_ROUTE = /\/deck\/api\/v1\/aggregates(\?.*)?$/;
 
 async function delayAggregateList(page: Page, delayMs: number): Promise<void> {
   await page.route(AGGREGATES_ROUTE, async (route) => {
@@ -586,13 +596,12 @@ test('类型操作齐全、可访问名含聚合名称、profile 编辑器入口
 
 test('substore：collection 夹具下为同一标准卡，格式操作打开订阅链接对话框', async ({ page }) => {
   const suffix = compactSuffix();
-  const fixture = await trackAggregate({
+  const fixture = seedSubstoreAggregate({
     name: `${PREFIX}订阅-格式聚合`,
     slug: `r6t${suffix}agg-substore`,
-    kind: 'substore',
-    collection: `${PREFIX}虚构组合`,
     accessToken: crypto.randomBytes(16).toString('hex'),
   });
+  createdAggregates.push(fixture);
   try {
     await openList(page, { width: 390, height: 844 }, `${PREFIX}订阅-`);
     const card = page.getByTestId(`card-substore-${fixture.id}`);
@@ -634,8 +643,8 @@ test('substore：collection 夹具下为同一标准卡，格式操作打开订�
     await expect(dialog).toBeHidden();
     await expectNoPageOverflow(page);
   } finally {
-    const response = await api.delete(`${BASE_PATH}/api/aggregates/${fixture.id}`);
-    expect([200, 204, 404], '清理 substore 夹具').toContain(response.status());
+    const response = await deleteEntity(api, `${BASE_PATH}/api/v1/aggregates/${fixture.id}`);
+    expect([200, 204, 404], '清理 substore 夹具').toContain(response.status);
     const index = createdAggregates.findIndex((item) => item.id === fixture.id);
     if (index >= 0) createdAggregates.splice(index, 1);
   }
@@ -670,8 +679,8 @@ test('启停请求中：开关禁用可见、文案与卡片几何不变，成�
   const toggle = card.getByRole('switch');
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
   const before = await card.boundingBox();
-  await page.route(/\/deck\/api\/aggregates\/\d+\/enabled$/, async (route) => {
-    if (route.request().method() !== 'PATCH') {
+  await page.route(/\/deck\/api\/v1\/aggregates\/\d+\/enabled$/, async (route) => {
+    if (route.request().method() !== 'PUT') {
       await route.continue();
       return;
     }
@@ -693,7 +702,7 @@ test('启停请求中：开关禁用可见、文案与卡片几何不变，成�
   ).toBeLessThanOrEqual(1);
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
   await expect(card).toContainText('停用');
-  await page.unroute(/\/deck\/api\/aggregates\/\d+\/enabled$/);
+  await page.unroute(/\/deck\/api\/v1\/aggregates\/\d+\/enabled$/);
   await toggle.focus();
   await page.keyboard.press('Space');
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
@@ -807,9 +816,9 @@ test('MCP 并入聚合页：真实计数、同一标准网格、kind=mcp 只显�
   const chip = page.getByTestId('filter-mcp');
   await expect(chip).toHaveAttribute('aria-pressed', 'false');
   await expect(chip).not.toHaveText(/—/);
-  const listResponse = await api.get(`${BASE_PATH}/api/mcp/aggregations`);
+  const listResponse = await api.get(`${BASE_PATH}/api/v1/mcp/aggregations`);
   expect(listResponse.status()).toBe(200);
-  const mcpTotal = ((await listResponse.json()) as { items: unknown[] }).items.length;
+  const mcpTotal = ((await listResponse.json()) as { data: unknown[] }).data.length;
   expect(mcpTotal, 'MCP 计数来自真实接口').toBeGreaterThanOrEqual(1);
   await expect(chip).toContainText(String(mcpTotal));
   await expect(page.getByTestId('filter-all')).toHaveAttribute('aria-pressed', 'true');
@@ -845,24 +854,23 @@ test('M9：warning 对象不崩溃、卡片无 [object Object]、相对地址禁
     code: 'public_url_unavailable',
     message: '无法生成绝对地址，请使用相对路径或配置对外地址',
   };
-  const listResponse = await api.get(`${BASE_PATH}/api/mcp/aggregations`);
+  const listResponse = await api.get(`${BASE_PATH}/api/v1/mcp/aggregations`);
   expect(listResponse.status()).toBe(200);
   const payload = (await listResponse.json()) as {
-    items: Array<Record<string, unknown>>;
-    [key: string]: unknown;
+    data: Array<Record<string, unknown>>;
+    pagination: Record<string, unknown>;
+    meta: Record<string, unknown>;
   };
   const body = JSON.stringify({
-    ...payload,
-    warning,
-    publicUrlAvailable: false,
-    urlSource: 'relative',
-    items: payload.items.map((item) => ({
+    data: payload.data.map((item) => ({
       ...item,
       warning,
       publicUrlAvailable: false,
       urlSource: 'relative',
       url: item.path,
     })),
+    pagination: payload.pagination,
+    meta: { ...payload.meta, warning, publicUrlAvailable: false, urlSource: 'relative' },
   });
   await fulfillMcpList(page, 200, body);
   try {
@@ -894,25 +902,27 @@ test('M9：warning 对象不崩溃、卡片无 [object Object]、相对地址禁
 test('M9 详情：warning 对象不崩溃、相对地址复制禁用', async ({ page }) => {
   expect(mcpAggregation, 'MCP 聚合夹具已创建').not.toBeNull();
   const fixture = mcpAggregation!;
-  const detailResponse = await api.get(`${BASE_PATH}/api/mcp/aggregations/${fixture.id}`);
+  const detailResponse = await api.get(`${BASE_PATH}/api/v1/mcp/aggregations/${fixture.id}`);
   expect(detailResponse.status()).toBe(200);
   const detail = (await detailResponse.json()) as {
-    aggregation: Record<string, unknown>;
+    data: { aggregation: Record<string, unknown> };
   };
   const warning = {
     code: 'public_url_unavailable',
     message: '无法生成绝对地址，请使用相对路径或配置对外地址',
   };
   const body = JSON.stringify({
-    aggregation: {
-      ...detail.aggregation,
-      warning,
-      publicUrlAvailable: false,
-      urlSource: 'relative',
-      url: detail.aggregation.path,
+    data: {
+      aggregation: {
+        ...detail.data.aggregation,
+        warning,
+        publicUrlAvailable: false,
+        urlSource: 'relative',
+        url: detail.data.aggregation.path,
+      },
     },
   });
-  const detailRoute = new RegExp(`/deck/api/mcp/aggregations/${fixture.id}$`);
+  const detailRoute = new RegExp(`/deck/api/v1/mcp/aggregations/${fixture.id}$`);
   await page.route(detailRoute, async (route) => {
     if (route.request().method() !== 'GET') {
       await route.continue();
@@ -970,7 +980,18 @@ test('状态：骨架与真实网格同列、错误态可重试', async ({ page 
   await expect(page.locator(CARD_SELECTOR)).toHaveCount(6);
 
   await unrouteAggregateList(page);
-  await fulfillAggregateList(page, 500, JSON.stringify({ error: 'R6-T 模拟聚合接口失败' }));
+  await fulfillAggregateList(
+    page,
+    500,
+    JSON.stringify({
+      error: {
+        code: 'internal_error',
+        message: 'R6-T 模拟聚合接口失败',
+        fieldErrors: [],
+        requestId: 'r1-e2e',
+      },
+    }),
+  );
   await page.reload();
   // 2.4.0 起普通聚合与 MCP 合并为同一列表，单侧失败用行内错误，不占用页面级错误态。
   await expect(page.getByTestId('error-normal-inline')).toBeVisible();
@@ -993,8 +1014,27 @@ test('状态：筛选无命中与页面空态', async ({ page }) => {
   );
   await expectNoPageOverflow(page);
 
-  await fulfillAggregateList(page, 200, JSON.stringify({ items: [], formats: [] }));
-  await fulfillMcpList(page, 200, JSON.stringify({ items: [] }));
+  await fulfillAggregateList(
+    page,
+    200,
+    JSON.stringify({ data: [], pagination: EMPTY_PAGINATION, meta: { formats: [] } }),
+  );
+  await fulfillMcpList(
+    page,
+    200,
+    JSON.stringify({
+      data: [],
+      pagination: EMPTY_PAGINATION,
+      meta: {
+        baseUrl: '',
+        urlSource: 'relative',
+        publicUrlAvailable: false,
+        warning: null,
+        configuredInvalid: false,
+        aggregationCount: 0,
+      },
+    }),
+  );
   await gotoHash(page, '#/aggregates');
   await page.reload();
   await expect(page.getByTestId('state-empty')).toBeVisible();

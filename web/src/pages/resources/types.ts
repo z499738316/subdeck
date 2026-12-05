@@ -1,4 +1,4 @@
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 
 /**
  * 资源编辑器契约（R1 契约冻结）。
@@ -7,7 +7,7 @@ import type { ResourceDetail } from '@/lib/api-types';
  * - 两个编辑器不得修改路由或共享文件；保存后调用 reload() 刷新资源。
  */
 export interface ResourceEditorPageProps {
-  resource: ResourceDetail;
+  resource: ResourceView;
   reload: () => Promise<unknown>;
 }
 
@@ -22,9 +22,9 @@ export interface ResourceVersionsDialogProps {
 export interface RuleFormatDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  resource: ResourceDetail;
+  resource: ResourceView;
 }
 
 export interface ResourceAuxPanelProps {
-  resource: ResourceDetail;
+  resource: ResourceView;
 }

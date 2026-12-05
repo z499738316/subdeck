@@ -8,7 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 
 export function SaveConflictDialog({
   open,
@@ -21,7 +21,7 @@ export function SaveConflictDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  serverResource: ResourceDetail | null;
+  serverResource: ResourceView | null;
   localRevision: number;
   saving: boolean;
   onReload: () => void;
@@ -51,9 +51,11 @@ export function SaveConflictDialog({
           <Button variant="secondary" onClick={onReload} disabled={saving}>
             重新加载
           </Button>
-          <Button variant="danger" onClick={onOverwrite} loading={saving}>
-            覆盖保存
-          </Button>
+          {serverResource ? (
+            <Button variant="danger" onClick={onOverwrite} loading={saving}>
+              覆盖保存
+            </Button>
+          ) : null}
         </DialogFooter>
       </DialogContent>
     </Dialog>

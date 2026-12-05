@@ -1,4 +1,4 @@
-import type { ResourceKind } from '@/lib/api-types';
+import type { ResourceKind } from '@/lib/types';
 
 export type CreateKind = ResourceKind;
 

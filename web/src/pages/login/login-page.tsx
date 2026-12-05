@@ -40,8 +40,8 @@ export default function LoginPage() {
   const [notice, setNotice] = useState<string | null>(null);
   useLoginTitle();
 
-  const initialized = me.data?.initialized ?? true;
-  const isSetup = setupMode || (!initialized && !me.data?.authenticated);
+  const initialized = me.data?.data.initialized ?? true;
+  const isSetup = setupMode || (!initialized && !me.data?.data.authenticated);
   const loginForm = useForm<LoginValues>({
     resolver: zodResolver(loginSchema),
     defaultValues: { ...(DEV_LOGIN ?? EMPTY_LOGIN) },
@@ -67,7 +67,7 @@ export default function LoginPage() {
 
   if (me.isPending) return <BootSplash />;
   if (me.isError) return <AuthUnavailable onRetry={() => void me.refetch()} />;
-  if (me.data?.authenticated) return <Navigate to={toPath(readReturnHash())} replace />;
+  if (me.data?.data.authenticated) return <Navigate to={toPath(readReturnHash())} replace />;
 
   return loginScreenElement({
     isSetup,
@@ -78,9 +78,9 @@ export default function LoginPage() {
     loginForm,
     setupForm,
     devLogin: DEV_LOGIN,
-    icpNumber: me.data?.icpNumber ?? '',
-    policeNumber: me.data?.policeNumber ?? '',
-    version: me.data?.version ?? '',
+    icpNumber: me.data?.data.icpNumber ?? '',
+    policeNumber: me.data?.data.policeNumber ?? '',
+    version: me.data?.data.version ?? '',
     setNotice,
     setSetupMode,
     setFormError,

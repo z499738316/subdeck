@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../helpers/playwright';
 import { seedHeartbeat, seedMonitor, seedStatusPage } from '../../test/helpers/b4-fixtures.js';
 
 /*

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
@@ -10,9 +11,44 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { api } from '@/lib/api';
+import { errorMessage } from '@/lib/errors';
 import { formatDateTime, formatNumber } from '@/lib/format';
+import { toast } from '@/lib/toast';
 import { useBookSourceRuns } from './use-book-source-data';
 import { runStatusLabel, type BookSourceRun } from './types';
+
+function saveBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.rel = 'noopener';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function ExportRunButton({ runId }: { runId: string }) {
+  const [exporting, setExporting] = useState(false);
+  const runExport = async () => {
+    setExporting(true);
+    try {
+      const file = await api.exportCheckRun(runId);
+      saveBlob(file.blob, file.filename);
+    } catch (err) {
+      toast.error('导出失败', errorMessage(err));
+    } finally {
+      setExporting(false);
+    }
+  };
+  return (
+    <Button variant="ghost" size="sm" loading={exporting} onClick={() => void runExport()}>
+      导出
+    </Button>
+  );
+}
 
 function historyTable(runs: BookSourceRun[]) {
   return (
@@ -26,6 +62,7 @@ function historyTable(runs: BookSourceRun[]) {
             <th className="px-2 py-1.5 font-medium">进度</th>
             <th className="px-2 py-1.5 font-medium">通过/疑似</th>
             <th className="px-2 py-1.5 font-medium">触发</th>
+            <th className="px-2 py-1.5 font-medium">CSV</th>
           </tr>
         </thead>
         <tbody>
@@ -49,6 +86,9 @@ function historyTable(runs: BookSourceRun[]) {
                 <span className="text-warn">{formatNumber(run.suspect ?? 0)}</span>
               </td>
               <td className="px-2 py-1.5 text-muted">{run.trigger || '—'}</td>
+              <td className="px-2 py-1.5">
+                <ExportRunButton runId={run.runId} />
+              </td>
             </tr>
           ))}
         </tbody>

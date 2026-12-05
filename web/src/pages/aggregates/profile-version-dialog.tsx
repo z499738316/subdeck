@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { JsonObject } from '@/lib/api-types';
+
 import { api } from '@/lib/api';
 import { ApiError, errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
@@ -43,18 +43,20 @@ async function performRestore(options: {
 }) {
   options.setBusy(true);
   try {
-    await api.restoreAggregateVersion(options.aggregateId, options.target.id, {
-      revision: options.revision,
-      ...(options.force ? { force: true } : {}),
-    });
+    await api.restoreAggregateVersion(options.aggregateId, options.target.id, options.revision);
     await refreshVersions(options.queryClient, options.aggregateId, options.onRestored);
     toast.success(`已恢复 v${options.target.versionNo}`, '当前配置已覆盖并记录为新版本');
     options.setRestoreTarget(null);
     options.setConflict(false);
     options.setDiffIds(null);
   } catch (err) {
-    if (err instanceof ApiError && err.status === 409) options.setConflict(true);
-    else toast.error('恢复失败', errorMessage(err));
+    if (err instanceof ApiError && (err.status === 409 || err.status === 412)) {
+      // 版本已变化或无需恢复：刷新版本列表后让用户重试，不用“覆盖”语义。
+      await refreshVersions(options.queryClient, options.aggregateId, options.onRestored);
+      toast.error('恢复失败', errorMessage(err));
+    } else {
+      toast.error('恢复失败', errorMessage(err));
+    }
   } finally {
     options.setBusy(false);
   }
@@ -76,9 +78,9 @@ function useProfileVersions(
     queryFn: () => api.aggregateVersions(aggregateId, { page: 1, pageSize: 20 }),
     enabled: open,
   });
-  const items = ((versions.data?.items as JsonObject[]) || []).map(toVersion);
+  const items = (versions.data?.data || []).map((item) => toVersion(item));
   const diff = useQuery({
-    queryKey: ['aggregate', String(aggregateId), 'version-diff', diffIds?.from, diffIds?.to],
+    queryKey: queryKeys.aggregateVersionDiff(aggregateId, diffIds?.from, diffIds?.to),
     queryFn: () => api.aggregateVersionDiff(aggregateId, diffIds!.from, diffIds!.to),
     enabled: open && Boolean(diffIds),
   });
@@ -98,7 +100,7 @@ function useProfileVersions(
     });
   };
   const compare = (version: VersionMeta) => {
-    const current = versions.data?.currentVersionId as number | null;
+    const current = versions.data?.meta.currentVersionId ?? null;
     const to = current || items[0]?.id;
     if (!to || to === version.id) {
       toast.info('该版本就是当前版本', '请选择其他版本进行对比。');
@@ -147,8 +149,8 @@ export function ProfileVersionDialog({
           <DialogHeader>
             <DialogTitle>整包配置版本历史</DialogTitle>
             <DialogDescription>
-              仅保留最近 {String((state.versions.data?.retention as JsonObject)?.count || 50)}{' '}
-              个版本； 恢复会覆盖当前配置并生成新记录。
+              仅保留最近 {state.versions.data?.meta.retention.count || 50} 个版本；
+              恢复会覆盖当前配置并生成新记录。
             </DialogDescription>
           </DialogHeader>
           <DialogBody>

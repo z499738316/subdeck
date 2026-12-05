@@ -1,7 +1,7 @@
 import { MemoryRouter } from 'react-router-dom';
 import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { Aggregate } from '@/lib/api-types';
+import type { Aggregate } from '@/pages/aggregates/aggregate-types';
 import { AggregateCard } from './aggregate-card';
 
 function fileAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
@@ -23,6 +23,7 @@ function fileAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     updatedAt: '2026-11-10T00:00:00Z',
     subscriptions: [],
     publicPath: '/opml/file-7k2m9q1x.xml',
+    hasAccessToken: true,
     stats: { feeds: 15, hasAccessToken: true },
     ...overrides,
   };
@@ -94,6 +95,7 @@ describe('文件聚合卡片·其他格式与状态', () => {
         id: 72,
         config: { format: 'raw', resourceIds: [3] },
         publicPath: '/raw/file-8m3n0r2y.txt',
+        hasAccessToken: false,
         stats: { bytes: 3481 },
       }),
     );
@@ -108,7 +110,14 @@ describe('文件聚合卡片·其他格式与状态', () => {
   });
 
   it('stats 缺失时描述只显示资源数，不显示假 0，也不显示受保护', () => {
-    renderCard(fileAggregate({ id: 73, stats: {}, config: { format: 'opml', resourceIds: [] } }));
+    renderCard(
+      fileAggregate({
+        id: 73,
+        hasAccessToken: false,
+        stats: {},
+        config: { format: 'opml', resourceIds: [] },
+      }),
+    );
     const card = screen.getByTestId('card-file-73');
     expect(card.textContent).toContain('OPML · 0 个资源');
     expect(card.textContent).not.toContain('合并后');
@@ -140,6 +149,7 @@ describe('文件聚合卡片·受保护标识', () => {
         id: 76,
         expiresAt,
         config: { format: 'opml', resourceIds: [1] },
+        hasAccessToken: true,
         stats: { feeds: 3, hasAccessToken: true },
       }),
     );

@@ -1,4 +1,10 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import {
+  e2eApiContext,
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+} from '../helpers/playwright';
 import {
   cleanupFixtures,
   expectNoFixtureResidue,
@@ -22,7 +28,7 @@ let api: APIRequestContext;
 let fixtures: Fixtures;
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
   fixtures = await seedFixtures(api, PREFIX);
 });
@@ -180,8 +186,9 @@ test('390x844：无横向滚动、输入 16px、主按钮 >=44', async ({ page }
   expectAtLeastCssPx(eye?.height, 44, '密码显隐按钮高度');
 });
 
-test('已存 neon：首帧回落深色、改写存储且不白屏', async ({ page }) => {
+test('已存 neon：首帧回落自动跟随系统，不改写存储且不白屏', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ colorScheme: 'dark' });
   await page.addInitScript(() => {
     localStorage.setItem('subdeck:theme', 'neon');
   });
@@ -189,8 +196,9 @@ test('已存 neon：首帧回落深色、改写存储且不白屏', async ({ pag
   await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible();
   const html = page.locator('html');
   await expect(html).toHaveAttribute('data-theme', 'dark');
-  await expect(html).toHaveAttribute('data-theme-mode', 'dark');
-  expect(await page.evaluate(() => localStorage.getItem('subdeck:theme'))).toBe('dark');
+  await expect(html).toHaveAttribute('data-theme-mode', 'auto');
+  // 3.0 只接受 light/dark；未知旧值按 auto 解释但不改写存储。
+  expect(await page.evaluate(() => localStorage.getItem('subdeck:theme'))).toBe('neon');
   const scheme = await html.evaluate((element) => getComputedStyle(element).colorScheme);
   expect(scheme).toContain('dark');
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#0a1220');
@@ -212,18 +220,20 @@ test('密码显隐只作用于当前输入并在失焦后复位', async ({ page 
 
 test('初始化：确认密码就地报错；409 切回登录并显示 info notice', async ({ page }) => {
   let meCalls = 0;
-  await page.route('**/deck/api/auth/me', (route) => {
+  await page.route('**/deck/api/v1/auth/me', (route) => {
     meCalls += 1;
     return route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
-        authenticated: false,
-        initialized: meCalls > 1,
-        version: 'fixture',
-        icpNumber: '',
-        policeNumber: '',
-        username: '',
+        data: {
+          authenticated: false,
+          initialized: meCalls > 1,
+          version: 'fixture',
+          icpNumber: '',
+          policeNumber: '',
+          username: null,
+        },
       }),
     });
   });

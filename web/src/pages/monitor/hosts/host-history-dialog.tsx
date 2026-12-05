@@ -1,5 +1,5 @@
 import * as React from 'react';
-import type { HostItem, MetricsRange } from '@/lib/api-types';
+import type { HostItem, MetricsRange } from '../monitor-types';
 import { ChartPanel, type ChartSeries } from '@/components/common/chart-panel';
 import {
   HistoryDisabled,

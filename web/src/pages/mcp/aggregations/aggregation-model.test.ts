@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { McpAggregation } from '@/lib/api-types';
+import type { McpAggregation } from '@/components/mcp/types';
 import { endOfLocalDay } from '@/pages/aggregates/aggregate-expiry-model';
 import {
   aggregationCheckToast,
@@ -22,6 +22,7 @@ function aggregation(partial: Partial<McpAggregation> = {}): McpAggregation {
     slug: 'tools',
     description: '团队工具',
     enabled: true,
+    expiresAt: null,
     path: '/mcp/g/tools',
     directPath: '/mcp/g/tools',
     url: 'https://deck.example.com/mcp/g/tools',

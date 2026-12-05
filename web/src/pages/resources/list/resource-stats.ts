@@ -1,4 +1,4 @@
-import type { Resource, ResourceAi, ResourceStats } from '@/lib/api-types';
+import type { ResourceAi, ResourceStats, ResourceSummary } from '@/lib/contracts/generated';
 import { AI_ENDPOINT_SHORT } from '@/lib/ai-endpoints';
 import { clusterBaseHost } from '@/lib/ai-cluster';
 import { aiModelRows, endpointUnionOfAi, modelTypesOf, typeSummaryOf } from '@/lib/ai-models';
@@ -7,16 +7,21 @@ import { RULE_TYPE_LABELS } from '@/components/common/type-badge-model';
 import { AI_MODEL_TYPE_LABELS, KIND_CODES } from './constants';
 import { normalizeAiType } from './resource-filters';
 
+/** 统计字段按动态键读取（契约只声明已知字段，未知字段按缺失处理）。 */
+function statField(stats: ResourceStats, key: string): unknown {
+  return (stats as Record<string, unknown>)[key];
+}
+
 function readNumber(stats: ResourceStats, key: string): number {
-  const value = stats[key];
+  const value = statField(stats, key);
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
 function readBoolean(stats: ResourceStats, key: string): boolean {
-  return stats[key] === true;
+  return statField(stats, key) === true;
 }
 
-export function kindCode(resource: Resource): string {
+export function kindCode(resource: ResourceSummary): string {
   if (resource.kind === 'rules') {
     const suffix = resource.ruleType ? resource.ruleType.toUpperCase() : 'PROXY';
     return `RULE/${suffix}`;
@@ -27,7 +32,7 @@ export function kindCode(resource: Resource): string {
   return KIND_CODES[resource.kind] || String(resource.kind).toUpperCase();
 }
 
-export function aiModelTypeLabel(resource: Resource): string {
+export function aiModelTypeLabel(resource: ResourceSummary): string {
   const types = modelTypesOf(resource);
   if (!types.length) {
     const type = normalizeAiType(resource.ai?.modelType);
@@ -38,7 +43,7 @@ export function aiModelTypeLabel(resource: Resource): string {
 }
 
 /** AI 模型统计段：`N 个模型 · M 个对外名` / `未配置模型`，全部停用时追加标记。 */
-export function aiModelCountText(resource: Resource): string {
+export function aiModelCountText(resource: ResourceSummary): string {
   const rows = aiModelRows(resource.ai);
   if (!rows.length) return '未配置模型';
   const mappings = rows.reduce((sum, row) => sum + row.mappings.length, 0);
@@ -46,7 +51,7 @@ export function aiModelCountText(resource: Resource): string {
   return `${rows.length} 个模型 · ${mappings} 个对外名${disabled}`;
 }
 
-export function formatResourceStats(resource: Resource): string {
+export function formatResourceStats(resource: ResourceSummary): string {
   const stats = resource.stats || {};
   if (resource.kind === 'rules') {
     if (resource.ruleType && resource.ruleType !== 'proxy') {
@@ -110,7 +115,7 @@ export function endpointShortList(ai: ResourceAi | null | undefined): string {
 }
 
 /** 「全部」表格地址列：AI 行与卡片共用 clusterBaseHost（主机名+路径，不带 query/fragment）。 */
-export function resourceAddress(resource: Resource): { text: string; title: string } {
+export function resourceAddress(resource: ResourceSummary): { text: string; title: string } {
   if (resource.kind === 'ai_model') {
     const host = clusterBaseHost(resource.ai);
     return { text: host, title: host };
@@ -121,14 +126,14 @@ export function resourceAddress(resource: Resource): { text: string; title: stri
   };
 }
 
-export function sourceSummary(resource: Resource): string {
+export function sourceSummary(resource: ResourceSummary): string {
   if (resource.sourceError) return '来源更新失败';
   if (resource.sourceUrl && resource.sourceAutoUpdate) return '自动更新';
   if (resource.sourceUrl) return '第三方来源';
   return '';
 }
 
-export function updatedText(resource: Resource): string {
+export function updatedText(resource: ResourceSummary): string {
   if (!resource.updatedAt) return '—';
   return formatDateTime(resource.updatedAt);
 }
@@ -140,15 +145,16 @@ export interface ResourceFact {
 }
 
 function hasStat(stats: ResourceStats, key: string): boolean {
-  return typeof stats[key] === 'number' && Number.isFinite(stats[key]);
+  const value = statField(stats, key);
+  return typeof value === 'number' && Number.isFinite(value);
 }
 
 function readStat(stats: ResourceStats, key: string): number {
-  return hasStat(stats, key) ? Number(stats[key]) : 0;
+  return hasStat(stats, key) ? Number(statField(stats, key)) : 0;
 }
 
 /** 规则/通用卡的格式事实：resource.format 大写（TEXT/YAML），缺失按 TEXT。 */
-function formatFact(resource: Resource): ResourceFact {
+function formatFact(resource: ResourceSummary): ResourceFact {
   return { label: '格式', value: String(resource.format || 'text').toUpperCase() };
 }
 
@@ -164,7 +170,7 @@ function sizeFactOf(stats: ResourceStats): ResourceFact | null {
 
 /** 代理规则逐行计数；净化/目录规则是 JSON 条目，展示规则数与重复数。 */
 function ruleFacts(
-  resource: Resource,
+  resource: ResourceSummary,
   stats: ResourceStats,
   sizeFact: ResourceFact | null,
 ): ResourceFact[] {
@@ -200,7 +206,7 @@ function tvboxFacts(stats: ResourceStats, sizeFact: ResourceFact | null): Resour
   ]);
 }
 
-function aiFacts(resource: Resource): ResourceFact[] {
+function aiFacts(resource: ResourceSummary): ResourceFact[] {
   const rows = aiModelRows(resource.ai);
   return [
     { label: '模型', value: String(rows.length) },
@@ -210,7 +216,7 @@ function aiFacts(resource: Resource): ResourceFact[] {
 }
 
 /** 卡片事实区（02-ui §5.2）：按类型给 3 项真实统计，缺项由调用方省略。 */
-export function resourceFacts(resource: Resource): ResourceFact[] {
+export function resourceFacts(resource: ResourceSummary): ResourceFact[] {
   const stats = resource.stats || {};
   const sizeFact = sizeFactOf(stats);
   if (resource.kind === 'rules') return ruleFacts(resource, stats, sizeFact);
@@ -238,7 +244,7 @@ export function resourceFacts(resource: Resource): ResourceFact[] {
 }
 
 /** 标题区副标题：AI 显示上游 base host，其他类型显示来源与子类型。 */
-export function resourceSubtitle(resource: Resource): string {
+export function resourceSubtitle(resource: ResourceSummary): string {
   if (resource.kind === 'ai_model') {
     // 与卡片/表格同口径：只出主机名+路径，绝不带 userinfo/query/fragment（R6/R26）。
     return clusterBaseHost(resource.ai);

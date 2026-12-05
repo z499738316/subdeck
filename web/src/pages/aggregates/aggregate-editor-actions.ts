@@ -1,10 +1,11 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { NavigateFunction } from 'react-router-dom';
-import type { Aggregate, JsonObject, Resource } from '@/lib/api-types';
+import type { AggregateListResponse } from '@/lib/contracts/generated';
+import type { Aggregate, JsonObject, Resource } from './aggregate-types';
+import { toAggregate } from './aggregate-types';
 import { api } from '@/lib/api';
 import { ApiError, errorMessage } from '@/lib/errors';
-import { queryKeys } from '@/lib/query-keys';
-import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
+import { invalidateByResource, queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
 import {
   buildAggregatePayload,
@@ -15,7 +16,8 @@ import {
 interface SaveOptions {
   form: AggregateFormState;
   existing?: Aggregate | null;
-  force: boolean;
+  /** 冲突弹窗确认后的重试：读取列表缓存里的最新 revision，不发送 force。 */
+  conflictRetry?: boolean;
   queryClient: QueryClient;
   navigate: NavigateFunction;
   onOpenChange: (open: boolean) => void;
@@ -28,38 +30,56 @@ interface SaveOptions {
   resources?: Resource[] | null;
 }
 
+/** 412/409 后的显式重试使用列表缓存中的最新 revision；缺失时回退当前快照。 */
+function latestRevision(queryClient: QueryClient, id: number, fallback: number): number {
+  const cached = queryClient.getQueryData<AggregateListResponse>(queryKeys.aggregates);
+  const item = cached?.data.find((entry) => entry.id === id);
+  return item?.revision ?? fallback;
+}
+
+/** 契约 fieldErrors → 行内错误列表；没有字段错误时回退通用错误文案。 */
+function errorList(err: unknown): string[] {
+  if (err instanceof ApiError) {
+    const found = err.fieldErrors
+      .map((item) => item.message)
+      .filter((message): message is string => Boolean(message));
+    if (found.length) return found;
+  }
+  return [errorMessage(err)];
+}
+
 export async function saveAggregateEditor(options: SaveOptions) {
-  const { form, existing, force, queryClient, navigate, onOpenChange, onSaved } = options;
+  const { form, existing, conflictRetry, queryClient, navigate, onOpenChange, onSaved } = options;
   const found = validateAggregateForm(form, existing, options.resources);
   if (found.length) return options.setErrors(found);
   options.setSaving(true);
   options.setErrors([]);
-  const submittedToken = form.tokenKind === 'set' ? form.tokenValue.trim() : '';
   const payload: JsonObject = { ...buildAggregatePayload(form, existing) };
-  if (force) payload.force = true;
   try {
     const response = existing
-      ? await api.updateAggregate(existing.id, payload)
+      ? await api.updateAggregate(
+          existing.id,
+          payload,
+          conflictRetry
+            ? latestRevision(queryClient, existing.id, existing.revision)
+            : existing.revision,
+        )
       : await api.createAggregate(payload);
-    const aggregate = response.aggregate as Aggregate;
-    // 只有保存成功才动 vault：清除成功删旧值；新密钥成功保存后以本次提交值为准，
-    // 即使响应未回显 token 也不会继续使用旧值。保存失败时不触碰 vault，旧密钥继续有效。
-    const vaultKey = aggregateSecretKey(aggregate.id);
-    if (form.tokenKind === 'clear') secretVault.delete(vaultKey);
-    else if (submittedToken) secretVault.set(vaultKey, submittedToken);
-    await queryClient.invalidateQueries({ queryKey: queryKeys.aggregates });
-    await queryClient.invalidateQueries({ queryKey: queryKeys.aggregate(aggregate.id) });
-    toast.success(existing ? '聚合配置已保存' : '聚合配置已创建', response.warnings?.[0]);
+    const aggregate = toAggregate(response.data.aggregate);
+    await invalidateByResource(queryClient, 'aggregates');
+    toast.success(existing ? '聚合配置已保存' : '聚合配置已创建', response.data.warnings?.[0]);
     options.setDirty(false);
-    onSaved?.(aggregate, response.warnings || []);
+    onSaved?.(aggregate, response.data.warnings || []);
     onOpenChange(false);
     if (aggregate.kind === 'profile') navigate(`/profile/${aggregate.id}`);
   } catch (err) {
-    if (err instanceof ApiError && err.status === 409) options.setConflictOpen(true);
-    else
-      options.setErrors(
-        err instanceof ApiError && err.errors.length ? err.errors : [errorMessage(err)],
-      );
+    // 412/409：If-Match 失效或版本冲突，先刷新服务端最新 revision，再让用户重试。
+    if (err instanceof ApiError && (err.status === 409 || err.status === 412)) {
+      await invalidateByResource(queryClient, 'aggregates');
+      options.setConflictOpen(true);
+    } else {
+      options.setErrors(errorList(err));
+    }
   } finally {
     options.setSaving(false);
   }
@@ -76,9 +96,8 @@ export async function deleteAggregateEditor(options: {
   if (!options.existing) return;
   options.setDeleting(true);
   try {
-    await api.deleteAggregate(options.existing.id);
-    secretVault.delete(aggregateSecretKey(options.existing.id));
-    await options.queryClient.invalidateQueries({ queryKey: queryKeys.aggregates });
+    await api.deleteAggregate(options.existing.id, options.existing.revision);
+    await invalidateByResource(options.queryClient, 'aggregates');
     toast.success('聚合配置已删除');
     options.setDeleteOpen(false);
     options.setDirty(false);

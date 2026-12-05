@@ -2,7 +2,7 @@ import * as React from 'react';
 import { Download, KeyRound, Pencil, RefreshCw, Trash2, Wrench } from 'lucide-react';
 import { CopyButton } from '@/components/common/copy-button';
 import { CardActions, CardIconAction, CardShell } from '@/components/common/card-frame';
-import type { McpServer } from '@/lib/api-types';
+import type { McpServer } from '@/components/mcp/types';
 import type { CheckOutcome } from '@/components/mcp/check-model';
 import {
   BuiltinCardDesc,

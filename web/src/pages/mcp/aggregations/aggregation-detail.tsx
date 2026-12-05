@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { SectionPanel } from '@/components/common/section-panel';
 import type { CheckOutcome } from '@/components/mcp/check-model';
 import { formatNumber } from '@/lib/format';
-import type { McpAggregation } from '@/lib/api-types';
+import type { McpAggregation } from '@/components/mcp/types';
 import type { AggregationMember } from './aggregation-model';
 import {
   AggregationDetailHeader,

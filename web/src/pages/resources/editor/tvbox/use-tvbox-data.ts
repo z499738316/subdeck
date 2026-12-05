@@ -1,21 +1,74 @@
 import { useQuery } from '@tanstack/react-query';
+import type { CheckRunView, TvboxSummaryResponse } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
+import { queryKeys } from '@/lib/query-keys';
 import type { TvboxDetail, TvboxRun, TvboxSummary } from './types';
+
+const RUN_STATUS_LABELS: Record<CheckRunView['status'], string> = {
+  queued: '排队中',
+  running: '进行中',
+  finished: '已完成',
+  failed: '失败',
+  cancelled: '已取消',
+};
+
+/** 统一 check-runs 作业 → TVBox 面板运行视图（只做字段投影，不改语义）。 */
+export function toTvboxRun(run: CheckRunView): TvboxRun {
+  const summary = run.summary;
+  return {
+    runId: run.id,
+    scopeMode: run.scope.mode,
+    scopeNames: [],
+    startedAt: run.startedAt ?? undefined,
+    finishedAt: run.finishedAt ?? undefined,
+    finished: run.status === 'finished' || run.status === 'failed' || run.status === 'cancelled',
+    total: run.progress.total,
+    checked: run.progress.checked,
+    remaining: run.progress.remaining,
+    passed: summary.passed,
+    suspect: summary.suspect,
+    unknown: summary.unknown,
+    notStarted: summary.notStarted,
+    cancelled: run.status === 'cancelled',
+    timedOut: run.error?.code === 'check_run_timeout',
+    interrupted: run.error?.code === 'check_run_interrupted',
+    requestCount: summary.requestCount,
+    durationMs: summary.durationMs,
+    sampleChannels: summary.sampleChannels,
+    liveLists: summary.liveLists,
+    channels: summary.channels,
+    badLines: summary.badLines,
+    statusLabel: RUN_STATUS_LABELS[run.status],
+  };
+}
+
+function asRun(value: unknown): TvboxRun | null {
+  if (!value || typeof value !== 'object') return null;
+  return toTvboxRun(value as CheckRunView);
+}
+
+function summaryOf(data: TvboxSummaryResponse['data']): TvboxSummary {
+  return {
+    ...data,
+    lastRun: asRun(data.lastRun),
+    activeRun: asRun(data.activeRun),
+  };
+}
 
 export function useTvboxSummary() {
   return useQuery({
-    queryKey: ['tvbox-checks', 'summary'],
-    queryFn: async () => (await api.tvboxCheckSummary()).summary as TvboxSummary,
+    queryKey: queryKeys.tvboxCheckSummary,
+    queryFn: async () => summaryOf((await api.tvboxCheckSummary()).data),
     refetchInterval: (query) => (query.state.data?.activeRun ? 2000 : false),
   });
 }
 
 export function useTvboxRuns(enabled: boolean) {
   return useQuery({
-    queryKey: ['tvbox-checks', 'runs'],
+    queryKey: queryKeys.tvboxCheckRuns,
     queryFn: async () => {
-      const data = await api.tvboxCheckRuns(50);
-      return (data.items || []) as unknown as TvboxRun[];
+      const response = await api.tvboxCheckRuns(50);
+      return response.data.map(toTvboxRun);
     },
     enabled,
   });
@@ -23,8 +76,16 @@ export function useTvboxRuns(enabled: boolean) {
 
 export function useTvboxDetail(runId: string | null) {
   return useQuery({
-    queryKey: ['tvbox-checks', 'run', runId ?? ''],
-    queryFn: async () => (await api.tvboxCheckRun(runId ?? '')) as unknown as TvboxDetail,
+    queryKey: queryKeys.checkRun(runId ?? ''),
+    queryFn: async (): Promise<TvboxDetail> => {
+      const response = await api.tvboxCheckRun(runId ?? '');
+      const run = response.data;
+      return {
+        run: toTvboxRun(run),
+        parseErrors: run.summary.parseErrors ?? [],
+        skipped: run.summary.skippedResources ?? [],
+      };
+    },
     enabled: Boolean(runId),
     refetchInterval: (query) =>
       query.state.data?.run && !query.state.data.run.finished ? 2000 : false,

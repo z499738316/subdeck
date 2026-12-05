@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
 import { ApiError, errorMessage } from '@/lib/errors';
 import {
@@ -13,7 +13,7 @@ import {
 import { useEditorForm, useResourceContent } from './use-editor-form';
 
 export interface SaveConflict {
-  serverResource: ResourceDetail | null;
+  serverResource: ResourceView | null;
   options: EditorSaveOptions;
 }
 
@@ -24,12 +24,7 @@ interface EditorState {
   setContent: (value: string) => void;
 }
 
-function readConflictResource(error: ApiError): ResourceDetail | null {
-  const data = error.data as { error?: { resource?: ResourceDetail } } | null;
-  return data?.error?.resource ?? null;
-}
-
-export function useResourceEditor(resource: ResourceDetail, reload: () => Promise<unknown>) {
+export function useResourceEditor(resource: ResourceView, reload: () => Promise<unknown>) {
   const { form, patch } = useEditorForm(resource);
   const { content, setContent } = useResourceContent(resource);
   const save = useResourceSave(resource, reload, { form, content, patch, setContent });
@@ -37,7 +32,7 @@ export function useResourceEditor(resource: ResourceDetail, reload: () => Promis
 }
 
 function useResourceSave(
-  resource: ResourceDetail,
+  resource: ResourceView,
   reload: () => Promise<unknown>,
   state: EditorState,
 ) {
@@ -80,7 +75,7 @@ function useSaveRequest() {
 
 function useSavedCommitter(state: EditorState) {
   return useCallback(
-    (next: ResourceDetail) => {
+    (next: ResourceView) => {
       state.patch({
         name: next.name,
         description: next.description || '',
@@ -106,11 +101,11 @@ function prepareSave(form: EditorForm, options: EditorSaveOptions) {
 }
 
 function useSaveRunner(
-  resource: ResourceDetail,
+  resource: ResourceView,
   reload: () => Promise<unknown>,
   state: EditorState,
   request: ReturnType<typeof useSaveRequest>,
-  commitSaved: (next: ResourceDetail) => void,
+  commitSaved: (next: ResourceView) => void,
 ) {
   const save = useCallback(
     async (options: EditorSaveOptions = {}) => {
@@ -133,14 +128,16 @@ function useSaveRunner(
             content: state.content,
             force: options.force,
           }),
+          resource.revision,
         );
-        commitSaved(response.resource);
-        request.setWarnings(response.warnings || []);
+        commitSaved(response.data.resource);
+        request.setWarnings(response.data.warnings || []);
         await reload();
         return true;
       } catch (error) {
-        if (error instanceof ApiError && error.status === 409) {
-          request.setConflict({ serverResource: readConflictResource(error), options });
+        if (error instanceof ApiError && (error.status === 409 || error.status === 412)) {
+          // 412 precondition_failed：只提示刷新并重新加载，不自动覆盖服务端版本。
+          request.setConflict({ serverResource: null, options });
         } else {
           request.setError(errorMessage(error));
         }

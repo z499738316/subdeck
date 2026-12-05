@@ -117,7 +117,7 @@ function writeCopy(sql, params = []) {
 }
 
 async function createFixtureObjects() {
-  const resource = await api('/api/mcp/servers', {
+  const resource = await api('/api/v1/mcp/servers', {
     method: 'POST',
     body: {
       name: `${prefix}资源`,
@@ -130,14 +130,14 @@ async function createFixtureObjects() {
     },
   });
   expectStatus(resource, 201, '副本创建资源');
-  createdResourceId = resource.body.server.id;
-  const aggregation = await api('/api/mcp/aggregations', {
+  createdResourceId = resource.body.data.server.id;
+  const aggregation = await api('/api/v1/mcp/aggregations', {
     method: 'POST',
     body: { name: `${prefix}聚合`, slug: `${prefix}agg` },
   });
   expectStatus(aggregation, 201, '副本创建聚合');
-  createdAggregationId = aggregation.body.aggregation.id;
-  const member = await api(`/api/mcp/aggregations/${createdAggregationId}/servers`, {
+  createdAggregationId = aggregation.body.data.aggregation.id;
+  const member = await api(`/api/v1/mcp/aggregations/${createdAggregationId}/servers`, {
     method: 'POST',
     body: {
       name: `${prefix}成员`,
@@ -149,27 +149,27 @@ async function createFixtureObjects() {
     },
   });
   expectStatus(member, 201, '副本创建成员');
-  createdMemberId = member.body.server.id;
-  const token = await api(`/api/mcp/servers/${createdResourceId}/tokens`, {
+  createdMemberId = member.body.data.server.id;
+  const token = await api(`/api/v1/mcp/servers/${createdResourceId}/tokens`, {
     method: 'POST',
     body: { name: `${prefix}token-res`, profile: 'full' },
   });
   expectStatus(token, 201, '副本创建资源 Token');
-  resourceToken = token.body.plaintext;
+  resourceToken = token.body.data.plaintext;
   assert.match(resourceToken, /^sk-[A-Za-z0-9]{48}$/);
 }
 
 async function cleanupFixtureObjects() {
   if (createdMemberId && createdAggregationId) {
-    await api(`/api/mcp/aggregations/${createdAggregationId}/servers/${createdMemberId}`, {
+    await api(`/api/v1/mcp/aggregations/${createdAggregationId}/servers/${createdMemberId}`, {
       method: 'DELETE',
     });
   }
   if (createdAggregationId) {
-    await api(`/api/mcp/aggregations/${createdAggregationId}?confirm=1`, { method: 'DELETE' });
+    await api(`/api/v1/mcp/aggregations/${createdAggregationId}?confirm=1`, { method: 'DELETE' });
   }
   if (createdResourceId) {
-    await api(`/api/mcp/servers/${createdResourceId}`, { method: 'DELETE' });
+    await api(`/api/v1/mcp/servers/${createdResourceId}`, { method: 'DELETE' });
   }
   writeCopy('DELETE FROM mcp_tokens WHERE name LIKE ?', [`${prefix}%`]);
 }
@@ -218,15 +218,15 @@ test('真库副本启动后 9 张 MCP 表可读且真实对象只读分布一致
 
 test('真实对象管理 API 只读访问、未登录 401、响应不含内部字段', { skip }, async () => {
   const endpoints = [
-    '/api/mcp/servers',
-    '/api/mcp/aggregations',
-    '/api/mcp/tokens',
-    '/api/mcp/profiles',
-    '/api/mcp/tools',
-    '/api/mcp/public-url',
-    '/api/mcp/export',
-    '/api/mcp/servers/0',
-    '/api/mcp/servers/0/tokens',
+    '/api/v1/mcp/servers',
+    '/api/v1/mcp/aggregations',
+    '/api/v1/mcp/tokens',
+    '/api/v1/mcp/profiles',
+    '/api/v1/mcp/tools',
+    '/api/v1/mcp/public-url',
+    '/api/v1/mcp/export',
+    '/api/v1/mcp/servers/0',
+    '/api/v1/mcp/servers/0/tokens',
   ];
   for (const pathname of endpoints) {
     const unauth = await api(pathname, { auth: false });
@@ -234,25 +234,29 @@ test('真实对象管理 API 只读访问、未登录 401、响应不含内部�
     const result = await api(pathname);
     expectOkJson(result, pathname);
     assertNoTokenHashes(result, pathname);
-    if (pathname === '/api/mcp/servers') {
-      const ids = result.body.items.map((item) => item.id);
-      assert.ok(ids.includes(0), '内置 id=0 置顶');
+    if (pathname === '/api/v1/mcp/servers') {
+      assert.equal(result.body.meta.builtin.id, 0, '内置项在 meta.builtin');
+      assert.equal(
+        result.body.data.some((item) => item.id === 0),
+        false,
+        'data 只含外部项',
+      );
     }
-    if (pathname === '/api/mcp/tokens') {
-      for (const item of result.body.items) assert.equal(item.tokenPrefix.length, 12);
+    if (pathname === '/api/v1/mcp/tokens') {
+      for (const item of result.body.data) assert.equal(item.tokenPrefix.length, 12);
     }
   }
   if (realResource) {
-    const detail = await api(`/api/mcp/servers/${realResource.id}`);
+    const detail = await api(`/api/v1/mcp/servers/${realResource.id}`);
     expectOkJson(detail, '真实资源详情');
-    assert.equal(detail.body.server.id, realResource.id);
+    assert.equal(detail.body.data.server.id, realResource.id);
     assertNoTokenHashes(detail, '真实资源详情');
   }
   if (realAggregation) {
-    const detail = await api(`/api/mcp/aggregations/${realAggregation.id}`);
+    const detail = await api(`/api/v1/mcp/aggregations/${realAggregation.id}`);
     expectOkJson(detail, '真实聚合详情');
-    assert.equal(detail.body.aggregation.id, realAggregation.id);
-    const tokens = await api(`/api/mcp/aggregations/${realAggregation.id}/tokens`);
+    assert.equal(detail.body.data.aggregation.id, realAggregation.id);
+    const tokens = await api(`/api/v1/mcp/aggregations/${realAggregation.id}/tokens`);
     expectOkJson(tokens, '真实聚合 Token 列表');
     assertNoTokenHashes(tokens, '真实聚合 Token 列表');
   }
@@ -263,12 +267,12 @@ test(
   '公开 MCP：内置 initialize/tools-list/SSE，坏 Token 401，不校验 Accept',
   { skip },
   async () => {
-    const token = await api('/api/mcp/tokens', {
+    const token = await api('/api/v1/mcp/tokens', {
       method: 'POST',
       body: { name: `${prefix}token-builtin`, profile: 'full' },
     });
     expectStatus(token, 201, '副本创建内置 Token');
-    builtinToken = token.body.plaintext;
+    builtinToken = token.body.data.plaintext;
     const init = await instance.request('/mcp', {
       method: 'POST',
       auth: false,
@@ -315,7 +319,7 @@ test(
 
 test('公开 MCP：真实资源/聚合 initialize 与绑定不匹配 403', { skip }, async () => {
   if (realResource) {
-    const token = await api(`/api/mcp/servers/${realResource.id}/tokens`, {
+    const token = await api(`/api/v1/mcp/servers/${realResource.id}/tokens`, {
       method: 'POST',
       body: { name: `${prefix}token-real-res`, profile: 'full' },
     });
@@ -324,7 +328,7 @@ test('公开 MCP：真实资源/聚合 initialize 与绑定不匹配 403', { ski
       method: 'POST',
       auth: false,
       body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
-      headers: { authorization: `Bearer ${token.body.plaintext}` },
+      headers: { authorization: `Bearer ${token.body.data.plaintext}` },
     });
     expectStatus(init, 200, '真实资源 initialize');
     const mismatch = await instance.request(`/mcp/s/${encodeURIComponent(realResource.slug)}`, {
@@ -337,7 +341,7 @@ test('公开 MCP：真实资源/聚合 initialize 与绑定不匹配 403', { ski
     assert.equal(mismatch.body.error.data.error_code, 'token_endpoint_mismatch');
   }
   if (realAggregation) {
-    const token = await api(`/api/mcp/aggregations/${realAggregation.id}/tokens`, {
+    const token = await api(`/api/v1/mcp/aggregations/${realAggregation.id}/tokens`, {
       method: 'POST',
       body: { name: `${prefix}token-real-agg`, profile: 'full' },
     });
@@ -346,7 +350,7 @@ test('公开 MCP：真实资源/聚合 initialize 与绑定不匹配 403', { ski
       method: 'POST',
       auth: false,
       body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
-      headers: { authorization: `Bearer ${token.body.plaintext}` },
+      headers: { authorization: `Bearer ${token.body.data.plaintext}` },
     });
     expectStatus(init, 200, '真实聚合 initialize');
   }
@@ -354,15 +358,15 @@ test('公开 MCP：真实资源/聚合 initialize 与绑定不匹配 403', { ski
 
 test('副本写操作：创建-读取-删除全链路并清理，master 六字段不变', { skip }, async () => {
   await createFixtureObjects();
-  const resource = await api(`/api/mcp/servers/${createdResourceId}`);
+  const resource = await api(`/api/v1/mcp/servers/${createdResourceId}`);
   expectOkJson(resource, '副本资源详情');
-  assert.equal(resource.body.server.slug, `${prefix}res`);
-  const aggregation = await api(`/api/mcp/aggregations/${createdAggregationId}`);
+  assert.equal(resource.body.data.server.slug, `${prefix}res`);
+  const aggregation = await api(`/api/v1/mcp/aggregations/${createdAggregationId}`);
   expectOkJson(aggregation, '副本聚合详情');
-  assert.equal(aggregation.body.aggregation.serverCount, 1);
-  const exportResult = await api('/api/mcp/export?target=resource&id=0');
+  assert.equal(aggregation.body.data.aggregation.serverCount, 1);
+  const exportResult = await api('/api/v1/mcp/export?target=resource&id=0');
   expectOkJson(exportResult, '副本导出');
-  assert.ok(exportResult.body.config.mcpServers.subdeck);
+  assert.ok(exportResult.body.data.config.mcpServers.subdeck);
   await cleanupFixtureObjects();
   createdResourceId = 0;
   createdAggregationId = 0;

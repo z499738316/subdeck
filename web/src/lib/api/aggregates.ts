@@ -1,92 +1,161 @@
 import type {
+  AggregateDetailResponse,
+  AggregateDiffResponse,
+  AggregateLinkRequest,
+  AggregateLinkResponse,
   AggregateListResponse,
-  AggregateResponse,
-  JsonObject,
-  SubStoreOverview,
-  SubscriptionChecks,
-} from '../api-types';
-import { request, withQuery } from './client';
-import { sanitizeAggregateList, sanitizeAggregateResponse } from './sanitize';
+  AggregateMutationResponse,
+  AggregatePrepareLinksResponse,
+  AggregatePreviewResponse,
+  AggregateProfilePreviewResponse,
+  AggregateRestoreResponse,
+  AggregateStateResponse,
+  AggregateVersionListResponse,
+  SubscriptionDetail,
+  SubscriptionLinkRequest,
+  SubscriptionLinkResponse,
+  SubscriptionListResponse,
+  SubscriptionMutationResponse,
+  SubscriptionOverview,
+  SubscriptionPreviewResponse,
+} from '../contracts/generated';
+import type { FileResult } from './client';
+import { request, requestFile } from './client';
 
+type Body = Record<string, unknown>;
+type Id = number | string;
+
+/**
+ * 订阅 CRUD 详情运行时为 `{data: SubscriptionDetail}`；OpenAPI 的
+ * `SubscriptionDetailResponse` 名称被 B3c 体检详情占用（已知契约缺陷，B7 前修正），
+ * 这里用生成类型 `SubscriptionDetail` 组合单字段包裹，不复制契约字段。
+ */
+export interface SubscriptionDetailEnvelope {
+  data: SubscriptionDetail;
+}
+
+/**
+ * 订阅引擎概览（`GET /subscriptions/overview`）运行时为 `{data: SubscriptionOverview}`；
+ * 同名 `SubscriptionOverviewResponse` 被 B3c 体检概览占用（已知契约缺陷，B7 前修正）。
+ */
+export interface SubscriptionEngineEnvelope {
+  data: SubscriptionOverview;
+}
+
+function ifMatch(revision?: number | null): string | null {
+  return typeof revision === 'number' && Number.isFinite(revision) && revision >= 1
+    ? `"rev-${Math.trunc(revision)}"`
+    : null;
+}
+
+/** 通用聚合域：列表/CRUD/预览/版本/链接/启停/缓存；不再下发或拼接 accessToken。 */
 export const aggregatesApi = {
   aggregates: (signal?: AbortSignal) =>
-    request<AggregateListResponse>('/api/aggregates', { signal }).then(sanitizeAggregateList),
-  aggregate: (id: number | string, signal?: AbortSignal) =>
-    request<AggregateResponse>(`/api/aggregates/${id}`, { signal }).then(sanitizeAggregateResponse),
-  createAggregate: (input: JsonObject) =>
-    request<AggregateResponse>('/api/aggregates', { method: 'POST', body: input }).then(
-      sanitizeAggregateResponse,
-    ),
-  updateAggregate: (id: number | string, input: JsonObject) =>
-    request<AggregateResponse>(`/api/aggregates/${id}`, { method: 'PUT', body: input }).then(
-      sanitizeAggregateResponse,
-    ),
-  setAggregateEnabled: (id: number | string, enabled: boolean) =>
-    request<AggregateResponse>(`/api/aggregates/${id}/enabled`, {
-      method: 'PATCH',
-      body: { enabled },
-    }).then(sanitizeAggregateResponse),
-  deleteAggregate: (id: number | string) =>
-    request<{ ok: boolean }>(`/api/aggregates/${id}`, { method: 'DELETE' }),
-  clearAggregateContentCache: (id: number | string) =>
-    request<{ ok: boolean; cleared: number }>(`/api/aggregates/${id}/content-cache`, {
-      method: 'DELETE',
+    request<AggregateListResponse>('aggregatesList', {
+      query: { pageSize: 200 },
+      signal,
     }),
-  previewAggregate: (input: JsonObject) =>
-    request<JsonObject>('/api/aggregates/preview', { method: 'POST', body: input }),
-  aggregateProfilePreview: (id: number | string) =>
-    request<JsonObject>(`/api/aggregates/${id}/profile/preview`),
-  aggregateVersions: (id: number | string, params: JsonObject = {}) =>
-    request<JsonObject>(withQuery(`/api/aggregates/${id}/profile/versions`, params)),
-  aggregateVersionDiff: (id: number | string, from: number, to: number) =>
-    request<JsonObject>(withQuery(`/api/aggregates/${id}/profile/versions/diff`, { from, to })),
-  restoreAggregateVersion: (id: number | string, versionId: number, input: JsonObject = {}) =>
-    request<JsonObject>(`/api/aggregates/${id}/profile/versions/${versionId}/restore`, {
-      method: 'POST',
-      body: input,
-    }),
-  aggregateAiBudget: (id: number | string) =>
-    request<JsonObject>(`/api/aggregates/${id}/ai-budget`),
-  saveAggregateAiBudget: (id: number | string, input: JsonObject) =>
-    request<JsonObject>(`/api/aggregates/${id}/ai-budget`, { method: 'PUT', body: input }),
-
-  substoreOverview: () => request<SubStoreOverview>('/api/substore/overview'),
-  subscriptions: () => request<{ items: JsonObject[] }>('/api/substore/subscriptions'),
-  subscription: (name: string) =>
-    request<JsonObject>(`/api/substore/subscriptions/${encodeURIComponent(name)}`),
-  createSubscription: (input: JsonObject) =>
-    request<JsonObject>('/api/substore/subscriptions', { method: 'POST', body: input }),
-  updateSubscription: (name: string, input: JsonObject) =>
-    request<JsonObject>(`/api/substore/subscriptions/${encodeURIComponent(name)}`, {
+  aggregate: (id: Id, signal?: AbortSignal) =>
+    request<AggregateDetailResponse>('aggregateGet', { params: { id }, signal }),
+  createAggregate: (input: Body) =>
+    request<AggregateMutationResponse>('aggregatesCreate', { method: 'POST', body: input }),
+  updateAggregate: (id: Id, input: Body, revision?: number | null) =>
+    request<AggregateMutationResponse>('aggregateUpdate', {
       method: 'PUT',
+      params: { id },
+      body: input,
+      ifMatch: ifMatch(revision) ?? undefined,
+    }),
+  setAggregateEnabled: (id: Id, enabled: boolean, revision?: number | null) =>
+    request<AggregateStateResponse>('aggregateSetEnabled', {
+      method: 'PUT',
+      params: { id },
+      body: { enabled },
+      ifMatch: ifMatch(revision) ?? undefined,
+    }),
+  deleteAggregate: (id: Id, revision?: number | null) =>
+    request<void>('aggregateDelete', {
+      method: 'DELETE',
+      params: { id },
+      ifMatch: ifMatch(revision) ?? undefined,
+    }),
+  clearAggregateContentCache: (id: Id) =>
+    request<void>('aggregateClearContentCache', { method: 'DELETE', params: { id } }),
+  previewAggregate: (input: Body) =>
+    request<AggregatePreviewResponse>('aggregatesPreview', { method: 'POST', body: input }),
+  aggregateProfilePreview: (id: Id) =>
+    request<AggregateProfilePreviewResponse>('aggregateProfilePreview', { params: { id } }),
+  aggregateVersions: (id: Id, params: Record<string, unknown> = {}) =>
+    request<AggregateVersionListResponse>('aggregateProfileVersions', {
+      params: { id },
+      query: {
+        page: params.page as number | undefined,
+        pageSize: params.pageSize as number | undefined,
+      },
+    }),
+  aggregateVersionDiff: (id: Id, from?: number, to?: number) =>
+    request<AggregateDiffResponse>('aggregateProfileVersionDiff', {
+      params: { id },
+      query: { from, to },
+    }),
+  restoreAggregateVersion: (id: Id, versionId: Id, revision?: number | null) =>
+    request<AggregateRestoreResponse>('aggregateProfileVersionRestore', {
+      method: 'POST',
+      params: { id, versionId },
+      body: {},
+      ifMatch: ifMatch(revision) ?? undefined,
+    }),
+  aggregateLink: (id: Id, input: AggregateLinkRequest = {}) =>
+    request<AggregateLinkResponse>('aggregateLink', {
+      method: 'POST',
+      params: { id },
       body: input,
     }),
-  deleteSubscription: (name: string) =>
-    request<JsonObject>(`/api/substore/subscriptions/${encodeURIComponent(name)}`, {
-      method: 'DELETE',
+  prepareAggregateLinks: (id: Id) =>
+    request<AggregatePrepareLinksResponse>('aggregatePrepareLinks', {
+      method: 'POST',
+      params: { id },
+      body: {},
     }),
-  setSubscriptionEnabled: (name: string, enabled: boolean) =>
-    request<JsonObject>(`/api/substore/subscriptions/${encodeURIComponent(name)}/enabled`, {
-      method: 'PATCH',
+  downloadAggregateProfile: (id: Id, fallbackName = 'profile.yaml'): Promise<FileResult> =>
+    requestFile('aggregateProfileDownload', { params: { id } }, fallbackName),
+
+  /** 订阅概览（原 /substore/overview 的 3.0 契约）。 */
+  substoreOverview: (signal?: AbortSignal) =>
+    request<SubscriptionEngineEnvelope>('subscriptionsOverview', { signal }),
+  subscriptions: (params: Record<string, unknown> = {}, signal?: AbortSignal) =>
+    request<SubscriptionListResponse>('subscriptionsList', {
+      query: {
+        page: params.page as number | undefined,
+        pageSize: (params.pageSize as number | undefined) ?? 200,
+        q: params.q as string | undefined,
+      },
+      signal,
+    }),
+  subscription: (id: string, signal?: AbortSignal) =>
+    request<SubscriptionDetailEnvelope>('subscriptionsGet', { params: { id }, signal }),
+  createSubscription: (input: Body) =>
+    request<SubscriptionMutationResponse>('subscriptionsCreate', { method: 'POST', body: input }),
+  updateSubscription: (id: string, input: Body) =>
+    request<SubscriptionMutationResponse>('subscriptionsUpdate', {
+      method: 'PUT',
+      params: { id },
+      body: input,
+    }),
+  deleteSubscription: (id: string) =>
+    request<void>('subscriptionsDelete', { method: 'DELETE', params: { id } }),
+  setSubscriptionEnabled: (id: string, enabled: boolean) =>
+    request<SubscriptionMutationResponse>('subscriptionsSetEnabled', {
+      method: 'PUT',
+      params: { id },
       body: { enabled },
     }),
-  previewSubscription: (input: JsonObject) =>
-    request<JsonObject>('/api/substore/subscriptions/preview', { method: 'POST', body: input }),
-  subscriptionLink: (name: string, input: JsonObject = {}) =>
-    request<JsonObject>(`/api/substore/subscriptions/${encodeURIComponent(name)}/link`, {
+  previewSubscription: (input: Body) =>
+    request<SubscriptionPreviewResponse>('subscriptionsPreview', { method: 'POST', body: input }),
+  subscriptionLink: (id: string, input: SubscriptionLinkRequest = {}) =>
+    request<SubscriptionLinkResponse>('subscriptionsCreateLink', {
       method: 'POST',
+      params: { id },
       body: input,
     }),
-
-  subscriptionChecks: () => request<SubscriptionChecks>('/api/subscription-checks'),
-  subscriptionCheck: (name: string) =>
-    request<JsonObject>(`/api/subscription-checks/${encodeURIComponent(name)}`),
-  runSubscriptionCheck: (name: string) =>
-    request<JsonObject>(`/api/subscription-checks/${encodeURIComponent(name)}/run`, {
-      method: 'POST',
-    }),
-  runAllSubscriptionChecks: () =>
-    request<JsonObject>('/api/subscription-checks/run-all', { method: 'POST' }),
-  subscriptionCheckRun: (runId: string) =>
-    request<JsonObject>(`/api/subscription-checks/run/${encodeURIComponent(runId)}`),
 };

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { Aggregate, RuleFormat } from '@/lib/api-types';
+import type { Aggregate, RuleFormat } from '@/pages/aggregates/aggregate-types';
 import { copyText } from '@/lib/copy';
 import { renderWithProviders } from '@/test/utils';
 import { AggregateLinkDialog } from './aggregate-link-dialog';
@@ -11,6 +11,7 @@ import type { SubscriptionSummary } from './subscription-model';
 
 const apiMocks = vi.hoisted(() => ({
   subscriptionLink: vi.fn(),
+  aggregateLink: vi.fn(),
   previewAggregate: vi.fn(),
   aggregate: vi.fn(),
   clearAggregateContentCache: vi.fn(),
@@ -28,7 +29,19 @@ vi.mock('@/lib/copy', () => ({ copyText: vi.fn() }));
 
 beforeEach(() => {
   apiMocks.aggregate.mockClear();
-  apiMocks.aggregate.mockResolvedValue({ aggregate: { id: 12, contentCache: [] } });
+  apiMocks.aggregateLink.mockReset();
+  apiMocks.aggregateLink.mockImplementation(
+    async (_id: number, input: { format?: string } = {}) => ({
+      data: {
+        url: `https://deck.example.com/sub/demo${input.format && input.format !== 'mihomo' ? `?target=${input.format}` : ''}`,
+        publicPath: '/sub/demo',
+        kind: 'substore',
+        format: { id: input.format || 'mihomo', label: input.format || 'mihomo' },
+        hasAccessToken: false,
+      },
+    }),
+  );
+  apiMocks.aggregate.mockResolvedValue({ data: { id: 12, contentCache: [] } });
   apiMocks.clearAggregateContentCache.mockReset();
 });
 
@@ -85,6 +98,7 @@ function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
 }
 
 const subscription: SubscriptionSummary = {
+  id: 'sub-1',
   name: 'sub-a',
   displayName: '主要订阅',
   remark: '',
@@ -128,10 +142,12 @@ describe('订阅公开链接弹窗：默认与切换', () => {
   it('默认选中 mihomo，生成 /sub/<slug>（无 .yaml）并按选项调用接口', async () => {
     const user = userEvent.setup();
     apiMocks.subscriptionLink.mockResolvedValue({
-      url: 'https://deck.example.com/sub/sub-hidden',
-      hasAccessToken: false,
-      format: { id: 'mihomo', label: 'Clash.Meta (mihomo)' },
-      link: { slug: 'sub-hidden' },
+      data: {
+        url: 'https://deck.example.com/sub/sub-hidden',
+        hasAccessToken: false,
+        format: { id: 'mihomo', label: 'Clash.Meta (mihomo)' },
+        link: { id: 1, slug: 'sub-hidden', name: 'sub-hidden', publicPath: '/sub/sub-hidden' },
+      },
     });
     renderSubscriptionDialog();
     const select = screen.getByLabelText('输出格式') as HTMLSelectElement;
@@ -139,7 +155,7 @@ describe('订阅公开链接弹窗：默认与切换', () => {
     expect(screen.getByText('Clash.Meta / mihomo 配置')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '生成链接' }));
     await waitFor(() =>
-      expect(apiMocks.subscriptionLink).toHaveBeenCalledWith('sub-a', { target: 'mihomo' }),
+      expect(apiMocks.subscriptionLink).toHaveBeenCalledWith('sub-1', { target: 'mihomo' }),
     );
     expect(await screen.findByText('https://deck.example.com/sub/sub-hidden')).toBeInTheDocument();
     expect(screen.getByText(/格式 Clash\.Meta \(mihomo\) · 无访问密钥/)).toBeInTheDocument();
@@ -150,14 +166,20 @@ describe('订阅公开链接弹窗：默认与切换', () => {
     const user = userEvent.setup();
     apiMocks.subscriptionLink
       .mockResolvedValueOnce({
-        url: 'https://deck.example.com/sub/sub-hidden',
-        hasAccessToken: false,
-        format: { id: 'mihomo', label: 'Clash.Meta (mihomo)' },
+        data: {
+          url: 'https://deck.example.com/sub/sub-hidden',
+          hasAccessToken: false,
+          format: { id: 'mihomo', label: 'Clash.Meta (mihomo)' },
+          link: { id: 1, slug: 'sub-hidden', name: 'sub-hidden', publicPath: '/sub/sub-hidden' },
+        },
       })
       .mockResolvedValueOnce({
-        url: 'https://deck.example.com/sub/sub-hidden?target=json',
-        hasAccessToken: false,
-        format: { id: 'json', label: 'Plain JSON' },
+        data: {
+          url: 'https://deck.example.com/sub/sub-hidden?target=json',
+          hasAccessToken: false,
+          format: { id: 'json', label: 'Plain JSON' },
+          link: { id: 1, slug: 'sub-hidden', name: 'sub-hidden', publicPath: '/sub/sub-hidden' },
+        },
       });
     renderSubscriptionDialog();
     await user.click(screen.getByRole('button', { name: '生成链接' }));
@@ -166,7 +188,7 @@ describe('订阅公开链接弹窗：默认与切换', () => {
     expect(screen.queryByText('https://deck.example.com/sub/sub-hidden')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '生成链接' }));
     await waitFor(() =>
-      expect(apiMocks.subscriptionLink).toHaveBeenLastCalledWith('sub-a', { target: 'json' }),
+      expect(apiMocks.subscriptionLink).toHaveBeenLastCalledWith('sub-1', { target: 'json' }),
     );
     expect(
       await screen.findByText('https://deck.example.com/sub/sub-hidden?target=json'),
@@ -208,9 +230,12 @@ describe('订阅公开链接弹窗：状态', () => {
     const protectedUrl = 'https://deck.example.com/sub/sub-hidden?token=synthetic';
     vi.mocked(copyText).mockResolvedValue({ ok: true });
     apiMocks.subscriptionLink.mockResolvedValue({
-      url: protectedUrl,
-      hasAccessToken: true,
-      format: { id: 'mihomo', label: 'Clash.Meta (mihomo)' },
+      data: {
+        url: protectedUrl,
+        hasAccessToken: true,
+        format: { id: 'mihomo', label: 'Clash.Meta (mihomo)' },
+        link: { id: 1, slug: 'sub-hidden', name: 'sub-hidden', publicPath: '/sub/sub-hidden' },
+      },
     });
     renderSubscriptionDialog({ hasAccessToken: true });
     await user.click(screen.getByRole('button', { name: '生成链接' }));

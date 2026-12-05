@@ -1,11 +1,11 @@
 import * as React from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import type { JsonObject } from '@/lib/api-types';
+import type { JsonObject } from '@/lib/types';
 import { errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
-import { extractMcpFieldErrors } from '@/components/mcp/endpoint';
+import { mcpFieldErrors } from '@/components/mcp/endpoint';
 import type { KeyValueRow } from '@/components/common/key-value-editor';
 import { slugifyAggregationName, type AggregationMember } from './aggregation-model';
 import {
@@ -30,7 +30,7 @@ const FIELD_ALIASES: Record<string, string> = {
 };
 
 function mapFieldErrors(error: unknown): Record<string, string> {
-  const raw = extractMcpFieldErrors(error);
+  const raw = mcpFieldErrors(error);
   const out: Record<string, string> = {};
   for (const [field, message] of Object.entries(raw)) {
     const top = field.split(/[.[]/)[0];
@@ -110,7 +110,7 @@ function useMemberSave({
         ? api.updateMcpAggregationServer(aggregationId, member.id, payload)
         : api.addMcpAggregationServer(aggregationId, payload),
     onSuccess: (data) => {
-      const saved = (data as { server?: { name?: string } }).server;
+      const saved = data.data.server;
       toast.success(member ? '成员已更新' : '成员已添加', saved?.name);
       void queryClient.invalidateQueries({ queryKey: queryKeys.mcpAggregations });
       void queryClient.invalidateQueries({

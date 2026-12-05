@@ -8,6 +8,10 @@ import test from 'node:test';
  * S6-5 lifecycle/shutdown 依赖注入回归（AC-04/05/06 与 prep T01–T13）。
  * 业务能力全部以 stub 注入：不 import legacy 根、不真实监听端口、不发真实信号、不真实退出。
  * 必须在动态 import 前设置临时 DATA_DIR：src/infra/paths.js 在 import 期创建目录。
+ *
+ * B6a 说明：本文件覆盖旧 HTTP（SUB_DECK_LEGACY_HTTP=1）仍在使用的 infra lifecycle，
+ * 保留到 B7；默认 Fastify 入口的 14 项后台任务顺序/漏注入/关闭 stopAll 断言见
+ * test/background-tasks.test.js。
  */
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-lifecycle-shutdown-'));
 process.env.DATA_DIR = dataDir;

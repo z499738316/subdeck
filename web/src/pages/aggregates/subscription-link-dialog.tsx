@@ -1,5 +1,6 @@
 import * as React from 'react';
-import type { JsonObject, RuleFormat } from '@/lib/api-types';
+import type { RuleFormat } from '@/pages/aggregates/aggregate-types';
+import type { SubscriptionLinkResponse } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
 import { toast } from '@/lib/toast';
@@ -15,7 +16,6 @@ import {
 import { Button } from '@/components/ui/button';
 import { NativeSelect } from '@/components/ui/input';
 import { CopyButton } from '@/components/common/copy-button';
-import { maskTokenUrl } from './aggregate-model';
 import { DEFAULT_LINK_FORMAT_ID } from './link-format';
 import { summaryTitle, type SubscriptionSummary } from './subscription-model';
 import { Alert, InlineNote } from './ui-bits';
@@ -27,6 +27,11 @@ const OPTIONS = [
 ] as const;
 
 const FORMAT_DESC_ID = 'subscription-link-format-desc';
+
+/** 展示用掩码：完整 URL 只在生成结果与剪贴板中出现。 */
+function maskTokenUrl(url: string): string {
+  return url.replace(/([?&]token=)[^&]*/i, '$1****');
+}
 
 function LinkOptions({
   target,
@@ -88,8 +93,9 @@ function LinkOptions({
   );
 }
 
-function LinkResult({ url, result, target }: { url: string; result: JsonObject; target: string }) {
+function LinkResult({ result }: { result: SubscriptionLinkResponse['data'] }) {
   const protectedLink = result.hasAccessToken === true;
+  const url = result.url;
   return (
     <div
       aria-live="polite"
@@ -97,8 +103,7 @@ function LinkResult({ url, result, target }: { url: string; result: JsonObject; 
     >
       <div className="break-all font-mono text-body text-text-soft">{maskTokenUrl(url)}</div>
       <div className="text-meta text-muted">
-        格式 {String((result.format as JsonObject)?.label || target)} ·{' '}
-        {protectedLink ? '需要访问密钥' : '无访问密钥'}
+        格式 {result.format.label} · {protectedLink ? '需要访问密钥' : '无访问密钥'}
       </div>
       <div>
         <CopyButton
@@ -117,7 +122,7 @@ type LinkDialogState = ReturnType<typeof useSubscriptionLinkDialog>;
 function useSubscriptionLinkDialog(open: boolean, subscription: SubscriptionSummary | null) {
   const [target, setTargetValue] = React.useState(DEFAULT_LINK_FORMAT_ID);
   const [options, setOptionsValue] = React.useState<Record<string, boolean>>({});
-  const [result, setResult] = React.useState<JsonObject | null>(null);
+  const [result, setResult] = React.useState<SubscriptionLinkResponse['data'] | null>(null);
   const [error, setError] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   // 只在打开/关闭时重置一次；formats 后台 refetch 不覆盖用户当前选择。
@@ -144,12 +149,11 @@ function useSubscriptionLinkDialog(open: boolean, subscription: SubscriptionSumm
     resetResult();
     setBusy(true);
     try {
-      setResult(
-        await api.subscriptionLink(subscription.name, {
-          target,
-          ...Object.fromEntries(Object.entries(options).filter(([, value]) => value)),
-        }),
-      );
+      const response = await api.subscriptionLink(subscription.id, {
+        target,
+        ...Object.fromEntries(Object.entries(options).filter(([, value]) => value)),
+      });
+      setResult(response.data);
     } catch (err) {
       const message = errorMessage(err);
       setError(message);
@@ -171,7 +175,7 @@ function SubscriptionLinkBody({
   formats: RuleFormat[];
 }) {
   const empty = formats.length === 0;
-  const url = String(link.result?.url || '');
+  const url = link.result?.url || '';
   return (
     <DialogBody className="flex flex-col gap-3">
       {subscription && !subscription.enabled ? (
@@ -205,9 +209,7 @@ function SubscriptionLinkBody({
           {link.error}
         </Alert>
       ) : null}
-      {link.result && url ? (
-        <LinkResult url={url} result={link.result} target={link.target} />
-      ) : null}
+      {link.result && url ? <LinkResult result={link.result} /> : null}
     </DialogBody>
   );
 }

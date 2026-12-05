@@ -1,4 +1,5 @@
-import type { JsonObject, ValidationResponse } from '@/lib/api-types';
+import type { ResourceValidationResponse } from '@/lib/contracts/generated';
+import type { JsonObject } from '@/lib/types';
 import type { LampStatus } from '@/components/common/status-lamp';
 
 export type ValidationState = 'unchecked' | 'checking' | 'passed' | 'problems' | 'error';
@@ -38,14 +39,6 @@ export interface ValidationPanelState {
   error?: string;
 }
 
-const EMPTY_SUMMARY: ValidationSummary = {
-  resources: 0,
-  clean: 0,
-  withIssues: 0,
-  errors: 0,
-  warnings: 0,
-};
-
 function numberField(source: JsonObject | undefined, key: string): number {
   const value = source?.[key];
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
@@ -60,22 +53,17 @@ function toIssue(value: unknown): ValidationResourceIssue {
   return value && typeof value === 'object' ? (value as ValidationResourceIssue) : {};
 }
 
-/** 后端 auditResources：summary + items[{ errors, warnings, issues[{level,message}] }]。 */
-export function readValidationView(response: ValidationResponse): ValidationView {
-  const raw = response as JsonObject;
-  const summarySource =
-    raw.summary && typeof raw.summary === 'object' ? (raw.summary as JsonObject) : undefined;
-  const summary: ValidationSummary = summarySource
-    ? {
-        resources: numberField(summarySource, 'resources'),
-        clean: numberField(summarySource, 'clean'),
-        withIssues: numberField(summarySource, 'withIssues'),
-        errors: numberField(summarySource, 'errors'),
-        warnings: numberField(summarySource, 'warnings'),
-      }
-    : EMPTY_SUMMARY;
-  const rawItems = Array.isArray(raw.items) ? raw.items : [];
-  const items = rawItems
+/** 3.0 契约：data 为资源列表，meta.summary 为汇总。 */
+export function readValidationView(response: ResourceValidationResponse): ValidationView {
+  const summarySource = response.meta.summary;
+  const summary: ValidationSummary = {
+    resources: numberField(summarySource, 'resources'),
+    clean: numberField(summarySource, 'clean'),
+    withIssues: numberField(summarySource, 'withIssues'),
+    errors: numberField(summarySource, 'errors'),
+    warnings: numberField(summarySource, 'warnings'),
+  };
+  const items = response.data
     .filter((item): item is JsonObject => Boolean(item) && typeof item === 'object')
     .map((item) => ({
       id: typeof item.id === 'number' || typeof item.id === 'string' ? item.id : '',

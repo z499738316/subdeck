@@ -1,10 +1,18 @@
-import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
+import {
+  e2eApiContext,
+  expect,
+  test,
+  type APIRequestContext,
+  type Browser,
+  type Page,
+} from '../helpers/playwright';
 import {
   BASE_PATH,
   browserVersion,
   captureShot,
   createAggregate,
   createResource,
+  deleteEntity,
   gotoHash,
   loginApi,
   themeInitScript,
@@ -57,19 +65,19 @@ async function createGatewayFixtures(request: APIRequestContext) {
 }
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
   ({ resource: modelResource, aggregate } = await createGatewayFixtures(api));
 });
 
 test.afterAll(async () => {
   if (aggregate) {
-    const response = await api.delete(`${BASE_PATH}/api/aggregates/${aggregate.id}`);
-    expect([200, 204, 404], `清理 AI 聚合 #${aggregate.id}`).toContain(response.status());
+    const response = await deleteEntity(api, `${BASE_PATH}/api/v1/aggregates/${aggregate.id}`);
+    expect([200, 204, 404], `清理 AI 聚合 #${aggregate.id}`).toContain(response.status);
   }
   if (modelResource) {
-    const response = await api.delete(`${BASE_PATH}/api/resources/${modelResource.id}`);
-    expect([200, 204, 404], `清理 AI 模型 #${modelResource.id}`).toContain(response.status());
+    const response = await deleteEntity(api, `${BASE_PATH}/api/v1/resources/${modelResource.id}`);
+    expect([200, 204, 404], `清理 AI 模型 #${modelResource.id}`).toContain(response.status);
   }
   await api?.dispose();
 });
@@ -84,9 +92,15 @@ async function gatewayModels(slug: string, token: string) {
 async function fetchStats(): Promise<{
   ai: { aggregates: Record<string, unknown>[]; unattributedAggregateRequests: number };
 }> {
-  const response = await api.get(`${BASE_PATH}/api/stats/traffic?range=24h`);
+  const response = await api.get(`${BASE_PATH}/api/v1/stats/traffic?range=24h`);
   expect(response.status()).toBe(200);
-  return response.json();
+  return (
+    (await response.json()) as {
+      data: {
+        ai: { aggregates: Record<string, unknown>[]; unattributedAggregateRequests: number };
+      };
+    }
+  ).data;
 }
 
 /* 走真实网关写路径：2 次有效请求 + 停用聚合 404 + 不存在 slug 404。 */
@@ -96,11 +110,12 @@ async function writeGatewayRows(token: string) {
     expect(ok.status(), '有效聚合的模型列表请求应成功').toBe(200);
   }
   // 停用聚合 → 404 行 target_id 空、slug 命中当前聚合 → 合并进 id 行（裁决 1）。
-  const detail = await api.get(`${BASE_PATH}/api/aggregates/${aggregate.id}`);
+  const detail = await api.get(`${BASE_PATH}/api/v1/aggregates/${aggregate.id}`);
   expect(detail.status()).toBe(200);
-  const current = (await detail.json()) as { aggregate: { revision: number } };
-  const disabled = await api.patch(`${BASE_PATH}/api/aggregates/${aggregate.id}/enabled`, {
-    data: { revision: current.aggregate.revision, enabled: false },
+  const current = (await detail.json()) as { data: { revision: number } };
+  const disabled = await api.put(`${BASE_PATH}/api/v1/aggregates/${aggregate.id}/enabled`, {
+    headers: { 'If-Match': `"rev-${current.data.revision}"` },
+    data: { enabled: false },
   });
   expect(disabled.status(), '停用聚合应成功').toBe(200);
   const blocked = await gatewayModels(aggregate.slug, token);

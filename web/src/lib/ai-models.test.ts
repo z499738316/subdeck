@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { AiModelEntry, Resource, ResourceAi } from './api-types';
+import type { AiModelEntry } from './ai-models';
+import type { ResourceAi, ResourceSummary } from './contracts/generated';
 import {
   aiEffectivePricingForModel,
   aiEffectivePricingForRow,
@@ -46,8 +47,8 @@ function entry(partial: Partial<AiModelEntry>): AiModelEntry {
   };
 }
 
-function resource(partial: Partial<ResourceAi>): Resource {
-  return { id: 1, ai: ai(partial) } as Resource;
+function resource(partial: Partial<ResourceAi>): ResourceSummary {
+  return { id: 1, ai: ai(partial) } as ResourceSummary;
 }
 
 const rowPricing = {

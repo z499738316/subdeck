@@ -2,6 +2,7 @@
 // 只使用 `scf-` 前缀合成数据、临时 DATA_DIR 与本机桩引擎；不外呼、不碰仓库 data/。
 import assert from 'node:assert/strict';
 import { Database } from 'node:sqlite';
+import { subscriptionIdForName } from '../../src/modules/b3b/subscription-id.js';
 
 export const SCF_PREFIX = 'scf-';
 export const SCF_FORMAT_CONTENT = 'proxies:\n- name: scf-node\n  type: ss\n';
@@ -15,18 +16,22 @@ const CACHE_COLUMNS = new Set([
 ]);
 
 export async function createAggregateViaApi(instance, body) {
-  const result = await instance.request('/api/aggregates', {
+  const result = await instance.request('/api/v1/aggregates', {
     method: 'POST',
-    body: { name: body.slug || body.name, collection: '', ...body },
+    body: { ...body, name: body.slug || body.name },
   });
   assert.equal(result.status, 201, result.text);
-  return result.body.aggregate;
+  return result.body.data.aggregate;
 }
 
 export async function deleteAggregateQuietly(instance, id) {
   if (!id) return;
   try {
-    await instance.request(`/api/aggregates/${id}`, { method: 'DELETE' });
+    const detail = await instance.request(`/api/v1/aggregates/${id}`);
+    await instance.request(`/api/v1/aggregates/${id}`, {
+      method: 'DELETE',
+      headers: { 'if-match': detail.headers.etag },
+    });
   } catch {
     /* 清理失败不改变断言结论 */
   }
@@ -34,8 +39,8 @@ export async function deleteAggregateQuietly(instance, id) {
 
 export async function setSubscriptionEnabled(instance, name, enabled) {
   const result = await instance.request(
-    `/api/substore/subscriptions/${encodeURIComponent(name)}/enabled`,
-    { method: 'PATCH', body: { enabled } },
+    `/api/v1/subscriptions/${subscriptionIdForName(name)}/enabled`,
+    { method: 'PUT', body: { enabled } },
   );
   assert.equal(result.status, 200, result.text);
 }
@@ -48,6 +53,7 @@ function openDb(dbPath) {
 
 export function readCacheRow(instance, aggregateId, formatId) {
   const db = new Database(instance.dbPath, { readOnly: true });
+  db.exec('PRAGMA busy_timeout = 5000');
   try {
     return (
       db
@@ -66,6 +72,7 @@ export function readCacheRow(instance, aggregateId, formatId) {
 
 export function listCacheRows(instance, aggregateId) {
   const db = new Database(instance.dbPath, { readOnly: true });
+  db.exec('PRAGMA busy_timeout = 5000');
   try {
     return db
       .prepare(
@@ -201,11 +208,11 @@ export async function waitFor(fn, { timeoutMs = 4000, intervalMs = 25 } = {}) {
 
 /** 走读接口：先 flush 再查，避免访问日志异步写入的时序抖动。 */
 export async function findAccessLog(instance, slug, { status = 0, method = '' } = {}) {
-  const path = `/api/logs/access?range=all&pageSize=100&kind=subscription&q=${encodeURIComponent(slug)}`;
+  const path = `/api/v1/logs/access?range=90d&pageSize=100&kind=subscription&q=${encodeURIComponent(slug)}`;
   return waitFor(async () => {
     const result = await instance.request(path);
     if (result.status !== 200) return null;
-    const items = result.body?.items || [];
+    const items = result.body?.data || [];
     return (
       items.find(
         (item) =>
@@ -218,11 +225,11 @@ export async function findAccessLog(instance, slug, { status = 0, method = '' } 
 }
 
 export async function findAuditLog(instance, query) {
-  const path = `/api/logs/audit?range=all&pageSize=100&q=${encodeURIComponent(query)}`;
+  const path = `/api/v1/logs/audit?range=all&pageSize=100&q=${encodeURIComponent(query)}`;
   return waitFor(async () => {
     const result = await instance.request(path);
     if (result.status !== 200) return null;
-    const items = result.body?.items || [];
+    const items = result.body?.data || [];
     return items.find((item) => item.action === 'aggregate.content_cache_clear') || null;
   });
 }

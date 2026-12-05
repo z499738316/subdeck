@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useLocation, useNavigationType } from 'react-router-dom';
-import { secretVault } from '@/lib/secret-vault';
 import { currentPageLabel } from './navigation';
 
 const scrollPositions = new Map<string, number>();
@@ -89,9 +88,6 @@ export function RouteEffects({
   const [progressKey, setProgressKey] = useState<string | null>(null);
 
   useTrackScrollPosition(scrollRef, lastScrollTop, lastScrollHeight);
-
-  // 离开当前页面（pathname 变化或壳卸载）即清空内存密钥；查询参数变化不算离开。
-  useEffect(() => () => secretVault.clear(), [location.pathname]);
 
   useLayoutEffect(() => {
     const key = routeKey(location.pathname, location.search, location.hash);

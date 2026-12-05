@@ -45,6 +45,16 @@ function ResourceViewToggle({
   );
 }
 
+/** 固定 pageSize=200：超过时只提示并可搜索，不新增分页控件。 */
+function TruncatedNote({ total }: { total?: number | null }) {
+  if (!total) return null;
+  return (
+    <span className="text-meta text-dim" data-testid="resources-truncated-note">
+      仅显示前 200 条（共 {total} 条），可用搜索缩小范围
+    </span>
+  );
+}
+
 export function ResourcesToolbarRow({
   filter,
   query,
@@ -52,6 +62,7 @@ export function ResourcesToolbarRow({
   view,
   onViewChange,
   resultCount,
+  truncatedTotal,
   loading,
   onRefresh,
   refreshing,
@@ -64,6 +75,8 @@ export function ResourcesToolbarRow({
   view: ResourceView;
   onViewChange: (view: ResourceView) => void;
   resultCount: number;
+  /** 资源总数超过已加载条数时给出说明（固定 pageSize=200，不新增控件）。 */
+  truncatedTotal?: number | null;
   loading: boolean;
   onRefresh: () => void;
   refreshing: boolean;
@@ -83,6 +96,7 @@ export function ResourcesToolbarRow({
       <span className="text-meta text-muted" aria-live="polite">
         {loading ? '加载中…' : `${resultCount} 个结果`}
       </span>
+      <TruncatedNote total={truncatedTotal} />
       <div className="ml-auto flex flex-wrap items-center gap-2 max-md:w-full max-md:justify-end">
         <Button
           variant="ghost"

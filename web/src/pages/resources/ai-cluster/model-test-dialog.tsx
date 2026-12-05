@@ -13,7 +13,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { LoadingState } from '@/components/common/loading-state';
-import type { ResourceAi } from '@/lib/api-types';
+import type { ResourceAi } from '@/lib/contracts/generated';
 import { AI_MODEL_TYPE_SHORT } from '@/lib/ai-models';
 import { clusterBaseHost } from '@/lib/ai-cluster';
 import { TestResultSummary } from '../ai-model/test-result-panel';
@@ -34,7 +34,7 @@ interface TestRowView {
 
 /** 兼容卡片行视图（ClusterRowView）与表单行视图（AiModelRowView）。 */
 function testRowView(row: ClusterEditor['rows'][number], index: number): TestRowView {
-  const raw = row as unknown as Record<string, unknown>;
+  const raw: Record<string, unknown> = { ...row };
   const effectiveType = String(raw.effectiveType ?? '');
   const endpoints = raw.endpoints as { count?: unknown } | undefined;
   const effectiveEndpoints = raw.effectiveEndpoints;

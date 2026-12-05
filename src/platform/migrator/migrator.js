@@ -231,6 +231,7 @@ export function migrate2102To30({
   busyTimeoutMs,
   migrationsDir,
   appVersion = '',
+  allowDataRoot = false,
 } = {}) {
   assertInputPaths({ sourceDb, keyFile, dataDir, reportPath });
   const timeout = validateBusyTimeout(busyTimeoutMs);
@@ -239,7 +240,11 @@ export function migrate2102To30({
   source.size = sourceMeta(sourceDb);
   let createdDir = null;
   try {
-    const target = preflightTarget({ dataDir, sourceSha256: source.sourceSha256 });
+    const target = preflightTarget({
+      dataDir,
+      sourceSha256: source.sourceSha256,
+      allowDataRoot,
+    });
     if (target.alreadyMigrated) {
       return finishAlreadyMigrated({ source, target, reportPath });
     }

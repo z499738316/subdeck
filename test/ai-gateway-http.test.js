@@ -8,11 +8,14 @@ import { spawn } from 'node:child_process';
 import { Database } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { generateSecretKey } from '../src/platform/crypto.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOKEN = 'http-test-gateway-token';
 const UPSTREAM_KEY = 'http-test-upstream-key';
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-http-test-'));
+// 3.0 空库不生成 secret.key；AI 资源写 API Key 需要配对 key（见 schema-3.0 §9）。
+generateSecretKey(path.join(dataDir, 'secret.key'));
 
 let mock = null;
 let mockPort = 0;
@@ -59,7 +62,7 @@ async function waitForServer(timeoutMs = 30_000) {
       throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
     }
     try {
-      const response = await fetch(`${base}/api/auth/me`);
+      const response = await fetch(`${base}/api/v1/auth/me`);
       if (response.ok) return;
     } catch {
       /* 服务尚未就绪 */
@@ -86,6 +89,17 @@ async function api(pathname, { method = 'GET', body, headers = {} } = {}) {
     json = null;
   }
   return { response, text, json };
+}
+
+/** 3.0 资源更新是整单 PUT + If-Match：先取当前 ETag 与必填 name。 */
+async function updateResource(id, patch) {
+  const current = await api(`/api/v1/resources/${id}`);
+  const etag = current.response.headers.get('etag');
+  return api(`/api/v1/resources/${id}`, {
+    method: 'PUT',
+    headers: { 'if-match': etag },
+    body: { name: current.json.data.name, ...patch },
+  });
 }
 
 async function gateway(pathname, { method = 'GET', headers = {}, body, slug = 'http-ai' } = {}) {
@@ -1042,7 +1056,7 @@ async function startHttpGateway() {
 
   await waitForServer();
 
-  const setup = await api('/api/auth/setup', {
+  const setup = await api('/api/v1/auth/setup', {
     method: 'POST',
     body: { username: 'httptest', password: 'http-test-password-123' },
   });
@@ -1055,7 +1069,7 @@ async function startHttpGateway() {
 }
 
 async function createAnthropicResources() {
-  const resource = await api('/api/resources', {
+  const resource = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: 'HTTP Mock Anthropic',
@@ -1075,9 +1089,9 @@ async function createAnthropicResources() {
   });
   assert.equal(resource.response.status, 201, resource.text);
   // 管理端 API 返回的 ai 必须带上 thinkingPolicy（未提供时归一化为 auto），否则 UI 无法回显。
-  assert.equal(resource.json.resource.ai.thinkingPolicy, 'auto');
+  assert.equal(resource.json.data.resource.ai.thinkingPolicy, 'auto');
 
-  const aggregate = await api('/api/aggregates', {
+  const aggregate = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: 'HTTP AI',
@@ -1085,14 +1099,14 @@ async function createAnthropicResources() {
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: { modelIds: [resource.json.resource.id], strategy: 'first', failover: false },
+      config: { modelIds: [resource.json.data.resource.id], strategy: 'first', failover: false },
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
 }
 
 async function createOpenAiResources() {
-  const openaiResource = await api('/api/resources', {
+  const openaiResource = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: 'HTTP Mock OpenAI',
@@ -1112,7 +1126,7 @@ async function createOpenAiResources() {
   });
   assert.equal(openaiResource.response.status, 201, openaiResource.text);
 
-  const openaiAggregate = await api('/api/aggregates', {
+  const openaiAggregate = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: 'HTTP AI OpenAI',
@@ -1121,7 +1135,7 @@ async function createOpenAiResources() {
       enabled: true,
       accessToken: TOKEN,
       config: {
-        modelIds: [openaiResource.json.resource.id],
+        modelIds: [openaiResource.json.data.resource.id],
         strategy: 'first',
         failover: false,
       },
@@ -1131,7 +1145,7 @@ async function createOpenAiResources() {
 }
 
 async function createResponsesResources() {
-  const responsesResource = await api('/api/resources', {
+  const responsesResource = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: 'HTTP Mock Responses',
@@ -1168,11 +1182,11 @@ async function createResponsesResources() {
   });
   assert.equal(responsesResource.response.status, 201, responsesResource.text);
   assert.deepEqual(
-    responsesResource.json.resource.ai.endpoints.map((item) => item.type),
+    responsesResource.json.data.resource.ai.endpoints.map((item) => item.type),
     ['openai-response', 'openai-response-compact'],
   );
 
-  const responsesAggregate = await api('/api/aggregates', {
+  const responsesAggregate = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: 'HTTP AI Responses',
@@ -1181,7 +1195,7 @@ async function createResponsesResources() {
       enabled: true,
       accessToken: TOKEN,
       config: {
-        modelIds: [responsesResource.json.resource.id],
+        modelIds: [responsesResource.json.data.resource.id],
         strategy: 'first',
         failover: false,
       },
@@ -1193,7 +1207,7 @@ async function createResponsesResources() {
 async function createNormalResources() {
   // 常规策略（normal）资源：按 /normal/<tag> 路径区分同名资源的行为。
   const createNormalResource = async (key, { ai: aiOverrides = {}, ...rest } = {}) => {
-    const created = await api('/api/resources', {
+    const created = await api('/api/v1/resources', {
       method: 'POST',
       body: {
         name: `Normal ${key}`,
@@ -1213,7 +1227,7 @@ async function createNormalResources() {
       },
     });
     assert.equal(created.response.status, 201, created.text);
-    normal.resources[key] = created.json.resource;
+    normal.resources[key] = created.json.data.resource;
   };
   await createNormalResource('a');
   await createNormalResource('b');
@@ -1255,7 +1269,7 @@ async function createNormalAggregates() {
       resp: { modelIds: [id('resp')], failover: true },
       endpoint: { modelIds: [id('resp'), id('b')], failover: false },
     };
-    const created = await api('/api/aggregates', {
+    const created = await api('/api/v1/aggregates', {
       method: 'POST',
       body: {
         name: `Normal ${key}`,
@@ -1267,7 +1281,7 @@ async function createNormalAggregates() {
       },
     });
     assert.equal(created.response.status, 201, created.text);
-    normal.aggregates[key] = created.json.aggregate;
+    normal.aggregates[key] = created.json.data.aggregate;
   };
   for (const key of ['main', 'solo', 'nofail', 'count', 'bad', 'down', 'oa', 'resp', 'endpoint']) {
     await createNormalAggregate(key);
@@ -2578,7 +2592,7 @@ test('HTTP 网关：并发错误登录最多 6 个进入校验，其余直接 42
   const ip = '198.51.100.201';
   const responses = await Promise.all(
     Array.from({ length: 10 }, () =>
-      fetch(`${base}/api/auth/login`, {
+      fetch(`${base}/api/v1/auth/login`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
         body: JSON.stringify({ username: 'httptest', password: 'wrong-password-123' }),
@@ -2589,7 +2603,7 @@ test('HTTP 网关：并发错误登录最多 6 个进入校验，其余直接 42
   assert.deepEqual(statuses, [401, 401, 401, 401, 401, 401, 429, 429, 429, 429]);
 
   // 锁定期间即使密码正确也只能得到 429。
-  const locked = await fetch(`${base}/api/auth/login`, {
+  const locked = await fetch(`${base}/api/v1/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
     body: JSON.stringify({ username: 'httptest', password: 'http-test-password-123' }),
@@ -2609,9 +2623,9 @@ test('HTTP 网关：访问日志按可信代理链记录右起第一个未受信
 
   let item = null;
   for (let attempt = 0; attempt < 20 && !item; attempt += 1) {
-    const listed = await api('/api/logs/access?kind=ai&range=24h&pageSize=50');
+    const listed = await api('/api/v1/logs/access?kind=ai&range=24h&pageSize=50');
     assert.equal(listed.response.status, 200, listed.text);
-    item = (listed.json?.items || []).find(
+    item = (listed.json?.data || []).find(
       (entry) => entry.path === '/cc/http-ai/v1/models/ip-probe',
     );
     if (!item) await new Promise((resolve) => setTimeout(resolve, 50));
@@ -2647,8 +2661,13 @@ async function runThinkingOverrideChecks(putOverride, post, largeBody, smallBody
   assert.equal(small.response.status, 200, small.text);
   assert.equal(requests.at(-1).body.thinking, undefined, 'never 时小预算也不该注入');
 
-  // 白名单外的值被忽略，并且不能把已有设置写坏（仍是 never）。
-  assert.equal((await putOverride('sometimes')).aiThinkingOverride, 'never');
+  // 白名单外的值由契约 422 拒绝，并且不能把已有设置写坏（仍是 never）。
+  const bogus = await api('/api/v1/settings', {
+    method: 'PUT',
+    body: { aiThinkingOverride: 'sometimes' },
+  });
+  assert.equal(bogus.response.status, 422, bogus.text);
+  assert.equal(bogus.json.error.code, 'validation_failed');
   const afterBogus = await post(smallBody);
   assert.equal(afterBogus.response.status, 200, afterBogus.text);
   assert.equal(requests.at(-1).body.thinking, undefined, '非法值不该改变生效中的策略');
@@ -2668,17 +2687,17 @@ test('HTTP 管理端：thinking 紧急覆盖可单独翻动，网关立即生效
   const putOverride = async (value) => {
     // 只带 aiThinkingOverride，不带 aiBaseUrl / aiModel / aiApiKey：紧急情况下要能
     // 只翻这一个字段，不该被同一 payload 里其他设置的校验或半编辑状态拖累。
-    const saved = await api('/api/settings', {
+    const saved = await api('/api/v1/settings', {
       method: 'PUT',
       body: { aiThinkingOverride: value },
     });
     assert.equal(saved.response.status, 200, saved.text);
-    return saved.json.settings;
+    return saved.json.data.settings;
   };
 
-  const initial = await api('/api/settings');
+  const initial = await api('/api/v1/settings');
   assert.equal(initial.response.status, 200, initial.text);
-  assert.equal(initial.json.settings.aiThinkingOverride, 'none');
+  assert.equal(initial.json.data.settings.aiThinkingOverride, 'none');
 
   const largeBody = {
     model: 'client-model',
@@ -2711,7 +2730,7 @@ test('HTTP 管理端：thinking 紧急覆盖可单独翻动，网关立即生效
  */
 async function createThinkingModeResources() {
   const mkResource = async (slug, thinkingPolicy) => {
-    const created = await api('/api/resources', {
+    const created = await api('/api/v1/resources', {
       method: 'POST',
       body: {
         name: `HTTP Mock ${slug}`,
@@ -2731,8 +2750,8 @@ async function createThinkingModeResources() {
       },
     });
     assert.equal(created.response.status, 201, created.text);
-    assert.equal(created.json.resource.ai.thinkingPolicy, thinkingPolicy);
-    const agg = await api('/api/aggregates', {
+    assert.equal(created.json.data.resource.ai.thinkingPolicy, thinkingPolicy);
+    const agg = await api('/api/v1/aggregates', {
       method: 'POST',
       body: {
         name: `HTTP AI ${slug}`,
@@ -2740,7 +2759,7 @@ async function createThinkingModeResources() {
         kind: 'ai',
         enabled: true,
         accessToken: TOKEN,
-        config: { modelIds: [created.json.resource.id], strategy: 'first', failover: false },
+        config: { modelIds: [created.json.data.resource.id], strategy: 'first', failover: false },
       },
     });
     assert.equal(agg.response.status, 201, agg.text);
@@ -2752,6 +2771,11 @@ async function createThinkingModeResources() {
 }
 
 async function runThinkingModeChecksA(post, putSettings, largeBody, smallBody) {
+  await runThinkingModeSwitchChecks(post, putSettings, smallBody);
+  await runThinkingThresholdChecks(post, putSettings, largeBody, smallBody);
+}
+
+async function runThinkingModeSwitchChecks(post, putSettings, smallBody) {
   let r;
   // 模式 passthrough：小预算也不注入（DB 压过 env=off）。
   assert.equal(
@@ -2761,20 +2785,23 @@ async function runThinkingModeChecksA(post, putSettings, largeBody, smallBody) {
   r = await post(smallBody);
   assert.equal(r.response.status, 200, r.text);
   assert.equal(requests.at(-1).body.thinking, undefined, 'passthrough 下小预算不该注入');
-
   // 模式翻回 off：小预算重新注入（证明可来回翻、立即生效、无需重启）。
   assert.equal((await putSettings({ aiThinkingMode: 'off' })).aiThinkingMode, 'off');
   await post(smallBody);
   assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
-
-  // 白名单外的模式被忽略，且不写坏现有设置（仍是 off，小预算仍注入）。
-  assert.equal((await putSettings({ aiThinkingMode: 'turbo' })).aiThinkingMode, 'off');
+  // 白名单外的模式由契约 422 拒绝，且不写坏现有设置（仍是 off，小预算仍注入）。
+  const badMode = await api('/api/v1/settings', {
+    method: 'PUT',
+    body: { aiThinkingMode: 'turbo' },
+  });
+  assert.equal(badMode.response.status, 422, badMode.text);
   await post(smallBody);
   assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
-
   // 清空模式（回落 env=off），改测阈值。
   assert.equal((await putSettings({ aiThinkingMode: '' })).aiThinkingMode, '');
+}
 
+async function runThinkingThresholdChecks(post, putSettings, largeBody, smallBody) {
   // 阈值 999999：大预算（4096 < 999999）也注入（DB 压过默认 1024）。
   assert.equal(
     (await putSettings({ aiThinkingMinMaxTokens: '999999' })).aiThinkingMinMaxTokens,
@@ -2782,18 +2809,16 @@ async function runThinkingModeChecksA(post, putSettings, largeBody, smallBody) {
   );
   await post(largeBody);
   assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' }, '大阈值下大预算应注入');
-
-  // 非法阈值被忽略，不写坏现有设置（仍是 999999）。
-  assert.equal(
-    (await putSettings({ aiThinkingMinMaxTokens: 'abc' })).aiThinkingMinMaxTokens,
-    '999999',
-  );
-  // 溢出安全整数的数字串同样被忽略（仍是 999999）。
-  assert.equal(
-    (await putSettings({ aiThinkingMinMaxTokens: '99999999999999999999' })).aiThinkingMinMaxTokens,
-    '999999',
-  );
-
+  // 非法阈值/超长数字串由契约 422 拒绝，不写坏现有设置（仍是 999999）。
+  for (const value of ['abc', '99999999999999999999']) {
+    const bad = await api('/api/v1/settings', {
+      method: 'PUT',
+      body: { aiThinkingMinMaxTokens: value },
+    });
+    assert.equal(bad.response.status, 422, bad.text);
+  }
+  const currentThreshold = await api('/api/v1/settings');
+  assert.equal(currentThreshold.json.data.settings.aiThinkingMinMaxTokens, '999999');
   // 阈值 0：小预算也从不注入。
   assert.equal((await putSettings({ aiThinkingMinMaxTokens: '0' })).aiThinkingMinMaxTokens, '0');
   await post(smallBody);
@@ -2806,7 +2831,6 @@ async function runThinkingModeChecksA(post, putSettings, largeBody, smallBody) {
   });
   assert.equal(ct.response.status, 200, ct.text);
   assert.equal(requests.at(-1).body.thinking, undefined, '阈值 0 下 count_tokens 也不该注入');
-
   // 清空阈值，改测优先级链。
   assert.equal((await putSettings({ aiThinkingMinMaxTokens: '' })).aiThinkingMinMaxTokens, '');
 }
@@ -2857,9 +2881,9 @@ async function runThinkingModeSettingsTest() {
   const putSettings = async (patch) => {
     // 只带要翻动的字段，不带 aiBaseUrl / aiModel / aiApiKey：设置页每个控件都应能
     // 单独保存生效，不被同一 payload 里其他字段的校验或半编辑状态拖累。
-    const saved = await api('/api/settings', { method: 'PUT', body: patch });
+    const saved = await api('/api/v1/settings', { method: 'PUT', body: patch });
     assert.equal(saved.response.status, 200, saved.text);
-    return saved.json.settings;
+    return saved.json.data.settings;
   };
 
   const largeBody = {
@@ -2874,11 +2898,11 @@ async function runThinkingModeSettingsTest() {
   };
 
   // 起点：DB 三个键都未设置（回显空串），基线跟随 env=off + 默认阈值 1024。
-  const initial = await api('/api/settings');
+  const initial = await api('/api/v1/settings');
   assert.equal(initial.response.status, 200, initial.text);
-  assert.equal(initial.json.settings.aiThinkingOverride, 'none');
-  assert.equal(initial.json.settings.aiThinkingMode, '');
-  assert.equal(initial.json.settings.aiThinkingMinMaxTokens, '');
+  assert.equal(initial.json.data.settings.aiThinkingOverride, 'none');
+  assert.equal(initial.json.data.settings.aiThinkingMode, '');
+  assert.equal(initial.json.data.settings.aiThinkingMinMaxTokens, '');
   let r = await post(largeBody);
   assert.equal(r.response.status, 200, r.text);
   assert.equal(requests.at(-1).body.thinking, undefined, '基线大预算不该注入');
@@ -2921,9 +2945,9 @@ test('HTTP 管理端：thinking 模式/阈值可单独翻动，DB 压过 env，�
 /** 轮询管理端访问日志，直到出现符合路径与条件的行（落库在响应 finish 后，有异步延迟）。 */
 async function findAccessRow(pathname, predicate = () => true, attempts = 20) {
   for (let i = 0; i < attempts; i += 1) {
-    const listed = await api('/api/logs/access?kind=ai&range=24h&pageSize=50');
+    const listed = await api('/api/v1/logs/access?kind=ai&range=24h&pageSize=50');
     assert.equal(listed.response.status, 200, listed.text);
-    const row = (listed.json?.items || []).find(
+    const row = (listed.json?.data || []).find(
       (entry) => entry.path === pathname && predicate(entry),
     );
     if (row) return row;
@@ -2968,16 +2992,16 @@ async function runAiLogUsagePlainAndStream(resource, messagesPath, postMessages)
     '访问日志 detail.request_id 应与响应 request-id 头一致',
   );
   const byRequestId = await api(
-    `/api/logs/access?kind=ai&range=24h&pageSize=50&q=${encodeURIComponent(plainRow.detail.request_id)}`,
+    `/api/v1/logs/access?kind=ai&range=24h&pageSize=50&q=${encodeURIComponent(plainRow.detail.request_id)}`,
   );
   assert.equal(byRequestId.response.status, 200, byRequestId.text);
   assert.ok(
-    (byRequestId.json?.items || []).some((entry) => entry.id === plainRow.id),
+    (byRequestId.json?.data || []).some((entry) => entry.id === plainRow.id),
     '访问日志应支持按请求 ID 搜索',
   );
   assert.equal(plainRow.detail.upstream_resource, 'HTTP Mock Usage');
   // 1.13.2 起 detail 记录稳定归属键，供资源卡片按 ID/slug 统计可用性。
-  assert.equal(plainRow.detail.resource_id, resource.json.resource.id);
+  assert.equal(plainRow.detail.resource_id, resource.json.data.resource.id);
   assert.equal(plainRow.detail.resource_slug, 'http-mock-usage');
   assertNoSecrets(plainRow);
 
@@ -3001,17 +3025,19 @@ async function runAiLogUsagePlainAndStream(resource, messagesPath, postMessages)
 async function runAiLogUsageFiltersAndCount(messagesPath, countPath) {
   // ③ 查询过滤：model 精确匹配 + 只看流式。
   const filtered = await api(
-    '/api/logs/access?kind=ai&range=24h&pageSize=50&model=client-model&stream=1',
+    '/api/v1/logs/access?kind=ai&range=24h&pageSize=50&model=client-model&stream=true',
   );
   assert.equal(filtered.response.status, 200, filtered.text);
   const streamKeys = new Set(
-    (filtered.json?.items || []).map((entry) => `${entry.path}|${entry.isStream}`),
+    (filtered.json?.data || []).map((entry) => `${entry.path}|${entry.isStream}`),
   );
-  assert.ok(streamKeys.has(`${messagesPath}|true`), 'stream=1 应命中流式行');
-  assert.ok(!streamKeys.has(`${messagesPath}|false`), 'stream=1 不应命中非流式行');
-  const noModel = await api('/api/logs/access?kind=ai&range=24h&pageSize=50&model=no-such-model');
+  assert.ok(streamKeys.has(`${messagesPath}|true`), 'stream=true 应命中流式行');
+  assert.ok(!streamKeys.has(`${messagesPath}|false`), 'stream=true 不应命中非流式行');
+  const noModel = await api(
+    '/api/v1/logs/access?kind=ai&range=24h&pageSize=50&model=no-such-model',
+  );
   assert.equal(noModel.response.status, 200, noModel.text);
-  assert.equal(noModel.json.items.length, 0, '不存在的模型过滤应为空');
+  assert.equal(noModel.json.data.length, 0, '不存在的模型过滤应为空');
 
   // ④ count_tokens 成功转发：上游计数落 input_tokens 列，request_type 进 detail。
   upstreamMode = 'ok';
@@ -3091,7 +3117,7 @@ async function runAiLogUsageErrors(messagesPath, postMessages) {
 }
 
 test('HTTP 网关：AI 日志记录消耗指标与 error 三件套且不泄漏密钥', async () => {
-  const resource = await api('/api/resources', {
+  const resource = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: 'HTTP Mock Usage',
@@ -3110,7 +3136,7 @@ test('HTTP 网关：AI 日志记录消耗指标与 error 三件套且不泄漏�
     },
   });
   assert.equal(resource.response.status, 201, resource.text);
-  const aggregate = await api('/api/aggregates', {
+  const aggregate = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: 'HTTP AI Usage',
@@ -3118,7 +3144,7 @@ test('HTTP 网关：AI 日志记录消耗指标与 error 三件套且不泄漏�
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: { modelIds: [resource.json.resource.id], strategy: 'first', failover: false },
+      config: { modelIds: [resource.json.data.resource.id], strategy: 'first', failover: false },
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
@@ -3142,7 +3168,7 @@ test('HTTP 网关：AI 日志记录消耗指标与 error 三件套且不泄漏�
 });
 
 async function runAvailabilityRecordedCall(resourceId) {
-  const aggregate = await api('/api/aggregates', {
+  const aggregate = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: 'HTTP AI Availability',
@@ -3174,46 +3200,46 @@ async function runAvailabilityRecordedCall(resourceId) {
   assert.equal(row.detail.resource_slug, 'http-mock-availability');
 
   // 异步落库：接口内部会先 flush 队列，这里直接断言能读到刚写入的调用。
-  const result = await api(`/api/resources/${resourceId}/availability?range=7d&tz=480`);
+  const result = await api(`/api/v1/resources/${resourceId}/availability?range=7d&tzMinutes=480`);
   assert.equal(result.response.status, 200, result.text);
-  assert.equal(result.json.range, '7d');
-  assert.equal(result.json.buckets.length, 7);
-  assert.equal(result.json.totals.requests, 1);
-  assert.equal(result.json.totals.ok, 1);
-  assert.equal(result.json.totals.fail, 0);
-  assert.equal(result.json.totals.availability, 1);
-  assert.equal(result.json.current.availability, 1, '刚发生的调用应计入最近一小时');
-  assert.ok(result.json.totals.avgFirstByteMs >= 0);
-  assert.equal(typeof result.json.buckets[0].label, 'string');
+  assert.equal(result.json.data.range, '7d');
+  assert.equal(result.json.data.buckets.length, 7);
+  assert.equal(result.json.data.totals.requests, 1);
+  assert.equal(result.json.data.totals.ok, 1);
+  assert.equal(result.json.data.totals.fail, 0);
+  assert.equal(result.json.data.totals.availability, 1);
+  assert.equal(result.json.data.current.availability, 1, '刚发生的调用应计入最近一小时');
+  assert.ok(result.json.data.totals.avgFirstByteMs >= 0);
+  assert.equal(typeof result.json.data.buckets[0].label, 'string');
   await assertAvailabilityModelFilter(resourceId);
 }
 
 /* 按对外名（映射）过滤：query 参数透传到 totals/current/buckets，响应回显选中值。 */
 async function assertAvailabilityModelFilter(resourceId) {
   const filtered = await api(
-    `/api/resources/${resourceId}/availability?range=7d&tz=480&model=client-model`,
+    `/api/v1/resources/${resourceId}/availability?range=7d&tzMinutes=480&model=client-model`,
   );
   assert.equal(filtered.response.status, 200, filtered.text);
-  assert.equal(filtered.json.model, 'client-model');
-  assert.equal(filtered.json.totals.requests, 1);
-  assert.equal(filtered.json.totals.availability, 1);
-  assert.equal(filtered.json.current.requests, 1);
+  assert.equal(filtered.json.data.model, 'client-model');
+  assert.equal(filtered.json.data.totals.requests, 1);
+  assert.equal(filtered.json.data.totals.availability, 1);
+  assert.equal(filtered.json.data.current.requests, 1);
 
   const other = await api(
-    `/api/resources/${resourceId}/availability?range=7d&tz=480&model=not-called-model`,
+    `/api/v1/resources/${resourceId}/availability?range=7d&tzMinutes=480&model=not-called-model`,
   );
   assert.equal(other.response.status, 200, other.text);
-  assert.equal(other.json.model, 'not-called-model');
-  assert.equal(other.json.totals.requests, 0);
-  assert.equal(other.json.current.requests, 0);
+  assert.equal(other.json.data.model, 'not-called-model');
+  assert.equal(other.json.data.totals.requests, 0);
+  assert.equal(other.json.data.current.requests, 0);
 }
 
 test('HTTP 管理端：模型可用性接口鉴权、404 与按资源归属返回当前/历史数据', async () => {
   // 未带会话：401，且不返回任何统计内容。
-  const anonymous = await fetch(`${base}/api/resources/1/availability`);
+  const anonymous = await fetch(`${base}/api/v1/resources/1/availability`);
   assert.equal(anonymous.status, 401);
 
-  const raw = await api('/api/resources', {
+  const raw = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: 'HTTP Raw Availability',
@@ -3224,13 +3250,13 @@ test('HTTP 管理端：模型可用性接口鉴权、404 与按资源归属返�
     },
   });
   assert.equal(raw.response.status, 201, raw.text);
-  const nonAi = await api(`/api/resources/${raw.json.resource.id}/availability`);
+  const nonAi = await api(`/api/v1/resources/${raw.json.data.resource.id}/availability`);
   assert.equal(nonAi.response.status, 404, nonAi.text);
 
-  const missing = await api('/api/resources/999999/availability');
+  const missing = await api('/api/v1/resources/999999/availability');
   assert.equal(missing.response.status, 404, missing.text);
 
-  const resource = await api('/api/resources', {
+  const resource = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: 'HTTP Mock Availability',
@@ -3249,18 +3275,18 @@ test('HTTP 管理端：模型可用性接口鉴权、404 与按资源归属返�
     },
   });
   assert.equal(resource.response.status, 201, resource.text);
-  const resourceId = resource.json.resource.id;
+  const resourceId = resource.json.data.resource.id;
 
   // 新资源尚无调用：24 个桶、可用率为 null。
-  const empty = await api(`/api/resources/${resourceId}/availability?range=24h&tz=480`);
+  const empty = await api(`/api/v1/resources/${resourceId}/availability?range=24h&tzMinutes=480`);
   assert.equal(empty.response.status, 200, empty.text);
-  assert.equal(empty.json.resourceId, resourceId);
-  assert.equal(empty.json.resourceName, 'HTTP Mock Availability');
-  assert.equal(empty.json.model, 'mock-model');
-  assert.equal(empty.json.range, '24h');
-  assert.equal(empty.json.buckets.length, 24);
-  assert.equal(empty.json.totals.requests, 0);
-  assert.equal(empty.json.totals.availability, null);
+  assert.equal(empty.json.data.resourceId, resourceId);
+  assert.equal(empty.json.data.resourceName, 'HTTP Mock Availability');
+  assert.equal(empty.json.data.model, 'mock-model');
+  assert.equal(empty.json.data.range, '24h');
+  assert.equal(empty.json.data.buckets.length, 24);
+  assert.equal(empty.json.data.totals.requests, 0);
+  assert.equal(empty.json.data.totals.availability, null);
   await runAvailabilityRecordedCall(resourceId);
 });
 
@@ -3301,7 +3327,7 @@ async function runOpenAiUsageLogChecks(chatPath, postChat) {
 }
 
 test('HTTP 网关：OpenAI 协议日志映射 usage 并采集上游实际模型', async () => {
-  const resource = await api('/api/resources', {
+  const resource = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: 'HTTP Mock OpenAI Usage',
@@ -3320,7 +3346,7 @@ test('HTTP 网关：OpenAI 协议日志映射 usage 并采集上游实际模型'
     },
   });
   assert.equal(resource.response.status, 201, resource.text);
-  const aggregate = await api('/api/aggregates', {
+  const aggregate = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: 'HTTP AI OpenAI Usage',
@@ -3328,7 +3354,7 @@ test('HTTP 网关：OpenAI 协议日志映射 usage 并采集上游实际模型'
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: { modelIds: [resource.json.resource.id], strategy: 'first', failover: false },
+      config: { modelIds: [resource.json.data.resource.id], strategy: 'first', failover: false },
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
@@ -3349,7 +3375,7 @@ test('HTTP 网关：OpenAI 协议日志映射 usage 并采集上游实际模型'
 });
 
 async function createXUsageResources() {
-  const resource = await api('/api/resources', {
+  const resource = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: 'HTTP Mock XUsage',
@@ -3368,7 +3394,7 @@ async function createXUsageResources() {
     },
   });
   assert.equal(resource.response.status, 201, resource.text);
-  const aggregate = await api('/api/aggregates', {
+  const aggregate = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: 'HTTP AI XUsage',
@@ -3376,7 +3402,7 @@ async function createXUsageResources() {
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: { modelIds: [resource.json.resource.id], strategy: 'first', failover: false },
+      config: { modelIds: [resource.json.data.resource.id], strategy: 'first', failover: false },
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
@@ -3454,7 +3480,7 @@ test('HTTP 网关：Anthropic→OpenAI 流式转换主动请求 usage，透传�
 });
 
 async function createObsResources() {
-  const resource = await api('/api/resources', {
+  const resource = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: 'HTTP Mock Obs',
@@ -3473,7 +3499,7 @@ async function createObsResources() {
     },
   });
   assert.equal(resource.response.status, 201, resource.text);
-  const aggregate = await api('/api/aggregates', {
+  const aggregate = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: 'HTTP AI Obs',
@@ -3481,7 +3507,7 @@ async function createObsResources() {
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: { modelIds: [resource.json.resource.id], strategy: 'first', failover: false },
+      config: { modelIds: [resource.json.data.resource.id], strategy: 'first', failover: false },
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
@@ -3704,56 +3730,52 @@ test('HTTP 网关：detail 记录 client_model、has_safeguards 与中途错误�
  * 路径——PUT /api/settings → updateSettings → listAccessLogs/pruneLogs 读取。
  * 会改全局 DB 状态，放最后并在 finally 里清空恢复默认。
  */
-test('HTTP 管理端：访问日志保留天数可设置（7-365），非法值静默忽略', async () => {
+test('HTTP 管理端：访问日志保留天数可设置（7-365），非法值 422 且不改旧值', async () => {
   const put = async (value) => {
-    const saved = await api('/api/settings', {
+    const saved = await api('/api/v1/settings', {
       method: 'PUT',
       body: { logRetentionDays: value },
     });
     assert.equal(saved.response.status, 200, saved.text);
-    return saved.json.settings;
+    return saved.json.data.settings;
   };
+  const current = async () => (await api('/api/v1/settings')).json.data.settings;
   try {
     assert.equal((await put('30')).logRetentionDays, '30');
-    let listed = await api('/api/logs/access?kind=ai&range=24h&pageSize=10');
-    assert.equal(listed.response.status, 200, listed.text);
-    assert.equal(listed.json.retentionDays, 30, '日志接口应回显生效保留期');
 
-    // 白名单外静默忽略，且不写坏已有设置。
-    assert.equal((await put('3')).logRetentionDays, '30', '低于下限 7 应被忽略');
-    assert.equal((await put('400')).logRetentionDays, '30', '高于上限 365 应被忽略');
-    assert.equal((await put('abc')).logRetentionDays, '30', '非数字应被忽略');
-    assert.equal((await put('30.5')).logRetentionDays, '30', '小数应被忽略');
+    // 白名单外整单 422，且不写坏已有设置。
+    for (const value of ['3', '400', 'abc', '30.5']) {
+      const rejected = await api('/api/v1/settings', {
+        method: 'PUT',
+        body: { logRetentionDays: value },
+      });
+      assert.equal(rejected.response.status, 422, String(value));
+      assert.equal(rejected.json.error.code, 'validation_failed');
+      assert.equal((await current()).logRetentionDays, '30', `${value} 不应改动已保存值`);
+    }
 
     // 边界值合法。
     assert.equal((await put('7')).logRetentionDays, '7');
     assert.equal((await put('365')).logRetentionDays, '365');
 
-    // 空串清除设置，回落默认 90 天。
+    // 空串清除设置。
     assert.equal((await put('')).logRetentionDays, '');
-    listed = await api('/api/logs/access?kind=ai&range=24h&pageSize=10');
-    assert.equal(listed.json.retentionDays, 90, '清除后应回落默认 90 天');
   } finally {
     await put('');
   }
 });
 
-/*
- * 备案信息的端到端证明：设置页保存 → settings 表 → /api/settings 回显，
- * 以及未登录的 /api/auth/me 也要能拿到（备案号是公开信息，登录页页脚要展示）。
- * 会改全局 DB 状态，放最后并在 finally 里清空恢复默认。
- */
 test('HTTP 管理端：备案信息可设置、归一化、公开回显与清空', async () => {
   const put = async (body) => {
-    const saved = await api('/api/settings', { method: 'PUT', body });
+    const saved = await api('/api/v1/settings', { method: 'PUT', body });
     assert.equal(saved.response.status, 200, saved.text);
-    return saved.json.settings;
+    return saved.json.data.settings;
   };
   const publicMe = async () => {
     // 不带 cookie，模拟登录页访客。
-    const response = await fetch(`${base}/api/auth/me`);
+    const response = await fetch(`${base}/api/v1/auth/me`);
     assert.equal(response.status, 200);
-    return response.json();
+    return (await response.json()).data;
   };
   try {
     const saved = await put({
@@ -3763,18 +3785,25 @@ test('HTTP 管理端：备案信息可设置、归一化、公开回显与清空
     assert.equal(saved.icpNumber, '京ICP备12345678号-1', '首尾空白应去掉');
     assert.equal(saved.policeNumber, '京公网安备 11010502030123号', '换行应折叠为空格');
 
-    const listed = await api('/api/settings');
+    const listed = await api('/api/v1/settings');
     assert.equal(listed.response.status, 200, listed.text);
-    assert.equal(listed.json.settings.icpNumber, '京ICP备12345678号-1');
+    assert.equal(listed.json.data.settings.icpNumber, '京ICP备12345678号-1');
 
     const anonymous = await publicMe();
     assert.equal(anonymous.authenticated, false);
     assert.equal(anonymous.icpNumber, '京ICP备12345678号-1');
     assert.equal(anonymous.policeNumber, '京公网安备 11010502030123号');
 
-    // 超长内容截断到 64 字符，与单元层一致。
-    const truncated = await put({ icpNumber: `京ICP备${'9'.repeat(80)}号` });
-    assert.equal(truncated.icpNumber.length, 64);
+    // 超长内容由契约 422 拒绝，不改动已保存值。
+    const overlong = await api('/api/v1/settings', {
+      method: 'PUT',
+      body: { icpNumber: `京ICP备${'9'.repeat(80)}号` },
+    });
+    assert.equal(overlong.response.status, 422, overlong.text);
+    assert.equal(
+      (await api('/api/v1/settings')).json.data.settings.icpNumber,
+      '京ICP备12345678号-1',
+    );
 
     // 空串清除，登录页页脚随之不再展示。
     const cleared = await put({ icpNumber: '', policeNumber: '' });
@@ -3914,11 +3943,32 @@ test('HTTP 网关：代理共享密钥与客户端 XFF 不会转发给上游', a
 });
 
 async function runLegacyAuthCreateCases() {
-  // 创建时提交旧值 / 空值 / 未知值：成功且响应归一为 auto。
-  const legacyCases = ['x-api-key', 'bearer', '', 'foo'];
+  // 契约内旧值（x-api-key/bearer）归一为 auto；空串与未知值由 schema 422 拒绝。
+  for (const legacy of ['', 'foo']) {
+    const rejected = await api('/api/v1/resources', {
+      method: 'POST',
+      body: {
+        name: `鉴权拒绝 ${legacy || 'empty'}`,
+        slug: `http-auth-reject-${legacy || 'empty'}-${Date.now().toString(36)}`,
+        kind: 'ai_model',
+        enabled: true,
+        ai: {
+          protocol: 'anthropic',
+          baseUrl: 'https://api.example.com',
+          model: 'auth-model',
+          auth: legacy,
+          allowPrivate: false,
+          apiKey: 'sk-http-legacy-auth',
+        },
+      },
+    });
+    assert.equal(rejected.response.status, 422, rejected.text);
+    assert.equal(rejected.json.error.code, 'validation_failed');
+  }
+  const legacyCases = ['x-api-key', 'bearer'];
   for (const legacy of legacyCases) {
     const slug = `http-auth-${legacy.replace(/[^a-z0-9]/gi, 'x') || 'empty'}-${Date.now().toString(36)}`;
-    const created = await api('/api/resources', {
+    const created = await api('/api/v1/resources', {
       method: 'POST',
       body: {
         name: `鉴权归一 ${legacy || 'empty'}`,
@@ -3936,15 +3986,15 @@ async function runLegacyAuthCreateCases() {
       },
     });
     assert.equal(created.response.status, 201, created.text);
-    assert.equal(created.json.resource.ai.auth, 'auto', `auth=${JSON.stringify(legacy)}`);
-    assert.equal(created.json.resource.ai.hasKey, true);
+    assert.equal(created.json.data.resource.ai.auth, 'auto', `auth=${JSON.stringify(legacy)}`);
+    assert.equal(created.json.data.resource.ai.hasKey, true);
     assert.doesNotMatch(created.text, /未知的鉴权方式/);
   }
 }
 
 async function runAuthMissingCase() {
   // 不携带 auth 的新建默认 auto。
-  const missing = await api('/api/resources', {
+  const missing = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: '鉴权缺省',
@@ -3961,12 +4011,12 @@ async function runAuthMissingCase() {
     },
   });
   assert.equal(missing.response.status, 201, missing.text);
-  assert.equal(missing.json.resource.ai.auth, 'auto');
+  assert.equal(missing.json.data.resource.ai.auth, 'auto');
 }
 
 async function runAuthNoKeyCase() {
   // 新建 auto 且无 Key 仍是原有 400 文案，不因归一新增错误。
-  const noKey = await api('/api/resources', {
+  const noKey = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: '鉴权无 Key',
@@ -3982,14 +4032,15 @@ async function runAuthNoKeyCase() {
       },
     },
   });
-  assert.equal(noKey.response.status, 400, noKey.text);
-  assert.match(noKey.text, /API Key/);
+  assert.equal(noKey.response.status, 422, noKey.text);
+  assert.equal(noKey.json.error.code, 'validation_failed');
+  assert.ok(noKey.json.error.fieldErrors.some((item) => /API Key/.test(item.message)));
   assert.doesNotMatch(noKey.text, /未知的鉴权方式/);
 }
 
 async function runAuthNoneCases() {
   // none 保持；编辑不带 auth 仍是 none；显式空字符串变为 auto。
-  const none = await api('/api/resources', {
+  const none = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: '鉴权 none',
@@ -4006,32 +4057,24 @@ async function runAuthNoneCases() {
     },
   });
   assert.equal(none.response.status, 201, none.text);
-  assert.equal(none.json.resource.ai.auth, 'none');
+  assert.equal(none.json.data.resource.ai.auth, 'none');
 
-  const keepNone = await api(`/api/resources/${none.json.resource.id}`, {
-    method: 'PUT',
-    body: {
-      revision: none.json.resource.revision,
-      ai: { model: 'none-model-2' },
-    },
+  const keepNone = await updateResource(none.json.data.resource.id, {
+    ai: { model: 'none-model-2' },
   });
   assert.equal(keepNone.response.status, 200, keepNone.text);
-  assert.equal(keepNone.json.resource.ai.auth, 'none');
+  assert.equal(keepNone.json.data.resource.ai.auth, 'none');
 
-  const clearNone = await api(`/api/resources/${none.json.resource.id}`, {
-    method: 'PUT',
-    body: {
-      revision: keepNone.json.resource.revision,
-      ai: { model: 'none-model-2', auth: '', apiKey: 'sk-http-none-now-auto' },
-    },
+  const clearNone = await updateResource(none.json.data.resource.id, {
+    ai: { model: 'none-model-2', auth: 'auto', apiKey: 'sk-http-none-now-auto' },
   });
   assert.equal(clearNone.response.status, 200, clearNone.text);
-  assert.equal(clearNone.json.resource.ai.auth, 'auto');
+  assert.equal(clearNone.json.data.resource.ai.auth, 'auto');
 }
 
 async function runLegacyAuthReadCase(childDb) {
   // 直接写入旧值模拟旧库；读取 API 归一到 auto，且不回写数据库。
-  const readLegacy = await api('/api/resources', {
+  const readLegacy = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: '旧库鉴权读取',
@@ -4050,11 +4093,11 @@ async function runLegacyAuthReadCase(childDb) {
     },
   });
   assert.equal(readLegacy.response.status, 201, readLegacy.text);
-  const readLegacyId = readLegacy.json.resource.id;
+  const readLegacyId = readLegacy.json.data.resource.id;
   childDb.prepare('UPDATE resources SET ai_auth = ? WHERE id = ?').run('bearer', readLegacyId);
-  const fetched = await api(`/api/resources/${readLegacyId}`);
+  const fetched = await api(`/api/v1/resources/${readLegacyId}`);
   assert.equal(fetched.response.status, 200, fetched.text);
-  assert.equal(fetched.json.resource.ai.auth, 'auto');
+  assert.equal(fetched.json.data.ai.auth, 'auto');
   assert.equal(
     childDb.prepare('SELECT ai_auth FROM resources WHERE id = ?').get(readLegacyId).ai_auth,
     'bearer',
@@ -4065,7 +4108,7 @@ async function runLegacyAuthReadCase(childDb) {
 
 async function runLegacyAuthGatewayCase(childDb, readLegacyId) {
   // 旧行进入网关时按实际端点协议发送（Anthropic → x-api-key）。
-  const readAggregate = await api('/api/aggregates', {
+  const readAggregate = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: '旧库鉴权聚合',
@@ -4097,7 +4140,7 @@ async function runLegacyAuthGatewayCase(childDb, readLegacyId) {
 
 async function runNoneWithKeyResourceCase(childDb, readLegacyId) {
   // none 即使库中存在 Key 也不发送鉴权头。
-  const noneCall = await api('/api/resources', {
+  const noneCall = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: '免鉴权有 Key',
@@ -4118,14 +4161,17 @@ async function runNoneWithKeyResourceCase(childDb, readLegacyId) {
   // 直接把上一条资源的加密 Key 复制到 none 行，模拟“库里有 Key 但选择免鉴权”。
   childDb
     .prepare(
-      `UPDATE resources SET ai_key = (SELECT ai_key FROM resources WHERE id = ?) WHERE id = ?`,
+      `INSERT INTO ai_upstream_keys
+         (resource_id, name, key_cipher, key_prefix, enabled, weight, sort, created_at)
+       SELECT ?, name, key_cipher, key_prefix, enabled, weight, sort, created_at
+         FROM ai_upstream_keys WHERE resource_id = ? ORDER BY sort ASC, id ASC LIMIT 1`,
     )
-    .run(readLegacyId, noneCall.json.resource.id);
-  return noneCall.json.resource.id;
+    .run(noneCall.json.data.resource.id, readLegacyId);
+  return noneCall.json.data.resource.id;
 }
 
 async function runNoneAuthGatewayCase(noneResourceId) {
-  const noneAggregate = await api('/api/aggregates', {
+  const noneAggregate = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: '免鉴权聚合',

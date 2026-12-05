@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-04
+updated: 2026-12-05
 canonical_for: ["readme"]
 supersedes: []
 ---
@@ -39,13 +39,13 @@ docker run -d --name subdeck \
 
 ```bash
 npm ci
-ADMIN_PASSWORD='请替换为强密码' DATA_DIR=./data npm start
+DATA_DIR=/tmp/subdeck-data ADMIN_PASSWORD='请替换为强密码' npm start
 # 开发模式
-npm run dev
+DATA_DIR=/tmp/subdeck-data npm run dev
 npm run dev:web
 ```
 
-前端构建：`npm run build:web`，产物写入 `public/`；运行镜像只包含构建产物、后端源码与生产 `node_modules`。当前生产入口仍是 2.x 旧 HTTP 层；Fastify 骨架是 3.0 目标，尚未切换。
+3.0 的 `initDb` 拒绝仓库内 `data/`，本地运行必须用仓库外目录（上例 `/tmp/subdeck-data`）；容器内使用挂载的 `/data`。前端构建：`npm run build:web`，产物写入 `public/`；运行镜像只包含构建产物、后端源码与生产 `node_modules`。3.0-B6a 起默认入口是 Fastify（`server.js` → `src/entry/fastify-entry.js`）；旧 HTTP 仅 `SUB_DECK_LEGACY_HTTP=1` 且配套 2.10.2 数据时可用，B7 删除。
 
 ### 环境变量（常用）
 
@@ -53,7 +53,7 @@ npm run dev:web
 | --- | --- | --- |
 | `PORT` | `8787` | HTTP 端口 |
 | `HOST` | `0.0.0.0` | 监听地址 |
-| `DATA_DIR` | `./data` | 数据目录（DB、`secret.key`、订阅缓存） |
+| `DATA_DIR` | 仓库 `./data`（3.0 运行时会拒绝） | 数据目录（DB、`secret.key`、订阅缓存）；运行时必须显式指向非仓库目录，容器内为 `/data` |
 | `ADMIN_PASSWORD` | 无 | 首次初始化管理员密码 |
 | `PROXY_SOCKET` | 无 | 反向代理 Unix socket（可选） |
 | `TRUST_PROXY` | 无 | 可信代理 IP/CIDR，用于取真实客户端 IP |
@@ -88,9 +88,10 @@ npm run dev:web
 ## 项目结构（当前，部分迁移中）
 
 ```text
-server.js                 # 进程入口：装配 HTTP server 与优雅退出
+server.js                 # 进程入口：默认 Fastify（initDb → buildApp → listen → 后台任务）与优雅退出
 src/
-  app.js                  # 应用装配
+  entry/                  # 默认 Fastify 入口与旧入口动态加载（仅 SUB_DECK_LEGACY_HTTP=1）
+  app.js                  # 应用装配门面
   http/                   # 路由、鉴权、中间件、静态与公开响应
   infra/                  # 配置、生命周期、日志、关闭
   modules/                # 领域模块（auth/resources/aggregates/ai-gateway/ai-tools/mcp/...）

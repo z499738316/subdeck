@@ -142,6 +142,7 @@ export function ClusterDeleteDialog({
     <DeleteModelDialog
       open={open}
       onOpenChange={onOpenChange}
+      editor={editor}
       resourceId={editor.resource.id}
       onDeleted={onDeleted}
     />

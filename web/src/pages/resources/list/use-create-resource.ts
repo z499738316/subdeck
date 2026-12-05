@@ -1,34 +1,30 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
 import { buildCreateInput, type NewResourceValues } from './new-resource-schema';
 
-interface ImportPreview {
-  content?: string;
-  suggestedName?: string;
-  warnings?: string[];
-}
-
 async function importContent(values: NewResourceValues): Promise<string | undefined> {
   if (values.kind === 'opml' || values.kind === 'ai_model' || !values.sourceUrl.trim()) {
     return undefined;
   }
-  const preview = (await api.importResource({
+  const preview = await api.importResource({
     url: values.sourceUrl.trim(),
     kind: values.kind,
-    ruleType: values.kind === 'rules' ? values.ruleType : '',
-  })) as unknown as ImportPreview;
-  if (Array.isArray(preview.warnings) && preview.warnings.length) {
-    toast.warn(preview.warnings[0]);
+    // 导入预览同样是 strict schema：ruleType 只对 rules 发送，空串会 422。
+    ...(values.kind === 'rules' ? { ruleType: values.ruleType } : {}),
+  });
+  const warnings = preview.data.warnings;
+  if (Array.isArray(warnings) && warnings.length) {
+    toast.warn(warnings[0]);
   }
-  return typeof preview.content === 'string' ? preview.content : undefined;
+  return typeof preview.data.content === 'string' ? preview.data.content : undefined;
 }
 
-export function useCreateResource(onCreated: (resource: ResourceDetail) => void) {
+export function useCreateResource(onCreated: (resource: ResourceView) => void) {
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +41,7 @@ export function useCreateResource(onCreated: (resource: ResourceDetail) => void)
       const result = await api.createResource(buildCreateInput(values, content));
       void queryClient.invalidateQueries({ queryKey: queryKeys.resources });
       toast.success(content === undefined ? '资源已创建' : '已导入并创建资源');
-      onCreated(result.resource);
+      onCreated(result.data.resource);
     } catch (err) {
       setError(errorMessage(err));
     } finally {

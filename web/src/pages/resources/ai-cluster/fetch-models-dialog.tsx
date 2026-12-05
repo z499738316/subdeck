@@ -19,7 +19,7 @@ import {
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
-import type { ResourceAi } from '@/lib/api-types';
+import type { ResourceAi } from '@/lib/contracts/generated';
 import { clusterBaseHost } from '@/lib/ai-cluster';
 import { cn } from '@/lib/utils';
 import type { AiModelFormValues } from '../ai-model/schema';

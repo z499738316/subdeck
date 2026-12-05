@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import type { MonitorHeartbeat } from '@/lib/api-types';
+import type { MonitorHeartbeat } from '../monitor-types';
 import { MonitorHeartbeat as HeartbeatBar } from './monitor-heartbeat';
 
 function heartbeat(

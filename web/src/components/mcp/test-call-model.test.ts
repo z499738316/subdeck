@@ -197,17 +197,19 @@ describe('test-call error outcomes', () => {
   });
 
   it('maps HTTP errors without leaking payloads', () => {
-    expect(outcomeFromError(new ApiError('too large', 413))).toMatchObject({
+    expect(outcomeFromError(new ApiError({ message: 'too large', status: 413 }))).toMatchObject({
       title: '参数过大',
     });
-    expect(outcomeFromError(new ApiError('expired', 401))).toMatchObject({
+    expect(outcomeFromError(new ApiError({ message: 'expired', status: 401 }))).toMatchObject({
       title: '登录已过期',
     });
-    expect(outcomeFromError(new ApiError('down', 0))).toMatchObject({
+    expect(outcomeFromError(new ApiError({ message: 'down', status: 0 }))).toMatchObject({
       errorCode: 'network',
     });
     expect(
-      outcomeFromError(new ApiError('bad', 400, { error: { code: 'invalid_params' } })),
+      outcomeFromError(
+        new ApiError({ message: 'bad', status: 400, data: { error: { code: 'invalid_params' } } }),
+      ),
     ).toMatchObject({ errorCode: 'invalid_params' });
     expect(outcomeFromError(new Error('boom'))).toMatchObject({ errorCode: 'unknown' });
   });

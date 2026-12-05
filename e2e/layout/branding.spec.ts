@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '../helpers/playwright';
 import {
   BASE_PATH,
   expectNoPageOverflow,
@@ -198,11 +198,18 @@ test.describe('AC-02/AC-04 关于、页脚与错误态', () => {
   });
 
   test('登录不可用：拦截 /api/auth/me 500 → 品牌行 + 无法连接 subdeck + 重试', async ({ page }) => {
-    await page.route('**/deck/api/auth/me', (route) =>
+    await page.route('**/deck/api/v1/auth/me', (route) =>
       route.fulfill({
         status: 500,
         contentType: 'application/json',
-        body: JSON.stringify({ error: { message: 'fixture failure' } }),
+        body: JSON.stringify({
+          error: {
+            code: 'internal_error',
+            message: 'fixture failure',
+            fieldErrors: [],
+            requestId: 'fixture',
+          },
+        }),
       }),
     );
     await page.setViewportSize({ width: 1440, height: 900 });

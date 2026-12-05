@@ -5,6 +5,7 @@
 import path from 'node:path';
 import { createB3bCrypto } from '../modules/b3b/crypto.js';
 import { createSubstoreClient } from '../modules/b3b/substore-client.js';
+import { createDispatchSeam } from '../modules/b6a/monitor-notify.js';
 import { createSafeUrl } from '../modules/b3c/safe-url.js';
 import { createSubscriptionServices } from '../modules/b3c/subscription/service.js';
 import { createBookSourceServices } from '../modules/b3c/book-source/service.js';
@@ -28,6 +29,37 @@ function createAiDomain({ db, cryptoAdapter, fetchImpl, clock, timing }) {
   });
 }
 
+function createCheckDomains({ db, substore, fetchImpl, assertSafeUrl, dispatch, clock, timing }) {
+  const subscription = createSubscriptionServices({
+    db,
+    substore,
+    fetchImpl,
+    assertSafeUrl,
+    dispatch,
+    clock,
+    probeTimeoutMs: timing?.subscriptionProbeTimeoutMs,
+    runBudgetMs: timing?.subscriptionRunBudgetMs,
+    runTtlMs: timing?.subscriptionRunTtlMs,
+  });
+  const bookSource = createBookSourceServices({
+    db,
+    fetchImpl,
+    assertSafeUrl,
+    dispatch,
+    clock,
+    timing: timing?.bookSource || null,
+  });
+  const tvbox = createTvboxServices({
+    db,
+    fetchImpl,
+    assertSafeUrl,
+    dispatch,
+    clock,
+    timing: timing?.tvbox || null,
+  });
+  return { subscription, bookSource, tvbox };
+}
+
 export function createB3cServices({
   db,
   dataDir = '',
@@ -35,6 +67,7 @@ export function createB3cServices({
   substoreBaseUrl = '',
   substoreClient = null,
   fetchImpl = globalThis.fetch,
+  notificationDelivery = null,
   crypto = null,
   clock = Date.now,
   dnsLookup = undefined,
@@ -46,29 +79,16 @@ export function createB3cServices({
     substoreClient ||
     createSubstoreClient({ baseUrl: substoreBaseUrl, fetchImpl, timeoutMs: 20_000 });
   const assertSafeUrl = createSafeUrl({ lookup: dnsLookup });
-  const subscription = createSubscriptionServices({
+  // 通知 seam 归一为 dispatch(payload)；未注入时 no-op，不影响体检/同步结果。
+  const dispatch = createDispatchSeam(notificationDelivery);
+  const { subscription, bookSource, tvbox } = createCheckDomains({
     db,
     substore,
     fetchImpl,
     assertSafeUrl,
+    dispatch,
     clock,
-    probeTimeoutMs: timing?.subscriptionProbeTimeoutMs,
-    runBudgetMs: timing?.subscriptionRunBudgetMs,
-    runTtlMs: timing?.subscriptionRunTtlMs,
-  });
-  const bookSource = createBookSourceServices({
-    db,
-    fetchImpl,
-    assertSafeUrl,
-    clock,
-    timing: timing?.bookSource || null,
-  });
-  const tvbox = createTvboxServices({
-    db,
-    fetchImpl,
-    assertSafeUrl,
-    clock,
-    timing: timing?.tvbox || null,
+    timing,
   });
   const ai = createAiDomain({ db, cryptoAdapter, fetchImpl, clock, timing });
   const checkRuns = createCheckRunService({ subscription, bookSource, tvbox });

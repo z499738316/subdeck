@@ -24,6 +24,8 @@ export const MCP_SERVER_VIEW = obj(
     hasConfig: bool(),
     timeout: int({ minimum: 1 }),
     lastCheckStatus: str(),
+    // 内置项使用 status（enabled/disabled），外部项可省略。
+    status: str(),
     lastCheckAt: str(),
     lastError: str(),
     lastErrorCode: str(),

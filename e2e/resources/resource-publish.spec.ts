@@ -1,8 +1,9 @@
-import { expect, test, type APIRequestContext } from '@playwright/test';
+import { e2eApiContext, expect, test, type APIRequestContext } from '../helpers/playwright';
 import {
   BASE_PATH,
   createAggregate,
   createResource,
+  deleteEntity,
   expectNoFixtureResidue,
   gotoHash,
   loginApi,
@@ -97,7 +98,7 @@ async function seedOpmlAndRaw(): Promise<{ opml: ResourceFixture; raw: ResourceF
 }
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
   ({ ruleProxy, tvbox } = await seedRuleAndTvbox());
   bookSource = await seedBookSource();
@@ -113,13 +114,13 @@ test.beforeAll(async ({ playwright, baseURL }) => {
 
 test.afterAll(async () => {
   if (fileAggregate) {
-    const removed = await api.delete(`${BASE_PATH}/api/aggregates/${fileAggregate.id}`);
-    expect([200, 204, 404]).toContain(removed.status());
+    const removed = await deleteEntity(api, `${BASE_PATH}/api/v1/aggregates/${fileAggregate.id}`);
+    expect([200, 204, 404]).toContain(removed.status);
   }
   for (const resource of [raw, opml, bookSource, tvbox, ruleProxy]) {
     if (!resource) continue;
-    const removed = await api.delete(`${BASE_PATH}/api/resources/${resource.id}`);
-    expect([200, 204, 404]).toContain(removed.status());
+    const removed = await deleteEntity(api, `${BASE_PATH}/api/v1/resources/${resource.id}`);
+    expect([200, 204, 404]).toContain(removed.status);
   }
   await expectNoFixtureResidue(api, PREFIX);
   await api?.dispose();
@@ -203,7 +204,7 @@ test('R2-P-01 资源列表卡不再提供公开链接/访问密钥/去聚合发�
 
 test('R2-P-02 资源直链全部 404 且不可缓存，聚合链接是唯一发布出口', async () => {
   // 资源 API 不再对外返回公开地址与访问密钥字段。
-  const list = await api.get(`${BASE_PATH}/api/resources`);
+  const list = await api.get(`${BASE_PATH}/api/v1/resources`);
   expect(list.status()).toBe(200);
   const listText = await list.text();
   for (const key of ['"publicPath"', '"accessToken"', '"hasAccessToken"', '"maskedUrl"']) {

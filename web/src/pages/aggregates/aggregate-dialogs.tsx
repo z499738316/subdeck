@@ -1,12 +1,12 @@
 import type { RefObject } from 'react';
+import type { SubscriptionEngineEnvelope } from '@/lib/api/aggregates';
 import type {
   Aggregate,
   AggregateKind,
-  JsonObject,
   Resource,
   RuleFormat,
-  SubStoreOverview,
-} from '@/lib/api-types';
+} from '@/pages/aggregates/aggregate-types';
+import type { SubscriptionSummary } from './subscription-model';
 import type { AggregateResourcesState } from './aggregate-model';
 import { aggregateDeleteDescription } from './aggregate-model';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
@@ -24,8 +24,8 @@ export interface AggregateDialogsProps {
   defaultKind?: AggregateKind;
   resources: Resource[];
   resourcesState?: AggregateResourcesState;
-  subscriptions: JsonObject[];
-  overview?: SubStoreOverview;
+  subscriptions: SubscriptionSummary[];
+  overview?: SubscriptionEngineEnvelope;
   onSaved: () => void;
   onSwitchToMcp: () => void;
   formatsTarget: Aggregate | null;

@@ -56,11 +56,14 @@ beforeEach(() => {
   apiMocks.deleteResourceUpstreamKey.mockResolvedValue({ deleted: true });
   apiMocks.reorderResourceUpstreamKeys.mockResolvedValue({ keys: [] });
   apiMocks.testResourceUpstreamKey.mockResolvedValue({
-    ok: true,
-    latencyMs: 12,
-    status: 200,
-    errorKind: '',
-    key: null,
+    data: {
+      ok: true,
+      kind: 'success',
+      status: 200,
+      message: '',
+      errorKind: '',
+      durationMs: 12,
+    },
   });
 });
 
@@ -157,11 +160,26 @@ describe('useUpstreamKeyMutations · 单密钥测试通过', () => {
   it('通过时回调最新密钥并刷新列表，只发一次请求', async () => {
     const tested = key({ id: 11, cooling: false, cooldownUntil: '', failureCount: 0 });
     apiMocks.testResourceUpstreamKey.mockResolvedValueOnce({
-      ok: true,
-      latencyMs: 87,
-      status: 200,
-      errorKind: '',
-      key: tested,
+      data: {
+        ok: true,
+        kind: 'success',
+        status: 200,
+        message: '',
+        errorKind: '',
+        durationMs: 87,
+        key: {
+          id: 11,
+          name: '主账号',
+          keyPrefix: '******',
+          enabled: true,
+          sort: 0,
+          createdAt: '',
+          lastUsedAt: '',
+          cooldownUntil: '',
+          failureCount: 0,
+          lastErrorCode: '',
+        },
+      },
     });
     const refetch = vi.fn();
     const onTestPassed = vi.fn();
@@ -194,11 +212,14 @@ describe('useUpstreamKeyMutations · 单密钥测试通过', () => {
 describe('useUpstreamKeyMutations · 单密钥测试失败', () => {
   it('业务失败返回状态码，不改密钥状态也不刷新', async () => {
     apiMocks.testResourceUpstreamKey.mockResolvedValueOnce({
-      ok: false,
-      latencyMs: 5,
-      status: 429,
-      errorKind: 'http_4xx',
-      key: null,
+      data: {
+        ok: false,
+        kind: 'http_4xx',
+        status: 429,
+        message: '',
+        errorKind: 'http_4xx',
+        durationMs: 5,
+      },
     });
     const refetch = vi.fn();
     const onTestPassed = vi.fn();
@@ -213,14 +234,18 @@ describe('useUpstreamKeyMutations · 单密钥测试失败', () => {
   });
 
   it('请求超时/网络失败映射到固定类别', async () => {
-    apiMocks.testResourceUpstreamKey.mockRejectedValueOnce(new ApiError('请求超时', 408));
+    apiMocks.testResourceUpstreamKey.mockRejectedValueOnce(
+      new ApiError({ message: '请求超时', status: 408 }),
+    );
     const { result } = renderMutations();
     await act(async () => {
       const response = await result.current.testKey(key());
       expect(response).toMatchObject({ ok: false, status: 0, errorKind: 'timeout' });
     });
 
-    apiMocks.testResourceUpstreamKey.mockRejectedValueOnce(new ApiError('网络连接失败', 0));
+    apiMocks.testResourceUpstreamKey.mockRejectedValueOnce(
+      new ApiError({ message: '网络连接失败', status: 0 }),
+    );
     await act(async () => {
       const response = await result.current.testKey(key());
       expect(response).toMatchObject({ ok: false, status: 0, errorKind: 'network' });
@@ -228,7 +253,9 @@ describe('useUpstreamKeyMutations · 单密钥测试失败', () => {
   });
 
   it('接口 401/409 等错误回状态码，不触发变更提示', async () => {
-    apiMocks.testResourceUpstreamKey.mockRejectedValueOnce(new ApiError('未登录', 401));
+    apiMocks.testResourceUpstreamKey.mockRejectedValueOnce(
+      new ApiError({ message: '未登录', status: 401 }),
+    );
     const refetch = vi.fn();
     const { result } = renderMutations(refetch);
     await act(async () => {

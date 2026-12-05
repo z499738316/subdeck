@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { MonitorsResponse } from '@/lib/api-types';
+import type { MonitorsResponse, MonitorsSummary, MonitorItem } from '../monitor-types';
 import { api } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 
@@ -14,8 +14,8 @@ function isPageVisible(): boolean {
 
 export interface MonitorsQueryResult {
   data: MonitorsResponse | undefined;
-  monitors: MonitorsResponse['monitors'];
-  summary: MonitorsResponse['summary'] | undefined;
+  monitors: MonitorItem[];
+  summary: MonitorsSummary | undefined;
   /** 首次加载（无缓存且请求中）。 */
   isLoading: boolean;
   /** 首次加载失败（无数据）。 */
@@ -31,7 +31,7 @@ export interface MonitorsQueryResult {
 
 export function useMonitors(active: boolean): MonitorsQueryResult {
   const query = useQuery({
-    queryKey: queryKeys.monitors,
+    queryKey: queryKeys.monitors(),
     queryFn: () => api.monitors(),
     enabled: active,
     staleTime: MONITOR_POLL_MS,
@@ -64,8 +64,8 @@ export function useMonitors(active: boolean): MonitorsQueryResult {
 
   return {
     data,
-    monitors: data?.monitors ?? [],
-    summary: data?.summary,
+    monitors: data?.data ?? [],
+    summary: data?.meta.summary,
     isLoading: active && query.isPending,
     firstLoadFailed: !data && query.isError,
     error: query.error,
@@ -87,11 +87,11 @@ export function useMonitorDetail(id: number | null, active = true) {
   });
 }
 
-/** 状态页设置：独立 query，打开对话框时请求。 */
+/** 状态页设置：独立 query，打开对话框时请求；返回契约 data。 */
 export function useStatusPage(open: boolean) {
   return useQuery({
     queryKey: queryKeys.statusPage,
-    queryFn: () => api.statusPage(),
+    queryFn: async () => (await api.statusPage()).data,
     enabled: open,
   });
 }
@@ -101,7 +101,7 @@ export function useInvalidateMonitors(): () => Promise<void> {
   const client = useQueryClient();
   return useCallback(async () => {
     await Promise.all([
-      client.invalidateQueries({ queryKey: queryKeys.monitors }),
+      client.invalidateQueries({ queryKey: queryKeys.monitors() }),
       client.invalidateQueries({ queryKey: queryKeys.statusPage }),
     ]);
   }, [client]);

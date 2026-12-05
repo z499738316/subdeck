@@ -30,6 +30,20 @@ function parseInteger(value, flag) {
   return Number(value);
 }
 
+function assertRequiredPaths(options) {
+  for (const [flag, value] of [
+    ['--source-db', options.sourceDb],
+    ['--key-file', options.keyFile],
+    ['--data-dir', options.dataDir],
+  ]) {
+    if (!value) throw new UsageError(`缺少 ${flag}`);
+    if (!path.isAbsolute(value)) throw new UsageError(`${flag} 必须是绝对路径`);
+  }
+  if (options.reportPath !== undefined && !path.isAbsolute(options.reportPath)) {
+    throw new UsageError('--report 必须是绝对路径');
+  }
+}
+
 function parseArgs(argv) {
   const options = {
     sourceDb: '',
@@ -37,6 +51,7 @@ function parseArgs(argv) {
     dataDir: '',
     reportPath: undefined,
     busyTimeoutMs: undefined,
+    allowDataRoot: false,
     help: false,
   };
   for (let index = 0; index < argv.length; index += 1) {
@@ -53,6 +68,8 @@ function parseArgs(argv) {
       index += 1;
     } else if (arg.startsWith('--key-file=')) {
       options.keyFile = arg.slice('--key-file='.length);
+    } else if (arg === '--allow-data-root') {
+      options.allowDataRoot = true;
     } else if (arg === '--data-dir') {
       options.dataDir = readValue(argv, index, '--data-dir');
       index += 1;
@@ -76,17 +93,7 @@ function parseArgs(argv) {
     }
   }
   if (options.help) return options;
-  for (const [flag, value] of [
-    ['--source-db', options.sourceDb],
-    ['--key-file', options.keyFile],
-    ['--data-dir', options.dataDir],
-  ]) {
-    if (!value) throw new UsageError(`缺少 ${flag}`);
-    if (!path.isAbsolute(value)) throw new UsageError(`${flag} 必须是绝对路径`);
-  }
-  if (options.reportPath !== undefined && !path.isAbsolute(options.reportPath)) {
-    throw new UsageError('--report 必须是绝对路径');
-  }
+  assertRequiredPaths(options);
   return options;
 }
 
@@ -111,7 +118,10 @@ function main(argv) {
   }
   try {
     // 与 db-migrate/db-restore 同口径：字面 + realpath 拒绝根//data/仓库 data/符号链接。
-    assertAllowedDataDirPath(options.dataDir, { label: '--data-dir' });
+    assertAllowedDataDirPath(options.dataDir, {
+      label: '--data-dir',
+      allowDataRoot: options.allowDataRoot,
+    });
   } catch (err) {
     if (err instanceof PlatformError) throw new UsageError(err.message);
     throw err;
@@ -122,6 +132,7 @@ function main(argv) {
     dataDir: options.dataDir,
     reportPath: options.reportPath,
     busyTimeoutMs: options.busyTimeoutMs,
+    allowDataRoot: options.allowDataRoot,
   });
   printResult(result);
 }

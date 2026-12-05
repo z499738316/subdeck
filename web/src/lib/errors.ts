@@ -1,3 +1,5 @@
+import type { FieldError } from './contracts/generated';
+
 export type ApiErrorKind =
   | 'network'
   | 'timeout'
@@ -10,29 +12,49 @@ export type ApiErrorKind =
   | 'server'
   | 'unknown';
 
+export interface ApiErrorInit {
+  message: string;
+  status?: number;
+  code?: string;
+  data?: unknown;
+  fieldErrors?: FieldError[];
+  requestId?: string;
+  details?: unknown;
+  retryAfterSeconds?: number;
+}
+
+/**
+ * 管理 API 的唯一错误类型（3.0 契约 `{error:{code,message,fieldErrors,requestId,details}}`）。
+ * `retryAfterSeconds` 只来自 `Retry-After` 响应头，不再读取响应体顶层旧字段。
+ */
 export class ApiError extends Error {
   readonly status: number;
+  readonly code: string;
   readonly data: unknown;
+  readonly fieldErrors: FieldError[];
+  readonly requestId: string;
+  readonly details: unknown;
   readonly retryAfterSeconds: number;
-  readonly fieldErrors: { field: string; message: string }[];
-  readonly errors: string[];
 
-  constructor(message: string, status = 0, data: unknown = null, retryAfterSeconds = 0) {
-    super(message);
+  constructor(init: ApiErrorInit) {
+    super(init.message);
     this.name = 'ApiError';
-    this.status = status;
-    this.data = data;
-    this.retryAfterSeconds = retryAfterSeconds;
-    this.fieldErrors = extractFieldErrors(data);
-    this.errors = extractErrors(data);
+    this.status = init.status ?? 0;
+    this.code = init.code ?? '';
+    this.data = init.data ?? null;
+    this.fieldErrors = init.fieldErrors ?? [];
+    this.requestId = init.requestId ?? '';
+    this.details = init.details;
+    this.retryAfterSeconds = init.retryAfterSeconds ?? 0;
   }
 
   get kind(): ApiErrorKind {
+    if (this.code === 'timeout' || this.status === 408) return 'timeout';
     if (this.status === 0) return 'network';
     if (this.status === 401) return 'auth';
     if (this.status === 403) return 'forbidden';
     if (this.status === 404) return 'notFound';
-    if (this.status === 409) return 'conflict';
+    if (this.status === 409 || this.status === 412) return 'conflict';
     if (this.status === 422 || this.status === 400) return 'validation';
     if (this.status === 429) return 'rateLimit';
     if (this.status >= 500) return 'server';
@@ -42,31 +64,6 @@ export class ApiError extends Error {
   get retryable(): boolean {
     return this.status === 0 || this.status === 408 || this.status === 429 || this.status >= 500;
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
-function extractFieldErrors(data: unknown): { field: string; message: string }[] {
-  if (!isRecord(data) || !isRecord(data.error)) return [];
-  const raw = data.error.fieldErrors;
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .filter(
-      (item): item is Record<string, unknown> => isRecord(item) && typeof item.field === 'string',
-    )
-    .map((item) => ({ field: String(item.field), message: String(item.message ?? '') }));
-}
-
-function extractErrors(data: unknown): string[] {
-  if (!isRecord(data) || !isRecord(data.error)) return [];
-  const raw = data.error.errors;
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .map((item) => String(item))
-    .filter(Boolean)
-    .slice(0, 12);
 }
 
 export function errorMessage(error: unknown): string {
@@ -99,4 +96,14 @@ export function errorTitle(error: unknown): string {
     default:
       return '请求失败';
   }
+}
+
+/** 把契约 `fieldErrors[{path,message}]` 收成 `{[path]: message}`，供表单/RHF 映射。 */
+export function fieldErrorMap(error: unknown): Record<string, string> {
+  if (!(error instanceof ApiError)) return {};
+  const result: Record<string, string> = {};
+  for (const item of error.fieldErrors) {
+    if (item.path && item.message) result[item.path] = item.message;
+  }
+  return result;
 }

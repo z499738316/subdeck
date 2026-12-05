@@ -1,4 +1,4 @@
-import type { HostItem } from '@/lib/api-types';
+import type { HostItem } from '../monitor-types';
 import { HostCardHead, HostMetrics, HostSystemInfo, type HostCardActions } from './host-card-parts';
 import { HostFooter, HostNetwork } from './host-card-network';
 import { HostOptionalBlock } from './host-optional-block';

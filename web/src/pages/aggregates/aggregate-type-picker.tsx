@@ -1,4 +1,4 @@
-import type { AggregateKind } from '@/lib/api-types';
+import type { AggregateKind } from '@/pages/aggregates/aggregate-types';
 import { TypePicker } from '@/components/common/type-picker';
 import { AGGREGATE_TYPE_ITEMS } from './aggregate-type-picker-items';
 

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Link } from 'react-router-dom';
 import { Badge, type BadgeProps } from '@/components/ui/badge';
@@ -9,6 +10,7 @@ import { PageToolbar } from '@/components/common/page-toolbar';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
 import { formatDateTime } from '@/lib/format';
+import { queryKeys } from '@/lib/query-keys';
 import { useNotificationDeliveries } from './logs-queries';
 import type { NotifyLog } from './log-model';
 
@@ -141,22 +143,23 @@ function NotifyToolbar({
 }
 
 export function NotificationLogsTab({ refreshToken = 0 }: { refreshToken?: number }) {
+  const queryClient = useQueryClient();
   const query = useNotificationDeliveries();
-  const [limit, setLimit] = React.useState(20);
 
   React.useEffect(() => {
-    setLimit(20);
-  }, [refreshToken]);
+    if (refreshToken === 0) return;
+    void queryClient.resetQueries({ queryKey: queryKeys.notificationDeliveries() });
+  }, [refreshToken, queryClient]);
 
-  const rows = query.data ?? [];
-  const visible = rows.slice(0, limit);
-  const maxReached = limit >= 100;
-  const canShowMore = !maxReached && rows.length > limit;
+  const rows = query.data?.items ?? [];
+  const total = query.data?.total ?? 0;
+  const maxReached = rows.length >= 100 && rows.length < total;
+  const canShowMore = Boolean(query.hasNextPage) && rows.length < 100;
 
   return (
     <div className="flex flex-col gap-6" data-testid="tab-notify">
       <NotifyToolbar
-        count={rows.length}
+        count={total}
         fetching={query.isFetching}
         onRefresh={() => void query.refetch()}
       />
@@ -170,7 +173,7 @@ export function NotificationLogsTab({ refreshToken = 0 }: { refreshToken?: numbe
         <div className="rounded-lg border border-border-soft bg-surface p-3">
           <DataTable
             columns={notifyColumns}
-            data={visible}
+            data={rows}
             isLoading={query.isLoading}
             getRowId={(row) => String(row.id)}
             empty={<NotifyEmpty />}
@@ -179,16 +182,17 @@ export function NotificationLogsTab({ refreshToken = 0 }: { refreshToken?: numbe
             testId="notification-logs-table"
           />
           {notifyListFooter({
-            visible: visible.length,
-            total: rows.length,
+            visible: rows.length,
+            total,
             maxReached,
             canShowMore,
-            onShowMore: () => setLimit((value) => Math.min(100, value + 20)),
+            onShowMore: () => void query.fetchNextPage(),
           })}
         </div>
       )}
       <p className="text-meta text-muted">
-        列表最多显示 100 条，服务端保留 200 条 / 30 天。显示更多不会重新请求接口。
+        列表最多显示 100 条，服务端保留 {query.data?.retentionDays ?? 30}{' '}
+        天。显示更多会按页请求接口。
       </p>
     </div>
   );

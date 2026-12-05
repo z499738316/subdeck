@@ -3,7 +3,7 @@ import { FormField } from '@/components/common/form-field';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input, NativeSelect } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
-import type { NotificationChannel } from '@/lib/api-types';
+import type { NotificationChannelView } from '@/lib/contracts/generated';
 import { cn } from '@/lib/utils';
 import { ChannelTypeFields } from './channel-type-fields';
 import {
@@ -19,7 +19,7 @@ import {
 
 export interface ChannelFieldsProps {
   form: UseFormReturn<ChannelFormValues>;
-  channel: NotificationChannel | null;
+  channel: NotificationChannelView | null;
   saved: boolean;
   clear: ClearFlags;
   onRequestClear: (field: keyof ClearFlags) => void;

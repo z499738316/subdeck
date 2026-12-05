@@ -19,6 +19,7 @@ import { CopyButton } from '@/components/common/copy-button';
 import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
 import { api } from '@/lib/api';
+import { queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
 import { buildExportParams, exportFileName } from './endpoint';
 import {
@@ -327,19 +328,17 @@ export function McpExportDialog({ open, onOpenChange, endpoint }: McpExportDialo
   const [plaintext, setPlaintext] = React.useState(false);
   const [confirmOpen, setConfirmOpen] = React.useState(false);
   const exportQuery = useQuery({
-    queryKey: [
-      'mcp',
-      'export',
-      endpoint.type,
-      String(endpoint.id),
+    queryKey: queryKeys.mcpExport({
+      target: endpoint.type,
+      id: endpoint.id,
       format,
-      plaintext ? 'plaintext' : 'placeholder',
-    ],
+      plaintext,
+    }),
     queryFn: () => api.exportMcpConfig(buildExportParams(endpoint, format, plaintext)),
     enabled: open,
     gcTime: plaintext ? 0 : undefined,
   });
-  const result = exportQuery.data as ExportResult | undefined;
+  const result = exportQuery.data?.data;
   const preview = exportPreview(result);
   const url = exportEndpointUrl(result);
   const close = () => {

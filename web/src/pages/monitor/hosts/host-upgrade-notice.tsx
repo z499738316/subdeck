@@ -1,5 +1,5 @@
 import { CircleArrowUp } from 'lucide-react';
-import type { HostItem } from '@/lib/api-types';
+import type { HostItem } from '../monitor-types';
 import { hostAutoUpdateEnabled, hostSupportsAutoUpdate, hostUpgrade } from './hosts-model';
 
 /**

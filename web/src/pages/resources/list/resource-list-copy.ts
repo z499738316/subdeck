@@ -1,4 +1,4 @@
-import type { Resource } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
 import type { FilterKey } from './resource-filters';
 
 export const CREATE_LABELS: Record<FilterKey, string> = {
@@ -40,7 +40,7 @@ export function ruleTypeOfFilter(filter: FilterKey): 'proxy' | 'replace' | 'toc'
 }
 
 /** 类型页固定 kind：规则子筛选统一按规则创建；其余类型与筛选 key 同名。 */
-export function createKindOf(filter: FilterKey): Resource['kind'] {
+export function createKindOf(filter: FilterKey): ResourceSummary['kind'] {
   if (filter.startsWith('rules')) return 'rules';
   if (
     filter === 'tvbox_json' ||

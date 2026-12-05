@@ -59,6 +59,8 @@ export function classifyFile(rel) {
   // public/ 是 Vite 构建产物（gitignored），web/dist 为保留输出目录；均不参与规模检查。
   if (rel.startsWith('public/') || rel.startsWith('web/dist/')) return null;
   if (rel === 'package-lock.json' || rel.endsWith('.min.js')) return null;
+  // 契约生成物由 contract:check 保证确定性，不参与人工行数治理。
+  if (rel === 'web/src/lib/contracts/generated.ts') return null;
   if (/^test\/.*\.js$/.test(rel)) return 'test';
   if (/^test\/.*\.mjs$/.test(rel)) return 'test';
   if (/^e2e\/.*\.ts$/.test(rel)) return 'test';

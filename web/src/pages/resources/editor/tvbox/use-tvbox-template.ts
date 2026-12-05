@@ -1,5 +1,5 @@
 import * as React from 'react';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
 import { toast } from '@/lib/toast';
@@ -7,7 +7,7 @@ import type { TvboxTemplateInfo, TvboxTemplatePreview } from './types';
 
 export function useTvboxTemplateForm(
   open: boolean,
-  resource: ResourceDetail,
+  resource: ResourceView,
   initial: Pick<TvboxTemplateInfo, 'epgTemplate' | 'logoTemplate'> | null | undefined,
   onSaved: (() => void) | undefined,
   onClose: () => void,
@@ -29,10 +29,12 @@ export function useTvboxTemplateForm(
     setError(null);
     try {
       setPreview(
-        (await api.previewTvboxTemplates(resource.id, {
-          epgTemplate: epg,
-          logoTemplate: logo,
-        })) as TvboxTemplatePreview,
+        (
+          await api.previewTvboxTemplates(resource.id, {
+            epgTemplate: epg,
+            logoTemplate: logo,
+          })
+        ).data,
       );
     } catch (err) {
       setError(errorMessage(err));

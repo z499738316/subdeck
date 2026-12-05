@@ -4,11 +4,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Aggregate, JsonObject, McpAggregation } from '@/lib/api-types';
+import type { Aggregate, JsonObject } from '@/pages/aggregates/aggregate-types';
+import type { McpAggregationView } from '@/lib/contracts/generated';
 import { RESOURCE_CARD_GRID_CLASS } from '@/components/common/resource-card-grid';
 import { api } from '@/lib/api';
 import { copyText } from '@/lib/copy';
-import { aggregateSecretKey, secretVault } from '@/lib/secret-vault';
 import { AggregateToolbar } from './aggregate-toolbar';
 import { AggregateGrid } from './aggregate-grid';
 import { AggregateCard } from './aggregate-card';
@@ -23,6 +23,7 @@ import { AggregationCard } from '@/pages/mcp/aggregations/aggregation-card';
 vi.mock('@/lib/api', () => ({
   api: {
     aggregate: vi.fn(),
+    aggregateLink: vi.fn(),
     updateAggregate: vi.fn(),
     resources: vi.fn(),
   },
@@ -116,12 +117,13 @@ function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     updatedAt: '2026-11-10T00:00:00Z',
     subscriptions: ['节点'],
     publicPath: '/sub/demo',
+    hasAccessToken: true,
     stats: { hasAccessToken: true },
     ...overrides,
   };
 }
 
-function mcpAggregation(overrides: Partial<McpAggregation> = {}): McpAggregation {
+function mcpAggregation(overrides: Partial<McpAggregationView> = {}): McpAggregationView {
   const id = overrides.id ?? 201;
   const name = overrides.name ?? '聚合 C';
   const slug = overrides.slug ?? 'demo-deck';
@@ -131,6 +133,7 @@ function mcpAggregation(overrides: Partial<McpAggregation> = {}): McpAggregation
     slug,
     description: '演示 MCP 聚合',
     enabled: true,
+    expiresAt: null,
     path: `/mcp/g/${slug}`,
     directPath: `/mcp/g/${slug}`,
     url: `https://deck.example.com/mcp/g/${slug}`,
@@ -169,7 +172,6 @@ beforeEach(() => {
 afterEach(() => {
   act(() => roots.forEach((root) => root.unmount()));
   document.body.innerHTML = '';
-  secretVault.clear();
 });
 
 function toolbarProps(
@@ -507,9 +509,8 @@ describe('AggregateCard', () => {
 });
 
 describe('AggregateCard 密钥识别（N4）', () => {
-  it('shows the protected badge for a non-profile aggregate whose token lives in the vault', () => {
-    const existing = aggregate({ id: 21, kind: 'rules', stats: {}, ruleIds: [1] });
-    secretVault.set(aggregateSecretKey(21), 'vault-secret');
+  it('shows the protected badge when the server reports hasAccessToken', () => {
+    const existing = aggregate({ id: 21, kind: 'rules', hasAccessToken: true, ruleIds: [1] });
     const container = mount(
       <MemoryRouter>
         <AggregateCard
@@ -524,14 +525,14 @@ describe('AggregateCard 密钥识别（N4）', () => {
       </MemoryRouter>,
     );
     expect(container.textContent).toContain('受保护');
-    expect(container.textContent).not.toContain('vault-secret');
+    expect(container.textContent).not.toContain('token=');
   });
 
-  it('does not show the protected badge when neither stats nor the vault has a token', () => {
+  it('does not show the protected badge without hasAccessToken', () => {
     const container = mount(
       <MemoryRouter>
         <AggregateCard
-          aggregate={aggregate({ id: 22, stats: {} })}
+          aggregate={aggregate({ id: 22, hasAccessToken: false })}
           onEdit={vi.fn()}
           onFormats={vi.fn()}
           onTvboxCheck={vi.fn()}
@@ -606,7 +607,7 @@ describe('AggregateCard 统一标准卡', () => {
   });
 
   it('uses the public copy label without a token', () => {
-    const container = mountCard({ stats: {} });
+    const container = mountCard({ hasAccessToken: false, stats: {} });
     expect(container.querySelector('[aria-label="复制链接：演示聚合"]')).not.toBeNull();
     expect(container.querySelector('[aria-label="复制受保护链接：演示聚合"]')).toBeNull();
   });
@@ -700,7 +701,7 @@ function gridProps(
 ): React.ComponentProps<typeof AggregateGrid> {
   return {
     aggregates: [] as Aggregate[],
-    mcpAggregations: [] as McpAggregation[],
+    mcpAggregations: [] as McpAggregationView[],
     kind: 'all',
     search: '',
     loading: false,
@@ -1110,9 +1111,8 @@ describe('AggregationCard MCP 关键操作', () => {
 });
 
 describe('AggregateTokenField', () => {
-  it('detects a stored non-profile token from the vault and offers rotate/clear', () => {
-    const existing = aggregate({ id: 31, kind: 'rules', stats: {}, ruleIds: [1] });
-    secretVault.set(aggregateSecretKey(31), 'vault-secret');
+  it('detects a stored non-profile token from hasAccessToken and offers rotate/clear', () => {
+    const existing = aggregate({ id: 31, kind: 'rules', hasAccessToken: true, ruleIds: [1] });
     const container = mount(
       <AggregateTokenField
         form={createAggregateForm(existing)}
@@ -1151,8 +1151,8 @@ describe('AggregateTokenField', () => {
     expect(container.textContent).not.toContain('清除');
   });
 
-  it('keeps the switch off when neither stats nor the vault has a token', () => {
-    const existing = aggregate({ id: 32, stats: {} });
+  it('keeps the switch off without hasAccessToken', () => {
+    const existing = aggregate({ id: 32, hasAccessToken: false });
     const container = mount(
       <AggregateTokenField
         form={createAggregateForm(existing)}
@@ -1165,11 +1165,17 @@ describe('AggregateTokenField', () => {
   });
 });
 
-describe('AggregateTokenField 复制受保护链接', () => {
-  it('vault 有值时确认后复制完整 URL，不 refetch、不在 DOM 暴露明文', async () => {
-    const token = 'stored-vault-token';
-    const existing = aggregate({ id: 41, kind: 'rules', stats: { hasAccessToken: true } });
-    secretVault.set(aggregateSecretKey(existing.id), token);
+describe('AggregateTokenField 复制公开链接', () => {
+  it('requests the server link after confirmation and never renders the token', async () => {
+    const existing = aggregate({ id: 41, kind: 'rules', hasAccessToken: true });
+    vi.mocked(api.aggregateLink).mockResolvedValue({
+      data: {
+        url: 'https://deck.example.com/sub/demo?token=server-token',
+        publicPath: '/sub/demo',
+        kind: 'rules',
+        hasAccessToken: true,
+      },
+    });
     const container = mount(
       <AggregateTokenField
         form={createAggregateForm(existing)}
@@ -1181,18 +1187,15 @@ describe('AggregateTokenField 复制受保护链接', () => {
     click(findButton('复制受保护链接', container)!);
     const dialog = await findDialog('复制受保护的链接？');
     expect(dialog.textContent).toContain('链接包含访问密钥，请勿公开分享；完整值只写入剪贴板。');
-    expect(container.innerHTML).not.toContain(token);
-    expect(findButton('轮换', dialog)).toBeUndefined();
-
+    expect(container.innerHTML).not.toContain('server-token');
     click(findButton('复制链接', dialog)!);
     await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(copyText).mock.calls[0][0]).toContain(`/sub/demo?token=${token}`);
-    expect(api.aggregate).not.toHaveBeenCalled();
+    expect(api.aggregateLink).toHaveBeenCalledWith(41, {});
+    expect(vi.mocked(copyText).mock.calls[0][0]).toContain('/sub/demo?token=server-token');
   });
 
   it('轮换未保存时禁用复制，并提示保存后可用', () => {
-    const existing = aggregate({ id: 42, kind: 'rules', stats: { hasAccessToken: true } });
-    secretVault.set(aggregateSecretKey(existing.id), 'old-token');
+    const existing = aggregate({ id: 42, kind: 'rules', hasAccessToken: true });
     const form = {
       ...createAggregateForm(existing),
       tokenKind: 'set' as const,
@@ -1214,34 +1217,16 @@ describe('AggregateTokenField 复制受保护链接', () => {
   });
 });
 
-describe('AggregateTokenField 复制失败提示', () => {
-  it('vault 空且 refetch 仍无 token 时阻止复制并显示原因', async () => {
-    const existing = aggregate({ id: 43, kind: 'rules', stats: { hasAccessToken: true } });
-    vi.mocked(api.aggregate).mockResolvedValue({} as never);
-    const container = mount(
-      <AggregateTokenField
-        form={createAggregateForm(existing)}
-        patch={vi.fn()}
-        existing={existing}
-      />,
-    );
-
-    click(findButton('复制受保护链接', container)!);
-    await waitFor(() => {
-      expect(container.textContent).toContain('无法读取访问密钥；请重试或先轮换');
-    });
-    expect(api.aggregate).toHaveBeenCalledTimes(1);
-    expect(copyText).not.toHaveBeenCalled();
-    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
-  });
-});
-
-describe('AggregateCard 复制受保护链接', () => {
-  it('vault 空时 refetch 一次，找到 token 后确认复制', async () => {
-    const existing = aggregate({ id: 44, stats: { hasAccessToken: true } });
-    vi.mocked(api.aggregate).mockImplementation(async () => {
-      secretVault.set(aggregateSecretKey(existing.id), 'card-fetched-token');
-      return {} as never;
+describe('AggregateCard 复制公开链接', () => {
+  it('confirms then copies the server-generated URL', async () => {
+    const existing = aggregate({ id: 44, hasAccessToken: true });
+    vi.mocked(api.aggregateLink).mockResolvedValue({
+      data: {
+        url: 'https://deck.example.com/sub/demo?token=card-fetched-token',
+        publicPath: '/sub/demo',
+        kind: 'substore',
+        hasAccessToken: true,
+      },
     });
     const container = mount(
       <MemoryRouter>
@@ -1256,39 +1241,12 @@ describe('AggregateCard 复制受保护链接', () => {
         />
       </MemoryRouter>,
     );
-
     click(container.querySelector('[data-testid="action-copy-44"]')!);
-    await findDialog('复制受保护的链接？');
-    expect(api.aggregate).toHaveBeenCalledTimes(1);
     const dialog = await findDialog('复制受保护的链接？');
     click(findButton('复制链接', dialog)!);
     await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
+    expect(api.aggregateLink).toHaveBeenCalledWith(44, {});
     expect(vi.mocked(copyText).mock.calls[0][0]).toContain('/sub/demo?token=card-fetched-token');
-  });
-
-  it('vault 空且 refetch 成功仍无 token 时阻止复制，不静默降级', async () => {
-    const existing = aggregate({ id: 45, stats: { hasAccessToken: true } });
-    vi.mocked(api.aggregate).mockResolvedValue({} as never);
-    const container = mount(
-      <MemoryRouter>
-        <AggregateCard
-          aggregate={existing}
-          onEdit={vi.fn()}
-          onFormats={vi.fn()}
-          onTvboxCheck={vi.fn()}
-          onAiInfo={vi.fn()}
-          onDelete={vi.fn()}
-          onToggle={vi.fn()}
-        />
-      </MemoryRouter>,
-    );
-
-    click(container.querySelector('[data-testid="action-copy-45"]')!);
-    await waitFor(() => {
-      expect(container.textContent).toContain('无法读取访问密钥；请重试或先轮换');
-    });
-    expect(copyText).not.toHaveBeenCalled();
-    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
   });
 });
 
@@ -1344,6 +1302,7 @@ describe('BudgetFields label 关联', () => {
 });
 
 const subscriptionSummary: SubscriptionSummary = {
+  id: 'sub-1',
   name: 'sub-a',
   displayName: '主要订阅',
   remark: '备注 A',
@@ -1356,13 +1315,13 @@ const subscriptionSummary: SubscriptionSummary = {
   processCount: 2,
   enabled: true,
   hasAccessToken: true,
-  link: { slug: 'sub-a', enabled: true, hasAccessToken: true },
+  link: { id: 1, slug: 'sub-a', name: 'sub-a', publicPath: '/sub/sub-a' },
 };
 
 function mountSubscriptionList(
   overrides: {
     busyName?: string;
-    link?: JsonObject | null;
+    link?: SubscriptionSummary['link'];
     checks?: JsonObject[];
     subscription?: Partial<SubscriptionSummary>;
   } = {},
@@ -1460,10 +1419,10 @@ describe('SubscriptionList 统一卡片', () => {
   });
 });
 
-it('公开且启用的隐藏链接渲染 /sub/<slug>「打开」，不出现 .yaml', () => {
+it('公开且启用的隐藏链接用服务端 publicPath 渲染「打开」，不出现 .yaml', () => {
   const container = mountSubscriptionList({
     subscription: { hasAccessToken: false },
-    link: { slug: 'sub-a', enabled: true, hasAccessToken: false },
+    link: { id: 1, slug: 'sub-a', name: 'sub-a', publicPath: '/sub/sub-a' },
   });
   const card = container.querySelector<HTMLElement>('[data-testid="subscription-card-sub-a"]')!;
   expect(within(card).getByRole('link', { name: '打开订阅 sub-a' })).toHaveAttribute(
@@ -1473,11 +1432,11 @@ it('公开且启用的隐藏链接渲染 /sub/<slug>「打开」，不出现 .ya
   expect(card.textContent).not.toContain('.yaml');
 });
 
-it('隐藏链接停用、订阅停用或 slug 为空时不渲染「打开」', () => {
+it('订阅停用、无链接或空 publicPath 时不渲染「打开」', () => {
   for (const options of [
-    { link: { slug: 'sub-a', enabled: false, hasAccessToken: false } },
-    { subscription: { enabled: false }, link: { slug: 'sub-a', enabled: true } },
-    { link: { slug: '', enabled: true, hasAccessToken: false } },
+    { link: null },
+    { subscription: { enabled: false } },
+    { link: { id: 1, slug: 'sub-a', name: 'sub-a', publicPath: '' } },
   ]) {
     const container = mountSubscriptionList(options);
     const card = container.querySelector<HTMLElement>('[data-testid="subscription-card-sub-a"]')!;

@@ -10,6 +10,10 @@ import {
   startRecorder,
 } from './helpers/s420-mcp-world.js';
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { generateSecretKey } from '../src/platform/crypto.js';
 
 /*
  * S4-20 C1 矩阵①：上游请求头（http / sse 传输）。
@@ -25,6 +29,13 @@ import { startSyntheticInstance } from './helpers/p2cd-instance.js';
 const { SseSession, callUpstreamTool, fetchUpstreamTools } = await import('../src/mcp-upstream.js');
 const { MCP_PROTOCOL_VERSION } = await import('../src/mcp-server.js');
 const { db } = await import('../src/db.js');
+
+// 3.0 空库不生成 secret.key；MCP 端点配置加密需要配对 key（见 schema-3.0 §9）。
+function instanceDataDir() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-mcp-headers-'));
+  generateSecretKey(path.join(dir, 'secret.key'));
+  return dir;
+}
 
 test.after(async () => {
   try {
@@ -417,7 +428,7 @@ test('SSE endpoint 事件指向非法目标（file:）：不 POST、断流、错
 
 /** 在实例上建指向回环 recorder 的直连资源（带 config 头）并启用全部工具。 */
 async function createProxyResource(instance, upstreamUrl, headers) {
-  const created = await instance.request('/api/mcp/servers', {
+  const created = await instance.request('/api/v1/mcp/servers', {
     method: 'POST',
     body: {
       name: 'S420 凭据隔离',
@@ -430,11 +441,11 @@ async function createProxyResource(instance, upstreamUrl, headers) {
     },
   });
   assert.equal(created.status, 201, redactSecrets(created.text));
-  const server = created.body.server;
-  const config = await instance.request(`/api/mcp/servers/${server.id}/tools`);
+  const server = created.body.data.server;
+  const config = await instance.request(`/api/v1/mcp/servers/${server.id}/tools`);
   assert.equal(config.status, 200, redactSecrets(config.text));
-  const draft = Object.fromEntries(config.body.tools.map((tool) => [tool.name, true]));
-  const saved = await instance.request(`/api/mcp/servers/${server.id}/tools`, {
+  const draft = Object.fromEntries(config.body.data.tools.map((tool) => [tool.name, true]));
+  const saved = await instance.request(`/api/v1/mcp/servers/${server.id}/tools`, {
     method: 'PUT',
     body: { tools: draft },
   });
@@ -443,12 +454,12 @@ async function createProxyResource(instance, upstreamUrl, headers) {
 }
 
 async function createEndpointToken(instance, serverId) {
-  const tokenInfo = await instance.request(`/api/mcp/servers/${serverId}/tokens`, {
+  const tokenInfo = await instance.request(`/api/v1/mcp/servers/${serverId}/tokens`, {
     method: 'POST',
     body: { name: 's420-cred-token', profile: 'full', rateLimit: 600 },
   });
   assert.equal(tokenInfo.status, 201, redactSecrets(tokenInfo.text));
-  return tokenInfo.body.token;
+  return tokenInfo.body.data.plaintext;
 }
 
 /** 上游只应收到系统默认头 + 资源 config 头，绝无客户端凭据头。 */
@@ -479,13 +490,13 @@ test('客户端 Authorization/Cookie/X-Forwarded-* 绝不进入上游请求；co
   registerSecret(upstreamAuth, 'UPSTREAM_AUTH');
   registerSecret(upstreamCustom, 'UPSTREAM_CUSTOM');
   const A = await startRecorder('A', (req, res, hit) => serveMcp(res, hit));
-  const instance = await startSyntheticInstance({ preload: false });
+  const instance = await startSyntheticInstance({ preload: false, dataDir: instanceDataDir() });
   try {
     await instance.login();
-    const server = await createProxyResource(instance, A.url, {
-      Authorization: `Bearer ${upstreamAuth}`,
-      'x-s420-upstream': upstreamCustom,
-    });
+    const server = await createProxyResource(instance, A.url, [
+      { key: 'Authorization', value: `Bearer ${upstreamAuth}` },
+      { key: 'x-s420-upstream', value: upstreamCustom },
+    ]);
     const token = await createEndpointToken(instance, server.id);
     const clientHeaders = {
       authorization: `Bearer ${token}`,

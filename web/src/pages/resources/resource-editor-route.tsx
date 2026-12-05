@@ -42,7 +42,7 @@ export default function ResourceEditorRoute() {
   }
   if (!query.data) return null;
 
-  const resource = query.data.resource;
+  const resource = query.data.data;
   const reload = () => query.refetch();
 
   if (resource.kind === 'ai_model') {

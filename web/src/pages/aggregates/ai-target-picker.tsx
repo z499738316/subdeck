@@ -7,7 +7,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import type { Resource } from '@/lib/api-types';
+import type { Resource } from '@/pages/aggregates/aggregate-types';
 import type { AggregateResourcesState } from './aggregate-model';
 import {
   AI_TARGET_DEFAULT_PRIORITY,

@@ -1,5 +1,6 @@
 /* B5b MCP 实体 schema：token/profile/diff/check/tool。纯常量。 */
 import { arr, bool, int, nullable, obj, str } from './b5b-mcp-base-schemas.js';
+import { MCP_MEMBER_VIEW } from './b5b-mcp-view-schemas.js';
 
 export const MCP_TOKEN_VIEW = obj(
   {
@@ -155,3 +156,44 @@ export const TOOL_PREVIEW_VIEW = obj(
   },
   ['name', 'title', 'label', 'category', 'permission', 'risk'],
 );
+
+/*
+ * 工具配置行（内置/资源/聚合共用视图）：只声明服务端实际下发的非敏感字段；
+ * inputSchema/annotations 保持自由对象，不复制上游原始值到其他字段。
+ */
+export const MCP_TOOL_CONFIG_VIEW = obj({
+  name: str(),
+  originalName: str(),
+  title: str(),
+  label: str(),
+  description: str(),
+  category: str(),
+  permission: str(),
+  risk: str(),
+  riskKind: str(),
+  riskNotes: str(),
+  scopes: arr(str()),
+  mcpExposed: bool(),
+  defaultEnabled: bool(),
+  enabled: bool(),
+  available: bool(),
+  dependencyAvailable: bool(),
+  unavailableReason: str(),
+  lastUsedAt: str(),
+  settingsHash: str(),
+  firstSeen: bool(),
+  serverId: int({ minimum: 0 }),
+  serverName: str(),
+  serverSlug: str(),
+  memberEnabled: bool(),
+  finalName: str(),
+  toolName: str(),
+  inputSchema: {},
+  annotations: {},
+});
+
+export const MCP_AGGREGATION_CHECK_RESULT = obj({
+  member: MCP_MEMBER_VIEW,
+  diff: nullable(DIFF),
+  result: CHECK_RESULT,
+});

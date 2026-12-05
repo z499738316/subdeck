@@ -33,7 +33,7 @@ async function waitForServer(timeoutMs = 30_000) {
       throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
     }
     try {
-      const response = await fetch(`${base}/api/auth/me`);
+      const response = await fetch(`${base}/api/v1/auth/me`);
       if (response.ok) return;
     } catch {
       /* 服务尚未就绪 */
@@ -90,7 +90,7 @@ test.before(async () => {
 
   await waitForServer();
 
-  const setup = await api('/api/auth/setup', {
+  const setup = await api('/api/v1/auth/setup', {
     method: 'POST',
     body: { username: 'rulespathtest', password: 'rules-path-password-123' },
   });
@@ -108,7 +108,7 @@ test.after(() => {
 });
 
 test('代理规则只发布在 /rules/proxy/ 下，旧 /rules/<slug>.list 返回 404', async () => {
-  const resource = await api('/api/resources', {
+  const resource = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: '路径测试规则',
@@ -123,9 +123,9 @@ test('代理规则只发布在 /rules/proxy/ 下，旧 /rules/<slug>.list 返回
     },
   });
   assert.equal(resource.response.status, 201, resource.text);
-  const resourceId = resource.json.resource.id;
+  const resourceId = resource.json.data.resource.id;
 
-  const aggregate = await api('/api/aggregates', {
+  const aggregate = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: '路径测试聚合',

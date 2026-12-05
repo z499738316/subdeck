@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { AiChatResult, Settings, SettingsResponse } from '@/lib/api-types';
+import type { AiChatResponse, SettingsResponse, SettingsView } from '@/lib/contracts/generated';
 import { ApiError } from '@/lib/errors';
 import { renderWithProviders } from '@/test/utils';
 import AiAssistantPage from './ai-assistant-page';
@@ -26,7 +26,7 @@ const toastMocks = vi.hoisted(() => ({
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
 vi.mock('@/lib/toast', () => ({ toast: toastMocks }));
 
-function settings(partial: Partial<Settings> = {}): Settings {
+function settings(partial: Partial<SettingsView> = {}): SettingsView {
   return {
     aiBaseUrl: 'https://api.deepseek.com/v1',
     aiModel: 'deepseek-chat',
@@ -53,18 +53,22 @@ function settings(partial: Partial<Settings> = {}): Settings {
   };
 }
 
-function settingsResponse(partial: Partial<Settings> = {}): SettingsResponse {
+function settingsResponse(partial: Partial<SettingsView> = {}): SettingsResponse {
   return {
-    settings: settings(partial),
-    baseUrl: 'https://deck.example.com',
-    urlSource: 'setting',
-    publicUrlAvailable: true,
-    warning: null,
-    configuredInvalid: false,
+    data: {
+      settings: settings(partial),
+      publicBase: {
+        baseUrl: 'https://deck.example.com',
+        urlSource: 'configured',
+        publicUrlAvailable: true,
+        warning: null,
+        configuredInvalid: false,
+      },
+    },
   };
 }
 
-function chatResult(partial: Partial<AiChatResult> = {}): AiChatResult {
+function chatResult(partial: Partial<AiChatResponse> = {}): AiChatResponse {
   return {
     reply: '好的，我来处理。',
     proposal: null,
@@ -87,7 +91,9 @@ beforeEach(() => {
   sessionStorage.clear();
   apiMocks.settings.mockResolvedValue(settingsResponse());
   apiMocks.saveSettings.mockResolvedValue(settingsResponse());
-  apiMocks.testAiSettings.mockResolvedValue({ ok: true, model: 'deepseek-chat', latencyMs: 1 });
+  apiMocks.testAiSettings.mockResolvedValue({
+    data: { ok: true, model: 'deepseek-chat', latencyMs: 1 },
+  });
   apiMocks.aiChat.mockResolvedValue(chatResult());
 });
 
@@ -162,7 +168,7 @@ describe('AI assistant stop and retry', () => {
   it('appends a failed message and retries the last user message', async () => {
     const user = userEvent.setup();
     apiMocks.aiChat
-      .mockRejectedValueOnce(new ApiError('上游超时', 504))
+      .mockRejectedValueOnce(new ApiError({ message: '上游超时', status: 504 }))
       .mockResolvedValueOnce(chatResult({ reply: '重试成功' }));
     renderWithProviders(<AiAssistantPage />, { route: '/ai' });
     await ready();

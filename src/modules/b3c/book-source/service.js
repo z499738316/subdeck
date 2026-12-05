@@ -87,6 +87,7 @@ export function createBookSourceServices({
   db,
   fetchImpl,
   assertSafeUrl,
+  dispatch = null,
   clock = Date.now,
   timing: timingOverride = null,
   maxSources = BOOK_SOURCE_CHECK_MAX_SOURCES,
@@ -108,6 +109,7 @@ export function createBookSourceServices({
   const runs = createBookSourceRuns({
     db,
     probeEntry,
+    notify: dispatch,
     clock,
     timing,
     maxSources,

@@ -2,8 +2,7 @@ import { useRef } from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, useNavigate } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { secretVault } from '@/lib/secret-vault';
+import { describe, expect, it, vi } from 'vitest';
 import { RouteEffects } from './route-effects';
 
 /**
@@ -68,30 +67,6 @@ function renderShell(initialEntries: string[] = ['/start']) {
 function scrollTo(scroller: HTMLElement, value: number): void {
   scroller.scrollTop = value;
 }
-
-describe('RouteEffects 密钥保险箱生命周期', () => {
-  beforeEach(() => {
-    secretVault.clear();
-  });
-
-  it('pathname 变化时清空保险箱，避免上一页密钥残留', async () => {
-    secretVault.set('resource:1', 'tok-route');
-    renderShell();
-
-    await userEvent.click(screen.getByRole('link', { name: '前往下一页' }));
-
-    expect(secretVault.has('resource:1')).toBe(false);
-  });
-
-  it('应用壳卸载时清空保险箱', () => {
-    secretVault.set('aggregate:2', 'tok-unmount');
-    const view = renderShell();
-
-    view.unmount();
-
-    expect(secretVault.has('aggregate:2')).toBe(false);
-  });
-});
 
 describe('RouteEffects 框内滚动复位', () => {
   it('PUSH 切换路由回到滚动容器顶部', async () => {

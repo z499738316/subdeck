@@ -1,7 +1,8 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '../helpers/playwright';
 import {
   BASE_PATH,
   createResource,
+  deleteEntity,
   gotoHash,
   loginApi,
   uniqueSuffix,
@@ -237,8 +238,11 @@ test('Toast 只过渡 transform/opacity：enter 200ms、exit 160ms', async ({ pa
       'Toast 出场',
     );
   } finally {
-    const response = await page.request.delete(`${BASE_PATH}/api/resources/${resource.id}`);
-    expect([200, 204, 404], '清理 R3-T- 测试资源').toContain(response.status());
+    const response = await deleteEntity(
+      page.request,
+      `${BASE_PATH}/api/v1/resources/${resource.id}`,
+    );
+    expect([200, 204, 404], '清理 R3-T- 测试资源').toContain(response.status);
   }
 });
 

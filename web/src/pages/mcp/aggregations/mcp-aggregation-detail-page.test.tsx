@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes, useLocation } from 'react-router-dom';
-import type { McpAggregation } from '@/lib/api-types';
+import type { McpAggregation } from '@/components/mcp/types';
 import { localDateValue } from '@/pages/aggregates/aggregate-expiry-model';
 import { renderWithProviders } from '@/test/utils';
 import McpAggregationDetailPage from '../mcp-aggregation-detail-page';
@@ -37,8 +37,10 @@ const member = {
   aggregationId: 1,
   name: 'GitHub',
   slug: 'github',
-  transport: 'stdio',
+  transport: 'stdio' as const,
+  host: '',
   enabled: true,
+  allowPrivate: false,
   envKeys: ['GITHUB_TOKEN'],
   headerKeys: [],
   envCount: 1,
@@ -47,8 +49,11 @@ const member = {
   lastCheckStatus: 'on',
   lastCheckAt: '2026-11-10T10:00:00.000Z',
   lastError: '',
+  lastErrorCode: '',
   health: { status: 'on', lastCheckAt: '2026-11-10T10:00:00.000Z', lastError: '', toolCount: 3 },
   toolCount: 3,
+  createdAt: '2026-11-01T00:00:00.000Z',
+  updatedAt: '2026-11-01T00:00:00.000Z',
 };
 
 function aggregation(partial: Partial<McpAggregation> = {}): McpAggregation {
@@ -58,6 +63,7 @@ function aggregation(partial: Partial<McpAggregation> = {}): McpAggregation {
     slug: 'tools',
     description: '团队工具',
     enabled: true,
+    expiresAt: null,
     path: '/mcp/g/tools',
     directPath: '/mcp/g/tools',
     url: 'https://deck.example.com/mcp/g/tools',
@@ -85,7 +91,7 @@ function aggregation(partial: Partial<McpAggregation> = {}): McpAggregation {
 }
 
 function detailPayload() {
-  return { aggregation: aggregation() };
+  return { data: { aggregation: aggregation() } };
 }
 
 function AggregatesListStub() {
@@ -163,12 +169,14 @@ describe('aggregation detail warning', () => {
       message: '无法生成绝对地址，请使用相对路径或配置对外地址',
     };
     apiMocks.mcpAggregation.mockResolvedValue({
-      aggregation: aggregation({
-        url: '/mcp/g/tools',
-        urlSource: 'relative',
-        publicUrlAvailable: false,
-        warning,
-      }),
+      data: {
+        aggregation: aggregation({
+          url: '/mcp/g/tools',
+          urlSource: 'relative',
+          publicUrlAvailable: false,
+          warning,
+        }),
+      },
     });
     renderDetail();
     expect(await screen.findByTestId('mcp-member-row-7')).toBeInTheDocument();
@@ -249,19 +257,26 @@ function mockPageActionApis() {
   apiMocks.updateMcpAggregation.mockResolvedValue(detailPayload());
   apiMocks.deleteMcpAggregation.mockResolvedValue({ ok: true });
   apiMocks.checkMcpAggregation.mockResolvedValue({
-    results: [{ result: { status: 'on', toolCount: 3 } }],
+    data: { results: [{ result: { status: 'on', toolCount: 3 } }] },
   });
   apiMocks.mcpAggregationTokens.mockResolvedValue({
-    items: [],
-    profiles: [],
-    summary: { active: 0, expired: 0, revoked: 0 },
+    data: [],
+    pagination: { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false },
+    meta: {
+      summary: { active: 0, expired: 0, revoked: 0 },
+      endpointType: 'aggregation',
+      endpointId: 1,
+      profiles: [],
+    },
   });
-  apiMocks.mcpAggregationTools.mockResolvedValue({ tools: [] });
+  apiMocks.mcpAggregationTools.mockResolvedValue({ data: { tools: [] } });
   apiMocks.exportMcpConfig.mockResolvedValue({
-    format: 'claude',
-    serverCount: 0,
-    variables: [],
-    content: { mcpServers: {} },
+    data: {
+      format: 'claude',
+      serverCount: 0,
+      variables: [],
+      content: { mcpServers: {} },
+    },
   });
 }
 
@@ -322,7 +337,7 @@ describe('aggregation detail page expiry', () => {
   it('shows the saved expiry backfilled as a custom local date', async () => {
     const user = userEvent.setup();
     apiMocks.mcpAggregation.mockResolvedValue({
-      aggregation: aggregation({ expiresAt: '2026-12-30T15:59:59.999Z' }),
+      data: { aggregation: aggregation({ expiresAt: '2026-12-30T15:59:59.999Z' }) },
     });
     renderDetail();
     await screen.findByTestId('mcp-member-row-7');

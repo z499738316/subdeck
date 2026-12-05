@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import ResourceEditorPage from './resource-editor-page';
 
 vi.mock('@/components/common/code-editor', () => ({
@@ -11,7 +11,7 @@ vi.mock('@/components/common/code-editor', () => ({
 
 const ID = 7;
 
-function resource(overrides: Partial<ResourceDetail> = {}): ResourceDetail {
+function resource(overrides: Partial<ResourceView> = {}): ResourceView {
   return {
     id: ID,
     slug: 'raw-7k2m9q1x',
@@ -40,7 +40,7 @@ function resource(overrides: Partial<ResourceDetail> = {}): ResourceDetail {
   };
 }
 
-function renderPage(res: ResourceDetail) {
+function renderPage(res: ResourceView) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -66,7 +66,7 @@ afterEach(() => {
 
 describe('资源编辑器不再提供资源公开链接', () => {
   it('页头/设置弹窗没有复制公开链接与访问密钥，只保留去聚合发布入口', () => {
-    renderPage(resource({ stats: { hasAccessToken: true } }));
+    renderPage(resource());
 
     expect(screen.queryByTestId('action-copy-public-link')).toBeNull();
     expect(screen.getByTestId('action-editor-aggregate')).not.toBeNull();

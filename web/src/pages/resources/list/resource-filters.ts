@@ -1,4 +1,5 @@
-import type { Resource, RuleType } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
+import type { RuleType } from '@/lib/types';
 import { clusterHasType, clusterMatchesQuery, clusterTypeCounts } from '@/lib/ai-cluster';
 import type { ResourceFilterKey } from '@/lib/resource-type-filters';
 import { AI_MODEL_TYPES, type AiModelType } from './constants';
@@ -58,7 +59,7 @@ function ruleTypeOf(filter: FilterKey): RuleType | '' {
   return '';
 }
 
-export function matchesFilter(resource: Resource, filter: FilterKey): boolean {
+export function matchesFilter(resource: ResourceSummary, filter: FilterKey): boolean {
   const ruleType = ruleTypeOf(filter);
   if (ruleType) return resource.kind === 'rules' && resource.ruleType === ruleType;
   if (filter === 'all') return true;
@@ -73,7 +74,10 @@ export function normalizeAiType(value: unknown): AiModelType {
   return AI_MODEL_TYPES.includes(raw as AiModelType) ? (raw as AiModelType) : 'chat';
 }
 
-export function searchResources(resources: readonly Resource[], query: string): Resource[] {
+export function searchResources(
+  resources: readonly ResourceSummary[],
+  query: string,
+): ResourceSummary[] {
   const keyword = query.trim().toLowerCase();
   if (!keyword) return [...resources];
   return resources.filter((resource) =>
@@ -94,7 +98,7 @@ export interface ApplyFilterInput {
   aiEnabled?: AiEnabledFilter;
 }
 
-function matchesAiFilters(resource: Resource, input: ApplyFilterInput): boolean {
+function matchesAiFilters(resource: ResourceSummary, input: ApplyFilterInput): boolean {
   if (input.aiType !== 'all' && !clusterHasType(resource.ai, input.aiType)) return false;
   if (input.aiEnabled && input.aiEnabled !== 'all') {
     return Boolean(resource.enabled) === (input.aiEnabled === 'on');
@@ -102,7 +106,10 @@ function matchesAiFilters(resource: Resource, input: ApplyFilterInput): boolean 
   return true;
 }
 
-export function applyFilters(resources: readonly Resource[], input: ApplyFilterInput): Resource[] {
+export function applyFilters(
+  resources: readonly ResourceSummary[],
+  input: ApplyFilterInput,
+): ResourceSummary[] {
   const filtered = resources.filter((resource) => {
     if (!matchesFilter(resource, input.filter)) return false;
     if (input.filter === 'ai_model' && !matchesAiFilters(resource, input)) return false;
@@ -112,13 +119,13 @@ export function applyFilters(resources: readonly Resource[], input: ApplyFilterI
 }
 
 /** 计数只看资源集合；订阅/MCP 计数由页面用各自 Query 覆盖。 */
-export function countResources(resources: readonly Resource[], filter: FilterKey): number {
+export function countResources(resources: readonly ResourceSummary[], filter: FilterKey): number {
   if (filter === 'all') return resources.length;
   return resources.filter((resource) => matchesFilter(resource, filter)).length;
 }
 
 /** 类型 chips 计数：按集群内「存在」的有效类型计数（同一集群可计入多个类型），all=集群数。 */
-export function aiTypeCounts(resources: readonly Resource[]): Record<AiTypeFilter, number> {
+export function aiTypeCounts(resources: readonly ResourceSummary[]): Record<AiTypeFilter, number> {
   const counts: Record<string, number> = { all: 0 };
   for (const type of AI_MODEL_TYPES) counts[type] = 0;
   for (const resource of resources) {

@@ -1,4 +1,4 @@
-import type { McpToken } from '@/lib/api-types';
+import type { McpToken } from './types';
 
 export const TOKEN_STATUS_LABELS: Record<string, string> = {
   active: '有效',
@@ -142,7 +142,7 @@ export function tokenCreatePayload(
   return payload;
 }
 
-export function formatExpiry(expiresAt: string | undefined, permanent?: boolean): string {
+export function formatExpiry(expiresAt: string | null | undefined, permanent?: boolean): string {
   if (permanent || !expiresAt) return '永久';
   const date = new Date(expiresAt);
   if (Number.isNaN(date.getTime())) return '—';

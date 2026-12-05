@@ -1,6 +1,6 @@
 import type { RefObject } from 'react';
 import { Plus, RefreshCw } from 'lucide-react';
-import type { HostStatus } from '@/lib/api-types';
+import type { HostStatus } from '../monitor-types';
 import { Button } from '@/components/ui/button';
 import { PageToolbar } from '@/components/common/page-toolbar';
 import { SearchInput } from '@/components/common/search-input';

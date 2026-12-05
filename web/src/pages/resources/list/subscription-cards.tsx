@@ -99,7 +99,7 @@ function SubscriptionCardActionBar({
           <CardIconAction
             label={`编辑订阅 ${name}`}
             icon={Pencil}
-            to={`/subscriptions/${encodeURIComponent(item.name)}`}
+            to={`/subscriptions/${encodeURIComponent(item.id)}`}
             state={listBack}
             variant="secondary"
             testId={`action-edit-subscription-${item.name}`}

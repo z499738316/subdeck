@@ -14,7 +14,7 @@ import {
   parseEndpointJsonLine,
   serializeEndpointJsonLine,
 } from '@/lib/ai-endpoints';
-import type { AiEndpoint } from '@/lib/api-types';
+import type { AiEndpoint } from '@/lib/ai-endpoints';
 import type { RowBudgetValues } from '@/lib/ai-model-budget';
 import type { AiModelRowValues, AiRowPricingValues } from '../ai-model/schema';
 import { typeChangeMessage } from './model-drawer-draft';

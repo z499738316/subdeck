@@ -13,6 +13,7 @@ export function createSubscriptionServices({
   substore = null,
   fetchImpl,
   assertSafeUrl,
+  dispatch = null,
   clock = Date.now,
   probeTimeoutMs = 10_000,
   runBudgetMs,
@@ -21,7 +22,15 @@ export function createSubscriptionServices({
   if (!db) throw new Error('订阅体检服务需要 db');
   const directory = createSubscriptionDirectory({ db, substore });
   const probe = createSubscriptionProbe({ fetchImpl, assertSafeUrl, timeoutMs: probeTimeoutMs });
-  const runs = createSubscriptionRuns({ db, directory, probe, clock, runBudgetMs, runTtlMs });
+  const runs = createSubscriptionRuns({
+    db,
+    directory,
+    probe,
+    notify: dispatch,
+    clock,
+    runBudgetMs,
+    runTtlMs,
+  });
   const rowDeps = {
     rowToCheck: (row) =>
       rowToCheck(

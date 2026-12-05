@@ -2,7 +2,13 @@
  * AI 端点目录（内置类型/短名/默认路径/语义判断）：ai-endpoints.ts 的纯数据层。
  * 由 ai-endpoints.ts 再导出，调用方仍从 '@/lib/ai-endpoints' 取用。
  */
-import type { AiEndpoint } from './api-types/resources';
+/** 归一后的端点（表单/展示用）：name/type/path/method 必填，method 归一 POST/GET。 */
+export interface AiEndpoint {
+  name: string;
+  type: string;
+  path: string;
+  method: 'GET' | 'POST';
+}
 
 export const AI_CHAT_ENDPOINT_TYPES = [
   'openai',

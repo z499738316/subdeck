@@ -1,7 +1,8 @@
 import * as React from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Radar, RefreshCw } from 'lucide-react';
-import type { JsonObject, RuleFormat } from '@/lib/api-types';
+import type { JsonObject, RuleFormat } from '@/pages/aggregates/aggregate-types';
+import { asRecord } from './aggregate-model';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
@@ -95,7 +96,7 @@ function SubscriptionsBody({
 
 function useSubscriptionsData(open: boolean) {
   const overview = useQuery({
-    queryKey: ['substore', 'overview'],
+    queryKey: queryKeys.subscriptionsOverview,
     queryFn: () => api.substoreOverview(),
     enabled: open,
   });
@@ -110,7 +111,7 @@ function useSubscriptionsData(open: boolean) {
     enabled: open,
   });
   const items = React.useMemo(
-    () => (subscriptions.data?.items || []).map((item) => asSubscriptionSummary(item)),
+    () => (subscriptions.data?.data || []).map((item) => asSubscriptionSummary(item)),
     [subscriptions.data],
   );
   return { overview, subscriptions, checks, items };
@@ -130,9 +131,9 @@ function useSubscriptionActions(
   const [busyName, setBusyName] = React.useState('');
   const [deleting, setDeleting] = React.useState(false);
   const toggle = async (subscription: SubscriptionSummary, enabled: boolean) => {
-    setBusyName(subscription.name);
+    setBusyName(subscription.id);
     try {
-      await api.setSubscriptionEnabled(subscription.name, enabled);
+      await api.setSubscriptionEnabled(subscription.id, enabled);
       await invalidate();
       toast.success(enabled ? '订阅启用' : '订阅停用');
     } catch (err) {
@@ -142,17 +143,21 @@ function useSubscriptionActions(
     }
   };
   const runCheck = async (subscription: SubscriptionSummary) => {
-    setBusyName(subscription.name);
+    setBusyName(subscription.id);
     try {
-      const result = await api.runSubscriptionCheck(subscription.name);
-      const status = String((result.check as JsonObject)?.status || '');
+      const created = await api.createCheckRun({
+        type: 'subscription',
+        scope: { mode: 'selected', subscriptionIds: [subscription.id] },
+      });
+      let run = created.data;
+      while (run.status === 'queued' || run.status === 'running') {
+        await new Promise((resolve) => window.setTimeout(resolve, 2000));
+        run = (await api.checkRun(run.id)).data;
+      }
       await invalidate();
-      if (result.ok) toast.success('体检完成', `${summaryTitle(subscription)}：正常`);
-      else
-        toast.error(
-          '体检失败',
-          `${summaryTitle(subscription)}：${status || '未知'} ${String(result.notice || '')}`,
-        );
+      if (run.status === 'finished')
+        toast.success('体检完成', `${summaryTitle(subscription)}：正常`);
+      else toast.error('体检失败', `${summaryTitle(subscription)}：${run.status}`);
     } catch (err) {
       toast.error('体检失败', errorMessage(err));
     } finally {
@@ -163,7 +168,7 @@ function useSubscriptionActions(
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      await api.deleteSubscription(deleteTarget.name);
+      await api.deleteSubscription(deleteTarget.id);
       await invalidate();
       toast.success('订阅已删除');
       setDeleteTarget(null);
@@ -297,7 +302,7 @@ function SubscriptionsDialogBody({
         error={data.subscriptions.error || data.overview.error}
         engineError={subscriptionEngineError(data.overview.data)}
         items={data.items}
-        checks={(data.checks.data?.items || []) as unknown as JsonObject[]}
+        checks={(data.checks.data?.data || []).map(asRecord)}
         busyName={actions.busyName}
         onRetry={() => {
           void data.subscriptions.refetch();

@@ -4,6 +4,8 @@ import { spawnSync } from 'node:child_process';
 import { resolveGateBase } from './gate-fingerprint.mjs';
 
 export const WEB_PREFIX = 'web/';
+// 契约生成类型没有 UI 运行时效果；单独变化不触发布局自检。
+export const UI_IGNORED_PATHS = new Set(['web/src/lib/contracts/generated.ts']);
 const MAX_GIT_OUTPUT = 64 * 1024 * 1024;
 
 function listPaths(cwd, args) {
@@ -35,7 +37,9 @@ export function detectWebChanges({ cwd, env = process.env } = {}) {
   for (const args of SOURCES(base.base)) {
     const listed = listPaths(cwd, args);
     if (!listed.ok) return { ok: false, error: listed.error };
-    for (const rel of listed.paths) if (rel.startsWith(WEB_PREFIX)) files.add(rel);
+    for (const rel of listed.paths) {
+      if (rel.startsWith(WEB_PREFIX) && !UI_IGNORED_PATHS.has(rel)) files.add(rel);
+    }
   }
   return { ok: true, base: base.base, source: base.source, files: [...files].sort() };
 }

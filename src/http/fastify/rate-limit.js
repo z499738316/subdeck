@@ -77,6 +77,11 @@ function normalizedRouteKey(routeUrl) {
   return routeUrl.startsWith('/deck/') ? routeUrl.slice('/deck'.length) : routeUrl;
 }
 
+function requestMethodKey(request) {
+  // 读/写路由同 URL 但额度不同：桶键必须含方法，否则 GET 会耗尽写方法的额度。
+  return String(request.method || '').toUpperCase();
+}
+
 export function registerRateLimit(app, { now } = {}) {
   const limiter = createRateLimiter({ now });
   app.addHook('onRequest', async (request, reply) => {
@@ -86,7 +91,7 @@ export function registerRateLimit(app, { now } = {}) {
     if (config === false) return;
     const settings = readConfig(config);
     if (!settings) return;
-    const key = `${normalizedRouteKey(routeUrl)}|${settings.kind}|${bucketIdentity(request, settings.kind)}`;
+    const key = `${normalizedRouteKey(routeUrl)}|${requestMethodKey(request)}|${settings.kind}|${bucketIdentity(request, settings.kind)}`;
     const result = limiter.hit(key, settings.max, settings.windowMs);
     if (result.ok) return;
     sendApiError(reply, request, {

@@ -1,106 +1,191 @@
 import type {
-  JsonObject,
-  McpAggregationCheckResponse,
-  McpAggregationListResponse,
-  McpAggregationResponse,
-  McpCheckResponse,
-  McpServerListResponse,
-  McpServerResponse,
-  McpTestCallInput,
-  McpTestCallResponse,
-  McpTokenCreateResponse,
-  McpTokenListResponse,
-  McpToolsResponse,
-} from '../api-types';
-import { request, withQuery } from './client';
+  MCP_AGGREGATION_CHECK_RESPONSE,
+  MCP_AGGREGATION_LIST_RESPONSE,
+  MCP_AGGREGATION_RESPONSE,
+  MCP_AGGREGATION_TOOLS_RESPONSE,
+  MCP_AGGREGATION_TOOLS_UPDATE,
+  MCP_AGGREGATION_UPDATE,
+  MCP_EMPTY_BODY,
+  MCP_EXPORT_RESPONSE,
+  MCP_MEMBER_CHECK_RESPONSE,
+  MCP_MEMBER_CREATE,
+  MCP_MEMBER_RESPONSE,
+  MCP_MEMBER_UPDATE,
+  MCP_RESOURCE_TOOLS_RESPONSE,
+  MCP_RESOURCE_TOOLS_UPDATE,
+  MCP_SERVER_CHECK_RESPONSE,
+  MCP_SERVER_CREATE,
+  MCP_SERVER_LIST_RESPONSE,
+  MCP_SERVER_RESPONSE,
+  MCP_SERVER_UPDATE,
+  MCP_TEST_CALL_BODY,
+  MCP_TEST_CALL_RESPONSE,
+  MCP_TOKEN_CREATE,
+  MCP_TOKEN_CREATE_RESPONSE,
+  MCP_TOKEN_LIST_RESPONSE,
+  MCP_TOKEN_ROTATE_RESPONSE,
+  MCP_TOKEN_TOOLS_RESPONSE,
+  MCP_TOOLS_RESET_RESPONSE,
+  MCP_TOOLS_UPDATE_RESPONSE,
+} from '../contracts/generated';
+import { request } from './client';
 
+type Body = Record<string, unknown>;
+type Id = number | string;
+
+function paging(params: Record<string, unknown> = {}) {
+  return {
+    page: params.page as number | undefined,
+    pageSize: (params.pageSize as number | undefined) ?? 200,
+  };
+}
+
+/** MCP 管理：列表 data=外部项 / meta.builtin=内置项；Token 明文只在创建/轮换响应出现一次。 */
 export const mcpApi = {
   mcpServers: (signal?: AbortSignal) =>
-    request<McpServerListResponse>('/api/mcp/servers', { signal }),
-  mcpServer: (id: number | string, signal?: AbortSignal) =>
-    request<McpServerResponse>(`/api/mcp/servers/${id}`, { signal }),
-  createMcpServer: (input: JsonObject) =>
-    request<McpServerResponse>('/api/mcp/servers', { method: 'POST', body: input }),
-  updateMcpServer: (id: number | string, input: JsonObject) =>
-    request<McpServerResponse>(`/api/mcp/servers/${id}`, { method: 'PUT', body: input }),
-  deleteMcpServer: (id: number | string) =>
-    request<{ ok: boolean }>(`/api/mcp/servers/${id}`, { method: 'DELETE' }),
-  checkMcpServer: (id: number | string) =>
-    request<McpCheckResponse>(`/api/mcp/servers/${id}/check`, { method: 'POST' }),
-  testCallMcpServer: (id: number | string, input: McpTestCallInput) =>
-    request<McpTestCallResponse>(`/api/mcp/servers/${id}/test-call`, {
-      method: 'POST',
-      body: input,
+    request<MCP_SERVER_LIST_RESPONSE>('mcpServersList', {
+      query: { pageSize: 200 },
+      signal,
     }),
-  exportMcpConfig: (params: JsonObject = {}) =>
-    request<JsonObject>(withQuery('/api/mcp/export', params)),
-  mcpPublicUrl: () => request<JsonObject>('/api/mcp/public-url'),
-  mcpTools: () => request<McpToolsResponse>('/api/mcp/tools'),
-  updateMcpTools: (input: JsonObject) =>
-    request<McpToolsResponse>('/api/mcp/tools', { method: 'PUT', body: input }),
-  resetMcpTools: () => request<McpToolsResponse>('/api/mcp/tools/reset', { method: 'POST' }),
-  mcpProfiles: () => request<{ profiles: McpTokenListResponse['profiles'] }>('/api/mcp/profiles'),
-  mcpTokens: (params: JsonObject = {}) =>
-    request<McpTokenListResponse>(withQuery('/api/mcp/tokens', params)),
-  createMcpToken: (input: JsonObject) =>
-    request<McpTokenCreateResponse>('/api/mcp/tokens', { method: 'POST', body: input }),
-  rotateMcpToken: (id: number | string) =>
-    request<McpTokenCreateResponse>(`/api/mcp/tokens/${id}/rotate`, {
-      method: 'POST',
-      body: { confirm: true },
-    }),
-  revokeMcpToken: (id: number | string) =>
-    request<{ ok: boolean }>(`/api/mcp/tokens/${id}`, { method: 'DELETE' }),
-  mcpTokenPreview: (profile: string) =>
-    request<JsonObject>(withQuery('/api/mcp/tokens/preview', { profile })),
-  mcpTokenTools: (id: number | string) => request<JsonObject>(`/api/mcp/tokens/${id}/tools`),
-  mcpServerTools: (id: number | string) =>
-    request<McpToolsResponse>(`/api/mcp/servers/${id}/tools`),
-  saveMcpServerTools: (id: number | string, input: JsonObject) =>
-    request<JsonObject>(`/api/mcp/servers/${id}/tools`, { method: 'PUT', body: input }),
-  mcpServerTokens: (id: number | string) =>
-    request<McpTokenListResponse>(`/api/mcp/servers/${id}/tokens`),
-  createMcpServerToken: (id: number | string, input: JsonObject) =>
-    request<McpTokenCreateResponse>(`/api/mcp/servers/${id}/tokens`, {
-      method: 'POST',
-      body: input,
-    }),
-
-  mcpAggregations: () => request<McpAggregationListResponse>('/api/mcp/aggregations'),
-  mcpAggregation: (id: number | string) =>
-    request<McpAggregationResponse>(`/api/mcp/aggregations/${id}`),
-  createMcpAggregation: (input: JsonObject) =>
-    request<McpAggregationResponse>('/api/mcp/aggregations', { method: 'POST', body: input }),
-  updateMcpAggregation: (id: number | string, input: JsonObject) =>
-    request<McpAggregationResponse>(`/api/mcp/aggregations/${id}`, { method: 'PUT', body: input }),
-  deleteMcpAggregation: (id: number | string) =>
-    request<{ ok: boolean }>(withQuery(`/api/mcp/aggregations/${id}`, { confirm: true }), {
-      method: 'DELETE',
-    }),
-  mcpAggregationTools: (id: number | string) =>
-    request<McpToolsResponse>(`/api/mcp/aggregations/${id}/tools`),
-  saveMcpAggregationTools: (id: number | string, input: JsonObject) =>
-    request<JsonObject>(`/api/mcp/aggregations/${id}/tools`, { method: 'PUT', body: input }),
-  mcpAggregationTokens: (id: number | string) =>
-    request<McpTokenListResponse>(`/api/mcp/aggregations/${id}/tokens`),
-  createMcpAggregationToken: (id: number | string, input: JsonObject) =>
-    request<McpTokenCreateResponse>(`/api/mcp/aggregations/${id}/tokens`, {
-      method: 'POST',
-      body: input,
-    }),
-  addMcpAggregationServer: (id: number | string, input: JsonObject) =>
-    request<JsonObject>(`/api/mcp/aggregations/${id}/servers`, { method: 'POST', body: input }),
-  updateMcpAggregationServer: (id: number | string, serverId: number | string, input: JsonObject) =>
-    request<JsonObject>(`/api/mcp/aggregations/${id}/servers/${serverId}`, {
+  createMcpServer: (input: MCP_SERVER_CREATE) =>
+    request<MCP_SERVER_RESPONSE>('mcpServersCreate', { method: 'POST', body: input }),
+  updateMcpServer: (id: Id, input: MCP_SERVER_UPDATE) =>
+    request<MCP_SERVER_RESPONSE>('mcpServersUpdate', {
       method: 'PUT',
+      params: { id },
       body: input,
     }),
-  removeMcpAggregationServer: (id: number | string, serverId: number | string) =>
-    request<JsonObject>(`/api/mcp/aggregations/${id}/servers/${serverId}`, { method: 'DELETE' }),
-  checkMcpAggregationServer: (id: number | string, serverId: number | string) =>
-    request<McpCheckResponse>(`/api/mcp/aggregations/${id}/servers/${serverId}/check`, {
+  deleteMcpServer: (id: Id) =>
+    request<void>('mcpServersDelete', { method: 'DELETE', params: { id } }),
+  checkMcpServer: (id: Id) =>
+    request<MCP_SERVER_CHECK_RESPONSE>('mcpServersCheck', {
       method: 'POST',
+      params: { id },
+      body: {},
     }),
-  checkMcpAggregation: (id: number | string) =>
-    request<McpAggregationCheckResponse>(`/api/mcp/aggregations/${id}/check`, { method: 'POST' }),
+  testCallMcpServer: (id: Id, input: MCP_TEST_CALL_BODY) =>
+    request<MCP_TEST_CALL_RESPONSE>('mcpServersTestCall', {
+      method: 'POST',
+      params: { id },
+      body: input,
+    }),
+  exportMcpConfig: (params: Record<string, unknown> = {}) =>
+    request<MCP_EXPORT_RESPONSE>('mcpExport', {
+      query: {
+        target: params.target as string | undefined,
+        id: params.id as number | undefined,
+        format: params.format as string | undefined,
+        plaintext: params.plaintext as boolean | undefined,
+        confirm: params.confirm as boolean | undefined,
+      },
+    }),
+  resetMcpTools: () =>
+    request<MCP_TOOLS_RESET_RESPONSE>('mcpToolsReset', { method: 'POST', body: {} }),
+  mcpServerTools: (id: Id, refresh = false) =>
+    request<MCP_RESOURCE_TOOLS_RESPONSE>('mcpServersToolsGet', {
+      params: { id },
+      query: { refresh },
+    }),
+  saveMcpServerTools: (id: Id, input: MCP_RESOURCE_TOOLS_UPDATE) =>
+    request<MCP_TOOLS_UPDATE_RESPONSE>('mcpServersToolsUpdate', {
+      method: 'PUT',
+      params: { id },
+      body: input,
+    }),
+  mcpServerTokens: (id: Id, params: Record<string, unknown> = {}) =>
+    request<MCP_TOKEN_LIST_RESPONSE>('mcpServersTokensList', {
+      params: { id },
+      query: paging(params),
+    }),
+  createMcpServerToken: (id: Id, input: MCP_TOKEN_CREATE) =>
+    request<MCP_TOKEN_CREATE_RESPONSE>('mcpServersTokensCreate', {
+      method: 'POST',
+      params: { id },
+      body: input,
+    }),
+  mcpAggregations: (signal?: AbortSignal) =>
+    request<MCP_AGGREGATION_LIST_RESPONSE>('mcpAggregationsList', {
+      query: { pageSize: 200 },
+      signal,
+    }),
+  mcpAggregation: (id: Id, signal?: AbortSignal) =>
+    request<MCP_AGGREGATION_RESPONSE>('mcpAggregationsGet', { params: { id }, signal }),
+  createMcpAggregation: (input: Body) =>
+    request<MCP_AGGREGATION_RESPONSE>('mcpAggregationsCreate', { method: 'POST', body: input }),
+  updateMcpAggregation: (id: Id, input: MCP_AGGREGATION_UPDATE) =>
+    request<MCP_AGGREGATION_RESPONSE>('mcpAggregationsUpdate', {
+      method: 'PUT',
+      params: { id },
+      body: input,
+    }),
+  deleteMcpAggregation: (id: Id, confirm = true) =>
+    request<void>('mcpAggregationsDelete', {
+      method: 'DELETE',
+      params: { id },
+      query: { confirm },
+    }),
+  mcpAggregationTools: (id: Id, refresh = false) =>
+    request<MCP_AGGREGATION_TOOLS_RESPONSE>('mcpAggregationsToolsGet', {
+      params: { id },
+      query: { refresh },
+    }),
+  saveMcpAggregationTools: (id: Id, input: MCP_AGGREGATION_TOOLS_UPDATE) =>
+    request<MCP_TOOLS_UPDATE_RESPONSE>('mcpAggregationsToolsUpdate', {
+      method: 'PUT',
+      params: { id },
+      body: input,
+    }),
+  mcpAggregationTokens: (id: Id, params: Record<string, unknown> = {}) =>
+    request<MCP_TOKEN_LIST_RESPONSE>('mcpAggregationsTokensList', {
+      params: { id },
+      query: paging(params),
+    }),
+  createMcpAggregationToken: (id: Id, input: MCP_TOKEN_CREATE) =>
+    request<MCP_TOKEN_CREATE_RESPONSE>('mcpAggregationsTokensCreate', {
+      method: 'POST',
+      params: { id },
+      body: input,
+    }),
+  addMcpAggregationServer: (id: Id, input: MCP_MEMBER_CREATE) =>
+    request<MCP_MEMBER_RESPONSE>('mcpAggregationsMembersCreate', {
+      method: 'POST',
+      params: { id },
+      body: input,
+    }),
+  updateMcpAggregationServer: (id: Id, serverId: Id, input: MCP_MEMBER_UPDATE) =>
+    request<MCP_MEMBER_RESPONSE>('mcpAggregationsMembersUpdate', {
+      method: 'PUT',
+      params: { id, sid: serverId },
+      body: input,
+    }),
+  removeMcpAggregationServer: (id: Id, serverId: Id) =>
+    request<void>('mcpAggregationsMembersDelete', {
+      method: 'DELETE',
+      params: { id, sid: serverId },
+    }),
+  checkMcpAggregationServer: (id: Id, serverId: Id) =>
+    request<MCP_MEMBER_CHECK_RESPONSE>('mcpAggregationsMembersCheck', {
+      method: 'POST',
+      params: { id, sid: serverId },
+      body: {} satisfies MCP_EMPTY_BODY,
+    }),
+  checkMcpAggregation: (id: Id) =>
+    request<MCP_AGGREGATION_CHECK_RESPONSE>('mcpAggregationsCheck', {
+      method: 'POST',
+      params: { id },
+      body: {},
+    }),
+  rotateMcpToken: (id: Id) =>
+    request<MCP_TOKEN_ROTATE_RESPONSE>('mcpTokensRotate', {
+      method: 'POST',
+      params: { id },
+      body: {},
+    }),
+  revokeMcpToken: (id: Id) =>
+    request<void>('mcpTokensRevoke', { method: 'DELETE', params: { id } }),
+  mcpTokenTools: (id: Id, profile?: string) =>
+    request<MCP_TOKEN_TOOLS_RESPONSE>('mcpTokensTools', {
+      params: { id },
+      query: { profile },
+    }),
 };

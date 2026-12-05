@@ -1,4 +1,4 @@
-import type { AiEndpoint } from '@/lib/api-types';
+import type { AiEndpoint } from '@/lib/ai-endpoints';
 import { AI_MODEL_TYPES, normalizeModelType } from '@/lib/ai-models';
 import { endpointSemanticOf } from '@/lib/ai-endpoints';
 

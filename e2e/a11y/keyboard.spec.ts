@@ -1,4 +1,10 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import {
+  e2eApiContext,
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+} from '../helpers/playwright';
 import {
   ADMIN_PASSWORD,
   cleanupFixtures,
@@ -21,7 +27,7 @@ let api: APIRequestContext;
 let fixtures: Fixtures;
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
   fixtures = await seedFixtures(api, PREFIX);
 });
@@ -210,7 +216,7 @@ test('K-06 危险确认默认取消、Esc 不执行', async ({ page }) => {
   await expect(alert.getByRole('button', { name: '取消' })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(alert).toBeHidden();
-  const still = await api.get(`/deck/api/resources/${fixtures.ruleProxy.id}`);
+  const still = await api.get(`/deck/api/v1/resources/${fixtures.ruleProxy.id}`);
   expect(still.status(), 'Esc 取消后资源仍存在').toBe(200);
 });
 
@@ -279,8 +285,8 @@ test('K-09 表格滚动容器可聚焦、行操作 Tab 可达', async ({ page })
 test('K-10 代码编辑器 Ctrl+S 保存', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginApi(page.request);
-  const before = await api.get(`/deck/api/resources/${fixtures.ruleProxy.id}`);
-  const beforePayload = (await before.json()) as { resource: { revision: number } };
+  const before = await api.get(`/deck/api/v1/resources/${fixtures.ruleProxy.id}`);
+  const beforePayload = (await before.json()) as { data: { revision: number } };
   await gotoHash(page, `#/r/${fixtures.ruleProxy.id}`);
   await expect(page.getByTestId('editor-codemirror')).toBeVisible();
   await page.locator('[data-testid="editor-codemirror"] .cm-content').click();
@@ -291,11 +297,11 @@ test('K-10 代码编辑器 Ctrl+S 保存', async ({ page }) => {
   await expect(page.getByTestId('editor-dirty')).toHaveCount(0);
   await expect
     .poll(async () => {
-      const response = await api.get(`/deck/api/resources/${fixtures.ruleProxy.id}`);
-      const payload = (await response.json()) as { resource: { revision: number } };
-      return payload.resource.revision;
+      const response = await api.get(`/deck/api/v1/resources/${fixtures.ruleProxy.id}`);
+      const payload = (await response.json()) as { data: { revision: number } };
+      return payload.data.revision;
     })
-    .toBeGreaterThan(beforePayload.resource.revision);
+    .toBeGreaterThan(beforePayload.data.revision);
 });
 
 test('K-11 数据 API 401 回登录并保留 returnHash，登录后返回原页', async ({ page }) => {
@@ -305,13 +311,20 @@ test('K-11 数据 API 401 回登录并保留 returnHash，登录后返回原页'
   await expect(page.getByTestId('page-resources')).toBeVisible();
   // 模拟“会话在使用中失效”：数据接口 401，随后 /auth/me 以 200 authenticated:false
   // 告知会话已失效（后端 /auth/me 正常语义不会返回 401）。
-  const resourcesPattern = /\/deck\/api\/resources.*$/;
-  const mePattern = /\/deck\/api\/auth\/me$/;
+  const resourcesPattern = /\/deck\/api\/v1\/resources.*$/;
+  const mePattern = /\/deck\/api\/v1\/auth\/me$/;
   await page.route(resourcesPattern, async (route) => {
     await route.fulfill({
       status: 401,
       contentType: 'application/json',
-      body: JSON.stringify({ error: { message: 'R1-T 模拟登录失效' } }),
+      body: JSON.stringify({
+        error: {
+          code: 'unauthorized',
+          message: 'R1-T 模拟登录失效',
+          fieldErrors: [],
+          requestId: 'r1-e2e',
+        },
+      }),
     });
   });
   await page.route(mePattern, async (route) => {
@@ -319,12 +332,14 @@ test('K-11 数据 API 401 回登录并保留 returnHash，登录后返回原页'
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
-        authenticated: false,
-        initialized: true,
-        version: 'r1-e2e',
-        icpNumber: '',
-        policeNumber: '',
-        username: '',
+        data: {
+          authenticated: false,
+          initialized: true,
+          version: 'r1-e2e',
+          icpNumber: '',
+          policeNumber: '',
+          username: null,
+        },
       }),
     });
   });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { McpToken } from '@/lib/api-types';
+import type { McpToken } from '@/components/mcp/types';
 import {
   canRotateToken,
   defaultTokenValues,

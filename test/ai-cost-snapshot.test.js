@@ -15,6 +15,7 @@ import { spawn } from 'node:child_process';
 import { Database } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import test, { after, before } from 'node:test';
+import { generateSecretKey } from '../src/platform/crypto.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const unitDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-cost-unit-'));
@@ -526,6 +527,8 @@ test.after(() => {
 const TOKEN = 't3-cost-gateway-token';
 const KEY = 't3-cost-upstream-key';
 const serverDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-cost-http-'));
+// 3.0 空库不生成 secret.key；AI 资源写 API Key 需要配对 key（见 schema-3.0 §9）。
+generateSecretKey(path.join(serverDataDir, 'secret.key'));
 let mockPort = 0;
 let child = null;
 let base = '';
@@ -649,7 +652,7 @@ async function waitForServer() {
   while (Date.now() < deadline) {
     if (child.exitCode !== null) throw new Error(`临时服务提前退出：\n${serverLog}`);
     try {
-      const response = await fetch(`${base}/api/auth/me`);
+      const response = await fetch(`${base}/api/v1/auth/me`);
       if (response.ok) return;
     } catch {
       /* not ready */
@@ -696,9 +699,9 @@ function gateway(slug, pathname, { method = 'POST', body, headers = {} } = {}) {
 async function readNewRow() {
   const deadline = Date.now() + 3000;
   while (Date.now() < deadline) {
-    const result = await api('/api/logs/access?range=30d&pageSize=100');
+    const result = await api('/api/v1/logs/access?range=30d&pageSize=100');
     if (!result.json) throw new Error(`读取访问日志失败：${result.text}`);
-    const item = result.json.items.find((row) => row.id > lastRowId);
+    const item = result.json.data.find((row) => row.id > lastRowId);
     if (item) {
       lastRowId = item.id;
       return item;
@@ -712,7 +715,7 @@ async function createGatewayResource(
   key,
   { modelType = 'chat', endpoints, pricing, protocol = 'openai' },
 ) {
-  const created = await api('/api/resources', {
+  const created = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name: `t3 ${key}`,
@@ -744,7 +747,7 @@ async function createGatewayResource(
     },
   });
   assert.equal(created.response.status, 201, created.text);
-  const aggregate = await api('/api/aggregates', {
+  const aggregate = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: `t3 ${key} 聚合`,
@@ -752,13 +755,13 @@ async function createGatewayResource(
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: { modelIds: [created.json.resource.id], strategy: 'first', failover: false },
+      config: { modelIds: [created.json.data.resource.id], strategy: 'first', failover: false },
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
   resources[key] = {
-    resource: created.json.resource,
-    aggregate: aggregate.json.aggregate,
+    resource: created.json.data.resource,
+    aggregate: aggregate.json.data.aggregate,
     slug: `t3-cost-agg-${key}`,
   };
   return resources[key];
@@ -814,29 +817,35 @@ async function createGatewayResources() {
   await createGatewayResource('usage', {
     endpoints: [{ type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
     pricing: {
-      enabled: true,
+      configured: true,
       mode: 'usage',
-      inputPrice: '3',
-      outputPrice: '15',
-      cacheWritePrice: '3.75',
-      cacheReadPrice: '0.3',
-      requestPrice: '0.001',
-      multiplier: '1.5',
+      input: 3,
+      output: 15,
+      cacheWrite: 3.75,
+      cacheRead: 0.3,
+      request: 0.001,
+      multiplier: 1.5,
     },
   });
   await createGatewayResource('perreq', {
     protocol: 'anthropic',
     endpoints: [{ type: 'anthropic', path: '/v1/messages', method: 'POST' }],
-    pricing: { enabled: true, mode: 'per_request', requestPrice: '0.0625', multiplier: '2' },
+    pricing: { configured: true, mode: 'per_request', request: 0.0625, multiplier: 2 },
   });
   await createGatewayResource('unit', {
     modelType: 'embedding',
     endpoints: [{ type: 'embeddings', path: '/v1/embeddings', method: 'POST' }],
-    pricing: { enabled: true, mode: 'per_unit', unit: 'tokens', unitSize: 1_000_000, unitPrice: 2 },
+    pricing: {
+      configured: true,
+      mode: 'per_unit',
+      unit: 'tokens',
+      unitSize: 1_000_000,
+      unitPrice: 2,
+    },
   });
   await createGatewayResource('expr', {
     endpoints: [{ type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
-    pricing: { enabled: true, mode: 'expression', expression: 'tier("peak", p * 2 + c * 8)' },
+    pricing: { configured: true, mode: 'expression', expression: 'tier("peak", p * 2 + c * 8)' },
   });
   await createGatewayResource('unbilled', {
     endpoints: [{ type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
@@ -871,7 +880,7 @@ before(async () => {
     serverLog += chunk;
   });
   await waitForServer();
-  const setup = await api('/api/auth/setup', {
+  const setup = await api('/api/v1/auth/setup', {
     method: 'POST',
     body: { username: 't3cost', password: 't3-cost-password-123' },
   });
@@ -941,8 +950,8 @@ test('AC1-2 改价后的新请求按新价，旧定格行不变', async () => {
     Math.round(((800 * 999 + 500 * 999 + 200 * 0.3) / 1e6 + 0.001) * 1.5 * 1e6) / 1e6;
   for (const row of afterRows) assert.equal(row.detail.cost, expected);
   // 旧行 detail 一个字节不变。
-  const again = await api('/api/logs/access?range=30d&pageSize=100');
-  const oldRows = again.json.items.filter((row) => before.some((item) => item.id === row.id));
+  const again = await api('/api/v1/logs/access?range=30d&pageSize=100');
+  const oldRows = again.json.data.filter((row) => before.some((item) => item.id === row.id));
   for (const row of oldRows) {
     assert.deepEqual(
       { cost: row.detail.cost, cost_mode: row.detail.cost_mode },
@@ -951,9 +960,9 @@ test('AC1-2 改价后的新请求按新价，旧定格行不变', async () => {
   }
 
   // 统计 = 旧定格 + 新定格；不改价重算，也不返回旧记录字段。
-  const stats = await api('/api/stats/traffic?range=30d');
+  const stats = await api('/api/v1/stats/traffic?range=30d');
   assert.equal(stats.response.status, 200, stats.text);
-  const channel = stats.json.ai.channels.find(
+  const channel = stats.json.data.ai.channels.find(
     (item) => item.channelKey === `id:${resources.usage.resource.id}`,
   );
   assert.ok(channel, 'usage 渠道必须出现在统计中');
@@ -967,7 +976,7 @@ test('AC1-2 改价后的新请求按新价，旧定格行不变', async () => {
   assert.equal(channel.costEvaluatedRequests, 4);
   assert.equal(channel.costTotalRequests, 4);
   assert.equal('legacyCostRequests' in channel, false);
-  assert.equal('legacyCostRequests' in stats.json.ai, false);
+  assert.equal('legacyCostRequests' in stats.json.data.ai, false);
 
   // 恢复 P1，避免影响后续用例。
   updateUsageModelPricing(3, 15);
@@ -1142,9 +1151,9 @@ test('AC4-4 清理后统计为空；之后的新请求按定格计，audit_logs 
   assert.equal(auditAfter, auditBefore, 'audit_logs 必须保留');
 
   for (const range of ['24h', '7d', '30d']) {
-    const stats = await api(`/api/stats/traffic?range=${range}`);
+    const stats = await api(`/api/v1/stats/traffic?range=${range}`);
     assert.equal(stats.response.status, 200, stats.text);
-    const ai = stats.json.ai;
+    const ai = stats.json.data.ai;
     assert.deepEqual(ai.channels, [], `${range}: 清理后渠道为空`);
     assert.equal(ai.estimatedCost, null);
     assert.equal(ai.costStatus, 'unconfigured');
@@ -1165,8 +1174,8 @@ test('AC4-4 清理后统计为空；之后的新请求按定格计，audit_logs 
 
   const rows = await sendUsageChatBatch(2);
   const sum = rows.reduce((total, row) => total + row.detail.cost, 0);
-  const stats = await api('/api/stats/traffic?range=30d');
-  const channel = stats.json.ai.channels.find(
+  const stats = await api('/api/v1/stats/traffic?range=30d');
+  const channel = stats.json.data.ai.channels.find(
     (item) => item.channelKey === `id:${resources.usage.resource.id}`,
   );
   assert.ok(channel, '清理后的新请求必须出现在统计中');

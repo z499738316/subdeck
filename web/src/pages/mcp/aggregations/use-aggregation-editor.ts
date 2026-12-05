@@ -1,11 +1,12 @@
 import * as React from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import type { JsonObject, McpAggregation } from '@/lib/api-types';
+import type { JsonObject } from '@/lib/types';
+import type { McpAggregation } from '@/components/mcp/types';
 import { errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
-import { extractMcpFieldErrors } from '@/components/mcp/endpoint';
+import { mcpFieldErrors } from '@/components/mcp/endpoint';
 import {
   aggregationFormSignature,
   buildAggregationPayload,
@@ -24,7 +25,7 @@ const FIELD_ALIASES: Record<string, string> = {
 };
 
 function mapFieldErrors(error: unknown): Record<string, string> {
-  const raw = extractMcpFieldErrors(error);
+  const raw = mcpFieldErrors(error);
   const out: Record<string, string> = {};
   for (const [field, message] of Object.entries(raw)) {
     const top = field.split(/[.[]/)[0];
@@ -85,16 +86,16 @@ function useAggregationSave({
         ? api.updateMcpAggregation(aggregation.id, payload)
         : api.createMcpAggregation(payload),
     onSuccess: (data) => {
-      toast.success(aggregation ? '聚合已更新' : '聚合已创建', data.aggregation?.name);
+      toast.success(aggregation ? '聚合已更新' : '聚合已创建', data.data.aggregation?.name);
       void queryClient.invalidateQueries({ queryKey: queryKeys.mcpAggregations });
-      if (data.aggregation?.id) {
+      if (data.data.aggregation?.id) {
         void queryClient.invalidateQueries({
-          queryKey: queryKeys.mcpAggregation(data.aggregation.id),
+          queryKey: queryKeys.mcpAggregation(data.data.aggregation.id),
         });
       }
       onActionError(null);
       onOpenChange(false);
-      onSaved?.(data.aggregation ?? null, !aggregation);
+      onSaved?.(data.data.aggregation ?? null, !aggregation);
     },
     onError: (error) => {
       const fields = mapFieldErrors(error);

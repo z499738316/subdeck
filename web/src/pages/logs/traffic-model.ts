@@ -1,4 +1,5 @@
-import type { JsonObject, TrafficStats } from '@/lib/api-types';
+import type { TrafficResponse } from '@/lib/contracts/generated';
+import type { JsonObject } from '@/lib/types';
 import { num, optNumber, record, records, text } from './logs-util';
 
 export interface TrafficTotals {
@@ -281,8 +282,8 @@ function parseTrafficTarget(item: JsonObject): TrafficTarget {
   };
 }
 
-export function parseTraffic(raw: TrafficStats): TrafficData {
-  const value = raw as JsonObject;
+export function parseTraffic(raw: TrafficResponse): TrafficData {
+  const value = record(raw.data);
   const totals = record(value.totals);
   return {
     range: text(value.range),

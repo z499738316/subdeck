@@ -29,22 +29,10 @@ function insertLegacyResource({
     .prepare(
       `INSERT INTO resources
         (slug, name, kind, rule_type, behavior, format, interval, description, content,
-         access_token, enabled, revision, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 86400, '', ?, ?, ?, 1, ?, ?)`,
+         enabled, revision, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 86400, '', ?, ?, 1, ?, ?)`,
     )
-    .run(
-      slug,
-      name,
-      kind,
-      ruleType,
-      behavior,
-      format,
-      content,
-      LEGACY_TOKEN,
-      enabled,
-      stamp,
-      stamp,
-    );
+    .run(slug, name, kind, ruleType, behavior, format, content, enabled, stamp, stamp);
   return Number(result.lastInsertRowid);
 }
 

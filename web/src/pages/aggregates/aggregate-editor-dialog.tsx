@@ -1,11 +1,7 @@
 import { type RefObject } from 'react';
-import type {
-  Aggregate,
-  AggregateKind,
-  JsonObject,
-  Resource,
-  SubStoreOverview,
-} from '@/lib/api-types';
+import type { Aggregate, AggregateKind, Resource } from '@/pages/aggregates/aggregate-types';
+import type { SubscriptionEngineEnvelope } from '@/lib/api/aggregates';
+import type { SubscriptionSummary } from './subscription-model';
 import type { AggregateResourcesState } from './aggregate-model';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { useAggregateEditorActions, useAggregateEditorState } from './aggregate-editor-hooks';
@@ -20,8 +16,8 @@ export interface AggregateEditorDialogProps {
   defaultKind?: AggregateKind;
   resources: Resource[];
   resourcesState?: AggregateResourcesState;
-  subscriptions: JsonObject[];
-  overview?: SubStoreOverview;
+  subscriptions: SubscriptionSummary[];
+  overview?: SubscriptionEngineEnvelope;
   onSaved?: (aggregate: Aggregate, warnings: string[]) => void;
   /** 选中「MCP 聚合」后就地打开 MCP 编辑器（不跳路由）。 */
   onSwitchToMcp?: () => void;
@@ -56,7 +52,7 @@ function EditorConfirmLayer({
       }}
       onForceSave={() => {
         state.setConflictOpen(false);
-        actions.save(true);
+        actions.retryConflict();
       }}
       onDelete={actions.remove}
     />
@@ -69,8 +65,8 @@ type EditorSectionOptions = {
   existing?: Aggregate | null;
   resources: Resource[];
   resourcesState?: AggregateResourcesState;
-  subscriptions: JsonObject[];
-  overview?: SubStoreOverview;
+  subscriptions: SubscriptionSummary[];
+  overview?: SubscriptionEngineEnvelope;
   onOpenChange: (open: boolean) => void;
 };
 
@@ -140,8 +136,8 @@ function dialogSectionBundle(args: {
   existing?: Aggregate | null;
   resources: Resource[];
   resourcesState?: AggregateResourcesState;
-  subscriptions: JsonObject[];
-  overview?: SubStoreOverview;
+  subscriptions: SubscriptionSummary[];
+  overview?: SubscriptionEngineEnvelope;
   onOpenChange: (open: boolean) => void;
 }) {
   const { state, actions, existing, onOpenChange } = args;

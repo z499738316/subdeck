@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { MonitorItem } from '@/lib/api-types';
+import type { MonitorItem } from '../monitor-types';
 import { MonitorRow } from './monitor-row';
 
 const NOW = new Date(2026, 11, 3, 12, 0, 0).getTime();

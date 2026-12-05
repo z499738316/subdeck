@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import {
   computeContentStats,
   countLines,
@@ -20,7 +20,7 @@ import {
   validateOpmlDoc,
 } from './opml-content';
 
-function detail(partial: Partial<ResourceDetail> = {}): ResourceDetail {
+function detail(partial: Partial<ResourceView> = {}): ResourceView {
   return {
     id: 1,
     slug: 'demo',
@@ -44,6 +44,7 @@ function detail(partial: Partial<ResourceDetail> = {}): ResourceDetail {
     createdAt: '',
     updatedAt: '',
     stats: {},
+    content: '',
     ...partial,
   };
 }

@@ -11,7 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { formatNumber } from '@/lib/format';
 import { useBookSourceStart } from './use-book-source-start';
 import type { BookSourceScope } from './use-book-source-panel';
@@ -49,7 +49,7 @@ export function BookSourceStartDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  resource: ResourceDetail;
+  resource: ResourceView;
   onStart: (scope: BookSourceScope) => Promise<boolean>;
 }) {
   const form = useBookSourceStart(open, resource, onStart, () => onOpenChange(false));

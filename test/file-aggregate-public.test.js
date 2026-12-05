@@ -44,16 +44,16 @@ function expectPublicOk(response, contentTypePart, label) {
 }
 
 async function createResource(body) {
-  const result = await instance.request('/api/resources', { method: 'POST', body });
+  const result = await instance.request('/api/v1/resources', { method: 'POST', body });
   assert.equal(result.status, 201, result.text);
-  createdResourceIds.push(result.body.resource.id);
-  return result.body.resource;
+  createdResourceIds.push(result.body.data.resource.id);
+  return result.body.data.resource;
 }
 
 async function createAggregate(body) {
-  const result = await instance.request('/api/aggregates', { method: 'POST', body });
+  const result = await instance.request('/api/v1/aggregates', { method: 'POST', body });
   assert.equal(result.status, 201, result.text);
-  return result.body.aggregate;
+  return result.body.data.aggregate;
 }
 
 function insertRawResource({ slug, name, kind, content, enabled = 1 }) {
@@ -62,8 +62,8 @@ function insertRawResource({ slug, name, kind, content, enabled = 1 }) {
     .prepare(
       `INSERT INTO resources
         (slug, name, kind, behavior, format, interval, description, content,
-         access_token, enabled, revision, created_at, updated_at)
-       VALUES (?, ?, ?, 'classical', 'text', 86400, '', ?, NULL, ?, 1, ?, ?)`,
+         enabled, revision, created_at, updated_at)
+       VALUES (?, ?, ?, 'classical', 'text', 86400, '', ?, ?, 1, ?, ?)`,
     )
     .run(slug, name, kind, content, enabled, now, now);
   return Number(result.lastInsertRowid);
@@ -352,8 +352,12 @@ test('停用/缺失成员跳过并 partial；全部不可用 502', async () => {
     kind: 'file',
     config: { format: 'raw', resourceIds: [enabled.id] },
   });
-  const deleted = await instance.request(`/api/resources/${enabled.id}`, { method: 'DELETE' });
-  assert.equal(deleted.status, 200, deleted.text);
+  const detail = await instance.request(`/api/v1/resources/${enabled.id}`);
+  const deleted = await instance.request(`/api/v1/resources/${enabled.id}`, {
+    method: 'DELETE',
+    headers: { 'if-match': detail.headers.etag },
+  });
+  assert.equal(deleted.status, 204, deleted.text);
   const failed = await publicRequest(missing.publicPath);
   assert.equal(failed.status, 502, failed.text);
   assert.equal(failed.headers['cache-control'], 'no-store');
@@ -467,9 +471,11 @@ test('访问密钥：query / X-Access-Token / X-Token；错误缺失 404，停�
   assert.equal(viaXToken.status, 200);
 
   // 停用聚合 → 404，即使 token 正确。
-  const disabled = await instance.request(`/api/aggregates/${aggregate.id}/enabled`, {
-    method: 'PATCH',
-    body: { enabled: false, revision: aggregate.revision },
+  const detail = await instance.request(`/api/v1/aggregates/${aggregate.id}`);
+  const disabled = await instance.request(`/api/v1/aggregates/${aggregate.id}/enabled`, {
+    method: 'PUT',
+    headers: { 'if-match': detail.headers.etag },
+    body: { enabled: false },
   });
   assert.equal(disabled.status, 200, disabled.text);
   expectNotFound(await publicRequest(`${aggregate.publicPath}?token=${FILE_TOKEN}`), '停用聚合');
@@ -499,7 +505,7 @@ test('访问密钥新旧格式：旧 base64url 与自定义 sk- 值均可访问�
     '旧 base64url token',
   );
   expectNotFound(await publicRequest(`${legacy.publicPath}?token=wrong`), '旧 token 错误值');
-  assert.equal(legacy.accessToken, legacyToken, '旧值原样保存');
+  assert.equal(legacy.hasAccessToken, true, '旧值原样保存');
 
   const skCustom = 'sk-customValue_With-dash123';
   const custom = await createAggregate({
@@ -508,7 +514,7 @@ test('访问密钥新旧格式：旧 base64url 与自定义 sk- 值均可访问�
     config: { format: 'raw', resourceIds: [resource.id] },
     accessToken: skCustom,
   });
-  assert.equal(custom.accessToken, skCustom, '自定义 sk- 值不得被格式强校验拒绝');
+  assert.equal(custom.hasAccessToken, true, '自定义 sk- 值不得被格式强校验拒绝');
   expectPublicOk(
     await publicRequest(`${custom.publicPath}?token=${encodeURIComponent(skCustom)}`),
     'text/plain',

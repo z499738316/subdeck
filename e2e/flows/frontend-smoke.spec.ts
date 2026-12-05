@@ -1,7 +1,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test, type APIRequestContext, type APIResponse } from '@playwright/test';
+import {
+  e2eApiContext,
+  expect,
+  test,
+  type APIRequestContext,
+  type APIResponse,
+} from '../helpers/playwright';
 import { ADMIN_PASSWORD, E2E_SCREENSHOT_DIR } from '../helpers/e2e-helpers';
 
 const screenshotDir = E2E_SCREENSHOT_DIR;
@@ -27,18 +33,18 @@ async function waitForLogin(page: import('@playwright/test').Page) {
 
 async function expectCreated(response: APIResponse) {
   expect(response.status()).toBe(201);
-  return (await response.json()).resource;
+  return (await response.json()).data.resource;
 }
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
-  const login = await api.post('/deck/api/auth/login', {
+  api = await e2eApiContext(playwright, baseURL);
+  const login = await api.post('/deck/api/v1/auth/login', {
     data: { username: 'admin', password: ADMIN_PASSWORD },
   });
   expect(login.ok()).toBeTruthy();
   const stamp = Date.now();
   const token = crypto.randomBytes(16).toString('hex');
-  const response = await api.post('/deck/api/resources', {
+  const response = await api.post('/deck/api/v1/resources', {
     data: {
       name: `R1-E2E-${stamp}`,
       slug: `r1-e2e-${stamp.toString(36)}`,
@@ -52,7 +58,7 @@ test.beforeAll(async ({ playwright, baseURL }) => {
   });
   const created = await expectCreated(response);
   // 资源不再直发：公开出口由聚合承载。
-  const aggregateResponse = await api.post('/deck/api/aggregates', {
+  const aggregateResponse = await api.post('/deck/api/v1/aggregates', {
     data: {
       name: `R1-E2E-聚合-${stamp}`,
       kind: 'rules',
@@ -63,7 +69,7 @@ test.beforeAll(async ({ playwright, baseURL }) => {
     },
   });
   expect(aggregateResponse.status(), await aggregateResponse.text()).toBe(201);
-  const aggregate = (await aggregateResponse.json()).aggregate as {
+  const aggregate = (await aggregateResponse.json()).data.aggregate as {
     id: number;
     slug: string;
   };
@@ -80,10 +86,22 @@ test.beforeAll(async ({ playwright, baseURL }) => {
 
 test.afterAll(async () => {
   if (resource && api) {
-    const deletedAggregate = await api.delete(`/deck/api/aggregates/${resource.aggregateId}`);
-    expect([200, 204, 404]).toContain(deletedAggregate.status());
-    const deleted = await api.delete(`/deck/api/resources/${resource.id}`);
-    expect([200, 204, 404]).toContain(deleted.status());
+    for (const url of [
+      `/deck/api/v1/aggregates/${resource.aggregateId}`,
+      `/deck/api/v1/resources/${resource.id}`,
+    ]) {
+      const detail = await api.get(url);
+      if (detail.status() === 404) continue;
+      const revision = Number(
+        ((await detail.json()) as { data?: { revision?: number } }).data?.revision,
+      );
+      const deleted = await api.delete(url, {
+        headers: {
+          'If-Match': `"rev-${Number.isFinite(revision) && revision > 0 ? revision : 1}"`,
+        },
+      });
+      expect([200, 204, 404]).toContain(deleted.status());
+    }
   }
   await api?.dispose();
 });
@@ -108,7 +126,7 @@ test('登录、返回地址、资源列表与聚合公开链接（真实后端�
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.screenshot({ path: path.join(screenshotDir, 'rules-1440.png'), fullPage: true });
 
-  const anon = await playwright.request.newContext({ baseURL });
+  const anon = await e2eApiContext(playwright, baseURL);
   try {
     const directPath = `/rules/proxy/${resource.slug}.list`;
     const direct = await anon.get(directPath, { maxRedirects: 0 });

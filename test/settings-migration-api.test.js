@@ -29,9 +29,10 @@ function freePort() {
 async function waitForServer(timeoutMs = 30_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
+    if (child.exitCode !== null)
+      throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
     try {
-      const response = await fetch(`${base}/api/auth/me`);
+      const response = await fetch(`${base}/api/v1/auth/me`);
       if (response.ok) return;
     } catch {
       /* 服务尚未就绪 */
@@ -83,13 +84,16 @@ test.before(async () => {
     serverLog += chunk;
   });
   await waitForServer();
-  const setup = await api('/api/auth/setup', {
+  const setup = await api('/api/v1/auth/setup', {
     method: 'POST',
     auth: false,
     body: { username: 'settingstest', password: 'settings-password-123' },
   });
   assert.equal(setup.response.status, 201, setup.text);
-  cookie = setup.response.headers.getSetCookie().map((item) => item.split(';')[0]).join('; ');
+  cookie = setup.response.headers
+    .getSetCookie()
+    .map((item) => item.split(';')[0])
+    .join('; ');
 });
 
 test.after(async () => {
@@ -100,21 +104,22 @@ test.after(async () => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-test('迁移后的四组设置在原 /api/settings 接口可读写，非法值沿用既有忽略规则', async () => {
-  const initial = await api('/api/settings');
+test('迁移后的四组设置在新 /api/v1/settings 接口可读写，非法值整单 422', async () => {
+  const initial = await api('/api/v1/settings');
   assert.equal(initial.response.status, 200, initial.text);
   assert.equal(initial.response.headers.get('cache-control'), 'no-store');
-  assertSettingsDefaults(initial.data.settings);
+  assert.ok(initial.data.data.publicBase, 'settings 响应必须带 publicBase');
+  assertSettingsDefaults(initial.data.data.settings);
   // 订阅体检的读取端沿用 1.25.0 的 autoEnabled/intervalHours/flowThreshold/expireDays；
-  // 写入端仍使用 checkAutoEnabled/checkIntervalHours/checkFlowThreshold/checkExpireDays。
+  // 写入端使用同一组规范字段名（旧短名 checkAutoEnabled 等已删除）。
 
-  const updated = await api('/api/settings', {
+  const updated = await api('/api/v1/settings', {
     method: 'PUT',
     body: {
-      checkAutoEnabled: false,
-      checkIntervalHours: 12,
-      checkFlowThreshold: 92,
-      checkExpireDays: 3,
+      autoEnabled: false,
+      intervalHours: 12,
+      flowThreshold: 92,
+      expireDays: 3,
       bookSourceCheckAutoEnabled: true,
       bookSourceCheckIntervalHours: 168,
       logRetentionDays: '45',
@@ -123,30 +128,34 @@ test('迁移后的四组设置在原 /api/settings 接口可读写，非法值�
   assert.equal(updated.response.status, 200, updated.text);
   assertSettingsUpdated(updated);
 
-  const reread = await api('/api/settings');
+  const reread = await api('/api/v1/settings');
   assertSettingsReread(reread);
 
-  // 旧接口的宽松校验不变：越界值不写入，也不会清空已保存值。
-  const ignored = await api('/api/settings', {
+  // 新契约严格校验：越界值整单 422，已保存值不变。
+  const ignored = await api('/api/v1/settings', {
     method: 'PUT',
     body: {
-      checkIntervalHours: 7,
-      checkFlowThreshold: 96,
-      checkExpireDays: 0,
+      intervalHours: 7,
+      flowThreshold: 96,
+      expireDays: 0,
       bookSourceCheckIntervalHours: 48,
       logRetentionDays: '3',
     },
   });
-  assert.equal(ignored.response.status, 200, ignored.text);
-  assertSettingsIgnored(ignored);
+  assert.equal(ignored.response.status, 422, ignored.text);
+  assert.equal(ignored.data.error.code, 'validation_failed');
+  assert.ok(Array.isArray(ignored.data.error.fieldErrors));
+  const afterIgnored = await api('/api/v1/settings');
+  assertSettingsIgnored(afterIgnored);
 
-  const cleared = await api('/api/settings', {
+  const cleared = await api('/api/v1/settings', {
     method: 'PUT',
     body: { logRetentionDays: '' },
   });
-  assert.equal(cleared.data.settings.logRetentionDays, '');
+  assert.equal(cleared.response.status, 200, cleared.text);
+  assert.equal(cleared.data.data.settings.logRetentionDays, '');
 
-  const unauth = await api('/api/settings', { auth: false });
+  const unauth = await api('/api/v1/settings', { auth: false });
   assert.equal(unauth.response.status, 401);
 });
 
@@ -161,26 +170,26 @@ function assertSettingsDefaults(defaults) {
 }
 
 function assertSettingsUpdated(updated) {
-  assert.equal(updated.data.settings.autoEnabled, false);
-  assert.equal(updated.data.settings.intervalHours, 12);
-  assert.equal(updated.data.settings.flowThreshold, 92);
-  assert.equal(updated.data.settings.expireDays, 3);
-  assert.equal(updated.data.settings.bookSourceCheckAutoEnabled, true);
-  assert.equal(updated.data.settings.bookSourceCheckIntervalHours, 168);
-  assert.equal(updated.data.settings.logRetentionDays, '45');
+  assert.equal(updated.data.data.settings.autoEnabled, false);
+  assert.equal(updated.data.data.settings.intervalHours, 12);
+  assert.equal(updated.data.data.settings.flowThreshold, 92);
+  assert.equal(updated.data.data.settings.expireDays, 3);
+  assert.equal(updated.data.data.settings.bookSourceCheckAutoEnabled, true);
+  assert.equal(updated.data.data.settings.bookSourceCheckIntervalHours, 168);
+  assert.equal(updated.data.data.settings.logRetentionDays, '45');
 }
 
 function assertSettingsReread(reread) {
-  assert.equal(reread.data.settings.autoEnabled, false);
-  assert.equal(reread.data.settings.intervalHours, 12);
-  assert.equal(reread.data.settings.flowThreshold, 92);
-  assert.equal(reread.data.settings.logRetentionDays, '45');
+  assert.equal(reread.data.data.settings.autoEnabled, false);
+  assert.equal(reread.data.data.settings.intervalHours, 12);
+  assert.equal(reread.data.data.settings.flowThreshold, 92);
+  assert.equal(reread.data.data.settings.logRetentionDays, '45');
 }
 
 function assertSettingsIgnored(ignored) {
-  assert.equal(ignored.data.settings.intervalHours, 12);
-  assert.equal(ignored.data.settings.flowThreshold, 92);
-  assert.equal(ignored.data.settings.expireDays, 3);
-  assert.equal(ignored.data.settings.bookSourceCheckIntervalHours, 168);
-  assert.equal(ignored.data.settings.logRetentionDays, '45');
+  assert.equal(ignored.data.data.settings.intervalHours, 12);
+  assert.equal(ignored.data.data.settings.flowThreshold, 92);
+  assert.equal(ignored.data.data.settings.expireDays, 3);
+  assert.equal(ignored.data.data.settings.bookSourceCheckIntervalHours, 168);
+  assert.equal(ignored.data.data.settings.logRetentionDays, '45');
 }

@@ -9,8 +9,11 @@
 import { resolveClientIp } from '../../infra/client-ip.js';
 import { moduleLogger } from '../../infra/logger.js';
 import { sanitizeAccessPath as sanitizeAccessPathShared } from '../../shared/access-path.js';
+import { readAccessContext } from '../../shared/access-context.js';
 
 const LOG_MODULE = 'access-log';
+// 路由处理器可补充公开订阅的 kind/target/slug/variant；只影响日志字段，不影响响应。
+
 const MAX_PATH_LENGTH = 500;
 const MAX_USER_AGENT_LENGTH = 300;
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g; // eslint-disable-line no-control-regex -- 有意剥离 C0/DEL，防日志伪造
@@ -77,6 +80,7 @@ function buildRecord(state, reply) {
     userAgent: state.userAgent,
     requestId: state.requestId,
     firstByteMs,
+    context: readAccessContext(raw),
   };
 }
 

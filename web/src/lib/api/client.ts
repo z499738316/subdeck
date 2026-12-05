@@ -1,69 +1,155 @@
 import { ApiError } from '../errors';
-import { secretVault } from '../secret-vault';
-import type { JsonObject } from '../api-types';
+import { API_OPERATIONS, type ApiOperationId } from '../contracts/generated';
 
-const API_BASE = '/deck/api';
+type PathValue = string | number;
+type QueryScalar = string | number | boolean;
+export type QueryValue = QueryScalar | null | undefined | QueryScalar[];
 
-export type RequestOptions = {
+export interface RequestOptions {
   method?: string;
+  headers?: Record<string, string>;
+  params?: Record<string, PathValue>;
+  query?: Record<string, QueryValue>;
   body?: unknown;
   signal?: AbortSignal;
-  headers?: Record<string, string>;
+  /** If-Match：直接给 ETag，或指向一次 GET（客户端保存了响应 ETag）。 */
+  ifMatch?: string | { op: ApiOperationId; params?: Record<string, PathValue> };
+  /** 覆盖默认超时（毫秒）。JSON 默认 30s，文件默认 120s。 */
+  timeoutMs?: number;
+  /** auth 三端点不触发全局 401 跳转。 */
   skipAuthHandler?: boolean;
-  raw?: boolean;
-};
+}
+
+export interface FileResult {
+  blob: Blob;
+  filename: string;
+}
+
+const DEFAULT_TIMEOUT_MS = 30_000;
+const FILE_TIMEOUT_MS = 120_000;
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/; // eslint-disable-line no-control-regex -- 拒绝控制字符
 
 let unauthorizedHandler: (() => void) | null = null;
+const responseEtags = new Map<string, string>();
 
 export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
 }
 
-export function withQuery(path: string, params: JsonObject = {}): string {
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) {
-    if (value === undefined || value === null || value === '') continue;
-    search.set(key, String(value));
+/** 管理 API 基址：`BASE_URL` 去尾斜杠 + 版本前缀；默认 /deck 前缀下。不嗅探 pathname。 */
+export function apiBase(): string {
+  return `${import.meta.env.BASE_URL.replace(/\/+$/, '')}/api/v1`;
+}
+
+function encodePathValue(value: PathValue): string {
+  const text = String(value);
+  if (!text || text === '.' || text === '..' || CONTROL_CHARS.test(text) || /[/\\]/.test(text)) {
+    throw new ApiError({ message: '请求路径参数无效', status: 0, code: 'invalid_path_param' });
   }
-  const query = search.toString();
-  return query ? `${path}?${query}` : path;
+  return encodeURIComponent(text);
+}
+
+/** 契约内路径（含版本前缀）；路径参数只允许单段且自动编码。 */
+export function apiPath(op: ApiOperationId, params: Record<string, PathValue> = {}): string {
+  const template = API_OPERATIONS[op].path;
+  return template.replace(/\{([A-Za-z0-9_]+)\}/g, (_, key: string) => {
+    if (!(key in params)) {
+      throw new ApiError({ message: `缺少路径参数 ${key}`, status: 0, code: 'invalid_path_param' });
+    }
+    return encodePathValue(params[key]);
+  });
+}
+
+function versionPrefix(): string {
+  const sample = API_OPERATIONS.authMe.path;
+  const scoped = sample.indexOf('/auth');
+  return scoped > 0 ? sample.slice(0, scoped) : sample;
+}
+
+function basePrefix(): string {
+  const base = apiBase();
+  return base.slice(0, Math.max(0, base.length - versionPrefix().length));
+}
+
+export function apiUrl(op: ApiOperationId, params: Record<string, PathValue> = {}): string {
+  return `${basePrefix()}${apiPath(op, params)}`;
+}
+
+function appendQuery(url: string, query: Record<string, QueryValue> = {}): string {
+  const search = new URLSearchParams();
+  const keys = Object.keys(query).sort();
+  for (const key of keys) {
+    const value = query[key];
+    if (value === undefined || value === null) continue;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (item === undefined || item === null) continue;
+        search.append(key, String(item));
+      }
+      continue;
+    }
+    // 严格序列化：布尔只发 true/false，数字原样，空串保留交给后端校验。
+    search.append(key, typeof value === 'boolean' ? (value ? 'true' : 'false') : String(value));
+  }
+  const text = search.toString();
+  return text ? `${url}?${text}` : url;
+}
+
+function resolveIfMatch(ifMatch: RequestOptions['ifMatch']): string | null {
+  if (!ifMatch) return null;
+  if (typeof ifMatch === 'string') return ifMatch;
+  return responseEtags.get(apiUrl(ifMatch.op, ifMatch.params)) ?? null;
+}
+
+function retryAfterSeconds(response: Response): number {
+  const raw = response.headers.get('retry-after');
+  if (!raw) return 0;
+  const seconds = Number(raw);
+  if (!Number.isFinite(seconds) || seconds <= 0) return 0;
+  return Math.trunc(seconds);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
-function encodeBody(options: RequestOptions): {
-  headers: Record<string, string>;
-  body: string | undefined;
-} {
-  const headers: Record<string, string> = { ...(options.headers || {}) };
-  if (options.body === undefined || options.body === null) return { headers, body: undefined };
-  headers['Content-Type'] = 'application/json';
-  return { headers, body: JSON.stringify(options.body) };
+function readErrorBody(data: unknown, status: number): ApiError {
+  const envelope = isRecord(data) && isRecord(data.error) ? data.error : null;
+  const message =
+    envelope && typeof envelope.message === 'string' && envelope.message
+      ? envelope.message
+      : status === 401
+        ? '登录已失效，请重新登录'
+        : `请求失败（${status}）`;
+  const code = envelope && typeof envelope.code === 'string' ? envelope.code : '';
+  // 3.0 契约只认 envelope.requestId；旧 request_id 别名不再接受。
+  const requestId = envelope && typeof envelope.requestId === 'string' ? envelope.requestId : '';
+  const rawFields = envelope && Array.isArray(envelope.fieldErrors) ? envelope.fieldErrors : [];
+  const fieldErrors = rawFields
+    .filter((item): item is Record<string, unknown> => isRecord(item))
+    .map((item) => ({
+      path: String(item.path ?? ''),
+      message: String(item.message ?? ''),
+    }))
+    .filter((item) => item.path || item.message);
+  return new ApiError({
+    message,
+    status,
+    code,
+    data,
+    fieldErrors,
+    requestId,
+    details: envelope?.details,
+  });
 }
 
-async function send(url: string, options: RequestOptions): Promise<Response> {
-  const { headers, body } = encodeBody(options);
-  try {
-    return await fetch(url, {
-      method: options.method || 'GET',
-      credentials: 'same-origin',
-      cache: 'no-store',
-      signal: options.signal,
-      headers,
-      body,
-    });
-  } catch (error) {
-    if (isRecord(error) && error.name === 'AbortError') throw error;
-    if (isRecord(error) && error.name === 'TimeoutError') {
-      throw new ApiError('请求超时，请稍后重试', 408, null);
-    }
-    throw new ApiError('网络连接失败，请检查服务是否正常运行', 0, null);
-  }
+function handleUnauthorized(status: number, options: RequestOptions): void {
+  if (status !== 401 || options.skipAuthHandler) return;
+  unauthorizedHandler?.();
 }
 
 async function readBody(response: Response): Promise<unknown> {
+  if (response.status === 204 || response.status === 205) return undefined;
   const contentType = response.headers.get('content-type') || '';
   if (!contentType.includes('application/json')) {
     return response.text().catch(() => '');
@@ -71,25 +157,110 @@ async function readBody(response: Response): Promise<unknown> {
   return response.json().catch(() => null);
 }
 
-function errorMessage(data: unknown, status: number): string {
-  if (isRecord(data) && isRecord(data.error) && typeof data.error.message === 'string') {
-    if (data.error.message) return data.error.message;
+interface SendResult {
+  response: Response;
+  controller: AbortController | null;
+  cleanup: () => void;
+}
+
+async function send(url: string, init: RequestInit, options: RequestOptions): Promise<SendResult> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let timedOut = false;
+  const onAbort = () => controller.abort();
+  if (options.signal) {
+    if (options.signal.aborted) controller.abort();
+    else options.signal.addEventListener('abort', onAbort, { once: true });
   }
-  if (typeof data === 'string' && data.trim() && data.length < 200) return data.trim();
-  return `请求失败（${status}）`;
+  if (timeoutMs > 0) {
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+  }
+  const cleanup = () => {
+    if (timer) clearTimeout(timer);
+    if (options.signal) options.signal.removeEventListener('abort', onAbort);
+  };
+  try {
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    return { response, controller, cleanup };
+  } catch (error) {
+    cleanup();
+    if (timedOut) {
+      throw new ApiError({ message: '请求超时，请稍后重试', status: 408, code: 'timeout' });
+    }
+    if (isRecord(error) && error.name === 'AbortError') {
+      throw new ApiError({ message: '请求已取消', status: 0, code: 'aborted' });
+    }
+    throw new ApiError({
+      message: '网络连接失败，请检查服务是否正常运行',
+      status: 0,
+      code: 'network_error',
+    });
+  }
 }
 
-function retryAfter(response: Response, data: unknown): number {
-  const header = Number(response.headers.get('retry-after') || 0);
+function etagStoreKey(url: string): string {
+  return url;
+}
+
+function buildInit(options: RequestOptions, body: string | undefined): RequestInit {
+  const headers: Record<string, string> = { ...(options.headers ?? {}) };
+  const method = options.method || 'GET';
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const ifMatch = resolveIfMatch(options.ifMatch);
+  if (ifMatch) headers['If-Match'] = ifMatch;
+  return {
+    method,
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers,
+    body,
+  };
+}
+
+/** JSON 管理请求：基址/查询序列化/错误/CSRF/超时/401/ETag 唯一出口。 */
+export async function request<T>(op: ApiOperationId, options: RequestOptions = {}): Promise<T> {
+  const url = appendQuery(apiUrl(op, options.params), options.query);
   const body =
-    isRecord(data) && typeof data.retryAfterSeconds === 'number' ? data.retryAfterSeconds : 0;
-  return header || body;
+    options.body === undefined || options.body === null ? undefined : JSON.stringify(options.body);
+  const { response, cleanup } = await send(url, buildInit(options, body), options);
+  cleanup();
+  const etag = response.headers.get('etag');
+  if (etag) responseEtags.set(etagStoreKey(url), etag);
+  if (!response.ok) {
+    const data = await readBody(response);
+    handleUnauthorized(response.status, options);
+    const error = readErrorBody(data, response.status);
+    if (response.status === 429) {
+      throw new ApiError({
+        message: error.message,
+        status: error.status,
+        code: error.code,
+        data: error.data,
+        fieldErrors: error.fieldErrors,
+        requestId: error.requestId,
+        details: error.details,
+        retryAfterSeconds: retryAfterSeconds(response),
+      });
+    }
+    throw error;
+  }
+  return (await readBody(response)) as T;
 }
 
-function handleUnauthorized(status: number, options: RequestOptions): void {
-  if (status !== 401 || options.skipAuthHandler) return;
-  secretVault.clear();
-  unauthorizedHandler?.();
+/** 文件名安全化：去掉路径分隔符、控制字符与 `..`，避免 `Content-Disposition` 注入穿越。 */
+export function safeFilename(value: string, fallback: string): string {
+  const name = value
+    .replace(/\\/g, '/')
+    .split('/')
+    .pop()
+    ?.replace(/[\u0000-\u001f\u007f"]/g, '') // eslint-disable-line no-control-regex -- 清洗控制字符
+    .trim();
+  if (!name || name === '.' || name === '..') return fallback;
+  return name;
 }
 
 export function filenameFromDisposition(value: string): string {
@@ -105,48 +276,36 @@ export function filenameFromDisposition(value: string): string {
   return plain ? plain[1].trim() : '';
 }
 
-/**
- * 下载附件（管理员会话）：返回 blob 与服务端安全文件名；错误与 request 同一口径。
- * 用于安装脚本/离线包等不能整包进 JSON 的响应。
- */
+/** 下载附件：JSON 错误体同样映射为 ApiError；401/429 与普通请求同口径。 */
 export async function requestFile(
-  path: string,
+  op: ApiOperationId,
   options: RequestOptions = {},
   fallbackName = 'download.bin',
-): Promise<{ blob: Blob; filename: string }> {
-  const url = path.startsWith('/api/') ? `${API_BASE}${path.slice(4)}` : path;
-  const response = await send(url, options);
+): Promise<FileResult> {
+  const url = appendQuery(apiUrl(op, options.params), options.query);
+  const { response, cleanup } = await send(url, buildInit(options, undefined), {
+    ...options,
+    timeoutMs: options.timeoutMs ?? FILE_TIMEOUT_MS,
+  });
+  cleanup();
   if (!response.ok) {
     const data = await readBody(response);
     handleUnauthorized(response.status, options);
-    throw new ApiError(
-      errorMessage(data, response.status),
-      response.status,
-      data,
-      retryAfter(response, data),
-    );
+    const error = readErrorBody(data, response.status);
+    throw new ApiError({
+      message: error.message,
+      status: error.status,
+      code: error.code,
+      data: error.data,
+      fieldErrors: error.fieldErrors,
+      requestId: error.requestId,
+      details: error.details,
+      retryAfterSeconds: response.status === 429 ? retryAfterSeconds(response) : 0,
+    });
   }
-  const filename =
-    filenameFromDisposition(response.headers.get('content-disposition') || '') || fallbackName;
+  const filename = safeFilename(
+    filenameFromDisposition(response.headers.get('content-disposition') || ''),
+    fallbackName,
+  );
   return { blob: await response.blob(), filename };
-}
-
-export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const url = path.startsWith('/api/') ? `${API_BASE}${path.slice(4)}` : path;
-  const response = await send(url, options);
-  if (options.raw) {
-    if (!response.ok) throw new ApiError(`请求失败（${response.status}）`, response.status, null);
-    return (await response.text()) as T;
-  }
-  const data = await readBody(response);
-  if (!response.ok) {
-    handleUnauthorized(response.status, options);
-    throw new ApiError(
-      errorMessage(data, response.status),
-      response.status,
-      data,
-      retryAfter(response, data),
-    );
-  }
-  return data as T;
 }

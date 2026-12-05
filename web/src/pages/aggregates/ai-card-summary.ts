@@ -1,4 +1,4 @@
-import type { Aggregate, Resource } from '@/lib/api-types';
+import type { Aggregate, Resource } from '@/pages/aggregates/aggregate-types';
 import type { AggregateResourcesState } from './aggregate-model';
 import {
   aiAggregateSummary,

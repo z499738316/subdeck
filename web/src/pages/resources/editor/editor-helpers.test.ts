@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import {
   diffLanguageForFormat,
   diffLineTexts,
@@ -16,7 +16,7 @@ import {
 import { runDurationMs, runProgress, runScopeLabel, runStatusLabel } from './tvbox/types';
 import { rateLimitLabel, statusTone, summaryStats } from './book-source/types';
 
-function detail(partial: Partial<ResourceDetail> = {}): ResourceDetail {
+function detail(partial: Partial<ResourceView> = {}): ResourceView {
   return {
     id: 1,
     slug: 'demo',
@@ -40,6 +40,7 @@ function detail(partial: Partial<ResourceDetail> = {}): ResourceDetail {
     createdAt: '',
     updatedAt: '',
     stats: {},
+    content: '',
     ...partial,
   };
 }

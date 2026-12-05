@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { Database } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { generateSecretKey } from '../src/platform/crypto.js';
 
 /*
  * AI-2-2 密钥标识进访问日志：真实 server.js + 本地 mock 上游的集成测试。
@@ -34,6 +35,8 @@ const KEY_PB_ABORT_PRIMARY = `${RUN}-key-pb-abort-primary-value`;
 const KEY_PB_ABORT_BACKUP = `${RUN}-key-pb-abort-backup-value`;
 const KEY_NAME = `${RUN}-key-name-value`;
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-t22-keylog-'));
+// 3.0 空库不生成 secret.key；AI 资源写 API Key 需要配对 key（见 schema-3.0 §9）。
+generateSecretKey(path.join(dataDir, 'secret.key'));
 const dbPath = path.join(dataDir, 'subdeck.db');
 
 const CHAT_ENDPOINTS = [
@@ -161,7 +164,7 @@ async function waitForServer(timeoutMs = 30_000) {
       throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
     }
     try {
-      const response = await fetch(`${base}/api/auth/me`);
+      const response = await fetch(`${base}/api/v1/auth/me`);
       if (response.ok) return;
     } catch {
       /* 服务尚未就绪 */
@@ -174,10 +177,10 @@ async function waitForServer(timeoutMs = 30_000) {
 async function findAccessRow(requestId, attempts = 80) {
   for (let index = 0; index < attempts; index += 1) {
     const listed = await api(
-      `/api/logs/access?kind=ai&range=24h&pageSize=100&q=${encodeURIComponent(RUN)}`,
+      `/api/v1/logs/access?kind=ai&range=24h&pageSize=100&q=${encodeURIComponent(RUN)}`,
     );
     assert.equal(listed.response.status, 200, listed.text);
-    const row = (listed.json?.items || []).find((entry) => entry.detail?.request_id === requestId);
+    const row = (listed.json?.data || []).find((entry) => entry.detail?.request_id === requestId);
     if (row) return row;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -317,7 +320,7 @@ async function createResource(spec) {
     endpoints = CHAT_ENDPOINTS,
   } = spec;
   const rows = models || [{ model, mappings: [model, 'client-model'], type: 'chat', endpoints }];
-  const created = await api('/api/resources', {
+  const created = await api('/api/v1/resources', {
     method: 'POST',
     body: {
       name,
@@ -338,40 +341,40 @@ async function createResource(spec) {
     },
   });
   assert.equal(created.response.status, 201, created.text);
-  return created.json.resource;
+  return created.json.data.resource;
 }
 
 async function addKey(resourceId, name, key) {
-  const created = await api(`/api/resources/${resourceId}/ai-upstream-keys`, {
+  const created = await api(`/api/v1/resources/${resourceId}/ai-upstream-keys`, {
     method: 'POST',
     body: { name, key },
   });
   assert.equal(created.response.status, 201, created.text);
-  return created.json.key;
+  return created.json.data.key;
 }
 
 async function listKeys(resourceId) {
-  const listed = await api(`/api/resources/${resourceId}/ai-upstream-keys`);
+  const listed = await api(`/api/v1/resources/${resourceId}/ai-upstream-keys`);
   assert.equal(listed.response.status, 200, listed.text);
-  return listed.json.items;
+  return listed.json.data.items;
 }
 
 async function renameKey(resourceId, keyId, name) {
-  const updated = await api(`/api/resources/${resourceId}/ai-upstream-keys/${keyId}`, {
+  const updated = await api(`/api/v1/resources/${resourceId}/ai-upstream-keys/${keyId}`, {
     method: 'PUT',
     body: { name },
   });
   assert.equal(updated.response.status, 200, updated.text);
-  return updated.json.key;
+  return updated.json.data.key;
 }
 
 async function createAggregate(name, slug, config) {
-  const created = await api('/api/aggregates', {
+  const created = await api('/api/v1/aggregates', {
     method: 'POST',
     body: { name, slug, kind: 'ai', enabled: true, accessToken: TOKEN, config },
   });
   assert.equal(created.response.status, 201, created.text);
-  return created.json.aggregate;
+  return created.json.data.aggregate;
 }
 
 async function startTestServer() {
@@ -405,7 +408,7 @@ async function startTestServer() {
 }
 
 async function setupAdmin() {
-  const setup = await api('/api/auth/setup', {
+  const setup = await api('/api/v1/auth/setup', {
     method: 'POST',
     body: { username: 't22test', password: `${RUN}-admin-password` },
   });
@@ -1121,8 +1124,8 @@ test(
       ['authorization', `Bearer ${KEY_FAIL_A}`],
       ['upstream-url', `http://127.0.0.1:${mockPort}`],
     ];
-    const auditBefore = await api('/api/logs/audit?pageSize=100');
-    const auditCountBefore = Number(auditBefore.json?.total || 0);
+    const auditBefore = await api('/api/v1/logs/audit?pageSize=100');
+    const auditCountBefore = Number(auditBefore.json?.pagination?.total || 0);
     const okResult = await postMessages(aggChat);
     assert.equal(okResult.response.status, 200, okResult.text);
     failKeys.add(KEY_FAIL_B);
@@ -1133,10 +1136,14 @@ test(
       const failRow = await findAccessRow(failResult.requestId);
       assert.ok(okRow && failRow, '两条访问日志都应落库');
       const list = await api(
-        `/api/logs/access?kind=ai&range=24h&pageSize=100&q=${encodeURIComponent(RUN)}`,
+        `/api/v1/logs/access?kind=ai&range=24h&pageSize=100&q=${encodeURIComponent(RUN)}`,
       );
-      const audit = await api('/api/logs/audit?pageSize=100');
-      assert.equal(Number(audit.json?.total || 0), auditCountBefore, '网关请求不写操作日志');
+      const audit = await api('/api/v1/logs/audit?pageSize=100');
+      assert.equal(
+        Number(audit.json?.pagination?.total || 0),
+        auditCountBefore,
+        '网关请求不写操作日志',
+      );
       const dumps = {
         'access-detail': `${JSON.stringify(okRow.detail)}\n${JSON.stringify(failRow.detail)}`,
         'access-list': list.text,

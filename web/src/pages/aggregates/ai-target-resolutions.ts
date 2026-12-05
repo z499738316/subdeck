@@ -1,4 +1,4 @@
-import type { Resource } from '@/lib/api-types';
+import type { Resource } from '@/pages/aggregates/aggregate-types';
 import { resolveAiTargets, type AiTargetForm, type AiTargetResolution } from './ai-aggregate-model';
 
 export function pendingResolution(target: AiTargetForm): AiTargetResolution {

@@ -22,6 +22,11 @@ const dataDir = process.env.E2E_DATA_DIR
 if (createdDataDir) {
   process.once('exit', () => fs.rmSync(dataDir, { recursive: true, force: true }));
 }
+// 3.0 空库不自动生成 secret.key；主机/MCP/通知夹具需要加密写入，启动前补一把临时 key。
+// 只写本次临时 DATA_DIR，不触碰仓库 data/ 与生产目录。
+if (!fs.existsSync(path.join(dataDir, 'secret.key'))) {
+  fs.writeFileSync(path.join(dataDir, 'secret.key'), crypto.randomBytes(32));
+}
 const port = Number(process.env.E2E_PORT || 18787);
 const skipBuild = process.env.E2E_SKIP_BUILD === '1';
 const outputDir = process.env.E2E_OUTPUT_DIR
@@ -30,11 +35,15 @@ const outputDir = process.env.E2E_OUTPUT_DIR
 // 未显式覆盖时生成本次运行唯一的密码；注入 process.env 后再 fork worker，
 // 保证 runner / worker / webServer 使用同一密码。密码不写日志、不进报告。
 const password = process.env.E2E_ADMIN_PASSWORD || crypto.randomBytes(24).toString('base64url');
+// 限流隔离：e2e 的每个浏览器上下文/APIRequestContext 会带随机 XFF；服务端仅在
+// 收到匹配的 X-Subdeck-Proxy-Token 时采信。只对本次测试进程生效，不写日志。
+const proxySecret = process.env.E2E_PROXY_SECRET || crypto.randomBytes(16).toString('hex');
 const baseURL = `http://127.0.0.1:${port}`;
 
 process.env.E2E_DATA_DIR = dataDir;
 process.env.E2E_BASE_URL = baseURL;
 process.env.E2E_ADMIN_PASSWORD = password;
+process.env.E2E_PROXY_SECRET = proxySecret;
 
 export default defineConfig({
   testDir: import.meta.dirname,
@@ -67,7 +76,7 @@ export default defineConfig({
   webServer: {
     command: `${skipBuild ? '' : 'npm run build:web && '}node --no-warnings server.js`,
     cwd: root,
-    url: `${baseURL}/deck/api/auth/me`,
+    url: `${baseURL}/health`,
     reuseExistingServer: false,
     timeout: 120_000,
     env: {
@@ -76,9 +85,9 @@ export default defineConfig({
       PORT: String(port),
       HOST: '127.0.0.1',
       ADMIN_PASSWORD: password,
+      PROXY_SECRET: proxySecret,
       SUBSTORE_EMBEDDED: 'false',
       SUB_DECK_HOLIDAY_SCHEDULER: '0',
-      PROXY_SECRET: '',
       PROXY_SOCKET: '',
       TRUST_PROXY: '',
       // 默认禁用 VM 集成：历史对话框显示未启用态；真实 VM 用例显式覆盖。

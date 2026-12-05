@@ -2,7 +2,7 @@
  * 连接状态/主机/密钥/模型启用的只读派生（页头、连接区、摘要条共用）。
  * 1a：测试连接在模型卡片，连接状态只表示配置是否完整；不再持久化测试结果。
  */
-import type { ResourceAi } from '@/lib/api-types';
+import type { ResourceAi } from '@/lib/contracts/generated';
 import type { LampStatus } from '@/components/common/status-lamp';
 import { CLUSTER_KEY_STATUS_LABELS, clusterBaseHost, clusterKeyStatus } from '@/lib/ai-cluster';
 import type { ClusterEditor } from './use-cluster-editor';

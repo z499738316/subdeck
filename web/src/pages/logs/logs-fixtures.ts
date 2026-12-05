@@ -72,19 +72,16 @@ export function makeAccessPage(
     page?: number;
     pageSize?: number;
     totalPages?: number;
-    retentionDays?: number;
   } = {},
 ): Record<string, unknown> {
   const items = options.items ?? [makeAccessLog()];
   const total = options.total ?? items.length;
   const pageSize = options.pageSize ?? 50;
+  const page = options.page ?? 1;
+  const totalPages = options.totalPages ?? Math.max(1, Math.ceil(total / pageSize));
   return {
-    items,
-    total,
-    page: options.page ?? 1,
-    pageSize,
-    totalPages: options.totalPages ?? Math.max(1, Math.ceil(total / pageSize)),
-    retentionDays: options.retentionDays ?? 90,
+    data: items,
+    pagination: { page, pageSize, total, totalPages, hasMore: page < totalPages },
   };
 }
 
@@ -167,12 +164,11 @@ export function makeAuditPage(
   const items = options.items ?? [makeAuditLog()];
   const total = options.total ?? items.length;
   const pageSize = options.pageSize ?? 50;
+  const page = options.page ?? 1;
+  const totalPages = options.totalPages ?? Math.max(1, Math.ceil(total / pageSize));
   return {
-    items,
-    total,
-    page: options.page ?? 1,
-    pageSize,
-    totalPages: options.totalPages ?? Math.max(1, Math.ceil(total / pageSize)),
+    data: items,
+    pagination: { page, pageSize, total, totalPages, hasMore: page < totalPages },
   };
 }
 
@@ -196,25 +192,47 @@ export function makeDeliveries(count: number): Record<string, unknown>[] {
   return Array.from({ length: count }, (_, index) => makeDelivery(index + 1));
 }
 
+/** 通知投递分页响应：按 page/pageSize 从全量夹具切页。 */
+export function makeDeliveriesPage(
+  count: number,
+  page = 1,
+  pageSize = 20,
+): Record<string, unknown> {
+  const items = makeDeliveries(count);
+  const start = (page - 1) * pageSize;
+  const slice = items.slice(start, start + pageSize);
+  const totalPages = Math.max(1, Math.ceil(count / pageSize));
+  return {
+    data: slice,
+    pagination: {
+      page,
+      pageSize,
+      total: count,
+      totalPages,
+      hasMore: page < totalPages,
+    },
+    meta: { retentionDays: 30 },
+  };
+}
+
 export function makeSettingsResponse(days = '90'): Record<string, unknown> {
   return {
-    settings: { logRetentionDays: days },
-    baseUrl: 'https://subdeck.example.com',
-    urlSource: 'manual',
-    publicUrlAvailable: true,
-    warning: null,
-    configuredInvalid: false,
+    data: {
+      settings: { logRetentionDays: days },
+      publicBase: {
+        baseUrl: 'https://subdeck.example.com',
+        urlSource: 'configured',
+        publicUrlAvailable: true,
+        warning: null,
+        configuredInvalid: false,
+      },
+    },
   };
 }
 
 export function makeAiUsage(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    scope: 'aggregate',
-    period: 'day',
-    periodKey: '2026-11-11',
-    resetAt: '2026-11-12T00:00:00.000Z',
-    enforcement: true,
-    items: [
+    data: [
       {
         scopeId: 0,
         name: '全部渠道',
@@ -242,6 +260,14 @@ export function makeAiUsage(overrides: Record<string, unknown> = {}): Record<str
         lastAlertAt: '',
       },
     ],
+    pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1, hasMore: false },
+    meta: {
+      scope: 'aggregate',
+      period: 'day',
+      periodKey: '2026-11-11',
+      resetAt: '2026-11-12T00:00:00.000Z',
+      enforcement: true,
+    },
     ...overrides,
   };
 }
@@ -337,28 +363,30 @@ export function makeTrafficAi(overrides: Record<string, unknown> = {}): Record<s
 
 export function makeTraffic(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    range: '24h',
-    totals: { requests: 1200, bytes: 409600, errors: 12, targets: 2, aiRequests: 10 },
-    series: [
-      { bucket: '00:00', label: '00:00', requests: 400, bytes: 204800, errors: 2 },
-      { bucket: '01:00', label: '01:00', requests: 800, bytes: 204800, errors: 10 },
-    ],
-    kinds: [{ kind: 'subscription', requests: 1000, bytes: 307200, errors: 10 }],
-    targets: [
-      {
-        kind: 'subscription',
-        targetType: 'resource',
-        targetId: 1,
-        targetName: '主订阅',
-        slug: 'main',
-        requests: 900,
-        bytes: 307200,
-        errors: 9,
-        lastAt: CREATED_AT,
-      },
-    ],
-    variants: [{ kind: 'subscription', variant: 'clash', requests: 800, bytes: 204800 }],
-    ai: makeTrafficAi(),
-    ...overrides,
+    data: {
+      range: '24h',
+      totals: { requests: 1200, bytes: 409600, errors: 12, targets: 2, aiRequests: 10 },
+      series: [
+        { bucket: '00:00', label: '00:00', requests: 400, bytes: 204800, errors: 2 },
+        { bucket: '01:00', label: '01:00', requests: 800, bytes: 204800, errors: 10 },
+      ],
+      kinds: [{ kind: 'subscription', requests: 1000, bytes: 307200, errors: 10 }],
+      targets: [
+        {
+          kind: 'subscription',
+          targetType: 'resource',
+          targetId: 1,
+          targetName: '主订阅',
+          slug: 'main',
+          requests: 900,
+          bytes: 307200,
+          errors: 9,
+          lastAt: CREATED_AT,
+        },
+      ],
+      variants: [{ kind: 'subscription', variant: 'clash', requests: 800, bytes: 204800 }],
+      ai: makeTrafficAi(),
+      ...overrides,
+    },
   };
 }

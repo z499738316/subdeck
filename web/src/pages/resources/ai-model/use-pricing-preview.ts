@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import type { JsonObject } from '@/lib/api-types';
+import type { JsonObject } from '@/lib/types';
 import { api } from '@/lib/api';
 import { ApiError, errorMessage } from '@/lib/errors';
 import { parseOptionalInteger, sampleUsage } from './form-mapping';
@@ -44,9 +44,9 @@ function previewError(error: unknown): PreviewError {
   if (!(error instanceof ApiError) || !error.data || typeof error.data !== 'object') {
     return { message };
   }
-  const body = (error.data as Record<string, unknown>).error;
-  if (!body || typeof body !== 'object') return { message };
-  const record = body as Record<string, unknown>;
+  const details = error.details;
+  if (!details || typeof details !== 'object') return { message };
+  const record = details as Record<string, unknown>;
   return {
     message,
     index: typeof record.index === 'number' ? record.index : undefined,
@@ -93,12 +93,12 @@ export function usePricingPreview(values: PricingFieldValues): PricingPreviewSta
         cacheWrite: 0,
         ...unitSamples(values.unit, samples.unitSize),
       };
-      const response = (await api.previewAiPricing({
+      const response = await api.previewAiPricing({
         expression,
         usage,
         time: samples.time,
-      })) as unknown as PreviewResult;
-      setResult(response);
+      });
+      setResult(response.data);
     } catch (caught) {
       setResult(null);
       setError(previewError(caught));

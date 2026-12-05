@@ -3,7 +3,7 @@
  * 数据口径见 01 §3.2.5 / 02 §4.7；不显示内部 id / token。
  * 旧 scene 只兼容读取，不进入只读块或任何展示。
  */
-import type { Aggregate, JsonObject } from '@/lib/api-types';
+import type { Aggregate, JsonObject } from '@/pages/aggregates/aggregate-types';
 import type { AiTargetResolution } from './ai-aggregate-model';
 
 /** 旧配置只读展示（不显示内部 id / token）。 */

@@ -1,5 +1,6 @@
 import type { KeyValueRow } from '@/components/common/key-value-editor';
-import type { JsonObject, McpServer, McpServerListResponse } from '@/lib/api-types';
+import type { JsonObject } from '@/lib/types';
+import type { McpServer, McpServerListResponse } from '@/components/mcp/types';
 import type { LampStatus } from '@/components/common/status-lamp';
 import { formatRelative } from '@/lib/format';
 
@@ -185,6 +186,11 @@ function buildPairPayload(
   return { pairs, error: null };
 }
 
+/** env/headers 键名不在 3.0 视图回显；未填写时省略字段，避免把已存密钥清空。 */
+function hasPairRows(rows: KeyValueRow[]): boolean {
+  return rows.some((row) => Boolean(row.key.trim() || row.value.trim()));
+}
+
 export interface ServerPayloadResult {
   payload: JsonObject;
   errors: Record<string, string>;
@@ -246,7 +252,7 @@ function buildRemotePayload(
     true,
   );
   if (headers.error) errors.headers = headers.error;
-  else payload.headers = headers.pairs;
+  else if (!editing || hasPairRows(form.headerRows)) payload.headers = headers.pairs;
 }
 
 export function buildServerPayload(
@@ -277,7 +283,7 @@ export function buildServerPayload(
     buildStdioPayload(form, editing, transportChanged, errors, payload);
     const env = buildPairPayload(form.envRows, form.envKeys, form.envRemoved, '环境变量', false);
     if (env.error) errors.env = env.error;
-    else payload.env = env.pairs;
+    else if (!editing || hasPairRows(form.envRows)) payload.env = env.pairs;
   } else {
     buildRemotePayload(form, editing, transportChanged, errors, payload);
   }
@@ -352,12 +358,12 @@ export interface McpServerParts {
   total: number;
 }
 
-/** MCP 计数与列表同源：兼容 `items` 含内置或内置单列的响应。 */
+/** 列表 `data` 只含外部项；内置项单列在 `meta.builtin`，总数含内置。 */
 export function mcpServerParts(data: McpServerListResponse | undefined): McpServerParts {
-  const items = data?.items ?? [];
-  const builtin = data?.builtin ?? items.find((item) => item.builtin || item.id === 0);
-  const external = items.filter((item) => item.id !== 0 && !item.builtin);
-  return { builtin, external, total: (builtin ? 1 : 0) + external.length };
+  const builtin = data?.meta.builtin as McpServer | undefined;
+  const external = (data?.data ?? []).filter((item) => item.id !== 0) as McpServer[];
+  const externalTotal = data?.pagination.total ?? external.length;
+  return { builtin, external, total: (builtin ? 1 : 0) + externalTotal };
 }
 
 export function filterServers(servers: McpServer[], query: string): McpServer[] {

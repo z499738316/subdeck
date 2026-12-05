@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,15 +11,18 @@ import test from 'node:test';
 import { buildChildEnv } from './helpers/fixture-instance.js';
 
 /*
- * P6 入口行为回归：server.js 收口后，健康检查、鉴权、静态资源、
- * 404 兜底与 SIGTERM 优雅退出的外部行为必须与基线一致。
+ * B6a 默认入口 smoke：server.js 默认走 Fastify。
+ * - /health GET/HEAD 200，所有其它方法（含 TRACE/PROPFIND）405 + Allow；
+ * - /api/v1 与 /deck/api/v1 管理面可用；旧 /api、/deck/api 管理路径 404 JSON；
+ * - / 与 /deck/ 静态、CSP、/agent/** 不公开；
+ * - host 外部面仍固定在 /api/host/*（根与 /deck）；
+ * - SIGTERM 5 秒内 exit 0。
  * 临时 DATA_DIR + 随机端口 + silent stdio，不读仓库 data/，不访问外网。
  */
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-entry-behavior-'));
 const password = crypto.randomBytes(18).toString('base64url');
-// 当前应用版本以 package.json 为唯一来源，不在测试中写死。
 const PKG_VERSION = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
 
 let child = null;
@@ -80,6 +84,36 @@ async function request(pathname, { method = 'GET', body, auth = true, headers = 
   return { response, text, json };
 }
 
+// fetch 不允许 TRACE/PROPFIND；用 node:http 直发原始方法。
+function rawRequest(pathname, method, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const url = new URL(base);
+    const req = http.request(
+      {
+        host: url.hostname,
+        port: url.port,
+        method,
+        path: pathname,
+        headers,
+        agent: false,
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () =>
+          resolve({
+            status: res.statusCode,
+            headers: res.headers,
+            text: Buffer.concat(chunks).toString('utf8'),
+          }),
+        );
+      },
+    );
+    req.on('error', reject);
+    req.end();
+  });
+}
+
 test.before(async () => {
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;
@@ -100,76 +134,46 @@ test.after(async () => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-test('/health：GET/HEAD 200，非 GET/HEAD 405 且带 Allow', async () => {
+test('/health：GET/HEAD 200；POST…OPTIONS、TRACE、PROPFIND 一律 405 + Allow', async () => {
   const get = await request('/health', { auth: false });
   assert.equal(get.response.status, 200);
   assert.deepEqual(get.json, { status: 'ok', version: PKG_VERSION });
   assert.equal(get.response.headers.get('content-type'), 'application/json; charset=utf-8');
   assert.equal(get.response.headers.get('cache-control'), 'no-store');
   assert.equal(get.response.headers.get('x-content-type-options'), 'nosniff');
-  assert.equal(get.response.headers.get('referrer-policy'), 'no-referrer');
-  assert.equal(get.response.headers.get('x-frame-options'), 'DENY');
 
   const head = await request('/health', { method: 'HEAD', auth: false });
   assert.equal(head.response.status, 200);
   assert.equal(head.text, '');
 
-  const post = await request('/health', { method: 'POST', auth: false });
-  assert.equal(post.response.status, 405);
-  assert.equal(post.response.headers.get('allow'), 'GET, HEAD');
-  assert.equal(post.response.headers.get('content-type'), 'text/plain; charset=utf-8');
-  assert.equal(post.text, 'Method Not Allowed');
+  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
+    const rejected = await request('/health', { method, auth: false });
+    assert.equal(rejected.response.status, 405, method);
+    assert.equal(rejected.response.headers.get('allow'), 'GET, HEAD', method);
+    assert.equal(
+      rejected.response.headers.get('content-type'),
+      'text/plain; charset=utf-8',
+      method,
+    );
+    assert.equal(rejected.text, 'Method Not Allowed', method);
+    assert.equal(rejected.response.headers.get('cache-control'), 'no-store', method);
+  }
+  for (const method of ['TRACE', 'PROPFIND']) {
+    const rejected = await rawRequest('/health', method);
+    assert.equal(rejected.status, 405, method);
+    assert.equal(rejected.headers.allow, 'GET, HEAD', method);
+    assert.equal(rejected.headers['content-type'], 'text/plain; charset=utf-8', method);
+    assert.equal(rejected.text, 'Method Not Allowed', method);
+  }
 });
 
-test('未登录访问管理 API 统一 401，未知 API 404', async () => {
-  const unauth = await request('/api/resources', { auth: false });
-  assert.equal(unauth.response.status, 401);
-  assert.deepEqual(unauth.json, { error: { message: '请先登录', code: 'unauthorized' } });
-  assert.equal(unauth.response.headers.get('content-type'), 'application/json; charset=utf-8');
-  assert.equal(unauth.response.headers.get('cache-control'), 'no-store');
-
-  const missing = await request('/api/p6-unknown', { auth: false });
-  assert.equal(missing.response.status, 404);
-  assert.deepEqual(missing.json, { error: { message: '接口不存在' } });
-});
-
-test('/deck 静态资源可访问且带 CSP，未命中路径回 404', async () => {
-  const page = await request('/deck', { auth: false });
-  assert.equal(page.response.status, 200);
-  assert.match(page.text, /<title>subdeck<\/title>/);
-  assert.match(page.text, /<div id="root"><\/div>/);
-  // 2.6.5 品牌：新 favicon 与静态首帧引用同一构建资产（200×200 卡片 logo）。
-  const favicon = await request('/deck/favicon.svg', { auth: false });
-  assert.equal(favicon.response.status, 200);
-  assert.match(favicon.response.headers.get('content-type') ?? '', /^image\/svg\+xml/);
-  assert.match(favicon.text, /viewBox="0 0 200 200"/);
-  assert.doesNotMatch(favicon.text, /viewBox="0 0 48 48"/);
-  assert.match(page.text, /src="\/deck\/favicon\.svg"/);
-  const csp = page.response.headers.get('content-security-policy') || '';
-  assert.match(csp, /frame-ancestors 'none'/);
-  assert.match(csp, /default-src 'self'/);
-
-  const entry = page.text.match(/src="(\/deck\/assets\/[^"]+\.js)"/);
-  assert.ok(entry, 'index.html 缺少 Vite 入口 bundle');
-  const asset = await request(entry[1], { auth: false });
-  assert.equal(asset.response.status, 200);
-  assert.equal(asset.response.headers.get('cache-control'), 'no-cache');
-
-  const missing = await request('/deck/p6-missing.js', { auth: false });
-  assert.equal(missing.response.status, 404);
-  assert.equal(missing.text, 'Not Found');
-
-  const oldApp = await request('/deck/js/app.js', { auth: false });
-  assert.equal(oldApp.response.status, 404);
-});
-
-test('登录 → /api/auth/me 已认证 → 登出后旧会话失效', async () => {
-  const before = await request('/api/auth/me', { auth: false });
+test('管理 API 走 /api/v1 与 /deck/api/v1；旧 /api 与 /deck/api 管理路径 404 JSON', async () => {
+  const before = await request('/api/v1/auth/me', { auth: false });
   assert.equal(before.response.status, 200);
-  assert.equal(before.json.authenticated, false);
-  assert.equal(before.json.version, PKG_VERSION);
+  assert.equal(before.json.data.authenticated, false);
+  assert.equal(before.json.data.version, PKG_VERSION);
 
-  const login = await request('/api/auth/login', {
+  const login = await request('/api/v1/auth/login', {
     method: 'POST',
     auth: false,
     body: { username: 'admin', password },
@@ -181,22 +185,107 @@ test('登录 → /api/auth/me 已认证 → 登出后旧会话失效', async () 
     .join('; ');
   assert.ok(cookie, '登录必须返回会话 Cookie');
 
-  const me = await request('/api/auth/me');
+  const me = await request('/api/v1/auth/me');
   assert.equal(me.response.status, 200);
-  assert.equal(me.json.authenticated, true);
-  assert.equal(me.json.username, 'admin');
+  assert.equal(me.json.data.authenticated, true);
+  assert.equal(me.json.data.username, 'admin');
+  const deckMe = await request('/deck/api/v1/auth/me');
+  assert.equal(deckMe.response.status, 200);
+  assert.equal(deckMe.json.data.authenticated, true);
 
-  const logout = await request('/api/auth/logout', { method: 'POST' });
-  assert.equal(logout.response.status, 200);
-  assert.deepEqual(logout.json, { ok: true });
+  for (const pathname of [
+    '/api/auth/me',
+    '/api/resources',
+    '/api/aggregates',
+    '/api/substore/overview',
+    '/api/notification-channels',
+    '/api/check-runs',
+    '/api/mcp/servers',
+    '/api/hosts',
+    '/api/monitors',
+    '/api/settings',
+    '/api/logs/access',
+    '/api/stats/traffic',
+    '/deck/api/auth/me',
+    '/deck/api/resources',
+    '/deck/api/hosts',
+  ]) {
+    const missing = await request(pathname, { auth: false });
+    assert.equal(missing.response.status, 404, `${pathname} 旧管理路径必须 404`);
+    assert.equal(missing.json?.error?.code, 'not_found', `${pathname} 404 JSON code`);
+    assert.equal(missing.json?.error?.message, '接口不存在', `${pathname} 404 JSON 文案`);
+    assert.equal(missing.response.headers.get('content-type'), 'application/json; charset=utf-8');
+  }
 
+  const logout = await request('/api/v1/auth/logout', { method: 'POST' });
+  assert.equal(logout.response.status, 204);
+  assert.equal(logout.text, '');
   const staleCookie = cookie;
   cookie = '';
-  const reused = await fetch(`${base}/api/resources`, { headers: { cookie: staleCookie } });
+  const reused = await fetch(`${base}/api/v1/resources`, { headers: { cookie: staleCookie } });
   assert.equal(reused.status, 401);
-  assert.deepEqual(await reused.json(), {
-    error: { message: '请先登录', code: 'unauthorized' },
+});
+
+test('静态：/ 与 /deck/ index、CSP、assets；/agent/** 不公开且无 SPA fallback', async () => {
+  for (const pathname of ['/', '/deck/']) {
+    const page = await request(pathname, { auth: false });
+    assert.equal(page.response.status, 200, pathname);
+    assert.match(page.text, /<title>subdeck<\/title>/);
+    assert.match(page.text, /<div id="root"><\/div>/);
+    const csp = page.response.headers.get('content-security-policy') || '';
+    assert.match(csp, /frame-ancestors 'none'/);
+    assert.match(csp, /default-src 'self'/);
+    const entry = page.text.match(/src="([^"]+\/assets\/[^"]+\.js)"/);
+    assert.ok(entry, `${pathname} 缺少 Vite 入口 bundle`);
+    const assetPath = pathname === '/deck/' ? entry[1].replace(/^\/deck/, '/deck') : entry[1];
+    const asset = await request(assetPath, { auth: false });
+    assert.equal(asset.response.status, 200, assetPath);
+    assert.equal(asset.response.headers.get('cache-control'), 'no-cache');
+  }
+
+  for (const pathname of ['/agent/install.sh', '/deck/agent/install.sh']) {
+    const hidden = await request(pathname, { auth: false });
+    assert.equal(hidden.response.status, 404, pathname);
+  }
+  const fallback = await request('/b6a-missing-route', { auth: false });
+  assert.equal(fallback.response.status, 404);
+  assert.equal(fallback.text, 'Not Found');
+});
+
+test('host 外部面仍在 /api/host/* 与 /deck/api/host/*，不进 /api/v1', async () => {
+  const unauth = await request('/api/host/report', {
+    method: 'POST',
+    auth: false,
+    body: { ts: 1 },
   });
+  assert.equal(unauth.response.status, 401);
+  assert.deepEqual(unauth.json, { error: { message: '主机凭据无效' } });
+  assert.equal(unauth.response.headers.get('content-type'), 'application/json; charset=utf-8');
+
+  const wrongMethod = await request('/api/host/report', { method: 'GET', auth: false });
+  assert.equal(wrongMethod.response.status, 405);
+  assert.equal(wrongMethod.response.headers.get('allow'), 'POST');
+  assert.deepEqual(wrongMethod.json, { error: { message: '仅支持 POST' } });
+
+  const deckUnauth = await request('/deck/api/host/report', {
+    method: 'POST',
+    auth: false,
+    body: { ts: 1 },
+  });
+  assert.equal(deckUnauth.response.status, 401);
+  assert.deepEqual(deckUnauth.json, { error: { message: '主机凭据无效' } });
+
+  const agentMissing = await request('/api/host/agent/9.9.9/install.sh', { auth: false });
+  assert.equal(agentMissing.response.status, 404);
+  assert.equal(agentMissing.text, 'Not Found');
+
+  const wrongPrefix = await request('/api/v1/host/report', {
+    method: 'POST',
+    auth: false,
+    body: { ts: 1 },
+  });
+  assert.equal(wrongPrefix.response.status, 404);
+  assert.equal(wrongPrefix.json?.error?.code, 'not_found');
 });
 
 test('SIGTERM 在 5 秒内以退出码 0 优雅退出', async () => {

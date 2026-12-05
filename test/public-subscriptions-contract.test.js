@@ -6,6 +6,9 @@ import test from 'node:test';
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
 import { startSubstoreStub } from './helpers/substore-stub-engine.js';
 import { PUBLIC_TOKEN, SUB_SOURCE, seedPublicFixtures } from './helpers/public-fixtures.js';
+import { subscriptionIdForName } from '../src/modules/b3b/subscription-id.js';
+
+const SUB_ID = subscriptionIdForName(SUB_SOURCE);
 
 let stub = null;
 let instance = null;
@@ -200,13 +203,10 @@ test('家族 3/4：格式选项透传与引擎 502/503 映射', async () => {
   expectTextError(await publicGet('/sub/sub-open'), 502, 'Format Unavailable', 'sub 引擎 500');
   stub.setBehavior(null);
 
-  const disable = await instance.request(
-    `/api/substore/subscriptions/${encodeURIComponent(SUB_SOURCE)}/enabled`,
-    {
-      method: 'PATCH',
-      body: { enabled: false },
-    },
-  );
+  const disable = await instance.request(`/api/v1/subscriptions/${SUB_ID}/enabled`, {
+    method: 'PUT',
+    body: { enabled: false },
+  });
   assert.equal(disable.status, 200, disable.text);
   try {
     expectTextError(
@@ -216,13 +216,10 @@ test('家族 3/4：格式选项透传与引擎 502/503 映射', async () => {
       'sub 全停用',
     );
   } finally {
-    await instance.request(
-      `/api/substore/subscriptions/${encodeURIComponent(SUB_SOURCE)}/enabled`,
-      {
-        method: 'PATCH',
-        body: { enabled: true },
-      },
-    );
+    await instance.request(`/api/v1/subscriptions/${SUB_ID}/enabled`, {
+      method: 'PUT',
+      body: { enabled: true },
+    });
   }
 });
 
@@ -302,9 +299,9 @@ async function assertYamlGoneMatrix() {
 test('AC-01 /sub/*.yaml、*.yml 任意 token/target/方法一律 404 且不查引擎', async () => {
   stub.resetRequests();
   await assertYamlGoneMatrix();
-  const list = await instance.request('/api/aggregates');
+  const list = await instance.request('/api/v1/aggregates');
   assert.equal(list.status, 200);
-  const shadow = list.body.formats.find((format) => format.id === 'shadowrocket');
+  const shadow = list.body.meta.formats.find((format) => format.id === 'shadowrocket');
   assert.equal(shadow.ext, 'txt', 'shadowrocket ext');
   assert.equal(shadow.contentType, 'text/plain; charset=utf-8', 'shadowrocket content-type');
   assert.match(shadow.description, /Base64/, 'shadowrocket 描述');
@@ -355,9 +352,9 @@ async function assertAllFormats(formats) {
 }
 
 test('AC-02 /sub/<slug> 无 target 默认 mihomo，14 种 target 全部命中格式与 content-type', async () => {
-  const list = await instance.request('/api/aggregates');
+  const list = await instance.request('/api/v1/aggregates');
   assert.equal(list.status, 200, list.text);
-  const formats = list.body.formats;
+  const formats = list.body.meta.formats;
   assert.deepEqual(
     formats.map((format) => format.id),
     [
@@ -591,8 +588,8 @@ test('家族 8：停用/鉴权失败的聚合不回落同名资源（直接构�
   const insertResource = db.prepare(
     `INSERT INTO resources
        (slug, name, kind, behavior, format, interval, description, content,
-        access_token, enabled, revision, created_at, updated_at)
-     VALUES (?, ?, 'tvbox_json', 'classical', 'json', 86400, '', ?, NULL, 1, 1, ?, ?)`,
+        enabled, revision, created_at, updated_at)
+     VALUES (?, ?, 'tvbox_json', 'classical', 'json', 86400, '', ?, 1, 1, ?, ?)`,
   );
   const insertAggregate = db.prepare(
     `INSERT INTO aggregates
@@ -638,9 +635,9 @@ test('家族 8：停用/鉴权失败的聚合不回落同名资源（直接构�
 });
 
 async function createFileAggregate(body) {
-  const result = await instance.request('/api/aggregates', { method: 'POST', body });
+  const result = await instance.request('/api/v1/aggregates', { method: 'POST', body });
   assert.equal(result.status, 201, result.text);
-  return result.body.aggregate;
+  return result.body.data.aggregate;
 }
 
 async function assertBooksAndLegacyResourcePaths() {
@@ -754,7 +751,7 @@ test('家族 9/10：/booksource 聚合、/opml /raw 文件聚合与资源直链 
 });
 
 test('家族 2：整包无可用成员映射 409；未知格式与方法边界', async () => {
-  const profile = await instance.request('/api/aggregates', {
+  const profile = await instance.request('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: '空整包',
@@ -762,15 +759,15 @@ test('家族 2：整包无可用成员映射 409；未知格式与方法边界',
       kind: 'profile',
       accessToken: PUBLIC_TOKEN,
       config: {
-        subscriptions: [{ name: SUB_SOURCE, interval: 3600 }],
+        subscriptions: [SUB_SOURCE],
         rules: [],
         groups: [],
       },
     },
   });
   assert.equal(profile.status, 201, profile.text);
-  await instance.request(`/api/substore/subscriptions/${encodeURIComponent(SUB_SOURCE)}/enabled`, {
-    method: 'PATCH',
+  await instance.request(`/api/v1/subscriptions/${SUB_ID}/enabled`, {
+    method: 'PUT',
     body: { enabled: false },
   });
   try {
@@ -781,13 +778,10 @@ test('家族 2：整包无可用成员映射 409；未知格式与方法边界',
       'profile 无可用成员',
     );
   } finally {
-    await instance.request(
-      `/api/substore/subscriptions/${encodeURIComponent(SUB_SOURCE)}/enabled`,
-      {
-        method: 'PATCH',
-        body: { enabled: true },
-      },
-    );
+    await instance.request(`/api/v1/subscriptions/${SUB_ID}/enabled`, {
+      method: 'PUT',
+      body: { enabled: true },
+    });
   }
 
   for (const [pathname, label] of [

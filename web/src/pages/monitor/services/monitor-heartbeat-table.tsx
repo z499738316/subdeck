@@ -1,4 +1,4 @@
-import type { MonitorHeartbeat } from '@/lib/api-types';
+import type { MonitorHeartbeat } from '../monitor-types';
 import { useMediaQuery } from '@/hooks/use-ui';
 import { formatHeartbeatTime, monitorErrorLabelOrDash, orderedHeartbeats } from './services-model';
 

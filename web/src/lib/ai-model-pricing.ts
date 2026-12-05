@@ -2,7 +2,22 @@
  * AI 行价格派生：计费模式/单位常量、价格归一、每行价格视图（无集群默认分支）。
  * 从 ai-models.ts 拆出以控制单文件规模；ai-models.ts 再导出，既有 import 不变。
  */
-import type { AiPricing, ResourceAi } from './api-types/resources';
+
+/** 行价格原始值（表单/回读用；configured===true 才计费）。 */
+export interface AiPricing {
+  mode: AiPricingMode;
+  expression: string;
+  input: number;
+  output: number;
+  cacheWrite: number;
+  cacheRead: number;
+  request: number;
+  multiplier: number;
+  configured: boolean;
+  unit?: string;
+  unitSize?: number;
+  unitPrice?: number;
+}
 
 export const AI_PRICING_MODES = ['usage', 'per_request', 'per_unit', 'expression'] as const;
 export type AiPricingMode = (typeof AI_PRICING_MODES)[number];
@@ -146,7 +161,7 @@ export interface AiRowPricingView {
  * 集群默认（ai.pricing）不参与任何分支。
  */
 export function aiPricingViewForRow(
-  _ai: ResourceAi | null | undefined,
+  _ai: unknown,
   rawRow: unknown,
   effectiveType: string,
 ): AiRowPricingView {

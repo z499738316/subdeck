@@ -1,4 +1,10 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import {
+  e2eApiContext,
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+} from '../helpers/playwright';
 import { gotoHash, loginApi, uniqueSuffix } from '../helpers/e2e-helpers';
 
 /*
@@ -75,12 +81,14 @@ const MONITOR_METRICS = {
 };
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
-  const host = await api.post('/deck/api/hosts', { data: { name: `${PREFIX}host`, group: 'e2e' } });
+  const host = await api.post('/deck/api/v1/hosts', {
+    data: { name: `${PREFIX}host`, group: 'e2e' },
+  });
   expect(host.status(), await host.text()).toBe(201);
-  hostId = (await host.json()).host.id;
-  const monitor = await api.post('/deck/api/monitors', {
+  hostId = (await host.json()).data.id;
+  const monitor = await api.post('/deck/api/v1/monitors', {
     data: {
       name: `${PREFIX}mon`,
       type: 'tcp',
@@ -92,15 +100,19 @@ test.beforeAll(async ({ playwright, baseURL }) => {
     },
   });
   expect(monitor.status(), await monitor.text()).toBe(201);
-  monitorId = (await monitor.json()).monitor.id;
+  monitorId = (await monitor.json()).data.id;
 });
 
 test.afterAll(async () => {
   if (monitorId) {
-    await api.delete(`/deck/api/monitors/${monitorId}`, { data: { confirmName: `${PREFIX}mon` } });
+    await api.delete(
+      `/deck/api/v1/monitors/${monitorId}?confirmName=${encodeURIComponent(`${PREFIX}mon`)}`,
+    );
   }
   if (hostId) {
-    await api.delete(`/deck/api/hosts/${hostId}`, { data: { confirmName: `${PREFIX}host` } });
+    await api.delete(
+      `/deck/api/v1/hosts/${hostId}?confirmName=${encodeURIComponent(`${PREFIX}host`)}`,
+    );
   }
   await api.dispose();
 });
@@ -134,11 +146,11 @@ test('成功态：7 组、默认 24h、延迟提示 10 秒、范围切换与键�
     content: "localStorage.setItem('subdeck:theme', 'auto');",
   });
   await page.emulateMedia({ colorScheme: 'dark' });
-  await page.route(`**/deck/api/hosts/${hostId}/metrics*`, (route) =>
+  await page.route(`**/deck/api/v1/hosts/${hostId}/metrics*`, (route) =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify(HOST_METRICS),
+      body: JSON.stringify({ data: HOST_METRICS }),
     }),
   );
   const card = await openHostHistory(page);
@@ -166,11 +178,11 @@ test('浅色/深色：对话框背景使用 token 且两种主题不同', async 
     content: "localStorage.setItem('subdeck:theme', 'auto');",
   });
   await page.emulateMedia({ colorScheme: 'dark' });
-  await page.route(`**/deck/api/hosts/${hostId}/metrics*`, (route) =>
+  await page.route(`**/deck/api/v1/hosts/${hostId}/metrics*`, (route) =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify(HOST_METRICS),
+      body: JSON.stringify({ data: HOST_METRICS }),
     }),
   );
   await openHostHistory(page);
@@ -194,11 +206,11 @@ test('浅色/深色：对话框背景使用 token 且两种主题不同', async 
 });
 
 test('900/1440 两列布局：无横向溢出、网络组通栏', async ({ page }) => {
-  await page.route(`**/deck/api/hosts/${hostId}/metrics*`, (route) =>
+  await page.route(`**/deck/api/v1/hosts/${hostId}/metrics*`, (route) =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify(HOST_METRICS),
+      body: JSON.stringify({ data: HOST_METRICS }),
     }),
   );
   for (const width of [900, 1440]) {
@@ -227,11 +239,18 @@ test('900/1440 两列布局：无横向溢出、网络组通栏', async ({ page 
 });
 
 test('错误态：固定文案 + 重试；不遮挡主机卡', async ({ page }) => {
-  await page.route(`**/deck/api/hosts/${hostId}/metrics*`, (route) =>
+  await page.route(`**/deck/api/v1/hosts/${hostId}/metrics*`, (route) =>
     route.fulfill({
       status: 503,
       contentType: 'application/json',
-      body: JSON.stringify({ error: { code: 'vm_unavailable', message: '长期历史暂不可用' } }),
+      body: JSON.stringify({
+        error: {
+          code: 'vm_unavailable',
+          message: '长期历史暂不可用',
+          fieldErrors: [],
+          requestId: 'r1-e2e',
+        },
+      }),
     }),
   );
   const card = await openHostHistory(page);
@@ -246,11 +265,11 @@ test('错误态：固定文案 + 重试；不遮挡主机卡', async ({ page }) 
 
 test('390 全屏：单列图表、无横向滚动、范围组不撑破视口', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.route(`**/deck/api/hosts/${hostId}/metrics*`, (route) =>
+  await page.route(`**/deck/api/v1/hosts/${hostId}/metrics*`, (route) =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify(HOST_METRICS),
+      body: JSON.stringify({ data: HOST_METRICS }),
     }),
   );
   await openHostHistory(page);
@@ -266,11 +285,11 @@ test('390 全屏：单列图表、无横向滚动、范围组不撑破视口', a
 });
 
 test('服务详情历史入口：首个操作按钮；TCP 只有可用率/响应时间组', async ({ page }) => {
-  await page.route(`**/deck/api/monitors/${monitorId}/metrics*`, (route) =>
+  await page.route(`**/deck/api/v1/monitors/${monitorId}/metrics*`, (route) =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify(MONITOR_METRICS),
+      body: JSON.stringify({ data: MONITOR_METRICS }),
     }),
   );
   await loginApi(page.request);

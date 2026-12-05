@@ -16,7 +16,7 @@ const activeRun: TvboxRun = {
 };
 
 function summary(partial: Partial<TvboxSummary> = {}): TvboxSummary {
-  return { pass: 3, suspect: 1, unknown: 2, unchecked: 4, ...partial };
+  return { passed: 3, suspect: 1, unknown: 2, unchecked: 4, ...partial };
 }
 
 let container: HTMLDivElement;

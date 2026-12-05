@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { JsonObject } from '@/lib/api-types';
+import type { JsonObject } from '@/pages/aggregates/aggregate-types';
 import { api } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 import {
@@ -15,18 +15,31 @@ import {
   previewSubscription,
   saveSubscription,
 } from '@/pages/aggregates/subscription-editor-state';
-import { takeOneTimeLink } from './one-time-link-store';
+
+/** 详情响应固定 `{data: SubscriptionDetail}`；编辑字段直接在 data 上。 */
+function detailOf(response: { data?: JsonObject } | undefined): SubscriptionDetail | null {
+  const item = response?.data;
+  if (!item || !Object.keys(item).length) return null;
+  const base = asSubscriptionSummary(item);
+  if (!base.id && !base.name) return null;
+  return {
+    ...base,
+    hasAccessToken: base.hasAccessToken,
+    url: typeof item.url === 'string' ? item.url : '',
+    content: typeof item.content === 'string' ? item.content : '',
+    ua: typeof item.ua === 'string' ? item.ua : '',
+    subUserinfo: typeof item.subUserinfo === 'string' ? item.subUserinfo : '',
+    process: Array.isArray(item.process) ? item.process : [],
+  };
+}
 
 function useSubscriptionDetail(open: boolean, subscription: SubscriptionSummary | null) {
   const detailQuery = useQuery({
-    queryKey: queryKeys.subscription(subscription?.name || ''),
-    queryFn: () => api.subscription(subscription!.name),
-    enabled: open && Boolean(subscription),
+    queryKey: queryKeys.subscription(subscription?.id || ''),
+    queryFn: () => api.subscription(subscription!.id),
+    enabled: open && Boolean(subscription?.id),
   });
-  const detail = React.useMemo(() => {
-    const raw = detailQuery.data?.subscription as JsonObject | undefined;
-    return raw ? ({ ...asSubscriptionSummary(raw), ...raw } as SubscriptionDetail) : null;
-  }, [detailQuery.data]);
+  const detail = React.useMemo(() => detailOf(detailQuery.data), [detailQuery.data]);
   return {
     detail,
     loading: Boolean(subscription) && detailQuery.isPending,
@@ -71,57 +84,13 @@ function useSubscriptionFormState(
   };
 }
 
-function useOneTimeLinkState(initialOneTimeLink = '') {
-  const [oneTimeLink, setOneTimeLink] = React.useState(initialOneTimeLink);
-  const [oneTimeCopied, setOneTimeCopied] = React.useState(false);
-  const [oneTimeCloseOpen, setOneTimeCloseOpen] = React.useState(false);
-  const dismissOneTime = () => {
-    setOneTimeLink('');
-    setOneTimeCopied(false);
-  };
-  const showOneTimeLink = (link: string) => {
-    setOneTimeLink(link);
-    setOneTimeCopied(false);
-  };
-  React.useEffect(() => {
-    if (!initialOneTimeLink) return;
-    setOneTimeLink(initialOneTimeLink);
-    setOneTimeCopied(false);
-  }, [initialOneTimeLink]);
-  return {
-    oneTimeLink,
-    oneTimeCopied,
-    setOneTimeCopied,
-    oneTimeCloseOpen,
-    setOneTimeCloseOpen,
-    dismissOneTime,
-    showOneTimeLink,
-  };
-}
-
-function useSubscriptionCloseGuard(
-  dirty: boolean,
-  onOpenChange: (open: boolean) => void,
-  initialOneTimeLink = '',
-) {
+function useSubscriptionCloseGuard(dirty: boolean, onOpenChange: (open: boolean) => void) {
   const [closeOpen, setCloseOpen] = React.useState(false);
-  const oneTime = useOneTimeLinkState(initialOneTimeLink);
-  const finishOneTime = () => {
-    oneTime.dismissOneTime();
-    if (!dirty) onOpenChange(false);
-  };
   const requestClose = () => {
-    if (oneTime.oneTimeLink) {
-      if (!oneTime.oneTimeCopied) {
-        oneTime.setOneTimeCloseOpen(true);
-        return;
-      }
-      oneTime.dismissOneTime();
-    }
     if (dirty) return setCloseOpen(true);
     onOpenChange(false);
   };
-  return { closeOpen, setCloseOpen, finishOneTime, requestClose, ...oneTime };
+  return { closeOpen, setCloseOpen, requestClose };
 }
 
 /** 订阅编辑器状态：Sheet（聚合管理）与独立页面共用，保存/预览/脏守卫行为一致。 */
@@ -129,18 +98,15 @@ export function useSubscriptionEditor(
   open: boolean,
   onOpenChange: (open: boolean) => void,
   subscription: SubscriptionSummary | null,
-  onSaved: (detail: JsonObject, oneTimeLink: string) => void,
+  onSaved: (subscription: SubscriptionSummary) => void,
+  closeOnSave = true,
 ) {
   const queryClient = useQueryClient();
   const { detail, loading, error, refetch } = useSubscriptionDetail(open, subscription);
   const state = useSubscriptionFormState(open, subscription, detail);
   const hasStored = Boolean(detail?.hasAccessToken || subscription?.hasAccessToken);
   const [saving, setSaving] = React.useState(false);
-  const initialOneTimeLink = React.useMemo(
-    () => takeOneTimeLink(subscription?.name || ''),
-    [subscription?.name],
-  );
-  const close = useSubscriptionCloseGuard(state.dirty, onOpenChange, initialOneTimeLink);
+  const close = useSubscriptionCloseGuard(state.dirty, onOpenChange);
   const doPreview = () => {
     void previewSubscription({
       form: state.form,
@@ -158,9 +124,9 @@ export function useSubscriptionEditor(
       setSaving,
       setErrors: state.setErrors,
       setDirty: state.setDirty,
-      setOneTimeLink: close.showOneTimeLink,
       onSaved,
       onOpenChange,
+      closeOnSave,
     });
   };
   return {

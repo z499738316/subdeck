@@ -5647,7 +5647,7 @@
           "200": {
             "description": "成功",
             "content": {
-              "application/json": {
+              "text/yaml": {
                 "schema": {
                   "$ref": "#/components/schemas/AggregateProfileDownloadResponse"
                 }
@@ -13649,7 +13649,14 @@
         "summary": "AI 助手对话（一次性 JSON）",
         "responses": {
           "200": {
-            "description": "成功"
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiChatResponse"
+                }
+              }
+            }
           },
           "400": {
             "description": "请求格式错误",
@@ -25371,10 +25378,9 @@
             "properties": {
               "subscriptions": {
                 "type": "array",
-                "items": {
-                  "type": "string"
-                }
+                "items": {}
               },
+              "options": {},
               "ruleType": {
                 "type": "string"
               },
@@ -25491,10 +25497,9 @@
             "properties": {
               "subscriptions": {
                 "type": "array",
-                "items": {
-                  "type": "string"
-                }
+                "items": {}
               },
+              "options": {},
               "ruleType": {
                 "type": "string"
               },
@@ -36391,10 +36396,460 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "aggregation": {},
+              "aggregation": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "name",
+                  "slug",
+                  "description",
+                  "enabled",
+                  "expiresAt",
+                  "path",
+                  "directPath",
+                  "url",
+                  "urlSource",
+                  "publicUrlAvailable",
+                  "warning",
+                  "serverCount",
+                  "enabledServerCount",
+                  "toolCount",
+                  "health",
+                  "tokenCount",
+                  "activeTokenCount",
+                  "expiredTokenCount",
+                  "revokedTokenCount",
+                  "members",
+                  "createdAt",
+                  "updatedAt"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "slug": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "expiresAt": {
+                    "type": ["string", "null"]
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "directPath": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "urlSource": {
+                    "type": "string"
+                  },
+                  "publicUrlAvailable": {
+                    "type": "boolean"
+                  },
+                  "warning": {
+                    "type": ["object", "null"],
+                    "additionalProperties": false,
+                    "required": ["code", "message"],
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "message": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "serverCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "enabledServerCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "toolCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "health": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["status", "lastCheckAt", "lastError", "toolCount"],
+                    "properties": {
+                      "status": {
+                        "type": "string"
+                      },
+                      "lastCheckAt": {
+                        "type": "string"
+                      },
+                      "lastError": {
+                        "type": "string"
+                      },
+                      "lastErrorCode": {
+                        "type": "string"
+                      },
+                      "toolCount": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "tokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "activeTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "expiredTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "revokedTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "members": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "id",
+                        "aggregationId",
+                        "name",
+                        "slug",
+                        "transport",
+                        "host",
+                        "enabled",
+                        "allowPrivate",
+                        "envCount",
+                        "headerCount",
+                        "timeout",
+                        "lastCheckStatus",
+                        "lastCheckAt",
+                        "lastError",
+                        "lastErrorCode",
+                        "health",
+                        "toolCount",
+                        "createdAt",
+                        "updatedAt"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "aggregationId": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "slug": {
+                          "type": "string"
+                        },
+                        "transport": {
+                          "type": "string",
+                          "enum": ["stdio", "http", "sse", "ws"]
+                        },
+                        "host": {
+                          "type": "string"
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "allowPrivate": {
+                          "type": "boolean"
+                        },
+                        "envCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "headerCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "timeout": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "lastCheckStatus": {
+                          "type": "string"
+                        },
+                        "lastCheckAt": {
+                          "type": "string"
+                        },
+                        "lastError": {
+                          "type": "string"
+                        },
+                        "lastErrorCode": {
+                          "type": "string"
+                        },
+                        "health": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": ["status", "lastCheckAt", "lastError", "toolCount"],
+                          "properties": {
+                            "status": {
+                              "type": "string"
+                            },
+                            "lastCheckAt": {
+                              "type": "string"
+                            },
+                            "lastError": {
+                              "type": "string"
+                            },
+                            "lastErrorCode": {
+                              "type": "string"
+                            },
+                            "toolCount": {
+                              "type": "integer",
+                              "minimum": 0
+                            }
+                          }
+                        },
+                        "toolCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "updatedAt": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "updatedAt": {
+                    "type": "string"
+                  }
+                }
+              },
               "results": {
                 "type": "array",
-                "items": {}
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "member": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "id",
+                        "aggregationId",
+                        "name",
+                        "slug",
+                        "transport",
+                        "host",
+                        "enabled",
+                        "allowPrivate",
+                        "envCount",
+                        "headerCount",
+                        "timeout",
+                        "lastCheckStatus",
+                        "lastCheckAt",
+                        "lastError",
+                        "lastErrorCode",
+                        "health",
+                        "toolCount",
+                        "createdAt",
+                        "updatedAt"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "aggregationId": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "slug": {
+                          "type": "string"
+                        },
+                        "transport": {
+                          "type": "string",
+                          "enum": ["stdio", "http", "sse", "ws"]
+                        },
+                        "host": {
+                          "type": "string"
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "allowPrivate": {
+                          "type": "boolean"
+                        },
+                        "envCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "headerCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "timeout": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "lastCheckStatus": {
+                          "type": "string"
+                        },
+                        "lastCheckAt": {
+                          "type": "string"
+                        },
+                        "lastError": {
+                          "type": "string"
+                        },
+                        "lastErrorCode": {
+                          "type": "string"
+                        },
+                        "health": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": ["status", "lastCheckAt", "lastError", "toolCount"],
+                          "properties": {
+                            "status": {
+                              "type": "string"
+                            },
+                            "lastCheckAt": {
+                              "type": "string"
+                            },
+                            "lastError": {
+                              "type": "string"
+                            },
+                            "lastErrorCode": {
+                              "type": "string"
+                            },
+                            "toolCount": {
+                              "type": "integer",
+                              "minimum": 0
+                            }
+                          }
+                        },
+                        "toolCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "updatedAt": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "diff": {
+                      "type": ["object", "null"],
+                      "additionalProperties": false,
+                      "required": ["added", "removed", "toolCount"],
+                      "properties": {
+                        "added": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "removed": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "toolCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "result": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "status",
+                        "httpStatus",
+                        "toolCount",
+                        "error",
+                        "errorCode",
+                        "durationMs",
+                        "checkedAt",
+                        "diff"
+                      ],
+                      "properties": {
+                        "status": {
+                          "type": "string"
+                        },
+                        "httpStatus": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "toolCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "error": {
+                          "type": "string"
+                        },
+                        "errorCode": {
+                          "type": "string"
+                        },
+                        "durationMs": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "checkedAt": {
+                          "type": "string"
+                        },
+                        "diff": {
+                          "type": ["object", "null"],
+                          "additionalProperties": false,
+                          "required": ["added", "removed", "toolCount"],
+                          "properties": {
+                            "added": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "removed": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "toolCount": {
+                              "type": "integer",
+                              "minimum": 0
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
               }
             }
           }
@@ -37365,10 +37820,302 @@
               "configuredInvalid": {
                 "type": "boolean"
               },
-              "server": {},
+              "server": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "name",
+                  "slug",
+                  "builtin",
+                  "locked",
+                  "transport",
+                  "command",
+                  "args",
+                  "url",
+                  "directPath",
+                  "aliasPath",
+                  "aliasUrl",
+                  "urlConfigured",
+                  "urlSource",
+                  "publicUrlAvailable",
+                  "warning",
+                  "headers",
+                  "env",
+                  "allowPrivate",
+                  "enabled",
+                  "directEnabled",
+                  "status",
+                  "effectiveToolCount",
+                  "availableToolCount",
+                  "exposedToolCount",
+                  "readonlyToolCount",
+                  "totalToolCount",
+                  "tokenCount",
+                  "activeTokenCount",
+                  "expiredTokenCount",
+                  "revokedTokenCount",
+                  "health",
+                  "toolsVersion",
+                  "lastUsedAt",
+                  "createdAt",
+                  "updatedAt",
+                  "notice"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "const": 0
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "slug": {
+                    "type": "string"
+                  },
+                  "builtin": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "locked": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "transport": {
+                    "type": "string"
+                  },
+                  "command": {
+                    "type": "string"
+                  },
+                  "args": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "directPath": {
+                    "type": "string"
+                  },
+                  "aliasPath": {
+                    "type": "string"
+                  },
+                  "aliasUrl": {
+                    "type": "string"
+                  },
+                  "urlConfigured": {
+                    "type": "boolean"
+                  },
+                  "urlSource": {
+                    "type": "string"
+                  },
+                  "publicUrlAvailable": {
+                    "type": "boolean"
+                  },
+                  "warning": {
+                    "type": ["object", "null"],
+                    "additionalProperties": false,
+                    "required": ["code", "message"],
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "message": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "headers": {
+                    "type": "array",
+                    "items": {}
+                  },
+                  "env": {
+                    "type": "array",
+                    "items": {}
+                  },
+                  "allowPrivate": {
+                    "type": "boolean"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "directEnabled": {
+                    "type": "boolean"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "effectiveToolCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "availableToolCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "exposedToolCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "readonlyToolCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "totalToolCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "tokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "activeTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "expiredTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "revokedTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "health": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["status", "lastCheckAt", "lastError", "toolCount"],
+                    "properties": {
+                      "status": {
+                        "type": "string"
+                      },
+                      "lastCheckAt": {
+                        "type": "string"
+                      },
+                      "lastError": {
+                        "type": "string"
+                      },
+                      "lastErrorCode": {
+                        "type": "string"
+                      },
+                      "toolCount": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "toolsVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "lastUsedAt": {
+                    "type": "string"
+                  },
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "updatedAt": {
+                    "type": "string"
+                  },
+                  "notice": {
+                    "type": "string"
+                  }
+                }
+              },
               "tools": {
                 "type": "array",
-                "items": {}
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "originalName": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "category": {
+                      "type": "string"
+                    },
+                    "permission": {
+                      "type": "string"
+                    },
+                    "risk": {
+                      "type": "string"
+                    },
+                    "riskKind": {
+                      "type": "string"
+                    },
+                    "riskNotes": {
+                      "type": "string"
+                    },
+                    "scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "mcpExposed": {
+                      "type": "boolean"
+                    },
+                    "defaultEnabled": {
+                      "type": "boolean"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "available": {
+                      "type": "boolean"
+                    },
+                    "dependencyAvailable": {
+                      "type": "boolean"
+                    },
+                    "unavailableReason": {
+                      "type": "string"
+                    },
+                    "lastUsedAt": {
+                      "type": "string"
+                    },
+                    "settingsHash": {
+                      "type": "string"
+                    },
+                    "firstSeen": {
+                      "type": "boolean"
+                    },
+                    "serverId": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "serverName": {
+                      "type": "string"
+                    },
+                    "serverSlug": {
+                      "type": "string"
+                    },
+                    "memberEnabled": {
+                      "type": "boolean"
+                    },
+                    "finalName": {
+                      "type": "string"
+                    },
+                    "toolName": {
+                      "type": "string"
+                    },
+                    "inputSchema": {},
+                    "annotations": {}
+                  }
+                }
               },
               "categories": {
                 "type": "array",
@@ -37544,7 +38291,210 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "server": {}
+              "server": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "name",
+                  "slug",
+                  "builtin",
+                  "locked",
+                  "transport",
+                  "command",
+                  "args",
+                  "url",
+                  "directPath",
+                  "aliasPath",
+                  "aliasUrl",
+                  "urlConfigured",
+                  "urlSource",
+                  "publicUrlAvailable",
+                  "warning",
+                  "headers",
+                  "env",
+                  "allowPrivate",
+                  "enabled",
+                  "directEnabled",
+                  "status",
+                  "effectiveToolCount",
+                  "availableToolCount",
+                  "exposedToolCount",
+                  "readonlyToolCount",
+                  "totalToolCount",
+                  "tokenCount",
+                  "activeTokenCount",
+                  "expiredTokenCount",
+                  "revokedTokenCount",
+                  "health",
+                  "toolsVersion",
+                  "lastUsedAt",
+                  "createdAt",
+                  "updatedAt",
+                  "notice"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "const": 0
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "slug": {
+                    "type": "string"
+                  },
+                  "builtin": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "locked": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "transport": {
+                    "type": "string"
+                  },
+                  "command": {
+                    "type": "string"
+                  },
+                  "args": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "directPath": {
+                    "type": "string"
+                  },
+                  "aliasPath": {
+                    "type": "string"
+                  },
+                  "aliasUrl": {
+                    "type": "string"
+                  },
+                  "urlConfigured": {
+                    "type": "boolean"
+                  },
+                  "urlSource": {
+                    "type": "string"
+                  },
+                  "publicUrlAvailable": {
+                    "type": "boolean"
+                  },
+                  "warning": {
+                    "type": ["object", "null"],
+                    "additionalProperties": false,
+                    "required": ["code", "message"],
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "message": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "headers": {
+                    "type": "array",
+                    "items": {}
+                  },
+                  "env": {
+                    "type": "array",
+                    "items": {}
+                  },
+                  "allowPrivate": {
+                    "type": "boolean"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "directEnabled": {
+                    "type": "boolean"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "effectiveToolCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "availableToolCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "exposedToolCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "readonlyToolCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "totalToolCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "tokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "activeTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "expiredTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "revokedTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "health": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["status", "lastCheckAt", "lastError", "toolCount"],
+                    "properties": {
+                      "status": {
+                        "type": "string"
+                      },
+                      "lastCheckAt": {
+                        "type": "string"
+                      },
+                      "lastError": {
+                        "type": "string"
+                      },
+                      "lastErrorCode": {
+                        "type": "string"
+                      },
+                      "toolCount": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "toolsVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "lastUsedAt": {
+                    "type": "string"
+                  },
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "updatedAt": {
+                    "type": "string"
+                  },
+                  "notice": {
+                    "type": "string"
+                  }
+                }
+              }
             }
           }
         }
@@ -38168,7 +39118,190 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "server": {},
+              "server": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "name",
+                  "slug",
+                  "builtin",
+                  "locked",
+                  "transport",
+                  "host",
+                  "enabled",
+                  "directEnabled",
+                  "directPath",
+                  "path",
+                  "url",
+                  "urlSource",
+                  "publicUrlAvailable",
+                  "warning",
+                  "allowPrivate",
+                  "envCount",
+                  "headerCount",
+                  "hasConfig",
+                  "timeout",
+                  "lastCheckStatus",
+                  "lastCheckAt",
+                  "lastError",
+                  "lastErrorCode",
+                  "health",
+                  "toolCount",
+                  "toolCacheAt",
+                  "tokenCount",
+                  "activeTokenCount",
+                  "expiredTokenCount",
+                  "revokedTokenCount",
+                  "createdAt",
+                  "updatedAt"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "slug": {
+                    "type": "string"
+                  },
+                  "builtin": {
+                    "type": "boolean"
+                  },
+                  "locked": {
+                    "type": "boolean"
+                  },
+                  "transport": {
+                    "type": "string",
+                    "enum": ["stdio", "http", "sse", "ws"]
+                  },
+                  "host": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "directEnabled": {
+                    "type": "boolean"
+                  },
+                  "directPath": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "urlSource": {
+                    "type": "string",
+                    "enum": ["configured", "request", "relative"]
+                  },
+                  "publicUrlAvailable": {
+                    "type": "boolean"
+                  },
+                  "warning": {
+                    "type": ["object", "null"],
+                    "additionalProperties": false,
+                    "required": ["code", "message"],
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "message": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "allowPrivate": {
+                    "type": "boolean"
+                  },
+                  "envCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "headerCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "hasConfig": {
+                    "type": "boolean"
+                  },
+                  "timeout": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "lastCheckStatus": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "lastCheckAt": {
+                    "type": "string"
+                  },
+                  "lastError": {
+                    "type": "string"
+                  },
+                  "lastErrorCode": {
+                    "type": "string"
+                  },
+                  "health": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["status", "lastCheckAt", "lastError", "toolCount"],
+                    "properties": {
+                      "status": {
+                        "type": "string"
+                      },
+                      "lastCheckAt": {
+                        "type": "string"
+                      },
+                      "lastError": {
+                        "type": "string"
+                      },
+                      "lastErrorCode": {
+                        "type": "string"
+                      },
+                      "toolCount": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "toolCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "toolCacheAt": {
+                    "type": "string"
+                  },
+                  "tokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "activeTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "expiredTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "revokedTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "updatedAt": {
+                    "type": "string"
+                  }
+                }
+              },
               "tools": {
                 "type": "array",
                 "items": {
@@ -38250,7 +39383,190 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "server": {},
+              "server": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "name",
+                  "slug",
+                  "builtin",
+                  "locked",
+                  "transport",
+                  "host",
+                  "enabled",
+                  "directEnabled",
+                  "directPath",
+                  "path",
+                  "url",
+                  "urlSource",
+                  "publicUrlAvailable",
+                  "warning",
+                  "allowPrivate",
+                  "envCount",
+                  "headerCount",
+                  "hasConfig",
+                  "timeout",
+                  "lastCheckStatus",
+                  "lastCheckAt",
+                  "lastError",
+                  "lastErrorCode",
+                  "health",
+                  "toolCount",
+                  "toolCacheAt",
+                  "tokenCount",
+                  "activeTokenCount",
+                  "expiredTokenCount",
+                  "revokedTokenCount",
+                  "createdAt",
+                  "updatedAt"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "slug": {
+                    "type": "string"
+                  },
+                  "builtin": {
+                    "type": "boolean"
+                  },
+                  "locked": {
+                    "type": "boolean"
+                  },
+                  "transport": {
+                    "type": "string",
+                    "enum": ["stdio", "http", "sse", "ws"]
+                  },
+                  "host": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "directEnabled": {
+                    "type": "boolean"
+                  },
+                  "directPath": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "urlSource": {
+                    "type": "string",
+                    "enum": ["configured", "request", "relative"]
+                  },
+                  "publicUrlAvailable": {
+                    "type": "boolean"
+                  },
+                  "warning": {
+                    "type": ["object", "null"],
+                    "additionalProperties": false,
+                    "required": ["code", "message"],
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "message": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "allowPrivate": {
+                    "type": "boolean"
+                  },
+                  "envCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "headerCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "hasConfig": {
+                    "type": "boolean"
+                  },
+                  "timeout": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "lastCheckStatus": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "lastCheckAt": {
+                    "type": "string"
+                  },
+                  "lastError": {
+                    "type": "string"
+                  },
+                  "lastErrorCode": {
+                    "type": "string"
+                  },
+                  "health": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["status", "lastCheckAt", "lastError", "toolCount"],
+                    "properties": {
+                      "status": {
+                        "type": "string"
+                      },
+                      "lastCheckAt": {
+                        "type": "string"
+                      },
+                      "lastError": {
+                        "type": "string"
+                      },
+                      "lastErrorCode": {
+                        "type": "string"
+                      },
+                      "toolCount": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "toolCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "toolCacheAt": {
+                    "type": "string"
+                  },
+                  "tokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "activeTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "expiredTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "revokedTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "updatedAt": {
+                    "type": "string"
+                  }
+                }
+              },
               "diff": {
                 "type": ["object", "null"],
                 "additionalProperties": false,
@@ -38348,7 +39664,190 @@
         "properties": {
           "data": {
             "type": "array",
-            "items": {}
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "name",
+                "slug",
+                "builtin",
+                "locked",
+                "transport",
+                "host",
+                "enabled",
+                "directEnabled",
+                "directPath",
+                "path",
+                "url",
+                "urlSource",
+                "publicUrlAvailable",
+                "warning",
+                "allowPrivate",
+                "envCount",
+                "headerCount",
+                "hasConfig",
+                "timeout",
+                "lastCheckStatus",
+                "lastCheckAt",
+                "lastError",
+                "lastErrorCode",
+                "health",
+                "toolCount",
+                "toolCacheAt",
+                "tokenCount",
+                "activeTokenCount",
+                "expiredTokenCount",
+                "revokedTokenCount",
+                "createdAt",
+                "updatedAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "name": {
+                  "type": "string"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "builtin": {
+                  "type": "boolean"
+                },
+                "locked": {
+                  "type": "boolean"
+                },
+                "transport": {
+                  "type": "string",
+                  "enum": ["stdio", "http", "sse", "ws"]
+                },
+                "host": {
+                  "type": "string"
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "directEnabled": {
+                  "type": "boolean"
+                },
+                "directPath": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "urlSource": {
+                  "type": "string",
+                  "enum": ["configured", "request", "relative"]
+                },
+                "publicUrlAvailable": {
+                  "type": "boolean"
+                },
+                "warning": {
+                  "type": ["object", "null"],
+                  "additionalProperties": false,
+                  "required": ["code", "message"],
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "allowPrivate": {
+                  "type": "boolean"
+                },
+                "envCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "headerCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "hasConfig": {
+                  "type": "boolean"
+                },
+                "timeout": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "lastCheckStatus": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "lastCheckAt": {
+                  "type": "string"
+                },
+                "lastError": {
+                  "type": "string"
+                },
+                "lastErrorCode": {
+                  "type": "string"
+                },
+                "health": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["status", "lastCheckAt", "lastError", "toolCount"],
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    },
+                    "lastCheckAt": {
+                      "type": "string"
+                    },
+                    "lastError": {
+                      "type": "string"
+                    },
+                    "lastErrorCode": {
+                      "type": "string"
+                    },
+                    "toolCount": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                },
+                "toolCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "toolCacheAt": {
+                  "type": "string"
+                },
+                "tokenCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "activeTokenCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "expiredTokenCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "revokedTokenCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "updatedAt": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "pagination": {
             "type": "object",
@@ -38411,7 +39910,210 @@
               "configuredInvalid": {
                 "type": "boolean"
               },
-              "builtin": {},
+              "builtin": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "name",
+                  "slug",
+                  "builtin",
+                  "locked",
+                  "transport",
+                  "command",
+                  "args",
+                  "url",
+                  "directPath",
+                  "aliasPath",
+                  "aliasUrl",
+                  "urlConfigured",
+                  "urlSource",
+                  "publicUrlAvailable",
+                  "warning",
+                  "headers",
+                  "env",
+                  "allowPrivate",
+                  "enabled",
+                  "directEnabled",
+                  "status",
+                  "effectiveToolCount",
+                  "availableToolCount",
+                  "exposedToolCount",
+                  "readonlyToolCount",
+                  "totalToolCount",
+                  "tokenCount",
+                  "activeTokenCount",
+                  "expiredTokenCount",
+                  "revokedTokenCount",
+                  "health",
+                  "toolsVersion",
+                  "lastUsedAt",
+                  "createdAt",
+                  "updatedAt",
+                  "notice"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "const": 0
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "slug": {
+                    "type": "string"
+                  },
+                  "builtin": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "locked": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "transport": {
+                    "type": "string"
+                  },
+                  "command": {
+                    "type": "string"
+                  },
+                  "args": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "directPath": {
+                    "type": "string"
+                  },
+                  "aliasPath": {
+                    "type": "string"
+                  },
+                  "aliasUrl": {
+                    "type": "string"
+                  },
+                  "urlConfigured": {
+                    "type": "boolean"
+                  },
+                  "urlSource": {
+                    "type": "string"
+                  },
+                  "publicUrlAvailable": {
+                    "type": "boolean"
+                  },
+                  "warning": {
+                    "type": ["object", "null"],
+                    "additionalProperties": false,
+                    "required": ["code", "message"],
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "message": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "headers": {
+                    "type": "array",
+                    "items": {}
+                  },
+                  "env": {
+                    "type": "array",
+                    "items": {}
+                  },
+                  "allowPrivate": {
+                    "type": "boolean"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "directEnabled": {
+                    "type": "boolean"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "effectiveToolCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "availableToolCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "exposedToolCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "readonlyToolCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "totalToolCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "tokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "activeTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "expiredTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "revokedTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "health": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["status", "lastCheckAt", "lastError", "toolCount"],
+                    "properties": {
+                      "status": {
+                        "type": "string"
+                      },
+                      "lastCheckAt": {
+                        "type": "string"
+                      },
+                      "lastError": {
+                        "type": "string"
+                      },
+                      "lastErrorCode": {
+                        "type": "string"
+                      },
+                      "toolCount": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "toolsVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "lastUsedAt": {
+                    "type": "string"
+                  },
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "updatedAt": {
+                    "type": "string"
+                  },
+                  "notice": {
+                    "type": "string"
+                  }
+                }
+              },
               "builtinCount": {
                 "type": "integer",
                 "minimum": 0
@@ -38433,7 +40135,190 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "server": {}
+              "server": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "name",
+                  "slug",
+                  "builtin",
+                  "locked",
+                  "transport",
+                  "host",
+                  "enabled",
+                  "directEnabled",
+                  "directPath",
+                  "path",
+                  "url",
+                  "urlSource",
+                  "publicUrlAvailable",
+                  "warning",
+                  "allowPrivate",
+                  "envCount",
+                  "headerCount",
+                  "hasConfig",
+                  "timeout",
+                  "lastCheckStatus",
+                  "lastCheckAt",
+                  "lastError",
+                  "lastErrorCode",
+                  "health",
+                  "toolCount",
+                  "toolCacheAt",
+                  "tokenCount",
+                  "activeTokenCount",
+                  "expiredTokenCount",
+                  "revokedTokenCount",
+                  "createdAt",
+                  "updatedAt"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "slug": {
+                    "type": "string"
+                  },
+                  "builtin": {
+                    "type": "boolean"
+                  },
+                  "locked": {
+                    "type": "boolean"
+                  },
+                  "transport": {
+                    "type": "string",
+                    "enum": ["stdio", "http", "sse", "ws"]
+                  },
+                  "host": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "directEnabled": {
+                    "type": "boolean"
+                  },
+                  "directPath": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "urlSource": {
+                    "type": "string",
+                    "enum": ["configured", "request", "relative"]
+                  },
+                  "publicUrlAvailable": {
+                    "type": "boolean"
+                  },
+                  "warning": {
+                    "type": ["object", "null"],
+                    "additionalProperties": false,
+                    "required": ["code", "message"],
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "message": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "allowPrivate": {
+                    "type": "boolean"
+                  },
+                  "envCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "headerCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "hasConfig": {
+                    "type": "boolean"
+                  },
+                  "timeout": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "lastCheckStatus": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "lastCheckAt": {
+                    "type": "string"
+                  },
+                  "lastError": {
+                    "type": "string"
+                  },
+                  "lastErrorCode": {
+                    "type": "string"
+                  },
+                  "health": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["status", "lastCheckAt", "lastError", "toolCount"],
+                    "properties": {
+                      "status": {
+                        "type": "string"
+                      },
+                      "lastCheckAt": {
+                        "type": "string"
+                      },
+                      "lastError": {
+                        "type": "string"
+                      },
+                      "lastErrorCode": {
+                        "type": "string"
+                      },
+                      "toolCount": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "toolCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "toolCacheAt": {
+                    "type": "string"
+                  },
+                  "tokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "activeTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "expiredTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "revokedTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "updatedAt": {
+                    "type": "string"
+                  }
+                }
+              }
             }
           }
         }
@@ -38447,18 +40332,398 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "server": {},
+              "server": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "name",
+                  "slug",
+                  "builtin",
+                  "locked",
+                  "transport",
+                  "host",
+                  "enabled",
+                  "directEnabled",
+                  "directPath",
+                  "path",
+                  "url",
+                  "urlSource",
+                  "publicUrlAvailable",
+                  "warning",
+                  "allowPrivate",
+                  "envCount",
+                  "headerCount",
+                  "hasConfig",
+                  "timeout",
+                  "lastCheckStatus",
+                  "lastCheckAt",
+                  "lastError",
+                  "lastErrorCode",
+                  "health",
+                  "toolCount",
+                  "toolCacheAt",
+                  "tokenCount",
+                  "activeTokenCount",
+                  "expiredTokenCount",
+                  "revokedTokenCount",
+                  "createdAt",
+                  "updatedAt"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "slug": {
+                    "type": "string"
+                  },
+                  "builtin": {
+                    "type": "boolean"
+                  },
+                  "locked": {
+                    "type": "boolean"
+                  },
+                  "transport": {
+                    "type": "string",
+                    "enum": ["stdio", "http", "sse", "ws"]
+                  },
+                  "host": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "directEnabled": {
+                    "type": "boolean"
+                  },
+                  "directPath": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "urlSource": {
+                    "type": "string",
+                    "enum": ["configured", "request", "relative"]
+                  },
+                  "publicUrlAvailable": {
+                    "type": "boolean"
+                  },
+                  "warning": {
+                    "type": ["object", "null"],
+                    "additionalProperties": false,
+                    "required": ["code", "message"],
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "message": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "allowPrivate": {
+                    "type": "boolean"
+                  },
+                  "envCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "headerCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "hasConfig": {
+                    "type": "boolean"
+                  },
+                  "timeout": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "lastCheckStatus": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "lastCheckAt": {
+                    "type": "string"
+                  },
+                  "lastError": {
+                    "type": "string"
+                  },
+                  "lastErrorCode": {
+                    "type": "string"
+                  },
+                  "health": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["status", "lastCheckAt", "lastError", "toolCount"],
+                    "properties": {
+                      "status": {
+                        "type": "string"
+                      },
+                      "lastCheckAt": {
+                        "type": "string"
+                      },
+                      "lastError": {
+                        "type": "string"
+                      },
+                      "lastErrorCode": {
+                        "type": "string"
+                      },
+                      "toolCount": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "toolCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "toolCacheAt": {
+                    "type": "string"
+                  },
+                  "tokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "activeTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "expiredTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "revokedTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "updatedAt": {
+                    "type": "string"
+                  }
+                }
+              },
               "tools": {
                 "type": "array",
-                "items": {}
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "originalName": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "category": {
+                      "type": "string"
+                    },
+                    "permission": {
+                      "type": "string"
+                    },
+                    "risk": {
+                      "type": "string"
+                    },
+                    "riskKind": {
+                      "type": "string"
+                    },
+                    "riskNotes": {
+                      "type": "string"
+                    },
+                    "scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "mcpExposed": {
+                      "type": "boolean"
+                    },
+                    "defaultEnabled": {
+                      "type": "boolean"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "available": {
+                      "type": "boolean"
+                    },
+                    "dependencyAvailable": {
+                      "type": "boolean"
+                    },
+                    "unavailableReason": {
+                      "type": "string"
+                    },
+                    "lastUsedAt": {
+                      "type": "string"
+                    },
+                    "settingsHash": {
+                      "type": "string"
+                    },
+                    "firstSeen": {
+                      "type": "boolean"
+                    },
+                    "serverId": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "serverName": {
+                      "type": "string"
+                    },
+                    "serverSlug": {
+                      "type": "string"
+                    },
+                    "memberEnabled": {
+                      "type": "boolean"
+                    },
+                    "finalName": {
+                      "type": "string"
+                    },
+                    "toolName": {
+                      "type": "string"
+                    },
+                    "inputSchema": {},
+                    "annotations": {}
+                  }
+                }
               },
               "categories": {
                 "type": "array",
-                "items": {}
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "key",
+                    "name",
+                    "label",
+                    "description",
+                    "defaultEnabled",
+                    "toolCount",
+                    "exposedCount",
+                    "enabledCount",
+                    "availableCount",
+                    "triState",
+                    "state",
+                    "available",
+                    "unavailableReason"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "key": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "defaultEnabled": {
+                      "type": "boolean"
+                    },
+                    "toolCount": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "exposedCount": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "enabledCount": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "availableCount": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "triState": {
+                      "type": "string",
+                      "enum": ["on", "off", "partial"]
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": ["on", "off", "partial"]
+                    },
+                    "available": {
+                      "type": "boolean"
+                    },
+                    "unavailableReason": {
+                      "type": "string"
+                    }
+                  }
+                }
               },
               "profiles": {
                 "type": "array",
-                "items": {}
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "key",
+                    "name",
+                    "description",
+                    "readonly",
+                    "toolCount",
+                    "scopes",
+                    "available"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "readonly": {
+                      "type": "boolean"
+                    },
+                    "toolCount": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "available": {
+                      "type": "boolean"
+                    }
+                  }
+                }
               },
               "toolCount": {
                 "type": "integer",
@@ -39275,6 +41540,9 @@
             "minimum": 1
           },
           "lastCheckStatus": {
+            "type": "string"
+          },
+          "status": {
             "type": "string"
           },
           "lastCheckAt": {

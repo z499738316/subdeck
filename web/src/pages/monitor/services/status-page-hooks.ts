@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { StatusPageState } from '@/lib/api-types';
+import type { StatusPageState } from '../monitor-types';
 import { api } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 import { copyText } from '@/lib/copy';
@@ -48,7 +48,12 @@ export function useStatusPageSettings(
     setSavingField(field);
     setActionError(null);
     try {
-      const next = await api.updateStatusPage({ [field]: value });
+      const next = (
+        await api.updateStatusPage({
+          enabled: field === 'enabled' ? value : enabled,
+          tokenRequired: field === 'tokenRequired' ? value : tokenRequired,
+        })
+      ).data;
       applyState(next);
     } catch (error) {
       if (field === 'enabled') setEnabled(previous);
@@ -78,8 +83,8 @@ export function useStatusPageLinkActions(options: {
 
   const resolveFullAddress = async (): Promise<string> => {
     if (!tokenRequired) return baseAddress;
-    const { token } = await api.statusPageToken();
-    return withToken(baseAddress, token);
+    const { data } = await api.statusPageToken();
+    return withToken(baseAddress, data.token);
   };
 
   const copyAddress = async () => {
@@ -135,8 +140,9 @@ export function useStatusPageDanger(options: {
     setDangerSaving(true);
     setActionError(null);
     try {
-      const next =
-        action === 'reset' ? await api.resetStatusPageSlug() : await api.rotateStatusPageToken();
+      const next = (
+        action === 'reset' ? await api.resetStatusPageSlug() : await api.rotateStatusPageToken()
+      ).data;
       applyState(next);
       toast.success(action === 'reset' ? '重置完成' : '轮换完成');
     } catch (error) {

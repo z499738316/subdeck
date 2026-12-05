@@ -1,4 +1,4 @@
-import type { RuleFormat } from '@/lib/api-types';
+import type { RuleFormat } from '@/pages/aggregates/aggregate-types';
 
 /** 订阅链接默认格式：无 target 即 mihomo，也是客户端最常用的格式。 */
 export const DEFAULT_LINK_FORMAT_ID = 'mihomo';

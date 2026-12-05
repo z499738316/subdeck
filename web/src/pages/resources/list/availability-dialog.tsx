@@ -20,7 +20,7 @@ import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
 import { StatReadout } from '@/components/common/stat-readout';
-import type { Resource } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
 import { formatDateTime, formatRelative } from '@/lib/format';
 import { queryKeys } from '@/lib/query-keys';
@@ -193,7 +193,7 @@ function availabilityBody({
 }
 
 /** 模型选择状态：默认首个映射；关闭时清空手选，下次打开重新回到默认值。 */
-function useAvailabilityModelSelection(resource: Resource | null, open: boolean) {
+function useAvailabilityModelSelection(resource: ResourceSummary | null, open: boolean) {
   const options = useMemo(() => availabilityModelOptions(resource?.ai), [resource]);
   const fallback = useMemo(() => defaultAvailabilityModel(resource?.ai), [resource]);
   const [picked, setPicked] = useState<string | null>(null);
@@ -210,17 +210,17 @@ function useAvailabilityModelSelection(resource: Resource | null, open: boolean)
 }
 
 function useAvailabilityQuery(
-  resource: Resource | null,
+  resource: ResourceSummary | null,
   range: AvailabilityRange,
   model: string,
   open: boolean,
 ) {
   return useQuery({
-    queryKey: queryKeys.resourceAvailability(resource?.id ?? 'none', range, model),
+    queryKey: queryKeys.resourceAvailability(resource?.id ?? 'none', { range, model }),
     queryFn: () =>
       api.availability(resource?.id ?? 0, {
         range,
-        tz: -new Date().getTimezoneOffset(),
+        tzMinutes: -new Date().getTimezoneOffset(),
         ...(model ? { model } : {}),
       }),
     enabled: open && Boolean(resource?.id),
@@ -235,7 +235,7 @@ export function AvailabilityDialog({
   range,
   onRangeChange,
 }: {
-  resource: Resource | null;
+  resource: ResourceSummary | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   range: AvailabilityRange;

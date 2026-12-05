@@ -1,8 +1,16 @@
-import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import {
+  e2eApiContext,
+  expect,
+  test,
+  type APIRequestContext,
+  type Locator,
+  type Page,
+} from '../helpers/playwright';
 import {
   BASE_PATH,
   createAggregate,
   createResource,
+  deleteEntity,
   gotoHash,
   loginApi,
   uniqueSuffix,
@@ -61,7 +69,7 @@ function longListModels() {
 }
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
   longList = await createResource(
     api,
@@ -95,7 +103,6 @@ test.beforeAll(async ({ playwright, baseURL }) => {
         { resourceId: chatA.id, model: 'mock-chat-up', type: 'chat', priority: 20, weight: 10 },
         { resourceId: chatB.id, model: 'mock-chat-2', type: 'chat', priority: 10, weight: 10 },
       ],
-      scene: 'all',
     },
     accessToken: `R1-T-ai2-primary-${uniqueSuffix()}`,
   });
@@ -109,7 +116,6 @@ test.beforeAll(async ({ playwright, baseURL }) => {
         { resourceId: chatA.id, model: 'mock-chat-up', type: 'chat', priority: 10, weight: 30 },
         { resourceId: chatB.id, model: 'mock-chat-2', type: 'chat', priority: 10, weight: 70 },
       ],
-      scene: 'all',
     },
     accessToken: `R1-T-ai2-regular-${uniqueSuffix()}`,
   });
@@ -118,13 +124,13 @@ test.beforeAll(async ({ playwright, baseURL }) => {
 test.afterAll(async () => {
   for (const aggregate of [primary, regular]) {
     if (!aggregate) continue;
-    const response = await api.delete(`${BASE_PATH}/api/aggregates/${aggregate.id}`);
-    expect([200, 204, 404], `清理 AI 聚合 #${aggregate.id}`).toContain(response.status());
+    const response = await deleteEntity(api, `${BASE_PATH}/api/v1/aggregates/${aggregate.id}`);
+    expect([200, 204, 404], `清理 AI 聚合 #${aggregate.id}`).toContain(response.status);
   }
   for (const resource of [chatA, chatB, longList]) {
     if (!resource) continue;
-    const response = await api.delete(`${BASE_PATH}/api/resources/${resource.id}`);
-    expect([200, 204, 404], `清理 AI 模型 #${resource.id}`).toContain(response.status());
+    const response = await deleteEntity(api, `${BASE_PATH}/api/v1/resources/${resource.id}`);
+    expect([200, 204, 404], `清理 AI 模型 #${resource.id}`).toContain(response.status);
   }
   await api?.dispose();
 });
@@ -296,15 +302,15 @@ test('AI 编辑器：常规按对外名分组，优先级/权重与添加目标�
 
   await dialog.getByRole('button', { name: '保存并发布' }).click();
   await expect(dialog).toBeHidden();
-  const response = await api.get(`${BASE_PATH}/api/aggregates/${regular.id}`);
+  const response = await api.get(`${BASE_PATH}/api/v1/aggregates/${regular.id}`);
   expect(response.status(), await response.text()).toBe(200);
   const saved = (
     (await response.json()) as {
-      aggregate: AggregateFixture & {
+      data: AggregateFixture & {
         config: { mode: string; targets: Array<Record<string, unknown>> };
       };
     }
-  ).aggregate;
+  ).data;
   expect(saved.config.mode).toBe('regular');
   expect(saved.config).not.toHaveProperty('scene');
   expect(saved.config.targets).toHaveLength(3);
@@ -455,13 +461,12 @@ test('AI 编辑器：主备失效目标留在原顺序并阻断保存', async ({
           weight: 10,
         },
       ],
-      scene: 'all',
     },
     accessToken: `R1-T-ai2-broken-${suffix}`,
   });
   try {
-    const deleted = await api.delete(`${BASE_PATH}/api/resources/${resource.id}`);
-    expect([200, 204, 404]).toContain(deleted.status());
+    const deleted = await deleteEntity(api, `${BASE_PATH}/api/v1/resources/${resource.id}`);
+    expect([200, 204, 404]).toContain(deleted.status);
     await openAiPage(page, 1440, 900);
     const dialog = await openEditor(page, aggregate.id);
     await expect(dialog.getByTestId('ai-target-list')).toHaveAttribute('data-view', 'ordered');
@@ -473,7 +478,7 @@ test('AI 编辑器：主备失效目标留在原顺序并阻断保存', async ({
     await dialog.getByRole('button', { name: '保存并发布' }).click();
     await expect(dialog.getByRole('alert')).toContainText('请至少添加一个目标');
   } finally {
-    const response = await api.delete(`${BASE_PATH}/api/aggregates/${aggregate.id}`);
-    expect([200, 204, 404]).toContain(response.status());
+    const response = await deleteEntity(api, `${BASE_PATH}/api/v1/aggregates/${aggregate.id}`);
+    expect([200, 204, 404]).toContain(response.status);
   }
 });

@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import type { Resource, ResourceKind } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
+import type { ResourceKind } from '@/lib/types';
 import { aiCountDisplays, buildFilterCounts } from './resource-counts';
 
-function resource(id: number, kind: ResourceKind, extra: Partial<Resource> = {}): Resource {
+function resource(
+  id: number,
+  kind: ResourceKind,
+  extra: Partial<ResourceSummary> = {},
+): ResourceSummary {
   return {
     id,
     kind,
@@ -11,14 +16,15 @@ function resource(id: number, kind: ResourceKind, extra: Partial<Resource> = {})
     description: '',
     ruleType: kind === 'rules' ? 'proxy' : '',
     ai: null,
+    revision: 1,
     ...extra,
-  } as unknown as Resource;
+  };
 }
 
 const resources = [
   resource(1, 'rules'),
   resource(2, 'ai_model', {
-    ai: { modelType: 'embedding' } as unknown as Resource['ai'],
+    ai: { modelType: 'embedding' },
   }),
   resource(3, 'raw'),
 ];

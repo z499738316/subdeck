@@ -15,9 +15,12 @@ import { spawn } from 'node:child_process';
 import { Database } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { generateSecretKey } from '../src/platform/crypto.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-fetch-http-'));
+// 3.0 空库不生成 secret.key；写 API Key 需要配对 key（见 schema-3.0 §9）。
+generateSecretKey(path.join(dataDir, 'secret.key'));
 let child = null;
 let base = '';
 let cookie = '';
@@ -42,7 +45,7 @@ async function waitForServer(timeoutMs = 30_000) {
   while (Date.now() < deadline) {
     if (child.exitCode !== null) throw new Error(`临时服务提前退出：\n${serverLog}`);
     try {
-      const response = await fetch(`${base}/api/auth/me`);
+      const response = await fetch(`${base}/api/v1/auth/me`);
       if (response.ok) return;
     } catch {
       /* 未就绪 */
@@ -113,12 +116,12 @@ function mockHandler(req, res) {
 }
 
 async function createResource(ai, name) {
-  const response = await api('/api/resources', {
+  const response = await api('/api/v1/resources', {
     method: 'POST',
     body: { name, kind: 'ai_model', ai },
   });
   assert.equal(response.response.status, 201, response.text);
-  return response.json.resource;
+  return response.json.data.resource;
 }
 
 function aiBase(overrides = {}) {
@@ -127,7 +130,6 @@ function aiBase(overrides = {}) {
     auth: 'none',
     model: 'mock-chat',
     modelType: 'chat',
-    mappings: ['mock-chat'],
     endpoints: [{ name: 'Chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
     ...overrides,
   };
@@ -152,7 +154,7 @@ test.before(async () => {
   child.stderr.on('data', (chunk) => (serverLog += chunk));
   base = `http://127.0.0.1:${port}`;
   await waitForServer();
-  const login = await fetch(`${base}/api/auth/login`, {
+  const login = await fetch(`${base}/api/v1/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ username: 'admin', password: 'fetch-test-password' }),
@@ -172,21 +174,21 @@ test.after(async () => {
 
 test('auth=none：GET /v1/models，去重/trim，空 ID 忽略；不写资源/用量', async () => {
   const resource = await createResource(aiBase(), 'fetch-none');
-  const before = await api(`/api/resources/${resource.id}`);
-  const result = await api('/api/ai/models/fetch', {
+  const before = await api(`/api/v1/resources/${resource.id}`);
+  const result = await api('/api/v1/ai/models/actions/fetch', {
     method: 'POST',
     body: { resourceId: resource.id, baseUrl: aiBase().baseUrl, auth: 'none' },
   });
   assert.equal(result.response.status, 200, result.text);
   assert.deepEqual(
-    result.json.models.map((item) => item.id),
+    result.json.data.models.map((item) => item.id),
     ['model-a', 'model-b'],
   );
-  assert.equal(result.json.count, 2);
-  assert.ok(result.json.ok);
+  assert.equal(result.json.data.count, 2);
+  assert.ok(result.json.data.ok);
   assert.ok(!result.text.includes('sk-'));
-  const after = await api(`/api/resources/${resource.id}`);
-  assert.deepEqual(after.json.resource.ai.models, before.json.resource.ai.models);
+  const after = await api(`/api/v1/resources/${resource.id}`);
+  assert.deepEqual(after.json.data.ai.models, before.json.data.ai.models);
   const db = new Database(path.join(dataDir, 'subdeck.db'));
   const counters = db.prepare('SELECT COUNT(*) AS count FROM ai_usage_counters').get();
   db.close();
@@ -202,13 +204,13 @@ test('auth=auto：使用第一个启用密钥；提交 apiKey 优先', async () 
     }),
     'fetch-auto',
   );
-  const viaStored = await api('/api/ai/models/fetch', {
+  const viaStored = await api('/api/v1/ai/models/actions/fetch', {
     method: 'POST',
     body: { resourceId: resource.id, baseUrl: `http://127.0.0.1:${mockPort}/authed`, auth: 'auto' },
   });
   assert.equal(viaStored.response.status, 200, viaStored.text);
-  assert.deepEqual(viaStored.json.models, [{ id: 'ok-model' }]);
-  const viaSubmitted = await api('/api/ai/models/fetch', {
+  assert.deepEqual(viaStored.json.data.models, [{ id: 'ok-model' }]);
+  const viaSubmitted = await api('/api/v1/ai/models/actions/fetch', {
     method: 'POST',
     body: {
       resourceId: resource.id,
@@ -228,28 +230,29 @@ test('auth=auto：使用第一个启用密钥；提交 apiKey 优先', async () 
 
 test('错误：401、非 JSON、空列表、重定向、缺 baseUrl 均不静默成功', async () => {
   const resource = await createResource(aiBase(), 'fetch-errors');
-  const headers401 = await api('/api/ai/models/fetch', {
+  const headers401 = await api('/api/v1/ai/models/actions/fetch', {
     method: 'POST',
     body: { resourceId: resource.id, baseUrl: `http://127.0.0.1:${mockPort}/authed`, auth: 'none' },
   });
-  assert.equal(headers401.response.status, 400, headers401.text);
-  assert.match(headers401.json.error.message, /HTTP 401/);
+  assert.equal(headers401.response.status, 502, headers401.text);
+  assert.equal(headers401.json.error.code, 'upstream_error');
+  assert.equal(headers401.json.error.details.reason, 'auth');
 
-  const text = await api('/api/ai/models/fetch', {
+  const text = await api('/api/v1/ai/models/actions/fetch', {
     method: 'POST',
     body: { resourceId: resource.id, baseUrl: `http://127.0.0.1:${mockPort}/text`, auth: 'none' },
   });
   assert.equal(text.response.status, 502, text.text);
-  assert.match(text.json.error.message, /模型列表/);
+  assert.equal(text.json.error.code, 'upstream_error');
 
-  const empty = await api('/api/ai/models/fetch', {
+  const empty = await api('/api/v1/ai/models/actions/fetch', {
     method: 'POST',
     body: { resourceId: resource.id, baseUrl: `http://127.0.0.1:${mockPort}/empty`, auth: 'none' },
   });
   assert.equal(empty.response.status, 200, empty.text);
-  assert.equal(empty.json.count, 0);
+  assert.equal(empty.json.data.count, 0);
 
-  const redirect = await api('/api/ai/models/fetch', {
+  const redirect = await api('/api/v1/ai/models/actions/fetch', {
     method: 'POST',
     body: {
       resourceId: resource.id,
@@ -258,17 +261,18 @@ test('错误：401、非 JSON、空列表、重定向、缺 baseUrl 均不静默
     },
   });
   assert.equal(redirect.response.status, 502, redirect.text);
-  assert.match(redirect.json.error.message, /重定向/);
+  assert.equal(redirect.json.error.code, 'upstream_error');
 
-  const missing = await api('/api/ai/models/fetch', {
+  const missing = await api('/api/v1/ai/models/actions/fetch', {
     method: 'POST',
     body: { resourceId: resource.id, baseUrl: '', auth: 'none' },
   });
-  assert.equal(missing.response.status, 400, missing.text);
+  assert.equal(missing.response.status, 422, missing.text);
+  assert.equal(missing.json.error.code, 'validation_failed');
 });
 
 test('未登录不能调用 FetchModels', async () => {
-  const response = await fetch(`${base}/api/ai/models/fetch`, {
+  const response = await fetch(`${base}/api/v1/ai/models/actions/fetch`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: '{}',

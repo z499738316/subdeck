@@ -1,4 +1,4 @@
-import type { MonitorChartPoint, MonitorItem, MonitorLastNotification } from '@/lib/api-types';
+import type { MonitorChartPoint, MonitorItem, MonitorLastNotification } from '../monitor-types';
 import { Bell, ChartLine, Eye, EyeOff, Pause, Pencil, Play, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';

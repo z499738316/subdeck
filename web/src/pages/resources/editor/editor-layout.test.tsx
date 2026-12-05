@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 
 vi.mock('@/components/common/code-editor', () => ({
   CodeEditor: (props: { height?: string | number }) => (
@@ -14,7 +14,7 @@ import { EditorPageHeader, type EditorPageHeaderProps } from './editor-page-head
 import { EditorToolbar, type EditorToolbarProps } from './editor-toolbar';
 import { EditorWorkspace } from './editor-workspace';
 
-function detail(partial: Partial<ResourceDetail> = {}): ResourceDetail {
+function detail(partial: Partial<ResourceView> = {}): ResourceView {
   return {
     id: 1,
     slug: 'demo',
@@ -38,6 +38,7 @@ function detail(partial: Partial<ResourceDetail> = {}): ResourceDetail {
     createdAt: '',
     updatedAt: '',
     stats: {},
+    content: '',
     ...partial,
   };
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { HostItem, HostsResponse, HostsSummary } from '@/lib/api-types';
+import type { HostItem, HostsResponse, HostsSummary } from '../monitor-types';
 import { api } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 
@@ -53,7 +53,7 @@ export interface HostsDataState {
 export function useHostsData(active: boolean): HostsDataState {
   const visible = usePageVisible();
   const query = useQuery<HostsResponse>({
-    queryKey: queryKeys.hosts,
+    queryKey: queryKeys.hosts(),
     queryFn: () => api.hosts(),
     enabled: active,
     staleTime: HOSTS_REFETCH_MS,
@@ -76,9 +76,9 @@ export function useHostsData(active: boolean): HostsDataState {
 
   const isFirstError = query.isError && !query.data;
   return {
-    hosts: query.data?.hosts ?? [],
-    summary: query.data?.summary ?? null,
-    agentLatestVersion: query.data?.agentLatestVersion ?? '',
+    hosts: query.data?.data ?? [],
+    summary: query.data?.meta.summary ?? null,
+    agentLatestVersion: query.data?.meta.agentLatestVersion ?? '',
     isFirstLoading: query.isPending,
     isFirstError,
     isRefreshError: query.isError && Boolean(query.data),
@@ -95,11 +95,11 @@ export function applyHostToCache(
   host: HostItem,
 ): HostsResponse | undefined {
   if (!previous) return previous;
-  const exists = previous.hosts.some((item) => item.id === host.id);
+  const exists = previous.data.some((item) => item.id === host.id);
   return {
     ...previous,
-    hosts: exists
-      ? previous.hosts.map((item) => (item.id === host.id ? host : item))
-      : [...previous.hosts, host],
+    data: exists
+      ? previous.data.map((item) => (item.id === host.id ? host : item))
+      : [...previous.data, host],
   };
 }

@@ -1,4 +1,4 @@
-import type { JsonObject } from '@/lib/api-types';
+import type { HolidayCalendarResponse } from '@/lib/contracts/generated';
 import { ApiError } from '@/lib/errors';
 
 export const HOLIDAY_MAX_BYTES = 64 * 1024;
@@ -131,8 +131,8 @@ function readOverride(value: unknown): HolidayOverride | null {
   };
 }
 
-export function readHolidayCalendar(payload: JsonObject | null | undefined): HolidayCalendar {
-  const root = asRecord(payload);
+export function readHolidayCalendar(payload: HolidayCalendarResponse): HolidayCalendar {
+  const root = asRecord(asRecord(payload).data);
   const builtin = asRecord(root.builtin);
   const remote = asRecord(root.remote);
   const rowsRaw = Array.isArray(remote.years) ? remote.years : [];
@@ -285,26 +285,14 @@ export function validateHolidayDraft(text: string): HolidayDraftResult {
 
 export function holidayErrorItems(error: unknown): HolidayErrorItem[] {
   if (!(error instanceof ApiError)) return [];
-  const data = error.data;
-  if (!data || typeof data !== 'object') return [];
-  const payload = (data as Record<string, unknown>).error;
-  if (!payload || typeof payload !== 'object') return [];
-  const raw = (payload as Record<string, unknown>).errors;
-  if (!Array.isArray(raw)) return [];
-  return raw
+  const detail = asRecord(error.details);
+  const index = Number.isInteger(Number(detail.index)) ? Number(detail.index) : undefined;
+  const length = Number.isInteger(Number(detail.length)) ? Number(detail.length) : undefined;
+  return error.fieldErrors
     .map((item): HolidayErrorItem | null => {
-      if (typeof item === 'string') return { message: item };
-      if (item && typeof item === 'object') {
-        const row = item as Record<string, unknown>;
-        const message = typeof row.message === 'string' ? row.message : '';
-        if (!message) return null;
-        return {
-          message,
-          index: Number.isInteger(Number(row.index)) ? Number(row.index) : undefined,
-          length: Number.isInteger(Number(row.length)) ? Number(row.length) : undefined,
-        };
-      }
-      return null;
+      const message = item.message || item.path;
+      if (!message) return null;
+      return { message, index, length };
     })
     .filter((item): item is HolidayErrorItem => item !== null);
 }

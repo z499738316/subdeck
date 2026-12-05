@@ -8,7 +8,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
-import type { McpServer } from '@/lib/api-types';
+import type { McpServer } from '@/components/mcp/types';
 import { ServerEditorBody } from './server-editor-fields';
 import { useServerEditor } from './use-server-editor';
 

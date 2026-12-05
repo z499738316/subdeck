@@ -64,11 +64,13 @@ test('入队调用点只传最小对象，不把完整行交给 vm-metrics', () 
   assert.match(service, /function serviceMetricFields/);
 });
 
-test('查询路径用 withQuery 编码：metrics 参数不手工拼接', () => {
+test('查询路径走契约 operation，metrics 参数不手工拼接', () => {
   const api = read('web/src/lib/api/monitor.ts');
-  assert.match(api, /withQuery\(`\/api\/hosts\/\$\{Number\(id\)\}\/metrics`, \{ range \}\)/);
-  assert.match(api, /withQuery\(`\/api\/monitors\/\$\{Number\(id\)\}\/metrics`, \{ range \}\)/);
+  assert.match(api, /request<B4MetricsResponse>\('hostsMetrics'/);
+  assert.match(api, /request<B4MetricsResponse>\('monitorsMetrics'/);
+  assert.match(api, /query: \{ range, step \}/);
   assert.doesNotMatch(api, /\?range=/);
+  assert.doesNotMatch(api, /withQuery\(/);
 });
 
 test('前端历史实现无 dangerouslySetInnerHTML/innerHTML/eval', () => {
@@ -91,8 +93,8 @@ test('前端历史实现无 dangerouslySetInnerHTML/innerHTML/eval', () => {
     assert.doesNotMatch(source, /localStorage|sessionStorage|indexedDB/, file);
   }
   const api = read('web/src/lib/api/monitor.ts');
-  assert.match(api, /hostMetrics: \(id: number \| string, range: MetricsRange\)/);
-  assert.match(api, /monitorMetrics: \(id: number \| string, range: MetricsRange\)/);
+  assert.match(api, /hostMetrics: \(id: Id, range: MetricsRange/);
+  assert.match(api, /monitorMetrics: \(id: Id, range: MetricsRange/);
 });
 
 test('容器不新增 8428 暴露或 host 网络；VM 地址只来自固定配置', () => {

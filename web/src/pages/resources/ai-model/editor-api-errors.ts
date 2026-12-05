@@ -5,25 +5,21 @@ export function localizeAiTerm(message: string): string {
   return message.replaceAll('API Key', '默认密钥');
 }
 
-export function serverFieldIssues(error: unknown): { field: string; message: string }[] {
-  if (!(error instanceof ApiError) || !error.data || typeof error.data !== 'object') return [];
-  const errorBody = (error.data as Record<string, unknown>).error;
-  if (!errorBody || typeof errorBody !== 'object') return [];
-  const body = errorBody as Record<string, unknown>;
-  const issues: { field: string; message: string }[] = [];
-  if (Array.isArray(body.errorDetails)) {
-    for (const item of body.errorDetails) {
-      if (!item || typeof item !== 'object') continue;
-      const detail = item as Record<string, unknown>;
-      if (typeof detail.field === 'string' && typeof detail.message === 'string') {
-        issues.push({ field: detail.field, message: localizeAiTerm(detail.message) });
-      }
-    }
-  }
-  if (!issues.length && typeof body.field === 'string' && typeof error.message === 'string') {
-    issues.push({ field: body.field, message: localizeAiTerm(error.message) });
-  }
-  return issues;
+/** 契约字段路径 → 表单路径：去掉 `body.`/`ai.` 前缀，`models[0]` → `models.0`。 */
+export function normalizeServerFieldPath(path: string): string {
+  return path
+    .trim()
+    .replace(/^body\./, '')
+    .replace(/^ai\./, '')
+    .replace(/\[(\d+)\]/g, '.$1');
+}
+
+export function fieldIssuesOf(error: unknown): { field: string; message: string }[] {
+  if (!(error instanceof ApiError)) return [];
+  return error.fieldErrors.map((item) => ({
+    field: normalizeServerFieldPath(item.path),
+    message: localizeAiTerm(item.message),
+  }));
 }
 
 export function describeTestError(error: unknown): string {

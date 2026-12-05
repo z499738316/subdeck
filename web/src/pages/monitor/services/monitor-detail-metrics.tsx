@@ -1,4 +1,4 @@
-import type { MonitorItem } from '@/lib/api-types';
+import type { MonitorItem } from '../monitor-types';
 import { cn } from '@/lib/utils';
 import { MonitorStatusChip } from './monitor-badges';
 import {

@@ -3,9 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   Aggregate,
   AggregateContentCacheEntry,
-  AggregateResponse,
   RuleFormat,
-} from '@/lib/api-types';
+} from '@/pages/aggregates/aggregate-types';
 import { api } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 import { errorMessage } from '@/lib/errors';
@@ -158,14 +157,15 @@ function useClearContentCache(aggregateId: number) {
   const [clearError, setClearError] = React.useState('');
   const mutation = useMutation({
     mutationFn: () => api.clearAggregateContentCache(aggregateId),
-    onSuccess: (result) => {
-      queryClient.setQueryData<AggregateResponse>(queryKeys.aggregate(aggregateId), (current) =>
-        current ? { ...current, aggregate: { ...current.aggregate, contentCache: [] } } : current,
+    onSuccess: () => {
+      queryClient.setQueryData<{ data: Aggregate }>(
+        queryKeys.aggregate(aggregateId),
+        (current: { data: Aggregate } | undefined) =>
+          current ? { data: { ...current.data, contentCache: [] } } : current,
       );
       setConfirmOpen(false);
       setClearError('');
-      if (result.cleared > 0) toast.success(`清除 ${result.cleared} 个格式的内容快照`);
-      else toast.info('没有可清除的内容快照');
+      toast.success('内容快照已清除');
       void queryClient.invalidateQueries({ queryKey: queryKeys.aggregate(aggregateId) });
     },
     onError: (err) => {
@@ -255,7 +255,15 @@ export function AggregateContentCacheSection({
     if (wasConfirmOpen.current && !confirmOpen) triggerRef.current?.focus();
     wasConfirmOpen.current = confirmOpen;
   }, [confirmOpen]);
-  const entries = query.data?.aggregate?.contentCache ?? [];
+  const entries: AggregateContentCacheEntry[] = (query.data?.data?.contentCache ?? []).map(
+    (entry) => ({
+      formatId: String(entry.formatId || ''),
+      bytes: Number(entry.bytes) || 0,
+      cachedAt: String(entry.cachedAt || ''),
+      lastFailedAt: entry.lastFailedAt ?? null,
+      lastError: String(entry.lastError || ''),
+    }),
+  );
   const unavailable = query.isPending || query.isError || entries.length === 0;
   const openConfirm = () => {
     if (unavailable) return;

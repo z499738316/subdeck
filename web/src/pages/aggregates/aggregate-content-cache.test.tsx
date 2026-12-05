@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { Aggregate, AggregateContentCacheEntry, RuleFormat } from '@/lib/api-types';
+import type {
+  Aggregate,
+  AggregateContentCacheEntry,
+  RuleFormat,
+} from '@/pages/aggregates/aggregate-types';
 import { renderWithProviders } from '@/test/utils';
 import { AggregateContentCacheSection } from './aggregate-content-cache';
 
@@ -74,7 +78,7 @@ function entry(overrides: Partial<AggregateContentCacheEntry> = {}): AggregateCo
 
 function renderSection(entries: AggregateContentCacheEntry[] | undefined, formats = FORMATS) {
   apiMocks.aggregate.mockResolvedValue({
-    aggregate: { ...aggregate(), contentCache: entries },
+    data: { ...aggregate(), contentCache: entries },
   });
   return renderWithProviders(
     <AggregateContentCacheSection aggregate={aggregate()} formats={formats} />,
@@ -159,7 +163,7 @@ describe('内容快照区：数据与三态', () => {
 
 describe('内容快照区：加载与错误', () => {
   it('加载中显示 role=status，失败显示内联错误并可重试', async () => {
-    const pending = deferred<{ aggregate: Aggregate }>();
+    const pending = deferred<unknown>();
     apiMocks.aggregate.mockReturnValueOnce(pending.promise);
     renderWithProviders(<AggregateContentCacheSection aggregate={aggregate()} formats={FORMATS} />);
     expect(screen.getByRole('status')).toBeInTheDocument();
@@ -169,7 +173,7 @@ describe('内容快照区：加载与错误', () => {
     renderWithProviders(<AggregateContentCacheComponentReload />);
     const alert = await screen.findByRole('alert');
     expect(within(alert).getByText(/内容快照加载失败：网络不可用/)).toBeInTheDocument();
-    apiMocks.aggregate.mockResolvedValueOnce({ aggregate: { ...aggregate(), contentCache: [] } });
+    apiMocks.aggregate.mockResolvedValueOnce({ data: { ...aggregate(), contentCache: [] } });
     await userEvent.click(within(alert).getByRole('button', { name: '重试' }));
     await waitFor(() => expect(apiMocks.aggregate).toHaveBeenCalledTimes(3));
   });
@@ -198,11 +202,11 @@ describe('内容快照区：清除确认', () => {
 
   it('确认后只调用一次；成功清空空态并提示清除数量', async () => {
     const user = userEvent.setup();
-    const pending = deferred<{ ok: boolean; cleared: number }>();
+    const pending = deferred<void>();
     apiMocks.clearAggregateContentCache.mockReturnValueOnce(pending.promise);
     renderSection([entry({ formatId: 'mihomo' }), entry({ formatId: 'shadowrocket' })]);
     await screen.findByText('Clash.Meta (mihomo)');
-    apiMocks.aggregate.mockResolvedValue({ aggregate: { ...aggregate(), contentCache: [] } });
+    apiMocks.aggregate.mockResolvedValue({ data: { ...aggregate(), contentCache: [] } });
     await user.click(screen.getByRole('button', { name: '清除内容快照' }));
     const dialog = await screen.findByRole('alertdialog');
     const confirm = within(dialog).getByRole('button', { name: '确认清除' });
@@ -211,26 +215,26 @@ describe('内容快照区：清除确认', () => {
     expect(apiMocks.clearAggregateContentCache).toHaveBeenCalledWith(12);
     await user.click(confirm);
     expect(apiMocks.clearAggregateContentCache).toHaveBeenCalledTimes(1);
-    pending.resolve({ ok: true, cleared: 2 });
-    apiMocks.aggregate.mockResolvedValue({ aggregate: { ...aggregate(), contentCache: [] } });
+    pending.resolve();
+    apiMocks.aggregate.mockResolvedValue({ data: { ...aggregate(), contentCache: [] } });
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-    expect(toastMocks.success).toHaveBeenCalledWith('清除 2 个格式的内容快照');
+    expect(toastMocks.success).toHaveBeenCalledWith('内容快照已清除');
     expect(await screen.findByText('暂无内容快照')).toBeInTheDocument();
   });
 });
 
 describe('内容快照区：清除结果与失败', () => {
-  it('cleared=0 视为成功并提示没有可清除内容', async () => {
+  it('204 空响应也按成功处理并清空列表', async () => {
     const user = userEvent.setup();
-    apiMocks.clearAggregateContentCache.mockResolvedValueOnce({ ok: true, cleared: 0 });
+    apiMocks.clearAggregateContentCache.mockResolvedValueOnce(undefined);
     renderSection([entry({ formatId: 'mihomo' })]);
     await screen.findByText('Clash.Meta (mihomo)');
-    apiMocks.aggregate.mockResolvedValue({ aggregate: { ...aggregate(), contentCache: [] } });
+    apiMocks.aggregate.mockResolvedValue({ data: { ...aggregate(), contentCache: [] } });
     await user.click(screen.getByRole('button', { name: '清除内容快照' }));
     await user.click(
       within(await screen.findByRole('alertdialog')).getByRole('button', { name: '确认清除' }),
     );
-    await waitFor(() => expect(toastMocks.info).toHaveBeenCalledWith('没有可清除的内容快照'));
+    await waitFor(() => expect(toastMocks.success).toHaveBeenCalledWith('内容快照已清除'));
     expect(await screen.findByText('暂无内容快照')).toBeInTheDocument();
   });
 

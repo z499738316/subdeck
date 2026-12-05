@@ -82,8 +82,8 @@ const BASE_EXPORTS = {
     stopHolidayRefreshScheduler: 'fn:0',
   },
   app: {
-    createApp: 'fn:0',
-    createLogErrorAdapter: 'fn:0',
+    // B6a：装配根门面只导出 Fastify buildApp；旧 createApp 留在 src/composition/app.js。
+    buildApp: 'fn:0',
   },
   profile: {
     PROFILE_BUILTIN_POLICIES: { arr: ['DIRECT', 'REJECT'] },
@@ -170,7 +170,7 @@ const BASE_EXPORTS = {
     HttpError: 'fn:2',
   },
 };
-const BASE_EXPORT_TOTAL = 95;
+const BASE_EXPORT_TOTAL = 94;
 
 // PRIVATE_DIRS 目标（65 条；家庭服务下线移除 4 条）。
 const NEW_PRIVATE_DIRS = {
@@ -369,7 +369,7 @@ test('AC-01：7 根 ≤100 行，顶层语句仅 import / re-export / export con
   assert.equal(rootFiles.length, 29, 'src/*.js 根文件数');
 });
 
-test('AC-02：7 根导出面与 base 1bef0c1 完全一致（95 项，含 __holidayFetchTest）', async () => {
+test('AC-02：7 根导出面与 base 1bef0c1 冻结表一致（B6a app 门面改为 buildApp，共 94 项）', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-s66b3-facade-'));
   const previousDataDir = process.env.DATA_DIR;
   const previousScheduler = process.env.SUB_DECK_HOLIDAY_SCHEDULER;
@@ -393,6 +393,19 @@ test('AC-02：7 根导出面与 base 1bef0c1 完全一致（95 项，含 __holid
     else process.env.SUB_DECK_HOLIDAY_SCHEDULER = previousScheduler;
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
+});
+
+test('B6a 门面：src/app.js 只导出 buildApp；旧 createApp 在 src/composition/app.js', async () => {
+  const appSource = read('src/app.js');
+  assert.match(appSource, /export \{ buildApp \} from '\.\/composition\/fastify-app\.js'/);
+  assert.doesNotMatch(appSource, /export\s+(?:function|const|class)\s+createApp/);
+  assert.doesNotMatch(appSource, /export\s+\{[^}]*createApp/);
+  const app = await import(path.join(ROOT, 'src/app.js'));
+  assert.deepEqual(Object.keys(app), ['buildApp']);
+  assert.equal(typeof app.buildApp, 'function');
+  const legacySource = read('src/composition/app.js');
+  assert.match(legacySource, /export function createApp\(/);
+  assert.match(legacySource, /export function createLogErrorAdapter\(/);
 });
 
 test('AC-04：SQL 归属与归一化文本与 base 逐字一致；根门面与 p2cd 三域 0 SQL', () => {
@@ -462,10 +475,13 @@ test('AC-03/07：新目录只被 owner 与目录内部引用；core 不反向 im
     ['src/app.js', 'src/composition/'],
   ]) {
     // B3a：3.0 组合根是 holiday core 的第二个显式 importer（旧门面仍是 owner）。
+    // B6a：src/entry/* 是 3.0 入口，允许引用 composition 私有目录（分层例外待 B7 收敛）。
     const expected =
       dir === 'src/modules/holidays/core/'
         ? [owner, 'src/composition/b3a-services.js'].sort()
-        : [owner];
+        : dir === 'src/composition/'
+          ? [owner, 'src/entry/fastify-entry.js', 'src/entry/legacy-entry.js'].sort()
+          : [owner];
     assert.deepEqual(externalImporters(dir), expected, dir + ' importer');
   }
   for (const [facade, dir] of FACADE_FOR_DIR) {

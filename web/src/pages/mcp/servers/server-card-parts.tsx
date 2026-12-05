@@ -9,7 +9,7 @@ import { CardDescLines, CardHead, CardIdentity, CardMeta } from '@/components/co
 import { CheckFeedbackPanel } from '@/components/mcp/check-feedback';
 import { hasCheckFeedback, type CheckOutcome } from '@/components/mcp/check-model';
 import { formatNumber } from '@/lib/format';
-import type { McpServer } from '@/lib/api-types';
+import type { McpServer } from '@/components/mcp/types';
 import { errorSummary } from './server-model';
 import { ServerCardHealthLine } from './server-card-health';
 export interface ServerCallbacks {

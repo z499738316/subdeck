@@ -41,7 +41,7 @@ export const router = createHashRouter([
       { path: 'ai-models', element: page(<ResourcesPage />) },
       { path: 'subscriptions', element: page(<ResourcesPage />) },
       { path: 'subscriptions/new', element: page(<SubscriptionEditorPage />) },
-      { path: 'subscriptions/:name', element: page(<SubscriptionEditorPage />) },
+      { path: 'subscriptions/:id', element: page(<SubscriptionEditorPage />) },
       { path: 'generic', element: page(<ResourcesPage />) },
       { path: 'mcp', element: page(<ResourcesPage />) },
       { path: 'r/:id', element: page(<ResourceEditorRoute />) },

@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { errorMessage } from '@/lib/errors';
-import type { McpAggregation } from '@/lib/api-types';
+import type { McpAggregation } from '@/components/mcp/types';
 import { AggregationDetail, type AggregationDetailActions } from './aggregation-detail';
 import { CheckResultDialog } from '@/components/mcp/check-result-dialog';
 import { McpAggregationEditorDialog } from './aggregation-editor-dialog';

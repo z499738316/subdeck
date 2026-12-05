@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '../helpers/playwright';
 import { gotoHash, loginApi, themeInitScript, uniqueSuffix } from '../helpers/e2e-helpers';
 
 /*
@@ -12,15 +12,30 @@ import { gotoHash, loginApi, themeInitScript, uniqueSuffix } from '../helpers/e2
  * 空列表用只读路由桩模拟；其余使用临时 DATA_DIR 与 R7-T- 前缀资源，用后清理。
  */
 
-const RESOURCES_ROUTE = /\/deck\/api\/resources(\?.*)?$/;
-const AGGREGATES_ROUTE = /\/deck\/api\/aggregates(\?.*)?$/;
-const MCP_AGGREGATIONS_ROUTE = /\/deck\/api\/mcp\/aggregations(\?.*)?$/;
+const RESOURCES_ROUTE = /\/deck\/api\/v1\/resources(\?.*)?$/;
+const AGGREGATES_ROUTE = /\/deck\/api\/v1\/aggregates(\?.*)?$/;
+const MCP_AGGREGATIONS_ROUTE = /\/deck\/api\/v1\/mcp\/aggregations(\?.*)?$/;
+const EMPTY_PAGINATION = { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false };
 
 async function stubEmptyLists(page: Page): Promise<void> {
   for (const [pattern, body] of [
-    [RESOURCES_ROUTE, { items: [] }],
-    [AGGREGATES_ROUTE, { items: [], formats: [] }],
-    [MCP_AGGREGATIONS_ROUTE, { items: [] }],
+    [RESOURCES_ROUTE, { data: [], pagination: EMPTY_PAGINATION }],
+    [AGGREGATES_ROUTE, { data: [], pagination: EMPTY_PAGINATION, meta: { formats: [] } }],
+    [
+      MCP_AGGREGATIONS_ROUTE,
+      {
+        data: [],
+        pagination: EMPTY_PAGINATION,
+        meta: {
+          baseUrl: '',
+          urlSource: 'relative',
+          publicUrlAvailable: false,
+          warning: null,
+          configuredInvalid: false,
+          aggregationCount: 0,
+        },
+      },
+    ],
   ] as const) {
     await page.route(pattern, async (route) => {
       if (route.request().method() !== 'GET') {
@@ -37,7 +52,7 @@ async function stubEmptyLists(page: Page): Promise<void> {
 }
 
 async function createRuleResource(request: Page['request'], prefix: string) {
-  const response = await request.post('/deck/api/resources', {
+  const response = await request.post('/deck/api/v1/resources', {
     data: {
       name: `${prefix}规则`,
       slug: `${prefix.toLowerCase().replace(/[^a-z0-9-]/g, '')}-${uniqueSuffix()}`,
@@ -51,14 +66,21 @@ async function createRuleResource(request: Page['request'], prefix: string) {
   });
   expect([200, 201], await response.text()).toContain(response.status());
   const payload = (await response.json()) as {
-    resource: { id: number; name: string };
+    data: { resource: { id: number; name: string } };
   };
-  return { id: payload.resource.id, name: payload.resource.name };
+  return { id: payload.data.resource.id, name: payload.data.resource.name };
 }
 
 async function cleanup(request: Page['request'], resources: { id: number }[]): Promise<void> {
   for (const resource of resources) {
-    const response = await request.delete(`/deck/api/resources/${resource.id}`);
+    const detail = await request.get(`/deck/api/v1/resources/${resource.id}`);
+    if (detail.status() === 404) continue;
+    const revision = Number(
+      ((await detail.json()) as { data?: { revision?: number } }).data?.revision,
+    );
+    const response = await request.delete(`/deck/api/v1/resources/${resource.id}`, {
+      headers: { 'If-Match': `"rev-${Number.isFinite(revision) && revision > 0 ? revision : 1}"` },
+    });
     expect([200, 204, 404], '清理 R7-T- 测试资源').toContain(response.status());
   }
 }
@@ -195,16 +217,18 @@ test('390/1440：--tap-min 命中区、内容框内缘与左操作组', async ({
 test('资源卡 Switch pending：延迟 PUT 下双点只发一次，完成后恢复', async ({ page }) => {
   const resources: { id: number }[] = [];
   const puts: string[] = [];
+  const putBodies: Record<string, unknown>[] = [];
   try {
     await loginApi(page.request);
     const resource = await createRuleResource(page.request, `R7-T-${uniqueSuffix()}-pending`);
     resources.push(resource);
-    await page.route(/\/deck\/api\/resources\/\d+(\?.*)?$/, async (route) => {
+    await page.route(/\/deck\/api\/v1\/resources\/\d+(\?.*)?$/, async (route) => {
       if (route.request().method() !== 'PUT') {
         await route.continue();
         return;
       }
       puts.push(route.request().url());
+      putBodies.push(route.request().postDataJSON() as Record<string, unknown>);
       await new Promise((resolve) => setTimeout(resolve, 1200));
       await route.continue();
     });
@@ -216,7 +240,10 @@ test('资源卡 Switch pending：延迟 PUT 下双点只发一次，完成后恢
     await expect(toggle).toBeDisabled();
     await toggle.dispatchEvent('click');
     await expect.poll(() => puts.length, { timeout: 3000 }).toBe(1);
+    // 3.0 strict schema：启停必须带必填 name；PUT 200 后开关落到停用态。
+    expect(putBodies[0]).toMatchObject({ name: resource.name, enabled: false });
     await expect(toggle).toBeEnabled({ timeout: 5000 });
+    await expect(toggle).toHaveAttribute('aria-checked', 'false', { timeout: 5000 });
   } finally {
     await cleanup(page.request, resources);
   }

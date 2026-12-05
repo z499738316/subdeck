@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, ChartLine, Check, Copy, Globe, KeyRound, Loader2 } from 'lucide-react';
-import type { HostItem } from '@/lib/api-types';
+import type { HostItem } from '../monitor-types';
 import { Button } from '@/components/ui/button';
 import { HostMoreMenu, type HostCardActions } from './host-card-parts';
 import { hostIsHttps } from './hosts-command';

@@ -19,19 +19,13 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { FormField } from '@/components/common/form-field';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
+import type { RuleFormatPreviewResponse } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
+import { queryKeys } from '@/lib/query-keys';
 import { downloadText, extensionForRuleFormat } from './editor/editor-utils';
 
 type RuleFormatId = 'mihomo-text' | 'mihomo-yaml' | 'sing-box' | 'adguard';
-
-interface RulePreview {
-  format?: string;
-  contentType?: string;
-  content?: string;
-  skipped?: { line?: string; type?: string; reason?: string; source?: string }[];
-  stats?: { converted?: number; skipped?: number; total?: number };
-}
 
 const FORMATS: { id: RuleFormatId; label: string }[] = [
   { id: 'mihomo-text', label: 'mihomo 文本' },
@@ -53,12 +47,16 @@ export function RuleFormatDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  resource: ResourceDetail;
+  resource: ResourceView;
 }) {
   const [format, setFormat] = React.useState<RuleFormatId>('mihomo-text');
   const [strategy, setStrategy] = React.useState('REJECT');
   const preview = useQuery({
-    queryKey: ['rule-format-preview', resource.id, format, format === 'adguard' ? strategy : ''],
+    queryKey: queryKeys.ruleFormatPreview({
+      resourceId: resource.id,
+      format,
+      strategy: format === 'adguard' ? strategy : '',
+    }),
     queryFn: () =>
       api.ruleFormatPreview({
         resourceId: resource.id,
@@ -83,7 +81,7 @@ export function RuleFormatDialog({
             onFormat={setFormat}
             strategy={strategy}
             onStrategy={setStrategy}
-            enabled={resource.enabled}
+            enabled={resource.enabled === true}
           />
           <PreviewBody preview={preview} format={format} resource={resource} />
         </DialogBody>
@@ -147,12 +145,12 @@ function PreviewBody({
 }: {
   preview: ReturnType<typeof useQuery<Awaited<ReturnType<typeof api.ruleFormatPreview>>>>;
   format: RuleFormatId;
-  resource: ResourceDetail;
+  resource: ResourceView;
 }) {
   if (preview.isPending) return <LoadingState variant="table" rows={8} />;
   if (preview.isError)
     return <ErrorState error={preview.error} compact onRetry={() => void preview.refetch()} />;
-  const data = preview.data as RulePreview;
+  const data = preview.data.data;
   const content = data.content || '';
   const ext = extensionForRuleFormat(format);
   return (
@@ -189,7 +187,7 @@ function PreviewBody({
   );
 }
 
-function PreviewStats({ data }: { data: RulePreview }) {
+function PreviewStats({ data }: { data: RuleFormatPreviewResponse['data'] }) {
   return (
     <div className="flex flex-wrap items-center gap-2 text-meta">
       <span className="rounded-xs border border-border-soft bg-surface-sunken px-2 py-1 text-text-soft">
@@ -206,7 +204,7 @@ function PreviewStats({ data }: { data: RulePreview }) {
   );
 }
 
-function SkippedList({ skipped }: { skipped?: RulePreview['skipped'] }) {
+function SkippedList({ skipped }: { skipped?: RuleFormatPreviewResponse['data']['skipped'] }) {
   if (!skipped?.length) return null;
   return (
     <div className="rounded-sm border border-warn/40 bg-warn-soft">

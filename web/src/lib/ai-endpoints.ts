@@ -2,7 +2,7 @@
  * AI 端点派生（前端唯一来源）：默认值/兼容/回退/JSON 双表示。
  * 内置端点目录与语义在 ai-endpoint-catalog.ts，本文件再导出，调用方仍从此处取用。
  */
-import type { AiEndpoint } from './api-types/resources';
+import type { AiEndpoint } from './ai-endpoint-catalog';
 import {
   AI_CHAT_ENDPOINT_TYPES,
   AI_ENDPOINT_INFO,
@@ -26,7 +26,7 @@ export {
   endpointTypeLabel,
   endpointTypeShort,
 };
-export type { AiEndpointInfo } from './ai-endpoint-catalog';
+export type { AiEndpoint, AiEndpointInfo } from './ai-endpoint-catalog';
 
 export const AI_ENDPOINT_MAX = 16;
 
@@ -121,6 +121,7 @@ export function parseEndpointJsonLine(text: string): EndpointJsonParse {
   if (methodText !== 'GET' && methodText !== 'POST') {
     return { ok: false, error: 'method 仅支持 GET 或 POST。' };
   }
+  const method: 'GET' | 'POST' = methodText === 'GET' ? 'GET' : 'POST';
   const explicit = typeof source.type === 'string' ? source.type.trim() : '';
   if (source.type !== undefined && typeof source.type !== 'string') {
     return { ok: false, error: 'type 必须是字符串。' };
@@ -128,13 +129,13 @@ export function parseEndpointJsonLine(text: string): EndpointJsonParse {
   if (explicit) {
     const typeError = endpointTypeProblem(explicit, path);
     if (typeError) return { ok: false, error: typeError };
-    return { ok: true, endpoint: { path, method: methodText, type: explicit } };
+    return { ok: true, endpoint: { path, method, type: explicit } };
   }
   const derived = endpointTypeFromPath(path);
   if (!derived) {
     return { ok: false, error: '无法从路径识别类型，请在 JSON 中补充 type。' };
   }
-  return { ok: true, endpoint: { path, method: methodText, type: derived } };
+  return { ok: true, endpoint: { path, method, type: derived } };
 }
 
 /**
@@ -353,7 +354,7 @@ export function parseEndpointsJson(text: string): ParseEndpointsResult {
   const endpoints: AiEndpoint[] = [];
   parsed.forEach((item) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
-      endpoints.push({ name: '', type: '', path: '', method: '' });
+      endpoints.push({ name: '', type: '', path: '', method: 'POST' });
       return;
     }
     const source = item as Record<string, unknown>;
@@ -362,7 +363,7 @@ export function parseEndpointsJson(text: string): ParseEndpointsResult {
     const nameOk =
       source.name === undefined || source.name === null || typeof source.name === 'string';
     if (!type || !path || !nameOk) {
-      endpoints.push({ name: '', type: '', path: '', method: '' });
+      endpoints.push({ name: '', type: '', path: '', method: 'POST' });
       return;
     }
     const method =

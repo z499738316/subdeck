@@ -5,7 +5,7 @@ import { DataTable } from '@/components/common/data-table';
 import type { dataTableFeatures } from '@/components/common/data-table-features';
 import { PageToolbar } from '@/components/common/page-toolbar';
 import { SearchInput } from '@/components/common/search-input';
-import type { JsonObject } from '@/lib/api-types';
+import type { AuditLogQuery } from '@/lib/contracts/generated';
 import { formatDateTime } from '@/lib/format';
 import { AuditLogDetail } from './audit-log-detail';
 import {
@@ -152,7 +152,7 @@ export function AuditLogsTab() {
   const page = pageParam(params);
   const [selected, setSelected] = React.useState<AuditLog | null>(null);
 
-  const queryParams: JsonObject = { range, q, page, pageSize: 50 };
+  const queryParams: AuditLogQuery = { range, q: q || undefined, page, pageSize: 50 };
   const query = useAuditLogs(queryParams);
   const data = query.data;
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { NotificationChannelView } from '@/lib/contracts/generated';
 import { makeChannel } from '../settings-fixtures';
 import {
   EMPTY_CLEAR_FLAGS,
@@ -10,7 +11,10 @@ import {
 
 describe('通知渠道模型 · 不再有允许内网开关', () => {
   it('旧渠道保存过的 allowPrivate 不再读入视图或表单', () => {
-    const legacy = makeChannel({ type: 'webhook', allowPrivate: true });
+    const legacy = {
+      ...makeChannel({ type: 'webhook' }),
+      allowPrivate: true,
+    } as NotificationChannelView;
 
     expect('allowPrivate' in toChannelView(legacy)).toBe(false);
     expect('allowPrivate' in channelFormDefaults(legacy)).toBe(false);
@@ -20,7 +24,6 @@ describe('通知渠道模型 · 不再有允许内网开关', () => {
     const defaults = channelFormDefaults(makeChannel({ type: 'webhook' }));
     const payload = buildChannelPayload(
       { ...defaults, name: '本机接收端', url: 'http://127.0.0.1:18999/hook' },
-      undefined,
       EMPTY_CLEAR_FLAGS,
     );
 
@@ -31,12 +34,20 @@ describe('通知渠道模型 · 不再有允许内网开关', () => {
     });
     expect(Object.keys(payload).sort()).toEqual(['enabled', 'events', 'name', 'type', 'url']);
   });
+
+  it('编辑已保存渠道的 payload 不带 id（id 只在路径）', () => {
+    const defaults = channelFormDefaults(makeChannel({ type: 'feishu' }));
+    const payload = buildChannelPayload({ ...defaults, name: '运维飞书群' }, EMPTY_CLEAR_FLAGS);
+
+    expect(payload).not.toHaveProperty('id');
+    expect(payload).toMatchObject({ type: 'feishu', name: '运维飞书群' });
+  });
 });
 
 describe('通知渠道模型 · 测试结果', () => {
   it('失败只保留服务端可读消息，hint 恒为空', () => {
     const result = readTestResult({
-      result: {
+      data: {
         ok: false,
         errorKind: 'blocked_private',
         message: '目标地址在内网/本机，已阻断。',
@@ -53,7 +64,7 @@ describe('通知渠道模型 · 测试结果', () => {
 
   it('官方域名指向内网被拦时只显示服务端消息', () => {
     const result = readTestResult({
-      result: { ok: false, message: '官方域名不允许指向内网地址' },
+      data: { ok: false, message: '官方域名不允许指向内网地址' },
     });
 
     expect(result.ok).toBe(false);
@@ -62,12 +73,12 @@ describe('通知渠道模型 · 测试结果', () => {
   });
 
   it('成功与缺省消息沿用既有文案', () => {
-    expect(readTestResult({ result: { ok: true } })).toEqual({
+    expect(readTestResult({ data: { ok: true } })).toEqual({
       ok: true,
       message: '测试通知已发送',
       hint: '',
     });
-    expect(readTestResult({ result: { ok: false } })).toEqual({
+    expect(readTestResult({ data: { ok: false } })).toEqual({
       ok: false,
       message: '测试通知发送失败',
       hint: '',

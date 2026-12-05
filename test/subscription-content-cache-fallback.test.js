@@ -127,9 +127,9 @@ test('AC-01：成功返回 fresh、逐字节正文、覆盖写入且详情不含
     assert.equal(updated.content, C2);
     assert.ok(Date.parse(updated.cached_at) > Date.parse(row.cached_at), 'cached_at 更新');
 
-    const detail = await instance.request(`/api/aggregates/${aggregate.id}`);
+    const detail = await instance.request(`/api/v1/aggregates/${aggregate.id}`);
     assert.equal(detail.status, 200, detail.text);
-    const entries = detail.body.aggregate.contentCache;
+    const entries = detail.body.data.contentCache;
     assert.equal(Array.isArray(entries), true);
     assert.deepEqual(Object.keys(entries[0]).sort(), [
       'bytes',
@@ -319,8 +319,12 @@ async function runPrecheckCases(cases) {
   expectNoCacheHeaders(wrongToken, '错 token');
   expectNoCacheHeaders(await publicGet(`/sub/${cases.tokenSlug}`), '缺 token');
   assertFresh(await publicGet(`/sub/${cases.disabledSlug}`), C0, '停用前快照');
-  await instance.request(`/api/aggregates/${cases.disabledAggregate.id}/enabled`, {
-    method: 'PATCH',
+  const disabledCurrent = await instance.request(
+    `/api/v1/aggregates/${cases.disabledAggregate.id}`,
+  );
+  await instance.request(`/api/v1/aggregates/${cases.disabledAggregate.id}/enabled`, {
+    method: 'PUT',
+    headers: { 'if-match': disabledCurrent.headers.etag },
     body: { enabled: false },
   });
   stub.resetRequests();
@@ -395,7 +399,7 @@ test('AC-09/AC-18：假凭据不进日志/错误体/头/元数据；stale 访问
     const headLog = await findAccessLog(instance, slug, { status: 200, method: 'HEAD' });
     assert.equal(headLog.detail.cache, 'stale');
 
-    const detail = await instance.request(`/api/aggregates/${aggregate.id}`);
+    const detail = await instance.request(`/api/v1/aggregates/${aggregate.id}`);
     const serialized = JSON.stringify(detail.body);
     assert.ok(!serialized.includes(secretBody));
     assert.ok(!serialized.includes('scf-node-uuid'));

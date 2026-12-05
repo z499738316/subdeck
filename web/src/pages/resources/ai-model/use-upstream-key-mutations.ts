@@ -1,5 +1,11 @@
 import { useCallback } from 'react';
-import type { JsonObject, ResourceDetail } from '@/lib/api-types';
+import type {
+  ResourceUpstreamKey,
+  ResourceUpstreamKeyCreate,
+  ResourceUpstreamKeyTestResponse,
+  ResourceUpstreamKeyUpdate,
+  ResourceView,
+} from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
 import { ApiError } from '@/lib/errors';
 import type {
@@ -21,12 +27,12 @@ export interface UpstreamKeyMutations extends Omit<KeyRunner, 'run'> {
   testKey: (item: UpstreamKeyItem) => Promise<UpstreamKeyTestResult>;
 }
 
-function createPayload(input: UpstreamKeyInput): JsonObject {
+function createPayload(input: UpstreamKeyInput): ResourceUpstreamKeyCreate {
   return { name: input.name, key: input.key ?? '' };
 }
 
-function updatePayload(input: UpstreamKeyInput): JsonObject {
-  const payload: JsonObject = { name: input.name };
+function updatePayload(input: UpstreamKeyInput): ResourceUpstreamKeyUpdate {
+  const payload: ResourceUpstreamKeyUpdate = { name: input.name };
   if (input.enabled !== undefined) payload.enabled = input.enabled;
   if (input.key && input.key.trim()) payload.key = input.key.trim();
   return payload;
@@ -38,7 +44,7 @@ type KeyMutationCallbacks = Pick<
 >;
 
 function useKeyMutationCallbacks(
-  resourceId: ResourceDetail['id'],
+  resourceId: ResourceView['id'],
   run: KeyRunner['run'],
 ): KeyMutationCallbacks {
   const create = useCallback(
@@ -69,16 +75,17 @@ function useKeyMutationCallbacks(
   );
   const reorder = useCallback(
     (ids: Array<number | string>) =>
-      run(() => api.reorderResourceUpstreamKeys(resourceId, ids), '密钥顺序已更新'),
+      run(
+        () =>
+          api.reorderResourceUpstreamKeys(
+            resourceId,
+            ids.map((id) => Number(id)).filter((id) => Number.isSafeInteger(id)),
+          ),
+        '密钥顺序已更新',
+      ),
     [resourceId, run],
   );
   return { create, update, toggle, remove, reorder };
-}
-
-function record(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 const ERROR_KINDS = new Set<UpstreamKeyTestErrorKind>([
@@ -99,17 +106,33 @@ function nonNegativeNumber(value: unknown): number {
   return Number.isFinite(number) && number > 0 ? number : 0;
 }
 
+/** 契约密钥行 → 有序列表行；缺 id 时无法定位行，按无数据返回。 */
+function toKeyItem(raw: ResourceUpstreamKey | undefined): UpstreamKeyItem | null {
+  if (!raw || raw.id === undefined) return null;
+  return {
+    id: raw.id,
+    name: raw.name ?? '未命名密钥',
+    mask: raw.keyPrefix ?? '',
+    enabled: raw.enabled !== false,
+    sort: raw.sort ?? 0,
+    createdAt: raw.createdAt ?? '',
+    lastUsedAt: raw.lastUsedAt ?? '',
+    cooldownUntil: raw.cooldownUntil ?? '',
+    cooling: false,
+    failureCount: raw.failureCount ?? 0,
+    lastErrorCode: raw.lastErrorCode ?? '',
+  };
+}
+
 /** 200 响应归一：只保留状态码/类别/耗时与最新密钥行，不接受上游文案。 */
-function normalizeTestResponse(raw: unknown): UpstreamKeyTestResult {
-  const data = record(raw) ?? {};
-  const key = record(data.key);
+function normalizeTestResponse(raw: ResourceUpstreamKeyTestResponse): UpstreamKeyTestResult {
+  const data = raw.data;
   return {
     ok: data.ok === true,
-    latencyMs: nonNegativeNumber(data.latencyMs),
+    latencyMs: nonNegativeNumber(data.durationMs),
     status: Math.trunc(nonNegativeNumber(data.status)),
     errorKind: errorKindOf(data.errorKind),
-    key:
-      key && key.id !== undefined && key.id !== null ? (key as unknown as UpstreamKeyItem) : null,
+    key: toKeyItem(data.key),
   };
 }
 
@@ -126,7 +149,7 @@ function failedTestResult(error: unknown): UpstreamKeyTestResult {
 }
 
 function useKeyTest(
-  resourceId: ResourceDetail['id'],
+  resourceId: ResourceView['id'],
   refetch: () => void,
   onTestPassed?: (item: UpstreamKeyItem) => void,
 ) {
@@ -157,7 +180,7 @@ function useKeyTest(
 }
 
 export function useUpstreamKeyMutations(
-  resourceId: ResourceDetail['id'],
+  resourceId: ResourceView['id'],
   refetch: () => void,
   onTestPassed?: (item: UpstreamKeyItem) => void,
 ): UpstreamKeyMutations {

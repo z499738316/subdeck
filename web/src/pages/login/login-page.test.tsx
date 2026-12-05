@@ -23,11 +23,13 @@ vi.mock('@/hooks/use-data', () => ({
     isError: false,
     refetch: vi.fn(),
     data: {
-      authenticated: false,
-      initialized: mocks.state.initialized,
-      icpNumber: '渝ICP备00000000号-1',
-      policeNumber: '渝公网安备00000000000000',
-      version: '0.0.0-test',
+      data: {
+        authenticated: false,
+        initialized: mocks.state.initialized,
+        icpNumber: '渝ICP备00000000号-1',
+        policeNumber: '渝公网安备00000000000000',
+        version: '0.0.0-test',
+      },
     },
   }),
 }));

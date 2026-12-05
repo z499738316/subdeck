@@ -64,6 +64,16 @@ function mapResourceForAggregate(row, hasKey) {
     content: row.content || '',
     sourceUrl: row.source_url || '',
     enabled: Boolean(row.enabled),
+    revision: Number(row.revision) || 1,
+    updatedAt: row.updated_at || '',
+    // TVBox 模板：公开索引的 epg/logo 输出依赖这两个字段（旧 rowToResource 同口径）。
+    tvbox:
+      kind === 'tvbox_json'
+        ? {
+            epgTemplate: row.tvbox_epg_template || '',
+            logoTemplate: row.tvbox_logo_template || '',
+          }
+        : null,
     ai,
   };
 }

@@ -54,7 +54,7 @@ export function assertDockerRuntimeContract(dockerfile) {
   );
   assert.match(
     runtime,
-    /HEALTHCHECK[\s\S]*?\/deck\/api\/auth\/me/,
-    'Docker healthcheck 仍验证旧入口 /deck/api/auth/me',
+    /HEALTHCHECK[\s\S]*?\/health/,
+    'Docker healthcheck 使用 3.0 公共探活 /health',
   );
 }

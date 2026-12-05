@@ -8,6 +8,7 @@ import { Database } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { freePort, startSyntheticInstance } from './helpers/p2cd-instance.js';
+import { generateSecretKey } from '../src/platform/crypto.js';
 import { startSubstoreStub } from './helpers/substore-stub-engine.js';
 import { PUBLIC_TOKEN, seedPublicFixtures } from './helpers/public-fixtures.js';
 
@@ -268,20 +269,22 @@ async function startStubAndFirstInstance() {
     stdio: ['ignore', 'ignore', 'pipe'],
   });
   await waitForPort(mockPort);
+  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-slug-matrix-run-'));
+  generateSecretKey(path.join(dataDir, 'secret.key'));
   first = await startSyntheticInstance({
     preload: false,
     cleanup: false,
     password: PASSWORD,
+    dataDir,
     env: { SUBSTORE_API_URL: stub.origin },
   });
-  dataDir = first.dataDir;
   await first.login();
   fixtures = await seedPublicFixtures(first, stub);
   return mockPort;
 }
 
 async function seedAiAndSubscription(mockPort) {
-  const aiModel = await first.request('/api/resources', {
+  const aiModel = await first.request('/api/v1/resources', {
     method: 'POST',
     body: {
       name: '矩阵 AI 模型',
@@ -299,7 +302,7 @@ async function seedAiAndSubscription(mockPort) {
     },
   });
   assert.equal(aiModel.status, 201, aiModel.text);
-  const ai = await first.request('/api/aggregates', {
+  const ai = await first.request('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: '矩阵 AI 聚合',
@@ -307,30 +310,29 @@ async function seedAiAndSubscription(mockPort) {
       kind: 'ai',
       enabled: true,
       accessToken: PUBLIC_TOKEN,
-      config: { modelIds: [aiModel.body.resource.id], strategy: 'first', failover: false },
+      config: { modelIds: [aiModel.body.data.resource.id], strategy: 'first', failover: false },
     },
   });
   assert.equal(ai.status, 201, ai.text);
-  aiAggregate = ai.body.aggregate;
+  aiAggregate = ai.body.data.aggregate;
 
-  const hidden = await first.request('/api/aggregates', {
+  const hidden = await first.request('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: '矩阵隐藏订阅',
       slug: 'matrix-hidden',
       kind: 'substore',
-      hidden: true,
       subscriptions: ['sub-source-a'],
       accessToken: PUBLIC_TOKEN,
     },
   });
   assert.equal(hidden.status, 201, hidden.text);
-  hiddenAggregate = hidden.body.aggregate;
+  hiddenAggregate = hidden.body.data.aggregate;
 }
 
 async function seedMcpServer(mockPort) {
   mcpServer = (
-    await first.request('/api/mcp/servers', {
+    await first.request('/api/v1/mcp/servers', {
       method: 'POST',
       body: {
         name: '矩阵 MCP 资源',
@@ -341,11 +343,13 @@ async function seedMcpServer(mockPort) {
         timeout: 3,
       },
     })
-  ).body.server;
-  const serverTools = await first.request(`/api/mcp/servers/${mcpServer.id}/tools`);
+  ).body.data.server;
+  const serverTools = await first.request(`/api/v1/mcp/servers/${mcpServer.id}/tools`);
   assert.equal(serverTools.status, 200, serverTools.text);
-  const serverDraft = Object.fromEntries(serverTools.body.tools.map((tool) => [tool.name, true]));
-  const serverSaved = await first.request(`/api/mcp/servers/${mcpServer.id}/tools`, {
+  const serverDraft = Object.fromEntries(
+    serverTools.body.data.tools.map((tool) => [tool.name, true]),
+  );
+  const serverSaved = await first.request(`/api/v1/mcp/servers/${mcpServer.id}/tools`, {
     method: 'PUT',
     body: { tools: serverDraft },
   });
@@ -354,12 +358,12 @@ async function seedMcpServer(mockPort) {
 
 async function seedMcpAggregation(mockPort) {
   mcpAggregation = (
-    await first.request('/api/mcp/aggregations', {
+    await first.request('/api/v1/mcp/aggregations', {
       method: 'POST',
       body: { name: '矩阵 MCP 聚合' },
     })
-  ).body.aggregation;
-  const member = await first.request(`/api/mcp/aggregations/${mcpAggregation.id}/servers`, {
+  ).body.data.aggregation;
+  const member = await first.request(`/api/v1/mcp/aggregations/${mcpAggregation.id}/servers`, {
     method: 'POST',
     body: {
       name: '矩阵 MCP 成员',
@@ -371,21 +375,21 @@ async function seedMcpAggregation(mockPort) {
   });
   assert.equal(member.status, 201, member.text);
   const aggTools = await first.request(
-    `/api/mcp/aggregations/${mcpAggregation.id}/tools?refresh=1`,
+    `/api/v1/mcp/aggregations/${mcpAggregation.id}/tools?refresh=true`,
   );
   assert.equal(aggTools.status, 200, aggTools.text);
-  const aggDraft = Object.fromEntries(aggTools.body.tools.map((tool) => [tool.name, true]));
-  const aggSaved = await first.request(`/api/mcp/aggregations/${mcpAggregation.id}/tools`, {
+  const aggDraft = Object.fromEntries(aggTools.body.data.tools.map((tool) => [tool.name, true]));
+  const aggSaved = await first.request(`/api/v1/mcp/aggregations/${mcpAggregation.id}/tools`, {
     method: 'PUT',
     body: { tools: aggDraft },
   });
   assert.equal(aggSaved.status, 200, aggSaved.text);
-  const token = await first.request(`/api/mcp/aggregations/${mcpAggregation.id}/tokens`, {
+  const token = await first.request(`/api/v1/mcp/aggregations/${mcpAggregation.id}/tokens`, {
     method: 'POST',
     body: { name: 'matrix-token', profile: 'full', rateLimit: 600 },
   });
   assert.equal(token.status, 201, token.text);
-  mcpToken = token.body.token;
+  mcpToken = token.body.data.plaintext;
 }
 
 async function migrateAndRestart() {
@@ -593,11 +597,11 @@ test('MCP：旧端点 404、新端点鉴权正常，工具名前缀切换为新�
   expectStatus404(await rpc(ping, { pathName: '/mcp/s/unknown-mcp' }), 'MCP 未知端点');
 
   const refreshed = await second.request(
-    `/api/mcp/aggregations/${mcpAggregation.id}/tools?refresh=1`,
+    `/api/v1/mcp/aggregations/${mcpAggregation.id}/tools?refresh=true`,
   );
   assert.equal(refreshed.status, 200, refreshed.text);
-  const draft = Object.fromEntries(refreshed.body.tools.map((tool) => [tool.name, true]));
-  const saved = await second.request(`/api/mcp/aggregations/${mcpAggregation.id}/tools`, {
+  const draft = Object.fromEntries(refreshed.body.data.tools.map((tool) => [tool.name, true]));
+  const saved = await second.request(`/api/v1/mcp/aggregations/${mcpAggregation.id}/tools`, {
     method: 'PUT',
     body: { tools: draft },
   });

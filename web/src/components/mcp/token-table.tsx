@@ -4,7 +4,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DataTable } from '@/components/common/data-table';
 import type { dataTableFeatures } from '@/components/common/data-table-features';
-import type { McpProfile, McpToken } from '@/lib/api-types';
+import type { McpProfile, McpToken } from './types';
 import { formatDateTime } from '@/lib/format';
 import { TokenScopeCell } from './token-scope-cell';
 import {

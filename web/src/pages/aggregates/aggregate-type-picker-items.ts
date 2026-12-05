@@ -1,6 +1,6 @@
 import { Cpu, FileText, Layers, Package, Rss, Tv } from 'lucide-react';
 import type { TypePickerItem } from '@/components/common/type-picker';
-import type { AggregateKind } from '@/lib/api-types';
+import type { AggregateKind } from '@/pages/aggregates/aggregate-types';
 
 /** 聚合通用新建器 6 类（02-ui §5.2）；substore/MCP 保留类型页直达。 */
 export const AGGREGATE_TYPE_ITEMS: (TypePickerItem & { kind: AggregateKind })[] = [

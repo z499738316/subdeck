@@ -1,4 +1,4 @@
-import type { Aggregate, Resource } from '@/lib/api-types';
+import type { Aggregate, Resource } from '@/pages/aggregates/aggregate-types';
 import type { AggregateFormState } from './aggregate-model';
 import { RULE_TYPE_LABELS } from './aggregate-model';
 import { FormField } from '@/components/common/form-field';

@@ -21,6 +21,12 @@ const TYPES_HEADER = `/*
  * 重新生成：npm run contract:generate
  */`;
 
+const OPERATIONS_HEADER = `/*
+ * 此文件由 contracts/openapi.json 自动生成，请勿手动修改。
+ * 重新生成：npm run contract:generate
+ * 路径/操作常量供 web/src/lib/api 使用；禁止在页面手写管理 API 路径。
+ */`;
+
 const ERROR_DESCRIPTIONS = {
   400: '请求格式错误',
   403: '来源校验或权限失败',
@@ -189,12 +195,52 @@ function renderNamedType(name, schema) {
   return `export type ${name} = ${renderType(schema)};`;
 }
 
+// 从已写出的 OpenAPI 文档生成路径/操作常量（operationId 排序，保证两次生成逐字节一致）。
+function collectOperations(openApi) {
+  const operations = [];
+  for (const [path, item] of Object.entries(openApi.paths ?? {})) {
+    for (const [method, operation] of Object.entries(item ?? {})) {
+      if (!operation || typeof operation !== 'object') continue;
+      const operationId = operation.operationId;
+      if (typeof operationId !== 'string' || !operationId) continue;
+      operations.push({ operationId, method: method.toUpperCase(), path });
+    }
+  }
+  return operations.sort((left, right) => left.operationId.localeCompare(right.operationId));
+}
+
+function renderOperationsDocument(openApi) {
+  const operations = collectOperations(openApi);
+  const pathLines = operations.map((op) => `  '${op.operationId}': '${op.path}',`);
+  const operationLines = operations.map(
+    (op) => `  '${op.operationId}': { method: '${op.method}', path: '${op.path}' },`,
+  );
+  return [
+    OPERATIONS_HEADER,
+    `export const API_PATHS = {\n${pathLines.join('\n')}\n} as const;`,
+    `export const API_OPERATIONS = {\n${operationLines.join('\n')}\n} as const;`,
+    'export type ApiOperationId = keyof typeof API_OPERATIONS;',
+  ].join('\n');
+}
+
 // 只消费已写出的 OpenAPI 文档，确保链路是 OpenAPI -> TypeScript 而不是直接读 registry。
 // 单文件输出；类型别名配合 .prettierrc.json 对该生成物的 printWidth override 控制行数。
 function renderTypesDocument(openApi) {
   const schemas = openApi.components?.schemas ?? {};
   const blocks = Object.entries(schemas).map(([name, schema]) => renderNamedType(name, schema));
   return [TYPES_HEADER, ...blocks].join('\n');
+}
+
+// 类型与操作常量同文件：生成物单一来源，前端只 import 该文件。
+async function renderTypesAndOperations(openApi, options) {
+  const typeOptions = { ...options, printWidth: 20000 };
+  const typesSource = await formatSource(renderTypesDocument(openApi), 'typescript', typeOptions);
+  const operationsSource = await formatSource(
+    renderOperationsDocument(openApi),
+    'typescript',
+    typeOptions,
+  );
+  return `${typesSource}${operationsSource}`;
 }
 
 async function loadPrettierOptions() {
@@ -223,12 +269,7 @@ async function generateFiles(openApiFile, typesFile) {
 
   const writtenOpenApi = JSON.parse(fs.readFileSync(openApiFile, 'utf8'));
   // 生成物固定单行紧凑类型别名（格式门禁由 .prettierrc.json 的 override 对齐）。
-  const typeOptions = { ...options, printWidth: 20000 };
-  const typesSource = await formatSource(
-    renderTypesDocument(writtenOpenApi),
-    'typescript',
-    typeOptions,
-  );
+  const typesSource = await renderTypesAndOperations(writtenOpenApi, options);
   writeFileEnsuringDir(typesFile, typesSource);
 }
 

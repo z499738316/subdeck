@@ -69,7 +69,7 @@ async function seedDetailSnapshots(slug) {
 
 function assertDetailEntries(detail) {
   assert.equal(detail.status, 200, detail.text);
-  const entries = detail.body.aggregate.contentCache;
+  const entries = detail.body.data.contentCache;
   assert.equal(entries.length, 2);
   for (const entry of entries) {
     assert.deepEqual(Object.keys(entry).sort(), [
@@ -96,16 +96,16 @@ function assertDetailEntries(detail) {
 }
 
 async function assertOtherDetailsUnchanged(aggA, aggB, tvboxId) {
-  const empty = await instance.request(`/api/aggregates/${aggB.id}`);
-  assert.deepEqual(empty.body.aggregate.contentCache, []);
-  const list = await instance.request('/api/aggregates');
+  const empty = await instance.request(`/api/v1/aggregates/${aggB.id}`);
+  assert.deepEqual(empty.body.data.contentCache, []);
+  const list = await instance.request('/api/v1/aggregates');
   assert.equal(list.status, 200);
-  const listed = list.body.items.find((item) => item.id === aggA.id);
+  const listed = list.body.data.find((item) => item.id === aggA.id);
   assert.equal('contentCache' in listed, false, '列表省略 contentCache');
-  const tvbox = await instance.request(`/api/aggregates/${tvboxId}`);
+  const tvbox = await instance.request(`/api/v1/aggregates/${tvboxId}`);
   assert.equal(tvbox.status, 200);
-  assert.equal('contentCache' in tvbox.body.aggregate, false, 'TVBox 不加 contentCache');
-  assert.ok('cache' in tvbox.body.aggregate, 'TVBox 既有 cache 字段不变');
+  assert.equal('contentCache' in tvbox.body.data, false, 'TVBox 不加 contentCache');
+  assert.ok('cache' in tvbox.body.data, 'TVBox 既有 cache 字段不变');
 }
 
 test('AC-10：订阅详情返回 contentCache（白名单/UTF-8 字节），无快照为空，列表与 TVBox 不变', async () => {
@@ -121,7 +121,7 @@ test('AC-10：订阅详情返回 contentCache（白名单/UTF-8 字节），无�
   });
   try {
     await seedDetailSnapshots(slugA);
-    assertDetailEntries(await instance.request(`/api/aggregates/${aggA.id}`));
+    assertDetailEntries(await instance.request(`/api/v1/aggregates/${aggA.id}`));
     await assertOtherDetailsUnchanged(aggA, aggB, tvboxId);
   } finally {
     deleteAggregateQuietly(instance, aggA.id);
@@ -135,12 +135,12 @@ async function assertClearRequestGuards(path, aggregateId, rulesId) {
   const unauth = await instance.request(path, { method: 'DELETE', auth: false });
   assert.equal(unauth.status, 401, unauth.text);
   assert.equal(listCacheRows(instance, aggregateId).length, 2);
-  const wrongKind = await instance.request(`/api/aggregates/${rulesId}/content-cache`, {
+  const wrongKind = await instance.request(`/api/v1/aggregates/${rulesId}/content-cache`, {
     method: 'DELETE',
   });
-  assert.equal(wrongKind.status, 400, wrongKind.text);
+  assert.equal(wrongKind.status, 409, wrongKind.text);
   assert.equal(wrongKind.body.error.message, '只有订阅聚合支持内容快照');
-  const missing = await instance.request('/api/aggregates/999999/content-cache', {
+  const missing = await instance.request('/api/v1/aggregates/999999/content-cache', {
     method: 'DELETE',
   });
   assert.equal(missing.status, 404, missing.text);
@@ -172,18 +172,17 @@ test('AC-11：清除接口鉴权/类型/不存在/幂等，审计只含 cleared�
     await publicGet(`/sub/${slug}`);
     await publicGet(`/sub/${slug}?target=shadowrocket`);
     assert.equal(listCacheRows(instance, aggregate.id).length, 2);
-    const path = `/api/aggregates/${aggregate.id}/content-cache`;
+    const path = `/api/v1/aggregates/${aggregate.id}/content-cache`;
     await assertClearRequestGuards(path, aggregate.id, rulesId);
 
     const removed = await instance.request(path, { method: 'DELETE' });
-    assert.equal(removed.status, 200, removed.text);
-    assert.deepEqual(removed.body, { ok: true, cleared: 2 });
+    assert.equal(removed.status, 204, removed.text);
+    assert.equal(removed.text, '');
     assert.equal(listCacheRows(instance, aggregate.id).length, 0);
     await assertClearAudit(slug, aggregate.id, 2);
 
     const repeat = await instance.request(path, { method: 'DELETE' });
-    assert.equal(repeat.status, 200);
-    assert.deepEqual(repeat.body, { ok: true, cleared: 0 });
+    assert.equal(repeat.status, 204);
     await assertClearAudit(slug, aggregate.id, 0);
 
     stub.setBehavior({ kind: 'http-error', status: 404 });

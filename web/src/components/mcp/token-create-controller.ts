@@ -1,12 +1,13 @@
 import * as React from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
-import type { McpProfile } from '@/lib/api-types';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryKeys } from '@/lib/query-keys';
+import type { McpProfile } from './types';
 import { errorMessage } from '@/lib/errors';
 import {
   createEndpointToken,
-  extractMcpFieldErrors,
   isBuiltinEndpoint,
   listEndpointTools,
+  mcpFieldErrors,
 } from './endpoint';
 import {
   dedupeToolNames,
@@ -20,7 +21,7 @@ import type { McpEndpointRef } from './types';
 
 function useTokenEndpointTools(endpoint: McpEndpointRef, builtin: boolean, open: boolean) {
   const toolsQuery = useQuery({
-    queryKey: ['mcp', endpoint.type, String(endpoint.id), 'tools'],
+    queryKey: queryKeys.mcpResourceTools(endpoint.type, endpoint.id),
     queryFn: () => listEndpointTools(endpoint),
     enabled: open && !builtin,
   });
@@ -108,15 +109,27 @@ interface CreateMutationInput {
 
 function useTokenCreateMutation(input: CreateMutationInput) {
   const { endpoint, values, onCreated, onOpenChange, setErrors, setFormError } = input;
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (payload: ReturnType<typeof tokenCreatePayload>) =>
       createEndpointToken(endpoint, payload),
     onSuccess: (result) => {
-      onCreated(result.token, result.item?.name ?? values.name.trim());
+      const plaintext = result.data.plaintext;
+      if (!plaintext) {
+        setFormError('Token 已创建但未返回明文，请重试或检查服务端日志');
+        return;
+      }
+      onCreated(plaintext, result.data.item?.name ?? values.name.trim());
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.mcpResourceTokens(endpoint.type, endpoint.id),
+      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.mcpTokens() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.mcpServers });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.mcpAggregations });
       onOpenChange(false);
     },
     onError: (error) => {
-      setErrors(extractMcpFieldErrors(error));
+      setErrors(mcpFieldErrors(error));
       setFormError(errorMessage(error));
     },
   });

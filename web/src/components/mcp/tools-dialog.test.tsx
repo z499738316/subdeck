@@ -58,14 +58,10 @@ describe('MCP 工具弹窗 · 分组与过滤', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     apiMocks.mcpServerTools.mockResolvedValue({
-      server: { enabled: true },
-      tools,
-      categories: [],
+      data: { server: { enabled: true }, tools, categories: [] },
     });
     apiMocks.mcpAggregationTools.mockResolvedValue({
-      server: { enabled: true },
-      tools,
-      categories: [],
+      data: { server: { enabled: true }, tools, categories: [] },
     });
   });
 
@@ -109,14 +105,10 @@ describe('MCP 工具弹窗 · 筛选结果操作', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     apiMocks.mcpServerTools.mockResolvedValue({
-      server: { enabled: true },
-      tools,
-      categories: [],
+      data: { server: { enabled: true }, tools, categories: [] },
     });
     apiMocks.mcpAggregationTools.mockResolvedValue({
-      server: { enabled: true },
-      tools,
-      categories: [],
+      data: { server: { enabled: true }, tools, categories: [] },
     });
   });
 
@@ -152,14 +144,10 @@ describe('MCP 工具弹窗 · 只读预设与试调用入口', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     apiMocks.mcpServerTools.mockResolvedValue({
-      server: { enabled: true },
-      tools,
-      categories: [],
+      data: { server: { enabled: true }, tools, categories: [] },
     });
     apiMocks.mcpAggregationTools.mockResolvedValue({
-      server: { enabled: true },
-      tools,
-      categories: [],
+      data: { server: { enabled: true }, tools, categories: [] },
     });
   });
 
@@ -188,14 +176,10 @@ describe('MCP 工具弹窗 · 试调用入口', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     apiMocks.mcpServerTools.mockResolvedValue({
-      server: { enabled: true },
-      tools,
-      categories: [],
+      data: { server: { enabled: true }, tools, categories: [] },
     });
     apiMocks.mcpAggregationTools.mockResolvedValue({
-      server: { enabled: true },
-      tools,
-      categories: [],
+      data: { server: { enabled: true }, tools, categories: [] },
     });
   });
 
@@ -239,9 +223,7 @@ describe('工具弹窗 label 关联', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     apiMocks.mcpServerTools.mockResolvedValue({
-      server: { enabled: true },
-      tools,
-      categories: [],
+      data: { server: { enabled: true }, tools, categories: [] },
     });
   });
 

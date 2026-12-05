@@ -41,13 +41,13 @@ function providerPaths(content) {
 }
 
 async function downloadProfile(aggregateId) {
-  const result = await instance.request(`/api/aggregates/${aggregateId}/profile/download`);
+  const result = await instance.request(`/api/v1/aggregates/${aggregateId}/profile/download`);
   assert.equal(result.status, 200, result.text);
   return result;
 }
 
 async function previewProfile(aggregateId) {
-  const result = await instance.request(`/api/aggregates/${aggregateId}/profile/preview`);
+  const result = await instance.request(`/api/v1/aggregates/${aggregateId}/profile/preview`);
   assert.equal(result.status, 200, result.text);
   return result;
 }
@@ -140,17 +140,12 @@ async function seedTvboxAggregate() {
   const tvboxResource = await createResource({
     name: 'Provider TVBox 源',
     kind: 'tvbox_json',
-    format: 'json',
     content: JSON.stringify({
       sites: [{ key: 'r3-site', name: 'R3 站点', type: 0, api: 'https://r3-tvbox.example/api' }],
       lives: [],
     }),
   });
-  // 模拟旧生产数据的资源 token：公开索引/子地址不得泄露。
-  db.prepare('UPDATE resources SET access_token = ? WHERE id = ?').run(
-    RESOURCE_TOKEN,
-    tvboxResource.id,
-  );
+  // 3.0 资源不再有 token；子地址只允许携带聚合 token。
   const tvboxAggregate = await createAggregate({
     name: 'Provider TVBox 聚合',
     kind: 'tvbox',
@@ -179,30 +174,30 @@ test.after(async () => {
 });
 
 async function createResource(body) {
-  const result = await instance.request('/api/resources', { method: 'POST', body });
+  const result = await instance.request('/api/v1/resources', { method: 'POST', body });
   assert.equal(result.status, 201, result.text);
-  return result.body.resource;
+  return result.body.data.resource;
 }
 
 async function createAggregate(body) {
-  const result = await instance.request('/api/aggregates', { method: 'POST', body });
+  const result = await instance.request('/api/v1/aggregates', { method: 'POST', body });
   assert.equal(result.status, 201, result.text);
-  return result.body.aggregate;
+  return result.body.data.aggregate;
 }
 
 test('profile YAML：provider 使用 profile 自有路径/token，预览掩码、下载完整', async () => {
   const { profile } = fixtures;
   const preview = await previewProfile(profile.id);
-  assert.equal(preview.body.tokensMasked, true);
-  assert.ok(!preview.body.content.includes(PROFILE_TOKEN), '预览不得回显完整 profile token');
+  assert.equal(preview.body.data.tokensMasked, true);
+  assert.ok(!preview.body.data.content.includes(PROFILE_TOKEN), '预览不得回显完整 profile token');
   assert.match(
-    preview.body.content,
+    preview.body.data.content,
     new RegExp(`/profile/${profile.slug}/rule/[0-9a-f]{16}\\.list`),
   );
-  assert.ok(!preview.body.content.includes('/rules/proxy/'), '预览不得出现资源直链');
-  assert.ok(!preview.body.content.includes(fixtures.ruleResource.slug));
-  assert.ok(!preview.body.content.includes('r3-aggregate-source-token'));
-  const previewPaths = providerPaths(preview.body.content);
+  assert.ok(!preview.body.data.content.includes('/rules/proxy/'), '预览不得出现资源直链');
+  assert.ok(!preview.body.data.content.includes(fixtures.ruleResource.slug));
+  assert.ok(!preview.body.data.content.includes('r3-aggregate-source-token'));
+  const previewPaths = providerPaths(preview.body.data.content);
   assert.equal(previewPaths.length, 2);
   for (const path of previewPaths) {
     assert.match(path, /token=\*\*\*\*$/, path);
@@ -244,16 +239,18 @@ test('profile provider：未知 key / 缺失 token / 错误 token / 停用 profi
   expectNotFound(await publicGet(path.split('?')[0]), '缺失 token');
   expectNotFound(await publicGet(replaceToken(path, 'wrong-token')), '错误 token');
 
-  const current = await instance.request(`/api/aggregates/${profile.id}`);
-  const disabled = await instance.request(`/api/aggregates/${profile.id}/enabled`, {
-    method: 'PATCH',
-    body: { enabled: false, revision: current.body.aggregate.revision },
+  const current = await instance.request(`/api/v1/aggregates/${profile.id}`);
+  const disabled = await instance.request(`/api/v1/aggregates/${profile.id}/enabled`, {
+    method: 'PUT',
+    headers: { 'if-match': current.headers.etag },
+    body: { enabled: false },
   });
   assert.equal(disabled.status, 200, disabled.text);
   expectNotFound(await publicGet(path), '停用 profile');
-  const enabled = await instance.request(`/api/aggregates/${profile.id}/enabled`, {
-    method: 'PATCH',
-    body: { enabled: true, revision: disabled.body.aggregate.revision },
+  const enabled = await instance.request(`/api/v1/aggregates/${profile.id}/enabled`, {
+    method: 'PUT',
+    headers: { 'if-match': disabled.headers.etag },
+    body: { enabled: true },
   });
   assert.equal(enabled.status, 200, enabled.text);
   assert.equal((await publicGet(path)).status, 200);
@@ -261,11 +258,12 @@ test('profile provider：未知 key / 缺失 token / 错误 token / 停用 profi
 
 test('profile 停用成员：provider 被跳过，旧 URL 404；重新启用后恢复', async () => {
   const { profile, ruleResourceTwo } = fixtures;
-  const currentProfile = await instance.request(`/api/aggregates/${profile.id}`);
-  const updated = await instance.request(`/api/aggregates/${profile.id}`, {
+  const currentProfile = await instance.request(`/api/v1/aggregates/${profile.id}`);
+  const updated = await instance.request(`/api/v1/aggregates/${profile.id}`, {
     method: 'PUT',
+    headers: { 'if-match': currentProfile.headers.etag },
     body: {
-      revision: currentProfile.body.aggregate.revision,
+      name: profile.name,
       config: {
         subscriptions: [],
         rules: [
@@ -282,9 +280,11 @@ test('profile 停用成员：provider 被跳过，旧 URL 404；重新启用后�
   const before = await downloadProfile(profile.id);
   assert.equal(providerPaths(before.text).length, 3);
 
-  const disabledResource = await instance.request(`/api/resources/${ruleResourceTwo.id}`, {
+  const resourceCurrent = await instance.request(`/api/v1/resources/${ruleResourceTwo.id}`);
+  const disabledResource = await instance.request(`/api/v1/resources/${ruleResourceTwo.id}`, {
     method: 'PUT',
-    body: { enabled: false, revision: ruleResourceTwo.revision },
+    headers: { 'if-match': resourceCurrent.headers.etag },
+    body: { name: ruleResourceTwo.name, enabled: false },
   });
   assert.equal(disabledResource.status, 200, disabledResource.text);
   const after = await downloadProfile(profile.id);
@@ -300,9 +300,10 @@ test('profile 停用成员：provider 被跳过，旧 URL 404；重新启用后�
     }
   }
 
-  const reenabled = await instance.request(`/api/resources/${ruleResourceTwo.id}`, {
+  const reenabled = await instance.request(`/api/v1/resources/${ruleResourceTwo.id}`, {
     method: 'PUT',
-    body: { enabled: true, revision: disabledResource.body.resource.revision },
+    headers: { 'if-match': disabledResource.headers.etag },
+    body: { name: ruleResourceTwo.name, enabled: true },
   });
   assert.equal(reenabled.status, 200, reenabled.text);
   assert.equal(providerPaths((await downloadProfile(profile.id)).text).length, 3);
@@ -312,10 +313,15 @@ test('profile token 轮换：重新下载得到新 URL，旧 token 立即 404', 
   const { profile } = fixtures;
   const before = await downloadProfile(profile.id);
   const oldPaths = providerPaths(before.text);
-  const currentProfile = await instance.request(`/api/aggregates/${profile.id}`);
-  const rotated = await instance.request(`/api/aggregates/${profile.id}`, {
+  const currentProfile = await instance.request(`/api/v1/aggregates/${profile.id}`);
+  const rotated = await instance.request(`/api/v1/aggregates/${profile.id}`, {
     method: 'PUT',
-    body: { revision: currentProfile.body.aggregate.revision, accessToken: PROFILE_TOKEN_NEW },
+    headers: { 'if-match': currentProfile.headers.etag },
+    body: {
+      name: profile.name,
+      config: currentProfile.body.data.config,
+      accessToken: PROFILE_TOKEN_NEW,
+    },
   });
   assert.equal(rotated.status, 200, rotated.text);
   const after = await downloadProfile(profile.id);
@@ -329,9 +335,14 @@ test('profile token 轮换：重新下载得到新 URL，旧 token 立即 404', 
     expectNotFound(await publicGet(withOldToken), '旧 profile token');
   }
   // 恢复原 token，避免影响后续断言。
-  const restored = await instance.request(`/api/aggregates/${profile.id}`, {
+  const restored = await instance.request(`/api/v1/aggregates/${profile.id}`, {
     method: 'PUT',
-    body: { revision: rotated.body.aggregate.revision, accessToken: PROFILE_TOKEN },
+    headers: { 'if-match': rotated.headers.etag },
+    body: {
+      name: profile.name,
+      config: rotated.body.data.aggregate.config,
+      accessToken: PROFILE_TOKEN,
+    },
   });
   assert.equal(restored.status, 200, restored.text);
 });
@@ -383,9 +394,11 @@ test('TVBox 停用资源与 token 轮换：索引重建、旧子地址 404、旧
   assert.ok(localBefore);
   const oldTokenPath = new URL(localBefore.url).pathname + new URL(localBefore.url).search;
 
-  const disabled = await instance.request(`/api/resources/${tvboxResource.id}`, {
+  const tvboxCurrent = await instance.request(`/api/v1/resources/${tvboxResource.id}`);
+  const disabled = await instance.request(`/api/v1/resources/${tvboxResource.id}`, {
     method: 'PUT',
-    body: { enabled: false, revision: tvboxResource.revision },
+    headers: { 'if-match': tvboxCurrent.headers.etag },
+    body: { name: tvboxResource.name, enabled: false },
   });
   assert.equal(disabled.status, 200, disabled.text);
   const afterDisable = await publicGet(
@@ -396,17 +409,23 @@ test('TVBox 停用资源与 token 轮换：索引重建、旧子地址 404、旧
   assert.ok(!afterIndex.urls.some((item) => item.url.includes('/source/')), '停用后索引不含子地址');
   expectNotFound(await publicGet(oldTokenPath), '停用资源的旧子地址');
 
-  const reenabled = await instance.request(`/api/resources/${tvboxResource.id}`, {
+  const reenabled = await instance.request(`/api/v1/resources/${tvboxResource.id}`, {
     method: 'PUT',
-    body: { enabled: true, revision: disabled.body.resource.revision },
+    headers: { 'if-match': disabled.headers.etag },
+    body: { name: tvboxResource.name, enabled: true },
   });
   assert.equal(reenabled.status, 200, reenabled.text);
 
   // token 轮换：索引 URL 使用新 token，旧 token 访问旧子地址 404。
-  const current = await instance.request(`/api/aggregates/${tvboxAggregate.id}`);
-  const rotated = await instance.request(`/api/aggregates/${tvboxAggregate.id}`, {
+  const current = await instance.request(`/api/v1/aggregates/${tvboxAggregate.id}`);
+  const rotated = await instance.request(`/api/v1/aggregates/${tvboxAggregate.id}`, {
     method: 'PUT',
-    body: { revision: current.body.aggregate.revision, accessToken: TVBOX_TOKEN_NEW },
+    headers: { 'if-match': current.headers.etag },
+    body: {
+      name: tvboxAggregate.name,
+      config: current.body.data.config,
+      accessToken: TVBOX_TOKEN_NEW,
+    },
   });
   assert.equal(rotated.status, 200, rotated.text);
   const rotatedIndex = JSON.parse(
@@ -427,7 +446,7 @@ test('TVBox 停用资源与 token 轮换：索引重建、旧子地址 404、旧
 });
 
 test('订阅聚合预览不生成 rule-providers / 资源直链 / 资源 token', async () => {
-  const preview = await instance.request('/api/aggregates/preview', {
+  const preview = await instance.request('/api/v1/aggregates/preview', {
     method: 'POST',
     body: {
       name: '订阅聚合预览',
@@ -437,12 +456,12 @@ test('订阅聚合预览不生成 rule-providers / 资源直链 / 资源 token',
     },
   });
   assert.equal(preview.status, 200, preview.text);
-  assert.equal(preview.body.kind, 'substore');
-  assert.ok(preview.body.content.includes('r3-node-a'), preview.body.content);
-  assert.ok(!preview.body.content.includes('rule-providers:'), '预览不应生成 rule-providers');
-  assert.ok(!preview.body.content.includes('/rules/proxy/'), '预览不得出现资源直链');
-  assert.ok(!preview.body.content.includes(fixtures.ruleResource.slug));
-  assert.ok(!preview.body.content.includes('r3-aggregate-source-token'));
-  assert.equal(preview.body.stats.providers, 0);
-  assert.equal(preview.body.stats.skipped, 0);
+  assert.equal(preview.body.data.kind, 'substore');
+  assert.ok(preview.body.data.content.includes('r3-node-a'), preview.body.data.content);
+  assert.ok(!preview.body.data.content.includes('rule-providers:'), '预览不应生成 rule-providers');
+  assert.ok(!preview.body.data.content.includes('/rules/proxy/'), '预览不得出现资源直链');
+  assert.ok(!preview.body.data.content.includes(fixtures.ruleResource.slug));
+  assert.ok(!preview.body.data.content.includes('r3-aggregate-source-token'));
+  assert.equal(preview.body.data.stats.providers, 0);
+  assert.equal(preview.body.data.stats.skipped, 0);
 });

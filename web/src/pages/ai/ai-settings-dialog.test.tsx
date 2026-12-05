@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { Settings, SettingsResponse } from '@/lib/api-types';
+import type { SettingsResponse, SettingsView } from '@/lib/contracts/generated';
 import { AiSettingsDialog } from './ai-settings-dialog';
 
 const apiMocks = vi.hoisted(() => ({
@@ -19,7 +19,7 @@ const toastMocks = vi.hoisted(() => ({
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
 vi.mock('@/lib/toast', () => ({ toast: toastMocks }));
 
-function settings(partial: Partial<Settings> = {}): Settings {
+function settings(partial: Partial<SettingsView> = {}): SettingsView {
   return {
     aiBaseUrl: 'https://api.deepseek.com/v1',
     aiModel: 'deepseek-chat',
@@ -46,14 +46,18 @@ function settings(partial: Partial<Settings> = {}): Settings {
   };
 }
 
-function settingsResponse(partial: Partial<Settings> = {}): SettingsResponse {
+function settingsResponse(partial: Partial<SettingsView> = {}): SettingsResponse {
   return {
-    settings: settings(partial),
-    baseUrl: 'https://deck.example.com',
-    urlSource: 'setting',
-    publicUrlAvailable: true,
-    warning: null,
-    configuredInvalid: false,
+    data: {
+      settings: settings(partial),
+      publicBase: {
+        baseUrl: 'https://deck.example.com',
+        urlSource: 'configured',
+        publicUrlAvailable: true,
+        warning: null,
+        configuredInvalid: false,
+      },
+    },
   };
 }
 
@@ -71,7 +75,9 @@ function renderDialog(initial = settings()) {
 beforeEach(() => {
   vi.clearAllMocks();
   apiMocks.saveSettings.mockResolvedValue(settingsResponse());
-  apiMocks.testAiSettings.mockResolvedValue({ ok: true, model: 'deepseek-chat', latencyMs: 123 });
+  apiMocks.testAiSettings.mockResolvedValue({
+    data: { ok: true, model: 'deepseek-chat', latencyMs: 123 },
+  });
 });
 
 describe('AI settings save', () => {

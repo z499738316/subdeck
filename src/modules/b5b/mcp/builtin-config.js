@@ -9,6 +9,7 @@ import { HttpError } from '../../../infra/errors.js';
 import { TOOL_CATEGORIES, TOOL_CATEGORY_LABELS } from '../../../shared/tool-registry.js';
 import { BUILTIN_SERVER_ID, MCP_SERVER_NAME } from './constants.js';
 import { CATEGORY_PREF_PREFIX, PROFILE_KEYS } from './profiles.js';
+import { builtinHealthView, builtinTokenView, builtinToolView } from './builtin-view.js';
 
 function toolConfigRow(tool, { prefs, categories, lastUsed, builtin }) {
   const exposed = Boolean(tool.mcpExposed && tool.risk !== 'write');
@@ -169,6 +170,9 @@ function builtinMcpServerItem(ctx, publicInfo = {}) {
     transport: 'http',
     command: '',
     args: [],
+    // 内置项也走 MCP_SERVER_VIEW 序列化：补充非敏感空 host/path，避免 fast-json-stringify 500。
+    host: '',
+    path,
     url: baseUrl ? `${baseUrl}${path}` : path,
     directPath: path,
     aliasPath: '/mcp',
@@ -180,24 +184,22 @@ function builtinMcpServerItem(ctx, publicInfo = {}) {
     headers: [],
     env: [],
     allowPrivate: false,
+    envCount: 0,
+    headerCount: 0,
     enabled,
     directEnabled: true,
+    hasConfig: true,
+    timeout: 30,
+    lastCheckStatus: enabled ? 'on' : 'unknown',
+    lastCheckAt: '',
+    lastError: '',
+    lastErrorCode: '',
+    toolCount: stats.available,
+    toolCacheAt: '',
     status: enabled ? 'enabled' : 'disabled',
-    effectiveToolCount: stats.available,
-    availableToolCount: stats.available,
-    exposedToolCount: stats.exposed,
-    readonlyToolCount: stats.readonly,
-    totalToolCount: stats.total,
-    tokenCount: items.length,
-    activeTokenCount: summary.active || 0,
-    expiredTokenCount: summary.expired || 0,
-    revokedTokenCount: summary.revoked || 0,
-    health: {
-      status: enabled ? 'on' : 'unknown',
-      lastCheckAt: '',
-      lastError: '',
-      toolCount: stats.available,
-    },
+    ...builtinToolView(stats),
+    ...builtinTokenView(items, summary),
+    health: builtinHealthView(enabled, stats),
     toolsVersion: toolsVersion(ctx),
     lastUsedAt: '',
     createdAt: '',

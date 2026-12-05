@@ -1,3 +1,4 @@
+import type { SubscriptionOverviewResponse } from '@/lib/contracts/generated';
 import { formatBytes, formatPercent } from '@/lib/format';
 
 export interface SubscriptionTrafficView {
@@ -29,6 +30,7 @@ export interface SubscriptionLatestView {
 }
 
 export interface SubscriptionCheckView {
+  id: string;
   name: string;
   displayName: string;
   source: string;
@@ -87,13 +89,14 @@ function recordOf(value: unknown): Record<string, unknown> {
   return (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
 }
 
-export function normalizeSubscriptionChecks(raw: unknown): SubscriptionChecksView {
-  const input = recordOf(raw);
-  const summary = recordOf(input.summary);
-  const items = Array.isArray(input.items) ? (input.items as unknown[]).map(itemOf) : [];
+export function normalizeSubscriptionChecks(
+  response: SubscriptionOverviewResponse,
+): SubscriptionChecksView {
+  const meta = response.meta;
+  const summary = meta.summary;
   return {
-    engineReady: bool(input.engineReady),
-    items,
+    engineReady: bool(meta.engineReady),
+    items: response.data.map(itemOf),
     summary: {
       total: num(summary.total),
       ok: num(summary.ok),
@@ -107,9 +110,9 @@ export function normalizeSubscriptionChecks(raw: unknown): SubscriptionChecksVie
       configChanged: num(summary.configChanged),
       running: num(summary.running),
     },
-    lastCheckedAt: str(input.lastCheckedAt),
-    generatedAt: str(input.generatedAt),
-    activeRun: Boolean(input.activeRun),
+    lastCheckedAt: str(meta.lastCheckedAt),
+    generatedAt: str(meta.generatedAt),
+    activeRun: Boolean(meta.activeRun),
   };
 }
 
@@ -121,6 +124,7 @@ function itemOf(raw: unknown): SubscriptionCheckView {
   const ttfb = recordOf(record.ttfb);
   const latest = record.latest ? latestOf(record.latest) : null;
   return {
+    id: str(record.subscriptionId) || str(record.id),
     name: str(record.name),
     displayName: str(record.displayName) || str(record.name),
     source: str(record.source),

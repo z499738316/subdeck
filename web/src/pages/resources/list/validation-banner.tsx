@@ -110,7 +110,7 @@ function validationBannerActions({
 
 export function ValidationBanner() {
   const query = useQuery({
-    queryKey: queryKeys.validation,
+    queryKey: queryKeys.validation(),
     queryFn: ({ signal }) => api.validateResources(signal),
     staleTime: 60_000,
     retry: false,
@@ -134,9 +134,9 @@ export function ValidationBanner() {
           status={status === 'issues' ? 'warn' : status}
           label={`资源格式校验 · ${STATUS_LABELS[status]}`}
         />
-        {validationStatusSpans({ status, summary, checkedAt: data?.checkedAt, error: query.error })}
+        {validationStatusSpans({ status, summary, checkedAt: null, error: query.error })}
         {validationBannerActions({
-          checkedAt: data?.checkedAt,
+          checkedAt: null,
           status,
           isFetching: query.isFetching,
           onRetry: () => void query.refetch(),

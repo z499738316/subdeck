@@ -4,7 +4,7 @@
  * 计数、name/type 行内唯一、协议判断与行有效类型兼容（不处理单条语法，
  * 由 endpointValueSchema 负责）。
  */
-import type { AiEndpoint } from '@/lib/api-types';
+import type { AiEndpoint } from '@/lib/ai-endpoints';
 import {
   AI_CHAT_ENDPOINT_TYPES,
   AI_ENDPOINT_MAX,

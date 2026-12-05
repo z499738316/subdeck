@@ -33,12 +33,13 @@ export default function McpAggregationDetailPage() {
       </div>
     );
   }
-  if (detailQuery.isError || !detailQuery.data?.aggregation) {
+  const aggregation = detailQuery.data?.data.aggregation;
+  if (detailQuery.isError || !aggregation) {
     return (
       <div data-testid="page-mcp-aggregate">
         <ErrorState error={detailQuery.error} onRetry={() => void detailQuery.refetch()} />
       </div>
     );
   }
-  return <AggregationDetailScreen aggregation={detailQuery.data.aggregation} />;
+  return <AggregationDetailScreen aggregation={aggregation} />;
 }

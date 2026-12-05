@@ -24,7 +24,13 @@ const FORBIDDEN = {
   infra: new Set(['modules']),
 };
 
-export const COMPOSITION_ROOTS = new Set(['server.js', 'src/app.js', 'src/composition/app.js']);
+export const COMPOSITION_ROOTS = new Set([
+  'server.js',
+  'src/app.js',
+  'src/composition/app.js',
+  'src/entry/fastify-entry.js',
+  'src/entry/legacy-entry.js',
+]);
 
 // dir 必须以 / 结尾：避免 ai-config-x/ 之类同前缀目录被误判为目录内部。
 export const PRIVATE_DIRS = [
@@ -149,6 +155,11 @@ export const PRIVATE_DIRS = [
 // B3a：3.0 组合根/路由/域内公共文件需要引用可注入实现；
 // 逐条登记，禁止通配。保持 PRIVATE_DIRS 条目数与 owner 不变。
 export const PRIVATE_DIR_EXTRA_IMPORTERS = Object.freeze({
+  // B6a：入口编排是新的组装根，只允许读取 composition 装配根。
+  'src/entry/fastify-entry.js': new Set(['src/composition/']),
+  'src/entry/legacy-entry.js': new Set(['src/composition/']),
+  // B6a：通知派发复用 notifications 的纯投递链（不 import 旧 db）。
+  'src/modules/b6a/notifications.js': new Set(['src/modules/notifications/delivery/']),
   'src/composition/b3a-services.js': new Set([
     'src/modules/auth/core/',
     'src/modules/holidays/core/',

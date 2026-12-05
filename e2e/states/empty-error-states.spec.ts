@@ -1,4 +1,10 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import {
+  e2eApiContext,
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+} from '../helpers/playwright';
 import {
   browserVersion,
   captureShot,
@@ -26,7 +32,7 @@ let fixtures: Fixtures;
 let version = 'unknown';
 
 test.beforeAll(async ({ playwright, baseURL, browser }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
   fixtures = await seedFixtures(api, PREFIX);
   version = await browserVersion(browser);
@@ -73,7 +79,14 @@ async function failGet(page: Page, pattern: RegExp, message: string): Promise<vo
     await route.fulfill({
       status: 500,
       contentType: 'application/json',
-      body: JSON.stringify({ error: message }),
+      body: JSON.stringify({
+        error: {
+          code: 'internal_error',
+          message,
+          fieldErrors: [],
+          requestId: 'r1-e2e',
+        },
+      }),
     });
   });
 }
@@ -88,7 +101,7 @@ test('S01 资源空态', async ({ page }) => {
 
 test('S02 资源错误态', async ({ page }) => {
   await preparePage(page);
-  await failGet(page, /\/deck\/api\/resources(\?.*)?$/, 'R1-T 模拟资源接口失败');
+  await failGet(page, /\/deck\/api\/v1\/resources(\?.*)?$/, 'R1-T 模拟资源接口失败');
   await gotoHash(page, '#/');
   await expect(page.getByTestId('state-error')).toBeVisible();
   await expect(page.getByText('资源加载失败')).toBeVisible();
@@ -104,7 +117,7 @@ test('S03 聚合空态', async ({ page }) => {
 
 test('S04 聚合错误态', async ({ page }) => {
   await preparePage(page);
-  await failGet(page, /\/deck\/api\/aggregates(\?.*)?$/, 'R1-T 模拟聚合接口失败');
+  await failGet(page, /\/deck\/api\/v1\/aggregates(\?.*)?$/, 'R1-T 模拟聚合接口失败');
   await gotoHash(page, '#/aggregates');
   await expect(page.getByTestId('page-aggregates')).toBeVisible();
   await expect(page.getByRole('alert')).toBeVisible();
@@ -120,7 +133,7 @@ test('S05 MCP 空态', async ({ page }) => {
 
 test('S06 MCP 错误态', async ({ page }) => {
   await preparePage(page);
-  await failGet(page, /\/deck\/api\/mcp\/servers(\?.*)?$/, 'R1-T 模拟 MCP 接口失败');
+  await failGet(page, /\/deck\/api\/v1\/mcp\/servers(\?.*)?$/, 'R1-T 模拟 MCP 接口失败');
   await gotoHash(page, '#/mcp');
   await expect(page.getByTestId('page-mcp')).toBeVisible();
   await expect(page.getByRole('alert')).toBeVisible();
@@ -136,7 +149,11 @@ test('S07 通知日志空态', async ({ page }) => {
 
 test('S08 通知日志错误态', async ({ page }) => {
   await preparePage(page);
-  await failGet(page, /\/deck\/api\/notification-deliveries(\?.*)?$/, 'R1-T 模拟通知日志接口失败');
+  await failGet(
+    page,
+    /\/deck\/api\/v1\/notification-deliveries(\?.*)?$/,
+    'R1-T 模拟通知日志接口失败',
+  );
   await gotoHash(page, '#/logs?tab=notify');
   await expect(page.getByText('无法读取通知记录')).toBeVisible();
   await shot(page, 'S08', '通知日志错误态', '#/logs?tab=notify', 's08-logs-error');
@@ -144,7 +161,7 @@ test('S08 通知日志错误态', async ({ page }) => {
 
 test('S09 设置错误态', async ({ page }) => {
   await preparePage(page);
-  await failGet(page, /\/deck\/api\/settings(\?.*)?$/, 'R1-T 模拟设置接口失败');
+  await failGet(page, /\/deck\/api\/v1\/settings(\?.*)?$/, 'R1-T 模拟设置接口失败');
   await gotoHash(page, '#/settings');
   await expect(page.getByTestId('page-settings')).toBeVisible();
   await expect(page.getByText('设置读取失败')).toBeVisible();
@@ -170,12 +187,13 @@ test('S12 编辑器保存冲突态', async ({ page }) => {
   await expect(page.getByTestId('editor-codemirror')).toBeVisible();
 
   // 读取当前修订号，再用 API 制造一次服务端更新，让编辑器持有的修订号过期。
-  const current = await api.get(`/deck/api/resources/${id}`);
+  const current = await api.get(`/deck/api/v1/resources/${id}`);
   expect(current.status()).toBe(200);
-  const currentPayload = (await current.json()) as { resource: { revision: number } };
-  const updated = await api.put(`/deck/api/resources/${id}`, {
+  const currentPayload = (await current.json()) as { data: { revision: number } };
+  const updated = await api.put(`/deck/api/v1/resources/${id}`, {
+    headers: { 'If-Match': `"rev-${currentPayload.data.revision}"` },
     data: {
-      revision: currentPayload.resource.revision,
+      name: fixtures.ruleProxy.name,
       content: 'DOMAIN,r1-external.example,DIRECT\n',
     },
   });

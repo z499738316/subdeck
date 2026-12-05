@@ -27,14 +27,14 @@ import {
 import { CardIconAction } from '@/components/common/card-frame';
 import { DataTable } from '@/components/common/data-table';
 import type { dataTableFeatures } from '@/components/common/data-table-features';
-import type { Resource } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
 import { clusterBaseHost, clusterModelStats } from '@/lib/ai-cluster';
 import type { ResourceCardHandlers } from '../list/resource-card';
 import type { ResourceView } from '../list/constants';
 import { updatedText } from '../list/resource-stats';
 import { ClusterKeyBadge } from './ai-cluster-card';
 
-type ClusterColumn = ColumnDef<typeof dataTableFeatures, Resource>;
+type ClusterColumn = ColumnDef<typeof dataTableFeatures, ResourceSummary>;
 
 /** 卡片/表格视图切换：≥900 才显示（<900 只提供卡片）；纯图标 + aria-label/title。 */
 export function ClusterViewToggle({
@@ -179,7 +179,7 @@ function ClusterRowMenu({
   resource,
   handlers,
 }: {
-  resource: Resource;
+  resource: ResourceSummary;
   handlers: ResourceCardHandlers;
 }) {
   return (
@@ -248,7 +248,7 @@ export function AiClustersTable({
   clusters,
   handlers,
 }: {
-  clusters: Resource[];
+  clusters: ResourceSummary[];
   handlers: ResourceCardHandlers;
 }) {
   return (

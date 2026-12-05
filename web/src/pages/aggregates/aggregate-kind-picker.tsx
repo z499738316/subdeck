@@ -1,4 +1,4 @@
-import type { AggregateKind } from '@/lib/api-types';
+import type { AggregateKind } from '@/pages/aggregates/aggregate-types';
 import { AGGREGATE_KINDS, KIND_DESCRIPTIONS, KIND_LABELS } from './aggregate-model';
 import { cn } from '@/lib/utils';
 

@@ -15,6 +15,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { generateSecretKey } from '../src/platform/crypto.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // 当前应用版本以 package.json 为唯一来源；其余位点由 scripts/release.mjs 同步。
@@ -66,7 +67,7 @@ async function waitForReady(child, base, logText) {
       throw new Error(`临时服务提前退出（${child.exitCode}）：\n${logText()}`);
     }
     try {
-      const response = await fetch(`${base}/api/auth/me`);
+      const response = await fetch(`${base}/api/v1/auth/me`);
       if (response.ok) return;
     } catch {
       /* 等就绪 */
@@ -132,7 +133,7 @@ async function assertHealthAndFrontend(base, entry, stylesheet) {
 }
 
 async function login(base) {
-  const response = await fetch(`${base}/api/auth/login`, {
+  const response = await fetch(`${base}/api/v1/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ username: 'admin', password: 'w4-smoke-password-123' }),
@@ -147,19 +148,19 @@ async function login(base) {
 }
 
 async function assertApis(base, cookie) {
-  const me = await fetch(`${base}/api/auth/me`, { headers: { cookie } });
+  const me = await fetch(`${base}/api/v1/auth/me`, { headers: { cookie } });
   assert.equal(me.status, 200);
-  assert.equal((await me.json()).authenticated, true);
+  assert.equal((await me.json()).data.authenticated, true);
   const apiPaths = [
-    '/api/resources',
-    '/api/aggregates',
-    '/api/settings',
-    '/api/hosts',
-    '/api/mcp/servers',
-    '/api/monitors',
-    '/api/tvbox-checks/summary',
-    '/api/ai/usage',
-    '/api/settings/ai-holidays',
+    '/api/v1/resources',
+    '/api/v1/aggregates',
+    '/api/v1/settings',
+    '/api/v1/hosts',
+    '/api/v1/mcp/servers',
+    '/api/v1/monitors',
+    '/api/v1/tvbox-checks/summary',
+    '/api/v1/ai/usage',
+    '/api/v1/settings/ai-holidays',
   ];
   for (const pathname of apiPaths) {
     const response = await fetch(`${base}${pathname}`, { headers: { cookie } });
@@ -271,6 +272,7 @@ test('本地启动后 /health 与 Vite 前端入口可加载', async () => {
   assert.ok(stylesheet, 'index.html 缺少 Vite 样式 bundle');
 
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-w4-version-'));
+  generateSecretKey(path.join(dataDir, 'secret.key'));
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   let log = '';

@@ -79,7 +79,7 @@ export const ROUTES = Object.freeze([
     summary: '整包下载（只读）',
     query: 'AggregateEmptyQuery',
     params: 'AggregateIdParams',
-    success: data('AggregateProfileDownloadResponse'),
+    success: { ...data('AggregateProfileDownloadResponse'), contentType: 'text/yaml' },
     errors: [400, 401, 403, 404, 405, 409, 422, 500],
   },
   {

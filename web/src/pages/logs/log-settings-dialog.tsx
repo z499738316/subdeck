@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input';
 import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
 import { api } from '@/lib/api';
-import type { Settings } from '@/lib/api-types';
+import type { SettingsView } from '@/lib/contracts/generated';
 import { errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
@@ -120,7 +120,7 @@ function retentionDialogBody({
   setValidationError,
 }: {
   query: ReturnType<typeof useSettingsQuery>;
-  settings: Settings | undefined;
+  settings: SettingsView | undefined;
   value: string;
   error: string | null;
   pending: boolean;
@@ -164,7 +164,7 @@ function RetentionSettingsForm({
   const settingsQuery = useSettingsQuery();
   const [value, setValue] = React.useState('');
   const [validationError, setValidationError] = React.useState<string | null>(null);
-  const settings = settingsQuery.data?.settings;
+  const settings = settingsQuery.data?.data.settings;
 
   React.useEffect(() => {
     if (settings) setValue(settings.logRetentionDays ?? '');

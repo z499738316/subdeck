@@ -67,7 +67,12 @@ export function createB5aServices({
     fetchImpl,
     now: clock,
     getSetting,
-    notifyFailure: typeof notificationDelivery === 'function' ? notificationDelivery : null,
+    notifyFailure:
+      typeof notificationDelivery === 'function'
+        ? notificationDelivery
+        : typeof notificationDelivery?.handle === 'function'
+          ? notificationDelivery.handle
+          : null,
     secretKey: secret,
     loadHolidayCalendar,
   });

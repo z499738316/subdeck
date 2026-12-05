@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Archive } from 'lucide-react';
-import type { Aggregate } from '@/lib/api-types';
+import type { Aggregate } from '@/pages/aggregates/aggregate-types';
 import { SectionPanel } from '@/components/common/section-panel';
 import { Alert } from './ui-bits';
 import { aiLegacyInfo, aiLegacySummary, type AiLegacyInfo } from './ai-aggregate-model';

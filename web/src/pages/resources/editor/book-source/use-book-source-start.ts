@@ -1,12 +1,12 @@
 import * as React from 'react';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { errorMessage } from '@/lib/errors';
 import { useBookSourceEstimate } from './use-book-source-data';
 import type { BookSourceScope } from './use-book-source-panel';
 
 export function useBookSourceStart(
   open: boolean,
-  resource: ResourceDetail,
+  resource: ResourceView,
   onStart: (scope: BookSourceScope) => Promise<boolean>,
   onClose: () => void,
 ) {

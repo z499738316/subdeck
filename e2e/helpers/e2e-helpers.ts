@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { expect, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 
 /*
@@ -38,7 +39,7 @@ export function uniqueSuffix(): string {
 }
 
 export async function loginApi(request: APIRequestContext): Promise<void> {
-  const response = await request.post(`${BASE_PATH}/api/auth/login`, {
+  const response = await request.post(`${BASE_PATH}/api/v1/auth/login`, {
     data: { username: 'admin', password: ADMIN_PASSWORD },
   });
   expect(response.status(), 'API 登录应成功').toBe(200);
@@ -115,24 +116,62 @@ export async function createResource(
   request: APIRequestContext,
   body: Record<string, unknown>,
 ): Promise<ResourceFixture> {
-  const response = await request.post(`${BASE_PATH}/api/resources`, { data: body });
+  const response = await request.post(`${BASE_PATH}/api/v1/resources`, { data: body });
   await expectJsonStatus(response, 201);
-  const payload = (await response.json()) as { resource: ResourceFixture };
-  return payload.resource;
+  const payload = (await response.json()) as { data: { resource: ResourceFixture } };
+  return payload.data.resource;
 }
 
 export async function createAggregate(
   request: APIRequestContext,
   body: Record<string, unknown>,
 ): Promise<AggregateFixture> {
-  const response = await request.post(`${BASE_PATH}/api/aggregates`, { data: body });
+  const response = await request.post(`${BASE_PATH}/api/v1/aggregates`, { data: body });
   await expectJsonStatus(response, 201);
-  const payload = (await response.json()) as { aggregate: AggregateFixture };
-  return payload.aggregate;
+  const payload = (await response.json()) as { data: { aggregate: AggregateFixture } };
+  // 3.0 不再回显 accessToken：测试自己生成并提交，公开链接仍用同一明文。
+  return { ...payload.data.aggregate, accessToken: String(body.accessToken ?? '') };
 }
 
 function makeSeedToken(label: string): string {
   return `R1-T-${label}-${crypto.randomBytes(8).toString('hex')}`;
+}
+
+/**
+ * 直接播种 `kind=substore` 聚合：3.0 API 创建订阅聚合会同步 Sub-Store 组合订阅，
+ * 本机 e2e 不启动订阅引擎（SUBSTORE_EMBEDDED=false），因此用临时 DATA_DIR 的 SQLite
+ * 写入测试夹具（仅测试库、唯一前缀、afterAll 经 API 删除）。读接口仍走真实服务。
+ */
+export function seedSubstoreAggregate(input: {
+  name: string;
+  slug: string;
+  accessToken?: string;
+}): AggregateFixture {
+  const dataDir = process.env.E2E_DATA_DIR;
+  if (!dataDir) throw new Error('E2E_DATA_DIR 未设置，无法播种 substore 聚合');
+  const db = new DatabaseSync(path.join(dataDir, 'subdeck.db'));
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    const now = new Date().toISOString();
+    const result = db
+      .prepare(
+        `INSERT INTO aggregates
+           (slug, name, kind, collection, rule_ids, rule_policies, options, config,
+            access_token, enabled, hidden, revision, expires_at, created_at, updated_at)
+         VALUES (?, ?, 'substore', '', '[]', '{}', '{}', '{}', ?, 1, 0, 1, NULL, ?, ?)`,
+      )
+      .run(input.slug, input.name, input.accessToken ?? null, now, now);
+    return {
+      id: Number(result.lastInsertRowid),
+      name: input.name,
+      slug: input.slug,
+      kind: 'substore',
+      accessToken: input.accessToken ?? '',
+      publicPath: `/sub/${input.slug}`,
+    };
+  } finally {
+    db.close();
+  }
 }
 
 type ResourceSeeds = Pick<Fixtures, 'ruleProxy' | 'ruleReplace' | 'tvbox'>;
@@ -324,7 +363,7 @@ async function seedMcpServerAggregation(
   request: APIRequestContext,
   prefix: string,
 ): Promise<{ serverId: number; aggregationId: number }> {
-  const serverResponse = await request.post(`${BASE_PATH}/api/mcp/servers`, {
+  const serverResponse = await request.post(`${BASE_PATH}/api/v1/mcp/servers`, {
     data: {
       name: `${prefix}MCP服务`,
       slug: `${prefix.toLowerCase()}mcp`,
@@ -333,19 +372,19 @@ async function seedMcpServerAggregation(
       allowPrivate: true,
       directEnabled: true,
       timeout: 2,
-      env: { R1_T_ENV: 'r1-test-env-value' },
-      headers: { 'X-R1-Token': 'r1-test-header-value' },
+      env: [{ key: 'R1_T_ENV', value: 'r1-test-env-value' }],
+      headers: [{ key: 'X-R1-Token', value: 'r1-test-header-value' }],
     },
   });
   await expectJsonStatus(serverResponse, 201);
-  const server = (await serverResponse.json()) as { server: { id: number } };
+  const server = (await serverResponse.json()) as { data: { server: { id: number } } };
 
-  const aggResponse = await request.post(`${BASE_PATH}/api/mcp/aggregations`, {
+  const aggResponse = await request.post(`${BASE_PATH}/api/v1/mcp/aggregations`, {
     data: { name: `${prefix}MCP聚合`, slug: `${prefix.toLowerCase()}mcp-agg` },
   });
   await expectJsonStatus(aggResponse, 201);
-  const aggregation = (await aggResponse.json()) as { aggregation: { id: number } };
-  return { serverId: server.server.id, aggregationId: aggregation.aggregation.id };
+  const aggregation = (await aggResponse.json()) as { data: { aggregation: { id: number } } };
+  return { serverId: server.data.server.id, aggregationId: aggregation.data.aggregation.id };
 }
 
 async function seedMcpMemberToken(
@@ -356,7 +395,7 @@ async function seedMcpMemberToken(
   secrets: string[],
 ): Promise<{ memberId: number; tokenId: number }> {
   const memberResponse = await request.post(
-    `${BASE_PATH}/api/mcp/aggregations/${aggregationId}/servers`,
+    `${BASE_PATH}/api/v1/mcp/aggregations/${aggregationId}/servers`,
     {
       data: {
         name: `${prefix}MCP成员`,
@@ -369,19 +408,21 @@ async function seedMcpMemberToken(
     },
   );
   await expectJsonStatus(memberResponse, 201);
-  const member = (await memberResponse.json()) as { server: { id: number } };
+  const member = (await memberResponse.json()) as { data: { server: { id: number } } };
 
-  const tokenResponse = await request.post(`${BASE_PATH}/api/mcp/servers/${serverId}/tokens`, {
+  const tokenResponse = await request.post(`${BASE_PATH}/api/v1/mcp/servers/${serverId}/tokens`, {
     data: { name: `${prefix}Token`, profile: 'readonly' },
   });
   await expectJsonStatus(tokenResponse, 201);
-  const tokenPayload = (await tokenResponse.json()) as { token: string; item: { id: number } };
-  secrets.push(tokenPayload.token);
-  return { memberId: member.server.id, tokenId: tokenPayload.item.id };
+  const tokenPayload = (await tokenResponse.json()) as {
+    data: { plaintext: string; item: { id: number } };
+  };
+  secrets.push(tokenPayload.data.plaintext);
+  return { memberId: member.data.server.id, tokenId: tokenPayload.data.item.id };
 }
 
 async function seedChannel(request: APIRequestContext, prefix: string): Promise<ChannelFixture> {
-  const channelResponse = await request.post(`${BASE_PATH}/api/notification-channels`, {
+  const channelResponse = await request.post(`${BASE_PATH}/api/v1/notification-channels`, {
     data: {
       name: `${prefix}通知渠道`,
       type: 'webhook',
@@ -394,8 +435,8 @@ async function seedChannel(request: APIRequestContext, prefix: string): Promise<
     },
   });
   await expectJsonStatus(channelResponse, 201);
-  const channel = (await channelResponse.json()) as { channel: { id: number } };
-  return { channelId: channel.channel.id };
+  const channel = (await channelResponse.json()) as { data: { channel: { id: number } } };
+  return { channelId: channel.data.channel.id };
 }
 
 export async function seedFixtures(
@@ -434,6 +475,25 @@ export async function seedFixtures(
   };
 }
 
+/** ETag 写接口删除：先读当前 revision，再带 If-Match 删除（404 容忍）。 */
+export async function deleteEntity(
+  request: APIRequestContext,
+  url: string,
+): Promise<{ status: number }> {
+  const detail = await request.get(url);
+  if (detail.status() === 404) return { status: 404 };
+  const payload = (await detail.json().catch(() => null)) as {
+    data?: { revision?: number };
+  } | null;
+  const revision = Number(payload?.data?.revision);
+  const response = await request.delete(url, {
+    headers: {
+      'If-Match': `"rev-${Number.isSafeInteger(revision) && revision > 0 ? revision : 1}"`,
+    },
+  });
+  return { status: response.status() };
+}
+
 /** 清理测试自建对象；只删 R1-T- 前缀对象，任何 404 容忍。 */
 export async function cleanupFixtures(
   request: APIRequestContext,
@@ -446,14 +506,31 @@ export async function cleanupFixtures(
       leftovers.push(`${url} → ${response.status()}`);
     }
   };
+  /** ETag 写接口清理：先读当前 revision，再带 If-Match 删除。 */
+  const removeEntity = async (url: string) => {
+    const detail = await request.get(url);
+    if (detail.status() === 404) return;
+    const payload = (await detail.json().catch(() => null)) as {
+      data?: { revision?: number };
+    } | null;
+    const revision = Number(payload?.data?.revision);
+    const response = await request.delete(url, {
+      headers: {
+        'If-Match': `"rev-${Number.isSafeInteger(revision) && revision > 0 ? revision : 1}"`,
+      },
+    });
+    if (![200, 204, 404].includes(response.status())) {
+      leftovers.push(`${url} → ${response.status()}`);
+    }
+  };
 
-  await remove('delete', `${BASE_PATH}/api/notification-channels/${fixtures.channel.channelId}`);
-  await remove('delete', `${BASE_PATH}/api/mcp/tokens/${fixtures.mcp.tokenId}`);
+  await remove('delete', `${BASE_PATH}/api/v1/notification-channels/${fixtures.channel.channelId}`);
+  await remove('delete', `${BASE_PATH}/api/v1/mcp/tokens/${fixtures.mcp.tokenId}`);
   await remove(
     'delete',
-    `${BASE_PATH}/api/mcp/aggregations/${fixtures.mcp.aggregationId}?confirm=true`,
+    `${BASE_PATH}/api/v1/mcp/aggregations/${fixtures.mcp.aggregationId}?confirm=true`,
   );
-  await remove('delete', `${BASE_PATH}/api/mcp/servers/${fixtures.mcp.serverId}`);
+  await remove('delete', `${BASE_PATH}/api/v1/mcp/servers/${fixtures.mcp.serverId}`);
   for (const aggregate of [
     fixtures.aggProfile,
     fixtures.aggAi,
@@ -461,7 +538,7 @@ export async function cleanupFixtures(
     fixtures.aggTvbox,
     fixtures.aggRules,
   ]) {
-    await remove('delete', `${BASE_PATH}/api/aggregates/${aggregate.id}`);
+    await removeEntity(`${BASE_PATH}/api/v1/aggregates/${aggregate.id}`);
   }
   for (const resource of [
     fixtures.aiModel,
@@ -472,7 +549,7 @@ export async function cleanupFixtures(
     fixtures.ruleReplace,
     fixtures.ruleProxy,
   ]) {
-    await remove('delete', `${BASE_PATH}/api/resources/${resource.id}`);
+    await removeEntity(`${BASE_PATH}/api/v1/resources/${resource.id}`);
   }
   return leftovers;
 }
@@ -482,13 +559,13 @@ export async function expectNoFixtureResidue(
   request: APIRequestContext,
   prefix: string,
 ): Promise<void> {
-  const resources = await request.get(`${BASE_PATH}/api/resources`);
+  const resources = await request.get(`${BASE_PATH}/api/v1/resources`);
   const resourceText = await resources.text();
   expect(resourceText, `资源列表不应残留 ${prefix}`).not.toContain(prefix);
-  const aggregates = await request.get(`${BASE_PATH}/api/aggregates`);
+  const aggregates = await request.get(`${BASE_PATH}/api/v1/aggregates`);
   const aggregateText = await aggregates.text();
   expect(aggregateText, `聚合列表不应残留 ${prefix}`).not.toContain(prefix);
-  const servers = await request.get(`${BASE_PATH}/api/mcp/servers`);
+  const servers = await request.get(`${BASE_PATH}/api/v1/mcp/servers`);
   const serverText = await servers.text();
   expect(serverText, `MCP 列表不应残留 ${prefix}`).not.toContain(prefix);
 }

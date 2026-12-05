@@ -19,6 +19,7 @@ export const FIXTURE_GENERATE_COMMAND =
 const CLEAR_ENV_PREFIXES = ['SUBDECK_', 'SUBSTORE_', 'SUB_DECK_', 'FEISHU_'];
 const CLEAR_ENV_KEYS = new Set([
   'DATA_DIR',
+  'SECRET_KEY_PATH',
   'PORT',
   'HOST',
   'TRUST_PROXY',
@@ -201,7 +202,7 @@ function makeRequest(baseUrl, state) {
 
 function makeLogin(baseUrl, username, password, state) {
   return async () => {
-    const response = await fetch(`${baseUrl}/api/auth/login`, {
+    const response = await fetch(`${baseUrl}/api/v1/auth/login`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ username, password }),

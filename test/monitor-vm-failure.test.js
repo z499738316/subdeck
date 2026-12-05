@@ -1,7 +1,23 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import { generateSecretKey } from '../src/platform/crypto.js';
 import { buildReportPayload, startHostsWorld } from './helpers/monitor-hosts-world.js';
+
+// 3.0 空库不自动生成 secret.key（B4 口径）：主机创建/凭据加解密需要显式 key。
+const keyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-vm-failure-key-'));
+const keyFile = path.join(keyDir, 'secret.key');
+generateSecretKey(keyFile);
+function startWorld(options = {}) {
+  return startHostsWorld({
+    ...options,
+    env: { SECRET_KEY_PATH: keyFile, ...(options.env || {}) },
+  });
+}
+test.after(() => fs.rmSync(keyDir, { recursive: true, force: true }));
 
 /*
  * 写入失败隔离（AC-03）：VM 假 500 / 黑洞 / 队列满时上报仍 200、SQLite 仍写、
@@ -22,19 +38,19 @@ function listen(server) {
 }
 
 async function createHost(world, label) {
-  const created = await world.request('/api/hosts', {
+  const created = await world.request('/api/v1/hosts', {
     method: 'POST',
     body: { name: `T2VM-F-${suffix}-${label}` },
   });
   assert.equal(created.status, 201, created.text);
-  const token = await world.request(`/api/hosts/${created.body.host.id}/token`, {
+  const token = await world.request(`/api/v1/hosts/${created.body.data.id}/secrets/token/reveal`, {
     method: 'POST',
     body: {},
   });
   return {
-    id: created.body.host.id,
-    bearer: { authorization: `Bearer ${token.body.token}` },
-    token: token.body.token,
+    id: created.body.data.id,
+    bearer: { authorization: `Bearer ${token.body.data.token}` },
+    token: token.body.data.token,
   };
 }
 
@@ -71,7 +87,7 @@ test('AC-03 假 500：上报仍 200、SQLite 仍写、日志不含敏感值；�
   });
   const vmUrl = await listen(fakeVm);
   t.after(() => closeServer(fakeVm));
-  const world = await startHostsWorld({ env: { VM_ENABLED: '1', VM_URL: vmUrl } });
+  const world = await startWorld({ env: { VM_ENABLED: '1', VM_URL: vmUrl } });
   t.after(() => world.dispose());
   const host = await createHost(world, 'fake500');
 
@@ -116,7 +132,7 @@ test('AC-03 黑洞上游：上报 1 秒内 200，SQLite 正常，2s 超时后记
   });
   const vmUrl = await listen(blackhole);
   t.after(() => closeServer(blackhole));
-  const world = await startHostsWorld({ env: { VM_ENABLED: '1', VM_URL: vmUrl } });
+  const world = await startWorld({ env: { VM_ENABLED: '1', VM_URL: vmUrl } });
   t.after(() => world.dispose());
   const host = await createHost(world, 'blackhole');
   const startedAt = Date.now();
@@ -138,7 +154,7 @@ test('AC-03 队列满：丢弃批次并计数，所有上报仍 200', async (t) 
   const blackhole = http.createServer(() => {});
   const vmUrl = await listen(blackhole);
   t.after(() => closeServer(blackhole));
-  const world = await startHostsWorld({
+  const world = await startWorld({
     env: { VM_ENABLED: '1', VM_URL: vmUrl, VM_QUEUE_MAX: '1' },
   });
   t.after(() => world.dispose());

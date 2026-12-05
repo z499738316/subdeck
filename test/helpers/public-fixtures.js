@@ -8,24 +8,43 @@ export const SUB_SOURCE = 'sub-source-a';
 export const PROFILE_PROXY_LINE =
   '- {"name":"node-a","type":"ss","server":"1.2.3.4","port":443,"cipher":"aes-128-gcm","password":"synthetic"}';
 
+/**
+ * 管理 API 兼容请求：3.0 入口只暴露 /api/v1；parity 基线 worktree 仍是旧 /api。
+ * 仅用于夹具播种，优先新路径，404 时回退旧路径；返回值统一解出 `data` 包裹。
+ */
+async function requestCompat(instance, pathV1, pathLegacy, options) {
+  const result = await instance.request(pathV1, options);
+  if (result.status !== 404) return { result, payload: result.body?.data ?? result.body };
+  const legacy = await instance.request(pathLegacy, options);
+  return { result: legacy, payload: legacy.body?.data ?? legacy.body };
+}
+
 async function createResource(instance, body) {
-  const result = await instance.request('/api/resources', { method: 'POST', body });
+  const { result, payload } = await requestCompat(instance, '/api/v1/resources', '/api/resources', {
+    method: 'POST',
+    body,
+  });
   assert.equal(result.status, 201, result.text);
-  return result.body.resource;
+  return payload.resource;
 }
 
 async function createAggregate(instance, body) {
-  const result = await instance.request('/api/aggregates', { method: 'POST', body });
+  const { result, payload } = await requestCompat(
+    instance,
+    '/api/v1/aggregates',
+    '/api/aggregates',
+    { method: 'POST', body },
+  );
   assert.equal(result.status, 201, result.text);
-  return result.body.aggregate;
+  return payload.aggregate;
 }
 
 async function seedSettings(instance) {
-  const settings = await instance.request('/api/settings', {
+  const { result } = await requestCompat(instance, '/api/v1/settings', '/api/settings', {
     method: 'PUT',
     body: { publicBaseUrl: PUBLIC_BASE },
   });
-  assert.equal(settings.status, 200, settings.text);
+  assert.equal(result.status, 200, result.text);
   return '';
 }
 
@@ -61,7 +80,6 @@ async function seedRuleResources(instance) {
     behavior: 'classical',
     format: 'text',
     content: 'DOMAIN,token.example,PROXY\n',
-    accessToken: PUBLIC_TOKEN,
   });
   const ruleDisabled = await createResource(instance, {
     name: '合成停用规则',
@@ -81,7 +99,6 @@ async function seedContentResources(instance) {
     name: '合成 TVBox 源',
     slug: 'tvbox-res',
     kind: 'tvbox_json',
-    format: 'json',
     content: JSON.stringify({
       sites: [{ key: 'site-a', name: 'Site A', type: 1, api: 'https://tvbox.example/api.php' }],
       lives: [],
@@ -126,7 +143,6 @@ async function seedRawResources(instance) {
     slug: 'raw-token',
     kind: 'raw',
     content: 'synthetic secret content\n',
-    accessToken: PUBLIC_TOKEN,
   });
   const rawDisabled = await createResource(instance, {
     name: '合成停用资源',
@@ -210,7 +226,7 @@ async function seedProfileAggregate(instance, ruleProxyId) {
     kind: 'profile',
     accessToken: PUBLIC_TOKEN,
     config: {
-      subscriptions: [{ name: SUB_SOURCE, interval: 3600 }],
+      subscriptions: [SUB_SOURCE],
       rules: [{ type: 'resource', id: ruleProxyId, interval: 86400 }],
       groups: [
         {

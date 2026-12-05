@@ -6,7 +6,7 @@ import { FormField } from '@/components/common/form-field';
 import { SectionPanel } from '@/components/common/section-panel';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import type { Settings } from '@/lib/api-types';
+import type { SettingsView } from '@/lib/contracts/generated';
 import { RETENTION_DEFAULTS, retentionSchema, type RetentionValues } from './retention-model';
 import { useRetentionSave, type RetentionNote } from './use-retention-save';
 
@@ -76,7 +76,7 @@ function RetentionActions({ saving, onReset }: { saving: boolean; onReset: () =>
   );
 }
 
-export function RetentionPanel({ settings }: { settings: Settings }) {
+export function RetentionPanel({ settings }: { settings: SettingsView }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<RetentionNote>(null);

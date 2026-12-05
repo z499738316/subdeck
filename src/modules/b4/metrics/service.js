@@ -95,7 +95,7 @@ export function createMetricsServices({ db, crypto, vmConfig, fetchImpl, clock =
       cache.set(key, payload);
       return payload;
     } catch {
-      throw new HttpError(503, '服务不可用', { code: 'unavailable' });
+      throw new HttpError(503, '长期历史暂不可用', { code: 'vm_unavailable' });
     }
   }
 

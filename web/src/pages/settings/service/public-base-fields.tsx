@@ -2,7 +2,7 @@ import type { UseFormReturn } from 'react-hook-form';
 import { FormField } from '@/components/common/form-field';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
-import type { SettingsResponse } from '@/lib/api-types';
+import type { SettingsResponse } from '@/lib/contracts/generated';
 import {
   publicPreview,
   publicSourceLabel,
@@ -19,7 +19,7 @@ export function PublicBaseFields({
   typed: string;
   data: SettingsResponse;
 }) {
-  const preview = publicPreview(typed.trim() || data.baseUrl);
+  const preview = publicPreview(typed.trim() || data.data.publicBase.baseUrl);
   const warnings = publicWarnings(data);
   return (
     <>
@@ -42,7 +42,7 @@ export function PublicBaseFields({
         <div className="flex flex-wrap items-center gap-2 text-meta text-muted">
           <span>当前解析</span>
           <Badge tone={typed.trim() ? 'accent' : 'neutral'}>
-            {publicSourceLabel(typed.trim() ? 'configured' : data.urlSource)}
+            {publicSourceLabel(typed.trim() ? 'configured' : data.data.publicBase.urlSource)}
           </Badge>
         </div>
         <code className="sd-scroll-x block font-mono text-meta text-text-soft">

@@ -4,35 +4,18 @@ export type ThemeMode = 'auto' | 'light' | 'dark';
 export type ResolvedTheme = 'light' | 'dark';
 
 export const THEME_KEY = 'subdeck:theme';
-export const LEGACY_THEME_KEY = 'configdeck:theme';
 
 const listeners = new Set<(mode: ThemeMode) => void>();
 let mode: ThemeMode = readStoredMode();
 
-/**
- * `system` 是 R1 内部写法；统一落成 `auto`，避免 localStorage 与 data-theme-mode 不一致。
- * 已删除的 `neon` 直接回落 `dark`（02-ui §2.2），不保留兼容分支。
- */
+/** 3.0 无历史用户：只接受 light/dark，其余（含已删除的 neon）统一回退 auto。 */
 export function normalizeThemeMode(value: string | null): ThemeMode {
-  if (value === 'light' || value === 'dark') return value;
-  if (value === 'neon') return 'dark';
-  return 'auto';
+  return value === 'light' || value === 'dark' ? value : 'auto';
 }
 
 function readStoredMode(): ThemeMode {
   try {
-    const legacy = localStorage.getItem(LEGACY_THEME_KEY);
-    if (legacy !== null) {
-      const migrated = normalizeThemeMode(legacy);
-      localStorage.setItem(THEME_KEY, migrated);
-      localStorage.removeItem(LEGACY_THEME_KEY);
-      return migrated;
-    }
-    const stored = localStorage.getItem(THEME_KEY);
-    const normalized = normalizeThemeMode(stored);
-    // 旧 neon / system / 未知值统一回写，保证存储值与 data-theme-mode 一致。
-    if (stored !== null && stored !== normalized) localStorage.setItem(THEME_KEY, normalized);
-    return normalized;
+    return normalizeThemeMode(localStorage.getItem(THEME_KEY));
   } catch {
     return 'auto';
   }

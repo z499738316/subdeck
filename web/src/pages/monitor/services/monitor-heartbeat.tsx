@@ -1,4 +1,4 @@
-import type { MonitorHeartbeat as Heartbeat } from '@/lib/api-types';
+import type { MonitorHeartbeat as Heartbeat } from '../monitor-types';
 import { cn } from '@/lib/utils';
 import { heartbeatAriaLabel, heartbeatTitle, orderedHeartbeats } from './services-model';
 

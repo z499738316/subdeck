@@ -1,14 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import { RadioTower } from 'lucide-react';
-import type { JsonObject } from '@/lib/api-types';
 import { ApiError } from '@/lib/errors';
 import { Button } from '@/components/ui/button';
-import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { DirtyGuardDialog } from '@/components/common/dirty-guard-dialog';
 import { IconPod } from '@/components/common/icon-pod';
 import { useDirtyGuard, type DirtyGuard } from '@/hooks/use-dirty-guard';
-import { stashOneTimeLink } from '@/components/subscription-editor/one-time-link-store';
 import {
   ResourceEditorHeader,
   type ResourceEditorSaveState,
@@ -43,8 +40,9 @@ import {
 
 const SUBSCRIPTION_SECTIONS = ['basic', 'source', 'advanced'] as const;
 
-function invalidName(name: string): boolean {
-  return !name.trim() || name.includes('/') || name.length > 128;
+/** 订阅 ID 是 `sub_` 前缀的不透明标识；非法值直接回列表。 */
+function invalidId(id: string): boolean {
+  return !id.trim() || id.includes('/') || id.length > 128;
 }
 
 function DetailErrorState({ error, onRetry }: { error: unknown; onRetry: () => void }) {
@@ -111,21 +109,7 @@ function SubscriptionPageHeader({
   );
 }
 
-function LeaveDialogs({ guard, oneTimeLink }: { guard: DirtyGuard; oneTimeLink: string }) {
-  if (oneTimeLink && guard.open) {
-    return (
-      <ConfirmDialog
-        open
-        onOpenChange={(open) => (!open ? guard.stay() : undefined)}
-        title="一次性链接尚未复制，确定离开？"
-        description="离开后链接会从内存清除，无法再次查看；未保存的修改也会丢失。"
-        tone="danger"
-        cancelLabel="留下"
-        confirmLabel="离开"
-        onConfirm={guard.discard}
-      />
-    );
-  }
+function LeaveDialogs({ guard }: { guard: DirtyGuard }) {
   return <DirtyGuardDialog open={guard.open} onStay={guard.stay} onDiscard={guard.discard} />;
 }
 
@@ -151,47 +135,41 @@ function subscriptionErrorView(
   );
 }
 
-/** 新建返回一次性链接时记录目标编辑名称；保存回调由订阅编辑器调用。 */
+/** 新建保存后记录服务端返回的 ID，供 replace 到编辑地址。 */
 function useCreatedSubscriptionNavigation(summary: SubscriptionSummary | null) {
-  const [pendingEditName, setPendingEditName] = useState<string | null>(null);
-  const onSaved = (detail: JsonObject, oneTimeLink: string) => {
-    if (summary || !oneTimeLink) return;
-    const name = String(detail.name ?? '').trim();
-    if (name) setPendingEditName(name);
+  const [pendingEditId, setPendingEditId] = useState<string | null>(null);
+  const onSaved = (saved: SubscriptionSummary) => {
+    if (summary || !saved.id) return;
+    setPendingEditId(saved.id);
   };
-  const clearPendingEdit = useCallback(() => setPendingEditName(null), []);
-  return { pendingEditName, onSaved, clearPendingEdit };
+  const clearPendingEdit = useCallback(() => setPendingEditId(null), []);
+  return { pendingEditId, onSaved, clearPendingEdit };
 }
 
-/** 保存后把 /subscriptions/new 收敛为 /subscriptions/:name（replace），刷新后仍是编辑态。 */
+/** 保存后把 /subscriptions/new 收敛为 /subscriptions/:id（replace），刷新后仍是编辑态。 */
 function useCreatedSubscriptionEditPath(
-  pendingEditName: string | null,
-  oneTimeLink: string,
+  pendingEditId: string | null,
   clearPendingEdit: () => void,
 ) {
   const navigate = useNavigate();
   const location = useLocation();
   useEffect(() => {
-    if (!pendingEditName || !oneTimeLink) return;
-    stashOneTimeLink(pendingEditName, oneTimeLink);
+    if (!pendingEditId) return;
     clearPendingEdit();
-    navigate(`/subscriptions/${encodeURIComponent(pendingEditName)}`, {
+    navigate(`/subscriptions/${encodeURIComponent(pendingEditId)}`, {
       replace: true,
       state: location.state,
     });
-  }, [pendingEditName, oneTimeLink, navigate, location.state, clearPendingEdit]);
+  }, [pendingEditId, navigate, location.state, clearPendingEdit]);
 }
 
-/** 守卫：未保存修改，或一次性链接尚未复制（新建页保存前的内部跳转除外）。 */
-function useSubscriptionScreenGuard(editor: SubscriptionEditorState, isNew: boolean) {
-  return useDirtyGuard(
-    editor.state.dirty || (Boolean(editor.oneTimeLink) && !editor.oneTimeCopied && !isNew),
-  );
+function useSubscriptionScreenGuard(editor: SubscriptionEditorState) {
+  return useDirtyGuard(editor.state.dirty);
 }
 
 function SubscriptionEditorScreen({ summary }: { summary: SubscriptionSummary | null }) {
   const [leaveSignal, setLeaveSignal] = useState(false);
-  const { pendingEditName, onSaved, clearPendingEdit } = useCreatedSubscriptionNavigation(summary);
+  const { pendingEditId, onSaved, clearPendingEdit } = useCreatedSubscriptionNavigation(summary);
   const back = useEditorBack('/subscriptions');
   // 返回/错误态返回：有来路 POP 回来时列表；无来路回订阅列表（返回按钮由 Link 的静态 href 承担）。
   const backToList = back.go;
@@ -206,16 +184,16 @@ function SubscriptionEditorScreen({ summary }: { summary: SubscriptionSummary | 
     },
     summary,
     onSaved,
+    !isNew,
   );
   const [activeSection, changeSection] = useEditorSection(
     SUBSCRIPTION_SECTIONS,
     'basic',
     editor.state.dirty,
   );
-  // 新建一次性链接保存后，先把 URL 收成编辑地址；此时尚未复制，守卫不拦这次内部导航。
-  const guard = useSubscriptionScreenGuard(editor, isNew);
+  const guard = useSubscriptionScreenGuard(editor);
   useLeaveToListOnSave(leaveSignal, editor.state.dirty, leaveAfterSave);
-  useCreatedSubscriptionEditPath(pendingEditName, editor.oneTimeLink, clearPendingEdit);
+  useCreatedSubscriptionEditPath(pendingEditId, clearPendingEdit);
   const errorView = subscriptionErrorView(editor, summary, backToList);
   if (errorView) return errorView;
 
@@ -245,24 +223,24 @@ function SubscriptionEditorScreen({ summary }: { summary: SubscriptionSummary | 
           if (!open) setLeaveSignal(true);
         }}
       />
-      <LeaveDialogs guard={guard} oneTimeLink={editor.oneTimeLink} />
+      <LeaveDialogs guard={guard} />
     </>
   );
 }
 
 /**
  * 代理订阅编辑/新建独立页（2026-11-28 用户反馈：与其他资源编辑器一致，不再用 Sheet）。
- * `/subscriptions/new` 为空表单；`/subscriptions/:name` 用路由名称加载详情。
+ * `/subscriptions/new` 为空表单；`/subscriptions/:id` 用路由 ID 加载详情。
  */
 export default function SubscriptionEditorPage() {
-  const { name } = useParams<{ name?: string }>();
+  const { id } = useParams<{ id?: string }>();
   const navigate = useNavigate();
-  const valid = name === undefined || !invalidName(name);
+  const valid = id === undefined || !invalidId(id);
   const summary = useMemo<SubscriptionSummary | null>(
-    () => (name && valid ? asSubscriptionSummary({ name } as JsonObject) : null),
-    [name, valid],
+    () => (id && valid ? asSubscriptionSummary({ id }) : null),
+    [id, valid],
   );
-  if (name !== undefined && !valid) {
+  if (id !== undefined && !valid) {
     return (
       <ResourceEditorErrorState
         title="订阅链接无效"

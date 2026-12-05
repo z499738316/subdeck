@@ -122,6 +122,7 @@ function buildRunState(ctx, normalized, selected, trigger, now) {
     passed: 0,
     suspect: 0,
     unknown: 0,
+    suspectCollections: [],
     scope: normalized,
     requestCount: 0,
     requestLimit: ctx.maxRequests,
@@ -216,6 +217,7 @@ function estimateScope(ctx, inputScope = {}) {
 export function createBookSourceRuns({
   db,
   probeEntry,
+  notify = null,
   clock = Date.now,
   timing = DEFAULT_TIMING,
   maxSources = BOOK_SOURCE_CHECK_MAX_SOURCES,
@@ -226,6 +228,7 @@ export function createBookSourceRuns({
   const ctx = {
     db,
     probeEntry,
+    notify: typeof notify === 'function' ? notify : null,
     clock,
     now: clock,
     timing,

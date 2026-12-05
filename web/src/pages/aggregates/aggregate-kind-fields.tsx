@@ -1,4 +1,6 @@
-import type { Aggregate, JsonObject, Resource, SubStoreOverview } from '@/lib/api-types';
+import type { Aggregate, Resource } from '@/pages/aggregates/aggregate-types';
+import type { SubscriptionEngineEnvelope } from '@/lib/api/aggregates';
+import type { SubscriptionSummary } from './subscription-model';
 import type { AggregateFormState, AggregateResourcesState } from './aggregate-model';
 import { SubstoreFields } from './kind-fields-substore';
 import { RulesFields } from './kind-fields-rules';
@@ -12,8 +14,8 @@ export interface GenericKindProps {
   form: AggregateFormState;
   patch: (next: Partial<AggregateFormState>) => void;
   resources: Resource[];
-  subscriptions: JsonObject[];
-  overview?: SubStoreOverview;
+  subscriptions: SubscriptionSummary[];
+  overview?: SubscriptionEngineEnvelope;
   existing?: Aggregate | null;
   resourcesState?: AggregateResourcesState;
   showErrors?: boolean;

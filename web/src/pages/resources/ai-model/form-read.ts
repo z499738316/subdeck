@@ -1,4 +1,7 @@
-import type { AiBudget, AiEndpoint, ResourceAi, ResourceDetail } from '@/lib/api-types';
+import type { AiBudget } from '@/lib/ai-model-budget';
+import type { AiEndpoint } from '@/lib/ai-endpoints';
+import type { ResourceAi } from '@/lib/contracts/generated';
+import type { ResourceView } from '@/lib/contracts/generated';
 import {
   chatProtocolOfEndpoints,
   compatibleEndpointsForType,
@@ -238,7 +241,7 @@ function readModelRows(ai: ResourceAi | null | undefined): AiModelRowValues[] {
   ];
 }
 
-export function resourceToForm(resource: ResourceDetail): AiModelFormValues {
+export function resourceToForm(resource: ResourceView): AiModelFormValues {
   const ai = resource.ai;
   return {
     name: String(resource.name ?? ''),

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { JsonObject } from '@/lib/api-types';
+import type { JsonObject } from '@/lib/types';
 import { templateFor } from './constants';
 
 const CREATE_KINDS = [
@@ -99,15 +99,24 @@ export function buildCreateInput(values: NewResourceValues, importedContent?: st
   }
   const hideSource = values.kind === 'opml';
   const proxy = values.kind === 'rules' && values.ruleType === 'proxy';
-  return {
+  // OPML 新建允许空内容（界面文案：进入编辑器后添加订阅）；带 feeds:[] 的模板
+  // 会被服务端判为「至少 1 个 feed」而 422。
+  const content =
+    importedContent ?? (values.kind === 'opml' ? '' : templateFor(values.kind, values.ruleType));
+  const payload: JsonObject = {
     name: values.name.trim(),
     kind: values.kind,
-    ruleType: values.kind === 'rules' ? values.ruleType : '',
-    behavior: proxy ? values.behavior : 'classical',
-    format: proxy ? values.format : 'text',
-    content: importedContent ?? templateFor(values.kind, values.ruleType),
+    content,
     sourceUrl: hideSource ? '' : values.sourceUrl.trim(),
     description: '',
     enabled: true,
   };
+  // 3.0 strict schema：ruleType 只对 rules 有意义，空串不是合法枚举（会 422）；
+  // behavior/format 只对代理规则生效，其余类型由服务端归一化。
+  if (values.kind === 'rules') payload.ruleType = values.ruleType;
+  if (proxy) {
+    payload.behavior = values.behavior;
+    payload.format = values.format;
+  }
+  return payload;
 }

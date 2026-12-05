@@ -1,7 +1,7 @@
 import { MemoryRouter } from 'react-router-dom';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { Aggregate, Resource } from '@/lib/api-types';
+import type { Aggregate, Resource } from '@/pages/aggregates/aggregate-types';
 import { AggregateCard } from './aggregate-card';
 
 function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
@@ -295,6 +295,7 @@ describe('AggregateCard 第一行到期徽标（AC-02）', () => {
     renderCard(
       aggregate({
         id: 94,
+        hasAccessToken: true,
         stats: { hasAccessToken: true, formats: 1 },
         expiresAt: iso(NOW + 29 * DAY),
       }),
@@ -315,7 +316,7 @@ describe('AggregateCard 第一行到期徽标（AC-02）', () => {
 
   it('无到期徽标时完全沿用现状：受保护/格式文字徽标仍在', () => {
     const protectedCard = renderCard(
-      aggregate({ id: 95, stats: { hasAccessToken: true } }),
+      aggregate({ id: 95, hasAccessToken: true, stats: { hasAccessToken: true } }),
       null,
       NOW,
     );

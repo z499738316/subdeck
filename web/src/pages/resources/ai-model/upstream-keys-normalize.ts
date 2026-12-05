@@ -22,7 +22,7 @@ function normalizeUpstreamKey(raw: unknown): UpstreamKeyItem | null {
   return {
     id: item.id as number | string,
     name: text(item.name, '未命名密钥'),
-    mask: text(item.mask),
+    mask: text(item.keyPrefix),
     enabled: item.enabled !== false,
     sort: number(item.sort, 0),
     createdAt: text(item.createdAt),

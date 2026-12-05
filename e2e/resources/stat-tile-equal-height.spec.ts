@@ -1,4 +1,10 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import {
+  e2eApiContext,
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+} from '../helpers/playwright';
 import {
   cleanupFixtures,
   expectNoFixtureResidue,
@@ -24,7 +30,7 @@ let api: APIRequestContext;
 let fixtures: Fixtures;
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
   fixtures = await seedFixtures(api, PREFIX);
 });
@@ -273,7 +279,20 @@ test('资源页错误态：资源不可用 hint 可见、统计卡等高不裁�
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(themeInitScript('dark'));
   await loginApi(page.request);
-  await page.route('**/deck/api/resources', (route) => route.fulfill({ status: 500, body: '{}' }));
+  await page.route(/\/deck\/api\/v1\/resources(\?.*)?$/, (route) =>
+    route.fulfill({
+      status: 500,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        error: {
+          code: 'internal_error',
+          message: 'R7 模拟资源接口失败',
+          fieldErrors: [],
+          requestId: 'r1-e2e',
+        },
+      }),
+    }),
+  );
   await gotoHash(page, '#/rules');
   const grid = page.getByTestId('stat-grid');
   await expect(grid).toBeVisible();

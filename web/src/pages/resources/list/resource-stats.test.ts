@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { AiModelEntry, Resource, ResourceAi, ResourceKind } from '@/lib/api-types';
+import type { AiModelEntry } from '@/lib/ai-models';
+import type { ResourceSummary } from '@/lib/contracts/generated';
+import type { ResourceAi } from '@/lib/contracts/generated';
+import type { ResourceKind } from '@/lib/types';
 import {
   aiModelCountText,
   aiModelTypeLabel,
@@ -12,7 +15,9 @@ import {
   sourceSummary,
 } from './resource-stats';
 
-function makeResource(partial: Partial<Resource> & { id: number; kind: ResourceKind }): Resource {
+function makeResource(
+  partial: Partial<ResourceSummary> & { id: number; kind: ResourceKind },
+): ResourceSummary {
   return {
     slug: `r-${partial.id}`,
     name: `资源 ${partial.id}`,
@@ -35,7 +40,7 @@ function makeResource(partial: Partial<Resource> & { id: number; kind: ResourceK
     updatedAt: '2026-01-01T00:00:00.000Z',
     stats: {},
     ...partial,
-  } as Resource;
+  } as ResourceSummary;
 }
 
 function ai(partial: Partial<ResourceAi>): ResourceAi {
@@ -49,11 +54,9 @@ function ai(partial: Partial<ResourceAi>): ResourceAi {
     typeConfig: {},
     limits: {},
     auth: 'auto',
-    allowPrivate: true,
     thinkingPolicy: 'auto',
     hasKey: true,
-    budget: undefined as unknown as ResourceAi['budget'],
-    keyStrategy: '',
+    budget: null,
     pricing: {
       mode: 'usage',
       expression: '',

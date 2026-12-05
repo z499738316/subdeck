@@ -1,6 +1,6 @@
 import { isRecord } from '@/lib/utils';
 import { ApiError } from '@/lib/errors';
-import type { McpTestCallResponse } from '@/lib/api-types';
+import type { McpTestCallResponse } from './types';
 
 /*
  * 试调用结果归一化：成功 / 空结果 / 截断 / 超时 / 错误，文案只含稳定错误码，
@@ -96,6 +96,7 @@ export function outcomeFromResponse(data: McpTestCallResponse): TestCallOutcome 
 }
 
 function apiErrorCode(error: ApiError): string {
+  if (error.code) return error.code;
   const data = error.data;
   if (isRecord(data) && isRecord(data.error) && typeof data.error.code === 'string') {
     return data.error.code;

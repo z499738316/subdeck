@@ -4,7 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Resource, ResourceAi } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
+import type { ResourceAi } from '@/lib/contracts/generated';
 import type { FilterCounts } from '@/lib/resource-type-filters';
 import { RESOURCE_CARD_GRID_CLASS } from '@/components/common/resource-card-grid';
 import type { AiEnabledFilter, AiTypeFilter } from '../list/resource-filters';
@@ -67,7 +68,7 @@ function ai(partial: Partial<ResourceAi> = {}): ResourceAi {
   } as ResourceAi;
 }
 
-function resource(partial: Partial<Resource> = {}): Resource {
+function resource(partial: Partial<ResourceSummary> = {}): ResourceSummary {
   return {
     id: 1,
     slug: 'demo',
@@ -92,7 +93,7 @@ function resource(partial: Partial<Resource> = {}): Resource {
     updatedAt: '2026-11-20T12:30:00.000Z',
     stats: {},
     ...partial,
-  } as Resource;
+  } as ResourceSummary;
 }
 
 const chatRow = {
@@ -100,7 +101,9 @@ const chatRow = {
   mappings: ['gpt-4o', 'gpt-4o-alias'],
   enabled: true,
   type: 'chat',
-  endpoints: [{ name: 'Chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
+  endpoints: [
+    { name: 'Chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' as const },
+  ],
 };
 
 const embeddingRow = {
@@ -108,7 +111,9 @@ const embeddingRow = {
   mappings: ['embed-large'],
   enabled: false,
   type: 'embedding',
-  endpoints: [{ name: 'Embeddings', type: 'embeddings', path: '/v1/embeddings', method: 'POST' }],
+  endpoints: [
+    { name: 'Embeddings', type: 'embeddings', path: '/v1/embeddings', method: 'POST' as const },
+  ],
 };
 
 const clusterA = resource({
@@ -143,7 +148,7 @@ const clusterB = resource({
 });
 
 interface HarnessProps {
-  resources: Resource[];
+  resources: ResourceSummary[];
   counts?: FilterCounts;
   loading?: boolean;
   error?: unknown;
@@ -604,7 +609,7 @@ describe('AiModelsView · 视图切换与新建入口', () => {
 });
 
 async function fillAndSubmitNewModel(): Promise<Record<string, unknown>> {
-  apiMocks.createResource.mockResolvedValue({ resource: { id: 42 } });
+  apiMocks.createResource.mockResolvedValue({ data: { resource: { id: 42 } } });
   await renderView({ resources: [clusterA] });
   await click(element('action-new-resource'));
   await waitFor(() => Boolean(bodyElement('dialog-new-ai-cluster')), '新建 AI 模型对话框');

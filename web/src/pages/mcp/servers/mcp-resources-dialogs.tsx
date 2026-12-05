@@ -1,4 +1,4 @@
-import type { McpServer } from '@/lib/api-types';
+import type { McpServer } from '@/components/mcp/types';
 import { McpServerEditorDialog } from './server-editor-dialog';
 import { DeleteServerConfirm, EndpointDialogs } from './server-dialogs';
 import type { McpResourcesController } from './use-mcp-resources-controller';

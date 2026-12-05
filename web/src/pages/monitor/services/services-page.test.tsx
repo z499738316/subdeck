@@ -2,7 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/utils';
-import type { MonitorDetailResponse, MonitorItem, MonitorsResponse } from '@/lib/api-types';
+import type {
+  MonitorDetailResponse,
+  MonitorItem,
+  MonitorsResponse,
+  MonitorsSummary,
+} from '../monitor-types';
 import ServicesTab from './services-tab';
 
 const apiMocks = vi.hoisted(() => ({
@@ -13,8 +18,7 @@ const apiMocks = vi.hoisted(() => ({
   createMonitor: vi.fn(),
   updateMonitor: vi.fn(),
   deleteMonitor: vi.fn(),
-  pauseMonitor: vi.fn(),
-  resumeMonitor: vi.fn(),
+  setMonitorEnabled: vi.fn(),
   statusPage: vi.fn(),
   updateStatusPage: vi.fn(),
   statusPageToken: vi.fn(),
@@ -61,26 +65,48 @@ function makeMonitor(overrides: Partial<MonitorItem> = {}): MonitorItem {
   };
 }
 
-function makeResponse(overrides: Partial<MonitorsResponse> = {}): MonitorsResponse {
+interface MonitorsFixture {
+  monitors?: MonitorItem[];
+  summary?: MonitorsSummary;
+  pingSupported?: boolean;
+  notifyMissing?: boolean;
+  statusPage?: MonitorsResponse['meta']['statusPage'];
+}
+
+function makeResponse(overrides: MonitorsFixture = {}): MonitorsResponse {
+  const monitors = overrides.monitors ?? [];
   return {
-    monitors: [],
-    summary: { total: 0, up: 0, down: 0, paused: 0, unsupported: 0, pending: 0, overall: 'none' },
-    pingSupported: true,
-    notifyMissing: false,
-    statusPage: { enabled: false, tokenRequired: false, path: '/status-page/abc', tokenHint: '' },
-    ...overrides,
+    data: monitors,
+    pagination: {
+      page: 1,
+      pageSize: 200,
+      total: monitors.length,
+      totalPages: 1,
+      hasMore: false,
+    },
+    meta: {
+      summary: overrides.summary ?? summaryOf(monitors),
+      pingSupported: overrides.pingSupported ?? true,
+      notifyMissing: overrides.notifyMissing ?? false,
+      statusPage: overrides.statusPage ?? {
+        enabled: false,
+        tokenRequired: false,
+        path: '/status-page/abc',
+        tokenHint: '',
+      },
+    },
   };
 }
 
 function makeDetail(monitor: MonitorItem): MonitorDetailResponse {
   return {
-    monitor,
+    ...monitor,
     chart: [],
     lastNotification: { result: 'none', detail: '', at: null },
   };
 }
 
-function summaryOf(items: MonitorItem[]): MonitorsResponse['summary'] {
+function summaryOf(items: MonitorItem[]): MonitorsSummary {
   const count = (status: MonitorItem['status']) =>
     items.filter((item) => item.status === status).length;
   return {
@@ -107,7 +133,7 @@ function renderTab(route = '/monitor/services') {
 beforeEach(() => {
   vi.clearAllMocks();
   apiMocks.monitorDetail.mockResolvedValue(makeDetail(makeMonitor()));
-  apiMocks.statusPage.mockResolvedValue(makeResponse().statusPage);
+  apiMocks.statusPage.mockResolvedValue({ data: makeResponse().meta.statusPage });
 });
 
 describe('服务 tab · 四态', () => {
@@ -238,7 +264,7 @@ describe('服务 tab · 详情与操作', () => {
       makeResponse({ monitors: [monitor], summary: summaryOf([monitor]) }),
     );
     apiMocks.monitorDetail.mockResolvedValue(makeDetail(monitor));
-    apiMocks.deleteMonitor.mockResolvedValue({ ok: true });
+    apiMocks.deleteMonitor.mockResolvedValue(undefined);
     renderTab();
 
     await user.click(await screen.findByTestId('monitor-expand-9'));
@@ -265,10 +291,12 @@ describe('服务 tab · 详情与操作', () => {
       makeResponse({ monitors: [makeMonitor()], summary: summaryOf([makeMonitor()]) }),
     );
     apiMocks.statusPage.mockResolvedValue({
-      enabled: true,
-      tokenRequired: true,
-      path: '/status-page/8f3c2a1b',
-      tokenHint: 'st_••••1a2b',
+      data: {
+        enabled: true,
+        tokenRequired: true,
+        path: '/status-page/8f3c2a1b',
+        tokenHint: 'st_••••1a2b',
+      },
     });
     renderTab();
     await screen.findByTestId('monitor-row-1');
@@ -310,10 +338,13 @@ it('历史对话框 Esc 关闭：只关闭对话框，详情保持展开、焦�
   );
   apiMocks.monitorDetail.mockResolvedValue(makeDetail(monitor));
   apiMocks.monitorMetrics.mockResolvedValue({
-    enabled: false,
-    range: '24h',
-    step: 300,
-    series: [],
+    data: {
+      enabled: false,
+      range: '24h',
+      step: 300,
+      latencyOffsetSeconds: 10,
+      series: [],
+    },
   });
   renderTab();
   await user.click(await screen.findByTestId('monitor-expand-9'));

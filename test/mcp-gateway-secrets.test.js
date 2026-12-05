@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import {
@@ -10,6 +13,7 @@ import {
   startRecorder,
 } from './helpers/s420-mcp-world.js';
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
+import { generateSecretKey } from '../src/platform/crypto.js';
 
 /*
  * S4-20 C1 矩阵④：敏感值脱敏。
@@ -105,6 +109,13 @@ test('rpcInternalError：返回 -32603，日志 module=mcp-gateway、context 恰
 let instance = null;
 let mock = null;
 
+// 3.0 空库不生成 secret.key；MCP 端点配置加密需要配对 key（见 schema-3.0 §9）。
+function instanceDataDir() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-mcp-secrets-'));
+  generateSecretKey(path.join(dir, 'secret.key'));
+  return dir;
+}
+
 test.before(async () => {
   mock = await startRecorder('A', (req, res, hit) => {
     if (hit.method !== 'POST') {
@@ -133,7 +144,7 @@ test.before(async () => {
     }
     res.writeHead(200, headers).end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }));
   });
-  instance = await startSyntheticInstance({ preload: false });
+  instance = await startSyntheticInstance({ preload: false, dataDir: instanceDataDir() });
   await instance.login();
 });
 
@@ -165,7 +176,7 @@ function parseDetail(row) {
 
 /** 建一个指向回环 mock 的直连资源 + 全量工具 + token。 */
 async function createProxyResourceWithToken(name) {
-  const created = await instance.request('/api/mcp/servers', {
+  const created = await instance.request('/api/v1/mcp/servers', {
     method: 'POST',
     body: {
       name,
@@ -177,19 +188,19 @@ async function createProxyResourceWithToken(name) {
     },
   });
   assert.equal(created.status, 201, redactSecrets(created.text));
-  const server = created.body.server;
-  const config = await instance.request(`/api/mcp/servers/${server.id}/tools`);
-  const draft = Object.fromEntries(config.body.tools.map((tool) => [tool.name, true]));
-  await instance.request(`/api/mcp/servers/${server.id}/tools`, {
+  const server = created.body.data.server;
+  const config = await instance.request(`/api/v1/mcp/servers/${server.id}/tools`);
+  const draft = Object.fromEntries(config.body.data.tools.map((tool) => [tool.name, true]));
+  await instance.request(`/api/v1/mcp/servers/${server.id}/tools`, {
     method: 'PUT',
     body: { tools: draft },
   });
-  const tokenInfo = await instance.request(`/api/mcp/servers/${server.id}/tokens`, {
+  const tokenInfo = await instance.request(`/api/v1/mcp/servers/${server.id}/tokens`, {
     method: 'POST',
     body: { name: `${name}-token`, profile: 'full', rateLimit: 600 },
   });
   assert.equal(tokenInfo.status, 201, redactSecrets(tokenInfo.text));
-  return { server, token: tokenInfo.body.token };
+  return { server, token: tokenInfo.body.data.plaintext };
 }
 
 test('describeArgsForAudit：审计只记参数键名 + 白名单摘要键，值全部脱敏', async () => {
@@ -227,27 +238,23 @@ test('describeArgsForAudit：审计只记参数键名 + 白名单摘要键，值
   const detail = parseDetail(rows[0]);
   assert.equal(detail.tool, 'echo');
   assert.deepEqual(detail.keys, ['query', 'secret_field', 'kind'], '审计只记参数键名');
-  assert.ok(!('secret_field' in detail.summary), '非白名单键不得进入摘要');
-  assert.equal(detail.summary.kind, 'raw');
-  const summaryText = JSON.stringify(detail.summary);
-  assert.ok(!summaryText.includes(querySecret), '摘要不得包含 query 秘密');
-  assert.ok(!summaryText.includes(apiSecret), '摘要不得包含 api_key 秘密');
-  assert.ok(!summaryText.includes(skSecret), '摘要不得包含 sk- 秘密');
-  assert.match(detail.summary.query, /token=\[REDACTED\]/);
-  assert.match(detail.summary.query, /api_key:\[REDACTED\]/);
-  assert.match(detail.summary.query, /\[REDACTED\]/);
+  assert.ok(!('summary' in detail), 'detail 不再保存参数摘要');
+  const detailText = JSON.stringify(detail);
+  assert.ok(!detailText.includes(querySecret), '审计不得包含 query 秘密');
+  assert.ok(!detailText.includes(apiSecret), '审计不得包含 api_key 秘密');
+  assert.ok(!detailText.includes(skSecret), '审计不得包含 sk- 秘密');
 });
 
 /* ------------------------------ token 生命周期 ------------------------------ */
 
 async function createBuiltinToken(name) {
-  const created = await instance.request('/api/mcp/servers/0/tokens', {
+  const created = await instance.request('/api/v1/mcp/servers/0/tokens', {
     method: 'POST',
     body: { name, profile: 'readonly', rateLimit: 600 },
   });
   assert.equal(created.status, 201, redactSecrets(created.text));
-  registerSecret(created.body.token, 'PLAIN_TOKEN');
-  return created.body;
+  registerSecret(created.body.data.plaintext, 'PLAIN_TOKEN');
+  return created.body.data;
 }
 
 function tokenAudit(action, name) {
@@ -261,17 +268,16 @@ function tokenAudit(action, name) {
 
 test('token 明文只在创建响应出现一次；列表/审计只见 12 位前缀', async () => {
   const created = await createBuiltinToken('s420-lifecycle');
-  const plain = created.token;
-  assert.equal(created.plaintext, plain, '创建响应 token 与 plaintext 一致');
+  const plain = created.plaintext;
   assert.match(plain, /^sk-[A-Za-z0-9]{48}$/);
   assert.equal(plain.length, 51, 'sk- + 48 位 base62');
   assert.equal(MCP_TOKEN_PREFIX_LENGTH, 12);
   assert.equal(created.item.tokenPrefix, plain.slice(0, 12), '前缀必须是明文前 12 位');
   assert.equal(created.item.tokenPrefix.length, 12);
 
-  const list = await instance.request('/api/mcp/servers/0/tokens');
+  const list = await instance.request('/api/v1/mcp/servers/0/tokens');
   assert.equal(list.status, 200, redactSecrets(list.text));
-  const listed = list.body.items.find((item) => item.id === created.item.id);
+  const listed = list.body.data.find((item) => item.id === created.item.id);
   assert.ok(listed, '列表应包含新 token');
   assert.equal(listed.tokenPrefix, plain.slice(0, 12));
   for (const key of ['token', 'plaintext', 'tokenHash', 'token_hash', 'hash']) {
@@ -286,17 +292,17 @@ test('token 明文只在创建响应出现一次；列表/审计只见 12 位前
 
 test('token 轮换/撤销：previousPrefix、旧明文立即失效、审计只记前后前缀', async () => {
   const created = await createBuiltinToken('s420-rotate');
-  const plain = created.token;
-  const rotated = await instance.request(`/api/mcp/tokens/${created.item.id}/rotate`, {
+  const plain = created.plaintext;
+  const rotated = await instance.request(`/api/v1/mcp/tokens/${created.item.id}/actions/rotate`, {
     method: 'POST',
   });
   assert.equal(rotated.status, 200, redactSecrets(rotated.text));
-  const newPlain = rotated.body.token;
+  const newPlain = rotated.body.data.plaintext;
   registerSecret(newPlain, 'ROTATED_TOKEN');
   assert.match(newPlain, /^sk-[A-Za-z0-9]{48}$/);
   assert.notEqual(newPlain, plain, '轮换必须换新明文');
-  assert.equal(rotated.body.previousPrefix, plain.slice(0, 12), '轮换响应带旧前缀');
-  assert.equal(rotated.body.item.tokenPrefix, newPlain.slice(0, 12));
+  assert.equal(rotated.body.data.previousPrefix, plain.slice(0, 12), '轮换响应带旧前缀');
+  assert.equal(rotated.body.data.item.tokenPrefix, newPlain.slice(0, 12));
   const audit = tokenAudit('mcp.token_rotate', 's420-rotate');
   assert.equal(audit.detail.oldPrefix, plain.slice(0, 12));
   assert.equal(audit.detail.prefix, newPlain.slice(0, 12));
@@ -308,11 +314,10 @@ test('token 轮换/撤销：previousPrefix、旧明文立即失效、审计只�
   const withNew = await rpc(ping, { token: newPlain });
   assert.equal(withNew.status, 200, redactSecrets(withNew.text));
 
-  const revoked = await instance.request(`/api/mcp/tokens/${created.item.id}/revoke`, {
-    method: 'POST',
-    body: { confirm: true },
+  const revoked = await instance.request(`/api/v1/mcp/tokens/${created.item.id}`, {
+    method: 'DELETE',
   });
-  assert.equal(revoked.status, 200, redactSecrets(revoked.text));
+  assert.equal(revoked.status, 204, redactSecrets(revoked.text));
   const afterRevoke = await rpc(ping, { token: newPlain });
   assert.equal(afterRevoke.status, 401, '撤销后必须 401');
 });

@@ -110,7 +110,8 @@ export default function SettingsPage() {
   const [section, setSection] = useEnumParam('section', SETTINGS_SECTIONS, 'service');
   const settings = useSettings();
   const me = useMe();
-  const version = typeof me.data?.version === 'string' && me.data.version ? me.data.version : '—';
+  const version =
+    typeof me.data?.data.version === 'string' && me.data.data.version ? me.data.data.version : '—';
   const cachedError = settings.isError && Boolean(settings.data);
   const paneRef = useRef<HTMLElement | null>(null);
   const changeSection = (key: SettingsSection) => {

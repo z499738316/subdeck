@@ -150,7 +150,7 @@ function mapServerField(field: string): ServerFieldKey | null {
 function applyServerError(err: unknown, form: UseFormReturn<NewResourceValues>): string {
   if (!(err instanceof ApiError)) return errorMessage(err);
   for (const item of err.fieldErrors) {
-    const target = mapServerField(item.field);
+    const target = mapServerField(item.path);
     if (target) form.setError(target, { message: item.message });
   }
   return err.status === 409 ? '名称或标识已被占用，请修改后重试。' : errorMessage(err);
@@ -189,7 +189,7 @@ function useNewClusterDialog(open: boolean, onOpenChange: (open: boolean) => voi
       void queryClient.invalidateQueries({ queryKey: queryKeys.resources });
       toast.success('AI 模型已创建');
       onOpenChange(false);
-      navigate(`/r/${result.resource.id}`);
+      navigate(`/r/${result.data.resource.id}`);
     } catch (err) {
       setError(applyServerError(err, form));
     } finally {

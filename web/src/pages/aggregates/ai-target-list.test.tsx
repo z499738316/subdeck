@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { AiModelEntry, Resource } from '@/lib/api-types';
+import type { AiModelEntry, Resource } from '@/pages/aggregates/aggregate-types';
 import { createAggregateForm, type AggregateFormState } from './aggregate-model';
 import { AiTargetList } from './ai-target-list';
 import { aiEditorResolutions } from './ai-target-resolutions';

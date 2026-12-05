@@ -39,7 +39,7 @@ export interface BookSourceItem {
 
 export interface BookSourceHistoryEntry {
   id: number;
-  status: string;
+  status?: string;
   statusLabel?: string;
   reasonCode?: string;
   reasonLabel?: string;

@@ -1,0 +1,246 @@
+/*
+ * B6a 公开订阅内容生成：rules/tvbox/booksource/file/profile/sub。
+ * 只复用 3.0 服务与纯渲染核心；不 import 旧 db/旧 aggregates 根模块。
+ */
+import { HttpError } from '../../../infra/errors.js';
+import { moduleLogger } from '../../../infra/logger.js';
+import { buildRulesAggregateContentWithDeps } from '../../b3b/aggregates/config-build/rules-content-core.js';
+import { buildFileAggregateContentWithDeps } from '../../b3b/aggregates/config-build/file-content-core.js';
+import { resolveAggregateCollectionWithDeps } from '../../b3b/aggregates/config-build/collection-core.js';
+import { renderAggregateContent } from '../../b3b/aggregates/config-build/yaml.js';
+import { mergeBookSources } from '../../../legado.js';
+import { convertRuleSources } from '../../rule-formats/service.js';
+import { createResourceAggregateLinks } from '../../../shared/resource-aggregate-links.js';
+import { RULE_TYPE_PROXY, normalizeRuleType } from '../../../legado-rules.js';
+import { normalizeStrategy } from '../../rule-formats/service.js';
+import {
+  inspectAggregateContentCache,
+  markAggregateContentCacheFailure,
+  saveAggregateContentCache,
+} from './cache.js';
+
+const BEHAVIORS = ['classical', 'domain', 'ipcidr'];
+const FORMATS = ['text', 'yaml'];
+
+function buildRules(ctx, aggregate) {
+  const result = buildRulesAggregateContentWithDeps(aggregate, {
+    findResourceById: ctx.findResourceById,
+    BEHAVIORS,
+    FORMATS,
+  });
+  return {
+    body: result.content,
+    contentType: result.contentType,
+    stats: result.stats,
+    lastModified: result.lastModified || '',
+  };
+}
+
+function buildRuleFormat(ctx, aggregate, format, strategyValue) {
+  const collected = ctx.links.collectRuleFormatSourcesForAggregate(aggregate);
+  const result = convertRuleSources(collected.sources, {
+    format,
+    strategy: normalizeStrategy(strategyValue),
+  });
+  return {
+    body: result.body,
+    contentType: result.contentType,
+    stats: result.stats,
+    lastModified: collected.lastModified || '',
+  };
+}
+
+function buildBookSource(ctx, aggregate) {
+  const config = aggregate.config || {};
+  const all = ctx.aggregates.listPublicResourcesByKind('legado_book_source');
+  const ids = new Set((Array.isArray(config.resourceIds) ? config.resourceIds : []).map(Number));
+  const resources = config.mode === 'all' ? all : all.filter((item) => ids.has(Number(item.id)));
+  const result = mergeBookSources(resources, {
+    label: `书源订阅「${aggregate.name || '未命名'}」`,
+  });
+  return {
+    body: result.content,
+    contentType: result.contentType,
+    stats: result.stats,
+    lastModified: latestUpdatedAt(resources),
+    skipped: result.skipped || [],
+  };
+}
+
+function buildFile(ctx, aggregate) {
+  const built = buildFileAggregateContentWithDeps(aggregate, {
+    findResourceById: ctx.findResourceById,
+  });
+  return {
+    body: built.content,
+    contentType: built.contentType,
+    stats: built.stats,
+    partial: built.partial,
+  };
+}
+
+function buildProfile(ctx, aggregate, baseUrl) {
+  const prepared = ctx.aggregates.preparePublicProfileLinks(aggregate.config);
+  try {
+    const result = ctx.aggregates.buildPublicProfileContent(aggregate, {
+      baseUrl,
+      maskTokens: false,
+      createLinks: true,
+    });
+    return { body: result.content, contentType: 'text/yaml; charset=utf-8', prepared };
+  } catch (err) {
+    if (err instanceof HttpError && err.status === 409) {
+      throw new HttpError(409, 'No Usable Members', { code: 'no_usable_members' });
+    }
+    throw err;
+  }
+}
+
+function collectionDeps(ctx) {
+  return {
+    aggregateSubscriptionNames: (value) => {
+      const names = [];
+      for (const item of Array.isArray(value?.config?.subscriptions)
+        ? value.config.subscriptions
+        : []) {
+        const name = String(item && typeof item === 'object' ? item.name : (item ?? '')).trim();
+        if (name && !names.includes(name)) names.push(name);
+      }
+      return names;
+    },
+    isSubscriptionEnabled: ctx.aggregates.isSubscriptionEnabled,
+    ensureAggregateCollection: (...args) =>
+      ctx.aggregates.publicGateway.ensureAggregateCollection(...args),
+    aggregateCollectionName: (id) => ctx.aggregates.publicGateway.aggregateCollectionName(id),
+  };
+}
+
+async function fetchSubBody(ctx, aggregate, format, options) {
+  const collectionName = await resolveAggregateCollectionWithDeps(aggregate, collectionDeps(ctx));
+  const params = new URLSearchParams();
+  if (format.target) params.set('target', String(format.target));
+  if (options.includeUnsupportedProxy) params.set('includeUnsupportedProxy', 'true');
+  if (options.prettyYaml) params.set('prettyYaml', 'true');
+  if (options.noFlow) params.set('noFlow', 'true');
+  const query = params.toString();
+  const content = await ctx.publicSubstore.request(
+    `/download/collection/${encodeURIComponent(collectionName)}${query ? `?${query}` : ''}`,
+    { headers: { Accept: '*/*' }, timeout: 30_000 },
+  );
+  if (!content || !String(content).trim()) {
+    throw new HttpError(502, `订阅引擎格式「${format.label}」没有返回内容`, {
+      code: 'upstream_error',
+    });
+  }
+  if (looksLikeInvalidContent(content)) {
+    throw new HttpError(502, `订阅引擎格式「${format.label}」返回内容异常`, {
+      code: 'upstream_error',
+    });
+  }
+  return { body: String(content), contentType: format.contentType, passthrough: true };
+}
+
+function staleResult(row, format) {
+  return {
+    body: row.content,
+    contentType: format.contentType,
+    passthrough: true,
+    cache: 'stale',
+    cacheAgeSeconds: Math.max(0, Math.floor((Date.now() - Date.parse(row.cached_at)) / 1000)),
+  };
+}
+
+async function buildSub(ctx, aggregate, format, options, now = Date.now()) {
+  const cache = inspectAggregateContentCache(
+    ctx.db,
+    aggregate,
+    format,
+    options,
+    ctx.aggregates.isSubscriptionEnabled,
+    now,
+  );
+  if (cache.membership.allDisabled) {
+    throw new HttpError(503, 'All Subscriptions Disabled', { code: 'all_members_disabled' });
+  }
+  if (!cache.membership.enabled.length && !cache.membership.hasCollection) {
+    throw new HttpError(502, 'Format Unavailable', { code: 'format_unavailable' });
+  }
+  if (cache.cooldownActive) return staleResult(cache.row, format);
+  try {
+    const result = await fetchSubBody(ctx, aggregate, format, options);
+    saveAggregateContentCache(ctx.db, {
+      aggregateId: cache.aggregateId,
+      formatId: format.id,
+      signature: cache.signature,
+      content: result.body,
+      cachedAt: new Date(now).toISOString(),
+    });
+    return { ...result, cache: 'fresh' };
+  } catch (err) {
+    if (!cache.matched) throw err;
+    // 失败日志带 slug 与状态码，不含上游 URL/凭据/正文。
+    moduleLogger('aggregate-public').warn('聚合订阅生成失败，已回退快照', {
+      slug: String(aggregate.slug || ''),
+      status: Number(err?.status) || 0,
+    });
+    markAggregateContentCacheFailure(ctx.db, {
+      aggregateId: cache.aggregateId,
+      formatId: format.id,
+      signature: cache.signature,
+      failedAt: new Date(now).toISOString(),
+      error: err,
+    });
+    return staleResult(cache.row, format);
+  }
+}
+
+function latestUpdatedAt(list) {
+  let latest = '';
+  for (const item of list) {
+    if (item?.updatedAt && item.updatedAt > latest) latest = item.updatedAt;
+  }
+  return latest;
+}
+
+function looksLikeInvalidContent(content) {
+  const text = String(content || '');
+  const trimmed = text.trimStart();
+  if (/^<(?:!doctype|html|head|body)\b/i.test(trimmed)) return true;
+  if (text.length > 2 * 1024 * 1024 || !trimmed.startsWith('{')) return false;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return Boolean(
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      (parsed.status === 'failed' || parsed.error),
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function createPublicContent({ db, aggregates, resources, tvboxBuilder, publicSubstore }) {
+  const findResourceById = (id) => aggregates.findPublicResource(id);
+  const links = createResourceAggregateLinks({
+    HttpError,
+    findResourceById,
+    findResourceBySlug: () => null,
+    findAggregateBySlug: (slug) => aggregates.findInternalBySlug(slug),
+    normalizeRuleType,
+    ruleTypeProxy: RULE_TYPE_PROXY,
+    behaviors: BEHAVIORS,
+  });
+  const ctx = { db, aggregates, resources, tvboxBuilder, publicSubstore, findResourceById, links };
+  return {
+    buildRules: (aggregate) => buildRules(ctx, aggregate),
+    buildRuleFormat: (aggregate, format, strategy) =>
+      buildRuleFormat(ctx, aggregate, format, strategy),
+    buildBookSource: (aggregate) => buildBookSource(ctx, aggregate),
+    buildFile: (aggregate) => buildFile(ctx, aggregate),
+    buildProfile: (aggregate, baseUrl) => buildProfile(ctx, aggregate, baseUrl),
+    buildSub: (aggregate, format, options, now) => buildSub(ctx, aggregate, format, options, now),
+    renderAggregateContent,
+    tvboxBuilder,
+  };
+}

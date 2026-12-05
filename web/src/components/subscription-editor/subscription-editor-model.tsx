@@ -1,4 +1,3 @@
-import { OneTimeSecret } from '@/components/common/one-time-secret';
 import { ResourceEditorLoading } from '@/pages/resources/shell/resource-editor-state';
 import type { ResourceEditorSaveState } from '@/pages/resources/shell/resource-editor-header';
 import type { ResourceEditorSection } from '@/pages/resources/shell/resource-editor-shell';
@@ -50,23 +49,7 @@ export function subscriptionEditorSummary(editor: SubscriptionEditorState): stri
 }
 
 export function subscriptionMessages(editor: SubscriptionEditorState) {
-  const { errors } = editor.state;
-  if (!errors.length && !editor.oneTimeLink) return undefined;
-  return (
-    <>
-      {renderErrorList(errors)}
-      {editor.oneTimeLink ? (
-        <OneTimeSecret
-          title="一次性订阅链接"
-          items={[
-            { label: '订阅链接', value: editor.oneTimeLink, masked: true, copyLabel: '复制链接' },
-          ]}
-          onCopied={() => editor.setOneTimeCopied(true)}
-          onClose={editor.finishOneTime}
-        />
-      ) : null}
-    </>
-  );
+  return renderErrorList(editor.state.errors);
 }
 
 export function subscriptionSections(

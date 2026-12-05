@@ -1,4 +1,4 @@
-import type { ResourceAi, ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { chatProtocolOfEndpoints, normalizeEndpointValues } from '@/lib/ai-endpoints';
 import { AI_MODEL_TYPE_SHORT, aiModelRows, type AiModelRowView } from '@/lib/ai-models';
 import { normalizeModelType } from './constants';
@@ -10,15 +10,13 @@ import type { AiModelFormValues, AiModelRowValues } from './schema';
  * （端点可选：网关/测试连接/卡片摘要都按默认端点展示）。
  */
 export function formModelRows(values: AiModelFormValues): AiModelRowView[] {
-  const ai = {
-    models: values.models ?? [],
+  return aiModelRows({
+    models: values.models,
     model: '',
     protocol: formChatProtocol(values, values.protocol ?? 'anthropic'),
     modelType: values.modelType,
     endpoints: [],
-    pricing: {},
-  } as unknown as ResourceAi;
-  return aiModelRows(ai);
+  });
 }
 
 /** 资源内出现的有效类型（去重）；无行时按资源级类型。 */
@@ -97,7 +95,7 @@ export function formInheritedEndpointRows(values: AiModelFormValues): number[] {
  * 资源原始数据中仍依赖旧资源级端点回退的行（仅 UI 提示用）：
  * 行无 raw endpoints 且资源镜像 endpoints 非空；旧单模型资源（无 models）视为首行。
  */
-export function resourceEndpointFallbackRows(resource: ResourceDetail): number[] {
+export function resourceEndpointFallbackRows(resource: ResourceView): number[] {
   const ai = resource.ai;
   const mirror = Array.isArray(ai?.endpoints) ? ai.endpoints : [];
   if (!mirror.length) return [];

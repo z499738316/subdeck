@@ -13,7 +13,7 @@ export function AuthGate() {
   const [readyToLogin, setReadyToLogin] = useState(false);
 
   useEffect(() => {
-    if (me.data && !me.data.authenticated) {
+    if (me.data && !me.data.data.authenticated) {
       saveReturnHash(window.location.hash);
       setReadyToLogin(true);
     }
@@ -42,7 +42,7 @@ export function AuthGate() {
     );
   }
 
-  if (!me.data?.authenticated) {
+  if (!me.data?.data.authenticated) {
     if (!readyToLogin) return <BootSplash />;
     return <Navigate to="/login" replace />;
   }

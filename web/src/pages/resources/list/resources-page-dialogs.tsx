@@ -1,4 +1,4 @@
-import type { Resource } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
 import { AvailabilityDialog } from './availability-dialog';
 import { NewResourceDialog } from './new-resource-dialog';
 import { NewAiClusterDialog } from '@/pages/resources/ai-models/new-ai-cluster-dialog';
@@ -30,7 +30,7 @@ export function ResourcesPageDialogs({
   initialRuleType?: 'proxy' | 'replace' | 'toc';
   aiOpen: boolean;
   onAiOpenChange: (open: boolean) => void;
-  availability: Resource | null;
+  availability: ResourceSummary | null;
   onAvailabilityChange: (open: boolean) => void;
   range: AvailabilityRange;
   onRangeChange: (range: AvailabilityRange) => void;

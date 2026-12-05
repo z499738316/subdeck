@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { api } from '@/lib/api';
-import type { NotificationChannel } from '@/lib/api-types';
+import type { NotificationChannelView } from '@/lib/contracts/generated';
 import { ApiError, errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
@@ -45,7 +45,7 @@ export function useChannelDialogState() {
 }
 
 export function useChannelForm(
-  channel: NotificationChannel | null,
+  channel: NotificationChannelView | null,
   existingNames: string[],
   clear: ClearFlags,
 ) {
@@ -76,7 +76,7 @@ function applyServerErrors(error: unknown, form: ReturnType<typeof useChannelFor
   let mapped = false;
   if (error instanceof ApiError) {
     for (const item of error.fieldErrors) {
-      const field = channelServerField(item.field) ?? channelServerField(item.message);
+      const field = channelServerField(item.path) ?? channelServerField(item.message);
       if (field) {
         form.setError(field, { message: item.message });
         mapped = true;
@@ -95,7 +95,7 @@ function applyServerErrors(error: unknown, form: ReturnType<typeof useChannelFor
 
 interface SaveProps {
   form: ReturnType<typeof useChannelForm>['form'];
-  channel: NotificationChannel | null;
+  channel: NotificationChannelView | null;
   clear: ClearFlags;
   onSaved: () => void;
   setSaving: (value: boolean) => void;
@@ -108,7 +108,7 @@ export function useSaveChannel({ form, channel, clear, onSaved, setSaving, setNo
     setSaving(true);
     setNote(null);
     try {
-      const payload = buildChannelPayload(values, channel?.id, clear);
+      const payload = buildChannelPayload(values, clear);
       if (channel) await api.updateNotificationChannel(channel.id, payload);
       else await api.createNotificationChannel(payload);
       await queryClient.invalidateQueries({ queryKey: queryKeys.notificationChannels });
@@ -125,7 +125,7 @@ export function useSaveChannel({ form, channel, clear, onSaved, setSaving, setNo
 
 export function useDraftTestChannel(
   form: ReturnType<typeof useChannelForm>['form'],
-  channel: NotificationChannel | null,
+  channel: NotificationChannelView | null,
   setTesting: (value: boolean) => void,
   setNote: (note: ChannelDialogNote) => void,
 ) {
@@ -138,7 +138,9 @@ export function useDraftTestChannel(
     setTesting(true);
     setNote(null);
     try {
-      const payload = buildChannelPayload(form.getValues(), channel?.id, EMPTY_CLEAR_FLAGS);
+      const payload = buildChannelPayload(form.getValues(), EMPTY_CLEAR_FLAGS);
+      // 草稿测试不落库，但服务端需要 id 作为审计目标；保存/创建路径不带 id。
+      if (channel?.id !== undefined) payload.id = channel.id;
       const result = readTestResult(await api.testNotificationDraft(payload));
       setNote({
         tone: result.ok ? 'success' : 'error',

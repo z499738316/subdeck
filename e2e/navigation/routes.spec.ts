@@ -1,4 +1,10 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import {
+  e2eApiContext,
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+} from '../helpers/playwright';
 import {
   ADMIN_PASSWORD,
   cleanupFixtures,
@@ -26,7 +32,7 @@ let profileId = 0;
 let mcpAggregationId = 0;
 
 test.beforeAll(async ({ playwright, baseURL }) => {
-  api = await playwright.request.newContext({ baseURL });
+  api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
   fixtures = await seedFixtures(api, PREFIX);
   ruleId = fixtures.ruleProxy.id;
@@ -460,28 +466,31 @@ async function assertMcpSubviewBasics(page: Page): Promise<void> {
   await expect(page).toHaveURL(/#\/mcp$/);
 }
 
+async function openMcpSubviewFromAiModels(page: Page): Promise<void> {
+  await loginApi(page.request);
+  await gotoHash(page, '#/ai-models');
+  await expect(page.getByTestId('page-resources')).toBeVisible();
+  // 1b 反馈：AI 页的类型导航也显示全部类型计数，不因切到 AI 而消失。
+  await expect(page.locator('button:has([data-testid="filter-all"])')).toContainText(/全部\d+/);
+  await expect(page.locator('button:has([data-testid="filter-rules"])')).toContainText(/规则\d+/);
+  await expect(page.locator('button:has([data-testid="filter-mcp"])')).toContainText(/MCP\d+/);
+  await expect(page.locator('.sd-scene-pill')).toHaveCount(0);
+  await page.locator('button:has([data-testid="filter-mcp"])').click();
+  await expect(page.getByTestId('page-mcp')).toBeVisible();
+  await expect(page.locator('button:has([data-testid="filter-mcp"])')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(page.getByRole('heading', { name: 'MCP 服务', exact: true })).toBeVisible();
+}
+
 test.describe('MCP 资源子视图', () => {
   test('筛选条高亮、共享页头与前进后退', async ({ page }) => {
     await assertMcpSubviewBasics(page);
   });
 
   test('从资源列表进入、后退恢复原筛选并跳转不带 q', async ({ page }) => {
-    await loginApi(page.request);
-    await gotoHash(page, '#/ai-models');
-    await expect(page.getByTestId('page-resources')).toBeVisible();
-    // 1b 反馈：AI 页的类型导航也显示全部类型计数，不因切到 AI 而消失。
-    await expect(page.locator('button:has([data-testid="filter-all"])')).toContainText(/全部\d+/);
-    await expect(page.locator('button:has([data-testid="filter-rules"])')).toContainText(/规则\d+/);
-    await expect(page.locator('button:has([data-testid="filter-mcp"])')).toContainText(/MCP\d+/);
-    await expect(page.locator('.sd-scene-pill')).toHaveCount(0);
-    await page.locator('button:has([data-testid="filter-mcp"])').click();
-    await expect(page.getByTestId('page-mcp')).toBeVisible();
-    await expect(page.locator('button:has([data-testid="filter-mcp"])')).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    await expect(page.getByRole('heading', { name: 'MCP 服务', exact: true })).toBeVisible();
-
+    await openMcpSubviewFromAiModels(page);
     await page.goBack();
     await expect(page).toHaveURL(/#\/ai-models$/);
     await expect(page.getByTestId('page-resources')).toBeVisible();
@@ -500,8 +509,19 @@ test.describe('MCP 资源子视图', () => {
 
   test('加载失败仍保留页头与筛选条', async ({ page }) => {
     await loginApi(page.request);
-    await page.route('**/deck/api/mcp/servers', (route) =>
-      route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }),
+    await page.route(/\/deck\/api\/v1\/mcp\/servers(\?.*)?$/, (route) =>
+      route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          error: {
+            code: 'internal_error',
+            message: 'R1 模拟 MCP 接口失败',
+            fieldErrors: [],
+            requestId: 'r1-e2e',
+          },
+        }),
+      }),
     );
     await gotoHash(page, '#/mcp');
     await expect(page.getByRole('heading', { name: 'MCP 服务', exact: true })).toBeVisible();

@@ -1,4 +1,4 @@
-import type { MonitorItem, MonitorMutationInput, MonitorType } from '@/lib/api-types';
+import type { MonitorItem, MonitorMutationInput, MonitorType } from '../monitor-types';
 
 /** 服务监控表单：默认值、校验与提交载荷（02-ui §6.13）。 */
 

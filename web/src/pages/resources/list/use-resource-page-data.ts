@@ -1,16 +1,17 @@
 import { useMemo } from 'react';
-import type { Resource } from '@/lib/api-types';
+import type { ResourceSummary } from '@/lib/contracts/generated';
 import { mcpServerParts } from '@/pages/mcp/servers/server-model';
 import { aiCountDisplays, buildFilterCounts } from './resource-counts';
 import { applyFilters, aiTypeCounts } from './resource-filters';
 import { normalizeSubscriptionChecks } from './subscription-check-model';
 import { useResourcePageQueries, type ResourcePageParams } from './use-resources-page';
 
-const EMPTY_RESOURCES: Resource[] = [];
+const EMPTY_RESOURCES: ResourceSummary[] = [];
 
 export function useResourcePageData(params: ResourcePageParams) {
   const { resources, subscriptions, mcp } = useResourcePageQueries();
-  const items = resources.data?.items ?? EMPTY_RESOURCES;
+  const items = resources.data?.data ?? EMPTY_RESOURCES;
+  const resourceTotal = resources.data?.pagination.total ?? null;
   const subscriptionView = subscriptions.data
     ? normalizeSubscriptionChecks(subscriptions.data)
     : null;
@@ -54,6 +55,7 @@ export function useResourcePageData(params: ResourcePageParams) {
     mcp,
     mcpParts,
     items,
+    resourceTotal,
     filtered,
     counts,
     aiCounts,

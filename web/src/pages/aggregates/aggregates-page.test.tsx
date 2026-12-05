@@ -2,14 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useLocation } from 'react-router-dom';
-import type {
-  Aggregate,
-  AiModelEntry,
-  McpAggregation,
-  McpAggregationListResponse,
-  Resource,
-} from '@/lib/api-types';
-import { secretVault } from '@/lib/secret-vault';
+import type { Aggregate, AiModelEntry, Resource } from '@/pages/aggregates/aggregate-types';
+import type { MCP_AGGREGATION_LIST_RESPONSE, McpAggregationView } from '@/lib/contracts/generated';
 import { renderWithProviders } from '@/test/utils';
 import AggregatesPage from './aggregates-page';
 
@@ -50,12 +44,13 @@ function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     subscriptions: ['节点'],
     publicPath: '/sub/demo-a',
     stats: { hasAccessToken: true },
+    hasAccessToken: true,
     cachedBytes: 2048,
     ...overrides,
   };
 }
 
-function mcpAggregation(overrides: Partial<McpAggregation> = {}): McpAggregation {
+function mcpAggregation(overrides: Partial<McpAggregationView> = {}): McpAggregationView {
   const id = overrides.id ?? 201;
   const name = overrides.name ?? 'MCP 聚合 C';
   const slug = overrides.slug ?? 'demo-deck';
@@ -65,6 +60,7 @@ function mcpAggregation(overrides: Partial<McpAggregation> = {}): McpAggregation
     slug,
     description: '演示 MCP 聚合',
     enabled: true,
+    expiresAt: null,
     path: `/mcp/g/${slug}`,
     directPath: `/mcp/g/${slug}`,
     url: `https://deck.example.com/mcp/g/${slug}`,
@@ -102,6 +98,7 @@ function normalItems(): Aggregate[] {
       config: { ruleType: 'proxy' },
       ruleIds: [1],
       enabled: false,
+      hasAccessToken: false,
       stats: {},
       cachedBytes: 0,
       expiresAt: '2026-11-01T00:00:00Z',
@@ -111,7 +108,7 @@ function normalItems(): Aggregate[] {
   ];
 }
 
-function mcpItems(): McpAggregation[] {
+function mcpItems(): McpAggregationView[] {
   return [
     mcpAggregation(),
     mcpAggregation({
@@ -125,7 +122,7 @@ function mcpItems(): McpAggregation[] {
       tokenCount: 0,
       activeTokenCount: 0,
       expiresAt: '2026-11-02T00:00:00Z',
-      health: { status: 'idle', lastCheckAt: '', lastError: '' },
+      health: { status: 'idle', lastCheckAt: '', lastError: '', toolCount: 0 },
     }),
   ];
 }
@@ -207,28 +204,36 @@ function aiAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     updatedAt: '2026-11-10T00:00:00Z',
     subscriptions: [],
     publicPath: '/cc/demo-ai',
+    hasAccessToken: true,
     stats: { hasAccessToken: true },
     ...overrides,
   };
 }
 
 function aggregatesPayload(items: Aggregate[] = normalItems()) {
-  return { items, formats: [] };
+  return {
+    data: items,
+    pagination: { page: 1, pageSize: 200, total: items.length, totalPages: 1, hasMore: false },
+    meta: { formats: [] },
+  };
 }
 
 function mcpPayload(
-  items: McpAggregation[] = mcpItems(),
-  overrides: Partial<McpAggregationListResponse> = {},
-): McpAggregationListResponse {
+  items: McpAggregationView[] = mcpItems(),
+  overrides: Partial<MCP_AGGREGATION_LIST_RESPONSE['meta']> = {},
+): MCP_AGGREGATION_LIST_RESPONSE {
   return {
-    items,
-    baseUrl: 'https://deck.example.com',
-    urlSource: 'setting',
-    publicUrlAvailable: true,
-    warning: null,
-    configuredInvalid: false,
-    aggregationCount: items.length,
-    ...overrides,
+    data: items,
+    pagination: { page: 1, pageSize: 200, total: items.length, totalPages: 1, hasMore: false },
+    meta: {
+      baseUrl: 'https://deck.example.com',
+      urlSource: 'setting',
+      publicUrlAvailable: true,
+      warning: null,
+      configuredInvalid: false,
+      aggregationCount: items.length,
+      ...overrides,
+    },
   };
 }
 
@@ -261,17 +266,28 @@ function statValue(label: string): string {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  secretVault.clear();
   apiMocks.aggregates.mockResolvedValue(aggregatesPayload());
   apiMocks.mcpAggregations.mockResolvedValue(mcpPayload());
-  apiMocks.subscriptions.mockResolvedValue({ items: [] });
-  apiMocks.resources.mockResolvedValue({ items: [] });
+  apiMocks.subscriptions.mockResolvedValue({
+    data: [],
+    pagination: { page: 1, pageSize: 200, total: 0, totalPages: 0, hasMore: false },
+  });
+  apiMocks.resources.mockResolvedValue({
+    data: [],
+    pagination: { page: 1, pageSize: 200, total: 0, totalPages: 0, hasMore: false },
+  });
   apiMocks.substoreOverview.mockResolvedValue({
-    configured: true,
-    reachable: true,
-    collections: ['default'],
-    subscriptions: [],
-    error: '',
+    data: [],
+    pagination: { page: 1, pageSize: 200, total: 0, totalPages: 0, hasMore: false },
+    meta: {
+      engineReady: true,
+      summary: {},
+      lastCheckedAt: '',
+      settings: { autoEnabled: false, intervalHours: 24, flowThreshold: 80, expireDays: 7 },
+      auto: { enabled: false, intervalHours: 24, lastRunAt: '', nextRunAt: '', dueInSeconds: null },
+      activeRun: null,
+      generatedAt: '',
+    },
   });
   apiMocks.createMcpAggregation.mockResolvedValue({
     aggregation: mcpAggregation({ id: 203, name: 'MCP 聚合 E', slug: 'demo-e' }),
@@ -576,7 +592,10 @@ describe('聚合列表页统计口径', () => {
 
 function renderAiPage(route = '/aggregates?kind=ai') {
   apiMocks.aggregates.mockResolvedValue(aggregatesPayload([aiAggregate()]));
-  apiMocks.resources.mockResolvedValue({ items: [aiResource()] });
+  apiMocks.resources.mockResolvedValue({
+    data: [aiResource()],
+    pagination: { page: 1, pageSize: 200, total: 1, totalPages: 1, hasMore: false },
+  });
   return renderPage(route);
 }
 
@@ -644,7 +663,10 @@ describe('AI 聚合页状态与接入', () => {
 
   it('hides the overview while the aggregate query fails and shows the list error', async () => {
     apiMocks.aggregates.mockRejectedValue(new Error('boom'));
-    apiMocks.resources.mockResolvedValue({ items: [aiResource()] });
+    apiMocks.resources.mockResolvedValue({
+      data: [aiResource()],
+      pagination: { page: 1, pageSize: 200, total: 1, totalPages: 1, hasMore: false },
+    });
     renderPage('/aggregates?kind=ai');
     expect(await screen.findByTestId('state-error')).toBeInTheDocument();
     expect(screen.queryByTestId('ai-aggregates-overview')).toBeNull();

@@ -1,5 +1,5 @@
 import { aiModelRows, type AiModelRowView } from '@/lib/ai-models';
-import type { Resource } from '@/lib/api-types';
+import type { Resource } from '@/pages/aggregates/aggregate-types';
 import { targetKeyOf, type AiTargetForm } from './ai-aggregate-model';
 
 export interface PickerCandidate {

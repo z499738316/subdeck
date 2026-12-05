@@ -41,6 +41,7 @@ export const GATE_DEV_STEPS = Object.freeze([
   step('lint:all', 'npm', ['run', 'lint:all']),
   step('format:check', 'npm', ['run', 'format:check']),
   step('typecheck', 'npm', ['run', 'typecheck']),
+  step('contract:check', 'npm', ['run', 'contract:check']),
   step('build:web', 'npm', ['run', 'build:web']),
   step('check:size', 'npm', ['run', 'check:size']),
   step('ui:check', 'npm', ['run', 'ui:check'], 'web-changed'),

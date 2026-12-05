@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { RefObject } from 'react';
-import type { HostItem } from '@/lib/api-types';
+import type { HostItem } from '../monitor-types';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
 import { toast } from '@/lib/toast';
@@ -64,7 +64,7 @@ function useAutoUpdateSwitch(
     setPending(true);
     setError(null);
     try {
-      const { host: updated } = await api.updateHost(targetId, { autoUpdate: next });
+      const { data: updated } = await api.updateHost(targetId, { autoUpdate: next });
       if (hostIdRef.current === targetId) {
         setConfirmOpen(false);
         setPending(false);

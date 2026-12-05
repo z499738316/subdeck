@@ -5,7 +5,7 @@ import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
 import { StatusLamp } from '@/components/common/status-lamp';
-import type { ResourceVersion } from '@/lib/api-types';
+import type { ResourceVersionMeta } from '@/lib/contracts/generated';
 import type { api } from '@/lib/api';
 import { formatBytes, formatDateTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -46,31 +46,32 @@ export function VersionList({
 }: {
   query: ReturnType<typeof useQuery<Awaited<ReturnType<typeof api.resourceVersions>>>>;
   page: number;
-  selection: ResourceVersion[];
-  onSelect: (version: ResourceVersion) => void;
+  selection: ResourceVersionMeta[];
+  onSelect: (version: ResourceVersionMeta) => void;
   onPage: (page: number) => void;
-  onRestore: (version: ResourceVersion) => void;
+  onRestore: (version: ResourceVersionMeta) => void;
 }) {
   if (query.isPending) return <LoadingState variant="table" rows={8} />;
   if (query.isError) {
     return <ErrorState error={query.error} compact onRetry={() => void query.refetch()} />;
   }
   const data = query.data;
-  if (!data?.items.length) {
+  const versions = data?.data ?? [];
+  if (!versions.length) {
     return <EmptyState compact title="暂无历史版本" description="保存资源后会生成首个版本。" />;
   }
   return (
     <div className="flex min-h-0 flex-col gap-2 lg:overflow-y-auto">
       <div className="flex items-center justify-between text-meta text-muted">
         <span>
-          当前 v{data.currentVersionNo ?? '—'} · 共 {data.total} 个
+          当前 v{data.meta.currentVersionNo ?? '—'} · 共 {data.pagination.total} 个
         </span>
         <span>
-          保留 {data.retention.count} 个 / {data.retention.days} 天
+          保留 {data.meta.retention.count} 个 / {data.meta.retention.days} 天
         </span>
       </div>
       <ul className="flex flex-col gap-1.5">
-        {data.items.map((version) => (
+        {versions.map((version) => (
           <VersionListItem
             key={version.id}
             version={version}
@@ -80,7 +81,12 @@ export function VersionList({
           />
         ))}
       </ul>
-      {versionListPager({ page, hasMore: data.hasMore, currentPage: data.page, onPage })}
+      {versionListPager({
+        page,
+        hasMore: data.pagination.hasMore,
+        currentPage: data.pagination.page,
+        onPage,
+      })}
     </div>
   );
 }
@@ -91,10 +97,10 @@ function VersionListItem({
   onSelect,
   onRestore,
 }: {
-  version: ResourceVersion;
+  version: ResourceVersionMeta;
   selected: boolean;
-  onSelect: (version: ResourceVersion) => void;
-  onRestore: (version: ResourceVersion) => void;
+  onSelect: (version: ResourceVersionMeta) => void;
+  onRestore: (version: ResourceVersionMeta) => void;
 }) {
   return (
     <li>
@@ -112,7 +118,7 @@ function VersionListItem({
         >
           <span className="flex flex-wrap items-center gap-1.5">
             <span className="font-mono text-body font-semibold text-text">
-              v{version.versionNo}
+              v{version.versionNo ?? '—'}
             </span>
             {version.isCurrent ? (
               <span className="rounded-xs bg-success-soft px-1.5 py-0.5 text-meta text-success">

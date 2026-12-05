@@ -13,11 +13,11 @@ import {
 import { Button } from '@/components/ui/button';
 import { CopyButton } from '@/components/common/copy-button';
 import { Toolbar, ToolbarSpacer } from '@/components/common/toolbar';
-import type { ResourceDetail } from '@/lib/api-types';
+import type { ResourceView } from '@/lib/contracts/generated';
 import { readTextFile } from './editor-utils';
 
 export interface EditorToolbarProps {
-  resource: ResourceDetail;
+  resource: ResourceView;
   content: string;
   canFormat: boolean;
   onValidate: () => void;

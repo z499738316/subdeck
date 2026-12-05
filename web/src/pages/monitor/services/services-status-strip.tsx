@@ -1,5 +1,5 @@
 import { Fragment } from 'react';
-import type { MonitorsSummary } from '@/lib/api-types';
+import type { MonitorsSummary } from '../monitor-types';
 import { cn } from '@/lib/utils';
 import {
   overallStatusLabel,

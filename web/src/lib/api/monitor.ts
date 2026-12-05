@@ -1,98 +1,143 @@
 import type {
-  HostFileDownload,
-  HostInstallCommand,
-  HostInstallLink,
-  HostItem,
-  HostMetricsResponse,
-  HostMutationInput,
-  HostsResponse,
-  MetricsRange,
-  MonitorDetailResponse,
-  MonitorMetricsResponse,
-  MonitorItem,
-  MonitorMutationInput,
-  MonitorsResponse,
-  StatusPageState,
-} from '../api-types';
-import { request, requestFile, withQuery } from './client';
+  B4HostInstallCommandResponse,
+  B4HostInstallLinkResponse,
+  B4HostListResponse,
+  B4HostResponse,
+  B4HostRotateResponse,
+  B4HostTokenRevealResponse,
+  B4MetricsResponse,
+  B4MonitorDetailResponse,
+  B4MonitorListResponse,
+  B4MonitorResponse,
+  B4MonitorTargetRevealResponse,
+  B4StatusPageResponse,
+  B4StatusPageTokenRevealResponse,
+} from '../contracts/generated';
+import type { FileResult } from './client';
+import { request, requestFile } from './client';
 
-/**
- * 监控 API。完整主机 token、完整监控目标、状态页 token 只能通过显式 POST 读取，
- * 且服务端会写审计；前端只允许在内存中使用，不进入 URL/持久存储。
- */
+type Id = number | string;
+
+type MetricsRange = '1h' | '24h' | '7d' | '30d';
+
+/** 监控域：主机/服务/状态页；完整 token/target 只通过 POST reveal 读取。 */
 export const monitorApi = {
-  hosts: () => request<HostsResponse>('/api/hosts'),
-  createHost: (input: HostMutationInput) =>
-    request<{ host: HostItem }>('/api/hosts', { method: 'POST', body: input }),
-  updateHost: (id: number | string, input: HostMutationInput) =>
-    request<{ host: HostItem }>(`/api/hosts/${id}`, { method: 'PUT', body: input }),
-  deleteHost: (id: number | string, confirmName: string) =>
-    request<{ ok: boolean }>(`/api/hosts/${id}`, { method: 'DELETE', body: { confirmName } }),
-  rotateHostToken: (id: number | string) =>
-    request<{ ok: boolean; lastRotatedAt: string | null }>(`/api/hosts/${id}/rotate`, {
-      method: 'POST',
+  hosts: (params: Record<string, unknown> = {}, signal?: AbortSignal) =>
+    request<B4HostListResponse>('hostsList', {
+      query: {
+        page: params.page as number | undefined,
+        pageSize: (params.pageSize as number | undefined) ?? 200,
+      },
+      signal,
     }),
-  hostToken: (id: number | string) =>
-    request<{ token: string }>(`/api/hosts/${id}/token`, { method: 'POST' }),
-  hostInstallCommand: (id: number | string, base: string) =>
-    request<HostInstallCommand>(`/api/hosts/${id}/install-command`, {
+  createHost: (input: Record<string, unknown>) =>
+    request<B4HostResponse>('hostsCreate', { method: 'POST', body: input }),
+  updateHost: (id: Id, input: Record<string, unknown>) =>
+    request<B4HostResponse>('hostsUpdate', { method: 'PUT', params: { id }, body: input }),
+  deleteHost: (id: Id, confirmName: string) =>
+    request<void>('hostsDelete', {
+      method: 'DELETE',
+      params: { id },
+      query: { confirmName },
+    }),
+  rotateHostToken: (id: Id) =>
+    request<B4HostRotateResponse>('hostsRotateToken', {
       method: 'POST',
+      params: { id },
+      body: {},
+    }),
+  hostToken: (id: Id) =>
+    request<B4HostTokenRevealResponse>('hostsRevealToken', {
+      method: 'POST',
+      params: { id },
+      body: {},
+    }),
+  hostInstallCommand: (id: Id, base: string) =>
+    request<B4HostInstallCommandResponse>('hostsInstallCommand', {
+      method: 'POST',
+      params: { id },
       body: { base },
     }),
-  createHostInstallLink: (id: number | string, base: string, signal?: AbortSignal) =>
-    request<HostInstallLink>(`/api/hosts/${id}/install-link`, {
+  createHostInstallLink: (id: Id, base: string, signal?: AbortSignal) =>
+    request<B4HostInstallLinkResponse>('hostsInstallLink', {
       method: 'POST',
+      params: { id },
       body: { base },
       signal,
     }),
-  downloadHostInstallScript: (
-    id: number | string,
-    base: string,
-    signal?: AbortSignal,
-  ): Promise<HostFileDownload> =>
+  downloadHostInstallScript: (id: Id, base: string, signal?: AbortSignal): Promise<FileResult> =>
     requestFile(
-      `/api/hosts/${id}/install-script`,
-      { headers: { 'x-subdeck-base': base }, signal },
+      'hostsInstallScript',
+      { params: { id }, headers: { 'x-subdeck-base': base }, signal },
       'subdeck-agent.sh',
     ),
-  downloadHostOfflinePackage: (
-    id: number | string,
-    base: string,
-    signal?: AbortSignal,
-  ): Promise<HostFileDownload> =>
+  downloadHostOfflinePackage: (id: Id, base: string, signal?: AbortSignal): Promise<FileResult> =>
     requestFile(
-      `/api/hosts/${id}/offline-package`,
-      { headers: { 'x-subdeck-base': base }, signal },
+      'hostsOfflinePackage',
+      { params: { id }, headers: { 'x-subdeck-base': base }, signal },
       'subdeck-agent.tar.gz',
     ),
 
-  monitors: () => request<MonitorsResponse>('/api/monitors'),
-  createMonitor: (input: MonitorMutationInput) =>
-    request<{ monitor: MonitorItem }>('/api/monitors', { method: 'POST', body: input }),
-  updateMonitor: (id: number | string, input: MonitorMutationInput) =>
-    request<{ monitor: MonitorItem }>(`/api/monitors/${id}`, { method: 'PUT', body: input }),
-  deleteMonitor: (id: number | string, confirmName: string) =>
-    request<{ ok: boolean }>(`/api/monitors/${id}`, { method: 'DELETE', body: { confirmName } }),
-  pauseMonitor: (id: number | string) =>
-    request<{ ok: boolean }>(`/api/monitors/${id}/pause`, { method: 'POST' }),
-  resumeMonitor: (id: number | string) =>
-    request<{ ok: boolean }>(`/api/monitors/${id}/resume`, { method: 'POST' }),
-  monitorDetail: (id: number | string) => request<MonitorDetailResponse>(`/api/monitors/${id}`),
-  monitorTarget: (id: number | string) =>
-    request<{ target: string }>(`/api/monitors/${id}/target`, { method: 'POST' }),
+  monitors: (params: Record<string, unknown> = {}, signal?: AbortSignal) =>
+    request<B4MonitorListResponse>('monitorsList', {
+      query: {
+        page: params.page as number | undefined,
+        pageSize: (params.pageSize as number | undefined) ?? 200,
+      },
+      signal,
+    }),
+  createMonitor: (input: Record<string, unknown>) =>
+    request<B4MonitorResponse>('monitorsCreate', { method: 'POST', body: input }),
+  updateMonitor: (id: Id, input: Record<string, unknown>) =>
+    request<B4MonitorResponse>('monitorsUpdate', {
+      method: 'PUT',
+      params: { id },
+      body: input,
+    }),
+  deleteMonitor: (id: Id, confirmName: string) =>
+    request<void>('monitorsDelete', {
+      method: 'DELETE',
+      params: { id },
+      query: { confirmName },
+    }),
+  setMonitorEnabled: (id: Id, enabled: boolean) =>
+    request<B4MonitorResponse>('monitorsEnabled', {
+      method: 'PUT',
+      params: { id },
+      body: { enabled },
+    }),
+  monitorDetail: (id: Id, signal?: AbortSignal) =>
+    request<B4MonitorDetailResponse>('monitorsGet', { params: { id }, signal }),
+  monitorTarget: (id: Id) =>
+    request<B4MonitorTargetRevealResponse>('monitorsRevealTarget', {
+      method: 'POST',
+      params: { id },
+      body: {},
+    }),
 
-  hostMetrics: (id: number | string, range: MetricsRange) =>
-    request<HostMetricsResponse>(withQuery(`/api/hosts/${Number(id)}/metrics`, { range })),
-  monitorMetrics: (id: number | string, range: MetricsRange) =>
-    request<MonitorMetricsResponse>(withQuery(`/api/monitors/${Number(id)}/metrics`, { range })),
+  hostMetrics: (id: Id, range: MetricsRange, step?: number, signal?: AbortSignal) =>
+    request<B4MetricsResponse>('hostsMetrics', {
+      params: { id },
+      query: { range, step },
+      signal,
+    }),
+  monitorMetrics: (id: Id, range: MetricsRange, step?: number, signal?: AbortSignal) =>
+    request<B4MetricsResponse>('monitorsMetrics', {
+      params: { id },
+      query: { range, step },
+      signal,
+    }),
 
-  statusPage: () => request<StatusPageState>('/api/monitors/status-page'),
-  updateStatusPage: (input: { enabled?: boolean; tokenRequired?: boolean }) =>
-    request<StatusPageState>('/api/monitors/status-page', { method: 'PUT', body: input }),
+  statusPage: (signal?: AbortSignal) => request<B4StatusPageResponse>('statusPagesGet', { signal }),
+  updateStatusPage: (input: { enabled: boolean; tokenRequired: boolean }) =>
+    request<B4StatusPageResponse>('statusPagesUpdate', { method: 'PUT', body: input }),
   statusPageToken: () =>
-    request<{ token: string }>('/api/monitors/status-page/token', { method: 'POST' }),
+    request<B4StatusPageTokenRevealResponse>('statusPagesRevealToken', {
+      method: 'POST',
+      body: {},
+    }),
   rotateStatusPageToken: () =>
-    request<StatusPageState>('/api/monitors/status-page/rotate-token', { method: 'POST' }),
+    request<B4StatusPageResponse>('statusPagesRotateToken', { method: 'POST', body: {} }),
   resetStatusPageSlug: () =>
-    request<StatusPageState>('/api/monitors/status-page/reset-slug', { method: 'POST' }),
+    request<B4StatusPageResponse>('statusPagesResetSlug', { method: 'POST', body: {} }),
 };

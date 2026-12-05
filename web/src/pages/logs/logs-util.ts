@@ -1,4 +1,4 @@
-import type { JsonObject } from '@/lib/api-types';
+import type { JsonObject } from '@/lib/types';
 
 export function num(value: unknown): number {
   const parsed = Number(value);

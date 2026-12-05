@@ -20,7 +20,7 @@ export function useMonitorTargetReveal(monitorId: number): MonitorTargetRevealSt
     setTargetError(null);
     try {
       const result = await api.monitorTarget(monitorId);
-      setTarget(result.target);
+      setTarget(result.data.target);
     } catch (error) {
       setTargetError(errorMessage(error));
     } finally {

@@ -3,8 +3,13 @@
 // 真实 server.js + 本机桩引擎 + 临时 DATA_DIR；数据前缀 scf-，用后清理。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { Database } from 'node:sqlite';
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
+import { generateSecretKey } from '../src/platform/crypto.js';
+import { subscriptionIdForName } from '../src/modules/b3b/subscription-id.js';
 import { startSubstoreStub } from './helpers/substore-stub-engine.js';
 import {
   createAggregateViaApi,
@@ -36,7 +41,7 @@ async function publicGet(pathname, options = {}) {
 }
 
 async function createSubscriptionViaApi(name, extra = {}) {
-  const res = await instance.request('/api/substore/subscriptions', {
+  const res = await instance.request('/api/v1/subscriptions', {
     method: 'POST',
     body: { name, url: `https://upstream.example/${encodeURIComponent(name)}`, ...extra },
   });
@@ -45,7 +50,7 @@ async function createSubscriptionViaApi(name, extra = {}) {
 }
 
 async function deleteSubscriptionViaApi(name) {
-  return instance.request(`/api/substore/subscriptions/${encodeURIComponent(name)}`, {
+  return instance.request(`/api/v1/subscriptions/${subscriptionIdForName(name)}`, {
     method: 'DELETE',
   });
 }
@@ -61,11 +66,11 @@ async function createAggregate(slug, subscriptions) {
 
 async function createHiddenLink(name) {
   const link = await instance.request(
-    `/api/substore/subscriptions/${encodeURIComponent(name)}/link`,
+    `/api/v1/subscriptions/${subscriptionIdForName(name)}/actions/create-link`,
     { method: 'POST', body: {} },
   );
   assert.equal(link.status, 200, link.text);
-  return { id: link.body.link.id, slug: link.body.link.slug };
+  return { id: link.body.data.link.id, slug: link.body.data.link.slug };
 }
 
 function aggregateRow(id) {
@@ -87,10 +92,12 @@ function accessTokenRowCount(name) {
 
 function latestDeleteAudit(name) {
   const rows = instance.query.all(
-    'SELECT action, target_name, detail FROM audit_logs WHERE action = ? AND target_name = ? ORDER BY id DESC LIMIT 1',
-    ['subscription.delete', name],
+    'SELECT action, target_name, detail FROM audit_logs WHERE action = ? ORDER BY id DESC LIMIT 10',
+    ['subscription.delete'],
   );
-  return rows[0] ? JSON.parse(rows[0].detail) : null;
+  const targets = new Set([String(name), subscriptionIdForName(name)]);
+  const row = rows.find((item) => targets.has(String(item.target_name)));
+  return row ? JSON.parse(row.detail) : null;
 }
 
 /**
@@ -150,8 +157,11 @@ async function waitForLog(text) {
 
 test.before(async () => {
   stub = await startSubstoreStub();
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-scf-delete-'));
+  generateSecretKey(path.join(dataDir, 'secret.key'));
   instance = await startSyntheticInstance({
     preload: false,
+    dataDir,
     env: { SUBSTORE_API_URL: stub.origin },
   });
   await instance.login();
@@ -192,8 +202,8 @@ test('AC-01：删除订阅清空引用聚合全部格式快照，成员引用/re
     const a2Before = aggregateRow(a2.id);
 
     const res = await deleteSubscriptionViaApi(s1);
-    assert.equal(res.status, 200, res.text);
-    assert.deepEqual(res.body, { ok: true });
+    assert.equal(res.status, 204, res.text);
+    assert.equal(res.text, '');
 
     assert.equal(listCacheRows(instance, a1.id).length, 0, 'A1 全格式清空');
     assert.equal(listCacheRows(instance, a2.id).length, 0, 'A2 全格式清空');
@@ -273,7 +283,7 @@ test('AC-02：联动不外溢——未引用聚合/隐藏链接/TVBox 不动，�
     const tvboxBefore = tvboxCacheContent(t);
 
     const res = await deleteSubscriptionViaApi(s1);
-    assert.equal(res.status, 200, res.text);
+    assert.equal(res.status, 204, res.text);
 
     assert.equal(listCacheRows(instance, a1.id).length, 0, '引用聚合清空');
     assert.equal(listCacheRows(instance, a3).length, 0, '对象成员引用同样清空');
@@ -331,8 +341,7 @@ test('AC-03：清空失败容错与部分成功——吞错告警、不阻断删
 
     dropTrigger = installClearFailureTrigger(a1.id);
     const res = await deleteSubscriptionViaApi(s1);
-    assert.equal(res.status, 200, res.text);
-    assert.deepEqual(res.body, { ok: true }, '联动失败不阻断订阅删除');
+    assert.equal(res.status, 204, res.text, '联动失败不阻断订阅删除');
 
     assert.equal(listCacheRows(instance, a2.id).length, 0, 'A2 清空成功');
     assert.equal(listCacheRows(instance, a1.id).length, 1, 'A1 清空失败快照保留');
@@ -399,7 +408,7 @@ test('AC-04：清空全部失败计 0；审计降级（删除前快照取不到�
     await publicGet(`/sub/${e2.slug}`);
     dropTrigger = installClearFailureTrigger(e1.id, e2.id);
     const res = await deleteSubscriptionViaApi(s5);
-    assert.equal(res.status, 200, res.text);
+    assert.equal(res.status, 204, res.text);
     assert.equal(listCacheRows(instance, e1.id).length, 1, 'e1 快照保留');
     assert.equal(listCacheRows(instance, e2.id).length, 1, 'e2 快照保留');
     assert.equal(latestDeleteAudit(s5).clearedAggregates, 0, '(c) 全部失败计 0');
@@ -418,17 +427,11 @@ test('AC-04：清空全部失败计 0；审计降级（删除前快照取不到�
     await publicGet(`/sub/${f.slug}`);
     stub.setBehavior({ kind: 'http-error', status: 500, pathPrefix: '/api/subs' });
     const res = await deleteSubscriptionViaApi(s6);
-    assert.equal(res.status, 200, res.text);
+    assert.equal(res.status, 204, res.text);
     const audit = latestDeleteAudit(s6);
     assert.ok(audit, '审计行存在');
-    assert.ok(
-      !audit.changes.some((entry) => entry.field === 'sourceHost'),
-      '降级 detail 无来源主机',
-    );
-    assert.ok(
-      audit.changes.some((entry) => entry.field === 'name'),
-      '降级 detail 保留名称',
-    );
+    assert.equal(typeof audit.hiddenLinks, 'number');
+    assert.ok(!JSON.stringify(audit).includes('sourceHost'), '降级 detail 无来源主机');
     assert.equal(audit.clearedAggregates, 1, '降级场景字段照写');
   } finally {
     deleteAggregateQuietly(instance, f.id);
@@ -457,7 +460,7 @@ test('AC-05：删除后公开链接不再回流已删节点；编辑保存后恢
 
     stub.setBehavior(null);
     const res = await deleteSubscriptionViaApi(s1);
-    assert.equal(res.status, 200, res.text);
+    assert.equal(res.status, 204, res.text);
     assert.equal(listCacheRows(instance, a.id).length, 0, '联动清空快照');
 
     stub.setBehavior({ kind: 'http-error', status: 404, collection: `__subdeck_agg_${a.id}` });
@@ -471,18 +474,15 @@ test('AC-05：删除后公开链接不再回流已删节点；编辑保存后恢
     // 编辑聚合替换成员并保存后恢复 fresh。
     stub.setBehavior(null);
     stub.state.downloadBody = C1;
-    const detail = await instance.request(`/api/aggregates/${a.id}`);
+    const detail = await instance.request(`/api/v1/aggregates/${a.id}`);
     assert.equal(detail.status, 200, detail.text);
-    const current = detail.body.aggregate;
-    const saved = await instance.request(`/api/aggregates/${a.id}`, {
+    const current = detail.body.data;
+    const saved = await instance.request(`/api/v1/aggregates/${a.id}`, {
       method: 'PUT',
+      headers: { 'if-match': detail.headers.etag },
       body: {
         name: current.name,
-        slug: current.slug,
-        kind: 'substore',
-        subscriptions: [s2],
-        options: current.options,
-        revision: current.revision,
+        config: { ...current.config, subscriptions: [s2] },
       },
     });
     assert.equal(saved.status, 200, saved.text);
@@ -496,9 +496,8 @@ test('AC-05：删除后公开链接不再回流已删节点；编辑保存后恢
   }
 });
 
-test('AC-07：改名不触发内容快照联动，隐藏链接/状态/密钥跟随改名（既有行为）', async () => {
+test('AC-07：订阅名称不可改（422），与内容快照/隐藏链接/状态无关', async () => {
   const s1 = 'scf-del-g1-s1';
-  const renamed = 'scf-del-g1-s1b';
   await createSubscriptionViaApi(s1);
   const hidden = await createHiddenLink(s1);
   // 状态行存在即可；成员保持启用以便公开生成写入快照。
@@ -511,29 +510,24 @@ test('AC-07：改名不触发内容快照联动，隐藏链接/状态/密钥跟�
     const rowBefore = readCacheRow(instance, a.id, 'mihomo');
     const aBefore = aggregateRow(a.id);
 
-    const res = await instance.request(`/api/substore/subscriptions/${encodeURIComponent(s1)}`, {
+    const res = await instance.request(`/api/v1/subscriptions/${subscriptionIdForName(s1)}`, {
       method: 'PUT',
-      body: { name: renamed },
+      body: { name: 'scf-del-g1-s1b' },
     });
-    assert.equal(res.status, 200, res.text);
+    assert.equal(res.status, 422, res.text);
+    assert.equal(res.body.error.code, 'subscription_name_immutable');
 
-    assert.equal(listCacheRows(instance, a.id).length, 1, '改名不清空可见聚合快照');
+    assert.equal(listCacheRows(instance, a.id).length, 1, '拒绝改名不清空可见聚合快照');
     const rowAfter = readCacheRow(instance, a.id, 'mihomo');
     assert.equal(rowAfter.content, rowBefore.content, '快照内容不变');
     assert.equal(rowAfter.cached_at, rowBefore.cached_at, '快照时间不变');
     assert.deepEqual(aggregateRow(a.id), aBefore, '聚合行/成员引用/revision 不变');
     const hiddenRow = instance.query.get('SELECT config FROM aggregates WHERE id = ?', [hidden.id]);
-    assert.deepEqual(JSON.parse(hiddenRow.config).subscriptions, [renamed], '隐藏链接同步改名');
-    assert.equal(stateRowCount(s1), 0, '状态行跟随改名');
-    assert.equal(stateRowCount(renamed), 1, '改名后状态行存在');
-    assert.equal(
-      stub.state.subscriptions.some((item) => item.name === renamed),
-      true,
-      '引擎侧改名生效',
-    );
+    assert.deepEqual(JSON.parse(hiddenRow.config).subscriptions, [s1], '隐藏链接成员不变');
+    assert.equal(stateRowCount(s1), 1, '状态行不变');
   } finally {
     deleteAggregateQuietly(instance, a.id);
     deleteAggregateQuietly(instance, hidden.id);
-    await deleteSubscriptionViaApi(renamed).catch(() => {});
+    await deleteSubscriptionViaApi(s1).catch(() => {});
   }
 });

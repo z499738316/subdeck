@@ -1,0 +1,359 @@
+/*
+ * B6a 后台任务接线（3.0 注入版）：13 项任务与旧入口一一对应。
+ * 只使用 3.0 db/services；不 import 旧 db/旧任务模块（R1）。
+ * 定时器 unref；stop 幂等；异常只记录非敏感日志，不影响进程。
+ */
+import { moduleLogger, errText } from '../../infra/logger.js';
+import {
+  buildSourceSyncFailurePayload,
+  clearSourceSyncEventState,
+  createDispatchSeam,
+} from './monitor-notify.js';
+import { startMonitorScheduler as startMonitorSchedulerImpl } from './tasks-monitor.js';
+import {
+  DAY,
+  HOUR,
+  MINUTE,
+  cleanupVersionTable,
+  clearTimer,
+  daily,
+  guarded,
+  iso,
+  markInterrupted,
+  readPositiveInt,
+  setTimer,
+  startChecks,
+} from './tasks-support.js';
+
+const LOG = 'b6a-tasks';
+export const BACKGROUND_TASK_NAMES = Object.freeze([
+  'startResourceSync',
+  'startVersionRetention',
+  'startAggregateVersionRetention',
+  'startSubscriptionChecks',
+  'startBookSourceChecks',
+  'startTvboxChecks',
+  'startHostRetention',
+  'startMonitorScheduler',
+  'startMonitorRetention',
+  'startMcpBackgroundRefresh',
+  'startAggregateExpirySweeper',
+  'readHolidayRemoteConfig',
+  'startHolidayRefreshScheduler',
+  'startLogRetention',
+]);
+
+export function notifySourceSyncFailure(ctx, row, err) {
+  try {
+    if (typeof ctx.dispatch !== 'function') return;
+    ctx.dispatch(buildSourceSyncFailurePayload(row, err));
+  } catch (notifyErr) {
+    ctx.log.warn('失败通知派发异常', { id: Number(row.id), error: errText(notifyErr) });
+  }
+}
+
+export function clearSourceSyncFailureState(ctx, id) {
+  clearSourceSyncEventState(ctx.services?.notificationDelivery, id);
+}
+
+function startResourceSync(ctx) {
+  if (ctx.stopped.has('resource-sync')) return;
+  const tick = async () => {
+    const rows = ctx.db
+      .prepare(
+        `SELECT id, name, kind, source_url, revision, source_interval, source_synced_at
+           FROM resources
+          WHERE source_auto_update = 1 AND enabled = 1 AND merged_into IS NULL
+            AND source_url <> ''
+          ORDER BY id ASC LIMIT 20`,
+      )
+      .all();
+    const now = Date.now();
+    for (const row of rows) {
+      const last = Date.parse(String(row.source_synced_at || ''));
+      if (Number.isFinite(last) && last + Number(row.source_interval) * 1000 > now) continue;
+      try {
+        await ctx.services.b3b.resources.sync(row.id, row.revision);
+        clearSourceSyncFailureState(ctx, row.id);
+      } catch (err) {
+        ctx.log.warn('资源自动同步失败', { id: Number(row.id), error: errText(err) });
+        notifySourceSyncFailure(ctx, row, err);
+      }
+    }
+  };
+  const first = setTimeout(() => void guarded(ctx, '资源自动同步', tick), 10_000);
+  if (first.unref) first.unref();
+  setTimer(
+    ctx,
+    'resource-sync',
+    setInterval(() => void guarded(ctx, '资源自动同步', tick), MINUTE),
+  );
+}
+
+function startVersionRetention(ctx) {
+  if (ctx.stopped.has('version-retention')) return;
+  daily(ctx, 'version-retention', () =>
+    cleanupVersionTable(ctx, 'resource_versions', 'resource_id'),
+  );
+}
+
+function startAggregateVersionRetention(ctx) {
+  if (ctx.stopped.has('aggregate-version-retention')) return;
+  daily(ctx, 'aggregate-version-retention', () =>
+    cleanupVersionTable(ctx, 'aggregate_versions', 'aggregate_id'),
+  );
+}
+
+function startSubscriptionChecks(ctx) {
+  startChecks(ctx, {
+    key: '订阅',
+    label: '订阅自动体检',
+    stopKey: 'subscription-checks',
+    autoKey: 'subscription_check_auto',
+    autoFallback: true,
+    intervalKey: 'subscription_check_interval_hours',
+    intervalFallback: 12,
+    service: ctx.services.b3c?.subscription,
+  });
+}
+
+function startBookSourceChecks(ctx) {
+  if (ctx.stopped.has('book-source-checks')) return;
+  markInterrupted(ctx, 'book_source_check_runs');
+  startChecks(ctx, {
+    key: '书源',
+    label: '书源自动体检',
+    stopKey: 'book-source-checks',
+    autoKey: 'book_source_check_auto',
+    autoFallback: false,
+    intervalKey: 'book_source_check_interval_hours',
+    intervalFallback: 24,
+    service: ctx.services.b3c?.bookSource,
+  });
+}
+
+function startTvboxChecks(ctx) {
+  if (ctx.stopped.has('tvbox-checks')) return;
+  markInterrupted(ctx, 'tvbox_check_runs');
+}
+
+function startHostRetention(ctx) {
+  if (ctx.stopped.has('host-retention')) return;
+  const run = () => {
+    ctx.db
+      .prepare('DELETE FROM host_samples WHERE received_ms < ?')
+      .run(Math.floor(Date.now() - DAY));
+    ctx.db
+      .prepare('DELETE FROM host_install_links WHERE used_ms IS NOT NULL OR expires_ms < ?')
+      .run(Date.now());
+  };
+  guarded(ctx, '主机采样清理', run);
+  setTimer(
+    ctx,
+    'host-retention',
+    setInterval(() => guarded(ctx, '主机采样清理', run), HOUR),
+  );
+}
+
+function startMonitorRetention(ctx) {
+  if (ctx.stopped.has('monitor-retention')) return;
+  const run = () => {
+    ctx.db
+      .prepare('DELETE FROM service_heartbeats WHERE checked_at < ?')
+      .run(iso(Date.now() - 30 * DAY));
+  };
+  guarded(ctx, '服务心跳清理', run);
+  setTimer(
+    ctx,
+    'monitor-retention',
+    setInterval(() => guarded(ctx, '服务心跳清理', run), HOUR),
+  );
+}
+
+function startMcpBackgroundRefresh(ctx) {
+  if (ctx.stopped.has('mcp-patrol')) return;
+  if (String(ctx.env.SUB_DECK_MCP_SCHEDULER || '') === '0') return;
+  let running = false;
+  const run = async () => {
+    if (running) return;
+    running = true;
+    try {
+      const checks = ctx.services.b5b?.admin?.checks;
+      if (!checks) return;
+      for (const row of ctx.db.prepare('SELECT id FROM mcp_servers WHERE enabled = 1').all()) {
+        await checks.checkResource(row.id).catch(() => null);
+      }
+      const members = ctx.db
+        .prepare(
+          `SELECT member.aggregation_id, member.id
+             FROM mcp_aggregation_servers AS member
+             JOIN mcp_aggregations AS aggregation ON aggregation.id = member.aggregation_id
+            WHERE member.enabled = 1 AND aggregation.enabled = 1`,
+        )
+        .all();
+      for (const member of members) {
+        await checks.checkMember(member.aggregation_id, member.id).catch(() => null);
+      }
+    } finally {
+      running = false;
+    }
+  };
+  const first = setTimeout(() => void guarded(ctx, 'MCP 后台巡检', run), 30_000);
+  if (first.unref) first.unref();
+  setTimer(
+    ctx,
+    'mcp-patrol',
+    setInterval(() => void guarded(ctx, 'MCP 后台巡检', run), 5 * MINUTE),
+  );
+}
+
+function expireRows(ctx, table, now) {
+  const rows = ctx.db
+    .prepare(
+      `SELECT id, name, slug, expires_at FROM ${table} WHERE enabled = 1 AND expires_at IS NOT NULL AND expires_at <> ''`,
+    )
+    .all();
+  for (const row of rows) {
+    const at = Date.parse(String(row.expires_at));
+    if (!Number.isFinite(at) || at > now) continue;
+    const changed = ctx.db
+      .prepare(`UPDATE ${table} SET enabled = 0, updated_at = ? WHERE id = ? AND enabled = 1`)
+      .run(iso(now), Number(row.id));
+    if (Number(changed.changes) !== 1) continue;
+    if (table === 'mcp_aggregations') {
+      try {
+        ctx.services.b5b?.gateway?.state?.closeAll?.('endpoint_disabled');
+      } catch {
+        /* 关闭在途流是尽力而为 */
+      }
+    }
+    try {
+      ctx.services.auditWriter?.write?.({
+        action: table === 'aggregates' ? 'aggregate.expire' : 'mcp.aggregation_expire',
+        targetType: table === 'aggregates' ? 'aggregate' : 'mcp_aggregation',
+        targetId: Number(row.id),
+        targetName: row.name || '',
+        username: 'system',
+        detail: {
+          source: 'expiry',
+          slug: row.slug || '',
+          expiresAt: /^[0-9T:.+Z-]{1,40}$/.test(String(row.expires_at || ''))
+            ? String(row.expires_at)
+            : 'invalid',
+        },
+      });
+    } catch {
+      /* 审计失败不影响停用 */
+    }
+  }
+}
+
+function startAggregateExpirySweeper(ctx) {
+  if (ctx.stopped.has('aggregate-expiry')) return;
+  const run = () => {
+    const now = Date.now();
+    expireRows(ctx, 'aggregates', now);
+    expireRows(ctx, 'mcp_aggregations', now);
+  };
+  guarded(ctx, '聚合到期扫描', run);
+  setTimer(
+    ctx,
+    'aggregate-expiry',
+    setInterval(() => guarded(ctx, '聚合到期扫描', run), 15_000),
+  );
+}
+
+function readHolidayRemoteConfig(ctx) {
+  try {
+    return ctx.services.holidaysService?.readHolidayRemoteConfig?.() || { enabled: false };
+  } catch {
+    return { enabled: false };
+  }
+}
+
+function startHolidayRefreshScheduler(ctx) {
+  if (ctx.stopped.has('holiday-refresh')) return;
+  if (String(ctx.env.SUB_DECK_HOLIDAY_SCHEDULER || '') === '0') return;
+  const run = () => ctx.services.holidaysService?.autoRefreshTick?.();
+  const first = setTimeout(() => void guarded(ctx, '节假日刷新', run), 5000);
+  if (first.unref) first.unref();
+  setTimer(
+    ctx,
+    'holiday-refresh',
+    setInterval(() => void guarded(ctx, '节假日刷新', run), MINUTE),
+  );
+}
+
+function startLogRetention(ctx) {
+  if (ctx.stopped.has('log-retention')) return;
+  const run = () => {
+    const days = readPositiveInt(ctx.db, 'log_retention_days', 90);
+    ctx.db
+      .prepare('DELETE FROM access_logs WHERE created_at < ?')
+      .run(iso(Date.now() - days * DAY));
+    ctx.db.prepare('DELETE FROM audit_logs WHERE created_at < ?').run(iso(Date.now() - 365 * DAY));
+  };
+  guarded(ctx, '日志保留清理', run);
+  setTimer(
+    ctx,
+    'log-retention',
+    setInterval(() => guarded(ctx, '日志保留清理', run), 6 * HOUR),
+  );
+}
+
+function stopTask(ctx, name) {
+  ctx.stopped.add(name);
+  clearTimer(ctx, name);
+}
+
+export function createBackgroundTasks({
+  db,
+  services,
+  env = process.env,
+  monitorProbeDeps = null,
+  clock = Date.now,
+}) {
+  const ctx = {
+    db,
+    services,
+    env,
+    monitorProbeDeps,
+    clock: typeof clock === 'function' ? clock : Date.now,
+    dispatch: createDispatchSeam(services?.notificationDelivery),
+    log: moduleLogger(LOG),
+    timers: new Map(),
+    stopped: new Set(),
+  };
+  return {
+    startResourceSync: () => startResourceSync(ctx),
+    stopResourceSync: () => stopTask(ctx, 'resource-sync'),
+    startVersionRetention: () => startVersionRetention(ctx),
+    stopVersionRetention: () => stopTask(ctx, 'version-retention'),
+    startAggregateVersionRetention: () => startAggregateVersionRetention(ctx),
+    stopAggregateVersionRetention: () => stopTask(ctx, 'aggregate-version-retention'),
+    startSubscriptionChecks: () => startSubscriptionChecks(ctx),
+    stopSubscriptionChecks: () => stopTask(ctx, 'subscription-checks'),
+    startBookSourceChecks: () => startBookSourceChecks(ctx),
+    stopBookSourceChecks: () => stopTask(ctx, 'book-source-checks'),
+    startTvboxChecks: () => startTvboxChecks(ctx),
+    stopTvboxChecks: () => stopTask(ctx, 'tvbox-checks'),
+    startHostRetention: () => startHostRetention(ctx),
+    stopHostRetention: () => stopTask(ctx, 'host-retention'),
+    startMonitorScheduler: () => startMonitorSchedulerImpl(ctx),
+    stopMonitorScheduler: () => stopTask(ctx, 'monitor-scheduler'),
+    startMonitorRetention: () => startMonitorRetention(ctx),
+    stopMonitorRetention: () => stopTask(ctx, 'monitor-retention'),
+    startMcpBackgroundRefresh: () => startMcpBackgroundRefresh(ctx),
+    stopMcpBackgroundRefresh: () => stopTask(ctx, 'mcp-patrol'),
+    startAggregateExpirySweeper: () => startAggregateExpirySweeper(ctx),
+    stopAggregateExpirySweeper: () => stopTask(ctx, 'aggregate-expiry'),
+    readHolidayRemoteConfig: () => readHolidayRemoteConfig(ctx),
+    startHolidayRefreshScheduler: () => startHolidayRefreshScheduler(ctx),
+    stopHolidayRefreshScheduler: () => stopTask(ctx, 'holiday-refresh'),
+    startLogRetention: () => startLogRetention(ctx),
+    stopLogRetention: () => stopTask(ctx, 'log-retention'),
+    stopAll: () => {
+      for (const name of [...ctx.timers.keys()]) clearTimer(ctx, name);
+    },
+  };
+}

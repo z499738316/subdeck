@@ -3,7 +3,7 @@ import { McpExportDialog } from '@/components/mcp/export-dialog';
 import { McpTokenDialog } from '@/components/mcp/token-dialog';
 import { McpToolsDialog } from '@/components/mcp/tools-dialog';
 import type { McpEndpointRef } from '@/components/mcp/types';
-import type { McpAggregation } from '@/lib/api-types';
+import type { McpAggregation } from '@/components/mcp/types';
 import { formatNumber } from '@/lib/format';
 import type { AggregationMember } from './aggregation-model';
 

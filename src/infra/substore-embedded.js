@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DATA_DIR } from './paths.js';
+
 import { moduleLogger, redactUrls } from './logger.js';
 import { sleep } from '../shared/async.js';
 
@@ -15,6 +15,8 @@ import { sleep } from '../shared/async.js';
 /* ------------------------------------------------------------------ */
 
 const APP_ROOT = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
+// 默认数据目录同 infra/paths，但不 import paths（避免 import 副作用）。
+const DEFAULT_DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(APP_ROOT, 'data'));
 const DEFAULT_BUNDLE_PATH = path.join(APP_ROOT, 'substore', 'sub-store.bundle.cjs');
 const READY_TIMEOUT = 30 * 1000;
 const READY_POLL_INTERVAL = 200;
@@ -31,7 +33,9 @@ let lastExit = null;
 let readyOnce = false;
 
 function enabled() {
-  const flag = String(process.env.SUBSTORE_EMBEDDED ?? '').trim().toLowerCase();
+  const flag = String(process.env.SUBSTORE_EMBEDDED ?? '')
+    .trim()
+    .toLowerCase();
   return !['false', '0', 'off', 'no'].includes(flag);
 }
 
@@ -40,7 +44,7 @@ function bundlePath() {
 }
 
 function dataPath() {
-  return path.resolve(process.env.SUBSTORE_DATA_DIR || path.join(DATA_DIR, 'substore'));
+  return path.resolve(process.env.SUBSTORE_DATA_DIR || path.join(DEFAULT_DATA_DIR, 'substore'));
 }
 
 function embedPort() {
@@ -109,18 +113,57 @@ async function waitForReady(url, deadline) {
   return false;
 }
 
+// 子进程只继承运行所需的白名单环境：第三方 bundle 不需要也不得拿到
+// 管理员口令、可信代理密钥、Deck 数据目录/连接配置等敏感变量。
+const ENV_ALLOWLIST = new Set([
+  'PATH',
+  'HOME',
+  'TMPDIR',
+  'TEMP',
+  'TMP',
+  'TZ',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'NODE_ENV',
+]);
+const ENV_DENYLIST_PREFIXES = ['SUBDECK_', 'SUB_DECK_', 'FEISHU_', 'AWS_', 'GCP_', 'AZURE_'];
+const ENV_DENYLIST_KEYS = new Set([
+  'ADMIN_PASSWORD',
+  'ADMIN_USERNAME',
+  'PROXY_SECRET',
+  'TRUST_PROXY',
+  'TRUSTED_PROXY_SOCKET',
+  'COOKIE_DOMAIN',
+  'SECRET_KEY_PATH',
+  'DATA_DIR',
+  'SUBSTORE_API_URL',
+  'SUBSTORE_EMBEDDED',
+  'NODE_OPTIONS',
+]);
+
+/** 内嵌 Sub-Store 子进程环境：白名单 + SUB_STORE_* + 显式覆盖，绝不继承敏感变量。 */
+export function buildEmbeddedSubStoreEnv(baseEnv = process.env, overrides = {}) {
+  const env = {};
+  for (const [key, value] of Object.entries(baseEnv || {})) {
+    if (value === undefined) continue;
+    if (ENV_ALLOWLIST.has(key) || key.startsWith('SUB_STORE_')) env[key] = value;
+  }
+  for (const key of Object.keys(env)) {
+    if (ENV_DENYLIST_KEYS.has(key)) delete env[key];
+    if (ENV_DENYLIST_PREFIXES.some((prefix) => key.startsWith(prefix))) delete env[key];
+  }
+  return { ...env, ...overrides };
+}
+
 function spawnEngine(url) {
-  const env = {
-    ...process.env,
+  const env = buildEmbeddedSubStoreEnv(process.env, {
     NODE_ENV: 'production',
     SUB_STORE_DOCKER: 'true',
     SUB_STORE_BACKEND_API_HOST: embedHost(),
     SUB_STORE_BACKEND_API_PORT: String(embedPort()),
     SUB_STORE_DATA_BASE_PATH: dataPath(),
-  };
-  // 避免把 Deck 自身的连接配置传给引擎。
-  delete env.SUBSTORE_API_URL;
-  delete env.SUBSTORE_EMBEDDED;
+  });
 
   fs.mkdirSync(dataPath(), { recursive: true });
 
