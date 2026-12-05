@@ -121,7 +121,7 @@ describe('AI 与 Sub-Store 关联说明', () => {
             displayName: '订阅甲',
             remark: '',
             source: 'remote',
-            host: 'sub.local',
+            host: 'sub.example.com',
             tag: [],
             noCache: false,
             noFlow: false,

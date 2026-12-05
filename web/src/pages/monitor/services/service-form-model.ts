@@ -78,20 +78,20 @@ export function targetFieldCopy(type: MonitorType): {
   if (type === 'tcp') {
     return {
       label: '目标 host:port',
-      placeholder: 'db.lan:3306',
+      placeholder: 'db.example.com:3306',
       hint: 'IPv6 使用 [addr]:port；不接受路径或查询。',
     };
   }
   if (type === 'ping') {
     return {
       label: '目标主机',
-      placeholder: 'nas.lan 或 192.168.1.1',
+      placeholder: 'nas.example.com 或 192.0.2.10',
       hint: '域名或 IP 地址；不接受端口、路径或查询。',
     };
   }
   return {
     label: '目标 URL',
-    placeholder: 'https://nas.lan:5001/health',
+    placeholder: 'https://nas.example.com:5001/health',
     hint: '仅 http:// 或 https://，不含账号密码。',
   };
 }

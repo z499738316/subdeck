@@ -30,7 +30,7 @@ func testMetrics() Metrics {
 		OS:              "Debian",
 		OSVersion:       "13",
 		Arch:            "x86_64",
-		IP:              "192.168.1.10",
+		IP:              "192.0.2.10",
 		CPUCores:        4,
 		Virt:            "kvm",
 		LatencyMs:       &latency,

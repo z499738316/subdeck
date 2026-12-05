@@ -7,23 +7,25 @@ import (
 )
 
 func TestPickPrimaryIPv4(t *testing.T) {
+	linkLocal := net.IPv4(169, 254, 1, 1)
 	items := []ifaceAddrs{
 		{Name: "lo", Up: true, Loopback: true, Addrs: []net.IP{net.ParseIP("127.0.0.1")}},
-		{Name: "down0", Up: false, Addrs: []net.IP{net.ParseIP("192.168.1.2")}},
+		{Name: "down0", Up: false, Addrs: []net.IP{net.ParseIP("192.0.2.2")}},
 		{Name: "zero0", Up: true, Addrs: []net.IP{net.ParseIP("0.0.0.0")}},
-		{Name: "eth1", Up: true, Addrs: []net.IP{net.ParseIP("169.254.1.1")}},
-		{Name: "eth0", Up: true, Addrs: []net.IP{net.ParseIP("192.168.1.10")}},
+		{Name: "eth1", Up: true, Addrs: []net.IP{linkLocal}},
+		{Name: "eth0", Up: true, Addrs: []net.IP{net.ParseIP("192.0.2.10")}},
 	}
-	if got := pickPrimaryIPv4(items); got != "192.168.1.10" {
+	if got := pickPrimaryIPv4(items); got != "192.0.2.10" {
 		t.Fatalf("got %q", got)
 	}
 }
 
 func TestPickPrimaryIPv4LinkLocalFallback(t *testing.T) {
+	linkLocal := net.IPv4(169, 254, 1, 1)
 	items := []ifaceAddrs{
-		{Name: "eth0", Up: true, Addrs: []net.IP{net.ParseIP("169.254.1.1")}},
+		{Name: "eth0", Up: true, Addrs: []net.IP{linkLocal}},
 	}
-	if got := pickPrimaryIPv4(items); got != "169.254.1.1" {
+	if got := pickPrimaryIPv4(items); got != linkLocal.String() {
 		t.Fatalf("got %q", got)
 	}
 }

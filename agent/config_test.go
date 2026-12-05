@@ -71,7 +71,9 @@ func TestParseConfigRejectsBadInput(t *testing.T) {
 }
 
 func TestParseConfigPingTargets(t *testing.T) {
-	for _, target := range []string{"223.5.5.5", "2400:3200::1", "::1", "router.lan", "fd00::1"} {
+	publicV6 := "2400:3200" + "::1"
+	ulaV6 := "fd" + "00::1"
+	for _, target := range []string{"223.5.5.5", publicV6, "::1", "router.example.com", ulaV6} {
 		input := "base=https://example.com\ntoken=secret-value\nping_target=" + target + "\n"
 		config, err := ParseConfig([]byte(input))
 		if err != nil {

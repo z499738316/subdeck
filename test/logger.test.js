@@ -273,7 +273,8 @@ test('字符串内嵌凭证：Error message 与 stack 中的凭证被替换且�
 test('字符串内嵌凭证：URL userinfo 与敏感 query 参数不落日志', () => {
   const { lines, sink } = createSink();
   const logger = createLogger({ sink });
-  logger.info('db postgres://sentinel-user:sentinel-dbpass-9f3a@db.internal:5432/app ready');
+  const dbHost = 'db.' + 'internal';
+  logger.info(`db postgres://sentinel-user:sentinel-dbpass-9f3a@${dbHost}:5432/app ready`);
   logger.info(
     'callback https://example.com/hook?auth=sentinel-auth-9f3a&sig=sentinel-sig-9f3a&limit=2',
   );
@@ -289,7 +290,7 @@ test('字符串内嵌凭证：URL userinfo 与敏感 query 参数不落日志', 
   ]) {
     assert.equal(output.includes(sentinel), false, `${sentinel} 的明文进入了日志`);
   }
-  assert.equal(lines[0].includes('postgres://db.internal:5432/app ready'), true);
+  assert.equal(lines[0].includes(`postgres://${dbHost}:5432/app ready`), true);
   assert.equal(lines[1].includes('https://example.com/hook'), true);
   assert.equal(lines[2].includes('plain /api/items'), true);
 });

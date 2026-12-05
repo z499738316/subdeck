@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "description": "公开项目档案：只放可随公开仓库发布的结构信息（风险路径正则与健康检查路径）；生产主机/目录/镜像等内部事实只在内部工具目录维护。",
+  "riskPaths": [
+    "^server\\.js$",
+    "^src/entry/",
+    "^src/composition/",
+    "^src/http/fastify/",
+    "^src/platform/",
+    "^src/modules/b6a/",
+    "^src/modules/auth/",
+    "^src/modules/b5a/gateway/",
+    "^src/modules/b5b/mcp/gateway/",
+    "^src/infra/",
+    "^src/modules/tvbox/core/",
+    "(^|/)(nginx|deploy|billing|payment)"
+  ],
+  "healthcheck": "/health"
+}

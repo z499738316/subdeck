@@ -11,10 +11,11 @@ supersedes: []
 本文件由 README 的版本历史迁出，按版本倒序追加；已发布版本不再改写。当前版本以 `package.json` 为准。
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
+> 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
 
 ### 3.0.0-alpha.1（2026-12-04）
 
-3.0-B0 工程基线与 Fastify 骨架（未切换生产入口）：运行时依赖白名单 `fastify` + `@fastify/cookie`（移除 `@fastify/static`）；Docker 运行镜像加入生产 `node_modules`；自写静态层、`/deck` 前缀双挂载、`onRequest` 鉴权、契约生成与 `schema_migrations` 迁移框架 PoC；采集器版本与应用版本解耦（采集器固定严格三段 `3.0.0`）。
+3.0 工程基线与 Fastify 骨架（未切换生产入口）：运行时依赖白名单 `fastify` + `@fastify/cookie`（移除 `@fastify/static`）；Docker 运行镜像加入生产 `node_modules`；自写静态层、`/deck` 前缀双挂载、`onRequest` 鉴权、契约生成与 `schema_migrations` 迁移框架 PoC；采集器版本与应用版本解耦（采集器固定严格三段 `3.0.0`）。
 
 ### 2.10.2（2026-12-04）
 
@@ -129,7 +130,7 @@ VictoriaMetrics T2：主机与服务长期指标写入、管理员查询 API 与
 - **接入信息精简**：核心区只保留升级提示（有新版时）、短命令（root `| sh` 与 sudo `| sudo sh` 两版 + 兼容说明 + root/sudo 选择说明）、下载安装脚本、下载离线包、token 只读+轮换；长说明压缩或移入「高级」，保留 token/脚本/离线包含凭据、用后删除与短命令 30 分钟一次性安全短句。
 - **token 只读与轮换**：token 由只读输入框改为只读文本块（非输入框，可聚焦全选），行内新增显眼「轮换」按钮，复用现有轮换确认流程；成功后保持接入信息打开、刷新主机数据、清除旧 token 与已展示短命令；更多菜单「轮换 token」保留并复用同一流程。
 - **安装脚本 noexec 兼容**：采集器二进制通过 SHA-256 后若临时目录不可执行，先探测 noexec；自动在安装目录或 `/var/tmp`、`/dev/shm` 创建 root 私有可执行目录完成版本校验与安装，退出时清理；无法自动切换时输出「临时目录不可执行（noexec）」与 `TMPDIR=/可写卷` 重试指引（root 与 sudo 两种写法）并非零退出。正常临时目录行为不变，显式 `TMPDIR` 优先；SHA-256 校验、HTTPS-only、失败非零与无半安装不变。
-- **无 sudo 安装**：OpenWrt/iStoreOS root 直接使用卡片兼容命令或接入信息 root 版 `| sh`；有 sudo 的普通用户用 sudo 版 `| sudo sh`；非 root 且无 sudo 明确提示需要 root 或 sudo 权限并非零退出，不写采集器/配置/调度。
+- **无 sudo 安装**：OpenWrt 系系统 root 直接使用卡片兼容命令或接入信息 root 版 `| sh`；有 sudo 的普通用户用 sudo 版 `| sudo sh`；非 root 且无 sudo 明确提示需要 root 或 sudo 权限并非零退出，不写采集器/配置/调度。
 - **安全**：短链接与 token 只在内存和剪贴板；不进入页面 URL、localStorage/sessionStorage、应用/访问日志、审计、错误响应；不渲染 `<a>`；手动面板关闭即清；审计字段不变（动作/主机/版本/TTL）；短链接仍为 30 分钟一次性 bearer 凭据。
 - **不兼容变更（旧 → 新）**：
   1. 卡片最左复制图标默认行为：复制完整 root 安装命令 → 生成并复制一次性兼容短命令；完整命令改由接入信息「高级」或「更多 → 复制完整命令」显式复制。
@@ -428,7 +429,7 @@ AI 聚合路由语义纠正：**主备（primary_backup）忽略客户端模型�
 内部质量与安全版本：SSRF-1 两处重定向 SSRF 缺口修复（AI 助手与 searxng 网页搜索）与 S6-补漏 1-4（project-profile、role-cards、结构 lint 规则、Hooks 依赖告警清零）、S6-补漏 5（28 条 complexity/max-params 债务清零的等价重构）合班，无新功能。公开链接、路由、API 字段、鉴权/会话、MCP 工具暴露、订阅输出、数据 schema、配置项默认值与运行时依赖都没有变化，也没有数据迁移，客户端不需要改动；使用 AI 助手或网页搜索并依赖上游 3xx 跳转的配置需按下方「不兼容变更」调整。
 
 - **安全：SSRF-1（两处重定向缺口）**：AI 助手 `postChatCompletion` 改为 `redirect: 'manual'`，任何 3xx（300–399）一律不跟随、不读取响应体，直接返回 502「AI 接口返回重定向（HTTP <状态码>），已拒绝跟随」（文案只含状态码），初始 endpoint、超时与连接失败映射不变；searxng 网页搜索改为手动逐跳，每跳 `redirect: 'manual'` 并在发请求前 `assertSafeUrl`，只跟随 301/302/303/307/308，最多 3 次跟随（初始 + 3），跨源按共享规则剥离敏感头且不恢复，跳转被拒固定文案「重定向目标属于内网或非法地址，已阻止」且不回显目标 host/IP；新增 12 个特征用例覆盖 3xx 状态矩阵、第二目标 0 请求、跳数上限、缺/非法 Location、跨源头剥离与 3xx body 不解析；不提供兼容开关。
-- **内部：S6-补漏 1-4（流程资产与结构 lint）**：新增 `.claude/project-profile.json` 与 `.claude/agents/context/role-cards.md`；eslint 对 `src/**/*.js` 与 `web/src/**/*.{ts,tsx}` 启用 `complexity`（warn 30）与 `max-params`（warn 6），仅提示不阻断；清零 9 条 `react-hooks/exhaustive-deps`（5 个前端文件，行为等价）；docs 同步；无新增运行时依赖。
+- **内部：S6-补漏 1-4（流程资产与结构 lint）**：新增内部流水线配置与角色速查；eslint 对 `src/**/*.js` 与 `web/src/**/*.{ts,tsx}` 启用 `complexity`（warn 30）与 `max-params`（warn 6），仅提示不阻断；清零 9 条 `react-hooks/exhaustive-deps`（5 个前端文件，行为等价）；docs 同步；无新增运行时依赖。
 - **内部：S6-补漏 5（结构 lint 债务清零）**：28 条 `complexity`（15）/`max-params`（13）告警逐函数等价拆分与参数对象化清零，覆盖 IP 分类/trust proxy、书源与节假日重定向、MCP 参数校验与 401、DB INSERT 绑定等高敏域；28/28 函数差异 0，3 个调用方仅调用表达式适配；无行为变化、无 schema/迁移。
 - **内部：合并回归**：最终 HEAD 以 `GATE_BASE_REF=v2.5.13` 跑全量门禁，后端 `node:test`、前端 Vitest、Playwright e2e（含 axe 六页与像素锚点 8 张）全部通过；用例数与 skip 以测试报告实测登记，不在此写死；版本号文本变化使设置页 4 张像素基线按 `docs/coding-standards.md` §24.3 更新流程重生成，差异仅限 `v2.5.13 → v2.5.14` 文本区域（1280 三处、390 一处），登录页 4 张基线未动。
 - **不兼容变更（旧 → 新）**：公开契约无变化（公开链接、路由、API 字段、鉴权/会话、MCP 工具暴露、订阅输出、数据 schema、配置项默认值、运行时依赖均不变，无数据迁移，无兼容开关），唯一版本可见变化为 `2.5.13 → 2.5.14`；以下工具行为与开发流程变化需知悉：AI 助手上游 3xx 由「运行时自动跟随」→「一律 502、不跟随」，依赖 302/307 跳转的 baseURL/代理需改为最终地址（直连、非 3xx 错误映射与超时不变）；searxng 搜索跳转由「初始校验后自动跟随」→「手动逐跳、最多 3 次跟随、逐跳 SSRF 校验」，超过 3 跳会失败（旧可能成功），内网/非法目标明确拒绝；eslint 告警构成变化（新增 `complexity`/`max-params` 提示，属开发流程，不阻断）；两处内部函数签名尾参对象化（MCP `sendRpcError`、书源体检 `finalizeSourceTimeoutWithDeps`，均为内部模块且调用方已同步），公开 API 与运行时行为不变。
@@ -451,11 +452,11 @@ AI 聚合路由语义纠正：**主备（primary_backup）忽略客户端模型�
 
 内部质量版本：S5 测试与门禁总包（S5-1～S5-4）与设计/动效 skills 文档合班，改动全部落在测试工具链、门禁判定与文档。界面、API 结构、公开链接、路由、鉴权、会话、MCP 工具暴露、订阅输出、数据库 schema、数据、配置项和运行时依赖都没有变化，也没有数据迁移，客户端不需要改动。
 
-- **内部：产物衔接检查 strict（S5-1）**：`scripts/check-pipeline-artifacts.mjs` 的 `--strict` 接入 dev/test 门禁，关键缺项 FAIL 阻断、WARN 不阻断（口径见 `docs/coding-standards.md` §24.2）；只影响流水线判定，不影响运行时行为。
+- **内部：产物衔接检查 strict（S5-1）**：内部产物衔接检查的 `--strict` 接入 dev/test 门禁，关键缺项 FAIL 阻断、WARN 不阻断（口径见 `docs/coding-standards.md` §24.2）；只影响流水线判定，不影响运行时行为。
 - **内部：e2e 按功能域重组（S5-2）**：原有 17 个 Playwright spec 按功能域归入 `e2e/` 各子目录、helper 归位 `e2e/helpers/`；重组前后按用例全名 sha256 对照零丢失（用例总数以测试报告实测为准），断言与用法不变。
 - **内部：前端 a11y 机器化（S5-3）**：新增 devDependencies `eslint-plugin-jsx-a11y@6.10.2`、`@axe-core/playwright@4.14.0`（精确版本、dev-only）；`web/src/**/*.tsx` 按推荐集 34 条规则逐条 `warn`——不 `off`、不取子集、不按文件豁免、不加 `eslint-disable`，存量违规只登记在 `docs/tech-debt.md` §8；新增 `e2e/a11y/axe-smoke.spec.ts` 六页冒烟，critical/serious 走入库精确基线（7 条，只减不增），moderate/minor 只出清单。运行镜像不含前端依赖，后端运行时依赖仍为 0；jsx-a11y 与 ESLint 10 的 peer 兼容属有条件接受（靠既有 `.npmrc` 的 `legacy-peer-deps`，不升级 ESLint、不改 `.npmrc`）。
 - **内部：像素锚点基线（S5-4）**：登录页与设置页 × 1280×800 / 390×844 × 浅/深色共 8 张入库基线（`e2e/visual/snapshots/`），一测一张、`maxDiffPixelRatio 0.01` 为唯一阈值且不可放宽。本次版本号文本变化使设置页 4 张基线按 §24.3 更新流程重生成：前后图人工审查差异仅落在页脚/顶栏/侧栏的 `v2.5.11 → v2.5.12` 文本区域（1280 三处、390 一处），阈值、mask、断言与登录页 4 张基线均未改动。
-- **内部：设计/动效 skills 合班（S7）**：引入 apple-design、improve-animations、review-animations、find-animation-opportunities、animation-vocabulary、learn-taste 六个 skill（仅 `.claude/skills/**` 文档）；apple-design 拆分满足 200 行上限并修复 `docs:check` D008。
+- **内部：设计/动效 skills 合班（S7）**：引入 apple-design、improve-animations、review-animations、find-animation-opportunities、animation-vocabulary、learn-taste 六个 skill（仅内部技能文档）；apple-design 拆分满足 200 行上限并修复 `docs:check` D008。
 - **内部：合并回归**：合并 HEAD 以 `GATE_BASE_REF=v2.5.11` 跑全量门禁，后端 `node:test`、前端 Vitest、Playwright e2e（含 axe 六页与像素锚点 8 张）全部通过；用例数与 skip 以测试报告实测登记，不在此写死。
 - **不兼容变更（旧 → 新）**：无。
 - **版本**：`package.json`、`package-lock.json`、`src/mcp-server.js` 兜底、README 统一为 2.5.12；`/health` 返回 `{"status":"ok","version":"2.5.12"}`，MCP `serverInfo.version` 同步。
@@ -516,7 +517,7 @@ AI 聚合路由语义纠正：**主备（primary_backup）忽略客户端模型�
 注：S4-23 的三个非根文件（`src/infra/holiday-calendar.js` 107 行 → `src/modules/holidays/calendar.js`、`src/infra/holiday-describe.js` 295 行 → `src/modules/holidays/describe.js`、`src/infra/holidays.js` 85 行 → `src/modules/holidays/service.js`，行数不变）非 legacy 根模块，不入上表，整迁事实见 S4-23 条目；`src/aggregate-versions.js`（446 行）按用户裁决延期未迁移，不入上表（见 S4-25 条目）。
 
 - **内部：门禁与架构修正**：变更集 rename 归属改按存量判定（`--find-renames=90%` 显式阈值 + R 分数 ≥90 二次校验，纯搬移 diff 不再误判为新文件严判）；infra→legacy 分层白名单 14→9→7（S4-23 删五条 holiday 边、S4-26 删两条 substore-embedded 边，只减不增）；size/format 豁免台账随各批拆分与整迁清理或按新路径 re-key。
-- **内部：助理会话卫生规则**：`.claude/agents/context/assistant.md` 补充会话卫生规则（docs 类提交，不涉及代码）。
+- **内部：助理会话卫生规则**：内部助理上下文补充会话卫生规则（docs 类提交，不涉及代码）。
 - **内部：测试**：十三批拆分前均已补特征测试先行，搬移前后同一份测试都通过；各批字面量/导出契约双向求差为空；合并 HEAD 以 `GATE_BASE_REF=v2.5.10` 全量门禁复跑通过。
 - **不兼容变更（旧 → 新）**：无。
 - **版本**：`package.json`、`package-lock.json`、`src/mcp-server.js` 兜底、README 统一为 2.5.11；`/health` 返回 `{"status":"ok","version":"2.5.11"}`，MCP `serverInfo.version` 同步。
@@ -792,7 +793,7 @@ UI 修复补丁：修复 danger 实底按钮文字对比度（WCAG AA）、表�
 
 ### 2.0.0（2026-11-11）
 
-本版本是一次 **major 发布**：前端切换为 `web/` 的 React 19 + Vite 全量重写（P8-R1），并在同一发布窗口执行 P8-R3 既有 slug 全量重随机迁移。**版本号 2.0.0 与生产回滚点 `docker.gow.cc/subdeck:1.34.1` 分开，不复用/覆盖旧 tag。** 数据库 schema、AI Key 存储与加密、AI 工具注册表、MCP 工具清单、运行时 npm 依赖均未改变；AI 模型配置、AI 助手 Key、额外密钥池、`ai_base_url`/`ai_model` 与 `data/secret.key` 随同一份 `data/subdeck.db` 原样保留，不轮换、不重置、不从测试环境复制。
+本版本是一次 **major 发布**：前端切换为 `web/` 的 React 19 + Vite 全量重写（P8-R1），并在同一发布窗口执行 P8-R3 既有 slug 全量重随机迁移。**版本号 2.0.0 与生产回滚点 `docker.example.com/subdeck:1.34.1` 分开，不复用/覆盖旧 tag。** 数据库 schema、AI Key 存储与加密、AI 工具注册表、MCP 工具清单、运行时 npm 依赖均未改变；AI 模型配置、AI 助手 Key、额外密钥池、`ai_base_url`/`ai_model` 与 `data/secret.key` 随同一份 `data/subdeck.db` 原样保留，不轮换、不重置、不从测试环境复制。
 
 - **前端与运行镜像**：`/deck` 改为 Vite 构建产物（`/deck/assets/*`），旧 `/deck/js/*`、`/deck/css/app.css`、`app.js`、`stats.js` 一律 404；主题键 `configdeck:theme` → `subdeck:theme`；编辑器草稿与 AI 历史不再持久化。运行镜像仍为多阶段构建、零运行时 npm 依赖，只新增迁移 CLI 文件（见下）。
 - **前端技术栈（发布时点）**：Vite 8.3.7、React 19.3.1、TypeScript 7.0.2、Tailwind CSS 4.3.5、shadcn/ui / Radix、React Router 7.18.5、TanStack Query 5.107.1、React Hook Form 7.91.0、Zod 4.6.7、TanStack Table 9.3.1、Zustand 5.1.0、Recharts 3.10.1、CodeMirror 6；均为 `devDependencies`。
@@ -806,7 +807,7 @@ UI 修复补丁：修复 danger 实底按钮文字对比度（WCAG AA）、表�
 - **运行镜像内迁移 CLI**：`Dockerfile` 运行阶段新增 `scripts/migrate-slug-rerandom.js` 及其 import 闭包（`scripts/lib/` 中 18 个文件），镜像内可直接执行 `node scripts/migrate-slug-rerandom.js --help`（`WORKDIR /app`、`DATA_DIR=/data`）。不复制依赖 devDependencies 的门禁/格式化脚本。
 - **生产迁移顺序**（部署角色执行，禁止并发 `--report`/`--apply`）：只读预检并记录 AI 基线 → 构建/推送 2.0.0 镜像 → 用户确认窗口 → 停服并完整备份 `data/`（含 `subdeck.db`、`secret.key`）与 `substore-data/` → `PRAGMA wal_checkpoint(TRUNCATE)` → 新镜像内 `--report` 生成 0600 旧→新清单与 `plan_sha256` → 再次 checkpoint 并确认无 `-wal`/`-shm`、无 0 字节占位/`data/.slug-rerandom-*.tmp-*` 残留 → **用户逐条审阅清单并确认 `plan_sha256`** → `--apply --plan <report.json> --plan-sha256 <sha> --db-kind prod --require-quiet --confirm-production`（另需 `SUBDECK_MIGRATION_CONFIRM_PRODUCTION=1`）→ 启动 2.0.0 → 冒烟与发布后回归。apply 前先用 `--report`/`--dry-run` 核对 `database.kind=prod`（`kind=` 在 apply 完成后才输出），不得把生产库标成 `--db-kind copy` 绕过门禁。
 - **AI 配置与密钥**：迁移前后与发布前后比对 `resources.ai_key`、`ai_upstream_keys.key_cipher`、`settings.ai_api_key` 的非空计数/密文哈希/解密成功数，以及 `ai_base_url`/`ai_model` 哈希和 `secret.key` 的 32 字节 SHA256；发布后确认 AI 助手 Key 掩码一致且至少一个生产模型真实上游测试通过。任一项不一致立即停止并按回滚流程处理。
-- **回滚**：镜像回滚把 compose `image:` 改回 `docker.gow.cc/subdeck:1.34.1` 并 `docker compose up -d --wait`；数据回滚必须整库恢复备份的 `data/`（`subdeck.db` + `secret.key` 必须成对）与 `substore-data/`，会丢失备份后写入，需用户单独确认。若迁移已提交，旧版本仍能读取新 slug；若已整库恢复（marker 消失），必须重新 `--report`、重新审阅后才能再次 `--apply`。
+- **回滚**：镜像回滚把 compose `image:` 改回 `docker.example.com/subdeck:1.34.1` 并 `docker compose up -d --wait`；数据回滚必须整库恢复备份的 `data/`（`subdeck.db` + `secret.key` 必须成对）与 `substore-data/`，会丢失备份后写入，需用户单独确认。若迁移已提交，旧版本仍能读取新 slug；若已整库恢复（marker 消失），必须重新 `--report`、重新审阅后才能再次 `--apply`。
 - **版本**：`package.json`、`package-lock.json`、`src/mcp-server.js` 兜底、README 与文档统一为 2.0.0；`/health` 返回 `{"status":"ok","version":"2.0.0"}`，MCP `serverInfo.version` 同步。R3 迁移算法与冻结计划/`plan_sha256` 门禁沿用 P8-R3 最终实现，本版本未改动。
 
 ### 1.34.1（2026-11-09）
@@ -946,12 +947,12 @@ UI 修复补丁：修复 danger 实底按钮文字对比度（WCAG AA）、表�
 - **V 版本与文档**：`package.json`、`server.js`、`旧前端脚本 app.js`（两处）与 README 统一为 1.30.0，`/health` 返回 `{"status":"ok","version":"1.30.0"}`；本小节逐项说明能力、默认值、风险与回滚。
 - **界面与入口变化**：侧栏由 5 项变为 6 项，新增「接入与状态」（`#/services`，含家庭服务 / MCP / 客户端接入三个 tab）；资源主筛选由 7 个变为 8 个（新增「订阅清单」），聚合类型由 5 种变为 6 种（新增「整包配置」，独立编辑器 `#/profile/<id>`）；设置页新增节假日数据与 AI 预算执行面板，统计页 AI tab 新增预算用量卡片与节假日数据行；TVBox 筛选页新增体检面板，书源体检详情新增 CSV 导出；通知渠道新增三种类型；规则编辑器新增「更多格式」入口。既有页面、快捷键与 390px 布局不变。
 - **数据和升级**：新增表 `holiday_cache`、`holiday_fetch_state`、`tvbox_check_runs`、`tvbox_checks`、`tvbox_live_channels`、`ai_upstream_keys`、`ai_usage_counters`、`aggregate_versions`、`family_services`、`family_service_checks`、`mcp_servers`，均为 `CREATE TABLE IF NOT EXISTS`；`resources` 通过幂等 `ALTER TABLE` 新增 `ai_budget`、`ai_key_strategy`、`tvbox_epg_template`、`tvbox_logo_template`，资源类型新增 `opml`（无列变更）。空库初始化与 1.29.1 旧库升级都会自动创建，重复启动无副作用；旧行按默认值补齐（预算未配置、模板为空、key 策略 rotate），既有资源、聚合、通知渠道、体检记录与访问密钥不需要重新填写。升级前请备份 `data/`（含 `secret.key`）与 `substore-data/`：家庭服务 URL、MCP 配置与 AI 上游 key 都依赖 `secret.key`。
-- **回滚到 1.29.1**：重新部署 `docker.gow.cc/subdeck:1.29.1` 即可，新表 / 新列保留但旧代码不读取，不删除任何数据。回滚后失效项：`/profile/*`、`/opml/*`、`/status/*`、`/rules/proxy/*.sing-box.json`、`/rules/proxy/*.adguard.txt` 返回 404；D8 预算 / 限额不执行（已配置预算与计数保留）；节假日回退为内置 2026–2027 + 手动覆盖；D4 体检结果与 EPG / 台标模板不读取，TVBox 公开输出恢复旧行为；D5 新渠道显示为「旧类型（已下线）」，可删除，历史发送记录保留；profile / OPML / MCP / family 数据保留但不读取。既有公开链接、旧聚合、旧通知渠道与旧 AI 请求继续可用。
+- **回滚到 1.29.1**：重新部署 `docker.example.com/subdeck:1.29.1` 即可，新表 / 新列保留但旧代码不读取，不删除任何数据。回滚后失效项：`/profile/*`、`/opml/*`、`/status/*`、`/rules/proxy/*.sing-box.json`、`/rules/proxy/*.adguard.txt` 返回 404；D8 预算 / 限额不执行（已配置预算与计数保留）；节假日回退为内置 2026–2027 + 手动覆盖；D4 体检结果与 EPG / 台标模板不读取，TVBox 公开输出恢复旧行为；D5 新渠道显示为「旧类型（已下线）」，可删除，历史发送记录保留；profile / OPML / MCP / family 数据保留但不读取。既有公开链接、旧聚合、旧通知渠道与旧 AI 请求继续可用。
 - **已知限制（汇总）**：所有探测（D4 / D11 / D9 / 书源 / 订阅体检）都只代表检查时点，不代表客户端实际可用；外部站点限流、CDN 变化与 DNS rebinding 窗口仍可能导致误判；D3 导出与 D4 结果都只含网络层信息，需人工确认；D8 费用是估算且并发允许少量超出；D1 版本 diff 不比较生成后的 YAML；D7 UA 识别为启发式；D9 明文导出依赖剪贴板；D10 不抓取 feed；L3 真机结论由测试角色补充；统计页 Token 总量是规模统计，不代表费用，不同 token 类型单价不同，费用以总预估费用为准；本轮未更新 `docs/screenshots/` 中的界面截图。
 
 - **旧 hash 地址彻底废弃**：`#/subscriptions/checks`、`#/substore`、`#/collections`、`#/booksources/checks` 不再兼容、不再提示、不再重定向。直接打开、刷新、站内切换或浏览器后退回到这些地址时，按未知路由兜底落到 `#/`（全部资源），不出现 toast、弹窗、滚动定位、焦点跳转或 console 提示。请统一使用规范地址：代理订阅 `#/subscriptions`，书源 `#/booksources`。
 - **影响范围**：仅调整前端路由、相关测试与文档。公开资源链接（`/sub/...`、`/booksource/...`、`/tvbox/...`、`/rules/...` 等）、API、数据库、schema 与既有数据均不变，无需迁移。旧书签会落到全部资源列表，这是预期变化。
-- **回滚**：本版本无数据与公开链接变更；如需回滚，重新部署 `docker.gow.cc/subdeck:1.29.0` 即可，无数据恢复动作。
+- **回滚**：本版本无数据与公开链接变更；如需回滚，重新部署 `docker.example.com/subdeck:1.29.0` 即可，无数据恢复动作。
 
 ### 1.29.0（2026-11-07）
 

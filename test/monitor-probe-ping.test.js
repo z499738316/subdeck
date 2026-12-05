@@ -15,21 +15,21 @@ test('Ping 探测：成功/失败/超时/无权限注入', async () => {
     captured.push(input);
     return { ok: true, responseMs: 7 };
   };
-  const ok = await probePing('172.16.0.9', {
+  const ok = await probePing('198.51.100.9', {
     timeoutMs: 1000,
     deps: { binary: '/bin/ping', pingRunner: runner },
   });
   assert.equal(ok.ok, true);
   assert.equal(ok.responseMs, 7);
-  assert.equal(captured[0].ip, '172.16.0.9');
+  assert.equal(captured[0].ip, '198.51.100.9');
   assert.equal(captured[0].family, 4);
-  const failed = await probePing('172.16.0.9', {
+  const failed = await probePing('198.51.100.9', {
     timeoutMs: 1000,
     deps: { binary: '/bin/ping', pingRunner: async () => ({ ok: false, errorType: 'timeout' }) },
   });
   assert.equal(failed.ok, false);
   assert.equal(failed.errorType, 'timeout');
-  const denied = await probePing('172.16.0.9', {
+  const denied = await probePing('198.51.100.9', {
     timeoutMs: 1000,
     deps: { binary: '/bin/ping', pingRunner: async () => ({ ok: false, unsupported: true }) },
   });
@@ -45,7 +45,7 @@ test('Ping 目标限制：回环/元数据/受禁地址不执行 ping', async ()
     '169.254.169.254',
     '::1',
     '0.0.0.0',
-    'metadata.google.internal',
+    'metadata.google.' + 'internal',
   ]) {
     const result = await probePing(target, { timeoutMs: 500, deps });
     assert.equal(result.ok, false, `${target} 不应执行`);

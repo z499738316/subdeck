@@ -77,8 +77,27 @@ const OLD_ROOT_FACADES = [
   'versions',
 ];
 
-// 历史/报告/归档白名单：不得扩大。
-const HISTORICAL_DIRS = ['docs/reports/', 'docs/archive/', '.claude/pipeline/'];
+// 历史/报告/归档白名单：不得扩大。内部工具目录（隐藏目录，不随公开仓库发布）
+// 下的流水线产物同样视为历史。
+function internalToolsRoot() {
+  let entries;
+  try {
+    entries = fs.readdirSync(root, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry.isDirectory() || !entry.name.startsWith('.') || entry.name === '.git') continue;
+    if (fs.existsSync(path.join(root, entry.name, 'agents'))) return entry.name;
+  }
+  return null;
+}
+const INTERNAL_ROOT = internalToolsRoot();
+const HISTORICAL_DIRS = [
+  'docs/reports/',
+  'docs/archive/',
+  ...(INTERNAL_ROOT ? [`${INTERNAL_ROOT}/pipeline/`] : []),
+];
 // tech-debt.md 是历史债务日志：旧符号只允许出现在明确标注“历史/B7 已删除”的小节。
 const CURRENT_DOCS = [
   'AGENTS.md',
@@ -89,15 +108,17 @@ const CURRENT_DOCS = [
   'docs/usage.md',
   'docs/ai-assistant-mcp.md',
 ];
-const CURRENT_ROLE_FILES = [
-  '.claude/agents/dev.md',
-  '.claude/agents/context/dev.md',
-  '.claude/agents/context/shared.md',
-  '.claude/agents/ai-gateway-judge.md',
-  '.claude/agents/ai-gateway-tester.md',
-  '.claude/agents/ai-gateway-fixer.md',
-  '.claude/skills/ai-gateway-audit/SKILL.md',
-];
+const CURRENT_ROLE_FILES = INTERNAL_ROOT
+  ? [
+      `${INTERNAL_ROOT}/agents/dev.md`,
+      `${INTERNAL_ROOT}/agents/context/dev.md`,
+      `${INTERNAL_ROOT}/agents/context/shared.md`,
+      `${INTERNAL_ROOT}/agents/ai-gateway-judge.md`,
+      `${INTERNAL_ROOT}/agents/ai-gateway-tester.md`,
+      `${INTERNAL_ROOT}/agents/ai-gateway-fixer.md`,
+      `${INTERNAL_ROOT}/skills/ai-gateway-audit/SKILL.md`,
+    ]
+  : [];
 const FORBIDDEN_SYMBOLS =
   /SUB_DECK_LEGACY_HTTP|isLegacyEnabled|detectThreePointZeroDatabase|legacy-entry|legacy_entry|createRequestHandler|createApiHandler|createApiRoutes|startApplication|setupGracefulShutdown|startBackgroundTasks|\bsendJson\b|\bsendText\b|\bsendError\b/;
 

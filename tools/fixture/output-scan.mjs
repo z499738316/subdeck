@@ -17,6 +17,16 @@ import {
 import { forEachEqualityValue, forEachSensitiveHit } from './sensitive-equality.mjs';
 
 const PROGRESS_ROWS = 20000;
+export const DENY_DOMAINS_ENV = 'SUBDECK_FIXTURE_DENY_DOMAINS';
+
+// 公开仓库不内置生产域名；输出自检通过环境变量注入 denylist（逗号分隔）。
+// 不打印任何值，只用于命中计数。
+export function deniedDomainsFromEnv(env = process.env) {
+  return String(env[DENY_DOMAINS_ENV] || '')
+    .split(',')
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
+}
 
 function recordHit(locations, table, column, token) {
   const key = `${table}.${column}`;
@@ -33,7 +43,7 @@ function undeclaredInfos(infos, expected) {
 }
 
 function scanRow({ row, rowInfo }) {
-  const { infos, undeclared, table, scan, matchers, cache } = rowInfo;
+  const { infos, undeclared, table, scan, matchers, cache, deniedDomains } = rowInfo;
   for (const info of undeclared) {
     if (!isClearedColumnValue(info, row[info.name])) rowInfo.dirty += 1;
   }
@@ -55,6 +65,7 @@ function scanRow({ row, rowInfo }) {
     scanTextValues(value, scan, {
       skipLongHex,
       structured: isStructuredText(table, info.name, value),
+      deniedDomains,
     });
     // 等值检查只看结构化值的叶子，且跳过 E/R 密文/哈希列与公开枚举列；
     // 扫描器（scanTextValues）仍对整列执行，不共享这些豁免。
@@ -77,48 +88,90 @@ function equalitySummary(locations) {
   return { hits, columns };
 }
 
-export function scanOutputDatabase({ db, key, matchers, onProgress }) {
+function scanTable({
+  db,
+  table,
+  scan,
+  matchers,
+  cache,
+  locations,
+  key,
+  deniedDomains,
+  onProgress,
+  state,
+}) {
+  const infos = tableColumnInfos(db, table);
+  const undeclared = undeclaredInfos(infos, expectedColumnSet(table));
+  const rowInfo = {
+    infos,
+    undeclared,
+    table,
+    scan,
+    matchers,
+    cache,
+    locations,
+    key,
+    deniedDomains,
+    cells: 0,
+    textCells: 0,
+    textChars: 0,
+    dirty: 0,
+  };
+  let tableRows = 0;
+  for (const row of iterateTableRows(db, table)) {
+    tableRows += 1;
+    state.rows += 1;
+    scanRow({ row, rowInfo });
+    if (onProgress && state.rows % PROGRESS_ROWS === 0) onProgress({ rows: state.rows, table });
+  }
+  return {
+    tableRows,
+    undeclared: undeclared.length,
+    cells: rowInfo.cells,
+    textCells: rowInfo.textCells,
+    textChars: rowInfo.textChars,
+    dirty: rowInfo.dirty,
+  };
+}
+
+export function scanOutputDatabase({
+  db,
+  key,
+  matchers,
+  onProgress,
+  deniedDomains = deniedDomainsFromEnv(),
+}) {
   const scan = emptyScan();
   const counts = {};
   const locations = new Map();
   const cache = new Map();
+  const state = { rows: 0 };
   let undeclaredColumns = 0;
   let dirty = 0;
-  let rows = 0;
   let cells = 0;
   let textCells = 0;
   let textChars = 0;
   for (const table of TABLE_NAMES) {
-    const infos = tableColumnInfos(db, table);
-    const undeclared = undeclaredInfos(infos, expectedColumnSet(table));
-    undeclaredColumns += undeclared.length;
-    const rowInfo = {
-      infos,
-      undeclared,
+    const result = scanTable({
+      db,
       table,
       scan,
       matchers,
       cache,
       locations,
       key,
-      cells: 0,
-      textCells: 0,
-      textChars: 0,
-      dirty: 0,
-    };
-    let tableRows = 0;
-    for (const row of iterateTableRows(db, table)) {
-      tableRows += 1;
-      rows += 1;
-      scanRow({ row, rowInfo });
-      if (onProgress && rows % PROGRESS_ROWS === 0) onProgress({ rows, table });
-    }
-    counts[table] = tableRows;
-    cells += rowInfo.cells;
-    textCells += rowInfo.textCells;
-    textChars += rowInfo.textChars;
-    dirty += rowInfo.dirty;
+      deniedDomains,
+      onProgress,
+      state,
+    });
+    counts[table] = result.tableRows;
+    undeclaredColumns += result.undeclared;
+    cells += result.cells;
+    textCells += result.textCells;
+    textChars += result.textChars;
+    dirty += result.dirty;
   }
+  const rows = state.rows;
   addScanHits(scan);
   const equality = equalitySummary(locations);
   return {

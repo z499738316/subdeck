@@ -98,7 +98,7 @@ async function seedResources(): Promise<Record<string, ResourceFixture>> {
     ruleType: 'proxy',
     behavior: 'classical',
     format: 'text',
-    content: 'DOMAIN-SUFFIX,r6v-example.com,PROXY\n',
+    content: 'DOMAIN-SUFFIX,r6v.example.com,PROXY\n',
     enabled: true,
   });
   const ruleReplace = await trackResource({

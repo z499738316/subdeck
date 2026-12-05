@@ -74,7 +74,7 @@ export function classifyFile(rel) {
   if (rel === 'server.js') return 'backend';
   if (/^src\/.*\.js$/.test(rel)) return 'backend';
   if (/^scripts\/.*\.js$/.test(rel)) return 'backend';
-  if (/^\.claude\/hooks\/.*\.mjs$/.test(rel)) return 'backend';
+  if (/^\.[^/]+\/hooks\/.*\.mjs$/.test(rel)) return 'backend';
   if (/^[^/]+\.mjs$/.test(rel)) return 'backend';
   if (/^tools\/.*\.(mjs|js)$/.test(rel)) return 'tooling';
   if (/\.(js|mjs|cjs)$/.test(rel)) return 'backend';

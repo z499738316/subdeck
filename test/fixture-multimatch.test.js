@@ -150,8 +150,14 @@ test('SCAN 前置判断保持旧语义（OPML 注释/域名大小写/最短 v1 �
   scanTextValues('<!-- alice secret -->', opml, { structured: false });
   assert.equal(opml.comment_body, 1, '无 # 的 OPML 注释体仍须扫描');
   const domain = emptyScan();
-  scanTextValues('访问 GOW.CC 与 SubDeck.GoW.Cc', domain, { structured: false });
-  assert.equal(domain.production_domain, 1, '生产域名匹配须大小写不敏感且每值只计一次');
+  scanTextValues('访问 FIXTURE-DENIED.TEST 与 SubDeck.Fixture-Denied.Test', domain, {
+    structured: false,
+    deniedDomains: ['fixture-denied.test'],
+  });
+  assert.equal(domain.production_domain, 1, '注入的 denylist 匹配须大小写不敏感且每值只计一次');
+  const noDeny = emptyScan();
+  scanTextValues('访问 fixture-denied.test', noDeny, { structured: false });
+  assert.equal(noDeny.production_domain, 0, '默认 denylist 为空时不命中');
   assert.equal(looksLikeV1Value('v1.a.b.c'), true, '旧 V1_SHAPE 允许最短 8 字符');
 });
 

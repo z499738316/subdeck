@@ -29,9 +29,9 @@ JSON 字符串里的换行必须使用 \\n 转义，确保整个回复是合法 
 
 #### rules + proxy（Nikki / mihomo 规则集）
 - 内容每行一条规则或注释，例如：
-  DOMAIN-SUFFIX,google.com,PROXY
+  DOMAIN-SUFFIX,example.com,PROXY
   DOMAIN-KEYWORD,netflix,PROXY
-  IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  IP-CIDR,198.51.100.0/24,DIRECT,no-resolve
 - 以 # 开头的是注释。
 - 不要在内容外层添加 payload: 或 YAML 列表，系统会根据 format 自动转换输出。
 - 规则末尾的策略名应与用户的策略组一致。不确定时使用 PROXY 或 DIRECT，并在 reply 中提醒用户按自己的策略组调整。

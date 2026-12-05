@@ -93,15 +93,15 @@ function withScanDb(values, fn, options = {}) {
   }
 }
 
-function scans(db) {
+function scans(db, { deniedDomains = [] } = {}) {
   return {
-    output: scanOutputDatabase({ db, key, matchers: NO_MATCHERS }).scan,
-    legacy: scanDatabase(db, key),
+    output: scanOutputDatabase({ db, key, matchers: NO_MATCHERS, deniedDomains }).scan,
+    legacy: scanDatabase(db, key, { deniedDomains }),
   };
 }
 
 function scanBoth(values, options) {
-  return withScanDb(values, (db) => scans(db), options);
+  return withScanDb(values, (db) => scans(db, options), options);
 }
 
 function assertNoTextHits(scan) {
@@ -315,10 +315,10 @@ test('T14 非 V1 敏感形状仍逐项命中（两条路径一致）', () => {
     'Mozilla/5.0 (X11; Linux x86_64) FixtureBrowser',
     'sk-AAAAAAAAAAAAAAAA',
     '13800138000',
-    'GOW.CC',
+    'FIXTURE-DENIED.TEST',
     'note v1.aaaaaaaa.bbbbbbbb.cccccccc https://evil.example.org/x',
   ];
-  const both = scanBoth(values);
+  const both = scanBoth(values, { deniedDomains: ['fixture-denied.test'] });
   assertBothEqual(both);
   const scan = both.output;
   assert.equal(scan.v1_total, 1);

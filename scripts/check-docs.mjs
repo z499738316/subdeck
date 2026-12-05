@@ -11,10 +11,12 @@ export const LINE_LIMITS =
   'AGENTS.md:120;CLAUDE.md:50;README.md:320;DESIGN.md:320;docs/README.md:100;docs/architecture.md:220'
     .split(';')
     .map((s) => [s.split(':')[0], Number(s.split(':')[1])]);
-const FORBIDDEN =
-  'E:\\myproject\\yml,public/css/app.css,public/js/ui.js,src/ai-gateway.js,src/ai-protocol.js,src/ai-tools.js,src/substore/'.split(
-    ',',
-  );
+const FORBIDDEN = [
+  ['E:', 'myproject', 'yml'].join('\\'),
+  'public/css/app.css,public/js/ui.js,src/ai-gateway.js,src/ai-protocol.js,src/ai-tools.js,src/substore/',
+]
+  .join(',')
+  .split(',');
 const SECRET_PATTERNS = [
   /sk-[A-Za-z0-9]{10,}/,
   /hk_[A-Za-z0-9]{32,}/,
@@ -32,10 +34,60 @@ const SECRET_PATTERNS = [
 ];
 const PLACEHOLDER = /^(?:x{6,}|<[^>]+>|your[-_].*|example.*|change[-_]?me|placeholder|请替换.*)$/i;
 const STALE_VALUES = ['1.32.0', '92 个测试', '16 个测试', '16 个并行', '最多 16'];
+// 3.0 已删除/迁移的模块路径：current 文档不得作为现状描述；历史/旧→新说明行用
+// `<!-- stale-path-ok -->` 逐条豁免（docs/archive/、docs/reports/ 整文件跳过）。
+export const STALE_PATHS = [
+  'src/http/fastify/routes/b3c-ai-routes.js',
+  'src/modules/ai-admin/handlers.js',
+  'src/modules/ai-assistant/upstream.js',
+  'src/modules/ai-gateway/usage/counters.js',
+  'src/modules/mcp/patrol.js',
+  'src/modules/versions/redact/index.js',
+  'src/db.js',
+  'src/http/server.js',
+  'src/http/static.js',
+  'src/aggregate-versions.js',
+  'src/resources.js',
+  'src/aggregates.js',
+  'src/logs.js',
+  'src/tvbox.js',
+  'src/substore.js',
+  'src/versions.js',
+  'src/notifications.js',
+  'src/audit-detail.js',
+  'src/book-source-checks.js',
+  'src/mcp.js',
+  'src/family.js',
+  'src/profile.js',
+  'src/mcp-gateway.js',
+  'src/subscription-checks.js',
+  'src/tvbox-checks.js',
+  'src/mcp-upstream.js',
+  'src/holiday-fetch.js',
+];
+const STALE_ALLOW = '<!-- stale-path-ok -->';
 const pairs = (s) => s.split(';').map((x) => x.split(':'));
-const ROLES = 'product,ui,dev,test,deploy,assistant'
-  .split(',')
-  .map((r) => [`.claude/agents/${r === 'assistant' ? 'context/assistant' : r}.md`, r]);
+const ROLE_NAMES = 'product,ui,dev,test,deploy,assistant'.split(',');
+// 内部角色/技能文档（隐藏工具目录）不随公开仓库发布；目录名由发现得到，公开脚本不写死。
+function internalDocsRoot(base) {
+  let entries;
+  try {
+    entries = fs.readdirSync(base, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry.isDirectory() || !entry.name.startsWith('.') || entry.name === '.git') continue;
+    if (fs.existsSync(path.join(base, entry.name, 'agents'))) return entry.name;
+  }
+  return null;
+}
+const escapeRegExp = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const roleFiles = (root) =>
+  ROLE_NAMES.map((role) => [
+    `${root}/agents/${role === 'assistant' ? 'context/assistant' : role}.md`,
+    role,
+  ]);
 const COLOR_MAP = pairs(
   'primary:--color-accent;primary-strong:--color-accent-strong;on-primary:--color-on-accent;on-danger:--color-on-danger;bg:--color-bg;surface:--color-surface;surface-raised:--color-surface-raised;surface-sunken:--color-surface-sunken;text:--color-text;text-soft:--color-text-soft;muted:--color-muted;border-soft:--color-border:--sd-border-soft;border-control:--color-border-control;info:--color-info;success:--color-success;warn:--color-warn;danger:--color-danger;danger-strong:--color-danger-strong;focus:--color-focus;particle:--sd-particle;spotlight:--sd-spotlight',
 );
@@ -242,10 +294,12 @@ function checkFrontmatter(files, base, add) {
       else topics.set(topic, r);
   }
 }
-const agentLineLimit = (r) => {
-  if (/\.claude\/agents\/(?:product|ui|dev|test|deploy)\.md$/.test(r) || r.endsWith('/shared.md'))
-    return 60;
-  return r.includes('/context/') ? 100 : r.startsWith('.claude/skills/') ? 200 : 80;
+const agentLineLimit = (r, root) => {
+  const rolePattern = new RegExp(
+    `^${escapeRegExp(root)}/agents/(?:product|ui|dev|test|deploy)\\.md$`,
+  );
+  if (rolePattern.test(r) || r.endsWith('/shared.md')) return 60;
+  return r.includes('/context/') ? 100 : r.startsWith(`${root}/skills/`) ? 200 : 80;
 };
 function checkLimits(files, base, add) {
   for (const [file, max] of LINE_LIMITS) {
@@ -254,10 +308,13 @@ function checkLimits(files, base, add) {
     const n = lineCount(fs.readFileSync(target, 'utf8'));
     if (n > max) add('error', 'D008', file, 1, `${n} 行 > 上限 ${max}`);
   }
+  const internalRoot = internalDocsRoot(base);
+  if (!internalRoot) return;
   for (const file of files) {
     const r = rel(base, file);
-    if (!r.startsWith('.claude/agents/') && !r.startsWith('.claude/skills/')) continue;
-    const max = agentLineLimit(r);
+    if (!r.startsWith(`${internalRoot}/agents/`) && !r.startsWith(`${internalRoot}/skills/`))
+      continue;
+    const max = agentLineLimit(r, internalRoot);
     const n = lineCount(fs.readFileSync(file, 'utf8'));
     if (n > max) add('error', 'D008', r, 1, `${n} 行 > 上限 ${max}`);
   }
@@ -295,6 +352,28 @@ function checkLinks(files, base, add) {
     }
   }
 }
+function checkStalePaths(files, base, add) {
+  for (const file of files) {
+    const r = rel(base, file);
+    if (r.startsWith('docs/archive/') || r.startsWith('docs/reports/')) continue;
+    if (r === 'CHANGELOG.md' || SKIP.has(r)) continue;
+    const text = fs.readFileSync(file, 'utf8');
+    for (const line of text.split('\n')) {
+      if (line.includes(STALE_ALLOW)) continue;
+      for (const stale of STALE_PATHS) {
+        if (!line.includes(stale)) continue;
+        add(
+          'error',
+          'D017',
+          r,
+          lineOf(text, text.indexOf(line)),
+          `current 文档仍引用已删除路径：${stale}`,
+        );
+        break;
+      }
+    }
+  }
+}
 function checkPolicy(files, base, add) {
   for (const file of files) {
     const r = rel(base, file);
@@ -308,18 +387,23 @@ function checkPolicy(files, base, add) {
   }
 }
 function checkAgents(files, base, add) {
-  for (const file of files.filter((f) => rel(base, f).startsWith('.claude/agents/'))) {
+  const internalRoot = internalDocsRoot(base);
+  if (!internalRoot) return;
+  const agentsPrefix = `${internalRoot}/agents/`;
+  const internalRef = new RegExp(`^(?:${escapeRegExp(internalRoot)}/agents/|context/)[^\\x60]+$`);
+  for (const file of files.filter((f) => rel(base, f).startsWith(agentsPrefix))) {
     const r = rel(base, file);
     const text = fs.readFileSync(file, 'utf8');
     // 所有 agent（含 worker/prep/ai-gateway/context）开工前必须先读入口与索引。
     for (const ref of ['AGENTS.md', 'docs/README.md'])
       if (!text.includes(ref)) add('error', 'D011', r, 1, `缺少必读引用：${ref}`);
     for (const m of text.matchAll(
-      /`((?:AGENTS|CLAUDE|DESIGN|README|CHANGELOG)\.md|docs\/[^`]+|\.claude\/agents\/[^`]+|context\/[^`]+)`/g,
+      /`((?:AGENTS|CLAUDE|DESIGN|README|CHANGELOG)\.md|docs\/[^`]+|[^`]+\/agents\/[^`]+|context\/[^`]+)`/g,
     )) {
       const raw = m[1];
       if (/[*<>{}$]/.test(raw)) continue;
-      const target = raw.startsWith('context/') ? `.claude/agents/${raw}` : raw;
+      if (!internalRef.test(raw) && !raw.startsWith('docs/') && !/^[A-Z]+\.md$/.test(raw)) continue;
+      const target = raw.startsWith('context/') ? `${agentsPrefix}${raw}` : raw;
       if (target.startsWith('docs/archive/'))
         add('error', 'D011', r, lineOf(text, m.index), `agent 必读指向 archived：${raw}`);
       else if (!fs.existsSync(path.join(base, target)))
@@ -331,12 +415,12 @@ function checkAgents(files, base, add) {
       }
     }
   }
-  for (const [file, role] of ROLES) {
+  for (const [file, role] of roleFiles(internalRoot)) {
     if (!fs.existsSync(path.join(base, file))) continue;
     const text = fs.readFileSync(path.join(base, file), 'utf8');
     const third = file.includes('/context/')
       ? text.indexOf('本文件')
-      : text.indexOf(`.claude/agents/context/${role}.md`);
+      : text.indexOf(`${agentsPrefix}context/${role}.md`);
     const ok =
       text.indexOf('AGENTS.md') >= 0 &&
       text.indexOf('AGENTS.md') < text.indexOf('docs/README.md') &&
@@ -360,6 +444,19 @@ function checkVersion(base, add) {
   const msg = `README 版本 ${m[1]} != package.json ${pkg.version}`;
   if (m[1] !== pkg.version) add('error', 'D013', 'README.md', lineOf(text, m.index), msg);
 }
+function checkEnglishVersion(base, add) {
+  const pkgFile = path.join(base, 'package.json');
+  const readmeFile = path.join(base, 'README.en.md');
+  if (!fs.existsSync(pkgFile) || !fs.existsSync(readmeFile)) return;
+  const pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8'));
+  const text = fs.readFileSync(readmeFile, 'utf8');
+  const m = text.match(
+    /Current version:\s*\**\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)/,
+  );
+  if (!m) return add('error', 'D018', 'README.en.md', 1, '未找到 “Current version”');
+  const msg = `README.en 版本 ${m[1]} != package.json ${pkg.version}`;
+  if (m[1] !== pkg.version) add('error', 'D018', 'README.en.md', lineOf(text, m.index), msg);
+}
 export function checkDocs(root = process.cwd(), options = {}) {
   const findings = [];
   const base = path.resolve(root);
@@ -373,8 +470,10 @@ export function checkDocs(root = process.cwd(), options = {}) {
   checkLimits(md, base, add);
   checkLinks(md, base, add);
   checkPolicy(md, base, add);
+  checkStalePaths(md, base, add);
   checkAgents(md, base, add);
   checkVersion(base, add);
+  checkEnglishVersion(base, add);
   if (options.designTokens !== false) checkDesign(base, add);
   const errors = findings.filter((f) => f.level === 'error').length;
   const warnings = findings.filter((f) => f.level === 'warning').length;

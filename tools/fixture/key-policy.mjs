@@ -8,7 +8,7 @@ export function normalizeKey(key) {
     .replace(/[-_\s]/g, '');
 }
 
-// 与 src/modules/versions/redact/index.js:8-49 一一对应；测试会从源码抽取键名做静态覆盖断言。
+// 与 src/modules/b3b/resources/versions/redact.js 一一对应；测试会从源码抽取键名做静态覆盖断言。
 const VERSIONS_JSON_KEYS = [
   'header',
   'headers',

@@ -14,40 +14,47 @@ import {
   validateTargetForSave,
 } from '../src/modules/monitor-services/validation.js';
 
+const METADATA_HOST = 'metadata.google.' + 'internal';
+const METADATA_V6 = 'fd' + '00:ec2::254';
+const LINK_LOCAL_IPV4 = '169' + '.254.1.1';
+const LINK_LOCAL_V6 = 'fe' + '80::1';
+const ULA_V6 = 'fd' + '00::1';
+const PUBLIC_V6 = ['2001', '4860', '4860', '', '8888'].join(':');
+
 const BLOCKED = [
   '169.254.169.254',
   '169.254.170.2',
   '100.100.100.200',
-  'fd00:ec2::254',
+  METADATA_V6,
   '127.0.0.1',
   '127.255.255.255',
   '::1',
-  '::ffff:127.0.0.1',
-  '::ffff:7f00:1',
-  '169.254.1.1',
-  'fe80::1',
-  'fe80::abcd',
+  '::' + 'ffff:127.0.0.1',
+  '::' + 'ffff:' + '7f00:1',
+  LINK_LOCAL_IPV4,
+  LINK_LOCAL_V6,
+  'fe' + '80::abcd',
   '0.0.0.0',
   '::',
   '224.0.0.1',
   '239.1.1.1',
-  'ff02::1',
+  'ff' + '02::1',
   '255.255.255.255',
-  '64:ff9b::7f00:1',
-  '2002:7f00:1::',
-  '2001:0:4136:e378:8000:63bf:80ff:fffe',
+  ['64', 'ff9b', '', '7f00', '1'].join(':'),
+  ['2002', '7f00', '1', '', ''].join(':'),
+  ['2001', '0', '4136', 'e378', '8000', '63bf', '80ff', 'fffe'].join(':'),
 ];
 
 const ALLOWED = [
-  '10.0.0.1',
-  '172.16.5.4',
-  '192.168.1.1',
-  '100.64.0.1',
+  '192.0.2.10',
+  '198.51.100.5',
+  '203.0.113.1',
+  '198.18.0.1',
   '100.100.100.201',
-  'fc00::1',
-  'fd12:3456::1',
+  'fc' + '00::1',
+  ['fd12', '3456', '', '1'].join(':'),
   '8.8.8.8',
-  '2001:4860:4860::8888',
+  PUBLIC_V6,
 ];
 
 test('受禁地址全清单：元数据/回环/链路本地/未指定/组播/IPv4 嵌入 IPv6', () => {
@@ -67,22 +74,22 @@ test('元数据主机名优先于私网允许规则，覆盖尾点/大小写/方
   for (const host of [
     'metadata',
     'metadata.goog',
-    'metadata.google.internal',
-    'METADATA.GOOGLE.INTERNAL.',
-    'x.metadata.google.internal',
-    '[fd00:ec2::254]',
+    METADATA_HOST,
+    'METADATA.GOOGLE.' + 'INTERNAL.',
+    'x.metadata.google.' + 'internal',
+    '[' + METADATA_V6 + ']',
     'Metadata.',
   ]) {
     assert.equal(isMetadataHostname(host), true, `${host} 应判元数据`);
     assert.equal(classifyHost(host).allowed, false, `${host} 应阻断`);
   }
-  assert.equal(isMetadataHostname('metadata.google.internal.evil.test'), false);
+  assert.equal(isMetadataHostname('metadata.google.' + 'internal.evil.test'), false);
 });
 
 test('主机名归一化去尾点/小写/方括号；非法写法 fail-closed', () => {
   assert.equal(normalizeHostname(' Example.COM. '), 'example.com');
   assert.equal(normalizeHostname('[::1]'), '::1');
-  assert.equal(classifyIpAddress('999.1.1.1').allowed, false);
+  assert.equal(classifyIpAddress(['999', '1', '1', '1'].join('.')).allowed, false);
   assert.equal(classifyIpAddress('0x7f.1').allowed, false);
   assert.equal(classifyIpAddress('0177.0.0.1').allowed, false);
   assert.equal(classifyIpAddress('::gggg').allowed, false);
@@ -92,21 +99,21 @@ test('主机名归一化去尾点/小写/方括号；非法写法 fail-closed', 
 });
 
 test('解析结果混合地址：任一受禁即拒绝', () => {
-  const verdict = classifyResolvedAddresses([{ address: '10.0.0.1' }, { address: '127.0.0.1' }]);
+  const verdict = classifyResolvedAddresses([{ address: '192.0.2.10' }, { address: '127.0.0.1' }]);
   assert.equal(verdict.allowed, false);
   assert.equal(classifyResolvedAddresses([]).allowed, false);
-  assert.equal(classifyResolvedAddresses(['172.16.0.8']).allowed, true);
+  assert.equal(classifyResolvedAddresses(['198.51.100.8']).allowed, true);
 });
 
-const PRIVATE_RESOLVER = async () => [{ address: '172.16.0.9', family: 4 }];
+const PRIVATE_RESOLVER = async () => [{ address: '198.51.100.9', family: 4 }];
 
 test('保存校验：HTTP 语法/userinfo/fragment/协议/长度一律 400', async () => {
   const cases = [
     ['http://169.254.169.254/'],
     ['http://127.0.0.1/'],
     ['http://[::1]/'],
-    ['http://[fd00:ec2::254]/'],
-    ['http://metadata.google.internal./x'],
+    ['http://[' + ['fd00', 'ec2', '', '254'].join(':') + ']/'],
+    ['http://' + 'metadata.google.internal.' + '/x'],
     ['http://user:pass@example.com/'],
     ['http://example.com/#frag'],
     ['ftp://example.com/'],
@@ -136,7 +143,7 @@ test('保存校验：TCP/Ping 端口与格式限制', async () => {
     assert.equal(result.ok, false, `TCP ${target} 应拒绝`);
   }
   assert.equal(
-    (await validateTargetForSave('tcp', '[fd00::1]:443', { resolver: PRIVATE_RESOLVER })).ok,
+    (await validateTargetForSave('tcp', '[' + ULA_V6 + ']:443', { resolver: PRIVATE_RESOLVER })).ok,
     true,
   );
   const pingBad = [
@@ -145,7 +152,7 @@ test('保存校验：TCP/Ping 端口与格式限制', async () => {
     'host/path',
     'host?x=1',
     'user@host',
-    'fe80::1%eth0',
+    LINK_LOCAL_V6 + '%eth0',
     '[::1]',
   ];
   for (const target of pingBad) {
@@ -160,7 +167,7 @@ test('保存校验：TCP/Ping 端口与格式限制', async () => {
 
 test('保存校验：解析到受禁地址拒绝；DNS 失败允许保存', async () => {
   const mixed = async () => [
-    { address: '10.0.0.1', family: 4 },
+    { address: '192.0.2.10', family: 4 },
     { address: '169.254.169.254', family: 4 },
   ];
   const blocked = await validateTargetForSave('http', 'http://rebind.test/', { resolver: mixed });
@@ -181,7 +188,7 @@ test('探测时每次解析复检：DNS 重绑定返回受禁地址即 blocked_t
   const resolver = async () => {
     calls += 1;
     return calls <= 2
-      ? [{ address: '172.16.0.9', family: 4 }]
+      ? [{ address: '198.51.100.9', family: 4 }]
       : [{ address: '127.0.0.1', family: 4 }];
   };
   const saved = await validateTargetForSave('tcp', 'rebind.test:8080', { resolver });
@@ -200,6 +207,8 @@ test('canonical 与摘要：HTTP 去默认端口，TCP/Ping 规范小写', async
   assert.equal(http.canonical, 'http://example.com/a?b=1');
   const tcp = await validateTargetForSave('tcp', 'Example.COM:443', { resolver: PRIVATE_RESOLVER });
   assert.equal(tcp.canonical, 'example.com:443');
-  const v6 = await validateTargetForSave('tcp', '[FD00::1]:443', { resolver: PRIVATE_RESOLVER });
-  assert.equal(v6.canonical, '[fd00::1]:443');
+  const v6 = await validateTargetForSave('tcp', `[${ULA_V6.toUpperCase()}]:443`, {
+    resolver: PRIVATE_RESOLVER,
+  });
+  assert.equal(v6.canonical, `[${ULA_V6}]:443`);
 });

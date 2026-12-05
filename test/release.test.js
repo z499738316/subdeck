@@ -43,6 +43,7 @@ const FIXTURE = {
     '',
   ].join('\n'),
   'README.md': '# Sub-Deck\n\n当前版本：**1.2.3**（以 `package.json` 为准）\n',
+  'README.en.md': '# Sub-Deck\n\nCurrent version: **1.2.3** (source of truth: `package.json`).\n',
   'src/modules/mcp-server/core/constants.js':
     "// 1.2.3 起新增兜底（历史注释不改）\nexport const V = packageInfo.version || '1.2.3';\n",
   'CHANGELOG.md': [
@@ -101,6 +102,37 @@ test('版本比较与参数解析', () => {
   assert.throws(() => parseArgs(['1.2.4', '--dry-run', '--write']), ReleaseError);
   assert.throws(() => parseArgs(['1.2.4', '--force']), ReleaseError);
   assert.throws(() => parseArgs(['1.2.4', '1.2.5']), ReleaseError);
+  assert.equal(parseArgs(['1.2.4', '--strict']).strict, true);
+  assert.equal(parseArgs(['1.2.4']).strict, undefined);
+});
+
+test('SemVer 预发布排序与 --strict', () => {
+  const ordered = [
+    '3.0.0-alpha.1',
+    '3.0.0-alpha.2',
+    '3.0.0-alpha.10',
+    '3.0.0-beta.2',
+    '3.0.0-rc.1',
+    '3.0.0',
+  ];
+  for (let i = 1; i < ordered.length; i += 1)
+    assert.equal(
+      compareVersions(ordered[i], ordered[i - 1]),
+      1,
+      `${ordered[i]} > ${ordered[i - 1]}`,
+    );
+  assert.equal(compareVersions('3.0.0-alpha', '3.0.0-alpha.1'), -1);
+  assert.throws(() => compareVersions('3.0.0-alpha.2', '3.0.0-alpha.02'), ReleaseError);
+  withFixture({}, (dir) => {
+    assert.doesNotThrow(() => planRelease({ root: dir, version: '1.3.0-alpha.1', date: DATE }));
+    assert.throws(
+      () => planRelease({ root: dir, version: '1.3.0-alpha.1', date: DATE, strict: true }),
+      ReleaseError,
+    );
+    assert.doesNotThrow(() =>
+      planRelease({ root: dir, version: '1.3.0', date: DATE, strict: true }),
+    );
+  });
 });
 
 test('非法版本：格式错误、等于、小于当前版本均报错且不写盘', () => {
@@ -110,7 +142,11 @@ test('非法版本：格式错误、等于、小于当前版本均报错且不�
       'abc',
       'v1.2.4',
       '1.2',
-      '1.2.4-rc.1',
+      '1.2.4-',
+      '1.2.4-01',
+      '1.2.4+build.1',
+      '1.2.4-rc..1',
+      '1.2.4-rc_1',
       '01.2.4',
       '1.2.3',
       '1.2.2',
@@ -122,11 +158,16 @@ test('非法版本：格式错误、等于、小于当前版本均报错且不�
   });
 });
 
-test('计划：5 类位点各恰好 1 处，lock 只改根与 packages[""] 两行', () => {
+test('计划：6 类位点各恰好 1 处，lock 只改根与 packages[""] 两行', () => {
   withFixture({}, (dir) => {
     const plan = planRelease({ root: dir, version: '1.3.0', date: DATE });
     const sites = plan.edits.map((e) => `${e.file}:${e.line}`).sort();
-    const expected = ['README.md:3', 'package-lock.json:3', 'package-lock.json:8'];
+    const expected = [
+      'README.md:3',
+      'README.en.md:3',
+      'package-lock.json:3',
+      'package-lock.json:8',
+    ];
     expected.push('package.json:3', 'src/modules/mcp-server/core/constants.js:2');
     assert.deepEqual(sites, expected.sort());
     const lock = changedLines(FIXTURE['package-lock.json'], plan.files.get('package-lock.json'));
@@ -244,6 +285,21 @@ test('applyPlan 写盘后与计划一致；同版本再执行报错', () => {
   });
 });
 
+test('CLI：预发布默认可 dry-run，--strict 拒绝预发布', () => {
+  withFixture({}, (dir) => {
+    const before = snapshot(dir);
+    const prerelease = runCli(['1.3.0-rc.1', '--dry-run', '--root', dir, '--date', DATE]);
+    assert.equal(prerelease.status, 0, prerelease.stderr);
+    assert.match(prerelease.stdout, /版本：1\.2\.3 → 1\.3\.0-rc\.1/);
+    const strict = runCli(['1.3.0-rc.1', '--strict', '--dry-run', '--root', dir]);
+    assert.notEqual(strict.status, 0);
+    assert.match(strict.stderr, /--strict 只接受 X\.Y\.Z/);
+    const stable = runCli(['1.3.0', '--strict', '--dry-run', '--root', dir, '--date', DATE]);
+    assert.equal(stable.status, 0, stable.stderr);
+    assert.deepEqual(snapshot(dir), before);
+  });
+});
+
 test('CLI：默认与 --dry-run 只预览不写盘；--write 写入；缺参数打印用法', () => {
   withFixture({}, (dir) => {
     const before = snapshot(dir);
@@ -267,6 +323,12 @@ test('CLI：默认与 --dry-run 只预览不写盘；--write 写入；缺参数�
     const write = runCli(['1.2.4', '--write', '--root', dir, '--date', DATE]);
     assert.equal(write.status, 0, write.stderr);
     assert.match(write.stdout, /已写入：.*手工 commit/);
+    assert.match(write.stdout, /npm run contract:generate/, '发版后提示同步 OpenAPI 契约');
     assert.match(snapshot(dir)['README.md'], /当前版本：\*\*1\.2\.4\*\*/);
+    const pkgVersion = JSON.parse(snapshot(dir)['package.json']).version;
+    assert.match(
+      snapshot(dir)['README.en.md'],
+      new RegExp(`Current version: \\*\\*${pkgVersion}\\*\\*`),
+    );
   });
 });

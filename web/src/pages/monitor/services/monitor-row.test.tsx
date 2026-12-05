@@ -13,7 +13,7 @@ function makeMonitor(overrides: Partial<MonitorItem> = {}): MonitorItem {
     group: '家庭',
     type: 'http',
     status: 'down',
-    targetSummary: 'https://nas.lan:5001',
+    targetSummary: 'https://nas.example.com:5001',
     method: 'GET',
     expectedStatus: 200,
     intervalSeconds: 60,
@@ -82,8 +82,8 @@ describe('MonitorRow', () => {
 
   it('目标摘要 title 只放摘要本身，类型徽标与分组可见', () => {
     renderRow();
-    const target = screen.getByText('https://nas.lan:5001');
-    expect(target).toHaveAttribute('title', 'https://nas.lan:5001');
+    const target = screen.getByText('https://nas.example.com:5001');
+    expect(target).toHaveAttribute('title', 'https://nas.example.com:5001');
     expect(screen.getByTestId('monitor-type-badge')).toHaveTextContent('HTTP');
     expect(screen.getByText('家庭')).toBeInTheDocument();
   });

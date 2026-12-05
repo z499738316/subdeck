@@ -1,27 +1,30 @@
 name: sub-deck
 
+# 开发默认只运行本地镜像，不要求任何生产签名私钥：
+#   1. 先按文档用 Dockerfile 构建本地镜像（开发/测试构建用临时 key）：
+#        docker build --build-arg AGENT_TEST_BUILD=1 \
+#          --build-arg AGENT_TEST_PUBLIC_KEY_B64="$PUB" \
+#          --secret id=agent_signing_key,src="$KEY_DIR/agent.key" \
+#          -t sub-deck:latest .
+#   2. 再运行：docker compose up -d
+# 也可用 SUB_DECK_IMAGE 指定已发布的镜像。测试签名构建的采集器自动升级不可用，
+# 不用于生产发布；compose 不包含 build/secrets，无法直接构建镜像。
 services:
   sub-deck:
-    build:
-      context: .
-      args:
-        # 内嵌订阅转换核心：固定上游版本，构建时校验 SHA-256。
-        SUBSTORE_VERSION: ${SUBSTORE_VERSION:-2.44.2}
-        SUBSTORE_BUNDLE_SHA256: ${SUBSTORE_BUNDLE_SHA256:-8edbf4b5b47fc68a711790049625df7beac5bd1c8853f52e4d39d8f42dee494a}
-    image: sub-deck:latest
+    image: ${SUB_DECK_IMAGE:-sub-deck:latest}
     container_name: sub-deck
     restart: unless-stopped
     ports:
       # 单入口：登录、工作台与订阅管理都在这个端口
-      - "${PORT:-8787}:${PORT:-8787}"
+      - '${PORT:-8787}:${PORT:-8787}'
     environment:
       TZ: ${TZ:-Asia/Shanghai}
       PORT: ${PORT:-8787}
       # 可选：设置后每次启动都会把管理员密码同步为该值（可用于找回密码）
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       # 转换核心在容器内以 127.0.0.1:3100 运行，不占用或暴露额外端口
-      SUBSTORE_EMBEDDED: "true"
-      SUBSTORE_EMBED_PORT: "3100"
+      SUBSTORE_EMBEDDED: 'true'
+      SUBSTORE_EMBED_PORT: '3100'
       SUBSTORE_BUNDLE_PATH: /app/substore/sub-store.bundle.cjs
       SUBSTORE_DATA_DIR: /data/substore
       # 内置 VictoriaMetrics：默认开启，只监听容器内 127.0.0.1:8428，不额外映射端口。
@@ -45,7 +48,7 @@ services:
       # 留空则由代码取默认值 1024（单一事实来源，改默认值时不必同步这里）
       AI_THINKING_MIN_MAX_TOKENS: ${AI_THINKING_MIN_MAX_TOKENS:-}
       # 可选：可信反向代理（逗号分隔 IP、CIDR 或主机名）；默认不信任 X-Forwarded-For。
-      # 主机名（如 iStoreOS.lan）会定期解析，容器重建换 IP 后无需改配置。
+      # 主机名（如 router.example.com）会定期解析，容器重建换 IP 后无需改配置。
       TRUST_PROXY: ${TRUST_PROXY:-}
       # 可选：反向代理专用 Unix socket。只有该 socket 上的连接才解析
       # X-Forwarded-For；TCP 直连（包括 nginx 自身）一律记录 socket 对端地址。

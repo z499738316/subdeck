@@ -3,9 +3,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import test, { after, before } from 'node:test';
 import {
-  EXPECTED_DB_BYTES,
-  EXPECTED_DB_SHA256,
   REALTEST_DIR_ENV,
+  assertExpectedMaster,
   realtestDirFromEnv,
   startRealCopyInstance,
 } from './helpers/realtest-instance.js';
@@ -164,10 +163,8 @@ after(async () => {
 });
 
 test('真库基线分布与 master 只读约束', { skip }, () => {
-  assert.ok(masterDir.startsWith('/var/lib/subdeck-realtest/'));
-  assert.ok(real.masterDir.startsWith('/var/lib/subdeck-realtest/'));
-  assert.equal(real.masterBefore.dbBytes, EXPECTED_DB_BYTES);
-  assert.equal(real.masterBefore.dbSha256, EXPECTED_DB_SHA256);
+  assert.equal(real.masterDir, masterDir);
+  assertExpectedMaster(real.masterBefore);
   assert.match(
     real.masterBefore.keySha256,
     /^[0-9a-f]{64}$/,

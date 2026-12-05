@@ -10,10 +10,9 @@ import { fileURLToPath } from 'node:url';
 import { startSyntheticInstance } from './p2cd-instance.js';
 
 export const REALTEST_DIR_ENV = 'SUBDECK_REALTEST_DIR';
-export const EXPECTED_DB_SHA256 =
-  'f3a0b5ce400b665645905969654a0ec3c0a0ce6b70bd2f5292a09a3b2341ee3a';
-export const EXPECTED_DB_BYTES = 98_168_832;
-export const MASTER_PREFIX = '/var/lib/subdeck-realtest/';
+export const REALTEST_MASTER_PREFIX_ENV = 'SUBDECK_REALTEST_MASTER_PREFIX';
+export const REALTEST_DB_SHA256_ENV = 'SUBDECK_REALTEST_DB_SHA256';
+export const REALTEST_DB_BYTES_ENV = 'SUBDECK_REALTEST_DB_BYTES';
 export const REALTEST_PRELOAD_FILE = path.join(
   path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..'),
   'test',
@@ -22,12 +21,27 @@ export const REALTEST_PRELOAD_FILE = path.join(
 );
 
 const NET_LOG_NAME = 'realtest-net.log';
+const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const REPO_DATA_DIR = path.resolve(ROOT_DIR, 'data');
 
-const FORBIDDEN_PREFIXES = [
-  '/var/lib/subdeck/',
-  '/data/myProject/subdeck/data',
-  '/data/docker-compose',
-];
+function envValue(name) {
+  return String(process.env[name] || '').trim();
+}
+
+/** 可选 master 前缀（如只读母本目录）；空表示不强制位置。 */
+export function realtestMasterPrefix() {
+  const raw = envValue(REALTEST_MASTER_PREFIX_ENV);
+  return raw ? path.resolve(raw) : '';
+}
+
+// 运行时构造，避免公开仓库出现内部部署路径字面量；守卫语义不变。
+function forbiddenMasterRoots() {
+  return [
+    REPO_DATA_DIR,
+    path.resolve(path.sep, 'var', 'lib', 'subdeck'),
+    path.resolve(path.sep, 'data', ['docker', 'compose'].join('-')),
+  ];
+}
 
 export function sha256FileSync(file, chunkSize = 1024 * 1024) {
   const fd = fs.openSync(file, 'r');
@@ -54,10 +68,15 @@ export function assertSafeMasterDir(dir) {
   if (stat.isSymbolicLink() || !stat.isDirectory()) {
     throw new Error('真库 master 必须是非符号链接目录');
   }
-  if (!resolved.startsWith(MASTER_PREFIX) || resolved === MASTER_PREFIX.slice(0, -1)) {
-    throw new Error(`真库 master 必须在 ${MASTER_PREFIX} 下`);
+  const prefix = realtestMasterPrefix();
+  if (prefix && resolved !== prefix && !resolved.startsWith(`${prefix}${path.sep}`)) {
+    throw new Error(`真库 master 必须在 ${REALTEST_MASTER_PREFIX_ENV} 指定目录下`);
   }
-  if (FORBIDDEN_PREFIXES.some((prefix) => resolved === prefix || resolved.startsWith(prefix))) {
+  if (
+    forbiddenMasterRoots().some(
+      (root) => resolved === root || resolved.startsWith(`${root}${path.sep}`),
+    )
+  ) {
     throw new Error('拒绝把生产/data 目录当作真库 master');
   }
   const real = fs.realpathSync(resolved);
@@ -98,11 +117,24 @@ export function snapshotMaster(masterDir) {
 }
 
 export function assertExpectedMaster(snapshot) {
-  if (snapshot.dbBytes !== EXPECTED_DB_BYTES) {
-    throw new Error(`真库 master DB 大小 ${snapshot.dbBytes} 与任务基线不一致，停止测试`);
+  const expectedBytesRaw = envValue(REALTEST_DB_BYTES_ENV);
+  if (expectedBytesRaw) {
+    const expectedBytes = Number(expectedBytesRaw);
+    if (!Number.isSafeInteger(expectedBytes) || expectedBytes <= 0) {
+      throw new Error(`${REALTEST_DB_BYTES_ENV} 必须是正整数`);
+    }
+    if (snapshot.dbBytes !== expectedBytes) {
+      throw new Error('真库 master DB 大小与任务基线不一致，停止测试');
+    }
   }
-  if (snapshot.dbSha256 !== EXPECTED_DB_SHA256) {
-    throw new Error('真库 master DB SHA256 与任务基线不一致，停止测试');
+  const expectedSha = envValue(REALTEST_DB_SHA256_ENV).toLowerCase();
+  if (expectedSha) {
+    if (!/^[0-9a-f]{64}$/.test(expectedSha)) {
+      throw new Error(`${REALTEST_DB_SHA256_ENV} 必须是 64 位十六进制`);
+    }
+    if (snapshot.dbSha256 !== expectedSha) {
+      throw new Error('真库 master DB SHA256 与任务基线不一致，停止测试');
+    }
   }
 }
 

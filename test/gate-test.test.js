@@ -40,7 +40,7 @@ function makeRepo() {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-gate-test-'));
   tmpRoots.push(cwd);
   git(cwd, 'init', '-q');
-  fs.writeFileSync(path.join(cwd, '.gitignore'), '.tmp-*\nnode_modules/\n.claude/pipeline/\n');
+  fs.writeFileSync(path.join(cwd, '.gitignore'), '.tmp-*\nnode_modules/\n.quality/logs/\n');
   fs.writeFileSync(path.join(cwd, 'a.txt'), 'alpha\n');
   fs.writeFileSync(path.join(cwd, 'b.txt'), 'beta\n');
   git(cwd, 'add', '-A');
@@ -256,7 +256,7 @@ function runCli(repo, runner, { env = {}, args = [] } = {}) {
 
 const shimCalls = (runner) =>
   fs.existsSync(runner.log) ? fs.readFileSync(runner.log, 'utf8').split('\n').filter(Boolean) : [];
-const logDir = (repo) => path.join(repo.cwd, '.claude', 'pipeline', 'logs');
+const logDir = (repo) => path.join(repo.cwd, '.quality', 'logs');
 const logEntries = (repo) => (fs.existsSync(logDir(repo)) ? fs.readdirSync(logDir(repo)) : []);
 const testRecordFile = (repo) => path.join(repo.cwd, GATE_TEST_RECORD_FILE);
 const readTestRecord = (repo) => JSON.parse(fs.readFileSync(testRecordFile(repo), 'utf8'));
@@ -267,7 +267,7 @@ function seedDevRecord(repo) {
   writeGateRecord(path.join(repo.cwd, GATE_RECORD_FILE), current);
 }
 
-function seedTestRecord(repo, { env = {}, logPath = '.claude/pipeline/logs/seed.log' } = {}) {
+function seedTestRecord(repo, { env = {}, logPath = '.quality/logs/seed.log' } = {}) {
   const current = computeGateFingerprint({ cwd: repo.cwd, env });
   assert.ok(current.ok, current.error);
   writeGateTestRecord(testRecordFile(repo), current, logPath);
@@ -287,7 +287,7 @@ test('gate:test 复用：同指纹第二次直接复用，不执行步骤、不�
   );
   assert.equal(raw.version, 1);
   assert.equal(raw.head, git(repo.cwd, 'rev-parse', 'HEAD'));
-  assert.match(raw.logPath, /^\.claude\/pipeline\/logs\/gate-test-.+\.log$/);
+  assert.match(raw.logPath, /^\.quality\/logs\/gate-test-.+\.log$/);
   const logFile = path.join(repo.cwd, raw.logPath);
   assert.ok(fs.existsSync(logFile), '记录 logPath 指向的日志应存在');
   const logText = fs.readFileSync(logFile, 'utf8');

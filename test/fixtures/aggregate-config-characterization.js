@@ -196,7 +196,7 @@ function seedRuleResources(dbm, out) {
     name: 's410c 非法behavior',
     behavior: 'weird',
     interval: 7200,
-    content: 'IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\n',
+    content: 'IP-CIDR,198.51.100.0/24,DIRECT,no-resolve\n',
   });
 }
 

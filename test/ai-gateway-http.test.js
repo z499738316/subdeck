@@ -2616,7 +2616,7 @@ test('HTTP 网关：访问日志按可信代理链记录右起第一个未受信
   const result = await gateway('/v1/models/ip-probe', {
     headers: {
       'x-access-token': TOKEN,
-      'x-forwarded-for': '203.0.113.9, 10.0.0.1',
+      'x-forwarded-for': '203.0.113.9, 192.0.2.1',
     },
   });
   assert.equal(result.response.status, 404, result.text);
@@ -2631,7 +2631,7 @@ test('HTTP 网关：访问日志按可信代理链记录右起第一个未受信
     if (!item) await new Promise((resolve) => setTimeout(resolve, 50));
   }
   assert.ok(item, '访问日志应记录网关请求');
-  assert.equal(item.ip, '10.0.0.1');
+  assert.equal(item.ip, '192.0.2.1');
   assert.ok(!JSON.stringify(item).includes(TOKEN));
 });
 
@@ -3925,7 +3925,7 @@ test('HTTP 网关：代理共享密钥与客户端 XFF 不会转发给上游', a
     headers: {
       'x-api-key': TOKEN,
       'x-subdeck-proxy-token': 'client-supplied-proxy-secret',
-      'x-forwarded-for': '203.0.113.9, 10.0.0.1',
+      'x-forwarded-for': '203.0.113.9, 192.0.2.1',
     },
     body: {
       model: 'client-model',

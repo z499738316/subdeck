@@ -6,7 +6,7 @@
  * reveal 明文与审计脱敏、key 不可用 503、删除级联、metrics 关/不可达/正常/缓存、
  * 审计 request_id 与 no-store。
  *
- * 目标一律字面 IP（私网 10.9.8.7，受禁 127.0.0.1/169.254.x/224.0.0.1/::1）；
+ * 目标一律 TEST-NET 字面 IP（192.0.2.7），受禁回环/链路本地/组播/IPv6 回环；
  * VM/DNS/ping 能力全部注入 stub，不真实解析/探测/外连。
  */
 import test from 'node:test';
@@ -180,51 +180,51 @@ function assertCreateCase(ctx, item, res) {
   assert.equal(audit.target_id, data.id);
   assert.equal(audit.target_name, `create-${item.type}`);
   assert.equal(audit.request_id, res.headers['x-request-id']);
-  assert.equal(JSON.stringify(auditDetail(audit)).includes('10.9.8.7'), false);
+  assert.equal(JSON.stringify(auditDetail(audit)).includes('192.0.2.7'), false);
 }
 
 const INVALID_CREATE_CASES = [
-  ['非法类型', { name: 'bad-type', type: 'dns', target: '10.9.8.7' }],
+  ['非法类型', { name: 'bad-type', type: 'dns', target: '192.0.2.7' }],
   ['元数据目标', { name: 'metadata', type: 'http', target: 'http://169.254.169.254/latest' }],
   ['回环目标', { name: 'loopback', type: 'http', target: 'http://127.0.0.1/' }],
   ['IPv6 回环', { name: 'loopback-v6', type: 'http', target: 'http://[::1]/' }],
-  ['链路本地', { name: 'linklocal', type: 'http', target: 'http://169.254.1.1/' }],
+  ['链路本地', { name: 'linklocal', type: 'http', target: `http://169${'.254.1.1'}/` }],
   ['组播', { name: 'multicast', type: 'http', target: 'http://224.0.0.1/' }],
-  ['超长目标', { name: 'too-long', type: 'http', target: `http://10.9.8.7/${'a'.repeat(2001)}` }],
+  ['超长目标', { name: 'too-long', type: 'http', target: `http://192.0.2.7/${'a'.repeat(2001)}` }],
   [
     'interval 非枚举',
-    { name: 'interval-enum', type: 'http', target: 'http://10.9.8.7:8123/', intervalSeconds: 90 },
+    { name: 'interval-enum', type: 'http', target: 'http://192.0.2.7:8123/', intervalSeconds: 90 },
   ],
   [
     'interval 越界',
     {
       name: 'interval-range',
       type: 'http',
-      target: 'http://10.9.8.7:8123/',
+      target: 'http://192.0.2.7:8123/',
       intervalSeconds: 30,
     },
   ],
   [
     'timeout 下界',
-    { name: 'timeout-min', type: 'http', target: 'http://10.9.8.7:8123/', timeoutSeconds: 0 },
+    { name: 'timeout-min', type: 'http', target: 'http://192.0.2.7:8123/', timeoutSeconds: 0 },
   ],
   [
     'timeout 上界',
-    { name: 'timeout-max', type: 'http', target: 'http://10.9.8.7:8123/', timeoutSeconds: 61 },
+    { name: 'timeout-max', type: 'http', target: 'http://192.0.2.7:8123/', timeoutSeconds: 61 },
   ],
-  ['retries 下界', { name: 'retries-min', type: 'tcp', target: '10.9.8.7:8123', retries: -1 }],
-  ['retries 上界', { name: 'retries-max', type: 'tcp', target: '10.9.8.7:8123', retries: 6 }],
+  ['retries 下界', { name: 'retries-min', type: 'tcp', target: '192.0.2.7:8123', retries: -1 }],
+  ['retries 上界', { name: 'retries-max', type: 'tcp', target: '192.0.2.7:8123', retries: 6 }],
   [
     'expectedStatus 下界',
-    { name: 'expect-min', type: 'http', target: 'http://10.9.8.7:8123/', expectedStatus: 99 },
+    { name: 'expect-min', type: 'http', target: 'http://192.0.2.7:8123/', expectedStatus: 99 },
   ],
   [
     'expectedStatus 上界',
-    { name: 'expect-max', type: 'http', target: 'http://10.9.8.7:8123/', expectedStatus: 600 },
+    { name: 'expect-max', type: 'http', target: 'http://192.0.2.7:8123/', expectedStatus: 600 },
   ],
   [
     '未知 body 字段',
-    { name: 'unknown-field', type: 'http', target: 'http://10.9.8.7:8123/', jitter: 1 },
+    { name: 'unknown-field', type: 'http', target: 'http://192.0.2.7:8123/', jitter: 1 },
   ],
 ];
 
@@ -233,11 +233,11 @@ test('B4-AC-04 monitors 创建：http/tcp/ping 201+Location、默认值、摘要
   const cases = [
     {
       type: 'http',
-      target: 'http://10.9.8.7:8123/create-secret-path?probe=1',
-      summary: 'http://10.9.8.7:8123',
+      target: 'http://192.0.2.7:8123/create-secret-path?probe=1',
+      summary: 'http://192.0.2.7:8123',
     },
-    { type: 'tcp', target: '10.9.8.7:8123', summary: '10.9.8.7:8123' },
-    { type: 'ping', target: '10.9.8.7', summary: '10.9.8.7' },
+    { type: 'tcp', target: '192.0.2.7:8123', summary: '192.0.2.7:8123' },
+    { type: 'ping', target: '192.0.2.7', summary: '192.0.2.7' },
   ];
 
   for (const item of cases) {
@@ -255,13 +255,13 @@ test('B4-AC-04 monitors 创建校验：重名 409、非法类型/受禁目标/�
   seedMonitor(ctx.db, ctx.key, {
     name: 'Existing',
     type: 'http',
-    target: 'http://10.9.8.7:8123/existing',
-    summary: 'http://10.9.8.7:8123',
+    target: 'http://192.0.2.7:8123/existing',
+    summary: 'http://192.0.2.7:8123',
   });
 
   // 重名（大小写不敏感）→ 409 conflict。
   const duplicate = await ctx.request('POST', '/api/v1/monitors', {
-    body: { name: 'existing', type: 'http', target: 'http://10.9.8.7:8123/dup' },
+    body: { name: 'existing', type: 'http', target: 'http://192.0.2.7:8123/dup' },
   });
   assertApiError(duplicate, 409, 'conflict');
 
@@ -282,14 +282,14 @@ test('B4-AC-04 monitors 上限：已 50 条时创建 422（DB 直接 seed，不�
     seedMonitor(ctx.db, ctx.key, {
       name: `cap-${index}`,
       type: 'tcp',
-      target: `10.9.8.7:${port}`,
-      summary: `10.9.8.7:${port}`,
+      target: `192.0.2.7:${port}`,
+      summary: `192.0.2.7:${port}`,
     });
   }
   assert.equal(tableCount(ctx.db, 'service_monitors'), 50);
 
   const res = await ctx.request('POST', '/api/v1/monitors', {
-    body: { name: 'cap-51', type: 'http', target: 'http://10.9.8.7:8123/' },
+    body: { name: 'cap-51', type: 'http', target: 'http://192.0.2.7:8123/' },
   });
   const body = assertApiError(res, 422, 'validation_failed');
   assert.match(body.error.message, /50/);
@@ -300,7 +300,7 @@ test('B4-AC-04 monitors 上限：已 50 条时创建 422（DB 直接 seed，不�
 test('B4-AC-04 monitors ping 能力不支持：创建 422，列表 pingSupported=false', async (t) => {
   const ctx = await startApp(t, { b4PingCapability: PING_UNSUPPORTED });
   const res = await ctx.request('POST', '/api/v1/monitors', {
-    body: { name: 'ping-unsupported', type: 'ping', target: '10.9.8.7' },
+    body: { name: 'ping-unsupported', type: 'ping', target: '192.0.2.7' },
   });
   assertApiError(res, 422, 'validation_failed');
   assert.equal(tableCount(ctx.db, 'service_monitors'), 0);
@@ -407,8 +407,8 @@ function seedListWorld(ctx) {
     seedMonitor(ctx.db, ctx.key, {
       name: spec.name,
       type: 'http',
-      target: `http://10.9.8.7:${spec.port}/page`,
-      summary: `http://10.9.8.7:${spec.port}`,
+      target: `http://192.0.2.7:${spec.port}/page`,
+      summary: `http://192.0.2.7:${spec.port}`,
       status: spec.status,
       enabled: spec.enabled,
       notify: spec.notify,
@@ -503,8 +503,8 @@ test('B4-AC-04 monitors notifyMissing：渠道存在 false、无渠道 true、ke
   seedMonitor(ctx.db, ctx.key, {
     name: 'notify-on',
     type: 'http',
-    target: 'http://10.9.8.7:8123/notify',
-    summary: 'http://10.9.8.7:8123',
+    target: 'http://192.0.2.7:8123/notify',
+    summary: 'http://192.0.2.7:8123',
     notify: true,
     enabled: true,
   });
@@ -537,8 +537,8 @@ test('B4-AC-04 monitors notifyMissing：渠道存在 false、无渠道 true、ke
   seedMonitor(noKey.db, noKey.key, {
     name: 'notify-no-key',
     type: 'http',
-    target: 'http://10.9.8.7:8123/no-key',
-    summary: 'http://10.9.8.7:8123',
+    target: 'http://192.0.2.7:8123/no-key',
+    summary: 'http://192.0.2.7:8123',
     notify: true,
     enabled: true,
   });
@@ -553,8 +553,8 @@ function seedDetailWorld(ctx, NOW) {
   const monitor = seedMonitor(ctx.db, ctx.key, {
     name: 'detail-monitor',
     type: 'http',
-    target: 'http://10.9.8.7:8123/detail-secret-path',
-    summary: 'http://10.9.8.7:8123',
+    target: 'http://192.0.2.7:8123/detail-secret-path',
+    summary: 'http://192.0.2.7:8123',
     status: 'up',
     lastCheckedAt: iso(NOW - 60_000),
     lastResponseMs: 88,
@@ -628,8 +628,8 @@ test('B4-AC-04 monitors 详情：chart 24h/5 分钟桶仅 up、lastNotification 
   const odd = seedMonitor(ctx.db, ctx.key, {
     name: 'detail-odd-notify',
     type: 'tcp',
-    target: '10.9.8.7:8124',
-    summary: '10.9.8.7:8124',
+    target: '192.0.2.7:8124',
+    summary: '192.0.2.7:8124',
     lastNotifyResult: 'exploded',
   });
   const oddRes = await ctx.request('GET', `/api/v1/monitors/${odd.id}`);
@@ -646,8 +646,8 @@ function seedUpdateMonitor(ctx) {
   const monitor = seedMonitor(ctx.db, ctx.key, {
     name: 'update-target',
     type: 'http',
-    target: 'http://10.9.8.7:8123/update-old',
-    summary: 'http://10.9.8.7:8123',
+    target: 'http://192.0.2.7:8123/update-old',
+    summary: 'http://192.0.2.7:8123',
     group: 'old-group',
     status: 'up',
     enabled: true,
@@ -705,7 +705,7 @@ test('B4-AC-04 monitors 更新：字段更新、enabled 422、目标变更 409/�
 
   // 改 target / type 无确认 → 409，且不清空。
   res = await ctx.request('PUT', `/api/v1/monitors/${monitor.id}`, {
-    body: { target: 'http://10.9.8.7:8124/update-new' },
+    body: { target: 'http://192.0.2.7:8124/update-new' },
   });
   assertApiError(res, 409, 'conflict');
   res = await ctx.request('PUT', `/api/v1/monitors/${monitor.id}`, { body: { type: 'tcp' } });
@@ -723,13 +723,13 @@ test('B4-AC-04 monitors 目标变更确认：清心跳/可用率/last_*，target
   const { monitor } = seedUpdateMonitor(ctx);
   // 带确认后：心跳/可用率/上次结果清空，target_version+1，status pending。
   let res = await ctx.request('PUT', `/api/v1/monitors/${monitor.id}`, {
-    body: { target: 'http://10.9.8.7:8124/update-new', confirmTargetChange: true },
+    body: { target: 'http://192.0.2.7:8124/update-new', confirmTargetChange: true },
   });
   assert.equal(res.statusCode, 200, res.payload);
   assertJsonSuccess(res);
   const data = json(res).data;
   assert.equal(data.status, 'pending');
-  assert.equal(data.targetSummary, 'http://10.9.8.7:8124');
+  assert.equal(data.targetSummary, 'http://192.0.2.7:8124');
   assert.equal(data.lastCheckedAt, null);
   assert.equal(data.lastResponseMs, null);
   assert.equal(data.lastErrorType, '');
@@ -771,7 +771,7 @@ test('B4-AC-04 monitors 更新事务化：目标替换与字段更新同事务�
   const failed = await ctx.request('PUT', `/api/v1/monitors/${monitor.id}`, {
     body: {
       name: 'tx-renamed',
-      target: 'http://10.9.8.7:8124/tx-new',
+      target: 'http://192.0.2.7:8124/tx-new',
       confirmTargetChange: true,
     },
   });
@@ -789,7 +789,7 @@ test('B4-AC-04 monitors 更新事务化：目标替换与字段更新同事务�
   const ok = await ctx.request('PUT', `/api/v1/monitors/${monitor.id}`, {
     body: {
       name: 'tx-renamed',
-      target: 'http://10.9.8.7:8124/tx-new',
+      target: 'http://192.0.2.7:8124/tx-new',
       confirmTargetChange: true,
     },
   });
@@ -809,8 +809,8 @@ test('B4-AC-04 monitors enabled：true/false/同值幂等/非布尔 422', async 
   const monitor = seedMonitor(ctx.db, ctx.key, {
     name: 'enabled-monitor',
     type: 'http',
-    target: 'http://10.9.8.7:8123/enabled',
-    summary: 'http://10.9.8.7:8123',
+    target: 'http://192.0.2.7:8123/enabled',
+    summary: 'http://192.0.2.7:8123',
     status: 'up',
     enabled: true,
     lastCheckedAt: checkedAt,
@@ -868,12 +868,12 @@ test('B4-AC-04 monitors enabled：true/false/同值幂等/非布尔 422', async 
 
 test('B4-AC-04 monitors reveal target：200 明文、no-store、审计不含目标', async (t) => {
   const ctx = await startApp(t);
-  const target = 'http://10.9.8.7:8123/reveal-secret-target?token=abc';
+  const target = 'http://192.0.2.7:8123/reveal-secret-target?token=abc';
   const monitor = seedMonitor(ctx.db, ctx.key, {
     name: 'reveal-monitor',
     type: 'http',
     target,
-    summary: 'http://10.9.8.7:8123',
+    summary: 'http://192.0.2.7:8123',
   });
 
   const res = await ctx.request('POST', `/api/v1/monitors/${monitor.id}/secrets/target/reveal`);
@@ -897,12 +897,12 @@ test('B4-AC-04 monitors reveal target：200 明文、no-store、审计不含目�
 
 test('B4-AC-04 monitors key 不可用：reveal/create 503 unavailable 固定文案', async (t) => {
   const ctx = await startApp(t, { b4Crypto: { ...KEY_UNAVAILABLE } });
-  const target = 'http://10.9.8.7:8123/key-unavailable-secret';
+  const target = 'http://192.0.2.7:8123/key-unavailable-secret';
   const monitor = seedMonitor(ctx.db, ctx.key, {
     name: 'no-key-monitor',
     type: 'http',
     target,
-    summary: 'http://10.9.8.7:8123',
+    summary: 'http://192.0.2.7:8123',
   });
 
   let res = await ctx.request('POST', `/api/v1/monitors/${monitor.id}/secrets/target/reveal`);
@@ -912,7 +912,7 @@ test('B4-AC-04 monitors key 不可用：reveal/create 503 unavailable 固定文�
   assert.equal(res.payload.includes('key-unavailable-secret'), false);
 
   res = await ctx.request('POST', '/api/v1/monitors', {
-    body: { name: 'no-key-create', type: 'http', target: 'http://10.9.8.7:8123/new' },
+    body: { name: 'no-key-create', type: 'http', target: 'http://192.0.2.7:8123/new' },
   });
   body = assertApiError(res, 503, 'unavailable');
   assert.equal(body.error.message, '服务不可用');
@@ -923,12 +923,12 @@ test('B4-AC-04 monitors key 不可用：reveal/create 503 unavailable 固定文�
 
 test('B4-AC-04 monitors 删除：confirmName 不匹配 422、匹配 204、级联心跳、审计', async (t) => {
   const ctx = await startApp(t);
-  const target = 'http://10.9.8.7:8123/delete-secret-target';
+  const target = 'http://192.0.2.7:8123/delete-secret-target';
   const monitor = seedMonitor(ctx.db, ctx.key, {
     name: 'deletable',
     type: 'http',
     target,
-    summary: 'http://10.9.8.7:8123',
+    summary: 'http://192.0.2.7:8123',
   });
   for (let index = 0; index < 3; index += 1) {
     seedHeartbeat(ctx.db, monitor.id, {
@@ -1019,8 +1019,8 @@ test('B4-AC-04 monitors metrics：VM 关闭 200 enabled:false 且不调用 fetch
   const monitor = seedMonitor(ctx.db, ctx.key, {
     name: 'metrics-disabled',
     type: 'http',
-    target: 'http://10.9.8.7:8123/metrics',
-    summary: 'http://10.9.8.7:8123',
+    target: 'http://192.0.2.7:8123/metrics',
+    summary: 'http://192.0.2.7:8123',
   });
 
   let res = await ctx.request('GET', `/api/v1/monitors/${monitor.id}/metrics`);
@@ -1088,8 +1088,8 @@ test('B4-AC-04 monitors metrics：VM 不可达 503 vm_unavailable 固定文案�
   const monitor = seedMonitor(ctx.db, ctx.key, {
     name: 'metrics-unreachable',
     type: 'http',
-    target: 'http://10.9.8.7:8123/metrics',
-    summary: 'http://10.9.8.7:8123',
+    target: 'http://192.0.2.7:8123/metrics',
+    summary: 'http://192.0.2.7:8123',
   });
 
   const res = await ctx.request('GET', `/api/v1/monitors/${monitor.id}/metrics`);
@@ -1105,8 +1105,8 @@ function seedMetricsWorld(ctx) {
   const monitor = seedMonitor(ctx.db, ctx.key, {
     name: 'metrics-normal',
     type: 'http',
-    target: 'http://10.9.8.7:8123/metrics-normal',
-    summary: 'http://10.9.8.7:8123',
+    target: 'http://192.0.2.7:8123/metrics-normal',
+    summary: 'http://192.0.2.7:8123',
     targetVersion: 7,
   });
   return monitor;
@@ -1133,7 +1133,7 @@ async function assertMetricsCache(ctx, monitor, metricsFetch, first) {
   assert.deepEqual(json(res).data, first);
   assert.equal(metricsFetch.calls.length, 4);
   let update = await ctx.request('PUT', `/api/v1/monitors/${monitor.id}`, {
-    body: { target: 'http://10.9.8.7:8124/metrics-new', confirmTargetChange: true },
+    body: { target: 'http://192.0.2.7:8124/metrics-new', confirmTargetChange: true },
   });
   assert.equal(update.statusCode, 200, update.payload);
   assert.equal(
@@ -1147,7 +1147,7 @@ async function assertMetricsCache(ctx, monitor, metricsFetch, first) {
   assert.equal(metricsFetch.calls.length, 8);
   assert.deepEqual(json(res).data, first);
   update = await ctx.request('PUT', `/api/v1/monitors/${monitor.id}`, {
-    body: { type: 'tcp', target: '10.9.8.7:8125', confirmTargetChange: true },
+    body: { type: 'tcp', target: '192.0.2.7:8125', confirmTargetChange: true },
   });
   assert.equal(update.statusCode, 200, update.payload);
   res = await ctx.request('GET', `/api/v1/monitors/${monitor.id}/metrics`);
@@ -1197,7 +1197,7 @@ test('B4-AC-04 monitors metrics：VM 正常指标白名单/httpStatus 取整/缓
 test('B4-AC-04 monitors 审计 request_id 与响应头一致；成功响应 no-store', async (t) => {
   const ctx = await startApp(t);
   const create = await ctx.request('POST', '/api/v1/monitors', {
-    body: { name: 'audit-flow', type: 'http', target: 'http://10.9.8.7:8123/audit' },
+    body: { name: 'audit-flow', type: 'http', target: 'http://192.0.2.7:8123/audit' },
   });
   assert.equal(create.statusCode, 201);
   assertJsonSuccess(create);

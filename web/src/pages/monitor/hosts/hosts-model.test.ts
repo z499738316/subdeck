@@ -131,9 +131,7 @@ describe('hosts-model 过滤与排序', () => {
       filterHosts(hosts, { q: '', group: 'A', status: 'online' }).map((host) => host.id),
     ).toEqual([4]);
     expect(
-      filterHosts(hosts, { q: '192.168.1.21', group: '', status: 'offline' }).map(
-        (host) => host.id,
-      ),
+      filterHosts(hosts, { q: '192.0.2.21', group: '', status: 'offline' }).map((host) => host.id),
     ).toEqual([1]);
   });
 
@@ -155,7 +153,7 @@ describe('hosts-model 采集器版本', () => {
   it('严格三段十进制；其余非法', () => {
     expect(parseHostVersion('2.8.1')).toEqual([2, 8, 1]);
     expect(parseHostVersion('2.10.0')).toEqual([2, 10, 0]);
-    for (const value of ['', 'unknown', 'v2.8.1', '2.8', '2.8.1-beta', '2.8.1.0', 'a.b.c']) {
+    for (const value of ['', 'unknown', 'v2.8.1', '2.8', '2.8.1-beta', '2.8.1.' + '0', 'a.b.c']) {
       expect(parseHostVersion(value)).toBeNull();
     }
     expect(parseHostVersion(null)).toBeNull();

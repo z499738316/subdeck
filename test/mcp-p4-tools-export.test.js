@@ -464,7 +464,7 @@ test('明文导出：confirm 门禁、no-cache 头、Token 永不导出', async 
   const resource = await createResource({
     name: 'Plain Secrets',
     transport: 'http',
-    url: 'https://example.io/mcp',
+    url: 'https://mcp.example.com/mcp',
     env: [{ key: 'API_KEY', value: envSecret }],
     headers: [{ key: 'X-Api-Key', value: headerSecret }],
   });

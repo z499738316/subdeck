@@ -12,15 +12,15 @@ supersedes: []
 
 ## 1. 形态
 
-Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vite 构建的静态前端、公开资源/聚合端点、内置 MCP 与 AI 聚合；SQLite 持久化，无外部数据库或消息队列；运行时依赖白名单 `fastify` + `@fastify/cookie`（3.0-B0 起）。单 Docker 镜像、单容器，适合个人/小团队。
+Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vite 构建的静态前端、公开资源/聚合端点、内置 MCP 与 AI 聚合；SQLite 持久化，无外部数据库或消息队列；运行时依赖白名单 `fastify` + `@fastify/cookie`（3.0 起）。单 Docker 镜像、单容器，适合个人/小团队。
 
-默认入口是 Fastify：`server.js` → `src/entry/fastify-entry.js`（`initDb` → `buildApp` → listen → 后台任务）；管理 API 为 `/api/v1` 与 `/deck/api/v1`，旧 `/api` 管理路径 404。B7 起旧 HTTP/旧装配/旧门面已删除，无回退开关；未迁移的 2.10.2 库由 `initDb` fail-fast（`DATABASE_NOT_EMPTY_UNMIGRATED`）。
+默认入口是 Fastify：`server.js` → `src/entry/fastify-entry.js`（`initDb` → `buildApp` → listen → 后台任务）；管理 API 为 `/api/v1` 与 `/deck/api/v1`，旧 `/api` 管理路径 404。3.0 起旧 HTTP/旧装配/旧门面已删除，无回退开关；未迁移的 2.10.2 库由 `initDb` fail-fast（`DATABASE_NOT_EMPTY_UNMIGRATED`）。
 
-### 1.1 3.0 横切与数据基线（B1/B2；B6a 起接入默认入口）
+### 1.1 3.0 横切与数据基线（3.0 基线）
 
-- Fastify 入口已装配 B1 横切：requestId（`x-request-id` 与 `error.requestId`）、统一错误体 `{error:{code,message,fieldErrors,requestId,details?}}`、认证/Cookie/登录限流、CSRF Origin 校验、访问日志/499/hijack、安全头、404/405+`Allow`、body/query 语义与限流骨架。B6a 起 `server.js` 默认加载该入口，不再经过旧 HTTP 层；此前 B1/B2 的骨架与测试状态到此结束。
-- 3.0 数据入口是 `src/platform/db.js` 的 `initDb()`：默认入口启动时显式调用；只在显式调用/CLI 时建库、校验 `secret.key` 并应用 baseline；`docs/schema-3.0.md` 是 3.0 schema 唯一契约；2.10.2→3.0 用 `scripts/migrate-2.10.2-to-3.0.mjs`，备份/恢复用 `scripts/db-backup.mjs`/`scripts/db-restore.mjs`。旧 HTTP/旧 DB 已随 B7 删除，不再承担默认读写；2.10.2 数据必须先迁移，未迁移库由默认入口 fail-fast。
-- B1 的 requestId 与 B2 `access_logs.request_id`/`audit_logs.request_id` 同名；`auth_sessions` 为预留空表，B6a 起默认入口仍用进程内会话，从旧入口切换后需重新登录。
+- Fastify 入口已装配 3.0 横切：requestId（`x-request-id` 与 `error.requestId`）、统一错误体 `{error:{code,message,fieldErrors,requestId,details?}}`、认证/Cookie/登录限流、CSRF Origin 校验、访问日志/499/hijack、安全头、404/405+`Allow`、body/query 语义与限流骨架。`server.js` 默认加载该入口，不再经过旧 HTTP 层；迁移期骨架与测试已在 3.0 中替换。
+- 3.0 数据入口是 `src/platform/db.js` 的 `initDb()`：默认入口启动时显式调用；只在显式调用/CLI 时建库、校验 `secret.key` 并应用 baseline；`docs/schema-3.0.md` 是 3.0 schema 唯一契约；2.10.2→3.0 用 `scripts/migrate-2.10.2-to-3.0.mjs`，备份/恢复用 `scripts/db-backup.mjs`/`scripts/db-restore.mjs`。旧 HTTP/旧 DB 已删除，不再承担默认读写；2.10.2 数据必须先迁移，未迁移库由默认入口 fail-fast。
+- requestId 在 `access_logs.request_id`/`audit_logs.request_id` 使用同名列；`auth_sessions` 为预留空表，3.0 默认入口仍用进程内会话，从旧版切换后需重新登录。
 
 ## 2. 进程与端口
 
@@ -28,8 +28,8 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 - Docker 镜像的 PID 1 是监督脚本 `subdeck-vm-start`：默认启动内置 VictoriaMetrics（固定 `v1.157.0`，仅监听 `127.0.0.1:8428`，`-search.latencyOffset` 由 `VM_LATENCY_OFFSET` 控制，默认 `10s`、范围 1–300 秒、非法回退）与 `node --no-warnings server.js` 两个子进程；TERM/INT 转发给两者，Node 退出后终止 VM 并透传退出码。`VM_ENABLED=0` 时在 mkdir/日志前直接 exec 原命令（PID 1 为 Node）。本地 `npm start` / `npm run dev` 不启动 VM；容器仍只 `EXPOSE 8787`，不新增公开端点。
 - `HOST` 默认 `0.0.0.0`，`PORT` 默认 `8787`；`PROXY_SOCKET`（可选 Unix socket）仅供反向代理，TCP 端口仍用于直连与健康检查。
 - 请求体上限：普通 `8 MiB`，AI `32 MiB`；ASR 上传读取超时 60s。
-- 后台任务：节假日调度、资源/订阅/书源/TVBox 体检、主机采样保留（`startHostRetention`，每小时清理、只保留最近 24 小时，并清理已用/过期超过 1 小时的一次性安装短链接）、服务监控探测与心跳保留（`startMonitorScheduler` / `startMonitorRetention`，约 5 秒 tick，全局在途 ≤10，每项同一时刻最多 1 个周期；心跳保留 30 天）、通知与 AI 用量计数。3.0 默认入口的唯一注册点是 `src/modules/b6a/tasks.js`：`BACKGROUND_TASK_NAMES` 固定 14 项（13 个 `start*` 调度 + `readHolidayRemoteConfig`），覆盖服务监控 HTTP/TCP/Ping 探测与状态变化通知、B3c 体检、B5b MCP 与来源同步通知；入口创建任务集并在关闭时 `stopAll()`；任务注册唯一来源就是该文件。
-- 启动/关闭由 B6a 入口编排：启动 `initDb` → 内嵌 Sub-Store（可降级，得到 `substoreBaseUrl`）→ `buildApp({db,dataDir,keyPath,substoreBaseUrl,accessLogSink,b4ReportEnqueue,notificationDelivery,failWithoutDb:true})` → `ensureAdminPassword` → `TRUST_PROXY` 主机名解析（30s 刷新）→ `PROXY_SOCKET` → `listen` → 后台任务；关闭 `stopAll()` → `app.close()`（含 MCP SSE/services dispose）→ 停内嵌 Sub-Store → **await** 通知 flush 与 `flushVmMetrics`（各自在剩余预算内，单次通知 flush 上限 500ms）→ 关代理 socket 并 unlink → 关库 → `exit(0)`，总预算 5 秒。启动失败（DB/装配/代理 socket/listen）与 5 秒兜底共用同一清理链：停任务/子进程（兜底 SIGKILL）、删 socket、关库；不留半启动进程。
+- 后台任务：节假日调度、资源/订阅/书源/TVBox 体检、主机采样保留（`startHostRetention`，每小时清理、只保留最近 24 小时，并清理已用/过期超过 1 小时的一次性安装短链接）、服务监控探测与心跳保留（`startMonitorScheduler` / `startMonitorRetention`，约 5 秒 tick，全局在途 ≤10，每项同一时刻最多 1 个周期；心跳保留 30 天）、通知与 AI 用量计数。3.0 默认入口的唯一注册点是 `src/modules/b6a/tasks.js`：`BACKGROUND_TASK_NAMES` 固定 14 项（13 个 `start*` 调度 + `readHolidayRemoteConfig`），覆盖服务监控 HTTP/TCP/Ping 探测与状态变化通知、资源/订阅/书源/TVBox 体检与 MCP 来源同步通知；入口创建任务集并在关闭时 `stopAll()`；任务注册唯一来源就是该文件。
+- 启动/关闭由默认入口编排：启动 `initDb` → 内嵌 Sub-Store（可降级，得到 `substoreBaseUrl`）→ `buildApp({db,dataDir,keyPath,substoreBaseUrl,accessLogSink,b4ReportEnqueue,notificationDelivery,failWithoutDb:true})` → `ensureAdminPassword` → `TRUST_PROXY` 主机名解析（30s 刷新）→ `PROXY_SOCKET` → `listen` → 后台任务；关闭 `stopAll()` → `app.close()`（含 MCP SSE/services dispose）→ 停内嵌 Sub-Store → **await** 通知 flush 与 `flushVmMetrics`（各自在剩余预算内，单次通知 flush 上限 500ms）→ 关代理 socket 并 unlink → 关库 → `exit(0)`，总预算 5 秒。启动失败（DB/装配/代理 socket/listen）与 5 秒兜底共用同一清理链：停任务/子进程（兜底 SIGKILL）、删 socket、关库；不留半启动进程。
 - 健康检查 `GET /health` 返回 `{"status":"ok","version":"<package.json version>"}`；版本只在 `src/infra/config.js` 从 `package.json` 读取。非 GET/HEAD（含 TRACE/PROPFIND 与非法 query/body）在 body/query 预检前统一 `405` + `Allow: GET, HEAD` + `no-store` + `text/plain`。
 
 ## 3. 目录与数据
@@ -119,7 +119,7 @@ npm run docs:check          # 文档治理校验
 | 部署 | 构建、发布、备份、回滚、冒烟 | 需求决策、改业务代码 |
 | 助理 | 澄清、调度、门禁、汇报 | 代替专业角色交付 |
 
-生产主机、目录、镜像、备份与回滚只写在 `.claude/agents/context/deploy.md`，本文件不复制。`CHANGELOG.md` 与 `docs/usage.md` 示例中的历史域名/IP 仅为历史记录或示例，不代表当前生产入口。
+生产主机、目录、镜像、备份与回滚只写在内部部署手册（不随公开仓库发布），本文件不复制。`CHANGELOG.md` 与 `docs/usage.md` 示例中的历史域名/IP 仅为历史记录或示例，不代表当前生产入口。
 
 ## 8. 公开端点摘要
 

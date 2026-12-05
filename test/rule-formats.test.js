@@ -12,9 +12,9 @@ const MATRIX = [
   'DOMAIN-SUFFIX,example.org,REJECT',
   'DOMAIN-KEYWORD,ads,REJECT',
   'DOMAIN-REGEX,^a.*$,REJECT',
-  'IP-CIDR,10.0.0.0/8,REJECT',
+  'IP-CIDR,198.51.100.0/24,REJECT',
   'IP-CIDR6,2001:db8::/32,REJECT',
-  'SRC-IP-CIDR,192.168.0.0/16,REJECT',
+  'SRC-IP-CIDR,203.0.113.0/24,REJECT',
   'DST-PORT,8080,REJECT',
   'SRC-PORT,443,REJECT',
   'GEOIP,CN,REJECT',
@@ -41,9 +41,9 @@ test('sing-box 矩阵：字段正确、去重、不可转换规则带行号跳�
   assert.deepEqual(parsed.rules[1], { domain_suffix: ['example.org'] });
   assert.deepEqual(parsed.rules[2], { domain_keyword: ['ads'] });
   assert.deepEqual(parsed.rules[3], { domain_regex: ['^a.*$'] });
-  assert.deepEqual(parsed.rules[4], { ip_cidr: ['10.0.0.0/8'] });
+  assert.deepEqual(parsed.rules[4], { ip_cidr: ['198.51.100.0/24'] });
   assert.deepEqual(parsed.rules[5], { ip_cidr: ['2001:db8::/32'] });
-  assert.deepEqual(parsed.rules[6], { source_ip_cidr: ['192.168.0.0/16'] });
+  assert.deepEqual(parsed.rules[6], { source_ip_cidr: ['203.0.113.0/24'] });
   assert.deepEqual(parsed.rules[7], { port: ['8080'] });
   assert.deepEqual(parsed.rules[8], { source_port: ['443'] });
   assert.deepEqual(parsed.rules[9], { domain: ['direct.example'] });
@@ -72,7 +72,7 @@ test('AdGuard 只输出所选策略的域名规则，跳过项包含行号与原
   assert.match(result.body, /^\|\|dup\.example\^$/m);
   assert.ok(!result.body.includes('||direct.example^'));
   assert.ok(!result.body.includes('ads'));
-  assert.ok(!result.body.includes('10.0.0.0/8'));
+  assert.ok(!result.body.includes('198.51.100.0/24'));
   assert.equal(result.stats.converted, 3);
   assert.ok(result.stats.skipped >= 13);
   const keyword = result.skipped.find((item) => item.type === 'DOMAIN-KEYWORD');
@@ -86,10 +86,13 @@ test('AdGuard 只输出所选策略的域名规则，跳过项包含行号与原
 });
 
 test('AdGuard 选择其他策略时 results 为空但仍输出合法注释文件', () => {
-  const result = convertRuleSources(sources('DOMAIN,a.example,DIRECT\nDOMAIN-SUFFIX,b.example,REJECT\n'), {
-    format: RULE_FORMAT_ADGUARD,
-    strategy: 'DIRECT',
-  });
+  const result = convertRuleSources(
+    sources('DOMAIN,a.example,DIRECT\nDOMAIN-SUFFIX,b.example,REJECT\n'),
+    {
+      format: RULE_FORMAT_ADGUARD,
+      strategy: 'DIRECT',
+    },
+  );
   assert.match(result.body, /^\|a\.example\^$/m);
   assert.ok(!result.body.includes('b.example'));
   assert.equal(result.stats.converted, 1);
@@ -120,45 +123,47 @@ test('空规则集输出合法空结构与 200 等价响应', () => {
 test('behavior=domain/ipcidr 的纯值规则集按对应字段输出', () => {
   const domain = convertRuleSources(
     [{ content: 'example.com\nexample.net\n', behavior: 'domain' }],
-    { format: RULE_FORMAT_SING_BOX }
+    { format: RULE_FORMAT_SING_BOX },
   );
   assert.deepEqual(JSON.parse(domain.body).rules, [
     { domain_suffix: ['example.com'] },
     { domain_suffix: ['example.net'] },
   ]);
   // 无策略，AdGuard 全部跳过但仍 200 合法空文件
-  const adg = convertRuleSources(
-    [{ content: 'example.com\n', behavior: 'domain' }],
-    { format: RULE_FORMAT_ADGUARD, strategy: 'REJECT' }
-  );
+  const adg = convertRuleSources([{ content: 'example.com\n', behavior: 'domain' }], {
+    format: RULE_FORMAT_ADGUARD,
+    strategy: 'REJECT',
+  });
   assert.equal(adg.stats.converted, 0);
   assert.match(adg.skipped[0].reason, /策略/);
 
   const ip = convertRuleSources(
-    [{ content: '10.0.0.0/8\n2001:db8::/32\n', behavior: 'ipcidr' }],
-    { format: RULE_FORMAT_SING_BOX }
+    [{ content: '198.51.100.0/24\n2001:db8::/32\n', behavior: 'ipcidr' }],
+    { format: RULE_FORMAT_SING_BOX },
   );
   assert.deepEqual(JSON.parse(ip.body).rules, [
-    { ip_cidr: ['10.0.0.0/8'] },
+    { ip_cidr: ['198.51.100.0/24'] },
     { ip_cidr: ['2001:db8::/32'] },
   ]);
 });
 
 test('YAML rule-provider 归一化后可转换，注释与大小写兼容', () => {
-  const yaml = `payload:\n  - "DOMAIN-SUFFIX,yaml.example,REJECT"\n  - "IP-CIDR,172.16.0.0/12,REJECT"\n`;
+  const yaml = `payload:\n  - "DOMAIN-SUFFIX,yaml.example,REJECT"\n  - "IP-CIDR,198.18.0.0/15,REJECT"\n`;
   const parsed = parseRuleSource(yaml, { behavior: 'classical' });
   assert.equal(parsed.rules.length, 2);
   const result = convertRuleSources(sources(yaml), { format: RULE_FORMAT_SING_BOX });
   assert.deepEqual(JSON.parse(result.body).rules, [
     { domain_suffix: ['yaml.example'] },
-    { ip_cidr: ['172.16.0.0/12'] },
+    { ip_cidr: ['198.18.0.0/15'] },
   ]);
 });
 
 test('AdGuard 过滤通配符与过滤语法字符，避免注入', () => {
   const result = convertRuleSources(
-    sources('DOMAIN,*.wild.example,REJECT\nDOMAIN,evil|example^,REJECT\nDOMAIN-SUFFIX,+.ok.example,REJECT\n'),
-    { format: RULE_FORMAT_ADGUARD, strategy: 'REJECT' }
+    sources(
+      'DOMAIN,*.wild.example,REJECT\nDOMAIN,evil|example^,REJECT\nDOMAIN-SUFFIX,+.ok.example,REJECT\n',
+    ),
+    { format: RULE_FORMAT_ADGUARD, strategy: 'REJECT' },
   );
   assert.ok(!result.body.includes('*.wild'));
   assert.ok(!result.body.includes('evil|'));

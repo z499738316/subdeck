@@ -23,10 +23,11 @@ npm run test:web        # 前端单测（Vitest）
 npm run e2e             # Playwright（串行，调试单文件用）
 npm run e2e:sharded     # 并行 e2e：构建一次 + 默认 2 个独立 shard（E2E_SHARDS=1..4）；gate:test 用它
 npm run docs:check      # 文档/规范/链接/密钥/行数/DESIGN token 校验
-node scripts/db-migrate.mjs apply --data-dir <绝对目录>   # 3.0 显式初始化/迁移（B2）
+npm run licenses:check  # 生产依赖 + 前端打包闭包许可证覆盖
+npm run public:check    # 公开树构建、docs:check 与脱敏扫描（末行 scanned=n hits=0）
+node scripts/db-migrate.mjs apply --data-dir <绝对目录>   # 3.0 显式初始化/迁移
 node scripts/db-backup.mjs --data-dir <绝对目录>          # VACUUM INTO 备份 + manifest/SHA256
 node scripts/db-restore.mjs --backup <目录> --data-dir <绝对目录> [--force]
-node scripts/check-pipeline-artifacts.mjs --stage dev   # 产物衔接检查（门禁带 --strict：FAIL 阻断）
 ```
 
 单测示例：`node --test test/xxx.test.js`、`npx vitest run web/src/...`、`npx playwright test e2e/xxx.spec.ts`。
@@ -34,12 +35,12 @@ node scripts/check-pipeline-artifacts.mjs --stage dev   # 产物衔接检查（�
 ## 硬约束（必须）
 
 - 不提交、不输出、不写入日志/截图/群消息：密钥、token、App Secret、`secret.key`、真实公开 slug/链接、生产凭据。
-- 生产写操作、部署、重启、改生产配置只能由部署角色在用户明确确认后执行；其他角色不得自行 SSH 或操作生产。
+- 生产写操作、部署、重启、改生产配置必须在用户明确确认后执行；不得自行 SSH 或操作生产。
 - 测试写操作只限任务授权 + 唯一前缀 + 用后清理；不得写既有生产数据、不得真实外发通知。
 - 跨主机破坏性操作（PVE/CT 销毁、存储销毁、NAS 系统变更）必须先向用户确认命令、影响、回滚方式。
 - 不删除历史文档；只归档。`docs/archive/` 下的内容不得作为当前规范。
-- 不手改构建产物；不改 `.claude/pipeline/` 历史任务产物；不 force-push。
-- 不做旧版兼容：替代旧功能时直接采用新方式，但在产物与汇报中列「不兼容变更（旧 → 新）」。
+- 不手改构建产物；不 force-push；不做旧版兼容，替代旧功能时在产物与汇报中列「不兼容变更（旧 → 新）」。
+- 公开仓库前必须通过 `npm run public:check`（0 命中）、`npm run licenses:check` 与 `docs:check`；不公开真实域名/IP/邮箱/凭据路径。
 
 ## 仓库地图
 
@@ -53,23 +54,21 @@ node scripts/check-pipeline-artifacts.mjs --stage dev   # 产物衔接检查（�
 | `web/src/` | 前端源码（app/pages/components/styles/lib/hooks） |
 | `public/` | Vite 构建产物与静态资源；不手写页面 JS/CSS |
 | `test/`、`web/src/**/*.test.*`、`e2e/` | 后端/前端/e2e 测试 |
-| `scripts/` | 构建、门禁、格式、文档检查脚本 |
-| `.claude/agents/` | 角色人格、worker、context 领域知识 |
-| `.claude/skills/` | 重复流程 skill |
-| `.claude/pipeline/<task>/` | 当前任务产物 `00-request`…`05-deploy`、只读 `prep/` |
-| `docs/` | 长期文档（索引 `docs/README.md`） |
+| `scripts/` | 构建、门禁、格式、文档/许可证/公开树检查脚本 |
+| `docs/` | 长期文档（索引 `docs/README.md`）；`docs/en/` 为英文文档 |
 | `DESIGN.md` | UI 单一设计契约；值以 `web/src/styles/tokens.css` 为准 |
+| 内部 AI 流水线配置 | 属于内部研发工具，不随公开仓库发布；外部贡献者无需使用 |
 
 ## 文档地图与阅读顺序
 
 先读 `docs/README.md`（唯一索引），再按角色进入 current 文档：
 
-1. 所有人：`AGENTS.md` → `docs/README.md` → 当前任务 `00-request.md`。
-2. 产品：`docs/architecture.md` → `context/product.md` → 当前任务。
-3. UI：`DESIGN.md` → `context/ui.md` → `web/src/styles/tokens.css`。
-4. 研发：`docs/architecture.md` → `docs/coding-standards.md` → `context/dev.md`。
-5. 测试：`docs/test-data-fixture.md` → `docs/coding-standards.md` → `context/test.md`。
-6. 部署：`docs/architecture.md` → `context/deploy.md` → 当前任务 `05-deploy.md`。
+1. 所有人：`AGENTS.md` → `docs/README.md` → `README.md`。
+2. 产品：`docs/architecture.md` → `README.md`。
+3. UI：`DESIGN.md` → `docs/coding-standards.md` 前端章节 → `web/src/styles/tokens.css`。
+4. 研发：`docs/architecture.md` → `docs/coding-standards.md` → 相关领域文档。
+5. 测试：`docs/test-data-fixture.md` → `docs/coding-standards.md` 测试章节。
+6. 部署：`docs/architecture.md` → `docs/migrations/3.0-upgrade.md` → `docs/usage.md` 部署/反代/备份章节。
 
 规则：一条规则只有一个事实来源；发现文档互相矛盾，以 `docs/README.md` 标记的 `current` 为准，并在当前任务中修正。不要读取 `docs/archive/` 作为规范。
 
@@ -84,32 +83,15 @@ node scripts/check-pipeline-artifacts.mjs --stage dev   # 产物衔接检查（�
 | 代码规范 | `docs/coding-standards.md`（v3.3） |
 | AI 助手/MCP 契约 | `docs/ai-assistant-mcp.md` |
 | 视觉意图/token/动效预算 | `DESIGN.md`；值以 `tokens.css` 为准 |
-| 部署/发布/回滚 | `.claude/agents/context/deploy.md` |
-| 角色边界/产物 | `.claude/agents/<role>.md` |
+| 公开树/脱敏口径 | `docs/open-source.md` + `scripts/open-source-manifest.json` |
 | 历史 | `docs/archive/**` + `CHANGELOG.md` |
-| 任务产物 | `.claude/pipeline/**`，非事实源 |
 
-## 流水线
+## 开发流程
 
-- 状态机：`feishu-pipeline`；同一时间只允许一个 active 任务。
-- 阶段：product → ui → dev → test → deploy；产物 `01-requirements.md`…`05-deploy.md`。
-- 跨阶段只允许只读 `prep/` 并行；不得提前写 01–05、不得提前部署。
-- 单个父代理最多 5 个子代理，只嵌套一层、前台执行；通常 2–3 个，有共享文件/数据/端口冲突时回退串行。
-- 研发完成必须过 `npm run gate:dev`；测试完成必须过 `npm run gate:test`。唯一受控例外：发布后回归（04 写明无代码改动）或发版任务 `--tested-commit..HEAD` 只含版本白名单文件时，可用 `feishu-pipeline finish test --skip-gate --reason ...` 跳过本地全量门禁；产物衔接检查 strict 仍必须通过，任何代码/测试/配置改动都不得跳过。
-- 生产发布必须用户确认；确认前停在待发布。回滚方案必须写在 `05-deploy.md`。
-- 返工/打回走 `feishu-pipeline reject/rework`，同一问题最多 2 次，之后由助理/用户裁决。
-- `finish dev/test` 附带产物衔接检查（`scripts/check-pipeline-artifacts.mjs`）：01 AC ↔ 03 覆盖 ↔ 04 结论；dev/test 门禁命令带 `--strict`，关键缺项 FAIL 阻断、WARN 不阻断。`05-deploy.md` 的发布检查由部署角色在发布前手动执行 `--stage deploy`。
-
-## 角色与阶段
-
-| 角色 | 负责 | 产物 |
-| --- | --- | --- |
-| 助理 | 需求澄清、调度、门禁、汇报 | `00-request.md` |
-| 产品 | 需求、范围、验收标准 | `01-requirements.md` |
-| UI | 界面/交互/响应式/视觉契约 | `02-ui.md` |
-| 研发 | 实现、自测、改动摘要 | `03-dev.md` |
-| 测试 | 独立验证、复现、部署结论 | `04-test.md` |
-| 部署 | 构建、发布、备份、回滚、冒烟 | `05-deploy.md` |
+- 功能变更先补测试，再跑 `npm run gate:dev`；提交前工作区干净、diff 只含预期文件。
+- 生产发布必须用户确认；确认前停在待发布，回滚方案写在发布任务产物中。
+- 公开仓库前必须完成：`npm run public:check` 0 命中、`npm run licenses:check`、`npm run docs:check`、`npm audit --omit=dev --audit-level=high`；仓库公开/历史重写/镜像推送由用户单独确认。
+- 不把“本地能跑”当“可发布”。
 
 ## 完成定义
 

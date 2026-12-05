@@ -12,7 +12,7 @@ Sub-Deck 是自托管的订阅聚合与 AI 聚合管理台：集中管理规则�
 
 当前版本：**3.0.0-alpha.1**（以 `package.json` 为准）
 
-- 单实例、单镜像、SQLite；运行时依赖白名单 `fastify` + `@fastify/cookie`（3.0-B0 起）。
+- 单实例、单镜像、SQLite；运行时依赖白名单 `fastify` + `@fastify/cookie`（3.0 起）。
 - 前端 React 19 + Vite + Tailwind CSS v4，深色/浅色主题，390px 移动端可用。
 - 内置 MCP server 与 AI 聚合（Anthropic Messages / OpenAI Chat Completions / OpenAI Responses）。
 
@@ -23,13 +23,33 @@ Sub-Deck 是自托管的订阅聚合与 AI 聚合管理台：集中管理规则�
 ```bash
 docker run -d --name subdeck \
   -p 8787:8787 \
-  -e ADMIN_PASSWORD='请替换为强密码' \
+  -e ADMIN_PASSWORD='<强口令>' \
   -v "$PWD/data:/data" \
   -v "$PWD/substore-data:/data/substore" \
   ghcr.io/your-org/subdeck:latest
 ```
 
-打开 `http://127.0.0.1:8787`，用 `ADMIN_PASSWORD` 登录。首次启动会初始化数据库并生成 `data/secret.key`；`data/` 与 `substore-data/` 必须一起备份，丢失 `secret.key` 将无法解密已保存的密钥与配置。
+打开 `http://127.0.0.1:8787`，用 `ADMIN_PASSWORD` 登录。首次启动会初始化数据库并生成 `data/secret.key`；`data/` 与 `substore-data/` 必须一起备份，丢失 `secret.key` 将无法解密已保存的密钥与配置。`ADMIN_PASSWORD` 必须替换为强口令，不要把示例占位用于可从网络访问的实例；对外部署前先按 [`docs/usage.md`](docs/usage.md) 配置反向代理与 HTTPS。
+
+从源码构建镜像分两条路径：
+
+- **开发/测试构建（自动升级不可用，不用于生产发布）**：仓库外生成临时 Ed25519 key，用 BuildKit secret 传入，并打开 `AGENT_TEST_BUILD=1`；采集器内置测试公钥。
+
+```bash
+KEY_DIR=$(mktemp -d)
+openssl genpkey -algorithm ed25519 -out "$KEY_DIR/agent.key"
+chmod 600 "$KEY_DIR/agent.key"
+PUB=$(openssl pkey -in "$KEY_DIR/agent.key" -pubout -outform DER | tail -c 32 | base64 -w0)
+docker build --build-arg VERSION="$(node -p "require('./package.json').version")" \
+  --build-arg REVISION="$(git rev-parse --short HEAD)" \
+  --build-arg AGENT_TEST_BUILD=1 --build-arg AGENT_TEST_PUBLIC_KEY_B64="$PUB" \
+  --secret id=agent_signing_key,src="$KEY_DIR/agent.key" -t sub-deck:dev-test .
+rm -rf "$KEY_DIR"
+```
+
+- **官方签名构建（仅维护者）**：使用仓库外 600 权限的生产 Ed25519 key，不传 `AGENT_TEST_BUILD`，key 必须与 `agent/upgrade_trust.go` 内置公钥一致；私钥不进仓库/构建上下文/镜像/日志。公开镜像地址占位 `ghcr.io/your-org/subdeck`，本仓库不推送镜像。详见 `Dockerfile` 头部注释与 [`docs/en/deployment.md`](docs/en/deployment.md)。
+
+`docker-compose.yml` 默认使用本地镜像 `sub-deck:latest`（`SUB_DECK_IMAGE` 可覆盖），不包含 `build:`/生产 key；把上面的 `-t sub-deck:dev-test` 改为 `-t sub-deck:latest` 后再 `docker compose up -d`，或设置 `SUB_DECK_IMAGE=sub-deck:dev-test` 使用测试 tag。
 
 镜像内置 VictoriaMetrics（固定版本，仅容器内 `127.0.0.1:8428`，数据在 `data/victoriametrics/`），默认开启；不需要时设 `VM_ENABLED=0` 即可关闭并回到单进程行为。2.10.0 起主机与服务长期指标在 SQLite 提交成功后异步写入 VM，主机卡/服务详情提供 1h/24h/7d/30d「历史」对话框；VM 关闭或不可用不影响现有页面。详见 [`docs/usage.md`](docs/usage.md)。
 
@@ -39,7 +59,7 @@ docker run -d --name subdeck \
 
 ```bash
 npm ci
-DATA_DIR=/tmp/subdeck-data ADMIN_PASSWORD='请替换为强密码' npm start
+DATA_DIR=/tmp/subdeck-data ADMIN_PASSWORD='<强口令>' npm start
 # 开发模式
 DATA_DIR=/tmp/subdeck-data npm run dev
 npm run dev:web
@@ -104,7 +124,7 @@ test/                     # node:test 后端测试
 e2e/                      # Playwright
 scripts/                  # 构建、门禁、检查脚本
 docs/                     # 长期文档；索引 docs/README.md
-.claude/                  # 角色、技能、流水线产物
+（内部 AI 流水线配置不随公开仓库发布）
 ```
 
 更完整的进程/端口/数据流/模块边界见 [`docs/architecture.md`](docs/architecture.md)。
@@ -115,12 +135,14 @@ docs/                     # 长期文档；索引 docs/README.md
 npm run gate:dev    # git diff --check + lint + format + typecheck + build:web + size
 npm run gate:test   # gate:dev + 后端全量测试 + 前端测试 + e2e
 npm run docs:check  # 文档/规范/链接/版本/密钥检查
+npm run licenses:check  # 生产依赖 + 前端打包闭包许可证覆盖
+npm run public:check    # 公开树构建、docs:check 与脱敏扫描（末行 scanned=n hits=0）
 ```
 
 - 后端测试：`npm test`（`node:test`，测试文件数量以脚本发现为准）
 - 前端测试：`npm run test:web`（Vitest + RTL）
 - 端到端：`npm run e2e`（Playwright）
-- 代码规范：[`docs/coding-standards.md`](docs/coding-standards.md) v3.1
+- 代码规范：[`docs/coding-standards.md`](docs/coding-standards.md) v3.3
 - 文档入口：[`AGENTS.md`](AGENTS.md) → [`docs/README.md`](docs/README.md)
 
 ## 公开端点（摘要）
@@ -147,22 +169,29 @@ npm run docs:check  # 文档/规范/链接/版本/密钥检查
 
 | 文档 | 内容 |
 | --- | --- |
-| [`AGENTS.md`](AGENTS.md) | 项目事实、命令、硬约束、角色与流水线（所有 AI 工具入口） |
-| [`docs/README.md`](docs/README.md) | 文档唯一索引、阅读顺序、归档清单 |
+| [`AGENTS.md`](AGENTS.md) | 项目事实、命令、硬约束、文档地图（所有 AI 工具入口） |
+| [`docs/README.md`](docs/README.md) | 文档唯一索引、阅读顺序、英文文档入口 |
 | [`docs/architecture.md`](docs/architecture.md) | 进程/端口/目录/数据流/仓库地图/公开端点 |
 | [`docs/usage.md`](docs/usage.md) | 部署、初始化、使用、反代、备份、安全 |
-| [`docs/coding-standards.md`](docs/coding-standards.md) | 代码规范 v3.1 |
+| [`README.en.md`](README.en.md) | 英文概览、快速开始、环境变量、公开端点 |
+| [`docs/en/deployment.md`](docs/en/deployment.md) | 英文部署、备份、升级、回滚、签名与多架构说明 |
+| [`docs/en/security.md`](docs/en/security.md) | 英文威胁模型、安全边界与披露流程 |
+| [`docs/open-source.md`](docs/open-source.md) | 公开树、脱敏允许占位与公开前确认项 |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | 贡献指南、CLA 与门禁命令 |
+| [`SECURITY.md`](SECURITY.md) | 漏洞私密报告与支持范围 |
+| [`docs/coding-standards.md`](docs/coding-standards.md) | 代码规范 v3.3 |
 | [`DESIGN.md`](DESIGN.md) | UI 设计契约 |
 | [`CHANGELOG.md`](CHANGELOG.md) | 版本历史 |
 
 ## 开源许可
 
-本仓库中由 Sub-Deck 项目创作的代码以 **GNU Affero General Public License v3.0 only（AGPL-3.0-only）** 发布，完整条款见 [`LICENSE`](LICENSE)。
+本仓库中由 Sub-Deck 项目创作的代码以 **GNU Affero General Public License v3.0 only（AGPL-3.0-only）** 发布，版权行 `Copyright (C) 2026 Subdeck Contributors`，完整条款见 [`LICENSE`](LICENSE)。对应源码地址占位：<https://github.com/your-org/subdeck>（公开前替换为真实组织地址）。
 
 - 你可以使用、修改和分发本项目，但分发修改版时必须保留同一许可证并提供完整的对应源码。
 - 如果修改后的版本作为网络服务向他人提供，AGPL-3.0 第 13 条要求向这些用户提供对应源码。
 - 本项目按「现状」提供，不附带任何明示或默示担保。
-- 如需闭源商用或其他与 AGPL-3.0 不兼容的使用方式，请先联系项目作者取得单独授权。
+- 如需闭源商用或其他与 AGPL-3.0 不兼容的使用方式，请先联系项目维护者取得单独授权；外部贡献按 [`CLA.md`](CLA.md) 授予项目方再许可权，详见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
+- 应用仓库不以 npm 包发布（`package.json` 保留 `private: true`）。
 
 ### 第三方组件
 

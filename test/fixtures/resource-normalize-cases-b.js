@@ -33,7 +33,7 @@ const YAML_RULES = "payload:\n  - 'DOMAIN-SUFFIX,a.example'\n  - 'DOMAIN,b.examp
 export const PROXY_CASES = [
   {
     id: 'K1-proxy-valid',
-    input: rules('proxy', { content: 'DOMAIN,a.example\nIP-CIDR,1.1.1.0/24\n' }),
+    input: rules('proxy', { content: 'DOMAIN,a.example\nIP-CIDR,198.51.100.0/24\n' }),
   },
   { id: 'K1-proxy-default', input: named('rules', { content: 'DOMAIN,a.example' }) },
   { id: 'K1-proxy-empty', input: rules('proxy', { content: '' }) },
@@ -192,7 +192,7 @@ export const AI_CASES = [
   { id: 'A-new-no-ai', input: named('ai', { kind: 'ai_model' }) },
   {
     id: 'A-new-private-warn',
-    input: named('ai', { kind: 'ai_model', ai: { ...AI_INPUT, baseUrl: 'http://10.0.0.5/v1' } }),
+    input: named('ai', { kind: 'ai_model', ai: { ...AI_INPUT, baseUrl: 'http://192.0.2.5/v1' } }),
   },
   {
     id: 'A-new-reset-fields',
@@ -323,7 +323,7 @@ export const MULTI_CASES = [
     id: 'N-private-kept',
     input: multi([
       { name: 'L', url: 'http://127.0.0.1/a.json' },
-      'http://10.0.0.1/b.json',
+      'http://192.0.2.1/b.json',
       { title: 'M', url: 'http://169.254.169.254/c.json' },
     ]),
   },

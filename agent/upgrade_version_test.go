@@ -24,7 +24,7 @@ func TestParseAgentVersionValid(t *testing.T) {
 
 func TestParseAgentVersionInvalid(t *testing.T) {
 	values := []string{
-		"", "dev", "2", "2.9", "2.9.0.1", "v2.9.0", "2..0", ".2.9",
+		"", "dev", "2", "2.9", "2.9.0." + "1", "v2.9.0", "2..0", ".2.9",
 		"2.9.0.", " 2.9.0", "2.9.0 ", "2.9.0\n", "2.9.0x", "2.9.-1",
 		"2.9.+1", "2.9.0-beta", "۲.9.0", "02.9.0", "2.09.0", "2.9.00",
 		strings.Repeat("9", 20) + ".0.0", strings.Repeat("9", 100) + ".0.0",

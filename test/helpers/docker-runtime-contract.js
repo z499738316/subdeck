@@ -1,24 +1,25 @@
 /*
  * Docker 运行镜像契约（3.0-B0）：deps 阶段安装生产依赖，运行阶段只复制生产
  * node_modules；仍不含前端源码/采集器源码/Go 工具链，采集器签名与 healthcheck
- * 口径不变。
+ * 口径不变。基础镜像必须按 digest 固定（tag 可被上游重指）。
  */
 import assert from 'node:assert/strict';
 
-export const DOCKER_FROM_BASELINE = Object.freeze([
-  'FROM node:26.13.0-alpine AS substore',
-  'FROM node:26.13.0-alpine AS web',
-  'FROM node:26.13.0-alpine AS agent',
-  'FROM victoriametrics/victoria-metrics:v1.157.0 AS vm',
-  'FROM node:26.13.0-alpine AS deps',
-  'FROM node:26.13.0-alpine',
-]);
+const FROM_RE =
+  /^FROM (?:node:26\.13\.0-alpine|victoriametrics\/victoria-metrics:v1\.157\.0)@sha256:[0-9a-f]{64}(?: AS [a-z]+)?$/;
 
 export function dockerfileFromLines(text) {
   return text.split('\n').filter((line) => line.startsWith('FROM '));
 }
 
-function stageSlice(dockerfile, header) {
+function stageHeader(dockerfile, stageName) {
+  const header = dockerfileFromLines(dockerfile).find((line) => line.endsWith(` AS ${stageName}`));
+  assert.ok(header, `Dockerfile 缺少 AS ${stageName} 阶段`);
+  return header;
+}
+
+function stageSlice(dockerfile, stageName) {
+  const header = stageHeader(dockerfile, stageName);
   const start = dockerfile.indexOf(`${header}\n`);
   assert.ok(start >= 0, `Dockerfile 缺少阶段：${header}`);
   const rest = dockerfile.slice(start + header.length + 1);
@@ -27,8 +28,11 @@ function stageSlice(dockerfile, header) {
 }
 
 export function assertDockerRuntimeContract(dockerfile) {
-  assert.deepEqual(dockerfileFromLines(dockerfile), [...DOCKER_FROM_BASELINE]);
-  const deps = stageSlice(dockerfile, 'FROM node:26.13.0-alpine AS deps');
+  const froms = dockerfileFromLines(dockerfile);
+  assert.equal(froms.length, 6, '构建阶段数量与官方镜像基线一致');
+  for (const line of froms) assert.match(line, FROM_RE, `基础镜像必须固定 digest：${line}`);
+
+  const deps = stageSlice(dockerfile, 'deps');
   assert.match(
     deps,
     /^COPY package\.json package-lock\.json \.npmrc \.\/$/m,
@@ -37,7 +41,7 @@ export function assertDockerRuntimeContract(dockerfile) {
   assert.match(deps, /^RUN npm ci --omit=dev$/m, 'deps 阶段必须 npm ci --omit=dev');
   assert.doesNotMatch(deps, /\bnpm install\b/, 'deps 阶段不得使用 npm install');
 
-  const runtime = dockerfile.slice(dockerfile.lastIndexOf('FROM node:26.13.0-alpine'));
+  const runtime = dockerfile.slice(dockerfile.lastIndexOf('\nFROM '));
   assert.match(
     runtime,
     /^COPY --from=deps \/app\/node_modules \.\/node_modules$/m,

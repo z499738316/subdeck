@@ -52,7 +52,7 @@ test('TCP 探测：注入连接超时与 DNS 失败', async () => {
   const timeout = await probeTcp('tcp-timeout.test:9000', {
     timeoutMs: 120,
     deps: {
-      resolver: async () => [{ address: '172.16.0.9', family: 4 }],
+      resolver: async () => [{ address: '198.51.100.9', family: 4 }],
       netConnect: () => fakeSocket,
     },
   });

@@ -14,7 +14,7 @@ function makeMonitor(overrides: Partial<MonitorItem> = {}): MonitorItem {
     group: '家庭',
     type: 'http',
     status: 'up',
-    targetSummary: 'https://nas.lan:5001',
+    targetSummary: 'https://nas.example.com:5001',
     method: 'GET',
     expectedStatus: 200,
     intervalSeconds: 60,
@@ -74,12 +74,12 @@ describe('服务监控表单 · 基础字段', () => {
     expect(screen.queryByTestId('field-monitor-method')).toBeNull();
     expect(screen.getByTestId('field-monitor-target')).toHaveAttribute(
       'placeholder',
-      'db.lan:3306',
+      'db.example.com:3306',
     );
     await user.click(screen.getByRole('radio', { name: /Ping/ }));
     expect(screen.getByTestId('field-monitor-target')).toHaveAttribute(
       'placeholder',
-      'nas.lan 或 192.168.1.1',
+      'nas.example.com 或 192.0.2.10',
     );
   });
 
@@ -96,7 +96,7 @@ describe('服务监控表单 · 基础字段', () => {
     const user = userEvent.setup();
     const { props } = renderForm({ existingNames: ['NAS 面板'] });
     await user.type(screen.getByTestId('field-monitor-name'), 'nas 面板');
-    await user.type(screen.getByTestId('field-monitor-target'), 'https://nas.lan/health');
+    await user.type(screen.getByTestId('field-monitor-target'), 'https://nas.example.com/health');
     await user.click(screen.getByTestId('action-save-monitor'));
     expect(screen.getByText('名称重复，请换一个')).toBeInTheDocument();
     expect(props.onSave).not.toHaveBeenCalled();
@@ -109,7 +109,7 @@ describe('服务监控表单 · 通知默认值', () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     renderForm({ onSave });
     await user.type(screen.getByTestId('field-monitor-name'), '默认不通知');
-    await user.type(screen.getByTestId('field-monitor-target'), 'https://nas.lan/health');
+    await user.type(screen.getByTestId('field-monitor-target'), 'https://nas.example.com/health');
     await user.click(screen.getByTestId('action-save-monitor'));
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
     expect(onSave.mock.calls[0][0].notifyEnabled).toBe(false);
@@ -120,7 +120,7 @@ describe('服务监控表单 · 通知默认值', () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     renderForm({ onSave });
     await user.type(screen.getByTestId('field-monitor-name'), '开启通知');
-    await user.type(screen.getByTestId('field-monitor-target'), 'https://nas.lan/health');
+    await user.type(screen.getByTestId('field-monitor-target'), 'https://nas.example.com/health');
     await user.click(screen.getByLabelText('通知'));
     await user.click(screen.getByTestId('action-save-monitor'));
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
@@ -134,12 +134,12 @@ describe('服务监控表单 · 提交与目标变更', () => {
     const monitor = makeMonitor();
     const { props } = renderForm({
       monitor,
-      initialTarget: 'https://nas.lan:5001/health',
+      initialTarget: 'https://nas.example.com:5001/health',
     });
     const target = screen.getByTestId('field-monitor-target');
-    await waitFor(() => expect(target).toHaveValue('https://nas.lan:5001/health'));
+    await waitFor(() => expect(target).toHaveValue('https://nas.example.com:5001/health'));
     await user.clear(target);
-    await user.type(target, 'https://nas.lan:5002/health');
+    await user.type(target, 'https://nas.example.com:5002/health');
     await user.click(screen.getByTestId('action-save-monitor'));
     expect(screen.getByTestId('dialog-target-confirm')).toBeInTheDocument();
     expect(props.onSave).not.toHaveBeenCalled();
@@ -147,7 +147,7 @@ describe('服务监控表单 · 提交与目标变更', () => {
     await waitFor(() =>
       expect(props.onSave).toHaveBeenCalledWith(
         expect.objectContaining({
-          target: 'https://nas.lan:5002/health',
+          target: 'https://nas.example.com:5002/health',
           confirmTargetChange: true,
         }),
       ),
@@ -159,7 +159,7 @@ describe('服务监控表单 · 提交与目标变更', () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     renderForm({
       monitor: makeMonitor(),
-      initialTarget: 'https://nas.lan:5001/health',
+      initialTarget: 'https://nas.example.com:5001/health',
       onSave,
     });
     const name = screen.getByTestId('field-monitor-name');
@@ -187,7 +187,7 @@ describe('服务监控表单 · 上限与错误', () => {
       onSave: vi.fn().mockRejectedValue(new Error('最多 50 个监控项')),
     });
     await user.type(screen.getByTestId('field-monitor-name'), 'NAS 面板');
-    await user.type(screen.getByTestId('field-monitor-target'), 'https://nas.lan/health');
+    await user.type(screen.getByTestId('field-monitor-target'), 'https://nas.example.com/health');
     await user.click(screen.getByTestId('action-save-monitor'));
     const alert = await screen.findByTestId('monitor-form-server-error');
     expect(alert).toHaveTextContent('最多 50 个监控项');

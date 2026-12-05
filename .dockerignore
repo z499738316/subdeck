@@ -3,6 +3,7 @@
 .claude
 data
 substore-data
+.testdata
 backups
 .shots
 docs

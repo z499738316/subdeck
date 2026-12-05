@@ -28,7 +28,7 @@ function makeMonitor(overrides: Partial<MonitorItem> = {}): MonitorItem {
     group: '家庭',
     type: 'http',
     status: 'up',
-    targetSummary: 'https://nas.lan:5001',
+    targetSummary: 'https://nas.example.com:5001',
     method: 'GET',
     expectedStatus: 200,
     intervalSeconds: 60,
@@ -146,18 +146,18 @@ describe('相对时间与最后检查', () => {
 
 describe('目标摘要', () => {
   it('HTTP 仅保留协议、host 与端口', () => {
-    expect(summarizeTarget('http', 'https://user:pass@nas.lan:5001/health?x=1#top')).toBe(
-      'https://nas.lan:5001',
+    expect(summarizeTarget('http', 'https://user:pass@nas.example.com:5001/health?x=1#top')).toBe(
+      'https://nas.example.com:5001',
     );
     expect(summarizeTarget('http', 'http://example.com')).toBe('http://example.com');
     expect(summarizeTarget('http', 'http://[::1]:8080/path')).toBe('http://[::1]:8080');
   });
 
   it('TCP/Ping 去掉路径与查询', () => {
-    expect(summarizeTarget('tcp', 'db.lan:3306')).toBe('db.lan:3306');
-    expect(summarizeTarget('tcp', 'db.lan:3306/path?q=1')).toBe('db.lan:3306');
-    expect(summarizeTarget('ping', 'nas.lan')).toBe('nas.lan');
-    expect(summarizeTarget('ping', 'nas.lan/')).toBe('nas.lan');
+    expect(summarizeTarget('tcp', 'db.example.com:3306')).toBe('db.example.com:3306');
+    expect(summarizeTarget('tcp', 'db.example.com:3306/path?q=1')).toBe('db.example.com:3306');
+    expect(summarizeTarget('ping', 'nas.example.com')).toBe('nas.example.com');
+    expect(summarizeTarget('ping', 'nas.example.com/')).toBe('nas.example.com');
     expect(summarizeTarget('http', '   ')).toBe('—');
   });
 });

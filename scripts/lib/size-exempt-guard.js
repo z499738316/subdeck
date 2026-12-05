@@ -2,6 +2,7 @@
 // 函数级 functions[key].maxLines 只能减少或删除；新增/放大条目必须 task 等于当前任务短码，且
 // maxLines 等于实际行数（文件 countLines、函数为实际函数行数）。skip:true 整文件豁免的新增（含把已有
 // 条目改为 skip）同样算新增/放大，但无行数可比，只校验 task；删除 skip 允许。拿不到 base 时失败关闭。
+import fs from 'node:fs';
 import path from 'node:path';
 import { countLines, readBaseFile, readFileSafe, readJsonSafe, runGit } from './gate-common.js';
 import { parseFunctions } from './function-size.js';
@@ -9,19 +10,40 @@ import { parseFunctions } from './function-size.js';
 export const SIZE_EXEMPT_FILE = '.quality/size-exempt.json';
 export const TASK_OVERRIDE_ENV = 'SIZE_EXEMPT_TASK';
 
-// 当前任务短码：覆盖变量 → active 流水线任务 state.json.title 首个空格前片段；都没有返回 null。
+// 内部流水线把当前任务指针放在隐藏工具目录的 pipeline/current（该目录不随公开仓库发布）；
+// 公开树没有该目录时只认覆盖变量。隐藏目录由代码发现，不在公开脚本里写死内部工具名。
+function discoverTaskStateDirs(cwd) {
+  let entries;
+  try {
+    entries = fs.readdirSync(cwd, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const dirs = [];
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry.isDirectory() || !entry.name.startsWith('.') || entry.name === '.git') continue;
+    const pipeline = path.join(cwd, entry.name, 'pipeline');
+    if (fs.existsSync(path.join(pipeline, 'current'))) dirs.push(pipeline);
+  }
+  return dirs;
+}
+
+// 当前任务短码：覆盖变量 → 内部流水线任务 state.json.title 首个空格前片段；都没有返回 null。
 export function resolveTaskCode(cwd, env = process.env) {
   const override = String(env[TASK_OVERRIDE_ENV] || '').trim();
   if (override) return { code: override, source: TASK_OVERRIDE_ENV };
-  const current = readFileSafe(path.join(cwd, '.claude/pipeline/current'));
-  const taskId = current === null ? '' : current.trim();
-  if (!taskId || taskId.includes('/') || taskId.includes('\\')) return { code: null, source: null };
-  const state = readJsonSafe(path.join(cwd, '.claude/pipeline', taskId, 'state.json'), null);
-  if (!state || state.status !== 'active') return { code: null, source: null };
-  const code = String(state.title || '')
-    .trim()
-    .split(/\s+/)[0];
-  return code ? { code, source: 'state.json' } : { code: null, source: null };
+  for (const pipelineDir of discoverTaskStateDirs(cwd)) {
+    const current = readFileSafe(path.join(pipelineDir, 'current'));
+    const taskId = current === null ? '' : current.trim();
+    if (!taskId || taskId.includes('/') || taskId.includes('\\')) continue;
+    const state = readJsonSafe(path.join(pipelineDir, taskId, 'state.json'), null);
+    if (!state || state.status !== 'active') continue;
+    const code = String(state.title || '')
+      .trim()
+      .split(/\s+/)[0];
+    if (code) return { code, source: 'state.json' };
+  }
+  return { code: null, source: null };
 }
 
 function maxLinesOf(item) {

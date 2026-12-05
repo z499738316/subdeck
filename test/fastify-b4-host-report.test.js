@@ -56,7 +56,7 @@ function validPayload(timestamp = ts(), overrides = {}) {
     os: 'Debian',
     os_version: '13',
     arch: 'amd64',
-    ip: '192.168.1.10',
+    ip: '203.0.113.10',
     agent_version: '2.9.0',
     cpu_cores: 4,
     virt: 'kvm',
@@ -173,7 +173,7 @@ function assertHostRow(ctx, hostId) {
   assert.equal(sample.virt, 'kvm');
   assert.equal(sample.latencyMs, 12);
   assert.equal(sample.packetLossPct, 0.5);
-  assert.equal(sample.ip, '192.168.1.10');
+  assert.equal(sample.ip, '203.0.113.10');
 }
 
 function assertEnqueue(calls, host) {

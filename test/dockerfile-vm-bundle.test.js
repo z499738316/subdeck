@@ -51,7 +51,10 @@ function exposedPorts(text) {
 
 test('VM 构建阶段固定官方 v1.157.0，按目标平台解析且只复制二进制', () => {
   const vmStage = stageOf(dockerfile, 'vm');
-  assert.match(vmStage, /^FROM victoriametrics\/victoria-metrics:v1\.157\.0 AS vm$/m);
+  assert.match(
+    vmStage,
+    /^FROM victoriametrics\/victoria-metrics:v1\.157\.0@sha256:[0-9a-f]{64} AS vm$/m,
+  );
   assert.doesNotMatch(dockerfile, /victoria-metrics:latest/, '禁止 latest');
   assert.doesNotMatch(
     dockerfile,
@@ -121,11 +124,30 @@ test('监督脚本：固定二进制/版本、兼容 POSIX sh、无调试与注�
   assert.equal(syntax.status, 0, syntax.stderr);
 });
 
+test('运行阶段 OCI 标签与版本构建参数（不烘焙静态版本）', () => {
+  const runtime = runtimeStage(dockerfile);
+  assert.match(runtime, /^ARG VERSION=\s*$/m, 'VERSION 构建参数默认空');
+  assert.match(runtime, /^ARG REVISION=\s*$/m, 'REVISION 构建参数默认空');
+  for (const label of [
+    'org.opencontainers.image.title="Sub-Deck"',
+    'org.opencontainers.image.description=',
+    'org.opencontainers.image.source="https://github.com/your-org/subdeck"',
+    'org.opencontainers.image.licenses="AGPL-3.0-only"',
+    'org.opencontainers.image.version="${VERSION}"',
+    'org.opencontainers.image.revision="${REVISION}"',
+  ]) {
+    assert.ok(runtime.includes(label), `运行阶段缺少 OCI 标签：${label}`);
+  }
+  assert.doesNotMatch(runtime, /org\.opencontainers\.image\.version="[0-9]/, '版本不得写死');
+});
+
 test('许可证、第三方声明与文档记录内置 VM 与备份口径', () => {
   const license = read('licenses/Apache-2.0.txt');
   assert.match(license, /Apache License/);
   assert.match(license, /Version 2\.0, January 2004/);
-  assert.match(dockerfile, /^COPY licenses\/Apache-2\.0\.txt \.\/licenses\/Apache-2\.0\.txt$/m);
+  assert.match(dockerfile, /^COPY licenses\/ \.\/licenses\/$/m, '整目录复制仓库许可证');
+  assert.match(dockerfile, /^COPY THIRD_PARTY_NOTICES\.md \.\/licenses\/THIRD_PARTY_NOTICES\.md$/m);
+  assert.match(dockerfile, /^COPY LICENSE \.\/licenses\/Sub-Deck-AGPL-3\.0\.txt$/m);
   const notices = read('THIRD_PARTY_NOTICES.md');
   for (const pattern of [
     /VictoriaMetrics/,

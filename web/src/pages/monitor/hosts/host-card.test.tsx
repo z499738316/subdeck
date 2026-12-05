@@ -79,7 +79,7 @@ it('在线卡指标、核心数、负载与块状条', () => {
 it('系统、网络与可选区字段', () => {
   renderCard();
   expect(screen.getByTestId('host-virt')).toHaveTextContent('KVM');
-  expect(screen.getByTestId('host-ip-line')).toHaveAttribute('title', '上报 IP 192.168.1.21 · lab');
+  expect(screen.getByTestId('host-ip-line')).toHaveAttribute('title', '上报 IP 192.0.2.21 · lab');
   expect(screen.getByTestId('host-net-up')).toHaveTextContent('2.1');
   expect(screen.getByTestId('host-net-down')).toHaveTextContent('1.4');
   expect(screen.getByTestId('host-net-out')).toHaveTextContent('14.8 GB');

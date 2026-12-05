@@ -7,9 +7,8 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { startSubstoreStub } from './helpers/substore-stub-engine.js';
 import {
-  EXPECTED_DB_BYTES,
-  EXPECTED_DB_SHA256,
   REALTEST_DIR_ENV,
+  assertExpectedMaster,
   realtestDirFromEnv,
   startRealCopyInstance,
 } from './helpers/realtest-instance.js';
@@ -303,9 +302,8 @@ test.after(async () => {
 });
 
 test('真库基线约束：master 只读、副本隔离、隐藏链接与订阅密钥计数', { skip }, () => {
-  assert.ok(real.masterDir.startsWith('/var/lib/subdeck-realtest/'));
-  assert.equal(real.masterBefore.dbBytes, EXPECTED_DB_BYTES);
-  assert.equal(real.masterBefore.dbSha256, EXPECTED_DB_SHA256);
+  assert.equal(real.masterDir, masterDir);
+  assertExpectedMaster(real.masterBefore);
   assert.ok(/^[0-9a-f]{64}$/.test(real.masterBefore.keySha256), 'master key 摘要格式');
   assert.equal(real.masterBefore.keyBytes, 32);
   assert.equal(initial.resources, 21);

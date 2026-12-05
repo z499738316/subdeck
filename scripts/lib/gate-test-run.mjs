@@ -19,9 +19,9 @@ export {
   writeGateTestRecord,
 } from './gate-fingerprint.mjs';
 
-export const GATE_TEST_LOG_DIR = '.claude/pipeline/logs';
+export const GATE_TEST_LOG_DIR = '.quality/logs';
 
-// 日志路径：.claude/pipeline/logs/gate-test-<ISO 紧凑时间戳>.log（gitignored，本机保留）。
+// 日志路径：.quality/logs/gate-test-<ISO 紧凑时间戳>.log（gitignored，本机保留）。
 export function gateTestLogPath(cwd, now = new Date()) {
   const stamp = now.toISOString().replace(/[-:.]/g, '');
   return path.join(cwd, GATE_TEST_LOG_DIR, `gate-test-${stamp}.log`);

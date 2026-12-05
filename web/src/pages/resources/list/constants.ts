@@ -59,9 +59,9 @@ const RESOURCE_TEMPLATES: Record<string, string> = {
   'rules:proxy': `# mihomo / Clash 代理规则
 # 每行一条规则，以 # 开头的是注释
 # 示例：
-# DOMAIN-SUFFIX,google.com,PROXY
+# DOMAIN-SUFFIX,example.com,PROXY
 # DOMAIN-KEYWORD,netflix,PROXY
-# IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+# IP-CIDR,198.51.100.0/24,DIRECT,no-resolve
 `,
   'rules:replace': `[
   {

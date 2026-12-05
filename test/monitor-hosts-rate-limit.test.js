@@ -22,14 +22,14 @@ test('纯函数：120 次窗口、Retry-After 与不同 IP 隔离', () => {
   resetReportRateLimits();
   const start = 1_800_000_000_000;
   for (let index = 0; index < REPORT_RATE_LIMIT; index += 1) {
-    assert.equal(consumeReportRate('10.0.0.1', start).allowed, true, `第 ${index + 1} 次`);
+    assert.equal(consumeReportRate('192.0.2.1', start).allowed, true, `第 ${index + 1} 次`);
   }
-  const blocked = consumeReportRate('10.0.0.1', start);
+  const blocked = consumeReportRate('192.0.2.1', start);
   assert.equal(blocked.allowed, false);
   assert.equal(blocked.retryAfterSec, 60);
-  assert.equal(consumeReportRate('10.0.0.2', start).allowed, true);
-  assert.equal(consumeReportRate('10.0.0.1', start + 30_000).retryAfterSec, 30);
-  assert.equal(consumeReportRate('10.0.0.1', start + REPORT_RATE_WINDOW_MS).allowed, true);
+  assert.equal(consumeReportRate('192.0.2.2', start).allowed, true);
+  assert.equal(consumeReportRate('192.0.2.1', start + 30_000).retryAfterSec, 30);
+  assert.equal(consumeReportRate('192.0.2.1', start + REPORT_RATE_WINDOW_MS).allowed, true);
 });
 
 test('纯函数：TTL 过期重置与 10000 容量上限', () => {
@@ -51,10 +51,10 @@ test('纯函数：TTL 过期重置与 10000 容量上限', () => {
 test('未受信 X-Forwarded-For 不改变 resolveClientIp', () => {
   const request = {
     headers: { 'x-forwarded-for': '1.2.3.4', 'x-real-ip': '5.6.7.8' },
-    socket: { remoteAddress: '10.1.2.3' },
-    connection: { remoteAddress: '10.1.2.3' },
+    socket: { remoteAddress: '198.51.100.123' },
+    connection: { remoteAddress: '198.51.100.123' },
   };
-  assert.equal(resolveClientIp(request, { trustProxy: '', proxySecret: '' }), '10.1.2.3');
+  assert.equal(resolveClientIp(request, { trustProxy: '', proxySecret: '' }), '198.51.100.123');
 });
 
 test('HTTP：130 次随机 token 上报出现 429 + Retry-After，无 5xx', async () => {

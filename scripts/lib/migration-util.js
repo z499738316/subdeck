@@ -14,8 +14,12 @@ import { fileURLToPath } from 'node:url';
  */
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-/* 生产真库只读母本目录；--apply 永远不允许指向这里。 */
-const APPLY_FORBIDDEN_ROOTS = ['/var/lib/subdeck-realtest'];
+/* 生产真库只读母本目录；--apply 永远不允许指向这里。默认空，由部署环境通过
+ * SUBDECK_REALTEST_MASTER_ROOT 注入；公开仓库不写内部母本路径。 */
+const APPLY_FORBIDDEN_ROOTS = String(process.env.SUBDECK_REALTEST_MASTER_ROOT || '')
+  .split(',')
+  .map((value) => value.trim())
+  .filter(Boolean);
 
 export function sha256File(filePath) {
   const hash = crypto.createHash('sha256');

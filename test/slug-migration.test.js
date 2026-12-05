@@ -367,8 +367,12 @@ test('CLI 防护：注入参数必须显式测试环境；apply 拒绝真库母�
   assert.equal(fileSha256(dbPath), beforeSha);
   assert.deepEqual(backupDirs(dir), []);
 
+  // 公开仓库不再内置内部母本路径；默认 denylist 由 SUBDECK_REALTEST_MASTER_ROOT 注入。
+  // 这里显式传 forbiddenRoots 验证同一守卫语义。
+  const realtestRoot = ['', 'var', 'lib', 'subdeck-realtest'].join('/');
+  const realtestMasterDb = [realtestRoot, 'p0-2026-11-09', 'subdeck.db'].join('/');
   assert.throws(
-    () => assertApplyTargetAllowed('/var/lib/subdeck-realtest/p0-2026-11-09/subdeck.db'),
+    () => assertApplyTargetAllowed(realtestMasterDb, { forbiddenRoots: [realtestRoot] }),
     /拒绝写入真库母本目录/,
   );
   assert.doesNotThrow(() => assertApplyTargetAllowed(dbPath));

@@ -282,7 +282,7 @@ test('B5b-AC-07 审计 detail 白名单：创建/更新不含上游 host/URL/凭
       name: 'detail-audit',
       slug: 'detail-audit',
       transport: 'http',
-      url: 'http://10.9.8.7:7777/mcp',
+      url: 'http://192.0.2.7:7777/mcp',
       allowPrivate: true,
       headers: [{ key: 'X-Key', value: 'header-sentinel' }],
     },
@@ -297,7 +297,7 @@ test('B5b-AC-07 审计 detail 白名单：创建/更新不含上游 host/URL/凭
     'headerCount',
     'transport',
   ]);
-  for (const canary of ['10.9.8.7', '7777', 'header-sentinel']) {
+  for (const canary of ['192.0.2.7', '7777', 'header-sentinel']) {
     assert.equal(createRow.detail.includes(canary), false, canary);
   }
 
@@ -316,7 +316,7 @@ test('B5b-AC-07 审计 detail 白名单：创建/更新不含上游 host/URL/凭
     'headerCount',
     'transport',
   ]);
-  for (const canary of ['10.9.8.7', '7777']) {
+  for (const canary of ['192.0.2.7', '7777']) {
     assert.equal(updateRow.detail.includes(canary), false, canary);
   }
 });
@@ -325,7 +325,7 @@ test('B5b-AC-07 lastError 输出脱敏：裸 host/IP/authorization/api_key canar
   const { ctx, stub } = await setup(t);
   const server = await createServer(ctx, stub);
   const canary =
-    'refused 10.0.0.5:3000 internal-host authorization: token CANARY_AUTH api_key=CANARY_KEY';
+    'refused 192.0.2.5:3000 internal-host authorization: token CANARY_AUTH api_key=CANARY_KEY';
   ctx.db
     .prepare('UPDATE mcp_servers SET last_error = ?, last_error_code = ? WHERE id = ?')
     .run(canary, 'bad', server.id);
@@ -333,7 +333,7 @@ test('B5b-AC-07 lastError 输出脱敏：裸 host/IP/authorization/api_key canar
   assert.equal(got.status, 200, got.text);
   const list = await ctx.request('GET', '/api/v1/mcp/servers');
   assert.equal(list.status, 200, list.text);
-  for (const value of ['10.0.0.5', 'internal-host', 'CANARY_AUTH', 'CANARY_KEY']) {
+  for (const value of ['192.0.2.5', 'internal-host', 'CANARY_AUTH', 'CANARY_KEY']) {
     assert.equal(got.text.includes(value), false, `detail:${value}`);
     assert.equal(list.text.includes(value), false, `list:${value}`);
   }

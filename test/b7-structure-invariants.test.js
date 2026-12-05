@@ -25,7 +25,8 @@ test('.quality：size-exempt 与 layer-allowlist 0 条；format-exempt 无过期
 });
 
 test('project-profile：riskPaths 覆盖当前高风险路径且不含已删旧路径；healthcheck /health', () => {
-  const profile = readJson('.claude/project-profile.json');
+  // 公开树只有可发布的公共档案；内部生产信息由内部工具目录维护，不参与公开测试。
+  const profile = readJson('.quality/project-profile.json');
   const patterns = profile.riskPaths.map((value) => new RegExp(value));
   const highRisk = [
     'server.js',
@@ -49,7 +50,7 @@ test('project-profile：riskPaths 覆盖当前高风险路径且不含已删旧�
       `riskPaths 不应再匹配已删除路径 ${file}`,
     );
   }
-  assert.match(profile.environments.production.healthcheck, /\/health$/);
+  assert.match(profile.healthcheck, /\/health$/);
 });
 
 test('Docker 与 e2e 配置 healthcheck 仍指向 /health', () => {

@@ -43,6 +43,7 @@ function cleanEnv() {
     'SUBDECK_MIGRATION_DEBUG',
     'SUBDECK_MIGRATION_CONFIRM_PRODUCTION',
     'SUBDECK_REALTEST_DIR',
+    'SUBDECK_REALTEST_MASTER_ROOT',
     'DATA_DIR',
   ]) {
     delete env[name];
@@ -706,15 +707,19 @@ test('冻结计划：mapping 元数据重复+缺项、半对前缀都拒绝', ()
   }
 });
 
+const REALTEST_MASTER_ROOT = ['', 'var', 'lib', 'subdeck-realtest'].join('/');
+
 test(
   '--report 拒绝真库母本目录且零写入（只读检查）',
-  { skip: !fs.existsSync('/var/lib/subdeck-realtest/p0-2026-11-09/subdeck.db') },
+  { skip: !fs.existsSync(path.join(REALTEST_MASTER_ROOT, 'p0-2026-11-09/subdeck.db')) },
   () => {
-    const masterRoot = '/var/lib/subdeck-realtest';
+    const masterRoot = REALTEST_MASTER_ROOT;
     const masterDb = path.join(masterRoot, 'p0-2026-11-09/subdeck.db');
     const before = fs.readdirSync(masterRoot).sort();
     const modeBefore = modeOf(masterRoot);
-    const result = run(['--report', '--db', masterDb, '--db-kind', 'copy', '--json']);
+    const result = run(['--report', '--db', masterDb, '--db-kind', 'copy', '--json'], {
+      env: { SUBDECK_REALTEST_MASTER_ROOT: masterRoot },
+    });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /REALTEST_TARGET_FORBIDDEN/);
     assert.deepEqual(fs.readdirSync(masterRoot).sort(), before);

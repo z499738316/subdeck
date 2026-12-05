@@ -371,14 +371,14 @@ test('maxLines 豁免对新增文件无效', (t) => {
 test('tooling 分类使用独立的新文件 1600 行与函数 60 行上限', (t) => {
   const { dir, base } = setupRepo();
   t.after(() => cleanup(dir));
-  write(dir, 'tools/feishu-pipeline.mjs', codeLines(1600));
+  write(dir, 'tools/pipeline-large.mjs', codeLines(1600));
   expectSize(dir, base, 0);
-  write(dir, 'tools/feishu-pipeline.mjs', codeLines(1601));
+  write(dir, 'tools/pipeline-large.mjs', codeLines(1601));
   expectSize(dir, base, 1, 'file-lines 1601 > 1600');
   // functionSource(name, N) 产出 N + 2 行（声明 + 闭合），58/59 → 物理 60/61 行。
-  write(dir, 'tools/feishu-pipeline.mjs', functionSource('validateRequest', 58));
+  write(dir, 'tools/pipeline-large.mjs', functionSource('validateRequest', 58));
   expectSize(dir, base, 0);
-  write(dir, 'tools/feishu-pipeline.mjs', functionSource('validateRequest', 59));
+  write(dir, 'tools/pipeline-large.mjs', functionSource('validateRequest', 59));
   expectSize(dir, base, 1, 'validateRequest 61 > 60');
 });
 
@@ -416,8 +416,8 @@ function expectGuard(dir, base, env, status, needle) {
 }
 
 function writePipeline(dir, state) {
-  write(dir, '.claude/pipeline/current', 'demo-task\n');
-  write(dir, '.claude/pipeline/demo-task/state.json', `${JSON.stringify(state)}\n`);
+  write(dir, '.tooling/pipeline/current', 'demo-task\n');
+  write(dir, '.tooling/pipeline/demo-task/state.json', `${JSON.stringify(state)}\n`);
 }
 
 test('size-exempt 减少或删除条目通过（无当前任务也通过）', (t) => {

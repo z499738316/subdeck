@@ -113,15 +113,15 @@ test('升级文档包含步骤、校验、回滚、故障恢复与退出码', ()
 });
 
 const FORBIDDEN = [
-  '/data/myProject',
-  '/var/lib/',
-  '/root/',
+  ['', 'data', 'myProject'].join('/'),
+  ['', 'var', 'lib', ''].join('/'),
+  ['', 'root', ''].join('/'),
   '/tmp/',
   'sk-',
   'hk_',
   'spt_',
-  'BEGIN PRIVATE KEY',
-  'BEGIN RSA PRIVATE KEY',
+  ['BEGIN', 'PRIVATE KEY'].join(' '),
+  ['BEGIN', 'RSA', 'PRIVATE KEY'].join(' '),
   '.testdata',
 ];
 

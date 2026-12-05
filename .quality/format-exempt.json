@@ -3,8 +3,6 @@
   "base": "b81045fd0905",
   "generated_at": "2026-11-14T06:07:34.500Z",
   "files": {
-    ".claude/hooks/pipeline-agent-hook.mjs": "base 已不干净；v1 不检查其新增行格式",
-    ".claude/settings.json": "base 已不干净；v1 不检查其新增行格式",
     "src/shared/opml.js": "base 已不干净；v1 不检查其新增行格式",
     "src/modules/proxy/service.js": "base 已不干净；v1 不检查其新增行格式",
     "src/infra/public-url.js": "base 已不干净；v1 不检查其新增行格式",

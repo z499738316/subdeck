@@ -29,8 +29,7 @@ export function requireAdminPassword(): string {
 
 export const ADMIN_PASSWORD = requireAdminPassword();
 export const VISUAL_DIR =
-  process.env.E2E_VISUAL_DIR ||
-  path.resolve(import.meta.dirname, '..', '..', '.claude/pipeline/visual');
+  process.env.E2E_VISUAL_DIR || path.resolve(import.meta.dirname, '..', '..', '.quality/visual');
 export const E2E_SCREENSHOT_DIR = process.env.E2E_SCREENSHOT_DIR || path.join(VISUAL_DIR, 'e2e');
 const VISUAL_TASK = path.basename(VISUAL_DIR) || 'e2e-visual';
 
@@ -191,7 +190,7 @@ async function seedRuleResources(
     ruleType: 'proxy',
     behavior: 'classical',
     format: 'text',
-    content: 'DOMAIN-SUFFIX,r1-example.com,PROXY\nDOMAIN,r1-direct.example,DIRECT\n',
+    content: 'DOMAIN-SUFFIX,r1.example.com,PROXY\nDOMAIN,r1-direct.example,DIRECT\n',
     enabled: true,
   });
 

@@ -6,6 +6,8 @@ tmp/
 .env
 *.log
 .claude/pipeline/
+.quality/logs/
+.quality/visual/
 .DS_Store
 substore-data/
 substore/sub-store.bundle.cjs

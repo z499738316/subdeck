@@ -45,7 +45,7 @@ function makeMonitor(overrides: Partial<MonitorItem> = {}): MonitorItem {
     group: '家庭',
     type: 'http',
     status: 'up',
-    targetSummary: 'https://nas.lan:5001',
+    targetSummary: 'https://nas.example.com:5001',
     method: 'GET',
     expectedStatus: 200,
     intervalSeconds: 60,

@@ -162,7 +162,7 @@ function insertLogs(db) {
     path: '/sub/真实资源slug',
     status: 200,
     bytes: 123,
-    ip: '8.8.8.8',
+    ip: '198.51.100.53',
     user_agent: 'Mozilla/5.0 RealBrowser',
     detail: JSON.stringify({
       resource_name: '真实资源名',
@@ -182,7 +182,7 @@ function insertLogs(db) {
       token_prefix: 'sdk_real1234',
     }),
     username: 'realadmin',
-    ip: '8.8.8.8',
+    ip: '198.51.100.53',
     user_agent: 'Mozilla/5.0 RealBrowser',
   });
   insert(db, 'audit_logs', {

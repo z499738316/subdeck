@@ -6,7 +6,7 @@ import test from 'node:test';
 
 /*
  * 视觉基线 manifest 一致性校验（P8-R2 02 §5.5）。
- * 生成目录 .claude/pipeline/visual 是 gitignored 的本地产物：
+ * 生成目录 .quality/visual 是 gitignored 的本地产物：
  * - 未生成时跳过，不阻塞普通单元测试；
  * - 存在时必须满足 commit/HEAD 元数据、sha256、掩码选择器与无敏感值格式；
  * - 主题只允许 dark / light（2.1.0 起删除霓虹主题）。
@@ -14,7 +14,7 @@ import test from 'node:test';
  */
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
-const visualDir = path.join(repoRoot, '.claude/pipeline/visual');
+const visualDir = path.join(repoRoot, '.quality/visual');
 const manifestPath = path.join(visualDir, 'manifest.json');
 // 新 sk- 令牌（51 字符）同样不得进入 manifest；非锚定匹配完整 48 位字母数字。
 const FORBIDDEN_MANIFEST_PATTERNS = [
@@ -35,7 +35,7 @@ function listPngs(dir) {
 
 test('视觉 manifest：元数据、sha256、掩码与无 token 结构', (t) => {
   if (!fs.existsSync(manifestPath)) {
-    t.skip('尚未生成 .claude/pipeline/visual/manifest.json');
+    t.skip('尚未生成 .quality/visual/manifest.json');
     return;
   }
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));

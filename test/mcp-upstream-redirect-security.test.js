@@ -279,7 +279,7 @@ test('assertSafeTarget：allowPrivate=false 拒绝回环/元数据/非法协议/
   const cases = [
     ['http://127.0.0.1:9/x', '上游地址被安全策略拒绝'],
     ['http://169.254.169.254/latest/meta-data/', '上游地址被安全策略拒绝'],
-    ['http://10.0.0.1/x', '上游地址被安全策略拒绝'],
+    ['http://192.0.2.1/x', '上游地址被安全策略拒绝'],
     ['ftp://b7-sec.example/x', '上游 URL 协议不支持'],
     ['http://user:pass@b7-sec.example/x', '上游 URL 不允许包含账号密码'],
     ['not-a-url', '上游 URL 不合法'],

@@ -463,9 +463,9 @@ test('HOST_AGENT_ASSET_DIR：拒绝相对路径，绝对路径归一化后作为
   assert.deepEqual(
     defaultAgentAssetRoots({
       staticRoot: '/srv/subdeck/public',
-      env: { HOST_AGENT_ASSET_DIR: '/data/subdeck/agent/' },
+      env: { HOST_AGENT_ASSET_DIR: '/data/agent-assets/' },
     }),
-    ['/srv/subdeck/public/agent', '/data/subdeck/agent'],
+    ['/srv/subdeck/public/agent', '/data/agent-assets'],
   );
   assert.deepEqual(defaultAgentAssetRoots({ env: {} }), []);
   assert.deepEqual(defaultAgentAssetRoots({ env: { HOST_AGENT_ASSET_DIR: '  ' } }), []);

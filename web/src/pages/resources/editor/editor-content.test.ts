@@ -61,7 +61,7 @@ describe('内容统计', () => {
     const opml = JSON.stringify({
       version: 1,
       title: 't',
-      feeds: [{ title: 'a', xmlUrl: 'https://a.com' }],
+      feeds: [{ title: 'a', xmlUrl: 'https://a.example.com' }],
     });
     expect(computeContentStats(opml, 'opml').entries).toBe(1);
     const tvbox = JSON.stringify({ sites: [1, 2], lives: [1] });
@@ -108,8 +108,8 @@ describe('OPML 解析与序列化', () => {
         feeds: [
           {
             title: 'f'.repeat(150),
-            xmlUrl: ' https://a.com/feed ',
-            htmlUrl: 'https://a.com',
+            xmlUrl: ' https://a.example.com/feed ',
+            htmlUrl: 'https://a.example.com',
             category: 'c'.repeat(80),
           },
         ],
@@ -119,7 +119,7 @@ describe('OPML 解析与序列化', () => {
     if (!parsed.ok) return;
     expect(parsed.doc.title.length).toBe(100);
     expect(parsed.doc.feeds[0]?.title.length).toBe(100);
-    expect(parsed.doc.feeds[0]?.xmlUrl).toBe('https://a.com/feed');
+    expect(parsed.doc.feeds[0]?.xmlUrl).toBe('https://a.example.com/feed');
     expect(parsed.doc.feeds[0]?.category?.length).toBe(50);
   });
 
@@ -127,12 +127,14 @@ describe('OPML 解析与序列化', () => {
     const text = serializeOpml({
       version: 1,
       title: ' 标题 ',
-      feeds: [{ title: ' 源 ', xmlUrl: ' https://a.com ', htmlUrl: '   ', category: ' 分组 ' }],
+      feeds: [
+        { title: ' 源 ', xmlUrl: ' https://a.example.com ', htmlUrl: '   ', category: ' 分组 ' },
+      ],
     });
     expect(JSON.parse(text)).toEqual({
       version: 1,
       title: ' 标题 ',
-      feeds: [{ title: '源', xmlUrl: 'https://a.com', category: '分组' }],
+      feeds: [{ title: '源', xmlUrl: 'https://a.example.com', category: '分组' }],
     });
   });
 });
@@ -145,8 +147,8 @@ describe('OPML 校验与编辑操作', () => {
       title: 'ok',
       feeds: [
         { title: 'a', xmlUrl: 'https://u:p@example.com' },
-        { title: 'b', xmlUrl: 'https://a.com' },
-        { title: 'c', xmlUrl: 'https://a.com' },
+        { title: 'b', xmlUrl: 'https://a.example.com' },
+        { title: 'c', xmlUrl: 'https://a.example.com' },
       ],
     });
     expect(issues.join('；')).toContain('不能包含凭据');
@@ -160,9 +162,9 @@ describe('OPML 编辑操作', () => {
       version: 1 as const,
       title: 't',
       feeds: [
-        { title: 'a', xmlUrl: 'https://a.com' },
-        { title: 'a2', xmlUrl: 'https://a.com' },
-        { title: 'b', xmlUrl: 'https://b.com' },
+        { title: 'a', xmlUrl: 'https://a.example.com' },
+        { title: 'a2', xmlUrl: 'https://a.example.com' },
+        { title: 'b', xmlUrl: 'https://b.example.com' },
       ],
     };
     expect(dedupeOpmlFeeds(doc)).toEqual({
@@ -183,7 +185,7 @@ describe('OPML 编辑操作', () => {
       title: 't',
       feeds: Array.from({ length: OPML_MAX_FEEDS }, () => ({
         title: 'x',
-        xmlUrl: 'https://x.com',
+        xmlUrl: 'https://x.example.com',
       })),
     };
     expect(addOpmlFeed(doc)).toBe(doc);
@@ -193,11 +195,11 @@ describe('OPML 编辑操作', () => {
     const xml = opmlToXml({
       version: 1,
       title: 'A & B',
-      feeds: [{ title: 'Q"Q', xmlUrl: 'https://a.com/?x=1&y=2' }],
+      feeds: [{ title: 'Q"Q', xmlUrl: 'https://a.example.com/?x=1&y=2' }],
     });
     expect(xml).toContain('<title>A &amp; B</title>');
     expect(xml).toContain('text="Q&quot;Q"');
-    expect(xml).toContain('xmlUrl="https://a.com/?x=1&amp;y=2"');
+    expect(xml).toContain('xmlUrl="https://a.example.com/?x=1&amp;y=2"');
     expect(xml.endsWith('</opml>')).toBe(true);
   });
 });

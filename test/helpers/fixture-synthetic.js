@@ -29,7 +29,7 @@ export const MARKERS = [
   'REALARG',
   'REALENV',
   'https://real-mcp.example.com/mcp',
-  '8.8.8.8',
+  '198.51.100.53',
   'Mozilla/5.0 RealBrowser',
   '私有模型-中文',
 ];
@@ -47,7 +47,7 @@ function insertSettings(db, prodKey) {
     value: encryptWithKey(prodKey, 'REAL_STATUS_TOKEN'),
   });
   insert(db, 'settings', { key: 'family_status_page_slug', value: 'realstatuspage' });
-  insert(db, 'settings', { key: 'public_base_url', value: 'https://subdeck.gow.cc' });
+  insert(db, 'settings', { key: 'public_base_url', value: 'https://subdeck.example.com' });
   insert(db, 'settings', { key: 'ai_base_url', value: 'https://ai.real.example.com/v1' });
   insert(db, 'settings', { key: 'web_search_endpoint', value: 'https://search.real.example.com' });
   insert(db, 'settings', { key: 'icp_number', value: '京ICP备12345678号-1' });

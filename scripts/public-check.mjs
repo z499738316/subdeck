@@ -1,0 +1,270 @@
+#!/usr/bin/env node
+/*
+ * 公开树脱敏检查：
+ * 1. 读取 scripts/open-source-manifest.json（唯一清单），从 git 跟踪/待提交文件构建临时公开树；
+ * 2. 在临时树运行 docs:check、结构不变式测试与内部引用守卫；
+ * 3. 扫描全部文本与图片可读字符串，命中只输出“文件:行 类别”，不输出命中值；
+ * 4. 末行固定 `scanned=<n> hits=<n>`（通过时为 hits=0）。
+ *
+ * 不做 git 历史重写、不 push、不访问网络。
+ */
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { checkDocs } from './check-docs.mjs';
+import { scanTree } from './lib/public-scan.mjs';
+
+export { scanTree };
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const MANIFEST = path.join(ROOT, 'scripts', 'open-source-manifest.json');
+
+// 内部流水线 CLI 不得进入公开集；清单排除之外再做一次显式断言，防止误改清单。
+export const INTERNAL_PIPELINE_FILES = [
+  'tools/feishu-pipeline.mjs',
+  'tools/feishu-pipeline-metrics.mjs',
+  'scripts/check-pipeline-artifacts.mjs',
+  'scripts/cleanup-pipeline.mjs',
+];
+// 公开树里允许出现的内部引用：只限解释“内部目录不发布”的策略文件；
+// 其余代码/测试/配置出现内部目录名或内部 CLI 名一律失败。
+const POLICY_REFERENCE_FILES = new Map([
+  ['scripts/open-source-manifest.json', new Set(['internal-dir', 'internal-pipeline-cli'])],
+  ['scripts/public-check.mjs', new Set(['internal-dir', 'internal-pipeline-cli'])],
+  ['.dockerignore', new Set(['internal-dir'])],
+  ['.gitignore', new Set(['internal-dir'])],
+  ['.prettierignore', new Set(['internal-dir'])],
+  ['eslint.config.js', new Set(['internal-dir'])],
+  ['docs/open-source.md', new Set(['internal-dir', 'internal-pipeline-cli'])],
+  ['test/open-source-manifest.test.js', new Set(['internal-pipeline-cli'])],
+]);
+const INTERNAL_REFERENCE_PATTERNS = [
+  { kind: 'internal-dir', pattern: /\.claude(?:\/|\b)/ },
+  {
+    kind: 'internal-pipeline-cli',
+    pattern: /feishu-pipeline|check-pipeline-artifacts|cleanup-pipeline/,
+  },
+];
+// 导出树只读验证：公开树必须能在没有内部目录/内部 CLI 的情况下自洽运行。
+export const EXPORT_STRUCTURE_TESTS = [
+  'test/b7-structure-invariants.test.js',
+  'test/b7-legacy-removal.test.js',
+  'test/docs-check.test.js',
+  'test/open-source-manifest.test.js',
+  'test/e2e-path-safety.test.js',
+];
+
+export function loadManifest() {
+  return JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
+}
+
+export function globToRegExp(pattern) {
+  let source = '';
+  const text = String(pattern);
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (char === '*') {
+      if (text[i + 1] === '*') {
+        if (text[i + 2] === '/') {
+          source += '(?:.*/)?';
+          i += 2;
+        } else {
+          source += '.*';
+          i += 1;
+        }
+      } else {
+        source += '[^/]*';
+      }
+    } else if (char === '?') source += '[^/]';
+    else source += char.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`^${source}$`);
+}
+
+export function listTrackedFiles() {
+  return execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  })
+    .split('\0')
+    .filter(Boolean);
+}
+
+export function listPublishFiles(manifest, tracked = listTrackedFiles()) {
+  const includes = (manifest.include?.length ? manifest.include : ['**']).map(globToRegExp);
+  const excludes = (manifest.exclude || []).map((entry) => globToRegExp(entry.pattern));
+  return tracked
+    .filter((file) => includes.some((re) => re.test(file)))
+    .filter((file) => !excludes.some((re) => re.test(file)))
+    .filter((file) => {
+      try {
+        return fs.lstatSync(path.join(ROOT, file)).isFile();
+      } catch {
+        return false;
+      }
+    })
+    .sort();
+}
+
+function walkFiles(target) {
+  const files = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.isFile()) {
+        files.push(path.relative(target, full).split(path.sep).join('/'));
+      }
+    }
+  };
+  walk(target);
+  return files.sort();
+}
+
+// 公开树内部引用守卫：内部目录名与内部流水线 CLI 名只允许出现在策略声明文件中。
+export function internalReferenceViolations(target, files = walkFiles(target)) {
+  const violations = [];
+  for (const file of files) {
+    const allowed = POLICY_REFERENCE_FILES.get(file) || new Set();
+    let buffer;
+    try {
+      buffer = fs.readFileSync(path.join(target, file));
+    } catch {
+      continue;
+    }
+    if (buffer.subarray(0, 8192).includes(0)) continue;
+    const lines = buffer.toString('utf8').split('\n');
+    for (let i = 0; i < lines.length; i += 1) {
+      for (const { kind, pattern } of INTERNAL_REFERENCE_PATTERNS) {
+        if (allowed.has(kind)) continue;
+        if (pattern.test(lines[i])) {
+          violations.push({ file, line: i + 1, kind });
+          break;
+        }
+      }
+    }
+  }
+  return violations;
+}
+
+export function runExportTests(target, { timeout = 120_000 } = {}) {
+  const env = { ...process.env };
+  delete env.SUB_DECK_PUBLIC_DENY_PATHS;
+  const result = spawnSync(
+    process.execPath,
+    ['--no-warnings', '--test', ...EXPORT_STRUCTURE_TESTS],
+    { cwd: target, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout, env },
+  );
+  return {
+    status: result.status,
+    output: `${result.stdout || ''}${result.stderr || ''}`,
+    tests: EXPORT_STRUCTURE_TESTS.length,
+  };
+}
+
+export function copyTree(files, target) {
+  for (const file of files) {
+    const source = path.join(ROOT, file);
+    const destination = path.join(target, file);
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.copyFileSync(source, destination);
+  }
+}
+
+// 敏感文件类不得进入发布集：即使被 force-add 到 git 索引，也必须直接失败。
+export const SENSITIVE_PATH_RULES = [
+  { label: '内部数据目录', test: (file) => file === 'data' || file.startsWith('data/') },
+  { label: '前端构建产物目录', test: (file) => file === 'public' || file.startsWith('public/') },
+  {
+    label: '测试数据目录',
+    test: (file) =>
+      file === '.testdata' || file.startsWith('.testdata/') || file.startsWith('.testdata.'),
+  },
+  {
+    label: '依赖目录',
+    test: (file) => file === 'node_modules' || file.startsWith('node_modules/'),
+  },
+  { label: '密钥文件', test: (file) => /(^|\/)secret\.key$/.test(file) },
+  {
+    label: '环境变量文件',
+    test: (file) => /(^|\/)\.env(?:\.[^/]*)?$/.test(file) && !/(^|\/)\.env\.example$/.test(file),
+  },
+  {
+    label: '敏感文件扩展名',
+    test: (file) => /\.(?:db|sqlite|sqlite3|pem|key|crt|p12|pfx|p8)$/i.test(file),
+  },
+];
+
+export function sensitivePathViolations(files) {
+  const violations = [];
+  for (const file of files) {
+    for (const rule of SENSITIVE_PATH_RULES) {
+      if (rule.test(file)) violations.push({ file, label: rule.label });
+    }
+  }
+  return violations;
+}
+
+export function main() {
+  let temp;
+  try {
+    const manifest = loadManifest();
+    const tracked = listTrackedFiles();
+    let errors = 0;
+    for (const violation of sensitivePathViolations(tracked)) {
+      console.error(`E PUBLIC 敏感文件进入发布集：${violation.file}（${violation.label}）`);
+      errors += 1;
+    }
+    const files = listPublishFiles(manifest, tracked);
+    for (const internal of INTERNAL_PIPELINE_FILES) {
+      if (files.includes(internal)) {
+        console.error(`E PUBLIC 内部流水线文件进入发布集：${internal}`);
+        errors += 1;
+      }
+    }
+    temp = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-public-'));
+    copyTree(files, temp);
+    const docs = checkDocs(temp);
+    for (const finding of docs.findings) {
+      console.log(
+        `${finding.level === 'error' ? 'E' : 'W'} ${finding.rule} ${finding.file}:${finding.line} ${finding.message}`,
+      );
+    }
+    errors += docs.stats.errors;
+
+    for (const violation of internalReferenceViolations(temp, files)) {
+      console.error(`E PUBLIC 内部引用：${violation.file}:${violation.line} ${violation.kind}`);
+      errors += 1;
+    }
+
+    const exported = runExportTests(temp);
+    if (exported.status !== 0) {
+      console.error(`E PUBLIC 导出树结构测试失败（${exported.tests} 个文件）`);
+      if (exported.output.trim()) console.error(exported.output.trim());
+      errors += 1;
+    }
+    console.log(`export_tests=${exported.tests} export_failures=${exported.status === 0 ? 0 : 1}`);
+
+    const { scanned, hits } = scanTree(temp, manifest);
+    for (const hit of hits) console.log(`${hit.file}:${hit.line} ${hit.category}`);
+    console.log(
+      `public:check — files=${files.length} scanned=${scanned} hits=${hits.length} docs_errors=${docs.stats.errors} export_failures=${exported.status === 0 ? 0 : 1}`,
+    );
+    console.log(`scanned=${scanned} hits=${hits.length}`);
+    return hits.length === 0 && errors === 0 ? 0 : 1;
+  } catch (error) {
+    console.error(`[public:check] ${error.message}`);
+    console.log('scanned=0 hits=1');
+    return 1;
+  } finally {
+    if (temp) fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  process.exitCode = main();
+}

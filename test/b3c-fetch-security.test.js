@@ -121,7 +121,7 @@ function route(entry, res) {
   const hopMatch = /^\/(book|tvbox|sub)-hop-(private|meta|ftp)$/.exec(entry.pathname);
   if (hopMatch) {
     const location = {
-      private: 'http://10.0.0.1/b3c-secret-path',
+      private: 'http://192.0.2.1/b3c-secret-path',
       meta: 'http://169.254.169.254/latest/meta-data/',
       ftp: 'ftp://b3c-pub.example.test/file',
     }[hopMatch[2]];

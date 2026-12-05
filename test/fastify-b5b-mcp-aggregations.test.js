@@ -254,7 +254,7 @@ test('B5b-AC-07 成员创建审计 detail 白名单：不含上游 host', async 
       name: 'member-audit',
       slug: 'member-audit',
       transport: 'http',
-      url: 'http://10.9.8.7:8888/mcp',
+      url: 'http://192.0.2.7:8888/mcp',
       allowPrivate: true,
     },
   });
@@ -271,7 +271,7 @@ test('B5b-AC-07 成员创建审计 detail 白名单：不含上游 host', async 
     'slug',
     'transport',
   ]);
-  for (const canary of ['10.9.8.7', '8888']) {
+  for (const canary of ['192.0.2.7', '8888']) {
     assert.equal(row.detail.includes(canary), false, canary);
   }
 });

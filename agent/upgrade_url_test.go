@@ -52,7 +52,7 @@ func TestValidateUpgradeURLRejectsOrigin(t *testing.T) {
 	rawURLs := []string{
 		"http://deck.example.com/deck/api/host/agent/2.9.0/linux-amd64",
 		"https://evil.example.com/deck/api/host/agent/2.9.0/linux-amd64",
-		"https://deck.example.com.evil.com/deck/api/host/agent/2.9.0/linux-amd64",
+		"https://deck.example.com.attacker.example/deck/api/host/agent/2.9.0/linux-amd64",
 		"https://deck.example.com:444/deck/api/host/agent/2.9.0/linux-amd64",
 		"https://user:pass@deck.example.com/deck/api/host/agent/2.9.0/linux-amd64",
 		"https://deck.example.com/deck/api/host/agent/2.9.0/linux-amd64?x=1",

@@ -25,11 +25,11 @@ test('模板校验：http/https、占位符与长度', () => {
   assert.equal(validateTvboxTemplate('', { field: 'epgTemplate' }).ok, true);
   assert.equal(
     validateTvboxTemplate('https://epg.example/{name}.xml', { field: 'epgTemplate' }).ok,
-    true
+    true,
   );
   assert.equal(
     validateTvboxTemplate('http://logo.example/{id}.png', { field: 'logoTemplate' }).ok,
-    true
+    true,
   );
 
   const noPlaceholder = validateTvboxTemplate('https://epg.example/fixed.xml');
@@ -45,7 +45,9 @@ test('模板校验：http/https、占位符与长度', () => {
   const data = validateTvboxTemplate('data:text/html,{name}');
   assert.equal(data.ok, false);
 
-  const tooLong = validateTvboxTemplate(`https://epg.example/{name}/${'a'.repeat(TVBOX_TEMPLATE_MAX_LENGTH)}`);
+  const tooLong = validateTvboxTemplate(
+    `https://epg.example/{name}/${'a'.repeat(TVBOX_TEMPLATE_MAX_LENGTH)}`,
+  );
   assert.equal(tooLong.ok, false);
 
   const privateHost = validateTvboxTemplate('http://127.0.0.1/{name}.xml');
@@ -64,11 +66,11 @@ test('模板渲染：值 URL 编码，{date} 固定 Asia/Shanghai', () => {
   const rendered = renderTvboxTemplate(
     'https://epg.example/{group}/{name}.xml?id={id}&d={date}',
     { name: 'CCTV 1', group: '央视/高清', tvgId: 'cctv1' },
-    { date: new Date('2026-11-07T16:30:00Z') }
+    { date: new Date('2026-11-07T16:30:00Z') },
   );
   assert.equal(
     rendered,
-    'https://epg.example/%E5%A4%AE%E8%A7%86%2F%E9%AB%98%E6%B8%85/CCTV%201.xml?id=cctv1&d=20261108'
+    'https://epg.example/%E5%A4%AE%E8%A7%86%2F%E9%AB%98%E6%B8%85/CCTV%201.xml?id=cctv1&d=20261108',
   );
   const logo = renderTvboxTemplate('https://logo.example/{name}.png', { name: 'A&B' });
   assert.equal(logo, 'https://logo.example/A%26B.png');
@@ -105,9 +107,12 @@ test('模板不修改多仓或没有 lives 的配置', () => {
   assert.equal(multiResult.updated, 0);
   assert.deepEqual(multi, { urls: [{ name: 'a', url: 'https://a.example/tvbox.json' }] });
 
-  const empty = applyTvboxTemplates({ sites: [] }, {
-    logoTemplate: 'https://logo.example/{name}.png',
-  });
+  const empty = applyTvboxTemplates(
+    { sites: [] },
+    {
+      logoTemplate: 'https://logo.example/{name}.png',
+    },
+  );
   assert.equal(empty.updated, 0);
   assert.equal(empty.changed, false);
 });
@@ -125,7 +130,7 @@ test('模板预览最多 20 条并掩码 query', () => {
       epgTemplate: 'https://epg.example/{name}.xml?key={id}',
       logoTemplate: 'https://logo.example/{name}.png?sign=abc',
     },
-    { limit: 20, date: new Date('2026-11-07T00:00:00Z') }
+    { limit: 20, date: new Date('2026-11-07T00:00:00Z') },
   );
   assert.equal(rows.length, 20);
   assert.equal(rows[0].epg, 'https://old.example/epg.xml?****');
@@ -143,7 +148,7 @@ test('同时校验两个模板并阻止内网地址', () => {
 
   const bad = normalizeTvboxTemplates({
     epgTemplate: 'https://epg.example/{name}.xml',
-    logoTemplate: 'http://192.168.1.2/{name}.png',
+    logoTemplate: 'http://203.0.113.2/{name}.png',
   });
   assert.equal(bad.ok, false);
   assert.equal(bad.field, 'logoTemplate');
@@ -152,7 +157,7 @@ test('同时校验两个模板并阻止内网地址', () => {
 test('maskTemplateUrl 对无 query 的地址保持 host + path', () => {
   assert.equal(
     maskTemplateUrl('https://epg.example/a.xml?token=secret'),
-    'https://epg.example/a.xml?****'
+    'https://epg.example/a.xml?****',
   );
   assert.equal(maskTemplateUrl('https://epg.example/a.xml'), 'https://epg.example/a.xml');
   assert.equal(maskTemplateUrl('not a url?token=x'), 'not a url');

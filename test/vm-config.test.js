@@ -146,11 +146,11 @@ test('parseVmUrl：空值 disabled；只接受 http + loopback、无 userinfo/qu
     assert.equal(parseVmUrl(good).ok, true, good);
   }
   for (const remote of [
-    'http://192.168.1.10:8428',
+    'http://192.0.2.10:8428',
     'https://vm.example.com',
     'http://0.0.0.0:8428',
     'http://127.0.0.2:8428',
-    'http://vm.internal:8428/',
+    'http://vm.example.com:8428/',
   ]) {
     assert.deepEqual(parseVmUrl(remote), { ok: false, reason: 'non_loopback' }, remote);
   }
@@ -337,7 +337,7 @@ test('getVmConfig 缓存与 reset；非 loopback/非法延迟只记类别、不�
     assert.equal(spaced.latencyOffsetSeconds, 30, '两端空白 trim 后生效');
     assert.doesNotMatch(lines.join(''), /invalid_latency_offset/, '合法空白值不记非法日志');
     resetVmConfigForTest();
-    process.env.VM_URL = 'http://10.1.2.3:8428';
+    process.env.VM_URL = 'http://198.51.100.123:8428';
     process.env.VM_LATENCY_OFFSET = 'abc';
     const remote = getVmConfig();
     assert.equal(remote.enabled, false);

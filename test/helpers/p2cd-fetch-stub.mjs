@@ -1,6 +1,6 @@
 // 测试进程 fetch 桩：只拦截合成测试域名，其余请求立即失败，避免测试触网。
 // 通过 NODE_OPTIONS=--import 注入到临时子进程，生产代码不感知。
-const STUB_ORIGIN = 'https://11.11.11.204';
+const STUB_ORIGIN = 'https://stub.example.com';
 const nativeFetch = globalThis.fetch.bind(globalThis);
 const allowOrigin = (() => {
   const raw = String(globalThis.process?.env?.SUBDECK_SYNTHETIC_ALLOW_ORIGIN || '').trim();

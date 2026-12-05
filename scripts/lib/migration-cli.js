@@ -77,10 +77,11 @@ export function databaseKind(options) {
   return options.dbKind || 'prod';
 }
 
-const REALTEST_ROOT = '/var/lib/subdeck-realtest';
+const REALTEST_ROOT = String(process.env.SUBDECK_REALTEST_MASTER_ROOT || '').trim();
 
 function realtestRoots() {
-  const roots = new Set([REALTEST_ROOT]);
+  const roots = new Set();
+  if (REALTEST_ROOT) roots.add(path.resolve(REALTEST_ROOT));
   if (process.env.SUBDECK_REALTEST_DIR) roots.add(path.resolve(process.env.SUBDECK_REALTEST_DIR));
   return [...roots];
 }
@@ -283,7 +284,7 @@ export function usage(command) {
     '--apply 会先备份，再在单事务内写入；失败自动回滚。',
     '--db 指向副本时必须显式加 --db-kind copy；--db 默认按生产目标处理。',
     '生产目标（默认 DATA_DIR、--db-kind prod、显式 --db）的 apply/recover 均须同时提供 --confirm-production 与 SUBDECK_MIGRATION_CONFIRM_PRODUCTION=1。',
-    'realpath/dev/ino 命中默认生产库按生产处理；命中 /var/lib/subdeck-realtest 母本一律拒绝。',
+    'realpath/dev/ino 命中默认生产库按生产处理；命中 SUBDECK_REALTEST_MASTER_ROOT / SUBDECK_REALTEST_DIR 母本一律拒绝。',
     '--recover 用于提交后清单落盘失败：校验临时清单与库一致后原子改名，不写 DB。',
   ]
     .filter(Boolean)

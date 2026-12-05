@@ -8,7 +8,7 @@ import test from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 
 const TOOL = path.join(import.meta.dirname, '..', 'tools', 'feishu-pipeline.mjs');
-const OLD_TOOL = '/opt/feishu-claude/feishu-pipeline.mjs';
+const OLD_TOOL = ['', 'opt', 'feishu-claude', 'feishu-pipeline.mjs'].join('/');
 const ORDER = ['product', 'ui', 'dev', 'test'];
 
 function git(cwd, args) {

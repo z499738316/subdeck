@@ -76,7 +76,7 @@ Compose 只启动一个 `sub-deck` 服务：
 | --- | --- | --- |
 | `sub-deck` | Sub-Deck：登录保护、工作台、代理订阅、公开资源与聚合 | `8787` |
 
-首次构建会从 GitHub 下载固定版本的 Sub-Store 转换核心并校验 SHA-256，不需要克隆前端仓库或安装 npm 依赖。首次启动不会生成随机密码：浏览器访问 `http://服务器IP:8787` 会显示初始化页面，由您自行设置管理员账号和密码。设置完成后登录进入工作台，侧栏有「资源」「聚合」「AI 助手」「监控」「统计与日志」「设置」六个入口：规则、TVBox、书源、OPML、AI 模型、通用文件和代理订阅都在「资源」页面的标签中维护，「聚合」用于直接勾选这些代理订阅、资源或模型并发布固定链接（MCP 聚合也在其中），「监控」用于管理主机与服务可用性监控；MCP 服务在「资源配置 → MCP」页签维护。管理员账号和密码都可以在「设置 → 管理员账号与密码」中修改。转换核心在容器内启动需要几秒钟，可以在「设置 → 订阅引擎」查看当前状态；若显示未就绪，稍等片刻后重新检查即可。
+首次构建会从 GitHub 下载固定版本的 Sub-Store 转换核心并校验 SHA-256，不需要克隆前端仓库或安装 npm 依赖。首次启动不会生成随机密码：浏览器访问 `http://<服务器IP>:8787` 会显示初始化页面，由您自行设置管理员账号和密码。设置完成后登录进入工作台，侧栏有「资源」「聚合」「AI 助手」「监控」「统计与日志」「设置」六个入口：规则、TVBox、书源、OPML、AI 模型、通用文件和代理订阅都在「资源」页面的标签中维护，「聚合」用于直接勾选这些代理订阅、资源或模型并发布固定链接（MCP 聚合也在其中），「监控」用于管理主机与服务可用性监控；MCP 服务在「资源配置 → MCP」页签维护。管理员账号和密码都可以在「设置 → 管理员账号与密码」中修改。转换核心在容器内启动需要几秒钟，可以在「设置 → 订阅引擎」查看当前状态；若显示未就绪，稍等片刻后重新检查即可。
 
 > 初始化页面只在尚未设置管理员时出现。请在第一台设备上完成初始化，不要让未初始化的实例长期暴露在公网。
 
@@ -160,8 +160,10 @@ npm start
 | `AI_THINKING_MODE` | `off` | Anthropic 上游未显式收到 `thinking` 时按 `max_tokens` 阈值补 `disabled`；设为 `passthrough` 完全不注入，保留上游默认行为。只对 thinking 策略为「跟随全局阈值」（`auto`，默认）的模型资源生效；设置页的「紧急覆盖」、单个资源的策略与设置页保存的模式优先级更高（设置页留空时才回落到本 env） |
 | `AI_THINKING_MIN_MAX_TOKENS` | `1024` | `max_tokens` 达到该值且不是强制工具选择时不注入 `thinking`；设为 `0` 表示两条路径都从不注入（等价于 `passthrough` 的效果），非法值回落默认。同样只作用于 `auto` 策略的资源；设置页保存的阈值优先于本 env |
 | `SUB_DECK_HOLIDAY_SCHEDULER` | 空（启用） | 设为 `0` 时关闭节假日远程定时刷新（启动后首次检查与 60 秒 tick 均不执行）；设置页手动刷新仍可用，求值继续使用已有缓存 / 内置表。`npm test` 默认设置该值为 `0`。D8 的预算执行开关不是环境变量，位于「设置 → AI 计费 → AI 预算执行」，默认开启 |
-| `TRUST_PROXY` | 空 | 可信反向代理（逗号分隔的 IP、CIDR 或主机名，如 `nginx,iStoreOS.lan`）。默认不信任 `X-Forwarded-For`；主机名会定期重新解析 |
-| `PROXY_SOCKET` | 空 | 反向代理专用 Unix socket 路径。只有该 socket 上的连接才解析 `X-Forwarded-For`；TCP 直连（包括 nginx 自身）一律记录 socket 对端地址 |
+| `TRUST_PROXY` | 空 | 可信反向代理（逗号分隔的 IP、CIDR 或主机名，如 `nginx,router.example.com`）。默认不信任 `X-Forwarded-For`；主机名会定期重新解析 |
+| `PROXY_SOCKET` | 空 | 反向代理专用 Unix socket 路径。只有该 socket 上的连接才解析 `X-Forwarded-For`；TCP 直连（包括 nginx 自身）一律记录 socket 对端地址。Docker 入口只允许 `/run/subdeck-proxy/` 下的文件名 |
+| `SUB_DECK_DATA_ROOTS` | `/data` | 仅 Docker 入口：允许的 `DATA_DIR` 根（冒号分隔的绝对路径）。`DATA_DIR` 必须等于某个根或位于其下，入口只对这些路径做 `mkdir/chown`；自定义挂载点需显式覆盖 |
+| `SUB_DECK_PROXY_SOCKET_DIRS` | `/run/subdeck-proxy` | 仅 Docker 入口：允许的 `PROXY_SOCKET` 目录（冒号分隔的绝对路径）；socket 必须是该目录下的普通文件名，且不能位于 `DATA_DIR` 内 |
 | `PROXY_SECRET` | 空 | 反向代理共享密钥。请求头 `X-Subdeck-Proxy-Token` 与之匹配时才解析 `X-Forwarded-For`；适合 nginx 与 Sub-Deck 不共享目录的部署。密钥不会写入日志，也不会转发给 AI 上游 |
 | `COOKIE_DOMAIN` | 空 | 跨子域名共享登录 Cookie 时设置，如 `.example.com` |
 | `TZ` | 系统时区 | 容器时区，Compose 默认 `Asia/Shanghai` |
@@ -305,7 +307,7 @@ rules:
 | `format` | `text` / `yaml` | `text` 原样输出每行；`yaml` 输出 `payload:` 列表 |
 | `interval` | 60 ～ 2592000 秒 | 客户端拉取间隔 |
 
-- classical 规则示例：`DOMAIN-SUFFIX,google.com,PROXY`、`IP-CIDR,192.168.0.0/16,DIRECT,no-resolve`。
+- classical 规则示例：`DOMAIN-SUFFIX,example.com,PROXY`、`IP-CIDR,198.51.100.0/24,DIRECT,no-resolve`。
 - 如果选择 `domain` 或 `ipcidr`，内容只写域名 / IP 段即可。
 - 规则末尾的策略名必须与你自己的策略组一致；AI 生成时通常使用 `PROXY` / `DIRECT`，请按需调整。
 - 通过第三方链接导入或直接粘贴的 YAML `payload:` / `rules:` 会转换成逐行内容，避免公开输出时重复嵌套；`format` 只控制对外发布的格式。
@@ -1020,10 +1022,10 @@ COOKIE_DOMAIN=.example.com
 
 - `X-Forwarded-Proto: https` 会让登录 Cookie 自动带上 `Secure`。
 - 默认不信任 `X-Forwarded-For`。使用上面的 nginx 配置时，在 `.env` 中设置 `TRUST_PROXY=127.0.0.1,::1`，登录限速、审计日志和访问日志才会记录真实客户端 IP；应用仍应确保 `8787` 端口只对反向代理开放，不要直接暴露到公网。
-- `TRUST_PROXY` 支持 IP、CIDR 和主机名（Docker 容器名、`iStoreOS.lan` 等）。主机名在启动时解析，之后每 30 秒刷新；容器重建换 IP 后无需改配置。解析失败期间不信任该主机名，避免继续信任可能已分配给其他容器的旧地址。
-- 多级反向代理（例如 CDN → 路由器端口转发/代理 → nginx → Sub-Deck）要把 nginx 和它上游的代理地址都列进 `TRUST_PROXY`，否则最靠近 Sub-Deck 的代理地址会被当成客户端。优先写可解析的主机名而不是固定 IP，例如 `TRUST_PROXY=nginx,iStoreOS.lan`。
+- `TRUST_PROXY` 支持 IP、CIDR 和主机名（Docker 容器名、`router.example.com` 等）。主机名在启动时解析，之后每 30 秒刷新；容器重建换 IP 后无需改配置。解析失败期间不信任该主机名，避免继续信任可能已分配给其他容器的旧地址。
+- 多级反向代理（例如 CDN → 路由器端口转发/代理 → nginx → Sub-Deck）要把 nginx 和它上游的代理地址都列进 `TRUST_PROXY`，否则最靠近 Sub-Deck 的代理地址会被当成客户端。优先写可解析的主机名而不是固定 IP，例如 `TRUST_PROXY=nginx,router.example.com`。
 - 如果希望连 nginx 的地址也不写死，可以让 nginx 通过 Unix socket 访问 Sub-Deck（见下节）。此时只有 socket 上的请求会解析 `X-Forwarded-For`；nginx 或其他容器直接走 TCP 调用 Sub-Deck 时仍记录其 socket 地址，不会因为来源是内网就采信其 XFF。
-- 如果 Sub-Deck 运行在 Docker 中、nginx 在宿主机反向代理到映射端口，容器看到的直连地址通常是 Docker 网桥网关（例如 `172.17.0.1`），不是 `127.0.0.1`。请把 `TRUST_PROXY` 设为实际代理地址或主机名，或让 nginx 与容器共享主机网络；否则日志会记录网关地址而不是真实客户端 IP。
+- 如果 Sub-Deck 运行在 Docker 中、nginx 在宿主机反向代理到映射端口，容器看到的直连地址通常是 Docker 网桥网关地址（以 `docker network inspect bridge` 的 Gateway 为准），不是 `127.0.0.1`。请把 `TRUST_PROXY` 设为实际代理地址或主机名，或让 nginx 与容器共享主机网络；否则日志会记录网关地址而不是真实客户端 IP。
 - 部署后到「设置 → 公开地址」填写 `https://subdeck.example.com`，生成的配置片段和复制链接都会使用该域名。
 - 应用假设部署在域名根路径；暂不支持子路径反向代理。
 
@@ -1077,7 +1079,7 @@ services:
   sub-deck:
     environment:
       # 只信任上游路由器，用于从 XFF 中跳过它这一跳；不要写 nginx。
-      TRUST_PROXY: iStoreOS.lan
+      TRUST_PROXY: router.example.com
       PROXY_SOCKET: /run/subdeck-proxy/subdeck.sock
     volumes:
       - ./data:/data
@@ -1110,7 +1112,7 @@ server {
 ```
 
 - 容器入口会创建 socket 目录并交给 `node` 用户，socket 权限为 `0666`，nginx worker 以其他用户运行也能连接；宿主机上的共享目录不要设置为 `0700`。
-- nginx 与 Sub-Deck 分属不同 compose 项目时，两边要挂载同一个宿主机绝对路径（例如 `/data/docker-compose/shared/subdeck-proxy`），不能用各自项目下的相对路径 `./proxy`。
+- nginx 与 Sub-Deck 分属不同 compose 项目时，两边要挂载同一个宿主机绝对路径（例如 `/srv/subdeck/proxy`），不能用各自项目下的相对路径 `./proxy`。
 - 仍保留 TCP 端口供健康检查、本机运维和确实需要直连的容器使用。这些请求不会解析 `X-Forwarded-For`，日志记录的是真实 socket 对端地址。
 - 如果上游代理的地址也会变化，同样用可解析的主机名；解析结果每 30 秒刷新。
 
@@ -1125,7 +1127,7 @@ services:
   sub-deck:
     environment:
       # 只信任上游路由器，用于从 XFF 中跳过它这一跳；不要写 nginx。
-      TRUST_PROXY: iStoreOS.lan
+      TRUST_PROXY: router.example.com
       # 与 nginx 中的值保持一致；示例写法，请通过 .env 或密钥管理工具注入。
       PROXY_SECRET: ${PROXY_SECRET}
 ```
@@ -1134,7 +1136,7 @@ nginx：
 
 ```nginx
 location / {
-    proxy_pass http://172.16.201.10:8787;
+    proxy_pass http://127.0.0.1:8787;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
@@ -1215,7 +1217,7 @@ node scripts/migrate-slug-rerandom.js --recover  # 只补“已提交但报告�
 ```
 
 - **冻结计划**：`--report` 生成的 JSON（schema `subdeck.slug-rerandom`）可直接作为 `--apply --plan <json>`。apply 在备份前读取并校验 schema、mode、条目，逐条比对 `table/id/kind/rule_type/aggregation_id/hidden/old_slug` 与当前 DB 源完全一致；校验 `new_slug` 合法、唯一、非保留字、`new != old`、新集合与旧集合不相交。任何不一致立即非零中止，不备份、不写 DB、不生成报告；事务内只使用报告冻结的旧→新值，不再重新随机。生产 apply 必须同时提供 `--plan-sha256`，脚本按文件原始字节计算 sha256 并与 `--report` 输出的 `plan_sha256` 比对；缺失返回 `PLAN_SHA256_REQUIRED`、不符返回 `PLAN_SHA256_MISMATCH`，都在备份前中止。`--plan` 必须是普通文件、非符号链接且 ≤32 MiB（`PLAN_FILE_TOO_LARGE`）；生产 apply 还要求权限不宽于 0600（`PLAN_FILE_MODE`）且属主为当前执行用户（`PLAN_FILE_OWNER`），副本模式仅告警。
-- **生产目标**：默认 DATA_DIR、`--db-kind prod`、显式 `--db`（默认按生产处理）的 `--apply` 必须提供 `--plan` 与 `--plan-sha256`；副本演练必须显式 `--db-kind copy`，可以不带 `--plan`，但报告与 stdout 会标注“非预审计划”并输出 `PLAN_NOT_REVIEWED` 警告。生产 apply/recover 仍需 `--confirm-production` 与 `SUBDECK_MIGRATION_CONFIRM_PRODUCTION=1` 双重确认；realpath 或 dev/ino 命中默认生产库同样按生产处理，硬链接/别名命中 `/var/lib/subdeck-realtest` 母本一律拒绝。`--report` 也拒绝在 `/var/lib/subdeck-realtest` 或 `SUBDECK_REALTEST_DIR` 指向的母本目录写报告（realpath/dev/ino 命中，`REALTEST_TARGET_FORBIDDEN`），并在任何 chmod/写文件之前完成检查。
+- **生产目标**：默认 DATA_DIR、`--db-kind prod`、显式 `--db`（默认按生产处理）的 `--apply` 必须提供 `--plan` 与 `--plan-sha256`；副本演练必须显式 `--db-kind copy`，可以不带 `--plan`，但报告与 stdout 会标注“非预审计划”并输出 `PLAN_NOT_REVIEWED` 警告。生产 apply/recover 仍需 `--confirm-production` 与 `SUBDECK_MIGRATION_CONFIRM_PRODUCTION=1` 双重确认；realpath 或 dev/ino 命中默认生产库同样按生产处理，硬链接/别名命中 `SUBDECK_REALTEST_DIR` 指向的真库母本一律拒绝。`--report` 也拒绝在该母本目录或 `SUBDECK_REALTEST_DIR` 指向的目录写报告（realpath/dev/ino 命中，`REALTEST_TARGET_FORBIDDEN`），并在任何 chmod/写文件之前完成检查。
 - **备份与密钥**：备份目录 `backups/pre-slug-rerandom-<timestamp>/`（0700，文件 0600）包含 `VACUUM INTO` 的 DB、`secret.key`、`manifest.json` 与 `SHA256SUMS`。备份目录用非递归 `mkdir` 独占分配；同毫秒并发进程会自动改用 `-2`、`-3`…，失败进程只清理自己创建的目录，绝不覆盖或删除其他进程的备份。`secret.key` 默认必须存在，缺失时在创建备份目录前中止且 DB 不变；仅 `--allow-missing-secret-key` 允许继续，并在 manifest、报告与 stdout/stderr 输出 `SECRET_KEY_MISSING` 显著警告。备份失败会清理未完成的备份目录。
 - **停写与 WAL**：生产 apply 默认启用 `--require-quiet`（副本可显式加）：要求无活动写连接、无未 checkpoint 的 `-wal`，非空 `-shm` 也视为未停写；快照/备份/事务前都会比较主库与 WAL 内容哈希，发现变化立即中止。提交并关闭连接后执行 `PRAGMA wal_checkpoint(TRUNCATE)`，成功后才计算最终 `sha256_after`；checkpoint 失败或仍有活动读者时保留 0600 临时报告并明确报错，修复后执行 `--recover`。`--recover` 同样先 checkpoint 再计算哈希，不把不完整的主文件哈希当作最终值。生产执行顺序固定为：停服务 → 备份并 `PRAGMA wal_checkpoint(TRUNCATE)` → `--report` → 再次 `PRAGMA wal_checkpoint(TRUNCATE)` 并确认无 `-wal`/`-shm` → `--apply --plan --plan-sha256`；`--report` 结束时如仍检测到 `-wal`/`-shm`，会在报告 warnings 与 stderr 输出 `REPORT_SIDECAR_PRESENT`（只提示，不删除、不改变只读行为）。
 - **标记与重复执行**：首次 `--apply` 在同一事务内写入 `settings.slug_rerandom_marker`，事务内会再次读取并断言 marker 与停写基线。之后再次 `--apply` 会以 `SLUG_RERANDOM_ALREADY_APPLIED` 拒绝且不改数据；确需再次全量重随机必须显式加 `--force-rerandom`，仍会校验冻结计划。
@@ -1256,7 +1258,7 @@ docker compose up -d
 - 内置转换核心只监听 `127.0.0.1`，不发布额外端口；对外只暴露经过 Sub-Deck 登录校验的 `8787` 端口。
 - 订阅聚合的公开链接会包含节点信息，未启用 token 时任何知道链接的人都能读取。
 - AI 网关地址必须同时提供聚合访问密钥；密钥泄漏意味着他人可以消耗所勾选模型的上游额度。1.30.0 起可选的日 / 月预算、软 / 硬限额与上游多 key 默认关闭，只有管理员显式配置后才生效；入站鉴权、聚合 token 与公开接口不变。未配置预算时没有按调用方限速或额度控制，请妥善保管访问密钥并定期更换。
-- AI 模型的上游密钥使用 AES-256-GCM 加密保存；资源列表和常规详情只返回是否存在启用密钥，密钥列表只返回掩码。编辑页不回显已保存的密钥，只能编辑/启停/删除/排序；服务端仍保留需管理员登录的旧 `ai-key` 明文读取接口，但管理端不再调用；公开链接与网关不会返回密钥。拥有数据目录读取权限的人仍可解密，请限制目录权限。
+- AI 模型的上游密钥使用 AES-256-GCM 加密保存；资源列表和常规详情只返回是否存在启用密钥，密钥列表只返回掩码。编辑页不回显已保存的密钥，只能编辑/启停/删除/排序；服务端保留需管理员登录的 `POST /api/v1/settings/secrets/ai-key/reveal`，管理端不再调用；公开链接与网关不会返回密钥。拥有数据目录读取权限的人仍可解密，请限制目录权限。
 - 每次访问 AI 上游都会重新校验地址：AI 上游恒允许本机/局域网（不再有开关），仍只接受 http(s) 且禁止地址包含账号密码。上游请求不会自动跟随重定向，避免密钥被转发到其他地址。
 - 网关只记录通用错误信息，不会把上游 API Key、请求体、提示词或带鉴权的完整上游 URL 写入日志；反向代理与上游服务商仍可能记录请求，请按其隐私政策使用。
 - 第三方链接导入与自动更新只由登录用户配置，服务端拉取时会阻止本机与内网地址；不要将导入接口开放给不可信用户。

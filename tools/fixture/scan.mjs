@@ -65,7 +65,6 @@ const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\
 const OPML_COMMENT_RE = /<!--([\s\S]*?)(?:-->|$)/g;
 // 与 constants 中的列表等价的单次判断；避免逐值跑 15 个 includes。
 const UA_ANY_RE = new RegExp(UA_SIGNATURES.map((item) => escapeRegex(item)).join('|'));
-const PRODUCTION_DOMAIN_RE = /subdeck\.gow\.cc|(?:^|[^a-z0-9-])gow\.cc/i;
 const V1_RE = /\bv1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g;
 const LONG_HEX_TOKEN_RE = /[A-Za-z0-9_.:-]+/g;
 // 精确 sk- 夹具哨兵：只豁免完整固定形状；15 位 hex、追加字符、`sk-fixture-<16hex>`
@@ -74,6 +73,41 @@ const EXACT_SK_SENTINEL_RE = /\bsk-fixture-token-[0-9a-f]{16}\b/g;
 
 function escapeRegex(text) {
   return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const DENIED_DOMAIN_CACHE = new Map();
+const DENIED_DOMAIN_CACHE_LIMIT = 16;
+
+function normalizeDeniedDomains(input) {
+  const list = Array.isArray(input) ? input : String(input ?? '').split(',');
+  return list
+    .map((value) =>
+      String(value ?? '')
+        .trim()
+        .toLowerCase()
+        .replace(/^\.+/, ''),
+    )
+    .filter(Boolean);
+}
+
+// 生产域名 denylist：默认空；按 host 或子域后缀匹配，大小写不敏感。
+// 公开仓库不内置任何真实域名，调用方通过选项/环境变量注入。
+function deniedDomainMatcher(deniedDomains) {
+  const domains = normalizeDeniedDomains(deniedDomains);
+  if (!domains.length) return null;
+  const cacheKey = domains.join('\0');
+  const cached = DENIED_DOMAIN_CACHE.get(cacheKey);
+  if (cached) return cached;
+  const alternatives = domains.map((domain) => escapeRegex(domain));
+  const re = new RegExp(
+    `(?:^|[^a-z0-9-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)*(?:${alternatives.join(
+      '|',
+    )})(?![a-z0-9-])(?!\\.[a-z0-9])`,
+    'i',
+  );
+  if (DENIED_DOMAIN_CACHE.size >= DENIED_DOMAIN_CACHE_LIMIT) DENIED_DOMAIN_CACHE.clear();
+  DENIED_DOMAIN_CACHE.set(cacheKey, re);
+  return re;
 }
 
 // 长 hex 只统计“非严格哨兵 token”里的 32+ hex：
@@ -611,26 +645,33 @@ export function isStructuredText(table, column, value) {
   return false;
 }
 
-export function scanTextValues(text, scan, { skipLongHex = false, structured = true } = {}) {
-  const value = String(text ?? '');
-  if (!value) return;
+function scanTokenShapes(value, scan) {
   if (value.includes('scrypt$')) scan.scrypt += (value.match(/scrypt\$/g) || []).length;
   if (/bearer/i.test(value) && /Bearer\s+[A-Za-z0-9._~+/=-]{8,}/i.test(value)) scan.bearer += 1;
   // 只从 sk- 计数中剔除精确夹具哨兵；其它 sk- 形状与旧 sdk_ 规则保持原阈值。
   const skScanValue = value.replace(EXACT_SK_SENTINEL_RE, '');
-  if (skScanValue.includes('sk-') && /\bsk-[A-Za-z0-9_-]{16,}/.test(skScanValue)) {
-    scan.token += 1;
-  }
+  if (skScanValue.includes('sk-') && /\bsk-[A-Za-z0-9_-]{16,}/.test(skScanValue)) scan.token += 1;
   if (value.includes('sdk_') && /\bsdk_[0-9a-f]{8}_[0-9a-f]{16,}/.test(value)) scan.token += 1;
   if (value.length >= 36 && value.includes('-')) scan.uuid += (value.match(UUID_RE) || []).length;
+}
+
+export function scanTextValues(
+  text,
+  scan,
+  { skipLongHex = false, structured = true, deniedDomains = [] } = {},
+) {
+  const value = String(text ?? '');
+  if (!value) return;
+  scanTokenShapes(value, scan);
   if (value.includes('#') || value.includes('<!--')) scanComments(value, scan);
   // 严格哨兵 token（如长名称补齐的 Fixture-<8hex>-<digest>）是本工具生成物，
   // 不算残留长 hex；含 fixture 子串或真实 token 的值仍按原规则扫描。
   if (!skipLongHex && value.length >= 32 && hasResidualLongHex(value)) {
     scan.long_hex += 1;
   }
-  // 域名检查大小写不敏感，等价于旧的双正则 some()；不做大小写敏感前置判断。
-  if (PRODUCTION_DOMAIN_RE.test(value)) scan.production_domain += 1;
+  // 域名检查大小写不敏感；默认 denylist 为空，由调用方注入（每值最多计 1）。
+  const deniedDomain = deniedDomainMatcher(deniedDomains);
+  if (deniedDomain && deniedDomain.test(value)) scan.production_domain += 1;
   scanUserAgents(value, scan);
   if (/https?:\/\//i.test(value)) {
     for (const match of value.match(/https?:\/\/[^\s"'<>`]+/gi) || []) {
@@ -755,7 +796,7 @@ export function addScanHits(scan) {
   return scan;
 }
 
-export function scanDatabase(db, key) {
+export function scanDatabase(db, key, { deniedDomains = [] } = {}) {
   const scan = emptyScan();
   const cache = new Map();
   for (const table of TABLE_NAMES) {
@@ -776,6 +817,7 @@ export function scanDatabase(db, key) {
         scanTextValues(value, scan, {
           skipLongHex,
           structured: isStructuredText(table, info.name, value),
+          deniedDomains,
         });
       }
     }
@@ -783,15 +825,15 @@ export function scanDatabase(db, key) {
   return addScanHits(scan);
 }
 
-export function scanManifestText(text) {
+export function scanManifestText(text, { deniedDomains = [] } = {}) {
   const scan = emptyScan();
-  scanTextValues(text, scan, { skipLongHex: true, structured: false });
+  scanTextValues(text, scan, { skipLongHex: true, structured: false, deniedDomains });
   return addScanHits(scan);
 }
 
 /** 片段残留检查：用于 raw/OPML 清洗后的 fail-closed 判定。 */
-export function scanFragmentHits(text) {
+export function scanFragmentHits(text, { deniedDomains = [] } = {}) {
   const scan = emptyScan();
-  scanTextValues(text, scan, { skipLongHex: false, structured: true });
+  scanTextValues(text, scan, { skipLongHex: false, structured: true, deniedDomains });
   return addScanHits(scan).hits;
 }

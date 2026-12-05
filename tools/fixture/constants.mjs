@@ -389,8 +389,6 @@ export const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', '[::1]']);
 // 真实 content_bytes 超过该值时不再构造等长 payload，按 C 清空并计数。
 export const MAX_VERSION_PAYLOAD_BYTES = 2 * 1024 * 1024;
 
-export const PRODUCTION_DOMAIN_PATTERNS = [/subdeck\.gow\.cc/i, /(^|[^a-z0-9-])gow\.cc/i];
-
 export const UA_SIGNATURES = [
   'Mozilla/',
   'curl/',

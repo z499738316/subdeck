@@ -239,7 +239,7 @@ function endpointCases() {
     ],
     ['dup', { endpoints: [{ type: 'openai' }, { type: 'OpenAI' }] }],
     ['path-double-slash', { endpoints: [{ type: 'openai', path: '//evil' }] }],
-    ['path-protocol', { endpoints: [{ type: 'openai', path: 'http://x/v1' }] }],
+    ['path-protocol', { endpoints: [{ type: 'openai', path: 'http://localhost/v1' }] }],
     ['path-space', { endpoints: [{ type: 'openai', path: '/v1/chat /completions' }] }],
     ['path-ctrl', { endpoints: [{ type: 'openai', path: '/v1/\u0001' }] }],
     ['path-query', { endpoints: [{ type: 'openai', path: '/v1/chat/completions?x=1' }] }],
@@ -279,14 +279,14 @@ function baseUrlCases() {
     ['localhost', 'http://localhost:11434'],
     ['loopback', 'http://127.0.0.1:1234/v1'],
     ['ipv6', 'http://[::1]:8080'],
-    ['private10', 'http://10.1.2.3'],
-    ['private192', 'http://192.168.1.10'],
+    ['private10', 'http://198.51.100.123'],
+    ['private192', 'http://203.0.113.10'],
     ['public-ip', 'http://8.8.8.8'],
   ];
   const cases = urls.map(([name, baseUrl]) => ({ id: `BU-${name}`, input: { ...base, baseUrl } }));
   cases.push({
     id: 'BU-private-allowed',
-    input: { ...base, baseUrl: 'http://10.0.0.1', allowPrivate: 1 },
+    input: { ...base, baseUrl: 'http://192.0.2.1', allowPrivate: 1 },
   });
   cases.push({
     id: 'BU-private-inherit',

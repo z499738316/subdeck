@@ -19,13 +19,13 @@ function hasControl(value) {
 
 test('B5b 硬化：sanitizeUpstreamMessage 覆盖裸 host/IP/authorization/api_key', () => {
   const canary = sanitizeUpstreamMessage(
-    'connect ECONNREFUSED 10.0.0.5:3000 internal-host ' +
+    'connect ECONNREFUSED 192.0.2.5:3000 internal-host ' +
       'authorization: token CANARY_AUTH api_key=CANARY_KEY ' +
       'Bearer CANARY_BEARER https://secret.example/x?token=CANARY_QUERY ' +
-      'fetched from service.internal.example:8443',
+      'fetched from service.example.com:8443',
   );
   for (const value of [
-    '10.0.0.5',
+    '192.0.2.5',
     '3000',
     'internal-host',
     'CANARY_AUTH',
@@ -33,7 +33,7 @@ test('B5b 硬化：sanitizeUpstreamMessage 覆盖裸 host/IP/authorization/api_k
     'CANARY_BEARER',
     'CANARY_QUERY',
     'secret.example',
-    'service.internal.example',
+    'service.example.com',
   ]) {
     assert.equal(canary.includes(value), false, value);
   }

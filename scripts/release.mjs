@@ -3,10 +3,11 @@
 // 并在 CHANGELOG.md 顶部插入新版本段模板。
 //
 // 用法：
-//   node scripts/release.mjs <X.Y.Z> [--dry-run|--write] [--date YYYY-MM-DD] [--root <目录>]
+//   node scripts/release.mjs <X.Y.Z[-prerelease]> [--strict] [--dry-run|--write] [--date YYYY-MM-DD] [--root <目录>]
 //
 // - 默认与 --dry-run 都只预览，不写任何文件；只有显式 --write 才写盘。
-// - 版本必须是严格的 X.Y.Z，且按 semver 大于 package.json 当前版本。
+// - 默认接受 SemVer 的 X.Y.Z 与 X.Y.Z-<prerelease>；--strict 只接受 X.Y.Z。
+// - 目标版本必须按 SemVer 大于 package.json 当前版本（3.0.0 > 3.0.0-rc.1 > 3.0.0-beta.2 > 3.0.0-alpha.2 > 3.0.0-alpha.1）。
 // - 每个白名单位点必须恰好匹配 1 处；任何位点失败整体报错，不做部分写入。
 // - --date 覆盖 CHANGELOG 标题日期（默认本地当天）；--root 指定仓库根（默认 cwd，主要供测试夹具使用）。
 // - 不执行 git commit/tag/push、npm install，也不启动任何子进程；写入后请手工检查、commit、打 tag。
@@ -18,12 +19,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const VERSION_RE =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*))?$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const USAGE = [
-  '用法：node scripts/release.mjs <X.Y.Z> [--dry-run|--write] [--date YYYY-MM-DD] [--root <目录>]',
+  '用法：node scripts/release.mjs <X.Y.Z[-prerelease]> [--strict] [--dry-run|--write] [--date YYYY-MM-DD] [--root <目录>]',
   '  默认/--dry-run：只预览不写盘；--write：写入白名单文件；',
-  '  --date：CHANGELOG 标题日期（默认本地当天）；--root：仓库根目录（默认当前目录，供测试夹具使用）。',
+  '  --strict：只接受 X.Y.Z（拒绝预发布）；--date：CHANGELOG 标题日期（默认本地当天）；',
+  '  --root：仓库根目录（默认当前目录，供测试夹具使用）。',
 ].join('\n');
 
 const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -56,6 +59,12 @@ const SITES = [
     pattern: (cur) => new RegExp(`当前版本：\\*\\*${escapeRe(cur)}\\*\\*`),
   },
   {
+    // 英文 README 的当前版本行必须与 package.json 一致（test/english-docs.test.js 断言）。
+    id: 'README.en.md current version',
+    file: 'README.en.md',
+    pattern: (cur) => new RegExp(`Current version: \\*\\*${escapeRe(cur)}\\*\\*`),
+  },
+  {
     // package.json 读取失败时 MCP serverInfo.version 的兜底值，须与当前版本一致。
     // S6-6b-1 起常量位于 mcp-server 私有 core 模块。
     id: 'src/modules/mcp-server/core/constants.js 兜底版本',
@@ -69,16 +78,43 @@ export class ReleaseError extends Error {}
 export function parseVersion(text) {
   const match = VERSION_RE.exec(String(text ?? ''));
   if (!match)
-    throw new ReleaseError(`版本格式无效：${text}（必须是 X.Y.Z，不带 v 前缀或预发布后缀）`);
-  return match.slice(1, 4).map(Number);
+    throw new ReleaseError(
+      `版本格式无效：${text}（必须是 X.Y.Z 或 X.Y.Z-<prerelease>，不带 v 前缀/构建元数据）`,
+    );
+  return {
+    parts: match.slice(1, 4).map(Number),
+    prerelease: match[4] ? match[4].split('.') : [],
+  };
+}
+
+function isNumericIdentifier(value) {
+  return /^(?:0|[1-9]\d*)$/.test(value);
+}
+
+function comparePrerelease(a, b) {
+  if (!a.length && !b.length) return 0;
+  if (!a.length) return 1;
+  if (!b.length) return -1;
+  const length = Math.max(a.length, b.length);
+  for (let i = 0; i < length; i += 1) {
+    if (a[i] === undefined) return -1;
+    if (b[i] === undefined) return 1;
+    if (a[i] === b[i]) continue;
+    const [aNumeric, bNumeric] = [isNumericIdentifier(a[i]), isNumericIdentifier(b[i])];
+    if (aNumeric && bNumeric) return Number(a[i]) > Number(b[i]) ? 1 : -1;
+    if (aNumeric) return -1;
+    if (bNumeric) return 1;
+    return a[i] > b[i] ? 1 : -1;
+  }
+  return 0;
 }
 
 export function compareVersions(a, b) {
   const [pa, pb] = [parseVersion(a), parseVersion(b)];
   for (let i = 0; i < 3; i += 1) {
-    if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1;
+    if (pa.parts[i] !== pb.parts[i]) return pa.parts[i] > pb.parts[i] ? 1 : -1;
   }
-  return 0;
+  return comparePrerelease(pa.prerelease, pb.prerelease);
 }
 
 export function localDate(now = new Date()) {
@@ -124,7 +160,7 @@ export function changelogBlock(version, date, body = null) {
     '',
     '- **（待补：改动要点）**：……',
     '- **不兼容变更（旧 → 新）**：（待补；无则写“无”）',
-    `- **版本**：\`package.json\`、\`package-lock.json\`、\`src/modules/mcp-server/core/constants.js\` 兜底、README 统一为 ${version}；\`/health\` 返回 \`{"status":"ok","version":"${version}"}\`，MCP \`serverInfo.version\` 同步。`,
+    `- **版本**：\`package.json\`、\`package-lock.json\`、\`src/modules/mcp-server/core/constants.js\` 兜底、\`README.md\`、\`README.en.md\` 统一为 ${version}；\`/health\` 返回 \`{"status":"ok","version":"${version}"}\`，MCP \`serverInfo.version\` 同步。`,
     '',
   ];
 }
@@ -165,8 +201,11 @@ function readLines(root, file, cache) {
 }
 
 /** 计算完整改动计划；任何位点失败都抛 ReleaseError，不触碰磁盘。 */
-export function planRelease({ root, version, date = localDate() }) {
-  parseVersion(version);
+export function planRelease({ root, version, date = localDate(), strict = false }) {
+  const parsed = parseVersion(version);
+  if (strict && parsed.prerelease.length) {
+    throw new ReleaseError(`--strict 只接受 X.Y.Z，拒绝预发布版本：${version}`);
+  }
   if (!DATE_RE.test(date)) throw new ReleaseError(`日期格式无效：${date}（必须是 YYYY-MM-DD）`);
   const cache = new Map();
   const current = JSON.parse(readLines(root, 'package.json', cache).join('\n')).version;
@@ -218,6 +257,7 @@ export function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--dry-run' || arg === '--write') flags.add(arg);
+    else if (arg === '--strict') opts.strict = true;
     else if (arg === '--date' || arg === '--root') {
       if (!argv[i + 1] || argv[i + 1].startsWith('--')) throw new ReleaseError(`${arg} 缺少参数值`);
       opts[arg.slice(2)] = argv[(i += 1)];
@@ -241,6 +281,7 @@ export function main(argv = process.argv.slice(2)) {
       root: path.resolve(args.root || process.cwd()),
       version: args.version,
       date: args.date || localDate(),
+      strict: args.strict === true,
     });
     console.log(formatPlan(plan));
     if (args.mode !== 'write') {
@@ -249,7 +290,7 @@ export function main(argv = process.argv.slice(2)) {
     }
     const written = applyPlan(plan);
     console.log(
-      `已写入：${written.join('、')}；请检查 diff 后手工 commit 并打 tag v${plan.version}`,
+      `已写入：${written.join('、')}；请运行 npm run contract:generate 同步 contracts/openapi.json，检查 diff 后手工 commit 并打 tag v${plan.version}`,
     );
     return 0;
   } catch (error) {

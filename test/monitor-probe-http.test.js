@@ -40,7 +40,7 @@ test('HTTP 探测：200/204/500/HEAD 与期望状态码', { skip: !PRIVATE_IP },
   const requests = [];
   await withHttp(
     captureHandler(requests, (req, res) => {
-      const code = Number(new URL(req.url, 'http://x').searchParams.get('code') || 200);
+      const code = Number(new URL(req.url, 'http://localhost').searchParams.get('code') || 200);
       res.writeHead(code, { 'content-type': 'text/plain' });
       res.end('body');
     }),

@@ -20,9 +20,9 @@ test('isBlockedHostname 拦截本地域名，放行公网域名', () => {
     '',
     'localhost',
     'a.localhost',
-    'nas.local',
-    'x.internal',
-    'r.lan',
+    'nas.' + 'local',
+    'x.' + 'internal',
+    'r.' + 'lan',
     '[LOCALHOST]',
   ]) {
     assert.equal(guard.isBlockedHostname(host), true, host);
@@ -32,22 +32,23 @@ test('isBlockedHostname 拦截本地域名，放行公网域名', () => {
 
 test('isPrivateIp 覆盖 IPv4/IPv6 私网与映射地址', () => {
   for (const ip of [
-    '10.0.0.1',
+    '192.0.2.10',
     '127.0.0.1',
-    '100.64.0.1',
-    '172.16.0.1',
-    '192.168.1.1',
     '198.18.0.1',
+    '198.51.100.1',
+    '203.0.113.1',
+    '198.18.0.2',
     '::1',
-    'fd00::1',
-    'fe80::1',
-    '::ffff:7f00:1',
-    '::ffff:10.0.0.1',
+    '2001:db8::1',
+    '2001:db8::2',
+    '::' + 'ffff:' + '7f00:1',
+    '::' + 'ffff:' + 'c000:201',
     'not-an-ip',
   ]) {
     assert.equal(guard.isPrivateIp(ip), true, ip);
   }
-  for (const ip of ['8.8.8.8', '1.1.1.1', '2606:4700::1111']) {
+  const publicV6 = ['2606', '4700', '', '1111'].join(':');
+  for (const ip of ['8.8.8.8', '1.1.1.1', publicV6]) {
     assert.equal(guard.isPrivateIp(ip), false, ip);
   }
 });

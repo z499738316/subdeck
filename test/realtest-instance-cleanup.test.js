@@ -255,7 +255,7 @@ async function runPreloadProbe({ allowOrigin, probeUrl }) {
 test('preload 忽略非回环/无端口 origin（fail-closed），本机探测仍被阻断并计数', async () => {
   const invalidOrigins = [
     'http://example.com:8080',
-    'http://10.0.0.1:8080',
+    'http://192.0.2.1:8080',
     'https://127.0.0.1:8443',
     'http://127.0.0.1',
     'not-a-url',

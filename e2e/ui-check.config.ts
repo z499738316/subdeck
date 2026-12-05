@@ -9,7 +9,7 @@ import { assertTempDataDir } from './path-safety';
  * 布局自检 ui:check 的独立 Playwright 配置（入口：scripts/ui-check.mjs）。
  * 与 e2e/playwright.config.ts 同一套隔离机制：临时 DATA_DIR + 每次随机管理员密码 + 构建后启动服务；
  * 端口默认 18797，与 e2e 默认 18787 错开；视觉目录强制改到系统临时目录，
- * 避免复用的 global-setup 清空仓库 .claude/pipeline/visual（e2e 截图证据）。
+ * 避免复用的 global-setup 清空仓库 .quality/visual（e2e 截图证据）。
  * 检测文件用 *.uicheck.ts 命名，不会被 e2e 默认 testMatch 收进 e2e 用例。
  */
 const root = path.resolve(import.meta.dirname, '..');

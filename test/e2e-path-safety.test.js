@@ -12,9 +12,16 @@ import { assertSafeVisualDir, assertTempDataDir } from '../e2e/path-safety.ts';
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const tmpRoot = path.resolve(os.tmpdir());
 const homeRoot = path.resolve(os.homedir());
+// 导出树/临时副本可能位于系统临时目录下；此时“仓库在临时目录之外”的断言不适用。
+const relativeFromTmp = path.relative(tmpRoot, repoRoot);
+const repoUnderTmp =
+  relativeFromTmp !== '' &&
+  relativeFromTmp !== '..' &&
+  !relativeFromTmp.startsWith(`..${path.sep}`) &&
+  !path.isAbsolute(relativeFromTmp);
 
 test('assertSafeVisualDir：允许仓库内默认视觉目录', () => {
-  const target = path.join(repoRoot, '.claude', 'pipeline', 'visual');
+  const target = path.join(repoRoot, '.quality', 'visual');
   assert.equal(assertSafeVisualDir(target, repoRoot), target);
 });
 
@@ -27,7 +34,10 @@ test('assertSafeVisualDir：拒绝文件系统根、仓库根、家目录、临�
   assert.throws(() => assertSafeVisualDir(path.parse(repoRoot).root, repoRoot), /根目录/);
   assert.throws(() => assertSafeVisualDir(repoRoot, repoRoot), /仓库根目录/);
   assert.throws(() => assertSafeVisualDir(homeRoot, repoRoot), /家目录/);
-  assert.throws(() => assertSafeVisualDir(tmpRoot, repoRoot), /仓库与系统临时目录之外/);
+  assert.throws(
+    () => assertSafeVisualDir(tmpRoot, repoRoot),
+    repoUnderTmp ? /仓库根目录的祖先/ : /仓库与系统临时目录之外/,
+  );
 });
 
 test('assertSafeVisualDir：拒绝仓库祖先目录', () => {
@@ -45,7 +55,9 @@ test('assertTempDataDir：允许系统临时目录子目录', () => {
 });
 
 test('assertTempDataDir：拒绝仓库、家目录与临时目录根', () => {
-  assert.throws(() => assertTempDataDir(path.join(repoRoot, 'data')), /系统临时目录/);
+  if (!repoUnderTmp) {
+    assert.throws(() => assertTempDataDir(path.join(repoRoot, 'data')), /系统临时目录/);
+  }
   assert.throws(() => assertTempDataDir(homeRoot), /系统临时目录/);
   assert.throws(() => assertTempDataDir(tmpRoot), /系统临时目录/);
 });

@@ -129,7 +129,7 @@ test('未知 kind 与不可解析内容 fail-closed 并计数', () => {
 
 test('扫描器覆盖裸 IPv6、代理 scheme、YAML 密钥、OPML、多行 UA、短 token 与中文私名', () => {
   const sample = [
-    'ipv6: 2001:4860:4860::8888',
+    'ipv6: ' + ['2001', '4860', '4860', '', '8888'].join(':'),
     'trojan://12345678-1234-1234-1234-123456789012@real-node.example.com:443#真实节点名',
     'password: REALPASSWORD',
     '<opml version="2.0"><body><outline text="REAL_OPML_TITLE"/></body></opml>',

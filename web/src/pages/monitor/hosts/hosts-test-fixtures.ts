@@ -25,7 +25,7 @@ export function makeSample(overrides: Partial<HostLastSample> = {}): HostLastSam
     os: 'Debian GNU/Linux',
     osVersion: '13',
     arch: 'x86_64',
-    ip: '192.168.1.21',
+    ip: '192.0.2.21',
     virt: 'kvm',
     latencyMs: 12,
     packetLossPct: 0,

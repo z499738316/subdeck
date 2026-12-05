@@ -78,7 +78,7 @@ test('HTTPS 安装命令：先下载校验后执行、token 只经 stdin、无 c
 
 test('HTTP base 仍拒绝非 HTTPS 下载；片段通过 sh -n 且执行前失败', () => {
   const commands = buildInstallCommands({
-    base: 'http://10.0.0.1:8080/deck',
+    base: 'http://192.0.2.1:8080/deck',
     token: TOKEN,
     version: '9.9.9',
   });
@@ -164,7 +164,7 @@ test('采集器版本格式统一为严格 x.y.z（构建/路由/安装命令同
 test('normalizeInstallBase 白名单与规范化', () => {
   assert.equal(normalizeInstallBase('https://example.com'), 'https://example.com');
   assert.equal(normalizeInstallBase('https://example.com/deck/'), 'https://example.com/deck');
-  assert.equal(normalizeInstallBase('http://10.0.0.1:8080/deck'), 'http://10.0.0.1:8080/deck');
+  assert.equal(normalizeInstallBase('http://192.0.2.1:8080/deck'), 'http://192.0.2.1:8080/deck');
   assert.equal(normalizeInstallBase('https://[2001:db8::1]/deck'), 'https://[2001:db8::1]/deck');
 
   const invalid = [

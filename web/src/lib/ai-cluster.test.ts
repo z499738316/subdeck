@@ -205,8 +205,8 @@ describe('clusterBaseHost', () => {
     ).toBe('api.example.com/v1');
     // 解析失败的降级路径也必须去掉 ?/#/userinfo。
     expect(
-      clusterBaseHost(ai({ baseUrl: 'https://user:pw@exa mple.com/v1?key=secret#frag' })),
-    ).toBe('exa mple.com/v1');
+      clusterBaseHost(ai({ baseUrl: 'https://user:pw@exa mple.example/v1?key=secret#frag' })),
+    ).toBe('exa mple.example/v1');
     expect(clusterBaseHost(ai({ baseUrl: 'https://%zz?key=secret#frag' }))).toBe('%zz');
     expect(clusterBaseHost(ai({ baseUrl: 'https://?key=secret' }))).toBe('未填写接口地址');
   });

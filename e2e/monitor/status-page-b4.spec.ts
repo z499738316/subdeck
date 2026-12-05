@@ -27,8 +27,8 @@ function seedStatusFixtures(db: unknown, key: Buffer): { slug: string; token: st
     name: 'E2E 在线服务',
     group: '核心',
     type: 'http',
-    target: 'http://10.9.8.7:8123/health',
-    summary: 'http://10.9.8.7:8123',
+    target: 'http://192.0.2.7:8123/health',
+    summary: 'http://192.0.2.7:8123',
     status: 'up',
     lastCheckedAt: new Date().toISOString(),
     lastResponseMs: 12,
@@ -37,8 +37,8 @@ function seedStatusFixtures(db: unknown, key: Buffer): { slug: string; token: st
     name: 'E2E 离线服务"><img src=x onerror=alert(1)>',
     group: '边缘',
     type: 'tcp',
-    target: '10.9.8.8:9',
-    summary: '10.9.8.8:9',
+    target: '192.0.2.8:9',
+    summary: '192.0.2.8:9',
     status: 'down',
     lastCheckedAt: new Date().toISOString(),
   }).id;
@@ -48,8 +48,8 @@ function seedStatusFixtures(db: unknown, key: Buffer): { slug: string; token: st
     name: 'E2E 未分组服务',
     group: '',
     type: 'ping',
-    target: '10.9.8.9',
-    summary: '10.9.8.9',
+    target: '192.0.2.9',
+    summary: '192.0.2.9',
     status: 'up',
     lastCheckedAt: new Date().toISOString(),
   }).id;
@@ -131,7 +131,7 @@ test('390px 深浅色：正常/异常/未分组/转义/无横向溢出', async (
   await expect(page.locator('body')).toContainText('整体状态：异常');
   await expect(page.locator('body')).toContainText('E2E 在线服务');
   await expect(page.locator('body')).toContainText('未分组');
-  await expect(page.locator('body')).not.toContainText('10.9.8.7');
+  await expect(page.locator('body')).not.toContainText('192.0.2.7');
   await expect(page.locator('img')).toHaveCount(0);
   await assertNoOverflow(page);
 

@@ -210,7 +210,7 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
 
 ### 4.10 同 base URL 资源合并（2.6.0 一次性）
 
-- 启动迁移 `ai_base_url_merge_v1` 在发布口径转换之后执行；按规范化 base URL（trim、去末尾 `/`、host 小写，`https://host` 与 `https://host/` 同组）分组，组内 >1 才合并；单资源与无效 URL 不动。
+- 启动迁移 `ai_base_url_merge_v1` 在发布口径转换之后执行；按规范化 base URL（trim、去末尾 `/`、host 小写，`https://<host>` 与 `https://<host>/` 同组）分组，组内 >1 才合并；单资源与无效 URL 不动。
 - 新资源名称 `AI 集群 · <host>`，slug 由 host 派生并在资源/聚合命名空间内查重；`enabled` 取组内任一，`description` 记录合并资源数。
 - 模型行按 `model + 有效类型` 去重：mappings 取并集、端点优先第一条非空、pricing 优先第一条已配置、enabled 为任一行；每行写显式 `type`。不同上游模型的同名 mapping（含跨类型）按资源内唯一保留第一处并记录，不改名。
 - 密钥池：组内 `ai_upstream_keys` 按旧资源 id、旧 sort/id 排序，按 `key_cipher` 去重后写入新资源，`sort` 从 1 递增，保留 enabled/weight/冷却等列语义；`resources.ai_key` 镜像第一把密文。

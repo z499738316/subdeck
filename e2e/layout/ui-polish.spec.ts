@@ -60,7 +60,7 @@ async function createRuleResource(request: Page['request'], prefix: string) {
       ruleType: 'proxy',
       behavior: 'classical',
       format: 'text',
-      content: 'DOMAIN-SUFFIX,r7-example.com,PROXY\n',
+      content: 'DOMAIN-SUFFIX,r7.example.com,PROXY\n',
       enabled: true,
     },
   });

@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildChildEnv } from './fixture-instance.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-export const STUB_ORIGIN = 'https://11.11.11.204';
+export const STUB_ORIGIN = 'https://stub.example.com';
 export const FETCH_STUB = path.join(root, 'test', 'helpers', 'p2cd-fetch-stub.mjs');
 
 export function freePort() {

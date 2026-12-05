@@ -23,8 +23,8 @@ supersedes: []
 网页 AI 助手走的是进程内 function calling，不是 MCP：
 
 1. 浏览器调用管理 API `POST /api/v1/ai/chat`。
-2. 路由在 `src/http/fastify/routes/b3c-ai-routes.js` 以 Fastify 插件注册，契约在 `src/http/fastify/contracts/b3c-contracts.js`；默认 `auth: true`，先经过会话 guard。
-3. `src/modules/ai-admin/handlers.js` 的 `handleAiChat` 调用 `runAiChat`。
+2. 路由在 `src/http/fastify/routes/b5a-ai-chat-routes.js` 以 Fastify 插件注册，契约在 `src/http/fastify/contracts/b3c-contracts.js`；默认 `auth: true`，先经过会话 guard。
+3. `src/http/fastify/routes/b5a-ai-chat-routes.js` 的 `handleChat` 通过 `src/modules/b5a/ai-chat/service.js` 调用 `runAiChat`。
 4. `src/modules/ai-assistant/chat.js` 的 `runAiChat` → `requestAgentResponse` 把 `AI_TOOL_SPECS` 作为 OpenAI `tools` 发给助手配置的上游模型；模型返回 `tool_calls` 后，循环调用 `executeAiTool(name, arguments, ctx)`。
 5. `src/modules/ai-tools/executor.js` 的 `executeAiTool` 直接在同进程内调用 `HANDLERS[name]`，把结果作为 `role: "tool"` 消息回填给模型。
 
@@ -128,8 +128,8 @@ Subdeck 生成的 `sk-` 令牌用于访问 Subdeck 自身（MCP 端点 / 公开�
 
 ### 5.1 AI 助手不计入 AI 网关计费 / 预算
 
-- 助手使用「AI 助手 → AI 设置」中单独保存的上游配置（`src/modules/ai-assistant/upstream.js` 的 `readAiConfig`），与「资源配置 → AI 模型」和 `/cc/<slug>` 网关是两套配置。
-- 助手调用不经过 AI 网关（`src/modules/ai-gateway/`），不会写入 `ai_usage_counters`（计费 / 预算计数由 `src/modules/ai-gateway/usage/counters.js` 的 `recordAiUsage` 负责），也不受聚合 / 模型日 / 月预算拦截。
+- 助手使用「AI 助手 → AI 设置」中单独保存的上游配置（`src/modules/b5a/ai-chat/service.js` 注入的 `readAiConfig`，请求构造在 `src/modules/ai-assistant/chat-client.js`），与「资源配置 → AI 模型」和 `/cc/<slug>` 网关是两套配置。
+- 助手调用不经过 AI 网关（`src/modules/ai-gateway/`），不会写入 `ai_usage_counters`（计费 / 预算计数由 `src/modules/ai-gateway/usage/counters-factory.js` 的 `recordAiUsage` 负责），也不受聚合 / 模型日 / 月预算拦截。
 - 助手只有任务级预算：`src/modules/ai-assistant/budgets.js` 的 `AI_TASK_BUDGETS`：
   - `chat`：6 轮 / 12 次工具调用 / 170s；
   - `diagnose`：10 轮 / 20 次 / 240s；
@@ -159,7 +159,7 @@ Subdeck 生成的 `sk-` 令牌用于访问 Subdeck 自身（MCP 端点 / 公开�
 ## 6.1 MCP 工具治理（2.5.0）
 
 - **外部 Token 工具范围**：资源服务器（`id>0`）与聚合 Token 创建时由 `toolScope`（工具名数组）决定可调用工具；缺省或 `[]` 表示“全部启用的工具”，非空时必须逐个匹配已发现且已启用的工具，未知/未启用返回 400（`unknown_tool` / `tool_disabled`，字段 `toolScope`）。内置 `subdeck`（`id=0`）仍使用 Profile；外部端点的 `profile` 不参与工具过滤，UI 不提供 Profile 选择控件（保留一行说明：外部端点不使用 Profile）。
-- **巡检与告警**：现有 5 分钟 `startMcpBackgroundRefresh()` 同时记录资源与聚合成员的 `last_check_status` / `last_check_at` / `last_error` / `last_error_code`，失败派发 `mcp_check_failed`；恢复后清理该对象的事件去重状态，不发恢复通知。`last_error` 先脱敏再落库/返回，最多 200 字符；`last_error_code` 单独保存稳定类别，不受截断影响。单项失败只记录并继续，不影响进程与其他后台任务。
+- **巡检与告警**：现有 5 分钟 `startMcpBackgroundRefresh()`（`src/modules/b6a/tasks.js`）通过 `src/modules/b5b/mcp/check-service.js` 的 `checkResource` / `checkMember` 同时记录资源与聚合成员的 `last_check_status` / `last_check_at` / `last_error` / `last_error_code`，失败派发 `mcp_check_failed`；恢复后清理该对象的事件去重状态，不发恢复通知。`last_error` 先脱敏再落库/返回，最多 200 字符；`last_error_code` 单独保存稳定类别，不受截断影响。单项失败只记录并继续，不影响进程与其他后台任务。
 - **工具变更**：手动检查与巡检只在完整工具列表（`on`、无冲突、未截断、工具数 > 0）时替换缓存并比较工具名集合，响应提供 `diff: { added, removed, toolCount }`（顶层与 `result.diff` 同时存在）；新增工具默认关闭，已删除工具清理对应 `mcp_tool_prefs` / `mcp_aggregation_tools` 开关，不再可调用；变化派发 `mcp_tools_changed`。`warn`/`bad` 保留旧缓存与旧开关，不返回 added/removed。
 - **分组与只读预设**：外部工具按名称首个 `__` 前缀分组，无前缀归入“其他”；组级开关作用于整组已知工具。只读判定优先 `annotations.readOnlyHint === true`；显式 `false` 是权威（不进入预设），仅注解缺失时按名称分段推断并标注“推断·需复核”。预设只改前端草稿，保存仍走既有 `PUT .../tools`，调用侧继续按 `prefs` + `toolScope` 校验。
 - **工具试调用**：`POST /api/v1/mcp/servers/:id/actions/test-call`（管理员 session），body `{ tool, arguments, timeoutMs, confirm }`；仅资源服务器 `id>0` 且工具已保存启用；非 `readOnlyHint === true` 必须 `confirm: true`。请求体 ≤256KB；`timeoutMs` 仅接受 JSON number 整数（字符串、布尔、对象、数组、小数等返回 400 `invalid_params`），夹到 1000–300000，缺省/`null` 默认 60000；结果默认截断到 20,000 字符，`fetch_url` / `fetch_raw`（`name` 或 `originalName`）截断到 64,000 字符，响应返回 `truncated` / `resultChars` / `durationMs`。错误码：`tool_not_found`、`tool_disabled`、`confirmation_required`、`invalid_params`，上游失败以 HTTP 200 `{ ok:false, errorCode }` 返回（`network` / `timeout` / `response_too_large` / `upstream_error` / `unknown`）。结果不持久化、不写通知、不更新 Token 使用时间或限流。
@@ -191,13 +191,13 @@ Subdeck 生成的 `sk-` 令牌用于访问 Subdeck 自身（MCP 端点 / 公开�
 | 内置 MCP 工具过滤 | `src/modules/b5b/mcp/builtin-config.js`/`profiles.js`：`getEffectiveTools`、`profileAllows`、`isToolEnabled`、`toolDependencyStatus`、`builtinToolStats`、`getMcpToolConfigForClient` |
 | MCP 端点与调用 | `src/modules/b5b/mcp/gateway/**`：`parseMcpPath`、`handleMcpEndpoint`、`listBuiltinTools`、`executeBuiltinCall`（调用 `executeAiTool`） |
 | MCP Token | `src/modules/b5b/mcp/token-service.js`：`generateToken`、`authenticateMcpRequest`、`normalizeMcpRateLimit`、`normalizeToolScope`、`MCP_TOKEN_RATE_*` |
-| MCP 巡检 / 工具 diff | `src/modules/b5b/mcp/check-service.js`：`checkMcpServer`、`checkAggregationServer`、`computeToolDiff`、`assertMcpTokenToolScope`、`checkErrorCategory` |
-| MCP 后台巡检 | `src/modules/mcp/patrol.js`：`runMcpPatrolOnce`、`startMcpBackgroundRefresh`（首跑 30 秒、复用 5 分钟定时器） |
+| MCP 巡检 / 工具 diff | `src/modules/b5b/mcp/check-service.js`：`createCheckService`、`sanitizeCheckError`、`computeToolDiff` |
+| MCP 后台巡检 | `src/modules/b6a/tasks.js`：`startMcpBackgroundRefresh`（首跑 30 秒、复用 5 分钟定时器）；`src/modules/b5b/mcp/check-service.js`：`checkResource`、`checkMember` |
 | 工具试调用 | `src/modules/b5b/mcp/test-call-service.js`：`handleTestCallMcpServer`；路由 `src/http/fastify/routes/b5b-mcp-servers-routes.js` |
-| AI 聊天路由与会话 | `src/http/fastify/routes/b3c-ai-routes.js`、`src/modules/b5a/gateway/**`、`src/modules/auth/core/service.js`（`SESSION_COOKIE = 'cd_session'`） |
+| AI 聊天路由与会话 | `src/http/fastify/routes/b5a-ai-chat-routes.js`、`src/modules/b5a/gateway/**`、`src/modules/auth/core/service.js`（`SESSION_COOKIE = 'cd_session'`） |
 | AI 助手任务预算 | `src/modules/ai-assistant/budgets.js`：`AI_TASK_BUDGETS`、`getAiTaskBudget` |
 | 联网工具 SSRF | `src/modules/ai-tools/io.js`（`assertSafeUrl` 来自 `src/modules/tvbox/core/index.js`） |
-| AI 网关计费 | `src/modules/ai-gateway/usage/counters.js`：`recordAiUsage`（MCP 网关与 AI 助手均未调用） |
+| AI 网关计费 | `src/modules/ai-gateway/usage/counters-factory.js`：`recordAiUsage`（MCP 网关与 AI 助手均未调用） |
 
 ## 9. 文档口径变化（旧 → 新）
 

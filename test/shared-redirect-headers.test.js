@@ -33,7 +33,7 @@ function credentialHeaders() {
     Cookie: 'sid=fake',
     'Proxy-Authorization': 'Basic fake',
     'x-test-key': 'fake-key',
-    'X-Forwarded-For': '10.0.0.1',
+    'X-Forwarded-For': '192.0.2.1',
     Accept: 'fake/custom',
     'User-Agent': 'fake-ua',
   };
@@ -128,7 +128,11 @@ test('跨源判定：默认端口归一化、ws/wss 映射、不透明 origin �
   assert.equal(isSameOrigin('data:text/plain,a', 'data:text/plain,a'), false);
   assert.equal(isSameOrigin('not a url', 'not a url'), false, '无法解析视为跨源');
   assert.equal(isSameOrigin('http://H.Example/a', 'http://h.example/b'), true);
-  assert.equal(isSameOrigin('http://a.com./x', 'http://a.com/x'), false, '尾点按不同源处理');
+  assert.equal(
+    isSameOrigin('http://a.example.com./x', 'http://a.example.com/x'),
+    false,
+    '尾点按不同源处理',
+  );
   assert.equal(redirectOrigin(new URL('wss://h.example:443/x')), 'https://h.example');
   assert.equal(redirectOrigin('::bad'), null);
 });

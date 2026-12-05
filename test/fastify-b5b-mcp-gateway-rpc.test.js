@@ -387,7 +387,7 @@ test('B5b-AC-05 tools/call Token 限流：429 + Retry-After + scope=token 审计
 
 test('B5b-AC-05 上游错误脱敏：裸 host/IP/authorization/api_key canary 0 命中', async (t) => {
   const canary =
-    'connect ECONNREFUSED 10.0.0.5:3000 internal-host authorization: token CANARY_AUTH api_key=CANARY_KEY';
+    'connect ECONNREFUSED 192.0.2.5:3000 internal-host authorization: token CANARY_AUTH api_key=CANARY_KEY';
   const stub = await startMcpStub({ failCall: true, failMessage: canary, toolCount: 2 });
   const ctx = await createB5bApp({ withAdmin: true });
   t.after(async () => {
@@ -409,14 +409,14 @@ test('B5b-AC-05 上游错误脱敏：裸 host/IP/authorization/api_key canary 0 
   );
   assert.equal(call.response.status, 200, call.text);
   assert.equal(call.json.error.code, -32603);
-  for (const value of ['10.0.0.5', 'internal-host', 'CANARY_AUTH', 'CANARY_KEY']) {
+  for (const value of ['192.0.2.5', 'internal-host', 'CANARY_AUTH', 'CANARY_KEY']) {
     assert.equal(call.text.includes(value), false, `response:${value}`);
   }
   const audit = ctx.db
     .prepare("SELECT detail FROM audit_logs WHERE action = 'mcp.call' ORDER BY id DESC LIMIT 1")
     .get();
   assert.ok(audit);
-  for (const value of ['10.0.0.5', 'internal-host', 'CANARY_AUTH', 'CANARY_KEY']) {
+  for (const value of ['192.0.2.5', 'internal-host', 'CANARY_AUTH', 'CANARY_KEY']) {
     assert.equal(audit.detail.includes(value), false, `audit:${value}`);
   }
 });

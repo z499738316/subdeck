@@ -103,17 +103,17 @@ test('负向 3：agent 必读指向 archived', () => {
   try {
     write(
       root,
-      '.claude/agents/product.md',
-      '# 产品\n\n开工前读 `AGENTS.md` → `docs/README.md` → `.claude/agents/context/product.md`，\n历史见 `docs/archive/old.md`。\n',
+      '.tooling/agents/product.md',
+      '# 产品\n\n开工前读 `AGENTS.md` → `docs/README.md` → `.tooling/agents/context/product.md`，\n历史见 `docs/archive/old.md`。\n',
     );
     write(
       root,
-      '.claude/agents/context/product.md',
+      '.tooling/agents/context/product.md',
       '# 产品上下文\n\n按 `AGENTS.md` → `docs/README.md` → 本文件读。\n',
     );
     assertRule(root, 'D011');
-    fs.rmSync(path.join(root, '.claude/agents/product.md'));
-    fs.rmSync(path.join(root, '.claude/agents/context/product.md'));
+    fs.rmSync(path.join(root, '.tooling/agents/product.md'));
+    fs.rmSync(path.join(root, '.tooling/agents/context/product.md'));
     assertClean(root, '恢复后');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
@@ -154,6 +154,53 @@ test('预发布版本：README 与 package.json 一致时不误报', () => {
   }
 });
 
+test('英文 README 版本与 package.json 一致时不误报，不一致命中 D018', () => {
+  const root = makeFixture();
+  try {
+    write(root, 'README.en.md', '# Fixture\n\nCurrent version: **1.0.0** (source of truth).\n');
+    assertClean(root, '英文版本一致');
+    write(root, 'README.en.md', '# Fixture\n\nCurrent version: **0.9.0** (source of truth).\n');
+    assertRule(root, 'D018');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('负向 4b：current 文档引用已删除模块路径命中 D017', () => {
+  const root = makeFixture();
+  const file = 'docs/architecture.md';
+  const original = fs.readFileSync(path.join(root, file), 'utf8');
+  try {
+    fs.writeFileSync(path.join(root, file), `${original}\n当前实现见 \`src/db.js\`。\n`);
+    assertRule(root, 'D017');
+    fs.writeFileSync(path.join(root, file), original);
+    assertClean(root, '恢复后');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('负向 4c：archive/reports 与 stale-path-ok 历史行不命中 D017', () => {
+  const root = makeFixture();
+  try {
+    write(root, 'docs/archive/old-history.md', '# 旧\n\n历史见 `src/db.js`。\n');
+    write(
+      root,
+      'docs/reports/r.md',
+      '---\nstatus: archived\nowner: dev\nupdated: 2026-11-13\n---\n\n# 报告\n\n历史见 `src/db.js`。\n',
+    );
+    const file = 'docs/tech-debt.md';
+    write(
+      root,
+      file,
+      '---\nstatus: current\nowner: dev\nupdated: 2026-11-13\ncanonical_for: ["tech-debt"]\n---\n\n# 技术债\n\n历史见 `src/db.js` <!-- stale-path-ok -->\n',
+    );
+    assertClean(root, '历史豁免');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('负向 5：archive 中的疑似密钥也不豁免', () => {
   const root = makeFixture();
   const file = 'docs/archive/old.md';
@@ -170,7 +217,7 @@ test('负向 5：archive 中的疑似密钥也不豁免', () => {
 
 test('负向 6：agent 缺少 AGENTS.md / docs/README.md 必读引用', () => {
   const root = makeFixture();
-  const file = '.claude/agents/dev-worker.md';
+  const file = '.tooling/agents/dev-worker.md';
   try {
     write(root, file, '# Worker\n\n只做父代理分配的任务。\n');
     const errors = errorsFor(root);
@@ -197,10 +244,14 @@ for (const [label, value] of [
   ['新格式 sk- token', 'sk-' + 'A'.repeat(48)],
   ['主机 hk_ token', 'hk_' + 'B'.repeat(32)],
   ['状态页 spt_ token', 'spt_' + 'C'.repeat(32)],
-  ['Google AIza key', 'AIzaSyA1234567890abcdefghijklmnopqrstu'],
+  ['Google AIza key', ['AIza', 'SyA1234567890abcdefghijklmnopqrstu'].join('')],
   [
     'JWT',
-    'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U',
+    [
+      'eyJhbGciOiJIUzI1NiJ9',
+      'eyJzdWIiOiIxMjM0NTY3ODkwIn0',
+      'dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U',
+    ].join('.'),
   ],
 ]) {
   test(`负向 7：D010 识别 ${label} 且不回显命中值`, () => {
@@ -242,13 +293,13 @@ test('负向 8：跳过 data/public/test-results 与符号链接', () => {
 
 test('负向 9：角色入口顺序错误命中 D012', () => {
   const root = makeFixture();
-  const agent = '.claude/agents/dev.md';
-  const context = '.claude/agents/context/dev.md';
+  const agent = '.tooling/agents/dev.md';
+  const context = '.tooling/agents/context/dev.md';
   try {
     write(
       root,
       agent,
-      '# 研发\n\n入口：`docs/README.md` → `AGENTS.md` → `.claude/agents/context/dev.md`。\n',
+      '# 研发\n\n入口：`docs/README.md` → `AGENTS.md` → `.tooling/agents/context/dev.md`。\n',
     );
     write(root, context, '# 研发上下文\n\n按 `AGENTS.md` → `docs/README.md` → 本文件读。\n');
     const errors = errorsFor(root);

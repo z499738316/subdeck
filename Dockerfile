@@ -1,4 +1,34 @@
 # syntax=docker/dockerfile:1
+#
+# 采集器签名路径（二选一）：
+#
+# 1) 开发/测试构建（自动升级不可用，不用于生产发布）：使用仓库外临时 Ed25519 key，
+#    通过 BuildKit secret 传入，并用 AGENT_TEST_BUILD=1 + AGENT_TEST_PUBLIC_KEY_B64
+#    让采集器内置测试公钥：
+#      KEY_DIR=$(mktemp -d)
+#      openssl genpkey -algorithm ed25519 -out "$KEY_DIR/agent.key"
+#      chmod 600 "$KEY_DIR/agent.key"
+#      PUB=$(openssl pkey -in "$KEY_DIR/agent.key" -pubout -outform DER | tail -c 32 | base64 -w0)
+#      docker build \
+#        --build-arg AGENT_TEST_BUILD=1 \
+#        --build-arg AGENT_TEST_PUBLIC_KEY_B64="$PUB" \
+#        --secret id=agent_signing_key,src="$KEY_DIR/agent.key" \
+#        -t sub-deck:dev .
+#      rm -rf "$KEY_DIR"
+#    测试公钥构建的采集器无法通过内置生产公钥校验，自动升级不可用。
+#
+# 2) 官方发布构建（仅维护者）：签名 key 是仓库外 600 权限的 Ed25519 生产私钥，
+#    以 BuildKit secret 从 /run/secrets/agent_signing_key 只读挂载，不传
+#    AGENT_TEST_BUILD；签名 key 必须与 agent/upgrade_trust.go 内置公钥一致：
+#      docker build \
+#        --secret id=agent_signing_key,src=/run/secrets/agent_signing_key \
+#        --build-arg VERSION="$(node -p "require('./package.json').version")" \
+#        --build-arg REVISION="$(git rev-parse --short HEAD)" \
+#        -t ghcr.io/your-org/subdeck:<version> .
+#
+# 多架构：agent 阶段固定 linux-amd64 Go 工具链并交叉编译 linux-arm64，因此该阶段
+# 必须运行在 linux/amd64（buildx 下用 BUILDPLATFORM 固定该阶段），其余阶段按目标
+# 平台。当前只验证 linux/amd64 构建，不实际推送多架构镜像；Node.js/Alpine 与 VictoriaMetrics 基础镜像按 digest 固定。
 
 # ---------------------------------------------------------------------------
 # 内嵌订阅转换核心
@@ -7,10 +37,12 @@
 # 内的 127.0.0.1 子进程运行，不再有独立的 Sub-Store 容器或前端构建。
 # 升级时修改 SUBSTORE_VERSION / SUBSTORE_BUNDLE_SHA256 后重新构建。
 # ---------------------------------------------------------------------------
-FROM node:26.13.0-alpine AS substore
+FROM node:26.13.0-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS substore
 
 ARG SUBSTORE_VERSION=2.44.2
 ARG SUBSTORE_BUNDLE_SHA256=8edbf4b5b47fc68a711790049625df7beac5bd1c8853f52e4d39d8f42dee494a
+# Sub-Store 2.44.2 仓库内 LICENSE 的 SHA-256（随版本升级同步更新）
+ARG SUBSTORE_LICENSE_SHA256=08e3bf9a0da8b80a8ca22489937661f31d3f851cd37a27033645bb05bbe4da90
 
 RUN apk add --no-cache curl \
  && curl -fsSL --retry 3 --retry-delay 2 \
@@ -19,12 +51,13 @@ RUN apk add --no-cache curl \
  && echo "${SUBSTORE_BUNDLE_SHA256}  /sub-store.bundle.js" | sha256sum -c - \
  && curl -fsSL --retry 3 --retry-delay 2 \
       -o /Sub-Store-LICENSE \
-      "https://raw.githubusercontent.com/sub-store-org/Sub-Store/${SUBSTORE_VERSION}/LICENSE"
+      "https://raw.githubusercontent.com/sub-store-org/Sub-Store/${SUBSTORE_VERSION}/LICENSE" \
+ && echo "${SUBSTORE_LICENSE_SHA256}  /Sub-Store-LICENSE" | sha256sum -c -
 
 # ---------------------------------------------------------------------------
 # React 前端构建（仅构建阶段需要 devDependencies）
 # ---------------------------------------------------------------------------
-FROM node:26.13.0-alpine AS web
+FROM node:26.13.0-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS web
 
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
@@ -36,7 +69,7 @@ RUN npm run build:web
 # ---------------------------------------------------------------------------
 # Go 采集器（构建期下载固定工具链并校验 SHA-256；运行镜像不含 Go）
 # ---------------------------------------------------------------------------
-FROM node:26.13.0-alpine AS agent
+FROM node:26.13.0-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS agent
 
 RUN apk add --no-cache libc6-compat tar
 WORKDIR /app
@@ -64,12 +97,12 @@ RUN --mount=type=secret,id=agent_signing_key,required=true \
 # 版本升级需同时更新本行、docker-vm-start.sh 的 VM_VERSION 与
 # THIRD_PARTY_NOTICES.md，并由 test/dockerfile-vm-bundle.test.js 校验一致性。
 # ---------------------------------------------------------------------------
-FROM victoriametrics/victoria-metrics:v1.157.0 AS vm
+FROM victoriametrics/victoria-metrics:v1.157.0@sha256:322a7a92fdcc269280e9c38af94c83bc76827a31b792acbc60e44394e7f29c20 AS vm
 
 # ---------------------------------------------------------------------------
 # 生产依赖（运行镜像只复制本阶段 node_modules；不安装 devDependencies）
 # ---------------------------------------------------------------------------
-FROM node:26.13.0-alpine AS deps
+FROM node:26.13.0-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS deps
 
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
@@ -78,7 +111,17 @@ RUN npm ci --omit=dev
 # ---------------------------------------------------------------------------
 # Sub-Deck
 # ---------------------------------------------------------------------------
-FROM node:26.13.0-alpine
+FROM node:26.13.0-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216
+
+# 镜像元数据：版本/修订由构建参数传入（默认空，不烘焙静态版本位点）。
+ARG VERSION=
+ARG REVISION=
+LABEL org.opencontainers.image.title="Sub-Deck" \
+      org.opencontainers.image.description="Self-hosted subscription aggregation and AI gateway console" \
+      org.opencontainers.image.source="https://github.com/your-org/subdeck" \
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}"
 
 ENV NODE_ENV=production \
     PORT=8787 \
@@ -140,10 +183,11 @@ RUN chmod +x /usr/local/bin/sub-deck-entrypoint \
 # 容器内转换核心与许可证（不对外暴露端口）
 # .cjs：上游 bundle 是 CommonJS，避免被本项目的 "type": "module" 当作 ESM
 COPY --from=substore /sub-store.bundle.js ./substore/sub-store.bundle.cjs
-COPY --from=substore /Sub-Store-LICENSE ./licenses/Sub-Store-AGPL-3.0.txt
+# 许可证目录与仓库保持一致（licenses/ 整目录复制）；Sub-Store 许可在构建阶段下载。
+COPY licenses/ ./licenses/
 COPY THIRD_PARTY_NOTICES.md ./licenses/THIRD_PARTY_NOTICES.md
-COPY licenses/Apache-2.0.txt ./licenses/Apache-2.0.txt
 COPY LICENSE ./licenses/Sub-Deck-AGPL-3.0.txt
+COPY --from=substore /Sub-Store-LICENSE ./licenses/Sub-Store-AGPL-3.0.txt
 
 EXPOSE 8787
 VOLUME ["/data"]

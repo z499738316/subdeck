@@ -4,9 +4,25 @@
   "description": "订阅控制台（Sub-Deck）— 自托管配置管理：规则、TVBox 源、Legado 书源、Sub-Store 订阅聚合、AI 网关与 AI 助手",
   "private": true,
   "license": "AGPL-3.0-only",
+  "author": "Subdeck Contributors",
+  "keywords": [
+    "subscription",
+    "proxy",
+    "mihomo",
+    "clash",
+    "tvbox",
+    "legado",
+    "mcp",
+    "ai-gateway",
+    "self-hosted"
+  ],
   "repository": {
     "type": "git",
-    "url": "https://gitee.com/God-of-War/subdeck.git"
+    "url": "https://github.com/your-org/subdeck.git"
+  },
+  "homepage": "https://github.com/your-org/subdeck#readme",
+  "bugs": {
+    "url": "https://github.com/your-org/subdeck/issues"
   },
   "type": "module",
   "engines": {
@@ -28,6 +44,8 @@
     "format:check": "node --no-warnings scripts/check-format.js",
     "format:baseline": "node --no-warnings scripts/format-baseline.js",
     "docs:check": "node --no-warnings scripts/check-docs.mjs",
+    "licenses:check": "node --no-warnings scripts/check-licenses.mjs",
+    "public:check": "node --no-warnings scripts/public-check.mjs",
     "design:lint": "npx --yes --ignore-scripts @google/design.md@0.4.0 lint DESIGN.md",
     "check:size": "node --no-warnings scripts/check-size.js",
     "check:size:all": "node --no-warnings scripts/check-size.js --all",

@@ -45,8 +45,7 @@ function subscriptions() {
 async function makeContext(t, options = {}) {
   const fetch = options.fetch || createFetchStub(() => responseText('ok'));
   const dns =
-    options.dns ||
-    dnsStub({ 'a.example.test': ['93.184.216.34'], 'b.example.test': ['93.184.216.35'] });
+    options.dns || dnsStub({ 'a.example.test': ['93.184.216.34'], 'b.example.test': ['1.2.3.4'] });
   const ctx = await createB3cApp({
     substoreClient: createSubstoreStub(subscriptions()),
     fetchImpl: fetch.fetchImpl,
@@ -292,7 +291,7 @@ test('取消竞态：创建等待引擎列表期间取消，终态不被复活�
   const ctx = await createB3cApp({
     substoreClient: substore,
     fetchImpl: probeFetch.fetchImpl,
-    dnsLookup: dnsStub({ 'a.example.test': ['93.184.216.34'], 'b.example.test': ['93.184.216.35'] })
+    dnsLookup: dnsStub({ 'a.example.test': ['93.184.216.34'], 'b.example.test': ['1.2.3.4'] })
       .lookup,
   });
   t.after(() => closeB3c(ctx));

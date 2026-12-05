@@ -1,0 +1,173 @@
+/**
+ * GitHub Actions 工作流静态契约：只读文件，不依赖 YAML 解析库。
+ * 目标：权限最小化、无 secrets/自托管/推送、checkout 不持久化凭据、action 固定版本。
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const root = path.resolve(import.meta.dirname, '..');
+const WORKFLOWS = ['ci.yml', 'e2e.yml', 'codeql.yml', 'dependency-review.yml', 'docker-build.yml'];
+const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
+const workflows = Object.fromEntries(
+  WORKFLOWS.map((name) => [name, read(`.github/workflows/${name}`)]),
+);
+const pkg = JSON.parse(read('package.json'));
+
+function nodeMinimum() {
+  const engines = String(pkg.engines?.node || '');
+  const match = /(\d+\.\d+\.\d+)/.exec(engines);
+  assert.ok(match, `package.json engines.node 缺少最低版本：${engines}`);
+  return match[1];
+}
+
+function checkoutBlocks(text) {
+  const lines = text.split('\n');
+  return lines.flatMap((line, index) =>
+    /uses:\s*actions\/checkout@/.test(line) ? [lines.slice(index, index + 8).join('\n')] : [],
+  );
+}
+
+function artifactPaths(text) {
+  return [...text.matchAll(/^\s*path:\s*(\S+)\s*$/gm)].map((match) => match[1]);
+}
+
+test('workflow 与 dependabot 文件齐全', () => {
+  for (const name of WORKFLOWS)
+    assert.ok(fs.existsSync(path.join(root, '.github/workflows', name)));
+  assert.ok(fs.existsSync(path.join(root, '.github', 'dependabot.yml')));
+});
+
+test('每个 workflow 有顶层只读权限', () => {
+  for (const [name, text] of Object.entries(workflows)) {
+    assert.match(text, /^permissions:\s*\n\s+contents: read\s*$/m, `${name} 缺少顶层只读权限`);
+  }
+});
+
+test('workflow 不含禁用写法', () => {
+  const forbidden = [
+    'pull_request_target',
+    'secrets.',
+    'write-all',
+    'contents: write',
+    'packages: write',
+    'id-token: write',
+    'runs-on: self-hosted',
+    'push: true',
+    'docker push',
+    'docker/login-action',
+  ];
+  for (const [name, text] of Object.entries(workflows))
+    for (const needle of forbidden)
+      assert.ok(!text.includes(needle), `${name} 含禁用写法：${needle}`);
+});
+
+test('所有 checkout 关闭凭据持久化', () => {
+  for (const [name, text] of Object.entries(workflows)) {
+    const blocks = checkoutBlocks(text);
+    assert.ok(blocks.length > 0, `${name} 未找到 checkout`);
+    for (const block of blocks)
+      assert.match(block, /persist-credentials:\s*false/, `${name} checkout 未关闭凭据持久化`);
+  }
+});
+
+test('Node 版本与 package.json engines 一致', () => {
+  const minimum = nodeMinimum();
+  const versions = Object.values(workflows).flatMap((text) =>
+    [...text.matchAll(/node-version:\s*['"]?([0-9][^'"\s]*)['"]?/g)].map((match) => match[1]),
+  );
+  assert.ok(versions.length > 0, 'workflow 未设置 node-version');
+  for (const version of versions) assert.equal(version, minimum);
+});
+
+test('CI 覆盖静态检查/测试/门禁/审计命令', () => {
+  const ci = workflows['ci.yml'];
+  for (const command of [
+    'npm run docs:check',
+    'npm run licenses:check',
+    'npm run public:check',
+    'npm run contract:check',
+    'npm run check:size',
+    'npm test',
+    'npm run test:web',
+    'npm run gate:dev',
+    'npm audit --omit=dev --audit-level=high',
+    'npm sbom --omit=dev --sbom-format=cyclonedx',
+  ])
+    assert.ok(ci.includes(command), `ci.yml 缺少命令：${command}`);
+  assert.match(ci, /uses: actions\/upload-artifact@v4/);
+});
+
+test('e2e workflow 安装 Chromium 并跑并行 e2e', () => {
+  const e2e = workflows['e2e.yml'];
+  assert.match(e2e, /npx playwright install --with-deps chromium/);
+  assert.match(e2e, /npm run e2e:sharded/);
+  assert.match(e2e, /uses: actions\/upload-artifact@v4/);
+  assert.match(e2e, /path: playwright-report\//);
+  assert.match(e2e, /if: failure\(\)/);
+});
+
+test('docker 构建不推送且只用临时测试 key', () => {
+  const docker = workflows['docker-build.yml'];
+  assert.match(docker, /^ {2}push:/m);
+  assert.match(docker, /^ {2}pull_request:/m);
+  assert.match(docker, /openssl genpkey -algorithm ed25519/);
+  assert.match(docker, /chmod 600/);
+  assert.match(docker, /AGENT_TEST_BUILD=1/);
+  assert.match(docker, /AGENT_TEST_PUBLIC_KEY_B64=/);
+  assert.match(docker, /--secret id=agent_signing_key,src=/);
+  assert.match(docker, /-t sub-deck:dev-test \./);
+  assert.match(docker, /docker run --rm --entrypoint ls sub-deck:dev-test \/app\/licenses/);
+});
+
+test('第三方 action 固定完整 commit SHA', () => {
+  for (const [name, text] of Object.entries(workflows)) {
+    const refs = [...text.matchAll(/uses:\s*([^\s#]+)/g)].map((match) => match[1]);
+    for (const ref of refs) {
+      if (/^(actions|github)\//.test(ref)) continue;
+      assert.match(ref, /@[0-9a-f]{40}$/, `${name} 第三方 action 未固定 SHA：${ref}`);
+    }
+  }
+});
+
+test('CodeQL 权限最小化', () => {
+  const codeql = workflows['codeql.yml'];
+  assert.match(codeql, /github\/codeql-action\/init@v3/);
+  assert.match(codeql, /github\/codeql-action\/analyze@v3/);
+  assert.match(codeql, /languages: javascript-typescript/);
+  assert.match(codeql, /schedule:/);
+  assert.match(codeql, /security-events: write/);
+  assert.ok(
+    codeql.indexOf('security-events: write') > codeql.indexOf('\njobs:'),
+    'security-events: write 只能出现在 job 级',
+  );
+});
+
+test('dependency-review 高危阻断且只读', () => {
+  const review = workflows['dependency-review.yml'];
+  assert.match(review, /^ {2}pull_request:/m);
+  assert.match(review, /uses: actions\/dependency-review-action@v4/);
+  assert.match(review, /fail-on-severity: high/);
+  assert.doesNotMatch(review, /pull-requests:\s*write/);
+});
+
+test('dependabot 覆盖 npm/actions/docker 且每周检查', () => {
+  const dependabot = read('.github/dependabot.yml');
+  for (const ecosystem of ['npm', 'github-actions', 'docker'])
+    assert.match(dependabot, new RegExp(`package-ecosystem:\\s*${ecosystem}\\b`));
+  assert.ok((dependabot.match(/interval: weekly/g) || []).length >= 3);
+  assert.doesNotMatch(dependabot, /automerge|auto-merge/i);
+});
+
+test('artifact 上传路径不含敏感数据', () => {
+  for (const [name, text] of Object.entries(workflows)) {
+    assert.ok(!text.includes('secret.key'), `${name} 不应出现 secret.key`);
+    for (const artifactPath of artifactPaths(text))
+      assert.doesNotMatch(
+        artifactPath,
+        /(^|\/)(data|\.env|secret\.key)(\/|$)/,
+        `${name} artifact 路径可能包含敏感数据：${artifactPath}`,
+      );
+  }
+});

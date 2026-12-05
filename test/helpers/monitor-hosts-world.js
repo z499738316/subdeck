@@ -272,7 +272,7 @@ export function buildReportPayload(overrides = {}) {
     os: 'Debian',
     os_version: '13',
     arch: 'amd64',
-    ip: '192.168.1.10',
+    ip: '203.0.113.10',
     agent_version: '9.9.9',
     cpu_cores: 4,
     virt: 'kvm',

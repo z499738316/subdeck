@@ -33,7 +33,7 @@ function bookSourceResource(db) {
 test('SSRF：私网 DNS/回环/非 http(s)/userinfo 被阻止，不触发 fetch，响应/审计无 URL', async (t) => {
   const fetch = createFetchStub(() => responseText('ok'));
   const dns = dnsStub({
-    [SENTINEL_HOST]: ['10.0.0.8'],
+    [SENTINEL_HOST]: ['192.0.2.8'],
     'public.example.test': ['93.184.216.34'],
   });
   const notification = createNotificationStub();
