@@ -5,19 +5,17 @@ import {
 import { activeAbortTracker, markCandidateSelected } from '../abort-tracker.js';
 import { COUNT_TOKENS_TIMEOUT_MS } from '../constants.js';
 import { AiUpstreamError, sendAnthropicError } from '../errors.js';
-import { fetchAiUpstream, readResponseText, resourceKey } from '../http.js';
+import { fetchAiUpstream, readResponseText } from '../http.js';
 import { captureUpstreamRequestId, createUsageMetrics, reportUsage } from '../protocol/metrics.js';
-import {
-  validateAnthropicMessagesBody,
-  withDefaultThinkingDisabled,
-} from '../protocol/validate.js';
+import { validateAnthropicMessagesBody } from '../protocol/validate.js';
+import { withDefaultThinkingDisabled } from '../protocol/thinking.js';
 import { buildChatCandidates, findEndpointByTypes } from '../routing/candidates.js';
 import { isInjectedThinkingRejection } from '../routing/failover.js';
-import { isCountTokensUnsupported, markCountTokensUnsupported } from '../state.js';
-import { keyLogIdentity } from '../upstream-keys.js';
-import { matchedMappingOf } from '../../../shared/ai/models.js';
 
-function buildCountTokensBody(body, ai, upstreamModel) {
+import { matchedMappingOf } from '../../../shared/ai/models.js';
+import { normalizeAiAuthMode } from '../../../shared/ai/protocol/index.js';
+
+function buildCountTokensBody(body, ai, upstreamModel, readThinking) {
   // count_tokens 只统计输入内容；去掉生成参数，避免上游按 Messages 接口校验
   // （2026-10-21 起 Anthropic 对 temperature/top_p/top_k 返回 400）。
   // 上游模型名使用命中条目的映射名；回给客户端的仍是纯计数结果。
@@ -25,7 +23,14 @@ function buildCountTokensBody(body, ai, upstreamModel) {
   for (const key of ['max_tokens', 'stream', 'temperature', 'top_p', 'top_k']) {
     delete upstreamBody[key];
   }
-  const next = withDefaultThinkingDisabled(upstreamBody, ai, 'anthropic', body, 'anthropic');
+  const next = withDefaultThinkingDisabled(
+    upstreamBody,
+    ai,
+    'anthropic',
+    body,
+    'anthropic',
+    readThinking,
+  );
   return { body: next, injected: next !== upstreamBody };
 }
 
@@ -46,12 +51,14 @@ function sendCountTokensResult(res, inputTokens, { estimated = false } = {}) {
  * 常规精确匹配 mappings。无目标 / 无同名 / 全部不可用时仍回退本地估算
  * （count_tokens 不应阻断客户端）。
  */
-function collectCountTokensCandidates(aggregate, body) {
+function collectCountTokensCandidates(aggregate, body, runtime) {
   let candidates;
   try {
     candidates = buildChatCandidates(aggregate, {
       clientModel: body?.model,
       inbound: 'anthropic',
+      lookupResource: runtime.lookupResource,
+      state: runtime.state,
     });
   } catch {
     // 聚合暂时没有可用目标时仍返回本地估算。
@@ -71,6 +78,7 @@ async function fetchCountTokens({
   clientHeaders,
   signal,
   endpoint,
+  runtime,
 }) {
   const fetchCount = (requestBody) =>
     fetchAiUpstream({
@@ -86,6 +94,7 @@ async function fetchCountTokens({
       method: 'POST',
       wire: 'anthropic',
       keyInfo,
+      fetchImpl: runtime.fetchImpl,
     });
   try {
     return await fetchCount(countBody.body);
@@ -98,7 +107,7 @@ async function fetchCountTokens({
 }
 
 /** 读取并校验上游 input_tokens；无效响应记入负缓存并返回 null。 */
-async function readCountTokensResponse(response, metrics, resourceId) {
+async function readCountTokensResponse(response, metrics, resourceId, runtime) {
   const text = await readResponseText(response, undefined, {
     timeoutMs: COUNT_TOKENS_TIMEOUT_MS,
   });
@@ -108,12 +117,12 @@ async function readCountTokensResponse(response, metrics, resourceId) {
   try {
     data = JSON.parse(text);
   } catch {
-    markCountTokensUnsupported(resourceId);
+    runtime.state.markCountTokensUnsupported(resourceId);
     return null;
   }
   const inputTokens = data?.input_tokens;
   if (typeof inputTokens !== 'number' || !Number.isInteger(inputTokens) || inputTokens < 0) {
-    markCountTokensUnsupported(resourceId);
+    runtime.state.markCountTokensUnsupported(resourceId);
     return null;
   }
   return inputTokens;
@@ -159,42 +168,60 @@ function finishCountTokens({
 }
 
 /** 取第一个启用密钥及日志标识；没有可用密钥返回 null。 */
-function resolveCountTokensKey(resource) {
+function resolveCountTokensKey(resource, runtime) {
+  if (normalizeAiAuthMode(resource.ai?.auth) === 'none') {
+    return { apiKey: '', keyInfo: { id: 0, name: '' } };
+  }
   try {
-    const entry = resourceKey(resource);
-    return { apiKey: entry.key, keyInfo: keyLogIdentity(entry) };
+    const entries = runtime.selectUpstreamKeys(resource);
+    if (!entries.length) return null;
+    const entry = entries[0];
+    return { apiKey: entry.key, keyInfo: { id: Number(entry.id), name: String(entry.name || '') } };
   } catch {
     return null;
   }
 }
 
 /** 尝试一个目标；返回 true 表示已写出响应，false 表示换下一个候选。 */
+function markCountTokenCandidate(candidate, { candidateIndex, mapping, endpoint }) {
+  markCandidateSelected(activeAbortTracker(), {
+    candidateIndex,
+    model: mapping,
+    upstreamModel: candidate.row.model,
+    resource: candidate.resource,
+    protocol: 'anthropic',
+    endpointType: endpoint?.type || '',
+    includeEndpointType: false,
+    targetType: candidate.target?.type || candidate.row.effectiveType || '',
+    mode: candidate.mode,
+    priority: candidate.target?.priority,
+    weight: candidate.target?.weight,
+  });
+}
+
 async function tryCountTokensResource(candidate, context) {
-  const { res, body, clientHeaders, signal, metrics, onUpstream, onUsage, candidateIndex } =
-    context;
+  const {
+    res,
+    body,
+    clientHeaders,
+    signal,
+    metrics,
+    onUpstream,
+    onUsage,
+    candidateIndex,
+    runtime,
+  } = context;
   const { resource, row } = candidate;
-  const key = resolveCountTokensKey(resource);
+  const key = resolveCountTokensKey(resource, runtime);
   if (!key) return false;
   const { apiKey, keyInfo } = key;
   const ai = resource.ai;
   const endpoint = findEndpointByTypes(ai, ['anthropic'], row);
   if (!endpoint) return false;
   const mapping = matchedMappingOf(row, body?.model);
-  const countBody = buildCountTokensBody(body, ai, row.model);
+  const countBody = buildCountTokensBody(body, ai, row.model, runtime.readThinking);
   // 候选即将发请求：先补 model/资源/目标归属；count_tokens 沿用 messages 入口不写端点类型。
-  markCandidateSelected(activeAbortTracker(), {
-    candidateIndex,
-    model: mapping,
-    upstreamModel: row.model,
-    resource,
-    protocol: 'anthropic',
-    endpointType: endpoint?.type || '',
-    includeEndpointType: false,
-    targetType: candidate.target?.type || row.effectiveType || '',
-    mode: candidate.mode,
-    priority: candidate.target?.priority,
-    weight: candidate.target?.weight,
-  });
+  markCountTokenCandidate(candidate, { candidateIndex, mapping, endpoint });
   try {
     const response = await fetchCountTokens({
       ai,
@@ -204,8 +231,9 @@ async function tryCountTokensResource(candidate, context) {
       clientHeaders,
       signal,
       endpoint,
+      runtime,
     });
-    const inputTokens = await readCountTokensResponse(response, metrics, resource.id);
+    const inputTokens = await readCountTokensResponse(response, metrics, resource.id, runtime);
     if (inputTokens === null) return false;
     finishCountTokens({
       res,
@@ -220,7 +248,9 @@ async function tryCountTokensResource(candidate, context) {
     return true;
   } catch (err) {
     if (signal?.aborted) throw err;
-    if (countTokensUnsupportedByError(err)) markCountTokensUnsupported(resource.id);
+    if (countTokensUnsupportedByError(err)) {
+      runtime.state.markCountTokensUnsupported(resource.id);
+    }
     // 单个上游失败不影响其他候选，全部失败时回退本地估算。
     return false;
   }
@@ -239,6 +269,7 @@ export async function handleCountTokensRequest({
   signal,
   onUpstream,
   onUsage,
+  runtime,
 }) {
   const validationError = validateAnthropicMessagesBody(body, { requireMaxTokens: false });
   if (validationError) {
@@ -246,10 +277,10 @@ export async function handleCountTokensRequest({
     return;
   }
   const metrics = createUsageMetrics({ isStream: false, requestType: 'count_tokens' });
-  const candidates = collectCountTokensCandidates(aggregate, body);
+  const candidates = collectCountTokensCandidates(aggregate, body, runtime);
   for (const [index, candidate] of candidates.entries()) {
     if (signal?.aborted) return;
-    if (isCountTokensUnsupported(candidate.resource.id)) continue;
+    if (runtime.state.isCountTokensUnsupported(candidate.resource.id)) continue;
     const done = await tryCountTokensResource(candidate, {
       res,
       body,
@@ -259,6 +290,7 @@ export async function handleCountTokensRequest({
       onUpstream,
       onUsage,
       candidateIndex: index + 1,
+      runtime,
     });
     if (done) return;
   }

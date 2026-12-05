@@ -178,6 +178,34 @@ test('P5 结构：旧单体文件已删除，源码与入口不再引用旧路�
 // 3.0-B4 监控域按 01 §4.3/prep 白名单显式复用旧监控模块中的纯规则
 // （validation/install-command/install-script/offline-package/query-range/cache/queries）；
 // 只登记精确的 from -> to，不改变跨模块默认规则，新增未登记依赖仍失败。
+// 3.0-B5a：网关/助手/工具迁移显式复用的纯叶子与 core 入口（逐条精确登记）。
+const B5A_PURE_RULE_IMPORTS = new Set([
+  'src/modules/b5a/ai-chat/service.js -> src/modules/ai-assistant/core.js',
+  'src/modules/b5a/ai-chat/tool-data.js -> src/modules/ai-gateway/core.js',
+  'src/modules/b5a/gateway/dispatch-routes.js -> src/modules/ai-gateway/core.js',
+  'src/modules/b5a/gateway/dispatch-errors.js -> src/modules/ai-gateway/core.js',
+  'src/modules/b5a/gateway/dispatch.js -> src/modules/ai-gateway/core.js',
+  'src/modules/b5a/gateway/runtime.js -> src/modules/ai-gateway/core.js',
+  'src/modules/ai-assistant/chat.js -> src/modules/ai-tools/core.js',
+  'src/modules/ai-assistant/prompt.js -> src/modules/b3b/resources/constants.js',
+  'src/modules/ai-assistant/prompt.js -> src/modules/b3b/resources/context.js',
+  'src/modules/ai-assistant/prompt.js -> src/modules/b3b/resources/kind-info.js',
+  'src/modules/ai-tools/legacy-data.js -> src/modules/ai-gateway/test-upstream.js',
+  'src/modules/ai-tools/legacy-data.js -> src/modules/ai-gateway/upstream-keys.js',
+  'src/modules/ai-assistant/service.js -> src/modules/ai-tools/legacy-data.js',
+  'src/modules/ai-assistant/result.js -> src/modules/b3b/resources/constants.js',
+  'src/modules/ai-tools/definitions/admin.js -> src/modules/b3b/resources/constants.js',
+  'src/modules/ai-tools/definitions/resource.js -> src/modules/b3b/resources/constants.js',
+  'src/modules/ai-tools/resource-normalize.js -> src/modules/b3b/resources/ai-config/model-config.js',
+  'src/modules/ai-tools/resource-normalize.js -> src/modules/b3b/resources/constants.js',
+  'src/modules/ai-tools/resource-normalize.js -> src/modules/b3b/resources/intervals.js',
+  'src/modules/ai-tools/resource-normalize.js -> src/modules/b3b/resources/normalize/index.js',
+  'src/modules/ai-tools/tools/admin.js -> src/modules/b3b/resources/constants.js',
+  'src/modules/ai-tools/tools/admin.js -> src/modules/b3b/resources/content.js',
+  'src/modules/ai-tools/tools/resource.js -> src/modules/b3b/resources/constants.js',
+  'src/modules/ai-tools/tools/resource.js -> src/modules/b3b/resources/content.js',
+]);
+
 const B4_PURE_RULE_IMPORTS = new Set([
   'src/modules/b4/hosts/series.js -> src/modules/monitor-hosts/validation.js',
   'src/modules/b4/hosts/service.js -> src/modules/monitor-hosts/install-command.js',
@@ -204,7 +232,8 @@ test('P5 结构：模块边界与依赖方向正确（跨模块只走 service.js
       const to = relative(target);
       const targetModule = to.match(/^src\/modules\/([^/]+)\//)?.[1] || '';
       if (sourceModule && targetModule && targetModule !== sourceModule) {
-        const allowedPureRule = B4_PURE_RULE_IMPORTS.has(`${from} -> ${to}`);
+        const edge = `${from} -> ${to}`;
+        const allowedPureRule = B4_PURE_RULE_IMPORTS.has(edge) || B5A_PURE_RULE_IMPORTS.has(edge);
         if (!allowedPureRule && !to.endsWith('/service.js')) {
           violations.push(`${from} -> ${to}（跨模块只允许对方 service.js）`);
         }
@@ -212,6 +241,8 @@ test('P5 结构：模块边界与依赖方向正确（跨模块只走 service.js
       if (!from.startsWith('src/modules/ai-gateway/') && to.startsWith('src/modules/ai-gateway/')) {
         const AI_ENTRY_SERVICES = new Set([
           'src/modules/ai-gateway/service.js',
+          // B5a：3.0 网关纯 core 入口（不绑定旧 db/crypto/settings/通知）。
+          'src/modules/ai-gateway/core.js',
           // B3b：资源域只做单密钥测试，使用不含预算/通知依赖的纯入口。
           'src/modules/ai-gateway/test/service.js',
           // B3c：AI 管理 test/fetch 的纯入口（不携带网关/预算/通知依赖）。

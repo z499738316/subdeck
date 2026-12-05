@@ -1,8 +1,16 @@
 import { HttpError } from '../../errors.js';
+import { getDefaultAiToolData } from './default-data.js';
 import { createToolIo } from './io.js';
 import { AI_TOOL_REGISTRY, HANDLERS } from './registry.js';
 
-export function createAiToolContext({ resource = null, content = undefined, io = {} } = {}) {
+export { setDefaultAiToolData } from './default-data.js';
+
+export function createAiToolContext({
+  resource = null,
+  content = undefined,
+  io = {},
+  data = null,
+} = {}) {
   return {
     currentResource: resource
       ? {
@@ -16,6 +24,8 @@ export function createAiToolContext({ resource = null, content = undefined, io =
     currentContent: typeof content === 'string' ? content : null,
     // 外部 HTTP/URL 校验端口；生产默认不变，测试可注入精确 stub origin 校验器。
     io: createToolIo(io),
+    // 数据访问 seam：显式注入优先，其次旧门面绑定的模块级默认实现。
+    data: data || getDefaultAiToolData() || null,
     actions: [],
     toolCalls: 0,
   };

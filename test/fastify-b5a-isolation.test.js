@@ -1,0 +1,267 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  closeB5a,
+  createB5aApp,
+  createLoopbackFetch,
+  seedAiAggregate,
+  seedAiResource,
+  seedUpstreamKey,
+} from './helpers/b5a-app.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+const ENTRY_POINTS = [
+  'src/modules/b5a/gateway/runtime.js',
+  'src/modules/b5a/gateway/dispatch.js',
+  'src/modules/b5a/gateway/dispatch-routes.js',
+  'src/modules/b5a/gateway/plugin.js',
+  'src/modules/b5a/gateway/access-log.js',
+  'src/modules/b5a/gateway/body.js',
+  'src/modules/b5a/ai-chat/service.js',
+  'src/modules/b5a/ai-chat/tool-data.js',
+  'src/composition/b5a-services.js',
+  'src/http/fastify/routes/b5a-ai-chat-routes.js',
+];
+
+const FORBIDDEN_EXACT = new Set([
+  'src/db.js',
+  'src/infra/crypto.js',
+  'src/settings.js',
+  'src/logs.js',
+  'src/notifications.js',
+  'src/modules/ai-gateway/public/dispatch.js',
+  'src/modules/ai-gateway/service.js',
+  'src/modules/ai-gateway/upstream-keys.js',
+  'src/modules/ai-gateway/models.js',
+  'src/modules/ai-gateway/alerts.js',
+  'src/modules/ai-gateway/usage/budget.js',
+  'src/modules/ai-gateway/usage/counters.js',
+  'src/modules/ai-gateway/usage/report.js',
+  'src/modules/ai-gateway/providers/video.js',
+  'src/modules/ai-gateway/legacy-runtime.js',
+  'src/modules/ai-gateway/legacy-bindings.js',
+  'src/modules/ai-tools/legacy-data.js',
+  'src/modules/ai-tools/service.js',
+  'src/modules/ai-assistant/service.js',
+  'src/modules/ai-assistant/upstream.js',
+]);
+
+const FORBIDDEN_PREFIXES = [
+  'src/db/',
+  'src/modules/ai-gateway/public/dispatch',
+  'src/modules/substore/core/',
+  'src/modules/logs/core/',
+  'src/modules/logs/queries/',
+];
+
+const IMPORT_PATTERN =
+  /(?:from\s+['"]([^'"]+)['"]|import\s*\(\s*['"]([^'"]+)['"]|import\s+['"]([^'"]+)['"])/g;
+
+function resolveImport(fromFile, specifier) {
+  if (!specifier.startsWith('.')) return null;
+  const base = path.resolve(path.dirname(fromFile), specifier);
+  for (const candidate of [base, `${base}.js`, path.join(base, 'index.js')]) {
+    try {
+      if (fs.statSync(candidate).isFile()) return candidate;
+    } catch {
+      /* 继续候选 */
+    }
+  }
+  return null;
+}
+
+function reachableFiles() {
+  const seen = new Set();
+  const stack = ENTRY_POINTS.map((rel) => path.join(ROOT, rel));
+  while (stack.length) {
+    const file = stack.pop();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    let source;
+    try {
+      source = fs.readFileSync(file, 'utf8');
+    } catch {
+      continue;
+    }
+    for (const match of source.matchAll(IMPORT_PATTERN)) {
+      const target = resolveImport(file, match[1] || match[2] || match[3]);
+      if (target) stack.push(target);
+    }
+  }
+  return [...seen].map((file) => path.relative(ROOT, file).split(path.sep).join('/'));
+}
+
+test('B5a-AC-09：B5a 可达模块不 import 旧 db/crypto/settings/logs/通知/旧门面', () => {
+  const files = reachableFiles();
+  assert.ok(files.length > 40, `可达文件过少：${files.length}`);
+  const violations = files.filter(
+    (file) =>
+      FORBIDDEN_EXACT.has(file) || FORBIDDEN_PREFIXES.some((prefix) => file.startsWith(prefix)),
+  );
+  assert.deepEqual(violations, []);
+});
+
+test('B5a-AC-09：双实例状态/用量/访问日志隔离', async (t) => {
+  const seed = ({ db, key }) => {
+    const resourceId = seedAiResource(db, { slug: 'iso-res', baseUrl: 'http://127.0.0.1:1' });
+    seedUpstreamKey(db, key, resourceId);
+    seedAiAggregate(db, {
+      slug: 'iso-agg',
+      token: 'iso-token',
+      targets: [{ resourceId, model: 'claude-test', type: 'chat', priority: 10, weight: 10 }],
+    });
+  };
+  const a = await createB5aApp({
+    fetchImpl: async () => {
+      throw new Error('no upstream');
+    },
+    seed,
+  });
+  const b = await createB5aApp({
+    fetchImpl: async () => {
+      throw new Error('no upstream');
+    },
+    seed,
+  });
+  t.after(async () => {
+    await closeB5a(a);
+    await closeB5a(b);
+  });
+  assert.notEqual(a.app.services.b5a.runtime.state, b.app.services.b5a.runtime.state);
+  assert.notEqual(a.app.services.b5a.runtime, b.app.services.b5a.runtime);
+
+  const release1 = a.app.services.b5a.runtime.state.acquireAsrCapacity(25 * 1024 * 1024);
+  const release2 = a.app.services.b5a.runtime.state.acquireAsrCapacity(25 * 1024 * 1024);
+  assert.ok(release1 && release2);
+  assert.equal(a.app.services.b5a.runtime.state.acquireAsrCapacity(), null);
+  assert.ok(b.app.services.b5a.runtime.state.acquireAsrCapacity());
+  release1();
+  release2();
+
+  const hello = await a.app.inject({
+    method: 'GET',
+    url: '/cc/iso-agg/api/hello',
+    headers: { 'x-api-key': 'iso-token' },
+  });
+  assert.equal(hello.statusCode, 200);
+  const logsA = a.db.prepare('SELECT COUNT(*) AS n FROM access_logs').get().n;
+  const logsB = b.db.prepare('SELECT COUNT(*) AS n FROM access_logs').get().n;
+  assert.equal(Number(logsA), 1);
+  assert.equal(Number(logsB), 0, 'A 的访问日志不得进入 B');
+  assert.equal(
+    Number(a.db.prepare('SELECT COUNT(*) AS n FROM ai_usage_counters').get().n),
+    Number(b.db.prepare('SELECT COUNT(*) AS n FROM ai_usage_counters').get().n),
+  );
+});
+
+test('B5a-AC-09：无可用密钥/解密失败固定 503，不 500 泄漏；视频缺 key fail-closed', async (t) => {
+  const loopback = createLoopbackFetch(async () => {
+    throw new Error('不应触达上游');
+  });
+  const context = await createB5aApp({
+    withSecretKey: false,
+    fetchImpl: loopback.fetchImpl,
+    crypto: { decryptSecret: () => null },
+    seed: ({ db }) => {
+      const resourceId = seedAiResource(db, { slug: 'nokey-res' });
+      const videoId = seedAiResource(db, {
+        slug: 'video-res',
+        model: 'video-model',
+        mappings: ['video-model'],
+        type: 'video',
+        protocol: 'openai',
+        endpoints: [{ name: 'video', type: 'openai-video', path: '/v1/videos', method: 'POST' }],
+      });
+      seedAiAggregate(db, {
+        slug: 'nokey-agg',
+        token: 'nokey-token',
+        targets: [{ resourceId, model: 'claude-test', type: 'chat', priority: 10, weight: 10 }],
+      });
+      seedAiAggregate(db, {
+        slug: 'video-agg',
+        token: 'video-token',
+        targets: [
+          { resourceId: videoId, model: 'video-model', type: 'video', priority: 10, weight: 10 },
+        ],
+      });
+    },
+  });
+  t.after(() => closeB5a(context));
+  const chat = await context.app.inject({
+    method: 'POST',
+    url: '/cc/nokey-agg/v1/chat/completions',
+    headers: { 'x-api-key': 'nokey-token', 'content-type': 'application/json' },
+    payload: JSON.stringify({ model: 'claude-test', messages: [{ role: 'user', content: 'hi' }] }),
+  });
+  assert.equal(chat.statusCode, 503);
+  assert.equal(chat.statusCode < 500, false);
+  const body = JSON.parse(chat.payload);
+  assert.match(body.error.message, /不可用/);
+  assert.doesNotMatch(chat.payload, /key_cipher|http:\/\/|sk-/);
+
+  const runtime = context.app.services.b5a.runtime;
+  assert.throws(
+    () => runtime.signVideoId(1, 'up-1'),
+    (err) => err?.status === 503 && /视频签名不可用/.test(err.message),
+  );
+  assert.equal(runtime.verifyVideoId('sdv1.x.y', { config: { targets: [] } }), null);
+});
+
+test('B5a-AC-09：注入 fetch 只接受回环，响应/日志 0 命中密钥/上游地址', async (t) => {
+  const seen = [];
+  const handler = async (url) => {
+    seen.push(String(url));
+    return new Response(
+      JSON.stringify({
+        choices: [{ message: { content: 'pong' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 1, completion_tokens: 1 },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+  };
+  const loopback = createLoopbackFetch(handler);
+  const context = await createB5aApp({
+    fetchImpl: loopback.fetchImpl,
+    seed: ({ db, key }) => {
+      const resourceId = seedAiResource(db, {
+        slug: 'leak-res',
+        protocol: 'openai',
+        baseUrl: 'http://127.0.0.1:9/v1',
+        model: 'up-secret-model',
+        mappings: ['public-model'],
+      });
+      seedUpstreamKey(db, key, resourceId, { key: 'sk-super-secret' });
+      seedAiAggregate(db, {
+        slug: 'leak-agg',
+        token: 'leak-token',
+        targets: [{ resourceId, model: 'up-secret-model', type: 'chat', priority: 10, weight: 10 }],
+      });
+    },
+  });
+  t.after(() => closeB5a(context));
+  const response = await context.app.inject({
+    method: 'POST',
+    url: '/cc/leak-agg/v1/chat/completions',
+    headers: { 'x-api-key': 'leak-token', 'content-type': 'application/json' },
+    payload: JSON.stringify({ model: 'public-model', messages: [{ role: 'user', content: 'hi' }] }),
+  });
+  assert.equal(response.statusCode, 200, response.payload);
+  assert.ok(seen.length >= 1);
+  for (const url of seen) {
+    const parsed = new URL(url);
+    assert.ok(['127.0.0.1', 'localhost'].includes(parsed.hostname), `非回环外呼：${url}`);
+  }
+  const rendered = JSON.stringify({
+    payload: response.payload,
+    headers: response.headers,
+    logs: context.db.prepare('SELECT * FROM access_logs').all(),
+  });
+  assert.ok(!response.payload.includes('up-secret-model'), '响应不得回显上游模型');
+  for (const canary of ['sk-super-secret', '127.0.0.1:9']) {
+    assert.ok(!rendered.includes(canary), `泄漏 canary：${canary}`);
+  }
+});

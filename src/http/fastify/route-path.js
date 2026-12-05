@@ -45,9 +45,12 @@ export function isApiPath(pathname) {
   return API_ROUTE_PATTERN.test(String(pathname || ''));
 }
 
-/** 返回外部面类别（report/agent/install-link/status-page）或 null。 */
+/** 返回外部面类别（report/agent/install-link/status-page/cc）或 null。 */
 export function externalKindOfPathname(pathname) {
-  const path = withoutDeckPrefix(String(pathname ?? ''));
+  const raw = String(pathname ?? '');
+  // `/cc` 只按原始 URL 严格识别：不 strip `/deck`，`/deck/cc/*` 仍不是网关。
+  if (raw === '/cc' || raw.startsWith('/cc/')) return 'cc';
+  const path = withoutDeckPrefix(raw);
   if (!path.startsWith('/')) return null;
   for (const [kind, prefix] of EXTERNAL_PREFIXES) {
     if (path === prefix || path.startsWith(`${prefix}/`)) return kind;

@@ -38,6 +38,7 @@ export async function handleImageGenerationRequest({
   signal,
   onUpstream,
   onUsage,
+  runtime,
 }) {
   const requestedCount = normalizeRequestedImageCount(body?.n);
   const { response, resource, model, upstreamModel, row } = await requestNonChatWithFailover(
@@ -53,6 +54,7 @@ export async function handleImageGenerationRequest({
       signal,
       clientHeaders,
       onUpstream,
+      runtime,
       validateResource: (resolved, hitRow) => {
         const maxImages = resourceMaxImages(resolved, hitRow);
         if (requestedCount > maxImages) {
@@ -88,6 +90,7 @@ export async function handleModerationRequest({
   signal,
   onUpstream,
   onUsage,
+  runtime,
 }) {
   const { response, resource, model, upstreamModel, row } = await requestNonChatWithFailover(
     aggregate,
@@ -102,6 +105,7 @@ export async function handleModerationRequest({
       signal,
       clientHeaders,
       onUpstream,
+      runtime,
     },
   );
   const { text, payload } = await readJsonUpstream(response);

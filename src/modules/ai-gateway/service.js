@@ -57,12 +57,12 @@ export {
   sanitizeOpenAiErrorChunk,
   sanitizeSseErrorBlock,
 } from './sanitize.js';
+export { resourceKey } from './internal/resource-key.js';
 export {
   buildUpstreamUrl,
   fetchAiUpstream,
   fetchAiUpstreamRaw,
   readResponseText,
-  resourceKey,
   sanitizeUpstreamError,
   upstreamRedactValues,
   upstreamSecretCandidates,
@@ -71,25 +71,15 @@ export {
   DEFAULT_MODEL_WEIGHT,
   MAX_MODEL_WEIGHT,
   MIN_MODEL_WEIGHT,
-  buildChatCandidates,
-  buildNonChatCandidates,
   clientModelLabel,
-  enabledAiResources,
   findEndpointByTypes,
   isAiResourceReady,
-  isNormalStrategy,
   missingEndpointMessage,
   nonChatTypeLabel,
-  normalCandidates,
   normalizeClientModel,
-  orderCandidates,
-  resolveNonChatCandidates,
   resourceModelType,
   selectUpstreamEndpoint,
-  targetPool,
 } from './routing/candidates.js';
-export { requestWithFailover } from './routing/failover.js';
-export { assertTtsResavePreflight, requestNonChatWithFailover } from './routing/nonchat.js';
 export {
   gatewayModelList,
   listAiAggregateModels,
@@ -104,19 +94,32 @@ export {
   validateAnthropicVersionHeader,
   withDefaultThinkingDisabled,
 } from './protocol/validate.js';
-export { handleMessagesRequest } from './handlers/messages.js';
-export { handleChatCompletionsRequest } from './handlers/chat.js';
-export { handleResponsesRequest } from './handlers/responses.js';
-export { handleCountTokensRequest } from './handlers/count-tokens.js';
-export { handleEmbeddingsRequest, handleRerankRequest } from './providers/nonchat-io.js';
-export { handleAudioSpeechRequest } from './handlers/speech.js';
-export { handleAudioTranscriptionRequest } from './handlers/transcription.js';
-export { handleImageGenerationRequest, handleModerationRequest } from './handlers/images.js';
 export {
+  assertTtsResavePreflight,
+  buildChatCandidates,
+  buildNonChatCandidates,
+  enabledAiResources,
+  handleAudioSpeechRequest,
+  handleAudioTranscriptionRequest,
+  handleChatCompletionsRequest,
+  handleCountTokensRequest,
+  handleEmbeddingsRequest,
+  handleImageGenerationRequest,
+  handleMessagesRequest,
+  handleModerationRequest,
+  handleRerankRequest,
+  handleResponsesRequest,
   handleVideoContentRequest,
   handleVideoCreateRequest,
   handleVideoQueryRequest,
-} from './handlers/video.js';
+  isNormalStrategy,
+  normalCandidates,
+  orderCandidates,
+  requestNonChatWithFailover,
+  requestWithFailover,
+  resolveNonChatCandidates,
+  targetPool,
+} from './legacy-bindings.js';
 export {
   buildTtsUpstreamRequest,
   collectTtsProviderResponse,

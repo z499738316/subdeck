@@ -91,10 +91,24 @@ function buildChatPayload({ config, messages, maxTokens, tools, toolChoice }) {
   return payload;
 }
 
-async function postChatCompletion(endpoint, apiKey, payload, timeoutMs) {
+function clientAbortedError() {
+  const error = new Error('客户端已断开');
+  error.code = 'CLIENT_ABORTED';
+  return error;
+}
+
+/** 合并调用方超时与客户端断开 signal；断开时 fetch/流读取一并中止。 */
+function requestSignal(timeoutMs, signal) {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  if (!signal) return timeout;
+  return typeof AbortSignal.any === 'function' ? AbortSignal.any([timeout, signal]) : signal;
+}
+
+async function postChatCompletion(endpoint, apiKey, payload, timeoutMs, fetchImpl, signal) {
+  if (signal?.aborted) throw clientAbortedError();
   let response;
   try {
-    response = await fetch(endpoint, {
+    response = await fetchImpl(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -102,9 +116,11 @@ async function postChatCompletion(endpoint, apiKey, payload, timeoutMs) {
       },
       body: JSON.stringify(payload),
       redirect: 'manual',
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: requestSignal(timeoutMs, signal),
     });
   } catch (err) {
+    // 客户端断开优先于超时/网络错误，路由层据此静默收尾、不写成功审计。
+    if (signal?.aborted) throw clientAbortedError();
     if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
       throw new HttpError(504, 'AI 接口请求超时，请检查接口地址或网络');
     }
@@ -205,7 +221,11 @@ function parseChatResponse(text, config) {
   };
 }
 
-export function createChatClient({ readAiConfig, maxResponseBytes = 0 }) {
+export function createChatClient({
+  readAiConfig,
+  maxResponseBytes = 0,
+  fetchImpl = globalThis.fetch,
+}) {
   if (typeof readAiConfig !== 'function') throw new Error('createChatClient 需要 readAiConfig');
 
   return async function callChatCompletions({
@@ -214,7 +234,9 @@ export function createChatClient({ readAiConfig, maxResponseBytes = 0 }) {
     maxTokens,
     tools,
     toolChoice,
+    signal = null,
   }) {
+    if (signal?.aborted) throw clientAbortedError();
     const config = readAiConfig();
     if (!config.apiKey) {
       throw new HttpError(400, '尚未配置 AI API Key，请先到「设置」中填写');
@@ -225,7 +247,14 @@ export function createChatClient({ readAiConfig, maxResponseBytes = 0 }) {
 
     const endpoint = chatEndpoint(config.baseUrl);
     const payload = buildChatPayload({ config, messages, maxTokens, tools, toolChoice });
-    const response = await postChatCompletion(endpoint, config.apiKey, payload, timeoutMs);
+    const response = await postChatCompletion(
+      endpoint,
+      config.apiKey,
+      payload,
+      timeoutMs,
+      fetchImpl,
+      signal,
+    );
     const text = await readTextLimited(response, maxResponseBytes);
     if (!response.ok) throwResponseError(response.status, text);
     return parseChatResponse(text, config);

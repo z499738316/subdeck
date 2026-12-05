@@ -6,23 +6,33 @@ import {
   assertSafeUrl as defaultAssertSafeUrl,
   fetchRemoteText as defaultFetchRemoteText,
 } from '../../tvbox.js';
+import { readResponseBuffer } from './read-limited.js';
 
 /*
  * AI 工具外部 HTTP / URL 校验注入端口（P5）。
  *
  * 生产默认与重构前完全一致：URL 校验用 tvbox.assertSafeUrl，HTTP 用全局 fetch。
- * 测试装配只允许替换本对象，注入精确回环 stub origin 的校验器与 fetch；
- * 不读取 NODE_ENV，也不放宽 ai.allowPrivate 等生产开关。
+ * 3.0 组合根注入 fetch/signal 后，所有工具调用（含 fetchRemoteText 包装）都走注入
+ * 端口；测试装配只允许替换本对象，不读取 NODE_ENV，也不放宽 ai.allowPrivate。
  */
 
 const MAX_REDIRECTS = 4;
 
 async function readLimited(response, maxBytes) {
-  const buffer = Buffer.from(await response.arrayBuffer());
-  if (buffer.length > maxBytes) {
-    throw new HttpError(502, `源内容超过 ${Math.round(maxBytes / 1024 / 1024)} MB`);
-  }
+  const { buffer } = await readResponseBuffer(response, {
+    maxBytes,
+    hardLimitBytes: maxBytes,
+  });
   return buffer;
+}
+
+function combineSignal(init, signal) {
+  if (!signal) return init;
+  const existing = init?.signal;
+  if (!existing) return { ...init, signal };
+  const combined =
+    typeof AbortSignal.any === 'function' ? AbortSignal.any([existing, signal]) : signal;
+  return { ...init, signal: combined };
 }
 
 async function fetchOnce(current, remaining, userAgent, headers, io) {
@@ -98,19 +108,24 @@ async function fetchRemoteTextWithIo(url, options, io) {
 }
 
 export function createToolIo(overrides = {}) {
+  const injectedSignal = overrides.signal || null;
+  const fetchImpl =
+    typeof overrides.fetch === 'function'
+      ? overrides.fetch
+      : (...args) => globalThis.fetch(...args);
   const io = {
     assertSafeUrl: defaultAssertSafeUrl,
-    fetch: (...args) => globalThis.fetch(...args),
+    fetch: (url, init) => fetchImpl(url, combineSignal(init, injectedSignal)),
+    signal: injectedSignal,
     fetchRemoteText: null,
   };
   if (typeof overrides.assertSafeUrl === 'function') io.assertSafeUrl = overrides.assertSafeUrl;
-  if (typeof overrides.fetch === 'function') io.fetch = overrides.fetch;
   const injected =
     typeof overrides.assertSafeUrl === 'function' || typeof overrides.fetch === 'function';
   if (typeof overrides.fetchRemoteText === 'function') {
     io.fetchRemoteText = overrides.fetchRemoteText;
   } else if (injected) {
-    // 仅测试装配会走到这里：用注入的校验器 + fetch 组装同样的远程文本读取。
+    // 注入 fetch 时用同一校验器 + fetch 组装远程文本读取（生产默认仍走 tvbox 实现）。
     io.fetchRemoteText = (url, options = {}) => fetchRemoteTextWithIo(url, options, io);
   } else {
     // 生产默认路径不额外包装，保持重构前 tvbox.fetchRemoteText 的行为。

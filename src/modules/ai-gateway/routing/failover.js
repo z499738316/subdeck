@@ -8,19 +8,8 @@ import { HttpError } from '../../../errors.js';
 import { activeAbortTracker, markCandidateSelected } from '../abort-tracker.js';
 import { AiUpstreamError } from '../errors.js';
 import { fetchAiUpstream, sanitizeUpstreamError, upstreamRedactValues } from '../http.js';
-import { withDefaultThinkingDisabled } from '../protocol/validate.js';
-import { clearCooldown, markCooldown } from '../state.js';
-import {
-  keyLogIdentity,
-  markUpstreamKeyFailure,
-  markUpstreamKeySuccess,
-  selectUpstreamKeys,
-} from '../upstream-keys.js';
-import {
-  budgetHttpError,
-  checkBudgetScope,
-  tokenBudgetAppliesToAggregate,
-} from '../usage/index.js';
+import { withDefaultThinkingDisabled } from '../protocol/thinking.js';
+import { tokenBudgetAppliesToAggregate } from '../usage/budget-core.js';
 import {
   buildChatCandidates,
   clientModelLabel,
@@ -46,11 +35,11 @@ function isInjectedThinkingRejection(err) {
  * 上游密钥有序列表（01 §3.4）：auth=none 不发送密钥；auto 按 sort 取第一个启用，
  * 单请求最多 3 个。返回 null 表示该目标本次跳过（没有启用密钥/全部冷却）。
  */
-function resolveResourceKeys(resource, ai, state) {
+function resolveResourceKeys(resource, ai, state, runtime) {
   if (normalizeAiAuthMode(ai?.auth) === 'none') {
     return { keyEntries: [{ id: 'none', key: '' }], useMultiKey: false };
   }
-  const keyEntries = selectUpstreamKeys(resource);
+  const keyEntries = runtime.selectUpstreamKeys(resource);
   if (!keyEntries.length) {
     state.lastError = new AiUpstreamError(
       `AI 模型「${resource.name}」没有可用的上游密钥（未配置、已停用或全部冷却）`,
@@ -62,7 +51,7 @@ function resolveResourceKeys(resource, ai, state) {
 }
 
 /** 按入站协议生成上游请求体，并应用默认 thinking.disabled 兼容注入。 */
-function buildUpstreamBody({ body, stream, ai, inbound, wire, upstreamModel }) {
+function buildUpstreamBody({ body, stream, ai, inbound, wire, upstreamModel, readThinking }) {
   const model = upstreamModel || ai.model;
   let upstreamBody;
   if (inbound === 'openai') {
@@ -83,7 +72,7 @@ function buildUpstreamBody({ body, stream, ai, inbound, wire, upstreamModel }) {
     }
   }
   const bodyBeforeThinking = upstreamBody;
-  upstreamBody = withDefaultThinkingDisabled(upstreamBody, ai, inbound, body, wire);
+  upstreamBody = withDefaultThinkingDisabled(upstreamBody, ai, inbound, body, wire, readThinking);
   return { upstreamBody, injectedThinking: upstreamBody !== bodyBeforeThinking };
 }
 
@@ -125,7 +114,7 @@ function notifyUpstream(onUpstream, { candidate, model, upstreamModel, wire, end
  * 返回 stopModel=true 表示不再换 key（配置/地址错误），stopAll=true 表示
  * 400/422 等客户端参数问题，换 key 或换目标都不会成功，立即停止全部候选。
  */
-function handleKeyFailure(err, { signal, ai, resource, keyEntry, useMultiKey, state }) {
+function handleKeyFailure(err, { signal, ai, resource, keyEntry, useMultiKey, state, runtime }) {
   if (signal?.aborted) throw err;
   if (err instanceof HttpError) {
     // SSRF / DNS 阻止消息会带上配置的主机名；先脱敏再回显给网关客户端。
@@ -138,10 +127,10 @@ function handleKeyFailure(err, { signal, ai, resource, keyEntry, useMultiKey, st
   state.lastError = err;
   if (err instanceof AiUpstreamError) {
     if (err.retryable === false) return { stopModel: false, stopAll: true };
-    if (useMultiKey) markUpstreamKeyFailure(resource.id, keyEntry, err.upstreamStatus);
+    if (useMultiKey) runtime.markUpstreamKeyFailure(resource.id, keyEntry, err.upstreamStatus);
     return { stopModel: false, stopAll: false };
   }
-  if (useMultiKey) markUpstreamKeyFailure(resource.id, keyEntry, 0);
+  if (useMultiKey) runtime.markUpstreamKeyFailure(resource.id, keyEntry, 0);
   return { stopModel: false, stopAll: false };
 }
 
@@ -151,13 +140,18 @@ function handleKeyFailure(err, { signal, ai, resource, keyEntry, useMultiKey, st
  */
 async function attemptTargetKeys(context) {
   const { candidate, ai, keyEntries, useMultiKey, upstreamBody, injectedThinking } = context;
-  const { endpoint, wire, stream, clientHeaders, signal, onUpstream, state } = context;
+  const { endpoint, wire, stream, clientHeaders, signal, onUpstream, state, runtime } = context;
   const { model, upstreamModel } = context;
   const resource = candidate.resource;
   let modelFailed = false;
   for (const keyEntry of keyEntries) {
     const apiKey = keyEntry.key;
-    const keyInfo = keyLogIdentity(keyEntry);
+    const keyInfo =
+      keyEntry && keyEntry.id === 'none'
+        ? { id: 0, name: '' }
+        : keyEntry
+          ? { id: Number(keyEntry.id), name: String(keyEntry.name || '') }
+          : null;
     state.attemptedUpstream = true;
     const fetchUpstream = (requestBody) =>
       fetchAiUpstream({
@@ -171,6 +165,7 @@ async function attemptTargetKeys(context) {
         method: endpoint.method,
         wire,
         keyInfo,
+        fetchImpl: runtime.fetchImpl,
       });
     try {
       const response = await fetchKeyWithThinkingRetry(
@@ -178,8 +173,8 @@ async function attemptTargetKeys(context) {
         upstreamBody,
         injectedThinking,
       );
-      clearCooldown(resource.id);
-      if (useMultiKey) markUpstreamKeySuccess(resource.id, keyEntry);
+      runtime.state.clearCooldown(resource.id);
+      if (useMultiKey) runtime.markUpstreamKeySuccess(resource.id, keyEntry);
       notifyUpstream(onUpstream, { candidate, model, upstreamModel, wire, endpoint });
       return { response, apiKey };
     } catch (err) {
@@ -190,6 +185,7 @@ async function attemptTargetKeys(context) {
         keyEntry,
         useMultiKey,
         state,
+        runtime,
       });
       modelFailed = true;
       if (outcome.stopAll) return { modelFailed, stopAll: true };
@@ -200,20 +196,20 @@ async function attemptTargetKeys(context) {
 }
 
 /** 目标级冷却：网络错误与 5xx/429 的时长由 markCooldown 统一决定。 */
-function markTargetFailover(resourceId, lastError, modelFailed) {
+function markTargetFailover(resourceId, lastError, modelFailed, runtime) {
   if (!modelFailed) return;
   const status = lastError instanceof AiUpstreamError ? lastError.upstreamStatus : 0;
-  markCooldown(resourceId, status);
+  runtime.state.markCooldown(resourceId, status);
 }
 
 /** 全部候选耗尽后的错误归并；主备用池级文案，常规保留点名客户端模型。 */
-function throwFailoverExhausted({ body, inbound, list, state }) {
+function throwFailoverExhausted({ body, inbound, list, state, runtime }) {
   const { lastError, budgetBlock, sawSupported, attemptedUpstream } = state;
   if (!sawSupported && list.length) {
     throw new HttpError(400, missingEndpointMessage(inbound));
   }
   if (!attemptedUpstream) {
-    if (budgetBlock) throw budgetHttpError(budgetBlock);
+    if (budgetBlock) throw runtime.budgetHttpError(budgetBlock);
     const mode = list[0]?.mode || 'primary_backup';
     const model = mode === 'regular' ? normalizeClientModel(body?.model) : '';
     const message = model
@@ -222,7 +218,7 @@ function throwFailoverExhausted({ body, inbound, list, state }) {
     throw new AiUpstreamError(message, { status: 503, retryable: true });
   }
   if (budgetBlock && !(lastError instanceof AiUpstreamError)) {
-    throw budgetHttpError(budgetBlock);
+    throw runtime.budgetHttpError(budgetBlock);
   }
   if (lastError instanceof AiUpstreamError) {
     const message =
@@ -234,9 +230,12 @@ function throwFailoverExhausted({ body, inbound, list, state }) {
       upstreamStatus: lastError.upstreamStatus,
       retryable: lastError.retryable,
       detail: lastError.detail,
+      headers: lastError.extra?.headers || null,
+      errorExtra: lastError.extra?.error || null,
+      retryAfter: lastError.retryAfter || '',
     });
   }
-  if (budgetBlock) throw budgetHttpError(budgetBlock);
+  if (budgetBlock) throw runtime.budgetHttpError(budgetBlock);
   void body;
   throw new AiUpstreamError('所有 AI 模型上游均不可用', { status: 502, retryable: true });
 }
@@ -245,41 +244,49 @@ function throwFailoverExhausted({ body, inbound, list, state }) {
  * D8：聚合级预算先于候选排序检查；未配置预算时 checkBudgetScope 立即返回
  * null，不查询计数、不改变 1.29.1 的请求路径。
  */
-function checkAggregateBudget(aggregate) {
-  const block = checkBudgetScope({
+function checkAggregateBudget(aggregate, runtime) {
+  const block = runtime.checkBudgetScope({
     scopeType: 'aggregate',
     scopeId: aggregate?.id || 0,
     name: aggregate?.name || '',
     budget: aggregate?.config?.budget,
     tokenBudget: tokenBudgetAppliesToAggregate(aggregate),
   });
-  if (block) throw budgetHttpError(block);
+  if (block) throw runtime.budgetHttpError(block);
 }
 
-/** 尝试单个目标；返回 null 表示跳过，否则返回 key 尝试结果 + 命中信息。 */
-async function attemptTarget(candidate, context) {
-  const { body, stream, clientHeaders, signal, inbound, onUpstream, state, candidateIndex } =
-    context;
-  if (signal?.aborted) throw new HttpError(499, '客户端已断开');
+function prepareTargetAttempt(candidate, context, selection) {
+  const { body, stream, inbound, state, runtime } = context;
   const { resource, row } = candidate;
-  const selection = selectUpstreamEndpoint(resource.ai, inbound, row);
-  if (!selection) return null;
-  state.sawSupported = true;
   const { endpoint, wire } = selection;
-  // 客户端可见名=命中映射；实际发往上游=目标行 model。
   const model = matchedMappingOf(row, body?.model);
   const upstreamModel = row.model;
-
-  const keys = resolveResourceKeys(resource, resource.ai, state);
+  const keys = resolveResourceKeys(resource, resource.ai, state, runtime);
   if (!keys) return null;
-  const { upstreamBody, injectedThinking } = buildUpstreamBody({
+  const bodyParts = buildUpstreamBody({
     body,
     stream,
     ai: resource.ai,
     inbound,
     wire,
     upstreamModel,
+    readThinking: runtime.readThinking,
   });
+  return { keys, endpoint, wire, model, upstreamModel, ...bodyParts };
+}
+
+/** 尝试单个目标；返回 null 表示跳过，否则返回 key 尝试结果 + 命中信息。 */
+async function attemptTarget(candidate, context) {
+  const { stream, clientHeaders, signal, inbound, onUpstream, state, candidateIndex, runtime } =
+    context;
+  if (signal?.aborted) throw new HttpError(499, '客户端已断开');
+  const { resource, row } = candidate;
+  const selection = selectUpstreamEndpoint(resource.ai, inbound, row);
+  if (!selection) return null;
+  state.sawSupported = true;
+  const prepared = prepareTargetAttempt(candidate, context, selection);
+  if (!prepared) return null;
+  const { endpoint, wire, model, upstreamModel, keys, upstreamBody, injectedThinking } = prepared;
   // 候选即将发请求：先补 model/资源/目标归属，让失败/断开的 499 行也能定位上游。
   markCandidateSelected(activeAbortTracker(), {
     candidateIndex,
@@ -310,6 +317,7 @@ async function attemptTarget(candidate, context) {
     state,
     model,
     upstreamModel,
+    runtime,
   });
   return { ...outcome, endpoint, wire, model, upstreamModel };
 }
@@ -320,10 +328,17 @@ async function attemptTarget(candidate, context) {
  */
 export async function requestWithFailover(
   aggregate,
-  { body, stream, clientHeaders = {}, signal, inbound = 'anthropic', onUpstream } = {},
+  { body, stream, clientHeaders = {}, signal, inbound = 'anthropic', onUpstream, runtime } = {},
 ) {
-  checkAggregateBudget(aggregate);
-  const list = buildChatCandidates(aggregate, { clientModel: body?.model, inbound });
+  if (!runtime) throw new Error('requestWithFailover 需要注入 gateway runtime');
+  checkAggregateBudget(aggregate, runtime);
+  const list = buildChatCandidates(aggregate, {
+    clientModel: body?.model,
+    inbound,
+    now: runtime.now(),
+    lookupResource: runtime.lookupResource,
+    state: runtime.state,
+  });
   const state = {
     lastError: null,
     budgetBlock: null,
@@ -333,7 +348,11 @@ export async function requestWithFailover(
   const context = { body, stream, clientHeaders, signal, inbound, onUpstream, state };
 
   for (const [index, candidate] of list.entries()) {
-    const outcome = await attemptTarget(candidate, { ...context, candidateIndex: index + 1 });
+    const outcome = await attemptTarget(candidate, {
+      ...context,
+      candidateIndex: index + 1,
+      runtime,
+    });
     if (outcome?.response) {
       return {
         response: outcome.response,
@@ -349,10 +368,12 @@ export async function requestWithFailover(
       };
     }
     if (outcome?.stopAll) break;
-    if (outcome) markTargetFailover(candidate.resource.id, state.lastError, outcome.modelFailed);
+    if (outcome) {
+      markTargetFailover(candidate.resource.id, state.lastError, outcome.modelFailed, runtime);
+    }
   }
 
-  throwFailoverExhausted({ body, inbound, list, state });
+  throwFailoverExhausted({ body, inbound, list, state, runtime });
 }
 
 export { isInjectedThinkingRejection };

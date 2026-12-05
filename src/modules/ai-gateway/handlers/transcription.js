@@ -67,6 +67,7 @@ function transcriptionFailoverOptions({
   clientHeaders,
   signal,
   onUpstream,
+  runtime,
 }) {
   return {
     model: clientModel,
@@ -89,6 +90,7 @@ function transcriptionFailoverOptions({
     signal,
     clientHeaders,
     onUpstream,
+    runtime,
   };
 }
 
@@ -101,6 +103,7 @@ export async function handleAudioTranscriptionRequest({
   signal,
   onUpstream,
   onUsage,
+  runtime,
 }) {
   const { boundary, multipart, clientModel, canonicalContentType } = parseAsrRequest(
     rawBody,
@@ -116,6 +119,7 @@ export async function handleAudioTranscriptionRequest({
       clientHeaders,
       signal,
       onUpstream,
+      runtime,
     }),
   );
   const { text, payload } = await readJsonUpstream(response);

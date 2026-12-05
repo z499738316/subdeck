@@ -58,7 +58,7 @@ async function runJsonRoute(gw, path, handler) {
   const body = await readRequestBody(gw, sendOpenAiError);
   if (body === undefined) return true;
   recordGatewayRequestBody(gw.res, body, gw.ctx.setAccessContext);
-  await gw.runNonChat(handler, { body });
+  await gw.runNonChat(handler, { body, runtime: gw.ctx.gatewayRuntime });
   return true;
 }
 
@@ -126,6 +126,7 @@ async function runTranscriptionRoute(gw) {
     await gw.runNonChat(handleAudioTranscriptionRequest, {
       rawBody,
       contentType: parsedContentType.contentType,
+      runtime: gw.ctx.gatewayRuntime,
     });
     return true;
   } finally {
@@ -146,7 +147,7 @@ async function runVideoTokenRoute(gw, pattern, handler) {
   } catch {
     token = '';
   }
-  await gw.runNonChat(handler, { token });
+  await gw.runNonChat(handler, { token, runtime: gw.ctx.gatewayRuntime });
   return true;
 }
 
@@ -188,6 +189,7 @@ async function runOpenAiRoute(gw, handler, extra = {}) {
       body,
       clientHeaders: req.headers,
       signal: controller.signal,
+      runtime: gw.ctx.gatewayRuntime,
       onUpstream: (upstream) => {
         upstreamInfo = upstream;
         setUpstreamContext(res, upstream, ctx.setAccessContext);
@@ -290,6 +292,7 @@ async function runMessagesRoute(gw) {
       signal: controller.signal,
       onUpstream,
       onUsage,
+      runtime: gw.ctx.gatewayRuntime,
     });
   } catch (err) {
     if (controller.signal.aborted) return;

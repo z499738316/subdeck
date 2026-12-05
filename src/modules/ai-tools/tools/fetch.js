@@ -1,4 +1,3 @@
-import { getSetting } from '../../../db.js';
 import { HttpError } from '../../../errors.js';
 import { buildRedirectRequest, isFollowableRedirect } from '../../../shared/redirect-headers.js';
 import {
@@ -11,7 +10,9 @@ import {
   WEB_SEARCH_CACHE_TTL_MS,
   WEB_SEARCH_TIMEOUT_MS,
 } from '../constants.js';
+import { resolveToolData } from '../data.js';
 import { resolveToolIo } from '../io.js';
+import { TOOL_RESPONSE_HARD_LIMIT_BYTES, readResponseBuffer } from '../read-limited.js';
 import { clipText, extractTitle, htmlToText } from './text.js';
 
 export function toolError(errorCode, errorText, hint = '') {
@@ -108,16 +109,18 @@ async function readTextResponse(response, current, maxBytes) {
     };
   }
 
-  const buffer = Buffer.from(await response.arrayBuffer());
-  const truncated = buffer.length > maxBytes;
+  const { buffer, bytes, truncated } = await readResponseBuffer(response, {
+    maxBytes,
+    hardLimitBytes: TOOL_RESPONSE_HARD_LIMIT_BYTES,
+  });
   return {
     ok: true,
     url: current.href,
     status: response.status,
     contentType,
-    bytes: buffer.length,
+    bytes,
     truncated,
-    content: buffer.subarray(0, maxBytes).toString('utf8'),
+    content: buffer.toString('utf8'),
   };
 }
 
@@ -187,10 +190,12 @@ export async function toolFetchRaw(args, ctx) {
     });
   } catch (err) {
     if (err instanceof HttpError) {
-      return toolError(
-        /内网|本地|阻止/.test(err.message) ? 'target_blocked' : 'invalid_arguments',
-        err.message,
-      );
+      // 内网/本地/重定向目标被阻止沿用 target_blocked；4 MiB 超限等固定 5xx
+      // 归为 upstream_error，参数类错误才是 invalid_arguments。
+      if (/内网|本地|阻止/.test(err.message)) {
+        return toolError('target_blocked', err.message);
+      }
+      return toolError(err.status >= 500 ? 'upstream_error' : 'invalid_arguments', err.message);
     }
     return toolError('upstream_error', err?.message || '抓取失败');
   }
@@ -234,10 +239,10 @@ export function clearWebSearchCache() {
   webSearchCache.clear();
 }
 
-function webSearchSettings() {
+function webSearchSettings(data) {
   return {
-    provider: String(getSetting('web_search_provider', '') || '').trim(),
-    endpoint: String(getSetting('web_search_endpoint', '') || '').trim(),
+    provider: String(data.getSetting('web_search_provider', '') || '').trim(),
+    endpoint: String(data.getSetting('web_search_endpoint', '') || '').trim(),
   };
 }
 
@@ -324,7 +329,16 @@ async function searxngSearch(
   const safe = await io.assertSafeUrl(url.href);
   const response = await fetchSearxngResponse(safe, io);
   if (!response.ok) throw new Error(`搜索服务返回 HTTP ${response.status}`);
-  const data = await response.json();
+  const { buffer } = await readResponseBuffer(response, {
+    maxBytes: TOOL_RESPONSE_HARD_LIMIT_BYTES,
+    hardLimitBytes: TOOL_RESPONSE_HARD_LIMIT_BYTES,
+  });
+  let data;
+  try {
+    data = JSON.parse(buffer.toString('utf8'));
+  } catch {
+    throw new Error('搜索服务返回了无法解析的 JSON');
+  }
   const results = (Array.isArray(data.results) ? data.results : [])
     .slice(0, count)
     .map((item) => ({
@@ -375,7 +389,7 @@ export async function toolWebSearch(args, ctx) {
     .trim()
     .slice(0, 200);
   const freshness = ['day', 'week', 'month', 'year'].includes(args.freshness) ? args.freshness : '';
-  const settings = webSearchSettings();
+  const settings = webSearchSettings(resolveToolData(ctx));
   const configError = checkWebSearchSettings(settings);
   if (configError) return configError;
   const providerFn = webSearchProviders.get(settings.provider);
@@ -413,7 +427,9 @@ export async function toolWebSearch(args, ctx) {
     return value;
   } catch (err) {
     if (err instanceof HttpError) {
-      return toolError('target_blocked', err.message);
+      // 初始/重定向目标被阻止是 400/403，沿用 target_blocked；响应限读等 502 为 upstream_error。
+      const blocked = err.status === 400 || err.status === 403;
+      return toolError(blocked ? 'target_blocked' : 'upstream_error', err.message);
     }
     return toolError(
       'upstream_error',

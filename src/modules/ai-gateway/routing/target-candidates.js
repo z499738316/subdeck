@@ -12,9 +12,13 @@
 import { aiEndpointSemantic, aiEndpointsOf } from '../../../shared/ai/protocol/index.js';
 import { aiEndpointsForModelType } from '../../../shared/ai/models.js';
 import { resolveAggregateTargets, resolveTargetRow } from '../../../shared/ai/aggregate-targets.js';
-import { findResourceById } from '../../../db.js';
 import { HttpError } from '../../../errors.js';
 import { getCooldownUntil, nextRandom } from '../state.js';
+
+const LEGACY_STATE = {
+  getCooldownUntil: (id) => getCooldownUntil(id),
+  nextRandom: () => nextRandom(),
+};
 import {
   clientModelLabel,
   endpointWire,
@@ -74,7 +78,8 @@ export function selectUpstreamEndpoint(ai, inbound, rowOrModelType = null) {
 }
 
 /** 聚合目标池：逐项目标解析到 {resource,row}；失效目标保留 valid=false 供计数。 */
-export function targetPool(aggregate, lookupResource = findResourceById) {
+export function targetPool(aggregate, lookupResource) {
+  if (typeof lookupResource !== 'function') throw new Error('targetPool 需要注入资源查找函数');
   const resolved = resolveAggregateTargets(aggregate?.config, lookupResource);
   const entries = resolved.targets.map((target) => {
     const resource = lookupResource(target.resourceId);
@@ -92,11 +97,13 @@ export function targetPool(aggregate, lookupResource = findResourceById) {
 }
 
 /** 聚合引用的全部 AI 资源（目标顺序、去重；含停用资源）。 */
-export function enabledAiResources(aggregate) {
+export function enabledAiResources(aggregate, lookupResource) {
+  if (typeof lookupResource !== 'function')
+    throw new Error('enabledAiResources 需要注入资源查找函数');
   const out = [];
   const seen = new Set();
-  for (const target of resolveAggregateTargets(aggregate?.config, findResourceById).targets) {
-    const resource = findResourceById(target.resourceId);
+  for (const target of resolveAggregateTargets(aggregate?.config, lookupResource).targets) {
+    const resource = lookupResource(target.resourceId);
     if (!resource || resource.kind !== 'ai_model' || seen.has(resource.id)) continue;
     seen.add(resource.id);
     out.push(resource);
@@ -105,7 +112,7 @@ export function enabledAiResources(aggregate) {
 }
 
 /** 按模式排序：primary_backup 保持 targets[] 输入顺序；regular 同层按 weight 抽样。 */
-export function orderCandidatesByMode(candidates, mode) {
+export function orderCandidatesByMode(candidates, mode, state = LEGACY_STATE) {
   if (mode !== 'regular') return [...candidates];
   const layers = new Map();
   candidates.forEach((candidate) => {
@@ -116,13 +123,13 @@ export function orderCandidatesByMode(candidates, mode) {
   const priorities = [...layers.keys()].sort((a, b) => b - a);
   const ordered = [];
   for (const priority of priorities) {
-    ordered.push(...weightedLayer(layers.get(priority)));
+    ordered.push(...weightedLayer(layers.get(priority), state));
   }
   return ordered;
 }
 
 /** 同一优先级层按 weight 比例不放回抽样；weight 来自目标，缺省 10。 */
-function weightedLayer(candidates) {
+function weightedLayer(candidates, state) {
   const remaining = candidates.map((candidate) => ({
     candidate,
     weight: Number(candidate.target?.weight) || 10,
@@ -130,7 +137,7 @@ function weightedLayer(candidates) {
   const ordered = [];
   while (remaining.length) {
     const total = remaining.reduce((sum, item) => sum + item.weight, 0);
-    let target = nextRandom() * total;
+    let target = state.nextRandom() * total;
     let picked = remaining.length - 1;
     for (let index = 0; index < remaining.length; index += 1) {
       target -= remaining[index].weight;
@@ -183,14 +190,14 @@ function isAvailable(entry) {
   );
 }
 
-function notCooling(entry, now) {
-  return getCooldownUntil(entry.resource.id) <= now;
+function notCooling(entry, now, state) {
+  return state.getCooldownUntil(entry.resource.id) <= now;
 }
 
-function eligibleOrThrow(entries, model, entryLabel, now) {
+function eligibleOrThrow(entries, model, entryLabel, now, state) {
   const eligible = entries.filter(isAvailable);
   if (!eligible.length) throw unavailableError(model, entryLabel);
-  const available = eligible.filter((entry) => notCooling(entry, now));
+  const available = eligible.filter((entry) => notCooling(entry, now, state));
   if (!available.length) throw unavailableError(model, entryLabel);
   return available;
 }
@@ -202,7 +209,8 @@ export function buildChatCandidates(
     clientModel = '',
     inbound = 'anthropic',
     now = Date.now(),
-    lookupResource = findResourceById,
+    lookupResource = null,
+    state = LEGACY_STATE,
   } = {},
 ) {
   const pool = targetPool(aggregate, lookupResource);
@@ -215,12 +223,12 @@ export function buildChatCandidates(
     named = named.filter((entry) => entry.row.mappings.includes(model));
     if (!named.length) throw modelNotFoundError(model, inbound);
   }
-  const available = eligibleOrThrow(named, regular ? model : '', '对话', now);
+  const available = eligibleOrThrow(named, regular ? model : '', '对话', now, state);
   const endpointOk = available.filter((entry) =>
     Boolean(selectUpstreamEndpoint(entry.resource.ai, inbound, entry.row)),
   );
   if (!endpointOk.length) throw new HttpError(400, missingEndpointMessage(inbound));
-  return orderCandidatesByMode(endpointOk, pool.mode);
+  return orderCandidatesByMode(endpointOk, pool.mode, state);
 }
 
 /** 非对话入口候选：types 由 handler 声明，端点类型由入口声明。 */
@@ -232,7 +240,8 @@ export function buildNonChatCandidates(
     endpointTypes = [],
     entryLabel = '该入口',
     now = Date.now(),
-    lookupResource = findResourceById,
+    lookupResource = null,
+    state = LEGACY_STATE,
   } = {},
 ) {
   const pool = targetPool(aggregate, lookupResource);
@@ -249,14 +258,14 @@ export function buildNonChatCandidates(
   const acceptedEndpoints = (
     Array.isArray(endpointTypes) && endpointTypes.length ? endpointTypes : []
   ).filter(Boolean);
-  const available = eligibleOrThrow(named, regular ? clientModel : '', entryLabel, now);
+  const available = eligibleOrThrow(named, regular ? clientModel : '', entryLabel, now, state);
   const endpointOk = available.filter((entry) =>
     Boolean(findEndpointByTypes(entry.resource.ai, acceptedEndpoints, entry.row)),
   );
   if (!endpointOk.length) {
     throw endpointMissingError(regular ? clientModel : '', entryLabel, acceptedEndpoints);
   }
-  return orderCandidatesByMode(endpointOk, pool.mode);
+  return orderCandidatesByMode(endpointOk, pool.mode, state);
 }
 
 /** 兼容导出：旧调用方拿资源列表，新代码应使用 candidate 的 {resource,row}。 */
@@ -271,14 +280,20 @@ export function resolveNonChatCandidates(aggregate, options = {}) {
       types: options.modelTypes,
       endpointTypes,
       entryLabel: options.entryLabel,
+      lookupResource: options.lookupResource,
+      state: options.state,
     }),
   );
 }
 
 /** 兼容导出：旧调用方拿资源列表；传入的 resources 作为资源查找覆盖。 */
-export function orderCandidates(aggregate, resources, now = Date.now()) {
+export function orderCandidates(aggregate, resources, now = Date.now(), state = LEGACY_STATE) {
   return dedupeResources(
-    buildChatCandidates(aggregate, { now, lookupResource: lookupFromResources(resources) }),
+    buildChatCandidates(aggregate, {
+      now,
+      lookupResource: lookupFromResources(resources),
+      state,
+    }),
   );
 }
 
@@ -288,7 +303,7 @@ function lookupFromResources(resources) {
       .filter((resource) => resource && Number.isInteger(Number(resource.id)))
       .map((resource) => [Number(resource.id), resource]),
   );
-  return (id) => map.get(Number(id)) || findResourceById(id);
+  return (id) => map.get(Number(id)) || null;
 }
 
 /** 兼容导出：按客户端名称取候选（主备忽略名称，常规精确匹配）；空 model 仍按 400。 */
@@ -297,7 +312,7 @@ export function normalCandidates(
   resources,
   clientModel,
   now = Date.now(),
-  { inbound = 'anthropic' } = {},
+  { inbound = 'anthropic', state = LEGACY_STATE } = {},
 ) {
   const model = normalizeClientModel(clientModel);
   if (!model) {
@@ -311,6 +326,7 @@ export function normalCandidates(
       inbound,
       now,
       lookupResource: lookupFromResources(resources),
+      state,
     }),
   );
 }
@@ -327,6 +343,8 @@ function dedupeResources(candidates) {
 }
 
 /** 兼容导出：模式是否为 regular（经共享旧配置派生，不直接读 strategy）。 */
-export function isNormalStrategy(aggregate) {
-  return resolveAggregateTargets(aggregate?.config, findResourceById).mode === 'regular';
+export function isNormalStrategy(aggregate, lookupResource) {
+  if (typeof lookupResource !== 'function')
+    throw new Error('isNormalStrategy 需要注入资源查找函数');
+  return resolveAggregateTargets(aggregate?.config, lookupResource).mode === 'regular';
 }

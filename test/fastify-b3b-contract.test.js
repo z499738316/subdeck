@@ -1,5 +1,5 @@
 /*
- * B3b-AC-10 通用契约：119 操作/58 B3b 路由、认证/CSRF/404/405/422/429、分页边界、
+ * B3b-AC-10 通用契约：120 操作/58 B3b 路由、认证/CSRF/404/405/422/429、分页边界、
  * no-store/requestId、限流集合、OpenAPI 产物一致。
  */
 import assert from 'node:assert/strict';
@@ -57,15 +57,15 @@ const B4_RATE_ROUTES = [
   'POST /api/v1/status-pages/current/actions/reset-slug',
 ];
 
-test('路由清单：119 操作、B3b 恰 58、全部受保护、无 csrf:false/accessLog（HEAD 仅 B4 下载）', async (t) => {
+test('路由清单：120 操作、B3b 恰 58、全部受保护、无 csrf:false/accessLog（HEAD 仅 B4 下载）', async (t) => {
   const ctx = await createB3bApp();
   t.after(() => closeB3b(ctx));
   const apiRoutes = ctx.app.routeManifest.filter((route) => /\/api\/v1\//.test(route.url));
   const root = apiRoutes.filter((route) => route.url.startsWith('/api/v1/'));
   const deck = apiRoutes.filter((route) => route.url.startsWith('/deck/api/v1/'));
-  assert.equal(root.length, 119);
-  assert.equal(deck.length, 119);
-  assert.equal(API_ROUTES.length, 119);
+  assert.equal(root.length, 120);
+  assert.equal(deck.length, 120);
+  assert.equal(API_ROUTES.length, 120);
   const b3bOps = API_ROUTES.filter((route) => isB3b(route.path));
   assert.equal(b3bOps.length, 58);
   const headRoutes = apiRoutes.filter((route) => route.methods.includes('HEAD'));
@@ -82,9 +82,13 @@ test('路由清单：119 操作、B3b 恰 58、全部受保护、无 csrf:false/
     apiRoutes.some((route) => route.config?.csrf === false),
     false,
   );
-  assert.equal(
-    apiRoutes.some((route) => route.config?.accessLog === true),
-    false,
+  // B5a：AI 助手路由启用访问日志（499 口径）；其余管理路由仍不启用。
+  assert.deepEqual(
+    apiRoutes
+      .filter((route) => route.config?.accessLog === true)
+      .map((route) => route.url)
+      .sort(),
+    ['/api/v1/ai/chat', '/deck/api/v1/ai/chat'],
   );
   for (const route of root) {
     const meta = API_ROUTES.find(
@@ -206,6 +210,8 @@ test('限流集合恰为 01 登记路由；429 带整数 Retry-After 且只在�
     'GET /api/v1/ai/usage',
     'POST /api/v1/ai/models/actions/test',
     'POST /api/v1/ai/models/actions/fetch',
+    // B5a 新增受限路由
+    'POST /api/v1/ai/chat',
     ...B4_RATE_ROUTES,
   ]);
   let now = 1_000_000;
@@ -233,15 +239,15 @@ test('限流集合恰为 01 登记路由；429 带整数 Retry-After 且只在�
   assert.equal(recovered.statusCode, 200, recovered.payload);
 });
 
-test('OpenAPI committed 产物：95 路径/119 操作、无 /deck、类型含新 schema', () => {
+test('OpenAPI committed 产物：96 路径/120 操作、无 /deck、类型含新 schema', () => {
   const doc = JSON.parse(fs.readFileSync(path.join(ROOT, 'contracts/openapi.json'), 'utf8'));
   assert.match(doc.openapi, /^3\.1/);
   const operations = Object.values(doc.paths).reduce(
     (sum, item) => sum + Object.keys(item).length,
     0,
   );
-  assert.equal(Object.keys(doc.paths).length, 95);
-  assert.equal(operations, 119);
+  assert.equal(Object.keys(doc.paths).length, 96);
+  assert.equal(operations, 120);
   assert.equal(
     Object.keys(doc.paths).some((item) => item.startsWith('/deck')),
     false,

@@ -1,4 +1,4 @@
-import { HttpError } from '../../errors.js';
+import { HttpError } from '../../infra/errors.js';
 import {
   AI_TOOL_SPECS,
   createAiToolContext,
@@ -6,20 +6,27 @@ import {
   executeAiTool,
   summarizeToolResult,
   toolLabel,
-} from '../ai-tools/service.js';
+} from '../ai-tools/core.js';
 import { BUDGET_STOP_TEXT, getAiTaskBudget, normalizeAiTask, toolResultLimit } from './budgets.js';
 import { runLegacyAiChat } from './legacy.js';
 import { buildSystemPrompt } from './prompt.js';
 import { extractJson, finalizeAgentResult, makeBudgetInfo } from './result.js';
-import {
-  AGENT_REQUEST_TIMEOUT_MS,
-  addUsage,
-  callChatCompletions,
-  isToolsUnsupported,
-} from './upstream.js';
+import { AGENT_REQUEST_TIMEOUT_MS, addUsage, isToolsUnsupported } from './chat-client.js';
 
 const MAX_HISTORY = 24;
 const MAX_MESSAGE_CHARS = 12000;
+
+function throwIfAborted(signal) {
+  if (!signal?.aborted) return;
+  throw clientAbortError();
+}
+
+function clientAbortError(cause = null) {
+  if (cause?.code === 'CLIENT_ABORTED') return cause;
+  const error = new Error('客户端已断开');
+  error.code = 'CLIENT_ABORTED';
+  return error;
+}
 
 function sanitizeMessages(messages) {
   if (!Array.isArray(messages)) return [];
@@ -31,11 +38,12 @@ function sanitizeMessages(messages) {
     .map((m) => ({ role: m.role, content: m.content.slice(0, MAX_MESSAGE_CHARS) }));
 }
 
-async function requestFinalAnswer(conversation, deadline) {
-  const remaining = deadline - Date.now();
+async function requestFinalAnswer(conversation, deadline, { client, signal, clock }) {
+  const remaining = deadline - clock();
   if (remaining < 5000) return '';
   try {
-    const response = await callChatCompletions({
+    throwIfAborted(signal);
+    const response = await client.callChatCompletions({
       messages: [
         ...conversation,
         {
@@ -44,32 +52,37 @@ async function requestFinalAnswer(conversation, deadline) {
         },
       ],
       timeoutMs: Math.min(60000, remaining),
+      signal,
     });
     return response.content || '';
-  } catch {
+  } catch (err) {
+    if (err?.code === 'CLIENT_ABORTED' || signal?.aborted) throw clientAbortError(err);
     return '';
   }
 }
 
-async function requestAgentResponse({ conversation, deadline, round, usedTools }) {
-  const remaining = deadline - Date.now();
+async function requestAgentResponse({ conversation, deadline, round, usedTools, context }) {
+  const { client, signal, clock } = context;
+  const remaining = deadline - clock();
   if (remaining < 5000) return { stopReason: 'time' };
+  throwIfAborted(signal);
 
   try {
-    const response = await callChatCompletions({
+    const response = await client.callChatCompletions({
       messages: conversation,
       tools: AI_TOOL_SPECS,
       toolChoice: 'auto',
       timeoutMs: Math.min(AGENT_REQUEST_TIMEOUT_MS, remaining),
+      signal,
     });
     return { response };
   } catch (err) {
+    if (err?.code === 'CLIENT_ABORTED' || signal?.aborted) throw clientAbortError(err);
     if (!usedTools && round === 0 && isToolsUnsupported(err)) {
       return { legacyFallback: true };
     }
     if (usedTools) {
-      // 工具已经执行过，尽量保留提案；模型总结失败不应让整轮结果丢失。
-      const fallback = await requestFinalAnswer(conversation, deadline);
+      const fallback = await requestFinalAnswer(conversation, deadline, context);
       return {
         stopReason: 'error',
         finalText:
@@ -89,8 +102,10 @@ function toOpenAiToolCall(call) {
   };
 }
 
-async function executeToolCalls({ calls, conversation, ctx, budget, steps, run }) {
+async function executeToolCalls({ calls, conversation, ctx, budget, steps, run, context }) {
+  const { signal, clock } = context;
   for (const call of calls) {
+    throwIfAborted(signal);
     if (ctx.toolCalls >= budget.maxToolCalls) {
       conversation.push({
         role: 'tool',
@@ -105,13 +120,14 @@ async function executeToolCalls({ calls, conversation, ctx, budget, steps, run }
       continue;
     }
 
-    const started = Date.now();
+    const started = clock();
     let result;
     try {
       result = await executeAiTool(call.name, call.arguments, ctx);
     } catch (err) {
       result = { ok: false, error_code: 'tool_failed', error: err.message };
     }
+    throwIfAborted(signal);
     let resultText = JSON.stringify(result);
     const limit = toolResultLimit(budget, call.name);
     const truncated = resultText.length > limit;
@@ -127,7 +143,7 @@ async function executeToolCalls({ calls, conversation, ctx, budget, steps, run }
       detail: describeToolCall(call.name, args),
       ok: result?.ok !== false,
       summary: summarizeToolResult(call.name, result),
-      durationMs: Date.now() - started,
+      durationMs: clock() - started,
       truncated,
       errorCode: result?.error_code || '',
     });
@@ -171,18 +187,65 @@ function applyAgentResponse({ response, conversation, run }) {
   return { calls };
 }
 
-async function runAgentLoop({
+function runLegacyFallback({
   cleanMessages,
   resource,
   content,
   desiredKind,
+  steps,
   taskKey,
   budget,
-  ctx,
-  conversation,
-  deadline,
-  steps,
+  context,
 }) {
+  return runLegacyAiChat({
+    cleanMessages,
+    resource,
+    content,
+    desiredKind,
+    steps,
+    task: taskKey,
+    budget,
+    client: context.client,
+    data: context.data,
+    clock: context.clock,
+    signal: context.signal,
+  });
+}
+
+async function runAgentRound(args, round, run) {
+  const { budget, conversation, deadline, ctx, steps, context } = args;
+  throwIfAborted(context.signal);
+  run.roundsUsed = round + 1;
+  const outcome = await requestAgentResponse({
+    conversation,
+    deadline,
+    round,
+    usedTools: run.usedTools,
+    context,
+  });
+  if (outcome.legacyFallback) {
+    return { legacyResult: await runLegacyFallback({ ...args, context }) };
+  }
+  if (outcome.stopReason) {
+    run.stopReason = outcome.stopReason;
+    run.finalText = outcome.finalText || '';
+    return { done: true };
+  }
+  const applied = applyAgentResponse({ response: outcome.response, conversation, run });
+  if (applied.done) return { done: true };
+  await executeToolCalls({
+    calls: applied.calls,
+    conversation,
+    ctx,
+    budget,
+    steps,
+    run,
+    context,
+  });
+  return {};
+}
+
+async function runAgentLoop(args) {
   const run = {
     usage: null,
     model: '',
@@ -191,66 +254,69 @@ async function runAgentLoop({
     roundsUsed: 0,
     stopReason: '',
   };
-
-  for (let round = 0; round < budget.maxRounds; round += 1) {
-    run.roundsUsed = round + 1;
-    const outcome = await requestAgentResponse({
-      conversation,
-      deadline,
-      round,
-      usedTools: run.usedTools,
-    });
-    if (outcome.legacyFallback) {
-      const legacyResult = await runLegacyAiChat({
-        cleanMessages,
-        resource,
-        content,
-        desiredKind,
-        steps,
-        task: taskKey,
-        budget,
-      });
-      return { legacyResult };
-    }
-    if (outcome.stopReason) {
-      run.stopReason = outcome.stopReason;
-      run.finalText = outcome.finalText || '';
-      break;
-    }
-
-    const applied = applyAgentResponse({
-      response: outcome.response,
-      conversation,
-      run,
-    });
-    if (applied.done) break;
-    await executeToolCalls({ calls: applied.calls, conversation, ctx, budget, steps, run });
+  for (let round = 0; round < args.budget.maxRounds; round += 1) {
+    const step = await runAgentRound(args, round, run);
+    if (step.legacyResult) return { legacyResult: step.legacyResult };
+    if (step.done) break;
   }
-
-  return finishAgentRun(run, conversation, deadline);
+  return finishAgentRun(args, run);
 }
 
-async function finishAgentRun(run, conversation, deadline) {
+async function finishAgentRun(args, run) {
+  const { conversation, deadline, context } = args;
   if (!run.stopReason) run.stopReason = 'rounds';
   if (run.stopReason === 'completed') run.roundsUsed = run.roundsUsed || 1;
-  if (!run.finalText) run.finalText = await requestFinalAnswer(conversation, deadline);
+  if (!run.finalText) run.finalText = await requestFinalAnswer(conversation, deadline, context);
   return run;
 }
 
-export async function runAiChat({ messages, resource, content, desiredKind, task }) {
-  const cleanMessages = sanitizeMessages(messages);
-  if (!cleanMessages.length) {
-    throw new HttpError(400, '消息不能为空');
+/**
+ * @param {object} options
+ * @param {object} options.client { callChatCompletions }
+ * @param {object} [options.data] ai-tools 数据 seam
+ * @param {object} [options.io] ai-tools fetch/signal 注入端口（默认生产全局 fetch）
+ * @param {AbortSignal} [options.signal] 客户端断开信号
+ * @param {Function} [options.clock] 时钟注入
+ * @param {Function} [options.getSetting] 预算读取设置
+ */
+function validateChatClient(client) {
+  if (!client || typeof client.callChatCompletions !== 'function') {
+    throw new Error('runAiChat 需要注入 chat client');
   }
+}
+
+function sanitizeChatMessages(messages, signal) {
+  const cleanMessages = sanitizeMessages(messages);
+  if (!cleanMessages.length) throw new HttpError(400, '消息不能为空');
+  throwIfAborted(signal);
+  return cleanMessages;
+}
+
+export async function runAiChat({
+  messages,
+  resource,
+  content,
+  desiredKind,
+  task,
+  client,
+  data = null,
+  io = {},
+  signal = null,
+  clock = Date.now,
+  getSetting = null,
+}) {
+  validateChatClient(client);
+  const cleanMessages = sanitizeChatMessages(messages, signal);
 
   const taskKey = normalizeAiTask(task);
-  const budget = getAiTaskBudget(taskKey);
-  const startedAt = Date.now();
-  const ctx = createAiToolContext({ resource, content });
+  const budget = getAiTaskBudget(taskKey, { getSetting });
+  const startedAt = clock();
+  const ctx = createAiToolContext({ resource, content, data, io });
   const system = buildSystemPrompt({ resource, content, desiredKind, agent: true, task: taskKey });
   const conversation = [{ role: 'system', content: system }, ...cleanMessages];
   const deadline = startedAt + budget.budgetMs;
   const steps = [];
+  const context = { client, data, signal, clock };
 
   const run = await runAgentLoop({
     cleanMessages,
@@ -263,6 +329,7 @@ export async function runAiChat({ messages, resource, content, desiredKind, task
     conversation,
     deadline,
     steps,
+    context,
   });
   if (run.legacyResult) return run.legacyResult;
 
@@ -271,7 +338,7 @@ export async function runAiChat({ messages, resource, content, desiredKind, task
   const budgetInfo = makeBudgetInfo(budget, {
     rounds: run.roundsUsed,
     toolCalls: ctx.toolCalls,
-    elapsedMs: Date.now() - startedAt,
+    elapsedMs: clock() - startedAt,
     stopReason: run.stopReason,
   });
   return finalizeAgentResult({
@@ -282,5 +349,6 @@ export async function runAiChat({ messages, resource, content, desiredKind, task
     model: run.model,
     steps,
     budget: budgetInfo,
+    data,
   });
 }

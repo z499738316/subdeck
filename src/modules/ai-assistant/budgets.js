@@ -1,5 +1,4 @@
-import { getSetting } from '../../db.js';
-import { HttpError } from '../../errors.js';
+import { HttpError } from '../../infra/errors.js';
 
 /**
  * 任务型循环预算（1.31.0）。轮次/工具调用次数按任务固定；时间预算默认受
@@ -35,10 +34,10 @@ export const AI_TASK_BUDGETS = Object.freeze({
   }),
 });
 
-export function isProxyTimeoutConfirmed() {
-  const raw =
-    process.env.SUB_DECK_AI_PROXY_TIMEOUT_CONFIRMED ??
-    getSetting(AI_PROXY_TIMEOUT_CONFIRMED_KEY, '0');
+export function isProxyTimeoutConfirmed(getSetting = null) {
+  const stored =
+    typeof getSetting === 'function' ? getSetting(AI_PROXY_TIMEOUT_CONFIRMED_KEY, '0') : '0';
+  const raw = process.env.SUB_DECK_AI_PROXY_TIMEOUT_CONFIRMED ?? stored;
   return (
     String(raw || '')
       .trim()
@@ -61,10 +60,10 @@ export function normalizeAiTask(task) {
   return value;
 }
 
-export function getAiTaskBudget(task) {
+export function getAiTaskBudget(task, { getSetting = null } = {}) {
   const key = normalizeAiTask(task);
   const def = AI_TASK_BUDGETS[key];
-  const confirmed = isProxyTimeoutConfirmed();
+  const confirmed = isProxyTimeoutConfirmed(getSetting);
   // 仅 300s 任务需要部署确认代理超时；240s 诊断预算按 AC-34 保留。
   const budgetMs = def.budgetMs > 240_000 && !confirmed ? AI_SYNC_BUDGET_CAP_MS : def.budgetMs;
   return {

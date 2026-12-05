@@ -14,7 +14,7 @@ import {
 import { NONCHAT_ENTRIES } from '../routing/candidates.js';
 import { assertTtsResavePreflight, requestNonChatWithFailover } from '../routing/nonchat.js';
 
-function speechFailoverOptions({ aggregate, body, clientHeaders, signal, onUpstream }) {
+function speechFailoverOptions({ aggregate, body, clientHeaders, signal, onUpstream, runtime }) {
   return {
     model: body?.model,
     modelTypes: NONCHAT_ENTRIES.tts.modelTypes,
@@ -27,7 +27,8 @@ function speechFailoverOptions({ aggregate, body, clientHeaders, signal, onUpstr
     signal,
     clientHeaders,
     onUpstream,
-    preflightCandidates: () => assertTtsResavePreflight(aggregate, body?.model),
+    runtime,
+    preflightCandidates: () => assertTtsResavePreflight(aggregate, body?.model, runtime),
     validateResource: (candidate, row) => {
       // 迁移未完成/配置不完整：502 + tts_resource_needs_resave，0 次上游、0 计费。
       // 多类型资源按命中条目的有效 typeConfig 判断（行级优先，否则继承资源级）。
@@ -89,12 +90,13 @@ export async function handleAudioSpeechRequest({
   signal,
   onUpstream,
   onUsage,
+  runtime,
 }) {
   let outcome;
   try {
     outcome = await requestNonChatWithFailover(
       aggregate,
-      speechFailoverOptions({ aggregate, body, clientHeaders, signal, onUpstream }),
+      speechFailoverOptions({ aggregate, body, clientHeaders, signal, onUpstream, runtime }),
     );
   } catch (err) {
     rethrowSpeechFailure(err, signal);

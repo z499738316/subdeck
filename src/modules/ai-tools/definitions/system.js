@@ -3,7 +3,7 @@
  *
  * 从旧 src/ai-tools.js 原样搬运，文案、参数 schema 与内容保持逐字节等价。
  */
-import { ACCESS_KINDS } from '../../../logs.js';
+import { ACCESS_KINDS } from '../constants.js';
 
 export const SYSTEM_DEFINITIONS = [
   {

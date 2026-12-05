@@ -38,6 +38,7 @@ export async function handleResponsesRequest({
   onUpstream,
   onUsage,
   compact = false,
+  runtime,
 }) {
   if (!validateResponsesRequest(res, aggregate, body)) return;
   const inbound = compact ? 'responses-compact' : 'responses';
@@ -55,6 +56,7 @@ export async function handleResponsesRequest({
       signal,
       inbound,
       onUpstream,
+      runtime,
     },
   );
   captureUpstreamRequestId(response, metrics);

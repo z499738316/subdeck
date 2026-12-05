@@ -26,7 +26,7 @@ async function streamMessagesResponse(context) {
 
 /** 上游已就绪：按协议转换/直通并把客户端可见模型名回填为命中条目的逻辑名。 */
 async function forwardMessagesUpstream(context) {
-  const { res, aggregate, body, clientHeaders, signal, onUpstream, onUsage } = context;
+  const { res, aggregate, body, clientHeaders, signal, onUpstream, onUsage, runtime } = context;
   const stream = body.stream === true;
   const metrics = createUsageMetrics({ isStream: stream, requestType: 'messages' });
   const {
@@ -43,6 +43,7 @@ async function forwardMessagesUpstream(context) {
     clientHeaders,
     signal,
     onUpstream,
+    runtime,
   });
   captureUpstreamRequestId(response, metrics);
   const redactValues = upstreamRedactValues(
@@ -89,6 +90,7 @@ export async function handleMessagesRequest({
   signal,
   onUpstream,
   onUsage,
+  runtime,
 }) {
   const validationError = validateAnthropicMessagesBody(body);
   if (validationError) {
@@ -103,5 +105,6 @@ export async function handleMessagesRequest({
     signal,
     onUpstream,
     onUsage,
+    runtime,
   });
 }

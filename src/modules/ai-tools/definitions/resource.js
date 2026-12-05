@@ -3,7 +3,7 @@
  *
  * 从旧 src/ai-tools.js 原样搬运，文案、参数 schema 与内容保持逐字节等价。
  */
-import { KINDS } from '../../../resources.js';
+import { KINDS } from '../../b3b/resources/constants.js';
 
 export const RESOURCE_DEFINITIONS = [
   {

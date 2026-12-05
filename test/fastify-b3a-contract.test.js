@@ -1,6 +1,6 @@
 /*
  * B3a-AC-07 + B3b-AC-10：契约产物与路由集合。OpenAPI 两次生成一致、committed 生成物一致、
- * 119 条操作（B3a 19 + B3b 58 + B3c 17 + B4 25）、公开集合 8、无 csrf:false、旧路径 404、405+Allow、响应 schema 严格。
+ * 120 条操作（B3a 19 + B3b 58 + B3c 17 + B4 25）、公开集合 8、无 csrf:false、旧路径 404、405+Allow、响应 schema 严格。
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -157,7 +157,7 @@ test('生成器两次逐字节一致且与 committed 生成物一致', () => {
       (sum, item) => sum + Object.keys(item).length,
       0,
     );
-    assert.equal(operations, 119);
+    assert.equal(operations, 120);
     assert.equal(doc.servers, undefined);
     assert.equal(
       Object.keys(doc.paths).some((item) => item.startsWith('/deck')),
@@ -168,15 +168,15 @@ test('生成器两次逐字节一致且与 committed 生成物一致', () => {
   }
 });
 
-test('路由集合：119×2、公开 8、无 csrf:false、响应 schema 严格', async (t) => {
+test('路由集合：120×2、公开 8、无 csrf:false、响应 schema 严格', async (t) => {
   const context = await createB3aApp();
   t.after(() => closeB3a(context));
   const { app } = context;
   const apiRoutes = app.routeManifest.filter((route) => /\/api\/v1\//.test(route.url));
   const root = apiRoutes.filter((route) => route.url.startsWith('/api/v1/'));
   const deck = apiRoutes.filter((route) => route.url.startsWith('/deck/api/v1/'));
-  assert.equal(root.length, 119);
-  assert.equal(deck.length, 119);
+  assert.equal(root.length, 120);
+  assert.equal(deck.length, 120);
 
   const publicRoutes = apiRoutes.filter((route) => route.config?.auth === false);
   assert.equal(publicRoutes.length, 8);

@@ -8,4 +8,7 @@ import { createChatClient, addUsage, isToolsUnsupported } from './chat-client.js
 export { AGENT_REQUEST_TIMEOUT_MS } from './chat-client.js';
 export { addUsage, isToolsUnsupported };
 
-export const callChatCompletions = createChatClient({ readAiConfig });
+export const callChatCompletions = createChatClient({
+  readAiConfig,
+  fetchImpl: (url, options) => globalThis.fetch(url, options),
+});

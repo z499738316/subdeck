@@ -35,6 +35,8 @@ import { createB3aServices } from './b3a-services.js';
 import { createB3bServices } from './b3b-services.js';
 import { createB3cServices } from './b3c-services.js';
 import { createB4Services } from './b4-services.js';
+import { createB5aServicesFromApp } from './b5a-services.js';
+import { registerB5aCcRoutes } from '../modules/b5a/gateway/plugin.js';
 
 export { MAX_PARAM_LENGTH };
 
@@ -164,6 +166,7 @@ function registerServiceLifecycle(app, services) {
   if (!services?.dispose && !services?.b3b?.dispose && !services?.b4?.dispose) return;
   app.addHook('onClose', async () => {
     services?.b4?.dispose?.();
+    services?.b5a?.dispose?.();
     services?.b3c?.dispose?.();
     services?.b3b?.dispose?.();
     services?.dispose?.();
@@ -268,13 +271,28 @@ function createRuntimeServices(options) {
     b4Crypto: options.b4Crypto ?? null,
     b4DnsLookup: options.b4DnsLookup,
     b4Env: options.b4Env ?? null,
+    b5aClock: options.b5aClock ?? null,
+    b5aGetSetting: options.b5aGetSetting ?? null,
+    b5aSecretKey: options.b5aSecretKey,
   };
   if (!runtime.db) return null;
+  const b3a = buildB3aRuntime(runtime.db, runtime);
+  const b3b = buildB3bRuntime(runtime.db, runtime);
   return {
-    ...buildB3aRuntime(runtime.db, runtime),
+    ...b3a,
     b3c: buildB3cRuntime(runtime.db, runtime),
-    b3b: buildB3bRuntime(runtime.db, runtime),
+    b3b,
     b4: buildB4Runtime(runtime.db, runtime),
+    b5a: createB5aServicesFromApp({
+      db: runtime.db,
+      options: runtime,
+      crypto: runtime.crypto || b3b.crypto,
+      settingsService: b3a.settingsService,
+      subscriptions: b3b.subscriptions,
+      loadHolidayCalendar: b3a.holidaysService
+        ? () => b3a.holidaysService.loadHolidayCalendar()
+        : null,
+    }),
   };
 }
 
@@ -303,6 +321,9 @@ const SERVICE_OPTION_KEYS = [
   'b4Crypto',
   'b4DnsLookup',
   'b4Env',
+  'b5aClock',
+  'b5aGetSetting',
+  'b5aSecretKey',
 ];
 
 function splitAppOptions(options) {
@@ -339,6 +360,8 @@ export async function buildApp(options = {}) {
   const app = createFastifyInstance(fastifyOptions, internalErrorSink);
   registerRouteManifest(app);
   const services = createRuntimeServices(serviceOptions);
+  // 测试/排障注入点：显式读取每实例服务（冷却/ASR/日志等），不改变响应契约。
+  app.decorate('services', services);
   const authService = services?.authService || injectedAuthService;
   registerServiceLifecycle(app, services);
   await registerCrossCutting(app, {
@@ -351,6 +374,9 @@ export async function buildApp(options = {}) {
     rateLimitNow,
     contentTypeParsers,
   });
+  if (services?.b5a) {
+    registerB5aCcRoutes(app, { dispatcher: services.b5a.dispatcher });
+  }
   await registerMountedSurfaces(app, {
     staticRoot,
     getAuthService: createAuthServiceProvider(authService),

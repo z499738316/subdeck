@@ -1,20 +1,14 @@
-import {
-  aggregatePublicPath,
-  aggregateSubscriptionNames,
-  findAggregateById,
-  findAggregateBySlug,
-  listAggregates,
-} from '../../../aggregates.js';
+import { normalizeRuleType, RULE_TYPE_PROXY } from '../../../legado-rules.js';
 import { resolveAggregateTargets, resolveTargetRow } from '../../../shared/ai/aggregate-targets.js';
-import { testAiUpstream } from '../../ai-gateway/service.js';
-import { findResourceById } from '../../../db.js';
-import { normalizeRuleType } from '../../../legado-rules.js';
-import { RULE_TYPE_INFO, RULE_TYPE_PROXY } from '../../../resources.js';
+import { RULE_TYPE_LABELS } from '../labels.js';
 import { MAX_LISTED_AGGREGATES, MAX_RESOURCE_REFS } from '../constants.js';
+import { aggregatePublicPath, aggregateSubscriptionNames } from '../aggregate-format.js';
+import { resolveToolData } from '../data.js';
+import { resolveToolIo } from '../io.js';
 import { resolveTargetResource, safeHost } from './shared.js';
 import { clipText } from './text.js';
 
-function aggregateSummary(aggregate) {
+function aggregateSummary(aggregate, data) {
   const config = aggregate.config || {};
   const item = {
     id: aggregate.id,
@@ -32,7 +26,7 @@ function aggregateSummary(aggregate) {
   } else if (aggregate.kind === 'rules') {
     const ruleType = normalizeRuleType(config.ruleType);
     item.ruleType = ruleType;
-    item.ruleTypeLabel = RULE_TYPE_INFO[ruleType]?.label || ruleType;
+    item.ruleTypeLabel = RULE_TYPE_LABELS[ruleType] || ruleType;
     item.ruleCount = aggregate.ruleIds.length;
     if (ruleType === RULE_TYPE_PROXY) {
       item.behavior = config.behavior || 'classical';
@@ -49,7 +43,7 @@ function aggregateSummary(aggregate) {
   } else if (aggregate.kind === 'book_source') {
     item.resourceCount = Array.isArray(config.resourceIds) ? config.resourceIds.length : 0;
   } else if (aggregate.kind === 'ai') {
-    const resolved = resolveAggregateTargets(config, findResourceById);
+    const resolved = resolveAggregateTargets(config, data.findResourceById);
     item.modelCount = resolved.targets.length;
     item.mode = resolved.mode;
     // 兼容旧工具字段：first ≈ 主备，weighted ≈ 常规；两种模式都内含故障转移。
@@ -59,9 +53,12 @@ function aggregateSummary(aggregate) {
   return item;
 }
 
-export function toolListAggregates() {
-  const aggregates = listAggregates();
-  const items = aggregates.slice(0, MAX_LISTED_AGGREGATES).map(aggregateSummary);
+export function toolListAggregates(args, ctx) {
+  const data = resolveToolData(ctx);
+  const aggregates = data.listAggregates();
+  const items = aggregates
+    .slice(0, MAX_LISTED_AGGREGATES)
+    .map((aggregate) => aggregateSummary(aggregate, data));
   return {
     ok: true,
     total: aggregates.length,
@@ -71,11 +68,11 @@ export function toolListAggregates() {
   };
 }
 
-function resolvedResourceRefs(ids, expectedKind) {
+function resolvedResourceRefs(ids, expectedKind, data) {
   const list = Array.isArray(ids) ? ids : [];
   return list.slice(0, MAX_RESOURCE_REFS).map((raw) => {
     const id = Number(raw);
-    const resource = findResourceById(id);
+    const resource = data.findResourceById(id);
     if (!resource) return { id, missing: true };
     return {
       id: resource.id,
@@ -98,9 +95,9 @@ function appendSubstore(result, aggregate) {
   };
 }
 
-function appendRules(result, aggregate, config, warnings) {
+function appendRules(result, aggregate, config, warnings, data) {
   const ruleType = normalizeRuleType(config.ruleType);
-  const typeLabel = RULE_TYPE_INFO[ruleType]?.label || ruleType;
+  const typeLabel = RULE_TYPE_LABELS[ruleType] || ruleType;
   const behavior = config.behavior || 'classical';
   const ruleIds = Array.isArray(aggregate.ruleIds) ? aggregate.ruleIds : [];
   result.config =
@@ -111,12 +108,12 @@ function appendRules(result, aggregate, config, warnings) {
   if (result.rulesTruncated) {
     warnings.push(`规则成员超过 ${MAX_RESOURCE_REFS} 个，只展示前 ${MAX_RESOURCE_REFS} 个`);
   }
-  result.rules = resolvedResourceRefs(ruleIds, 'rules').map((ref) => {
+  result.rules = resolvedResourceRefs(ruleIds, 'rules', data).map((ref) => {
     if (ref.missing) {
       warnings.push(`规则资源 #${ref.id} 不存在`);
       return ref;
     }
-    const resource = findResourceById(ref.id);
+    const resource = data.findResourceById(ref.id);
     if (ref.wrongKind) {
       warnings.push(`「${ref.name}」不是规则资源`);
     } else if (resource && resource.ruleType !== ruleType) {
@@ -151,7 +148,7 @@ function appendTvboxOptions(result, aggregate, config) {
   };
 }
 
-function appendTvbox(result, aggregate, config, warnings) {
+function appendTvbox(result, aggregate, config, warnings, data) {
   const sources = Array.isArray(config.sources) ? config.sources : [];
   const customIds = Array.isArray(config.customResourceIds) ? config.customResourceIds : [];
   result.sourcesTruncated = sources.length > 50;
@@ -171,7 +168,7 @@ function appendTvbox(result, aggregate, config, warnings) {
         ? Object.keys(source.headers).length
         : 0,
   }));
-  result.customResources = resolvedResourceRefs(config.customResourceIds, 'tvbox_json').map(
+  result.customResources = resolvedResourceRefs(config.customResourceIds, 'tvbox_json', data).map(
     (ref) => {
       if (ref.missing) {
         warnings.push(`TVBox 源 #${ref.id} 不存在`);
@@ -187,13 +184,13 @@ function appendTvbox(result, aggregate, config, warnings) {
   warnings.push('第三方来源 URL 已脱敏，仅保留 host；不要在回答中猜测完整地址。');
 }
 
-function appendBookSource(result, config, warnings) {
+function appendBookSource(result, config, warnings, data) {
   const resourceIds = Array.isArray(config.resourceIds) ? config.resourceIds : [];
   result.resourcesTruncated = resourceIds.length > MAX_RESOURCE_REFS;
   if (result.resourcesTruncated) {
     warnings.push(`书源资源成员超过 ${MAX_RESOURCE_REFS} 个，只展示前 ${MAX_RESOURCE_REFS} 个`);
   }
-  result.resources = resolvedResourceRefs(resourceIds, 'legado_book_source').map((ref) => {
+  result.resources = resolvedResourceRefs(resourceIds, 'legado_book_source', data).map((ref) => {
     if (ref.missing) {
       warnings.push(`书源资源 #${ref.id} 不存在`);
     } else if (ref.wrongKind) {
@@ -206,14 +203,14 @@ function appendBookSource(result, config, warnings) {
   warnings.push('生成时会按 bookSourceUrl 去重，先出现的书源优先。');
 }
 
-function appendAi(result, config, warnings) {
-  const resolved = resolveAggregateTargets(config, findResourceById);
+function appendAi(result, config, warnings, data) {
+  const resolved = resolveAggregateTargets(config, data.findResourceById);
   result.modelsTruncated = resolved.targets.length > MAX_RESOURCE_REFS;
   if (result.modelsTruncated) {
     warnings.push(`AI 聚合目标超过 ${MAX_RESOURCE_REFS} 个，只展示前 ${MAX_RESOURCE_REFS} 个`);
   }
   result.models = resolved.targets.slice(0, MAX_RESOURCE_REFS).map((target) => {
-    const resource = findResourceById(target.resourceId);
+    const resource = data.findResourceById(target.resourceId);
     const hit = resolveTargetRow(target, resource);
     if (!hit.ok) {
       warnings.push(`AI 目标 #${target.resourceId} 已失效，请到聚合编辑器修复`);
@@ -252,20 +249,21 @@ function appendAi(result, config, warnings) {
   result.failover = true;
 }
 
-function resolveAggregate(args) {
+function resolveAggregate(args, data) {
   let aggregate = null;
   const id = args.aggregate_id ?? args.aggregateId;
   if (id !== undefined && id !== null && id !== '') {
-    aggregate = findAggregateById(id);
+    aggregate = data.findAggregateById(id);
   } else {
     const slug = String(args.slug ?? '').trim();
-    if (slug) aggregate = findAggregateBySlug(slug);
+    if (slug) aggregate = data.findAggregateBySlug(slug);
   }
   return aggregate;
 }
 
-export function toolGetAggregate(args) {
-  const aggregate = resolveAggregate(args);
+export function toolGetAggregate(args, ctx) {
+  const data = resolveToolData(ctx);
+  const aggregate = resolveAggregate(args, data);
   if (!aggregate || aggregate.hidden) {
     return { ok: false, error: '聚合配置不存在，请先调用 list_aggregates 确认 id' };
   }
@@ -288,20 +286,21 @@ export function toolGetAggregate(args) {
   if (aggregate.kind === 'substore') {
     appendSubstore(result, aggregate);
   } else if (aggregate.kind === 'rules') {
-    appendRules(result, aggregate, config, warnings);
+    appendRules(result, aggregate, config, warnings, data);
   } else if (aggregate.kind === 'tvbox') {
-    appendTvbox(result, aggregate, config, warnings);
+    appendTvbox(result, aggregate, config, warnings, data);
   } else if (aggregate.kind === 'book_source') {
-    appendBookSource(result, config, warnings);
+    appendBookSource(result, config, warnings, data);
   } else if (aggregate.kind === 'ai') {
-    appendAi(result, config, warnings);
+    appendAi(result, config, warnings, data);
   }
 
   return result;
 }
 
-export async function toolTestAiModel(args) {
-  const target = resolveTargetResource(args, null);
+export async function toolTestAiModel(args, ctx) {
+  const data = resolveToolData(ctx);
+  const target = resolveTargetResource(args, ctx, data);
   if (!target) {
     return {
       ok: false,
@@ -325,7 +324,11 @@ export async function toolTestAiModel(args) {
     allowPrivate: true,
   };
   try {
-    const result = await testAiUpstream({ resource: target, ai: target.ai });
+    const result = await data.testAiUpstream({
+      resource: target,
+      ai: target.ai,
+      signal: resolveToolIo(ctx).signal,
+    });
     return {
       ok: true,
       ...summary,

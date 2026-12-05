@@ -9,8 +9,7 @@ import {
 } from '../../../shared/ai/pricing/index.js';
 import { AI_BILLING_UNIT_INFO, aiDefaultBillingUnit } from '../../../shared/ai/protocol/index.js';
 import { aiBillingScopeForRow, aiEffectivePricingForRow } from '../../../shared/ai/models.js';
-import { loadHolidayCalendar } from '../../holidays/service.js';
-import { finiteNonNegative } from './budget.js';
+import { finiteNonNegative } from './budget-core.js';
 
 /**
  * 归一非对话单位用量。网关传 snake_case（detail 原样），
@@ -106,6 +105,7 @@ function expressionEstimate({
   path,
   forcedUnknown,
   estimated,
+  holidayCalendar = null,
 }) {
   if (!pricing.expression) {
     return { cost: null, billable: true, costUnknown: true };
@@ -131,7 +131,7 @@ function expressionEstimate({
       requests: units.requests,
     },
     createdAt,
-    loadHolidayCalendar(),
+    holidayCalendar,
   );
   if (!result.ok) {
     return { cost: null, billable: true, costUnknown: true };
@@ -186,6 +186,27 @@ function requestPricing(resource, row) {
  * - 表达式求值失败 / 缺少必要用量 => cost=null、billable=true、costUnknown=true；
  * - 其他模式 => 数字费用。
  */
+function resolveHolidayCalendar(holidayCalendar) {
+  if (holidayCalendar !== null && holidayCalendar !== undefined) return holidayCalendar;
+  return typeof defaultHolidayCalendarLoader === 'function' ? defaultHolidayCalendarLoader() : null;
+}
+
+function usageTotals(usage) {
+  return {
+    input: Math.max(0, Number(usage.inputTokens) || 0),
+    output: Math.max(0, Number(usage.outputTokens) || 0),
+    cacheRead: Math.max(0, Number(usage.cacheReadTokens) || 0),
+    cacheWrite: Math.max(0, Number(usage.cacheWriteTokens) || 0),
+  };
+}
+
+let defaultHolidayCalendarLoader = null;
+
+/** 旧门面注入旧 settings 的节假日读取；3.0 显式传入 holidayCalendar。 */
+export function setDefaultHolidayCalendarLoader(loader) {
+  defaultHolidayCalendarLoader = typeof loader === 'function' ? loader : null;
+}
+
 export function estimateRequestCost({
   resource,
   usage = {},
@@ -193,19 +214,17 @@ export function estimateRequestCost({
   createdAt,
   protocol,
   path,
+  holidayCalendar = null,
 } = {}) {
   const pricing = requestPricing(resource, row);
   if (!pricing || !pricing.configured) {
     return { cost: null, billable: false, costUnknown: true };
   }
-  const input = Math.max(0, Number(usage.inputTokens) || 0);
-  const output = Math.max(0, Number(usage.outputTokens) || 0);
-  const cacheRead = Math.max(0, Number(usage.cacheReadTokens) || 0);
-  const cacheWrite = Math.max(0, Number(usage.cacheWriteTokens) || 0);
+  const { input, output, cacheRead, cacheWrite } = usageTotals(usage);
   const billableInput = billableInputTokens({ input, cacheRead, protocol, path });
   const units = unitUsageOf(usage);
-  const estimated = Boolean(usage.estimated);
-  const forcedUnknown = Boolean(usage.costUnknown);
+  const estimated = Boolean(usage.estimated),
+    forcedUnknown = Boolean(usage.costUnknown);
   try {
     if (pricing.mode === 'per_request') {
       return perRequestEstimate(pricing);
@@ -230,6 +249,7 @@ export function estimateRequestCost({
         protocol,
         path,
         forcedUnknown,
+        holidayCalendar: resolveHolidayCalendar(holidayCalendar),
         estimated,
       });
     }

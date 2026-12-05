@@ -1,5 +1,5 @@
-import { findResourceById, findResourceBySlug } from '../../../db.js';
 import { parseTvboxJson } from '../../../tvbox.js';
+import { resolveToolData } from '../data.js';
 
 export function yamlSafeName(value) {
   return String(value ?? '')
@@ -142,14 +142,15 @@ export function resourceInfo(row) {
   };
 }
 
-export function resolveTargetResource(args, ctx) {
+export function resolveTargetResource(args, ctx, data = null) {
+  const store = data || resolveToolData(ctx);
   const id = args.resource_id ?? args.resourceId;
   if (id !== undefined && id !== null && id !== '') {
-    return findResourceById(id);
+    return store.findResourceById(id);
   }
   const slug = String(args.slug ?? '').trim();
-  if (slug) return findResourceBySlug(slug);
-  if (ctx?.currentResource?.id) return findResourceById(ctx.currentResource.id);
+  if (slug) return store.findResourceBySlug(slug);
+  if (ctx?.currentResource?.id) return store.findResourceById(ctx.currentResource.id);
   return null;
 }
 

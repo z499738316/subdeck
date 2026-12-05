@@ -12,6 +12,7 @@
 import { HttpError } from '../../../errors.js';
 import { errText, moduleLogger } from '../../../infra/logger.js';
 import { isAggregateExpired } from '../../../shared/aggregate-expiry.js';
+import { createLegacyGatewayRuntime } from '../legacy-runtime.js';
 import { createAbortTracker, runWithAbortTracker } from '../abort-tracker.js';
 import { AI_CORS_HEADERS } from '../constants.js';
 import { AiUpstreamError, sendAnthropicError, sendOpenAiError } from '../errors.js';
@@ -322,8 +323,10 @@ async function handleAiGateway(req, res, pathname, query, ctx) {
 }
 
 export function createAiGatewayHandler(deps) {
+  const runtime = deps.gatewayRuntime || createLegacyGatewayRuntime(deps.runtime);
+  const context = { ...deps, gatewayRuntime: runtime };
   return {
     handleAiGateway: (req, res, pathname, query) =>
-      handleAiGateway(req, res, pathname, query, deps),
+      handleAiGateway(req, res, pathname, query, context),
   };
 }

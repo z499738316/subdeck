@@ -4,7 +4,6 @@ import {
   normalizeAiAuthMode,
 } from '../../../shared/ai/protocol/index.js';
 import { aiEndpointsForModelType, aiModelRows } from '../../../shared/ai/models.js';
-import { hasEnabledKey } from '../upstream-keys.js';
 
 const CLIENT_MODEL_MAX_LENGTH = 120;
 
@@ -88,7 +87,7 @@ export function resourceEndpointTypes(ai, rowOrType = null) {
 export function isAiResourceReady(resource) {
   if (normalizeAiAuthMode(resource?.ai?.auth) === 'none') return true;
   if (resource?.ai?.hasKey) return true;
-  return resource?.kind === 'ai_model' && hasEnabledKey(resource.id);
+  return resource?.kind === 'ai_model' && Boolean(resource?.ai?.hasKey);
 }
 
 export { CLIENT_MODEL_MAX_LENGTH };

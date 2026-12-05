@@ -1,4 +1,3 @@
-export { resourceKey } from './internal/resource-key.js';
 export {
   buildUpstreamUrl,
   readResponseText,

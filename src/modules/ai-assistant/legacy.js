@@ -1,5 +1,4 @@
 import { buildSystemPrompt } from './prompt.js';
-import { callChatCompletions } from './upstream.js';
 import { extractJson, makeBudgetInfo, toLegacyResult } from './result.js';
 
 export async function runLegacyAiChat({
@@ -10,22 +9,30 @@ export async function runLegacyAiChat({
   steps = [],
   task = 'chat',
   budget,
+  client,
+  data = null,
+  clock = Date.now,
+  signal = null,
 }) {
-  const startedAt = Date.now();
+  if (!client || typeof client.callChatCompletions !== 'function') {
+    throw new Error('runLegacyAiChat 需要注入 chat client');
+  }
+  const startedAt = clock();
   const system = buildSystemPrompt({ resource, content, desiredKind, agent: false, task });
   const {
     content: raw,
     usage,
     model,
-  } = await callChatCompletions({
+  } = await client.callChatCompletions({
     messages: [{ role: 'system', content: system }, ...cleanMessages],
+    signal,
   });
-  const result = toLegacyResult(extractJson(raw), raw, { resource, usage, model, steps });
+  const result = toLegacyResult(extractJson(raw), raw, { resource, usage, model, steps, data });
   if (budget) {
     result.budget = makeBudgetInfo(budget, {
       rounds: 1,
       toolCalls: 0,
-      elapsedMs: Date.now() - startedAt,
+      elapsedMs: clock() - startedAt,
       stopReason: 'legacy_fallback',
     });
   }

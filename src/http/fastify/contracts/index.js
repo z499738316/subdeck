@@ -67,6 +67,10 @@ import {
   SCHEMAS as B4_STATUS_PAGES_SCHEMAS,
   ROUTES as B4_STATUS_PAGES_ROUTES,
 } from './b4-status-pages-contracts.js';
+import {
+  SCHEMAS as B5A_AI_CHAT_SCHEMAS,
+  ROUTES as B5A_AI_CHAT_ROUTES,
+} from './b5a-ai-chat-contracts.js';
 
 export const API_SCHEMAS = Object.freeze({
   ...RESOURCES_SCHEMAS,
@@ -77,6 +81,7 @@ export const API_SCHEMAS = Object.freeze({
   ...B4_HOSTS_SCHEMAS,
   ...B4_MONITORS_SCHEMAS,
   ...B4_STATUS_PAGES_SCHEMAS,
+  ...B5A_AI_CHAT_SCHEMAS,
   SetupRequest: SETUP_REQUEST,
   LoginRequest: LOGIN_REQUEST,
   AuthUserResponse: AUTH_USER_RESPONSE,
@@ -273,4 +278,6 @@ export const API_ROUTES = Object.freeze([
   ...B4_HOSTS_ROUTES,
   ...B4_MONITORS_ROUTES,
   ...B4_STATUS_PAGES_ROUTES,
+
+  ...B5A_AI_CHAT_ROUTES,
 ]);

@@ -6,6 +6,8 @@
  * （含 `/deck` 前缀，禁止 `/api/*` 通配）识别外部面，按旧协议原生响应返回：
  * status-page 404 HTML、/i 404 文本或 405、report 404 JSON、agent 404 文本/JSON。
  */
+import { randomUUID } from 'node:crypto';
+import { AI_CORS_HEADERS } from '../../modules/ai-gateway/core.js';
 import {
   externalBaseHeaders,
   sendJsonOld,
@@ -33,10 +35,75 @@ function sendStatusPage404(request, raw) {
   raw.end(body);
 }
 
+function isOpenAiCcRest(rest) {
+  return (
+    rest === '/v1/chat/completions' ||
+    rest === '/v1/responses' ||
+    rest === '/v1/responses/compact' ||
+    rest === '/v1/embeddings' ||
+    rest === '/v1/rerank' ||
+    rest === '/v1/audio/speech' ||
+    rest === '/v1/audio/transcriptions' ||
+    rest === '/v1/images/generations' ||
+    rest === '/v1/moderations' ||
+    rest === '/v1/videos' ||
+    rest.startsWith('/v1/videos/')
+  );
+}
+
+function writeCcJson(raw, status, headers, body) {
+  const payload = Buffer.from(JSON.stringify(body), 'utf8');
+  raw.writeHead(status, {
+    ...headers,
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': payload.length,
+    'Cache-Control': 'no-store',
+  });
+  raw.end(payload);
+}
+
+function ccRestOf(pathname) {
+  const match = pathname.match(/^\/cc\/([A-Za-z0-9._-]+)(\/.*)?$/);
+  return match?.[2] ? match[2].replace(/\/+$/, '') : '';
+}
+
+function ccNotFoundBody(openAi) {
+  return openAi
+    ? { error: { message: 'Not Found', type: 'invalid_request_error', param: null, code: null } }
+    : { type: 'error', error: { type: 'not_found_error', message: 'Not Found' } };
+}
+
+/** `/cc` 框架级出口：CORS/request-id 必带；OPTIONS 204；其余协议 404。 */
+function sendCcFrameworkError(request, raw) {
+  // 不采信入站 x-request-id：框架级错误同样生成新的 UUID。
+  const requestId = randomUUID();
+  const headers = {
+    ...externalBaseHeaders(request),
+    ...AI_CORS_HEADERS,
+    'request-id': requestId,
+    'x-request-id': requestId,
+  };
+  if (String(request.method || '').toUpperCase() === 'OPTIONS') {
+    raw.writeHead(204, headers);
+    raw.end();
+    return;
+  }
+  const pathname = rawPathname(request.raw?.url);
+  if (/^\/cc\/[A-Za-z0-9._-]+\/v1\/models\//.test(pathname)) {
+    writeCcJson(raw, 400, headers, {
+      type: 'error',
+      error: { type: 'invalid_request_error', message: '模型 ID 不合法' },
+    });
+    return;
+  }
+  writeCcJson(raw, 404, headers, ccNotFoundBody(isOpenAiCcRest(ccRestOf(pathname))));
+}
+
 /** 外部面框架错误按旧协议原生响应输出（不套 3.0 JSON）；逐方法保持旧语义。 */
 export function sendExternalFrameworkError(kind, request, reply) {
   const raw = reply.raw;
   const method = String(request.method || '').toUpperCase();
+  if (kind === 'cc') return sendCcFrameworkError(request, raw);
   if (kind === 'status-page') return sendStatusPage404(request, raw);
   const pathname = stripDeckPrefix(rawPathname(request.raw?.url));
   if (kind === 'report') {

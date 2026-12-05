@@ -21,3 +21,20 @@ export const INSPECT_OUTPUT_MAX_CHARS = 20000;
 export const WEB_SEARCH_CACHE_TTL_MS = 10 * 60 * 1000;
 export const WEB_SEARCH_CACHE_MAX = 100;
 export const WEB_SEARCH_TIMEOUT_MS = 10000;
+
+/**
+ * 公开访问日志类型白名单，值必须与 src/modules/logs/queries/filters.js 的
+ * ACCESS_KINDS 保持一致（该文件属于 src/logs.js 私有目录，不能直接 import）。
+ * 工具只把它用于入参过滤与 schema enum。
+ */
+export const ACCESS_KINDS = [
+  'subscription',
+  'rules',
+  'replacerule',
+  'tocrule',
+  'tvbox',
+  'booksource',
+  'raw',
+  'ai',
+  'family',
+];

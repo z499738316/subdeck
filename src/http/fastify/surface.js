@@ -19,6 +19,7 @@ import { registerB4HostsRoutes } from './routes/b4-hosts-routes.js';
 import { registerB4MonitorsRoutes } from './routes/b4-monitors-routes.js';
 import { registerB4StatusPagesRoutes } from './routes/b4-status-pages-routes.js';
 import { registerB4ExternalRoutes } from './routes/b4-external-routes.js';
+import { registerB5aAiChatRoutes } from './routes/b5a-ai-chat-routes.js';
 
 export async function registerSurface(app, options = {}) {
   registerHealth(app);
@@ -58,6 +59,9 @@ export async function registerSurface(app, options = {}) {
       registerB4StatusPagesRoutes(app, b4Context);
       // 外部冻结面逐方法显式注册；根与 /deck 由 surface 双挂载同实现。
       registerB4ExternalRoutes(app, b4Context);
+    }
+    if (options.services.b5a) {
+      registerB5aAiChatRoutes(app, { ...routeContext, b5a: options.services.b5a });
     }
   }
   registerStatic(app, { staticRoot: options.staticRoot, mountPath: options.mountPath });

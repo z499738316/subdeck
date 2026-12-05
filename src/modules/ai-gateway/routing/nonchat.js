@@ -2,10 +2,8 @@ import { HttpError } from '../../../errors.js';
 import { AI_TTS_RESAVE_REASON_TEXT, ttsResaveReasons } from '../../../shared/ai/protocol/index.js';
 import { aiWithRowOverrides } from '../../../shared/ai/models.js';
 import { MAX_UPSTREAM_BYTES } from '../constants.js';
-import { assertNonChatAggregateBudget } from '../usage/budget.js';
 import { AiUpstreamError } from '../errors.js';
 import { ttsResaveError } from '../providers/tts/config.js';
-import { budgetHttpError } from '../usage/index.js';
 import { NONCHAT_ENTRIES, buildNonChatCandidates, targetPool } from './candidates.js';
 import { attemptNonChatResource } from './nonchat-attempt.js';
 
@@ -37,8 +35,8 @@ function ttsRowHealthy(resource, row) {
  * - 作用域内还有健康候选时交给正常路由，由 failover 跳过失败目标；
  * - 否则统一 502 + tts_resource_needs_resave，0 次上游、0 计费。
  */
-export function assertTtsResavePreflight(aggregate, model) {
-  const pool = targetPool(aggregate);
+export function assertTtsResavePreflight(aggregate, model, runtime) {
+  const pool = targetPool(aggregate, runtime?.lookupResource);
   const entries = pool.entries.filter((entry) => entry.valid && entry.target.type === 'tts');
   if (!entries.length) return;
   const requested = pool.mode === 'regular' && typeof model === 'string' ? model.trim() : '';
@@ -51,6 +49,12 @@ export function assertTtsResavePreflight(aggregate, model) {
   if (scoped.some(({ resource, row }) => ttsRowHealthy(resource, row))) return;
   const reasons = [...new Set(failed.flatMap(({ resource, row }) => ttsRowReasons(resource, row)))];
   throw ttsResaveError(reasons.map((code) => AI_TTS_RESAVE_REASON_TEXT[code] || code).join('、'));
+}
+
+function acceptedTypesOf(endpointTypes, endpointType) {
+  const list =
+    Array.isArray(endpointTypes) && endpointTypes.length ? endpointTypes : [endpointType];
+  return list.filter(Boolean);
 }
 
 function createNonChatContext(aggregate, options) {
@@ -78,10 +82,9 @@ function createNonChatContext(aggregate, options) {
     fixedResource = null,
     fixedRow = null,
     checkBudget = true,
+    runtime,
   } = options;
-  const acceptedEndpointTypes = (
-    Array.isArray(endpointTypes) && endpointTypes.length ? endpointTypes : [endpointType]
-  ).filter(Boolean);
+  const acceptedEndpointTypes = acceptedTypesOf(endpointTypes, endpointType);
   return {
     aggregate,
     model,
@@ -105,6 +108,7 @@ function createNonChatContext(aggregate, options) {
     fixedResource,
     fixedRow,
     checkBudget,
+    runtime,
     acceptedEndpointTypes,
     budgetBlock: null,
     lastError: null,
@@ -116,7 +120,7 @@ function createNonChatContext(aggregate, options) {
 
 /** 视频查询/下载由签名载荷固定资源+行：补齐目标归属与模式供日志使用。 */
 function fixedCandidate(ctx) {
-  const pool = targetPool(ctx.aggregate);
+  const pool = targetPool(ctx.aggregate, ctx.runtime?.lookupResource);
   const found = pool.entries.find(
     (entry) =>
       entry.valid &&
@@ -144,6 +148,9 @@ function resolveNonChatList(ctx) {
     types: ctx.modelTypes,
     endpointTypes: ctx.acceptedEndpointTypes,
     entryLabel: ctx.entryLabel,
+    now: ctx.runtime.now(),
+    lookupResource: ctx.runtime.lookupResource,
+    state: ctx.runtime.state,
   });
 }
 
@@ -171,7 +178,7 @@ function finalNonChatError(ctx) {
   // 目标级 TTS 迁移错误可跳过；全部候选都如此时原样返回 502 + 错误码。
   if (ctx.lastError instanceof HttpError) throw ctx.lastError;
   if (ctx.budgetBlock && !(ctx.lastError instanceof AiUpstreamError)) {
-    throw budgetHttpError(ctx.budgetBlock);
+    throw ctx.runtime.budgetHttpError(ctx.budgetBlock);
   }
   const poolKeyError = poolKeyUnavailableError(ctx);
   if (poolKeyError) throw poolKeyError;
@@ -193,7 +200,7 @@ function finalNonChatError(ctx) {
   if (!ctx.attemptedUpstream) {
     throw new HttpError(404, `该聚合未配置${ctx.entryLabel}模型`);
   }
-  if (ctx.budgetBlock) throw budgetHttpError(ctx.budgetBlock);
+  if (ctx.budgetBlock) throw ctx.runtime.budgetHttpError(ctx.budgetBlock);
   throw new AiUpstreamError('所有 AI 模型上游均不可用', { status: 502, retryable: true });
 }
 
@@ -203,7 +210,8 @@ function finalNonChatError(ctx) {
  */
 export async function requestNonChatWithFailover(aggregate, options = {}) {
   const ctx = createNonChatContext(aggregate, options);
-  if (ctx.checkBudget) assertNonChatAggregateBudget(aggregate);
+  if (!ctx.runtime) throw new Error('requestNonChatWithFailover 需要注入 gateway runtime');
+  if (ctx.checkBudget) ctx.runtime.assertAggregateBudget(aggregate);
   // 迁移未完成的前置判定放在预算之后、Key/端点过滤之前：预算 429 仍然优先，
   // 失败目标不会先被解析成 503/404。
   if (typeof ctx.preflightCandidates === 'function') ctx.preflightCandidates();

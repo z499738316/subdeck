@@ -210,6 +210,10 @@ test('路径脱敏单测：解码一次、去尾斜杠、剥控制字符', () =>
   assert.equal(sanitizeAccessPath('/a\nb'), '/ab');
   assert.equal(sanitizeAccessPath('/'), '/');
   assert.equal(sanitizeAccessPath('/x/\u0000'), '/x');
+  // 解码后出现 `?`/`#` 时再次剥离，避免 query/fragment 形状进入日志（C24）。
+  assert.equal(sanitizeAccessPath('/cc/agg/v1/models%3Ftoken=CANARY'), '/cc/agg/v1/models');
+  assert.equal(sanitizeAccessPath('/cc/agg/v1/models%23frag%3Ftoken=CANARY'), '/cc/agg/v1/models');
+  assert.equal(sanitizeAccessPath('/cc/%2553Ftoken=CANARY'), '/cc/%53Ftoken=CANARY');
 });
 
 test('sink 抛错不影响响应，只记内部错误（含 requestId，不含敏感路径）', async () => {

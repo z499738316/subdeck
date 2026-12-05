@@ -165,10 +165,12 @@ async function collectTtsBinaryResponse({
   assertTtsResponseBody(response, `${label} 未返回响应内容`);
   const contentTypeHeader = String(response.headers.get('content-type') || '');
   if (!ttsIsAudioContentType(contentTypeHeader)) {
-    throw new AiUpstreamError(
-      `${label} 返回了非音频内容（content-type ${contentTypeHeader.slice(0, 64)}）`,
-      { status: 502, retryable: true, ttsAudioFailure: 'invalid' },
-    );
+    // 上游 content-type 不进入客户端可见文案（固定文案）。
+    throw new AiUpstreamError(`${label} 返回了非音频内容`, {
+      status: 502,
+      retryable: true,
+      ttsAudioFailure: 'invalid',
+    });
   }
   const { reader, iterator } = openTtsReadable(response, `${label} 未返回可读响应内容`);
   const cancelBody = async () => {

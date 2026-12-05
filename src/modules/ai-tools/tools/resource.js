@@ -1,11 +1,6 @@
-import { db, findResourceById, findResourceBySlug, rowToResource } from '../../../db.js';
-import { isLegadoRuleType } from '../../../legado-rules.js';
-import {
-  KINDS,
-  RULE_TYPE_PROXY,
-  computeStats,
-  normalizeResourceInput,
-} from '../../../resources.js';
+import { isLegadoRuleType, RULE_TYPE_PROXY } from '../../../legado-rules.js';
+import { KINDS } from '../../b3b/resources/constants.js';
+import { computeStats } from '../../b3b/resources/content.js';
 import { parseTvboxJson, validateTvboxConfig } from '../../../tvbox.js';
 import {
   FETCH_MAX_BYTES,
@@ -13,7 +8,9 @@ import {
   MAX_LISTED_RESOURCES,
   MAX_TOOL_CONTENT_CHARS,
 } from '../constants.js';
+import { resolveToolData } from '../data.js';
 import { resolveToolIo } from '../io.js';
+import { normalizeResourceInput } from '../resource-normalize.js';
 import { detectCmsResponse, withAcList } from './cms.js';
 import { clampInt, redactSecrets, toolError } from './fetch.js';
 import {
@@ -107,14 +104,8 @@ export async function toolProbeTvboxApi(args, ctx) {
 }
 
 export function toolListTvboxResources(args, ctx) {
-  const rows = db
-    .prepare(
-      `SELECT id, name, slug, enabled, revision, content, updated_at
-       FROM resources WHERE kind = 'tvbox_json'
-       ORDER BY updated_at DESC, id DESC
-       LIMIT ?`,
-    )
-    .all(MAX_LISTED_RESOURCES);
+  const data = resolveToolData(ctx);
+  const rows = data.listTvboxResources(MAX_LISTED_RESOURCES);
   return {
     ok: true,
     currentResourceId: ctx?.currentResource?.id ?? null,
@@ -128,7 +119,8 @@ export function toolListTvboxResources(args, ctx) {
 }
 
 export function toolGetTvboxResource(args, ctx) {
-  const target = resolveTargetResource(args, ctx);
+  const data = resolveToolData(ctx);
+  const target = resolveTargetResource(args, ctx, data);
   if (!target) return { ok: false, error: '资源不存在，请先调用 list_tvbox_resources 确认 id' };
   if (target.kind !== 'tvbox_json') {
     return { ok: false, error: `资源「${target.name}」不是 TVBox 源（${target.kind}）` };
@@ -203,7 +195,7 @@ function collectTvboxDuplicateWarnings(sites) {
   return warnings;
 }
 
-export function toolValidateTvboxConfig(args) {
+export function toolValidateTvboxConfig(args, ctx) {
   const content = typeof args.content === 'string' ? args.content : '';
   if (!content.trim()) return { ok: false, error: '缺少 content' };
   if (content.length > 4 * 1024 * 1024) {
@@ -224,12 +216,16 @@ export function toolValidateTvboxConfig(args) {
     errors.push(err.message);
   }
 
-  const normalized = normalizeResourceInput({
-    name: 'AI 校验',
-    slug: 'ai-validate',
-    kind: 'tvbox_json',
-    content,
-  });
+  const normalized = normalizeResourceInput(
+    {
+      name: 'AI 校验',
+      slug: 'ai-validate',
+      kind: 'tvbox_json',
+      content,
+    },
+    null,
+    resolveToolData(ctx),
+  );
   errors.push(...normalized.errors);
   warnings.push(...normalized.warnings);
 
@@ -295,8 +291,7 @@ function resourceSummaryStats(resource, stats) {
   return { entries: stats.entries };
 }
 
-function resourceListItem(row) {
-  const resource = rowToResource(row);
+function resourceListItem(resource) {
   const stats = computeStats(resource);
   const item = {
     id: resource.id,
@@ -322,17 +317,14 @@ function resourceListItem(row) {
 }
 
 export function toolListResources(args, ctx) {
+  const data = resolveToolData(ctx);
   const kind = KINDS.includes(args.kind) ? args.kind : '';
-  // 已合并进 AI 集群的旧资源只在归档列保留，资源列表/计数不再展示。
-  const where = kind ? 'WHERE merged_into IS NULL AND kind = ?' : 'WHERE merged_into IS NULL';
-  const whereParams = kind ? [kind] : [];
-  const total =
-    Number(db.prepare(`SELECT COUNT(*) AS n FROM resources ${where}`).get(...whereParams)?.n) || 0;
-  // 只读取有上限的行，避免资源很多时把全部内容载入内存。
-  const rows = db
-    .prepare(`SELECT * FROM resources ${where} ORDER BY updated_at DESC, id DESC LIMIT ?`)
-    .all(...whereParams, MAX_LISTED_RESOURCES);
-  const items = rows.map((row) => resourceListItem(row));
+  // data.listResources 只读取有上限的行并只统计 merged_into IS NULL，避免资源很多时全量载入。
+  const { total, resources: rows } = data.listResources({
+    kind,
+    limit: MAX_LISTED_RESOURCES,
+  });
+  const items = rows.map((resource) => resourceListItem(resource));
   return {
     ok: true,
     currentResourceId: ctx?.currentResource?.id ?? null,
@@ -344,13 +336,14 @@ export function toolListResources(args, ctx) {
   };
 }
 
-export async function toolReadResourceContent(args) {
+export async function toolReadResourceContent(args, ctx) {
+  const data = resolveToolData(ctx);
   const id = Number(args.resource_id);
   let resource = null;
   if (Number.isInteger(id) && id > 0) {
-    resource = findResourceById(id);
+    resource = data.findResourceById(id);
   } else if (args.slug) {
-    resource = findResourceBySlug(String(args.slug).trim());
+    resource = data.findResourceBySlug(String(args.slug).trim());
   }
   if (!resource) return toolError('not_found', '资源不存在');
   const maxChars = clampInt(args.max_chars, 1000, 50000, 20000);

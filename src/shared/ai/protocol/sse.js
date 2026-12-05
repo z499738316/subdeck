@@ -76,7 +76,10 @@ function doneFrame(event, data, withEvent) {
  * 供调用方识别 `event: error` 这类只靠 data 无法判断的错误帧。
  * 同时兼容 Anthropic 上游（网关直接透传时会走另一条路径）。
  */
-export async function* readSseEvents(stream, { withEvent = false, onDone } = {}) {
+export async function* readSseEvents(
+  stream,
+  { withEvent = false, onDone, maxEventBytes = MAX_SSE_EVENT_BYTES } = {},
+) {
   if (!stream) return;
   const reader = stream.getReader();
   const decoder = new TextDecoder();
@@ -86,6 +89,7 @@ export async function* readSseEvents(stream, { withEvent = false, onDone } = {})
       const { done, value } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
+      if (buffer.length > maxEventBytes) throw new Error('SSE 事件过大');
       buffer = normalizeSseNewlines(buffer);
       let index = buffer.indexOf('\n\n');
       while (index >= 0) {
@@ -130,7 +134,10 @@ export async function* readSseEvents(stream, { withEvent = false, onDone } = {})
  * 逐块读取 SSE，返回不包含结尾空行的原始事件块。
  * 用于 Anthropic 透传路径：需要保持原样转发，只对 error 事件按块脱敏。
  */
-export async function* readSseRawBlocks(stream) {
+// 单事件缓冲上限：防御上游逐字节发送永不出现空行的 SSE 事件把内存打满。
+export const MAX_SSE_EVENT_BYTES = 8 * 1024 * 1024;
+
+export async function* readSseRawBlocks(stream, { maxEventBytes = MAX_SSE_EVENT_BYTES } = {}) {
   if (!stream) return;
   const reader = stream.getReader();
   const decoder = new TextDecoder();
@@ -140,6 +147,7 @@ export async function* readSseRawBlocks(stream) {
       const { done, value } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
+      if (buffer.length > maxEventBytes) throw new Error('SSE 事件过大');
       buffer = normalizeSseNewlines(buffer);
       let index = buffer.indexOf('\n\n');
       while (index >= 0) {

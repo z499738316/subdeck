@@ -5,32 +5,12 @@ import {
   finalizeLogContext,
   omitCostDetailKeys,
 } from '../../../infra/access-log-detail.js';
+import { sanitizeAccessPath } from '../../../shared/access-path.js';
 import { logsLogger } from './logger.js';
 import { recordAccessLog } from './writer.js';
 
 function accessIp(req) {
   return resolveClientIp(req);
-}
-
-/**
- * 访问日志路径脱敏：去掉 query、解码百分号编码、去掉尾斜杠，并把视频签名 ID
- * 替换为占位符。签名 ID 的 payload 可被 base64url 解码出 resourceId/upstreamId，
- * 不应当出现在应用日志里；解码后再匹配可覆盖 `%2E` 编码绕过。
- */
-function sanitizeAccessPath(url) {
-  let pathname = String(url || '').split('?')[0];
-  try {
-    pathname = decodeURIComponent(pathname);
-  } catch {
-    /* 非法编码保持原样；路由本身也会拒绝 */
-  }
-  pathname = pathname.replace(/\/+$/, '') || '/';
-  // 解码可能引入控制字符（%0A/%0D/%00），先剥离再脱敏，避免日志伪造。
-  pathname = pathname.replace(/[\u0000-\u001f\u007f]/g, ''); // eslint-disable-line no-control-regex -- 有意剥离 C0 控制字符和 DEL，防日志伪造
-  return pathname.replace(
-    /\/v1\/videos\/sdv1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{22}(?=\/content(?:\/|$)|$)/g,
-    '/v1/videos/[signed]',
-  );
 }
 
 /** 在公开内容路由入口调用，给本次响应挂上访问日志上下文。 */
@@ -53,7 +33,7 @@ export function trackAccess(req, res) {
     const bytes = Math.max(0, written - socketStart);
     const durationMs = Math.max(0, Number(process.hrtime.bigint() - startedAt) / 1e6);
     // 仅 AI 网关合成的 499 行补阶段上下文；其余行保持原字段不变。
-    const logPath = sanitizeAccessPath(req.url);
+    const logPath = sanitizeAccessPath(req.url, { controlBeforeTrailingSlash: false });
     let rowContext = finalizeLogContext(context, {
       status,
       lifecycle: state.lifecycle,

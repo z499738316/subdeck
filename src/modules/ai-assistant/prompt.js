@@ -1,4 +1,6 @@
-import { KINDS, KIND_INFO, buildResourceContext } from '../../resources.js';
+import { KINDS } from '../b3b/resources/constants.js';
+import { KIND_INFO } from '../b3b/resources/kind-info.js';
+import { buildResourceContext } from '../b3b/resources/context.js';
 
 /* 旧版单次 JSON 协议，保留给不支持 tools 的上游模型。 */
 const LEGACY_SYSTEM_PROMPT = `你是订阅控制台（Sub-Deck）的内置配置助手，用中文帮助用户编写和维护网络代理规则、TVBox 源配置、Legado 书源以及通用配置文件。

@@ -195,6 +195,14 @@ export function sanitizeUpstreamError(text, secrets = [], redactValues = [], max
   return value || '上游请求失败';
 }
 
+/** 429 Retry-After：只接受单行短值；对话入口额外要求整数秒（防超长/异常值透传）。 */
+export function safeRetryAfter(value, { integerOnly = false } = {}) {
+  const text = String(value || '').trim();
+  if (!text || text.length > 64 || /[\r\n]/.test(text)) return '';
+  if (integerOnly && !/^\d{1,10}$/.test(text)) return '';
+  return text;
+}
+
 /**
  * 上游状态码 → 面向网关客户端的错误。
  * - 400/422 是客户端可修正的参数错误：保留 400，并停止故障转移；

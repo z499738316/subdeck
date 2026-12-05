@@ -1,5 +1,5 @@
-import { db } from '../../../db.js';
-import { ACCESS_KINDS, flushAccessLogs } from '../../../logs.js';
+import { ACCESS_KINDS } from '../constants.js';
+import { resolveToolData } from '../data.js';
 
 const APP_HELP_SECTIONS = [
   {
@@ -55,7 +55,7 @@ function resolveIssuesRange(args) {
   return { range, kind, cutoff, whereSql: where.join(' AND '), params };
 }
 
-function queryIssueTotals(whereSql, params) {
+function queryIssueTotals(db, whereSql, params) {
   return db
     .prepare(
       `SELECT COUNT(*) AS total,
@@ -67,7 +67,7 @@ function queryIssueTotals(whereSql, params) {
     .get(...params);
 }
 
-function queryIssueByKind(whereSql, params) {
+function queryIssueByKind(db, whereSql, params) {
   return db
     .prepare(
       `SELECT kind, COUNT(*) AS total, COALESCE(SUM(status >= 400), 0) AS errors
@@ -77,7 +77,7 @@ function queryIssueByKind(whereSql, params) {
     .all(...params);
 }
 
-function queryIssueStatusCounts(whereSql, params) {
+function queryIssueStatusCounts(db, whereSql, params) {
   return db
     .prepare(
       `SELECT status, COUNT(*) AS count
@@ -87,7 +87,7 @@ function queryIssueStatusCounts(whereSql, params) {
     .all(...params);
 }
 
-function queryIssueTopErrors(whereSql, params) {
+function queryIssueTopErrors(db, whereSql, params) {
   return db
     .prepare(
       `SELECT kind, path, status, COUNT(*) AS count,
@@ -98,7 +98,7 @@ function queryIssueTopErrors(whereSql, params) {
     .all(...params);
 }
 
-function queryIssueModels(whereSql, params) {
+function queryIssueModels(db, whereSql, params) {
   return db
     .prepare(
       `SELECT model, COUNT(*) AS total,
@@ -110,15 +110,16 @@ function queryIssueModels(whereSql, params) {
     .all(...params);
 }
 
-export function toolGetRecentIssues(args) {
+export function toolGetRecentIssues(args, ctx) {
+  const data = resolveToolData(ctx);
   const { range, kind, cutoff, whereSql, params } = resolveIssuesRange(args);
-  flushAccessLogs();
+  data.flushAccessLogs();
 
-  const totals = queryIssueTotals(whereSql, params);
-  const byKind = queryIssueByKind(whereSql, params);
-  const statusCounts = queryIssueStatusCounts(whereSql, params);
-  const topErrors = queryIssueTopErrors(whereSql, params);
-  const models = queryIssueModels(whereSql, params);
+  const totals = queryIssueTotals(data.db, whereSql, params);
+  const byKind = queryIssueByKind(data.db, whereSql, params);
+  const statusCounts = queryIssueStatusCounts(data.db, whereSql, params);
+  const topErrors = queryIssueTopErrors(data.db, whereSql, params);
+  const models = queryIssueModels(data.db, whereSql, params);
 
   const total = Number(totals?.total) || 0;
   const errors = Number(totals?.errors) || 0;

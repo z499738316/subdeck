@@ -16,6 +16,10 @@ export {
   readBudgetText,
   assertNonChatAggregateBudget,
 } from './budget.js';
+import { loadHolidayCalendar } from '../../holidays/service.js';
+import { setDefaultHolidayCalendarLoader } from './estimate.js';
+
+setDefaultHolidayCalendarLoader(loadHolidayCalendar);
 export { estimateRequestCost } from './estimate.js';
 export { recordAiUsage, pruneAiUsageCounters } from './counters.js';
 export { getAiUsageReport } from './report.js';

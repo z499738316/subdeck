@@ -13642,6 +13642,117 @@
           }
         }
       }
+    },
+    "/api/v1/ai/chat": {
+      "post": {
+        "operationId": "aiChat",
+        "summary": "AI 助手对话（一次性 JSON）",
+        "responses": {
+          "200": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游服务错误（固定安全文案）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "上游服务超时（固定安全文案）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiChatRequest"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -30926,6 +31037,203 @@
             "required": ["token"],
             "properties": {
               "token": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "AiChatRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["messages"],
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true,
+              "required": ["role", "content"],
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "enum": ["user", "assistant", "system"]
+                },
+                "content": {
+                  "type": "string"
+                }
+              }
+            },
+            "minItems": 1,
+            "maxItems": 200
+          },
+          "resourceId": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "currentContent": {
+            "type": "string"
+          },
+          "desiredKind": {
+            "type": "string"
+          },
+          "task": {
+            "type": "string",
+            "enum": ["chat", "diagnose", "generate_source"]
+          }
+        }
+      },
+      "AiChatResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["reply", "proposal", "newResource", "actions", "steps", "model", "usage"],
+        "properties": {
+          "reply": {
+            "type": "string"
+          },
+          "proposal": {
+            "type": ["object", "null"],
+            "additionalProperties": true,
+            "required": ["summary", "content"],
+            "properties": {
+              "summary": {
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              }
+            }
+          },
+          "newResource": {
+            "type": ["object", "null"],
+            "additionalProperties": true,
+            "properties": {}
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {}
+            }
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true,
+              "required": [
+                "name",
+                "label",
+                "detail",
+                "ok",
+                "summary",
+                "durationMs",
+                "truncated",
+                "errorCode"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "summary": {
+                  "type": "string"
+                },
+                "durationMs": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "truncated": {
+                  "type": "boolean"
+                },
+                "errorCode": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "model": {
+            "type": "string"
+          },
+          "usage": {
+            "type": ["object", "null"],
+            "additionalProperties": true,
+            "properties": {}
+          },
+          "budget": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+              "task",
+              "label",
+              "maxRounds",
+              "maxToolCalls",
+              "budgetMs",
+              "declaredBudgetMs",
+              "toolResultChars",
+              "capped",
+              "longTaskConfirmed",
+              "rounds",
+              "toolCalls",
+              "elapsedMs",
+              "stopReason"
+            ],
+            "properties": {
+              "task": {
+                "type": "string",
+                "enum": ["chat", "diagnose", "generate_source"]
+              },
+              "label": {
+                "type": "string"
+              },
+              "maxRounds": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "maxToolCalls": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "budgetMs": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "declaredBudgetMs": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "toolResultChars": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "capped": {
+                "type": "boolean"
+              },
+              "longTaskConfirmed": {
+                "type": "boolean"
+              },
+              "rounds": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "toolCalls": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "elapsedMs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "stopReason": {
                 "type": "string"
               }
             }

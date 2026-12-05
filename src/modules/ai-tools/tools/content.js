@@ -1,6 +1,5 @@
 import { HttpError } from '../../../errors.js';
-import { normalizeRuleType } from '../../../legado-rules.js';
-import { RULE_TYPE_PROXY } from '../../../resources.js';
+import { normalizeRuleType, RULE_TYPE_PROXY } from '../../../legado-rules.js';
 import { FETCH_MAX_BYTES, FETCH_TIMEOUT_MS, INSPECT_OUTPUT_MAX_CHARS } from '../constants.js';
 import { resolveToolIo } from '../io.js';
 import { commonApiGuesses, extractApiCandidates } from './cms.js';

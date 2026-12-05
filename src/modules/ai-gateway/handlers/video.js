@@ -10,14 +10,26 @@ import {
 import {
   resolveVideoSeconds,
   rewriteVideoPayload,
-  signVideoId,
   validateRequestedVideoSeconds,
-  verifyVideoId,
   videoEndpointPath,
   videoMaxSeconds,
-} from '../providers/video.js';
+} from '../providers/video-signing.js';
 import { NONCHAT_ENTRIES } from '../routing/candidates.js';
 import { requestNonChatWithFailover } from '../routing/nonchat.js';
+
+function signedVideoOutput(runtime, payload, text, aggregate, resource, row, model) {
+  if (!payload || payload.id == null) return text;
+  const upstreamId = String(payload.id);
+  // 签名携带创建命中的模型行与对外名，查询/下载据此固定行端点并保留日志映射名。
+  const signedId = runtime.signVideoId(
+    resource.id,
+    upstreamId,
+    Date.now(),
+    row?.index ?? null,
+    model,
+  );
+  return JSON.stringify(rewriteVideoPayload(payload, aggregate.slug, signedId));
+}
 
 export async function handleVideoCreateRequest({
   res,
@@ -27,6 +39,7 @@ export async function handleVideoCreateRequest({
   signal,
   onUpstream,
   onUsage,
+  runtime,
 }) {
   const requestedSeconds = validateRequestedVideoSeconds(body);
   const { response, resource, model, upstreamModel, row } = await requestNonChatWithFailover(
@@ -42,6 +55,7 @@ export async function handleVideoCreateRequest({
       signal,
       clientHeaders,
       onUpstream,
+      runtime,
       validateResource: (resolved, hitRow) => {
         const maxSeconds = videoMaxSeconds(resolved, hitRow);
         if (requestedSeconds > maxSeconds) {
@@ -51,13 +65,7 @@ export async function handleVideoCreateRequest({
     },
   );
   const { text, payload } = await readJsonUpstream(response);
-  let output = text;
-  if (payload && payload.id != null) {
-    const upstreamId = String(payload.id);
-    // 签名携带创建命中的模型行与对外名，查询/下载据此固定行端点并保留日志映射名。
-    const signedId = signVideoId(resource.id, upstreamId, Date.now(), row?.index ?? null, model);
-    output = JSON.stringify(rewriteVideoPayload(payload, aggregate.slug, signedId));
-  }
+  const output = signedVideoOutput(runtime, payload, text, aggregate, resource, row, model);
   const { seconds, estimated } = resolveVideoSeconds(payload, body);
   reportNonChatUsage({
     onUsage,
@@ -80,8 +88,9 @@ export async function handleVideoQueryRequest({
   clientHeaders,
   signal,
   onUpstream,
+  runtime,
 }) {
-  const verified = verifyVideoId(token, aggregate);
+  const verified = runtime.verifyVideoId(token, aggregate);
   if (!verified) throw new HttpError(404, '视频任务不存在');
   const { resource, upstreamId, row, endpoint, mapping } = verified;
   const { response } = await requestNonChatWithFailover(aggregate, {
@@ -98,6 +107,7 @@ export async function handleVideoQueryRequest({
     signal,
     clientHeaders,
     onUpstream,
+    runtime,
   });
   const { text, payload } = await readJsonUpstream(response);
   const signedId = String(token);
@@ -107,8 +117,15 @@ export async function handleVideoQueryRequest({
   sendJsonText(res, response.status, output, 'application/json; charset=utf-8');
 }
 
-export async function handleVideoContentRequest({ res, aggregate, token, clientHeaders, signal }) {
-  const verified = verifyVideoId(token, aggregate);
+export async function handleVideoContentRequest({
+  res,
+  aggregate,
+  token,
+  clientHeaders,
+  signal,
+  runtime,
+}) {
+  const verified = runtime.verifyVideoId(token, aggregate);
   if (!verified) throw new HttpError(404, '视频任务不存在');
   const { resource, upstreamId, row, endpoint, mapping } = verified;
   const { response } = await requestNonChatWithFailover(aggregate, {
@@ -127,6 +144,7 @@ export async function handleVideoContentRequest({ res, aggregate, token, clientH
     signal,
     clientHeaders,
     onUpstream: null,
+    runtime,
   });
   await streamUpstreamBinary(response, res, {
     maxBytes: MAX_VIDEO_CONTENT_BYTES,

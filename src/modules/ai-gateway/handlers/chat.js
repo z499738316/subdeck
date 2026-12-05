@@ -53,7 +53,7 @@ async function streamChatResponse(context) {
 
 /** 上游已就绪：流式/非流式回写客户端，日志用逻辑模型名 + 实际发送的上游名。 */
 async function forwardChatUpstream(context) {
-  const { res, aggregate, body, clientHeaders, signal, onUpstream, onUsage } = context;
+  const { res, aggregate, body, clientHeaders, signal, onUpstream, onUsage, runtime } = context;
   const stream = body.stream === true;
   const requestedModel = typeof body.model === 'string' ? body.model : '';
   // request_type 用 'chat_completions' 标识 OpenAI 入站（路径尾段 completions 单独看有歧义）。
@@ -73,6 +73,7 @@ async function forwardChatUpstream(context) {
     signal,
     inbound: 'openai',
     onUpstream,
+    runtime,
   });
   captureUpstreamRequestId(response, metrics);
   const ai = resource.ai;
@@ -119,7 +120,17 @@ export async function handleChatCompletionsRequest({
   signal,
   onUpstream,
   onUsage,
+  runtime,
 }) {
   if (!validateChatRequest(res, aggregate, body)) return;
-  await forwardChatUpstream({ res, aggregate, body, clientHeaders, signal, onUpstream, onUsage });
+  await forwardChatUpstream({
+    res,
+    aggregate,
+    body,
+    clientHeaders,
+    signal,
+    onUpstream,
+    onUsage,
+    runtime,
+  });
 }

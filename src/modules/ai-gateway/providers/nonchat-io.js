@@ -3,6 +3,7 @@ import { NONCHAT_TIMEOUTS } from '../constants.js';
 import { readResponseText } from '../http.js';
 import { NONCHAT_ENTRIES } from '../routing/candidates.js';
 import { requestNonChatWithFailover } from '../routing/nonchat.js';
+import { writeWithBackpressure } from '../stream/backpressure.js';
 
 export function sendJsonText(res, status, text, contentType = 'application/json; charset=utf-8') {
   res.writeHead(status, {
@@ -93,7 +94,10 @@ export function reportNonChatUsage({
 }
 
 export function upstreamJsonContentType(response) {
-  return String(response.headers.get('content-type') || 'application/json; charset=utf-8');
+  const type = String(response.headers.get('content-type') || '');
+  if (!type) return 'application/json; charset=utf-8';
+  if (/^application\/json\b/i.test(type)) return 'application/json; charset=utf-8';
+  return type;
 }
 
 /** 把上游二进制响应流式转发；沿用 32MB（TTS）或 512MB（视频内容）上限。 */
@@ -120,6 +124,10 @@ export async function streamUpstreamBinary(
   res.once('close', cancel);
   try {
     for await (const chunk of response.body) {
+      if (res.destroyed || res.writableEnded) {
+        cancel();
+        return;
+      }
       const buffer = Buffer.from(chunk);
       total += buffer.length;
       if (total > maxBytes) {
@@ -127,8 +135,11 @@ export async function streamUpstreamBinary(
         res.destroy();
         return;
       }
-      if (!res.write(buffer)) {
-        await new Promise((resolve) => res.once('drain', resolve));
+      // 背压等待 drain 或 close：客户端断开时 close 立即收尾，不能只等 drain。
+      if (!(await writeWithBackpressure(res, buffer))) {
+        cancel();
+        if (!res.destroyed) res.destroy();
+        return;
       }
     }
     res.end();
@@ -151,6 +162,7 @@ export async function handleEmbeddingsRequest({
   signal,
   onUpstream,
   onUsage,
+  runtime,
 }) {
   const { response, resource, model, upstreamModel, row } = await requestNonChatWithFailover(
     aggregate,
@@ -165,6 +177,7 @@ export async function handleEmbeddingsRequest({
       signal,
       clientHeaders,
       onUpstream,
+      runtime,
     },
   );
   const { text, payload } = await readJsonUpstream(response);
@@ -191,6 +204,7 @@ export async function handleRerankRequest({
   signal,
   onUpstream,
   onUsage,
+  runtime,
 }) {
   const { response, resource, model, upstreamModel, row } = await requestNonChatWithFailover(
     aggregate,
@@ -205,6 +219,7 @@ export async function handleRerankRequest({
       signal,
       clientHeaders,
       onUpstream,
+      runtime,
     },
   );
   const { text, payload } = await readJsonUpstream(response);

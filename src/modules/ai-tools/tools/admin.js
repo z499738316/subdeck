@@ -1,21 +1,18 @@
-import { isLegadoRuleType, normalizeRuleType } from '../../../legado-rules.js';
-import {
-  KIND_INFO,
-  KINDS,
-  RULE_TYPES,
-  RULE_TYPE_INFO,
-  allocateResourceSlug,
-  computeStats,
-  normalizeResourceInput,
-} from '../../../resources.js';
-import { assertSubmittedResourceSlug } from '../../slug/service.js';
+import { HttpError } from '../../../errors.js';
+import { RULE_TYPES, isLegadoRuleType, normalizeRuleType } from '../../../legado-rules.js';
+import { allocateSlug, resourceSlugPrefix } from '../../../shared/slug.js';
+import { KINDS } from '../../b3b/resources/constants.js';
+import { computeStats } from '../../b3b/resources/content.js';
+import { isResourceSlugTaken, resolveToolData } from '../data.js';
+import { KIND_LABELS, RULE_TYPE_LABELS } from '../labels.js';
+import { normalizeResourceInput } from '../resource-normalize.js';
 import { resolveTargetResource, sourceSyncWarnings, tvboxStats, yamlSafeName } from './shared.js';
 
 export function resourceTypeLabel(kind, ruleType) {
   if (kind === 'rules') {
-    return RULE_TYPE_INFO[normalizeRuleType(ruleType)]?.label || '规则';
+    return RULE_TYPE_LABELS[normalizeRuleType(ruleType)] || '规则';
   }
-  return KIND_INFO[kind]?.label || '配置';
+  return KIND_LABELS[kind] || '配置';
 }
 
 /**
@@ -24,16 +21,29 @@ export function resourceTypeLabel(kind, ruleType) {
  * slug，再叠加资源/聚合共享命名空间。
  * 显式冲突抛 HttpError 409、语法非法抛 400，不再自动追加 -2 后缀。
  */
-function resolveProposalSlug(args, ctx, { kind, ruleType }) {
+function resolveProposalSlug(args, ctx, data, { kind, ruleType }) {
   const actionSlugs = new Set(
     ctx.actions
       .filter((action) => action.type === 'create' && typeof action.slug === 'string')
       .map((action) => action.slug),
   );
-  const exists = (candidate) => actionSlugs.has(candidate);
-  const submitted = assertSubmittedResourceSlug(args.slug, { exists });
+  const actionExists = (candidate) => actionSlugs.has(candidate);
+  // 显式 slug：语法/保留字/命名空间冲突沿用旧 slug service 的精确语义。
+  const submitted = data.assertSubmittedResourceSlug(args.slug, { exists: actionExists });
   if (submitted) return submitted;
-  return allocateResourceSlug({ kind, ruleType, exists });
+  // 随机分支：纯生成 + 同一轮提案与资源/聚合共享命名空间去重。
+  const namespaceExists = (candidate) =>
+    actionExists(candidate) || isResourceSlugTaken(data, candidate);
+  try {
+    return allocateSlug({ prefix: resourceSlugPrefix(kind, ruleType), exists: namespaceExists });
+  } catch (err) {
+    if (err?.code === 'SLUG_COLLISION_EXHAUSTED') {
+      throw new HttpError(409, '公开链接生成冲突过多，请稍后重试', {
+        code: 'SLUG_COLLISION_EXHAUSTED',
+      });
+    }
+    throw err;
+  }
 }
 
 function createActionStats(kind, ruleType, value) {
@@ -63,27 +73,32 @@ function buildCreateAction(args, ctx, { kind, ruleType, typeLabel, value, warnin
   };
 }
 
-function buildCreateProposal(args, content, { kind, ruleType, slug, name }) {
+function buildCreateProposal(args, content, { kind, ruleType, slug, name }, data) {
   const typeLabel = resourceTypeLabel(kind, ruleType);
-  const normalized = normalizeResourceInput({
-    name,
-    slug,
-    kind,
-    ruleType,
-    behavior: args.behavior,
-    format: args.format,
-    description: String(args.description ?? '由 AI 助手生成').slice(0, 500),
-    content,
-    interval: 86400,
-    accessToken: '',
-    sourceUrl: '',
-    sourceAutoUpdate: false,
-    enabled: true,
-  });
+  const normalized = normalizeResourceInput(
+    {
+      name,
+      slug,
+      kind,
+      ruleType,
+      behavior: args.behavior,
+      format: args.format,
+      description: String(args.description ?? '由 AI 助手生成').slice(0, 500),
+      content,
+      interval: 86400,
+      accessToken: '',
+      sourceUrl: '',
+      sourceAutoUpdate: false,
+      enabled: true,
+    },
+    null,
+    data,
+  );
   return { typeLabel, ...normalized };
 }
 
 export function toolProposeCreateResource(args, ctx) {
+  const data = resolveToolData(ctx);
   const kind = KINDS.includes(args.kind) ? args.kind : '';
   if (!kind) {
     return { ok: false, error: 'kind 必须是 rules、tvbox_json、legado_book_source 或 raw' };
@@ -104,13 +119,18 @@ export function toolProposeCreateResource(args, ctx) {
 
   const typeLabel = resourceTypeLabel(kind, ruleType);
   const name = yamlSafeName(args.name) || `AI 生成的${typeLabel}`;
-  const slug = resolveProposalSlug(args, ctx, { kind, ruleType });
-  const { errors, warnings, value } = buildCreateProposal(args, content, {
-    kind,
-    ruleType,
-    slug,
-    name,
-  });
+  const slug = resolveProposalSlug(args, ctx, data, { kind, ruleType });
+  const { errors, warnings, value } = buildCreateProposal(
+    args,
+    content,
+    {
+      kind,
+      ruleType,
+      slug,
+      name,
+    },
+    data,
+  );
   if (errors.length) {
     return { ok: false, errors, warnings, error: errors[0] };
   }
@@ -136,7 +156,8 @@ export function toolProposeCreateResource(args, ctx) {
 }
 
 export function toolProposeUpdateResource(args, ctx) {
-  const target = resolveTargetResource(args, ctx);
+  const data = resolveToolData(ctx);
+  const target = resolveTargetResource(args, ctx, data);
   if (!target) return { ok: false, error: '找不到要修改的资源，请先确认资源 id' };
   if (target.kind === 'ai_model') {
     return { ok: false, error: 'AI 模型资源涉及密钥，AI 助手不能修改' };
@@ -144,7 +165,7 @@ export function toolProposeUpdateResource(args, ctx) {
   const content = typeof args.content === 'string' ? args.content : '';
   if (!content.trim()) return { ok: false, error: 'content 不能为空' };
 
-  const { errors, warnings, value } = normalizeResourceInput({ content }, target);
+  const { errors, warnings, value } = normalizeResourceInput({ content }, target, data);
   if (errors.length) {
     return { ok: false, errors, warnings, error: errors[0] };
   }

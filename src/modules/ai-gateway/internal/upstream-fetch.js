@@ -15,6 +15,7 @@ import {
   rawRequestHeaders,
   readLimitedText,
   requestHeaders,
+  safeRetryAfter,
   sanitizeUpstreamError,
   upstreamRedactValues,
   upstreamSecretCandidates,
@@ -116,6 +117,10 @@ async function throwJsonUpstreamFailure(response, { apiKey, redactValues }) {
     upstreamStatus: response.status,
     retryable: mapped.retryable,
     detail,
+    retryAfter:
+      mapped.status === 429
+        ? safeRetryAfter(response.headers.get('retry-after'), { integerOnly: true })
+        : '',
   });
 }
 
@@ -178,10 +183,8 @@ function rawFailureStatus(response, { badGatewayStatuses, statusMap }) {
 
 /** 429 尽量透传上游 Retry-After；只接受单行短值，避免头注入。 */
 function rawRetryHeaders(response, mappedStatus) {
-  const retryAfter = String(response.headers.get('retry-after') || '').trim();
-  return mappedStatus === 429 && retryAfter && retryAfter.length <= 64 && !/[\r\n]/.test(retryAfter)
-    ? { 'retry-after': retryAfter }
-    : null;
+  const retryAfter = safeRetryAfter(response.headers.get('retry-after'));
+  return mappedStatus === 429 && retryAfter ? { 'retry-after': retryAfter } : null;
 }
 
 async function throwRawUpstreamFailure(

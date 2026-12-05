@@ -1,5 +1,6 @@
-import { normalizeResourceInput } from '../../../resources.js';
 import { isTvboxMultiRepo, parseTvboxJson } from '../../../tvbox.js';
+import { resolveToolData } from '../data.js';
+import { normalizeResourceInput } from '../resource-normalize.js';
 import {
   liveIdentity,
   normalizeApiIdentity,
@@ -167,7 +168,8 @@ function buildMergeResponse(action, target, merged, errors) {
 }
 
 export function toolProposeMergeTvboxSites(args, ctx) {
-  const target = resolveTargetResource(args, ctx);
+  const data = resolveToolData(ctx);
+  const target = resolveTargetResource(args, ctx, data);
   if (!target)
     return { ok: false, error: '找不到目标 TVBox 源，请先调用 list_tvbox_resources 确认 id' };
   if (target.kind !== 'tvbox_json') {
@@ -201,7 +203,11 @@ export function toolProposeMergeTvboxSites(args, ctx) {
   }
 
   const content = `${JSON.stringify(config, null, 2)}\n`;
-  const { errors: normalizeErrors, warnings, value } = normalizeResourceInput({ content }, target);
+  const {
+    errors: normalizeErrors,
+    warnings,
+    value,
+  } = normalizeResourceInput({ content }, target, data);
   if (normalizeErrors.length) {
     return { ok: false, errors: normalizeErrors, warnings, error: normalizeErrors[0] };
   }
@@ -262,8 +268,8 @@ function buildRemoveAction(args, ctx, target, { value, warnings, removed, sites,
   };
 }
 
-function loadRemoveConfig(args, ctx) {
-  const target = resolveTargetResource(args, ctx);
+function loadRemoveConfig(args, ctx, data) {
+  const target = resolveTargetResource(args, ctx, data);
   if (!target) {
     return { error: '找不到目标 TVBox 源，请先调用 list_resources 确认 id' };
   }
@@ -303,7 +309,8 @@ function buildRemoveResponse(action, target, removed, remaining) {
 }
 
 export function toolProposeRemoveTvboxSites(args, ctx) {
-  const loaded = loadRemoveConfig(args, ctx);
+  const data = resolveToolData(ctx);
+  const loaded = loadRemoveConfig(args, ctx, data);
   if (loaded.error) return { ok: false, error: loaded.error };
   const { target, config } = loaded;
   const inputs = collectRemoveInputs(args);
@@ -329,7 +336,11 @@ export function toolProposeRemoveTvboxSites(args, ctx) {
 
   config.sites = remaining;
   const nextContent = `${JSON.stringify(config, null, 2)}\n`;
-  const { errors, warnings, value } = normalizeResourceInput({ content: nextContent }, target);
+  const { errors, warnings, value } = normalizeResourceInput(
+    { content: nextContent },
+    target,
+    data,
+  );
   if (errors.length) {
     return { ok: false, errors, warnings, error: errors[0] };
   }

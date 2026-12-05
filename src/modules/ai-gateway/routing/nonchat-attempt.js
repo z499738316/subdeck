@@ -4,22 +4,15 @@ import { activeAbortTracker, markCandidateSelected } from '../abort-tracker.js';
 import { UPSTREAM_TIMEOUT_MS } from '../constants.js';
 import { AiUpstreamError } from '../errors.js';
 import { fetchAiUpstreamRaw, sanitizeUpstreamError, upstreamRedactValues } from '../http.js';
-import { clearCooldown, markCooldown } from '../state.js';
-import {
-  keyLogIdentity,
-  markUpstreamKeyFailure,
-  markUpstreamKeySuccess,
-  selectUpstreamKeys,
-} from '../upstream-keys.js';
 import { findEndpointByTypes } from './candidates.js';
 import { aiWithRowOverrides, matchedMappingOf } from '../../../shared/ai/models.js';
 
-function resourceKeyEntries(resource) {
+function resourceKeyEntries(resource, runtime) {
   const ai = resource.ai;
   if (normalizeAiAuthMode(ai?.auth) === 'none') {
     return { useMultiKey: false, keyEntries: [{ id: 'none', key: '' }] };
   }
-  const keyEntries = selectUpstreamKeys(resource);
+  const keyEntries = runtime.selectUpstreamKeys(resource);
   if (!keyEntries.length) {
     throw new AiUpstreamError(
       `AI 模型「${resource.name}」没有可用的上游密钥（未配置、已停用或全部冷却）`,
@@ -95,14 +88,20 @@ function nonChatFetchArguments(
     authFailureHint: prepared?.authFailureHint || '',
     badGatewayStatuses: prepared?.badGatewayStatuses || null,
     statusMap: prepared?.statusMap || null,
-    keyInfo: keyLogIdentity(keyEntry),
+    keyInfo:
+      keyEntry?.id === 'none'
+        ? { id: 0, name: '' }
+        : keyEntry
+          ? { id: Number(keyEntry.id), name: String(keyEntry.name || '') }
+          : null,
+    fetchImpl: ctx.runtime.fetchImpl,
   };
 }
 
 function reportNonChatAttemptSuccess(ctx, candidate, endpoint, keyInfo, keyEntry) {
   const { resource, row, target, mode } = candidate;
-  clearCooldown(resource.id);
-  if (keyInfo.useMultiKey) markUpstreamKeySuccess(resource.id, keyEntry);
+  ctx.runtime.state.clearCooldown(resource.id);
+  if (keyInfo.useMultiKey) ctx.runtime.markUpstreamKeySuccess(resource.id, keyEntry);
   if (typeof ctx.onUpstream === 'function') {
     try {
       ctx.onUpstream({
@@ -195,12 +194,12 @@ async function runNonChatKeyAttempts(ctx, target, payload) {
           break;
         }
         if (keyInfo.useMultiKey) {
-          markUpstreamKeyFailure(resource.id, keyEntry, err.upstreamStatus);
+          ctx.runtime.markUpstreamKeyFailure(resource.id, keyEntry, err.upstreamStatus);
         }
         continue;
       }
       ctx.lastError = err;
-      if (keyInfo.useMultiKey) markUpstreamKeyFailure(resource.id, keyEntry, 0);
+      if (keyInfo.useMultiKey) ctx.runtime.markUpstreamKeyFailure(resource.id, keyEntry, 0);
     }
   }
   return { outcome: null, modelFailed };
@@ -232,7 +231,7 @@ export async function attemptNonChatResource(ctx, candidate, candidateIndex = 1)
 
   let keyInfo;
   try {
-    keyInfo = resourceKeyEntries(resource);
+    keyInfo = resourceKeyEntries(resource, ctx.runtime);
   } catch (err) {
     ctx.lastError = err;
     return null;
@@ -259,7 +258,7 @@ export async function attemptNonChatResource(ctx, candidate, candidateIndex = 1)
   if (ctx.stopAll) return null;
   if (modelFailed) {
     const status = ctx.lastError instanceof AiUpstreamError ? ctx.lastError.upstreamStatus : 0;
-    markCooldown(resource.id, status);
+    ctx.runtime.state.markCooldown(resource.id, status);
   }
   return null;
 }

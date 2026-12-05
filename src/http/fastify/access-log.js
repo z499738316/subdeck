@@ -8,26 +8,16 @@
  */
 import { resolveClientIp } from '../../infra/client-ip.js';
 import { moduleLogger } from '../../infra/logger.js';
+import { sanitizeAccessPath as sanitizeAccessPathShared } from '../../shared/access-path.js';
 
 const LOG_MODULE = 'access-log';
 const MAX_PATH_LENGTH = 500;
 const MAX_USER_AGENT_LENGTH = 300;
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g; // eslint-disable-line no-control-regex -- 有意剥离 C0/DEL，防日志伪造
-const SIGNED_VIDEO_PATTERN =
-  /\/v1\/videos\/sdv1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{22}(?=\/content(?:\/|$)|$)/g;
 
-/** 路径脱敏：去 query、解码一次、去尾斜杠、剥控制字符、视频签名替换 [signed]。 */
+/** 路径脱敏：去 query（含解码后的 `%3F`）、解码一次、去尾斜杠、剥控制字符、视频签名替换 [signed]。 */
 export function sanitizeAccessPath(url) {
-  let pathname = String(url ?? '').split('?')[0] || '/';
-  try {
-    pathname = decodeURIComponent(pathname);
-  } catch {
-    // 非法编码保留原样；路由层会拒绝该请求。
-  }
-  pathname = pathname.replace(CONTROL_PATTERN, '');
-  pathname = pathname.replace(/\/+$/, '') || '/';
-  pathname = pathname.replace(SIGNED_VIDEO_PATTERN, '/v1/videos/[signed]');
-  return pathname.slice(0, MAX_PATH_LENGTH);
+  return sanitizeAccessPathShared(url, { maxLength: MAX_PATH_LENGTH });
 }
 
 export function sanitizeUserAgent(value) {

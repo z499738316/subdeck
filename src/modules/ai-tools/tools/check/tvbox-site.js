@@ -1,8 +1,21 @@
 import { HttpError } from '../../../../errors.js';
 import { resolveToolIo } from '../../io.js';
+import { TOOL_RESPONSE_HARD_LIMIT_BYTES, readResponseBuffer } from '../../read-limited.js';
 import { parseCmsJson, summarizeCmsJson, summarizeCmsXml } from '../cms.js';
 import { redactSecrets, toolError } from '../fetch.js';
 import { htmlToText } from '../text.js';
+
+async function readStageBuffer(response, maxBytes) {
+  try {
+    const { buffer } = await readResponseBuffer(response, {
+      maxBytes,
+      hardLimitBytes: TOOL_RESPONSE_HARD_LIMIT_BYTES,
+    });
+    return { buffer };
+  } catch (err) {
+    return { error: err instanceof HttpError ? err.message : '响应读取失败' };
+  }
+}
 
 export async function fetchStageText(
   url,
@@ -47,12 +60,13 @@ export async function fetchStageText(
       }
       continue;
     }
-    const buffer = Buffer.from(await response.arrayBuffer());
+    const read = await readStageBuffer(response, maxBytes);
+    if (read.error) return { ok: false, error: read.error };
     return {
       ok: true,
       status: response.status,
       contentType: response.headers.get('content-type') || '',
-      text: buffer.subarray(0, maxBytes).toString('utf8'),
+      text: read.buffer.toString('utf8'),
       finalUrl: current.href,
     };
   }
