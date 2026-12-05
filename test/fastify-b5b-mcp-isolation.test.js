@@ -1,0 +1,450 @@
+/*
+ * B5b-AC-08 隔离与 fail-closed：
+ * - B5b 组合根/路由/契约的静态 import 图不得回到旧 db/crypto/paths/mcp/http 实现；
+ * - 两个 DATA_DIR 的 Token、管理列表、SSE 与限流互不串扰；
+ * - 运行期 process.env.DATA_DIR 不影响注入库；
+ * - 缺 secret.key 时创建服务器固定 503，且不生成 key、不写半套行。
+ * 只使用回环地址与临时目录，0 真实外网。
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { closeB5b, createB5bApp, rpc } from './helpers/b5b-app.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+const GRAPH_ENTRIES = [
+  'src/composition/b5b-services.js',
+  'src/http/fastify/routes/b5b-mcp-routes.js',
+  'src/http/fastify/contracts/b5b-mcp-contracts.js',
+  'src/modules/b5b/mcp/admin-service.js',
+  'src/modules/b5b/mcp/gateway/index.js',
+  'src/modules/b5b/mcp/upstream/index.js',
+];
+
+// 禁止清单：旧 2.x 单例/门面/基础设施实现与旧 HTTP 面。
+const FORBIDDEN_FILES = new Set([
+  'src/db.js',
+  'src/infra/crypto.js',
+  'src/infra/paths.js',
+  'src/infra/public-url.js',
+  'src/logs.js',
+  'src/notifications.js',
+  'src/mcp.js',
+  'src/mcp-server.js',
+  'src/mcp-tokens.js',
+  'src/mcp-gateway.js',
+  'src/mcp-upstream.js',
+  'src/modules/ai-tools/service.js',
+  'src/modules/ai-tools/legacy-data.js',
+]);
+
+const ALLOWED_PURE_MODULES = [
+  'src/shared/token-format.js',
+  'src/shared/aggregate-expiry.js',
+  'src/modules/ai-tools/core.js',
+];
+
+const STATIC_IMPORT_RE =
+  /(?:^|\n)\s*(?:import\s+(?:[^;]*?\s+from\s+)?|export\s+(?:[^;]*?\s+from\s+)?)["']([^"']+)["']/g;
+const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function toRepoPath(absolutePath) {
+  return path.relative(ROOT, absolutePath).split(path.sep).join('/');
+}
+
+function resolveRelativeSpecifier(specifier, fromFile) {
+  const base = path.resolve(ROOT, path.dirname(fromFile), specifier);
+  for (const candidate of [base, `${base}.js`, path.join(base, 'index.js')]) {
+    try {
+      if (fs.statSync(candidate).isFile()) return toRepoPath(candidate);
+    } catch {
+      /* 继续尝试下一候选 */
+    }
+  }
+  return null;
+}
+
+function isForbidden(relativePath) {
+  if (FORBIDDEN_FILES.has(relativePath)) return true;
+  // 旧 HTTP 面（src/http 顶层/中间件/旧 routes）；src/http/fastify 是 3.0 新框架面，
+  // 本批路由/契约本身也在其中，不能整目录拉黑。
+  return relativePath.startsWith('src/http/') && !relativePath.startsWith('src/http/fastify/');
+}
+
+function scanImportGraph(entries) {
+  const seen = new Set();
+  const queue = [...entries];
+  const unresolved = [];
+  while (queue.length) {
+    const file = queue.shift();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const absolute = path.join(ROOT, file);
+    const text = fs.readFileSync(absolute, 'utf8');
+    const specifiers = new Set();
+    for (const match of text.matchAll(STATIC_IMPORT_RE)) specifiers.add(match[1]);
+    for (const match of text.matchAll(DYNAMIC_IMPORT_RE)) specifiers.add(match[1]);
+    for (const specifier of specifiers) {
+      if (!specifier.startsWith('.')) continue; // 包导入与 node: 内置模块不参与图解析
+      const resolved = resolveRelativeSpecifier(specifier, file);
+      if (!resolved) {
+        unresolved.push({ from: file, specifier });
+        continue;
+      }
+      if (!seen.has(resolved)) queue.push(resolved);
+    }
+  }
+  return { files: [...seen].sort(), unresolved };
+}
+
+function listSourceFiles(dir) {
+  const files = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) files.push(...listSourceFiles(full));
+    else if (entry.isFile() && entry.name.endsWith('.js')) files.push(toRepoPath(full));
+  }
+  return files.sort();
+}
+
+async function openSse(base, token) {
+  const response = await fetch(`${base}/mcp`, {
+    headers: { authorization: `Bearer ${token}`, accept: 'text/event-stream' },
+  });
+  assert.equal(response.status, 200);
+  assert.match(String(response.headers.get('content-type')), /^text\/event-stream/);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const state = { text: '', done: false };
+  const pump = (async () => {
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (value) state.text += decoder.decode(value, { stream: true });
+        if (done) break;
+      }
+    } catch {
+      /* 主动取消或连接结束 */
+    } finally {
+      state.done = true;
+    }
+  })();
+  const waitFor = async (predicate, timeoutMs) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (predicate()) return true;
+      await sleep(25);
+    }
+    return predicate();
+  };
+  return {
+    state,
+    readUntil: (needle, timeoutMs = 3000) => waitFor(() => state.text.includes(needle), timeoutMs),
+    waitDone: (timeoutMs = 3000) => waitFor(() => state.done, timeoutMs),
+    async close() {
+      try {
+        await reader.cancel();
+      } catch {
+        /* 已结束 */
+      }
+      await pump;
+    },
+  };
+}
+
+function createBuiltinToken(ctx, name, extra = {}) {
+  return ctx.app.services.b5b.admin.tokens.create(
+    { name, ...extra },
+    { endpointType: 'resource', endpointId: 0 },
+  );
+}
+
+function initializeMessage() {
+  return {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2025-06-18',
+      capabilities: {},
+      clientInfo: { name: 'b5b-isolation-test', version: '1.0.0' },
+    },
+  };
+}
+
+function callMessage(id = 2) {
+  return {
+    jsonrpc: '2.0',
+    id,
+    method: 'tools/call',
+    params: { name: 'list_subscriptions', arguments: {} },
+  };
+}
+
+test('B5b-AC-08：B5b 组合根/路由/契约递归 import 图 0 命中旧模块', () => {
+  const graph = scanImportGraph(GRAPH_ENTRIES);
+  assert.deepEqual(graph.unresolved, [], '存在无法解析的相对 import');
+  for (const entry of GRAPH_ENTRIES) {
+    assert.ok(graph.files.includes(entry), `入口未进入 import 图：${entry}`);
+  }
+
+  const hits = graph.files.filter(isForbidden);
+  assert.deepEqual(hits, [], `import 图命中了禁止清单：${hits.join(', ')}`);
+  for (const allowed of ALLOWED_PURE_MODULES) {
+    assert.ok(graph.files.includes(allowed), `缺少允许的纯模块：${allowed}`);
+  }
+
+  // 已知例外（显式登记，不参与静态 import 命中）：
+  // src/modules/ai-tools/data.js 用 createRequire + require('./legacy-data.js') 做
+  // 旧测试的懒加载兜底；3.0 组合根注入 ctx.data 不会走该分支。这里只单独断言
+  // 该 require 文案仅存在于 data.js，禁止清单仍要求 0 静态命中。
+  const legacyRequire = "require('./legacy-data.js')";
+  const requireFiles = listSourceFiles(path.join(ROOT, 'src'))
+    .filter((file) => fs.readFileSync(path.join(ROOT, file), 'utf8').includes(legacyRequire))
+    .sort();
+  assert.deepEqual(requireFiles, ['src/modules/ai-tools/data.js']);
+  assert.ok(graph.files.includes('src/modules/ai-tools/data.js'));
+  assert.equal(graph.files.includes('src/modules/ai-tools/legacy-data.js'), false);
+});
+
+async function assertTokenIsolation(appA, appB, baseA, baseB) {
+  // A/B 各自的 secret.key 与库独立；A 的明文在 B 必须是 401。
+  const tokenA = createBuiltinToken(appA, 'iso-a-token', { rateLimit: 1 });
+  const tokenB = createBuiltinToken(appB, 'iso-b-token');
+  const cross = await rpc(baseB, '/mcp', initializeMessage(), { token: tokenA.plaintext });
+  assert.equal(cross.response.status, 401);
+  assert.equal(cross.json.error.data.error_code, 'unauthorized');
+
+  // A 的 Token 限流 1 次/分钟只用尽 A 实例；B 用自己的 Token 仍 200。
+  const first = await rpc(baseA, '/mcp', callMessage(), { token: tokenA.plaintext });
+  assert.equal(first.response.status, 200);
+  assert.ok(first.json.result);
+  const second = await rpc(baseA, '/mcp', callMessage(), { token: tokenA.plaintext });
+  assert.equal(second.response.status, 429);
+  assert.equal(second.json.error.data.error_code, 'rate_limited');
+  const bCall = await rpc(baseB, '/mcp', callMessage(), { token: tokenB.plaintext });
+  assert.equal(bCall.response.status, 200);
+  assert.ok(bCall.json.result);
+  return { tokenA, tokenB };
+}
+
+async function assertServerListIsolation(appA, appB) {
+  // 管理列表互不可见（HTTP 层 + 各自库行）。
+  const createA = await appA.request('POST', '/api/v1/mcp/servers', {
+    body: {
+      name: 'A 隔离服务器',
+      slug: 'iso-a-server',
+      transport: 'http',
+      url: 'https://a.example.test/mcp',
+    },
+  });
+  assert.equal(createA.status, 201);
+  const createB = await appB.request('POST', '/api/v1/mcp/servers', {
+    body: {
+      name: 'B 隔离服务器',
+      slug: 'iso-b-server',
+      transport: 'http',
+      url: 'https://b.example.test/mcp',
+    },
+  });
+  assert.equal(createB.status, 201);
+  const listA = await appA.request('GET', '/api/v1/mcp/servers');
+  const listB = await appB.request('GET', '/api/v1/mcp/servers');
+  assert.equal(listA.status, 200);
+  assert.equal(listB.status, 200);
+  const slugsA = listA.json.data.map((item) => item.slug);
+  const slugsB = listB.json.data.map((item) => item.slug);
+  assert.ok(slugsA.includes('iso-a-server'));
+  assert.equal(slugsA.includes('iso-b-server'), false);
+  assert.ok(slugsB.includes('iso-b-server'));
+  assert.equal(slugsB.includes('iso-a-server'), false);
+  assert.equal(
+    appB.db.prepare('SELECT COUNT(*) AS count FROM mcp_servers WHERE slug = ?').get('iso-a-server')
+      .count,
+    0,
+  );
+  assert.equal(
+    appA.db.prepare('SELECT COUNT(*) AS count FROM mcp_servers WHERE slug = ?').get('iso-b-server')
+      .count,
+    0,
+  );
+}
+
+async function assertStreamIsolation(appA, appB, baseA, baseB, tokenA, tokenB, readers) {
+  // 两侧 SSE 各自注册在自己的网关状态里。
+  const streamA = await openSse(baseA, tokenA.plaintext);
+  readers.push(streamA);
+  const streamB = await openSse(baseB, tokenB.plaintext);
+  readers.push(streamB);
+  assert.equal(await streamA.readUntil('event: endpoint', 2000), true);
+  assert.equal(await streamB.readUntil('event: endpoint', 2000), true);
+  assert.equal(appA.app.services.b5b.gateway.streamCount(), 1);
+  assert.equal(appB.app.services.b5b.gateway.streamCount(), 1);
+
+  // 撤销 A Token：A 流收 token_revoked 并 EOF；B 流保持打开。
+  const revoke = await appA.request('DELETE', `/api/v1/mcp/tokens/${tokenA.item.id}`);
+  assert.equal(revoke.status, 204);
+  assert.equal(await streamA.readUntil('token_revoked', 3000), true);
+  assert.equal(await streamA.waitDone(3000), true);
+  assert.equal(appA.app.services.b5b.gateway.streamCount(), 0);
+  assert.equal(streamB.state.done, false);
+  assert.equal(streamB.state.text.includes('token_revoked'), false);
+  assert.equal(appB.app.services.b5b.gateway.streamCount(), 1);
+
+  // B 自己 PUT 工具开关只广播给 B 的流。
+  const toggle = await appB.request('PUT', '/api/v1/mcp/tools', {
+    body: { prefs: { list_subscriptions: false } },
+  });
+  assert.equal(toggle.status, 200);
+  assert.equal(await streamB.readUntil('notifications/tools/list_changed', 3000), true);
+  assert.equal(streamB.state.done, false);
+  assert.equal(appB.app.services.b5b.gateway.streamCount(), 1);
+}
+
+test('B5b-AC-08：双 DATA_DIR 的 Token、管理列表、SSE 与限流隔离', async (t) => {
+  const appA = await createB5bApp({ withAdmin: true });
+  t.after(() => closeB5b(appA));
+  const appB = await createB5bApp({ withAdmin: true });
+  t.after(() => closeB5b(appB));
+
+  const baseA = await appA.listen();
+  const baseB = await appB.listen();
+  const readers = [];
+  try {
+    const { tokenA, tokenB } = await assertTokenIsolation(appA, appB, baseA, baseB);
+    await assertServerListIsolation(appA, appB);
+    await assertStreamIsolation(appA, appB, baseA, baseB, tokenA, tokenB, readers);
+  } finally {
+    for (const reader of readers) await reader.close();
+  }
+});
+
+test('B5b-AC-08：process.env.DATA_DIR 指向 poison 目录时仍只写注入库', async (t) => {
+  const ctx = await createB5bApp({ withAdmin: true });
+  t.after(() => closeB5b(ctx));
+  const poison = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-b5b-poison-'));
+  t.after(() => fs.rmSync(poison, { recursive: true, force: true }));
+  const previous = process.env.DATA_DIR;
+  try {
+    process.env.DATA_DIR = poison;
+    const created = await ctx.request('POST', '/api/v1/mcp/servers', {
+      body: {
+        name: 'Poison Guard',
+        slug: 'poison-guard',
+        transport: 'http',
+        url: 'https://poison.example.test/mcp',
+      },
+    });
+    assert.equal(created.status, 201);
+    const row = ctx.db
+      .prepare('SELECT id, slug FROM mcp_servers WHERE slug = ?')
+      .get('poison-guard');
+    assert.ok(row, '资源应写入注入库');
+    assert.equal(row.slug, 'poison-guard');
+    assert.deepEqual(fs.readdirSync(poison), []);
+    assert.equal(fs.existsSync(path.join(poison, 'subdeck.db')), false);
+    assert.equal(fs.existsSync(path.join(poison, 'secret.key')), false);
+  } finally {
+    if (previous === undefined) delete process.env.DATA_DIR;
+    else process.env.DATA_DIR = previous;
+  }
+});
+
+test('B5b-AC-08：缺 secret.key 时创建 MCP 服务器固定 503 且无半套行', async (t) => {
+  const ctx = await createB5bApp({
+    withSecretKey: false,
+    withAdmin: true,
+    internalErrorSink: () => {},
+  });
+  t.after(() => closeB5b(ctx));
+  const keyPath = path.join(ctx.dir, 'secret.key');
+  assert.equal(fs.existsSync(keyPath), false);
+
+  const created = await ctx.request('POST', '/api/v1/mcp/servers', {
+    body: {
+      name: 'No Key Server',
+      transport: 'http',
+      url: 'https://nokey.example.test/mcp',
+    },
+  });
+  // 实测为 503 unavailable（crypto 端口 fail-closed）；不得创建成功。
+  assert.equal(created.status, 503);
+  assert.equal(created.json.error.code, 'unavailable');
+  assert.equal(fs.existsSync(keyPath), false);
+  assert.equal(
+    ctx.db.prepare('SELECT COUNT(*) AS count FROM mcp_servers').get().count,
+    0,
+    '缺 key 失败后不得留下半套 mcp_servers 行',
+  );
+});
+
+test('B5b-AC-08：缺 secret.key 时 Token 创建/轮换固定 503 且不写库', async (t) => {
+  const ctx = await createB5bApp({
+    withSecretKey: false,
+    withAdmin: true,
+    internalErrorSink: () => {},
+  });
+  t.after(() => closeB5b(ctx));
+  const created = await ctx.request('POST', '/api/v1/mcp/servers/0/tokens', {
+    body: { name: 'no-key-token' },
+  });
+  assert.equal(created.status, 503, created.text);
+  assert.equal(created.json.error.code, 'unavailable');
+  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM mcp_tokens').get().n, 0);
+
+  const now = new Date().toISOString();
+  const info = ctx.db
+    .prepare(
+      `INSERT INTO mcp_tokens
+        (name, endpoint_type, endpoint_id, profile, token_hash, token_prefix,
+         scopes, tool_scope, rate_limit, expires_at, enabled, created_at)
+       VALUES ('legacy', 'resource', 0, 'readonly', ?, 'sdk_legacy_b', 'read', '[]', 60, NULL, 1, ?)`,
+    )
+    .run('a'.repeat(64), now);
+  const rotated = await ctx.request(
+    'POST',
+    `/api/v1/mcp/tokens/${info.lastInsertRowid}/actions/rotate`,
+  );
+  assert.equal(rotated.status, 503, rotated.text);
+  assert.equal(rotated.json.error.code, 'unavailable');
+  const row = ctx.db
+    .prepare('SELECT token_hash, token_prefix FROM mcp_tokens WHERE id = ?')
+    .get(info.lastInsertRowid);
+  assert.equal(row.token_hash, 'a'.repeat(64));
+  assert.equal(row.token_prefix, 'sdk_legacy_b');
+  assert.equal(fs.existsSync(path.join(ctx.dir, 'secret.key')), false);
+});
+
+test('B5b-AC-08：notification seam 强制 no-op，注入 delivery 也不派发', async (t) => {
+  let delivered = 0;
+  const ctx = await createB5bApp({
+    withAdmin: true,
+    notificationDelivery: () => {
+      delivered += 1;
+    },
+  });
+  t.after(() => closeB5b(ctx));
+  const created = await ctx.request('POST', '/api/v1/mcp/servers', {
+    body: {
+      name: 'notify-guard',
+      transport: 'http',
+      url: 'http://127.0.0.1:1/mcp',
+      allowPrivate: true,
+    },
+  });
+  assert.equal(created.status, 201, created.text);
+  const checked = await ctx.request(
+    'POST',
+    `/api/v1/mcp/servers/${created.json.data.server.id}/actions/check`,
+    { body: {} },
+  );
+  assert.equal(checked.status, 200, checked.text);
+  assert.ok(['bad', 'warn'].includes(checked.json.data.result.status));
+  assert.equal(delivered, 0, 'B5b 不得派发真实通知');
+});

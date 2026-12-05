@@ -64,6 +64,7 @@ supersedes: []
 - `docs/reports/rewrite-3.0/b3c-report.md`
 - `docs/reports/rewrite-3.0/b4-report.md`
 - `docs/reports/rewrite-3.0/b5a-report.md`
+- `docs/reports/rewrite-3.0/b5b-report.md`
 
 ## 归档文档（archived，禁止作为当前规范）
 

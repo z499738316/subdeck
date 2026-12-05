@@ -20,6 +20,7 @@ import { registerB4MonitorsRoutes } from './routes/b4-monitors-routes.js';
 import { registerB4StatusPagesRoutes } from './routes/b4-status-pages-routes.js';
 import { registerB4ExternalRoutes } from './routes/b4-external-routes.js';
 import { registerB5aAiChatRoutes } from './routes/b5a-ai-chat-routes.js';
+import { registerB5bMcpRoutes } from './routes/b5b-mcp-routes.js';
 
 export async function registerSurface(app, options = {}) {
   registerHealth(app);
@@ -62,6 +63,9 @@ export async function registerSurface(app, options = {}) {
     }
     if (options.services.b5a) {
       registerB5aAiChatRoutes(app, { ...routeContext, b5a: options.services.b5a });
+    }
+    if (options.services.b5b) {
+      registerB5bMcpRoutes(app, { ...routeContext, b5b: options.services.b5b });
     }
   }
   registerStatic(app, { staticRoot: options.staticRoot, mountPath: options.mountPath });

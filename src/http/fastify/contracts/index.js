@@ -71,6 +71,7 @@ import {
   SCHEMAS as B5A_AI_CHAT_SCHEMAS,
   ROUTES as B5A_AI_CHAT_ROUTES,
 } from './b5a-ai-chat-contracts.js';
+import { SCHEMAS as B5B_MCP_SCHEMAS, ROUTES as B5B_MCP_ROUTES } from './b5b-mcp-contracts.js';
 
 export const API_SCHEMAS = Object.freeze({
   ...RESOURCES_SCHEMAS,
@@ -82,6 +83,7 @@ export const API_SCHEMAS = Object.freeze({
   ...B4_MONITORS_SCHEMAS,
   ...B4_STATUS_PAGES_SCHEMAS,
   ...B5A_AI_CHAT_SCHEMAS,
+  ...B5B_MCP_SCHEMAS,
   SetupRequest: SETUP_REQUEST,
   LoginRequest: LOGIN_REQUEST,
   AuthUserResponse: AUTH_USER_RESPONSE,
@@ -280,4 +282,5 @@ export const API_ROUTES = Object.freeze([
   ...B4_STATUS_PAGES_ROUTES,
 
   ...B5A_AI_CHAT_ROUTES,
+  ...B5B_MCP_ROUTES,
 ]);

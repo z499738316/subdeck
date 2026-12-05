@@ -104,6 +104,17 @@ export function sendExternalFrameworkError(kind, request, reply) {
   const raw = reply.raw;
   const method = String(request.method || '').toUpperCase();
   if (kind === 'cc') return sendCcFrameworkError(request, raw);
+  if (kind === 'mcp') {
+    // 框架级错误（非法百分号/超长参数）发生在路由匹配前：按旧协议原生 404 JSON 输出。
+    return sendJsonOld(request, raw, 404, {
+      jsonrpc: '2.0',
+      error: {
+        code: -32004,
+        message: 'Endpoint not found',
+        data: { error_code: 'endpoint_not_found' },
+      },
+    });
+  }
   if (kind === 'status-page') return sendStatusPage404(request, raw);
   const pathname = stripDeckPrefix(rawPathname(request.raw?.url));
   if (kind === 'report') {

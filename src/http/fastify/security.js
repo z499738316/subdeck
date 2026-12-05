@@ -6,6 +6,7 @@
  * onSend 兜底补齐；frameworkErrors 不经过 onSend，由错误出口显式调用 applySecurityHeaders。
  */
 import { isTrustedProxyRequest } from '../../infra/client-ip.js';
+import { HSTS_VALUE, PERMISSIONS_POLICY } from '../../shared/security-headers.js';
 
 export const CSP_POLICY = [
   "default-src 'self'",
@@ -21,10 +22,7 @@ export const CSP_POLICY = [
   "frame-ancestors 'none'",
 ].join('; ');
 
-export const PERMISSIONS_POLICY =
-  'camera=(), microphone=(), geolocation=(), payment=(), usb=(), magnetometer=(), gyroscope=(), accelerometer=()';
-
-export const HSTS_VALUE = 'max-age=15552000';
+export { HSTS_VALUE, PERMISSIONS_POLICY };
 
 function firstHeaderValue(value) {
   if (typeof value !== 'string') return '';

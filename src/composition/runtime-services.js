@@ -1,0 +1,218 @@
+/*
+ * 3.0 组合根 runtime 服务装配（从 fastify-app 拆出）：
+ * 把注入选项归一化为 runtime，再按 B3a/B3b/B3c/B4/B5a/B5b 顺序构建。
+ * 只做依赖传递，不读旧 db/crypto/paths，不产生进程级副作用。
+ */
+import { resolvePublicUrl } from '../infra/public-url.js';
+import { isTrustedProxyRequest } from '../infra/client-ip.js';
+import { createB3aServices } from './b3a-services.js';
+import { createB3bServices } from './b3b-services.js';
+import { createB3cServices } from './b3c-services.js';
+import { createB4Services } from './b4-services.js';
+import { createB5aServicesFromApp } from './b5a-services.js';
+import { buildB5bRuntime } from './b5b-services.js';
+
+const SERVICE_OPTION_KEYS = [
+  'db',
+  'dataDir',
+  'keyPath',
+  'holidaysFetchForYear',
+  'onRetentionChange',
+  'aiTestTimeoutMs',
+  'substoreBaseUrl',
+  'substoreClient',
+  'fetchImpl',
+  'notificationDelivery',
+  'b3bClock',
+  'crypto',
+  'b3cClock',
+  'dnsLookup',
+  'b3cTiming',
+  'staticRoot',
+  'b4Clock',
+  'b4AgentAssetRoots',
+  'b4VmConfig',
+  'b4PingCapability',
+  'b4ReportEnqueue',
+  'b4Crypto',
+  'b4DnsLookup',
+  'b4Env',
+  'b5aClock',
+  'b5aGetSetting',
+  'b5aSecretKey',
+  'b5bClock',
+  'b5bWebSocketImpl',
+  'b5bSpawnImpl',
+  'b5bEnv',
+  'b5bToolAssertSafeUrl',
+  'b5bHeartbeatMs',
+];
+
+function buildB3aRuntime(db, options) {
+  return createB3aServices({
+    db,
+    dataDir: options.dataDir,
+    keyPath: options.keyPath,
+    authService: options.authService,
+    holidaysFetchForYear: options.holidaysFetchForYear,
+    onRetentionChange: options.onRetentionChange,
+    aiTestTimeoutMs: options.aiTestTimeoutMs,
+  });
+}
+
+function buildB3bRuntime(db, options) {
+  return createB3bServices({
+    db,
+    dataDir: options.dataDir,
+    keyPath: options.keyPath,
+    substoreBaseUrl: options.substoreBaseUrl,
+    substoreClient: options.substoreClient,
+    fetchImpl: options.fetchImpl,
+    notificationDelivery: options.notificationDelivery,
+    clock: options.b3bClock,
+    crypto: options.crypto,
+  });
+}
+
+function buildB3cRuntime(db, options) {
+  return createB3cServices({
+    db,
+    dataDir: options.dataDir,
+    keyPath: options.keyPath,
+    substoreBaseUrl: options.substoreBaseUrl,
+    substoreClient: options.substoreClient,
+    fetchImpl: options.fetchImpl,
+    notificationDelivery: options.notificationDelivery,
+    crypto: options.crypto,
+    clock: options.b3cClock,
+    dnsLookup: options.dnsLookup,
+    timing: options.b3cTiming,
+  });
+}
+
+function buildB4PublicUrlSeam(env) {
+  const trustProxy = env?.TRUST_PROXY;
+  const proxySecret = env?.PROXY_SECRET;
+  return {
+    resolvePublicUrl: (request, options = {}) =>
+      resolvePublicUrl(request, { ...options, trustProxy, proxySecret }),
+    isTrustedProxyRequest: (request) => isTrustedProxyRequest(request, { trustProxy, proxySecret }),
+  };
+}
+
+function buildB4Runtime(db, options) {
+  return createB4Services({
+    db,
+    dataDir: options.dataDir,
+    keyPath: options.keyPath,
+    staticRoot: options.staticRoot,
+    crypto: options.b4Crypto,
+    clock: options.b4Clock,
+    agentAssetRoots: options.b4AgentAssetRoots,
+    vmConfig: options.b4VmConfig,
+    fetchImpl: options.fetchImpl,
+    pingCapability: options.b4PingCapability,
+    dnsLookup: options.b4DnsLookup,
+    enqueueMetrics: options.b4ReportEnqueue,
+    env: options.b4Env ?? process.env,
+    publicUrl: buildB4PublicUrlSeam(options.b4Env ?? process.env),
+  });
+}
+
+function createRuntimeOptions(options) {
+  return {
+    db: options.db ?? null,
+    dataDir: options.dataDir ?? '',
+    keyPath: options.keyPath ?? '',
+    authService: options.authService,
+    holidaysFetchForYear: options.holidaysFetchForYear ?? null,
+    onRetentionChange: options.onRetentionChange ?? null,
+    aiTestTimeoutMs: options.aiTestTimeoutMs ?? 30000,
+    substoreBaseUrl: options.substoreBaseUrl ?? '',
+    substoreClient: options.substoreClient ?? null,
+    fetchImpl: options.fetchImpl ?? globalThis.fetch,
+    notificationDelivery: options.notificationDelivery ?? null,
+    b3bClock: options.b3bClock ?? Date.now,
+    crypto: options.crypto ?? null,
+    b3cClock: options.b3cClock ?? Date.now,
+    dnsLookup: options.dnsLookup,
+    b3cTiming: options.b3cTiming ?? null,
+    staticRoot: options.staticRoot ?? '',
+    b4Clock: options.b4Clock ?? Date.now,
+    b4AgentAssetRoots: options.b4AgentAssetRoots ?? null,
+    b4VmConfig: options.b4VmConfig ?? null,
+    b4PingCapability: options.b4PingCapability ?? null,
+    b4ReportEnqueue: options.b4ReportEnqueue ?? null,
+    b4Crypto: options.b4Crypto ?? null,
+    b4DnsLookup: options.b4DnsLookup,
+    b4Env: options.b4Env ?? null,
+    b5aClock: options.b5aClock ?? null,
+    b5aGetSetting: options.b5aGetSetting ?? null,
+    b5aSecretKey: options.b5aSecretKey,
+    b5bClock: options.b5bClock ?? null,
+    b5bWebSocketImpl: options.b5bWebSocketImpl ?? null,
+    b5bSpawnImpl: options.b5bSpawnImpl ?? null,
+    b5bEnv: options.b5bEnv ?? options.b4Env ?? null,
+    b5bToolAssertSafeUrl: options.b5bToolAssertSafeUrl ?? null,
+    b5bHeartbeatMs: options.b5bHeartbeatMs ?? null,
+  };
+}
+
+function buildB5aRuntime(runtime, b3a, b3b) {
+  return createB5aServicesFromApp({
+    db: runtime.db,
+    options: runtime,
+    crypto: runtime.crypto || b3b.crypto,
+    settingsService: b3a.settingsService,
+    subscriptions: b3b.subscriptions,
+    loadHolidayCalendar: b3a.holidaysService
+      ? () => b3a.holidaysService.loadHolidayCalendar()
+      : null,
+  });
+}
+
+function buildB5bRuntimeFromOptions(runtime, b3a, b3b, b5a) {
+  return buildB5bRuntime({
+    db: runtime.db,
+    crypto: runtime.crypto || b3b.crypto,
+    fetchImpl: runtime.fetchImpl,
+    clock: runtime.b5bClock ?? Date.now,
+    dataDir: runtime.dataDir,
+    // B5b 不接线通知派发：不转发 app options 的 notificationDelivery（B7 再显式打开）。
+    auditWriter: b3a.auditWriter,
+    toolData: b5a.aiChat?.toolData ?? null,
+    toolAssertSafeUrl: runtime.b5bToolAssertSafeUrl,
+    publicUrl: buildB4PublicUrlSeam(runtime.b5bEnv ?? process.env),
+    WebSocketImpl: runtime.b5bWebSocketImpl,
+    spawnImpl: runtime.b5bSpawnImpl,
+    heartbeatMs: runtime.b5bHeartbeatMs ?? undefined,
+  });
+}
+
+export function createRuntimeServices(options) {
+  const runtime = createRuntimeOptions(options);
+  if (!runtime.db) return null;
+  const b3a = buildB3aRuntime(runtime.db, runtime);
+  const b3b = buildB3bRuntime(runtime.db, runtime);
+  const b4 = buildB4Runtime(runtime.db, runtime);
+  const b5a = buildB5aRuntime(runtime, b3a, b3b);
+  const b5b = buildB5bRuntimeFromOptions(runtime, b3a, b3b, b5a);
+  return {
+    ...b3a,
+    b3c: buildB3cRuntime(runtime.db, runtime),
+    b3b,
+    b4,
+    b5a,
+    b5b,
+  };
+}
+
+export function splitAppOptions(options) {
+  const rest = { ...options };
+  const serviceOptions = {};
+  for (const key of SERVICE_OPTION_KEYS) {
+    serviceOptions[key] = rest[key];
+    delete rest[key];
+  }
+  return { serviceOptions, fastifyOptions: rest };
+}

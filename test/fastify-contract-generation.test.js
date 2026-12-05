@@ -24,7 +24,8 @@ const LEGACY_ROUTE_MARKERS = [
   '/api/v1/secure',
 ];
 const SCHEMA_NAMES = Object.keys(API_SCHEMAS);
-// B3a 17 + B3b 44 + B3c 16 + B4 18 = 96 路径；操作 19 + 58 + 17 + 25 = 120。
+// B3a+B3b+B3c+B4+B5a 96 路径 / 120 操作；B5b MCP 管理面新增 24 路径 / 37 操作，
+// 共 120 路径 / 157 操作。
 const B3_PATHS = [
   '/api/v1/ai/chat',
   '/api/v1/hosts',
@@ -122,6 +123,31 @@ const B3_PATHS = [
   '/api/v1/subscriptions/{id}',
   '/api/v1/subscriptions/{id}/actions/create-link',
   '/api/v1/subscriptions/{id}/enabled',
+  // B5b MCP 管理面（24 路径 / 37 操作）
+  '/api/v1/mcp/aggregations',
+  '/api/v1/mcp/aggregations/{id}',
+  '/api/v1/mcp/aggregations/{id}/actions/check',
+  '/api/v1/mcp/aggregations/{id}/servers',
+  '/api/v1/mcp/aggregations/{id}/servers/{sid}',
+  '/api/v1/mcp/aggregations/{id}/servers/{sid}/actions/check',
+  '/api/v1/mcp/aggregations/{id}/tokens',
+  '/api/v1/mcp/aggregations/{id}/tools',
+  '/api/v1/mcp/export',
+  '/api/v1/mcp/preview',
+  '/api/v1/mcp/profiles',
+  '/api/v1/mcp/public-url',
+  '/api/v1/mcp/servers',
+  '/api/v1/mcp/servers/{id}',
+  '/api/v1/mcp/servers/{id}/actions/check',
+  '/api/v1/mcp/servers/{id}/actions/test-call',
+  '/api/v1/mcp/servers/{id}/tokens',
+  '/api/v1/mcp/servers/{id}/tools',
+  '/api/v1/mcp/tokens',
+  '/api/v1/mcp/tokens/{id}',
+  '/api/v1/mcp/tokens/{id}/actions/rotate',
+  '/api/v1/mcp/tokens/{id}/tools',
+  '/api/v1/mcp/tools',
+  '/api/v1/mcp/tools/actions/reset',
 ];
 
 let tempDirs = [];
@@ -184,7 +210,7 @@ function assertOpenApiPaths(doc) {
     (sum, pathItem) => sum + Object.keys(pathItem).length,
     0,
   );
-  assert.equal(operationCount, 120, 'B3a+B3b+B3c+B4 必须恰有 120 条操作（96 条路径）');
+  assert.equal(operationCount, 157, 'B3a+B3b+B3c+B4+B5a+B5b 必须恰有 157 条操作（120 条路径）');
   assert.equal(
     Object.keys(doc.paths).some((path) => path.startsWith('/deck')),
     false,
@@ -231,6 +257,7 @@ function assertOpenApiComponents(doc) {
     'reason',
     'reasons',
     'status',
+    'tool',
     'type',
   ]);
   const meData = doc.components.schemas.MeResponse.properties.data;
@@ -263,7 +290,7 @@ function assertOpenApiComponents(doc) {
   assert.equal(cache.delete.responses['204'].content, undefined, 'DELETE cache 204 不得有响应体');
 }
 
-test('OpenAPI 3.1 只包含 B3a+B3b+B3c+B4 120 条路由与错误契约', () => {
+test('OpenAPI 3.1 只包含 B3a+B3b+B3c+B4+B5a+B5b 157 条路由与错误契约', () => {
   const doc = JSON.parse(runs[0].openApiText);
   assertOpenApiPaths(doc);
   assertOpenApiComponents(doc);

@@ -212,11 +212,11 @@ test('B5a-AC-10：/cc 不进 OpenAPI/前端类型，契约只新增 /api/v1/ai/c
   const doc = JSON.parse(openapi);
   assert.ok(doc.paths['/api/v1/ai/chat']);
   assert.equal(doc.paths['/api/v1/ai/chat'].post.operationId, 'aiChat');
-  assert.equal(Object.keys(doc.paths).length, 96);
+  assert.equal(Object.keys(doc.paths).length, 120);
   const operations = Object.values(doc.paths).reduce(
     (sum, item) => sum + Object.keys(item).length,
     0,
   );
-  assert.equal(operations, 120);
+  assert.equal(operations, 157);
   assert.equal(doc.paths['/api/ai/chat'], undefined);
 });

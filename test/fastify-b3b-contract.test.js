@@ -1,5 +1,5 @@
 /*
- * B3b-AC-10 通用契约：120 操作/58 B3b 路由、认证/CSRF/404/405/422/429、分页边界、
+ * B3b-AC-10 通用契约：157 操作/58 B3b 路由、认证/CSRF/404/405/422/429、分页边界、
  * no-store/requestId、限流集合、OpenAPI 产物一致。
  */
 import assert from 'node:assert/strict';
@@ -33,6 +33,12 @@ function paramPath(routePath) {
     .replace(/:vid/g, '1');
 }
 
+// find-my-way 数字约束注册的 manifest url 形如 `/api/v1/mcp/servers/:id(^[0-9]{1,12}$)`；
+// registry 的 path 不含约束，查表前只对 manifest url 去掉 `(...)`。
+function stripConstraint(url) {
+  return url.replace(/\([^)]*\)/g, '');
+}
+
 // B4 监控域受限路由（写/动作/reveal 30、下载 20/5、metrics 60）
 const B4_RATE_ROUTES = [
   'POST /api/v1/hosts',
@@ -57,15 +63,15 @@ const B4_RATE_ROUTES = [
   'POST /api/v1/status-pages/current/actions/reset-slug',
 ];
 
-test('路由清单：120 操作、B3b 恰 58、全部受保护、无 csrf:false/accessLog（HEAD 仅 B4 下载）', async (t) => {
+test('路由清单：157 操作、B3b 恰 58、全部受保护、无 csrf:false/accessLog（HEAD 仅 B4 下载）', async (t) => {
   const ctx = await createB3bApp();
   t.after(() => closeB3b(ctx));
   const apiRoutes = ctx.app.routeManifest.filter((route) => /\/api\/v1\//.test(route.url));
   const root = apiRoutes.filter((route) => route.url.startsWith('/api/v1/'));
   const deck = apiRoutes.filter((route) => route.url.startsWith('/deck/api/v1/'));
-  assert.equal(root.length, 120);
-  assert.equal(deck.length, 120);
-  assert.equal(API_ROUTES.length, 120);
+  assert.equal(root.length, 157);
+  assert.equal(deck.length, 157);
+  assert.equal(API_ROUTES.length, 157);
   const b3bOps = API_ROUTES.filter((route) => isB3b(route.path));
   assert.equal(b3bOps.length, 58);
   const headRoutes = apiRoutes.filter((route) => route.methods.includes('HEAD'));
@@ -92,7 +98,9 @@ test('路由清单：120 操作、B3b 恰 58、全部受保护、无 csrf:false/
   );
   for (const route of root) {
     const meta = API_ROUTES.find(
-      (item) => item.path === route.url && route.methods.includes(item.method.toUpperCase()),
+      (item) =>
+        item.path === stripConstraint(route.url) &&
+        route.methods.includes(item.method.toUpperCase()),
     );
     assert.ok(meta, `${route.methods} ${route.url} 不在契约 registry`);
     assert.ok(route.schema, `${route.url} 缺少 schema`);
@@ -184,47 +192,61 @@ test('严格 body 布尔/未知字段 422；空集合 totalPages=1；删除 204 
   assert.equal(deletion.headers['cache-control'], 'no-store');
 });
 
-test('限流集合恰为 01 登记路由；429 带整数 Retry-After 且只在头', async (t) => {
-  const expected = new Set([
-    'POST /api/v1/resources/import',
-    'POST /api/v1/resources/:id/actions/sync',
-    'POST /api/v1/resources/:id/secrets/ai-key/reveal',
-    'POST /api/v1/resources/:id/ai-upstream-keys/:keyId/actions/test',
-    'POST /api/v1/resources/:id/tvbox-templates/preview',
-    'POST /api/v1/aggregates/preview',
-    'POST /api/v1/aggregates/:id/links',
-    'POST /api/v1/aggregates/:id/actions/prepare-links',
-    'POST /api/v1/subscriptions/preview',
-    'POST /api/v1/subscriptions/:id/actions/create-link',
-    'POST /api/v1/notification-channels/actions/test',
-    'POST /api/v1/notification-channels/:id/actions/test',
-    // B3a 既有受限路由（同一 manifest）
-    'POST /api/v1/settings/ai/test',
-    'PUT /api/v1/settings/password',
-    // B3c 新增受限路由
-    'POST /api/v1/check-runs',
-    'POST /api/v1/check-runs/:id/actions/cancel',
-    'GET /api/v1/check-runs/:id/export',
-    'POST /api/v1/book-source-checks/:hash/actions/check',
-    'POST /api/v1/tvbox/preview',
-    'GET /api/v1/ai/usage',
-    'POST /api/v1/ai/models/actions/test',
-    'POST /api/v1/ai/models/actions/fetch',
-    // B5a 新增受限路由
-    'POST /api/v1/ai/chat',
-    ...B4_RATE_ROUTES,
-  ]);
-  let now = 1_000_000;
-  const ctx = await createB3bApp({ rateLimitNow: () => now });
-  t.after(() => closeB3b(ctx));
+const EXPECTED_RATE_ROUTES = new Set([
+  'POST /api/v1/resources/import',
+  'POST /api/v1/resources/:id/actions/sync',
+  'POST /api/v1/resources/:id/secrets/ai-key/reveal',
+  'POST /api/v1/resources/:id/ai-upstream-keys/:keyId/actions/test',
+  'POST /api/v1/resources/:id/tvbox-templates/preview',
+  'POST /api/v1/aggregates/preview',
+  'POST /api/v1/aggregates/:id/links',
+  'POST /api/v1/aggregates/:id/actions/prepare-links',
+  'POST /api/v1/subscriptions/preview',
+  'POST /api/v1/subscriptions/:id/actions/create-link',
+  'POST /api/v1/notification-channels/actions/test',
+  'POST /api/v1/notification-channels/:id/actions/test',
+  // B3a 既有受限路由（同一 manifest）
+  'POST /api/v1/settings/ai/test',
+  'PUT /api/v1/settings/password',
+  // B3c 新增受限路由
+  'POST /api/v1/check-runs',
+  'POST /api/v1/check-runs/:id/actions/cancel',
+  'GET /api/v1/check-runs/:id/export',
+  'POST /api/v1/book-source-checks/:hash/actions/check',
+  'POST /api/v1/tvbox/preview',
+  'GET /api/v1/ai/usage',
+  'POST /api/v1/ai/models/actions/test',
+  'POST /api/v1/ai/models/actions/fetch',
+  // B5a 新增受限路由
+  'POST /api/v1/ai/chat',
+  ...B4_RATE_ROUTES,
+]);
+
+function collectRateLimitedRoutes(routeManifest) {
   const actual = new Set();
-  for (const route of ctx.app.routeManifest) {
+  for (const route of routeManifest) {
     if (!route.url.startsWith('/api/v1/') || !route.config?.rateLimit) continue;
+    // B5b MCP 管理面按档位单独断言（120 读 / 30 写 / 10 action+export），不做逐路径枚举。
+    if (route.url.startsWith('/api/v1/mcp/')) continue;
     actual.add(`${route.methods[0]} ${route.url}`);
   }
-  assert.deepEqual([...actual].sort(), [...expected].sort());
-  const resourceId = seedAiResource(ctx.db);
-  const pathname = `/api/v1/resources/${resourceId}/secrets/ai-key/reveal`;
+  return actual;
+}
+
+function assertMcpRateLimits(routeManifest) {
+  const mcpRoutes = routeManifest.filter((route) => route.url.startsWith('/api/v1/mcp/'));
+  assert.equal(mcpRoutes.length, 37);
+  for (const route of mcpRoutes) {
+    assert.ok(route.config?.rateLimit, `${route.url} 缺少 rateLimit`);
+    assert.equal(route.config.rateLimit.key, 'ip', `${route.url} 限流键必须为 ip`);
+    assert.ok(
+      [120, 30, 10].includes(route.config.rateLimit.max),
+      `${route.url} 限流档位 ${route.config.rateLimit.max} 不在 {120,30,10}`,
+    );
+  }
+}
+
+async function assertRateLimitExhaustion(ctx, pathname) {
   for (let index = 0; index < 10; index += 1) {
     const allowed = await ctx.request('POST', pathname);
     assert.equal(allowed.statusCode, 200, allowed.payload);
@@ -234,20 +256,34 @@ test('限流集合恰为 01 登记路由；429 带整数 Retry-After 且只在�
   assert.equal(json(limited).error.code, 'rate_limited');
   assert.match(String(limited.headers['retry-after']), /^[0-9]+$/);
   assert.equal(Object.hasOwn(json(limited).error, 'retryAfter'), false);
+}
+
+test('限流集合恰为 01 登记路由；429 带整数 Retry-After 且只在头', async (t) => {
+  let now = 1_000_000;
+  const ctx = await createB3bApp({ rateLimitNow: () => now });
+  t.after(() => closeB3b(ctx));
+  assert.deepEqual(
+    [...collectRateLimitedRoutes(ctx.app.routeManifest)].sort(),
+    [...EXPECTED_RATE_ROUTES].sort(),
+  );
+  assertMcpRateLimits(ctx.app.routeManifest);
+  const resourceId = seedAiResource(ctx.db);
+  const pathname = `/api/v1/resources/${resourceId}/secrets/ai-key/reveal`;
+  await assertRateLimitExhaustion(ctx, pathname);
   now += 60_000;
   const recovered = await ctx.request('POST', pathname);
   assert.equal(recovered.statusCode, 200, recovered.payload);
 });
 
-test('OpenAPI committed 产物：96 路径/120 操作、无 /deck、类型含新 schema', () => {
+test('OpenAPI committed 产物：120 路径/157 操作、无 /deck、类型含新 schema', () => {
   const doc = JSON.parse(fs.readFileSync(path.join(ROOT, 'contracts/openapi.json'), 'utf8'));
   assert.match(doc.openapi, /^3\.1/);
   const operations = Object.values(doc.paths).reduce(
     (sum, item) => sum + Object.keys(item).length,
     0,
   );
-  assert.equal(Object.keys(doc.paths).length, 96);
-  assert.equal(operations, 120);
+  assert.equal(Object.keys(doc.paths).length, 120);
+  assert.equal(operations, 157);
   assert.equal(
     Object.keys(doc.paths).some((item) => item.startsWith('/deck')),
     false,

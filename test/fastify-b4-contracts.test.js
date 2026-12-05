@@ -64,8 +64,8 @@ function generate(outDir) {
   });
 }
 
-test('registry：120 操作/96 路径，B4 恰 25 操作/18 路径，全部受保护', async (t) => {
-  assert.equal(API_ROUTES.length, 120);
+test('registry：157 操作/120 路径，B4 恰 25 操作/18 路径，全部受保护', async (t) => {
+  assert.equal(API_ROUTES.length, 157);
   const b4 = b4Routes();
   assert.equal(b4.length, 25);
   assert.equal(new Set(b4.map((route) => route.path)).size, 18);
@@ -93,15 +93,15 @@ test('registry：120 操作/96 路径，B4 恰 25 操作/18 路径，全部受�
   }
 });
 
-test('OpenAPI 3.1 只含管理面：96 路径/120 操作，无 /deck、外部路径、旧内部路径', () => {
+test('OpenAPI 3.1 只含管理面：120 路径/157 操作，无 /deck、外部路径、旧内部路径', () => {
   const doc = JSON.parse(fs.readFileSync(path.join(ROOT, 'contracts/openapi.json'), 'utf8'));
   assert.match(doc.openapi, /^3\.1/);
-  assert.equal(Object.keys(doc.paths).length, 96);
+  assert.equal(Object.keys(doc.paths).length, 120);
   const operations = Object.values(doc.paths).reduce(
     (sum, item) => sum + Object.keys(item).length,
     0,
   );
-  assert.equal(operations, 120);
+  assert.equal(operations, 157);
   assert.equal(
     Object.keys(doc.paths).some((item) => item.startsWith('/deck')),
     false,
@@ -113,6 +113,10 @@ test('OpenAPI 3.1 只含管理面：96 路径/120 操作，无 /deck、外部路
     '/api/host/agent/{version}/{file}',
     '/i/{id}',
     '/status-page/{slug}',
+    // B5b MCP 外部面（协议入口，不进 OpenAPI）
+    '/mcp',
+    '/mcp/s/{slug}',
+    '/mcp/g/{slug}',
   ]) {
     assert.equal(doc.paths[external], undefined, `外部路径不得进入 OpenAPI：${external}`);
   }

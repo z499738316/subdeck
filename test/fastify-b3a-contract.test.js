@@ -1,6 +1,7 @@
 /*
  * B3a-AC-07 + B3b-AC-10：契约产物与路由集合。OpenAPI 两次生成一致、committed 生成物一致、
- * 120 条操作（B3a 19 + B3b 58 + B3c 17 + B4 25）、公开集合 8、无 csrf:false、旧路径 404、405+Allow、响应 schema 严格。
+ * 157 条操作（B3a 19 + B3b 58 + B3c 17 + B4 25 + B5a 1 + B5b 37）、公开集合 8、无 csrf:false、
+ * 旧路径 404、405+Allow、响应 schema 严格。
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -105,6 +106,12 @@ function sha256(text) {
   return createHash('sha256').update(text).digest('hex');
 }
 
+// find-my-way 数字约束注册的 manifest url 形如 `/api/v1/mcp/servers/:id(^[0-9]{1,12}$)`；
+// registry 的 path 不含约束，查表前只对 manifest url 去掉 `(...)`。
+function stripConstraint(url) {
+  return url.replace(/\([^)]*\)/g, '');
+}
+
 function generate(outDir) {
   return spawnSync(process.execPath, ['scripts/contract/generate.mjs', '--out', outDir], {
     cwd: REPO_ROOT,
@@ -157,7 +164,7 @@ test('生成器两次逐字节一致且与 committed 生成物一致', () => {
       (sum, item) => sum + Object.keys(item).length,
       0,
     );
-    assert.equal(operations, 120);
+    assert.equal(operations, 157);
     assert.equal(doc.servers, undefined);
     assert.equal(
       Object.keys(doc.paths).some((item) => item.startsWith('/deck')),
@@ -168,15 +175,15 @@ test('生成器两次逐字节一致且与 committed 生成物一致', () => {
   }
 });
 
-test('路由集合：120×2、公开 8、无 csrf:false、响应 schema 严格', async (t) => {
+test('路由集合：157×2、公开 8、无 csrf:false、响应 schema 严格', async (t) => {
   const context = await createB3aApp();
   t.after(() => closeB3a(context));
   const { app } = context;
   const apiRoutes = app.routeManifest.filter((route) => /\/api\/v1\//.test(route.url));
   const root = apiRoutes.filter((route) => route.url.startsWith('/api/v1/'));
   const deck = apiRoutes.filter((route) => route.url.startsWith('/deck/api/v1/'));
-  assert.equal(root.length, 120);
-  assert.equal(deck.length, 120);
+  assert.equal(root.length, 157);
+  assert.equal(deck.length, 157);
 
   const publicRoutes = apiRoutes.filter((route) => route.config?.auth === false);
   assert.equal(publicRoutes.length, 8);
@@ -192,7 +199,7 @@ test('路由集合：120×2、公开 8、无 csrf:false、响应 schema 严格',
   for (const route of root) {
     assert.ok(route.schema, `${route.url} 缺少 schema`);
     const meta = API_ROUTES.find(
-      (item) => item.path === route.url && route.methods.includes(item.method),
+      (item) => item.path === stripConstraint(route.url) && route.methods.includes(item.method),
     );
     assert.ok(meta, `${route.url} 不在契约 registry`);
     const successStatus = String(meta.success.status);

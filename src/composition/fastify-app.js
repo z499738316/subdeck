@@ -7,14 +7,13 @@
  * → csrf → auth guard → body/query 准入 → rate limit → 错误处理器/404/405
  * → JSON parser → query 语义(preValidation) → 根与 /deck surface。
  * 默认不产生 DB/文件副作用：auth 服务在第一次需要时才懒加载 src/auth.js。
+ * 领域服务构建在 runtime-services.js，B5b runtime 由 b5b-services.js 组装。
  */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import { BODY_LIMIT } from '../infra/config.js';
-import { resolvePublicUrl } from '../infra/public-url.js';
-import { isTrustedProxyRequest } from '../infra/client-ip.js';
 import { registerRequestId, genReqId } from '../http/fastify/request-id.js';
 import { registerSecurityHeaders } from '../http/fastify/security.js';
 import { registerAccessLog } from '../http/fastify/access-log.js';
@@ -31,12 +30,12 @@ import { registerJsonParser } from '../http/fastify/json-parser.js';
 import { parseQuery } from '../http/fastify/query-parser.js';
 import { registerQuerySemantics } from '../http/fastify/query-semantics.js';
 import { registerSurface } from '../http/fastify/surface.js';
-import { createB3aServices } from './b3a-services.js';
-import { createB3bServices } from './b3b-services.js';
-import { createB3cServices } from './b3c-services.js';
-import { createB4Services } from './b4-services.js';
-import { createB5aServicesFromApp } from './b5a-services.js';
+import { createRuntimeServices, splitAppOptions } from './runtime-services.js';
 import { registerB5aCcRoutes } from '../modules/b5a/gateway/plugin.js';
+import {
+  registerB5bMcpGateway,
+  createMcpProtocolHandler,
+} from '../modules/b5b/mcp/gateway/plugin.js';
 
 export { MAX_PARAM_LENGTH };
 
@@ -145,6 +144,7 @@ async function registerCrossCutting(app, options) {
   registerErrorHandling(app, {
     internalErrorSink: options.internalErrorSink,
     routeManifest: app.routeManifest,
+    mcpFallback: options.mcpFallback,
   });
   registerJsonParser(app);
   for (const [contentType, parser] of Object.entries(options.contentTypeParsers)) {
@@ -165,175 +165,13 @@ async function registerMountedSurfaces(app, surfaceOptions) {
 function registerServiceLifecycle(app, services) {
   if (!services?.dispose && !services?.b3b?.dispose && !services?.b4?.dispose) return;
   app.addHook('onClose', async () => {
+    services?.b5b?.dispose?.();
     services?.b4?.dispose?.();
     services?.b5a?.dispose?.();
     services?.b3c?.dispose?.();
     services?.b3b?.dispose?.();
     services?.dispose?.();
   });
-}
-
-function buildB3aRuntime(db, options) {
-  return createB3aServices({
-    db,
-    dataDir: options.dataDir,
-    keyPath: options.keyPath,
-    authService: options.authService,
-    holidaysFetchForYear: options.holidaysFetchForYear,
-    onRetentionChange: options.onRetentionChange,
-    aiTestTimeoutMs: options.aiTestTimeoutMs,
-  });
-}
-
-function buildB3bRuntime(db, options) {
-  return createB3bServices({
-    db,
-    dataDir: options.dataDir,
-    keyPath: options.keyPath,
-    substoreBaseUrl: options.substoreBaseUrl,
-    substoreClient: options.substoreClient,
-    fetchImpl: options.fetchImpl,
-    notificationDelivery: options.notificationDelivery,
-    clock: options.b3bClock,
-    crypto: options.crypto,
-  });
-}
-
-function buildB3cRuntime(db, options) {
-  return createB3cServices({
-    db,
-    dataDir: options.dataDir,
-    keyPath: options.keyPath,
-    substoreBaseUrl: options.substoreBaseUrl,
-    substoreClient: options.substoreClient,
-    fetchImpl: options.fetchImpl,
-    notificationDelivery: options.notificationDelivery,
-    crypto: options.crypto,
-    clock: options.b3cClock,
-    dnsLookup: options.dnsLookup,
-    timing: options.b3cTiming,
-  });
-}
-
-function buildB4PublicUrlSeam(env) {
-  const trustProxy = env?.TRUST_PROXY;
-  const proxySecret = env?.PROXY_SECRET;
-  return {
-    resolvePublicUrl: (request, options = {}) =>
-      resolvePublicUrl(request, { ...options, trustProxy, proxySecret }),
-    isTrustedProxyRequest: (request) => isTrustedProxyRequest(request, { trustProxy, proxySecret }),
-  };
-}
-
-function buildB4Runtime(db, options) {
-  return createB4Services({
-    db,
-    dataDir: options.dataDir,
-    keyPath: options.keyPath,
-    staticRoot: options.staticRoot,
-    crypto: options.b4Crypto,
-    clock: options.b4Clock,
-    agentAssetRoots: options.b4AgentAssetRoots,
-    vmConfig: options.b4VmConfig,
-    fetchImpl: options.fetchImpl,
-    pingCapability: options.b4PingCapability,
-    dnsLookup: options.b4DnsLookup,
-    enqueueMetrics: options.b4ReportEnqueue,
-    env: options.b4Env ?? process.env,
-    publicUrl: buildB4PublicUrlSeam(options.b4Env ?? process.env),
-  });
-}
-
-function createRuntimeServices(options) {
-  const runtime = {
-    db: options.db ?? null,
-    dataDir: options.dataDir ?? '',
-    keyPath: options.keyPath ?? '',
-    authService: options.authService,
-    holidaysFetchForYear: options.holidaysFetchForYear ?? null,
-    onRetentionChange: options.onRetentionChange ?? null,
-    aiTestTimeoutMs: options.aiTestTimeoutMs ?? 30000,
-    substoreBaseUrl: options.substoreBaseUrl ?? '',
-    substoreClient: options.substoreClient ?? null,
-    fetchImpl: options.fetchImpl ?? globalThis.fetch,
-    notificationDelivery: options.notificationDelivery ?? null,
-    b3bClock: options.b3bClock ?? Date.now,
-    crypto: options.crypto ?? null,
-    b3cClock: options.b3cClock ?? Date.now,
-    dnsLookup: options.dnsLookup,
-    b3cTiming: options.b3cTiming ?? null,
-    staticRoot: options.staticRoot ?? '',
-    b4Clock: options.b4Clock ?? Date.now,
-    b4AgentAssetRoots: options.b4AgentAssetRoots ?? null,
-    b4VmConfig: options.b4VmConfig ?? null,
-    b4PingCapability: options.b4PingCapability ?? null,
-    b4ReportEnqueue: options.b4ReportEnqueue ?? null,
-    b4Crypto: options.b4Crypto ?? null,
-    b4DnsLookup: options.b4DnsLookup,
-    b4Env: options.b4Env ?? null,
-    b5aClock: options.b5aClock ?? null,
-    b5aGetSetting: options.b5aGetSetting ?? null,
-    b5aSecretKey: options.b5aSecretKey,
-  };
-  if (!runtime.db) return null;
-  const b3a = buildB3aRuntime(runtime.db, runtime);
-  const b3b = buildB3bRuntime(runtime.db, runtime);
-  return {
-    ...b3a,
-    b3c: buildB3cRuntime(runtime.db, runtime),
-    b3b,
-    b4: buildB4Runtime(runtime.db, runtime),
-    b5a: createB5aServicesFromApp({
-      db: runtime.db,
-      options: runtime,
-      crypto: runtime.crypto || b3b.crypto,
-      settingsService: b3a.settingsService,
-      subscriptions: b3b.subscriptions,
-      loadHolidayCalendar: b3a.holidaysService
-        ? () => b3a.holidaysService.loadHolidayCalendar()
-        : null,
-    }),
-  };
-}
-
-const SERVICE_OPTION_KEYS = [
-  'db',
-  'dataDir',
-  'keyPath',
-  'holidaysFetchForYear',
-  'onRetentionChange',
-  'aiTestTimeoutMs',
-  'substoreBaseUrl',
-  'substoreClient',
-  'fetchImpl',
-  'notificationDelivery',
-  'b3bClock',
-  'crypto',
-  'b3cClock',
-  'dnsLookup',
-  'b3cTiming',
-  'staticRoot',
-  'b4Clock',
-  'b4AgentAssetRoots',
-  'b4VmConfig',
-  'b4PingCapability',
-  'b4ReportEnqueue',
-  'b4Crypto',
-  'b4DnsLookup',
-  'b4Env',
-  'b5aClock',
-  'b5aGetSetting',
-  'b5aSecretKey',
-];
-
-function splitAppOptions(options) {
-  const rest = { ...options };
-  const serviceOptions = {};
-  for (const key of SERVICE_OPTION_KEYS) {
-    serviceOptions[key] = rest[key];
-    delete rest[key];
-  }
-  return { serviceOptions, fastifyOptions: rest };
 }
 
 export async function buildApp(options = {}) {
@@ -363,6 +201,8 @@ export async function buildApp(options = {}) {
   // 测试/排障注入点：显式读取每实例服务（冷却/ASR/日志等），不改变响应契约。
   app.decorate('services', services);
   const authService = services?.authService || injectedAuthService;
+  // `/mcp` 协议处理器同时用于 7 方法路由与 notFound 兜底（TRACE/PROPFIND 等）。
+  const mcpProtocolHandler = services?.b5b ? createMcpProtocolHandler(services.b5b.gateway) : null;
   registerServiceLifecycle(app, services);
   await registerCrossCutting(app, {
     authService,
@@ -373,9 +213,16 @@ export async function buildApp(options = {}) {
     internalErrorSink,
     rateLimitNow,
     contentTypeParsers,
+    mcpFallback: mcpProtocolHandler,
   });
   if (services?.b5a) {
     registerB5aCcRoutes(app, { dispatcher: services.b5a.dispatcher });
+  }
+  if (services?.b5b) {
+    registerB5bMcpGateway(app, {
+      gateway: services.b5b.gateway,
+      handleProtocolRequest: mcpProtocolHandler,
+    });
   }
   await registerMountedSurfaces(app, {
     staticRoot,

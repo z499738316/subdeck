@@ -37,8 +37,8 @@ async function makeApp(t) {
   return ctx;
 }
 
-test('registry：120 操作/96 路径，B3c 恰 17，全部受保护、无 csrf:false/HEAD/accessLog', async (t) => {
-  assert.equal(API_ROUTES.length, 120);
+test('registry：157 操作/120 路径，B3c 恰 17，全部受保护、无 csrf:false/HEAD/accessLog', async (t) => {
+  assert.equal(API_ROUTES.length, 157);
   const b3c = API_ROUTES.filter((route) => isB3c(route.path));
   assert.equal(b3c.length, 17);
   assert.equal(new Set(b3c.map((route) => route.path)).size, 16);
@@ -46,8 +46,8 @@ test('registry：120 操作/96 路径，B3c 恰 17，全部受保护、无 csrf:
   const apiRoutes = ctx.app.routeManifest.filter((route) => /\/api\/v1\//.test(route.url));
   const root = apiRoutes.filter((route) => route.url.startsWith('/api/v1/'));
   const deck = apiRoutes.filter((route) => route.url.startsWith('/deck/api/v1/'));
-  assert.equal(root.length, 120);
-  assert.equal(deck.length, 120);
+  assert.equal(root.length, 157);
+  assert.equal(deck.length, 157);
   for (const route of ctx.app.routeManifest) {
     if (!isB3c(route.url.replace('/deck', ''))) continue;
     assert.notEqual(route.config?.auth, false, `${route.url} 不得公开`);
@@ -158,15 +158,15 @@ test('Location 带当前挂载前缀（根与 /deck）', async (t) => {
   assert.equal(deck2.headers.location, `/deck/api/v1/check-runs/${json(deck2).data.id}`);
 });
 
-test('OpenAPI：16 路径/17 操作、无 /deck、CSV content、pricing 恰一条', () => {
+test('OpenAPI：120 路径/157 操作（B3c 16 路径/17 操作）、无 /deck、CSV content、pricing 恰一条', () => {
   const doc = JSON.parse(fs.readFileSync(path.join(ROOT, 'contracts/openapi.json'), 'utf8'));
   assert.match(doc.openapi, /^3\.1/);
   const operations = Object.values(doc.paths).reduce(
     (sum, item) => sum + Object.keys(item).length,
     0,
   );
-  assert.equal(Object.keys(doc.paths).length, 96);
-  assert.equal(operations, 120);
+  assert.equal(Object.keys(doc.paths).length, 120);
+  assert.equal(operations, 157);
   assert.equal(
     Object.keys(doc.paths).some((item) => item.startsWith('/deck')),
     false,
@@ -199,6 +199,7 @@ test('OpenAPI：16 路径/17 操作、无 /deck、CSV content、pricing 恰一�
     'reason',
     'reasons',
     'status',
+    'tool',
     'type',
   ]);
   const pricing = API_ROUTES.filter((route) => route.path === '/api/v1/ai/pricing/preview');

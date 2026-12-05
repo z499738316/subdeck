@@ -45,11 +45,13 @@ export function isApiPath(pathname) {
   return API_ROUTE_PATTERN.test(String(pathname || ''));
 }
 
-/** 返回外部面类别（report/agent/install-link/status-page/cc）或 null。 */
+/** 返回外部面类别（report/agent/install-link/status-page/cc/mcp）或 null。 */
 export function externalKindOfPathname(pathname) {
   const raw = String(pathname ?? '');
-  // `/cc` 只按原始 URL 严格识别：不 strip `/deck`，`/deck/cc/*` 仍不是网关。
+  // `/cc` 与 `/mcp` 只按原始 URL 严格字面识别：不 strip `/deck`，`/deck/mcp` 仍不是网关；
+  // `/mcpfoo` 不命中（必须段边界）。
   if (raw === '/cc' || raw.startsWith('/cc/')) return 'cc';
+  if (raw === '/mcp' || raw.startsWith('/mcp/')) return 'mcp';
   const path = withoutDeckPrefix(raw);
   if (!path.startsWith('/')) return null;
   for (const [kind, prefix] of EXTERNAL_PREFIXES) {
@@ -78,6 +80,16 @@ function matchRoute(routeUrl, pathname, maxParamLength) {
     if (routeSegment === '*') return { overlong };
     if (routeSegment.startsWith(':')) {
       if (!value) return null;
+      const constraint = routeSegment.match(/^:[A-Za-z0-9_]+(?:\((.*)\))?$/);
+      if (constraint && constraint[1]) {
+        let matched;
+        try {
+          matched = new RegExp(`^(?:${constraint[1]})$`).test(value);
+        } catch {
+          matched = false;
+        }
+        if (!matched) return null;
+      }
       if (value.length > maxParamLength) overlong = true;
     } else if (routeSegment !== value) {
       return null;

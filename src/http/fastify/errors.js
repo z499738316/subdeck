@@ -310,7 +310,10 @@ export function createFrameworkErrors({ internalErrorSink } = {}) {
   };
 }
 
-export function registerErrorHandling(app, { internalErrorSink, routeManifest } = {}) {
+export function registerErrorHandling(
+  app,
+  { internalErrorSink, routeManifest, mcpFallback = null } = {},
+) {
   app.setErrorHandler((error, request, reply) => {
     if (reply.sent) return;
     // 外部冻结面不被 3.0 错误体改写；路由应自行输出协议原生错误，这里只做兜底。
@@ -331,7 +334,13 @@ export function registerErrorHandling(app, { internalErrorSink, routeManifest } 
     sendApiError(reply, request, normalized);
   });
 
-  app.setNotFoundHandler((request, reply) => {
+  app.setNotFoundHandler(async (request, reply) => {
+    // `/mcp` 外部面：未注册方法（TRACE/PROPFIND 等）仍由 MCP 协议处理器输出
+    // 旧协议 405/404 JSON，不落外层 text/plain 404；`/mcpfoo`/`/deck/mcp` 不命中。
+    if (mcpFallback && externalFrameworkKind(request.raw?.url) === 'mcp') {
+      await mcpFallback(request, reply);
+      return;
+    }
     const pathname = decodePathname(request.raw?.url);
     if (pathname === null || !isApiPath(pathname)) return sendTextNotFound(reply);
     // 外部路径逐条显式注册并自行输出协议原生 404；兜底也绝不用 3.0 JSON 体。

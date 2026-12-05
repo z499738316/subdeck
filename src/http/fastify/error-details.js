@@ -4,6 +4,20 @@
  */
 import { sanitizeText } from './text.js';
 
+// B5b：MCP 网关 tool 相关错误只允许回传有界 tool 名。
+function normalizeToolDetails(code, details) {
+  if (
+    code !== 'unknown_tool' &&
+    code !== 'tool_disabled' &&
+    code !== 'tool_not_found' &&
+    code !== 'confirmation_required'
+  ) {
+    return null;
+  }
+  const tool = sanitizeText(details?.tool, 128);
+  return tool ? { tool } : null;
+}
+
 export function normalizeDetails(code, details) {
   if (code === 'unknown_query_parameter') {
     const parameter = sanitizeText(details?.parameter, 128);
@@ -60,5 +74,5 @@ export function normalizeDetails(code, details) {
       .filter(Boolean);
     return missing.length ? { missing } : null;
   }
-  return null;
+  return normalizeToolDetails(code, details);
 }

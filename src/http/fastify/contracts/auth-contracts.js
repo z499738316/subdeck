@@ -47,6 +47,7 @@ export const API_ERROR = {
             reasons: { type: 'array', items: { type: 'string' } },
             reason: { type: 'string' },
             nextAllowedAt: { type: 'string' },
+            tool: { type: 'string' },
           },
         },
       },

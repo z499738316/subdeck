@@ -1,0 +1,157 @@
+/*
+ * B5b MCP 资源 CRUD（注入 repo/crypto/clock/cache）：删除事务内撤销 Token、
+ * 清理工具开关/缓存/资源行；配置变更重置检查状态并清空派生数据。
+ * 服务工厂只组装 ctx，CRUD 流程在模块顶层复用。
+ */
+import { HttpError } from '../../../infra/errors.js';
+import { decodeMcpConfig } from './config.js';
+import { normalizeMcpServerInput } from './normalize.js';
+import { serializeServerView } from './serialize.js';
+import { assertMcpSlug, generateMcpSlug, nextResourceId } from './slug.js';
+
+function notFound() {
+  return new HttpError(404, 'MCP 服务器不存在', { code: 'not_found' });
+}
+
+function slugConflict() {
+  return new HttpError(409, '该 slug 已被其他 MCP 使用', { code: 'slug_conflict' });
+}
+
+function resolveSlug(ctx, input, existingRow = null) {
+  if (input?.slug !== undefined && String(input.slug).trim() !== '') {
+    const slug = assertMcpSlug(input.slug);
+    if (ctx.repo.resourceSlugExists(slug, existingRow ? Number(existingRow.id) : null)) {
+      throw slugConflict();
+    }
+    return slug;
+  }
+  if (existingRow) return existingRow.slug;
+  return generateMcpSlug({
+    name: String(input?.name ?? '').trim(),
+    prefix: 'mcp',
+    id: nextResourceId(ctx.repo),
+    exists: (candidate) => ctx.repo.resourceSlugExists(candidate),
+  });
+}
+
+function createResource(ctx, input = {}, publicInfo = {}) {
+  const value = normalizeMcpServerInput({ dataDir: ctx.dataDir }, input, null, {});
+  const slug = resolveSlug(ctx, input);
+  const now = new Date(Number(ctx.clock())).toISOString();
+  const info = ctx.repo.db
+    .prepare(
+      `INSERT INTO mcp_servers
+        (name, slug, transport, config_cipher, host, enabled, direct_enabled,
+         builtin, locked, last_check_status, last_check_at, last_error, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 'unknown', NULL, '', ?, ?)`,
+    )
+    .run(
+      value.name,
+      slug,
+      value.transport,
+      ctx.crypto.encryptSecret(JSON.stringify(value.config)),
+      value.host,
+      value.enabled ? 1 : 0,
+      value.directEnabled ? 1 : 0,
+      now,
+      now,
+    );
+  const context = { repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock };
+  return serializeServerView(context, ctx.repo.getResourceRow(info.lastInsertRowid), publicInfo);
+}
+
+function updateResource(ctx, id, input = {}, publicInfo = {}) {
+  const row = ctx.repo.getResourceRow(id);
+  if (!row) throw notFound();
+  const existing = { row, config: decodeMcpConfig(ctx.crypto, row.config_cipher) };
+  const value = normalizeMcpServerInput({ dataDir: ctx.dataDir }, input, existing, {});
+  const slug = resolveSlug(ctx, input, row);
+  const configChanged =
+    value.transport !== row.transport ||
+    JSON.stringify(value.config) !== JSON.stringify(existing.config);
+  ctx.repo.db
+    .prepare(
+      `UPDATE mcp_servers
+          SET name = ?, slug = ?, transport = ?, config_cipher = ?, host = ?,
+              enabled = ?, direct_enabled = ?, updated_at = ?
+        WHERE id = ?`,
+    )
+    .run(
+      value.name,
+      slug,
+      value.transport,
+      ctx.crypto.encryptSecret(JSON.stringify(value.config)),
+      value.host,
+      value.enabled ? 1 : 0,
+      value.directEnabled ? 1 : 0,
+      new Date(Number(ctx.clock())).toISOString(),
+      Number(id),
+    );
+  if (configChanged) {
+    ctx.repo.db
+      .prepare(
+        `UPDATE mcp_servers
+            SET last_check_status = 'unknown', last_check_at = NULL, last_error = '',
+                last_error_code = ''
+          WHERE id = ?`,
+      )
+      .run(Number(id));
+    ctx.cache.deleteToolCache('resource', Number(id));
+    ctx.repo.deleteResourceToolPrefs(id);
+  }
+  const context = { repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock };
+  return serializeServerView(context, ctx.repo.getResourceRow(id), publicInfo);
+}
+
+function removeResource(ctx, id) {
+  const row = ctx.repo.getResourceRow(id);
+  if (!row) throw notFound();
+  const context = { repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock };
+  // 删除前先做需要解密的序列化：缺 key/坏密文返回 503，数据保持不变。
+  const resource = serializeServerView(context, row);
+  let tokenIds = [];
+  ctx.repo.transaction(() => {
+    tokenIds = ctx.repo.db
+      .prepare(
+        `SELECT id FROM mcp_tokens
+          WHERE endpoint_type = 'resource' AND endpoint_id = ? AND revoked_at IS NULL`,
+      )
+      .all(Number(id))
+      .map((item) => Number(item.id));
+    const timestamp = new Date(Number(ctx.clock())).toISOString();
+    for (const tokenId of tokenIds) {
+      ctx.repo.db
+        .prepare('UPDATE mcp_tokens SET revoked_at = ?, enabled = 0 WHERE id = ?')
+        .run(timestamp, tokenId);
+    }
+    ctx.repo.deleteResourceToolPrefs(id);
+    ctx.cache.deleteToolCache('resource', Number(id));
+    ctx.repo.db.prepare('DELETE FROM mcp_servers WHERE id = ?').run(Number(id));
+  });
+  return { resource, tokenIds };
+}
+
+function assertResourceExists(ctx, id) {
+  const row = ctx.repo.getResourceRow(id);
+  if (!row) throw notFound();
+  return row;
+}
+
+export function createResourceService({
+  repo,
+  crypto,
+  cache,
+  dataDir = '',
+  clock = Date.now,
+} = {}) {
+  if (!repo || !crypto) throw new Error('createResourceService 需要 repo 与 crypto');
+  const ctx = { repo, crypto, cache, dataDir, clock };
+  return {
+    create: (input, publicInfo) => createResource(ctx, input, publicInfo),
+    update: (id, input, publicInfo) => updateResource(ctx, id, input, publicInfo),
+    remove: (id) => removeResource(ctx, id),
+    assertExists: (id) => assertResourceExists(ctx, id),
+    serialize: (row, info) =>
+      serializeServerView({ repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock }, row, info),
+  };
+}
