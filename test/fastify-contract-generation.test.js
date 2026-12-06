@@ -343,8 +343,10 @@ test('生产依赖符合运行时白名单', () => {
     '@fastify/cors',
     '@fastify/etag',
     '@fastify/helmet',
+    '@fastify/multipart',
     '@fastify/rate-limit',
     '@fastify/request-context',
+    '@fastify/static',
     'fastify',
     'pino',
   ]);

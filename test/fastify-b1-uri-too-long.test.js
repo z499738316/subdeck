@@ -60,7 +60,7 @@ test('超长路径参数（> maxParamLength）返回 414 uri_too_long，根与 /
   }
 });
 
-test('正常长度参数仍命中路由；未注册的超长路径仍是 404', async () => {
+test('正常长度参数仍命中路由；未注册的超长 API 路径为 414', async () => {
   const ok = await request(port, { path: '/api/v1/__uri/param/ok' });
   assert.equal(ok.status, 200);
   assert.deepEqual(ok.json(), { data: { id: 'ok' } });
@@ -68,7 +68,8 @@ test('正常长度参数仍命中路由；未注册的超长路径仍是 404', a
   assert.equal(deckOk.status, 200);
   assert.deepEqual(deckOk.json(), { data: { id: 'deck-ok' } });
   const unknown = await request(port, { path: `/api/v1/__uri/unknown/${LONG_PARAM}` });
-  assertUnifiedError(unknown, 404, 'not_found');
+  // 静态 wildcard 统一边界：未注册的超长 API 路径同样按 414 处理。
+  assertUnifiedError(unknown, 414, 'uri_too_long');
   assert.equal(unknown.headers.allow, undefined);
 });
 

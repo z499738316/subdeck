@@ -12,12 +12,13 @@ export const RUNTIME_DEPENDENCY_WHITELIST = Object.freeze([
   '@fastify/cors',
   '@fastify/etag',
   '@fastify/helmet',
+  '@fastify/multipart',
   '@fastify/rate-limit',
   '@fastify/request-context',
+  '@fastify/static',
   'fastify',
   'pino',
 ]);
-const LEGACY_STATIC = ['@fastify', 'static'].join('/');
 
 export function runtimeDependencyKeys(pkg) {
   return Object.keys(pkg?.dependencies ?? {}).sort();
@@ -38,8 +39,6 @@ export function assertLockfileDependencies(lock, label = 'package-lock.json') {
     [...RUNTIME_DEPENDENCY_WHITELIST],
     `${label} 根 dependencies 必须与 package.json 白名单一致`,
   );
-  const serialized = JSON.stringify(lock);
-  assert.ok(!serialized.includes(LEGACY_STATIC), `${label} 不得残留旧静态插件（依赖或传递依赖）`);
 }
 
 /** 返回运行时源码里白名单之外的裸模块 import。 */

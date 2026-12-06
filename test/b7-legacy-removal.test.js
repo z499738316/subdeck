@@ -231,8 +231,10 @@ test('运行时依赖白名单与 Docker healthcheck 不变', () => {
     '@fastify/cors',
     '@fastify/etag',
     '@fastify/helmet',
+    '@fastify/multipart',
     '@fastify/rate-limit',
     '@fastify/request-context',
+    '@fastify/static',
     'fastify',
     'pino',
   ]);

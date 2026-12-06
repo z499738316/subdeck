@@ -19,7 +19,6 @@ import { assertDockerRuntimeContract } from './helpers/docker-runtime-contract.j
  */
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
-const LEGACY_STATIC = ['@fastify', 'static'].join('/');
 const pkg = JSON.parse(read('package.json'));
 const lock = JSON.parse(read('package-lock.json'));
 
@@ -29,8 +28,10 @@ test('package.json 直接运行时依赖精确等于白名单', () => {
     '@fastify/cors',
     '@fastify/etag',
     '@fastify/helmet',
+    '@fastify/multipart',
     '@fastify/rate-limit',
     '@fastify/request-context',
+    '@fastify/static',
     'fastify',
     'pino',
   ]);
@@ -41,8 +42,10 @@ test('package.json 直接运行时依赖精确等于白名单', () => {
       '@fastify/cors',
       '@fastify/etag',
       '@fastify/helmet',
+      '@fastify/multipart',
       '@fastify/rate-limit',
       '@fastify/request-context',
+      '@fastify/static',
       'fastify',
       'pino',
     ],
@@ -50,33 +53,8 @@ test('package.json 直接运行时依赖精确等于白名单', () => {
   assertRuntimeDependencyWhitelist(pkg);
 });
 
-test('锁文件根依赖一致，且不残留旧静态插件', () => {
+test('锁文件根依赖一致', () => {
   assertLockfileDependencies(lock);
-  assert.equal(
-    lock.packages[''].dependencies[LEGACY_STATIC],
-    undefined,
-    '锁文件根依赖不得包含旧静态插件',
-  );
-  assert.equal(lock.packages[`node_modules/${LEGACY_STATIC}`], undefined);
-});
-
-test('旧静态插件已从 package.json、锁文件、src、Dockerfile 移除', () => {
-  for (const rel of ['package.json', 'package-lock.json', 'Dockerfile']) {
-    assert.ok(!read(rel).includes(LEGACY_STATIC), rel);
-  }
-  const walk = (dir) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.name.endsWith('.js')) {
-        assert.ok(
-          !fs.readFileSync(full, 'utf8').includes(LEGACY_STATIC),
-          path.relative(root, full),
-        );
-      }
-    }
-  };
-  walk(path.join(root, 'src'));
 });
 
 test('运行时代码裸模块 import 只能是白名单或 node: 内置', () => {

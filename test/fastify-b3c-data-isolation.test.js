@@ -214,8 +214,10 @@ test('B7：旧 HTTP/旧 DB 路径不存在；package 依赖白名单不变', () 
     '@fastify/cors',
     '@fastify/etag',
     '@fastify/helmet',
+    '@fastify/multipart',
     '@fastify/rate-limit',
     '@fastify/request-context',
+    '@fastify/static',
     'fastify',
     'pino',
   ]);

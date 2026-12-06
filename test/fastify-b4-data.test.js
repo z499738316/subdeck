@@ -486,8 +486,10 @@ test('AC-10 边界：旧 HTTP/入口路径不存在；依赖白名单', () => {
     '@fastify/cors',
     '@fastify/etag',
     '@fastify/helmet',
+    '@fastify/multipart',
     '@fastify/rate-limit',
     '@fastify/request-context',
+    '@fastify/static',
     'fastify',
     'pino',
   ]);
@@ -499,8 +501,10 @@ test('AC-10 边界：旧 HTTP/入口路径不存在；依赖白名单', () => {
     '@fastify/cors',
     '@fastify/etag',
     '@fastify/helmet',
+    '@fastify/multipart',
     '@fastify/rate-limit',
     '@fastify/request-context',
+    '@fastify/static',
     'fastify',
     'pino',
   ]);

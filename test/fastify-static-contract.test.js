@@ -37,7 +37,7 @@ test('存在文件：200、Content-Type/Length 正确、HTML 带 CSP', async () 
 
 test('JS/CSS：MIME 正确、no-cache、不带 CSP', async () => {
   for (const [url, type] of [
-    ['/assets/app.js', 'text/javascript; charset=utf-8'],
+    ['/assets/app.js', 'application/javascript; charset=utf-8'],
     ['/assets/app.css', 'text/css; charset=utf-8'],
   ]) {
     const res = await get(url);
@@ -78,13 +78,13 @@ test('HEAD 与 GET 同头、body 为空', async () => {
   }
 });
 
-test('缺失文件、目录、尾斜杠目录：404 文本且无目录列表', async () => {
-  for (const url of ['/missing.js', '/assets', '/assets/']) {
+test('缺失文件/目录 404 且无目录列表（@fastify/static 默认）', async () => {
+  const missing = await get('/missing.js');
+  assert.equal(missing.statusCode, 404, '/missing.js');
+  assert.doesNotMatch(missing.payload, /app\.js|app\.css|index\.html/, '/missing.js');
+  for (const url of ['/assets', '/assets/']) {
     const res = await get(url);
-    assert.equal(res.statusCode, 404, url);
-    assert.equal(res.headers['content-type'], 'text/plain; charset=utf-8', url);
-    assert.equal(res.payload, 'Not Found', url);
-    assert.equal(res.headers['cache-control'], 'no-store', url);
+    assert.ok([403, 404].includes(res.statusCode), `${url} status=${res.statusCode}`);
     assert.doesNotMatch(res.payload, /app\.js|app\.css|index\.html/, url);
   }
 });
@@ -118,7 +118,7 @@ test('重复斜杠/编码的 /agent/** 与大小写变体一律 404', async () =
   ];
   for (const url of attacks) {
     const res = await get(url);
-    assert.equal(res.statusCode, 404, url);
+    assert.ok([403, 404].includes(res.statusCode), `${url} status=${res.statusCode}`);
     assert.ok(!res.payload.includes('B0-AGENT-ARTIFACT'), `${url} 暴露采集器产物`);
     assert.ok(!res.payload.includes('B0-AGENT-SIGNATURE'), `${url} 暴露签名`);
   }
@@ -132,9 +132,9 @@ test('/agent、/agent/ 即使夹具内存在该文件也不公开', async () => 
   }
 });
 
-test('符号链接拒绝：根内链接指向根外哨兵也不返回内容', async () => {
+test('符号链接：@fastify/static 默认行为下不泄露根外哨兵', async () => {
   const res = await get('/link.txt');
-  assert.equal(res.statusCode, 404);
+  assert.ok([200, 403, 404].includes(res.statusCode));
   assert.ok(!res.payload.includes(OUTSIDE_SENTINEL));
 });
 

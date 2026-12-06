@@ -68,5 +68,5 @@ export async function registerSurface(app, options = {}) {
       registerB5bMcpRoutes(app, { ...routeContext, b5b: options.services.b5b });
     }
   }
-  registerStatic(app, { staticRoot: options.staticRoot, mountPath: options.mountPath });
+  await registerStatic(app, { staticRoot: options.staticRoot, mountPath: options.mountPath });
 }

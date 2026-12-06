@@ -12,7 +12,7 @@ supersedes: []
 
 ## 1. 形态
 
-Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vite 构建的静态前端、公开资源/聚合端点、内置 MCP 与 AI 聚合；SQLite 持久化，无外部数据库或消息队列；运行时依赖白名单 `fastify`、`@fastify/cookie`、`@fastify/cors`、`@fastify/etag`、`@fastify/helmet`、`@fastify/rate-limit`、`@fastify/request-context`、`pino`（3.0.1 起）。单 Docker 镜像、单容器，适合个人/小团队。
+Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vite 构建的静态前端、公开资源/聚合端点、内置 MCP 与 AI 聚合；SQLite 持久化，无外部数据库或消息队列；运行时依赖白名单 `fastify`、`@fastify/cookie`、`@fastify/cors`、`@fastify/etag`、`@fastify/helmet`、`@fastify/multipart`、`@fastify/rate-limit`、`@fastify/request-context`、`@fastify/static`、`pino`（3.0.1 起）。单 Docker 镜像、单容器，适合个人/小团队。
 
 默认入口是 Fastify：`server.js` → `src/entry/fastify-entry.js`（`initDb` → `buildApp` → listen → 后台任务）；管理 API 为 `/api/v1` 与 `/deck/api/v1`，旧 `/api` 管理路径 404。3.0 起旧 HTTP/旧装配/旧门面已删除，无回退开关；未迁移的 2.10.2 库由 `initDb` fail-fast（`DATABASE_NOT_EMPTY_UNMIGRATED`）。
 

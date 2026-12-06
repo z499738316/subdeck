@@ -8,6 +8,7 @@
  * - 401 不读取 body、不设置 Cookie、不泄漏会话细节；查询异常 fail closed。
  */
 import { sendApiError } from './errors.js';
+import { MAX_PARAM_LENGTH } from './errors.js';
 
 // 仅在注入 resolveSession（B0 兼容）时作为兜底；默认取注入服务的 SESSION_COOKIE。
 const FALLBACK_SESSION_COOKIE = 'cd_session';
@@ -39,6 +40,35 @@ function isPublicOptionsRequest(request) {
   if (String(request.method || '').toUpperCase() !== 'OPTIONS') return false;
   const pathname = String(request.raw?.url || '').split('?')[0];
   return PUBLIC_OPTIONS_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+}
+
+// 静态插件注册的是 `/*` 通配路由（/deck 挂载下为 `/deck/*`）；静态资源本身公开。
+function isStaticWildcardRoute(request) {
+  const url = request.routeOptions?.url;
+  return url === '/*' || url === '/deck/*';
+}
+
+/** 静态 wildcard 下的协议边界：公开家族超长 404 文本；API 超长 414 统一错误。 */
+function handleStaticWildcardEdge(request, reply) {
+  const rawPathname = String(request.raw?.url || '').split('?')[0];
+  const pathname = rawPathname.startsWith('/deck/')
+    ? rawPathname.slice('/deck'.length)
+    : rawPathname;
+  if (PUBLIC_OPTIONS_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
+    reply
+      .code(404)
+      .type('text/plain; charset=utf-8')
+      .header('Cache-Control', 'no-store')
+      .send('Not Found');
+    return true;
+  }
+  if (pathname.startsWith('/api/')) {
+    if (pathname.length > MAX_PARAM_LENGTH) {
+      sendApiError(reply, request, { status: 414, code: 'uri_too_long' });
+      return true;
+    }
+  }
+  return false;
 }
 
 function cookieValue(cookies, name) {
@@ -78,6 +108,10 @@ export function registerAuthGuard(app, options = {}) {
     if (typeof request.routeOptions?.url !== 'string') return;
     if (isPublicRouteConfig(request.routeOptions.config)) return;
     if (isPublicOptionsRequest(request)) return;
+    if (isStaticWildcardRoute(request)) {
+      if (handleStaticWildcardEdge(request, reply)) return reply;
+      return;
+    }
     let context;
     try {
       // 受保护路由才需要会话实现；公开路由（/health、静态）不触发。

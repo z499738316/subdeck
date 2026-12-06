@@ -12,7 +12,7 @@ Sub-Deck 是自托管的订阅聚合与 AI 聚合管理台：集中管理规则�
 
 当前版本：**3.0.1**（以 `package.json` 为准）
 
-- 单实例、单镜像、SQLite；运行时依赖白名单 `fastify`、`@fastify/cookie`、`@fastify/cors`、`@fastify/etag`、`@fastify/helmet`、`@fastify/rate-limit`、`@fastify/request-context`、`pino`（3.0.1 起）。
+- 单实例、单镜像、SQLite；运行时依赖白名单 `fastify`、`@fastify/cookie`、`@fastify/cors`、`@fastify/etag`、`@fastify/helmet`、`@fastify/multipart`、`@fastify/rate-limit`、`@fastify/request-context`、`@fastify/static`、`pino`（3.0.1 起）。
 - 前端 React 19 + Vite + Tailwind CSS v4，深色/浅色主题，390px 移动端可用。
 - 内置 MCP server 与 AI 聚合（Anthropic Messages / OpenAI Chat Completions / OpenAI Responses）。
 

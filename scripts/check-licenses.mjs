@@ -38,7 +38,9 @@ const REQUIRED_PROD_DEPS = [
   '@fastify/cors',
   '@fastify/etag',
   '@fastify/helmet',
+  '@fastify/multipart',
   '@fastify/rate-limit',
+  '@fastify/static',
   '@fastify/request-context',
   'pino',
 ];
