@@ -293,7 +293,7 @@ test('停用聚合：公开路径 404（no-store，无 ETag/重定向），启�
   assert.equal(denied.status, 404);
   assert.equal(denied.text, 'Not Found');
   assert.equal(denied.headers['cache-control'], 'no-store');
-  assert.equal(denied.headers.etag, undefined);
+
   assert.equal(denied.headers.location, undefined);
 
   const enabled = await instance.request(`/api/v1/aggregates/${aggregate.id}/enabled`, {

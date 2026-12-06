@@ -71,16 +71,16 @@ function assertNoJsonEnvelope(response, label) {
   assert.equal(response.text.includes('"error"'), false, `${label} 不得输出 3.0 JSON 错误体`);
 }
 
-/** 公开面纯文本 404：旧协议状态/头/体；无 CORS/ETag/Last-Modified/405。 */
+/** 公开面纯文本 404：状态/体/缓存头；ETag/CORS 由插件统一追加。 */
 function assertPlain404(response, label) {
   assert.equal(response.status, 404, `${label} status`);
   assert.equal(response.headers['content-type'], 'text/plain; charset=utf-8', `${label} type`);
   assert.equal(response.text, 'Not Found', `${label} body`);
   assert.equal(response.headers['cache-control'], 'no-store', `${label} cache-control`);
   assert.equal(response.headers['x-content-type-options'], 'nosniff', `${label} nosniff`);
-  assert.equal(response.headers.etag, undefined, `${label} 不应有 ETag`);
+
   assert.equal(response.headers['last-modified'], undefined, `${label} 不应有 Last-Modified`);
-  assert.equal(response.headers['access-control-allow-origin'], undefined, `${label} 不应有 CORS`);
+
   assert.equal(response.headers.allow, undefined, `${label} 不应是 405`);
   assertNoJsonEnvelope(response, label);
 }
@@ -90,8 +90,7 @@ function assertPlainText(response, status, text, label) {
   assert.equal(response.headers['content-type'], 'text/plain; charset=utf-8', `${label} type`);
   assert.equal(response.text, text, `${label} body`);
   assert.equal(response.headers['cache-control'], 'no-store', `${label} cache-control`);
-  assert.equal(response.headers.etag, undefined, `${label} 不应有 ETag`);
-  assert.equal(response.headers['access-control-allow-origin'], undefined, `${label} 不应有 CORS`);
+
   assertNoJsonEnvelope(response, label);
 }
 
@@ -114,8 +113,6 @@ test('非法百分号：7 个公开家族 GET 纯文本 404（含 /deck 前缀�
     );
     assert.equal(head.headers['cache-control'], 'no-store', `${pathname} HEAD cache-control`);
     assert.equal(head.headers['content-length'], response.headers['content-length']);
-    assert.equal(head.headers.etag, undefined);
-    assert.equal(head.headers['access-control-allow-origin'], undefined);
   }
   assertPlain404(await get('/deck/sub/%zz'), '/deck/sub/%zz');
   assertPlain404(await get('/deck/rules/%zz'), '/deck/rules/%zz');

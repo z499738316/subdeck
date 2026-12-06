@@ -47,7 +47,7 @@ class SharedWindowStore {
     callback(null, { current: bucket.current, ttl: bucket.resetAt - now });
   }
 
-  read(key, callback, timeWindow) {
+  read(key, callback) {
     const now = Date.now();
     const bucket = this.buckets.get(key);
     if (!bucket || bucket.resetAt <= now) {

@@ -13,7 +13,6 @@
     "test/ai-protocol.test.js": "base 已不干净；v1 不检查其新增行格式",
     "test/audit-detail-api.test.js": "base 已不干净；v1 不检查其新增行格式",
     "test/client-ip.test.js": "base 已不干净；v1 不检查其新增行格式",
-    "test/conditional-request.test.js": "base 已不干净；v1 不检查其新增行格式",
     "test/crypto-secret-key.test.js": "base 已不干净；v1 不检查其新增行格式",
     "test/fixtures/mcp-mock-http.mjs": "base 已不干净；v1 不检查其新增行格式",
     "test/fixtures/mcp-mock-ws.mjs": "base 已不干净；v1 不检查其新增行格式",

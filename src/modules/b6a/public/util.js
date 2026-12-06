@@ -1,9 +1,8 @@
 /*
- * B6a 公开订阅输出工具：与旧 HTTP 实现逐字节对齐的 ETag/304/HEAD/CORS/token 语义。
- * 只使用 node:crypto，不 import 旧 infra/crypto（避免默认入口加载旧 paths/db）。
+ * B6a 公开订阅输出工具：ETag/304 由 @fastify/etag 处理，CORS 由 @fastify/cors 处理。
+ * token 比较仍使用 node:crypto 常量时间比较。
  */
 import crypto from 'node:crypto';
-import { ifNoneMatchMatches } from '../../../shared/conditional-request.js';
 
 export function sha1(value) {
   return crypto.createHash('sha1').update(String(value)).digest('hex');
@@ -30,45 +29,27 @@ export function publicToken(rawUrl, headers = {}) {
 }
 
 /**
- * 公开内容响应：200/304 同头，HEAD 同头空 body；错误响应不走这里。
+ * 公开内容响应：200/304 同头，HEAD 空 body；ETag/304 由 @fastify/etag 处理。
  */
-export { ifNoneMatchMatches };
-
 export function sendPublicContent(request, reply, body, contentType, extraHeaders = {}) {
   const text = String(body ?? '');
-  const etag = `"${sha1(text)}"`;
-  const headers = {
-    'Content-Type': contentType,
-    'Cache-Control': 'no-cache',
-    'Access-Control-Allow-Origin': '*',
-    'X-Content-Type-Options': 'nosniff',
-    ETag: etag,
-    ...extraHeaders,
-  };
-  const raw = reply.raw;
-  reply.hijack();
-  if (ifNoneMatchMatches(request.headers['if-none-match'], etag)) {
-    raw.writeHead(304, headers);
-    raw.end();
-    return;
-  }
-  headers['Content-Length'] = String(Buffer.byteLength(text));
-  raw.writeHead(200, headers);
-  raw.end(String(request.method || '').toUpperCase() === 'HEAD' ? undefined : text);
+  reply
+    .code(200)
+    .type(contentType)
+    .header('Cache-Control', 'no-cache')
+    .header('X-Content-Type-Options', 'nosniff')
+    .headers(extraHeaders)
+    .send(text);
 }
 
-/** 公开错误文本：text/plain + no-store + nosniff；无 CORS/ETag/Last-Modified。 */
+/** 公开错误文本：text/plain + no-store + nosniff；CORS 由 @fastify/cors 统一追加。 */
 export function sendPublicText(reply, status, text) {
-  const body = String(text ?? '');
-  const raw = reply.raw;
-  reply.hijack();
-  raw.writeHead(status, {
-    'Content-Type': 'text/plain; charset=utf-8',
-    'Content-Length': String(Buffer.byteLength(body)),
-    'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
-  });
-  raw.end(body);
+  reply
+    .code(status)
+    .type('text/plain; charset=utf-8')
+    .header('Cache-Control', 'no-store')
+    .header('X-Content-Type-Options', 'nosniff')
+    .send(String(text ?? ''));
 }
 
 export function rawPathname(rawUrl) {

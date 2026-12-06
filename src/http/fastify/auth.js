@@ -24,6 +24,23 @@ export function isPublicRouteConfig(config) {
   return config?.auth === false;
 }
 
+// CORS 插件的 OPTIONS 兜底路由不带 auth:false；公开订阅族的预检请求不进入认证。
+const PUBLIC_OPTIONS_PREFIXES = [
+  '/sub/',
+  '/profile/',
+  '/rules/',
+  '/tvbox/',
+  '/booksource/',
+  '/opml/',
+  '/raw/',
+];
+
+function isPublicOptionsRequest(request) {
+  if (String(request.method || '').toUpperCase() !== 'OPTIONS') return false;
+  const pathname = String(request.raw?.url || '').split('?')[0];
+  return PUBLIC_OPTIONS_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+}
+
 function cookieValue(cookies, name) {
   if (!cookies || typeof cookies !== 'object' || !name) return '';
   const value = cookies[name];
@@ -60,6 +77,7 @@ export function registerAuthGuard(app, options = {}) {
   app.addHook('onRequest', async (request, reply) => {
     if (typeof request.routeOptions?.url !== 'string') return;
     if (isPublicRouteConfig(request.routeOptions.config)) return;
+    if (isPublicOptionsRequest(request)) return;
     let context;
     try {
       // 受保护路由才需要会话实现；公开路由（/health、静态）不触发。

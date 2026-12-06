@@ -8,6 +8,9 @@
  * - 框架级解析失败（非法百分号/超长参数）由 external-framework 的 public 分支
  *   输出纯文本 404，与旧入口一致。
  */
+import cors from '@fastify/cors';
+import etag from '@fastify/etag';
+import crypto from 'node:crypto';
 import { HttpError } from '../../../infra/errors.js';
 import { isAggregateExpired } from '../../../shared/aggregate-expiry.js';
 import { aggregateProviderKey } from '../../../shared/aggregate-provider-key.js';
@@ -30,22 +33,28 @@ const PUBLIC_FAMILIES = [
   '/raw/*',
 ];
 
-export function registerPublicSubscriptions(app, { services, publicBase } = {}) {
+export async function registerPublicSubscriptions(app, { services, publicBase } = {}) {
   const aggregates = services?.b3b?.aggregates;
   if (!aggregates) return;
   const content = services.b6a?.publicContent;
   if (!content) return;
   const ctx = { aggregates, content, publicBase };
-  for (const family of PUBLIC_FAMILIES) {
-    for (const method of ['GET', 'HEAD']) {
-      app.route({
-        method,
-        url: family,
-        config: { auth: false, accessLog: true, external: true },
-        handler: (request, reply) => handlePublic(ctx, request, reply),
-      });
+  await app.register(async (instance) => {
+    await instance.register(etag, {
+      hashFn: (payload) => crypto.createHash('sha1').update(payload).digest('hex'),
+    });
+    await instance.register(cors, { origin: '*', preflight: false });
+    for (const family of PUBLIC_FAMILIES) {
+      for (const method of ['GET', 'HEAD']) {
+        instance.route({
+          method,
+          url: family,
+          config: { auth: false, accessLog: true, external: true },
+          handler: (request, reply) => handlePublic(ctx, request, reply),
+        });
+      }
     }
-  }
+  });
 }
 
 async function handlePublic(ctx, request, reply) {

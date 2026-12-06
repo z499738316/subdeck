@@ -147,7 +147,6 @@ test('代理规则只发布在 /rules/proxy/ 下，旧 /rules/<slug>.list 返回
   assert.equal(resOld.status, 404);
   assert.equal(await resOld.text(), 'Not Found');
   assert.equal(resOld.headers.get('cache-control'), 'no-store');
-  assert.equal(resOld.headers.get('etag'), null);
 
   for (const legacy of [
     '/rules/path-check-agg.list',

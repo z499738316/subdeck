@@ -76,7 +76,7 @@ src/modules/             领域模块
   ai-gateway/ ai-tools/ ai-assistant/   保留的 AI 核心（3.0 组合根注入依赖）
   mcp/ mcp-server/       保留的 MCP 核心（上游传输/内置协议；Token 存储归 b5b）
   monitor-hosts/ monitor-services/ vm-metrics/  监控宿主/服务探测与 VictoriaMetrics
-src/shared/               跨模块共享纯函数（net-guard/redirect-headers/conditional-request 等）
+src/shared/               跨模块共享纯函数（net-guard/redirect-headers 等）
 web/src/                  React 19 + Vite + TypeScript + Tailwind v4
   app/ pages/ components/ lib/ hooks/ styles/
 test/                     node:test 后端测试（文件数由脚本发现）

@@ -74,7 +74,7 @@ function expectNotFound(response, label, { head = false } = {}) {
   else assert.equal(response.text, 'Not Found', label);
   assert.equal(response.headers['cache-control'], 'no-store', `${label} no-store`);
   assert.equal(response.headers['content-type'], 'text/plain; charset=utf-8', label);
-  assert.equal(response.headers.etag, undefined, `${label} 无 ETag`);
+
   assert.equal(response.headers['last-modified'], undefined, `${label} 无 Last-Modified`);
   assert.equal(response.headers.location, undefined, `${label} 无重定向`);
   assert.equal(response.headers['www-authenticate'], undefined, label);

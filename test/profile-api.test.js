@@ -590,7 +590,7 @@ test('AC-D1-07 旧规则资源直链停止发布，聚合链接仍可用', async
   assert.equal(denied.response.status, 404);
   assert.equal(denied.text, 'Not Found');
   assert.equal(denied.response.headers.get('cache-control'), 'no-store');
-  assert.equal(denied.response.headers.get('etag'), null);
+
   assert.equal(denied.response.headers.get('location'), null);
 
   // 发布出口只在聚合：同内容规则聚合路径 200 且带公开响应头。

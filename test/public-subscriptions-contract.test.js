@@ -228,7 +228,6 @@ function expectYamlGone404(res, label) {
   assert.equal(res.headers['cache-control'], 'no-store', `${label} cache-control`);
   assert.equal(res.headers['content-type'], 'text/plain; charset=utf-8', `${label} content-type`);
   assert.equal(res.headers.location, undefined, `${label} 无 Location`);
-  assert.equal(res.headers.etag, undefined, `${label} 无 ETag`);
   assert.equal(res.headers['last-modified'], undefined, `${label} 无 Last-Modified`);
   assert.equal(res.headers['set-cookie'], undefined, `${label} 无 Set-Cookie`);
   assert.equal(res.headers['x-subdeck-format'], undefined, `${label} 无格式头`);

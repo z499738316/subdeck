@@ -203,7 +203,7 @@ function registerApiGateways(app, services, mcpProtocolHandler) {
 async function registerPublicAndSurfaces(app, context) {
   const { services, authService, options } = context;
   // 公开订阅只在根路径注册，先于静态 wildcard；不进入 surface（不产生 /deck/sub/*）。
-  registerPublicSubscriptions(app, {
+  await registerPublicSubscriptions(app, {
     services,
     publicBase: (raw) => services?.settingsService?.publicBase?.(raw)?.baseUrl || '',
   });
