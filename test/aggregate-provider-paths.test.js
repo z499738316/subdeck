@@ -58,7 +58,7 @@ function replaceToken(url, token) {
 }
 
 function replaceKey(url) {
-  const parsed = /(rule|source)\/([0-9a-f]{16})(\.list|\.json)/.exec(url);
+  const parsed = /(rule|source)\/([0-9a-f]{16})(\.list|\.json)?/.exec(url);
   assert.ok(parsed, url);
   const bogus = parsed[2] === '0'.repeat(16) ? 'f'.repeat(16) : '0'.repeat(16);
   return url.replace(parsed[0], `${parsed[1]}/${bogus}${parsed[3]}`);
@@ -192,7 +192,7 @@ test('profile YAML：provider 使用 profile 自有路径/token，预览掩码�
   assert.ok(!preview.body.data.content.includes(PROFILE_TOKEN), '预览不得回显完整 profile token');
   assert.match(
     preview.body.data.content,
-    new RegExp(`/profile/${profile.slug}/rule/[0-9a-f]{16}\\.list`),
+    new RegExp(`/profile/${profile.slug}/rule/[0-9a-f]{16}(?:\\.list)?`),
   );
   assert.ok(!preview.body.data.content.includes('/rules/proxy/'), '预览不得出现资源直链');
   assert.ok(!preview.body.data.content.includes(fixtures.ruleResource.slug));
@@ -209,7 +209,10 @@ test('profile YAML：provider 使用 profile 自有路径/token，预览掩码�
   const paths = providerPaths(first.text);
   assert.equal(paths.length, 2, first.text);
   for (const path of paths) {
-    assert.match(path, new RegExp(`^/profile/${profile.slug}/rule/[0-9a-f]{16}\\.list\\?token=`));
+    assert.match(
+      path,
+      new RegExp(`^/profile/${profile.slug}/rule/[0-9a-f]{16}(?:\\.list)?\\?token=`),
+    );
     assert.ok(!path.includes(fixtures.ruleResource.slug));
     assert.ok(!path.includes(fixtures.rulesAggregate.slug));
     assert.ok(path.includes(encodeURIComponent(PROFILE_TOKEN)), '下载使用 profile 完整 token');

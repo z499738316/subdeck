@@ -29,7 +29,7 @@ async function setSubscriptionEnabled(name, enabled) {
 const SUBSCRIPTION = '主订阅';
 const SUBSCRIPTION_TOKEN = 'sub-secret-token';
 const PROFILE_SLUG = 'home-profile';
-const PROFILE_PUBLIC_PATH = `/profile/${PROFILE_SLUG}.yaml`;
+const PROFILE_PUBLIC_PATH = `/profile/${PROFILE_SLUG}`;
 let child = null;
 let base = '';
 let cookie = '';
@@ -235,7 +235,7 @@ async function createProfileAggregate() {
     .prepare('SELECT access_token FROM aggregates WHERE id = ?')
     .get(aggregate.id).access_token;
   assert.equal(aggregate.kind, 'profile');
-  assert.equal(aggregate.publicPath, `/profile/${PROFILE_SLUG}.yaml`);
+  assert.equal(aggregate.publicPath, `/profile/${PROFILE_SLUG}`);
   assert.ok(aggregate.accessToken.length >= 6);
   assert.equal(aggregate.stats.subscriptions, 1);
   assert.equal(aggregate.stats.rules, 2);

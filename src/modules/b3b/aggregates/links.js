@@ -189,7 +189,7 @@ export function getFormats() {
 
 /** 聚合的公开路径（不改既有公开路由格式）。 */
 export function legacyAggregatePath(aggregate) {
-  if (aggregate?.kind === 'profile') return `/profile/${aggregate?.slug || ''}.yaml`;
+  if (aggregate?.kind === 'profile') return `/profile/${aggregate?.slug || ''}`;
   if (aggregate?.kind === 'rules') {
     const ruleType = normalizeRuleType(aggregate?.config?.ruleType);
     if (ruleType === 'replace') return `/rules/replacerule/${aggregate.slug}.json`;

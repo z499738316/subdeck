@@ -152,7 +152,7 @@ export function buildRuleProviders(
       interval: normalizeInterval(source.interval, 86400),
       path,
       // 生成方 profile 自身路径 + profile token；不引用成员资源直链/token。
-      url: publicUrl(baseUrl, `/profile/${profileSlug}/rule/${key}.list`, profileToken, maskTokens),
+      url: publicUrl(baseUrl, `/profile/${profileSlug}/rule/${key}`, profileToken, maskTokens),
     });
   }
   return ruleProviders;

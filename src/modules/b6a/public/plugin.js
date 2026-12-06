@@ -72,11 +72,12 @@ async function handleProfileAndSub(ctx, request, reply, pathname, query) {
     sendPublicText(reply, 404, 'Not Found');
     return true;
   }
-  if (
-    (match = pathname.match(
-      new RegExp(`^/profile/(${SAFE_SEGMENT})/rule/([A-Za-z0-9_-]+)\\.list$`),
-    ))
-  ) {
+  const profileSlug = '[A-Za-z0-9_-]+';
+  match = pathname.match(new RegExp(`^/profile/(${profileSlug})/rule/([A-Za-z0-9_-]+)\\.list$`));
+  if (!match) {
+    match = pathname.match(new RegExp(`^/profile/(${profileSlug})/rule/([A-Za-z0-9_-]+)$`));
+  }
+  if (match) {
     mark(ctx, reply, {
       kind: 'rules',
       targetType: 'aggregate',
@@ -86,7 +87,9 @@ async function handleProfileAndSub(ctx, request, reply, pathname, query) {
     await handleProfileRuleProvider(ctx, request, reply, match[1], match[2], query);
     return true;
   }
-  if ((match = pathname.match(new RegExp(`^/profile/(${SAFE_SEGMENT})\\.yaml$`)))) {
+  match = pathname.match(new RegExp(`^/profile/(${profileSlug})\\.yaml$`));
+  if (!match) match = pathname.match(new RegExp(`^/profile/(${profileSlug})$`));
+  if (match) {
     await handleProfile(ctx, request, reply, match[1], query);
     return true;
   }
