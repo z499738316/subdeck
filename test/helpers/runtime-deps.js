@@ -1,6 +1,6 @@
 /*
  * 3.0 运行时依赖白名单契约（B0）。
- * 直接运行时依赖只允许 fastify、@fastify/cookie、@fastify/helmet、pino；锁文件根依赖一致；
+ * 直接运行时依赖精确 13 项（见白名单）；锁文件根依赖一致；
  * 运行时代码不得 import devDependency / 生成器 / 旧静态插件。
  */
 import assert from 'node:assert/strict';
@@ -8,7 +8,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const RUNTIME_DEPENDENCY_WHITELIST = Object.freeze([
-  '@fastify/compress',
   '@fastify/cookie',
   '@fastify/cors',
   '@fastify/csrf-protection',
@@ -19,9 +18,7 @@ export const RUNTIME_DEPENDENCY_WHITELIST = Object.freeze([
   '@fastify/multipart',
   '@fastify/rate-limit',
   '@fastify/request-context',
-  '@fastify/sensible',
   '@fastify/static',
-  '@fastify/under-pressure',
   'fastify',
   'pino',
 ]);

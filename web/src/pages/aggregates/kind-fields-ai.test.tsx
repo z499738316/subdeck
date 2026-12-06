@@ -160,7 +160,7 @@ function legacyAggregate(): Aggregate {
       scene: 'chat',
     },
     enabled: true,
-    publicPath: '/cc/legacy-ai',
+    publicPath: '/ai/legacy-ai',
     stats: {},
   } as unknown as Aggregate;
 }
@@ -524,9 +524,9 @@ describe('AI 编辑器密钥/预算/发布/旧配置', () => {
   });
 
   it('编辑态在基础分区显示固定公开地址', () => {
-    const existing = { ...legacyAggregate(), publicPath: '/cc/legacy-ai' } as Aggregate;
+    const existing = { ...legacyAggregate(), publicPath: '/ai/legacy-ai' } as Aggregate;
     renderFields({ ...createAggregateForm(existing), name: '旧聚合' }, { existing });
-    expect(screen.getByText('/cc/legacy-ai')).not.toBeNull();
+    expect(screen.getByText('/ai/legacy-ai')).not.toBeNull();
     expect(screen.getByText(/创建后固定/)).not.toBeNull();
   });
 });

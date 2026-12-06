@@ -85,7 +85,7 @@ test('A1 列表分页/kind/q/meta.formats；空集合 totalPages=1；视图无 t
   assert.equal(rulesOnly.data[0].hasAccessToken, true);
   assert.equal(rulesOnly.data[0].accessToken, undefined);
   assert.equal(rulesOnly.data[0].stats.hasAccessToken, undefined);
-  assert.match(rulesOnly.data[0].publicPath, /^\/rules\/proxy\/agg-a(?:\.list)?$/);
+  assert.equal(rulesOnly.data[0].publicPath, '/rules/proxy/agg-a');
 
   const search = json(await call('GET', '/api/v1/aggregates?q=Bravo'));
   assert.equal(search.data.length, 1);

@@ -17,13 +17,13 @@ import {
  * - 下载的 .sh / 离线包 install.sh：版本化 install.sh 前加一段内联变量头，token、
  *   基地址、版本与探测目标成为同进程 shell 变量（不进入 argv）；单文件 .sh 支持
  *   `--uninstall` 本地卸载（离线包内的 install.sh 同源）；
- * - 只接受 https、根路径或 /deck 部署前缀的基地址：服务端只接受这两种路由形态。
+ * - 只接受 https 站点根基地址（4.1 起不再接受 `/deck` 部署前缀；其余路径前缀 400）；
  */
 
 const SAFE_FILE_CHARS = /[^A-Za-z0-9._-]/g;
-const DEPLOY_PREFIXES = new Set(['', '/deck']);
+const DEPLOY_PREFIXES = new Set(['']);
 
-/** 一次性链接/下载接口的基地址：https + 根或 /deck，拒绝其他路径前缀。 */
+/** 一次性链接/下载接口的基地址：https + 站点根，拒绝其他路径前缀。 */
 export function normalizeAccessBase(raw) {
   const base = normalizeInstallBase(raw);
   if (!base.startsWith('https://')) {
@@ -31,7 +31,7 @@ export function normalizeAccessBase(raw) {
   }
   const prefix = base.slice('https://'.length).replace(/^[^/]*/, '');
   if (!DEPLOY_PREFIXES.has(prefix)) {
-    throw new HttpError(400, '基地址只能是站点根路径或 /deck 前缀');
+    throw new HttpError(400, '基地址只能是站点根路径（不能包含部署前缀）');
   }
   return base;
 }

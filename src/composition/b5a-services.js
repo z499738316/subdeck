@@ -1,5 +1,5 @@
 /*
- * B5a 服务装配（组合根专用）：3.0 网关 runtime + 访问日志 writer + `/cc` 分发器。
+ * B5a 服务装配（组合根专用）：3.0 网关 runtime + 访问日志 writer + `/ai` 分发器。
  * 只使用 initDb 连接、平台 crypto、注入 fetch/clock/通知 seam；不生成 secret.key。
  */
 import path from 'node:path';

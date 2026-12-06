@@ -52,7 +52,7 @@ async function createHost(suffix: string) {
     data: {},
   });
   const { token } = (await tokenResponse.json()).data;
-  const reported = await api.post('/api/host/report', {
+  const reported = await api.post('/api/v1/host/report', {
     headers: { authorization: `Bearer ${token}` },
     data: reportPayload('2.8.9'),
   });

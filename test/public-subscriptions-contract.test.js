@@ -1,11 +1,16 @@
-// P3 公开端点契约测试：家庭状态页下线后 12 条路径 / 7 个家族的匿名、Token、格式、方法与错误矩阵。
-// 真实 server.js + 本机桩引擎；错误文案、响应头、ETag/304/HEAD 与迁移前一致。
+// P3 公开端点契约测试（4.1）：10 条无后缀成功路径 / 10 个家族 × 旧后缀 404 矩阵。
+// 真实 server.js + 本机桩引擎；旧后缀（.yaml/.yml/.json/.xml/.txt/.list，大小写不敏感）
+// 在 slug 查询之前统一 404；仅保留 /rules/proxy/<slug>.sing-box.json、
+// /rules/proxy/<slug>.adguard.txt、/tvbox/<slug>/source/<key>.json 三个格式/子资源端点。
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { Database } from 'node:sqlite';
 import test from 'node:test';
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
 import { startSubstoreStub } from './helpers/substore-stub-engine.js';
 import { PUBLIC_TOKEN, SUB_SOURCE, seedPublicFixtures } from './helpers/public-fixtures.js';
+import { seedAggregate } from './helpers/b3b-seed.js';
+import { aggregateProviderKey } from '../src/shared/aggregate-provider-key.js';
 import { subscriptionIdForName } from '../src/modules/b3b/subscription-id.js';
 
 const SUB_ID = subscriptionIdForName(SUB_SOURCE);
@@ -36,11 +41,50 @@ function expectPublicContent(res, contentTypePart, label) {
   return res;
 }
 
+/** 公开面 404 统一形状：纯文本、no-store、无重定向/格式头。
+ * 注意：@fastify/etag 在插件作用域内会为 404 文本也生成 ETag；
+ * 这里断言它只能是 'Not Found' 的哈希，不能是任何 200 内容的 ETag。 */
 function expectNotFound(res, label) {
   assert.equal(res.status, 404, `${label}: ${res.text}`);
   assert.equal(res.text, 'Not Found', label);
   assert.equal(res.headers['cache-control'], 'no-store', `${label} cache-control`);
-  assert.equal(res.headers['content-type'], 'text/plain; charset=utf-8', label);
+  assert.equal(res.headers['content-type'], 'text/plain; charset=utf-8', `${label} content-type`);
+  assert.equal(res.headers.location, undefined, `${label} 无 Location`);
+  assert.equal(res.headers['last-modified'], undefined, `${label} 无 Last-Modified`);
+  if (res.headers.etag !== undefined) {
+    assert.equal(
+      res.headers.etag,
+      `"${createHash('sha1').update('Not Found').digest('hex')}"`,
+      `${label} ETag 只能是 404 文本哈希`,
+    );
+  }
+  assert.equal(res.headers['x-subdeck-format'], undefined, `${label} 无格式头`);
+  assert.equal(res.headers['x-subdeck-mode'], undefined, `${label} 无模式头`);
+  assert.equal(
+    Number(res.headers['content-length']),
+    Buffer.byteLength('Not Found'),
+    `${label} content-length`,
+  );
+  return res;
+}
+
+/** HEAD 404：与 GET 同头，但按 HTTP 语义无正文。 */
+function expectHeadNotFound(res, label) {
+  assert.equal(res.status, 404, `${label}: HEAD status`);
+  assert.equal(res.text, '', `${label} HEAD 无正文`);
+  assert.equal(res.headers['cache-control'], 'no-store', `${label} HEAD cache-control`);
+  assert.equal(
+    res.headers['content-type'],
+    'text/plain; charset=utf-8',
+    `${label} HEAD content-type`,
+  );
+  assert.equal(res.headers.location, undefined, `${label} HEAD 无 Location`);
+  assert.equal(res.headers['last-modified'], undefined, `${label} HEAD 无 Last-Modified`);
+  assert.equal(
+    Number(res.headers['content-length']),
+    Buffer.byteLength('Not Found'),
+    `${label} HEAD content-length`,
+  );
   return res;
 }
 
@@ -60,6 +104,8 @@ function expectNoSecret(res, secret, label) {
 function clearContentCache(aggregateId) {
   const db = new Database(instance.dbPath);
   try {
+    // 服务进程同时写缓存/访问日志；全量并行时等待锁而不是直接抛 SQLITE_BUSY。
+    db.exec('PRAGMA busy_timeout = 5000');
     db.prepare('DELETE FROM subscription_content_cache WHERE aggregate_id = ?').run(
       Number(aggregateId),
     );
@@ -88,35 +134,63 @@ test.afterEach(() => {
   stub.resetRequests();
 });
 
-test('家族 2：/profile/<slug>.yaml 强制 Token、ETag/304 与/access-token 头', async () => {
-  expectNotFound(await publicGet('/profile/profile-agg.yaml'), 'profile 匿名');
+test('家族 2：/profile/<slug> 强制 Token、ETag/304 与 x-access-token 头', async () => {
+  expectNotFound(await publicGet('/profile/profile-agg'), 'profile 匿名');
   expectNotFound(
-    await publicGet(`/profile/profile-agg.yaml?token=${PUBLIC_TOKEN}x`),
+    await publicGet(`/profile/profile-agg?token=${PUBLIC_TOKEN}x`),
     'profile 错 token',
   );
-  expectNotFound(await publicGet('/profile/missing.yaml?token=x'), 'profile 未知 slug');
+  expectNotFound(await publicGet('/profile/missing?token=x'), 'profile 未知 slug');
 
   const ok = expectPublicContent(
-    await publicGet(`/profile/profile-agg.yaml?token=${encodeURIComponent(PUBLIC_TOKEN)}`),
+    await publicGet(`/profile/profile-agg?token=${encodeURIComponent(PUBLIC_TOKEN)}`),
     'text/yaml',
     'profile 正确 token',
   );
   assert.match(ok.text, /^# Sub-Deck 整包配置/);
 
-  const byHeader = await publicGet('/profile/profile-agg.yaml', {
+  const byHeader = await publicGet('/profile/profile-agg', {
     headers: { 'x-access-token': PUBLIC_TOKEN },
   });
   expectPublicContent(byHeader, 'text/yaml', 'profile x-access-token');
 
-  const cached = await publicGet(
-    `/profile/profile-agg.yaml?token=${encodeURIComponent(PUBLIC_TOKEN)}`,
-    {
-      ifNoneMatch: ok.headers.etag,
-    },
-  );
+  const cached = await publicGet(`/profile/profile-agg?token=${encodeURIComponent(PUBLIC_TOKEN)}`, {
+    ifNoneMatch: ok.headers.etag,
+  });
   assert.equal(cached.status, 304);
   assert.equal(cached.headers.etag, ok.headers.etag);
   assert.equal(cached.byteLength, 0);
+});
+
+test('家族 3：/profile/<slug>/rule/<key> 无后缀成功，旧 .list/.json 一律 404', async () => {
+  const profile = fixtures.aggregates.profileAgg;
+  const key = aggregateProviderKey(profile.id, 'resource', fixtures.resources.ruleProxy.id);
+  assert.match(key, /^[0-9a-f]{16}$/);
+  const providerPath = `/profile/${profile.slug}/rule/${key}`;
+
+  expectNotFound(await publicGet(providerPath), 'provider 匿名');
+  expectNotFound(await publicGet(`${providerPath}?token=wrong`), 'provider 错误 token');
+  const ok = expectPublicContent(
+    await publicGet(`${providerPath}?token=${encodeURIComponent(PUBLIC_TOKEN)}`),
+    'text/plain',
+    'provider 正确 token',
+  );
+  assert.match(ok.text, /DOMAIN-SUFFIX,alpha\.example,PROXY/);
+  assert.equal(ok.headers['x-subdeck-mode'], 'profile-rule-provider');
+  assert.ok(ok.headers['last-modified']);
+
+  const head = await publicGet(`${providerPath}?token=${encodeURIComponent(PUBLIC_TOKEN)}`, {
+    method: 'HEAD',
+  });
+  assert.equal(head.status, 200);
+  assert.equal(head.byteLength, 0);
+
+  for (const suffix of ['.list', '.json', '.yaml', '.yml', '.txt', '.xml']) {
+    expectNotFound(
+      await publicGet(`${providerPath}${suffix}?token=${encodeURIComponent(PUBLIC_TOKEN)}`),
+      `provider 旧后缀 ${suffix}`,
+    );
+  }
 });
 
 test('家族 3/4：/sub/<slug> Token 优先级与鉴权', async () => {
@@ -268,21 +342,7 @@ test('无快照且单个成员失效：容错重试发布其余成员并写入�
   }
 });
 
-function expectYamlGone404(res, label) {
-  assert.equal(res.status, 404, `${label}: ${res.text}`);
-  assert.equal(res.headers['cache-control'], 'no-store', `${label} cache-control`);
-  assert.equal(res.headers['content-type'], 'text/plain; charset=utf-8', `${label} content-type`);
-  assert.equal(res.headers.location, undefined, `${label} 无 Location`);
-  assert.equal(res.headers['last-modified'], undefined, `${label} 无 Last-Modified`);
-  assert.equal(res.headers['set-cookie'], undefined, `${label} 无 Set-Cookie`);
-  assert.equal(res.headers['x-subdeck-format'], undefined, `${label} 无格式头`);
-  assert.equal(
-    Number(res.headers['content-length']),
-    Buffer.byteLength('Not Found'),
-    `${label} content-length`,
-  );
-  return res;
-}
+const LEGACY_SUFFIXES = ['.yaml', '.yml', '.json', '.xml', '.txt', '.list'];
 
 function guardShape(res) {
   const pick = (name) => res.headers[name];
@@ -298,7 +358,7 @@ function guardShape(res) {
   });
 }
 
-async function assertYamlGoneMatrix() {
+async function assertSubLegacySuffixMatrix() {
   const bases = ['/sub/sub-open', '/sub/sub-token', '/sub/sub-disabled', '/sub/missing'];
   const token = encodeURIComponent(PUBLIC_TOKEN);
   const variants = (base) => [
@@ -315,18 +375,14 @@ async function assertYamlGoneMatrix() {
   ];
   for (const base of bases) {
     for (const [pathname, options] of variants(base)) {
-      const res = await publicGet(pathname, options);
-      expectYamlGone404(res, pathname);
-      assert.equal(res.text, 'Not Found', pathname);
+      expectNotFound(await publicGet(pathname, options), pathname);
     }
   }
   for (const pathname of ['/sub/sub-open.yaml', '/sub/sub-token.yaml', '/sub/sub-open.yml']) {
     const head = await publicGet(pathname, { method: 'HEAD' });
-    expectYamlGone404(head, `${pathname} HEAD`);
-    assert.equal(head.text, '', `${pathname} HEAD 无正文`);
+    expectHeadNotFound(head, `${pathname} HEAD`);
     const post = await publicGet(pathname, { method: 'POST' });
-    expectYamlGone404(post, `${pathname} POST`);
-    assert.equal(post.text, 'Not Found', `${pathname} POST 正文`);
+    expectNotFound(post, `${pathname} POST`);
   }
   // 正确 token 也不得 200/400/503；不存在/停用/有密钥/未知的 404 形状严格一致。
   const shapes = new Set();
@@ -340,9 +396,9 @@ async function assertYamlGoneMatrix() {
   assert.equal(shapes.size, 1, '不同对象/正确 token 的 404 响应形状必须一致');
 }
 
-test('AC-01 /sub/*.yaml、*.yml 任意 token/target/方法一律 404 且不查引擎', async () => {
+test('AC-01 /sub 旧后缀任意 token/target/方法一律 404 且不查引擎', async () => {
   stub.resetRequests();
-  await assertYamlGoneMatrix();
+  await assertSubLegacySuffixMatrix();
   const list = await instance.request('/api/v1/aggregates');
   assert.equal(list.status, 200);
   const shadow = list.body.meta.formats.find((format) => format.id === 'shadowrocket');
@@ -358,6 +414,8 @@ test('AC-01 /sub/*.yaml、*.yml 任意 token/target/方法一律 404 且不查�
 });
 
 async function assertAllFormats(formats) {
+  // 防御前序用例失败留下的失败冷却：本组必须走到引擎拿 fresh。
+  clearContentCache(fixtures.aggregates.subOpen.id);
   stub.resetRequests();
   const def = expectPublicContent(await publicGet('/sub/sub-open'), 'text/yaml', '无 target');
   assert.equal(def.headers['x-subdeck-format'], 'mihomo');
@@ -489,6 +547,7 @@ test('AC-03 shadowrocket 输出 Base64 URI 列表，可解码且节点集合与 
   ];
   stub.state.downloadBodies.V2Ray = Buffer.from(`${uris.join('\n')}\n`, 'utf8').toString('base64');
   try {
+    clearContentCache(fixtures.aggregates.subOpen.id);
     stub.resetRequests();
     const res = expectPublicContent(
       await publicGet('/sub/sub-open?target=shadowrocket'),
@@ -515,9 +574,9 @@ test('AC-03 shadowrocket 输出 Base64 URI 列表，可解码且节点集合与 
 
 test('家族 5/6：/rules/proxy 只查聚合，资源直链一律 404', async () => {
   const agg = expectPublicContent(
-    await publicGet('/rules/proxy/rules-proxy-agg.list'),
+    await publicGet('/rules/proxy/rules-proxy-agg'),
     'text/plain',
-    'rules 聚合 .list',
+    'rules 聚合',
   );
   assert.equal(agg.headers['x-subdeck-mode'], 'rules-aggregate');
   assert.equal(agg.headers['x-subdeck-rule-type'], 'proxy');
@@ -526,15 +585,17 @@ test('家族 5/6：/rules/proxy 只查聚合，资源直链一律 404', async ()
 
   // 资源直链停用：启用/停用/带 token 全部 404，且与未知 slug 同响应。
   for (const pathname of [
-    '/rules/proxy/rule-proxy-res.list',
-    '/rules/proxy/rule-disabled-res.list',
-    '/rules/proxy/rule-token-res.list',
-    `/rules/proxy/rule-token-res.list?token=${encodeURIComponent(PUBLIC_TOKEN)}`,
-    '/rules/proxy/rules-replace-agg.list',
-    '/rules/proxy/missing.list',
+    '/rules/proxy/rule-proxy-res',
+    '/rules/proxy/rule-disabled-res',
+    '/rules/proxy/rule-token-res',
+    `/rules/proxy/rule-token-res?token=${encodeURIComponent(PUBLIC_TOKEN)}`,
+    '/rules/proxy/rules-replace-agg',
+    '/rules/proxy/missing',
   ]) {
     expectNotFound(await publicGet(pathname), pathname);
   }
+  // 旧 .list 后缀即使聚合存在也 404（守卫先于 slug 查询）。
+  expectNotFound(await publicGet('/rules/proxy/rules-proxy-agg.list'), 'rules 聚合旧 .list');
 });
 
 test('家族 5/6：/rules 格式转换头、304/HEAD 与资源格式路由边界', async () => {
@@ -562,40 +623,43 @@ test('家族 5/6：/rules 格式转换头、304/HEAD 与资源格式路由边界
     'rules 格式路由资源类型不匹配',
   );
 
-  const list = await publicGet('/rules/proxy/rules-proxy-agg.list');
-  const cached = await publicGet('/rules/proxy/rules-proxy-agg.list', {
+  const list = await publicGet('/rules/proxy/rules-proxy-agg');
+  const cached = await publicGet('/rules/proxy/rules-proxy-agg', {
     ifNoneMatch: list.headers.etag,
   });
   assert.equal(cached.status, 304);
-  const head = await publicGet('/rules/proxy/rules-proxy-agg.list', { method: 'HEAD' });
+  const head = await publicGet('/rules/proxy/rules-proxy-agg', { method: 'HEAD' });
   assert.equal(head.status, 200);
   assert.equal(head.byteLength, 0);
 });
 
 test('家族 7：/rules/replacerule 与 /rules/tocrule 只查聚合', async () => {
   const replaceAgg = expectPublicContent(
-    await publicGet('/rules/replacerule/rules-replace-agg.json'),
+    await publicGet('/rules/replacerule/rules-replace-agg'),
     'application/json',
     'replace 聚合',
   );
   assert.equal(replaceAgg.headers['x-subdeck-mode'], 'replace-rules-aggregate');
   assert.equal(replaceAgg.headers['x-subdeck-rule-type'], 'replace');
-  expectNotFound(await publicGet('/rules/replacerule/rule-replace-res.json'), 'replace 资源');
+  expectNotFound(await publicGet('/rules/replacerule/rule-replace-res'), 'replace 资源');
 
   const tocAgg = expectPublicContent(
-    await publicGet('/rules/tocrule/rules-toc-agg.json'),
+    await publicGet('/rules/tocrule/rules-toc-agg'),
     'application/json',
     'toc 聚合',
   );
   assert.equal(tocAgg.headers['x-subdeck-mode'], 'toc-rules-aggregate');
-  expectNotFound(await publicGet('/rules/tocrule/rule-toc-res.json'), 'toc 资源');
-  expectNotFound(await publicGet('/rules/replacerule/missing.json'), 'replace 未知');
-  expectNotFound(await publicGet('/rules/tocrule/rule-proxy-res.json'), 'toc 类型不匹配');
+  expectNotFound(await publicGet('/rules/tocrule/rule-toc-res'), 'toc 资源');
+  expectNotFound(await publicGet('/rules/replacerule/missing'), 'replace 未知');
+  expectNotFound(await publicGet('/rules/tocrule/rule-proxy-res'), 'toc 类型不匹配');
+  // 旧 .json 后缀即使聚合存在也 404。
+  expectNotFound(await publicGet('/rules/replacerule/rules-replace-agg.json'), 'replace 旧 .json');
+  expectNotFound(await publicGet('/rules/tocrule/rules-toc-agg.json'), 'toc 旧 .json');
 });
 
 test('家族 8：/tvbox 多仓/单仓、资源回落、停用不回落', async () => {
   const multi = expectPublicContent(
-    await publicGet('/tvbox/tvbox-agg.json'),
+    await publicGet('/tvbox/tvbox-agg'),
     'application/json',
     'tvbox 多仓',
   );
@@ -608,22 +672,26 @@ test('家族 8：/tvbox 多仓/单仓、资源回落、停用不回落', async (
     multiBody.urls[0].url,
     /^https:\/\/public\.example\/tvbox\/tvbox-agg\/source\/[0-9a-f]{16}\.json$/,
   );
+  assert.ok(!multi.text.includes('/tvbox/tvbox-res'));
   assert.ok(!multi.text.includes('/tvbox/tvbox-res.json'));
   const subSource = await publicGet(new URL(multiBody.urls[0].url).pathname);
   expectPublicContent(subSource, 'application/json', 'tvbox 聚合子地址');
 
   const single = expectPublicContent(
-    await publicGet('/tvbox/tvbox-agg.json?format=single'),
+    await publicGet('/tvbox/tvbox-agg?format=single'),
     'application/json',
     'tvbox 单仓',
   );
   assert.equal(single.headers['x-subdeck-mode'], 'tvbox-single');
   assert.ok(single.text.includes('Site A'));
 
-  expectNotFound(await publicGet('/tvbox/tvbox-res.json'), 'tvbox 资源');
-  expectNotFound(await publicGet('/tvbox/tvbox-res.json?format=single'), 'tvbox 资源单仓');
-  expectNotFound(await publicGet('/tvbox/raw-res.json'), 'tvbox 类型不匹配');
-  expectNotFound(await publicGet('/tvbox/missing.json'), 'tvbox 未知');
+  expectNotFound(await publicGet('/tvbox/tvbox-res'), 'tvbox 资源');
+  expectNotFound(await publicGet('/tvbox/tvbox-res?format=single'), 'tvbox 资源单仓');
+  expectNotFound(await publicGet('/tvbox/raw-res'), 'tvbox 类型不匹配');
+  expectNotFound(await publicGet('/tvbox/missing'), 'tvbox 未知');
+  // 旧 .json 后缀即使聚合存在也 404；子资源例外 .json 仍 200（上方已断言）。
+  expectNotFound(await publicGet('/tvbox/tvbox-agg.json'), 'tvbox 聚合旧 .json');
+  expectNotFound(await publicGet('/tvbox/tvbox-agg.json?format=single'), 'tvbox 单仓旧 .json');
 });
 
 test('家族 8：停用/鉴权失败的聚合不回落同名资源（直接构造历史冲突数据）', async () => {
@@ -667,15 +735,20 @@ test('家族 8：停用/鉴权失败的聚合不回落同名资源（直接构�
     db.close();
   }
 
-  expectNotFound(await publicGet('/tvbox/shadow-off.json'), '停用聚合不回落');
-  expectNotFound(await publicGet('/tvbox/shadow-auth.json'), '鉴权失败不回落');
-  expectNotFound(await publicGet('/tvbox/shadow-auth.json?token=wrong'), '错误 token 不回落');
+  expectNotFound(await publicGet('/tvbox/shadow-off'), '停用聚合不回落');
+  expectNotFound(await publicGet('/tvbox/shadow-auth'), '鉴权失败不回落');
+  expectNotFound(await publicGet('/tvbox/shadow-auth?token=wrong'), '错误 token 不回落');
   const allowed = expectPublicContent(
-    await publicGet('/tvbox/shadow-auth.json?token=auth-token-value'),
+    await publicGet('/tvbox/shadow-auth?token=auth-token-value'),
     'application/json',
     '正确 token 命中聚合',
   );
   assert.ok(!allowed.text.includes('Shadow Auth'));
+  // 同名旧后缀路径仍被守卫拒绝，即使聚合 token 正确。
+  expectNotFound(
+    await publicGet('/tvbox/shadow-auth.json?token=auth-token-value'),
+    '同名聚合旧 .json 仍 404',
+  );
 });
 
 async function createFileAggregate(body) {
@@ -686,15 +759,16 @@ async function createFileAggregate(body) {
 
 async function assertBooksAndLegacyResourcePaths() {
   const books = expectPublicContent(
-    await publicGet('/booksource/book-agg.json'),
+    await publicGet('/booksource/book-agg'),
     'application/json',
     'booksource 聚合',
   );
   assert.equal(books.headers['x-subdeck-mode'], 'book-source-aggregate');
   assert.equal(books.headers['x-subdeck-book-sources'], '1');
-  expectNotFound(await publicGet('/booksource/book-res.json'), 'booksource 资源');
-  expectNotFound(await publicGet('/booksource/raw-res.json'), 'booksource 类型不匹配');
-  expectNotFound(await publicGet('/booksource/missing.json'), 'booksource 未知');
+  expectNotFound(await publicGet('/booksource/book-res'), 'booksource 资源');
+  expectNotFound(await publicGet('/booksource/raw-res'), 'booksource 类型不匹配');
+  expectNotFound(await publicGet('/booksource/missing'), 'booksource 未知');
+  expectNotFound(await publicGet('/booksource/book-agg.json'), 'booksource 聚合旧 .json');
 
   const oldResourcePaths = [
     ['/opml/opml-res.xml', 'opml 资源'],
@@ -723,13 +797,14 @@ async function assertOpmlFileAggregate() {
     config: { format: 'opml', resourceIds: [fixtures.resources.opmlResource.id] },
   });
   const opml = expectPublicContent(
-    await publicGet('/opml/opml-file-agg.xml'),
+    await publicGet('/opml/opml-file-agg'),
     'application/xml',
     'opml 文件聚合',
   );
   assert.match(opml.text, /<opml version="2.0">/);
   assert.ok(opml.text.includes('https://feed.example/a.xml'));
   assert.ok(!opml.text.includes('opml-res'), '文件聚合不得输出资源 slug');
+  expectNotFound(await publicGet('/opml/opml-file-agg.xml'), 'opml 聚合旧 .xml');
 }
 
 async function assertRawFileAggregates() {
@@ -740,11 +815,12 @@ async function assertRawFileAggregates() {
     config: { format: 'raw', resourceIds: [fixtures.resources.rawResource.id] },
   });
   const raw = expectPublicContent(
-    await publicGet('/raw/raw-file-agg.txt'),
+    await publicGet('/raw/raw-file-agg'),
     'text/plain',
     'raw 文件聚合',
   );
   assert.equal(raw.text, 'synthetic raw content\n');
+  expectNotFound(await publicGet('/raw/raw-file-agg.txt'), 'raw 聚合旧 .txt');
 
   await createFileAggregate({
     name: '合成受保护 raw 文件聚合',
@@ -753,14 +829,18 @@ async function assertRawFileAggregates() {
     config: { format: 'raw', resourceIds: [fixtures.resources.rawToken.id] },
     accessToken: PUBLIC_TOKEN,
   });
-  expectNotFound(await publicGet('/raw/raw-token-file-agg.txt'), '文件聚合 token 匿名');
-  expectNotFound(await publicGet('/raw/raw-token-file-agg.txt?token=wrong'), '文件聚合 token 错误');
+  expectNotFound(await publicGet('/raw/raw-token-file-agg'), '文件聚合 token 匿名');
+  expectNotFound(await publicGet('/raw/raw-token-file-agg?token=wrong'), '文件聚合 token 错误');
   const rawToken = expectPublicContent(
-    await publicGet(`/raw/raw-token-file-agg.txt?token=${encodeURIComponent(PUBLIC_TOKEN)}`),
+    await publicGet(`/raw/raw-token-file-agg?token=${encodeURIComponent(PUBLIC_TOKEN)}`),
     'text/plain',
     '文件聚合 token 正确',
   );
   assert.equal(rawToken.text, 'synthetic secret content\n');
+  expectNotFound(
+    await publicGet(`/raw/raw-token-file-agg.txt?token=${encodeURIComponent(PUBLIC_TOKEN)}`),
+    '文件聚合旧 .txt 正确 token 仍 404',
+  );
 
   // 自定义 sk- 前缀 token 不被格式强校验拒绝，公开访问语义不变。
   const SK_CUSTOM = 'sk-customValue_With-dash123';
@@ -771,18 +851,18 @@ async function assertRawFileAggregates() {
     config: { format: 'raw', resourceIds: [fixtures.resources.rawToken.id] },
     accessToken: SK_CUSTOM,
   });
-  expectNotFound(await publicGet('/raw/raw-sk-file-agg.txt'), '自定义 sk- 匿名');
-  expectNotFound(await publicGet('/raw/raw-sk-file-agg.txt?token=wrong'), '自定义 sk- 错误');
+  expectNotFound(await publicGet('/raw/raw-sk-file-agg'), '自定义 sk- 匿名');
+  expectNotFound(await publicGet('/raw/raw-sk-file-agg?token=wrong'), '自定义 sk- 错误');
   const skOk = expectPublicContent(
-    await publicGet(`/raw/raw-sk-file-agg.txt?token=${encodeURIComponent(SK_CUSTOM)}`),
+    await publicGet(`/raw/raw-sk-file-agg?token=${encodeURIComponent(SK_CUSTOM)}`),
     'text/plain',
     '自定义 sk- 正确',
   );
   assert.equal(skOk.text, 'synthetic secret content\n');
 
-  const cached = await publicGet('/raw/raw-file-agg.txt', { ifNoneMatch: raw.headers.etag });
+  const cached = await publicGet('/raw/raw-file-agg', { ifNoneMatch: raw.headers.etag });
   assert.equal(cached.status, 304);
-  const head = await publicGet('/raw/raw-file-agg.txt', { method: 'HEAD' });
+  const head = await publicGet('/raw/raw-file-agg', { method: 'HEAD' });
   assert.equal(head.status, 200);
   assert.equal(head.byteLength, 0);
   assert.equal(Number(head.headers['content-length']), Buffer.byteLength(raw.text));
@@ -816,7 +896,7 @@ test('家族 2：整包无可用成员映射 409；未知格式与方法边界',
   });
   try {
     expectTextError(
-      await publicGet(`/profile/profile-empty.yaml?token=${encodeURIComponent(PUBLIC_TOKEN)}`),
+      await publicGet(`/profile/profile-empty?token=${encodeURIComponent(PUBLIC_TOKEN)}`),
       409,
       'No Usable Members',
       'profile 无可用成员',
@@ -830,12 +910,104 @@ test('家族 2：整包无可用成员映射 409；未知格式与方法边界',
 
   for (const [pathname, label] of [
     ['/sub/', '空 slug'],
-    ['/raw/raw-res.txt/', '尾斜杠'],
-    ['/profile/profile-agg.yaml/extra', '多余路径'],
-    ['/rules/proxy/rules-proxy-agg.list/extra', '规则多余路径'],
+    ['/raw/raw-res/', '尾斜杠'],
+    ['/profile/profile-agg/extra', '多余路径'],
+    ['/rules/proxy/rules-proxy-agg/extra', '规则多余路径'],
     ['/tvbox/tvbox-agg.JSON', '大小写扩展名'],
   ]) {
     const res = await publicGet(pathname);
     assert.equal(res.status, 404, label);
   }
+});
+
+test('AC-01 10 个公开家族 × 旧后缀统一 404（含大小写与正确/错误 token）', async () => {
+  const profile = fixtures.aggregates.profileAgg;
+  const providerKey = aggregateProviderKey(profile.id, 'resource', fixtures.resources.ruleProxy.id);
+  const families = [
+    ['/sub/<slug>', '/sub/sub-open'],
+    ['/profile/<slug>', '/profile/profile-agg'],
+    ['/profile/<slug>/rule/<key>', `/profile/${profile.slug}/rule/${providerKey}`],
+    ['/rules/proxy/<slug>', '/rules/proxy/rules-proxy-agg'],
+    ['/rules/replacerule/<slug>', '/rules/replacerule/rules-replace-agg'],
+    ['/rules/tocrule/<slug>', '/rules/tocrule/rules-toc-agg'],
+    ['/tvbox/<slug>', '/tvbox/tvbox-agg'],
+    ['/booksource/<slug>', '/booksource/book-agg'],
+    ['/opml/<slug>', '/opml/opml-file-agg'],
+    ['/raw/<slug>', '/raw/raw-token-file-agg'],
+  ];
+  const token = encodeURIComponent(PUBLIC_TOKEN);
+  const shapes = new Set();
+  stub.resetRequests();
+  for (const [label, base] of families) {
+    for (const suffix of LEGACY_SUFFIXES) {
+      const res = await publicGet(`${base}${suffix}?token=${token}`);
+      expectNotFound(res, `${label} ${suffix} 正确 token`);
+      shapes.add(guardShape(res));
+    }
+    // 大小写变体同样大小写不敏感 404。
+    const upper = await publicGet(`${base}.YAML?token=${token}`);
+    expectNotFound(upper, `${label} .YAML 正确 token`);
+    shapes.add(guardShape(upper));
+    // 错误 token 也不得改变 404 形状。
+    const wrong = await publicGet(`${base}.yaml?token=wrong-token`);
+    expectNotFound(wrong, `${label} .yaml 错误 token`);
+    shapes.add(guardShape(wrong));
+  }
+  assert.equal(shapes.size, 1, '10 个家族旧后缀 404 形状必须一致');
+  assert.equal(
+    stub.requestsFor('/download/collection/').length,
+    0,
+    '任何旧后缀路径都不得触发 Sub-Store 引擎',
+  );
+});
+
+test('AC-01 异常 slug：数据库存在字面 guard-sub.yaml 时 /sub/guard-sub.yaml 仍 404', async () => {
+  const db = new Database(instance.dbPath);
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    seedAggregate(db, {
+      slug: 'guard-sub.yaml',
+      name: '字面后缀 slug 聚合',
+      kind: 'substore',
+      config: JSON.stringify({ subscriptions: [SUB_SOURCE] }),
+      enabled: 1,
+    });
+  } finally {
+    db.close();
+  }
+  // 即使对象存在且 token 正确，路径级守卫也必须先于 slug 查询返回 404。
+  expectNotFound(await publicGet('/sub/guard-sub.yaml'), '字面 slug 无 token');
+  expectNotFound(
+    await publicGet(`/sub/guard-sub.yaml?token=${encodeURIComponent(PUBLIC_TOKEN)}`),
+    '字面 slug 正确 token',
+  );
+  expectNotFound(
+    await publicGet('/sub/guard-sub.yaml', { headers: { 'x-access-token': PUBLIC_TOKEN } }),
+    '字面 slug 头部 token',
+  );
+  expectNotFound(await publicGet('/sub/guard-sub.yaml.json'), '字面 slug 再叠后缀');
+});
+
+test('AC-01 保留端点例外仍 200：.sing-box.json / .adguard.txt / source/<key>.json', async () => {
+  expectPublicContent(
+    await publicGet('/rules/proxy/rules-proxy-agg.sing-box.json'),
+    'application/json',
+    'sing-box 例外',
+  );
+  expectPublicContent(
+    await publicGet('/rules/proxy/rules-proxy-agg.adguard.txt'),
+    'text/plain',
+    'adguard 例外',
+  );
+  const multi = expectPublicContent(
+    await publicGet('/tvbox/tvbox-agg'),
+    'application/json',
+    'tvbox',
+  );
+  const localUrl = JSON.parse(multi.text).urls.find((item) => item.url.includes('/source/')).url;
+  expectPublicContent(
+    await publicGet(new URL(localUrl).pathname),
+    'application/json',
+    'tvbox source 例外',
+  );
 });

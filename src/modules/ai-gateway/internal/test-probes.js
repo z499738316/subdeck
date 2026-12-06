@@ -128,7 +128,7 @@ const NONCHAT_TEST_TIMEOUTS = {
   'image-generation': NONCHAT_TIMEOUTS.image,
 };
 
-/** 管理员 TTS 连接测试内部失败标记 → 固定错误码；公开 /cc 不使用。 */
+/** 管理员 TTS 连接测试内部失败标记 → 固定错误码；公开 /ai 不使用。 */
 const TTS_TEST_AUDIO_FAILURE_CODES = {
   empty: 'tts_test_audio_empty',
   invalid: 'tts_test_audio_invalid',

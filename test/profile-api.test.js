@@ -586,12 +586,16 @@ test('AC-D1-07 旧规则资源直链停止发布，聚合链接仍可用', async
   });
   // 资源 API 不再下发公开路径；同名资源路径直接 404，不回落、不重定向、无缓存。
   assert.equal(Object.hasOwn(rule, 'publicPath'), false);
-  const denied = await publicGet('/rules/proxy/legacy-rule-stable.list');
-  assert.equal(denied.response.status, 404);
-  assert.equal(denied.text, 'Not Found');
-  assert.equal(denied.response.headers.get('cache-control'), 'no-store');
-
-  assert.equal(denied.response.headers.get('location'), null);
+  for (const pathname of [
+    '/rules/proxy/legacy-rule-stable',
+    '/rules/proxy/legacy-rule-stable.list',
+  ]) {
+    const denied = await publicGet(pathname);
+    assert.equal(denied.response.status, 404, pathname);
+    assert.equal(denied.text, 'Not Found', pathname);
+    assert.equal(denied.response.headers.get('cache-control'), 'no-store', pathname);
+    assert.equal(denied.response.headers.get('location'), null, pathname);
+  }
 
   // 发布出口只在聚合：同内容规则聚合路径 200 且带公开响应头。
   const aggregate = await api('/api/v1/aggregates', {
@@ -605,8 +609,13 @@ test('AC-D1-07 旧规则资源直链停止发布，聚合链接仍可用', async
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
-  const response = await publicGet('/rules/proxy/legacy-rule-agg.list');
+  const response = await publicGet('/rules/proxy/legacy-rule-agg');
   assert.equal(response.response.status, 200);
   assert.match(response.text, /DOMAIN,legacy\.example,REJECT/);
   assert.equal(response.response.headers.get('access-control-allow-origin'), '*');
+  // 旧 .list 后缀即使聚合存在也 404。
+  const legacy = await publicGet('/rules/proxy/legacy-rule-agg.list');
+  assert.equal(legacy.response.status, 404);
+  assert.equal(legacy.text, 'Not Found');
+  assert.equal(legacy.response.headers.get('cache-control'), 'no-store');
 });

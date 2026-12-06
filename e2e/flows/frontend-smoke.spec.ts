@@ -111,7 +111,7 @@ test('登录、返回地址、资源列表与聚合公开链接（真实后端�
   playwright,
   baseURL,
 }) => {
-  await page.goto('/deck/#/settings');
+  await page.goto('/#/settings');
   await expect(page).toHaveURL(/#\/login/);
   expect(await page.evaluate(() => sessionStorage.getItem('subdeck:return-hash'))).toBe(
     '#/settings',
@@ -119,7 +119,7 @@ test('登录、返回地址、资源列表与聚合公开链接（真实后端�
   await waitForLogin(page);
   await expect(page).toHaveURL(/#\/settings/);
 
-  await page.goto('/deck/#/rules');
+  await page.goto('/#/rules');
   await expect(page.getByText(resource.name, { exact: true }).first()).toBeVisible();
   await expect(page.locator('body')).not.toContainText(resource.token);
   await expect(page).not.toHaveURL(new RegExp(resource.token));
@@ -132,7 +132,7 @@ test('登录、返回地址、资源列表与聚合公开链接（真实后端�
     const direct = await anon.get(directPath, { maxRedirects: 0 });
     expect(direct.status(), '资源直链应 404').toBe(404);
 
-    const aggregatePath = `/rules/proxy/${resource.aggregateSlug}.list`;
+    const aggregatePath = `/rules/proxy/${resource.aggregateSlug}`;
     const denied = await anon.get(aggregatePath, { maxRedirects: 0 });
     expect(denied.status()).toBe(404);
     const allowed = await anon.get(`${aggregatePath}?token=${encodeURIComponent(resource.token)}`);
@@ -145,9 +145,9 @@ test('登录、返回地址、资源列表与聚合公开链接（真实后端�
 
 test('390px 移动端无横向溢出', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/deck/#/login');
+  await page.goto('/#/login');
   await waitForLogin(page);
-  await page.goto('/deck/#/rules');
+  await page.goto('/#/rules');
   await expect(page.getByText(resource.name, { exact: true }).first()).toBeVisible();
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,

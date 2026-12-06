@@ -98,9 +98,9 @@ function familyPath(family, suffix) {
   return `${family}/${suffix}`;
 }
 
-test('非法百分号：7 个公开家族 GET 纯文本 404（含 /deck 前缀），HEAD 同头空 body', async () => {
+test('非法百分号：7 个公开家族 GET 纯文本 404，HEAD 同头空 body', async () => {
   for (const family of PUBLIC_FAMILIES) {
-    const pathname = familyPath(family, family === '/profile' ? '%zz.yaml' : '%zz');
+    const pathname = familyPath(family, '%zz');
     const response = await get(pathname);
     assertPlain404(response, pathname);
     const head = await get(pathname, { method: 'HEAD' });
@@ -114,19 +114,15 @@ test('非法百分号：7 个公开家族 GET 纯文本 404（含 /deck 前缀�
     assert.equal(head.headers['cache-control'], 'no-store', `${pathname} HEAD cache-control`);
     assert.equal(head.headers['content-length'], response.headers['content-length']);
   }
-  assertPlain404(await get('/deck/sub/%zz'), '/deck/sub/%zz');
-  assertPlain404(await get('/deck/rules/%zz'), '/deck/rules/%zz');
 });
 
 test('超长路径参数：公开家族 404 纯文本，不是 414 JSON', async () => {
   for (const family of PUBLIC_FAMILIES) {
-    const pathname = familyPath(family, family === '/profile' ? `${LONG}.yaml` : LONG);
+    const pathname = familyPath(family, LONG);
     const response = await get(pathname);
     assertPlain404(response, `${family} 超长段`);
     assert.notEqual(response.status, 414, `${family} 不得是 414`);
   }
-  const deck = await get(`/deck/sub/${LONG}`);
-  assertPlain404(deck, '/deck/sub 超长段');
 });
 
 test('非法 query：错误 token 仍 404 文本；合法 token + 非法 target 为 400 文本', async () => {
@@ -148,7 +144,7 @@ test('非法 query：错误 token 仍 404 文本；合法 token + 非法 target 
   assert.equal(badTargetHead.text, '');
 });
 
-test('非 GET/HEAD 与 /deck 前缀：公开路径仍是纯文本 404，不新增 405/OPTIONS/415', async () => {
+test('非 GET/HEAD：公开路径仍是纯文本 404，不新增 405/OPTIONS/415', async () => {
   assertPlain404(await get(`/sub/${SUB_SLUG}`, { method: 'POST' }), 'POST /sub/<slug>');
   assertPlain404(
     await get(`/sub/${SUB_SLUG}`, {
@@ -160,8 +156,8 @@ test('非 GET/HEAD 与 /deck 前缀：公开路径仍是纯文本 404，不新�
   );
   assertPlain404(await get(`/sub/${SUB_SLUG}`, { method: 'OPTIONS' }), 'OPTIONS /sub/<slug>');
   assertPlain404(await get('/sub/%zz', { method: 'POST' }), 'POST /sub/%zz');
-  assertPlain404(await get(`/deck/sub/${SUB_SLUG}`), '/deck/sub/<slug>');
-  assertPlain404(await get(`/deck/sub/${SUB_SLUG}`, { method: 'POST' }), 'POST /deck/sub/<slug>');
+  // 4.1 起旧 /deck 前缀已整体 404，公开家族不再有 /deck 形态。
+  assertPlain404(await get(`/sub/${SUB_SLUG}.yaml`, { method: 'GET' }), 'GET /sub/<slug>.yaml');
 });
 
 test('对照：管理 API 404 仍是 3.0 JSON；/health 非 GET/HEAD 仍 405', async () => {

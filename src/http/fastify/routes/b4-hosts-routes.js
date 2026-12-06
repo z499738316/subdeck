@@ -12,7 +12,7 @@ import {
 import { registerContractRoutes } from './b4-route-utils.js';
 
 /*
- * 3.0-B4 hosts 管理路由（根与 /deck 双挂载由 surface 统一处理）。
+ * 3.0-B4 hosts 管理路由（只挂根 /api/v1）。
  * 全部 auth:true；写/动作/reveal/下载按 01 §5.6 限流；审计带 request_id。
  */
 

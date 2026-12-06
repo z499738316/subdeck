@@ -46,7 +46,7 @@ function aggregateRecord(input: AnchorAggregate, updatedAt: string) {
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt,
     subscriptions: [],
-    publicPath: `/cc/${input.slug}`,
+    publicPath: `/ai/${input.slug}`,
     stats: input.stats,
     ruleCount: 0,
     cachedBytes: 0,

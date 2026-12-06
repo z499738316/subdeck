@@ -261,11 +261,17 @@ test('资源停用仍让规则聚合跳过该成员', async () => {
     body: { name: drop.name, enabled: false },
   });
   assert.equal(disabled.status, 200, disabled.text);
-  const published = await instance.request('/rules/proxy/r3-resource-disabled-agg.list', {
+  const published = await instance.request('/rules/proxy/r3-resource-disabled-agg', {
     auth: false,
   });
   assert.equal(published.status, 200, published.text);
   assert.ok(published.text.includes('aggregate-keep.example'));
   assert.ok(!published.text.includes('aggregate-drop.example'));
   assert.equal(published.headers['x-subdeck-skipped'], '1');
+  // 旧 .list 后缀在 4.1 已统一 404，不能作为兼容别名继续发布。
+  const legacy = await instance.request('/rules/proxy/r3-resource-disabled-agg.list', {
+    auth: false,
+  });
+  assert.equal(legacy.status, 404, legacy.text);
+  assert.equal(legacy.headers['cache-control'], 'no-store');
 });

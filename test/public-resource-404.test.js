@@ -252,12 +252,17 @@ async function assertRuleAggregateStillPublished() {
     accessToken: 'r3-agg-token-rules',
   });
   const rules = await publicRequest(
-    `/rules/proxy/r3-agg-rules.list?token=${encodeURIComponent('r3-agg-token-rules')}`,
+    `/rules/proxy/r3-agg-rules?token=${encodeURIComponent('r3-agg-token-rules')}`,
   );
   assert.equal(rules.status, 200, rules.text);
   assert.match(rules.text, /legacy-rule\.example/);
   assert.equal(rules.headers['x-subdeck-mode'], 'rules-aggregate');
-  expectPathNotFound('/rules/proxy/r3-agg-rules.list', '规则聚合缺失 token');
+  expectPathNotFound('/rules/proxy/r3-agg-rules', '规则聚合缺失 token');
+  // 聚合存在时旧 .list 后缀仍被路径守卫拒绝。
+  expectPathNotFound(
+    `/rules/proxy/r3-agg-rules.list?token=${encodeURIComponent('r3-agg-token-rules')}`,
+    '规则聚合旧 .list',
+  );
 }
 
 async function assertTvboxAggregateStillPublished() {
@@ -267,12 +272,15 @@ async function assertTvboxAggregateStillPublished() {
     kind: 'tvbox',
     config: { sources: [], customResourceIds: [fixtures.tvboxId] },
   });
-  const single = await publicRequest('/tvbox/r3-agg-tvbox.json?format=single');
+  const single = await publicRequest('/tvbox/r3-agg-tvbox?format=single');
   assert.equal(single.status, 200, single.text);
   assert.ok(single.text.includes('legacy-tvbox.example'));
-  const multi = await publicRequest('/tvbox/r3-agg-tvbox.json');
+  const multi = await publicRequest('/tvbox/r3-agg-tvbox');
   assert.equal(multi.status, 200, multi.text);
-  assert.ok(!multi.text.includes('/tvbox/r3-legacy-tvbox.json'));
+  assert.ok(!multi.text.includes('/tvbox/r3-legacy-tvbox'));
+  // 旧 .json 后缀即使聚合存在也 404。
+  expectPathNotFound('/tvbox/r3-agg-tvbox.json', 'TVBox 聚合旧 .json');
+  expectPathNotFound('/tvbox/r3-agg-tvbox.json?format=single', 'TVBox 单仓旧 .json');
 }
 
 async function assertBookAndFileAggregatesStillPublished() {
@@ -282,9 +290,10 @@ async function assertBookAndFileAggregatesStillPublished() {
     kind: 'book_source',
     config: { mode: 'selected', resourceIds: [fixtures.bookId], healthFilter: 'all' },
   });
-  const book = await publicRequest('/booksource/r3-agg-book.json');
+  const book = await publicRequest('/booksource/r3-agg-book');
   assert.equal(book.status, 200, book.text);
   assert.ok(book.text.includes('legacy-book.example'));
+  expectPathNotFound('/booksource/r3-agg-book.json', '书源聚合旧 .json');
 
   insertAggregateRow({
     slug: 'r3-agg-file-opml',
@@ -292,18 +301,20 @@ async function assertBookAndFileAggregatesStillPublished() {
     kind: 'file',
     config: { format: 'opml', resourceIds: [fixtures.opmlId] },
   });
-  const opml = await publicRequest('/opml/r3-agg-file-opml.xml');
+  const opml = await publicRequest('/opml/r3-agg-file-opml');
   assert.equal(opml.status, 200, opml.text);
   assert.ok(opml.text.includes('legacy-opml.example/feed.xml'));
+  expectPathNotFound('/opml/r3-agg-file-opml.xml', 'OPML 聚合旧 .xml');
   insertAggregateRow({
     slug: 'r3-agg-file-raw',
     name: '文件聚合二',
     kind: 'file',
     config: { format: 'raw', resourceIds: [fixtures.rawId] },
   });
-  const raw = await publicRequest('/raw/r3-agg-file-raw.txt');
+  const raw = await publicRequest('/raw/r3-agg-file-raw');
   assert.equal(raw.status, 200, raw.text);
   assert.equal(raw.text, fixtures.rawContent);
+  expectPathNotFound('/raw/r3-agg-file-raw.txt', 'raw 聚合旧 .txt');
 }
 
 test('聚合同类路径仍 200：rules/tvbox/book/file（内容级合并，不回落资源）', async () => {
@@ -335,10 +346,11 @@ async function assertShadowRuleAggregate() {
     config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
     ruleIds: [ruleId],
   });
-  const rule = await publicRequest('/rules/proxy/r3-shadow-rule.list');
+  const rule = await publicRequest('/rules/proxy/r3-shadow-rule');
   assert.equal(rule.status, 200, rule.text);
   assert.match(rule.text, /shadow\.rule\.resource/);
   assert.equal(rule.headers['x-subdeck-mode'], 'rules-aggregate');
+  await expectPathNotFound('/rules/proxy/r3-shadow-rule.list', '同名规则聚合旧 .list');
 }
 
 async function assertShadowRawAggregate() {
@@ -354,10 +366,11 @@ async function assertShadowRawAggregate() {
     kind: 'file',
     config: { format: 'raw', resourceIds: [rawId] },
   });
-  const raw = await publicRequest('/raw/r3-shadow-raw.txt');
+  const raw = await publicRequest('/raw/r3-shadow-raw');
   assert.equal(raw.status, 200, raw.text);
   assert.equal(raw.text, 'shadow raw resource\n');
   assert.equal(raw.headers['x-subdeck-mode'], 'file-aggregate');
+  await expectPathNotFound('/raw/r3-shadow-raw.txt', '同名文件聚合旧 .txt');
 }
 
 test('历史同名冲突只查聚合：规则与文件同名 slug 命中聚合而非资源', async () => {

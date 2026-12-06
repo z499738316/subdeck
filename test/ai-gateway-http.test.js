@@ -105,7 +105,7 @@ async function updateResource(id, patch) {
 async function gateway(pathname, { method = 'GET', headers = {}, body, slug = 'http-ai' } = {}) {
   const finalHeaders = { ...headers };
   if (body !== undefined) finalHeaders['content-type'] = 'application/json';
-  const response = await fetch(`${base}/cc/${slug}${pathname}`, {
+  const response = await fetch(`${base}/ai/${slug}${pathname}`, {
     method,
     headers: finalHeaders,
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -1377,7 +1377,7 @@ test('HTTP 网关：多认证头任一匹配，模型列表与详情可用', asy
 });
 
 test('HTTP 网关：OPTIONS 预检返回 204 和 request-id', async () => {
-  const response = await fetch(`${base}/cc/http-ai/v1/models`, { method: 'OPTIONS' });
+  const response = await fetch(`${base}/ai/http-ai/v1/models`, { method: 'OPTIONS' });
   assert.equal(response.status, 204);
   assert.ok(response.headers.get('request-id'));
 });
@@ -2626,7 +2626,7 @@ test('HTTP 网关：访问日志按可信代理链记录右起第一个未受信
     const listed = await api('/api/v1/logs/access?kind=ai&range=24h&pageSize=50');
     assert.equal(listed.response.status, 200, listed.text);
     item = (listed.json?.data || []).find(
-      (entry) => entry.path === '/cc/http-ai/v1/models/ip-probe',
+      (entry) => entry.path === '/ai/http-ai/v1/models/ip-probe',
     );
     if (!item) await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -2938,7 +2938,7 @@ test('HTTP 管理端：thinking 模式/阈值可单独翻动，DB 压过 env，�
  * is_stream/first_byte_ms）与 detail JSON（request_type/cache/error 三件套），
  * 管理端 /api/logs/access 可读取、可按模型与流式过滤，且日志任何字段都不含
  * 上游 API Key、访问令牌或上游错误体原文（安全红线）。
- * 放在文件末尾：会创建专用资源与聚合（路径前缀 /cc/http-ai-usage 全文件唯一），
+ * 放在文件末尾：会创建专用资源与聚合（路径前缀 /ai/http-ai-usage 全文件唯一），
  * 以便在共享的 access_logs 里精确定位本测试写入的行。
  */
 
@@ -3148,8 +3148,8 @@ test('HTTP 网关：AI 日志记录消耗指标与 error 三件套且不泄漏�
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
-  const messagesPath = '/cc/http-ai-usage/v1/messages';
-  const countPath = '/cc/http-ai-usage/v1/messages/count_tokens';
+  const messagesPath = '/ai/http-ai-usage/v1/messages';
+  const countPath = '/ai/http-ai-usage/v1/messages/count_tokens';
   const postMessages = (extra = {}) =>
     gateway('/v1/messages', {
       method: 'POST',
@@ -3181,7 +3181,7 @@ async function runAvailabilityRecordedCall(resourceId) {
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
 
-  const messagesPath = '/cc/http-ai-availability/v1/messages';
+  const messagesPath = '/ai/http-ai-availability/v1/messages';
   const called = await gateway('/v1/messages', {
     method: 'POST',
     headers: { 'x-api-key': TOKEN },
@@ -3359,7 +3359,7 @@ test('HTTP 网关：OpenAI 协议日志映射 usage 并采集上游实际模型'
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
 
-  const chatPath = '/cc/http-ai-openai-usage/v1/chat/completions';
+  const chatPath = '/ai/http-ai-openai-usage/v1/chat/completions';
   const postChat = (extra = {}) =>
     gateway('/v1/chat/completions', {
       method: 'POST',
@@ -3407,7 +3407,7 @@ async function createXUsageResources() {
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
 
-  const messagesPath = '/cc/http-ai-xusage/v1/messages';
+  const messagesPath = '/ai/http-ai-xusage/v1/messages';
   return messagesPath;
 }
 
@@ -3512,8 +3512,8 @@ async function createObsResources() {
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
 
-  const messagesPath = '/cc/http-ai-obs/v1/messages';
-  const countPath = '/cc/http-ai-obs/v1/messages/count_tokens';
+  const messagesPath = '/ai/http-ai-obs/v1/messages';
+  const countPath = '/ai/http-ai-obs/v1/messages/count_tokens';
   const postMessages = (extra = {}) =>
     gateway('/v1/messages', {
       method: 'POST',
@@ -3639,7 +3639,7 @@ async function runObsCountAndChatChecks(countPath) {
   });
   assert.equal(chat.response.status, 200, chat.text);
   const chatRow = await findAccessRow(
-    '/cc/http-ai-openai-usage/v1/chat/completions',
+    '/ai/http-ai-openai-usage/v1/chat/completions',
     (entry) => !entry.isStream && entry.detail?.client_model === 'client-model',
   );
   assert.ok(chatRow, 'chat_completions 请求应写入带 client_model 的访问日志');
@@ -3709,7 +3709,7 @@ async function runObsFailureChecks(messagesPath, postMessages) {
   });
   assert.equal(chatErr.response.status, 200, chatErr.text);
   const chatErrRow = await findAccessRow(
-    '/cc/http-ai-openai-usage/v1/chat/completions',
+    '/ai/http-ai-openai-usage/v1/chat/completions',
     (entry) => entry.isStream && entry.detail?.stream_error === true,
   );
   assert.ok(chatErrRow, 'OpenAI 透传路径中途错误帧也应打标');
@@ -4527,7 +4527,7 @@ test('HTTP 常规策略：OpenAI Chat 与 Responses 入站正常路由', async (
 });
 
 test('HTTP 常规策略：访问日志记录 client_model，404 不写 upstream_model', async () => {
-  const path = '/cc/http-ai-normal-main/v1/messages';
+  const path = '/ai/http-ai-normal-main/v1/messages';
   const missing = await gateway('/v1/messages', {
     slug: 'http-ai-normal-main',
     method: 'POST',

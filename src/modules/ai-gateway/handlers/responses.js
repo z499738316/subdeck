@@ -26,7 +26,7 @@ function validateResponsesRequest(res, aggregate, body) {
 }
 
 /**
- * 处理 POST /cc/<slug>/v1/responses 与 /v1/responses/compact。
+ * 处理 POST /ai/<slug>/v1/responses 与 /v1/responses/compact。
  * 只做同端点直通：没有配置对应端点的模型不会参与本次请求。
  */
 export async function handleResponsesRequest({

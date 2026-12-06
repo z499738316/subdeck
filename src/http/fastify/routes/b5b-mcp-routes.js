@@ -1,4 +1,4 @@
-/* B5b MCP 管理路由注册（根与 /deck 由 surface 双挂载同实现）。 */
+/* B5b MCP 管理路由注册（只挂根 /api/v1）。 */
 import { registerB5bMcpAggregationRoutes } from './b5b-mcp-aggregations-routes.js';
 import { registerB5bMcpServerRoutes } from './b5b-mcp-servers-routes.js';
 import { registerB5bMcpTokenRoutes } from './b5b-mcp-tokens-routes.js';

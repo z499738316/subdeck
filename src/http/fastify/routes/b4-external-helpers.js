@@ -67,11 +67,3 @@ export function sendInternalErrorExternal(request, raw) {
   }
   sendTextExternal(request, raw, 500, 'Internal Server Error');
 }
-
-/** 去掉部署前缀 `/deck`，得到冻结面内部路径。 */
-export function stripDeckPrefix(pathname) {
-  if (typeof pathname !== 'string') return '/';
-  if (pathname === '/deck') return '/';
-  if (pathname.startsWith('/deck/')) return pathname.slice('/deck'.length);
-  return pathname;
-}

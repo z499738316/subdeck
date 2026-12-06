@@ -117,7 +117,7 @@ function namespaceScript(sandbox, mode) {
     'mkdir -p /run/systemd/system',
     'mount -t tmpfs tmpfs /usr/local/lib || exit 93',
     `cd '${sandbox.base}' || exit 97`,
-    "export SUBDECK_AGENT_BASE_URL='https://subdeck.example.invalid/deck'",
+    "export SUBDECK_AGENT_BASE_URL='https://subdeck.example.invalid'",
     `export SUBDECK_AGENT_VERSION='${version}'`,
     `export SUBDECK_AGENT_TOKEN='${TOKEN}'`,
     `export FAKE_TRIAL_MODE='${mode}'`,

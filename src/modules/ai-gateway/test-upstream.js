@@ -257,7 +257,7 @@ function buildEndpointTestError(err, { label, key, config, semantic }) {
   if (err instanceof HttpError) return err;
   const status = err instanceof AiUpstreamError && err.status === 504 ? 504 : 502;
   const detail = err instanceof AiUpstreamError && err.detail ? err.detail : err.message;
-  // 空音频/解码失败只在管理员测试路径转成固定 code；公开 /cc 仍只用通用错误形态。
+  // 空音频/解码失败只在管理员测试路径转成固定 code；公开 /ai 仍只用通用错误形态。
   const audioFailureCode =
     semantic === 'audio-speech' && err instanceof AiUpstreamError && err.ttsAudioFailure
       ? TTS_TEST_AUDIO_FAILURE_CODES[err.ttsAudioFailure]

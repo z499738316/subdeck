@@ -13,9 +13,9 @@ import { buildChildEnv } from './helpers/fixture-instance.js';
 /*
  * B6a 默认入口 smoke：server.js 默认走 Fastify。
  * - /health GET/HEAD 200，所有其它方法（含 TRACE/PROPFIND）405 + Allow；
- * - /api/v1 与 /deck/api/v1 管理面可用；旧 /api、/deck/api 管理路径 404 JSON；
- * - / 与 /deck/ 静态、CSP、/agent/** 不公开；
- * - host 外部面仍固定在 /api/host/*（根与 /deck）；
+ * - 管理面只在 /api/v1；旧 /api 管理路径 404 JSON，旧 /deck/api 一律 404；
+ * - / 静态、CSP、/agent/** 不公开；旧 /deck/ 404（无 SPA 副本）；
+ * - host 外部面固定在 /api/v1/host/report；旧 /api/host/* 与 /deck 前缀 404；
  * - SIGTERM 5 秒内 exit 0。
  * 临时 DATA_DIR + 随机端口 + silent stdio，不读仓库 data/，不访问外网。
  */
@@ -167,7 +167,47 @@ test('/health：GET/HEAD 200；POST…OPTIONS、TRACE、PROPFIND 一律 405 + Al
   }
 });
 
-test('管理 API 走 /api/v1 与 /deck/api/v1；旧 /api 与 /deck/api 管理路径 404 JSON', async () => {
+async function assertOldApiPaths() {
+  for (const pathname of [
+    '/api/auth/me',
+    '/api/resources',
+    '/api/aggregates',
+    '/api/substore/overview',
+    '/api/notification-channels',
+    '/api/check-runs',
+    '/api/mcp/servers',
+    '/api/hosts',
+    '/api/monitors',
+    '/api/settings',
+    '/api/logs/access',
+    '/api/stats/traffic',
+  ]) {
+    const missing = await request(pathname, { auth: false });
+    assert.equal(missing.response.status, 404, `${pathname} 旧管理路径必须 404`);
+    assert.equal(missing.json?.error?.code, 'not_found', `${pathname} 404 JSON code`);
+    assert.equal(missing.json?.error?.message, '接口不存在', `${pathname} 404 JSON 文案`);
+    assert.equal(missing.response.headers.get('content-type'), 'application/json; charset=utf-8');
+  }
+}
+
+async function assertOldDeckPaths() {
+  // 旧 /deck 前缀不再挂载任何副本：404 纯文本，不回 200/401/JSON。
+  for (const pathname of [
+    '/deck/api/auth/me',
+    '/deck/api/resources',
+    '/deck/api/hosts',
+    '/deck/api/v1/auth/me',
+    '/deck/api/v1/hosts',
+  ]) {
+    const missing = await request(pathname, { auth: false });
+    assert.equal(missing.response.status, 404, `${pathname} 旧 /deck 路径必须 404`);
+    assert.equal(missing.response.headers.get('content-type'), 'text/plain; charset=utf-8');
+    assert.equal(missing.response.headers.get('location'), null);
+    assert.equal(missing.text, 'Not Found');
+  }
+}
+
+test('管理 API 只在 /api/v1；旧 /api 404 JSON，旧 /deck/api 一律 404', async () => {
   const before = await request('/api/v1/auth/me', { auth: false });
   assert.equal(before.response.status, 200);
   assert.equal(before.json.data.authenticated, false);
@@ -189,33 +229,9 @@ test('管理 API 走 /api/v1 与 /deck/api/v1；旧 /api 与 /deck/api 管理路
   assert.equal(me.response.status, 200);
   assert.equal(me.json.data.authenticated, true);
   assert.equal(me.json.data.username, 'admin');
-  const deckMe = await request('/deck/api/v1/auth/me');
-  assert.equal(deckMe.response.status, 200);
-  assert.equal(deckMe.json.data.authenticated, true);
 
-  for (const pathname of [
-    '/api/auth/me',
-    '/api/resources',
-    '/api/aggregates',
-    '/api/substore/overview',
-    '/api/notification-channels',
-    '/api/check-runs',
-    '/api/mcp/servers',
-    '/api/hosts',
-    '/api/monitors',
-    '/api/settings',
-    '/api/logs/access',
-    '/api/stats/traffic',
-    '/deck/api/auth/me',
-    '/deck/api/resources',
-    '/deck/api/hosts',
-  ]) {
-    const missing = await request(pathname, { auth: false });
-    assert.equal(missing.response.status, 404, `${pathname} 旧管理路径必须 404`);
-    assert.equal(missing.json?.error?.code, 'not_found', `${pathname} 404 JSON code`);
-    assert.equal(missing.json?.error?.message, '接口不存在', `${pathname} 404 JSON 文案`);
-    assert.equal(missing.response.headers.get('content-type'), 'application/json; charset=utf-8');
-  }
+  await assertOldApiPaths();
+  await assertOldDeckPaths();
 
   const logout = await request('/api/v1/auth/logout', { method: 'POST' });
   assert.equal(logout.response.status, 204);
@@ -226,24 +242,32 @@ test('管理 API 走 /api/v1 与 /deck/api/v1；旧 /api 与 /deck/api 管理路
   assert.equal(reused.status, 401);
 });
 
-test('静态：/ 与 /deck/ index、CSP、assets；/agent/** 不公开且无 SPA fallback', async () => {
-  for (const pathname of ['/', '/deck/']) {
-    const page = await request(pathname, { auth: false });
-    assert.equal(page.response.status, 200, pathname);
-    assert.match(page.text, /<title>subdeck<\/title>/);
-    assert.match(page.text, /<div id="root"><\/div>/);
-    const csp = page.response.headers.get('content-security-policy') || '';
-    assert.match(csp, /frame-ancestors 'none'/);
-    assert.match(csp, /default-src 'self'/);
-    const entry = page.text.match(/src="((?:\/deck)?\/assets\/[^"]+\.js)"/);
-    assert.ok(entry, `${pathname} 缺少 Vite 入口 bundle`);
-    const assetPath = pathname === '/deck/' ? entry[1].replace(/^\/deck/, '/deck') : entry[1];
-    const asset = await request(assetPath, { auth: false });
-    assert.equal(asset.response.status, 200, assetPath);
-    assert.equal(asset.response.headers.get('cache-control'), 'no-cache');
+test('静态：/ index、CSP、assets；旧 /deck/ 404；/agent/** 不公开且无 SPA fallback', async () => {
+  const page = await request('/', { auth: false });
+  assert.equal(page.response.status, 200);
+  assert.match(page.text, /<title>subdeck<\/title>/);
+  assert.match(page.text, /<div id="root"><\/div>/);
+  const csp = page.response.headers.get('content-security-policy') || '';
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.match(csp, /default-src 'self'/);
+  const entry = page.text.match(/src="(\/assets\/[^"]+\.js)"/);
+  assert.ok(entry, '缺少 Vite 入口 bundle');
+  const asset = await request(entry[1], { auth: false });
+  assert.equal(asset.response.status, 200, entry[1]);
+  assert.equal(asset.response.headers.get('cache-control'), 'no-cache');
+  const favicon = await request('/favicon.svg', { auth: false });
+  assert.equal(favicon.response.status, 200);
+  assert.match(String(favicon.response.headers.get('content-type')), /^image\/svg\+xml/);
+
+  // 旧 /deck/ 不再有 index 副本：404 纯文本，不回 index.html。
+  for (const pathname of ['/deck/', '/deck/index.html']) {
+    const legacy = await request(pathname, { auth: false });
+    assert.equal(legacy.response.status, 404, pathname);
+    assert.equal(legacy.text.includes('<title>subdeck</title>'), false, pathname);
+    assert.equal(legacy.response.headers.get('location'), null, pathname);
   }
 
-  for (const pathname of ['/agent/install.sh', '/deck/agent/install.sh']) {
+  for (const pathname of ['/agent/install.sh', '/deck/agent/install.sh', '/deck/assets/index.js']) {
     const hidden = await request(pathname, { auth: false });
     assert.equal(hidden.response.status, 404, pathname);
   }
@@ -252,7 +276,7 @@ test('静态：/ 与 /deck/ index、CSP、assets；/agent/** 不公开且无 SPA
   assert.equal(fallback.text, 'Not Found');
 });
 
-test('host 外部面 /api/host/* 与 /api/v1/host/* 双端，/deck 前缀同样', async () => {
+test('host 外部面固定在 /api/v1/host/*；旧 /api/host 与 /deck 前缀 404', async () => {
   const unauth = await request('/api/v1/host/report', {
     method: 'POST',
     auth: false,
@@ -267,25 +291,19 @@ test('host 外部面 /api/host/* 与 /api/v1/host/* 双端，/deck 前缀同样'
   assert.equal(wrongMethod.response.headers.get('allow'), 'POST');
   assert.deepEqual(wrongMethod.json, { error: { message: '仅支持 POST' } });
 
-  const deckUnauth = await request('/deck/api/v1/host/report', {
-    method: 'POST',
-    auth: false,
-    body: { ts: 1 },
-  });
-  assert.equal(deckUnauth.response.status, 401);
-  assert.deepEqual(deckUnauth.json, { error: { message: '主机凭据无效' } });
-
   const agentMissing = await request('/api/v1/host/agent/9.9.9/install.sh', { auth: false });
   assert.equal(agentMissing.response.status, 404);
   assert.equal(agentMissing.text, 'Not Found');
 
-  const legacy = await request('/api/host/report', {
-    method: 'POST',
-    auth: false,
-    body: { ts: 1 },
-  });
-  assert.equal(legacy.response.status, 401);
-  assert.deepEqual(legacy.json, { error: { message: '主机凭据无效' } });
+  // 旧路径不再触达 report 业务：404（无 401/405、无 Location、不消耗限流）。
+  for (const pathname of ['/api/host/report', '/deck/api/v1/host/report']) {
+    const legacy = await request(pathname, { method: 'POST', auth: false, body: { ts: 1 } });
+    assert.equal(legacy.response.status, 404, pathname);
+    assert.equal(legacy.response.headers.get('location'), null, pathname);
+  }
+  const legacyLink = await request('/i/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', { auth: false });
+  assert.equal(legacyLink.response.status, 404);
+  assert.equal(legacyLink.text, 'Not Found');
 });
 
 test('SIGTERM 在 5 秒内以退出码 0 优雅退出', async () => {

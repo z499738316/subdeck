@@ -49,20 +49,20 @@ function assertJsonError(response, status, code) {
 }
 
 test('管理 API 未知路径（解码一次）统一 JSON 404 not_found', async () => {
-  for (const pathname of [
-    '/api/v1/unknown',
-    '/deck/api/v1/unknown',
-    '/api/unknown',
-    '/deck/api/unknown',
-    '/api',
-    '/deck/api',
-    '/%61pi/v1/unknown',
-    '/deck/%61pi/v1/unknown',
-  ]) {
+  for (const pathname of ['/api/v1/unknown', '/api/unknown', '/api', '/%61pi/v1/unknown']) {
     const response = await send(pathname);
     assertJsonError(response, 404, 'not_found');
     assert.equal(response.headers.allow, undefined, pathname);
     assert.doesNotMatch(response.text, /routes|manifest|auth\/login/, pathname);
+  }
+  // 旧 /deck 前缀不再识别为 API：404 纯文本，无 Allow、无 Location。
+  for (const pathname of ['/deck/api/v1/unknown', '/deck/api/unknown', '/deck/api']) {
+    const response = await send(pathname);
+    assert.equal(response.status, 404, pathname);
+    assert.equal(response.headers['content-type'], 'text/plain; charset=utf-8', pathname);
+    assert.equal(response.headers.allow, undefined, pathname);
+    assert.equal(response.headers.location, undefined, pathname);
+    assert.equal(response.text, 'Not Found', pathname);
   }
 });
 
@@ -73,7 +73,6 @@ test('方法不符 405 + 精确 Allow（大小写不敏感、顺序不限）', a
     { pathname: '/api/v1/auth/logout', method: 'GET', allow: ['POST'] },
     { pathname: '/api/v1/auth/me', method: 'POST', allow: ['GET'] },
     { pathname: '/api/v1/__multi', method: 'DELETE', allow: ['GET', 'POST'] },
-    { pathname: '/deck/api/v1/auth/login', method: 'GET', allow: ['POST'] },
     { pathname: '/%61pi/v1/auth/login', method: 'GET', allow: ['POST'] },
   ];
   for (const item of cases) {

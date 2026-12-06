@@ -5,7 +5,7 @@ import tailwindcss from '@tailwindcss/vite';
 
 /*
  * 工作台挂在根路径；构建产物写回仓库根 public/，由 Node 静态服务直接提供。
- * 开发服务器代理 /api（并保留 /deck/api 兼容迁移期），页面仍由 Vite 提供。
+ * 开发服务器只代理 4.1 新路径（/deck、/cc、/i、/status-page 已移除），页面仍由 Vite 提供。
  */
 export default defineConfig({
   root: __dirname,
@@ -23,14 +23,10 @@ export default defineConfig({
         target: 'http://127.0.0.1:8787',
         changeOrigin: false,
       },
-      '/deck/api': {
-        target: 'http://127.0.0.1:8787',
-        changeOrigin: false,
-      },
-      // 本地开发时公开链接（状态页/聚合订阅/MCP 等）由后端根路径提供；
+      // 本地开发时公开链接（状态页/AI 聚合/订阅等）由后端根路径提供；
       // 生产由 Nginx 反代，本地 Vite 需要显式转发，否则新窗口打开会 404。
-      '/status-page': { target: 'http://127.0.0.1:8787', changeOrigin: false },
-      '/cc': { target: 'http://127.0.0.1:8787', changeOrigin: false },
+      '/status': { target: 'http://127.0.0.1:8787', changeOrigin: false },
+      '/ai': { target: 'http://127.0.0.1:8787', changeOrigin: false },
       '/sub': { target: 'http://127.0.0.1:8787', changeOrigin: false },
       '/opml': { target: 'http://127.0.0.1:8787', changeOrigin: false },
       '/raw': { target: 'http://127.0.0.1:8787', changeOrigin: false },

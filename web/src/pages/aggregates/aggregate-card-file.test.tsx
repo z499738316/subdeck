@@ -22,7 +22,7 @@ function fileAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     createdAt: '2026-11-01T00:00:00Z',
     updatedAt: '2026-11-10T00:00:00Z',
     subscriptions: [],
-    publicPath: '/opml/file-7k2m9q1x.xml',
+    publicPath: '/opml/file-7k2m9q1x',
     hasAccessToken: true,
     stats: { feeds: 15, hasAccessToken: true },
     ...overrides,
@@ -61,16 +61,16 @@ describe('文件聚合卡片', () => {
     expect(typeBadge.querySelector('.sr-only')?.textContent).toBe('受保护');
     expect(typeBadge.parentElement?.children).toHaveLength(2);
     expect(within(card).getByTestId('card-format-71').textContent).toBe('OPML');
-    expect(card.textContent).toContain('/opml/file-7k2m9q1x.xml');
+    expect(card.textContent).toContain('/opml/file-7k2m9q1x');
     expect(card.textContent).toContain('OPML · 2 个资源 · 合并后 15 个订阅');
     expect(card.textContent).toContain('已发布');
     expect(within(card).getByRole('heading', { name: '家庭订阅合集' })).toHaveAttribute(
       'title',
       '家庭订阅合集',
     );
-    expect(within(card).getByText('/opml/file-7k2m9q1x.xml')).toHaveAttribute(
+    expect(within(card).getByText('/opml/file-7k2m9q1x')).toHaveAttribute(
       'title',
-      '/opml/file-7k2m9q1x.xml',
+      '/opml/file-7k2m9q1x',
     );
     expect(
       Array.from(card.children)
@@ -94,7 +94,7 @@ describe('文件聚合卡片·其他格式与状态', () => {
       fileAggregate({
         id: 72,
         config: { format: 'raw', resourceIds: [3] },
-        publicPath: '/raw/file-8m3n0r2y.txt',
+        publicPath: '/raw/file-8m3n0r2y',
         hasAccessToken: false,
         stats: { bytes: 3481 },
       }),

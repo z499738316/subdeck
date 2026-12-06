@@ -101,7 +101,7 @@ test('GET/HEAD 四件：Content-Type/Cache-Control/Content-Length 精确，GET �
   }
 });
 
-test('旧版本只在回退根时仍可下载（根与 /deck）', async (t) => {
+test('旧版本只在回退根时仍可下载；旧 /deck 前缀 404', async (t) => {
   const primary = makeRoot(t);
   const fallback = makeRoot(t);
   seedAgentAssets(primary, AGENT_VERSION);
@@ -115,8 +115,8 @@ test('旧版本只在回退根时仍可下载（根与 /deck）', async (t) => {
     const deck = await rawRequest(port, {
       path: `/deck${assetPath(OLD_VERSION, file)}`,
     });
-    assertAssetHeaders(deck, file, fixture.length);
-    assert.equal(sha256(deck.raw), sha256(fixture));
+    assertNotFound(deck);
+    assert.equal(deck.headers.location, undefined);
   }
 });
 
@@ -192,7 +192,7 @@ test('404 符号链接文件、父目录符号链接、目录与缺文件', asyn
   }
 });
 
-test('静态 /agent/** 与 /deck/agent/** 一律 404；/api/v1/host/agent 根与 /deck 可用', async (t) => {
+test('静态 /agent/** 一律 404；旧 /deck/api/v1/host/agent 同样 404；新路径可用', async (t) => {
   const root = makeRoot(t);
   seedAgentAssets(root, AGENT_VERSION);
   const { port } = await startAssetApp(t, [root]);
@@ -206,13 +206,18 @@ test('静态 /agent/** 与 /deck/agent/** 一律 404；/api/v1/host/agent 根与
     assertNotFound(response);
     assert.equal(response.raw.includes(fixture), false);
   }
-  for (const prefix of ['', '/deck']) {
-    const response = await rawRequest(port, {
-      path: `${prefix}${assetPath(AGENT_VERSION, 'linux-amd64')}`,
-    });
-    assertAssetHeaders(response, 'linux-amd64', fixture.length);
-    assert.equal(sha256(response.raw), sha256(fixture));
-  }
+  // 旧 /deck 前缀不再有产物副本，统一 404 纯文本。
+  const legacy = await rawRequest(port, {
+    path: `/deck${assetPath(AGENT_VERSION, 'linux-amd64')}`,
+  });
+  assertNotFound(legacy);
+  assert.equal(legacy.raw.includes(fixture), false);
+
+  const response = await rawRequest(port, {
+    path: assetPath(AGENT_VERSION, 'linux-amd64'),
+  });
+  assertAssetHeaders(response, 'linux-amd64', fixture.length);
+  assert.equal(sha256(response.raw), sha256(fixture));
 });
 
 test('非 GET/HEAD：返回 404 JSON 旧体，不返回产物', async (t) => {

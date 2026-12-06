@@ -17,7 +17,7 @@ export function HostCard({
 }: {
   host: HostItem;
   actions: HostCardActions;
-  /** 服务端当前发布版本（GET /api/hosts 顶层）；缺失/非法时不显示可升级。 */
+  /** 服务端当前发布版本（GET /api/v1/hosts 顶层）；缺失/非法时不显示可升级。 */
   latestVersion?: string;
   copying?: boolean;
   copied?: boolean;

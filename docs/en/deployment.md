@@ -13,7 +13,7 @@ This document covers Docker, Compose, reverse proxying, backup, the 2.10.2 to 3.
 ## 1. Runtime shape
 
 - One Node.js 26.13+ container serves the admin UI, the `/api/v1` API, public aggregates, the AI gateway, MCP endpoints and monitoring endpoints.
-- The default entry point is Fastify (`server.js` to `src/entry/fastify-entry.js`); there is no legacy HTTP fallback. Admin APIs are available under `/api/v1` and `/deck/api/v1`.
+- The default entry point is Fastify (`server.js` to `src/entry/fastify-entry.js`); there is no legacy HTTP fallback. Admin APIs are available under `/api/v1`; the 4.0 `/deck/api/v1` prefix was removed in 4.1.
 - Data is SQLite plus `secret.key` under `DATA_DIR`; the container uses `/data`.
 - The image embeds the Sub-Store conversion core and VictoriaMetrics. Both run on loopback only; the only exposed port is `8787`.
 - `GET /health` returns `{"status":"ok","version":"<version>"}` and is used by the container health check.
@@ -29,7 +29,7 @@ docker run -d --name subdeck \
 ```
 
 - `ghcr.io/your-org/subdeck` is a placeholder registry path in this repository.
-- The admin UI is served under `/deck`; open `http://<server>:8787/deck/`.
+- The admin UI is served from the site root; open `http://<server>:8787/`.
 - There is no default password. On first start the database is initialized and a setup page asks you to create the administrator account and password.
 - `data/secret.key` is created on first initialization. It encrypts saved AI keys, notification channels, MCP configuration, host tokens, service-monitor targets and status-page tokens. `data/` and `substore-data/` must be backed up together; losing `secret.key` makes existing ciphertext unrecoverable.
 - Optional environment variables:

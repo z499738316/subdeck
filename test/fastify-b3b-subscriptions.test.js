@@ -175,8 +175,8 @@ test('S3 create：201+Location、重名 409、名称含 / 与严格类型 422', 
   const deck = await ctx.request('POST', '/deck/api/v1/subscriptions', {
     body: { name: 'deck-sub', source: 'local', content: 'x' },
   });
-  assert.equal(deck.statusCode, 201, deck.payload);
-  assert.equal(deck.headers.location, `/deck/api/v1/subscriptions/${idOf('deck-sub')}`);
+  assert.equal(deck.statusCode, 404, deck.payload);
+  assert.equal(deck.headers.location, undefined);
 
   const duplicate = await ctx.request('POST', '/api/v1/subscriptions', {
     body: { name: 'created-sub', source: 'local' },
@@ -199,7 +199,7 @@ test('S3 create：201+Location、重名 409、名称含 / 与严格类型 422', 
   });
   assert.equal(strict.statusCode, 422);
   const audits = auditRows(ctx.db, 'subscription.create');
-  assert.ok(audits.length >= 2);
+  assert.ok(audits.length >= 1, '成功创建至少写一条审计');
   assert.ok(audits.every((row) => !String(row.detail).includes('fixture-subscription-token')));
 });
 

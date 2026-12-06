@@ -42,18 +42,33 @@ function isPublicOptionsRequest(request) {
   return PUBLIC_OPTIONS_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
 
-// 静态插件注册的是 `/*` 通配路由（/deck 挂载下为 `/deck/*`）；静态资源本身公开。
+// 静态插件注册的是 `/*` 通配路由；静态资源本身公开（4.1 起不再有 /deck/* 副本）。
 function isStaticWildcardRoute(request) {
-  const url = request.routeOptions?.url;
-  return url === '/*' || url === '/deck/*';
+  return request.routeOptions?.url === '/*';
+}
+
+function sendTextNotFound(reply) {
+  reply
+    .code(404)
+    .type('text/plain; charset=utf-8')
+    .header('Cache-Control', 'no-store')
+    .send('Not Found');
+}
+
+/**
+ * @fastify/cors 的 OPTIONS 兜底路由（url `*`，仅公开订阅作用域注册）：
+ * 只放行公开订阅族的预检；其余路径（含已删除的 /deck、/cc、/api/host、
+ * /i、/status-page）直接 404，避免被认证/预检接住返回 401/204。
+ */
+function handleCorsOptionsCatchAll(request, reply) {
+  if (isPublicOptionsRequest(request)) return false;
+  sendTextNotFound(reply);
+  return true;
 }
 
 /** 静态 wildcard 下的协议边界：公开家族超长 404 文本；API 超长 414 统一错误。 */
 function handleStaticWildcardEdge(request, reply) {
-  const rawPathname = String(request.raw?.url || '').split('?')[0];
-  const pathname = rawPathname.startsWith('/deck/')
-    ? rawPathname.slice('/deck'.length)
-    : rawPathname;
+  const pathname = String(request.raw?.url || '').split('?')[0];
   if (PUBLIC_OPTIONS_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
     reply
       .code(404)
@@ -108,6 +123,10 @@ export function registerAuthGuard(app, options = {}) {
     if (typeof request.routeOptions?.url !== 'string') return;
     if (isPublicRouteConfig(request.routeOptions.config)) return;
     if (isPublicOptionsRequest(request)) return;
+    if (request.routeOptions?.url === '*') {
+      if (handleCorsOptionsCatchAll(request, reply)) return reply;
+      return;
+    }
     if (isStaticWildcardRoute(request)) {
       if (handleStaticWildcardEdge(request, reply)) return reply;
       return;

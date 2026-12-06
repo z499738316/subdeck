@@ -53,7 +53,7 @@ interface ModelGroup {
   items: AiPublicModel[];
 }
 
-/** 公开路径只消费服务端 `publicPath`，不在前端拼 `/cc/<slug>`。 */
+/** 公开路径只消费服务端 `publicPath`，不在前端拼 `/ai/<slug>`。 */
 function accessPath(aggregate: Aggregate): string {
   return aggregate.publicPath || '';
 }

@@ -107,7 +107,7 @@ test.after(() => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-test('代理规则只发布在 /rules/proxy/ 下，旧 /rules/<slug>.list 返回 404', async () => {
+test('代理规则只在 /rules/proxy/ 无后缀发布，旧 /rules/<slug>.list 返回 404', async () => {
   const resource = await api('/api/v1/resources', {
     method: 'POST',
     body: {
@@ -138,12 +138,12 @@ test('代理规则只发布在 /rules/proxy/ 下，旧 /rules/<slug>.list 返回
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
 
-  const aggNew = await fetch(`${base}/rules/proxy/path-check-agg.list`);
+  const aggNew = await fetch(`${base}/rules/proxy/path-check-agg`);
   assert.equal(aggNew.status, 200);
   assert.match(await aggNew.text(), /DOMAIN-SUFFIX,path\.example,PROXY/);
 
   // 资源不再直接发布：即使 slug 与聚合同形，也只查聚合表，资源路径一律 404。
-  const resOld = await fetch(`${base}/rules/proxy/path-check-rule.list`);
+  const resOld = await fetch(`${base}/rules/proxy/path-check-rule`);
   assert.equal(resOld.status, 404);
   assert.equal(await resOld.text(), 'Not Found');
   assert.equal(resOld.headers.get('cache-control'), 'no-store');
@@ -152,9 +152,14 @@ test('代理规则只发布在 /rules/proxy/ 下，旧 /rules/<slug>.list 返回
     '/rules/path-check-agg.list',
     '/rules/path-check-rule.list',
     '/rules/proxy/path-check-rule.list?token=any',
+    '/rules/proxy/path-check-agg.list',
+    '/rules/proxy/path-check-agg.list?token=any',
+    '/rules/proxy/path-check-agg.json',
+    '/rules/proxy/path-check-agg/extra',
   ]) {
     const response = await fetch(`${base}${legacy}`);
     assert.equal(response.status, 404, `${legacy} 不应再作为兼容别名/资源直链返回 200`);
     assert.equal(response.headers.get('cache-control'), 'no-store', legacy);
+    assert.equal(response.headers.get('location'), null, legacy);
   }
 });

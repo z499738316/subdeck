@@ -95,7 +95,7 @@ function aiAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     createdAt: '2026-11-01T00:00:00Z',
     updatedAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
     subscriptions: [],
-    publicPath: '/cc/demo-ai',
+    publicPath: '/ai/demo-ai',
     hasAccessToken: true,
     stats: { hasAccessToken: true },
     ...overrides,
@@ -172,8 +172,8 @@ beforeEach(() => {
   vi.mocked(api.aggregateLink).mockReset();
   vi.mocked(api.aggregateLink).mockResolvedValue({
     data: {
-      url: 'https://deck.example.com/cc/demo-ai?token=card-token',
-      publicPath: '/cc/demo-ai',
+      url: 'https://deck.example.com/ai/demo-ai?token=card-token',
+      publicPath: '/ai/demo-ai',
       kind: 'ai',
       hasAccessToken: true,
     },
@@ -188,8 +188,8 @@ describe('AI 聚合卡片内容', () => {
     expect(card.textContent).toContain('AI 聚合');
     expect(card.textContent).toContain('受保护');
     expect(card.textContent).toContain('家庭 AI 聚合');
-    expect(card.textContent).toContain('/cc/demo-ai');
-    expect(card.querySelector('[title="/cc/demo-ai"]')).not.toBeNull();
+    expect(card.textContent).toContain('/ai/demo-ai');
+    expect(card.querySelector('[title="/ai/demo-ai"]')).not.toBeNull();
 
     // 描述两行：第 1 行描述，第 2 行模式。
     const desc = card.querySelector('[data-slot="desc"]')!;
@@ -381,6 +381,6 @@ describe('AI 聚合卡片停用与复制', () => {
     confirm.click();
     await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
     expect(api.aggregateLink).toHaveBeenCalledWith(51, {});
-    expect(vi.mocked(copyText).mock.calls[0][0]).toContain('/cc/demo-ai?token=card-token');
+    expect(vi.mocked(copyText).mock.calls[0][0]).toContain('/ai/demo-ai?token=card-token');
   });
 });

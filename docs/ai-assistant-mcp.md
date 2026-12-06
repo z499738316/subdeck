@@ -128,7 +128,7 @@ Subdeck 生成的 `sk-` 令牌用于访问 Subdeck 自身（MCP 端点 / 公开�
 
 ### 5.1 AI 助手不计入 AI 网关计费 / 预算
 
-- 助手使用「AI 助手 → AI 设置」中单独保存的上游配置（`src/modules/b5a/ai-chat/service.js` 注入的 `readAiConfig`，请求构造在 `src/modules/ai-assistant/chat-client.js`），与「资源配置 → AI 模型」和 `/cc/<slug>` 网关是两套配置。
+- 助手使用「AI 助手 → AI 设置」中单独保存的上游配置（`src/modules/b5a/ai-chat/service.js` 注入的 `readAiConfig`，请求构造在 `src/modules/ai-assistant/chat-client.js`），与「资源配置 → AI 模型」和 `/ai/<slug>` 网关是两套配置。
 - 助手调用不经过 AI 网关（`src/modules/ai-gateway/`），不会写入 `ai_usage_counters`（计费 / 预算计数由 `src/modules/ai-gateway/usage/counters-factory.js` 的 `recordAiUsage` 负责），也不受聚合 / 模型日 / 月预算拦截。
 - 助手只有任务级预算：`src/modules/ai-assistant/budgets.js` 的 `AI_TASK_BUDGETS`：
   - `chat`：6 轮 / 12 次工具调用 / 170s；

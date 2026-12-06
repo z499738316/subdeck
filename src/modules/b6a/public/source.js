@@ -7,23 +7,23 @@ import { findAggregate, getPublicAggregate, mark, notFound } from './access.js';
 import { sendPublicContent, sendPublicText } from './util.js';
 
 const SAFE_SEGMENT = '[A-Za-z0-9._-]+';
+const PLAIN_SEGMENT = '[A-Za-z0-9_-]+';
 
 function matchFileSource(pathname) {
-  let opml = pathname.match(new RegExp(`^/opml/(${SAFE_SEGMENT})\\.xml$`));
-  let raw = opml ? null : pathname.match(new RegExp(`^/raw/(${SAFE_SEGMENT})\\.txt$`));
-  if (!opml && !raw) {
-    opml = pathname.match(new RegExp(`^/opml/(${SAFE_SEGMENT})$`));
-    raw = opml ? null : pathname.match(new RegExp(`^/raw/(${SAFE_SEGMENT})$`));
-  }
+  const opml = pathname.match(new RegExp(`^/opml/(${SAFE_SEGMENT})$`));
+  const raw = opml ? null : pathname.match(new RegExp(`^/raw/(${SAFE_SEGMENT})$`));
   if (!opml && !raw) return null;
   return { format: opml ? 'opml' : 'raw', slug: (opml || raw)[1] };
 }
 
 export async function handleSource(ctx, request, reply, pathname, query) {
   let match;
-  match = pathname.match(new RegExp(`^/tvbox/(${SAFE_SEGMENT})/source/([A-Za-z0-9_-]+)\\.json$`));
+  // 子资源端点例外：保留 `.json` 形态；slug/key 不带点，防止夹带旧后缀或跨段。
+  match = pathname.match(
+    new RegExp(`^/tvbox/(${PLAIN_SEGMENT})/source/(${PLAIN_SEGMENT})\\.json$`),
+  );
   if (!match) {
-    match = pathname.match(new RegExp(`^/tvbox/(${SAFE_SEGMENT})/source/([A-Za-z0-9_-]+)$`));
+    match = pathname.match(new RegExp(`^/tvbox/(${SAFE_SEGMENT})/source/(${PLAIN_SEGMENT})$`));
   }
   if (match) {
     mark(ctx, reply, {
@@ -35,8 +35,7 @@ export async function handleSource(ctx, request, reply, pathname, query) {
     await handleTvboxSource(ctx, request, reply, match[1], match[2], query);
     return true;
   }
-  match = pathname.match(new RegExp(`^/tvbox/(${SAFE_SEGMENT})\\.json$`));
-  if (!match) match = pathname.match(new RegExp(`^/tvbox/(${SAFE_SEGMENT})$`));
+  match = pathname.match(new RegExp(`^/tvbox/(${SAFE_SEGMENT})$`));
   if (match) {
     const single = String(query.get('format') || '').toLowerCase() === 'single';
     mark(ctx, reply, {
@@ -48,8 +47,7 @@ export async function handleSource(ctx, request, reply, pathname, query) {
     await handleTvbox(ctx, request, reply, match[1], query);
     return true;
   }
-  match = pathname.match(new RegExp(`^/booksource/(${SAFE_SEGMENT})\\.json$`));
-  if (!match) match = pathname.match(new RegExp(`^/booksource/(${SAFE_SEGMENT})$`));
+  match = pathname.match(new RegExp(`^/booksource/(${SAFE_SEGMENT})$`));
   if (match) {
     mark(ctx, reply, {
       kind: 'booksource',

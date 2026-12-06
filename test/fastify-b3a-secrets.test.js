@@ -34,15 +34,19 @@ test('reveal 精确值/空值/未登录/旧路径 404/审计对齐', async (t) =
   });
   assert.equal(unauth.statusCode, 401);
 
-  for (const url of [
-    '/api/settings/ai-key',
-    '/deck/api/settings/ai-key',
-    '/api/v1/settings/secrets/ai-key',
-  ]) {
+  for (const url of ['/api/settings/ai-key', '/api/v1/settings/secrets/ai-key']) {
     const res = await app.inject({ method: 'GET', url, headers: { cookie } });
     assert.equal(res.statusCode, 404, url);
     assert.equal(JSON.parse(res.payload).error.code, 'not_found');
   }
+  // 旧 /deck 前缀 404 纯文本（不落 3.0 JSON）。
+  const legacy = await app.inject({
+    method: 'GET',
+    url: '/deck/api/settings/ai-key',
+    headers: { cookie },
+  });
+  assert.equal(legacy.statusCode, 404);
+  assert.equal(legacy.payload, 'Not Found');
 
   const rows = db
     .prepare("SELECT action, request_id, detail FROM audit_logs WHERE action = 'ai.key_reveal'")

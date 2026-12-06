@@ -85,13 +85,6 @@ function errorCode(response) {
   return JSON.parse(payloadOf(response)).error.code;
 }
 
-function withoutCsrf(value) {
-  if (!value || typeof value !== 'object' || !value.data) return value;
-  const data = { ...value.data };
-  delete data.csrfToken;
-  return { ...value, data };
-}
-
 test('未初始化：me 200 未认证；login 409 not_initialized', async () => {
   const me = await send('/api/v1/auth/me');
   assert.equal(me.status, 200);
@@ -173,10 +166,13 @@ test('me：未登录 authenticated false；带 Cookie authenticated true 且带�
   assert.equal(authed.json().data.authenticated, true);
   assert.equal(authed.json().data.username, 'admin');
   assert.equal(typeof authed.json().data.version, 'string');
+  // 4.1 起 auth 路由只挂根路径：旧 /deck 副本 404 纯文本，不返回会话数据。
   const deck = await send('/deck/api/v1/auth/me', {
     headers: { cookie: cookieHeader(sessionCookie) },
   });
-  assert.deepEqual(withoutCsrf(deck.json()), withoutCsrf(authed.json()));
+  assert.equal(deck.status, 404);
+  assert.equal(deck.text, 'Not Found');
+  assert.equal(deck.headers['content-type'], 'text/plain; charset=utf-8');
 });
 
 test('logout 204 + 清 Cookie 且幂等', async () => {
@@ -484,7 +480,7 @@ test('登录占位在客户端中途断开时释放（onRequestAbort）', async 
   }
 });
 
-test('公开白名单：仅 /health + auth 路由（根与 /deck），无 csrf:false', () => {
+test('公开白名单：仅 /health + 根路径 auth 路由，无 csrf:false', () => {
   const entries = app.routeManifest.flatMap((route) =>
     route.methods.map((method) => ({ method, url: route.url, config: route.config })),
   );
@@ -494,16 +490,12 @@ test('公开白名单：仅 /health + auth 路由（根与 /deck），无 csrf:f
       .filter((entry) => entry.config?.auth === false)
       .map((entry) => entry.url)
       .sort(),
-    [
-      '/api/v1/auth/login',
-      '/api/v1/auth/logout',
-      '/api/v1/auth/me',
-      '/api/v1/auth/setup',
-      '/deck/api/v1/auth/login',
-      '/deck/api/v1/auth/logout',
-      '/deck/api/v1/auth/me',
-      '/deck/api/v1/auth/setup',
-    ],
+    ['/api/v1/auth/login', '/api/v1/auth/logout', '/api/v1/auth/me', '/api/v1/auth/setup'],
+  );
+  assert.equal(
+    entries.some((entry) => entry.url.startsWith('/deck')),
+    false,
+    '旧 /deck 不得注册',
   );
   assert.equal(entries.filter((entry) => entry.config?.csrf === false).length, 0);
 });

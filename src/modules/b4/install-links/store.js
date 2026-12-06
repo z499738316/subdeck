@@ -120,9 +120,9 @@ export function createInstallLinkStore({ db, clock = Date.now }) {
   };
 }
 
-/** 从服务器路径中取出链接 id；接受 `/i/<id>` 与 `/install/<id>`。 */
+/** 从服务器路径中取出链接 id；只接受 4.1 的 `/install/<id>`（旧 `/i/<id>` 已 404）。 */
 export function installLinkIdFromPath(pathname) {
   if (typeof pathname !== 'string') return null;
-  const match = /^\/(?:i|install)\/([^/]*)$/.exec(pathname);
+  const match = /^\/install\/([^/]*)$/.exec(pathname);
   return match && INSTALL_LINK_ID_PATTERN.test(match[1]) ? match[1] : null;
 }

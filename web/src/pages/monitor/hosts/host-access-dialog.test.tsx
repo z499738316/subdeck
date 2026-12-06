@@ -29,7 +29,7 @@ const ROOT_COMMAND = `printf '%s' '${FULL_TOKEN}' | sh install.sh`;
 const SUDO_COMMAND = `printf '%s' '${FULL_TOKEN}' | sudo sh install.sh`;
 const UNINSTALL_COMMAND = `sh install.sh --uninstall`;
 const LINK_ID = `i${'B'.repeat(31)}`;
-const SHORT_URL = `https://panel.example.com/deck/i/${LINK_ID}`;
+const SHORT_URL = `https://panel.example.com/install/${LINK_ID}`;
 const SHORT_JUDGE =
   'if [ "$(id -u)" = "0" ]; then sh; elif command -v sudo >/dev/null 2>&1; then sudo sh; else echo "需要 root 或 sudo 权限；如短链接已使用，请重新复制" >&2; exit 1; fi';
 const SHORT_SUDO = `curl -fsSL '${SHORT_URL}' | sudo sh`;
@@ -51,7 +51,7 @@ function setLocation(https: boolean) {
     value: https
       ? {
           origin: 'https://panel.example.com',
-          pathname: '/deck/monitor/hosts',
+          pathname: '/monitor/hosts',
           protocol: 'https:',
         }
       : originalLocation,

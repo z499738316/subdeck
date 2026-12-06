@@ -125,7 +125,7 @@ export function sendModels(res, aggregate, lookupResource, hasEnabledKey) {
   );
 }
 
-/** 处理 GET /cc/<slug>/v1/models/{id}，与列表共用同一份过滤与字段。 */
+/** 处理 GET /ai/<slug>/v1/models/{id}，与列表共用同一份过滤与字段。 */
 export function sendModel(res, aggregate, rawModelId, lookupResource, hasEnabledKey) {
   let modelId;
   try {

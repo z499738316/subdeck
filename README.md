@@ -10,9 +10,9 @@ supersedes: []
 
 Sub-Deck 是自托管的订阅聚合与 AI 聚合管理台：集中管理规则、TVBox 源、Legado 书源、代理订阅和 AI 模型，在聚合中创建固定公开地址；客户端按最新聚合地址接入 Nikki/mihomo、TVBox、Legado/阅读、Claude Code/CC Switch。
 
-当前版本：**4.0.3**（以 `package.json` 为准）
+当前版本：**4.1.0**（以 `package.json` 为准）
 
-- 单实例、单镜像、SQLite；运行时依赖白名单 `fastify`、`@fastify/compress`、`@fastify/cookie`、`@fastify/cors`、`@fastify/etag`、`@fastify/env`、`@fastify/helmet`、`@fastify/multipart`、`@fastify/rate-limit`、`@fastify/request-context`、`@fastify/sensible`、`@fastify/static`、`@fastify/under-pressure`、`pino`（3.0.1 起）。
+- 单实例、单镜像、SQLite；运行时依赖白名单 `fastify`、`@fastify/cookie`、`@fastify/cors`、`@fastify/csrf-protection`、`@fastify/env`、`@fastify/error`、`@fastify/etag`、`@fastify/helmet`、`@fastify/multipart`、`@fastify/rate-limit`、`@fastify/request-context`、`@fastify/static`、`pino`（3.0.1 起）。
 - 前端 React 19 + Vite + Tailwind CSS v4，深色/浅色主题，390px 移动端可用。
 - 内置 MCP server 与 AI 聚合（Anthropic Messages / OpenAI Chat Completions / OpenAI Responses）。
 
@@ -88,7 +88,7 @@ npm run dev:web
 
 - **资源**：代理规则、书源净化/目录规则、TVBox 源、书源合集（Legado/阅读）、OPML、AI 模型、通用文件；支持第三方链接导入、定时同步、在线编辑、版本历史与一键恢复。资源只作为聚合来源，不再直接发布，没有资源级公开地址或访问密钥。
 - **聚合**：订阅、规则、TVBox、书源订阅、文件（OPML/raw）、AI 聚合（一地址多类型）、整包配置（profile），以及独立的 MCP 聚合；固定公开地址，支持启停、访问密钥、ETag/304。整包与 TVBox 的规则/子源 provider 使用聚合自身路径与 token。
-- **AI 聚合**：`/cc/<slug>` 一个地址接入对话/向量/重排/语音/图像/视频/审核；目标到模型行，主备/常规两种模式（priority 大优先、同层权重）、故障转移、冷却、SSE、工具调用、`/v1/models`、`count_tokens`、预算与用量日志。
+- **AI 聚合**：`/ai/<slug>` 一个地址接入对话/向量/重排/语音/图像/视频/审核；目标到模型行，主备/常规两种模式（priority 大优先、同层权重）、故障转移、冷却、SSE、工具调用、`/v1/models`、`count_tokens`、预算与用量日志。
 - **MCP**：资源层 `/mcp/s/<slug>`、聚合层 `/mcp/g/<slug>`、内置 `subdeck`；Token 绑定端点，支持工具开关与四维限流。
 - **AI 助手**：网页内置，兼容 OpenAI Chat Completions；工具可抓取、探测、诊断资源/聚合/TVBox/规则/AI 端点/日志，写入先生成提案。它不走 MCP transport，只与 MCP 共用工具注册表/执行器，详见 [`docs/ai-assistant-mcp.md`](docs/ai-assistant-mcp.md)。
 - **可观测**：流量统计、AI 消耗、访问日志、操作日志、通知记录；通知支持飞书群机器人、PushPlus、通用 Webhook、ntfy、Bark、Gotify。
@@ -149,14 +149,14 @@ npm run public:check    # 公开树构建、docs:check 与脱敏扫描（末行 
 
 | 类型 | 路径 |
 | --- | --- |
-| 聚合 | `/rules/proxy|replacerule|tocrule/<slug>`、`/tvbox/<slug>.json`、`/booksource/<slug>.json`、`/sub/<slug>`（`?target=<格式>`）、`/profile/<slug>.yaml`、`/opml/<file-slug>.xml`、`/raw/<file-slug>.txt` |
-| 聚合内 provider | `/profile/<slug>/rule/<key>.list`、`/tvbox/<slug>/source/<key>.json` |
-| AI 聚合 | `/cc/<slug>`、`/cc/<slug>/v1/models`、`/cc/<slug>/v1/messages`、`/cc/<slug>/v1/chat/completions`、`/cc/<slug>/v1/responses` |
+| 聚合 | `/rules/proxy|replacerule|tocrule/<slug>`、`/tvbox/<slug>`、`/booksource/<slug>`、`/sub/<slug>`（`?target=<格式>`）、`/profile/<slug>`、`/opml/<file-slug>`、`/raw/<file-slug>`；格式端点保留 `/rules/proxy/<slug>.sing-box.json`、`.adguard.txt` |
+| 聚合内 provider | `/profile/<slug>/rule/<key>`、`/tvbox/<slug>/source/<key>.json` |
+| AI 聚合 | `/ai/<slug>`、`/ai/<slug>/v1/models`、`/ai/<slug>/v1/messages`、`/ai/<slug>/v1/chat/completions`、`/ai/<slug>/v1/responses` |
 | MCP | `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` |
-| 监控 | `POST /api/host/report`、`/api/host/agent/<version>/{install.sh,SHA256SUMS,linux-amd64,linux-arm64}`、`/i/<id>`（一次性安装短链接，30 分钟/单次，兑换写审计，不含链接 id/token/IP/UA）、`/status-page/<slug>` |
+| 监控 | `POST /api/v1/host/report`、`/api/v1/host/agent/<version>/{install.sh,SHA256SUMS,linux-amd64,linux-arm64}`、`/install/<id>`（一次性安装短链接，30 分钟/单次，兑换写审计，不含链接 id/token/IP/UA）、`/status/<slug>` |
 | 健康检查 | `/health` → `{"status":"ok","version":"..."}` |
 
-资源不直接发布：资源级旧路径（`/rules/...`、`/tvbox/<资源slug>.json`、`/booksource/...`、`/opml/<资源slug>.xml`、`/raw/<资源slug>.txt`）返回 404；公开地址由站点根路径 + 聚合公开路径组成，是否启用、访问密钥与具体 slug 以页面为准。主机上报、采集器产物与一次性安装短链接同时支持根路径与 `/deck` 前缀；服务状态页默认关闭、可选 token，旧 `/status/<slug>` 返回 404。公共链接不承诺永久稳定，变更时会在任务产物中列「旧 → 新」。
+资源不直接发布：资源级旧路径返回 404；公开地址由站点根路径 + 聚合公开路径组成，是否启用、访问密钥与具体 slug 以页面为准。4.1 起公开聚合只保留无后缀路径，旧后缀与 `/deck`、`/cc`、`/i`、`/status-page`、`/api/host/*` 一律 404（不跳转）。主机上报、采集器产物、一次性安装短链接与服务状态页只提供根路径；服务状态页默认关闭、可选 token。公共链接不承诺永久稳定，变更时会在任务产物中列「旧 → 新」。
 
 ## 限制
 

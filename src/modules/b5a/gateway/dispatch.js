@@ -1,5 +1,5 @@
 /*
- * B5a `/cc` 公开网关分发（3.0）：严格前缀、逐方法 hijack、runtime 注入。
+ * B5a `/ai` 公开网关分发（3.0）：严格前缀、逐方法 hijack、runtime 注入。
  * 协议面与旧实现逐字节一致；本文件不 import 旧 db/crypto/settings/logs/通知。
  */
 import { randomUUID, timingSafeEqual } from 'node:crypto';
@@ -42,7 +42,7 @@ function safeEqualText(expected, actual) {
 }
 
 function parseTarget(pathname) {
-  const match = pathname.match(/^\/(?:cc|ai)\/([A-Za-z0-9._-]+)(\/.*)?$/);
+  const match = pathname.match(/^\/ai\/([A-Za-z0-9._-]+)(\/.*)?$/);
   if (!match) return null;
   const slug = match[1];
   let rest = match[2] || '';
@@ -277,7 +277,7 @@ async function handleRootRequest({
   log,
   fastifyRequest,
 }) {
-  if (['/cc', '/cc/', '/ai', '/ai/'].includes(pathname)) {
+  if (pathname === '/ai' || pathname === '/ai/') {
     sendRootNotFound(res, requestId);
     return;
   }

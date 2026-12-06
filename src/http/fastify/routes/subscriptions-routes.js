@@ -1,5 +1,5 @@
 /*
- * B3b subscriptions 路由（/api/v1/subscriptions 与 /deck 双挂载由 surface 完成）。
+ * B3b subscriptions 路由（/api/v1/subscriptions，只挂根路径）。
  * 静态段 overview/preview 先注册，参数路由只接受不可变 ID。
  */
 import { API_SCHEMAS } from '../contracts/index.js';

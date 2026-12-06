@@ -32,7 +32,7 @@ supersedes: []
 
 - Node.js `>=26.13.0`，ESM（`"type": "module"`），只使用稳定 API。
 - 内置模块必须带 `node:` 前缀：`import fs from 'node:fs'`。
-- 后端生产运行时依赖白名单：`fastify`、`@fastify/compress`、`@fastify/cookie`、`@fastify/cors`、`@fastify/etag`、`@fastify/env`、`@fastify/helmet`、`@fastify/multipart`、`@fastify/rate-limit`、`@fastify/request-context`、`@fastify/sensible`、`@fastify/static`、`@fastify/under-pressure`、`pino`（3.0.1 起）；白名单外新增运行时依赖必须单独评审（供应链、镜像体积、许可证）。有成熟 Fastify 生态插件时优先使用，自研需登记「为何优于现成方案」。
+- 后端生产运行时依赖白名单：`fastify`、`@fastify/cookie`、`@fastify/cors`、`@fastify/csrf-protection`、`@fastify/env`、`@fastify/error`、`@fastify/etag`、`@fastify/helmet`、`@fastify/multipart`、`@fastify/rate-limit`、`@fastify/request-context`、`@fastify/static`、`pino`（3.0.1 起）；白名单外新增运行时依赖必须单独评审（供应链、镜像体积、许可证）。有成熟 Fastify 生态插件时优先使用，自研需登记「为何优于现成方案」。
 - 前端依赖（React、Vite、Tailwind、shadcn/ui 等）只放 `devDependencies`，构建成静态资源；运行镜像只包含生产 `node_modules`（`npm ci --omit=dev`），不含前端 devDependencies，不需要 Node 运行前端构建。
 - 禁止 CommonJS `require` / `module.exports`；唯一例外是第三方 `.cjs` bundle（如 Sub-Store）。
 - 使用**命名导出**；禁止 `export default`。
@@ -214,13 +214,13 @@ async function handleCreateResource(request, reply) {
 
 ## 7. HTTP API
 
-- 管理 API 唯一前缀 `/api/v1`（根与 `/deck/api/v1` 同一实现）；旧 `/api` 管理路径 404。公开文件路径与 API 路径不得互相遮蔽。
+- 管理 API 唯一前缀 `/api/v1`；旧 `/api` 与 4.0 的 `/deck/api/v1` 管理路径均 404（4.1 起 `/deck` 前缀整体移除）。公开文件路径与 API 路径不得互相遮蔽。
 - 路由以 Fastify 插件注册在 `src/http/fastify/routes/**`，契约与 OpenAPI schema 在 `src/http/fastify/contracts/**`；新增路由必须同时登记契约（method/path/operationId/schema）并通过 `npm run contract:check`。
 - 路径参数用 Fastify schema `params`；禁止在 handler 里手工 `split('/')` 解析路径。
 - 响应格式（冻结）：
   - 成功：`200/201` + `{ data }`（列表加 `pagination { page, pageSize, total, totalPages }`）；AI chat 等既有协议端点保持顶层形状。
   - 失败：`{ error: { code, message, fieldErrors: [{ path, message }], requestId, details? } }`；`fieldErrors` 恒为数组，`path` 用 `body.x`/`query.x`/`params.x`，`details` 只放结构化非敏感字段；错误响应 `no-store`，成功响应不含 `error`。
-  - 外部冻结面（`/cc`、`/mcp`、公开订阅、`/i`、`/status-page`、`/api/host/report`、agent）按各自协议原生错误体，由 `config.external === true` 路由与 `external-framework.js` 输出，禁止套用 3.0 JSON 错误体。
+  - 外部冻结面（`/ai`、`/mcp`、公开订阅、`/install`、`/status`、`/api/v1/host/report`、agent）按各自协议原生错误体，由 `config.external === true` 路由与 `external-framework.js` 输出，禁止套用 3.0 JSON 错误体。4.1 起旧 `/cc`、`/i`、`/status-page`、`/api/host/*` 不再属于外部面。
 - 3.0 路由 config 冻结键：`auth`/`csrf`（严格布尔 `false` 才公开/豁免）、`accessLog`（严格布尔 `true` 才记录）、`rateLimit`（`{max,windowMs,key}` 或 `false`）、`allowUnknownQuery`（严格布尔 `true` 才放行未知 query）；禁止前缀/正则白名单。
 - 状态码：`400` 参数、`401` 未登录、`403` 无权限、`404` 不存在、`409` 冲突、`413` 过大、`429` 限流、`5xx` 服务端。
 - 所有写接口必须鉴权；公开读取端点必须显式标注并做访问控制。

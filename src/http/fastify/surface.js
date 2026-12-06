@@ -1,5 +1,5 @@
 /*
- * 3.0 公共面插件：同一插件同时挂根路径与 /deck，保证两侧行为一致。
+ * 3.0 公共面插件：只挂根路径（4.1 起 /deck 全部 404）。
  * 注册顺序：显式路由（/health、/api/v1/auth/*）在前，静态 wildcard 在后。
  */
 import { registerHealth } from './health.js';
@@ -58,7 +58,7 @@ export async function registerSurface(app, options = {}) {
       registerB4HostsRoutes(app, b4Context);
       registerB4MonitorsRoutes(app, b4Context);
       registerB4StatusPagesRoutes(app, b4Context);
-      // 外部冻结面逐方法显式注册；根与 /deck 由 surface 双挂载同实现。
+      // 外部冻结面逐方法显式注册（只注册 4.1 新路径）。
       registerB4ExternalRoutes(app, b4Context);
     }
     if (options.services.b5a) {
@@ -68,5 +68,5 @@ export async function registerSurface(app, options = {}) {
       registerB5bMcpRoutes(app, { ...routeContext, b5b: options.services.b5b });
     }
   }
-  await registerStatic(app, { staticRoot: options.staticRoot, mountPath: options.mountPath });
+  await registerStatic(app, { staticRoot: options.staticRoot });
 }

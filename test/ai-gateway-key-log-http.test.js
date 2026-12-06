@@ -699,7 +699,7 @@ function messagesBody(extra = {}) {
 }
 
 async function postMessages(aggregate, extra = {}) {
-  return gateway(`/cc/${aggregate.slug}/v1/messages`, {
+  return gateway(`/ai/${aggregate.slug}/v1/messages`, {
     method: 'POST',
     headers: { 'x-api-key': TOKEN, 'anthropic-version': '2023-06-01' },
     body: messagesBody(extra),
@@ -767,7 +767,7 @@ test(
     const cases = [
       {
         label: 'chat/completions',
-        path: `/cc/${aggChat.slug}/v1/chat/completions`,
+        path: `/ai/${aggChat.slug}/v1/chat/completions`,
         body: {
           model: 'client-model',
           max_tokens: 16,
@@ -778,21 +778,21 @@ test(
       },
       {
         label: 'responses',
-        path: `/cc/${aggChat.slug}/v1/responses`,
+        path: `/ai/${aggChat.slug}/v1/responses`,
         body: { model: 'client-model', input: 'hi' },
         keyId: chatKeyId,
         keyName: chatKeyName,
       },
       {
         label: 'count_tokens',
-        path: `/cc/${aggChat.slug}/v1/messages/count_tokens`,
+        path: `/ai/${aggChat.slug}/v1/messages/count_tokens`,
         body: { model: 'client-model', messages: [{ role: 'user', content: 'hi' }] },
         keyId: chatKeyId,
         keyName: chatKeyName,
       },
       {
         label: 'embeddings',
-        path: `/cc/${aggEmbed.slug}/v1/embeddings`,
+        path: `/ai/${aggEmbed.slug}/v1/embeddings`,
         body: { model: 't22-embed-model', input: 'hello' },
         keyId: embedKeyId,
         keyName: embedKeyName,
@@ -819,17 +819,17 @@ test('AC-01：不需要鉴权的三入口记 upstream_key_id=0 且不写 name', 
   const cases = [
     {
       label: 'messages',
-      path: `/cc/${aggNoneChat.slug}/v1/messages`,
+      path: `/ai/${aggNoneChat.slug}/v1/messages`,
       body: messagesBody(),
     },
     {
       label: 'count_tokens',
-      path: `/cc/${aggNoneChat.slug}/v1/messages/count_tokens`,
+      path: `/ai/${aggNoneChat.slug}/v1/messages/count_tokens`,
       body: { model: 'client-model', messages: [{ role: 'user', content: 'hi' }] },
     },
     {
       label: 'embeddings',
-      path: `/cc/${aggNoneEmbed.slug}/v1/embeddings`,
+      path: `/ai/${aggNoneEmbed.slug}/v1/embeddings`,
       body: { model: 't22-none-embed-model', input: 'hello' },
     },
   ];
@@ -868,14 +868,14 @@ test('AC-01：名称含控制字符且超 60 码点时清洗后落库', { timeou
 });
 
 test('AC-01/AC-03：探测与未触达上游的行不带 4 个新键', { timeout: 30_000 }, async () => {
-  const probe = await gateway(`/cc/${aggChat.slug}/api/hello`, { method: 'HEAD' });
+  const probe = await gateway(`/ai/${aggChat.slug}/api/hello`, { method: 'HEAD' });
   assert.equal(probe.response.status, 200, probe.text);
   const probeRow = await findAccessRow(probe.requestId);
   assert.ok(probeRow, '探测行应落库');
   assert.equal(probeRow.detail.upstream_key_id, undefined);
   assert.equal(probeRow.detail.candidate_index, undefined);
 
-  const validation = await gateway(`/cc/${aggChat.slug}/v1/messages`, {
+  const validation = await gateway(`/ai/${aggChat.slug}/v1/messages`, {
     method: 'POST',
     headers: { 'x-api-key': TOKEN, 'anthropic-version': '2023-06-01' },
     body: { model: 'client-model', messages: [{ role: 'user', content: 'hi' }] },
@@ -903,13 +903,13 @@ test('AC-01/AC-03：探测与未触达上游的行不带 4 个新键', { timeout
 });
 
 test('AC-01：鉴权 401 与未知聚合 404 的行不带 4 个新键', { timeout: 30_000 }, async () => {
-  const unauthorized = await gateway(`/cc/${aggChat.slug}/v1/messages`, {
+  const unauthorized = await gateway(`/ai/${aggChat.slug}/v1/messages`, {
     method: 'POST',
     headers: { 'anthropic-version': '2023-06-01' },
     body: messagesBody(),
   });
   assert.equal(unauthorized.response.status, 401, unauthorized.text);
-  const missing = await gateway(`/cc/${RUN}-missing/v1/messages`, {
+  const missing = await gateway(`/ai/${RUN}-missing/v1/messages`, {
     method: 'POST',
     headers: { 'x-api-key': TOKEN, 'anthropic-version': '2023-06-01' },
     body: messagesBody(),
@@ -1038,7 +1038,7 @@ test(
     delayFirstFrame = true;
     const controller = new AbortController();
     try {
-      const response = await fetch(`${base}/cc/${aggChat.slug}/v1/messages`, {
+      const response = await fetch(`${base}/ai/${aggChat.slug}/v1/messages`, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
@@ -1079,7 +1079,7 @@ test('AC-03：多次尝试后断开 → 499 记最后一次尝试的候选与密
   delayKeys.add(KEY_PB_ABORT_BACKUP);
   const controller = new AbortController();
   try {
-    const response = await fetch(`${base}/cc/${aggPbAbort.slug}/v1/messages`, {
+    const response = await fetch(`${base}/ai/${aggPbAbort.slug}/v1/messages`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',

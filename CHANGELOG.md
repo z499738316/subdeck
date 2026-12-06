@@ -13,6 +13,19 @@ supersedes: []
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
 
+### 4.1.0（2026-12-06）
+
+移除 4.0 的全部旧路径兼容，清理零生效插件，并统一 Cookie 写入与启动 env 口径。
+
+- **旧路径全部 404（不保留 301/308）**：`/deck` 双挂载与 `/deck/health`、`/cc`、公开订阅旧后缀（`.yaml`/`.yml`/`.json`/`.xml`/`.txt`/`.list`）、`/i`、`/status-page`、`/api/host/*` 直接返回 404，不再跳转、不消耗短链、不触发上游/写库；带后缀 slug 继续在任何 slug 查询前拒绝，`/rules/proxy/<slug>.sing-box.json`、`.adguard.txt`、`/tvbox/<slug>/source/<key>.json` 保留。
+- **生成链接**：聚合公开链接、AI 接入端点、监控安装命令/预览、状态页地址、AI 助手工具输出、slug 迁移报告只生成新路径；升级指令固定下发 `/api/v1/host/agent/<version>/<arch>`，`public_base_url` 含非根前缀时 fail closed（不生成 `upgrade.url`）。
+- **采集器门槛**：`agent/install.sh` 的 SHA256SUMS/二进制下载改为 `/api/v1/host/agent/<version>`；未升级到会走 `/api/v1/host/report` 的旧采集器将无法上报/自动升级，发布前必须逐台升级。
+- **插件清理**：移除 `@fastify/compress`、`@fastify/sensible`、`@fastify/under-pressure` 依赖与注册；运行时依赖精确 13 项（补列 `@fastify/csrf-protection`、`@fastify/error`）。响应不再新增 `content-encoding`/`vary: accept-encoding`，`/health` 无压力字段。
+- **会话 Cookie**：统一改用 `@fastify/cookie` 的 `reply.setCookie`/`clearCookie`；名称、`Path=/`、`HttpOnly`、`SameSite=Lax`、`Max-Age`、HTTPS 才 `Secure`、合法 `Domain` 语义不变；401/429 不设 Cookie。
+- **env 口径**：保留 `@fastify/env` 启动校验，只校验 `PORT`、`HOST`、`COOKIE_DOMAIN`、`PROXY_SOCKET`、`DATA_DIR`、`TRUST_PROXY`、`VM_ENABLED`、`VM_URL` 八个变量，只校验不消费；其余变量按运行时/启动早期处理。
+- **不兼容变更（旧 → 新）**：`/deck`、`/deck/`、`/deck/health`、`/deck/api/v1/*`、`/deck/*` 静态 → 404（改用 `/`、`/health`、`/api/v1/*`、根静态）；`/cc/<slug>/*` → `/ai/<slug>/*`；`POST /api/host/report` → `POST /api/v1/host/report`；`/api/host/agent/<version>/*` → `/api/v1/host/agent/<version>/*`；`GET /i/<id>` → `GET /install/<id>`；`GET /status-page/<slug>` → `GET /status/<slug>`；`/sub/<slug>.yaml` → `/sub/<slug>`；`/profile/<slug>.yaml` → `/profile/<slug>`；`/profile/<slug>/rule/<key>.list` → `/profile/<slug>/rule/<key>`；`/rules/proxy/<slug>.list` → `/rules/proxy/<slug>`；`/rules/replacerule/<slug>.json` → `/rules/replacerule/<slug>`；`/rules/tocrule/<slug>.json` → `/rules/tocrule/<slug>`；`/tvbox/<slug>.json` → `/tvbox/<slug>`；`/booksource/<slug>.json` → `/booksource/<slug>`；`/opml/<slug>.xml` → `/opml/<slug>`；`/raw/<slug>.txt` → `/raw/<slug>`；`public_base_url`/反代前缀含 `/deck` 必须改为根地址（不自动改写）。
+- **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.js` 兜底、`src/shared/agent-version.js`、`README.md`、`README.en.md`、`contracts/openapi.json` 统一为 4.1.0；`/health` 返回 `{"status":"ok","version":"4.1.0"}`，MCP `serverInfo.version` 同步。
+
 ### 4.0.3（2026-12-06）
 
 公开订阅在无快照时支持忽略失效成员发布其余内容，并恢复 AI 聚合接入弹窗的「复制密钥」。

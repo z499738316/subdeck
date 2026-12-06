@@ -105,8 +105,9 @@ test('成功、404、401、422、500 头体一致，跨请求唯一', async () =
   assert.equal(seen.size, cases.length, 'requestId 必须跨请求唯一');
 });
 
-test('/deck 与根路径同样带头', async () => {
+test('旧 /deck/health 一律 404，但同样带 request-id 头', async () => {
   const res = await app.inject({ method: 'GET', url: '/deck/health' });
+  assert.equal(res.statusCode, 404);
   assert.equal(UUID_V4.test(res.headers['x-request-id']), true);
 });
 

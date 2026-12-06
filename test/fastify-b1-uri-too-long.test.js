@@ -16,7 +16,6 @@ const fixture = createStaticFixture('subdeck-b1-uri-');
 const app = await buildApp({ staticRoot: fixture.root, authService: createStubAuthService() });
 const paramHandler = async (request) => ({ data: request.params });
 app.get('/api/v1/__uri/param/:id', { config: { auth: false } }, paramHandler);
-app.get('/deck/api/v1/__uri/param/:id', { config: { auth: false } }, paramHandler);
 let port = 0;
 
 before(async () => {
@@ -46,17 +45,23 @@ function assertUnifiedError(response, status, code) {
   return error;
 }
 
-test('超长路径参数（> maxParamLength）返回 414 uri_too_long，根与 /deck 一致', async () => {
-  for (const pathname of [
-    `/api/v1/__uri/param/${LONG_PARAM}`,
-    `/deck/api/v1/__uri/param/${LONG_PARAM}`,
-  ]) {
-    for (const method of ['GET', 'POST']) {
-      const response = await request(port, { method, path: pathname });
-      assertUnifiedError(response, 414, 'uri_too_long');
-      assert.equal(response.headers.allow, undefined, `${method} 不得返回 Allow`);
-      assert.equal(response.text.includes(LONG_PARAM), false, '不得回显超长路径');
-    }
+test('超长路径参数（> maxParamLength）返回 414 uri_too_long，旧 /deck 前缀 404', async () => {
+  const pathname = `/api/v1/__uri/param/${LONG_PARAM}`;
+  for (const method of ['GET', 'POST']) {
+    const response = await request(port, { method, path: pathname });
+    assertUnifiedError(response, 414, 'uri_too_long');
+    assert.equal(response.headers.allow, undefined, `${method} 不得返回 Allow`);
+    assert.equal(response.text.includes(LONG_PARAM), false, '不得回显超长路径');
+  }
+  // 旧 /deck 前缀不再属于 API/静态挂载：404 纯文本，不回 414/405。
+  for (const method of ['GET', 'POST']) {
+    const legacy = await request(port, {
+      method,
+      path: `/deck/api/v1/__uri/param/${LONG_PARAM}`,
+    });
+    assert.equal(legacy.status, 404, method);
+    assert.equal(legacy.headers.location, undefined, method);
+    assert.equal(legacy.text, 'Not Found', method);
   }
 });
 
@@ -65,8 +70,8 @@ test('正常长度参数仍命中路由；未注册的超长 API 路径为 414',
   assert.equal(ok.status, 200);
   assert.deepEqual(ok.json(), { data: { id: 'ok' } });
   const deckOk = await request(port, { path: '/deck/api/v1/__uri/param/deck-ok' });
-  assert.equal(deckOk.status, 200);
-  assert.deepEqual(deckOk.json(), { data: { id: 'deck-ok' } });
+  assert.equal(deckOk.status, 404);
+  assert.equal(deckOk.text, 'Not Found');
   const unknown = await request(port, { path: `/api/v1/__uri/unknown/${LONG_PARAM}` });
   // 静态 wildcard 统一边界：未注册的超长 API 路径同样按 414 处理。
   assertUnifiedError(unknown, 414, 'uri_too_long');

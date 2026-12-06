@@ -43,7 +43,7 @@ function runInstall(sandbox, { input, env = {}, args = [], scriptPath = script }
       ...process.env,
       PATH: `${sandbox.shimDir}:${process.env.PATH}`,
       TMPDIR: sandbox.tmpDir,
-      SUBDECK_AGENT_BASE_URL: 'https://subdeck.example.invalid/deck',
+      SUBDECK_AGENT_BASE_URL: 'https://subdeck.example.invalid',
       SUBDECK_AGENT_VERSION: '2.7.4',
       ...env,
     },
@@ -152,12 +152,12 @@ test('非法基地址/版本/探测目标在下载/写入前拒绝', (t) => {
   const cases = [
     { env: { SUBDECK_AGENT_BASE_URL: 'ftp://example.com' }, pattern: /https/ },
     {
-      env: { SUBDECK_AGENT_BASE_URL: 'http://example.com/deck' },
+      env: { SUBDECK_AGENT_BASE_URL: 'http://example.com' },
       pattern: /HTTPS/,
       detail: '非 HTTPS 基地址必须拒绝，不降级',
     },
-    { env: { SUBDECK_AGENT_BASE_URL: 'https://example.com/deck;id' }, pattern: /非法字符/ },
-    { env: { SUBDECK_AGENT_BASE_URL: 'https://user@example.com/deck' }, pattern: /用户信息/ },
+    { env: { SUBDECK_AGENT_BASE_URL: 'https://example.com;id' }, pattern: /非法字符/ },
+    { env: { SUBDECK_AGENT_BASE_URL: 'https://user@example.com' }, pattern: /用户信息/ },
     { env: { SUBDECK_AGENT_BASE_URL: 'https://example.com/../etc' }, pattern: /非法路径/ },
     { env: { SUBDECK_AGENT_VERSION: '2.7' }, pattern: /x\.y\.z/ },
     { env: { SUBDECK_AGENT_PING_TARGET: 'https://1.1.1.1' }, pattern: /URL/ },
@@ -339,7 +339,7 @@ test('非 root 且无 sudo 在写入前拒绝', (t) => {
       env: {
         PATH: minimalBin,
         TMPDIR: sandbox.tmpDir,
-        SUBDECK_AGENT_BASE_URL: 'https://subdeck.example.invalid/deck',
+        SUBDECK_AGENT_BASE_URL: 'https://subdeck.example.invalid',
         SUBDECK_AGENT_VERSION: '2.7.4',
       },
     },
@@ -347,4 +347,10 @@ test('非 root 且无 sudo 在写入前拒绝', (t) => {
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /root|sudo/);
   assert.deepEqual(fs.readdirSync(sandbox.tmpDir), []);
+});
+
+test('下载基址只使用 /api/v1/host/agent，不含旧 /api/host/agent', () => {
+  const text = fs.readFileSync(script, 'utf8');
+  assert.match(text, /\$\{BASE\}\/api\/v1\/host\/agent\/\$\{VERSION\}/);
+  assert.equal(text.includes('/api/host/agent'), false, '旧下载基址不得回流');
 });

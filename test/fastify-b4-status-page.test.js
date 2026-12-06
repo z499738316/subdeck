@@ -3,7 +3,8 @@
  *
  * 覆盖：严格布尔/首次启用生成 slug+token/reveal 409·503/rotate/reset/重新启用、
  * 公开页 token 优先级、统一 404 HTML、200/404 头逐字节、缓存 30s 与设置失效、
- * 双实例缓存隔离、HTML 白名单/转义/分组/心跳、坏 query 不落 JSON 错误。
+ * 双实例缓存隔离、HTML 白名单/转义/分组/心跳、坏 query 不落 JSON 错误、
+ * 旧 /status-page 前缀不进入渲染器。
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -245,6 +246,31 @@ test('默认关闭：公开页 404 HTML，HEAD 同头空 body', async (t) => {
   assert.equal(head.headers['content-length'], res.headers['content-length']);
   assert.equal(head.headers['content-security-policy'], CSP);
   assert.equal(head.headers['x-content-type-options'], 'nosniff');
+});
+
+test('旧 /status-page 前缀不进入渲染器：统一纯文本 404', async (t) => {
+  const env = await setupPage(t, { listen: true });
+  const view = await updatePage(env.context, { enabled: true, tokenRequired: false });
+  const slug = view.path.split('/').pop();
+  const res = await page(env, `/status-page/${slug}`);
+  assert.equal(res.status, 404);
+  assert.equal(res.headers['content-type'], 'text/plain; charset=utf-8');
+  assert.equal(res.headers['content-security-policy'], undefined);
+  assert.equal(res.text, 'Not Found');
+  assert.equal(res.text.includes('页面不存在'), false);
+
+  // 旧路径在任何方法下都不会被渲染器接住（无 HTML/405）。
+  for (const method of ['HEAD', 'POST']) {
+    const legacy = await page(env, `/status-page/${slug}`, {
+      method,
+      body: method === 'HEAD' ? undefined : 'ignored',
+    });
+    assert.equal(legacy.status, 404, method);
+    assert.equal(legacy.headers['content-security-policy'], undefined, method);
+  }
+
+  // 对照组：新 /status/ 前缀仍正常渲染。
+  assertHtml200(await page(env, view.path));
 });
 
 test('tokenRequired=false：token 被忽略，200 头精确且 HEAD 空 body', async (t) => {

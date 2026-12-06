@@ -116,7 +116,7 @@ test('B5a-AC-03：chat/responses/compact JSON 与 OpenAI 错误体、参数校�
   const post = (path, body) =>
     env.context.app.inject({
       method: 'POST',
-      url: `/cc/chat-agg${path}`,
+      url: `/ai/chat-agg${path}`,
       headers: { ...AUTH, 'content-type': 'application/json' },
       payload: JSON.stringify(body),
     });
@@ -143,7 +143,7 @@ test('B5a-AC-03：chat/responses/compact JSON 与 OpenAI 错误体、参数校�
   assert.equal(noInput.statusCode, 400);
   const wrongMethod = await env.context.app.inject({
     method: 'GET',
-    url: '/cc/chat-agg/v1/chat/completions',
+    url: '/ai/chat-agg/v1/chat/completions',
     headers: AUTH,
   });
   assert.equal(wrongMethod.statusCode, 405);
@@ -166,7 +166,7 @@ test('B5a-AC-03：候选故障转移与候选序号', async (t) => {
   });
   const response = await env.context.app.inject({
     method: 'POST',
-    url: '/cc/chat-agg/v1/chat/completions',
+    url: '/ai/chat-agg/v1/chat/completions',
     headers: { ...AUTH, 'content-type': 'application/json' },
     payload: JSON.stringify({ model: 'model-one', messages: [{ role: 'user', content: 'hi' }] }),
   });
@@ -188,7 +188,7 @@ test('B5a-AC-03：429 Retry-After 仅透传单行整数短值', async (t) => {
   const chat = (context) =>
     context.app.inject({
       method: 'POST',
-      url: '/cc/chat-agg/v1/chat/completions',
+      url: '/ai/chat-agg/v1/chat/completions',
       headers: { ...AUTH, 'content-type': 'application/json' },
       payload: JSON.stringify({ model: 'model-one', messages: [{ role: 'user', content: 'hi' }] }),
     });
@@ -233,7 +233,7 @@ test('B5a-AC-03：同候选多密钥轮换，401 冷却 300s、成功清冷却',
   const makeRequest = () =>
     env.context.app.inject({
       method: 'POST',
-      url: '/cc/chat-agg/v1/chat/completions',
+      url: '/ai/chat-agg/v1/chat/completions',
       headers: { ...AUTH, 'content-type': 'application/json' },
       payload: JSON.stringify({ model: 'model-one', messages: [{ role: 'user', content: 'hi' }] }),
     });
@@ -273,7 +273,7 @@ test('B5a-AC-03：chat SSE 首帧后断开记 499 且不写用量计数', async 
         host: '127.0.0.1',
         port: env.port,
         method: 'POST',
-        path: '/cc/chat-agg/v1/chat/completions',
+        path: '/ai/chat-agg/v1/chat/completions',
         headers: { ...AUTH, 'content-type': 'application/json' },
       },
       (res) => {
@@ -342,7 +342,7 @@ test('B5a-AC-03：目标冷却使用注入 clock（fake clock 下冷却目标跳
   const makeRequest = () =>
     env.context.app.inject({
       method: 'POST',
-      url: '/cc/chat-agg/v1/chat/completions',
+      url: '/ai/chat-agg/v1/chat/completions',
       headers: { ...AUTH, 'content-type': 'application/json' },
       payload: JSON.stringify({ model: 'model-one', messages: [{ role: 'user', content: 'hi' }] }),
     });
@@ -400,7 +400,7 @@ test('B5a-AC-03：常规模式权重抽样使用每实例随机源', async (t) =
   try {
     const response = await env.context.app.inject({
       method: 'POST',
-      url: '/cc/chat-agg/v1/chat/completions',
+      url: '/ai/chat-agg/v1/chat/completions',
       headers: { ...AUTH, 'content-type': 'application/json' },
       payload: JSON.stringify({ model: 'model-one', messages: [{ role: 'user', content: 'hi' }] }),
     });
@@ -426,7 +426,7 @@ test('B5a-AC-03：chat SSE 结束 data: [DONE]，非 POST 405', async (t) => {
   });
   const response = await rawRequest(env.port, {
     method: 'POST',
-    path: '/cc/chat-agg/v1/chat/completions',
+    path: '/ai/chat-agg/v1/chat/completions',
     headers: { ...AUTH, 'content-type': 'application/json' },
     body: JSON.stringify({
       model: 'model-two',

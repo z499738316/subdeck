@@ -1,7 +1,7 @@
 import { HttpError } from '../../../infra/errors.js';
 
 /*
- * `/cc` 请求体读取（B5a，外部协议面）：
+ * `/ai` 请求体读取（B5a，外部协议面）：
  * - JSON 入口接受任意/缺失 Content-Type，空 body={}、非法 JSON 400、超限 413；
  * - ASR raw 读取带 60s 整体超时，超限 413，不落临时文件；
  * - 统一在触达上游前拒绝。

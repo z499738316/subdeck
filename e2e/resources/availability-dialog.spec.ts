@@ -39,7 +39,7 @@ function seedAvailabilityRow(resourceId: number): number {
           (created_at, kind, target_type, target_id, target_name, method, path, status,
            bytes, duration_ms, ip, user_agent, detail, model, input_tokens, output_tokens,
            is_stream, first_byte_ms)
-         VALUES (?, 'ai', 'ai_model', ?, ?, 'POST', '/cc/synthetic-channel/v1/messages', 200,
+         VALUES (?, 'ai', 'ai_model', ?, ?, 'POST', '/ai/synthetic-channel/v1/messages', 200,
            100, 200, '192.0.2.10', 'synthetic-agent/1.0', ?, 'r1-test-model', 10, 20, 1, 120)`,
       )
       .run(
@@ -89,12 +89,15 @@ test('资源列表首屏不加载 chart-panel；打开可用性对话框按需�
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginApi(page.request);
   const assetRequests: string[] = [];
+  const legacyAssetRequests: string[] = [];
   page.on('request', (request) => {
     const url = request.url();
-    if (url.includes('/deck/assets/') || url.includes('/assets/')) assetRequests.push(url);
+    if (url.includes('/assets/')) assetRequests.push(url);
+    if (url.includes('/deck/assets/')) legacyAssetRequests.push(url);
   });
   await gotoHash(page, '#/');
   await expect(page.getByTestId('page-resources')).toBeVisible();
+  expect(legacyAssetRequests, '不得再请求 /deck/assets/').toEqual([]);
   const trigger = page.getByRole('button', { name: `查看可用性 ${fixtures.aiModel.name}` });
   await expect(trigger).toBeVisible();
   expect(chartPanelRequests(assetRequests), '首屏不得请求 chart-panel').toEqual([]);

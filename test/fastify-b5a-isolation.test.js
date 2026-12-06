@@ -144,7 +144,7 @@ test('B5a-AC-09：双实例状态/用量/访问日志隔离', async (t) => {
 
   const hello = await a.app.inject({
     method: 'GET',
-    url: '/cc/iso-agg/api/hello',
+    url: '/ai/iso-agg/api/hello',
     headers: { 'x-api-key': 'iso-token' },
   });
   assert.equal(hello.statusCode, 200);
@@ -193,7 +193,7 @@ test('B5a-AC-09：无可用密钥/解密失败固定 503，不 500 泄漏；视�
   t.after(() => closeB5a(context));
   const chat = await context.app.inject({
     method: 'POST',
-    url: '/cc/nokey-agg/v1/chat/completions',
+    url: '/ai/nokey-agg/v1/chat/completions',
     headers: { 'x-api-key': 'nokey-token', 'content-type': 'application/json' },
     payload: JSON.stringify({ model: 'claude-test', messages: [{ role: 'user', content: 'hi' }] }),
   });
@@ -245,7 +245,7 @@ test('B5a-AC-09：注入 fetch 只接受回环，响应/日志 0 命中密钥/�
   t.after(() => closeB5a(context));
   const response = await context.app.inject({
     method: 'POST',
-    url: '/cc/leak-agg/v1/chat/completions',
+    url: '/ai/leak-agg/v1/chat/completions',
     headers: { 'x-api-key': 'leak-token', 'content-type': 'application/json' },
     payload: JSON.stringify({ model: 'public-model', messages: [{ role: 'user', content: 'hi' }] }),
   });

@@ -63,9 +63,7 @@ async function wordmarkOf(scope: Locator): Promise<Locator> {
 }
 
 test.describe('AC-01 浏览器层：favicon / 标题 / meta', () => {
-  test('favicon 为新卡片 logo：200×200、image/svg+xml，仍挂 /deck/favicon.svg', async ({
-    page,
-  }) => {
+  test('favicon 为新卡片 logo：200×200、image/svg+xml，仍挂 /favicon.svg', async ({ page }) => {
     const response = await page.request.get(BRAND_SRC);
     expect(response.status()).toBe(200);
     expect(response.headers()['content-type']).toContain('image/svg+xml');

@@ -50,7 +50,7 @@ function setHttpsLocation() {
     configurable: true,
     value: {
       origin: 'https://panel.example.com',
-      pathname: '/deck/monitor/hosts',
+      pathname: '/monitor/hosts',
       protocol: 'https:',
     },
   });
@@ -289,7 +289,7 @@ it('接入信息打开期间版本上报更新：升级提示消失且主机记�
 });
 
 const LINK_ID = `i${'B'.repeat(31)}`;
-const SHORT_URL = `https://panel.example.com/deck/i/${LINK_ID}`;
+const SHORT_URL = `https://panel.example.com/install/${LINK_ID}`;
 const SHORT_JUDGE =
   'if [ "$(id -u)" = "0" ]; then sh; elif command -v sudo >/dev/null 2>&1; then sudo sh; else echo "需要 root 或 sudo 权限；如短链接已使用，请重新复制" >&2; exit 1; fi';
 const SHORT_SUDO = `curl -fsSL '${SHORT_URL}' | sudo sh`;
@@ -514,7 +514,7 @@ it('短命令手动面板关闭即清；再次点击生成新链接且旧链接�
   );
   expect(screen.queryByTestId('host-copy-short-manual-value')).not.toBeInTheDocument();
 
-  const nextUrl = `https://panel.example.com/deck/i/${'C'.repeat(32)}`;
+  const nextUrl = `https://panel.example.com/install/${'C'.repeat(32)}`;
   const nextCompat = `curl -fsSL '${nextUrl}' | sh -c '${SHORT_JUDGE}'`;
   apiMocks.createHostInstallLink.mockResolvedValueOnce({
     data: makeLink({ url: nextUrl, compat: nextCompat }),
@@ -530,7 +530,7 @@ it('按主机独立 loading：一台生成中不阻塞另一台', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   mockClipboard(writeText);
   let resolveFirst: (value: { data: ReturnType<typeof makeLink> }) => void = () => undefined;
-  const otherUrl = `https://panel.example.com/deck/i/${'D'.repeat(32)}`;
+  const otherUrl = `https://panel.example.com/install/${'D'.repeat(32)}`;
   const otherCompat = `curl -fsSL '${otherUrl}' | sh -c '${SHORT_JUDGE}'`;
   apiMocks.createHostInstallLink.mockImplementation((id: number) =>
     id === 1

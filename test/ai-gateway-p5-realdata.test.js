@@ -45,7 +45,7 @@ function requireReal() {
 
 function requireAggregate() {
   requireReal();
-  assert.ok(aiAggregate, '真库缺少启用且带访问密钥的 AI 聚合（无法验证 /cc 契约）');
+  assert.ok(aiAggregate, '真库缺少启用且带访问密钥的 AI 聚合（无法验证 /ai 契约）');
 }
 
 function summarize(result) {
@@ -82,7 +82,7 @@ function token() {
 }
 
 function slugPath(suffix = '', query = '') {
-  return `/cc/${aiAggregate.slug}${suffix}${query}`;
+  return `/ai/${aiAggregate.slug}${suffix}${query}`;
 }
 
 function tokenQuery() {
@@ -150,7 +150,7 @@ test('R02 隔离与 preload：副本启动、隔离写生效、网络日志为�
   evidence.isolationChecked = true;
 });
 
-test('R03 /cc 鉴权矩阵：四种凭据成功，缺失/错误 401，未知/停用/无密钥 404', { skip }, async () => {
+test('R03 /ai 鉴权矩阵：四种凭据成功，缺失/错误 401，未知/停用/无密钥 404', { skip }, async () => {
   requireAggregate();
   const headers = [
     { 'x-api-key': token() },
@@ -172,7 +172,7 @@ test('R03 /cc 鉴权矩阵：四种凭据成功，缺失/错误 401，未知/停
   });
   expectStatus(wrong, 401, '错误凭据');
   const unknownSlug = `p5-unknown-${crypto.randomBytes(6).toString('hex')}`;
-  expectStatus(await gateway(`/cc/${unknownSlug}`), 404, '未知 slug');
+  expectStatus(await gateway(`/ai/${unknownSlug}`), 404, '未知 slug');
   const disabled =
     instance.query.get(
       "SELECT slug FROM aggregates WHERE kind = 'ai' AND enabled = 0 AND hidden = 0 LIMIT 1",
@@ -182,14 +182,14 @@ test('R03 /cc 鉴权矩阵：四种凭据成功，缺失/错误 401，未知/停
       `SELECT slug FROM aggregates WHERE kind = 'ai' AND hidden = 0
         AND (access_token IS NULL OR access_token = '') LIMIT 1`,
     ) || null;
-  if (disabled) expectStatus(await gateway(`/cc/${disabled.slug}`), 404, '停用聚合');
+  if (disabled) expectStatus(await gateway(`/ai/${disabled.slug}`), 404, '停用聚合');
   else gaps.push('aggregates:no-disabled');
-  if (noToken) expectStatus(await gateway(`/cc/${noToken.slug}`), 404, '无密钥聚合');
+  if (noToken) expectStatus(await gateway(`/ai/${noToken.slug}`), 404, '无密钥聚合');
   else gaps.push('aggregates:no-empty-token');
   evidence.authMatrixChecked = true;
 });
 
-test('R04 /cc 信息与模型列表结构合法、未知模型 404、不含访问密钥', { skip }, async () => {
+test('R04 /ai 信息与模型列表结构合法、未知模型 404、不含访问密钥', { skip }, async () => {
   requireAggregate();
   const info = await gateway(slugPath(), { headers: { 'x-api-key': token() } });
   expectJson(info, '网关信息');
@@ -240,7 +240,7 @@ test('R05 方法与 CORS/415：OPTIONS 204、405 Allow、未知子路径 404、A
   const options = await gateway(slugPath(), { method: 'OPTIONS', headers: auth });
   expectStatus(options, 204, 'OPTIONS');
   expectCors(options, 'OPTIONS');
-  const optionsUnknown = await gateway(`/cc/${aiAggregate.slug}/p5-unknown`, {
+  const optionsUnknown = await gateway(`/ai/${aiAggregate.slug}/p5-unknown`, {
     method: 'OPTIONS',
     headers: auth,
   });

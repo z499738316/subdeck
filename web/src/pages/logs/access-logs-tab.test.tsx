@@ -302,7 +302,7 @@ function probeFixture(overrides: Record<string, unknown> = {}) {
     slug: 'demo-ai',
     variant: '/api/hello',
     method: 'HEAD',
-    path: '/cc/demo-ai/api/hello',
+    path: '/ai/demo-ai/api/hello',
     status: 200,
     bytes: 0,
     durationMs: 1,
@@ -420,7 +420,7 @@ it('探测行：请求类型显示连接预热探测，不显示调用链', asyn
   const rows = detailMap(sheet);
   const labels = detailLabels(sheet);
   expect(rows['请求类型']).toBe('连接预热探测');
-  expect(rows['请求']).toBe('HEAD /cc/demo-ai/api/hello');
+  expect(rows['请求']).toBe('HEAD /ai/demo-ai/api/hello');
   expect(rows['状态']).toBe('200');
   for (const label of [
     '聚合模式',

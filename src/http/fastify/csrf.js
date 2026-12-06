@@ -1,6 +1,6 @@
 /*
  * CSRF / Origin 同源校验（B1-AC-04，默认方案 A）：
- * - 只校验非 GET/HEAD 的 /api 与 /deck/api（按解码一次后的 pathname）；
+ * - 只校验非 GET/HEAD 的 /api/v1（按解码一次后的 pathname；/deck 已 404）；
  * - Origin 单值、http/https、无 userinfo/path/query；Host 无法确定即拒绝；
  * - Sec-Fetch-Site 出现时只允许 same-origin/none，与 Origin 冲突即拒绝；
  * - 只采信可信代理的 X-Forwarded-Host/-Proto；不设置 Fastify trustProxy；
@@ -11,7 +11,7 @@ import { isTrustedProxyRequest } from '../../infra/client-ip.js';
 import { decodePathname, sendApiError } from './errors.js';
 
 const READ_METHODS = new Set(['GET', 'HEAD']);
-const API_V1_PATTERN = /^\/(?:deck\/)?api\/v1(?:\/|$)/;
+const API_V1_PATTERN = /^\/api\/v1(?:\/|$)/;
 const ALLOWED_FETCH_SITES = new Set(['same-origin', 'none']);
 const HOST_PATTERN = /^(?:\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]+)(?::\d{1,5})?$/;
 const AUTHORITY_PATTERN = /^(?:\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]+)(?::\d{1,5})?$/;

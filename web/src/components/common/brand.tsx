@@ -3,7 +3,7 @@ import { cn } from '@/lib/utils';
 /*
  * 品牌资产（2.6.5 / 02-ui §1）：全站唯一的新 logo 引用与 subdeck 字标。
  * 图形只在 web/public/favicon.svg 维护一份，这里一律用 <img> 引用同一 URL，
- * 不内联 SVG、不写死 /deck/；字标是真实文本（sub + deck），两段之间无空白。
+ * 不内联 SVG、不写死部署前缀；字标是真实文本（sub + deck），两段之间无空白。
  */
 
 const LOGO_SIZE: Record<BrandLogoSize, { px: number; box: string }> = {

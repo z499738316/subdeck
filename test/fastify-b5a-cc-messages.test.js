@@ -102,7 +102,7 @@ test('B5a-AC-02：messages 非流式 JSON、上游协议头与错误映射', asy
   const request = (body) =>
     env.context.app.inject({
       method: 'POST',
-      url: '/cc/msg-agg/v1/messages',
+      url: '/ai/msg-agg/v1/messages',
       headers: { ...AUTH, 'content-type': 'application/json' },
       payload: JSON.stringify(body),
     });
@@ -136,7 +136,7 @@ test('B5a-AC-02：messages 上游状态映射、校验与 32MB 上限', async (t
   const request = (body) =>
     env.context.app.inject({
       method: 'POST',
-      url: '/cc/msg-agg/v1/messages',
+      url: '/ai/msg-agg/v1/messages',
       headers: { ...AUTH, 'content-type': 'application/json' },
       payload: JSON.stringify(body),
     });
@@ -189,7 +189,7 @@ test('B5a-AC-02：messages 版本/JSON/空 body/方法/32MB 校验', async (t) =
   });
   const badVersion = await env.context.app.inject({
     method: 'POST',
-    url: '/cc/msg-agg/v1/messages',
+    url: '/ai/msg-agg/v1/messages',
     headers: { ...AUTH, 'content-type': 'application/json', 'anthropic-version': 'nope' },
     payload: JSON.stringify({
       model: 'claude-test',
@@ -200,27 +200,27 @@ test('B5a-AC-02：messages 版本/JSON/空 body/方法/32MB 校验', async (t) =
   assert.equal(badVersion.statusCode, 400);
   const invalid = await env.context.app.inject({
     method: 'POST',
-    url: '/cc/msg-agg/v1/messages',
+    url: '/ai/msg-agg/v1/messages',
     headers: { ...AUTH, 'content-type': 'application/json' },
     payload: '{',
   });
   assert.equal(invalid.statusCode, 400);
   const empty = await env.context.app.inject({
     method: 'POST',
-    url: '/cc/msg-agg/v1/messages',
+    url: '/ai/msg-agg/v1/messages',
     headers: AUTH,
   });
   assert.equal(empty.statusCode, 400);
   const wrongMethod = await env.context.app.inject({
     method: 'GET',
-    url: '/cc/msg-agg/v1/messages',
+    url: '/ai/msg-agg/v1/messages',
     headers: AUTH,
   });
   assert.equal(wrongMethod.statusCode, 405);
   assert.equal(wrongMethod.headers.allow, 'POST, OPTIONS');
 
   const tooLarge = await headersOnlyRequest(env.port, {
-    path: '/cc/msg-agg/v1/messages',
+    path: '/ai/msg-agg/v1/messages',
     headers: { ...AUTH, 'content-type': 'application/json' },
     declaredLength: 32 * 1024 * 1024 + 1,
   });
@@ -244,7 +244,7 @@ test('B5a-AC-02：messages SSE 帧、结束事件与 flush', async (t) => {
   });
   const response = await rawRequest(env.port, {
     method: 'POST',
-    path: '/cc/msg-agg/v1/messages',
+    path: '/ai/msg-agg/v1/messages',
     headers: { ...AUTH, 'content-type': 'application/json', accept: 'text/event-stream' },
     body: JSON.stringify({
       model: 'claude-test',
@@ -274,7 +274,7 @@ test('B5a-AC-02：count_tokens 上游成功与本地估算回退、不计费', a
   const request = () =>
     env.context.app.inject({
       method: 'POST',
-      url: '/cc/msg-agg/v1/messages/count_tokens',
+      url: '/ai/msg-agg/v1/messages/count_tokens',
       headers: { ...AUTH, 'content-type': 'application/json' },
       payload: JSON.stringify({
         model: 'claude-test',
@@ -306,7 +306,7 @@ function abortMessagesStream(env) {
         host: '127.0.0.1',
         port: env.port,
         method: 'POST',
-        path: '/cc/msg-agg/v1/messages',
+        path: '/ai/msg-agg/v1/messages',
         headers: { ...AUTH, 'content-type': 'application/json', accept: 'text/event-stream' },
       },
       (res) => {
@@ -385,7 +385,7 @@ test('B5a-AC-02：SSE 单事件超过 8MiB 不整段缓冲，按流中断结束'
   });
   const response = await rawRequest(env.port, {
     method: 'POST',
-    path: '/cc/msg-agg/v1/messages',
+    path: '/ai/msg-agg/v1/messages',
     headers: { ...AUTH, 'content-type': 'application/json', accept: 'text/event-stream' },
     body: JSON.stringify({
       model: 'claude-test',

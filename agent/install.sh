@@ -376,7 +376,7 @@ manifest_has_name() {
 }
 
 fetch_assets() {
-  candidate="${BASE}/api/host/agent/${VERSION}"
+  candidate="${BASE}/api/v1/host/agent/${VERSION}"
   rm -f "$TMP_DIR/SHA256SUMS" "$TMP_DIR/$ARCH" "$TMP_DIR/expected"
   download "$candidate/SHA256SUMS" "$TMP_DIR/SHA256SUMS" || return 1
   [ -s "$TMP_DIR/SHA256SUMS" ] || return 1

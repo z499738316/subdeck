@@ -60,14 +60,14 @@ test('B5a-AC-01：info/models/hello 探测、CORS 五头、request-id 不采信�
   ]) {
     const info = await ctx.app.inject({
       method: 'GET',
-      url: '/cc/probe-agg',
+      url: '/ai/probe-agg',
       headers: credentials,
     });
     assert.equal(info.statusCode, 200, info.payload);
     assertCors(info);
     assert.ok(info.payload.startsWith('{\n  "name": "AI 聚合"'));
   }
-  const query = await ctx.app.inject({ method: 'GET', url: '/cc/probe-agg?token=probe-token' });
+  const query = await ctx.app.inject({ method: 'GET', url: '/ai/probe-agg?token=probe-token' });
   assert.equal(query.statusCode, 200);
 });
 
@@ -75,7 +75,7 @@ test('B5a-AC-01：info HEAD 与 models 列表/单模型/405', async (t) => {
   const ctx = await setupReprobe(t);
   const head = await ctx.app.inject({
     method: 'HEAD',
-    url: '/cc/probe-agg',
+    url: '/ai/probe-agg',
     headers: { 'x-api-key': 'probe-token' },
   });
   assert.equal(head.statusCode, 200);
@@ -84,7 +84,7 @@ test('B5a-AC-01：info HEAD 与 models 列表/单模型/405', async (t) => {
 
   const models = await ctx.app.inject({
     method: 'GET',
-    url: '/cc/probe-agg/v1/models',
+    url: '/ai/probe-agg/v1/models',
     headers: { 'x-api-key': 'probe-token', 'x-request-id': 'inbound-should-be-ignored' },
   });
   assert.equal(models.statusCode, 200);
@@ -97,7 +97,7 @@ test('B5a-AC-01：info HEAD 与 models 列表/单模型/405', async (t) => {
 
   const headModels = await ctx.app.inject({
     method: 'HEAD',
-    url: '/cc/probe-agg/v1/models',
+    url: '/ai/probe-agg/v1/models',
     headers: { 'x-api-key': 'probe-token' },
   });
   assert.equal(headModels.statusCode, 200);
@@ -106,14 +106,14 @@ test('B5a-AC-01：info HEAD 与 models 列表/单模型/405', async (t) => {
 
   const one = await ctx.app.inject({
     method: 'GET',
-    url: '/cc/probe-agg/v1/models/claude-test',
+    url: '/ai/probe-agg/v1/models/claude-test',
     headers: { 'x-api-key': 'probe-token' },
   });
   assert.equal(one.statusCode, 200);
   assert.equal(JSON.parse(one.payload).id, 'claude-test');
   const missing = await ctx.app.inject({
     method: 'GET',
-    url: '/cc/probe-agg/v1/models/nope',
+    url: '/ai/probe-agg/v1/models/nope',
     headers: { 'x-api-key': 'probe-token' },
   });
   assert.equal(missing.statusCode, 404);
@@ -121,7 +121,7 @@ test('B5a-AC-01：info HEAD 与 models 列表/单模型/405', async (t) => {
 
   const notAllowed = await ctx.app.inject({
     method: 'POST',
-    url: '/cc/probe-agg/v1/models',
+    url: '/ai/probe-agg/v1/models',
     headers: { 'x-api-key': 'probe-token' },
   });
   assert.equal(notAllowed.statusCode, 405);
@@ -131,37 +131,37 @@ test('B5a-AC-01：info HEAD 与 models 列表/单模型/405', async (t) => {
 
 test('B5a-AC-01：/api/hello 探测豁免、401 头、聚合 404 先于鉴权、OPTIONS 不记日志', async (t) => {
   const ctx = await setupReprobe(t);
-  const hello = await ctx.app.inject({ method: 'GET', url: '/cc/probe-agg/api/hello' });
+  const hello = await ctx.app.inject({ method: 'GET', url: '/ai/probe-agg/api/hello' });
   assert.equal(hello.statusCode, 200);
   assert.equal(hello.payload, JSON.stringify({ ok: true }));
   assert.equal(hello.headers['cache-control'], 'no-store');
   assertCors(hello);
 
-  const helloHead = await ctx.app.inject({ method: 'HEAD', url: '/cc/probe-agg/api/hello' });
+  const helloHead = await ctx.app.inject({ method: 'HEAD', url: '/ai/probe-agg/api/hello' });
   assert.equal(helloHead.statusCode, 200);
   assert.equal(helloHead.payload, '');
 
   const helloAuth = await ctx.app.inject({
     method: 'GET',
-    url: '/cc/probe-agg/api/hello',
+    url: '/ai/probe-agg/api/hello',
     headers: { 'x-api-key': 'probe-token' },
   });
   assert.equal(helloAuth.statusCode, 200);
 
   const helloBad = await ctx.app.inject({
     method: 'GET',
-    url: '/cc/probe-agg/api/hello',
+    url: '/ai/probe-agg/api/hello',
     headers: { 'x-api-key': 'wrong' },
   });
   assert.equal(helloBad.statusCode, 401);
   assert.equal(helloBad.headers['www-authenticate'], 'Bearer');
   assertCors(helloBad);
 
-  const postHello = await ctx.app.inject({ method: 'POST', url: '/cc/probe-agg/api/hello' });
+  const postHello = await ctx.app.inject({ method: 'POST', url: '/ai/probe-agg/api/hello' });
   assert.equal(postHello.statusCode, 401);
   const postHelloAuth = await ctx.app.inject({
     method: 'POST',
-    url: '/cc/probe-agg/api/hello',
+    url: '/ai/probe-agg/api/hello',
     headers: { 'x-api-key': 'probe-token' },
   });
   assert.equal(postHelloAuth.statusCode, 404);
@@ -171,22 +171,22 @@ test('B5a-AC-01：聚合 401 先于未知路径、OPTIONS 不记日志、探测�
   const ctx = await setupReprobe(t);
   const info = await ctx.app.inject({
     method: 'GET',
-    url: '/cc/probe-agg',
+    url: '/ai/probe-agg',
     headers: { 'x-api-key': 'wrong' },
   });
   assert.equal(info.statusCode, 401);
   const unknown = await ctx.app.inject({
     method: 'GET',
-    url: '/cc/not-exist/api/hello',
+    url: '/ai/not-exist/api/hello',
     headers: { 'x-api-key': 'probe-token' },
   });
   assert.equal(unknown.statusCode, 404);
-  const nocc = await ctx.app.inject({ method: 'GET', url: '/cc' });
-  assert.equal(nocc.statusCode, 404);
-  assert.equal(JSON.parse(nocc.payload).type, 'error');
+  const root = await ctx.app.inject({ method: 'GET', url: '/ai' });
+  assert.equal(root.statusCode, 404);
+  assert.equal(JSON.parse(root.payload).type, 'error');
 
   const before = accessLogRows(ctx.db).length;
-  for (const url of ['/cc/probe-agg/any/path', '/cc/not-exist/any', '/cc']) {
+  for (const url of ['/ai/probe-agg/any/path', '/ai/not-exist/any', '/ai']) {
     const response = await ctx.app.inject({ method: 'OPTIONS', url });
     assert.equal(response.statusCode, 204);
     assertCors(response);
@@ -194,7 +194,7 @@ test('B5a-AC-01：聚合 401 先于未知路径、OPTIONS 不记日志、探测�
   }
   assert.equal(accessLogRows(ctx.db).length, before, 'OPTIONS 不得写访问日志');
 
-  await ctx.app.inject({ method: 'GET', url: '/cc/probe-agg/api/hello' });
+  await ctx.app.inject({ method: 'GET', url: '/ai/probe-agg/api/hello' });
   const rows = accessLogRows(ctx.db, { slug: 'probe-agg' });
   assert.ok(rows.some((row) => row.variant === '/api/hello' && row.status === 200));
   const usage = ctx.db.prepare('SELECT COUNT(*) AS n FROM ai_usage_counters').get();
@@ -206,7 +206,7 @@ test('B5a-AC-09/C24：编码的 ?/# 不进入访问日志 path（按路径脱敏
   for (const suffix of ['%3Ftoken=CANARY', '%23frag%3Ftoken=CANARY']) {
     const response = await ctx.app.inject({
       method: 'GET',
-      url: `/cc/probe-agg/v1/models${suffix}`,
+      url: `/ai/probe-agg/v1/models${suffix}`,
       headers: { 'x-api-key': 'probe-token' },
     });
     assert.equal(response.statusCode, 404, suffix);
@@ -214,7 +214,7 @@ test('B5a-AC-09/C24：编码的 ?/# 不进入访问日志 path（按路径脱敏
   const rows = accessLogRows(ctx.db, { slug: 'probe-agg' });
   for (const row of rows) {
     assert.doesNotMatch(row.path, /CANARY|\?|#/, row.path);
-    assert.ok(row.path.startsWith('/cc/probe-agg/v1/models'), row.path);
+    assert.ok(row.path.startsWith('/ai/probe-agg/v1/models'), row.path);
   }
 });
 
@@ -222,13 +222,13 @@ test('B5a-AC-09/R-01：variant 按旧 writer 截断到 80 并脱敏 token/签名
   const ctx = await setupReprobe(t);
   const encoded = await ctx.app.inject({
     method: 'GET',
-    url: '/cc/probe-agg/v1/models%3Ftoken=CANARY-VARIANT',
+    url: '/ai/probe-agg/v1/models%3Ftoken=CANARY-VARIANT',
     headers: { 'x-api-key': 'probe-token' },
   });
   assert.equal(encoded.statusCode, 404);
   const doubleEncoded = await ctx.app.inject({
     method: 'GET',
-    url: '/cc/probe-agg/v1/models%253Ffoo=bar',
+    url: '/ai/probe-agg/v1/models%253Ffoo=bar',
     headers: { 'x-api-key': 'probe-token' },
   });
   assert.equal(doubleEncoded.statusCode, 404);
@@ -238,7 +238,7 @@ test('B5a-AC-09/R-01：variant 按旧 writer 截断到 80 并脱敏 token/签名
   )}.${'S'.repeat(22)}`;
   const signed = await ctx.app.inject({
     method: 'GET',
-    url: `/cc/probe-agg/v1/videos/${signedId}`,
+    url: `/ai/probe-agg/v1/videos/${signedId}`,
     headers: { 'x-api-key': 'probe-token' },
   });
   assert.equal(signed.statusCode, 404);
@@ -247,7 +247,7 @@ test('B5a-AC-09/R-01：variant 按旧 writer 截断到 80 并脱敏 token/签名
   // 未认证未知 slug 也会写访问日志；长 rest 曾把接近请求行长度的 variant 入库。
   const long = await ctx.app.inject({
     method: 'GET',
-    url: `/cc/unknown-long/v1/models/${'L'.repeat(1500)}`,
+    url: `/ai/unknown-long/v1/models/${'L'.repeat(1500)}`,
   });
   assert.equal(long.statusCode, 404);
 
@@ -293,7 +293,7 @@ test('B5a-AC-01：聚合停用/到期/无 token 一律 404，且不带 CORS 之�
   for (const slug of ['off', 'expired', 'notoken']) {
     const response = await ctx.app.inject({
       method: 'GET',
-      url: `/cc/${slug}`,
+      url: `/ai/${slug}`,
       headers: { 'x-api-key': 't' },
     });
     assert.equal(response.statusCode, 404, slug);

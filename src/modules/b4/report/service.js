@@ -9,7 +9,7 @@ import {
 import { HOST_SECRET_MESSAGE } from '../hosts/token.js';
 
 /*
- * 3.0-B4 公开主机上报（POST /api/host/report，外部契约冻结）。
+ * 3.0-B4 公开主机上报（POST /api/v1/host/report，外部契约冻结）。
  *
  * 顺序是契约：per-IP 限流（鉴权前）→ Bearer hk_ 鉴权（校验前不读 body）→ 严格
  * application/json → 声明/实际 32KiB → 白名单/边界（400）→ 时间戳乱序（409，先于

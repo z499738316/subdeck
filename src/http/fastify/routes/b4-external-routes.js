@@ -12,16 +12,17 @@ import {
   sendInternalErrorExternal,
   sendJsonOld,
   sendTextExternal,
-  stripDeckPrefix,
   wrapStatusPageResponse,
 } from './b4-external-helpers.js';
 
 /*
  * 3.0-B4 外部冻结面（逐方法显式注册；不得被根级 guards/errors/notFound 改写）。
  *
+ * 4.1.0 起只注册新路径：/api/v1/host/report、/api/v1/host/agent、/install、/status。
+ * 旧 /api/host/*、/i、/status-page 不再注册（统一 404，不消耗短链/不渲染状态页）。
  * 路由只做协议分发；业务顺序在注入的 service 内。所有响应直接写 reply.raw，
  * 路由级 onRequest 在 body 解析前 hijack，保证 report 的“校验前不读 body”
- * 与 /i、/status-page 非读方法不解析 body。
+ * 与 /install、/status 非读方法不解析 body。
  */
 
 const EXTERNAL_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
@@ -145,7 +146,7 @@ async function handleInstallLink(request, reply, b4, context) {
   } catch {
     pathname = String(request.raw.url || '/').split('?')[0];
   }
-  const id = installLinkIdFromPath(stripDeckPrefix(pathname));
+  const id = installLinkIdFromPath(pathname);
   if (!id) {
     sendTextExternal(request, raw, 404, 'Not Found');
     return;
@@ -189,60 +190,47 @@ export async function handleStatusPage(request, reply, b4) {
     sendStatusPageNotFound(rawRequest, response);
     return;
   }
-  await b4.statusPageRenderer(
-    rawRequest,
-    response,
-    stripDeckPrefix(url.pathname),
-    url.searchParams,
-  );
+  await b4.statusPageRenderer(rawRequest, response, url.pathname, url.searchParams);
 }
 
 export function registerB4ExternalRoutes(app, context) {
   const b4 = context.b4;
-  for (const base of ['/api/host/report', '/api/v1/host/report']) {
-    for (const method of EXTERNAL_METHODS) {
-      registerRawRoute(app, method, base, (request, reply) => handleReport(request, reply, b4));
-    }
-    registerRawRoute(app, EXTERNAL_METHODS, `${base}/*`, handleReportNotFound);
+  for (const method of EXTERNAL_METHODS) {
+    registerRawRoute(app, method, '/api/v1/host/report', (request, reply) =>
+      handleReport(request, reply, b4),
+    );
   }
-
-  for (const base of ['/api/host/agent', '/api/v1/host/agent']) {
-    for (const method of EXTERNAL_METHODS) {
-      registerRawRoute(app, method, `${base}/:version/:file`, (request, reply) =>
-        handleAgentAsset(request, reply, b4),
-      );
-    }
-    registerRawRoute(app, EXTERNAL_METHODS, base, handleAgentNotFound);
-    registerRawRoute(app, EXTERNAL_METHODS, `${base}/*`, handleAgentNotFound);
-  }
+  registerRawRoute(app, EXTERNAL_METHODS, '/api/v1/host/report/*', handleReportNotFound);
 
   for (const method of EXTERNAL_METHODS) {
-    for (const base of ['/i', '/install']) {
-      registerRawRoute(app, method, base, (request, reply) =>
-        handleInstallLink(request, reply, b4, context),
-      );
-      registerRawRoute(app, method, `${base}/:id`, (request, reply) =>
-        handleInstallLink(request, reply, b4, context),
-      );
-    }
+    registerRawRoute(app, method, '/api/v1/host/agent/:version/:file', (request, reply) =>
+      handleAgentAsset(request, reply, b4),
+    );
   }
-  for (const base of ['/i', '/install']) {
-    registerRawRoute(app, EXTERNAL_METHODS, `${base}/*`, (request, reply) =>
+  registerRawRoute(app, EXTERNAL_METHODS, '/api/v1/host/agent', handleAgentNotFound);
+  registerRawRoute(app, EXTERNAL_METHODS, '/api/v1/host/agent/*', handleAgentNotFound);
+
+  for (const method of EXTERNAL_METHODS) {
+    registerRawRoute(app, method, '/install', (request, reply) =>
+      handleInstallLink(request, reply, b4, context),
+    );
+    registerRawRoute(app, method, '/install/:id', (request, reply) =>
       handleInstallLink(request, reply, b4, context),
     );
   }
+  registerRawRoute(app, EXTERNAL_METHODS, '/install/*', (request, reply) =>
+    handleInstallLink(request, reply, b4, context),
+  );
 
   for (const method of EXTERNAL_METHODS) {
-    for (const base of ['/status-page', '/status']) {
-      registerRawRoute(app, method, base, (request, reply) => handleStatusPage(request, reply, b4));
-      registerRawRoute(app, method, `${base}/:slug`, (request, reply) =>
-        handleStatusPage(request, reply, b4),
-      );
-    }
-  }
-  for (const base of ['/status-page', '/status']) {
-    registerRawRoute(app, EXTERNAL_METHODS, `${base}/*`, (request, reply) =>
+    registerRawRoute(app, method, '/status', (request, reply) =>
+      handleStatusPage(request, reply, b4),
+    );
+    registerRawRoute(app, method, '/status/:slug', (request, reply) =>
       handleStatusPage(request, reply, b4),
     );
   }
+  registerRawRoute(app, EXTERNAL_METHODS, '/status/*', (request, reply) =>
+    handleStatusPage(request, reply, b4),
+  );
 }

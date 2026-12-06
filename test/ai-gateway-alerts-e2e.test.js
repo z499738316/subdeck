@@ -116,7 +116,7 @@ function resetKeyCooldown() {
 
 async function postMessages(body) {
   resetKeyCooldown();
-  const response = await fetch(`${base}/cc/e2e-ai-alerts/v1/messages`, {
+  const response = await fetch(`${base}/ai/e2e-ai-alerts/v1/messages`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': TOKEN },
     body: JSON.stringify(body),
@@ -427,7 +427,7 @@ test('流式中途 error（HTTP 200 后 error 帧）计入失败', async () => {
 test('count_tokens 回退本地估算不计入', async () => {
   upstreamMode = 'count-invalid';
   for (let index = 0; index < 5; index += 1) {
-    const response = await fetch(`${base}/cc/e2e-ai-alerts/v1/messages/count_tokens`, {
+    const response = await fetch(`${base}/ai/e2e-ai-alerts/v1/messages/count_tokens`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': TOKEN },
       body: JSON.stringify({

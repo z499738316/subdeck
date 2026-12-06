@@ -1,6 +1,7 @@
-// B7-L3：/health 与 /deck/health 的非 GET/HEAD 必须在 query/body 预检之前返回
+// B7-L3：/health 的非 GET/HEAD 必须在 query/body 预检之前返回
 // 405 + Allow + no-store + text/plain；即使带非法 query、text/plain body、畸形 JSON、
 // 超大 Content-Length（只发头）也不得先 400/413/415。GET/HEAD 语义不变。
+// 4.1 起只有根路径 /health；旧 /deck/health 一律 404（没有 405/200）。
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildApp } from '../src/composition/fastify-app.js';
@@ -24,7 +25,7 @@ test.after(async () => {
   fixture.cleanup();
 });
 
-const PATHS = ['/health', '/deck/health'];
+const HEALTH_PATH = '/health';
 
 function assert405(response, label) {
   assert.equal(response.status, 405, label);
@@ -32,6 +33,19 @@ function assert405(response, label) {
   assert.equal(response.headers['content-type'], 'text/plain; charset=utf-8', label);
   assert.equal(response.headers['cache-control'], 'no-store', label);
   assert.equal(response.text, 'Method Not Allowed', label);
+}
+
+function assertLegacy404(response, label) {
+  assert.equal(response.status, 404, label);
+  assert.equal(response.headers['content-type'], 'text/plain; charset=utf-8', label);
+  assert.equal(response.headers['cache-control'], 'no-store', label);
+  assert.equal(response.headers.allow, undefined, label);
+  assert.equal(response.headers.location, undefined, label);
+  if (String(label).toUpperCase() !== 'HEAD') {
+    assert.equal(response.text, 'Not Found', label);
+  } else {
+    assert.equal(response.text, '', label);
+  }
 }
 
 test('方法 × body/query 矩阵：非 GET/HEAD 一律 405，不被 400/413/415 抢先', async () => {
@@ -52,52 +66,57 @@ test('方法 × body/query 矩阵：非 GET/HEAD 一律 405，不被 400/413/415
     },
   ];
   const queries = ['', '?x=%zz', '?__proto__=x&x=1'];
-  for (const pathname of PATHS) {
-    for (const method of methods) {
-      for (const body of bodies) {
-        for (const query of queries) {
-          const label = `${method} ${pathname}${query} ${body.label}`;
-          const response = await rawRequest(port, {
-            method,
-            path: `${pathname}${query}`,
-            ...body.options,
-          });
-          assert405(response, label);
-        }
+  for (const method of methods) {
+    for (const body of bodies) {
+      for (const query of queries) {
+        const label = `${method} ${HEALTH_PATH}${query} ${body.label}`;
+        const response = await rawRequest(port, {
+          method,
+          path: `${HEALTH_PATH}${query}`,
+          ...body.options,
+        });
+        assert405(response, label);
       }
-      // 超大 Content-Length 但只发头：必须在读取 body 前 405。
-      const huge = await headersOnlyRequest(port, {
-        method,
-        path: `${pathname}?x=%zz`,
-        headers: { 'content-type': 'application/json' },
-        declaredLength: 8 * 1024 * 1024,
-      });
-      assert405(huge, `${method} ${pathname} 超大 Content-Length`);
     }
+    // 超大 Content-Length 但只发头：必须在读取 body 前 405。
+    const huge = await headersOnlyRequest(port, {
+      method,
+      path: `${HEALTH_PATH}?x=%zz`,
+      headers: { 'content-type': 'application/json' },
+      declaredLength: 8 * 1024 * 1024,
+    });
+    assert405(huge, `${method} ${HEALTH_PATH} 超大 Content-Length`);
   }
 });
 
 test('TRACE/PROPFIND：未注册方法同样 405 + Allow', async () => {
-  for (const pathname of PATHS) {
-    for (const method of ['TRACE', 'PROPFIND']) {
-      const response = await rawRequest(port, { method, path: pathname });
-      assert405(response, `${method} ${pathname}`);
-    }
+  for (const method of ['TRACE', 'PROPFIND']) {
+    const response = await rawRequest(port, { method, path: HEALTH_PATH });
+    assert405(response, `${method} ${HEALTH_PATH}`);
   }
 });
 
 test('GET/HEAD 对照：200 JSON、no-store、无 Allow；HEAD body 为空', async () => {
-  for (const pathname of PATHS) {
-    const get = await rawRequest(port, { method: 'GET', path: pathname });
-    assert.equal(get.status, 200, pathname);
-    assert.equal(get.headers['cache-control'], 'no-store', pathname);
-    assert.equal(get.headers.allow, undefined, pathname);
-    assert.equal(get.headers['content-type'], 'application/json; charset=utf-8', pathname);
-    assert.deepEqual(JSON.parse(get.text), { status: 'ok', version: VERSION });
-    const head = await rawRequest(port, { method: 'HEAD', path: pathname });
-    assert.equal(head.status, 200, pathname);
-    assert.equal(head.text, '', pathname);
-    assert.equal(head.headers['cache-control'], 'no-store', pathname);
-    assert.equal(head.headers.allow, undefined, pathname);
+  const get = await rawRequest(port, { method: 'GET', path: HEALTH_PATH });
+  assert.equal(get.status, 200);
+  assert.equal(get.headers['cache-control'], 'no-store');
+  assert.equal(get.headers.allow, undefined);
+  assert.equal(get.headers['content-type'], 'application/json; charset=utf-8');
+  assert.deepEqual(JSON.parse(get.text), { status: 'ok', version: VERSION });
+  const head = await rawRequest(port, { method: 'HEAD', path: HEALTH_PATH });
+  assert.equal(head.status, 200);
+  assert.equal(head.text, '');
+  assert.equal(head.headers['cache-control'], 'no-store');
+  assert.equal(head.headers.allow, undefined);
+});
+
+test('旧 /deck/health 一律 404：不返回 200/405、无 Allow', async () => {
+  for (const method of ['GET', 'HEAD', 'POST', 'OPTIONS']) {
+    const response = await rawRequest(port, {
+      method,
+      path: '/deck/health',
+      body: method === 'GET' || method === 'HEAD' ? undefined : 'ignored',
+    });
+    assertLegacy404(response, method);
   }
 });

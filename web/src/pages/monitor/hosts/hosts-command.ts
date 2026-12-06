@@ -56,7 +56,7 @@ export function hostCommandPreview(tokenHint: string): MaskedHostCommands {
   const header = [
     '# 点击「复制」获取完整安装命令',
     `# 基地址 ${base}`,
-    '# 版本化安装脚本路径 /api/host/agent/<version>/install.sh',
+    '# 版本化安装脚本路径 /api/v1/host/agent/<version>/install.sh',
     `# 命令包含主机 token ${masked}`,
   ].join('\n');
   return {

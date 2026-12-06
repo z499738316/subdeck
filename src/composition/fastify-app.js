@@ -5,7 +5,7 @@
  *
  * 装配顺序（语义冻结）：cookie → requestId → security → access-log 上下文
  * → csrf → auth guard → body/query 准入 → rate limit → 错误处理器/404/405
- * → JSON parser → query 语义(preValidation) → 根与 /deck surface。
+ * → JSON parser → query 语义(preValidation) → 根 surface。
  * 默认不产生 DB/文件副作用：auth 服务由 3.0 组合根（db 注入）构造。
  * 领域服务构建在 runtime-services.js，B5b runtime 由 b5b-services.js 组装。
  */
@@ -13,11 +13,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
-import compress from '@fastify/compress';
 import env from '@fastify/env';
 import multipart from '@fastify/multipart';
-import sensible from '@fastify/sensible';
-import underPressure from '@fastify/under-pressure';
 import { BODY_LIMIT } from '../infra/config.js';
 import { registerRequestId, genReqId } from '../http/fastify/request-id.js';
 import { registerSecurityHeaders } from '../http/fastify/security.js';
@@ -37,7 +34,7 @@ import { registerQuerySemantics } from '../http/fastify/query-semantics.js';
 import { registerSurface } from '../http/fastify/surface.js';
 import { registerPublicSubscriptions } from '../modules/b6a/public/plugin.js';
 import { createRuntimeServices, splitAppOptions } from './runtime-services.js';
-import { registerB5aCcRoutes } from '../modules/b5a/gateway/plugin.js';
+import { registerB5aAiRoutes } from '../modules/b5a/gateway/plugin.js';
 import {
   registerB5bMcpGateway,
   createMcpProtocolHandler,
@@ -57,7 +54,9 @@ const AJV_CUSTOM_OPTIONS = {
   allErrors: true,
 };
 
-// 启动期环境变量校验：类型/默认值/范围；未列出的变量保持透传。
+// 启动期环境变量校验：类型/默认值/范围；只校验、不消费（运行时仍直接读 process.env）。
+// 未列出的变量（HOST_AGENT_ASSET_DIR、PROXY_SECRET、VM_LATENCY_OFFSET、SUB_DECK_* 等）
+// 保持透传，由运行时/启动早期各自处理。
 const ENV_SCHEMA = {
   type: 'object',
   properties: {
@@ -177,13 +176,8 @@ async function registerCrossCutting(app, options) {
   registerQuerySemantics(app);
 }
 
-async function registerMountedSurfaces(app, surfaceOptions) {
-  await app.register(registerSurface, { ...surfaceOptions, mountPath: '/' });
-  await app.register(registerSurface, {
-    ...surfaceOptions,
-    mountPath: '/deck',
-    prefix: '/deck',
-  });
+async function registerRootSurface(app, surfaceOptions) {
+  await app.register(registerSurface, surfaceOptions);
 }
 
 function registerServiceLifecycle(app, services) {
@@ -210,7 +204,7 @@ function prepareServiceOptions(transportOptions, { authService, staticRoot }) {
 
 function registerApiGateways(app, services, mcpProtocolHandler) {
   if (services?.b5a) {
-    registerB5aCcRoutes(app, { dispatcher: services.b5a.dispatcher });
+    registerB5aAiRoutes(app, { dispatcher: services.b5a.dispatcher });
   }
   if (services?.b5b) {
     registerB5bMcpGateway(app, {
@@ -222,12 +216,12 @@ function registerApiGateways(app, services, mcpProtocolHandler) {
 
 async function registerPublicAndSurfaces(app, context) {
   const { services, authService, options } = context;
-  // 公开订阅只在根路径注册，先于静态 wildcard；不进入 surface（不产生 /deck/sub/*）。
+  // 公开订阅只在根路径注册，先于静态 wildcard；不进入 surface。
   await registerPublicSubscriptions(app, {
     services,
     publicBase: (raw) => services?.settingsService?.publicBase?.(raw)?.baseUrl || '',
   });
-  await registerMountedSurfaces(app, {
+  await registerRootSurface(app, {
     staticRoot: options.staticRoot,
     getAuthService: createAuthServiceProvider(authService),
     auditSink: createAuditSink(options.auditSink, services),
@@ -266,9 +260,6 @@ export async function buildApp(options = {}) {
     attachFieldsToBody: false,
     limits: { fileSize: 32 * 1024 * 1024, files: 1, fields: 50 },
   });
-  await app.register(sensible);
-  await app.register(underPressure, { healthCheck: false });
-  await app.register(compress, { global: false, threshold: 1024, encodings: ['gzip', 'br'] });
   registerRouteManifest(app);
   const services = createRuntimeServices(serviceOptions);
   // 测试/排障注入点：显式读取每实例服务（冷却/ASR/日志等），不改变响应契约。

@@ -1,7 +1,7 @@
 /*
  * B5b-AC-06/09：MCP 管理面契约（24 路径/37 操作）与外部面隔离。
- * OpenAPI 两次生成逐字节一致；/mcp 不进入契约/前端类型/manifest 的 /deck；
- * 内部 /api/v1/mcp 的非法路径仍走 3.0 错误体。
+ * OpenAPI 两次生成逐字节一致；/mcp 不进入契约/前端类型/manifest；
+ * 4.1 起管理面只注册 /api/v1 根路径（无 /deck 副本）；内部 /api/v1/mcp 的非法路径仍走 3.0 错误体。
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -137,6 +137,8 @@ test('B5b-AC-09：OpenAPI 120 路径/157 操作，MCP 24/37，无外部/旧路�
   const paths = Object.keys(doc.paths);
   assert.equal(paths.length, 120);
   assert.equal(countOperations(doc.paths), 157);
+  const pkg = JSON.parse(repoFile('package.json'));
+  assert.equal(doc.info.version, pkg.version);
   const mcpPaths = paths.filter((item) => item.startsWith(MCP_PREFIX));
   assert.equal(mcpPaths.length, 24);
   assert.equal(
@@ -156,6 +158,7 @@ test('B5b-AC-09：OpenAPI 120 路径/157 操作，MCP 24/37，无外部/旧路�
   const details = doc.components.schemas.ApiError.properties.error.properties.details;
   assert.ok(details.properties.tool);
   const types = repoFile('web/src/lib/contracts/generated.ts');
+  assert.equal(types.includes('/deck'), false, 'generated.ts 不得含 /deck');
   for (const literal of ['"/mcp"', '/mcp/s/', '/mcp/g/']) {
     assert.equal(types.includes(literal), false, `generated.ts 不得含 ${literal}`);
   }
@@ -202,28 +205,28 @@ test('B5b-AC-09：契约生成两次逐字节一致且与 committed 一致', () 
   }
 });
 
-test('B5b-AC-09：路由 manifest 管理面 157×2，MCP 37 路由/24 路径全受保护', async (t) => {
+test('B5b-AC-09：路由 manifest 管理面根 159（157 操作 + 2 HEAD 别名），MCP 37 路由/24 路径全受保护', async (t) => {
   const ctx = await createB5bApp();
   t.after(() => closeB5b(ctx));
   const manifest = ctx.app.routeManifest;
   const root = manifest.filter(
     (route) => route.url.startsWith('/api/v1/') && route.config?.external !== true,
   );
-  const deck = manifest.filter(
-    (route) => route.url.startsWith('/deck/api/v1/') && route.config?.external !== true,
-  );
   assert.equal(root.length, 157);
-  assert.equal(deck.length, 157);
-  const mcpRoot = root.filter((route) => stripConstraint(route.url).startsWith(MCP_PREFIX));
-  const mcpDeck = deck.filter((route) =>
-    stripConstraint(route.url).startsWith(`/deck${MCP_PREFIX}`),
+  assert.equal(
+    root.flatMap((route) => route.methods.map((method) => String(method).toUpperCase())).length,
+    159,
   );
+  assert.equal(
+    manifest.some((route) => route.url.startsWith('/deck')),
+    false,
+    '4.1 起不得注册 /deck 副本',
+  );
+  const mcpRoot = root.filter((route) => stripConstraint(route.url).startsWith(MCP_PREFIX));
   assert.equal(mcpRoot.length, 37);
-  assert.equal(mcpDeck.length, 37);
   assert.equal(new Set(mcpRoot.map((route) => stripConstraint(route.url))).size, 24);
   assert.deepEqual(operationSet(mcpRoot), operationSet(mcpRoutes()));
-  assert.deepEqual(operationSet(mcpDeck, '/deck'), operationSet(mcpRoutes()));
-  for (const route of [...mcpRoot, ...mcpDeck]) {
+  for (const route of mcpRoot) {
     assert.notEqual(route.config?.auth, false, route.url);
     assert.notEqual(route.config?.csrf, false, route.url);
     assert.notEqual(route.config?.accessLog, true, route.url);
@@ -273,14 +276,12 @@ test('B5b-AC-06：/mcp 根注册 7 方法×2 条 url，/deck 下 0 条，外部 
 test('B5b-AC-06：内部 /api/v1/mcp 非法百分号仍是 3.0 400 invalid_query', async (t) => {
   const ctx = await createB5bApp();
   t.after(() => closeB5b(ctx));
-  for (const url of ['/api/v1/mcp/servers/%zz', '/deck/api/v1/mcp/servers/%zz']) {
-    const response = await ctx.app.inject({ method: 'GET', url });
-    assert.equal(response.statusCode, 400, url);
-    assert.equal(response.headers['content-type'], 'application/json; charset=utf-8');
-    assert.equal(response.headers['cache-control'], 'no-store');
-    const body = JSON.parse(response.payload);
-    assert.equal(body.error.code, 'invalid_query', url);
-    assert.equal(body.error.data, undefined, url);
-    assert.ok(body.error.requestId, url);
-  }
+  const response = await ctx.app.inject({ method: 'GET', url: '/api/v1/mcp/servers/%zz' });
+  assert.equal(response.statusCode, 400);
+  assert.equal(response.headers['content-type'], 'application/json; charset=utf-8');
+  assert.equal(response.headers['cache-control'], 'no-store');
+  const body = JSON.parse(response.payload);
+  assert.equal(body.error.code, 'invalid_query');
+  assert.equal(body.error.data, undefined);
+  assert.ok(body.error.requestId);
 });

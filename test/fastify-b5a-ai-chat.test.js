@@ -103,12 +103,13 @@ test('B5a-AC-08：鉴权/CSRF/限流/旧路径 404', async (t) => {
   assert.match(String(limited.headers['retry-after']), /^[0-9]+$/);
   assert.equal(calls, 10, '被限流不得触达上游');
 
+  // 4.1 起 /deck 副本不再注册：旧双重挂载路径直接 404，不再与根共享限流桶。
   const deck = await chatRequest(
     env.context,
     { messages: [{ role: 'user', content: 'hi' }] },
     { url: '/deck/api/v1/ai/chat' },
   );
-  assert.equal(deck.statusCode, 429, '根与 /deck 共享限流桶');
+  assert.equal(deck.statusCode, 404, '/deck 副本不得注册');
 
   const oldPath = await env.context.app.inject({
     method: 'POST',

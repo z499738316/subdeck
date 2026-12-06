@@ -41,12 +41,25 @@ const EXTERNAL_URLS = [
   '/api/v1/host/agent/:version/:file',
   '/api/v1/host/agent',
   '/api/v1/host/agent/*',
+  '/install',
+  '/install/:id',
+  '/install/*',
+  '/status',
+  '/status/:slug',
+  '/status/*',
+];
+// 4.1 起旧外部前缀不再注册（无别名、无重定向）。
+const LEGACY_EXTERNAL_URLS = [
   '/i',
   '/i/:id',
   '/i/*',
   '/status-page',
-  '/status/:slug',
-  '/status/*',
+  '/status-page/*',
+  '/api/host/report',
+  '/api/host/report/*',
+  '/api/host/agent/:version/:file',
+  '/api/host/agent',
+  '/api/host/agent/*',
 ];
 
 function b4Routes() {
@@ -77,6 +90,11 @@ test('registry：157 操作/120 路径，B4 恰 25 操作/18 路径，全部受�
       route.url.startsWith('/api/v1/'),
   );
   assert.equal(management.length, 25);
+  assert.equal(
+    context.app.routeManifest.some((route) => route.url.startsWith('/deck')),
+    false,
+    '4.1 起不得注册 /deck 副本',
+  );
   for (const route of management) {
     assert.notEqual(route.config?.auth, false, `${route.url} 不得公开`);
     assert.notEqual(route.config?.csrf, false, `${route.url} 不得免 CSRF`);
@@ -111,8 +129,11 @@ test('OpenAPI 3.1 只含管理面：120 路径/157 操作，无 /deck、外部�
     '/api/v1/host/report',
     '/api/v1/host/agent/3.0.0/install.sh',
     '/api/v1/host/agent/{version}/{file}',
-    '/i/{id}',
+    '/install/{id}',
+    '/ai/{slug}',
     '/status/{slug}',
+    '/i/{id}',
+    '/status-page/{slug}',
     // B5b MCP 外部面（协议入口，不进 OpenAPI）
     '/mcp',
     '/mcp/s/{slug}',
@@ -160,15 +181,30 @@ test('外部路由逐方法显式注册：auth:false + config.external:true，�
   t.after(() => closeB4(context));
   const manifest = context.app.routeManifest;
   for (const url of EXTERNAL_URLS) {
-    for (const prefix of ['', '/deck']) {
-      const routes = manifest.filter((route) => route.url === `${prefix}${url}`);
-      assert.ok(routes.length > 0, `${prefix}${url} 未显式注册`);
-      for (const route of routes) {
-        assert.equal(route.config?.auth, false, `${route.url} 必须 auth:false`);
-        assert.equal(route.config?.external, true, `${route.url} 必须 config.external:true`);
-        assert.notEqual(route.config?.csrf, false, `${route.url} 不得需要 csrf:false`);
-      }
+    const routes = manifest.filter((route) => route.url === url);
+    assert.ok(routes.length > 0, `${url} 未显式注册`);
+    for (const route of routes) {
+      assert.equal(route.config?.auth, false, `${route.url} 必须 auth:false`);
+      assert.equal(route.config?.external, true, `${route.url} 必须 config.external:true`);
+      assert.notEqual(route.config?.csrf, false, `${route.url} 不得需要 csrf:false`);
     }
+    assert.equal(
+      manifest.some((route) => route.url === `/deck${url}`),
+      false,
+      `${url} 不得再有 /deck 副本`,
+    );
+  }
+  for (const url of LEGACY_EXTERNAL_URLS) {
+    assert.equal(
+      manifest.some((route) => route.url === url),
+      false,
+      `旧外部路径不得注册：${url}`,
+    );
+    assert.equal(
+      manifest.some((route) => route.url === `/deck${url}`),
+      false,
+      `旧外部路径不得注册：/deck${url}`,
+    );
   }
   const reportRoot = manifest.filter((route) => route.url === '/api/v1/host/report');
   assert.deepEqual(
@@ -220,7 +256,7 @@ test('管理面未知 query/body 422、分页边界、空集合 totalPages=1、�
   assert.equal(json(unknownBody).error.code, 'validation_failed');
 });
 
-test('创建 201 + Location 与请求同前缀（根与 /deck）', async (t) => {
+test('创建 201 + Location 指向 /api/v1', async (t) => {
   const context = await createB4App();
   t.after(() => closeB4(context));
   const { cookie } = context;
@@ -234,12 +270,9 @@ test('创建 201 + Location 与请求同前缀（根与 /deck）', async (t) => 
   const root = await create('/api/v1/hosts', 'location-root');
   assert.equal(root.statusCode, 201, root.payload);
   assert.equal(root.headers.location, `/api/v1/hosts/${json(root).data.id}`);
-  const deck = await create('/deck/api/v1/hosts', 'location-deck');
-  assert.equal(deck.statusCode, 201, deck.payload);
-  assert.equal(deck.headers.location, `/deck/api/v1/hosts/${json(deck).data.id}`);
 });
 
-test('外部面不被 B1 横切改写：错误 token + 非 JSON 仍 401、限流 429 优先、/i 405 文本、状态页坏 query 404 HTML', async (t) => {
+test('外部面不被 B1 横切改写：错误 token + 非 JSON 仍 401、限流 429 优先、/install 405 文本、状态页坏 query 404 HTML', async (t) => {
   const context = await createB4App();
   t.after(() => closeB4(context));
   const { app } = context;
@@ -265,7 +298,7 @@ test('外部面不被 B1 横切改写：错误 token + 非 JSON 仍 401、限流
 
   const installLink405 = await app.inject({
     method: 'POST',
-    url: '/i/aaaaaaaaaaaaaaaa',
+    url: '/install/aaaaaaaaaaaaaaaa',
     headers: { 'content-type': 'application/json' },
     payload: '{"x":1}',
   });
@@ -273,6 +306,20 @@ test('外部面不被 B1 横切改写：错误 token + 非 JSON 仍 401、限流
   assert.equal(installLink405.headers.allow, 'GET');
   assert.equal(installLink405.headers['content-type'], 'text/plain; charset=utf-8');
   assert.equal(installLink405.payload, 'Method Not Allowed');
+});
+
+test('旧外部前缀回落纯文本 404；状态页/采集器坏 query 与未知子路径保持协议原生错误', async (t) => {
+  const context = await createB4App();
+  t.after(() => closeB4(context));
+  const { app } = context;
+
+  // 旧 /i 与 /status-page 前缀不再识别为外部面，回落纯文本 404。
+  for (const legacy of ['/i/aaaaaaaaaaaaaaaa', '/status-page/sp-x']) {
+    const response = await app.inject({ method: 'GET', url: legacy });
+    assert.equal(response.statusCode, 404, legacy);
+    assert.equal(response.headers['content-type'], 'text/plain; charset=utf-8', legacy);
+    assert.equal(response.payload, 'Not Found', legacy);
+  }
 
   const badQuery = await app.inject({ method: 'GET', url: '/status/sp-x?token=%' });
   assert.equal(badQuery.statusCode, 404);

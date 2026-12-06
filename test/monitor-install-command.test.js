@@ -22,6 +22,7 @@ import {
   normalizeInstallBase,
   SHORT_COMPAT_JUDGE,
 } from '../src/modules/monitor-hosts/install-command.js';
+import { normalizeAccessBase } from '../src/modules/monitor-hosts/install-script.js';
 
 const TOKEN = `hk_${'a'.repeat(32)}`;
 
@@ -34,7 +35,7 @@ function assertBadBase(raw) {
 }
 
 test('HTTPS 安装命令：先下载校验后执行、token 只经 stdin、无 curl|sh', () => {
-  const base = 'https://panel.example.com/deck';
+  const base = 'https://panel.example.com';
   const commands = buildInstallCommands({ base, token: TOKEN, version: '9.9.9' });
   assert.equal(commands.version, '9.9.9');
   for (const key of ['root', 'sudo', 'uninstall']) {
@@ -78,7 +79,7 @@ test('HTTPS 安装命令：先下载校验后执行、token 只经 stdin、无 c
 
 test('HTTP base 仍拒绝非 HTTPS 下载；片段通过 sh -n 且执行前失败', () => {
   const commands = buildInstallCommands({
-    base: 'http://192.0.2.1:8080/deck',
+    base: 'http://192.0.2.1:8080',
     token: TOKEN,
     version: '9.9.9',
   });
@@ -163,9 +164,9 @@ test('采集器版本格式统一为严格 x.y.z（构建/路由/安装命令同
 
 test('normalizeInstallBase 白名单与规范化', () => {
   assert.equal(normalizeInstallBase('https://example.com'), 'https://example.com');
-  assert.equal(normalizeInstallBase('https://example.com/deck/'), 'https://example.com/deck');
-  assert.equal(normalizeInstallBase('http://192.0.2.1:8080/deck'), 'http://192.0.2.1:8080/deck');
-  assert.equal(normalizeInstallBase('https://[2001:db8::1]/deck'), 'https://[2001:db8::1]/deck');
+  assert.equal(normalizeInstallBase('https://example.com/'), 'https://example.com');
+  assert.equal(normalizeInstallBase('http://192.0.2.1:8080'), 'http://192.0.2.1:8080');
+  assert.equal(normalizeInstallBase('https://[2001:db8::1]'), 'https://[2001:db8::1]');
 
   const invalid = [
     '',
@@ -189,9 +190,33 @@ test('normalizeInstallBase 白名单与规范化', () => {
   assertBadBase(null);
 });
 
+test('normalizeAccessBase 只接受站点根：/deck 等路径前缀一律 400', () => {
+  assert.equal(normalizeAccessBase('https://example.com'), 'https://example.com');
+  assert.equal(normalizeAccessBase('https://example.com/'), 'https://example.com');
+  assert.equal(normalizeAccessBase('https://example.com:8443'), 'https://example.com:8443');
+  for (const raw of [
+    'https://example.com/deck',
+    'https://example.com/deck/',
+    'https://example.com/deck/install',
+    'https://example.com/subpath',
+  ]) {
+    assert.throws(
+      () => normalizeAccessBase(raw),
+      (error) =>
+        error instanceof HttpError && error.status === 400 && error.message.includes('站点根'),
+      `应拒绝部署前缀：${raw}`,
+    );
+  }
+  // 非 HTTPS 仍先被统一拒绝。
+  assert.throws(
+    () => normalizeAccessBase('http://example.com'),
+    (error) => error instanceof HttpError && error.status === 400,
+  );
+});
+
 /* ---------- 一次性短命令：三种 POSIX sh 形态与 root/sudo 语义 ---------- */
 
-const SHORT_URL_SAMPLE = `https://panel.example.com/deck/i/${'a'.repeat(32)}`;
+const SHORT_URL_SAMPLE = `https://panel.example.com/install/${'a'.repeat(32)}`;
 
 function shortBin(dir, { sudo }) {
   fs.mkdirSync(dir, { mode: 0o755 });
@@ -241,7 +266,7 @@ test('短命令三形态：POSIX sh 语法、root/sudo 语义与无 sudo 明确�
     assert.equal(text.includes('bash'), false);
     assert.equal(text.includes('hk_'), false);
   }
-  assert.throws(() => buildShortInstallCommands('http://panel.example.com/i/x'));
+  assert.throws(() => buildShortInstallCommands('http://panel.example.com/install/x'));
   assert.throws(() => buildShortInstallCommands("https://a.example/' ; id"));
 
   if (typeof process.getuid !== 'function' || process.getuid() !== 0) {

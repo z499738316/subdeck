@@ -11,7 +11,7 @@ import { createStubAuthService } from './helpers/fastify-test-app.js';
  * - 未登录大 body → 401（非 413），内容类型解析器调用计数 0；
  * - 有效测试会话 → 200 且 body 正常解析；
  * - 公开路由显式 auth:false；其余默认受保护；
- * - /deck 与根路径同一时机；401 不带 Cookie/会话信息；
+ * - 旧 /deck 前缀一律 404（不进入鉴权）；401 不带 Cookie/会话信息；
  * - 真实回环端口证明流未被消费（inject 已缓冲 payload 不能单独作为证据）。
  */
 const fixture = createStaticFixture('subdeck-b1-auth-');
@@ -53,12 +53,6 @@ const secureHandler = async (request) => ({
   echo: request.body.message,
 });
 app.post('/api/v1/secure/:id', SECURE_OPTIONS, secureHandler);
-await app.register(
-  async (instance) => {
-    instance.post('/api/v1/secure/:id', SECURE_OPTIONS, secureHandler);
-  },
-  { prefix: '/deck' },
-);
 
 test.after(async () => {
   await app.close();
@@ -108,16 +102,15 @@ test('公开 auth 路由无会话可访问，受保护路由默认受保护', as
   assert.equal(secure.statusCode, 401);
 });
 
-test('/deck 同一路径的 401 时机与根路径一致', async () => {
-  const before = parseCount;
+test('旧 /deck 前缀 404：不进入鉴权，也不带 Cookie', async () => {
   const res = await app.inject({
     method: 'POST',
     url: '/deck/api/v1/secure/x',
     headers: { 'content-type': PROBE_TYPE },
-    payload: Buffer.alloc(9 * 1024 * 1024, 0x61),
+    payload: Buffer.alloc(1024, 0x61),
   });
-  assert.equal(res.statusCode, 401);
-  assert.equal(parseCount, before);
+  assert.equal(res.statusCode, 404);
+  assert.equal(res.payload, 'Not Found');
   assert.equal(res.headers['set-cookie'], undefined);
 });
 
@@ -128,21 +121,24 @@ test('路由配置：公开集合恰为 /health + auth 路由，其余默认受�
   const apiEntries = entries.filter((entry) => entry.url.includes('/api/v1/'));
   const publicEntries = apiEntries.filter((entry) => entry.auth === false);
   const protectedEntries = apiEntries.filter((entry) => entry.auth !== false);
-  const expectedPublic = [];
-  for (const prefix of ['', '/deck']) {
-    for (const action of ['setup', 'login', 'logout']) {
-      expectedPublic.push(`POST ${prefix}/api/v1/auth/${action}`);
-    }
-    expectedPublic.push(`GET ${prefix}/api/v1/auth/me`);
-  }
+  const expectedPublic = [
+    'POST /api/v1/auth/setup',
+    'POST /api/v1/auth/login',
+    'POST /api/v1/auth/logout',
+    'GET /api/v1/auth/me',
+  ];
   assert.deepEqual(
     publicEntries.map((entry) => `${entry.method} ${entry.url}`).sort(),
     expectedPublic.sort(),
   );
   assert.deepEqual(protectedEntries.map((entry) => `${entry.method} ${entry.url}`).sort(), [
     'POST /api/v1/secure/:id',
-    'POST /deck/api/v1/secure/:id',
   ]);
+  assert.equal(
+    entries.some((entry) => entry.url.startsWith('/deck')),
+    false,
+    '旧 /deck 不得注册',
+  );
   assert.equal(isPublicRouteConfig({ auth: false }), true);
   for (const auth of ['false', 0, null, undefined, true]) {
     assert.equal(isPublicRouteConfig({ auth }), false, `auth=${String(auth)} 不得视为公开`);

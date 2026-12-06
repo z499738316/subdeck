@@ -1,0 +1,103 @@
+/*
+ * AC-04 空转插件移除后的响应行为守卫：
+ * - 带 Accept-Encoding: gzip, br 时服务端不得产生 content-encoding / vary: accept-encoding；
+ * - /health 体仍恰为 {status, version}，无压力字段；
+ * - 统一错误体/404/405 形状不变；
+ * - 运行时源码不得 import/register 已移除的三个插件。
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { closeB4, createB4App } from './helpers/b4-app.js';
+import { createStaticFixture } from './helpers/static-fixture.js';
+import { VERSION } from '../src/infra/config.js';
+
+const REMOVED_PLUGINS = ['@fastify/compress', '@fastify/sensible', '@fastify/under-pressure'];
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function runtimeSources() {
+  const files = [path.join(root, 'server.js')];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && entry.name.endsWith('.js')) files.push(full);
+    }
+  };
+  walk(path.join(root, 'src'));
+  return files;
+}
+
+test('运行时源码不再 import/register compress/sensible/under-pressure', () => {
+  for (const file of runtimeSources()) {
+    const source = fs.readFileSync(file, 'utf8');
+    for (const name of REMOVED_PLUGINS) {
+      assert.equal(source.includes(name), false, `${path.relative(root, file)} 仍引用 ${name}`);
+    }
+  }
+});
+
+test('Accept-Encoding: gzip, br 不产生 content-encoding / vary: accept-encoding', async (t) => {
+  const fixture = createStaticFixture('subdeck-no-plugin-');
+  fs.writeFileSync(path.join(fixture.root, 'big.txt'), 'x'.repeat(4096));
+  const ctx = await createB4App({ staticRoot: fixture.root });
+  t.after(async () => {
+    await closeB4(ctx);
+    fixture.cleanup();
+  });
+  const headers = { 'accept-encoding': 'gzip, br' };
+  const cases = [
+    ['GET', '/health', undefined, 200],
+    ['GET', '/api/v1/auth/me', undefined, 200],
+    ['POST', '/api/v1/auth/setup', '{}', 422],
+    ['GET', '/api/v1/unknown', undefined, 404],
+    ['GET', '/sub/unknown', undefined, 404],
+    ['GET', '/sub/unknown.yaml', undefined, 404],
+    ['GET', '/big.txt', undefined, 200],
+    ['GET', '/', undefined, 200],
+  ];
+  for (const [method, url, payload, status] of cases) {
+    const response = await ctx.app.inject({
+      method,
+      url,
+      headers: payload === undefined ? headers : { ...headers, 'content-type': 'application/json' },
+      payload,
+    });
+    assert.equal(response.statusCode, status, `${method} ${url}`);
+    assert.equal(
+      response.headers['content-encoding'],
+      undefined,
+      `${method} ${url} content-encoding`,
+    );
+    assert.equal(
+      /accept-encoding/i.test(String(response.headers.vary || '')),
+      false,
+      `${method} ${url} vary`,
+    );
+  }
+});
+
+test('/health 体恰为 {status, version}，错误体/404/405 形状不变', async (t) => {
+  const fixture = createStaticFixture('subdeck-no-plugin-health-');
+  const ctx = await createB4App({ staticRoot: fixture.root });
+  t.after(async () => {
+    await closeB4(ctx);
+    fixture.cleanup();
+  });
+  const health = await ctx.app.inject({ method: 'GET', url: '/health' });
+  assert.deepEqual(JSON.parse(health.payload), { status: 'ok', version: VERSION });
+  assert.deepEqual(Object.keys(JSON.parse(health.payload)).sort(), ['status', 'version']);
+
+  const notFound = await ctx.app.inject({ method: 'GET', url: '/api/v1/unknown' });
+  assert.equal(notFound.statusCode, 404);
+  const body = JSON.parse(notFound.payload);
+  assert.equal(body.error.code, 'not_found');
+  assert.deepEqual(Object.keys(body.error).sort(), ['code', 'fieldErrors', 'message', 'requestId']);
+
+  const methodNotAllowed = await ctx.app.inject({ method: 'DELETE', url: '/health' });
+  assert.equal(methodNotAllowed.statusCode, 405);
+  assert.equal(methodNotAllowed.headers.allow, 'GET, HEAD');
+  assert.equal(methodNotAllowed.headers['cache-control'], 'no-store');
+});

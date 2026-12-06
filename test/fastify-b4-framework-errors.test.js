@@ -2,8 +2,8 @@
  * B4 安审打回 C1/C3/C6：外部冻结面的框架级错误与兜底出口。
  *
  * - 路由匹配前的非法百分号/超长参数不得被改写成 3.0 JSON；
- *   按严格前缀/逐方法返回旧协议响应（status-page HTML、/i 文本或 405、
- *   report JSON、agent 文本），并带全局安全头。
+ *   按严格前缀/逐方法返回旧协议响应（status HTML、report JSON、agent 文本），
+ *   旧 /i、/status-page、/deck 前缀不再识别，走通用 400/404，并带全局安全头。
  * - 状态页 URL 解析兜底也必须经过同一包装层（CSP/frame/permissions/requestId）。
  * - 外部路由未预期异常保持纯文本 500（不 JSON）。
  */
@@ -42,6 +42,15 @@ function assertOldJson404(response) {
   assertGlobalHeaders(response);
 }
 
+function assertGeneric400(response) {
+  assert.equal(response.status, 400);
+  assert.equal(response.headers['content-type'], 'application/json; charset=utf-8');
+  assert.equal(response.headers['cache-control'], 'no-store');
+  assert.equal(JSON.parse(response.text).error.code, 'invalid_query');
+  assert.equal(response.text.includes('页面不存在'), false);
+  assertGlobalHeaders(response);
+}
+
 function assertHtml404(response, expectedBody) {
   assert.equal(response.status, 404);
   assert.equal(response.headers['content-type'], 'text/html; charset=utf-8');
@@ -66,7 +75,7 @@ async function setup(t, extra = {}) {
   return { context, port };
 }
 
-test('非法百分号：status-page 404 HTML、/i 404/405 文本、report 404 JSON、agent 文本', async (t) => {
+test('非法百分号：status 404 HTML、旧 /i 与 /deck 走通用 400、report 404 JSON、agent 文本', async (t) => {
   const { port } = await setup(t);
   const baseline = await rawRequest(port, { path: `/status/${FIXTURE_SLUG}-unknown` });
   assertHtml404(baseline);
@@ -80,23 +89,24 @@ test('非法百分号：status-page 404 HTML、/i 404/405 文本、report 404 JS
   assert.equal(statusHead.headers['content-security-policy'], CSP);
   assert.equal(statusHead.headers['content-length'], status.headers['content-length']);
   assertGlobalHeaders(statusHead);
-  const deckStatus = await rawRequest(port, { path: '/deck/status/%zz' });
-  assertHtml404(deckStatus, baseline.raw);
 
-  assertPlain404(await rawRequest(port, { path: '/i/%zz' }));
-  const iHead = await rawRequest(port, { method: 'HEAD', path: '/i/%zz' });
-  assert.equal(iHead.status, 405);
-  assert.equal(iHead.headers.allow, 'GET');
+  // 4.1 起旧前缀不再属于外部面：框架级非法 URL 失败走通用 400 JSON。
+  assertGeneric400(await rawRequest(port, { path: '/deck/status/%zz' }));
+  assertGeneric400(await rawRequest(port, { path: '/i/%zz' }));
+  assertGeneric400(await rawRequest(port, { method: 'POST', path: '/deck/i/%zz', body: 'x' }));
+
+  // 合法旧路径：不再有 405/渲染，统一 404 纯文本且不消耗短链。
+  assertPlain404(await rawRequest(port, { path: '/i/unknown' }));
+  const iHead = await rawRequest(port, { method: 'HEAD', path: '/i/unknown' });
+  assert.equal(iHead.status, 404);
   assert.equal(iHead.raw.length, 0);
-  const iPost = await rawRequest(port, { method: 'POST', path: '/i/%zz', body: 'x' });
-  assert.equal(iPost.status, 405);
-  assert.equal(iPost.headers.allow, 'GET');
-  assert.equal(iPost.text, 'Method Not Allowed');
-  assertGlobalHeaders(iPost);
+  const iPost = await rawRequest(port, { method: 'POST', path: '/i/unknown', body: 'x' });
+  assert.equal(iPost.status, 404);
+  assert.equal(iPost.headers.allow, undefined);
 
   assertOldJson404(await rawRequest(port, { method: 'POST', path: '/api/v1/host/report/%zz' }));
   assertOldJson404(await rawRequest(port, { method: 'GET', path: '/api/v1/host/report/%zz' }));
-  assertOldJson404(
+  assertGeneric400(
     await rawRequest(port, { method: 'POST', path: '/deck/api/v1/host/report/%zz' }),
   );
 

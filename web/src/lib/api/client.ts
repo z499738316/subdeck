@@ -38,7 +38,7 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
 }
 
-/** 管理 API 基址：`BASE_URL` 去尾斜杠 + 版本前缀；默认 /deck 前缀下。不嗅探 pathname。 */
+/** 管理 API 基址：`BASE_URL` 去尾斜杠 + 版本前缀（站点根路径）。不嗅探 pathname。 */
 export function apiBase(): string {
   return `${import.meta.env.BASE_URL.replace(/\/+$/, '')}/api/v1`;
 }

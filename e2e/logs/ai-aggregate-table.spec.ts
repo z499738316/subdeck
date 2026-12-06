@@ -25,7 +25,7 @@ import {
  * AI 消耗页「聚合明细」表端到端（AC-01/06/07，06-decision 裁决 1）。
  *
  * 数据走真实网关写路径，不 mock 上游、不直写共享 SQLite：
- * - GET /cc/<slug>/v1/models 由网关本地应答（聚合配置派生，不触上游），
+ * - GET /ai/<slug>/v1/models 由网关本地应答（聚合配置派生，不触上游），
  *   落 kind='ai' 行并带完整 target 三列；
  * - 停用聚合后的请求回 404，行 target_id 空、slug 命中 → 合并进该聚合行
  *   （06-decision 裁决 1 的可观测断言）；
@@ -83,8 +83,8 @@ test.afterAll(async () => {
 });
 
 async function gatewayModels(slug: string, token: string) {
-  // 网关是公开根路径 /cc/<slug>（不在工作台 /deck 前缀下），鉴权走聚合访问密钥。
-  return api.get(`/cc/${slug}/v1/models`, {
+  // 网关是公开根路径 /ai/<slug>（不在工作台 /deck 前缀下），鉴权走聚合访问密钥。
+  return api.get(`/ai/${slug}/v1/models`, {
     headers: { 'x-access-token': token },
   });
 }

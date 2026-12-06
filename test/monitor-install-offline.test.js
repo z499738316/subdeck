@@ -22,7 +22,7 @@ import { AGENT_VERSION as version } from '../src/shared/agent-version.js';
 const { buildStandaloneAgentScript } =
   await import('../src/modules/monitor-hosts/install-script.js');
 const token = `hk_${'a'.repeat(32)}`;
-const TEST_BASE = 'https://subdeck.example.invalid/deck';
+const TEST_BASE = 'https://subdeck.example.invalid';
 const INSTALL_PATHS = [
   '/usr/local/lib/subdeck-agent',
   '/etc/subdeck-agent',
@@ -69,7 +69,7 @@ function baseEnv(sandbox) {
   return {
     PATH: sandbox.bin,
     TMPDIR: sandbox.tmp,
-    SUBDECK_AGENT_BASE_URL: 'https://subdeck.example.invalid/deck',
+    SUBDECK_AGENT_BASE_URL: 'https://subdeck.example.invalid',
     SUBDECK_AGENT_VERSION: version,
     SUBDECK_AGENT_PING_TARGET: '223.5.5.5',
   };

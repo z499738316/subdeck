@@ -109,7 +109,7 @@ function openSlowAsr(rawBody, splitAt, slug = 'nonchat-speech') {
       {
         host: '127.0.0.1',
         port,
-        path: `/cc/${slug}/v1/audio/transcriptions`,
+        path: `/ai/${slug}/v1/audio/transcriptions`,
         method: 'POST',
         // 每个慢速上传独占连接，避免全局 keep-alive agent 复用半关闭 socket 造成挂起。
         agent: false,
@@ -219,7 +219,7 @@ async function gateway(
   const finalHeaders = { ...headers };
   if (body !== undefined) finalHeaders['content-type'] = 'application/json';
   if (contentType) finalHeaders['content-type'] = contentType;
-  const response = await fetch(`${base}/cc/${slug}${pathname}`, {
+  const response = await fetch(`${base}/ai/${slug}${pathname}`, {
     method,
     headers: finalHeaders,
     body: rawBody !== undefined ? rawBody : body === undefined ? undefined : JSON.stringify(body),
@@ -711,7 +711,7 @@ test('azure TTS：完整音频成功后计费一次，客户端断开 0 计费�
       {
         host: '127.0.0.1',
         port,
-        path: '/cc/nonchat-azure-slow-speech/v1/audio/speech',
+        path: '/ai/nonchat-azure-slow-speech/v1/audio/speech',
         method: 'POST',
         agent: false,
         headers: { ...auth, 'content-type': 'application/json' },
@@ -1024,7 +1024,7 @@ test('ASR：非 multipart 415、超限 413，均不触达上游', async () => {
       {
         host: '127.0.0.1',
         port,
-        path: '/cc/nonchat-speech/v1/audio/transcriptions',
+        path: '/ai/nonchat-speech/v1/audio/transcriptions',
         method: 'POST',
         agent: false,
         headers: {
@@ -1098,14 +1098,14 @@ test('视频：创建/查询/下载全链路，URL 改写为签名 ID 且 GET on
 test('视频：HEAD/篡改 ID/未知路径/方法错误的状态与 Allow 头', async () => {
   const baseline = mock.requests.length;
   const head = await fetch(
-    `${base}/cc/nonchat-video/v1/videos/${encodeURIComponent(videoToken)}/content`,
+    `${base}/ai/nonchat-video/v1/videos/${encodeURIComponent(videoToken)}/content`,
     { method: 'HEAD', headers: auth },
   );
   assert.equal(head.status, 405);
   assert.equal(head.headers.get('allow'), 'GET, OPTIONS');
 
   const postQuery = await fetch(
-    `${base}/cc/nonchat-video/v1/videos/${encodeURIComponent(videoToken)}`,
+    `${base}/ai/nonchat-video/v1/videos/${encodeURIComponent(videoToken)}`,
     { method: 'POST', headers: auth },
   );
   assert.equal(postQuery.status, 405);
@@ -1145,14 +1145,14 @@ test('鉴权、停用聚合、OPTIONS 与模型列表字段', async () => {
   });
   assert.equal(noAuth.response.status, 401);
 
-  const disabled = await fetch(`${base}/cc/nonchat-disabled/v1/embeddings`, {
+  const disabled = await fetch(`${base}/ai/nonchat-disabled/v1/embeddings`, {
     method: 'POST',
     headers: { ...auth, 'content-type': 'application/json' },
     body: JSON.stringify({ model: 'embedding-model', input: 'x' }),
   });
   assert.equal(disabled.status, 404);
 
-  const options = await fetch(`${base}/cc/nonchat-embedding/v1/embeddings`, {
+  const options = await fetch(`${base}/ai/nonchat-embedding/v1/embeddings`, {
     method: 'OPTIONS',
   });
   assert.equal(options.status, 204);
@@ -1222,7 +1222,7 @@ test('旧对话入口回归：/v1/chat/completions 与 /v1/messages 仍可用', 
   assert.equal(openai.response.status, 200, openai.text);
   assert.equal(openai.json.choices[0].message.content, 'pong');
 
-  const anthropic = await fetch(`${base}/cc/nonchat-chat/v1/messages`, {
+  const anthropic = await fetch(`${base}/ai/nonchat-chat/v1/messages`, {
     method: 'POST',
     headers: {
       ...auth,

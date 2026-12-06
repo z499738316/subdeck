@@ -12,9 +12,9 @@ supersedes: []
 
 ## 1. 形态
 
-Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vite 构建的静态前端、公开资源/聚合端点、内置 MCP 与 AI 聚合；SQLite 持久化，无外部数据库或消息队列；运行时依赖白名单 `fastify`、`@fastify/compress`、`@fastify/cookie`、`@fastify/cors`、`@fastify/etag`、`@fastify/env`、`@fastify/helmet`、`@fastify/multipart`、`@fastify/rate-limit`、`@fastify/request-context`、`@fastify/sensible`、`@fastify/static`、`@fastify/under-pressure`、`pino`（3.0.1 起）。单 Docker 镜像、单容器，适合个人/小团队。
+Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vite 构建的静态前端、公开资源/聚合端点、内置 MCP 与 AI 聚合；SQLite 持久化，无外部数据库或消息队列；运行时依赖白名单 `fastify`、`@fastify/cookie`、`@fastify/cors`、`@fastify/csrf-protection`、`@fastify/env`、`@fastify/error`、`@fastify/etag`、`@fastify/helmet`、`@fastify/multipart`、`@fastify/rate-limit`、`@fastify/request-context`、`@fastify/static`、`pino`（3.0.1 起）。单 Docker 镜像、单容器，适合个人/小团队。
 
-默认入口是 Fastify：`server.js` → `src/entry/fastify-entry.js`（`initDb` → `buildApp` → listen → 后台任务）；管理 API 为 `/api/v1` 与 `/deck/api/v1`，旧 `/api` 管理路径 404。3.0 起旧 HTTP/旧装配/旧门面已删除，无回退开关；未迁移的 2.10.2 库由 `initDb` fail-fast（`DATABASE_NOT_EMPTY_UNMIGRATED`）。
+默认入口是 Fastify：`server.js` → `src/entry/fastify-entry.js`（`initDb` → `buildApp` → listen → 后台任务）；管理 API 为 `/api/v1`；旧 `/api` 与 4.0 的 `/deck/api/v1` 管理路径均 404（4.1 起 `/deck` 前缀整体移除，不做 301/308）。3.0 起旧 HTTP/旧装配/旧门面已删除，无回退开关；未迁移的 2.10.2 库由 `initDb` fail-fast（`DATABASE_NOT_EMPTY_UNMIGRATED`）。
 
 ### 1.1 3.0 横切与数据基线（3.0 基线）
 
@@ -51,12 +51,12 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 
 ## 4. 数据流
 
-1. 管理端（React）通过 `/deck/api/v1/*` 读写资源、聚合、设置、MCP、AI 管理接口；认证用 Cookie 会话。
+1. 管理端（React）通过 `/api/v1/*` 读写资源、聚合、设置、MCP、AI 管理接口；认证用 Cookie 会话。
 2. 资源/聚合写入 SQLite；公开端点按 slug 读取并实时转换（规则、TVBox、书源、文件、订阅、整包、聚合内 provider、AI 聚合、MCP）。订阅聚合成功生成的内容另存 `subscription_content_cache` 快照，上游失败且签名匹配时回退上次成功内容。资源本身不再对外发布，公开链接只属于聚合。
 3. 订阅聚合读取 `DATA_DIR/substore/` 的内置引擎；引擎不可用时返回 502。
-4. AI 聚合按目标（模型行）的 priority/权重排序，叠加冷却、故障转移与 Key 轮换；一个 `/cc/<slug>` 可混合 chat/embedding/rerank/tts/asr/image/video/moderation，入站路径决定类型，客户端 `model` 选对外名；出站可到 Anthropic 或 OpenAI 兼容上游。
+4. AI 聚合按目标（模型行）的 priority/权重排序，叠加冷却、故障转移与 Key 轮换；一个 `/ai/<slug>` 可混合 chat/embedding/rerank/tts/asr/image/video/moderation，入站路径决定类型，客户端 `model` 选对外名；出站可到 Anthropic 或 OpenAI 兼容上游。
 5. MCP 端点 `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` 使用端点绑定的 Bearer Token 与工具白名单，独立于管理 API。
-6. 主机采集器默认按 60 秒周期向 `POST /api/host/report` 上报（Bearer `hk_` token，请求体 ≤32 KiB，同 token 15 秒内只接受一次）；服务端写 `host_samples` 并更新 `hosts.last_sample_json`。2.9.0 起每主机可开启自动升级：仅当 `hosts.auto_update=1`、上报 `agent_version` 严格低于当前发布版本、`arch` 映射到 `linux-amd64/linux-arm64`、同版本二进制与 `.sig`/`SHA256SUMS` 齐全一致且公开地址为 HTTPS 时，200 响应追加 `upgrade{version,url,sha256,arch,signature}`；URL 只由服务端官方产物路径构造（根或 `/deck`），其余情况省略该键，状态码/鉴权/限流/`no-store` 不变。采集器校验 HTTPS 同源、严格递增、SHA-256、Ed25519 与 `--version` 后原子替换自身并保留 `.prev`，结果在下一次上报以 `upgrade_result` 回报（只存枚举/版本/服务端时间）。服务监控调度按间隔探测 HTTP/TCP/Ping，写 `service_heartbeats` 并按状态变化派发通知。2.10.0 起，主机上报在 SQLite 事务提交后、服务探测在 `applyProbeResult` 返回 `applied:true` 后，把固定指标异步放入有界队列（默认 2000 行、单飞 flush、2 秒写超时、失败退避 5 秒）POST 到 `VM_URL/api/v1/import/prometheus`；VM 未启用/不可达/队列满只记计数与类别，不影响上报、心跳与通知。`VM_URL` 只接受 `http` + loopback 主机（`127.0.0.1`/`localhost`/`[::1]`），非 loopback 与空值都按禁用处理（只记类别日志），不支持远程 VM。管理端 `GET /api/v1/hosts/<id>/metrics`、`GET /api/v1/monitors/<id>/metrics` 以 `range=1h|24h|7d|30d` 查询固定 PromQL，每条序列 ≤1001 点、10 秒缓存、3 秒超时，响应带 `latencyOffsetSeconds`（`VM_LATENCY_OFFSET` 生效整数秒，默认 10）；未启用 200 `enabled:false`，不可达 503 `vm_unavailable`。2.10.1 决定不注册 AI/MCP 指标查询工具（豁免理由/影响/替代见 `docs/usage.md`「长期指标」）。管理端可生成 30 分钟有效、一次性兑换的安装短链接 `GET /i/<id>`（含 `/deck` 前缀；首次 GET 原子消耗，二次/过期/轮换/删除统一 404），也可下载含 token 的 `.sh` 安装脚本与双架构离线 `tar.gz`；三者均需管理员会话或短链接凭据，响应 `no-store`，失败/超限不返回脚本或文件。根路径与 `/deck` 前缀走同一套 API、状态页与短链接实现。
+6. 主机采集器默认按 60 秒周期向 `POST /api/v1/host/report` 上报（Bearer `hk_` token，请求体 ≤32 KiB，同 token 15 秒内只接受一次）；服务端写 `host_samples` 并更新 `hosts.last_sample_json`。2.9.0 起每主机可开启自动升级：仅当 `hosts.auto_update=1`、上报 `agent_version` 严格低于当前发布版本、`arch` 映射到 `linux-amd64/linux-arm64`、同版本二进制与 `.sig`/`SHA256SUMS` 齐全一致且公开地址为 HTTPS 时，200 响应追加 `upgrade{version,url,sha256,arch,signature}`；URL 只由服务端官方产物路径构造（站点根 + `/api/v1/host/agent`；`public_base_url` 含非根前缀时 fail closed），其余情况省略该键，状态码/鉴权/限流/`no-store` 不变。采集器校验 HTTPS 同源、严格递增、SHA-256、Ed25519 与 `--version` 后原子替换自身并保留 `.prev`，结果在下一次上报以 `upgrade_result` 回报（只存枚举/版本/服务端时间）。服务监控调度按间隔探测 HTTP/TCP/Ping，写 `service_heartbeats` 并按状态变化派发通知。2.10.0 起，主机上报在 SQLite 事务提交后、服务探测在 `applyProbeResult` 返回 `applied:true` 后，把固定指标异步放入有界队列（默认 2000 行、单飞 flush、2 秒写超时、失败退避 5 秒）POST 到 `VM_URL/api/v1/import/prometheus`；VM 未启用/不可达/队列满只记计数与类别，不影响上报、心跳与通知。`VM_URL` 只接受 `http` + loopback 主机（`127.0.0.1`/`localhost`/`[::1]`），非 loopback 与空值都按禁用处理（只记类别日志），不支持远程 VM。管理端 `GET /api/v1/hosts/<id>/metrics`、`GET /api/v1/monitors/<id>/metrics` 以 `range=1h|24h|7d|30d` 查询固定 PromQL，每条序列 ≤1001 点、10 秒缓存、3 秒超时，响应带 `latencyOffsetSeconds`（`VM_LATENCY_OFFSET` 生效整数秒，默认 10）；未启用 200 `enabled:false`，不可达 503 `vm_unavailable`。2.10.1 决定不注册 AI/MCP 指标查询工具（豁免理由/影响/替代见 `docs/usage.md`「长期指标」）。管理端可生成 30 分钟有效、一次性兑换的安装短链接 `GET /install/<id>`（首次 GET 原子消耗，二次/过期/轮换/删除统一 404），也可下载含 token 的 `.sh` 安装脚本与双架构离线 `tar.gz`；三者均需管理员会话或短链接凭据，响应 `no-store`，失败/超限不返回脚本或文件。4.1 起只提供根路径；旧 `/deck`、`/cc`、`/i`、`/status-page`、`/api/host/*` 与公开订阅旧后缀统一 404。
 7. 审计、访问、通知、体检记录写 SQLite；日志只写非敏感字段。
 
 ## 5. 仓库地图
@@ -123,26 +123,26 @@ npm run docs:check          # 文档治理校验
 
 ## 8. 公开端点摘要
 
-仅已发布且启用的**聚合**可访问；**资源不直接发布**，资源级旧路径（`/rules/...`、`/tvbox/<resource-slug>.json`、`/booksource/...`、`/opml/<resource-slug>.xml`、`/raw/<resource-slug>.txt`）统一 404，不回落、不重定向、不返回 ETag。访问密钥通过 `?token=`、`X-Access-Token`（AI 网关另接受 `x-api-key`/`Bearer`）校验。监控公开面（主机上报、采集器产物、服务状态页）不属于聚合，使用独立的 `hk_` token 或状态页 token。下表的管理接口（主机编辑、长期指标查询）统一走 `/api/v1`（根与 `/deck/api/v1`），旧 `/api` 管理路径 404；仅主机上报、采集器产物、一次性短链、状态页与公开聚合保留各自外部路径。
+仅已发布且启用的**聚合**可访问；**资源不直接发布**，资源级旧路径（`/rules/...`、`/tvbox/<resource-slug>.json`、`/booksource/...`、`/opml/<resource-slug>.xml`、`/raw/<resource-slug>.txt`）统一 404，不回落、不重定向、不返回 ETag。访问密钥通过 `?token=`、`X-Access-Token`（AI 网关另接受 `x-api-key`/`Bearer`）校验。监控公开面（主机上报、采集器产物、服务状态页）不属于聚合，使用独立的 `hk_` token 或状态页 token。下表的管理接口（主机编辑、长期指标查询）统一走 `/api/v1`，旧 `/api` 管理路径与 4.0 的 `/deck/api/v1` 均 404；仅主机上报、采集器产物、一次性短链、状态页与公开聚合保留各自外部路径。
 
 | 路径形态 | 内容 |
 | --- | --- |
-| `/rules/proxy/<aggregate-slug>.list`、`.sing-box.json`、`.adguard.txt` | 代理规则聚合 |
-| `/rules/replacerule/<aggregate-slug>.json`、`/rules/tocrule/<aggregate-slug>.json` | Legado 净化/目录规则聚合 |
-| `/tvbox/<aggregate-slug>.json`（`?format=single`） | TVBox 多仓/单仓索引 |
+| `/rules/proxy/<aggregate-slug>`、`.sing-box.json`、`.adguard.txt` | 代理规则聚合（无后缀 `.list`；两个格式端点保留后缀） |
+| `/rules/replacerule/<aggregate-slug>`、`/rules/tocrule/<aggregate-slug>` | Legado 净化/目录规则聚合 |
+| `/tvbox/<aggregate-slug>`（`?format=single`） | TVBox 多仓/单仓索引 |
 | `/tvbox/<aggregate-slug>/source/<key>.json` | TVBox 聚合内单配置子源（聚合自身 token，仅限已声明成员） |
-| `/booksource/<aggregate-slug>.json` | Legado 书源数组 |
+| `/booksource/<aggregate-slug>` | Legado 书源数组 |
 | `/sub/<slug>`、`/sub/<slug>?target=<格式>` | 订阅聚合（Sub-Store 透传；无 target 默认 mihomo） |
-| `/profile/<slug>.yaml` | 整包 mihomo/Nikki 配置（强制密钥） |
-| `/profile/<slug>/rule/<key>.list` | 整包规则 provider（profile 自身 token，仅限配置内规则源） |
-| `/opml/<file-slug>.xml`、`/raw/<file-slug>.txt` | 文件聚合（OPML / raw；`file-` 前缀 slug） |
-| `/status-page/<slug>` | 服务监控只读状态页（默认关闭；可选 token；只显示名称/分组/状态/可用率/心跳/最近检查） |
-| `POST /api/host/report` | 主机采集器上报（Bearer `hk_` token，请求体 ≤32 KiB；根与 `/deck` 同实现；可选 `upgrade_result` 结果字段；仅 200 成功路径可按每主机开关追加可选 `upgrade{version,url,sha256,arch,signature}`，无指令时不出现该键） |
+| `/profile/<slug>` | 整包 mihomo/Nikki 配置（强制密钥） |
+| `/profile/<slug>/rule/<key>` | 整包规则 provider（profile 自身 token，仅限配置内规则源） |
+| `/opml/<file-slug>`、`/raw/<file-slug>` | 文件聚合（OPML / raw；`file-` 前缀 slug） |
+| `/status/<slug>` | 服务监控只读状态页（默认关闭；可选 token；只显示名称/分组/状态/可用率/心跳/最近检查） |
+| `POST /api/v1/host/report` | 主机采集器上报（Bearer `hk_` token，请求体 ≤32 KiB；可选 `upgrade_result` 结果字段；仅 200 成功路径可按每主机开关追加可选 `upgrade{version,url,sha256,arch,signature}`，无指令时不出现该键） |
 | `PUT /api/v1/hosts/<id>` | 主机编辑（名称/分组/到期/标签/`autoUpdate` 布尔；开关实际变化单独写 `host.auto_update` 审计，detail 仅 `{enabled}`）；旧 `/api/hosts/<id>` 返回 404 |
 | `GET /api/v1/hosts/<id>/metrics`、`GET /api/v1/monitors/<id>/metrics` | 管理员会话的长期指标查询（2.10.0）；只接受 `range=1h|24h|7d|30d` 与 `step=30..86400`，不接受任意 PromQL；返回 `{enabled,range,step,latencyOffsetSeconds,series}`，未启用 200 `enabled:false`、不可达 503 `vm_unavailable`，`no-store`；`VM_URL` 仅 loopback，非 loopback 直接禁用 |
-| `GET /i/<id>`（`/deck/i/<id>`） | 一次性主机安装短链接兑换：30 分钟有效、首次 GET 即消耗、原子一次性；返回内嵌 token/基地址/版本/探测目标的引导脚本（`text/x-shellscript`、`no-store`、不重定向）；HEAD/其他方法 405 不消耗，失败/过期/未知统一 404；每 IP 30 次/分钟；每次可匹配到链接行的合法 GET 写 `host.install_link.redeem` 审计（仅 result/可选 host_id/server time，不含链接 id/token/IP/UA；not_found 不写） |
-| `GET/HEAD /api/host/agent/<version>/{install.sh,SHA256SUMS,linux-amd64,linux-arm64}` | 采集器安装脚本、SHA-256 清单与二进制（公开；版本化路径不可变；流式发送；先查镜像 `public/agent/<version>`，再回退 `HOST_AGENT_ASSET_DIR/<version>` 提供旧版本；静态 `/agent/**` 不再公开；`<arch>.sig` 只由服务端内部读取，不进入公开路由/离线包/清单） |
-| `/cc/<slug>`、`/cc/<slug>/v1/messages`、`/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`、`/v1/models`、`/v1/messages/count_tokens`、`/cc/<slug>/api/hello` | AI 聚合（Anthropic/OpenAI 协议）；`/cc/<slug>/api/hello` 只用于连接预热探测，不带凭据的 HEAD / GET 回 200 |
+| `GET /install/<id>` | 一次性主机安装短链接兑换：30 分钟有效、首次 GET 即消耗、原子一次性；返回内嵌 token/基地址/版本/探测目标的引导脚本（`text/x-shellscript`、`no-store`、不重定向）；HEAD/其他方法 405 不消耗，失败/过期/未知统一 404；每 IP 30 次/分钟；每次可匹配到链接行的合法 GET 写 `host.install_link.redeem` 审计（仅 result/可选 host_id/server time，不含链接 id/token/IP/UA；not_found 不写） |
+| `GET/HEAD /api/v1/host/agent/<version>/{install.sh,SHA256SUMS,linux-amd64,linux-arm64}` | 采集器安装脚本、SHA-256 清单与二进制（公开；版本化路径不可变；流式发送；先查镜像 `public/agent/<version>`，再回退 `HOST_AGENT_ASSET_DIR/<version>` 提供旧版本；静态 `/agent/**` 不再公开；`<arch>.sig` 只由服务端内部读取，不进入公开路由/离线包/清单） |
+| `/ai/<slug>`、`/ai/<slug>/v1/messages`、`/v1/chat/completions`、`/v1/responses`、`/v1/responses/compact`、`/v1/models`、`/v1/messages/count_tokens`、`/ai/<slug>/api/hello` | AI 聚合（Anthropic/OpenAI 协议）；`/ai/<slug>/api/hello` 只用于连接预热探测，不带凭据的 HEAD / GET 回 200 |
 | `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` | MCP 端点（独立 Bearer Token、端点绑定、限流） |
 
-公开聚合端点支持 ETag/304、CORS 与 `Last-Modified`（按类型）；停用/不存在/token 错误统一 404 `Cache-Control: no-store`。聚合有效期到期后与手动停用一致：普通聚合全部公开入口返回 404 `no-store`（旧 ETag 条件请求也 404），MCP 聚合 `/mcp/g/<slug>` 返回 403 `endpoint_disabled`；请求时判定，不依赖缓存或后台任务。旧订阅地址 `/sub/<slug>.yaml` 已停用并返回 404，`/profile/<slug>.yaml`（整包配置）保留。2.7.0 起 `/sub/<slug>` 成功响应带 `X-SubDeck-Cache: fresh|stale`，快照回退时另带 `X-SubDeck-Cache-Age`（整数秒）；错误响应不带缓存头。AI 聚合不缓存，响应带 `request-id`；TVBox/规则/书源/文件聚合带 `X-SubDeck-*` 元数据头；provider 子路径的 key 不透明，只按生成方聚合的配置映射。主机上报与采集器产物同时支持根路径与 `/deck` 前缀（同一实现）；状态页同样挂在部署前缀下，关闭/停用/slug 不存在/token 错误统一 404 `no-store`，带固定 CSP、`no-referrer` 与 `noindex`；授权通过的页面在服务端缓存渲染结果 30 秒（客户端仍 `no-store`）。旧家庭服务状态页 `/status/<slug>` 已移除并返回 404，历史数据保留但不展示。不要把真实生产域名或 slug 写入文档、截图或日志。
+公开聚合端点支持 ETag/304、CORS 与 `Last-Modified`（按类型）；停用/不存在/token 错误统一 404 `Cache-Control: no-store`。聚合有效期到期后与手动停用一致：普通聚合全部公开入口返回 404 `no-store`（旧 ETag 条件请求也 404），MCP 聚合 `/mcp/g/<slug>` 返回 403 `endpoint_disabled`；请求时判定，不依赖缓存或后台任务。4.1 起公开聚合只保留无后缀路径：`/sub/<slug>`、`/profile/<slug>`、`/profile/<slug>/rule/<key>`、`/rules/proxy/<slug>`、`/rules/replacerule/<slug>`、`/rules/tocrule/<slug>`、`/tvbox/<slug>`、`/booksource/<slug>`、`/opml/<slug>`、`/raw/<slug>`；旧后缀（`.yaml`/`.json`/`.xml`/`.txt`/`.list`）统一 404，格式端点 `/rules/proxy/<slug>.sing-box.json`、`.adguard.txt` 与 `/tvbox/<slug>/source/<key>.json` 保留。2.7.0 起 `/sub/<slug>` 成功响应带 `X-SubDeck-Cache: fresh|stale`，快照回退时另带 `X-SubDeck-Cache-Age`（整数秒）；错误响应不带缓存头。AI 聚合不缓存，响应带 `request-id`；TVBox/规则/书源/文件聚合带 `X-SubDeck-*` 元数据头；provider 子路径的 key 不透明，只按生成方聚合的配置映射。主机上报、采集器产物、安装短链与状态页只提供根路径；状态页关闭/停用/slug 不存在/token 错误统一 404 `no-store`，带固定 CSP、`no-referrer` 与 `noindex`；授权通过的页面在服务端缓存渲染结果 30 秒（客户端仍 `no-store`）。旧家庭服务功能已下线，历史数据保留但不展示。不要把真实生产域名或 slug 写入文档、截图或日志。

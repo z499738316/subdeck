@@ -126,7 +126,7 @@ test('B5a-AC-06：图像生成 data.length 优先、11 张 400 且 0 上游', as
   const post = (body) =>
     env.context.app.inject({
       method: 'POST',
-      url: '/cc/media-agg/v1/images/generations',
+      url: '/ai/media-agg/v1/images/generations',
       headers: { ...AUTH, 'content-type': 'application/json' },
       payload: JSON.stringify(body),
     });
@@ -138,7 +138,7 @@ test('B5a-AC-06：图像生成 data.length 优先、11 张 400 且 0 上游', as
   assert.equal(JSON.parse(ten.payload).data.length, 2);
   const wrongMethod = await env.context.app.inject({
     method: 'GET',
-    url: '/cc/media-agg/v1/images/generations',
+    url: '/ai/media-agg/v1/images/generations',
     headers: AUTH,
   });
   assert.equal(wrongMethod.statusCode, 405);
@@ -148,7 +148,7 @@ test('B5a-AC-06：视频创建签名/URL 改写、查询/下载 GET-only、篡�
   const env = await setup(t);
   const created = await env.context.app.inject({
     method: 'POST',
-    url: '/cc/media-agg/v1/videos',
+    url: '/ai/media-agg/v1/videos',
     headers: { ...AUTH, 'content-type': 'application/json' },
     payload: JSON.stringify({ model: 'video-model', prompt: 'x', seconds: 4 }),
   });
@@ -163,28 +163,28 @@ test('B5a-AC-06：视频创建签名/URL 改写、查询/下载 GET-only、篡�
 
   const query = await env.context.app.inject({
     method: 'GET',
-    url: `/cc/media-agg/v1/videos/${encodeURIComponent(payload.id)}`,
+    url: `/ai/media-agg/v1/videos/${encodeURIComponent(payload.id)}`,
     headers: AUTH,
   });
   assert.equal(query.statusCode, 200, query.payload);
   assert.equal(JSON.parse(query.payload).id, payload.id);
   const head = await env.context.app.inject({
     method: 'HEAD',
-    url: `/cc/media-agg/v1/videos/${encodeURIComponent(payload.id)}`,
+    url: `/ai/media-agg/v1/videos/${encodeURIComponent(payload.id)}`,
     headers: AUTH,
   });
   assert.equal(head.statusCode, 405);
   assert.equal(head.headers.allow, 'GET, OPTIONS');
   const tampered = await env.context.app.inject({
     method: 'GET',
-    url: `/cc/media-agg/v1/videos/${encodeURIComponent(payload.id.slice(0, -2))}xx`,
+    url: `/ai/media-agg/v1/videos/${encodeURIComponent(payload.id.slice(0, -2))}xx`,
     headers: AUTH,
   });
   assert.equal(tampered.statusCode, 404);
 
   const content = await env.context.app.inject({
     method: 'GET',
-    url: `/cc/media-agg/v1/videos/${encodeURIComponent(payload.id)}/content`,
+    url: `/ai/media-agg/v1/videos/${encodeURIComponent(payload.id)}/content`,
     headers: AUTH,
   });
   assert.equal(content.statusCode, 200);
@@ -196,7 +196,7 @@ test('B5a-AC-06：视频创建签名/URL 改写、查询/下载 GET-only、篡�
   env.setContentDeclared(512 * 1024 * 1024 + 1);
   const tooLarge = await env.context.app.inject({
     method: 'GET',
-    url: `/cc/media-agg/v1/videos/${encodeURIComponent(payload.id)}/content`,
+    url: `/ai/media-agg/v1/videos/${encodeURIComponent(payload.id)}/content`,
     headers: AUTH,
   });
   assert.equal(tooLarge.statusCode, 502);
@@ -302,7 +302,7 @@ test('B5a-AC-06：缺 secret.key 创建视频返回固定 503，不签发 sdv1',
   });
   const response = await context.app.inject({
     method: 'POST',
-    url: '/cc/video-agg/v1/videos',
+    url: '/ai/video-agg/v1/videos',
     headers: { 'x-api-key': 'video-token', 'content-type': 'application/json' },
     payload: JSON.stringify({ model: 'video-model', prompt: 'x', seconds: 4 }),
   });

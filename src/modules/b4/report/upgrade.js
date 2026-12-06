@@ -5,7 +5,8 @@ import { isNewerVersion, mapReportArch } from '../agent/assets.js';
  *
  * - 只有上报成功（200）路径调用；任一条件不满足返回 null，调用方保持 `{ok:true}`；
  * - URL 只由服务端官方产物路径构造：public_base_url 优先，否则可信代理/请求 Host；
- *   强制 HTTPS、只允许根或 `/deck` 前缀、无 userinfo/query/fragment；
+ *   强制 HTTPS、只允许站点根前缀（4.1 起不再接受 `/deck`，否则 fail closed）、
+ *   无 userinfo/query/fragment；
  * - 公开 URL 解析与可信代理由组合根注入 seam（不在本模块加载期 import 旧
  *   `infra/public-url.js`），测试可按 app 注入信任模型；
  * - 二进制、`.sig` 与 `SHA256SUMS` 必须同根同版本；`.sig` 只在这里读取，不公开；
@@ -31,13 +32,10 @@ function resolveUpgradeBaseUrl(request, settings, publicUrl) {
   }
   if (parsed.protocol !== 'https:') return null;
   if (parsed.username || parsed.password || parsed.search || parsed.hash) return null;
-  let prefix = parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, '');
-  if (prefix !== '' && prefix !== '/deck') return null;
-  if (prefix === '' && resolved.urlSource === 'request') {
-    const requestPath = String(request?.url || '').split('?', 1)[0];
-    if (requestPath.startsWith('/deck/')) prefix = '/deck';
-  }
-  return `${parsed.protocol}//${parsed.host}${prefix}`;
+  // 4.1 起公开链接只允许站点根；含 `/deck` 等非根前缀一律 fail closed（不回落旧路径）。
+  const prefix = parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, '');
+  if (prefix !== '') return null;
+  return `${parsed.protocol}//${parsed.host}`;
 }
 
 /**
@@ -64,14 +62,10 @@ export function buildUpgradeCommand({
   if (!facts) return null;
   const baseUrl = resolveUpgradeBaseUrl(request, settings, publicUrl);
   if (!baseUrl) return null;
-  // 旧采集器只认 /api/host/agent/*，新版认 /api/v1/host/agent/*；按上报路径双端下发。
-  const reportPath = String(request?.url || '').split('?', 1)[0];
-  const agentPrefix = reportPath.includes('/api/v1/host/report')
-    ? '/api/v1/host/agent'
-    : '/api/host/agent';
+  // 4.1 起只下发新路径；旧采集器（只认 /api/host/agent/*）必须先升级。
   return {
     version: agentVersion,
-    url: `${baseUrl}${agentPrefix}/${agentVersion}/${archName}`,
+    url: `${baseUrl}/api/v1/host/agent/${agentVersion}/${archName}`,
     sha256: facts.sha256,
     arch: archName,
     signature: facts.signature,

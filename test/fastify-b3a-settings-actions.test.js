@@ -233,22 +233,23 @@ test('AI test：未配置 400、成功 200、500→502、超时→504、第 6 �
   assert.equal(limited.headers['retry-after'], '60');
 });
 
-test('AI test 限流桶按根与 /deck 共享', async (t) => {
+test('AI test 限流按根路径计数；旧 /deck 404 且不占桶', async (t) => {
   const context = await createB3aApp();
   t.after(() => closeB3a(context));
   const { app } = context;
   const { cookie } = await setupAdmin(app);
-  const call = (deck) =>
-    app.inject({
-      method: 'POST',
-      url: `${deck ? '/deck' : ''}/api/v1/settings/ai/test`,
-      headers: { cookie },
-    });
-  for (const deck of [false, true, false, true, false]) {
-    const res = await call(deck);
+  const call = (url) => app.inject({ method: 'POST', url, headers: { cookie } });
+  // 旧 /deck 前缀已 404，不进入限流器，也不消耗根路径名额。
+  for (let index = 0; index < 5; index += 1) {
+    const legacy = await call('/deck/api/v1/settings/ai/test');
+    assert.equal(legacy.statusCode, 404);
+    assert.equal(legacy.headers['retry-after'], undefined);
+  }
+  for (let index = 0; index < 5; index += 1) {
+    const res = await call('/api/v1/settings/ai/test');
     assert.equal(res.statusCode, 400, '未配置 AI 但限流名额仍应消耗');
   }
-  const limited = await call(true);
+  const limited = await call('/api/v1/settings/ai/test');
   assert.equal(limited.statusCode, 429);
   assert.equal(limited.headers['retry-after'], '60');
 });

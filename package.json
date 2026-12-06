@@ -1,6 +1,6 @@
 {
   "name": "sub-deck",
-  "version": "4.0.3",
+  "version": "4.1.0",
   "description": "订阅控制台（Sub-Deck）— 自托管配置管理：规则、TVBox 源、Legado 书源、Sub-Store 订阅聚合、AI 网关与 AI 助手",
   "private": true,
   "license": "AGPL-3.0-only",
@@ -127,7 +127,6 @@
     "zod": "4.6.7"
   },
   "dependencies": {
-    "@fastify/compress": "9.3.1",
     "@fastify/cookie": "^11.1.5",
     "@fastify/cors": "11.4.3",
     "@fastify/csrf-protection": "8.0.2",
@@ -138,9 +137,7 @@
     "@fastify/multipart": "10.1.9",
     "@fastify/rate-limit": "11.3.0",
     "@fastify/request-context": "7.0.6",
-    "@fastify/sensible": "6.0.8",
     "@fastify/static": "11.0.0",
-    "@fastify/under-pressure": "9.2.2",
     "fastify": "^5.12.8",
     "pino": "10.4.0"
   }

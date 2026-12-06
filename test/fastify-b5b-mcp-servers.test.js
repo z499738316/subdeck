@@ -68,8 +68,9 @@ test('B5b-AC-01 servers 列表：内置置顶、空集合分页、未知 query 4
     assert.equal(limited.status, 422, query);
   }
   const deck = await ctx.request('GET', '/deck/api/v1/mcp/servers');
-  assert.equal(deck.status, 200, deck.text);
-  assert.equal(json(deck).meta.builtin.id, 0);
+  assert.equal(deck.status, 404, deck.text);
+  assert.equal(deck.headers['content-type'], 'text/plain; charset=utf-8');
+  assert.equal(deck.text, 'Not Found');
 });
 
 test('B5b-AC-01 servers CRUD：201+Location/204/409/422/非数字 404', async (t) => {

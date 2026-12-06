@@ -7,28 +7,29 @@ import { RESERVED_SLUGS } from '../../src/shared/slug.js';
  * name 永远不进报告，定位只用 table + id。
  */
 
+// 4.1 起公开链接无后缀；旧后缀已 404，迁移清单也只给当前可用的新形态。
 const RULE_PATHS = {
-  proxy: (slug) => `/rules/proxy/${slug}.list`,
-  replace: (slug) => `/rules/replacerule/${slug}.json`,
-  toc: (slug) => `/rules/tocrule/${slug}.json`,
+  proxy: (slug) => `/rules/proxy/${slug}`,
+  replace: (slug) => `/rules/replacerule/${slug}`,
+  toc: (slug) => `/rules/tocrule/${slug}`,
 };
 
 const RESOURCE_PATH_BUILDERS = {
   rules: (entry, slug) => (RULE_PATHS[entry.rule_type] || RULE_PATHS.proxy)(slug),
-  tvbox_json: (entry, slug) => `/tvbox/${slug}.json`,
-  legado_book_source: (entry, slug) => `/booksource/${slug}.json`,
-  opml: (entry, slug) => `/opml/${slug}.xml`,
-  raw: (entry, slug) => `/raw/${slug}.txt`,
+  tvbox_json: (entry, slug) => `/tvbox/${slug}`,
+  legado_book_source: (entry, slug) => `/booksource/${slug}`,
+  opml: (entry, slug) => `/opml/${slug}`,
+  raw: (entry, slug) => `/raw/${slug}`,
   ai_model: () => null,
 };
 
 const AGGREGATE_PATH_BUILDERS = {
   substore: (entry, slug) => `/sub/${slug}`,
   rules: (entry, slug) => (RULE_PATHS[entry.rule_type] || RULE_PATHS.proxy)(slug),
-  tvbox: (entry, slug) => `/tvbox/${slug}.json`,
-  book_source: (entry, slug) => `/booksource/${slug}.json`,
-  profile: (entry, slug) => `/profile/${slug}.yaml`,
-  ai: (entry, slug) => `/cc/${slug}`,
+  tvbox: (entry, slug) => `/tvbox/${slug}`,
+  book_source: (entry, slug) => `/booksource/${slug}`,
+  profile: (entry, slug) => `/profile/${slug}`,
+  ai: (entry, slug) => `/ai/${slug}`,
 };
 
 const CLIENT_ACTIONS = {

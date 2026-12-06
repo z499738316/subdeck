@@ -1,7 +1,7 @@
 /*
  * B5b `/mcp` Fastify 插件：根路径逐方法显式注册（GET/POST 协议处理，其余 405），
  * 未注册的方法（TRACE/PROPFIND 等）由 notFound 兜底复用同一协议处理器；
- * onRequest 在 body 解析前 hijack；不随 `/deck` 双挂载，不进 OpenAPI。
+ * onRequest 在 body 解析前 hijack；只挂根路径，不进 OpenAPI。
  */
 import { resolveClientIp } from '../../../../infra/client-ip.js';
 import { externalBaseHeaders } from './headers.js';

@@ -98,7 +98,7 @@ const ruleResource = {
   revision: 1,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
-  publicPath: '/raw/r-11.txt',
+  publicPath: '/raw/r-11',
   stats: {},
 };
 

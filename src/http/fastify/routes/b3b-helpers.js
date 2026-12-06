@@ -23,10 +23,9 @@ export function sendNoContent(reply) {
   return reply.code(204).send();
 }
 
-/** 与请求同挂载前缀的 Location（根 /api/v1/...，/deck 挂载 /deck/api/v1/...）。 */
+/** Location 固定为根路径（4.1 起没有 /deck 挂载副本）。 */
 export function locationFor(request, path) {
-  const prefix = String(request?.raw?.url || '').startsWith('/deck/') ? '/deck' : '';
-  return `${prefix}${path}`;
+  return path;
 }
 
 export function sendCreated(reply, request, path, data) {

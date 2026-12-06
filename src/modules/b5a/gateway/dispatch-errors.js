@@ -1,4 +1,4 @@
-/* `/cc` 错误响应封装：预算头、429 Retry-After 与脱敏详情。 */
+/* `/ai` 错误响应封装：预算头、429 Retry-After 与脱敏详情。 */
 import { HttpError } from '../../../infra/errors.js';
 import { AI_CORS_HEADERS, AiUpstreamError, sanitizeUpstreamError } from '../../ai-gateway/core.js';
 

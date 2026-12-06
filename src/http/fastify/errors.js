@@ -320,7 +320,7 @@ export function createFrameworkErrors({ internalErrorSink } = {}) {
 function handleApiNotFound(request, reply, { routeManifest }) {
   const pathname = decodePathname(request.raw?.url);
   // B6a：/health 所有非 GET/HEAD（含 TRACE/PROPFIND 等未注册方法）兜底 405 + Allow。
-  if (pathname === '/health' || pathname === '/deck/health') {
+  if (pathname === '/health') {
     return reply
       .code(405)
       .header('Cache-Control', 'no-store')

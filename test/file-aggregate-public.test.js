@@ -481,9 +481,14 @@ test('访问密钥：query / X-Access-Token / X-Token；错误缺失 404，停�
   expectNotFound(await publicRequest(`${aggregate.publicPath}?token=${FILE_TOKEN}`), '停用聚合');
 
   // 未知 slug 与错误格式路径（格式必须与 config.format 一致）。
-  expectNotFound(await publicRequest(`/opml/${aggregate.slug}.xml`), 'raw 聚合走 opml 路径');
-  expectNotFound(await publicRequest('/raw/file-zzzzzzzz.txt'), '未知 slug');
-  expectNotFound(await publicRequest('/raw/file-zzzzzzzz.txt?token=wrong'), '未知 slug 带 token');
+  expectNotFound(await publicRequest(`/opml/${aggregate.slug}`), 'raw 聚合走 opml 路径');
+  expectNotFound(await publicRequest('/raw/file-zzzzzzzz'), '未知 slug');
+  expectNotFound(await publicRequest('/raw/file-zzzzzzzz?token=wrong'), '未知 slug 带 token');
+  // 旧后缀即使聚合存在也 404。
+  expectNotFound(
+    await publicRequest(`/raw/${aggregate.slug}.txt?token=${FILE_TOKEN}`),
+    'raw 聚合旧 .txt',
+  );
 });
 
 test('访问密钥新旧格式：旧 base64url 与自定义 sk- 值均可访问，错误值 404', async () => {
@@ -522,7 +527,7 @@ test('访问密钥新旧格式：旧 base64url 与自定义 sk- 值均可访问�
   );
 });
 
-test('错误 token/停用/未知路径不返回 301/302/401/403，也没有 ETag/304', async () => {
+test('错误 token/停用/未知路径不返回 301/302/401/403', async () => {
   const resource = await createResource({ name: '公开 raw 状态', kind: 'raw', content: 'x' });
   const aggregate = await createAggregate({
     name: '文件聚合 raw 状态',
@@ -531,9 +536,10 @@ test('错误 token/停用/未知路径不返回 301/302/401/403，也没有 ETag
     accessToken: FILE_TOKEN,
   });
   const requests = [
-    `/raw/${aggregate.slug}.txt`,
-    `/raw/${aggregate.slug}.txt?token=wrong`,
-    '/raw/no-such-file.txt',
+    `/raw/${aggregate.slug}`,
+    `/raw/${aggregate.slug}?token=wrong`,
+    `/raw/${aggregate.slug}.txt?token=${FILE_TOKEN}`,
+    '/raw/no-such-file',
   ];
   for (const pathname of requests) {
     const response = await publicRequest(pathname, {

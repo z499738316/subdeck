@@ -279,12 +279,13 @@ test('双 DATA_DIR：数据、短链、限流桶互不共享；poison DATA_DIR �
   assert.equal((await bravo.request('GET', linkPath)).statusCode, 404, 'B 不可兑换 A 的短链');
 
   // 限流桶每实例独立：A 用满短链 30/min 后，B 同路径仍不是 429。
+  // 4.1 起旧 /i/<id> 已 404，短链兑换入口改为 /install/<id>。
   for (let index = 0; index < 30; index += 1) {
-    await alpha.request('GET', '/i/aaaaaaaaaaaaaaaa');
+    await alpha.request('GET', '/install/aaaaaaaaaaaaaaaa');
   }
-  const alphaLimited = await alpha.request('GET', '/i/aaaaaaaaaaaaaaaa');
+  const alphaLimited = await alpha.request('GET', '/install/aaaaaaaaaaaaaaaa');
   assert.equal(alphaLimited.statusCode, 429, alphaLimited.payload);
-  const bravoNotLimited = await bravo.request('GET', '/i/aaaaaaaaaaaaaaaa');
+  const bravoNotLimited = await bravo.request('GET', '/install/aaaaaaaaaaaaaaaa');
   assert.equal(bravoNotLimited.statusCode, 404, 'B 的桶不得被 A 耗尽');
   assert.equal(
     alphaLimited.headers['retry-after'],
@@ -482,21 +483,17 @@ test('AC-10 边界：旧 HTTP/入口路径不存在；依赖白名单', () => {
   }
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   assert.deepEqual(Object.keys(pkg.dependencies).sort(), [
-    '@fastify/compress',
     '@fastify/cookie',
     '@fastify/cors',
     '@fastify/csrf-protection',
     '@fastify/env',
     '@fastify/error',
     '@fastify/etag',
-
     '@fastify/helmet',
     '@fastify/multipart',
     '@fastify/rate-limit',
     '@fastify/request-context',
-    '@fastify/sensible',
     '@fastify/static',
-    '@fastify/under-pressure',
     'fastify',
     'pino',
   ]);
@@ -504,21 +501,17 @@ test('AC-10 边界：旧 HTTP/入口路径不存在；依赖白名单', () => {
   assert.equal(listed.status, 0, listed.stderr);
   const parsed = JSON.parse(listed.stdout);
   assert.deepEqual(Object.keys(parsed.dependencies || {}).sort(), [
-    '@fastify/compress',
     '@fastify/cookie',
     '@fastify/cors',
     '@fastify/csrf-protection',
     '@fastify/env',
     '@fastify/error',
     '@fastify/etag',
-
     '@fastify/helmet',
     '@fastify/multipart',
     '@fastify/rate-limit',
     '@fastify/request-context',
-    '@fastify/sensible',
     '@fastify/static',
-    '@fastify/under-pressure',
     'fastify',
     'pino',
   ]);

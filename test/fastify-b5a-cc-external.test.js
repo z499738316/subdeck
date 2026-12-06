@@ -37,51 +37,57 @@ async function setup(t) {
   return ctx;
 }
 
-function assertCcHeaders(response) {
+function assertAiHeaders(response) {
   assert.equal(response.headers['access-control-allow-origin'], '*');
   assert.match(String(response.headers['request-id']), /^[0-9a-f-]{36}$/);
   assert.equal(response.headers['x-request-id'], response.headers['request-id']);
 }
 
-test('B5a-AC-07：非法百分号/超长路径在框架级按协议 404，OPTIONS 204', async (t) => {
+test('B5a-AC-07：/ai 非法百分号/超长路径在框架级按协议 404，OPTIONS 204', async (t) => {
   const ctx = await setup(t);
   const base = await ctx.listen();
   const port = Number(new URL(base).port);
 
-  const bad = await rawRequest(port, { path: '/cc/%zz' });
+  const bad = await rawRequest(port, { path: '/ai/%zz' });
   assert.equal(bad.status, 404);
-  assertCcHeaders(bad);
+  assertAiHeaders(bad);
   assert.match(bad.headers['content-type'], /application\/json/);
   assert.equal(JSON.parse(bad.text).type, 'error');
   assert.equal(JSON.parse(bad.text).error.type, 'not_found_error');
 
-  const badOptions = await rawRequest(port, { method: 'OPTIONS', path: '/cc/%zz' });
+  const badOptions = await rawRequest(port, { method: 'OPTIONS', path: '/ai/%zz' });
   assert.equal(badOptions.status, 204);
-  assertCcHeaders(badOptions);
+  assertAiHeaders(badOptions);
   assert.equal(badOptions.raw.length, 0);
 
   const overlong = await rawRequest(port, {
-    path: `/cc/${'a'.repeat(5000)}`,
+    path: `/ai/${'a'.repeat(5000)}`,
     headers: { 'x-api-key': 'ext-token' },
   });
   assert.equal(overlong.status, 404);
-  assertCcHeaders(overlong);
+  assertAiHeaders(overlong);
   assert.equal(JSON.parse(overlong.text).type, 'error');
 
   const badQuery = await rawRequest(port, {
-    path: '/cc/ext-agg?token=%zz',
+    path: '/ai/ext-agg?token=%zz',
     headers: { 'x-api-key': 'ext-token' },
   });
   assert.equal(badQuery.status, 200);
-  assertCcHeaders(badQuery);
+  assertAiHeaders(badQuery);
 
   const badModel = await rawRequest(port, {
-    path: '/cc/ext-agg/v1/models/%zz',
+    path: '/ai/ext-agg/v1/models/%zz',
     headers: { 'x-api-key': 'ext-token' },
   });
   assert.equal(badModel.status, 400);
-  assertCcHeaders(badModel);
+  assertAiHeaders(badModel);
   assert.equal(JSON.parse(badModel.text).error.type, 'invalid_request_error');
+
+  // 4.1 起旧 `/cc` 不再是外部面：框架级解析失败走通用 400/414，
+  // 不带 AI CORS 头、不出现 5xx（上游桩抛错，触达即 5xx）。
+  const legacy = await rawRequest(port, { path: '/cc/%zz' });
+  assert.ok(legacy.status === 400 || legacy.status === 414, String(legacy.status));
+  assert.notEqual(legacy.headers['access-control-allow-origin'], '*');
 });
 
 test('B5a-AC-07：未知/停用/到期/无 token slug 的 404 按协议家族返回', async (t) => {
@@ -118,12 +124,12 @@ test('B5a-AC-07：未知/停用/到期/无 token slug 的 404 按协议家族返
     for (const path of openAiPaths) {
       const response = await ctx.app.inject({
         method: 'POST',
-        url: `/cc/${slug}${path}`,
+        url: `/ai/${slug}${path}`,
         headers: { 'x-api-key': 'any-token', 'content-type': 'application/json' },
         payload: '{}',
       });
       assert.equal(response.statusCode, 404, `${slug}${path}`);
-      assertCcHeaders(response);
+      assertAiHeaders(response);
       const body = JSON.parse(response.payload);
       assert.equal(body.type, undefined, `OpenAI 家族不得用 Anthropic 信封：${slug}${path}`);
       assert.equal(body.error.type, 'invalid_request_error', `${slug}${path}`);
@@ -132,12 +138,12 @@ test('B5a-AC-07：未知/停用/到期/无 token slug 的 404 按协议家族返
     for (const path of anthropicPaths) {
       const response = await ctx.app.inject({
         method: 'POST',
-        url: `/cc/${slug}${path}`,
+        url: `/ai/${slug}${path}`,
         headers: { 'x-api-key': 'any-token', 'content-type': 'application/json' },
         payload: '{}',
       });
       assert.equal(response.statusCode, 404, `${slug}${path}`);
-      assertCcHeaders(response);
+      assertAiHeaders(response);
       const body = JSON.parse(response.payload);
       assert.equal(body.type, 'error', `${slug}${path}`);
       assert.equal(body.error.type, 'not_found_error', `${slug}${path}`);
@@ -145,23 +151,25 @@ test('B5a-AC-07：未知/停用/到期/无 token slug 的 404 按协议家族返
   }
 });
 
-test('B5a-AC-07：/CC、/ccx、/deck/cc 不是网关；/cc 不随 /deck 双挂载', async (t) => {
+test('B5a-AC-07：/AI、/aix、/deck/ai 不是网关；/ai 不随 /deck 双挂载', async (t) => {
   const ctx = await setup(t);
   const base = await ctx.listen();
   const port = Number(new URL(base).port);
-  for (const requestPath of ['/CC/ext-agg', '/ccx/ext-agg', '/deck/cc/ext-agg']) {
+  for (const requestPath of ['/AI/ext-agg', '/aix/ext-agg', '/deck/ai/ext-agg']) {
     const response = await rawRequest(port, { path: requestPath });
     assert.equal(response.status, 404, requestPath);
     assert.notEqual(response.headers['access-control-allow-origin'], '*', requestPath);
     assert.doesNotMatch(response.text, /"type":"error"/, requestPath);
   }
-  const manifest = ctx.app.routeManifest.filter((route) => route.url.includes('/cc'));
+  const manifest = ctx.app.routeManifest.filter(
+    (route) => route.url === '/ai' || route.url.startsWith('/ai/'),
+  );
   assert.ok(manifest.length > 0);
   for (const route of manifest) {
     assert.ok(
-      route.url === '/cc' ||
-        route.url === '/cc/*' ||
-        route.url === '/cc/:slug/v1/audio/transcriptions',
+      route.url === '/ai' ||
+        route.url === '/ai/*' ||
+        route.url === '/ai/:slug/v1/audio/transcriptions',
       `根路径外不得注册：${route.url}`,
     );
     assert.equal(route.config?.external, true);
@@ -172,7 +180,7 @@ test('B5a-AC-07：/CC、/ccx、/deck/cc 不是网关；/cc 不随 /deck 双挂�
     assert.ok(methods.has(method), `缺少逐方法注册：${method}`);
   }
   assert.equal(
-    ctx.app.routeManifest.some((route) => route.url.startsWith('/deck/cc')),
+    ctx.app.routeManifest.some((route) => route.url.startsWith('/deck/ai')),
     false,
   );
 });
@@ -182,7 +190,7 @@ test('B5a-AC-07：未知路径按 Anthropic/OpenAI 协议体返回，B1 横切�
   const auth = { 'x-api-key': 'ext-token' };
   const openai = await ctx.app.inject({
     method: 'POST',
-    url: '/cc/ext-agg/v1/videos/abc/extra',
+    url: '/ai/ext-agg/v1/videos/abc/extra',
     headers: { ...auth, origin: 'https://evil.example', 'content-type': 'text/plain' },
     payload: 'not-json',
   });
@@ -192,7 +200,7 @@ test('B5a-AC-07：未知路径按 Anthropic/OpenAI 协议体返回，B1 横切�
 
   const anthropic = await ctx.app.inject({
     method: 'GET',
-    url: '/cc/ext-agg/nope',
+    url: '/ai/ext-agg/nope',
     headers: { ...auth, origin: 'https://evil.example' },
   });
   assert.equal(anthropic.statusCode, 404);
@@ -201,7 +209,7 @@ test('B5a-AC-07：未知路径按 Anthropic/OpenAI 协议体返回，B1 横切�
   // 无 Content-Type 的 POST 不得被 B1 415 拦截；CSRF 跨站不得 403。
   const noType = await ctx.app.inject({
     method: 'POST',
-    url: '/cc/ext-agg/v1/embeddings',
+    url: '/ai/ext-agg/v1/embeddings',
     headers: auth,
     payload: '{}',
   });
@@ -209,12 +217,14 @@ test('B5a-AC-07：未知路径按 Anthropic/OpenAI 协议体返回，B1 横切�
   assert.notEqual(noType.statusCode, 403);
 });
 
-test('B5a-AC-10：/cc 不进 OpenAPI/前端类型，契约只新增 /api/v1/ai/chat', () => {
+test('B5a-AC-10：旧 /cc 与外部 /ai 不进 OpenAPI/前端类型，契约只新增 /api/v1/ai/chat', () => {
   const openapi = fs.readFileSync(path.join(ROOT, 'contracts/openapi.json'), 'utf8');
   const types = fs.readFileSync(path.join(ROOT, 'web/src/lib/contracts/generated.ts'), 'utf8');
   assert.ok(!openapi.includes('/cc'));
   assert.ok(!types.includes('/cc'));
   const doc = JSON.parse(openapi);
+  assert.equal(Object.hasOwn(doc.paths, '/ai'), false);
+  assert.equal(Object.hasOwn(doc.paths, '/ai/*'), false);
   assert.ok(doc.paths['/api/v1/ai/chat']);
   assert.equal(doc.paths['/api/v1/ai/chat'].post.operationId, 'aiChat');
   assert.equal(Object.keys(doc.paths).length, 120);

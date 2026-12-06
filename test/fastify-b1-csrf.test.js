@@ -192,11 +192,13 @@ test('auth 写路由（setup/login/logout）跨站 Origin 403', async () => {
     });
     assertCsrfError(response);
   }
+  // 旧 /deck 前缀不再挂载 auth 路由：跨站请求也只会得到 404，不进入 CSRF 判定。
   const deckLogout = await send('/deck/api/v1/auth/logout', {
     method: 'POST',
     headers: { origin: 'https://evil.example' },
   });
-  assertCsrfError(deckLogout);
+  assert.equal(deckLogout.status, 404);
+  assert.equal(deckLogout.text, 'Not Found');
 });
 
 test('不可信代理的 forwarded 头不参与同源判断', async () => {

@@ -9,19 +9,19 @@
 import { normalizeRuleType } from '../legado/rules/index.js';
 
 export function aggregatePublicPath(aggregate) {
-  if (aggregate?.kind === 'profile') return `/profile/${aggregate?.slug || ''}.yaml`;
+  if (aggregate?.kind === 'profile') return `/profile/${aggregate?.slug || ''}`;
   if (aggregate?.kind === 'rules') {
     const ruleType = normalizeRuleType(aggregate?.config?.ruleType);
-    if (ruleType === 'replace') return `/rules/replacerule/${aggregate.slug}.json`;
-    if (ruleType === 'toc') return `/rules/tocrule/${aggregate.slug}.json`;
-    return `/rules/proxy/${aggregate.slug}.list`;
+    if (ruleType === 'replace') return `/rules/replacerule/${aggregate.slug}`;
+    if (ruleType === 'toc') return `/rules/tocrule/${aggregate.slug}`;
+    return `/rules/proxy/${aggregate.slug}`;
   }
-  if (aggregate?.kind === 'tvbox') return `/tvbox/${aggregate.slug}.json`;
-  if (aggregate?.kind === 'book_source') return `/booksource/${aggregate.slug}.json`;
+  if (aggregate?.kind === 'tvbox') return `/tvbox/${aggregate.slug}`;
+  if (aggregate?.kind === 'book_source') return `/booksource/${aggregate.slug}`;
   if (aggregate?.kind === 'ai') return `/ai/${aggregate.slug}`;
   if (aggregate?.kind === 'file') {
-    if (aggregate.config?.format === 'opml') return `/opml/${aggregate.slug}.xml`;
-    if (aggregate.config?.format === 'raw') return `/raw/${aggregate.slug}.txt`;
+    if (aggregate.config?.format === 'opml') return `/opml/${aggregate.slug}`;
+    if (aggregate.config?.format === 'raw') return `/raw/${aggregate.slug}`;
     // 已存格式损坏时不下发可命中的路径（fail-closed）。
     return '';
   }

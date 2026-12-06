@@ -111,7 +111,7 @@ async function api(
 }
 
 async function gateway(pathname) {
-  const response = await fetch(`${base}/cc/pricing-api${pathname}`, {
+  const response = await fetch(`${base}/ai/pricing-api${pathname}`, {
     headers: { authorization: `Bearer ${TOKEN}` },
   });
   const text = await response.text();

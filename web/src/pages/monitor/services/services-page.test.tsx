@@ -91,7 +91,7 @@ function makeResponse(overrides: MonitorsFixture = {}): MonitorsResponse {
       statusPage: overrides.statusPage ?? {
         enabled: false,
         tokenRequired: false,
-        path: '/status-page/abc',
+        path: '/status/abc',
         tokenHint: '',
       },
     },
@@ -294,7 +294,7 @@ describe('服务 tab · 详情与操作', () => {
       data: {
         enabled: true,
         tokenRequired: true,
-        path: '/status-page/8f3c2a1b',
+        path: '/status/8f3c2a1b',
         tokenHint: 'st_••••1a2b',
       },
     });
@@ -308,7 +308,7 @@ describe('服务 tab · 详情与操作', () => {
         '?token=••••••••',
       ),
     );
-    expect(dialog.textContent).toContain('/status-page/8f3c2a1b');
+    expect(dialog.textContent).toContain('/status/8f3c2a1b');
     expect(dialog.textContent).not.toContain('st_');
     expect(apiMocks.statusPageToken).not.toHaveBeenCalled();
   });

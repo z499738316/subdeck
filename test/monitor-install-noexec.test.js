@@ -115,7 +115,7 @@ function namespaceScript(sandbox, mode) {
   }
   const tmpdir = mode === 'normal' ? sandbox.normal : sandbox.noexec;
   const env = [
-    `SUBDECK_AGENT_BASE_URL='https://subdeck.example.invalid/deck'`,
+    `SUBDECK_AGENT_BASE_URL='https://subdeck.example.invalid'`,
     `SUBDECK_AGENT_VERSION='${version}'`,
     `SUBDECK_AGENT_TOKEN='${TOKEN}'`,
     `TMPDIR='${tmpdir}'`,

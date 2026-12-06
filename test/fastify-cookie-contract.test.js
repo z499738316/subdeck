@@ -1,0 +1,284 @@
+/*
+ * 4.1 Cookie 契约：
+ * - 生产代码只允许 @fastify/cookie 的 reply.setCookie/clearCookie 写会话 Cookie，
+ *   不得再出现手写 Set-Cookie 的第二条路径（注释豁免）；
+ * - 属性语义不变：cd_session、值 URL 编码一次、Path=/、HttpOnly、SameSite=Lax、
+ *   Max-Age 取 auth 服务常量、仅可信代理 X-Forwarded-Proto=https 时 Secure、
+ *   仅合法 COOKIE_DOMAIN 写 Domain；
+ * - 401/429 不写 set-cookie；logout 204 与改密后旧 Cookie 再访问 /api/v1/auth/me
+ *   为未认证。
+ * 不逐字节/按属性顺序断言整串，统一按属性解析；不打印 token。
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { closeB3a, createB3aApp, setupAdmin } from './helpers/b3a-app.js';
+import { SESSION_COOKIE, SESSION_MAX_AGE } from '../src/modules/auth/core/service.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PASSWORD = 'admin-pass-123';
+const JSON_HEADERS = { 'content-type': 'application/json' };
+
+/* ---------- 静态扫描：只允许 reply.setCookie/clearCookie ---------- */
+
+function listJsFiles(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) listJsFiles(full, out);
+    else if (entry.isFile() && entry.name.endsWith('.js')) out.push(full);
+  }
+  return out;
+}
+
+/** 去掉块注释与行注释（保留字符串里的 https:// 等）。 */
+export function stripComments(text) {
+  return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/[^\n]*/g, '$1');
+}
+
+const FORBIDDEN_SET_COOKIE = [
+  [/\.\s*header\s*\(\s*['"`]set-cookie['"`]/i, 'reply.header(Set-Cookie)'],
+  [/\.\s*setHeader\s*\(\s*['"`]set-cookie['"`]/i, 'setHeader(Set-Cookie)'],
+  [/\[\s*['"`]set-cookie['"`]\s*\]\s*=/i, "headers['Set-Cookie'] 赋值"],
+  [/writeHead\s*\([^)]*set-cookie/is, 'raw.writeHead(...Set-Cookie)'],
+  [/['"`]set-cookie['"`]\s*:/i, '对象字面量 Set-Cookie 头'],
+];
+
+test('生产代码只允许 reply.setCookie/clearCookie 写会话 Cookie（注释豁免）', () => {
+  const hits = [];
+  let setCookieUses = 0;
+  for (const file of listJsFiles(path.join(ROOT, 'src'))) {
+    const code = stripComments(fs.readFileSync(file, 'utf8'));
+    if (/\breply\s*\.\s*(?:setCookie|clearCookie)\s*\(/.test(code)) setCookieUses += 1;
+    const lines = code.split('\n');
+    for (const [pattern, label] of FORBIDDEN_SET_COOKIE) {
+      for (let index = 0; index < lines.length; index += 1) {
+        if (pattern.test(lines[index])) {
+          hits.push(`${path.relative(ROOT, file)}:${index + 1} ${label}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(hits, [], `发现手写 Set-Cookie：\n${hits.join('\n')}`);
+  assert.ok(setCookieUses > 0, '应存在 reply.setCookie/clearCookie 的写入路径');
+});
+
+/* ---------- 行为断言 ---------- */
+
+function parseSetCookieHeader(header) {
+  const list = Array.isArray(header) ? header : header ? [header] : [];
+  return list.map((raw) => {
+    const parts = String(raw)
+      .split(';')
+      .map((item) => item.trim());
+    const pair = parts.shift();
+    const eq = pair.indexOf('=');
+    const name = pair.slice(0, eq);
+    const value = pair.slice(eq + 1);
+    const attrs = new Map();
+    for (const part of parts) {
+      const index = part.indexOf('=');
+      if (index < 0) attrs.set(part.toLowerCase(), true);
+      else attrs.set(part.slice(0, index).toLowerCase(), part.slice(index + 1));
+    }
+    return { name, value, attrs, raw: String(raw) };
+  });
+}
+
+function sessionCookieOf(response, name = SESSION_COOKIE) {
+  return parseSetCookieHeader(response.headers['set-cookie']).find((item) => item.name === name);
+}
+
+/** 值必须可 URL 解码一次且不含 Cookie 分隔符/控制字符（不打印值）。 */
+function assertCookieValueEncodedOnce(value) {
+  assert.equal(typeof value, 'string');
+  let decoded;
+  assert.doesNotThrow(() => {
+    decoded = decodeURIComponent(value);
+  }, 'Cookie 值必须可 URL 解码');
+  assert.ok(decoded.length > 0);
+  assert.equal(encodeURIComponent(decoded), value, 'Cookie 值只编码一次');
+  // eslint-disable-next-line no-control-regex -- 有意检查 Cookie 值中的控制字符
+  assert.doesNotMatch(decoded, /[;,\s\u0000-\u001f\u007f]/);
+}
+
+function assertBaseAttrs(cookie, { secure = false, domain } = {}) {
+  assert.equal(cookie.name, SESSION_COOKIE);
+  assertCookieValueEncodedOnce(cookie.value);
+  assert.equal(cookie.attrs.get('path'), '/');
+  assert.equal(cookie.attrs.get('httponly'), true);
+  assert.equal(String(cookie.attrs.get('samesite')).toLowerCase(), 'lax');
+  assert.equal(Number(cookie.attrs.get('max-age')), SESSION_MAX_AGE);
+  assert.equal(cookie.attrs.has('secure'), secure, `Secure=${secure}`);
+  if (domain === undefined) assert.equal(cookie.attrs.has('domain'), false, '不得写 Domain');
+  else assert.equal(cookie.attrs.get('domain'), domain);
+}
+
+function setupRequest(body = {}) {
+  return {
+    method: 'POST',
+    url: '/api/v1/auth/setup',
+    headers: JSON_HEADERS,
+    payload: JSON.stringify({ username: 'admin', password: PASSWORD, ...body }),
+  };
+}
+
+function loginRequest(password = PASSWORD, headers = {}) {
+  return {
+    method: 'POST',
+    url: '/api/v1/auth/login',
+    headers: { ...JSON_HEADERS, ...headers },
+    payload: JSON.stringify({ username: 'admin', password }),
+  };
+}
+
+function meRequest(cookie) {
+  return { method: 'GET', url: '/api/v1/auth/me', headers: { cookie } };
+}
+
+test('setup/login 属性：名称、一次性编码、Path/HttpOnly/SameSite/Max-Age、HTTP 无 Secure', async (t) => {
+  const context = await createB3aApp();
+  t.after(() => closeB3a(context));
+  const { app } = context;
+
+  const setup = await app.inject(setupRequest());
+  assert.equal(setup.statusCode, 201, setup.payload);
+  const setupCookie = sessionCookieOf(setup);
+  assert.ok(setupCookie, 'setup 必须写 cd_session');
+  assertBaseAttrs(setupCookie);
+  assert.equal(parseSetCookieHeader(setup.headers['set-cookie']).length, 1, '只写一条会话 Cookie');
+
+  const logout = await app.inject({
+    method: 'POST',
+    url: '/api/v1/auth/logout',
+    headers: { cookie: `${SESSION_COOKIE}=${setupCookie.value}` },
+  });
+  assert.equal(logout.statusCode, 204);
+  const cleared = sessionCookieOf(logout);
+  assert.ok(cleared, 'logout 必须清 Cookie');
+  assert.equal(cleared.value, '');
+  assert.equal(Number(cleared.attrs.get('max-age')), 0);
+  assert.equal(cleared.attrs.get('path'), '/');
+  assert.equal(cleared.attrs.get('httponly'), true);
+  assert.equal(String(cleared.attrs.get('samesite')).toLowerCase(), 'lax');
+  assert.equal(cleared.attrs.has('secure'), false);
+
+  const login = await app.inject(loginRequest());
+  assert.equal(login.statusCode, 200, login.payload);
+  const loginCookie = sessionCookieOf(login);
+  assert.ok(loginCookie, 'login 必须写 cd_session');
+  assertBaseAttrs(loginCookie);
+  assert.notEqual(loginCookie.value, setupCookie.value, '每次会话 token 必须不同');
+});
+
+test('Secure 只在可信代理 X-Forwarded-Proto=https 时出现', async (t) => {
+  const previous = process.env.TRUST_PROXY;
+  process.env.TRUST_PROXY = '127.0.0.1';
+  t.after(() => {
+    if (previous === undefined) delete process.env.TRUST_PROXY;
+    else process.env.TRUST_PROXY = previous;
+  });
+  const context = await createB3aApp();
+  t.after(() => closeB3a(context));
+  const { app } = context;
+
+  const direct = await app.inject(setupRequest());
+  assert.equal(direct.statusCode, 201, direct.payload);
+  assertBaseAttrs(sessionCookieOf(direct), { secure: false });
+
+  const forwarded = await app.inject(loginRequest(PASSWORD, { 'x-forwarded-proto': 'https' }));
+  assert.equal(forwarded.statusCode, 200, forwarded.payload);
+  assertBaseAttrs(sessionCookieOf(forwarded), { secure: true });
+
+  // 不可信代理头不改变 Secure（清掉信任列表后再发同样头）。
+  delete process.env.TRUST_PROXY;
+  const untrusted = await app.inject(loginRequest(PASSWORD, { 'x-forwarded-proto': 'https' }));
+  assert.equal(untrusted.statusCode, 200, untrusted.payload);
+  assertBaseAttrs(sessionCookieOf(untrusted), { secure: false });
+});
+
+test('COOKIE_DOMAIN：合法值写 Domain，非法/空不写', async (t) => {
+  const valid = await createB3aApp({ cookieDomain: '.example.test' });
+  t.after(() => closeB3a(valid));
+  const validSetup = await valid.app.inject(setupRequest());
+  assert.equal(validSetup.statusCode, 201, validSetup.payload);
+  assertBaseAttrs(sessionCookieOf(validSetup), { domain: '.example.test' });
+
+  for (const cookieDomain of ['', 'bad domain', 'evil.test; Path=/', '.bad/domain']) {
+    const context = await createB3aApp({ cookieDomain });
+    t.after(() => closeB3a(context));
+    const setup = await context.app.inject(setupRequest());
+    assert.equal(setup.statusCode, 201, setup.payload);
+    assertBaseAttrs(sessionCookieOf(setup), { domain: undefined });
+  }
+});
+
+test('401 错误密码与登录限流 429 都不写 set-cookie', async (t) => {
+  const context = await createB3aApp();
+  t.after(() => closeB3a(context));
+  const { app } = context;
+  const { cookie } = await setupAdmin(app);
+  assert.ok(cookie);
+
+  const wrong = await app.inject(loginRequest('wrong-password'));
+  assert.equal(wrong.statusCode, 401);
+  assert.equal(wrong.headers['set-cookie'], undefined);
+  assert.equal(JSON.parse(wrong.payload).error.code, 'invalid_credentials');
+
+  for (let index = 0; index < 5; index += 1) {
+    const failed = await app.inject(loginRequest('wrong-password'));
+    assert.equal(failed.statusCode, 401, `第 ${index + 1} 次失败`);
+    assert.equal(failed.headers['set-cookie'], undefined);
+  }
+  const limited = await app.inject(loginRequest());
+  assert.equal(limited.statusCode, 429);
+  assert.equal(limited.headers['set-cookie'], undefined);
+  assert.equal(limited.headers['retry-after'], '60');
+  assert.equal(JSON.parse(limited.payload).error.code, 'rate_limited');
+});
+
+test('logout 204 后旧 Cookie 未认证；改密 200 清 Cookie 且旧会话失效', async (t) => {
+  const context = await createB3aApp();
+  t.after(() => closeB3a(context));
+  const { app } = context;
+  const { cookie } = await setupAdmin(app);
+
+  const before = await app.inject(meRequest(cookie));
+  assert.equal(JSON.parse(before.payload).data.authenticated, true);
+
+  const logout = await app.inject({
+    method: 'POST',
+    url: '/api/v1/auth/logout',
+    headers: { cookie },
+  });
+  assert.equal(logout.statusCode, 204);
+  assert.equal(logout.payload, '');
+  const cleared = sessionCookieOf(logout);
+  assert.ok(cleared);
+  assert.equal(Number(cleared.attrs.get('max-age')), 0);
+
+  const afterLogout = await app.inject(meRequest(cookie));
+  assert.equal(afterLogout.statusCode, 200);
+  assert.equal(JSON.parse(afterLogout.payload).data.authenticated, false);
+
+  // 重新登录后改密：响应清 Cookie，旧会话（服务端 destroyAll）立即失效。
+  const login = await app.inject(loginRequest());
+  assert.equal(login.statusCode, 200, login.payload);
+  const live = `${SESSION_COOKIE}=${sessionCookieOf(login).value}`;
+  const changed = await app.inject({
+    method: 'PUT',
+    url: '/api/v1/settings/password',
+    headers: { ...JSON_HEADERS, cookie: live },
+    payload: JSON.stringify({ currentPassword: PASSWORD, newPassword: 'admin-pass-456' }),
+  });
+  assert.equal(changed.statusCode, 200, changed.payload);
+  assert.equal(JSON.parse(changed.payload).data.passwordChanged, true);
+  const changedCookie = sessionCookieOf(changed);
+  assert.ok(changedCookie, '改密必须清 Cookie');
+  assert.equal(changedCookie.value, '');
+  assert.equal(Number(changedCookie.attrs.get('max-age')), 0);
+  const afterChange = await app.inject(meRequest(live));
+  assert.equal(afterChange.statusCode, 200);
+  assert.equal(JSON.parse(afterChange.payload).data.authenticated, false);
+});

@@ -234,7 +234,7 @@ function assertOfflineSums(entries) {
   assert.deepEqual(names.sort(), ['install.sh', 'linux-amd64', 'linux-arm64']);
 }
 
-test('B4-AC-01 创建：201 + Location（根与 /deck）+ HostView 白名单 + 审计', async (t) => {
+test('B4-AC-01 创建：201 + Location（根路径唯一）+ HostView 白名单 + 审计', async (t) => {
   const context = await setup(t);
   const rootCreate = await context.request('POST', '/api/v1/hosts', {
     body: { name: 'Alpha-Host', group: 'g1', tags: ['alpha'] },
@@ -249,21 +249,20 @@ test('B4-AC-01 创建：201 + Location（根与 /deck）+ HostView 白名单 + �
   );
   assertNoSecret(rootBody, '创建响应');
 
+  // 旧 /deck 前缀不再挂载管理 API：404 且不落库、不写审计、不回 Location。
   const deckCreate = await context.request('POST', '/deck/api/v1/hosts', {
     body: { name: 'Deck-Host' },
   });
-  const deckBody = assertJson(deckCreate, 201);
-  assert.equal(deckCreate.headers.location, `/deck/api/v1/hosts/${deckBody.data.id}`);
-  assertHostView(deckBody.data);
+  assert.equal(deckCreate.statusCode, 404);
+  assert.equal(deckCreate.headers.location, undefined);
+  assert.equal(tableCount(context.db, 'hosts'), 1);
 
   const audits = auditRows(context.db, 'host.create');
-  assert.equal(audits.length, 2);
+  assert.equal(audits.length, 1);
   const rootAudit = audits.find((row) => row.target_id === rootBody.data.id);
   assert.equal(rootAudit.request_id, rootCreate.headers['x-request-id']);
   assert.deepEqual(detailOf(rootAudit), { group: 'g1', expiresAt: null, tags: ['alpha'] });
   assertNoSecret(detailOf(rootAudit), 'host.create detail');
-  const deckAudit = audits.find((row) => row.target_id === deckBody.data.id);
-  assert.equal(deckAudit.request_id, deckCreate.headers['x-request-id']);
 });
 
 test('B4-AC-01 创建校验：重名 409 与边界 422 且不落库', async (t) => {
@@ -498,7 +497,7 @@ test('B4-AC-01 rotate：lastRotatedAt 无 token，旧 token 与旧短链立即�
   assert.equal(report.statusCode, 401);
   assert.deepEqual(JSON.parse(report.payload), { error: { message: '主机凭据无效' } });
 
-  const linkResponse = await context.app.inject({ method: 'GET', url: `/i/${linkId}` });
+  const linkResponse = await context.app.inject({ method: 'GET', url: `/install/${linkId}` });
   assert.equal(linkResponse.statusCode, 404);
   assert.equal(linkResponse.payload, 'Not Found');
   const redeem = auditRows(context.db, 'host.install_link.redeem').at(-1);
@@ -561,12 +560,12 @@ test('B4-AC-01 install-link：短链、30 分钟 TTL 与重新生成失效', asy
 
   const second = await createInstallLink(context, host.id);
   const oldId = first.url.split('/install/')[1];
-  const oldResponse = await context.app.inject({ method: 'GET', url: `/i/${oldId}` });
+  const oldResponse = await context.app.inject({ method: 'GET', url: `/install/${oldId}` });
   assert.equal(oldResponse.statusCode, 404);
   assert.equal(oldResponse.payload, 'Not Found');
   const newResponse = await context.app.inject({
     method: 'GET',
-    url: `/i/${second.url.split('/install/')[1]}`,
+    url: `/install/${second.url.split('/install/')[1]}`,
   });
   assert.equal(newResponse.statusCode, 200);
 

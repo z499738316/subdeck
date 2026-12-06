@@ -185,7 +185,7 @@ async function createTvboxPublicOutputResource() {
   // 资源直链已停用；公开出口是 TVBox 聚合的兼容单仓输出。
   assert.equal((await publicGet(`/tvbox/${resource.slug}.json`)).response.status, 404);
 
-  const first = await publicGet(`/tvbox/${aggregate.slug}.json?format=single`);
+  const first = await publicGet(`/tvbox/${aggregate.slug}?format=single`);
   assert.equal(first.response.status, 200, first.text);
   const firstConfig = JSON.parse(first.text);
   assert.deepEqual(firstConfig, JSON.parse(content));
@@ -193,8 +193,13 @@ async function createTvboxPublicOutputResource() {
   assert.ok(etag1);
   assert.equal(etag1, `"${sha1(first.text)}"`);
 
-  const repeat = await publicGet(`/tvbox/${aggregate.slug}.json?format=single`);
+  const repeat = await publicGet(`/tvbox/${aggregate.slug}?format=single`);
   assert.equal(repeat.text, first.text, '无模板时同一聚合输出逐字节一致');
+  // 旧 .json 后缀即使聚合存在也 404；资源直链上方已断言 404。
+  assert.equal(
+    (await publicGet(`/tvbox/${aggregate.slug}.json?format=single`)).response.status,
+    404,
+  );
   return { resource, aggregate, etag1 };
 }
 
@@ -251,7 +256,7 @@ async function assertTvboxTemplateValidationAndSave(resource) {
 }
 
 async function assertTvboxTemplateApplied(resource, aggregate, etag1) {
-  const second = await publicGet(`/tvbox/${aggregate.slug}.json?format=single`);
+  const second = await publicGet(`/tvbox/${aggregate.slug}?format=single`);
   assert.equal(second.response.status, 200);
   const parsed = JSON.parse(second.text);
   assert.equal(parsed.sites[0].api, 'https://api.example/config');
@@ -263,7 +268,7 @@ async function assertTvboxTemplateApplied(resource, aggregate, etag1) {
   assert.ok(etag2);
   assert.notEqual(etag2, etag1);
 
-  const notModified = await publicGet(`/tvbox/${aggregate.slug}.json?format=single`, {
+  const notModified = await publicGet(`/tvbox/${aggregate.slug}?format=single`, {
     'if-none-match': etag2,
   });
   assert.equal(notModified.response.status, 304);
@@ -297,17 +302,18 @@ test('多仓索引设置模板后公开内容不变', async () => {
   const content = `{\n  "urls": [\n    {"name": "A", "url": "https://a.example/tvbox.json"}\n  ]\n}`;
   const resource = insertTvbox(content, { name: '多仓公开' });
   const aggregate = await createTvboxAggregate('api-tvbox-multi', [resource.id]);
-  const before = await publicGet(`/tvbox/${aggregate.slug}.json`);
+  const before = await publicGet(`/tvbox/${aggregate.slug}`);
   assert.equal(before.response.status, 200, before.text);
   assert.deepEqual(JSON.parse(before.text), JSON.parse(content));
   await api(`/api/v1/resources/${resource.id}/tvbox-templates`, {
     method: 'PUT',
     body: { epgTemplate: 'https://epg.example/{name}.xml' },
   });
-  const result = await publicGet(`/tvbox/${aggregate.slug}.json`);
+  const result = await publicGet(`/tvbox/${aggregate.slug}`);
   assert.equal(result.response.status, 200);
   assert.equal(result.text, before.text, '多仓索引只透传外部 urls，不受资源模板影响');
   assert.equal((await publicGet(`/tvbox/${resource.slug}.json`)).response.status, 404);
+  assert.equal((await publicGet(`/tvbox/${aggregate.slug}.json`)).response.status, 404);
 });
 
 test('体检 API：summary、启动、取消与详情', async () => {

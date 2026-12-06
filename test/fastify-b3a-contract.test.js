@@ -1,7 +1,7 @@
 /*
  * B3a-AC-07 + B3b-AC-10：契约产物与路由集合。OpenAPI 两次生成一致、committed 生成物一致、
- * 157 条操作（B3a 19 + B3b 58 + B3c 17 + B4 25 + B5a 1 + B5b 37）、公开集合 8、无 csrf:false、
- * 旧路径 404、405+Allow、响应 schema 严格。
+ * 157 条操作（B3a 19 + B3b 58 + B3c 17 + B4 25 + B5a 1 + B5b 37）、公开集合 4、无 csrf:false、
+ * 旧路径 404、405+Allow、响应 schema 严格。4.1 起只注册根路径，无 /deck 副本。
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -136,11 +136,10 @@ function assertStrictObjects(schema, trail, errors) {
   if (schema.items) assertStrictObjects(schema.items, [...trail, '[]'], errors);
 }
 
-function withoutCsrf(value) {
-  if (!value || typeof value !== 'object' || !value.data) return value;
-  const data = { ...value.data };
-  delete data.csrfToken;
-  return { ...value, data };
+function expandedMethods(routeManifest, prefix) {
+  return routeManifest
+    .filter((route) => route.url.startsWith(prefix) && route.config?.external !== true)
+    .flatMap((route) => route.methods.map((method) => String(method).toUpperCase()));
 }
 
 test('生成器两次逐字节一致且与 committed 生成物一致', () => {
@@ -173,6 +172,8 @@ test('生成器两次逐字节一致且与 committed 生成物一致', () => {
     );
     assert.equal(operations, 157);
     assert.equal(doc.servers, undefined);
+    const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+    assert.equal(doc.info.version, pkg.version);
     assert.equal(
       Object.keys(doc.paths).some((item) => item.startsWith('/deck')),
       false,
@@ -182,20 +183,28 @@ test('生成器两次逐字节一致且与 committed 生成物一致', () => {
   }
 });
 
-test('路由集合：157×2、公开 8、无 csrf:false、响应 schema 严格', async (t) => {
-  const context = await createB3aApp();
-  t.after(() => closeB3a(context));
-  const { app } = context;
+function assertRootManifest(app) {
   const apiRoutes = app.routeManifest.filter(
-    (route) => /\/api\/v1\//.test(route.url) && route.config?.external !== true,
+    (route) => route.url.startsWith('/api/v1/') && route.config?.external !== true,
   );
   const root = apiRoutes.filter((route) => route.url.startsWith('/api/v1/'));
-  const deck = apiRoutes.filter((route) => route.url.startsWith('/deck/api/v1/'));
   assert.equal(root.length, 157);
-  assert.equal(deck.length, 157);
+  assert.equal(expandedMethods(app.routeManifest, '/api/v1/').length, 159);
+  assert.equal(
+    app.routeManifest.some((route) => route.url.startsWith('/deck')),
+    false,
+    '4.1 起不得注册 /deck 副本',
+  );
+  assert.deepEqual(
+    root
+      .filter((route) => route.methods.includes('HEAD'))
+      .map((route) => route.url)
+      .sort(),
+    ['/api/v1/hosts/:id/install-script', '/api/v1/hosts/:id/offline-package'],
+  );
 
   const publicRoutes = apiRoutes.filter((route) => route.config?.auth === false);
-  assert.equal(publicRoutes.length, 8);
+  assert.equal(publicRoutes.length, 4);
   assert.equal(
     publicRoutes.every((route) => route.url.includes('/auth/')),
     true,
@@ -204,7 +213,10 @@ test('路由集合：157×2、公开 8、无 csrf:false、响应 schema 严格',
     apiRoutes.some((route) => route.config?.csrf === false),
     false,
   );
+  return root;
+}
 
+function assertResponseSchemas(root) {
   for (const route of root) {
     assert.ok(route.schema, `${route.url} 缺少 schema`);
     const meta = API_ROUTES.find(
@@ -227,10 +239,10 @@ test('路由集合：157×2、公开 8、无 csrf:false、响应 schema 严格',
     assertStrictObjects(success[successStatus], [route.url, successStatus], errors);
     assert.deepEqual(errors, [], errors.join('\n'));
   }
-  for (const name of ['SettingsResponse', 'AccessLogsResponse', 'TrafficResponse']) {
-    assert.ok(API_SCHEMAS[name], name);
-  }
   for (const name of [
+    'SettingsResponse',
+    'AccessLogsResponse',
+    'TrafficResponse',
     'ResourceView',
     'AggregateView',
     'SubscriptionSummary',
@@ -238,6 +250,13 @@ test('路由集合：157×2、公开 8、无 csrf:false、响应 schema 严格',
   ]) {
     assert.ok(API_SCHEMAS[name], name);
   }
+}
+
+test('路由集合：根 159（157 操作 + 2 HEAD 别名）、公开 4、无 csrf:false、响应 schema 严格', async (t) => {
+  const context = await createB3aApp();
+  t.after(() => closeB3a(context));
+  const root = assertRootManifest(context.app);
+  assertResponseSchemas(root);
 });
 
 async function assertMethodNotAllowed(app, cookie) {
@@ -255,17 +274,22 @@ async function assertMethodNotAllowed(app, cookie) {
   }
 }
 
-test('旧路径 404、HEAD/OPTIONS 405+Allow、根/deck 同输入同状态', async (t) => {
+test('旧路径 404、HEAD/OPTIONS 405+Allow', async (t) => {
   const context = await createB3aApp();
   t.after(() => closeB3a(context));
   const { app } = context;
   const { cookie } = await setupAdmin(app);
   for (const pathname of OLD_PATHS) {
-    for (const url of [pathname, `/deck${pathname}`]) {
-      const res = await app.inject({ method: 'GET', url, headers: { cookie } });
-      assert.equal(res.statusCode, 404, url);
-      assert.equal(JSON.parse(res.payload).error.code, 'not_found', url);
-    }
+    const res = await app.inject({ method: 'GET', url: pathname, headers: { cookie } });
+    assert.equal(res.statusCode, 404, pathname);
+    assert.equal(JSON.parse(res.payload).error.code, 'not_found', pathname);
+
+    // 旧 /deck 前缀 4.1 起整体移除：不进 API 路由匹配，回落纯文本 404。
+    const deckUrl = `/deck${pathname}`;
+    const deckRes = await app.inject({ method: 'GET', url: deckUrl, headers: { cookie } });
+    assert.equal(deckRes.statusCode, 404, deckUrl);
+    assert.equal(deckRes.headers['content-type'], 'text/plain; charset=utf-8', deckUrl);
+    assert.equal(deckRes.payload, 'Not Found', deckUrl);
   }
 
   const headSettings = await app.inject({ method: 'HEAD', url: '/api/v1/settings' });
@@ -278,33 +302,6 @@ test('旧路径 404、HEAD/OPTIONS 405+Allow、根/deck 同输入同状态', asy
   assert.equal(headMe.statusCode, 405);
   assert.equal(headMe.headers.allow, 'GET');
   await assertMethodNotAllowed(app, cookie);
-
-  const rootMe = await app.inject({ method: 'GET', url: '/api/v1/auth/me', headers: { cookie } });
-  const deckMe = await app.inject({
-    method: 'GET',
-    url: '/deck/api/v1/auth/me',
-    headers: { cookie },
-  });
-  assert.deepEqual(
-    withoutCsrf(JSON.parse(deckMe.payload)),
-    withoutCsrf(JSON.parse(rootMe.payload)),
-  );
-
-  const rootSettings = await app.inject({
-    method: 'GET',
-    url: '/api/v1/settings',
-    headers: { cookie },
-  });
-  const deckSettings = await app.inject({
-    method: 'GET',
-    url: '/deck/api/v1/settings',
-    headers: { cookie },
-  });
-  assert.equal(rootSettings.statusCode, 200);
-  assert.equal(deckSettings.statusCode, 200);
-  const rootBody = JSON.parse(rootSettings.payload);
-  const deckBody = JSON.parse(deckSettings.payload);
-  assert.deepEqual(rootBody.data.settings, deckBody.data.settings);
 });
 
 test('buildApp() 无 db 仍只提供 B1 auth 面', async () => {

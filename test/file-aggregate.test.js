@@ -259,7 +259,7 @@ test('列表包含文件聚合：?kind=file 只返回文件类型，路径/统�
   for (const item of fileItems) {
     assert.equal(item.kind, 'file');
     assert.ok(['opml', 'raw'].includes(item.config.format));
-    assert.match(item.publicPath, /^\/(opml|raw)\/file-[a-z0-9]{8}(?:\.(xml|txt))?$/);
+    assert.match(item.publicPath, /^\/(opml|raw)\/file-[a-z0-9]{8}$/);
     assert.equal(typeof item.enabled, 'boolean');
     assert.equal(typeof item.stats.resources, 'number');
     assert.ok(Object.hasOwn(item.stats, 'feeds') || Object.hasOwn(item.stats, 'bytes'));

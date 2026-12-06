@@ -103,7 +103,7 @@ async function gateway(
 ) {
   const headers = { ...extraHeaders };
   if (body !== undefined) headers['content-type'] = 'application/json';
-  const response = await fetch(`${base}/cc/${slug}${pathname}`, {
+  const response = await fetch(`${base}/ai/${slug}${pathname}`, {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -382,7 +382,7 @@ async function assertChatMappingForwarding() {
   assert.equal(requests.at(-1).url, '/v1/chat/completions');
   assert.equal(requests.at(-1).method, 'POST');
   assert.equal(requests.at(-1).body.model, 'chat-up');
-  const chatRow = await findAccessRow(`/cc/${AGG}/v1/chat/completions`);
+  const chatRow = await findAccessRow(`/ai/${AGG}/v1/chat/completions`);
   assert.ok(chatRow, '成功请求应写入访问日志');
   assert.equal(chatRow.model, 'chat-logical');
   assert.equal(chatRow.upstreamModel, 'chat-up');
@@ -400,7 +400,7 @@ async function assertChatMappingForwarding() {
   assert.equal(requests.at(-1).url, '/custom/chat');
   assert.equal(requests.at(-1).body, null, 'GET 端点不携带请求体');
   const aliasRow = await findAccessRow(
-    `/cc/${AGG}/v1/chat/completions`,
+    `/ai/${AGG}/v1/chat/completions`,
     (entry) => entry.model === 'chat-alt-alias',
   );
   assert.ok(aliasRow, '映射别名应写入访问日志');
@@ -422,7 +422,7 @@ async function assertChatAltAndDisabledRows() {
   assert.equal(requests.at(-1).method, 'GET');
   assert.equal(requests.at(-1).body, null, 'GET 端点不携带请求体');
   const altRow = await findAccessRow(
-    `/cc/${AGG}/v1/chat/completions`,
+    `/ai/${AGG}/v1/chat/completions`,
     (entry) => entry.model === 'chat-alt-logical',
   );
   assert.ok(altRow, '第二个 chat 行应写入访问日志');
@@ -478,7 +478,7 @@ async function assertEmbeddingMappingAndModels() {
   assert.equal(requests.at(-1).url, '/custom/embeddings');
   assert.equal(requests.at(-1).method, 'POST');
   assert.equal(requests.at(-1).body.model, 'emb-up');
-  const embRow = await findAccessRow('/cc/ai-models-emb/v1/embeddings');
+  const embRow = await findAccessRow('/ai/ai-models-emb/v1/embeddings');
   assert.ok(embRow, 'embedding 请求应写入访问日志');
   assert.equal(embRow.model, 'emb-logical');
   assert.equal(embRow.upstreamModel, 'emb-up');

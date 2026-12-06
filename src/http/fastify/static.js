@@ -40,12 +40,8 @@ function resolveStaticRoot(staticRoot) {
   return path.resolve(staticRoot);
 }
 
-function relativePath(rawUrl, mountPath) {
-  const pathname = String(rawUrl || '').split('?')[0] || '/';
-  if (mountPath === '/') return pathname;
-  if (pathname === mountPath) return '/';
-  if (!pathname.startsWith(`${mountPath}/`)) return null;
-  return pathname.slice(mountPath.length);
+function relativePath(rawUrl) {
+  return String(rawUrl || '').split('?')[0] || '/';
 }
 
 /** 静态路径安全钩子：回收 agent、点段、反斜杠、符号链接与根外路径。 */
@@ -59,6 +55,8 @@ function isSafeStaticPath(pathname, rootReal) {
   if (decoded.includes('\\') || decoded.includes('\0')) return false;
   const segments = decoded.split('/').filter(Boolean);
   if (segments.some((segment) => segment === '.' || segment === '..')) return false;
+  // 旧 /deck 前缀已移除；即使 public/deck/** 被误放入也不得经静态层命中。
+  if (segments[0]?.toLowerCase() === 'deck') return false;
   if (segments[0]?.toLowerCase() === 'agent') return false;
   let current = rootReal;
   for (const segment of segments.slice(0, -1)) {
@@ -88,14 +86,13 @@ function isSafeStaticPath(pathname, rootReal) {
   }
 }
 
-export async function registerStatic(app, { staticRoot, mountPath = '/' } = {}) {
+export async function registerStatic(app, { staticRoot } = {}) {
   const root = resolveStaticRoot(staticRoot);
   const rootReal = fs.realpathSync(root);
   app.addHook('onRequest', async (request, reply) => {
     // 只拦截静态 wildcard；同封装内的 API/健康检查路由走自己的实现。
     if (request.routeOptions?.url !== '/*') return;
-    const relative = relativePath(request.raw?.url, mountPath);
-    if (relative === null) return reply.callNotFound();
+    const relative = relativePath(request.raw?.url);
     if (isPublicFamilyPath(relative)) return reply.callNotFound();
     if (isApiPath(relative)) {
       if (relative.length > MAX_PARAM_LENGTH) {

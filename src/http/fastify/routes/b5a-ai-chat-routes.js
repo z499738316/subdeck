@@ -1,4 +1,4 @@
-/* B5a AI 助手路由：POST /api/v1/ai/chat（根与 /deck 双挂载，一次性 JSON）。 */
+/* B5a AI 助手路由：POST /api/v1/ai/chat（只挂根 /api/v1，一次性 JSON）。 */
 import { HttpError } from '../../../infra/errors.js';
 import { API_SCHEMAS } from '../contracts/index.js';
 import { mapAiChatError } from '../../../modules/b5a/ai-chat/service.js';

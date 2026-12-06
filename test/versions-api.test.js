@@ -27,8 +27,8 @@ let retentionResource = null;
 const USERNAME = 'versionstest';
 const PASSWORD = 'versions-password-123';
 // 公开出口是 file 聚合（资源直链已停用），路径在创建聚合时固定 slug。
-const RAW_FILE_PATH = '/raw/api-raw-file.txt';
-const RETENTION_FILE_PATH = '/raw/api-retention-file.txt';
+const RAW_FILE_PATH = '/raw/api-raw-file';
+const RETENTION_FILE_PATH = '/raw/api-retention-file';
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -445,6 +445,11 @@ async function assertRawVersionFinalListAndDelete() {
   assert.equal(afterDelete.response.status, 404);
   // 旧资源直链 404；资源删除后 file 聚合全部成员不可用 → 502（聚合本身仍存在）。
   assert.equal((await publicGet('/raw/api-raw.txt?token=raw-access-secret')).response.status, 404);
+  assert.equal(
+    (await publicGet(`${RAW_FILE_PATH}.txt?token=raw-access-secret`)).response.status,
+    404,
+    '聚合旧 .txt 后缀即使存在也 404',
+  );
   assert.equal((await publicGet(`${RAW_FILE_PATH}?token=raw-access-secret`)).response.status, 502);
   assert.equal((await publicGet(RAW_FILE_PATH)).response.status, 404);
   const aggregate = await api(`/api/v1/aggregates/${rawFileAggregateId}`);

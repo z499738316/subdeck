@@ -3,7 +3,7 @@
  * - 路由 config.rateLimit = { max, windowMs, key: 'ip'|'subject' } 或严格 false；
  * - key=ip 走 resolveClientIp（不可信 X-Forwarded-For 不改变键）；
  * - key=subject 只对 Authorization/x-api-key/Cookie 值做 sha256，原始 token 永不入键；
- * - 桶键含归一化路径与 HTTP 方法，根与 /deck 共享额度，读/写方法独立计数；
+ * - 桶键含路由键与 HTTP 方法，读/写方法独立计数；不再做 /deck 归一化；
  * - 429 只通过 Retry-After 头给整数秒，响应体保持统一错误形状。
  */
 import { createHash } from 'node:crypto';
@@ -14,8 +14,8 @@ export const MAX_RATE_LIMIT_BUCKETS = 10_000;
 
 /**
  * 跨路由共享固定窗口计数。
- * @fastify/rate-limit 默认给每个路由创建独立 store；根与 /deck 是同一插件的两个
- * 挂载点，必须共享同一 key 的额度，所以这里用 child() 返回自身的共享 store。
+ * @fastify/rate-limit 默认给每个路由创建独立 store；同 URL 的读写方法需要独立额度，
+ * 这里用 child() 返回自身的共享 store，由桶键区分方法与身份。
  */
 class SharedWindowStore {
   constructor() {
@@ -77,11 +77,6 @@ function bucketIdentity(request, kind) {
   return `ip:${sha256(resolveClientIp(request.raw))}`;
 }
 
-function normalizedRouteKey(routeUrl) {
-  // 根与 /deck 是同一插件的两个挂载点：按归一化路径共享桶，避免额度翻倍。
-  return routeUrl.startsWith('/deck/') ? routeUrl.slice('/deck'.length) : routeUrl;
-}
-
 function requestMethodKey(request) {
   // 读/写路由同 URL 但额度不同：桶键必须含方法，否则 GET 会耗尽写方法的额度。
   return String(request.method || '').toUpperCase();
@@ -124,7 +119,7 @@ export async function registerRateLimit(app) {
       if (!config || typeof config !== 'object') return '';
       const kind = config.key === 'subject' ? 'subject' : 'ip';
       return [
-        normalizedRouteKey(request.routeOptions.url),
+        request.routeOptions.url,
         requestMethodKey(request),
         kind,
         bucketIdentity(request, kind),

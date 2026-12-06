@@ -2,16 +2,16 @@
 
 Subdeck is a self-hosted subscription aggregation and AI gateway console. It manages proxy rules, TVBox sources, Legado book sources, proxy subscriptions, AI models, MCP endpoints and host/service monitoring in one instance, and publishes fixed public URLs for clients such as Nikki/mihomo, TVBox, Legado/Reader and Claude Code/CC Switch.
 
-Current version: **4.0.3** (source of truth: `package.json`).
+Current version: **4.1.0** (source of truth: `package.json`).
 
-- One Node.js process, one Docker image, SQLite storage. Runtime dependencies are limited to `fastify`, `@fastify/compress`, `@fastify/cookie`, `@fastify/cors`, `@fastify/etag`, `@fastify/env`, `@fastify/helmet`, `@fastify/multipart`, `@fastify/rate-limit`, `@fastify/request-context`, `@fastify/sensible`, `@fastify/static`, `@fastify/under-pressure`, and `pino`; the default entry point is Fastify.
+- One Node.js process, one Docker image, SQLite storage. Runtime dependencies are limited to `fastify`, `@fastify/cookie`, `@fastify/cors`, `@fastify/csrf-protection`, `@fastify/env`, `@fastify/error`, `@fastify/etag`, `@fastify/helmet`, `@fastify/multipart`, `@fastify/rate-limit`, `@fastify/request-context`, `@fastify/static`, and `pino`; the default entry point is Fastify.
 - React 19 + Vite + Tailwind CSS v4 frontend with dark/light themes and a usable 390px mobile layout.
 - Built-in MCP server, AI gateway (Anthropic Messages and OpenAI Chat Completions/Responses protocols) and a web AI assistant.
 - The web UI is currently Simplified Chinese only. These English documents describe the same product and the same behavior as the Chinese documentation.
 
 ## Overview
 
-Subdeck is designed for a single administrator on a single self-hosted instance. The admin UI is served under the `/deck` prefix and uses a cookie session; public aggregates, AI gateway endpoints and MCP endpoints are exposed separately and can be protected with access tokens. Data lives in one `DATA_DIR` (`/data` in the container) and consists of a SQLite database plus a `secret.key` used for AES-256-GCM encryption.
+Subdeck is designed for a single administrator on a single self-hosted instance. The admin UI is served from the site root and uses a cookie session; public aggregates, AI gateway endpoints and MCP endpoints are exposed separately and can be protected with access tokens. Data lives in one `DATA_DIR` (`/data` in the container) and consists of a SQLite database plus a `secret.key` used for AES-256-GCM encryption.
 
 Resources are aggregation sources only. They no longer have resource-level public URLs or access tokens; publishing always happens through an aggregate. Old resource-level paths return `404` by design.
 
@@ -19,7 +19,7 @@ Resources are aggregation sources only. They no longer have resource-level publi
 
 - **Resources**: proxy rules, Legado book-source cleanup and TOC rules, TVBox sources, Legado/Reader book-source bundles, OPML lists, AI model resources and generic files. Supports third-party link import, scheduled sync, online editing, version history and one-click restore.
 - **Aggregates**: subscriptions, rules, TVBox, book-source subscriptions, files (OPML/raw), AI aggregation (one URL, multiple model types), profile bundles and dedicated MCP aggregation. Fixed public paths with enable/disable, access tokens and ETag/304 support. Rule and sub-source providers inside profiles and TVBox aggregates use the aggregate's own path and token.
-- **AI gateway**: `/cc/<slug>` exposes chat, embedding, rerank, TTS, ASR, image, video and moderation through one address. Targets map to model rows with primary/backup or regular modes (higher priority first, weighted peers), failover, cooldown, SSE streaming, tool calls, `/v1/models`, `count_tokens`, budgets and usage logs.
+- **AI gateway**: `/ai/<slug>` exposes chat, embedding, rerank, TTS, ASR, image, video and moderation through one address. Targets map to model rows with primary/backup or regular modes (higher priority first, weighted peers), failover, cooldown, SSE streaming, tool calls, `/v1/models`, `count_tokens`, budgets and usage logs.
 - **MCP**: resource-level `/mcp/s/<slug>`, aggregate-level `/mcp/g/<slug>` and the built-in `subdeck` endpoint. Tokens are bound to endpoints, with tool toggles and rate limits.
 - **AI assistant**: built into the web UI and compatible with OpenAI Chat Completions. Tools can fetch, probe and diagnose resources, aggregates, TVBox, rules, AI endpoints and logs; write operations are proposals until approved. It does not use the MCP transport; it only shares the MCP tool registry and executor.
 - **Observability**: traffic statistics, AI usage, access logs, audit logs and notification records. Notifications support Feishu/Lark bot, PushPlus, generic webhook, ntfy, Bark and Gotify.
@@ -40,7 +40,7 @@ docker run -d --name subdeck \
   ghcr.io/your-org/subdeck:latest
 ```
 
-Open `http://127.0.0.1:8787/deck/`. There is no default password: the first visit shows a setup page where you create the administrator account and password. The data directory is `/data` inside the container: `data/` holds `subdeck.db`, `secret.key`, the embedded subscription engine data and VictoriaMetrics data; `substore-data/` is the optional host mount for the subscription engine.
+Open `http://127.0.0.1:8787/`. There is no default password: the first visit shows a setup page where you create the administrator account and password. The data directory is `/data` inside the container: `data/` holds `subdeck.db`, `secret.key`, the embedded subscription engine data and VictoriaMetrics data; `substore-data/` is the optional host mount for the subscription engine.
 
 `ADMIN_PASSWORD` is optional. When set, it synchronizes the administrator password on every container start and is therefore visible to anyone who can run `docker inspect`. Remove it after the initial setup or password recovery. The image embeds VictoriaMetrics (loopback only, `127.0.0.1:8428`); set `VM_ENABLED=0` to disable it.
 
@@ -88,14 +88,14 @@ Only enabled aggregates are reachable; resources are not published directly. Acc
 
 | Type | Paths |
 | --- | --- |
-| Aggregates | `/rules/proxy/<slug>.list`, `.sing-box.json`, `.adguard.txt`; `/rules/replacerule/<slug>.json`; `/rules/tocrule/<slug>.json`; `/tvbox/<slug>.json`; `/booksource/<slug>.json`; `/sub/<slug>` (`?target=<format>`); `/profile/<slug>.yaml`; `/opml/<file-slug>.xml`; `/raw/<file-slug>.txt` |
-| Aggregate providers | `/profile/<slug>/rule/<key>.list`; `/tvbox/<slug>/source/<key>.json` |
-| AI gateway | `/cc/<slug>`; `/cc/<slug>/v1/models`; `/cc/<slug>/v1/messages`; `/cc/<slug>/v1/chat/completions`; `/cc/<slug>/v1/responses` |
+| Aggregates | `/rules/proxy/<slug>`, `.sing-box.json`, `.adguard.txt`; `/rules/replacerule/<slug>`; `/rules/tocrule/<slug>`; `/tvbox/<slug>`; `/booksource/<slug>`; `/sub/<slug>` (`?target=<format>`); `/profile/<slug>`; `/opml/<file-slug>`; `/raw/<file-slug>` |
+| Aggregate providers | `/profile/<slug>/rule/<key>`; `/tvbox/<slug>/source/<key>.json` |
+| AI gateway | `/ai/<slug>`; `/ai/<slug>/v1/models`; `/ai/<slug>/v1/messages`; `/ai/<slug>/v1/chat/completions`; `/ai/<slug>/v1/responses` |
 | MCP | `/mcp`; `/mcp/s/<slug>`; `/mcp/g/<slug>` |
-| Monitoring | `POST /api/host/report`; `/api/host/agent/<version>/{install.sh,SHA256SUMS,linux-amd64,linux-arm64}`; `/i/<id>` (one-time install short link, 30 minutes and single use); `/status-page/<slug>` |
+| Monitoring | `POST /api/v1/host/report`; `/api/v1/host/agent/<version>/{install.sh,SHA256SUMS,linux-amd64,linux-arm64}`; `/install/<id>` (one-time install short link, 30 minutes and single use); `/status/<slug>` |
 | Health | `/health` returns `{"status":"ok","version":"..."}` |
 
-Monitoring endpoints, collector artifacts and one-time install links are also served under the `/deck` prefix. Resource-level legacy paths such as `/rules/<resource-slug>.list`, `/tvbox/<resource-slug>.json`, `/booksource/<resource-slug>.json`, `/opml/<resource-slug>.xml` and `/raw/<resource-slug>.txt` return `404`. Public links are not guaranteed to be permanent; incompatible changes are listed with old and new values in task artifacts.
+Monitoring endpoints, collector artifacts, one-time install links and status pages are served from the site root only. Resource-level legacy paths return `404`. Since 4.1, public aggregates only keep suffix-less paths; legacy suffixes and `/deck`, `/cc`, `/i`, `/status-page`, `/api/host/*` return `404` with no redirects. Public links are not guaranteed to be permanent; incompatible changes are listed with old and new values in task artifacts.
 
 ## Documentation
 

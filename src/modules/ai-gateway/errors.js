@@ -29,7 +29,7 @@ export class AiUpstreamError extends Error {
     // 429 上游 Retry-After（仅 B5a 分发器透传；旧 HTTP 不消费，保持 parity）。
     this.retryAfter = String(retryAfter || '');
     // 管理员 TTS 连接测试的内部标记（'empty' | 'invalid'）：只由 testAiUpstream
-    // 转成固定的 tts_test_audio_* code；公开 /cc 路径不读取、不暴露。
+    // 转成固定的 tts_test_audio_* code；公开 /ai 路径不读取、不暴露。
     this.ttsAudioFailure =
       ttsAudioFailure === 'empty' || ttsAudioFailure === 'invalid' ? ttsAudioFailure : '';
   }

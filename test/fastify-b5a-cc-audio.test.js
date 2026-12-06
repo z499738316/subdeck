@@ -123,7 +123,7 @@ test('B5a-AC-05：TTS 完整音频二进制、Content-Length、300 码点校验'
   const post = (body) =>
     env.context.app.inject({
       method: 'POST',
-      url: '/cc/audio-agg/v1/audio/speech',
+      url: '/ai/audio-agg/v1/audio/speech',
       headers: { ...AUTH, 'content-type': 'application/json' },
       payload: JSON.stringify(body),
     });
@@ -161,14 +161,14 @@ test('B5a-AC-05：ASR multipart 原样转发、model 原位改写、415/413/503'
 
   const notMultipart = await env.context.app.inject({
     method: 'POST',
-    url: '/cc/audio-agg/v1/audio/transcriptions',
+    url: '/ai/audio-agg/v1/audio/transcriptions',
     headers: { ...AUTH, 'content-type': 'application/json' },
     payload: '{}',
   });
   assert.equal(notMultipart.statusCode, 415);
   const missingBoundary = await env.context.app.inject({
     method: 'POST',
-    url: '/cc/audio-agg/v1/audio/transcriptions',
+    url: '/ai/audio-agg/v1/audio/transcriptions',
     headers: { ...AUTH, 'content-type': 'multipart/form-data' },
     payload: body,
   });
@@ -176,7 +176,7 @@ test('B5a-AC-05：ASR multipart 原样转发、model 原位改写、415/413/503'
 
   const response = await env.context.app.inject({
     method: 'POST',
-    url: '/cc/audio-agg/v1/audio/transcriptions',
+    url: '/ai/audio-agg/v1/audio/transcriptions',
     headers: { ...AUTH, 'content-type': `multipart/form-data; boundary=${boundary}` },
     payload: body,
   });
@@ -193,7 +193,7 @@ test('B5a-AC-05：ASR multipart 原样转发、model 原位改写、415/413/503'
   const base = await env.context.listen();
   const port = Number(new URL(base).port);
   const tooLarge = await headersOnlyRequest(port, {
-    path: '/cc/audio-agg/v1/audio/transcriptions',
+    path: '/ai/audio-agg/v1/audio/transcriptions',
     headers: { ...AUTH, 'content-type': `multipart/form-data; boundary=${boundary}` },
     declaredLength: 25 * 1024 * 1024 + 1,
   });
@@ -212,7 +212,7 @@ test('B5a-AC-05：ASR 并发已满 503 + Retry-After 2', async (t) => {
   try {
     const busy = await rawRequest(port, {
       method: 'POST',
-      path: '/cc/audio-agg/v1/audio/transcriptions',
+      path: '/ai/audio-agg/v1/audio/transcriptions',
       headers: { ...AUTH, 'content-type': `multipart/form-data; boundary=${boundary}` },
       body,
     });

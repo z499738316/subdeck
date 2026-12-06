@@ -1,6 +1,6 @@
 /*
  * B3a-AC-01：auth 四端点（setup/login/logout/me）契约、Cookie、限流、CSRF、
- * 审计与 3.0 会话不落库。使用临时 3.0 库；根与 /deck 双挂载对拍。
+ * 审计与 3.0 会话不落库。使用临时 3.0 库；根路径唯一，旧 /deck 一律 404。
  */
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -39,13 +39,6 @@ async function rawRequest(port, method, url, { headers = {}, body } = {}) {
     if (body !== undefined) req.write(body);
     req.end();
   });
-}
-
-function withoutCsrf(value) {
-  if (!value || typeof value !== 'object' || !value.data) return value;
-  const data = { ...value.data };
-  delete data.csrfToken;
-  return { ...value, data };
 }
 
 test('匿名 me 四字段 + 备案号；未初始化 login 409', async (t) => {
@@ -156,7 +149,7 @@ test('并发 setup 恰一个 201，其余 409', async (t) => {
   assert.equal(codes.filter((code) => code === 409).length, 9);
 });
 
-test('login 401 同体、logout 204 幂等、根/deck 一致', async (t) => {
+test('login 401 同体、logout 204 幂等、旧 /deck 404', async (t) => {
   const context = await createB3aApp();
   t.after(() => closeB3a(context));
   const { app } = context;
@@ -192,7 +185,9 @@ test('login 401 同体、logout 204 幂等、根/deck 一致', async (t) => {
     url: '/deck/api/v1/auth/me',
     headers: { cookie },
   });
-  assert.deepEqual(withoutCsrf(jsonOf(deckMe)), withoutCsrf(jsonOf(me)));
+  assert.equal(deckMe.statusCode, 404);
+  assert.equal(deckMe.payload, 'Not Found');
+  assert.equal(jsonOf(me).data.authenticated, true);
 
   const logout = await app.inject({
     method: 'POST',

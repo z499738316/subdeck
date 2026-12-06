@@ -63,29 +63,31 @@ const B4_RATE_ROUTES = [
   'POST /api/v1/status-pages/current/actions/reset-slug',
 ];
 
-test('路由清单：157 操作、B3b 恰 58、全部受保护、无 csrf:false/accessLog（HEAD 仅 B4 下载）', async (t) => {
+test('路由清单：根 159（157 操作 + 2 HEAD 别名）、B3b 恰 58、全部受保护、无 csrf:false/accessLog（HEAD 仅 B4 下载）', async (t) => {
   const ctx = await createB3bApp();
   t.after(() => closeB3b(ctx));
   const apiRoutes = ctx.app.routeManifest.filter(
-    (route) => /\/api\/v1\//.test(route.url) && route.config?.external !== true,
+    (route) => route.url.startsWith('/api/v1/') && route.config?.external !== true,
   );
-  const root = apiRoutes.filter((route) => route.url.startsWith('/api/v1/'));
-  const deck = apiRoutes.filter((route) => route.url.startsWith('/deck/api/v1/'));
-  assert.equal(root.length, 157);
-  assert.equal(deck.length, 157);
+  assert.equal(apiRoutes.length, 157);
+  assert.equal(
+    apiRoutes.flatMap((route) => route.methods.map((method) => String(method).toUpperCase()))
+      .length,
+    159,
+  );
+  assert.equal(
+    ctx.app.routeManifest.some((route) => route.url.startsWith('/deck')),
+    false,
+    '4.1 起不得注册 /deck 副本',
+  );
   assert.equal(API_ROUTES.length, 157);
   const b3bOps = API_ROUTES.filter((route) => isB3b(route.path));
   assert.equal(b3bOps.length, 58);
   const headRoutes = apiRoutes.filter((route) => route.methods.includes('HEAD'));
-  assert.deepEqual(
-    [...new Set(headRoutes.map((route) => route.url))].sort(),
-    [
-      '/api/v1/hosts/:id/install-script',
-      '/api/v1/hosts/:id/offline-package',
-      '/deck/api/v1/hosts/:id/install-script',
-      '/deck/api/v1/hosts/:id/offline-package',
-    ].sort(),
-  );
+  assert.deepEqual([...new Set(headRoutes.map((route) => route.url))].sort(), [
+    '/api/v1/hosts/:id/install-script',
+    '/api/v1/hosts/:id/offline-package',
+  ]);
   assert.equal(
     apiRoutes.some((route) => route.config?.csrf === false),
     false,
@@ -96,9 +98,9 @@ test('路由清单：157 操作、B3b 恰 58、全部受保护、无 csrf:false/
       .filter((route) => route.config?.accessLog === true)
       .map((route) => route.url)
       .sort(),
-    ['/api/v1/ai/chat', '/deck/api/v1/ai/chat'],
+    ['/api/v1/ai/chat'],
   );
-  for (const route of root) {
+  for (const route of apiRoutes) {
     const meta = API_ROUTES.find(
       (item) =>
         item.path === stripConstraint(route.url) &&
@@ -282,6 +284,8 @@ test('OpenAPI committed 产物：120 路径/157 操作、无 /deck、类型含�
   );
   assert.equal(Object.keys(doc.paths).length, 120);
   assert.equal(operations, 157);
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.equal(doc.info.version, pkg.version);
   assert.equal(
     Object.keys(doc.paths).some((item) => item.startsWith('/deck')),
     false,

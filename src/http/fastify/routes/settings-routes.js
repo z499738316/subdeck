@@ -1,10 +1,9 @@
 /*
- * B3a settings 路由（/api/v1/settings 与 /deck 双挂载由 surface 统一完成）。
+ * B3a settings 路由（4.1 起只挂根 /api/v1；会话 Cookie 走 @fastify/cookie）。
  * 只做 HTTP 编排：严格 schema、审计、no-store；业务规则在 3.0 服务里。
  */
 import { createApiError } from '../errors.js';
-import { isHttpsRequest } from '../security.js';
-import { buildSessionCookie } from '../auth-routes.js';
+import { clearSessionCookie } from '../auth-routes.js';
 import { API_SCHEMAS } from '../contracts/index.js';
 import {
   AI_KEY_REVEAL_RESPONSE,
@@ -126,13 +125,7 @@ async function changePassword(context, request, reply) {
   if (usernameChanged) serviceAuth.setAdminUsername(body.username);
   if (passwordChanged) {
     await serviceAuth.setAdminPassword(body.newPassword);
-    reply.header(
-      'Set-Cookie',
-      buildSessionCookie(serviceAuth.SESSION_COOKIE, '', 0, {
-        secure: isHttpsRequest(request.raw),
-        domain: context.cookieDomain,
-      }),
-    );
+    clearSessionCookie(reply, request, serviceAuth, context.cookieDomain);
   }
   writeAudit(
     context,

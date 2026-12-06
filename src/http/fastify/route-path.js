@@ -3,20 +3,17 @@
  * - 404/405 用“去 query → 解码一次”的 pathname 判定；
  * - 405 只匹配显式 API 路由模板，静态 wildcard/挂载根不在白名单内；
  * - 外部冻结面用严格前缀识别，供 notFound 与框架错误出口共用。
+ * - 4.1.0 起不再识别 `/deck` 前缀：旧路径全部落到 404，不做任何兼容。
  */
 
-const API_ROUTE_PATTERN = /^\/(?:deck\/)?api(?:\/|$)/;
+const API_ROUTE_PATTERN = /^\/api(?:\/|$)/;
 
 // 外部冻结面（严格前缀 + 段边界；禁止 `/api/*` 通配）。notFound 与框架错误出口共用。
-// public：B6a 公开订阅家族（根路径，旧入口在框架级解析失败时输出纯文本 404，不落 3.0 JSON）。
+// 只保留 4.1 新路径；旧 `/api/host/*`、`/i`、`/status-page` 不再识别为外部面。
 const EXTERNAL_PREFIXES = Object.freeze([
-  ['report', '/api/host/report'],
   ['report', '/api/v1/host/report'],
-  ['agent', '/api/host/agent'],
   ['agent', '/api/v1/host/agent'],
-  ['install-link', '/i'],
   ['install-link', '/install'],
-  ['status-page', '/status-page'],
   ['status-page', '/status'],
   ['public', '/sub'],
   ['public', '/profile'],
@@ -29,12 +26,6 @@ const EXTERNAL_PREFIXES = Object.freeze([
 
 // 与 fastify-app.js 注册的 routerOptions.maxParamLength 保持一致（单来源在本文件）。
 export const MAX_PARAM_LENGTH = 4096;
-
-function withoutDeckPrefix(pathname) {
-  if (pathname === '/deck') return '/';
-  if (pathname.startsWith('/deck/')) return pathname.slice('/deck'.length);
-  return pathname;
-}
 
 export function rawPathname(rawUrl) {
   const text = String(rawUrl ?? '');
@@ -57,19 +48,15 @@ export function isApiPath(pathname) {
   return API_ROUTE_PATTERN.test(String(pathname || ''));
 }
 
-/** 返回外部面类别（report/agent/install-link/status-page/public/cc/mcp）或 null。 */
+/** 返回外部面类别（report/agent/install-link/status-page/public/ai/mcp）或 null。 */
 export function externalKindOfPathname(pathname) {
   const raw = String(pathname ?? '');
-  // `/cc` 与 `/mcp` 只按原始 URL 严格字面识别：不 strip `/deck`，`/deck/mcp` 仍不是网关；
-  // `/mcpfoo` 不命中（必须段边界）。
-  if (raw === '/cc' || raw.startsWith('/cc/') || raw === '/ai' || raw.startsWith('/ai/')) {
-    return 'cc';
-  }
+  // `/ai` 与 `/mcp` 只按原始 URL 严格字面识别，不做前缀剥离；`/mcpfoo` 不命中（段边界）。
+  if (raw === '/ai' || raw.startsWith('/ai/')) return 'ai';
   if (raw === '/mcp' || raw.startsWith('/mcp/')) return 'mcp';
-  const path = withoutDeckPrefix(raw);
-  if (!path.startsWith('/')) return null;
+  if (!raw.startsWith('/')) return null;
   for (const [kind, prefix] of EXTERNAL_PREFIXES) {
-    if (path === prefix || path.startsWith(`${prefix}/`)) return kind;
+    if (raw === prefix || raw.startsWith(`${prefix}/`)) return kind;
   }
   return null;
 }

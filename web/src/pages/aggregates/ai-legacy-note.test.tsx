@@ -11,7 +11,7 @@ function aggregate(config: JsonObject, overrides: Partial<Aggregate> = {}): Aggr
     kind: 'ai',
     config,
     enabled: true,
-    publicPath: '/cc/legacy-ai',
+    publicPath: '/ai/legacy-ai',
     stats: {},
     ...overrides,
   } as unknown as Aggregate;

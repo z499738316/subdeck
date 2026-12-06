@@ -257,7 +257,7 @@ async function tryCountTokensResource(candidate, context) {
 }
 
 /**
- * 处理 POST /cc/<slug>/v1/messages/count_tokens。
+ * 处理 POST /ai/<slug>/v1/messages/count_tokens。
  * Anthropic 上游优先转发官方 count_tokens 接口；不支持或失败时回退本地估算，
  * 并短暂记住不支持的上游，避免 Claude Code 每次计数都先等一次失败。
  */

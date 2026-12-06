@@ -25,7 +25,7 @@ function setHttpsLocation() {
     configurable: true,
     value: {
       origin: 'https://panel.example.com',
-      pathname: '/deck/monitor/hosts',
+      pathname: '/monitor/hosts',
       protocol: 'https:',
     },
   });

@@ -44,14 +44,21 @@ test('registry：157 操作/120 路径，B3c 恰 17，全部受保护、无 csrf
   assert.equal(new Set(b3c.map((route) => route.path)).size, 16);
   const ctx = await makeApp(t);
   const apiRoutes = ctx.app.routeManifest.filter(
-    (route) => /\/api\/v1\//.test(route.url) && route.config?.external !== true,
+    (route) => route.url.startsWith('/api/v1/') && route.config?.external !== true,
   );
-  const root = apiRoutes.filter((route) => route.url.startsWith('/api/v1/'));
-  const deck = apiRoutes.filter((route) => route.url.startsWith('/deck/api/v1/'));
-  assert.equal(root.length, 157);
-  assert.equal(deck.length, 157);
+  assert.equal(apiRoutes.length, 157);
+  assert.equal(
+    apiRoutes.flatMap((route) => route.methods.map((method) => String(method).toUpperCase()))
+      .length,
+    159,
+  );
+  assert.equal(
+    ctx.app.routeManifest.some((route) => route.url.startsWith('/deck')),
+    false,
+    '4.1 起不得注册 /deck 副本',
+  );
   for (const route of ctx.app.routeManifest) {
-    if (!isB3c(route.url.replace('/deck', ''))) continue;
+    if (!isB3c(route.url)) continue;
     assert.notEqual(route.config?.auth, false, `${route.url} 不得公开`);
     assert.notEqual(route.config?.csrf, false, `${route.url} 不得免 CSRF`);
     assert.notEqual(route.config?.accessLog, true, `${route.url} 不得 accessLog`);
@@ -138,7 +145,7 @@ test('405 带 Allow、旧 /api 404、422 details 只含白名单', async (t) => 
   assert.equal(json(missingExport).error.fieldErrors[0].path, 'query.format');
 });
 
-test('Location 带当前挂载前缀（根与 /deck）', async (t) => {
+test('Location 指向 /api/v1 当前前缀', async (t) => {
   const ctx = await makeApp(t);
   seedBookSourceResource(ctx.db, {
     name: '合集',
@@ -150,11 +157,6 @@ test('Location 带当前挂载前缀（根与 /deck）', async (t) => {
   assert.equal(root.statusCode, 202, root.payload);
   assert.equal(root.headers.location, `/api/v1/check-runs/${json(root).data.id}`);
   await ctx.request('POST', `/api/v1/check-runs/${json(root).data.id}/actions/cancel`);
-  const deck2 = await ctx.request('POST', '/deck/api/v1/check-runs', {
-    body: { type: 'book-source', scope: { mode: 'all' } },
-  });
-  assert.equal(deck2.statusCode, 202, deck2.payload);
-  assert.equal(deck2.headers.location, `/deck/api/v1/check-runs/${json(deck2).data.id}`);
 });
 
 test('OpenAPI：120 路径/157 操作（B3c 16 路径/17 操作）、无 /deck、CSV content、pricing 恰一条', () => {

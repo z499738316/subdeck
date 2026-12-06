@@ -3,7 +3,7 @@
  * - package.json / src/infra/config.js / lock / README / mcp 兜底 / CHANGELOG 当前段版本必须一致
  *   （位点一致性用例逐项拆分，失败信息点名未同步位点并提示 scripts/release.mjs）；
  * - 本地启动 server.js 后 /health 必须返回同一版本；
- * - Vite 构建产物（public/index.html + /deck/assets/*）可加载，旧前端入口 404。
+ * - Vite 构建产物从根路径加载（public/index.html + /assets/*），旧 /deck 入口 404。
  *
  * 使用临时 DATA_DIR 与随机端口，不触碰仓库 data/。
  */
@@ -90,13 +90,18 @@ async function stopServer(child) {
   if (child.exitCode === null) child.kill('SIGKILL');
 }
 
+function assetUrl(base, pathname) {
+  if (pathname.startsWith('/')) return `${base}${pathname}`;
+  return `${base}/${pathname.replace(/^\.\//, '')}`;
+}
+
 async function assertHealthAndFrontend(base, entry, stylesheet) {
   const health = await fetch(`${base}/health`);
   assert.equal(health.status, 200);
   assert.equal(health.headers.get('cache-control'), 'no-store');
   assert.deepEqual(await health.json(), { status: 'ok', version: PKG_VERSION });
 
-  const page = await fetch(`${base}/deck`);
+  const page = await fetch(`${base}/`);
   assert.equal(page.status, 200);
   const html = await page.text();
   assert.match(html, /<div id="root"><\/div>/);
@@ -110,6 +115,7 @@ async function assertHealthAndFrontend(base, entry, stylesheet) {
   assert.match(html, /正在启动 subdeck/);
   assert.doesNotMatch(html, /订阅控制台|SUB-DECK|Sub-Deck/);
   assert.doesNotMatch(html, /boot-mark/);
+  assert.doesNotMatch(html, /\/deck/, '根路径 index.html 不得再引用 /deck');
   assert.match(page.headers.get('content-security-policy') || '', /script-src 'self'/);
 
   const favicon = await fetch(`${base}/favicon.svg`);
@@ -117,15 +123,17 @@ async function assertHealthAndFrontend(base, entry, stylesheet) {
   assert.match(favicon.headers.get('content-type') || '', /^image\/svg\+xml/);
   assert.match(await favicon.text(), /viewBox="0 0 200 200"/);
 
-  const script = await fetch(`${base}${entry}`);
+  const script = await fetch(assetUrl(base, entry));
   assert.equal(script.status, 200, entry);
   assert.match(script.headers.get('content-type') || '', /javascript/);
-  const css = await fetch(`${base}${stylesheet}`);
+  const css = await fetch(assetUrl(base, stylesheet));
   assert.equal(css.status, 200, stylesheet);
   assert.match(css.headers.get('content-type') || '', /text\/css/);
 
-  const themeInit = await fetch(`${base}/deck/theme-init.js`);
+  const themeInit = await fetch(`${base}/theme-init.js`);
   assert.equal(themeInit.status, 200);
+  const oldEntry = await fetch(`${base}/deck`);
+  assert.equal(oldEntry.status, 404, '旧 /deck 入口不应再被提供');
   const oldApp = await fetch(`${base}/deck/js/app.js`);
   assert.equal(oldApp.status, 404, '旧前端 app.js 不应再被提供');
   const oldCss = await fetch(`${base}/deck/css/app.css`);
@@ -258,17 +266,32 @@ test('CHANGELOG 保留历史版本段', () => {
   }
 });
 
-test('本地启动后 /health 与 Vite 前端入口可加载', async () => {
+test('本地启动后 /health 与根路径 Vite 前端入口可加载', async () => {
   const indexFile = path.join(root, 'public', 'index.html');
   assert.ok(fs.existsSync(indexFile), '缺少 public/index.html，请先运行 npm run build:web');
   const indexHtml = fs.readFileSync(indexFile, 'utf8');
   assert.match(indexHtml, /<div id="root"><\/div>/, 'index.html 缺少 React 挂载点');
-  // 首屏主题脚本使用相对路径，兼容 Vite dev 的 base 前缀（构建产物由 /deck/ 提供，
-  // 浏览器解析为 /deck/theme-init.js）；生产服务仍直接提供该文件。
-  assert.match(indexHtml, /src="(?:\.\/|\/deck\/)?theme-init\.js"/, 'index.html 缺少 theme-init');
-  const entry = indexHtml.match(/src="((?:\/deck)?\/assets\/[^"]+\.js)"/);
+  // 4.1 起前端从根路径提供：首屏脚本/样式只允许 /assets/* 或相对路径，不得出现 /deck。
+  assert.doesNotMatch(indexHtml, /\/deck/, 'index.html 不得包含 /deck 前缀');
+  const scriptSrcs = [...indexHtml.matchAll(/<script[^>]*\bsrc="([^"]+)"/g)].map(
+    (match) => match[1],
+  );
+  const styleHrefs = [
+    ...indexHtml.matchAll(/<link[^>]*\brel="stylesheet"[^>]*\bhref="([^"]+)"/g),
+  ].map((match) => match[1]);
+  assert.ok(scriptSrcs.length > 0, 'index.html 缺少 script');
+  assert.ok(styleHrefs.length > 0, 'index.html 缺少 stylesheet');
+  for (const ref of [...scriptSrcs, ...styleHrefs]) {
+    assert.doesNotMatch(ref, /\/deck/, `index.html 资源不得含 /deck：${ref}`);
+    assert.ok(
+      /^(?:\.\/|\/)?assets\//.test(ref) || !ref.startsWith('/'),
+      `index.html 资源只能是 /assets/* 或相对路径：${ref}`,
+    );
+  }
+  assert.match(indexHtml, /src="(?:\.\/)?theme-init\.js"/, 'index.html 缺少 theme-init');
+  const entry = scriptSrcs.find((ref) => /\.js$/.test(ref) && !ref.endsWith('theme-init.js'));
   assert.ok(entry, 'index.html 缺少 Vite 入口 bundle');
-  const stylesheet = indexHtml.match(/href="((?:\/deck)?\/assets\/[^"]+\.css)"/);
+  const stylesheet = styleHrefs.find((ref) => /\.css$/.test(ref));
   assert.ok(stylesheet, 'index.html 缺少 Vite 样式 bundle');
 
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-w4-version-'));
@@ -282,7 +305,7 @@ test('本地启动后 /health 与 Vite 前端入口可加载', async () => {
       log += chunk;
     });
     await waitForReady(child, base, () => log);
-    await assertHealthAndFrontend(base, entry[1], stylesheet[1]);
+    await assertHealthAndFrontend(base, entry, stylesheet);
     const cookie = await login(base);
     await assertApis(base, cookie);
   } finally {

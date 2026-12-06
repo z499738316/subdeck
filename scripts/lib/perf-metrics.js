@@ -10,21 +10,30 @@ export const CLOSURE_MAX_FILES = 5_000;
 const STARTUP_TRACE_RE = /^\[startup-trace\] ([A-Za-z][A-Za-z0-9]*) ([0-9]+(?:\.[0-9]+)?)ms$/;
 const [MIN_ROUTE_SAMPLES, TOP_ROUTE_LIMIT, MODEL_TOP_LIMIT] = [10, 20, 10];
 // 已知公开路径 → 路由模板（先模板化再聚合；模板键不含原始 slug），顺序即匹配优先级。
+// 4.1 起旧后缀与 /cc 已 404；历史日志仍可能含旧形态，统一归一到新模板后再聚合，
+// 保证迁移前后的同一路由不会拆成两行。
 const KNOWN_ROUTES = [
   [/^\/status\/[^/]+$/, '/status/:slug'],
-  [/^\/profile\/[^/]+\.ya?ml$/, '/profile/:slug.yaml'],
-  // 旧 /sub/<slug>.yaml 已 404；历史日志按新口径归 /sub/:slug（01 不兼容变更 #6）。
+  [/^\/profile\/[^/]+\.ya?ml$/, '/profile/:slug'],
+  [/^\/profile\/[^/]+$/, '/profile/:slug'],
   [/^\/sub\/[^/]+$/, '/sub/:slug'],
   [/^\/rules\/proxy\/[^/]+\.(?:sing-box\.json|adguard\.txt|list)$/, '/rules/proxy/:slug.<fmt>'],
-  [/^\/rules\/replacerule\/[^/]+\.json$/, '/rules/replacerule/:slug.json'],
-  [/^\/rules\/tocrule\/[^/]+\.json$/, '/rules/tocrule/:slug.json'],
-  [/^\/tvbox\/[^/]+\.json$/, '/tvbox/:slug.json'],
-  [/^\/booksource\/[^/]+\.json$/, '/booksource/:slug.json'],
-  [/^\/opml\/[^/]+\.xml$/, '/opml/:slug.xml'],
-  [/^\/raw\/[^/]+\.txt$/, '/raw/:slug.txt'],
+  [/^\/rules\/proxy\/[^/]+$/, '/rules/proxy/:slug'],
+  [/^\/rules\/replacerule\/[^/]+\.json$/, '/rules/replacerule/:slug'],
+  [/^\/rules\/replacerule\/[^/]+$/, '/rules/replacerule/:slug'],
+  [/^\/rules\/tocrule\/[^/]+\.json$/, '/rules/tocrule/:slug'],
+  [/^\/rules\/tocrule\/[^/]+$/, '/rules/tocrule/:slug'],
+  [/^\/tvbox\/[^/]+\.json$/, '/tvbox/:slug'],
+  [/^\/tvbox\/[^/]+$/, '/tvbox/:slug'],
+  [/^\/booksource\/[^/]+\.json$/, '/booksource/:slug'],
+  [/^\/booksource\/[^/]+$/, '/booksource/:slug'],
+  [/^\/opml\/[^/]+\.xml$/, '/opml/:slug'],
+  [/^\/opml\/[^/]+$/, '/opml/:slug'],
+  [/^\/raw\/[^/]+\.txt$/, '/raw/:slug'],
+  [/^\/raw\/[^/]+$/, '/raw/:slug'],
   [/^\/mcp\/[sg]\/[^/]+$/, '/mcp/:scope/:slug'],
 ];
-const CC_ROUTE = /^\/cc\/([^/]+)(\/.*)?$/;
+const AI_ROUTE = /^\/(?:cc|ai)\/([^/]+)(\/.*)?$/;
 const VIDEOS_ROUTE = /^\/v1\/videos\/(?:\[signed\]|[^/]+)(\/content(?:\/.*)?)?$/;
 
 // nearest-rank 百分位：与 prep/prod-baseline.md 的生产只读采集同口径。
@@ -50,8 +59,8 @@ export function routeTemplate(rawPath) {
   // 控制字符会伪造日志/模板键，先剥离 C0 与 DEL（与访问日志脱敏同口径）。
   pathname = pathname.replace(/[\u0000-\u001f\u007f]/g, ''); // eslint-disable-line no-control-regex -- 有意剥离 C0 控制字符和 DEL
   pathname = `/${pathname.replace(/^\/+/, '')}`.replace(/\/+$/, '') || '/';
-  const cc = pathname.match(CC_ROUTE);
-  if (cc) return `/cc/:slug${cc[2] || ''}`;
+  const ai = pathname.match(AI_ROUTE);
+  if (ai) return `/ai/:slug${ai[2] || ''}`;
   if (VIDEOS_ROUTE.test(pathname)) return '/v1/videos/:signed';
   const known = KNOWN_ROUTES.find(([pattern]) => pattern.test(pathname));
   if (known) return known[1];

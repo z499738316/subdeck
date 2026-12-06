@@ -58,10 +58,10 @@ function replaceToken(url, token) {
 }
 
 function replaceKey(url) {
-  const parsed = /(rule|source)\/([0-9a-f]{16})(\.list|\.json)?/.exec(url);
+  const parsed = /(rule|source)\/([0-9a-f]{16})/.exec(url);
   assert.ok(parsed, url);
   const bogus = parsed[2] === '0'.repeat(16) ? 'f'.repeat(16) : '0'.repeat(16);
-  return url.replace(parsed[0], `${parsed[1]}/${bogus}${parsed[3]}`);
+  return url.replace(parsed[0], `${parsed[1]}/${bogus}`);
 }
 
 async function startProviderStack() {
@@ -192,7 +192,7 @@ test('profile YAML：provider 使用 profile 自有路径/token，预览掩码�
   assert.ok(!preview.body.data.content.includes(PROFILE_TOKEN), '预览不得回显完整 profile token');
   assert.match(
     preview.body.data.content,
-    new RegExp(`/profile/${profile.slug}/rule/[0-9a-f]{16}(?:\\.list)?`),
+    new RegExp(`/profile/${profile.slug}/rule/[0-9a-f]{16}(?!\\.)`),
   );
   assert.ok(!preview.body.data.content.includes('/rules/proxy/'), '预览不得出现资源直链');
   assert.ok(!preview.body.data.content.includes(fixtures.ruleResource.slug));
@@ -209,10 +209,7 @@ test('profile YAML：provider 使用 profile 自有路径/token，预览掩码�
   const paths = providerPaths(first.text);
   assert.equal(paths.length, 2, first.text);
   for (const path of paths) {
-    assert.match(
-      path,
-      new RegExp(`^/profile/${profile.slug}/rule/[0-9a-f]{16}(?:\\.list)?\\?token=`),
-    );
+    assert.match(path, new RegExp(`^/profile/${profile.slug}/rule/[0-9a-f]{16}(?!\\.)\\?token=`));
     assert.ok(!path.includes(fixtures.ruleResource.slug));
     assert.ok(!path.includes(fixtures.rulesAggregate.slug));
     assert.ok(path.includes(encodeURIComponent(PROFILE_TOKEN)), '下载使用 profile 完整 token');
@@ -230,6 +227,15 @@ test('profile YAML：provider 使用 profile 自有路径/token，预览掩码�
   assert.ok(contents.some((text) => text.includes('r3-provider-resource.example')));
   assert.ok(contents.some((text) => text.includes('Sub-Deck 代理规则聚合')));
   assert.ok(contents.every((text) => !text.includes('r3-provider-undeclared.example')));
+  // 旧 .yaml / provider 旧 .list 后缀即使 token 正确也 404。
+  expectNotFound(
+    await publicGet(`/profile/${profile.slug}.yaml?token=${encodeURIComponent(PROFILE_TOKEN)}`),
+    'profile 旧 .yaml',
+  );
+  expectNotFound(
+    await publicGet(`${paths[0].split('?')[0]}.list?token=${encodeURIComponent(PROFILE_TOKEN)}`),
+    'provider 旧 .list',
+  );
 });
 
 test('profile provider：未知 key / 缺失 token / 错误 token / 停用 profile 均 404', async () => {
@@ -353,7 +359,7 @@ test('profile token 轮换：重新下载得到新 URL，旧 token 立即 404', 
 test('TVBox 多仓：customResourceIds 子地址为聚合自有路径/聚合 token，不含资源 slug/token', async () => {
   const { tvboxAggregate, tvboxResource } = fixtures;
   const indexResponse = await publicGet(
-    `/tvbox/${tvboxAggregate.slug}.json?token=${encodeURIComponent(TVBOX_TOKEN)}`,
+    `/tvbox/${tvboxAggregate.slug}?token=${encodeURIComponent(TVBOX_TOKEN)}`,
   );
   assert.equal(indexResponse.status, 200, indexResponse.text);
   const index = JSON.parse(indexResponse.text);
@@ -380,17 +386,28 @@ test('TVBox 多仓：customResourceIds 子地址为聚合自有路径/聚合 tok
   expectNotFound(await publicGet(replaceKey(path)), 'TVBox 未知 key');
 
   const single = await publicGet(
-    `/tvbox/${tvboxAggregate.slug}.json?format=single&token=${encodeURIComponent(TVBOX_TOKEN)}`,
+    `/tvbox/${tvboxAggregate.slug}?format=single&token=${encodeURIComponent(TVBOX_TOKEN)}`,
   );
   assert.equal(single.status, 200, single.text);
   assert.ok(!single.text.includes('/tvbox/'));
   assert.ok(!single.text.includes(RESOURCE_TOKEN));
+  // 旧 .json 后缀即使聚合存在、token 正确也 404。
+  expectNotFound(
+    await publicGet(`/tvbox/${tvboxAggregate.slug}.json?token=${encodeURIComponent(TVBOX_TOKEN)}`),
+    'TVBox 聚合旧 .json',
+  );
+  expectNotFound(
+    await publicGet(
+      `/tvbox/${tvboxAggregate.slug}.json?format=single&token=${encodeURIComponent(TVBOX_TOKEN)}`,
+    ),
+    'TVBox 单仓旧 .json',
+  );
 });
 
 test('TVBox 停用资源与 token 轮换：索引重建、旧子地址 404、旧 token 404', async () => {
   const { tvboxAggregate, tvboxResource } = fixtures;
   const before = JSON.parse(
-    (await publicGet(`/tvbox/${tvboxAggregate.slug}.json?token=${encodeURIComponent(TVBOX_TOKEN)}`))
+    (await publicGet(`/tvbox/${tvboxAggregate.slug}?token=${encodeURIComponent(TVBOX_TOKEN)}`))
       .text,
   );
   const localBefore = before.urls.find((item) => item.url.includes('/source/'));
@@ -405,7 +422,7 @@ test('TVBox 停用资源与 token 轮换：索引重建、旧子地址 404、旧
   });
   assert.equal(disabled.status, 200, disabled.text);
   const afterDisable = await publicGet(
-    `/tvbox/${tvboxAggregate.slug}.json?token=${encodeURIComponent(TVBOX_TOKEN)}`,
+    `/tvbox/${tvboxAggregate.slug}?token=${encodeURIComponent(TVBOX_TOKEN)}`,
   );
   assert.equal(afterDisable.status, 200, afterDisable.text);
   const afterIndex = JSON.parse(afterDisable.text);
@@ -432,11 +449,8 @@ test('TVBox 停用资源与 token 轮换：索引重建、旧子地址 404、旧
   });
   assert.equal(rotated.status, 200, rotated.text);
   const rotatedIndex = JSON.parse(
-    (
-      await publicGet(
-        `/tvbox/${tvboxAggregate.slug}.json?token=${encodeURIComponent(TVBOX_TOKEN_NEW)}`,
-      )
-    ).text,
+    (await publicGet(`/tvbox/${tvboxAggregate.slug}?token=${encodeURIComponent(TVBOX_TOKEN_NEW)}`))
+      .text,
   );
   const localAfter = rotatedIndex.urls.find((item) => item.url.includes('/source/'));
   assert.ok(localAfter);

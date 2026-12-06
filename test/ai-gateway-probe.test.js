@@ -1,5 +1,5 @@
 /*
- * AI-2-1 网关探测豁免：HEAD/GET /cc/<slug>/api/hello 的连接预热探测。
+ * AI-2-1 网关探测豁免：HEAD/GET /ai/<slug>/api/hello 的连接预热探测。
  *
  * 覆盖 AC-01～AC-04：无凭据 200 且零副作用、带凭据照常校验、豁免面只有精确路径、
  * 访问日志照记。上游用本地计数桩，探测不得触达；预算用尽、停用、到期、无密钥、
@@ -90,7 +90,7 @@ async function api(pathname, { method = 'GET', body } = {}) {
 async function gateway(slug, pathname, { method = 'GET', headers = {}, body } = {}) {
   const finalHeaders = { ...headers };
   if (body !== undefined) finalHeaders['content-type'] = 'application/json';
-  const response = await fetch(`${base}/cc/${slug}${pathname}`, {
+  const response = await fetch(`${base}/ai/${slug}${pathname}`, {
     method,
     headers: finalHeaders,
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -535,7 +535,7 @@ test('AC-04：探测行照记访问日志，字段口径不变', async () => {
     assert.equal(row.target_name, 'Probe On');
     assert.equal(row.slug, 'probe-on');
     assert.equal(row.variant, '/api/hello');
-    assert.equal(row.path, '/cc/probe-on/api/hello');
+    assert.equal(row.path, '/ai/probe-on/api/hello');
     assert.equal(row.status, 200);
     assert.equal(row.input_tokens, 0);
     assert.equal(row.output_tokens, 0);

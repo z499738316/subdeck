@@ -334,12 +334,12 @@ test('真实资源/聚合公开端点只读矩阵：聚合按原口径、资源�
     if (row.kind === 'substore') {
       pathname = `/sub/${row.slug}`;
     } else if (row.kind === 'tvbox') {
-      pathname = `/tvbox/${row.slug}.json`;
+      pathname = `/tvbox/${row.slug}`;
     } else if (row.kind === 'book_source') {
-      pathname = `/booksource/${row.slug}.json`;
+      pathname = `/booksource/${row.slug}`;
     } else if (row.kind === 'rules') {
       const config = JSON.parse(row.config || '{}');
-      pathname = `/rules/${config.ruleType || 'proxy'}/${row.slug}.list`;
+      pathname = `/rules/${config.ruleType || 'proxy'}/${row.slug}`;
     } else {
       continue;
     }

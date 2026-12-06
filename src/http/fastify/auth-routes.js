@@ -1,8 +1,10 @@
 /*
  * /api/v1/auth 路由（B1-AC-03）：
  * - 只使用 3.0 组合根注入的 auth 服务（不触碰旧 DB）；
- * - 根路径与 /deck 由 surface 同一插件双挂载；全部 auth:false 公开但受 CSRF 保护；
- * - Cookie 名/有效期取 auth 服务常量；401/429 不设 Cookie；logout 幂等 204；
+ * - 4.1 起只挂根路径；全部 auth:false 公开但受 CSRF 保护；
+ * - 会话 Cookie 统一由 @fastify/cookie 的 reply.setCookie/clearCookie 写入，
+ *   属性语义不变（Path=/、HttpOnly、SameSite=Lax、Max-Age、HTTPS 才 Secure、
+ *   合法 Domain）；401/429 不设 Cookie；logout 幂等 204；
  * - 审计通过可注入 auditSink(event)，默认 no-op，不写密码/token/body。
  */
 import { VERSION } from '../../infra/config.js';
@@ -25,33 +27,36 @@ function validDomain(domain) {
   return COOKIE_DOMAIN_PATTERN.test(text) ? text : '';
 }
 
-export function buildSessionCookie(name, token, maxAge, { secure, domain } = {}) {
-  const parts = [`${name}=${token ? encodeURIComponent(token) : ''}`, 'Path=/'];
+/**
+ * 会话 Cookie 属性：与 4.0 手写串语义一致。
+ * 不用 `secure:'auto'`/`request.protocol`（本项目 trustProxy:false，反代后恒为 http，
+ * 会在 HTTPS 下丢 Secure）；只按可信代理的 X-Forwarded-Proto 判定。
+ */
+function sessionCookieOptions(request, domain, maxAge) {
+  const options = {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'lax',
+    maxAge,
+    secure: isHttpsRequest(request.raw),
+  };
   const domainPart = validDomain(domain);
-  if (domainPart) parts.push(`Domain=${domainPart}`);
-  parts.push('HttpOnly', 'SameSite=Lax', `Max-Age=${maxAge}`);
-  if (secure) parts.push('Secure');
-  return parts.join('; ');
+  if (domainPart) options.domain = domainPart;
+  return options;
 }
 
-function setSessionCookie(reply, request, service, token, domain) {
-  reply.header(
-    'Set-Cookie',
-    buildSessionCookie(service.SESSION_COOKIE, token, service.SESSION_MAX_AGE, {
-      secure: isHttpsRequest(request.raw),
-      domain,
-    }),
+/** 设置会话 Cookie；值由插件按 encodeURIComponent 编码一次（不预编码）。 */
+export function setSessionCookie(reply, request, service, token, domain) {
+  reply.setCookie(
+    service.SESSION_COOKIE,
+    token,
+    sessionCookieOptions(request, domain, service.SESSION_MAX_AGE),
   );
 }
 
-function clearSessionCookie(reply, request, service, domain) {
-  reply.header(
-    'Set-Cookie',
-    buildSessionCookie(service.SESSION_COOKIE, '', 0, {
-      secure: isHttpsRequest(request.raw),
-      domain,
-    }),
-  );
+/** 清除会话 Cookie（与设置相同 Path/Domain/Secure 语义）。 */
+export function clearSessionCookie(reply, request, service, domain) {
+  reply.clearCookie(service.SESSION_COOKIE, sessionCookieOptions(request, domain, 0));
 }
 
 function emitAudit(sink, action, { username, request, ip }) {

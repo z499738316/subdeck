@@ -13,6 +13,32 @@ const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 const exists = (file) => fs.existsSync(path.join(root, file));
 const pkg = JSON.parse(read('package.json'));
 const version = pkg.version;
+// 4.1 起 current 文档只描述根路径；/deck 只能作为“已移除/404”的历史说明出现。
+// 排除 CHANGELOG 历史段、docs/archive 与 docs/reports（非 current）。
+const CURRENT_DOCS = [
+  'AGENTS.md',
+  'CLAUDE.md',
+  'DESIGN.md',
+  'README.md',
+  'README.en.md',
+  'docs/README.md',
+  'docs/architecture.md',
+  'docs/coding-standards.md',
+  'docs/usage.md',
+  'docs/en/deployment.md',
+  'docs/en/security.md',
+  'docs/open-source.md',
+  'docs/subscription-content-fallback.md',
+  'docs/schema-3.0.md',
+  'docs/migrations/3.0-upgrade.md',
+  'docs/ai-assistant-mcp.md',
+  'docs/ai-model-types.md',
+  'docs/test-data-fixture.md',
+  'docs/tech-debt.md',
+  'docs/pipeline-artifacts.md',
+];
+const ACTIVE_DECK_PREFIX =
+  /\/deck\/(?:assets|js|css|theme-init\.js|index\.html)|https?:\/\/[^\s/]+\/deck(?:[/?#\s`])|(?:served|available|accessible|deployed|hosted|mounted|exposed|open|visit|access)[^.\n]{0,30}\/deck(?![\w/])/i;
 
 function frontmatter(text) {
   const match = text.match(/^---\n([\s\S]*?)\n---/);
@@ -114,7 +140,8 @@ test('英文文档与索引：版本一致、frontmatter 完整', () => {
     'License',
     'Docker',
     'DATA_DIR',
-    '/deck',
+    '/api/v1',
+    'site root',
     'secret.key',
     'AGPL-3.0-only',
   ])
@@ -157,6 +184,13 @@ test('英文文档与索引：版本一致、frontmatter 完整', () => {
   assert.match(read(indexPath), /README\.en\.md/);
   assert.match(read(indexPath), /docs\/en\/deployment\.md/);
   assert.match(read(indexPath), /docs\/en\/security\.md/);
+});
+
+test('current 文档不再使用 /deck 部署前缀', () => {
+  for (const file of CURRENT_DOCS) {
+    const match = ACTIVE_DECK_PREFIX.exec(read(file));
+    assert.equal(match, null, `${file}: 不得再使用 /deck 部署前缀（${match?.[0] || ''}）`);
+  }
 });
 
 test('中文 README 保留且版本/规范版本一致', () => {

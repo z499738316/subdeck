@@ -1,4 +1,4 @@
-/* B5b MCP servers/export/public-url 路由（13 操作，根与 /deck 双挂载）。 */
+/* B5b MCP servers/export/public-url 路由（13 操作，只挂根 /api/v1）。 */
 import { HttpError } from '../../../infra/errors.js';
 import { API_SCHEMAS } from '../contracts/index.js';
 import { SCHEMAS } from '../contracts/b5b-mcp-contracts.js';

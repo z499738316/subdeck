@@ -117,7 +117,7 @@ test('B5a-AC-04：embeddings/rerank/moderations JSON 透传、大小上限与错
   const post = (path, body) =>
     env.context.app.inject({
       method: 'POST',
-      url: `/cc/nonchat-agg${path}`,
+      url: `/ai/nonchat-agg${path}`,
       headers: { ...AUTH, 'content-type': 'application/json' },
       payload: JSON.stringify(body),
     });
@@ -141,7 +141,7 @@ test('B5a-AC-04：非对话上游错误映射与 405/非法 JSON/32MB', async (t
   const post = (path, body) =>
     env.context.app.inject({
       method: 'POST',
-      url: `/cc/nonchat-agg${path}`,
+      url: `/ai/nonchat-agg${path}`,
       headers: { ...AUTH, 'content-type': 'application/json' },
       payload: JSON.stringify(body),
     });
@@ -172,14 +172,14 @@ test('B5a-AC-04：非对话上游错误映射与 405/非法 JSON/32MB', async (t
   env.setMode(200, { ok: true });
   const wrongMethod = await env.context.app.inject({
     method: 'GET',
-    url: '/cc/nonchat-agg/v1/embeddings',
+    url: '/ai/nonchat-agg/v1/embeddings',
     headers: AUTH,
   });
   assert.equal(wrongMethod.statusCode, 405);
   assert.equal(wrongMethod.headers.allow, 'POST, OPTIONS');
   const invalid = await env.context.app.inject({
     method: 'POST',
-    url: '/cc/nonchat-agg/v1/embeddings',
+    url: '/ai/nonchat-agg/v1/embeddings',
     headers: { ...AUTH, 'content-type': 'application/json' },
     payload: '{',
   });
@@ -187,7 +187,7 @@ test('B5a-AC-04：非对话上游错误映射与 405/非法 JSON/32MB', async (t
   const base = await env.context.listen();
   const port = Number(new URL(base).port);
   const tooLarge = await headersOnlyRequest(port, {
-    path: '/cc/nonchat-agg/v1/embeddings',
+    path: '/ai/nonchat-agg/v1/embeddings',
     headers: { ...AUTH, 'content-type': 'application/json' },
     declaredLength: 32 * 1024 * 1024 + 1,
   });

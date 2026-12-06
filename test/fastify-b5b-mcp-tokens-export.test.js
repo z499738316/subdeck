@@ -165,12 +165,16 @@ test('B5b-AC-03 preview/public-url 与旧重复路由 404', async (t) => {
     ['GET', '/api/v1/mcp/tokens/preview'],
     ['POST', '/api/v1/mcp/tokens/1/revoke'],
     ['GET', '/api/mcp/servers'],
-    ['GET', '/deck/api/mcp/servers'],
   ]) {
     const response = await ctx.request(method, url, method === 'POST' ? { body: {} } : {});
     assert.equal(response.status, 404, `${method} ${url}`);
     assert.equal(response.json.error.code, 'not_found', `${method} ${url}`);
   }
+  // 4.1 起 /deck 前缀整体移除，不再命中管理 API。
+  const deck = await ctx.request('GET', '/deck/api/mcp/servers');
+  assert.equal(deck.status, 404);
+  assert.equal(deck.headers['content-type'], 'text/plain; charset=utf-8');
+  assert.equal(deck.text, 'Not Found');
   for (const url of ['/api/v1/mcp/tokens/abc', '/api/v1/mcp/tokens/0/tools']) {
     const response = await ctx.request('GET', url);
     assert.equal(response.status, 404, url);

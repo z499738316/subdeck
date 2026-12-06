@@ -109,7 +109,7 @@ async function forwardChatUpstream(context) {
 }
 
 /**
- * 处理 POST /cc/<slug>/v1/chat/completions。
+ * 处理 POST /ai/<slug>/v1/chat/completions。
  * 客户端始终收到 OpenAI Chat Completions 格式；上游可以是两种协议。
  */
 export async function handleChatCompletionsRequest({

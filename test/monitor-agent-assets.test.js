@@ -103,10 +103,12 @@ test('产物端点：旧版本与当前版本 200、缺失版本 404、路径穿
   assert.equal(binary.status, 200);
   assert.deepEqual([...binary.buffer], [0x7f, 0x45, 0x4c, 0x46, 0, 1, 2, 3]);
 
+  // 4.1 起旧 /deck 前缀不再提供产物副本：统一 404。
   const deck = await world.request(`/deck/api/v1/host/agent/${LEGACY}/linux-arm64`, {
     auth: false,
   });
-  assert.equal(deck.status, 200);
+  assert.equal(deck.status, 404);
+  assert.equal(deck.headers.location, undefined);
 
   const current = await world.request(`/api/v1/host/agent/${version}/install.sh`, { auth: false });
   assert.equal(current.status, 200);

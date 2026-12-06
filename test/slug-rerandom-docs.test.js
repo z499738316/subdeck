@@ -73,7 +73,7 @@ test('使用说明：R3 迁移说明完整，旧“链接不变”口径已限�
     'status-<8位小写 base36>',
     'token_endpoint_mismatch',
     'endpoint_disabled',
-    '/cc/<slug>/v1/*',
+    '/ai/<slug>/v1/*',
     'data/.slug-rerandom-*.tmp-*',
     'RECOVER_PLACEHOLDER_ONLY',
     '非空 JSON',

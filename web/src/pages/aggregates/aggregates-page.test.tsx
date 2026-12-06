@@ -203,7 +203,7 @@ function aiAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     createdAt: '2026-11-01T00:00:00Z',
     updatedAt: '2026-11-10T00:00:00Z',
     subscriptions: [],
-    publicPath: '/cc/demo-ai',
+    publicPath: '/ai/demo-ai',
     hasAccessToken: true,
     stats: { hasAccessToken: true },
     ...overrides,
@@ -680,7 +680,7 @@ describe('AI 聚合页状态与接入', () => {
     const dialog = await screen.findByTestId('ai-access-dialog');
     expect(dialog.textContent).toContain('AI 聚合接入');
     expect(dialog.textContent).toContain('家庭 AI 聚合');
-    expect(dialog.textContent).toContain('/cc/demo-ai/v1');
+    expect(dialog.textContent).toContain('/ai/demo-ai/v1');
     expect(dialog.textContent).toContain('chat-fast');
     expect(dialog.textContent).not.toContain('AI 网关');
   });

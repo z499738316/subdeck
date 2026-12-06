@@ -138,14 +138,14 @@ test('report 只写 0600 映射 JSON/Markdown，不写 DB', () => {
   const rules = report.entries.find((entry) => entry.table === 'resources' && entry.id === 1);
   assert.equal(rules.old_slug, LEGACY.resourceRules);
   assert.equal(rules.new_slug, EXPECTED.resourceRules);
-  assert.equal(rules.new_path, `/rules/proxy/${EXPECTED.resourceRules}.list`);
+  assert.equal(rules.new_path, `/rules/proxy/${EXPECTED.resourceRules}`);
   assert.equal(rules.client_action, '更新 mihomo/Nikki 规则/订阅地址');
   const family = report.entries.find((entry) => entry.table === 'settings');
   assert.equal(family.key, 'family_status_page_slug');
   assert.equal(family.new_slug, EXPECTED.family);
   assert.equal(family.new_path, `/status/${EXPECTED.family}`);
   const ai = report.entries.find((entry) => entry.table === 'aggregates' && entry.id === 2);
-  assert.equal(ai.new_path, `/cc/${ai.new_slug}`);
+  assert.equal(ai.new_path, `/ai/${ai.new_slug}`);
 
   assert.equal(fileSha256(dbPath), beforeSha);
   assert.deepEqual(backupDirs(dir), []);

@@ -96,7 +96,7 @@ function aiAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     createdAt: '',
     updatedAt: '',
     subscriptions: [],
-    publicPath: '/cc/demo-ai',
+    publicPath: '/ai/demo-ai',
     hasAccessToken: true,
     stats: { hasAccessToken: true },
     ...overrides,
@@ -136,8 +136,8 @@ beforeEach(() => {
   vi.mocked(api.aggregateLink).mockReset();
   vi.mocked(api.aggregateLink).mockResolvedValue({
     data: {
-      url: 'https://deck.example.com/cc/demo-ai?token=sk-test-token-123456',
-      publicPath: '/cc/demo-ai',
+      url: 'https://deck.example.com/ai/demo-ai?token=sk-test-token-123456',
+      publicPath: '/ai/demo-ai',
       kind: 'ai',
       hasAccessToken: true,
     },
@@ -154,8 +154,8 @@ describe('AI 聚合接入弹窗', () => {
     expect(within(dialog).getByRole('heading', { name: 'AI 聚合接入' })).toBeInTheDocument();
     expect(dialog.textContent).toContain('家庭 AI 聚合');
     expect(dialog.textContent).toContain('主备 · 3 个目标 · 3 个对外名 · 健康 2/3');
-    expect(dialog.textContent).toContain('/cc/demo-ai');
-    expect(dialog.textContent).toContain('/cc/demo-ai/v1');
+    expect(dialog.textContent).toContain('/ai/demo-ai');
+    expect(dialog.textContent).toContain('/ai/demo-ai/v1');
     expect(dialog.textContent).toContain('访问密钥（必填，已设置）');
     expect(dialog.textContent).toContain('客户端用 x-api-key 或 Bearer');
     expect(within(dialog).getByRole('button', { name: '复制完整链接' })).toBeInTheDocument();
@@ -188,7 +188,7 @@ describe('AI 聚合接入弹窗', () => {
     fireEvent.click(within(dialog).getByRole('tab', { name: 'OpenAI SDK' }));
     expect(snippet().textContent).toContain('from openai import OpenAI');
     expect(snippet().textContent).toContain('your-model');
-    expect(snippet().textContent).toContain('/cc/demo-ai/v1');
+    expect(snippet().textContent).toContain('/ai/demo-ai/v1');
 
     fireEvent.click(within(dialog).getByRole('tab', { name: 'curl' }));
     expect(snippet().textContent).toContain('curl');
@@ -222,7 +222,7 @@ describe('AI 聚合接入复制与停用', () => {
 
 describe('AI 聚合接入复制完整链接', () => {
   const TOKEN = 'sk-test-token-123456';
-  const URL = `https://deck.example.com/cc/demo-ai?token=${TOKEN}`;
+  const URL = `https://deck.example.com/ai/demo-ai?token=${TOKEN}`;
 
   it('requests a server-generated link only after confirmation and never renders the token', async () => {
     renderDialog();
@@ -269,8 +269,8 @@ describe('AI 聚合接入复制密钥', () => {
   it('warns when the link has no token and does not open confirmation', async () => {
     vi.mocked(api.aggregateLink).mockResolvedValue({
       data: {
-        url: 'https://deck.example.com/cc/demo-ai',
-        publicPath: '/cc/demo-ai',
+        url: 'https://deck.example.com/ai/demo-ai',
+        publicPath: '/ai/demo-ai',
         kind: 'ai',
         hasAccessToken: false,
       },
@@ -332,7 +332,7 @@ describe('AI 聚合接入状态', () => {
   it('keeps the server publicPath only; missing path shows a placeholder and disables copy', () => {
     renderDialog(aiAggregate({ publicPath: '' }));
     const dialog = screen.getByTestId('ai-access-dialog');
-    expect(dialog.textContent).not.toContain('/cc/demo-ai');
+    expect(dialog.textContent).not.toContain('/ai/demo-ai');
     expect(dialog.textContent).toContain('暂无公开路径');
     expect(dialog.textContent).not.toContain(window.location.origin);
     for (const name of ['复制 Base URL', '复制 OpenAI Base URL']) {

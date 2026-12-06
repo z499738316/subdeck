@@ -1,7 +1,10 @@
 /*
- * B6a 公开订阅输出插件（12 条成功路径 / 13 个形态）。
- * - 只在根路径注册（不经 surface；不产生 /deck/sub/*）；
+ * B6a 公开订阅输出插件（10 条成功路径）。
+ * - 只在根路径注册（不经 surface）；
  * - 路由族 wildcard 只用于承接请求，实际匹配沿用旧正则（raw URL pathname）；
+ * - 4.1 起公开聚合只保留无后缀路径；旧后缀（.yaml/.yml/.json/.xml/.txt/.list）
+ *   在 slug 查询之前按路径级守卫统一 404，不依赖 slug 语法或数据库状态；
+ *   格式/子资源端点例外（.sing-box.json/.adguard.txt/source/<key>.json）先判例外；
  * - 仅 GET/HEAD；其他方法落静态 404；响应头/状态/体与旧实现逐字节对齐；
  * - config.external：跳过 request-guards 的 query/body 预检（非法 query 交给
  *   旧协议 handler 输出 404/400 文本），错误出口兜底也保持纯文本。
@@ -23,6 +26,8 @@ import { RULE_FORMAT_ADGUARD, RULE_FORMAT_SING_BOX } from '../../rule-formats/se
 import { rawPathname, rawQuery, sendPublicContent, sendPublicText } from './util.js';
 
 const SAFE_SEGMENT = '[A-Za-z0-9._-]+';
+// 例外/无点段：不允许用 `.`/`..`/`%2E` 夹带旧后缀或其他段。
+const PLAIN_SEGMENT = '[A-Za-z0-9_-]+';
 const PUBLIC_FAMILIES = [
   '/sub/*',
   '/profile/*',
@@ -33,6 +38,29 @@ const PUBLIC_FAMILIES = [
   '/raw/*',
 ];
 
+// 保留的格式/子资源端点（不是旧兼容）：先于后缀守卫放行。
+const RULE_FORMAT_EXCEPTION = new RegExp(
+  `^/rules/proxy/${PLAIN_SEGMENT}\\.(?:sing-box\\.json|adguard\\.txt)$`,
+);
+const TVBOX_SOURCE_EXCEPTION = new RegExp(
+  `^/tvbox/${PLAIN_SEGMENT}/source/${PLAIN_SEGMENT}\\.json$`,
+);
+// 4.0 兼容旧后缀：路径级拒绝，大小写不敏感；编码变体不会匹配路由正则，同样 404。
+const LEGACY_SUFFIX_PATTERN = /\.(?:ya?ml|list|json|xml|txt)$/i;
+
+function isRetainedFormatPath(pathname) {
+  return RULE_FORMAT_EXCEPTION.test(pathname) || TVBOX_SOURCE_EXCEPTION.test(pathname);
+}
+
+/**
+ * 旧后缀守卫：在 slug 查询之前判定；带后缀的对象即使存在也不得命中。
+ * 例外端点必须精确匹配（不允许把任意 .json/.txt 放宽为例外）。
+ */
+function isLegacySuffixPath(pathname) {
+  if (isRetainedFormatPath(pathname)) return false;
+  return LEGACY_SUFFIX_PATTERN.test(pathname);
+}
+
 export async function registerPublicSubscriptions(app, { services, publicBase } = {}) {
   const aggregates = services?.b3b?.aggregates;
   if (!aggregates) return;
@@ -42,6 +70,11 @@ export async function registerPublicSubscriptions(app, { services, publicBase } 
   await app.register(async (instance) => {
     await instance.register(etag, {
       hashFn: (payload) => crypto.createHash('sha1').update(payload).digest('hex'),
+    });
+    // 404/4xx 不发布 ETag（旧后缀守卫与失败响应不得带内容指纹）。
+    instance.addHook('onSend', async (request, reply, payload) => {
+      if (reply.statusCode >= 400) reply.removeHeader('etag');
+      return payload;
     });
     await instance.register(cors, { origin: '*', preflight: false });
     for (const family of PUBLIC_FAMILIES) {
@@ -60,6 +93,10 @@ export async function registerPublicSubscriptions(app, { services, publicBase } 
 async function handlePublic(ctx, request, reply) {
   const pathname = rawPathname(request.raw.url);
   const query = rawQuery(request.raw.url);
+  if (isLegacySuffixPath(pathname)) {
+    sendPublicText(reply, 404, 'Not Found');
+    return;
+  }
   if (await handleProfileAndSub(ctx, request, reply, pathname, query)) return;
   if (await handleRules(ctx, request, reply, pathname, query)) return;
   if (await handleSource(ctx, request, reply, pathname, query)) return;
@@ -68,15 +105,8 @@ async function handlePublic(ctx, request, reply) {
 
 async function handleProfileAndSub(ctx, request, reply, pathname, query) {
   let match;
-  if (new RegExp(`^/sub/[^/]*\\.ya?ml$`, 'i').test(pathname)) {
-    sendPublicText(reply, 404, 'Not Found');
-    return true;
-  }
-  const profileSlug = '[A-Za-z0-9_-]+';
-  match = pathname.match(new RegExp(`^/profile/(${profileSlug})/rule/([A-Za-z0-9_-]+)\\.list$`));
-  if (!match) {
-    match = pathname.match(new RegExp(`^/profile/(${profileSlug})/rule/([A-Za-z0-9_-]+)$`));
-  }
+  const profileSlug = PLAIN_SEGMENT;
+  match = pathname.match(new RegExp(`^/profile/(${profileSlug})/rule/([A-Za-z0-9_-]+)$`));
   if (match) {
     mark(ctx, reply, {
       kind: 'rules',
@@ -87,8 +117,7 @@ async function handleProfileAndSub(ctx, request, reply, pathname, query) {
     await handleProfileRuleProvider(ctx, request, reply, match[1], match[2], query);
     return true;
   }
-  match = pathname.match(new RegExp(`^/profile/(${profileSlug})\\.yaml$`));
-  if (!match) match = pathname.match(new RegExp(`^/profile/(${profileSlug})$`));
+  match = pathname.match(new RegExp(`^/profile/(${profileSlug})$`));
   if (match) {
     await handleProfile(ctx, request, reply, match[1], query);
     return true;
@@ -274,14 +303,13 @@ async function handleRules(ctx, request, reply, pathname, query) {
   let match;
   if (
     (match = pathname.match(
-      new RegExp(`^/rules/proxy/(${SAFE_SEGMENT})\\.(sing-box\\.json|adguard\\.txt)$`),
+      new RegExp(`^/rules/proxy/(${PLAIN_SEGMENT})\\.(sing-box\\.json|adguard\\.txt)$`),
     ))
   ) {
     const format = match[2] === 'sing-box.json' ? RULE_FORMAT_SING_BOX : RULE_FORMAT_ADGUARD;
     return handleRulesProxyFormat(ctx, request, reply, match[1], format, query);
   }
-  match = pathname.match(new RegExp(`^/rules/proxy/(${SAFE_SEGMENT})\\.list$`));
-  if (!match) match = pathname.match(new RegExp(`^/rules/proxy/(${SAFE_SEGMENT})$`));
+  match = pathname.match(new RegExp(`^/rules/proxy/(${SAFE_SEGMENT})$`));
   if (match) {
     return handleRulesAggregate(
       ctx,
@@ -293,8 +321,7 @@ async function handleRules(ctx, request, reply, pathname, query) {
       RULE_TYPE_PROXY,
     );
   }
-  match = pathname.match(new RegExp(`^/rules/replacerule/(${SAFE_SEGMENT})\\.json$`));
-  if (!match) match = pathname.match(new RegExp(`^/rules/replacerule/(${SAFE_SEGMENT})$`));
+  match = pathname.match(new RegExp(`^/rules/replacerule/(${SAFE_SEGMENT})$`));
   if (match) {
     return handleRulesAggregate(
       ctx,
@@ -306,8 +333,7 @@ async function handleRules(ctx, request, reply, pathname, query) {
       'replace',
     );
   }
-  match = pathname.match(new RegExp(`^/rules/tocrule/(${SAFE_SEGMENT})\\.json$`));
-  if (!match) match = pathname.match(new RegExp(`^/rules/tocrule/(${SAFE_SEGMENT})$`));
+  match = pathname.match(new RegExp(`^/rules/tocrule/(${SAFE_SEGMENT})$`));
   if (match) {
     return handleRulesAggregate(
       ctx,

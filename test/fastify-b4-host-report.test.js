@@ -319,23 +319,24 @@ test('指标入队抛错不影响上报：仍 200 且采样已提交', async (t)
   assert.equal(tableCount(ctx.db, 'host_samples'), 1);
 });
 
-test('/deck/api/v1/host/report 与根同实现：状态/原始体/头一致', async (t) => {
+test('根路径唯一：旧 /api/host/report 与 /deck/api/v1/host/report 一律 404，不写采样', async (t) => {
   const { ctx, port } = await startApp(t, { b4Clock: () => CLOCK });
   seedHost(ctx.db, ctx.key, { token: TOKEN });
-  seedHost(ctx.db, ctx.key, { name: 'b4-report-deck', token: DECK_TOKEN });
+  for (const legacyPath of ['/api/host/report', '/deck/api/v1/host/report']) {
+    const legacy = await postReport(port, {
+      token: TOKEN,
+      path: legacyPath,
+      body: validPayload(),
+    });
+    assert.equal(legacy.status, 404, legacyPath);
+    assert.equal(legacy.headers.location, undefined, legacyPath);
+  }
+  // 旧路径没有触达业务：没有采样、没有 last_* 更新。
+  assert.equal(tableCount(ctx.db, 'host_samples'), 0);
   const rootResponse = await postReport(port, { token: TOKEN, body: validPayload() });
-  const deckResponse = await postReport(port, {
-    token: DECK_TOKEN,
-    path: '/deck/api/v1/host/report',
-    body: validPayload(),
-  });
   assert.equal(rootResponse.status, 200);
-  assert.equal(deckResponse.status, 200);
-  assert.equal(deckResponse.text, rootResponse.text);
-  assert.deepEqual(
-    normalizedHeaders(deckResponse.headers),
-    normalizedHeaders(rootResponse.headers),
-  );
+  assertBareOk(rootResponse);
+  assert.equal(tableCount(ctx.db, 'host_samples'), 1);
 });
 
 test('401 矩阵：无头/格式错/随机/轮换后/删除后/Basic/query/x-api-key 逐字节同体同头', async (t) => {
@@ -403,24 +404,27 @@ test('401/405/415 只发请求头即返回：校验前不读取 body', async (t)
   assert.ok(wrongType.elapsedMs < 2000, `415 耗时 ${wrongType.elapsedMs}ms`);
 });
 
-test('非 POST 六方法 405 + Allow: POST + 旧体；根与 /deck 一致且不消耗 per-IP 限流', async (t) => {
+test('非 POST 六方法 405 + Allow: POST + 旧体；不消耗 per-IP 限流', async (t) => {
   const { ctx, port } = await startApp(t, { b4Clock: () => CLOCK });
   seedHost(ctx.db, ctx.key, { token: TOKEN });
   const methods = ['GET', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'];
   for (const method of methods) {
-    for (const prefix of ['', '/deck']) {
-      const response = await rawRequest(port, {
-        method,
-        path: `${prefix}/api/v1/host/report`,
-        headers: { 'content-type': 'text/plain' },
-        body: method === 'HEAD' ? undefined : 'not-json',
-      });
-      assert.equal(response.status, 405);
-      assert.equal(response.headers.allow, 'POST');
-      assert.equal(response.headers['cache-control'], 'no-store');
-      if (method === 'HEAD') assert.equal(response.raw.length, 0);
-      else assert.equal(response.text, JSON.stringify({ error: { message: '仅支持 POST' } }));
-    }
+    const response = await rawRequest(port, {
+      method,
+      path: '/api/v1/host/report',
+      headers: { 'content-type': 'text/plain' },
+      body: method === 'HEAD' ? undefined : 'not-json',
+    });
+    assert.equal(response.status, 405);
+    assert.equal(response.headers.allow, 'POST');
+    assert.equal(response.headers['cache-control'], 'no-store');
+    if (method === 'HEAD') assert.equal(response.raw.length, 0);
+    else assert.equal(response.text, JSON.stringify({ error: { message: '仅支持 POST' } }));
+  }
+  // 旧路径抽样：不再有 405/200，统一 404。
+  for (const legacyPath of ['/api/host/report', '/deck/api/v1/host/report']) {
+    const response = await rawRequest(port, { method: 'PUT', path: legacyPath });
+    assert.equal(response.status, 404, legacyPath);
   }
   for (let index = 0; index < 125; index += 1) {
     const response = await rawRequest(port, { method: 'PUT', path: '/api/v1/host/report' });
@@ -448,7 +452,7 @@ test('非 POST 六方法只发请求头也立即 405：声明 body 但从未读�
   }
 });
 
-test('per-IP 限流：120 次未鉴权 401 后第 121 次 429；XFF 不改桶；根与 /deck 共享', async (t) => {
+test('per-IP 限流：120 次未鉴权 401 后第 121 次 429；XFF 不改桶；旧路径不进桶', async (t) => {
   const { ctx, port } = await startApp(t, { b4Clock: () => CLOCK });
   seedHost(ctx.db, ctx.key, { token: TOKEN });
   for (let index = 0; index < 120; index += 1) {
@@ -469,14 +473,16 @@ test('per-IP 限流：120 次未鉴权 401 后第 121 次 429；XFF 不改桶；
   });
   assert.equal(spoofed.status, 429);
   assertRetryAfter(spoofed.headers['retry-after']);
-  const deck = await postReport(port, {
-    token: TOKEN,
-    path: '/deck/api/v1/host/report',
-    body: validPayload(),
-  });
-  assert.equal(deck.status, 429);
-  assert.equal(deck.text, limited.text);
-  assert.equal(deck.headers['retry-after'], limited.headers['retry-after']);
+  // 旧路径不在外部面里，直接 404，不共享也不放大限流桶。
+  for (const legacyPath of ['/api/host/report', '/deck/api/v1/host/report']) {
+    const legacy = await postReport(port, {
+      token: TOKEN,
+      path: legacyPath,
+      body: validPayload(),
+    });
+    assert.equal(legacy.status, 404, legacyPath);
+    assert.equal(legacy.headers['retry-after'], undefined, legacyPath);
+  }
 });
 
 test('同 token 15 秒去重：429 真实整数 Retry-After；15 秒后接受；不同 host 独立', async (t) => {
@@ -675,7 +681,7 @@ test('Content-Type 必须 application/json：text/plain/ld+json/缺失 415；参
   }
 });
 
-test('升级对象：资产齐全 + auto_update=1 + HTTPS 基地址时逐字节返回（根与 /deck）', async (t) => {
+test('升级对象：资产齐全 + auto_update=1 + HTTPS 根基地址时逐字节返回', async (t) => {
   const root = makeAssetRoot(t);
   seedAgentAssets(root, AGENT_VERSION);
   const { ctx, port } = await startApp(t, {
@@ -684,35 +690,27 @@ test('升级对象：资产齐全 + auto_update=1 + HTTPS 基地址时逐字节�
   });
   setSetting(ctx.db, 'public_base_url', 'https://example.test');
   seedHost(ctx.db, ctx.key, { name: 'b4-upgrade-root', token: TOKEN, autoUpdate: true });
-  seedHost(ctx.db, ctx.key, { name: 'b4-upgrade-deck', token: DECK_TOKEN, autoUpdate: true });
   const expected = expectedUpgrade(root, 'linux-amd64');
   const rootResponse = await postReport(port, {
     token: TOKEN,
     body: validPayload(ts(), { agent_version: '2.9.0', arch: 'amd64' }),
   });
   assertUpgrade(rootResponse, expected);
-  const deckResponse = await postReport(port, {
-    token: DECK_TOKEN,
-    path: '/deck/api/v1/host/report',
-    body: validPayload(ts(), { agent_version: '2.9.0', arch: 'x86_64' }),
-  });
-  assertUpgrade(deckResponse, expected);
   assert.equal(rootResponse.text.includes(TOKEN), false);
 });
 
-test('升级对象：配置 /deck 基地址时 URL 带 /deck 前缀', async (t) => {
+test('升级 fail closed：public_base_url 带 /deck 前缀时 200 且无 upgrade 键', async (t) => {
   const root = makeAssetRoot(t);
   seedAgentAssets(root, AGENT_VERSION);
   const { ctx, port } = await startApp(t, { agentAssetRoots: [root], b4Clock: () => CLOCK });
   setSetting(ctx.db, 'public_base_url', 'https://example.test/deck');
   seedHost(ctx.db, ctx.key, { token: TOKEN, autoUpdate: true });
-  const expected = expectedUpgrade(root, 'linux-arm64');
-  expected.url = `https://example.test/deck/api/v1/host/agent/${AGENT_VERSION}/linux-arm64`;
   const response = await postReport(port, {
     token: TOKEN,
     body: validPayload(ts(), { agent_version: '2.9.0', arch: 'aarch64' }),
   });
-  assertUpgrade(response, expected);
+  assertBareOk(response);
+  assert.equal(Object.hasOwn(JSON.parse(response.text), 'upgrade'), false);
 });
 
 test('升级 URL 信任边界：未配置时可信代理 + HTTPS 生成，直连不生成（C5）', async (t) => {
@@ -741,23 +739,6 @@ test('升级 URL 信任边界：未配置时可信代理 + HTTPS 生成，直连
       body: validPayload(ts(), { agent_version: '2.9.0', arch: 'amd64' }),
     }),
     expectedRoot,
-  );
-
-  seedHost(trusted.ctx.db, trusted.ctx.key, {
-    name: 'b4-upgrade-deck-proxy',
-    token: DECK_TOKEN,
-    autoUpdate: true,
-  });
-  const expectedDeck = expectedUpgrade(root, 'linux-arm64');
-  expectedDeck.url = `https://proxy.example.test/deck/api/v1/host/agent/${AGENT_VERSION}/linux-arm64`;
-  assertUpgrade(
-    await postReport(trusted.port, {
-      token: DECK_TOKEN,
-      path: '/deck/api/v1/host/report',
-      headers: forwardHeaders,
-      body: validPayload(ts(), { agent_version: '2.9.0', arch: 'aarch64' }),
-    }),
-    expectedDeck,
   );
 
   // 直连（无代理头）落到 http://127.0.0.1 → 非 HTTPS，不生成升级。

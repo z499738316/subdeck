@@ -48,7 +48,7 @@ Deployment assumptions:
 
 ## 4. CSRF and request validation
 
-- Non-`GET`/`HEAD` requests to `/api` and `/deck/api` are checked against the `Origin` header and, when present, `Sec-Fetch-Site`.
+- Non-`GET`/`HEAD` requests to `/api/v1` are checked against the `Origin` header and, when present, `Sec-Fetch-Site`.
 - The check accepts same-origin browser requests and non-browser clients without an `Origin` header; cross-site browser requests with a conflicting `Origin` are rejected with `403 csrf_origin_mismatch`.
 - `Host` and `Origin` must be well-formed; userinfo, paths, queries and multiple values are rejected. Untrusted `X-Forwarded-Host`/`X-Forwarded-Proto` values are ignored.
 - Request bodies and queries are parsed with size and shape limits. Normal bodies are limited to 8 MiB; AI gateway bodies are limited to 32 MiB.
@@ -74,7 +74,7 @@ HTML responses additionally receive a Content Security Policy with `default-src 
 
 ## 7. Public endpoints and CORS
 
-- Public aggregate endpoints (`/rules/*`, `/tvbox/*`, `/booksource/*`, `/sub/*`, `/profile/*`, `/opml/*`, `/raw/*`), the AI gateway (`/cc/*`) and MCP endpoints are reachable without the admin session.
+- Public aggregate endpoints (`/rules/*`, `/tvbox/*`, `/booksource/*`, `/sub/*`, `/profile/*`, `/opml/*`, `/raw/*`), the AI gateway (`/ai/*`), monitoring endpoints (`/api/v1/host/*`, `/install/*`, `/status/*`) and MCP endpoints are reachable without the admin session.
 - Access tokens can be supplied as `?token=`, `X-Access-Token`, or for the AI gateway as `x-api-key`/`Authorization: Bearer`. The AI gateway requires an access token.
 - Public aggregates return CORS `Access-Control-Allow-Origin: *` so browser-based clients can read them. Do not put confidential data in an aggregate unless it has an access token.
 - Tokens placed in URLs can appear in browser history, reverse-proxy logs, CDN logs and screenshots. Prefer request headers where the client supports them.

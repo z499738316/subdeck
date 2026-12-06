@@ -79,7 +79,7 @@ async function forwardMessagesUpstream(context) {
 }
 
 /**
- * 处理 POST /cc/<slug>/v1/messages。
+ * 处理 POST /ai/<slug>/v1/messages。
  * 客户端始终收到 Anthropic Messages 格式。
  */
 export async function handleMessagesRequest({

@@ -59,7 +59,7 @@ test('A1/A4 不返回 token/掩码/缓存正文，只有顶层 hasAccessToken', 
   assert.equal(json(detail).data.stats.hasAccessToken, undefined);
 });
 
-async function assertKindLink(context, request, kind, config, expectedPrefix) {
+async function assertKindLink(context, request, kind, config, expectedPath) {
   const id = mk(context.db, {
     name: `${kind}-${Math.random().toString(36).slice(2, 8)}`,
     slug: `link-${kind}-${Math.random().toString(36).slice(2, 8)}`,
@@ -67,6 +67,7 @@ async function assertKindLink(context, request, kind, config, expectedPrefix) {
     config,
     accessToken: TOKEN,
   });
+  const slug = context.db.prepare('SELECT slug FROM aggregates WHERE id = ?').get(id).slug;
   const revisionBefore = context.db
     .prepare('SELECT revision FROM aggregates WHERE id = ?')
     .get(id).revision;
@@ -76,7 +77,8 @@ async function assertKindLink(context, request, kind, config, expectedPrefix) {
   const data = json(result).data;
   assert.equal(data.kind, kind);
   assert.equal(data.hasAccessToken, true);
-  assert.ok(data.publicPath.startsWith(expectedPrefix), `${kind} -> ${data.publicPath}`);
+  assert.equal(data.publicPath, expectedPath(slug), `${kind} -> ${data.publicPath}`);
+  assert.doesNotMatch(data.publicPath, /\.(?:ya?ml|list|json|xml|txt)(?:[?#]|$)/, kind);
   assert.ok(data.url.startsWith('http'));
   assert.ok(data.url.includes(`token=${encodeURIComponent(TOKEN)}`));
   assert.equal(
@@ -85,17 +87,47 @@ async function assertKindLink(context, request, kind, config, expectedPrefix) {
   );
 }
 
-test('A17 各 kind 公开路径与 token 规则', async (t) => {
+test('A17 各 kind 公开路径与 token 规则（4.1 全部无后缀）', async (t) => {
   const context = await createApp(t);
   const request = call(context.request);
-  await assertKindLink(context, request, 'rules', { ruleType: 'proxy' }, '/rules/proxy/');
-  await assertKindLink(context, request, 'rules', { ruleType: 'replace' }, '/rules/replacerule/');
-  await assertKindLink(context, request, 'rules', { ruleType: 'toc' }, '/rules/tocrule/');
-  await assertKindLink(context, request, 'tvbox', {}, '/tvbox/');
-  await assertKindLink(context, request, 'book_source', {}, '/booksource/');
-  await assertKindLink(context, request, 'file', { format: 'opml', resourceIds: [] }, '/opml/');
-  await assertKindLink(context, request, 'file', { format: 'raw', resourceIds: [] }, '/raw/');
-  await assertKindLink(context, request, 'substore', { subscriptions: [] }, '/sub/');
+  await assertKindLink(
+    context,
+    request,
+    'rules',
+    { ruleType: 'proxy' },
+    (s) => `/rules/proxy/${s}`,
+  );
+  await assertKindLink(
+    context,
+    request,
+    'rules',
+    { ruleType: 'replace' },
+    (s) => `/rules/replacerule/${s}`,
+  );
+  await assertKindLink(
+    context,
+    request,
+    'rules',
+    { ruleType: 'toc' },
+    (s) => `/rules/tocrule/${s}`,
+  );
+  await assertKindLink(context, request, 'tvbox', {}, (s) => `/tvbox/${s}`);
+  await assertKindLink(context, request, 'book_source', {}, (s) => `/booksource/${s}`);
+  await assertKindLink(
+    context,
+    request,
+    'file',
+    { format: 'opml', resourceIds: [] },
+    (s) => `/opml/${s}`,
+  );
+  await assertKindLink(
+    context,
+    request,
+    'file',
+    { format: 'raw', resourceIds: [] },
+    (s) => `/raw/${s}`,
+  );
+  await assertKindLink(context, request, 'substore', { subscriptions: [] }, (s) => `/sub/${s}`);
 });
 
 test('A17 profile/ai 缺 token、file 损坏、非订阅选项 422', async (t) => {
@@ -180,7 +212,7 @@ test('A17 订阅格式/选项、未登录 401、审计脱敏', async (t) => {
   }
 });
 
-test('A17 限流 30/60s 且根/deck 共享桶，Retry-After 只在头', async (t) => {
+test('A17 限流 30/60s，Retry-After 只在头', async (t) => {
   const now = 1_800_000_000_000;
   const context = await createApp(t, { rateLimitNow: () => now });
   const request = call(context.request);
@@ -192,12 +224,10 @@ test('A17 限流 30/60s 且根/deck 共享桶，Retry-After 只在头', async (t
     accessToken: TOKEN,
   });
   for (let index = 0; index < 30; index += 1) {
-    const url =
-      index % 2 === 0 ? `/api/v1/aggregates/${id}/links` : `/deck/api/v1/aggregates/${id}/links`;
-    const response = await request('POST', url, {});
+    const response = await request('POST', `/api/v1/aggregates/${id}/links`, {});
     assert.equal(response.statusCode, 200, response.payload);
   }
-  const limited = await request('POST', `/deck/api/v1/aggregates/${id}/links`, {});
+  const limited = await request('POST', `/api/v1/aggregates/${id}/links`, {});
   assert.equal(limited.statusCode, 429);
   assert.equal(json(limited).error.code, 'rate_limited');
   assert.ok(Number(limited.headers['retry-after']) >= 1);

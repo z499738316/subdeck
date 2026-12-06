@@ -225,7 +225,7 @@ test('复制资源、AI 密钥密文复制与可用性', async (t) => {
   assert.equal(badRange.statusCode, 422);
 });
 
-test('严格布尔、未知字段、deck 前缀与旧路径 404', async (t) => {
+test('严格布尔、未知字段、旧 /deck 前缀与旧路径 404', async (t) => {
   const context = await createB3bApp();
   t.after(() => closeB3b(context));
   const strict = await context.request('POST', '/api/v1/resources', {
@@ -240,8 +240,8 @@ test('严格布尔、未知字段、deck 前缀与旧路径 404', async (t) => {
   const deck = await context.request('POST', '/deck/api/v1/resources', {
     body: { name: 'Deck', kind: 'rules', content: 'DOMAIN,deck.example,PROXY' },
   });
-  assert.equal(deck.statusCode, 201, deck.payload);
-  assert.match(deck.headers.location, /^\/deck\/api\/v1\/resources\/\d+$/);
+  assert.equal(deck.statusCode, 404, deck.payload);
+  assert.equal(deck.headers.location, undefined);
 
   for (const pathname of [
     '/api/resources',
@@ -254,7 +254,7 @@ test('严格布尔、未知字段、deck 前缀与旧路径 404', async (t) => {
     assert.equal(res.statusCode, 404, pathname);
   }
 
-  const id = json(deck).data.resource.id;
+  const id = seedResource(context.db, { slug: 'legacy-guard', name: 'Legacy Guard' });
   const putBudget = await context.request('PUT', `/api/v1/resources/${id}/ai-budget`, {
     body: { budget: {} },
   });

@@ -30,7 +30,7 @@ P8-R1 起管理端为 React 界面：左侧导航分为资源、聚合、AI 助�
 
 ## 功能
 
-- **多类型资源**：规则（代理规则、书源净化规则、书源目录规则）、TVBox 源、书源合集（Legado / 阅读，单条书源或书源数组）、订阅清单（OPML）、AI 模型、通用文件，分别发布为 `.list` / `.json` / `.xml` / `.txt`；AI 模型只作为网关上游，不单独发布。规则资源在列表里统一归入「规则」，再按三个子类型筛选。
+- **多类型资源**：规则（代理规则、书源净化规则、书源目录规则）、TVBox 源、书源合集（Legado / 阅读，单条书源或书源数组）、订阅清单（OPML）、AI 模型、通用文件，发布为对应的公开聚合（4.1 起公开路径无后缀）；AI 模型只作为网关上游，不单独发布。规则资源在列表里统一归入「规则」，再按三个子类型筛选。
 - **AI 模型资源**：一个资源 = 一个上游连接 + 多个模型（模型=上游模型、映射=对外名）；模型行保存上游模型名、原始模型（映射）列表、类型、端点（名称 + 单行 JSON）与可选价格/预算，能力与行 typeConfig 已移除。端点每行两列「名称 + 单行 JSON」：JSON 只含 `path`/`method`/可选 `type`，内置类型只做预设（Chat / Responses / Responses Compact / Anthropic / Embeddings / Rerank / Speech / Transcriptions / Images / Video / Moderation 全量 11 种，不兼容项禁用），无预览、无独立 type 输入；`type` 解析顺序为显式 > path 后缀推导 > 要求补 type，路径必须是安全 `/...`（不要求标准后缀）。端点可选：留空保存后按模型类型+资源协议自动使用默认端点；非空时非对话最多 1 条、chat ≤16 条。鉴权头按端点协议自动选择（Anthropic 用 `x-api-key`，OpenAI 系用 `Authorization: Bearer`）；可选择「上游不需要鉴权」，本地 Ollama / LM Studio 默认允许访问（AI 上游恒允许本机/局域网）。编辑页为三 Tab（基础信息 / 模型 / 模型映射，与其他资源编辑器共用同一外壳），模型以卡片网格展示、抽屉编辑；映射在独立 Tab 用扁平两列表格 `原始模型 → 替换模型` 维护；每张模型卡可直接「测试连接」（当前草稿、该行端点、第一个启用密钥，结果弹窗）。模型 Tab 提供「从上游获取模型」（`GET {baseUrl}/v1/models`，只读），勾选后只新增名称，类型默认 chat、端点留空（按类型默认，可手动补）。密钥为单一有序列表（含原默认密钥），第一个启用优先，可启停/排序/增删改，最后启用保护；保存后不回显，只显示掩码。每张 AI 模型卡片带「可用性」按钮：打开后可查看最近 1 小时的当前可用率与延迟、所选窗口（24 小时 / 7 天 / 30 天）的可用率与首字延迟折线趋势（无请求的时段断线，不按 0 补齐），5xx、429、上游拒绝与流式中途错误计为失败，本地校验错误与客户端断开不计入；统计按资源归属，同名模型的多个资源不会混算。
 - **启用 / 停用**：资源列表可直接切换发布状态；停用的资源不对外提供，也不会参与任何聚合，即使之前已在聚合中勾选。聚合卡片同样可以直接切换启用 / 停用，停用后公开链接返回 404，配置本身保留。代理订阅卡片可以单独停用，停用后不参与任何订阅聚合。
 - **第三方链接导入与自动更新**：新建规则、TVBox 源、书源合集或通用文件时，可以手写内容，也可以填写第三方订阅 / 配置链接；TVBox 支持明文、2423 加密与 Base64 JSON，代理规则支持逐行文本与 YAML `payload:`，书源净化 / 目录规则支持 Legado 规则数组、单条规则对象或常见包装字段，书源合集支持 Legado 书源数组、单条书源对象或常见包装字段。GitHub 的 `blob` / `raw` 页面链接会自动转换为 `raw.githubusercontent.com` 地址后再导入。来源链接会随资源保存，默认每 6 小时自动拉取一次最新内容，间隔和开关都可以在「资源设置」中修改；也可以随时点击编辑器顶部的「更新来源」立即拉取。
@@ -44,17 +44,17 @@ P8-R1 起管理端为 React 界面：左侧导航分为资源、聚合、AI 助�
   - **规则**：合并本机同子类型的规则资源。代理规则按 behavior 校验并精确去重，输出一条规则集；书源净化规则与书源目录规则按规则内容去重、重新分配唯一 ID，输出 Legado 可直接导入的 JSON 数组。
   - **TVBox**：勾选本机 TVBox 源，发布为 TVBox 多仓索引（`urls`）；多仓型资源会展开其中的单资源，单配置资源使用自身的公开链接，不合并线路。
   - **书源订阅**：默认自动合并本机全部启用中的书源合集，也可以改为手动勾选指定合集；按 `bookSourceUrl` 去重后合并为纯 JSON 数组，发布为 Legado / 阅读可直接导入的书源订阅。新增合集后自动模式立即生效，无需再编辑订阅。可选健康过滤「全部书源」或「网络可达」；后者只排除最近 30 天内最新结果为疑似失效的书源，未体检 / 未知 / 结果过期仍保留。
-  - **AI 聚合**：目标到模型行（`resourceId + 上游 model + type`），一个 `/cc/<slug>` 可同时服务对话/向量/重排/语音/图像/视频/审核；主备忽略客户端模型名、按 targets 顺序（顺序第一为主，失败依次切换），常规按客户端模型名精确匹配、组内 priority 分层 + 同层权重；priority 数字越大越先，故障转移、上游冷却、SSE 流式、工具调用、`/v1/models`、`count_tokens` 与预算继续可用。可为聚合配置日 / 月预算与软 / 硬限额（资源级预算已停止配置/执行，模型预算只保存不执行），每个模型可配置最多 10 个有序上游密钥。
-  - **整包配置**：把代理订阅、规则集、策略组与白名单设置组合成完整 mihomo / Nikki YAML，发布为 `/profile/<slug>.yaml`，强制访问密钥；YAML 内的 rule-provider 使用 profile 自身路径 `/profile/<slug>/rule/<key>.list` 与 profile token，不再引用资源直链；支持预览、复制、下载、版本历史与一键恢复。
-  - **文件聚合**：把 1 个或多个同格式的 OPML/raw 资源发布成一个公开文件，路径为 `/opml/<file-slug>.xml` 或 `/raw/<file-slug>.txt`，访问密钥可选；单资源也可以发布。
-- **Claude Code / CC Switch 接入**：把客户端 Base URL 指向 `/cc/<slug>`，访问密钥填聚合 token；上游切换完全由 Sub-Deck 完成，客户端无需感知。
+  - **AI 聚合**：目标到模型行（`resourceId + 上游 model + type`），一个 `/ai/<slug>` 可同时服务对话/向量/重排/语音/图像/视频/审核；主备忽略客户端模型名、按 targets 顺序（顺序第一为主，失败依次切换），常规按客户端模型名精确匹配、组内 priority 分层 + 同层权重；priority 数字越大越先，故障转移、上游冷却、SSE 流式、工具调用、`/v1/models`、`count_tokens` 与预算继续可用。可为聚合配置日 / 月预算与软 / 硬限额（资源级预算已停止配置/执行，模型预算只保存不执行），每个模型可配置最多 10 个有序上游密钥。
+  - **整包配置**：把代理订阅、规则集、策略组与白名单设置组合成完整 mihomo / Nikki YAML，发布为 `/profile/<slug>`，强制访问密钥；YAML 内的 rule-provider 使用 profile 自身路径 `/profile/<slug>/rule/<key>` 与 profile token，不再引用资源直链；支持预览、复制、下载、版本历史与一键恢复。
+  - **文件聚合**：把 1 个或多个同格式的 OPML/raw 资源发布成一个公开文件，路径为 `/opml/<file-slug>` 或 `/raw/<file-slug>`，访问密钥可选；单资源也可以发布。
+- **Claude Code / CC Switch 接入**：把客户端 Base URL 指向 `/ai/<slug>`，访问密钥填聚合 token；上游切换完全由 Sub-Deck 完成，客户端无需感知。
 - **AI 助手**：兼容 OpenAI Chat Completions 协议，支持 DeepSeek、OpenAI、Moonshot、中转站等；可通过工具抓取网页、探测采集接口、读取和校验已有配置，并诊断资源、聚合、TVBox 站点、规则、AI 端点和访问日志；写入操作先生成提案，确认后才保存。AI 助手使用「AI 助手 → AI 设置」弹窗中单独保存的对话接口，与资源配置里的 AI 模型互不影响。AI 助手不走 MCP transport/client，也不持有 MCP Token；它与内置 MCP 仅共用工具注册表 / 执行器，功能等价但不走 MCP（详见 [`docs/ai-assistant-mcp.md`](ai-assistant-mcp.md)）。
 - **代理订阅**：在「资源配置 → 代理订阅」中直接管理单条代理订阅，支持远程 URL、本地内容、来源合并、请求 UA、标签、缓存与流量开关。订阅列表使用统一的资源卡片外框与操作槽；编辑/新建为独立页面，聚合管理里的订阅编辑器仍用 Sheet，二者分「基本 / 来源 / 高级」三个分区（访问密钥在基本、预览解析在来源、标签与处理流程在高级），字段、校验与保存行为不变。新建时只需填写「名称」；内部标识由系统自动生成并在界面隐藏，链接与聚合引用使用内部标识并保持稳定。聚合配置可以直接引用这些代理订阅，成员变化后公开链接保持不变。转换使用容器内的官方 Sub-Store 后端，不再运行独立的 Sub-Store 容器或前端。
 - **书源体检**：资源配置 → 书源合集与体检在同一个页面；顶部汇总条和每张合集卡片显示体检结论，点「体检详情」在宽弹窗内查看单条书源明细，历史与设置也在同一弹窗内切换，并可按当前筛选导出 CSV（只含 host 与网络层结果，需人工确认后再清理）。对启用中的书源合集做网络层体检。L1 探测 `bookSourceUrl`，L2 在 `searchUrl` 可构造时把 `{{key}}` 替换为「测试」、`{{page}}` 替换为 1 后再探测；只发送显式 UA（取书源 `header` 中合法的 `User-Agent`，否则使用 `Sub-Deck-HealthCheck/1.0`），不发送 Cookie / Authorization / Referer，不执行 `@js` / `<js>`。通过只代表站点与搜索地址返回了非空 2xx 内容，不代表内容可用。默认关闭自动体检，可在书源体检看板的设置弹窗中选择 24 / 72 / 168 小时；手动批次和单条复检均 5 分钟限频，同一时间只允许一个批次。看板支持状态 / 合集筛选、每页 50 条、详情抽屉、最近 10 次历史、进度与取消；取消 / 超时未开始的条目不写入结果，不会覆盖上一次结论。
 - **订阅体检**：代理订阅页顶部是订阅卡片（显示显示名、host、体检状态、流量、到期日期、响应与最近成功），并使用与其他资源页一致的统一页头 / 列表壳；页头「新建代理订阅」进入独立新建页 `/subscriptions/new`，卡片编辑进入 `/subscriptions/<内部标识>` 编辑页，保存后回到列表，取消或离开时按未保存修改确认；编辑与新建复用同一个订阅编辑器，跨页、保存回列表。页面不再渲染独立的「代理订阅体检」面板，汇总与逐条体检信息收进卡片与顶部统计；页头刷新按钮（`aria-label`「刷新」）重新读取订阅体检数据；空列表时页面内显示「暂无代理订阅」与前往聚合配置入口，不重复放新建按钮。卡片上可直接启停、体检、编辑与删除。体检对远程订阅做只读探测：GET 首个地址，收到响应头即取消正文，记录 HTTP 状态、TTFB、最近 10 次中位数与 `subscription-userinfo` 中的流量 / 到期信息，不下载订阅内容，也不检测节点是否可用。默认每 6 小时自动体检一次（可关闭，可选 6 / 12 / 24 小时，入口在代理订阅页的体检设置弹窗），手动体检（单条与全部）不限频，同一订阅同时只允许一次体检；自动体检按设定周期独立执行、不受手动触发影响；全部体检后台并发 3、总预算 90 秒，未完成的项不会记为失败。流量已用 ≥ 80% 或剩余 ≤ 7 天（两项阈值均可调）时标出，并可推送通知；订阅地址或 UA 变更后旧结果标记「配置已变更」，不参与阈值判断。失败按 DNS、TLS 证书、连接拒绝/重置、连接超时、体检超时、HTTP 4xx/5xx、重定向、安全策略等类别给出中文建议，并持久化白名单底层错误码（如 `ECONNREFUSED`、`UND_ERR_CONNECT_TIMEOUT`、`CERT_HAS_EXPIRED`）；不保存原始异常全文或 token。UA 仍按代理订阅自身的 UA 字段使用，没有「忽略证书错误」开关；不自动更换 UA/IP，不新增自动重试。只保存 host、状态、TTFB、流量字段与配置摘要，不保存完整订阅 URL。历史保留最近 100 条 / 90 天；删除订阅会清理体检记录，重命名会迁移历史。
 - **TVBox / 直播源体检与 EPG / 台标模板**：资源配置 → TVBox 筛选项顶部提供体检面板，可手动体检 TVBox 源与 M3U / TXT 直播列表，记录可用性、失败类别、HTTP 状态与耗时；支持进度、取消、详情筛选与历史。自动体检与频道抽检默认关闭；单次最多 50 个资源、5 分钟预算、并发 4、同域 1 次/秒、单请求 10 秒 / 2 MB / 5 跳。TVBox 资源可设置 EPG 与台标 URL 模板（支持 `{name}` / `{id}` / `{date}`），只补全空的 `epg` / `logo`；未配置模板时公开 JSON 与 1.29.1 逐字节一致。不代理视频流，不自动删除失效源，多仓索引不应用模板。
-- **规则多生态输出**：代理规则聚合在 `/rules/proxy/<slug>.list` 之外，还提供 `/rules/proxy/<slug>.sing-box.json` 与 `/rules/proxy/<slug>.adguard.txt`；登录态「更多格式」弹窗提供 mihomo / sing-box / AdGuard 预览、转换与跳过统计、复制与下载。资源本身不再直接发布，旧资源直链返回 404；无法等价转换的规则显式跳过并给出原因。
-- **监控**：侧栏「监控」页面包含「主机」与「服务」两个 tab。主机 tab 维护名称、分组、到期与标签，展示在线状态、CPU/内存/磁盘/负载/网络/延迟丢包与采集器版本；每台主机有独立 `hk_` token，可复制 root/sudo 一键安装命令、查看/轮换 token、下载采集器产物并核对 SHA-256。服务 tab 以 HTTP / TCP / Ping 探测目标，展示最近 50 次心跳、24h/30d 可用率、响应时间与 HTTPS 证书剩余天数；支持暂停/恢复、按名称确认删除与每项通知开关。公开状态页 `/status-page/<slug>` 默认关闭、可选 token。家庭服务与客户端接入已下线，旧数据保留但不展示；详见下文「8. 监控」。
+- **规则多生态输出**：代理规则聚合在 `/rules/proxy/<slug>` 之外，还提供 `/rules/proxy/<slug>.sing-box.json` 与 `/rules/proxy/<slug>.adguard.txt`；登录态「更多格式」弹窗提供 mihomo / sing-box / AdGuard 预览、转换与跳过统计、复制与下载。资源本身不再直接发布，旧资源直链返回 404；无法等价转换的规则显式跳过并给出原因。
+- **监控**：侧栏「监控」页面包含「主机」与「服务」两个 tab。主机 tab 维护名称、分组、到期与标签，展示在线状态、CPU/内存/磁盘/负载/网络/延迟丢包与采集器版本；每台主机有独立 `hk_` token，可复制 root/sudo 一键安装命令、查看/轮换 token、下载采集器产物并核对 SHA-256。服务 tab 以 HTTP / TCP / Ping 探测目标，展示最近 50 次心跳、24h/30d 可用率、响应时间与 HTTPS 证书剩余天数；支持暂停/恢复、按名称确认删除与每项通知开关。公开状态页 `/status/<slug>` 默认关闭、可选 token。家庭服务与客户端接入已下线，旧数据保留但不展示；详见下文「8. 监控」。
 - **通知渠道**：支持飞书群机器人、PushPlus、通用 Webhook、ntfy、Bark 与 Gotify，最多 10 个渠道，可分别订阅来源同步失败、订阅阈值、书源大面积失效、AI 网关批量报错、TVBox 体检失败、MCP 巡检失败、MCP 工具变更、AI 预算告警、服务离线与服务恢复（共 10 类事件）、单独启停并发送测试通知（保存前也可测试草稿）。飞书群机器人固定使用 `https://open.feishu.cn/open-apis/bot/v2/hook/<token>`，机器人安全设置选「自定义关键词」并填写 `Sub-Deck`（飞书机器人不使用 Webhook 签名）；PushPlus 只需 token，需完成实名认证。通用 Webhook 可选配置 16–256 位签名密钥：发送时带 `X-SubDeck-Timestamp`（十进制秒）与 `X-SubDeck-Signature: sha256=<hex>`，签名内容为 `<timestamp>.<原始 JSON body>`，接收端可据此重算并拒绝被篡改或重放的请求；重试会生成新的时间戳与签名，未配置密钥时不发送这两个头。配置中的飞书 Webhook 地址、PushPlus token、Webhook URL 与鉴权头值整体 AES-256-GCM 加密，接口与页面只返回固定掩码（`https://open.feishu.cn/****`、`https://www.pushplus.plus/****`、`协议 + host/****`）；编辑时密钥留空表示保持不变，也可显式清除。Webhook、ntfy、Bark 与 Gotify 默认放行本机与内网地址（不再有「允许内网/本机」开关）；官方 `ntfy.sh` 与 `api.day.app` 仍禁止指向内网，飞书与 PushPlus 固定官方 host 并强制阻断内网，每次重定向都会重新校验；Webhook 跨源重定向会丢弃自定义鉴权头、签名与时间戳，同源重定向保留。发送异步排队，不阻塞来源同步和订阅体检；单次最长 10 秒、响应体最多读取 64 KB，可重试错误最多尝试 3 次（间隔 1s / 4s），业务错误码不重试（PushPlus 500 除外），10 分钟内同渠道同事件去重，同一资源 24 小时内只提醒一次；AI 网关批量报错另按「聚合 + 模型」10 分钟窗口 ≥5 次触发，成功不清零，事件级 30 分钟内最多一条，且已有渠道需手动勾选该事件。发送记录已移至「统计与日志 → 通知记录」，保留 30 天 / 最近 200 条，页面最多展示 100 条；删除渠道不删除历史记录。旧版本已下线的通知类型会显示为「旧类型（已下线）」，可删除或编辑转换为新类型。
 - **芋道式后台界面**：自动 / 浅色 / 深色三态主题（内部值 `auto` / `light` / `dark`，默认 `auto`，存储键 `subdeck:theme`；深色为石墨黑 + 铜色，浅色为钢蓝冷雾，支持 `prefers-reduced-motion` 动效降级）。≥900 使用浮动菜单卡（260 可收起 / 76 rail）与内容整体居中、顶栏/页脚同框架、无会话标签条；右内容列包一层与菜单卡同语言的玻璃内容框（桌面同顶底、移动 8px 外留，内容内边距不变）；<900 使用顶栏 + 底部导航，页脚改为内容末尾静态块。设置页 ≥1200 双列、<1200 单列横向分区；内容卡片自动高度、同行等高。主题切换与账号菜单在顶栏，侧栏底部显示版本；页面底部备案栏可在「设置 → 备案信息」填写 ICP 备案号与公安备案号，两者留空时只保留最小高度，登录页与初始化页同步展示。
 - **Docker 部署**：单镜像运行，数据保存在挂载目录，升级不丢配置；订阅引擎随主镜像一起发布，不占用额外端口。
@@ -113,7 +113,7 @@ npm start
 
 访问 `http://localhost:8787`，首次打开会进入初始化页面，设置管理员账号和密码后即可登录工作台。
 
-开发时可使用 `npm run dev`，修改后端代码后自动重启；前端开发使用 `npm run dev:web`（Vite 开发服务器，代理 `/deck/api` 到本地后端）。运行自动化测试：
+开发时可使用 `npm run dev`，修改后端代码后自动重启；前端开发使用 `npm run dev:web`（Vite 开发服务器，代理 `/api` 到本地后端）。运行自动化测试：
 
 ```bash
 npm test          # 后端：Node 内置测试，使用临时 DATA_DIR
@@ -178,6 +178,8 @@ npm start
 
 修改对外端口时，编辑 `.env` 中的 `PORT` 即可；Compose 会同步调整容器监听与端口映射。
 
+启动期 `@fastify/env` 只校验 `PORT`、`HOST`、`COOKIE_DOMAIN`、`PROXY_SOCKET`、`DATA_DIR`、`TRUST_PROXY`、`VM_ENABLED`、`VM_URL` 八个变量（类型/范围/默认值），并且只校验、不消费——运行时仍直接读取 `process.env`。`HOST_AGENT_ASSET_DIR`、`PROXY_SECRET`、`VM_LATENCY_OFFSET`、`SUB_DECK_*` 等不在启动 schema：它们按运行时或启动早期各自处理，填错不会导致启动校验失败，但仍按各自说明生效。非法 `PORT`（非数字/越界/0）会在启动阶段直接失败。
+
 内置引擎依赖镜像内的 `substore/sub-store.bundle.cjs`。如果该文件缺失或启动失败，代理订阅与订阅聚合会提示引擎未就绪；规则、TVBox、资源导入、AI 助手与 AI 网关不受影响。
 
 ### 内置 VictoriaMetrics（仅 Docker）
@@ -238,11 +240,11 @@ Docker 镜像内置固定版本 VictoriaMetrics（`v1.157.0`，Apache-2.0），�
 在「全部」页点击「新建」先选类型，或进入对应类型页（规则 / TVBox / 书源 / OPML / AI 模型 / 代理订阅 / 通用 / MCP）点击页头唯一的新建按钮直接打开本类型创建。规则页仍可选择规则子类型，并对代理规则选择行为与输出格式：
 
 - **规则**：先选择子类型，创建后不可变更。
-  - **代理规则**：Nikki / mihomo rule-provider，每行一条规则，`#` 开头为注释。资源不直接发布，需创建「规则」聚合后使用 `/rules/proxy/<aggregate-slug>.list`。
-  - **书源净化规则**：Legado `ReplaceRule` JSON，用于书源正文替换净化。可以粘贴单条规则或规则数组，必填 `pattern`；缺少名称、内容重复会在保存时提示，ID 会自动补齐并保证唯一。通过「规则」聚合发布为 `/rules/replacerule/<aggregate-slug>.json`。
-  - **书源目录规则**：Legado `TxtTocRule` JSON，用于识别本地 TXT 的章节。可以粘贴单条规则或规则数组，必填 `rule`（新版 Legado 使用 `chapterRule`，导入时两者都接受）；`volumeRule` 会原样保留。通过「规则」聚合发布为 `/rules/tocrule/<aggregate-slug>.json`。
+  - **代理规则**：Nikki / mihomo rule-provider，每行一条规则，`#` 开头为注释。资源不直接发布，需创建「规则」聚合后使用 `/rules/proxy/<aggregate-slug>`。
+  - **书源净化规则**：Legado `ReplaceRule` JSON，用于书源正文替换净化。可以粘贴单条规则或规则数组，必填 `pattern`；缺少名称、内容重复会在保存时提示，ID 会自动补齐并保证唯一。通过「规则」聚合发布为 `/rules/replacerule/<aggregate-slug>`。
+  - **书源目录规则**：Legado `TxtTocRule` JSON，用于识别本地 TXT 的章节。可以粘贴单条规则或规则数组，必填 `rule`（新版 Legado 使用 `chapterRule`，导入时两者都接受）；`volumeRule` 会原样保留。通过「规则」聚合发布为 `/rules/tocrule/<aggregate-slug>`。
 - **TVBox 源**：单仓完整 JSON 对象，或 `{"urls":[...]}` 多仓索引。单仓保存时会校验 `sites` / `lives` 结构；多仓索引会校验并规范化每个子项的 `name` / `url`，聚合时展开为多仓输出。
-- **书源合集**：Legado / 阅读 3.x 书源 JSON。可以粘贴单条书源对象或书源数组，保存时统一整理为标准 JSON 数组；单条书源就是只有 1 条的书源合集，多个书源就是书源合集。每条书源必须有 `bookSourceUrl`，重复地址会按首次出现去重，缺少 `bookSourceUrl` 会拒绝保存并指出第几条。资源不直接发布；创建「书源」聚合后，聚合编辑器与卡片提供 `/booksource/<aggregate-slug>.json`、`legado://import/bookSource?src=...` 与旧版 `yuedu://` 导入链接。Sub-Deck 只解析和合并 JSON，不会执行书源里的任何 JS 规则。
+- **书源合集**：Legado / 阅读 3.x 书源 JSON。可以粘贴单条书源对象或书源数组，保存时统一整理为标准 JSON 数组；单条书源就是只有 1 条的书源合集，多个书源就是书源合集。每条书源必须有 `bookSourceUrl`，重复地址会按首次出现去重，缺少 `bookSourceUrl` 会拒绝保存并指出第几条。资源不直接发布；创建「书源」聚合后，聚合编辑器与卡片提供 `/booksource/<aggregate-slug>`、`legado://import/bookSource?src=...` 与旧版 `yuedu://` 导入链接。Sub-Deck 只解析和合并 JSON，不会执行书源里的任何 JS 规则。
 - **AI 模型**：一个上游连接 + 多个模型；创建时只填写集群名称、接口地址与密钥（鉴权可选「上游不需要鉴权」），创建后进入专用编辑器，以 0 模型空态开始，再添加模型/映射/端点行/行价格/行预算与有序密钥，或在模型卡上测试连接。鉴权头由端点协议自动决定，本地模型可选择「上游不需要鉴权」；AI 上游恒允许访问本机/局域网。
 - **通用文件**：任意文本，例如覆写片段、说明文件。
 - **代理订阅**：远程订阅 URL 或本地节点内容，由内置订阅引擎管理；在「代理订阅」页点击「新建代理订阅」进入 `/subscriptions/new` 独立新建页，填写地址、UA、标签和缓存选项。
@@ -290,7 +292,7 @@ Docker 镜像内置固定版本 VictoriaMetrics（`v1.157.0`，Apache-2.0），�
 
 #### 3.1 代理规则
 
-代理规则资源只是规则来源，不再直接生成公开地址。把资源加入「规则」聚合后，聚合公开链接形如 `https://subdeck.example.com/rules/proxy/<aggregate-slug>.list`；也可以把同一资源加入「整包配置」，由整包自动生成使用 profile 自身路径与 token 的 `rule-providers`。在客户端 `rules` 中引用：
+代理规则资源只是规则来源，不再直接生成公开地址。把资源加入「规则」聚合后，聚合公开链接形如 `https://subdeck.example.com/rules/proxy/<aggregate-slug>`；也可以把同一资源加入「整包配置」，由整包自动生成使用 profile 自身路径与 token 的 `rule-providers`。在客户端 `rules` 中引用：
 
 ```yaml
 rules:
@@ -329,7 +331,7 @@ rules:
 | `timeoutMillisecond` | 单条规则超时，限制在 0–60000 毫秒 |
 | `order` | 排序值，兼容旧字段 `sortOrder` / `serialNumber` |
 
-资源不直接发布；加入「规则」聚合（子类型：书源净化）后，公开地址为 `/rules/replacerule/<aggregate-slug>.json`，返回纯 JSON 数组。聚合编辑器与卡片会给出订阅地址和 Legado 一键导入链接：
+资源不直接发布；加入「规则」聚合（子类型：书源净化）后，公开地址为 `/rules/replacerule/<aggregate-slug>`，返回纯 JSON 数组。聚合编辑器与卡片会给出订阅地址和 Legado 一键导入链接：
 
 ```
 legado://import/replaceRule?src=<URL 编码后的订阅地址>
@@ -350,7 +352,7 @@ legado://import/replaceRule?src=<URL 编码后的订阅地址>
 | `serialNumber` | 排序值，默认 `-1` |
 | `enable` | 是否启用，默认 `true`，兼容 `isEnabled` |
 
-资源不直接发布；加入「规则」聚合（子类型：书源目录）后，公开地址为 `/rules/tocrule/<aggregate-slug>.json`，返回纯 JSON 数组。聚合编辑器与卡片会给出订阅地址和 Legado 一键导入链接：
+资源不直接发布；加入「规则」聚合（子类型：书源目录）后，公开地址为 `/rules/tocrule/<aggregate-slug>`，返回纯 JSON 数组。聚合编辑器与卡片会给出订阅地址和 Legado 一键导入链接：
 
 ```
 legado://import/txtTocRule?src=<URL 编码后的订阅地址>
@@ -363,21 +365,21 @@ legado://import/txtTocRule?src=<URL 编码后的订阅地址>
 资源不再有访问密钥，资源设置中也没有生成 / 轮换 / 清除入口。访问密钥只属于聚合：在聚合编辑器开启后，公开链接需要附加 `?token=xxx`，也可以使用请求头避免 token 出现在访问日志中：
 
 ```yaml
-    url: "https://subdeck.example.com/rules/proxy/<aggregate-slug>.list"
+    url: "https://subdeck.example.com/rules/proxy/<aggregate-slug>"
     header:
       X-Access-Token: "xxxxxxxx"
 ```
 
 三个规则子类型都通过各自聚合的访问密钥校验。旧资源 token 在升级迁移时先拷贝到自动创建的单资源聚合，再从资源表清空；资源旧直链 404。
 
-代理规则聚合除了 `/rules/proxy/<slug>.list`（text / YAML）外，还在同一路径下提供两种附加输出：`/rules/proxy/<slug>.sing-box.json`（sing-box / SFA 规则集）与 `/rules/proxy/<slug>.adguard.txt`（AdGuard DNS 过滤器）。两者沿用聚合访问密钥、ETag / 304 与 CORS；登录后可在聚合编辑器「更多格式」中预览转换结果、跳过项与原因。书源净化规则聚合、书源目录规则聚合与 `.list` 输出不受影响。
+代理规则聚合除了 `/rules/proxy/<slug>`（text / YAML）外，还在同一路径下提供两种附加输出：`/rules/proxy/<slug>.sing-box.json`（sing-box / SFA 规则集）与 `/rules/proxy/<slug>.adguard.txt`（AdGuard DNS 过滤器）。两者沿用聚合访问密钥、ETag / 304 与 CORS；登录后可在聚合编辑器「更多格式」中预览转换结果、跳过项与原因。书源净化规则聚合、书源目录规则聚合与 `.list` 输出不受影响。
 
 #### 3.5 订阅清单（OPML）
 
 「订阅清单」是 1.30.0 新增的资源类型，用于维护 RSS / 播客订阅源并发布为 OPML 2.0：
 
 - 结构化编辑标题、feed 名称、`xmlUrl`、可选 `htmlUrl` 与分类；支持排序、字段级校验与按 `xmlUrl` 去重。
-- 资源不直接发布；加入「文件」聚合（格式 OPML）后公开地址为 `/opml/<file-slug>.xml`，访问密钥可选，支持 ETag / 304、HEAD 与 CORS；停用后 404。
+- 资源不直接发布；加入「文件」聚合（格式 OPML）后公开地址为 `/opml/<file-slug>`，访问密钥可选，支持 ETag / 304、HEAD 与 CORS；停用后 404。
 - 标题 1–100 字符、最多 500 个 feed、分类最多 50 字符；新建允许空清单，已有清单保存为空会被 400 拒绝。
 - 只保存与发布清单，不抓取正文、不代理音频、不做每日摘要。
 - 资源创建 / 保存 / 恢复均纳入版本历史；回滚旧版本时内容保留但旧代码不识别该类型。
@@ -423,7 +425,7 @@ https://subdeck.example.com/sub/<slug>
 | V2Ray URI | `uri` | `https://subdeck.example.com/sub/<slug>?target=uri` | 逐行节点 URI |
 | 通用订阅 | `default` | `https://subdeck.example.com/sub/<slug>?target=default` | Sub-Store 默认输出，通常为 Base64 节点列表 |
 
-`target` 大小写不敏感，也接受 Sub-Store 的别名；未识别的 `target` 返回 400。旧 `/sub/<slug>.yaml` 链接已停用并返回 404，请在客户端改用上表的无后缀链接；整包配置 `/profile/<slug>.yaml` 是另一套路径，保留不变。
+`target` 大小写不敏感，也接受 Sub-Store 的别名；未识别的 `target` 返回 400。4.1 起公开聚合只保留无后缀链接：`/sub/<slug>.yaml` 等旧后缀一律 404（不跳转），整包配置同样使用 `/profile/<slug>`；请在客户端改用上表的无后缀链接。
 
 所有格式都会出现在「预览/复制订阅」面板中，并可勾选 `includeUnsupportedProxy`、`prettyYaml`、`noFlow` 参数。内容实时由转换核心生成，因此引擎暂时不可用时公开链接会返回 502。
 
@@ -442,7 +444,7 @@ https://subdeck.example.com/sub/<slug>
 把本机多条代理规则资源合并成一条规则集，发布为：
 
 ```
-https://subdeck.example.com/rules/proxy/<slug>.list
+https://subdeck.example.com/rules/proxy/<slug>
 ```
 
 创建时：
@@ -467,7 +469,7 @@ https://subdeck.example.com/rules/proxy/<slug>.list
 把本机多条书源净化规则合并为 Legado 可直接导入的 JSON 数组，发布为：
 
 ```
-https://subdeck.example.com/rules/replacerule/<slug>.json
+https://subdeck.example.com/rules/replacerule/<slug>
 ```
 
 **书源目录规则聚合**
@@ -475,7 +477,7 @@ https://subdeck.example.com/rules/replacerule/<slug>.json
 把本机多条书源目录规则合并为 Legado 可直接导入的 JSON 数组，发布为：
 
 ```
-https://subdeck.example.com/rules/tocrule/<slug>.json
+https://subdeck.example.com/rules/tocrule/<slug>
 ```
 
 两种 Legado 规则聚合的生成规则相同：
@@ -491,7 +493,7 @@ https://subdeck.example.com/rules/tocrule/<slug>.json
 TVBox 聚合勾选「资源配置」中的 TVBox 源，发布为 TVBox 多仓索引：
 
 ```
-https://subdeck.example.com/tvbox/<slug>.json
+https://subdeck.example.com/tvbox/<slug>
 ```
 
 输出固定为 `{"urls":[...]}`。影视仓、FongMi 等支持多仓索引的客户端可以直接使用该地址。
@@ -555,14 +557,14 @@ https://subdeck.example.com/tvbox/<slug>.json
 
 「资源配置 → TVBox」筛选页顶部有体检面板，可以手动体检启用中的 TVBox 源，解析其 `lives` / M3U / TXT 直播列表并做受限探测，记录可用性、失败类别、HTTP 状态与耗时；支持进度、取消、详情筛选、历史与失败通知。自动体检默认关闭，频道抽检默认关闭；单次最多 50 个资源、5 分钟预算、并发 4、同域 1 次/秒、单请求 10 秒 / 2 MB / 5 跳，默认阻断本机 / 内网地址。体检只标记，不代理视频流，也不自动删除或停用失效源；多仓索引不应用模板、不递归体检子仓。
 
-每个 TVBox 资源可设置两个可选模板：EPG 模板与台标模板，支持 `{name}` / `{id}` / `{date}` 占位符（`{date}` 固定按 Asia/Shanghai），只补全 `lives[]` 中为空的 `epg` / `logo`，不会覆盖已有值。模板通过 TVBox 聚合的子地址生效；资源旧直链 `/tvbox/<resource-slug>.json` 已停用（404）。保存普通内容不会清空模板；清空模板立即恢复旧输出。
+每个 TVBox 资源可设置两个可选模板：EPG 模板与台标模板，支持 `{name}` / `{id}` / `{date}` 占位符（`{date}` 固定按 Asia/Shanghai），只补全 `lives[]` 中为空的 `epg` / `logo`，不会覆盖已有值。模板通过 TVBox 聚合的子地址生效；资源旧直链已停用（404）。保存普通内容不会清空模板；清空模板立即恢复旧输出。
 
 #### 4.4 书源订阅
 
 书源订阅把「资源配置 → 书源合集」中的多个合集合并为一条 Legado / 阅读可直接导入的订阅：
 
 ```
-https://subdeck.example.com/booksource/<slug>.json
+https://subdeck.example.com/booksource/<slug>
 ```
 
 成员来源有两种模式：
@@ -588,7 +590,7 @@ legado://import/bookSource?src=<URL 编码后的订阅地址>
 
 Sub-Deck 只做 JSON 解析、`bookSourceUrl` 校验和合并，不执行书源中的 JS 规则。
 
-**网络可达过滤（`healthFilter`）**：新建或编辑书源订阅时可选「全部书源」（默认，`all`）或「网络可达」（`reachable`）。`reachable` 在原有合并 / 去重之后，仅排除最近 30 天内最新结果为「疑似失效」的书源；未知、未体检、结果过期（>30 天）、停用条目全部保留，不提供「仅保留通过」。过滤后没有任何书源时仍可保存，公开链接返回 502（不会返回空数组）；切回 `all` 或等待后续体检即可恢复。旧聚合没有该字段时按 `all` 处理，既有 `/booksource/<slug>.json` 的路径、正文、Content-Type、ETag / 304、访问密钥和 404 / 502 行为不变。
+**网络可达过滤（`healthFilter`）**：新建或编辑书源订阅时可选「全部书源」（默认，`all`）或「网络可达」（`reachable`）。`reachable` 在原有合并 / 去重之后，仅排除最近 30 天内最新结果为「疑似失效」的书源；未知、未体检、结果过期（>30 天）、停用条目全部保留，不提供「仅保留通过」。过滤后没有任何书源时仍可保存，公开链接返回 502（不会返回空数组）；切回 `all` 或等待后续体检即可恢复。旧聚合没有该字段时按 `all` 处理，既有 `/booksource/<slug>` 的路径、正文、Content-Type、ETag / 304、访问密钥和 404 / 502 行为不变。
 
 **书源体检的边界**：只做网络可达性判断，不执行书源 JS，不展开 `@js` / `<js>`，不解析 `ruleSearch` / `ruleToc` / `ruleContent`，不判断搜索是否真的出结果、目录 / 正文是否可读。默认阻止本机、RFC1918、link-local、CGNAT 等地址，每次重定向都重新校验；单请求 10 秒（含读取 body）、读取最多 2 MB（前 64 KB 用于登录 / 验证码 / JS 挑战嗅探），超时或挑战导致拿不准时归「未知」而不是「疑似失效」。系统不会自动删除或停用任何书源。
 
@@ -597,10 +599,10 @@ Sub-Deck 只做 JSON 解析、`bookSourceUrl` 校验和合并，不执行书源�
 AI 聚合把本机多个「AI 模型」资源组合成一个兼容 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 及非对话入口的网关，发布为：
 
 ```
-https://subdeck.example.com/cc/<slug>
+https://subdeck.example.com/ai/<slug>
 ```
 
-一个聚合 = 一个 `/cc/<slug>`，可以同时包含对话、向量、重排、语音合成、语音识别、图像、视频与审核目标；入站路径决定类型。两种模式：**主备**完全忽略客户端 `model` 名称，按 targets 列表顺序取第一个可用目标（顺序第一为主，失败依次切换），priority/weight 不参与；**常规**以客户端 `model`（对外名）为路由键精确匹配目标行，命中后按 priority 降序分层，同层按 weight 比例随机，失败后在同层剩余目标继续、再进入下一层。两种模式都内含故障转移；priority 数字越大越优先（仅常规）。AI 模型资源本身没有独立公开地址，必须通过聚合使用。
+一个聚合 = 一个 `/ai/<slug>`，可以同时包含对话、向量、重排、语音合成、语音识别、图像、视频与审核目标；入站路径决定类型。两种模式：**主备**完全忽略客户端 `model` 名称，按 targets 列表顺序取第一个可用目标（顺序第一为主，失败依次切换），priority/weight 不参与；**常规**以客户端 `model`（对外名）为路由键精确匹配目标行，命中后按 priority 降序分层，同层按 weight 比例随机，失败后在同层剩余目标继续、再进入下一层。两种模式都内含故障转移；priority 数字越大越优先（仅常规）。AI 模型资源本身没有独立公开地址，必须通过聚合使用。
 
 **1. 准备模型资源**
 
@@ -683,18 +685,18 @@ https://subdeck.example.com/cc/<slug>
 Claude Code 使用环境变量：
 
 ```bash
-export ANTHROPIC_BASE_URL="https://subdeck.example.com/cc/<slug>"
+export ANTHROPIC_BASE_URL="https://subdeck.example.com/ai/<slug>"
 export ANTHROPIC_AUTH_TOKEN="<AI 聚合的访问密钥>"
 ```
 
 也可以使用 `ANTHROPIC_API_KEY`，网关同时接受 `x-api-key`、`Authorization: Bearer` 与 `X-Access-Token` 请求头，以及 `?token=` 查询参数；多个认证头同时存在时，任意一个匹配即可通过。建议优先使用请求头，避免密钥出现在访问日志中。
 
-CC Switch 中把服务商类型设为 Claude / Anthropic，Base URL 填 `https://subdeck.example.com/cc/<slug>`，Token 填聚合访问密钥；模型名使用 `/v1/models` 列出的对外名（不是任意占位名）。
+CC Switch 中把服务商类型设为 Claude / Anthropic，Base URL 填 `https://subdeck.example.com/ai/<slug>`，Token 填聚合访问密钥；模型名使用 `/v1/models` 列出的对外名（不是任意占位名）。
 
-OpenAI 兼容客户端把 Base URL 填为 `https://subdeck.example.com/cc/<slug>/v1`，API Key 填聚合访问密钥：
+OpenAI 兼容客户端把 Base URL 填为 `https://subdeck.example.com/ai/<slug>/v1`，API Key 填聚合访问密钥：
 
 ```bash
-export OPENAI_BASE_URL="https://subdeck.example.com/cc/<slug>/v1"
+export OPENAI_BASE_URL="https://subdeck.example.com/ai/<slug>/v1"
 export OPENAI_API_KEY="<AI 聚合的访问密钥>"
 export OPENAI_MODEL="<对外名，见 /v1/models>"
 ```
@@ -708,16 +710,16 @@ OpenAI 客户端请求 `/v1/chat/completions`，网关会把消息、工具调�
 | 路径 | 方法 | 内容 |
 | --- | --- | --- |
 | `/health` | GET | 无需鉴权的探活接口，返回 `{"status":"ok","version":"..."}` |
-| `/cc/<slug>` | GET | 网关信息：模式（`primary_backup` / `regular`）、目标对外名/类型、入口与鉴权（需要访问密钥；不返回 priority/weight/健康/内部 id） |
-| `/cc/<slug>/v1/messages` | POST | Anthropic Messages，支持流式与非流式、工具调用、图片 |
-| `/cc/<slug>/v1/chat/completions` | POST | OpenAI Chat Completions，支持流式与非流式、工具调用、图片 |
-| `/cc/<slug>/v1/responses` | POST | OpenAI Responses 直通，支持流式与非流式；仅使用配置了 `openai-response` 端点的模型 |
-| `/cc/<slug>/v1/responses/compact` | POST | OpenAI Responses Compact 直通；仅使用配置了 `openai-response-compact` 端点的模型 |
-| `/cc/<slug>/v1/messages/count_tokens` | POST | 优先转发 Anthropic 上游的 count_tokens；不支持或失败时回退本地估算 |
-| `/cc/<slug>/v1/models` | GET | 当前启用的模型名列表（Anthropic / OpenAI 混合格式） |
-| `/cc/<slug>/v1/models/<id>` | GET | 单个模型详情，与列表使用同一份过滤与字段 |
+| `/ai/<slug>` | GET | 网关信息：模式（`primary_backup` / `regular`）、目标对外名/类型、入口与鉴权（需要访问密钥；不返回 priority/weight/健康/内部 id） |
+| `/ai/<slug>/v1/messages` | POST | Anthropic Messages，支持流式与非流式、工具调用、图片 |
+| `/ai/<slug>/v1/chat/completions` | POST | OpenAI Chat Completions，支持流式与非流式、工具调用、图片 |
+| `/ai/<slug>/v1/responses` | POST | OpenAI Responses 直通，支持流式与非流式；仅使用配置了 `openai-response` 端点的模型 |
+| `/ai/<slug>/v1/responses/compact` | POST | OpenAI Responses Compact 直通；仅使用配置了 `openai-response-compact` 端点的模型 |
+| `/ai/<slug>/v1/messages/count_tokens` | POST | 优先转发 Anthropic 上游的 count_tokens；不支持或失败时回退本地估算 |
+| `/ai/<slug>/v1/models` | GET | 当前启用的模型名列表（Anthropic / OpenAI 混合格式） |
+| `/ai/<slug>/v1/models/<id>` | GET | 单个模型详情，与列表使用同一份过滤与字段 |
 
-除连接预热探测外，所有 `/cc/` 端点都需要有效的聚合访问密钥；聚合停用、已到期或不存在时返回 404。例外：不带任何凭据的 `HEAD` / `GET /cc/<slug>/api/hello` 回 200，只代表地址可达，不代表密钥有效；带了凭据照常校验（错误 401，正确 200）。网关支持 CORS 与浏览器预检，请求体上限 32 MB，非流式上游响应限制为 32 MB。所有 `/cc/` 响应都带 `request-id` 与 `x-request-id` 请求关联头，并通过 CORS 暴露给浏览器客户端；同一个 ID 会写入访问日志详情的「请求 ID」，客户端报错时可凭它反查对应日志行（上游自己返回的请求 ID 另记为「上游请求 ID」）。`anthropic-version` 可以省略（转发时按 `2023-06-01` 补全）；显式提供时必须是合法日期且不早于 `2023-06-01`，否则 Anthropic 入站请求在网关层返回 400。
+除连接预热探测外，所有 `/ai/` 端点都需要有效的聚合访问密钥；聚合停用、已到期或不存在时返回 404。例外：不带任何凭据的 `HEAD` / `GET /ai/<slug>/api/hello` 回 200，只代表地址可达，不代表密钥有效；带了凭据照常校验（错误 401，正确 200）。网关支持 CORS 与浏览器预检，请求体上限 32 MB，非流式上游响应限制为 32 MB。所有 `/ai/` 响应都带 `request-id` 与 `x-request-id` 请求关联头，并通过 CORS 暴露给浏览器客户端；同一个 ID 会写入访问日志详情的「请求 ID」，客户端报错时可凭它反查对应日志行（上游自己返回的请求 ID 另记为「上游请求 ID」）。`anthropic-version` 可以省略（转发时按 `2023-06-01` 补全）；显式提供时必须是合法日期且不早于 `2023-06-01`，否则 Anthropic 入站请求在网关层返回 400。
 
 **6. 协议转换范围**
 
@@ -745,7 +747,7 @@ OpenAI 客户端请求 `/v1/chat/completions`，网关会把消息、工具调�
 - **全局执行开关**：设置页「AI 计费 → AI 预算执行」默认开启；关闭后不返回 429、不发预算告警，但用量计数继续记录，重新打开立即恢复拦截，不删除配置。
 - **上游密钥**：每个 AI 模型资源维护一个有序密钥列表（1–10 个，原 `ai_key` 启动迁移为第一行），按 `sort` 使用，第一个启用优先；可启停/排序/增删改，最后一个启用密钥禁止禁用/删除。401/403 冷却 300 秒、429 冷却 30 秒、5xx / 超时冷却 15 秒；其他 4xx 不冷却。某个 key 失败后按顺序尝试下一个，全部冷却/无启用密钥时跳过该模型走既有故障转移。key 使用 AES-256-GCM 加密，页面、接口、审计与导出只返回掩码或状态。
 - **用量**：统计页 AI tab 新增预算用量卡片，可切换日 / 月查看已用、上限、百分比与费用未知标记；费用按当次定格值累计（按量、按次统一 6 位小数；零用量与超上限记「费用未知」，不计入金额），不等于上游账单。
-- **兼容**：入站访问密钥、聚合 token、`/cc/<slug>` 鉴权与 `/v1/*` 协议完全不变；回滚 1.29.1 后预算不执行、上游 key 不读取，配置与计数保留。
+- **兼容**：入站访问密钥、聚合 token、`/ai/<slug>` 鉴权与 `/v1/*` 协议完全不变；回滚 1.29.1 后预算不执行、上游 key 不读取，配置与计数保留。
 
 **AI 网关 499 排障上下文（访问日志）**
 
@@ -767,17 +769,17 @@ OpenAI 客户端请求 `/v1/chat/completions`，网关会把消息、工具调�
 「聚合配置」的第七种类型「整包配置」，把本机代理订阅、规则集与策略组组合成一份完整的 mihomo / Nikki YAML：
 
 ```
-https://subdeck.example.com/profile/<slug>.yaml
+https://subdeck.example.com/profile/<slug>
 ```
 
 - **强制访问密钥**：创建时自动生成，公开访问必须提供 `?token=` 或 `X-Access-Token`；缺失 / 错误 / 停用一律 404。
-- **rule-provider**：YAML 内的每个 `rule-providers` 条目使用 profile 自身路径 `/profile/<slug>/rule/<key>.list?token=<profile-token>`，key 不透明、不含资源 slug/id；只服务 `config.rules` 中已声明的资源/规则聚合，停用/删除跳过，未知 key 404。`proxy-providers` 仍为隐藏 `/sub/<slug>` 订阅链接（代理订阅 token），不改为资源直链。
+- **rule-provider**：YAML 内的每个 `rule-providers` 条目使用 profile 自身路径 `/profile/<slug>/rule/<key>?token=<profile-token>`，key 不透明、不含资源 slug/id；只服务 `config.rules` 中已声明的资源/规则聚合，停用/删除跳过，未知 key 404。`proxy-providers` 仍为隐藏 `/sub/<slug>` 订阅链接（代理订阅 token），不改为资源直链。
 - **默认模板**：`PROXY(select) / AUTO(url-test) / DIRECT / REJECT`，最终规则默认 `PROXY`；没有 PROXY 时回退 DIRECT 并给出 warning。
 - **限制**：订阅 ≤20、规则集 ≤50、策略组 ≤20、组内成员 ≤50；组名唯一、1–40 字符，成员引用必须存在，组引用做环检测；全部成员不可用时返回 409 `profile_no_members`，不会生成空配置。
 - **白名单设置**：只输出 mixed-port、allow-lan、mode、log-level、ipv6、unified-delay、tcp-concurrent；不输出 external-controller、dns、tun 或 script，避免任意 YAML 注入。
 - **版本历史**：保存时记录配置快照（manual / restore），可查看 diff 与恢复；恢复保留 slug、名称、访问密钥与启停状态，并生成新版本。默认保留 50 个 / 180 天，可在设置页调整。
 - **安全**：预览中的订阅链接与 token 使用 `****` 掩码；复制 / 下载完整 YAML 需二次确认，完整值不写入页面 DOM、审计或版本快照。公开响应只实时读取 token，访问日志只记路径、不记 query。
-- **兼容**：`/profile/<slug>.yaml` 自身路径不变；订阅链接统一为无后缀 `/sub/<slug>`（旧 `.yaml` 已 404）。旧资源直链 `/rules/...`、`/tvbox/<资源slug>.json`、`/booksource/...` 已 404，改用聚合链接。回滚 1.29.1 后 `/profile/*` 404，数据保留。
+- **兼容**：`/profile/<slug>` 自身路径不变；订阅链接统一为无后缀 `/sub/<slug>`（旧 `.yaml` 已 404）。旧资源直链 `/rules/...`、`/tvbox/<资源slug>.json`、`/booksource/...` 已 404，改用聚合链接。回滚 1.29.1 后 `/profile/*` 404，数据保留。
 
 #### 4.7 MCP 聚合
 
@@ -797,8 +799,8 @@ https://subdeck.example.com/mcp/g/<slug>
 
 | 格式 | 可选资源 | 公开路径 | Content-Type |
 | --- | --- | --- | --- |
-| OPML | 资源类型「订阅清单」（`kind=opml`） | `/opml/<file-slug>.xml` | `application/xml; charset=utf-8` |
-| raw | 资源类型「通用」（`kind=raw`） | `/raw/<file-slug>.txt` | `text/plain; charset=utf-8` |
+| OPML | 资源类型「订阅清单」（`kind=opml`） | `/opml/<file-slug>` | `application/xml; charset=utf-8` |
+| raw | 资源类型「通用」（`kind=raw`） | `/raw/<file-slug>` | `text/plain; charset=utf-8` |
 
 - **单资源**：合法且常见；单资源 OPML 与源清单等价（标题使用聚合名称），单资源 raw 与源内容逐字一致。
 - **多资源**：只能选同格式。OPML 按选择顺序合并 feeds，并按 `xmlUrl` 精确去重（保留首次出现），`title/htmlUrl/category` 保留；raw 按选择顺序拼接，前一段末尾不是换行时补一个 `\n`，不插入文件名或分隔标题。
@@ -936,22 +938,22 @@ GET /api/v1/resources/validation
 - **主机记录**：名称 1–32 字符且唯一，分组 0–20 字符，到期日期可选（1970-01-01–2100-12-31），标签最多 3 个、每个 1–16 字符且不重复。到期与标签只用于展示/筛选。
 - **状态与指标**：以服务端最近一次接收时间判定在线（2 分钟内）、离线（超过 2 分钟）或待接入（从未上报）；离线保留最后指标并标记数据陈旧。卡片展示 CPU/内存/磁盘/负载、网络实时上下行与累计出站/入站（无曲线）、运行时长、系统/架构/虚拟化、IP 与最近上报；延迟/丢包来自采集器每周期的 3 个 ICMP echo，缺失时显示「—」，不按 0 处理。
 - **采集器版本与升级**：卡片系统信息第 2 行末尾显示 `agent <版本>`，低于当前发布版本时显示 `agent <当前> · 可升级 <最新>`；`GET /api/v1/hosts` 顶层新增 `agentLatestVersion`，与安装命令/产物同版本（`package.json`）。手动升级方式是在目标主机重新执行当前安装命令（短命令 / `.sh` / 离线包 / 完整命令），不更换 token、不修改主机记录；缺失、非 `x.y.z` 或未上报显示 `agent —`，不误报。底部操作是复制短命令、接入信息与「更多」（复制完整命令 / 编辑 / 轮换 token / 删除主机）图标按钮。2.9.0 起另提供每主机可选的自动升级（默认关闭，见下一条）。
-- **自动升级（2.9.0，默认关闭、逐主机）**：接入信息与编辑对话框提供「自动升级」开关，卡片标签行只读显示 `自动升级 开/关`（开启且最近失败追加 `· 失败`）；开启前必须确认「后台下载并替换自身二进制（root 运行）」风险，关闭不确认、下一次上报起不再下发升级指令。审计动作 `host.auto_update` 只在实际变化时写，detail 仅 `{enabled}`。开启后采集器在每次成功上报的 200 响应中按条件收到 `upgrade{version,url,sha256,arch,signature}`：仅当版本严格低于当前发布版本、架构为 linux-amd64/linux-arm64、官方产物与 Ed25519 签名/哈希齐全一致且公开地址为 HTTPS 时返回；URL 只由服务端官方版本化产物路径构造（根或 `/deck`），不接受用户输入。采集器只接受 HTTPS 同源、严格版本递增、大小 ≤32 MiB、SHA-256 与 Ed25519 校验通过、`--version` 精确匹配的产物，先保留 `subdeck-agent.prev` 再原子替换；失败保留旧版并按枚举码回报 `upgrade_result`（只存最近一条枚举/版本/服务端时间，页面中文展示）。同一目标版本 24 小时内最多尝试一次；关闭开关不能取消已开始的下载/替换。旧采集器（<2.9.0）忽略升级字段，需先手动重新执行一次安装命令升级到 2.9.0+ 才能生效；2.9.0 发布后首次真实自动升级发生在下一版本（如 2.9.1）。不提供「立即升级/批量升级/远程命令/升级 URL」；签名 key 丢失时只能手动安装携带新公钥的版本，上一版本可用 `subdeck-agent.prev` 人工恢复。
+- **自动升级（2.9.0，默认关闭、逐主机）**：接入信息与编辑对话框提供「自动升级」开关，卡片标签行只读显示 `自动升级 开/关`（开启且最近失败追加 `· 失败`）；开启前必须确认「后台下载并替换自身二进制（root 运行）」风险，关闭不确认、下一次上报起不再下发升级指令。审计动作 `host.auto_update` 只在实际变化时写，detail 仅 `{enabled}`。开启后采集器在每次成功上报的 200 响应中按条件收到 `upgrade{version,url,sha256,arch,signature}`：仅当版本严格低于当前发布版本、架构为 linux-amd64/linux-arm64、官方产物与 Ed25519 签名/哈希齐全一致且公开地址为 HTTPS 时返回；URL 只由服务端官方版本化产物路径构造（站点根 + `/api/v1/host/agent`），不接受用户输入。采集器只接受 HTTPS 同源、严格版本递增、大小 ≤32 MiB、SHA-256 与 Ed25519 校验通过、`--version` 精确匹配的产物，先保留 `subdeck-agent.prev` 再原子替换；失败保留旧版并按枚举码回报 `upgrade_result`（只存最近一条枚举/版本/服务端时间，页面中文展示）。同一目标版本 24 小时内最多尝试一次；关闭开关不能取消已开始的下载/替换。旧采集器（<2.9.0）忽略升级字段，需先手动重新执行一次安装命令升级到 2.9.0+ 才能生效；2.9.0 发布后首次真实自动升级发生在下一版本（如 2.9.1）。不提供「立即升级/批量升级/远程命令/升级 URL」；签名 key 丢失时只能手动安装携带新公钥的版本，上一版本可用 `subdeck-agent.prev` 人工恢复。
 - **卡片复制短命令**：卡片底部最左侧复制图标默认生成一次性短命令并复制接口返回的兼容命令 `curl -fsSL '<链接>' | sh -c '<root/sudo 判断>'`：root 直接以 `sh` 执行，非 root 有 sudo 用 `sudo sh`，非 root 无 sudo 输出「需要 root 或 sudo 权限」并非零退出（30 分钟内有效、仅能成功打开一次；勿在聊天或浏览器预览，打开即消耗；生成后直接到终端执行；每次点击生成新链接，重新生成立即作废旧链接；不依赖 bash）。生成中图标显示 loading 且按钮禁用；生成失败弹出「复制短命令失败」对话框，提示「执行报 404 时链接可能已被打开或重新生成」，可「重试生成」「复制完整命令」或取消，不会自动复制完整命令；剪贴板被拒时弹出只读手动面板展示本次兼容短命令，重试只复制同一条、不重新生成，关闭即清。非 HTTPS 管理页该图标禁用并说明需要 HTTPS，完整命令从「更多 → 复制完整命令」或接入信息「高级」复制（HTTP 下二次确认）；短链接与 token 只在内存和剪贴板，不进入页面 URL、localStorage/sessionStorage 或日志。
 - **接入信息**：每台主机有独立 `hk_` token；列表只显示掩码。对话框核心区精简为升级提示（有新版时）、快捷接入（短命令、下载 `.sh`、离线包）、token 只读行与「高级」入口；完整安装命令（root/sudo）、卸载命令、支持范围与安装失败处理、延迟探测说明收进「高级」折叠区，默认收起。token 以只读文本展示（非输入框，可聚焦全选），行内提供查看/复制与显眼「轮换」按钮；轮换复用确认流程，成功后保持对话框打开、刷新主机数据并清除旧 token 与已展示短命令。完整 token 只在「查看」「复制」时读取，通过标准输入传给安装脚本，不进入 argv。
 - **快捷接入**：接入信息「快捷接入」提供三种方式（均只在 HTTPS 管理页可用；完整命令在「高级」内）：
-  - **短命令**：生成 `https://<基地址>/i/<id>` 一次性链接（约 190 bit 随机 id、只存哈希），30 分钟内有效、仅能成功打开一次，首次 GET 即消耗；同一主机重新生成会使旧链接立即失效。卡片默认复制兼容命令 `curl -fsSL '<链接>' | sh -c '<root/sudo 判断>'`（root 直接执行；非 root 有 sudo 用 sudo；非 root 无 sudo 明确失败）；接入信息提供 root 版 `curl -fsSL '<链接>' | sh` 与 sudo 版 `curl -fsSL '<链接>' | sudo sh`，三者均为 POSIX sh，不依赖 bash。勿在聊天工具或浏览器中预览，预览会消耗链接；生成后直接复制命令到终端执行；执行报 404 或安装失败时重新生成（多为链接被使用或过期）。链接是凭据，不要分享；关闭对话框不会撤销链接（界面不再显示，但链接在 30 分钟内仍可被兑换）。
+  - **短命令**：生成 `https://<基地址>/install/<id>` 一次性链接（约 190 bit 随机 id、只存哈希），30 分钟内有效、仅能成功打开一次，首次 GET 即消耗；同一主机重新生成会使旧链接立即失效。卡片默认复制兼容命令 `curl -fsSL '<链接>' | sh -c '<root/sudo 判断>'`（root 直接执行；非 root 有 sudo 用 sudo；非 root 无 sudo 明确失败）；接入信息提供 root 版 `curl -fsSL '<链接>' | sh` 与 sudo 版 `curl -fsSL '<链接>' | sudo sh`，三者均为 POSIX sh，不依赖 bash。勿在聊天工具或浏览器中预览，预览会消耗链接；生成后直接复制命令到终端执行；执行报 404 或安装失败时重新生成（多为链接被使用或过期）。链接是凭据，不要分享；关闭对话框不会撤销链接（界面不再显示，但链接在 30 分钟内仍可被兑换）。
   - **安装脚本**：下载 `subdeck-agent-<主机名>.sh`（含 token、基地址、版本与探测目标），在目标主机 `sudo bash <文件>` 安装、`sudo bash <文件> --uninstall` 卸载；无 bash 的 OpenWrt 可用卡片默认兼容命令或 `sh <文件>`。安装时仍访问 Subdeck 下载产物。文件含 token，请保存到仅本人可读位置（如 `chmod 600`），安装后删除并清理 shell 历史。
   - **离线安装包**：下载 `subdeck-agent-<主机名>-<版本>.tar.gz`，恰好包含 `install.sh`、`linux-amd64`、`linux-arm64`、`SHA256SUMS`；解压到仅本人或 root 可写的目录后 `sudo sh install.sh`，按 `uname -m` 自动选架构，只读取包内产物与清单校验，不请求 Subdeck 产物下载端点（仍会向基地址上报）；适用于无法下载产物但能访问上报端点的主机。仅 64 位 Linux。包内含 token，安装后删除包文件与解压目录中的 `install.sh`、清单与二进制。
   - **noexec 临时目录与权限**：安装脚本在二进制通过 SHA-256 后若发现临时目录不可执行（noexec，如群晖 `/tmp`），会自动在安装目录或 `/var/tmp`、`/dev/shm` 创建 root 私有可执行目录完成版本校验与安装，退出时清理；无法自动切换时输出「临时目录不可执行（noexec）」与 `TMPDIR=/可写卷` 重试指引并非零退出，不写采集器/配置/调度。正常目录与显式 `TMPDIR` 行为不变；SHA-256、HTTPS-only、失败非零与无半安装不变。非 root 且无 sudo 会提示需要 root 或 sudo 权限并非零退出。
   - **离线模式边界**：只有离线包生成的 `install.sh` 首部带显式离线包标记时才读取同目录产物；在线 `.sh` 与公开 `install.sh` 始终从 Subdeck 下载，即使同目录存在 `SHA256SUMS` 或同名二进制也不会本地安装。临时传输文件不要放在 `/tmp` 或他人可写目录。
-  - 三种方式都随 token 轮换/主机删除失效；短链接路径需在反向代理与 CDN 关闭访问日志并禁止缓存（根路径与 `/deck` 前缀），否则不得启用该功能。下载接口按 IP 限流（短链接 30 次/分、`.sh` 20 次/分、离线包 5 次/分），响应均为 `no-store`。短链接表只存 id 哈希，已用/过期行由每小时清理任务删除，最长约 1 小时残留。每次可匹配到链接行的合法 `GET /i/<id>`（成功、已用、过期或 token 轮换）写一条 `host.install_link.redeem` 操作日志：detail 仅 `{result}`（`success`/`used`/`expired`/`token_mismatch`），成功时 target_id 为主机 id，失败不记 host_id；不记链接 id/hash/token/IP/UA，保留 365 天；查不到（`not_found`）、限流 429、405 与格式非法 id 不写审计。
+  - 三种方式都随 token 轮换/主机删除失效；短链接路径需在反向代理与 CDN 关闭访问日志并禁止缓存，否则不得启用该功能。下载接口按 IP 限流（短链接 30 次/分、`.sh` 20 次/分、离线包 5 次/分），响应均为 `no-store`。短链接表只存 id 哈希，已用/过期行由每小时清理任务删除，最长约 1 小时残留。每次可匹配到链接行的合法 `GET /install/<id>`（成功、已用、过期或 token 轮换）写一条 `host.install_link.redeem` 操作日志：detail 仅 `{result}`（`success`/`used`/`expired`/`token_mismatch`），成功时 target_id 为主机 id，失败不记 host_id；不记链接 id/hash/token/IP/UA，保留 365 天；查不到（`not_found`）、限流 429、405 与格式非法 id 不写审计。
 - **token 与删除**：token 只读展示，行内「轮换」或更多菜单「轮换 token」走同一确认流程；轮换后旧 token 立即失效，一次性短命令、已下载 `.sh` 与离线包同时失效，已安装采集器需重新执行安装命令（未重装前约 2 分钟内转为离线）。删除主机会同时删除其采样并使其 token 失效。非 HTTPS 访问时页面提示短命令与下载不可用、完整命令复制前需二次确认；安装脚本只接受 HTTPS 基地址，非 HTTPS 会显式拒绝并非零退出（不降级）。
-- **采集器构建与产物**：`npm run build:agent` 固定下载并校验 Go 1.25.5，`CGO_ENABLED=0`，产出 `linux-amd64`、`linux-arm64`、`install.sh`、`SHA256SUMS` 四个公开文件与两个 `linux-amd64.sig`/`linux-arm64.sig` 签名文件（共 6 个，SHA256SUMS 仍只列 install.sh 与两个二进制），写入 `public/agent/<version>/`，不提交 git；生产镜像只从构建阶段复制，不含 Go。构建必须以仓库外 600 的 Ed25519 私钥（`AGENT_SIGNING_KEY` 文件路径 / BuildKit secret `agent_signing_key`）签名，缺少 key 或与采集器源码内置生产公钥不一致时构建失败，私钥不进镜像/日志/argv；`.sig` 只由服务端内部读取，不公开下载、不进入离线包或清单。版本化路径不可变，四件公开产物与清单可经根路径或 `/deck/api/host/agent/<version>/...` 公开下载，清单使用标准 `sha256sum` 格式。可选设置 `HOST_AGENT_ASSET_DIR` 指向只读目录（如 `/data/agent-assets`），按 `<version>/` 子目录保留旧版本产物；查找顺序为先 `public/agent` 再该目录，两处都没有返回 404，旧版本长命令与卸载命令因此仍可下载；旧版本目录可只有 4 件（不参与自动升级）。
+- **采集器构建与产物**：`npm run build:agent` 固定下载并校验 Go 1.25.5，`CGO_ENABLED=0`，产出 `linux-amd64`、`linux-arm64`、`install.sh`、`SHA256SUMS` 四个公开文件与两个 `linux-amd64.sig`/`linux-arm64.sig` 签名文件（共 6 个，SHA256SUMS 仍只列 install.sh 与两个二进制），写入 `public/agent/<version>/`，不提交 git；生产镜像只从构建阶段复制，不含 Go。构建必须以仓库外 600 的 Ed25519 私钥（`AGENT_SIGNING_KEY` 文件路径 / BuildKit secret `agent_signing_key`）签名，缺少 key 或与采集器源码内置生产公钥不一致时构建失败，私钥不进镜像/日志/argv；`.sig` 只由服务端内部读取，不公开下载、不进入离线包或清单。版本化路径不可变，四件公开产物与清单可经根路径 `/api/v1/host/agent/<version>/...` 公开下载，清单使用标准 `sha256sum` 格式。可选设置 `HOST_AGENT_ASSET_DIR` 指向只读目录（如 `/data/agent-assets`），按 `<version>/` 子目录保留旧版本产物；查找顺序为先 `public/agent` 再该目录，两处都没有返回 404，旧版本长命令与卸载命令因此仍可下载；旧版本目录可只有 4 件（不参与自动升级）。
 - **安装与卸载**：`sh install.sh` 安装，`sh install.sh --uninstall` 卸载；重复安装幂等（升级＝用新版本命令重装），只保留一套调度。下载的 `.sh` 直接执行安装/卸载；离线包解压后执行包内 `install.sh`，其首部带显式离线包标记，只读取包内产物与清单校验（不联网下载二进制），在线 `.sh` 与公开 `install.sh` 始终从 Subdeck 下载；共享同一卸载逻辑。系统矩阵：Debian 12/13、Ubuntu LTS、CentOS 7+/Stream（systemd timer/service）；OpenWrt 优先 procd、不可用时 cron（root 直接执行，不要求 sudo，无 bash 时用卡片默认兼容命令或 `sh` 执行 `.sh`）；群晖 DSM 7/6 使用 cron（`/tmp` 常为 noexec，由安装脚本自动改用私有可执行目录，必要时按输出用 `TMPDIR=/可写卷` 重试）。仅 64 位 Linux（x86_64 → linux-amd64、aarch64 → linux-arm64），32 位 ARM 与非 Linux 明确拒绝；需要 `sha256sum` 或 `openssl` 之一（离线模式不需要 curl/wget）；在线下载强制 HTTPS 并校验证书、禁止重定向，只支持 curl 或 GNU wget（busybox wget、uclient-fetch 能力不足时拒绝并提示安装 curl/GNU wget）；非 root 且无 sudo 时提示需要 root 或 sudo 权限并非零退出。首次试报 401（token 已轮换/主机已删除）会清理本次安装并提示重新生成；试报 400 保留调度并提示校正 NTP/系统时间；试报 429 输出「已跳过试报，定时任务将在下一周期重试」并保留调度，不再误报为网络/服务不可用；其他失败仍提示网络或服务暂不可用并保留调度。
 - **采集器上报错误提示（2.9.1）**：非 2xx 输出一行 `report failed: HTTP <状态码> <分类>`，分类为 401 token 无效或已轮换、400 载荷无效或时钟偏差、409 采样时间戳重复或乱序、429 上报过于频繁（约 60 秒周期，稍后重试）、5xx 服务暂不可用、其他未预期响应；仅追加服务端 JSON 的 `error.message` → `error` → `message` 第一个字符串字段（去控制字符与零宽/方向控制字符等 Unicode Cf、压成单行、自身 token 替换为 `***`、最多 200 字符），不回显 HTML/完整响应体/URL。网络、超时、TLS、重定向统一输出 `report failed: network error`，可选细分 `：timeout`/`：connection`/`：tls`/`：redirect`，不打印 Go 原始错误。退出码保持 401→3、400→4、其余→2；请求、重试与上报周期不变。
 - **默认行为**：采集器默认每 60 秒上报一次；默认 ICMP 目标 `223.5.5.5`，每周期 3 包、单包超时 1 秒、总预算 ≤5 秒；延迟探测需要 root 或 `CAP_NET_RAW`，权限不足时延迟/丢包显示「—」，其他指标照常上报。旧采集器缺少延迟/虚拟化字段时同样显示「—」，重装后恢复。
-- **上报端点**：`POST /api/host/report` 只接受 `Authorization: Bearer hk_...`，请求体 ≤32 KiB；同一 token 15 秒内只接受一次，时间戳重复/乱序返回 409。端点仅写该主机的采样与最后状态，不提供远程执行。2.9.0 起请求可带可选 `upgrade_result{from,to,status,error}`（白名单/枚举/长度校验，非法整条忽略但仍 200），服务端只保留最近一条枚举/版本/服务端时间；成功响应可按主机开关附带可选 `upgrade`，既有 `ok`、状态码、鉴权、限流与 `no-store` 不变，旧采集器忽略新字段。
+- **上报端点**：`POST /api/v1/host/report` 只接受 `Authorization: Bearer hk_...`，请求体 ≤32 KiB；同一 token 15 秒内只接受一次，时间戳重复/乱序返回 409。端点仅写该主机的采样与最后状态，不提供远程执行。2.9.0 起请求可带可选 `upgrade_result{from,to,status,error}`（白名单/枚举/长度校验，非法整条忽略但仍 200），服务端只保留最近一条枚举/版本/服务端时间；成功响应可按主机开关附带可选 `upgrade`，既有 `ok`、状态码、鉴权、限流与 `no-store` 不变，旧采集器忽略新字段。
 
 **服务监控（`#/monitor/services`）**
 
@@ -967,7 +969,7 @@ GET /api/v1/resources/validation
 - 主机 token、服务目标/摘要、状态页 token 都加密保存；`secret.key` 缺失或与已保存密文不匹配时，列表摘要显示「无法解密」、查看完整目标/新建目标/状态页 token 写入返回 503（不静默改用新 key、不回显密文）。`subdeck.db` 与 `secret.key` 必须成对备份；主机采样只保留 24 小时，心跳保留 30 天。
 - **通知开关列默认值**：`service_monitors.notify_enabled` 列仍为 `INTEGER NOT NULL DEFAULT 1`，2.10.2 决定不迁移。运行时唯一插入路径（`insertMonitorRow`）显式写 `0`/`1`：创建缺省 `false` 存 `0`，布尔 `true` 存 `1`；绕过 API 直接 `INSERT` 且省略该列会得到 `1`，当前无其他插入路径。SQLite 修改列默认值需重建表/迁移，风险大于收益，暂不接受；需要时另立 schema 任务（先备份 DB/`secret.key` 并可回滚）。
 - 旧 `family_services` / `family_service_checks` 与 family settings 保留在库中，新代码不读写、不展示、不 DROP；如需清空须另行确认。
-- 反向代理需放行 `POST /api/host/report`、`GET/HEAD /api/host/agent/<version>/*`、`GET /i/<id>`（根路径或 `/deck` 前缀）、`GET /api/v1/hosts/<id>/install-script`、`GET /api/v1/hosts/<id>/offline-package` 与 `/status-page/<slug>`，并确认 `Authorization` 与 `X-Subdeck-Base` 请求头透传、请求体上限 ≥32 KiB；`/i/` 关闭访问日志，两个下载接口与 `/i/` 关闭缓存/缓冲，详见「反向代理 → 主机接入短链接与下载接口」。
+- 反向代理需放行 `POST /api/v1/host/report`、`GET/HEAD /api/v1/host/agent/<version>/*`、`GET /install/<id>`、`GET /api/v1/hosts/<id>/install-script`、`GET /api/v1/hosts/<id>/offline-package` 与 `/status/<slug>`（全部为站点根路径），并确认 `Authorization` 与 `X-Subdeck-Base` 请求头透传、请求体上限 ≥32 KiB；`/install/` 关闭访问日志，两个下载接口与 `/install/` 关闭缓存/缓冲，详见「反向代理 → 主机接入短链接与下载接口」。
 
 ### 9. 设置、改密与通知（2.6.6）
 
@@ -1031,11 +1033,11 @@ COOKIE_DOMAIN=.example.com
 
 ### 主机接入短链接与下载接口（2.8.1）
 
-一次性短链接 `/i/<id>` 的 id 与两个下载接口的响应含主机凭据，反向代理与 CDN 必须按路径关闭访问日志、禁止缓存；下载接口还必须关闭响应缓冲并放宽超时，避免含 token 的响应落反代临时文件或截断。
+一次性短链接 `/install/<id>` 的 id 与两个下载接口的响应含主机凭据，反向代理与 CDN 必须按路径关闭访问日志、禁止缓存；下载接口还必须关闭响应缓冲并放宽超时，避免含 token 的响应落反代临时文件或截断。
 
 ```nginx
-# 根路径与 /deck 前缀同实现；不要把 /i 改写成重定向或补尾斜杠。
-location ~ ^/(deck/)?i(?:/|$) {
+# 只提供根路径；不要把 /install 改写成重定向或补尾斜杠。
+location ~ ^/install(?:/|$) {
     access_log off;
     proxy_pass http://127.0.0.1:8787;
     proxy_http_version 1.1;
@@ -1063,9 +1065,9 @@ location ~ ^/(deck/)?api/hosts/\d+/(install-script|offline-package)$ {
 }
 ```
 
-- 站点不得启用 `proxy_cache`；外层 CDN/ESA 若无法按路径绕过缓存或日志，`/i/<id>` 与两个下载接口不得经过该 CDN。
+- 站点不得启用 `proxy_cache`；外层 CDN/ESA 若无法按路径绕过缓存或日志，`/install/<id>` 与两个下载接口不得经过该 CDN。
 - `X-Subdeck-Base` 必须透传（下载接口据此生成基地址），缺失或为 HTTP 时应用返回 400。
-- 上线后用假 id 请求 `/i/FAKE-<随机>` 与 `/deck/i/FAKE-<随机>`，确认 access log 不出现该值；`error_log` 在上游错误时可能记录请求行，需同口径检查或接受残余风险。
+- 上线后用假 id 请求 `/install/FAKE-<随机>` 与旧路径 `/i/FAKE-<随机>`，确认 access log 不出现该值；`error_log` 在上游错误时可能记录请求行，需同口径检查或接受残余风险。
 - 限流按客户端 IP 计数：确认 `TRUST_PROXY`/`PROXY_SOCKET`/`PROXY_SECRET` 让应用解析真实 IP，否则所有请求共享同一个 30/20/5 次每分钟的桶。
 
 ### Docker + Unix socket（来源 IP 更可靠）
@@ -1152,7 +1154,7 @@ location / {
 ```
 
 - 用 `openssl rand -hex 32` 生成密钥，不要使用示例值或短密码。
-- 每个需要解析来源 IP 的 `location` 都要加 `proxy_set_header`；例如 `/cc/` 与 `/` 分开配置时两处都要加。
+- 每个需要解析来源 IP 的 `location` 都要加 `proxy_set_header`；例如 `/ai/` 与 `/` 分开配置时两处都要加。
 - 该请求头只用于来源 IP 解析，不会写入访问日志，也不会转发给 AI 上游。
 - `8787` 仍应只对 nginx 所在网络开放，不要直接暴露到公网。密钥经内网 TCP 传输；网络本身不可信时，优先使用 Unix socket 或让 nginx 与 Sub-Deck 走 TLS。
 - 轮换密钥时同时修改 nginx 与 Sub-Deck，再重载/重建两边；只改一边会导致来源 IP 回退为 nginx 地址。
@@ -1173,7 +1175,7 @@ location / {
 
 > 从 1.7.x 升级时，旧的「影视仓聚合」资源会在首次启动时自动迁移为 `kind='tvbox'` 的聚合配置，保留名称、访问密钥、发布状态、公开 slug 与 TVBox 聚合缓存；旧资源记录随后删除。启动日志会打印迁移数量，迁移前建议备份数据目录。
 
-> 从 1.18.x 升级到 1.19.x 时，旧的「代理规则」资源会在首次启动时自动并入「规则」大类并标记为代理规则子类型；代理规则链接使用 `/rules/proxy/<slug>.list`，旧的 `/rules/<slug>.list` 不再提供，已有客户端需改用新地址。旧的规则聚合按代理规则处理。书源净化规则与书源目录规则是新增子类型，分别发布在 `/rules/replacerule/<slug>.json` 与 `/rules/tocrule/<slug>.json`。
+> 从 1.18.x 升级到 1.19.x 时，旧的「代理规则」资源会在首次启动时自动并入「规则」大类并标记为代理规则子类型；代理规则链接使用 `/rules/proxy/<slug>`，旧的 `/rules/<slug>.list` 不再提供，已有客户端需改用新地址。旧的规则聚合按代理规则处理。书源净化规则与书源目录规则是新增子类型，分别发布在 `/rules/replacerule/<slug>.json` 与 `/rules/tocrule/<slug>.json`。
 
 数据目录与 SQLite 文件可在 Windows 与 Linux 之间直接迁移：停止服务后整体复制数据目录即可，`secret.key` 必须与 `subdeck.db` 一起复制。
 
@@ -1202,7 +1204,7 @@ docker compose start
 - **同 base URL 的 AI 资源合并**：发布转换之后执行一次性合并（设置标记 `ai_base_url_merge_v1`）。按规范化 base URL（trim、去末尾 `/`、host 小写）分组，只有组内多于 1 个 `ai_model` 资源才合并；单资源与无效 URL 不动。新资源名为 `AI 集群 · <host>`，模型行按 `model + 有效类型` 去重（映射并集、同名映射按资源内唯一保留首处、端点/价格取首条、启用任一），组内密钥按旧顺序去重后成为有序池；旧资源只写 `merged_into` 归档、不删除，资源列表/计数与 AI 工具不再显示，按 id 的详情与版本历史仍可读。所有 AI 聚合的目标自动改指新资源并按 `(资源, 模型, 类型)` 去重（保留较高优先级/权重）；聚合公开链接、模式、预算与旧配置键不变。整个合并单事务执行，失败回滚且不写标记；重复启动结果一致。备份沿用发布转换在同一次启动生成的备份。
 - **缓存**：清空 `aggregate_tvbox_cache`，避免升级后继续下发含资源直链/旧 token 的旧 body；`aggregates.cached_content` 只用于展示缓存字节数、不对外输出。2.7.0 起另有独立一次性迁移（标记 `subscription_content_cache_clear_v1`）清空 `subscription_content_cache`：即使存量库已有 `publish_conversion_v1` 也会执行一次；有行时先备份，失败不删除、下次启动重试；普通重启不清空。清空后首次成功公开请求重新写入快照。
 - **备份**：转换前在 `DATA_DIR` 生成 `subdeck.db.bak-publish-<时间戳>` 与配套 `secret.key`（0600，`integrity_check=ok`）；备份失败则零写入、不写标记、下次启动重试。迁移不删除资源/聚合/设置/管理员/密钥。
-- **客户端动作**：把旧资源直链改为对应聚合链接；整包中的 `rule-providers` 会自动变为 `/profile/<slug>/rule/<key>.list`，重新拉取 profile 即可；TVBox 多仓中的本机单配置子地址会变为 `/tvbox/<聚合slug>/source/<key>.json`，重新拉取索引即可。同 base URL 的 AI 资源合并后，AI 聚合公开地址不变，AI 客户端无需改链接；管理端 AI 模型列表只保留合并后的集群，旧资源仅归档保留。
+- **客户端动作**：把旧资源直链改为对应聚合链接；整包中的 `rule-providers` 会自动变为 `/profile/<slug>/rule/<key>`，重新拉取 profile 即可；TVBox 多仓中的本机单配置子地址会变为 `/tvbox/<聚合slug>/source/<key>.json`，重新拉取索引即可。同 base URL 的 AI 资源合并后，AI 聚合公开地址不变，AI 客户端无需改链接；管理端 AI 模型列表只保留合并后的集群，旧资源仅归档保留。
 - **回滚**：转换成功后资源 token 已清空，单独回滚旧镜像会让旧直链失去 token 保护，因此默认只前滚；确需回滚必须同时恢复迁移前数据备份并经用户确认（会丢失备份后的写入）。转换失败时停止新版本并按部署回滚预案处理。
 
 ### 既有 slug 全量重随机迁移（P8-R3）
@@ -1228,7 +1230,7 @@ node scripts/migrate-slug-rerandom.js --recover  # 只补“已提交但报告�
 - **派生缓存**：TVBox 聚合缓存与遗留聚合内容缓存与 slug 更新在同一事务内失效，避免 TTL 内继续返回内嵌旧地址的内容。
 - **旧入口**：`scripts/migrate-slugs.js` 保留为历史入口但已被 R3 取代；检测到 R3 标记后拒绝 `--apply` / `--recover`（返回 `SLUG_RERANDOM_ALREADY_APPLIED`），只允许只读的 `--dry-run` / `--report` 用于诊断。
 - **生产执行**：P9 生产 `--apply` 前必须完整备份数据库与 `secret.key`；2.0.0 发布批次严格按以下顺序执行：停服务 → 备份并 `PRAGMA wal_checkpoint(TRUNCATE)` → `--report` → 再次 `PRAGMA wal_checkpoint(TRUNCATE)` 并确认无 `-wal`/`-shm` → 用户逐条审阅旧→新清单后明确确认 → `--apply --plan <report.json> --plan-sha256 <plan_sha256>` 冻结执行；**禁止并发执行 `--report` 或 `--apply`（同一时刻只允许一个迁移/报告进程）**；apply 前先用 `--report`/`--dry-run` 核对 `database.kind=prod`（`kind=` 在 apply 完成后才输出），生产库不得标成 `--db-kind copy` 绕过生产门禁，发现不符立即停止；`COMMIT` 报错时不要重跑或清理，先核对 `settings.slug_rerandom_marker` 与 DB 实际状态（事务是否已提交、slug 是否已变），保留报告、备份与临时产物，必要时人工判断后执行 `--recover` 补报告，仍无法确认时按整库恢复流程还原备份；不要删除 `data/.slug-rerandom-*.tmp-*`，`--recover` 只补报告、不是回滚。回滚按上面的恢复流程整体还原备份。
-- **客户端**：按报告逐条替换订阅、规则、TVBox、书源、OPML、`/cc/` 与 `/cc/<slug>/v1/*`、MCP 与状态页地址；MCP 客户端还必须重新拉取 `tools/list`，因为成员 slug 变化会改变工具名前缀；Token 端点为 `Token 与端点绑定不匹配` 时返回 403 `token_endpoint_mismatch`，端点停用返回 403 `endpoint_disabled`。
+- **客户端**：按报告逐条替换订阅、规则、TVBox、书源、OPML、`/ai/` 与 `/ai/<slug>/v1/*`、MCP 与状态页地址；MCP 客户端还必须重新拉取 `tools/list`，因为成员 slug 变化会改变工具名前缀；Token 端点为 `Token 与端点绑定不匹配` 时返回 403 `token_endpoint_mismatch`，端点停用返回 403 `endpoint_disabled`。
 
 正常使用不受影响：改名不影响链接、聚合成员调整不影响链接、复制 / 编辑不改变 slug；以上规则仅在执行一次性全量迁移时例外。
 

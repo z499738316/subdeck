@@ -60,7 +60,7 @@ AI 聚合 `config = { mode, targets[], budget? }`：
 - `priority` / `weight` 为 1–100 整数，默认 10；只在**常规**模式生效：`priority` 数字越大越先，同 `priority` 层按 `weight` 比例不放回抽样。**主备**模式两者都不参与路由（编辑器隐藏输入、值保留，切到常规立即生效；隐藏字段的非法值不阻断保存，按默认 10 保存）。
 - 目标池覆盖全部模型类型；一个聚合地址按入站接口选行，不再有「类型/默认筛选」。旧配置中的 `scene` 只兼容读取（缺失或任意值等价 all，不参与校验/路由/公开输出），新保存不写 `scene`。
 
-路由按入站路径决定类型：`/v1/messages`、`/v1/chat/completions`、`/v1/responses*`、`count_tokens` = chat；`embeddings` = embedding；`rerank` = rerank；`audio/speech` = tts；`audio/transcriptions` = asr；`images/generations` = image；`videos*` = video；`moderations` = moderation。一个 `/cc/<slug>` 可同时包含多类目标。
+路由按入站路径决定类型：`/v1/messages`、`/v1/chat/completions`、`/v1/responses*`、`count_tokens` = chat；`embeddings` = embedding；`rerank` = rerank；`audio/speech` = tts；`audio/transcriptions` = asr；`images/generations` = image；`videos*` = video；`moderations` = moderation。一个 `/ai/<slug>` 可同时包含多类目标。
 
 两种模式的选行语义（2026-11-29 冻结）：
 
@@ -83,7 +83,7 @@ AI 聚合 `config = { mode, targets[], budget? }`：
 | `/v1/videos` | video | 创建任务；响应中的 `url` / `content_url` / `video_url` 改写为 Sub-Deck 下载地址 |
 | `/v1/moderations` | moderation | JSON 原样透传；`usage.prompt_tokens` 入账 |
 
-鉴权、停用、聚合预算与上游 URL 检查在触达上游前完成：未鉴权 401 + `WWW-Authenticate`；模型未启用 / 无可用上游 404；预算硬限额 429 + `ai_budget_exceeded` + `Retry-After`。例外：不带任何凭据的 `HEAD` / `GET /cc/<slug>/api/hello` 是客户端连接预热探测，跳过鉴权与预算检查直接回 200，只代表地址可达，不代表密钥有效，也不触达上游；带了凭据照常校验（错误 401，正确 200）。上游 3xx 不跟随，映射 502；AI 上游目标地址恒允许本机/局域网（`allowPrivate` 恒 true，UI 不提供开关，2026-11-26 用户口径），仍只接受 http/https 且禁止 userinfo。
+鉴权、停用、聚合预算与上游 URL 检查在触达上游前完成：未鉴权 401 + `WWW-Authenticate`；模型未启用 / 无可用上游 404；预算硬限额 429 + `ai_budget_exceeded` + `Retry-After`。例外：不带任何凭据的 `HEAD` / `GET /ai/<slug>/api/hello` 是客户端连接预热探测，跳过鉴权与预算检查直接回 200，只代表地址可达，不代表密钥有效，也不触达上游；带了凭据照常校验（错误 401，正确 200）。上游 3xx 不跟随，映射 502；AI 上游目标地址恒允许本机/局域网（`allowPrivate` 恒 true，UI 不提供开关，2026-11-26 用户口径），仍只接受 http/https 且禁止 userinfo。
 
 ### 3.1 视频三段式与 HMAC ID
 
@@ -104,7 +104,7 @@ AI 聚合 `config = { mode, targets[], budget? }`：
 - openai/azure 的 4xx 保留上游状态码，但响应体由网关生成统一 OpenAI 风格 JSON，不再透传上游 JSON；适配型 provider 的 401/403/404/405/415 映射 502、413/422 映射 400。200 非音频响应（JSON/HTML/文本）一律 502 且不计费。
 - TTS 音色：请求 `voice` 优先，空白回退 `typeConfig.defaultVoice`；不拉取音色列表，未知音色透传。v3 2.0 资源下 OpenAI 别名回落到默认音色（小何 2.0），默认音色明显为 1.0 时返回 502 且不触达上游。
 - 管理员连接测试：TTS 固定用「你好，这是 Subdeck TTS 试听」（20 码点）与资源 `defaultVoice` 发起一次上游请求；成功时 `POST /api/v1/ai/models/actions/test` 复用该响应返回 `result.audio`（标准 Base64，无 `data:` 前缀/换行）、`result.audioContentType` 与 `result.audioBytes`，不二次合成。解码后音频 ≤2MiB 才返回 Base64；超限仍 HTTP 200 并返回 `audioBytes` 与 `result.audioError.code=tts_test_audio_too_large`，不返回半截音频；空音频/解码失败返回 502 `tts_test_audio_empty` / `tts_test_audio_invalid`。测试响应 `cache-control: no-store`，不写用量/审计/版本，不记录音频、Base64、Key 或 `Authorization`，也不计费。
-- 管理页试听：仅 TTS 连接测试成功且带 `result.audio` 时显示「试听」；点击后才在浏览器内 Base64→Blob 并挂 `<audio controls>`，不自动播放、不下载/保存/转存，不走 `localStorage`/`sessionStorage`/页面 URL。重测、关闭编辑器、路由离开、`pagehide`/`unload` 时移除播放器、清 `src` 并 `URL.revokeObjectURL`。超过 2MiB 禁用试听并提示，空/非法/播放失败显示可读提示；管理页 CSP 以 `media-src 'self' blob:` 允许本地 Blob 音频。公开 `/cc/<slug>/v1/audio/speech` 的二进制契约、32MB 上限、计费与失败切换不变。
+- 管理页试听：仅 TTS 连接测试成功且带 `result.audio` 时显示「试听」；点击后才在浏览器内 Base64→Blob 并挂 `<audio controls>`，不自动播放、不下载/保存/转存，不走 `localStorage`/`sessionStorage`/页面 URL。重测、关闭编辑器、路由离开、`pagehide`/`unload` 时移除播放器、清 `src` 并 `URL.revokeObjectURL`。超过 2MiB 禁用试听并提示，空/非法/播放失败显示可读提示；管理页 CSP 以 `media-src 'self' blob:` 允许本地 Blob 音频。公开 `/ai/<slug>/v1/audio/speech` 的二进制契约、32MB 上限、计费与失败切换不变。
 - 旧 `volc-tts` 端点类型、`voices/formats/sampleRates/strictVoices/speaker` 字段不再读取或归一。启动迁移会为旧资源回填 `provider=openai`、把 `voices[0]` 转为 `defaultVoice` 并清理旧字段；不可迁移资源保留原值，编辑页显示「需重新保存」，公开请求 502。
 - 视频内容、音频内容、声纹、上游 Key / 管理员凭据不写入日志、数据库、审计、版本快照或导出。
 - AI 网关访问日志：每次真正向上游发请求前记录本次密钥的 ID 与名称（落库取最后一次尝试），`detail.upstream_key_id` 为 `ai_upstream_keys.id`（上游「不需要鉴权」记 0），`detail.upstream_key_name` 为清洗后的名称（≤60 码点，id=0 时不写）；非 499 行另记 `detail.candidate_index`（最后被发出的候选序号，1 起）与 `detail.upstream_attempts`（实际发出的上游请求数，含换密钥与 thinking 重试）。499 行只写 `upstream_key_*`，候选与次数看 `abort_candidate_index` / `abort_upstream_attempts`，`abort_*` 四键不变。未触达上游的行不写这 4 个键。只记 ID 与名称，不记密钥内容、打码值或上游地址；详情面板以「AI 模型 / 实际模型 / 命中候选 / 上游密钥」等中文行展示，`target_type` 不单独显示。

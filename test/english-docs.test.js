@@ -18,6 +18,15 @@ const ALLOWED_IPV4 = [
 ];
 const BARE_DOMAIN =
   /\b(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?:com|org|net|io|test|cn|dev|app|me|local|internal)\b/g;
+// 4.1 起应用只从站点根提供：current 文档不得再把 /deck 当成部署/访问前缀。
+// 允许“/deck 已移除/返回 404”这类历史说明；这里只拒绝实际使用的资源/访问路径。
+const ACTIVE_DECK_PREFIX =
+  /\/deck\/(?:assets|js|css|theme-init\.js|index\.html)|https?:\/\/[^\s/]+\/deck(?:[/?#\s`])|(?:served|available|accessible|deployed|hosted|mounted|exposed|open|visit|access)[^.\n]{0,30}\/deck(?![\w/])/i;
+
+function assertNoActiveDeckPrefix(text, source) {
+  const match = ACTIVE_DECK_PREFIX.exec(text);
+  assert.equal(match, null, `${source}: 不得再使用 /deck 部署前缀（${match?.[0] || ''}）`);
+}
 
 function parseFrontmatter(text) {
   const match = text.match(/^---\n([\s\S]*?)\n---/);
@@ -140,8 +149,12 @@ test('English docs state the frozen runtime facts', () => {
   assert.match(deployment, /26\.13/);
   assert.match(readme, /DATA_DIR/);
   assert.match(deployment, /DATA_DIR/);
-  assert.match(readme, /\/deck/);
-  assert.match(deployment, /\/deck/);
+  assert.match(readme, /\/api\/v1/);
+  assert.match(deployment, /\/api\/v1/);
+  assert.match(deployment, /site root/i);
+  for (const file of ['README.en.md', ...englishDocFiles()]) {
+    assertNoActiveDeckPrefix(read(file), file);
+  }
   assert.match(readme, /AGPL-3\.0-only/);
   assert.match(security, /AGPL-3\.0-only/);
   assert.match(readme, /secret\.key/);

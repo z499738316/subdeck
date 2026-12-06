@@ -8,15 +8,15 @@ const APP_HELP_SECTIONS = [
   },
   {
     topic: 'TVBox',
-    body: 'TVBox 源保存用户自己的 sites/lives 配置，也可以是多仓 urls 索引。TVBox 聚合把多个 TVBox 源和第三方多仓展开成一个新的单仓 JSON，公开路径 /tvbox/<slug>.json，并带缓存。AI 助手可以探测采集接口、合并站点、体检站点可用性，并生成删除失效站点的提案。',
+    body: 'TVBox 源保存用户自己的 sites/lives 配置，也可以是多仓 urls 索引。TVBox 聚合把多个 TVBox 源和第三方多仓展开成一个新的单仓 JSON，公开路径 /tvbox/<slug>（无后缀），并带缓存。AI 助手可以探测采集接口、合并站点、体检站点可用性，并生成删除失效站点的提案。',
   },
   {
     topic: '规则',
-    body: '规则资源有三种子类型：代理规则（mihomo/Nikki 规则行）、书源净化规则（Legado ReplaceRule JSON）、书源目录规则（Legado TxtTocRule JSON）。规则聚合只合并同子类型；代理规则按 behavior 合成规则集，发布在 /rules/proxy/<slug>.list，Legado 规则去重后分别发布在 /rules/replacerule/<slug>.json 与 /rules/tocrule/<slug>.json。AI 助手可以审计代理规则的重复、冲突和格式问题，但不能直接修改聚合，只能生成规则资源的修改提案。',
+    body: '规则资源有三种子类型：代理规则（mihomo/Nikki 规则行）、书源净化规则（Legado ReplaceRule JSON）、书源目录规则（Legado TxtTocRule JSON）。规则聚合只合并同子类型；代理规则按 behavior 合成规则集，发布在 /rules/proxy/<slug>，Legado 规则去重后分别发布在 /rules/replacerule/<slug> 与 /rules/tocrule/<slug>。AI 助手可以审计代理规则的重复、冲突和格式问题，但不能直接修改聚合，只能生成规则资源的修改提案。',
   },
   {
     topic: '聚合',
-    body: '聚合有七类：substore（把 Sub-Store 订阅合成一个代理配置，/sub/<slug>，无 target 默认 mihomo，可用 ?target= 切换客户端格式）、rules（规则聚合）、tvbox（TVBox 多仓）、book_source（书源订阅，自动合并全部启用中的书源合集或手动选择指定合集，/booksource/<slug>.json）、file（OPML/raw 文件聚合，/opml/<slug>.xml 或 /raw/<slug>.txt）、ai（AI 模型网关，/ai/<slug>）、profile（整包配置）。聚合配置有启停、公开路径和访问密钥；AI 助手只读聚合结构，不会读取访问密钥。',
+    body: '聚合有七类：substore（把 Sub-Store 订阅合成一个代理配置，/sub/<slug>，无 target 默认 mihomo，可用 ?target= 切换客户端格式）、rules（规则聚合）、tvbox（TVBox 多仓）、book_source（书源订阅，自动合并全部启用中的书源合集或手动选择指定合集，/booksource/<slug>）、file（OPML/raw 文件聚合，/opml/<slug> 或 /raw/<slug>）、ai（AI 模型网关，/ai/<slug>）、profile（整包配置）。聚合配置有启停、公开路径和访问密钥；AI 助手只读聚合结构，不会读取访问密钥。',
   },
   {
     topic: 'AI 网关',

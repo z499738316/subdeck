@@ -246,19 +246,20 @@ async function assertMethodBucketsIndependent(methodApp, cookie) {
   // 写桶耗尽不影响读桶：GET 仍放行。
   const readAfterWriteLimit = await read();
   assert.equal(readAfterWriteLimit.statusCode, 200, '写桶耗尽不应影响 GET');
-  // 读桶满 120 后，/deck 与根按归一化路由共享同方法桶。
+  // 读桶满 120：同一根路由第 121 次 GET 触发 429（不再按 /deck 归一化）。
   for (let index = 32; index < 120; index += 1) {
     const response = await read();
     assert.equal(response.statusCode, 200, `第 ${index + 1} 次 GET：${response.payload}`);
   }
+  assertLimited(await read());
+  // 旧 /deck 前缀已 404，既不共享也不消耗根路径限流额度。
   const deckRead = await methodApp.inject({
     method: 'GET',
     url: '/deck/api/v1/mcp/servers',
     remoteAddress: ip,
     headers: { cookie },
   });
-  // 前面共 120 次 GET（31 + 1 + 88），deck 的第 121 次触发 429，验证共享桶。
-  assertLimited(deckRead);
+  assert.equal(deckRead.statusCode, 404);
 }
 
 test('桶键含方法：同 IP 同路由 31 GET 不耗尽写额度，GET/写桶互不影响', async () => {

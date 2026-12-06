@@ -83,7 +83,7 @@ async function gateway(slug, pathname, { token, method = 'GET', body } = {}) {
   const headers = {};
   if (token) headers['x-api-key'] = token;
   if (body !== undefined) headers['content-type'] = 'application/json';
-  const response = await fetch(`${base}/cc/${slug}${pathname}`, {
+  const response = await fetch(`${base}/ai/${slug}${pathname}`, {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),

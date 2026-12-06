@@ -1,7 +1,8 @@
 /*
- * 公开服务状态页 /status-page/<slug>（R-09…R-13）。
+ * 公开服务状态页 /status/<slug>（R-09…R-13）。
  *
  * 默认关闭；关闭/slug 不存在/token 缺失或错误/轮换或重置后统一 404（同 body/headers）。
+ * 4.1 起只接受 /status/ 前缀；旧 /status-page/ 已 404（不进入同一渲染器）。
  * 先校验 slug 再校验 token，二者都常量时间比较（空值 fail-closed）；校验通过前不查询
  * 监控数据。专用响应：no-store、固定 CSP、no-referrer、noindex，无 ETag/CORS。
  * 授权通过后渲染结果缓存 30 秒（STATUS_PAGE_CACHE_TTL_MS），吸收公开链接高频访问；
@@ -14,7 +15,7 @@
  */
 import crypto from 'node:crypto';
 
-const SLUG_PREFIXES = ['/status/', '/status-page/'];
+const SLUG_PREFIXES = ['/status/'];
 // 公开页聚合查询（每项 24h/30d COUNT + 50 条心跳）代价高；授权通过后缓存渲染结果
 // 30 秒，吸收分享链接的高频访问；客户端仍始终 no-store。
 export const STATUS_PAGE_CACHE_TTL_MS = 30_000;

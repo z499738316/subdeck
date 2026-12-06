@@ -34,7 +34,6 @@ const WEB_SRC = path.join(CHECK_ROOT, 'web', 'src');
 
 const REQUIRED_PROD_DEPS = [
   'fastify',
-  '@fastify/compress',
   '@fastify/cookie',
   '@fastify/cors',
   '@fastify/csrf-protection',
@@ -45,9 +44,7 @@ const REQUIRED_PROD_DEPS = [
   '@fastify/multipart',
   '@fastify/rate-limit',
   '@fastify/request-context',
-  '@fastify/sensible',
   '@fastify/static',
-  '@fastify/under-pressure',
   'pino',
 ];
 const LICENSE_FILE_BY_ID = new Map([

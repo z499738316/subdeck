@@ -232,7 +232,7 @@ function reportPayload(agentVersion: string) {
 }
 
 function reportVersion(token: string, agentVersion: string) {
-  return api.post('/api/host/report', {
+  return api.post('/api/v1/host/report', {
     headers: { authorization: `Bearer ${token}` },
     data: reportPayload(agentVersion),
   });

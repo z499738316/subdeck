@@ -1,5 +1,5 @@
 /*
- * B5a `/cc` 路由组：模型信息、非对话、对话与 JSON/ASR/视频读写。
+ * B5a `/ai` 路由组：模型信息、非对话、对话与 JSON/ASR/视频读写。
  * 与 dispatch.js 共享 gw 上下文（已鉴权、已绑定 runtime 与访问日志）。
  */
 import { HttpError } from '../../../infra/errors.js';

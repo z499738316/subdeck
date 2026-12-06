@@ -86,21 +86,17 @@ test('web 前端不引用服务端平台层；B2 不新增源码依赖', () => {
   }
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
   assert.deepEqual(Object.keys(pkg.dependencies || {}).sort(), [
-    '@fastify/compress',
     '@fastify/cookie',
     '@fastify/cors',
     '@fastify/csrf-protection',
     '@fastify/env',
     '@fastify/error',
     '@fastify/etag',
-
     '@fastify/helmet',
     '@fastify/multipart',
     '@fastify/rate-limit',
     '@fastify/request-context',
-    '@fastify/sensible',
     '@fastify/static',
-    '@fastify/under-pressure',
     'fastify',
     'pino',
   ]);
