@@ -37,7 +37,7 @@ P8-R1 起管理端为 React 界面：左侧导航分为资源、聚合、AI 助�
 - **资源来源标记**：资源卡片会标出「自定义」或「第三方链接」，自动更新失败时显示「更新失败」及原因。
 - **在线编辑**：行号、草稿自动保存、版本冲突保护、导入 / 导出、复制资源、版本历史与一键恢复。常用操作（资源设置、更新来源、创建副本、删除资源）直接放在编辑器操作区，不需要展开二级菜单。所有资源编辑器（规则 / TVBox / 书源 / OPML / 通用 / AI / 代理订阅）共用同一标签式外壳：页头（返回 / 标题 / 类型与状态 / 启用 / 复制链接 / 保存 / 更多）、错误与草稿横幅、分区标签、单一保存入口；TVBox 与书源体检改为「体检」分区，默认打开「内容」，访问过的分区保持挂载；单分区类型不显示多余标签。列表统一为 1 / 2 / 3 列轻卡，桌面表格视图仅在 ≥900 显示，更窄视口固定卡片。
 - **代理订阅发布**：保存即生效，支持 ETag / 304 与 CORS；资源、规则聚合和 TVBox 聚合还会返回 Last-Modified，Nikki 定时拉取更省流量。
-- **统计与日志**：侧栏独立页面分为「流量统计 / AI 消耗 / 访问日志 / 操作日志 / 通知记录」五个标签，按 24 小时 / 7 天 / 30 天查看公开代理订阅、规则（代理 / 净化 / 目录）、TVBox、书源、通用文件与 AI 网关的请求量、响应流量、失败数和热门目标；AI 请求仍计入流量统计的总请求数，但 token 详情只在「AI 消耗」展示。Claude Code 等客户端进程启动时的连接预热探测（`/api/hello`）只在访问日志里可查，不计入流量统计、AI 消耗与任何客户端统计，历史探测记录同样不计入。访问日志可按类型、状态、关键词筛选，AI 网关日志还可按渠道、模型与「只看流式」过滤，记录命中的聚合 / 资源、输出格式、来源 IP 与状态码，不记录查询参数和 token。AI 网关的每条日志（含失败请求与 token 计数）额外记录模型名、上游实际模型、输入 / 输出 token 数、缓存用量、流式标记、首字耗时与失败原因分类，点击日志行可打开详情抽屉查看完整信息；「AI 消耗」标签展示 Token 总量 / 输入（非缓存）/ 输出 / 缓存读取 / 缓存写入五卡、调用数、计费请求数、失败数、token 消耗趋势图、按「聚合」明细、按「渠道 + 模型」明细、总预估费用与明细预估费用列、流式占比与平均首字耗时，预估费用 = 计费请求完成时写入 `detail.cost` 的定格金额之和（改价不影响历史，无法定格的计费行按「费用未知」计、不按当前价回算），请求列可含失败与 token 计数请求、费用只计成功推理请求，同模型不同渠道分行；按「聚合」明细按请求数降序展示全部聚合（请求 / 失败 / Token 合计 / 定格预估费用 / 最近调用，费用沿同一定格口径），停用、到期或无密钥聚合的 404 请求仍并入该聚合行，无法归属聚合的请求不进聚合明细、调用数仍包含；无法归属渠道的历史请求不出现在 AI 消耗明细与筛选项，但调用数、token 总量与趋势仍包含它们，访问日志仍保留原始记录与「未记录渠道」筛选；模型可用性则在各 AI 模型卡片的「可用性」按钮中按资源查看。token 消耗趋势图按与上方图表相同的时区分桶，柱高为输入（非缓存）+ 输出 + 缓存读取 + 缓存写入四项之和，悬停和数据表可拆分四项，同样不含 token 计数请求。token 总量口径说明：input_tokens 随上游协议计数——OpenAI 的 prompt_tokens 含缓存命中部分，Anthropic 的 input_tokens 不含 cache_read / cache_creation（缓存量单独记录在日志的 cache 明细中）；统计页展示时 OpenAI 输入已扣除缓存读取，缓存读取 / 写入单列，不重复计入输入；历史记录未采集缓存明细时按 0 展示；token 计数请求（count_tokens）免费且高频，其 token 不计入总量，只计入调用数。后台操作（登录、资源 / 聚合 / 代理订阅 / 通知渠道的增删改与启停、设置变更、账号密码更新、AI 密钥查看与网关调用）写入操作日志；写操作记录字段级安全明细，详情列显示摘要，整行可点击或用 Enter / Space 打开右侧抽屉查看旧值 → 新值、成员增删、正文版本摘要与密钥状态，密码、密钥、完整 URL、请求头与正文原文不会保存，超过 8000 字符按优先级裁剪且保持 JSON 合法，旧版日志仍按原摘要展示。访问日志按请求结束异步批量落库（最多 200 条一个事务，队列有上限），日志写入不阻塞公开请求；统计与日志查询前会先落库保证立即可读，进程退出时也会先写掉队列。访问日志默认保留 90 天，可在「统计与日志 → 日志设置」弹窗调整为 7-365 天（留空恢复默认 90 天）；操作日志保留 365 天，启动与每 6 小时自动清理。「通知记录」按事件标签展示推送结果与失败原因，事件包括来源同步失败、订阅阈值、书源大面积失效、AI 网关批量报错、TVBox 体检失败、MCP 巡检失败、MCP 工具变更、AI 预算告警、服务离线与服务恢复（共 10 类）。
+- **统计与日志**：侧栏独立页面分为「流量统计 / AI 消耗 / 访问日志 / 操作日志 / 通知记录」五个标签，按 24 小时 / 7 天 / 30 天查看公开代理订阅、规则（代理 / 净化 / 目录）、TVBox、书源、通用文件与 AI 网关的请求量、响应流量、失败数和热门目标；AI 请求仍计入流量统计的总请求数，但 token 详情只在「AI 消耗」展示。Claude Code 等客户端进程启动时的连接预热探测（`/api/hello`）只在访问日志里可查，不计入流量统计、AI 消耗与任何客户端统计，历史探测记录同样不计入。访问日志可按类型、状态、关键词筛选，AI 网关日志还可按渠道、模型与「只看流式」过滤，记录命中的聚合 / 资源、输出格式、来源 IP 与状态码，不记录查询参数和 token。AI 网关的每条日志（含失败请求与 token 计数）额外记录模型名、上游实际模型、输入 / 输出 token 数、缓存用量、流式标记、首字耗时与失败原因分类，点击日志行可打开详情抽屉查看完整信息；「AI 消耗」标签展示 Token 总量 / 输入（非缓存）/ 输出 / 缓存读取 / 缓存写入五卡、调用数、计费请求数、失败数、token 消耗趋势图、按「聚合」明细、按「渠道 + 模型」明细、总预估费用与明细预估费用列、流式占比与平均首字耗时，预估费用 = 计费请求完成时写入 `detail.cost` 的定格金额之和（改价不影响历史，无法定格的计费行按「费用未知」计、不按当前价回算），请求列可含失败与 token 计数请求、费用只计成功推理请求，同模型不同渠道分行；按「聚合」明细按请求数降序展示全部聚合（请求 / 失败 / Token 合计 / 定格预估费用 / 最近调用，费用沿同一定格口径），停用、到期或无密钥聚合的 404 请求仍并入该聚合行，无法归属聚合的请求不进聚合明细、调用数仍包含；无法归属渠道的历史请求不出现在 AI 消耗明细与筛选项，但调用数、token 总量与趋势仍包含它们，访问日志仍保留原始记录与「未记录渠道」筛选；模型可用性则在各 AI 模型卡片的「可用性」按钮中按资源查看。token 消耗趋势图按与上方图表相同的时区分桶，柱高为输入（非缓存）+ 输出 + 缓存读取 + 缓存写入四项之和，悬停和数据表可拆分四项，同样不含 token 计数请求。token 总量口径说明：input_tokens 随上游协议计数——OpenAI 的 prompt_tokens 含缓存命中部分，Anthropic 的 input_tokens 不含 cache_read / cache_creation（缓存量单独记录在日志的 cache 明细中）；统计页展示时 OpenAI 输入已扣除缓存读取，缓存读取 / 写入单列，不重复计入输入；历史记录未采集缓存明细时按 0 展示；token 计数请求（count_tokens）免费且高频，其 token 不计入总量，只计入调用数。后台操作（登录、资源 / 聚合 / 代理订阅 / 通知渠道的增删改与启停、设置变更、账号密码更新、AI 密钥查看与网关调用）写入操作日志；写操作记录字段级安全明细，详情列显示摘要，整行可点击或用 Enter / Space 打开右侧抽屉查看旧值 → 新值、成员增删、正文版本摘要与密钥状态，密码、密钥、完整 URL、请求头与正文原文不会保存，超过 8000 字符按优先级裁剪且保持 JSON 合法，旧版日志仍按原摘要展示。访问日志在请求结束时写入 SQLite，超长 detail 会降级为合法摘要；日志写入失败只记告警，不影响请求响应。访问日志默认保留 90 天，可在「统计与日志 → 日志设置」弹窗调整为 7-365 天（留空恢复默认 90 天）；操作日志保留 365 天，启动与每 6 小时自动清理。「通知记录」按事件标签展示推送结果与失败原因，事件包括来源同步失败、订阅阈值、书源大面积失效、AI 网关批量报错、TVBox 体检失败、MCP 巡检失败、MCP 工具变更、AI 预算告警、服务离线与服务恢复（共 10 类）。
 - **访问密钥**：只为聚合开启 token 保护（资源不再有访问密钥），通过 `?token=` 或 `x-access-token` / `x-token` 请求头校验。代理订阅还可单独设置访问密钥：公开订阅链接按同一套参数校验，读取接口只返回是否存在密钥与掩码；复制链接时先选择客户端格式（mihomo / sing-box / Stash 等，mihomo 为默认），完整链接只在登录后的复制操作中一次性返回并写入剪贴板，不进入页面 DOM / 日志；清除密钥后链接恢复公开。订阅密钥只影响该订阅的独立公开链接，不改动引用它的普通聚合 token。受保护链接统一复制完整 URL（含 `?token=`），复制前二次确认「链接包含访问密钥，请勿公开分享」；已保存明文 token 不回显、不进入 DOM / URL / 存储 / 日志 / 截图，Toast 只提示「已复制」。AI 网关已存密钥区只提供「轮换」「复制」两个独立动作（不再有「轮换并复制」）；聚合编辑器已存密钥提供「复制受保护链接」；订阅因服务端不回显明文 token，只能保存 / 轮换后从一次性面板复制。任何入口拿不到生效 token 时最多 refetch 一次，仍失败就阻止复制并说明原因，绝不静默复制无 token 链接。
 - **聚合配置（六种类型）**：
   - **订阅**：直接勾选资源配置里的代理订阅，发布为固定公开链接，支持多种客户端格式透传。
@@ -66,7 +66,10 @@ P8-R1 起管理端为 React 界面：左侧导航分为资源、聚合、AI 助�
 要求已安装 Docker 与 Docker Compose。
 
 ```bash
-docker compose up -d --build
+# 推荐：直接使用已发布镜像
+SUB_DECK_IMAGE=ghcr.io/your-org/subdeck:latest docker compose up -d
+# 或按 README 的 Docker 构建步骤生成本地镜像后：
+# docker compose up -d
 docker compose logs -f sub-deck
 ```
 
@@ -96,19 +99,18 @@ docker compose up -d
 
 ```bash
 docker compose down          # 停止并移除容器（数据仍保留在 ./data 与 ./substore-data）
-docker compose up -d --build # 重新构建并启动 Sub-Deck
+# 重新构建/拉取镜像后启动；本地构建步骤见 README
+docker compose up -d
 ```
 
-> 从旧版 ConfigDeck 升级时，容器名由 `configdeck` 变为 `sub-deck`。请先执行 `docker rm -f configdeck`（或使用旧版 compose 执行 `docker compose down`）再启动，避免旧容器继续占用 8787 端口。首次启动会自动把 `configdeck.db` 迁移为 `subdeck.db`，订阅数据目录不受影响。
-
-内置转换核心固定在上游发布版本，升级时修改 `Dockerfile` / `docker-compose.yml` 中的 `SUBSTORE_VERSION` 和 `SUBSTORE_BUNDLE_SHA256`，再执行 `docker compose build sub-deck && docker compose up -d sub-deck`。构建阶段会校验 bundle 哈希，避免使用被替换的文件。
+内置转换核心固定在上游发布版本，升级时修改 `Dockerfile`（build args）中的 `SUBSTORE_VERSION` 和 `SUBSTORE_BUNDLE_SHA256`，重新构建镜像后再启动 `docker compose up -d`。构建阶段会校验 bundle 哈希，避免使用被替换的文件。
 
 ### 方式二：本地运行
 
-需要 Node.js **26.13.0 或更高版本**（使用了内置 `node:sqlite`）。
+需要 Node.js **26.13.0 或更高版本**（使用了内置 `node:sqlite`）。运行时必须把 `DATA_DIR` 指向仓库外目录：
 
 ```bash
-npm start
+DATA_DIR=/tmp/subdeck-data npm start
 ```
 
 访问 `http://localhost:8787`，首次打开会进入初始化页面，设置管理员账号和密码后即可登录工作台。
@@ -127,7 +129,7 @@ npm run e2e       # 端到端：Playwright 真实 Chromium，自动构建前端�
 mkdir -p substore
 curl -fL -o substore/sub-store.bundle.cjs \
   https://github.com/sub-store-org/Sub-Store/releases/download/2.44.2/sub-store.bundle.js
-npm start
+DATA_DIR=/tmp/subdeck-data npm start
 ```
 
 也可以设置 `SUBSTORE_BUNDLE_PATH` 指向任意位置的 bundle。调试时可以设置 `SUBSTORE_EMBEDDED_VERBOSE=1` 查看转换核心日志。
@@ -135,6 +137,7 @@ npm start
 如果已有独立运行的 Sub-Store 后端，可关闭内置引擎并连接它：
 
 ```bash
+DATA_DIR=/tmp/subdeck-data \
 SUBSTORE_EMBEDDED=false \
 SUBSTORE_API_URL=http://127.0.0.1:3000 \
 npm start
@@ -148,7 +151,7 @@ npm start
 | --- | --- | --- |
 | `PORT` | `8787` | 单一入口端口（登录页、工作台与代理订阅管理共用） |
 | `HOST` | `0.0.0.0` | 监听地址 |
-| `DATA_DIR` | 项目下的 `data/` | 数据目录（Docker 中为 `/data`） |
+| `DATA_DIR` | 项目下的 `data/`（运行时拒绝，必须显式指向仓库外目录） | 数据目录（Docker 中为 `/data`） |
 | `HOST_AGENT_ASSET_DIR` | 空 | 额外的采集器产物只读目录，用于按 `<version>/` 子目录保留旧版本产物（如 `/data/agent-assets`）；查找顺序为先 `public/agent/<version>` 再该目录，仅接受 `install.sh`、`SHA256SUMS`、`linux-amd64`、`linux-arm64`。生产建议把两版四件放入挂载目录并只读挂载 |
 | `ADMIN_PASSWORD` | 空 | 设置后每次启动同步管理员密码；为空则沿用数据库中的密码 |
 | `SUBSTORE_EMBEDDED` | `true` | 是否在容器内启动 Sub-Store 转换核心；设为 `false` 时使用 `SUBSTORE_API_URL` |
@@ -214,7 +217,7 @@ Docker 镜像内置固定版本 VictoriaMetrics（`v1.157.0`，Apache-2.0），�
 - **页面入口**：主机卡底部「历史」图标、服务详情「历史」按钮；对话框支持 1h/24h/7d/30d（默认 24h）。VM 未启用显示「长期历史未启用」，不可用显示「长期历史暂不可用」+ 重试，均不遮挡现有卡片/详情。
 - **写入队列**：有界队列默认 2000 行 + 单飞 flush；单次写入超时 2 秒，失败丢弃该批并退避约 5 秒；队列满丢弃并计数。成功 / 失败日志只含计数与类别，不含名称、token 或目标。
 - **可见延迟**：2.10.1 起默认 `VM_LATENCY_OFFSET=10s`（可调 1–300 秒），1h 图末端仍可能有约 10 秒滞后；历史对话框提示按查询响应里的 `latencyOffsetSeconds` 显示，不再写死 30 秒。
-- **AI 工具豁免（coding-standards §26）**：2.10.1 决定不注册 AI/MCP 指标查询工具。理由：长期历史属于主机/服务运维元数据，交给 AI 助手或 MCP Token 读取会扩大暴露面；影响：AI 助手不能查询长期指标；替代：管理员历史对话框与 `GET /api/v1/hosts/:id/metrics`、`GET /api/v1/monitors/:id/metrics` 两个查询 API 已满足页面与脚本需求。该豁免在 `01-requirements.md` 与 `03-dev.md` 记录，并由测试确认工具注册表数量不变。
+- **AI 工具豁免（coding-standards §26）**：2.10.1 决定不注册 AI/MCP 指标查询工具。理由：长期历史属于主机/服务运维元数据，交给 AI 助手或 MCP Token 读取会扩大暴露面；影响：AI 助手不能查询长期指标；替代：管理员历史对话框与 `GET /api/v1/hosts/:id/metrics`、`GET /api/v1/monitors/:id/metrics` 两个查询 API 已满足页面与脚本需求。该豁免由工具注册表契约测试确认，工具数量不变。
 - **容量估算**：8 台现状约 112 样本/分钟；100 台主机 + 100 个服务约 1800 样本/分钟（30 行/秒、2.59M/天、约 233M 样本/90d），按压缩后 1–2 字节/样本估算约 0.23–0.47 GB/90d，另加索引与缓存；8 台约 16 万样本/天。队列 2000 行约覆盖 100+100 峰值 66 秒。小磁盘/小内存机器可缩短 `VM_RETENTION_PERIOD` 或 `VM_ENABLED=0`。
 - **关闭与回滚**：`VM_ENABLED=0` 或显式空 `VM_URL`（`.env` 中写 `VM_URL=`，不要删掉整行）后重建容器即停止写入与查询，行为回到 2.9.2；Compose 对 `VM_URL` 使用“仅未设置时取默认”的单横线写法，显式空值会传入容器并禁用集成。`victoriametrics/` 保留不删除，重新启用从新点继续。不回填 SQLite 中的历史数据。
 - **安全边界**：VM 只在容器内 `127.0.0.1:8428`，无鉴权（没有 HTTP 认证/加密层），作为残余风险接受；信任边界是「仅 loopback + 同容器进程」，任何能进入容器或使用 host 网络的进程都能读取这些指标。不要映射 8428、不要使用 host 网络；应用侧非 loopback `VM_URL` 会被拒绝并禁用集成（不是仅告警），不支持远程 VM。变更前评估主机名/分组的暴露范围。
@@ -249,13 +252,13 @@ Docker 镜像内置固定版本 VictoriaMetrics（`v1.157.0`，Apache-2.0），�
 - **通用文件**：任意文本，例如覆写片段、说明文件。
 - **代理订阅**：远程订阅 URL 或本地节点内容，由内置订阅引擎管理；在「代理订阅」页点击「新建代理订阅」进入 `/subscriptions/new` 独立新建页，填写地址、UA、标签和缓存选项。
 
-新建资源时只需要填写名称；资源仍生成内部 slug（`<前缀>-<8位小写 base36>`，用于版本/审计/文件名），但**不再生成或展示公开链接**。公开链接只在聚合创建时生成，规则同样是 `<前缀>-<8位小写 base36>`；创建后保持固定，改名与成员调整不改链接（仅 P8-R3 一次性全量重随机迁移会改变既有链接）。
+新建资源时只需要填写名称；资源仍生成内部 slug（`<前缀>-<8位小写 base36>`，用于版本/审计/文件名），但**不再生成或展示公开链接**。公开链接只在聚合创建时生成，规则同样是 `<前缀>-<8位小写 base36>`；创建后保持固定，改名与成员调整不改链接。
 
 - **资源前缀（内部标识）**：规则 `rules` / `rules-replace` / `rules-toc`、TVBox 源 `tvbox`、书源合集 `booksrc`、订阅清单 `opml`、通用文件 `raw`、AI 模型 `ai`。
 - **聚合前缀（公开链接）**：订阅聚合 `sub`、规则聚合沿用规则前缀、TVBox 聚合 `tvbox-agg`、书源聚合 `booksrc-agg`、文件聚合 `file`、整包配置 `profile`、AI 网关聚合 `cc`；隐藏单订阅链接使用 `sub`。
 - **冲突**：随机候选在资源 / 聚合共享命名空间内查重，有限次重试后仍冲突返回 409 `SLUG_COLLISION_EXHAUSTED`；显式通过 API 提交 slug 仍按提交值校验，冲突直接 409，不再追加 `-2…-999`。资源 / 聚合前端不提供 slug 输入，新建弹窗只展示前缀模式与「创建后生成」。
-- **既有对象**：P8-R3 一次性全量重随机迁移会把所有既有 slug 与公开链接改写为 `<前缀>-<8位小写 base36>`；旧链接全部 404，不做 301/302、别名或任何兼容。迁移只改 slug 与必要派生数据，不改对象 ID、关联关系与 Token 凭据。命令默认 `--dry-run`，另有 `--report`、`--apply`、`--recover`、`--force-rerandom`，详见[既有 slug 全量重随机迁移](#既有-slug-全量重随机迁移p8-r3)。
-- **MCP / 历史家庭状态页**：既有 MCP server、聚合、成员与状态页 slug 在本轮迁移中同样按 `<前缀>-<8位小写 base36>` 重写；MCP 成员 slug 仍进入工具名前缀 `<成员slug>__<工具名>`。新建对象的生成规则不在本轮迁移范围；家庭状态页已下线，其历史 slug/settings 行保留但不读写。
+- **既有对象**：既有对象沿用创建时生成的 slug 与公开链接；链接固定，不做 301/302、别名或任何兼容。
+- **MCP / 历史家庭状态页**：MCP 成员 slug 进入工具名前缀 `<成员slug>__<工具名>`；家庭状态页已下线，3.0 baseline 不迁入 family 表与相关设置。
 - **关联方式**：聚合的资源成员继续按数据库自增数值 id 关联（`ruleIds` / AI `targets[].resourceId` / `resourceIds` / `customResourceIds`），公开 slug 与成员选择无关；Sub-Store 订阅按内部标识关联（界面隐藏），修改名称不影响聚合引用。
 
 新建弹窗中的「第三方链接」字段适用于规则、TVBox 源、书源合集和通用文件：
@@ -372,7 +375,7 @@ legado://import/txtTocRule?src=<URL 编码后的订阅地址>
 
 三个规则子类型都通过各自聚合的访问密钥校验。旧资源 token 在升级迁移时先拷贝到自动创建的单资源聚合，再从资源表清空；资源旧直链 404。
 
-代理规则聚合除了 `/rules/proxy/<slug>`（text / YAML）外，还在同一路径下提供两种附加输出：`/rules/proxy/<slug>.sing-box.json`（sing-box / SFA 规则集）与 `/rules/proxy/<slug>.adguard.txt`（AdGuard DNS 过滤器）。两者沿用聚合访问密钥、ETag / 304 与 CORS；登录后可在聚合编辑器「更多格式」中预览转换结果、跳过项与原因。书源净化规则聚合、书源目录规则聚合与 `.list` 输出不受影响。
+代理规则聚合除了 `/rules/proxy/<slug>`（text / YAML）外，还在同一路径下提供两种附加输出：`/rules/proxy/<slug>.sing-box.json`（sing-box / SFA 规则集）与 `/rules/proxy/<slug>.adguard.txt`（AdGuard DNS 过滤器）。两者沿用聚合访问密钥、ETag / 304 与 CORS；登录后可在聚合编辑器「更多格式」中预览转换结果、跳过项与原因。书源净化规则聚合与书源目录规则聚合只提供无后缀路径；旧 `.list`/其他后缀统一 404。
 
 #### 3.5 订阅清单（OPML）
 
@@ -390,7 +393,7 @@ legado://import/txtTocRule?src=<URL 编码后的订阅地址>
 
 通用设置：
 
-- **名称**：创建时只需填写名称，公开链接自动生成并保持不变（仅 P8-R3 一次性全量重随机迁移除外）。
+- **名称**：创建时只需填写名称，公开链接自动生成并保持不变。
 - **访问密钥**：开启后公开链接需要 `?token=` 或 `X-Access-Token`。AI 聚合与整包配置强制启用访问密钥，创建时会自动生成。
 - **发布开关**：关闭后公开链接返回 404。
 - **有效期**：默认「永久」；可选 7 / 30 / 90 / 365 天或自定义日期，从保存时刻起算并保存绝对到期时刻（只选日期时按浏览器本地时区当天结束）。到期与手动停用一致：公开链接返回 404（MCP 聚合返回 403 `endpoint_disabled`），卡片第一行显示「到期停止」，开关自动变为关；续期时把有效期改成未来时间或永久并保存，再手动打开开关。已到期聚合直接启用会被拒绝并提示「有效期已过，请先续期」。已有聚合升级后默认永久。
@@ -817,7 +820,7 @@ https://subdeck.example.com/mcp/g/<slug>
 - **代理订阅**：来源可以是远程 URL（支持每行一个地址）、本地节点内容，或两者合并；可设置请求 UA、标签、`noCache`（每次都重新拉取）、`noFlow`（不查询流量）以及 Sub-Store 兼容的处理流程 JSON。
 - **单代理订阅公开链接**：代理订阅卡片右上角的链接按钮可以直接为该条代理订阅创建独立公开链接，支持与订阅聚合相同的格式预览与复制。该链接只属于这条代理订阅，不会出现在「聚合配置」列表中；公开地址固定，删除代理订阅时一并清理。
 - **启用 / 停用**：代理订阅卡片底部的状态按钮可以切换启用状态，同时显示该条代理订阅当前是否已发布。停用后不参与任何订阅聚合，公开链接会实时跳过它；全部代理订阅都停用时返回 503，重新启用后立即恢复。停用不会修改聚合的成员配置。
-- **订阅聚合**：在「聚合配置」中新建「订阅」类型，直接勾选资源配置里的代理订阅，即可得到固定公开链接。之后增删或更换所选代理订阅并保存，客户端地址保持不变（仅 P8-R3 一次性全量重随机迁移除外）。
+- **订阅聚合**：在「聚合配置」中新建「订阅」类型，直接勾选资源配置里的代理订阅，即可得到固定公开链接。之后增删或更换所选代理订阅并保存，客户端地址保持不变。
 - **编辑器操作**：保存前可以点击「预览节点」确认解析结果。新建订阅只需填写「名称」；内部标识自动生成并隐藏，链接和聚合引用保持稳定。修改「名称」不会影响聚合；现有订阅继续沿用原内部标识，只是界面不再显示内部字段。
 
 内置转换核心是官方 Sub-Store 后端 bundle，随 Sub-Deck 镜像发布并在容器内以 `127.0.0.1` 子进程运行，只接受本机请求。代理订阅管理页面本身由 Sub-Deck 提供并受登录保护，不需要单独暴露 Sub-Store 的端口。主题切换（自动 / 浅色 / 深色）与退出登录在「设置 → 外观与登录」中；默认自动。
@@ -931,7 +934,7 @@ GET /api/v1/resources/validation
 
 ### 8. 监控（主机管理 / 服务监控）
 
-侧栏「监控」（`#/monitor`）默认打开主机 tab，并 `replace` 到 `#/monitor/hosts`；主机与服务两个 tab 切换会 push 历史，可后退。旧「接入与状态」、家庭服务、客户端接入及其页面/API/接入向导已移除：`#/services*`、`#/hosts` 不注册，落到资源首页；旧 `/status/<slug>` 返回 404。数据库旧表与历史数据保留、不展示、不 DROP。MCP 服务与 MCP 聚合仍在「资源配置 → MCP」和「聚合配置 → MCP 聚合」，旧 `#/services/mcp*` 使用 `#/mcp`、`#/aggregates?kind=mcp` 等新入口。
+侧栏「监控」（`#/monitor`）默认打开主机 tab，并 `replace` 到 `#/monitor/hosts`；主机与服务两个 tab 切换会 push 历史，可后退。旧「接入与状态」、家庭服务、客户端接入及其页面/API/接入向导已移除：`#/services*`、`#/hosts` 不注册，落到资源首页；旧 `/status/<slug>` 返回 404。数据库旧表与历史数据不迁入 3.0 baseline，详见 `docs/migrations/3.0-upgrade.md`。MCP 服务与 MCP 聚合仍在「资源配置 → MCP」和「聚合配置 → MCP 聚合」，旧 `#/services/mcp*` 使用 `#/mcp`、`#/aggregates?kind=mcp` 等新入口。
 
 **主机管理（`#/monitor/hosts`）**
 
@@ -968,7 +971,7 @@ GET /api/v1/resources/validation
 
 - 主机 token、服务目标/摘要、状态页 token 都加密保存；`secret.key` 缺失或与已保存密文不匹配时，列表摘要显示「无法解密」、查看完整目标/新建目标/状态页 token 写入返回 503（不静默改用新 key、不回显密文）。`subdeck.db` 与 `secret.key` 必须成对备份；主机采样只保留 24 小时，心跳保留 30 天。
 - **通知开关列默认值**：`service_monitors.notify_enabled` 列仍为 `INTEGER NOT NULL DEFAULT 1`，2.10.2 决定不迁移。运行时唯一插入路径（`insertMonitorRow`）显式写 `0`/`1`：创建缺省 `false` 存 `0`，布尔 `true` 存 `1`；绕过 API 直接 `INSERT` 且省略该列会得到 `1`，当前无其他插入路径。SQLite 修改列默认值需重建表/迁移，风险大于收益，暂不接受；需要时另立 schema 任务（先备份 DB/`secret.key` 并可回滚）。
-- 旧 `family_services` / `family_service_checks` 与 family settings 保留在库中，新代码不读写、不展示、不 DROP；如需清空须另行确认。
+- 旧 `family_services` / `family_service_checks` 与 family settings 不迁入 3.0 baseline；历史数据仅保留在 2.10.2 备份中。
 - 反向代理需放行 `POST /api/v1/host/report`、`GET/HEAD /api/v1/host/agent/<version>/*`、`GET /install/<id>`、`GET /api/v1/hosts/<id>/install-script`、`GET /api/v1/hosts/<id>/offline-package` 与 `/status/<slug>`（全部为站点根路径），并确认 `Authorization` 与 `X-Subdeck-Base` 请求头透传、请求体上限 ≥32 KiB；`/install/` 关闭访问日志，两个下载接口与 `/install/` 关闭缓存/缓冲，详见「反向代理 → 主机接入短链接与下载接口」。
 
 ### 9. 设置、改密与通知（2.6.6）
@@ -994,8 +997,8 @@ server {
     ssl_certificate     /etc/letsencrypt/live/subdeck.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/subdeck.example.com/privkey.pem;
 
-    # 导入大文件与 AI 网关请求：应用自身限制为 32 MB 请求体；
-    # 这里略高于应用限制，便于应用返回统一的 JSON 错误。
+    # 普通导入限制 8 MiB、AI 网关限制 32 MiB；这里按较大值放宽，
+    # 便于应用返回统一的 JSON 错误。
     client_max_body_size 34m;
 
     location / {
@@ -1165,17 +1168,13 @@ location / {
 
 | 文件 | 内容 |
 | --- | --- |
-| `subdeck.db` | 资源、七种聚合配置、资源版本历史与整包配置版本、TVBox 多仓缓存、设置、密码哈希、加密后的 AI 助手 Key / AI 模型上游 Key / 通知渠道配置，以及订阅体检、书源体检、TVBox 体检、主机与服务监控、MCP 配置、AI 用量计数、节假日缓存、批次历史与通知发送记录；旧家庭服务表保留但不读写 |
+| `subdeck.db` | 资源、七种聚合配置、资源版本历史与整包配置版本、TVBox 多仓缓存、设置、密码哈希、加密后的 AI 助手 Key / AI 模型上游 Key / 通知渠道配置，以及订阅体检、书源体检、TVBox 体检、主机与服务监控、MCP 配置、AI 用量计数、节假日缓存、批次历史与通知发送记录 |
 | `secret.key` | 用于解密 AI 助手 Key、AI 模型上游 Key、通知渠道配置、资源版本 payload、整包配置版本、主机 token、服务监控目标/摘要、服务状态页 token 与 MCP 配置的密钥 |
 | `admin-password.txt` | 旧版本首次生成的密码文件；新版本不再生成，修改密码后自动删除 |
 | `substore/` | 内置订阅引擎的数据：订阅、聚合使用的内部组合、脚本等（Docker 中映射到 `./substore-data`） |
 | `victoriametrics/` | 内置 VictoriaMetrics 的时序数据（Docker 默认 `/data/victoriametrics`；`VM_ENABLED=0` 时不创建、不读写） |
 
 订阅引擎的数据保存在 `DATA_DIR/substore`，与 Sub-Deck 数据库相互独立；Compose 将其额外映射到 `./substore-data`，沿用旧 Sub-Store 数据目录时原有订阅可以直接读取。订阅聚合会在引擎内自动维护以 `__subdeck_agg_` 开头的隐藏内部组合，仅供 Sub-Deck 生成公开链接使用，不会出现在资源配置页面。
-
-> 从 1.7.x 升级时，旧的「影视仓聚合」资源会在首次启动时自动迁移为 `kind='tvbox'` 的聚合配置，保留名称、访问密钥、发布状态、公开 slug 与 TVBox 聚合缓存；旧资源记录随后删除。启动日志会打印迁移数量，迁移前建议备份数据目录。
-
-> 从 1.18.x 升级到 1.19.x 时，旧的「代理规则」资源会在首次启动时自动并入「规则」大类并标记为代理规则子类型；代理规则链接使用 `/rules/proxy/<slug>`，旧的 `/rules/<slug>.list` 不再提供，已有客户端需改用新地址。旧的规则聚合按代理规则处理。书源净化规则与书源目录规则是新增子类型，分别发布在 `/rules/replacerule/<slug>.json` 与 `/rules/tocrule/<slug>.json`。
 
 数据目录与 SQLite 文件可在 Windows 与 Linux 之间直接迁移：停止服务后整体复制数据目录即可，`secret.key` 必须与 `subdeck.db` 一起复制。
 
@@ -1194,53 +1193,13 @@ docker compose start
 
 恢复时把备份目录内容放回 `./data` / `./substore-data` 再启动即可。`secret.key` 必须与数据库一起备份，否则已保存的 AI 助手 Key、AI 模型上游 Key、通知渠道配置、资源版本 payload、整包配置版本、主机 token、服务监控目标/摘要、服务状态页 token 与 MCP 配置都无法解密（可在「AI 设置」、AI 模型资源、通知渠道、监控页或 MCP 页面重新填写；历史版本内容无法恢复）。
 
-### 资源发布口径升级与数据转换
-
-本版本起资源不再直接发布，升级会在**备份完成后**自动执行一次性数据转换（设置标记 `publish_conversion_v1`，重复启动不会重复执行）：
-
-- **旧资源直链**：`/rules/...`、`/tvbox/<资源slug>.json`、`/booksource/<资源slug>.json`、`/opml/<资源slug>.xml`、`/raw/<资源slug>.txt` 全部 404，不做 301/302、别名或旧 token 直链。
-- **未接入聚合的资源**：自动创建单资源聚合并沿用旧访问密钥（名称 `{资源名} · 单资源`），资源 `access_token` 随后清空；已有启用聚合覆盖的资源只清空 token、不新建。旧 token 逐字节拷贝到新聚合；AI 资源没有旧 token 时生成 `sk-` + 48 位字母数字的访问密钥（51 字符）。新生成的访问密钥均为该格式，旧聚合 / 订阅 token 继续有效。
-- **旧 AI 数据**：上一版本已把旧单模型/旧端点/旧价格/旧密钥转换为新模型行与有序密钥；本版本只对仍为空的模型列表兜底，不覆盖已有有效 `ai_models`。旧列保留供回滚读取，界面与 API 不再展示/使用。
-- **同 base URL 的 AI 资源合并**：发布转换之后执行一次性合并（设置标记 `ai_base_url_merge_v1`）。按规范化 base URL（trim、去末尾 `/`、host 小写）分组，只有组内多于 1 个 `ai_model` 资源才合并；单资源与无效 URL 不动。新资源名为 `AI 集群 · <host>`，模型行按 `model + 有效类型` 去重（映射并集、同名映射按资源内唯一保留首处、端点/价格取首条、启用任一），组内密钥按旧顺序去重后成为有序池；旧资源只写 `merged_into` 归档、不删除，资源列表/计数与 AI 工具不再显示，按 id 的详情与版本历史仍可读。所有 AI 聚合的目标自动改指新资源并按 `(资源, 模型, 类型)` 去重（保留较高优先级/权重）；聚合公开链接、模式、预算与旧配置键不变。整个合并单事务执行，失败回滚且不写标记；重复启动结果一致。备份沿用发布转换在同一次启动生成的备份。
-- **缓存**：清空 `aggregate_tvbox_cache`，避免升级后继续下发含资源直链/旧 token 的旧 body；`aggregates.cached_content` 只用于展示缓存字节数、不对外输出。2.7.0 起另有独立一次性迁移（标记 `subscription_content_cache_clear_v1`）清空 `subscription_content_cache`：即使存量库已有 `publish_conversion_v1` 也会执行一次；有行时先备份，失败不删除、下次启动重试；普通重启不清空。清空后首次成功公开请求重新写入快照。
-- **备份**：转换前在 `DATA_DIR` 生成 `subdeck.db.bak-publish-<时间戳>` 与配套 `secret.key`（0600，`integrity_check=ok`）；备份失败则零写入、不写标记、下次启动重试。迁移不删除资源/聚合/设置/管理员/密钥。
-- **客户端动作**：把旧资源直链改为对应聚合链接；整包中的 `rule-providers` 会自动变为 `/profile/<slug>/rule/<key>`，重新拉取 profile 即可；TVBox 多仓中的本机单配置子地址会变为 `/tvbox/<聚合slug>/source/<key>.json`，重新拉取索引即可。同 base URL 的 AI 资源合并后，AI 聚合公开地址不变，AI 客户端无需改链接；管理端 AI 模型列表只保留合并后的集群，旧资源仅归档保留。
-- **回滚**：转换成功后资源 token 已清空，单独回滚旧镜像会让旧直链失去 token 保护，因此默认只前滚；确需回滚必须同时恢复迁移前数据备份并经用户确认（会丢失备份后的写入）。转换失败时停止新版本并按部署回滚预案处理。
-
-### 既有 slug 全量重随机迁移（P8-R3）
-
-P8-R3 提供一次性离线迁移，把所有既有公开路径重随机为 `<前缀>-<8位小写 base36>`。**旧公开链接全部失效并返回 404，不提供 301/302、别名或历史查询**；只改 slug 与必要派生数据，对象 ID、关联关系、业务配置与 Token 凭据不变。
-
-```bash
-node scripts/migrate-slug-rerandom.js            # 默认 --dry-run：只读，不写 DB/文件/备份/标记
-node scripts/migrate-slug-rerandom.js --report   # 只读 DB，写 0600 旧→新清单（输出 plan_sha256）
-node scripts/migrate-slug-rerandom.js --apply --plan data/slug-rerandom-<timestamp>.json --plan-sha256 <report 输出的 64 位 sha256>
-node scripts/migrate-slug-rerandom.js --recover  # 只补“已提交但报告未落盘”的报告
-```
-
-- **冻结计划**：`--report` 生成的 JSON（schema `subdeck.slug-rerandom`）可直接作为 `--apply --plan <json>`。apply 在备份前读取并校验 schema、mode、条目，逐条比对 `table/id/kind/rule_type/aggregation_id/hidden/old_slug` 与当前 DB 源完全一致；校验 `new_slug` 合法、唯一、非保留字、`new != old`、新集合与旧集合不相交。任何不一致立即非零中止，不备份、不写 DB、不生成报告；事务内只使用报告冻结的旧→新值，不再重新随机。生产 apply 必须同时提供 `--plan-sha256`，脚本按文件原始字节计算 sha256 并与 `--report` 输出的 `plan_sha256` 比对；缺失返回 `PLAN_SHA256_REQUIRED`、不符返回 `PLAN_SHA256_MISMATCH`，都在备份前中止。`--plan` 必须是普通文件、非符号链接且 ≤32 MiB（`PLAN_FILE_TOO_LARGE`）；生产 apply 还要求权限不宽于 0600（`PLAN_FILE_MODE`）且属主为当前执行用户（`PLAN_FILE_OWNER`），副本模式仅告警。
-- **生产目标**：默认 DATA_DIR、`--db-kind prod`、显式 `--db`（默认按生产处理）的 `--apply` 必须提供 `--plan` 与 `--plan-sha256`；副本演练必须显式 `--db-kind copy`，可以不带 `--plan`，但报告与 stdout 会标注“非预审计划”并输出 `PLAN_NOT_REVIEWED` 警告。生产 apply/recover 仍需 `--confirm-production` 与 `SUBDECK_MIGRATION_CONFIRM_PRODUCTION=1` 双重确认；realpath 或 dev/ino 命中默认生产库同样按生产处理，硬链接/别名命中 `SUBDECK_REALTEST_DIR` 指向的真库母本一律拒绝。`--report` 也拒绝在该母本目录或 `SUBDECK_REALTEST_DIR` 指向的目录写报告（realpath/dev/ino 命中，`REALTEST_TARGET_FORBIDDEN`），并在任何 chmod/写文件之前完成检查。
-- **备份与密钥**：备份目录 `backups/pre-slug-rerandom-<timestamp>/`（0700，文件 0600）包含 `VACUUM INTO` 的 DB、`secret.key`、`manifest.json` 与 `SHA256SUMS`。备份目录用非递归 `mkdir` 独占分配；同毫秒并发进程会自动改用 `-2`、`-3`…，失败进程只清理自己创建的目录，绝不覆盖或删除其他进程的备份。`secret.key` 默认必须存在，缺失时在创建备份目录前中止且 DB 不变；仅 `--allow-missing-secret-key` 允许继续，并在 manifest、报告与 stdout/stderr 输出 `SECRET_KEY_MISSING` 显著警告。备份失败会清理未完成的备份目录。
-- **停写与 WAL**：生产 apply 默认启用 `--require-quiet`（副本可显式加）：要求无活动写连接、无未 checkpoint 的 `-wal`，非空 `-shm` 也视为未停写；快照/备份/事务前都会比较主库与 WAL 内容哈希，发现变化立即中止。提交并关闭连接后执行 `PRAGMA wal_checkpoint(TRUNCATE)`，成功后才计算最终 `sha256_after`；checkpoint 失败或仍有活动读者时保留 0600 临时报告并明确报错，修复后执行 `--recover`。`--recover` 同样先 checkpoint 再计算哈希，不把不完整的主文件哈希当作最终值。生产执行顺序固定为：停服务 → 备份并 `PRAGMA wal_checkpoint(TRUNCATE)` → `--report` → 再次 `PRAGMA wal_checkpoint(TRUNCATE)` 并确认无 `-wal`/`-shm` → `--apply --plan --plan-sha256`；`--report` 结束时如仍检测到 `-wal`/`-shm`，会在报告 warnings 与 stderr 输出 `REPORT_SIDECAR_PRESENT`（只提示，不删除、不改变只读行为）。
-- **标记与重复执行**：首次 `--apply` 在同一事务内写入 `settings.slug_rerandom_marker`，事务内会再次读取并断言 marker 与停写基线。之后再次 `--apply` 会以 `SLUG_RERANDOM_ALREADY_APPLIED` 拒绝且不改数据；确需再次全量重随机必须显式加 `--force-rerandom`，仍会校验冻结计划。
-- **报告**：文件名 `slug-rerandom-<timestamp>.json|.md`，权限 0600。副本目标的所在数据目录在写入前会 chmod 0700（失败则显著告警）；生产目标只检查并输出 `REPORT_DIR_MODE` 警告，不自动修改共享数据目录权限。JSON 逐条列出 `table/id/old_slug/new_slug/old_path/new_path/client_action`，不含名称、Token、密钥或配置原文；`plan_sha256` 是 `--report` 的 stdout/JSON 输出字段（**不在报告 JSON 内**），取最终 JSON 文件原始字节的 sha256，可直接用 `sha256sum <report.json>` 复算，作为生产 `--apply --plan-sha256` 的审阅锚点。Markdown 单元格会转义 `|`、换行与反引号。`--recover` 只接受该 schema，校验 marker run_id、条目数、路径推导与当前库 new_slug，且不会重新迁移；临时/正式报告必须是 0600、属主为当前进程用户的普通文件，否则以 `RECOVER_REPORT_UNTRUSTED` 拒绝。提交后仍无法证明 `old_slug` 等于迁移前真值，这是保留残余风险。
-- **报告产物生命周期**：报告先写入隐藏临时文件，实际路径为 `data/.slug-rerandom-*.tmp-*`（点开头，普通 `data/slug-rerandom-*` glob 匹配不到），记录事务内的报告内容，进程崩溃/中断后供 `--recover` 使用，**不得删除**。最终 `.json` / `.md` 由 `openSync(..., 'wx')` 以 0600 空文件独占占位；进程在事务前或写临时报告前中断时会残留 0 字节占位，`--recover` 只发现空占位、没有对应临时文件时返回 `RECOVER_PLACEHOLDER_ONLY` 且不删除任何文件，需人工确认无对应 `.tmp-*` 临时文件后再清理。正式报告以非空 JSON 为准；P9 apply 前确认数据目录没有 0 字节占位与 `.tmp` 残留，有临时残留先按错误提示 `--recover` 或人工判断，不要盲目清理。
-- **Token 不变**：迁移不轮换、不创建、不补齐任何 Token / 访问密钥；唯一例外是聚合 Token 的 `tool_scope` 成员前缀随 MCP 成员 slug 同步重写（属于派生数据修正，不是轮换 Token），受限 Token 迁移后仍能调用同一批逻辑工具。
-- **历史家庭状态页三态（仅供追溯）**：已有 slug 行 → 更新为新 slug；`family_status_page_enabled=1` 但缺少 slug 行 → 生成 `status-<8位小写 base36>` 并插入 settings 行；未启用且无 slug 行 → 不生成条目。首次 apply 若同时插入家庭 slug 行与 marker，settings 行数为 +2；其余表行数不变。家庭服务已下线，上述行保留但不读写。
-- **派生缓存**：TVBox 聚合缓存与遗留聚合内容缓存与 slug 更新在同一事务内失效，避免 TTL 内继续返回内嵌旧地址的内容。
-- **旧入口**：`scripts/migrate-slugs.js` 保留为历史入口但已被 R3 取代；检测到 R3 标记后拒绝 `--apply` / `--recover`（返回 `SLUG_RERANDOM_ALREADY_APPLIED`），只允许只读的 `--dry-run` / `--report` 用于诊断。
-- **生产执行**：P9 生产 `--apply` 前必须完整备份数据库与 `secret.key`；2.0.0 发布批次严格按以下顺序执行：停服务 → 备份并 `PRAGMA wal_checkpoint(TRUNCATE)` → `--report` → 再次 `PRAGMA wal_checkpoint(TRUNCATE)` 并确认无 `-wal`/`-shm` → 用户逐条审阅旧→新清单后明确确认 → `--apply --plan <report.json> --plan-sha256 <plan_sha256>` 冻结执行；**禁止并发执行 `--report` 或 `--apply`（同一时刻只允许一个迁移/报告进程）**；apply 前先用 `--report`/`--dry-run` 核对 `database.kind=prod`（`kind=` 在 apply 完成后才输出），生产库不得标成 `--db-kind copy` 绕过生产门禁，发现不符立即停止；`COMMIT` 报错时不要重跑或清理，先核对 `settings.slug_rerandom_marker` 与 DB 实际状态（事务是否已提交、slug 是否已变），保留报告、备份与临时产物，必要时人工判断后执行 `--recover` 补报告，仍无法确认时按整库恢复流程还原备份；不要删除 `data/.slug-rerandom-*.tmp-*`，`--recover` 只补报告、不是回滚。回滚按上面的恢复流程整体还原备份。
-- **客户端**：按报告逐条替换订阅、规则、TVBox、书源、OPML、`/ai/` 与 `/ai/<slug>/v1/*`、MCP 与状态页地址；MCP 客户端还必须重新拉取 `tools/list`，因为成员 slug 变化会改变工具名前缀；Token 端点为 `Token 与端点绑定不匹配` 时返回 403 `token_endpoint_mismatch`，端点停用返回 403 `endpoint_disabled`。
-
-正常使用不受影响：改名不影响链接、聚合成员调整不影响链接、复制 / 编辑不改变 slug；以上规则仅在执行一次性全量迁移时例外。
-
 资源版本历史保存在 `subdeck.db` 的 `resource_versions` 表中；整包配置的版本快照保存在 `aggregate_versions` 表中。资源导出只包含当前内容，不包含版本历史；需要保留可回滚的历史时请备份整个 `data/`（含 `secret.key`）。版本清理只删除超出保留策略的记录，不影响当前资源与公开链接；整包配置默认保留 50 个版本 / 180 天，可在设置页调整。
 
-1.30.0 新增的数据都保存在 `subdeck.db`，不需要单独备份文件：`holiday_cache` / `holiday_fetch_state`（节假日缓存与拉取状态，按年覆盖 4 年窗口）、`tvbox_check_runs` / `tvbox_checks` / `tvbox_live_channels`（TVBox 体检批次、结果与 24 小时频道缓存，批次保留 200 次 / 90 天）、`ai_upstream_keys`（上游 key 密文与掩码）、`ai_usage_counters`（日 / 月用量，保留 13 个月）、`aggregate_versions`（整包配置版本）、`family_services` / `family_service_checks`（家庭服务与探测历史；功能已下线，表保留但不读写）、`mcp_servers`（MCP 配置密文）。这些表/列只增不改，回滚 1.29.1 时保留但不读取。
+数据库还保存以下数据，均不需要单独备份文件：`holiday_cache` / `holiday_fetch_state`（节假日缓存与拉取状态，按年覆盖 4 年窗口）、`tvbox_check_runs` / `tvbox_checks` / `tvbox_live_channels`（TVBox 体检批次、结果与 24 小时频道缓存，批次保留 200 次 / 90 天）、`ai_upstream_keys`（上游 key 密文与掩码）、`ai_usage_counters`（日 / 月用量，保留 13 个月）、`aggregate_versions`（整包配置版本）、`mcp_servers`（MCP 配置密文）。
 
 书源体检结果保存在 `subdeck.db` 的 `book_source_checks`（单书源结果，默认保留单书源最近 10 次，90 天前仅保留最新 1 条，180 天前删除）与 `book_source_check_runs`（批次摘要，保留最近 50 批 / 180 天）中，不需要单独备份文件。迁移和启动清理均幂等；进程重启会把未完成批次标记为「中断」，不会续跑。
 
-监控数据同样保存在 `subdeck.db`：`hosts` / `host_samples`（主机与原始采样，采样保留 24 小时）、`service_monitors` / `service_heartbeats`（服务监控与心跳，心跳保留 30 天），以及 `monitor_status_page_*` 设置键。主机 token、服务目标/摘要与状态页 token 均依赖 `secret.key`，备份必须与 DB 成对；删除主机会级联删除采样，删除监控项会级联删除心跳。旧 family 表与相关设置保留但不读写，不做 DROP。
+监控数据同样保存在 `subdeck.db`：`hosts` / `host_samples`（主机与原始采样，采样保留 24 小时）、`service_monitors` / `service_heartbeats`（服务监控与心跳，心跳保留 30 天），以及 `monitor_status_page_*` 设置键。主机 token、服务目标/摘要与状态页 token 均依赖 `secret.key`，备份必须与 DB 成对；删除主机会级联删除采样，删除监控项会级联删除心跳。
 
 ## 密码找回
 

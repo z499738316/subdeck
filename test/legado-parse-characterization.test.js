@@ -3,9 +3,8 @@ import test from 'node:test';
 
 /*
  * S4-24 C1：src/legado.js parseBookSourceDocument 特征测试（BASE=dec403c 冻结）。
- * 纯函数直调、内联合成数据，无 DB/网络/临时目录；与既有 test/legado.test.js、
- * test/control-char-bom-validation.test.js 已覆盖的分支（BOM 三态、控制字符全集、
- * 去重保首基础段）只做变体复跑，不重复展开。
+ * 纯函数直调、内联合成数据，无 DB/网络/临时目录；BOM 三态、控制字符全集、
+ * 去重保首等基础分支由既有解析测试覆盖，本文件只做变体复跑，不重复展开。
  * 勘误登记（prep 实测）：书源非法 JSON 经 parseJsonDocument 抛 HttpError(502)
  * 且 legado.js 透传——不是 400；本文件按 502 冻结，catch 内 400 wrap 为死分支。
  */

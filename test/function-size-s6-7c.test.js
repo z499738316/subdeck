@@ -1,7 +1,7 @@
 /**
  * S6-7c test/tools 长函数清零静态守护（AC-01/AC-03/AC-07）。
  *
- * - 用 `git ls-files -z`（与 docs/tech-debt.md §0.7 / check:size 同源）枚举全仓
+ * - 用 `git ls-files -z`（与 check:size 同源）枚举全仓
  *   `.js/.mjs/.cjs/.ts/.tsx`，全量 `parseFunctions`：>60 = 0、解析失败 0、>190 = 0；
  * - 读 `scripts/check-size.js` 源码，锁定 `FUNCTION_MAX = 60`、`RENDER_MAX = 60`、
  *   `FUNCTION_CAPS.tooling = { functionCap: 60, renderCap: 60 }`（S6-7c 收紧）；

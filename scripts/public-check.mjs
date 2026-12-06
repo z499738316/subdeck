@@ -26,7 +26,6 @@ export const INTERNAL_PIPELINE_FILES = [
   'tools/feishu-pipeline.mjs',
   'tools/feishu-pipeline-metrics.mjs',
   'scripts/check-pipeline-artifacts.mjs',
-  'scripts/cleanup-pipeline.mjs',
 ];
 // 公开树里允许出现的内部引用：只限解释“内部目录不发布”的策略文件；
 // 其余代码/测试/配置出现内部目录名或内部 CLI 名一律失败。
@@ -44,12 +43,12 @@ const INTERNAL_REFERENCE_PATTERNS = [
   { kind: 'internal-dir', pattern: /\.claude(?:\/|\b)/ },
   {
     kind: 'internal-pipeline-cli',
-    pattern: /feishu-pipeline|check-pipeline-artifacts|cleanup-pipeline/,
+    pattern: /feishu-pipeline|check-pipeline-artifacts/,
   },
 ];
 // 导出树只读验证：公开树必须能在没有内部目录/内部 CLI 的情况下自洽运行。
-// 列表覆盖 5 个结构不变式测试 + 所有读取 docs 的公开测试（含 B2/B8 报告、
-// docs/archive 相关用例，这些用例在文件缺失时必须跳过而不是失败）。
+// 列表覆盖 5 个结构不变式测试 + 所有读取 docs 的公开测试（含 docs/archive
+// 相关用例，这些用例在文件缺失时必须跳过而不是失败）。
 export const EXPORT_STRUCTURE_TESTS = [
   'test/b7-structure-invariants.test.js',
   'test/b7-legacy-removal.test.js',
@@ -57,7 +56,6 @@ export const EXPORT_STRUCTURE_TESTS = [
   'test/open-source-manifest.test.js',
   'test/e2e-path-safety.test.js',
   'test/open-source-files.test.js',
-  'test/slug-rerandom-docs.test.js',
   'test/fastify-b2-report.test.js',
   'test/ai-assistant-mcp-doc.test.js',
   'test/dockerfile-vm-bundle.test.js',

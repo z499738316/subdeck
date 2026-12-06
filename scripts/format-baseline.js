@@ -9,9 +9,7 @@ import {
   resolveBase,
   writeJsonFile,
 } from './lib/gate-common.js';
-import { isFormatted } from './lib/format-scope.js';
-
-const FORMATTABLE = /\.(js|mjs|cjs|json)$/;
+import { isFormatCandidate, isFormatted } from './lib/format-scope.js';
 
 async function main() {
   const cwd = process.cwd();
@@ -28,7 +26,7 @@ async function main() {
   const files = [...baseFiles.files]
     .filter(
       (rel) =>
-        FORMATTABLE.test(rel) &&
+        isFormatCandidate(rel) &&
         !isExcludedPath(rel) &&
         rel !== 'package-lock.json' &&
         !rel.startsWith('.quality/'),

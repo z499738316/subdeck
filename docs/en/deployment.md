@@ -101,7 +101,7 @@ server {
     ssl_certificate     /etc/letsencrypt/live/router.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/router.example.com/privkey.pem;
 
-    # Import and AI gateway requests: the application limits bodies to 32 MB.
+    # Normal imports are limited to 8 MiB; AI gateway requests to 32 MiB.
     # Keep the proxy limit slightly higher so the application can return its JSON error.
     client_max_body_size 34m;
 
@@ -209,7 +209,7 @@ npm run db:migrate:2.10.2 -- \
 ```
 
 4. The migrator does not write the target `secret.key`. Place the original 32-byte key in `<NEW_DATA_DIR>/secret.key` with mode `0600`.
-5. Start 3.0 with `DATA_DIR=<NEW_DATA_DIR>` and run `GET /health`. Check the public links, MCP tokens, AI upstreams and monitoring targets before switching traffic.
+5. Start the current release (3.0+ baseline) with `DATA_DIR=<NEW_DATA_DIR>` and run `GET /health`. Check the public links, MCP tokens, AI upstreams and monitoring targets before switching traffic.
 6. Keep the old 2.10.2 data directory and the backup until the new instance has been stable.
 
 Verification and exit codes:

@@ -93,12 +93,8 @@ function internalToolsRoot() {
   return null;
 }
 const INTERNAL_ROOT = internalToolsRoot();
-const HISTORICAL_DIRS = [
-  'docs/reports/',
-  'docs/archive/',
-  ...(INTERNAL_ROOT ? [`${INTERNAL_ROOT}/pipeline/`] : []),
-];
-// tech-debt.md 是历史债务日志：旧符号只允许出现在明确标注“历史/B7 已删除”的小节。
+const HISTORICAL_DIRS = ['docs/archive/', ...(INTERNAL_ROOT ? [`${INTERNAL_ROOT}/pipeline/`] : [])];
+// tech-debt.md 只登记当前债务：旧符号不得出现在该文件。
 const CURRENT_DOCS = [
   'AGENTS.md',
   'README.md',

@@ -41,30 +41,24 @@ supersedes: []
 | `docs/open-source.md` | open-source（公开树与脱敏） | 公开集/排除集、允许占位、扫描命令、公开前确认项 |
 | `docs/subscription-content-fallback.md` | subscription-content-fallback（代理订阅内容快照兜底） | 签名、回退边界、冷却、响应头、管理端、迁移与已知限制 |
 | `docs/schema-3.0.md` | schema-3.0（3.0 baseline 数据库） | 表/列/类型/约束/索引/JSON 形状/领域分类/ER 说明；3.0 唯一 schema 契约 |
-| `docs/migrations/3.0-upgrade.md` | migration-3.0-upgrade（2.10.2→3.0 升级） | 升级/备份/恢复/回滚步骤与退出码；不原地降级；发布前按 `docs/migrations/3.0-deploy.md` 草稿执行 |
+| `docs/migrations/3.0-upgrade.md` | migration-3.0-upgrade（2.10.2→3.0 升级） | 升级/备份/恢复/回滚步骤与退出码；不原地降级 |
 | `docs/ai-assistant-mcp.md` | AI 助手与 MCP | 现状、调用链与边界 |
 | `docs/ai-model-types.md` | AI 模型类型 | 8 类模型、端点矩阵、计费与预算口径 |
 | `docs/test-data-fixture.md` | 测试夹具 | `.testdata/` 脱敏夹具的生成与校验 |
-| `docs/tech-debt.md` | tech-debt（技术债） | 大文件/长函数/导入环清单与拆分顺序；历史小节仅作追溯 |
+| `docs/tech-debt.md` | tech-debt（技术债） | 当前规模快照、门禁已知限制、a11y 与全项目审计待处理；历史台账已归档 |
 | `docs/pipeline-artifacts.md` | pipeline-artifacts（任务产物治理） | 内部任务产物规则；内部流水线不随公开仓库发布 |
 
-## 草稿（draft，只作讨论）
+## 历史归档（不随公开仓库发布）
 
-| 文档 | 主题 | 说明 |
-| --- | --- | --- |
-| `docs/migrations/3.0-deploy.md` | 3.0 发布手册（草稿） | 发布窗口/备份/迁移/冒烟/回滚/确认点；B9 未执行 |
-
-## 时点报告与归档（不随公开仓库发布）
-
-`docs/reports/**` 为内部时点审计报告，`docs/archive/**` 为历史归档；两者不进入公开树，不作为 current 规范。归档中的历史域名/slug 仅为历史记录，不得复制到 current 文档、群消息或截图。
+`docs/archive/**` 为历史归档，不进入公开树，不作为 current 规范。归档中的历史域名/slug 仅为历史记录，不得复制到 current 文档、群消息或截图。
 
 ## 文档规则
 
 1. 一个主题只有一个 `current` 文档（`canonical_for` 唯一）；新文档先在本页登记。
-2. 文档头部必须带 `status`、`owner`、`updated`、`canonical_for`；`current` 必须至少一个主题。
+2. `docs/**` 下的文档头部必须带 `status`、`owner`、`updated`、`canonical_for`；`current` 必须至少一个主题。根目录的 `AGENTS.md`、`README.md`、`DESIGN.md` 等由各自入口约定管理，不强制 frontmatter。
 3. 当前文档不得链接 `docs/archive/**`；历史内容只归档、不删除。
 4. 版本号只从 `package.json` 读取；测试文件数量由脚本统计，不写死。
-5. 代码地图只描述当前 3.0 结构；已删除的旧路径/旧门面只在 `docs/reports/**` 与历史归档中追溯。
+5. 代码地图只描述当前结构；已删除的旧路径/旧门面只在历史归档中追溯。
 6. 变更后运行 `npm run docs:check`；公开树运行 `npm run public:check`。
 
 ## 维护

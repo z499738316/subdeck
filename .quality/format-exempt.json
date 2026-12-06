@@ -1,37 +1,4 @@
 {
   "version": 1,
-  "base": "b81045fd0905",
-  "generated_at": "2026-11-14T06:07:34.500Z",
-  "files": {
-    "src/shared/opml.js": "base 已不干净；v1 不检查其新增行格式",
-    "src/modules/proxy/service.js": "base 已不干净；v1 不检查其新增行格式",
-    "src/infra/public-url.js": "base 已不干净；v1 不检查其新增行格式",
-    "src/modules/rule-formats/service.js": "base 已不干净；v1 不检查其新增行格式",
-    "src/modules/tvbox/service.js": "base 已不干净；v1 不检查其新增行格式",
-    "test/ai-budget-config.test.js": "base 已不干净；v1 不检查其新增行格式",
-    "test/ai-gateway-http.test.js": "base 已不干净；v1 不检查其新增行格式",
-    "test/ai-protocol.test.js": "base 已不干净；v1 不检查其新增行格式",
-    "test/audit-detail-api.test.js": "base 已不干净；v1 不检查其新增行格式",
-    "test/client-ip.test.js": "base 已不干净；v1 不检查其新增行格式",
-    "test/crypto-secret-key.test.js": "base 已不干净；v1 不检查其新增行格式",
-    "test/fixtures/mcp-mock-http.mjs": "base 已不干净；v1 不检查其新增行格式",
-    "test/fixtures/mcp-mock-ws.mjs": "base 已不干净；v1 不检查其新增行格式",
-    "test/opml.test.js": "base 已不干净；v1 不检查其新增行格式",
-    "test/profile-api.test.js": "base 已不干净；v1 不检查其新增行格式",
-    "test/public-rules-path.test.js": "base 已不干净；v1 不检查其新增行格式",
-    "test/rule-formats.test.js": "base 已不干净；v1 不检查其新增行格式",
-    "test/tvbox-checks-api.test.js": "base 已不干净；v1 不检查其新增行格式",
-    "test/tvbox-templates.test.js": "base 已不干净；v1 不检查其新增行格式",
-    "test/versions-api.test.js": "base 已不干净；v1 不检查其新增行格式",
-    "src/infra/substore-embedded.js": "base 已不干净；v1 不检查其新增行格式",
-    "test/ai-budget-e2e.test.js": "base 已不干净；v1 不检查其新增行格式",
-    "test/ai-endpoints-multi-http.test.js": "base 已不干净；v1 不检查其新增行格式",
-    "test/ai-gateway-alerts-e2e.test.js": "base 已不干净；v1 不检查其新增行格式",
-    "test/ai-gateway-nonchat-http.test.js": "base 已不干净；v1 不检查其新增行格式",
-    "test/ai-legacy-migration-http.test.js": "base 已不干净；v1 不检查其新增行格式",
-    "test/ai-pricing-api.test.js": "base 已不干净；v1 不检查其新增行格式",
-    "test/auth-login-guard.test.js": "base 已不干净；v1 不检查其新增行格式",
-    "test/mcp-endpoints.test.js": "base 已不干净；v1 不检查其新增行格式",
-    "test/settings-migration-api.test.js": "base 已不干净；v1 不检查其新增行格式"
-  }
+  "files": {}
 }

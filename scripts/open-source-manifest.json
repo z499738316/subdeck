@@ -12,24 +12,12 @@
       "reason": "历史归档，不作为当前规范，可能含旧域名/路径"
     },
     {
-      "pattern": "docs/reports/**",
-      "reason": "内部时点审计报告，不随公开仓库发布"
-    },
-    {
-      "pattern": "eval/**",
-      "reason": "内部评测数据集与基线，可能含第三方站点清单"
-    },
-    {
       "pattern": "tools/feishu-pipeline*.mjs",
       "reason": "内部 AI 流水线状态机/统计 CLI，不随公开仓库发布"
     },
     {
       "pattern": "scripts/check-pipeline-artifacts.mjs",
       "reason": "内部流水线产物衔接检查，不随公开仓库发布"
-    },
-    {
-      "pattern": "scripts/cleanup-pipeline.mjs",
-      "reason": "内部流水线产物清理 CLI，不随公开仓库发布"
     },
     {
       "pattern": "test/pipeline-gates.test.js",

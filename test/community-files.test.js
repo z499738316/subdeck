@@ -50,7 +50,7 @@ test('SECURITY 提供私密报告、支持版本与边界', () => {
   for (const needle of [
     'security/advisories',
     'security@example.com',
-    '3.0.x',
+    '4.1.x',
     'best effort',
     '3 个工作日',
     'secret.key',

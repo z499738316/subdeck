@@ -10,7 +10,7 @@ supersedes: []
 
 本文档描述 Sub-Deck 的模型类型、端点兼容矩阵、公开网关入口、视频 HMAC ID、多 provider TTS / ASR 透传、按单位计量计费、预算与报表口径，以及旧版本兼容与回滚边界。版本以 `package.json` 为准。
 
-适用范围：AI 模型资源配置、AI 聚合网关、AI 计费表达式、统计与日志页。既有对话网关（Anthropic Messages / OpenAI Chat Completions / OpenAI Responses / Responses Compact）、既有计费、预算与网关入口路径不变；既有 slug 由 P8-R3 一次性全量重随机迁移统一改写（旧链接 404，无兼容），详见 `docs/usage.md` 的「既有 slug 全量重随机迁移（P8-R3）」。
+适用范围：AI 模型资源配置、AI 聚合网关、AI 计费表达式、统计与日志页。对话网关（Anthropic Messages / OpenAI Chat Completions / OpenAI Responses / Responses Compact）、计费、预算与网关入口路径以当前版本为准；slug 生成与链接稳定性见 `docs/usage.md`。
 
 ## 1. 两个正交维度
 
@@ -225,13 +225,13 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
 - 旧资源启动迁移：旧条目 `{model:逻辑名, upstream}` → `{model: upstream||逻辑名, mappings:[逻辑名], ...}`；空列用 `ai_model` 回填单行单映射；旧资源级端点复制到首行并补 `name`；旧资源级 `configured=true` 价格复制到迁移行；`ai_model` 镜像=首启用行首映射、`ai_endpoints` 镜像=首启用行端点；连续两次启动结果一致。
 - 版本快照的 `ai.models[]` 含 `model/mappings/enabled/type/endpoints(name)/pricing?/budget?`；恢复旧快照按同一迁移规则转换并复制旧价，无 budget 补空；恢复新快照不丢映射/行价/预算；模型改名/单行多映射变化都会出现在 diff。
 - 模型预算随模型行保存/回读/版本/审计；本轮不执行，缺失/空=未配置。
-- `ai_upstream_keys.sort` 只在首次加列时按 `id ASC` 回填，重启不重置；旧代码回滚后忽略 `sort` 与行 `pricing`（按资源级计费/首映射单模型）。
+- `ai_upstream_keys.sort` 只在首次加列时按 `id ASC` 回填，重启不重置；旧字段仅作数据回退读取，不再参与新写入。
 - 审计详情使用中文字段标签，不包含 Key、媒体字节或声纹；模型摘要显示「上游名 → 对外名」与行端点类型、行价/未计费，不出现行能力/行 typeConfig/上游映射旧字段。
 
-## 6. 兼容与回滚
+## 6. 不兼容变更与数据兼容
 
-- 旧公开链接、旧 6 个对话入口、`/v1/models` 旧字段、`/info`、旧计费、旧聚合与旧快照保持兼容；chat 资源计费返回形状与 1.32.2 一致。
-- 旧密钥回滚：2.5.14 仍只读 `resources.ai_key` 单模型；有序列表/多映射不生效。资源级预算旧值可读但新版本不配置/不执行。
-- 视频旧前缀 ID 未上线使用，本期直接 404，不提供迁移。
-- 所有 schema 变更均为增量列、幂等；回滚到 1.32.2 时新列保留但不读取，旧对话能力继续可用；非对话入口与按单位计费在旧版本不可用。
+- 4.1 起不再保留旧 `/cc` 对话入口与旧公开路径前缀/后缀；旧地址统一 404，不提供 301/302、别名或旧字段兼容。
+- 数据层仍读取并迁移旧行/旧列（如资源级端点、旧价格、旧密钥）；这些只用于升级与回退读取，不构成外部契约。
+- 视频旧前缀 ID 未上线使用，直接 404，不提供迁移。
+- 所有 schema 变更均为增量列、幂等；升级前按 `docs/migrations/3.0-upgrade.md` 备份，回滚通过整库备份恢复，不提供跨版本原地降级。
 - 无新增运行时依赖；默认自动化测试不访问真实外网或真实付费上游。

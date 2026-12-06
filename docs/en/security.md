@@ -8,7 +8,7 @@ supersedes: []
 
 # Security
 
-This page describes the security model of Subdeck 3.0 and the deployment assumptions behind it. The Chinese documents [`docs/usage.md`](../usage.md) and [`docs/architecture.md`](../architecture.md) remain the source of truth; where behavior is not covered here, the code and tests are authoritative.
+This page describes the security model of the current Subdeck release and the deployment assumptions behind it. The Chinese documents [`docs/usage.md`](../usage.md) and [`docs/architecture.md`](../architecture.md) remain the source of truth; where behavior is not covered here, the code and tests are authoritative.
 
 ## 1. Threat model
 
@@ -114,9 +114,9 @@ Please do not open a public issue for a security vulnerability.
 
 ## 11. Supported versions
 
-- Security fixes are provided for the current 3.0.x line.
-- 3.0 pre-release builds (for example `3.0.0-alpha.x`) are suitable for evaluation and controlled self-hosting, not for high-assurance production without an operator risk decision.
-- Older major versions are not supported after the 3.0 migration path is published.
+- Security fixes are provided for the current 4.1.x line.
+- Pre-release builds are suitable for evaluation and controlled self-hosting, not for high-assurance production without an operator risk decision.
+- Older versions are not supported after the supported upgrade path is published.
 
 ## 12. Source code and AGPL-3.0
 

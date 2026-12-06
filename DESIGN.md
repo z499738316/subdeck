@@ -275,5 +275,5 @@ shadow-modal: 0 32px 88px rgba(0, 0, 0, 0.7)
 - 用 `@google/design.md@0.4.0` lint；alpha 工具不进入 `dependencies`/`devDependencies`，只通过 `npx` 运行；离线时显式 skipped，不伪装通过。
 - 能表达：颜色/字体/字号/间距/圆角/组件 token、实色对比度警告、结构 lint。
 - 不能表达：双主题（深色 YAML + 本节外的 Theme Mapping 表）、阴影/层级（单行 `shadow-*`）、断点（`spacing` + 视口表）、侧栏/玻璃/表面分级变量、卡片自动高度/同行等高/`overflow: clip`。
-- 本地规则：`docs:check` 校验 DESIGN 声明的 token 映射与 `tokens.css` 零差异；`npx @google/design.md@0.4.0 lint DESIGN.md` 必须 0 errors。
+- 本地规则：`docs:check` 校验 DESIGN 声明的 token 映射与 `tokens.css` 零差异；`npm run design:lint` 必须 0 errors。
 - 不运行 `export` 生成 Tailwind/CSS 变量替换 `tokens.css`；DESIGN 是契约子集，不是运行时值来源。

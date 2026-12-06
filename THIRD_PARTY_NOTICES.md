@@ -296,5 +296,6 @@ Sub-Deck 在构建镜像时从上述固定版本官方镜像复制 VictoriaMetri
 | BSD-2-Clause | `licenses/BSD-2-Clause.txt` |
 | BSD-3-Clause | `licenses/BSD-3-Clause.txt` |
 | 0BSD | `licenses/0BSD.txt` |
+| BlueOak-1.0.0 | `licenses/BlueOak-1.0.0.txt` |
 | AGPL-3.0-only（本项目） | `licenses/Sub-Deck-AGPL-3.0.txt` |
 | AGPL-3.0（Sub-Store） | 镜像内 `licenses/Sub-Store-AGPL-3.0.txt`（构建时下载校验） |

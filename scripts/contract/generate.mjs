@@ -13,7 +13,7 @@ import { API_ROUTES, API_SCHEMAS } from '../../src/http/fastify/contracts/index.
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const OPENAPI_REL_PATH = 'contracts/openapi.json';
 const TYPES_REL_PATH = 'web/src/lib/contracts/generated.ts';
-const API_TITLE = 'Subdeck API (3.0)';
+const API_TITLE = 'Subdeck API (v1)';
 const JSON_INDENT = 2;
 
 const TYPES_HEADER = `/*

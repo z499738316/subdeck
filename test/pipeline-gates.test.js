@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,7 +7,6 @@ import test from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 
 const TOOL = path.join(import.meta.dirname, '..', 'tools', 'feishu-pipeline.mjs');
-const OLD_TOOL = ['', 'opt', 'feishu-claude', 'feishu-pipeline.mjs'].join('/');
 const ORDER = ['product', 'ui', 'dev', 'test'];
 
 function git(cwd, args) {
@@ -44,40 +42,6 @@ function runTool(cwd, args, options = {}) {
 
 function readState(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
-}
-
-function sha256(file) {
-  return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-}
-
-const TIME_KEYS = new Set([
-  'created_at',
-  'started_at',
-  'finished_at',
-  'interrupted_at',
-  'last_agent_at',
-  'last_at',
-  'at',
-]);
-const MS_KEYS = new Set(['started_at_ms', 'finished_at_ms', 'interrupted_at_ms', 'at_ms']);
-
-// 归一化时间字段与任务 id，用于比较两版工具产生的 state / 输出。
-function normalize(value, ids) {
-  if (Array.isArray(value)) return value.map((item) => normalize(item, ids));
-  if (value && typeof value === 'object') {
-    const out = {};
-    for (const [key, item] of Object.entries(value)) {
-      if (TIME_KEYS.has(key) && typeof item === 'string') out[key] = '<time>';
-      else if (MS_KEYS.has(key) && typeof item === 'number') out[key] = '<ms>';
-      else if (key === 'task' && ids.includes(item)) out[key] = '<task>';
-      else out[key] = normalize(item, ids);
-    }
-    return out;
-  }
-  if (typeof value === 'string') {
-    return ids.reduce((text, id) => (id ? text.split(id).join('<task>') : text), value);
-  }
-  return value;
 }
 
 function writeGates(dir, config) {
@@ -306,35 +270,6 @@ test('配置存在但角色未配置时不执行门禁', (t) => {
   const state = readState(task.stateFile);
   assert.equal(state.stages.dev.status, 'done');
   assert.equal(state.stages.dev.gate, undefined);
-});
-
-test('无配置时与旧版 /opt 工具输出、退出码与 state 等价', (t) => {
-  if (!fs.existsSync(OLD_TOOL)) {
-    t.skip(`旧版工具不存在：${OLD_TOOL}；部署阶段需用备份副本做真实对比`);
-    return;
-  }
-  const oldSha = sha256(OLD_TOOL);
-  t.diagnostic(`旧版工具 sha256=${oldSha}`);
-  const dir = makeProject(t);
-  const oldCopy = path.join(dir, 'pipeline-old.mjs');
-  fs.copyFileSync(OLD_TOOL, oldCopy);
-  const oldTask = prepareTask(dir, 'dev', { id: 'task-old', tool: oldCopy });
-  const newTask = prepareTask(dir, 'dev', { id: 'task-new', force: true, tool: TOOL });
-  const oldResult = finish(dir, oldTask.id, 'dev', { tool: oldCopy });
-  const newResult = finish(dir, newTask.id, 'dev', { tool: TOOL });
-  assert.equal(oldResult.status, 0, oldResult.output);
-  assert.equal(newResult.status, 0, newResult.output);
-  const ids = [oldTask.id, newTask.id];
-  assert.equal(normalize(oldResult.stdout, ids), normalize(newResult.stdout, ids));
-  assert.equal(normalize(oldResult.stderr, ids), normalize(newResult.stderr, ids));
-  const oldState = normalize(readState(oldTask.stateFile), ids);
-  const newState = normalize(readState(newTask.stateFile), ids);
-  assert.deepEqual(newState, oldState);
-  assert.ok(!newResult.output.includes('质量门禁'));
-  assert.deepEqual(
-    fs.readdirSync(newTask.taskDir).filter((name) => name.startsWith('gate-')),
-    [],
-  );
 });
 
 test('output_tail 总量不超过 8KB 且清理 CR', (t) => {

@@ -60,7 +60,7 @@ npm run dev:web
 
 3.0 refuses to run with the repository `data/` directory. Always point `DATA_DIR` at a directory outside the repository, for example `/tmp/subdeck-data`; the container uses the mounted `/data`. The production frontend is built with `npm run build:web` into `public/`. The default entry point is Fastify, and there is no legacy HTTP fallback.
 
-A 2.10.2 database must be migrated before 3.0 starts; see [`docs/en/deployment.md`](docs/en/deployment.md) and the Chinese source document [`docs/migrations/3.0-upgrade.md`](docs/migrations/3.0-upgrade.md).
+A 2.10.2 database must be migrated before the first 3.0+ start; see [`docs/en/deployment.md`](docs/en/deployment.md) and the Chinese source document [`docs/migrations/3.0-upgrade.md`](docs/migrations/3.0-upgrade.md).
 
 ## Environment
 

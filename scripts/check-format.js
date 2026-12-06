@@ -49,10 +49,11 @@ async function inspectCandidate(rel, context) {
     };
   }
   if (!baseClean) {
-    if (context.exemptions[rel]) {
-      if (currentClean) return { hint: `${rel}: 已变 clean，可从 ${EXEMPT_FILE} 移除` };
-      return null;
-    }
+    if (currentClean)
+      return context.exemptions[rel]
+        ? { hint: `${rel}: 已变 clean，可从 ${EXEMPT_FILE} 移除` }
+        : null;
+    if (context.exemptions[rel]) return null;
     return { failure: `${rel}: 存量文件 base 即不干净且不在 ${EXEMPT_FILE} 中` };
   }
   return null;

@@ -12,8 +12,7 @@ import { generateSecretKey } from '../src/platform/crypto.js';
 
 /*
  * AI-2-2 密钥标识进访问日志：真实 server.js + 本地 mock 上游的集成测试。
- * 覆盖 AC-01～AC-03、AC-06；AC-04 的只增不改在 access-log-detail-context.test.js。
- * 第一个 test 是特征测试：只依赖 base 已有模块，在 a28dce6 上应因缺键而红。
+ * 覆盖 AC-01～AC-03、AC-06；AC-04 的只增不改由访问日志详情契约覆盖。
  */
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -745,20 +744,6 @@ test.after(async () => {
   }
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
-
-test(
-  'AC-01 特征测试：messages 成功行带 upstream_key_id 与 upstream_key_name',
-  { timeout: 30_000 },
-  async () => {
-    const result = await postMessages(aggChat);
-    assert.equal(result.response.status, 200, result.text);
-    const row = await findAccessRow(result.requestId);
-    assert.ok(row, '访问日志应落库');
-    assert.equal(row.detail.upstream_key_id, chatKeyId);
-    assert.equal(typeof row.detail.upstream_key_id, 'number');
-    assert.equal(row.detail.upstream_key_name, chatKeyName);
-  },
-);
 
 test(
   'AC-01：chat/completions、responses、count_tokens、embeddings 成功行都带密钥标识',

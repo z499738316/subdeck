@@ -20,7 +20,7 @@ test('manifest：版本、include 与内部/历史排除集', () => {
   assert.deepEqual(manifest.include, ['**']);
   assert.ok(internalExclude, '缺少内部 AI 流水线排除');
   const patterns = manifest.exclude.map((entry) => entry.pattern);
-  for (const required of ['docs/archive/**', 'docs/reports/**', 'eval/**'])
+  for (const required of ['docs/archive/**'])
     assert.ok(patterns.includes(required), `缺少排除 ${required}`);
   assert.equal(new Set(patterns).size, patterns.length, '排除集不得重复');
   for (const entry of manifest.exclude)
@@ -32,12 +32,9 @@ test('manifest：排除集 glob 命中内部路径且不误伤公开文件', () 
   const excluded = [
     `${internalPrefix}/pipeline/x/03-dev.md`,
     'docs/archive/old.md',
-    'docs/reports/rewrite-3.0/b8-report.md',
-    'eval/dataset-1.31.0.json',
     'tools/feishu-pipeline.mjs',
     'tools/feishu-pipeline-metrics.mjs',
     'scripts/check-pipeline-artifacts.mjs',
-    'scripts/cleanup-pipeline.mjs',
     'test/pipeline-gates.test.js',
     'test/check-pipeline-artifacts.test.js',
   ];

@@ -66,7 +66,7 @@ node tools/fixture-snapshot.mjs \
 - `settings.password_hash` 清空为 `''`；`admin_username` 固定 `admin`；所有生产 `v1.*` 密文都不保留，改用夹具 key 重加密合成明文。`client_labels` 解析 JSON 后保留 `family`/`confirmed` 与条目数，`label` 走跨表名称映射；`ai_model` 仅保留精确公开模型名（`PUBLIC_MODEL_NAMES`，trim + 小写后完全相等），否则名称哨兵；其余 settings 键只保留严格哨兵、公开枚举、允许 host 的 URL、固定安全标量与空值，未知自由文本整值映射（R7/R8）。
 - 主机与服务监控表按同一矩阵脱敏：`hosts` 的 `token_cipher` 按 E、`token_hash` 按 S、`token_hint`/`tags`/`last_sample_json` 按 M/S，`host_samples.ip` 按 S；`host_install_links` 的 `id_hash`/`token_hash`/`base_url` 按 S，`host_id`/时间戳保留；`service_monitors` 的 `target_cipher`/`target_summary_cipher` 按 E、名称/分组按 M；`service_heartbeats` 只保留状态/时延/尝试次数/枚举错误码/HTTP 状态/证书时间/时间戳。旧 `family_services` / `family_service_checks` 已下线但仍属 41 表矩阵：按原规则脱敏、保留行，新代码不读不写。
 - 公开模型名判定（R8/RP-12b）：`settings.ai_model`、`resources.ai_model`、JSON `model` 键、访问日志模型名与等值豁免共用 `tools/fixture/deterministic.mjs` 的 `PUBLIC_MODEL_NAMES` 精确白名单（当前 `claude-sonnet-5`、`claude-sonnet-5-5`、`deepseek-chat`、`gpt-4.1`、`gpt-4o`、`gpt-image-1`、`moonshot-v1-8k`、`qwen3-tts-flash`）；只做 trim + 小写归一，不做 `provider/` 前缀或 `:` 版本分隔推导。未列出的公开模型、自定义模型、公开前缀 + 私有后缀（如 `gpt-Alice-private`）一律按私有名称映射；新增公开模型必须同时更新代码清单、测试与版本号。
-- 逐表规则见 `01-requirements.md` 第 5 节；实现入口是 `tools/fixture/masker.mjs` 的 `MASKERS`，缺任何一张表会直接报错。
+- 逐表规则由本文与 `tools/fixture/masker.mjs` 的 `MASKERS` 共同定义；实现入口是 `MASKERS`，缺任何一张表会直接报错。
 - `access_logs.variant` 按 `S` 处理：命中 UA 签名替换为 `SubDeckFixture/...`；JSON 走 `sanitizeJsonText`（未知/普通键自由文本整值映射，不再做 URL/邮箱片段替换；失败按形状兜底并记 `allowed_clears`）；`SAFE_ENUM_VALUES` 中的公开枚举与严格哨兵保留；其余自由文本映射为名称哨兵。`holiday_cache.papers_json` 按 `S` 处理，逐叶脱敏 URL/名称，解析失败按 `[]`/`{}` 兜底。
 - `resources.content` 按 kind 做节点感知清洗：JSON 逐字段、OPML 的 `title/text/xmlUrl/htmlUrl`、YAML/规则/代理 URI（ss/ssr/vmess/vless/trojan/hysteria2/tuic）按 key 处理 host/port/password/uuid/obfs/sni/ws-path/userinfo；多行 UA 逐行替换。`#` 行注释/行内注释与 OPML `<!-- -->` 注释体一律替换为 `# fixture-comment` / `<!-- fixture-comment -->` 哨兵并计入 `resources.content.comment`；未闭合的 OPML 注释直接 fail-closed。无法可靠解析时 fail-closed（raw 清空、OPML 写最小空目录），并经 `scanFragmentHits` 复核，同时在 manifest `allowed_clears` 计数。
 - `resources.content`/`aggregates.config`/`aggregate_versions.config_json`/`mcp_tool_cache.tools_json`/`book_source_check_runs.scope_names`/`resources.ai_limits`/`holiday_cache.papers_json`/`access_logs.detail`/`audit_logs.detail` 等 JSON 列解析失败时统一替换为最小结构（`{}`/`[]`/0）并记 `allowed_clears`，不保留原文；`holiday_cache.papers_json` 按原值形状选择 `[]` 或 `{}` 兜底。
@@ -211,7 +211,7 @@ node --input-type=module -e "import { listToolTmpDirs, cleanupStaleTmpDirs } fro
 
 ## 10. 不兼容变更
 
-本次为工具内部行为收紧，不修改业务代码、路由、schema、前端或运行时依赖：
+本次为工具内部行为收紧，不修改业务代码、路由、schema、前端或运行时依赖。当前常量以 `tools/fixture/constants.mjs` 为准（`TOOL_VERSION=1.6.0`、`MASKING_RULES_VERSION=2026-12-03.1`、`SCAN_PATTERNS_VERSION=2026-11-10.7`）；1.5.0 与 1.6.0 的逐项变更见 git 历史，旧夹具按 §6 重新生成。
 
 | 旧行为 | 新行为 |
 |---|---|

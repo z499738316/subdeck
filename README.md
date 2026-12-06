@@ -29,7 +29,7 @@ docker run -d --name subdeck \
   ghcr.io/your-org/subdeck:latest
 ```
 
-打开 `http://127.0.0.1:8787`，用 `ADMIN_PASSWORD` 登录。首次启动会初始化数据库并生成 `data/secret.key`；`data/` 与 `substore-data/` 必须一起备份，丢失 `secret.key` 将无法解密已保存的密钥与配置。`ADMIN_PASSWORD` 必须替换为强口令，不要把示例占位用于可从网络访问的实例；对外部署前先按 [`docs/usage.md`](docs/usage.md) 配置反向代理与 HTTPS。
+打开 `http://127.0.0.1:8787`：若设置了 `ADMIN_PASSWORD`，用该密码登录（账号 `admin`），每次启动都会把管理员密码同步为该值，可用于找回密码，确认后从环境变量中移除；未设置时首次访问由初始化页面创建管理员账号与密码。首次启动会初始化数据库并生成 `data/secret.key`；`data/` 与 `substore-data/` 必须一起备份，丢失 `secret.key` 将无法解密已保存的密钥与配置。`ADMIN_PASSWORD` 必须替换为强口令，不要把示例占位用于可从网络访问的实例；对外部署前先按 [`docs/usage.md`](docs/usage.md) 配置反向代理与 HTTPS。
 
 从源码构建镜像分两条路径：
 
@@ -73,8 +73,8 @@ npm run dev:web
 | --- | --- | --- |
 | `PORT` | `8787` | HTTP 端口 |
 | `HOST` | `0.0.0.0` | 监听地址 |
-| `DATA_DIR` | 仓库 `./data`（3.0 运行时会拒绝） | 数据目录（DB、`secret.key`、订阅缓存）；运行时必须显式指向非仓库目录，容器内为 `/data` |
-| `ADMIN_PASSWORD` | 无 | 首次初始化管理员密码 |
+| `DATA_DIR` | 仓库 `./data`（运行时会拒绝） | 数据目录（DB、`secret.key`、订阅缓存）；运行时必须显式指向非仓库目录，容器内为 `/data` |
+| `ADMIN_PASSWORD` | 无 | 可选；设置后每次启动同步管理员密码，留空则使用初始化页面 |
 | `PROXY_SOCKET` | 无 | 反向代理 Unix socket（可选） |
 | `TRUST_PROXY` | 无 | 可信代理 IP/CIDR，用于取真实客户端 IP |
 | `VM_ENABLED` | `1` | 镜像内置 VictoriaMetrics 开关；`0` 关闭（仅 Docker 生效） |
@@ -92,7 +92,7 @@ npm run dev:web
 - **MCP**：资源层 `/mcp/s/<slug>`、聚合层 `/mcp/g/<slug>`、内置 `subdeck`；Token 绑定端点，支持工具开关与四维限流。
 - **AI 助手**：网页内置，兼容 OpenAI Chat Completions；工具可抓取、探测、诊断资源/聚合/TVBox/规则/AI 端点/日志，写入先生成提案。它不走 MCP transport，只与 MCP 共用工具注册表/执行器，详见 [`docs/ai-assistant-mcp.md`](docs/ai-assistant-mcp.md)。
 - **可观测**：流量统计、AI 消耗、访问日志、操作日志、通知记录；通知支持飞书群机器人、PushPlus、通用 Webhook、ntfy、Bark、Gotify。
-- **监控**：主机管理与服务可用性监控两个 tab。主机用 Go 采集器一键接入（`hk_` token、公开上报、到期/标签、产物下载与 SHA-256），卡片显示采集器版本，落后于当前发布版本时提示可升级（重新执行当前安装命令即升级，不自动升级）；卡片复制图标默认生成并复制 30 分钟一次性兼容短命令（`curl -fsSL <链接> | sh -c '<root/sudo 判断>'`：root 直接执行、非 root 有 sudo 用 sudo；接入信息另提供 root `| sh` / sudo `| sudo sh` 两版；仅能成功打开一次，勿在聊天/浏览器预览，生成后直接到终端执行，重新生成立即作废旧链接），完整命令在接入信息「高级」或「更多 → 复制完整命令」进入；接入信息已精简，token 只读并在行内提供「轮换」，另提供含 token 的 `.sh` 安装脚本与双架构离线包（`install.sh` + `linux-amd64/arm64` + `SHA256SUMS`），三种快捷方式随 token 轮换/删除失效；短链接兑换写 `host.install_link.redeem` 审计（仅结果/主机/server time，不含链接 id/token/IP/UA）。安装脚本兼容 OpenWrt 无 sudo 的 root 与群晖等 noexec 临时目录；试报 429 只提示跳过并等下一周期，采集器上报失败按 `HTTP <状态码>`/`network error` 输出分类，服务端错误信息经白名单、脱敏与截断。服务支持 HTTP/TCP/Ping 探测、心跳、24h/30d 可用率、证书、通知与可选 token 的公开状态页（默认关闭）。
+- **监控**：主机管理与服务可用性监控两个 tab。主机用 Go 采集器一键接入（`hk_` token、公开上报、到期/标签、产物下载与 SHA-256），卡片显示采集器版本，落后于当前发布版本时提示可升级（手动升级为重新执行当前安装命令；另提供逐主机可选的自动升级，默认关闭）；卡片复制图标默认生成并复制 30 分钟一次性兼容短命令（`curl -fsSL <链接> | sh -c '<root/sudo 判断>'`：root 直接执行、非 root 有 sudo 用 sudo；接入信息另提供 root `| sh` / sudo `| sudo sh` 两版；仅能成功打开一次，勿在聊天/浏览器预览，生成后直接到终端执行，重新生成立即作废旧链接），完整命令在接入信息「高级」或「更多 → 复制完整命令」进入；接入信息已精简，token 只读并在行内提供「轮换」，另提供含 token 的 `.sh` 安装脚本与双架构离线包（`install.sh` + `linux-amd64/arm64` + `SHA256SUMS`），三种快捷方式随 token 轮换/删除失效；短链接兑换写 `host.install_link.redeem` 审计（仅结果/主机/server time，不含链接 id/token/IP/UA）。安装脚本兼容 OpenWrt 无 sudo 的 root 与群晖等 noexec 临时目录；试报 429 只提示跳过并等下一周期，采集器上报失败按 `HTTP <状态码>`/`network error` 输出分类，服务端错误信息经白名单、脱敏与截断。服务支持 HTTP/TCP/Ping 探测、心跳、24h/30d 可用率、证书、通知与可选 token 的公开状态页（默认关闭）。
 - **体检**：书源、代理订阅、TVBox/直播源体检；只做网络层探测，不保存完整 URL 或敏感 header。
 
 ## 界面与设计
@@ -132,7 +132,7 @@ docs/                     # 长期文档；索引 docs/README.md
 ## 开发与质量门禁
 
 ```bash
-npm run gate:dev    # git diff --check + lint + format + typecheck + build:web + size
+npm run gate:dev    # diff + docs + lint/format + contract + build（含 typecheck）+ size
 npm run gate:test   # gate:dev + 后端全量测试 + 前端测试 + e2e
 npm run docs:check  # 文档/规范/链接/版本/密钥检查
 npm run licenses:check  # 生产依赖 + 前端打包闭包许可证覆盖

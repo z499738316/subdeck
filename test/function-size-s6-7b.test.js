@@ -1,7 +1,7 @@
 /**
  * S6-7b web 长函数清零静态守护（AC-01/AC-02/AC-07）。
  *
- * - 用 `git ls-files -z web`（与 docs/tech-debt.md §0.7 / S6-7b-request §4 冻结命令同源）
+ * - 用 `git ls-files -z web`（与 check:size 同源，S6-7b-request §4 冻结命令）
  *   枚举 `web/**\/*.{js,mjs,cjs,ts,tsx}`，全量 `parseFunctions`：>60 = 0、解析失败 0、
  *   >190 = 0；render 类上限 60（S6-7b 起与单函数统一取严）；
  * - 读 `scripts/check-size.js` 源码，锁定 `FUNCTION_MAX = 60`、`RENDER_MAX = 60`、

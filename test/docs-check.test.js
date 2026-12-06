@@ -180,13 +180,13 @@ test('负向 4b：current 文档引用已删除模块路径命中 D017', () => {
   }
 });
 
-test('负向 4c：archive/reports 与 stale-path-ok 历史行不命中 D017', () => {
+test('负向 4c：archived 状态与 stale-path-ok 历史行不命中 D017', () => {
   const root = makeFixture();
   try {
     write(root, 'docs/archive/old-history.md', '# 旧\n\n历史见 `src/db.js`。\n');
     write(
       root,
-      'docs/reports/r.md',
+      'docs/archived-report.md',
       '---\nstatus: archived\nowner: dev\nupdated: 2026-11-13\n---\n\n# 报告\n\n历史见 `src/db.js`。\n',
     );
     const file = 'docs/tech-debt.md';

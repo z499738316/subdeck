@@ -363,7 +363,6 @@ test('.dockerignore 排除密钥/内部目录，但保留构建所需许可证�
     'test',
     'e2e',
     'docs',
-    'eval',
     'tools',
     'test-results',
     'secret.key',

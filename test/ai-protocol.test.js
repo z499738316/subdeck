@@ -31,7 +31,10 @@ function parseSse(text) {
     .filter(Boolean)
     .map((block) => {
       const lines = block.split('\n');
-      const event = lines.find((line) => line.startsWith('event:'))?.slice(6).trim();
+      const event = lines
+        .find((line) => line.startsWith('event:'))
+        ?.slice(6)
+        .trim();
       const data = lines
         .filter((line) => line.startsWith('data:'))
         .map((line) => line.slice(5).trim())
@@ -52,39 +55,39 @@ function parseOpenAiSse(text) {
 test('buildAiEndpoint 兼容 base URL 的多种写法', () => {
   assert.equal(
     buildAiEndpoint('https://api.anthropic.com', 'anthropic', 'messages'),
-    'https://api.anthropic.com/v1/messages'
+    'https://api.anthropic.com/v1/messages',
   );
   assert.equal(
     buildAiEndpoint('https://api.anthropic.com/v1/', 'anthropic', 'messages'),
-    'https://api.anthropic.com/v1/messages'
+    'https://api.anthropic.com/v1/messages',
   );
   assert.equal(
     buildAiEndpoint('https://proxy.example/v1/messages', 'anthropic', 'messages'),
-    'https://proxy.example/v1/messages'
+    'https://proxy.example/v1/messages',
   );
   assert.equal(
     buildAiEndpoint('https://proxy.example/v1/messages', 'anthropic', 'count_tokens'),
-    'https://proxy.example/v1/messages/count_tokens'
+    'https://proxy.example/v1/messages/count_tokens',
   );
   assert.equal(
     buildAiEndpoint('https://api.openai.com/v1', 'openai', 'messages'),
-    'https://api.openai.com/v1/chat/completions'
+    'https://api.openai.com/v1/chat/completions',
   );
   assert.equal(
     buildAiEndpoint('https://api.openai.com/v1/chat/completions', 'openai', 'messages'),
-    'https://api.openai.com/v1/chat/completions'
+    'https://api.openai.com/v1/chat/completions',
   );
   assert.equal(
     buildAiEndpoint('https://api.openai.com/v1/chat/completions', 'openai', 'models'),
-    'https://api.openai.com/v1/models'
+    'https://api.openai.com/v1/models',
   );
   assert.equal(
     buildAiEndpoint(
       'https://azure.example/openai/deployments/demo/chat/completions?api-version=2024-10-21',
       'openai',
-      'messages'
+      'messages',
     ),
-    'https://azure.example/openai/deployments/demo/chat/completions?api-version=2024-10-21'
+    'https://azure.example/openai/deployments/demo/chat/completions?api-version=2024-10-21',
   );
 });
 
@@ -130,7 +133,7 @@ function convertAnthropicRequestFixture() {
       metadata: { user_id: 'user-1' },
       stream: true,
     },
-    'upstream-model'
+    'upstream-model',
   );
 }
 
@@ -220,7 +223,7 @@ test('openAiResponseToAnthropic 映射文本、工具、停止原因与用量', 
         prompt_tokens_details: { cached_tokens: 20 },
       },
     },
-    { model: 'fallback-model' }
+    { model: 'fallback-model' },
   );
 
   assert.match(message.id, /^msg_/);
@@ -279,25 +282,32 @@ test('OpenAiToAnthropicStream 输出文本与工具调用事件', () => {
   });
   output += converter.finish();
 
-  const events = parseSse(output);
+  assertOpenAiToAnthropicEvents(parseSse(output));
+});
+
+function assertOpenAiToAnthropicEvents(events) {
   assert.equal(events[0].event, 'message_start');
   assert.equal(events[0].data.message.usage.input_tokens, 42);
-  assert.ok(events.some((item) => item.event === 'content_block_delta' && item.data.delta.type === 'text_delta'));
+  assert.ok(
+    events.some(
+      (item) => item.event === 'content_block_delta' && item.data.delta.type === 'text_delta',
+    ),
+  );
   const toolStart = events.find(
-    (item) => item.event === 'content_block_start' && item.data.content_block.type === 'tool_use'
+    (item) => item.event === 'content_block_start' && item.data.content_block.type === 'tool_use',
   );
   assert.ok(toolStart);
   assert.equal(toolStart.data.content_block.id, 'call_9');
   assert.equal(toolStart.data.content_block.name, 'search');
   const toolDelta = events.find(
-    (item) => item.event === 'content_block_delta' && item.data.delta.type === 'input_json_delta'
+    (item) => item.event === 'content_block_delta' && item.data.delta.type === 'input_json_delta',
   );
   assert.equal(toolDelta.data.delta.partial_json, '{"q":"hello"}');
   const delta = events.find((item) => item.event === 'message_delta');
   assert.equal(delta.data.delta.stop_reason, 'tool_use');
   assert.equal(delta.data.usage.output_tokens, 20);
   assert.equal(events[events.length - 1].event, 'message_stop');
-});
+}
 
 test('OpenAiToAnthropicStream 把流内 error 对象转换为 Anthropic 错误事件', () => {
   const converter = new OpenAiToAnthropicStream({ model: 'm', inputTokens: 3 });
@@ -328,11 +338,12 @@ test('anthropicMessageToSse 把非流式响应包装成完整事件序列', () =
   assert.equal(events[0].event, 'message_start');
   assert.equal(events[0].data.message.id, 'msg_test');
   assert.equal(events.find((item) => item.event === 'content_block_delta').data.delta.text, 'hi');
-  const toolDelta = events.find(
-    (item) => item.data?.delta?.type === 'input_json_delta'
-  );
+  const toolDelta = events.find((item) => item.data?.delta?.type === 'input_json_delta');
   assert.deepEqual(JSON.parse(toolDelta.data.delta.partial_json), { a: 1 });
-  assert.equal(events.find((item) => item.event === 'message_delta').data.delta.stop_reason, 'tool_use');
+  assert.equal(
+    events.find((item) => item.event === 'message_delta').data.delta.stop_reason,
+    'tool_use',
+  );
   assert.equal(events[events.length - 1].event, 'message_stop');
 });
 
@@ -349,22 +360,20 @@ test('anthropicMessageToSse 在 thinking 块结束前下发 signature_delta', ()
       ],
       stop_reason: 'end_turn',
       usage: { input_tokens: 10, output_tokens: 5 },
-    })
+    }),
   );
 
-  const signatureDeltas = events.filter(
-    (item) => item.data?.delta?.type === 'signature_delta'
-  );
+  const signatureDeltas = events.filter((item) => item.data?.delta?.type === 'signature_delta');
   assert.equal(signatureDeltas.length, 1);
   assert.equal(signatureDeltas[0].data.index, 0);
   assert.equal(signatureDeltas[0].data.delta.signature, 'SIGNATURE-ABC');
 
   const signatureIndex = events.indexOf(signatureDeltas[0]);
   const thinkingDeltaIndex = events.findIndex(
-    (item) => item.data?.delta?.type === 'thinking_delta' && item.data.index === 0
+    (item) => item.data?.delta?.type === 'thinking_delta' && item.data.index === 0,
   );
   const stopIndex = events.findIndex(
-    (item) => item.event === 'content_block_stop' && item.data.index === 0
+    (item) => item.event === 'content_block_stop' && item.data.index === 0,
   );
   assert.ok(thinkingDeltaIndex >= 0);
   assert.ok(thinkingDeltaIndex < signatureIndex);
@@ -381,19 +390,14 @@ test('anthropicMessageToSse 在 thinking 为空时仍下发 signature_delta', ()
       model: 'm',
       content: [{ type: 'thinking', thinking: '', signature: 'SIGNATURE-EMPTY' }],
       stop_reason: 'end_turn',
-    })
+    }),
   );
 
-  const signatureDeltas = events.filter(
-    (item) => item.data?.delta?.type === 'signature_delta'
-  );
+  const signatureDeltas = events.filter((item) => item.data?.delta?.type === 'signature_delta');
   assert.equal(signatureDeltas.length, 1);
   assert.equal(signatureDeltas[0].data.index, 0);
   assert.equal(signatureDeltas[0].data.delta.signature, 'SIGNATURE-EMPTY');
-  assert.equal(
-    events.filter((item) => item.data?.delta?.type === 'thinking_delta').length,
-    0
-  );
+  assert.equal(events.filter((item) => item.data?.delta?.type === 'thinking_delta').length, 0);
 });
 
 test('anthropicMessageToSse 在没有签名时不发送空 signature_delta', () => {
@@ -405,12 +409,9 @@ test('anthropicMessageToSse 在没有签名时不发送空 signature_delta', () 
       model: 'm',
       content: [{ type: 'thinking', thinking: 'reason' }],
       stop_reason: 'end_turn',
-    })
+    }),
   );
-  assert.equal(
-    events.filter((item) => item.data?.delta?.type === 'signature_delta').length,
-    0
-  );
+  assert.equal(events.filter((item) => item.data?.delta?.type === 'signature_delta').length, 0);
 });
 
 test('readSseEvents 处理跨块边界与 [DONE]', async () => {
@@ -438,7 +439,9 @@ test('readSseEvents withEvent 返回事件名，便于识别 event: error', asyn
   const stream = new ReadableStream({
     start(controller) {
       controller.enqueue(
-        encoder.encode('event: message\ndata: {"choices":[]}\n\nevent:error\ndata: {"message":"boom"}\n\n')
+        encoder.encode(
+          'event: message\ndata: {"choices":[]}\n\nevent:error\ndata: {"message":"boom"}\n\n',
+        ),
       );
       controller.close();
     },
@@ -545,7 +548,8 @@ test('readSseEvents 在 EOF 缺少结尾空行时同样把非 error 事件 + [DO
   assert.equal(errDone, 0);
 });
 
-test('readSseEvents 兼容 CR 与 CRLF 行终止符（含跨 chunk 的 CRLF）', async () => {  const encoder = new TextEncoder();
+test('readSseEvents 兼容 CR 与 CRLF 行终止符（含跨 chunk 的 CRLF）', async () => {
+  const encoder = new TextEncoder();
   // 第一块以单独的 CR 结尾，下一块以 LF 开头，组成跨 chunk 的 CRLF。
   const stream = new ReadableStream({
     start(controller) {
@@ -626,51 +630,54 @@ test('openAiToAnthropicRequest 转换消息、工具与采样参数', () => {
 });
 
 function buildOpenAiAnthropicRequest() {
-  return openAiToAnthropicRequest({
-    model: 'client-model',
-    max_completion_tokens: 128,
-    temperature: 0.2,
-    top_p: 0.9,
-    stop: ['END'],
-    user: 'user-1',
-    stream: true,
-    response_format: { type: 'json_object' },
-    messages: [
-      { role: 'system', content: '系统提示' },
-      {
-        role: 'user',
-        content: [
-          { type: 'text', text: '查天气' },
-          { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } },
-        ],
-      },
-      {
-        role: 'assistant',
-        content: '好的',
-        tool_calls: [
-          {
-            id: 'call_1',
-            type: 'function',
-            function: { name: 'weather', arguments: '{"city":"上海"}' },
-          },
-        ],
-      },
-      { role: 'tool', tool_call_id: 'call_1', content: '晴' },
-      { role: 'user', content: '谢谢' },
-    ],
-    tools: [
-      {
-        type: 'function',
-        function: {
-          name: 'weather',
-          description: '查询天气',
-          parameters: { type: 'object', properties: { city: { type: 'string' } } },
+  return openAiToAnthropicRequest(
+    {
+      model: 'client-model',
+      max_completion_tokens: 128,
+      temperature: 0.2,
+      top_p: 0.9,
+      stop: ['END'],
+      user: 'user-1',
+      stream: true,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: '系统提示' },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: '查天气' },
+            { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } },
+          ],
         },
-      },
-    ],
-    tool_choice: { type: 'function', function: { name: 'weather' } },
-    parallel_tool_calls: false,
-  }, 'upstream-model');
+        {
+          role: 'assistant',
+          content: '好的',
+          tool_calls: [
+            {
+              id: 'call_1',
+              type: 'function',
+              function: { name: 'weather', arguments: '{"city":"上海"}' },
+            },
+          ],
+        },
+        { role: 'tool', tool_call_id: 'call_1', content: '晴' },
+        { role: 'user', content: '谢谢' },
+      ],
+      tools: [
+        {
+          type: 'function',
+          function: {
+            name: 'weather',
+            description: '查询天气',
+            parameters: { type: 'object', properties: { city: { type: 'string' } } },
+          },
+        },
+      ],
+      tool_choice: { type: 'function', function: { name: 'weather' } },
+      parallel_tool_calls: false,
+    },
+    'upstream-model',
+  );
 }
 
 function assertOpenAiAnthropicRequest(request) {
@@ -791,27 +798,30 @@ test('openAiToAnthropicRequest 将 temperature 限制在 Anthropic 范围', () =
 });
 
 test('anthropicResponseToOpenAi 映射文本、思考、工具调用与用量', () => {
-  const response = anthropicResponseToOpenAi({
-    id: 'msg_1',
-    model: 'claude-upstream',
-    content: [
-      { type: 'text', text: '你好' },
-      { type: 'thinking', thinking: '先思考' },
-      {
-        type: 'tool_use',
-        id: 'toolu_1',
-        name: 'weather',
-        input: { city: '上海' },
+  const response = anthropicResponseToOpenAi(
+    {
+      id: 'msg_1',
+      model: 'claude-upstream',
+      content: [
+        { type: 'text', text: '你好' },
+        { type: 'thinking', thinking: '先思考' },
+        {
+          type: 'tool_use',
+          id: 'toolu_1',
+          name: 'weather',
+          input: { city: '上海' },
+        },
+      ],
+      stop_reason: 'tool_use',
+      usage: {
+        input_tokens: 10,
+        cache_read_input_tokens: 2,
+        cache_creation_input_tokens: 3,
+        output_tokens: 5,
       },
-    ],
-    stop_reason: 'tool_use',
-    usage: {
-      input_tokens: 10,
-      cache_read_input_tokens: 2,
-      cache_creation_input_tokens: 3,
-      output_tokens: 5,
     },
-  }, { created: 123 });
+    { created: 123 },
+  );
 
   assert.equal(response.object, 'chat.completion');
   assert.equal(response.created, 123);
@@ -897,26 +907,22 @@ function assertAnthropicToOpenAiStreamOutput({ stream, out }) {
   assert.equal(chunks[0].object, 'chat.completion.chunk');
   assert.deepEqual(chunks[0].choices[0].delta, { role: 'assistant', content: '' });
   assert.equal(
-    chunks.find((chunk) => chunk.choices[0]?.delta?.content === 'Hello').choices[0]
-      .delta.content,
-    'Hello'
+    chunks.find((chunk) => chunk.choices[0]?.delta?.content === 'Hello').choices[0].delta.content,
+    'Hello',
   );
   assert.equal(
-    chunks.find((chunk) => chunk.choices[0]?.delta?.reasoning_content === '想一想')
-      .choices[0].delta.reasoning_content,
-    '想一想'
+    chunks.find((chunk) => chunk.choices[0]?.delta?.reasoning_content === '想一想').choices[0].delta
+      .reasoning_content,
+    '想一想',
   );
   const toolStart = chunks.find(
-    (chunk) => chunk.choices[0]?.delta?.tool_calls?.[0]?.id === 'toolu_1'
+    (chunk) => chunk.choices[0]?.delta?.tool_calls?.[0]?.id === 'toolu_1',
   );
   assert.equal(toolStart.choices[0].delta.tool_calls[0].function.name, 'weather');
   const toolArgs = chunks.find(
-    (chunk) => chunk.choices[0]?.delta?.tool_calls?.[0]?.function?.arguments
+    (chunk) => chunk.choices[0]?.delta?.tool_calls?.[0]?.function?.arguments,
   );
-  assert.equal(
-    toolArgs.choices[0].delta.tool_calls[0].function.arguments,
-    '{"city":'
-  );
+  assert.equal(toolArgs.choices[0].delta.tool_calls[0].function.arguments, '{"city":');
   const finalChunk = chunks.find((chunk) => chunk.choices[0]?.finish_reason);
   assert.equal(finalChunk.choices[0].finish_reason, 'tool_calls');
   const usageChunk = chunks.find((chunk) => chunk.usage);
@@ -979,42 +985,44 @@ test('AnthropicToOpenAiStream 的 error 事件输出 OpenAI 错误块并结束',
 });
 
 test('openAiCompletionToSse 把非流式响应合成为标准 SSE', () => {
-  const out = openAiCompletionToSse({
-    id: 'chatcmpl-1',
-    created: 9,
-    model: 'm',
-    choices: [
-      {
-        message: {
-          role: 'assistant',
-          content: 'hi',
-          tool_calls: [
-            {
-              id: 'call_1',
-              type: 'function',
-              function: { name: 'f', arguments: '{}' },
-            },
-          ],
+  const out = openAiCompletionToSse(
+    {
+      id: 'chatcmpl-1',
+      created: 9,
+      model: 'm',
+      choices: [
+        {
+          message: {
+            role: 'assistant',
+            content: 'hi',
+            tool_calls: [
+              {
+                id: 'call_1',
+                type: 'function',
+                function: { name: 'f', arguments: '{}' },
+              },
+            ],
+          },
+          finish_reason: 'tool_calls',
         },
-        finish_reason: 'tool_calls',
-      },
-    ],
-    usage: { prompt_tokens: 2, completion_tokens: 1, total_tokens: 3 },
-  }, { includeUsage: true });
+      ],
+      usage: { prompt_tokens: 2, completion_tokens: 1, total_tokens: 3 },
+    },
+    { includeUsage: true },
+  );
 
   const events = parseOpenAiSse(out);
   assert.equal(events.at(-1), '[DONE]');
   const chunks = events.slice(0, -1);
   assert.equal(chunks[0].choices[0].delta.role, 'assistant');
   assert.equal(
-    chunks.find((chunk) => chunk.choices[0]?.delta?.content === 'hi')
-      .choices[0].delta.content,
-    'hi'
+    chunks.find((chunk) => chunk.choices[0]?.delta?.content === 'hi').choices[0].delta.content,
+    'hi',
   );
   assert.equal(
-    chunks.find((chunk) => chunk.choices[0]?.delta?.tool_calls)
-      .choices[0].delta.tool_calls[0].function.name,
-    'f'
+    chunks.find((chunk) => chunk.choices[0]?.delta?.tool_calls).choices[0].delta.tool_calls[0]
+      .function.name,
+    'f',
   );
   assert.equal(chunks.at(-2).choices[0].finish_reason, 'tool_calls');
   assert.deepEqual(chunks.at(-1).usage, {
@@ -1027,32 +1035,35 @@ test('openAiCompletionToSse 把非流式响应合成为标准 SSE', () => {
 test('buildAiEndpointUrl 支持根地址、相对路径、/v1 去重与完整端点地址', () => {
   assert.equal(
     buildAiEndpointUrl('https://api.deepseek.com', '/v1/chat/completions'),
-    'https://api.deepseek.com/v1/chat/completions'
+    'https://api.deepseek.com/v1/chat/completions',
   );
   assert.equal(
     buildAiEndpointUrl('https://api.deepseek.com', 'anthropic/v1/messages'),
-    'https://api.deepseek.com/anthropic/v1/messages'
+    'https://api.deepseek.com/anthropic/v1/messages',
   );
   assert.equal(
     buildAiEndpointUrl('https://api.openai.com/v1/', '/v1/responses'),
-    'https://api.openai.com/v1/responses'
+    'https://api.openai.com/v1/responses',
   );
   assert.equal(
     buildAiEndpointUrl('https://api.deepseek.com/anthropic', '/v1/messages'),
-    'https://api.deepseek.com/anthropic/v1/messages'
+    'https://api.deepseek.com/anthropic/v1/messages',
   );
   assert.equal(
     buildAiEndpointUrl('https://api.anthropic.com/v1/messages', '/v1/messages'),
-    'https://api.anthropic.com/v1/messages'
+    'https://api.anthropic.com/v1/messages',
   );
   assert.equal(
     buildAiEndpointUrl('https://upstream.example/proxy', '/v1/responses/compact'),
-    'https://upstream.example/proxy/v1/responses/compact'
+    'https://upstream.example/proxy/v1/responses/compact',
   );
 });
 
 test('buildAiEndpointUrl 保留 base 的查询参数并丢弃锚点', () => {
-  const url = buildAiEndpointUrl('https://upstream.example/v1?region=hk#frag', '/v1/chat/completions');
+  const url = buildAiEndpointUrl(
+    'https://upstream.example/v1?region=hk#frag',
+    '/v1/chat/completions',
+  );
   const parsed = new URL(url);
   assert.equal(parsed.pathname, '/v1/chat/completions');
   assert.equal(parsed.search, '?region=hk');
@@ -1062,7 +1073,7 @@ test('buildAiEndpointUrl 保留 base 的查询参数并丢弃锚点', () => {
 test('buildAiEndpointUrl 把端点路径中的查询参数写入 search', () => {
   const url = buildAiEndpointUrl(
     'https://resource.openai.azure.com',
-    '/openai/deployments/dep/audio/speech?api-version=2024-02-15-preview'
+    '/openai/deployments/dep/audio/speech?api-version=2024-02-15-preview',
   );
   const parsed = new URL(url);
   assert.equal(parsed.pathname, '/openai/deployments/dep/audio/speech');
@@ -1072,17 +1083,14 @@ test('buildAiEndpointUrl 把端点路径中的查询参数写入 search', () => 
 
 test('buildCountTokensEndpointPath 从 Anthropic Messages 路径派生', () => {
   assert.equal(buildCountTokensEndpointPath(null), '/v1/messages/count_tokens');
-  assert.equal(
-    buildCountTokensEndpointPath({ path: '/v1/messages' }),
-    '/v1/messages/count_tokens'
-  );
+  assert.equal(buildCountTokensEndpointPath({ path: '/v1/messages' }), '/v1/messages/count_tokens');
   assert.equal(
     buildCountTokensEndpointPath({ path: '/anthropic/v1/messages/' }),
-    '/anthropic/v1/messages/count_tokens'
+    '/anthropic/v1/messages/count_tokens',
   );
   assert.equal(
     buildCountTokensEndpointPath({ path: '/v1/messages/count_tokens' }),
-    '/v1/messages/count_tokens'
+    '/v1/messages/count_tokens',
   );
 });
 
@@ -1110,10 +1118,7 @@ test('defaultAiEndpoints、aiEndpointProtocol 与 findAiEndpoint 兼容旧协议
     method: 'POST',
   });
   assert.equal(findAiEndpoint(ai, 'anthropic'), null);
-  assert.equal(
-    findAiEndpoint({ endpoints: mixed }, 'anthropic')?.path,
-    '/v1/messages'
-  );
+  assert.equal(findAiEndpoint({ endpoints: mixed }, 'anthropic')?.path, '/v1/messages');
 });
 
 test('自定义端点类型按路径优先、类型名兜底推导协议', () => {
@@ -1135,26 +1140,29 @@ function assertEndpointTypeNormalization() {
   // 路径后缀优先于类型名。
   assert.equal(
     aiEndpointSemantic({ type: 'deepseek', path: 'anthropic/v1/messages' }),
-    'anthropic'
+    'anthropic',
   );
   assert.equal(
     aiEndpointSemantic({ type: 'anthropic-proxy', path: '/v1/chat/completions' }),
-    'openai'
+    'openai',
   );
   assert.equal(aiEndpointSemantic({ type: 'router', path: '/v1/responses' }), 'openai-response');
   assert.equal(
     aiEndpointSemantic({ type: 'router', path: '/v1/responses/compact' }),
-    'openai-response-compact'
+    'openai-response-compact',
   );
   assert.equal(
     aiEndpointSemantic({ type: 'router', path: '/v1/messages/count_tokens' }),
-    'anthropic'
+    'anthropic',
   );
 
   // 路径无法判断时按类型名关键词兜底。
   assert.equal(aiEndpointSemantic({ type: 'my-claude', path: '/proxy' }), 'anthropic');
   assert.equal(aiEndpointSemantic({ type: 'openai-router', path: '/proxy' }), 'openai');
-  assert.equal(aiEndpointSemantic({ type: 'router-compact', path: '/proxy' }), 'openai-response-compact');
+  assert.equal(
+    aiEndpointSemantic({ type: 'router-compact', path: '/proxy' }),
+    'openai-response-compact',
+  );
   assert.equal(aiEndpointSemantic({ type: 'gemini', path: '/v1beta/generateContent' }), null);
 
   // 自定义类型名恰好是原型属性时不能被误判为内置类型。
@@ -1176,10 +1184,7 @@ function assertEndpointSemanticSelection() {
   assert.equal(findAiEndpoint(custom, 'anthropic').type, 'deepseek');
   assert.equal(findAiEndpoint(custom, 'openai').type, 'router');
   assert.equal(findAiEndpoint(custom, 'openai-response'), null);
-  assert.equal(
-    aiEndpointProtocol([{ type: 'router', path: '/v1/responses' }]),
-    'openai'
-  );
+  assert.equal(aiEndpointProtocol([{ type: 'router', path: '/v1/responses' }]), 'openai');
 
   // 精确类型优先于语义匹配：同时存在原生与自定义 Anthropic 端点时选原生。
   const both = {

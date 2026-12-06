@@ -12,9 +12,8 @@
  *   顺序）；本文件不提供重新生成开关，快照缺失时只把草稿写到系统临时目录并
  *   让测试失败。
  * - normalizeMultiRepoChildren 是私有函数：经导出包装 normalizeTvboxMultiRepoUrls
- *   直达除 headers 继承外的全部分支；headers 同源继承分支由既有
- *   test/tvbox-build-characterization.test.js 的 C-3/C-16-children 用例锁定（经
- *   CONFIG_DEPS 注入走同一路径），本文件不重复。
+ *   直达除 headers 继承外的全部分支；headers 同源继承分支由聚合构建测试覆盖，
+ *   本文件不重复。
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

@@ -296,12 +296,8 @@ test('末行汇总同时包含 hits 与 export_failures，失败不得只显示 
   assert.match(formatScanSummary({ scanned: 0, hits: 1, exportFailures: 1 }), /export_failures=1$/);
 });
 
-test('导出树验证覆盖读取 docs 的公开测试（含内部报告/归档用例）', () => {
-  for (const required of [
-    'test/open-source-files.test.js',
-    'test/slug-rerandom-docs.test.js',
-    'test/fastify-b2-report.test.js',
-  ])
+test('导出树验证覆盖读取 docs 的公开测试（含归档用例）', () => {
+  for (const required of ['test/open-source-files.test.js', 'test/fastify-b2-report.test.js'])
     assert.ok(EXPORT_STRUCTURE_TESTS.includes(required), `缺少导出树验证：${required}`);
   for (const file of EXPORT_STRUCTURE_TESTS)
     assert.equal(fs.existsSync(path.join(root, file)), true, `导出树测试不存在：${file}`);

@@ -68,7 +68,9 @@ function rpc(message) {
       return {
         jsonrpc: '2.0',
         id,
-        result: { content: [{ type: 'text', text: String(Number(args.a || 0) + Number(args.b || 0)) }] },
+        result: {
+          content: [{ type: 'text', text: String(Number(args.a || 0) + Number(args.b || 0)) }],
+        },
       };
     }
     return {
@@ -128,7 +130,9 @@ async function handlePostRequest(req, res) {
     message = JSON.parse(body);
   } catch {
     res.writeHead(400, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse' } }));
+    res.end(
+      JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse' } }),
+    );
     return;
   }
   if (mode === 'sse') {

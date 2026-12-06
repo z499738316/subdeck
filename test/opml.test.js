@@ -81,19 +81,17 @@ test('空列表、非法 URL、超长标题、userinfo 均返回字段级错误'
 
   for (const url of ['ftp://example.com/feed', 'https://user:pass@example.com/feed', 'not-a-url']) {
     const result = normalizeOpmlContent(
-      JSON.stringify(baseContent({ feeds: [feed('坏地址', url)] }))
+      JSON.stringify(baseContent({ feeds: [feed('坏地址', url)] })),
     );
     assert.ok(result.errors.length > 0, url);
     assert.match(result.errors.join(' '), /http|账号密码|URL/);
   }
 
-  const longTitle = normalizeOpmlContent(
-    JSON.stringify(baseContent({ title: 'x'.repeat(101) }))
-  );
+  const longTitle = normalizeOpmlContent(JSON.stringify(baseContent({ title: 'x'.repeat(101) })));
   assert.match(longTitle.errors.join(' '), /100/);
 
   const longFeedTitle = normalizeOpmlContent(
-    JSON.stringify(baseContent({ feeds: [feed('x'.repeat(101), 'https://a.example/feed')] }))
+    JSON.stringify(baseContent({ feeds: [feed('x'.repeat(101), 'https://a.example/feed')] })),
   );
   assert.match(longFeedTitle.errors.join(' '), /100/);
 
@@ -101,8 +99,8 @@ test('空列表、非法 URL、超长标题、userinfo 均返回字段级错误'
     JSON.stringify(
       baseContent({
         feeds: [feed('A', 'https://a.example/feed', { category: 'x'.repeat(51) })],
-      })
-    )
+      }),
+    ),
   );
   assert.match(longCategory.errors.join(' '), /分类/);
 
@@ -110,10 +108,10 @@ test('空列表、非法 URL、超长标题、userinfo 均返回字段级错误'
     JSON.stringify(
       baseContent({
         feeds: Array.from({ length: 501 }, (_, index) =>
-          feed(`feed-${index}`, `https://example.com/${index}.xml`)
+          feed(`feed-${index}`, `https://example.com/${index}.xml`),
         ),
-      })
-    )
+      }),
+    ),
   );
   assert.match(tooMany.errors.join(' '), /500/);
 });
@@ -135,7 +133,10 @@ test('OPML 2.0 渲染：分类嵌套、字段、XML 转义与非法控制字符'
   assert.match(xml, /^<\?xml version="1\.0" encoding="UTF-8"\?>/);
   assert.match(xml, /<opml version="2\.0">/);
   assert.match(xml, /<head>\s*<title>A &amp; &lt; &gt; &quot; &apos;<\/title>/);
-  assert.match(xml, /<outline text="分类 &quot;A&quot; &amp; &lt;B&gt;" title="分类 &quot;A&quot; &amp; &lt;B&gt;">/);
+  assert.match(
+    xml,
+    /<outline text="分类 &quot;A&quot; &amp; &lt;B&gt;" title="分类 &quot;A&quot; &amp; &lt;B&gt;">/,
+  );
   assert.match(xml, /<outline type="rss" text="Tech &amp; &lt;news&gt;"/);
   assert.match(xml, /xmlUrl="https:\/\/a\.example\/feed\?x=1&amp;y=2"/);
   assert.match(xml, /htmlUrl="https:\/\/a\.example\/\?a=1&amp;b=2"/);
@@ -156,7 +157,7 @@ test('分类按首次出现顺序分组，无分类 feed 排在最前，保持�
         feed('b1', 'https://b1.example/feed', { category: 'B' }),
         feed('a2', 'https://a2.example/feed', { category: 'A' }),
       ],
-    })
+    }),
   );
   assert.ok(xml.indexOf('u1') < xml.indexOf('A'));
   // 分类按首次出现顺序：A 组（a1、a2）在 B 组（b1）之前。

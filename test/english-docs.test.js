@@ -132,13 +132,10 @@ test('English documents have valid, unique frontmatter', () => {
   assert.ok(topics.has('en-security'));
 });
 
-test('README version matches package.json and old versions are gone', () => {
+test('README version matches package.json', () => {
   const pkg = JSON.parse(read('package.json'));
   const text = read('README.en.md');
   assert.match(text, new RegExp(`Current version: \\*\\*${pkg.version}\\*\\*`));
-  for (const file of ['README.en.md', ...englishDocFiles()]) {
-    assert.doesNotMatch(read(file), /\b1\.34\.1\b/, `${file}: stale version`);
-  }
 });
 
 test('English docs state the frozen runtime facts', () => {

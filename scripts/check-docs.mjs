@@ -35,9 +35,8 @@ const SECRET_PATTERNS = [
 const PLACEHOLDER = /^(?:x{6,}|<[^>]+>|your[-_].*|example.*|change[-_]?me|placeholder|请替换.*)$/i;
 const STALE_VALUES = ['1.32.0', '92 个测试', '16 个测试', '16 个并行', '最多 16'];
 // 3.0 已删除/迁移的模块路径：current 文档不得作为现状描述；历史/旧→新说明行用
-// `<!-- stale-path-ok -->` 逐条豁免（docs/archive/、docs/reports/ 整文件跳过）。
+// `<!-- stale-path-ok -->` 逐条豁免（docs/archive/ 与 archived/deprecated 文档整文件跳过）。
 export const STALE_PATHS = [
-  'src/http/fastify/routes/b3c-ai-routes.js',
   'src/modules/ai-admin/handlers.js',
   'src/modules/ai-assistant/upstream.js',
   'src/modules/ai-gateway/usage/counters.js',
@@ -355,9 +354,11 @@ function checkLinks(files, base, add) {
 function checkStalePaths(files, base, add) {
   for (const file of files) {
     const r = rel(base, file);
-    if (r.startsWith('docs/archive/') || r.startsWith('docs/reports/')) continue;
+    if (r.startsWith('docs/archive/')) continue;
     if (r === 'CHANGELOG.md' || SKIP.has(r)) continue;
     const text = fs.readFileSync(file, 'utf8');
+    const data = frontmatter(text);
+    if (data && ['archived', 'deprecated'].includes(data.status)) continue;
     for (const line of text.split('\n')) {
       if (line.includes(STALE_ALLOW)) continue;
       for (const stale of STALE_PATHS) {

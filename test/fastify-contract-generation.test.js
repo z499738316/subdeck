@@ -202,7 +202,7 @@ test('两次生成产物逐字节一致', () => {
 function assertOpenApiPaths(doc) {
   assert.match(doc.openapi, /^3\.1/);
   const pkg = JSON.parse(readText('package.json'));
-  assert.equal(doc.info.title, 'Subdeck API (3.0)');
+  assert.equal(doc.info.title, 'Subdeck API (v1)');
   assert.equal(doc.info.version, pkg.version);
   assert.equal(doc.servers, undefined);
   assert.deepEqual(Object.keys(doc.paths).sort(), [...B3_PATHS].sort());

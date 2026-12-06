@@ -109,7 +109,9 @@ function rpc(message) {
       return {
         jsonrpc: '2.0',
         id,
-        result: { content: [{ type: 'text', text: String(Number(args.a || 0) + Number(args.b || 0)) }] },
+        result: {
+          content: [{ type: 'text', text: String(Number(args.a || 0) + Number(args.b || 0)) }],
+        },
       };
     }
     return {
@@ -131,9 +133,12 @@ server.on('upgrade', (req, socket) => {
     socket.destroy();
     return;
   }
-  const accept = crypto.createHash('sha1').update(key + GUID).digest('base64');
+  const accept = crypto
+    .createHash('sha1')
+    .update(key + GUID)
+    .digest('base64');
   socket.write(
-    `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`
+    `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
   );
   let buffer = Buffer.alloc(0);
   socket.on('data', (chunk) => {

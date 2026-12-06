@@ -14,7 +14,7 @@ Subdeck（订阅控制台）是自托管应用仓库：`package.json` 中 `priva
 在仓库根目录执行，全部通过再提交 PR：
 
 ```bash
-npm run gate:dev        # 提交前门禁：lint/format/typecheck/build/size/docs
+npm run gate:dev        # 提交前门禁：docs/lint/format/contract/build（含 typecheck）/size
 npm run build:web       # 生成 public/ 构建产物（npm test 的前置；新克隆必须先跑）
 npm test                # 后端单测
 npm run test:web        # 前端单测

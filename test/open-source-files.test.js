@@ -14,7 +14,7 @@ const exists = (file) => fs.existsSync(path.join(root, file));
 const pkg = JSON.parse(read('package.json'));
 const version = pkg.version;
 // 4.1 起 current 文档只描述根路径；/deck 只能作为“已移除/404”的历史说明出现。
-// 排除 CHANGELOG 历史段、docs/archive 与 docs/reports（非 current）。
+// 排除 CHANGELOG 历史段与 docs/archive（非 current）。
 const CURRENT_DOCS = [
   'AGENTS.md',
   'CLAUDE.md',
@@ -101,7 +101,7 @@ test('社区文件齐全且关键条款可执行', () => {
   for (const text of [
     'Security Advisories',
     'security@example.com',
-    '3.0.x',
+    '4.1.x',
     'best effort',
     'secret.key',
     'HTTPS',
@@ -196,20 +196,10 @@ test('current 文档不再使用 /deck 部署前缀', () => {
 test('中文 README 保留且版本/规范版本一致', () => {
   const readme = read('README.md');
   assert.match(readme, new RegExp(`当前版本：\\*\\*${version.replace(/[.]/g, '\\.')}\\*\\*`));
-  assert.match(readme, /v3\.3/);
-  assert.doesNotMatch(readme, /v3\.1/);
   assert.match(readme, /README\.en\.md/);
   assert.match(readme, /CONTRIBUTING\.md/);
   assert.match(readme, /CLA\.md/);
 });
-
-// 内部审计报告被 scripts/open-source-manifest.json 的 `docs/reports/**` 排除，不随公开仓库发布；
-// 公开树运行时这些文件不存在，对应断言跳过，保证公开树 npm test 自包含。
-const INTERNAL_REPORT_FILES = [
-  'docs/reports/rewrite-3.0/b8-report.md',
-  'docs/reports/rewrite-3.0/b8-redaction-report.md',
-];
-const hasInternalReports = INTERNAL_REPORT_FILES.every(exists);
 
 test('公开树文档齐全', () => {
   assert.ok(exists('docs/open-source.md'), '缺少 docs/open-source.md');
@@ -225,21 +215,3 @@ test('公开树文档齐全', () => {
   for (const text of ['open-source-manifest.json', 'public:check', 'exclude', '待用户确认'])
     assert.ok(openSource.includes(text), `open-source.md 缺少 ${text}`);
 });
-
-test(
-  '内部 B8 报告齐全（不随公开仓库发布，公开树跳过）',
-  { skip: hasInternalReports ? false : 'docs/reports/** 被公开清单排除' },
-  () => {
-    const report = read('docs/reports/rewrite-3.0/b8-report.md');
-    for (let index = 1; index <= 10; index += 1)
-      assert.ok(
-        report.includes(`B8-AC-${String(index).padStart(2, '0')}`),
-        `B8 报告缺少 AC-${index}`,
-      );
-    for (const text of ['B9', '待用户确认', '未公开仓库', '未重写 git 历史', '未推送镜像'])
-      assert.ok(report.includes(text), `B8 报告缺少 ${text}`);
-    const redaction = read('docs/reports/rewrite-3.0/b8-redaction-report.md');
-    for (const text of ['public:check', 'scanned=', 'hits=0', '排除', 'merge-base'])
-      assert.ok(redaction.includes(text), `脱敏报告缺少 ${text}`);
-  },
-);

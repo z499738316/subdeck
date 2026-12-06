@@ -15,7 +15,7 @@ supersedes: []
 > 它与内置 MCP server 共用同一套工具注册表与执行器，因此能力来源相同、**功能等价但不走 MCP**。
 
 - 适用范围：网页 AI 助手（`/api/v1/ai/chat`）、内置 MCP server（`/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>`）。
-- 文档基线：2026-11-11；当前版本以 `package.json` 为准。工具数量与名称契约与 1.34.1 相同，仅既有 MCP 成员 slug 与工具名前缀随 P8-R3 全量迁移变化。
+- 文档基线：当前代码与 `package.json` 版本；工具数量与名称契约以 `AI_TOOL_REGISTRY` 与对应契约测试为准。
 - 本项（#4）性质：只做现状说明与文档固化；不改 MCP、鉴权、计费、路由或工具代码。
 
 ## 1. AI 助手的实际调用链
@@ -55,8 +55,6 @@ supersedes: []
 
 ## 3. 工具数量与差异
 
-> **P8-R3（2026-11-11）**：既有 slug 全量重随机迁移不新增或删除 AI 工具，也不改变本文的数量契约（助手 26、MCP 暴露 22、默认可用约 21，数字均不变）；只有既有 MCP 成员 slug 与聚合工具名前缀 `<成员slug>__<工具名>` 随迁移变化，MCP 客户端需重新拉取 `tools/list`。Token 凭据不变（聚合 Token 的 `toolScope` 前缀同步重写，非轮换）。生产迁移必须先 `--report` 生成清单并以 `--plan` 冻结 apply，默认要求停写并 checkpoint WAL；Token/端点不匹配返回 403 `token_endpoint_mismatch`，端点停用返回 403 `endpoint_disabled`，MCP 客户端应按错误码区分处理。
-
 ### 3.1 AI 助手：26 个工具
 
 `AI_TOOL_REGISTRY` 共 26 条记录，`AI_TOOL_SPECS` 会把这 26 条全部作为 function calling 声明提供给助手（是否成功执行还受任务预算与上游能力限制）：
@@ -94,7 +92,7 @@ supersedes: []
 
 四个 Profile（`readonly` / `builder` / `full` / `admin`）在 `MCP_PROFILE_DEFS` 中全部标记 `readonly: true`；`admin` 也不获得 `propose_*` 或任何写工具。
 
-### 3.3 写能力目标（P8-R3，未实现）
+### 3.3 写能力目标（未实现）
 
 当前代码没有 MCP 写工具；以下为产品要求，落地前不得声称已支持：
 

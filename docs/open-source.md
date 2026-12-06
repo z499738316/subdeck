@@ -8,15 +8,15 @@ supersedes: []
 
 # 公开树与脱敏
 
-本页说明 Subdeck 3.0 开源前的公开集、排除集、允许占位与检查命令。公开仓库/历史重写/镜像推送/部署不在本页授权范围内，必须由项目所有者单独确认。
+本页说明 Subdeck 当前版本的公开集、排除集、允许占位与检查命令。公开仓库/历史重写/镜像推送/部署不在本页授权范围内，必须由项目所有者单独确认。
 
 ## 唯一清单
 
 - `scripts/open-source-manifest.json` 是公开集的唯一来源：
   - `include` 默认 `**`（git 跟踪与待提交、未被 `.gitignore` 忽略的文件）；
-  - `exclude` 当前为内部工具目录、`docs/archive/**`、`docs/reports/**`、`eval/**`，以及内部流水线 CLI 与其测试（`tools/feishu-pipeline*.mjs`、`scripts/check-pipeline-artifacts.mjs`、`scripts/cleanup-pipeline.mjs`、对应测试）。
+  - `exclude` 当前为内部工具目录、`docs/archive/**`，以及内部流水线 CLI 与其测试（`tools/feishu-pipeline*.mjs`、`scripts/check-pipeline-artifacts.mjs`、对应测试）。
 - 已 gitignore 的 `data/`、`public/`、`.testdata/`、`test-results/`、`.env`、`node_modules/` 不进入公开树；`public:check` 另对 `data/`、`public/`、`.testdata`、`.env*`（`.env.example` 占位除外）、`secret.key`、数据库/证书/私钥扩展名做显式断言，force-add 也直接失败。
-- `npm run public:check` 从 git 文件构建临时树，先跑公开树版 `docs:check` 与导出树测试（5 个结构不变式测试 + 全部读取 docs 的公开测试：`open-source-files`、`slug-rerandom-docs`、`fastify-b2-report`、`ai-assistant-mcp-doc`、`dockerfile-vm-bundle`、`english-docs`、`fastify-b2-baseline-schema`、`vm-docs-contract`），再扫描全部文本与二进制可读字符串；引用 `docs/reports/**`、`docs/archive/**` 的断言在文件缺失时 skip，不得把内部报告/归档加入公开集。末行输出 `scanned=<n> hits=0 export_failures=0` 表示通过；导出树测试失败时末行带 `export_failures=1` 且退出码非 0，不得只看 `hits=0`。
+- `npm run public:check` 从 git 文件构建临时树，先跑公开树版 `docs:check` 与导出树测试（5 个结构不变式测试 + 全部读取 docs 的公开测试：`open-source-files`、`fastify-b2-report`、`ai-assistant-mcp-doc`、`dockerfile-vm-bundle`、`english-docs`、`fastify-b2-baseline-schema`、`vm-docs-contract`），再扫描全部文本与二进制可读字符串；引用 `docs/archive/**` 的断言在文件缺失时 skip，不得把历史归档加入公开集。末行输出 `scanned=<n> hits=0 export_failures=0` 表示通过；导出树测试失败时末行带 `export_failures=1` 且退出码非 0，不得只看 `hits=0`。
 - 清单文件本身也在扫描范围内，不得写入真实内部路径；公开前的精确 denylist 用环境变量 `SUB_DECK_PUBLIC_DENY_PATHS`（JSON 数组，元素为正则字符串或 `{pattern, reason}`）在仓库外注入。
 - `.quality/project-profile.json` 是风险路径与健康检查的唯一消费源（测试只读该文件）；内部参考副本不参与测试/脚本/工具消费，避免双份漂移。
 - 不直接 `git archive` 导出；`.gitignore` 对 `git archive` 无效，必须走本清单。
@@ -45,7 +45,7 @@ supersedes: []
 ## 已知排除与风险
 
 - `.claude/**` 含内部流水线/部署上下文/任务产物，默认不发布；禁止直接公开。若未来要公开，必须先脱敏部署上下文、项目配置与历史任务并重跑 `public:check`。
-- `docs/reports/**` 为内部时点报告，`docs/archive/**` 为历史归档，可能含旧域名/路径；不发布。
+- `docs/archive/**` 为历史归档，可能含旧域名/路径；不发布。
 - git 历史仍含历史提交作者信息与旧域名/IP；本任务不重写历史。公开前必须由项目所有者确认“全新历史或历史清理”方案；本页不构成公开授权。
 - 许可证/第三方通知不完整时不得公开；见 `THIRD_PARTY_NOTICES.md` 与 `licenses/`。
 
@@ -56,7 +56,7 @@ npm run public:check
 npm run licenses:check
 npm run docs:check
 npm audit --omit=dev --audit-level=high
-git merge-base --is-ancestor <3.0 base> HEAD   # 历史未被重写
+git merge-base --is-ancestor <公开基线> HEAD   # 历史未被重写
 ```
 
 ## 待用户确认

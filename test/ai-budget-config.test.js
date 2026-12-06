@@ -55,7 +55,7 @@ test('预算周期重置时间与 Retry-After：到下一个北京时间边界�
   // 从 1 月 1 日 00:00 算到 2 月 1 日 00:00 最多 31 天，但接口上限固定 86400。
   const retry = budgetRetryAfterSeconds(
     Date.parse('2026-02-01T00:00:00+08:00'),
-    Date.parse('2026-01-01T00:00:00+08:00')
+    Date.parse('2026-01-01T00:00:00+08:00'),
   );
   assert.equal(retry, 86400);
   assert.ok(retry >= 1);
@@ -108,34 +108,37 @@ function seedBudgetEvaluation() {
     softPercent: 80,
   }).value;
 
-  const soft = evaluateBudgetUsage(
-    budget,
-    { tokens: 800, cost: 1, costUnknown: 0, periodType: 'day' }
-  );
+  const soft = evaluateBudgetUsage(budget, {
+    tokens: 800,
+    cost: 1,
+    costUnknown: 0,
+    periodType: 'day',
+  });
   assert.equal(soft.active, true);
   assert.equal(soft.status, 'warn');
   assert.equal(soft.percent, 80);
 
-  const hard = evaluateBudgetUsage(
-    budget,
-    { tokens: 1001, cost: 1, costUnknown: 0, periodType: 'day' }
-  );
+  const hard = evaluateBudgetUsage(budget, {
+    tokens: 1001,
+    cost: 1,
+    costUnknown: 0,
+    periodType: 'day',
+  });
   assert.equal(hard.status, 'limit');
   assert.equal(hard.exhausted, true);
 
   // 费用未知：cost=0，不因费用误拦截；token 仍可触发限额。
-  const unknown = evaluateBudgetUsage(
-    budget,
-    { tokens: 100, cost: 0, costUnknown: 5, periodType: 'day' }
-  );
+  const unknown = evaluateBudgetUsage(budget, {
+    tokens: 100,
+    cost: 0,
+    costUnknown: 5,
+    periodType: 'day',
+  });
   assert.equal(unknown.status, 'ok');
   assert.equal(unknown.costUnknown, 5);
 
   const zeroBudget = normalizeAiBudget({ enabled: true, dailyTokens: 0 }).value;
-  const zero = evaluateBudgetUsage(
-    zeroBudget,
-    { tokens: 0, cost: 0, periodType: 'day' }
-  );
+  const zero = evaluateBudgetUsage(zeroBudget, { tokens: 0, cost: 0, periodType: 'day' });
   assert.equal(zero.status, 'limit');
   assert.equal(zero.exhausted, true);
   return budget;
@@ -146,16 +149,12 @@ function assertBudgetThresholds(budget) {
   const alert = budgetAlertLevel(
     budget,
     { tokens: 900, cost: 0, periodType: 'day' },
-    { enforcement: true }
+    { enforcement: true },
   );
   assert.equal(alert.level, 'soft');
   assert.equal(
-    budgetAlertLevel(
-      budget,
-      { tokens: 900, cost: 0, periodType: 'day' },
-      { enforcement: false }
-    ),
-    null
+    budgetAlertLevel(budget, { tokens: 900, cost: 0, periodType: 'day' }, { enforcement: false }),
+    null,
   );
 
   // 月窗口只受月上限约束；日字段不参与。
@@ -166,7 +165,7 @@ function assertBudgetThresholds(budget) {
       cost: 0,
       periodType: 'month',
     }).status,
-    'limit'
+    'limit',
   );
   assert.equal(
     evaluateBudgetUsage(monthBudget, {
@@ -174,7 +173,7 @@ function assertBudgetThresholds(budget) {
       cost: 0,
       periodType: 'day',
     }).status,
-    'ok'
+    'ok',
   );
 }
 

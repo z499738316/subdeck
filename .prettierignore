@@ -4,7 +4,6 @@ substore/
 substore-data/
 data/
 .claude/pipeline/
-eval/
 docs/
 package-lock.json
 *.min.js

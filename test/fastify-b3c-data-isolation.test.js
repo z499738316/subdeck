@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { initDb } from '../src/platform/db.js';
@@ -11,10 +10,6 @@ import { createFetchStub, createSubstoreStub, responseText } from './helpers/b3c
 import { bookSource, seedBookSourceResource, seedUsageCounter } from './helpers/b3c-seed.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const BASE = '536d56d';
-// 公开导出树/全新历史仓库可能不含 B3c 基线提交；此时无法做迁移文件差异对比。
-const HAS_BASE =
-  spawnSync('git', ['cat-file', '-e', `${BASE}^{commit}`], { cwd: ROOT }).status === 0;
 const CHECK_TABLES = [
   'subscription_checks',
   'book_source_check_runs',
@@ -225,24 +220,6 @@ test('B7：旧 HTTP/旧 DB 路径不存在；package 依赖白名单不变', () 
     'pino',
   ]);
 });
-
-test(
-  'B3c 基线：src/platform/migrations 未被后续改动触碰（需要历史基线提交）',
-  {
-    skip: HAS_BASE ? false : `历史基线提交 ${BASE} 不在当前仓库（公开树/新历史跳过）`,
-  },
-  () => {
-    const platform = spawnSync(
-      'git',
-      ['diff', '--exit-code', BASE, '--', 'src/platform/migrations'],
-      {
-        cwd: ROOT,
-        encoding: 'utf8',
-      },
-    );
-    assert.equal(platform.status, 0, platform.stdout + platform.stderr);
-  },
-);
 
 test('app.close 后临时目录可删除且无 secret.key 外泄', async () => {
   const dir = makeTempDir('subdeck-b3c-clean-');

@@ -1,7 +1,7 @@
 /**
  * S6-6c src 长函数清零静态守护（AC-01/AC-04/AC-08）。
  *
- * - 用 `git ls-files -z src`（与 docs/tech-debt.md §0.7 / check:size 同源）枚举
+ * - 用 `git ls-files -z src`（与 check:size 同源）枚举
  *   src/**\/*.{js,mjs,cjs}，全量 `parseFunctions`：>60 = 0、解析失败 0；
  * - 3 个改造文件所有函数 ≤60（B7 删除 source-eval 后的保留项）；
  * - 6 个具名原函数仍可定位（opml 的 feeds.forEach 匿名回调已提为命名 helper，不按匿名 key 断言）；

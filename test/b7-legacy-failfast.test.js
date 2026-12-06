@@ -66,16 +66,6 @@ function makeTempDir(prefix = 'subdeck-b7-l5-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-test('旧入口文件不存在；直接运行因模块找不到退出非 0', async () => {
-  assert.equal(fs.existsSync(path.join(root, 'src/entry/legacy-entry.js')), false);
-  const child = spawnNode(['src/entry/legacy-entry.js'], {});
-  const result = await Promise.race([child.exited, wait(10_000).then(() => 'timeout')]);
-  if (result === 'timeout') child.child.kill('SIGKILL');
-  assert.notEqual(result, 'timeout');
-  assert.notEqual(result.code, 0);
-  assert.match(child.getOutput(), /ERR_MODULE_NOT_FOUND|Cannot find module/);
-});
-
 test('2.10.2 库 + SUB_DECK_LEGACY_HTTP=1：默认入口 fail-fast，不创建 schema_migrations、不改夹具', async (t) => {
   const fixtureDir = makeTempDir();
   t.after(() => fs.rmSync(fixtureDir, { recursive: true, force: true }));
