@@ -54,18 +54,42 @@ export async function setupAdmin(app, { username = 'admin', password = 'admin-pa
   return { cookie: sessionCookie(res), username, password };
 }
 
+async function loadCsrf(app, cookie) {
+  const me = await app.inject({
+    method: 'GET',
+    url: '/api/v1/auth/me',
+    headers: cookie ? { cookie } : {},
+  });
+  try {
+    const token = JSON.parse(me.payload)?.data?.csrfToken || '';
+    const raw = me.headers['set-cookie'];
+    const text = Array.isArray(raw) ? raw.join(';') : String(raw || '');
+    const match = /(?:^|,\s*)_csrf=([^;,]+)/.exec(text);
+    return { token, cookie: match ? `_csrf=${match[1]}` : '' };
+  } catch {
+    return { token: '', cookie: '' };
+  }
+}
+
 export function requestWith(app, cookie) {
-  return (method, url, { body, headers = {}, contentType } = {}) =>
-    app.inject({
+  let csrfPromise;
+  const csrf = () => (csrfPromise ??= loadCsrf(app, cookie));
+  return async (method, url, { body, headers = {}, contentType } = {}) => {
+    const write = body !== undefined;
+    const csrfState = write ? await csrf() : { token: '', cookie: '' };
+    const cookieHeader = [cookie, csrfState.cookie].filter(Boolean).join('; ');
+    return app.inject({
       method,
       url,
       headers: {
-        ...(body !== undefined ? { 'content-type': contentType || 'application/json' } : {}),
-        ...(cookie ? { cookie } : {}),
+        ...(write ? { 'content-type': contentType || 'application/json' } : {}),
+        ...(cookieHeader ? { cookie: cookieHeader } : {}),
+        ...(csrfState.token ? { 'x-csrf-token': csrfState.token } : {}),
         ...headers,
       },
-      payload: body === undefined ? undefined : JSON.stringify(body),
+      payload: write ? JSON.stringify(body) : undefined,
     });
+  };
 }
 
 export async function createB3cApp(options = {}) {

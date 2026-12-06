@@ -11,6 +11,7 @@ export const RUNTIME_DEPENDENCY_WHITELIST = Object.freeze([
   '@fastify/compress',
   '@fastify/cookie',
   '@fastify/cors',
+  '@fastify/csrf-protection',
   '@fastify/env',
   '@fastify/etag',
   '@fastify/helmet',

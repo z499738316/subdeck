@@ -6,6 +6,7 @@
  * - 只采信可信代理的 X-Forwarded-Host/-Proto；不设置 Fastify trustProxy；
  * - 豁免只认 config.csrf === false（严格布尔），B1 清单为空。
  */
+import csrf from '@fastify/csrf-protection';
 import { isTrustedProxyRequest } from '../../infra/client-ip.js';
 import { decodePathname, sendApiError } from './errors.js';
 
@@ -86,15 +87,30 @@ export function isSameOriginRequest(rawRequest) {
   return origin.protocol === authority.protocol && origin.host === authority.host;
 }
 
-export function registerCsrf(app) {
+export async function registerCsrf(app) {
+  await app.register(csrf, {
+    cookieOpts: { path: '/', sameSite: 'lax', httpOnly: true, signed: false },
+  });
   app.addHook('onRequest', async (request, reply) => {
     const method = String(request.method || '').toUpperCase();
     if (READ_METHODS.has(method)) return;
     const pathname = decodePathname(request.raw?.url);
     if (!pathname || !API_V1_PATTERN.test(pathname)) return;
     if (request.routeOptions?.config?.csrf === false) return;
-    if (isSameOriginRequest(request.raw)) return;
-    sendApiError(reply, request, { status: 403, code: 'csrf_origin_mismatch' });
-    return reply;
+    if (!isSameOriginRequest(request.raw)) {
+      sendApiError(reply, request, { status: 403, code: 'csrf_origin_mismatch' });
+      return reply;
+    }
+    // 非浏览器请求（无 Origin）不要求 token；浏览器同源写请求必须携带 x-csrf-token。
+    if (request.headers.origin === undefined) return;
+    try {
+      await new Promise((resolve, reject) => {
+        app.csrfProtection(request, reply, (error) => (error ? reject(error) : resolve()));
+      });
+    } catch {
+      sendApiError(reply, request, { status: 403, code: 'csrf_origin_mismatch' });
+      return reply;
+    }
+    if (reply.sent) return reply;
   });
 }

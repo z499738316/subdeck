@@ -11,6 +11,16 @@ function stubAuthFetch(payload: unknown, status = 200) {
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       calls.push({ url, init });
+      if (String(url).endsWith('/api/v1/auth/me')) {
+        const data =
+          payload && typeof payload === 'object' && 'data' in payload && payload.data
+            ? (payload.data as Record<string, unknown>)
+            : {};
+        return new Response(JSON.stringify({ data: { csrfToken: 'csrf-test', ...data } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
       return new Response(JSON.stringify(payload), {
         status,
         headers: { 'content-type': 'application/json' },
@@ -24,15 +34,17 @@ describe('authApi 登录会话状态', () => {
   it('login 提交凭据并直接返回用户（不再额外读取 /auth/me）', async () => {
     const calls = stubAuthFetch({ data: { user: { username: 'admin' } } });
     const result = await authApi.login('admin', 'secret');
-    expect(calls.map((call) => call.url)).toEqual(['/api/v1/auth/login']);
-    expect(calls[0].init?.credentials).toBe('same-origin');
+    const business = calls.filter((call) => !call.url.endsWith('/api/v1/auth/me'));
+    expect(business.map((call) => call.url)).toEqual(['/api/v1/auth/login']);
+    expect(business[0].init?.credentials).toBe('same-origin');
     expect(result).toEqual({ data: { user: { username: 'admin' } } });
   });
 
   it('setup 返回 201 用户包裹', async () => {
     const calls = stubAuthFetch({ data: { user: { username: 'admin' } } }, 201);
     const result = await authApi.setup('admin', 'secret');
-    expect(calls.map((call) => call.url)).toEqual(['/api/v1/auth/setup']);
+    const business = calls.filter((call) => !call.url.endsWith('/api/v1/auth/me'));
+    expect(business.map((call) => call.url)).toEqual(['/api/v1/auth/setup']);
     expect(result.data.user.username).toBe('admin');
   });
 

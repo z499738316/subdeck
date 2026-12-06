@@ -27,6 +27,7 @@ test('package.json 直接运行时依赖精确等于白名单', () => {
     '@fastify/compress',
     '@fastify/cookie',
     '@fastify/cors',
+    '@fastify/csrf-protection',
     '@fastify/env',
     '@fastify/etag',
 
@@ -45,6 +46,7 @@ test('package.json 直接运行时依赖精确等于白名单', () => {
       '@fastify/compress',
       '@fastify/cookie',
       '@fastify/cors',
+      '@fastify/csrf-protection',
       '@fastify/env',
       '@fastify/etag',
 

@@ -148,11 +148,8 @@ test('Location 带当前挂载前缀（根与 /deck）', async (t) => {
   assert.equal(root.statusCode, 202, root.payload);
   assert.equal(root.headers.location, `/api/v1/check-runs/${json(root).data.id}`);
   await ctx.request('POST', `/api/v1/check-runs/${json(root).data.id}/actions/cancel`);
-  const deck2 = await ctx.app.inject({
-    method: 'POST',
-    url: '/deck/api/v1/check-runs',
-    headers: { 'content-type': 'application/json', cookie: ctx.cookie, origin: 'http://localhost' },
-    payload: JSON.stringify({ type: 'book-source', scope: { mode: 'all' } }),
+  const deck2 = await ctx.request('POST', '/deck/api/v1/check-runs', {
+    body: { type: 'book-source', scope: { mode: 'all' } },
   });
   assert.equal(deck2.statusCode, 202, deck2.payload);
   assert.equal(deck2.headers.location, `/deck/api/v1/check-runs/${json(deck2).data.id}`);

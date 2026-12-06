@@ -37,6 +37,7 @@ const REQUIRED_PROD_DEPS = [
   '@fastify/compress',
   '@fastify/cookie',
   '@fastify/cors',
+  '@fastify/csrf-protection',
   '@fastify/env',
   '@fastify/etag',
   '@fastify/helmet',

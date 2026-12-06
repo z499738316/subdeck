@@ -110,6 +110,7 @@ export const ME_RESPONSE = {
         'version',
         'icpNumber',
         'policeNumber',
+        'csrfToken',
       ],
       additionalProperties: false,
       properties: {
@@ -119,6 +120,7 @@ export const ME_RESPONSE = {
         version: { type: 'string' },
         icpNumber: { type: 'string' },
         policeNumber: { type: 'string' },
+        csrfToken: { type: 'string' },
       },
     },
   },

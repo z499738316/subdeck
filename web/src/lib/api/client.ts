@@ -31,6 +31,8 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f]/; // eslint-disable-line no-control
 
 let unauthorizedHandler: (() => void) | null = null;
 const responseEtags = new Map<string, string>();
+let csrfToken = '';
+const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
@@ -210,6 +212,9 @@ function buildInit(options: RequestOptions, body: string | undefined): RequestIn
   const headers: Record<string, string> = { ...(options.headers ?? {}) };
   const method = options.method || 'GET';
   if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (WRITE_METHODS.has(method.toUpperCase()) && csrfToken) {
+    headers['x-csrf-token'] = csrfToken;
+  }
   const ifMatch = resolveIfMatch(options.ifMatch);
   if (ifMatch) headers['If-Match'] = ifMatch;
   return {
@@ -221,8 +226,26 @@ function buildInit(options: RequestOptions, body: string | undefined): RequestIn
   };
 }
 
+/** 写请求前确保已有 CSRF token；未初始化时通过 auth/me 获取（GET 不递归）。 */
+async function ensureCsrfToken(): Promise<void> {
+  if (csrfToken) return;
+  try {
+    const response = await fetch(apiUrl('authMe'), {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    if (!response.ok) return;
+    const payload = await response.json().catch(() => null);
+    const token = isRecord(payload) && isRecord(payload.data) ? payload.data.csrfToken : null;
+    if (typeof token === 'string' && token) csrfToken = token;
+  } catch {
+    // 获取失败时仍发出请求，由服务端返回 403。
+  }
+}
+
 /** JSON 管理请求：基址/查询序列化/错误/CSRF/超时/401/ETag 唯一出口。 */
 export async function request<T>(op: ApiOperationId, options: RequestOptions = {}): Promise<T> {
+  if (WRITE_METHODS.has((options.method || 'GET').toUpperCase())) await ensureCsrfToken();
   const url = appendQuery(apiUrl(op, options.params), options.query);
   const body =
     options.body === undefined || options.body === null ? undefined : JSON.stringify(options.body);
@@ -248,7 +271,11 @@ export async function request<T>(op: ApiOperationId, options: RequestOptions = {
     }
     throw error;
   }
-  return (await readBody(response)) as T;
+  const payload = await readBody(response);
+  if (isRecord(payload) && isRecord(payload.data) && typeof payload.data.csrfToken === 'string') {
+    csrfToken = payload.data.csrfToken;
+  }
+  return payload as T;
 }
 
 /** 文件名安全化：去掉路径分隔符、控制字符与 `..`，避免 `Content-Disposition` 注入穿越。 */

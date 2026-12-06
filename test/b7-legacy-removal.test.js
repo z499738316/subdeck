@@ -230,6 +230,7 @@ test('运行时依赖白名单与 Docker healthcheck 不变', () => {
     '@fastify/compress',
     '@fastify/cookie',
     '@fastify/cors',
+    '@fastify/csrf-protection',
     '@fastify/env',
     '@fastify/etag',
 

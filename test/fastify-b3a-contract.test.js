@@ -136,6 +136,13 @@ function assertStrictObjects(schema, trail, errors) {
   if (schema.items) assertStrictObjects(schema.items, [...trail, '[]'], errors);
 }
 
+function withoutCsrf(value) {
+  if (!value || typeof value !== 'object' || !value.data) return value;
+  const data = { ...value.data };
+  delete data.csrfToken;
+  return { ...value, data };
+}
+
 test('生成器两次逐字节一致且与 committed 生成物一致', () => {
   const dirs = [0, 1].map(() => fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-b3a-contract-')));
   try {
@@ -276,7 +283,10 @@ test('旧路径 404、HEAD/OPTIONS 405+Allow、根/deck 同输入同状态', asy
     url: '/deck/api/v1/auth/me',
     headers: { cookie },
   });
-  assert.deepEqual(JSON.parse(deckMe.payload).data, JSON.parse(rootMe.payload).data);
+  assert.deepEqual(
+    withoutCsrf(JSON.parse(deckMe.payload)),
+    withoutCsrf(JSON.parse(rootMe.payload)),
+  );
 
   const rootSettings = await app.inject({
     method: 'GET',

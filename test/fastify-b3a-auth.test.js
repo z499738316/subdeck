@@ -41,6 +41,13 @@ async function rawRequest(port, method, url, { headers = {}, body } = {}) {
   });
 }
 
+function withoutCsrf(value) {
+  if (!value || typeof value !== 'object' || !value.data) return value;
+  const data = { ...value.data };
+  delete data.csrfToken;
+  return { ...value, data };
+}
+
 test('匿名 me 四字段 + 备案号；未初始化 login 409', async (t) => {
   const context = await createB3aApp();
   t.after(() => closeB3a(context));
@@ -55,7 +62,8 @@ test('匿名 me 四字段 + 备案号；未初始化 login 409', async (t) => {
   assert.equal(typeof data.version, 'string');
   assert.equal(data.icpNumber, '');
   assert.equal(data.policeNumber, '');
-  assert.equal(me.headers['set-cookie'], undefined);
+  const meCookie = String(me.headers['set-cookie'] || '');
+  if (meCookie) assert.match(meCookie, /^_csrf=/);
 
   const login = await app.inject({
     method: 'POST',
@@ -184,7 +192,7 @@ test('login 401 同体、logout 204 幂等、根/deck 一致', async (t) => {
     url: '/deck/api/v1/auth/me',
     headers: { cookie },
   });
-  assert.deepEqual(jsonOf(deckMe).data, jsonOf(me).data);
+  assert.deepEqual(withoutCsrf(jsonOf(deckMe)), withoutCsrf(jsonOf(me)));
 
   const logout = await app.inject({
     method: 'POST',

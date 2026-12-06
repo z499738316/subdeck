@@ -79,7 +79,14 @@ test('/、/deck、/deck/ 返回同一份 index.html，无重定向', async () =>
 test('静态资源、auth API、404 在根路径与 /deck 下一致', async () => {
   await pair('/assets/app.js', '/deck/assets/app.js');
   await pair('/favicon.svg', '/deck/favicon.svg');
-  await pair('/api/v1/auth/me', '/deck/api/v1/auth/me');
+  const rootMe = await app.inject('/api/v1/auth/me');
+  const deckMe = await app.inject('/deck/api/v1/auth/me');
+  const stripCsrf = (response) => {
+    const body = JSON.parse(response.payload);
+    delete body.data.csrfToken;
+    return body;
+  };
+  assert.deepEqual(stripCsrf(deckMe), stripCsrf(rootMe));
   await pair('/nope', '/deck/nope');
   await pair('/api/v1/nope', '/deck/api/v1/nope');
 });

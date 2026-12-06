@@ -85,6 +85,13 @@ function errorCode(response) {
   return JSON.parse(payloadOf(response)).error.code;
 }
 
+function withoutCsrf(value) {
+  if (!value || typeof value !== 'object' || !value.data) return value;
+  const data = { ...value.data };
+  delete data.csrfToken;
+  return { ...value, data };
+}
+
 test('未初始化：me 200 未认证；login 409 not_initialized', async () => {
   const me = await send('/api/v1/auth/me');
   assert.equal(me.status, 200);
@@ -169,7 +176,7 @@ test('me：未登录 authenticated false；带 Cookie authenticated true 且带�
   const deck = await send('/deck/api/v1/auth/me', {
     headers: { cookie: cookieHeader(sessionCookie) },
   });
-  assert.deepEqual(deck.json(), authed.json());
+  assert.deepEqual(withoutCsrf(deck.json()), withoutCsrf(authed.json()));
 });
 
 test('logout 204 + 清 Cookie 且幂等', async () => {

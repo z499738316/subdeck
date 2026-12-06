@@ -33,6 +33,24 @@ export async function setupAdmin(app, { username = 'admin', password = 'admin-pa
   return { cookie: sessionCookie(res), username, password };
 }
 
+async function loadCsrf(app, cookie) {
+  const me = await app.inject({
+    method: 'GET',
+    url: '/api/v1/auth/me',
+    headers: { cookie },
+  });
+  let csrfToken;
+  try {
+    csrfToken = JSON.parse(me.payload).data.csrfToken;
+  } catch {
+    csrfToken = '';
+  }
+  const raw = me.headers['set-cookie'];
+  const text = Array.isArray(raw) ? raw.join(';') : String(raw || '');
+  const match = /(?:^|,\s*)_csrf=([^;,]+)/.exec(text);
+  return { csrfToken, csrfCookie: match ? `_csrf=${match[1]}` : '' };
+}
+
 export async function createB5bApp(options = {}) {
   const {
     withSecretKey = true,
@@ -42,14 +60,18 @@ export async function createB5bApp(options = {}) {
     ...appOptions
   } = options;
   const dir = makeTempDir();
-  let key = null;
-  if (withSecretKey) key = generateSecretKey(path.join(dir, 'secret.key'));
+  const key = withSecretKey ? generateSecretKey(path.join(dir, 'secret.key')) : null;
   const { db } = initDb({ dataDir: dir });
   const app = await buildApp({ db, dataDir: dir, fetchImpl, ...appOptions });
   const env = { app, db, dir, key };
   if (seed) await seed(env);
   let cookie = '';
-  if (withAdmin) ({ cookie } = await setupAdmin(app));
+  let csrfToken;
+  let csrfCookie;
+  if (withAdmin) {
+    ({ cookie } = await setupAdmin(app));
+    ({ csrfToken, csrfCookie } = await loadCsrf(app, cookie));
+  }
   return {
     ...env,
     cookie,
@@ -63,9 +85,13 @@ export async function createB5bApp(options = {}) {
         method,
         url,
         headers: {
-          ...(cookie ? { cookie } : {}),
+          ...(() => {
+            const cookieHeader = [cookie, csrfCookie].filter(Boolean).join('; ');
+            return cookieHeader ? { cookie: cookieHeader } : {};
+          })(),
           ...(payload === undefined ? {} : { 'content-type': 'application/json' }),
           ...(payload === undefined ? {} : { origin: origin || 'http://localhost' }),
+          ...(payload === undefined || !csrfToken ? {} : { 'x-csrf-token': csrfToken }),
           ...headers,
         },
         ...(payload === undefined ? {} : { payload }),

@@ -92,6 +92,7 @@ async function handleMe(request, reply, context) {
     version: VERSION,
     icpNumber: sanitizeText(filing?.icpNumber, 64),
     policeNumber: sanitizeText(filing?.policeNumber, 64),
+    csrfToken: reply.generateCsrf(),
   };
   reply.header('Cache-Control', 'no-store').type('application/json; charset=utf-8');
   return reply.send({ data });

@@ -89,6 +89,7 @@ test('web 前端不引用服务端平台层；B2 不新增源码依赖', () => {
     '@fastify/compress',
     '@fastify/cookie',
     '@fastify/cors',
+    '@fastify/csrf-protection',
     '@fastify/env',
     '@fastify/etag',
 

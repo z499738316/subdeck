@@ -42408,7 +42408,8 @@
               "username",
               "version",
               "icpNumber",
-              "policeNumber"
+              "policeNumber",
+              "csrfToken"
             ],
             "additionalProperties": false,
             "properties": {
@@ -42428,6 +42429,9 @@
                 "type": "string"
               },
               "policeNumber": {
+                "type": "string"
+              },
+              "csrfToken": {
                 "type": "string"
               }
             }

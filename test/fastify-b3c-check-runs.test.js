@@ -354,9 +354,19 @@ test('真实端口：创建与查询头体一致', async (t) => {
   const ctx = await makeContext(t, { fetch: createFetchStub(() => responseJson({ sites: [] })) });
   seedAll(ctx.db);
   const base = await ctx.listen();
+  const me = await fetch(`${base}/api/v1/auth/me`, { headers: { cookie: ctx.cookie } });
+  const csrfToken = (await me.json()).data.csrfToken;
+  const setCookie = me.headers.get('set-cookie') || '';
+  const csrfMatch = /(?:^|,\s*)_csrf=([^;,]+)/.exec(setCookie);
+  const cookie = `${ctx.cookie}${csrfMatch ? `; _csrf=${csrfMatch[1]}` : ''}`;
   const res = await fetch(`${base}/api/v1/check-runs`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', cookie: ctx.cookie, origin: base },
+    headers: {
+      'content-type': 'application/json',
+      cookie,
+      origin: base,
+      'x-csrf-token': csrfToken,
+    },
     body: JSON.stringify({ type: 'book-source', scope: { mode: 'all' } }),
   });
   assert.equal(res.status, 202);

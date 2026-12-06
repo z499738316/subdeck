@@ -153,12 +153,12 @@ async function registerCrossCutting(app, options) {
     sink: options.accessLogSink,
     errorSink: options.accessLogErrorSink,
   });
-  registerCsrf(app);
   registerAuthGuard(app, {
     authService: options.authService,
     resolveSession: options.resolveSession,
     sessionCookieName: options.sessionCookieName,
   });
+  await registerCsrf(app);
   registerRequestGuards(app, {
     contentTypes: ['application/json', ...Object.keys(options.contentTypeParsers)],
   });

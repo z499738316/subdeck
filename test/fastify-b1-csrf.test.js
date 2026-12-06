@@ -15,11 +15,22 @@ app.post('/api/v1/__csrf/protected', protectedHandler);
 app.get('/api/v1/__csrf/protected', protectedHandler);
 let port = 0;
 let origin = '';
+let csrfToken = '';
+let csrfCookie = '';
 
 before(async () => {
   await app.listen({ port: 0, host: '127.0.0.1' });
   port = app.server.address().port;
   origin = `http://127.0.0.1:${port}`;
+  const me = await request(port, {
+    path: '/api/v1/auth/me',
+    headers: { cookie: `cd_session=${VALID_SESSION}` },
+  });
+  csrfToken = me.json().data.csrfToken;
+  const raw = me.headers['set-cookie'];
+  const text = Array.isArray(raw) ? raw.join(';') : String(raw || '');
+  const match = /(?:^|,\s*)_csrf=([^;,]+)/.exec(text);
+  if (match) csrfCookie = `_csrf=${match[1]}`;
 });
 
 after(async () => {
@@ -37,7 +48,11 @@ function authed(options = {}) {
   }
   return {
     ...options,
-    headers: { cookie: `cd_session=${VALID_SESSION}`, ...headers },
+    headers: {
+      cookie: `cd_session=${VALID_SESSION}${csrfCookie ? `; ${csrfCookie}` : ''}`,
+      ...(csrfToken ? { 'x-csrf-token': csrfToken } : {}),
+      ...headers,
+    },
   };
 }
 
