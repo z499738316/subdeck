@@ -182,7 +182,7 @@ const aiExisting = {
     targets: [{ resourceId: 61, model: 'chat-a', type: 'chat', priority: 20, weight: 10 }],
     scene: 'all',
   },
-  publicPath: '/cc/ai-7k2m9q1x',
+  publicPath: '/ai/ai-7k2m9q1x',
   stats: {},
 } as Aggregate;
 
@@ -217,7 +217,7 @@ describe('AI 聚合编辑器 header 与主体', () => {
     expect(summary.textContent).toContain('1 个目标');
     expect(summary.textContent).toContain('2 个对外名');
     expect(summary.textContent).toContain('健康 1/1');
-    expect(summary.textContent).toContain('/cc/ai-7k2m9q1x');
+    expect(summary.textContent).toContain('/ai/ai-7k2m9q1x');
     expect(screen.getAllByLabelText(/^名称/)).toHaveLength(1);
     expect(document.body.textContent).not.toContain('类型创建后不可更改');
     expect(screen.getByRole('heading', { name: '基础' })).not.toBeNull();
@@ -241,7 +241,7 @@ describe('AI 聚合编辑器 header 新建态与非 AI 类型', () => {
     const summary = screen.getByTestId('ai-editor-summary');
     expect(summary.textContent).toContain('0 个目标');
     expect(summary.textContent).toContain('健康 —');
-    expect(summary.textContent).not.toContain('/cc/');
+    expect(summary.textContent).not.toContain('/ai/');
   });
 
   it('非 AI 类型仍显示只读类型块与原有 header', () => {

@@ -77,7 +77,7 @@ function aiAggregate(
     createdAt: '',
     updatedAt: '',
     subscriptions: [],
-    publicPath: `/cc/ai-${id}`,
+    publicPath: `/ai/ai-${id}`,
     stats: { hasAccessToken: true },
   };
 }

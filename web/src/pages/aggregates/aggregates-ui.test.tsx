@@ -735,7 +735,7 @@ function gridFixtures(): Aggregate[] {
     aggregate({ id: 102, kind: 'rules', config: { ruleType: 'proxy' } }),
     aggregate({ id: 103, kind: 'rules', config: { ruleType: 'replace' } }),
     aggregate({ id: 104, kind: 'tvbox', publicPath: '/tvbox/demo.json' }),
-    aggregate({ id: 105, kind: 'ai', publicPath: '/cc/demo', stats: { models: 2 } }),
+    aggregate({ id: 105, kind: 'ai', publicPath: '/ai/demo', stats: { models: 2 } }),
     aggregate({ id: 106, kind: 'profile', publicPath: '/profile/demo.yaml' }),
   ];
 }

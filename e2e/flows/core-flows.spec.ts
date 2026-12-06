@@ -86,7 +86,7 @@ test('F02 规则编辑：脏标记、保存、历史版本、去聚合发布', a
 });
 
 test('F03 聚合发布：停用返回 404，恢复后带 token 返回 200', async ({ page }) => {
-  const publicPath = `/rules/proxy/${fixtures.aggRules.slug}.list`;
+  const publicPath = `/rules/proxy/${fixtures.aggRules.slug}`;
   const withToken = `?token=${encodeURIComponent(fixtures.aggRules.accessToken)}`;
   await openPage(page, '#/aggregates', 'page-aggregates');
   const dialog = await openAggregateEditor(page, 'rules', fixtures.aggRules.id);
@@ -123,7 +123,7 @@ test('F04 书源体检分区与公开书源链接', async ({ page }) => {
   const resourceLink = await api.get(`/booksource/${fixtures.bookSource.slug}.json`);
   expect(resourceLink.status(), '资源直链应 404').toBe(404);
   const aggregateLink = await api.get(
-    `/booksource/${fixtures.aggBookSource.slug}.json?token=${encodeURIComponent(
+    `/booksource/${fixtures.aggBookSource.slug}?token=${encodeURIComponent(
       fixtures.aggBookSource.accessToken,
     )}`,
   );
@@ -253,7 +253,7 @@ test('F05d 强制密钥聚合编辑器只有轮换，没有清除', async ({ pag
 
 test('F08 日志：访问/操作详情与日志设置', async ({ page }) => {
   const seeded = await api.get(
-    `/rules/proxy/${fixtures.aggRules.slug}.list?token=${encodeURIComponent(
+    `/rules/proxy/${fixtures.aggRules.slug}?token=${encodeURIComponent(
       fixtures.aggRules.accessToken,
     )}`,
   );

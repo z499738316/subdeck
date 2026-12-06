@@ -147,7 +147,8 @@ async function expectLegacyNotFound(path: string, label: string): Promise<void> 
   const response = await api.get(path, { maxRedirects: 0 });
   expect(response.status(), `${label} 资源直链应 404`).toBe(404);
   expect(response.headers()['cache-control'], `${label} 404 不可缓存`).toBe('no-store');
-  expect(response.headers().etag, `${label} 404 ETag`).toBeTruthy();
+  // 4.1 起公开作用域的 4xx 在 onSend 移除 ETag，404 不提供内容指纹。
+  expect(response.headers().etag, `${label} 404 不应带 ETag`).toBeUndefined();
   expect(response.headers()['last-modified'], `${label} 404 不应带 Last-Modified`).toBeUndefined();
   expect((await response.text()).trim(), `${label} 404 文案`).toBe('Not Found');
 
@@ -238,11 +239,11 @@ test('R2-P-02 资源直链全部 404 且不可缓存，聚合链接是唯一发�
   expect(unknown.status()).toBe(404);
   expect((await unknown.text()).trim()).toBe('Not Found');
   expect(unknown.headers()['cache-control']).toBe('no-store');
-  expect(unknown.headers().etag).toBeTruthy();
+  expect(unknown.headers().etag, '未知 slug 404 不应带 ETag').toBeUndefined();
 
   // 聚合链接（同形路径的新 slug）是发布出口：无 token 404，带 token 200。
   const publicPath = fileAggregate.publicPath;
-  expect(publicPath).toMatch(/^\/opml\/[A-Za-z0-9._-]+(?:\.xml)?$/);
+  expect(publicPath).toMatch(/^\/opml\/[A-Za-z0-9_-]+$/);
   const denied = await api.get(publicPath, { maxRedirects: 0 });
   expect(denied.status(), '聚合链接缺少 token 应 404').toBe(404);
   expect(denied.headers()['cache-control']).toBe('no-store');

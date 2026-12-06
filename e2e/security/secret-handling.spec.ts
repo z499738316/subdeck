@@ -121,7 +121,7 @@ async function expectAggregateKeyRequired(
   await dialog.getByRole('button', { name: '保存并发布' }).click();
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText('访问密钥已开启，请填写密钥或关闭开关')).toBeVisible();
-  const aggregatePublic = `/rules/proxy/${aggregate.slug}.list`;
+  const aggregatePublic = `/rules/proxy/${aggregate.slug}`;
   expect((await api.get(aggregatePublic)).status(), '未保存时聚合仍保持无密钥状态').toBe(200);
 
   await dialog.locator('input[type="password"]').fill(token);
@@ -225,7 +225,7 @@ test('SEC-04 聚合轮换后旧 token 立即失效', async ({ page }) => {
   });
   expect(updated.status(), await updated.text()).toBe(200);
 
-  const publicPath = `/rules/proxy/${fixtures.aggRules.slug}.list`;
+  const publicPath = `/rules/proxy/${fixtures.aggRules.slug}`;
   const oldAccess = await api.get(
     `${publicPath}?token=${encodeURIComponent(fixtures.aggRules.accessToken)}`,
   );
@@ -575,7 +575,7 @@ test('SEC-12 非 profile 聚合已有密钥可被识别，轮换/清除后状态
     accessToken: existingToken,
     enabled: true,
   });
-  const publicPath = `/rules/proxy/${aggregate.slug}.list`;
+  const publicPath = `/rules/proxy/${aggregate.slug}`;
   try {
     // 后端确实已保护：无 token 拒绝，旧 token 可访问。
     expect([401, 403, 404], '已有密钥的聚合公开链接必须鉴权').toContain(

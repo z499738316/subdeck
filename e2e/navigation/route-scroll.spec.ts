@@ -91,7 +91,7 @@ test('查询参数非 POP 回框顶，缓存不清空，后退恢复', async ({ 
   // 造 24 条真实访问日志，让访问日志页在 1440×900 必须框内滚动。
   for (let index = 0; index < 24; index += 1) {
     await api.get(
-      `/rules/proxy/${fixtures.aggRules.slug}.list?token=${encodeURIComponent(
+      `/rules/proxy/${fixtures.aggRules.slug}?token=${encodeURIComponent(
         fixtures.aggRules.accessToken,
       )}`,
     );

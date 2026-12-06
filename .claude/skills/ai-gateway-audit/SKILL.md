@@ -1,6 +1,6 @@
 ---
 name: ai-gateway-audit
-description: Sub-Deck AI 网关「测试→决策→修复→复核」闭环，仅在研发/测试阶段内部由对应角色显式调用。当任务要求测试、验收、审查或修复 AI 模型资源/AI 聚合网关（/cc 路由、Anthropic/OpenAI 协议转换、thinking、count_tokens、错误映射、鉴权/CORS、故障转移），或改动 src/modules/ai-gateway/**、src/modules/ai-tools/**、src/modules/b5a/gateway/**、test/fastify-b5a-*.test.js 时使用。只改代码和测试，不提交、不推送、不部署，不绕过流水线门禁。
+description: Sub-Deck AI 网关「测试→决策→修复→复核」闭环，仅在研发/测试阶段内部由对应角色显式调用。当任务要求测试、验收、审查或修复 AI 模型资源/AI 聚合网关（/ai 路由、Anthropic/OpenAI 协议转换、thinking、count_tokens、错误映射、鉴权/CORS、故障转移），或改动 src/modules/ai-gateway/**、src/modules/ai-tools/**、src/modules/b5a/gateway/**、test/fastify-b5a-*.test.js 时使用。只改代码和测试，不提交、不推送、不部署，不绕过流水线门禁。
 ---
 
 # AI 网关测试-决策-修复-复核
@@ -118,7 +118,7 @@ description: Sub-Deck AI 网关「测试→决策→修复→复核」闭环，�
 | 区域 | 必测用例 |
 | --- | --- |
 | 认证 | `x-api-key`、`Authorization: Bearer`、`x-access-token`、`?token=` 任一匹配；错误 token 401；`?token=` 不出现在访问日志 |
-| request-id | 所有 `/cc` 响应（含 401、404、405、OPTIONS）带 `request-id` 和 `x-request-id`；CORS 暴露这两个头 |
+| request-id | 所有 `/ai` 响应（含 401、404、405、OPTIONS）带 `request-id` 和 `x-request-id`；CORS 暴露这两个头 |
 | 模型 | `/v1/models` 列表；`/v1/models/<id>` 详情；未知模型 404；非法百分号编码 400；HEAD；停用/无 Key 资源被过滤 |
 | 入站校验 | Anthropic 缺 `max_tokens` 400；非法 `max_tokens` 400；空 `messages` 400；role 只允许 user/assistant/system（对话中段 system 消息透传）；thinking 结构/旧式预算/`enabled` 与 tool_choice 冲突 400；`adaptive`/`between_tools` 透传 |
 | thinking | 优先级：全局 DB 紧急覆盖（settings `ai_thinking_override`：always/never/none，运行时可翻、立即生效、无缓存）> per-resource `ai.thinkingPolicy`（always/never/auto，落库列 `ai_thinking_policy`，读写路径不丢）> 设置页的模式/阈值（settings `ai_thinking_mode`：off/passthrough，`ai_thinking_min_max_tokens`：非负整数；空串=未设置跟随 env，非法值按未设置处理，同样运行时可翻、立即生效、无缓存）> env（passthrough / 阈值）> 默认（off / 1024）；任何一级都不覆盖客户端显式 `thinking`，OpenAI 上游永不注入。auto：未显式提供且 `max_tokens` 低于生效阈值（设置页 > env > 默认 1024）或强制工具选择（`tool_choice` 为 `any`/`tool`）时补 `{type:"disabled"}`；预算足够且非强制工具选择时不注入；显式 enabled/disabled/adaptive/between_tools 原样保留；补的 disabled 被上游 400 拒绝时去掉重试一次；模式 passthrough（设置页或 `AI_THINKING_MODE`）或阈值 0（设置页或 `AI_THINKING_MIN_MAX_TOKENS`）都不注入（阈值 0 对消息与 count_tokens 两条路径都生效）；override=always 压过 env passthrough/阈值 0 与 per-resource never，override=never 压过 per-resource always；count_tokens 删掉 `max_tokens` 后除阈值 0 / never / override=never 外仍注入，且同样遵守 override 与 per-resource 策略；注入返回新对象、不注入返回原对象（引用相等驱动去字段重试） |
@@ -149,7 +149,7 @@ description: Sub-Deck AI 网关「测试→决策→修复→复核」闭环，�
   - F07 thinking.signature 使用 message id：伪造“真签名”更糟，还会破坏 thinking 回放；显式开启 thinking 时保留现状。
   - F09 任意模型名被接受、响应 model 固定：模型名覆盖是 AI 网关的核心设计，加白名单会破坏 Claude Code 主用途。
   - F13 特殊 token 偶尔泄漏：属于上游模型输出行为，通用过滤有误伤风险，先观察。
-  - F14 `/cc/<slug>` 根路径返回 401：有意的鉴权设计；探活使用 `/deck/api/auth/me`，不要放开网关根路径。
+  - F14 `/ai/<slug>` 根路径返回 401：有意的鉴权设计；探活使用 `/api/v1/auth/me`，不要放开网关根路径。
   - F15 `anthropic-version` 不校验：缺失或格式错误会归一化到默认值，合法但不受支持的版本交给上游判断；硬编码白名单会误伤新版本。
   - R3-04 无 event 行且无字符串 `type` 的 data-only 帧（Anthropic 透传、Anthropic→OpenAI 转换）：无法确认语义，可能夹带上游密钥或地址，统一降级为通用错误是有意的安全取舍；Anthropic 官方 SSE 总带 `event` 行和 `type`，正常客户端不受影响。纯文本心跳（`ping`、`pong`、`keep-alive`、`keepalive`、`heartbeat`、`noop`）是明确的已知安全值，与注释心跳等价，不降级。
   - F-02 OpenAI 透传中没有任何错误标记的 data-only 帧（如 `{"message":...}`、标量、大写 `Event:` 字段）：SSE 字段名大小写敏感，这些不是协议层错误事件；且兼容上游可能用无 `choices` 的扩展帧传用量等信息，统一降级会破坏正常流。因此对无 `event` 行的 JSON data-only 帧按纯中继原样转发；带 `event` 行的具名事件必须按事件语义处理，具名非 error 事件下的数组/标量/非 JSON data 降级为通用错误，避免上游把密钥或地址塞进事件数据；纯文本心跳（`data: ping` 等）与注释心跳等价，不在此列，跳过或原样转发。

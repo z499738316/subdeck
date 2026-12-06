@@ -1050,7 +1050,7 @@ location ~ ^/install(?:/|$) {
 }
 
 # .sh 与离线包：no-store 由应用返回；反代不得缓存，且离线包为 chunked 流式响应。
-location ~ ^/(deck/)?api/hosts/\d+/(install-script|offline-package)$ {
+location ~ ^/api/v1/hosts/\d+/(install-script|offline-package)$ {
     proxy_pass http://127.0.0.1:8787;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
@@ -1067,7 +1067,7 @@ location ~ ^/(deck/)?api/hosts/\d+/(install-script|offline-package)$ {
 
 - 站点不得启用 `proxy_cache`；外层 CDN/ESA 若无法按路径绕过缓存或日志，`/install/<id>` 与两个下载接口不得经过该 CDN。
 - `X-Subdeck-Base` 必须透传（下载接口据此生成基地址），缺失或为 HTTP 时应用返回 400。
-- 上线后用假 id 请求 `/install/FAKE-<随机>` 与旧路径 `/i/FAKE-<随机>`，确认 access log 不出现该值；`error_log` 在上游错误时可能记录请求行，需同口径检查或接受残余风险。
+- 上线后用假 id 请求 `/install/FAKE-<随机>`，确认 access log 不出现该值；`error_log` 在上游错误时可能记录请求行，需同口径检查或接受残余风险。
 - 限流按客户端 IP 计数：确认 `TRUST_PROXY`/`PROXY_SOCKET`/`PROXY_SECRET` 让应用解析真实 IP，否则所有请求共享同一个 30/20/5 次每分钟的桶。
 
 ### Docker + Unix socket（来源 IP 更可靠）

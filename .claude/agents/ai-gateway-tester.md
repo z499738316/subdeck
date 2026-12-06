@@ -15,14 +15,14 @@ tools: Bash, Read, Grep, Glob
 ## 测试对象
 
 - AI 模型资源：`kind = ai_model`，字段 `protocol`（anthropic/openai）、`baseUrl`、`model`、`auth`、API Key。
-- AI 聚合网关：`kind = ai`，入口 `/cc/<slug>`、`/v1/models`、`/v1/messages`、`/v1/messages/count_tokens`、`/v1/chat/completions`、`/v1/responses`。
+- AI 聚合网关：`kind = ai`，入口 `/ai/<slug>`、`/v1/models`、`/v1/messages`、`/v1/messages/count_tokens`、`/v1/chat/completions`、`/v1/responses`。
 - 客户端默认 Anthropic Messages 协议；上游可以是 Anthropic 或 OpenAI。
-- 重点模拟 Claude Code / CC-Switch：`ANTHROPIC_BASE_URL=http://<host>/cc/<slug>`、`ANTHROPIC_AUTH_TOKEN=<聚合 token>`。
+- 重点模拟 Claude Code / CC-Switch：`ANTHROPIC_BASE_URL=http://<host>/ai/<slug>`、`ANTHROPIC_AUTH_TOKEN=<聚合 token>`。
 
 ## 代码位置
 
 - `src/modules/ai-gateway/`（`routing/`、`stream/`、`handlers/`、`public/`、`providers/`、`usage/`）
-- `src/modules/ai-gateway/protocol/`、`sanitize.js`；`/cc` 入口在 `src/modules/b5a/gateway/plugin.js`
+- `src/modules/ai-gateway/protocol/`、`sanitize.js`；`/ai` 入口在 `src/modules/b5a/gateway/plugin.js`
 - 测试：`test/fastify-b5a-*.test.js`、`test/ai-protocol.test.js`、`test/fastify-b5a-ai-tools.test.js`
 
 ## 必跑测试

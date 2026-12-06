@@ -363,7 +363,7 @@ test('K-11 数据 API 401 回登录并保留 returnHash，登录后返回原页'
 test('K-12 图表有摘要且数据表可键盘打开', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginApi(page.request);
-  const publicUrl = `/rules/proxy/${fixtures.aggRules.slug}.list?token=${encodeURIComponent(
+  const publicUrl = `/rules/proxy/${fixtures.aggRules.slug}?token=${encodeURIComponent(
     fixtures.aggRules.accessToken,
   )}`;
   const access = await api.get(publicUrl);

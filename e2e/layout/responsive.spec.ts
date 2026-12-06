@@ -108,7 +108,7 @@ const pageGroups = [
 async function seedAccessLog(): Promise<void> {
   // 造一条真实访问记录，确保移动端卡片/表格有数据行可验证。
   await api.get(
-    `/rules/proxy/${fixtures.aggRules.slug}.list?token=${encodeURIComponent(
+    `/rules/proxy/${fixtures.aggRules.slug}?token=${encodeURIComponent(
       fixtures.aggRules.accessToken,
     )}`,
   );

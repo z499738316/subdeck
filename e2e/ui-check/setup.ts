@@ -15,7 +15,7 @@ export default async function uiCheckGlobalSetup(): Promise<void> {
     await loginApi(api);
     const fixtures = await seedFixtures(api, 'uicheck-');
     const token = encodeURIComponent(fixtures.aggRules.accessToken);
-    await api.get(`/rules/proxy/${fixtures.aggRules.slug}.list?token=${token}`);
+    await api.get(`/rules/proxy/${fixtures.aggRules.slug}?token=${token}`);
   } finally {
     await api.dispose();
   }
