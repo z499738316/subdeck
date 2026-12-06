@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-06
+updated: 2026-12-07
 canonical_for: ["changelog"]
 supersedes: []
 ---
@@ -12,6 +12,18 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
+
+### 4.1.1（2026-12-07）
+
+移除内部一次性工具与死代码，并修复资源自动同步、列表刷新和体检联动问题。
+
+- **资源自动同步**：到期条件与 `LIMIT` 下推到同一条 SQL，并加单飞；资源超过 20 个时不再出现部分资源长期不更新，单轮同步也不会与下一轮重叠。
+- **列表刷新容错**：资源、代理订阅与 MCP 列表在后台刷新失败时保留已加载卡片并提示「刷新失败」，不再整页替换为错误态；首次加载失败仍显示错误页。
+- **TVBox 体检联动**：体检结束后正确失效 TVBox 运行列表，编辑器不再展示旧记录。
+- **主题与日志**：跟随系统深浅色变化时同步更新主题菜单与 Toaster；日志页刷新按钮只响应日志相关请求；访问日志的超长 detail 会降级为合法摘要。
+- **维护**：移除旧 `src/infra/crypto.js`/`paths.js`、MCP/监控/versions 死副本、前端无引用组件与内部一次性迁移/重随机工具；公开树收缩并归档历史报告。无 API、数据或配置变更。
+- **不兼容变更（旧 → 新）**：无。
+- **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.js` 兜底、`README.md`、`README.en.md` 统一为 4.1.1；`/health` 返回 `{"status":"ok","version":"4.1.1"}`，MCP `serverInfo.version` 同步。
 
 ### 4.1.0（2026-12-06）
 
