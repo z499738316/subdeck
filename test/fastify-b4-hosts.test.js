@@ -491,7 +491,7 @@ test('B4-AC-01 rotate：lastRotatedAt 无 token，旧 token 与旧短链立即�
 
   const report = await context.app.inject({
     method: 'POST',
-    url: '/api/host/report',
+    url: '/api/v1/host/report',
     headers: { authorization: `Bearer ${oldToken}`, 'content-type': 'application/json' },
     payload: JSON.stringify({ ts: Math.floor(Date.now() / 1000) }),
   });
@@ -520,7 +520,7 @@ test('B4-AC-01 install-command：命令结构、版本、非法 base 与审计',
     assert.equal(typeof body.data[key], 'string');
     assert.ok(body.data[key].includes(AGENT_VERSION), `${key} 缺少版本`);
     assert.ok(body.data[key].includes(WRITE_BASE), `${key} 缺少基地址`);
-    assert.ok(body.data[key].includes(`/api/host/agent/${AGENT_VERSION}/install.sh`), key);
+    assert.ok(body.data[key].includes(`/api/v1/host/agent/${AGENT_VERSION}/install.sh`), key);
   }
   assert.notEqual(body.data.root, body.data.sudo);
 

@@ -61,7 +61,7 @@ func TestReporterPayloadAndHeaders(t *testing.T) {
 	if outcome.Err != nil || outcome.Status != http.StatusNoContent {
 		t.Fatalf("outcome = %#v", outcome)
 	}
-	if captured.Method != http.MethodPost || captured.URL.Path != "/api/host/report" {
+	if captured.Method != http.MethodPost || captured.URL.Path != "/api/v1/host/report" {
 		t.Fatalf("request = %s %s", captured.Method, captured.URL.Path)
 	}
 	if captured.Header.Get("Authorization") != "Bearer test-secret-value" {
@@ -127,7 +127,7 @@ func TestReporterOmitsUnprobedFields(t *testing.T) {
 func TestReporterRejectsRedirects(t *testing.T) {
 	var followed int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/host/report" {
+		if r.URL.Path == "/api/v1/host/report" {
 			http.Redirect(w, r, "/target", http.StatusFound)
 			return
 		}

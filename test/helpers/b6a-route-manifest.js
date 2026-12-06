@@ -97,11 +97,11 @@ function assertExternal(tuples, { keyOf, expand, HTTP_METHODS }) {
   assert.deepEqual(
     external.map(keyOf).sort(),
     expand(HTTP_METHODS, [
-      '/api/host/report',
-      '/api/host/report/*',
-      '/api/host/agent/:version/:file',
-      '/api/host/agent',
-      '/api/host/agent/*',
+      '/api/v1/host/report',
+      '/api/v1/host/report/*',
+      '/api/v1/host/agent/:version/:file',
+      '/api/v1/host/agent',
+      '/api/v1/host/agent/*',
       '/i',
       '/i/:id',
       '/i/*',
@@ -145,11 +145,11 @@ function assertDeckCopies(tuples, { keyOf, expand, HTTP_METHODS }) {
       .map(keyOf)
       .sort(),
     expand(HTTP_METHODS, [
-      '/deck/api/host/report',
-      '/deck/api/host/report/*',
-      '/deck/api/host/agent/:version/:file',
-      '/deck/api/host/agent',
-      '/deck/api/host/agent/*',
+      '/deck/api/v1/host/report',
+      '/deck/api/v1/host/report/*',
+      '/deck/api/v1/host/agent/:version/:file',
+      '/deck/api/v1/host/agent',
+      '/deck/api/v1/host/agent/*',
     ]),
   );
 }

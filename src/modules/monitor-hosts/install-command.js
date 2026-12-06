@@ -121,8 +121,8 @@ export function assertSafePingTarget(pingTarget) {
 }
 
 function commandPrefix(base, version) {
-  const installUrl = `${base}/api/host/agent/${version}/install.sh`;
-  const sumsUrl = `${base}/api/host/agent/${version}/SHA256SUMS`;
+  const installUrl = `${base}/api/v1/host/agent/${version}/install.sh`;
+  const sumsUrl = `${base}/api/v1/host/agent/${version}/SHA256SUMS`;
   return (
     `( d=$(mktemp -d) || exit 1; umask 077; trap 'rm -rf "$d"' EXIT INT TERM HUP; ` +
     `${DOWNLOAD_HELPER}; ` +

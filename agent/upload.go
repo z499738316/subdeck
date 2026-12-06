@@ -82,7 +82,7 @@ func NewReporter(cfg *Config, agentVersion string) *Reporter {
 		DisableKeepAlives:   true,
 	}
 	return &Reporter{
-		endpoint: strings.TrimRight(cfg.BaseURL, "/") + "/api/host/report",
+		endpoint: strings.TrimRight(cfg.BaseURL, "/") + "/api/v1/host/report",
 		token:    cfg.Token,
 		version:  agentVersion,
 		client: &http.Client{

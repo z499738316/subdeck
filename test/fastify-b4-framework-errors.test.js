@@ -94,21 +94,25 @@ test('非法百分号：status-page 404 HTML、/i 404/405 文本、report 404 JS
   assert.equal(iPost.text, 'Method Not Allowed');
   assertGlobalHeaders(iPost);
 
-  assertOldJson404(await rawRequest(port, { method: 'POST', path: '/api/host/report/%zz' }));
-  assertOldJson404(await rawRequest(port, { method: 'GET', path: '/api/host/report/%zz' }));
-  assertOldJson404(await rawRequest(port, { method: 'POST', path: '/deck/api/host/report/%zz' }));
+  assertOldJson404(await rawRequest(port, { method: 'POST', path: '/api/v1/host/report/%zz' }));
+  assertOldJson404(await rawRequest(port, { method: 'GET', path: '/api/v1/host/report/%zz' }));
+  assertOldJson404(
+    await rawRequest(port, { method: 'POST', path: '/deck/api/v1/host/report/%zz' }),
+  );
 
-  assertPlain404(await rawRequest(port, { path: '/api/host/agent/%zz' }));
-  assertPlain404(await rawRequest(port, { path: '/api/host/agent/3.0.0/%zz' }));
-  assertOldJson404(await rawRequest(port, { method: 'POST', path: '/api/host/agent/3.0.0/%zz' }));
+  assertPlain404(await rawRequest(port, { path: '/api/v1/host/agent/%zz' }));
+  assertPlain404(await rawRequest(port, { path: '/api/v1/host/agent/3.0.0/%zz' }));
+  assertOldJson404(
+    await rawRequest(port, { method: 'POST', path: '/api/v1/host/agent/3.0.0/%zz' }),
+  );
 });
 
 test('超长路径参数：外部面 404 协议原生响应，内部 /api/v1 仍是 414 统一错误', async (t) => {
   const { port } = await setup(t);
   assertHtml404(await rawRequest(port, { path: `/status/${LONG}` }));
   assertPlain404(await rawRequest(port, { path: `/i/${LONG}` }));
-  assertOldJson404(await rawRequest(port, { method: 'GET', path: `/api/host/report/${LONG}` }));
-  assertPlain404(await rawRequest(port, { path: `/api/host/agent/${LONG}/linux-amd64` }));
+  assertOldJson404(await rawRequest(port, { method: 'GET', path: `/api/v1/host/report/${LONG}` }));
+  assertPlain404(await rawRequest(port, { path: `/api/v1/host/agent/${LONG}/linux-amd64` }));
 
   const internalBad = await rawRequest(port, { path: '/api/v1/hosts/%zz' });
   assert.equal(internalBad.status, 400);
@@ -120,7 +124,7 @@ test('超长路径参数：外部面 404 协议原生响应，内部 /api/v1 仍
   assert.equal(JSON.parse(internalLong.text).error.code, 'uri_too_long');
 
   // 近似前缀（reportx/xxx）不得被外部面放行；仍是内部框架错误出口。
-  const nearPrefix = await rawRequest(port, { path: '/api/host/reportx/%zz' });
+  const nearPrefix = await rawRequest(port, { path: '/api/v1/host/reportx/%zz' });
   assert.equal(nearPrefix.status, 400);
   assert.equal(nearPrefix.headers['content-type'], 'application/json; charset=utf-8');
   assert.equal(JSON.parse(nearPrefix.text).error.code, 'invalid_query');

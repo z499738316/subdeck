@@ -42,7 +42,7 @@ async function startAssetApp(t, roots) {
 }
 
 function assetPath(version, file) {
-  return `/api/host/agent/${version}/${file}`;
+  return `/api/v1/host/agent/${version}/${file}`;
 }
 
 function readFixture(root, version, file) {
@@ -154,9 +154,9 @@ test('404 版本/文件名/子路径/穿越矩阵：统一纯文本且不回显�
     assetPath(AGENT_VERSION, '..%2f..%2fsecret'),
     assetPath(AGENT_VERSION, '%2e%2e%2f%2e%2e%2fsecret'),
     assetPath(AGENT_VERSION, ''),
-    `/api/host/agent/${AGENT_VERSION}`,
-    '/api/host/agent',
-    '/api/host/agent/',
+    `/api/v1/host/agent/${AGENT_VERSION}`,
+    '/api/v1/host/agent',
+    '/api/v1/host/agent/',
   ];
   for (const requestPath of badPaths) {
     const response = await rawRequest(port, { path: requestPath });
@@ -192,7 +192,7 @@ test('404 符号链接文件、父目录符号链接、目录与缺文件', asyn
   }
 });
 
-test('静态 /agent/** 与 /deck/agent/** 一律 404；/api/host/agent 根与 /deck 可用', async (t) => {
+test('静态 /agent/** 与 /deck/agent/** 一律 404；/api/v1/host/agent 根与 /deck 可用', async (t) => {
   const root = makeRoot(t);
   seedAgentAssets(root, AGENT_VERSION);
   const { port } = await startAssetApp(t, [root]);

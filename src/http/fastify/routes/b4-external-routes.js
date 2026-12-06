@@ -199,20 +199,22 @@ export async function handleStatusPage(request, reply, b4) {
 
 export function registerB4ExternalRoutes(app, context) {
   const b4 = context.b4;
-  for (const method of EXTERNAL_METHODS) {
-    registerRawRoute(app, method, '/api/host/report', (request, reply) =>
-      handleReport(request, reply, b4),
-    );
+  for (const base of ['/api/host/report', '/api/v1/host/report']) {
+    for (const method of EXTERNAL_METHODS) {
+      registerRawRoute(app, method, base, (request, reply) => handleReport(request, reply, b4));
+    }
+    registerRawRoute(app, EXTERNAL_METHODS, `${base}/*`, handleReportNotFound);
   }
-  registerRawRoute(app, EXTERNAL_METHODS, '/api/host/report/*', handleReportNotFound);
 
-  for (const method of EXTERNAL_METHODS) {
-    registerRawRoute(app, method, '/api/host/agent/:version/:file', (request, reply) =>
-      handleAgentAsset(request, reply, b4),
-    );
+  for (const base of ['/api/host/agent', '/api/v1/host/agent']) {
+    for (const method of EXTERNAL_METHODS) {
+      registerRawRoute(app, method, `${base}/:version/:file`, (request, reply) =>
+        handleAgentAsset(request, reply, b4),
+      );
+    }
+    registerRawRoute(app, EXTERNAL_METHODS, base, handleAgentNotFound);
+    registerRawRoute(app, EXTERNAL_METHODS, `${base}/*`, handleAgentNotFound);
   }
-  registerRawRoute(app, EXTERNAL_METHODS, '/api/host/agent', handleAgentNotFound);
-  registerRawRoute(app, EXTERNAL_METHODS, '/api/host/agent/*', handleAgentNotFound);
 
   for (const method of EXTERNAL_METHODS) {
     for (const base of ['/i', '/install']) {

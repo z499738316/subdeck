@@ -43,8 +43,8 @@ test('安装命令默认使用 AGENT_VERSION，不使用应用预发布版本', 
     token: 'hk_' + 'a'.repeat(32),
   });
   assert.equal(commands.version, AGENT_VERSION);
-  assert.ok(commands.root.includes(`/api/host/agent/${AGENT_VERSION}/install.sh`));
-  assert.ok(commands.root.includes(`/api/host/agent/${AGENT_VERSION}/SHA256SUMS`));
+  assert.ok(commands.root.includes(`/api/v1/host/agent/${AGENT_VERSION}/install.sh`));
+  assert.ok(commands.root.includes(`/api/v1/host/agent/${AGENT_VERSION}/SHA256SUMS`));
   if (!isAgentVersion(pkg.version)) {
     assert.ok(!commands.root.includes(pkg.version), '安装命令不得包含应用预发布版本');
   }
@@ -53,7 +53,7 @@ test('安装命令默认使用 AGENT_VERSION，不使用应用预发布版本', 
     token: 'hk_' + 'a'.repeat(32),
     pingTarget: '223.5.5.5',
   });
-  assert.ok(bootstrap.includes(`/api/host/agent/${AGENT_VERSION}/`));
+  assert.ok(bootstrap.includes(`/api/v1/host/agent/${AGENT_VERSION}/`));
 });
 
 test('采集器相关模块与构建脚本统一使用 AGENT_VERSION', () => {

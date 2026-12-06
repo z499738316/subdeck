@@ -87,43 +87,43 @@ test('路径穿越、非法版本/文件名与符号链接一律拒绝', () => {
 });
 
 test('产物端点：旧版本与当前版本 200、缺失版本 404、路径穿越 404', async () => {
-  const legacy = await world.request(`/api/host/agent/${LEGACY}/install.sh`, { auth: false });
+  const legacy = await world.request(`/api/v1/host/agent/${LEGACY}/install.sh`, { auth: false });
   assert.equal(legacy.status, 200);
   assert.equal(legacy.headers['content-type'], 'text/x-shellscript');
   assert.match(legacy.headers['cache-control'], /immutable/);
   assert.equal(legacy.text, '#!/bin/sh\necho legacy\n');
 
-  const sums = await world.request(`/api/host/agent/${LEGACY}/SHA256SUMS`, { auth: false });
+  const sums = await world.request(`/api/v1/host/agent/${LEGACY}/SHA256SUMS`, { auth: false });
   assert.equal(sums.status, 200);
   assert.equal(sums.headers['cache-control'], 'no-store');
 
-  const binary = await world.request(`/api/host/agent/${LEGACY}/linux-amd64`, {
+  const binary = await world.request(`/api/v1/host/agent/${LEGACY}/linux-amd64`, {
     auth: false,
   });
   assert.equal(binary.status, 200);
   assert.deepEqual([...binary.buffer], [0x7f, 0x45, 0x4c, 0x46, 0, 1, 2, 3]);
 
-  const deck = await world.request(`/deck/api/host/agent/${LEGACY}/linux-arm64`, {
+  const deck = await world.request(`/deck/api/v1/host/agent/${LEGACY}/linux-arm64`, {
     auth: false,
   });
   assert.equal(deck.status, 200);
 
-  const current = await world.request(`/api/host/agent/${version}/install.sh`, { auth: false });
+  const current = await world.request(`/api/v1/host/agent/${version}/install.sh`, { auth: false });
   assert.equal(current.status, 200);
   assert.equal(current.headers['content-type'], 'text/x-shellscript');
 
-  const missing = await world.request(`/api/host/agent/${MISSING}/install.sh`, { auth: false });
+  const missing = await world.request(`/api/v1/host/agent/${MISSING}/install.sh`, { auth: false });
   assert.equal(missing.status, 404);
   assert.equal(missing.headers['cache-control'], 'no-store');
 
   for (const pathname of [
-    `/api/host/agent/..%2F${LEGACY}%2F..%2F..%2Fetc/passwd`,
-    `/api/host/agent/${LEGACY}%2F..%2F..%2FSHA256SUMS`,
-    `/api/host/agent/..%2Fpackage.json`,
+    `/api/v1/host/agent/..%2F${LEGACY}%2F..%2F..%2Fetc/passwd`,
+    `/api/v1/host/agent/${LEGACY}%2F..%2F..%2FSHA256SUMS`,
+    `/api/v1/host/agent/..%2Fpackage.json`,
   ]) {
     const response = await world.request(pathname, { auth: false });
     assert.equal(response.status, 404, pathname);
   }
-  const symlink = await world.request('/api/host/agent/7.7.7/install.sh', { auth: false });
+  const symlink = await world.request('/api/v1/host/agent/7.7.7/install.sh', { auth: false });
   assert.equal(symlink.status, 404);
 });

@@ -66,7 +66,9 @@ const B4_RATE_ROUTES = [
 test('路由清单：157 操作、B3b 恰 58、全部受保护、无 csrf:false/accessLog（HEAD 仅 B4 下载）', async (t) => {
   const ctx = await createB3bApp();
   t.after(() => closeB3b(ctx));
-  const apiRoutes = ctx.app.routeManifest.filter((route) => /\/api\/v1\//.test(route.url));
+  const apiRoutes = ctx.app.routeManifest.filter(
+    (route) => /\/api\/v1\//.test(route.url) && route.config?.external !== true,
+  );
   const root = apiRoutes.filter((route) => route.url.startsWith('/api/v1/'));
   const deck = apiRoutes.filter((route) => route.url.startsWith('/deck/api/v1/'));
   assert.equal(root.length, 157);

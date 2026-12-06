@@ -26,7 +26,7 @@ const BASE = 'https://example.test';
 const BIG_BYTES = 9 * 1024 * 1024;
 const SMALL_BYTES = 2 * 1024 * 1024;
 const STATUS_SLUG = `sp-${'ef'.repeat(16)}`;
-const AGENT_PATH = `/api/host/agent/${AGENT_VERSION}/linux-amd64`;
+const AGENT_PATH = `/api/v1/host/agent/${AGENT_VERSION}/linux-amd64`;
 
 function sha256(buffer) {
   return crypto.createHash('sha256').update(buffer).digest('hex');

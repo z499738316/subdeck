@@ -206,8 +206,12 @@ test('B5b-AC-09：路由 manifest 管理面 157×2，MCP 37 路由/24 路径全�
   const ctx = await createB5bApp();
   t.after(() => closeB5b(ctx));
   const manifest = ctx.app.routeManifest;
-  const root = manifest.filter((route) => route.url.startsWith('/api/v1/'));
-  const deck = manifest.filter((route) => route.url.startsWith('/deck/api/v1/'));
+  const root = manifest.filter(
+    (route) => route.url.startsWith('/api/v1/') && route.config?.external !== true,
+  );
+  const deck = manifest.filter(
+    (route) => route.url.startsWith('/deck/api/v1/') && route.config?.external !== true,
+  );
   assert.equal(root.length, 157);
   assert.equal(deck.length, 157);
   const mcpRoot = root.filter((route) => stripConstraint(route.url).startsWith(MCP_PREFIX));

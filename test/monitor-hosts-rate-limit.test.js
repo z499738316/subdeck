@@ -64,7 +64,7 @@ test('HTTP：130 次随机 token 上报出现 429 + Retry-After，无 5xx', asyn
     const body = JSON.stringify({ ts: Math.floor(Date.now() / 1000) });
     let saw429 = null;
     for (let index = 0; index < 130; index += 1) {
-      const response = await world.request('/api/host/report', {
+      const response = await world.request('/api/v1/host/report', {
         method: 'POST',
         auth: false,
         headers: {

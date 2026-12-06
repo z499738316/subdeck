@@ -43,7 +43,9 @@ test('registry：157 操作/120 路径，B3c 恰 17，全部受保护、无 csrf
   assert.equal(b3c.length, 17);
   assert.equal(new Set(b3c.map((route) => route.path)).size, 16);
   const ctx = await makeApp(t);
-  const apiRoutes = ctx.app.routeManifest.filter((route) => /\/api\/v1\//.test(route.url));
+  const apiRoutes = ctx.app.routeManifest.filter(
+    (route) => /\/api\/v1\//.test(route.url) && route.config?.external !== true,
+  );
   const root = apiRoutes.filter((route) => route.url.startsWith('/api/v1/'));
   const deck = apiRoutes.filter((route) => route.url.startsWith('/deck/api/v1/'));
   assert.equal(root.length, 157);

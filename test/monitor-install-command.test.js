@@ -60,10 +60,10 @@ test('HTTPS 安装命令：先下载校验后执行、token 只经 stdin、无 c
     assert.doesNotMatch(commands[key], /\bcurl\b[^;|]*\|\s*sh/);
     assert.doesNotMatch(commands[key], /(^|\s)-k(\s|$)|--insecure|no-check-certificate/);
     assert.ok(
-      commands[key].includes(`${base}/api/host/agent/9.9.9/install.sh`),
+      commands[key].includes(`${base}/api/v1/host/agent/9.9.9/install.sh`),
       '版本化安装脚本地址',
     );
-    assert.ok(commands[key].includes(`${base}/api/host/agent/9.9.9/SHA256SUMS`));
+    assert.ok(commands[key].includes(`${base}/api/v1/host/agent/9.9.9/SHA256SUMS`));
   }
   assert.equal(commands.root.split(TOKEN).length - 1, 1);
   assert.match(commands.root, /printf '%s' 'hk_[A-Za-z0-9]+' \| SUBDECK_AGENT_BASE_URL=/);

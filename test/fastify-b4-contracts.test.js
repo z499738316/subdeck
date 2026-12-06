@@ -36,11 +36,11 @@ const B4_PATHS = [
   '/api/v1/status-pages/current/secrets/token/reveal',
 ];
 const EXTERNAL_URLS = [
-  '/api/host/report',
-  '/api/host/report/*',
-  '/api/host/agent/:version/:file',
-  '/api/host/agent',
-  '/api/host/agent/*',
+  '/api/v1/host/report',
+  '/api/v1/host/report/*',
+  '/api/v1/host/agent/:version/:file',
+  '/api/v1/host/agent',
+  '/api/v1/host/agent/*',
   '/i',
   '/i/:id',
   '/i/*',
@@ -108,9 +108,9 @@ test('OpenAPI 3.1 只含管理面：120 路径/157 操作，无 /deck、外部�
   );
   for (const external of [
     '/health',
-    '/api/host/report',
-    '/api/host/agent/3.0.0/install.sh',
-    '/api/host/agent/{version}/{file}',
+    '/api/v1/host/report',
+    '/api/v1/host/agent/3.0.0/install.sh',
+    '/api/v1/host/agent/{version}/{file}',
     '/i/{id}',
     '/status/{slug}',
     // B5b MCP 外部面（协议入口，不进 OpenAPI）
@@ -170,7 +170,7 @@ test('外部路由逐方法显式注册：auth:false + config.external:true，�
       }
     }
   }
-  const reportRoot = manifest.filter((route) => route.url === '/api/host/report');
+  const reportRoot = manifest.filter((route) => route.url === '/api/v1/host/report');
   assert.deepEqual(
     reportRoot
       .flatMap((route) => route.methods.map((method) => String(method).toUpperCase()))
@@ -246,7 +246,7 @@ test('外部面不被 B1 横切改写：错误 token + 非 JSON 仍 401、限流
 
   const wrongTokenNonJson = await app.inject({
     method: 'POST',
-    url: '/api/host/report',
+    url: '/api/v1/host/report',
     headers: { authorization: `Bearer hk_${'b'.repeat(32)}`, 'content-type': 'text/plain' },
     payload: 'not-json',
   });
@@ -255,7 +255,7 @@ test('外部面不被 B1 横切改写：错误 token + 非 JSON 仍 401、限流
 
   const methodNotAllowed = await app.inject({
     method: 'PUT',
-    url: '/api/host/report',
+    url: '/api/v1/host/report',
     headers: { 'content-type': 'text/plain' },
     payload: 'not-json',
   });
@@ -289,12 +289,12 @@ test('外部面不被 B1 横切改写：错误 token + 非 JSON 仍 401、限流
 
   const agentBadQuery = await app.inject({
     method: 'GET',
-    url: '/api/host/agent/3.0.0/install.sh?bad=%',
+    url: '/api/v1/host/agent/3.0.0/install.sh?bad=%',
   });
   assert.equal(agentBadQuery.statusCode, 404);
   assert.equal(agentBadQuery.headers['content-type'], 'text/plain; charset=utf-8');
 
-  const reportUnknownPath = await app.inject({ method: 'GET', url: '/api/host/report/extra' });
+  const reportUnknownPath = await app.inject({ method: 'GET', url: '/api/v1/host/report/extra' });
   assert.equal(reportUnknownPath.statusCode, 404);
   assert.deepEqual(JSON.parse(reportUnknownPath.payload), { error: { message: '接口不存在' } });
 });
@@ -304,12 +304,12 @@ test('per-IP 限流先于外部 415：第 121 次非 JSON 请求返回 429（不
   t.after(() => closeB4(context));
   const { app } = context;
   for (let index = 0; index < 120; index += 1) {
-    const response = await app.inject({ method: 'POST', url: '/api/host/report' });
+    const response = await app.inject({ method: 'POST', url: '/api/v1/host/report' });
     assert.equal(response.statusCode, 401);
   }
   const limited = await app.inject({
     method: 'POST',
-    url: '/api/host/report',
+    url: '/api/v1/host/report',
     headers: { 'content-type': 'text/plain' },
     payload: 'not-json',
   });
@@ -327,7 +327,7 @@ test('buildApp() 无 db 不注册 B4 路由', async () => {
       false,
     );
     assert.equal(
-      app.routeManifest.some((route) => route.url === '/api/host/report'),
+      app.routeManifest.some((route) => route.url === '/api/v1/host/report'),
       false,
     );
   } finally {

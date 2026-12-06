@@ -66,7 +66,7 @@ export function buildUpgradeCommand({
   if (!baseUrl) return null;
   return {
     version: agentVersion,
-    url: `${baseUrl}/api/host/agent/${agentVersion}/${archName}`,
+    url: `${baseUrl}/api/v1/host/agent/${agentVersion}/${archName}`,
     sha256: facts.sha256,
     arch: archName,
     signature: facts.signature,

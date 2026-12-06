@@ -68,7 +68,7 @@ async function createReportableHost(world, name) {
 }
 
 async function report(world, host, payload) {
-  const response = await world.request('/api/host/report', {
+  const response = await world.request('/api/v1/host/report', {
     method: 'POST',
     body: payload,
     headers: host.bearer,

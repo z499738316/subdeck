@@ -11,7 +11,9 @@ const API_ROUTE_PATTERN = /^\/(?:deck\/)?api(?:\/|$)/;
 // public：B6a 公开订阅家族（根路径，旧入口在框架级解析失败时输出纯文本 404，不落 3.0 JSON）。
 const EXTERNAL_PREFIXES = Object.freeze([
   ['report', '/api/host/report'],
+  ['report', '/api/v1/host/report'],
   ['agent', '/api/host/agent'],
+  ['agent', '/api/v1/host/agent'],
   ['install-link', '/i'],
   ['install-link', '/install'],
   ['status-page', '/status-page'],

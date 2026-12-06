@@ -252,8 +252,8 @@ test('静态：/ 与 /deck/ index、CSP、assets；/agent/** 不公开且无 SPA
   assert.equal(fallback.text, 'Not Found');
 });
 
-test('host 外部面仍在 /api/host/* 与 /deck/api/host/*，不进 /api/v1', async () => {
-  const unauth = await request('/api/host/report', {
+test('host 外部面 /api/host/* 与 /api/v1/host/* 双端，/deck 前缀同样', async () => {
+  const unauth = await request('/api/v1/host/report', {
     method: 'POST',
     auth: false,
     body: { ts: 1 },
@@ -262,12 +262,12 @@ test('host 外部面仍在 /api/host/* 与 /deck/api/host/*，不进 /api/v1', a
   assert.deepEqual(unauth.json, { error: { message: '主机凭据无效' } });
   assert.equal(unauth.response.headers.get('content-type'), 'application/json; charset=utf-8');
 
-  const wrongMethod = await request('/api/host/report', { method: 'GET', auth: false });
+  const wrongMethod = await request('/api/v1/host/report', { method: 'GET', auth: false });
   assert.equal(wrongMethod.response.status, 405);
   assert.equal(wrongMethod.response.headers.get('allow'), 'POST');
   assert.deepEqual(wrongMethod.json, { error: { message: '仅支持 POST' } });
 
-  const deckUnauth = await request('/deck/api/host/report', {
+  const deckUnauth = await request('/deck/api/v1/host/report', {
     method: 'POST',
     auth: false,
     body: { ts: 1 },
@@ -275,17 +275,17 @@ test('host 外部面仍在 /api/host/* 与 /deck/api/host/*，不进 /api/v1', a
   assert.equal(deckUnauth.response.status, 401);
   assert.deepEqual(deckUnauth.json, { error: { message: '主机凭据无效' } });
 
-  const agentMissing = await request('/api/host/agent/9.9.9/install.sh', { auth: false });
+  const agentMissing = await request('/api/v1/host/agent/9.9.9/install.sh', { auth: false });
   assert.equal(agentMissing.response.status, 404);
   assert.equal(agentMissing.text, 'Not Found');
 
-  const wrongPrefix = await request('/api/v1/host/report', {
+  const legacy = await request('/api/host/report', {
     method: 'POST',
     auth: false,
     body: { ts: 1 },
   });
-  assert.equal(wrongPrefix.response.status, 404);
-  assert.equal(wrongPrefix.json?.error?.code, 'not_found');
+  assert.equal(legacy.response.status, 401);
+  assert.deepEqual(legacy.json, { error: { message: '主机凭据无效' } });
 });
 
 test('SIGTERM 在 5 秒内以退出码 0 优雅退出', async () => {

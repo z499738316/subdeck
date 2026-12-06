@@ -56,7 +56,7 @@ test.before(async () => {
   });
   const bearer = { authorization: `Bearer ${token.body.data.token}` };
   const ts1 = Math.floor(Date.now() / 1000) - 300;
-  const first = await world.request('/api/host/report', {
+  const first = await world.request('/api/v1/host/report', {
     method: 'POST',
     body: buildReportPayload({
       ts: ts1,
@@ -68,7 +68,7 @@ test.before(async () => {
   });
   assert.equal(first.status, 200, first.text);
   world.run('UPDATE hosts SET last_seen_ms = 0 WHERE id = ?', [shared.hostId]);
-  const second = await world.request('/api/host/report', {
+  const second = await world.request('/api/v1/host/report', {
     method: 'POST',
     body: buildReportPayload({
       ts: ts1 + 60,

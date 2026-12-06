@@ -186,7 +186,9 @@ test('路由集合：157×2、公开 8、无 csrf:false、响应 schema 严格',
   const context = await createB3aApp();
   t.after(() => closeB3a(context));
   const { app } = context;
-  const apiRoutes = app.routeManifest.filter((route) => /\/api\/v1\//.test(route.url));
+  const apiRoutes = app.routeManifest.filter(
+    (route) => /\/api\/v1\//.test(route.url) && route.config?.external !== true,
+  );
   const root = apiRoutes.filter((route) => route.url.startsWith('/api/v1/'));
   const deck = apiRoutes.filter((route) => route.url.startsWith('/deck/api/v1/'));
   assert.equal(root.length, 157);

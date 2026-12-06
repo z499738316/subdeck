@@ -92,7 +92,7 @@ test('AC-03 假 500：上报仍 200、SQLite 仍写、日志不含敏感值；�
   const host = await createHost(world, 'fake500');
 
   const startedAt = Date.now();
-  const report = await world.request('/api/host/report', {
+  const report = await world.request('/api/v1/host/report', {
     method: 'POST',
     body: buildReportPayload({ ts: Math.floor(Date.now() / 1000) - 120 }),
     headers: host.bearer,
@@ -112,7 +112,7 @@ test('AC-03 假 500：上报仍 200、SQLite 仍写、日志不含敏感值；�
   mode = 204;
   await new Promise((resolve) => setTimeout(resolve, 5200));
   world.run('UPDATE hosts SET last_seen_ms = 0 WHERE id = ?', [host.id]);
-  const report2 = await world.request('/api/host/report', {
+  const report2 = await world.request('/api/v1/host/report', {
     method: 'POST',
     body: buildReportPayload({ ts: Math.floor(Date.now() / 1000) - 60 }),
     headers: host.bearer,
@@ -136,7 +136,7 @@ test('AC-03 黑洞上游：上报 1 秒内 200，SQLite 正常，2s 超时后记
   t.after(() => world.dispose());
   const host = await createHost(world, 'blackhole');
   const startedAt = Date.now();
-  const report = await world.request('/api/host/report', {
+  const report = await world.request('/api/v1/host/report', {
     method: 'POST',
     body: buildReportPayload({ ts: Math.floor(Date.now() / 1000) - 120 }),
     headers: host.bearer,
@@ -160,7 +160,7 @@ test('AC-03 队列满：丢弃批次并计数，所有上报仍 200', async (t) 
   t.after(() => world.dispose());
   for (let index = 0; index < 3; index += 1) {
     const host = await createHost(world, `queue-${index}`);
-    const report = await world.request('/api/host/report', {
+    const report = await world.request('/api/v1/host/report', {
       method: 'POST',
       body: buildReportPayload({ ts: Math.floor(Date.now() / 1000) - 120 }),
       headers: host.bearer,

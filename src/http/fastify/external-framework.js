@@ -134,7 +134,8 @@ export function sendExternalFrameworkError(kind, request, reply) {
     return sendTextExternal(request, raw, 404, 'Not Found');
   }
   // agent：GET/HEAD 与通配路径 404 文本；精确两段路由的非读方法保持旧 404 JSON。
-  const exactAssetShape = pathname.split('/').length === 6;
+  const assetRest = pathname.replace(/^\/api(?:\/v1)?\/host\/agent\/?/, '');
+  const exactAssetShape = assetRest.split('/').filter(Boolean).length === 2;
   if (method !== 'GET' && method !== 'HEAD' && exactAssetShape) {
     return sendJsonOld(request, raw, 404, { error: { message: '接口不存在' } });
   }

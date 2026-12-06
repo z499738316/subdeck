@@ -76,7 +76,7 @@ async function startApp(t, options = {}) {
 async function postReport(port, options = {}) {
   const {
     token = null,
-    path: requestPath = '/api/host/report',
+    path: requestPath = '/api/v1/host/report',
     method = 'POST',
     body,
     rawBody,
@@ -264,7 +264,7 @@ function expectedUpgrade(root, arch) {
   const binary = fs.readFileSync(path.join(root, AGENT_VERSION, arch));
   return {
     version: AGENT_VERSION,
-    url: `https://example.test/api/host/agent/${AGENT_VERSION}/${arch}`,
+    url: `https://example.test/api/v1/host/agent/${AGENT_VERSION}/${arch}`,
     sha256: crypto.createHash('sha256').update(binary).digest('hex'),
     arch,
     signature: fs.readFileSync(path.join(root, AGENT_VERSION, `${arch}.sig`), 'utf8').trim(),
@@ -319,14 +319,14 @@ test('指标入队抛错不影响上报：仍 200 且采样已提交', async (t)
   assert.equal(tableCount(ctx.db, 'host_samples'), 1);
 });
 
-test('/deck/api/host/report 与根同实现：状态/原始体/头一致', async (t) => {
+test('/deck/api/v1/host/report 与根同实现：状态/原始体/头一致', async (t) => {
   const { ctx, port } = await startApp(t, { b4Clock: () => CLOCK });
   seedHost(ctx.db, ctx.key, { token: TOKEN });
   seedHost(ctx.db, ctx.key, { name: 'b4-report-deck', token: DECK_TOKEN });
   const rootResponse = await postReport(port, { token: TOKEN, body: validPayload() });
   const deckResponse = await postReport(port, {
     token: DECK_TOKEN,
-    path: '/deck/api/host/report',
+    path: '/deck/api/v1/host/report',
     body: validPayload(),
   });
   assert.equal(rootResponse.status, 200);
@@ -360,7 +360,7 @@ test('401 矩阵：无头/格式错/随机/轮换后/删除后/Basic/query/x-api
     await postReport(port, { token: deletedToken, body }),
     await postReport(port, { token: `hk_${'b'.repeat(33)}`, body }),
     await postReport(port, { headers: { authorization: `Basic ${TOKEN}` }, body }),
-    await postReport(port, { path: `/api/host/report?token=${TOKEN}`, body }),
+    await postReport(port, { path: `/api/v1/host/report?token=${TOKEN}`, body }),
     await postReport(port, { headers: { 'x-api-key': TOKEN }, body }),
     await postReport(port, { token: `sk-${'c'.repeat(48)}`, body }),
   ];
@@ -378,7 +378,7 @@ test('401/405/415 只发请求头即返回：校验前不读取 body', async (t)
   const { ctx, port } = await startApp(t, { b4Clock: () => CLOCK });
   seedHost(ctx.db, ctx.key, { token: TOKEN });
   const unauthorized = await headersOnlyRequest(port, {
-    path: '/api/host/report',
+    path: '/api/v1/host/report',
     headers: { 'content-type': 'application/json' },
     declaredLength: 5000,
   });
@@ -386,7 +386,7 @@ test('401/405/415 只发请求头即返回：校验前不读取 body', async (t)
   assert.ok(unauthorized.elapsedMs < 2000, `401 耗时 ${unauthorized.elapsedMs}ms`);
   const wrongMethod = await headersOnlyRequest(port, {
     method: 'PUT',
-    path: '/api/host/report',
+    path: '/api/v1/host/report',
     headers: { 'content-type': 'text/plain' },
     declaredLength: 5000,
   });
@@ -395,7 +395,7 @@ test('401/405/415 只发请求头即返回：校验前不读取 body', async (t)
   assert.equal(wrongMethod.text, JSON.stringify({ error: { message: '仅支持 POST' } }));
   assert.ok(wrongMethod.elapsedMs < 2000, `405 耗时 ${wrongMethod.elapsedMs}ms`);
   const wrongType = await headersOnlyRequest(port, {
-    path: '/api/host/report',
+    path: '/api/v1/host/report',
     headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'text/plain' },
     declaredLength: 5000,
   });
@@ -411,7 +411,7 @@ test('非 POST 六方法 405 + Allow: POST + 旧体；根与 /deck 一致且不�
     for (const prefix of ['', '/deck']) {
       const response = await rawRequest(port, {
         method,
-        path: `${prefix}/api/host/report`,
+        path: `${prefix}/api/v1/host/report`,
         headers: { 'content-type': 'text/plain' },
         body: method === 'HEAD' ? undefined : 'not-json',
       });
@@ -423,7 +423,7 @@ test('非 POST 六方法 405 + Allow: POST + 旧体；根与 /deck 一致且不�
     }
   }
   for (let index = 0; index < 125; index += 1) {
-    const response = await rawRequest(port, { method: 'PUT', path: '/api/host/report' });
+    const response = await rawRequest(port, { method: 'PUT', path: '/api/v1/host/report' });
     assert.equal(response.status, 405);
   }
   const accepted = await postReport(port, { token: TOKEN, body: validPayload() });
@@ -435,7 +435,7 @@ test('非 POST 六方法只发请求头也立即 405：声明 body 但从未读�
   for (const method of ['GET', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD']) {
     const response = await headersOnlyRequest(port, {
       method,
-      path: '/api/host/report',
+      path: '/api/v1/host/report',
       headers: { 'content-type': 'text/plain' },
       declaredLength: 5000,
     });
@@ -456,7 +456,7 @@ test('per-IP 限流：120 次未鉴权 401 后第 121 次 429；XFF 不改桶；
     assert.equal(response.status, 401);
   }
   const limited = await headersOnlyRequest(port, {
-    path: '/api/host/report',
+    path: '/api/v1/host/report',
     headers: { 'content-type': 'application/json' },
     declaredLength: 100,
   });
@@ -471,7 +471,7 @@ test('per-IP 限流：120 次未鉴权 401 后第 121 次 429；XFF 不改桶；
   assertRetryAfter(spoofed.headers['retry-after']);
   const deck = await postReport(port, {
     token: TOKEN,
-    path: '/deck/api/host/report',
+    path: '/deck/api/v1/host/report',
     body: validPayload(),
   });
   assert.equal(deck.status, 429);
@@ -625,7 +625,7 @@ test('请求体上限：声明 32769 不读 body 即 413；chunked 超限 413；
   const { ctx, port } = await startApp(t, { b4Clock: () => CLOCK });
   const host = seedHost(ctx.db, ctx.key, { token: TOKEN });
   const declared = await headersOnlyRequest(port, {
-    path: '/api/host/report',
+    path: '/api/v1/host/report',
     headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
     declaredLength: BODY_LIMIT + 1,
   });
@@ -633,7 +633,7 @@ test('请求体上限：声明 32769 不读 body 即 413；chunked 超限 413；
   assert.ok(declared.elapsedMs < 2000, `声明 413 耗时 ${declared.elapsedMs}ms`);
   const oversized = JSON.stringify({ ...validPayload(), pad: 'x'.repeat(40_000) });
   const chunked = await chunkedRequest(port, {
-    path: '/api/host/report',
+    path: '/api/v1/host/report',
     headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
     chunks: [oversized.slice(0, 10_000), oversized.slice(10_000, 30_000), oversized.slice(30_000)],
   });
@@ -693,7 +693,7 @@ test('升级对象：资产齐全 + auto_update=1 + HTTPS 基地址时逐字节�
   assertUpgrade(rootResponse, expected);
   const deckResponse = await postReport(port, {
     token: DECK_TOKEN,
-    path: '/deck/api/host/report',
+    path: '/deck/api/v1/host/report',
     body: validPayload(ts(), { agent_version: '2.9.0', arch: 'x86_64' }),
   });
   assertUpgrade(deckResponse, expected);
@@ -707,7 +707,7 @@ test('升级对象：配置 /deck 基地址时 URL 带 /deck 前缀', async (t) 
   setSetting(ctx.db, 'public_base_url', 'https://example.test/deck');
   seedHost(ctx.db, ctx.key, { token: TOKEN, autoUpdate: true });
   const expected = expectedUpgrade(root, 'linux-arm64');
-  expected.url = `https://example.test/deck/api/host/agent/${AGENT_VERSION}/linux-arm64`;
+  expected.url = `https://example.test/deck/api/v1/host/agent/${AGENT_VERSION}/linux-arm64`;
   const response = await postReport(port, {
     token: TOKEN,
     body: validPayload(ts(), { agent_version: '2.9.0', arch: 'aarch64' }),
@@ -733,7 +733,7 @@ test('升级 URL 信任边界：未配置时可信代理 + HTTPS 生成，直连
     autoUpdate: true,
   });
   const expectedRoot = expectedUpgrade(root, 'linux-amd64');
-  expectedRoot.url = `https://proxy.example.test/api/host/agent/${AGENT_VERSION}/linux-amd64`;
+  expectedRoot.url = `https://proxy.example.test/api/v1/host/agent/${AGENT_VERSION}/linux-amd64`;
   assertUpgrade(
     await postReport(trusted.port, {
       token: TOKEN,
@@ -749,11 +749,11 @@ test('升级 URL 信任边界：未配置时可信代理 + HTTPS 生成，直连
     autoUpdate: true,
   });
   const expectedDeck = expectedUpgrade(root, 'linux-arm64');
-  expectedDeck.url = `https://proxy.example.test/deck/api/host/agent/${AGENT_VERSION}/linux-arm64`;
+  expectedDeck.url = `https://proxy.example.test/deck/api/v1/host/agent/${AGENT_VERSION}/linux-arm64`;
   assertUpgrade(
     await postReport(trusted.port, {
       token: DECK_TOKEN,
-      path: '/deck/api/host/report',
+      path: '/deck/api/v1/host/report',
       headers: forwardHeaders,
       body: validPayload(ts(), { agent_version: '2.9.0', arch: 'aarch64' }),
     }),
@@ -844,7 +844,7 @@ test('503：secret.key 不可用 → 旧安全文案，不读 body、不写库�
   const { ctx, port } = await startApp(t, { b4Crypto: stubCrypto, b4Clock: () => CLOCK });
   const host = seedHost(ctx.db, ctx.key, { token: TOKEN });
   const response = await headersOnlyRequest(port, {
-    path: '/api/host/report',
+    path: '/api/v1/host/report',
     headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
     declaredLength: 5000,
   });
@@ -885,7 +885,7 @@ test('失败不写采样：401/409/429/413/415 后 host_samples 与 last_* 不�
   assertError(frequent, 429, OLD_ERRORS.tooFrequent);
   assertHostUnchanged(ctx, host.id, dedupeBaseline);
   const tooLarge = await headersOnlyRequest(port, {
-    path: '/api/host/report',
+    path: '/api/v1/host/report',
     headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
     declaredLength: BODY_LIMIT + 1,
   });
