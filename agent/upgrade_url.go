@@ -76,8 +76,9 @@ func validateUpgradeURL(baseURL, rawURL, version, arch string) *upgradeError {
 	if !ok || parsedOrigin != baseOrigin {
 		return originInvalid
 	}
-	expected := basePath + "/api/host/agent/" + version + "/" + arch
-	if parsed.Path != expected {
+	expectedV1 := basePath + "/api/v1/host/agent/" + version + "/" + arch
+	expectedLegacy := basePath + "/api/host/agent/" + version + "/" + arch
+	if parsed.Path != expectedV1 && parsed.Path != expectedLegacy {
 		return originInvalid
 	}
 	return nil

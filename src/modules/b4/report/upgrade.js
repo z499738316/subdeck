@@ -64,9 +64,14 @@ export function buildUpgradeCommand({
   if (!facts) return null;
   const baseUrl = resolveUpgradeBaseUrl(request, settings, publicUrl);
   if (!baseUrl) return null;
+  // 旧采集器只认 /api/host/agent/*，新版认 /api/v1/host/agent/*；按上报路径双端下发。
+  const reportPath = String(request?.url || '').split('?', 1)[0];
+  const agentPrefix = reportPath.includes('/api/v1/host/report')
+    ? '/api/v1/host/agent'
+    : '/api/host/agent';
   return {
     version: agentVersion,
-    url: `${baseUrl}/api/v1/host/agent/${agentVersion}/${archName}`,
+    url: `${baseUrl}${agentPrefix}/${agentVersion}/${archName}`,
     sha256: facts.sha256,
     arch: archName,
     signature: facts.signature,

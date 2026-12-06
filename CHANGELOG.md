@@ -13,6 +13,15 @@ supersedes: []
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
 
+### 4.0.1（2026-12-06）
+
+修复 4.0.0 采集器自动升级失败（`origin_invalid`）：旧采集器只接受 `/api/host/agent/*` 升级路径，而服务端统一下发 `/api/v1/host/agent/*`。
+
+- **服务端**：升级指令按上报路径双端下发——旧 `/api/host/report` 上报得到 `/api/host/agent/*`；新 `/api/v1/host/report` 上报得到 `/api/v1/host/agent/*`。
+- **采集器**：`AGENT_VERSION` 升至 3.1.1，升级 URL 校验同时接受新旧 `/api[/v1]/host/agent/*` 路径；上报仍走 `/api/v1/host/report`。
+- **不兼容变更（旧 → 新）**：无；旧采集器可正常升级到 3.1.1。
+- **版本**：`package.json` 等统一为 4.0.1；`/health` 返回 `{"status":"ok","version":"4.0.1"}`，MCP `serverInfo.version` 同步。
+
 ### 4.0.0（2026-12-06）
 
 Fastify 原生大版本：横切层全部改用官方插件，对外路径完成双端迁移，并重构 ASR multipart。

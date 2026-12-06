@@ -37,6 +37,16 @@ func TestValidateUpgradeURLValid(t *testing.T) {
 			"https://[::1]:8443/deck/api/host/agent/2.9.0/linux-arm64",
 			"2.9.0", "linux-arm64",
 		},
+		{
+			"https://deck.example.com",
+			"https://deck.example.com/api/v1/host/agent/2.9.0/linux-amd64",
+			"2.9.0", "linux-amd64",
+		},
+		{
+			"https://deck.example.com/deck",
+			"https://deck.example.com/deck/api/v1/host/agent/2.9.0/linux-arm64",
+			"2.9.0", "linux-arm64",
+		},
 	}
 	for _, testCase := range cases {
 		if err := validateUpgradeURL(testCase.base, testCase.raw, testCase.version, testCase.arch); err != nil {
