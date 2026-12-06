@@ -51,7 +51,13 @@ supersedes: []
 - `licenses:check`：184 组件 / 184 条通知 / 0 错误；`public:check`：hits=0。
 - 提交：`162642b`（pino + helmet）、`8c96cc3`（request-context），分支 `chore/fastify-ecosystem`。
 
-## 4. 后续
+## 4. 发布
 
-- 3.0.1 发布需用户确认；发布前按 B9 流程跑 gate:test、迁移/回滚点与生产冒烟。
-- 若用户要求继续替换 2.2 中的项目，需接受相应外部行为变化并补充契约测试。
+- 3.0.1 已发布：发布 commit `1c2fe39`，tag `v3.0.1`，已推送 gitee。
+- 镜像：`docker.gow.cc/subdeck:3.0.1`，digest `sha256:c106657863ad5d1f54436ef536a2ef80a539829273d00e3b3c17d8a768abe80f`，生产容器 healthy。
+- 冒烟：`/health` 返回 `{"status":"ok","version":"3.0.1"}`；根路径 200；`/deck/` 200；`/mcp` 401（无 token）；安全头齐全（CSP/HSTS/Permissions-Policy）；pino JSON 日志无 error/fatal。
+- 回滚点：compose 备份 `docker-compose.yml.bak-3.0.1`；3.0.0 镜像保留，可回退。
+
+## 5. 后续
+
+- 后续如需继续替换 2.2 中的项目，应接受相应外部行为变化并补充契约测试；新项目建议直接采用 Fastify 官方插件的默认语义作为契约。
