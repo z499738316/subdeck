@@ -123,7 +123,7 @@ async function assertNoOverflow(page: import('@playwright/test').Page) {
 
 test('390px 深浅色：正常/异常/未分组/转义/无横向溢出', async ({ page }) => {
   expect(harness).toBeTruthy();
-  const url = `http://127.0.0.1:${harness!.port}/status-page/${harness!.slug}`;
+  const url = `http://127.0.0.1:${harness!.port}/status/${harness!.slug}`;
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ colorScheme: 'light' });
   await page.goto(url);

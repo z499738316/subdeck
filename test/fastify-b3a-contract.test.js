@@ -97,9 +97,9 @@ const OLD_PATHS = [
   '/api/monitors/1/target',
   '/api/monitors/1/metrics',
   '/api/monitors/status-page',
-  '/api/monitors/status-page/token',
-  '/api/monitors/status-page/rotate-token',
-  '/api/monitors/status-page/reset-slug',
+  '/api/monitors/status/token',
+  '/api/monitors/status/rotate-token',
+  '/api/monitors/status/reset-slug',
 ];
 
 function sha256(text) {

@@ -478,7 +478,7 @@ test('B4-AC-01 rotate：lastRotatedAt 无 token，旧 token 与旧短链立即�
   const { data: host } = await createHost(context, { name: 'rotate-host' });
   const oldToken = await revealToken(context, host.id);
   const link = await createInstallLink(context, host.id);
-  const linkId = link.url.split('/i/')[1];
+  const linkId = link.url.split('/install/')[1];
 
   const rotate = await context.request('POST', `/api/v1/hosts/${host.id}/actions/rotate-token`);
   const rotateBody = assertJson(rotate);
@@ -550,7 +550,7 @@ test('B4-AC-01 install-link：短链、30 分钟 TTL 与重新生成失效', asy
   const { data: host } = await createHost(context, { name: 'link-host' });
   const token = await revealToken(context, host.id);
   const first = await createInstallLink(context, host.id);
-  assert.match(first.url, /^https:\/\/agents\.example\.test\/i\/[A-Za-z0-9]{32}$/);
+  assert.match(first.url, /^https:\/\/agents\.example\.test\/install\/[A-Za-z0-9]{32}$/);
   assert.equal(first.url.includes(token), false);
   assert.equal(first.version, AGENT_VERSION);
   for (const key of ['compat', 'root', 'sudo']) {
@@ -560,13 +560,13 @@ test('B4-AC-01 install-link：短链、30 分钟 TTL 与重新生成失效', asy
   assert.ok(ttlMs >= 29 * 60_000 && ttlMs <= 31 * 60_000, `TTL=${ttlMs}ms`);
 
   const second = await createInstallLink(context, host.id);
-  const oldId = first.url.split('/i/')[1];
+  const oldId = first.url.split('/install/')[1];
   const oldResponse = await context.app.inject({ method: 'GET', url: `/i/${oldId}` });
   assert.equal(oldResponse.statusCode, 404);
   assert.equal(oldResponse.payload, 'Not Found');
   const newResponse = await context.app.inject({
     method: 'GET',
-    url: `/i/${second.url.split('/i/')[1]}`,
+    url: `/i/${second.url.split('/install/')[1]}`,
   });
   assert.equal(newResponse.statusCode, 200);
 

@@ -145,7 +145,7 @@ function statusPageState(state) {
   return {
     enabled: Boolean(settings.enabled),
     tokenRequired: Boolean(settings.tokenRequired),
-    path: settings.slug ? `/status-page/${settings.slug}` : '',
+    path: settings.slug ? `/status/${settings.slug}` : '',
     tokenHint: settings.tokenHint || '',
   };
 }

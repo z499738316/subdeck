@@ -45,8 +45,8 @@ const EXTERNAL_URLS = [
   '/i/:id',
   '/i/*',
   '/status-page',
-  '/status-page/:slug',
-  '/status-page/*',
+  '/status/:slug',
+  '/status/*',
 ];
 
 function b4Routes() {
@@ -112,7 +112,7 @@ test('OpenAPI 3.1 只含管理面：120 路径/157 操作，无 /deck、外部�
     '/api/host/agent/3.0.0/install.sh',
     '/api/host/agent/{version}/{file}',
     '/i/{id}',
-    '/status-page/{slug}',
+    '/status/{slug}',
     // B5b MCP 外部面（协议入口，不进 OpenAPI）
     '/mcp',
     '/mcp/s/{slug}',
@@ -274,13 +274,13 @@ test('外部面不被 B1 横切改写：错误 token + 非 JSON 仍 401、限流
   assert.equal(installLink405.headers['content-type'], 'text/plain; charset=utf-8');
   assert.equal(installLink405.payload, 'Method Not Allowed');
 
-  const badQuery = await app.inject({ method: 'GET', url: '/status-page/sp-x?token=%' });
+  const badQuery = await app.inject({ method: 'GET', url: '/status/sp-x?token=%' });
   assert.equal(badQuery.statusCode, 404);
   assert.equal(badQuery.headers['content-type'], 'text/html; charset=utf-8');
 
   const statusPost = await app.inject({
     method: 'POST',
-    url: '/status-page/sp-x',
+    url: '/status/sp-x',
     headers: { 'content-type': 'application/json' },
     payload: '{"x":1}',
   });

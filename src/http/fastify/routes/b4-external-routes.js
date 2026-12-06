@@ -215,26 +215,32 @@ export function registerB4ExternalRoutes(app, context) {
   registerRawRoute(app, EXTERNAL_METHODS, '/api/host/agent/*', handleAgentNotFound);
 
   for (const method of EXTERNAL_METHODS) {
-    registerRawRoute(app, method, '/i', (request, reply) =>
-      handleInstallLink(request, reply, b4, context),
-    );
-    registerRawRoute(app, method, '/i/:id', (request, reply) =>
+    for (const base of ['/i', '/install']) {
+      registerRawRoute(app, method, base, (request, reply) =>
+        handleInstallLink(request, reply, b4, context),
+      );
+      registerRawRoute(app, method, `${base}/:id`, (request, reply) =>
+        handleInstallLink(request, reply, b4, context),
+      );
+    }
+  }
+  for (const base of ['/i', '/install']) {
+    registerRawRoute(app, EXTERNAL_METHODS, `${base}/*`, (request, reply) =>
       handleInstallLink(request, reply, b4, context),
     );
   }
-  registerRawRoute(app, EXTERNAL_METHODS, '/i/*', (request, reply) =>
-    handleInstallLink(request, reply, b4, context),
-  );
 
   for (const method of EXTERNAL_METHODS) {
-    registerRawRoute(app, method, '/status-page', (request, reply) =>
-      handleStatusPage(request, reply, b4),
-    );
-    registerRawRoute(app, method, '/status-page/:slug', (request, reply) =>
+    for (const base of ['/status-page', '/status']) {
+      registerRawRoute(app, method, base, (request, reply) => handleStatusPage(request, reply, b4));
+      registerRawRoute(app, method, `${base}/:slug`, (request, reply) =>
+        handleStatusPage(request, reply, b4),
+      );
+    }
+  }
+  for (const base of ['/status-page', '/status']) {
+    registerRawRoute(app, EXTERNAL_METHODS, `${base}/*`, (request, reply) =>
       handleStatusPage(request, reply, b4),
     );
   }
-  registerRawRoute(app, EXTERNAL_METHODS, '/status-page/*', (request, reply) =>
-    handleStatusPage(request, reply, b4),
-  );
 }

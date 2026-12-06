@@ -14,7 +14,7 @@
  */
 import crypto from 'node:crypto';
 
-const SLUG_PREFIX = '/status-page/';
+const SLUG_PREFIXES = ['/status/', '/status-page/'];
 // 公开页聚合查询（每项 24h/30d COUNT + 50 条心跳）代价高；授权通过后缓存渲染结果
 // 30 秒，吸收分享链接的高频访问；客户端仍始终 no-store。
 export const STATUS_PAGE_CACHE_TTL_MS = 30_000;
@@ -205,8 +205,10 @@ function authorizedSettings(req, query, slug, dataStore, context) {
 }
 
 function parseSlug(pathname) {
-  if (typeof pathname !== 'string' || !pathname.startsWith(SLUG_PREFIX)) return '';
-  const slug = pathname.slice(SLUG_PREFIX.length);
+  if (typeof pathname !== 'string') return '';
+  const prefix = SLUG_PREFIXES.find((item) => pathname.startsWith(item));
+  if (!prefix) return '';
+  const slug = pathname.slice(prefix.length);
   if (!slug || slug.includes('/')) return '';
   return slug;
 }

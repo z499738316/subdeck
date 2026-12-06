@@ -454,7 +454,7 @@ async function assertListPagination(ctx, world) {
   assert.deepEqual(page1.meta.statusPage, {
     enabled: true,
     tokenRequired: true,
-    path: `/status-page/${world.slug}`,
+    path: `/status/${world.slug}`,
     tokenHint: `${world.statusToken.slice(0, 4)}…${world.statusToken.slice(-4)}`,
   });
   assert.deepEqual(findForbiddenKeys(page1.meta, ['token', 'tokenCipher']), []);

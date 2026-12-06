@@ -204,7 +204,7 @@ function installLinkFor(state, id, rawBase) {
     tokenHash: hashHostToken(token),
     baseUrl: base,
   });
-  const url = `${base}/i/${created.id}`;
+  const url = `${base}/install/${created.id}`;
   return {
     payload: {
       url,

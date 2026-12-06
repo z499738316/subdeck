@@ -127,7 +127,7 @@ test('首次启用生成 sp- slug 与 spt_ token，视图不含明文', async (t
   const view = JSON.parse(res.payload).data;
   assert.equal(view.enabled, true);
   assert.equal(view.tokenRequired, true);
-  assert.match(view.path, /^\/status-page\/sp-[0-9a-f]{32}$/);
+  assert.match(view.path, /^\/status\/sp-[0-9a-f]{32}$/);
   assert.ok(view.tokenHint.length > 0);
   assert.ok(view.tokenHint.length < 32);
 
@@ -190,7 +190,7 @@ test('reset-slug：新 slug，旧分享链接 404', async (t) => {
   assert.equal(res.statusCode, 200);
   const reset = JSON.parse(res.payload).data;
   assert.notEqual(reset.path, view.path);
-  assert.match(reset.path, /^\/status-page\/sp-[0-9a-f]{32}$/);
+  assert.match(reset.path, /^\/status\/sp-[0-9a-f]{32}$/);
   assertHtml404(await page(env, `${view.path}?token=${token}`));
   assertHtml200(await page(env, `${reset.path}?token=${token}`));
 });
@@ -237,9 +237,9 @@ test('status_page.* 审计不含 token 明文', async (t) => {
 
 test('默认关闭：公开页 404 HTML，HEAD 同头空 body', async (t) => {
   const env = await setupPage(t, { listen: true });
-  const res = await page(env, `/status-page/${FIXTURE_SLUG}`);
+  const res = await page(env, `/status/${FIXTURE_SLUG}`);
   assertHtml404(res);
-  const head = await page(env, `/status-page/${FIXTURE_SLUG}`, { method: 'HEAD' });
+  const head = await page(env, `/status/${FIXTURE_SLUG}`, { method: 'HEAD' });
   assert.equal(head.status, 404);
   assert.equal(head.raw.length, 0);
   assert.equal(head.headers['content-length'], res.headers['content-length']);
@@ -299,7 +299,7 @@ test('tokenRequired=true：query token 优先于 X-Access-Token', async (t) => {
 
 test('关闭/轮换/重置/错误 token 统一 404 HTML 同体', async (t) => {
   const env = await setupPage(t, { listen: true });
-  const baseline = await page(env, `/status-page/${FIXTURE_SLUG}`);
+  const baseline = await page(env, `/status/${FIXTURE_SLUG}`);
   assertHtml404(baseline);
   const view = await updatePage(env.context, { enabled: true, tokenRequired: true });
   const token = await revealToken(env.context);
@@ -473,7 +473,7 @@ test('两个 app 实例状态页缓存互不影响', async (t) => {
   }
   seedMonitor(first.context.db, first.context.key, { name: '实例甲', status: 'up' });
   seedMonitor(second.context.db, second.context.key, { name: '实例乙', status: 'up' });
-  const requestPath = `/status-page/${FIXTURE_SLUG}?token=${FIXTURE_STATUS_TOKEN}`;
+  const requestPath = `/status/${FIXTURE_SLUG}?token=${FIXTURE_STATUS_TOKEN}`;
   const pageA = await page(first, requestPath);
   const pageB = await page(second, requestPath);
   assert.ok(pageA.text.includes('实例甲'));
@@ -571,7 +571,7 @@ test('多字段更新事务化：中途写失败整体回滚，修复后可重�
 
   env.context.db.exec('DROP TRIGGER b4_fail_hint');
   const view = await updatePage(env.context, { enabled: true, tokenRequired: true });
-  assert.match(view.path, /^\/status-page\/sp-[0-9a-f]{32}$/);
+  assert.match(view.path, /^\/status\/sp-[0-9a-f]{32}$/);
   assert.equal(auditRows(env.context.db, 'status_page.update').length, 1);
 });
 

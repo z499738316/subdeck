@@ -46,7 +46,7 @@ async function createLinkFor(env, hostId) {
   });
   assert.equal(res.statusCode, 200, res.payload);
   const data = JSON.parse(res.payload).data;
-  return { data, id: data.url.split('/i/')[1] };
+  return { data, id: data.url.split('/install/')[1] };
 }
 
 function createLink(env) {
@@ -92,7 +92,7 @@ function assertRateLimited(response) {
 test('首次 GET 返回脚本（精确头/长度），第二次 404', async (t) => {
   const env = await setupLinks(t);
   const link = await createLink(env);
-  assert.match(link.data.url, /^https:\/\/example\.test\/i\/[A-Za-z0-9]{32}$/);
+  assert.match(link.data.url, /^https:\/\/example\.test\/install\/[A-Za-z0-9]{32}$/);
   assert.equal(link.data.expiresAt, new Date(env.now() + 30 * 60_000).toISOString());
   assert.equal(link.data.version, env.context.agentVersion);
   assert.equal(JSON.stringify(link.data).includes(env.host.token), false);

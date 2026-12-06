@@ -175,7 +175,7 @@ test('status-page GET/HEAD：HEAD Content-Length 等于 GET 字节数', async (t
     status: 'up',
   });
   seedHeartbeat(env.context.db, monitor.id, { status: 'up' });
-  const statusPath = `/status-page/${STATUS_SLUG}`;
+  const statusPath = `/status/${STATUS_SLUG}`;
   const get = await rawRequest(env.port, { path: statusPath });
   assert.equal(get.status, 200);
   assert.equal(get.headers['content-length'], String(get.raw.length));

@@ -68,19 +68,19 @@ async function setup(t, extra = {}) {
 
 test('非法百分号：status-page 404 HTML、/i 404/405 文本、report 404 JSON、agent 文本', async (t) => {
   const { port } = await setup(t);
-  const baseline = await rawRequest(port, { path: `/status-page/${FIXTURE_SLUG}-unknown` });
+  const baseline = await rawRequest(port, { path: `/status/${FIXTURE_SLUG}-unknown` });
   assertHtml404(baseline);
 
-  const status = await rawRequest(port, { path: '/status-page/%zz' });
+  const status = await rawRequest(port, { path: '/status/%zz' });
   assertHtml404(status, baseline.raw);
-  const statusHead = await rawRequest(port, { method: 'HEAD', path: '/status-page/%zz' });
+  const statusHead = await rawRequest(port, { method: 'HEAD', path: '/status/%zz' });
   assert.equal(statusHead.status, 404);
   assert.equal(statusHead.raw.length, 0);
   assert.equal(statusHead.headers['content-type'], 'text/html; charset=utf-8');
   assert.equal(statusHead.headers['content-security-policy'], CSP);
   assert.equal(statusHead.headers['content-length'], status.headers['content-length']);
   assertGlobalHeaders(statusHead);
-  const deckStatus = await rawRequest(port, { path: '/deck/status-page/%zz' });
+  const deckStatus = await rawRequest(port, { path: '/deck/status/%zz' });
   assertHtml404(deckStatus, baseline.raw);
 
   assertPlain404(await rawRequest(port, { path: '/i/%zz' }));
@@ -105,7 +105,7 @@ test('非法百分号：status-page 404 HTML、/i 404/405 文本、report 404 JS
 
 test('超长路径参数：外部面 404 协议原生响应，内部 /api/v1 仍是 414 统一错误', async (t) => {
   const { port } = await setup(t);
-  assertHtml404(await rawRequest(port, { path: `/status-page/${LONG}` }));
+  assertHtml404(await rawRequest(port, { path: `/status/${LONG}` }));
   assertPlain404(await rawRequest(port, { path: `/i/${LONG}` }));
   assertOldJson404(await rawRequest(port, { method: 'GET', path: `/api/host/report/${LONG}` }));
   assertPlain404(await rawRequest(port, { path: `/api/host/agent/${LONG}/linux-amd64` }));
@@ -182,7 +182,7 @@ test('外部路由未预期异常：纯文本 500 + 安全头，不返回 3.0 JS
     slug: FIXTURE_SLUG,
   });
   const port = Number(new URL(await context.listen()).port);
-  const response = await rawRequest(port, { path: `/status-page/${FIXTURE_SLUG}` });
+  const response = await rawRequest(port, { path: `/status/${FIXTURE_SLUG}` });
   assert.ok(calls > 0, '应触发注入时钟异常');
   assert.equal(response.status, 500);
   assert.equal(response.headers['content-type'], 'text/plain; charset=utf-8');

@@ -15,7 +15,7 @@ export const STATUS_PAGE_KEYS = Object.freeze({
   tokenHint: 'monitor_status_page_token_hint',
 });
 
-export const STATUS_PAGE_PATH_PREFIX = '/status-page/';
+export const STATUS_PAGE_PATH_PREFIX = '/status/';
 
 function readSetting(db, key, fallback = '') {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
