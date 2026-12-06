@@ -13,6 +13,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
+import compress from '@fastify/compress';
+import env from '@fastify/env';
+import underPressure from '@fastify/under-pressure';
 import { BODY_LIMIT } from '../infra/config.js';
 import { registerRequestId, genReqId } from '../http/fastify/request-id.js';
 import { registerSecurityHeaders } from '../http/fastify/security.js';
@@ -50,6 +53,21 @@ const AJV_CUSTOM_OPTIONS = {
   coerceTypes: false,
   useDefaults: true,
   allErrors: true,
+};
+
+// 启动期环境变量校验：类型/默认值/范围；未列出的变量保持透传。
+const ENV_SCHEMA = {
+  type: 'object',
+  properties: {
+    PORT: { type: 'integer', minimum: 1, maximum: 65535, default: 8787 },
+    HOST: { type: 'string', default: '0.0.0.0' },
+    COOKIE_DOMAIN: { type: 'string', default: '' },
+    PROXY_SOCKET: { type: 'string', default: '' },
+    DATA_DIR: { type: 'string' },
+    TRUST_PROXY: { type: 'string', default: '' },
+    VM_ENABLED: { type: 'string', default: '1' },
+    VM_URL: { type: 'string', default: '' },
+  },
 };
 
 function createAuthServiceProvider(authService) {
@@ -241,6 +259,9 @@ export async function buildApp(options = {}) {
     staticRoot,
   });
   const app = createFastifyInstance(fastifyOptions, internalErrorSink);
+  await app.register(env, { confKey: 'config', dotenv: false, schema: ENV_SCHEMA });
+  await app.register(underPressure, { healthCheck: false });
+  await app.register(compress, { global: false, threshold: 1024, encodings: ['gzip', 'br'] });
   registerRouteManifest(app);
   const services = createRuntimeServices(serviceOptions);
   // 测试/排障注入点：显式读取每实例服务（冷却/ASR/日志等），不改变响应契约。

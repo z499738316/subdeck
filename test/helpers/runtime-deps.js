@@ -8,14 +8,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const RUNTIME_DEPENDENCY_WHITELIST = Object.freeze([
+  '@fastify/compress',
   '@fastify/cookie',
   '@fastify/cors',
+  '@fastify/env',
   '@fastify/etag',
   '@fastify/helmet',
   '@fastify/multipart',
   '@fastify/rate-limit',
   '@fastify/request-context',
   '@fastify/static',
+  '@fastify/under-pressure',
   'fastify',
   'pino',
 ]);

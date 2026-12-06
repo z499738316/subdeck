@@ -482,14 +482,18 @@ test('AC-10 边界：旧 HTTP/入口路径不存在；依赖白名单', () => {
   }
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   assert.deepEqual(Object.keys(pkg.dependencies).sort(), [
+    '@fastify/compress',
     '@fastify/cookie',
     '@fastify/cors',
+    '@fastify/env',
     '@fastify/etag',
+
     '@fastify/helmet',
     '@fastify/multipart',
     '@fastify/rate-limit',
     '@fastify/request-context',
     '@fastify/static',
+    '@fastify/under-pressure',
     'fastify',
     'pino',
   ]);
@@ -497,14 +501,18 @@ test('AC-10 边界：旧 HTTP/入口路径不存在；依赖白名单', () => {
   assert.equal(listed.status, 0, listed.stderr);
   const parsed = JSON.parse(listed.stdout);
   assert.deepEqual(Object.keys(parsed.dependencies || {}).sort(), [
+    '@fastify/compress',
     '@fastify/cookie',
     '@fastify/cors',
+    '@fastify/env',
     '@fastify/etag',
+
     '@fastify/helmet',
     '@fastify/multipart',
     '@fastify/rate-limit',
     '@fastify/request-context',
     '@fastify/static',
+    '@fastify/under-pressure',
     'fastify',
     'pino',
   ]);

@@ -227,14 +227,18 @@ test('源码/脚本/文档/角色/skill 无旧入口/旧开关/旧符号（历�
 test('运行时依赖白名单与 Docker healthcheck 不变', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   assert.deepEqual(Object.keys(pkg.dependencies || {}).sort(), [
+    '@fastify/compress',
     '@fastify/cookie',
     '@fastify/cors',
+    '@fastify/env',
     '@fastify/etag',
+
     '@fastify/helmet',
     '@fastify/multipart',
     '@fastify/rate-limit',
     '@fastify/request-context',
     '@fastify/static',
+    '@fastify/under-pressure',
     'fastify',
     'pino',
   ]);
