@@ -341,6 +341,7 @@ test('生产依赖符合运行时白名单', () => {
   assert.deepEqual(Object.keys(pkg.dependencies).sort(), [
     '@fastify/cookie',
     '@fastify/helmet',
+    '@fastify/request-context',
     'fastify',
     'pino',
   ]);

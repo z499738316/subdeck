@@ -88,6 +88,7 @@ test('web 前端不引用服务端平台层；B2 不新增源码依赖', () => {
   assert.deepEqual(Object.keys(pkg.dependencies || {}).sort(), [
     '@fastify/cookie',
     '@fastify/helmet',
+    '@fastify/request-context',
     'fastify',
     'pino',
   ]);

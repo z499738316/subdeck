@@ -29,7 +29,7 @@ tools: Agent, Read, Write, Edit, Bash, Grep, Glob
 
 ## 代码约束
 
-- Node.js 26，ESM，运行时依赖白名单 `fastify`、`@fastify/cookie`、`@fastify/helmet`、`pino`；`node:sqlite`。
+- Node.js 26，ESM，运行时依赖白名单 `fastify`、`@fastify/cookie`、`@fastify/helmet`、`@fastify/request-context`、`pino`；`node:sqlite`。
 - 入口 `server.js` → `src/entry/fastify-entry.js`；装配 `src/composition/fastify-app.js`；路由在 `src/http/fastify/`，数据基线 `src/platform/`，基础设施 `src/infra/`，领域模块 `src/modules/`（AI 网关 `src/modules/ai-gateway/`，AI 工具 `src/modules/ai-tools/`）。新代码进 `modules/`/`platform/`。
 - 前端 React 19 + TypeScript + Vite + Tailwind v4；源码 `web/src/`，请求走 `web/src/lib/api.ts`，样式 token 在 `web/src/styles/tokens.css`；`public/` 只放构建产物。
 - 最小可用改动；不做旧版兼容，但公开链接/接口/字段/配置变更必须列「旧 → 新」；schema 变更幂等、可备份/回滚。

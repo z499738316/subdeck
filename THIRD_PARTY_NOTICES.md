@@ -88,6 +88,7 @@ Sub-Deck 在构建镜像时从上述固定版本官方镜像复制 VictoriaMetri
 | `@fastify/helmet` | `13.2.1` | `MIT` |
 | `@fastify/merge-json-schemas` | `0.2.2` | `MIT` |
 | `@fastify/proxy-addr` | `5.1.3` | `MIT` |
+| `@fastify/request-context` | `7.0.6` | `MIT` |
 | `@floating-ui/core` | `1.8.0` | `MIT` |
 | `@floating-ui/dom` | `1.8.0` | `MIT` |
 | `@floating-ui/react-dom` | `2.1.9` | `MIT` |

@@ -1,4 +1,5 @@
 import { URL } from 'node:url';
+import { requestContext } from '@fastify/request-context';
 import pino from 'pino';
 
 const LEVELS = Object.freeze({ debug: 10, info: 20, warn: 30, error: 40 });
@@ -97,6 +98,14 @@ function makeLoggerApi(instance) {
   function write(levelName) {
     return (messageInput, contextInput) => {
       const { message, context } = adaptArgs(messageInput, contextInput);
+      if (context.requestId === undefined) {
+        try {
+          const requestId = requestContext.get('requestId');
+          if (requestId !== undefined) context.requestId = requestId;
+        } catch {
+          // 非请求上下文（启动/后台任务）没有 requestId，保持原样。
+        }
+      }
       instance[levelName](context, message);
     };
   }

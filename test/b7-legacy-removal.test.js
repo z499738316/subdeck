@@ -229,6 +229,7 @@ test('运行时依赖白名单与 Docker healthcheck 不变', () => {
   assert.deepEqual(Object.keys(pkg.dependencies || {}).sort(), [
     '@fastify/cookie',
     '@fastify/helmet',
+    '@fastify/request-context',
     'fastify',
     'pino',
   ]);

@@ -32,7 +32,13 @@ const PKG = path.join(CHECK_ROOT, 'package.json');
 const LICENSES_DIR = path.join(CHECK_ROOT, 'licenses');
 const WEB_SRC = path.join(CHECK_ROOT, 'web', 'src');
 
-const REQUIRED_PROD_DEPS = ['fastify', '@fastify/cookie', '@fastify/helmet', 'pino'];
+const REQUIRED_PROD_DEPS = [
+  'fastify',
+  '@fastify/cookie',
+  '@fastify/helmet',
+  '@fastify/request-context',
+  'pino',
+];
 const LICENSE_FILE_BY_ID = new Map([
   ['MIT', 'MIT.txt'],
   ['ISC', 'ISC.txt'],

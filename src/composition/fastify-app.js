@@ -129,7 +129,7 @@ function registerRouteManifest(app) {
 
 async function registerCrossCutting(app, options) {
   await app.register(cookie);
-  registerRequestId(app);
+  await registerRequestId(app);
   await registerSecurityHeaders(app);
   registerAccessLog(app, {
     sink: options.accessLogSink,
