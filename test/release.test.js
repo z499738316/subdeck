@@ -46,6 +46,8 @@ const FIXTURE = {
   'README.en.md': '# Sub-Deck\n\nCurrent version: **1.2.3** (source of truth: `package.json`).\n',
   'src/modules/mcp-server/core/constants.js':
     "// 1.2.3 起新增兜底（历史注释不改）\nexport const V = packageInfo.version || '1.2.3';\n",
+  'src/shared/agent-version.js':
+    "export const AGENT_VERSION_PATTERN = /^\\d+\\.\\d+\\.\\d+$/;\nexport const AGENT_VERSION = '1.2.3';\n",
   'CHANGELOG.md': [
     '# 版本历史',
     '',
@@ -273,7 +275,7 @@ test('目标版本段已存在：报错且不重复插入', () => {
 
 test('applyPlan 写盘后与计划一致；同版本再执行报错', () => {
   withFixture({}, (dir) => {
-    const plan = planRelease({ root: dir, version: '2.0.0', date: DATE });
+    const plan = planRelease({ root: dir, version: '2.0.0', date: DATE, strict: true });
     assert.deepEqual(applyPlan(plan).sort(), Object.keys(FIXTURE).sort());
     for (const [file, content] of plan.files)
       assert.equal(fs.readFileSync(path.join(dir, file), 'utf8'), content);
