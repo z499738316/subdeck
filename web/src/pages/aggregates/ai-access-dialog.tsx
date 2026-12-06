@@ -133,7 +133,7 @@ function AuthRow({ aggregate }: { aggregate: Aggregate }) {
   const copy = useAccessCopy(aggregate);
   const hasToken = aggregate.hasAccessToken;
   return (
-    <AccessRow label="鉴权" action={<AuthActions copy={copy} />}>
+    <AccessRow label="鉴权" action={<AuthActions aggregate={aggregate} copy={copy} />}>
       <div className="text-body text-text">
         {hasToken ? '访问密钥（必填，已设置）' : '访问密钥（必填，未设置）'}
       </div>

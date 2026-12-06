@@ -159,6 +159,7 @@ describe('AI 聚合接入弹窗', () => {
     expect(dialog.textContent).toContain('访问密钥（必填，已设置）');
     expect(dialog.textContent).toContain('客户端用 x-api-key 或 Bearer');
     expect(within(dialog).getByRole('button', { name: '复制完整链接' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: '复制密钥' })).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: '复制受保护链接' })).toBeNull();
 
     const models = screen.getByTestId('ai-access-models');
@@ -212,7 +213,7 @@ describe('AI 聚合接入复制与停用', () => {
     expect(dialog.textContent).toContain('聚合停用，公开地址返回 404。');
     expect(dialog.textContent).toContain('链接不可用');
     expect(dialog.textContent).toContain('启用后可用');
-    for (const name of ['复制 Base URL', '复制 OpenAI Base URL', '复制完整链接']) {
+    for (const name of ['复制 Base URL', '复制 OpenAI Base URL', '复制完整链接', '复制密钥']) {
       expect(within(dialog).getByRole('button', { name })).toBeDisabled();
       expect(within(dialog).getByRole('button', { name })).toHaveAttribute('title', '启用后可复制');
     }
@@ -245,6 +246,49 @@ describe('AI 聚合接入复制完整链接', () => {
     fireEvent.click(within(confirm).getByRole('button', { name: '复制链接' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
     expect(copyText).not.toHaveBeenCalled();
+  });
+});
+
+describe('AI 聚合接入复制密钥', () => {
+  const TOKEN = 'sk-test-token-123456';
+
+  it('copies only the key after confirmation and never renders the token', async () => {
+    renderDialog();
+    const dialog = screen.getByTestId('ai-access-dialog');
+    expect(dialog.textContent).not.toContain(TOKEN);
+    fireEvent.click(within(dialog).getByRole('button', { name: '复制密钥' }));
+    const confirm = await screen.findByRole('alertdialog');
+    expect(api.aggregateLink).toHaveBeenCalledWith(61, {});
+    expect(copyText).not.toHaveBeenCalled();
+    fireEvent.click(within(confirm).getByRole('button', { name: '复制密钥' }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith(TOKEN, { sensitive: true }));
+    expect(toast.success).toHaveBeenCalledWith('已复制访问密钥');
+    expect(document.body.textContent).not.toContain(TOKEN);
+  });
+
+  it('warns when the link has no token and does not open confirmation', async () => {
+    vi.mocked(api.aggregateLink).mockResolvedValue({
+      data: {
+        url: 'https://deck.example.com/cc/demo-ai',
+        publicPath: '/cc/demo-ai',
+        kind: 'ai',
+        hasAccessToken: false,
+      },
+    });
+    renderDialog();
+    fireEvent.click(screen.getByRole('button', { name: '复制密钥' }));
+    await waitFor(() =>
+      expect(toast.warn).toHaveBeenCalledWith('无法读取访问密钥；请重试或先轮换密钥'),
+    );
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(copyText).not.toHaveBeenCalled();
+  });
+
+  it('disables copying when no access token is configured', () => {
+    renderDialog(aiAggregate({ hasAccessToken: false }));
+    const button = screen.getByRole('button', { name: '复制密钥' });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('title', '未设置访问密钥');
   });
 });
 

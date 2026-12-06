@@ -197,6 +197,11 @@ test('家族 3/4：格式选项透传与引擎 502/503 映射', async () => {
   assert.equal(request.search.includes('prettyYaml=true'), true);
   assert.equal(request.search.includes('noFlow=true'), true);
   assert.equal(request.search.includes('includeUnsupportedProxy=true'), true);
+  assert.equal(
+    new URLSearchParams(request.search).get('ignoreFailedRemoteSub'),
+    null,
+    '正常生成不忽略成员',
+  );
 
   stub.setBehavior({ kind: 'http-error', status: 500, pathPrefix: '/download/collection/' });
   clearContentCache(fixtures.aggregates.subOpen.id);
@@ -220,6 +225,46 @@ test('家族 3/4：格式选项透传与引擎 502/503 映射', async () => {
       method: 'PUT',
       body: { enabled: true },
     });
+  }
+});
+
+test('无快照且单个成员失效：容错重试发布其余成员并写入快照', async () => {
+  clearContentCache(fixtures.aggregates.subOpen.id);
+  stub.resetRequests();
+  stub.setBehavior({
+    kind: 'http-error',
+    status: 500,
+    pathPrefix: '/download/collection/',
+    skipWhenIgnoreFailedRemoteSub: true,
+  });
+  try {
+    const res = expectPublicContent(
+      await publicGet('/sub/sub-open?target=mihomo'),
+      'text/yaml',
+      '容错生成',
+    );
+    assert.equal(res.headers['x-subdeck-cache'], 'fresh');
+    const requests = stub.requestsFor('/download/collection/');
+    assert.equal(requests.length, 2, '严格失败后只重试一次');
+    assert.equal(
+      new URLSearchParams(requests[0].search).get('ignoreFailedRemoteSub'),
+      null,
+      '首次严格生成',
+    );
+    assert.equal(
+      new URLSearchParams(requests[1].search).get('ignoreFailedRemoteSub'),
+      'true',
+      '容错重试忽略失效成员',
+    );
+
+    // 快照已写入：后续严格生成失败时回退 stale，不再 502。
+    stub.setBehavior({ kind: 'http-error', status: 500, pathPrefix: '/download/collection/' });
+    const cached = await publicGet('/sub/sub-open');
+    assert.equal(cached.status, 200);
+    assert.equal(cached.headers['x-subdeck-cache'], 'stale');
+    assert.ok(Number(cached.headers['x-subdeck-cache-age']) >= 0);
+  } finally {
+    clearContentCache(fixtures.aggregates.subOpen.id);
   }
 });
 

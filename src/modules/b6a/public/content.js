@@ -115,10 +115,18 @@ function collectionDeps(ctx) {
   };
 }
 
-async function fetchSubBody(ctx, aggregate, format, options) {
+async function fetchSubBody(
+  ctx,
+  aggregate,
+  format,
+  options,
+  { ignoreFailedRemoteSub = false } = {},
+) {
   const collectionName = await resolveAggregateCollectionWithDeps(aggregate, collectionDeps(ctx));
   const params = new URLSearchParams();
   if (format.target) params.set('target', String(format.target));
+  // 仅在严格生成失败后重试：一个远端子订阅失效时忽略它，发布其余成员。
+  if (ignoreFailedRemoteSub) params.set('ignoreFailedRemoteSub', 'true');
   if (options.includeUnsupportedProxy) params.set('includeUnsupportedProxy', 'true');
   if (options.prettyYaml) params.set('prettyYaml', 'true');
   if (options.noFlow) params.set('noFlow', 'true');
@@ -150,6 +158,20 @@ function staleResult(row, format) {
   };
 }
 
+/**
+ * 严格生成失败且无快照时，再尝试忽略失效的远端子订阅。
+ * 只在引擎内容错误（502）时重试；超时/未启动/鉴权等错误不重试。
+ * 有快照时优先保留上次完整内容，不用部分成员结果覆盖。
+ */
+async function fetchPartialSub(ctx, aggregate, format, options, err) {
+  if (!(err instanceof HttpError) || err.status !== 502) return null;
+  try {
+    return await fetchSubBody(ctx, aggregate, format, options, { ignoreFailedRemoteSub: true });
+  } catch {
+    return null;
+  }
+}
+
 async function buildSub(ctx, aggregate, format, options, now = Date.now()) {
   const cache = inspectAggregateContentCache(
     ctx.db,
@@ -177,7 +199,24 @@ async function buildSub(ctx, aggregate, format, options, now = Date.now()) {
     });
     return { ...result, cache: 'fresh' };
   } catch (err) {
-    if (!cache.matched) throw err;
+    if (!cache.matched) {
+      const partial = await fetchPartialSub(ctx, aggregate, format, options, err);
+      if (partial) {
+        saveAggregateContentCache(ctx.db, {
+          aggregateId: cache.aggregateId,
+          formatId: format.id,
+          signature: cache.signature,
+          content: partial.body,
+          cachedAt: new Date(now).toISOString(),
+        });
+        moduleLogger('aggregate-public').warn('聚合订阅严格生成失败，已忽略失效成员生成', {
+          slug: String(aggregate.slug || ''),
+          status: Number(err?.status) || 0,
+        });
+        return { ...partial, cache: 'fresh' };
+      }
+      throw err;
+    }
     // 失败日志带 slug 与状态码，不含上游 URL/凭据/正文。
     moduleLogger('aggregate-public').warn('聚合订阅生成失败，已回退快照', {
       slug: String(aggregate.slug || ''),

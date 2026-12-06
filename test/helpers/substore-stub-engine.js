@@ -32,6 +32,13 @@ function matchBehavior(behavior, pathname, url) {
   }
   // 按引擎 target 隔离：只让某个格式失败（多格式隔离）。
   if (behavior.target && url.searchParams.get('target') !== behavior.target) return null;
+  // 模拟单个成员失效：严格下载失败，带 ignoreFailedRemoteSub 的容错下载成功。
+  if (
+    behavior.skipWhenIgnoreFailedRemoteSub &&
+    url.searchParams.get('ignoreFailedRemoteSub') === 'true'
+  ) {
+    return null;
+  }
   return behavior;
 }
 

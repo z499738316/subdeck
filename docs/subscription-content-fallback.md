@@ -1,14 +1,14 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-01
+updated: 2026-12-06
 canonical_for: ["subscription-content-fallback"]
 supersedes: []
 ---
 
 # 代理订阅内容快照兜底（Subscription Content Snapshot）
 
-> 状态：current，2.7.0 起实现。签名、回退边界、冷却、响应头、管理端与迁移以本文为准；实现入口 `src/modules/b6a/public/cache.js`（快照读写直接走 3.0 连接）与 `src/modules/b3b/aggregates/repository-data.js` 的查询/清理 SQL。
+> 状态：current，2.7.0 起实现；4.0.3 起增加无快照时的容错重试。签名、回退边界、冷却、响应头、管理端与迁移以本文为准；实现入口 `src/modules/b6a/public/cache.js`（快照读写直接走 3.0 连接）、`src/modules/b6a/public/content.js`（生成与回退）与 `src/modules/b3b/aggregates/repository-data.js` 的查询/清理 SQL。
 
 ## 背景
 
@@ -30,7 +30,8 @@ supersedes: []
 2. 上游/引擎失败时优先返回签名匹配的快照，公开链接不中断；
 3. 快照跨进程重启、容器重建仍有效；
 4. 上游恢复后下一次请求自动刷新并覆盖；
-5. 失败后 300 秒冷却，避免重复等待上游超时。
+5. 失败后 300 秒冷却，避免重复等待上游超时；
+6. 4.0.3 起：没有快照且单个远端子订阅失效时，忽略失效成员发布其余成员，而不是整个聚合 502。
 
 非目标：不改变内置 Sub-Store 引擎的缓存/TTL；不改 TVBox/书源兜底；不做跨聚合/跨格式共享；不引入外部存储；不加密快照（与 `resources`、`aggregate_tvbox_cache` 同级的本地明文策略）。
 
@@ -72,7 +73,7 @@ CREATE TABLE IF NOT EXISTS subscription_content_cache (
 3. 读取 `(aggregate_id, format_id)` 快照行：行存在、内容非空且签名匹配，且 `last_failed_at` 距现在 `< 300 秒` → 直接返回快照（stale），不请求上游、不更新失败字段。
 4. 否则实时生成：
    - 成功 → 覆盖快照并返回 fresh。
-   - 生成阶段失败 → 行存在且签名匹配时更新 `last_failed_at`/`last_error` 并返回快照（stale）；否则按现有错误返回（典型 502；引擎未启动 503）。
+   - 生成阶段失败 → 行存在且签名匹配时更新 `last_failed_at`/`last_error` 并返回快照（stale）；否则（无快照/签名失配）先按 `ignoreFailedRemoteSub=true` 重试一次（仅限引擎内容错误 502），成功则覆盖快照并返回 fresh；重试仍失败则按现有错误返回（典型 502；引擎未启动 503）。
 5. 快照读失败按无快照继续生成；快照写失败不改变成功响应（照常 fresh，后续请求重试）。
 
 | 类别 | 是否回退 | 说明 |
@@ -82,16 +83,23 @@ CREATE TABLE IF NOT EXISTS subscription_content_cache (
 | 不支持的 `target` → 400 | 不回退 | 路由层格式校验 |
 | 无成员且无 collection（内部 400） | 不回退 | 公开维持 502 |
 | 用户主动全部停用 → 503 | 不回退 | 本地预检先于冷却；来源标记 `aggregate_members_all_disabled` |
-| 签名失配或无快照 | 不回退 | 按现有错误返回 |
+| 签名失配或无快照 | 不直接回退 | 先按 `ignoreFailedRemoteSub=true` 重试一次；成功则发布其余成员并写快照，仍失败按现有错误返回 |
 
 `/sub` 是 Sub-Store 透传，无法对 14 种 target 做通用内容校验；当前只把「空/仅空白正文」「HTML 文档」「JSON 错误信封（`status: failed` 或 `error`）」判为生成失败，避免把错误页写成快照。
+
+## 无快照容错重试（4.0.3）
+
+- 仅当没有匹配快照且首次生成返回引擎内容错误（映射后 502）时，自动带 `ignoreFailedRemoteSub=true` 重试一次；超时、引擎未启动、鉴权/路由错误不重试。
+- 重试成功视为 fresh，用其余可用成员结果覆盖快照；日志只记 slug 与状态码，不记成员名、URL 或正文。
+- 有快照时不做该重试，继续优先返回上次完整内容，避免部分成员结果覆盖完整快照。
+- 目的：一个远端子订阅失效且没有历史快照时，仍能发布其余成员，而不是整个聚合 502。
 
 ## 删除联动
 
 - 删除代理订阅时，在既有联动（启停状态、访问密钥、隐藏链接聚合删除）之后，扫描剩余 `kind='substore'` 聚合，对成员名精确同名引用被删订阅的聚合清空全部格式快照行；多成员与单成员可见聚合都算引用，对象成员（`{name}`）与字符串成员同口径。
 - 逐聚合吞错告警（含聚合 id 与错误摘要，不含内容/签名），部分成功保留；任何失败不阻断订阅删除。隐藏链接聚合仍按既有行为整行删除（快照随 FK 级联），不进入新联动。
 - `subscription.delete` 审计 detail 新增 `clearedAggregates` 数值（成功清空的聚合计数，始终写入含 0）；不含快照内容、签名、错误文本或聚合明细。
-- 清空后该聚合公开链接在下次成功生成前无快照可回退，按生成失败路径返回（典型 502，无缓存头）；编辑聚合（移除/替换已删成员并保存）后恢复 fresh。
+- 清空后该聚合公开链接在下次成功生成前无快照可回退：无快照容错重试可在其余成员可用时发布部分内容；全部成员失败仍按生成失败路径返回（典型 502，无缓存头）；编辑聚合（移除/替换已删成员并保存）后恢复 fresh。
 
 ## 冷却
 
@@ -128,7 +136,7 @@ CREATE TABLE IF NOT EXISTS subscription_content_cache (
 
 - 迁移在启动时执行一次，使用独立 marker `subscription_content_cache_clear_v1`：即使存量库已有 `publish_conversion_v1`（该迁移会跳过），仍会清空快照表。
 - 有行时先 `VACUUM INTO` 备份（600）并校验 `integrity_check`，失败则不删除、不写 marker，下次启动重试；空表只写 marker，不产生备份。
-- marker 写入后普通重启不再清空；清空后首次成功公开请求重新写入。若源在升级时恰好故障，首次成功前公开链接按 502 处理。
+- marker 写入后普通重启不再清空；清空后首次成功公开请求重新写入。若源在升级时恰好故障：4.0.3 起无快照时可忽略失效成员发布其余成员，全部成员失败仍按 502 处理。
 
 ## 已知限制
 
@@ -155,3 +163,4 @@ CREATE TABLE IF NOT EXISTS subscription_content_cache (
 12. 参数变体：同一聚合 × 格式只保留最后成功的一行；切换参数后旧变体不回退。
 13. 删除代理订阅后，引用该订阅名的聚合快照：旧快照保留（源故障时持续 stale 下发已删订阅节点）→ 联动清空全部格式行；受影响公开链接在用户编辑聚合前按生成失败返回（典型 502）。
 14. `subscription.delete` 审计 detail：无联动信息 → 新增 `clearedAggregates` 数值（始终写入，含 0）。
+15. 4.0.3 无快照容错：无快照且首次生成 502 时 → 自动忽略失效远端子订阅重试一次；成功则 200（其余成员）并写快照，仍失败维持原错误。有快照时行为不变。

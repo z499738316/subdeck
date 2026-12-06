@@ -136,9 +136,16 @@ function parseProxyLine(line) {
 
 async function fetchCollectionProxies(ctx, name) {
   const key = readName(name);
-  const text = await ctx.client.request(`/download/collection/${encodeURIComponent(key)}`, {
-    headers: { Accept: '*/*' },
-  });
+  const path = `/download/collection/${encodeURIComponent(key)}`;
+  const options = { headers: { Accept: '*/*' } };
+  let text;
+  try {
+    text = await ctx.client.request(path, options);
+  } catch (err) {
+    // 严格生成失败且是引擎内容错误时，忽略失效的远端子订阅再取一次，避免整包生成失败。
+    if (!(err instanceof HttpError) || err.status !== 502) throw err;
+    text = await ctx.client.request(`${path}?ignoreFailedRemoteSub=true`, options);
+  }
   const proxies = [];
   for (const line of String(text).replace(/\r\n?/g, '\n').split('\n')) {
     const proxy = parseProxyLine(line);
