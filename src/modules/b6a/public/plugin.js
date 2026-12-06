@@ -280,7 +280,9 @@ async function handleRules(ctx, request, reply, pathname, query) {
     const format = match[2] === 'sing-box.json' ? RULE_FORMAT_SING_BOX : RULE_FORMAT_ADGUARD;
     return handleRulesProxyFormat(ctx, request, reply, match[1], format, query);
   }
-  if ((match = pathname.match(new RegExp(`^/rules/proxy/(${SAFE_SEGMENT})\\.list$`)))) {
+  match = pathname.match(new RegExp(`^/rules/proxy/(${SAFE_SEGMENT})\\.list$`));
+  if (!match) match = pathname.match(new RegExp(`^/rules/proxy/(${SAFE_SEGMENT})$`));
+  if (match) {
     return handleRulesAggregate(
       ctx,
       request,
@@ -291,7 +293,9 @@ async function handleRules(ctx, request, reply, pathname, query) {
       RULE_TYPE_PROXY,
     );
   }
-  if ((match = pathname.match(new RegExp(`^/rules/replacerule/(${SAFE_SEGMENT})\\.json$`)))) {
+  match = pathname.match(new RegExp(`^/rules/replacerule/(${SAFE_SEGMENT})\\.json$`));
+  if (!match) match = pathname.match(new RegExp(`^/rules/replacerule/(${SAFE_SEGMENT})$`));
+  if (match) {
     return handleRulesAggregate(
       ctx,
       request,
@@ -302,7 +306,9 @@ async function handleRules(ctx, request, reply, pathname, query) {
       'replace',
     );
   }
-  if ((match = pathname.match(new RegExp(`^/rules/tocrule/(${SAFE_SEGMENT})\\.json$`)))) {
+  match = pathname.match(new RegExp(`^/rules/tocrule/(${SAFE_SEGMENT})\\.json$`));
+  if (!match) match = pathname.match(new RegExp(`^/rules/tocrule/(${SAFE_SEGMENT})$`));
+  if (match) {
     return handleRulesAggregate(
       ctx,
       request,

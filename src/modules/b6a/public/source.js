@@ -8,13 +8,24 @@ import { sendPublicContent, sendPublicText } from './util.js';
 
 const SAFE_SEGMENT = '[A-Za-z0-9._-]+';
 
+function matchFileSource(pathname) {
+  let opml = pathname.match(new RegExp(`^/opml/(${SAFE_SEGMENT})\\.xml$`));
+  let raw = opml ? null : pathname.match(new RegExp(`^/raw/(${SAFE_SEGMENT})\\.txt$`));
+  if (!opml && !raw) {
+    opml = pathname.match(new RegExp(`^/opml/(${SAFE_SEGMENT})$`));
+    raw = opml ? null : pathname.match(new RegExp(`^/raw/(${SAFE_SEGMENT})$`));
+  }
+  if (!opml && !raw) return null;
+  return { format: opml ? 'opml' : 'raw', slug: (opml || raw)[1] };
+}
+
 export async function handleSource(ctx, request, reply, pathname, query) {
   let match;
-  if (
-    (match = pathname.match(
-      new RegExp(`^/tvbox/(${SAFE_SEGMENT})/source/([A-Za-z0-9_-]+)\\.json$`),
-    ))
-  ) {
+  match = pathname.match(new RegExp(`^/tvbox/(${SAFE_SEGMENT})/source/([A-Za-z0-9_-]+)\\.json$`));
+  if (!match) {
+    match = pathname.match(new RegExp(`^/tvbox/(${SAFE_SEGMENT})/source/([A-Za-z0-9_-]+)$`));
+  }
+  if (match) {
     mark(ctx, reply, {
       kind: 'tvbox',
       targetType: 'aggregate',
@@ -24,7 +35,9 @@ export async function handleSource(ctx, request, reply, pathname, query) {
     await handleTvboxSource(ctx, request, reply, match[1], match[2], query);
     return true;
   }
-  if ((match = pathname.match(new RegExp(`^/tvbox/(${SAFE_SEGMENT})\\.json$`)))) {
+  match = pathname.match(new RegExp(`^/tvbox/(${SAFE_SEGMENT})\\.json$`));
+  if (!match) match = pathname.match(new RegExp(`^/tvbox/(${SAFE_SEGMENT})$`));
+  if (match) {
     const single = String(query.get('format') || '').toLowerCase() === 'single';
     mark(ctx, reply, {
       kind: 'tvbox',
@@ -35,7 +48,9 @@ export async function handleSource(ctx, request, reply, pathname, query) {
     await handleTvbox(ctx, request, reply, match[1], query);
     return true;
   }
-  if ((match = pathname.match(new RegExp(`^/booksource/(${SAFE_SEGMENT})\\.json$`)))) {
+  match = pathname.match(new RegExp(`^/booksource/(${SAFE_SEGMENT})\\.json$`));
+  if (!match) match = pathname.match(new RegExp(`^/booksource/(${SAFE_SEGMENT})$`));
+  if (match) {
     mark(ctx, reply, {
       kind: 'booksource',
       targetType: 'aggregate',
@@ -45,17 +60,15 @@ export async function handleSource(ctx, request, reply, pathname, query) {
     await handleBookSource(ctx, request, reply, match[1], query);
     return true;
   }
-  const opml = pathname.match(new RegExp(`^/opml/(${SAFE_SEGMENT})\\.xml$`));
-  const raw = opml ? null : pathname.match(new RegExp(`^/raw/(${SAFE_SEGMENT})\\.txt$`));
-  if (opml || raw) {
-    const format = opml ? 'opml' : 'raw';
+  const fileSource = matchFileSource(pathname);
+  if (fileSource) {
     mark(ctx, reply, {
       kind: 'file',
       targetType: 'aggregate',
-      slug: (opml || raw)[1],
-      variant: format,
+      slug: fileSource.slug,
+      variant: fileSource.format,
     });
-    await handleFile(ctx, request, reply, (opml || raw)[1], format, query);
+    await handleFile(ctx, request, reply, fileSource.slug, fileSource.format, query);
     return true;
   }
   return false;

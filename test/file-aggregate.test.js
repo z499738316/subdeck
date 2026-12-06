@@ -96,7 +96,7 @@ test('创建 OPML 单资源：公开路径、slug、默认启停与统计', asyn
   });
   assert.match(aggregate.slug, /^file-[a-z0-9]{8}$/);
   assert.equal(aggregate.publicPath, aggPath(aggregate));
-  assert.equal(aggregate.publicPath, `/opml/${aggregate.slug}.xml`);
+  assert.equal(aggregate.publicPath, `/opml/${aggregate.slug}`);
   assert.equal(aggregate.enabled, true);
   assert.equal(aggregate.hidden, false);
   assert.deepEqual(aggregate.config, { format: 'opml', resourceIds: [fixtures.opmlA.id] });
@@ -119,7 +119,7 @@ test('创建 OPML 多资源：保持选择顺序，feeds 按 xmlUrl 去重计数
   assert.equal(aggregate.stats.enabledResources, 2);
   // A: [a,b] + B: [b,c] → 合并去重后 3 个 xmlUrl。
   assert.equal(aggregate.stats.feeds, 3);
-  assert.equal(aggregate.publicPath, `/opml/${aggregate.slug}.xml`);
+  assert.equal(aggregate.publicPath, `/opml/${aggregate.slug}`);
 });
 
 test('创建 raw 单/多资源：公开路径与字节统计', async () => {
@@ -129,7 +129,7 @@ test('创建 raw 单/多资源：公开路径与字节统计', async () => {
     config: { format: 'raw', resourceIds: [fixtures.rawA.id] },
   });
   assert.match(single.slug, /^file-[a-z0-9]{8}$/);
-  assert.equal(single.publicPath, `/raw/${single.slug}.txt`);
+  assert.equal(single.publicPath, `/raw/${single.slug}`);
   assert.equal(single.stats.format, 'raw');
   assert.equal(single.stats.resources, 1);
   assert.equal(single.stats.enabledResources, 1);
@@ -259,7 +259,7 @@ test('列表包含文件聚合：?kind=file 只返回文件类型，路径/统�
   for (const item of fileItems) {
     assert.equal(item.kind, 'file');
     assert.ok(['opml', 'raw'].includes(item.config.format));
-    assert.match(item.publicPath, /^\/(opml|raw)\/file-[a-z0-9]{8}\.(xml|txt)$/);
+    assert.match(item.publicPath, /^\/(opml|raw)\/file-[a-z0-9]{8}(?:\.(xml|txt))?$/);
     assert.equal(typeof item.enabled, 'boolean');
     assert.equal(typeof item.stats.resources, 'number');
     assert.ok(Object.hasOwn(item.stats, 'feeds') || Object.hasOwn(item.stats, 'bytes'));
