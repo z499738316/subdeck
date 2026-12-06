@@ -58,7 +58,9 @@ export function externalKindOfPathname(pathname) {
   const raw = String(pathname ?? '');
   // `/cc` 与 `/mcp` 只按原始 URL 严格字面识别：不 strip `/deck`，`/deck/mcp` 仍不是网关；
   // `/mcpfoo` 不命中（必须段边界）。
-  if (raw === '/cc' || raw.startsWith('/cc/')) return 'cc';
+  if (raw === '/cc' || raw.startsWith('/cc/') || raw === '/ai' || raw.startsWith('/ai/')) {
+    return 'cc';
+  }
   if (raw === '/mcp' || raw.startsWith('/mcp/')) return 'mcp';
   const path = withoutDeckPrefix(raw);
   if (!path.startsWith('/')) return null;

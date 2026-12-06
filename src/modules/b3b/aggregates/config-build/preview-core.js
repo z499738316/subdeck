@@ -103,7 +103,7 @@ function previewAiConfig(value, warnings, deps, baseUrl) {
   const models = preview.targets.flatMap((target) =>
     target.mappings.map((mapping) => ({ ...target, model: mapping })),
   );
-  const gateway = `${String(baseUrl || '').replace(/\/+$/, '')}/cc/${value.slug}`;
+  const gateway = `${String(baseUrl || '').replace(/\/+$/, '')}/ai/${value.slug}`;
   return {
     kind: 'ai',
     content: JSON.stringify({ gateway, mode: preview.mode, targets: preview.targets }, null, 2),

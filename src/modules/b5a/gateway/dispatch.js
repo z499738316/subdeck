@@ -42,7 +42,7 @@ function safeEqualText(expected, actual) {
 }
 
 function parseTarget(pathname) {
-  const match = pathname.match(/^\/cc\/([A-Za-z0-9._-]+)(\/.*)?$/);
+  const match = pathname.match(/^\/(?:cc|ai)\/([A-Za-z0-9._-]+)(\/.*)?$/);
   if (!match) return null;
   const slug = match[1];
   let rest = match[2] || '';
@@ -277,7 +277,7 @@ async function handleRootRequest({
   log,
   fastifyRequest,
 }) {
-  if (pathname === '/cc' || pathname === '/cc/') {
+  if (['/cc', '/cc/', '/ai', '/ai/'].includes(pathname)) {
     sendRootNotFound(res, requestId);
     return;
   }

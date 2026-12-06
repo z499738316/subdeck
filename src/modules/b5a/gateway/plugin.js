@@ -49,5 +49,13 @@ export function registerB5aCcRoutes(app, { dispatcher } = {}) {
   for (const method of CC_METHODS) {
     app.route({ method, url: '/cc', ...route });
     app.route({ method, url: '/cc/*', ...route });
+    app.route({ method, url: '/ai', ...route });
+    app.route({ method, url: '/ai/*', ...route });
   }
+  app.route({
+    method: 'POST',
+    url: '/ai/:slug/v1/audio/transcriptions',
+    config: { auth: false, external: true, accessLog: false },
+    handler: async (request, reply) => send(request, reply),
+  });
 }

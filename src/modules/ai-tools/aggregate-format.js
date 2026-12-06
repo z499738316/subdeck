@@ -18,7 +18,7 @@ export function aggregatePublicPath(aggregate) {
   }
   if (aggregate?.kind === 'tvbox') return `/tvbox/${aggregate.slug}.json`;
   if (aggregate?.kind === 'book_source') return `/booksource/${aggregate.slug}.json`;
-  if (aggregate?.kind === 'ai') return `/cc/${aggregate.slug}`;
+  if (aggregate?.kind === 'ai') return `/ai/${aggregate.slug}`;
   if (aggregate?.kind === 'file') {
     if (aggregate.config?.format === 'opml') return `/opml/${aggregate.slug}.xml`;
     if (aggregate.config?.format === 'raw') return `/raw/${aggregate.slug}.txt`;

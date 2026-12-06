@@ -188,7 +188,7 @@ function rewriteVideoUrls(value, contentUrl, depth = 0) {
 
 export function rewriteVideoPayload(payload, slug, signedId) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload;
-  const contentUrl = `/cc/${slug}/v1/videos/${signedId}/content`;
+  const contentUrl = `/ai/${slug}/v1/videos/${signedId}/content`;
   const out = rewriteVideoUrls(payload, contentUrl);
   out.id = signedId;
   return out;

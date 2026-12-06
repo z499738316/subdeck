@@ -155,7 +155,7 @@ test('B5a-AC-06：视频创建签名/URL 改写、查询/下载 GET-only、篡�
   assert.equal(created.statusCode, 200, created.payload);
   const payload = JSON.parse(created.payload);
   assert.match(payload.id, /^sdv1\./);
-  const expectedUrl = `/cc/media-agg/v1/videos/${payload.id}/content`;
+  const expectedUrl = `/ai/media-agg/v1/videos/${payload.id}/content`;
   assert.equal(payload.url, expectedUrl);
   assert.equal(payload.content_url, expectedUrl);
   const decoded = decodeVideoId(payload.id, deriveVideoSigningKey(env.context.key));

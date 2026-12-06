@@ -188,10 +188,10 @@ export function sendGatewayInfo(res, aggregate, lookupResource) {
   for (const type of GATEWAY_TYPE_ORDER) {
     if (!types.has(type)) continue;
     for (const [key, path] of GATEWAY_TYPE_ENDPOINTS[type]) {
-      endpoints[key] = `/cc/${aggregate.slug}${path}`;
+      endpoints[key] = `/ai/${aggregate.slug}${path}`;
     }
   }
-  endpoints.models = `/cc/${aggregate.slug}/v1/models`;
+  endpoints.models = `/ai/${aggregate.slug}/v1/models`;
   const targets = entries.flatMap(({ row, target }) =>
     row.mappings.map((mapping) => ({ name: mapping, type: target.type })),
   );

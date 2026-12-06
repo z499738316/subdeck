@@ -1057,7 +1057,7 @@ test('视频：创建/查询/下载全链路，URL 改写为签名 ID 且 GET on
   for (const key of ['url', 'content_url', 'video_url']) {
     assert.equal(
       created.json[key],
-      `/cc/nonchat-video/v1/videos/${encodeURIComponent(videoToken)}/content`,
+      `/ai/nonchat-video/v1/videos/${encodeURIComponent(videoToken)}/content`,
     );
   }
 
@@ -1069,7 +1069,7 @@ test('视频：创建/查询/下载全链路，URL 改写为签名 ID 且 GET on
   assert.equal(query.json.id, videoToken);
   assert.equal(
     query.json.url,
-    `/cc/nonchat-video/v1/videos/${encodeURIComponent(videoToken)}/content`,
+    `/ai/nonchat-video/v1/videos/${encodeURIComponent(videoToken)}/content`,
   );
 
   const content = await gateway(
