@@ -61,3 +61,28 @@ supersedes: []
 ## 5. 后续
 
 - 后续如需继续替换 2.2 中的项目，应接受相应外部行为变化并补充契约测试；新项目建议直接采用 Fastify 官方插件的默认语义作为契约。
+
+## 6. 第二轮：全部官方插件（2026-12-06，分支 `feat/fastify-native`）
+
+用户进一步要求：横切层全部用 Fastify 官方插件改造，不保留历史契约与历史包袱，不合理的旧实现直接弃用。§2.2 的保留决策仅代表 3.0.1 当时口径，已被本轮推翻。
+
+### 6.1 已替换
+
+| 能力 | 插件 | 提交 |
+| --- | --- | --- |
+| 限流 | @fastify/rate-limit 11.3.0（共享 store 保证根/`/deck` 同额度；测试改用真实窗口） | `a61f172` |
+| 公开订阅 ETag/304 | @fastify/etag 6.2.2（sha1 hex hashFn；删除 `conditional-request` 与 parity 测试） | `2f10379` |
+| 公开订阅 CORS | @fastify/cors 11.4.3（origin `*`，preflight false；删除手写头） | `2f10379` |
+| 静态资源 | @fastify/static 11.0.0（allowedPath 保留 agent/符号链接/根外安全钩子） | `dfbdd4a` |
+
+### 6.2 待办（需单独任务）
+
+- **@fastify/multipart**：ASR 链路当前依赖原始 multipart body 原样转发上游，并从文件字节本地估算音频时长；替换需要重构转录转发链（插件解析 → FormData/流式上游请求），不是横切层一处替换。
+- **@fastify/csrf-protection**：当前 Origin 校验与前端无 token；切换 token 方案需要前端与所有写请求配合。
+- **@fastify/error + @fastify/sensible**：统一错误体已是前端契约，替换需同步前端解析与全部契约测试。
+- **@fastify/env**：可独立替换配置校验。
+- **@fastify/compress / @fastify/under-pressure**：会新增响应头或改变 `/health` 行为，需明确接受后引入。
+
+### 6.3 验证
+
+每批均通过 `npm test` 全量与 `gate:dev` 10/10；第二轮最终全量：2234 用例 / 2197 通过 / 0 失败 / 37 跳过。
