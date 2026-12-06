@@ -256,7 +256,7 @@ async function createOpmlThroughUi(
   expect(created.slug, 'file 聚合 slug 以 file 开头').toMatch(/^file-/);
   expect(created.config.format).toBe('opml');
   expect(created.config.resourceIds).toEqual([opml.id]);
-  expect(created.publicPath).toBe(`/opml/${created.slug}.xml`);
+  expect(created.publicPath).toBe(`/opml/${created.slug}`);
   // 2.6.0 新建聚合默认启用访问密钥（用户要求）：UI 创建后公开地址必须受 token 保护。
   // 统一令牌格式：sk- + 48 位 base62；3.0 响应不回显，token 取自提交请求体。
   expect(submittedToken, '新建聚合默认带 sk- 访问密钥').toMatch(/^sk-[A-Za-z0-9]{48}$/);
@@ -731,7 +731,7 @@ test('文件聚合 OPML：token、HEAD/ETag/304/CORS 与 404 语义，多资源�
     ]);
     const token = makeToken('opml');
     const aggregate = await createFileAggregate('OPML 受保护', 'opml', [opmlA.id], token);
-    expect(aggregate.publicPath).toBe(`/opml/${aggregate.slug}.xml`);
+    expect(aggregate.publicPath).toBe(`/opml/${aggregate.slug}`);
 
     await expectFileTokenHttp(aggregate, token);
     await expectFileNotFoundMatrix(aggregate, opmlA, token);
@@ -748,7 +748,7 @@ test('文件聚合 raw：单资源逐字节、多资源顺序拼接，UI 上移/
     const rawB = await createRawResource('raw-b', 'R3-T-RAW-B-有末尾换行\n');
 
     const singleA = await createFileAggregate('raw 单 A', 'raw', [rawA.id]);
-    expect(singleA.publicPath).toBe(`/raw/${singleA.slug}.txt`);
+    expect(singleA.publicPath).toBe(`/raw/${singleA.slug}`);
     await expectRawBody(singleA.publicPath, 'R3-T-RAW-A-无末尾换行');
 
     const singleB = await createFileAggregate('raw 单 B', 'raw', [rawB.id]);

@@ -242,7 +242,7 @@ test('R2-P-02 资源直链全部 404 且不可缓存，聚合链接是唯一发�
 
   // 聚合链接（同形路径的新 slug）是发布出口：无 token 404，带 token 200。
   const publicPath = fileAggregate.publicPath;
-  expect(publicPath).toMatch(/^\/opml\/[A-Za-z0-9._-]+\.xml$/);
+  expect(publicPath).toMatch(/^\/opml\/[A-Za-z0-9._-]+(?:\.xml)?$/);
   const denied = await api.get(publicPath, { maxRedirects: 0 });
   expect(denied.status(), '聚合链接缺少 token 应 404').toBe(404);
   expect(denied.headers()['cache-control']).toBe('no-store');

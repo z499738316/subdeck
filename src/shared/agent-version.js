@@ -10,7 +10,7 @@
 export const AGENT_VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
 
 /** 采集器产物版本：严格 x.y.z，与 package.json 应用版本解耦（B0 固定 3.0.0）。 */
-export const AGENT_VERSION = '3.0.0';
+export const AGENT_VERSION = '3.1.0';
 
 export function isAgentVersion(version) {
   return typeof version === 'string' && AGENT_VERSION_PATTERN.test(version);

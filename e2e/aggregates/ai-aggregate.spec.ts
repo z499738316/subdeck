@@ -229,7 +229,7 @@ test('AI 列表：概览/四段卡片/接入信息，1440 与 390', async ({ pag
     await card.getByRole('button', { name: /接入信息/ }).click();
     const dialog = page.getByRole('dialog', { name: 'AI 聚合接入' });
     await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText(`/cc/${primary.slug}`);
+    await expect(dialog).toContainText(`/ai/${primary.slug}`);
     await expect(dialog.getByTestId('ai-access-models')).toContainText('demo-chat');
     await expect(dialog.getByTestId('ai-access-models')).toContainText('secondary-chat');
     await expect(dialog).not.toContainText('优先级');

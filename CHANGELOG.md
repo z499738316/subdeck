@@ -13,6 +13,23 @@ supersedes: []
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
 
+### 4.0.0（2026-12-06）
+
+Fastify 原生大版本：横切层全部改用官方插件，对外路径完成双端迁移，并重构 ASR multipart。
+
+- **横切层插件化（13 项）**：pino、@fastify/helmet、@fastify/request-context、@fastify/rate-limit、@fastify/etag、@fastify/cors、@fastify/static、@fastify/env、@fastify/compress、@fastify/under-pressure、@fastify/csrf-protection、@fastify/error、@fastify/sensible、@fastify/multipart。
+- **ASR multipart**：ASR 拆为具体 Fastify 路由，@fastify/multipart 解析字段/文件后以 FormData 重建上游请求；删除 426 行自研 multipart 解析，保留 model 改写、415/413/503 与并发/预算边界。
+- **CSRF**：升级为 token 校验（前端自动获取并携带），Origin 校验保留为前置防线。
+- **对外路径（新旧双端，旧路径保留至下一版）**：
+  - 管理/前端：前端从 `/deck/` 切到根路径，数据层统一 `/api/v1`；`/deck/*` 双端暂保留。
+  - AI 网关：新增 `/ai/*`，旧 `/cc/*` 保留；聚合链接、模型 endpoints、视频 URL 改为 `/ai`。
+  - 公开订阅：`/profile/<slug>`、资源无后缀（rules/tvbox/booksource/opml/raw）；旧 `.yaml`/`.list`/`.json`/`.xml`/`.txt` 保留。
+  - 安装短链 `/install/<id>`、状态页 `/status/<slug>`；旧 `/i`、`/status-page` 保留。
+  - 采集器：`/api/v1/host/*` 与旧 `/api/host/*` 双端；新版采集器上报走新路径。
+- **行为变化**：限流按 current > max；公开 404 也带 ETag/CORS；`If-None-Match: *` 不再 304；静态 MIME/目录行为按 @fastify/static；日志为 pino JSON。
+- **不兼容变更（旧 → 新）**：错误响应生成机制、CSRF 校验方式、公开响应头与静态 MIME 变化；旧路径将在下一版移除，客户端/采集器需在迁移期完成切换。
+- **版本**：`package.json` 等统一为 4.0.0；`/health` 返回 `{"status":"ok","version":"4.0.0"}`，MCP `serverInfo.version` 同步。
+
 ### 4.0.0-alpha.1（2026-12-06）
 
 Fastify 原生改造的 alpha 基线：横切层全部改用官方插件；对外路径重构与 ASR multipart 替换尚未包含。
