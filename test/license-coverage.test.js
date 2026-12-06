@@ -34,8 +34,13 @@ function runLicenseCheck(licenseRoot) {
   });
 }
 
-test('运行时依赖白名单仍是 fastify + @fastify/cookie', () => {
-  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['@fastify/cookie', 'fastify']);
+test('运行时依赖符合白名单', () => {
+  assert.deepEqual(Object.keys(pkg.dependencies).sort(), [
+    '@fastify/cookie',
+    '@fastify/helmet',
+    'fastify',
+    'pino',
+  ]);
   assert.equal(pkg.license, 'AGPL-3.0-only');
   assert.equal(pkg.private, true);
 });

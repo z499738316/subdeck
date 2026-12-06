@@ -32,7 +32,7 @@ const PKG = path.join(CHECK_ROOT, 'package.json');
 const LICENSES_DIR = path.join(CHECK_ROOT, 'licenses');
 const WEB_SRC = path.join(CHECK_ROOT, 'web', 'src');
 
-const REQUIRED_PROD_DEPS = ['fastify', '@fastify/cookie'];
+const REQUIRED_PROD_DEPS = ['fastify', '@fastify/cookie', '@fastify/helmet', 'pino'];
 const LICENSE_FILE_BY_ID = new Map([
   ['MIT', 'MIT.txt'],
   ['ISC', 'ISC.txt'],
@@ -40,6 +40,7 @@ const LICENSE_FILE_BY_ID = new Map([
   ['BSD-2-Clause', 'BSD-2-Clause.txt'],
   ['BSD-3-Clause', 'BSD-3-Clause.txt'],
   ['0BSD', '0BSD.txt'],
+  ['BlueOak-1.0.0', 'BlueOak-1.0.0.txt'],
 ]);
 
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));

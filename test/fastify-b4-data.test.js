@@ -481,9 +481,19 @@ test('AC-10 边界：旧 HTTP/入口路径不存在；依赖白名单', () => {
     assert.equal(fs.existsSync(path.join(ROOT, rel)), false, `${rel} 必须不存在`);
   }
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['@fastify/cookie', 'fastify']);
+  assert.deepEqual(Object.keys(pkg.dependencies).sort(), [
+    '@fastify/cookie',
+    '@fastify/helmet',
+    'fastify',
+    'pino',
+  ]);
   const listed = run('npm', ['ls', '--omit=dev', '--depth=0', '--json']);
   assert.equal(listed.status, 0, listed.stderr);
   const parsed = JSON.parse(listed.stdout);
-  assert.deepEqual(Object.keys(parsed.dependencies || {}).sort(), ['@fastify/cookie', 'fastify']);
+  assert.deepEqual(Object.keys(parsed.dependencies || {}).sort(), [
+    '@fastify/cookie',
+    '@fastify/helmet',
+    'fastify',
+    'pino',
+  ]);
 });

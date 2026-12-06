@@ -85,7 +85,12 @@ test('web 前端不引用服务端平台层；B2 不新增源码依赖', () => {
     assert.equal(text.includes('schema_migrations'), false, `${file} 引用了 schema_migrations`);
   }
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
-  assert.deepEqual(Object.keys(pkg.dependencies || {}).sort(), ['@fastify/cookie', 'fastify']);
+  assert.deepEqual(Object.keys(pkg.dependencies || {}).sort(), [
+    '@fastify/cookie',
+    '@fastify/helmet',
+    'fastify',
+    'pino',
+  ]);
   assert.match(pkg.version, /^3\.0\.0(?:-[0-9A-Za-z.-]+)?$/);
 });
 

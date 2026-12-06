@@ -336,7 +336,12 @@ test('web tsconfig 的 include 覆盖生成类型目录', () => {
   assert.ok(tsconfig.include.includes('src'));
 });
 
-test('生产依赖仍只有 fastify 与 @fastify/cookie', () => {
+test('生产依赖符合运行时白名单', () => {
   const pkg = JSON.parse(readText('package.json'));
-  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['@fastify/cookie', 'fastify']);
+  assert.deepEqual(Object.keys(pkg.dependencies).sort(), [
+    '@fastify/cookie',
+    '@fastify/helmet',
+    'fastify',
+    'pino',
+  ]);
 });

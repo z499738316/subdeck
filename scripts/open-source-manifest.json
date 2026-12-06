@@ -237,6 +237,10 @@
       {
         "pattern": "jsdelivr.net",
         "reason": "公开 CDN（cdn/fastly 子域，文档/测试示例）"
+      },
+      {
+        "pattern": "blueoakcouncil.org",
+        "reason": "Blue Oak 许可证官方 URL（许可证文本必须保留）"
       }
     ],
     "ips": [

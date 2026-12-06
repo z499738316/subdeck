@@ -5,6 +5,7 @@
  * - CSP 只补 HTML；静态层与本模块共用同一份 CSP 常量。
  * onSend 兜底补齐；frameworkErrors 不经过 onSend，由错误出口显式调用 applySecurityHeaders。
  */
+import helmet from '@fastify/helmet';
 import { isTrustedProxyRequest } from '../../infra/client-ip.js';
 import { HSTS_VALUE, PERMISSIONS_POLICY } from '../../shared/security-headers.js';
 
@@ -53,7 +54,23 @@ function applyHtmlCsp(reply) {
   reply.header('Content-Security-Policy', CSP_POLICY);
 }
 
-export function registerSecurityHeaders(app) {
+export async function registerSecurityHeaders(app) {
+  await app.register(helmet, {
+    contentSecurityPolicy: false,
+    strictTransportSecurity: false,
+    crossOriginEmbedderPolicy: false,
+    crossOriginOpenerPolicy: false,
+    crossOriginResourcePolicy: false,
+    originAgentCluster: false,
+    dnsPrefetchControl: false,
+    xDownloadOptions: false,
+    xPermittedCrossDomainPolicies: false,
+    xXssProtection: false,
+    referrerPolicy: { policy: 'no-referrer' },
+    frameguard: { action: 'deny' },
+    xContentTypeOptions: true,
+    hidePoweredBy: true,
+  });
   app.addHook('onRequest', async (request, reply) => {
     applySecurityHeaders(reply, request.raw);
   });

@@ -1,4 +1,5 @@
 import { URL } from 'node:url';
+import pino from 'pino';
 
 const LEVELS = Object.freeze({ debug: 10, info: 20, warn: 30, error: 40 });
 
@@ -76,8 +77,84 @@ function normalizeLevel(level) {
   return level;
 }
 
-function defaultSink(line) {
-  process.stdout.write(`${line}\n`);
+function defaultDestination() {
+  return { write: (line) => process.stdout.write(line) };
+}
+
+function adaptArgs(messageInput, contextInput) {
+  const context = contextInput && typeof contextInput === 'object' ? { ...contextInput } : {};
+  let message;
+  if (messageInput instanceof Error) {
+    message = messageInput.message;
+    context.error = serializeError(messageInput);
+  } else {
+    message = typeof messageInput === 'string' ? messageInput : String(messageInput);
+  }
+  return { message, context };
+}
+
+function makeLoggerApi(instance) {
+  function write(levelName) {
+    return (messageInput, contextInput) => {
+      const { message, context } = adaptArgs(messageInput, contextInput);
+      instance[levelName](context, message);
+    };
+  }
+
+  return {
+    debug: write('debug'),
+    info: write('info'),
+    warn: write('warn'),
+    error: write('error'),
+    child(bindings = {}) {
+      const safeBindings = bindings && typeof bindings === 'object' ? bindings : {};
+      return makeLoggerApi(instance.child(safeBindings));
+    },
+    setLevel(nextLevel) {
+      instance.level = normalizeLevel(nextLevel);
+    },
+  };
+}
+
+export function createLogger({ level = 'info', sink, base = {} } = {}) {
+  if (sink !== undefined && typeof sink !== 'function') {
+    throw new TypeError('sink 必须是函数');
+  }
+
+  const loggerBase = base && typeof base === 'object' ? { ...base } : {};
+  const destination = sink
+    ? { write: (line) => sink(String(line).replace(/\n$/, '')) }
+    : defaultDestination();
+  const instance = pino(
+    {
+      level: normalizeLevel(level),
+      base: loggerBase,
+      timestamp: pino.stdTimeFunctions.isoTime,
+      messageKey: 'message',
+      formatters: {
+        level: (label) => ({ level: label }),
+        log: (object) => {
+          const { requestId, module: moduleName, ...rest } = object;
+          const record = {};
+          if (requestId !== undefined) record.requestId = sanitizeString(String(requestId));
+          if (moduleName !== undefined) record.module = sanitizeString(String(moduleName));
+          record.context = sanitizeValue(rest);
+          return record;
+        },
+      },
+      hooks: {
+        logMethod(args, method) {
+          const sanitized = args.map((arg) =>
+            typeof arg === 'string' ? sanitizeString(arg) : sanitizeValue(arg),
+          );
+          return method.apply(this, sanitized);
+        },
+      },
+    },
+    destination,
+  );
+
+  return makeLoggerApi(instance);
 }
 
 function keyWords(key) {
@@ -179,65 +256,6 @@ function sanitizeValue(value, seen = new WeakSet()) {
     output[key] = isSensitiveKey(key) ? REDACTED : sanitizeValue(value[key], seen);
   }
   return output;
-}
-
-function buildRecord(level, messageInput, contextInput, base) {
-  const source = contextInput && typeof contextInput === 'object' ? { ...contextInput } : {};
-  let message;
-  if (messageInput instanceof Error) {
-    message = messageInput.message;
-    source.error = serializeError(messageInput);
-  } else {
-    message = typeof messageInput === 'string' ? messageInput : String(messageInput);
-  }
-
-  const { requestId, module: moduleName, ...context } = source;
-  const record = {
-    level,
-    time: new Date().toISOString(),
-    message: sanitizeString(message),
-  };
-  Object.assign(record, sanitizeValue(base));
-  if (requestId !== undefined) record.requestId = sanitizeString(String(requestId));
-  if (moduleName !== undefined) record.module = sanitizeString(String(moduleName));
-  record.context = sanitizeValue(context);
-  return record;
-}
-
-export function createLogger({ level = 'info', sink, base = {} } = {}) {
-  if (sink !== undefined && typeof sink !== 'function') {
-    throw new TypeError('sink 必须是函数');
-  }
-
-  let currentLevelName = normalizeLevel(level);
-  const currentSink = sink ?? defaultSink;
-  const loggerBase = base && typeof base === 'object' ? { ...base } : {};
-
-  function write(levelName, messageInput, contextInput) {
-    if (LEVELS[levelName] < LEVELS[currentLevelName]) return;
-    const record = buildRecord(levelName, messageInput, contextInput, loggerBase);
-    currentSink(JSON.stringify(record));
-  }
-
-  return {
-    debug: (messageInput, contextInput) => write('debug', messageInput, contextInput),
-    info: (messageInput, contextInput) => write('info', messageInput, contextInput),
-    warn: (messageInput, contextInput) => write('warn', messageInput, contextInput),
-    error: (messageInput, contextInput) => write('error', messageInput, contextInput),
-    child(bindings = {}) {
-      return createLogger({
-        level: currentLevelName,
-        sink: currentSink,
-        base: {
-          ...loggerBase,
-          ...(bindings && typeof bindings === 'object' ? bindings : {}),
-        },
-      });
-    },
-    setLevel(nextLevel) {
-      currentLevelName = normalizeLevel(nextLevel);
-    },
-  };
 }
 
 // 错误摘要专用：任意 scheme 的 URL 整段换成 [url]（路径/query 里可能带 token），各模块共用这一份。

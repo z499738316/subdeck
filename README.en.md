@@ -4,7 +4,7 @@ Subdeck is a self-hosted subscription aggregation and AI gateway console. It man
 
 Current version: **3.0.0** (source of truth: `package.json`).
 
-- One Node.js process, one Docker image, SQLite storage. Runtime dependencies are limited to `fastify` and `@fastify/cookie`; the default entry point is Fastify.
+- One Node.js process, one Docker image, SQLite storage. Runtime dependencies are limited to `fastify`, `@fastify/cookie`, `@fastify/helmet`, and `pino`; the default entry point is Fastify.
 - React 19 + Vite + Tailwind CSS v4 frontend with dark/light themes and a usable 390px mobile layout.
 - Built-in MCP server, AI gateway (Anthropic Messages and OpenAI Chat Completions/Responses protocols) and a web AI assistant.
 - The web UI is currently Simplified Chinese only. These English documents describe the same product and the same behavior as the Chinese documentation.
