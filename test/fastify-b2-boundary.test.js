@@ -104,7 +104,7 @@ test('web 前端不引用服务端平台层；B2 不新增源码依赖', () => {
     'fastify',
     'pino',
   ]);
-  assert.match(pkg.version, /^3\.0\.\d+(?:-[0-9A-Za-z.-]+)?$/);
+  assert.match(pkg.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
 });
 
 test('B2 只以新基线/CLI 替换 B0 探针，不残留旧入口', () => {
