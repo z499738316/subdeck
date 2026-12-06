@@ -6,11 +6,14 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  EXPORT_STRUCTURE_TESTS,
+  formatScanSummary,
   globToRegExp,
   internalReferenceViolations,
   listPublishFiles,
   listTrackedFiles,
   loadManifest,
+  runExportTests,
   scanTree,
   sensitivePathViolations,
 } from '../scripts/public-check.mjs';
@@ -281,7 +284,40 @@ test('清单 include 参与过滤；内部引用守卫只放行策略声明文�
   }
 });
 
-test('真实仓库 public:check 通过且末行 hits=0', () => {
+test('末行汇总同时包含 hits 与 export_failures，失败不得只显示 hits=0', () => {
+  assert.equal(
+    formatScanSummary({ scanned: 42, hits: 0, exportFailures: 0 }),
+    'scanned=42 hits=0 export_failures=0',
+  );
+  assert.equal(
+    formatScanSummary({ scanned: 42, hits: 0, exportFailures: 1 }),
+    'scanned=42 hits=0 export_failures=1',
+  );
+  assert.match(formatScanSummary({ scanned: 0, hits: 1, exportFailures: 1 }), /export_failures=1$/);
+});
+
+test('导出树验证覆盖读取 docs 的公开测试（含内部报告/归档用例）', () => {
+  for (const required of [
+    'test/open-source-files.test.js',
+    'test/slug-rerandom-docs.test.js',
+    'test/fastify-b2-report.test.js',
+  ])
+    assert.ok(EXPORT_STRUCTURE_TESTS.includes(required), `缺少导出树验证：${required}`);
+  for (const file of EXPORT_STRUCTURE_TESTS)
+    assert.equal(fs.existsSync(path.join(root, file)), true, `导出树测试不存在：${file}`);
+});
+
+test('导出树结构测试失败时返回非 0（空目录负例）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-public-export-'));
+  try {
+    const result = runExportTests(dir, { timeout: 120_000 });
+    assert.notEqual(result.status, 0, '空目录缺少导出树测试，必须非 0');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('真实仓库 public:check 通过且末行 hits=0 export_failures=0', () => {
   const result = spawnSync(process.execPath, ['--no-warnings', 'scripts/public-check.mjs'], {
     cwd: root,
     encoding: 'utf8',
@@ -290,5 +326,5 @@ test('真实仓库 public:check 通过且末行 hits=0', () => {
   });
   assert.equal(result.status, 0, result.stderr || result.stdout);
   const lines = result.stdout.trim().split('\n');
-  assert.match(lines.at(-1), /^scanned=\d+ hits=0$/);
+  assert.match(lines.at(-1), /^scanned=\d+ hits=0 export_failures=0$/);
 });

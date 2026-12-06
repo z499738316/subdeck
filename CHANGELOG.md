@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-04
+updated: 2026-12-06
 canonical_for: ["changelog"]
 supersedes: []
 ---
@@ -12,6 +12,37 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
+
+### 3.0.0（2026-12-06）
+
+3.0 是等价重写版本：Fastify 成为默认且唯一入口，管理 API 统一到 `/api/v1`，数据切到 3.0 baseline schema，公开端点默认不变，同时完成安全加固、采集器版本解耦与开源基建。
+
+- **默认入口**：`server.js` 只加载 Fastify 装配（`src/entry/fastify-entry.js` → `src/composition/fastify-app.js`）；旧 HTTP 入口与 `SUB_DECK_LEGACY_HTTP=1` 回退开关删除，无降级路径。
+- **管理 API**：管理面统一为 `/api/v1`（根与 `/deck/api/v1` 同一实现），契约 `contracts/openapi.json` 共 120 条路径 / 157 个操作；旧 `/api` 管理路径返回 404。
+- **前端数据层**：页面改为经 `/deck/api/v1` 读写，统一分页（`page`/`pageSize`）、错误体、ETag/If-Match、作业资源、密钥 reveal 与下载 GET 契约。
+- **数据迁移**：新增 3.0 baseline（`src/platform/migrations/sql/001_baseline_3_0.sql` + `schema_migrations` runner）与一次性迁移器 `scripts/migrate-2.10.2-to-3.0.mjs`；2.10.2 库不可原地读取，未迁移库启动即 fail-fast（`DATABASE_NOT_EMPTY_UNMIGRATED`）。
+- **安全基线**：默认无密码、默认不内置密钥；管理 API 统一 Cookie 会话与 CSRF/Origin 校验；公开端点按 token/CORS/限流边界；SSRF 本地/内网地址拦截；CSP/HSTS；Docker 运行镜像非 root；生产依赖仅 `fastify` + `@fastify/cookie`，运行时审计 0 high/critical。
+- **采集器**：采集器版本与 `package.json` 解耦，`AGENT_VERSION=3.0.0` 固定严格三段；产物路径 `/api/host/agent/<version>/*`、升级比较与签名逻辑不随应用预发布版本漂移。
+- **开源基建**：AGPL-3.0-only 许可证与 CLA、`CONTRIBUTING`/`SECURITY`/行为准则、第三方通知与许可证清单、GitHub Actions（CI/e2e/CodeQL/dependency-review/docker-build）与 Dependabot、英文 README/部署/安全文档、公开树脱敏清单与 `public:check`/`licenses:check`。
+- **不兼容变更（旧 → 新）**：
+  1. 管理 API：`/api/*` → `/api/v1/*`；旧管理路径 404（管理脚本/自动化需改路径，公开客户端不受影响）。
+  2. 入口/回退：旧 HTTP 入口与 `SUB_DECK_LEGACY_HTTP=1` → 仅 Fastify 默认入口，开关删除；未迁移的 2.10.2 库启动失败 `DATABASE_NOT_EMPTY_UNMIGRATED`。
+  3. 数据升级：原地读取 2.10.2 库 → 一次性迁移到 3.0 baseline；3.0 不做原地降级，回滚 = 恢复 2.10.2 DB + key + 上一镜像。
+  4. 会话：旧会话/Cookie 不迁移；升级后需重新登录。
+  5. 派生/历史数据：17 张派生/历史表默认重置（缓存、体检、采样、访问日志、通知投递等）；`audit_logs` 默认复制。需保留的历史请在发布前导出。
+  6. 不迁移数据：`family_services`/`family_service_checks`、`resources.ai_key`/`access_token`、`aggregates.cached_content`/`cached_at` 不进入 3.0；4 个旧 settings marker（`publish_conversion_v1`、`subscription_content_cache_clear_v1`、`ai_base_url_merge_v1`、`mcp_schema_version`）跳过。
+  7. MCP 管理：重复管理路由删除；公开 `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` 与 Token 哈希保留，现有客户端 Token 不变。
+  8. 主机上报：6 条 405 别名删除；`POST /api/host/report` 与 `/api/host/agent/<version>/*` 保留，采集器路径/协议不变。
+  9. 管理 API 形状：`limit`/裸 `hasMore` → `page`/`pageSize`；`revision`/`force` → ETag/`If-Match`；分散错误体 → 统一 `{error:{code,...}}`；作业资源、密钥 reveal、下载改为对应 GET 资源。
+  10. `PUT /api/resources/:id/ai-budget` 永久 400；改用资源 `aiBudget` 字段。
+  11. 公开链接：默认不变（见下方「公开链接」）；资源级旧路径继续 404。
+  12. 运行时/依赖：Node `>=26.13.0`；运行时依赖仅 `fastify` + `@fastify/cookie`；镜像内置 VictoriaMetrics（2.9.2 起），`VM_ENABLED=0` 可回退单进程行为。
+  13. 开源/许可证：双许可承诺、无 CLA → AGPL-3.0-only + CLA（默认）。
+- **迁移**：先停止 2.10.2 并冷备份 `subdeck.db` 与 `secret.key`（必须成对，key 0600）；2.10.2 库不可原地读取，按 `docs/migrations/3.0-upgrade.md` 用 `scripts/migrate-2.10.2-to-3.0.mjs` 迁移到新的 `DATA_DIR`，再启动 3.0。迁移失败不发布目标、源库不变，继续使用 2.10.2。
+- **回滚**：恢复 2.10.2 的 DB + key 与上一镜像；3.0 不做原地降级；回滚会丢失备份点之后的所有写入。
+- **已知限制**：单管理员、无 MFA/RBAC；无全局 API 限流；公开 token 可放在 URL；派生/历史数据升级时重置；家庭服务数据不迁移；资源级旧公开路径仍 404。
+- **公开链接**：默认配置下 12 类公开链接 + `/cc` + `/mcp` + `/i` + `/status-page` + `/health` + agent 路径 + `/deck` 不变；改成其他部署前缀时旧前缀 404。
+- **版本**：`package.json`、`package-lock.json`（根与 `packages[""]`）、`README.md`、`README.en.md`、`src/modules/mcp-server/core/constants.js` 兜底共 6 个位点统一为 3.0.0；采集器 `AGENT_VERSION=3.0.0`；`/health` 返回 `{"status":"ok","version":"3.0.0"}`，MCP `serverInfo.version` 同步。
 
 ### 3.0.0-alpha.1（2026-12-04）
 
@@ -440,7 +471,7 @@ AI 聚合路由语义纠正：**主备（primary_backup）忽略客户端模型�
 
 内部质量与优化版本：S6 结构整改收官（技术债四表清理、根模块门面化、长函数清零）与 S6-Opt 代码优化（依赖健康、只读性能基线、索引/缓存/启动/bundle 优化、死代码清理、门禁提速）合班。界面视觉、公开链接、路由、API 字段、鉴权/会话、MCP 工具暴露、订阅输出、数据语义和运行时依赖都没有变化，也没有数据迁移，客户端不需要改动。
 
-- **内部：结构组 S6-0~8（S6 技术债四表收官）**：技术债四表 0 待办并完成收官核验（报告 `docs/reports/s6-closing-2026-11-25.md`）；5 个千行文件续拆——`book-source-checks` 1382→724、`versions` 1321→290、`mcp` 1082→220、`audit-detail` 998→503、`subscription-checks` 808→461 行；`lifecycle`/`shutdown` 改为依赖注入，infra→legacy 分层白名单 7→0；`aggregate-versions` 11 处 SQL 归 `src/db/` 私有子域，根门面无 SQL；前端 a11y 存量清零——jsx-a11y 106→0 并转 error、axe serious 0（`BASELINE=[]`）；`src/*.js` 30 个根模块收敛为 ≤100 行纯 re-export 门面（路由/导出形状不变）；全仓 347 个长函数清零（`src` 9 + `web` 154 + `test`/`tools` 184，阈值 ≤60 行）。
+- **内部：结构组 S6-0~8（S6 技术债四表收官）**：技术债四表 0 待办并完成收官核验（内部审计报告，不随公开仓库发布）；5 个千行文件续拆——`book-source-checks` 1382→724、`versions` 1321→290、`mcp` 1082→220、`audit-detail` 998→503、`subscription-checks` 808→461 行；`lifecycle`/`shutdown` 改为依赖注入，infra→legacy 分层白名单 7→0；`aggregate-versions` 11 处 SQL 归 `src/db/` 私有子域，根门面无 SQL；前端 a11y 存量清零——jsx-a11y 106→0 并转 error、axe serious 0（`BASELINE=[]`）；`src/*.js` 30 个根模块收敛为 ≤100 行纯 re-export 门面（路由/导出形状不变）；全仓 347 个长函数清零（`src` 9 + `web` 154 + `test`/`tools` 184，阈值 ≤60 行）。
 - **内部：优化组 S6-Opt（代码优化）**：20 个 devDependencies 做 minor/patch 升级（无 major）、`npm audit` 9 moderate→0，运行时依赖仍为 0；建立只读性能基线；3 个访问日志排序索引同名重建、增加末列 `id DESC`（启动时幂等迁移，本地 245,088 行首次 309.79 ms、二次 no-op），排序查询 p50 最高 −85.3%；流量统计加进程内 TTL 缓存（默认 10s，命中 p50 0.069 ms；`SUB_DECK_STATS_CACHE=0` 可关闭）；访问日志列表惰性解析；启动分段 trace（`SUB_DECK_STARTUP_TRACE=1`，默认关闭）；可用性图表与编辑器语言包改为按需加载（资源页首屏静态闭包 −26.9%）；死代码与重复清理 267 项、删 3 个死文件与 3 个未用 devDeps，净删除 783 行（含 `package-lock.json`；不含 lock −714）；`gate:test` 增加指纹复用，首跑约 9.3 分钟、复用 142 ms。
 - **内部：合并回归**：合并 HEAD 以 `GATE_BASE_REF=v2.5.12` 跑全量门禁，后端 `node:test`、前端 Vitest、Playwright e2e（含 axe 六页与像素锚点 8 张）全部通过；用例数与 skip 以测试报告实测登记，不在此写死。
 - **不兼容变更（旧 → 新）**：无（仅版本号 `2.5.12 → 2.5.13`）。

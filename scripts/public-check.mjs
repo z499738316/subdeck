@@ -2,9 +2,9 @@
 /*
  * 公开树脱敏检查：
  * 1. 读取 scripts/open-source-manifest.json（唯一清单），从 git 跟踪/待提交文件构建临时公开树；
- * 2. 在临时树运行 docs:check、结构不变式测试与内部引用守卫；
+ * 2. 在临时树运行 docs:check、结构不变式测试、公开文档/清单测试与内部引用守卫；
  * 3. 扫描全部文本与图片可读字符串，命中只输出“文件:行 类别”，不输出命中值；
- * 4. 末行固定 `scanned=<n> hits=<n>`（通过时为 hits=0）。
+ * 4. 末行固定 `scanned=<n> hits=<n> export_failures=<0|1>`（通过时为 hits=0 且 export_failures=0）。
  *
  * 不做 git 历史重写、不 push、不访问网络。
  */
@@ -48,12 +48,22 @@ const INTERNAL_REFERENCE_PATTERNS = [
   },
 ];
 // 导出树只读验证：公开树必须能在没有内部目录/内部 CLI 的情况下自洽运行。
+// 列表覆盖 5 个结构不变式测试 + 所有读取 docs 的公开测试（含 B2/B8 报告、
+// docs/archive 相关用例，这些用例在文件缺失时必须跳过而不是失败）。
 export const EXPORT_STRUCTURE_TESTS = [
   'test/b7-structure-invariants.test.js',
   'test/b7-legacy-removal.test.js',
   'test/docs-check.test.js',
   'test/open-source-manifest.test.js',
   'test/e2e-path-safety.test.js',
+  'test/open-source-files.test.js',
+  'test/slug-rerandom-docs.test.js',
+  'test/fastify-b2-report.test.js',
+  'test/ai-assistant-mcp-doc.test.js',
+  'test/dockerfile-vm-bundle.test.js',
+  'test/english-docs.test.js',
+  'test/fastify-b2-baseline-schema.test.js',
+  'test/vm-docs-contract.test.js',
 ];
 
 export function loadManifest() {
@@ -151,6 +161,10 @@ export function internalReferenceViolations(target, files = walkFiles(target)) {
   return violations;
 }
 
+export function formatScanSummary({ scanned, hits, exportFailures }) {
+  return `scanned=${scanned} hits=${hits} export_failures=${exportFailures}`;
+}
+
 export function runExportTests(target, { timeout = 120_000 } = {}) {
   const env = { ...process.env };
   delete env.SUB_DECK_PUBLIC_DENY_PATHS;
@@ -242,23 +256,25 @@ export function main() {
     }
 
     const exported = runExportTests(temp);
+    const exportFailures = exported.status === 0 ? 0 : 1;
     if (exported.status !== 0) {
       console.error(`E PUBLIC 导出树结构测试失败（${exported.tests} 个文件）`);
       if (exported.output.trim()) console.error(exported.output.trim());
       errors += 1;
     }
-    console.log(`export_tests=${exported.tests} export_failures=${exported.status === 0 ? 0 : 1}`);
+    console.log(`export_tests=${exported.tests} export_failures=${exportFailures}`);
 
     const { scanned, hits } = scanTree(temp, manifest);
     for (const hit of hits) console.log(`${hit.file}:${hit.line} ${hit.category}`);
     console.log(
-      `public:check — files=${files.length} scanned=${scanned} hits=${hits.length} docs_errors=${docs.stats.errors} export_failures=${exported.status === 0 ? 0 : 1}`,
+      `public:check — files=${files.length} scanned=${scanned} hits=${hits.length} docs_errors=${docs.stats.errors} export_failures=${exportFailures}`,
     );
-    console.log(`scanned=${scanned} hits=${hits.length}`);
+    // 末行同时给出 hits 与 export_failures：导出树失败时不得只显示 hits=0。
+    console.log(formatScanSummary({ scanned, hits: hits.length, exportFailures }));
     return hits.length === 0 && errors === 0 ? 0 : 1;
   } catch (error) {
     console.error(`[public:check] ${error.message}`);
-    console.log('scanned=0 hits=1');
+    console.log(formatScanSummary({ scanned: 0, hits: 1, exportFailures: 1 }));
     return 1;
   } finally {
     if (temp) fs.rmSync(temp, { recursive: true, force: true });

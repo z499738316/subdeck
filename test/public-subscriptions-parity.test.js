@@ -14,6 +14,18 @@ import { PUBLIC_TOKEN, seedPublicFixtures } from './helpers/public-fixtures.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASE_COMMIT = 'e1563c39d036194c934df4d76e4245189f768901';
+// 公开导出树/全新历史仓库可能不含 P3 基线提交；此时无法 worktree 出旧入口做 parity。
+const HAS_BASE_COMMIT = (() => {
+  try {
+    execFileSync('git', ['cat-file', '-e', `${BASE_COMMIT}^{commit}`], {
+      cwd: root,
+      stdio: 'ignore',
+    });
+    return true;
+  } catch {
+    return false;
+  }
+})();
 
 /**
  * 基线 worktree 是旧入口，只提供 /api 与 /health；p2cd helper 的就绪探测走 /api/v1，
@@ -282,52 +294,58 @@ async function compareEdgeRequests(baseline, current) {
   );
 }
 
-test('公开端点迁移前后 parity：状态/正文/关键响应头一致', async (t) => {
-  const worktreeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-p3-parity-'));
-  const worktree = path.join(worktreeRoot, 'wt');
-  execFileSync('git', ['worktree', 'add', '--detach', '--quiet', worktree, BASE_COMMIT], {
-    cwd: root,
-  });
-  const stub = await startSubstoreStub();
-  let baseline = null;
-  let current = null;
-  t.after(async () => {
-    if (current) await current.dispose();
-    if (baseline) await baseline.dispose();
-    await stub.close();
-    try {
-      execFileSync('git', ['worktree', 'remove', '--force', worktree], { cwd: root });
-    } catch {
-      /* 已清理 */
-    }
-    fs.rmSync(worktreeRoot, { recursive: true, force: true });
-  });
+test(
+  '公开端点迁移前后 parity：状态/正文/关键响应头一致',
+  {
+    skip: HAS_BASE_COMMIT ? false : `历史基线提交 ${BASE_COMMIT} 不在当前仓库（公开树/新历史跳过）`,
+  },
+  async (t) => {
+    const worktreeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-p3-parity-'));
+    const worktree = path.join(worktreeRoot, 'wt');
+    execFileSync('git', ['worktree', 'add', '--detach', '--quiet', worktree, BASE_COMMIT], {
+      cwd: root,
+    });
+    const stub = await startSubstoreStub();
+    let baseline = null;
+    let current = null;
+    t.after(async () => {
+      if (current) await current.dispose();
+      if (baseline) await baseline.dispose();
+      await stub.close();
+      try {
+        execFileSync('git', ['worktree', 'remove', '--force', worktree], { cwd: root });
+      } catch {
+        /* 已清理 */
+      }
+      fs.rmSync(worktreeRoot, { recursive: true, force: true });
+    });
 
-  const env = { SUBSTORE_API_URL: stub.origin };
-  baseline = await startBaselineInstance(worktree, env);
-  current = await startSyntheticInstance({ cwd: root, preload: false, env });
-  await baseline.login();
-  await current.login();
-  const baselineFixtures = await seedPublicFixtures(baseline, stub);
-  const currentFixtures = await seedPublicFixtures(current, stub);
+    const env = { SUBSTORE_API_URL: stub.origin };
+    baseline = await startBaselineInstance(worktree, env);
+    current = await startSyntheticInstance({ cwd: root, preload: false, env });
+    await baseline.login();
+    await current.login();
+    const baselineFixtures = await seedPublicFixtures(baseline, stub);
+    const currentFixtures = await seedPublicFixtures(current, stub);
 
-  await compareMatrix(baseline, current, baselineFixtures, currentFixtures);
-  // 2.7.0 新增 X-SubDeck-Cache：/sub 实时生成为 fresh，不参与与基线的逐字节头比较；
-  // TVBox 既有同名头语义保持不变。
-  const currentSub = await current.request('/sub/sub-open', { auth: false });
-  assert.equal(currentSub.headers['x-subdeck-cache'], 'fresh', '当前 /sub 为 fresh');
-  assert.equal(currentSub.headers['x-subdeck-cache-age'], undefined, 'fresh 不带 Age');
-  const currentTvbox = await current.request('/tvbox/tvbox-agg.json?format=single', {
-    auth: false,
-  });
-  assert.ok(
-    ['fresh', 'memory', 'stale'].includes(currentTvbox.headers['x-subdeck-cache']),
-    'TVBox 缓存头语义不变',
-  );
-  await assertChangedResourceContract(baseline, current);
-  await assertChangedGeneratedProviders(baseline, current);
-  await compareEdgeRequests(baseline, current);
-});
+    await compareMatrix(baseline, current, baselineFixtures, currentFixtures);
+    // 2.7.0 新增 X-SubDeck-Cache：/sub 实时生成为 fresh，不参与与基线的逐字节头比较；
+    // TVBox 既有同名头语义保持不变。
+    const currentSub = await current.request('/sub/sub-open', { auth: false });
+    assert.equal(currentSub.headers['x-subdeck-cache'], 'fresh', '当前 /sub 为 fresh');
+    assert.equal(currentSub.headers['x-subdeck-cache-age'], undefined, 'fresh 不带 Age');
+    const currentTvbox = await current.request('/tvbox/tvbox-agg.json?format=single', {
+      auth: false,
+    });
+    assert.ok(
+      ['fresh', 'memory', 'stale'].includes(currentTvbox.headers['x-subdeck-cache']),
+      'TVBox 缓存头语义不变',
+    );
+    await assertChangedResourceContract(baseline, current);
+    await assertChangedGeneratedProviders(baseline, current);
+    await compareEdgeRequests(baseline, current);
+  },
+);
 
 /*
  * 资源直链停用是本次有意的公开行为变更：基线 200，当前必须 404。

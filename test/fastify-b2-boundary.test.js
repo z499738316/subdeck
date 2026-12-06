@@ -86,7 +86,7 @@ test('web 前端不引用服务端平台层；B2 不新增源码依赖', () => {
   }
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
   assert.deepEqual(Object.keys(pkg.dependencies || {}).sort(), ['@fastify/cookie', 'fastify']);
-  assert.match(pkg.version, /^3\.0\.0-alpha\.\d+$/);
+  assert.match(pkg.version, /^3\.0\.0(?:-[0-9A-Za-z.-]+)?$/);
 });
 
 test('B2 只以新基线/CLI 替换 B0 探针，不残留旧入口', () => {

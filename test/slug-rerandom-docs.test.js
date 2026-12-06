@@ -16,6 +16,8 @@ function read(relative) {
   return fs.readFileSync(path.join(root, relative), 'utf8');
 }
 
+const exists = (relative) => fs.existsSync(path.join(root, relative));
+
 function assertAbsent(text, phrases) {
   for (const phrase of phrases) {
     assert.equal(text.includes(phrase), false, `文档仍包含旧口径：${phrase}`);
@@ -81,54 +83,12 @@ test('使用说明：R3 迁移说明完整，旧“链接不变”口径已限�
   for (const phrase of required) assert.ok(usage.includes(phrase), `docs/usage.md 缺少：${phrase}`);
 });
 
-test('归档迁移文档：R3 命令、marker、force、非轮换与重新拉取说明', () => {
-  const refactor = read('docs/archive/refactor-plan.md');
-  assert.ok(refactor.includes('P8-R3'), 'refactor-plan 未标注 R3 口径');
-  for (const phrase of [
-    'migrate-slug-rerandom.js',
-    '--force-rerandom',
-    'SLUG_RERANDOM_ALREADY_APPLIED',
-    'slug_rerandom_marker',
-    'tool_scope',
-    '不是 Token 轮换',
-    '旧链接全部 404',
-    '--plan',
-    '--plan-sha256',
-    'plan_sha256',
-    '不在报告 JSON 内',
-    'sha256sum <report.json>',
-    '禁止并发执行 `--report` 或 `--apply`',
-    'PLAN_FILE_OWNER',
-    'PLAN_NOT_REVIEWED',
-    'REPORT_SIDECAR_PRESENT',
-    'REPORT_DIR_MODE',
-    'REALTEST_TARGET_FORBIDDEN',
-    'RECOVER_REPORT_UNTRUSTED',
-    '--allow-missing-secret-key',
-    'SECRET_KEY_MISSING',
-    'wal_checkpoint(TRUNCATE)',
-    '家庭状态页三态',
-    'data/.slug-rerandom-*.tmp-*',
-    'RECOVER_PLACEHOLDER_ONLY',
-    '非空 JSON',
-    'kind=prod',
-    'COMMIT',
-  ]) {
-    assert.ok(refactor.includes(phrase), `refactor-plan 缺少：${phrase}`);
-  }
+// 历史归档被 scripts/open-source-manifest.json 的 `docs/archive/**` 排除，不随公开仓库发布；
+// 公开树运行时这些文件不存在，归档断言跳过，公开文档断言始终执行。
+const ARCHIVE_DOCS = ['docs/archive/refactor-plan.md', 'docs/archive/product-mcp-gateway-next.md'];
+const hasArchiveDocs = ARCHIVE_DOCS.every(exists);
 
-  const gateway = read('docs/archive/product-mcp-gateway-next.md');
-  for (const phrase of [
-    'P8-R3',
-    '一次性全量重随机',
-    'tools/list',
-    'tool_not_found',
-    'toolScope',
-    '不是 Token 轮换',
-  ]) {
-    assert.ok(gateway.includes(phrase), `product-mcp-gateway-next 缺少：${phrase}`);
-  }
-
+test('公开文档：R3 全量重随机不新增或删除 AI 工具', () => {
   const assistant = read('docs/ai-assistant-mcp.md');
   assert.ok(
     assistant.includes('既有 slug 全量重随机迁移不新增或删除 AI 工具'),
@@ -137,6 +97,59 @@ test('归档迁移文档：R3 命令、marker、force、非轮换与重新拉取
   assert.ok(assistant.includes('助手 26、MCP 暴露 22'), 'ai-assistant-mcp 数量契约被改动');
   assert.ok(assistant.includes('toolScope'), 'ai-assistant-mcp 未说明 toolScope 前缀重写');
 });
+
+test(
+  '归档迁移文档：R3 命令、marker、force、非轮换与重新拉取说明（公开树跳过）',
+  { skip: hasArchiveDocs ? false : 'docs/archive/** 被公开清单排除' },
+  () => {
+    const refactor = read('docs/archive/refactor-plan.md');
+    assert.ok(refactor.includes('P8-R3'), 'refactor-plan 未标注 R3 口径');
+    for (const phrase of [
+      'migrate-slug-rerandom.js',
+      '--force-rerandom',
+      'SLUG_RERANDOM_ALREADY_APPLIED',
+      'slug_rerandom_marker',
+      'tool_scope',
+      '不是 Token 轮换',
+      '旧链接全部 404',
+      '--plan',
+      '--plan-sha256',
+      'plan_sha256',
+      '不在报告 JSON 内',
+      'sha256sum <report.json>',
+      '禁止并发执行 `--report` 或 `--apply`',
+      'PLAN_FILE_OWNER',
+      'PLAN_NOT_REVIEWED',
+      'REPORT_SIDECAR_PRESENT',
+      'REPORT_DIR_MODE',
+      'REALTEST_TARGET_FORBIDDEN',
+      'RECOVER_REPORT_UNTRUSTED',
+      '--allow-missing-secret-key',
+      'SECRET_KEY_MISSING',
+      'wal_checkpoint(TRUNCATE)',
+      '家庭状态页三态',
+      'data/.slug-rerandom-*.tmp-*',
+      'RECOVER_PLACEHOLDER_ONLY',
+      '非空 JSON',
+      'kind=prod',
+      'COMMIT',
+    ]) {
+      assert.ok(refactor.includes(phrase), `refactor-plan 缺少：${phrase}`);
+    }
+
+    const gateway = read('docs/archive/product-mcp-gateway-next.md');
+    for (const phrase of [
+      'P8-R3',
+      '一次性全量重随机',
+      'tools/list',
+      'tool_not_found',
+      'toolScope',
+      '不是 Token 轮换',
+    ]) {
+      assert.ok(gateway.includes(phrase), `product-mcp-gateway-next 缺少：${phrase}`);
+    }
+  },
+);
 
 test('聚合公开路径提示：新文案生效且前端测试同步', () => {
   const component = read('web/src/pages/aggregates/profile-sections.tsx');

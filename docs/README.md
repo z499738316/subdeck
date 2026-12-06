@@ -41,7 +41,7 @@ supersedes: []
 | `docs/open-source.md` | open-source（公开树与脱敏） | 公开集/排除集、允许占位、扫描命令、公开前确认项 |
 | `docs/subscription-content-fallback.md` | subscription-content-fallback（代理订阅内容快照兜底） | 签名、回退边界、冷却、响应头、管理端、迁移与已知限制 |
 | `docs/schema-3.0.md` | schema-3.0（3.0 baseline 数据库） | 表/列/类型/约束/索引/JSON 形状/领域分类/ER 说明；3.0 唯一 schema 契约 |
-| `docs/migrations/3.0-upgrade.md` | migration-3.0-upgrade（2.10.2→3.0 升级） | 升级/备份/恢复/回滚步骤与退出码；不原地降级 |
+| `docs/migrations/3.0-upgrade.md` | migration-3.0-upgrade（2.10.2→3.0 升级） | 升级/备份/恢复/回滚步骤与退出码；不原地降级；发布前按 `docs/migrations/3.0-deploy.md` 草稿执行 |
 | `docs/ai-assistant-mcp.md` | AI 助手与 MCP | 现状、调用链与边界 |
 | `docs/ai-model-types.md` | AI 模型类型 | 8 类模型、端点矩阵、计费与预算口径 |
 | `docs/test-data-fixture.md` | 测试夹具 | `.testdata/` 脱敏夹具的生成与校验 |
@@ -50,7 +50,9 @@ supersedes: []
 
 ## 草稿（draft，只作讨论）
 
-暂无。
+| 文档 | 主题 | 说明 |
+| --- | --- | --- |
+| `docs/migrations/3.0-deploy.md` | 3.0 发布手册（草稿） | 发布窗口/备份/迁移/冒烟/回滚/确认点；B9 未执行 |
 
 ## 时点报告与归档（不随公开仓库发布）
 

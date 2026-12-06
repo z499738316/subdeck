@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-03
+updated: 2026-12-06
 canonical_for: ["tech-debt"]
 supersedes: []
 ---
@@ -463,8 +463,8 @@ minor 本轮 0 条。
 | 10 | S6-7 | a11y 存量清理 | critical/serious 0；jsx-a11y 106→0 | — | 已完成（jsx-a11y 0/0、非 a11y warning 25=base；axe 六页 critical/serious 0、`BASELINE=[]`；例外 3 类 7 条） |
 | 11 | S6-7b | web 61–190 长函数清零 | 适用上限 0 | — | 已完成（124 文件 / 154 个 render 长函数全部 ≤60，web >60 = 0；§0.2 338→184、§4.2 331/185→177/61 已同步） |
 | 12 | S6-7c | test/scripts/e2e 长函数清零（61–190 + 7 个 >190） | 适用上限 0 | — | 已完成（184→0；test 178→0、tools 6→0；>190 7→0；全仓 >60 = 0） |
-| 13 | S6-8 | 收官核验 + 报告 | 四表 0 + 五条规模目标 + 逐项销项 | — | 已完成（2026-11-25：完成标准 1–8 全部达标、四表 0 待办；报告 `docs/reports/s6-closing-2026-11-25.md`；四表外残余单列） |
-| 14 | S6-Opt-1~6 | 依赖健康、性能基线、慢接口、启动/bundle、死代码、测试提速 | 按 S6-plan 各自口径 | — | Opt-1~6 完成（Opt-1 报告 `docs/reports/s6-opt-1-baseline-2026-11-25.md`；Opt-3/4 报告 `docs/reports/s6-opt-3-report-2026-11-25.md`；Opt-5 见 §10.7；Opt-6 gate:test 复用口径见 `docs/coding-standards.md` 24.1） |
+| 13 | S6-8 | 收官核验 + 报告 | 四表 0 + 五条规模目标 + 逐项销项 | — | 已完成（2026-11-25：完成标准 1–8 全部达标、四表 0 待办；内部审计报告（不随公开仓库发布）；四表外残余单列） |
+| 14 | S6-Opt-1~6 | 依赖健康、性能基线、慢接口、启动/bundle、死代码、测试提速 | 按 S6-plan 各自口径 | — | Opt-1~6 完成（Opt-1/Opt-3/Opt-4 见内部审计报告（不随公开仓库发布）；Opt-5 见 §10.7；Opt-6 gate:test 复用口径见 `docs/coding-standards.md` 24.1） |
 
 说明：
 
@@ -519,7 +519,7 @@ minor 本轮 0 条。
 - 完成标准 1–8 证据摘要：`src` >800 行文件 0（最大 `src/modules/proxy/service.js` 597 行，`src` 合计 77306 行）；全仓 >190 = 0、>60 = 0、解析失败 0（`git ls-files` 1664 文件；含新增守门测试 1665 文件仍为 0）；`.quality/size-exempt.json` 0 条、`.quality/layer-allowlist.json` 0 条；`src/*.js` 30 个根全部 ≤100 行纯门面（最长 `src/mcp.js` 76 行，合计 1028 行）；导入环 0（扫描 1301 文件）；全仓 eslint 0 error、32 warning、jsx-a11y 0（1664/1665 文件同口径）；axe `BASELINE = []`。 <!-- stale-path-ok -->
 - 四表状态：§2 0、§3 0、§4.1 0、§4.2 0 / 0 文件、§5 30 行全部销项完成/免债保留、0 待处理。
 - 四表外残余（不属四表、不阻塞收官，只登记）：§7 6 项（infra 三文件运行期 console；`test/versions.test.js` module 自证；AI 助手上游自动跟随重定向；searxng 逐跳 SSRF；通知 webhook 重定向方法口径；`test/**/*.mjs` 规模分类）；§8.3 axe moderate 11 条（`region` 10、`heading-order` 1）。安全类 3 项（AI 助手上游重定向、searxng 逐跳 SSRF、通知 webhook 方法口径）建议 S6-Opt 或后续专项优先。
-- 报告：`docs/reports/s6-closing-2026-11-25.md`；新增守门测试 `test/s6-closing-invariants.test.js`（3 用例：30 根门面纯度、`src` >800=0 + `.quality` 两文件 0、导入环 0）。
+- 报告：内部审计报告（不随公开仓库发布）；新增守门测试 `test/s6-closing-invariants.test.js`（3 用例：30 根门面纯度、`src` >800=0 + `.quality` 两文件 0、导入环 0）。
 
 ### 10.5 S6-Opt-1 依赖健康与性能基线（2026-11-25）
 
@@ -528,7 +528,7 @@ minor 本轮 0 条。
 - bundle：升级后 64 文件、原始 **2,675,687 B** / gzip **809,749 B**（升级前 00 快照 2,619,878 B / 793,579 B；原始 +2.13%，gzip 口径不一致仅作参考）。
 - SQLite：生产 `access_logs` 245,088 行（实际约 21.2 天）、DB 209,506,304 B、4 个索引；`kind+created_at` 排序在生产与本地均为 `USE TEMP B-TREE FOR LAST TERM OF ORDER BY`。
 - 生产 TOP 慢路由首位 `POST /cc/:slug/v1/messages` n=225,074 / p95 23,731 ms / max 809,112 ms；AI 首字节整体 p50 377 ms / p95 4,316 ms（流式 p50 334 / 非流式 p50 940）。
-- 报告（数字唯一出处、复现命令、只读声明与数据局限）：`docs/reports/s6-opt-1-baseline-2026-11-25.md`；S6-Opt-3/4 改进清单见报告第 7 节，本批不实施。
+- 报告（数字唯一出处、复现命令、只读声明与数据局限）：内部审计报告（不随公开仓库发布）；S6-Opt-3/4 改进清单见该报告第 7 节，本批不实施。
 - 基线工具：`scripts/perf-baseline.mjs`（startup / bundle / db 三模式，只读）+ `test/perf-baseline.test.js`；本地 `db` 模式内存聚合上限 200,000 行（超出 `degraded=true`）。
 
 ### 10.6 S6-Opt-3 慢接口与启动优化（含 Opt-4，2026-11-25）
@@ -538,7 +538,7 @@ minor 本轮 0 条。
 - 缓存：`traffic-stats` 10 条聚合结果进程内缓存（默认开启、TTL 10s、`SUB_DECK_STATS_CACHE=0` 关闭、错误不缓存、上限 32 条）；冷/未命中 p50 164.254 → 命中 p50 0.069 ms（p95 167.822 → 0.145 ms；口径见报告 §5）。
 - 启动：`SUB_DECK_STARTUP_TRACE=1` 输出 8 个固定阶段（默认零输出变化）；启动阶段并行化因可并行阶段合计约 3.8 ms（<5 ms 门槛）未采纳。
 - 前端：资源页可用性图表懒加载（首屏静态闭包 -507,816 B，不含 chart-panel）；CodeMirror 三语言包按需（code-editor 原始 396,598 → 342,955 B、gzip 129,358 → 109,966 B；bundle 总量 +0.132%）。C3 vendor 重排只评估未实施。
-- 工具：`scripts/perf-baseline.mjs` 扩为 startup / bundle / closure / db 四模式（`--trace` 分段、静态 import 闭包）；新增 `scripts/perf-query-bench.mjs` + `scripts/lib/perf-{metrics,synthetic-data}.js`；报告 `docs/reports/s6-opt-3-report-2026-11-25.md`。
+- 工具：`scripts/perf-baseline.mjs` 扩为 startup / bundle / closure / db 四模式（`--trace` 分段、静态 import 闭包）；新增 `scripts/perf-query-bench.mjs` + `scripts/lib/perf-{metrics,synthetic-data}.js`；报告为内部审计报告（不随公开仓库发布）。
 
 ### 10.7 S6-Opt-5 死代码与重复清理（2026-11-25）
 

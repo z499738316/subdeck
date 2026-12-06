@@ -11,7 +11,8 @@ set -e
 # - DATA_DIR 默认只允许 /data（可用 SUB_DECK_DATA_ROOTS 覆盖为冒号分隔的绝对根）；
 # - PROXY_SOCKET 默认只允许 /run/subdeck-proxy 下的文件名
 #   （可用 SUB_DECK_PROXY_SOCKET_DIRS 覆盖），且不得位于 DATA_DIR 内；
-# - 拒绝根目录、相对路径、. / .. 段、重复或结尾 /，以及解析后逃出允许根的符号链接。
+# - 拒绝根目录、相对路径、. / .. 段、重复或结尾 /，以及解析后逃出允许根的符号链接；
+#   允许根或目标解析后为 / 时同样拒绝（否则 path_within 将放行任意绝对路径）。
 # 非法值直接退出（不打印完整值），避免误改宿主/容器路径。
 
 fail() {
@@ -93,6 +94,22 @@ resolved_root() { # $1=根；存在时取 realpath，不存在时原样返回
   fi
 }
 
+assert_roots_not_root() { # $1=冒号分隔的根 $2=错误前缀：允许根解析后不得为 /
+  roots=$1
+  label=$2
+  old_ifs=$IFS
+  IFS=:
+  for root in $roots; do
+    IFS=$old_ifs
+    root_resolved=$(resolved_root "$root") || fail "$label 允许根解析失败"
+    if [ "$root_resolved" = "/" ]; then
+      fail "$label 允许根不能解析为根目录"
+    fi
+    IFS=:
+  done
+  IFS=$old_ifs
+}
+
 check_creation_ancestor() { # $1=目标 $2=根列表 $3=错误前缀
   target=$1
   roots=$2
@@ -149,6 +166,10 @@ if [ "$(id -u)" = "0" ]; then
 
   validate_roots "$data_roots" "SUB_DECK_DATA_ROOTS"
   validate_roots "$proxy_roots" "SUB_DECK_PROXY_SOCKET_DIRS"
+  # 允许根若是指向 / 的符号链接，path_within 会把任意绝对路径视为在根内；
+  # 必须在任何 mkdir/chown/rm 之前拒绝（错误只报标签，不打印路径值）。
+  assert_roots_not_root "$data_roots" "SUB_DECK_DATA_ROOTS"
+  assert_roots_not_root "$proxy_roots" "SUB_DECK_PROXY_SOCKET_DIRS"
   validate_absolute "$data_dir" "DATA_DIR"
   is_under_roots "$data_dir" "$data_roots" || fail "DATA_DIR 不在允许根下"
   # 先校验目标路径上已存在的最近一级父目录，再 mkdir，最后对创建后的真实路径复查：
@@ -173,6 +194,9 @@ if [ "$(id -u)" = "0" ]; then
 
   mkdir -p "$data_dir"
   resolved_data=$(realpath "$data_dir") || fail "DATA_DIR 真实路径解析失败"
+  if [ "$resolved_data" = "/" ]; then
+    fail "DATA_DIR 真实路径不能是根目录"
+  fi
   assert_under_resolved_roots "$resolved_data" "$data_roots" "DATA_DIR 真实路径不在允许根下"
   chown -R node:node "$resolved_data" 2>/dev/null || true
 
@@ -181,6 +205,9 @@ if [ "$(id -u)" = "0" ]; then
   if [ -n "$proxy_socket" ]; then
     mkdir -p "$socket_dir"
     resolved_socket_dir=$(realpath "$socket_dir") || fail "PROXY_SOCKET 目录真实路径解析失败"
+    if [ "$resolved_socket_dir" = "/" ]; then
+      fail "PROXY_SOCKET 目录真实路径不能是根目录"
+    fi
     assert_under_resolved_roots "$resolved_socket_dir" "$proxy_roots" "PROXY_SOCKET 真实目录不在允许根下"
     case "$resolved_socket_dir" in
       "$resolved_data"|"$resolved_data"/*) fail "PROXY_SOCKET 不能位于 DATA_DIR 下" ;;

@@ -293,12 +293,16 @@ test('dataDir 策略：符号链接/根//data/仓库 data 拒绝，realpath 复�
     () => assertAllowedDataDirPath(dataLink),
     (error) => error instanceof PlatformError && error.code === 'DATA_DIR_SYMLINK',
   );
-  const repoLink = path.join(links, 'repo-link');
-  fs.symlinkSync(REPO_DATA_DIR, repoLink);
-  assert.throws(
-    () => assertAllowedDataDirPath(path.join(repoLink, 'nested')),
-    (error) => error instanceof PlatformError && error.code === 'DATA_DIR_FORBIDDEN',
-  );
+  // 仓库 data 是 gitignored 的本地产物：新克隆/公开树里不存在时无法构造指向它的符号链接，
+  // 此时 realpath 复检无处可解析；字面路径拒绝已由上面的候选覆盖，内部树仍验证符号链接分支。
+  if (fs.existsSync(REPO_DATA_DIR)) {
+    const repoLink = path.join(links, 'repo-link');
+    fs.symlinkSync(REPO_DATA_DIR, repoLink);
+    assert.throws(
+      () => assertAllowedDataDirPath(path.join(repoLink, 'nested')),
+      (error) => error instanceof PlatformError && error.code === 'DATA_DIR_FORBIDDEN',
+    );
+  }
 
   // CLI：符号链接 dataDir 退出 2，且不会在真实目标建库。
   const linked = runCli(['apply', '--data-dir', dataLink]);

@@ -5,11 +5,22 @@
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { cleanupTempDir, createTempDir } from './helpers/temp-dir.js';
+
+// 导出树/临时副本可能位于系统临时目录下；此时“仓库在临时目录之外”的断言不适用。
+const repoRoot = path.resolve(import.meta.dirname, '..');
+const tmpRoot = path.resolve(os.tmpdir());
+const relativeFromTmp = path.relative(tmpRoot, repoRoot);
+const repoUnderTmp =
+  relativeFromTmp !== '' &&
+  relativeFromTmp !== '..' &&
+  !relativeFromTmp.startsWith(`..${path.sep}`) &&
+  !path.isAbsolute(relativeFromTmp);
 
 const HELPER_URL = pathToFileURL(path.join(import.meta.dirname, 'helpers', 'temp-dir.js')).href;
 const FIXTURE_PREFIX = 'subdeck-test-cleanup-fixture-';
@@ -158,13 +169,16 @@ test('AC-03 哨兵：前缀不匹配与系统临时目录之外的路径一律�
     assert.equal(fs.existsSync(sentinel), true);
     assert.ok(mismatch.lines[0].includes('[test-cleanup] 跳过清理不受控临时目录：'));
     // 仓库内文件路径（不在系统临时目录下）：只跳过，不得删除。
-    const outside = path.join(import.meta.dirname, 'helpers', 'temp-dir.js');
-    const external = captureWarnings(() =>
-      cleanupTempDir(outside, { prefix: 'temp-dir.js', rmSyncImpl: skipRm }),
-    );
-    assert.deepEqual(external.value, { ok: false, skipped: true, error: '' });
-    assert.equal(calls, 0);
-    assert.equal(fs.existsSync(outside), true);
+    // 导出树位于系统临时目录内时该前提不成立，跳过本段（e2e-path-safety 同口径）。
+    if (!repoUnderTmp) {
+      const outside = path.join(import.meta.dirname, 'helpers', 'temp-dir.js');
+      const external = captureWarnings(() =>
+        cleanupTempDir(outside, { prefix: 'temp-dir.js', rmSyncImpl: skipRm }),
+      );
+      assert.deepEqual(external.value, { ok: false, skipped: true, error: '' });
+      assert.equal(calls, 0);
+      assert.equal(fs.existsSync(outside), true);
+    }
   } finally {
     fs.rmSync(sentinel, { recursive: true, force: true });
   }

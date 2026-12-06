@@ -1,14 +1,14 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-04
+updated: 2026-12-06
 canonical_for: ["schema-3.0"]
 supersedes: []
 ---
 
 # Subdeck 3.0 数据库 schema
 
-> 本文件是 3.0 baseline 的唯一 schema 事实源。SQL 在 `src/platform/migrations/sql/001_baseline_3_0.sql`；runner 另建 `schema_migrations(version,name,checksum,applied_at)`。2.10.2 → 3.0 的逐表/逐列映射见 `docs/reports/rewrite-3.0/b2-migration-report.md`，升级步骤见 `docs/migrations/3.0-upgrade.md`。
+> 本文件是 3.0 baseline 的唯一 schema 事实源。SQL 在 `src/platform/migrations/sql/001_baseline_3_0.sql`；runner 另建 `schema_migrations(version,name,checksum,applied_at)`。2.10.2 → 3.0 的逐表/逐列映射见内部审计报告（不随公开仓库发布），升级步骤见 `docs/migrations/3.0-upgrade.md`。
 
 ## 1. 约定
 

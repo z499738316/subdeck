@@ -7,7 +7,7 @@
 //
 // - 默认与 --dry-run 都只预览，不写任何文件；只有显式 --write 才写盘。
 // - 默认接受 SemVer 的 X.Y.Z 与 X.Y.Z-<prerelease>；--strict 只接受 X.Y.Z。
-// - 目标版本必须按 SemVer 大于 package.json 当前版本（3.0.0 > 3.0.0-rc.1 > 3.0.0-beta.2 > 3.0.0-alpha.2 > 3.0.0-alpha.1）。
+// - 目标版本必须按 SemVer 大于 package.json 当前版本（终版高于任意预发布；rc 高于 beta 高于 alpha；alpha.2 高于 alpha.1）。
 // - 每个白名单位点必须恰好匹配 1 处；任何位点失败整体报错，不做部分写入。
 // - --date 覆盖 CHANGELOG 标题日期（默认本地当天）；--root 指定仓库根（默认 cwd，主要供测试夹具使用）。
 // - 不执行 git commit/tag/push、npm install，也不启动任何子进程；写入后请手工检查、commit、打 tag。

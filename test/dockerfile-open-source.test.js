@@ -278,6 +278,49 @@ test(
 );
 
 test(
+  'entrypoint 拒绝解析后为根的允许根与 DATA_DIR（/data -> / 负例）',
+  { skip: typeof process.getuid !== 'function' || process.getuid() !== 0 },
+  () => {
+    const { tmp, dataRoot, socketRoot } = makeEntrypointRoots();
+    try {
+      // 允许根 /data 是指向 / 的符号链接：解析后为根，必须拒绝且不打印路径值。
+      fs.symlinkSync('/', path.join(dataRoot, 'root-link'));
+      const rootLink = runEntrypoint({
+        SUB_DECK_DATA_ROOTS: path.join(dataRoot, 'root-link'),
+        SUB_DECK_PROXY_SOCKET_DIRS: socketRoot,
+        DATA_DIR: path.join(dataRoot, 'root-link', 'data'),
+      });
+      assert.equal(rootLink.status, 1);
+      assert.match(rootLink.stderr, /SUB_DECK_DATA_ROOTS 允许根不能解析为根目录/);
+      assert.doesNotMatch(rootLink.stderr, new RegExp(dataRoot));
+
+      // DATA_DIR 本身是指向 / 的符号链接：解析后为根，必须拒绝。
+      fs.symlinkSync('/', path.join(dataRoot, 'to-root'));
+      const targetLink = runEntrypoint({
+        SUB_DECK_DATA_ROOTS: dataRoot,
+        SUB_DECK_PROXY_SOCKET_DIRS: socketRoot,
+        DATA_DIR: path.join(dataRoot, 'to-root'),
+      });
+      assert.equal(targetLink.status, 1);
+      assert.match(targetLink.stderr, /DATA_DIR 真实路径不能是根目录/);
+      assert.doesNotMatch(targetLink.stderr, new RegExp(dataRoot));
+
+      // socket 允许根指向 / 同样拒绝，且不触碰任何目录。
+      fs.symlinkSync('/', path.join(socketRoot, 'root-link'));
+      const socketRootLink = runEntrypoint({
+        SUB_DECK_DATA_ROOTS: dataRoot,
+        SUB_DECK_PROXY_SOCKET_DIRS: path.join(socketRoot, 'root-link'),
+        DATA_DIR: path.join(dataRoot, 'data'),
+      });
+      assert.equal(socketRootLink.status, 1);
+      assert.match(socketRootLink.stderr, /SUB_DECK_PROXY_SOCKET_DIRS 允许根不能解析为根目录/);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
   'entrypoint 仅在允许根内创建数据目录并清理 socket',
   { skip: typeof process.getuid !== 'function' || process.getuid() !== 0 },
   () => {
@@ -312,6 +355,8 @@ test('.dockerignore 排除密钥/内部目录，但保留构建所需许可证�
   for (const pattern of [
     '.git',
     internalDir,
+    '.quality/logs',
+    '.quality/visual',
     'data',
     'substore-data',
     '.testdata',

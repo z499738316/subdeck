@@ -47,6 +47,9 @@ jobs:
           node-version: '26.13.0'
           cache: npm
       - run: npm ci
+      # w4-version 校验 Vite 构建产物（public/index.html）；public/ 是 gitignored 构建产物，
+      # 新克隆必须先构建，否则该用例跳过、静态入口无法验证。
+      - run: npm run build:web
       - run: npm test
 
   web-test:
