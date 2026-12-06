@@ -1,5 +1,5 @@
 # 并行 e2e：与本地 npm run e2e:sharded 相同口径。
-# 只上传失败时的 Playwright 报告；不上传数据目录、环境文件、凭据或 trace（trace 已关闭）。
+# 只上传失败时的截图证据（test-results/shard-*）；不上传数据目录、环境文件、凭据或 trace（trace 已关闭）。
 name: E2E
 
 on:
@@ -33,7 +33,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-report
-          path: playwright-report/
+          name: playwright-failure-evidence
+          path: test-results/
           if-no-files-found: ignore
           retention-days: 7

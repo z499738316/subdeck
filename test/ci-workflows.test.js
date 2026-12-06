@@ -104,7 +104,7 @@ test('e2e workflow 安装 Chromium 并跑并行 e2e', () => {
   assert.match(e2e, /npx playwright install --with-deps chromium/);
   assert.match(e2e, /npm run e2e:sharded/);
   assert.match(e2e, /uses: actions\/upload-artifact@v4/);
-  assert.match(e2e, /path: playwright-report\//);
+  assert.match(e2e, /path: test-results\//);
   assert.match(e2e, /if: failure\(\)/);
 });
 

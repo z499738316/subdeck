@@ -37,7 +37,6 @@ export default [
       'substore-data/**',
       'data/**',
       '.claude/pipeline/**',
-      'eval/fixtures/**',
       'public/**',
       'web/dist/**',
       '**/*.min.js',
@@ -57,7 +56,7 @@ export default [
     // S6-补漏-1-4：结构提示规则（warn 不阻断）只作用于后端 src 与前端源码（含 web/src 测试）；
     // 不含 web/*.ts、e2e/**、scripts/**、test/**、tools/**；不对存量做文件级豁免或 disable。
     // 阈值按 01 D4 程序上调：15/4 实测新增 380（233+147）>30，取使合计 ≤30 的最小阈值组合
-    // complexity 30 + max-params 6（实测 15+13=28，仍 >0 留作债，登记 docs/tech-debt.md）。
+    // complexity 30 + max-params 6；2026-12-06 清理后实测 0+0=0，保留 warn 防回潮。
     files: ['src/**/*.js', 'web/src/**/*.{ts,tsx}'],
     rules: {
       complexity: ['warn', 30],

@@ -20,6 +20,7 @@ const dataDir = process.env.E2E_DATA_DIR
 // --list 等不执行 globalTeardown 的模式也要清理：创建目录的进程退出时兜底删除
 // （正常运行时 global-teardown 已删，这里 force 删除为空操作；外部传入的目录不删）。
 if (createdDataDir) {
+  fs.writeFileSync(path.join(dataDir, '.subdeck-e2e-owned'), '1');
   process.once('exit', () => fs.rmSync(dataDir, { recursive: true, force: true }));
 }
 // 3.0 空库不自动生成 secret.key；主机/MCP/通知夹具需要加密写入，启动前补一把临时 key。

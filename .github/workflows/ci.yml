@@ -23,6 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '26.13.0'
@@ -42,13 +43,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '26.13.0'
           cache: npm
       - run: npm ci
       # w4-version 校验 Vite 构建产物（public/index.html）；public/ 是 gitignored 构建产物，
-      # 新克隆必须先构建，否则该用例跳过、静态入口无法验证。
+      # 新克隆必须先构建，否则该用例直接失败（不是跳过）。
       - run: npm run build:web
       - run: npm test
 
@@ -60,6 +62,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '26.13.0'
@@ -75,11 +78,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '26.13.0'
           cache: npm
       - run: npm ci
+      # gate:dev 在 web/ 变更时执行 ui:check（Playwright）；托管 runner 默认没有浏览器。
+      - run: npx playwright install --with-deps chromium
       - run: npm run gate:dev
 
   audit:
@@ -90,6 +96,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '26.13.0'

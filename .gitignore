@@ -21,6 +21,8 @@ substore/sub-store.bundle.js
 /web/dist/
 /test-results/
 /playwright-report/
+coverage/
+sbom.cdx.json
 
 # 历史归档备份：仅本地保留，禁止误提交（docs/README.md 已登记）
 docs/archive/*.bak-*
