@@ -1,5 +1,9 @@
-/* 错误类型（S6-6b-3 自 src/errors.js 整迁，类定义唯一副本）。 */
-export class HttpError extends Error {
+/* 错误类型：底层使用 @fastify/error，保留既有 HttpError(status, message, extra) 签名。 */
+import createError from '@fastify/error';
+
+const BaseHttpError = createError('HTTP_ERROR', '%s', 500);
+
+export class HttpError extends BaseHttpError {
   constructor(status, message, extra = {}) {
     super(message);
     this.name = 'HttpError';
