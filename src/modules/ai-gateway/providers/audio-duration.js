@@ -1,5 +1,4 @@
 import { MAX_AUDIO_SECONDS } from '../constants.js';
-import { extractMultipartFileBuffer } from './multipart.js';
 
 /** 读取 WAV 头得到精确时长；非法、头字段不自洽或超出可信范围返回 0。 */
 export function estimateWavSeconds(buffer) {
@@ -121,14 +120,4 @@ export function estimateMp3Seconds(buffer) {
 export function trustedAudioSeconds(value) {
   const seconds = Number(value);
   return Number.isFinite(seconds) && seconds > 0 && seconds <= MAX_AUDIO_SECONDS ? seconds : 0;
-}
-
-/** 只读取上传文件自己的媒体头估算时长；WAV 精确，MP3 为 CBR 估算。 */
-export function estimateUploadedAudio(rawBody, boundary) {
-  const audioFile = extractMultipartFileBuffer(rawBody, boundary);
-  const wavSeconds = estimateWavSeconds(audioFile);
-  if (wavSeconds > 0) return { seconds: wavSeconds, exact: true };
-  const mp3Seconds = estimateMp3Seconds(audioFile);
-  if (mp3Seconds > 0) return { seconds: mp3Seconds, exact: false };
-  return { seconds: 0, exact: false };
 }

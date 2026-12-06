@@ -15,6 +15,7 @@ import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import compress from '@fastify/compress';
 import env from '@fastify/env';
+import multipart from '@fastify/multipart';
 import sensible from '@fastify/sensible';
 import underPressure from '@fastify/under-pressure';
 import { BODY_LIMIT } from '../infra/config.js';
@@ -261,6 +262,10 @@ export async function buildApp(options = {}) {
   });
   const app = createFastifyInstance(fastifyOptions, internalErrorSink);
   await app.register(env, { confKey: 'config', dotenv: false, schema: ENV_SCHEMA });
+  await app.register(multipart, {
+    attachFieldsToBody: false,
+    limits: { fileSize: 32 * 1024 * 1024, files: 1, fields: 50 },
+  });
   await app.register(sensible);
   await app.register(underPressure, { healthCheck: false });
   await app.register(compress, { global: false, threshold: 1024, encodings: ['gzip', 'br'] });

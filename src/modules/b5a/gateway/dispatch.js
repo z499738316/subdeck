@@ -168,6 +168,7 @@ function buildGatewayContext({
   requestId,
   runtime,
   log,
+  fastifyRequest,
 }) {
   const queryToken = new URLSearchParams(rawQuery(rawUrl)).get('token') || '';
   const sendGatewayError = (status, message, headers = {}, errorExtra = null) => {
@@ -181,6 +182,7 @@ function buildGatewayContext({
   const gw = {
     req,
     res,
+    fastifyRequest,
     rawUrl,
     pathname,
     rest,
@@ -257,15 +259,26 @@ function dispatchAuthorized(gw) {
   });
 }
 
-async function handleRootRequest({ req, res, rawUrl, pathname, requestId, runtime, log }) {
+function sendRootNotFound(res, requestId) {
+  sendAnthropicError(res, 404, 'Not Found', {
+    'Cache-Control': 'no-store',
+    'request-id': requestId,
+    'x-request-id': requestId,
+  });
+}
+
+async function handleRootRequest({
+  req,
+  res,
+  rawUrl,
+  pathname,
+  requestId,
+  runtime,
+  log,
+  fastifyRequest,
+}) {
   if (pathname === '/cc' || pathname === '/cc/') {
-    const sendRootError = (status, message, headers = {}) =>
-      sendAnthropicError(res, status, message, {
-        ...headers,
-        'request-id': requestId,
-        'x-request-id': requestId,
-      });
-    sendRootError(404, 'Not Found', { 'Cache-Control': 'no-store' });
+    sendRootNotFound(res, requestId);
     return;
   }
   const target = parseTarget(pathname);
@@ -300,6 +313,7 @@ async function handleRootRequest({ req, res, rawUrl, pathname, requestId, runtim
   }
   log.setContext({ targetId: aggregate.id, targetName: aggregate.name, slug: aggregate.slug });
   const gw = buildGatewayContext({
+    fastifyRequest,
     req,
     res,
     rawUrl,
@@ -328,7 +342,7 @@ export function createCcDispatcher({ runtime, accessLogWriter }) {
   if (!runtime || typeof runtime.findAggregateBySlugAndKind !== 'function') {
     throw new Error('CC dispatcher 需要 B5a gateway runtime');
   }
-  return async function dispatch(req, res, rawUrl) {
+  return async function dispatch(req, res, rawUrl, fastifyRequest) {
     const requestId = randomUUID();
     for (const [key, value] of Object.entries(ccBaseHeaders(requestId))) {
       res.setHeader(key, value);
@@ -363,6 +377,7 @@ export function createCcDispatcher({ runtime, accessLogWriter }) {
           requestId,
           runtime,
           log,
+          fastifyRequest,
         }),
       );
     } catch {

@@ -39,15 +39,6 @@ export {
   validateAnthropicVersionHeader,
 } from './protocol/validate.js';
 export { withDefaultThinkingDisabled } from './protocol/thinking.js';
-export {
-  analyzeAsrMultipart,
-  extractMultipartFields,
-  extractMultipartFileBuffer,
-  multipartBoundary,
-  multipartFieldValues,
-  parseMultipartContentType,
-  rewriteMultipartField,
-} from './providers/multipart.js';
 export { handleEmbeddingsRequest, handleRerankRequest } from './providers/nonchat-io.js';
 export { estimateMp3Seconds, estimateWavSeconds } from './providers/audio-duration.js';
 export {

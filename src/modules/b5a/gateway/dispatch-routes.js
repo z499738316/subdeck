@@ -6,7 +6,6 @@ import { HttpError } from '../../../infra/errors.js';
 import {
   AiUpstreamError,
   AI_CORS_HEADERS,
-  MAX_ASR_BODY_BYTES,
   applyAiUsage,
   createAiGatewayFailureReporter,
   gatewayFailureFields,
@@ -23,7 +22,6 @@ import {
   handleVideoContentRequest,
   handleVideoCreateRequest,
   handleVideoQueryRequest,
-  parseMultipartContentType,
   recordGatewayError,
   recordGatewayRequestBody,
   recordGatewayUsage,
@@ -32,10 +30,9 @@ import {
   setUpstreamContext,
   validateAnthropicVersionHeader,
 } from '../../ai-gateway/core.js';
-import { readJsonBody, readRawBody } from './body.js';
+import { readJsonBody } from './body.js';
 
 const JSON_LIMIT = 32 * 1024 * 1024;
-const ASR_READ_TIMEOUT_MS = 60_000;
 
 export function notifyContext(gw) {
   return {
@@ -155,6 +152,28 @@ function acquireTranscriptionCapacity(gw) {
   return { handled: false, releaseAsr };
 }
 
+async function readAsrParts(gw) {
+  const fields = new Map();
+  let file = null;
+  for await (const part of gw.fastifyRequest.parts()) {
+    if (part.type === 'file') {
+      if (file) throw new HttpError(400, 'multipart 只允许一个文件');
+      file = {
+        fieldname: part.fieldname,
+        filename: part.filename,
+        mimetype: part.mimetype,
+        buffer: await part.toBuffer(),
+      };
+    } else {
+      if (part.fieldname === 'model' && fields.has('model')) {
+        throw new HttpError(400, 'multipart 中 model 字段重复，无法确定路由模型');
+      }
+      fields.set(part.fieldname, part.value);
+    }
+  }
+  return { fields, file };
+}
+
 export async function runTranscriptionRoute(gw) {
   const { req, res } = gw;
   if (gw.rest !== '/v1/audio/transcriptions') return false;
@@ -162,33 +181,39 @@ export async function runTranscriptionRoute(gw) {
     gw.methodNotAllowed('POST, OPTIONS');
     return true;
   }
-  const parsedContentType = parseMultipartContentType(String(req.headers['content-type'] || ''));
-  if (!parsedContentType.ok) {
+  const contentType = String(req.headers['content-type'] || '');
+  if (!/^multipart\/form-data\b/i.test(contentType) || !/;\s*boundary=/i.test(contentType)) {
     req.resume();
-    sendOpenAiError(res, parsedContentType.status, parsedContentType.message, AI_CORS_HEADERS);
+    sendOpenAiError(res, 415, 'ASR 上传必须使用 multipart/form-data', AI_CORS_HEADERS);
     return true;
   }
   const capacity = acquireTranscriptionCapacity(gw);
   if (capacity.handled) return true;
   try {
-    let rawBody;
+    let parsed;
     try {
-      rawBody = await readRawBody(req, MAX_ASR_BODY_BYTES, {
-        timeoutMs: ASR_READ_TIMEOUT_MS,
-      });
+      parsed = await readAsrParts(gw);
     } catch (err) {
+      const code = err?.code;
+      const status =
+        err instanceof HttpError
+          ? err.status
+          : code === 'FST_REQ_FILE_TOO_LARGE' || code === 'FST_FILES_LIMIT'
+            ? 413
+            : 400;
       sendOpenAiError(
         res,
-        err instanceof HttpError ? err.status : 400,
-        err.message || '请求体不合法',
+        status,
+        err instanceof HttpError ? err.message : '请求体不合法',
         AI_CORS_HEADERS,
       );
       return true;
     }
-    await runNonChat(gw, handleAudioTranscriptionRequest, {
-      rawBody,
-      contentType: parsedContentType.contentType,
-    });
+    if (!parsed.file) {
+      sendOpenAiError(res, 400, 'multipart 缺少文件字段', AI_CORS_HEADERS);
+      return true;
+    }
+    await runNonChat(gw, handleAudioTranscriptionRequest, parsed);
     return true;
   } finally {
     capacity.releaseAsr();

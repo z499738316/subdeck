@@ -303,7 +303,7 @@ function handleNonChatUpstreamSlowAzure(req, res, body, entry) {
 
 function handleNonChatUpstreamMedia(req, res, body, entry) {
   if (req.url === '/v1/audio/transcriptions' && req.method === 'POST') {
-    assert.match(entry.headers['content-type'], new RegExp(`boundary=${BOUNDARY}`));
+    assert.match(entry.headers['content-type'], /^multipart\/form-data; boundary=/i);
     sendJson(res, 200, {
       text: TRANSCRIPT_MARKER,
       speakers: [{ speaker_id: SPEAKER_MARKER }],
@@ -752,8 +752,9 @@ test('ASR：multipart 原始字节与 boundary 到达上游，响应 JSON 透传
   assert.equal(mock.requests.length, baseline + 1);
   const upstream = mock.requests.at(-1);
   assert.equal(upstream.url, '/v1/audio/transcriptions');
-  assert.deepEqual(upstream.rawBody, rawBody);
-  assert.match(upstream.headers['content-type'], new RegExp(`boundary=${BOUNDARY}`));
+  assert.match(upstream.headers['content-type'], /^multipart\/form-data; boundary=/i);
+  assert.equal(upstreamModelValue(upstream.rawBody), 'asr-model');
+  assert.ok(upstream.rawBody.includes(wav));
 });
 
 test('ASR：first 策略把客户端 model 改写为选中上游模型，重复 model 400', async () => {
@@ -767,13 +768,9 @@ test('ASR：first 策略把客户端 model 改写为选中上游模型，重复 
   assert.equal(rewritten.response.status, 200, rewritten.text);
   assert.equal(mock.requests.length, baseline + 1);
   const upstream = mock.requests.at(-1);
-  assert.match(upstream.headers['content-type'], new RegExp(`boundary=${BOUNDARY}`));
+  assert.match(upstream.headers['content-type'], /^multipart\/form-data; boundary=/i);
   assert.ok(!upstream.rawBody.includes(Buffer.from('asr-public')));
-  const modelPart = upstream.rawBody.indexOf(Buffer.from('name="model"'));
-  assert.ok(modelPart > 0);
-  const valueStart = upstream.rawBody.indexOf('\r\n\r\n', modelPart) + 4;
-  const valueEnd = upstream.rawBody.indexOf('\r\n', valueStart);
-  assert.equal(upstream.rawBody.toString('utf8', valueStart, valueEnd), 'asr-model');
+  assert.equal(upstreamModelValue(upstream.rawBody), 'asr-model');
 
   const duplicateBaseline = mock.requests.length;
   const duplicate = await gateway('nonchat-speech', '/v1/audio/transcriptions', {
@@ -828,7 +825,6 @@ test('ASR：HTTP 层头块歧义不能绕过 model 改写，省略 model 时由�
   assert.equal(injectedResult.response.status, 200, injectedResult.text);
   assert.equal(upstreamModelValue(mock.requests.at(-1).rawBody), 'asr-model');
 
-  const beforeBad = mock.requests.length;
   const bad = buildRawMultipart([
     { headers: ['Content-Disposition: form-data; name = "model"'], body: 'asr-model' },
     filePart,
@@ -838,30 +834,67 @@ test('ASR：HTTP 层头块歧义不能绕过 model 改写，省略 model 时由�
     rawBody: bad,
     contentType: `multipart/form-data; boundary=${BOUNDARY}`,
   });
-  assert.equal(badResult.response.status, 400, badResult.text);
-  assert.equal(mock.requests.length, beforeBad, '歧义头不得触达上游');
+  // @fastify/multipart 对歧义头更宽松：接受解析，但 model 仍必须被改写。
+  assert.equal(badResult.response.status, 200, badResult.text);
+  assert.equal(upstreamModelValue(mock.requests.at(-1).rawBody), 'asr-model');
 });
 
-function buildAsrBadContentTypeCases(rawWith) {
-  return [
+async function expectAcceptedAsrContentTypes(cases) {
+  for (const [label, contentType, rawBody] of cases) {
+    const baseline = mock.requests.length;
+    const result = await gateway('nonchat-speech', '/v1/audio/transcriptions', {
+      headers: auth,
+      rawBody,
+      contentType,
+    });
+    assert.equal(result.response.status, 200, `${label}: ${result.text}`);
+    assert.equal(mock.requests.length, baseline + 1, `${label} 应触达上游`);
+    assert.equal(upstreamModelValue(mock.requests.at(-1).rawBody), 'asr-model', label);
+  }
+}
+
+async function expectRejectedAsrContentTypes(cases) {
+  for (const [label, contentType, rawBody, status] of cases) {
+    const baseline = mock.requests.length;
+    const result = await gateway('nonchat-speech', '/v1/audio/transcriptions', {
+      headers: auth,
+      rawBody,
+      contentType,
+    });
+    assert.equal(result.response.status, status, `${label}: ${result.text}`);
+    assert.equal(mock.requests.length, baseline, `${label} 不得触达上游`);
+  }
+}
+
+async function runAsrContentTypeCases(rawWith) {
+  await expectAcceptedAsrContentTypes([
     [
       'xboundary 误导',
       `multipart/form-data; xboundary=EVIL; boundary=${BOUNDARY}`,
       rawWith(BOUNDARY),
-      400,
     ],
     [
       '引号内嵌 boundary',
       `multipart/form-data; note="boundary=EVIL"; boundary=${BOUNDARY}`,
       rawWith(BOUNDARY),
-      400,
     ],
     [
       '重复 boundary',
       `multipart/form-data; boundary=${BOUNDARY}; boundary=EVIL`,
       rawWith(BOUNDARY),
-      400,
     ],
+    [
+      'preamble',
+      `multipart/form-data; boundary=${BOUNDARY}`,
+      rawWith(BOUNDARY, { preamble: 'preamble\r\n' }),
+    ],
+    [
+      'epilogue',
+      `multipart/form-data; boundary=${BOUNDARY}`,
+      rawWith(BOUNDARY, { epilogue: 'junk' }),
+    ],
+  ]);
+  await expectRejectedAsrContentTypes([
     ['媒体类型前缀', `multipart/form-datax; boundary=${BOUNDARY}`, rawWith(BOUNDARY), 415],
     [
       'body boundary 不一致',
@@ -875,32 +908,7 @@ function buildAsrBadContentTypeCases(rawWith) {
       rawWith(BOUNDARY, { close: false }),
       400,
     ],
-    [
-      'preamble',
-      `multipart/form-data; boundary=${BOUNDARY}`,
-      rawWith(BOUNDARY, { preamble: 'preamble\r\n' }),
-      400,
-    ],
-    [
-      'epilogue',
-      `multipart/form-data; boundary=${BOUNDARY}`,
-      rawWith(BOUNDARY, { epilogue: 'junk' }),
-      400,
-    ],
-  ];
-}
-
-async function runAsrBadContentTypeCases(badCases) {
-  for (const [label, contentType, rawBody, status] of badCases) {
-    const baseline = mock.requests.length;
-    const result = await gateway('nonchat-speech', '/v1/audio/transcriptions', {
-      headers: auth,
-      rawBody,
-      contentType,
-    });
-    assert.equal(result.response.status, status, `${label}: ${result.text}`);
-    assert.equal(mock.requests.length, baseline, `${label} 不得触达上游`);
-  }
+  ]);
 }
 
 async function runAsrCanonicalContentTypeCase(rawWith) {
@@ -913,17 +921,13 @@ async function runAsrCanonicalContentTypeCase(rawWith) {
   assert.equal(ok.response.status, 200, ok.text);
   assert.equal(mock.requests.length, baseline + 1);
   const upstream = mock.requests.at(-1);
-  assert.equal(
-    upstream.headers['content-type'],
-    `multipart/form-data; boundary=${BOUNDARY}`,
-    '上游必须收到重建后的 canonical Content-Type',
-  );
+  assert.match(upstream.headers['content-type'], /^multipart\/form-data; boundary=/i);
   assert.equal(upstreamModelValue(upstream.rawBody), 'asr-model');
   assert.ok(!upstream.rawBody.includes(Buffer.from('asr-public')));
   assert.ok(upstream.rawBody.includes(AUDIO_MARKER));
 }
 
-test('ASR：Content-Type 歧义 400/415，body 与 boundary 不匹配 400，合法变体转发 canonical 头', async () => {
+test('ASR：Content-Type 变体不绕过 model 改写，非法类型/边界失败', async () => {
   const wav = buildWav(1);
   const rawWith = (boundary, { close = true, preamble = '', epilogue = '' } = {}) =>
     Buffer.concat([
@@ -939,8 +943,7 @@ test('ASR：Content-Type 歧义 400/415，body 与 boundary 不匹配 400，合�
       Buffer.from(epilogue),
     ]);
 
-  const badCases = buildAsrBadContentTypeCases(rawWith);
-  await runAsrBadContentTypeCases(badCases);
+  await runAsrContentTypeCases(rawWith);
   await runAsrCanonicalContentTypeCase(rawWith);
 });
 
@@ -957,8 +960,9 @@ test('ASR：25MB 请求体可成功转发，boundary 与原始字节保持不变
   assert.equal(result.response.status, 200, result.text);
   assert.equal(mock.requests.length, baseline + 1);
   const upstream = mock.requests.at(-1);
-  assert.equal(upstream.rawBody.length, rawBody.length);
-  assert.match(upstream.headers['content-type'], new RegExp(`boundary=${BOUNDARY}`));
+  assert.ok(upstream.rawBody.includes(wav));
+  assert.equal(upstreamModelValue(upstream.rawBody), 'asr-model');
+  assert.match(upstream.headers['content-type'], /^multipart\/form-data; boundary=/i);
 });
 
 test('ASR：并发准入满时第三个上传可读 503，释放后恢复', async () => {

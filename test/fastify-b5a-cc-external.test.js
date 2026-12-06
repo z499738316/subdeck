@@ -158,7 +158,12 @@ test('B5a-AC-07：/CC、/ccx、/deck/cc 不是网关；/cc 不随 /deck 双挂�
   const manifest = ctx.app.routeManifest.filter((route) => route.url.includes('/cc'));
   assert.ok(manifest.length > 0);
   for (const route of manifest) {
-    assert.ok(route.url === '/cc' || route.url === '/cc/*', `根路径外不得注册：${route.url}`);
+    assert.ok(
+      route.url === '/cc' ||
+        route.url === '/cc/*' ||
+        route.url === '/cc/:slug/v1/audio/transcriptions',
+      `根路径外不得注册：${route.url}`,
+    );
     assert.equal(route.config?.external, true);
     assert.equal(route.config?.auth, false);
   }

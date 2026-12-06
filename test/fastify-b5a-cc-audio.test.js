@@ -184,7 +184,7 @@ test('B5a-AC-05：ASR multipart 原样转发、model 原位改写、415/413/503'
   assert.equal(JSON.parse(response.payload).text, '转写结果');
   assert.equal(env.calls.length, 1);
   const forwarded = env.calls[0];
-  assert.match(String(forwarded.headers['content-type']), new RegExp(`boundary=${boundary}`));
+  assert.match(String(forwarded.headers['content-type']), /^multipart\/form-data;\s*boundary=/i);
   const text = forwarded.body.toString('latin1');
   assert.match(text, /name="model"\r\n\r\nasr-up\r\n/);
   assert.doesNotMatch(text, /client-model/);

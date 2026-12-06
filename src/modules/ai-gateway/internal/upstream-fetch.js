@@ -241,8 +241,9 @@ export async function fetchAiUpstreamRaw({
   const abort = createUpstreamAbort(timeoutMs, signal);
   const httpMethod = String(method || 'POST').toUpperCase();
   const hasBody = body != null && httpMethod !== 'GET' && httpMethod !== 'HEAD';
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
   const headers = rawRequestHeaders(ai, apiKey, {
-    contentType: hasBody ? contentType || 'application/octet-stream' : '',
+    contentType: isFormData ? '' : hasBody ? contentType || 'application/octet-stream' : '',
     accept,
     authorization,
     extraHeaders,
