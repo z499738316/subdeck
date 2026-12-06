@@ -175,7 +175,11 @@ export function applyTvboxTemplates(config, templates = {}, { date = new Date() 
 }
 
 /** 预览前 limit 个频道（只读，不修改原配置）。 */
-export function previewTvboxChannels(config, templates = {}, { limit = 20, date = new Date() } = {}) {
+export function previewTvboxChannels(
+  config,
+  templates = {},
+  { limit = 20, date = new Date() } = {},
+) {
   const lives = Array.isArray(config?.lives) ? config.lives : [];
   return previewTvboxChannelRows(lives, templates, { limit, date });
 }
@@ -184,17 +188,21 @@ export function previewTvboxChannels(config, templates = {}, { limit = 20, date 
  * 预览已解析的频道行：已有 epg/logo 优先展示，空值才展示模板结果。
  * 返回值中的 URL 只保留 host + 路径，查询串统一掩码。
  */
-export function previewTvboxChannelRows(channels, templates = {}, { limit = 20, date = new Date() } = {}) {
+export function previewTvboxChannelRows(
+  channels,
+  templates = {},
+  { limit = 20, date = new Date() } = {},
+) {
   const rows = [];
   for (const channel of (Array.isArray(channels) ? channels : []).slice(0, Math.max(0, limit))) {
     if (!channel || typeof channel !== 'object' || Array.isArray(channel)) continue;
     const values = channelTemplateValues(channel, { date });
     const existingEpg = String(channel.epg || '').trim();
     const existingLogo = String(channel.logo || '').trim();
-    const epg = existingEpg ||
-      renderTvboxTemplate(String(templates.epgTemplate || ''), channel, { date });
-    const logo = existingLogo ||
-      renderTvboxTemplate(String(templates.logoTemplate || ''), channel, { date });
+    const epg =
+      existingEpg || renderTvboxTemplate(String(templates.epgTemplate || ''), channel, { date });
+    const logo =
+      existingLogo || renderTvboxTemplate(String(templates.logoTemplate || ''), channel, { date });
     rows.push({
       name: values.name,
       group: values.group,

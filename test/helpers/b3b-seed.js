@@ -3,8 +3,8 @@
  * 只用 example.test / TEST-NET / 127.0.0.1 与合成哨兵，不含真实凭据。
  */
 import { encryptCiphertext } from '../../src/platform/crypto.js';
-import { versionPayloadHash } from '../../src/modules/versions/payload/index.js';
-import { VERSION_PAYLOAD_VERSION } from '../../src/modules/versions/shared.js';
+import { versionPayloadHash } from '../../src/modules/b3b/resources/versions/payload.js';
+import { VERSION_PAYLOAD_VERSION } from '../../src/modules/b3b/resources/versions/shared.js';
 
 const NOW = '2026-01-02T03:04:05.000Z';
 

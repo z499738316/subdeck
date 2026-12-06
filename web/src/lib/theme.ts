@@ -90,7 +90,10 @@ function syncDocumentHidden(): void {
   document.documentElement.toggleAttribute('data-document-hidden', document.hidden);
 }
 
-type VisibilityBoundWindow = Window & { __subdeckThemeVisibilityBound?: boolean };
+type VisibilityBoundWindow = Window & {
+  __subdeckThemeVisibilityBound?: boolean;
+  __subdeckThemeMediaBound?: boolean;
+};
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   // 整个应用只注册一个 visibilitychange；HMR/测试重复求值模块时用 window 标记去重。
@@ -100,7 +103,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     syncDocumentHidden();
     document.addEventListener('visibilitychange', syncDocumentHidden);
   }
-  window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
-    if (mode === 'auto') applyTheme();
-  });
+  if (!boundWindow.__subdeckThemeMediaBound) {
+    boundWindow.__subdeckThemeMediaBound = true;
+    window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
+      if (mode !== 'auto') return;
+      applyTheme();
+      // 通知订阅者重新计算 resolved，避免菜单文案/Toaster 主题停留在旧值。
+      listeners.forEach((listener) => listener(mode));
+    });
+  }
 }

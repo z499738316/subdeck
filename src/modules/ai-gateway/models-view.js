@@ -1,16 +1,13 @@
 import { normalizeAiAuthMode } from '../../shared/ai/protocol/index.js';
 import { aiBillingScopeForRow } from '../../shared/ai/models.js';
 import { resolveAggregateTargets, resolveTargetRow } from '../../shared/ai/aggregate-targets.js';
+import { isPlainObject } from '../../shared/object.js';
 import { sendAnthropicError } from './errors.js';
 
 /*
  * 模型列表/信息纯视图（B5a）：资源查找与“是否有启用密钥”由调用方注入，
  * 本文件不 import db/upstream-keys。
  */
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 /** 目标视图：逐项解析到 {resource,row}；失效目标跳过（统计接口另有计数）。 */
 export function resolvedAggregateTargets(aggregate, lookupResource) {

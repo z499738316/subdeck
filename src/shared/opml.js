@@ -227,7 +227,7 @@ export function opmlStats(raw) {
   const parsed = parseOpmlContent(raw);
   if (!parsed) return { feeds: 0, categories: 0, entries: 0 };
   const feeds = parsed.feeds.filter(
-    (feed) => isPlainObject(feed) && normalizeText(feed.title) && normalizeText(feed.xmlUrl)
+    (feed) => isPlainObject(feed) && normalizeText(feed.title) && normalizeText(feed.xmlUrl),
   );
   const categories = new Set();
   for (const feed of feeds) {
@@ -241,7 +241,7 @@ export function opmlStats(raw) {
 export function stripXmlControlCharacters(value) {
   return String(value ?? '').replace(
     /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, // eslint-disable-line no-control-regex -- 有意删除 XML 1.0 非法控制字符与 U+FFFE/U+FFFF
-    ''
+    '',
   );
 }
 
@@ -320,7 +320,7 @@ export function renderOpmlXml(raw, { fallbackTitle = '' } = {}) {
   const parsed = parseOpmlContent(raw);
   const title = normalizeText(parsed?.title) || normalizeText(fallbackTitle) || '订阅清单';
   const { uncategorized, categoryOrder, byCategory } = groupFeedsByCategory(
-    collectRenderFeeds(parsed)
+    collectRenderFeeds(parsed),
   );
 
   const lines = [

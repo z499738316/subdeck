@@ -311,44 +311,35 @@ async function handleRules(ctx, request, reply, pathname, query) {
   }
   match = pathname.match(new RegExp(`^/rules/proxy/(${SAFE_SEGMENT})$`));
   if (match) {
-    return handleRulesAggregate(
-      ctx,
-      request,
-      reply,
-      match[1],
-      { kind: 'rules', variant: 'list' },
+    return handleRulesAggregate(ctx, request, reply, {
+      slug: match[1],
+      meta: { kind: 'rules', variant: 'list' },
       query,
-      RULE_TYPE_PROXY,
-    );
+      expectedRuleType: RULE_TYPE_PROXY,
+    });
   }
   match = pathname.match(new RegExp(`^/rules/replacerule/(${SAFE_SEGMENT})$`));
   if (match) {
-    return handleRulesAggregate(
-      ctx,
-      request,
-      reply,
-      match[1],
-      { kind: 'replacerule', variant: 'json' },
+    return handleRulesAggregate(ctx, request, reply, {
+      slug: match[1],
+      meta: { kind: 'replacerule', variant: 'json' },
       query,
-      'replace',
-    );
+      expectedRuleType: 'replace',
+    });
   }
   match = pathname.match(new RegExp(`^/rules/tocrule/(${SAFE_SEGMENT})$`));
   if (match) {
-    return handleRulesAggregate(
-      ctx,
-      request,
-      reply,
-      match[1],
-      { kind: 'tocrule', variant: 'json' },
+    return handleRulesAggregate(ctx, request, reply, {
+      slug: match[1],
+      meta: { kind: 'tocrule', variant: 'json' },
       query,
-      'toc',
-    );
+      expectedRuleType: 'toc',
+    });
   }
   return false;
 }
 
-async function handleRulesAggregate(ctx, request, reply, slug, meta, query, expectedRuleType) {
+async function handleRulesAggregate(ctx, request, reply, { slug, meta, query, expectedRuleType }) {
   mark(ctx, reply, { kind: meta.kind, targetType: 'aggregate', slug, variant: meta.variant });
   const aggregate = rulesAggregateFor(ctx, slug, expectedRuleType);
   if (!aggregate) {

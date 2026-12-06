@@ -17,7 +17,7 @@ export function replaceBaseTemplate(content, baseUrl) {
 }
 
 /** 清洗 C0/DEL 控制字符、trim 并截断到 max。 */
-export function clampText(value, max) {
+export function clampText(value, max = 200) {
   return (
     String(value ?? '')
       // eslint-disable-next-line no-control-regex -- 有意匹配 C0 控制字符与 DEL，替换/拒绝不可见字符

@@ -63,8 +63,11 @@ async function fetchBackupForYear(
         deps.HOLIDAY_RETRY_MS,
         deps.HOLIDAY_BACKUP_SOURCE,
         year,
-        result,
-        { now, refreshHours },
+        {
+          result,
+          now,
+          refreshHours,
+        },
       );
       if (result.notPublished && primaryError && !primaryError.notPublished) {
         backupError = result;
@@ -74,15 +77,11 @@ async function fetchBackupForYear(
     }
     backupError = result;
   }
-  writeFetchState(
-    deps.db,
-    deps.nowIso,
-    deps.HOLIDAY_RETRY_MS,
-    deps.HOLIDAY_BACKUP_SOURCE,
-    year,
-    backupError,
-    { now, refreshHours },
-  );
+  writeFetchState(deps.db, deps.nowIso, deps.HOLIDAY_RETRY_MS, deps.HOLIDAY_BACKUP_SOURCE, year, {
+    result: backupError,
+    now,
+    refreshHours,
+  });
   // 主源是真实错误（超时/500/校验失败）而备用源只是 404 时，不能用
   // “未发布”掩盖主源故障：保留主源错误码与 host，前端才能展示真实原因。
   if (backupError?.notPublished && primaryError && !primaryError.notPublished) {
@@ -101,20 +100,19 @@ async function fetchForYear(deps, year, { now, deadline, refreshHours }) {
       deps.HOLIDAY_RETRY_MS,
       deps.HOLIDAY_PRIMARY_SOURCE,
       year,
-      primaryResult,
-      { now, refreshHours },
+      {
+        result: primaryResult,
+        now,
+        refreshHours,
+      },
     );
     return { ...primaryResult, requestedYear: year };
   }
-  writeFetchState(
-    deps.db,
-    deps.nowIso,
-    deps.HOLIDAY_RETRY_MS,
-    deps.HOLIDAY_PRIMARY_SOURCE,
-    year,
-    primaryError,
-    { now, refreshHours },
-  );
+  writeFetchState(deps.db, deps.nowIso, deps.HOLIDAY_RETRY_MS, deps.HOLIDAY_PRIMARY_SOURCE, year, {
+    result: primaryError,
+    now,
+    refreshHours,
+  });
   return fetchBackupForYear(deps, year, primaryError, conditional, { now, deadline, refreshHours });
 }
 

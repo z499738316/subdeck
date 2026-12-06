@@ -72,7 +72,7 @@ function useTvboxRunTerminal(
   React.useEffect(() => {
     if (!run || !TERMINAL.has(run.status)) return;
     void queryClient.invalidateQueries({ queryKey: queryKeys.tvboxCheckSummary });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.checkRuns({ type: 'tvbox' }) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.tvboxCheckRuns });
     setBusy(false);
   }, [run, queryClient, setBusy]);
 }

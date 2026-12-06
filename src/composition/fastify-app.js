@@ -163,7 +163,7 @@ async function registerCrossCutting(app, options) {
   registerRequestGuards(app, {
     contentTypes: ['application/json', ...Object.keys(options.contentTypeParsers)],
   });
-  await registerRateLimit(app);
+  await registerRateLimit(app, { clock: options.rateLimitNow });
   registerErrorHandling(app, {
     internalErrorSink: options.internalErrorSink,
     routeManifest: app.routeManifest,

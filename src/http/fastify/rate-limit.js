@@ -18,7 +18,8 @@ export const MAX_RATE_LIMIT_BUCKETS = 10_000;
  * 这里用 child() 返回自身的共享 store，由桶键区分方法与身份。
  */
 class SharedWindowStore {
-  constructor() {
+  constructor(clock = Date.now) {
+    this.clock = typeof clock === 'function' ? clock : Date.now;
     this.buckets = new Map();
   }
 
@@ -36,7 +37,7 @@ class SharedWindowStore {
   }
 
   incr(key, callback, timeWindow) {
-    const now = Date.now();
+    const now = this.clock();
     if (this.buckets.size > MAX_RATE_LIMIT_BUCKETS) this.prune(now);
     let bucket = this.buckets.get(key);
     if (!bucket || bucket.resetAt <= now) {
@@ -48,7 +49,7 @@ class SharedWindowStore {
   }
 
   read(key, callback) {
-    const now = Date.now();
+    const now = this.clock();
     const bucket = this.buckets.get(key);
     if (!bucket || bucket.resetAt <= now) {
       callback(null, { current: 0, ttl: 0 });
@@ -56,6 +57,15 @@ class SharedWindowStore {
     }
     callback(null, { current: bucket.current, ttl: bucket.resetAt - now });
   }
+}
+
+/** @fastify/rate-limit 以无参构造 store；用闭包把测试/排障时钟注入到实例。 */
+function createSharedWindowStore(clock) {
+  return class extends SharedWindowStore {
+    constructor() {
+      super(clock);
+    }
+  };
 }
 
 function sha256(value) {
@@ -108,12 +118,12 @@ function adaptRouteConfig(route) {
   };
 }
 
-export async function registerRateLimit(app) {
+export async function registerRateLimit(app, { clock = Date.now } = {}) {
   app.addHook('onRoute', adaptRouteConfig);
   await app.register(rateLimit, {
     global: false,
     cache: MAX_RATE_LIMIT_BUCKETS,
-    store: SharedWindowStore,
+    store: createSharedWindowStore(clock),
     keyGenerator(request) {
       const config = request.routeOptions?.config?.rateLimit;
       if (!config || typeof config !== 'object') return '';

@@ -56,29 +56,47 @@ export function clearSourceSyncFailureState(ctx, id) {
   clearSourceSyncEventState(ctx.services?.notificationDelivery, id);
 }
 
+/**
+ * 资源自动同步的到期查询：到期条件与 LIMIT 必须同一条 SQL。
+ * 若先取 20 行再在 JS 过滤，未到期的前 20 行会挡住后续所有到期资源。
+ */
+export function resourceSyncDueRows(db, now = Date.now(), limit = 20) {
+  return db
+    .prepare(
+      `SELECT id, name, kind, source_url, revision, source_interval, source_synced_at
+         FROM resources
+        WHERE source_auto_update = 1 AND enabled = 1 AND merged_into IS NULL
+          AND source_url <> ''
+          AND (
+            source_synced_at IS NULL OR source_synced_at = ''
+            OR julianday(source_synced_at) IS NULL
+            OR julianday(source_synced_at) + COALESCE(source_interval, 0) / 86400.0
+               <= julianday(?)
+          )
+        ORDER BY id ASC LIMIT ?`,
+    )
+    .all(new Date(now).toISOString(), limit);
+}
+
 function startResourceSync(ctx) {
   if (ctx.stopped.has('resource-sync')) return;
+  let running = false;
   const tick = async () => {
-    const rows = ctx.db
-      .prepare(
-        `SELECT id, name, kind, source_url, revision, source_interval, source_synced_at
-           FROM resources
-          WHERE source_auto_update = 1 AND enabled = 1 AND merged_into IS NULL
-            AND source_url <> ''
-          ORDER BY id ASC LIMIT 20`,
-      )
-      .all();
-    const now = Date.now();
-    for (const row of rows) {
-      const last = Date.parse(String(row.source_synced_at || ''));
-      if (Number.isFinite(last) && last + Number(row.source_interval) * 1000 > now) continue;
-      try {
-        await ctx.services.b3b.resources.sync(row.id, row.revision);
-        clearSourceSyncFailureState(ctx, row.id);
-      } catch (err) {
-        ctx.log.warn('资源自动同步失败', { id: Number(row.id), error: errText(err) });
-        notifySourceSyncFailure(ctx, row, err);
+    if (running) return;
+    running = true;
+    try {
+      const rows = resourceSyncDueRows(ctx.db, ctx.clock());
+      for (const row of rows) {
+        try {
+          await ctx.services.b3b.resources.sync(row.id, row.revision);
+          clearSourceSyncFailureState(ctx, row.id);
+        } catch (err) {
+          ctx.log.warn('资源自动同步失败', { id: Number(row.id), error: errText(err) });
+          notifySourceSyncFailure(ctx, row, err);
+        }
       }
+    } finally {
+      running = false;
     }
   };
   const first = setTimeout(() => void guarded(ctx, '资源自动同步', tick), 10_000);

@@ -229,7 +229,7 @@ export function validateUpdate(input) {
   const body = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
   const errors = [];
   const mapped = {};
-  const has = (key) => Object.prototype.hasOwnProperty.call(body, key); // eslint-disable-line no-prototype-builtins -- 使用 hasOwnProperty 调用，避免 __proto__ 注入
+  const has = (key) => Object.prototype.hasOwnProperty.call(body, key);
   const fail = (error) => errors.push(error);
 
   for (const key of Object.keys(body)) {

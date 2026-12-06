@@ -128,11 +128,16 @@ function logsTabs({
   );
 }
 
+const LOG_FETCH_ROOTS = new Set(['logs', 'ai', 'notifications', 'settings']);
+
 export default function LogsPage() {
   const { params, patch } = useLogsSearch();
   const tab = readTab(params);
   const rawTab = params.get('tab');
-  const fetching = useIsFetching();
+  // 只统计日志相关查询，避免 AppShell 的全量资源/聚合请求把刷新按钮带成 loading。
+  const fetching = useIsFetching({
+    predicate: (query) => LOG_FETCH_ROOTS.has(String(query.queryKey[0])),
+  });
   const refreshLogs = useRefreshLogs();
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [refreshToken, setRefreshToken] = React.useState(0);

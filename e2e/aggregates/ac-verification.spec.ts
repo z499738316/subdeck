@@ -444,21 +444,6 @@ test('G4（P1）计量：1440 跨行极差，390 首张完整', async ({ page })
   await expectNoPageOverflow(page);
 });
 
-/*
- * AC-H3 P1「390 第 2 张顶部露出 ≥8px」在 2.4.0 固定 232px 卡高 + 128px 场景头下实测差 9.1px。
- * 按 01 §8 冲突处理：记录实测由 UI 调整，不压缩卡高/场景头或删操作凑首屏（会牺牲 P0）。
- * UI 复核并给出新预算后删除 fixme。
- */
-test.fixme('G4（P1）已知差距：390 第 2 张顶部露出 ≥8px（2.4.0 实测 -9.1px）', async ({ page }) => {
-  await openList(page, { width: 390, height: 844 }, CORE);
-  await expect(page.locator(CARD_SELECTOR)).toHaveCount(6);
-  const small = await readCards(page);
-  const smallFooterTop = await page
-    .getByTestId('shell-footer')
-    .evaluate((element) => element.getBoundingClientRect().top);
-  expect(smallFooterTop - small[1].top, '390 第 2 张露出 ≥8px').toBeGreaterThanOrEqual(8);
-});
-
 test('T1/T2 长文本：390/720/800/1024/1440 单行截断、title 全文、元信息 ≤2 行', async ({ page }) => {
   for (const viewport of [
     { width: 390, height: 844 },

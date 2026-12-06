@@ -90,7 +90,8 @@ test('公开路由 max/window 生效，窗口过后释放；路由级覆盖独�
   assertLimited(
     await inject(stubApp, { method: 'GET', url: '/api/v1/__rl/ip', remoteAddress: ip }),
   );
-  await new Promise((resolve) => setTimeout(resolve, 80));
+  // 注入时钟推进 50ms，窗口按注入时钟释放（不再依赖真实 sleep）。
+  now += 50;
   assert.equal(
     (await inject(stubApp, { method: 'GET', url: '/api/v1/__rl/ip', remoteAddress: ip }))
       .statusCode,

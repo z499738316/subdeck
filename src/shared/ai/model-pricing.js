@@ -17,6 +17,7 @@ import {
   normalizeAiBillingUnit,
   normalizeAiModelType,
 } from './protocol/index.js';
+import { isPlainObject } from '../object.js';
 
 /** 行级 pricing 只允许的 12 个键（顺序即保存/快照归一顺序）。 */
 export const AI_ROW_PRICING_KEYS = Object.freeze([
@@ -33,10 +34,6 @@ export const AI_ROW_PRICING_KEYS = Object.freeze([
   'configured',
   'expression',
 ]);
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 function pricingNumber(value, fallback = 0) {
   if (value === undefined || value === null || value === '') return fallback;

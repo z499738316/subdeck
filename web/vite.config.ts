@@ -8,12 +8,12 @@ import tailwindcss from '@tailwindcss/vite';
  * 开发服务器只代理 4.1 新路径（/deck、/cc、/i、/status-page 已移除），页面仍由 Vite 提供。
  */
 export default defineConfig({
-  root: __dirname,
+  root: import.meta.dirname,
   base: '/',
   publicDir: 'public',
   plugins: [react(), tailwindcss()],
   resolve: {
-    alias: { '@': path.resolve(__dirname, 'src') },
+    alias: { '@': path.resolve(import.meta.dirname, 'src') },
   },
   server: {
     port: 5173,
@@ -39,7 +39,7 @@ export default defineConfig({
     },
   },
   build: {
-    outDir: path.resolve(__dirname, '..', 'public'),
+    outDir: path.resolve(import.meta.dirname, '..', 'public'),
     emptyOutDir: true,
     sourcemap: false,
     assetsDir: 'assets',

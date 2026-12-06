@@ -121,7 +121,7 @@ function buildB4Runtime(db, options) {
   });
 }
 
-function createRuntimeOptions(options) {
+function coreRuntimeOptions(options) {
   return {
     db: options.db ?? null,
     dataDir: options.dataDir ?? '',
@@ -139,6 +139,11 @@ function createRuntimeOptions(options) {
     b3cClock: options.b3cClock ?? Date.now,
     dnsLookup: options.dnsLookup,
     b3cTiming: options.b3cTiming ?? null,
+  };
+}
+
+function b4RuntimeOptions(options) {
+  return {
     staticRoot: options.staticRoot ?? '',
     b4Clock: options.b4Clock ?? Date.now,
     b4AgentAssetRoots: options.b4AgentAssetRoots ?? null,
@@ -148,6 +153,11 @@ function createRuntimeOptions(options) {
     b4Crypto: options.b4Crypto ?? null,
     b4DnsLookup: options.b4DnsLookup,
     b4Env: options.b4Env ?? null,
+  };
+}
+
+function b5RuntimeOptions(options) {
+  return {
     b5aClock: options.b5aClock ?? null,
     b5aGetSetting: options.b5aGetSetting ?? null,
     b5aSecretKey: options.b5aSecretKey,
@@ -157,6 +167,14 @@ function createRuntimeOptions(options) {
     b5bEnv: options.b5bEnv ?? options.b4Env ?? null,
     b5bToolAssertSafeUrl: options.b5bToolAssertSafeUrl ?? null,
     b5bHeartbeatMs: options.b5bHeartbeatMs ?? null,
+  };
+}
+
+function createRuntimeOptions(options) {
+  return {
+    ...coreRuntimeOptions(options),
+    ...b4RuntimeOptions(options),
+    ...b5RuntimeOptions(options),
   };
 }
 

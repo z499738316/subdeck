@@ -17,7 +17,7 @@ import {
 import { NONCHAT_ENTRIES } from '../routing/candidates.js';
 import { requestNonChatWithFailover } from '../routing/nonchat.js';
 
-function signedVideoOutput(runtime, payload, text, aggregate, resource, row, model) {
+function signedVideoOutput({ runtime, payload, text, aggregate, resource, row, model }) {
   if (!payload || payload.id == null) return text;
   const upstreamId = String(payload.id);
   // 签名携带创建命中的模型行与对外名，查询/下载据此固定行端点并保留日志映射名。
@@ -65,7 +65,15 @@ export async function handleVideoCreateRequest({
     },
   );
   const { text, payload } = await readJsonUpstream(response);
-  const output = signedVideoOutput(runtime, payload, text, aggregate, resource, row, model);
+  const output = signedVideoOutput({
+    runtime,
+    payload,
+    text,
+    aggregate,
+    resource,
+    row,
+    model,
+  });
   const { seconds, estimated } = resolveVideoSeconds(payload, body);
   reportNonChatUsage({
     onUsage,

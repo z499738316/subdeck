@@ -13,7 +13,6 @@ import { createStubAuthService } from './helpers/fastify-test-app.js';
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-runtime-logger-'));
 process.env.DATA_DIR = dataDir;
 
-const { rpcInternalError } = await import('../src/modules/mcp/gateway/rpc.js');
 const { startEmbeddedSubStore } = await import('../src/infra/substore-embedded.js');
 const { createAiGatewayFailureReporter } =
   await import('../src/modules/ai-gateway/public/usage-context-core.js');
@@ -44,23 +43,6 @@ function assertRedacted(lines) {
   assert.ok(!text.includes(QUERY_TOKEN), '不得包含 query token');
   assert.ok(!text.includes('evil.s36b.example/p'), '不得包含假域名完整路径');
 }
-
-test('mcp 网关处理请求失败：返回 -32603，error 级、module=mcp-gateway、不含 URL/token', () => {
-  const { lines, logger } = sinkLogger();
-  const result = rpcInternalError(new Error(`upstream ${FAKE_URL} 崩溃`), 'tools/call', logger);
-  assert.deepEqual(result, {
-    error: {
-      jsonrpc: '2.0',
-      error: { code: -32603, message: 'Internal error', data: { error_code: 'internal_error' } },
-    },
-  });
-  const [record] = parse(lines);
-  assert.equal(record.level, 'error');
-  assert.equal(record.module, 'mcp-gateway');
-  assert.deepEqual(Object.keys(record.context).sort(), ['error', 'method']);
-  assert.equal(record.context.method, 'tools/call');
-  assertRedacted(lines);
-});
 
 test('Fastify 500：internalErrorSink 只记 name/code/requestId，不记 stack/URL/token；响应固定文案', async () => {
   const internalErrors = [];

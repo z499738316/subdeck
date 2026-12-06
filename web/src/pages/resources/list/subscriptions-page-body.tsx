@@ -1,9 +1,10 @@
-import { useEffect } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Network, RadioTower, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
+import { RefreshFailedBanner } from '@/components/common/refresh-failed-banner';
 import { StatStrip, type StatItem } from '@/components/common/page-toolbar';
 import { ResourceCardSkeletons } from '@/components/common/resource-card-grid';
 import { ResourceTypeNav } from '@/components/common/resource-type-nav';
@@ -149,7 +150,7 @@ function SubscriptionsContent({
   if (data.subscriptions.isPending) {
     return <ResourceCardSkeletons label="正在加载代理订阅" testId="state-loading" />;
   }
-  if (data.subscriptions.error) {
+  if (data.subscriptions.error && !data.subscriptions.data) {
     return (
       <div data-testid="state-error">
         <ErrorState
@@ -160,13 +161,29 @@ function SubscriptionsContent({
       </div>
     );
   }
-  if (!view) return null;
+  const refreshBanner =
+    Boolean(data.subscriptions.data) && data.subscriptions.isError ? (
+      <RefreshFailedBanner
+        message="代理订阅刷新失败，数据可能不是最新"
+        onRetry={() => void data.subscriptions.refetch()}
+        testId="subscriptions-refresh-error"
+      />
+    ) : null;
+  const withBanner = (content: ReactNode) => (
+    <>
+      {refreshBanner}
+      {content}
+    </>
+  );
+  if (!view) return refreshBanner;
   if (items.length) {
-    return <SubscriptionCardGrid items={items} testId="subscriptions-cards-grid" />;
+    return withBanner(<SubscriptionCardGrid items={items} testId="subscriptions-cards-grid" />);
   }
-  if (view.items.length && searching) return subscriptionsNoMatchState({ onClear: onClearSearch });
-  if (!view.items.length) return subscriptionsEmptyState();
-  return null;
+  if (view.items.length && searching) {
+    return withBanner(subscriptionsNoMatchState({ onClear: onClearSearch }));
+  }
+  if (!view.items.length) return withBanner(subscriptionsEmptyState());
+  return refreshBanner;
 }
 
 /**

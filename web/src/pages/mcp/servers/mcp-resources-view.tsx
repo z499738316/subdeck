@@ -149,7 +149,8 @@ export function McpResourcesView({
           onQueryChange={params.setQuery}
           data={serversQuery.data}
           pending={serversQuery.isPending}
-          error={serversQuery.isError ? serversQuery.error : null}
+          error={serversQuery.isError && !serversQuery.data ? serversQuery.error : null}
+          refreshFailed={Boolean(serversQuery.data) && serversQuery.isError}
           builtin={builtin}
           visible={controller.visible}
           actions={controller.actions}

@@ -42,7 +42,7 @@ function normalizeServerIdentity(source, existing, errors, errorDetails) {
   return { name, transport };
 }
 
-function readServerConfig(deps, cfg, transport, oldConfig, allowPrivate, errors, errorDetails) {
+function readServerConfig(deps, cfg, transport, oldConfig, allowPrivate, { errors, errorDetails }) {
   const config =
     transport === 'stdio'
       ? normalizeStdioConfig(deps, cfg, oldConfig, errors, errorDetails)
@@ -112,8 +112,7 @@ export function normalizeMcpServerInput(deps, input, existing = null, options = 
     transport,
     oldConfig,
     allowPrivate,
-    errors,
-    errorDetails,
+    { errors, errorDetails },
   );
   const { enabled, directEnabled } = readServerFlags(source, existing, kind);
 

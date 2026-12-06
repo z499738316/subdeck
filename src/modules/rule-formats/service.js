@@ -47,7 +47,9 @@ export const RULE_FORMAT_INFO = {
 };
 
 export function normalizeRuleFormat(value) {
-  const raw = String(value ?? '').trim().toLowerCase();
+  const raw = String(value ?? '')
+    .trim()
+    .toLowerCase();
   if (raw === RULE_FORMAT_SING_BOX || raw === 'singbox' || raw === 'sing_box') {
     return RULE_FORMAT_SING_BOX;
   }
@@ -64,7 +66,10 @@ export function normalizeRuleFormat(value) {
 }
 
 export function normalizeStrategy(value) {
-  const raw = String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim(); // eslint-disable-line no-control-regex -- 有意剥离策略名中的 C0 控制字符和 DEL
+  const raw = String(value ?? '')
+    // eslint-disable-next-line no-control-regex -- 有意剥离策略名中的 C0 控制字符和 DEL
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .trim();
   if (!raw) return DEFAULT_ADGUARD_STRATEGY;
   return raw.slice(0, MAX_STRATEGY_LENGTH);
 }

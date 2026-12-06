@@ -48,24 +48,3 @@ export function readSubscriptionStates(db) {
   }
   return map;
 }
-
-/** 3.0 审计写入（B1 audit_logs 结构）；不写 URL/密钥。 */
-export function insertAuditLog(db, entry) {
-  db.prepare(
-    `INSERT INTO audit_logs
-       (action, target_type, target_id, target_name, detail, username, ip, user_agent,
-        request_id, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
-    String(entry.action || ''),
-    String(entry.targetType || ''),
-    entry.targetId === undefined ? null : entry.targetId,
-    String(entry.targetName || ''),
-    JSON.stringify(entry.detail || {}),
-    String(entry.username || ''),
-    String(entry.ip || ''),
-    String(entry.userAgent || ''),
-    String(entry.requestId || ''),
-    new Date().toISOString(),
-  );
-}

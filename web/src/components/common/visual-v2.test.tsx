@@ -1,12 +1,10 @@
 import { render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { Boxes, Layers } from 'lucide-react';
+import { Boxes } from 'lucide-react';
 import { describe, expect, it } from 'vitest';
 import { CardFacts } from './card-facts';
 import { IconPod } from './icon-pod';
 import { iconPodKindFor } from './icon-pod-model';
 import { PageHero } from './page-hero';
-import { PageTabs } from './page-tabs';
 import { StatusChip } from './status-chip';
 
 describe('IconPod', () => {
@@ -97,28 +95,5 @@ describe('PageHero', () => {
     const hero = screen.getByTestId('page-hero');
     expect(hero.className).toContain('sr-only');
     expect(screen.getByRole('heading', { level: 1, name: '设置' })).toBeTruthy();
-  });
-});
-
-describe('PageTabs', () => {
-  it('语义为导航，当前项 aria-current=page', () => {
-    render(
-      <MemoryRouter>
-        <PageTabs
-          ariaLabel="资源类型"
-          activeKey="rules"
-          items={[
-            { key: 'all', label: '全部', to: '/', count: 9 },
-            { key: 'rules', label: '规则', to: '/rules', count: 3, icon: Layers },
-          ]}
-        />
-      </MemoryRouter>,
-    );
-    const nav = screen.getByTestId('page-tabs');
-    expect(nav.tagName).toBe('NAV');
-    expect(nav.getAttribute('aria-label')).toBe('资源类型');
-    const active = screen.getByRole('link', { name: /规则/ });
-    expect(active.getAttribute('aria-current')).toBe('page');
-    expect(screen.getByRole('link', { name: /全部/ }).getAttribute('aria-current')).toBeNull();
   });
 });

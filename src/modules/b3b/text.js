@@ -1,12 +1,9 @@
 /* B3b 文本清洗：审计/错误 details 只落限长、去控制字符的文本。 */
-const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g; // eslint-disable-line no-control-regex -- 有意剥离 C0/DEL
+import { clampText } from '../../shared/string.js';
 
-export function clampText(value, max = 200) {
-  return String(value ?? '')
-    .replace(CONTROL_PATTERN, ' ')
-    .trim()
-    .slice(0, max);
-}
+export { clampText };
+
+const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/; // eslint-disable-line no-control-regex -- 有意剥离 C0/DEL
 
 export function hasControlChar(value) {
   return CONTROL_PATTERN.test(String(value ?? ''));

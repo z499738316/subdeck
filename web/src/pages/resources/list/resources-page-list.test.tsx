@@ -356,6 +356,22 @@ describe('ResourcesPageList AI 卡片统计', () => {
   });
 });
 
+describe('ResourcesPageList 刷新失败', () => {
+  it('已有缓存数据时保留卡片并显示刷新失败横幅', async () => {
+    const container = await renderList({ items: [resource], refreshFailed: true });
+    const banner = container.querySelector('[data-testid="resources-refresh-error"]');
+    expect(banner).not.toBeNull();
+    expect(banner?.textContent).toContain('数据可能不是最新');
+    expect(container.textContent).toContain('演示配置');
+  });
+
+  it('首次加载失败时只显示错误态，不显示刷新失败横幅', async () => {
+    const container = await renderList({ error: new Error('boom') });
+    expect(container.querySelector('[data-testid="state-error"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="resources-refresh-error"]')).toBeNull();
+  });
+});
+
 describe('ResourcesPageList 表格同步入口', () => {
   it('表格视图有来源的行显示同步按钮，无来源的行不渲染', async () => {
     const withSource = {

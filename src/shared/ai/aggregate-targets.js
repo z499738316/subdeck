@@ -10,6 +10,7 @@
  */
 import { AI_MODEL_TYPES } from './protocol/index.js';
 import { aiModelRows } from './models.js';
+import { isPlainObject } from '../object.js';
 
 export const AI_AGGREGATE_MODES = ['primary_backup', 'regular'];
 export const AI_AGGREGATE_MODE_LABELS = {
@@ -28,10 +29,6 @@ export const AI_TARGET_MODEL_MAX = 200;
 
 const MODE_SET = new Set(AI_AGGREGATE_MODES);
 const TYPE_SET = new Set(AI_AGGREGATE_TARGET_TYPES);
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 function trimText(value) {
   return typeof value === 'string' ? value.trim() : '';

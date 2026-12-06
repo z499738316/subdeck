@@ -20,6 +20,7 @@ import {
   defaultAiEndpointsForModelType,
   normalizeAiModelType,
 } from './protocol/index.js';
+import { isPlainObject } from '../object.js';
 import { budgetHasConfig, normalizeAiBudget } from './budget-config.js';
 import {
   aiBillingScopeForRow,
@@ -44,10 +45,6 @@ export const AI_ENDPOINT_NAME_MAX = 200;
 /** C0 控制字符与 DEL：模型名/对外名/端点名不允许包含。 */
 // eslint-disable-next-line no-control-regex -- 有意拒绝模型名/对外名/端点名中的 C0 控制字符与 DEL
 export const AI_MODEL_CONTROL_RE = /[\u0000-\u001f\u007f]/;
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 function trimText(value) {
   return typeof value === 'string' ? value.trim() : '';

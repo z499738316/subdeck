@@ -12,6 +12,7 @@ import {
   aiEndpointProtocol,
   normalizeAiAuthMode,
 } from '../../../../shared/ai/protocol/index.js';
+import { isPlainObject as isPlainObjectValue } from '../../../../shared/object.js';
 import { AI_MAX_KEY_LENGTH, AI_PROTOCOLS, AI_THINKING_POLICIES } from './common.js';
 import { normalizeAiBaseUrl } from './endpoints.js';
 import { normalizeAiLimits } from './model-fields.js';
@@ -94,10 +95,6 @@ function resolveAiModelShape(raw, existingAi, ctx, addTypeError) {
     typeConfig,
     limits,
   };
-}
-
-function isPlainObjectValue(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 function resolveAiBaseUrl(raw, existingAi, modelType, typeConfig, errors) {

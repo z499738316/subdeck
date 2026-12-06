@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Database } from 'node:sqlite';
 import test from 'node:test';
 
 /*
@@ -20,7 +21,7 @@ process.env.TRUST_PROXY = '';
 test.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
 
 const root = path.join(import.meta.dirname, '..');
-const { BACKGROUND_TASK_NAMES, createBackgroundTasks } =
+const { BACKGROUND_TASK_NAMES, createBackgroundTasks, resourceSyncDueRows } =
   await import('../src/modules/b6a/tasks.js');
 const { startFastifyServer, setupFastifyShutdown } =
   await import('../src/modules/b6a/lifecycle.js');
@@ -76,6 +77,34 @@ test('任务清单：14 个 start 名固定且顺序固定', () => {
   assert.equal(BACKGROUND_TASK_NAMES.length, 14);
   assert.deepEqual([...BACKGROUND_TASK_NAMES], EXPECTED_ORDER);
   assert.equal(new Set(BACKGROUND_TASK_NAMES).size, 14);
+});
+
+test('资源自动同步：到期过滤与 LIMIT 同一条 SQL，超过 20 行不会饿死', () => {
+  const db = new Database(':memory:');
+  db.exec(`CREATE TABLE resources (
+    id INTEGER PRIMARY KEY, name TEXT, kind TEXT, source_url TEXT, revision INTEGER,
+    source_interval INTEGER, source_synced_at TEXT, source_auto_update INTEGER,
+    enabled INTEGER, merged_into INTEGER
+  )`);
+  const insert = db.prepare(
+    `INSERT INTO resources
+       (id, name, kind, source_url, revision, source_interval, source_synced_at,
+        source_auto_update, enabled, merged_into)
+     VALUES (?, ?, 'rules', 'https://example.invalid/src', 1, 3600, ?, 1, 1, NULL)`,
+  );
+  const now = Date.parse('2026-12-07T00:00:00.000Z');
+  // 前 20 行刚同步过（未到期）；若先 LIMIT 再在 JS 过滤，第 21–25 行会被永久挡住。
+  for (let id = 1; id <= 20; id += 1) {
+    insert.run(id, `r${id}`, new Date(now - 60_000).toISOString());
+  }
+  for (let id = 21; id <= 25; id += 1) {
+    insert.run(id, `r${id}`, new Date(now - 2 * 3600_000).toISOString());
+  }
+  assert.deepEqual(
+    resourceSyncDueRows(db, now).map((row) => row.id),
+    [21, 22, 23, 24, 25],
+  );
+  db.close();
 });
 
 test('createBackgroundTasks 返回全部 start/stop 与 stopAll，stop 幂等且不抛错', () => {

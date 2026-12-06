@@ -18,61 +18,88 @@ function normalizeToolDetails(code, details) {
   return tool ? { tool } : null;
 }
 
+const CHECK_RUN_STATUSES = ['queued', 'running', 'finished', 'failed', 'cancelled'];
+const EXPORT_TYPES = ['subscription', 'book-source', 'tvbox'];
+const UPSTREAM_ERROR_REASONS = ['auth', 'invalid_response', 'network'];
+
+function normalizeQueryParameter(details) {
+  const parameter = sanitizeText(details?.parameter, 128);
+  return parameter ? { parameter } : null;
+}
+
+function normalizeInvalidExpression(details) {
+  const index = Number(details?.index);
+  const length = Number(details?.length);
+  return {
+    index: Number.isFinite(index) && index >= 0 ? Math.min(Math.floor(index), 1_000_000_000) : 0,
+    length:
+      Number.isFinite(length) && length >= 1 ? Math.min(Math.floor(length), 1_000_000_000) : 1,
+  };
+}
+
+function normalizeCheckRunStatus(details) {
+  const status = String(details?.status || '');
+  return CHECK_RUN_STATUSES.includes(status) ? { status } : null;
+}
+
+function normalizeCheckRunActive(details) {
+  const activeRunId = sanitizeText(details?.activeRunId, 64);
+  return /^[A-Za-z0-9._-]{1,64}$/.test(activeRunId) ? { activeRunId } : null;
+}
+
+function normalizeExportType(details) {
+  const type = String(details?.type || '');
+  return EXPORT_TYPES.includes(type) ? { type } : null;
+}
+
+function normalizeRateLimited(details) {
+  const nextAllowedAt = String(details?.nextAllowedAt || '');
+  return /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/.test(nextAllowedAt) ? { nextAllowedAt } : null;
+}
+
+function normalizeValidationFailed(details) {
+  if (!Array.isArray(details?.reasons)) return null;
+  const reasons = details.reasons
+    .slice(0, 10)
+    .map((item) => sanitizeText(item, 200))
+    .filter(Boolean);
+  return reasons.length ? { reasons } : null;
+}
+
+function normalizeUpstreamError(details) {
+  const reason = String(details?.reason || '');
+  return UPSTREAM_ERROR_REASONS.includes(reason) ? { reason } : null;
+}
+
+function normalizeConflict(details) {
+  return details?.reason === 'source_disabled' ? { reason: 'source_disabled' } : null;
+}
+
+function normalizeLinksNotPrepared(details) {
+  // B3b：只允许有界、脱敏的订阅标识数组（ID/显示名），不放过 token/URL/快照。
+  if (!Array.isArray(details?.missing)) return null;
+  const missing = details.missing
+    .slice(0, 100)
+    .map((item) => sanitizeText(item, 128))
+    .filter(Boolean);
+  return missing.length ? { missing } : null;
+}
+
+const DETAIL_NORMALIZERS = Object.freeze({
+  unknown_query_parameter: normalizeQueryParameter,
+  invalid_expression: normalizeInvalidExpression,
+  invalid_state_transition: normalizeCheckRunStatus,
+  check_run_not_finished: normalizeCheckRunStatus,
+  check_run_active: normalizeCheckRunActive,
+  unsupported_export_type: normalizeExportType,
+  rate_limited: normalizeRateLimited,
+  validation_failed: normalizeValidationFailed,
+  upstream_error: normalizeUpstreamError,
+  conflict: normalizeConflict,
+  links_not_prepared: normalizeLinksNotPrepared,
+});
+
 export function normalizeDetails(code, details) {
-  if (code === 'unknown_query_parameter') {
-    const parameter = sanitizeText(details?.parameter, 128);
-    return parameter ? { parameter } : null;
-  }
-  if (code === 'invalid_expression') {
-    const index = Number(details?.index);
-    const length = Number(details?.length);
-    return {
-      index: Number.isFinite(index) && index >= 0 ? Math.min(Math.floor(index), 1_000_000_000) : 0,
-      length:
-        Number.isFinite(length) && length >= 1 ? Math.min(Math.floor(length), 1_000_000_000) : 1,
-    };
-  }
-  if (code === 'invalid_state_transition' || code === 'check_run_not_finished') {
-    const status = String(details?.status || '');
-    return ['queued', 'running', 'finished', 'failed', 'cancelled'].includes(status)
-      ? { status }
-      : null;
-  }
-  if (code === 'check_run_active') {
-    const activeRunId = sanitizeText(details?.activeRunId, 64);
-    return /^[A-Za-z0-9._-]{1,64}$/.test(activeRunId) ? { activeRunId } : null;
-  }
-  if (code === 'unsupported_export_type') {
-    const type = String(details?.type || '');
-    return ['subscription', 'book-source', 'tvbox'].includes(type) ? { type } : null;
-  }
-  if (code === 'rate_limited') {
-    const nextAllowedAt = String(details?.nextAllowedAt || '');
-    return /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/.test(nextAllowedAt) ? { nextAllowedAt } : null;
-  }
-  if (code === 'validation_failed') {
-    if (!Array.isArray(details?.reasons)) return null;
-    const reasons = details.reasons
-      .slice(0, 10)
-      .map((item) => sanitizeText(item, 200))
-      .filter(Boolean);
-    return reasons.length ? { reasons } : null;
-  }
-  if (code === 'upstream_error') {
-    const reason = String(details?.reason || '');
-    return ['auth', 'invalid_response', 'network'].includes(reason) ? { reason } : null;
-  }
-  if (code === 'conflict') {
-    return details?.reason === 'source_disabled' ? { reason: 'source_disabled' } : null;
-  }
-  if (code === 'links_not_prepared') {
-    // B3b：只允许有界、脱敏的订阅标识数组（ID/显示名），不放过 token/URL/快照。
-    if (!Array.isArray(details?.missing)) return null;
-    const missing = details.missing
-      .slice(0, 100)
-      .map((item) => sanitizeText(item, 128))
-      .filter(Boolean);
-    return missing.length ? { missing } : null;
-  }
-  return normalizeToolDetails(code, details);
+  if (!Object.hasOwn(DETAIL_NORMALIZERS, code)) return normalizeToolDetails(code, details);
+  return DETAIL_NORMALIZERS[code](details);
 }

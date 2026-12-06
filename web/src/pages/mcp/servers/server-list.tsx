@@ -1,6 +1,7 @@
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
+import { RefreshFailedBanner } from '@/components/common/refresh-failed-banner';
 import { ResourceCardGrid, ResourceCardSkeletons } from '@/components/common/resource-card-grid';
 import { cardEntryStyle } from '@/components/common/card-entry';
 import type { McpServer, McpServerListResponse } from '@/components/mcp/types';
@@ -101,6 +102,7 @@ export interface ServerListSectionProps {
   data: McpServerListResponse | undefined;
   pending: boolean;
   error: unknown;
+  refreshFailed?: boolean;
   builtin: McpServer | undefined;
   visible: McpServer[];
   actions: ServerCallbacks;
@@ -115,6 +117,13 @@ export function ServerListSection(props: ServerListSectionProps) {
   return (
     <>
       <ServerListWarning data={props.data} />
+      {props.refreshFailed ? (
+        <RefreshFailedBanner
+          message="MCP 服务刷新失败，数据可能不是最新"
+          onRetry={props.onRetry}
+          testId="mcp-servers-refresh-error"
+        />
+      ) : null}
       {props.pending ? (
         <ResourceCardSkeletons label="正在加载 MCP 服务" testId="mcp-servers-loading" count={2} />
       ) : props.error ? (

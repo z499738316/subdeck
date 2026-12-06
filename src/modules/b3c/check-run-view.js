@@ -54,6 +54,27 @@ function parseJsonArray(value) {
   }
 }
 
+function intOr(value, fallback = 0) {
+  return Number(value ?? fallback) || 0;
+}
+
+function checkSummary(row, state, notStarted) {
+  const cancelled = intOr(row?.cancelled ?? (state?.cancelled ? 1 : 0));
+  const timedOut = intOr(row?.timed_out ?? (state?.timedOut ? 1 : 0));
+  const interrupted = intOr(row?.interrupted);
+  return {
+    passed: intOr(row?.passed),
+    suspect: intOr(row?.suspect),
+    unknown: intOr(row?.unknown),
+    notStarted,
+    cancelled: cancelled ? notStarted : 0,
+    timedOut: timedOut ? notStarted : 0,
+    interrupted: interrupted ? notStarted : 0,
+    requestCount: intOr(row?.request_count ?? state?.requestCount),
+    durationMs: intOr(row?.duration_ms),
+  };
+}
+
 export function subscriptionRunView(state, { includeItems = true } = {}) {
   if (!state) return null;
   const items = includeItems ? state.summary.items : [];
@@ -87,8 +108,8 @@ function dbRowTerminal(row, state) {
 
 function baseDbView(row, state, type) {
   const terminal = dbRowTerminal(row, state);
-  const total = Number(row?.total ?? state?.total ?? 0) || 0;
-  const checked = Number(row?.checked ?? state?.checked ?? 0) || 0;
+  const total = intOr(row?.total ?? state?.total);
+  const checked = intOr(row?.checked ?? state?.checked);
   const notStarted = Math.max(0, total - checked);
   const finishedAt = row?.finished_at || state?.finishedAt || null;
   return {
@@ -103,8 +124,6 @@ function baseDbView(row, state, type) {
     partial: terminal.status === 'finished' && notStarted > 0,
     error: terminal.error,
     notStarted,
-    row,
-    state,
   };
 }
 
@@ -126,10 +145,6 @@ function scopeOfRow(row, state, extra = {}) {
 export function bookSourceRunView(row, state = null) {
   if (!row && !state) return null;
   const base = baseDbView(row, state, 'book-source');
-  const notStarted = base.notStarted;
-  const cancelled = Number(row?.cancelled ?? (state?.cancelled ? 1 : 0)) || 0;
-  const timedOut = Number(row?.timed_out ?? (state?.timedOut ? 1 : 0)) || 0;
-  const interrupted = Number(row?.interrupted ?? 0) || 0;
   return {
     id: base.id,
     type: base.type,
@@ -142,15 +157,7 @@ export function bookSourceRunView(row, state = null) {
     progress: base.progress,
     partial: base.partial,
     summary: {
-      passed: Number(row?.passed ?? 0) || 0,
-      suspect: Number(row?.suspect ?? 0) || 0,
-      unknown: Number(row?.unknown ?? 0) || 0,
-      notStarted,
-      cancelled: cancelled ? notStarted : 0,
-      timedOut: timedOut ? notStarted : 0,
-      interrupted: interrupted ? notStarted : 0,
-      requestCount: Number(row?.request_count ?? state?.requestCount ?? 0) || 0,
-      durationMs: Number(row?.duration_ms ?? 0) || 0,
+      ...checkSummary(row, state, base.notStarted),
       skippedResources: parseJsonArray(row?.skipped_resources),
     },
     error: base.error,
@@ -160,10 +167,6 @@ export function bookSourceRunView(row, state = null) {
 export function tvboxRunView(row, state = null) {
   if (!row && !state) return null;
   const base = baseDbView(row, state, 'tvbox');
-  const notStarted = base.notStarted;
-  const cancelled = Number(row?.cancelled ?? (state?.cancelled ? 1 : 0)) || 0;
-  const timedOut = Number(row?.timed_out ?? (state?.timedOut ? 1 : 0)) || 0;
-  const interrupted = Number(row?.interrupted ?? 0) || 0;
   return {
     id: base.id,
     type: base.type,
@@ -178,19 +181,11 @@ export function tvboxRunView(row, state = null) {
     progress: base.progress,
     partial: base.partial,
     summary: {
-      passed: Number(row?.passed ?? 0) || 0,
-      suspect: Number(row?.suspect ?? 0) || 0,
-      unknown: Number(row?.unknown ?? 0) || 0,
-      notStarted,
-      cancelled: cancelled ? notStarted : 0,
-      timedOut: timedOut ? notStarted : 0,
-      interrupted: interrupted ? notStarted : 0,
-      requestCount: Number(row?.request_count ?? state?.requestCount ?? 0) || 0,
-      durationMs: Number(row?.duration_ms ?? 0) || 0,
+      ...checkSummary(row, state, base.notStarted),
       sampleChannels: Boolean(row?.sample_channels ?? state?.sampleChannels),
-      liveLists: Number(row?.live_lists ?? state?.liveLists ?? 0) || 0,
-      channels: Number(row?.channels ?? state?.channels ?? 0) || 0,
-      badLines: Number(row?.bad_lines ?? state?.badLines ?? 0) || 0,
+      liveLists: intOr(row?.live_lists ?? state?.liveLists),
+      channels: intOr(row?.channels ?? state?.channels),
+      badLines: intOr(row?.bad_lines ?? state?.badLines),
       parseErrors: [],
     },
     error: base.error,
@@ -200,8 +195,8 @@ export function tvboxRunView(row, state = null) {
 /** 列表统一视图：剥离逐目标明细（subscription items / 书源与 TVBox 本就不含）。 */
 export function runViewForList(type, row, state) {
   if (type === 'subscription') return subscriptionRunView(state, { includeItems: false });
-  if (type === 'book-source') return bookSourceRunView(row, state, { includeItems: false });
-  return tvboxRunView(row, state, { includeItems: false });
+  if (type === 'book-source') return bookSourceRunView(row, state);
+  return tvboxRunView(row, state);
 }
 
 export function runView(type, row, state) {

@@ -73,24 +73,14 @@ export function touchCacheChecked(db, nowIso, bumpCacheVersion, year, now, resul
   bumpCacheVersion();
 }
 
-export function writeFetchState(
-  db,
-  nowIso,
-  HOLIDAY_RETRY_MS,
-  source,
-  year,
-  result,
-  { now, refreshHours },
-) {
+export function writeFetchState(db, nowIso, retryMs, source, year, { result, now, refreshHours }) {
   const row = db
     .prepare('SELECT * FROM holiday_fetch_state WHERE source = ? AND year = ?')
     .get(source, year);
   const consecutive = result.ok ? 0 : Number(row?.consecutive_failures || 0) + 1;
   let nextRetryAt = null;
   if (!result.ok) {
-    nextRetryAt = nowIso(
-      result.notPublished ? now + refreshHours * 3600_000 : now + HOLIDAY_RETRY_MS,
-    );
+    nextRetryAt = nowIso(result.notPublished ? now + refreshHours * 3600_000 : now + retryMs);
   }
   db.prepare(
     `INSERT INTO holiday_fetch_state

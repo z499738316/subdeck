@@ -144,7 +144,8 @@ function ResourceListBody({
         aiType={params.aiType}
         items={data.filtered}
         loading={data.resources.isPending}
-        error={data.resources.error}
+        error={data.resources.isError && !data.resources.data ? data.resources.error : null}
+        refreshFailed={Boolean(data.resources.data) && data.resources.isError}
         view={params.view}
         handlers={handlers}
         onRetry={() => void data.resources.refetch()}
@@ -444,7 +445,7 @@ function ResourcesPageMain({
         resources={data.items}
         counts={data.counts}
         loading={data.resources.isPending}
-        error={data.resources.error}
+        error={data.resources.isError && !data.resources.data ? data.resources.error : null}
         onRetry={() => void data.resources.refetch()}
         handlers={handlers}
         typeFilter={params.aiType}

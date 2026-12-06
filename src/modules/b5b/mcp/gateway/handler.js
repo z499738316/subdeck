@@ -21,8 +21,7 @@ function finishEarly(
   baseHeaders,
   status,
   body,
-  headers = {},
-  { destroy = false } = {},
+  { headers = {}, destroy = false } = {},
 ) {
   const payload = jsonBuffer(body);
   rawRes.writeHead(status, {
@@ -72,7 +71,7 @@ function closeExpiredStream(state, entry, rawRes, heartbeat) {
   state.unregister(entry);
 }
 
-function openSse(rawReq, rawRes, baseHeaders, parsed, endpoint, token, deps) {
+function openSse(rawRes, baseHeaders, { parsed, endpoint, token, deps }) {
   rawRes.writeHead(200, {
     ...baseHeaders,
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -100,7 +99,6 @@ function openSse(rawReq, rawRes, baseHeaders, parsed, endpoint, token, deps) {
   if (typeof heartbeat.unref === 'function') heartbeat.unref();
   entry.heartbeat = heartbeat;
   rawRes.on('close', () => clearInterval(heartbeat));
-  void rawReq;
 }
 
 async function readBody(rawReq) {
@@ -140,7 +138,6 @@ function rejectDeclaredTooLarge(rawReq, rawRes, baseHeaders) {
     baseHeaders,
     413,
     rpcError(-32600, 'Payload Too Large', 'payload_too_large'),
-    {},
     { destroy: true },
   );
   return true;
@@ -158,7 +155,6 @@ async function readJsonMessage(rawReq, rawRes, baseHeaders) {
         baseHeaders,
         413,
         rpcError(-32600, 'Payload Too Large', 'payload_too_large'),
-        {},
         { destroy: true },
       );
       return { handled: true };
@@ -224,12 +220,12 @@ function guardMethod(rawReq, rawRes, baseHeaders) {
     baseHeaders,
     405,
     rpcError(-32600, 'Method Not Allowed', 'method_not_allowed'),
-    { Allow: 'GET, POST' },
+    { headers: { Allow: 'GET, POST' } },
   );
   return '';
 }
 
-function authenticateRequest(admin, audit, rawReq, rawRes, baseHeaders, endpoint, meta) {
+function authenticateRequest(admin, audit, rawReq, rawRes, baseHeaders, { endpoint, meta }) {
   const { ip, userAgent, requestId } = meta;
   const method = String(rawReq.method || '').toUpperCase();
   const auth = admin.tokens.authenticate(rawReq.headers);
@@ -244,7 +240,7 @@ function authenticateRequest(admin, audit, rawReq, rawRes, baseHeaders, endpoint
       baseHeaders,
       401,
       rpcError(-32001, 'Unauthorized', 'unauthorized'),
-      { 'WWW-Authenticate': 'Bearer' },
+      { headers: { 'WWW-Authenticate': 'Bearer' } },
     );
     return null;
   }
@@ -297,10 +293,9 @@ async function handleGateway(deps, rawReq, rawRes, meta) {
   }
   const method = guardMethod(rawReq, rawRes, baseHeaders);
   if (!method) return;
-  const token = authenticateRequest(deps.admin, deps.audit, rawReq, rawRes, baseHeaders, endpoint, {
-    ip,
-    userAgent,
-    requestId,
+  const token = authenticateRequest(deps.admin, deps.audit, rawReq, rawRes, baseHeaders, {
+    endpoint,
+    meta: { ip, userAgent, requestId },
   });
   if (!token) return;
   if (!endpoint.enabled) {
@@ -308,7 +303,7 @@ async function handleGateway(deps, rawReq, rawRes, meta) {
     return;
   }
   if (method === 'GET') {
-    openSse(rawReq, rawRes, baseHeaders, parsed, endpoint, token, deps);
+    openSse(rawRes, baseHeaders, { parsed, endpoint, token, deps });
     return;
   }
   const ctx = createRequestContext(

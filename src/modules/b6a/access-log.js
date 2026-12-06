@@ -2,6 +2,7 @@
  * B6a 3.0 访问日志 sink：Fastify access-log 记录 → access_logs。
  * 只写登记字段；路径已由 access-log 脱敏（去 query/控制字符），variant 再截断。
  */
+import { safeDetail } from '../../infra/access-log-detail.js';
 import { moduleLogger } from '../../infra/logger.js';
 import { sanitizeAccessVariant } from '../../shared/access-path.js';
 
@@ -42,7 +43,7 @@ export function createAccessLogSink(db) {
         Math.max(0, Math.round(Number(record.durationMs) || 0)),
         clean(record.ip, 64),
         clean(record.userAgent, 300),
-        JSON.stringify(context.detail || {}),
+        safeDetail(context.detail || {}),
         Math.max(0, Math.round(Number(record.firstByteMs) || 0)),
         clean(record.requestId, 100),
       );

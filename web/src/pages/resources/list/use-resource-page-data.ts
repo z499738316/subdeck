@@ -12,12 +12,13 @@ export function useResourcePageData(params: ResourcePageParams) {
   const { resources, subscriptions, mcp } = useResourcePageQueries();
   const items = resources.data?.data ?? EMPTY_RESOURCES;
   const resourceTotal = resources.data?.pagination.total ?? null;
-  const subscriptionView = subscriptions.data
-    ? normalizeSubscriptionChecks(subscriptions.data)
-    : null;
+  const subscriptionView = useMemo(
+    () => (subscriptions.data ? normalizeSubscriptionChecks(subscriptions.data) : null),
+    [subscriptions.data],
+  );
   const subscriptionTotal = subscriptionView ? subscriptionView.summary.total : null;
   // MCP 计数与列表同源：内置 + 外部；加载中/失败时该段显示 `—`，不阻塞其它计数。
-  const mcpParts = mcpServerParts(mcp.data);
+  const mcpParts = useMemo(() => mcpServerParts(mcp.data), [mcp.data]);
   const mcpTotal = mcp.data && !mcp.isError ? mcpParts.total : null;
   const filtered = useMemo(
     () =>

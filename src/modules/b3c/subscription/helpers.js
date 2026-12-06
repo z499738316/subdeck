@@ -99,9 +99,4 @@ export function median(values) {
   return sorted.length % 2 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2);
 }
 
-export function clampText(value, max) {
-  return String(value ?? '')
-    .replace(/[\u0000-\u001f\u007f]/g, ' ') // eslint-disable-line no-control-regex -- 审计/响应剥离控制字符
-    .trim()
-    .slice(0, max);
-}
+export { clampText } from '../../../shared/string.js';

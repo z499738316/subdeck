@@ -10,6 +10,7 @@
  * 资源对象只在局部读取 name / kind / enabled / ai.auth / ai.hasKey，不进入返回值。
  */
 import { normalizeAiBudget } from '../../../../shared/ai/budget-config.js';
+import { isPlainObject } from '../../../../shared/object.js';
 import {
   deriveTargetsFromLegacyConfig,
   isAiAggregateMode,
@@ -19,10 +20,6 @@ import {
   resolveTargetRow,
   targetKeyOf,
 } from '../../../../shared/ai/aggregate-targets.js';
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 function readAiSourceConfig(input, existing, errors) {
   const rawConfig = input.config ?? (existing?.kind === 'ai' ? existing.config : {});

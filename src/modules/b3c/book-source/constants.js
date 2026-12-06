@@ -58,9 +58,4 @@ export function reasonLabel(reasonCode) {
   return REASON_META[reasonCode]?.label || '';
 }
 
-export function clampText(value, max) {
-  return String(value ?? '')
-    .replace(/[\u0000-\u001f\u007f]/g, ' ') // eslint-disable-line no-control-regex -- 剥离控制字符
-    .trim()
-    .slice(0, max);
-}
+export { clampText } from '../../../shared/string.js';

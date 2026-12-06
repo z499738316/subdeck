@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
+import { RefreshFailedBanner } from '@/components/common/refresh-failed-banner';
 import { ResourceCardGrid, ResourceCardSkeletons } from '@/components/common/resource-card-grid';
 import { cardEntryStyle } from '@/components/common/card-entry';
 import { Button } from '@/components/ui/button';
@@ -119,6 +120,17 @@ function tableWithExtras({
   );
 }
 
+function buildRefreshBanner(visible: boolean, onRetry: () => void) {
+  if (!visible) return null;
+  return (
+    <RefreshFailedBanner
+      message="资源刷新失败，数据可能不是最新"
+      onRetry={onRetry}
+      testId="resources-refresh-error"
+    />
+  );
+}
+
 export interface ResourcesPageListProps {
   filter: FilterKey;
   query: string;
@@ -126,6 +138,7 @@ export interface ResourcesPageListProps {
   items: ResourceSummary[];
   loading: boolean;
   error: unknown;
+  refreshFailed?: boolean;
   view: ResourceView;
   handlers: ResourceCardHandlers;
   onRetry: () => void;
@@ -141,6 +154,7 @@ export function ResourcesPageList({
   items,
   loading,
   error,
+  refreshFailed = false,
   view,
   handlers,
   onRetry,
@@ -157,6 +171,7 @@ export function ResourcesPageList({
       {mcp?.cards}
     </>
   );
+  const refreshBanner = buildRefreshBanner(refreshFailed, onRetry);
   if (loading) {
     return view === 'table' && desktop ? (
       <ResourceTable resources={[]} handlers={handlers} loading />
@@ -172,10 +187,21 @@ export function ResourcesPageList({
     );
   }
   if (!items.length && !mcp?.hasExternal && !subscriptions?.hasItems) {
-    return <ResourcesEmptyState filter={filter} query={query} aiType={aiType} onClear={onClear} />;
+    return (
+      <>
+        {refreshBanner}
+        <ResourcesEmptyState filter={filter} query={query} aiType={aiType} onClear={onClear} />
+      </>
+    );
   }
-  if (view === 'table' && desktop) {
-    return tableWithExtras({ items, handlers, extraCards, hasExtras });
-  }
-  return resourcesGrid({ items, handlers, query, extraCards });
+  const content =
+    view === 'table' && desktop
+      ? tableWithExtras({ items, handlers, extraCards, hasExtras })
+      : resourcesGrid({ items, handlers, query, extraCards });
+  return (
+    <>
+      {refreshBanner}
+      {content}
+    </>
+  );
 }

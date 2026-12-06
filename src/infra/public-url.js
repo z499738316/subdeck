@@ -14,7 +14,8 @@ export const PUBLIC_URL_WARNING = {
 };
 
 const CONTROL_RE = /[\u0000-\u001f\u007f]/; // eslint-disable-line no-control-regex -- 有意拒绝对外地址/主机/前缀中的 C0 控制字符和 DEL
-const HOST_PORT_RE = /^(?:\[[0-9a-fA-F:.]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::(\d{1,5}))?$/;
+const HOST_PORT_RE =
+  /^(?:\[[0-9a-fA-F:.]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::(\d{1,5}))?$/;
 
 function firstHeader(value) {
   const raw = Array.isArray(value) ? value[0] : value;
@@ -50,7 +51,7 @@ export function isValidHost(value) {
     (label) =>
       label.length > 0 &&
       label.length <= 63 &&
-      /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(label)
+      /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(label),
   );
 }
 

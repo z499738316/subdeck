@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import { startSubstoreStub } from './helpers/substore-stub-engine.js';
 import {
@@ -166,8 +167,10 @@ async function withRealCrypto(fn) {
   const previous = process.env.DATA_DIR;
   process.env.DATA_DIR = tempDataDir;
   try {
-    const { decryptSecret } = await import('../src/infra/crypto.js');
-    return fn(decryptSecret);
+    const { decryptCiphertext, inspectSecretKeyFile } = await import('../src/platform/crypto.js');
+    const inspected = inspectSecretKeyFile(path.join(tempDataDir, 'secret.key'));
+    if (!inspected.valid) throw new Error('临时 DATA_DIR 的 secret.key 不可用');
+    return fn((payload) => decryptCiphertext(inspected.key, payload));
   } finally {
     if (previous === undefined) delete process.env.DATA_DIR;
     else process.env.DATA_DIR = previous;

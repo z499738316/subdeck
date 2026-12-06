@@ -3,15 +3,15 @@ import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 
 export default defineConfig({
-  root: __dirname,
+  root: import.meta.dirname,
   plugins: [react()],
   resolve: {
-    alias: { '@': path.resolve(__dirname, 'src') },
+    alias: { '@': path.resolve(import.meta.dirname, 'src') },
   },
   test: {
     environment: 'jsdom',
     globals: false,
-    setupFiles: [path.resolve(__dirname, 'src/test/setup.ts')],
+    setupFiles: [path.resolve(import.meta.dirname, 'src/test/setup.ts')],
     include: ['src/**/*.test.{ts,tsx}'],
     css: false,
     restoreMocks: true,

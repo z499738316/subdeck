@@ -53,24 +53,9 @@ const KNOWN_RULE_TYPES = new Set([
   'FINAL',
 ]);
 
-const DOMAIN_TYPES = new Set([
-  'DOMAIN',
-  'DOMAIN-SUFFIX',
-  'DOMAIN-KEYWORD',
-  'DOMAIN-WILDCARD',
-]);
-const REGEX_TYPES = new Set([
-  'DOMAIN-REGEX',
-  'PROCESS-PATH-REGEX',
-  'PROCESS-NAME-REGEX',
-]);
-const IP_TYPES = new Set([
-  'IP-CIDR',
-  'IP-CIDR6',
-  'IP-SUFFIX',
-  'SRC-IP-CIDR',
-  'SRC-IP-SUFFIX',
-]);
+const DOMAIN_TYPES = new Set(['DOMAIN', 'DOMAIN-SUFFIX', 'DOMAIN-KEYWORD', 'DOMAIN-WILDCARD']);
+const REGEX_TYPES = new Set(['DOMAIN-REGEX', 'PROCESS-PATH-REGEX', 'PROCESS-NAME-REGEX']);
+const IP_TYPES = new Set(['IP-CIDR', 'IP-CIDR6', 'IP-SUFFIX', 'SRC-IP-CIDR', 'SRC-IP-SUFFIX']);
 const PORT_TYPES = new Set(['DST-PORT', 'SRC-PORT', 'IN-PORT']);
 const MATCH_TYPES = new Set(['MATCH', 'FINAL']);
 const LOGIC_TYPES = new Set(['AND', 'OR', 'NOT']);
@@ -354,7 +339,8 @@ function isValidPayload(type, value) {
     return type === 'IP-SUFFIX' || type === 'SRC-IP-SUFFIX' ? isIpSuffix(value) : isIpLike(value);
   }
   if (PORT_TYPES.has(type)) return isPort(value);
-  if (LOGIC_TYPES.has(type)) return value.startsWith('(') && value.endsWith(')') && isBalanced(value);
+  if (LOGIC_TYPES.has(type))
+    return value.startsWith('(') && value.endsWith(')') && isBalanced(value);
   if (type === 'SUB-RULE') {
     return isPlainPayload(value) || (value.startsWith('(') && isBalanced(value));
   }
@@ -483,8 +469,8 @@ function collectParseWarnings(issues, behavior) {
     warnings.push(
       warning(
         issues.unknownType,
-        `有规则行使用了未识别的规则类型（已知 ${KNOWN_RULE_TYPES.size} 种 mihomo 规则）`
-      )
+        `有规则行使用了未识别的规则类型（已知 ${KNOWN_RULE_TYPES.size} 种 mihomo 规则）`,
+      ),
     );
   }
   if (issues.lowercaseType.count) {
@@ -498,8 +484,8 @@ function collectParseWarnings(issues, behavior) {
           ? '有域名规则的格式不正确（应为纯域名）'
           : behavior === 'ipcidr'
             ? '有 IP 规则不是合法的 IP / CIDR'
-            : '有规则行的 payload 格式不正确'
-      )
+            : '有规则行的 payload 格式不正确',
+      ),
     );
   }
   if (issues.commaPayload.count) {
@@ -508,8 +494,8 @@ function collectParseWarnings(issues, behavior) {
         issues.commaPayload,
         behavior === 'domain'
           ? '有 domain 规则包含英文逗号；domain 规则集应每行只写一个域名'
-          : '有 ipcidr 规则包含英文逗号；ipcidr 规则集应每行只写 IP / CIDR'
-      )
+          : '有 ipcidr 规则包含英文逗号；ipcidr 规则集应每行只写 IP / CIDR',
+      ),
     );
   }
   return warnings;
@@ -519,7 +505,7 @@ function collectPolicyWarnings(issues) {
   const warnings = [];
   if (issues.missingPolicy.count) {
     warnings.push(
-      warning(issues.missingPolicy, '有规则行缺少策略名（rule-provider 两字段写法可忽略）')
+      warning(issues.missingPolicy, '有规则行缺少策略名（rule-provider 两字段写法可忽略）'),
     );
   }
   if (issues.extraFields.count) {
@@ -538,17 +524,17 @@ function collectProxyWarnings(issues, behavior, format, source) {
   const warnings = [];
   const commentWarning = warning(
     issues.legacyComment,
-    '有规则行使用 // 或 ; 注释，建议改用 # 注释'
+    '有规则行使用 // 或 ; 注释，建议改用 # 注释',
   );
   if (commentWarning) warnings.push(commentWarning);
   const yamlWarning = warning(
     issues.yamlSyntax,
-    '有规则行是 payload: / rules: 或 YAML 列表写法，应改为逐行规则'
+    '有规则行是 payload: / rules: 或 YAML 列表写法，应改为逐行规则',
   );
   if (yamlWarning) warnings.push(yamlWarning);
   if (issues.missingComma.count) {
     warnings.push(
-      warning(issues.missingComma, '有规则行不是完整的 classical 规则（缺少英文逗号）')
+      warning(issues.missingComma, '有规则行不是完整的 classical 规则（缺少英文逗号）'),
     );
   }
   if (issues.missingType.count) {
@@ -566,10 +552,7 @@ function collectProxyWarnings(issues, behavior, format, source) {
  * 分析代理规则内容。
  * @returns {{errors: string[], warnings: string[], stats: object}}
  */
-export function analyzeProxyRules(
-  content,
-  { behavior = 'classical', format = 'text' } = {}
-) {
+export function analyzeProxyRules(content, { behavior = 'classical', format = 'text' } = {}) {
   const errors = [];
   const source = String(content ?? '')
     .replace(/^\uFEFF/, '')

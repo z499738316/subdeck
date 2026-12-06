@@ -5,7 +5,7 @@
  * `/api/v1/host/agent/<x.y.z>/*`、安装命令、升级比较与签名逻辑要求严格三段。
  * 采集器版本跟随正式应用版本：正式发布由 scripts/release.mjs --strict 同步
  * （AGENT_VERSION = 新版本）；预发布不更新，保持最近正式版。
- * 构建脚本（scripts/build-agent.mjs）、产物下载路由（monitor-hosts/agent-assets.js）
+ * 构建脚本（scripts/build-agent.mjs）、产物下载路由（src/modules/b4/agent/assets.js）
  * 与安装命令生成（monitor-hosts/install-command.js）必须使用同一口径。
  */
 export const AGENT_VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
