@@ -13,6 +13,16 @@ supersedes: []
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
 
+### 3.0.1（2026-12-06）
+
+本版本把 3.0 横切层中已有成熟 Fastify 生态实现的模块切换为官方插件，外部 API、公开链接与响应契约保持不变。
+
+- **技术栈生态化**：运行日志改为 pino 10.4（保留 JSON 字段与全部脱敏规则）；基础安全头接入 @fastify/helmet 13.2（条件 HSTS、HTML CSP、Permissions-Policy 仍按请求/类型设置）；requestId 接入 @fastify/request-context 7.0，日志自动补充请求上下文中的 requestId。
+- **依赖**：运行时依赖白名单新增 `@fastify/helmet`、`@fastify/request-context`、`pino`；许可证清单新增 BlueOak-1.0.0 文本与映射。
+- **评估后保留**：限流（时钟注入）、静态层（符号链接/目录列表/缓存/404 语义）、ASR multipart（严格 RFC 2046）、公开订阅 CORS/ETag（逐字节契约）、CSRF/错误/配置等按现有实现保留，理由见 `docs/reports/fastify-ecosystem-2026-12-06.md`。
+- **不兼容变更（旧 → 新）**：无；管理/公开 API、公开链接、错误体、状态码与响应头保持不变。
+- **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.js` 兜底、`README.md`、`README.en.md` 统一为 3.0.1；`/health` 返回 `{"status":"ok","version":"3.0.1"}`，MCP `serverInfo.version` 同步。
+
 ### 3.0.0（2026-12-06）
 
 3.0 是等价重写版本：Fastify 成为默认且唯一入口，管理 API 统一到 `/api/v1`，数据切到 3.0 baseline schema，公开端点默认不变，同时完成安全加固、采集器版本解耦与开源基建。
