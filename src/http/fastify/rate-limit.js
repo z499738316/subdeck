@@ -1,16 +1,62 @@
 /*
- * 进程内限流骨架（B1-AC-09）：
+ * 路由级限流（Fastify 官方 @fastify/rate-limit）。
  * - 路由 config.rateLimit = { max, windowMs, key: 'ip'|'subject' } 或严格 false；
  * - key=ip 走 resolveClientIp（不可信 X-Forwarded-For 不改变键）；
  * - key=subject 只对 Authorization/x-api-key/Cookie 值做 sha256，原始 token 永不入键；
- * - 桶有界（≤10000），窗口过期释放；429 只通过 Retry-After 头给整数秒。
- * 登录限流由 auth service 负责，不在这里叠加。
+ * - 桶键含归一化路径与 HTTP 方法，根与 /deck 共享额度，读/写方法独立计数；
+ * - 429 只通过 Retry-After 头给整数秒，响应体保持统一错误形状。
  */
 import { createHash } from 'node:crypto';
+import rateLimit from '@fastify/rate-limit';
 import { resolveClientIp } from '../../infra/client-ip.js';
-import { sendApiError } from './errors.js';
 
 export const MAX_RATE_LIMIT_BUCKETS = 10_000;
+
+/**
+ * 跨路由共享固定窗口计数。
+ * @fastify/rate-limit 默认给每个路由创建独立 store；根与 /deck 是同一插件的两个
+ * 挂载点，必须共享同一 key 的额度，所以这里用 child() 返回自身的共享 store。
+ */
+class SharedWindowStore {
+  constructor() {
+    this.buckets = new Map();
+  }
+
+  child() {
+    return this;
+  }
+
+  prune(now) {
+    for (const [key, bucket] of this.buckets) {
+      if (bucket.resetAt <= now) this.buckets.delete(key);
+    }
+    while (this.buckets.size > MAX_RATE_LIMIT_BUCKETS) {
+      this.buckets.delete(this.buckets.keys().next().value);
+    }
+  }
+
+  incr(key, callback, timeWindow) {
+    const now = Date.now();
+    if (this.buckets.size > MAX_RATE_LIMIT_BUCKETS) this.prune(now);
+    let bucket = this.buckets.get(key);
+    if (!bucket || bucket.resetAt <= now) {
+      bucket = { current: 0, resetAt: now + timeWindow };
+    }
+    bucket.current += 1;
+    this.buckets.set(key, bucket);
+    callback(null, { current: bucket.current, ttl: bucket.resetAt - now });
+  }
+
+  read(key, callback, timeWindow) {
+    const now = Date.now();
+    const bucket = this.buckets.get(key);
+    if (!bucket || bucket.resetAt <= now) {
+      callback(null, { current: 0, ttl: 0 });
+      return;
+    }
+    callback(null, { current: bucket.current, ttl: bucket.resetAt - now });
+  }
+}
 
 function sha256(value) {
   return createHash('sha256').update(String(value)).digest('hex');
@@ -31,47 +77,6 @@ function bucketIdentity(request, kind) {
   return `ip:${sha256(resolveClientIp(request.raw))}`;
 }
 
-export function createRateLimiter({ now = () => Date.now() } = {}) {
-  const buckets = new Map();
-
-  function prune(current) {
-    for (const [key, bucket] of buckets) {
-      if (bucket.resetAt <= current) buckets.delete(key);
-    }
-    while (buckets.size > MAX_RATE_LIMIT_BUCKETS) {
-      const oldest = buckets.keys().next().value;
-      if (oldest === undefined) break;
-      buckets.delete(oldest);
-    }
-  }
-
-  function hit(key, max, windowMs) {
-    const current = Number(now());
-    if (buckets.size > MAX_RATE_LIMIT_BUCKETS) prune(current);
-    let bucket = buckets.get(key);
-    if (!bucket || bucket.resetAt <= current) {
-      bucket = { count: 0, resetAt: current + windowMs };
-      buckets.set(key, bucket);
-    }
-    if (bucket.count >= max) {
-      return { ok: false, retryAfter: Math.max(1, Math.ceil((bucket.resetAt - current) / 1000)) };
-    }
-    bucket.count += 1;
-    return { ok: true, retryAfter: 0 };
-  }
-
-  return { hit, size: () => buckets.size };
-}
-
-function readConfig(config) {
-  if (!config || config === false || typeof config !== 'object') return null;
-  const max = Number(config.max);
-  const windowMs = Number(config.windowMs);
-  if (!Number.isInteger(max) || max <= 0) return null;
-  if (!Number.isFinite(windowMs) || windowMs <= 0) return null;
-  return { max, windowMs, kind: config.key === 'subject' ? 'subject' : 'ip' };
-}
-
 function normalizedRouteKey(routeUrl) {
   // 根与 /deck 是同一插件的两个挂载点：按归一化路径共享桶，避免额度翻倍。
   return routeUrl.startsWith('/deck/') ? routeUrl.slice('/deck'.length) : routeUrl;
@@ -82,23 +87,71 @@ function requestMethodKey(request) {
   return String(request.method || '').toUpperCase();
 }
 
-export function registerRateLimit(app, { now } = {}) {
-  const limiter = createRateLimiter({ now });
-  app.addHook('onRequest', async (request, reply) => {
-    const routeUrl = request.routeOptions?.url;
-    if (typeof routeUrl !== 'string') return;
-    const config = request.routeOptions?.config?.rateLimit;
-    if (config === false) return;
-    const settings = readConfig(config);
-    if (!settings) return;
-    const key = `${normalizedRouteKey(routeUrl)}|${requestMethodKey(request)}|${settings.kind}|${bucketIdentity(request, settings.kind)}`;
-    const result = limiter.hit(key, settings.max, settings.windowMs);
-    if (result.ok) return;
-    sendApiError(reply, request, {
-      status: 429,
-      code: 'rate_limited',
-      retryAfter: result.retryAfter,
-    });
-    return reply;
+function readConfig(config) {
+  if (!config || config === false || typeof config !== 'object') return null;
+  const max = Number(config.max);
+  const windowMs = Number(config.windowMs);
+  if (!Number.isInteger(max) || max <= 0) return null;
+  if (!Number.isFinite(windowMs) || windowMs <= 0) return null;
+  return { max, windowMs };
+}
+
+/** 把现有 config.windowMs 适配为插件要求的 timeWindow（milliseconds）。 */
+function adaptRouteConfig(route) {
+  const config = route.config?.rateLimit;
+  if (!config || config === false || typeof config !== 'object') return;
+  // onRoute 可能对同一路由触发多次；已适配过的配置直接跳过。
+  if (config.timeWindow !== undefined) return;
+  if (!readConfig(config)) {
+    route.config.rateLimit = false;
+    return;
+  }
+  route.config.rateLimit = {
+    max: config.max,
+    timeWindow: config.windowMs,
+    key: config.key === 'subject' ? 'subject' : 'ip',
+  };
+}
+
+export async function registerRateLimit(app) {
+  app.addHook('onRoute', adaptRouteConfig);
+  await app.register(rateLimit, {
+    global: false,
+    cache: MAX_RATE_LIMIT_BUCKETS,
+    store: SharedWindowStore,
+    keyGenerator(request) {
+      const config = request.routeOptions?.config?.rateLimit;
+      if (!config || typeof config !== 'object') return '';
+      const kind = config.key === 'subject' ? 'subject' : 'ip';
+      return [
+        normalizedRouteKey(request.routeOptions.url),
+        requestMethodKey(request),
+        kind,
+        bucketIdentity(request, kind),
+      ].join('|');
+    },
+    errorResponseBuilder(request, context) {
+      const error = new Error('请求过于频繁，请稍后再试');
+      error.statusCode = context.statusCode;
+      return error;
+    },
+    addHeaders: {
+      'x-ratelimit-limit': false,
+      'x-ratelimit-remaining': false,
+      'x-ratelimit-reset': false,
+      'retry-after': true,
+    },
+    addHeadersOnExceeding: {
+      'x-ratelimit-limit': false,
+      'x-ratelimit-remaining': false,
+      'x-ratelimit-reset': false,
+    },
+  });
+  app.addHook('onSend', async (request, reply, payload) => {
+    if (reply.statusCode === 429) {
+      reply.header('Cache-Control', 'no-store');
+      reply.header('x-request-id', String(request.id ?? ''));
+    }
+    return payload;
   });
 }

@@ -35,7 +35,10 @@ const WEB_SRC = path.join(CHECK_ROOT, 'web', 'src');
 const REQUIRED_PROD_DEPS = [
   'fastify',
   '@fastify/cookie',
+  '@fastify/cors',
+  '@fastify/etag',
   '@fastify/helmet',
+  '@fastify/rate-limit',
   '@fastify/request-context',
   'pino',
 ];

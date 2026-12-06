@@ -19,7 +19,7 @@ const stubApp = await buildApp({
   authService: createStubAuthService(),
   rateLimitNow: () => now,
 });
-const ipRoute = { config: { auth: false, rateLimit: { max: 2, windowMs: 1000, key: 'ip' } } };
+const ipRoute = { config: { auth: false, rateLimit: { max: 2, windowMs: 50, key: 'ip' } } };
 const subjectRoute = {
   config: { auth: false, rateLimit: { max: 1, windowMs: 60_000, key: 'subject' } },
 };
@@ -90,7 +90,7 @@ test('公开路由 max/window 生效，窗口过后释放；路由级覆盖独�
   assertLimited(
     await inject(stubApp, { method: 'GET', url: '/api/v1/__rl/ip', remoteAddress: ip }),
   );
-  now += 1001;
+  await new Promise((resolve) => setTimeout(resolve, 80));
   assert.equal(
     (await inject(stubApp, { method: 'GET', url: '/api/v1/__rl/ip', remoteAddress: ip }))
       .statusCode,
@@ -257,6 +257,7 @@ async function assertMethodBucketsIndependent(methodApp, cookie) {
     remoteAddress: ip,
     headers: { cookie },
   });
+  // 前面共 120 次 GET（31 + 1 + 88），deck 的第 121 次触发 429，验证共享桶。
   assertLimited(deckRead);
 }
 

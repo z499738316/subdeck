@@ -228,7 +228,10 @@ test('运行时依赖白名单与 Docker healthcheck 不变', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   assert.deepEqual(Object.keys(pkg.dependencies || {}).sort(), [
     '@fastify/cookie',
+    '@fastify/cors',
+    '@fastify/etag',
     '@fastify/helmet',
+    '@fastify/rate-limit',
     '@fastify/request-context',
     'fastify',
     'pino',

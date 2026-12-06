@@ -9,7 +9,10 @@ import path from 'node:path';
 
 export const RUNTIME_DEPENDENCY_WHITELIST = Object.freeze([
   '@fastify/cookie',
+  '@fastify/cors',
+  '@fastify/etag',
   '@fastify/helmet',
+  '@fastify/rate-limit',
   '@fastify/request-context',
   'fastify',
   'pino',

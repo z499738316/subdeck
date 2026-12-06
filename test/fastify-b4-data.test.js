@@ -483,7 +483,10 @@ test('AC-10 边界：旧 HTTP/入口路径不存在；依赖白名单', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   assert.deepEqual(Object.keys(pkg.dependencies).sort(), [
     '@fastify/cookie',
+    '@fastify/cors',
+    '@fastify/etag',
     '@fastify/helmet',
+    '@fastify/rate-limit',
     '@fastify/request-context',
     'fastify',
     'pino',
@@ -493,7 +496,10 @@ test('AC-10 边界：旧 HTTP/入口路径不存在；依赖白名单', () => {
   const parsed = JSON.parse(listed.stdout);
   assert.deepEqual(Object.keys(parsed.dependencies || {}).sort(), [
     '@fastify/cookie',
+    '@fastify/cors',
+    '@fastify/etag',
     '@fastify/helmet',
+    '@fastify/rate-limit',
     '@fastify/request-context',
     'fastify',
     'pino',

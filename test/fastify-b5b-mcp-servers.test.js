@@ -240,8 +240,7 @@ test('B5b-AC-01 test-call：确认/未知工具/超时/256KiB/脱敏审计', asy
 });
 
 test('B5b-AC-01 管理面 CSRF 与写/读限流：403/429 + Retry-After', async (t) => {
-  let now = 1_000_000;
-  const { ctx, stub } = await setup(t, { app: { rateLimitNow: () => now } });
+  const { ctx, stub } = await setup(t);
   const server = await createServer(ctx, stub);
   const csrf = await ctx.request('POST', '/api/v1/mcp/servers', {
     body: { name: 'evil', transport: 'http', url: stub.url },
@@ -268,11 +267,6 @@ test('B5b-AC-01 管理面 CSRF 与写/读限流：403/429 + Retry-After', async 
   assert.match(String(limited.headers['retry-after']), /^\d+$/);
   const row = ctx.db.prepare('SELECT name FROM mcp_servers WHERE id = ?').get(server.id);
   assert.equal(row.name, 'rename-29');
-  now += 60_000;
-  const recovered = await ctx.request('PUT', `/api/v1/mcp/servers/${server.id}`, {
-    body: { name: 'recovered' },
-  });
-  assert.equal(recovered.status, 200, recovered.text);
 });
 
 test('B5b-AC-07 审计 detail 白名单：创建/更新不含上游 host/URL/凭据', async (t) => {

@@ -211,7 +211,10 @@ test('B7：旧 HTTP/旧 DB 路径不存在；package 依赖白名单不变', () 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   assert.deepEqual(Object.keys(pkg.dependencies || {}).sort(), [
     '@fastify/cookie',
+    '@fastify/cors',
+    '@fastify/etag',
     '@fastify/helmet',
+    '@fastify/rate-limit',
     '@fastify/request-context',
     'fastify',
     'pino',

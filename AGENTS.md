@@ -4,7 +4,7 @@ Subdeck（订阅控制台）是自托管的订阅聚合与 AI 网关管理台：
 
 ## 技术栈
 
-- 运行时：Node.js 26（以 `package.json` 的 `engines` 为准），ESM；运行时依赖白名单 `fastify`、`@fastify/cookie`、`@fastify/helmet`、`@fastify/request-context`、`pino`（3.0.1 起）。默认入口是 Fastify（`server.js` → `src/entry/fastify-entry.js` → `src/composition/fastify-app.js`），无旧 HTTP 回退。
+- 运行时：Node.js 26（以 `package.json` 的 `engines` 为准），ESM；运行时依赖白名单 `fastify`、`@fastify/cookie`、`@fastify/cors`、`@fastify/etag`、`@fastify/helmet`、`@fastify/rate-limit`、`@fastify/request-context`、`pino`（3.0.1 起）。默认入口是 Fastify（`server.js` → `src/entry/fastify-entry.js` → `src/composition/fastify-app.js`），无旧 HTTP 回退。
 - 后端：`server.js`、`src/entry/`、`src/composition/`、`src/http/fastify/`（路由/插件）、`src/platform/`（DB/迁移/密钥）、`src/shared/`、`src/infra/`、`src/modules/`（领域模块）、`node:sqlite`。
 - 前端：`web/`（Vite + React 19 + TypeScript + Tailwind CSS v4 + shadcn/ui/Radix），构建产物写入 `public/`。
 - 测试：`node:test`、Vitest + React Testing Library、Playwright。

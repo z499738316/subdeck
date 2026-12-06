@@ -37,7 +37,10 @@ function runLicenseCheck(licenseRoot) {
 test('运行时依赖符合白名单', () => {
   assert.deepEqual(Object.keys(pkg.dependencies).sort(), [
     '@fastify/cookie',
+    '@fastify/cors',
+    '@fastify/etag',
     '@fastify/helmet',
+    '@fastify/rate-limit',
     '@fastify/request-context',
     'fastify',
     'pino',

@@ -26,14 +26,26 @@ const lock = JSON.parse(read('package-lock.json'));
 test('package.json 直接运行时依赖精确等于白名单', () => {
   assert.deepEqual(runtimeDependencyKeys(pkg), [
     '@fastify/cookie',
+    '@fastify/cors',
+    '@fastify/etag',
     '@fastify/helmet',
+    '@fastify/rate-limit',
     '@fastify/request-context',
     'fastify',
     'pino',
   ]);
   assert.deepEqual(
     [...RUNTIME_DEPENDENCY_WHITELIST],
-    ['@fastify/cookie', '@fastify/helmet', '@fastify/request-context', 'fastify', 'pino'],
+    [
+      '@fastify/cookie',
+      '@fastify/cors',
+      '@fastify/etag',
+      '@fastify/helmet',
+      '@fastify/rate-limit',
+      '@fastify/request-context',
+      'fastify',
+      'pino',
+    ],
   );
   assertRuntimeDependencyWhitelist(pkg);
 });

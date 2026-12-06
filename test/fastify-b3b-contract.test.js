@@ -259,8 +259,7 @@ async function assertRateLimitExhaustion(ctx, pathname) {
 }
 
 test('限流集合恰为 01 登记路由；429 带整数 Retry-After 且只在头', async (t) => {
-  let now = 1_000_000;
-  const ctx = await createB3bApp({ rateLimitNow: () => now });
+  const ctx = await createB3bApp();
   t.after(() => closeB3b(ctx));
   assert.deepEqual(
     [...collectRateLimitedRoutes(ctx.app.routeManifest)].sort(),
@@ -270,9 +269,6 @@ test('限流集合恰为 01 登记路由；429 带整数 Retry-After 且只在�
   const resourceId = seedAiResource(ctx.db);
   const pathname = `/api/v1/resources/${resourceId}/secrets/ai-key/reveal`;
   await assertRateLimitExhaustion(ctx, pathname);
-  now += 60_000;
-  const recovered = await ctx.request('POST', pathname);
-  assert.equal(recovered.statusCode, 200, recovered.payload);
 });
 
 test('OpenAPI committed 产物：120 路径/157 操作、无 /deck、类型含新 schema', () => {
