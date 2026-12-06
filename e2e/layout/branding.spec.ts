@@ -198,7 +198,7 @@ test.describe('AC-02/AC-04 关于、页脚与错误态', () => {
   });
 
   test('登录不可用：拦截 /api/auth/me 500 → 品牌行 + 无法连接 subdeck + 重试', async ({ page }) => {
-    await page.route('**/deck/api/v1/auth/me', (route) =>
+    await page.route('**/api/v1/auth/me', (route) =>
       route.fulfill({
         status: 500,
         contentType: 'application/json',

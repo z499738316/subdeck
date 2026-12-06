@@ -509,7 +509,7 @@ test.describe('MCP 资源子视图', () => {
 
   test('加载失败仍保留页头与筛选条', async ({ page }) => {
     await loginApi(page.request);
-    await page.route(/\/deck\/api\/v1\/mcp\/servers(\?.*)?$/, (route) =>
+    await page.route(/\/api\/v1\/mcp\/servers(\?.*)?$/, (route) =>
       route.fulfill({
         status: 500,
         contentType: 'application/json',

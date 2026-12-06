@@ -54,9 +54,9 @@ const LONG_PREFIX = `${CORE}长名-`;
 const LONG_NAME = `${LONG_PREFIX}${'长'.repeat(80 - LONG_PREFIX.length)}`;
 const MCP_NAME = `${PREFIX}MCP聚合`;
 const CARD_SELECTOR = '[data-testid="page-aggregates"] article[data-testid^="card-"]';
-const AGGREGATES_ROUTE = /\/deck\/api\/v1\/aggregates(\?.*)?$/;
-const MCP_AGGREGATIONS_ROUTE = /\/deck\/api\/v1\/mcp\/aggregations(\?.*)?$/;
-const TOGGLE_ROUTE = /\/deck\/api\/v1\/aggregates\/\d+\/enabled$/;
+const AGGREGATES_ROUTE = /\/api\/v1\/aggregates(\?.*)?$/;
+const MCP_AGGREGATIONS_ROUTE = /\/api\/v1\/mcp\/aggregations(\?.*)?$/;
+const TOGGLE_ROUTE = /\/api\/v1\/aggregates\/\d+\/enabled$/;
 
 let api: APIRequestContext;
 const resources: ResourceFixture[] = [];

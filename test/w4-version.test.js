@@ -105,14 +105,14 @@ async function assertHealthAndFrontend(base, entry, stylesheet) {
   assert.match(html, /<meta name="application-name" content="subdeck" \/>/);
   assert.match(html, /<meta name="description" content="subdeck：[^"]*" \/>/);
   assert.match(html, /<meta name="theme-color" content="#0a1220" \/>/);
-  assert.match(html, /<link rel="icon" type="image\/svg\+xml" href="\/deck\/favicon\.svg"/);
-  assert.match(html, /src="\/deck\/favicon\.svg"/);
+  assert.match(html, /<link rel="icon" type="image\/svg\+xml" href="\/favicon\.svg"/);
+  assert.match(html, /src="\/favicon\.svg"/);
   assert.match(html, /正在启动 subdeck/);
   assert.doesNotMatch(html, /订阅控制台|SUB-DECK|Sub-Deck/);
   assert.doesNotMatch(html, /boot-mark/);
   assert.match(page.headers.get('content-security-policy') || '', /script-src 'self'/);
 
-  const favicon = await fetch(`${base}/deck/favicon.svg`);
+  const favicon = await fetch(`${base}/favicon.svg`);
   assert.equal(favicon.status, 200);
   assert.match(favicon.headers.get('content-type') || '', /^image\/svg\+xml/);
   assert.match(await favicon.text(), /viewBox="0 0 200 200"/);
@@ -266,9 +266,9 @@ test('本地启动后 /health 与 Vite 前端入口可加载', async () => {
   // 首屏主题脚本使用相对路径，兼容 Vite dev 的 base 前缀（构建产物由 /deck/ 提供，
   // 浏览器解析为 /deck/theme-init.js）；生产服务仍直接提供该文件。
   assert.match(indexHtml, /src="(?:\.\/|\/deck\/)?theme-init\.js"/, 'index.html 缺少 theme-init');
-  const entry = indexHtml.match(/src="(\/deck\/assets\/[^"]+\.js)"/);
+  const entry = indexHtml.match(/src="((?:\/deck)?\/assets\/[^"]+\.js)"/);
   assert.ok(entry, 'index.html 缺少 Vite 入口 bundle');
-  const stylesheet = indexHtml.match(/href="(\/deck\/assets\/[^"]+\.css)"/);
+  const stylesheet = indexHtml.match(/href="((?:\/deck)?\/assets\/[^"]+\.css)"/);
   assert.ok(stylesheet, 'index.html 缺少 Vite 样式 bundle');
 
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-w4-version-'));

@@ -4,12 +4,12 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 /*
- * 工作台固定挂在 /deck/；构建产物写回仓库根 public/，由 Node 静态服务直接提供。
- * 开发服务器只代理 /deck/api，页面仍由 Vite 提供。
+ * 工作台挂在根路径；构建产物写回仓库根 public/，由 Node 静态服务直接提供。
+ * 开发服务器代理 /api（并保留 /deck/api 兼容迁移期），页面仍由 Vite 提供。
  */
 export default defineConfig({
   root: __dirname,
-  base: '/deck/',
+  base: '/',
   publicDir: 'public',
   plugins: [react(), tailwindcss()],
   resolve: {
@@ -19,6 +19,10 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:8787',
+        changeOrigin: false,
+      },
       '/deck/api': {
         target: 'http://127.0.0.1:8787',
         changeOrigin: false,

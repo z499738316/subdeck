@@ -45,14 +45,14 @@ function reportPayload(agentVersion: string) {
 
 async function createHost(suffix: string) {
   const name = `${PREFIX}${suffix}`;
-  const created = await api.post('/deck/api/v1/hosts', { data: { name, group: 'e2e' } });
+  const created = await api.post('/api/v1/hosts', { data: { name, group: 'e2e' } });
   expect(created.status(), await created.text()).toBe(201);
   const host = (await created.json()).data;
-  const tokenResponse = await api.post(`/deck/api/v1/hosts/${host.id}/secrets/token/reveal`, {
+  const tokenResponse = await api.post(`/api/v1/hosts/${host.id}/secrets/token/reveal`, {
     data: {},
   });
   const { token } = (await tokenResponse.json()).data;
-  const reported = await api.post('/deck/api/host/report', {
+  const reported = await api.post('/api/host/report', {
     headers: { authorization: `Bearer ${token}` },
     data: reportPayload('2.8.9'),
   });
@@ -85,9 +85,7 @@ test.beforeAll(async ({ playwright, baseURL }) => {
 test.afterAll(async () => {
   for (const host of [hostA, hostB]) {
     if (host.id) {
-      await api.delete(
-        `/deck/api/v1/hosts/${host.id}?confirmName=${encodeURIComponent(host.name)}`,
-      );
+      await api.delete(`/api/v1/hosts/${host.id}?confirmName=${encodeURIComponent(host.name)}`);
     }
   }
   await api.dispose();

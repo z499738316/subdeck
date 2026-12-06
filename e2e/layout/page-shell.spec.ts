@@ -220,7 +220,7 @@ test('密码显隐只作用于当前输入并在失焦后复位', async ({ page 
 
 test('初始化：确认密码就地报错；409 切回登录并显示 info notice', async ({ page }) => {
   let meCalls = 0;
-  await page.route('**/deck/api/v1/auth/me', async (route) => {
+  await page.route('**/api/v1/auth/me', async (route) => {
     meCalls += 1;
     // 保留真实 csrfToken/_csrf cookie，只改写 initialized 以覆盖初始化→409 流程。
     const response = await route.fetch();

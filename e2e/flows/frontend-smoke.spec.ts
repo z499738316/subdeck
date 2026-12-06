@@ -38,13 +38,13 @@ async function expectCreated(response: APIResponse) {
 
 test.beforeAll(async ({ playwright, baseURL }) => {
   api = await e2eApiContext(playwright, baseURL);
-  const login = await api.post('/deck/api/v1/auth/login', {
+  const login = await api.post('/api/v1/auth/login', {
     data: { username: 'admin', password: ADMIN_PASSWORD },
   });
   expect(login.ok()).toBeTruthy();
   const stamp = Date.now();
   const token = crypto.randomBytes(16).toString('hex');
-  const response = await api.post('/deck/api/v1/resources', {
+  const response = await api.post('/api/v1/resources', {
     data: {
       name: `R1-E2E-${stamp}`,
       slug: `r1-e2e-${stamp.toString(36)}`,
@@ -58,7 +58,7 @@ test.beforeAll(async ({ playwright, baseURL }) => {
   });
   const created = await expectCreated(response);
   // 资源不再直发：公开出口由聚合承载。
-  const aggregateResponse = await api.post('/deck/api/v1/aggregates', {
+  const aggregateResponse = await api.post('/api/v1/aggregates', {
     data: {
       name: `R1-E2E-聚合-${stamp}`,
       kind: 'rules',
@@ -87,8 +87,8 @@ test.beforeAll(async ({ playwright, baseURL }) => {
 test.afterAll(async () => {
   if (resource && api) {
     for (const url of [
-      `/deck/api/v1/aggregates/${resource.aggregateId}`,
-      `/deck/api/v1/resources/${resource.id}`,
+      `/api/v1/aggregates/${resource.aggregateId}`,
+      `/api/v1/resources/${resource.id}`,
     ]) {
       const detail = await api.get(url);
       if (detail.status() === 404) continue;

@@ -8,7 +8,7 @@ import { expectNoPageOverflow, gotoHash, loginApi } from '../helpers/e2e-helpers
  * 本机无 Sub-Store 引擎，订阅体检数据用只读路由桩；不写库、不新增夹具。
  */
 
-const CHECKS_ROUTE = /\/deck\/api\/v1\/subscription-checks\/overview(\?.*)?$/;
+const CHECKS_ROUTE = /\/api\/v1\/subscription-checks\/overview(\?.*)?$/;
 const PAGINATION = { page: 1, pageSize: 200, total: 1, totalPages: 1, hasMore: false };
 const GB = 1024 ** 3;
 const VIEWPORTS = [

@@ -44,7 +44,7 @@ const THREE = `${PREFIX}三张-`;
 const MCP_NAME = `${PREFIX}MCP聚合`;
 const LONG_NAME = `${CORE}${'超长聚合名称'.repeat(9)}`;
 const CARD_SELECTOR = '[data-testid="page-aggregates"] article[data-testid^="card-"]';
-const MCP_AGGREGATIONS_ROUTE = /\/deck\/api\/v1\/mcp\/aggregations(\?.*)?$/;
+const MCP_AGGREGATIONS_ROUTE = /\/api\/v1\/mcp\/aggregations(\?.*)?$/;
 const EMPTY_PAGINATION = { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false };
 
 let api: APIRequestContext;
@@ -298,7 +298,7 @@ function rows(cards: CardMetrics[]): CardMetrics[][] {
   return [...groups.values()];
 }
 
-const AGGREGATES_ROUTE = /\/deck\/api\/v1\/aggregates(\?.*)?$/;
+const AGGREGATES_ROUTE = /\/api\/v1\/aggregates(\?.*)?$/;
 
 async function delayAggregateList(page: Page, delayMs: number): Promise<void> {
   await page.route(AGGREGATES_ROUTE, async (route) => {
@@ -679,7 +679,7 @@ test('启停请求中：开关禁用可见、文案与卡片几何不变，成�
   const toggle = card.getByRole('switch');
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
   const before = await card.boundingBox();
-  await page.route(/\/deck\/api\/v1\/aggregates\/\d+\/enabled$/, async (route) => {
+  await page.route(/\/api\/v1\/aggregates\/\d+\/enabled$/, async (route) => {
     if (route.request().method() !== 'PUT') {
       await route.continue();
       return;
@@ -702,7 +702,7 @@ test('启停请求中：开关禁用可见、文案与卡片几何不变，成�
   ).toBeLessThanOrEqual(1);
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
   await expect(card).toContainText('停用');
-  await page.unroute(/\/deck\/api\/v1\/aggregates\/\d+\/enabled$/);
+  await page.unroute(/\/api\/v1\/aggregates\/\d+\/enabled$/);
   await toggle.focus();
   await page.keyboard.press('Space');
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
@@ -922,7 +922,7 @@ test('M9 详情：warning 对象不崩溃、相对地址复制禁用', async ({ 
       },
     },
   });
-  const detailRoute = new RegExp(`/deck/api/v1/mcp/aggregations/${fixture.id}$`);
+  const detailRoute = new RegExp(`/api/v1/mcp/aggregations/${fixture.id}$`);
   await page.route(detailRoute, async (route) => {
     if (route.request().method() !== 'GET') {
       await route.continue();

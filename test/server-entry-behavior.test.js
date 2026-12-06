@@ -235,7 +235,7 @@ test('静态：/ 与 /deck/ index、CSP、assets；/agent/** 不公开且无 SPA
     const csp = page.response.headers.get('content-security-policy') || '';
     assert.match(csp, /frame-ancestors 'none'/);
     assert.match(csp, /default-src 'self'/);
-    const entry = page.text.match(/src="([^"]+\/assets\/[^"]+\.js)"/);
+    const entry = page.text.match(/src="((?:\/deck)?\/assets\/[^"]+\.js)"/);
     assert.ok(entry, `${pathname} 缺少 Vite 入口 bundle`);
     const assetPath = pathname === '/deck/' ? entry[1].replace(/^\/deck/, '/deck') : entry[1];
     const asset = await request(assetPath, { auth: false });

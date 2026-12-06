@@ -59,12 +59,12 @@ test.beforeAll(async ({ playwright, baseURL }) => {
 
 test.afterAll(async () => {
   for (const resource of extra) {
-    const detail = await api.get(`/deck/api/v1/resources/${resource.id}`);
+    const detail = await api.get(`/api/v1/resources/${resource.id}`);
     if (detail.status() === 404) continue;
     const revision = Number(
       ((await detail.json()) as { data?: { revision?: number } }).data?.revision,
     );
-    const response = await api.delete(`/deck/api/v1/resources/${resource.id}`, {
+    const response = await api.delete(`/api/v1/resources/${resource.id}`, {
       headers: { 'If-Match': `"rev-${Number.isFinite(revision) && revision > 0 ? revision : 1}"` },
     });
     expect([200, 204, 404], `清理 ${resource.id}`).toContain(response.status());
@@ -143,7 +143,7 @@ test('「全部」页滚动后进入编辑器再返回：回 #/ 并还原滚动'
   await page.getByTestId(`action-edit-resource-${extra[2].id}`).click();
   await expect(page.getByTestId('page-editor')).toBeVisible();
   await page.getByTestId('action-back').click();
-  await expect(page).toHaveURL(/\/deck\/#\/$/);
+  await expect(page).toHaveURL(/#\/$/);
   await expect(page.getByTestId('page-resources')).toBeVisible();
   await expect.poll(() => scrollerTop(page)).toBeGreaterThanOrEqual(saved - 2);
 });
@@ -195,7 +195,7 @@ test('删除资源后回所属类型页顶部', async ({ page }) => {
 test('加载失败后返回：回来时页面，不丢来路', async ({ page }) => {
   await openApp(page, TYPE_PAGE);
   await expect(page.getByTestId('page-resources')).toBeVisible();
-  const detailRoute = /\/deck\/api\/v1\/resources\/\d+(\?.*)?$/;
+  const detailRoute = /\/api\/v1\/resources\/\d+(\?.*)?$/;
   await page.route(detailRoute, async (route) => {
     if (route.request().method() !== 'GET') {
       await route.continue();

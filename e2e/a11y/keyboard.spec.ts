@@ -216,7 +216,7 @@ test('K-06 危险确认默认取消、Esc 不执行', async ({ page }) => {
   await expect(alert.getByRole('button', { name: '取消' })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(alert).toBeHidden();
-  const still = await api.get(`/deck/api/v1/resources/${fixtures.ruleProxy.id}`);
+  const still = await api.get(`/api/v1/resources/${fixtures.ruleProxy.id}`);
   expect(still.status(), 'Esc 取消后资源仍存在').toBe(200);
 });
 
@@ -285,7 +285,7 @@ test('K-09 表格滚动容器可聚焦、行操作 Tab 可达', async ({ page })
 test('K-10 代码编辑器 Ctrl+S 保存', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginApi(page.request);
-  const before = await api.get(`/deck/api/v1/resources/${fixtures.ruleProxy.id}`);
+  const before = await api.get(`/api/v1/resources/${fixtures.ruleProxy.id}`);
   const beforePayload = (await before.json()) as { data: { revision: number } };
   await gotoHash(page, `#/r/${fixtures.ruleProxy.id}`);
   await expect(page.getByTestId('editor-codemirror')).toBeVisible();
@@ -297,7 +297,7 @@ test('K-10 代码编辑器 Ctrl+S 保存', async ({ page }) => {
   await expect(page.getByTestId('editor-dirty')).toHaveCount(0);
   await expect
     .poll(async () => {
-      const response = await api.get(`/deck/api/v1/resources/${fixtures.ruleProxy.id}`);
+      const response = await api.get(`/api/v1/resources/${fixtures.ruleProxy.id}`);
       const payload = (await response.json()) as { data: { revision: number } };
       return payload.data.revision;
     })
@@ -311,8 +311,8 @@ test('K-11 数据 API 401 回登录并保留 returnHash，登录后返回原页'
   await expect(page.getByTestId('page-resources')).toBeVisible();
   // 模拟“会话在使用中失效”：数据接口 401，随后 /auth/me 以 200 authenticated:false
   // 告知会话已失效（后端 /auth/me 正常语义不会返回 401）。
-  const resourcesPattern = /\/deck\/api\/v1\/resources.*$/;
-  const mePattern = /\/deck\/api\/v1\/auth\/me$/;
+  const resourcesPattern = /\/api\/v1\/resources.*$/;
+  const mePattern = /\/api\/v1\/auth\/me$/;
   await page.route(resourcesPattern, async (route) => {
     await route.fulfill({
       status: 401,

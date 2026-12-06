@@ -38,7 +38,7 @@ test('1440：加载态与空态搜索框仍为 380px，工具栏结构不跳', a
   await page.addInitScript(themeInitScript('dark'));
   await loginApi(page.request);
 
-  await page.route(/\/deck\/api\/v1\/aggregates(\?.*)?$/, async (route) => {
+  await page.route(/\/api\/v1\/aggregates(\?.*)?$/, async (route) => {
     if (route.request().method() !== 'GET') {
       await route.continue();
       return;
@@ -62,7 +62,7 @@ test('1440：加载态与空态搜索框仍为 380px，工具栏结构不跳', a
   await expect(page.getByText('0 个结果')).toBeVisible({ timeout: 10_000 });
   const empty = await search.boundingBox();
   expect(empty?.width ?? 0, '空态 380').toBeCloseTo(380, 0);
-  await page.unroute(/\/deck\/api\/v1\/aggregates(\?.*)?$/);
+  await page.unroute(/\/api\/v1\/aggregates(\?.*)?$/);
 });
 
 test('390：搜索框占满一行且无横向溢出', async ({ page }) => {

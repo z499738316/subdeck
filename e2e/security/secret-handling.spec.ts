@@ -213,13 +213,13 @@ test('SEC-03 console 无明文密钥', async ({ page }) => {
 
 test('SEC-04 聚合轮换后旧 token 立即失效', async ({ page }) => {
   await loginApi(page.request);
-  const current = await api.get(`/deck/api/v1/aggregates/${fixtures.aggRules.id}`);
+  const current = await api.get(`/api/v1/aggregates/${fixtures.aggRules.id}`);
   const payload = (await current.json()) as {
     data: { revision: number; name: string; config: unknown };
   };
   const newToken = `R1-T-rotated-${uniqueSuffix()}`;
   fixtures.secrets.push(newToken);
-  const updated = await api.put(`/deck/api/v1/aggregates/${fixtures.aggRules.id}`, {
+  const updated = await api.put(`/api/v1/aggregates/${fixtures.aggRules.id}`, {
     headers: { 'If-Match': `"rev-${payload.data.revision}"` },
     data: { name: payload.data.name, config: payload.data.config, accessToken: newToken },
   });

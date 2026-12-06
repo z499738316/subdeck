@@ -9,11 +9,11 @@ import { gotoHash, loginApi } from '../helpers/e2e-helpers';
  * 本机 e2e 无 Sub-Store 引擎，列表概览、创建与详情接口用 page.route 桩；
  * 断言只覆盖前端导航与守卫，不写库。
  */
-const CHECKS_ROUTE = /\/deck\/api\/v1\/subscription-checks\/overview(\?.*)?$/;
-const CREATE_ROUTE = /\/deck\/api\/v1\/subscriptions$/;
+const CHECKS_ROUTE = /\/api\/v1\/subscription-checks\/overview(\?.*)?$/;
+const CREATE_ROUTE = /\/api\/v1\/subscriptions$/;
 const CREATED_NAME = 'R1-T-OTL-created';
 const CREATED_ID = 'sub_R1TOTLcreated0001';
-const DETAIL_ROUTE = new RegExp(`/deck/api/v1/subscriptions/${CREATED_ID}$`);
+const DETAIL_ROUTE = new RegExp(`/api/v1/subscriptions/${CREATED_ID}$`);
 const PAGINATION = { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false };
 
 function checksBody() {
@@ -83,7 +83,7 @@ async function stubApis(page: Page): Promise<void> {
     return route.fulfill({
       status: 201,
       contentType: 'application/json',
-      headers: { Location: `/deck/api/v1/subscriptions/${CREATED_ID}` },
+      headers: { Location: `/api/v1/subscriptions/${CREATED_ID}` },
       body: JSON.stringify({
         data: {
           subscription: {

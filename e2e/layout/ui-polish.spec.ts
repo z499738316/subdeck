@@ -12,9 +12,9 @@ import { gotoHash, loginApi, themeInitScript, uniqueSuffix } from '../helpers/e2
  * 空列表用只读路由桩模拟；其余使用临时 DATA_DIR 与 R7-T- 前缀资源，用后清理。
  */
 
-const RESOURCES_ROUTE = /\/deck\/api\/v1\/resources(\?.*)?$/;
-const AGGREGATES_ROUTE = /\/deck\/api\/v1\/aggregates(\?.*)?$/;
-const MCP_AGGREGATIONS_ROUTE = /\/deck\/api\/v1\/mcp\/aggregations(\?.*)?$/;
+const RESOURCES_ROUTE = /\/api\/v1\/resources(\?.*)?$/;
+const AGGREGATES_ROUTE = /\/api\/v1\/aggregates(\?.*)?$/;
+const MCP_AGGREGATIONS_ROUTE = /\/api\/v1\/mcp\/aggregations(\?.*)?$/;
 const EMPTY_PAGINATION = { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false };
 
 async function stubEmptyLists(page: Page): Promise<void> {
@@ -52,7 +52,7 @@ async function stubEmptyLists(page: Page): Promise<void> {
 }
 
 async function createRuleResource(request: Page['request'], prefix: string) {
-  const response = await request.post('/deck/api/v1/resources', {
+  const response = await request.post('/api/v1/resources', {
     data: {
       name: `${prefix}规则`,
       slug: `${prefix.toLowerCase().replace(/[^a-z0-9-]/g, '')}-${uniqueSuffix()}`,
@@ -73,12 +73,12 @@ async function createRuleResource(request: Page['request'], prefix: string) {
 
 async function cleanup(request: Page['request'], resources: { id: number }[]): Promise<void> {
   for (const resource of resources) {
-    const detail = await request.get(`/deck/api/v1/resources/${resource.id}`);
+    const detail = await request.get(`/api/v1/resources/${resource.id}`);
     if (detail.status() === 404) continue;
     const revision = Number(
       ((await detail.json()) as { data?: { revision?: number } }).data?.revision,
     );
-    const response = await request.delete(`/deck/api/v1/resources/${resource.id}`, {
+    const response = await request.delete(`/api/v1/resources/${resource.id}`, {
       headers: { 'If-Match': `"rev-${Number.isFinite(revision) && revision > 0 ? revision : 1}"` },
     });
     expect([200, 204, 404], '清理 R7-T- 测试资源').toContain(response.status());
@@ -222,7 +222,7 @@ test('资源卡 Switch pending：延迟 PUT 下双点只发一次，完成后恢
     await loginApi(page.request);
     const resource = await createRuleResource(page.request, `R7-T-${uniqueSuffix()}-pending`);
     resources.push(resource);
-    await page.route(/\/deck\/api\/v1\/resources\/\d+(\?.*)?$/, async (route) => {
+    await page.route(/\/api\/v1\/resources\/\d+(\?.*)?$/, async (route) => {
       if (route.request().method() !== 'PUT') {
         await route.continue();
         return;

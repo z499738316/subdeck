@@ -185,7 +185,7 @@ test('加载中与加载失败：内容框几何与列表页一致', async ({ pa
   await open(page, '#/rules/proxy', 'page-resources');
   const list = await frameBox(page);
 
-  const detailRoute = /\/deck\/api\/v1\/resources\/\d+(\?.*)?$/;
+  const detailRoute = /\/api\/v1\/resources\/\d+(\?.*)?$/;
   await page.route(detailRoute, async (route) => {
     if (route.request().method() !== 'GET') {
       await route.continue();

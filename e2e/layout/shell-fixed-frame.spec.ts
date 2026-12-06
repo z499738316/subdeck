@@ -49,11 +49,11 @@ test.afterAll(async () => {
   await api?.dispose();
 });
 
-const RESOURCES_ROUTE = /\/deck\/api\/v1\/resources(\?.*)?$/;
-const AGGREGATES_ROUTE = /\/deck\/api\/v1\/aggregates(\?.*)?$/;
-const MCP_AGGREGATIONS_ROUTE = /\/deck\/api\/v1\/mcp\/aggregations(\?.*)?$/;
-const MCP_SERVERS_ROUTE = /\/deck\/api\/v1\/mcp\/servers(\?.*)?$/;
-const SUBSCRIPTION_CHECKS_ROUTE = /\/deck\/api\/v1\/subscription-checks\/overview(\?.*)?$/;
+const RESOURCES_ROUTE = /\/api\/v1\/resources(\?.*)?$/;
+const AGGREGATES_ROUTE = /\/api\/v1\/aggregates(\?.*)?$/;
+const MCP_AGGREGATIONS_ROUTE = /\/api\/v1\/mcp\/aggregations(\?.*)?$/;
+const MCP_SERVERS_ROUTE = /\/api\/v1\/mcp\/servers(\?.*)?$/;
+const SUBSCRIPTION_CHECKS_ROUTE = /\/api\/v1\/subscription-checks\/overview(\?.*)?$/;
 const EMPTY_PAGINATION = { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false };
 
 async function openApp(

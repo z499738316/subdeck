@@ -101,7 +101,7 @@ test('S01 资源空态', async ({ page }) => {
 
 test('S02 资源错误态', async ({ page }) => {
   await preparePage(page);
-  await failGet(page, /\/deck\/api\/v1\/resources(\?.*)?$/, 'R1-T 模拟资源接口失败');
+  await failGet(page, /\/api\/v1\/resources(\?.*)?$/, 'R1-T 模拟资源接口失败');
   await gotoHash(page, '#/');
   await expect(page.getByTestId('state-error')).toBeVisible();
   await expect(page.getByText('资源加载失败')).toBeVisible();
@@ -117,7 +117,7 @@ test('S03 聚合空态', async ({ page }) => {
 
 test('S04 聚合错误态', async ({ page }) => {
   await preparePage(page);
-  await failGet(page, /\/deck\/api\/v1\/aggregates(\?.*)?$/, 'R1-T 模拟聚合接口失败');
+  await failGet(page, /\/api\/v1\/aggregates(\?.*)?$/, 'R1-T 模拟聚合接口失败');
   await gotoHash(page, '#/aggregates');
   await expect(page.getByTestId('page-aggregates')).toBeVisible();
   await expect(page.getByRole('alert')).toBeVisible();
@@ -133,7 +133,7 @@ test('S05 MCP 空态', async ({ page }) => {
 
 test('S06 MCP 错误态', async ({ page }) => {
   await preparePage(page);
-  await failGet(page, /\/deck\/api\/v1\/mcp\/servers(\?.*)?$/, 'R1-T 模拟 MCP 接口失败');
+  await failGet(page, /\/api\/v1\/mcp\/servers(\?.*)?$/, 'R1-T 模拟 MCP 接口失败');
   await gotoHash(page, '#/mcp');
   await expect(page.getByTestId('page-mcp')).toBeVisible();
   await expect(page.getByRole('alert')).toBeVisible();
@@ -149,11 +149,7 @@ test('S07 通知日志空态', async ({ page }) => {
 
 test('S08 通知日志错误态', async ({ page }) => {
   await preparePage(page);
-  await failGet(
-    page,
-    /\/deck\/api\/v1\/notification-deliveries(\?.*)?$/,
-    'R1-T 模拟通知日志接口失败',
-  );
+  await failGet(page, /\/api\/v1\/notification-deliveries(\?.*)?$/, 'R1-T 模拟通知日志接口失败');
   await gotoHash(page, '#/logs?tab=notify');
   await expect(page.getByText('无法读取通知记录')).toBeVisible();
   await shot(page, 'S08', '通知日志错误态', '#/logs?tab=notify', 's08-logs-error');
@@ -161,7 +157,7 @@ test('S08 通知日志错误态', async ({ page }) => {
 
 test('S09 设置错误态', async ({ page }) => {
   await preparePage(page);
-  await failGet(page, /\/deck\/api\/v1\/settings(\?.*)?$/, 'R1-T 模拟设置接口失败');
+  await failGet(page, /\/api\/v1\/settings(\?.*)?$/, 'R1-T 模拟设置接口失败');
   await gotoHash(page, '#/settings');
   await expect(page.getByTestId('page-settings')).toBeVisible();
   await expect(page.getByText('设置读取失败')).toBeVisible();
@@ -187,10 +183,10 @@ test('S12 编辑器保存冲突态', async ({ page }) => {
   await expect(page.getByTestId('editor-codemirror')).toBeVisible();
 
   // 读取当前修订号，再用 API 制造一次服务端更新，让编辑器持有的修订号过期。
-  const current = await api.get(`/deck/api/v1/resources/${id}`);
+  const current = await api.get(`/api/v1/resources/${id}`);
   expect(current.status()).toBe(200);
   const currentPayload = (await current.json()) as { data: { revision: number } };
-  const updated = await api.put(`/deck/api/v1/resources/${id}`, {
+  const updated = await api.put(`/api/v1/resources/${id}`, {
     headers: { 'If-Match': `"rev-${currentPayload.data.revision}"` },
     data: {
       name: fixtures.ruleProxy.name,

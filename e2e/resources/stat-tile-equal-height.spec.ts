@@ -279,7 +279,7 @@ test('资源页错误态：资源不可用 hint 可见、统计卡等高不裁�
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(themeInitScript('dark'));
   await loginApi(page.request);
-  await page.route(/\/deck\/api\/v1\/resources(\?.*)?$/, (route) =>
+  await page.route(/\/api\/v1\/resources(\?.*)?$/, (route) =>
     route.fulfill({
       status: 500,
       contentType: 'application/json',

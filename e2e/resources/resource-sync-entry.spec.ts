@@ -56,7 +56,7 @@ test.beforeAll(async ({ playwright, baseURL }) => {
 test.afterAll(async () => {
   for (const resource of [withSource, withoutSource]) {
     if (!resource) continue;
-    const response = await deleteEntity(api, `/deck/api/v1/resources/${resource.id}`);
+    const response = await deleteEntity(api, `/api/v1/resources/${resource.id}`);
     expect([200, 204, 404], `清理 ${resource.id}`).toContain(response.status);
   }
   if (fixtures) {
@@ -68,7 +68,7 @@ test.afterAll(async () => {
 });
 
 function syncRoute(id: number): RegExp {
-  return new RegExp(`/deck/api/v1/resources/${id}/actions/sync(\\?.*)?$`);
+  return new RegExp(`/api/v1/resources/${id}/actions/sync(\\?.*)?$`);
 }
 
 test('卡片：有来源地址显示同步按钮，自定义资源不渲染', async ({ page }) => {

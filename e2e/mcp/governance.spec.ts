@@ -59,7 +59,7 @@ const TOOLS = [
 ];
 
 async function mockToolsApi(page: Page) {
-  await page.route(/\/deck\/api\/v1\/mcp\/servers\/[^/]+\/tools(\?.*)?$/, async (route) => {
+  await page.route(/\/api\/v1\/mcp\/servers\/[^/]+\/tools(\?.*)?$/, async (route) => {
     if (route.request().method() !== 'GET') {
       await route.continue();
       return;
@@ -73,7 +73,7 @@ async function mockToolsApi(page: Page) {
 }
 
 async function mockTokenApi(page: Page, created: Record<string, unknown>[]) {
-  await page.route(/\/deck\/api\/v1\/mcp\/servers\/[^/]+\/tokens(\?.*)?$/, async (route) => {
+  await page.route(/\/api\/v1\/mcp\/servers\/[^/]+\/tokens(\?.*)?$/, async (route) => {
     if (route.request().method() === 'GET') {
       await route.fulfill({
         status: 200,
@@ -111,7 +111,7 @@ async function mockTokenApi(page: Page, created: Record<string, unknown>[]) {
 
 async function mockLegacyEmptyScopeTokenApi(page: Page): Promise<string[]> {
   const writes: string[] = [];
-  await page.route(/\/deck\/api\/v1\/mcp\/servers\/[^/]+\/tokens(\?.*)?$/, async (route) => {
+  await page.route(/\/api\/v1\/mcp\/servers\/[^/]+\/tokens(\?.*)?$/, async (route) => {
     if (route.request().method() === 'GET') {
       await route.fulfill({
         status: 200,
@@ -234,7 +234,7 @@ test('非只读试调用：确认前 0 次请求，确认后 1 次；结果 HTML
   await mockToolsApi(page);
   let calls = 0;
   const payloads: Record<string, unknown>[] = [];
-  await page.route('**/deck/api/v1/mcp/servers/*/actions/test-call', async (route) => {
+  await page.route('**/api/v1/mcp/servers/*/actions/test-call', async (route) => {
     calls += 1;
     payloads.push(route.request().postDataJSON() as Record<string, unknown>);
     await route.fulfill({
@@ -322,7 +322,7 @@ test('旧 Token 空范围：展示全部启用与 Profile 不适用，无 Profil
 
 test('手动检查 diff：卡片显示新增/删除，关闭后面板消失', async ({ page }) => {
   await loginApi(page.request);
-  await page.route('**/deck/api/v1/mcp/servers/*/actions/check', async (route) => {
+  await page.route('**/api/v1/mcp/servers/*/actions/check', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',

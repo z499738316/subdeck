@@ -180,13 +180,13 @@ function resourceList() {
 }
 
 async function stubAiListApis(page: Page): Promise<void> {
-  await page.route(/\/deck\/api\/v1\/aggregates(\?.*)?$/, (route) =>
+  await page.route(/\/api\/v1\/aggregates(\?.*)?$/, (route) =>
     route.fulfill({ json: aggregateList() }),
   );
-  await page.route(/\/deck\/api\/v1\/resources(\?.*)?$/, (route) =>
+  await page.route(/\/api\/v1\/resources(\?.*)?$/, (route) =>
     route.fulfill({ json: resourceList() }),
   );
-  await page.route(/\/deck\/api\/v1\/mcp\/aggregations(\?.*)?$/, (route) =>
+  await page.route(/\/api\/v1\/mcp\/aggregations(\?.*)?$/, (route) =>
     route.fulfill({
       json: {
         data: [],
@@ -202,7 +202,7 @@ async function stubAiListApis(page: Page): Promise<void> {
       },
     }),
   );
-  await page.route(/\/deck\/api\/v1\/subscriptions\/overview$/, (route) =>
+  await page.route(/\/api\/v1\/subscriptions\/overview$/, (route) =>
     route.fulfill({
       json: {
         data: {
@@ -215,7 +215,7 @@ async function stubAiListApis(page: Page): Promise<void> {
       },
     }),
   );
-  await page.route(/\/deck\/api\/v1\/subscriptions(\?.*)?$/, (route) =>
+  await page.route(/\/api\/v1\/subscriptions(\?.*)?$/, (route) =>
     route.fulfill({
       json: {
         data: [],

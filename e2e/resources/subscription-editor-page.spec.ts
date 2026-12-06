@@ -9,9 +9,9 @@ import { expectNoPageOverflow, gotoHash, loginApi } from '../helpers/e2e-helpers
  * 本机 E2E 无 Sub-Store 引擎，用只读路由桩提供列表与详情，不写库。
  */
 
-const CHECKS_ROUTE = /\/deck\/api\/v1\/subscription-checks\/overview(\?.*)?$/;
-const DETAIL_ROUTE = /\/deck\/api\/v1\/subscriptions\/sub_mock-sub$/;
-const CREATE_ROUTE = /\/deck\/api\/v1\/subscriptions$/;
+const CHECKS_ROUTE = /\/api\/v1\/subscription-checks\/overview(\?.*)?$/;
+const DETAIL_ROUTE = /\/api\/v1\/subscriptions\/sub_mock-sub$/;
+const CREATE_ROUTE = /\/api\/v1\/subscriptions$/;
 const PAGINATION = { page: 1, pageSize: 200, total: 1, totalPages: 1, hasMore: false };
 
 function checkItem(now: string) {

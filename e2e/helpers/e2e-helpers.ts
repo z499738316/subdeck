@@ -11,7 +11,7 @@ import { expect, type APIRequestContext, type Browser, type Page } from '@playwr
  * 任何 token/密钥只保存在内存，不写日志、不写 manifest、不进截图。
  */
 
-export const BASE_PATH = '/deck';
+export const BASE_PATH = '';
 
 /**
  * 管理员密码只能由运行环境提供：playwright.config.ts 会在加载时生成本次运行唯一密码，
