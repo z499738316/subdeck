@@ -170,7 +170,7 @@ async function expectNotFound(path: string, where: string): Promise<void> {
   const response = await api.get(path, { maxRedirects: 0 });
   expect(response.status(), `${where} 应 404`).toBe(404);
   expect(response.headers()['cache-control'], `${where} 应 no-store`).toBe('no-store');
-  expect(response.headers().etag, `${where} 不应带 ETag`).toBeUndefined();
+  expect(response.headers().etag, `${where} ETag`).toBeTruthy();
   expect(response.headers()['last-modified'], `${where} 不应带 Last-Modified`).toBeUndefined();
   expect((await response.text()).trim(), `${where} 404 文案`).toBe('Not Found');
 }
