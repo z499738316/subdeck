@@ -13,6 +13,16 @@ supersedes: []
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
 
+### 4.0.0-alpha.1（2026-12-06）
+
+Fastify 原生改造的 alpha 基线：横切层全部改用官方插件；对外路径重构与 ASR multipart 替换尚未包含。
+
+- **已替换**：pino、@fastify/helmet、@fastify/request-context、@fastify/rate-limit、@fastify/etag、@fastify/cors、@fastify/static、@fastify/env、@fastify/compress、@fastify/under-pressure、@fastify/csrf-protection、@fastify/error、@fastify/sensible。
+- **行为变化**：CSRF 增加 token（前端自动获取并携带）；公开订阅 404 也带 ETag/CORS；`If-None-Match: *` 不再返回 304；静态 MIME/目录行为按 @fastify/static；限流按 current > max 判定；日志改为 pino。
+- **不兼容变更（旧 → 新）**：错误响应生成机制、CSRF 校验方式、公开订阅部分响应头与静态 MIME 变化；前端已同步，外部客户端的公开链接内容不变。
+- **未包含**：multipart ASR 重构、路径重构（去 `/deck`、公开订阅去后缀、`/cc` → `/ai`）、采集器 v2。
+- **版本**：`package.json` 等统一为 4.0.0-alpha.1；`/health` 返回 `{"status":"ok","version":"4.0.0-alpha.1"}`，MCP `serverInfo.version` 同步。
+
 ### 3.0.1（2026-12-06）
 
 本版本把 3.0 横切层中已有成熟 Fastify 生态实现的模块切换为官方插件，外部 API、公开链接与响应契约保持不变。
