@@ -73,6 +73,14 @@ const SITES = [
   },
 ];
 
+// 采集器版本跟随正式应用版本；预发布（--strict 关闭）不更新，保持最近正式版。
+const AGENT_SITE = {
+  id: 'src/shared/agent-version.js AGENT_VERSION',
+  file: 'src/shared/agent-version.js',
+  pattern: () => /^export const AGENT_VERSION = '\d+\.\d+\.\d+';$/,
+  transform: (line, versions) => line.replace(/'\d+\.\d+\.\d+'/, `'${versions.next}'`),
+};
+
 export class ReleaseError extends Error {}
 
 export function parseVersion(text) {
@@ -145,7 +153,9 @@ function planSite(site, lines, versions) {
   }
   const index = hits[0];
   const before = lines[index];
-  const after = before.replace(regex, (m) => m.replace(versions.current, versions.next));
+  const after = site.transform
+    ? site.transform(before, versions)
+    : before.replace(regex, (m) => m.replace(versions.current, versions.next));
   return { file: site.file, line: index + 1, index, before, after };
 }
 
@@ -214,7 +224,8 @@ export function planRelease({ root, version, date = localDate(), strict = false 
     throw new ReleaseError(`目标版本 ${version} 必须大于当前版本 ${current}`);
   }
   const versions = { current, next: version };
-  const edits = SITES.map((site) => planSite(site, readLines(root, site.file, cache), versions));
+  const sites = strict ? [...SITES, AGENT_SITE] : SITES;
+  const edits = sites.map((site) => planSite(site, readLines(root, site.file, cache), versions));
   const changelog = planChangelog(readLines(root, 'CHANGELOG.md', cache), version, date);
   const files = new Map();
   for (const file of [...new Set([...edits.map((e) => e.file), changelog.file])]) {

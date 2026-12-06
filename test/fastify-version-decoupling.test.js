@@ -26,7 +26,9 @@ test('采集器版本为严格三段且与应用版本解耦', () => {
   assert.equal(isAgentVersion(`${AGENT_VERSION}-alpha.1`), false);
   assert.equal(isAgentVersion(`${AGENT_VERSION}+build.1`), false);
   assert.equal(VERSION, pkg.version, '应用版本仍以 package.json 为唯一来源');
-  if (!isAgentVersion(pkg.version)) {
+  if (isAgentVersion(pkg.version)) {
+    assert.equal(AGENT_VERSION, pkg.version, '正式版采集器版本必须与应用版本一致');
+  } else {
     assert.notEqual(AGENT_VERSION, pkg.version, '预发布应用版本不得当作采集器版本');
   }
 });
