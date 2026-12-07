@@ -30,6 +30,8 @@ export const CIPHERTEXT_COLUMNS = Object.freeze([
 export const SETTINGS_CIPHERTEXT_KEYS = Object.freeze([
   'ai_api_key',
   'monitor_status_page_token_cipher',
+  'auth_2fa_secret_cipher',
+  'auth_2fa_pending_cipher',
 ]);
 
 const SAMPLE_LIMIT = 5;

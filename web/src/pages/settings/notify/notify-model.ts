@@ -2,7 +2,15 @@ import { z } from 'zod';
 import type { NotificationChannelView } from '@/lib/contracts/generated';
 import type { JsonObject } from '@/lib/types';
 
-export const CHANNEL_TYPES = ['feishu', 'pushplus', 'webhook', 'ntfy', 'bark', 'gotify'] as const;
+export const CHANNEL_TYPES = [
+  'feishu',
+  'pushplus',
+  'webhook',
+  'ntfy',
+  'bark',
+  'gotify',
+  'email',
+] as const;
 export type ChannelType = (typeof CHANNEL_TYPES)[number];
 
 export const CHANNEL_TYPE_META: Record<ChannelType, { label: string; description: string }> = {
@@ -12,6 +20,7 @@ export const CHANNEL_TYPE_META: Record<ChannelType, { label: string; description
   ntfy: { label: 'ntfy', description: '官方或自建 ntfy' },
   bark: { label: 'Bark', description: 'iOS Bark 推送' },
   gotify: { label: 'Gotify', description: '自托管 Gotify' },
+  email: { label: '邮件（SMTP）', description: '自建或企业 SMTP 发信' },
 };
 
 export const NOTIFICATION_EVENTS = [
@@ -55,6 +64,7 @@ export interface ClearFlags {
   headerValue: boolean;
   signingSecret: boolean;
   key: boolean;
+  password: boolean;
 }
 
 export const EMPTY_CLEAR_FLAGS: ClearFlags = {
@@ -63,6 +73,7 @@ export const EMPTY_CLEAR_FLAGS: ClearFlags = {
   headerValue: false,
   signingSecret: false,
   key: false,
+  password: false,
 };
 
 export interface ChannelMeta {
@@ -74,6 +85,13 @@ export interface ChannelMeta {
   group?: string;
   sound?: string;
   level?: string;
+  host?: string;
+  port?: number;
+  secure?: boolean;
+  allowInsecureAuth?: boolean;
+  username?: string;
+  from?: string;
+  to?: string[];
 }
 
 export interface ChannelView {
@@ -115,6 +133,15 @@ function readMeta(channel: NotificationChannelView): ChannelMeta {
     group: pickString(meta, 'group') || undefined,
     sound: pickString(meta, 'sound') || undefined,
     level: pickString(meta, 'level') || undefined,
+    host: pickString(meta, 'host') || undefined,
+    port: typeof meta.port === 'number' ? meta.port : undefined,
+    secure: meta.secure === true,
+    allowInsecureAuth: meta.allowInsecureAuth === true,
+    username: pickString(meta, 'username') || undefined,
+    from: pickString(meta, 'from') || undefined,
+    to: Array.isArray(meta.to)
+      ? meta.to.filter((item): item is string => typeof item === 'string')
+      : undefined,
   };
 }
 
@@ -156,9 +183,24 @@ export const channelFormSchema = z.object({
   group: z.string(),
   sound: z.string(),
   level: z.string(),
+  host: z.string(),
+  port: z.string(),
+  secure: z.boolean(),
+  allowInsecureAuth: z.boolean(),
+  username: z.string(),
+  password: z.string(),
+  from: z.string(),
+  to: z.string(),
 });
 
 export type ChannelFormValues = z.infer<typeof channelFormSchema>;
+
+export function splitEmailList(value: string): string[] {
+  return value
+    .split(/[,，;；\s]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
 
 export function splitTags(value: string): string[] {
   return value
@@ -196,6 +238,14 @@ export function channelFormDefaults(channel: NotificationChannelView | null): Ch
     group: meta.group ?? '',
     sound: meta.sound ?? '',
     level: meta.level ?? 'active',
+    host: meta.host ?? '',
+    port: String(meta.port ?? 587),
+    secure: meta.secure === true,
+    allowInsecureAuth: meta.allowInsecureAuth === true,
+    username: meta.username ?? '',
+    password: '',
+    from: meta.from ?? '',
+    to: meta.to?.join(', ') ?? '',
   };
 }
 
@@ -246,6 +296,18 @@ export function buildChannelPayload(values: ChannelFormValues, clear: ClearFlags
     if (token) payload.token = token;
     if (clear.token) payload.clearToken = true;
     if (values.priority.trim()) payload.priority = Number(values.priority);
+  } else if (values.type === 'email') {
+    payload.host = values.host.trim();
+    payload.port = Number(values.port) || 25;
+    payload.secure = values.secure;
+    payload.allowInsecureAuth = values.allowInsecureAuth;
+    const username = values.username.trim();
+    const password = values.password.trim();
+    if (username) payload.username = username;
+    if (password) payload.password = password;
+    if (clear.password) payload.clearPassword = true;
+    payload.from = values.from.trim();
+    payload.to = splitEmailList(values.to);
   }
   return payload;
 }

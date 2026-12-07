@@ -11,6 +11,7 @@ import { assertSafeUrl } from '../../../tvbox/core/index.js';
 import { timing } from './timing.js';
 import { ERROR_MESSAGES, classifyFetchError, classifySafeUrlError, errorReason } from './errors.js';
 import { buildChannelRequestWithDeps } from './request.js';
+import { sendSmtpMail } from '../../../notifications/delivery/smtp.js';
 
 const REDIRECT_LIMIT = 5;
 const MAX_RESPONSE_BYTES = 64 * 1024;
@@ -258,6 +259,14 @@ function resolveAllowPrivate(deps, channel, url) {
  * 中的 token 发到新 host；单次尝试 10s 超时；响应体最多读 64KB。
  */
 export async function deliverOnceWithDeps(deps, { channel, payload }) {
+  if (channel.type === 'email') {
+    return sendSmtpMail({
+      config: channel.config || {},
+      title: payload.title,
+      message: payload.message,
+      deadline: Date.now() + timing.timeoutMs,
+    });
+  }
   const request = buildChannelRequestWithDeps(deps, channel, payload);
   if (!request.url) {
     return { ok: false, kind: 'invalid_url', status: 0, message: ERROR_MESSAGES.invalid_url };

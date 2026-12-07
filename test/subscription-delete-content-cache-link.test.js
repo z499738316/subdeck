@@ -12,6 +12,7 @@ import { generateSecretKey } from '../src/platform/crypto.js';
 import { subscriptionIdForName } from '../src/modules/b3b/subscription-id.js';
 import { startSubstoreStub } from './helpers/substore-stub-engine.js';
 import {
+  ageCache,
   createAggregateViaApi,
   deleteAggregateQuietly,
   insertLegacyAggregateRow,
@@ -453,6 +454,7 @@ test('AC-05：删除后公开链接不再回流已删节点；编辑保存后恢
 
     // 对照：删除前同源故障会回退旧快照（回流机理存在）。
     stub.setBehavior({ kind: 'http-error', status: 404, collection: `__subdeck_agg_${a.id}` });
+    ageCache(instance, a.id, 'mihomo');
     const stale = await publicGet(`/sub/${a.slug}`);
     assert.equal(stale.status, 200, stale.text);
     assert.equal(stale.text, C0, '删除前 stale 回退旧内容');

@@ -64,7 +64,8 @@ COPY package.json package-lock.json .npmrc ./
 RUN npm ci
 COPY scripts ./scripts
 COPY web ./web
-RUN npm run build:web
+ARG VITE_BASE_PATH=/
+RUN VITE_BASE_PATH="$VITE_BASE_PATH" npm run build:web
 
 # ---------------------------------------------------------------------------
 # Go 采集器（构建期下载固定工具链并校验 SHA-256；运行镜像不含 Go）

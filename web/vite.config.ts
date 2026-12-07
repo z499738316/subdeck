@@ -2,14 +2,16 @@ import path from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { normalizeBasePath } from './src/lib/normalize-base';
 
 /*
- * 工作台挂在根路径；构建产物写回仓库根 public/，由 Node 静态服务直接提供。
+ * 默认挂在根路径；设置 VITE_BASE_PATH 可为子路径反向代理构建（如 /deck/）。
+ * 构建产物写回仓库根 public/，由 Node 静态服务直接提供（反代剥离前缀）。
  * 开发服务器只代理 4.1 新路径（/deck、/cc、/i、/status-page 已移除），页面仍由 Vite 提供。
  */
 export default defineConfig({
   root: import.meta.dirname,
-  base: '/',
+  base: normalizeBasePath(process.env.VITE_BASE_PATH || '/'),
   publicDir: 'public',
   plugins: [react(), tailwindcss()],
   resolve: {

@@ -90,13 +90,13 @@ export type SubscriptionLinkResponse = { data: { url: string; hasAccessToken: bo
 export type NotificationEmptyQuery = Record<string, never>;
 export type NotificationEmptyBody = Record<string, never>;
 export type NotificationIdParams = { id: string };
-export type NotificationChannelCreate = { name: string; type: 'feishu' | 'pushplus' | 'webhook' | 'ntfy' | 'bark' | 'gotify'; enabled?: boolean; events?: Array<'source_sync_failed' | 'subscription_threshold' | 'book_source_check_failed' | 'ai_gateway_error_burst' | 'tvbox_check_failed' | 'mcp_check_failed' | 'mcp_tools_changed' | 'ai_budget_alert' | 'service_down' | 'service_recovered'>; url?: string; token?: string; headerName?: string; headerValue?: string; signingSecret?: string; topic?: string; priority?: number; tags?: Array<string>; key?: string; group?: string; sound?: string; level?: 'active' | 'timeSensitive' | 'passive' };
-export type NotificationChannelUpdate = { name?: string; type?: 'feishu' | 'pushplus' | 'webhook' | 'ntfy' | 'bark' | 'gotify'; enabled?: boolean; events?: Array<'source_sync_failed' | 'subscription_threshold' | 'book_source_check_failed' | 'ai_gateway_error_burst' | 'tvbox_check_failed' | 'mcp_check_failed' | 'mcp_tools_changed' | 'ai_budget_alert' | 'service_down' | 'service_recovered'>; url?: string; token?: string; headerName?: string; headerValue?: string; signingSecret?: string; topic?: string; priority?: number; tags?: Array<string>; key?: string; group?: string; sound?: string; level?: 'active' | 'timeSensitive' | 'passive'; clearUrl?: boolean; clearToken?: boolean; clearHeaderValue?: boolean; clearSigningSecret?: boolean; clearKey?: boolean };
-export type NotificationChannelDraft = { name?: string; type?: 'feishu' | 'pushplus' | 'webhook' | 'ntfy' | 'bark' | 'gotify'; enabled?: boolean; events?: Array<'source_sync_failed' | 'subscription_threshold' | 'book_source_check_failed' | 'ai_gateway_error_burst' | 'tvbox_check_failed' | 'mcp_check_failed' | 'mcp_tools_changed' | 'ai_budget_alert' | 'service_down' | 'service_recovered'>; url?: string; token?: string; headerName?: string; headerValue?: string; signingSecret?: string; topic?: string; priority?: number; tags?: Array<string>; key?: string; group?: string; sound?: string; level?: 'active' | 'timeSensitive' | 'passive'; id?: number };
+export type NotificationChannelCreate = { name: string; type: 'feishu' | 'pushplus' | 'webhook' | 'ntfy' | 'bark' | 'gotify' | 'email'; enabled?: boolean; events?: Array<'source_sync_failed' | 'subscription_threshold' | 'book_source_check_failed' | 'ai_gateway_error_burst' | 'tvbox_check_failed' | 'mcp_check_failed' | 'mcp_tools_changed' | 'ai_budget_alert' | 'service_down' | 'service_recovered'>; url?: string; token?: string; headerName?: string; headerValue?: string; signingSecret?: string; topic?: string; priority?: number; tags?: Array<string>; key?: string; group?: string; sound?: string; level?: 'active' | 'timeSensitive' | 'passive'; host?: string; port?: number; secure?: boolean; allowInsecureAuth?: boolean; username?: string; password?: string; from?: string; to?: Array<string> };
+export type NotificationChannelUpdate = { name?: string; type?: 'feishu' | 'pushplus' | 'webhook' | 'ntfy' | 'bark' | 'gotify' | 'email'; enabled?: boolean; events?: Array<'source_sync_failed' | 'subscription_threshold' | 'book_source_check_failed' | 'ai_gateway_error_burst' | 'tvbox_check_failed' | 'mcp_check_failed' | 'mcp_tools_changed' | 'ai_budget_alert' | 'service_down' | 'service_recovered'>; url?: string; token?: string; headerName?: string; headerValue?: string; signingSecret?: string; topic?: string; priority?: number; tags?: Array<string>; key?: string; group?: string; sound?: string; level?: 'active' | 'timeSensitive' | 'passive'; host?: string; port?: number; secure?: boolean; allowInsecureAuth?: boolean; username?: string; password?: string; from?: string; to?: Array<string>; clearUrl?: boolean; clearToken?: boolean; clearHeaderValue?: boolean; clearSigningSecret?: boolean; clearKey?: boolean; clearPassword?: boolean };
+export type NotificationChannelDraft = { name?: string; type?: 'feishu' | 'pushplus' | 'webhook' | 'ntfy' | 'bark' | 'gotify' | 'email'; enabled?: boolean; events?: Array<'source_sync_failed' | 'subscription_threshold' | 'book_source_check_failed' | 'ai_gateway_error_burst' | 'tvbox_check_failed' | 'mcp_check_failed' | 'mcp_tools_changed' | 'ai_budget_alert' | 'service_down' | 'service_recovered'>; url?: string; token?: string; headerName?: string; headerValue?: string; signingSecret?: string; topic?: string; priority?: number; tags?: Array<string>; key?: string; group?: string; sound?: string; level?: 'active' | 'timeSensitive' | 'passive'; host?: string; port?: number; secure?: boolean; allowInsecureAuth?: boolean; username?: string; password?: string; from?: string; to?: Array<string>; id?: number };
 export type NotificationChannelEnabled = { enabled: boolean };
-export type NotificationChannelView = { id: number; name: string; type: string; typeLabel: string; legacy: boolean; sendable: boolean; enabled: boolean; events: Array<'source_sync_failed' | 'subscription_threshold' | 'book_source_check_failed' | 'ai_gateway_error_burst' | 'tvbox_check_failed' | 'mcp_check_failed' | 'mcp_tools_changed' | 'ai_budget_alert' | 'service_down' | 'service_recovered' | 'test'>; configAvailable: boolean; maskedTarget: string; hasSecret: boolean; meta: { headerName?: string; hasSigningSecret?: boolean; hasHeaderValue?: boolean; priority?: number; tags?: Array<string>; group?: string; sound?: string; level?: string }; lastTestAt: string; createdAt: string; updatedAt: string };
-export type NotificationChannelListResponse = { data: Array<{ id: number; name: string; type: string; typeLabel: string; legacy: boolean; sendable: boolean; enabled: boolean; events: Array<'source_sync_failed' | 'subscription_threshold' | 'book_source_check_failed' | 'ai_gateway_error_burst' | 'tvbox_check_failed' | 'mcp_check_failed' | 'mcp_tools_changed' | 'ai_budget_alert' | 'service_down' | 'service_recovered' | 'test'>; configAvailable: boolean; maskedTarget: string; hasSecret: boolean; meta: { headerName?: string; hasSigningSecret?: boolean; hasHeaderValue?: boolean; priority?: number; tags?: Array<string>; group?: string; sound?: string; level?: string }; lastTestAt: string; createdAt: string; updatedAt: string }> };
-export type NotificationChannelMutationResponse = { data: { channel: { id: number; name: string; type: string; typeLabel: string; legacy: boolean; sendable: boolean; enabled: boolean; events: Array<'source_sync_failed' | 'subscription_threshold' | 'book_source_check_failed' | 'ai_gateway_error_burst' | 'tvbox_check_failed' | 'mcp_check_failed' | 'mcp_tools_changed' | 'ai_budget_alert' | 'service_down' | 'service_recovered' | 'test'>; configAvailable: boolean; maskedTarget: string; hasSecret: boolean; meta: { headerName?: string; hasSigningSecret?: boolean; hasHeaderValue?: boolean; priority?: number; tags?: Array<string>; group?: string; sound?: string; level?: string }; lastTestAt: string; createdAt: string; updatedAt: string } } };
+export type NotificationChannelView = { id: number; name: string; type: string; typeLabel: string; legacy: boolean; sendable: boolean; enabled: boolean; events: Array<'source_sync_failed' | 'subscription_threshold' | 'book_source_check_failed' | 'ai_gateway_error_burst' | 'tvbox_check_failed' | 'mcp_check_failed' | 'mcp_tools_changed' | 'ai_budget_alert' | 'service_down' | 'service_recovered' | 'test'>; configAvailable: boolean; maskedTarget: string; hasSecret: boolean; meta: { headerName?: string; hasSigningSecret?: boolean; hasHeaderValue?: boolean; priority?: number; tags?: Array<string>; group?: string; sound?: string; level?: string; host?: string; port?: number; secure?: boolean; allowInsecureAuth?: boolean; username?: string; from?: string; to?: Array<string> }; lastTestAt: string; createdAt: string; updatedAt: string };
+export type NotificationChannelListResponse = { data: Array<{ id: number; name: string; type: string; typeLabel: string; legacy: boolean; sendable: boolean; enabled: boolean; events: Array<'source_sync_failed' | 'subscription_threshold' | 'book_source_check_failed' | 'ai_gateway_error_burst' | 'tvbox_check_failed' | 'mcp_check_failed' | 'mcp_tools_changed' | 'ai_budget_alert' | 'service_down' | 'service_recovered' | 'test'>; configAvailable: boolean; maskedTarget: string; hasSecret: boolean; meta: { headerName?: string; hasSigningSecret?: boolean; hasHeaderValue?: boolean; priority?: number; tags?: Array<string>; group?: string; sound?: string; level?: string; host?: string; port?: number; secure?: boolean; allowInsecureAuth?: boolean; username?: string; from?: string; to?: Array<string> }; lastTestAt: string; createdAt: string; updatedAt: string }> };
+export type NotificationChannelMutationResponse = { data: { channel: { id: number; name: string; type: string; typeLabel: string; legacy: boolean; sendable: boolean; enabled: boolean; events: Array<'source_sync_failed' | 'subscription_threshold' | 'book_source_check_failed' | 'ai_gateway_error_burst' | 'tvbox_check_failed' | 'mcp_check_failed' | 'mcp_tools_changed' | 'ai_budget_alert' | 'service_down' | 'service_recovered' | 'test'>; configAvailable: boolean; maskedTarget: string; hasSecret: boolean; meta: { headerName?: string; hasSigningSecret?: boolean; hasHeaderValue?: boolean; priority?: number; tags?: Array<string>; group?: string; sound?: string; level?: string; host?: string; port?: number; secure?: boolean; allowInsecureAuth?: boolean; username?: string; from?: string; to?: Array<string> }; lastTestAt: string; createdAt: string; updatedAt: string } } };
 export type NotificationTestResult = { ok: boolean; kind: string; status: number; message: string; errorKind: string; durationMs: number; deliveryId: number };
 export type NotificationTestResponse = { data: { ok: boolean; kind: string; status: number; message: string; errorKind: string; durationMs: number; deliveryId: number } };
 export type NotificationDeliveryView = { id: number; createdAt: string; eventType: string; eventLabel: string; objectName: string; channelId: number | null; channelName: string; result: string; reason: string; attempts: number; durationMs: number };
@@ -232,6 +232,9 @@ export type McpDiff = { added: Array<string>; removed: Array<string>; toolCount:
 export type SetupRequest = { username: string; password: string };
 export type LoginRequest = { username: string; password: string };
 export type AuthUserResponse = { data: { user: { username: string } } };
+export type AuthLoginResponse = { data?: { user?: { username: string }; mfaRequired?: boolean; challenge?: string } };
+export type LoginTwoFactorRequest = { challenge: string; code: string };
+export type LoginTwoFactorResponse = { data: { user: { username: string } } };
 export type MeResponse = { data: { initialized: boolean; authenticated: boolean; username: string | null; version: string; icpNumber: string; policeNumber: string; csrfToken: string } };
 export type ApiError = { error: { code: string; message: string; fieldErrors: Array<FieldError>; requestId: string; details?: { parameter?: string; index?: number; length?: number; missing?: Array<string>; status?: 'queued' | 'running' | 'finished' | 'failed' | 'cancelled'; activeRunId?: string; type?: string; reasons?: Array<string>; reason?: string; nextAllowedAt?: string; tool?: string } } };
 export type FieldError = { path: string; message: string };
@@ -244,6 +247,12 @@ export type SettingsResponse = { data: { settings: { aiBaseUrl: string; aiModel:
 export type AiKeyRevealResponse = { data: { apiKey: string } };
 export type PasswordUpdateRequest = { currentPassword: string; newPassword?: string; username?: string };
 export type PasswordUpdateResponse = { data: { username: string; passwordChanged: boolean } };
+export type TwoFactorStatusResponse = { data: { available: boolean; required: boolean; enabled: boolean; configured: boolean; recoveryCodesRemaining: number; pending: boolean } };
+export type TwoFactorSetupResponse = { data: { secret: string; otpauthUrl: string; account: string } };
+export type TwoFactorEnableRequest = { code: string };
+export type TwoFactorEnableResponse = { data: { enabled: boolean; recoveryCodes: Array<string> } };
+export type TwoFactorDisableRequest = { password: string; code: string };
+export type TwoFactorDisableResponse = { data: { enabled: boolean } };
 export type AiTestResponse = { data: { ok: true; model: string; latencyMs: number } };
 export type PricingPreviewRequest = { expression: string; usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; characters?: number; images?: number; requests?: number; audioSeconds?: number; videoSeconds?: number; units?: number; protocol?: 'anthropic' | 'openai' }; time?: string };
 export type PricingPreviewResponse = { data: { cost: number; tier: string; holiday: boolean; workday: boolean; time: string; weekday: number; variables: Record<string, unknown>; warnings: Array<string>; usage: { input: number; output: number; cacheRead: number; cacheWrite: number; characters: number; audioSeconds: number; images: number; videoSeconds: number; units: number; requests: number; protocol: 'anthropic' | 'openai'; billableInput: number } } };
@@ -292,6 +301,7 @@ export const API_PATHS = {
   aiPricingPreview: '/api/v1/ai/pricing/preview',
   aiUsage: '/api/v1/ai/usage',
   authLogin: '/api/v1/auth/login',
+  authLoginTwoFactor: '/api/v1/auth/login/2fa',
   authLogout: '/api/v1/auth/logout',
   authMe: '/api/v1/auth/me',
   authSetup: '/api/v1/auth/setup',
@@ -407,6 +417,10 @@ export const API_PATHS = {
   settingsGet: '/api/v1/settings',
   settingsRevealAiKey: '/api/v1/settings/secrets/ai-key/reveal',
   settingsTestAi: '/api/v1/settings/ai/test',
+  settingsTwoFactorDisable: '/api/v1/settings/2fa/disable',
+  settingsTwoFactorEnable: '/api/v1/settings/2fa/enable',
+  settingsTwoFactorSetup: '/api/v1/settings/2fa/setup',
+  settingsTwoFactorStatus: '/api/v1/settings/2fa',
   settingsUpdate: '/api/v1/settings',
   settingsUpdatePassword: '/api/v1/settings/password',
   statsTraffic: '/api/v1/stats/traffic',
@@ -453,6 +467,7 @@ export const API_OPERATIONS = {
   aiPricingPreview: { method: 'POST', path: '/api/v1/ai/pricing/preview' },
   aiUsage: { method: 'GET', path: '/api/v1/ai/usage' },
   authLogin: { method: 'POST', path: '/api/v1/auth/login' },
+  authLoginTwoFactor: { method: 'POST', path: '/api/v1/auth/login/2fa' },
   authLogout: { method: 'POST', path: '/api/v1/auth/logout' },
   authMe: { method: 'GET', path: '/api/v1/auth/me' },
   authSetup: { method: 'POST', path: '/api/v1/auth/setup' },
@@ -568,6 +583,10 @@ export const API_OPERATIONS = {
   settingsGet: { method: 'GET', path: '/api/v1/settings' },
   settingsRevealAiKey: { method: 'POST', path: '/api/v1/settings/secrets/ai-key/reveal' },
   settingsTestAi: { method: 'POST', path: '/api/v1/settings/ai/test' },
+  settingsTwoFactorDisable: { method: 'POST', path: '/api/v1/settings/2fa/disable' },
+  settingsTwoFactorEnable: { method: 'POST', path: '/api/v1/settings/2fa/enable' },
+  settingsTwoFactorSetup: { method: 'POST', path: '/api/v1/settings/2fa/setup' },
+  settingsTwoFactorStatus: { method: 'GET', path: '/api/v1/settings/2fa' },
   settingsUpdate: { method: 'PUT', path: '/api/v1/settings' },
   settingsUpdatePassword: { method: 'PUT', path: '/api/v1/settings/password' },
   statsTraffic: { method: 'GET', path: '/api/v1/stats/traffic' },

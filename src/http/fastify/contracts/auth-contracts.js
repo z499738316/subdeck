@@ -3,6 +3,13 @@
  * 运行期路由校验（auth-routes.js）与 scripts/contract/generate.mjs 共用；
  * 纯常量、无副作用，不包含任何密钥/真实地址。
  */
+import {
+  AUTH_LOGIN_RESPONSE,
+  LOGIN_TWO_FACTOR_REQUEST,
+  LOGIN_TWO_FACTOR_RESPONSE,
+} from './two-factor-contracts.js';
+
+export { AUTH_LOGIN_RESPONSE, LOGIN_TWO_FACTOR_REQUEST, LOGIN_TWO_FACTOR_RESPONSE };
 
 export const EMPTY_QUERY = { type: 'object', properties: {} };
 
@@ -130,6 +137,9 @@ export const API_SCHEMAS = Object.freeze({
   SetupRequest: SETUP_REQUEST,
   LoginRequest: LOGIN_REQUEST,
   AuthUserResponse: AUTH_USER_RESPONSE,
+  AuthLoginResponse: AUTH_LOGIN_RESPONSE,
+  LoginTwoFactorRequest: LOGIN_TWO_FACTOR_REQUEST,
+  LoginTwoFactorResponse: LOGIN_TWO_FACTOR_RESPONSE,
   MeResponse: ME_RESPONSE,
   ApiError: API_ERROR,
   FieldError: FIELD_ERROR,
@@ -153,10 +163,19 @@ export const AUTH_ROUTES = Object.freeze([
     method: 'POST',
     path: '/api/v1/auth/login',
     operationId: 'authLogin',
-    summary: '管理员登录',
+    summary: '管理员登录（启用两步验证时返回挑战）',
     body: 'LoginRequest',
-    success: { status: 200, schema: 'AuthUserResponse' },
+    success: { status: 200, schema: 'AuthLoginResponse' },
     errors: [400, 403, 405, 409, 413, 415, 422, 429, 500],
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/auth/login/2fa',
+    operationId: 'authLoginTwoFactor',
+    summary: '两步验证登录',
+    body: 'LoginTwoFactorRequest',
+    success: { status: 200, schema: 'LoginTwoFactorResponse' },
+    errors: [400, 401, 403, 405, 409, 413, 415, 422, 429, 500],
   },
   {
     method: 'POST',

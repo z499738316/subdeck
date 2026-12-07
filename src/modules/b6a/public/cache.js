@@ -7,6 +7,8 @@ import { sha1 } from './util.js';
 
 export const SUBSCRIPTION_CONTENT_CACHE_GENERATOR = 'subscription-content-v1';
 export const SUBSCRIPTION_CONTENT_CACHE_COOLDOWN_MS = 300 * 1000;
+/** 成功内容短 TTL：吸收客户端突发拉取，避免每个请求都打订阅引擎。 */
+export const SUBSCRIPTION_CONTENT_FRESH_MS = 30 * 1000;
 const ERROR_MAX = 1000;
 
 function enabledMembers(config, isSubscriptionEnabled) {
@@ -68,6 +70,13 @@ function isCooldownActive(lastFailedAt, now) {
   return elapsed >= 0 && elapsed < SUBSCRIPTION_CONTENT_CACHE_COOLDOWN_MS;
 }
 
+function isFresh(cachedAt, now) {
+  const cached = Date.parse(String(cachedAt || ''));
+  if (!Number.isFinite(cached)) return false;
+  const elapsed = Number(now) - cached;
+  return elapsed >= 0 && elapsed < SUBSCRIPTION_CONTENT_FRESH_MS;
+}
+
 function readRow(db, aggregateId, formatId) {
   try {
     return (
@@ -100,6 +109,7 @@ export function inspectAggregateContentCache(
     signature,
     row,
     matched,
+    fresh: matched && isFresh(row.cached_at, now),
     cooldownActive: matched && isCooldownActive(row.last_failed_at, now),
   };
 }

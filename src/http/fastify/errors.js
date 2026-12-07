@@ -53,6 +53,7 @@ export const ERROR_MESSAGES = Object.freeze({
   unavailable: '服务不可用',
   timeout: '上游服务超时',
   vm_unavailable: '长期历史暂不可用',
+  two_factor_unavailable: '两步验证暂不可用，请恢复 secret.key',
 });
 export const DEFAULT_CODE_BY_STATUS = Object.freeze({
   400: 'invalid_query',
@@ -80,6 +81,7 @@ const SAFE_5XX_CODES = new Set([
   'unavailable',
   'timeout',
   'vm_unavailable',
+  'two_factor_unavailable',
 ]);
 
 const BUILTIN_ERRORS = Object.freeze({

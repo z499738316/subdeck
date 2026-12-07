@@ -5,6 +5,7 @@ import type { NotificationChannelView } from '@/lib/contracts/generated';
 import { ChannelSecretField } from './channel-secret-field';
 import { errorOf, hasSecret, metaFlag, savedMask, type Shared } from './channel-type-shared';
 import { BarkFields, GotifyFields, NtfyFields } from './channel-type-extra-fields';
+import { EmailFields } from './channel-type-email-fields';
 import type { ChannelFormValues, ClearFlags } from './notify-model';
 
 export interface ChannelTypeFieldsProps {
@@ -151,5 +152,6 @@ export function ChannelTypeFields(props: ChannelTypeFieldsProps) {
   if (type === 'webhook') return <WebhookFields {...props} />;
   if (type === 'ntfy') return <NtfyFields {...props} />;
   if (type === 'bark') return <BarkFields {...props} />;
+  if (type === 'email') return <EmailFields {...props} />;
   return <GotifyFields {...props} />;
 }

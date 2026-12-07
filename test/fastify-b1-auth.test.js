@@ -490,7 +490,13 @@ test('公开白名单：仅 /health + 根路径 auth 路由，无 csrf:false', (
       .filter((entry) => entry.config?.auth === false)
       .map((entry) => entry.url)
       .sort(),
-    ['/api/v1/auth/login', '/api/v1/auth/logout', '/api/v1/auth/me', '/api/v1/auth/setup'],
+    [
+      '/api/v1/auth/login',
+      '/api/v1/auth/login/2fa',
+      '/api/v1/auth/logout',
+      '/api/v1/auth/me',
+      '/api/v1/auth/setup',
+    ],
   );
   assert.equal(
     entries.some((entry) => entry.url.startsWith('/deck')),

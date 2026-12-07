@@ -16,6 +16,8 @@
 import {
   readBarkLevel,
   readChannelPriority,
+  readEmailAddress,
+  readEmailList,
   readFeishuUrl,
   readHttpUrl,
   readNtfyTags,
@@ -24,13 +26,15 @@ import {
   readOptionalText,
   readPushplusToken,
   readSecretValue,
+  readSmtpHost,
+  readSmtpPort,
 } from './readers.js';
 
 export const NTFY_DEFAULT_SERVER = 'https://ntfy.sh';
 export const BARK_DEFAULT_SERVER = 'https://api.day.app';
 export const SIGNING_SECRET_MIN = 16;
 export const SIGNING_SECRET_MAX = 256;
-export const NEW_CHANNEL_TYPES = new Set(['ntfy', 'bark', 'gotify']);
+export const NEW_CHANNEL_TYPES = new Set(['ntfy', 'bark', 'gotify', 'email']);
 
 function readCommonChannelFields(input, existing, type, converting, errors, deps) {
   const { NOTIFICATION_EVENTS, clampText } = deps;
@@ -64,6 +68,7 @@ function applyChannelConfig(input, type, oldConfig, errors, deps) {
   else if (type === 'ntfy') applyNtfyChannel(config, input, oldConfig, errors);
   else if (type === 'bark') applyBarkChannel(config, input, oldConfig, errors);
   else if (type === 'gotify') applyGotifyChannel(config, input, oldConfig, errors);
+  else if (type === 'email') applyEmailChannel(config, input, oldConfig, errors);
   return config;
 }
 
@@ -194,6 +199,60 @@ function applyBarkChannel(config, input, oldConfig, errors) {
   else config.level = levelResult.value;
 }
 
+function applyEmailChannel(config, input, oldConfig, errors) {
+  const hostResult = readSmtpHost(input.host !== undefined ? input.host : oldConfig?.host);
+  if (hostResult.error) errors.push(hostResult.error);
+  else config.host = hostResult.value;
+
+  const portResult = readSmtpPort(input.port, oldConfig?.port);
+  if (portResult.error) errors.push(portResult.error);
+  else config.port = portResult.value;
+
+  config.secure = input.secure === undefined ? oldConfig?.secure === true : Boolean(input.secure);
+  config.allowInsecureAuth =
+    input.allowInsecureAuth === undefined
+      ? oldConfig?.allowInsecureAuth === true
+      : Boolean(input.allowInsecureAuth);
+
+  const usernameResult = readOptionalText(
+    input,
+    'username',
+    oldConfig?.username,
+    256,
+    'SMTP 用户名',
+  );
+  if (usernameResult.error) errors.push(usernameResult.error);
+  else if (usernameResult.value) {
+    // eslint-disable-next-line no-control-regex -- 拒绝 SMTP 用户名中的控制字符
+    if (/[\u0000-\u001f\u007f]/.test(usernameResult.value)) {
+      errors.push('SMTP 用户名不能包含控制字符');
+    } else {
+      config.username = usernameResult.value;
+    }
+  }
+
+  const passwordResult = readSecretValue(input, 'password', oldConfig?.password, {
+    clear: Boolean(input.clearPassword),
+    label: 'SMTP 密码',
+    max: 512,
+  });
+  if (passwordResult.error) errors.push(passwordResult.error);
+  else if (passwordResult.value) config.password = passwordResult.value;
+
+  const fromResult = readEmailAddress(
+    input.from !== undefined ? input.from : oldConfig?.from,
+    '发件人',
+  );
+  if (fromResult.error) errors.push(fromResult.error);
+  else config.from = fromResult.value;
+
+  const toResult = readEmailList(input.to !== undefined ? input.to : oldConfig?.to);
+  if (toResult.error) errors.push(toResult.error);
+  else config.to = toResult.value;
+
+  if (config.password && !config.username) errors.push('填写 SMTP 密码时必须填写用户名');
+}
+
 function applyGotifyChannel(config, input, oldConfig, errors) {
   const urlBlank = input.url === undefined || String(input.url).trim() === '';
   const urlResult = readHttpUrl(urlBlank ? oldConfig?.url || '' : input.url, {
@@ -254,7 +313,14 @@ export function normalizeChannelFields(input, existing, deps) {
 
   const config = applyChannelConfig(input, type, oldConfig, errors, deps);
 
-  if (unavailable && !config.url && !config.token && !config.headerValue && !config.key) {
+  if (
+    unavailable &&
+    !config.url &&
+    !config.token &&
+    !config.headerValue &&
+    !config.key &&
+    !config.host
+  ) {
     errors.push('已保存的配置不可用，请重新填写');
   }
   return { errors, value: { name, type, enabled, events, config } };

@@ -2,7 +2,7 @@
  * B3b notifications 契约 registry：请求/响应 JSON Schema 与路由表。
  * 纯常量，不 import Fastify/db/service/环境；OpenAPI 与运行期校验同源。
  */
-const TYPES = ['feishu', 'pushplus', 'webhook', 'ntfy', 'bark', 'gotify'];
+const TYPES = ['feishu', 'pushplus', 'webhook', 'ntfy', 'bark', 'gotify', 'email'];
 const EVENTS = [
   'source_sync_failed',
   'subscription_threshold',
@@ -50,6 +50,14 @@ const CHANNEL_FIELDS = {
   group: str({ maxLength: 64 }),
   sound: str({ maxLength: 64 }),
   level: str({ enum: BARK_LEVELS }),
+  host: str({ maxLength: 255 }),
+  port: int({ minimum: 1, maximum: 65535 }),
+  secure: bool(),
+  allowInsecureAuth: bool(),
+  username: str({ maxLength: 256 }),
+  password: str({ maxLength: 512 }),
+  from: str({ maxLength: 254 }),
+  to: arr(str({ maxLength: 254 }), { maxItems: 10 }),
 };
 
 const CHANNEL_CREATE = obj(CHANNEL_FIELDS, ['name', 'type']);
@@ -60,6 +68,7 @@ const CHANNEL_UPDATE = obj({
   clearHeaderValue: bool(),
   clearSigningSecret: bool(),
   clearKey: bool(),
+  clearPassword: bool(),
 });
 const CHANNEL_DRAFT = obj({ ...CHANNEL_FIELDS, id: int({ minimum: 1 }) });
 const CHANNEL_ENABLED = obj({ enabled: bool() }, ['enabled']);
@@ -73,6 +82,13 @@ const CHANNEL_META = obj({
   group: str(),
   sound: str(),
   level: str(),
+  host: str(),
+  port: int(),
+  secure: bool(),
+  allowInsecureAuth: bool(),
+  username: str(),
+  from: str(),
+  to: arr(str()),
 });
 const CHANNEL_VIEW = obj(
   {

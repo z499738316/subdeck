@@ -18,6 +18,7 @@ import {
 } from '../contracts/settings-contracts.js';
 import { createTarGz } from '../../../modules/backup/tar.js';
 import { EmptyBodySchema, sendData } from './route-helpers.js';
+import { registerTwoFactorRoutes } from './two-factor-routes.js';
 import { adminUsername, writeAudit } from './audit-helper.js';
 import {
   credentialsUpdateAudit,
@@ -243,6 +244,7 @@ export function registerSettingsRoutes(app, context) {
   registerPutSettings(app, context);
   registerReveal(app, context);
   registerPassword(app, context);
+  registerTwoFactorRoutes(app, context);
   registerAiTest(app, context);
   registerPricing(app, context);
 }

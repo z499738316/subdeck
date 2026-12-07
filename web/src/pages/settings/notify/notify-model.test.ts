@@ -85,3 +85,55 @@ describe('通知渠道模型 · 测试结果', () => {
     });
   });
 });
+
+describe('通知渠道模型 · 邮件（SMTP）', () => {
+  const channel = makeChannel({
+    type: 'email',
+    hasSecret: true,
+    maskedTarget: 'smtp.example.test:587',
+    meta: {
+      host: 'smtp.example.test',
+      port: 587,
+      secure: false,
+      allowInsecureAuth: false,
+      username: 'bot',
+      from: 'subdeck@example.test',
+      to: ['ops@example.test'],
+    },
+  });
+
+  it('编辑回显非敏感字段，密码留空', () => {
+    const defaults = channelFormDefaults(channel);
+    expect(defaults).toMatchObject({
+      type: 'email',
+      host: 'smtp.example.test',
+      port: '587',
+      secure: false,
+      allowInsecureAuth: false,
+      username: 'bot',
+      from: 'subdeck@example.test',
+      to: 'ops@example.test',
+      password: '',
+    });
+  });
+
+  it('payload 提交邮箱数组、布尔开关与清除密码标记', () => {
+    const defaults = channelFormDefaults(channel);
+    const payload = buildChannelPayload(
+      { ...defaults, to: 'ops@example.test, second@example.test' },
+      { ...EMPTY_CLEAR_FLAGS, password: true },
+    );
+    expect(payload).toMatchObject({
+      type: 'email',
+      host: 'smtp.example.test',
+      port: 587,
+      secure: false,
+      allowInsecureAuth: false,
+      username: 'bot',
+      from: 'subdeck@example.test',
+      to: ['ops@example.test', 'second@example.test'],
+      clearPassword: true,
+    });
+    expect(payload).not.toHaveProperty('password');
+  });
+});

@@ -11,6 +11,7 @@ import { generateSecretKey } from '../src/platform/crypto.js';
 import { subscriptionIdForName } from '../src/modules/b3b/subscription-id.js';
 import { startSubstoreStub } from './helpers/substore-stub-engine.js';
 import {
+  ageCache,
   cacheHeaderValues,
   createAggregateViaApi,
   deleteAggregateQuietly,
@@ -97,6 +98,7 @@ test('AC-03：299 秒不触达、300/301 秒触达；成功清零；成功后立
     stub.state.downloadBody = C0;
     await publicGet(`/sub/${slug}`);
     stub.setBehavior({ kind: 'http-error', status: 404 });
+    ageCache(instance, aggregate.id, 'mihomo');
     assertStale(await publicGet(`/sub/${slug}`), C0, '首次失败');
     const failedAt = readCacheRow(instance, aggregate.id, 'mihomo').last_failed_at;
     assert.ok(Date.parse(failedAt) > 0);
@@ -135,6 +137,7 @@ test('AC-03：299 秒不触达、300/301 秒触达；成功清零；成功后立
 
     stub.setBehavior({ kind: 'http-error', status: 500 });
     stub.resetRequests();
+    ageCache(instance, aggregate.id, 'mihomo');
     assertStale(await publicGet(`/sub/${slug}`), C1, '成功后立即失败');
     assert.equal(engineCalls(), 1, '成功后无旧冷却，立即尝试上游');
     assert.ok(Date.parse(readCacheRow(instance, aggregate.id, 'mihomo').last_failed_at) > 0);
@@ -184,6 +187,7 @@ test('AC-04：进程重启后快照仍在，窗口内/外均 stale；重启本�
     writer.exec('PRAGMA busy_timeout = 5000');
     stub.setBehavior({ kind: 'http-error', status: 404 });
     try {
+      ageCache(second, aggregate.id, 'mihomo');
       writer
         .prepare('UPDATE subscription_content_cache SET last_failed_at = ? WHERE aggregate_id = ?')
         .run(new Date(Date.now() - 100_000).toISOString(), aggregate.id);
@@ -223,6 +227,7 @@ test('AC-06：全停用 503 先于冷却/快照；引擎 503 与引擎未启动�
     await setSubscriptionEnabled(instance, SOURCE, true);
 
     stub.setBehavior({ kind: 'http-error', status: 503, pathPrefix: '/download/collection/' });
+    ageCache(instance, allDisabled.id, 'mihomo');
     const engine503 = await publicGet(`/sub/${allDisabledSlug}`);
     assertStale(engine503, C0, '引擎自身 503 按生成失败回退');
     assert.notEqual(engine503.text, 'All Subscriptions Disabled');
@@ -265,6 +270,7 @@ test('AC-06：引擎未启动 503 有快照回退 stale，无快照维持 503 �
       name: missingSlug,
       config: { subscriptions: [SOURCE] },
     });
+    ageCache(withoutEngine, aggregate.id, 'mihomo');
     const stale = await withoutEngine.request(`/sub/${slug}`, { auth: false });
     assertStale(stale, C0, '引擎未启动 + 快照');
     const missing = await withoutEngine.request(`/sub/${missingSlug}`, { auth: false });
@@ -294,7 +300,6 @@ async function seedMultiFormatWorld(slugA, slugB) {
 }
 
 async function assertMultiFormatIsolation({ slugA, slugB, aggA, hiddenSlug }) {
-  const aMihomoBefore = readCacheRow(instance, aggA.id, 'mihomo');
   stub.setBehavior({
     kind: 'http-error',
     status: 404,
@@ -302,10 +307,12 @@ async function assertMultiFormatIsolation({ slugA, slugB, aggA, hiddenSlug }) {
     target: 'ClashMeta',
   });
   stub.resetRequests();
+  const aMihomoAgedAt = ageCache(instance, aggA.id, 'mihomo');
   assertStale(await publicGet(`/sub/${slugA}`), C0, 'A/mihomo stale');
   assert.equal(engineCalls(), 1);
 
   stub.resetRequests();
+  ageCache(instance, aggA.id, 'shadowrocket');
   const aShadow = await publicGet(`/sub/${slugA}?target=shadowrocket`);
   assert.equal(aShadow.status, 200);
   assert.equal(aShadow.text, SHADOW);
@@ -313,6 +320,10 @@ async function assertMultiFormatIsolation({ slugA, slugB, aggA, hiddenSlug }) {
   assert.equal(engineCalls(), 1);
 
   stub.resetRequests();
+  const aggB = instance.query.get('SELECT id FROM aggregates WHERE slug = ?', [slugB]);
+  const hiddenAgg = instance.query.get('SELECT id FROM aggregates WHERE slug = ?', [hiddenSlug]);
+  if (aggB) ageCache(instance, aggB.id, 'mihomo');
+  if (hiddenAgg) ageCache(instance, hiddenAgg.id, 'mihomo');
   const bFresh = await publicGet(`/sub/${slugB}`);
   assert.equal(bFresh.headers['x-subdeck-cache'], 'fresh');
   assert.equal(bFresh.text, C0);
@@ -321,8 +332,8 @@ async function assertMultiFormatIsolation({ slugA, slugB, aggA, hiddenSlug }) {
   assert.equal(engineCalls(), 2, 'B 与 H 各自触达引擎');
 
   const aMihomoAfter = readCacheRow(instance, aggA.id, 'mihomo');
-  assert.equal(aMihomoAfter.content, aMihomoBefore.content);
-  assert.equal(aMihomoAfter.cached_at, aMihomoBefore.cached_at);
+  assert.equal(aMihomoAfter.content, C0);
+  assert.equal(aMihomoAfter.cached_at, aMihomoAgedAt);
   assert.equal(readCacheRow(instance, aggA.id, 'shadowrocket').content, SHADOW);
 
   stub.setBehavior({
@@ -332,10 +343,11 @@ async function assertMultiFormatIsolation({ slugA, slugB, aggA, hiddenSlug }) {
     target: 'V2Ray',
   });
   stub.resetRequests();
+  ageCache(instance, aggA.id, 'shadowrocket');
   assertStale(await publicGet(`/sub/${slugA}?target=shadowrocket`), SHADOW, 'A/shadowrocket stale');
   const aMihomoUntouched = readCacheRow(instance, aggA.id, 'mihomo');
-  assert.equal(aMihomoUntouched.content, aMihomoBefore.content);
-  assert.equal(aMihomoUntouched.cached_at, aMihomoBefore.cached_at);
+  assert.equal(aMihomoUntouched.content, C0);
+  assert.equal(aMihomoUntouched.cached_at, aMihomoAgedAt);
 
   stub.setBehavior(null);
   updateCacheFields(instance, aggA.id, 'shadowrocket', { last_failed_at: null, last_error: null });
@@ -343,8 +355,8 @@ async function assertMultiFormatIsolation({ slugA, slugB, aggA, hiddenSlug }) {
   stub.resetRequests();
   assertStale(await publicGet(`/sub/${slugA}`), C0, 'A/mihomo 冷却');
   assert.equal(engineCalls(), 0);
-  await publicGet(`/sub/${slugA}?target=shadowrocket`);
-  await publicGet(`/sub/${slugB}`);
+  if (aggB) ageCache(instance, aggB.id, 'mihomo');
+  await Promise.all([publicGet(`/sub/${slugA}?target=shadowrocket`), publicGet(`/sub/${slugB}`)]);
   assert.equal(engineCalls(), 2, 'A/mihomo 冷却不阻塞其它格式/聚合');
 }
 

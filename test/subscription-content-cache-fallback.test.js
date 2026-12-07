@@ -5,6 +5,7 @@ import test from 'node:test';
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
 import { startSubstoreStub } from './helpers/substore-stub-engine.js';
 import {
+  ageCache,
   cacheHeaderValues,
   createAggregateViaApi,
   deleteAggregateQuietly,
@@ -121,6 +122,7 @@ test('AC-01：成功返回 fresh、逐字节正文、覆盖写入且详情不含
     assert.equal(head.headers['x-subdeck-cache'], 'fresh');
 
     stub.state.downloadBody = C2;
+    ageCache(instance, aggregate.id, 'mihomo');
     const second = await publicGet(`/sub/${slug}`);
     assertFresh(second, C2, '二次生成覆盖');
     const updated = readCacheRow(instance, aggregate.id, 'mihomo');
@@ -170,11 +172,12 @@ test('AC-02：上游 404/500/空正文/HTML/JSON 错误信封均回退 stale，�
         last_error: null,
       });
       stub.setBehavior(behavior);
+      const agedAt = ageCache(instance, aggregate.id, 'mihomo');
       const res = await publicGet(`/sub/${slug}`);
       assertStale(res, C0, label);
       const row = readCacheRow(instance, aggregate.id, 'mihomo');
       assert.equal(row.content, snapshot.content, `${label} 不覆盖内容`);
-      assert.equal(row.cached_at, snapshot.cached_at, `${label} 不改 cached_at`);
+      assert.equal(row.cached_at, agedAt, `${label} 不改 cached_at`);
       assert.equal(row.last_error, expectedError, `${label} 脱敏类别`);
       assert.ok(Date.parse(row.last_failed_at) > 0, `${label} 写入 last_failed_at`);
     }
@@ -208,10 +211,10 @@ async function runAgeMatrix(slug, aggregateId) {
   assert.ok(age >= 89 && age <= 91, `Age=${age}`);
 
   updateCacheFields(instance, aggregateId, 'mihomo', {
-    cached_at: new Date(Date.now()).toISOString(),
+    cached_at: new Date(Date.now() - 31_000).toISOString(),
   });
   const freshAge = Number(cacheHeaderValues(await publicGet(`/sub/${slug}`)).age);
-  assert.ok(freshAge === 0 || freshAge === 1, `Age=${freshAge}`);
+  assert.ok(freshAge >= 30 && freshAge <= 32, `Age=${freshAge}`);
 
   updateCacheFields(instance, aggregateId, 'mihomo', {
     cached_at: new Date(Date.now() - 120_000).toISOString(),
@@ -367,8 +370,8 @@ test('AC-09/AC-18：假凭据不进日志/错误体/头/元数据；stale 访问
     const freshLog = await findAccessLog(instance, slug, { status: 200, method: 'GET' });
     assert.ok(freshLog, 'fresh 访问日志存在');
     assert.equal('cache' in freshLog.detail, false, 'fresh 不写 detail.cache');
-
     stub.setBehavior({ kind: 'http-error', status: 404, message: `${fakeUrl} uuid=scf-node-uuid` });
+    ageCache(instance, aggregate.id, 'mihomo');
     const stale = await publicGet(`/sub/${slug}`);
     assertStale(stale, secretBody, 'stale');
     assert.ok(!stale.text.includes('scf-secret-token'));

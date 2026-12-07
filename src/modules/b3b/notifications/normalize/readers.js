@@ -199,3 +199,54 @@ export function readPushplusToken(input, existingValue, { clear = false } = {}) 
   if (clear) return { value: '' };
   return { value: existingValue || '' };
 }
+
+const EMAIL_PATTERN =
+  /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/;
+
+export function readSmtpHost(raw) {
+  const host = String(raw ?? '').trim();
+  if (!host) return { error: 'SMTP 服务器地址不能为空' };
+  if (host.length > 255) return { error: 'SMTP 服务器地址不能超过 255 个字符' };
+  // eslint-disable-next-line no-control-regex -- 拒绝空白/控制字符与 URL 语法，避免命令注入
+  if (/\s/.test(host) || /[\u0000-\u001f\u007f/\\@]/.test(host)) {
+    return { error: 'SMTP 服务器地址不能包含空白、协议或路径' };
+  }
+  return { value: host };
+}
+
+export function readSmtpPort(raw, existingValue) {
+  const value = raw === undefined ? existingValue : raw;
+  if (value === undefined || value === null || String(value).trim() === '') return { value: 25 };
+  const port = Number(value);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return { error: 'SMTP 端口需为 1–65535 的整数' };
+  }
+  return { value: port };
+}
+
+export function readEmailAddress(raw, label) {
+  const text = String(raw ?? '').trim();
+  if (!text) return { error: `${label}不能为空` };
+  if (text.length > 254) return { error: `${label}不能超过 254 个字符` };
+  if (!EMAIL_PATTERN.test(text)) return { error: `${label}不是合法的邮箱地址` };
+  return { value: text };
+}
+
+export function readEmailList(raw) {
+  let list;
+  if (Array.isArray(raw)) list = raw;
+  else if (typeof raw === 'string') list = raw.split(/[,，;；\s]+/);
+  else list = [];
+  const addresses = [];
+  for (const item of list) {
+    if (item === undefined || item === null) continue;
+    const text = String(item).trim();
+    if (!text) continue;
+    const result = readEmailAddress(text, '收件人');
+    if (result.error) return { error: result.error };
+    if (!addresses.includes(result.value)) addresses.push(result.value);
+  }
+  if (!addresses.length) return { error: '至少填写一个收件邮箱' };
+  if (addresses.length > 10) return { error: '收件邮箱最多 10 个' };
+  return { value: addresses };
+}

@@ -70,6 +70,22 @@ export function readCacheRow(instance, aggregateId, formatId) {
   }
 }
 
+/** 把快照 cached_at 拨旧，用于跨过 30 秒成功内容 TTL 验证 stale 回退。 */
+export function ageCache(instance, aggregateId, formatId, ageMs = 60_000) {
+  const db = new Database(instance.dbPath);
+  db.exec('PRAGMA busy_timeout = 5000');
+  try {
+    const cachedAt = new Date(Date.now() - ageMs).toISOString();
+    db.prepare(
+      `UPDATE subscription_content_cache SET cached_at = ?
+        WHERE aggregate_id = ? AND format_id = ?`,
+    ).run(cachedAt, Number(aggregateId), String(formatId));
+    return cachedAt;
+  } finally {
+    db.close();
+  }
+}
+
 export function listCacheRows(instance, aggregateId) {
   const db = new Database(instance.dbPath, { readOnly: true });
   db.exec('PRAGMA busy_timeout = 5000');

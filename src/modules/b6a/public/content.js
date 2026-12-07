@@ -210,6 +210,8 @@ async function buildSub(ctx, aggregate, format, options, now = Date.now()) {
   if (!cache.membership.enabled.length && !cache.membership.hasCollection) {
     throw new HttpError(502, 'Format Unavailable', { code: 'format_unavailable' });
   }
+  // 成功内容短 TTL：客户端突发拉取直接返回快照，不再每个请求都打订阅引擎。
+  if (cache.fresh) return { ...staleResult(cache.row, format, now), cache: 'fresh' };
   if (cache.cooldownActive) return staleResult(cache.row, format, now);
   try {
     const result = await fetchSubBody(ctx, aggregate, format, options);

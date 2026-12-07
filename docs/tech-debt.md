@@ -50,6 +50,7 @@ supersedes: []
 
 | 优先级 | 项 | 位置 | 下一步 |
 | --- | --- | --- | --- |
+| 高 | 出站请求的 DNS rebinding 窗口：`assertSafeUrl` 解析并校验后，`fetch` 连接时会再次解析域名 | `src/shared/net-guard.js`、通知/订阅/书源/TVBox/节假日/AI 网关/MCP 的出站 fetch 封装与重定向处理 | 改用带固定 `lookup` 的 http(s) 客户端或 undici Agent，把校验后的 IP 绑定到连接；涉及全部出站请求、TLS SNI 与重定向，需单独立项与安全评审 |
 | 高 | 公开 profile 读路径逐成员写库并反复全表扫描 | `src/modules/b6a/public/content.js`、`src/modules/b3b/aggregates/{content,repository-data}.js` | 请求内一次性加载链接/token 映射，仅在 token 变化时 UPDATE |
 | 高 | SQLite 未显式设置 `journal_mode`/`synchronous` | `src/platform/database-file.js`、`src/platform/db.js` | 评估 WAL + NORMAL，先补备份/恢复与并发测试 |
 | 高 | 访问日志逐请求同步 INSERT（文档已改为同步口径） | `src/modules/b6a/access-log.js`、`src/modules/b5a/gateway/access-log.js` | 评估有界队列 + 复用 prepared statement + 关闭前 flush |
@@ -65,8 +66,10 @@ supersedes: []
 | 中 | 全仓 size/format 无阻断式 full run；gate base 两套解析 | `scripts/check-size.js`、`scripts/check-format.js`、`scripts/lib/gate-common.js` 与 `gate-fingerprint.mjs` | 增加可阻断 full 检查；合并 `resolveBase` |
 | 中 | root-only、realdata、perf 用例默认跳过，标准 CI 无覆盖 | `test/dockerfile-open-source.test.js`、`test/monitor-install-*.test.js`、`test/*-realdata.test.js`、`test/fixture-perf.test.js` | root 容器 job + skip 基线；受控 nightly/manual job |
 | 中 | 依赖/运行时版本漂移 | `.npmrc` 的全局 `legacy-peer-deps`、CI/Dockerfile 的 Node 固定值、`@types/node` 26.6.7 | 收敛 `node-version-file`，类型版本对齐，复查 peer 兼容 |
+| 低 | 子路径反代的登录 Cookie `Path` 固定为 `/`，同域其他应用共享 `cd_session` 名 | `src/http/fastify/auth-routes.js` | 如出现同域多应用冲突，增加 `COOKIE_PATH` 配置并补 Cookie 清理/测试；当前文档建议用独立子域名隔离 |
 | 低 | 本地 e2e 产物无保留策略 | `scripts/e2e-sharded.mjs`、`scripts/lib/gate-test-run.mjs` | 成功清理、失败保留最近 N 份；gate 日志轮转 |
 | 低 | 固定 `sleep` 做“未发生”负向断言 | `test/ai-gateway-alerts-e2e.test.js`、`test/fastify-b3c-check-runs.test.js` | 改为可等待 seam 或轮询到稳定态 |
+| 低 | 两步验证挑战 nonce 与密钥派生：nonce 表在进程内，重启后 5 分钟内旧挑战可重放；挑战 HMAC 与配置加密复用同一 `secret.key`，未做密钥分离 | `src/modules/auth/core/two-factor.js`、`src/composition/b3a-services.js` | 若支持多实例/高安全场景，改 nonce 落库 + HKDF 派生独立签名密钥；单实例自托管暂接受 |
 | 低 | 前端未使用导出/类型 | `web/src/hooks/use-ui.ts`、`web/src/lib/{query-keys,format,utils}.ts`、`web/src/components/mcp/types.ts` 等 | 用 knip/ts-prune 扫描后分批删除 |
 
 ## 5. 历史

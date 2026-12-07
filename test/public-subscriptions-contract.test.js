@@ -10,6 +10,7 @@ import { startSyntheticInstance } from './helpers/p2cd-instance.js';
 import { startSubstoreStub } from './helpers/substore-stub-engine.js';
 import { PUBLIC_TOKEN, SUB_SOURCE, seedPublicFixtures } from './helpers/public-fixtures.js';
 import { seedAggregate } from './helpers/b3b-seed.js';
+import { ageCache } from './helpers/subscription-content-cache.js';
 import { aggregateProviderKey } from '../src/shared/aggregate-provider-key.js';
 import { subscriptionIdForName } from '../src/modules/b3b/subscription-id.js';
 
@@ -333,6 +334,7 @@ test('无快照且单个成员失效：容错重试发布其余成员并写入�
 
     // 快照已写入：后续严格生成失败时回退 stale，不再 502。
     stub.setBehavior({ kind: 'http-error', status: 500, pathPrefix: '/download/collection/' });
+    ageCache(instance, fixtures.aggregates.subOpen.id, 'mihomo');
     const cached = await publicGet('/sub/sub-open');
     assert.equal(cached.status, 200);
     assert.equal(cached.headers['x-subdeck-cache'], 'stale');
@@ -430,6 +432,7 @@ async function assertAllFormats(formats) {
   );
   for (const format of formats) {
     stub.resetRequests();
+    ageCache(instance, fixtures.aggregates.subOpen.id, format.id);
     const res = expectPublicContent(
       await publicGet(`/sub/sub-open?target=${encodeURIComponent(format.id)}`),
       format.contentType,

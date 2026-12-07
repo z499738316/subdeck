@@ -50,14 +50,13 @@ export default function LoginPage() {
     resolver: zodResolver(setupSchema),
     defaultValues: { username: '', password: '', confirmPassword: '' },
   });
-  const { loginMutation, setupMutation } = useAuthMutations({
+  const { loginMutation, setupMutation, mfaMutation, mfaChallenge, clearMfa } = useAuthMutations({
     navigate,
     queryClient,
     setFormError,
     setNotice,
     setSetupMode,
   });
-
   useEffect(() => {
     setFormError(null);
     loginForm.reset();
@@ -86,6 +85,10 @@ export default function LoginPage() {
     setFormError,
     loginMutation,
     setupMutation,
+    mfaChallenge,
+    mfaBusy: mfaMutation.isPending,
+    mfaMutation,
+    onCancelMfa: clearMfa,
   });
 }
 
@@ -106,6 +109,10 @@ interface LoginScreenElementProps {
   setFormError: (value: string | null) => void;
   loginMutation: ReturnType<typeof useAuthMutations>['loginMutation'];
   setupMutation: ReturnType<typeof useAuthMutations>['setupMutation'];
+  mfaChallenge: string | null;
+  mfaBusy: boolean;
+  mfaMutation: ReturnType<typeof useAuthMutations>['mfaMutation'];
+  onCancelMfa: () => void;
 }
 
 function loginScreenElement(props: LoginScreenElementProps) {
@@ -136,6 +143,19 @@ function loginScreenElement(props: LoginScreenElementProps) {
         props.setNotice(null);
         props.setupMutation.mutate(values);
       }}
+      mfaChallenge={props.mfaChallenge}
+      mfaBusy={props.mfaBusy}
+      onVerifyMfa={(code) => {
+        props.setFormError(null);
+        props.setNotice(null);
+        if (!props.mfaChallenge) return;
+        props.mfaMutation.mutate({ challenge: props.mfaChallenge, code });
+      }}
+      onCancelMfa={() => {
+        props.setFormError(null);
+        props.setNotice(null);
+        props.onCancelMfa();
+      }}
     />
   );
 }
@@ -155,6 +175,10 @@ interface LoginScreenProps {
   onSwitch: (mode: boolean) => void;
   onLogin: (values: LoginValues) => void;
   onSetup: (values: SetupValues) => void;
+  mfaChallenge: string | null;
+  mfaBusy: boolean;
+  onVerifyMfa: (code: string) => void;
+  onCancelMfa: () => void;
 }
 
 const BRAND_FACTS = [
@@ -259,6 +283,10 @@ function LoginScreen(props: LoginScreenProps) {
               onSwitch={props.onSwitch}
               onLogin={props.onLogin}
               onSetup={props.onSetup}
+              mfaChallenge={props.mfaChallenge}
+              mfaBusy={props.mfaBusy}
+              onVerifyMfa={props.onVerifyMfa}
+              onCancelMfa={props.onCancelMfa}
             />
           </div>
         </section>

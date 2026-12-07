@@ -1,4 +1,5 @@
 import { useMutation, type QueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { ApiError } from '@/lib/errors';
@@ -10,6 +11,58 @@ import type { LoginValues, SetupValues } from './login-schemas';
 export function toPath(hash: string | null): string {
   if (!hash || !hash.startsWith('#/') || hash.startsWith('#/login')) return '/';
   return hash.slice(1);
+}
+
+function useMfaLogin({
+  finish,
+  setFormError,
+}: {
+  finish: () => void;
+  setFormError: (message: string | null) => void;
+}) {
+  const [mfaChallenge, setMfaChallenge] = useState<string | null>(null);
+  const loginMutation = useMutation({
+    mutationFn: (values: LoginValues) => api.login(values.username, values.password),
+    onSuccess: (payload) => {
+      const data = payload?.data;
+      if (data?.mfaRequired && data.challenge) {
+        setFormError(null);
+        setMfaChallenge(data.challenge);
+        return;
+      }
+      finish();
+    },
+    onError: (error) => {
+      setFormError(error instanceof ApiError ? error.message : '登录失败，请稍后重试');
+      const input = document.getElementById('login-password') as HTMLInputElement | null;
+      if (input) {
+        input.focus();
+        input.select();
+      }
+    },
+  });
+  const mfaMutation = useMutation({
+    mutationFn: (values: { challenge: string; code: string }) =>
+      api.loginTwoFactor(values.challenge, values.code),
+    onSuccess: finish,
+    onError: (error) => {
+      setFormError(error instanceof ApiError ? error.message : '验证失败，请稍后重试');
+      const input = document.getElementById('login-mfa-code') as HTMLInputElement | null;
+      if (input) {
+        input.focus();
+        input.select();
+      }
+    },
+  });
+  return {
+    loginMutation,
+    mfaMutation,
+    mfaChallenge,
+    clearMfa: () => {
+      setFormError(null);
+      setMfaChallenge(null);
+    },
+  };
 }
 
 export function useAuthMutations({
@@ -36,17 +89,9 @@ export function useAuthMutations({
     navigate(target, { replace: true });
   };
 
-  const loginMutation = useMutation({
-    mutationFn: (values: LoginValues) => api.login(values.username, values.password),
-    onSuccess: finish,
-    onError: (error) => {
-      setFormError(error instanceof ApiError ? error.message : '登录失败，请稍后重试');
-      const input = document.getElementById('login-password') as HTMLInputElement | null;
-      if (input) {
-        input.focus();
-        input.select();
-      }
-    },
+  const { loginMutation, mfaMutation, mfaChallenge, clearMfa } = useMfaLogin({
+    finish,
+    setFormError,
   });
 
   const setupMutation = useMutation({
@@ -64,5 +109,5 @@ export function useAuthMutations({
     },
   });
 
-  return { loginMutation, setupMutation };
+  return { loginMutation, setupMutation, mfaMutation, mfaChallenge, clearMfa };
 }

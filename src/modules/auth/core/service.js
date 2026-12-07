@@ -10,6 +10,7 @@ import { hashPassword, randomToken, verifyPassword } from '../../../infra/passwo
 import { createLoginAttempts } from './attempts.js';
 import { createSessions, SESSION_COOKIE, SESSION_MAX_AGE } from './sessions.js';
 import { createDbSessions } from './session-store.js';
+import { createTwoFactor } from './two-factor.js';
 
 export { SESSION_COOKIE, SESSION_MAX_AGE };
 
@@ -103,9 +104,33 @@ function buildSessions({ db, settings, now, passwords }) {
   });
 }
 
+function buildTwoFactorApi({ settings, crypto, now, twoFactorAttempts }) {
+  const twoFactor = createTwoFactor({ settings, crypto, now });
+  return {
+    beginTwoFactorAttempt: twoFactorAttempts.begin,
+    finishTwoFactorAttempt: twoFactorAttempts.finish,
+    abandonTwoFactorAttempt: twoFactorAttempts.abandon,
+    clearTwoFactorFailures: twoFactorAttempts.clear,
+    twoFactorStatus: () => twoFactor.status(),
+    twoFactorBeginSetup: (account) => twoFactor.beginSetup(account || getAdminUsername(settings)),
+    twoFactorConfirmSetup: (code) => twoFactor.confirmSetup(code),
+    twoFactorDisable: (code) => twoFactor.disable(code),
+    twoFactorCreateChallenge: () => twoFactor.createChallenge(),
+    twoFactorVerifyLogin: (challenge, code) => twoFactor.verifyLogin(challenge, code),
+    twoFactorRequired: () => twoFactor.status().required,
+    twoFactorEnabled: () => twoFactor.status().enabled,
+  };
+}
+
+function pruneAuthState({ sessions, attempts, twoFactorAttempts }) {
+  twoFactorAttempts.prune();
+  return { sessions: sessions.prune(), attempts: attempts.prune() };
+}
+
 export function createAuthService({
   settings,
   db = null,
+  crypto = null,
   passwords = { hashPassword, verifyPassword, randomToken },
   env = process.env,
   dataDir = '',
@@ -117,6 +142,7 @@ export function createAuthService({
   }
   const sessions = buildSessions({ db, settings, now, passwords });
   const attempts = createLoginAttempts({ now });
+  const twoFactorAttempts = createLoginAttempts({ now });
   const ctx = { settings, passwords, env, dataDir, sessions, state: { initializing: false } };
   const service = {
     isInitialized: () => isInitialized(settings),
@@ -137,12 +163,11 @@ export function createAuthService({
     finishLoginAttempt: attempts.finish,
     abandonLoginAttempt: attempts.abandon,
     clearLoginFailures: attempts.clear,
-    prune() {
-      return { sessions: sessions.prune(), attempts: attempts.prune() };
-    },
+    prune: () => pruneAuthState({ sessions, attempts, twoFactorAttempts }),
     SESSION_COOKIE,
     SESSION_MAX_AGE,
   };
+  Object.assign(service, buildTwoFactorApi({ settings, crypto, now, twoFactorAttempts }));
   /*
    * 3.0 组合根传入 pruneIntervalMs（60s）按 TTL 清理，避免会话表无界增长；
    * 旧门面不传，继续由 core/index.js 的既有 interval 驱动，行为不变。

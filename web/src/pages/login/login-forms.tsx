@@ -67,19 +67,7 @@ function authSubmitButton({
   );
 }
 
-export function LoginPanel({
-  isSetup,
-  initialized,
-  formError,
-  notice,
-  busy,
-  loginForm,
-  setupForm,
-  devLogin,
-  onSwitch,
-  onLogin,
-  onSetup,
-}: {
+export interface LoginPanelProps {
   isSetup: boolean;
   initialized: boolean;
   formError: string | null;
@@ -88,14 +76,45 @@ export function LoginPanel({
   loginForm: UseFormReturn<LoginValues>;
   setupForm: UseFormReturn<SetupValues>;
   devLogin?: LoginValues | null;
+  mfaChallenge?: string | null;
+  mfaBusy?: boolean;
   onSwitch: (setup: boolean) => void;
   onLogin: (values: LoginValues) => void;
   onSetup: (values: SetupValues) => void;
-}) {
+  onVerifyMfa?: (code: string) => void;
+  onCancelMfa?: () => void;
+}
+
+export function LoginPanel(props: LoginPanelProps) {
+  const {
+    isSetup,
+    initialized,
+    formError,
+    notice,
+    busy,
+    loginForm,
+    setupForm,
+    devLogin,
+    mfaChallenge,
+    mfaBusy,
+    onSwitch,
+    onLogin,
+    onSetup,
+    onVerifyMfa,
+    onCancelMfa,
+  } = props;
+  const mfa = Boolean(mfaChallenge && onVerifyMfa && onCancelMfa);
   return (
     <div className="w-full">
-      <AuthHeading isSetup={isSetup} />
-      {isSetup ? (
+      <AuthHeading isSetup={isSetup} mfa={mfa} />
+      {mfa && onVerifyMfa && onCancelMfa ? (
+        <MfaForm
+          busy={Boolean(mfaBusy)}
+          formError={formError}
+          onSubmit={onVerifyMfa}
+          onCancel={onCancelMfa}
+        />
+      ) : isSetup ? (
         <SetupForm
           form={setupForm}
           busy={busy}
@@ -121,16 +140,70 @@ export function LoginPanel({
   );
 }
 
-function AuthHeading({ isSetup }: { isSetup: boolean }) {
+function AuthHeading({ isSetup, mfa = false }: { isSetup: boolean; mfa?: boolean }) {
   return (
     <div className="flex flex-col text-left">
       <h1 className="text-[28px] font-semibold leading-[1.15] text-text lg:text-[32px]">
-        {isSetup ? '初始化管理员' : '登录'}
+        {mfa ? '两步验证' : isSetup ? '初始化管理员' : '登录'}
       </h1>
       <p className="mt-2 text-body text-muted">
-        {isSetup ? '首次部署，请创建管理员账号。' : '使用管理员账号登录。'}
+        {mfa
+          ? '输入验证器中的 6 位验证码，或使用一个恢复码。'
+          : isSetup
+            ? '首次部署，请创建管理员账号。'
+            : '使用管理员账号登录。'}
       </p>
     </div>
+  );
+}
+
+function MfaForm({
+  busy,
+  formError,
+  onSubmit,
+  onCancel,
+}: {
+  busy: boolean;
+  formError: string | null;
+  onSubmit: (code: string) => void;
+  onCancel: () => void;
+}) {
+  const [code, setCode] = useState('');
+  const autoFocus = useDesktopAutoFocus();
+  return (
+    <form
+      className="mt-6 flex flex-col gap-4"
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        const value = code.trim();
+        if (value && !busy) onSubmit(value);
+      }}
+    >
+      <FormErrorBanner message={formError} />
+      <Field label="验证码" hint="验证器 6 位数字，或首次启用时保存的恢复码。">
+        {(id, describedBy) => (
+          <Input
+            id={id}
+            className="h-11 font-mono tracking-[0.2em]"
+            data-testid="field-login-mfa-code"
+            autoComplete="one-time-code"
+            inputMode="numeric"
+            spellCheck={false}
+            // eslint-disable-next-line jsx-a11y/no-autofocus -- 有意行为：桌面精细指针进入两步验证页即聚焦验证码；移动/粗指针不聚焦（useDesktopAutoFocus）。
+            autoFocus={autoFocus}
+            aria-describedby={describedBy}
+            value={code}
+            onChange={(event) => setCode(event.target.value)}
+            maxLength={20}
+          />
+        )}
+      </Field>
+      {authSubmitButton({ busy, loadingLabel: '验证中…', idleLabel: '验证并登录' })}
+      <Button type="button" variant="ghost" onClick={onCancel} disabled={busy}>
+        返回重新登录
+      </Button>
+    </form>
   );
 }
 

@@ -13,6 +13,18 @@ supersedes: []
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
 
+### 4.2.0（2026-12-07）
+
+新增邮件通知、管理员两步验证与子路径反向代理构建支持，并优化公开订阅内容缓存。
+
+- **邮件通知（SMTP）**：通知渠道新增「邮件（SMTP）」，支持隐式 TLS、STARTTLS、PLAIN/LOGIN 认证与最多 10 个收件人；密码加密保存，服务器不支持 STARTTLS 且已填密码时默认拒绝明文认证，需显式勾选「允许明文认证」。测试通知与事件通知走同一投递链，错误只显示固定分类。
+- **两步验证（TOTP）**：管理员可在「设置 → 管理员账号与密码」启用 TOTP；启用后登录先校验密码，再要求验证器验证码或一次性恢复码（10 个、16 位，只显示一次）。密钥用 `secret.key` 加密保存，恢复码用 HMAC-SHA256；挑战 5 分钟有效、一次有效、单挑战失败 5 次作废；2FA 失败使用独立限流计数（6 次/60 秒），密码阶段成功不会清零。已启用但密钥不可解密时登录 fail closed（503）。已启用时换绑验证器需先关闭，关闭需当前密码与验证码。
+- **公开订阅缓存**：`/sub/<slug>` 成功内容 30 秒内直接复用快照，客户端突发拉取不再反复触达订阅引擎；超过 30 秒重新生成，失败仍回退 stale。
+- **子路径反向代理**：前端构建支持 `VITE_BASE_PATH`（Docker `--build-arg VITE_BASE_PATH=/subdeck/`），反向代理剥离前缀并传 `X-Forwarded-Prefix`；应用本身仍只识别根路径，公开链接与健康检查按子路径生成。登录 Cookie `Path` 仍为 `/`，同域多应用需用独立子域名隔离。
+- **安全加固**：SMTP 传输层二次校验发件人/收件人，拒绝 CRLF 与超量收件人；TOTP 拒绝同一时间步重复使用；`auth_2fa_secret_cipher` / `auth_2fa_pending_cipher` 纳入启动密文校验；已启用 2FA 时不允许静默换绑。
+- **不兼容变更（旧 → 新）**：无；两步验证默认关闭，通知渠道默认不变，子路径构建需显式设置 `VITE_BASE_PATH`。
+- **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.js` 兜底、`README.md`、`README.en.md`、`src/shared/agent-version.js` 统一为 4.2.0；`/health` 返回 `{"status":"ok","version":"4.2.0"}`，MCP `serverInfo.version` 同步。
+
 ### 4.1.2（2026-12-07）
 
 修复存量聚合开启访问密钥后无法保存的问题。

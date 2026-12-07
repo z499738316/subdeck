@@ -249,7 +249,7 @@ test('扫描范围可显式收窄：只传 src 时不扫 web/src', (t) => {
   );
 });
 
-test('仓库现状：src + web/src 0 违规，8 处 jsx-a11y 例外全部放行', () => {
+test('仓库现状：src + web/src 0 违规，9 处 jsx-a11y 例外全部放行', () => {
   const result = findDisableViolations(repoRoot);
   const srcOnly = findDisableViolations(repoRoot, ['src']);
   assert.ok(result.fileCount > srcOnly.fileCount);
@@ -265,7 +265,7 @@ test('仓库现状：src + web/src 0 违规，8 处 jsx-a11y 例外全部放行'
       });
     }
   }
-  assert.equal(exceptions.length, 8);
+  assert.equal(exceptions.length, 9);
   for (const item of exceptions) assert.ok(JSX_A11Y_EXCEPTION_RULES.includes(item.rule), item.file);
   const files = [...new Set(exceptions.map((item) => item.file))].sort();
   assert.deepEqual(files, [

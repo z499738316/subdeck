@@ -14,7 +14,9 @@ const DEV_PASSWORD = 'subdeck-dev-2026';
 const mocks = vi.hoisted(() => ({
   loginMutate: vi.fn(),
   setupMutate: vi.fn(),
-  state: { initialized: true, loginPending: false },
+  mfaMutate: vi.fn(),
+  clearMfa: vi.fn(),
+  state: { initialized: true, loginPending: false, mfaChallenge: null as string | null },
 }));
 
 vi.mock('@/hooks/use-data', () => ({
@@ -39,6 +41,9 @@ vi.mock('./use-auth-mutations', () => ({
   useAuthMutations: () => ({
     loginMutation: { isPending: mocks.state.loginPending, mutate: mocks.loginMutate },
     setupMutation: { isPending: false, mutate: mocks.setupMutate },
+    mfaMutation: { isPending: false, mutate: mocks.mfaMutate },
+    mfaChallenge: mocks.state.mfaChallenge,
+    clearMfa: mocks.clearMfa,
   }),
 }));
 
@@ -59,6 +64,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.state.initialized = true;
   mocks.state.loginPending = false;
+  mocks.state.mfaChallenge = null;
 });
 
 describe('登录页 2.6.0 分栏壳与静态品牌', () => {
@@ -184,5 +190,28 @@ describe('登录页 DEV 一键登录', () => {
 
     expect(screen.queryByRole('button', { name: /开发环境一键登录/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '初始化并进入' })).toBeInTheDocument();
+  });
+});
+
+describe('登录页两步验证', () => {
+  it('挑战存在时只显示验证码表单，提交调用 mfaMutation', async () => {
+    mocks.state.mfaChallenge = 'challenge-1';
+    const user = userEvent.setup();
+    renderPage();
+
+    expect(screen.getByRole('heading', { name: '两步验证' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: '登录' })).toBeNull();
+    const input = screen.getByTestId('field-login-mfa-code');
+    await user.type(input, '123456');
+    await user.click(screen.getByRole('button', { name: '验证并登录' }));
+    expect(mocks.mfaMutate).toHaveBeenCalledWith({ challenge: 'challenge-1', code: '123456' });
+  });
+
+  it('返回重新登录会调用 clearMfa', async () => {
+    mocks.state.mfaChallenge = 'challenge-2';
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole('button', { name: '返回重新登录' }));
+    expect(mocks.clearMfa).toHaveBeenCalled();
   });
 });

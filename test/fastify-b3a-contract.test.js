@@ -1,6 +1,6 @@
 /*
  * B3a-AC-07 + B3b-AC-10：契约产物与路由集合。OpenAPI 两次生成一致、committed 生成物一致、
- * 159 条操作（B3a 21 + B3b 58 + B3c 17 + B4 25 + B5a 1 + B5b 37）、公开集合 4、无 csrf:false、
+ * 164 条操作（B3a 26 + B3b 58 + B3c 17 + B4 25 + B5a 1 + B5b 37）、公开集合 5、无 csrf:false、
  * 旧路径 404、405+Allow、响应 schema 严格。4.1 起只注册根路径，无 /deck 副本。
  */
 import assert from 'node:assert/strict';
@@ -170,7 +170,7 @@ test('生成器两次逐字节一致且与 committed 生成物一致', () => {
       (sum, item) => sum + Object.keys(item).length,
       0,
     );
-    assert.equal(operations, 159);
+    assert.equal(operations, 164);
     assert.equal(doc.servers, undefined);
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
     assert.equal(doc.info.version, pkg.version);
@@ -188,8 +188,8 @@ function assertRootManifest(app) {
     (route) => route.url.startsWith('/api/v1/') && route.config?.external !== true,
   );
   const root = apiRoutes.filter((route) => route.url.startsWith('/api/v1/'));
-  assert.equal(root.length, 159);
-  assert.equal(expandedMethods(app.routeManifest, '/api/v1/').length, 161);
+  assert.equal(root.length, 164);
+  assert.equal(expandedMethods(app.routeManifest, '/api/v1/').length, 166);
   assert.equal(
     app.routeManifest.some((route) => route.url.startsWith('/deck')),
     false,
@@ -204,7 +204,7 @@ function assertRootManifest(app) {
   );
 
   const publicRoutes = apiRoutes.filter((route) => route.config?.auth === false);
-  assert.equal(publicRoutes.length, 4);
+  assert.equal(publicRoutes.length, 5);
   assert.equal(
     publicRoutes.every((route) => route.url.includes('/auth/')),
     true,
@@ -252,7 +252,7 @@ function assertResponseSchemas(root) {
   }
 }
 
-test('路由集合：根 161（159 操作 + 2 HEAD 别名）、公开 4、无 csrf:false、响应 schema 严格', async (t) => {
+test('路由集合：根 166（164 操作 + 2 HEAD 别名）、公开 5、无 csrf:false、响应 schema 严格', async (t) => {
   const context = await createB3aApp();
   t.after(() => closeB3a(context));
   const root = assertRootManifest(context.app);

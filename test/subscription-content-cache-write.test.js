@@ -5,6 +5,7 @@ import test from 'node:test';
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
 import { startSubstoreStub } from './helpers/substore-stub-engine.js';
 import {
+  ageCache,
   createAggregateViaApi,
   deleteAggregateQuietly,
   readCacheRow,
@@ -71,16 +72,29 @@ test('内容未变化：第二次请求只续期 cached_at，不 UPDATE content'
     const before = readCacheRow(instance, aggregate.id, 'mihomo');
     const spy = installContentWriteSpy();
     try {
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      stub.resetRequests();
+      const cached = await instance.request(`/sub/${slug}`, { auth: false });
+      assert.equal(cached.status, 200, cached.text);
+      assert.equal(cached.text, C0);
+      assert.equal(cached.headers['x-subdeck-cache'], 'fresh');
+      assert.equal(
+        stub.requestsFor('/download/collection/').length,
+        0,
+        '30 秒 TTL 内不得触达订阅引擎',
+      );
+      assert.equal(spy.count(), 0, 'TTL 内不得重写 content');
+
+      ageCache(instance, aggregate.id, 'mihomo');
       const second = await instance.request(`/sub/${slug}`, { auth: false });
       assert.equal(second.status, 200, second.text);
+      assert.equal(stub.requestsFor('/download/collection/').length, 1, 'TTL 过期后重新生成一次');
       assert.equal(spy.count(), 0, '内容未变化不得重写 content');
     } finally {
       spy.close();
     }
     const after = readCacheRow(instance, aggregate.id, 'mihomo');
     assert.equal(after.content, C0);
-    assert.ok(Date.parse(after.cached_at) >= Date.parse(before.cached_at));
+    assert.ok(Date.parse(after.cached_at) > Date.parse(before.cached_at), 'cached_at 续期');
   } finally {
     stub.state.downloadBody = undefined;
     await deleteAggregateQuietly(instance, aggregate.id);
@@ -95,6 +109,7 @@ test('内容变化：正常重写 content 并更新快照', async () => {
     const spy = installContentWriteSpy();
     try {
       stub.state.downloadBody = C1;
+      ageCache(instance, aggregate.id, 'mihomo');
       const second = await instance.request(`/sub/${slug}`, { auth: false });
       assert.equal(second.status, 200, second.text);
       assert.equal(second.text, C1);

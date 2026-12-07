@@ -1,6 +1,7 @@
 import type { ZodType } from 'zod';
 import {
   channelFormSchema,
+  splitEmailList,
   splitTags,
   type ChannelFormValues,
   type ClearFlags,
@@ -9,6 +10,8 @@ import {
 const ALLOWED_HEADERS = new Set(['x-subdeck-signature', 'x-subdeck-timestamp']);
 const FEISHU_URL_RE = /^https:\/\/open\.feishu\.cn\/open-apis\/bot\/v2\/hook\/[^\s/]+$/;
 const BARK_LEVELS = ['active', 'timeSensitive', 'passive'] as const;
+const EMAIL_RE =
+  /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/;
 
 export interface ChannelSchemaOptions {
   savedSameType: boolean;
@@ -154,6 +157,29 @@ function validateGotify(
   checkPriority(values.priority, 0, 10, 'Gotify 优先级需为 0–10 的整数', issue);
 }
 
+function validateEmail(values: ChannelFormValues, saved: boolean, clear: ClearFlags, issue: Issue) {
+  const host = values.host.trim();
+  if (!host) issue('host', 'SMTP 服务器不能为空');
+  else if (!/^[A-Za-z0-9.:[\]-]+$/.test(host)) {
+    issue('host', 'SMTP 服务器只填主机名或 IP，不含协议和路径');
+  }
+  const port = Number(values.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    issue('port', 'SMTP 端口需为 1–65535 的整数');
+  }
+  const username = values.username.trim();
+  const password = values.password.trim();
+  if (password && !username && !saved) issue('username', '填写 SMTP 密码时必须填写用户名');
+  if (clear.password && password) issue('password', '已标记清除时不能再填写密码');
+  const from = values.from.trim();
+  if (!from) issue('from', '发件人不能为空');
+  else if (!EMAIL_RE.test(from)) issue('from', '发件人不是合法的邮箱地址');
+  const to = splitEmailList(values.to);
+  if (!to.length) issue('to', '至少填写一个收件邮箱');
+  else if (to.length > 10) issue('to', '收件邮箱最多 10 个');
+  else if (to.some((item) => !EMAIL_RE.test(item))) issue('to', '收件人包含非法邮箱地址');
+}
+
 function validateSecrets(
   values: ChannelFormValues,
   saved: boolean,
@@ -165,7 +191,8 @@ function validateSecrets(
   else if (values.type === 'webhook') validateWebhook(values, saved, clear, issue);
   else if (values.type === 'ntfy') validateNtfy(values, saved, issue);
   else if (values.type === 'bark') validateBark(values, saved, clear, issue);
-  else validateGotify(values, saved, clear, issue);
+  else if (values.type === 'gotify') validateGotify(values, saved, clear, issue);
+  else validateEmail(values, saved, clear, issue);
 }
 
 export function buildChannelSchema(
@@ -193,6 +220,12 @@ function checkPriority(
 
 const SERVER_FIELD_RULES: [RegExp, keyof ChannelFormValues][] = [
   [/名称/, 'name'],
+  [/SMTP 服务器|主机/, 'host'],
+  [/端口/, 'port'],
+  [/发件人/, 'from'],
+  [/收件人|收件邮箱/, 'to'],
+  [/用户名/, 'username'],
+  [/SMTP 密码/, 'password'],
   [/类型/, 'type'],
   [/优先级/, 'priority'],
   [/device key|Bark/, 'key'],

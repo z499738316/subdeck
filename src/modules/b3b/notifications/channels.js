@@ -20,6 +20,7 @@ export const NOTIFICATION_TYPES = Object.freeze([
   'ntfy',
   'bark',
   'gotify',
+  'email',
 ]);
 export const NOTIFICATION_EVENTS = Object.freeze([
   'source_sync_failed',
@@ -43,6 +44,7 @@ export const TYPE_LABELS = Object.freeze({
   ntfy: 'ntfy',
   bark: 'Bark',
   gotify: 'Gotify',
+  email: '邮件（SMTP）',
 });
 export const EVENT_LABELS = Object.freeze({
   source_sync_failed: '来源同步失败',
@@ -110,8 +112,12 @@ export function isOfficialChannelHost(type, value) {
   return false;
 }
 
-/** 只显示协议 + host，路径/query 与密钥一律 ****。 */
+/** 只显示协议 + host，路径/query 与密钥一律 ****；邮件只显示服务器与端口。 */
 export function maskChannelTarget(config) {
+  if (config?.host) {
+    const port = Number(config.port);
+    return `${String(config.host)}${Number.isInteger(port) ? `:${port}` : ''}`;
+  }
   const origin = urlOrigin(config?.url);
   return origin ? `${origin}/****` : '';
 }
@@ -136,6 +142,7 @@ export function hasSecret(type, config) {
   if (type === 'ntfy') return Boolean(config.token);
   if (type === 'bark') return Boolean(config.key);
   if (type === 'gotify') return Boolean(config.token);
+  if (type === 'email') return Boolean(config.password);
   return false;
 }
 
@@ -194,6 +201,18 @@ function channelMeta(type, config) {
     const priority = Number(config.priority);
     return {
       priority: Number.isInteger(priority) && priority >= 0 && priority <= 10 ? priority : 5,
+    };
+  }
+  if (type === 'email') {
+    const port = Number(config.port);
+    return {
+      host: safeText(config.host, 255),
+      port: Number.isInteger(port) ? port : 25,
+      secure: config.secure === true,
+      allowInsecureAuth: config.allowInsecureAuth === true,
+      username: safeText(config.username, 256),
+      from: safeText(config.from, 254),
+      to: Array.isArray(config.to) ? config.to.slice(0, 10).map((item) => safeText(item, 254)) : [],
     };
   }
   return {};

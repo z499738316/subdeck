@@ -13,6 +13,10 @@ import type {
   PricingPreviewResponse,
   RuleFormatPreviewResponse,
   SettingsResponse,
+  TwoFactorDisableResponse,
+  TwoFactorEnableResponse,
+  TwoFactorSetupResponse,
+  TwoFactorStatusResponse,
 } from '../contracts/generated';
 import { request, requestFile } from './client';
 
@@ -26,6 +30,17 @@ export const settingsApi = {
       { method: 'POST', body: { confirm: true } },
       'subdeck-backup.tar.gz',
     ),
+  twoFactorStatus: (signal?: AbortSignal) =>
+    request<TwoFactorStatusResponse>('settingsTwoFactorStatus', { signal }),
+  setupTwoFactor: () =>
+    request<TwoFactorSetupResponse>('settingsTwoFactorSetup', { method: 'POST', body: {} }),
+  enableTwoFactor: (code: string) =>
+    request<TwoFactorEnableResponse>('settingsTwoFactorEnable', { method: 'POST', body: { code } }),
+  disableTwoFactor: (password: string, code: string) =>
+    request<TwoFactorDisableResponse>('settingsTwoFactorDisable', {
+      method: 'POST',
+      body: { password, code },
+    }),
   notificationChannels: (signal?: AbortSignal) =>
     request<NotificationChannelListResponse>('notificationChannelsList', { signal }),
   createNotificationChannel: (input: Body) =>

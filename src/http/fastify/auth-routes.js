@@ -12,9 +12,12 @@ import { resolveClientIp } from '../../infra/client-ip.js';
 import { createApiError, sanitizeText } from './errors.js';
 import { isHttpsRequest } from './security.js';
 import {
+  AUTH_LOGIN_RESPONSE,
   AUTH_USER_RESPONSE,
   EMPTY_QUERY,
   LOGIN_REQUEST,
+  LOGIN_TWO_FACTOR_REQUEST,
+  LOGIN_TWO_FACTOR_RESPONSE,
   ME_RESPONSE,
   SETUP_REQUEST,
 } from './contracts/auth-contracts.js';
@@ -129,13 +132,27 @@ async function handleSetup(request, reply, context) {
  * 登录限流占位前移到 onRequest（L6 返工）：在 body 解析/校验之前占用一次尝试名额，
  * 避免未限流就解析 8 MiB body。占位与 auth service 的 6 次/60s 语义共用同一计数。
  */
-async function reserveLoginAttempt(request, context) {
+const ATTEMPT_METHODS = {
+  login: {
+    begin: 'beginLoginAttempt',
+    finish: 'finishLoginAttempt',
+    abandon: 'abandonLoginAttempt',
+  },
+  twoFactor: {
+    begin: 'beginTwoFactorAttempt',
+    finish: 'finishTwoFactorAttempt',
+    abandon: 'abandonTwoFactorAttempt',
+  },
+};
+
+async function reserveLoginAttempt(request, context, kind = 'login') {
+  const methods = ATTEMPT_METHODS[kind] || ATTEMPT_METHODS.login;
   const service = await context.getAuthService();
-  if (typeof service.beginLoginAttempt !== 'function') return;
+  if (typeof service[methods.begin] !== 'function') return;
   if (typeof service.isInitialized === 'function' && !service.isInitialized()) return;
   const ip = resolveClientIp(request.raw);
-  if (!service.beginLoginAttempt(ip)) throw createApiError(429, 'rate_limited');
-  request.loginAttempt = { service, ip, settled: false };
+  if (!service[methods.begin](ip)) throw createApiError(429, 'rate_limited');
+  request.loginAttempt = { service, ip, settled: false, methods };
 }
 
 /** body 解析/校验/CSRF 之后失败时释放占位，不把坏请求算成密码失败。 */
@@ -144,7 +161,7 @@ function releaseLoginAttempt(request) {
   if (!attempt || attempt.settled) return;
   attempt.settled = true;
   try {
-    attempt.service.abandonLoginAttempt?.(attempt.ip);
+    attempt.service[attempt.methods?.abandon || 'abandonLoginAttempt']?.(attempt.ip);
   } catch {
     // 释放失败不影响已发送的响应。
   }
@@ -155,7 +172,7 @@ function settleLoginAttempt(request, success) {
   if (!attempt || attempt.settled) return;
   attempt.settled = true;
   try {
-    attempt.service.finishLoginAttempt?.(attempt.ip, success);
+    attempt.service[attempt.methods?.finish || 'finishLoginAttempt']?.(attempt.ip, success);
   } catch {
     // 计数失败不影响认证响应。
   }
@@ -188,9 +205,76 @@ async function handleLogin(request, reply, context) {
     emitAudit(context.auditSink, 'login_failed', { username, request, ip });
     throw createApiError(401, 'invalid_credentials');
   }
+  const twoFactorStatus =
+    typeof service.twoFactorStatus === 'function' ? service.twoFactorStatus() : null;
+  if (twoFactorStatus?.required) {
+    // fail closed：已开启两步验证但密钥不可解密时，禁止退化为只凭密码登录。
+    if (!twoFactorStatus.enabled) {
+      throw createApiError(503, 'two_factor_unavailable', '两步验证配置不可用，请恢复 secret.key');
+    }
+    const challenge = service.twoFactorCreateChallenge();
+    if (challenge) {
+      emitAudit(context.auditSink, 'login_2fa_required', {
+        username: service.getAdminUsername(),
+        request,
+        ip,
+      });
+      reply.header('Cache-Control', 'no-store').type('application/json; charset=utf-8');
+      return reply.code(200).send({ data: { mfaRequired: true, challenge } });
+    }
+    throw createApiError(503, 'two_factor_unavailable', '两步验证配置不可用，请恢复 secret.key');
+  }
   const adminUsername = service.getAdminUsername();
   setSessionCookie(reply, request, service, service.createSession(), context.cookieDomain);
   emitAudit(context.auditSink, 'login', { username: adminUsername, request, ip });
+  reply.header('Cache-Control', 'no-store').type('application/json; charset=utf-8');
+  return reply.code(200).send({ data: { user: { username: adminUsername } } });
+}
+
+/** 二阶段登录：挑战签名 + TOTP/恢复码；成功后才创建会话。 */
+async function handleTwoFactorLogin(request, reply, context) {
+  const service = await context.getAuthService();
+  if (!service.isInitialized()) throw createApiError(409, 'not_initialized');
+  if (typeof service.twoFactorVerifyLogin !== 'function') {
+    throw createApiError(409, 'two_factor_unavailable', '两步验证不可用');
+  }
+  const body = request.body && typeof request.body === 'object' ? request.body : {};
+  let ip = request.loginAttempt?.ip;
+  if (!request.loginAttempt) {
+    ip = resolveClientIp(request.raw);
+    if (typeof service.beginTwoFactorAttempt === 'function') {
+      if (!service.beginTwoFactorAttempt(ip)) throw createApiError(429, 'rate_limited');
+      request.loginAttempt = {
+        service,
+        ip,
+        settled: false,
+        methods: ATTEMPT_METHODS.twoFactor,
+      };
+    }
+  }
+  let result;
+  try {
+    result = service.twoFactorVerifyLogin(body.challenge, body.code);
+  } catch (error) {
+    releaseLoginAttempt(request);
+    throw error;
+  }
+  settleLoginAttempt(request, Boolean(result?.ok));
+  if (!result?.ok) {
+    emitAudit(context.auditSink, 'login_2fa_failed', {
+      username: service.getAdminUsername(),
+      request,
+      ip,
+    });
+    throw createApiError(401, 'invalid_code', '验证码不正确或挑战已失效');
+  }
+  const adminUsername = service.getAdminUsername();
+  setSessionCookie(reply, request, service, service.createSession(), context.cookieDomain);
+  emitAudit(context.auditSink, result.recoveryUsed ? 'login_2fa_recovery' : 'login_2fa', {
+    username: adminUsername,
+    request,
+    ip,
+  });
   reply.header('Cache-Control', 'no-store').type('application/json; charset=utf-8');
   return reply.code(200).send({ data: { user: { username: adminUsername } } });
 }
@@ -207,6 +291,34 @@ async function handleLogout(request, reply, context) {
   });
   reply.header('Cache-Control', 'no-store');
   return reply.code(204).send();
+}
+
+function registerTwoFactorLoginRoute(app, context) {
+  app.post(
+    '/api/v1/auth/login/2fa',
+    {
+      // 纵深防御：应用层独立计数桶为主，路由级 20 次/分钟兜底。
+      config: { auth: false, rateLimit: { max: 20, windowMs: 60_000, key: 'ip' } },
+      schema: {
+        body: LOGIN_TWO_FACTOR_REQUEST,
+        querystring: EMPTY_QUERY,
+        response: { 200: LOGIN_TWO_FACTOR_RESPONSE },
+      },
+      onRequest: (request) => reserveLoginAttempt(request, context, 'twoFactor'),
+      onError: (request, reply, error, done) => {
+        releaseLoginAttempt(request);
+        done();
+      },
+      onResponse: (request, reply, done) => {
+        releaseLoginAttempt(request);
+        done();
+      },
+      onRequestAbort: (request) => {
+        releaseLoginAttempt(request);
+      },
+    },
+    (request, reply) => handleTwoFactorLogin(request, reply, context),
+  );
 }
 
 export function registerAuthRoutes(app, options = {}) {
@@ -235,7 +347,7 @@ export function registerAuthRoutes(app, options = {}) {
       schema: {
         body: LOGIN_REQUEST,
         querystring: EMPTY_QUERY,
-        response: { 200: AUTH_USER_RESPONSE },
+        response: { 200: AUTH_LOGIN_RESPONSE },
       },
       onRequest: (request) => reserveLoginAttempt(request, context),
       onError: (request, reply, error, done) => {
@@ -253,6 +365,7 @@ export function registerAuthRoutes(app, options = {}) {
     },
     (request, reply) => handleLogin(request, reply, context),
   );
+  registerTwoFactorLoginRoute(app, context);
   app.post(
     '/api/v1/auth/logout',
     { config: { auth: false }, schema: { querystring: EMPTY_QUERY } },

@@ -5,6 +5,7 @@ import test from 'node:test';
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
 import { startSubstoreStub } from './helpers/substore-stub-engine.js';
 import {
+  ageCache,
   createAggregateViaApi,
   deleteAggregateQuietly,
   readCacheRow,
@@ -120,6 +121,7 @@ test('AC-05d/e/h：格式与三个查询参数各自失配；clash 别名与 mih
       await publicGet(`/sub/${slug}?target=shadowrocket`),
       '其它格式不得拿 mihomo 快照',
     );
+    ageCache(instance, aggregate.id, 'mihomo');
     const alias = await publicGet(`/sub/${slug}?target=clash`);
     assert.equal(alias.status, 200, 'clash 归一为 mihomo，共用快照');
     assert.equal(alias.text, C0);
@@ -149,6 +151,7 @@ test('AC-05f：停用成员后旧快照失配；恢复启用后旧快照重新�
     stub.setBehavior(null);
     await setSubscriptionEnabled(instance, SOURCE_B, true);
     stub.setBehavior({ kind: 'http-error', status: 404 });
+    ageCache(instance, aggregate.id, 'mihomo');
     const restored = await publicGet(`/sub/${slug}`);
     assert.equal(restored.status, 200);
     assert.equal(restored.text, C0);

@@ -124,6 +124,7 @@ test('路由配置：公开集合恰为 /health + auth 路由，其余默认受�
   const expectedPublic = [
     'POST /api/v1/auth/setup',
     'POST /api/v1/auth/login',
+    'POST /api/v1/auth/login/2fa',
     'POST /api/v1/auth/logout',
     'GET /api/v1/auth/me',
   ];

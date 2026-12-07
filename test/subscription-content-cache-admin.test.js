@@ -4,6 +4,7 @@ import test from 'node:test';
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
 import { startSubstoreStub } from './helpers/substore-stub-engine.js';
 import {
+  ageCache,
   createAggregateViaApi,
   deleteAggregateQuietly,
   findAuditLog,
@@ -64,6 +65,8 @@ async function seedDetailSnapshots(slug) {
   await publicGet(`/sub/${slug}`);
   await publicGet(`/sub/${slug}?target=shadowrocket`);
   stub.setBehavior({ kind: 'http-error', status: 404 });
+  const aggregate = instance.query.get('SELECT id FROM aggregates WHERE slug = ?', [slug]);
+  if (aggregate) ageCache(instance, aggregate.id, 'mihomo');
   await publicGet(`/sub/${slug}`);
 }
 

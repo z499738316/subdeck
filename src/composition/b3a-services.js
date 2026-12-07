@@ -85,6 +85,7 @@ function buildSettingsAndAuth({ db, dataDir, keyPath, injectedAuthService, onRet
     createAuthService({
       settings,
       db,
+      crypto,
       dataDir,
       env: process.env,
       // 与旧实现一致：60s 清理过期会话/登录失败记录，unref 不阻止进程退出。

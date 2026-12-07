@@ -13,6 +13,8 @@ const ERROR_MESSAGES = {
   blocked_private: '已被安全策略阻止（内网/本机）',
   invalid_url: '地址无效',
   invalid_response: '响应格式错误',
+  auth: '认证失败',
+  smtp: 'SMTP 服务器拒绝',
   secret_unavailable: '配置不可用，请重新填写',
   duplicate: '10 分钟内重复',
   queue_full: '队列已满',

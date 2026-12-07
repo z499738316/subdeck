@@ -28,6 +28,7 @@ const CLEAR_LABELS: Record<keyof ClearFlags, string> = {
   headerValue: '鉴权头值',
   signingSecret: '签名密钥',
   key: 'device key',
+  password: 'SMTP 密码',
 };
 
 interface BodyProps {

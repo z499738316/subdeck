@@ -3,6 +3,7 @@ import { SectionPanel } from '@/components/common/section-panel';
 import { useMe } from '@/hooks/use-data';
 import { AccountPanel } from './account-panel';
 import { PasswordPanel } from './password-panel';
+import { TwoFactorPanel } from './two-factor-panel';
 import { ThemePanel } from './theme-panel';
 
 export function AppearanceSection() {
@@ -28,6 +29,7 @@ export function AppearanceSection() {
         ) : (
           <PasswordPanel currentUsername={username} />
         )}
+        <TwoFactorPanel />
       </div>
     </div>
   );
