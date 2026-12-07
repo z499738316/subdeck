@@ -22,6 +22,7 @@ const { createMonitorStore } = await import('../src/modules/b4/monitors/store.js
 const { createB3bCrypto } = await import('../src/modules/b3b/crypto.js');
 const { createNotificationDispatcher } = await import('../src/modules/b6a/notifications.js');
 const { applyProbeResultTx, runMonitorCycle } = await import('../src/modules/b6a/tasks-monitor.js');
+const { processStatusChange } = await import('../src/modules/b6a/monitor-notify.js');
 const { seedMonitor } = await import('./helpers/b4-fixtures.js');
 const { seedChannel } = await import('./helpers/b3b-seed.js');
 
@@ -369,6 +370,37 @@ test(
   },
 );
 
+test('unsupported 行不挤占普通探测槽位：10 个 unsupported + 1 个 HTTP 仍处理 HTTP', async (t) => {
+  const world = createWorld();
+  t.after(() => world.cleanup());
+  const stale = new Date(Date.now() - 10 * 60_000).toISOString();
+  for (let index = 0; index < 10; index += 1) {
+    seedMonitor(world.db, world.key, {
+      name: uniqueName(`unsupported-${index}`),
+      type: 'ping',
+      target: PRIVATE_IP,
+      status: 'unsupported',
+      lastCheckedAt: stale,
+      timeoutSeconds: 1,
+      retries: 0,
+      notify: false,
+    });
+  }
+  const http = seedMonitor(world.db, world.key, {
+    name: uniqueName('http-after-unsupported'),
+    type: 'http',
+    target: 'http://192.0.2.10:9/',
+    timeoutSeconds: 1,
+    retries: 0,
+    notify: false,
+    status: 'pending',
+  });
+  const processed = await runMonitorCycle(makeCtx(world));
+  assert.equal(processed, 3, '只处理 2 个 unsupported 复检 + 1 个 HTTP');
+  assert.equal(heartbeatRows(world, http.id).length, 1, 'HTTP 不得被 unsupported 挡住');
+  assert.equal(monitorRow(world, http.id).status, 'down');
+});
+
 test('落库事务竞态：target_version 变化或已停用时不写心跳', async (t) => {
   const world = createWorld();
   t.after(() => world.cleanup());
@@ -454,3 +486,65 @@ test(
     }
   },
 );
+
+test('通知渠道全部失败：清空已通知状态，允许下次重试', async (t) => {
+  const world = createWorld();
+  t.after(() => world.cleanup());
+  const { id } = seedMonitor(world.db, world.key, {
+    name: uniqueName('notify-fail'),
+    type: 'http',
+    target: 'http://192.0.2.10:9/',
+    notify: true,
+    status: 'up',
+    lastNotifiedStatus: 'up',
+    lastNotifiedAt: new Date(Date.now() - 120_000).toISOString(),
+  });
+  const outcome = processStatusChange({
+    db: world.db,
+    notify: (payload) => {
+      payload.onSettled?.({ delivered: false });
+      return { queued: 1 };
+    },
+    monitor: monitorRow(world, id),
+    prevStatus: 'up',
+    nextStatus: 'down',
+    result: { ok: false, errorType: 'http_status', httpStatus: 500, attempts: 1 },
+    nowMs: Date.now(),
+    log: { warn() {} },
+  });
+  assert.equal(outcome.result, 'success', '已提交渠道仍返回 success');
+  const row = monitorRow(world, id);
+  assert.equal(row.last_notified_status, '', '投递失败不得保留已通知状态');
+  assert.equal(row.last_notify_result, 'failed');
+  assert.match(String(row.last_notify_detail), /投递失败/);
+});
+
+test('通知渠道投递成功：写入已通知状态', async (t) => {
+  const world = createWorld();
+  t.after(() => world.cleanup());
+  const { id } = seedMonitor(world.db, world.key, {
+    name: uniqueName('notify-ok'),
+    type: 'http',
+    target: 'http://192.0.2.10:9/',
+    notify: true,
+    status: 'up',
+    lastNotifiedStatus: 'up',
+    lastNotifiedAt: new Date(Date.now() - 120_000).toISOString(),
+  });
+  processStatusChange({
+    db: world.db,
+    notify: (payload) => {
+      payload.onSettled?.({ delivered: true });
+      return { queued: 1 };
+    },
+    monitor: monitorRow(world, id),
+    prevStatus: 'up',
+    nextStatus: 'down',
+    result: { ok: false, errorType: 'http_status', httpStatus: 500, attempts: 1 },
+    nowMs: Date.now(),
+    log: { warn() {} },
+  });
+  const row = monitorRow(world, id);
+  assert.equal(row.last_notified_status, 'down');
+  assert.equal(row.last_notify_result, 'success');
+});

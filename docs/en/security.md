@@ -39,7 +39,7 @@ Deployment assumptions:
 - There is no default password. On a fresh instance the setup page asks the first visitor to create the administrator account and password. Complete setup before exposing the instance.
 - `ADMIN_PASSWORD` is optional and, when set, synchronizes the administrator password on every container start. Environment variables are visible to anyone who can run `docker inspect`; remove it after setup or password recovery.
 - The admin session uses an HTTP-only cookie with `SameSite=Lax` and `Path=/`. The `Secure` attribute is added when the request is HTTPS (direct TLS or trusted proxy `X-Forwarded-Proto: https`).
-- Sessions are kept in process memory. Restarting the process invalidates all sessions; users must log in again. The `auth_sessions` database table is reserved and does not currently persist sessions.
+- Sessions are persisted in SQLite (`auth_sessions`) as SHA-256 token hashes; the plaintext token exists only in the cookie. Restarting the process does not invalidate sessions. Logout, password change and explicit session revocation delete the stored rows. Upgrading from 2.10.2 still requires one fresh login because the old process-memory sessions cannot be migrated.
 - Passwords are stored as hashes, not plaintext.
 - `DATA_DIR/secret.key` is an AES-256-GCM key used for AI provider keys, AI assistant keys, notification channel configuration, resource version payloads, profile version snapshots, host tokens, service-monitor targets/summaries, status-page tokens and MCP configuration.
 - `secret.key` and `subdeck.db` must be backed up together. Anyone who obtains both can decrypt the saved ciphertext; backups are sensitive and should be protected accordingly.

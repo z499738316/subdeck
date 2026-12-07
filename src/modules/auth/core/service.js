@@ -9,6 +9,7 @@ import path from 'node:path';
 import { hashPassword, randomToken, verifyPassword } from '../../../infra/passwords.js';
 import { createLoginAttempts } from './attempts.js';
 import { createSessions, SESSION_COOKIE, SESSION_MAX_AGE } from './sessions.js';
+import { createDbSessions } from './session-store.js';
 
 export { SESSION_COOKIE, SESSION_MAX_AGE };
 
@@ -91,8 +92,20 @@ async function setAdminPassword(ctx, newPassword) {
   }
 }
 
+function buildSessions({ db, settings, now, passwords }) {
+  // 3.0 组合根注入 db 后会话落库（重启不掉线）；无 db 的单测/旧门面继续用内存实现。
+  if (!db) return createSessions({ now, randomToken: passwords.randomToken });
+  return createDbSessions({
+    db,
+    now,
+    randomToken: passwords.randomToken,
+    getUsername: () => getAdminUsername(settings),
+  });
+}
+
 export function createAuthService({
   settings,
+  db = null,
   passwords = { hashPassword, verifyPassword, randomToken },
   env = process.env,
   dataDir = '',
@@ -102,7 +115,7 @@ export function createAuthService({
   if (!settings || typeof settings.get !== 'function' || typeof settings.set !== 'function') {
     throw new Error('createAuthService 需要 settings.get/set');
   }
-  const sessions = createSessions({ now, randomToken: passwords.randomToken });
+  const sessions = buildSessions({ db, settings, now, passwords });
   const attempts = createLoginAttempts({ now });
   const ctx = { settings, passwords, env, dataDir, sessions, state: { initializing: false } };
   const service = {
@@ -131,7 +144,7 @@ export function createAuthService({
     SESSION_MAX_AGE,
   };
   /*
-   * 3.0 组合根传入 pruneIntervalMs（60s）按 TTL 清理，避免内存会话无界增长；
+   * 3.0 组合根传入 pruneIntervalMs（60s）按 TTL 清理，避免会话表无界增长；
    * 旧门面不传，继续由 core/index.js 的既有 interval 驱动，行为不变。
    */
   let pruneTimer = null;

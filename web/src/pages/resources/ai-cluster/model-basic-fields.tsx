@@ -2,7 +2,9 @@
  * 模型抽屉 · 基础：上游模型名 / 类型（radio chips）/ 启用。
  * 旧行 type==='' 时预选有效类型并提示「保存后固定到本模型」；不提供继承选项。
  */
+import type { KeyboardEvent } from 'react';
 import { FormField } from '@/components/common/form-field';
+import { handleRadioKeyDown } from '@/lib/radio-group-keys';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
@@ -15,19 +17,25 @@ function TypeChip({
   label,
   onClick,
   testId,
+  tabIndex,
+  onKeyDown,
 }: {
   selected: boolean;
   label: string;
   onClick: () => void;
   testId: string;
+  tabIndex: number;
+  onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void;
 }) {
   return (
     <button
       type="button"
       role="radio"
       aria-checked={selected}
+      tabIndex={tabIndex}
       data-testid={testId}
       onClick={onClick}
+      onKeyDown={onKeyDown}
       className={cn(
         'min-h-10 min-w-0 rounded-sm border px-2 py-1.5 text-left text-label transition-colors',
         selected
@@ -48,6 +56,7 @@ function TypeHint({ editor }: { editor: ClusterEditor }) {
 function TypeChoices({ editor }: { editor: ClusterEditor }) {
   const drawer = editor.drawer;
   const effectiveType = drawer.effectiveType;
+  const typeKeys = [...AI_MODEL_TYPES];
   return (
     <div>
       <span id="drawer-type-label" className="text-label font-medium text-text-soft">
@@ -66,7 +75,11 @@ function TypeChoices({ editor }: { editor: ClusterEditor }) {
             selected={effectiveType === type}
             label={AI_MODEL_TYPE_SHORT[type] ?? type}
             testId={`model-drawer-type-${type}`}
+            tabIndex={effectiveType === type ? 0 : -1}
             onClick={() => drawer.requestTypeChange(type)}
+            onKeyDown={(event) =>
+              handleRadioKeyDown(event, typeKeys, effectiveType, drawer.requestTypeChange)
+            }
           />
         ))}
       </div>

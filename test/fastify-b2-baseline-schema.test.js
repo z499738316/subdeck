@@ -291,7 +291,7 @@ test('schema 文档：与 PRAGMA 逐表/逐列/索引/外键一致', (t) => {
   }
 });
 
-test('auth_sessions 只在 schema/迁移/文档/测试出现，不被运行时引用', () => {
+test('auth_sessions 只允许会话存储模块与 schema/迁移/文档/测试引用', () => {
   const roots = ['src/http', 'src/modules', 'web/src', 'test'];
   const files = [
     path.join(REPO_ROOT, 'server.js'),
@@ -299,10 +299,10 @@ test('auth_sessions 只在 schema/迁移/文档/测试出现，不被运行时�
       .flatMap((root) => walkFiles(path.join(REPO_ROOT, root)))
       .filter((file) => /\.(js|mjs|ts|tsx)$/.test(file)),
   ];
+  const allowed = new Set(['src/modules/auth/core/session-store.js']);
   for (const file of files) {
     const rel = path.relative(REPO_ROOT, file).split(path.sep).join('/');
-    if (rel.startsWith('test/')) continue;
-    if (rel.startsWith('src/platform/')) continue;
+    if (rel.startsWith('test/') || rel.startsWith('src/platform/') || allowed.has(rel)) continue;
     const text = fs.readFileSync(file, 'utf8');
     assert.equal(text.includes('auth_sessions'), false, `${rel} 引用了 auth_sessions`);
   }

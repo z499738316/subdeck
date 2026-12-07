@@ -255,3 +255,12 @@ export const PRICING_PREVIEW_RESPONSE = {
     },
   },
 };
+
+export const BACKUP_EXPORT_REQUEST = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['confirm'],
+  properties: {
+    confirm: { type: 'boolean' },
+  },
+};

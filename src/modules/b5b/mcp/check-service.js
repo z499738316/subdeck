@@ -62,23 +62,23 @@ function isComplete(result) {
   );
 }
 
-function saveState(ctx, serverKind, ids, result, checkedAt) {
+function saveState(ctx, serverKind, ids, result, checkedAt, expectedCipher) {
   const error = sanitizeCheckError(result.error);
   if (serverKind === 'resource') {
-    ctx.repo.db
+    const info = ctx.repo.db
       .prepare(
         `UPDATE mcp_servers
             SET last_check_status = ?, last_check_at = ?, last_error = ?, last_error_code = ?
-          WHERE id = ?`,
+          WHERE id = ? AND config_cipher = ?`,
       )
-      .run(result.status, checkedAt, error, result.errorCode || '', Number(ids.id));
-    return;
+      .run(result.status, checkedAt, error, result.errorCode || '', Number(ids.id), expectedCipher);
+    return Number(info.changes) > 0;
   }
-  ctx.repo.db
+  const info = ctx.repo.db
     .prepare(
       `UPDATE mcp_aggregation_servers
           SET last_check_status = ?, last_check_at = ?, last_error = ?, last_error_code = ?
-        WHERE aggregation_id = ? AND id = ?`,
+        WHERE aggregation_id = ? AND id = ? AND config_cipher = ?`,
     )
     .run(
       result.status,
@@ -87,7 +87,9 @@ function saveState(ctx, serverKind, ids, result, checkedAt) {
       result.errorCode || '',
       Number(ids.aggregationId),
       Number(ids.id),
+      expectedCipher,
     );
+  return Number(info.changes) > 0;
 }
 
 function cleanupRemoved(ctx, serverKind, ids, removed) {
@@ -105,11 +107,15 @@ function cleanupRemoved(ctx, serverKind, ids, removed) {
   for (const name of removed) remove.run(Number(ids.aggregationId), Number(ids.id), name);
 }
 
-function applyResult(ctx, { serverKind, ids, name, eventKey, result, checkedAt }) {
-  saveState(ctx, serverKind, ids, result, checkedAt);
+function applyResult(ctx, { serverKind, ids, name, eventKey, result, checkedAt, expectedCipher }) {
+  // 上游检查期间配置被修改/删除时，UPDATE 影响 0 行：丢弃本次结果，
+  // 不覆盖新配置状态、不写工具缓存、不删除新偏好、不发通知。
+  if (!saveState(ctx, serverKind, ids, result, checkedAt, expectedCipher)) {
+    return { discarded: true, diff: null };
+  }
   if (!isComplete(result)) {
     ctx.notify({ eventType: 'mcp_check_failed', eventKey, name, result });
-    return null;
+    return { discarded: false, diff: null };
   }
   const previous = ctx.cache.getToolCache(serverKind, Number(ids.id));
   const diff = computeToolDiff(previous?.tools || [], result.tools);
@@ -118,7 +124,7 @@ function applyResult(ctx, { serverKind, ids, name, eventKey, result, checkedAt }
   if (diff.added.length || diff.removed.length) {
     ctx.notify({ eventType: 'mcp_tools_changed', eventKey, name, ...diff });
   }
-  return diff;
+  return { discarded: false, diff };
 }
 
 function payload(result, checkedAt, diff) {
@@ -139,14 +145,16 @@ async function checkResource(ctx, id) {
   if (!row) throw new HttpError(404, 'MCP 服务器不存在', { code: 'not_found' });
   const result = await ctx.upstream.checkUpstream(upstreamRowOf(ctx.crypto, row));
   const checkedAt = new Date(Number(ctx.clock())).toISOString();
-  const diff = applyResult(ctx, {
+  const applied = applyResult(ctx, {
     serverKind: 'resource',
     ids: { id: Number(id) },
     name: row.name,
     eventKey: `resource:${Number(id)}`,
     result,
     checkedAt,
+    expectedCipher: row.config_cipher,
   });
+  const diff = applied.diff;
   return {
     server: serializeServerView(
       { repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock },
@@ -164,14 +172,16 @@ async function checkMember(ctx, aggregationId, serverId) {
   if (!row) throw new HttpError(404, '聚合内 MCP 不存在', { code: 'not_found' });
   const result = await ctx.upstream.checkUpstream(upstreamRowOf(ctx.crypto, row));
   const checkedAt = new Date(Number(ctx.clock())).toISOString();
-  const diff = applyResult(ctx, {
+  const applied = applyResult(ctx, {
     serverKind: 'aggregation_server',
     ids: { id: Number(serverId), aggregationId: Number(aggregationId) },
     name: `${aggregation.name} / ${row.name}`,
     eventKey: `aggregation:${Number(aggregationId)}:${Number(serverId)}`,
     result,
     checkedAt,
+    expectedCipher: row.config_cipher,
   });
+  const diff = applied.diff;
   return {
     member: serializeMember(
       { repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock },

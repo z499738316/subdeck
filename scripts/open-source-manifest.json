@@ -321,6 +321,30 @@
         "reason": "TEST-NET IPv6（RFC 3849）"
       },
       {
+        "pattern": "64:ff9b::/96",
+        "reason": "NAT64 保留前缀（RFC 6052），IP 阻断测试"
+      },
+      {
+        "pattern": "2002::/16",
+        "reason": "6to4 保留前缀（RFC 3056），IP 阻断测试"
+      },
+      {
+        "pattern": "2001::/32",
+        "reason": "Teredo 保留前缀（RFC 4380），IP 阻断测试"
+      },
+      {
+        "pattern": "fec0::/10",
+        "reason": "已废弃的站点本地前缀（RFC 3879），IP 阻断测试"
+      },
+      {
+        "pattern": "fd00:ec2::254/128",
+        "reason": "云元数据 IPv6 阻断测试地址（RFC 4193 ULA 内固定地址）"
+      },
+      {
+        "pattern": "2606:4700:4700::1111/128",
+        "reason": "公开 DNS 示例/测试用公网 IPv6 地址"
+      },
+      {
         "pattern": "::1/128",
         "reason": "IPv6 回环"
       }

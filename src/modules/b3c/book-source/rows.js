@@ -167,16 +167,8 @@ export function runLimitState(db, timing, now = Date.now(), trigger = 'manual') 
   };
 }
 
-export function singleLimitState(db, timing, hash, now = Date.now()) {
-  const row = db
-    .prepare(
-      `SELECT checked_at FROM book_source_checks
-       WHERE source_hash = ? AND trigger = 'single'
-       ORDER BY id DESC LIMIT 1`,
-    )
-    .get(String(hash));
-  if (!row) return { limited: false, retryAfterSeconds: 0, nextAllowedAt: '' };
-  const checked = Date.parse(row.checked_at);
+export function singleLimitStateOfRow(row, timing, now = Date.now()) {
+  const checked = Date.parse(String(row?.checked_at || ''));
   if (!Number.isFinite(checked)) {
     return { limited: false, retryAfterSeconds: 0, nextAllowedAt: '' };
   }
@@ -187,6 +179,17 @@ export function singleLimitState(db, timing, hash, now = Date.now()) {
     retryAfterSeconds: Math.ceil((next - now) / 1000),
     nextAllowedAt: new Date(next).toISOString(),
   };
+}
+
+export function singleLimitState(db, timing, hash, now = Date.now()) {
+  const row = db
+    .prepare(
+      `SELECT checked_at FROM book_source_checks
+       WHERE source_hash = ? AND trigger = 'single'
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .get(String(hash));
+  return singleLimitStateOfRow(row, timing, now);
 }
 
 function deleteIds(db, table, ids) {

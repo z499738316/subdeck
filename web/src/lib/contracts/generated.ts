@@ -239,6 +239,7 @@ export type Pagination = { page: number; pageSize: number; total: number; totalP
 export type PublicBaseView = { baseUrl: string; urlSource: 'configured' | 'request' | 'relative'; publicUrlAvailable: boolean; warning: { code: string; message: string } | null; configuredInvalid: boolean };
 export type SettingsView = { aiBaseUrl: string; aiModel: string; aiApiKeySet: boolean; aiApiKeyMask: string; aiThinkingOverride: 'none' | 'always' | 'never'; aiThinkingMode: '' | 'off' | 'passthrough'; aiThinkingMinMaxTokens: string; aiBudgetEnforcement: boolean; logRetentionDays: string; publicBaseUrl: string; icpNumber: string; policeNumber: string; autoEnabled: boolean; intervalHours: number; flowThreshold: number; expireDays: number; notificationDedupeMinutes: number; bookSourceCheckAutoEnabled: boolean; bookSourceCheckIntervalHours: number; versionRetentionCount: number; versionRetentionDays: number };
 export type SettingsUpdate = { aiBaseUrl?: string; aiModel?: string; publicBaseUrl?: string; icpNumber?: string; policeNumber?: string; aiThinkingOverride?: 'none' | 'always' | 'never'; aiThinkingMode?: '' | 'off' | 'passthrough'; aiThinkingMinMaxTokens?: string; logRetentionDays?: string; autoEnabled?: boolean; intervalHours?: 6 | 12 | 24; flowThreshold?: number; expireDays?: number; notificationDedupeMinutes?: number; bookSourceCheckAutoEnabled?: boolean; aiBudgetEnforcement?: boolean; bookSourceCheckIntervalHours?: 24 | 72 | 168; aiApiKey?: string; versionRetentionCount?: number; versionRetentionDays?: number };
+export type BackupExportRequest = { confirm: boolean };
 export type SettingsResponse = { data: { settings: { aiBaseUrl: string; aiModel: string; aiApiKeySet: boolean; aiApiKeyMask: string; aiThinkingOverride: 'none' | 'always' | 'never'; aiThinkingMode: '' | 'off' | 'passthrough'; aiThinkingMinMaxTokens: string; aiBudgetEnforcement: boolean; logRetentionDays: string; publicBaseUrl: string; icpNumber: string; policeNumber: string; autoEnabled: boolean; intervalHours: number; flowThreshold: number; expireDays: number; notificationDedupeMinutes: number; bookSourceCheckAutoEnabled: boolean; bookSourceCheckIntervalHours: number; versionRetentionCount: number; versionRetentionDays: number }; publicBase: { baseUrl: string; urlSource: 'configured' | 'request' | 'relative'; publicUrlAvailable: boolean; warning: { code: string; message: string } | null; configuredInvalid: boolean } } };
 export type AiKeyRevealResponse = { data: { apiKey: string } };
 export type PasswordUpdateRequest = { currentPassword: string; newPassword?: string; username?: string };
@@ -256,6 +257,7 @@ export type HolidaySourceRequest = { enabled?: unknown; refreshHours?: unknown }
 export type HolidaySourceResponse = { data: { remote: { enabled: boolean; refreshHours: number; lastManualRefreshAt: string; primary: { source: string; label: string; description: string; hosts: Array<string> }; backup: { source: string; label: string; description: string; hosts: Array<string> }; windowYears: Array<number>; years: Array<{ year: number; source: string; sourceLabel: string; status: string; remoteStatus: string; remoteSource: string; remoteActive: boolean; remoteCovered: boolean; fetchedAt: string; checkedAt: string; holidays: number; workdays: number; entries: number; payloadBytes: number; lastError: { code: string; host: string; httpStatus: number; at: string; source: string } | null; lastAttemptAt: string; nextRetryAt: string; warnings: Array<string> }>; effectiveYears: Array<number>; conflictYears: Array<number>; lastAttempt: string; lastError: { code: string; host: string; httpStatus: number; at: string; source: string; year: number } | null; nextRefreshAt: string; sourceStates: Array<{ source: string; label: string; hosts: Array<string>; lastAttempt: string; lastSuccess: string; lastError: { code: string; host: string; httpStatus: number; at: string; year: number } | null; nextRetryAt: string; consecutiveFailures: number }> } } };
 export type AccessLogQuery = { page?: number; pageSize?: number; range?: '24h' | '7d' | '30d' | '90d'; kind?: 'subscription' | 'rules' | 'replacerule' | 'tocrule' | 'tvbox' | 'booksource' | 'raw' | 'ai' | 'family'; status?: 'all' | 'success' | 'error'; q?: string; model?: string; stream?: boolean; resourceId?: number; resourceSlug?: string; channel?: string };
 export type AuditLogQuery = { page?: number; pageSize?: number; range?: '7d' | '30d' | '90d' | 'all'; q?: string };
+export type AuditExportQuery = { range?: '7d' | '30d' | '90d' | 'all'; q?: string };
 export type TrafficQuery = { range?: '24h' | '7d' | '30d'; tzMinutes?: number };
 export type AccessLogsResponse = { data: Array<{ id: number; createdAt: string; kind: string; targetType: string; targetId: number | null; targetName: string; slug: string; variant: string; method: string; path: string; status: number; bytes: number; durationMs: number; ip: string; userAgent: string; model: string; upstreamModel: string; inputTokens: number; outputTokens: number; isStream: boolean; firstByteMs: number; channelName: string; requestId: string; detail: Record<string, unknown> | null }>; pagination: { page: number; pageSize: number; total: number; totalPages: number; hasMore: boolean } };
 export type AuditLogsResponse = { data: Array<{ id: number; createdAt: string; action: string; targetType: string; targetId: number | null; targetName: string; detail: Record<string, unknown> | null; username: string; ip: string; userAgent: string; requestId: string }>; pagination: { page: number; pageSize: number; total: number; totalPages: number; hasMore: boolean } };
@@ -323,6 +325,7 @@ export const API_PATHS = {
   hostsUpdate: '/api/v1/hosts/{id}',
   logsAccess: '/api/v1/logs/access',
   logsAudit: '/api/v1/logs/audit',
+  logsAuditExport: '/api/v1/logs/audit/export',
   mcpAggregationsCheck: '/api/v1/mcp/aggregations/{id}/actions/check',
   mcpAggregationsCreate: '/api/v1/mcp/aggregations',
   mcpAggregationsDelete: '/api/v1/mcp/aggregations/{id}',
@@ -400,6 +403,7 @@ export const API_PATHS = {
   resourcesVersionDiff: '/api/v1/resources/{id}/versions/diff',
   resourcesVersionRestore: '/api/v1/resources/{id}/versions/{versionId}/actions/restore',
   resourcesVersions: '/api/v1/resources/{id}/versions',
+  settingsBackupExport: '/api/v1/settings/backup/export',
   settingsGet: '/api/v1/settings',
   settingsRevealAiKey: '/api/v1/settings/secrets/ai-key/reveal',
   settingsTestAi: '/api/v1/settings/ai/test',
@@ -482,6 +486,7 @@ export const API_OPERATIONS = {
   hostsUpdate: { method: 'PUT', path: '/api/v1/hosts/{id}' },
   logsAccess: { method: 'GET', path: '/api/v1/logs/access' },
   logsAudit: { method: 'GET', path: '/api/v1/logs/audit' },
+  logsAuditExport: { method: 'GET', path: '/api/v1/logs/audit/export' },
   mcpAggregationsCheck: { method: 'POST', path: '/api/v1/mcp/aggregations/{id}/actions/check' },
   mcpAggregationsCreate: { method: 'POST', path: '/api/v1/mcp/aggregations' },
   mcpAggregationsDelete: { method: 'DELETE', path: '/api/v1/mcp/aggregations/{id}' },
@@ -559,6 +564,7 @@ export const API_OPERATIONS = {
   resourcesVersionDiff: { method: 'GET', path: '/api/v1/resources/{id}/versions/diff' },
   resourcesVersionRestore: { method: 'POST', path: '/api/v1/resources/{id}/versions/{versionId}/actions/restore' },
   resourcesVersions: { method: 'GET', path: '/api/v1/resources/{id}/versions' },
+  settingsBackupExport: { method: 'POST', path: '/api/v1/settings/backup/export' },
   settingsGet: { method: 'GET', path: '/api/v1/settings' },
   settingsRevealAiKey: { method: 'POST', path: '/api/v1/settings/secrets/ai-key/reveal' },
   settingsTestAi: { method: 'POST', path: '/api/v1/settings/ai/test' },

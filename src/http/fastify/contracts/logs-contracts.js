@@ -47,6 +47,14 @@ export const AUDIT_LOG_QUERY = {
   },
 };
 
+export const AUDIT_EXPORT_QUERY = {
+  type: 'object',
+  properties: {
+    range: { type: 'string', enum: AUDIT_LOG_RANGES },
+    q: { type: 'string', maxLength: 100 },
+  },
+};
+
 export const TRAFFIC_QUERY = {
   type: 'object',
   properties: {

@@ -257,6 +257,7 @@ export function createB5aGatewayRuntime({
     budgetHttpError,
     assertAggregateBudget: budget.assertNonChatAggregateBudget,
     recordAiUsage: usage.recordAiUsage,
+    pruneAiUsageCounters: usage.pruneAiUsageCounters,
     recordGatewayFailure: (...args) => {
       if (typeof notifyFailure !== 'function') return;
       try {

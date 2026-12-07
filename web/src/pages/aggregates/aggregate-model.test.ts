@@ -100,8 +100,8 @@ describe('buildAggregatePayload', () => {
   it('sends the new token only when set', () => {
     const form = createAggregateForm(aggregate());
     form.tokenKind = 'set';
-    form.tokenValue = 'new-secret-token';
-    expect(buildAggregatePayload(form, aggregate()).accessToken).toBe('new-secret-token');
+    form.tokenValue = 'new-secret-token-1';
+    expect(buildAggregatePayload(form, aggregate()).accessToken).toBe('new-secret-token-1');
   });
 
   it('omits accessToken while typing an empty new token', () => {
@@ -221,7 +221,7 @@ describe('validateAggregateForm', () => {
     form.subscriptions = ['a'];
     form.tokenKind = 'set';
     form.tokenValue = '123';
-    expect(validateAggregateForm(form)).toContain('访问密钥至少需要 6 个字符');
+    expect(validateAggregateForm(form)).toContain('访问密钥至少需要 16 个字符');
     // 旧生成器保留给 sub- 内部标识使用，格式不变。
     expect(generateAccessToken()).toMatch(/^[A-Za-z0-9_-]+$/);
   });
@@ -286,7 +286,7 @@ describe('validateAggregateForm 密钥开关（D-1）', () => {
     );
     expect(validateAggregateForm(form, aggregate())).not.toContain(missing);
     form.tokenKind = 'set';
-    form.tokenValue = 'new-secret';
+    form.tokenValue = 'new-secret-token-1';
     expect(validateAggregateForm(form)).not.toContain(missing);
   });
 
@@ -310,7 +310,7 @@ describe('validateAggregateForm 密钥 trim（N1）', () => {
     form.tokenKind = 'set';
     form.tokenValue = '      ';
     const errors = validateAggregateForm(form, existing);
-    expect(errors).toContain('访问密钥至少需要 6 个字符');
+    expect(errors).toContain('访问密钥至少需要 16 个字符');
     expect(buildAggregatePayload(form, existing)).not.toHaveProperty('accessToken');
   });
 
@@ -318,9 +318,9 @@ describe('validateAggregateForm 密钥 trim（N1）', () => {
     const existing = aggregate();
     const form = createAggregateForm(existing);
     form.tokenKind = 'set';
-    form.tokenValue = '  new-secret  ';
+    form.tokenValue = '  new-secret-token-1  ';
     expect(validateAggregateForm(form, existing)).toEqual([]);
-    expect(buildAggregatePayload(form, existing).accessToken).toBe('new-secret');
+    expect(buildAggregatePayload(form, existing).accessToken).toBe('new-secret-token-1');
   });
 
   it('AI 聚合/整包允许 set 空白并由服务端自动生成', () => {
@@ -372,7 +372,7 @@ describe('聚合已有访问密钥判定（N4）', () => {
     form.tokenKind = 'set';
     form.tokenValue = '      ';
     const errors = validateAggregateForm(form, existing);
-    expect(errors).toContain('访问密钥至少需要 6 个字符');
+    expect(errors).toContain('访问密钥至少需要 16 个字符');
     expect(buildAggregatePayload(form, existing)).not.toHaveProperty('accessToken');
   });
 });

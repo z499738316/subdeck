@@ -44,7 +44,7 @@ function TransportFields(props: Pick<EditorFieldProps, 'form' | 'errors' | 'onPa
           value={form.transport}
           onValueChange={(value) => onPatch({ transport: value as McpTransport })}
         >
-          <SelectTrigger>
+          <SelectTrigger aria-label="传输方式">
             <SelectValue placeholder="选择传输方式" />
           </SelectTrigger>
           <SelectContent>

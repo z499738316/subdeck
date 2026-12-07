@@ -126,6 +126,24 @@ export function saveAggregateContentCache(
   }
 }
 
+/**
+ * 内容未变化时只续期 cached_at，避免每个公开请求全量重写 content。
+ * 返回 false 让调用方回退到全量保存（例如行已被并发删除）。
+ */
+export function touchAggregateContentCache(db, { aggregateId, formatId, cachedAt }) {
+  try {
+    const info = db
+      .prepare(
+        `UPDATE subscription_content_cache SET cached_at = ?
+          WHERE aggregate_id = ? AND format_id = ?`,
+      )
+      .run(cachedAt, Number(aggregateId), String(formatId));
+    return Number(info.changes) > 0;
+  } catch {
+    return false;
+  }
+}
+
 export function aggregateContentErrorSummary(err) {
   const status = Number(err?.status) || 0;
   let summary = '内容生成失败';

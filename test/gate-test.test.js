@@ -131,6 +131,7 @@ test('记录：写入字段齐全且无多余字段，explain 判定复用', () 
   assert.deepEqual(Object.keys(raw).sort(), [
     'baseCommit',
     'baseRef',
+    'envHash',
     'fingerprint',
     'head',
     'recordedAt',
@@ -236,13 +237,27 @@ function makeRunner() {
 }
 
 function cliEnv(runner, extraEnv = {}) {
-  return {
+  const env = {
     ...process.env,
     GATE_BASE_REF: '',
     PATH: `${runner.dir}:${process.env.PATH}`,
     NPM_SHIM_LOG: runner.log,
     ...extraEnv,
   };
+  // seed 记录用 env:{} 计算指纹；清掉会影响指纹的环境键，保证 CLI 与 seed 同口径。
+  for (const key of [
+    'VM_ENABLED',
+    'VM_URL',
+    'VM_TEST_BINARY',
+    'SUBDECK_REALTEST_DIR',
+    'E2E_VM_URL',
+    'E2E_VM_ENABLED',
+    'E2E_SHARDS',
+    'HOST_AGENT_ASSET_DIR',
+  ]) {
+    delete env[key];
+  }
+  return env;
 }
 
 function runCli(repo, runner, { env = {}, args = [] } = {}) {
@@ -279,11 +294,26 @@ test('gate:test 复用：同指纹第二次直接复用，不执行步骤、不�
   seedDevRecord(repo);
   const first = runCli(repo, runner);
   assert.equal(first.status, 0, first.stderr);
-  assert.deepEqual(shimCalls(runner), ['test', 'test:web', 'e2e:sharded']);
+  assert.deepEqual(shimCalls(runner), [
+    'licenses:check',
+    'public:check',
+    'test',
+    'test:web',
+    'e2e:sharded',
+  ]);
   const raw = readTestRecord(repo);
   assert.deepEqual(
     Object.keys(raw).sort(),
-    ['baseCommit', 'baseRef', 'fingerprint', 'head', 'logPath', 'recordedAt', 'version'].sort(),
+    [
+      'baseCommit',
+      'baseRef',
+      'envHash',
+      'fingerprint',
+      'head',
+      'logPath',
+      'recordedAt',
+      'version',
+    ].sort(),
   );
   assert.equal(raw.version, 1);
   assert.equal(raw.head, git(repo.cwd, 'rev-parse', 'HEAD'));
@@ -291,9 +321,11 @@ test('gate:test 复用：同指纹第二次直接复用，不执行步骤、不�
   const logFile = path.join(repo.cwd, raw.logPath);
   assert.ok(fs.existsSync(logFile), '记录 logPath 指向的日志应存在');
   const logText = fs.readFileSync(logFile, 'utf8');
-  assert.match(logText, /\[gate:test\] 1\/3 test: npm test/);
-  assert.match(logText, /\[gate:test\] 2\/3 test:web: npm run test:web/);
-  assert.match(logText, /\[gate:test\] 3\/3 e2e: npm run e2e:sharded/);
+  assert.match(logText, /\[gate:test\] 1\/5 licenses:check: npm run licenses:check/);
+  assert.match(logText, /\[gate:test\] 2\/5 public:check: npm run public:check/);
+  assert.match(logText, /\[gate:test\] 3\/5 test: npm test/);
+  assert.match(logText, /\[gate:test\] 4\/5 test:web: npm run test:web/);
+  assert.match(logText, /\[gate:test\] 5\/5 e2e: npm run e2e:sharded/);
   assert.equal(git(repo.cwd, 'status', '--porcelain'), '', '记录与日志被 gitignore 覆盖');
   const snap = {
     log: logText,
@@ -373,7 +405,7 @@ test('gate:test 失败：退出码透传、后续不跑、不写记录，修复�
   seedDevRecord(repo);
   const failed = runCli(repo, runner, { env: { NPM_SHIM_FAIL: 'test:web' } });
   assert.equal(failed.status, 7, failed.stderr);
-  assert.deepEqual(shimCalls(runner), ['test', 'test:web']);
+  assert.deepEqual(shimCalls(runner), ['licenses:check', 'public:check', 'test', 'test:web']);
   assert.equal(fs.existsSync(testRecordFile(repo)), false, '失败不写记录');
   const entries = logEntries(repo);
   assert.equal(entries.length, 1, '失败也保留日志');

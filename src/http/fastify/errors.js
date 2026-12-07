@@ -362,6 +362,16 @@ export function registerErrorHandling(
         }
         return;
       }
+      // 限流插件在外部面抛出的 429 需要保留协议语义，不能降级成 500。
+      if (Number(error?.statusCode) === 429) {
+        const retryAfter = Math.max(1, Math.ceil(Number(error?.retryAfter) || 1));
+        reply
+          .code(429)
+          .header('Cache-Control', 'no-store')
+          .header('Retry-After', String(retryAfter))
+          .type('text/plain; charset=utf-8');
+        return reply.send('Too Many Requests');
+      }
       reply.code(500).header('Cache-Control', 'no-store').type('text/plain; charset=utf-8');
       return reply.send('Internal Server Error');
     }

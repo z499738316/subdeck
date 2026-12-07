@@ -113,13 +113,7 @@ function notModifiedResult(response, currentHost, { source, year, started, cache
   };
 }
 
-async function fetchOnce(
-  current,
-  currentHost,
-  controller,
-  timer,
-  { source, cacheRow, started, deps },
-) {
+async function fetchOnce(current, currentHost, controller, { source, cacheRow, started, deps }) {
   const conditionalHeaders = {};
   if (cacheRow && cacheRow.source === source) {
     if (cacheRow.etag) conditionalHeaders['if-none-match'] = cacheRow.etag;
@@ -140,11 +134,8 @@ async function fetchOnce(
     });
     return { response };
   } catch (err) {
-    clearTimeout(timer);
     const code = err?.name === 'AbortError' ? 'timeout' : 'connect';
     return { failure: failure(code, { host: currentHost, durationMs: Date.now() - started }) };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -262,29 +253,39 @@ async function fetchFromTarget(target, source, year, { deadline, cacheRow = null
       () => controller.abort(),
       Math.min(deps.HOLIDAY_FETCH_TIMEOUT_MS, remaining),
     );
-    const request = await fetchOnce(current, currentHost, controller, timer, context);
-    if (request.failure) return request.failure;
-    const { response } = request;
-    if (response.status === 304) {
-      return handleNotModified(response, currentHost, context);
+    try {
+      const request = await fetchOnce(current, currentHost, controller, context);
+      if (request.failure) return request.failure;
+      const { response } = request;
+      if (response.status === 304) {
+        return await handleNotModified(response, currentHost, context);
+      }
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        const followed = await followRedirect(response, redirect, current, currentHost, context);
+        if (followed.error) return followed.error;
+        current = followed.current;
+        currentHost = followed.currentHost;
+        continue;
+      }
+      if (response.status === 404) {
+        return responseFailure(response, currentHost, started, 'not_published', {
+          httpStatus: 404,
+          notPublished: true,
+        });
+      }
+      if (response.status < 200 || response.status >= 300) {
+        return responseFailure(response, currentHost, started, 'http_error');
+      }
+      // timer 仍覆盖正文读取：上游返回响应头后停住/慢速滴流也会被 abort。
+      return await parseResponse(response, source, year, currentHost, started, deps);
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        return failure('timeout', { host: currentHost, durationMs: Date.now() - started });
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
     }
-    if ([301, 302, 303, 307, 308].includes(response.status)) {
-      const followed = await followRedirect(response, redirect, current, currentHost, context);
-      if (followed.error) return followed.error;
-      current = followed.current;
-      currentHost = followed.currentHost;
-      continue;
-    }
-    if (response.status === 404) {
-      return responseFailure(response, currentHost, started, 'not_published', {
-        httpStatus: 404,
-        notPublished: true,
-      });
-    }
-    if (response.status < 200 || response.status >= 300) {
-      return responseFailure(response, currentHost, started, 'http_error');
-    }
-    return parseResponse(response, source, year, currentHost, started, deps);
   }
   return failure('redirects', { host: currentHost, durationMs: Date.now() - started });
 }

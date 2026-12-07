@@ -12,7 +12,15 @@ export const GATE_RECORD_VERSION = 1;
 // 工作区不干净时的固定失效原因：--explain 与全量运行都按此文案报告。
 export const DIRTY_WORKTREE_REASON = '不复用（工作区不干净）';
 const MAX_GIT_OUTPUT = 1024 * 1024 * 1024;
-const RECORD_FIELDS = ['version', 'fingerprint', 'head', 'baseRef', 'baseCommit', 'recordedAt'];
+const RECORD_FIELDS = [
+  'version',
+  'fingerprint',
+  'head',
+  'baseRef',
+  'baseCommit',
+  'envHash',
+  'recordedAt',
+];
 const TEST_RECORD_FIELDS = [...RECORD_FIELDS, 'logPath'];
 
 export function gateRecordPath(cwd) {
@@ -86,6 +94,33 @@ function untrackedDigest(cwd) {
 
 const DIFF_FLAGS = ['--binary', '--no-color', '--no-ext-diff', '--no-textconv'];
 
+// 影响实际执行用例集合的环境项：值只以 sha256 参与指纹，不写入记录明文。
+const ENV_FINGERPRINT_KEYS = Object.freeze([
+  'VM_ENABLED',
+  'VM_URL',
+  'VM_TEST_BINARY',
+  'SUBDECK_REALTEST_DIR',
+  'E2E_VM_URL',
+  'E2E_VM_ENABLED',
+  'E2E_SHARDS',
+  'HOST_AGENT_ASSET_DIR',
+]);
+
+function envFingerprint(env) {
+  const hash = crypto.createHash('sha256');
+  for (const key of ENV_FINGERPRINT_KEYS) {
+    const value = env[key];
+    const digest =
+      typeof value === 'string' && value !== ''
+        ? crypto.createHash('sha256').update(value).digest('hex')
+        : '';
+    hash.update(`${key}=${digest}\n`);
+  }
+  const uid = typeof process.getuid === 'function' ? String(process.getuid()) : '';
+  hash.update(`uid=${uid}\n`);
+  return hash.digest('hex');
+}
+
 // 指纹 = sha256(HEAD、GATE_BASE_REF 原值、解析出的 base commit、工作区 vs HEAD 的 diff、
 // 暂存区 diff、未跟踪且未忽略文件的路径+内容哈希)。gitignored 文件不计入。
 export function computeGateFingerprint({ cwd, env = process.env } = {}) {
@@ -100,11 +135,12 @@ export function computeGateFingerprint({ cwd, env = process.env } = {}) {
   if (!staged.ok) return staged;
   const untracked = untrackedDigest(cwd);
   if (!untracked.ok) return untracked;
+  const envHash = envFingerprint(env);
   const hash = crypto.createHash('sha256');
   // 归一化口径（S6-Opt-6b）：只用解析后的 base commit 参与指纹。GATE_BASE_REF 原值
   // （tag/短 sha/空=merge-base）只是"如何找到 base"的方式，同一 commit 的不同写法不应触发重跑；
   // baseRef 仍写入记录供人查看。工作区不干净时 gate:test 级复用另有硬门槛。
-  for (const part of [head.stdout.trim(), base.base]) hash.update(`${part}\n`);
+  for (const part of [head.stdout.trim(), base.base, envHash]) hash.update(`${part}\n`);
   for (const [label, data] of [
     ['worktree', worktree.data],
     ['staged', staged.data],
@@ -119,6 +155,7 @@ export function computeGateFingerprint({ cwd, env = process.env } = {}) {
     head: head.stdout.trim(),
     baseRef,
     baseCommit: base.base,
+    envHash,
   };
 }
 
@@ -128,8 +165,10 @@ function isValidRecord(data) {
   if (typeof data.fingerprint !== 'string' || !/^[0-9a-f]{64}$/.test(data.fingerprint)) {
     return false;
   }
-  return ['head', 'baseRef', 'baseCommit', 'recordedAt'].every(
-    (key) => typeof data[key] === 'string',
+  return (
+    ['head', 'baseRef', 'baseCommit', 'envHash', 'recordedAt'].every(
+      (key) => typeof data[key] === 'string',
+    ) && /^[0-9a-f]{64}$/.test(data.envHash)
   );
 }
 
@@ -168,6 +207,7 @@ function buildRecord(current, now) {
     head: current.head,
     baseRef: current.baseRef,
     baseCommit: current.baseCommit,
+    envHash: current.envHash,
     recordedAt: now.toISOString(),
   };
 }

@@ -54,6 +54,22 @@ jobs:
       - run: npm run build:web
       - run: npm test
 
+  agent-test:
+    name: Collector tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.13.0'
+          cache: npm
+      - run: npm ci
+      # 下载固定 Go 工具链并运行 go mod verify + go test ./...
+      - run: npm run build:agent -- --test
+
   web-test:
     name: Web tests
     runs-on: ubuntu-latest

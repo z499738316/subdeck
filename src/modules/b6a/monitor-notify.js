@@ -155,14 +155,25 @@ function dispatchStatusChange({ db, notify, monitor, targetStatus, result, nowMs
     title: targetStatus === 'down' ? `服务离线：${monitor.name}` : `服务恢复：${monitor.name}`,
     message: buildNotificationMessage({ monitor, targetStatus, result, nowMs }),
     minIntervalMinutes: 0,
+    onSettled: (outcome) => {
+      if (outcome?.delivered) {
+        writeNotifyState(db, monitor.id, {
+          lastNotifiedStatus: targetStatus,
+          lastNotifiedAt: new Date(nowMs).toISOString(),
+          lastNotifyResult: 'success',
+          lastNotifyDetail: '已投递通知渠道',
+        });
+        return;
+      }
+      // 全部渠道失败：清空已通知状态，保留时间用于冷却，下次状态变化允许重试。
+      writeNotifyState(db, monitor.id, {
+        lastNotifiedStatus: '',
+        lastNotifyResult: 'failed',
+        lastNotifyDetail: '通知渠道投递失败，将重试',
+      });
+    },
   };
   if (Number(dispatch(payload)?.queued) > 0) {
-    writeNotifyState(db, monitor.id, {
-      lastNotifiedStatus: targetStatus,
-      lastNotifiedAt: new Date(nowMs).toISOString(),
-      lastNotifyResult: 'success',
-      lastNotifyDetail: '已提交通知渠道',
-    });
     return { result: 'success', detail: '已提交通知渠道' };
   }
   return skipNotify(db, monitor.id, NO_CHANNEL_DETAIL);

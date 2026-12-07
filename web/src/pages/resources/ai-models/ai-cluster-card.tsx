@@ -2,7 +2,7 @@
  * AI 集群卡（列表页一张卡 = 一个上游连接）：复用 CardShell 固定槽位。
  * 信息层级：Key/启用 → 集群名 → base host → 类型分布 + 模型预览 → 模型数/端点/更新 → 操作。
  */
-import type { CSSProperties } from 'react';
+import { memo, type CSSProperties } from 'react';
 import { BarChart3, Cpu, MoreHorizontal, Plus, Trash2, Wrench } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -225,7 +225,7 @@ function ClusterCardRightActions({
   );
 }
 
-export function AiClusterCard({
+function AiClusterCardInner({
   resource,
   handlers,
   query,
@@ -301,3 +301,5 @@ export function AiClustersLoading({ view }: { view: ResourceView }) {
   }
   return <ResourceCardSkeletons label="正在加载 AI 模型" />;
 }
+
+export const AiClusterCard = memo(AiClusterCardInner);

@@ -3,8 +3,12 @@
  * auth/settings/logs/holidays/AI 测试/定价服务。业务规则都在 modules/ 的
  * 可注入实现里；这里只做接线与密钥读取（不生成 key）。
  */
+import fs from 'node:fs';
 import path from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { VERSION } from '../infra/config.js';
 import { HttpError } from '../infra/errors.js';
+import { createBackup } from '../platform/backup.js';
 import { decryptCiphertext, encryptCiphertext, inspectSecretKeyFile } from '../platform/crypto.js';
 import { createAuthService } from '../modules/auth/core/service.js';
 import { maskSecret } from '../infra/passwords.js';
@@ -80,6 +84,7 @@ function buildSettingsAndAuth({ db, dataDir, keyPath, injectedAuthService, onRet
     injectedAuthService ||
     createAuthService({
       settings,
+      db,
       dataDir,
       env: process.env,
       // 与旧实现一致：60s 清理过期会话/登录失败记录，unref 不阻止进程退出。
@@ -96,6 +101,30 @@ function buildSettingsAndAuth({ db, dataDir, keyPath, injectedAuthService, onRet
     onRetentionChange,
   });
   return { settings, crypto, authService, settingsService };
+}
+
+function buildBackupExport({ dataDir }) {
+  if (!dataDir) return null;
+  return {
+    async createBundle() {
+      const root = path.join(dataDir, 'backups');
+      fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+      const backupDir = path.join(
+        root,
+        `web-export-${Date.now()}-${randomBytes(4).toString('hex')}`,
+      );
+      const info = createBackup({ dataDir, backupDir, appVersion: VERSION });
+      try {
+        const names = ['subdeck.db', 'secret.key', 'manifest.json', 'SHA256SUMS'];
+        const entries = names
+          .filter((name) => fs.existsSync(path.join(backupDir, name)))
+          .map((name) => ({ name, data: fs.readFileSync(path.join(backupDir, name)) }));
+        return { entries, info };
+      } finally {
+        fs.rmSync(backupDir, { recursive: true, force: true });
+      }
+    },
+  };
 }
 
 function buildHolidayServices({ db, settings, holidaysFetchForYear }) {
@@ -135,7 +164,8 @@ function buildLogsAndAi({ db, settingsService, holidaysService, aiTestTimeoutMs 
   const trafficStatsService = createTrafficStatsService({
     db,
     describeHolidayCalendar: () => holidaysService.describeHolidayCalendar(),
-    cacheEnabled: false,
+    // 窗口按整点对齐，缓存 key 稳定；10 秒 TTL 只影响统计页刷新，不改变落库数据。
+    cacheEnabled: true,
   });
   return {
     logsQueryService: createLogQueryService({ db }),
@@ -184,6 +214,7 @@ export function createB3aServices({
   return {
     authService: base.authService,
     settingsService: base.settingsService,
+    backupExport: buildBackupExport({ dataDir }),
     ...holidays,
     ...tooling,
     dispose() {

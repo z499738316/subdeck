@@ -3,8 +3,9 @@
  *
  * 复用旧 monitor-services 的纯探测链（probe-http/probe-tcp/probe-ping/validation/
  * target-guard），不 import 旧 store/notify/scheduler/旧 db。
- * - 到期：enabled=1；status='unsupported' 在 Ping 能力恢复后重试；
- *   按 last_checked_at + interval_seconds；每轮最多 10 行，按 id 稳定排序。
+ * - 到期：enabled=1；status='unsupported' 按 CAPABILITY_TTL_MS 退避复检；
+ *   按 last_checked_at + interval_seconds；每轮最多 10 行，按 last_checked_at 轮转，
+ *   避免 id 较小的 unsupported/慢探测永久占用槽位。
  * - HTTP 尊重 method/expected_status/timeout_seconds/retries；TCP/Ping 用超时/重试。
  * - 一个周期 = 1 次初始 + retries 次立即重试，成功即停，只写一条心跳。
  * - 落库事务内复核 monitor 仍存在/启用且 target_version 未变；暂停/删除/改目标后丢弃。
@@ -23,6 +24,7 @@ import { createDispatchSeam, processStatusChange } from './monitor-notify.js';
 import { iso, setTimer } from './tasks-support.js';
 
 const MAX_ROWS_PER_CYCLE = 10;
+const MAX_UNSUPPORTED_PER_CYCLE = 2;
 const CAPABILITY_TTL_MS = 60_000;
 const TICK_MS = 5000;
 
@@ -47,15 +49,19 @@ function probeDepsOf(ctx) {
 
 function dueRows(ctx) {
   return ctx.db
-    .prepare(`SELECT ${ROW_COLUMNS} FROM service_monitors WHERE enabled = 1 ORDER BY id ASC`)
+    .prepare(
+      `SELECT ${ROW_COLUMNS} FROM service_monitors WHERE enabled = 1
+        ORDER BY CASE WHEN last_checked_at IS NULL OR last_checked_at = '' THEN 0 ELSE 1 END,
+                 last_checked_at ASC, id ASC`,
+    )
     .all();
 }
 
-/** 到期判定沿用旧语义：unsupported 总是重试；无 last_checked_at 视为到期。 */
+/** 到期判定沿用旧语义：unsupported 按能力复检退避；无 last_checked_at 视为到期。 */
 function isDueBySchedule(row, nowMs) {
-  if (String(row.status) === 'unsupported') return true;
   const last = Date.parse(String(row.last_checked_at || ''));
   if (!Number.isFinite(last)) return true;
+  if (String(row.status) === 'unsupported') return last + CAPABILITY_TTL_MS <= nowMs;
   return last + (Number(row.interval_seconds) || 60) * 1000 <= nowMs;
 }
 
@@ -222,12 +228,12 @@ function markMonitorUnsupported(db, row, nowIso) {
     const current = db
       .prepare('SELECT enabled, status FROM service_monitors WHERE id = ?')
       .get(Number(row.id));
-    if (!current || !current.enabled || current.status === 'unsupported') return false;
-    db.prepare('UPDATE service_monitors SET status = ?, updated_at = ? WHERE id = ?').run(
-      'unsupported',
-      nowIso,
-      Number(row.id),
-    );
+    if (!current || !current.enabled) return false;
+    // 即使已是 unsupported 也推进 last_checked_at：能力复检按 CAPABILITY_TTL_MS 退避，
+    // 且让调度按 last_checked_at 轮转，而不是 id 小的行永久占槽。
+    db.prepare(
+      'UPDATE service_monitors SET status = ?, last_checked_at = ?, updated_at = ? WHERE id = ?',
+    ).run('unsupported', nowIso, nowIso, Number(row.id));
     return true;
   } catch {
     return false;
@@ -248,7 +254,8 @@ async function runOne(cycle, row) {
   const spec = probeSpec(row, target, cycle.deps, cycle.capability);
   if (!spec) return 0;
   const result = await runWithRetries(spec.probe, spec.target, spec.options, row.retries);
-  const checkedAt = iso(cycle.nowMs);
+  // 用探测完成时间，而不是轮次起点：慢探测/重试不会把心跳记到过去。
+  const checkedAt = iso(nowOf(cycle.ctx));
   if (result.unsupported) return markMonitorUnsupported(cycle.db, row, checkedAt) ? 1 : 0;
   const status = result.ok ? 'up' : 'down';
   const applied = applyProbeResultTx(cycle.db, {
@@ -310,15 +317,25 @@ export async function runMonitorCycle(ctx) {
     nowMs,
     dispatch: createDispatchSeam(ctx.services?.notificationDelivery) || ctx.dispatch || null,
   };
-  const rows = dueRows(ctx)
-    .filter((row) => isDueBySchedule(row, nowMs))
-    .slice(0, MAX_ROWS_PER_CYCLE);
+  const due = dueRows(ctx).filter((row) => isDueBySchedule(row, nowMs));
+  // 能力未检测的 Ping 行与 unsupported 行单独限流：前者本轮无法处理、后者只是
+  // 能力复检，都不应挤占普通探测的 MAX_ROWS_PER_CYCLE 槽位。
+  const normal = [];
+  const unsupported = [];
+  for (const row of due) {
+    if (pingSkipped(row, capability)) continue;
+    if (pingUnsupported(row, capability)) unsupported.push(row);
+    else normal.push(row);
+  }
+  const rows = [
+    ...normal.slice(0, MAX_ROWS_PER_CYCLE),
+    ...unsupported.slice(0, MAX_UNSUPPORTED_PER_CYCLE),
+  ];
   let processed = 0;
   const jobs = [];
   for (const row of rows) {
-    if (pingSkipped(row, capability)) continue;
     if (pingUnsupported(row, capability)) {
-      if (markMonitorUnsupported(ctx.db, row, iso(nowMs))) processed += 1;
+      if (markMonitorUnsupported(ctx.db, row, iso(nowOf(ctx)))) processed += 1;
       continue;
     }
     jobs.push(

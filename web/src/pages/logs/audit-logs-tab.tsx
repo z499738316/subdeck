@@ -1,12 +1,17 @@
 import * as React from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
+import { Download } from 'lucide-react';
 import { Badge, type BadgeProps } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { DataTable } from '@/components/common/data-table';
 import type { dataTableFeatures } from '@/components/common/data-table-features';
 import { PageToolbar } from '@/components/common/page-toolbar';
 import { SearchInput } from '@/components/common/search-input';
 import type { AuditLogQuery } from '@/lib/contracts/generated';
+import { api } from '@/lib/api';
+import { errorMessage } from '@/lib/errors';
 import { formatDateTime } from '@/lib/format';
+import { toast } from '@/lib/toast';
 import { AuditLogDetail } from './audit-log-detail';
 import {
   AUDIT_RANGES,
@@ -116,11 +121,15 @@ function auditFilterRow({
   q,
   total,
   patch,
+  onExport,
+  exporting,
 }: {
   range: AuditRange;
   q: string;
   total?: number;
   patch: LogsSearch['patch'];
+  onExport: () => void;
+  exporting: boolean;
 }) {
   return (
     <PageToolbar ariaLabel="操作日志筛选">
@@ -141,8 +150,33 @@ function auditFilterRow({
       {typeof total === 'number' ? (
         <span className="text-meta text-muted">结果 {total} 条</span>
       ) : null}
+      <Button variant="secondary" size="sm" onClick={onExport} loading={exporting}>
+        <Download aria-hidden className="size-4" />
+        导出 CSV
+      </Button>
     </PageToolbar>
   );
+}
+
+function useAuditExport(range: AuditRange, q: string) {
+  const [exporting, setExporting] = React.useState(false);
+  const onExport = async () => {
+    setExporting(true);
+    try {
+      const file = await api.auditExport({ range, q: q || undefined });
+      const url = URL.createObjectURL(file.blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = file.filename;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setExporting(false);
+    }
+  };
+  return { exporting, onExport };
 }
 
 export function AuditLogsTab() {
@@ -151,6 +185,7 @@ export function AuditLogsTab() {
   const q = stringParam(params, 'auditQ');
   const page = pageParam(params);
   const [selected, setSelected] = React.useState<AuditLog | null>(null);
+  const { exporting, onExport } = useAuditExport(range, q);
 
   const queryParams: AuditLogQuery = { range, q: q || undefined, page, pageSize: 50 };
   const query = useAuditLogs(queryParams);
@@ -158,7 +193,7 @@ export function AuditLogsTab() {
 
   return (
     <div className="flex flex-col gap-3" data-testid="tab-audit">
-      {auditFilterRow({ range, q, total: data?.total, patch })}
+      {auditFilterRow({ range, q, total: data?.total, patch, onExport, exporting })}
       <div className="rounded-lg border border-border-soft bg-surface p-3">
         <DataTable
           columns={auditColumns}
@@ -186,8 +221,9 @@ export function AuditLogsTab() {
         ) : null}
       </div>
       <p className="text-meta text-muted">
-        不提供导出、清空或级别筛选。密码、密钥、完整 URL、请求头和正文不会保存；操作日志固定保留 365
-        天，字段变更中的密钥只显示「已设置 / 已更新 / 已清除」。
+        导出按当前时间范围与搜索词生成 CSV（最多 10,000 条）。不提供清空或级别筛选。密码、密钥、完整
+        URL、请求头和正文不会保存；操作日志固定保留 365 天，字段变更中的密钥只显示「已设置 / 已更新
+        / 已清除」。
       </p>
       <AuditLogDetail log={selected} onOpenChange={(open) => !open && setSelected(null)} />
     </div>

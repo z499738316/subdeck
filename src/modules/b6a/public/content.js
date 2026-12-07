@@ -17,6 +17,7 @@ import {
   inspectAggregateContentCache,
   markAggregateContentCacheFailure,
   saveAggregateContentCache,
+  touchAggregateContentCache,
 } from './cache.js';
 
 const BEHAVIORS = ['classical', 'domain', 'ipcidr'];
@@ -148,14 +149,36 @@ async function fetchSubBody(
   return { body: String(content), contentType: format.contentType, passthrough: true };
 }
 
-function staleResult(row, format) {
+function staleResult(row, format, now = Date.now()) {
   return {
     body: row.content,
     contentType: format.contentType,
     passthrough: true,
     cache: 'stale',
-    cacheAgeSeconds: Math.max(0, Math.floor((Date.now() - Date.parse(row.cached_at)) / 1000)),
+    cacheAgeSeconds: Math.max(0, Math.floor((now - Date.parse(row.cached_at)) / 1000)),
   };
+}
+
+/** 内容未变化时只续期 cached_at，避免每个公开请求全量重写 content。 */
+function persistSubContent(ctx, cache, format, body, cachedAt) {
+  if (cache.matched && String(cache.row.content ?? '') === String(body)) {
+    if (
+      touchAggregateContentCache(ctx.db, {
+        aggregateId: cache.aggregateId,
+        formatId: format.id,
+        cachedAt,
+      })
+    ) {
+      return;
+    }
+  }
+  saveAggregateContentCache(ctx.db, {
+    aggregateId: cache.aggregateId,
+    formatId: format.id,
+    signature: cache.signature,
+    content: body,
+    cachedAt,
+  });
 }
 
 /**
@@ -187,28 +210,16 @@ async function buildSub(ctx, aggregate, format, options, now = Date.now()) {
   if (!cache.membership.enabled.length && !cache.membership.hasCollection) {
     throw new HttpError(502, 'Format Unavailable', { code: 'format_unavailable' });
   }
-  if (cache.cooldownActive) return staleResult(cache.row, format);
+  if (cache.cooldownActive) return staleResult(cache.row, format, now);
   try {
     const result = await fetchSubBody(ctx, aggregate, format, options);
-    saveAggregateContentCache(ctx.db, {
-      aggregateId: cache.aggregateId,
-      formatId: format.id,
-      signature: cache.signature,
-      content: result.body,
-      cachedAt: new Date(now).toISOString(),
-    });
+    persistSubContent(ctx, cache, format, result.body, new Date(now).toISOString());
     return { ...result, cache: 'fresh' };
   } catch (err) {
     if (!cache.matched) {
       const partial = await fetchPartialSub(ctx, aggregate, format, options, err);
       if (partial) {
-        saveAggregateContentCache(ctx.db, {
-          aggregateId: cache.aggregateId,
-          formatId: format.id,
-          signature: cache.signature,
-          content: partial.body,
-          cachedAt: new Date(now).toISOString(),
-        });
+        persistSubContent(ctx, cache, format, partial.body, new Date(now).toISOString());
         moduleLogger('aggregate-public').warn('聚合订阅严格生成失败，已忽略失效成员生成', {
           slug: String(aggregate.slug || ''),
           status: Number(err?.status) || 0,
@@ -229,7 +240,7 @@ async function buildSub(ctx, aggregate, format, options, now = Date.now()) {
       failedAt: new Date(now).toISOString(),
       error: err,
     });
-    return staleResult(cache.row, format);
+    return staleResult(cache.row, format, now);
   }
 }
 

@@ -112,7 +112,8 @@ test('setup 校验、201 Cookie、重复 409 与审计', async (t) => {
   assert.equal(rows.length, 1);
   assert.ok(rows[0].request_id);
   assert.ok(!String(rows[0].detail).includes('admin-pass-123'));
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get().n, 0);
+  // 会话持久化：setup 成功后写一条 auth_sessions（只存 token 哈希）。
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get().n, 1);
 });
 
 test('setup 跨站 Origin 403 csrf_origin_mismatch', async (t) => {

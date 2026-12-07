@@ -3,7 +3,9 @@
  * displayName ≤200，url 每行 ≤2048 http(s) 无 userinfo，content ≤4 MiB。
  * 引擎请求体字段与 2.10.2 的 Sub-Store 契约保持一致（camelCase）。
  */
+import net from 'node:net';
 import { HttpError } from '../../../infra/errors.js';
+import { isBlockedHostname, isPrivateIp } from '../../../shared/net-guard.js';
 
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/; // eslint-disable-line no-control-regex -- 拒绝 C0/DEL
 const NAME_MAX = 128;
@@ -12,7 +14,7 @@ const REMARK_MAX = 2000;
 const URL_MAX = 64 * 1024;
 const URL_LINE_MAX = 2048;
 const CONTENT_MAX = 4 * 1024 * 1024;
-const TOKEN_MIN = 6;
+const TOKEN_MIN = 16;
 const TOKEN_MAX = 128;
 const MERGE_SOURCES = new Set(['', 'localFirst', 'remoteFirst']);
 
@@ -71,6 +73,13 @@ function assertSubscriptionUrls(value) {
       throw fail('url', `订阅地址第 ${index + 1} 行不能包含账号密码`);
     }
     if (!parsed.hostname) throw fail('url', `订阅地址第 ${index + 1} 行缺少域名`);
+    const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    if (isBlockedHostname(host)) {
+      throw fail('url', `订阅地址第 ${index + 1} 行指向本地网络，已阻止`);
+    }
+    if (net.isIP(host) > 0 && isPrivateIp(host)) {
+      throw fail('url', `订阅地址第 ${index + 1} 行指向内网地址，已阻止`);
+    }
   }
   return lines;
 }

@@ -47,7 +47,10 @@ export const GATE_DEV_STEPS = Object.freeze([
 ]);
 
 // 测试步骤任何情况下都不跳过；npm test 不追加参数，保留其临时 DATA_DIR 行为。
+// 许可证与公开树检查放在 gate:test：内部流水线以它作为发布前门禁，避免只在 CI 暴露。
 export const GATE_TEST_STEPS = Object.freeze([
+  step('licenses:check', 'npm', ['run', 'licenses:check']),
+  step('public:check', 'npm', ['run', 'public:check']),
   step('test', 'npm', ['test']),
   step('test:web', 'npm', ['run', 'test:web']),
   step('e2e', 'npm', ['run', 'e2e:sharded']),

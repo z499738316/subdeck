@@ -190,7 +190,7 @@ function subscriptionTokenErrors(form: SubscriptionFormState, hasStored: boolean
   const errors: string[] = [];
   if (form.tokenEnabled && form.tokenKind === 'set') {
     const length = form.tokenValue.trim().length;
-    if (length < 6 || length > 128) errors.push('访问密钥需为 6–128 个字符');
+    if (length < 16 || length > 128) errors.push('访问密钥需为 16–128 个字符');
   }
   if (form.tokenEnabled && !hasStored && !(form.tokenKind === 'set' && form.tokenValue.trim())) {
     errors.push('访问密钥已开启，请填写密钥或关闭开关');

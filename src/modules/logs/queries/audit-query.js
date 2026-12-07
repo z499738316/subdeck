@@ -8,6 +8,25 @@ import { normalizeRange } from '../traffic-stats/window.js';
 import { likePattern, sinceFor } from './filters.js';
 
 export const AUDIT_RANGES = ['7d', '30d', '90d', 'all'];
+/** 单次导出上限：避免一次请求把整张审计表读进内存或生成超大响应。 */
+export const AUDIT_EXPORT_MAX_ROWS = 10_000;
+
+function mapRow(row, includeRequestId) {
+  const item = {
+    id: Number(row.id),
+    createdAt: row.created_at,
+    action: row.action,
+    targetType: row.target_type,
+    targetId: row.target_id == null ? null : Number(row.target_id),
+    targetName: row.target_name,
+    detail: parseDetail(row.detail),
+    username: row.username,
+    ip: row.ip,
+    userAgent: row.user_agent,
+  };
+  if (includeRequestId) item.requestId = String(row.request_id || '');
+  return item;
+}
 
 function auditFilters({ range, q, now }) {
   const clauses = [];
@@ -64,25 +83,35 @@ function runAuditQuery(deps, options = {}) {
         LIMIT ? OFFSET ?`,
     )
     .all(...filters.params, size, offset)
-    .map((row) => {
-      const item = {
-        id: Number(row.id),
-        createdAt: row.created_at,
-        action: row.action,
-        targetType: row.target_type,
-        targetId: row.target_id == null ? null : Number(row.target_id),
-        targetName: row.target_name,
-        detail: parseDetail(row.detail),
-        username: row.username,
-        ip: row.ip,
-        userAgent: row.user_agent,
-      };
-      if (includeRequestId) item.requestId = String(row.request_id || '');
-      return item;
-    });
+    .map((row) => mapRow(row, includeRequestId));
   return { items, total, page: current, pageSize: size, totalPages, range: filters.range };
 }
 
+function runAuditExport(deps, options = {}) {
+  const { range = '30d', q = '', now = Date.now(), maxRows = AUDIT_EXPORT_MAX_ROWS } = options;
+  const filters = auditFilters({ range, q, now });
+  const limit =
+    Number.isInteger(maxRows) && maxRows > 0
+      ? Math.min(maxRows, AUDIT_EXPORT_MAX_ROWS)
+      : AUDIT_EXPORT_MAX_ROWS;
+  const columns = `id, created_at, action, target_type, target_id, target_name,
+              detail, username, ip, user_agent${deps.includeRequestId ? ', request_id' : ''}`;
+  const rows = deps.db
+    .prepare(
+      `SELECT ${columns}
+         FROM audit_logs ${filters.where}
+        ORDER BY created_at DESC, id DESC
+        LIMIT ?`,
+    )
+    .all(...filters.params, limit + 1)
+    .map((row) => mapRow(row, deps.includeRequestId));
+  const truncated = rows.length > limit;
+  return { rows: truncated ? rows.slice(0, limit) : rows, truncated, range: filters.range };
+}
+
 export function createAuditLogQuery(deps) {
-  return { queryAuditLogs: (options) => runAuditQuery(deps, options) };
+  return {
+    queryAuditLogs: (options) => runAuditQuery(deps, options),
+    exportAuditLogs: (options) => runAuditExport(deps, options),
+  };
 }

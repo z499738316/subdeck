@@ -30,7 +30,7 @@ function validForm() {
   form.name = 'sub-validname0123';
   form.tokenEnabled = true;
   form.tokenKind = 'set';
-  form.tokenValue = 'secret1';
+  form.tokenValue = 'secret-token-1234';
   return form;
 }
 
@@ -93,7 +93,7 @@ describe('subscription form validation', () => {
     form.tokenEnabled = true;
     form.tokenKind = 'set';
     form.tokenValue = '123';
-    expect(validateSubscriptionForm(form, true)).toContain('访问密钥需为 6–128 个字符');
+    expect(validateSubscriptionForm(form, true)).toContain('访问密钥需为 16–128 个字符');
     form.tokenKind = 'clear';
     expect(validateSubscriptionForm(form, true)).toContain('清除密钥时请同时关闭访问密钥开关');
   });
@@ -106,7 +106,7 @@ describe('subscription form validation', () => {
     expect(validateSubscriptionForm(form, false)).toContain(missing);
     expect(validateSubscriptionForm(form, true, true)).not.toContain(missing);
     form.tokenKind = 'set';
-    form.tokenValue = 'new-secret';
+    form.tokenValue = 'new-secret-token-1';
     expect(validateSubscriptionForm(form, false)).not.toContain(missing);
   });
 });
@@ -224,13 +224,13 @@ const validationCases: ValidationCase[] = [
     mutate: (form) => {
       form.tokenValue = 'a'.repeat(5);
     },
-    expected: ['访问密钥需为 6–128 个字符'],
+    expected: ['访问密钥需为 16–128 个字符'],
   },
   {
-    name: '密钥 6 个字符',
+    name: '密钥 16 个字符',
     hasStored: true,
     mutate: (form) => {
-      form.tokenValue = 'a'.repeat(6);
+      form.tokenValue = 'a'.repeat(16);
     },
     expected: [],
   },
@@ -248,7 +248,7 @@ const validationCases: ValidationCase[] = [
     mutate: (form) => {
       form.tokenValue = 'a'.repeat(129);
     },
-    expected: ['访问密钥需为 6–128 个字符'],
+    expected: ['访问密钥需为 16–128 个字符'],
   },
   {
     name: '清除密钥且开关开启（编辑态）',
@@ -324,7 +324,7 @@ describe('subscription form validation：错误内容与顺序', () => {
       '备注不能超过 2000 个字符',
       '订阅地址第 1 行只支持 http/https',
       '处理流程必须是 JSON 数组',
-      '访问密钥需为 6–128 个字符',
+      '访问密钥需为 16–128 个字符',
     ]);
   });
 });
@@ -348,8 +348,8 @@ describe('buildSubscriptionPayload', () => {
     const form = remoteForm();
     form.tokenEnabled = true;
     form.tokenKind = 'set';
-    form.tokenValue = '  secret-token  ';
-    expect(buildSubscriptionPayload(form).accessToken).toBe('secret-token');
+    form.tokenValue = '  secret-token-1234  ';
+    expect(buildSubscriptionPayload(form).accessToken).toBe('secret-token-1234');
     form.tokenEnabled = false;
     const disabled = buildSubscriptionPayload(form);
     expect(disabled).not.toHaveProperty('accessToken');

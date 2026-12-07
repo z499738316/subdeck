@@ -204,6 +204,45 @@ test('fetch_raw 允许回环链路：真实 fetch 逐跳 manual 并返回正文'
   assertManualEveryHop(calls, 'fetch_raw');
 });
 
+test('createToolIo.fetchRemoteText：响应头后正文读取仍受 timeout 约束', async () => {
+  let aborted = false;
+  const io = createToolIo({
+    assertSafeUrl: async (url) => new URL(url),
+    fetch: async (_url, init) => ({
+      status: 200,
+      ok: true,
+      headers: { get: () => null },
+      body: {
+        getReader: () => ({
+          read: () =>
+            new Promise((_resolve, reject) => {
+              init.signal.addEventListener(
+                'abort',
+                () => {
+                  aborted = true;
+                  const error = new Error('aborted');
+                  error.name = 'AbortError';
+                  reject(error);
+                },
+                { once: true },
+              );
+            }),
+          releaseLock() {},
+          cancel: async () => {},
+        }),
+        cancel: async () => {},
+      },
+    }),
+  });
+  const started = Date.now();
+  await assert.rejects(
+    () => io.fetchRemoteText('http://93.184.216.34/a', { timeoutMs: 50 }),
+    (err) => err instanceof HttpError && err.status === 502 && /超时/.test(err.message),
+  );
+  assert.equal(aborted, true, '正文读取必须被 deadline abort');
+  assert.ok(Date.now() - started < 2000);
+});
+
 test('createToolIo.fetchRemoteText：同源重定向保留自定义头', async (t) => {
   const source = await startServer((entry, res) => {
     if (entry.url === '/a') return redirectResponse(res, 302, '/b');

@@ -109,12 +109,9 @@ async function resolveGuardContext({ authService, resolveSession, sessionCookieN
 
 async function findSession({ resolveSession, service }, token, request) {
   if (!token) return null;
-  try {
-    if (resolveSession) return await resolveSession(token, request);
-    return service.getSession(token);
-  } catch {
-    return null;
-  }
+  // 会话存储故障（如数据库不可用）必须暴露为 500，不能降级成“未登录”掩盖基础设施错误。
+  if (resolveSession) return await resolveSession(token, request);
+  return service.getSession(token);
 }
 
 export function registerAuthGuard(app, options = {}) {

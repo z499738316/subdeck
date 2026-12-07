@@ -8,6 +8,7 @@ import { API_SCHEMAS } from '../contracts/index.js';
 import {
   AI_KEY_REVEAL_RESPONSE,
   AI_TEST_RESPONSE,
+  BACKUP_EXPORT_REQUEST,
   PASSWORD_UPDATE_REQUEST,
   PASSWORD_UPDATE_RESPONSE,
   PRICING_PREVIEW_REQUEST,
@@ -15,6 +16,7 @@ import {
   SETTINGS_RESPONSE,
   SETTINGS_UPDATE,
 } from '../contracts/settings-contracts.js';
+import { createTarGz } from '../../../modules/backup/tar.js';
 import { EmptyBodySchema, sendData } from './route-helpers.js';
 import { adminUsername, writeAudit } from './audit-helper.js';
 import {
@@ -24,6 +26,7 @@ import {
 
 const PASSWORD_RATE_LIMIT = { max: 10, windowMs: 60_000, key: 'ip' };
 const AI_TEST_RATE_LIMIT = { max: 5, windowMs: 60_000, key: 'ip' };
+const BACKUP_EXPORT_RATE_LIMIT = { max: 2, windowMs: 300_000, key: 'ip' };
 
 function apiKeyAuditValues(before, after, input) {
   const beforeValue = before.aiApiKeySet ? 'set' : '';
@@ -193,8 +196,50 @@ function registerPricing(app, context) {
   );
 }
 
+function registerBackupExport(app, context) {
+  app.post(
+    '/api/v1/settings/backup/export',
+    {
+      config: { rateLimit: BACKUP_EXPORT_RATE_LIMIT },
+      schema: { querystring: API_SCHEMAS.EmptyQuery, body: BACKUP_EXPORT_REQUEST },
+    },
+    async (request, reply) => {
+      if (request.body?.confirm !== true) {
+        throw createApiError(400, 'validation_failed', '请先确认下载数据备份', {
+          fieldErrors: [{ path: 'body.confirm', message: '必须确认下载数据备份' }],
+        });
+      }
+      const exportService = context.services?.backupExport;
+      if (!exportService) throw createApiError(503, 'unavailable', '备份服务暂不可用');
+      const bundle = await exportService.createBundle();
+      const archive = createTarGz(bundle.entries);
+      writeAudit(
+        context,
+        request,
+        'backup.download',
+        {
+          targetType: 'settings',
+          targetName: '数据备份',
+          detail: {
+            tables: Object.keys(bundle.info.row_counts || {}).length,
+            bytes: archive.length,
+          },
+        },
+        await adminUsername(context),
+      );
+      const stamp = new Date().toISOString().slice(0, 10).replaceAll('-', '');
+      return reply
+        .header('cache-control', 'no-store')
+        .header('content-disposition', `attachment; filename="subdeck-backup-${stamp}.tar.gz"`)
+        .type('application/gzip')
+        .send(archive);
+    },
+  );
+}
+
 export function registerSettingsRoutes(app, context) {
   registerGetSettings(app, context);
+  registerBackupExport(app, context);
   registerPutSettings(app, context);
   registerReveal(app, context);
   registerPassword(app, context);

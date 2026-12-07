@@ -10,6 +10,7 @@ import {
   type FileFormat,
 } from './aggregate-model';
 import { InlineNote } from './ui-bits';
+import { handleRadioKeyDown } from '@/lib/radio-group-keys';
 
 function formatCountText(
   format: FileFormat,
@@ -38,6 +39,7 @@ export function FileFormatChoices({
   formatRef: React.RefObject<HTMLButtonElement | null>;
   onFormat: (format: FileFormat) => void;
 }) {
+  const formatKeys = FILE_FORMATS.map((item) => item.value);
   return (
     <FormField
       label="文件格式"
@@ -60,8 +62,12 @@ export function FileFormatChoices({
               type="button"
               role="radio"
               aria-checked={active}
+              tabIndex={active ? 0 : -1}
               disabled={locked}
               onClick={() => onFormat(item.value)}
+              onKeyDown={(event) =>
+                handleRadioKeyDown(event, formatKeys, form.fileFormat, onFormat)
+              }
               className={
                 active
                   ? 'flex h-11 min-w-0 flex-1 flex-col items-center justify-center rounded-xs bg-accent-soft px-3 text-center text-accent'

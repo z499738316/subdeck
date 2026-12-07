@@ -62,3 +62,19 @@ services:
       - ./substore-data:/data/substore
       # 与 nginx 容器共享的 socket 目录；未使用 PROXY_SOCKET 时可删除
       - ./proxy:/run/subdeck-proxy
+    # 容器日志轮转：避免长期运行或启动失败循环写满宿主磁盘。
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+    # 可选加固（按需取消注释）：入口以 root 做一次数据目录 chown，随后 su-exec node；
+    # 因此保留 CHOWN/SETUID/SETGID 能力并禁止提权，其余能力全部丢弃。
+    # security_opt:
+    #   - no-new-privileges:true
+    # cap_drop:
+    #   - ALL
+    # cap_add:
+    #   - CHOWN
+    #   - SETUID
+    #   - SETGID

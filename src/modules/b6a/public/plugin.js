@@ -38,6 +38,9 @@ const PUBLIC_FAMILIES = [
   '/raw/*',
 ];
 
+/** 公开聚合按 IP 限流：客户端定时拉取远低于该频率，洪水请求直接 429。 */
+export const PUBLIC_RATE_LIMIT = Object.freeze({ max: 120, windowMs: 60_000, key: 'ip' });
+
 // 保留的格式/子资源端点（不是旧兼容）：先于后缀守卫放行。
 const RULE_FORMAT_EXCEPTION = new RegExp(
   `^/rules/proxy/${PLAIN_SEGMENT}\\.(?:sing-box\\.json|adguard\\.txt)$`,
@@ -82,7 +85,7 @@ export async function registerPublicSubscriptions(app, { services, publicBase } 
         instance.route({
           method,
           url: family,
-          config: { auth: false, accessLog: true, external: true },
+          config: { auth: false, accessLog: true, external: true, rateLimit: PUBLIC_RATE_LIMIT },
           handler: (request, reply) => handlePublic(ctx, request, reply),
         });
       }

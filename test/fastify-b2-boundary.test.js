@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 /*
  * B2-AC-08 / B3a-AC-09 / B7：边界不变量。
  * B7 起旧 HTTP/旧 DB 已删除：断言文件不存在、server.js 只有 Fastify 默认入口、
- * 业务代码不 import 平台层、auth_sessions 无运行时读写、依赖白名单不变。
+ * 业务代码不 import 平台层、auth_sessions 仅允许会话存储模块读写、依赖白名单不变。
  */
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // B7：旧 HTTP/旧 DB 路径必须全部不存在（删除项，不得回流）。
@@ -61,12 +61,14 @@ test('B7：旧入口/旧 HTTP/旧 DB 文件全部不存在；server.js 只保留
   assert.doesNotMatch(serverSource, /^import .*src\/http\/server\.js/m);
 });
 
-test('业务代码不 import/引用平台层、schema_migrations 或 auth_sessions', () => {
+test('业务代码不 import/引用平台层、schema_migrations；auth_sessions 仅限会话存储', () => {
   const forbidden = ['src/platform/', 'schema_migrations', 'auth_sessions'];
+  const authSessionsAllowed = new Set(['src/modules/auth/core/session-store.js']);
   for (const file of runtimeSourceFiles()) {
     const rel = path.relative(REPO_ROOT, file).split(path.sep).join('/');
     const text = fs.readFileSync(file, 'utf8');
     for (const needle of forbidden) {
+      if (needle === 'auth_sessions' && authSessionsAllowed.has(rel)) continue;
       assert.equal(text.includes(needle), false, `${rel} 引用了 ${needle}`);
     }
   }

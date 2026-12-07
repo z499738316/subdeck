@@ -2,8 +2,9 @@
 /*
  * 3.0 数据库恢复 CLI（B2-AC-05）。
  *
- * 用法：node scripts/db-restore.mjs --backup <绝对目录> --data-dir <绝对目录> [--force] [--busy-timeout <ms>]
+ * 用法：node scripts/db-restore.mjs --backup <绝对目录> --data-dir <绝对目录> [--force] [--allow-data-root] [--busy-timeout <ms>]
  * --force 会先创建 pre-restore 备份，再清理陈旧 -wal/-shm 并原子替换。
+ * 默认拒绝 /data 与仓库 data/；容器内恢复默认布局时加 --allow-data-root，并以 node 用户执行。
  * 退出码：0 成功；1 校验/key/完整性失败；2 用法/路径错误或目标非空且未 --force。
  */
 import fs from 'node:fs';
@@ -15,7 +16,7 @@ import { restoreBackup } from '../src/platform/restore.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const USAGE =
-  '用法：node scripts/db-restore.mjs --backup <绝对目录> --data-dir <绝对目录> [--force] [--busy-timeout <毫秒>]';
+  '用法：node scripts/db-restore.mjs --backup <绝对目录> --data-dir <绝对目录> [--force] [--allow-data-root] [--busy-timeout <毫秒>]';
 
 function readValue(argv, index, flag) {
   const value = argv[index + 1];

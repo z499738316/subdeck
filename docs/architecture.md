@@ -20,7 +20,7 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 
 - Fastify 入口已装配 3.0 横切：requestId（`x-request-id` 与 `error.requestId`）、统一错误体 `{error:{code,message,fieldErrors,requestId,details?}}`、认证/Cookie/登录限流、CSRF Origin 校验、访问日志/499/hijack、安全头、404/405+`Allow`、body/query 语义与限流骨架。`server.js` 默认加载该入口，不再经过旧 HTTP 层；迁移期骨架与测试已在 3.0 中替换。
 - 3.0 数据入口是 `src/platform/db.js` 的 `initDb()`：默认入口启动时显式调用；只在显式调用/CLI 时建库、校验 `secret.key` 并应用 baseline；`docs/schema-3.0.md` 是 3.0 schema 唯一契约；2.10.2→3.0 用 `scripts/migrate-2.10.2-to-3.0.mjs`，备份/恢复用 `scripts/db-backup.mjs`/`scripts/db-restore.mjs`。旧 HTTP/旧 DB 已删除，不再承担默认读写；2.10.2 数据必须先迁移，未迁移库由默认入口 fail-fast。
-- requestId 在 `access_logs.request_id`/`audit_logs.request_id` 使用同名列；`auth_sessions` 为预留空表，3.0 默认入口仍用进程内会话，从旧版切换后需重新登录。
+- requestId 在 `access_logs.request_id`/`audit_logs.request_id` 使用同名列；`auth_sessions` 保存会话 token 的 SHA-256，进程重启/升级后登录态仍有效（从 2.10.2 首次切换仍需重新登录一次）。
 
 ## 2. 进程与端口
 
@@ -66,9 +66,9 @@ server.js                 进程入口（只动态加载 src/entry/fastify-entry
 src/entry/                Fastify 入口编排：initDb/buildApp/TRUST_PROXY/内嵌引擎/PROXY_SOCKET/listen/关闭
 src/composition/         fastify-app.js 装配根 + runtime-services + b3a/b3b/b3c/b4/b5a/b5b services
 src/http/fastify/        Fastify 横切与路由：auth/csrf/request-guards/rate-limit/errors/static/health
-  contracts/             /api/v1 路由契约模块（157 操作），生成物在根 contracts/
+  contracts/             /api/v1 路由契约模块（159 操作），生成物在根 contracts/
   routes/                按领域拆分的路由插件（b3c/b4/b5a/b5b/资源/聚合/订阅/通知/日志/设置）
-contracts/openapi.json   生成的 OpenAPI 契约（120 路径 / 157 操作）
+contracts/openapi.json   生成的 OpenAPI 契约（122 路径 / 159 操作）
 src/platform/            3.0 数据基线：db.js(initDb)、migrations、migrator、backup/restore、crypto
 src/infra/               配置、客户端 IP/TRUST_PROXY、日志、代理 socket、内嵌 Sub-Store、banners
 src/modules/             领域模块

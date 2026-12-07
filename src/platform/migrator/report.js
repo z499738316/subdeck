@@ -36,7 +36,7 @@ function mappingEntry(table) {
 
 export const KNOWN_LIMITATIONS = Object.freeze([
   '17 张派生/历史表默认重置（缓存/体检/采样/访问日志/通知投递等）',
-  '会话不保留：auth_sessions 为预留空表，升级后需重新登录',
+  '会话不保留：旧进程会话无法迁移，升级后首次需重新登录（3.0 起会话持久化）',
   'family_services / family_service_checks 不迁移',
   'resources.ai_key / resources.access_token / aggregates.cached_content / cached_at 不迁移',
   '.js 迁移明确拒绝（MIGRATION_JS_UNSUPPORTED）',

@@ -90,8 +90,9 @@ test('会话隔离：各自 Cookie 只在本实例有效，跨实例受保护接
     headers: { cookie: alpha.cookie },
   });
   assert.equal(crossSettings.statusCode, 401, '旧实例会话不得在新 app 通过');
-  assert.equal(alpha.db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get().n, 0);
-  assert.equal(bravo.db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get().n, 0);
+  // 会话持久化：各自实例的 setup 会话只写本库，各 1 条。
+  assert.equal(alpha.db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get().n, 1);
+  assert.equal(bravo.db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get().n, 1);
 });
 
 test('设置与密钥隔离：写入/密文/视图/reveal 均只读本库', async (t) => {

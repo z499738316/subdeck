@@ -207,7 +207,7 @@ test('格式创建后不可更改：编辑改 format 返回 400 且原配置不�
   assert.equal(readBack.body.data.revision, aggregate.revision);
 });
 
-test('访问密钥：5 位拒绝、6 位通过且公开路径受保护', async () => {
+test('访问密钥：5 位拒绝、16 位通过且公开路径受保护', async () => {
   const short = await instance.request('/api/v1/aggregates', {
     method: 'POST',
     body: {
@@ -223,7 +223,7 @@ test('访问密钥：5 位拒绝、6 位通过且公开路径受保护', async (
     name: '文件聚合 受保护',
     kind: 'file',
     config: { format: 'raw', resourceIds: [fixtures.rawA.id] },
-    accessToken: 'abc123',
+    accessToken: 'abc1234567890123',
   });
   assert.equal(aggregate.hasAccessToken, true);
 
@@ -231,7 +231,7 @@ test('访问密钥：5 位拒绝、6 位通过且公开路径受保护', async (
   assert.equal(denied.status, 404);
   assert.equal(denied.headers['cache-control'], 'no-store');
   assert.equal((await publicGet(`${aggregate.publicPath}?token=wrong`)).status, 404);
-  const allowed = await publicGet(`${aggregate.publicPath}?token=abc123`);
+  const allowed = await publicGet(`${aggregate.publicPath}?token=abc1234567890123`);
   assert.equal(allowed.status, 200);
   assert.equal(allowed.text, RAW_A);
 

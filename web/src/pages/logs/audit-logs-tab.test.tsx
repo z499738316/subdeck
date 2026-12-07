@@ -5,13 +5,17 @@ import { renderWithProviders } from '@/test/utils';
 import { makeAuditLog, makeAuditPage } from './logs-fixtures';
 import { AuditLogsTab } from './audit-logs-tab';
 
-const apiMocks = vi.hoisted(() => ({ auditLogs: vi.fn() }));
+const apiMocks = vi.hoisted(() => ({ auditLogs: vi.fn(), auditExport: vi.fn() }));
 
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
 
 beforeEach(() => {
   vi.clearAllMocks();
   apiMocks.auditLogs.mockResolvedValue(makeAuditPage({ items: [makeAuditLog()] }));
+  apiMocks.auditExport.mockResolvedValue({
+    blob: new Blob(['fixture']),
+    filename: 'subdeck-audit.csv',
+  });
 });
 
 describe('操作日志 URL 与翻页', () => {
@@ -51,6 +55,33 @@ describe('操作日志 URL 与翻页', () => {
     await waitFor(() =>
       expect(apiMocks.auditLogs).toHaveBeenCalledWith(expect.objectContaining({ page: 2 })),
     );
+  });
+});
+
+describe('操作日志导出', () => {
+  it('使用当前范围与搜索词导出并触发下载', async () => {
+    const user = userEvent.setup();
+    const original = {
+      create: Object.getOwnPropertyDescriptor(URL, 'createObjectURL'),
+      revoke: Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL'),
+    };
+    const createObjectURL = vi.fn(() => 'blob:audit');
+    Object.defineProperty(URL, 'createObjectURL', { value: createObjectURL, configurable: true });
+    Object.defineProperty(URL, 'revokeObjectURL', { value: vi.fn(), configurable: true });
+    try {
+      renderWithProviders(<AuditLogsTab />, { route: '/logs?tab=audit&range=30d&auditQ=admin' });
+      await waitFor(() => expect(apiMocks.auditLogs).toHaveBeenCalled());
+      await user.click(screen.getByRole('button', { name: '导出 CSV' }));
+      await waitFor(() =>
+        expect(apiMocks.auditExport).toHaveBeenCalledWith({ range: '30d', q: 'admin' }),
+      );
+      expect(createObjectURL).toHaveBeenCalled();
+    } finally {
+      if (original.create) Object.defineProperty(URL, 'createObjectURL', original.create);
+      else delete (URL as { createObjectURL?: unknown }).createObjectURL;
+      if (original.revoke) Object.defineProperty(URL, 'revokeObjectURL', original.revoke);
+      else delete (URL as { revokeObjectURL?: unknown }).revokeObjectURL;
+    }
   });
 });
 

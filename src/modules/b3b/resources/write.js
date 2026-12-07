@@ -4,6 +4,7 @@ import { aiModelMirror, normalizeAiModelEntry } from '../../../shared/ai/models.
 import { serializeAiBudget } from '../../../shared/ai/budget-config.js';
 import { normalizeBillingMode } from '../../../shared/ai/pricing/cost.js';
 import { isPlainObject } from '../../../shared/object.js';
+import { clampText } from '../../../shared/string.js';
 
 const BASE_COLUMNS =
   'slug, name, kind, rule_type, behavior, format, interval, description, content, ' +
@@ -144,5 +145,30 @@ export function applySyncRow(db, id, expectedRevision, content, nowIso) {
        WHERE id = ? AND revision = ?`,
     )
     .run(String(content), nowIso, nowIso, nowIso, Number(id), Number(expectedRevision));
+  return Number(result.changes) > 0;
+}
+
+/**
+ * 来源同步成功但内容未变：只推进同步/检查时间并清空错误。
+ * 不 bump revision、不改 content、不写 updated_at，避免无意义冲突与版本历史。
+ */
+export function markSyncChecked(db, id, expectedRevision, nowIso) {
+  const result = db
+    .prepare(
+      `UPDATE resources SET source_synced_at = ?, source_checked_at = ?, source_error = ''
+       WHERE id = ? AND revision = ?`,
+    )
+    .run(nowIso, nowIso, Number(id), Number(expectedRevision));
+  return Number(result.changes) > 0;
+}
+
+/** 来源同步失败：记录检查时间与脱敏错误摘要，供界面展示与自动同步退避。 */
+export function markSyncFailed(db, id, expectedRevision, nowIso, error) {
+  const result = db
+    .prepare(
+      `UPDATE resources SET source_checked_at = ?, source_error = ?
+       WHERE id = ? AND revision = ?`,
+    )
+    .run(nowIso, clampText(error, 200), Number(id), Number(expectedRevision));
   return Number(result.changes) > 0;
 }

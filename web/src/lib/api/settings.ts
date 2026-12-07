@@ -14,12 +14,18 @@ import type {
   RuleFormatPreviewResponse,
   SettingsResponse,
 } from '../contracts/generated';
-import { request } from './client';
+import { request, requestFile } from './client';
 
 type Body = Record<string, unknown>;
 
 /** 设置/通知/节假日/AI 计费与助手：错误字段统一 fieldErrors，密钥只 reveal。 */
 export const settingsApi = {
+  backupExport: () =>
+    requestFile(
+      'settingsBackupExport',
+      { method: 'POST', body: { confirm: true } },
+      'subdeck-backup.tar.gz',
+    ),
   notificationChannels: (signal?: AbortSignal) =>
     request<NotificationChannelListResponse>('notificationChannelsList', { signal }),
   createNotificationChannel: (input: Body) =>

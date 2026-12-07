@@ -74,7 +74,9 @@ export function createNormalizeContext(input, existing, deps = null) {
 
   const slug = deps.resolveAggregateSlugInput(input, existing, kind, errors, AGGREGATE_KINDS);
   if (!AGGREGATE_KINDS.includes(kind)) errors.push('未知的聚合类型');
-  if (accessToken && accessToken.length < 6) errors.push('访问密钥至少需要 6 个字符');
+  // 只校验本次显式提交的新密钥；编辑时沿用已有短密钥不重新判长度（避免存量被锁死）。
+  const tokenInput = input.accessToken === undefined ? '' : String(input.accessToken ?? '').trim();
+  if (tokenInput && tokenInput.length < 16) errors.push('访问密钥至少需要 16 个字符');
 
   return {
     deps,

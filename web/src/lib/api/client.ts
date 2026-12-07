@@ -12,8 +12,8 @@ export interface RequestOptions {
   query?: Record<string, QueryValue>;
   body?: unknown;
   signal?: AbortSignal;
-  /** If-Match：直接给 ETag，或指向一次 GET（客户端保存了响应 ETag）。 */
-  ifMatch?: string | { op: ApiOperationId; params?: Record<string, PathValue> };
+  /** If-Match：实体 revision 对应的 ETag。 */
+  ifMatch?: string;
   /** 覆盖默认超时（毫秒）。JSON 默认 30s，文件默认 120s。 */
   timeoutMs?: number;
   /** auth 三端点不触发全局 401 跳转。 */
@@ -30,7 +30,6 @@ const FILE_TIMEOUT_MS = 120_000;
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/; // eslint-disable-line no-control-regex -- 拒绝控制字符
 
 let unauthorizedHandler: (() => void) | null = null;
-const responseEtags = new Map<string, string>();
 let csrfToken = '';
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -98,9 +97,7 @@ function appendQuery(url: string, query: Record<string, QueryValue> = {}): strin
 }
 
 function resolveIfMatch(ifMatch: RequestOptions['ifMatch']): string | null {
-  if (!ifMatch) return null;
-  if (typeof ifMatch === 'string') return ifMatch;
-  return responseEtags.get(apiUrl(ifMatch.op, ifMatch.params)) ?? null;
+  return typeof ifMatch === 'string' && ifMatch ? ifMatch : null;
 }
 
 function retryAfterSeconds(response: Response): number {
@@ -204,10 +201,6 @@ async function send(url: string, init: RequestInit, options: RequestOptions): Pr
   }
 }
 
-function etagStoreKey(url: string): string {
-  return url;
-}
-
 function buildInit(options: RequestOptions, body: string | undefined): RequestInit {
   const headers: Record<string, string> = { ...(options.headers ?? {}) };
   const method = options.method || 'GET';
@@ -251,8 +244,6 @@ export async function request<T>(op: ApiOperationId, options: RequestOptions = {
     options.body === undefined || options.body === null ? undefined : JSON.stringify(options.body);
   const { response, cleanup } = await send(url, buildInit(options, body), options);
   cleanup();
-  const etag = response.headers.get('etag');
-  if (etag) responseEtags.set(etagStoreKey(url), etag);
   if (!response.ok) {
     const data = await readBody(response);
     handleUnauthorized(response.status, options);
@@ -310,7 +301,9 @@ export async function requestFile(
   fallbackName = 'download.bin',
 ): Promise<FileResult> {
   const url = appendQuery(apiUrl(op, options.params), options.query);
-  const { response, cleanup } = await send(url, buildInit(options, undefined), {
+  const body =
+    options.body === undefined || options.body === null ? undefined : JSON.stringify(options.body);
+  const { response, cleanup } = await send(url, buildInit(options, body), {
     ...options,
     timeoutMs: options.timeoutMs ?? FILE_TIMEOUT_MS,
   });

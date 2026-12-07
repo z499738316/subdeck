@@ -1,4 +1,5 @@
-import { useState, type ComponentProps } from 'react';
+import { lazy, Suspense, useState, type ComponentProps } from 'react';
+import { LoadingState } from '@/components/common/loading-state';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useListBackState } from '@/app/use-list-back-state';
 import { Button } from '@/components/ui/button';
@@ -6,15 +7,24 @@ import { cardEntryStyle } from '@/components/common/card-entry';
 import { StatStrip } from '@/components/common/page-toolbar';
 import { errorMessage } from '@/lib/errors';
 import type { ResourceSummary } from '@/lib/contracts/generated';
-import { McpResourcesDialogs } from '@/pages/mcp/servers/mcp-resources-dialogs';
-import { McpResourcesView } from '@/pages/mcp/servers/mcp-resources-view';
+
+const McpResourcesDialogs = lazy(async () => ({
+  default: (await import('@/pages/mcp/servers/mcp-resources-dialogs')).McpResourcesDialogs,
+}));
+
+const McpResourcesView = lazy(async () => ({
+  default: (await import('@/pages/mcp/servers/mcp-resources-view')).McpResourcesView,
+}));
+
+const AiModelsView = lazy(async () => ({
+  default: (await import('@/pages/resources/ai-models/ai-models-view')).AiModelsView,
+}));
 import { filterServers } from '@/pages/mcp/servers/server-model';
 import { BuiltinServerCard, McpServerCard } from '@/pages/mcp/servers/server-cards';
 import {
   pendingFor,
   useMcpResourcesController,
 } from '@/pages/mcp/servers/use-mcp-resources-controller';
-import { AiModelsView } from '@/pages/resources/ai-models/ai-models-view';
 import type { AvailabilityRange } from './constants';
 import { ResourceTypePicker } from './resource-type-picker';
 import type { ResourceCreateKey } from './resource-type-picker-items';
@@ -412,6 +422,9 @@ function AllResourcesBody({ state }: { state: ResourcesPageState }) {
     controller,
     data.filtered.length + subscriptions.count,
   );
+  const mcpDialogsOpen = Boolean(
+    controller.editorOpen || controller.dialogKind || controller.deleteTarget,
+  );
   return (
     <>
       <ResourceListBody
@@ -426,7 +439,11 @@ function AllResourcesBody({ state }: { state: ResourcesPageState }) {
         mcp={mcp}
         subscriptions={subscriptions}
       />
-      <McpResourcesDialogs controller={controller} />
+      {mcpDialogsOpen ? (
+        <Suspense fallback={null}>
+          <McpResourcesDialogs controller={controller} />
+        </Suspense>
+      ) : null}
     </>
   );
 }
@@ -441,25 +458,27 @@ function ResourcesPageMain({
   const { params, data, handlers } = state;
   if (params.filter === 'ai_model') {
     return (
-      <AiModelsView
-        resources={data.items}
-        counts={data.counts}
-        loading={data.resources.isPending}
-        error={data.resources.isError && !data.resources.data ? data.resources.error : null}
-        onRetry={() => void data.resources.refetch()}
-        handlers={handlers}
-        typeFilter={params.aiType}
-        enabledFilter={params.aiEnabled}
-        query={params.query}
-        onTypeFilterChange={params.setAiType}
-        onEnabledFilterChange={params.setAiEnabled}
-        onQueryChange={params.setQuery}
-        onClearFilters={clearAiFilters}
-        view={params.view}
-        onViewChange={params.setView}
-        onRefresh={() => void data.resources.refetch()}
-        refreshing={data.resources.isFetching}
-      />
+      <Suspense fallback={<LoadingState variant="card" label="正在加载 AI 模型" />}>
+        <AiModelsView
+          resources={data.items}
+          counts={data.counts}
+          loading={data.resources.isPending}
+          error={data.resources.isError && !data.resources.data ? data.resources.error : null}
+          onRetry={() => void data.resources.refetch()}
+          handlers={handlers}
+          typeFilter={params.aiType}
+          enabledFilter={params.aiEnabled}
+          query={params.query}
+          onTypeFilterChange={params.setAiType}
+          onEnabledFilterChange={params.setAiEnabled}
+          onQueryChange={params.setQuery}
+          onClearFilters={clearAiFilters}
+          view={params.view}
+          onViewChange={params.setView}
+          onRefresh={() => void data.resources.refetch()}
+          refreshing={data.resources.isFetching}
+        />
+      </Suspense>
     );
   }
   if (params.filter === 'subscriptions') return <SubscriptionsBody data={data} params={params} />;
@@ -485,7 +504,9 @@ export function ResourcesPageContent() {
   if (params.filter === 'mcp') {
     return (
       <div className="flex flex-col" data-testid="page-resources">
-        <McpResourcesView params={params} data={data} />
+        <Suspense fallback={<LoadingState variant="card" label="正在加载 MCP 资源" />}>
+          <McpResourcesView params={params} data={data} />
+        </Suspense>
       </div>
     );
   }

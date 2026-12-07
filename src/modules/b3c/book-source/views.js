@@ -15,7 +15,8 @@ import {
   latestSingleRows,
   rowIsExpired,
   rowToCheck,
-  singleLimitState,
+  runLimitState,
+  singleLimitStateOfRow,
   summarizeBookSourceHealthForUrls,
 } from './rows.js';
 
@@ -178,16 +179,11 @@ function sortItems(items) {
 function viewItems(db, universe, now, timing) {
   const latest = latestMap(db);
   const singles = new Map();
-  for (const row of latestSingleRows(db)) {
-    singles.set(row.source_hash, rowIsExpired(row, now) ? null : row);
-  }
+  for (const row of latestSingleRows(db)) singles.set(row.source_hash, row);
   return universe.sources.map((entry) => {
     const row = latest.get(entry.hash);
     const health = row ? { row, expired: rowIsExpired(row, now) } : null;
-    const single = singles.get(entry.hash);
-    const singleLimit = single
-      ? singleLimitState(db, timing, entry.hash, now)
-      : { limited: false, nextAllowedAt: '' };
+    const singleLimit = singleLimitStateOfRow(singles.get(entry.hash), timing, now);
     return itemFromEntry(entry, health, singleLimit);
   });
 }
@@ -241,7 +237,7 @@ function overviewFor(deps, query = {}) {
       },
       collections: allCollections(deps.db),
       activeRun: active ? bookSourceRunView(null, active) : null,
-      rateLimit: deps.runs.estimate({ mode: 'all' }).rateLimit,
+      rateLimit: runLimitState(deps.db, deps.timing, deps.clock()),
       limits: {
         maxSources: deps.maxSources,
         maxRequests: BOOK_SOURCE_CHECK_MAX_REQUESTS,
@@ -292,9 +288,7 @@ function detailFor(deps, hash, now = deps.clock()) {
   if (!entry) throw new HttpError(404, '书源不存在', { code: 'not_found' });
   const rows = detailRows(deps.db, hash);
   const single = rows.find((row) => row.trigger === 'single') || null;
-  const singleLimit = single
-    ? singleLimitState(deps.db, deps.timing, entry.hash, now)
-    : { limited: false, retryAfterSeconds: 0, nextAllowedAt: '' };
+  const singleLimit = singleLimitStateOfRow(single, deps.timing, now);
   const latest = rows[0] || null;
   const item = itemFromEntry(
     entry,

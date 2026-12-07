@@ -32,7 +32,7 @@ supersedes: []
 | `ai_usage_counters` | config | copy | AI 用量计数 |
 | `app_meta` | metadata | metadata | schema 来源/源 SHA256 等元数据 |
 | `audit_logs` | history | copy | 审计历史（默认复制） |
-| `auth_sessions` | metadata | metadata | 预留空表（当前不启用） |
+| `auth_sessions` | metadata | metadata | 管理员会话（token 哈希，持久化） |
 | `book_source_check_runs` | derived | reset | 书源体检批次（重置） |
 | `book_source_checks` | derived | reset | 书源体检（重置） |
 | `holiday_cache` | derived | reset | 节假日缓存（重置） |
@@ -72,7 +72,7 @@ supersedes: []
 - **config**：随资产一起复制的小型配置/状态（订阅启停、事件限频、用量计数）。
 - **history**：合规历史，默认复制（`audit_logs`）。
 - **derived**：可重建或有过期语义的数据，保留结构但迁移默认重置（见 §7）。
-- **metadata**：`app_meta`/`auth_sessions`/`settings`。`auth_sessions` 为空表，当前仍使用进程内会话。
+- **metadata**：`app_meta`/`auth_sessions`/`settings`。`auth_sessions` 保存管理员会话的 token 哈希，进程重启后登录态仍有效。
 
 主要关系：`resources 1—N resource_versions / ai_upstream_keys / tvbox_cache`；`aggregates 1—N aggregate_versions / aggregate_tvbox_cache / subscription_content_cache`；`hosts 1—N host_samples / host_install_links`；`service_monitors 1—N service_heartbeats`；`mcp_aggregations 1—N mcp_aggregation_servers`。非外键弱引用列（`resources.merged_into`、`tvbox_checks.resource_id`、`notification_deliveries.channel_id`、`mcp_tokens.endpoint_id`、`mcp_tool_prefs.server_id`、`mcp_profile_tools.profile_key`、日志 `target_id`）在 §5 登记例外。
 

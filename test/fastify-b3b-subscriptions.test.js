@@ -203,6 +203,24 @@ test('S3 create：201+Location、重名 409、名称含 / 与严格类型 422', 
   assert.ok(audits.every((row) => !String(row.detail).includes('fixture-subscription-token')));
 });
 
+test('S3b create：订阅地址指向回环/内网/本地域名 422', async (t) => {
+  const { ctx } = await makeContext(t);
+  const blockedUrls = [
+    'http://127.0.0.1/sub',
+    'http://[::1]/sub',
+    'http://169.254.169.254/latest/meta-data',
+    'http://localhost/sub',
+    'http://nas.local/sub',
+    'http://[64:ff9b::a9fe:a9fe]/sub',
+  ];
+  for (const [index, url] of blockedUrls.entries()) {
+    const res = await ctx.request('POST', '/api/v1/subscriptions', {
+      body: { name: `blocked-url-${index}`, source: 'remote', url },
+    });
+    assert.equal(res.statusCode, 422, `${url} 应被拒绝`);
+  }
+});
+
 test('S3 token 写语义：设置后 hasAccessToken=true 且响应无明文/掩码', async (t) => {
   const { ctx } = await makeContext(t);
   const res = await ctx.request('POST', '/api/v1/subscriptions', {

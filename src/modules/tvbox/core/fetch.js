@@ -35,48 +35,65 @@ export async function fetchRemoteText(
   for (let attempt = 0; attempt <= MAX_REDIRECTS; attempt += 1) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new HttpError(502, '源请求超时');
-    const response = await requestOnce(
+    const hop = await fetchHop(
       current.href,
       userAgent,
       requestHeaders,
       remaining,
+      limit,
       fetchImpl,
     );
-
-    if (isFollowableRedirect(response.status)) {
-      if (response.body) await response.body.cancel().catch(() => {});
-      const location = response.headers.get('location');
-      if (!location) throw new HttpError(502, '源返回了无效重定向');
-      if (attempt >= MAX_REDIRECTS) throw new HttpError(502, '源重定向次数过多');
-      const next = await assertSafeUrl(new URL(location, current).href);
-      requestHeaders = stripCrossOriginHeaders(current, next, requestHeaders);
-      current = next;
-      continue;
-    }
-
-    if (!response.ok) {
-      if (response.body) await response.body.cancel().catch(() => {});
-      throw new HttpError(502, `源返回 HTTP ${response.status}`);
-    }
-
-    const buffer = await readResponseLimited(response, limit);
-    return {
-      text: buffer.toString('utf8'),
-      bytes: buffer.length,
-      finalUrl: current.href,
-      contentType: response.headers.get('content-type') || '',
-    };
+    if (!hop.redirect) return hop;
+    if (attempt >= MAX_REDIRECTS) throw new HttpError(502, '源重定向次数过多');
+    const next = await assertSafeUrl(new URL(hop.redirect, current).href);
+    requestHeaders = stripCrossOriginHeaders(current, next, requestHeaders);
+    current = next;
   }
 
   throw new HttpError(502, '源重定向次数过多');
 }
 
-/* 单跳请求：deadline 内中断、错误归类为超时/网络失败；timer 在返回前清理。 */
+/* 单跳读取：返回重定向目标或完整正文；timer 覆盖到正文读取结束。 */
+async function fetchHop(href, userAgent, requestHeaders, remaining, limit, fetchImpl) {
+  const { response, cleanup } = await requestOnce(
+    href,
+    userAgent,
+    requestHeaders,
+    remaining,
+    fetchImpl,
+  );
+  try {
+    if (isFollowableRedirect(response.status)) {
+      if (response.body) await response.body.cancel().catch(() => {});
+      const location = response.headers.get('location');
+      if (!location) throw new HttpError(502, '源返回了无效重定向');
+      return { redirect: location };
+    }
+    if (!response.ok) {
+      if (response.body) await response.body.cancel().catch(() => {});
+      throw new HttpError(502, `源返回 HTTP ${response.status}`);
+    }
+    const buffer = await readResponseLimited(response, limit);
+    return {
+      text: buffer.toString('utf8'),
+      bytes: buffer.length,
+      finalUrl: href,
+      contentType: response.headers.get('content-type') || '',
+    };
+  } catch (err) {
+    if (err && err.name === 'AbortError') throw new HttpError(502, '源请求超时');
+    throw err;
+  } finally {
+    cleanup();
+  }
+}
+
+/* 单跳请求：deadline 内中断；timer 由调用方在正文读取/取消后清理。 */
 async function requestOnce(href, userAgent, requestHeaders, remaining, fetchImpl = fetch) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), remaining);
   try {
-    return await fetchImpl(href, {
+    const response = await fetchImpl(href, {
       method: 'GET',
       redirect: 'manual',
       headers: {
@@ -86,11 +103,11 @@ async function requestOnce(href, userAgent, requestHeaders, remaining, fetchImpl
       },
       signal: controller.signal,
     });
+    return { response, cleanup: () => clearTimeout(timer) };
   } catch (err) {
+    clearTimeout(timer);
     if (err && err.name === 'AbortError') throw new HttpError(502, '源请求超时');
     throw new HttpError(502, `源请求失败：${err && err.message ? err.message : '网络错误'}`);
-  } finally {
-    clearTimeout(timer);
   }
 }
 

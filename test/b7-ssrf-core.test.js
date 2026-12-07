@@ -64,6 +64,46 @@ test('assertSafeUrl：回环/私网/元数据/阻塞主机名/userinfo/非 http(
   assert.equal(ok.hostname, '93.184.216.34');
 });
 
+test('fetchRemoteText：响应头返回后正文读取仍受 timeout 约束', async () => {
+  let aborted = false;
+  const fetchImpl = async (_href, options) => ({
+    status: 200,
+    ok: true,
+    headers: {
+      get: (name) => (String(name).toLowerCase() === 'content-type' ? 'text/plain' : null),
+    },
+    body: {
+      getReader() {
+        return {
+          read() {
+            return new Promise((_resolve, reject) => {
+              options.signal.addEventListener(
+                'abort',
+                () => {
+                  aborted = true;
+                  const error = new Error('aborted');
+                  error.name = 'AbortError';
+                  reject(error);
+                },
+                { once: true },
+              );
+            });
+          },
+          releaseLock() {},
+        };
+      },
+      cancel() {},
+    },
+  });
+  const started = Date.now();
+  await assert.rejects(
+    () => fetchRemoteText('http://93.184.216.34/a', { fetchImpl, timeoutMs: 50 }),
+    (err) => err && err.status === 502 && /超时/.test(err.message),
+  );
+  assert.equal(aborted, true, '正文读取必须被 deadline abort');
+  assert.ok(Date.now() - started < 2000, '不得等到 undici 默认 body timeout');
+});
+
 test('fetchRemoteText：重定向到私网会被逐跳重新校验并阻止，不发起第二跳请求', async () => {
   const calls = [];
   const fetchImpl = async (href) => {

@@ -43,5 +43,8 @@ export function createLogQueryService({ db }) {
     listAuditLogs(options = {}) {
       return envelope(audit.queryAuditLogs(options));
     },
+    exportAuditLogs(options = {}) {
+      return audit.exportAuditLogs(options);
+    },
   };
 }

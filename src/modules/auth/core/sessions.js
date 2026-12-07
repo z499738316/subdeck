@@ -1,4 +1,4 @@
-/* 进程内会话表（3.0-B3a 从 auth service 抽出，体积门禁用）。 */
+/* 进程内会话表：无 db 注入时的回退（单测/旧门面）；3.0 组合根使用 session-store.js。 */
 export const SESSION_COOKIE = 'cd_session';
 export const SESSION_TTL = 7 * 24 * 3600 * 1000;
 export const SESSION_MAX_AGE = Math.floor(SESSION_TTL / 1000);

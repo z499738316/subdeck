@@ -223,13 +223,19 @@ Verification and exit codes:
 ## 7. Rollback
 
 - 3.0 does not support an in-place downgrade. Rollback means restoring the 2.10.2 database and `secret.key` and running the 2.10.2 image again.
+- **Stop the container/service before restoring.** Never restore into a live data directory.
 - If a 3.0 data directory already exists, restore the whole backup:
 
 ```bash
+# Host-side restore (data directory outside the repository)
 node scripts/db-restore.mjs --backup <BACKUP_DIR> --data-dir <DATA_DIR> --force
+
+# Inside the default Compose layout (/data) run as the node user and allow the data root
+docker exec -u node <container> node /app/scripts/db-restore.mjs \
+  --backup <BACKUP_DIR> --data-dir /data --force --allow-data-root
 ```
 
-`--force` first creates a `backups/pre-restore-*` copy, clears stale `-wal`/`-shm`/`-journal` files, then atomically replaces the database and key. Without `--force`, restoring into a non-empty directory exits with code `2` and changes nothing.
+`--allow-data-root` only lifts the `/data` and repository `data/` restriction; system directories and the filesystem root remain rejected. `--force` first creates a `backups/pre-restore-*` copy, clears stale `-wal`/`-shm`/`-journal` files, then atomically replaces the database and key. Without `--force`, restoring into a non-empty directory exits with code `2` and changes nothing.
 
 - Image rollback alone is not sufficient after a successful 3.0 migration: restore the matching database and key as a pair.
 - If migration fails, the target is not published and the source remains unchanged; continue using 2.10.2.

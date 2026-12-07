@@ -57,10 +57,19 @@ export function clearSourceSyncFailureState(ctx, id) {
 }
 
 /**
+ * 来源同步失败后的最小重试间隔：失败会写 source_checked_at + source_error，
+ * 在退避窗口内不再进入到期集，避免每分钟重试打爆上游。
+ */
+export const SOURCE_SYNC_FAILURE_RETRY_MS = 5 * 60 * 1000;
+
+/**
  * 资源自动同步的到期查询：到期条件与 LIMIT 必须同一条 SQL。
  * 若先取 20 行再在 JS 过滤，未到期的前 20 行会挡住后续所有到期资源。
+ * 成功同步（无论内容是否变化）都会推进 source_synced_at；失败只推进 source_checked_at，
+ * 并按 SOURCE_SYNC_FAILURE_RETRY_MS 退避后重试。
  */
 export function resourceSyncDueRows(db, now = Date.now(), limit = 20) {
+  const nowIso = new Date(now).toISOString();
   return db
     .prepare(
       `SELECT id, name, kind, source_url, revision, source_interval, source_synced_at
@@ -73,9 +82,14 @@ export function resourceSyncDueRows(db, now = Date.now(), limit = 20) {
             OR julianday(source_synced_at) + COALESCE(source_interval, 0) / 86400.0
                <= julianday(?)
           )
+          AND (
+            source_checked_at IS NULL OR source_checked_at = ''
+            OR julianday(source_checked_at) IS NULL
+            OR julianday(source_checked_at) + ? / 86400000.0 <= julianday(?)
+          )
         ORDER BY id ASC LIMIT ?`,
     )
-    .all(new Date(now).toISOString(), limit);
+    .all(nowIso, SOURCE_SYNC_FAILURE_RETRY_MS, nowIso, limit);
 }
 
 function startResourceSync(ctx) {
@@ -302,15 +316,51 @@ function startHolidayRefreshScheduler(ctx) {
   );
 }
 
+function runRetentionStatement(db, sql, params = []) {
+  try {
+    db.prepare(sql).run(...params);
+  } catch {
+    /* 单张表清理失败不阻断其他保留任务 */
+  }
+}
+
+function pruneAiCounters(services) {
+  try {
+    services?.b5a?.pruneAiUsageCounters?.();
+  } catch {
+    /* 计数清理失败不影响日志清理 */
+  }
+}
+
+/** 一次日志/通知/AI 计数保留清理；导出供单测直接调用。 */
+export function runLogRetention(ctx) {
+  const days = readPositiveInt(ctx.db, 'log_retention_days', 90);
+  runRetentionStatement(ctx.db, 'DELETE FROM access_logs WHERE created_at < ?', [
+    iso(Date.now() - days * DAY),
+  ]);
+  runRetentionStatement(ctx.db, 'DELETE FROM audit_logs WHERE created_at < ?', [
+    iso(Date.now() - 365 * DAY),
+  ]);
+  // 通知投递：保留最近 30 天且最多 200 条；事件去重状态保留 90 天。
+  runRetentionStatement(ctx.db, 'DELETE FROM notification_deliveries WHERE created_at < ?', [
+    iso(Date.now() - 30 * DAY),
+  ]);
+  runRetentionStatement(
+    ctx.db,
+    `DELETE FROM notification_deliveries WHERE id NOT IN
+       (SELECT id FROM notification_deliveries ORDER BY id DESC LIMIT 200)`,
+  );
+  runRetentionStatement(
+    ctx.db,
+    'DELETE FROM notification_event_state WHERE last_dispatched_at < ?',
+    [iso(Date.now() - 90 * DAY)],
+  );
+  pruneAiCounters(ctx.services);
+}
+
 function startLogRetention(ctx) {
   if (ctx.stopped.has('log-retention')) return;
-  const run = () => {
-    const days = readPositiveInt(ctx.db, 'log_retention_days', 90);
-    ctx.db
-      .prepare('DELETE FROM access_logs WHERE created_at < ?')
-      .run(iso(Date.now() - days * DAY));
-    ctx.db.prepare('DELETE FROM audit_logs WHERE created_at < ?').run(iso(Date.now() - 365 * DAY));
-  };
+  const run = () => runLogRetention(ctx);
   guarded(ctx, '日志保留清理', run);
   setTimer(
     ctx,

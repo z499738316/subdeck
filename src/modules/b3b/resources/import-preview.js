@@ -17,7 +17,7 @@ import {
   listRuleRowsByIds,
   parseJsonColumn,
 } from './repository.js';
-import { applySyncRow } from './write.js';
+import { applySyncRow, markSyncChecked, markSyncFailed } from './write.js';
 import { aiView } from './view.js';
 import { enabledKeyCount } from './ai.js';
 
@@ -100,6 +100,27 @@ export async function importPreview(
   return assertConvertedContentLimit(result);
 }
 
+function syncFailureText(err) {
+  if (err instanceof HttpError && err.status === 422) return '来源内容格式不合法或超过限制';
+  const message = err && typeof err.message === 'string' ? err.message : '';
+  return message || '来源同步失败';
+}
+
+/** 失败状态写入不得掩盖原始错误：DB 写失败时只保留调用方拿到的错误。 */
+function noteSyncFailure(db, row, expectedRevision, clock, err) {
+  try {
+    markSyncFailed(
+      db,
+      row.id,
+      expectedRevision,
+      new Date(clock()).toISOString(),
+      syncFailureText(err),
+    );
+  } catch {
+    /* 忽略 */
+  }
+}
+
 export async function syncResource(
   db,
   row,
@@ -120,14 +141,26 @@ export async function syncResource(
       maxBytes: FETCH_MAX_BYTES,
     });
   } catch (err) {
-    throw mapFetchError(err);
+    const mapped = mapFetchError(err);
+    noteSyncFailure(db, row, expectedRevision, clock, mapped);
+    throw mapped;
   }
-  if (Number(result.bytes) > CONTENT_MAX_BYTES) throw contentTooLarge();
-  assertConvertedContentLimit(result);
+  try {
+    if (Number(result.bytes) > CONTENT_MAX_BYTES) throw contentTooLarge();
+    assertConvertedContentLimit(result);
+  } catch (err) {
+    noteSyncFailure(db, row, expectedRevision, clock, err);
+    throw err;
+  }
   const changed = String(result.content) !== String(row.content ?? '');
   const nowIso = new Date(clock()).toISOString();
-  if (changed && !applySyncRow(db, row.id, expectedRevision, result.content, nowIso)) {
-    return { changed: true, conflict: true };
+  if (changed) {
+    if (!applySyncRow(db, row.id, expectedRevision, result.content, nowIso)) {
+      return { changed: true, conflict: true };
+    }
+  } else if (!markSyncChecked(db, row.id, expectedRevision, nowIso)) {
+    // 内容未变也要推进同步时间；CAS 失败说明编辑期间被并发修改，按冲突处理。
+    return { changed: false, conflict: true };
   }
   return { changed, warnings: Array.isArray(result.warnings) ? result.warnings : [] };
 }

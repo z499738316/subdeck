@@ -52,3 +52,20 @@ test('isPrivateIp 覆盖 IPv4/IPv6 私网与映射地址', () => {
     assert.equal(guard.isPrivateIp(ip), false, ip);
   }
 });
+
+test('isPrivateIp 拦截 IPv6 内嵌 IPv4（NAT64/6to4/Teredo）与站点本地段', () => {
+  for (const ip of [
+    '64:ff9b::a9fe:a9fe', // NAT64 → 169.254.169.254
+    '64:ff9b::7f00:1', // NAT64 → 127.0.0.1
+    '2002:a9fe:a9fe::1', // 6to4 → 169.254.169.254
+    '2002:7f00:1::', // 6to4 → 127.0.0.1
+    '2001:0:aaaa:bbbb:0:0:80ff:fffe', // Teredo → 混淆后的 127.0.0.1
+    'fec0::1', // 已废弃的站点本地
+    'fd00:ec2::254', // 云元数据 IPv6
+  ]) {
+    assert.equal(guard.isPrivateIp(ip), true, ip);
+  }
+  for (const ip of ['2606:4700:4700::1111', '2002:808:808::1']) {
+    assert.equal(guard.isPrivateIp(ip), false, ip);
+  }
+});

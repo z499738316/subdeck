@@ -165,7 +165,14 @@ function listChannels(ctx) {
 }
 
 function dispatch(ctx, payload = {}) {
-  const { eventType, eventKey, objectName = '', title = '', message = '' } = payload;
+  const {
+    eventType,
+    eventKey,
+    objectName = '',
+    title = '',
+    message = '',
+    onSettled = null,
+  } = payload;
   const minIntervalMinutes = payload.minIntervalMinutes ?? 24 * 60;
   const type = String(eventType || '');
   const key = String(eventKey || '');
@@ -187,12 +194,26 @@ function dispatch(ctx, payload = {}) {
       title: clampText(title, 200),
       message: clampText(message, 4000),
     };
-    for (const channel of channels) {
-      const task = deliverOnce(ctx, channel, body).catch(() => null);
+    const tasks = channels.map((channel) => deliverOnce(ctx, channel, body));
+    for (const task of tasks) {
       ctx.pending.add(task);
       void task.finally(() => ctx.pending.delete(task));
     }
     if (channels.length) markEventDispatched(ctx, type, key, objectName);
+    // 投递完成后才真正确认：全部失败时撤销事件去重状态，并通知调用方写入最终状态。
+    const settled = Promise.allSettled(tasks).then((results) => {
+      const delivered = results.some(
+        (result) => result.status === 'fulfilled' && result.value?.ok === true,
+      );
+      if (!delivered) clearEventState(ctx, type, key);
+      try {
+        onSettled?.({ delivered, matched: channels.length, queued: channels.length });
+      } catch (err) {
+        ctx.log.warn('通知结果回调失败', { eventType: type, name: err?.name });
+      }
+    });
+    ctx.pending.add(settled);
+    void settled.finally(() => ctx.pending.delete(settled));
     return { matched: channels.length, queued: channels.length };
   } catch (err) {
     ctx.log.warn('事件派发失败', { eventType: type, error: errText(err) });

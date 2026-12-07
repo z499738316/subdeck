@@ -83,8 +83,8 @@ test('资源自动同步：到期过滤与 LIMIT 同一条 SQL，超过 20 行�
   const db = new Database(':memory:');
   db.exec(`CREATE TABLE resources (
     id INTEGER PRIMARY KEY, name TEXT, kind TEXT, source_url TEXT, revision INTEGER,
-    source_interval INTEGER, source_synced_at TEXT, source_auto_update INTEGER,
-    enabled INTEGER, merged_into INTEGER
+    source_interval INTEGER, source_synced_at TEXT, source_checked_at TEXT,
+    source_auto_update INTEGER, enabled INTEGER, merged_into INTEGER
   )`);
   const insert = db.prepare(
     `INSERT INTO resources

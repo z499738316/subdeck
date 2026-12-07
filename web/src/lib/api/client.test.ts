@@ -80,7 +80,7 @@ describe('request', () => {
     expect(url.searchParams.has('nil')).toBe(false);
   });
 
-  it('写请求自动获取并附加 CSRF 头；GET 保存 ETag 后写请求带 If-Match', async () => {
+  it('写请求自动获取并附加 CSRF 头；显式 If-Match 原样透传', async () => {
     let etag = '"rev-7"';
     const calls = stubFetch(() => jsonResponse({ data: { id: 1 } }, 200, etag ? { etag } : {}));
     await request('aggregateGet', { params: { id: 1 } });
@@ -89,7 +89,7 @@ describe('request', () => {
       method: 'PUT',
       params: { id: 1 },
       body: { name: 'x' },
-      ifMatch: { op: 'aggregateGet', params: { id: 1 } },
+      ifMatch: '"rev-7"',
     });
     const business = calls.filter((call) => !call.url.endsWith('/api/v1/auth/me'));
     const init = business[1].init as RequestInit;

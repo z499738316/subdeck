@@ -127,10 +127,14 @@ export function formatDuration(seconds: number | null | undefined): string {
   if (seconds < 86400) {
     const hours = Math.floor(seconds / 3600);
     const minutes = Math.round((seconds % 3600) / 60);
+    // 四舍五入到 60 分时向上进位，避免输出「1 小时 60 分」。
+    if (minutes === 60) return `${hours + 1} 小时`;
     return minutes ? `${hours} 小时 ${minutes} 分` : `${hours} 小时`;
   }
   const days = Math.floor(seconds / 86400);
   const hours = Math.round((seconds % 86400) / 3600);
+  // 四舍五入到 24 小时时向上进位，避免输出「1 天 24 小时」。
+  if (hours === 24) return `${days + 1} 天`;
   return hours ? `${days} 天 ${hours} 小时` : `${days} 天`;
 }
 

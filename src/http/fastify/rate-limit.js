@@ -138,6 +138,7 @@ export async function registerRateLimit(app, { clock = Date.now } = {}) {
     errorResponseBuilder(request, context) {
       const error = new Error('请求过于频繁，请稍后再试');
       error.statusCode = context.statusCode;
+      error.retryAfter = context.after;
       return error;
     },
     addHeaders: {

@@ -281,10 +281,10 @@ async function seedBudgetE2eEntities() {
   budget = await createModel('d8-budget-model', 'sk-budget-upstream-key');
   multi = await createModel('d8-multi-model', 'sk-bad-default-key');
 
-  plainAggregate = await createAggregate('d8-plain', 'd8-plain-token', plain.id);
-  budgetAggregate = await createAggregate('d8-budget', 'd8-budget-token', budget.id);
-  await createAggregate('d8-multi', 'd8-multi-token', multi.id);
-  warnAggregate = await createAggregate('d8-warn', 'd8-warn-token', plain.id);
+  plainAggregate = await createAggregate('d8-plain', 'd8-plain-token-0001', plain.id);
+  budgetAggregate = await createAggregate('d8-budget', 'd8-budget-token-0001', budget.id);
+  await createAggregate('d8-multi', 'd8-multi-token-0001', multi.id);
+  warnAggregate = await createAggregate('d8-warn', 'd8-warn-token-0001', plain.id);
 
   const allBad = await createModel('d8-allbad-model', 'sk-bad-key-1');
   for (const key of ['sk-bad-key-2', 'sk-bad-key-3']) {
@@ -318,7 +318,7 @@ test.beforeEach(() => {
 
 test('未配置预算：响应状态/头与 1.29.1 一致，用量统计为空态', async () => {
   const modelList = await gateway('d8-plain', '/v1/models', {
-    token: 'd8-plain-token',
+    token: 'd8-plain-token-0001',
   });
   assert.equal(modelList.response.status, 200, modelList.text);
   assert.equal(modelList.response.headers.get('retry-after'), null);
@@ -328,7 +328,7 @@ test('未配置预算：响应状态/头与 1.29.1 一致，用量统计为空�
   assert.equal(wrong.response.status, 401, wrong.text);
 
   const result = await gateway('d8-plain', '/v1/messages', {
-    token: 'd8-plain-token',
+    token: 'd8-plain-token-0001',
     method: 'POST',
     body: messageBody(),
   });
@@ -358,7 +358,7 @@ async function assertAggregateHardLimit() {
   assert.equal(updated.json.data.budget.dailyTokens, 1);
 
   const first = await gateway('d8-budget', '/v1/messages', {
-    token: 'd8-budget-token',
+    token: 'd8-budget-token-0001',
     method: 'POST',
     body: messageBody(),
   });
@@ -368,7 +368,7 @@ async function assertAggregateHardLimit() {
   assert.equal(upstreamRequests[0].key, 'sk-budget-upstream-key');
 
   const second = await gateway('d8-budget', '/v1/messages', {
-    token: 'd8-budget-token',
+    token: 'd8-budget-token-0001',
     method: 'POST',
     body: messageBody(),
   });
@@ -401,7 +401,7 @@ async function assertBudgetEnforcementToggle() {
   });
   assert.equal(off.response.status, 200, off.text);
   const bypass = await gateway('d8-budget', '/v1/messages', {
-    token: 'd8-budget-token',
+    token: 'd8-budget-token-0001',
     method: 'POST',
     body: messageBody(),
   });
@@ -415,7 +415,7 @@ async function assertBudgetEnforcementToggle() {
   });
   assert.equal(on.response.status, 200, on.text);
   const blockedAgain = await gateway('d8-budget', '/v1/messages', {
-    token: 'd8-budget-token',
+    token: 'd8-budget-token-0001',
     method: 'POST',
     body: messageBody(),
   });
@@ -447,13 +447,13 @@ test('warn 模式：达到硬限额仍返回 200，仅告警', async () => {
   assert.equal(updated.response.status, 200, updated.text);
 
   const first = await gateway('d8-warn', '/v1/messages', {
-    token: 'd8-warn-token',
+    token: 'd8-warn-token-0001',
     method: 'POST',
     body: messageBody(),
   });
   assert.equal(first.response.status, 200, first.text);
   const second = await gateway('d8-warn', '/v1/messages', {
-    token: 'd8-warn-token',
+    token: 'd8-warn-token-0001',
     method: 'POST',
     body: messageBody(),
   });
@@ -486,7 +486,7 @@ test('并发 5 个请求：全部完成，计数等于实际完成数并落盘',
   const results = await Promise.all(
     Array.from({ length: 5 }, () =>
       gateway('d8-plain', '/v1/messages', {
-        token: 'd8-plain-token',
+        token: 'd8-plain-token-0001',
         method: 'POST',
         body: messageBody(),
       }),
@@ -547,7 +547,7 @@ async function assertMultiKeyFailover() {
   assert.ok(list.json.data.items[0].keyPrefix.length > 0);
 
   const first = await gateway('d8-multi', '/v1/messages', {
-    token: 'd8-multi-token',
+    token: 'd8-multi-token-0001',
     method: 'POST',
     body: messageBody(),
   });
@@ -562,7 +562,7 @@ async function assertMultiKeyAuditAndInbound() {
   // 默认 key 进入 401 冷却，后续请求直接命中备用 key。
   upstreamRequests.length = 0;
   const second = await gateway('d8-multi', '/v1/messages', {
-    token: 'd8-multi-token',
+    token: 'd8-multi-token-0001',
     method: 'POST',
     body: messageBody(),
   });
@@ -586,7 +586,7 @@ async function assertMultiKeyAuditAndInbound() {
   const inboundKeys = await api(`/api/v1/aggregates/${budgetAggregate.id}/ai-keys`);
   assert.equal(inboundKeys.response.status, 404, inboundKeys.text);
   const resourceKeys = await gateway('d8-multi', '/v1/ai-keys', {
-    token: 'd8-multi-token',
+    token: 'd8-multi-token-0001',
   });
   assert.equal(resourceKeys.response.status, 404, resourceKeys.text);
 }
@@ -644,7 +644,7 @@ test('重启后预算配置与计数保留，硬限额立即恢复', async () =>
   assert.equal(item.status, 'limit');
 
   const blocked = await gateway('d8-budget', '/v1/messages', {
-    token: 'd8-budget-token',
+    token: 'd8-budget-token-0001',
     method: 'POST',
     body: messageBody(),
   });

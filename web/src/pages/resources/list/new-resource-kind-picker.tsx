@@ -1,3 +1,4 @@
+import { handleRadioKeyDown } from '@/lib/radio-group-keys';
 import type { ResourceKind } from '@/lib/types';
 
 export type CreateKind = ResourceKind;
@@ -17,6 +18,7 @@ export function RuleTypePicker({
     { key: 'replace', label: '书源净化', hint: '替换规则 JSON' },
     { key: 'toc', label: '书源目录', hint: '目录规则 JSON' },
   ];
+  const keys = options.map((item) => item.key);
   return (
     <div data-testid="field-ruleType">
       <div className="mb-1 text-label font-medium text-text-soft">规则子类型</div>
@@ -27,8 +29,10 @@ export function RuleTypePicker({
             type="button"
             role="radio"
             aria-checked={value === item.key}
+            tabIndex={value === item.key ? 0 : -1}
             data-testid={`field-ruleType-${item.key}`}
             onClick={() => onChange(item.key)}
+            onKeyDown={(event) => handleRadioKeyDown(event, keys, value, onChange)}
             className={
               value === item.key
                 ? 'flex min-h-10 flex-col items-start rounded-sm border border-accent-border bg-accent-soft px-2 py-1 text-left'

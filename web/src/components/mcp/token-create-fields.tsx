@@ -159,7 +159,7 @@ function TokenBasicFields(props: TokenFieldsProps) {
 function TokenExpiryField(props: TokenFieldsProps) {
   return (
     <FormField label="有效期" error={props.errors.customDays}>
-      <div role="radiogroup" aria-label="有效期" className="flex flex-wrap gap-1.5">
+      <div role="group" aria-label="有效期" className="flex flex-wrap gap-1.5">
         {TOKEN_EXPIRY_OPTIONS.map((option) => (
           <Button
             key={option.value}

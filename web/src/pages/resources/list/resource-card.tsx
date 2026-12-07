@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import { memo, type CSSProperties } from 'react';
 import {
   BarChart3,
   BookOpen,
@@ -225,7 +225,7 @@ function ResourceIdentity({ resource }: { resource: ResourceSummary }) {
 }
 
 /** 资源卡：IconPod 40 + 事实区 + 状态 chip + 更新于；操作条左内容、右删除/编辑。 */
-export function ResourceCard({
+function ResourceCardInner({
   resource,
   handlers,
   style,
@@ -284,3 +284,5 @@ export function ResourceCard({
     </CardShell>
   );
 }
+
+export const ResourceCard = memo(ResourceCardInner);

@@ -194,13 +194,22 @@ test('A5 更新 If-Match/412 不写库/kind 不可变', async (t) => {
   );
   assert.equal(wrong.statusCode, 412);
 
+  const weakToken = await call(
+    'PUT',
+    `/api/v1/aggregates/${id}`,
+    { name: 'Rules One Updated', config: { ruleType: 'proxy' }, accessToken: 'abcdef' },
+    { ifMatch: `"rev-${revision}"` },
+  );
+  assert.equal(weakToken.statusCode, 422, '新设置的访问密钥少于 16 位应拒绝');
+  assert.match(weakToken.payload, /至少需要 16 个字符/);
+
   const updated = await call(
     'PUT',
     `/api/v1/aggregates/${id}`,
     {
       name: 'Rules One Updated',
       config: { ruleType: 'proxy', behavior: 'domain', format: 'yaml' },
-      accessToken: 'abcdef',
+      accessToken: 'abcdef0123456789',
     },
     { ifMatch: `"rev-${revision}"` },
   );
