@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Aggregate, AiModelEntry, Resource } from '@/pages/aggregates/aggregate-types';
@@ -8,6 +10,23 @@ import {
 } from './aggregate-model';
 import { AiFields } from './kind-fields-ai';
 import type { AiTargetForm } from './ai-aggregate-model';
+
+vi.mock('@/lib/api', () => ({
+  api: {
+    aggregateKeys: vi.fn(async () => ({
+      data: [],
+      meta: { max: 20, keyCount: 0, enabledKeyCount: 0 },
+    })),
+  },
+}));
+
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+});
+
+function wrapper({ children }: { children: ReactNode }) {
+  return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+}
 
 function entry(partial: Partial<AiModelEntry>): AiModelEntry {
   const model = partial.model ?? 'm';
@@ -142,6 +161,7 @@ function renderFields(
       errors={options.errors}
       showErrors={options.showErrors}
     />,
+    { wrapper },
   );
   return { patch, view };
 }

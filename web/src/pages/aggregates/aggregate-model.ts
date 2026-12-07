@@ -330,9 +330,12 @@ export function buildAggregatePayload(
     // 永久 null；快捷按保存时刻 + N 天；自定义按所选日期当天结束（浏览器本地时区）。
     expiresAt: expiryPayload(form.expiry),
   };
-  const tokenValue = form.tokenValue.trim();
-  if (form.tokenKind === 'clear') payload.accessToken = '';
-  else if (form.tokenKind === 'set' && tokenValue) payload.accessToken = tokenValue;
+  // 访问密钥只在新建时随聚合提交；编辑保存不携带 accessToken（由访问密钥面板即时管理）。
+  if (!existing) {
+    const tokenValue = form.tokenValue.trim();
+    if (form.tokenKind === 'clear') payload.accessToken = '';
+    else if (form.tokenKind === 'set' && tokenValue) payload.accessToken = tokenValue;
+  }
   if (form.kind === 'substore') payload.subscriptions = form.subscriptions;
   if (form.kind === 'rules') {
     payload.ruleIds = form.ruleIds;

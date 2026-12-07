@@ -51,11 +51,18 @@ function profileDownload(ctx, id, baseUrl) {
       details: { missing },
     });
   }
-  const result = ctx.content.buildProfileContent(aggregate, {
-    baseUrl,
-    maskTokens: false,
-    createLinks: false,
-  });
+  const accessToken = ctx.accessKeys.defaultSecret(aggregate.id);
+  if (!accessToken) {
+    throw new HttpError(409, '该聚合缺少启用访问密钥', { code: 'access_token_required' });
+  }
+  const result = ctx.content.buildProfileContent(
+    { ...aggregate, accessToken },
+    {
+      baseUrl,
+      maskTokens: false,
+      createLinks: false,
+    },
+  );
   return {
     content: result.content,
     filename: `${safeDownloadName(aggregate.slug)}.yaml`,
@@ -125,8 +132,9 @@ export function createAggregateProfileService({
   content,
   versions,
   requireInternal,
+  accessKeys,
 }) {
-  const ctx = { db, repository, views, content, versions, requireInternal };
+  const ctx = { db, repository, views, content, versions, requireInternal, accessKeys };
   return {
     profilePreview: (...args) => profilePreview(ctx, ...args),
     profileDownload: (...args) => profileDownload(ctx, ...args),

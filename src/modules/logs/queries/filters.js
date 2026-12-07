@@ -155,6 +155,7 @@ export function accessFilters({
   resourceId,
   resourceSlug,
   channel,
+  accessKeyId,
   db,
   now,
 }) {
@@ -184,6 +185,11 @@ export function accessFilters({
     clauses.push('is_stream = 1');
   }
   applyResourceChannelFilters(clauses, params, { resourceId, resourceSlug, channel, db });
+  const wantedKey = Number(accessKeyId);
+  if (Number.isInteger(wantedKey) && wantedKey > 0) {
+    clauses.push(`(json_valid(detail) AND json_extract(detail, '$.access_key_id') = ?)`);
+    params.push(wantedKey);
+  }
   applyStatusAndKeyword(clauses, params, { status, q });
   return {
     where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '',

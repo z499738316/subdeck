@@ -7,6 +7,7 @@ import {
 } from '@/components/ui/select';
 import { PageToolbar } from '@/components/common/page-toolbar';
 import { SearchInput } from '@/components/common/search-input';
+import { cn } from '@/lib/utils';
 import {
   ACCESS_KIND_OPTIONS,
   ACCESS_RANGES,
@@ -16,8 +17,9 @@ import {
   type AccessRange,
   type AccessStatus,
 } from './logs-labels';
-import { comboOptions } from './access-combo';
+import { accessKeySelectOptions, comboOptions } from './access-combo';
 import { RangeChips } from './range-chips';
+import type { AccessKeyOption } from './log-model';
 import type { AiAccessChannel } from './traffic-model';
 
 function FilterSelect({
@@ -25,27 +27,54 @@ function FilterSelect({
   value,
   options,
   onChange,
+  className,
 }: {
   label: string;
   value: string;
-  options: readonly { value: string; label: string }[];
+  options: readonly { value: string; label: string; title?: string }[];
   onChange: (value: string) => void;
+  className?: string;
 }) {
+  const selectedLabel = options.find((option) => option.value === value)?.label || '';
   return (
-    <div className="min-w-[132px] flex-1 lg:max-w-[190px]">
+    <div className={cn('min-w-[132px] flex-1 lg:max-w-[190px]', className)}>
       <Select value={value} onValueChange={onChange}>
-        <SelectTrigger aria-label={label}>
-          <SelectValue />
+        <SelectTrigger aria-label={label} title={selectedLabel || undefined}>
+          <SelectValue className="truncate" />
         </SelectTrigger>
         <SelectContent>
           {options.map((option) => (
-            <SelectItem key={option.value} value={option.value}>
-              {option.label}
+            <SelectItem
+              key={option.value}
+              value={option.value}
+              title={option.title ?? option.label}
+            >
+              <span className="truncate">{option.label}</span>
             </SelectItem>
           ))}
         </SelectContent>
       </Select>
     </div>
+  );
+}
+
+function AccessKeyFilter({
+  accessKeyId,
+  options,
+  onChange,
+}: {
+  accessKeyId: number | null;
+  options: readonly AccessKeyOption[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <FilterSelect
+      label="访问密钥"
+      value={accessKeyId === null ? '__all__' : String(accessKeyId)}
+      options={accessKeySelectOptions(options, accessKeyId)}
+      onChange={onChange}
+      className="min-w-[160px]"
+    />
   );
 }
 
@@ -126,6 +155,8 @@ export interface AccessFiltersProps {
   combo: string;
   stream: boolean;
   comboItems: AiAccessChannel[];
+  accessKeyId: number | null;
+  accessKeyOptions?: AccessKeyOption[];
   activeCount: number;
   total?: number;
   onRange: (value: AccessRange) => void;
@@ -134,61 +165,71 @@ export interface AccessFiltersProps {
   onQuery: (value: string) => void;
   onCombo: (value: string) => void;
   onStream: (value: boolean) => void;
+  onAccessKey: (value: string) => void;
   onClear: () => void;
 }
 
-export function AccessFilters({
-  range,
-  kind,
-  status,
-  q,
-  combo,
-  stream,
-  comboItems,
-  activeCount,
-  total,
-  onRange,
-  onKind,
-  onStatus,
-  onQuery,
-  onCombo,
-  onStream,
-  onClear,
-}: AccessFiltersProps) {
-  const isAi = kind === 'ai';
+export function AccessFilters(props: AccessFiltersProps) {
+  const isAi = props.kind === 'ai';
+  const showAccessKey =
+    props.accessKeyOptions !== undefined &&
+    (props.accessKeyOptions.length > 0 || props.accessKeyId !== null);
   return (
     <PageToolbar ariaLabel="访问日志筛选" className="flex-col items-stretch md:flex-col">
       <div className="flex flex-wrap items-center gap-2" data-testid="access-filters">
-        <RangeChips value={range} options={ACCESS_RANGES} onChange={onRange} />
-        <span className="text-meta text-dim">范围 {rangeLabel(range)}</span>
-        {typeof total === 'number' ? (
-          <span className="text-meta text-muted">结果 {total} 条</span>
+        <RangeChips value={props.range} options={ACCESS_RANGES} onChange={props.onRange} />
+        <span className="text-meta text-dim">范围 {rangeLabel(props.range)}</span>
+        {typeof props.total === 'number' ? (
+          <span className="text-meta text-muted">结果 {props.total} 条</span>
         ) : null}
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <FilterSelect
-          label="类型"
-          value={kind}
-          options={ACCESS_KIND_OPTIONS.map(([value, label]) => ({ value, label }))}
-          onChange={onKind}
-        />
-        <FilterSelect
-          label="状态"
-          value={status}
-          options={ACCESS_STATUS_OPTIONS.map(([value, label]) => ({ value, label }))}
-          onChange={onStatus}
-        />
-        {isAi ? (
-          <AiFilters
-            combo={combo}
-            stream={stream}
-            comboItems={comboItems}
-            onCombo={onCombo}
-            onStream={onStream}
-          />
-        ) : null}
-        {accessSearchClear({ q, activeCount, onQuery, onClear })}
-      </div>
+      <AccessFilterRow
+        {...props}
+        isAi={isAi}
+        showAccessKey={showAccessKey}
+        onQuery={props.onQuery}
+      />
     </PageToolbar>
+  );
+}
+
+function AccessFilterRow(props: AccessFiltersProps & { isAi: boolean; showAccessKey: boolean }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <FilterSelect
+        label="类型"
+        value={props.kind}
+        options={ACCESS_KIND_OPTIONS.map(([value, label]) => ({ value, label }))}
+        onChange={props.onKind}
+      />
+      <FilterSelect
+        label="状态"
+        value={props.status}
+        options={ACCESS_STATUS_OPTIONS.map(([value, label]) => ({ value, label }))}
+        onChange={props.onStatus}
+      />
+      {props.showAccessKey && props.accessKeyOptions ? (
+        <AccessKeyFilter
+          accessKeyId={props.accessKeyId}
+          options={props.accessKeyOptions}
+          onChange={props.onAccessKey}
+        />
+      ) : null}
+      {props.isAi ? (
+        <AiFilters
+          combo={props.combo}
+          stream={props.stream}
+          comboItems={props.comboItems}
+          onCombo={props.onCombo}
+          onStream={props.onStream}
+        />
+      ) : null}
+      {accessSearchClear({
+        q: props.q,
+        activeCount: props.activeCount,
+        onQuery: props.onQuery,
+        onClear: props.onClear,
+      })}
+    </div>
   );
 }

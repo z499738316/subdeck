@@ -27,6 +27,7 @@ export function createB5aServicesFromApp({
   settingsService,
   subscriptions,
   loadHolidayCalendar,
+  quotaState = null,
 }) {
   return createB5aServices({
     db,
@@ -41,6 +42,7 @@ export function createB5aServicesFromApp({
     settingsService,
     subscriptions,
     loadHolidayCalendar,
+    quotaState,
   });
 }
 
@@ -57,6 +59,7 @@ export function createB5aServices({
   settingsService = null,
   subscriptions = null,
   loadHolidayCalendar = null,
+  quotaState = null,
 } = {}) {
   if (!db) throw new Error('createB5aServices 需要 db');
   const secret =
@@ -77,7 +80,7 @@ export function createB5aServices({
     loadHolidayCalendar,
   });
   const accessLogWriter = createCcAccessLogWriter({ db, now: clock });
-  const dispatcher = createCcDispatcher({ runtime, accessLogWriter });
+  const dispatcher = createCcDispatcher({ runtime, accessLogWriter, quotaState });
   const aiChat = createB5aAiChatService({
     db,
     runtime,
@@ -91,6 +94,8 @@ export function createB5aServices({
     runtime,
     accessLogWriter,
     dispatcher,
+    // 与 dispatcher 共用同一配额实例；管理端删除密钥/关闭配额时直接清理。
+    quotaState: dispatcher.quotaState,
     aiChat,
     dispose() {},
   };

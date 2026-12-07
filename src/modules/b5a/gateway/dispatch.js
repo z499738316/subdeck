@@ -4,6 +4,7 @@
  */
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { isAggregateExpired } from '../../../shared/aggregate-expiry.js';
+import { HttpError } from '../../../infra/errors.js';
 import {
   AI_CORS_HEADERS,
   collectGatewayTokens,
@@ -16,11 +17,81 @@ import {
   sendGatewayInfo as sendGatewayInfoCore,
   sendOpenAiError,
 } from '../../ai-gateway/core.js';
+import { cleanKeyName } from '../../b3b/aggregates/access-keys/model.js';
+import { QUOTA_ERROR_CODES, createGatewayQuota } from './quota.js';
 import { createRequestLog } from './access-log.js';
 import { createSendFailure } from './dispatch-errors.js';
 import { handleChatRoutes, handleNonChatRoutes } from './dispatch-routes.js';
 
 const PROBE_PATH = '/api/hello';
+
+// 计入 RPM/并发/密钥统计的 AI 路由；网关信息、/v1/models、视频查询/下载、探活与 OPTIONS 排除。
+function isQuotaCountedRoute(rest) {
+  if (!rest) return false;
+  if (rest === '/v1/models' || rest.startsWith('/v1/models/')) return false;
+  if (/^\/v1\/videos\/[^/]+$/.test(rest)) return false;
+  if (/^\/v1\/videos\/[^/]+\/content$/.test(rest)) return false;
+  return true;
+}
+
+// 会消耗 token 额度（TPM）的入口；count_tokens 与语音/图像/视频不计 TPM。
+const TOKEN_QUOTA_ROUTES = new Set([
+  '/v1/chat/completions',
+  '/v1/responses',
+  '/v1/responses/compact',
+  '/v1/messages',
+  '/v1/embeddings',
+  '/v1/rerank',
+  '/v1/moderations',
+]);
+
+function quotaError(code, retryAfter) {
+  const seconds = Math.min(60, Math.max(1, Number(retryAfter) || 1));
+  const message =
+    code === QUOTA_ERROR_CODES.rpm
+      ? `访问密钥请求频率超限，请 ${seconds} 秒后重试`
+      : code === QUOTA_ERROR_CODES.tpm
+        ? `访问密钥 Token 速率超限，请 ${seconds} 秒后重试`
+        : '访问密钥并发超限，请 1 秒后重试';
+  return new HttpError(429, message, {
+    code,
+    headers: { ...AI_CORS_HEADERS, 'Retry-After': String(seconds) },
+    error: { code, retryAfter: seconds },
+  });
+}
+
+function enforceAccessQuota(gw) {
+  const key = gw.accessKey;
+  if (!key || !key.quota || !key.quota.enabled) {
+    if (key) gw.quotaState.forget(key.id);
+    return null;
+  }
+  // 预算优先：配额启用时先做一次聚合预算预检；命中即返回预算错误。
+  try {
+    const block = gw.runtime.checkBudgetScope({
+      scopeType: 'aggregate',
+      scopeId: gw.aggregate?.id || 0,
+      name: gw.aggregate?.name || '',
+      budget: gw.aggregate?.config?.budget,
+      tokenBudget: true,
+    });
+    if (block) return gw.runtime.budgetHttpError(block);
+  } catch {
+    /* 预算检查异常按未命中处理，不阻断配额判定 */
+  }
+  const decision = gw.quotaState.checkAndAcquire({
+    keyId: key.id,
+    quota: key.quota,
+    checkTpm: Boolean(gw.quotaTokenRoute),
+  });
+  if (!decision.ok) return quotaError(decision.code, decision.retryAfter);
+  if (decision.slot) {
+    const release = () => gw.quotaState.release(decision.slot);
+    gw.res.once('finish', release);
+    gw.res.once('close', release);
+  }
+  return null;
+}
 
 function rawPathname(rawUrl) {
   const text = String(rawUrl ?? '');
@@ -169,6 +240,7 @@ function buildGatewayContext({
   runtime,
   log,
   fastifyRequest,
+  quotaState,
 }) {
   const queryToken = new URLSearchParams(rawQuery(rawUrl)).get('token') || '';
   const sendGatewayError = (status, message, headers = {}, errorExtra = null) => {
@@ -190,6 +262,9 @@ function buildGatewayContext({
     requestId,
     runtime,
     log,
+    quotaState,
+    accessKey: null,
+    quotaTokenRoute: false,
     queryToken,
     openAiInbound: isOpenAiInbound(rest),
     nonChatInbound:
@@ -221,13 +296,28 @@ function sendProbe(gw) {
 
 function authorize(gw) {
   const credentials = collectGatewayTokens(gw.req.headers, gw.queryToken);
+  if (typeof gw.runtime.authenticateAggregate === 'function') {
+    const result = gw.runtime.authenticateAggregate(gw.aggregate, credentials);
+    return { credentials, authorized: Boolean(result.allowed), key: result.key || null };
+  }
   const authorized = credentials.some((token) => safeEqualText(gw.aggregate.accessToken, token));
-  return { credentials, authorized };
+  return { credentials, authorized, key: null };
+}
+
+function markAccessKey(gw) {
+  const key = gw.accessKey;
+  if (!key) return;
+  gw.log.setContext({
+    detail: { access_key_id: Number(key.id), access_key_name: cleanKeyName(key.name) || undefined },
+  });
+  if (typeof gw.runtime.recordAccessKeyUsage === 'function') {
+    gw.runtime.recordAccessKeyUsage(key.id);
+  }
 }
 
 async function handleTargetRequest(gw) {
   const { req, rest } = gw;
-  const { credentials, authorized } = authorize(gw);
+  const { credentials, authorized, key } = authorize(gw);
   if (rest === PROBE_PATH && (req.method === 'GET' || req.method === 'HEAD')) {
     if (credentials.length > 0 && !authorized) {
       gw.sendGatewayError(401, '无效的网关访问密钥', {
@@ -246,6 +336,16 @@ async function handleTargetRequest(gw) {
     });
     return;
   }
+  gw.accessKey = key;
+  gw.quotaTokenRoute = TOKEN_QUOTA_ROUTES.has(rest);
+  if (key && isQuotaCountedRoute(rest)) {
+    markAccessKey(gw);
+    const rejection = enforceAccessQuota(gw);
+    if (rejection) {
+      gw.sendGatewayFailure(rejection);
+      return;
+    }
+  }
   await dispatchAuthorized(gw);
 }
 
@@ -257,6 +357,17 @@ function dispatchAuthorized(gw) {
       if (!chatDone) gw.sendGatewayError(404, 'Not Found', AI_CORS_HEADERS);
     });
   });
+}
+
+function sendFamilyNotFound(res, requestId, rest) {
+  const extra = {
+    ...AI_CORS_HEADERS,
+    'Cache-Control': 'no-store',
+    'request-id': requestId,
+    'x-request-id': requestId,
+  };
+  if (isOpenAiInbound(rest)) sendOpenAiError(res, 404, 'Not Found', extra);
+  else sendAnthropicError(res, 404, 'Not Found', extra);
 }
 
 function sendRootNotFound(res, requestId) {
@@ -276,6 +387,7 @@ async function handleRootRequest({
   runtime,
   log,
   fastifyRequest,
+  quotaState,
 }) {
   if (pathname === '/ai' || pathname === '/ai/') {
     sendRootNotFound(res, requestId);
@@ -283,12 +395,7 @@ async function handleRootRequest({
   }
   const target = parseTarget(pathname);
   if (!target) {
-    sendAnthropicError(res, 404, 'Not Found', {
-      ...AI_CORS_HEADERS,
-      'Cache-Control': 'no-store',
-      'request-id': requestId,
-      'x-request-id': requestId,
-    });
+    sendFamilyNotFound(res, requestId, '');
     return;
   }
   const { slug, rest } = target;
@@ -301,14 +408,7 @@ async function handleRootRequest({
     Boolean(aggregate.accessToken);
   if (!usable) {
     // 聚合不可用先于鉴权；错误信封按路径所属协议家族选择（旧实现 parity）。
-    const extra = {
-      ...AI_CORS_HEADERS,
-      'Cache-Control': 'no-store',
-      'request-id': requestId,
-      'x-request-id': requestId,
-    };
-    if (isOpenAiInbound(rest)) sendOpenAiError(res, 404, 'Not Found', extra);
-    else sendAnthropicError(res, 404, 'Not Found', extra);
+    sendFamilyNotFound(res, requestId, rest);
     return;
   }
   log.setContext({ targetId: aggregate.id, targetName: aggregate.name, slug: aggregate.slug });
@@ -323,6 +423,7 @@ async function handleRootRequest({
     requestId,
     runtime,
     log,
+    quotaState,
   });
   await handleTargetRequest(gw);
 }
@@ -338,11 +439,14 @@ function ccBaseHeaders(requestId) {
   };
 }
 
-export function createCcDispatcher({ runtime, accessLogWriter }) {
+export function createCcDispatcher({ runtime, accessLogWriter, quotaState = null }) {
   if (!runtime || typeof runtime.findAggregateBySlugAndKind !== 'function') {
     throw new Error('CC dispatcher 需要 B5a gateway runtime');
   }
-  return async function dispatch(req, res, rawUrl, fastifyRequest) {
+  // 配额状态由组合根注入（管理端删除密钥/关闭配额时共用同一实例）；
+  // 未注入时按 dispatcher 实例持有（单进程内固定窗口）；重启/重建实例即清零。
+  const quota = quotaState || createGatewayQuota({ now: runtime.now });
+  const dispatch = async function dispatch(req, res, rawUrl, fastifyRequest) {
     const requestId = randomUUID();
     for (const [key, value] of Object.entries(ccBaseHeaders(requestId))) {
       res.setHeader(key, value);
@@ -378,6 +482,7 @@ export function createCcDispatcher({ runtime, accessLogWriter }) {
           runtime,
           log,
           fastifyRequest,
+          quotaState: quota,
         }),
       );
     } catch {
@@ -392,4 +497,5 @@ export function createCcDispatcher({ runtime, accessLogWriter }) {
       }
     }
   };
+  return Object.assign(dispatch, { quotaState: quota });
 }

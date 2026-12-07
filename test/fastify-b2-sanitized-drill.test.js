@@ -35,6 +35,12 @@ function runCli(args) {
   return spawnSync(process.execPath, [MIGRATE_CLI, ...args], { encoding: 'utf8', cwd: REPO_ROOT });
 }
 
+function tableExists(db, table) {
+  return Boolean(
+    db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?").get(table),
+  );
+}
+
 function columnValues(db, sql, params = []) {
   return db
     .prepare(sql)
@@ -61,9 +67,11 @@ function collectSets(dbPath) {
         db,
         'SELECT target_cipher FROM service_monitors UNION ALL SELECT target_summary_cipher FROM service_monitors',
       ),
-      ciphertexts: CIPHERTEXT_COLUMNS.flatMap(({ table, column }) =>
-        columnValues(db, `SELECT "${column}" FROM "${table}" WHERE "${column}" <> ''`),
-      ).sort(),
+      ciphertexts: CIPHERTEXT_COLUMNS.filter(({ table }) => tableExists(db, table))
+        .flatMap(({ table, column }) =>
+          columnValues(db, `SELECT "${column}" FROM "${table}" WHERE "${column}" <> ''`),
+        )
+        .sort(),
       settingsCiphertexts: columnValues(
         db,
         `SELECT value FROM settings WHERE key IN (${SETTINGS_CIPHERTEXT_KEYS.map(() => '?').join(', ')}) AND value <> ''`,
@@ -132,7 +140,7 @@ test('脱敏 41 表副本：计数/集合/源 SHA/完整性/清理', (t) => {
     assert.equal(targetDb.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
     assert.equal(targetDb.prepare('PRAGMA foreign_key_check').all().length, 0);
     const targetTables = listTables(targetDb);
-    assert.equal(targetTables.length, 46);
+    assert.equal(targetTables.length, 47);
     assert.equal(targetTables.includes('family_services'), false);
     for (const table of COPY_ORDER)
       assert.equal(countRows(targetDb, table), sourceCounts[table], table);

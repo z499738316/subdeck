@@ -142,6 +142,9 @@ function serializeView(ctx, aggregate, { detail = false } = {}) {
     isSubscriptionEnabled: ctx.repository.isSubscriptionEnabled,
   });
   delete stats.hasAccessToken;
+  const keyCounts = ctx.repository.countAggregateKeys(aggregate.id);
+  // 未迁移（如迁移失败/缺 key）时旧单密钥仍可用：视图按 1 枚启用密钥兼容卡片与复制判定。
+  const legacyFallback = !aggregate.accessKeysMigrated && aggregate.accessToken ? 1 : 0;
   const view = {
     id: Number(aggregate.id),
     slug: aggregate.slug,
@@ -161,6 +164,8 @@ function serializeView(ctx, aggregate, { detail = false } = {}) {
     subscriptions: aggregateSubscriptionNames(aggregate),
     publicPath: legacyAggregatePath(aggregate),
     hasAccessToken: Boolean(aggregate.accessToken),
+    keyCount: Math.max(Number(keyCounts?.total) || 0, legacyFallback),
+    enabledKeyCount: Math.max(Number(keyCounts?.enabled) || 0, legacyFallback),
     stats,
     ruleCount: Array.isArray(aggregate.ruleIds) ? aggregate.ruleIds.length : 0,
   };

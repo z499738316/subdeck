@@ -14,6 +14,8 @@ import {
   verifyVideoId as verifyVideoIdCore,
 } from '../../ai-gateway/core.js';
 import { findResourceRow, resourceView } from '../../b3b/service.js';
+import { createAccessKeyAuth } from '../../b3b/aggregates/access-keys/auth.js';
+import { createAccessKeyRepository } from '../../b3b/aggregates/access-keys/repository.js';
 import { HttpError } from '../../../infra/errors.js';
 
 const AI_UPSTREAM_KEY_MAX_ATTEMPTS = 3;
@@ -91,6 +93,8 @@ function createAggregateLookup(db) {
       enabled: Boolean(row.enabled),
       expiresAt: row.expires_at || null,
       accessToken: row.access_token || '',
+      accessKeysMigrated: Boolean(row.access_keys_migrated),
+      hidden: Boolean(row.hidden),
       config: parseConfig(row.config),
       revision: Number(row.revision) || 0,
     };
@@ -210,6 +214,21 @@ function createRuntimeData({ db, now, getSetting, notifyFailure, loadHolidayCale
   return { state, budget, usage };
 }
 
+function createAggregateAccess({ db, crypto, now }) {
+  const repository = createAccessKeyRepository(db);
+  const auth = createAccessKeyAuth({ repository, crypto });
+  return {
+    authenticateAggregate: (aggregate, credentials) => auth.resolve({ aggregate, credentials }),
+    recordAccessKeyUsage: (keyId) => {
+      try {
+        repository.touchUsage(Number(keyId), now());
+      } catch {
+        /* 统计失败不阻塞 AI 请求 */
+      }
+    },
+  };
+}
+
 export function createB5aGatewayRuntime({
   db,
   crypto,
@@ -241,16 +260,16 @@ export function createB5aGatewayRuntime({
     loadHolidayCalendar,
   });
   const { hasEnabledKey, lookupResource } = createResourceLookup(db);
-  const findAggregateBySlugAndKind = createAggregateLookup(db);
   return {
     db,
     crypto,
     fetchImpl,
     now,
     state,
-    findAggregateBySlugAndKind,
+    findAggregateBySlugAndKind: createAggregateLookup(db),
     lookupResource,
     hasEnabledKey,
+    ...createAggregateAccess({ db, crypto, now }),
     ...createKeyStore({ db, crypto, now }),
     checkBudgetScope: (options = {}) =>
       budget.checkBudgetScope({ ...options, current: options.current ?? now() }),

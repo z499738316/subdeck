@@ -1,0 +1,282 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AggregateKeyView } from '@/lib/contracts/generated';
+import type { Aggregate } from '@/pages/aggregates/aggregate-types';
+import { copyText } from '@/lib/copy';
+import { toast } from '@/lib/toast';
+import { renderWithProviders } from '@/test/utils';
+import { AggregateKeysPanel } from './aggregate-keys-panel';
+
+const apiMocks = vi.hoisted(() => ({
+  aggregateKeys: vi.fn(),
+  createAggregateKey: vi.fn(),
+  updateAggregateKey: vi.fn(),
+  setAggregateKeyEnabled: vi.fn(),
+  rotateAggregateKey: vi.fn(),
+  deleteAggregateKey: vi.fn(),
+  copyAggregateKeyLink: vi.fn(),
+}));
+
+vi.mock('@/lib/api', () => ({ api: apiMocks }));
+vi.mock('@/lib/copy', () => ({ copyText: vi.fn() }));
+vi.mock('@/lib/toast', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn() },
+}));
+
+function keyView(overrides: Partial<AggregateKeyView> = {}): AggregateKeyView {
+  return {
+    id: 1,
+    name: '手机',
+    remark: '',
+    mask: 'sk-…abcd',
+    enabled: true,
+    isLegacy: false,
+    lastUsedAt: null,
+    requestCount: 0,
+    createdAt: '2026-12-01T12:00:00Z',
+    quota: null,
+    ...overrides,
+  };
+}
+
+function keysPayload(keys: AggregateKeyView[]) {
+  return {
+    data: keys,
+    meta: {
+      max: 20,
+      keyCount: keys.length,
+      enabledKeyCount: keys.filter((item) => item.enabled).length,
+    },
+  };
+}
+
+function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
+  return {
+    id: 33,
+    slug: 'demo',
+    name: '演示聚合',
+    kind: 'substore',
+    collection: 'default',
+    config: {},
+    ruleIds: [],
+    rulePolicies: {},
+    options: {},
+    enabled: true,
+    hidden: false,
+    revision: 1,
+    createdAt: '',
+    updatedAt: '',
+    subscriptions: [],
+    publicPath: '/sub/demo',
+    hasAccessToken: true,
+    keyCount: 1,
+    enabledKeyCount: 1,
+    stats: {},
+    ...overrides,
+  } as Aggregate;
+}
+
+function renderPanel(overrides: Partial<Aggregate> = {}) {
+  return renderWithProviders(<AggregateKeysPanel aggregate={aggregate(overrides)} />);
+}
+
+async function openConfirm(trigger: HTMLElement) {
+  fireEvent.click(trigger);
+  return screen.findByRole('alertdialog');
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  apiMocks.aggregateKeys.mockResolvedValue(keysPayload([keyView()]));
+  apiMocks.createAggregateKey.mockResolvedValue({
+    data: { key: keyView({ id: 5, name: '平板' }), secret: 'sk-new-secret-1234567890', url: '' },
+  });
+  apiMocks.updateAggregateKey.mockResolvedValue({ data: { key: keyView() } });
+  apiMocks.setAggregateKeyEnabled.mockResolvedValue({ data: { key: keyView() } });
+  apiMocks.rotateAggregateKey.mockResolvedValue({
+    data: { key: keyView(), secret: 'sk-rotated-secret-123456', url: '' },
+  });
+  apiMocks.deleteAggregateKey.mockResolvedValue(undefined);
+  apiMocks.copyAggregateKeyLink.mockResolvedValue({
+    data: { url: 'https://deck.example.com/sub/demo?token=secret-token' },
+  });
+  vi.mocked(copyText).mockReset();
+  vi.mocked(copyText).mockResolvedValue({ ok: true });
+  vi.mocked(toast.success).mockReset();
+  vi.mocked(toast.error).mockReset();
+});
+
+describe('访问密钥面板状态', () => {
+  it('加载态只显示上限，列表骨架与新建禁用', () => {
+    apiMocks.aggregateKeys.mockReturnValue(new Promise(() => undefined));
+    renderPanel();
+    expect(screen.getByRole('status', { name: '正在加载密钥' })).not.toBeNull();
+    expect(screen.getByTestId('keys-meta').textContent).toBe('上限 20');
+    expect(screen.getByTestId('keys-create')).toBeDisabled();
+    expect(screen.getByTestId('keys-create')).toHaveAttribute('title', '加载密钥后可新建');
+  });
+
+  it('有数据时显示统计、旧密钥提示与卡片默认标记', async () => {
+    apiMocks.aggregateKeys.mockResolvedValue(
+      keysPayload([
+        keyView({ id: 1, name: '默认密钥', isLegacy: true }),
+        keyView({ id: 2, name: '平板' }),
+      ]),
+    );
+    renderPanel();
+    expect(await screen.findByTestId('keys-list')).not.toBeNull();
+    expect(screen.getByTestId('keys-meta').textContent).toBe('2 枚 · 启用 2 枚 · 上限 20');
+    expect(screen.getByTestId('keys-legacy-hint').textContent).toContain(
+      '旧链接继续可用；建议新建并切换后再停用。',
+    );
+    expect(screen.getAllByText('卡片默认')).toHaveLength(1);
+    expect(screen.getByTestId('keys-list').querySelectorAll('li')).toHaveLength(2);
+  });
+
+  it.each([
+    ['substore', '未配置密钥，公开链接匿名可读', '需要保护时新建密钥。'],
+    ['ai', '未配置密钥，公开链接不可用', '新建密钥后链接恢复。'],
+    ['profile', '未配置密钥，公开链接不可用', '新建密钥后链接恢复。'],
+  ] as const)('空态按 %s 区分匿名可读与不可用', async (kind, title, description) => {
+    apiMocks.aggregateKeys.mockResolvedValue(keysPayload([]));
+    renderPanel({ kind });
+    const empty = await screen.findByTestId('keys-empty');
+    expect(empty.textContent).toContain(title);
+    expect(empty.textContent).toContain(description);
+    expect(empty.querySelectorAll('button')).toHaveLength(0);
+  });
+
+  it('全部停用时顶部提示且每行复制禁用', async () => {
+    apiMocks.aggregateKeys.mockResolvedValue(keysPayload([keyView({ enabled: false })]));
+    renderPanel();
+    const alert = await screen.findByTestId('keys-none-enabled');
+    expect(alert.textContent).toContain('没有启用的密钥，公开链接不可用。');
+    expect(screen.getByTestId('key-copy-1')).toBeDisabled();
+  });
+});
+
+describe('访问密钥面板状态 · 上限', () => {
+  it('达到 20 枚上限时新建禁用并显示提示', async () => {
+    const keys = Array.from({ length: 20 }, (_, index) =>
+      keyView({ id: index + 1, name: `密钥 ${index + 1}` }),
+    );
+    apiMocks.aggregateKeys.mockResolvedValue(keysPayload(keys));
+    renderPanel();
+    expect(await screen.findByTestId('keys-limit')).not.toBeNull();
+    expect(screen.getByTestId('keys-create')).toBeDisabled();
+    expect(screen.getByTestId('keys-create')).toHaveAttribute(
+      'title',
+      '密钥上限 20 枚，请先删除不用的密钥',
+    );
+  });
+});
+
+describe('访问密钥面板状态 · 错误与停用', () => {
+  it('读取失败显示错误与重试', async () => {
+    apiMocks.aggregateKeys
+      .mockRejectedValueOnce(new Error('读取失败'))
+      .mockResolvedValue(keysPayload([keyView()]));
+    renderPanel();
+    expect(await screen.findByText('读取失败')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    await waitFor(() => expect(apiMocks.aggregateKeys).toHaveBeenCalledTimes(2));
+    expect(await screen.findByTestId('key-row-1')).not.toBeNull();
+  });
+
+  it('聚合停用时提示 404 且行复制禁用', async () => {
+    renderPanel({ enabled: false });
+    expect(await screen.findByText('聚合停用，公开链接返回 404。')).not.toBeNull();
+    expect(await screen.findByTestId('key-copy-1')).toHaveAttribute('title', '启用聚合后可复制');
+  });
+});
+
+describe('访问密钥面板操作', () => {
+  it('启用开关直接提交并 toast', async () => {
+    apiMocks.aggregateKeys.mockResolvedValue(keysPayload([keyView({ enabled: false })]));
+    renderPanel();
+    fireEvent.click(await screen.findByTestId('key-toggle-1'));
+    await waitFor(() => expect(apiMocks.setAggregateKeyEnabled).toHaveBeenCalledWith(33, 1, true));
+    expect(toast.success).toHaveBeenCalledWith('密钥启用');
+  });
+
+  it('停用最后一枚启用密钥需确认并显示影响', async () => {
+    renderPanel();
+    const dialog = await openConfirm(await screen.findByTestId('key-toggle-1'));
+    expect(dialog.textContent).toContain('停用密钥「手机」？');
+    expect(dialog.textContent).toContain('这是最后一枚启用的密钥；停用后公开链接不可用。');
+    fireEvent.click(within(dialog).getByRole('button', { name: '停用密钥' }));
+    await waitFor(() => expect(apiMocks.setAggregateKeyEnabled).toHaveBeenCalledWith(33, 1, false));
+    expect(toast.success).toHaveBeenCalledWith('密钥停用');
+  });
+
+  it('删除最后一枚需勾选确认项', async () => {
+    renderPanel();
+    const dialog = await openConfirm(await screen.findByTestId('key-delete-1'));
+    expect(dialog.textContent).toContain('删除密钥「手机」？');
+    expect(dialog.textContent).toContain('删除后公开链接不再鉴权，匿名可读；不可恢复。');
+    const confirm = within(dialog).getByRole('button', { name: '删除密钥' });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole('checkbox'));
+    expect(confirm).not.toBeDisabled();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(apiMocks.deleteAggregateKey).toHaveBeenCalledWith(33, 1));
+    expect(toast.success).toHaveBeenCalledWith('删除成功');
+  });
+});
+
+describe('访问密钥面板操作 · 复制与结果', () => {
+  it('复制受保护链接二次确认后只复制 URL，不渲染到 DOM', async () => {
+    renderPanel();
+    const dialog = await openConfirm(await screen.findByTestId('key-copy-1'));
+    expect(dialog.textContent).toContain('链接包含访问密钥，请勿公开分享；复制会写入审计。');
+    fireEvent.click(within(dialog).getByRole('button', { name: '复制链接' }));
+    await waitFor(() => expect(apiMocks.copyAggregateKeyLink).toHaveBeenCalledWith(33, 1));
+    await waitFor(() =>
+      expect(copyText).toHaveBeenCalledWith(
+        'https://deck.example.com/sub/demo?token=secret-token',
+        { sensitive: true },
+      ),
+    );
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(document.body.textContent).not.toContain('secret-token');
+  });
+
+  it('轮换确认成功后打开一次性结果', async () => {
+    renderPanel();
+    const dialog = await openConfirm(await screen.findByTestId('key-rotate-1'));
+    expect(dialog.textContent).toContain(
+      '旧值立即失效，使用该密钥的客户端需要更新；新值只显示一次。',
+    );
+    fireEvent.click(within(dialog).getByRole('button', { name: '轮换密钥' }));
+    await waitFor(() => expect(apiMocks.rotateAggregateKey).toHaveBeenCalledWith(33, 1));
+    expect(await screen.findByTestId('dialog-key-secret')).not.toBeNull();
+    expect(screen.getByRole('heading', { name: '密钥轮换成功' })).not.toBeNull();
+    expect(document.body.textContent).not.toContain('sk-rotated-secret-123456');
+  });
+
+  it('新建密钥成功后切换到一次性结果', async () => {
+    renderPanel();
+    await screen.findByTestId('keys-list');
+    fireEvent.click(screen.getByTestId('keys-create'));
+    const dialog = await screen.findByTestId('dialog-key-create');
+    fireEvent.change(within(dialog).getByLabelText(/^名称/), { target: { value: '平板' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '创建密钥' }));
+    await waitFor(() =>
+      expect(apiMocks.createAggregateKey).toHaveBeenCalledWith(33, {
+        name: '平板',
+        remark: '',
+        value: undefined,
+      }),
+    );
+    expect(await screen.findByTestId('dialog-key-secret')).not.toBeNull();
+    expect(screen.getByRole('heading', { name: '密钥创建成功' })).not.toBeNull();
+  });
+
+  it('刷新按钮重新请求列表', async () => {
+    renderPanel();
+    await screen.findByTestId('keys-list');
+    const calls = apiMocks.aggregateKeys.mock.calls.length;
+    fireEvent.click(screen.getByTestId('keys-refresh'));
+    await waitFor(() => expect(apiMocks.aggregateKeys.mock.calls.length).toBeGreaterThan(calls));
+  });
+});

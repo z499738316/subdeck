@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-06
+updated: 2026-12-08
 canonical_for: ["en-security"]
 supersedes: []
 ---
@@ -41,7 +41,7 @@ Deployment assumptions:
 - The admin session uses an HTTP-only cookie with `SameSite=Lax` and `Path=/`. The `Secure` attribute is added when the request is HTTPS (direct TLS or trusted proxy `X-Forwarded-Proto: https`).
 - Sessions are persisted in SQLite (`auth_sessions`) as SHA-256 token hashes; the plaintext token exists only in the cookie. Restarting the process does not invalidate sessions. Logout, password change and explicit session revocation delete the stored rows. Upgrading from 2.10.2 still requires one fresh login because the old process-memory sessions cannot be migrated.
 - Passwords are stored as hashes, not plaintext.
-- `DATA_DIR/secret.key` is an AES-256-GCM key used for AI provider keys, AI assistant keys, notification channel configuration, resource version payloads, profile version snapshots, host tokens, service-monitor targets/summaries, status-page tokens and MCP configuration.
+- `DATA_DIR/secret.key` is an AES-256-GCM key used for AI provider keys, AI assistant keys, notification channel configuration, resource version payloads, profile version snapshots, host tokens, service-monitor targets/summaries, status-page tokens, MCP configuration and aggregate access keys. The `aggregate_access_keys.key_cipher` column is ciphertext only; the key digest is an HMAC-SHA256 bound to `secret.key`, and the key hint stores only a short mask. The legacy `aggregates.access_token` column remains only as a 4.5.0 rollback mirror of the first enabled key and is not an authentication source for the multi-key model.
 - `secret.key` and `subdeck.db` must be backed up together. Anyone who obtains both can decrypt the saved ciphertext; backups are sensitive and should be protected accordingly.
 - API responses never return saved provider keys or notification secrets in plaintext. Lists show masked values; editing a saved key does not echo it back.
 - Losing `secret.key` is not a security bypass: existing ciphertext becomes unreadable and affected features return errors instead of silently generating a new key.
@@ -76,6 +76,9 @@ HTML responses additionally receive a Content Security Policy with `default-src 
 
 - Public aggregate endpoints (`/rules/*`, `/tvbox/*`, `/booksource/*`, `/sub/*`, `/profile/*`, `/opml/*`, `/raw/*`), the AI gateway (`/ai/*`), monitoring endpoints (`/api/v1/host/*`, `/install/*`, `/status/*`) and MCP endpoints are reachable without the admin session.
 - Access tokens can be supplied as `?token=`, `X-Access-Token`, or for the AI gateway as `x-api-key`/`Authorization: Bearer`. The AI gateway requires an access token.
+- Each visible aggregate can hold up to 20 named access keys with enable/disable, rotation and deletion. Disabling, deleting or rotating a key takes effect on the next request; in-flight requests finish. Key lists return only name, remark, mask, state and usage counters; the full secret or protected link is returned once on create/rotate and on an explicit copy action (`no-store`, audited without the value).
+- AI aggregate keys can set per-key RPM, TPM and concurrency limits. Quota is off by default; when exceeded the gateway returns 429 with `Retry-After` and one of `ai_rpm_exceeded`, `ai_tpm_exceeded`, `ai_concurrency_exceeded`. Quota counters are process-local, cleared immediately when the quota is disabled or the key is deleted, and reset on restart.
+- Access logs for authenticated public requests record the key id and name only, never the secret or mask; historical log rows keep the id/name after the key is deleted.
 - Public aggregates return CORS `Access-Control-Allow-Origin: *` so browser-based clients can read them. Do not put confidential data in an aggregate unless it has an access token.
 - Tokens placed in URLs can appear in browser history, reverse-proxy logs, CDN logs and screenshots. Prefer request headers where the client supports them.
 - Disabled, expired, missing or wrong-token public aggregates return `404` with `Cache-Control: no-store`; disabled MCP aggregates return `403 endpoint_disabled`. Public responses support ETag/304 for caching.
@@ -129,6 +132,7 @@ Subdeck is licensed under AGPL-3.0-only. The corresponding source is available a
 - Public aggregate and AI gateway endpoints use CORS `*`.
 - Access tokens may be placed in URLs and can leak through logs, history or screenshots.
 - AI upstreams and some notification/MCP targets intentionally allow private-network access when configured; do not treat Subdeck as a network segmentation boundary.
+- Per-key AI quota counters are in-process only; multiple replicas or restarts count independently, so quota is not a hard cross-instance guarantee.
 - Session state is in process memory; a restart logs everyone out, and horizontal scaling is not supported.
 - The web UI and built-in operational messages are currently Simplified Chinese only.
 - The application stores encrypted secrets that are decryptable by anyone with the data directory and `secret.key`; filesystem permissions and backup handling are part of the security boundary.

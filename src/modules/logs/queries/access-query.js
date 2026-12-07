@@ -71,6 +71,10 @@ function mapAccessRow(row, channelOf, includeRequestId) {
     isStream: Number(row.is_stream) === 1,
     firstByteMs: Number(row.first_byte_ms) || 0,
     channelName: row.kind === 'ai' ? channelOf(detail) : '',
+    accessKeyId: Number.isInteger(Number(detail?.access_key_id))
+      ? Number(detail.access_key_id)
+      : null,
+    accessKeyName: String(detail?.access_key_name || ''),
     detail,
   };
   if (includeRequestId) item.requestId = String(row.request_id || '');
@@ -90,6 +94,7 @@ function buildAccessPage(deps, options) {
     resourceId = '',
     resourceSlug = '',
     channel = '',
+    accessKeyId = '',
     now = Date.now(),
   } = options;
   const { db, pageSizeMin = 10, pageSizeMax = 100, emptyTotalPages = 0 } = deps;
@@ -103,6 +108,7 @@ function buildAccessPage(deps, options) {
     resourceId,
     resourceSlug,
     channel,
+    accessKeyId,
     db,
     now,
   });
@@ -135,6 +141,42 @@ function fetchAccessItems(deps, page) {
     .map((row) => mapAccessRow(row, channelOf, includeRequestId));
 }
 
+function accessKeyOptions(deps, options) {
+  const { db, now = Date.now() } = deps;
+  const filters = accessFilters({
+    range: options.range,
+    kind: options.kind,
+    status: options.status,
+    q: options.q,
+    model: options.model,
+    stream: options.stream,
+    resourceId: options.resourceId,
+    resourceSlug: options.resourceSlug,
+    channel: options.channel,
+    db,
+    now,
+  });
+  const where = filters.where ? `${filters.where} AND` : 'WHERE';
+  return db
+    .prepare(
+      `SELECT json_extract(detail, '$.access_key_id') AS id,
+              MAX(json_extract(detail, '$.access_key_name')) AS name,
+              target_id AS aggregate_id,
+              MAX(target_name) AS aggregate_name,
+              COUNT(*) AS n
+         FROM access_logs ${where} json_valid(detail)
+              AND json_extract(detail, '$.access_key_id') IS NOT NULL
+        GROUP BY id, aggregate_id ORDER BY n DESC LIMIT 100`,
+    )
+    .all(...filters.params)
+    .map((row) => ({
+      id: Number(row.id),
+      name: String(row.name || ''),
+      aggregateId: row.aggregate_id == null ? null : Number(row.aggregate_id),
+      aggregateName: String(row.aggregate_name || ''),
+    }));
+}
+
 function runAccessQuery(deps, options = {}) {
   const page = buildAccessPage(deps, options);
   const retain = deps.readRetentionDays;
@@ -146,6 +188,7 @@ function runAccessQuery(deps, options = {}) {
     totalPages: page.totalPages,
     range: page.filters.range,
     retentionDays: typeof retain === 'function' ? retain() : null,
+    accessKeys: accessKeyOptions(deps, options),
   };
 }
 

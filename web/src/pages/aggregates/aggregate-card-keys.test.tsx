@@ -1,0 +1,121 @@
+import { MemoryRouter } from 'react-router-dom';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import type { Aggregate } from '@/pages/aggregates/aggregate-types';
+import { AggregateCard } from './aggregate-card';
+
+function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
+  return {
+    id: 81,
+    slug: 'demo-keys',
+    name: '演示聚合',
+    kind: 'substore',
+    collection: 'default',
+    config: {},
+    ruleIds: [],
+    rulePolicies: {},
+    options: {},
+    enabled: true,
+    hidden: false,
+    revision: 1,
+    createdAt: '2026-12-01T00:00:00Z',
+    updatedAt: '2026-12-07T00:00:00Z',
+    subscriptions: [],
+    publicPath: '/sub/demo-keys',
+    hasAccessToken: true,
+    keyCount: 1,
+    enabledKeyCount: 1,
+    stats: {},
+    ...overrides,
+  } as Aggregate;
+}
+
+function renderCard(overrides: Partial<Aggregate> = {}, onKeys = vi.fn()) {
+  render(
+    <MemoryRouter>
+      <AggregateCard
+        aggregate={aggregate(overrides)}
+        now={Date.parse('2026-12-08T00:00:00Z')}
+        onEdit={vi.fn()}
+        onFormats={vi.fn()}
+        onTvboxCheck={vi.fn()}
+        onAiInfo={vi.fn()}
+        onKeys={onKeys}
+        onDelete={vi.fn()}
+        onToggle={vi.fn()}
+      />
+    </MemoryRouter>,
+  );
+  return { onKeys };
+}
+
+describe('聚合卡访问密钥入口', () => {
+  it('普通卡与 AI 卡都有钥匙入口，可访问名含聚合名', () => {
+    const { onKeys } = renderCard();
+    const button = screen.getByTestId('action-keys-81');
+    expect(button).toHaveAccessibleName('管理访问密钥 演示聚合');
+    expect(button).toHaveAttribute('title', '访问密钥');
+    fireEvent.click(button);
+    expect(onKeys).toHaveBeenCalledWith(expect.objectContaining({ id: 81 }));
+  });
+
+  it('AI 卡入口位于复制与接入之间', () => {
+    renderCard({ kind: 'ai', config: {} });
+    const card = screen.getByTestId('card-ai-81');
+    const left = within(card)
+      .getByTestId('card-actions-81')
+      .querySelector('.sd-card-actions-left')!;
+    expect(
+      [...left.querySelectorAll('[data-testid]')].map((node) => node.getAttribute('data-testid')),
+    ).toEqual(['action-copy-81', 'action-keys-81', 'action-access-ai-81']);
+  });
+});
+
+describe('聚合卡受保护与复制禁用', () => {
+  it('有启用密钥显示受保护徽标；全部停用不显示', () => {
+    renderCard({ keyCount: 2, enabledKeyCount: 1 });
+    expect(screen.getByTestId('card-substore-81').textContent).toContain('受保护');
+  });
+
+  it('有密钥但全部停用时复制禁用并说明原因', () => {
+    renderCard({ keyCount: 2, enabledKeyCount: 0 });
+    const card = screen.getByTestId('card-substore-81');
+    expect(card.textContent).not.toContain('受保护');
+    const copy = screen.getByTestId('action-copy-81');
+    expect(copy).toBeDisabled();
+    expect(copy).toHaveAttribute('title', '没有启用的密钥');
+    const reasonId = copy.getAttribute('aria-describedby')!;
+    expect(document.getElementById(reasonId)?.textContent).toBe('没有启用的密钥');
+    expect(card.querySelector('[data-slot="meta"]')!.textContent).toContain('无启用密钥');
+  });
+
+  it('普通聚合无密钥保持公开链接可复制（匿名可读）', () => {
+    renderCard({ keyCount: 0, enabledKeyCount: 0, hasAccessToken: false });
+    const card = screen.getByTestId('card-substore-81');
+    expect(card.querySelector('[data-slot="meta"]')!.textContent).not.toContain('无启用密钥');
+    expect(screen.getByTestId('action-copy-81')).not.toBeDisabled();
+    expect(screen.getByTestId('action-copy-81')).toHaveAccessibleName('复制链接：演示聚合');
+  });
+
+  it('AI 聚合无启用密钥时复制禁用', () => {
+    renderCard({ kind: 'ai', config: {}, keyCount: 1, enabledKeyCount: 0, hasAccessToken: false });
+    expect(screen.getByTestId('action-copy-81')).toBeDisabled();
+    expect(screen.getByTestId('action-copy-81')).toHaveAttribute('title', '没有启用的密钥');
+  });
+});
+
+describe('聚合卡状态行无启用密钥提示', () => {
+  it('AI 卡 note 显示「无启用密钥」并优先于无可用目标', () => {
+    renderCard({ kind: 'ai', config: { mode: 'primary_backup', targets: [] }, enabledKeyCount: 0 });
+    const meta = screen.getByTestId('card-ai-81').querySelector('[data-slot="meta"]')!;
+    expect(meta.textContent).toContain('无启用密钥');
+    expect(meta.textContent).not.toContain('无可用目标');
+  });
+
+  it('AI 聚合停用时仍显示链接不可用，不叠加无启用密钥', () => {
+    renderCard({ kind: 'ai', config: {}, enabled: false, enabledKeyCount: 0 });
+    const meta = screen.getByTestId('card-ai-81').querySelector('[data-slot="meta"]')!;
+    expect(meta.textContent).toContain('链接不可用');
+    expect(meta.textContent).not.toContain('无启用密钥');
+  });
+});

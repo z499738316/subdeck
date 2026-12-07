@@ -3,7 +3,7 @@ import { Badge } from '@/components/ui/badge';
 import type { dataTableFeatures } from '@/components/common/data-table-features';
 import { formatBytes, formatDateTime, formatMs, formatNumber } from '@/lib/format';
 import { accessKindLabel } from './logs-labels';
-import type { AccessLog } from './log-model';
+import { accessKeyLabel, type AccessLog } from './log-model';
 
 export type AccessColumn = ColumnDef<typeof dataTableFeatures, AccessLog>;
 
@@ -57,6 +57,22 @@ export const accessColumns: AccessColumn[] = [
         <div className="truncate font-mono text-meta text-muted">{row.original.slug || '—'}</div>
       </div>
     ),
+  },
+  {
+    header: '访问密钥',
+    meta: { mobileLabel: '访问密钥', hideOnMobile: true },
+    cell: ({ row }) => {
+      const { accessKeyId, accessKeyName } = row.original;
+      const title = accessKeyLabel(accessKeyId, accessKeyName);
+      return (
+        <span
+          className="block max-w-[160px] truncate text-meta text-text-soft"
+          title={title || undefined}
+        >
+          {accessKeyName || '—'}
+        </span>
+      );
+    },
   },
   {
     header: '摘要',

@@ -83,6 +83,7 @@ function cacheSignature(ctx, spec, publicBaseUrl, aggregate = null) {
             id: Number(aggregate.id) || 0,
             slug: String(aggregate.slug || ''),
             accessToken: String(aggregate.accessToken || ''),
+            accessKeyId: Number(aggregate.accessKeyId) || 0,
             revision: Number(aggregate.revision) || 0,
           }
         : null,

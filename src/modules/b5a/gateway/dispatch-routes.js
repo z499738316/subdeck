@@ -54,6 +54,18 @@ function clientAborted(controller, res) {
   return controller.signal.aborted && !res.writableFinished;
 }
 
+/** TPM 入账：只在 token 类型入口且该密钥启用 TPM 时累计输入+输出（结束时一次）。 */
+function recordQuotaUsage(gw, usage) {
+  if (!gw.accessKey || !gw.quotaTokenRoute) return;
+  const quota = gw.accessKey.quota;
+  if (!quota?.enabled || !quota.tpm) return;
+  const measured =
+    Math.max(0, Number(usage?.inputTokens) || 0) + Math.max(0, Number(usage?.outputTokens) || 0);
+  const estimated = Math.max(0, Number(usage?.quotaTokens) || 0);
+  const tokens = measured > 0 ? measured : estimated;
+  if (tokens > 0) gw.quotaState?.recordUsage(gw.accessKey.id, tokens);
+}
+
 export async function runNonChat(gw, handler, options = {}) {
   const { req, res, aggregate, rest, requestId, runtime, log } = gw;
   const controller = new AbortController();
@@ -79,6 +91,7 @@ export async function runNonChat(gw, handler, options = {}) {
         setUpstreamContext(res, upstream, log.setContext);
       },
       onUsage: (usage) => {
+        recordQuotaUsage(gw, usage);
         if (clientAborted(controller, res)) return;
         usageReporter.applyUsage(usage);
         usageReporter.recordUsage({
@@ -287,6 +300,7 @@ export async function runOpenAiRoute(gw, handler, extra = {}) {
         setUpstreamContext(res, upstream, log.setContext);
       },
       onUsage: (usage) => {
+        recordQuotaUsage(gw, usage);
         if (clientAborted(controller, res)) return;
         applyAiUsage(res, usage, log.setContext);
         recordGatewayUsage({
@@ -328,6 +342,7 @@ function createMessagesCallbacks(gw, { body, countTokensOnly, controller }) {
         notifyFailure: runtime.recordGatewayFailure,
       });
   const onUsage = (usage) => {
+    recordQuotaUsage(gw, usage);
     if (clientAborted(controller, res)) return;
     applyAiUsage(res, usage, log.setContext);
     if (!countTokensOnly) {

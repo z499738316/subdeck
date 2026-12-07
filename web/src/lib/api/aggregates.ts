@@ -1,6 +1,14 @@
 import type {
   AggregateDetailResponse,
   AggregateDiffResponse,
+  AggregateKeyCreate,
+  AggregateKeyEnabledUpdate,
+  AggregateKeyLinkResponse,
+  AggregateKeyRotate,
+  AggregateKeysResponse,
+  AggregateKeySecretResponse,
+  AggregateKeyUpdate,
+  AggregateKeyUpdateResponse,
   AggregateLinkRequest,
   AggregateLinkResponse,
   AggregateListResponse,
@@ -104,6 +112,40 @@ export const aggregatesApi = {
       params: { id, versionId },
       body: {},
       ifMatch: ifMatch(revision) ?? undefined,
+    }),
+  aggregateKeys: (id: Id, signal?: AbortSignal) =>
+    request<AggregateKeysResponse>('aggregateKeysList', { params: { id }, signal }),
+  createAggregateKey: (id: Id, input: AggregateKeyCreate) =>
+    request<AggregateKeySecretResponse>('aggregateKeyCreate', {
+      method: 'POST',
+      params: { id },
+      body: input,
+    }),
+  updateAggregateKey: (id: Id, keyId: Id, input: AggregateKeyUpdate) =>
+    request<AggregateKeyUpdateResponse>('aggregateKeyUpdate', {
+      method: 'PATCH',
+      params: { id, keyId },
+      body: input,
+    }),
+  setAggregateKeyEnabled: (id: Id, keyId: Id, enabled: boolean) =>
+    request<AggregateKeyUpdateResponse>('aggregateKeySetEnabled', {
+      method: 'PATCH',
+      params: { id, keyId },
+      body: { enabled } satisfies AggregateKeyEnabledUpdate,
+    }),
+  rotateAggregateKey: (id: Id, keyId: Id, input: AggregateKeyRotate = {}) =>
+    request<AggregateKeySecretResponse>('aggregateKeyRotate', {
+      method: 'POST',
+      params: { id, keyId },
+      body: input,
+    }),
+  deleteAggregateKey: (id: Id, keyId: Id) =>
+    request<void>('aggregateKeyDelete', { method: 'DELETE', params: { id, keyId } }),
+  copyAggregateKeyLink: (id: Id, keyId: Id) =>
+    request<AggregateKeyLinkResponse>('aggregateKeyLink', {
+      method: 'POST',
+      params: { id, keyId },
+      body: {},
     }),
   aggregateLink: (id: Id, input: AggregateLinkRequest = {}) =>
     request<AggregateLinkResponse>('aggregateLink', {

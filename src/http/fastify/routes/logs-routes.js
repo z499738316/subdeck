@@ -15,6 +15,26 @@ import { auditExportFilename, auditRowsToCsv } from '../../../modules/logs/audit
 import { adminUsername, writeAudit } from './audit-helper.js';
 import { sendBody, sendData } from './route-helpers.js';
 
+function replyAccessLogs(reply, logs, q) {
+  return sendBody(
+    reply,
+    logs.listAccessLogs({
+      page: q.page,
+      pageSize: q.pageSize,
+      range: q.range || '7d',
+      kind: q.kind || '',
+      status: q.status || 'all',
+      q: q.q || '',
+      model: q.model || '',
+      stream: q.stream,
+      resourceId: q.resourceId,
+      resourceSlug: q.resourceSlug || '',
+      channel: q.channel || '',
+      accessKeyId: q.accessKeyId,
+    }),
+  );
+}
+
 function registerAuditExport(app, context, logs) {
   app.get(
     '/api/v1/logs/audit/export',
@@ -52,25 +72,7 @@ export function registerLogsRoutes(app, context) {
   app.get(
     '/api/v1/logs/access',
     { schema: { querystring: ACCESS_LOG_QUERY, response: { 200: ACCESS_LOGS_RESPONSE } } },
-    async (request, reply) => {
-      const q = request.query || {};
-      sendBody(
-        reply,
-        logs.listAccessLogs({
-          page: q.page,
-          pageSize: q.pageSize,
-          range: q.range || '7d',
-          kind: q.kind || '',
-          status: q.status || 'all',
-          q: q.q || '',
-          model: q.model || '',
-          stream: q.stream,
-          resourceId: q.resourceId,
-          resourceSlug: q.resourceSlug || '',
-          channel: q.channel || '',
-        }),
-      );
-    },
+    async (request, reply) => replyAccessLogs(reply, logs, request.query || {}),
   );
 
   app.get(

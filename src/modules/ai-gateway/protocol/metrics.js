@@ -167,7 +167,7 @@ function reportUsage(onUsage, metrics, { model = '', upstreamModel = '' } = {}) 
     if (metrics.upstreamRequestId) detail.upstream_request_id = metrics.upstreamRequestId;
     if (metrics.noUsageFromUpstream) detail.no_usage_from_upstream = true;
     if (metrics.streamError) detail.stream_error = true;
-    onUsage({
+    const payload = {
       model,
       upstreamModel: sentModel,
       inputTokens: metrics.inputTokens,
@@ -175,7 +175,11 @@ function reportUsage(onUsage, metrics, { model = '', upstreamModel = '' } = {}) 
       isStream: metrics.isStream,
       firstByteMs: metrics.firstByteMs(),
       detail,
-    });
+    };
+    if (Number.isFinite(metrics.quotaTokens) && metrics.quotaTokens > 0) {
+      payload.quotaTokens = Math.round(metrics.quotaTokens);
+    }
+    onUsage(payload);
   } catch {
     /* 访问日志上报失败不能影响网关响应 */
   }

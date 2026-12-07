@@ -7,7 +7,7 @@ import {
 } from '@/components/ui/dialog';
 import { formatBytes, formatDateTime, formatNumber } from '@/lib/format';
 import { accessKindLabel } from './logs-labels';
-import type { AccessLog } from './log-model';
+import { accessKeyLabel, type AccessLog } from './log-model';
 
 const HANDLED_KEYS = new Set([
   'model',
@@ -21,6 +21,8 @@ const HANDLED_KEYS = new Set([
   'upstream_resource',
   'resource_id',
   'resource_slug',
+  'access_key_id',
+  'access_key_name',
   'error',
   'no_usage_from_upstream',
   'client_model',
@@ -307,6 +309,11 @@ function extraRows(detail: Record<string, unknown>): [string, string][] {
   return rows;
 }
 
+function accessKeyRow(log: AccessLog): DetailRow | null {
+  const label = accessKeyLabel(log.accessKeyId, log.accessKeyName);
+  return label ? ['访问密钥（聚合）', label] : null;
+}
+
 function detailRows(log: AccessLog): [string, string][] {
   const rows: [string, string][] = [
     ['时间', formatDateTime(log.createdAt)],
@@ -316,11 +323,14 @@ function detailRows(log: AccessLog): [string, string][] {
       log.kind === 'ai' ? 'AI 聚合' : '目标',
       [log.targetName, log.slug].filter(Boolean).join(' · ') || '—',
     ],
+  ];
+  pushRow(rows, accessKeyRow(log));
+  rows.push(
     ['请求', [log.method, log.path].filter(Boolean).join(' ') || '—'],
     ['状态', log.status ? `${log.status}${log.status >= 400 ? '（失败）' : ''}` : '—'],
     ['流量', formatBytes(log.bytes)],
     ['总耗时', formatMs(log.durationMs)],
-  ];
+  );
   if (log.kind === 'ai') rows.push(...aiRows(log));
   rows.push(['来源 IP', log.ip || '—']);
   rows.push(['User-Agent', log.userAgent || '—']);

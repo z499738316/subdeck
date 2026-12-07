@@ -91,24 +91,33 @@ describe('buildAggregatePayload', () => {
     expect(payload.subscriptions).toEqual(['主力节点', '备用节点']);
   });
 
-  it('sends an explicit empty token for clearing', () => {
+  it('does not submit accessToken when editing an aggregate', () => {
     const form = createAggregateForm(aggregate());
     form.tokenKind = 'clear';
-    expect(buildAggregatePayload(form, aggregate()).accessToken).toBe('');
+    expect(buildAggregatePayload(form, aggregate())).not.toHaveProperty('accessToken');
   });
 
-  it('sends the new token only when set', () => {
-    const form = createAggregateForm(aggregate());
-    form.tokenKind = 'set';
-    form.tokenValue = 'new-secret-token-1';
-    expect(buildAggregatePayload(form, aggregate()).accessToken).toBe('new-secret-token-1');
+  it('submits the first key only when creating an aggregate', () => {
+    const existing = createAggregateForm(aggregate());
+    existing.tokenKind = 'set';
+    existing.tokenValue = 'new-secret-token-1';
+    expect(buildAggregatePayload(existing, aggregate())).not.toHaveProperty('accessToken');
+
+    const created = createAggregateForm(null, 'substore');
+    created.name = '新订阅';
+    created.tokenKind = 'set';
+    created.tokenValue = 'new-secret-token-1';
+    expect(buildAggregatePayload(created)).toMatchObject({
+      accessToken: 'new-secret-token-1',
+    });
   });
 
-  it('omits accessToken while typing an empty new token', () => {
-    const form = createAggregateForm(aggregate());
+  it('omits accessToken while creating without a custom first key', () => {
+    const form = createAggregateForm(null, 'substore');
+    form.name = '新订阅';
     form.tokenKind = 'set';
     form.tokenValue = '';
-    expect(buildAggregatePayload(form, aggregate())).not.toHaveProperty('accessToken');
+    expect(buildAggregatePayload(form)).not.toHaveProperty('accessToken');
   });
 
   it('builds rules fields', () => {
@@ -273,7 +282,7 @@ describe('validateAggregateForm AI 目标（phase 2）', () => {
 });
 
 describe('validateAggregateForm 密钥开关（D-1）', () => {
-  it('开关开启但无已存密钥且未填新密钥时阻止保存', () => {
+  it('新建聚合开关开启但未填首枚密钥时阻止保存', () => {
     const form = createAggregateForm();
     form.name = '订阅';
     form.subscriptions = ['a'];
@@ -281,13 +290,21 @@ describe('validateAggregateForm 密钥开关（D-1）', () => {
     form.tokenKind = 'keep';
     const missing = '访问密钥已开启，请填写密钥或关闭开关';
     expect(validateAggregateForm(form)).toContain(missing);
-    expect(validateAggregateForm(form, aggregate({ hasAccessToken: false, stats: {} }))).toContain(
-      missing,
-    );
-    expect(validateAggregateForm(form, aggregate())).not.toContain(missing);
     form.tokenKind = 'set';
     form.tokenValue = 'new-secret-token-1';
     expect(validateAggregateForm(form)).not.toContain(missing);
+  });
+
+  it('编辑态密钥由面板管理，保存聚合不校验 accessToken', () => {
+    const existing = aggregate({ hasAccessToken: false, stats: {} });
+    const form = createAggregateForm(existing);
+    form.name = '订阅';
+    form.subscriptions = ['a'];
+    form.tokenEnabled = true;
+    form.tokenKind = 'keep';
+    expect(validateAggregateForm(form, existing)).not.toContain(
+      '访问密钥已开启，请填写密钥或关闭开关',
+    );
   });
 
   it('AI 聚合与整包配置由服务端生成密钥，允许留空', () => {
@@ -304,34 +321,35 @@ describe('validateAggregateForm 密钥开关（D-1）', () => {
 });
 
 describe('validateAggregateForm 密钥 trim（N1）', () => {
-  it('已有已存密钥时纯空白的新密钥仍被阻断且不会清空 token', () => {
+  it('编辑态输入纯空白/短密钥都不再阻断保存，也不提交 accessToken', () => {
     const existing = aggregate();
     const form = createAggregateForm(existing);
     form.tokenKind = 'set';
     form.tokenValue = '      ';
-    const errors = validateAggregateForm(form, existing);
-    expect(errors).toContain('访问密钥至少需要 16 个字符');
+    expect(validateAggregateForm(form, existing)).toEqual([]);
     expect(buildAggregatePayload(form, existing)).not.toHaveProperty('accessToken');
   });
 
-  it('有效新密钥提交前 trim，校验无错误', () => {
-    const existing = aggregate();
-    const form = createAggregateForm(existing);
+  it('新建态有效首枚密钥提交前 trim，校验无错误', () => {
+    const form = createAggregateForm(null, 'substore');
+    form.name = '订阅';
+    form.subscriptions = ['a'];
     form.tokenKind = 'set';
     form.tokenValue = '  new-secret-token-1  ';
-    expect(validateAggregateForm(form, existing)).toEqual([]);
-    expect(buildAggregatePayload(form, existing).accessToken).toBe('new-secret-token-1');
+    expect(validateAggregateForm(form)).toEqual([]);
+    expect(buildAggregatePayload(form).accessToken).toBe('new-secret-token-1');
   });
 
-  it('AI 聚合/整包允许 set 空白并由服务端自动生成', () => {
-    const existing = aggregate({ kind: 'ai', hasAccessToken: false, stats: {}, config: {} });
-    const form = createAggregateForm(existing);
-    form.name = 'AI';
-    form.aiTargets = [aiTarget()];
+  it('新建态留空首枚密钥由服务端自动生成', () => {
+    const form = createAggregateForm(null, 'substore');
+    form.name = '订阅';
+    form.subscriptions = ['a'];
     form.tokenKind = 'set';
     form.tokenValue = '   ';
-    expect(validateAggregateForm(form, existing)).toEqual([]);
-    expect(buildAggregatePayload(form, existing)).not.toHaveProperty('accessToken');
+    expect(validateAggregateForm(form)).toEqual([]);
+    expect(buildAggregatePayload(form)).not.toHaveProperty('accessToken');
+    form.tokenValue = '123';
+    expect(validateAggregateForm(form)).toContain('访问密钥至少需要 16 个字符');
   });
 });
 
@@ -353,15 +371,17 @@ describe('聚合已有访问密钥判定（N4）', () => {
     expect(aggregateHasStoredToken(null)).toBe(false);
   });
 
-  it('未启用密钥时，打开开关但不填新密钥仍阻止保存', () => {
+  it('编辑态开关状态只用于展示，保存不再按密钥开关阻断', () => {
     const existing = aggregate({ id: 92, hasAccessToken: false });
     const form = createAggregateForm(existing);
     expect(form.tokenEnabled).toBe(false);
     form.tokenEnabled = true;
-    expect(validateAggregateForm(form, existing)).toContain('访问密钥已开启，请填写密钥或关闭开关');
+    expect(validateAggregateForm(form, existing)).not.toContain(
+      '访问密钥已开启，请填写密钥或关闭开关',
+    );
   });
 
-  it('已存密钥时纯空白新密钥仍阻断且 payload 不含 accessToken（N1 回归）', () => {
+  it('编辑态 tokenKind 保持 keep，且保存聚合不携带 accessToken（N1 回归）', () => {
     const existing = aggregate({
       id: 93,
       kind: 'book_source',
@@ -369,10 +389,10 @@ describe('聚合已有访问密钥判定（N4）', () => {
       config: { mode: 'all' },
     });
     const form = createAggregateForm(existing);
+    expect(form.tokenKind).toBe('keep');
     form.tokenKind = 'set';
     form.tokenValue = '      ';
-    const errors = validateAggregateForm(form, existing);
-    expect(errors).toContain('访问密钥至少需要 16 个字符');
+    expect(validateAggregateForm(form, existing)).toEqual([]);
     expect(buildAggregatePayload(form, existing)).not.toHaveProperty('accessToken');
   });
 });

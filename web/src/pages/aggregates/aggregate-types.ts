@@ -28,11 +28,22 @@ export type AiModelEntry = {
 
 export type Aggregate = Omit<
   AggregateView,
-  'config' | 'options' | 'rulePolicies' | 'stats' | 'expiresAt' | 'hasAccessToken' | 'ruleCount'
+  | 'config'
+  | 'options'
+  | 'rulePolicies'
+  | 'stats'
+  | 'expiresAt'
+  | 'hasAccessToken'
+  | 'ruleCount'
+  | 'keyCount'
+  | 'enabledKeyCount'
 > & {
   /** 生成 schema 标必填，旧夹具/局部视图可能缺省；展示层按“未知/未启用”处理。 */
   expiresAt?: string | null;
   hasAccessToken?: boolean;
+  /** 多密钥字段：旧视图缺省时退回 `hasAccessToken`（02 §2.2.2）。 */
+  keyCount?: number;
+  enabledKeyCount?: number;
   ruleCount?: number;
   config: JsonObject;
   options: JsonObject;

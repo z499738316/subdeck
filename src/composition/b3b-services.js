@@ -34,6 +34,7 @@ export function createB3bServices({
   notificationDelivery = null,
   clock = Date.now,
   crypto = null,
+  quotaState = null,
 } = {}) {
   if (!db) throw new Error('createB3bServices 需要 db');
   // crypto 可注入（测试证明全链路不读旧 crypto/secret.key）；缺省只读 keyPath。
@@ -49,6 +50,7 @@ export function createB3bServices({
     substore,
     fetchImpl,
     clock,
+    quotaState,
   });
   const subscriptions = createSubscriptionsServices({
     db,

@@ -23,7 +23,7 @@ import {
 import { formatRelative } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { AggregateResourcesState } from './aggregate-model';
-import { aggregateHasStoredToken } from './aggregate-token';
+import { aggregateCopyDisabledReason, aggregateHasEnabledKey } from './aggregate-token';
 import { ExpiryBadge } from './aggregate-expiry';
 import { effectiveEnabled, expiryBadgeView } from './aggregate-expiry-model';
 import { aiHealthText } from './ai-aggregate-model';
@@ -40,6 +40,7 @@ export interface AiCardContentProps {
   onDelete: (aggregate: Aggregate) => void;
   onEdit: (aggregate: Aggregate) => void;
   onToggle: (aggregate: Aggregate, enabled: boolean) => void;
+  onKeys?: (aggregate: Aggregate) => void;
   toggling?: boolean;
 }
 
@@ -56,9 +57,16 @@ interface AiCardStatus {
 }
 
 /** AI 卡状态行沿用其健康逻辑（AC-20：不因有效期改写健康派生）；到期只在第一行与开关表达。 */
-function aiCardStatus(aggregate: Aggregate, summary: AiCardSummary): AiCardStatus {
+function aiCardStatus(
+  aggregate: Aggregate,
+  summary: AiCardSummary,
+  hasEnabledKey: boolean,
+): AiCardStatus {
   if (!aggregate.enabled) {
     return { tone: 'neutral', label: '停用', note: '链接不可用', noteTone: 'text-muted' };
+  }
+  if (!hasEnabledKey) {
+    return { tone: 'warn', label: '已发布', note: '无启用密钥', noteTone: 'text-warn' };
   }
   if (summary.ready && summary.targets === 0) {
     return { tone: 'warn', label: '已发布', note: '无可用目标', noteTone: 'text-warn' };
@@ -87,7 +95,7 @@ function aiCardDescription(aggregate: Aggregate): string {
 }
 
 function AiCardTags({ aggregate, now }: { aggregate: Aggregate; now: number }) {
-  const protectedToken = aggregateHasStoredToken(aggregate);
+  const protectedToken = aggregateHasEnabledKey(aggregate);
   const expiryVisible = expiryBadgeView(aggregate.expiresAt, aggregate.enabled, now) !== null;
   return (
     <>
@@ -136,7 +144,7 @@ function AiCardFacts({ aggregate, summary }: { aggregate: Aggregate; summary: Ai
 }
 
 function AiCardMeta({ aggregate, summary }: { aggregate: Aggregate; summary: AiCardSummary }) {
-  const status = aiCardStatus(aggregate, summary);
+  const status = aiCardStatus(aggregate, summary, aggregateHasEnabledKey(aggregate));
   const updated = `更新于 ${formatRelative(aggregate.updatedAt)}`;
   const title = [status.label, status.note, updated].filter(Boolean).join(' · ');
   return (
@@ -149,13 +157,32 @@ function AiCardMeta({ aggregate, summary }: { aggregate: Aggregate; summary: AiC
 }
 
 function useAiCardCopy(aggregate: Aggregate) {
-  return useAggregateLinkCopy(aggregate);
+  return useAggregateLinkCopy(aggregate, {
+    disabledReason: aggregateCopyDisabledReason(aggregate),
+    protected: aggregateHasEnabledKey(aggregate),
+  });
+}
+
+function AiKeysAction({ aggregate, onKeys }: Pick<AiCardContentProps, 'aggregate' | 'onKeys'>) {
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label={`管理访问密钥 ${aggregate.name}`}
+      title="访问密钥"
+      onClick={() => onKeys?.(aggregate)}
+      data-testid={`action-keys-${aggregate.id}`}
+    >
+      <KeyRound aria-hidden className="size-4" />
+    </Button>
+  );
 }
 
 function AiCardLeftActions({
   aggregate,
   onAccess,
-}: Pick<AiCardContentProps, 'aggregate' | 'onAccess'>) {
+  onKeys,
+}: Pick<AiCardContentProps, 'aggregate' | 'onAccess' | 'onKeys'>) {
   const copy = useAiCardCopy(aggregate);
   return (
     <>
@@ -170,6 +197,7 @@ function AiCardLeftActions({
         size="icon-sm"
         data-testid={`action-copy-${aggregate.id}`}
       />
+      <AiKeysAction aggregate={aggregate} onKeys={onKeys} />
       <Button
         variant="ghost"
         size="icon-sm"
@@ -226,6 +254,7 @@ export function AiCardContent({
   onDelete,
   onEdit,
   onToggle,
+  onKeys,
   toggling,
 }: AiCardContentProps) {
   const summary = aiCardSummary(aggregate, resources, resourcesState);
@@ -262,7 +291,7 @@ export function AiCardContent({
       <AiCardMeta aggregate={aggregate} summary={summary} />
       <CardActions
         testId={`card-actions-${aggregate.id}`}
-        left={<AiCardLeftActions aggregate={aggregate} onAccess={onAccess} />}
+        left={<AiCardLeftActions aggregate={aggregate} onAccess={onAccess} onKeys={onKeys} />}
         right={<AiCardDangerActions aggregate={aggregate} onDelete={onDelete} onEdit={onEdit} />}
       />
     </>

@@ -48,6 +48,22 @@ function renderAccess(route = '/logs?tab=access') {
 
 const COMBO = encodeURIComponent(JSON.stringify(['id:1', 'gpt-4o-mini']));
 
+const ACCESS_KEYS = [
+  { id: 1, name: '主密钥', aggregateId: 1, aggregateName: '主聚合' },
+  { id: 2, name: '备用密钥', aggregateId: 1, aggregateName: '主聚合' },
+];
+
+function withAccessKeys(
+  page: Record<string, unknown>,
+  accessKeys: Record<string, unknown>[] = ACCESS_KEYS,
+): Record<string, unknown> {
+  return { ...page, meta: { accessKeys } };
+}
+
+function lastAccessCall(): Record<string, unknown> | undefined {
+  return apiMocks.accessLogs.mock.calls.at(-1)?.[0] as Record<string, unknown> | undefined;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   apiMocks.trafficStats.mockResolvedValue(makeTraffic());
@@ -615,5 +631,177 @@ describe('AC7-1 详情面板费用行', () => {
     );
     expect(detailMap(sheet)['费用']).toBeUndefined();
     expect(detailLabels(sheet)).not.toContain('cost');
+  });
+});
+
+describe('访问日志访问密钥筛选', () => {
+  it('选项来自 meta.accessKeys，打开下拉不额外请求', async () => {
+    const user = userEvent.setup();
+    apiMocks.accessLogs.mockResolvedValue(
+      withAccessKeys(makeAccessPage({ items: [makeAccessLog()] })),
+    );
+    renderAccess('/logs?tab=access');
+    const select = await screen.findByRole('combobox', { name: '访问密钥' });
+    expect(select).toHaveTextContent('全部密钥');
+    const callsBeforeOpen = apiMocks.accessLogs.mock.calls.length;
+    await user.click(select);
+    expect(await screen.findByRole('option', { name: '主密钥 · 主聚合' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: '备用密钥 · 主聚合' })).toBeInTheDocument();
+    expect(apiMocks.accessLogs.mock.calls.length).toBe(callsBeforeOpen);
+  });
+
+  it('选择密钥后写入 accessKey、回到第 1 页且计入 activeCount', async () => {
+    const user = userEvent.setup();
+    apiMocks.accessLogs.mockResolvedValue(
+      withAccessKeys(
+        makeAccessPage({ total: 120, page: 3, totalPages: 3, items: [makeAccessLog()] }),
+      ),
+    );
+    renderAccess('/logs?tab=access&page=3');
+    await waitFor(() =>
+      expect(apiMocks.accessLogs).toHaveBeenCalledWith(expect.objectContaining({ page: 3 })),
+    );
+    await user.click(await screen.findByRole('combobox', { name: '访问密钥' }));
+    await user.click(await screen.findByRole('option', { name: '主密钥 · 主聚合' }));
+    await waitFor(() =>
+      expect(apiMocks.accessLogs).toHaveBeenCalledWith(
+        expect.objectContaining({ accessKeyId: 1, page: 1 }),
+      ),
+    );
+    const location = screen.getByTestId('location').textContent || '';
+    expect(location).toContain('accessKey=1');
+    expect(location).not.toContain('page=3');
+    expect(screen.getByRole('button', { name: '清除筛选（1）' })).toBeInTheDocument();
+  });
+});
+
+describe('访问日志访问密钥筛选 URL', () => {
+  it('从 URL 恢复已选密钥，清除筛选一并清掉 accessKey', async () => {
+    const user = userEvent.setup();
+    apiMocks.accessLogs.mockResolvedValue(withAccessKeys(makeAccessPage()));
+    renderAccess('/logs?tab=access&accessKey=2');
+    await waitFor(() =>
+      expect(apiMocks.accessLogs).toHaveBeenCalledWith(
+        expect.objectContaining({ accessKeyId: 2, page: 1 }),
+      ),
+    );
+    const select = await screen.findByRole('combobox', { name: '访问密钥' });
+    expect(select).toHaveTextContent('备用密钥 · 主聚合');
+
+    await user.click(screen.getByRole('button', { name: '清除筛选（1）' }));
+    await waitFor(() => expect(lastAccessCall()?.accessKeyId).toBeUndefined());
+    expect(screen.getByTestId('location').textContent).not.toContain('accessKey=');
+    expect(screen.getByRole('combobox', { name: '访问密钥' })).toHaveTextContent('全部密钥');
+  });
+
+  it('已选密钥不在选项中时追加「密钥 #id」并保持可清除', async () => {
+    const user = userEvent.setup();
+    apiMocks.accessLogs.mockResolvedValue(withAccessKeys(makeAccessPage()));
+    renderAccess('/logs?tab=access&accessKey=9');
+    const select = await screen.findByRole('combobox', { name: '访问密钥' });
+    expect(select).toHaveTextContent('密钥 #9');
+
+    await user.click(select);
+    expect(await screen.findByRole('option', { name: '密钥 #9' })).toBeInTheDocument();
+    await user.click(screen.getByRole('option', { name: '全部密钥' }));
+    await waitFor(() => expect(lastAccessCall()?.accessKeyId).toBeUndefined());
+    expect(screen.getByTestId('location').textContent).not.toContain('accessKey=');
+  });
+});
+
+describe('访问日志访问密钥筛选降级', () => {
+  it('没有 meta.accessKeys 或选项为空且未筛选时隐藏下拉', async () => {
+    renderAccess();
+    await screen.findAllByText('主订阅');
+    expect(screen.queryByRole('combobox', { name: '访问密钥' })).not.toBeInTheDocument();
+    cleanup();
+
+    apiMocks.accessLogs.mockResolvedValue(withAccessKeys(makeAccessPage(), []));
+    renderAccess();
+    await screen.findAllByText('主订阅');
+    expect(screen.queryByRole('combobox', { name: '访问密钥' })).not.toBeInTheDocument();
+  });
+});
+
+describe('访问日志访问密钥列与详情', () => {
+  it('桌面列位置在目标之后', async () => {
+    apiMocks.accessLogs.mockResolvedValue(
+      withAccessKeys(makeAccessPage({ items: [makeAccessLog({ accessKeyName: '主密钥' })] })),
+    );
+    renderAccess();
+    const table = await screen.findByTestId('access-logs-table');
+    await screen.findByText('主密钥');
+    const headers = within(table)
+      .getAllByRole('columnheader')
+      .map((header) => header.textContent || '');
+    const index = headers.indexOf('访问密钥');
+    expect(index).toBeGreaterThan(-1);
+    expect(index).toBe(headers.indexOf('目标') + 1);
+  });
+
+  it('桌面列显示名称 title，旧行显示「—」', async () => {
+    apiMocks.accessLogs.mockResolvedValue(
+      withAccessKeys(
+        makeAccessPage({
+          items: [
+            makeAccessLog({ id: 201, accessKeyId: 1, accessKeyName: '主密钥' }),
+            makeAccessLog({ id: 202, targetName: '旧订阅' }),
+          ],
+        }),
+      ),
+    );
+    renderAccess();
+    const table = await screen.findByTestId('access-logs-table');
+    await screen.findByText('主密钥');
+    const headers = within(table)
+      .getAllByRole('columnheader')
+      .map((header) => header.textContent || '');
+    const index = headers.indexOf('访问密钥');
+    const rows = within(table).getAllByRole('row');
+    const keyedRow = rows.find((row) => within(row).queryByText('主密钥'));
+    const oldRow = rows.find((row) => within(row).queryByText('旧订阅'));
+    const keyedCell = within(keyedRow as HTMLElement).getAllByRole('cell')[index];
+    expect(within(keyedCell).getByText('主密钥')).toHaveAttribute('title', '主密钥 (#1)');
+    expect(within(oldRow as HTMLElement).getAllByRole('cell')[index]).toHaveTextContent('—');
+  });
+});
+
+describe('访问日志访问密钥详情', () => {
+  it('详情在目标与请求之间显示「访问密钥（聚合）」，原始键不重复', async () => {
+    const sheet = await openDetail(
+      makeAccessLog({
+        id: 201,
+        accessKeyId: 1,
+        accessKeyName: '主密钥',
+        detail: { access_key_id: 1, access_key_name: '主密钥' },
+      }),
+    );
+    const rows = detailMap(sheet);
+    const labels = detailLabels(sheet);
+    expect(rows['访问密钥（聚合）']).toBe('主密钥 (#1)');
+    expect(labels.indexOf('访问密钥（聚合）')).toBeGreaterThan(labels.indexOf('目标'));
+    expect(labels.indexOf('访问密钥（聚合）')).toBeLessThan(labels.indexOf('请求'));
+    expect(labels).not.toContain('access_key_id');
+    expect(labels).not.toContain('access_key_name');
+  });
+
+  it('详情值：只有 id 显示 #id，只有名称显示名称，旧响应仅从 detail 解析', async () => {
+    const cases: [Record<string, unknown>, string | undefined][] = [
+      [{ accessKeyId: 7 }, '#7'],
+      [{ accessKeyName: '孤名' }, '孤名'],
+      [{}, undefined],
+      [{ detail: { access_key_id: 9, access_key_name: '历史密钥' } }, '历史密钥 (#9)'],
+    ];
+    for (const [overrides, expected] of cases) {
+      const sheet = await openDetail(makeAccessLog({ id: 301, ...overrides }));
+      expect(detailMap(sheet)['访问密钥（聚合）'], JSON.stringify(overrides)).toBe(expected);
+      cleanup();
+    }
+  });
+
+  it('旧日志详情不渲染密钥行且不回填', async () => {
+    const sheet = await openDetail(makeAccessLog({ id: 401, targetName: '旧订阅' }));
+    expect(detailMap(sheet)['访问密钥（聚合）']).toBeUndefined();
+    expect(detailLabels(sheet)).not.toContain('access_key_id');
   });
 });

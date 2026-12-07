@@ -16,6 +16,7 @@ function envelope(result) {
       totalPages: result.totalPages,
       hasMore: result.page < result.totalPages,
     },
+    ...(result.accessKeys ? { meta: { accessKeys: result.accessKeys } } : {}),
   };
 }
 

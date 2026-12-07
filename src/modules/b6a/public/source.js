@@ -78,7 +78,7 @@ async function handleTvboxSource(ctx, request, reply, slug, key, query) {
     notFound(reply);
     return;
   }
-  if (!getPublicAggregate(ctx, request, slug, query, 'tvbox')) {
+  if (!getPublicAggregate(ctx, request, reply, slug, query, 'tvbox')) {
     notFound(reply);
     return;
   }
@@ -126,7 +126,7 @@ async function handleTvbox(ctx, request, reply, slug, query) {
     targetName: aggregate.name,
     slug: aggregate.slug,
   });
-  const allowed = getPublicAggregate(ctx, request, slug, query, 'tvbox');
+  const allowed = getPublicAggregate(ctx, request, reply, slug, query, 'tvbox');
   if (!allowed) {
     notFound(reply);
     return;
@@ -184,7 +184,7 @@ async function handleBookSource(ctx, request, reply, slug, query) {
     targetName: aggregate.name,
     slug: aggregate.slug,
   });
-  const allowed = getPublicAggregate(ctx, request, slug, query, 'book_source');
+  const allowed = getPublicAggregate(ctx, request, reply, slug, query, 'book_source');
   if (!allowed) {
     notFound(reply);
     return;
@@ -215,7 +215,7 @@ async function handleFile(ctx, request, reply, slug, format, query) {
     targetName: aggregate.name,
     slug: aggregate.slug,
   });
-  const allowed = getPublicAggregate(ctx, request, slug, query, 'file');
+  const allowed = getPublicAggregate(ctx, request, reply, slug, query, 'file');
   if (!allowed) {
     notFound(reply);
     return;

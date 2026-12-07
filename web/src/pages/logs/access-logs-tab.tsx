@@ -12,10 +12,17 @@ import {
   type AccessRange,
 } from './logs-labels';
 import { useAccessLogs, useSettingsQuery, useTraffic } from './logs-queries';
-import { enumParam, pageParam, pagePatch, stringParam, useLogsSearch } from './logs-url';
+import {
+  enumParam,
+  pageParam,
+  pagePatch,
+  positiveIntParam,
+  stringParam,
+  useLogsSearch,
+} from './logs-url';
 import type { LogsPatch } from './logs-url';
 import { LogsPager } from './logs-pager';
-import type { AccessLog, LogPage } from './log-model';
+import type { AccessKeyOption, AccessLog, LogPage } from './log-model';
 import type { AiAccessChannel } from './traffic-model';
 
 const KIND_VALUES = ACCESS_KIND_OPTIONS.map(([value]) => value);
@@ -49,7 +56,7 @@ function AccessLogTable({
         rowLabel={(row) => `访问日志 #${row.id}`}
         empty={<span className="text-meta text-muted">当前筛选条件下没有访问记录。</span>}
         ariaLabel="访问日志"
-        caption="访问日志，包含类型、目标、摘要、状态、流量、耗时与来源"
+        caption="访问日志，包含类型、目标、访问密钥、摘要、状态、流量、耗时与来源"
         testId="access-logs-table"
       />
       {data ? (
@@ -66,17 +73,7 @@ function AccessLogTable({
   );
 }
 
-function AccessFiltersSection({
-  range,
-  kind,
-  status,
-  q,
-  combo,
-  stream,
-  comboItems,
-  patch,
-  total,
-}: {
+interface AccessFiltersSectionProps {
   range: AccessRange;
   kind: (typeof KIND_VALUES)[number];
   status: (typeof STATUS_VALUES)[number];
@@ -84,63 +81,75 @@ function AccessFiltersSection({
   combo: string;
   stream: boolean;
   comboItems: AiAccessChannel[];
+  accessKeyId: number | null;
+  accessKeyOptions?: AccessKeyOption[];
   patch: (changes: LogsPatch, options?: { replace?: boolean }) => void;
   total?: number;
-}) {
-  const activeCount = [
-    range !== '7d',
-    kind !== 'all',
-    status !== 'all',
-    Boolean(q),
-    Boolean(combo),
-    stream,
+}
+
+function activeFilterCount(props: AccessFiltersSectionProps) {
+  return [
+    props.range !== '7d',
+    props.kind !== 'all',
+    props.status !== 'all',
+    Boolean(props.q),
+    Boolean(props.combo),
+    props.stream,
+    props.accessKeyId !== null,
   ].filter(Boolean).length;
+}
+
+const CLEAR_ACCESS_PATCH: LogsPatch = {
+  range: null,
+  kind: null,
+  status: null,
+  accessQ: null,
+  combo: null,
+  stream: null,
+  accessKey: null,
+  page: null,
+};
+
+function AccessFiltersSection(props: AccessFiltersSectionProps) {
   return (
     <AccessFilters
-      range={range}
-      kind={kind}
-      status={status}
-      q={q}
-      combo={combo}
-      stream={stream}
-      comboItems={comboItems}
-      activeCount={activeCount}
-      total={total}
-      onRange={(value) => patch({ range: value === '7d' ? null : value, page: null })}
-      onKind={(value) => patch({ kind: value === 'all' ? null : value, page: null })}
-      onStatus={(value) => patch({ status: value === 'all' ? null : value, page: null })}
-      onQuery={(value) => patch({ accessQ: value || null, page: null }, { replace: true })}
-      onCombo={(value) => patch({ combo: value === '__all__' ? null : value, page: null })}
-      onStream={(value) => patch({ stream: value ? '1' : null, page: null })}
-      onClear={() =>
-        patch({
-          range: null,
-          kind: null,
-          status: null,
-          accessQ: null,
-          combo: null,
-          stream: null,
-          page: null,
-        })
-      }
+      range={props.range}
+      kind={props.kind}
+      status={props.status}
+      q={props.q}
+      combo={props.combo}
+      stream={props.stream}
+      comboItems={props.comboItems}
+      accessKeyId={props.accessKeyId}
+      accessKeyOptions={props.accessKeyOptions}
+      activeCount={activeFilterCount(props)}
+      total={props.total}
+      onRange={(value) => props.patch({ range: value === '7d' ? null : value, page: null })}
+      onKind={(value) => props.patch({ kind: value === 'all' ? null : value, page: null })}
+      onStatus={(value) => props.patch({ status: value === 'all' ? null : value, page: null })}
+      onQuery={(value) => props.patch({ accessQ: value || null, page: null }, { replace: true })}
+      onCombo={(value) => props.patch({ combo: value === '__all__' ? null : value, page: null })}
+      onStream={(value) => props.patch({ stream: value ? '1' : null, page: null })}
+      onAccessKey={(value) => {
+        const id = Number(value);
+        const valid = Number.isSafeInteger(id) && id >= 1;
+        props.patch({ accessKey: value === '__all__' || !valid ? null : id, page: null });
+      }}
+      onClear={() => props.patch(CLEAR_ACCESS_PATCH)}
     />
   );
 }
 
-export function AccessLogsTab() {
-  const { params, patch } = useLogsSearch();
-  const range = enumParam(params, 'range', ACCESS_RANGES, '7d');
-  const kind = enumParam(params, 'kind', KIND_VALUES, 'all');
-  const status = enumParam(params, 'status', STATUS_VALUES, 'all');
-  const q = stringParam(params, 'accessQ');
-  const combo = stringParam(params, 'combo');
-  const stream = params.get('stream') === '1';
-  const page = pageParam(params);
-  const [selected, setSelected] = React.useState<AccessLog | null>(null);
-
-  const statsRange = range === '90d' ? '30d' : range;
-  const stats = useTraffic(statsRange, kind === 'ai');
-  const settings = useSettingsQuery();
+function buildAccessQuery(
+  range: AccessRange,
+  kind: (typeof KIND_VALUES)[number],
+  status: (typeof STATUS_VALUES)[number],
+  q: string,
+  combo: string,
+  stream: boolean,
+  accessKeyId: number | null,
+  page: number,
+): AccessLogQuery {
   const queryParams: AccessLogQuery = {
     range,
     kind: kind === 'all' ? undefined : kind,
@@ -151,7 +160,28 @@ export function AccessLogsTab() {
   };
   if (kind === 'ai' && stream) queryParams.stream = true;
   if (kind === 'ai') Object.assign(queryParams, comboQuery(combo));
-  const query = useAccessLogs(queryParams);
+  if (accessKeyId !== null) queryParams.accessKeyId = accessKeyId;
+  return queryParams;
+}
+
+export function AccessLogsTab() {
+  const { params, patch } = useLogsSearch();
+  const range = enumParam(params, 'range', ACCESS_RANGES, '7d');
+  const kind = enumParam(params, 'kind', KIND_VALUES, 'all');
+  const status = enumParam(params, 'status', STATUS_VALUES, 'all');
+  const q = stringParam(params, 'accessQ');
+  const combo = stringParam(params, 'combo');
+  const stream = params.get('stream') === '1';
+  const accessKeyId = positiveIntParam(params, 'accessKey');
+  const page = pageParam(params);
+  const [selected, setSelected] = React.useState<AccessLog | null>(null);
+
+  const statsRange = range === '90d' ? '30d' : range;
+  const stats = useTraffic(statsRange, kind === 'ai');
+  const settings = useSettingsQuery();
+  const query = useAccessLogs(
+    buildAccessQuery(range, kind, status, q, combo, stream, accessKeyId, page),
+  );
   const data = query.data;
   const retentionDays = settings.data?.data.settings.logRetentionDays || '90';
 
@@ -165,6 +195,8 @@ export function AccessLogsTab() {
         combo={combo}
         stream={stream}
         comboItems={stats.data?.ai.accessChannels ?? []}
+        accessKeyId={accessKeyId}
+        accessKeyOptions={data?.accessKeys}
         patch={patch}
         total={data?.total}
       />

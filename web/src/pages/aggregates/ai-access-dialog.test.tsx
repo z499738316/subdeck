@@ -156,8 +156,8 @@ describe('AI 聚合接入弹窗', () => {
     expect(dialog.textContent).toContain('主备 · 3 个目标 · 3 个对外名 · 健康 2/3');
     expect(dialog.textContent).toContain('/ai/demo-ai');
     expect(dialog.textContent).toContain('/ai/demo-ai/v1');
-    expect(dialog.textContent).toContain('访问密钥（必填，已设置）');
-    expect(dialog.textContent).toContain('客户端用 x-api-key 或 Bearer');
+    expect(dialog.textContent).toContain('访问密钥（必填）');
+    expect(dialog.textContent).toContain('客户端用 x-api-key 或 Bearer；多密钥取第一枚启用密钥。');
     expect(within(dialog).getByRole('button', { name: '复制完整链接' })).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: '复制密钥' })).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: '复制受保护链接' })).toBeNull();
@@ -262,7 +262,7 @@ describe('AI 聚合接入复制密钥', () => {
     expect(copyText).not.toHaveBeenCalled();
     fireEvent.click(within(confirm).getByRole('button', { name: '复制密钥' }));
     await waitFor(() => expect(copyText).toHaveBeenCalledWith(TOKEN, { sensitive: true }));
-    expect(toast.success).toHaveBeenCalledWith('已复制访问密钥');
+    expect(toast.success).toHaveBeenCalledWith('复制成功');
     expect(document.body.textContent).not.toContain(TOKEN);
   });
 
@@ -284,11 +284,20 @@ describe('AI 聚合接入复制密钥', () => {
     expect(copyText).not.toHaveBeenCalled();
   });
 
-  it('disables copying when no access token is configured', () => {
-    renderDialog(aiAggregate({ hasAccessToken: false }));
+  it('disables copying when no enabled key is configured', () => {
+    renderDialog(aiAggregate({ hasAccessToken: false, enabledKeyCount: 0, keyCount: 1 }));
+    const dialog = screen.getByTestId('ai-access-dialog');
+    expect(dialog.textContent).toContain('访问密钥（必填，无启用密钥）');
     const button = screen.getByRole('button', { name: '复制密钥' });
     expect(button).toBeDisabled();
-    expect(button).toHaveAttribute('title', '未设置访问密钥');
+    expect(button).toHaveAttribute('title', '没有启用的密钥');
+    for (const name of ['复制链接']) {
+      expect(within(dialog).getByRole('button', { name })).toBeDisabled();
+      expect(within(dialog).getByRole('button', { name })).toHaveAttribute(
+        'title',
+        '没有启用的密钥',
+      );
+    }
   });
 });
 

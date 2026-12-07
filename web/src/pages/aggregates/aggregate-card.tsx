@@ -39,7 +39,11 @@ import {
   tvboxMemberStats,
   type AggregateResourcesState,
 } from './aggregate-model';
-import { aggregateHasStoredToken } from './aggregate-token';
+import {
+  aggregateCopyDisabledReason,
+  aggregateHasEnabledKey,
+  aggregateHasKeysButNoneEnabled,
+} from './aggregate-token';
 import { ExpiryBadge } from './aggregate-expiry';
 import { effectiveEnabled, expiryBadgeView, expiryFact } from './aggregate-expiry-model';
 import { AiCardContent } from './ai-card-content';
@@ -58,6 +62,8 @@ export interface AggregateCardProps {
   onAiInfo: (aggregate: Aggregate) => void;
   onDelete: (aggregate: Aggregate) => void;
   onToggle: (aggregate: Aggregate, enabled: boolean) => void;
+  /** 打开访问密钥弹窗；未传时仍渲染入口（测试与只读嵌入方便）。 */
+  onKeys?: (aggregate: Aggregate) => void;
   toggling?: boolean;
 }
 
@@ -67,7 +73,7 @@ export interface AggregateCardProps {
  * 文件聚合的第二徽标位被格式徽标占用，因此受保护标识始终压缩进类型徽标。
  */
 function CardTags({ aggregate, now }: { aggregate: Aggregate; now: number }) {
-  const protectedToken = aggregateHasStoredToken(aggregate);
+  const protectedToken = aggregateHasEnabledKey(aggregate);
   const expiryVisible = expiryBadgeView(aggregate.expiresAt, aggregate.enabled, now) !== null;
   const compressProtected = protectedToken && (expiryVisible || aggregate.kind === 'file');
   return (
@@ -226,7 +232,10 @@ function aggregateStatus(aggregate: Aggregate, now: number): AggregateStatusView
 }
 
 function useCardCopy(aggregate: Aggregate) {
-  return useAggregateLinkCopy(aggregate);
+  return useAggregateLinkCopy(aggregate, {
+    disabledReason: aggregateCopyDisabledReason(aggregate),
+    protected: aggregateHasEnabledKey(aggregate),
+  });
 }
 
 function profileEditorAction(aggregate: Aggregate, backState: ListBackState) {
@@ -307,11 +316,27 @@ function AggregateTypeAction({
   return null;
 }
 
+function KeysAction({ aggregate, onKeys }: Pick<AggregateCardProps, 'aggregate' | 'onKeys'>) {
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label={`管理访问密钥 ${aggregate.name}`}
+      title="访问密钥"
+      onClick={() => onKeys?.(aggregate)}
+      data-testid={`action-keys-${aggregate.id}`}
+    >
+      <KeyRound aria-hidden className="size-4" />
+    </Button>
+  );
+}
+
 function CardContentActions({
   aggregate,
+  onKeys,
   onFormats,
   onTvboxCheck,
-}: Pick<AggregateCardProps, 'aggregate' | 'onFormats' | 'onTvboxCheck'>) {
+}: Pick<AggregateCardProps, 'aggregate' | 'onKeys' | 'onFormats' | 'onTvboxCheck'>) {
   const copy = useCardCopy(aggregate);
   return (
     <>
@@ -326,6 +351,7 @@ function CardContentActions({
         size="icon-sm"
         data-testid={`action-copy-${aggregate.id}`}
       />
+      <KeysAction aggregate={aggregate} onKeys={onKeys} />
       <AggregateTypeAction
         aggregate={aggregate}
         onFormats={onFormats}
@@ -409,11 +435,15 @@ function GenericCardContent({
   onTvboxCheck,
   onDelete,
   onToggle,
+  onKeys,
   toggling,
 }: Omit<AggregateCardProps, 'resourcesState' | 'onAiInfo'>) {
   const status = aggregateStatus(aggregate, now);
   const desc = aggregateMeta(aggregate, resources).join(' · ');
-  const meta = `更新于 ${formatRelative(aggregate.updatedAt)}${status.unavailable ? ' · 链接不可用' : ''}`;
+  const noEnabledKey = !status.unavailable && aggregateHasKeysButNoneEnabled(aggregate);
+  const meta = `更新于 ${formatRelative(aggregate.updatedAt)}${
+    status.unavailable ? ' · 链接不可用' : noEnabledKey ? ' · 无启用密钥' : ''
+  }`;
   return (
     <>
       <CardHead
@@ -442,6 +472,7 @@ function GenericCardContent({
         left={
           <CardContentActions
             aggregate={aggregate}
+            onKeys={onKeys}
             onFormats={onFormats}
             onTvboxCheck={onTvboxCheck}
           />
@@ -464,6 +495,7 @@ export function AggregateCard({
   onAiInfo,
   onDelete,
   onToggle,
+  onKeys,
   toggling,
 }: AggregateCardProps) {
   if (aggregate.kind === 'ai') {
@@ -482,6 +514,7 @@ export function AggregateCard({
           onDelete={onDelete}
           onEdit={onEdit}
           onToggle={onToggle}
+          onKeys={onKeys}
           toggling={toggling}
         />
       </CardShell>
@@ -502,6 +535,7 @@ export function AggregateCard({
         onTvboxCheck={onTvboxCheck}
         onDelete={onDelete}
         onToggle={onToggle}
+        onKeys={onKeys}
         toggling={toggling}
       />
     </CardShell>

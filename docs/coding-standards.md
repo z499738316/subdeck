@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-25
+updated: 2026-12-08
 canonical_for: ["coding-standards"]
 supersedes: []
 ---
@@ -257,6 +257,7 @@ async function handleCreateResource(request, reply) {
 - 前端可以保留「启用访问密钥」开关（D-1），但它只是密钥生命周期操作：关闭 = 保存时清除密钥（资源/聚合提交 `accessToken: ''`，订阅提交 `clearAccessToken: true`），开启 = 生成或输入新密钥；不存在“关闭鉴权但继续公开”。
 - 已保存的密钥值**永不回显**：只显示已设置/未设置与掩码；替换、轮换、清除走 `SecretField`，不得写回 DOM 的 `value`、URL、存储或日志。
 - 家庭状态页例外：它有独立 `enabled` 字段，关闭只停用公开访问并保留 token。
+- **聚合多密钥例外（4.6.0，经 `06-decision-01` 与 01 书面登记）**：聚合访问密钥是独立资源，允许每枚密钥保存 `enabled` 标记与启停；`aggregates.access_keys_migrated` 只表示旧单密钥已回填，不承担鉴权；密钥表为空且标记为 1 时普通聚合按产品匿名、AI/整包 404；全部停用不等于匿名。聚合编辑保存不再提交 `accessToken`。
 - 已启用访问密钥的对象，公开访问必须携带密钥，不允许匿名绕过；强制类型（AI 网关 / 整包 profile / MCP / 启用中的家庭状态页）始终如此。
 - 只有“停用整个对象”能让公开链接 404。
 
@@ -277,11 +278,11 @@ async function handleCreateResource(request, reply) {
 
 ### 9.3 实现要求
 
-- Token 使用 `crypto.randomBytes` 生成，长度 ≥24 字节。
+- Token 使用 `crypto.randomBytes` 生成，长度 ≥24 字节。书面例外：聚合访问密钥沿用统一 `generateAccessToken()`（`sk-` + 48 位 base62），但允许管理员自定义 16–128 个可打印 ASCII 字符（`06-decision-01` 裁决，与 4.5.0 既有自定义行为一致）；自定义值必须无空白/控制字符，且同聚合唯一。
 - 比较使用 `safeEqual`，禁止普通字符串比较。
 - 公开端点由 Fastify 公开面逐路由校验访问令牌：公开订阅走 `src/modules/b6a/public/**`（`access.js` 的 `safeEqual` 判定），外部冻结面的框架级错误出口在 `src/http/fastify/external-framework.js`；3.0 不再有统一 `requireAccessToken` 中间件。
 - `?token=` 继续保留给订阅客户端；访问日志必须脱敏，禁止记录完整 URL。
-- 列表、日志、审计、接口响应只返回掩码，不返回明文。
+- 列表、日志、审计、接口响应只返回掩码，不返回明文。聚合访问密钥的书面例外：创建/轮换成功响应可返回一次完整密钥与受保护链接，管理员显式 `POST /api/v1/aggregates/:id/keys/:keyId/link` 可返回完整受保护链接；两者必须 `Cache-Control: no-store`，完整链接只进剪贴板、不常驻页面/DOM，审计只记密钥 id/名称，不记值、掩码、密文或完整链接。密钥掩码最多暴露末 4 位。
 - 迁移补齐的 Token 明文只写入 `data/secrets/access-tokens-<timestamp>.json`（0600），不进入普通报告/日志。
 
 ---

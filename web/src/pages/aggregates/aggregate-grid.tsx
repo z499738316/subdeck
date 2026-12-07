@@ -35,6 +35,7 @@ export interface AggregateGridProps {
   onFormats: (aggregate: Aggregate) => void;
   onTvboxCheck: (aggregate: Aggregate) => void;
   onAiInfo: (aggregate: Aggregate) => void;
+  onKeys: (aggregate: Aggregate) => void;
   onDelete: (aggregate: Aggregate) => void;
   onToggle: (aggregate: Aggregate, enabled: boolean) => void;
   onMcpEdit: (aggregation: McpAggregationView) => void;
@@ -141,6 +142,7 @@ function GridCards({ props }: { props: AggregateGridProps }) {
               onFormats={props.onFormats}
               onTvboxCheck={props.onTvboxCheck}
               onAiInfo={props.onAiInfo}
+              onKeys={props.onKeys}
               onDelete={props.onDelete}
               onToggle={props.onToggle}
               toggling={props.togglingId === aggregate.id}

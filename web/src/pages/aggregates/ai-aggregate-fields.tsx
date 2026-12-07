@@ -1,13 +1,13 @@
 import * as React from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { KeyRound, Scale, Send, Settings2, Wallet, Waypoints } from 'lucide-react';
+import { Scale, Send, Settings2, Wallet, Waypoints } from 'lucide-react';
 import { SectionPanel } from '@/components/common/section-panel';
 import { FormField } from '@/components/common/form-field';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import type { Aggregate } from '@/pages/aggregates/aggregate-types';
-import { AggregateTokenField } from './aggregate-token-field';
+import { AggregateAccessKeySection } from './aggregate-access-key-section';
 import { BudgetFields } from './budget-fields';
 import { ExpiryField } from './aggregate-expiry-field';
 import type { AggregateFormState } from './aggregate-model';
@@ -176,15 +176,13 @@ export function AiTokenSection({
   sectionRef?: React.RefObject<HTMLDivElement | null>;
 }) {
   return (
-    <SectionPanel
-      title={<SectionHeading icon={KeyRound}>访问密钥</SectionHeading>}
-      bodyClassName="flex flex-col gap-2"
-    >
-      <InlineNote>已保存的密钥永不显示。</InlineNote>
-      <div ref={sectionRef} tabIndex={-1} className="outline-none">
-        <AggregateTokenField form={form} patch={patch} existing={existing} />
-      </div>
-    </SectionPanel>
+    <AggregateAccessKeySection
+      form={form}
+      patch={patch}
+      existing={existing}
+      panel
+      sectionRef={sectionRef}
+    />
   );
 }
 

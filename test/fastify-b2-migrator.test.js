@@ -51,6 +51,12 @@ function withDb(dbPath, fn, { readOnly = false } = {}) {
   }
 }
 
+function tableExists(db, table) {
+  return Boolean(
+    db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?").get(table),
+  );
+}
+
 function columnValues(db, sql, params = []) {
   return db
     .prepare(sql)
@@ -77,9 +83,11 @@ function collectSets(dbPath) {
         db,
         'SELECT target_cipher FROM service_monitors UNION ALL SELECT target_summary_cipher FROM service_monitors',
       ),
-      ciphertexts: CIPHERTEXT_COLUMNS.flatMap(({ table, column }) =>
-        columnValues(db, `SELECT "${column}" FROM "${table}" WHERE "${column}" <> ''`),
-      ).sort(),
+      ciphertexts: CIPHERTEXT_COLUMNS.filter(({ table }) => tableExists(db, table))
+        .flatMap(({ table, column }) =>
+          columnValues(db, `SELECT "${column}" FROM "${table}" WHERE "${column}" <> ''`),
+        )
+        .sort(),
       settingsCiphertexts: columnValues(
         db,
         `SELECT value FROM settings WHERE key IN (${SETTINGS_CIPHERTEXT_KEYS.map(() => '?').join(', ')}) AND value <> ''`,
@@ -103,7 +111,7 @@ function assertMigratedTarget(dbPath, fixture, sourceCounts, sourceBefore) {
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
       .all()
       .map((row) => row.name);
-    assert.equal(tables.length, 46);
+    assert.equal(tables.length, 47);
     assert.equal(tables.includes('family_services'), false);
     for (const table of COPY_ORDER) {
       assert.equal(

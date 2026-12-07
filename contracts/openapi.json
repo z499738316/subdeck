@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Subdeck API (v1)",
-    "version": "4.5.0"
+    "version": "4.6.0"
   },
   "paths": {
     "/api/v1/auth/setup": {
@@ -2409,6 +2409,16 @@
             "schema": {
               "type": "string",
               "maxLength": 200
+            }
+          },
+          {
+            "name": "accessKeyId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
             }
           }
         ]
@@ -7657,6 +7667,953 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/AggregateLinkRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/aggregates/{id}/keys": {
+      "get": {
+        "operationId": "aggregateKeysList",
+        "summary": "聚合访问密钥列表（掩码）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregateKeysResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "aggregateKeyCreate",
+        "summary": "新建访问密钥（明文只返回一次）",
+        "responses": {
+          "201": {
+            "description": "已创建",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregateKeySecretResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AggregateKeyCreate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/aggregates/{id}/keys/{keyId}": {
+      "patch": {
+        "operationId": "aggregateKeyUpdate",
+        "summary": "编辑密钥名称/备注/配额",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregateKeyUpdateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          },
+          {
+            "name": "keyId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AggregateKeyUpdate"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "aggregateKeyDelete",
+        "summary": "删除访问密钥",
+        "responses": {
+          "204": {
+            "description": "成功"
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          },
+          {
+            "name": "keyId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/aggregates/{id}/keys/{keyId}/enabled": {
+      "patch": {
+        "operationId": "aggregateKeySetEnabled",
+        "summary": "启停访问密钥",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregateKeyUpdateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          },
+          {
+            "name": "keyId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AggregateKeyEnabledUpdate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/aggregates/{id}/keys/{keyId}/rotate": {
+      "post": {
+        "operationId": "aggregateKeyRotate",
+        "summary": "轮换访问密钥（旧值立即失效）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregateKeySecretResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          },
+          {
+            "name": "keyId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AggregateKeyRotate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/aggregates/{id}/keys/{keyId}/link": {
+      "post": {
+        "operationId": "aggregateKeyLink",
+        "summary": "复制密钥专属受保护链接（写审计）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregateKeyLinkResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          },
+          {
+            "name": "keyId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AggregateKeyEmptyBody"
               }
             }
           }
@@ -24672,6 +25629,472 @@
           }
         }
       },
+      "AggregateKeyView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "remark",
+          "mask",
+          "enabled",
+          "isLegacy",
+          "lastUsedAt",
+          "requestCount",
+          "createdAt",
+          "quota"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "remark": {
+            "type": "string"
+          },
+          "mask": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "isLegacy": {
+            "type": "boolean"
+          },
+          "lastUsedAt": {
+            "type": ["string", "null"]
+          },
+          "requestCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "quota": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["enabled", "rpm", "tpm", "concurrency"],
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "rpm": {
+                "type": ["integer", "null"]
+              },
+              "tpm": {
+                "type": ["integer", "null"]
+              },
+              "concurrency": {
+                "type": ["integer", "null"]
+              }
+            }
+          }
+        }
+      },
+      "AggregateKeyQuota": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["enabled", "rpm", "tpm", "concurrency"],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "rpm": {
+            "type": ["integer", "null"]
+          },
+          "tpm": {
+            "type": ["integer", "null"]
+          },
+          "concurrency": {
+            "type": ["integer", "null"]
+          }
+        }
+      },
+      "AggregateKeysResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data", "meta"],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "name",
+                "remark",
+                "mask",
+                "enabled",
+                "isLegacy",
+                "lastUsedAt",
+                "requestCount",
+                "createdAt",
+                "quota"
+              ],
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "remark": {
+                  "type": "string"
+                },
+                "mask": {
+                  "type": "string"
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "isLegacy": {
+                  "type": "boolean"
+                },
+                "lastUsedAt": {
+                  "type": ["string", "null"]
+                },
+                "requestCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "quota": {
+                  "type": ["object", "null"],
+                  "additionalProperties": false,
+                  "required": ["enabled", "rpm", "tpm", "concurrency"],
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "rpm": {
+                      "type": ["integer", "null"]
+                    },
+                    "tpm": {
+                      "type": ["integer", "null"]
+                    },
+                    "concurrency": {
+                      "type": ["integer", "null"]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["max", "keyCount", "enabledKeyCount"],
+            "properties": {
+              "max": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "keyCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "enabledKeyCount": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      },
+      "AggregateKeyCreate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "remark": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "quota": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "rpm": {},
+              "tpm": {},
+              "concurrency": {}
+            }
+          }
+        }
+      },
+      "AggregateKeyUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "remark": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "quota": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "rpm": {},
+              "tpm": {},
+              "concurrency": {}
+            }
+          }
+        }
+      },
+      "AggregateKeyEnabledUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["enabled"],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AggregateKeyRotate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "string",
+            "maxLength": 200
+          }
+        }
+      },
+      "AggregateKeyEmptyBody": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "AggregateKeyIdParams": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,11}$"
+          }
+        }
+      },
+      "AggregateKeyParams": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "keyId"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,11}$"
+          },
+          "keyId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,11}$"
+          }
+        }
+      },
+      "AggregateKeySecretResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key", "secret", "url"],
+            "properties": {
+              "key": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "name",
+                  "remark",
+                  "mask",
+                  "enabled",
+                  "isLegacy",
+                  "lastUsedAt",
+                  "requestCount",
+                  "createdAt",
+                  "quota"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "remark": {
+                    "type": "string"
+                  },
+                  "mask": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "isLegacy": {
+                    "type": "boolean"
+                  },
+                  "lastUsedAt": {
+                    "type": ["string", "null"]
+                  },
+                  "requestCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "quota": {
+                    "type": ["object", "null"],
+                    "additionalProperties": false,
+                    "required": ["enabled", "rpm", "tpm", "concurrency"],
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "rpm": {
+                        "type": ["integer", "null"]
+                      },
+                      "tpm": {
+                        "type": ["integer", "null"]
+                      },
+                      "concurrency": {
+                        "type": ["integer", "null"]
+                      }
+                    }
+                  }
+                }
+              },
+              "secret": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "AggregateKeyUpdateResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key"],
+            "properties": {
+              "key": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "name",
+                  "remark",
+                  "mask",
+                  "enabled",
+                  "isLegacy",
+                  "lastUsedAt",
+                  "requestCount",
+                  "createdAt",
+                  "quota"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "remark": {
+                    "type": "string"
+                  },
+                  "mask": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "isLegacy": {
+                    "type": "boolean"
+                  },
+                  "lastUsedAt": {
+                    "type": ["string", "null"]
+                  },
+                  "requestCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "quota": {
+                    "type": ["object", "null"],
+                    "additionalProperties": false,
+                    "required": ["enabled", "rpm", "tpm", "concurrency"],
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "rpm": {
+                        "type": ["integer", "null"]
+                      },
+                      "tpm": {
+                        "type": ["integer", "null"]
+                      },
+                      "concurrency": {
+                        "type": ["integer", "null"]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "AggregateKeyLinkResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["url"],
+            "properties": {
+              "url": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "AggregateView": {
         "type": "object",
         "additionalProperties": false,
@@ -24694,6 +26117,8 @@
           "subscriptions",
           "publicPath",
           "hasAccessToken",
+          "keyCount",
+          "enabledKeyCount",
           "stats",
           "ruleCount"
         ],
@@ -24752,6 +26177,14 @@
           },
           "hasAccessToken": {
             "type": "boolean"
+          },
+          "keyCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "enabledKeyCount": {
+            "type": "integer",
+            "minimum": 0
           },
           "stats": {},
           "ruleCount": {
@@ -24830,6 +26263,8 @@
                 "subscriptions",
                 "publicPath",
                 "hasAccessToken",
+                "keyCount",
+                "enabledKeyCount",
                 "stats",
                 "ruleCount"
               ],
@@ -24888,6 +26323,14 @@
                 },
                 "hasAccessToken": {
                   "type": "boolean"
+                },
+                "keyCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "enabledKeyCount": {
+                  "type": "integer",
+                  "minimum": 0
                 },
                 "stats": {},
                 "ruleCount": {
@@ -25023,6 +26466,8 @@
               "subscriptions",
               "publicPath",
               "hasAccessToken",
+              "keyCount",
+              "enabledKeyCount",
               "stats",
               "ruleCount"
             ],
@@ -25081,6 +26526,14 @@
               },
               "hasAccessToken": {
                 "type": "boolean"
+              },
+              "keyCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "enabledKeyCount": {
+                "type": "integer",
+                "minimum": 0
               },
               "stats": {},
               "ruleCount": {
@@ -25164,6 +26617,8 @@
                   "subscriptions",
                   "publicPath",
                   "hasAccessToken",
+                  "keyCount",
+                  "enabledKeyCount",
                   "stats",
                   "ruleCount"
                 ],
@@ -25222,6 +26677,14 @@
                   },
                   "hasAccessToken": {
                     "type": "boolean"
+                  },
+                  "keyCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "enabledKeyCount": {
+                    "type": "integer",
+                    "minimum": 0
                   },
                   "stats": {},
                   "ruleCount": {
@@ -25662,6 +27125,8 @@
                   "subscriptions",
                   "publicPath",
                   "hasAccessToken",
+                  "keyCount",
+                  "enabledKeyCount",
                   "stats",
                   "ruleCount"
                 ],
@@ -25720,6 +27185,14 @@
                   },
                   "hasAccessToken": {
                     "type": "boolean"
+                  },
+                  "keyCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "enabledKeyCount": {
+                    "type": "integer",
+                    "minimum": 0
                   },
                   "stats": {},
                   "ruleCount": {
@@ -25859,6 +27332,8 @@
                   "subscriptions",
                   "publicPath",
                   "hasAccessToken",
+                  "keyCount",
+                  "enabledKeyCount",
                   "stats",
                   "ruleCount"
                 ],
@@ -25917,6 +27392,14 @@
                   },
                   "hasAccessToken": {
                     "type": "boolean"
+                  },
+                  "keyCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "enabledKeyCount": {
+                    "type": "integer",
+                    "minimum": 0
                   },
                   "stats": {},
                   "ruleCount": {
@@ -36516,6 +37999,23 @@
           }
         }
       },
+      "AiGatewayQuotaError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "retryAfter"],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": ["ai_rpm_exceeded", "ai_tpm_exceeded", "ai_concurrency_exceeded"]
+          },
+          "retryAfter": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
+          }
+        },
+        "description": "公开 AI 网关配额超限（HTTP 429）错误的稳定字段：code 为三个配额码之一，retryAfter 为 1–60 秒；完整信封按 OpenAI/Anthropic 协议。"
+      },
       "MCP_AGGREGATION_CREATE": {
         "type": "object",
         "additionalProperties": false,
@@ -46101,6 +47601,11 @@
           "channel": {
             "type": "string",
             "maxLength": 200
+          },
+          "accessKeyId": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
           }
         }
       },
@@ -46187,6 +47692,8 @@
                 "firstByteMs",
                 "channelName",
                 "requestId",
+                "accessKeyId",
+                "accessKeyName",
                 "detail"
               ],
               "additionalProperties": false,
@@ -46260,6 +47767,12 @@
                 "requestId": {
                   "type": "string"
                 },
+                "accessKeyId": {
+                  "type": ["integer", "null"]
+                },
+                "accessKeyName": {
+                  "type": "string"
+                },
                 "detail": {
                   "type": ["object", "null"],
                   "additionalProperties": true
@@ -46286,6 +47799,34 @@
               },
               "hasMore": {
                 "type": "boolean"
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "accessKeys": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["id", "name", "aggregateId", "aggregateName"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "aggregateId": {
+                      "type": ["integer", "null"]
+                    },
+                    "aggregateName": {
+                      "type": "string"
+                    }
+                  }
+                }
               }
             }
           }

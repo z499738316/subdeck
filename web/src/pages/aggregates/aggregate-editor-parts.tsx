@@ -16,7 +16,7 @@ import { Alert, InlineNote } from './ui-bits';
 import type { SubscriptionEngineEnvelope } from '@/lib/api/aggregates';
 import type { SubscriptionSummary } from './subscription-model';
 import { AggregateKindFields } from './aggregate-kind-fields';
-import { AggregateTokenField } from './aggregate-token-field';
+import { AggregateAccessKeySection } from './aggregate-access-key-section';
 import { ExpiryField } from './aggregate-expiry-field';
 import { FilePublicLinkNote } from './kind-fields-file';
 import {
@@ -145,7 +145,7 @@ function GenericEditorBody({
           resourcesState={resourcesState}
           showErrors={errors.length > 0}
         />
-        <AggregateTokenField form={form} patch={patch} existing={existing} />
+        <AggregateAccessKeySection form={form} patch={patch} existing={existing} />
         <ExpiryField
           value={form.expiry}
           onChange={(expiry) => patch({ expiry })}

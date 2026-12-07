@@ -1,7 +1,8 @@
-import { buildAiEndpointUrl } from '../../../shared/ai/protocol/index.js';
+import { buildAiEndpointUrl, estimateAnthropicTokens } from '../../../shared/ai/protocol/index.js';
 import { sendOpenAiError } from '../errors.js';
 import { upstreamRedactValues } from '../http.js';
-import { captureUpstreamRequestId, createUsageMetrics, reportUsage } from '../protocol/metrics.js';
+import { captureUpstreamRequestId, createUsageMetrics } from '../protocol/metrics.js';
+import { createReportOnce } from '../protocol/report-once.js';
 import { normalizeClientModel } from '../routing/candidates.js';
 import { requestWithFailover } from '../routing/failover.js';
 import { sendResponsesNonStreaming, streamResponsesPassthrough } from '../stream/responses.js';
@@ -23,6 +24,19 @@ function validateResponsesRequest(res, aggregate, body) {
     return false;
   }
   return true;
+}
+
+/** 同协议流式/非流式的一次性 usage 上报（中断时按入站估算）。 */
+function responsesReport({ res, stream, metrics, body, onUsage, model, upstreamModel }) {
+  return createReportOnce({
+    res,
+    stream,
+    metrics,
+    estimate: () => estimateAnthropicTokens(body),
+    onUsage,
+    model,
+    upstreamModel,
+  });
 }
 
 /**
@@ -66,15 +80,19 @@ export async function handleResponsesRequest({
   );
   const secrets = apiKey ? [apiKey] : [];
 
-  if (stream) {
-    await streamResponsesPassthrough(response, res, {
-      signal,
-      redactValues,
-      secrets,
-      metrics,
-    });
-  } else {
-    await sendResponsesNonStreaming(response, res, { redactValues, secrets, metrics });
+  const report = responsesReport({ res, stream, metrics, body, onUsage, model, upstreamModel });
+  try {
+    if (stream) {
+      await streamResponsesPassthrough(response, res, {
+        signal,
+        redactValues,
+        secrets,
+        metrics,
+      });
+    } else {
+      await sendResponsesNonStreaming(response, res, { redactValues, secrets, metrics });
+    }
+  } finally {
+    report();
   }
-  reportUsage(onUsage, metrics, { model, upstreamModel });
 }

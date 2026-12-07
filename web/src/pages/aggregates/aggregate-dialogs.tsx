@@ -12,6 +12,7 @@ import { aggregateDeleteDescription } from './aggregate-model';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { AggregateEditorDialog } from './aggregate-editor-dialog';
 import { AggregateLinkDialog } from './aggregate-link-dialog';
+import { AggregateKeysDialog } from './keys/aggregate-keys-dialog';
 import { AiAccessDialog } from './ai-access-dialog';
 import { TvboxCheckDialog } from './tvbox-check-dialog';
 import { SubscriptionsDialog } from './subscriptions-dialog';
@@ -34,6 +35,8 @@ export interface AggregateDialogsProps {
   onChecksClose: () => void;
   aiTarget: Aggregate | null;
   onAiClose: () => void;
+  keysTarget: Aggregate | null;
+  onKeysClose: () => void;
   subscriptionsOpen: boolean;
   onSubscriptionsClose: () => void;
   formats: RuleFormat[];
@@ -99,6 +102,11 @@ export function AggregateDialogs(props: AggregateDialogsProps) {
         aggregate={props.aiTarget}
         resources={props.resources}
         resourcesState={props.resourcesState}
+      />
+      <AggregateKeysDialog
+        open={Boolean(props.keysTarget)}
+        onOpenChange={(open) => (open ? undefined : props.onKeysClose())}
+        aggregate={props.keysTarget}
       />
       <SubscriptionsDialog
         open={props.subscriptionsOpen}

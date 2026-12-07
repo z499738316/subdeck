@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-11-13
+updated: 2026-12-08
 canonical_for: ["ai-model-types"]
 supersedes: []
 ---
@@ -207,6 +207,17 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
 
 - `POST /api/v1/ai/models/actions/fetch`（仅登录管理端）：按当前草稿 `baseUrl`/`auth` 与提交 `apiKey` 或第一个启用密钥，`GET {baseUrl}/v1/models`（base 以 `/v1` 结尾不重复）；只读，不写资源/用量/计费，不跟随重定向，`allowPrivate` 恒 true。
 - 响应从 `data[].id`（兼容顶层数组）读取，去重/trim；401/403、非 JSON、网络/超时、缺 baseUrl/密钥返回可读错误。UI 勾选后只新增 `model=id,mappings=[id],type=chat,endpoints=[]`，端点/类型需手动补。
+
+### 4.11 按密钥配额（4.6.0）
+
+- **范围**：仅 AI 聚合的访问密钥；按「聚合 + 密钥」生效，对该密钥下所有模型有效；不做聚合级默认值、模型维度、按密钥计费或余额。
+- **默认关闭**：新密钥与迁移的默认密钥都不启用；关闭时不检查、不计数、不改变既有 429/预算/上游行为。
+- **三项**：RPM（默认 60，1–10,000）、TPM（默认 200,000，1–100,000,000）、并发（默认 4，1–1,000）；可留空表示该维度不限，但开启时至少填写一项；0、负数、小数、非数字与超范围拒绝。
+- **准入顺序**：聚合预算 → 并发 → RPM → TPM，只返回第一个命中的原因；预算同时超限返回 `ai_budget_exceeded`，预算 `warn` 不拦截但配额仍拦截；本地已拒绝的请求不触达上游。
+- **RPM/并发**：固定 60 秒窗口；并发从鉴权通过开始占用，成功、失败、超时、客户端断开与流式中断都释放；被拒不占槽、不增加 RPM。排除 `GET /v1/models`、网关信息、`/api/hello`、视频查询/下载与 OPTIONS。
+- **TPM**：输入 + 输出；只对对话/Responses/向量/重排/审核生效；流式以最终 usage 只入账一次，中断或缺少 usage 时按已观测/估算入账一次，不中途打断已开始的响应；`count_tokens` 与语音/图像/视频不耗 TPM，但仍受 RPM/并发。
+- **错误**：HTTP 429，`code` 为 `ai_rpm_exceeded` / `ai_tpm_exceeded` / `ai_concurrency_exceeded`，`Retry-After` 为窗口剩余秒数（1–60，并发固定 1），响应体同时带 `retryAfter`；沿用 Anthropic/OpenAI 错误信封、CORS、`request-id` 与 `no-store`，不包含密钥名称/id/掩码/明文。三个错误码与 `retryAfter`（1–60）登记为 OpenAPI `components.schemas.AiGatewayQuotaError`；公开 `/ai` 路径不在 `/api/v1` 管理面 OpenAPI 内，该 schema 只固定错误字段口径，完整信封按客户端协议。
+- **状态**：只在进程内（窗口 + 计数器），不写数据库；重启清零；轮换/停用保留；关闭配额立即丢弃窗口与并发计数（无需等下一次请求），关闭期间不检查、不计数，重新开启从开启时刻从零开始；删除密钥即清理其内存状态，新建密钥从零开始；轮换不能绕过限额。被拒请求仍写访问日志与密钥请求统计。
 
 ### 4.10 同 base URL 资源合并（2.6.0 一次性）
 

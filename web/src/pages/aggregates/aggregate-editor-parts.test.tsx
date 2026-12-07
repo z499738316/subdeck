@@ -1,9 +1,32 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import type { ReactElement, ReactNode } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render as rtlRender, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Aggregate, AiModelEntry, Resource } from '@/pages/aggregates/aggregate-types';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { createAggregateForm } from './aggregate-model';
 import { EditorBody, EditorConfirms, EditorFooter, EditorHeader } from './aggregate-editor-parts';
+
+vi.mock('@/lib/api', () => ({
+  api: {
+    aggregateKeys: vi.fn(async () => ({
+      data: [],
+      meta: { max: 20, keyCount: 0, enabledKeyCount: 0 },
+    })),
+  },
+}));
+
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+});
+
+function wrapper({ children }: { children: ReactNode }) {
+  return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+}
+
+function render(ui: ReactElement) {
+  return rtlRender(ui, { wrapper });
+}
 
 const existing = {
   id: 51,

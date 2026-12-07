@@ -86,7 +86,7 @@ describe('saveAggregateEditor 契约与 If-Match', () => {
     expect(mocks.updateAggregate).toHaveBeenCalledTimes(1);
     expect(mocks.updateAggregate.mock.calls[0][0]).toBe(existing.id);
     const payload = mocks.updateAggregate.mock.calls[0][1] as JsonObject;
-    expect(payload.accessToken).toBe('');
+    expect(payload).not.toHaveProperty('accessToken');
     expect(payload).not.toHaveProperty('revision');
     expect(payload).not.toHaveProperty('force');
     expect(mocks.updateAggregate.mock.calls[0][2]).toBe(3);

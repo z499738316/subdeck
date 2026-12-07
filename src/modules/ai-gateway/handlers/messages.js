@@ -1,7 +1,8 @@
 import { buildAiEndpointUrl, estimateAnthropicTokens } from '../../../shared/ai/protocol/index.js';
 import { sendAnthropicError } from '../errors.js';
 import { upstreamRedactValues } from '../http.js';
-import { captureUpstreamRequestId, createUsageMetrics, reportUsage } from '../protocol/metrics.js';
+import { captureUpstreamRequestId, createUsageMetrics } from '../protocol/metrics.js';
+import { createReportOnce } from '../protocol/report-once.js';
 import { validateAnthropicMessagesBody } from '../protocol/validate.js';
 import { requestWithFailover } from '../routing/failover.js';
 import { streamAnthropicUpstream, streamOpenAiUpstream } from '../stream/anthropic.js';
@@ -22,6 +23,18 @@ async function streamMessagesResponse(context) {
     return;
   }
   await streamAnthropicUpstream(response, res, { signal, redactValues, secrets, metrics });
+}
+
+function messagesReport({ res, stream, metrics, body, onUsage, model, upstreamModel }) {
+  return createReportOnce({
+    res,
+    stream,
+    metrics,
+    estimate: () => estimateAnthropicTokens(body),
+    onUsage,
+    model,
+    upstreamModel,
+  });
 }
 
 /** 上游已就绪：按协议转换/直通并把客户端可见模型名回填为命中条目的逻辑名。 */
@@ -54,28 +67,32 @@ async function forwardMessagesUpstream(context) {
   // 客户端可见名是命中条目的对外名（映射）；上游已按命中行 model 发送。
   const model = hitModel || resource.ai.model;
 
-  if (stream) {
-    await streamMessagesResponse({
-      response,
-      res,
-      model,
-      body,
-      signal,
-      redactValues,
-      secrets,
-      metrics,
-      wire,
-    });
-  } else {
-    await sendNonStreaming(response, resource, res, {
-      model,
-      redactValues,
-      secrets,
-      metrics,
-      upstreamWire: wire,
-    });
+  const report = messagesReport({ res, stream, metrics, body, onUsage, model, upstreamModel });
+  try {
+    if (stream) {
+      await streamMessagesResponse({
+        response,
+        res,
+        model,
+        body,
+        signal,
+        redactValues,
+        secrets,
+        metrics,
+        wire,
+      });
+    } else {
+      await sendNonStreaming(response, resource, res, {
+        model,
+        redactValues,
+        secrets,
+        metrics,
+        upstreamWire: wire,
+      });
+    }
+  } finally {
+    report();
   }
-  reportUsage(onUsage, metrics, { model, upstreamModel });
 }
 
 /**

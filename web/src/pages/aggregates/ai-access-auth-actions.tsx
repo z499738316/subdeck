@@ -13,8 +13,10 @@ import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { ProtectedCopyButton } from '@/components/common/copy-button';
 import type { ProtectedCopyController } from '@/components/common/use-protected-copy';
 import type { Aggregate } from './aggregate-types';
+import { aggregateHasEnabledKey } from './aggregate-token';
 
 const COPY_DISABLED = '启用后可复制';
+const NO_ENABLED_KEY = '没有启用的密钥';
 const TOKEN_READ_ERROR = '无法读取访问密钥；请重试或先轮换密钥';
 
 function tokenFromUrl(url: string): string {
@@ -39,7 +41,7 @@ function useTokenCopy(aggregate: Aggregate) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const tokenRef = useRef('');
   const disabled = !aggregate.enabled;
-  const unavailable = !aggregate.hasAccessToken;
+  const unavailable = !aggregateHasEnabledKey(aggregate);
 
   const requestCopy = async () => {
     if (disabled || unavailable || loading) return;
@@ -66,7 +68,7 @@ function useTokenCopy(aggregate: Aggregate) {
       return;
     }
     const result = await copyText(token, { sensitive: true });
-    if (result.ok) toast.success('已复制访问密钥');
+    if (result.ok) toast.success('复制成功');
     else toast.error(result.reason);
   };
 
@@ -87,7 +89,7 @@ function useTokenCopy(aggregate: Aggregate) {
 /** 独立复制访问密钥：与完整链接分离，只把明文写进剪贴板。 */
 function CopyTokenButton({ aggregate }: { aggregate: Aggregate }) {
   const copy = useTokenCopy(aggregate);
-  const title = copy.disabled ? COPY_DISABLED : copy.unavailable ? '未设置访问密钥' : undefined;
+  const title = copy.disabled ? COPY_DISABLED : copy.unavailable ? NO_ENABLED_KEY : undefined;
 
   return (
     <>

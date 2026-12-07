@@ -51,6 +51,7 @@ function contentCacheSignature(aggregate, format, options, members) {
         slug: String(aggregate?.slug || ''),
         revision: Number(aggregate?.revision) || 0,
         accessToken: String(aggregate?.accessToken || ''),
+        accessKeyId: Number(aggregate?.accessKeyId) || 0,
       },
       format: String(format?.id || ''),
       options: {

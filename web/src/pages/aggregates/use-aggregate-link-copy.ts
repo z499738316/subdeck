@@ -16,6 +16,8 @@ export interface AggregateLinkCopyOptions {
   /** 链接请求参数（格式/选项）；变化后点击时才重新生成。 */
   request?: AggregateLinkRequest;
   disabledReason?: string;
+  /** 受保护模式（有启用密钥）；缺省按 `hasAccessToken`。 */
+  protected?: boolean;
 }
 
 function useMountedRef() {
@@ -56,7 +58,7 @@ export function useAggregateLinkCopy(
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState('');
   const [confirmOpen, setConfirmOpen] = React.useState(false);
-  const hasToken = aggregate?.hasAccessToken === true;
+  const hasToken = options.protected ?? aggregate?.hasAccessToken === true;
   const disabledReason = options.disabledReason ?? (aggregate ? '' : '暂无可复制的链接');
 
   const runCopy = React.useCallback(async () => {

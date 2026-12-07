@@ -1,4 +1,5 @@
 import type { JsonObject } from '@/lib/types';
+import type { AccessKeyOption } from './log-model';
 import type { AiAccessChannel } from './traffic-model';
 
 function comboValue(channelKey: string, model: string): string {
@@ -47,5 +48,28 @@ export function comboOptions(items: AiAccessChannel[], selected: string) {
     });
   }
   if (selected && !seen.has(selected)) options.push({ value: selected, label: '已选组合' });
+  return options;
+}
+
+/** 访问密钥下拉：首项全部密钥；已选但不在当前选项里时追加 `密钥 #id` 保持可清除。 */
+export function accessKeySelectOptions(items: readonly AccessKeyOption[], selected: number | null) {
+  const options = [{ value: '__all__', label: '全部密钥', title: '全部密钥' }];
+  const seen = new Set<string>();
+  for (const item of items) {
+    const value = String(item.id);
+    if (seen.has(value)) continue;
+    seen.add(value);
+    const name = item.name || `密钥 #${item.id}`;
+    const label = item.aggregateName ? `${name} · ${item.aggregateName}` : name;
+    options.push({ value, label, title: label });
+  }
+  const selectedValue = selected ? String(selected) : '';
+  if (selectedValue && !seen.has(selectedValue)) {
+    options.push({
+      value: selectedValue,
+      label: `密钥 #${selectedValue}`,
+      title: `密钥 #${selectedValue}`,
+    });
+  }
   return options;
 }

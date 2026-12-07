@@ -38,6 +38,19 @@ function seedParents(db) {
   ).run('fixture-resource', 'Fixture Resource', 'rules', NOW, NOW);
 }
 
+function seedAggregateParent(db) {
+  db.prepare(
+    "INSERT OR IGNORE INTO aggregates (id, slug, name, collection, created_at, updated_at) VALUES (1, ?, ?, '', ?, ?)",
+  ).run('fixture-key-aggregate', 'Fixture Key Aggregate', NOW, NOW);
+}
+
+function seedAggregateKeyLocation(db, value) {
+  seedAggregateParent(db);
+  db.prepare(
+    'INSERT INTO aggregate_access_keys (id, aggregate_id, name, key_cipher, key_digest, created_at, updated_at) VALUES (1, 1, ?, ?, ?, ?, ?)',
+  ).run('Fixture Key', value, 'fixture-digest', NOW, NOW);
+}
+
 function seedLocation(db, table, column, value) {
   switch (`${table}.${column}`) {
     case 'resource_versions.payload_encrypted':
@@ -51,6 +64,9 @@ function seedLocation(db, table, column, value) {
       db.prepare(
         'INSERT INTO ai_upstream_keys (id, resource_id, name, key_cipher, created_at) VALUES (1, 1, ?, ?, ?)',
       ).run('Fixture Key', value, NOW);
+      break;
+    case 'aggregate_access_keys.key_cipher':
+      seedAggregateKeyLocation(db, value);
       break;
     case 'subscription_access_tokens.secret_encrypted':
       db.prepare(
@@ -147,7 +163,7 @@ test('空库无密文：无 key 初始化成功且不生成 key', () => {
   try {
     const result = initDb({ dataDir });
     try {
-      assert.equal(result.applied.length, 2);
+      assert.equal(result.applied.length, 3);
       assert.equal(result.skipped.length, 0);
     } finally {
       result.db.close();
@@ -187,7 +203,7 @@ test('全部密文位置 + 正确 key：初始化成功（baseline 幂等跳过�
     const result = initDb({ dataDir });
     try {
       assert.equal(result.applied.length, 0);
-      assert.equal(result.skipped.length, 2);
+      assert.equal(result.skipped.length, 3);
     } finally {
       result.db.close();
     }

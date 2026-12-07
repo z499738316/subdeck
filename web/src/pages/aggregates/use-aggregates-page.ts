@@ -323,6 +323,7 @@ function useAggregateDialogTargets() {
   const [formatsTarget, setFormatsTarget] = React.useState<Aggregate | null>(null);
   const [checksTarget, setChecksTarget] = React.useState<Aggregate | null>(null);
   const [aiTarget, setAiTarget] = React.useState<Aggregate | null>(null);
+  const [keysTarget, setKeysTarget] = React.useState<Aggregate | null>(null);
   const [subscriptionsOpen, setSubscriptionsOpen] = React.useState(false);
   const [deleteTarget, setDeleteTarget] = React.useState<Aggregate | null>(null);
   const [mcpDeleteTarget, setMcpDeleteTarget] = React.useState<McpAggregationView | null>(null);
@@ -333,6 +334,8 @@ function useAggregateDialogTargets() {
     setChecksTarget,
     aiTarget,
     setAiTarget,
+    keysTarget,
+    setKeysTarget,
     subscriptionsOpen,
     setSubscriptionsOpen,
     deleteTarget,

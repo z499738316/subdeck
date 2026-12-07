@@ -187,29 +187,32 @@ test('F05a AI 集群编辑器：三个 Tab、模型卡片与模型映射可达',
   await expect(page.getByTestId('mapping-tab')).toBeVisible();
 });
 
-test('F05b AI 聚合：接入弹窗不回显密钥，编辑器内轮换待保存', async ({ page }) => {
+test('F05b AI 聚合：接入弹窗不回显密钥，密钥面板轮换立即生效', async ({ page }) => {
   await openPage(page, '#/aggregates?kind=ai', 'page-aggregates');
   const card = page.getByTestId(`card-ai-${fixtures.aggAi.id}`);
   await card.getByRole('button', { name: /接入信息/ }).click();
   const dialog = page.getByRole('dialog', { name: 'AI 聚合接入' });
   await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText('访问密钥（必填，已设置）');
+  await expect(dialog).toContainText('访问密钥（必填）');
   await expect(dialog).not.toContainText(fixtures.aggAi.accessToken);
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
 
   const editor = await openAggregateEditor(page, 'ai', fixtures.aggAi.id);
-  await expect(editor).toContainText('已保存的访问密钥');
-  await editor.getByRole('button', { name: '轮换', exact: true }).click();
-  const rotate = page.getByRole('alertdialog').filter({ hasText: '轮换访问密钥？' });
+  await expect(editor).toContainText('默认密钥');
+  await editor.getByRole('button', { name: '轮换密钥「默认密钥」' }).click();
+  const rotate = page.getByRole('alertdialog').filter({ hasText: '轮换密钥「默认密钥」？' });
   await expect(rotate).toBeVisible();
   await rotate.getByRole('button', { name: '轮换密钥' }).click();
-  await expect(editor).toContainText('访问密钥（待保存）');
-  await expect(editor).not.toContainText(fixtures.aggAi.accessToken);
-  await page.keyboard.press('Escape');
-  const closeConfirm = page.getByRole('alertdialog').filter({ hasText: '放弃未保存的修改？' });
+  const result = page.getByTestId('dialog-key-secret');
+  await expect(result).toBeVisible();
+  await expect(result).toContainText('密钥轮换成功');
+  await expect(result).not.toContainText(fixtures.aggAi.accessToken);
+  await result.getByRole('button', { name: '完成', exact: true }).click();
+  const closeConfirm = page.getByRole('alertdialog').filter({ hasText: '尚未复制密钥' });
   await expect(closeConfirm).toBeVisible();
-  await closeConfirm.getByRole('button', { name: '放弃修改' }).click();
+  await closeConfirm.getByRole('button', { name: '仍然关闭' }).click();
+  await editor.getByRole('button', { name: '取消', exact: true }).click();
   await expect(editor).toBeHidden();
 });
 
@@ -235,17 +238,16 @@ test('F05c AI 聚合接入复制失败时提示检查剪贴板权限', async ({ 
   ).toBeVisible();
 });
 
-test('F05d 强制密钥聚合编辑器只有轮换，没有清除', async ({ page }) => {
+test('F05d 强制密钥聚合编辑器显示访问密钥面板，旧单密钥开关已移除', async ({ page }) => {
   await openPage(page, '#/aggregates', 'page-aggregates');
   for (const [kind, id] of [
     ['ai', fixtures.aggAi.id],
     ['profile', fixtures.aggProfile.id],
   ] as const) {
     const dialog = await openAggregateEditor(page, kind, id);
-    await expect(dialog).toContainText('已保存的访问密钥');
-    await expect(dialog.getByRole('switch', { name: '启用访问密钥' })).toBeChecked();
-    await expect(dialog.getByRole('button', { name: '轮换', exact: true })).toBeVisible();
-    await expect(dialog.getByRole('button', { name: '清除', exact: true })).toHaveCount(0);
+    await expect(dialog).toContainText('默认密钥');
+    await expect(dialog.getByRole('button', { name: '轮换密钥「默认密钥」' })).toBeVisible();
+    await expect(dialog.getByRole('switch', { name: '启用访问密钥' })).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
   }

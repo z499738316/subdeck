@@ -53,6 +53,12 @@ export function pageParam(params: URLSearchParams, key = 'page'): number {
   return Number.isFinite(value) && value >= 1 ? value : 1;
 }
 
+/** URL 里的正整数 id（如 accessKey）；缺失或非法一律视为未筛选。 */
+export function positiveIntParam(params: URLSearchParams, key: string): number | null {
+  const value = Number(params.get(key));
+  return Number.isSafeInteger(value) && value >= 1 ? value : null;
+}
+
 export function pagePatch(page: number, key = 'page'): LogsPatch {
   return { [key]: page > 1 ? page : null };
 }

@@ -221,7 +221,7 @@ describe('AI 聚合卡片内容', () => {
     const right = actions.querySelector('.sd-card-actions-right')!;
     expect(
       [...left.querySelectorAll('[data-testid]')].map((node) => node.getAttribute('data-testid')),
-    ).toEqual(['action-copy-51', 'action-access-ai-51']);
+    ).toEqual(['action-copy-51', 'action-keys-51', 'action-access-ai-51']);
     expect([...right.children].map((node) => node.getAttribute('data-testid'))).toEqual([
       'action-delete-51',
       'action-edit-51',

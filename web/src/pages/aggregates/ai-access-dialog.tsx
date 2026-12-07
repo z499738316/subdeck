@@ -26,6 +26,7 @@ import { LoadingState } from '@/components/common/loading-state';
 import { ErrorState } from '@/components/common/error-state';
 import type { AggregateResourcesState } from './aggregate-model';
 import { useAggregateLinkCopy } from './use-aggregate-link-copy';
+import { aggregateHasEnabledKey } from './aggregate-token';
 import {
   aiHealthText,
   aiPublicModels,
@@ -104,8 +105,15 @@ function accessStatus(aggregate: Aggregate, data: ReturnType<typeof accessData>)
 }
 
 function useAccessCopy(aggregate: Aggregate): ProtectedCopyController {
+  const hasEnabledKey = aggregateHasEnabledKey(aggregate);
+  const disabledReason = !aggregate.enabled
+    ? '启用后可复制'
+    : !hasEnabledKey
+      ? '没有启用的密钥'
+      : undefined;
   return useAggregateLinkCopy(aggregate, {
-    disabledReason: aggregate.enabled ? undefined : '启用后可复制',
+    disabledReason,
+    protected: hasEnabledKey,
   });
 }
 
@@ -131,13 +139,15 @@ function AccessRow({
 
 function AuthRow({ aggregate }: { aggregate: Aggregate }) {
   const copy = useAccessCopy(aggregate);
-  const hasToken = aggregate.hasAccessToken;
+  const hasEnabledKey = aggregateHasEnabledKey(aggregate);
   return (
     <AccessRow label="鉴权" action={<AuthActions aggregate={aggregate} copy={copy} />}>
       <div className="text-body text-text">
-        {hasToken ? '访问密钥（必填，已设置）' : '访问密钥（必填，未设置）'}
+        {hasEnabledKey ? '访问密钥（必填）' : '访问密钥（必填，无启用密钥）'}
       </div>
-      <div className="text-meta text-muted">客户端用 x-api-key 或 Bearer</div>
+      <div className="text-meta text-muted">
+        客户端用 x-api-key 或 Bearer；多密钥取第一枚启用密钥。
+      </div>
     </AccessRow>
   );
 }

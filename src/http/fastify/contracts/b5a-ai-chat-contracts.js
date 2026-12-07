@@ -1,4 +1,5 @@
 /* B5a AI 助手契约（纯常量）：POST /api/v1/ai/chat 一次性 JSON。 */
+import { QUOTA_ERROR_CODE_LIST } from '../../../modules/b5a/gateway/quota.js';
 import { arr, bool, int, nullable, num, obj, str } from './b3c-view-common.js';
 
 const looseObj = (properties, required = []) => ({
@@ -93,6 +94,19 @@ export const AI_CHAT_RESPONSE = obj(
 export const SCHEMAS = Object.freeze({
   AiChatRequest: AI_CHAT_REQUEST,
   AiChatResponse: AI_CHAT_RESPONSE,
+  // 公开 AI 网关配额 429 的稳定错误字段；完整响应仍按 OpenAI/Anthropic 错误信封。
+  // 公开 /ai 端点不在 /api/v1 管理面路径内，此 schema 只登记错误码与 retryAfter 口径。
+  AiGatewayQuotaError: {
+    ...obj(
+      {
+        code: str({ enum: [...QUOTA_ERROR_CODE_LIST] }),
+        retryAfter: int({ minimum: 1, maximum: 60 }),
+      },
+      ['code', 'retryAfter'],
+    ),
+    description:
+      '公开 AI 网关配额超限（HTTP 429）错误的稳定字段：code 为三个配额码之一，retryAfter 为 1–60 秒；完整信封按 OpenAI/Anthropic 协议。',
+  },
 });
 
 export const ROUTES = Object.freeze([

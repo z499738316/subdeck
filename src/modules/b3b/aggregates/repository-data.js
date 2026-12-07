@@ -109,6 +109,15 @@ function findSubscriptionAccessToken(db, name) {
   );
 }
 
+function countAggregateKeys(db, aggregateId) {
+  return db
+    .prepare(
+      `SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END), 0) AS enabled
+         FROM aggregate_access_keys WHERE aggregate_id = ?`,
+    )
+    .get(Number(aggregateId));
+}
+
 function listResourceRowsByKind(db, kind) {
   return db
     .prepare('SELECT * FROM resources WHERE kind = ? AND merged_into IS NULL ORDER BY id ASC')
@@ -257,7 +266,12 @@ const HIDDEN_FNS = {
   deleteHiddenLinksForSubscription,
 };
 const STATE_FNS = { listSubscriptionStates, isSubscriptionEnabled, findSubscriptionAccessToken };
-const RESOURCE_FNS = { listResourceRowsByKind, findResourceRow, countEnabledUpstreamKeys };
+const RESOURCE_FNS = {
+  listResourceRowsByKind,
+  findResourceRow,
+  countEnabledUpstreamKeys,
+  countAggregateKeys,
+};
 const VERSION_FNS = {
   findAggregateVersionRow,
   findAggregateVersionByHash,

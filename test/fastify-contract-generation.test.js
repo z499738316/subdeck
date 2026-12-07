@@ -7,6 +7,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { API_SCHEMAS } from '../src/http/fastify/contracts/index.js';
+import { QUOTA_ERROR_CODE_LIST } from '../src/modules/b5a/gateway/quota.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SECRET_PATTERNS = ['hk_', 'spt_', 'sk-', 'Bearer '];
@@ -25,7 +26,7 @@ const LEGACY_ROUTE_MARKERS = [
 ];
 const SCHEMA_NAMES = Object.keys(API_SCHEMAS);
 // B3a+B3b+B3c+B4+B5a 96 路径 / 120 操作；B5b MCP 管理面新增 24 路径 / 37 操作，
-// 共 127 路径 / 164 操作。
+// 共 132 路径 / 171 操作。
 const B3_PATHS = [
   '/api/v1/ai/chat',
   '/api/v1/hosts',
@@ -53,6 +54,11 @@ const B3_PATHS = [
   '/api/v1/aggregates/{id}/ai-budget',
   '/api/v1/aggregates/{id}/content-cache',
   '/api/v1/aggregates/{id}/enabled',
+  '/api/v1/aggregates/{id}/keys',
+  '/api/v1/aggregates/{id}/keys/{keyId}',
+  '/api/v1/aggregates/{id}/keys/{keyId}/enabled',
+  '/api/v1/aggregates/{id}/keys/{keyId}/rotate',
+  '/api/v1/aggregates/{id}/keys/{keyId}/link',
   '/api/v1/aggregates/{id}/links',
   '/api/v1/aggregates/{id}/profile/download',
   '/api/v1/aggregates/{id}/profile/preview',
@@ -217,7 +223,7 @@ function assertOpenApiPaths(doc) {
     (sum, pathItem) => sum + Object.keys(pathItem).length,
     0,
   );
-  assert.equal(operationCount, 164, 'B3a+B3b+B3c+B4+B5a+B5b 必须恰有 164 条操作（126 条路径）');
+  assert.equal(operationCount, 171, 'B3a+B3b+B3c+B4+B5a+B5b 必须恰有 171 条操作（132 条路径）');
   assert.equal(
     Object.keys(doc.paths).some((path) => path.startsWith('/deck')),
     false,
@@ -295,9 +301,17 @@ function assertOpenApiComponents(doc) {
   );
   const cache = doc.paths['/api/v1/settings/ai-holidays/cache'];
   assert.equal(cache.delete.responses['204'].content, undefined, 'DELETE cache 204 不得有响应体');
+  // AC-12：公开 AI 网关配额错误码与 retryAfter 进入契约（公开 /ai 路径不在管理面 OpenAPI）。
+  const quotaError = doc.components.schemas.AiGatewayQuotaError;
+  assert.ok(quotaError, '缺少 AiGatewayQuotaError schema');
+  assert.deepEqual(quotaError.properties.code.enum, [...QUOTA_ERROR_CODE_LIST]);
+  assert.deepEqual(quotaError.required, ['code', 'retryAfter']);
+  assert.equal(quotaError.properties.retryAfter.type, 'integer');
+  assert.equal(quotaError.properties.retryAfter.minimum, 1);
+  assert.equal(quotaError.properties.retryAfter.maximum, 60);
 }
 
-test('OpenAPI 3.1 只包含 B3a+B3b+B3c+B4+B5a+B5b 164 条路由与错误契约', () => {
+test('OpenAPI 3.1 只包含 B3a+B3b+B3c+B4+B5a+B5b 171 条路由与错误契约', () => {
   const doc = JSON.parse(runs[0].openApiText);
   assertOpenApiPaths(doc);
   assertOpenApiComponents(doc);

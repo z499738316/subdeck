@@ -121,6 +121,7 @@ export function mapRowToAggregate(row, deps) {
         : {}),
     },
     accessToken: row.access_token || '',
+    accessKeysMigrated: Boolean(row.access_keys_migrated),
     enabled: Boolean(row.enabled),
     hidden: Boolean(row.hidden),
     // 只有 NULL 才是永久：库内空串/0 等 falsy 异常值原样交给 isAggregateExpired

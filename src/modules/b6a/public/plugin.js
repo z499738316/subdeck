@@ -135,16 +135,12 @@ async function handleProfileAndSub(ctx, request, reply, pathname, query) {
 async function handleProfile(ctx, request, reply, slug, query) {
   mark(ctx, reply, { kind: 'subscription', targetType: 'aggregate', slug, variant: 'profile' });
   const aggregate = findAggregate(ctx.aggregates, slug, 'profile');
-  if (
-    !aggregate ||
-    !aggregate.enabled ||
-    isAggregateExpired(aggregate.expiresAt) ||
-    !aggregate.accessToken
-  ) {
+  if (!aggregate || !aggregate.enabled || isAggregateExpired(aggregate.expiresAt)) {
     notFound(reply);
     return;
   }
-  if (!getPublicAggregate(ctx, request, slug, query, 'profile')) {
+  const allowed = getPublicAggregate(ctx, request, reply, slug, query, 'profile');
+  if (!allowed) {
     notFound(reply);
     return;
   }
@@ -156,7 +152,7 @@ async function handleProfile(ctx, request, reply, slug, query) {
   });
   try {
     const baseUrl = ctx.publicBase ? ctx.publicBase(request.raw) : '';
-    const result = ctx.content.buildProfile(aggregate, baseUrl);
+    const result = ctx.content.buildProfile(allowed, baseUrl);
     sendPublicContent(request, reply, result.body, result.contentType);
   } catch (err) {
     if (err instanceof HttpError && err.status === 409) {
@@ -216,11 +212,11 @@ function ruleProviderContent(ctx, entry) {
 
 async function handleProfileRuleProvider(ctx, request, reply, slug, key, query) {
   const aggregate = findAggregate(ctx.aggregates, slug, 'profile');
-  if (!aggregate || !aggregate.enabled || !aggregate.accessToken) {
+  if (!aggregate || !aggregate.enabled) {
     notFound(reply);
     return;
   }
-  if (!getPublicAggregate(ctx, request, slug, query, 'profile')) {
+  if (!getPublicAggregate(ctx, request, reply, slug, query, 'profile')) {
     notFound(reply);
     return;
   }
@@ -255,7 +251,7 @@ async function handleSub(ctx, request, reply, slug, query) {
     slug,
     variant: String(target || 'mihomo').slice(0, 80),
   });
-  const aggregate = getPublicAggregate(ctx, request, slug, query, 'substore');
+  const aggregate = getPublicAggregate(ctx, request, reply, slug, query, 'substore');
   if (!aggregate) {
     notFound(reply);
     return;
@@ -355,7 +351,7 @@ async function handleRulesAggregate(ctx, request, reply, { slug, meta, query, ex
     targetName: aggregate.name,
     slug: aggregate.slug,
   });
-  const allowed = getPublicAggregate(ctx, request, slug, query, 'rules');
+  const allowed = getPublicAggregate(ctx, request, reply, slug, query, 'rules');
   if (!allowed) {
     notFound(reply);
     return true;
@@ -391,7 +387,7 @@ async function handleRulesProxyFormat(ctx, request, reply, slug, format, query) 
     targetName: aggregate.name,
     slug: aggregate.slug,
   });
-  const allowed = getPublicAggregate(ctx, request, slug, query, 'rules');
+  const allowed = getPublicAggregate(ctx, request, reply, slug, query, 'rules');
   if (!allowed) {
     notFound(reply);
     return true;

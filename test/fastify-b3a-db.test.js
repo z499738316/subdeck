@@ -35,7 +35,7 @@ function columnNames(db, table) {
 
 function assertBaselineShape(db) {
   const tables = tableNames(db);
-  assert.equal(tables.length, 46, tables.join(','));
+  assert.equal(tables.length, 47, tables.join(','));
   for (const table of LEGACY_TABLES) assert.equal(tables.includes(table), false, table);
   const resources = columnNames(db, 'resources');
   assert.equal(resources.includes('ai_key'), false);

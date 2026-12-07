@@ -34,6 +34,7 @@ export const ACCESS_LOG_QUERY = {
     resourceId: { type: 'integer', minimum: 1, maximum: 2_147_483_647 },
     resourceSlug: { type: 'string', maxLength: 200 },
     channel: { type: 'string', maxLength: 200 },
+    accessKeyId: { type: 'integer', minimum: 1, maximum: 2_147_483_647 },
   },
 };
 
@@ -94,6 +95,8 @@ export const ACCESS_LOG_ITEM = {
     'firstByteMs',
     'channelName',
     'requestId',
+    'accessKeyId',
+    'accessKeyName',
     'detail',
   ],
   additionalProperties: false,
@@ -121,7 +124,21 @@ export const ACCESS_LOG_ITEM = {
     firstByteMs: { type: 'integer' },
     channelName: { type: 'string' },
     requestId: { type: 'string' },
+    accessKeyId: { type: ['integer', 'null'] },
+    accessKeyName: { type: 'string' },
     detail: DETAIL_OR_NULL,
+  },
+};
+
+const ACCESS_KEY_OPTION = {
+  type: 'object',
+  required: ['id', 'name', 'aggregateId', 'aggregateName'],
+  additionalProperties: false,
+  properties: {
+    id: { type: 'integer' },
+    name: { type: 'string' },
+    aggregateId: { type: ['integer', 'null'] },
+    aggregateName: { type: 'string' },
   },
 };
 
@@ -132,6 +149,11 @@ export const ACCESS_LOGS_RESPONSE = {
   properties: {
     data: { type: 'array', items: ACCESS_LOG_ITEM },
     pagination: PAGINATION,
+    meta: {
+      type: 'object',
+      additionalProperties: false,
+      properties: { accessKeys: { type: 'array', items: ACCESS_KEY_OPTION } },
+    },
   },
 };
 

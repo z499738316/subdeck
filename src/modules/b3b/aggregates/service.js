@@ -11,6 +11,9 @@ import {
   normalizeAiStrategy,
   validationError,
 } from './normalize.js';
+import { createAccessKeyAuth } from './access-keys/auth.js';
+import { createAccessKeyRepository } from './access-keys/repository.js';
+import { createAccessKeyService } from './access-keys/service.js';
 import { createAggregateRepository } from './repository.js';
 import { createAggregateDataRepository } from './repository-data.js';
 import { aggregateSubscriptionNames, createAggregateViews } from './views.js';
@@ -26,6 +29,10 @@ import { createAggregateMutationService } from './service-mutations.js';
 
 const EXPIRY_WARNING = '有效期已过，已自动停用';
 const KIND_SET = new Set(AGGREGATE_KINDS);
+const AUTO_TOKEN_WARNINGS = new Set([
+  'AI 聚合必须启用访问密钥，已自动生成',
+  '整包配置必须启用访问密钥，已自动生成',
+]);
 
 function notFound() {
   return new HttpError(404, '聚合配置不存在', { code: 'not_found' });
@@ -97,6 +104,19 @@ function applyUpdateExpiry(existing, value, warnings) {
   return value;
 }
 
+/**
+ * R-05：已迁移聚合的旧列镜像只由密钥表维护。编辑保存未显式提交 accessToken 时，
+ * 不采用 normalizer 为 AI/整包自动生成的值，避免写入无密钥行对应的影子令牌。
+ */
+function applyMirrorInvariant(existing, input, normalized, value) {
+  if (!existing.accessKeysMigrated || input.accessToken !== undefined) return false;
+  value.accessToken = existing.accessToken;
+  for (let index = normalized.warnings.length - 1; index >= 0; index -= 1) {
+    if (AUTO_TOKEN_WARNINGS.has(normalized.warnings[index])) normalized.warnings.splice(index, 1);
+  }
+  return true;
+}
+
 async function ensureSubstoreCollection(ctx, id, value) {
   if (value.kind !== 'substore' || !aggregateSubscriptionNames(value).length) return;
   await ctx.gateway.ensureAggregateCollection(
@@ -161,6 +181,11 @@ async function create(ctx, input = {}) {
     ctx.repository.deleteAggregateCas(id, aggregate.revision);
     throw err;
   }
+  try {
+    ctx.accessKeys.bootstrapAggregate(id);
+  } catch {
+    warnings.push('access_key_migrate_failed');
+  }
   if (aggregate.kind === 'profile') {
     ctx.content.prepareLinks(aggregate.config);
     const version = ctx.versions.recordSafe(aggregate, { source: 'manual', actor: 'admin' });
@@ -174,6 +199,22 @@ async function create(ctx, input = {}) {
   };
 }
 
+function syncUpdatedAccessToken(ctx, id, existing, input, value, warnings) {
+  if (input.accessToken === undefined) return;
+  try {
+    ctx.accessKeys.syncLegacyToken(id, value.accessToken);
+  } catch (err) {
+    if (err?.extra?.code === 'secret_key_missing') {
+      // 没有 secret.key 时无法加密新密钥：保持旧列回退（marker=0），
+      // 单密钥语义与升级前一致；新密钥 API 仍会 503 拒绝。
+      ctx.accessKeyRepository.setMigrated(id, false);
+    } else {
+      ctx.accessKeyRepository.setLegacyMirror(id, existing.accessToken || null);
+    }
+    warnings.push('access_key_sync_failed');
+  }
+}
+
 async function update(ctx, id, input = {}, expectedRevision) {
   const existing = requireInternal(ctx, id);
   if (input.kind !== undefined && input.kind !== existing.kind) {
@@ -185,6 +226,7 @@ async function update(ctx, id, input = {}, expectedRevision) {
   const normalized = normalizeOrThrow(ctx, input, existing);
   const value = applyTokenSemantics(input, normalized.value);
   value.kind = existing.kind;
+  const mirrorManagedByKeys = applyMirrorInvariant(existing, input, normalized, value);
   if (ctx.repository.slugTaken(value.slug, { excludeId: id })) throw slugConflict();
   const safeValue = applyUpdateExpiry(existing, value, normalized.warnings);
   await ensureSubstoreCollection(ctx, id, safeValue);
@@ -201,6 +243,9 @@ async function update(ctx, id, input = {}, expectedRevision) {
     new Date(ctx.clock()).toISOString(),
   );
   if (Number(result.changes || 0) !== 1) return conflictResult(ctx.repository.findRowById(id));
+  syncUpdatedAccessToken(ctx, id, existing, input, safeValue, normalized.warnings);
+  // 保存后由密钥表重写镜像（第一枚启用密钥；零启用= NULL），修复历史影子令牌。
+  if (mirrorManagedByKeys) ctx.accessKeys.refreshMirror(id);
   // 配置/revision/启停变化后旧快照一律失效（与旧 updateAggregate 同口径）。
   ctx.repository.clearSubscriptionContentCache(id);
   ctx.repository.clearTvboxCache(id);
@@ -256,18 +301,31 @@ async function previewConfig(ctx, input, baseUrl) {
 
 function buildLink(ctx, id, input, baseUrl) {
   const aggregate = requireInternal(ctx, id);
-  const link = buildAggregateLink({ baseUrl, aggregate, input: input || {} });
+  const accessToken = ctx.accessKeys.defaultSecret(aggregate.id);
+  const link = buildAggregateLink({
+    baseUrl,
+    aggregate: { ...aggregate, accessToken },
+    input: input || {},
+  });
   return {
     link,
-    audit: { format: link.format?.id || '', hasAccessToken: Boolean(aggregate.accessToken) },
+    audit: { format: link.format?.id || '', hasAccessToken: Boolean(accessToken) },
   };
 }
 
-function createRuntime({ db, crypto, substore, clock }) {
+function createRuntime({ db, crypto, substore, clock, quotaState }) {
   const repository = Object.freeze({
     ...createAggregateRepository(db),
     ...createAggregateDataRepository(db),
   });
+  const accessKeyRepository = createAccessKeyRepository(db);
+  const accessKeys = createAccessKeyService({
+    repository: accessKeyRepository,
+    crypto,
+    clock,
+    quotaState,
+  });
+  const accessKeyAuth = createAccessKeyAuth({ repository: accessKeyRepository, crypto });
   const gateway = createSubstoreGateway(substore);
   const views = createAggregateViews(repository, {
     AGGREGATE_KINDS,
@@ -288,6 +346,9 @@ function createRuntime({ db, crypto, substore, clock }) {
   const ctx = {
     db,
     repository,
+    accessKeyRepository,
+    accessKeys,
+    accessKeyAuth,
     views,
     content,
     versions,
@@ -304,13 +365,25 @@ function createRuntime({ db, crypto, substore, clock }) {
     normalizeRaw: (input) => normalizeAggregateInputV3(input, null, ctx.normalizeDeps),
   });
   ctx.requireInternal = (id) => requireInternal(ctx, id);
+  // 启动时把存量 access_token 回填为默认密钥；失败保持标记 0，旧列继续回退。
+  accessKeys.migrateAll();
   return ctx;
 }
 
-export function createAggregatesServices({ db, crypto, substore, clock = Date.now } = {}) {
+function requireDependencies(db, crypto) {
   if (!db) throw new Error('createAggregatesServices 需要 db');
   if (!crypto) throw new Error('createAggregatesServices 需要 crypto');
-  const ctx = createRuntime({ db, crypto, substore, clock });
+}
+
+export function createAggregatesServices({
+  db,
+  crypto,
+  substore,
+  clock = Date.now,
+  quotaState = null,
+} = {}) {
+  requireDependencies(db, crypto);
+  const ctx = createRuntime({ db, crypto, substore, clock, quotaState });
   const profileService = createAggregateProfileService({
     db,
     repository: ctx.repository,
@@ -318,6 +391,7 @@ export function createAggregatesServices({ db, crypto, substore, clock = Date.no
     content: ctx.content,
     versions: ctx.versions,
     requireInternal: ctx.requireInternal,
+    accessKeys: ctx.accessKeys,
   });
   const mutations = createAggregateMutationService({
     db,
@@ -337,6 +411,8 @@ export function createAggregatesServices({ db, crypto, substore, clock = Date.no
     ...profileService,
     ...mutations,
     serialize: (aggregate, options) => ctx.views.serializeView(aggregate, options),
+    accessKeys: ctx.accessKeys,
+    accessKeyAuth: ctx.accessKeyAuth,
     internalOf: (row) => internalOf(ctx, row),
     // 公开订阅输出（B6a）复用同一套内部聚合/视图/链接生成逻辑，不直接读旧 db。
     findInternalBySlug: (slug) => internalOf(ctx, ctx.repository.findRowBySlug(slug)),

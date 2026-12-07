@@ -14,8 +14,6 @@ import { AggregateGrid } from './aggregate-grid';
 import { AggregateCard } from './aggregate-card';
 import { SubscriptionList } from './subscription-list';
 import type { SubscriptionSummary } from './subscription-model';
-import { createAggregateForm, validateAggregateForm } from './aggregate-model';
-import { AggregateTokenField } from './aggregate-token-field';
 import { BudgetFields } from './budget-fields';
 import { ProfileBaseSection } from './profile-sections';
 import { AggregationCard } from '@/pages/mcp/aggregations/aggregation-card';
@@ -586,7 +584,7 @@ describe('AggregateCard 统一标准卡', () => {
     const right = actions.querySelector('.sd-card-actions-right')!;
     expect(
       [...left.querySelectorAll('[data-testid]')].map((node) => node.getAttribute('data-testid')),
-    ).toEqual(['action-copy-12', 'action-formats-12']);
+    ).toEqual(['action-copy-12', 'action-keys-12', 'action-formats-12']);
     expect([...right.children].map((node) => node.getAttribute('data-testid'))).toEqual([
       'action-delete-12',
       'action-edit-12',
@@ -719,6 +717,7 @@ function gridProps(
     onFormats: vi.fn(),
     onTvboxCheck: vi.fn(),
     onAiInfo: vi.fn(),
+    onKeys: vi.fn(),
     onDelete: vi.fn(),
     onToggle: vi.fn(),
     onMcpEdit: vi.fn(),
@@ -1107,150 +1106,6 @@ describe('AggregationCard MCP 关键操作', () => {
     const updating = mountMcpCard({ updating: true }).container;
     const toggle = updating.querySelector('[data-testid="action-toggle-201"]')!;
     expect(toggle).toBeDisabled();
-  });
-});
-
-describe('AggregateTokenField', () => {
-  it('detects a stored non-profile token from hasAccessToken and offers rotate/clear', () => {
-    const existing = aggregate({ id: 31, kind: 'rules', hasAccessToken: true, ruleIds: [1] });
-    const container = mount(
-      <AggregateTokenField
-        form={createAggregateForm(existing)}
-        patch={vi.fn()}
-        existing={existing}
-      />,
-    );
-    const toggle = container.querySelector('[role="switch"]')!;
-    expect(toggle.getAttribute('aria-checked')).toBe('true');
-    expect(container.querySelector('#aggregate-token-enabled')).not.toBeNull();
-    expect(container.querySelector('label[for="aggregate-token-enabled"]')).not.toBeNull();
-    expect(container.textContent).toContain('已保存的访问密钥');
-    expect(container.textContent).toContain('轮换');
-    expect(container.textContent).toContain('清除');
-    expect(container.textContent).not.toContain('未启用访问密钥');
-    expect(container.textContent).not.toContain('vault-secret');
-    expect(container.querySelectorAll('input')).toHaveLength(0);
-  });
-
-  it.each(['ai', 'profile'] as const)('only offers rotate for a stored forced %s token', (kind) => {
-    const existing = aggregate({
-      id: kind === 'ai' ? 33 : 34,
-      kind,
-      stats: { hasAccessToken: true },
-    });
-    const container = mount(
-      <AggregateTokenField
-        form={createAggregateForm(existing)}
-        patch={vi.fn()}
-        existing={existing}
-      />,
-    );
-    expect(container.textContent).toContain('已保存的访问密钥');
-    expect(container.querySelector('[role="switch"]')!.getAttribute('aria-checked')).toBe('true');
-    expect(container.textContent).toContain('轮换');
-    expect(container.textContent).not.toContain('清除');
-  });
-
-  it('keeps the switch off without hasAccessToken', () => {
-    const existing = aggregate({ id: 32, hasAccessToken: false });
-    const container = mount(
-      <AggregateTokenField
-        form={createAggregateForm(existing)}
-        patch={vi.fn()}
-        existing={existing}
-      />,
-    );
-    expect(container.querySelector('[role="switch"]')!.getAttribute('aria-checked')).toBe('false');
-    expect(container.textContent).toContain('未启用访问密钥，公开链接不鉴权');
-  });
-});
-
-describe('AggregateTokenField 开启访问密钥', () => {
-  it('turning on without a stored token generates a save-ready key', () => {
-    const existing = aggregate({
-      id: 35,
-      kind: 'tvbox',
-      hasAccessToken: false,
-      stats: {},
-    });
-    const form = createAggregateForm(existing);
-    form.tvboxSources = [{ name: '源', url: 'https://example.test/tvbox.json', enabled: true }];
-    const patch = vi.fn();
-    const container = mount(<AggregateTokenField form={form} patch={patch} existing={existing} />);
-    click(container.querySelector('[role="switch"]')!);
-    expect(patch).toHaveBeenCalledWith({
-      tokenEnabled: true,
-      tokenKind: 'set',
-      tokenValue: expect.stringMatching(/^sk-[A-Za-z0-9]{48}$/),
-    });
-    const change = patch.mock.calls[0]?.[0] as Partial<typeof form>;
-    expect(validateAggregateForm({ ...form, ...change }, existing)).toEqual([]);
-  });
-
-  it('turning on with a stored token keeps the existing key', () => {
-    const existing = aggregate({ id: 36, hasAccessToken: true });
-    const form = {
-      ...createAggregateForm(existing),
-      tokenEnabled: false,
-      tokenKind: 'clear' as const,
-      tokenValue: '',
-    };
-    const patch = vi.fn();
-    const container = mount(<AggregateTokenField form={form} patch={patch} existing={existing} />);
-    click(container.querySelector('[role="switch"]')!);
-    expect(patch).toHaveBeenCalledWith({ tokenEnabled: true, tokenKind: 'keep', tokenValue: '' });
-  });
-});
-
-describe('AggregateTokenField 复制公开链接', () => {
-  it('requests the server link after confirmation and never renders the token', async () => {
-    const existing = aggregate({ id: 41, kind: 'rules', hasAccessToken: true });
-    vi.mocked(api.aggregateLink).mockResolvedValue({
-      data: {
-        url: 'https://deck.example.com/sub/demo?token=server-token',
-        publicPath: '/sub/demo',
-        kind: 'rules',
-        hasAccessToken: true,
-      },
-    });
-    const container = mount(
-      <AggregateTokenField
-        form={createAggregateForm(existing)}
-        patch={vi.fn()}
-        existing={existing}
-      />,
-    );
-
-    click(findButton('复制受保护链接', container)!);
-    const dialog = await findDialog('复制受保护的链接？');
-    expect(dialog.textContent).toContain('链接包含访问密钥，请勿公开分享；完整值只写入剪贴板。');
-    expect(container.innerHTML).not.toContain('server-token');
-    click(findButton('复制链接', dialog)!);
-    await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
-    expect(api.aggregateLink).toHaveBeenCalledWith(41, {});
-    expect(vi.mocked(copyText).mock.calls[0][0]).toContain('/sub/demo?token=server-token');
-  });
-
-  it('轮换未保存时禁用复制，并提示保存后可用', () => {
-    const existing = aggregate({ id: 42, kind: 'rules', hasAccessToken: true });
-    const form = {
-      ...createAggregateForm(existing),
-      tokenKind: 'set' as const,
-      tokenValue: 'pending-token',
-      tokenEnabled: true,
-    };
-    const container = mount(
-      <AggregateTokenField form={form} patch={vi.fn()} existing={existing} />,
-    );
-
-    expect(container.textContent).toContain('保存后可用');
-    expect(container.textContent).toContain('保存后可复制受保护链接');
-    const copy = findButton('复制受保护链接', container)!;
-    expect(copy).toBeDisabled();
-    const input = container.querySelector<HTMLInputElement>('input[type="password"]')!;
-    expect(input.value).toBe('pending-token');
-    expect(container.textContent).not.toContain('pending-token');
-    expect(copyText).not.toHaveBeenCalled();
   });
 });
 

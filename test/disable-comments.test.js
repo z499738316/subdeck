@@ -249,7 +249,7 @@ test('扫描范围可显式收窄：只传 src 时不扫 web/src', (t) => {
   );
 });
 
-test('仓库现状：src + web/src 0 违规，9 处 jsx-a11y 例外全部放行', () => {
+test('仓库现状：src + web/src 0 违规，10 处 jsx-a11y 例外全部放行', () => {
   const result = findDisableViolations(repoRoot);
   const srcOnly = findDisableViolations(repoRoot, ['src']);
   assert.ok(result.fileCount > srcOnly.fileCount);
@@ -265,7 +265,7 @@ test('仓库现状：src + web/src 0 违规，9 处 jsx-a11y 例外全部放行'
       });
     }
   }
-  assert.equal(exceptions.length, 9);
+  assert.equal(exceptions.length, 10);
   for (const item of exceptions) assert.ok(JSX_A11Y_EXCEPTION_RULES.includes(item.rule), item.file);
   const files = [...new Set(exceptions.map((item) => item.file))].sort();
   assert.deepEqual(files, [
@@ -273,6 +273,7 @@ test('仓库现状：src + web/src 0 违规，9 处 jsx-a11y 例外全部放行'
     'web/src/components/mcp/tool-test-call-result.tsx',
     'web/src/pages/aggregates/aggregate-editor-parts.tsx',
     'web/src/pages/aggregates/ai-aggregate-fields.tsx',
+    'web/src/pages/aggregates/keys/key-create-dialog.tsx',
     'web/src/pages/login/login-forms.tsx',
     'web/src/pages/resources/ai-model/test-result-panel.tsx',
     'web/src/pages/resources/list/new-resource-fields.tsx',

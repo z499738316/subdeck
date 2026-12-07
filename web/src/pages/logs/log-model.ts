@@ -31,7 +31,22 @@ export interface AccessLog {
   isStream: boolean;
   firstByteMs: number;
   channelName: string;
+  accessKeyId: number | null;
+  accessKeyName: string;
   detail: JsonObject;
+}
+
+/** 访问日志筛选下拉选项：当前筛选范围内出现过的聚合访问密钥。 */
+export interface AccessKeyOption {
+  id: number;
+  name: string;
+  aggregateId: number | null;
+  aggregateName: string;
+}
+
+export interface AccessPage extends LogPage<AccessLog> {
+  /** 老响应没有 meta.accessKeys 时为 undefined，页面据此隐藏下拉。 */
+  accessKeys?: AccessKeyOption[];
 }
 
 export interface AuditChange {
@@ -132,7 +147,13 @@ export interface AiUsageData {
   items: AiBudgetRow[];
 }
 
+function positiveId(value: unknown): number | null {
+  const id = optNumber(value);
+  return id !== null && Number.isSafeInteger(id) && id >= 1 ? id : null;
+}
+
 function parseAccessItem(value: JsonObject): AccessLog {
+  const detail = record(value.detail);
   return {
     id: num(value.id),
     createdAt: text(value.createdAt),
@@ -156,8 +177,35 @@ function parseAccessItem(value: JsonObject): AccessLog {
     isStream: Boolean(value.isStream),
     firstByteMs: num(value.firstByteMs),
     channelName: text(value.channelName),
-    detail: record(value.detail),
+    // 契约已从 detail 提升到行字段；老响应只在 detail 里有时兜底解析。
+    accessKeyId: positiveId(value.accessKeyId) ?? positiveId(detail.access_key_id),
+    accessKeyName: text(value.accessKeyName) || text(detail.access_key_name),
+    detail,
   };
+}
+
+/** 「名称 (#id)」；只有名称或只有 id 时只显示存在的部分。 */
+export function accessKeyLabel(id: number | null, name: string): string {
+  if (id && name) return `${name} (#${id})`;
+  return name || (id ? `#${id}` : '');
+}
+
+function parseAccessKeyOptions(raw: AccessLogsResponse): AccessKeyOption[] | undefined {
+  const options = raw.meta?.accessKeys;
+  if (!Array.isArray(options)) return undefined;
+  const parsed: AccessKeyOption[] = [];
+  for (const rawOption of options) {
+    const option = record(rawOption);
+    const id = positiveId(option.id);
+    if (id === null) continue;
+    parsed.push({
+      id,
+      name: text(option.name),
+      aggregateId: positiveId(option.aggregateId),
+      aggregateName: text(option.aggregateName),
+    });
+  }
+  return parsed;
 }
 
 function parseAuditChange(value: JsonObject): AuditChange {
@@ -219,13 +267,14 @@ function parseAuditItem(value: JsonObject): AuditLog {
   };
 }
 
-export function parseAccessPage(raw: AccessLogsResponse): LogPage<AccessLog> {
+export function parseAccessPage(raw: AccessLogsResponse): AccessPage {
   return {
     items: raw.data.map(parseAccessItem),
     total: raw.pagination.total,
     page: raw.pagination.page,
     pageSize: raw.pagination.pageSize,
     totalPages: raw.pagination.totalPages,
+    accessKeys: parseAccessKeyOptions(raw),
   };
 }
 

@@ -56,6 +56,24 @@ const LOGS_DATATABLE: ExtraState = {
   },
 };
 
+/** 聚合：打开第一张卡的「访问密钥」弹窗（4.6.0 新面板；只看不操作）。 */
+const AGGREGATE_KEYS_DIALOG: ExtraState = {
+  name: '访问密钥弹窗',
+  async enter(page) {
+    const trigger = page.locator('[data-testid^="action-keys-"]').first();
+    await expect(trigger, '聚合卡应有访问密钥入口').toBeVisible();
+    await trigger.click();
+    const dialog = page.locator('[data-testid="dialog-aggregate-keys"]');
+    await expect(dialog, '访问密钥弹窗应打开').toBeVisible();
+    await expect(dialog.locator('[data-testid="aggregate-keys-panel"]')).toBeVisible();
+    await page.waitForTimeout(250);
+  },
+  async leave(page) {
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-testid="dialog-aggregate-keys"]')).toBeHidden();
+  },
+};
+
 /** 设置 · 通知：打开渠道编辑弹窗（夹具渠道为 webhook，「允许内网」可用；只看不存）。 */
 const SETTINGS_CHANNEL_DIALOG: ExtraState = {
   name: '渠道编辑弹窗',
@@ -75,7 +93,12 @@ const SETTINGS_CHANNEL_DIALOG: ExtraState = {
 
 const PAGES = [
   { name: 'rules', hash: '#/rules', ready: '[data-testid^="card-"]', states: [] },
-  { name: 'aggregates', hash: '#/aggregates', ready: '[data-testid^="card-"]', states: [] },
+  {
+    name: 'aggregates',
+    hash: '#/aggregates',
+    ready: '[data-testid^="card-"]',
+    states: [AGGREGATE_KEYS_DIALOG],
+  },
   { name: 'mcp', hash: '#/mcp', ready: '[data-testid^="mcp-server-card-"]', states: [] },
   { name: 'ai', hash: '#/ai', ready: '', states: [] },
   { name: 'logs', hash: '#/logs', ready: '', states: [LOGS_DATATABLE] },

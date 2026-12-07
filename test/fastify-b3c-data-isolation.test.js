@@ -1,4 +1,4 @@
-/* B3c-AC-08/AC-10：baseline 46 表、双 DATA_DIR 隔离、import 图、边界 diff、只读 GET。 */
+/* B3c-AC-08/AC-10：baseline 47 表、双 DATA_DIR 隔离、import 图、边界 diff、只读 GET。 */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -54,14 +54,14 @@ function localImports(file, seen) {
   }
 }
 
-test('baseline 46 表 + 体检表初始 0 行 + 不新增表', async (t) => {
+test('baseline 47 表 + 体检表初始 0 行 + 不新增表', async (t) => {
   const dir = makeTempDir();
   const { db } = initDb({ dataDir: dir });
   t.after(() => {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  assert.equal(tableNames(db).length, 46);
+  assert.equal(tableNames(db).length, 47);
   assert.equal(tableNames(db).includes('check_runs'), false);
   for (const table of CHECK_TABLES) {
     assert.equal(Number(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n), 0, table);
@@ -122,8 +122,8 @@ test('双 DATA_DIR：A 的作业/导出在 B 不可见，A ID 在 B 404，表集
     Number(a.db.prepare('SELECT COUNT(*) AS n FROM notification_deliveries').get().n),
     0,
   );
-  assert.equal(tableNames(a.db).length, 46);
-  assert.equal(tableNames(b.db).length, 46);
+  assert.equal(tableNames(a.db).length, 47);
+  assert.equal(tableNames(b.db).length, 47);
 });
 
 test('GET /ai/usage 只读：不删不改计数、不写 aggregates/resources/settings', async (t) => {

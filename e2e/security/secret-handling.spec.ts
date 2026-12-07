@@ -108,31 +108,25 @@ async function expectAggregateKeyRequired(
 ): Promise<void> {
   const token = `R1-T-agg-${uniqueSuffix()}`;
   fixtures.secrets.push(token);
+  // 4.6.0：聚合密钥在独立管理接口与面板创建；编辑保存不再提交 accessToken。
+  const created = await api.post(`/api/v1/aggregates/${aggregate.id}/keys`, {
+    data: { name: 'SEC 密钥', value: token },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const createdBody = (await created.json()) as { data: { key: { name: string } } };
+  expect(createdBody.data.key.name).toBe('SEC 密钥');
+
   await gotoHash(page, '#/aggregates?kind=rules');
   await expect(page.getByTestId('page-aggregates')).toBeVisible();
-  await page.getByTestId(`action-edit-${aggregate.id}`).click();
-  const dialog = page.getByTestId('dialog-aggregate');
-  await expect(dialog).toBeVisible();
-  const aggToggle = dialog.getByRole('switch', { name: '启用访问密钥' });
-  await expect(aggToggle).not.toBeChecked();
-  await aggToggle.click();
+  await page.getByTestId(`action-keys-${aggregate.id}`).click();
+  const keysDialog = page.getByTestId('dialog-aggregate-keys');
+  await expect(keysDialog).toBeVisible();
+  await expect(keysDialog).toContainText('SEC 密钥');
+  await expect(keysDialog).not.toContainText(token);
+  await page.keyboard.press('Escape');
 
-  // 打开开关即自动生成密钥；清空后仍按 D-1 阻止保存（无已存、无新密钥）。
-  const tokenInput = dialog.locator('input[type="password"]');
-  await expect(tokenInput).toHaveValue(/^sk-[A-Za-z0-9]{48}$/);
-  await tokenInput.fill('');
-  await dialog.getByRole('button', { name: '保存并发布' }).click();
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByText('访问密钥已开启，请填写密钥或关闭开关')).toBeVisible();
   const aggregatePublic = `/rules/proxy/${aggregate.slug}`;
-  expect((await api.get(aggregatePublic)).status(), '未保存时聚合仍保持无密钥状态').toBe(200);
-
-  await dialog.locator('input[type="password"]').fill(token);
-  await dialog.getByRole('button', { name: '保存并发布' }).click();
-  await expect(dialog).toBeHidden();
-  expect([401, 403, 404], '启用密钥后公开链接必须鉴权').toContain(
-    (await api.get(aggregatePublic)).status(),
-  );
+  expect((await api.get(aggregatePublic)).status(), '启用密钥后公开链接必须鉴权').toBe(404);
   expect((await api.get(`${aggregatePublic}?token=${encodeURIComponent(token)}`)).status()).toBe(
     200,
   );
@@ -447,128 +441,41 @@ function aggregateCard(page: Page, aggregate: { id: number }) {
   return page.getByTestId(`card-rules-${aggregate.id}`);
 }
 
-function aggregateEditor(page: Page) {
-  return page.getByTestId('dialog-aggregate');
-}
-
 function trackAggregateListRequests(page: Page): { urls: string[]; stop: () => void } {
   const urls: string[] = [];
   const listener = (request: Request): void => {
-    if (request.method() === 'GET' && request.url().includes('/api/v1/aggregates')) {
-      urls.push(request.url());
-    }
+    if (request.method() !== 'GET') return;
+    const url = new URL(request.url());
+    if (url.pathname === '/api/v1/aggregates') urls.push(request.url());
   };
   page.on('request', listener);
   return { urls, stop: () => page.off('request', listener) };
 }
 
-/** 断言卡片与编辑器都识别“已存密钥”，不依赖 secretVault 是否仍有值。 */
+/** 断言卡片与访问密钥面板都识别“已存密钥”，不依赖 secretVault 是否仍有值。 */
 async function expectAggregateStoredState(page: Page, aggregate: { id: number }): Promise<void> {
   const card = aggregateCard(page, aggregate);
   await expect(card).toContainText('受保护');
-  await card.getByTestId(`action-edit-${aggregate.id}`).click();
-  const dialog = aggregateEditor(page);
+  await card.getByTestId(`action-keys-${aggregate.id}`).click();
+  const dialog = page.getByTestId('dialog-aggregate-keys');
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('switch', { name: '启用访问密钥' })).toBeChecked();
-  await expect(dialog).toContainText('已保存的访问密钥');
-  await expect(dialog.getByRole('button', { name: '轮换', exact: true })).toBeVisible();
-  await expect(dialog.getByRole('button', { name: '清除', exact: true })).toBeVisible();
+  await expect(dialog).toContainText('默认密钥');
+  await expect(dialog.getByRole('button', { name: '轮换密钥「默认密钥」' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
 }
 
-async function expectExistingAggregateTokenVisible(
-  page: Page,
-  aggregate: { id: number },
-): Promise<void> {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await loginApi(page.request);
-  await gotoHash(page, '#/aggregates?kind=rules');
-  await expect(page.getByTestId('page-aggregates')).toBeVisible();
-  const card = aggregateCard(page, aggregate);
-  // N4：后端只有 profile 下发 stats.hasAccessToken，卡片仍须识别 vault 中的密钥。
-  await expect(card).toContainText('受保护');
-  await expectNoLeak(page, '聚合列表');
-
-  await card.getByTestId(`action-edit-${aggregate.id}`).click();
-  const dialog = aggregateEditor(page);
+async function openKeysDialog(page: Page, aggregate: { id: number }) {
+  await page.getByTestId(`action-keys-${aggregate.id}`).click();
+  const dialog = page.getByTestId('dialog-aggregate-keys');
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('switch', { name: '启用访问密钥' })).toBeChecked();
-  await expect(dialog).toContainText('已保存的访问密钥');
-  await expect(dialog.getByLabel('访问密钥已设置，已隐藏')).toBeVisible();
-  await expect(dialog.getByRole('button', { name: '轮换', exact: true })).toBeVisible();
-  await expect(dialog.getByRole('button', { name: '清除', exact: true })).toBeVisible();
-  await expectNoLeak(page, '已有密钥聚合编辑器');
+  return dialog;
 }
 
-async function expectBlankTokenBlockedThenRotate(
-  page: Page,
-  aggregate: { id: number },
-  publicPath: string,
-  existingToken: string,
-  rotatedToken: string,
-): Promise<void> {
-  const card = aggregateCard(page, aggregate);
-  const dialog = aggregateEditor(page);
-  // N1 浏览器腿：已有密钥 + 纯空白新密钥 → 阻止保存，旧 token 仍有效。
-  await dialog.getByRole('button', { name: '轮换', exact: true }).click();
-  const rotateConfirm = page.getByRole('alertdialog');
-  await expect(rotateConfirm).toContainText('轮换访问密钥？');
-  await rotateConfirm.getByRole('button', { name: '轮换密钥' }).click();
-  await expect(rotateConfirm).toBeHidden();
-  await dialog.locator('input[type="password"]').fill('      ');
-  await dialog.getByRole('button', { name: '保存并发布' }).click();
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByText('访问密钥已开启，请填写密钥或关闭开关')).toBeVisible();
-  expect((await api.get(publicPath)).status(), '空白新密钥不应清除旧 token').not.toBe(200);
-  expect(
-    (await api.get(`${publicPath}?token=${encodeURIComponent(existingToken)}`)).status(),
-    '保存失败后旧 token 必须仍有效',
-  ).toBe(200);
-
-  // 轮换为新密钥：旧 token 失效，新 token 可用。
-  await dialog.locator('input[type="password"]').fill(rotatedToken);
-  await dialog.getByRole('button', { name: '保存并发布' }).click();
-  await expect(dialog).toBeHidden();
-  expect([401, 403, 404], '轮换后旧 token 应失效').toContain(
-    (await api.get(`${publicPath}?token=${encodeURIComponent(existingToken)}`)).status(),
-  );
-  expect((await api.get(`${publicPath}?token=${encodeURIComponent(rotatedToken)}`)).status()).toBe(
-    200,
-  );
-  await expect(card).toContainText('受保护');
-  await expectNoLeak(page, '轮换保存后');
-}
-
-async function expectClearTokenRestoresPublic(
-  page: Page,
-  aggregate: { id: number },
-  publicPath: string,
-): Promise<void> {
-  const card = aggregateCard(page, aggregate);
-  const dialog = aggregateEditor(page);
-  // 清除密钥：公开链接恢复无密钥访问，卡片不再显示受保护（vault 旧值已删除）。
-  await card.getByTestId(`action-edit-${aggregate.id}`).click();
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('switch', { name: '启用访问密钥' })).toBeChecked();
-  await dialog.getByRole('button', { name: '清除', exact: true }).click();
-  const clearConfirm = page.getByRole('alertdialog');
-  await expect(clearConfirm).toContainText('清除访问密钥？');
-  await clearConfirm.getByRole('button', { name: '清除密钥' }).click();
-  await expect(clearConfirm).toBeHidden();
-  await expect(dialog).toContainText('保存后清除访问密钥');
-  await dialog.getByRole('button', { name: '保存并发布' }).click();
-  await expect(dialog).toBeHidden();
-  expect((await api.get(publicPath)).status(), '清除后公开链接不再鉴权').toBe(200);
-  await expect(card).not.toContainText('受保护');
-  await expectNoLeak(page, '清除密钥后');
-}
-
-test('SEC-12 非 profile 聚合已有密钥可被识别，轮换/清除后状态与链接同步', async ({ page }) => {
+test('SEC-12 非 profile 聚合已有密钥可被识别，轮换后链接同步', async ({ page }) => {
   const postfix = uniqueSuffix();
   const existingToken = `R1-T-agg-existing-${postfix}`;
-  const rotatedToken = `R1-T-agg-rotated-${postfix}`;
-  fixtures.secrets.push(existingToken, rotatedToken);
+  fixtures.secrets.push(existingToken);
   const aggregate = await createAggregate(api, {
     name: `${PREFIX}已有密钥聚合-${postfix}`,
     slug: `${PREFIX.toLowerCase()}existing-agg-${postfix}`,
@@ -580,23 +487,78 @@ test('SEC-12 非 profile 聚合已有密钥可被识别，轮换/清除后状态
   });
   const publicPath = `/rules/proxy/${aggregate.slug}`;
   try {
-    // 后端确实已保护：无 token 拒绝，旧 token 可访问。
     expect([401, 403, 404], '已有密钥的聚合公开链接必须鉴权').toContain(
       (await api.get(publicPath)).status(),
     );
     expect(
       (await api.get(`${publicPath}?token=${encodeURIComponent(existingToken)}`)).status(),
     ).toBe(200);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginApi(page.request);
+    await gotoHash(page, '#/aggregates?kind=rules');
+    await expect(page.getByTestId('page-aggregates')).toBeVisible();
+    const card = aggregateCard(page, aggregate);
+    await expect(card).toContainText('受保护');
+    const dialog = await openKeysDialog(page, aggregate);
+    await expect(dialog).toContainText('默认密钥');
+    await expect(dialog).not.toContainText(existingToken);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expectNoLeak(page, '已有密钥聚合');
 
-    await expectExistingAggregateTokenVisible(page, aggregate);
-    await expectBlankTokenBlockedThenRotate(
-      page,
-      aggregate,
-      publicPath,
-      existingToken,
-      rotatedToken,
+    const keys = (await (await api.get(`/api/v1/aggregates/${aggregate.id}/keys`)).json()) as {
+      data: Array<{ id: number; isLegacy: boolean }>;
+    };
+    const keyId = keys.data.find((item) => item.isLegacy)?.id;
+    expect(keyId).toBeGreaterThan(0);
+    const rotated = await api.post(`/api/v1/aggregates/${aggregate.id}/keys/${keyId}/rotate`, {
+      data: {},
+    });
+    expect(rotated.status(), await rotated.text()).toBe(200);
+    const newSecret = ((await rotated.json()) as { data: { secret: string } }).data.secret;
+    fixtures.secrets.push(newSecret);
+    expect([401, 403, 404], '轮换后旧 token 应失效').toContain(
+      (await api.get(`${publicPath}?token=${encodeURIComponent(existingToken)}`)).status(),
     );
-    await expectClearTokenRestoresPublic(page, aggregate, publicPath);
+    expect((await api.get(`${publicPath}?token=${encodeURIComponent(newSecret)}`)).status()).toBe(
+      200,
+    );
+  } finally {
+    const removedAgg = await deleteEntity(api, `${BASE_PATH}/api/v1/aggregates/${aggregate.id}`);
+    expect([200, 204, 404]).toContain(removedAgg.status);
+  }
+});
+
+test('SEC-12b 删除最后一枚密钥：普通聚合恢复匿名、卡片不再受保护', async ({ page }) => {
+  const postfix = uniqueSuffix();
+  const token = `R1-T-agg-clear-${postfix}`;
+  fixtures.secrets.push(token);
+  const aggregate = await createAggregate(api, {
+    name: `${PREFIX}清除密钥聚合-${postfix}`,
+    slug: `${PREFIX.toLowerCase()}clear-agg-${postfix}`,
+    kind: 'rules',
+    config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
+    ruleIds: [fixtures.ruleProxy.id],
+    accessToken: token,
+    enabled: true,
+  });
+  const publicPath = `/rules/proxy/${aggregate.slug}`;
+  try {
+    const keys = (await (await api.get(`/api/v1/aggregates/${aggregate.id}/keys`)).json()) as {
+      data: Array<{ id: number }>;
+    };
+    expect(keys.data.length).toBe(1);
+    const removedKey = await api.delete(
+      `/api/v1/aggregates/${aggregate.id}/keys/${keys.data[0].id}`,
+    );
+    expect([200, 204]).toContain(removedKey.status());
+    expect((await api.get(publicPath)).status(), '删除最后一枚后匿名可读').toBe(200);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginApi(page.request);
+    await gotoHash(page, '#/aggregates?kind=rules');
+    await expect(page.getByTestId('page-aggregates')).toBeVisible();
+    await expect(aggregateCard(page, aggregate)).not.toContainText('受保护');
+    await expectNoLeak(page, '删除密钥后');
   } finally {
     const removedAgg = await deleteEntity(api, `${BASE_PATH}/api/v1/aggregates/${aggregate.id}`);
     expect([200, 204, 404]).toContain(removedAgg.status);

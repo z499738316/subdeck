@@ -1,5 +1,6 @@
 /* B3b aggregates 契约 registry（纯常量）：17 条路由与响应 schema。 */
 import { PAGINATION_QUERY } from './common-contracts.js';
+import { KEY_SCHEMAS } from './aggregates-key-schemas.js';
 import {
   VERSION_META,
   VERSION_LIST_RESPONSE,
@@ -76,6 +77,8 @@ const AGGREGATE_VIEW = obj(
     subscriptions: arr(str()),
     publicPath: str(),
     hasAccessToken: bool(),
+    keyCount: int({ minimum: 0 }),
+    enabledKeyCount: int({ minimum: 0 }),
     stats: anyObject,
     ruleCount: int({ minimum: 0 }),
     cache: CACHE_INFO,
@@ -100,6 +103,8 @@ const AGGREGATE_VIEW = obj(
     'subscriptions',
     'publicPath',
     'hasAccessToken',
+    'keyCount',
+    'enabledKeyCount',
     'stats',
     'ruleCount',
   ],
@@ -245,6 +250,7 @@ const PAGE_QUERY = obj({
 });
 
 export const SCHEMAS = Object.freeze({
+  ...KEY_SCHEMAS,
   AggregateView: AGGREGATE_VIEW,
   AggregateListResponse: LIST_RESPONSE,
   AggregateDetailResponse: DETAIL_RESPONSE,

@@ -104,6 +104,8 @@ function AggregatesPageDialogs({
         onChecksClose={() => targets.setChecksTarget(null)}
         aiTarget={targets.aiTarget}
         onAiClose={() => targets.setAiTarget(null)}
+        keysTarget={targets.keysTarget}
+        onKeysClose={() => targets.setKeysTarget(null)}
         subscriptionsOpen={targets.subscriptionsOpen}
         onSubscriptionsClose={() => targets.setSubscriptionsOpen(false)}
         formats={data.formats}
@@ -189,6 +191,7 @@ function aggregatesMain({
         onFormats={targets.setFormatsTarget}
         onTvboxCheck={targets.setChecksTarget}
         onAiInfo={targets.setAiTarget}
+        onKeys={targets.setKeysTarget}
         onDelete={targets.setDeleteTarget}
         onToggle={(aggregate, enabled) => void mutations.toggle(aggregate, enabled)}
         onMcpEdit={(aggregation) => targets.openMcpEditor(aggregation)}

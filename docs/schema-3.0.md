@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-06
+updated: 2026-12-08
 canonical_for: ["schema-3.0"]
 supersedes: []
 ---
@@ -169,9 +169,37 @@ supersedes: []
 | kind | TEXT | 是 | 'substore' | — |
 | config | TEXT | 是 | '{}' | JSON：JSON 对象（按 kind 的配置） |
 | hidden | INTEGER | 是 | 0 | — |
+| access_keys_migrated | INTEGER | 是 | 0 | 003：存量 access_token 已回填为默认密钥 |
 
 索引：`idx_aggregates_updated` (updated_at ASC)；`uq_aggregates_slug` (slug ASC)
 外键：无
+
+### aggregate_access_keys
+
+> 领域：asset；003 新增。聚合公开访问密钥（多密钥）；`key_cipher` 为 AES-256-GCM 密文，`key_hint` 只保存末 4 位掩码，`key_digest` 为 HMAC-SHA256 摘要（同聚合值唯一）。不存明文。
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK（AUTOINCREMENT，删除后不复用） |
+| aggregate_id | INTEGER | 是 | — | 所属聚合 |
+| name | TEXT | 是 | — | 1–40，同聚合不区分大小写唯一 |
+| remark | TEXT | 是 | '' | 0–120，仅管理端展示 |
+| key_cipher | TEXT | 是 | — | AES-256-GCM `v1.<iv>.<tag>.<data>` |
+| key_hint | TEXT | 是 | '' | 掩码（最多末 4 位） |
+| key_digest | TEXT | 是 | — | HMAC-SHA256，同聚合唯一 |
+| enabled | INTEGER | 是 | 1 | 0/1 |
+| is_legacy | INTEGER | 是 | 0 | 1=由旧 access_token 迁移的默认密钥 |
+| last_used_at | TEXT | 否 | — | 最近一次认证通过（分钟级） |
+| request_count | INTEGER | 是 | 0 | 累计请求数（含业务 4xx/5xx/304/HEAD/配额 429） |
+| quota_enabled | INTEGER | 是 | 0 | 仅 AI 聚合；默认关闭 |
+| quota_rpm | INTEGER | 否 | — | 1–10000，NULL=不限 |
+| quota_tpm | INTEGER | 否 | — | 1–100000000，NULL=不限 |
+| quota_concurrency | INTEGER | 否 | — | 1–1000，NULL=不限 |
+| created_at | TEXT | 是 | — | ISO 8601 UTC |
+| updated_at | TEXT | 是 | — | ISO 8601 UTC |
+
+索引：`uq_aggregate_access_keys_name` (aggregate_id, name COLLATE NOCASE)；`uq_aggregate_access_keys_digest` (aggregate_id, key_digest)；`idx_aggregate_access_keys_aggregate` (aggregate_id, enabled)
+外键：`aggregate_id` → `aggregates`
 
 ### ai_upstream_keys
 
@@ -1159,7 +1187,7 @@ supersedes: []
 
 ## 9. 密文列与 secret.key
 
-密文列：`resource_versions.payload_encrypted`、`ai_upstream_keys.key_cipher`、`subscription_access_tokens.secret_encrypted`、`notification_channels.config_encrypted`、`mcp_servers.config_cipher`、`mcp_aggregation_servers.config_cipher`、`hosts.token_cipher`、`service_monitors.target_cipher`、`service_monitors.target_summary_cipher`。settings 密文键：`ai_api_key`、`monitor_status_page_token_cipher`。
+密文列：`resource_versions.payload_encrypted`、`ai_upstream_keys.key_cipher`、`aggregate_access_keys.key_cipher`、`subscription_access_tokens.secret_encrypted`、`notification_channels.config_encrypted`、`mcp_servers.config_cipher`、`mcp_aggregation_servers.config_cipher`、`hosts.token_cipher`、`service_monitors.target_cipher`、`service_monitors.target_summary_cipher`。settings 密文键：`ai_api_key`、`monitor_status_page_token_cipher`。
 3.0 初始化与恢复前必须校验 `secret.key`：库中存在任一密文且有值而 key 缺失/长度非 32/样例解密失败时拒绝启动（`SECRET_KEY_MISSING`/`SECRET_KEY_INVALID`/`SECRET_KEY_MISMATCH`），只给表/列与固定恢复指引；空库/空密文不要求 key、也不生成 key。
 
 ## 10. 迁移与 runner 语义

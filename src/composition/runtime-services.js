@@ -13,6 +13,7 @@ import { createB5aServicesFromApp } from './b5a-services.js';
 import { buildB5bRuntime } from './b5b-services.js';
 import { createPublicContent } from '../modules/b6a/public/content.js';
 import { createTvboxBuilder } from '../modules/b6a/public/tvbox-builder.js';
+import { createGatewayQuota } from '../modules/b5a/gateway/quota.js';
 
 const SERVICE_OPTION_KEYS = [
   'db',
@@ -62,7 +63,7 @@ function buildB3aRuntime(db, options) {
   });
 }
 
-function buildB3bRuntime(db, options) {
+function buildB3bRuntime(db, options, quotaState) {
   return createB3bServices({
     db,
     dataDir: options.dataDir,
@@ -73,6 +74,7 @@ function buildB3bRuntime(db, options) {
     notificationDelivery: options.notificationDelivery,
     clock: options.b3bClock,
     crypto: options.crypto,
+    quotaState,
   });
 }
 
@@ -178,7 +180,7 @@ function createRuntimeOptions(options) {
   };
 }
 
-function buildB5aRuntime(runtime, b3a, b3b) {
+function buildB5aRuntime(runtime, b3a, b3b, quotaState) {
   return createB5aServicesFromApp({
     db: runtime.db,
     options: runtime,
@@ -188,6 +190,7 @@ function buildB5aRuntime(runtime, b3a, b3b) {
     loadHolidayCalendar: b3a.holidaysService
       ? () => b3a.holidaysService.loadHolidayCalendar()
       : null,
+    quotaState,
   });
 }
 
@@ -214,10 +217,14 @@ function buildB5bRuntimeFromOptions(runtime, b3a, b3b, b5a) {
 export function createRuntimeServices(options) {
   const runtime = createRuntimeOptions(options);
   if (!runtime.db) return null;
+  // 配额状态在组合根创建：B3b 管理端（删除密钥/关闭配额）与 B5a 分发器共用同一实例。
+  const quotaState = createGatewayQuota({
+    now: runtime.b5aClock ?? runtime.b3cClock ?? Date.now,
+  });
   const b3a = buildB3aRuntime(runtime.db, runtime);
-  const b3b = buildB3bRuntime(runtime.db, runtime);
+  const b3b = buildB3bRuntime(runtime.db, runtime, quotaState);
   const b4 = buildB4Runtime(runtime.db, runtime);
-  const b5a = buildB5aRuntime(runtime, b3a, b3b);
+  const b5a = buildB5aRuntime(runtime, b3a, b3b, quotaState);
   const b5b = buildB5bRuntimeFromOptions(runtime, b3a, b3b, b5a);
   const tvboxBuilder = createTvboxBuilder({
     db: runtime.db,

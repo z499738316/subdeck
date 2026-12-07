@@ -18,6 +18,7 @@ export const RECOVERY_GUIDANCE = '从与数据库成对的备份恢复 secret.ke
 export const CIPHERTEXT_COLUMNS = Object.freeze([
   Object.freeze({ table: 'resource_versions', column: 'payload_encrypted' }),
   Object.freeze({ table: 'ai_upstream_keys', column: 'key_cipher' }),
+  Object.freeze({ table: 'aggregate_access_keys', column: 'key_cipher' }),
   Object.freeze({ table: 'subscription_access_tokens', column: 'secret_encrypted' }),
   Object.freeze({ table: 'notification_channels', column: 'config_encrypted' }),
   Object.freeze({ table: 'mcp_servers', column: 'config_cipher' }),

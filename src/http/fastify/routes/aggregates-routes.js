@@ -19,6 +19,7 @@ import {
   handleUpdate,
   handleVersions,
 } from './aggregates-handlers.js';
+import { registerKeyRoutes } from './aggregates-key-routes.js';
 
 const S = SCHEMAS;
 const EMPTY_QUERY = S.AggregateEmptyQuery;
@@ -230,5 +231,6 @@ export function registerAggregatesRoutes(app, context) {
   registerProfileRoutes(app, ctx);
   registerVersionRoutes(app, ctx);
   registerBudgetRoutes(app, ctx);
+  registerKeyRoutes(app, ctx);
   registerLinkRoutes(app, ctx);
 }
