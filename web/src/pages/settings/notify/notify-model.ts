@@ -5,6 +5,9 @@ import type { JsonObject } from '@/lib/types';
 export const CHANNEL_TYPES = ['webhook', 'email'] as const;
 export type ChannelType = (typeof CHANNEL_TYPES)[number];
 
+export const WEBHOOK_BODY_FORMATS = ['standard', 'feishu', 'custom'] as const;
+export type WebhookBodyFormat = (typeof WEBHOOK_BODY_FORMATS)[number];
+
 export const CHANNEL_TYPE_META: Record<ChannelType, { label: string; description: string }> = {
   webhook: { label: 'Webhook', description: '通用 HTTP POST' },
   email: { label: '邮件（SMTP）', description: '自建或企业 SMTP 发信' },
@@ -47,6 +50,7 @@ function channelTypeLabel(type: string): string {
 
 export interface ClearFlags {
   url: boolean;
+  bodyTemplate: boolean;
   headerValue: boolean;
   signingSecret: boolean;
   password: boolean;
@@ -54,15 +58,22 @@ export interface ClearFlags {
 
 export const EMPTY_CLEAR_FLAGS: ClearFlags = {
   url: false,
+  bodyTemplate: false,
   headerValue: false,
   signingSecret: false,
   password: false,
 };
 
+export function isWebhookBodyFormat(value: string): value is WebhookBodyFormat {
+  return (WEBHOOK_BODY_FORMATS as readonly string[]).includes(value);
+}
+
 export interface ChannelMeta {
   headerName?: string;
   hasSigningSecret?: boolean;
   hasHeaderValue?: boolean;
+  bodyFormat?: string;
+  hasBodyTemplate?: boolean;
   host?: string;
   port?: number;
   secure?: boolean;
@@ -104,6 +115,8 @@ function readMeta(channel: NotificationChannelView): ChannelMeta {
     headerName: pickString(meta, 'headerName') || undefined,
     hasSigningSecret: meta.hasSigningSecret === true,
     hasHeaderValue: meta.hasHeaderValue === true,
+    bodyFormat: pickString(meta, 'bodyFormat') || undefined,
+    hasBodyTemplate: meta.hasBodyTemplate === true,
     host: pickString(meta, 'host') || undefined,
     port: typeof meta.port === 'number' ? meta.port : undefined,
     secure: meta.secure === true,
@@ -143,6 +156,8 @@ export const channelFormSchema = z.object({
   enabled: z.boolean(),
   events: z.array(z.string()),
   url: z.string(),
+  bodyFormat: z.enum(WEBHOOK_BODY_FORMATS),
+  bodyTemplate: z.string(),
   headerName: z.string(),
   headerValue: z.string(),
   signingSecret: z.string(),
@@ -178,6 +193,9 @@ export function channelFormDefaults(channel: NotificationChannelView | null): Ch
       ? view.events.filter((item) => (NOTIFICATION_EVENTS as readonly string[]).includes(item))
       : [...NOTIFICATION_EVENTS],
     url: '',
+    bodyFormat:
+      meta.bodyFormat && isWebhookBodyFormat(meta.bodyFormat) ? meta.bodyFormat : 'standard',
+    bodyTemplate: '',
     headerName: meta.headerName ?? '',
     headerValue: '',
     signingSecret: '',
@@ -207,6 +225,12 @@ export function buildChannelPayload(values: ChannelFormValues, clear: ClearFlags
     const url = values.url.trim();
     if (url) payload.url = url;
     if (clear.url) payload.clearUrl = true;
+    payload.bodyFormat = values.bodyFormat;
+    if (values.bodyFormat === 'custom') {
+      const bodyTemplate = values.bodyTemplate.trim();
+      if (bodyTemplate) payload.bodyTemplate = bodyTemplate;
+      if (clear.bodyTemplate) payload.clearBodyTemplate = true;
+    }
     const headerName = values.headerName.trim();
     const headerValue = values.headerValue.trim();
     if (headerName) payload.headerName = headerName;

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Subdeck API (v1)",
-    "version": "4.3.0"
+    "version": "4.4.0"
   },
   "paths": {
     "/api/v1/auth/setup": {
@@ -28657,6 +28657,14 @@
             "type": "string",
             "maxLength": 2048
           },
+          "bodyFormat": {
+            "type": "string",
+            "enum": ["standard", "feishu", "custom"]
+          },
+          "bodyTemplate": {
+            "type": "string",
+            "maxLength": 8192
+          },
           "headerName": {
             "type": "string",
             "maxLength": 100
@@ -28745,6 +28753,14 @@
             "type": "string",
             "maxLength": 2048
           },
+          "bodyFormat": {
+            "type": "string",
+            "enum": ["standard", "feishu", "custom"]
+          },
+          "bodyTemplate": {
+            "type": "string",
+            "maxLength": 8192
+          },
           "headerName": {
             "type": "string",
             "maxLength": 100
@@ -28793,6 +28809,9 @@
             "maxItems": 10
           },
           "clearUrl": {
+            "type": "boolean"
+          },
+          "clearBodyTemplate": {
             "type": "boolean"
           },
           "clearHeaderValue": {
@@ -28844,6 +28863,14 @@
           "url": {
             "type": "string",
             "maxLength": 2048
+          },
+          "bodyFormat": {
+            "type": "string",
+            "enum": ["standard", "feishu", "custom"]
+          },
+          "bodyTemplate": {
+            "type": "string",
+            "maxLength": 8192
           },
           "headerName": {
             "type": "string",
@@ -28991,6 +29018,12 @@
               "hasHeaderValue": {
                 "type": "boolean"
               },
+              "bodyFormat": {
+                "type": "string"
+              },
+              "hasBodyTemplate": {
+                "type": "boolean"
+              },
               "host": {
                 "type": "string"
               },
@@ -29116,6 +29149,12 @@
                       "type": "boolean"
                     },
                     "hasHeaderValue": {
+                      "type": "boolean"
+                    },
+                    "bodyFormat": {
+                      "type": "string"
+                    },
+                    "hasBodyTemplate": {
                       "type": "boolean"
                     },
                     "host": {
@@ -29249,6 +29288,12 @@
                         "type": "boolean"
                       },
                       "hasHeaderValue": {
+                        "type": "boolean"
+                      },
+                      "bodyFormat": {
+                        "type": "string"
+                      },
+                      "hasBodyTemplate": {
                         "type": "boolean"
                       },
                       "host": {

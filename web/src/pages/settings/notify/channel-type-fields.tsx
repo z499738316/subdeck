@@ -1,6 +1,7 @@
 import type { UseFormReturn } from 'react-hook-form';
 import { FormField } from '@/components/common/form-field';
-import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
+import { Input, NativeSelect, Textarea } from '@/components/ui/input';
 import type { NotificationChannelView } from '@/lib/contracts/generated';
 import { ChannelSecretField } from './channel-secret-field';
 import { errorOf, metaFlag, savedMask, type Shared } from './channel-type-shared';
@@ -14,6 +15,90 @@ export interface ChannelTypeFieldsProps {
   clear: ClearFlags;
   onRequestClear: (field: keyof ClearFlags) => void;
   onCancelClear: (field: keyof ClearFlags) => void;
+}
+
+function WebhookTemplateActions({
+  clear,
+  savedTemplate,
+  onRequestClear,
+  onCancelClear,
+}: {
+  clear: ClearFlags;
+  savedTemplate: boolean;
+  onRequestClear: (field: keyof ClearFlags) => void;
+  onCancelClear: (field: keyof ClearFlags) => void;
+}) {
+  if (!savedTemplate) return null;
+  return (
+    <div>
+      {clear.bodyTemplate ? (
+        <Button type="button" variant="ghost" onClick={() => onCancelClear('bodyTemplate')}>
+          取消清除
+        </Button>
+      ) : (
+        <Button type="button" variant="ghost" onClick={() => onRequestClear('bodyTemplate')}>
+          清除已保存模板…
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function WebhookBodyFields({ form, channel, saved, clear, onRequestClear, onCancelClear }: Shared) {
+  const format = form.watch('bodyFormat');
+  const savedTemplate = saved && metaFlag(channel, 'hasBodyTemplate');
+  return (
+    <div className="flex flex-col gap-3">
+      <FormField
+        label="请求体格式"
+        htmlFor="channel-body-format"
+        error={errorOf(form, 'bodyFormat')}
+        hint="标准 JSON 适合自定义接收端；飞书文本可直接对接飞书群机器人；自定义模板支持占位符。"
+      >
+        <NativeSelect
+          id="channel-body-format"
+          data-testid="field-channel-body-format"
+          {...form.register('bodyFormat')}
+        >
+          <option value="standard">标准 JSON</option>
+          <option value="feishu">飞书文本</option>
+          <option value="custom">自定义 JSON 模板</option>
+        </NativeSelect>
+      </FormField>
+      {format === 'custom' ? (
+        <FormField
+          label="自定义模板"
+          htmlFor="channel-body-template"
+          error={errorOf(form, 'bodyTemplate')}
+          hint="支持 {{title}}、{{message}}、{{event}}、{{object}}、{{timestamp}}；占位符必须放在字符串内。"
+        >
+          <Textarea
+            id="channel-body-template"
+            data-testid="field-channel-body-template"
+            rows={6}
+            maxLength={8192}
+            value={form.watch('bodyTemplate')}
+            onChange={(event) => form.setValue('bodyTemplate', event.target.value)}
+            placeholder={
+              clear.bodyTemplate
+                ? '保存后将清除已保存模板'
+                : savedTemplate
+                  ? '已保存模板，留空保持不变'
+                  : '{"text":"{{title}}\n{{message}}"}'
+            }
+          />
+        </FormField>
+      ) : null}
+      {format === 'custom' ? (
+        <WebhookTemplateActions
+          clear={clear}
+          savedTemplate={savedTemplate}
+          onRequestClear={onRequestClear}
+          onCancelClear={onCancelClear}
+        />
+      ) : null}
+    </div>
+  );
 }
 
 function WebhookAuthFields({ form, channel, saved, clear, onRequestClear, onCancelClear }: Shared) {
@@ -73,6 +158,14 @@ function WebhookFields({ form, channel, saved, clear, onRequestClear, onCancelCl
         newPlaceholder="https://example.com/hooks/subdeck"
         savedPlaceholder={`已保存 ${savedMask(channel) || '****'}，留空保持不变`}
         maxLength={2048}
+      />
+      <WebhookBodyFields
+        form={form}
+        channel={channel}
+        saved={saved}
+        clear={clear}
+        onRequestClear={onRequestClear}
+        onCancelClear={onCancelClear}
       />
       <WebhookAuthFields
         form={form}

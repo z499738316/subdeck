@@ -64,6 +64,27 @@ function validateWebhook(
   if (values.headerName.trim() && !values.headerValue.trim() && !saved) {
     issue('headerValue', '请填写鉴权头值，或清空鉴权头名称');
   }
+  if (values.bodyFormat === 'custom') {
+    const template = values.bodyTemplate.trim();
+    if (!template && !saved && !clear.bodyTemplate) issue('bodyTemplate', '自定义模板不能为空');
+    else if (template.length > 8192) issue('bodyTemplate', '自定义模板不能超过 8192 个字符');
+    else if (template) {
+      try {
+        JSON.parse(template);
+      } catch {
+        issue('bodyTemplate', '自定义模板必须是合法 JSON');
+      }
+      for (const match of template.matchAll(/\{\{([\s\S]*?)\}\}/g)) {
+        const name = String(match[1] || '').trim();
+        if (!['event', 'object', 'title', 'message', 'timestamp'].includes(name)) {
+          issue('bodyTemplate', `不支持占位符 {{${name}}}`);
+        }
+      }
+    }
+    if (clear.bodyTemplate && template) {
+      issue('bodyTemplate', '已标记清除时不能再填写模板');
+    }
+  }
   const signing = values.signingSecret.trim();
   if (signing && (signing.length < 16 || signing.length > 256)) {
     issue('signingSecret', '签名密钥需为 16–256 个字符');
@@ -126,6 +147,8 @@ const SERVER_FIELD_RULES: [RegExp, keyof ChannelFormValues][] = [
   [/收件人|收件邮箱/, 'to'],
   [/用户名/, 'username'],
   [/SMTP 密码/, 'password'],
+  [/请求体格式/, 'bodyFormat'],
+  [/模板|占位符/, 'bodyTemplate'],
   [/签名/, 'signingSecret'],
   [/鉴权头/, 'headerName'],
   [/Webhook|地址|URL|服务器/, 'url'],

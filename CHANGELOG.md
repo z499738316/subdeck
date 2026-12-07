@@ -13,6 +13,17 @@ supersedes: []
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
 
+### 4.4.0（2026-12-07）
+
+通用 Webhook 支持请求体格式：标准 JSON、飞书文本与自定义 JSON 模板。
+
+- **请求体格式**：Webhook 新增 `bodyFormat`：`standard`（默认，保持现有 `event/object/title/message/timestamp` 结构）、`feishu`（`msg_type=text`，可直接对接飞书群机器人）、`custom`（自定义 JSON 模板）。
+- **自定义模板**：占位符只允许 `{{event}}`、`{{object}}`、`{{title}}`、`{{message}}`、`{{timestamp}}`，必须放在 JSON 字符串内；最长 8192 字符；保存时校验 JSON 合法性与占位符白名单，发送时按 JSON 字符串转义替换；HMAC 签名仍基于替换后的原始 body。
+- **存储与接口**：模板随 Webhook 配置整体 AES-256-GCM 加密；公开接口只返回 `bodyFormat` 与 `hasBodyTemplate`，不回显模板原文；编辑时模板留空保持，可显式清除。
+- **兼容性**：默认仍为标准 JSON，现有 Webhook 渠道行为不变；飞书预设与自定义模板为可选能力。
+- **不兼容变更（旧 → 新）**：无。
+- **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.js` 兜底、`README.md`、`README.en.md`、`src/shared/agent-version.js` 统一为 4.4.0；`/health` 返回 `{"status":"ok","version":"4.4.0"}`，MCP `serverInfo.version` 同步。
+
 ### 4.3.0（2026-12-07）
 
 通知渠道按产品口径收敛为「通用 Webhook + 邮件（SMTP）」两种。

@@ -13,6 +13,7 @@ import {
   readSmtpHost,
   readSmtpPort,
 } from './readers.js';
+import { WEBHOOK_BODY_FORMATS, validateWebhookTemplate } from '../../../../shared/webhook-body.js';
 
 export const SIGNING_SECRET_MIN = 16;
 export const SIGNING_SECRET_MAX = 256;
@@ -47,6 +48,30 @@ function applyChannelConfig(input, type, oldConfig, errors, deps) {
   if (type === 'webhook') applyWebhookChannel(config, input, oldConfig, errors, deps);
   else if (type === 'email') applyEmailChannel(config, input, oldConfig, errors);
   return config;
+}
+
+function applyWebhookBody(config, input, oldConfig, errors) {
+  const formatRaw = input.bodyFormat === undefined ? oldConfig?.bodyFormat : input.bodyFormat;
+  const bodyFormat = WEBHOOK_BODY_FORMATS.includes(String(formatRaw || ''))
+    ? String(formatRaw)
+    : 'standard';
+  if (input.bodyFormat !== undefined && !WEBHOOK_BODY_FORMATS.includes(String(input.bodyFormat))) {
+    errors.push('请求体格式不支持');
+  }
+  config.bodyFormat = bodyFormat;
+  if (bodyFormat !== 'custom') return;
+  const templateRaw = typeof input.bodyTemplate === 'string' ? input.bodyTemplate.trim() : '';
+  if (templateRaw) {
+    const result = validateWebhookTemplate(templateRaw);
+    if (result.error) errors.push(result.error);
+    else config.bodyTemplate = result.value;
+  } else if (input.clearBodyTemplate) {
+    // 显式清除，不保存模板
+  } else if (oldConfig?.bodyTemplate) {
+    config.bodyTemplate = oldConfig.bodyTemplate;
+  } else {
+    errors.push('自定义模板不能为空');
+  }
 }
 
 function applyWebhookChannel(config, input, oldConfig, errors, deps) {
@@ -89,6 +114,8 @@ function applyWebhookChannel(config, input, oldConfig, errors, deps) {
     signingSecret = '';
   }
   if (signingSecret) config.signingSecret = signingSecret;
+
+  applyWebhookBody(config, input, oldConfig, errors);
 }
 
 function applyEmailChannel(config, input, oldConfig, errors) {

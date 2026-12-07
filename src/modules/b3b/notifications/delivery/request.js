@@ -4,6 +4,7 @@
  * 保留 Webhook 的 URL、headers、原始 body/解析 body、鉴权/签名头清单与键序。
  */
 import { createHmac } from 'node:crypto';
+import { buildWebhookBody } from '../../../../shared/webhook-body.js';
 
 /* 固定签名头名称：不允许用户在自定义鉴权头中复用（大小写不敏感）。 */
 export const SIGNATURE_HEADER = 'X-SubDeck-Signature';
@@ -13,13 +14,7 @@ export const MAX_MESSAGE_LENGTH = 1000;
 
 function buildWebhookRequest(config, payload, title, message, headers, authHeaders) {
   const url = String(config.url || '');
-  const body = {
-    event: payload.eventType,
-    object: payload.objectName,
-    title,
-    message,
-    timestamp: new Date().toISOString(),
-  };
+  const body = buildWebhookBody(config, payload, title, message);
   if (config.headerName && config.headerValue) {
     headers[config.headerName] = config.headerValue;
     authHeaders.push(config.headerName);

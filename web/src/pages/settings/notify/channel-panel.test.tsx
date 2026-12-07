@@ -56,6 +56,7 @@ describe('通知渠道面板 · 上限与新增', () => {
     expect(screen.queryByTestId('field-channel-allow-private')).toBeNull();
 
     expect(screen.getByTestId('field-channel-url')).toBeInTheDocument();
+    expect(screen.getByTestId('field-channel-body-format')).toBeInTheDocument();
     expect(screen.getByTestId('field-channel-header-name')).toBeInTheDocument();
     expect(screen.getByTestId('field-channel-header-value')).toBeInTheDocument();
     expect(screen.getByTestId('field-channel-signing-secret')).toBeInTheDocument();
@@ -116,6 +117,30 @@ describe('通知渠道面板 · 校验与编辑', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     apiMocks.notificationChannels.mockResolvedValue({ data: [] });
+  });
+
+  it('自定义请求体模板：选择 custom 显示模板并提交', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ChannelPanel />);
+    await user.click(await screen.findByTestId('action-add-channel'));
+    await user.type(screen.getByTestId('field-channel-name'), '模板 Webhook');
+    await user.type(screen.getByTestId('field-channel-url'), 'https://example.com/hook');
+    await user.selectOptions(screen.getByTestId('field-channel-body-format'), 'custom');
+    const template = '{"text":"{{title}}"}';
+    const textarea = screen.getByTestId('field-channel-body-template');
+    await user.click(textarea);
+    await user.paste(template);
+    await user.click(screen.getByTestId('action-save-channel'));
+
+    await waitFor(() =>
+      expect(apiMocks.createNotificationChannel).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'webhook',
+          bodyFormat: 'custom',
+          bodyTemplate: template,
+        }),
+      ),
+    );
   });
 
   it('缺少必填地址时阻止提交并给出字段错误', async () => {

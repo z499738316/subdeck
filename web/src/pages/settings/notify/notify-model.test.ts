@@ -32,7 +32,14 @@ describe('通知渠道模型 · 不再有允许内网开关', () => {
       name: '本机接收端',
       url: 'http://127.0.0.1:18999/hook',
     });
-    expect(Object.keys(payload).sort()).toEqual(['enabled', 'events', 'name', 'type', 'url']);
+    expect(Object.keys(payload).sort()).toEqual([
+      'bodyFormat',
+      'enabled',
+      'events',
+      'name',
+      'type',
+      'url',
+    ]);
   });
 
   it('编辑已保存渠道的 payload 不带 id（id 只在路径）', () => {
@@ -135,5 +142,66 @@ describe('通知渠道模型 · 邮件（SMTP）', () => {
       clearPassword: true,
     });
     expect(payload).not.toHaveProperty('password');
+  });
+});
+
+describe('通知渠道模型 · Webhook 请求体格式', () => {
+  const base = () =>
+    channelFormDefaults(
+      makeChannel({
+        type: 'webhook',
+        meta: { bodyFormat: 'standard' },
+      }),
+    );
+  it('默认标准 JSON；飞书预设只改 bodyFormat', () => {
+    const standard = buildChannelPayload(
+      { ...base(), url: 'https://hooks.example.test/a' },
+      EMPTY_CLEAR_FLAGS,
+    );
+    expect(standard.bodyFormat).toBe('standard');
+    expect(standard).not.toHaveProperty('bodyTemplate');
+
+    const feishu = buildChannelPayload(
+      { ...base(), url: 'https://hooks.example.test/a', bodyFormat: 'feishu' },
+      EMPTY_CLEAR_FLAGS,
+    );
+    expect(feishu.bodyFormat).toBe('feishu');
+    expect(feishu).not.toHaveProperty('bodyTemplate');
+  });
+
+  it('自定义模板提交原文；清除标记与模板不并存', () => {
+    const payload = buildChannelPayload(
+      {
+        ...base(),
+        url: 'https://hooks.example.test/a',
+        bodyFormat: 'custom',
+        bodyTemplate: '{"text":"{{title}}"}',
+      },
+      EMPTY_CLEAR_FLAGS,
+    );
+    expect(payload.bodyFormat).toBe('custom');
+    expect(payload.bodyTemplate).toBe('{"text":"{{title}}"}');
+
+    const cleared = buildChannelPayload(
+      {
+        ...base(),
+        url: 'https://hooks.example.test/a',
+        bodyFormat: 'custom',
+      },
+      { ...EMPTY_CLEAR_FLAGS, bodyTemplate: true },
+    );
+    expect(cleared.clearBodyTemplate).toBe(true);
+    expect(cleared).not.toHaveProperty('bodyTemplate');
+  });
+
+  it('已保存的自定义格式回显 bodyFormat，但不回显模板原文', () => {
+    const defaults = channelFormDefaults(
+      makeChannel({
+        type: 'webhook',
+        meta: { bodyFormat: 'custom', hasBodyTemplate: true },
+      }),
+    );
+    expect(defaults.bodyFormat).toBe('custom');
+    expect(defaults.bodyTemplate).toBe('');
   });
 });

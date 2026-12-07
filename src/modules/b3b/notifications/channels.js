@@ -124,6 +124,8 @@ function channelMeta(type, config) {
       headerName: safeText(config.headerName, 100),
       hasSigningSecret: Boolean(config.signingSecret),
       hasHeaderValue: Boolean(config.headerValue),
+      bodyFormat: safeText(config.bodyFormat, 16) || 'standard',
+      hasBodyTemplate: Boolean(config.bodyTemplate),
     };
   }
   if (type === 'email') {
