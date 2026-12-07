@@ -1,5 +1,8 @@
 /* 设置读取 helper（3.0-B3a 从 read-service.js 抽出，体积门禁用）。 */
 import {
+  AGGREGATE_EXPIRY_REMINDER_DAYS_DEFAULT,
+  AGGREGATE_EXPIRY_REMINDER_DAYS_MAX,
+  AGGREGATE_EXPIRY_REMINDER_DAYS_MIN,
   AI_THINKING_MIN_MAX_TOKENS_DEFAULT,
   AI_THINKING_MODES,
   AI_THINKING_OVERRIDES,
@@ -65,6 +68,16 @@ export function readNotificationDedupeMinutes(getSetting) {
   return (
     parseBoundedInt(getSetting('notification_dedupe_minutes', ''), 1, 60) ??
     NOTIFY_DEDUPE_MINUTES_DEFAULT
+  );
+}
+
+export function readAggregateExpiryReminderDays(getSetting) {
+  return (
+    parseBoundedInt(
+      getSetting('aggregate_expiry_reminder_days', ''),
+      AGGREGATE_EXPIRY_REMINDER_DAYS_MIN,
+      AGGREGATE_EXPIRY_REMINDER_DAYS_MAX,
+    ) ?? AGGREGATE_EXPIRY_REMINDER_DAYS_DEFAULT
   );
 }
 
@@ -166,6 +179,7 @@ export function getSettingsForClient(ctx) {
     ...readCheckSettings(getSetting),
     ...readBookSourceCheckSettings(getSetting),
     notificationDedupeMinutes: readNotificationDedupeMinutes(getSetting),
+    aggregateExpiryReminderDays: readAggregateExpiryReminderDays(getSetting),
     versionRetentionCount: readVersionRetention(getSetting).count,
     versionRetentionDays: readVersionRetention(getSetting).days,
   };

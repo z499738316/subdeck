@@ -52,6 +52,7 @@ const SETTINGS_FIELDS = [
   ['bookSourceCheckAutoEnabled', '书源自动体检', 'bool'],
   ['bookSourceCheckIntervalHours', '书源体检间隔', 'number'],
   ['notificationDedupeMinutes', '通知去重分钟数', 'number'],
+  ['aggregateExpiryReminderDays', '聚合到期提醒天数', 'number'],
   ['aiBudgetEnforcement', 'AI 预算执行', 'bool'],
   ['versionRetentionCount', '版本保留数量', 'number'],
   ['versionRetentionDays', '版本保留天数', 'number'],

@@ -8,6 +8,7 @@ import { startSmtpStub } from './helpers/smtp-stub-server.js';
 import { normalizeChannelFields } from '../src/modules/b3b/notifications/normalize/index.js';
 import {
   NOTIFICATION_EVENTS,
+  DEFAULT_CHANNEL_EVENTS,
   RESERVED_WEBHOOK_HEADERS,
   isSupportedType,
   publicChannel,
@@ -19,6 +20,7 @@ import { sendTestNotification } from '../src/modules/b3b/notifications/delivery.
 
 const NORMALIZE_DEPS = Object.freeze({
   NOTIFICATION_EVENTS,
+  DEFAULT_CHANNEL_EVENTS,
   clampText,
   isSupportedType,
   reservedWebhookHeaders: RESERVED_WEBHOOK_HEADERS,

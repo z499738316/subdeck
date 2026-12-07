@@ -22,6 +22,11 @@ export function SettingsSectionContent({
             ? data.data.settings.notificationDedupeMinutes
             : 10
         }
+        aggregateExpiryReminderDays={
+          typeof data.data.settings.aggregateExpiryReminderDays === 'number'
+            ? data.data.settings.aggregateExpiryReminderDays
+            : 7
+        }
       />
     );
   }

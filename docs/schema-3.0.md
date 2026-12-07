@@ -453,6 +453,17 @@ supersedes: []
 | last_upgrade_at | TEXT | 是 | '' | — |
 | created_at | TEXT | 是 | — | — |
 | updated_at | TEXT | 是 | — | — |
+| alert_enabled | INTEGER | 是 | 0 | 资源告警开关（默认关闭；002 迁移） |
+| alert_cpu_pct | INTEGER | 是 | 90 | CPU 使用率阈值（1–100） |
+| alert_memory_pct | INTEGER | 是 | 90 | 内存使用率阈值（1–100） |
+| alert_disk_pct | INTEGER | 是 | 90 | 磁盘使用率阈值（1–100） |
+| alert_load_per_core | REAL | 是 | 2.0 | 每核 1 分钟负载阈值（0.1–100.0，1 位小数） |
+| alert_duration_minutes | INTEGER | 是 | 5 | 连续满足时长（1–60 分钟） |
+| alert_enabled_at_ms | INTEGER | 是 | 0 | 开启时刻；阈值只统计此后样本 |
+| offline_notified | INTEGER | 是 | 0 | 已发离线通知且等待恢复（不受 90 天清理） |
+| offline_suppressed | INTEGER | 是 | 0 | 抖动抑制中（不发离线也不发恢复） |
+| offline_notice_at_ms | INTEGER | 是 | 0 | 最近一次离线通知时间 |
+| offline_attempt_at_ms | INTEGER | 是 | 0 | 最近一次离线/恢复投递尝试时间（失败退避） |
 
 索引：`idx_hosts_group` (group_name ASC)；`uq_hosts_token_hash` (token_hash ASC)；`uq_hosts_name_key` (name_key ASC)
 外键：无
@@ -1073,6 +1084,65 @@ supersedes: []
 | `holiday_cache.papers_json` | JSON 数组（派生缓存） |
 | `holiday_cache.warnings_json` | JSON 数组（派生缓存） |
 | `access_logs.detail` | JSON 对象（派生） |
+
+### host_alert_state
+
+> 领域：config；4.5.0（002 迁移）新增：主机资源阈值冷却/去重状态。
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| host_id | INTEGER | 是 | — | PK；→ hosts |
+| metric | TEXT | 是 | — | PK；cpu/memory/disk/load |
+| last_attempt_at | TEXT | 是 | '' | 最近投递尝试（失败 30 分钟退避） |
+| last_alert_at | TEXT | 是 | '' | 最近成功告警（60 分钟冷却） |
+
+索引：无
+外键：`host_id` → `hosts`
+
+### service_cert_notice_state
+
+> 领域：config；4.5.0（002 迁移）新增：服务证书档位去重状态。
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| monitor_id | INTEGER | 是 | — | PK；→ service_monitors |
+| cert_expires_at | TEXT | 是 | — | PK；证书到期时间（续期后重置） |
+| tier | INTEGER | 是 | — | PK；30/7/1 档 |
+| last_attempt_at | TEXT | 是 | '' | 最近投递尝试 |
+| sent_at | TEXT | 是 | '' | 已发送时间（同档不重复） |
+
+索引：无
+外键：`monitor_id` → `service_monitors`
+
+### aggregate_expiry_notice_state
+
+> 领域：config；4.5.0（002 迁移）新增：普通聚合到期提醒去重状态。
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| aggregate_id | INTEGER | 是 | — | PK；→ aggregates |
+| expires_at | TEXT | 是 | — | PK；到期时间（续期后重置） |
+| kind | TEXT | 是 | — | PK；expiring/expired |
+| last_attempt_at | TEXT | 是 | '' | 最近投递尝试 |
+| sent_at | TEXT | 是 | '' | 已发送时间 |
+
+索引：无
+外键：`aggregate_id` → `aggregates`
+
+### mcp_aggregate_expiry_notice_state
+
+> 领域：config；4.5.0（002 迁移）新增：MCP 聚合到期提醒去重状态。
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| aggregation_id | INTEGER | 是 | — | PK；→ mcp_aggregations |
+| expires_at | TEXT | 是 | — | PK；到期时间（续期后重置） |
+| kind | TEXT | 是 | — | PK；expiring/expired |
+| last_attempt_at | TEXT | 是 | '' | 最近投递尝试 |
+| sent_at | TEXT | 是 | '' | 已发送时间 |
+
+索引：无
+外键：`aggregation_id` → `mcp_aggregations`
 
 ## 7. 派生/可重建列与表
 

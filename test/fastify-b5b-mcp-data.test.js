@@ -80,16 +80,19 @@ function openReadOnly(filePath) {
   return new Database(filePath, { readOnly: true });
 }
 
-test('B5b-AC-08：3.0 baseline 42 表、9 张 mcp 表列数与 integrity_check', (t) => {
+test('B5b-AC-08：3.0 baseline 46 表、9 张 mcp 表列数与 integrity_check', (t) => {
   const dir = makeTempDir(t, 'subdeck-b5b-data-baseline-');
   const { db } = initDb({ dataDir: dir });
   try {
     const tables = listTables(db);
-    assert.equal(tables.length, 42);
+    assert.equal(tables.length, 46);
     assert.ok(tables.includes('schema_migrations'), '缺少 schema_migrations');
-    // 无新增 mcp 表：集合与 9 张清单完全一致。
+    // 无新增 mcp 功能表：集合与 9 张清单完全一致；
+    // 4.5.0 的 mcp_aggregate_expiry_notice_state 是通知去重状态表，不计入 mcp 功能表。
     assert.deepEqual(
-      tables.filter((name) => name.startsWith('mcp_')),
+      tables.filter(
+        (name) => name.startsWith('mcp_') && name !== 'mcp_aggregate_expiry_notice_state',
+      ),
       Object.keys(MCP_TABLE_COLUMNS).sort(),
     );
     for (const [table, expected] of Object.entries(MCP_TABLE_COLUMNS)) {
@@ -293,7 +296,7 @@ function assertMigratedDerived(targetDb, fixture) {
 
 test('B5b-AC-08：2.10.2 迁移保留 8 张 mcp 资产表、重置缓存与 marker、密文可解', (t) => {
   const { fixture, targetDb, fixtureDb } = migrateFixture(t);
-  assert.equal(listTables(targetDb).length, 42);
+  assert.equal(listTables(targetDb).length, 46);
   assert.equal(targetDb.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
 
   // 8 张 copy 表计数与源一致。

@@ -103,7 +103,7 @@ function assertMigratedTarget(dbPath, fixture, sourceCounts, sourceBefore) {
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
       .all()
       .map((row) => row.name);
-    assert.equal(tables.length, 42);
+    assert.equal(tables.length, 46);
     assert.equal(tables.includes('family_services'), false);
     for (const table of COPY_ORDER) {
       assert.equal(

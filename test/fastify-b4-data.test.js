@@ -70,7 +70,7 @@ function columns(db, table) {
 
 function assertBaseline(db) {
   const tables = tableNames(db);
-  assert.equal(tables.length, 42, tables.join(','));
+  assert.equal(tables.length, 46, tables.join(','));
   assert.ok(tables.includes('schema_migrations'));
   assert.equal(
     tables.some((name) => name.startsWith('b4_') || name.startsWith('family_')),
@@ -100,6 +100,17 @@ function assertBaseline(db) {
     'last_upgrade_at',
     'created_at',
     'updated_at',
+    'alert_enabled',
+    'alert_cpu_pct',
+    'alert_memory_pct',
+    'alert_disk_pct',
+    'alert_load_per_core',
+    'alert_duration_minutes',
+    'alert_enabled_at_ms',
+    'offline_notified',
+    'offline_suppressed',
+    'offline_notice_at_ms',
+    'offline_attempt_at_ms',
   ]);
   assert.equal(columns(db, 'service_monitors').length, 31);
   assert.ok(columns(db, 'host_samples').includes('received_ms'));
@@ -153,7 +164,7 @@ function assertMigratedRows(db, fixture) {
   assert.ok(tableCount(db, 'audit_logs') > 0, '审计历史保留');
 }
 
-test('空 3.0 baseline：42 表、无新增表/列、integrity ok', () => {
+test('空 3.0 baseline：46 表、无新增表/列、integrity ok', () => {
   const dir = makeTempDir();
   try {
     const { db } = initDb({ dataDir: dir });

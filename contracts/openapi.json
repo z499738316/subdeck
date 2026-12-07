@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Subdeck API (v1)",
-    "version": "4.4.0"
+    "version": "4.5.0"
   },
   "paths": {
     "/api/v1/auth/setup": {
@@ -28648,10 +28648,16 @@
                 "mcp_tools_changed",
                 "ai_budget_alert",
                 "service_down",
-                "service_recovered"
+                "service_recovered",
+                "host_offline",
+                "host_recovered",
+                "host_threshold_alert",
+                "service_cert_expiring",
+                "aggregate_expiring",
+                "aggregate_expired"
               ]
             },
-            "maxItems": 10
+            "maxItems": 16
           },
           "url": {
             "type": "string",
@@ -28744,10 +28750,16 @@
                 "mcp_tools_changed",
                 "ai_budget_alert",
                 "service_down",
-                "service_recovered"
+                "service_recovered",
+                "host_offline",
+                "host_recovered",
+                "host_threshold_alert",
+                "service_cert_expiring",
+                "aggregate_expiring",
+                "aggregate_expired"
               ]
             },
-            "maxItems": 10
+            "maxItems": 16
           },
           "url": {
             "type": "string",
@@ -28855,10 +28867,16 @@
                 "mcp_tools_changed",
                 "ai_budget_alert",
                 "service_down",
-                "service_recovered"
+                "service_recovered",
+                "host_offline",
+                "host_recovered",
+                "host_threshold_alert",
+                "service_cert_expiring",
+                "aggregate_expiring",
+                "aggregate_expired"
               ]
             },
-            "maxItems": 10
+            "maxItems": 16
           },
           "url": {
             "type": "string",
@@ -28992,6 +29010,12 @@
                 "ai_budget_alert",
                 "service_down",
                 "service_recovered",
+                "host_offline",
+                "host_recovered",
+                "host_threshold_alert",
+                "service_cert_expiring",
+                "aggregate_expiring",
+                "aggregate_expired",
                 "test"
               ]
             }
@@ -29125,6 +29149,12 @@
                       "ai_budget_alert",
                       "service_down",
                       "service_recovered",
+                      "host_offline",
+                      "host_recovered",
+                      "host_threshold_alert",
+                      "service_cert_expiring",
+                      "aggregate_expiring",
+                      "aggregate_expired",
                       "test"
                     ]
                   }
@@ -29264,6 +29294,12 @@
                         "ai_budget_alert",
                         "service_down",
                         "service_recovered",
+                        "host_offline",
+                        "host_recovered",
+                        "host_threshold_alert",
+                        "service_cert_expiring",
+                        "aggregate_expiring",
+                        "aggregate_expired",
                         "test"
                       ]
                     }
@@ -35136,6 +35172,12 @@
           "lastRotatedAt",
           "agentVersion",
           "autoUpdate",
+          "alertEnabled",
+          "alertCpuPct",
+          "alertMemoryPct",
+          "alertDiskPct",
+          "alertLoadPerCore",
+          "alertDurationMinutes",
           "lastUpgrade",
           "rateUp",
           "rateDown",
@@ -35179,6 +35221,34 @@
           },
           "autoUpdate": {
             "type": "boolean"
+          },
+          "alertEnabled": {
+            "type": "boolean"
+          },
+          "alertCpuPct": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "alertMemoryPct": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "alertDiskPct": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "alertLoadPerCore": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 100
+          },
+          "alertDurationMinutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
           },
           "lastUpgrade": {
             "type": ["object", "null"],
@@ -35450,6 +35520,34 @@
           },
           "autoUpdate": {
             "type": "boolean"
+          },
+          "alertEnabled": {
+            "type": "boolean"
+          },
+          "alertCpuPct": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "alertMemoryPct": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "alertDiskPct": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "alertLoadPerCore": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 100
+          },
+          "alertDurationMinutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
           }
         }
       },
@@ -43492,6 +43590,7 @@
           "flowThreshold",
           "expireDays",
           "notificationDedupeMinutes",
+          "aggregateExpiryReminderDays",
           "bookSourceCheckAutoEnabled",
           "bookSourceCheckIntervalHours",
           "versionRetentionCount",
@@ -43550,6 +43649,9 @@
             "type": "integer"
           },
           "notificationDedupeMinutes": {
+            "type": "integer"
+          },
+          "aggregateExpiryReminderDays": {
             "type": "integer"
           },
           "bookSourceCheckAutoEnabled": {
@@ -43630,6 +43732,11 @@
             "minimum": 1,
             "maximum": 60
           },
+          "aggregateExpiryReminderDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
+          },
           "bookSourceCheckAutoEnabled": {
             "type": "boolean"
           },
@@ -43696,6 +43803,7 @@
                   "flowThreshold",
                   "expireDays",
                   "notificationDedupeMinutes",
+                  "aggregateExpiryReminderDays",
                   "bookSourceCheckAutoEnabled",
                   "bookSourceCheckIntervalHours",
                   "versionRetentionCount",
@@ -43754,6 +43862,9 @@
                     "type": "integer"
                   },
                   "notificationDedupeMinutes": {
+                    "type": "integer"
+                  },
+                  "aggregateExpiryReminderDays": {
                     "type": "integer"
                   },
                   "bookSourceCheckAutoEnabled": {

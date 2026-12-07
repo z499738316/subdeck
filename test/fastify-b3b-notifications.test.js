@@ -372,3 +372,79 @@ test('旧 PATCH 方法 405 + Allow；无 PATCH 契约', async (t) => {
   assert.equal(patched.statusCode, 405);
   assert.match(String(patched.headers.allow || ''), /PUT/);
 });
+
+test('4.5.0 事件：16 项白名单、新建渠道默认只勾原 10 项、6 个新事件可保存', async (t) => {
+  const { NOTIFICATION_EVENTS, DEFAULT_CHANNEL_EVENTS, EVENT_LABELS } =
+    await import('../src/modules/b3b/notifications/channels.js');
+  assert.equal(NOTIFICATION_EVENTS.length, 16);
+  assert.deepEqual([...DEFAULT_CHANNEL_EVENTS], NOTIFICATION_EVENTS.slice(0, 10));
+  const newEvents = NOTIFICATION_EVENTS.slice(10);
+  assert.deepEqual(newEvents, [
+    'host_offline',
+    'host_recovered',
+    'host_threshold_alert',
+    'service_cert_expiring',
+    'aggregate_expiring',
+    'aggregate_expired',
+  ]);
+  for (const event of newEvents) {
+    assert.equal(typeof EVENT_LABELS[event], 'string', `${event} 缺中文标签`);
+    assert.ok(EVENT_LABELS[event].length > 0);
+  }
+
+  const context = await withStub();
+  t.after(() => closeB3b(context));
+  const defaults = await context.request('POST', '/api/v1/notification-channels', {
+    body: { name: 'Hook Default', type: 'webhook', url: 'https://hooks.example.test/d' },
+  });
+  assert.equal(defaults.statusCode, 201, defaults.payload);
+  assert.deepEqual(json(defaults).data.channel.events, [...DEFAULT_CHANNEL_EVENTS]);
+  assert.ok(!json(defaults).data.channel.events.includes('host_offline'));
+
+  const all = await context.request('POST', '/api/v1/notification-channels', {
+    body: {
+      name: 'Hook All',
+      type: 'webhook',
+      url: 'https://hooks.example.test/all',
+      events: [...NOTIFICATION_EVENTS],
+    },
+  });
+  assert.equal(all.statusCode, 201, all.payload);
+  assert.deepEqual(json(all).data.channel.events, [...NOTIFICATION_EVENTS]);
+
+  const one = await context.request('POST', '/api/v1/notification-channels', {
+    body: {
+      name: 'Hook New',
+      type: 'webhook',
+      url: 'https://hooks.example.test/new',
+      events: ['host_offline', 'aggregate_expired'],
+    },
+  });
+  assert.equal(one.statusCode, 201, one.payload);
+  assert.deepEqual(json(one).data.channel.events, ['host_offline', 'aggregate_expired']);
+
+  const tooMany = await context.request('POST', '/api/v1/notification-channels', {
+    body: {
+      name: 'Hook Overflow',
+      type: 'webhook',
+      url: 'https://hooks.example.test/overflow',
+      events: [...NOTIFICATION_EVENTS, 'host_offline'],
+    },
+  });
+  assert.equal(tooMany.statusCode, 422, tooMany.payload);
+});
+
+test('F-05 渠道事件数组按首次出现去重', async (t) => {
+  const context = await withStub();
+  t.after(() => closeB3b(context));
+  const duplicate = await context.request('POST', '/api/v1/notification-channels', {
+    body: {
+      name: 'Hook Duplicate',
+      type: 'webhook',
+      url: 'https://hooks.example.test/duplicate',
+      events: ['host_offline', 'host_offline', 'aggregate_expired', 'host_offline'],
+    },
+  });
+  assert.equal(duplicate.statusCode, 201, duplicate.payload);
+  assert.deepEqual(json(duplicate).data.channel.events, ['host_offline', 'aggregate_expired']);
+});

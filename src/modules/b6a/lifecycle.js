@@ -77,8 +77,10 @@ export async function startFastifyServer({
   tasks.startBookSourceChecks();
   tasks.startTvboxChecks();
   tasks.startHostRetention();
+  tasks.startHostAlerts();
   tasks.startMonitorScheduler();
   tasks.startMonitorRetention();
+  tasks.startCertNotices();
   tasks.startMcpBackgroundRefresh();
   tasks.startAggregateExpirySweeper();
   if (tasks.readHolidayRemoteConfig().enabled) tasks.startHolidayRefreshScheduler();

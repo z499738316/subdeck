@@ -205,3 +205,71 @@ describe('通知渠道模型 · Webhook 请求体格式', () => {
     expect(defaults.bodyTemplate).toBe('');
   });
 });
+
+describe('通知事件 · 16 项与默认集合', () => {
+  it('共 16 项；原 10 项顺序不变，新 6 项追加在后且都有中文标签', async () => {
+    const { DEFAULT_CHANNEL_EVENTS, NOTIFICATION_EVENTS, NOTIFICATION_EVENT_LABELS } =
+      await import('./notify-model');
+    expect(NOTIFICATION_EVENTS).toHaveLength(16);
+    expect(NOTIFICATION_EVENTS.slice(0, 10)).toEqual([
+      'source_sync_failed',
+      'subscription_threshold',
+      'book_source_check_failed',
+      'ai_gateway_error_burst',
+      'tvbox_check_failed',
+      'mcp_check_failed',
+      'mcp_tools_changed',
+      'ai_budget_alert',
+      'service_down',
+      'service_recovered',
+    ]);
+    expect(NOTIFICATION_EVENTS.slice(10)).toEqual([
+      'host_offline',
+      'host_recovered',
+      'host_threshold_alert',
+      'service_cert_expiring',
+      'aggregate_expiring',
+      'aggregate_expired',
+    ]);
+    expect(DEFAULT_CHANNEL_EVENTS).toEqual(NOTIFICATION_EVENTS.slice(0, 10));
+    expect(NOTIFICATION_EVENT_LABELS).toMatchObject({
+      host_offline: '主机离线',
+      host_recovered: '主机恢复',
+      host_threshold_alert: '主机资源告警',
+      service_cert_expiring: '服务证书即将到期',
+      aggregate_expiring: '聚合即将到期',
+      aggregate_expired: '聚合到期',
+    });
+  });
+
+  it('新建渠道默认只勾选原有 10 项，6 个新事件不自动订阅', async () => {
+    const { channelFormDefaults, DEFAULT_CHANNEL_EVENTS } = await import('./notify-model');
+    const defaults = channelFormDefaults(null);
+    expect(defaults.events).toEqual([...DEFAULT_CHANNEL_EVENTS]);
+    for (const event of [
+      'host_offline',
+      'host_recovered',
+      'host_threshold_alert',
+      'service_cert_expiring',
+      'aggregate_expiring',
+      'aggregate_expired',
+    ]) {
+      expect(defaults.events).not.toContain(event);
+    }
+  });
+});
+
+describe('通知事件 · 分组与默认集合', () => {
+  it('分组展开覆盖全部 16 项且无重复/遗漏', async () => {
+    const { NOTIFICATION_EVENTS, NOTIFICATION_EVENT_GROUPS } = await import('./notify-model');
+    const flat = NOTIFICATION_EVENT_GROUPS.flatMap((group) => group.events);
+    expect(flat).toHaveLength(NOTIFICATION_EVENTS.length);
+    expect([...flat].sort()).toEqual([...NOTIFICATION_EVENTS].sort());
+    expect(new Set(flat).size).toBe(flat.length);
+    expect(NOTIFICATION_EVENT_GROUPS.map((group) => group.title)).toEqual([
+      '来源与订阅',
+      'AI、MCP 与 TVBox',
+      '服务、主机与到期',
+    ]);
+  });
+});

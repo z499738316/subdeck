@@ -14,6 +14,12 @@ const EVENTS = [
   'ai_budget_alert',
   'service_down',
   'service_recovered',
+  'host_offline',
+  'host_recovered',
+  'host_threshold_alert',
+  'service_cert_expiring',
+  'aggregate_expiring',
+  'aggregate_expired',
 ];
 const str = (extra = {}) => ({ type: 'string', ...extra });
 const int = (extra = {}) => ({ type: 'integer', ...extra });
@@ -35,7 +41,7 @@ const CHANNEL_FIELDS = {
   name: str({ minLength: 1, maxLength: 64 }),
   type: str({ enum: TYPES }),
   enabled: bool(),
-  events: arr(str({ enum: EVENTS }), { maxItems: 10 }),
+  events: arr(str({ enum: EVENTS }), { maxItems: EVENTS.length }),
   url: str({ maxLength: 2048 }),
   bodyFormat: str({ enum: ['standard', 'feishu', 'custom'] }),
   bodyTemplate: str({ maxLength: 8192 }),

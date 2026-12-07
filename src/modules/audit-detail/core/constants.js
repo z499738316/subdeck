@@ -145,6 +145,7 @@ export const FIELD_LABELS = {
   bookSourceCheckAutoEnabled: '书源自动体检',
   bookSourceCheckIntervalHours: '书源体检间隔',
   notificationDedupeMinutes: '通知去重分钟数',
+  aggregateExpiryReminderDays: '聚合到期提醒天数',
   versionRetentionCount: '版本保留数量',
   versionRetentionDays: '版本保留天数',
 };

@@ -205,6 +205,12 @@ describe('编辑态自动升级 保存 gate', () => {
       expiresAt: '2099-12-31',
       tags: ['主力', '200 Mbps', 'lab'],
       autoUpdate: true,
+      alertEnabled: false,
+      alertCpuPct: 90,
+      alertMemoryPct: 90,
+      alertDiskPct: 90,
+      alertLoadPerCore: 2,
+      alertDurationMinutes: 5,
     });
   });
 });
@@ -255,5 +261,111 @@ describe('编辑态自动升级 校验与失败', () => {
     );
     expect(screen.getByTestId('field-host-auto-update')).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByTestId('dialog-host-form')).toBeInTheDocument();
+  });
+});
+
+describe('编辑态资源告警 · 默认与保存', () => {
+  it('创建态不渲染资源告警分区', () => {
+    renderDialog();
+    expect(screen.queryByTestId('host-form-alert')).not.toBeInTheDocument();
+  });
+
+  it('编辑态默认关闭：输入禁用并显示 90/90/90/2.0/5，开启后启用', async () => {
+    const user = userEvent.setup();
+    renderEdit();
+    const section = screen.getByTestId('host-form-alert');
+    expect(section).toHaveAttribute('data-state', 'off');
+    expect(screen.getByTestId('field-host-alert-enabled')).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByText('开启后可编辑；关闭时保留上次值。')).toBeInTheDocument();
+    expect(screen.getByTestId('field-host-alert-cpu')).toBeDisabled();
+    expect(screen.getByTestId('field-host-alert-cpu')).toHaveValue(90);
+    expect(screen.getByTestId('field-host-alert-memory')).toHaveValue(90);
+    expect(screen.getByTestId('field-host-alert-disk')).toHaveValue(90);
+    expect(screen.getByTestId('field-host-alert-load')).toHaveValue(2);
+    expect(screen.getByTestId('field-host-alert-duration')).toHaveValue(5);
+
+    await user.click(screen.getByTestId('field-host-alert-enabled'));
+    expect(section).toHaveAttribute('data-state', 'on');
+    expect(screen.getByTestId('field-host-alert-cpu')).not.toBeDisabled();
+    expect(screen.queryByText('开启后可编辑；关闭时保留上次值。')).not.toBeInTheDocument();
+  });
+
+  it('合法值保存：payload 含开关与五个数值，关闭时也保留上次值', async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderEdit({ alertEnabled: true, alertCpuPct: 80 });
+    await user.clear(screen.getByTestId('field-host-alert-memory'));
+    await user.type(screen.getByTestId('field-host-alert-memory'), '70');
+    await user.clear(screen.getByTestId('field-host-alert-load'));
+    await user.type(screen.getByTestId('field-host-alert-load'), '3.5');
+    await user.click(screen.getByRole('button', { name: '保存修改' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({
+      alertEnabled: true,
+      alertCpuPct: 80,
+      alertMemoryPct: 70,
+      alertDiskPct: 90,
+      alertLoadPerCore: 3.5,
+      alertDurationMinutes: 5,
+    });
+  });
+
+  it('关闭开关后仍提交已填值（关闭时保留上次值）', async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderEdit({ alertEnabled: true, alertCpuPct: 75 });
+    await user.click(screen.getByTestId('field-host-alert-enabled'));
+    expect(screen.getByTestId('field-host-alert-cpu')).toBeDisabled();
+    expect(screen.getByTestId('field-host-alert-cpu')).toHaveValue(75);
+    await user.click(screen.getByRole('button', { name: '保存修改' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ alertEnabled: false, alertCpuPct: 75 });
+  });
+});
+
+describe('编辑态资源告警 · 一位小数回归', () => {
+  it('一位小数负载 2.3 原样提交（AC-03 回归）', async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderEdit({ alertEnabled: true, alertLoadPerCore: 2 });
+    const load = screen.getByTestId('field-host-alert-load');
+    await user.clear(load);
+    await user.type(load, '2.3');
+    await user.click(screen.getByRole('button', { name: '保存修改' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ alertLoadPerCore: 2.3 });
+  });
+});
+
+describe('编辑态资源告警 · 校验与失败', () => {
+  it('非法值就近报错且不提交（0/101/两位小数/0 分钟）', async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderEdit({ alertEnabled: true });
+    fireEvent.change(screen.getByTestId('field-host-alert-cpu'), { target: { value: '0' } });
+    fireEvent.change(screen.getByTestId('field-host-alert-memory'), { target: { value: '101' } });
+    fireEvent.change(screen.getByTestId('field-host-alert-load'), { target: { value: '2.25' } });
+    fireEvent.change(screen.getByTestId('field-host-alert-duration'), { target: { value: '0' } });
+    await user.click(screen.getByRole('button', { name: '保存修改' }));
+    expect(screen.getByText('CPU 使用率需为 1–100 的整数')).toHaveAttribute('role', 'alert');
+    expect(screen.getByText('内存使用率需为 1–100 的整数')).toBeInTheDocument();
+    expect(screen.getByText('每核负载需为 0.1–100.0，最多 1 位小数')).toBeInTheDocument();
+    expect(screen.getByText('连续满足时长需为 1–60 的整数分钟')).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('空值不提交（不把空串当 0）', async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderEdit({ alertEnabled: true });
+    fireEvent.change(screen.getByTestId('field-host-alert-disk'), { target: { value: '' } });
+    await user.click(screen.getByRole('button', { name: '保存修改' }));
+    expect(screen.getByText('磁盘使用率需为 1–100 的整数')).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('保存失败保留对话框、提示 role=alert 且不丢已填值', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockRejectedValue(new Error('服务器内部错误'));
+    renderEdit({ alertEnabled: true, alertCpuPct: 66 }, onSubmit);
+    await user.click(screen.getByRole('button', { name: '保存修改' }));
+    expect(await screen.findByText('服务器内部错误')).toHaveAttribute('role', 'alert');
+    expect(screen.getByTestId('dialog-host-form')).toBeInTheDocument();
+    expect(screen.getByTestId('field-host-alert-cpu')).toHaveValue(66);
   });
 });

@@ -1,5 +1,5 @@
 /*
- * B6a 后台任务接线（3.0 注入版）：13 项任务与旧入口一一对应。
+ * B6a 后台任务接线（3.0 注入版）：16 项任务与旧入口一一对应。
  * 只使用 3.0 db/services；不 import 旧 db/旧任务模块（R1）。
  * 定时器 unref；stop 幂等；异常只记录非敏感日志，不影响进程。
  */
@@ -9,6 +9,13 @@ import {
   clearSourceSyncEventState,
   createDispatchSeam,
 } from './monitor-notify.js';
+import { startHostAlertScheduler } from './host-alerts.js';
+import { startCertNoticeScheduler } from './cert-notices.js';
+import {
+  markAggregateExpiredPending,
+  runAggregateExpiredNotices,
+  runAggregateExpiringNotices,
+} from './expiry-notices.js';
 import { startMonitorScheduler as startMonitorSchedulerImpl } from './tasks-monitor.js';
 import {
   DAY,
@@ -34,8 +41,10 @@ export const BACKGROUND_TASK_NAMES = Object.freeze([
   'startBookSourceChecks',
   'startTvboxChecks',
   'startHostRetention',
+  'startHostAlerts',
   'startMonitorScheduler',
   'startMonitorRetention',
+  'startCertNotices',
   'startMcpBackgroundRefresh',
   'startAggregateExpirySweeper',
   'readHolidayRemoteConfig',
@@ -277,15 +286,57 @@ function expireRows(ctx, table, now) {
     } catch {
       /* 审计失败不影响停用 */
     }
+    // 停用成功后只登记「到期通知待发」；派发由 runAggregateExpiredNotices 每 tick
+    // 限量 20 条完成，异常吞掉，不影响停用与审计（F-01）。
+    try {
+      markAggregateExpiredPending({ db: ctx.db, table, row, log: ctx.log });
+    } catch (err) {
+      ctx.log?.warn?.('聚合到期通知登记异常', { id: Number(row.id), error: errText(err) });
+    }
   }
+}
+
+function reminderDaysOf(ctx) {
+  try {
+    return ctx.services?.settingsService?.readAggregateExpiryReminderDays?.();
+  } catch {
+    return undefined;
+  }
+}
+
+/** 一轮到期提醒 + 到期停用扫描；导出供单测直接注入 now/dispatch。 */
+export function runAggregateExpiryCycle(ctx, now = Number(ctx.clock?.() ?? Date.now())) {
+  runAggregateExpiringNotices({
+    db: ctx.db,
+    dispatch: ctx.dispatch,
+    nowMs: now,
+    reminderDays: reminderDaysOf(ctx),
+    log: ctx.log,
+  });
+  expireRows(ctx, 'aggregates', now);
+  expireRows(ctx, 'mcp_aggregations', now);
+  // 到期通知单 tick 最多 20 条（普通 + MCP 聚合共享额度），剩余留到下一轮（F-01）。
+  runAggregateExpiredNotices({
+    db: ctx.db,
+    dispatch: ctx.dispatch,
+    nowMs: now,
+    log: ctx.log,
+  });
 }
 
 function startAggregateExpirySweeper(ctx) {
   if (ctx.stopped.has('aggregate-expiry')) return;
+  let running = false;
   const run = () => {
-    const now = Date.now();
-    expireRows(ctx, 'aggregates', now);
-    expireRows(ctx, 'mcp_aggregations', now);
+    if (running || ctx.stopped.has('aggregate-expiry')) return;
+    running = true;
+    try {
+      runAggregateExpiryCycle(ctx);
+    } catch (err) {
+      ctx.log?.warn?.('聚合到期扫描失败', { error: errText(err) });
+    } finally {
+      running = false;
+    }
   };
   guarded(ctx, '聚合到期扫描', run);
   setTimer(
@@ -407,10 +458,14 @@ export function createBackgroundTasks({
     stopTvboxChecks: () => stopTask(ctx, 'tvbox-checks'),
     startHostRetention: () => startHostRetention(ctx),
     stopHostRetention: () => stopTask(ctx, 'host-retention'),
+    startHostAlerts: () => startHostAlertScheduler(ctx),
+    stopHostAlerts: () => stopTask(ctx, 'host-alerts'),
     startMonitorScheduler: () => startMonitorSchedulerImpl(ctx),
     stopMonitorScheduler: () => stopTask(ctx, 'monitor-scheduler'),
     startMonitorRetention: () => startMonitorRetention(ctx),
     stopMonitorRetention: () => stopTask(ctx, 'monitor-retention'),
+    startCertNotices: () => startCertNoticeScheduler(ctx),
+    stopCertNotices: () => stopTask(ctx, 'cert-notices'),
     startMcpBackgroundRefresh: () => startMcpBackgroundRefresh(ctx),
     stopMcpBackgroundRefresh: () => stopTask(ctx, 'mcp-patrol'),
     startAggregateExpirySweeper: () => startAggregateExpirySweeper(ctx),

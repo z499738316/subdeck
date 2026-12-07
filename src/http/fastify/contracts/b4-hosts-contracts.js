@@ -70,6 +70,10 @@ export const B4_HOST_UPGRADE = {
   },
 };
 
+/*
+ * alertLoadPerCore 的「最多 1 位小数」由后端 normalizeHostUpdate 做十进制判断；
+ * 契约不用 JSON Schema multipleOf（Ajv 对 2.3 等二进制浮点会误判为非法）。
+ */
 export const B4_HOST_VIEW = {
   type: 'object',
   additionalProperties: false,
@@ -85,6 +89,12 @@ export const B4_HOST_VIEW = {
     'lastRotatedAt',
     'agentVersion',
     'autoUpdate',
+    'alertEnabled',
+    'alertCpuPct',
+    'alertMemoryPct',
+    'alertDiskPct',
+    'alertLoadPerCore',
+    'alertDurationMinutes',
     'lastUpgrade',
     'rateUp',
     'rateDown',
@@ -103,6 +113,12 @@ export const B4_HOST_VIEW = {
     lastRotatedAt: NULLABLE_STRING,
     agentVersion: { type: 'string' },
     autoUpdate: { type: 'boolean' },
+    alertEnabled: { type: 'boolean' },
+    alertCpuPct: { type: 'integer', minimum: 1, maximum: 100 },
+    alertMemoryPct: { type: 'integer', minimum: 1, maximum: 100 },
+    alertDiskPct: { type: 'integer', minimum: 1, maximum: 100 },
+    alertLoadPerCore: { type: 'number', minimum: 0.1, maximum: 100 },
+    alertDurationMinutes: { type: 'integer', minimum: 1, maximum: 60 },
     lastUpgrade: B4_HOST_UPGRADE,
     rateUp: NULLABLE_NUMBER,
     rateDown: NULLABLE_NUMBER,
@@ -179,6 +195,12 @@ export const B4_HOST_UPDATE = {
     expiresAt: { type: ['string', 'null'], maxLength: 10 },
     tags: { type: 'array', maxItems: 3, items: { type: 'string', minLength: 1, maxLength: 16 } },
     autoUpdate: { type: 'boolean' },
+    alertEnabled: { type: 'boolean' },
+    alertCpuPct: { type: 'integer', minimum: 1, maximum: 100 },
+    alertMemoryPct: { type: 'integer', minimum: 1, maximum: 100 },
+    alertDiskPct: { type: 'integer', minimum: 1, maximum: 100 },
+    alertLoadPerCore: { type: 'number', minimum: 0.1, maximum: 100 },
+    alertDurationMinutes: { type: 'integer', minimum: 1, maximum: 60 },
   },
 };
 

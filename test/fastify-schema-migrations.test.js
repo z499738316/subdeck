@@ -97,14 +97,14 @@ test('首次应用：建 schema_migrations、应用 baseline 并记录文件校�
         .run('001', 'duplicate', 'x', 'y'),
     );
     const tables = tableNames(db);
-    assert.equal(tables.length, 42);
-    assert.equal(tables.filter((name) => name !== 'schema_migrations').length, 41);
+    assert.equal(tables.length, 46);
+    assert.equal(tables.filter((name) => name !== 'schema_migrations').length, 45);
     assert.equal(tables.includes('app_meta'), true);
     assert.equal(tables.includes('auth_sessions'), true);
     assert.equal(tables.includes('family_services'), false);
     assert.equal(db.prepare('PRAGMA table_info(resources)').all().length, 49);
     const appliedRows = db.prepare('SELECT version, name, checksum FROM schema_migrations').all();
-    assert.equal(appliedRows.length, 1);
+    assert.equal(appliedRows.length, 2);
     assert.equal(appliedRows[0].version, '001');
     assert.equal(appliedRows[0].name, 'baseline_3_0');
     assert.equal(appliedRows[0].checksum, sha256File(BASELINE_MIGRATION));
@@ -118,11 +118,11 @@ test('重复执行：幂等，记录数与 applied_at 不变且 baseline 表不�
   const before = readAppliedRows(dbPath);
   const second = runCli(['apply', '--data-dir', dataDir]);
   assertExit(second, 0);
-  assert.match(second.stdout, /applied=0 skipped=1/);
+  assert.match(second.stdout, /applied=0 skipped=2/);
   assert.deepEqual(readAppliedRows(dbPath), before);
   withDb(dbPath, (db) => {
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM schema_migrations').get().count, 1);
-    assert.equal(tableNames(db).length, 42);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM schema_migrations').get().count, 2);
+    assert.equal(tableNames(db).length, 46);
   });
 });
 
@@ -231,21 +231,22 @@ test('runner：拒绝非法文件名、重复 version、未知普通文件与 .j
   );
 });
 
-test('runner：默认 SQL 目录只有 baseline，且 baseline 不含事务控制/PRAGMA', () => {
+test('runner：默认 SQL 目录为 baseline + 4.5.0 告警迁移，均不含事务控制/PRAGMA', () => {
   const migrations = readMigrations(SQL_DIR);
-  assert.equal(migrations.length, 1);
-  assert.deepEqual(Object.keys(migrations[0]).sort(), [
-    'checksum',
-    'file',
-    'name',
-    'sql',
-    'version',
-  ]);
+  assert.equal(migrations.length, 2);
+  for (const migration of migrations) {
+    assert.deepEqual(Object.keys(migration).sort(), ['checksum', 'file', 'name', 'sql', 'version']);
+    assert.equal(migration.checksum, sha256File(path.join(SQL_DIR, migration.file)));
+    const words = new Set(sqlWords(migration.sql));
+    for (const keyword of FORBIDDEN_SQL_KEYWORDS) assert.equal(words.has(keyword), false);
+  }
   assert.equal(migrations[0].version, '001');
   assert.equal(migrations[0].name, 'baseline_3_0');
   assert.equal(migrations[0].file, '001_baseline_3_0.sql');
   assert.equal(migrations[0].checksum, sha256File(BASELINE_MIGRATION));
   assert.match(migrations[0].sql, /CREATE TABLE app_meta/);
-  const words = new Set(sqlWords(migrations[0].sql));
-  for (const keyword of FORBIDDEN_SQL_KEYWORDS) assert.equal(words.has(keyword), false);
+  assert.equal(migrations[1].version, '002');
+  assert.equal(migrations[1].name, 'monitoring_alerts');
+  assert.equal(migrations[1].file, '002_monitoring_alerts.sql');
+  assert.match(migrations[1].sql, /ALTER TABLE hosts ADD COLUMN alert_enabled/);
 });

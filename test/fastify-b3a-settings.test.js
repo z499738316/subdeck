@@ -56,6 +56,7 @@ test('PUT 新字段名映射、密文/掩码与清除', async (t) => {
     flowThreshold: 75,
     expireDays: 10,
     notificationDedupeMinutes: 20,
+    aggregateExpiryReminderDays: 14,
     bookSourceCheckAutoEnabled: true,
     bookSourceCheckIntervalHours: 72,
     aiBudgetEnforcement: false,
@@ -79,6 +80,8 @@ test('PUT 新字段名映射、密文/掩码与清除', async (t) => {
   assert.equal(setting(db, 'subscription_check_flow_threshold'), '75');
   assert.equal(setting(db, 'subscription_check_expire_days'), '10');
   assert.equal(setting(db, 'book_source_check_interval_hours'), '72');
+  assert.equal(setting(db, 'aggregate_expiry_reminder_days'), '14');
+  assert.equal(updated.aggregateExpiryReminderDays, 14);
   assert.equal(setting(db, 'version_retention_count'), '20');
   const cipher = setting(db, 'ai_api_key');
   assert.match(cipher, /^v1\./);
@@ -117,6 +120,10 @@ test('非法字段整单 422、不落任何字段；旧字段名/未知字段/�
     [{ flowThreshold: 50.5 }, 'body.flowThreshold'],
     [{ expireDays: 31 }, 'body.expireDays'],
     [{ notificationDedupeMinutes: 0 }, 'body.notificationDedupeMinutes'],
+    [{ aggregateExpiryReminderDays: 0 }, 'body.aggregateExpiryReminderDays'],
+    [{ aggregateExpiryReminderDays: 61 }, 'body.aggregateExpiryReminderDays'],
+    [{ aggregateExpiryReminderDays: 7.5 }, 'body.aggregateExpiryReminderDays'],
+    [{ aggregateExpiryReminderDays: '7' }, 'body.aggregateExpiryReminderDays'],
     [{ bookSourceCheckIntervalHours: 48 }, 'body.bookSourceCheckIntervalHours'],
     [{ versionRetentionCount: 9 }, 'body.versionRetentionCount'],
     [{ versionRetentionCount: 201 }, 'body.versionRetentionCount'],

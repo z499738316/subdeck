@@ -84,3 +84,40 @@ describe('通知记录刷新与状态', () => {
     expect(await screen.findByText('已显示 20 / 25 条（最多 100 条）')).toBeInTheDocument();
   });
 });
+
+describe('通知记录 · 4.5.0 新事件标签', () => {
+  it('展示服务端中文 eventLabel，不出现原始事件名', async () => {
+    const events = [
+      ['host_offline', '主机离线'],
+      ['host_recovered', '主机恢复'],
+      ['host_threshold_alert', '主机资源告警'],
+      ['service_cert_expiring', '服务证书即将到期'],
+      ['aggregate_expiring', '聚合即将到期'],
+      ['aggregate_expired', '聚合到期'],
+    ];
+    apiMocks.notificationDeliveries.mockResolvedValue({
+      data: events.map(([eventType, eventLabel], index) => ({
+        id: index + 1,
+        createdAt: '2026-12-07T10:00:00+08:00',
+        eventType,
+        eventLabel,
+        objectName: `对象 ${index + 1}`,
+        channelId: 1,
+        channelName: '主渠道',
+        result: 'success',
+        reason: '',
+        attempts: 1,
+        durationMs: 10,
+      })),
+      pagination: { page: 1, pageSize: 20, total: 6, totalPages: 1, hasMore: false },
+      meta: { retentionDays: 30 },
+    });
+    renderWithProviders(<NotificationLogsTab />, { route: '/logs?tab=notify' });
+    for (const [, label] of events) {
+      expect((await screen.findAllByText(label)).length).toBeGreaterThan(0);
+    }
+    for (const [eventType] of events) {
+      expect(screen.queryByText(eventType)).not.toBeInTheDocument();
+    }
+  });
+});

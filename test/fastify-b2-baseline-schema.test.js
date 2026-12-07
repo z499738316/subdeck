@@ -12,7 +12,14 @@ import { initDb } from '../src/platform/db.js';
  */
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCHEMA_DOC = path.join(REPO_ROOT, 'docs', 'schema-3.0.md');
-const NEW_TABLES = ['app_meta', 'auth_sessions'];
+const NEW_TABLES = [
+  'app_meta',
+  'auth_sessions',
+  'host_alert_state',
+  'service_cert_notice_state',
+  'aggregate_expiry_notice_state',
+  'mcp_aggregate_expiry_notice_state',
+];
 const LEGACY_COLUMNS = [
   ['resources', 'ai_key'],
   ['resources', 'access_token'],
@@ -67,7 +74,7 @@ const BOOLEAN_COLUMNS = {
   ai_upstream_keys: ['enabled'],
   subscription_states: ['enabled'],
   notification_channels: ['enabled', 'allow_private'],
-  hosts: ['auto_update'],
+  hosts: ['auto_update', 'alert_enabled', 'offline_notified', 'offline_suppressed'],
   service_monitors: ['notify_enabled', 'enabled'],
   mcp_servers: ['enabled', 'direct_enabled', 'builtin', 'locked'],
   mcp_profiles: ['readonly'],
@@ -197,16 +204,19 @@ test('baseline：空库一次应用、schema_migrations 记录与完整性', (t)
   const result = initDb({ dataDir });
   const dbPath = path.join(dataDir, 'subdeck.db');
   try {
-    assert.equal(result.applied.length, 1);
+    assert.equal(result.applied.length, 2);
     assert.equal(result.applied[0].version, '001');
+    assert.equal(result.applied[1].version, '002');
     assert.equal(fs.statSync(dbPath).mode & 0o777, 0o600);
     assert.equal(fs.existsSync(path.join(dataDir, 'secret.key')), false);
     const record = result.db
       .prepare('SELECT version, name, checksum, applied_at FROM schema_migrations')
       .all();
-    assert.equal(record.length, 1);
+    assert.equal(record.length, 2);
     assert.equal(record[0].version, '001');
     assert.equal(record[0].name, 'baseline_3_0');
+    assert.equal(record[1].version, '002');
+    assert.equal(record[1].name, 'monitoring_alerts');
     assert.match(record[0].applied_at, /^\d{4}-\d{2}-\d{2}T/);
     const integrity = result.db.prepare('PRAGMA integrity_check').get();
     assert.equal(integrity.integrity_check, 'ok');
@@ -221,8 +231,8 @@ test('baseline：表集合/关键列/legacy 列/family_* 与三张新表', (t) =
   const result = initDb({ dataDir });
   try {
     const tables = listTables(result.db);
-    assert.equal(tables.length, 42);
-    assert.equal(tables.filter((name) => name !== 'schema_migrations').length, 41);
+    assert.equal(tables.length, 46);
+    assert.equal(tables.filter((name) => name !== 'schema_migrations').length, 45);
     for (const table of NEW_TABLES) assert.equal(tables.includes(table), true);
     assert.equal(tables.includes('family_services'), false);
     assert.equal(tables.includes('family_service_checks'), false);
@@ -234,7 +244,7 @@ test('baseline：表集合/关键列/legacy 列/family_* 与三张新表', (t) =
     assert.equal(tableInfo(result.db, 'aggregates').length, 16);
     assert.equal(tableInfo(result.db, 'access_logs').length, 23);
     assert.equal(tableInfo(result.db, 'audit_logs').length, 11);
-    assert.equal(tableInfo(result.db, 'hosts').length, 23);
+    assert.equal(tableInfo(result.db, 'hosts').length, 34);
     assert.equal(tableInfo(result.db, 'service_monitors').length, 31);
     assert.equal(result.db.prepare('SELECT COUNT(*) AS count FROM auth_sessions').get().count, 0);
     const authColumns = tableInfo(result.db, 'auth_sessions').map((row) => row.name);

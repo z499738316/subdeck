@@ -1,16 +1,13 @@
 import { Controller, type UseFormReturn } from 'react-hook-form';
 import { FormField } from '@/components/common/form-field';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Input, NativeSelect } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import type { NotificationChannelView } from '@/lib/contracts/generated';
-import { cn } from '@/lib/utils';
 import { ChannelTypeFields } from './channel-type-fields';
+import { EventChoices } from './event-choices';
 import {
   CHANNEL_TYPES,
   CHANNEL_TYPE_META,
-  NOTIFICATION_EVENTS,
-  NOTIFICATION_EVENT_LABELS,
   isChannelType,
   type ChannelFormValues,
   type ChannelType,
@@ -71,49 +68,13 @@ function TypeField({
 function EventsField({ form }: { form: UseFormReturn<ChannelFormValues> }) {
   const error = form.formState.errors.events?.message;
   return (
-    <FormField
-      label="触发事件"
-      error={error}
-      hint="至少选择一个；同一事件在同一渠道内按去重窗口合并。已有渠道不会自动勾选新增的 MCP 事件。"
-    >
-      <Controller
-        control={form.control}
-        name="events"
-        render={({ field }) => (
-          <div className="flex flex-col gap-2" data-testid="field-channel-events">
-            <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-              {NOTIFICATION_EVENTS.map((event) => {
-                const checked = field.value.includes(event);
-                return (
-                  <label
-                    key={event}
-                    className={cn(
-                      'flex min-h-10 cursor-pointer items-center gap-2 rounded-sm border border-border-soft bg-surface-sunken px-2.5 py-2.5 text-meta text-text',
-                      checked && 'border-accent bg-accent-soft',
-                    )}
-                  >
-                    <Checkbox
-                      checked={checked}
-                      onCheckedChange={(next) => {
-                        field.onChange(
-                          next === true
-                            ? [...field.value, event]
-                            : field.value.filter((item) => item !== event),
-                        );
-                      }}
-                    />
-                    {NOTIFICATION_EVENT_LABELS[event]}
-                  </label>
-                );
-              })}
-            </div>
-            <p className="text-meta text-muted" data-testid="notify-mcp-events-hint">
-              新增的「MCP 巡检失败」「MCP 工具变更」需手动勾选；新渠道默认全选。
-            </p>
-          </div>
-        )}
-      />
-    </FormField>
+    <Controller
+      control={form.control}
+      name="events"
+      render={({ field }) => (
+        <EventChoices value={field.value} error={error ?? null} onChange={field.onChange} />
+      )}
+    />
   );
 }
 

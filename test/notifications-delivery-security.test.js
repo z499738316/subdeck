@@ -16,6 +16,7 @@ import test from 'node:test';
 import { normalizeChannelFields } from '../src/modules/b3b/notifications/normalize/index.js';
 import {
   NOTIFICATION_EVENTS,
+  DEFAULT_CHANNEL_EVENTS,
   RESERVED_WEBHOOK_HEADERS,
   isSupportedType,
 } from '../src/modules/b3b/notifications/channels.js';
@@ -45,6 +46,7 @@ const BODY_HEADERS = [
 const DELIVERY_DEPS = Object.freeze({ clampText });
 const NORMALIZE_DEPS = Object.freeze({
   NOTIFICATION_EVENTS,
+  DEFAULT_CHANNEL_EVENTS,
   clampText,
   isSupportedType,
   reservedWebhookHeaders: RESERVED_WEBHOOK_HEADERS,

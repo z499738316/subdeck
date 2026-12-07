@@ -15,63 +15,19 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { FormField } from '@/components/common/form-field';
+import { HostAlertSection } from './host-alert-fields';
 import { HostAutoUpdateConfirmDialog } from './host-auto-update-dialog';
 import { HostExpiryField } from './host-expiry-field';
 import { HostTagInput } from './host-tag-input';
 import {
-  validateHostExpiry,
-  validateHostGroup,
-  validateHostName,
-  validateHostTags,
-} from './hosts-model';
-
-interface FieldErrors {
-  name: string | null;
-  group: string | null;
-  expiry: string | null;
-  tags: string | null;
-}
-
-const NO_ERRORS: FieldErrors = { name: null, group: null, expiry: null, tags: null };
-
-interface FormValues {
-  name: string;
-  group: string;
-  expiry: string;
-  tags: string[];
-  autoUpdate: boolean;
-}
-
-function initialValues(host: HostItem | null): FormValues {
-  return {
-    name: host?.name ?? '',
-    group: host?.group ?? '',
-    expiry: host?.expiresAt ?? '',
-    tags: host?.tags ?? [],
-    autoUpdate: host?.autoUpdate === true,
-  };
-}
-
-function validateForm(values: FormValues, host: HostItem | null, hosts: HostItem[]): FieldErrors {
-  const otherNames = hosts.filter((item) => item.id !== host?.id).map((item) => item.name);
-  return {
-    name: validateHostName(values.name, otherNames),
-    group: validateHostGroup(values.group),
-    expiry: validateHostExpiry(values.expiry),
-    tags: validateHostTags(values.tags),
-  };
-}
-
-function buildInput(values: FormValues, editing: boolean): HostMutationInput {
-  const input: HostMutationInput = {
-    name: values.name.trim(),
-    group: values.group.trim(),
-    expiresAt: values.expiry.trim() || null,
-    tags: values.tags.map((tag) => tag.trim()),
-  };
-  if (editing) input.autoUpdate = values.autoUpdate;
-  return input;
-}
+  NO_FORM_ERRORS,
+  type HostFormErrors,
+  type HostFormValues,
+  buildHostFormInput,
+  hasHostFormErrors,
+  initialHostFormValues,
+  validateHostForm,
+} from './host-form-model';
 
 function HostIdentityFields({
   values,
@@ -79,10 +35,10 @@ function HostIdentityFields({
   saving,
   onChange,
 }: {
-  values: FormValues;
-  errors: FieldErrors;
+  values: HostFormValues;
+  errors: HostFormErrors;
   saving: boolean;
-  onChange: (patch: Partial<FormValues>) => void;
+  onChange: (patch: Partial<HostFormValues>) => void;
 }) {
   return (
     <>
@@ -168,13 +124,13 @@ function HostFormFields({
   autoUpdateRef,
   onChange,
 }: {
-  values: FormValues;
-  errors: FieldErrors;
+  values: HostFormValues;
+  errors: HostFormErrors;
   saving: boolean;
   editing: boolean;
   formError: string | null;
   autoUpdateRef: RefObject<HTMLButtonElement | null>;
-  onChange: (patch: Partial<FormValues>) => void;
+  onChange: (patch: Partial<HostFormValues>) => void;
 }) {
   return (
     <DialogBody className="flex flex-col gap-4">
@@ -191,6 +147,15 @@ function HostFormFields({
         disabled={saving}
         onChange={(tags) => onChange({ tags })}
       />
+      {editing ? (
+        <HostAlertSection
+          name={values.name}
+          values={values}
+          errors={errors}
+          saving={saving}
+          onChange={onChange}
+        />
+      ) : null}
       {editing ? (
         <HostAutoUpdateField
           checked={values.autoUpdate}
@@ -238,8 +203,8 @@ function HostFormFooter({
 }
 
 function useHostFormState(open: boolean, host: HostItem | null) {
-  const [values, setValues] = useState<FormValues>(() => initialValues(host));
-  const [errors, setErrors] = useState<FieldErrors>(NO_ERRORS);
+  const [values, setValues] = useState<HostFormValues>(() => initialHostFormValues(host));
+  const [errors, setErrors] = useState<HostFormErrors>(NO_FORM_ERRORS);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -250,8 +215,8 @@ function useHostFormState(open: boolean, host: HostItem | null) {
       setConfirmOpen(false);
       return;
     }
-    setValues(initialValues(host));
-    setErrors(NO_ERRORS);
+    setValues(initialHostFormValues(host));
+    setErrors(NO_FORM_ERRORS);
     setFormError(null);
     setConfirmOpen(false);
   }, [open, host]);
@@ -296,18 +261,18 @@ function useHostFormActions({
     }
   };
   const handleSubmit = () => {
-    const nextErrors = validateForm(values, host, hosts);
+    const nextErrors = validateHostForm(values, host, hosts);
     form.setErrors(nextErrors);
     setFormError(null);
-    if (Object.values(nextErrors).some(Boolean)) return;
+    if (hasHostFormErrors(nextErrors)) return;
     if (host && !host.autoUpdate && values.autoUpdate) {
       form.setConfirmOpen(true);
       return;
     }
-    void submitInput(buildInput(values, Boolean(host)));
+    void submitInput(buildHostFormInput(values, Boolean(host)));
   };
   const confirm = async () => {
-    await submitInput(buildInput({ ...values, autoUpdate: true }, true));
+    await submitInput(buildHostFormInput({ ...values, autoUpdate: true }, true));
     // 成功时表单随之关闭；失败时按 02 §2.4 关闭确认框，错误留在表单内。
     form.setConfirmOpen(false);
   };

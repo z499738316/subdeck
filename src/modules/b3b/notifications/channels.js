@@ -22,6 +22,28 @@ export const NOTIFICATION_EVENTS = Object.freeze([
   'ai_budget_alert',
   'service_down',
   'service_recovered',
+  'host_offline',
+  'host_recovered',
+  'host_threshold_alert',
+  'service_cert_expiring',
+  'aggregate_expiring',
+  'aggregate_expired',
+]);
+/**
+ * 新建渠道的默认订阅集合：只包含 4.5.0 之前已有的 10 类事件。
+ * 主机/证书/聚合 6 类新事件必须手动勾选，避免升级后产生非预期外发。
+ */
+export const DEFAULT_CHANNEL_EVENTS = Object.freeze([
+  'source_sync_failed',
+  'subscription_threshold',
+  'book_source_check_failed',
+  'ai_gateway_error_burst',
+  'tvbox_check_failed',
+  'mcp_check_failed',
+  'mcp_tools_changed',
+  'ai_budget_alert',
+  'service_down',
+  'service_recovered',
 ]);
 export const NOTIFICATION_MAX_CHANNELS = 10;
 export const DELIVERY_RETENTION_DAYS = 30;
@@ -41,6 +63,12 @@ export const EVENT_LABELS = Object.freeze({
   ai_budget_alert: 'AI 预算告警',
   service_down: '服务离线',
   service_recovered: '服务恢复',
+  host_offline: '主机离线',
+  host_recovered: '主机恢复',
+  host_threshold_alert: '主机资源告警',
+  service_cert_expiring: '服务证书即将到期',
+  aggregate_expiring: '聚合即将到期',
+  aggregate_expired: '聚合到期',
   test: '测试',
 });
 export const RESERVED_WEBHOOK_HEADERS = Object.freeze([
@@ -169,6 +197,7 @@ export function publicChannel(crypto, row) {
 
 const NORMALIZE_DEPS = Object.freeze({
   NOTIFICATION_EVENTS,
+  DEFAULT_CHANNEL_EVENTS,
   clampText,
   isSupportedType,
   reservedWebhookHeaders: RESERVED_WEBHOOK_HEADERS,

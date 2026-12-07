@@ -35,7 +35,7 @@ function columnNames(db, table) {
 
 function assertBaselineShape(db) {
   const tables = tableNames(db);
-  assert.equal(tables.length, 42, tables.join(','));
+  assert.equal(tables.length, 46, tables.join(','));
   for (const table of LEGACY_TABLES) assert.equal(tables.includes(table), false, table);
   const resources = columnNames(db, 'resources');
   assert.equal(resources.includes('ai_key'), false);
@@ -85,7 +85,7 @@ test('空 baseline：三域主路径落在 3.0 库，auth_sessions 0 行，审�
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get().n, 0);
 });
 
-test('2.10.2 夹具迁移：表 42、无 legacy 列、密文可解、audit 可读、派生表为空', async (t) => {
+test('2.10.2 夹具迁移：表 46、无 legacy 列、密文可解、audit 可读、派生表为空', async (t) => {
   const fixture = createFixture();
   const target = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-b3a-migrate-'));
   t.after(() => {

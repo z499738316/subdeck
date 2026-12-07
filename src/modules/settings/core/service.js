@@ -117,6 +117,7 @@ export function createSettingsService(deps) {
     revealAiKey: () => reader.readAiConfig().apiKey,
     readAiConfig: reader.readAiConfig,
     readLogRetentionDays: reader.readLogRetentionDays,
+    readAggregateExpiryReminderDays: reader.readAggregateExpiryReminderDays,
     getIcpNumber: reader.getIcpNumber,
     getPoliceNumber: reader.getPoliceNumber,
   };

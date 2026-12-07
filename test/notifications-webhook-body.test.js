@@ -8,6 +8,7 @@ import http from 'node:http';
 import test from 'node:test';
 import {
   NOTIFICATION_EVENTS,
+  DEFAULT_CHANNEL_EVENTS,
   RESERVED_WEBHOOK_HEADERS,
   isSupportedType,
   publicChannel,
@@ -25,6 +26,7 @@ const DELIVERY_IMPLS = await Promise.all([
 ]);
 const NORMALIZE_DEPS = Object.freeze({
   NOTIFICATION_EVENTS,
+  DEFAULT_CHANNEL_EVENTS,
   clampText,
   isSupportedType,
   reservedWebhookHeaders: RESERVED_WEBHOOK_HEADERS,

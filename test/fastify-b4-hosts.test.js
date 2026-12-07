@@ -49,6 +49,12 @@ const HOST_VIEW_KEYS = [
   'lastRotatedAt',
   'agentVersion',
   'autoUpdate',
+  'alertEnabled',
+  'alertCpuPct',
+  'alertMemoryPct',
+  'alertDiskPct',
+  'alertLoadPerCore',
+  'alertDurationMinutes',
   'lastUpgrade',
   'rateUp',
   'rateDown',
@@ -117,6 +123,12 @@ function assertHostView(data) {
   assert.match(data.tokenHint, /^hk_••••[A-Za-z0-9]{4}$/);
   assert.ok(Array.isArray(data.tags));
   assert.equal(typeof data.autoUpdate, 'boolean');
+  assert.equal(typeof data.alertEnabled, 'boolean');
+  assert.equal(data.alertCpuPct, 90);
+  assert.equal(data.alertMemoryPct, 90);
+  assert.equal(data.alertDiskPct, 90);
+  assert.equal(data.alertLoadPerCore, 2);
+  assert.equal(data.alertDurationMinutes, 5);
   assert.equal(data.series.down.length, 60);
   assert.equal(data.series.up.length, 60);
   assertNoSecret(data, 'HostView');

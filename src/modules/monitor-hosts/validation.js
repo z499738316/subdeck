@@ -21,6 +21,21 @@ export const REPORT_TS_PAST_SECONDS = 600;
 export const REPORT_TS_FUTURE_SECONDS = 60;
 export const VIRT_TYPES = new Set(['kvm', 'lxc', 'docker', 'physical', 'unknown']);
 
+// 主机资源告警默认值与合法区间（4.5.0；服务端为准，前端同口径）。
+export const HOST_ALERT_DEFAULTS = Object.freeze({
+  alertCpuPct: 90,
+  alertMemoryPct: 90,
+  alertDiskPct: 90,
+  alertLoadPerCore: 2,
+  alertDurationMinutes: 5,
+});
+export const HOST_ALERT_PCT_MIN = 1;
+export const HOST_ALERT_PCT_MAX = 100;
+export const HOST_ALERT_LOAD_MIN = 0.1;
+export const HOST_ALERT_LOAD_MAX = 100;
+export const HOST_ALERT_DURATION_MIN = 1;
+export const HOST_ALERT_DURATION_MAX = 60;
+
 const REPORT_FIELDS = new Set([
   'ts',
   'cpu_pct',
@@ -191,6 +206,62 @@ export function normalizeHostUpdate(body) {
       throw new HttpError(400, '自动升级开关必须是布尔值');
     }
     changes.autoUpdate = source.autoUpdate;
+  }
+  for (const [field, value] of readAlertChanges(source)) changes[field] = value;
+  return changes;
+}
+
+/** 十进制判断：放大 10 倍后与最近整数相差小于浮点容差，即最多 1 位小数。 */
+function hasAtMostOneDecimal(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return false;
+  const scaled = value * 10;
+  return Math.abs(scaled - Math.round(scaled)) < 1e-9;
+}
+
+// 告警字段严格校验：拒绝字符串、NaN/Infinity、小数百分比与越界值（SEC-05）。
+function readAlertChanges(source) {
+  const changes = [];
+  if (hasOwn(source, 'alertEnabled')) {
+    if (typeof source.alertEnabled !== 'boolean') {
+      throw new HttpError(400, '资源告警开关必须是布尔值');
+    }
+    changes.push(['alertEnabled', source.alertEnabled]);
+  }
+  for (const [field, label] of [
+    ['alertCpuPct', 'CPU 使用率'],
+    ['alertMemoryPct', '内存使用率'],
+    ['alertDiskPct', '磁盘使用率'],
+  ]) {
+    if (!hasOwn(source, field)) continue;
+    const value = source[field];
+    if (!Number.isSafeInteger(value) || value < HOST_ALERT_PCT_MIN || value > HOST_ALERT_PCT_MAX) {
+      throw new HttpError(400, `${label}需为 ${HOST_ALERT_PCT_MIN}–${HOST_ALERT_PCT_MAX} 的整数`);
+    }
+    changes.push([field, value]);
+  }
+  if (hasOwn(source, 'alertLoadPerCore')) {
+    const value = source.alertLoadPerCore;
+    if (!hasAtMostOneDecimal(value) || value < HOST_ALERT_LOAD_MIN || value > HOST_ALERT_LOAD_MAX) {
+      throw new HttpError(
+        400,
+        `每核负载需为 ${HOST_ALERT_LOAD_MIN.toFixed(1)}–${HOST_ALERT_LOAD_MAX.toFixed(1)}，最多 1 位小数`,
+      );
+    }
+    changes.push(['alertLoadPerCore', Math.round(value * 10) / 10]);
+  }
+  if (hasOwn(source, 'alertDurationMinutes')) {
+    const value = source.alertDurationMinutes;
+    if (
+      !Number.isSafeInteger(value) ||
+      value < HOST_ALERT_DURATION_MIN ||
+      value > HOST_ALERT_DURATION_MAX
+    ) {
+      throw new HttpError(
+        400,
+        `连续满足时长需为 ${HOST_ALERT_DURATION_MIN}–${HOST_ALERT_DURATION_MAX} 的整数分钟`,
+      );
+    }
+    changes.push(['alertDurationMinutes', value]);
   }
   return changes;
 }

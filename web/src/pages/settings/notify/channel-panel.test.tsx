@@ -41,8 +41,15 @@ describe('通知渠道面板 · 上限与新增', () => {
     expect(screen.getByTestId('action-add-channel')).toBeDisabled();
     expect(screen.getByText(/已达到 10 个渠道上限/)).toBeInTheDocument();
   });
+});
 
-  it('新增 Webhook 渠道展示类型字段、10 类事件与测试请求', async () => {
+describe('通知渠道面板 · 新增表单', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    apiMocks.notificationChannels.mockResolvedValue({ data: [] });
+  });
+
+  it('新增 Webhook 渠道展示类型字段、16 类事件与测试请求', async () => {
     const user = userEvent.setup();
     apiMocks.testNotificationDraft.mockResolvedValue({
       data: { ok: true, message: '测试通知已发送' },
@@ -62,10 +69,14 @@ describe('通知渠道面板 · 上限与新增', () => {
     expect(screen.getByTestId('field-channel-signing-secret')).toBeInTheDocument();
     expect(
       screen.getByTestId('field-channel-events').querySelectorAll('[role="checkbox"]'),
-    ).toHaveLength(10);
-    expect(screen.getByTestId('notify-mcp-events-hint')).toHaveTextContent(
-      '新增的「MCP 巡检失败」「MCP 工具变更」需手动勾选；新渠道默认全选。',
+    ).toHaveLength(16);
+    expect(screen.getByTestId('notify-events-hint')).toHaveTextContent(
+      '新增的主机、证书与聚合事件需手动勾选；主机资源告警按主机配置。',
     );
+    expect(screen.getByTestId('notify-events-count')).toHaveTextContent('选中 10 / 16');
+    expect(screen.getByRole('checkbox', { name: '主机离线' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: '服务证书即将到期' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: '聚合到期' })).not.toBeChecked();
 
     await user.type(screen.getByTestId('field-channel-url'), 'https://example.com/hook');
     await user.click(screen.getByTestId('action-test-draft-channel'));
@@ -153,8 +164,15 @@ describe('通知渠道面板 · 校验与编辑', () => {
     expect(await screen.findByText('Webhook URL 不能为空')).toBeInTheDocument();
     expect(apiMocks.createNotificationChannel).not.toHaveBeenCalled();
   });
+});
 
-  it('does not auto-select new MCP events when editing an existing channel', async () => {
+describe('通知渠道面板 · 新事件默认不勾选', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    apiMocks.notificationChannels.mockResolvedValue({ data: [] });
+  });
+
+  it('does not auto-select new host/cert/aggregate events when editing an existing channel', async () => {
     const user = userEvent.setup();
     apiMocks.notificationChannels.mockResolvedValue({
       data: [makeChannel({ events: ['source_sync_failed', 'tvbox_check_failed'] })],
@@ -165,11 +183,13 @@ describe('通知渠道面板 · 校验与编辑', () => {
     const checkboxes = screen
       .getByTestId('field-channel-events')
       .querySelectorAll('[role="checkbox"]');
-    expect(checkboxes).toHaveLength(10);
+    expect(checkboxes).toHaveLength(16);
     expect(screen.getByRole('checkbox', { name: '来源同步失败' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'TVBox 体检失败' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'MCP 巡检失败' })).not.toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'MCP 工具变更' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: '主机离线' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: '主机资源告警' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: '聚合即将到期' })).not.toBeChecked();
   });
 });
 
@@ -179,14 +199,26 @@ describe('通知渠道面板 · 事件布局', () => {
     apiMocks.notificationChannels.mockResolvedValue({ data: [] });
   });
 
-  it('renders event labels in a single column on narrow screens', async () => {
+  it('renders grouped event labels in single-column grids on narrow screens', async () => {
     const user = userEvent.setup();
     renderWithProviders(<ChannelPanel />);
     await user.click(await screen.findByTestId('action-add-channel'));
-    const grid = screen.getByTestId('field-channel-events').firstElementChild;
-    expect(grid).toHaveClass('grid-cols-1', 'md:grid-cols-2');
+    const fieldset = screen.getByTestId('field-channel-events');
+    expect(fieldset.tagName).toBe('FIELDSET');
+    expect(fieldset.querySelector('.grid-cols-1')).not.toBeNull();
+    expect(fieldset.querySelector('.md\\:grid-cols-2')).not.toBeNull();
+    expect(screen.getByText('来源与订阅')).toBeInTheDocument();
+    expect(screen.getByText('AI、MCP 与 TVBox')).toBeInTheDocument();
+    expect(screen.getByText('服务、主机与到期')).toBeInTheDocument();
     expect(screen.getByText('MCP 巡检失败')).toBeInTheDocument();
-    expect(screen.getByText('MCP 工具变更')).toBeInTheDocument();
+    expect(screen.getByText('主机资源告警')).toBeInTheDocument();
+  });
+});
+
+describe('通知渠道面板 · 编辑凭据', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    apiMocks.notificationChannels.mockResolvedValue({ data: [] });
   });
 
   it('编辑已保存渠道清除凭据需确认，保存提交 clearUrl', async () => {

@@ -84,6 +84,26 @@ export function insertHostRow(db, { name, group, expiresAt, tags, tokenParts }) 
   }
 }
 
+const ALERT_COLUMNS = Object.freeze({
+  alertEnabled: 'alert_enabled',
+  alertCpuPct: 'alert_cpu_pct',
+  alertMemoryPct: 'alert_memory_pct',
+  alertDiskPct: 'alert_disk_pct',
+  alertLoadPerCore: 'alert_load_per_core',
+  alertDurationMinutes: 'alert_duration_minutes',
+});
+
+function alertAssignments(changes) {
+  const assignments = [];
+  const values = [];
+  for (const [field, column] of Object.entries(ALERT_COLUMNS)) {
+    if (!Object.hasOwn(changes, field)) continue;
+    assignments.push(`${column} = ?`);
+    values.push(field === 'alertEnabled' ? (changes[field] ? 1 : 0) : changes[field]);
+  }
+  return { assignments, values };
+}
+
 export function updateHostRow(db, id, changes) {
   const assignments = [];
   const values = [];
@@ -107,11 +127,33 @@ export function updateHostRow(db, id, changes) {
     assignments.push('auto_update = ?');
     values.push(changes.autoUpdate ? 1 : 0);
   }
+  const alert = alertAssignments(changes);
+  let resetAlert = false;
+  if (Object.hasOwn(changes, 'alertEnabled')) {
+    const current = db.prepare('SELECT alert_enabled FROM hosts WHERE id = ?').get(id);
+    const wasEnabled = Number(current?.alert_enabled) === 1;
+    if (wasEnabled !== changes.alertEnabled) {
+      // 开启/关闭都重新计时：开启后只统计开启时刻之后的样本，关闭时清掉冷却状态。
+      assignments.push('alert_enabled_at_ms = ?');
+      values.push(changes.alertEnabled ? Date.now() : 0);
+      resetAlert = true;
+    }
+  }
+  assignments.push(...alert.assignments);
+  values.push(...alert.values);
   assignments.push('updated_at = ?');
   values.push(new Date().toISOString(), id);
+  db.exec('BEGIN IMMEDIATE');
   try {
     db.prepare(`UPDATE hosts SET ${assignments.join(', ')} WHERE id = ?`).run(...values);
+    if (resetAlert) db.prepare('DELETE FROM host_alert_state WHERE host_id = ?').run(id);
+    db.exec('COMMIT');
   } catch (error) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* 已经回滚或事务未开启 */
+    }
     throw mapConstraintError(error);
   }
 }
@@ -201,6 +243,14 @@ export function toHostItem(row, nowMs, entry) {
     lastRotatedAt: row.last_rotated_at || null,
     agentVersion: row.last_agent_version || '',
     autoUpdate: row.auto_update === 1,
+    alertEnabled: Number(row.alert_enabled) === 1,
+    alertCpuPct: Number(row.alert_cpu_pct) || 90,
+    alertMemoryPct: Number(row.alert_memory_pct) || 90,
+    alertDiskPct: Number(row.alert_disk_pct) || 90,
+    alertLoadPerCore: Number.isFinite(Number(row.alert_load_per_core))
+      ? Number(row.alert_load_per_core)
+      : 2,
+    alertDurationMinutes: Number(row.alert_duration_minutes) || 5,
     lastUpgrade: parseLastUpgrade(row),
     rateUp: entry ? entry.rateUp : null,
     rateDown: entry ? entry.rateDown : null,

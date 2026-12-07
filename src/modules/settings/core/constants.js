@@ -41,6 +41,15 @@ export const CHECK_EXPIRE_DAYS_DEFAULT = 7;
 export const NOTIFY_DEDUPE_MINUTES_DEFAULT = 10;
 
 /*
+ * 聚合到期提醒提前天数（4.5.0）。全局设置，只对启用且带到期时间的普通聚合与
+ * MCP 聚合生效；缺失/非法回落默认 7 天，合法范围 1–60 的整数天。
+ * 修改后下一轮到期扫描对已存在记录生效（不逐聚合配置）。
+ */
+export const AGGREGATE_EXPIRY_REMINDER_DAYS_DEFAULT = 7;
+export const AGGREGATE_EXPIRY_REMINDER_DAYS_MIN = 1;
+export const AGGREGATE_EXPIRY_REMINDER_DAYS_MAX = 60;
+
+/*
  * D3 书源体检设置（1.24.0）。只增不改：缺省自动体检关闭、间隔 24 小时。
  * 新键 book_source_check_auto / book_source_check_interval_hours。
  */

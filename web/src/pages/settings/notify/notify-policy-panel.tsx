@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { BookOpen } from 'lucide-react';
 import { useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, type UseFormReturn } from 'react-hook-form';
 import { Link } from 'react-router-dom';
 import { FormField } from '@/components/common/form-field';
 import { SectionPanel } from '@/components/common/section-panel';
@@ -49,43 +49,77 @@ function NotifyPolicyActions({ saving }: { saving: boolean }) {
   );
 }
 
-export function NotifyPolicyPanel({ defaultDedupe }: { defaultDedupe: number }) {
+function PolicyFields({ form }: { form: UseFormReturn<NotifyPolicyValues> }) {
+  return (
+    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+      <FormField
+        label="去重窗口"
+        htmlFor="notify-dedupe"
+        hint="范围 1–60 分钟。订阅阈值另受每订阅 24 小时限制，来源同步失败另受每资源 24 小时限制，AI 聚合批量报错另受每聚合/模型 30 分钟限制。"
+        error={form.formState.errors.dedupe?.message}
+      >
+        <div className="flex items-center gap-2">
+          <Input
+            id="notify-dedupe"
+            data-testid="field-notify-dedupe"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={60}
+            step={1}
+            className="max-w-[160px]"
+            {...form.register('dedupe')}
+          />
+          <span className="text-meta text-muted">分钟</span>
+        </div>
+      </FormField>
+      <FormField
+        label="聚合到期提醒"
+        htmlFor="notify-aggregate-days"
+        hint="提前提醒天数，范围 1–60 天，默认 7 天。"
+        error={form.formState.errors.aggregateDays?.message}
+      >
+        <div className="flex items-center gap-2">
+          <Input
+            id="notify-aggregate-days"
+            data-testid="field-notify-aggregate-days"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={60}
+            step={1}
+            className="max-w-[160px]"
+            {...form.register('aggregateDays')}
+          />
+          <span className="text-meta text-muted">天</span>
+        </div>
+      </FormField>
+    </div>
+  );
+}
+
+export function NotifyPolicyPanel({
+  defaultDedupe,
+  defaultAggregateDays,
+}: {
+  defaultDedupe: number;
+  defaultAggregateDays: number;
+}) {
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<NotifyPolicyNote>(null);
   const form = useForm<NotifyPolicyValues>({
     resolver: zodResolver(notifyPolicySchema),
-    defaultValues: { dedupe: String(defaultDedupe ?? 10) },
+    defaultValues: {
+      dedupe: String(defaultDedupe ?? 10),
+      aggregateDays: String(defaultAggregateDays ?? 7),
+    },
   });
   const submit = useNotifyPolicySubmit({ form, setSaving, setNote });
 
   return (
-    <SectionPanel
-      title="通知策略"
-      meta="同一事件在同一渠道内去重"
-      data-testid="panel-notify-policy"
-    >
+    <SectionPanel title="通知策略" meta="去重与到期提醒" data-testid="panel-notify-policy">
       <form className="flex flex-col gap-3" onSubmit={submit} noValidate>
-        <FormField
-          label="去重窗口"
-          htmlFor="notify-dedupe"
-          hint="范围 1–60 分钟。订阅阈值另受每订阅 24 小时限制，来源同步失败另受每资源 24 小时限制，AI 聚合批量报错另受每聚合/模型 30 分钟限制。"
-          error={form.formState.errors.dedupe?.message}
-        >
-          <div className="flex items-center gap-2">
-            <Input
-              id="notify-dedupe"
-              data-testid="field-notify-dedupe"
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={60}
-              step={1}
-              className="max-w-[160px]"
-              {...form.register('dedupe')}
-            />
-            <span className="text-meta text-muted">分钟</span>
-          </div>
-        </FormField>
+        <PolicyFields form={form} />
         <FixedRules />
         {note ? (
           <p

@@ -32,6 +32,7 @@ export const WRITABLE_FIELDS = Object.freeze([
   'flowThreshold',
   'expireDays',
   'notificationDedupeMinutes',
+  'aggregateExpiryReminderDays',
   'bookSourceCheckAutoEnabled',
   'aiBudgetEnforcement',
   'bookSourceCheckIntervalHours',
@@ -166,6 +167,7 @@ function validateCheckFields(body, mapped, fail, has) {
     ['flowThreshold', 50, 95, 'checkFlowThreshold'],
     ['expireDays', 1, 30, 'checkExpireDays'],
     ['notificationDedupeMinutes', 1, 60, 'notificationDedupeMinutes'],
+    ['aggregateExpiryReminderDays', 1, 60, 'aggregateExpiryReminderDays'],
   ]) {
     if (!has(field)) continue;
     const value = parseBoundedInt(body[field], min, max);

@@ -20,15 +20,19 @@ export const SIGNING_SECRET_MAX = 256;
 export const NEW_CHANNEL_TYPES = new Set(['email']);
 
 function readCommonChannelFields(input, existing, type, converting, errors, deps) {
-  const { NOTIFICATION_EVENTS, clampText } = deps;
+  const { NOTIFICATION_EVENTS, DEFAULT_CHANNEL_EVENTS, clampText } = deps;
   const name = clampText(input.name !== undefined ? input.name : existing?.name, 64);
   if (!name) errors.push('渠道名称不能为空');
 
   let events;
   if (input.events === undefined) {
-    events = existing?.events || [...NOTIFICATION_EVENTS];
+    // 新建渠道只默认勾选 4.5.0 之前的 10 类事件；新事件必须手动勾选。
+    events = existing?.events || [...DEFAULT_CHANNEL_EVENTS];
   } else if (Array.isArray(input.events)) {
-    events = input.events.map(String).filter((item) => NOTIFICATION_EVENTS.includes(item));
+    // 事件去重且保持首次出现的顺序（F-05）：重复项不影响派发，但不必占用存储/审计。
+    events = [
+      ...new Set(input.events.map(String).filter((item) => NOTIFICATION_EVENTS.includes(item))),
+    ];
   } else {
     errors.push('事件订阅必须是数组');
     events = [];

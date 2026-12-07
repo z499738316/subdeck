@@ -24,8 +24,17 @@ export const NOTIFICATION_EVENTS = [
   'ai_budget_alert',
   'service_down',
   'service_recovered',
+  'host_offline',
+  'host_recovered',
+  'host_threshold_alert',
+  'service_cert_expiring',
+  'aggregate_expiring',
+  'aggregate_expired',
 ] as const;
 export type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];
+
+/** 新建渠道默认只勾选 4.5.0 之前的 10 类事件；主机/证书/聚合 6 类必须手动勾选。 */
+export const DEFAULT_CHANNEL_EVENTS = NOTIFICATION_EVENTS.slice(0, 10);
 
 export const NOTIFICATION_EVENT_LABELS: Record<string, string> = {
   source_sync_failed: '来源同步失败',
@@ -38,7 +47,50 @@ export const NOTIFICATION_EVENT_LABELS: Record<string, string> = {
   ai_budget_alert: 'AI 预算告警',
   service_down: '服务离线',
   service_recovered: '服务恢复',
+  host_offline: '主机离线',
+  host_recovered: '主机恢复',
+  host_threshold_alert: '主机资源告警',
+  service_cert_expiring: '服务证书即将到期',
+  aggregate_expiring: '聚合即将到期',
+  aggregate_expired: '聚合到期',
 };
+
+/**
+ * 事件选择的三组展示（顺序即最终顺序，不重排既有 10 项）：
+ * 分组展开必须覆盖全部 16 项且无重复/遗漏（由单测锁定）。
+ */
+export const NOTIFICATION_EVENT_GROUPS: ReadonlyArray<{
+  title: string;
+  events: ReadonlyArray<NotificationEvent>;
+}> = [
+  {
+    title: '来源与订阅',
+    events: ['source_sync_failed', 'subscription_threshold', 'book_source_check_failed'],
+  },
+  {
+    title: 'AI、MCP 与 TVBox',
+    events: [
+      'ai_gateway_error_burst',
+      'tvbox_check_failed',
+      'mcp_check_failed',
+      'mcp_tools_changed',
+      'ai_budget_alert',
+    ],
+  },
+  {
+    title: '服务、主机与到期',
+    events: [
+      'service_down',
+      'service_recovered',
+      'host_offline',
+      'host_recovered',
+      'host_threshold_alert',
+      'service_cert_expiring',
+      'aggregate_expiring',
+      'aggregate_expired',
+    ],
+  },
+];
 
 export function isChannelType(value: string): value is ChannelType {
   return (CHANNEL_TYPES as readonly string[]).includes(value);
@@ -191,7 +243,7 @@ export function channelFormDefaults(channel: NotificationChannelView | null): Ch
     enabled: view?.enabled ?? true,
     events: view
       ? view.events.filter((item) => (NOTIFICATION_EVENTS as readonly string[]).includes(item))
-      : [...NOTIFICATION_EVENTS],
+      : [...DEFAULT_CHANNEL_EVENTS],
     url: '',
     bodyFormat:
       meta.bodyFormat && isWebhookBodyFormat(meta.bodyFormat) ? meta.bodyFormat : 'standard',

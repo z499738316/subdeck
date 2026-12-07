@@ -4,6 +4,7 @@
  */
 import {
   getSettingsForClient,
+  readAggregateExpiryReminderDays,
   readAiConfig,
   readAiThinkingMinMaxTokens,
   readAiThinkingMode,
@@ -37,6 +38,7 @@ export function createSettingsReadService(deps) {
     readCheckSettings: () => readCheckSettings(getSetting),
     readBookSourceCheckSettings: () => readBookSourceCheckSettings(getSetting),
     readNotificationDedupeMinutes: () => readNotificationDedupeMinutes(getSetting),
+    readAggregateExpiryReminderDays: () => readAggregateExpiryReminderDays(getSetting),
     readVersionRetention: () => readVersionRetention(getSetting),
     readAiThinkingOverride: () => readAiThinkingOverride(getSetting),
     readStoredAiThinkingMode: () => readStoredAiThinkingMode(getSetting),

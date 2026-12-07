@@ -64,7 +64,7 @@ function columns(db, table) {
 
 function assertBaseline(db) {
   const tables = tableNames(db);
-  assert.equal(tables.length, 42, tables.join(','));
+  assert.equal(tables.length, 46, tables.join(','));
   assert.ok(tables.includes('schema_migrations'));
   assert.equal(
     tables.some((name) => name.startsWith('family_')),
@@ -97,7 +97,7 @@ function migrateFixture(fixture, target) {
   fs.chmodSync(path.join(target, 'secret.key'), 0o600);
 }
 
-test('空 3.0 baseline：db-migrate apply 幂等、42 表、无 legacy 列、integrity ok', () => {
+test('空 3.0 baseline：db-migrate apply 幂等、46 表、无 legacy 列、integrity ok', () => {
   const dir = makeTempDir();
   try {
     const first = run(process.execPath, ['scripts/db-migrate.mjs', 'apply', '--data-dir', dir]);

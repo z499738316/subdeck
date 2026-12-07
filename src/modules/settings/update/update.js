@@ -131,6 +131,11 @@ function applyCheckSettings(deps, input) {
     const value = parseBoundedInt(input.notificationDedupeMinutes, 1, 60);
     if (value !== null) setSetting('notification_dedupe_minutes', String(value));
   }
+  if (input.aggregateExpiryReminderDays !== undefined) {
+    // 4.5.0：聚合到期提前提醒天数（1–60，默认 7），对下一轮扫描生效。
+    const value = parseBoundedInt(input.aggregateExpiryReminderDays, 1, 60);
+    if (value !== null) setSetting('aggregate_expiry_reminder_days', String(value));
+  }
   if (typeof input.bookSourceCheckAutoEnabled === 'boolean') {
     setSetting('book_source_check_auto', input.bookSourceCheckAutoEnabled ? '1' : '0');
   }
