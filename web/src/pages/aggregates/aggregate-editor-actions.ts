@@ -51,7 +51,12 @@ function errorList(err: unknown): string[] {
 export async function saveAggregateEditor(options: SaveOptions) {
   const { form, existing, conflictRetry, queryClient, navigate, onOpenChange, onSaved } = options;
   const found = validateAggregateForm(form, existing, options.resources);
-  if (found.length) return options.setErrors(found);
+  if (found.length) {
+    options.setErrors(found);
+    // 错误列表在弹窗顶部，长表单滚动后可能看不到；用 toast 保证保存动作有可见反馈。
+    toast.error(found[0]);
+    return;
+  }
   options.setSaving(true);
   options.setErrors([]);
   const payload: JsonObject = { ...buildAggregatePayload(form, existing) };

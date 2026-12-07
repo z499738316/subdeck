@@ -14,7 +14,7 @@ import { AggregateGrid } from './aggregate-grid';
 import { AggregateCard } from './aggregate-card';
 import { SubscriptionList } from './subscription-list';
 import type { SubscriptionSummary } from './subscription-model';
-import { createAggregateForm } from './aggregate-model';
+import { createAggregateForm, validateAggregateForm } from './aggregate-model';
 import { AggregateTokenField } from './aggregate-token-field';
 import { BudgetFields } from './budget-fields';
 import { ProfileBaseSection } from './profile-sections';
@@ -1162,6 +1162,43 @@ describe('AggregateTokenField', () => {
     );
     expect(container.querySelector('[role="switch"]')!.getAttribute('aria-checked')).toBe('false');
     expect(container.textContent).toContain('未启用访问密钥，公开链接不鉴权');
+  });
+});
+
+describe('AggregateTokenField 开启访问密钥', () => {
+  it('turning on without a stored token generates a save-ready key', () => {
+    const existing = aggregate({
+      id: 35,
+      kind: 'tvbox',
+      hasAccessToken: false,
+      stats: {},
+    });
+    const form = createAggregateForm(existing);
+    form.tvboxSources = [{ name: '源', url: 'https://example.test/tvbox.json', enabled: true }];
+    const patch = vi.fn();
+    const container = mount(<AggregateTokenField form={form} patch={patch} existing={existing} />);
+    click(container.querySelector('[role="switch"]')!);
+    expect(patch).toHaveBeenCalledWith({
+      tokenEnabled: true,
+      tokenKind: 'set',
+      tokenValue: expect.stringMatching(/^sk-[A-Za-z0-9]{48}$/),
+    });
+    const change = patch.mock.calls[0]?.[0] as Partial<typeof form>;
+    expect(validateAggregateForm({ ...form, ...change }, existing)).toEqual([]);
+  });
+
+  it('turning on with a stored token keeps the existing key', () => {
+    const existing = aggregate({ id: 36, hasAccessToken: true });
+    const form = {
+      ...createAggregateForm(existing),
+      tokenEnabled: false,
+      tokenKind: 'clear' as const,
+      tokenValue: '',
+    };
+    const patch = vi.fn();
+    const container = mount(<AggregateTokenField form={form} patch={patch} existing={existing} />);
+    click(container.querySelector('[role="switch"]')!);
+    expect(patch).toHaveBeenCalledWith({ tokenEnabled: true, tokenKind: 'keep', tokenValue: '' });
   });
 });
 

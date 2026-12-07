@@ -17,6 +17,18 @@ function rotatePatch(patch: (next: Partial<AggregateFormState>) => void) {
   patch({ tokenEnabled: true, tokenKind: 'set', tokenValue: generateSkAccessToken() });
 }
 
+/** 打开访问密钥：保留正在输入的值/已存密钥，否则自动生成一把，避免保存被空密钥校验拦截。 */
+function enableTokenPatch(
+  form: AggregateFormState,
+  hasStored: boolean,
+): Partial<AggregateFormState> {
+  if (form.tokenKind === 'set' && form.tokenValue.trim()) {
+    return { tokenEnabled: true, tokenKind: 'set' };
+  }
+  if (hasStored) return { tokenEnabled: true, tokenKind: 'keep', tokenValue: '' };
+  return { tokenEnabled: true, tokenKind: 'set', tokenValue: generateSkAccessToken() };
+}
+
 function StoredTokenArea({
   form,
   patch,
@@ -163,7 +175,7 @@ export function AggregateTokenField({
             if (forced) return;
             patch(
               checked
-                ? { tokenEnabled: true, tokenKind: 'keep' }
+                ? enableTokenPatch(form, hasStored)
                 : { tokenEnabled: false, tokenKind: 'clear', tokenValue: '' },
             );
           }}

@@ -6,6 +6,7 @@ import { ApiError } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
 import { createAggregateForm } from './aggregate-model';
 import { deleteAggregateEditor, saveAggregateEditor } from './aggregate-editor-actions';
+import { toast } from '@/lib/toast';
 
 const mocks = vi.hoisted(() => ({
   updateAggregate: vi.fn(),
@@ -131,6 +132,19 @@ describe('saveAggregateEditor 契约与 If-Match', () => {
 });
 
 describe('saveAggregateEditor 字段与删除', () => {
+  it('客户端校验失败时展示错误、toast 首条且不发请求', async () => {
+    const existing = aggregate();
+    const form = createAggregateForm(existing);
+    form.name = '';
+    const options = saveOptions(form, existing);
+
+    await saveAggregateEditor(options);
+
+    expect(options.setErrors).toHaveBeenCalledWith(['名称不能为空']);
+    expect(toast.error).toHaveBeenCalledWith('名称不能为空');
+    expect(mocks.updateAggregate).not.toHaveBeenCalled();
+  });
+
   it('字段错误按 fieldErrors[].message 展示', async () => {
     const existing = aggregate();
     const form = createAggregateForm(existing);

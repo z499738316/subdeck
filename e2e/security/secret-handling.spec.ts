@@ -117,7 +117,10 @@ async function expectAggregateKeyRequired(
   await expect(aggToggle).not.toBeChecked();
   await aggToggle.click();
 
-  // D-1：开关开启但既无已存密钥也未填新密钥，保存必须被阻止。
+  // 打开开关即自动生成密钥；清空后仍按 D-1 阻止保存（无已存、无新密钥）。
+  const tokenInput = dialog.locator('input[type="password"]');
+  await expect(tokenInput).toHaveValue(/^sk-[A-Za-z0-9]{48}$/);
+  await tokenInput.fill('');
   await dialog.getByRole('button', { name: '保存并发布' }).click();
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText('访问密钥已开启，请填写密钥或关闭开关')).toBeVisible();
