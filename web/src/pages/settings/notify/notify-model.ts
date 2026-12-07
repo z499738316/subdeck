@@ -2,24 +2,11 @@ import { z } from 'zod';
 import type { NotificationChannelView } from '@/lib/contracts/generated';
 import type { JsonObject } from '@/lib/types';
 
-export const CHANNEL_TYPES = [
-  'feishu',
-  'pushplus',
-  'webhook',
-  'ntfy',
-  'bark',
-  'gotify',
-  'email',
-] as const;
+export const CHANNEL_TYPES = ['webhook', 'email'] as const;
 export type ChannelType = (typeof CHANNEL_TYPES)[number];
 
 export const CHANNEL_TYPE_META: Record<ChannelType, { label: string; description: string }> = {
-  feishu: { label: '飞书群机器人', description: '群自定义机器人 Webhook' },
-  pushplus: { label: 'PushPlus', description: '微信推送 · 需实名' },
   webhook: { label: 'Webhook', description: '通用 HTTP POST' },
-  ntfy: { label: 'ntfy', description: '官方或自建 ntfy' },
-  bark: { label: 'Bark', description: 'iOS Bark 推送' },
-  gotify: { label: 'Gotify', description: '自托管 Gotify' },
   email: { label: '邮件（SMTP）', description: '自建或企业 SMTP 发信' },
 };
 
@@ -60,19 +47,15 @@ function channelTypeLabel(type: string): string {
 
 export interface ClearFlags {
   url: boolean;
-  token: boolean;
   headerValue: boolean;
   signingSecret: boolean;
-  key: boolean;
   password: boolean;
 }
 
 export const EMPTY_CLEAR_FLAGS: ClearFlags = {
   url: false,
-  token: false,
   headerValue: false,
   signingSecret: false,
-  key: false,
   password: false,
 };
 
@@ -80,11 +63,6 @@ export interface ChannelMeta {
   headerName?: string;
   hasSigningSecret?: boolean;
   hasHeaderValue?: boolean;
-  priority?: number;
-  tags?: string[];
-  group?: string;
-  sound?: string;
-  level?: string;
   host?: string;
   port?: number;
   secure?: boolean;
@@ -126,13 +104,6 @@ function readMeta(channel: NotificationChannelView): ChannelMeta {
     headerName: pickString(meta, 'headerName') || undefined,
     hasSigningSecret: meta.hasSigningSecret === true,
     hasHeaderValue: meta.hasHeaderValue === true,
-    priority: typeof meta.priority === 'number' ? meta.priority : undefined,
-    tags: Array.isArray(meta.tags)
-      ? meta.tags.filter((item): item is string => typeof item === 'string')
-      : undefined,
-    group: pickString(meta, 'group') || undefined,
-    sound: pickString(meta, 'sound') || undefined,
-    level: pickString(meta, 'level') || undefined,
     host: pickString(meta, 'host') || undefined,
     port: typeof meta.port === 'number' ? meta.port : undefined,
     secure: meta.secure === true,
@@ -172,17 +143,9 @@ export const channelFormSchema = z.object({
   enabled: z.boolean(),
   events: z.array(z.string()),
   url: z.string(),
-  token: z.string(),
   headerName: z.string(),
   headerValue: z.string(),
   signingSecret: z.string(),
-  topic: z.string(),
-  priority: z.string(),
-  tags: z.string(),
-  key: z.string(),
-  group: z.string(),
-  sound: z.string(),
-  level: z.string(),
   host: z.string(),
   port: z.string(),
   secure: z.boolean(),
@@ -202,17 +165,10 @@ export function splitEmailList(value: string): string[] {
     .filter(Boolean);
 }
 
-export function splitTags(value: string): string[] {
-  return value
-    .split(/[,，]/)
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-
 export function channelFormDefaults(channel: NotificationChannelView | null): ChannelFormValues {
   const view = channel ? toChannelView(channel) : null;
   const type =
-    view && isChannelType(view.type) && !view.legacy ? (view.type as ChannelType) : 'feishu';
+    view && isChannelType(view.type) && !view.legacy ? (view.type as ChannelType) : 'webhook';
   const meta = view?.meta ?? {};
   return {
     type,
@@ -222,22 +178,9 @@ export function channelFormDefaults(channel: NotificationChannelView | null): Ch
       ? view.events.filter((item) => (NOTIFICATION_EVENTS as readonly string[]).includes(item))
       : [...NOTIFICATION_EVENTS],
     url: '',
-    token: '',
     headerName: meta.headerName ?? '',
     headerValue: '',
     signingSecret: '',
-    topic: '',
-    priority:
-      type === 'gotify'
-        ? String(meta.priority ?? 5)
-        : type === 'ntfy'
-          ? String(meta.priority ?? 3)
-          : '',
-    tags: meta.tags?.length ? meta.tags.join(', ') : '',
-    key: '',
-    group: meta.group ?? '',
-    sound: meta.sound ?? '',
-    level: meta.level ?? 'active',
     host: meta.host ?? '',
     port: String(meta.port ?? 587),
     secure: meta.secure === true,
@@ -260,14 +203,10 @@ export function buildChannelPayload(values: ChannelFormValues, clear: ClearFlags
     events: values.events,
     enabled: values.enabled,
   };
-  const url = values.url.trim();
-  if (url) payload.url = url;
-  if (clear.url) payload.clearUrl = true;
-  if (values.type === 'pushplus') {
-    const token = values.token.trim();
-    if (token) payload.token = token;
-    if (clear.token) payload.clearToken = true;
-  } else if (values.type === 'webhook') {
+  if (values.type === 'webhook') {
+    const url = values.url.trim();
+    if (url) payload.url = url;
+    if (clear.url) payload.clearUrl = true;
     const headerName = values.headerName.trim();
     const headerValue = values.headerValue.trim();
     if (headerName) payload.headerName = headerName;
@@ -276,27 +215,7 @@ export function buildChannelPayload(values: ChannelFormValues, clear: ClearFlags
     const signingSecret = values.signingSecret.trim();
     if (signingSecret) payload.signingSecret = signingSecret;
     if (clear.signingSecret) payload.clearSigningSecret = true;
-  } else if (values.type === 'ntfy') {
-    const topic = values.topic.trim();
-    const token = values.token.trim();
-    if (topic) payload.topic = topic;
-    if (token) payload.token = token;
-    if (clear.token) payload.clearToken = true;
-    if (values.priority.trim()) payload.priority = Number(values.priority);
-    payload.tags = splitTags(values.tags);
-  } else if (values.type === 'bark') {
-    const key = values.key.trim();
-    if (key) payload.key = key;
-    if (clear.key) payload.clearKey = true;
-    payload.group = values.group.trim();
-    payload.sound = values.sound.trim();
-    payload.level = values.level;
-  } else if (values.type === 'gotify') {
-    const token = values.token.trim();
-    if (token) payload.token = token;
-    if (clear.token) payload.clearToken = true;
-    if (values.priority.trim()) payload.priority = Number(values.priority);
-  } else if (values.type === 'email') {
+  } else {
     payload.host = values.host.trim();
     payload.port = Number(values.port) || 25;
     payload.secure = values.secure;

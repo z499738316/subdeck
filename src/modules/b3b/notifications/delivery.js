@@ -5,12 +5,7 @@
  */
 import { deliverOnceWithDeps } from './delivery/deliver.js';
 import { errorReason } from './delivery/errors.js';
-import {
-  BARK_LEVELS,
-  NEW_CHANNEL_TYPES,
-  clampText,
-  isOfficialNotificationHost,
-} from './channels.js';
+import { clampText } from './channels.js';
 
 export const TEST_NOTIFICATION_PAYLOAD = Object.freeze({
   eventType: 'test',
@@ -19,12 +14,7 @@ export const TEST_NOTIFICATION_PAYLOAD = Object.freeze({
   message: '这是一条来自订阅控制台（Sub-Deck）的测试通知。测试只尝试 1 次，最长 10 秒。',
 });
 
-const DELIVERY_DEPS = Object.freeze({
-  NEW_CHANNEL_TYPES,
-  BARK_LEVELS,
-  clampText,
-  isOfficialNotificationHost,
-});
+const DELIVERY_DEPS = Object.freeze({ clampText });
 
 const URL_PATTERN = /https?:\/\/\S+/gi;
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g; // eslint-disable-line no-control-regex -- 投递 reason 脱敏
@@ -38,8 +28,8 @@ export function sanitizeReason(value, max = 200) {
     .slice(0, max);
 }
 
-function successMessage(type) {
-  return type === 'pushplus' ? '测试通知已提交至 PushPlus，请在微信中确认' : '测试通知已发送';
+function successMessage() {
+  return '测试通知已发送';
 }
 
 /**
@@ -67,7 +57,7 @@ export async function sendTestNotification({
     kind,
     status,
     message: ok
-      ? successMessage(channel.type)
+      ? successMessage()
       : `测试失败：${sanitizeReason(result?.message || errorReason(kind, { status }) || '发送失败')}`,
     errorKind,
     durationMs: Math.max(0, Date.now() - started),

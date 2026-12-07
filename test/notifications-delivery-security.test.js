@@ -10,19 +10,13 @@
  */
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import dns from 'node:dns/promises';
 import http from 'node:http';
 import test from 'node:test';
 
-import {
-  NEW_CHANNEL_TYPES,
-  normalizeChannelFields,
-} from '../src/modules/b3b/notifications/normalize/index.js';
-import { BARK_LEVELS } from '../src/modules/b3b/notifications/normalize/readers.js';
+import { normalizeChannelFields } from '../src/modules/b3b/notifications/normalize/index.js';
 import {
   NOTIFICATION_EVENTS,
   RESERVED_WEBHOOK_HEADERS,
-  isOfficialChannelHost,
   isSupportedType,
 } from '../src/modules/b3b/notifications/channels.js';
 import { clampText } from '../src/modules/b3b/text.js';
@@ -37,7 +31,6 @@ const DELIVERY_IMPLS = await Promise.all([
 ]);
 const IMPL_LABELS = ['notifications', 'b3b-copy'];
 
-const OFFICIAL_HOSTS = new Set(['ntfy.sh', 'api.day.app']);
 const SECRET = 'webhook-signing-secret-0123456789';
 const CUSTOM_HEADER = 'X-Sec-Auth';
 const CUSTOM_VALUE = 'sec-auth-value';
@@ -49,26 +42,10 @@ const BODY_HEADERS = [
   'content-location',
 ];
 
-function hostOf(value) {
-  try {
-    return new URL(String(value || '')).hostname.toLowerCase().replace(/\.+$/, '');
-  } catch {
-    return '';
-  }
-}
-
-const DELIVERY_DEPS = Object.freeze({
-  BARK_LEVELS,
-  NEW_CHANNEL_TYPES,
-  clampText,
-  isOfficialNotificationHost: (value) => OFFICIAL_HOSTS.has(hostOf(value)),
-  isOfficialChannelHost: (type, value) => isOfficialChannelHost(type, value),
-});
-
+const DELIVERY_DEPS = Object.freeze({ clampText });
 const NORMALIZE_DEPS = Object.freeze({
   NOTIFICATION_EVENTS,
   clampText,
-  isOfficialChannelHost,
   isSupportedType,
   reservedWebhookHeaders: RESERVED_WEBHOOK_HEADERS,
 });
@@ -337,76 +314,6 @@ for (const [index, impl] of DELIVERY_IMPLS.entries()) {
       { ok: false, kind: 'invalid_url', message: '地址无效' },
       '非 http(s) Location',
     );
-  });
-
-  test(`[${label}] 非 Webhook 跨源 302 直接阻断，目标 0 请求`, async (t) => {
-    const target = await startServer();
-    const nonWebhookSource = await startServer(() => ({
-      status: 302,
-      headers: { location: `${target.url}/final` },
-      body: '',
-    }));
-    t.after(async () => {
-      await target.close();
-      await nonWebhookSource.close();
-    });
-    const barkResult = await impl.deliverOnceWithDeps(DELIVERY_DEPS, {
-      channel: { type: 'bark', config: { url: nonWebhookSource.url, key: 'b7-sec-bark' } },
-      payload: payload(),
-    });
-    assert.deepEqual(
-      { ok: barkResult.ok, kind: barkResult.kind, message: barkResult.message },
-      { ok: false, kind: 'redirects', message: '跨源重定向已阻止' },
-      '非 Webhook 跨源阻断',
-    );
-    assert.equal(nonWebhookSource.requests.length, 1, '只发生首跳');
-    assert.equal(target.requests.length, 0, '跨源目标 0 次请求');
-  });
-
-  test(`[${label}] SSRF：feishu 本机地址在 fetch 前 blocked_private，计数 fetch 0 次`, async (t) => {
-    const originalFetch = globalThis.fetch;
-    let calls = 0;
-    globalThis.fetch = async () => {
-      calls += 1;
-      throw new Error('unexpected fetch');
-    };
-    t.after(() => {
-      globalThis.fetch = originalFetch;
-    });
-    const result = await impl.deliverOnceWithDeps(DELIVERY_DEPS, {
-      channel: { type: 'feishu', config: { url: 'http://127.0.0.1:9/b7-sec-feishu-hook' } },
-      payload: payload(),
-    });
-    assert.equal(result.ok, false);
-    assert.equal(result.kind, 'blocked_private');
-    assert.equal(calls, 0, '安全校验早于任何外呼');
-    assert.ok(!JSON.stringify(result).includes('127.0.0.1'), '结果不回显目标地址');
-  });
-
-  test(`[${label}] SSRF：pushplus 官方端点解析到内网也 blocked_private，0 外呼`, async (t) => {
-    const originalFetch = globalThis.fetch;
-    const originalLookup = dns.lookup;
-    let calls = 0;
-    globalThis.fetch = async () => {
-      calls += 1;
-      throw new Error('unexpected fetch');
-    };
-    dns.lookup = async () => [{ address: '127.0.0.1', family: 4 }];
-    t.after(() => {
-      globalThis.fetch = originalFetch;
-      dns.lookup = originalLookup;
-    });
-    const result = await impl.deliverOnceWithDeps(DELIVERY_DEPS, {
-      channel: {
-        type: 'pushplus',
-        config: { token: 'b7-sec-push-token', url: 'http://127.0.0.1:9/ignored' },
-      },
-      payload: payload(),
-    });
-    assert.equal(result.ok, false);
-    assert.equal(result.kind, 'blocked_private');
-    assert.equal(calls, 0, '官方 host 解析到内网时不得外呼');
-    assert.ok(!JSON.stringify(result).includes('b7-sec-push-token'));
   });
 
   test(`[${label}] 失败结果不包含 URL、token、签名密钥与自定义头值`, async (t) => {

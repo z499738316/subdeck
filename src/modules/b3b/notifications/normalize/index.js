@@ -1,40 +1,22 @@
 /*
  * 渠道输入归一化域（S4-15 自 src/notifications.js 原样移出）。
- *
- * 归一化顺序与 base 完全一致（无重排）：类型解析 → 名称 → 事件订阅 →
- * 启停 → 各渠道字段（feishu/pushplus/webhook/ntfy/bark/gotify）→
- * 配置不可用尾检 → { name, type, enabled, events, config }。
- * 为满足新函数 ≤60 行，按上述原顺序做无重排分段（01 AC-05 已冻结授权）：
- * readCommonChannelFields 只消费公共字段区间，applyChannelConfig 按 base 分支
- * 顺序分派到各渠道 applier；错误累积顺序与 value/config 键序不变。
- *
- * 无环接线：read* helper、BARK_LEVELS 与渠道默认常量为本目录私有/自有；
- * clampText / isSupportedType / isOfficialChannelHost / NOTIFICATION_EVENTS /
- * 保留头清单由根门面组装为冻结 deps 对象、作为 normalizeChannelFields 尾参传入；
- * 本目录不反向 import src/notifications.js，也不引用 delivery/。
+ * 口径：只支持 Webhook 与邮件（SMTP）；旧类型不再归一化，由上层展示为「旧类型（已下线）」。
+ * 归一化顺序：类型解析 → 名称 → 事件订阅 → 启停 → 各渠道字段 → 配置不可用尾检。
  */
 import {
-  readBarkLevel,
-  readChannelPriority,
   readEmailAddress,
   readEmailList,
-  readFeishuUrl,
   readHttpUrl,
-  readNtfyTags,
-  readNtfyTopic,
   readOptionalSecret,
   readOptionalText,
-  readPushplusToken,
   readSecretValue,
   readSmtpHost,
   readSmtpPort,
 } from './readers.js';
 
-export const NTFY_DEFAULT_SERVER = 'https://ntfy.sh';
-export const BARK_DEFAULT_SERVER = 'https://api.day.app';
 export const SIGNING_SECRET_MIN = 16;
 export const SIGNING_SECRET_MAX = 256;
-export const NEW_CHANNEL_TYPES = new Set(['ntfy', 'bark', 'gotify', 'email']);
+export const NEW_CHANNEL_TYPES = new Set(['email']);
 
 function readCommonChannelFields(input, existing, type, converting, errors, deps) {
   const { NOTIFICATION_EVENTS, clampText } = deps;
@@ -62,31 +44,9 @@ function readCommonChannelFields(input, existing, type, converting, errors, deps
 
 function applyChannelConfig(input, type, oldConfig, errors, deps) {
   const config = { type };
-  if (type === 'feishu') applyFeishuChannel(config, input, oldConfig, errors);
-  else if (type === 'pushplus') applyPushplusChannel(config, input, oldConfig, errors);
-  else if (type === 'webhook') applyWebhookChannel(config, input, oldConfig, errors, deps);
-  else if (type === 'ntfy') applyNtfyChannel(config, input, oldConfig, errors);
-  else if (type === 'bark') applyBarkChannel(config, input, oldConfig, errors);
-  else if (type === 'gotify') applyGotifyChannel(config, input, oldConfig, errors);
+  if (type === 'webhook') applyWebhookChannel(config, input, oldConfig, errors, deps);
   else if (type === 'email') applyEmailChannel(config, input, oldConfig, errors);
   return config;
-}
-
-function applyFeishuChannel(config, input, oldConfig, errors) {
-  const urlBlank = input.url === undefined || String(input.url).trim() === '';
-  const candidate = urlBlank ? (input.clearUrl ? '' : oldConfig?.url || '') : input.url;
-  const result = readFeishuUrl(candidate);
-  if (result.error) errors.push(result.error);
-  else config.url = result.value;
-}
-
-function applyPushplusChannel(config, input, oldConfig, errors) {
-  const result = readPushplusToken(input, oldConfig?.token, {
-    clear: Boolean(input.clearToken),
-  });
-  if (result.error) errors.push(result.error);
-  else if (!result.value) errors.push('PushPlus Token 不能为空');
-  else config.token = result.value;
 }
 
 function applyWebhookChannel(config, input, oldConfig, errors, deps) {
@@ -129,74 +89,6 @@ function applyWebhookChannel(config, input, oldConfig, errors, deps) {
     signingSecret = '';
   }
   if (signingSecret) config.signingSecret = signingSecret;
-}
-
-function applyNtfyChannel(config, input, oldConfig, errors) {
-  const urlBlank = input.url === undefined || String(input.url).trim() === '';
-  const urlResult = readHttpUrl(urlBlank ? oldConfig?.url || '' : input.url, {
-    required: false,
-    defaultValue: NTFY_DEFAULT_SERVER,
-    forbidQuery: true,
-  });
-  if (urlResult.error) errors.push(urlResult.error);
-  else config.url = urlResult.value;
-
-  const topicResult = readNtfyTopic(input, oldConfig?.topic);
-  if (topicResult.error) errors.push(topicResult.error);
-  else config.topic = topicResult.value;
-
-  const tokenResult = readSecretValue(input, 'token', oldConfig?.token, {
-    clear: Boolean(input.clearToken),
-    label: 'ntfy Token',
-  });
-  if (tokenResult.error) errors.push(tokenResult.error);
-  else if (tokenResult.value) config.token = tokenResult.value;
-
-  const priorityResult = readChannelPriority(input, oldConfig?.priority, {
-    min: 1,
-    max: 5,
-    defaultValue: 3,
-    label: 'ntfy 优先级',
-  });
-  if (priorityResult.error) errors.push(priorityResult.error);
-  else config.priority = priorityResult.value;
-
-  const tagsResult = readNtfyTags(input, oldConfig?.tags);
-  if (tagsResult.error) errors.push(tagsResult.error);
-  else config.tags = tagsResult.value;
-}
-
-function applyBarkChannel(config, input, oldConfig, errors) {
-  const urlBlank = input.url === undefined || String(input.url).trim() === '';
-  const urlResult = readHttpUrl(urlBlank ? oldConfig?.url || '' : input.url, {
-    required: false,
-    defaultValue: BARK_DEFAULT_SERVER,
-    forbidQuery: true,
-  });
-  if (urlResult.error) errors.push(urlResult.error);
-  else config.url = urlResult.value;
-
-  const keyResult = readSecretValue(input, 'key', oldConfig?.key, {
-    clear: Boolean(input.clearKey),
-    label: 'Bark device key',
-    min: 1,
-    max: 256,
-  });
-  if (keyResult.error) errors.push(keyResult.error);
-  else if (!keyResult.value) errors.push('Bark device key 不能为空');
-  else config.key = keyResult.value;
-
-  const groupResult = readOptionalText(input, 'group', oldConfig?.group, 64, 'Bark group');
-  if (groupResult.error) errors.push(groupResult.error);
-  else if (groupResult.value) config.group = groupResult.value;
-
-  const soundResult = readOptionalText(input, 'sound', oldConfig?.sound, 64, 'Bark sound');
-  if (soundResult.error) errors.push(soundResult.error);
-  else if (soundResult.value) config.sound = soundResult.value;
-
-  const levelResult = readBarkLevel(input, oldConfig?.level);
-  if (levelResult.error) errors.push(levelResult.error);
-  else config.level = levelResult.value;
 }
 
 function applyEmailChannel(config, input, oldConfig, errors) {
@@ -253,37 +145,9 @@ function applyEmailChannel(config, input, oldConfig, errors) {
   if (config.password && !config.username) errors.push('填写 SMTP 密码时必须填写用户名');
 }
 
-function applyGotifyChannel(config, input, oldConfig, errors) {
-  const urlBlank = input.url === undefined || String(input.url).trim() === '';
-  const urlResult = readHttpUrl(urlBlank ? oldConfig?.url || '' : input.url, {
-    required: true,
-    forbidQuery: true,
-  });
-  if (urlResult.error) errors.push(urlResult.error);
-  else config.url = urlResult.value;
-
-  const tokenResult = readSecretValue(input, 'token', oldConfig?.token, {
-    clear: Boolean(input.clearToken),
-    label: 'Gotify app token',
-  });
-  if (tokenResult.error) errors.push(tokenResult.error);
-  else if (!tokenResult.value) errors.push('Gotify app token 不能为空');
-  else config.token = tokenResult.value;
-
-  const priorityResult = readChannelPriority(input, oldConfig?.priority, {
-    min: 0,
-    max: 10,
-    defaultValue: 5,
-    label: 'Gotify 优先级',
-  });
-  if (priorityResult.error) errors.push(priorityResult.error);
-  else config.priority = priorityResult.value;
-}
-
 /**
  * 校验并归一化渠道输入。existing 为解密后的旧配置；类型切换时不继承旧字段。
  * 返回 { errors, value }，value 是可直接加密保存的配置对象。
- * S4-15：实现按原字段顺序无重排分段移入本目录；公共入口签名由根门面保持。
  */
 export function normalizeChannelFields(input, existing, deps) {
   const { isSupportedType } = deps;
@@ -313,14 +177,7 @@ export function normalizeChannelFields(input, existing, deps) {
 
   const config = applyChannelConfig(input, type, oldConfig, errors, deps);
 
-  if (
-    unavailable &&
-    !config.url &&
-    !config.token &&
-    !config.headerValue &&
-    !config.key &&
-    !config.host
-  ) {
+  if (unavailable && !config.url && !config.headerValue && !config.host) {
     errors.push('已保存的配置不可用，请重新填写');
   }
   return { errors, value: { name, type, enabled, events, config } };

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Subdeck API (v1)",
-    "version": "4.2.0"
+    "version": "4.3.0"
   },
   "paths": {
     "/api/v1/auth/setup": {
@@ -28629,7 +28629,7 @@
           },
           "type": {
             "type": "string",
-            "enum": ["feishu", "pushplus", "webhook", "ntfy", "bark", "gotify", "email"]
+            "enum": ["webhook", "email"]
           },
           "enabled": {
             "type": "boolean"
@@ -28657,10 +28657,6 @@
             "type": "string",
             "maxLength": 2048
           },
-          "token": {
-            "type": "string",
-            "maxLength": 512
-          },
           "headerName": {
             "type": "string",
             "maxLength": 100
@@ -28672,39 +28668,6 @@
           "signingSecret": {
             "type": "string",
             "maxLength": 256
-          },
-          "topic": {
-            "type": "string",
-            "maxLength": 64
-          },
-          "priority": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 10
-          },
-          "tags": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "maxLength": 32
-            },
-            "maxItems": 10
-          },
-          "key": {
-            "type": "string",
-            "maxLength": 256
-          },
-          "group": {
-            "type": "string",
-            "maxLength": 64
-          },
-          "sound": {
-            "type": "string",
-            "maxLength": 64
-          },
-          "level": {
-            "type": "string",
-            "enum": ["active", "timeSensitive", "passive"]
           },
           "host": {
             "type": "string",
@@ -28754,7 +28717,7 @@
           },
           "type": {
             "type": "string",
-            "enum": ["feishu", "pushplus", "webhook", "ntfy", "bark", "gotify", "email"]
+            "enum": ["webhook", "email"]
           },
           "enabled": {
             "type": "boolean"
@@ -28782,10 +28745,6 @@
             "type": "string",
             "maxLength": 2048
           },
-          "token": {
-            "type": "string",
-            "maxLength": 512
-          },
           "headerName": {
             "type": "string",
             "maxLength": 100
@@ -28797,39 +28756,6 @@
           "signingSecret": {
             "type": "string",
             "maxLength": 256
-          },
-          "topic": {
-            "type": "string",
-            "maxLength": 64
-          },
-          "priority": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 10
-          },
-          "tags": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "maxLength": 32
-            },
-            "maxItems": 10
-          },
-          "key": {
-            "type": "string",
-            "maxLength": 256
-          },
-          "group": {
-            "type": "string",
-            "maxLength": 64
-          },
-          "sound": {
-            "type": "string",
-            "maxLength": 64
-          },
-          "level": {
-            "type": "string",
-            "enum": ["active", "timeSensitive", "passive"]
           },
           "host": {
             "type": "string",
@@ -28869,16 +28795,10 @@
           "clearUrl": {
             "type": "boolean"
           },
-          "clearToken": {
-            "type": "boolean"
-          },
           "clearHeaderValue": {
             "type": "boolean"
           },
           "clearSigningSecret": {
-            "type": "boolean"
-          },
-          "clearKey": {
             "type": "boolean"
           },
           "clearPassword": {
@@ -28897,7 +28817,7 @@
           },
           "type": {
             "type": "string",
-            "enum": ["feishu", "pushplus", "webhook", "ntfy", "bark", "gotify", "email"]
+            "enum": ["webhook", "email"]
           },
           "enabled": {
             "type": "boolean"
@@ -28925,10 +28845,6 @@
             "type": "string",
             "maxLength": 2048
           },
-          "token": {
-            "type": "string",
-            "maxLength": 512
-          },
           "headerName": {
             "type": "string",
             "maxLength": 100
@@ -28940,39 +28856,6 @@
           "signingSecret": {
             "type": "string",
             "maxLength": 256
-          },
-          "topic": {
-            "type": "string",
-            "maxLength": 64
-          },
-          "priority": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 10
-          },
-          "tags": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "maxLength": 32
-            },
-            "maxItems": 10
-          },
-          "key": {
-            "type": "string",
-            "maxLength": 256
-          },
-          "group": {
-            "type": "string",
-            "maxLength": 64
-          },
-          "sound": {
-            "type": "string",
-            "maxLength": 64
-          },
-          "level": {
-            "type": "string",
-            "enum": ["active", "timeSensitive", "passive"]
           },
           "host": {
             "type": "string",
@@ -29108,24 +28991,6 @@
               "hasHeaderValue": {
                 "type": "boolean"
               },
-              "priority": {
-                "type": "integer"
-              },
-              "tags": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "group": {
-                "type": "string"
-              },
-              "sound": {
-                "type": "string"
-              },
-              "level": {
-                "type": "string"
-              },
               "host": {
                 "type": "string"
               },
@@ -29252,24 +29117,6 @@
                     },
                     "hasHeaderValue": {
                       "type": "boolean"
-                    },
-                    "priority": {
-                      "type": "integer"
-                    },
-                    "tags": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "group": {
-                      "type": "string"
-                    },
-                    "sound": {
-                      "type": "string"
-                    },
-                    "level": {
-                      "type": "string"
                     },
                     "host": {
                       "type": "string"
@@ -29403,24 +29250,6 @@
                       },
                       "hasHeaderValue": {
                         "type": "boolean"
-                      },
-                      "priority": {
-                        "type": "integer"
-                      },
-                      "tags": {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
-                      },
-                      "group": {
-                        "type": "string"
-                      },
-                      "sound": {
-                        "type": "string"
-                      },
-                      "level": {
-                        "type": "string"
                       },
                       "host": {
                         "type": "string"

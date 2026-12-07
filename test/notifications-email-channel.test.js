@@ -5,15 +5,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { startSmtpStub } from './helpers/smtp-stub-server.js';
-import {
-  NEW_CHANNEL_TYPES,
-  normalizeChannelFields,
-} from '../src/modules/b3b/notifications/normalize/index.js';
-import { BARK_LEVELS } from '../src/modules/b3b/notifications/normalize/readers.js';
+import { normalizeChannelFields } from '../src/modules/b3b/notifications/normalize/index.js';
 import {
   NOTIFICATION_EVENTS,
   RESERVED_WEBHOOK_HEADERS,
-  isOfficialChannelHost,
   isSupportedType,
   publicChannel,
 } from '../src/modules/b3b/notifications/channels.js';
@@ -25,17 +20,10 @@ import { sendTestNotification } from '../src/modules/b3b/notifications/delivery.
 const NORMALIZE_DEPS = Object.freeze({
   NOTIFICATION_EVENTS,
   clampText,
-  isOfficialChannelHost,
   isSupportedType,
   reservedWebhookHeaders: RESERVED_WEBHOOK_HEADERS,
 });
-const DELIVERY_DEPS = Object.freeze({
-  BARK_LEVELS,
-  NEW_CHANNEL_TYPES,
-  clampText,
-  isOfficialNotificationHost: () => false,
-  isOfficialChannelHost,
-});
+const DELIVERY_DEPS = Object.freeze({ clampText });
 const FROM = 'subdeck@example.test';
 const TO = 'ops@example.test';
 

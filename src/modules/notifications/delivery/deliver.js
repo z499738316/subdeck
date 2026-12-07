@@ -69,90 +69,8 @@ async function readResponseLimited(response) {
   return { tooLarge: false, text: Buffer.concat(chunks).toString('utf8') };
 }
 
-function parseJsonObject(text) {
-  try {
-    const parsed = JSON.parse(String(text || ''));
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-const FEISHU_ERROR_MESSAGES = {
-  9499: '飞书请求体格式错误，请检查配置。',
-  19021: '飞书签名校验失败：本版本暂不支持签名校验，请改用『自定义关键词』并填写 Sub-Deck。',
-  19022: '飞书 IP 白名单拦截：请把服务器出口 IP 加入白名单或关闭 IP 白名单。',
-  19024: '飞书关键词不匹配：请把机器人关键词设为 Sub-Deck。',
-  11232: '飞书限流（100 次/分钟、5 次/秒），请稍后重试。',
-};
-
-const PUSHPLUS_ERROR_MESSAGES = {
-  903: 'PushPlus token 无效，请重新复制；不要连续重试，以免 IP 被限制。',
-  905: 'PushPlus 账号未实名认证，请完成实名后再试。',
-  900: 'PushPlus 账号触发限额/限制，请稍后再试。',
-  888: 'PushPlus 积分不足，请充值或稍后再试。',
-  999: 'PushPlus 服务端校验失败，请稍后重试。',
-  401: 'PushPlus 未授权：请检查 token 或 IP 白名单。',
-  403: 'PushPlus 未授权：请检查 token 或 IP 白名单。',
-  500: 'PushPlus 系统异常，请稍后重试。',
-};
-
-function invalidResponse(status) {
-  return {
-    ok: false,
-    kind: 'invalid_response',
-    status,
-    retryable: false,
-    message: ERROR_MESSAGES.invalid_response,
-  };
-}
-
-/** 飞书：HTTP 2xx 且响应 JSON code === 0（兼容旧字段 StatusCode）。 */
-function interpretFeishuResponse(status, text) {
-  const parsed = parseJsonObject(text);
-  if (!parsed) return invalidResponse(status);
-  const hasCode = Object.prototype.hasOwnProperty.call(parsed, 'code');
-  const raw = hasCode ? parsed.code : parsed.StatusCode;
-  if (raw === undefined || raw === null || raw === '') return invalidResponse(status);
-  const code = Number(raw);
-  if (!Number.isFinite(code)) return invalidResponse(status);
-  if (code === 0) return { ok: true, kind: '', status, message: '' };
-  return {
-    ok: false,
-    kind: 'business',
-    status,
-    retryable: false,
-    code,
-    message: FEISHU_ERROR_MESSAGES[code] || `飞书返回错误 ${code}`,
-  };
-}
-
-/** PushPlus：HTTP 2xx 且响应 JSON code === 200；500 按可重试处理。 */
-function interpretPushplusResponse(status, text) {
-  const parsed = parseJsonObject(text);
-  if (!parsed) return invalidResponse(status);
-  if (parsed.code === undefined || parsed.code === null || parsed.code === '') {
-    return invalidResponse(status);
-  }
-  const code = Number(parsed.code);
-  if (!Number.isFinite(code)) return invalidResponse(status);
-  if (code === 200) return { ok: true, kind: '', status, message: '' };
-  return {
-    ok: false,
-    kind: 'business',
-    status,
-    retryable: code === 500,
-    code,
-    message: PUSHPLUS_ERROR_MESSAGES[code] || `PushPlus 返回错误 ${code}`,
-  };
-}
-
-function interpretFinalResponse(channel, status, text) {
-  if (status >= 200 && status < 300) {
-    if (channel.type === 'feishu') return interpretFeishuResponse(status, text);
-    if (channel.type === 'pushplus') return interpretPushplusResponse(status, text);
-    return { ok: true, kind: '', status, message: '' };
-  }
+function interpretFinalResponse(status) {
+  if (status >= 200 && status < 300) return { ok: true, kind: '', status, message: '' };
   const kind = status >= 500 ? 'http_5xx' : 'http_4xx';
   return {
     ok: false,
@@ -190,7 +108,7 @@ async function fetchHop({ url, method, headers, body, deadline }) {
 }
 
 /** 3xx 跳处理：取消响应体、复检 Location SSRF、跨源剥离/阻断；返回下一跳或错误。 */
-async function resolveRedirectHop({ deps, channel, request, hop, current, response, attempt }) {
+async function resolveRedirectHop({ channel, request, hop, current, response, attempt }) {
   if (response.body) await response.body.cancel().catch(() => {});
   const location = response.headers.get('location');
   if (!location || attempt >= REDIRECT_LIMIT) {
@@ -206,7 +124,7 @@ async function resolveRedirectHop({ deps, channel, request, hop, current, respon
   const nextUrl = new URL(location, current).href;
   // 每一跳按实际目标 URL 重新计算，且权限只收不放：官方域名即使从自建地址跳转过来
   // 也强制禁止内网；官方地址出发的链路后续跳转同样不得放宽到内网（AC-19）。
-  const nextAllowPrivate = hop.allowPrivate && resolveAllowPrivate(deps, channel, nextUrl);
+  const nextAllowPrivate = hop.allowPrivate && resolveAllowPrivate(channel);
   let next;
   try {
     next = await assertSafeUrl(nextUrl, { allowPrivate: nextAllowPrivate });
@@ -240,23 +158,15 @@ async function resolveRedirectHop({ deps, channel, request, hop, current, respon
   return { next, hop: { headers, method, body, allowPrivate: nextAllowPrivate } };
 }
 
-/**
- * 默认放行内网/本机（2.6.6 功能批）：
- * - Webhook / ntfy / Bark / Gotify 默认 true；
- * - 飞书 / PushPlus 固定官方服务，保持 false；
- * - 官方 ntfy.sh / api.day.app 在任何渠道、任何一跳都强制 false（含解析到内网）。
- */
-function resolveAllowPrivate(deps, channel, url) {
-  const { NEW_CHANNEL_TYPES, isOfficialNotificationHost } = deps;
-  if (isOfficialNotificationHost(url)) return false;
-  return channel.type === 'webhook' || NEW_CHANNEL_TYPES.has(channel.type);
+/** Webhook 默认放行内网/本机；邮件（SMTP）不经过 HTTP 投递链。 */
+function resolveAllowPrivate(channel) {
+  return channel.type === 'webhook';
 }
 
 /**
  * 发送一次通知（S4-15 起实现移入本域）；公共入口由根门面保持。
  * 最多 5 次重定向，逐跳做 SSRF 校验；Webhook 跨源重定向丢弃自定义鉴权头；
- * 飞书/PushPlus/ntfy/Bark/Gotify 遇到跨源重定向直接失败，避免把 URL 或请求体
- * 中的 token 发到新 host；单次尝试 10s 超时；响应体最多读 64KB。
+ * 单次尝试 10s 超时；响应体最多读 64KB。
  */
 export async function deliverOnceWithDeps(deps, { channel, payload }) {
   if (channel.type === 'email') {
@@ -271,7 +181,7 @@ export async function deliverOnceWithDeps(deps, { channel, payload }) {
   if (!request.url) {
     return { ok: false, kind: 'invalid_url', status: 0, message: ERROR_MESSAGES.invalid_url };
   }
-  const allowPrivate = resolveAllowPrivate(deps, channel, request.url);
+  const allowPrivate = resolveAllowPrivate(channel);
   const deadline = Date.now() + timing.timeoutMs;
   let current;
   try {
@@ -289,7 +199,6 @@ export async function deliverOnceWithDeps(deps, { channel, payload }) {
 
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const redirect = await resolveRedirectHop({
-        deps,
         channel,
         request,
         hop,
@@ -312,7 +221,7 @@ export async function deliverOnceWithDeps(deps, { channel, payload }) {
         message: ERROR_MESSAGES.too_large,
       };
     }
-    return interpretFinalResponse(channel, response.status, limited.text);
+    return interpretFinalResponse(response.status);
   }
   return { ok: false, kind: 'redirects', status: 0, message: ERROR_MESSAGES.redirects };
 }

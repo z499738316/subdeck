@@ -4,8 +4,6 @@
  */
 import { moduleLogger, errText } from '../../infra/logger.js';
 import { clampText } from '../b3b/text.js';
-import { NEW_CHANNEL_TYPES } from '../b3b/notifications/normalize/index.js';
-import { BARK_LEVELS } from '../b3b/notifications/normalize/readers.js';
 import { buildChannelRequestWithDeps } from '../notifications/delivery/request.js';
 import { deliverOnceWithDeps } from '../notifications/delivery/deliver.js';
 
@@ -15,7 +13,6 @@ const AI_WINDOW_MS = 10 * 60 * 1000;
 const AI_THRESHOLD = 5;
 const AI_COOLDOWN_MINUTES = 30;
 const MAX_ENTRIES = 200;
-const OFFICIAL_HOSTS = new Set(['ntfy.sh', 'api.day.app']);
 
 const CATEGORY_LABELS = {
   stream_error: '流式中途错误',
@@ -29,26 +26,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const NAME_MAX = 60;
 const TITLE_MAX = 160;
 
-function hostOf(value) {
-  try {
-    return new URL(String(value || '')).hostname.toLowerCase().replace(/\.+$/, '');
-  } catch {
-    return '';
-  }
-}
-
-const DELIVERY_DEPS = Object.freeze({
-  BARK_LEVELS,
-  NEW_CHANNEL_TYPES,
-  clampText,
-  isOfficialNotificationHost: (value) => OFFICIAL_HOSTS.has(hostOf(value)),
-  isOfficialChannelHost: (type, value) => {
-    const host = hostOf(value);
-    if (type === 'ntfy') return host === 'ntfy.sh';
-    if (type === 'bark') return host === 'api.day.app';
-    return false;
-  },
-});
+const DELIVERY_DEPS = Object.freeze({ clampText });
 
 function parseEvents(value) {
   try {

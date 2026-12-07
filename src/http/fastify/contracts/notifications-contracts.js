@@ -2,7 +2,7 @@
  * B3b notifications 契约 registry：请求/响应 JSON Schema 与路由表。
  * 纯常量，不 import Fastify/db/service/环境；OpenAPI 与运行期校验同源。
  */
-const TYPES = ['feishu', 'pushplus', 'webhook', 'ntfy', 'bark', 'gotify', 'email'];
+const TYPES = ['webhook', 'email'];
 const EVENTS = [
   'source_sync_failed',
   'subscription_threshold',
@@ -15,8 +15,6 @@ const EVENTS = [
   'service_down',
   'service_recovered',
 ];
-const BARK_LEVELS = ['active', 'timeSensitive', 'passive'];
-
 const str = (extra = {}) => ({ type: 'string', ...extra });
 const int = (extra = {}) => ({ type: 'integer', ...extra });
 const bool = (extra = {}) => ({ type: 'boolean', ...extra });
@@ -39,17 +37,9 @@ const CHANNEL_FIELDS = {
   enabled: bool(),
   events: arr(str({ enum: EVENTS }), { maxItems: 10 }),
   url: str({ maxLength: 2048 }),
-  token: str({ maxLength: 512 }),
   headerName: str({ maxLength: 100 }),
   headerValue: str({ maxLength: 512 }),
   signingSecret: str({ maxLength: 256 }),
-  topic: str({ maxLength: 64 }),
-  priority: int({ minimum: 0, maximum: 10 }),
-  tags: arr(str({ maxLength: 32 }), { maxItems: 10 }),
-  key: str({ maxLength: 256 }),
-  group: str({ maxLength: 64 }),
-  sound: str({ maxLength: 64 }),
-  level: str({ enum: BARK_LEVELS }),
   host: str({ maxLength: 255 }),
   port: int({ minimum: 1, maximum: 65535 }),
   secure: bool(),
@@ -64,10 +54,8 @@ const CHANNEL_CREATE = obj(CHANNEL_FIELDS, ['name', 'type']);
 const CHANNEL_UPDATE = obj({
   ...CHANNEL_FIELDS,
   clearUrl: bool(),
-  clearToken: bool(),
   clearHeaderValue: bool(),
   clearSigningSecret: bool(),
-  clearKey: bool(),
   clearPassword: bool(),
 });
 const CHANNEL_DRAFT = obj({ ...CHANNEL_FIELDS, id: int({ minimum: 1 }) });
@@ -77,11 +65,6 @@ const CHANNEL_META = obj({
   headerName: str(),
   hasSigningSecret: bool(),
   hasHeaderValue: bool(),
-  priority: int(),
-  tags: arr(str()),
-  group: str(),
-  sound: str(),
-  level: str(),
   host: str(),
   port: int(),
   secure: bool(),

@@ -13,6 +13,16 @@ supersedes: []
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
 
+### 4.3.0（2026-12-07）
+
+通知渠道按产品口径收敛为「通用 Webhook + 邮件（SMTP）」两种。
+
+- **通知渠道**：移除飞书群机器人、PushPlus、ntfy、Bark、Gotify 的新建、编辑与发送能力，只保留通用 Webhook 与邮件（SMTP）。Webhook 的 HMAC 签名、鉴权头、重定向与 SSRF 校验保持不变；邮件 SMTP 能力保留。
+- **旧数据**：已存在的旧类型渠道显示为「旧类型（已下线）」，不再发送，可删除或编辑转换为 Webhook/邮件；历史发送记录保留，不自动删除数据。
+- **API/前端**：通知渠道 schema 的 `type` 枚举收敛为 `webhook`/`email`，旧渠道字段（token/topic/priority/tags/key/group/sound/level）不再接受；前端渠道类型、字段、校验与清除标记同步收敛。
+- **不兼容变更（旧 → 新）**：`feishu` / `pushplus` / `ntfy` / `bark` / `gotify` → 下线；需删除或转换为 `webhook` / `email`。
+- **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.js` 兜底、`README.md`、`README.en.md`、`src/shared/agent-version.js` 统一为 4.3.0；`/health` 返回 `{"status":"ok","version":"4.3.0"}`，MCP `serverInfo.version` 同步。
+
 ### 4.2.0（2026-12-07）
 
 新增邮件通知、管理员两步验证与子路径反向代理构建支持，并优化公开订阅内容缓存。

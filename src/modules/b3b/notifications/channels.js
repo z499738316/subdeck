@@ -1,27 +1,16 @@
 /*
  * B3b notifications 渠道视图与输入归一化。
- * 复用 modules/notifications/normalize 的纯校验实现（不 import 旧 db/crypto）；
- * 常量与掩码逻辑在本文件内保持与 2.x publicChannel 同口径。
+ * 口径：只支持通用 Webhook 与邮件（SMTP）；已下线的旧类型展示为「旧类型（已下线）」，
+ * 不再发送，可删除或编辑转换为 Webhook/邮件。
  */
 import {
-  BARK_DEFAULT_SERVER,
   NEW_CHANNEL_TYPES,
-  NTFY_DEFAULT_SERVER,
   SIGNING_SECRET_MAX,
   SIGNING_SECRET_MIN,
   normalizeChannelFields,
 } from './normalize/index.js';
-import { BARK_LEVELS } from './normalize/readers.js';
 
-export const NOTIFICATION_TYPES = Object.freeze([
-  'feishu',
-  'pushplus',
-  'webhook',
-  'ntfy',
-  'bark',
-  'gotify',
-  'email',
-]);
+export const NOTIFICATION_TYPES = Object.freeze(['webhook', 'email']);
 export const NOTIFICATION_EVENTS = Object.freeze([
   'source_sync_failed',
   'subscription_threshold',
@@ -38,12 +27,7 @@ export const NOTIFICATION_MAX_CHANNELS = 10;
 export const DELIVERY_RETENTION_DAYS = 30;
 export const LEGACY_TYPE_LABEL = '旧类型（已下线）';
 export const TYPE_LABELS = Object.freeze({
-  feishu: '飞书群机器人',
-  pushplus: 'PushPlus',
   webhook: 'Webhook',
-  ntfy: 'ntfy',
-  bark: 'Bark',
-  gotify: 'Gotify',
   email: '邮件（SMTP）',
 });
 export const EVENT_LABELS = Object.freeze({
@@ -63,8 +47,6 @@ export const RESERVED_WEBHOOK_HEADERS = Object.freeze([
   'x-subdeck-signature',
   'x-subdeck-timestamp',
 ]);
-const OFFICIAL_NTFY = 'ntfy.sh';
-const OFFICIAL_BARK = 'api.day.app';
 
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g; // eslint-disable-line no-control-regex -- 审计/展示剥离控制字符
 
@@ -82,14 +64,6 @@ export function nowIso(clock = Date.now) {
   return new Date(clock()).toISOString();
 }
 
-function urlHostname(value) {
-  try {
-    return new URL(String(value || '')).hostname.toLowerCase().replace(/\.+$/, '');
-  } catch {
-    return '';
-  }
-}
-
 function urlOrigin(value) {
   try {
     const parsed = new URL(String(value || ''));
@@ -100,19 +74,7 @@ function urlOrigin(value) {
   }
 }
 
-export function isOfficialNotificationHost(value) {
-  const host = urlHostname(value);
-  return host === OFFICIAL_NTFY || host === OFFICIAL_BARK;
-}
-
-export function isOfficialChannelHost(type, value) {
-  const host = urlHostname(value);
-  if (type === 'ntfy') return host === OFFICIAL_NTFY;
-  if (type === 'bark') return host === OFFICIAL_BARK;
-  return false;
-}
-
-/** 只显示协议 + host，路径/query 与密钥一律 ****；邮件只显示服务器与端口。 */
+/** 只显示协议 + host；邮件只显示服务器与端口，路径/query 与密钥一律 ****。 */
 export function maskChannelTarget(config) {
   if (config?.host) {
     const port = Number(config.port);
@@ -122,26 +84,9 @@ export function maskChannelTarget(config) {
   return origin ? `${origin}/****` : '';
 }
 
-export function fixedTarget(type, config) {
-  if (type === 'feishu') return 'https://open.feishu.cn/****';
-  if (type === 'pushplus') return 'https://www.pushplus.plus/****';
-  if (type === 'ntfy' && isOfficialChannelHost('ntfy', config?.url)) {
-    return 'https://ntfy.sh/****';
-  }
-  if (type === 'bark' && isOfficialChannelHost('bark', config?.url)) {
-    return 'https://api.day.app/****';
-  }
-  return '';
-}
-
 export function hasSecret(type, config) {
   if (!config) return false;
-  if (type === 'feishu') return Boolean(config.url);
-  if (type === 'pushplus') return Boolean(config.token);
   if (type === 'webhook') return Boolean(config.headerValue);
-  if (type === 'ntfy') return Boolean(config.token);
-  if (type === 'bark') return Boolean(config.key);
-  if (type === 'gotify') return Boolean(config.token);
   if (type === 'email') return Boolean(config.password);
   return false;
 }
@@ -181,28 +126,6 @@ function channelMeta(type, config) {
       hasHeaderValue: Boolean(config.headerValue),
     };
   }
-  if (type === 'ntfy') {
-    const priority = Number(config.priority);
-    return {
-      priority: Number.isInteger(priority) && priority >= 1 && priority <= 5 ? priority : 3,
-      tags: Array.isArray(config.tags)
-        ? config.tags.slice(0, 10).map((tag) => safeText(tag, 32))
-        : [],
-    };
-  }
-  if (type === 'bark') {
-    return {
-      group: safeText(config.group, 64),
-      sound: safeText(config.sound, 64),
-      level: BARK_LEVELS.includes(config.level) ? config.level : 'active',
-    };
-  }
-  if (type === 'gotify') {
-    const priority = Number(config.priority);
-    return {
-      priority: Number.isInteger(priority) && priority >= 0 && priority <= 10 ? priority : 5,
-    };
-  }
   if (type === 'email') {
     const port = Number(config.port);
     return {
@@ -233,7 +156,7 @@ export function publicChannel(crypto, row) {
     enabled: legacy ? false : Boolean(row.enabled),
     events: parseEvents(row.events),
     configAvailable: Boolean(config),
-    maskedTarget: config ? fixedTarget(row.type, config) || maskChannelTarget(config) : '',
+    maskedTarget: config ? maskChannelTarget(config) : '',
     hasSecret: !legacy && hasSecret(row.type, config),
     meta: channelMeta(row.type, config),
     lastTestAt: row.last_test_at || '',
@@ -245,7 +168,6 @@ export function publicChannel(crypto, row) {
 const NORMALIZE_DEPS = Object.freeze({
   NOTIFICATION_EVENTS,
   clampText,
-  isOfficialChannelHost,
   isSupportedType,
   reservedWebhookHeaders: RESERVED_WEBHOOK_HEADERS,
 });
@@ -266,16 +188,9 @@ export function channelAuditState(crypto, row) {
     enabled: Boolean(row.enabled),
     events: parseEvents(row.events),
     configAvailable: Boolean(config),
-    targetMask: config ? fixedTarget(row.type, config) || maskChannelTarget(config) : '',
+    targetMask: config ? maskChannelTarget(config) : '',
     hasSecret: isSupportedType(row.type) && hasSecret(row.type, config),
   };
 }
 
-export {
-  BARK_DEFAULT_SERVER,
-  NEW_CHANNEL_TYPES,
-  NTFY_DEFAULT_SERVER,
-  SIGNING_SECRET_MAX,
-  SIGNING_SECRET_MIN,
-  BARK_LEVELS,
-};
+export { NEW_CHANNEL_TYPES, SIGNING_SECRET_MAX, SIGNING_SECRET_MIN };

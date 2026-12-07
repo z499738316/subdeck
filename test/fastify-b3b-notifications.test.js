@@ -89,9 +89,9 @@ test('N1 列表：掩码/无 config/旧类型不可用；未登录 401；no-stor
 async function assertCreateValidation(context) {
   const cases = [
     { name: 'Bad Type', type: 'slack' },
-    { name: 'Bad Event', type: 'feishu', url: 'https://open.feishu.cn/x', events: ['nope'] },
-    { name: 'Loose Bool', type: 'feishu', url: 'https://open.feishu.cn/x', enabled: 'true' },
-    { name: 'Unknown', type: 'feishu', url: 'https://open.feishu.cn/x', nope: 1 },
+    { name: 'Bad Event', type: 'webhook', url: 'https://hooks.example.test/x', events: ['nope'] },
+    { name: 'Loose Bool', type: 'webhook', url: 'https://hooks.example.test/x', enabled: 'true' },
+    { name: 'Unknown', type: 'webhook', url: 'https://hooks.example.test/x', nope: 1 },
   ];
   for (const body of cases) {
     const res = await context.request('POST', '/api/v1/notification-channels', { body });
@@ -141,7 +141,7 @@ test('N2 创建：201+Location/密文可解/409 上限与重名/422 严格类型
   );
 
   const duplicate = await context.request('POST', '/api/v1/notification-channels', {
-    body: { name: 'Hook A', type: 'feishu', url: 'https://open.feishu.cn/open-apis/bot/v2/hook/x' },
+    body: { name: 'Hook A', type: 'webhook', url: 'https://hooks.example.test/duplicate' },
   });
   assert.equal(duplicate.statusCode, 409);
   await assertCreateValidation(context);
@@ -176,10 +176,16 @@ test('N3 局部更新：secret 留空保留/clear* 清除/换类型停用/404/40
   assert.equal(clearedConfig.headerValue, '');
 
   const converted = await context.request('PUT', `/api/v1/notification-channels/${id}`, {
-    body: { type: 'ntfy', topic: 'fixture-topic' },
+    body: {
+      type: 'email',
+      host: 'smtp.example.test',
+      port: 587,
+      from: 'subdeck@example.test',
+      to: ['ops@example.test'],
+    },
   });
   assert.equal(converted.statusCode, 200, converted.payload);
-  assert.equal(json(converted).data.channel.type, 'ntfy');
+  assert.equal(json(converted).data.channel.type, 'email');
   assert.equal(json(converted).data.channel.enabled, false, '换类型默认停用');
   assert.equal(channelRow(db, id).enabled, 0);
 

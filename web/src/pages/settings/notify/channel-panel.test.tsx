@@ -125,7 +125,7 @@ describe('通知渠道面板 · 校验与编辑', () => {
     await user.type(screen.getByTestId('field-channel-name'), '飞书群');
     await user.click(screen.getByTestId('action-save-channel'));
 
-    expect(await screen.findByText('飞书 Webhook 地址不能为空')).toBeInTheDocument();
+    expect(await screen.findByText('Webhook URL 不能为空')).toBeInTheDocument();
     expect(apiMocks.createNotificationChannel).not.toHaveBeenCalled();
   });
 
@@ -184,7 +184,7 @@ describe('通知渠道面板 · 事件布局', () => {
     await waitFor(() =>
       expect(apiMocks.updateNotificationChannel).toHaveBeenCalledWith(
         1,
-        expect.objectContaining({ type: 'feishu', name: '运维飞书群', clearUrl: true }),
+        expect.objectContaining({ type: 'webhook', name: '运维 Webhook', clearUrl: true }),
       ),
     );
     expect(apiMocks.updateNotificationChannel.mock.calls[0][1]).not.toHaveProperty('allowPrivate');

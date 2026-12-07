@@ -36,11 +36,11 @@ describe('通知渠道模型 · 不再有允许内网开关', () => {
   });
 
   it('编辑已保存渠道的 payload 不带 id（id 只在路径）', () => {
-    const defaults = channelFormDefaults(makeChannel({ type: 'feishu' }));
-    const payload = buildChannelPayload({ ...defaults, name: '运维飞书群' }, EMPTY_CLEAR_FLAGS);
+    const defaults = channelFormDefaults(makeChannel({ type: 'webhook' }));
+    const payload = buildChannelPayload({ ...defaults, name: '运维 Webhook' }, EMPTY_CLEAR_FLAGS);
 
     expect(payload).not.toHaveProperty('id');
-    expect(payload).toMatchObject({ type: 'feishu', name: '运维飞书群' });
+    expect(payload).toMatchObject({ type: 'webhook', name: '运维 Webhook' });
   });
 });
 
@@ -62,13 +62,13 @@ describe('通知渠道模型 · 测试结果', () => {
     expect(result.hint).not.toMatch(/允许内网/);
   });
 
-  it('官方域名指向内网被拦时只显示服务端消息', () => {
+  it('服务端失败消息原样展示，hint 恒为空', () => {
     const result = readTestResult({
-      data: { ok: false, message: '官方域名不允许指向内网地址' },
+      data: { ok: false, message: '目标地址被安全策略阻止' },
     });
 
     expect(result.ok).toBe(false);
-    expect(result.message).toBe('官方域名不允许指向内网地址');
+    expect(result.message).toBe('目标地址被安全策略阻止');
     expect(result.hint).toBe('');
   });
 

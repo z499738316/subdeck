@@ -287,19 +287,19 @@ test('通知渠道编辑：无 id 的真实 PUT 200；body 带 id 回归 422', a
   t.after(() => closeB3b(context));
   const created = await context.request('POST', '/api/v1/notification-channels', {
     body: {
-      type: 'feishu',
-      name: '运维飞书群',
+      type: 'webhook',
+      name: '运维 Webhook',
       enabled: true,
       events: ['service_down'],
-      url: 'https://open.feishu.cn/open-apis/bot/v2/hook/fixture-token',
+      url: 'https://hooks.example.test/fixture-token',
     },
   });
   assert.equal(created.statusCode, 201, created.payload);
   const id = json(created).data.channel.id;
 
   const updateBody = {
-    type: 'feishu',
-    name: '运维飞书群',
+    type: 'webhook',
+    name: '运维 Webhook',
     enabled: false,
     events: ['service_down', 'service_recovered'],
   };

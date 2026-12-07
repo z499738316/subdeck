@@ -24,10 +24,8 @@ import {
 
 const CLEAR_LABELS: Record<keyof ClearFlags, string> = {
   url: '地址',
-  token: 'Token',
   headerValue: '鉴权头值',
   signingSecret: '签名密钥',
-  key: 'device key',
   password: 'SMTP 密码',
 };
 

@@ -77,7 +77,7 @@ function ChannelPanelBody({
       {query.isSuccess && channels.length === 0 ? (
         <EmptyState
           title="还没有通知渠道"
-          description="添加飞书群机器人、PushPlus、Webhook、ntfy、Bark 或 Gotify 后，即可接收阈值与失败提醒。"
+          description="添加 Webhook 或邮件渠道后，即可接收阈值与失败提醒。"
           primary={
             <Button variant="secondary" size="sm" onClick={onCreate}>
               添加第一个渠道
