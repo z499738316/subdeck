@@ -71,6 +71,7 @@ const TARGET_TYPE_LABELS: Record<string, string> = {
   aggregate: '聚合配置',
   subscription: '代理订阅',
   notification_channel: '通知渠道',
+  pat_token: '访问令牌',
 };
 
 export function targetTypeLabel(value: unknown): string {
@@ -122,6 +123,9 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   'notification.create': '新建通知渠道',
   'notification.update': '更新通知渠道',
   'notification.delete': '删除通知渠道',
+  'pat.create': '创建访问令牌',
+  'pat.revoke': '吊销访问令牌',
+  'pat.write_denied': '访问令牌越权',
 };
 
 export function auditActionLabel(action: string): string {
@@ -131,7 +135,9 @@ export function auditActionLabel(action: string): string {
 export type ActionTone = 'success' | 'warn' | 'danger' | 'neutral';
 
 export function auditActionTone(action: string): ActionTone {
+  if (action === 'pat.write_denied') return 'danger';
   if (action.endsWith('_failed')) return 'danger';
+  if (action === 'pat.revoke') return 'warn';
   if (action.endsWith('.delete') || action.endsWith('.disable')) return 'warn';
   if (action === 'auth.login' || action === 'auth.setup') return 'success';
   return 'neutral';
@@ -161,6 +167,15 @@ export const FIELD_LABELS: Record<string, string> = {
   headerValue: '请求头值',
   events: '通知事件',
   config: '配置',
+  permission: '权限',
+  expiresAt: '过期时间',
+  tokenName: '令牌名称',
+  tokenId: '令牌 ID',
+  via: '来源',
+  reason: '原因',
+  method: '方法',
+  path: '路径',
+  previousStatus: '原状态',
 };
 
 export function fieldLabel(entry: AuditChange): string {

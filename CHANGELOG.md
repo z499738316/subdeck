@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-07
+updated: 2026-12-08
 canonical_for: ["changelog"]
 supersedes: []
 ---
@@ -12,6 +12,19 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
+
+### 4.7.0（2026-12-08）
+
+管理 API 访问令牌（PAT）：脚本、CLI、CI 与外部自动化可用 `Authorization: Bearer pat_...` 调用 `/api/v1`，不必复用浏览器 Cookie；只读/读写两档、可选过期、可即时吊销、记录最后使用并写审计。浏览器登录、CSRF 与公开端点不变。
+
+- **数据模型**：新增 `pat_tokens`（名称、权限、SHA-256 小写 hex、创建/过期/最后使用/吊销时间）与三个索引；只加不删，不改旧表/旧迁移。只保存哈希，不存明文、前缀、末四位或可逆密文，不依赖 `secret.key`。未吊销名称（含已过期）不区分大小写唯一，已吊销名称可复用；最多 50 枚未吊销令牌，计数与插入在同一写事务内完成。
+- **管理 API**：`GET/POST /api/v1/settings/access-tokens`、`DELETE /api/v1/settings/access-tokens/:id`；列表固定 `pat_****`，创建 201 的 `token` 是明文唯一出现位置，吊销 204 幂等、未知 id 404；创建/列表/吊销统一 `Cache-Control: no-store`。名称 trim 后 1–40 个 Unicode 字符并拒绝 C0/DEL/Cf/Cs；权限仅 `readonly`/`readwrite`（省略默认只读）；`expiresInDays` 省略/null 永不过期，否则 1–365 整数。三个接口仅管理员 Cookie 会话可用。
+- **认证与权限**：受保护 `/api/v1` 只要出现 `Authorization` 头就进入 PAT 通道，只接受 `Bearer pat_<48位base62>`；无效/过期/吊销/格式错/非 Bearer 统一 401，不回落到 Cookie；有效 PAT 忽略 Cookie，不解析/创建/刷新/清除会话，不写会话表、不 Set-Cookie；数据库查询异常 500 fail-closed。只读仅 GET/HEAD，写方法 403；所有 PAT（含读写）禁止访问 Cookie-only 高敏面：备份导出、所有 secrets reveal、所有 token/访问密钥创建/轮换/删除（MCP、主机、聚合、状态页、PAT 本身）、主机安装脚本/离线包/安装链接/安装命令、整包配置明文下载、含现有访问密钥/订阅令牌的受保护链接、MCP 明文导出、订阅访问令牌写入、会携带已存凭据出站的测试/体检接口（AI/资源密钥/通知渠道/MCP check 与 test-call/书源体检）、MCP 服务器/聚合的创建、更新、删除（含成员）与 tools 开关读取/刷新、改密与 2FA、令牌管理。PAT 写请求跳过 CSRF token、保留 Origin/Sec-Fetch-Site 同源校验；Cookie 的 CSRF 与 Origin 行为完全不变。
+- **审计与限流**：新增 `pat.create` / `pat.revoke` / `pat.write_denied`（只记 id/名称/权限/过期/方法/去 query 路径/原因/结果，不记明文/哈希/掩码/请求体/Cookie/Authorization）；拒绝审计按「令牌 + 方法 + 去 query 路径 + 原因」60 秒窗口节流只留首条，避免刷爆审计；经 PAT 的业务写保留原 action/target/结果并补 `via=pat`、`tokenId`、`tokenName`，审计详情显示「经访问令牌」。最后使用按分钟粒度、同令牌 60 秒最多写一次；401 不更新、403 更新、429 不更新。PAT 专属固定 60 秒窗口：每令牌 600、每 IP 1200、失败每 IP 30（DB 查询前判定，成功不清零）；429 + `Retry-After`，Cookie 不受影响；计数只在进程内，重启清零。
+- **前端**：设置页新增「访问令牌」分区（AI 预算后、外观与安全前，`?section=access-tokens`），列表（名称/权限/固定掩码/创建/过期/最后使用/状态/吊销）、创建弹窗（默认只读、读写风险提示、过期开关 1–365）、一次性明文弹窗（复制成功文案、未复制关闭二次确认、关闭即清）、吊销二次确认；390px、深浅色、键盘与空/加载/错误四态沿用现有组件。审计详情显示令牌来源与拒绝原因。不新增页面、路由或运行时依赖。
+- **不兼容变更（旧 → 新）**：无公开链接、公开端点、公开字段、公开配置或现有 Cookie 会话的不兼容变更。行为变化：受保护路由出现 `Authorization` 头不再被忽略，按 PAT 认证且无效即 401；只读 PAT 不能写；所有 PAT 不能访问上述 Cookie-only 高敏面；新增令牌管理 API 与设置分区。
+- **回退**：保留 4.6.0 镜像与发布前 `subdeck.db` + `secret.key` 备份。4.6.0 无法原地打开 4.7.0 已迁移的数据库（迁移 runner 对已应用但无文件的 004 会 `MIGRATION_FILE_MISSING` fail-fast），回退固定为「4.6.0 镜像 + 恢复发布前 DB 与 `secret.key`」；回退后 PAT 表不存在，升级后创建的 PAT 随备份丢失，需要重建；重新升级会重新创建空 PAT 表。
+- **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.js` 兜底、`README.md`、`README.en.md`、`src/shared/agent-version.js` 统一为 4.7.0；`/health` 返回 `{"status":"ok","version":"4.7.0"}`，OpenAPI `info.version` 与 MCP `serverInfo.version` 同步。
 
 ### 4.6.0（2026-12-08）
 

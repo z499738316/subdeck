@@ -92,6 +92,13 @@ export interface AuditLog {
   username: string;
   ip: string;
   userAgent: string;
+  /** PAT 归属：业务写展示「经访问令牌」；pat.* 生命周期记录不使用。 */
+  via: string;
+  tokenId: number | null;
+  tokenName: string;
+  reason: string;
+  method: string;
+  path: string;
 }
 
 export interface LogPage<T> {
@@ -264,6 +271,12 @@ function parseAuditItem(value: JsonObject): AuditLog {
     username: text(value.username),
     ip: text(value.ip),
     userAgent: text(value.userAgent),
+    via: text(value.via) || text(detail.via),
+    tokenId: positiveId(value.tokenId) ?? positiveId(detail.tokenId),
+    tokenName: text(value.tokenName) || text(detail.tokenName),
+    reason: text(value.reason) || text(detail.reason),
+    method: text(value.method) || text(detail.method),
+    path: text(value.path) || text(detail.path),
   };
 }
 

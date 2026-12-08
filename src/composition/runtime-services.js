@@ -27,6 +27,7 @@ const SERVICE_OPTION_KEYS = [
   'fetchImpl',
   'notificationDelivery',
   'b3bClock',
+  'patClock',
   'crypto',
   'b3cClock',
   'dnsLookup',
@@ -60,6 +61,7 @@ function buildB3aRuntime(db, options) {
     holidaysFetchForYear: options.holidaysFetchForYear,
     onRetentionChange: options.onRetentionChange,
     aiTestTimeoutMs: options.aiTestTimeoutMs,
+    patClock: options.patClock,
   });
 }
 
@@ -129,6 +131,7 @@ function coreRuntimeOptions(options) {
     dataDir: options.dataDir ?? '',
     keyPath: options.keyPath ?? '',
     authService: options.authService,
+    patClock: options.patClock ?? Date.now,
     holidaysFetchForYear: options.holidaysFetchForYear ?? null,
     onRetentionChange: options.onRetentionChange ?? null,
     aiTestTimeoutMs: options.aiTestTimeoutMs ?? 30000,

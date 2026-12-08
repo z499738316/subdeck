@@ -18,7 +18,7 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 
 ### 1.1 3.0 横切与数据基线（3.0 基线）
 
-- Fastify 入口已装配 3.0 横切：requestId（`x-request-id` 与 `error.requestId`）、统一错误体 `{error:{code,message,fieldErrors,requestId,details?}}`、认证/Cookie/登录限流、CSRF Origin 校验、访问日志/499/hijack、安全头、404/405+`Allow`、body/query 语义与限流骨架。`server.js` 默认加载该入口，不再经过旧 HTTP 层；迁移期骨架与测试已在 3.0 中替换。
+- Fastify 入口已装配 3.0 横切：requestId（`x-request-id` 与 `error.requestId`）、统一错误体 `{error:{code,message,fieldErrors,requestId,details?}}`、认证/Cookie/登录限流、PAT Bearer 认证与路由级权限、CSRF Origin 校验、访问日志/499/hijack、安全头、404/405+`Allow`、body/query 语义与限流骨架。`server.js` 默认加载该入口，不再经过旧 HTTP 层；迁移期骨架与测试已在 3.0 中替换。
 - 3.0 数据入口是 `src/platform/db.js` 的 `initDb()`：默认入口启动时显式调用；只在显式调用/CLI 时建库、校验 `secret.key` 并应用 baseline；`docs/schema-3.0.md` 是 3.0 schema 唯一契约；2.10.2→3.0 用 `scripts/migrate-2.10.2-to-3.0.mjs`，备份/恢复用 `scripts/db-backup.mjs`/`scripts/db-restore.mjs`。旧 HTTP/旧 DB 已删除，不再承担默认读写；2.10.2 数据必须先迁移，未迁移库由默认入口 fail-fast。
 - requestId 在 `access_logs.request_id`/`audit_logs.request_id` 使用同名列；`auth_sessions` 保存会话 token 的 SHA-256，进程重启/升级后登录态仍有效（从 2.10.2 首次切换仍需重新登录一次）。
 
@@ -37,7 +37,7 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 | 路径 | 内容 |
 | --- | --- |
 | `DATA_DIR` | 运行数据根目录；进程默认解析为仓库 `data/`，但 3.0 `initDb` 拒绝仓库 `data/`，本地运行必须显式指定仓库外目录；容器内标准路径为 `/data` |
-| `DATA_DIR/subdeck.db` | 资源、聚合、版本历史、设置、体检、主机与服务监控、MCP、AI 用量、通知等 SQLite 数据；3.0 baseline 共 47 张表（含 `app_meta` / `auth_sessions`，4.6.0 新增 `aggregate_access_keys`；`family_services` / `family_service_checks` 只在 2.10.2 备份中，迁移跳过）；监控表为 `hosts` / `host_samples` / `host_install_links` / `service_monitors` / `service_heartbeats`，状态页设置键为 `monitor_status_page_*`；`host_install_links` 只存短链接 id 的 SHA-256、token 哈希、基地址、TTL 与已用时间 |
+| `DATA_DIR/subdeck.db` | 资源、聚合、版本历史、设置、体检、主机与服务监控、MCP、AI 用量、通知等 SQLite 数据；3.0 baseline 共 48 张表（含 `app_meta` / `auth_sessions`，4.6.0 新增 `aggregate_access_keys`，4.7.0 新增 `pat_tokens`；`family_services` / `family_service_checks` 只在 2.10.2 备份中，迁移跳过）；监控表为 `hosts` / `host_samples` / `host_install_links` / `service_monitors` / `service_heartbeats`，状态页设置键为 `monitor_status_page_*`；`host_install_links` 只存短链接 id 的 SHA-256、token 哈希、基地址、TTL 与已用时间 |
 | `DATA_DIR/secret.key` | AES-256-GCM 密钥，解密 AI Key、通知配置、MCP 配置、主机 token、服务监控目标、服务状态页 token 等；2.10.2 备份中的旧家庭服务 URL 不迁移到 3.0；必须与 DB 一起备份 |
 | `DATA_DIR/substore/` | 内置订阅转换引擎数据；Compose 可额外映射到 `./substore-data` |
 | `DATA_DIR/victoriametrics/` | 内置 VictoriaMetrics 数据（Docker 默认 `/data/victoriametrics`，跟随 `DATA_DIR`）；只在容器入口启动，`VM_ENABLED=0` 时不创建/不读写；2.10.0 起在 SQLite 成功后异步写入主机/服务长期指标；旧镜像忽略但保留，备份含该目录 |
@@ -51,7 +51,7 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 
 ## 4. 数据流
 
-1. 管理端（React）通过 `/api/v1/*` 读写资源、聚合、设置、MCP、AI 管理接口；认证用 Cookie 会话；管理员可启用 TOTP 两步验证（密钥 AES-256-GCM 加密存 settings，恢复码用 secret.key 做 HMAC-SHA256，登录挑战 HMAC 签名 5 分钟、一次有效、失败 5 次作废；已启用但密钥不可解密时登录 503 fail closed）。
+1. 管理端（React）通过 `/api/v1/*` 读写资源、聚合、设置、MCP、AI 管理接口；认证默认用 Cookie 会话，4.7.0 起脚本/CLI/CI 也可用 `Authorization: Bearer pat_...`（PAT：只读/读写两档、可吊销与过期、只存 SHA-256、明文只在创建时显示一次；受保护路由出现 Authorization 头即进入 PAT 通道，无效不回落 Cookie，PAT 请求不解析/创建/刷新会话；只读仅 GET/HEAD，所有 PAT 禁止访问备份导出、secrets reveal、token/访问密钥创建/轮换/删除、整包明文下载、含密钥的受保护链接、MCP 明文导出、订阅访问令牌写入、测试/体检出站接口、主机安装资产、改密与 2FA、令牌管理；PAT 跳过 CSRF token 但保留 Origin/Sec-Fetch-Site 校验，Cookie 的 CSRF 行为不变）；管理员可启用 TOTP 两步验证（密钥 AES-256-GCM 加密存 settings，恢复码用 secret.key 做 HMAC-SHA256，登录挑战 HMAC 签名 5 分钟、一次有效、失败 5 次作废；已启用但密钥不可解密时登录 503 fail closed）。
 2. 资源/聚合写入 SQLite；公开端点按 slug 读取并实时转换（规则、TVBox、书源、文件、订阅、整包、聚合内 provider、AI 聚合、MCP）。4.6.0 起可见聚合的公开鉴权读取 `aggregate_access_keys`：按固定凭据顺序匹配启用密钥，停用/删除/轮换下一次请求立即失效；命中密钥用于本次请求的 TVBox 子源/整包 rule-provider 派生链接与缓存签名，并写访问日志 `detail.access_key_id`/`access_key_name` 与密钥最后使用/请求数。旧单 `access_token` 只作为默认密钥的回退镜像，不作为 4.6.0 鉴权来源；隐藏订阅仍走旧单密钥。订阅聚合成功生成的内容另存 `subscription_content_cache` 快照：同一格式 30 秒内直接复用快照，超过后重新生成；上游失败且签名匹配时回退上次成功内容。资源本身不再对外发布，公开链接只属于聚合。
 3. 订阅聚合读取 `DATA_DIR/substore/` 的内置引擎；引擎不可用时返回 502。
 4. AI 聚合按目标（模型行）的 priority/权重排序，叠加冷却、故障转移与 Key 轮换；4.6.0 起可对每枚密钥配置 RPM/TPM/并发（默认关闭），准入在读取 body 与触达上游前完成，超限 429 + `Retry-After`，预算优先；配额状态只在进程内，重启清零；一个 `/ai/<slug>` 可混合 chat/embedding/rerank/tts/asr/image/video/moderation，入站路径决定类型，客户端 `model` 选对外名；出站可到 Anthropic 或 OpenAI 兼容上游。
@@ -66,9 +66,9 @@ server.js                 进程入口（只动态加载 src/entry/fastify-entry
 src/entry/                Fastify 入口编排：initDb/buildApp/TRUST_PROXY/内嵌引擎/PROXY_SOCKET/listen/关闭
 src/composition/         fastify-app.js 装配根 + runtime-services + b3a/b3b/b3c/b4/b5a/b5b services
 src/http/fastify/        Fastify 横切与路由：auth/csrf/request-guards/rate-limit/errors/static/health
-  contracts/             /api/v1 路由契约模块（171 操作），生成物在根 contracts/
+  contracts/             /api/v1 路由契约模块（174 操作），生成物在根 contracts/
   routes/                按领域拆分的路由插件（b3c/b4/b5a/b5b/资源/聚合/订阅/通知/日志/设置）
-contracts/openapi.json   生成的 OpenAPI 契约（132 路径 / 171 操作）
+contracts/openapi.json   生成的 OpenAPI 契约（134 路径 / 174 操作）
 src/platform/            3.0 数据基线：db.js(initDb)、migrations、migrator、backup/restore、crypto
 src/infra/               配置、客户端 IP/TRUST_PROXY、日志、代理 socket、内嵌 Sub-Store、banners
 src/modules/             领域模块
@@ -138,6 +138,7 @@ npm run docs:check          # 文档治理校验
 | `/profile/<slug>/rule/<key>` | 整包规则 provider（profile 自身 token，仅限配置内规则源） |
 | `/opml/<file-slug>`、`/raw/<file-slug>` | 文件聚合（OPML / raw；`file-` 前缀 slug） |
 | `/status/<slug>` | 服务监控只读状态页（默认关闭；可选 token；只显示名称/分组/状态/可用率/心跳/最近检查） |
+| `GET/POST /api/v1/settings/access-tokens`、`DELETE /api/v1/settings/access-tokens/<id>` | 管理 API 访问令牌（4.7.0）：列表固定 `pat_****`；创建 201 的 `token` 是明文唯一出现位置；吊销 204 幂等、未知 404；统一 `no-store`；三个操作仅管理员 Cookie 会话可用（PAT 访问 403 并写 `pat.write_denied`）。受保护 `/api/v1` 出现 `Authorization: Bearer pat_...` 时进入 PAT 通道：无效/过期/吊销/格式错统一 401、不回落 Cookie、不建会话；只读仅 GET/HEAD；所有 PAT 禁止备份导出、secrets reveal、token/访问密钥创建轮换删除、整包明文下载、含密钥的受保护链接、MCP 明文导出、订阅访问令牌写入、测试/体检出站接口、MCP 服务器/聚合配置写入与 tools 刷新、主机安装资产、改密与 2FA、令牌管理 |
 | `POST /api/v1/host/report` | 主机采集器上报（Bearer `hk_` token，请求体 ≤32 KiB；可选 `upgrade_result` 结果字段；仅 200 成功路径可按每主机开关追加可选 `upgrade{version,url,sha256,arch,signature}`，无指令时不出现该键） |
 | `PUT /api/v1/hosts/<id>` | 主机编辑（名称/分组/到期/标签/`autoUpdate` 布尔；开关实际变化单独写 `host.auto_update` 审计，detail 仅 `{enabled}`）；旧 `/api/hosts/<id>` 返回 404 |
 | `GET /api/v1/hosts/<id>/metrics`、`GET /api/v1/monitors/<id>/metrics` | 管理员会话的长期指标查询（2.10.0）；只接受 `range=1h|24h|7d|30d` 与 `step=30..86400`，不接受任意 PromQL；返回 `{enabled,range,step,latencyOffsetSeconds,series}`，未启用 200 `enabled:false`、不可达 503 `vm_unavailable`，`no-store`；`VM_URL` 仅 loopback，非 loopback 直接禁用 |

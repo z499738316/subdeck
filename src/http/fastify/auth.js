@@ -9,6 +9,7 @@
  */
 import { sendApiError } from './errors.js';
 import { MAX_PARAM_LENGTH } from './errors.js';
+import { handlePatRequest } from './pat-auth.js';
 
 // 仅在注入 resolveSession（B0 兼容）时作为兜底；默认取注入服务的 SESSION_COOKIE。
 const FALLBACK_SESSION_COOKIE = 'cd_session';
@@ -116,6 +117,9 @@ async function findSession({ resolveSession, service }, token, request) {
 
 export function registerAuthGuard(app, options = {}) {
   app.decorateRequest('session', null);
+  // Cookie 会话与 PAT 身份互斥：PAT 分支只写 auth/patAuthenticated，不写 session。
+  app.decorateRequest('auth', null);
+  app.decorateRequest('patAuthenticated', false);
   app.addHook('onRequest', async (request, reply) => {
     if (typeof request.routeOptions?.url !== 'string') return;
     if (isPublicRouteConfig(request.routeOptions.config)) return;
@@ -141,6 +145,13 @@ export function registerAuthGuard(app, options = {}) {
         message: '服务器内部错误',
       });
       return reply;
+    }
+    // B1 冻结：受保护路由只要出现 Authorization 头就进入 PAT 通道，
+    // 无效/格式错/非 Bearer 一律 401，不回落到下面的 Cookie 分支。
+    if (request.headers.authorization !== undefined) {
+      const patReply = await handlePatRequest(request, reply, options.pat);
+      if (patReply !== undefined) return patReply;
+      return;
     }
     const token = cookieValue(request.cookies, context.cookieName);
     const session = await findSession(context, token, request);

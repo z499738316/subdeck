@@ -148,6 +148,25 @@ test('moduleLogger：注入 sink logger 用源码 module；已带 module 时被�
   assert.deepEqual(lines[0].context, { n: 1 });
 });
 
+test('裸 pat_ 令牌在日志文本与上下文中被脱敏', () => {
+  const { lines, sink } = collect();
+  const token = `pat_${'A'.repeat(48)}`;
+  createLogger({ sink }).info(`调用 ${token} 失败`, { note: token });
+  const text = JSON.stringify(lines);
+  assert.equal(text.includes(token), false);
+  assert.match(text, /pat_\[REDACTED\]/);
+});
+
+test('裸 pat_ 令牌在 URL/query 与 Authorization header 文本中也被脱敏', () => {
+  const { lines, sink } = collect();
+  const token = `pat_${'B'.repeat(48)}`;
+  createLogger({ sink }).info(
+    `GET https://hook.invalid/x?access_token=${token} Authorization: Bearer ${token}`,
+  );
+  const text = JSON.stringify(lines);
+  assert.equal(text.includes(token), false);
+});
+
 test('moduleLogger 与旧 scoped(logger) 输出逐字段一致（去 time）', () => {
   const oldScoped = (logger) => logger.child({ module: 'notify' });
   const a = collect();

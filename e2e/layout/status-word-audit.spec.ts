@@ -92,6 +92,7 @@ function runtimeRoutes(): string[] {
     '#/settings?section=notify',
     '#/settings?section=ai-billing',
     '#/settings?section=ai-budget',
+    '#/settings?section=access-tokens',
     '#/settings?section=appearance',
     '#/settings?section=about',
     '#/ai',

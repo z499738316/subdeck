@@ -23,6 +23,7 @@ const SECRET_PATTERNS = [
   /spt_[A-Za-z0-9]{32,}/,
   /ghp_[A-Za-z0-9]{10,}/,
   /github_pat_[A-Za-z0-9_]{20,}/,
+  /\bpat_[A-Za-z0-9]{48}\b/,
   /AKIA[0-9A-Z]{16}/,
   /xox[baprs]-[A-Za-z0-9-]{10,}/,
   /sdk_[A-Za-z0-9]{8}_[A-Za-z0-9]{16,}/,

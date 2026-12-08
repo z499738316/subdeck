@@ -11,6 +11,7 @@ import { HttpError } from '../infra/errors.js';
 import { createBackup } from '../platform/backup.js';
 import { decryptCiphertext, encryptCiphertext, inspectSecretKeyFile } from '../platform/crypto.js';
 import { createAuthService } from '../modules/auth/core/service.js';
+import { createPatService } from '../modules/auth/pat/service.js';
 import { maskSecret } from '../infra/passwords.js';
 import { createSettingsService } from '../modules/settings/core/service.js';
 import { createAuditWriter } from '../modules/logs/audit/service.js';
@@ -77,7 +78,14 @@ function createCrypto(settings) {
   };
 }
 
-function buildSettingsAndAuth({ db, dataDir, keyPath, injectedAuthService, onRetentionChange }) {
+function buildSettingsAndAuth({
+  db,
+  dataDir,
+  keyPath,
+  injectedAuthService,
+  onRetentionChange,
+  patClock,
+}) {
   const settings = createSettingsStore(db);
   const crypto = createCrypto({ keyPath });
   const authService =
@@ -101,7 +109,8 @@ function buildSettingsAndAuth({ db, dataDir, keyPath, injectedAuthService, onRet
     env: process.env,
     onRetentionChange,
   });
-  return { settings, crypto, authService, settingsService };
+  const patService = createPatService({ db, clock: patClock });
+  return { settings, crypto, authService, settingsService, patService };
 }
 
 function buildBackupExport({ dataDir }) {
@@ -192,6 +201,7 @@ export function createB3aServices({
   holidaysFetchForYear = null,
   onRetentionChange = null,
   aiTestTimeoutMs = 30000,
+  patClock = Date.now,
 } = {}) {
   if (!db) throw new Error('createB3aServices 需要 db');
   const base = buildSettingsAndAuth({
@@ -200,6 +210,7 @@ export function createB3aServices({
     keyPath: resolveKeyPath(keyPath, dataDir),
     injectedAuthService,
     onRetentionChange,
+    patClock,
   });
   const holidays = buildHolidayServices({
     db,
@@ -214,6 +225,7 @@ export function createB3aServices({
   });
   return {
     authService: base.authService,
+    patService: base.patService,
     settingsService: base.settingsService,
     backupExport: buildBackupExport({ dataDir }),
     ...holidays,

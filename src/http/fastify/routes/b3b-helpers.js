@@ -2,6 +2,7 @@
 import { resolveClientIp } from '../../../infra/client-ip.js';
 import { readPagination } from '../../../modules/b3b/pagination.js';
 import { auditName } from '../../../modules/b3b/text.js';
+import { withPatMeta } from '../pat-audit.js';
 
 export function sendData(reply, data, status = 200) {
   reply.header('Cache-Control', 'no-store').type('application/json; charset=utf-8');
@@ -56,7 +57,7 @@ export function writeAudit(context, request, action, payload = {}, username = ''
       targetId: payload.targetId ?? null,
       // 与 B1 审计脱敏一致：targetName 限长并剥 C0/DEL，不落换行/控制字符。
       targetName: auditName(payload.targetName),
-      detail: payload.detail || {},
+      detail: withPatMeta(request, payload.detail || {}),
       username,
       ip: resolveClientIp(request.raw),
       userAgent: String(request.headers?.['user-agent'] || ''),

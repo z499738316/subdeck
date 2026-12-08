@@ -1,6 +1,7 @@
 import { URL } from 'node:url';
 import { requestContext } from '@fastify/request-context';
 import pino from 'pino';
+import { PAT_TOKEN_PATTERN, PAT_TOKEN_REPLACEMENT } from '../shared/pat-redact.js';
 
 const LEVELS = Object.freeze({ debug: 10, info: 20, warn: 30, error: 40 });
 
@@ -54,6 +55,7 @@ const URL_PATTERN = /https?:\/\/[^\s"'`<>]+/gi;
 const USERINFO_PATTERN = /\b([a-z][a-z0-9+.-]*:\/\/)[^/\s@?#]+@/gi;
 const QUERY_PATTERN = /\?[^\s#]*/g;
 const TRAILING_PUNCTUATION = /[),.;:!?，。；：！？、）】]$/;
+// 裸 PAT（4.7.0）：完整令牌只保留前缀；规则与审计/错误/投递共用 shared/pat-redact.js。
 
 // 字符串内嵌凭证名：大小写不敏感，支持 -/_ 分隔与 accessToken/apiKey 连写。
 const CREDENTIAL_NAME =
@@ -234,6 +236,7 @@ function sanitizeString(value) {
     .replace(USERINFO_PATTERN, '$1')
     .replace(URL_PATTERN, sanitizeUrl)
     .replace(QUERY_PATTERN, (match) => (isSensitiveQuery(match) ? '' : match))
+    .replace(PAT_TOKEN_PATTERN, PAT_TOKEN_REPLACEMENT)
     .replace(AUTH_SCHEME_PATTERN, `$1${REDACTED}`)
     .replace(JSON_CREDENTIAL_PATTERN, `$1"${REDACTED}"`)
     .replace(CREDENTIAL_ASSIGNMENT_PATTERN, redactCredentialValue);

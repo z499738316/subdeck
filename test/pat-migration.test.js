@@ -1,0 +1,168 @@
+/*
+ * PAT 迁移（AC-01/11）：004 只新增 pat_tokens/索引；旧表/旧数据不变；
+ * 重复执行幂等；旧迁移集面对已迁移库 fail-fast（MIGRATION_FILE_MISSING）。
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { initDb } from '../src/platform/db.js';
+
+const REPO_ROOT = path.resolve(import.meta.dirname, '..');
+const SQL_DIR = path.join(REPO_ROOT, 'src', 'platform', 'migrations', 'sql');
+
+function makeTempDir(t, label) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `subdeck-pat-${label}-`));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function oldMigrationsDir(t) {
+  const dir = makeTempDir(t, 'old-migrations');
+  for (const name of [
+    '001_baseline_3_0.sql',
+    '002_monitoring_alerts.sql',
+    '003_aggregate_access_keys.sql',
+  ]) {
+    fs.copyFileSync(path.join(SQL_DIR, name), path.join(dir, name));
+  }
+  return dir;
+}
+
+function tableColumns(db, table) {
+  return db
+    .prepare(`PRAGMA table_info("${table}")`)
+    .all()
+    .map((row) => row.name);
+}
+
+function tableNames(db) {
+  return db
+    .prepare(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+    )
+    .all()
+    .map((row) => row.name);
+}
+
+function seedOldSchema(t) {
+  const dataDir = makeTempDir(t, 'data');
+  const before = initDb({ dataDir, migrationsDir: oldMigrationsDir(t) });
+  assert.deepEqual(
+    before.applied.map((item) => item.version),
+    ['001', '002', '003'],
+  );
+  const oldTables = tableNames(before.db).filter((name) => name !== 'pat_tokens');
+  const resourcesColumns = tableColumns(before.db, 'resources');
+  const aggregatesColumns = tableColumns(before.db, 'aggregates');
+  before.db
+    .prepare('INSERT INTO settings (key, value) VALUES (?, ?)')
+    .run('pat_migration_probe', 'keep-me');
+  before.db.close();
+  return { dataDir, oldTables, resourcesColumns, aggregatesColumns };
+}
+
+test('004 只新增表/索引：旧表/旧数据不变，重复执行幂等', (t) => {
+  const { dataDir, oldTables, resourcesColumns, aggregatesColumns } = seedOldSchema(t);
+  const upgraded = initDb({ dataDir });
+  assert.deepEqual(
+    upgraded.applied.map((item) => item.version),
+    ['004'],
+  );
+  assert.deepEqual(
+    tableNames(upgraded.db).filter((name) => name !== 'pat_tokens'),
+    oldTables,
+  );
+  assert.deepEqual(tableColumns(upgraded.db, 'resources'), resourcesColumns);
+  assert.deepEqual(tableColumns(upgraded.db, 'aggregates'), aggregatesColumns);
+  assert.equal(
+    upgraded.db.prepare("SELECT value FROM settings WHERE key = 'pat_migration_probe'").get().value,
+    'keep-me',
+  );
+  assert.deepEqual(tableColumns(upgraded.db, 'pat_tokens'), [
+    'id',
+    'name',
+    'permission',
+    'token_hash',
+    'created_at',
+    'expires_at',
+    'last_used_at',
+    'revoked_at',
+  ]);
+  const indexes = upgraded.db
+    .prepare('PRAGMA index_list("pat_tokens")')
+    .all()
+    .map((row) => row.name)
+    .filter((name) => !name.startsWith('sqlite_autoindex_'))
+    .sort();
+  assert.deepEqual(indexes, [
+    'idx_pat_tokens_revoked_at',
+    'uq_pat_tokens_name_active',
+    'uq_pat_tokens_token_hash',
+  ]);
+  for (const forbidden of ['token', 'token_prefix', 'token_hint', 'last4', 'key_cipher']) {
+    assert.equal(tableColumns(upgraded.db, 'pat_tokens').includes(forbidden), false);
+  }
+  upgraded.db.close();
+
+  const again = initDb({ dataDir });
+  assert.deepEqual(again.applied, []);
+  assert.deepEqual(
+    again.skipped.map((item) => item.version),
+    ['001', '002', '003', '004'],
+  );
+  again.db.close();
+});
+
+test('旧迁移集面对已迁移库：MIGRATION_FILE_MISSING fail-fast，不改库', (t) => {
+  const dataDir = makeTempDir(t, 'data');
+  const initial = initDb({ dataDir });
+  initial.db.close();
+  assert.throws(
+    () => initDb({ dataDir, migrationsDir: oldMigrationsDir(t) }),
+    (error) => error?.code === 'MIGRATION_FILE_MISSING',
+  );
+  const check = initDb({ dataDir });
+  assert.equal(check.applied.length, 0);
+  assert.equal(check.skipped.length, 4);
+  assert.equal(
+    check.db.prepare("SELECT COUNT(*) AS c FROM schema_migrations WHERE version = '004'").get().c,
+    1,
+  );
+  assert.equal(tableNames(check.db).includes('pat_tokens'), true);
+  check.db.close();
+});
+
+test('名称唯一性口径：未吊销不区分大小写唯一（含过期），已吊销可复用', (t) => {
+  const dataDir = makeTempDir(t, 'data');
+  const { db } = initDb({ dataDir });
+  const insert = (name, revokedAt = null) =>
+    db
+      .prepare(
+        `INSERT INTO pat_tokens (name, permission, token_hash, created_at, expires_at, revoked_at)
+         VALUES (?, 'readonly', ?, '2026-01-01T00:00:00.000Z', NULL, ?)`,
+      )
+      .run(name, `${name}-${Math.random()}`.padEnd(64, '0').slice(0, 64), revokedAt);
+  insert('CI');
+  assert.throws(() => insert('ci'));
+  db.prepare(
+    "UPDATE pat_tokens SET revoked_at = '2026-01-02T00:00:00.000Z' WHERE name = 'CI'",
+  ).run();
+  insert('ci');
+  const rows = db.prepare('SELECT name, revoked_at FROM pat_tokens ORDER BY id').all();
+  assert.deepEqual(
+    rows.map((row) => row.name),
+    ['CI', 'ci'],
+  );
+  db.close();
+});
+
+test('004 迁移文件被 SQL 守卫接受（无事务/PRAGMA）且文档登记新表', () => {
+  const sql = fs.readFileSync(path.join(SQL_DIR, '004_pat_tokens.sql'), 'utf8');
+  assert.equal(/^\s*(BEGIN|COMMIT|END|ROLLBACK|PRAGMA|ATTACH|DETACH|VACUUM)/im.test(sql), false);
+  const doc = fs.readFileSync(path.join(REPO_ROOT, 'docs', 'schema-3.0.md'), 'utf8');
+  assert.match(doc, /### pat_tokens/);
+  assert.match(doc, /uq_pat_tokens_token_hash/);
+  assert.match(doc, /uq_pat_tokens_name_active/);
+});

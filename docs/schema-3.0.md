@@ -52,6 +52,7 @@ supersedes: []
 | `notification_channels` | asset | copy | 通知渠道（密文配置） |
 | `notification_deliveries` | derived | reset | 通知投递历史（重置） |
 | `notification_event_state` | config | copy | 通知事件限频状态 |
+| `pat_tokens` | metadata | — | 管理 API 访问令牌（只存 SHA-256 与元数据，4.7.0 新增） |
 | `resource_versions` | asset | copy | 资源版本历史（密文 payload） |
 | `resources` | asset | copy | 资源资产 |
 | `service_heartbeats` | derived | reset | 服务心跳（重置） |
@@ -715,6 +716,24 @@ supersedes: []
 | last_dispatched_at | TEXT | 是 | — | — |
 
 索引：无
+外键：无
+
+### pat_tokens
+
+> 领域：metadata；4.7.0 新增（004）。管理 API 个人访问令牌；`token_hash` 为 SHA-256 小写 hex，不存明文/前缀/末四位，不依赖 `secret.key`。未吊销名称不区分大小写唯一（含已过期）；已吊销名称可复用。
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK（AUTOINCREMENT） |
+| name | TEXT | 是 | — | 1–40 个 Unicode 字符；未吊销内不区分大小写唯一 |
+| permission | TEXT | 是 | 'readonly' | `readonly` / `readwrite` |
+| token_hash | TEXT | 是 | — | SHA-256 小写 hex（64），唯一 |
+| created_at | TEXT | 是 | — | ISO 8601 UTC |
+| expires_at | TEXT | 否 | — | NULL=永不过期 |
+| last_used_at | TEXT | 否 | — | 分钟粒度，60 秒最多写一次 |
+| revoked_at | TEXT | 否 | — | 首次吊销时间；不可恢复 |
+
+索引：`uq_pat_tokens_token_hash` (token_hash)；`uq_pat_tokens_name_active` (name COLLATE NOCASE WHERE revoked_at IS NULL)；`idx_pat_tokens_revoked_at` (revoked_at, id)
 外键：无
 
 ### resource_versions

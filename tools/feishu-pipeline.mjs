@@ -173,7 +173,7 @@ const GATE_SECRET_RULES = [
   [/\bBearer\s+[A-Za-z0-9._~+/=-]+/g, 'Bearer [REDACTED]'],
   [/\bsk-[A-Za-z0-9_-]{12,}/g, 'sk-[REDACTED]'],
   [/\bghp_[A-Za-z0-9]{20,}/g, 'ghp_[REDACTED]'],
-  [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, 'github_pat_[REDACTED]'],
+  [/\b(github_pat_|pat_)[A-Za-z0-9_]{20,}/g, '$1[REDACTED]'],
   [/([?&](?:token|key|secret|access_token|api_key)=)[^&\s]+/gi, '$1[REDACTED]'],
 ];
 

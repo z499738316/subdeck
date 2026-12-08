@@ -12,6 +12,7 @@ import {
   sendNoContent,
   writeAudit,
 } from './b5b-mcp-route-utils.js';
+import { denyPatQueryFlag, denyPatRequest } from './pat-cookie-only.js';
 
 function slice(items, query) {
   const { page, pageSize, offset } = readPagination(query || {});
@@ -195,6 +196,8 @@ export async function handleTestCall(context, request, reply) {
 }
 
 export async function handleGetServerTools(context, request, reply) {
+  // S-09：PAT 403 先于任何 ensureResourceTools/上游请求；Cookie 会话不变。
+  await denyPatRequest(context, request);
   const id = Number(request.params.id);
   const admin = context.b5b.admin;
   if (id === 0) {
@@ -217,6 +220,8 @@ export async function handleGetServerTools(context, request, reply) {
 }
 
 export async function handleUpdateServerTools(context, request, reply) {
+  // S-09：PAT 403 先于 getResourceToolsConfig 刷新与工具开关写入。
+  await denyPatRequest(context, request);
   const id = Number(request.params.id);
   const admin = context.b5b.admin;
   const info = publicInfoFor(context, request);
@@ -298,6 +303,8 @@ export async function handleCreateServerToken(context, request, reply) {
 }
 
 export async function handleExport(context, request, reply) {
+  // MCP 上游 env/header 是已存凭据：PAT 不允许 plaintext=true 明文导出；非明文占位导出保留。
+  await denyPatQueryFlag(context, request, 'plaintext');
   const query = request.query || {};
   const info = publicInfoFor(context, request);
   const result = context.b5b.admin.exporter.exportMcpConfig({

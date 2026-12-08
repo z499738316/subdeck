@@ -243,6 +243,11 @@ export type McpTokenView = { id: number; name: string; endpointType: 'resource' 
 export type McpProfileView = { key: string; name: string; description: string; readonly: boolean; toolCount: number; scopes: Array<string>; available: boolean };
 export type McpHealth = { status: string; lastCheckAt: string; lastError: string; lastErrorCode?: string; toolCount: number };
 export type McpDiff = { added: Array<string>; removed: Array<string>; toolCount: number };
+export type PatTokenView = { id: number; name: string; permission: 'readonly' | 'readwrite'; mask: 'pat_****'; status: 'active' | 'expired' | 'revoked'; createdAt: string; expiresAt: string | null; lastUsedAt: string | null; revokedAt: string | null };
+export type PatTokenListResponse = { data: Array<PatTokenView>; meta: { max: number; activeCount: number } };
+export type PatTokenCreateRequest = { name: string; permission?: 'readonly' | 'readwrite'; expiresInDays?: number | null };
+export type PatTokenCreateResponse = { data: { token: string; item: PatTokenView } };
+export type PatTokenIdParams = { id: string };
 export type SetupRequest = { username: string; password: string };
 export type LoginRequest = { username: string; password: string };
 export type AuthUserResponse = { data: { user: { username: string } } };
@@ -292,6 +297,9 @@ export type TrafficResponse = { data: { range: string; since: string; totals: { 
  * 路径/操作常量供 web/src/lib/api 使用；禁止在页面手写管理 API 路径。
  */
 export const API_PATHS = {
+  accessTokensCreate: '/api/v1/settings/access-tokens',
+  accessTokensList: '/api/v1/settings/access-tokens',
+  accessTokensRevoke: '/api/v1/settings/access-tokens/{id}',
   aggregateAiBudgetGet: '/api/v1/aggregates/{id}/ai-budget',
   aggregateAiBudgetUpdate: '/api/v1/aggregates/{id}/ai-budget',
   aggregateClearContentCache: '/api/v1/aggregates/{id}/content-cache',
@@ -465,6 +473,9 @@ export const API_PATHS = {
   tvboxPreview: '/api/v1/tvbox/preview',
 } as const;
 export const API_OPERATIONS = {
+  accessTokensCreate: { method: 'POST', path: '/api/v1/settings/access-tokens' },
+  accessTokensList: { method: 'GET', path: '/api/v1/settings/access-tokens' },
+  accessTokensRevoke: { method: 'DELETE', path: '/api/v1/settings/access-tokens/{id}' },
   aggregateAiBudgetGet: { method: 'GET', path: '/api/v1/aggregates/{id}/ai-budget' },
   aggregateAiBudgetUpdate: { method: 'PUT', path: '/api/v1/aggregates/{id}/ai-budget' },
   aggregateClearContentCache: { method: 'DELETE', path: '/api/v1/aggregates/{id}/content-cache' },

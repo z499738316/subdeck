@@ -164,6 +164,15 @@ function AuditContentBlock({ content }: { content: AuditContent }) {
   );
 }
 
+const DENIED_REASON_LABELS: Record<string, string> = {
+  readonly: '只读令牌不能写入',
+  cookie_only: '仅浏览器登录可用',
+};
+
+function auditSourceLabel(log: AuditLog): string {
+  return log.tokenName || (log.tokenId ? `#${log.tokenId}` : '—');
+}
+
 function AuditBasic({ log }: { log: AuditLog }) {
   const rows: [string, React.ReactNode][] = [
     ['时间', formatDateTime(log.createdAt)],
@@ -181,6 +190,17 @@ function AuditBasic({ log }: { log: AuditLog }) {
       </span>,
     ],
     ['账号', log.username || '—'],
+    ...(log.via === 'pat' && !log.action.startsWith('pat.')
+      ? ([
+          [
+            '来源',
+            <span key="source" className="inline-flex flex-wrap items-center gap-2">
+              <Badge tone="info">经访问令牌</Badge>
+              <span>{auditSourceLabel(log)}</span>
+            </span>,
+          ],
+        ] as [string, React.ReactNode][])
+      : []),
     ['来源 IP', log.ip || '—'],
     ['User-Agent', log.userAgent || '—'],
     ['日志 ID', `#${log.id}`],
@@ -220,6 +240,34 @@ function AuditChanges({ log }: { log: AuditLog }) {
   );
 }
 
+function AuditDenied({ log }: { log: AuditLog }) {
+  if (log.action !== 'pat.write_denied') return null;
+  const rows: [string, React.ReactNode][] = [];
+  if (log.reason) rows.push(['原因', DENIED_REASON_LABELS[log.reason] || log.reason]);
+  if (log.method) rows.push(['方法', log.method]);
+  if (log.path)
+    rows.push([
+      '路径',
+      <code key="path" className="break-all font-mono">
+        {log.path}
+      </code>,
+    ]);
+  if (!rows.length) return null;
+  return (
+    <section className="mt-3" data-testid="audit-pat-denied">
+      <h3 className="mb-1 text-title-sm font-semibold text-text">拒绝详情</h3>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-meta">
+        {rows.map(([label, value]) => (
+          <div key={label} className="contents">
+            <dt className="text-muted">{label}</dt>
+            <dd className="min-w-0 break-words font-mono text-text-soft">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 function AuditLegacy({ log }: { log: AuditLog }) {
   return (
     <section className="mt-3">
@@ -255,7 +303,12 @@ export function AuditLogDetail({
           {log ? (
             <>
               <AuditBasic log={log} />
-              {log.structured ? <AuditChanges log={log} /> : <AuditLegacy log={log} />}
+              <AuditDenied log={log} />
+              {log.structured ? (
+                <AuditChanges log={log} />
+              ) : log.action.startsWith('pat.') ? null : (
+                <AuditLegacy log={log} />
+              )}
               {log.content ? <AuditContentBlock content={log.content} /> : null}
               {!log.changes.length && !log.content && log.structured ? (
                 <p className="mt-2 text-meta text-muted">本次操作没有字段级变化。</p>

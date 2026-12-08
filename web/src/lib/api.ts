@@ -1,3 +1,4 @@
+import { accessTokensApi } from './api/access-tokens';
 import { aggregatesApi } from './api/aggregates';
 import { authApi } from './api/auth';
 import { checksApi } from './api/checks';
@@ -11,6 +12,7 @@ export { setUnauthorizedHandler } from './api/client';
 
 export const api = {
   ...authApi,
+  ...accessTokensApi,
   ...resourcesApi,
   ...checksApi,
   ...aggregatesApi,

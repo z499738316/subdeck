@@ -2,7 +2,7 @@
 
 Subdeck is a self-hosted subscription aggregation and AI gateway console. It manages proxy rules, TVBox sources, Legado book sources, proxy subscriptions, AI models, MCP endpoints and host/service monitoring in one instance, and publishes fixed public URLs for clients such as Nikki/mihomo, TVBox, Legado/Reader and Claude Code/CC Switch.
 
-Current version: **4.6.0** (source of truth: `package.json`).
+Current version: **4.7.0** (source of truth: `package.json`).
 
 - One Node.js process, one Docker image, SQLite storage. Runtime dependencies are limited to `fastify`, `@fastify/cookie`, `@fastify/cors`, `@fastify/csrf-protection`, `@fastify/env`, `@fastify/error`, `@fastify/etag`, `@fastify/helmet`, `@fastify/multipart`, `@fastify/rate-limit`, `@fastify/request-context`, `@fastify/static`, and `pino`; the default entry point is Fastify.
 - React 19 + Vite + Tailwind CSS v4 frontend with dark/light themes and a usable 390px mobile layout.

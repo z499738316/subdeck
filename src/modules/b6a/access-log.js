@@ -5,17 +5,17 @@
 import { safeDetail } from '../../infra/access-log-detail.js';
 import { moduleLogger } from '../../infra/logger.js';
 import { sanitizeAccessVariant } from '../../shared/access-path.js';
+import { redactPatTokens } from '../../shared/pat-redact.js';
 
 const LOG_MODULE = 'b6a-access-log';
 
 function clean(value, max = 200) {
-  return String(value ?? '')
-    .replace(
-      // eslint-disable-next-line no-control-regex -- 剥离 C0/DEL 防日志注入
-      /[\u0000-\u001f\u007f]/g,
-      '',
-    )
-    .slice(0, max);
+  const text = redactPatTokens(String(value ?? '')).replace(
+    // eslint-disable-next-line no-control-regex -- 剥离 C0/DEL 防日志注入
+    /[\u0000-\u001f\u007f]/g,
+    '',
+  );
+  return text.slice(0, max);
 }
 
 export function createAccessLogSink(db) {

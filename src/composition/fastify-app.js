@@ -23,6 +23,7 @@ import { registerCsrf } from '../http/fastify/csrf.js';
 import { registerAuthGuard, AuthServiceMissingError } from '../http/fastify/auth.js';
 import { registerRequestGuards } from '../http/fastify/request-guards.js';
 import { registerRateLimit } from '../http/fastify/rate-limit.js';
+import { createPatRateLimiter } from '../http/fastify/pat-rate-limit.js';
 import {
   registerErrorHandling,
   createFrameworkErrors,
@@ -158,6 +159,7 @@ async function registerCrossCutting(app, options) {
     authService: options.authService,
     resolveSession: options.resolveSession,
     sessionCookieName: options.sessionCookieName,
+    pat: options.pat,
   });
   await registerCsrf(app);
   registerRequestGuards(app, {
@@ -178,6 +180,31 @@ async function registerCrossCutting(app, options) {
 
 async function registerRootSurface(app, surfaceOptions) {
   await app.register(registerSurface, surfaceOptions);
+}
+
+async function registerBasePlugins(app) {
+  await app.register(env, { confKey: 'config', dotenv: false, schema: ENV_SCHEMA });
+  await app.register(multipart, {
+    attachFieldsToBody: false,
+    limits: { fileSize: 32 * 1024 * 1024, files: 1, fields: 50 },
+  });
+}
+
+function createPatGuardOptions({ services, authService, patClock }) {
+  return {
+    service: services?.patService,
+    limiter: createPatRateLimiter({ clock: patClock }),
+    auditWriter: services?.auditWriter,
+    // 拒绝审计 60 秒节流与令牌限流共用注入时钟（测试可推进窗口）。
+    now: patClock,
+    getAdminUsername: () => {
+      try {
+        return authService?.getAdminUsername?.() || '';
+      } catch {
+        return '';
+      }
+    },
+  };
 }
 
 function registerServiceLifecycle(app, services) {
@@ -243,6 +270,7 @@ export async function buildApp(options = {}) {
     accessLogErrorSink,
     internalErrorSink,
     rateLimitNow,
+    patClock,
     contentTypeParsers = {},
     failWithoutDb = false,
     ...transportOptions
@@ -250,16 +278,15 @@ export async function buildApp(options = {}) {
   if (failWithoutDb && !options.db) {
     throw new Error('3.0 Fastify 入口需要 3.0 数据库连接（禁止回退旧 auth/db）');
   }
-  const { serviceOptions, fastifyOptions } = prepareServiceOptions(transportOptions, {
-    authService: injectedAuthService,
-    staticRoot,
-  });
+  const { serviceOptions, fastifyOptions } = prepareServiceOptions(
+    { ...transportOptions, patClock },
+    {
+      authService: injectedAuthService,
+      staticRoot,
+    },
+  );
   const app = createFastifyInstance(fastifyOptions, internalErrorSink);
-  await app.register(env, { confKey: 'config', dotenv: false, schema: ENV_SCHEMA });
-  await app.register(multipart, {
-    attachFieldsToBody: false,
-    limits: { fileSize: 32 * 1024 * 1024, files: 1, fields: 50 },
-  });
+  await registerBasePlugins(app);
   registerRouteManifest(app);
   const services = createRuntimeServices(serviceOptions);
   // 测试/排障注入点：显式读取每实例服务（冷却/ASR/日志等），不改变响应契约。
@@ -276,6 +303,7 @@ export async function buildApp(options = {}) {
     accessLogErrorSink,
     internalErrorSink,
     rateLimitNow,
+    pat: createPatGuardOptions({ services, authService, patClock }),
     contentTypeParsers,
     mcpFallback: mcpProtocolHandler,
   });

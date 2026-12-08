@@ -3,12 +3,13 @@
  *
  * 自 src/logs.js 抽出：logs.js 是 >1000 行存量文件，规模门禁禁止继续增长，
  * 这里集中纯函数，行为与抽取前一致。只处理 JSON 长度、固定阶段枚举与
- * 0–999 整数归一化；不接触请求/响应体、请求头、上游地址或凭据。
+ * 0–999 整数归一化，并统一剔除裸 PAT 令牌；不接触请求/响应体、请求头或上游地址。
  */
 import { isBillableAiRequest } from '../shared/ai/billable-request.js';
+import { redactPatTokens } from '../shared/pat-redact.js';
 
 export function truncate(value, max) {
-  const text = String(value == null ? '' : value);
+  const text = redactPatTokens(String(value == null ? '' : value));
   return text.length > max ? text.slice(0, max) : text;
 }
 
@@ -16,7 +17,7 @@ export function safeDetail(detail) {
   if (!detail || typeof detail !== 'object') return '{}';
   let json;
   try {
-    json = JSON.stringify(detail);
+    json = redactPatTokens(JSON.stringify(detail));
   } catch {
     return '{}';
   }

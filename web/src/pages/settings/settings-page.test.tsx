@@ -47,7 +47,7 @@ beforeEach(() => {
 });
 
 describe('设置页分区导航', () => {
-  it('默认打开服务与集成，并支持 6 个无序号的分区导航', async () => {
+  it('默认打开服务与集成，并支持 7 个无序号的分区导航', async () => {
     const user = userEvent.setup();
     renderWithProviders(
       <>
@@ -64,6 +64,7 @@ describe('设置页分区导航', () => {
       ['通知', 'notify'],
       ['AI 计费', 'ai-billing'],
       ['AI 预算', 'ai-budget'],
+      ['访问令牌', 'access-tokens'],
       ['外观与安全', 'appearance'],
       ['关于', 'about'],
       ['服务与集成', 'service'],

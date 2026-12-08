@@ -21,7 +21,15 @@ const NAV_LABELS: [string, string][] = [
 
 const GROUP_LABELS = ['资源与聚合', 'AI', '运行', '系统'];
 
-const SETTINGS_LABELS = ['服务与集成', '通知', 'AI 计费', 'AI 预算', '外观与安全', '关于'];
+const SETTINGS_LABELS = [
+  '服务与集成',
+  '通知',
+  'AI 计费',
+  'AI 预算',
+  '访问令牌',
+  '外观与安全',
+  '关于',
+];
 
 test('1440 展开：6 项每项只有名称，4 个分组标题保留，无 .sd-nav-desc', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });

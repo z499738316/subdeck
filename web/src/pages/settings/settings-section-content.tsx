@@ -1,4 +1,5 @@
 import type { SettingsResponse } from '@/lib/contracts/generated';
+import { AccessTokensSection } from './access-tokens/access-tokens-section';
 import { AboutSection } from './about/about-section';
 import { AiBillingSection } from './ai-billing/ai-billing-section';
 import { AiBudgetSection } from './ai-budget/ai-budget-section';
@@ -34,6 +35,7 @@ export function SettingsSectionContent({
   if (section === 'ai-budget') {
     return <AiBudgetSection defaultEnabled={data.data.settings.aiBudgetEnforcement !== false} />;
   }
+  if (section === 'access-tokens') return <AccessTokensSection />;
   if (section === 'appearance') return <AppearanceSection />;
   if (section === 'about') return <AboutSection />;
   return <ServiceSection data={data} />;

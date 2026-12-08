@@ -1,8 +1,9 @@
 /*
  * 访问日志路径脱敏唯一实现（B1/B3a/B5a 共用）：
  * 先去原始 query，再解码一次，解码后再次剥离 query/fragment（覆盖 `%3F`/`%23`），
- * 最后剥控制字符、去尾斜杠、替换视频签名 ID。
+ * 最后剥控制字符、去尾斜杠、替换视频签名 ID 与裸 PAT 令牌。
  */
+import { redactPatTokens } from './pat-redact.js';
 
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g; // eslint-disable-line no-control-regex -- 有意剥离 C0/DEL，防日志伪造
 const SIGNED_VIDEO_PATTERN =
@@ -59,6 +60,7 @@ export function sanitizeAccessPath(
     pathname = pathname.replace(CONTROL_PATTERN, '');
   }
   pathname = pathname.replace(SIGNED_VIDEO_PATTERN, '/v1/videos/[signed]');
+  pathname = redactPatTokens(pathname);
   return maxLength === Infinity ? pathname : pathname.slice(0, maxLength);
 }
 
@@ -72,5 +74,6 @@ export function sanitizeAccessVariant(value, { maxLength = 80 } = {}) {
   let text = decodeAndStripQuery(value);
   text = text.replace(CONTROL_PATTERN, '');
   text = text.replace(SIGNED_VIDEO_ID_PATTERN, '[signed]');
+  text = redactPatTokens(text);
   return maxLength === Infinity ? text : text.slice(0, maxLength);
 }

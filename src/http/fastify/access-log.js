@@ -10,6 +10,7 @@ import { resolveClientIp } from '../../infra/client-ip.js';
 import { moduleLogger } from '../../infra/logger.js';
 import { sanitizeAccessPath as sanitizeAccessPathShared } from '../../shared/access-path.js';
 import { readAccessContext } from '../../shared/access-context.js';
+import { redactPatTokens } from '../../shared/pat-redact.js';
 
 const LOG_MODULE = 'access-log';
 // 路由处理器可补充公开订阅的 kind/target/slug/variant；只影响日志字段，不影响响应。
@@ -25,7 +26,7 @@ export function sanitizeAccessPath(url) {
 
 export function sanitizeUserAgent(value) {
   if (typeof value !== 'string') return '';
-  return value.replace(CONTROL_PATTERN, '').slice(0, MAX_USER_AGENT_LENGTH);
+  return redactPatTokens(value.replace(CONTROL_PATTERN, '')).slice(0, MAX_USER_AGENT_LENGTH);
 }
 
 function defaultSink(record) {

@@ -15,8 +15,9 @@ This page describes the security model of the current Subdeck release and the de
 Subdeck is designed for a single administrator on a single self-hosted instance:
 
 - There is one administrator account and one security boundary. Anyone who can log in to the admin session can read and change all configuration, including encrypted secrets through the UI.
-- There is no multi-tenancy, no role-based access control, no MFA and no per-user isolation. Do not give accounts to untrusted users or expose the admin UI to the public internet without additional controls.
+- There is no multi-tenancy, no role-based access control and no per-user isolation. Do not give accounts to untrusted users or expose the admin UI to the public internet without additional controls.
 - Public aggregate, AI gateway, MCP, collector and status-page endpoints are separate from the admin session. Protect public endpoints with access tokens where the content is sensitive.
+- Personal access tokens (PAT, 4.7.0) are optional automation credentials for the admin API. They cannot replace public aggregate, MCP, host `hk_` or status-page credentials, and they cannot manage their own lifecycle, change the admin password or disable 2FA.
 - The administrator is trusted to configure notification targets, AI upstreams, MCP servers and monitoring targets. Those configuration surfaces intentionally allow some private-network access (see section 8).
 
 Deployment assumptions:
@@ -41,6 +42,7 @@ Deployment assumptions:
 - The admin session uses an HTTP-only cookie with `SameSite=Lax` and `Path=/`. The `Secure` attribute is added when the request is HTTPS (direct TLS or trusted proxy `X-Forwarded-Proto: https`).
 - Sessions are persisted in SQLite (`auth_sessions`) as SHA-256 token hashes; the plaintext token exists only in the cookie. Restarting the process does not invalidate sessions. Logout, password change and explicit session revocation delete the stored rows. Upgrading from 2.10.2 still requires one fresh login because the old process-memory sessions cannot be migrated.
 - Passwords are stored as hashes, not plaintext.
+- Personal access tokens (PAT, 4.7.0) authenticate the admin API with `Authorization: Bearer pat_<48 base62>`. Only a SHA-256 hash is stored in `pat_tokens`; plaintext is shown once in the create response and never returned by list, audit, logs, errors or the UI. Tokens can be `readonly` (GET/HEAD only) or `readwrite`, expire after an optional 1-365 days, and are revoked immediately. Any `Authorization` header on a protected `/api/v1` route enters the PAT channel; invalid, expired, revoked or malformed tokens return 401 and never fall back to the session cookie. PAT requests do not create, refresh or clear sessions and do not set cookies. All PATs, including `readwrite`, are rejected on high-sensitivity session-only routes: backup export, every secrets reveal, token/access-key create/rotate/delete (MCP, hosts, aggregates, status page, PAT itself), host install script/offline package/install link/install command, profile plaintext downloads, protected link generation (aggregate/subscription links containing stored access tokens), MCP plaintext export, subscription access-token writes, credential-outbound test/check endpoints (AI, resource keys, notification channels, MCP check/test-call, book-source checks), MCP server/aggregation create/update/delete (including members) and tools list read/refresh, password and 2FA changes, and access-token management. PAT authentication failures are counted per IP (30/60s) and successful requests are limited per token (600/60s) and per IP (1200/60s); counters are process-local and reset on restart. The database query failing is a 500 fail-closed, not a 401.
 - `DATA_DIR/secret.key` is an AES-256-GCM key used for AI provider keys, AI assistant keys, notification channel configuration, resource version payloads, profile version snapshots, host tokens, service-monitor targets/summaries, status-page tokens, MCP configuration and aggregate access keys. The `aggregate_access_keys.key_cipher` column is ciphertext only; the key digest is an HMAC-SHA256 bound to `secret.key`, and the key hint stores only a short mask. The legacy `aggregates.access_token` column remains only as a 4.5.0 rollback mirror of the first enabled key and is not an authentication source for the multi-key model.
 - `secret.key` and `subdeck.db` must be backed up together. Anyone who obtains both can decrypt the saved ciphertext; backups are sensitive and should be protected accordingly.
 - API responses never return saved provider keys or notification secrets in plaintext. Lists show masked values; editing a saved key does not echo it back.
@@ -52,6 +54,7 @@ Deployment assumptions:
 - The check accepts same-origin browser requests and non-browser clients without an `Origin` header; cross-site browser requests with a conflicting `Origin` are rejected with `403 csrf_origin_mismatch`.
 - `Host` and `Origin` must be well-formed; userinfo, paths, queries and multiple values are rejected. Untrusted `X-Forwarded-Host`/`X-Forwarded-Proto` values are ignored.
 - Request bodies and queries are parsed with size and shape limits. Normal bodies are limited to 8 MiB; AI gateway bodies are limited to 32 MiB.
+- PAT write requests skip the CSRF token (a PAT is not an ambient browser credential) but still require the same `Origin`/`Sec-Fetch-Site` check. Cookie-authenticated writes keep the exact CSRF and Origin behavior described above.
 - Public aggregate endpoints are not CSRF-protected because they are token-protected, read-oriented protocol endpoints; they are subject to their own access-token and rate checks.
 
 ## 5. Security headers
@@ -69,6 +72,7 @@ HTML responses additionally receive a Content Security Policy with `default-src 
 
 - Login attempts are limited per client IP: at most 6 in-flight password checks per IP; after 6 consecutive failures the IP is locked for 1 minute. The check is applied before password verification so concurrent attempts cannot bypass the lock.
 - Selected API routes and public download/install endpoints have per-route limits. Responses use `429` with `Retry-After`.
+- PAT traffic has its own fixed 60-second windows: 600 requests per token, 1200 per IP, and 30 failed authentications per IP (checked before the database lookup, so a full failure bucket also blocks a valid PAT from the same IP). Cookie sessions are not counted. The PAT rate limit stacks with route-level limits.
 - There is no global API-wide rate limit. A deployment exposed directly to the internet relies on the reverse proxy or an external gateway for overall request shaping.
 - Rate limits are keyed by client IP (or by a hashed authorization value where the route is subject-keyed). Behind a proxy, configure `TRUST_PROXY`/`PROXY_SOCKET`/`PROXY_SECRET` correctly; otherwise all clients share one bucket.
 

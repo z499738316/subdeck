@@ -13,9 +13,12 @@ import {
   sendList,
   writeAudit,
 } from './b3b-helpers.js';
+import { denyPatBodyFields } from './pat-cookie-only.js';
 
 const EMPTY = API_SCHEMAS.EmptyQuery;
 const RATE_LINK = { max: 30, windowMs: 60_000, key: 'ip' };
+// 订阅访问令牌创建/轮换/清空等同访问密钥写入，仅 Cookie 会话。
+const PAT_TOKEN_FIELDS = ['accessToken', 'clearAccessToken'];
 
 function auditName(subscription) {
   return String(subscription?.displayName || subscription?.id || '')
@@ -41,6 +44,7 @@ async function handleList(context, request, reply) {
 }
 
 async function handleCreate(context, request, reply) {
+  await denyPatBodyFields(context, request, PAT_TOKEN_FIELDS);
   const result = await context.b3b.subscriptions.create(request.body || {});
   writeAudit(
     context,
@@ -77,6 +81,7 @@ async function handleGet(context, request, reply) {
 }
 
 async function handleUpdate(context, request, reply) {
+  await denyPatBodyFields(context, request, PAT_TOKEN_FIELDS);
   const result = await context.b3b.subscriptions.update(request.params.id, request.body || {});
   writeAudit(
     context,

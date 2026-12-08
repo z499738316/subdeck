@@ -19,6 +19,7 @@ const TYPES_REL = 'web/src/lib/contracts/generated.ts';
 const SCAN_DIRS = ['web/src/lib/api', 'web/src/pages', 'web/src/components'];
 const SECRET_PATTERNS = [
   /sk-[A-Za-z0-9]{20,}/,
+  /\bpat_[A-Za-z0-9]{48}\b/,
   /hk_[A-Za-z0-9]{20,}/,
   /spt_[A-Za-z0-9]{20,}/,
   /BEGIN [A-Z ]*PRIVATE KEY/,

@@ -135,6 +135,7 @@ function secretHit(line, manifest) {
     /\bghp_[A-Za-z0-9]{10,}\b/g,
     /\bgh[osu]_[A-Za-z0-9]{20,}\b/g,
     /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
+    /\bpat_[A-Za-z0-9]{48}\b/g,
     /\bglpat-[A-Za-z0-9_-]{20,}\b/g,
     /\bnpm_[A-Za-z0-9]{36}\b/g,
     /\bAKIA[0-9A-Z]{16}\b/g,

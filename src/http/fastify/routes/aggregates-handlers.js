@@ -8,6 +8,12 @@ import {
   sendNoContent,
   writeAudit,
 } from './b3b-helpers.js';
+import { denyPatBodyFields, denyPatCookieOnly, isPatRequest } from './pat-cookie-only.js';
+
+// 聚合 accessToken 写入等同访问密钥创建/轮换/删除（含 null/'' 清空），仅 Cookie 会话。
+const PAT_TOKEN_FIELDS = ['accessToken'];
+// AI/整包聚合在未提交 accessToken 时会自动生成访问密钥，PAT 创建同样按密钥创建处理。
+const AUTO_KEY_KINDS = new Set(['ai', 'profile']);
 
 export function idOf(request) {
   return Number(request.params.id);
@@ -46,6 +52,10 @@ export function handleList(ctx, request, reply) {
 }
 
 export async function handleCreate(ctx, request, reply) {
+  await denyPatBodyFields(ctx.context, request, PAT_TOKEN_FIELDS);
+  if (isPatRequest(request) && AUTO_KEY_KINDS.has(String(request.body?.kind || ''))) {
+    await denyPatCookieOnly(ctx.context, request);
+  }
   const result = await ctx.service.create(request.body || {});
   await audit(ctx.context, request, 'aggregate.create', result.aggregate, result.audit);
   return sendCreated(reply, request, `/api/v1/aggregates/${result.aggregate.id}`, {
@@ -66,6 +76,7 @@ export function handleGet(ctx, request, reply) {
 }
 
 export async function handleUpdate(ctx, request, reply) {
+  await denyPatBodyFields(ctx.context, request, PAT_TOKEN_FIELDS);
   const current = ctx.service.get(idOf(request));
   const revision = assertIfMatch(request, reply, current.revision);
   const result = conflictOrThrow(

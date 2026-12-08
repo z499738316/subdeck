@@ -3,6 +3,7 @@ export const SETTINGS_SECTIONS = [
   'notify',
   'ai-billing',
   'ai-budget',
+  'access-tokens',
   'appearance',
   'about',
 ] as const;
@@ -30,6 +31,10 @@ export const SETTINGS_SECTION_NAV: SettingsSectionNavItem[] = [
   {
     key: 'ai-budget',
     label: 'AI 预算',
+  },
+  {
+    key: 'access-tokens',
+    label: '访问令牌',
   },
   {
     key: 'appearance',

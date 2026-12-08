@@ -6,6 +6,7 @@ import { registerHealth } from './health.js';
 import { registerAuthRoutes } from './auth-routes.js';
 import { registerStatic } from './static.js';
 import { registerSettingsRoutes } from './routes/settings-routes.js';
+import { registerAccessTokenRoutes } from './routes/access-token-routes.js';
 import { registerHolidayRoutes } from './routes/holiday-routes.js';
 import { registerLogsRoutes } from './routes/logs-routes.js';
 import { registerResourcesRoutes } from './routes/resources-routes.js';
@@ -38,6 +39,7 @@ export async function registerSurface(app, options = {}) {
       cookieDomain: options.cookieDomain,
     };
     registerSettingsRoutes(app, routeContext);
+    registerAccessTokenRoutes(app, routeContext);
     registerHolidayRoutes(app, routeContext);
     registerLogsRoutes(app, routeContext);
     if (options.services.b3c) {

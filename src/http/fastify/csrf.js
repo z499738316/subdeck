@@ -101,6 +101,9 @@ export async function registerCsrf(app) {
       sendApiError(reply, request, { status: 403, code: 'csrf_origin_mismatch' });
       return reply;
     }
+    // PAT 不是浏览器自动附带凭据：仅跳过 token 校验，Origin/Sec-Fetch-Site 已在上面校验；
+    // Cookie 请求不会进入该分支，CSRF 行为逐字不变。
+    if (request.patAuthenticated === true) return;
     // 非浏览器请求（无 Origin）不要求 token；浏览器同源写请求必须携带 x-csrf-token。
     if (request.headers.origin === undefined) return;
     try {

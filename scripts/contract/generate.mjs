@@ -137,9 +137,31 @@ function readPackageVersion() {
 function buildOpenApiDocument() {
   return {
     openapi: '3.1.0',
-    info: { title: API_TITLE, version: readPackageVersion() },
+    info: {
+      title: API_TITLE,
+      version: readPackageVersion(),
+      description:
+        '管理 API 默认使用管理员 Cookie 会话；受保护 /api/v1 路由也接受 Authorization 请求头携带 pat_ 前缀的访问令牌。出现 Authorization 头即进入 PAT 通道，无效/过期/吊销统一 401 且不回落 Cookie；PAT 不用于公开端点。',
+    },
     paths: buildPaths(),
-    components: { schemas: API_SCHEMAS },
+    components: {
+      schemas: API_SCHEMAS,
+      securitySchemes: {
+        patBearer: {
+          type: 'http',
+          scheme: 'bearer',
+          bearerFormat: 'PAT',
+          description:
+            '管理 API 访问令牌（pat_ 前缀 + 48 位 base62）；只读令牌仅允许 GET/HEAD，所有 PAT 禁止备份导出、secrets reveal、token/访问密钥创建轮换删除、主机安装资产、改密与 2FA、令牌管理。',
+        },
+        sessionCookie: {
+          type: 'apiKey',
+          in: 'cookie',
+          name: 'cd_session',
+          description: '管理员登录会话（CSRF/Origin 校验保持不变）。',
+        },
+      },
+    },
   };
 }
 

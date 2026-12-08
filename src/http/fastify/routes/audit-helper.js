@@ -1,5 +1,6 @@
 /* B3a 路由审计 helper：统一 request_id / IP / UA / username，失败不影响业务响应。 */
 import { resolveClientIp } from '../../../infra/client-ip.js';
+import { withPatMeta } from '../pat-audit.js';
 
 export async function adminUsername(context) {
   try {
@@ -18,7 +19,7 @@ export function writeAudit(context, request, action, payload = {}, username = ''
       targetType: payload.targetType || '',
       targetId: payload.targetId ?? null,
       targetName: payload.targetName || '',
-      detail: payload.detail || {},
+      detail: withPatMeta(request, payload.detail || {}),
       username,
       ip: resolveClientIp(request.raw),
       userAgent: String(request.headers?.['user-agent'] || ''),

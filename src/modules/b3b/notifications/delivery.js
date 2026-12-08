@@ -6,6 +6,7 @@
 import { deliverOnceWithDeps } from './delivery/deliver.js';
 import { errorReason } from './delivery/errors.js';
 import { clampText } from './channels.js';
+import { redactPatTokens } from '../../../shared/pat-redact.js';
 
 export const TEST_NOTIFICATION_PAYLOAD = Object.freeze({
   eventType: 'test',
@@ -19,9 +20,9 @@ const DELIVERY_DEPS = Object.freeze({ clampText });
 const URL_PATTERN = /https?:\/\/\S+/gi;
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g; // eslint-disable-line no-control-regex -- 投递 reason 脱敏
 
-/** 投递失败原因脱敏：去 URL/控制字符、限长 200；不含上游响应体。 */
+/** 投递失败原因脱敏：去 URL/控制字符、裸 PAT、限长 200；不含上游响应体。 */
 export function sanitizeReason(value, max = 200) {
-  return String(value ?? '')
+  return redactPatTokens(String(value ?? ''))
     .replace(URL_PATTERN, '[url]')
     .replace(CONTROL_PATTERN, ' ')
     .trim()

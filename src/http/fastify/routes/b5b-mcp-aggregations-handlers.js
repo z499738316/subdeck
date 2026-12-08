@@ -1,5 +1,6 @@
 /* B5b MCP aggregations handler 实现（14 操作，路由定义在 b5b-mcp-aggregations-routes.js）。 */
 import { paginationOf, readPagination } from '../../../modules/b3b/pagination.js';
+import { denyPatRequest } from './pat-cookie-only.js';
 import {
   audit,
   paramsId,
@@ -99,6 +100,8 @@ export async function handleDelete(context, request, reply) {
 }
 
 export async function handleToolsGet(context, request, reply) {
+  // S-09：PAT 403 先于 refresh=true 的 ensureMemberTools 上游请求。
+  await denyPatRequest(context, request);
   const id = paramsId(request);
   const info = publicInfoFor(context, request);
   const admin = context.b5b.admin;
@@ -111,6 +114,8 @@ export async function handleToolsGet(context, request, reply) {
 }
 
 export async function handleToolsUpdate(context, request, reply) {
+  // S-09：PAT 403 先于 getAggregationToolsConfig 刷新与工具开关写入。
+  await denyPatRequest(context, request);
   const id = paramsId(request);
   const info = publicInfoFor(context, request);
   const admin = context.b5b.admin;

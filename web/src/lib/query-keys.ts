@@ -21,6 +21,7 @@ export const queryKeys = {
   me: ['me'] as const,
   settings: ['settings'] as const,
   engineOverview: ['settings', 'engine-overview'] as const,
+  accessTokens: ['settings', 'access-tokens'] as const,
 
   resources: ['resources'] as const,
   resourceList: (params?: KeyParams) => withParams(['resources', 'list'], params),

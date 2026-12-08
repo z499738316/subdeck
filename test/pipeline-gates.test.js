@@ -8,6 +8,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 
 const TOOL = path.join(import.meta.dirname, '..', 'tools', 'feishu-pipeline.mjs');
 const ORDER = ['product', 'ui', 'dev', 'test'];
+const FAKE_PAT = `pat_${'FAKEfake1234'.repeat(4)}`;
 
 function git(cwd, args) {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
@@ -59,6 +60,7 @@ function writeScripts(dir) {
       "console.log('token=FAKE_SECRET_VALUE_123456');\n" +
       "console.log('key sk-FAKEfakeFAKEfake1234');\n" +
       "console.log('Authorization: Basic FAKEBasicSecretVALUE');\n" +
+      `console.log('${FAKE_PAT}');\n` +
       'process.exit(7);\n',
     'slow.mjs':
       "import fs from 'node:fs';\n" +
@@ -160,14 +162,17 @@ test('门禁失败阻断、脱敏，修复后可重试', (t) => {
   const attempt = state.stages.dev.gate.attempts.at(-1);
   assert.equal(attempt.exit_code, 7);
   assert.ok(attempt.output_tail.join('\n').includes('[REDACTED]'));
+  assert.ok(attempt.output_tail.join('\n').includes('pat_[REDACTED]'));
   const combined = `${JSON.stringify(state)}${result.output}`;
   assert.ok(!combined.includes('FAKE_SECRET_VALUE'));
   assert.ok(!combined.includes('FAKEfakeFAKE'));
   assert.ok(!combined.includes('FAKEBasicSecretVALUE'));
+  assert.ok(!combined.includes(FAKE_PAT));
   const logText = fs.readFileSync(path.join(dir, attempt.log_file), 'utf8');
   assert.ok(!logText.includes('FAKE_SECRET_VALUE'));
   assert.ok(!logText.includes('FAKEfakeFAKE'));
   assert.ok(!logText.includes('FAKEBasicSecretVALUE'));
+  assert.ok(!logText.includes(FAKE_PAT));
   writeGates(dir, { version: 1, gates: { dev: { command: 'node ok.mjs', timeout_seconds: 60 } } });
   const retry = finish(dir, task.id, 'dev');
   assert.equal(retry.status, 0, retry.output);
