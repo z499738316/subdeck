@@ -72,6 +72,7 @@ const TARGET_TYPE_LABELS: Record<string, string> = {
   subscription: '代理订阅',
   notification_channel: '通知渠道',
   pat_token: '访问令牌',
+  backup: '备份',
 };
 
 export function targetTypeLabel(value: unknown): string {
@@ -103,6 +104,8 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   'resource.ai_upstream_key_delete': '吊销上游密钥',
   'aggregate.ai_budget_update': '更新聚合预算',
   'settings.update': '更新系统设置',
+  'backup.config_update': '修改备份配置',
+  'backup.run_manual': '手动备份',
   'aggregate.create': '新建聚合',
   'aggregate.update': '更新聚合',
   'aggregate.delete': '删除聚合',
@@ -173,6 +176,13 @@ export const FIELD_LABELS: Record<string, string> = {
   tokenId: '令牌 ID',
   via: '来源',
   reason: '原因',
+  autoEnabled: '自动备份',
+  scheduleTime: '执行时间',
+  localRetention: '本地保留份数',
+  remoteRetention: '远程保留份数',
+  remoteOrigin: '远程地址',
+  encryptionEnabled: '加密',
+  result: '结果',
   method: '方法',
   path: '路径',
   previousStatus: '原状态',

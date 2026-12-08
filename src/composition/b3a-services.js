@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { VERSION } from '../infra/config.js';
 import { HttpError } from '../infra/errors.js';
 import { createBackup } from '../platform/backup.js';
@@ -25,6 +26,9 @@ import { createHolidayCalendarService } from '../modules/holidays/calendar-servi
 import { HOLIDAY_OVERRIDE_STORE_MAX_BYTES } from '../shared/ai/holidays/index.js';
 import { createAiTestService } from '../modules/ai-assistant/test-service.js';
 import { createPricingService } from '../modules/settings/pricing-service.js';
+import { createBackupAutoService } from '../modules/backup/service.js';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 function createSettingsStore(db) {
   return {
@@ -137,6 +141,34 @@ function buildBackupExport({ dataDir }) {
   };
 }
 
+function buildBackupAutoService({
+  settings,
+  crypto,
+  dataDir,
+  staticRoot,
+  notificationDelivery,
+  backupAutoDeps,
+}) {
+  if (!dataDir) return null;
+  const deps = backupAutoDeps && typeof backupAutoDeps === 'object' ? backupAutoDeps : {};
+  return createBackupAutoService({
+    dataDir,
+    settings,
+    crypto,
+    appVersion: VERSION,
+    repoRoot: REPO_ROOT,
+    staticRoot,
+    env: deps.env,
+    clock: deps.clock,
+    fsOps: deps.fsOps,
+    webdavDeps: deps.webdavDeps,
+    createClient: deps.createClient,
+    runLocal: deps.runLocal,
+    logger: deps.logger,
+    notify: deps.notify ?? notificationDelivery,
+  });
+}
+
 function buildHolidayServices({ db, settings, holidaysFetchForYear }) {
   const holidayFetch = createHolidayFetchService({
     db,
@@ -202,6 +234,9 @@ export function createB3aServices({
   onRetentionChange = null,
   aiTestTimeoutMs = 30000,
   patClock = Date.now,
+  staticRoot = '',
+  notificationDelivery = null,
+  backupAutoDeps = null,
 } = {}) {
   if (!db) throw new Error('createB3aServices 需要 db');
   const base = buildSettingsAndAuth({
@@ -230,6 +265,14 @@ export function createB3aServices({
     backupExport: buildBackupExport({ dataDir }),
     ...holidays,
     ...tooling,
+    backupAuto: buildBackupAutoService({
+      settings: base.settings,
+      crypto: base.crypto,
+      dataDir,
+      staticRoot,
+      notificationDelivery,
+      backupAutoDeps,
+    }),
     dispose() {
       base.authService.dispose?.();
     },

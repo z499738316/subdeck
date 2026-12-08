@@ -1,5 +1,6 @@
 import type { SettingsResponse } from '@/lib/contracts/generated';
 import { BackupPanel } from './backup-panel';
+import { BackupAutoPanel } from '../backup/backup-panel';
 import { EnginePanel } from './engine-panel';
 import { FilingPanel } from './filing-panel';
 import { PublicBasePanel } from './public-base-panel';
@@ -16,6 +17,7 @@ export function ServiceSection({ data }: { data: SettingsResponse }) {
         <FilingPanel settings={data.data.settings} />
       </div>
       <BackupPanel />
+      <BackupAutoPanel />
       <ValidationPanel />
     </div>
   );

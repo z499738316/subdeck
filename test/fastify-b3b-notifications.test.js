@@ -373,10 +373,10 @@ test('旧 PATCH 方法 405 + Allow；无 PATCH 契约', async (t) => {
   assert.match(String(patched.headers.allow || ''), /PUT/);
 });
 
-test('4.5.0 事件：16 项白名单、新建渠道默认只勾原 10 项、6 个新事件可保存', async (t) => {
+test('4.8.0 事件枚举：18 项白名单、原 10 项顺序不变、新事件有中文标签', async () => {
   const { NOTIFICATION_EVENTS, DEFAULT_CHANNEL_EVENTS, EVENT_LABELS } =
     await import('../src/modules/b3b/notifications/channels.js');
-  assert.equal(NOTIFICATION_EVENTS.length, 16);
+  assert.equal(NOTIFICATION_EVENTS.length, 18);
   assert.deepEqual([...DEFAULT_CHANNEL_EVENTS], NOTIFICATION_EVENTS.slice(0, 10));
   const newEvents = NOTIFICATION_EVENTS.slice(10);
   assert.deepEqual(newEvents, [
@@ -386,12 +386,18 @@ test('4.5.0 事件：16 项白名单、新建渠道默认只勾原 10 项、6 �
     'service_cert_expiring',
     'aggregate_expiring',
     'aggregate_expired',
+    'backup_succeeded',
+    'backup_failed',
   ]);
   for (const event of newEvents) {
     assert.equal(typeof EVENT_LABELS[event], 'string', `${event} 缺中文标签`);
     assert.ok(EVENT_LABELS[event].length > 0);
   }
+});
 
+test('4.8.0 事件保存：新建渠道默认只勾原 10 项、新事件可保存', async (t) => {
+  const { NOTIFICATION_EVENTS, DEFAULT_CHANNEL_EVENTS } =
+    await import('../src/modules/b3b/notifications/channels.js');
   const context = await withStub();
   t.after(() => closeB3b(context));
   const defaults = await context.request('POST', '/api/v1/notification-channels', {
@@ -432,6 +438,27 @@ test('4.5.0 事件：16 项白名单、新建渠道默认只勾原 10 项、6 �
     },
   });
   assert.equal(tooMany.statusCode, 422, tooMany.payload);
+});
+
+test('4.8.0 备份事件可保存且默认不订阅', async (t) => {
+  const context = await withStub();
+  t.after(() => closeB3b(context));
+  const backup = await context.request('POST', '/api/v1/notification-channels', {
+    body: {
+      name: 'Hook Backup',
+      type: 'webhook',
+      url: 'https://hooks.example.test/backup',
+      events: ['backup_succeeded', 'backup_failed'],
+    },
+  });
+  assert.equal(backup.statusCode, 201, backup.payload);
+  assert.deepEqual(json(backup).data.channel.events, ['backup_succeeded', 'backup_failed']);
+  const defaults = await context.request('POST', '/api/v1/notification-channels', {
+    body: { name: 'Hook No Backup', type: 'webhook', url: 'https://hooks.example.test/nb' },
+  });
+  assert.equal(defaults.statusCode, 201, defaults.payload);
+  assert.ok(!json(defaults).data.channel.events.includes('backup_succeeded'));
+  assert.ok(!json(defaults).data.channel.events.includes('backup_failed'));
 });
 
 test('F-05 渠道事件数组按首次出现去重', async (t) => {

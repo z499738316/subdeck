@@ -2,6 +2,8 @@ import type {
   AiChatRequest,
   AiChatResponse,
   AiTestResponse,
+  BackupAutoConfigResponse,
+  BackupAutoStatusResponse,
   HolidayCalendarResponse,
   HolidayRefreshResponse,
   HolidaySourceResponse,
@@ -24,6 +26,14 @@ type Body = Record<string, unknown>;
 
 /** 设置/通知/节假日/AI 计费与助手：错误字段统一 fieldErrors，密钥只 reveal。 */
 export const settingsApi = {
+  backupAutoConfig: (signal?: AbortSignal) =>
+    request<BackupAutoConfigResponse>('settingsBackupAutoGet', { signal }),
+  saveBackupAuto: (input: Body) =>
+    request<BackupAutoConfigResponse>('settingsBackupAutoUpdate', { method: 'PUT', body: input }),
+  backupAutoStatus: (signal?: AbortSignal) =>
+    request<BackupAutoStatusResponse>('settingsBackupAutoStatus', { signal }),
+  runBackupAuto: () =>
+    request<BackupAutoStatusResponse>('settingsBackupAutoRun', { method: 'POST', body: {} }),
   backupExport: () =>
     requestFile(
       'settingsBackupExport',

@@ -48,6 +48,7 @@ function appOptionsOf(result, dataDir, clock, accessLogs, internalErrors, option
     internalErrorSink: (record) => internalErrors.push(record),
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
     ...(options.b5bSpawnImpl ? { b5bSpawnImpl: options.b5bSpawnImpl } : {}),
+    ...(options.backupAutoDeps ? { backupAutoDeps: options.backupAutoDeps } : {}),
   };
 }
 

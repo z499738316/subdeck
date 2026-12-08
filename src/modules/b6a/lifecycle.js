@@ -85,6 +85,7 @@ export async function startFastifyServer({
   tasks.startAggregateExpirySweeper();
   if (tasks.readHolidayRemoteConfig().enabled) tasks.startHolidayRefreshScheduler();
   tasks.startLogRetention();
+  tasks.startBackupAuto();
   const ai = services.settingsService?.readAiConfig?.() || { apiKey: '', model: '' };
   logBanner(port, ai, () => Boolean(embeddedUrl || process.env.SUBSTORE_API_URL));
   return { proxySocketServer, embeddedUrl };

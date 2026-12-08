@@ -46,6 +46,10 @@ const COOKIE_ONLY = new Map(
     ['/api/v1/settings/2fa/disable', ALL_METHODS],
     // 备份导出（含 subdeck.db + secret.key）
     ['/api/v1/settings/backup/export', ALL_METHODS],
+    // 自动备份配置/状态/立即备份：可改变含 secret.key 的备份去向（外带通道）
+    ['/api/v1/settings/backup/auto', ALL_METHODS],
+    ['/api/v1/settings/backup/auto/status', ALL_METHODS],
+    ['/api/v1/settings/backup/auto/run', ALL_METHODS],
     // 所有 secrets reveal
     ['/api/v1/settings/secrets/ai-key/reveal', ALL_METHODS],
     ['/api/v1/resources/:id/secrets/ai-key/reveal', ALL_METHODS],

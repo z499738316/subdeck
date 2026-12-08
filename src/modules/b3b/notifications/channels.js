@@ -28,6 +28,8 @@ export const NOTIFICATION_EVENTS = Object.freeze([
   'service_cert_expiring',
   'aggregate_expiring',
   'aggregate_expired',
+  'backup_succeeded',
+  'backup_failed',
 ]);
 /**
  * 新建渠道的默认订阅集合：只包含 4.5.0 之前已有的 10 类事件。
@@ -69,6 +71,8 @@ export const EVENT_LABELS = Object.freeze({
   service_cert_expiring: '服务证书即将到期',
   aggregate_expiring: '聚合即将到期',
   aggregate_expired: '聚合到期',
+  backup_succeeded: '备份成功',
+  backup_failed: '备份失败',
   test: '测试',
 });
 export const RESERVED_WEBHOOK_HEADERS = Object.freeze([

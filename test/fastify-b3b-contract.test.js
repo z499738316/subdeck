@@ -1,5 +1,5 @@
 /*
- * B3b-AC-10 通用契约：174 操作/58 B3b 路由、认证/CSRF/404/405/422/429、分页边界、
+ * B3b-AC-10 通用契约：178 操作/58 B3b 路由、认证/CSRF/404/405/422/429、分页边界、
  * no-store/requestId、限流集合、OpenAPI 产物一致。
  */
 import assert from 'node:assert/strict';
@@ -63,24 +63,24 @@ const B4_RATE_ROUTES = [
   'POST /api/v1/status-pages/current/actions/reset-slug',
 ];
 
-test('路由清单：根 176（174 操作 + 2 HEAD 别名）、B3b 恰 65、全部受保护、无 csrf:false/accessLog（HEAD 仅 B4 下载）', async (t) => {
+test('路由清单：根 180（178 操作 + 2 HEAD 别名）、B3b 恰 65、全部受保护、无 csrf:false/accessLog（HEAD 仅 B4 下载）', async (t) => {
   const ctx = await createB3bApp();
   t.after(() => closeB3b(ctx));
   const apiRoutes = ctx.app.routeManifest.filter(
     (route) => route.url.startsWith('/api/v1/') && route.config?.external !== true,
   );
-  assert.equal(apiRoutes.length, 174);
+  assert.equal(apiRoutes.length, 178);
   assert.equal(
     apiRoutes.flatMap((route) => route.methods.map((method) => String(method).toUpperCase()))
       .length,
-    176,
+    180,
   );
   assert.equal(
     ctx.app.routeManifest.some((route) => route.url.startsWith('/deck')),
     false,
     '4.1 起不得注册 /deck 副本',
   );
-  assert.equal(API_ROUTES.length, 174);
+  assert.equal(API_ROUTES.length, 178);
   const b3bOps = API_ROUTES.filter((route) => isB3b(route.path));
   assert.equal(b3bOps.length, 65);
   const headRoutes = apiRoutes.filter((route) => route.methods.includes('HEAD'));
@@ -214,6 +214,7 @@ const EXPECTED_RATE_ROUTES = new Set([
   'GET /api/v1/logs/audit/export',
   'POST /api/v1/settings/backup/export',
   'POST /api/v1/settings/ai/test',
+  'POST /api/v1/settings/backup/auto/run',
   'POST /api/v1/auth/login/2fa',
   'POST /api/v1/settings/2fa/setup',
   'POST /api/v1/settings/2fa/enable',
@@ -282,15 +283,15 @@ test('限流集合恰为 01 登记路由；429 带整数 Retry-After 且只在�
   await assertRateLimitExhaustion(ctx, pathname);
 });
 
-test('OpenAPI committed 产物：134 路径/174 操作、无 /deck、类型含新 schema', () => {
+test('OpenAPI committed 产物：137 路径/178 操作、无 /deck、类型含新 schema', () => {
   const doc = JSON.parse(fs.readFileSync(path.join(ROOT, 'contracts/openapi.json'), 'utf8'));
   assert.match(doc.openapi, /^3\.1/);
   const operations = Object.values(doc.paths).reduce(
     (sum, item) => sum + Object.keys(item).length,
     0,
   );
-  assert.equal(Object.keys(doc.paths).length, 134);
-  assert.equal(operations, 174);
+  assert.equal(Object.keys(doc.paths).length, 137);
+  assert.equal(operations, 178);
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   assert.equal(doc.info.version, pkg.version);
   assert.equal(

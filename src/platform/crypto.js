@@ -33,6 +33,8 @@ export const SETTINGS_CIPHERTEXT_KEYS = Object.freeze([
   'monitor_status_page_token_cipher',
   'auth_2fa_secret_cipher',
   'auth_2fa_pending_cipher',
+  'backup_remote_username_cipher',
+  'backup_remote_password_cipher',
 ]);
 
 const SAMPLE_LIMIT = 5;

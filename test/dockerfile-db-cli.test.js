@@ -15,6 +15,7 @@ const ENTRIES = [
   'scripts/db-migrate.mjs',
   'scripts/db-backup.mjs',
   'scripts/db-restore.mjs',
+  'scripts/backup-decrypt.mjs',
   'scripts/migrate-2.10.2-to-3.0.mjs',
 ];
 

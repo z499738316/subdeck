@@ -206,11 +206,11 @@ describe('通知渠道模型 · Webhook 请求体格式', () => {
   });
 });
 
-describe('通知事件 · 16 项与默认集合', () => {
-  it('共 16 项；原 10 项顺序不变，新 6 项追加在后且都有中文标签', async () => {
+describe('通知事件 · 18 项与默认集合', () => {
+  it('共 18 项；原 10 项顺序不变，新 8 项追加在后且都有中文标签', async () => {
     const { DEFAULT_CHANNEL_EVENTS, NOTIFICATION_EVENTS, NOTIFICATION_EVENT_LABELS } =
       await import('./notify-model');
-    expect(NOTIFICATION_EVENTS).toHaveLength(16);
+    expect(NOTIFICATION_EVENTS).toHaveLength(18);
     expect(NOTIFICATION_EVENTS.slice(0, 10)).toEqual([
       'source_sync_failed',
       'subscription_threshold',
@@ -230,6 +230,8 @@ describe('通知事件 · 16 项与默认集合', () => {
       'service_cert_expiring',
       'aggregate_expiring',
       'aggregate_expired',
+      'backup_succeeded',
+      'backup_failed',
     ]);
     expect(DEFAULT_CHANNEL_EVENTS).toEqual(NOTIFICATION_EVENTS.slice(0, 10));
     expect(NOTIFICATION_EVENT_LABELS).toMatchObject({
@@ -239,10 +241,12 @@ describe('通知事件 · 16 项与默认集合', () => {
       service_cert_expiring: '服务证书即将到期',
       aggregate_expiring: '聚合即将到期',
       aggregate_expired: '聚合到期',
+      backup_succeeded: '备份成功',
+      backup_failed: '备份失败',
     });
   });
 
-  it('新建渠道默认只勾选原有 10 项，6 个新事件不自动订阅', async () => {
+  it('新建渠道默认只勾选原有 10 项，8 个新事件不自动订阅', async () => {
     const { channelFormDefaults, DEFAULT_CHANNEL_EVENTS } = await import('./notify-model');
     const defaults = channelFormDefaults(null);
     expect(defaults.events).toEqual([...DEFAULT_CHANNEL_EVENTS]);
@@ -253,6 +257,8 @@ describe('通知事件 · 16 项与默认集合', () => {
       'service_cert_expiring',
       'aggregate_expiring',
       'aggregate_expired',
+      'backup_succeeded',
+      'backup_failed',
     ]) {
       expect(defaults.events).not.toContain(event);
     }
@@ -260,7 +266,7 @@ describe('通知事件 · 16 项与默认集合', () => {
 });
 
 describe('通知事件 · 分组与默认集合', () => {
-  it('分组展开覆盖全部 16 项且无重复/遗漏', async () => {
+  it('分组展开覆盖全部 18 项且无重复/遗漏', async () => {
     const { NOTIFICATION_EVENTS, NOTIFICATION_EVENT_GROUPS } = await import('./notify-model');
     const flat = NOTIFICATION_EVENT_GROUPS.flatMap((group) => group.events);
     expect(flat).toHaveLength(NOTIFICATION_EVENTS.length);
@@ -270,6 +276,7 @@ describe('通知事件 · 分组与默认集合', () => {
       '来源与订阅',
       'AI、MCP 与 TVBox',
       '服务、主机与到期',
+      '备份',
     ]);
   });
 });

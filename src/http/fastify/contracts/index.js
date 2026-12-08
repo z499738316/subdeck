@@ -86,6 +86,10 @@ import {
 } from './b5a-ai-chat-contracts.js';
 import { SCHEMAS as B5B_MCP_SCHEMAS, ROUTES as B5B_MCP_ROUTES } from './b5b-mcp-contracts.js';
 import { SCHEMAS as PAT_SCHEMAS, ROUTES as PAT_ROUTES } from './access-token-contracts.js';
+import {
+  SCHEMAS as BACKUP_AUTO_SCHEMAS,
+  ROUTES as BACKUP_AUTO_ROUTES,
+} from './backup-auto-contracts.js';
 
 export const API_SCHEMAS = Object.freeze({
   ...RESOURCES_SCHEMAS,
@@ -99,6 +103,7 @@ export const API_SCHEMAS = Object.freeze({
   ...B5A_AI_CHAT_SCHEMAS,
   ...B5B_MCP_SCHEMAS,
   ...PAT_SCHEMAS,
+  ...BACKUP_AUTO_SCHEMAS,
   SetupRequest: SETUP_REQUEST,
   LoginRequest: LOGIN_REQUEST,
   AuthUserResponse: AUTH_USER_RESPONSE,
@@ -169,6 +174,7 @@ export const B3A_ROUTES = Object.freeze([
     success: { status: 200, schema: 'SettingsResponse' },
     errors: [400, 401, 403, 405, 413, 415, 422, 500],
   },
+  ...BACKUP_AUTO_ROUTES,
   {
     method: 'POST',
     path: '/api/v1/settings/backup/export',

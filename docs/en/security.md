@@ -100,6 +100,7 @@ Subdeck has several outbound request surfaces with different trust rules. The ad
 - **Service monitoring**: private-network targets are allowed, but cloud metadata endpoints (including well-known link-local and provider metadata addresses and hostnames), loopback, link-local, unspecified, multicast and broadcast addresses are always rejected. The metadata check takes precedence over the private-network allowance; DNS answers and every redirect are re-checked.
 - **MCP upstream servers**: each server has an explicit `allowPrivate` setting. Private access is off by default; when enabled, URL protocol and credential checks still apply.
 - **AI assistant fetch tool**: blocks private and cloud-metadata addresses and re-checks redirects. The assistant cannot bypass the same boundaries as the underlying tools.
+- **Automated backup WebDAV**: HTTPS only, no userinfo/query/fragment. The host must resolve to public addresses only (loopback, RFC1918, link-local, CGNAT, multicast, reserved, cloud metadata and `localhost`/`.local`/`.internal`/`.lan` are rejected); DNS is re-resolved and the connection pinned for every request. Redirects are re-checked per hop; cross-origin or HTTP downgrade redirects fail as `unsafe_redirect` and never receive the Basic credentials. The implementation deliberately does not reuse the fake-IP exception used by other import/check surfaces.
 
 ## 9. Logging and data exposure
 
@@ -107,6 +108,8 @@ Subdeck has several outbound request surfaces with different trust rules. The ad
 - Access logs, audit logs and gateway logs store metadata needed for operations (route, status, timing, request ID, object name, host). They do not store request bodies, prompts, provider keys or authenticated upstream URLs.
 - Notification messages contain object names, hosts and error categories only; they do not include full URLs, tokens or subscription contents.
 - Health-check and monitoring records store hosts, reason codes, status and timing, not full source URLs or headers.
+- Automated backup encryption uses `BACKUP_PASSPHRASE` only. The passphrase is never stored in the database, settings, backup package, logs, audit records, notifications, URLs or browser storage; the settings API only reports `configured`, `missing` or `invalid`. A missing or weak passphrase fails the run instead of silently producing an unencrypted package.
+- WebDAV credentials are encrypted with `secret.key`; the API returns only whether a username/password is configured. Remote uploads use a temporary object and a final rename, never overwrite existing objects, and remote deletion is restricted to the configured origin, directory and backup filename prefix. There is no connectivity test endpoint, so the WebDAV surface cannot be used as a general-purpose probe.
 - The data directory still contains the database, ciphertext, password hash and `secret.key`. Protect it like a credential store.
 - Avoid putting secrets or personal data in resource/aggregate/model names; names are displayed in the UI, audit logs and notification titles.
 

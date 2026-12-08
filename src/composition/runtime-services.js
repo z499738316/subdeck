@@ -50,6 +50,7 @@ const SERVICE_OPTION_KEYS = [
   'b5bEnv',
   'b5bToolAssertSafeUrl',
   'b5bHeartbeatMs',
+  'backupAutoDeps',
 ];
 
 function buildB3aRuntime(db, options) {
@@ -62,6 +63,9 @@ function buildB3aRuntime(db, options) {
     onRetentionChange: options.onRetentionChange,
     aiTestTimeoutMs: options.aiTestTimeoutMs,
     patClock: options.patClock,
+    staticRoot: options.staticRoot,
+    notificationDelivery: options.notificationDelivery,
+    backupAutoDeps: options.backupAutoDeps,
   });
 }
 
@@ -144,6 +148,7 @@ function coreRuntimeOptions(options) {
     b3cClock: options.b3cClock ?? Date.now,
     dnsLookup: options.dnsLookup,
     b3cTiming: options.b3cTiming ?? null,
+    backupAutoDeps: options.backupAutoDeps ?? null,
   };
 }
 

@@ -20,6 +20,8 @@ const EVENTS = [
   'service_cert_expiring',
   'aggregate_expiring',
   'aggregate_expired',
+  'backup_succeeded',
+  'backup_failed',
 ];
 const str = (extra = {}) => ({ type: 'string', ...extra });
 const int = (extra = {}) => ({ type: 'integer', ...extra });

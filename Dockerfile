@@ -154,6 +154,7 @@ COPY --from=deps /app/node_modules ./node_modules
 # 只复制这些入口；它们依赖的实现在 ./src/platform 内，随上面的 COPY src 一起进入镜像。
 COPY scripts/db-migrate.mjs \
      scripts/db-backup.mjs \
+     scripts/backup-decrypt.mjs \
      scripts/db-restore.mjs \
      scripts/migrate-2.10.2-to-3.0.mjs \
      ./scripts/

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Subdeck API (v1)",
-    "version": "4.7.0",
+    "version": "4.8.0",
     "description": "管理 API 默认使用管理员 Cookie 会话；受保护 /api/v1 路由也接受 Authorization 请求头携带 pat_ 前缀的访问令牌。出现 Authorization 头即进入 PAT 通道，无效/过期/吊销统一 401 且不回落 Cookie；PAT 不用于公开端点。"
   },
   "paths": {
@@ -657,6 +657,376 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/SettingsUpdate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/backup/auto": {
+      "get": {
+        "operationId": "settingsBackupAutoGet",
+        "summary": "读取自动备份配置（Cookie-only，凭据只返回布尔）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupAutoConfigResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "settingsBackupAutoUpdate",
+        "summary": "保存自动备份配置（Cookie-only，凭据加密存储）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupAutoConfigResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupAutoUpdate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/backup/auto/status": {
+      "get": {
+        "operationId": "settingsBackupAutoStatus",
+        "summary": "读取备份运行状态与最近 5 条摘要（Cookie-only）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupAutoStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/backup/auto/run": {
+      "post": {
+        "operationId": "settingsBackupAutoRun",
+        "summary": "立即执行一次备份（Cookie-only，3 次/10 分钟）",
+        "responses": {
+          "202": {
+            "description": "已接受",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupAutoStatusResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyBody"
               }
             }
           }
@@ -30404,10 +30774,12 @@
                 "host_threshold_alert",
                 "service_cert_expiring",
                 "aggregate_expiring",
-                "aggregate_expired"
+                "aggregate_expired",
+                "backup_succeeded",
+                "backup_failed"
               ]
             },
-            "maxItems": 16
+            "maxItems": 18
           },
           "url": {
             "type": "string",
@@ -30506,10 +30878,12 @@
                 "host_threshold_alert",
                 "service_cert_expiring",
                 "aggregate_expiring",
-                "aggregate_expired"
+                "aggregate_expired",
+                "backup_succeeded",
+                "backup_failed"
               ]
             },
-            "maxItems": 16
+            "maxItems": 18
           },
           "url": {
             "type": "string",
@@ -30623,10 +30997,12 @@
                 "host_threshold_alert",
                 "service_cert_expiring",
                 "aggregate_expiring",
-                "aggregate_expired"
+                "aggregate_expired",
+                "backup_succeeded",
+                "backup_failed"
               ]
             },
-            "maxItems": 16
+            "maxItems": 18
           },
           "url": {
             "type": "string",
@@ -30766,6 +31142,8 @@
                 "service_cert_expiring",
                 "aggregate_expiring",
                 "aggregate_expired",
+                "backup_succeeded",
+                "backup_failed",
                 "test"
               ]
             }
@@ -30905,6 +31283,8 @@
                       "service_cert_expiring",
                       "aggregate_expiring",
                       "aggregate_expired",
+                      "backup_succeeded",
+                      "backup_failed",
                       "test"
                     ]
                   }
@@ -31050,6 +31430,8 @@
                         "service_cert_expiring",
                         "aggregate_expiring",
                         "aggregate_expired",
+                        "backup_succeeded",
+                        "backup_failed",
                         "test"
                       ]
                     }
@@ -45150,6 +45532,454 @@
           "id": {
             "type": "string",
             "pattern": "^[1-9][0-9]{0,11}$"
+          }
+        }
+      },
+      "BackupAutoConfigView": {
+        "type": "object",
+        "required": [
+          "autoEnabled",
+          "scheduleTime",
+          "localDir",
+          "localRetention",
+          "encryptionEnabled",
+          "remoteEnabled",
+          "remoteUrl",
+          "remoteRetention",
+          "hasRemoteUsername",
+          "hasRemotePassword"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "autoEnabled": {
+            "type": "boolean"
+          },
+          "scheduleTime": {
+            "type": "string"
+          },
+          "localDir": {
+            "type": "string"
+          },
+          "localRetention": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30
+          },
+          "encryptionEnabled": {
+            "type": "boolean"
+          },
+          "remoteEnabled": {
+            "type": "boolean"
+          },
+          "remoteUrl": {
+            "type": "string"
+          },
+          "remoteRetention": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30
+          },
+          "hasRemoteUsername": {
+            "type": "boolean"
+          },
+          "hasRemotePassword": {
+            "type": "boolean"
+          }
+        }
+      },
+      "BackupAutoConfigResponse": {
+        "type": "object",
+        "required": ["data"],
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": ["config", "passphrase", "serverTimezone"],
+            "additionalProperties": false,
+            "properties": {
+              "config": {
+                "type": "object",
+                "required": [
+                  "autoEnabled",
+                  "scheduleTime",
+                  "localDir",
+                  "localRetention",
+                  "encryptionEnabled",
+                  "remoteEnabled",
+                  "remoteUrl",
+                  "remoteRetention",
+                  "hasRemoteUsername",
+                  "hasRemotePassword"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "autoEnabled": {
+                    "type": "boolean"
+                  },
+                  "scheduleTime": {
+                    "type": "string"
+                  },
+                  "localDir": {
+                    "type": "string"
+                  },
+                  "localRetention": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 30
+                  },
+                  "encryptionEnabled": {
+                    "type": "boolean"
+                  },
+                  "remoteEnabled": {
+                    "type": "boolean"
+                  },
+                  "remoteUrl": {
+                    "type": "string"
+                  },
+                  "remoteRetention": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 30
+                  },
+                  "hasRemoteUsername": {
+                    "type": "boolean"
+                  },
+                  "hasRemotePassword": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "passphrase": {
+                "type": "string",
+                "enum": ["configured", "missing", "invalid"]
+              },
+              "serverTimezone": {
+                "type": "object",
+                "required": ["name", "offset"],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "offset": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "BackupAutoUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "autoEnabled": {
+            "type": "boolean"
+          },
+          "scheduleTime": {
+            "type": "string",
+            "maxLength": 5,
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+          },
+          "localDir": {
+            "type": "string",
+            "maxLength": 1024
+          },
+          "localRetention": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30
+          },
+          "encryptionEnabled": {
+            "type": "boolean"
+          },
+          "remoteEnabled": {
+            "type": "boolean"
+          },
+          "remoteUrl": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "remoteRetention": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30
+          },
+          "remoteUsername": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "remotePassword": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "clearRemoteCredentials": {
+            "type": "boolean"
+          }
+        }
+      },
+      "BackupAutoRunView": {
+        "type": "object",
+        "required": [
+          "startedAt",
+          "finishedAt",
+          "outcome",
+          "stage",
+          "category",
+          "httpStatus",
+          "filename",
+          "sizeBytes",
+          "durationMs",
+          "encrypted",
+          "remoteResult",
+          "localFileExists",
+          "cleanupWarning"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "startedAt": {
+            "type": "string"
+          },
+          "finishedAt": {
+            "type": ["string", "null"]
+          },
+          "outcome": {
+            "type": "string",
+            "enum": ["succeeded", "failed", "interrupted"]
+          },
+          "stage": {
+            "type": ["string", "null"],
+            "enum": ["local", "encrypt", "remote", null]
+          },
+          "category": {
+            "type": ["string", "null"]
+          },
+          "httpStatus": {
+            "type": ["integer", "null"]
+          },
+          "filename": {
+            "type": ["string", "null"]
+          },
+          "sizeBytes": {
+            "type": ["integer", "null"]
+          },
+          "durationMs": {
+            "type": ["integer", "null"]
+          },
+          "encrypted": {
+            "type": "boolean"
+          },
+          "remoteResult": {
+            "type": "string",
+            "enum": ["not_configured", "uploaded", "failed"]
+          },
+          "localFileExists": {
+            "type": "boolean"
+          },
+          "cleanupWarning": {
+            "type": "boolean"
+          }
+        }
+      },
+      "BackupAutoStatusView": {
+        "type": "object",
+        "required": [
+          "state",
+          "nextRunAt",
+          "lastSuccessAt",
+          "lastFailureAt",
+          "recentRuns",
+          "manualCooldownUntil"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": ["idle", "running_local", "running_remote", "failed"]
+          },
+          "nextRunAt": {
+            "type": ["string", "null"]
+          },
+          "lastSuccessAt": {
+            "type": ["string", "null"]
+          },
+          "lastFailureAt": {
+            "type": ["string", "null"]
+          },
+          "recentRuns": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "type": "object",
+              "required": [
+                "startedAt",
+                "finishedAt",
+                "outcome",
+                "stage",
+                "category",
+                "httpStatus",
+                "filename",
+                "sizeBytes",
+                "durationMs",
+                "encrypted",
+                "remoteResult",
+                "localFileExists",
+                "cleanupWarning"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "startedAt": {
+                  "type": "string"
+                },
+                "finishedAt": {
+                  "type": ["string", "null"]
+                },
+                "outcome": {
+                  "type": "string",
+                  "enum": ["succeeded", "failed", "interrupted"]
+                },
+                "stage": {
+                  "type": ["string", "null"],
+                  "enum": ["local", "encrypt", "remote", null]
+                },
+                "category": {
+                  "type": ["string", "null"]
+                },
+                "httpStatus": {
+                  "type": ["integer", "null"]
+                },
+                "filename": {
+                  "type": ["string", "null"]
+                },
+                "sizeBytes": {
+                  "type": ["integer", "null"]
+                },
+                "durationMs": {
+                  "type": ["integer", "null"]
+                },
+                "encrypted": {
+                  "type": "boolean"
+                },
+                "remoteResult": {
+                  "type": "string",
+                  "enum": ["not_configured", "uploaded", "failed"]
+                },
+                "localFileExists": {
+                  "type": "boolean"
+                },
+                "cleanupWarning": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "manualCooldownUntil": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "BackupAutoStatusResponse": {
+        "type": "object",
+        "required": ["data"],
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "state",
+              "nextRunAt",
+              "lastSuccessAt",
+              "lastFailureAt",
+              "recentRuns",
+              "manualCooldownUntil"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": ["idle", "running_local", "running_remote", "failed"]
+              },
+              "nextRunAt": {
+                "type": ["string", "null"]
+              },
+              "lastSuccessAt": {
+                "type": ["string", "null"]
+              },
+              "lastFailureAt": {
+                "type": ["string", "null"]
+              },
+              "recentRuns": {
+                "type": "array",
+                "maxItems": 5,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "startedAt",
+                    "finishedAt",
+                    "outcome",
+                    "stage",
+                    "category",
+                    "httpStatus",
+                    "filename",
+                    "sizeBytes",
+                    "durationMs",
+                    "encrypted",
+                    "remoteResult",
+                    "localFileExists",
+                    "cleanupWarning"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "startedAt": {
+                      "type": "string"
+                    },
+                    "finishedAt": {
+                      "type": ["string", "null"]
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "enum": ["succeeded", "failed", "interrupted"]
+                    },
+                    "stage": {
+                      "type": ["string", "null"],
+                      "enum": ["local", "encrypt", "remote", null]
+                    },
+                    "category": {
+                      "type": ["string", "null"]
+                    },
+                    "httpStatus": {
+                      "type": ["integer", "null"]
+                    },
+                    "filename": {
+                      "type": ["string", "null"]
+                    },
+                    "sizeBytes": {
+                      "type": ["integer", "null"]
+                    },
+                    "durationMs": {
+                      "type": ["integer", "null"]
+                    },
+                    "encrypted": {
+                      "type": "boolean"
+                    },
+                    "remoteResult": {
+                      "type": "string",
+                      "enum": ["not_configured", "uploaded", "failed"]
+                    },
+                    "localFileExists": {
+                      "type": "boolean"
+                    },
+                    "cleanupWarning": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              },
+              "manualCooldownUntil": {
+                "type": ["string", "null"]
+              }
+            }
           }
         }
       },

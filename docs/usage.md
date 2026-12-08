@@ -186,6 +186,7 @@ npm start
 | `SUB_DECK_PROXY_SOCKET_DIRS` | `/run/subdeck-proxy` | 仅 Docker 入口：允许的 `PROXY_SOCKET` 目录（冒号分隔的绝对路径）；socket 必须是该目录下的普通文件名，且不能位于 `DATA_DIR` 内 |
 | `PROXY_SECRET` | 空 | 反向代理共享密钥。请求头 `X-Subdeck-Proxy-Token` 与之匹配时才解析 `X-Forwarded-For`；适合 nginx 与 Sub-Deck 不共享目录的部署。密钥不会写入日志，也不会转发给 AI 上游 |
 | `COOKIE_DOMAIN` | 空 | 跨子域名共享登录 Cookie 时设置，如 `.example.com` |
+| `BACKUP_PASSPHRASE` | 空 | 自动备份加密口令（12–128 字符，至少一个非空白、不含控制字符）。只读环境变量，不写入数据库、设置、备份包、日志、审计或通知；未配置时不阻止未加密备份，但开启加密后缺失/过弱会让当次备份失败（失败关闭，绝不降级为未加密） |
 | `TZ` | 系统时区 | 容器时区，Compose 默认 `Asia/Shanghai` |
 | `VM_ENABLED` | `1` | 仅 Docker：是否启动内置 VictoriaMetrics。先去除两端 ASCII 空白（空格/制表符/换行/回车/垂直制表/换页）后仅 `1`/`0` 有效：`0`（含 `" 0 "`）关闭并在创建目录/日志前直接执行主进程；未设置默认启用且不告警；空串/纯空白/其他值（含 `false`、`2` 与非 ASCII 空白）按默认启用并只记类别日志，不打印原始值 |
 | `VM_RETENTION_PERIOD` | `90d` | 仅 Docker：VM 数据保留期，支持 `30d`、`180d` 等 VM 格式 |
@@ -1269,6 +1270,29 @@ location / {
 数据目录与 SQLite 文件可在 Windows 与 Linux 之间直接迁移：停止服务后整体复制数据目录即可，`secret.key` 必须与 `subdeck.db` 一起复制。
 
 也可以在「设置 → 服务 → 数据备份」下载在线快照：生成 `tar.gz`（含 `subdeck.db`、`secret.key`、`manifest.json` 与 `SHA256SUMS`），需勾选确认，每 IP 每 5 分钟最多 2 次，并写入备份下载操作日志。在线快照不包含 `substore/` 与 `victoriametrics/`，完整冷备仍按下面的命令执行。
+
+#### 自动备份与异地副本（4.8.0）
+
+「设置 → 服务与集成 → 自动备份与异地副本」可开启每日自动备份（默认关闭，默认 03:00，按服务器本地时区解释；容器可用 `TZ` 调整）。每次生成一个单文件包并写入本地目录（默认 `DATA_DIR/backups`，也可配置为其他绝对路径，目录按 0700 创建、包为 0600）：
+
+- 包内只有 `subdeck.db`（`VACUUM INTO` 在线一致快照）、`secret.key`、`manifest.json` 与 `SHA256SUMS`；不含 `substore/`、`victoriametrics/`、`mcp-work/`、`mcp-home/`、备份目录自身或外部采集器产物。恢复后订阅引擎与长期指标不随之恢复，完整冷备仍按本节上面的命令执行。
+- 文件名形如 `subdeck-backup-YYYYMMDDTHHMMSSZ-<随机>.tar.gz`，使用 UTC 时间；同一秒重复执行不会覆盖已有文件。本地保留 1–30 份（默认 7），先成功发布新包再删除最旧的本功能文件；只删除匹配前缀与扩展名的普通文件，不删除目录、符号链接、`backup-*`、`web-export-*` 或其他文件。删除失败保留多余文件并在通知/最近记录中提示「清理未完成」。
+- 手动「立即备份」与定时共用同一保留集合，不受自动备份开关限制；运行中再次触发返回 409，手动触发限 3 次/10 分钟。
+- 加密默认关闭。开启后口令只从环境变量 `BACKUP_PASSPHRASE` 读取（页面不收集、不保存）；包为单个 `.tar.gz.enc`（AES-256-GCM + scrypt，每包新 salt/nonce）。口令丢失即无法恢复，旧包不会重新加密；关闭加密只影响之后生成的包。未加密包包含 `secret.key` 与管理员密码哈希，拿到包即可解密全部已保存凭据，请只在可信位置保存。
+- 异地副本本期只支持 WebDAV（HTTPS + Basic Auth）。地址必须指向已存在的目录，不自动创建；只接受公网 HTTPS，环回、私网、链路本地、CGNAT、云元数据与 `.local/.internal/.lan` 等内部地址会被拒绝，重定向逐跳复检且不跨源。用户名/密码用 `secret.key` 加密存储，接口只返回是否已配置；没有「测试连接」按钮，保存后用「立即备份」验证。关闭异地副本或修改地址不会迁移/删除旧目录中的文件。
+- 通知：新增「备份成功」「备份失败」事件，默认不订阅，需到「通知」分区手动勾选；失败通知 6 小时内只发一次。通知内容不含 URL、用户名、口令、绝对路径或响应体。
+- 管理端不提供备份浏览、下载、删除、重命名、恢复或解密；自动备份文件只能从本地/远程存储取回。恢复步骤：停止服务 → 取回备份包 → 加密包用离线 CLI 解密/校验 → `scripts/db-restore.mjs` → 启动检查。解密 CLI 口令只从 `BACKUP_PASSPHRASE` 或终端隐藏输入读取，不接受命令行参数，失败时不留下明文：
+
+```bash
+# 口令只从当前 shell 环境读取；不要把口令写进命令参数或 shell 历史
+read -r -s BACKUP_PASSPHRASE; export BACKUP_PASSPHRASE
+node scripts/backup-decrypt.mjs <备份包.tar.gz.enc> <新建空目录>
+node scripts/db-restore.mjs --backup <新建空目录> --data-dir <DATA_DIR>
+```
+
+解密 CLI 会先验证 GCM 认证、包结构、`SHA256SUMS`、数据库完整性与 DB/key 配对，再写出 `subdeck.db`、`secret.key`、`manifest.json`、`SHA256SUMS`（0600）。错误口令、篡改、缺文件或输出目录已存在都会失败且不留半成品。未加密包无需解密，校验 `SHA256SUMS` 后可直接用 `db-restore.mjs` 恢复。换过口令的旧包必须使用当时的旧口令；丢失口令没有找回或后门。
+
+> 回退到 4.7.0 只需换回镜像：本期没有新增数据库迁移，自动备份停止，已有本地/远程文件保留但不自动清理；重新升级后配置与最近结果仍在。
 
 备份（建议先停止容器，保证 SQLite 文件一致）：
 

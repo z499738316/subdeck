@@ -50,6 +50,7 @@ export const BACKGROUND_TASK_NAMES = Object.freeze([
   'readHolidayRemoteConfig',
   'startHolidayRefreshScheduler',
   'startLogRetention',
+  'startBackupAuto',
 ]);
 
 export function notifySourceSyncFailure(ctx, row, err) {
@@ -420,6 +421,25 @@ function startLogRetention(ctx) {
   );
 }
 
+function startBackupAuto(ctx) {
+  if (ctx.stopped.has('backup-auto')) return;
+  const service = ctx.services?.backupAuto;
+  if (!service) return;
+  try {
+    service.recover();
+  } catch (err) {
+    ctx.log.warn('备份启动恢复失败', { error: errText(err) });
+  }
+  const run = () => service.tick(ctx.clock());
+  const first = setTimeout(() => void guarded(ctx, '备份调度', run), 5000);
+  if (first.unref) first.unref();
+  setTimer(
+    ctx,
+    'backup-auto',
+    setInterval(() => guarded(ctx, '备份调度', run), MINUTE),
+  );
+}
+
 function stopTask(ctx, name) {
   ctx.stopped.add(name);
   clearTimer(ctx, name);
@@ -475,6 +495,8 @@ export function createBackgroundTasks({
     stopHolidayRefreshScheduler: () => stopTask(ctx, 'holiday-refresh'),
     startLogRetention: () => startLogRetention(ctx),
     stopLogRetention: () => stopTask(ctx, 'log-retention'),
+    startBackupAuto: () => startBackupAuto(ctx),
+    stopBackupAuto: () => stopTask(ctx, 'backup-auto'),
     stopAll: () => {
       for (const name of [...ctx.timers.keys()]) clearTimer(ctx, name);
     },

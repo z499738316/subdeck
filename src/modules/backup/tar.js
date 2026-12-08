@@ -46,3 +46,165 @@ export function createTarGz(entries, { mtime = Math.floor(Date.now() / 1000) } =
   parts.push(Buffer.alloc(BLOCK * 2));
   return gzipSync(Buffer.concat(parts), { level: 6 });
 }
+
+/* ------------------------------------------------------------------------- *
+ * 流式读取（解密 CLI 用）：只接受普通文件、固定白名单条目、拒绝绝对路径/
+ * `..`/反斜杠/符号链接/目录/额外条目，并限制总解压体积防压缩炸弹。
+ * ------------------------------------------------------------------------- */
+
+export class TarArchiveError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'TarArchiveError';
+  }
+}
+
+class ChunkReader {
+  constructor(iterator) {
+    this.iterator = iterator;
+    this.buffer = Buffer.alloc(0);
+    this.done = false;
+  }
+
+  async fill(min) {
+    while (this.buffer.length < min && !this.done) {
+      const next = await this.iterator.next();
+      if (next.done) {
+        this.done = true;
+        break;
+      }
+      const chunk = Buffer.isBuffer(next.value) ? next.value : Buffer.from(next.value);
+      this.buffer = this.buffer.length ? Buffer.concat([this.buffer, chunk]) : chunk;
+    }
+    return this.buffer.length;
+  }
+
+  async readExact(size) {
+    const available = await this.fill(size);
+    if (available < size) return null;
+    const value = this.buffer.subarray(0, size);
+    this.buffer = this.buffer.subarray(size);
+    return value;
+  }
+
+  async readSome(max) {
+    if (this.buffer.length === 0) {
+      const next = await this.iterator.next();
+      if (next.done) return null;
+      this.buffer = Buffer.isBuffer(next.value) ? next.value : Buffer.from(next.value);
+    }
+    const size = Math.min(max, this.buffer.length);
+    const value = this.buffer.subarray(0, size);
+    this.buffer = this.buffer.subarray(size);
+    return value;
+  }
+}
+
+function parseOctal(buffer) {
+  const text = buffer.toString('ascii').replace(/\0.*$/, '').trim();
+  if (text === '') return 0;
+  if (!/^[0-7]+$/.test(text)) throw new TarArchiveError('归档头字段非法');
+  return Number.parseInt(text, 8);
+}
+
+function verifyChecksum(block) {
+  const expected = parseOctal(block.subarray(148, 156));
+  let sum = 0;
+  for (let index = 0; index < block.length; index += 1) {
+    sum += index >= 148 && index < 156 ? 0x20 : block[index];
+  }
+  if (sum !== expected) throw new TarArchiveError('归档校验和失败');
+}
+
+function readName(block) {
+  const name = block.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
+  const prefix = block.subarray(345, 500).toString('utf8').replace(/\0.*$/, '');
+  if (prefix) throw new TarArchiveError('不接受 ustar 前缀扩展');
+  if (!name) throw new TarArchiveError('归档条目名为空');
+  if (name.includes('\\') || name.includes('\0')) throw new TarArchiveError('归档条目名非法');
+  if (name.startsWith('/') || name.split('/').some((part) => part === '..' || part === '.')) {
+    throw new TarArchiveError('归档条目路径非法');
+  }
+  if (name.includes('/')) throw new TarArchiveError('归档只允许单层文件');
+  return name;
+}
+
+/**
+ * 流式解析 tar.gz（gzip 解压后的 tar 字节流）。
+ * onEntry({name, size, chunks})：必须在回调内消费完全部 chunks。
+ */
+export async function readTarGzStream(
+  stream,
+  { allowedNames = null, maxTotalBytes = 4 * 1024 * 1024 * 1024, onEntry } = {},
+) {
+  if (typeof onEntry !== 'function') throw new TarArchiveError('缺少条目处理函数');
+  const allowed = allowedNames ? new Set(allowedNames) : null;
+  const reader = new ChunkReader(stream[Symbol.asyncIterator]());
+  let total = 0;
+  let count = 0;
+  for (;;) {
+    const block = await reader.readExact(BLOCK);
+    if (!block) {
+      if (count === 0) throw new TarArchiveError('归档为空');
+      break;
+    }
+    if (block.every((byte) => byte === 0)) break;
+    verifyChecksum(block);
+    const name = readName(block);
+    const typeflag = block.subarray(156, 157).toString('ascii');
+    if (typeflag !== '0' && typeflag !== '\0' && typeflag !== '') {
+      throw new TarArchiveError('归档只允许普通文件');
+    }
+    if (allowed && !allowed.has(name)) throw new TarArchiveError('归档包含不允许的条目');
+    const size = parseOctal(block.subarray(124, 136));
+    total += size;
+    if (total > maxTotalBytes) throw new TarArchiveError('归档解压体积超限');
+    count += 1;
+    let remaining = size;
+    const chunks = {
+      [Symbol.asyncIterator]() {
+        return {
+          async next() {
+            if (remaining <= 0) return { done: true, value: undefined };
+            const chunk = await reader.readSome(Math.min(64 * 1024, remaining));
+            if (!chunk) throw new TarArchiveError('归档条目被截断');
+            remaining -= chunk.length;
+            return { done: false, value: chunk };
+          },
+        };
+      },
+    };
+    await onEntry({ name, size, chunks });
+    while (remaining > 0) {
+      const chunk = await reader.readSome(Math.min(64 * 1024, remaining));
+      if (!chunk) throw new TarArchiveError('归档条目被截断');
+      remaining -= chunk.length;
+    }
+    const padding = (BLOCK - (size % BLOCK)) % BLOCK;
+    if (padding) await reader.readExact(padding);
+  }
+}
+
+/** 便利封装：把 tar.gz 字节流收集为 Map<string, Buffer>（仅测试/小包使用）。 */
+export async function readTarGzEntries(
+  stream,
+  { allowedNames = null, maxEntryBytes = 64 * 1024 * 1024 } = {},
+) {
+  const entries = new Map();
+  let total = 0;
+  await readTarGzStream(stream, {
+    allowedNames,
+    maxTotalBytes: maxEntryBytes * 8,
+    async onEntry({ name, size, chunks }) {
+      if (size > maxEntryBytes) throw new TarArchiveError('归档条目过大');
+      const parts = [];
+      for await (const chunk of chunks) {
+        total += chunk.length;
+        if (total > maxEntryBytes * 8) throw new TarArchiveError('归档解压体积超限');
+        parts.push(chunk);
+      }
+      entries.set(name, Buffer.concat(parts));
+    },
+  });
+  return entries;
+}

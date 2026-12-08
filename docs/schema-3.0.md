@@ -1206,7 +1206,7 @@ supersedes: []
 
 ## 9. 密文列与 secret.key
 
-密文列：`resource_versions.payload_encrypted`、`ai_upstream_keys.key_cipher`、`aggregate_access_keys.key_cipher`、`subscription_access_tokens.secret_encrypted`、`notification_channels.config_encrypted`、`mcp_servers.config_cipher`、`mcp_aggregation_servers.config_cipher`、`hosts.token_cipher`、`service_monitors.target_cipher`、`service_monitors.target_summary_cipher`。settings 密文键：`ai_api_key`、`monitor_status_page_token_cipher`。
+密文列：`resource_versions.payload_encrypted`、`ai_upstream_keys.key_cipher`、`aggregate_access_keys.key_cipher`、`subscription_access_tokens.secret_encrypted`、`notification_channels.config_encrypted`、`mcp_servers.config_cipher`、`mcp_aggregation_servers.config_cipher`、`hosts.token_cipher`、`service_monitors.target_cipher`、`service_monitors.target_summary_cipher`。settings 密文键：`ai_api_key`、`monitor_status_page_token_cipher`、`auth_2fa_secret_cipher`、`auth_2fa_pending_cipher`、`backup_remote_username_cipher`、`backup_remote_password_cipher`。4.8.0 新增的两个备份凭据键只存密文，不嵌入 JSON 配置。
 3.0 初始化与恢复前必须校验 `secret.key`：库中存在任一密文且有值而 key 缺失/长度非 32/样例解密失败时拒绝启动（`SECRET_KEY_MISSING`/`SECRET_KEY_INVALID`/`SECRET_KEY_MISMATCH`），只给表/列与固定恢复指引；空库/空密文不要求 key、也不生成 key。
 
 ## 10. 迁移与 runner 语义

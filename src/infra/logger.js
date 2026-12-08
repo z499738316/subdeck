@@ -17,6 +17,7 @@ const SENSITIVE_WORDS = new Set([
   'password',
   'passwd',
   'pwd',
+  'passphrase',
   'key',
   'auth',
   'sig',
@@ -37,6 +38,8 @@ const SENSITIVE_JOINED = new Set([
   'password',
   'passwd',
   'pwd',
+  'passphrase',
+  'backuppassphrase',
   'accesstoken',
   'refreshtoken',
   'idtoken',
@@ -59,7 +62,7 @@ const TRAILING_PUNCTUATION = /[),.;:!?，。；：！？、）】]$/;
 
 // 字符串内嵌凭证名：大小写不敏感，支持 -/_ 分隔与 accessToken/apiKey 连写。
 const CREDENTIAL_NAME =
-  'proxy[-_]?authorization|authorization|access[-_]?token|refresh[-_]?token|id[-_]?token|credentials?|signature|password|passwd|api[-_]?key|apikey|token|secret|pwd|auth|sign|sig|cookie|jwt|key';
+  'proxy[-_]?authorization|authorization|access[-_]?token|refresh[-_]?token|id[-_]?token|credentials?|signature|password|passwd|passphrase|backup[-_]?passphrase|api[-_]?key|apikey|token|secret|pwd|auth|sign|sig|cookie|jwt|key';
 
 // Authorization 头值形如 "Bearer xxx"，必须连 scheme 一起匹配，否则只会遮住 "Bearer"。
 const AUTH_SCHEME_PATTERN =

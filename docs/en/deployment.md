@@ -187,6 +187,25 @@ docker compose start
 - Backups contain the password hash and the encryption key. Store them with restrictive permissions.
 - `npm run db:backup -- --data-dir <DATA_DIR> --out <BACKUP_DIR>` creates a `VACUUM INTO` snapshot with `manifest.json` and `SHA256SUMS`; `npm run db:restore -- --backup <BACKUP_DIR> --data-dir <DATA_DIR> --force` restores it and keeps a pre-restore backup.
 
+### Automated local backups and WebDAV replicas (4.8.0)
+
+Settings → Service and integrations → Automated backup and off-site replica can create a single-file snapshot every day (off by default, default 03:00 server local time; set `TZ` on the container). Each run writes `subdeck-backup-<UTC timestamp>-<random>.tar.gz` into `DATA_DIR/backups` (or a configured absolute directory; directory 0700, package 0600). The package contains only `subdeck.db` (consistent `VACUUM INTO` snapshot), `secret.key`, `manifest.json` and `SHA256SUMS`; `substore/`, `victoriametrics/`, `mcp-work/`, `mcp-home/` and collector assets are **not** included, so the cold backup above is still required for a full restore. Local retention is 1–30 (default 7): the new package is published before the oldest matching files are removed, and only regular files matching the feature prefix/extension are ever deleted. Manual "Back up now" shares the same retention set, is limited to 3 runs per 10 minutes, and returns 409 while another run is in progress.
+
+Encryption is off by default. When enabled, the passphrase is read only from the `BACKUP_PASSPHRASE` environment variable (12–128 characters): it is never stored in the database, settings, package, logs, audit, notifications or the UI. Packages are a single `.tar.gz.enc` (AES-256-GCM with scrypt, fresh salt and nonce per package). A missing or weak passphrase fails the run closed; it never falls back to an unencrypted package. Losing the passphrase means the encrypted packages cannot be recovered. Unencrypted packages contain `secret.key` and the admin password hash — treat them as credentials.
+
+The optional off-site replica supports WebDAV over HTTPS with Basic Auth only (no S3 in this release). The URL must point to an existing directory; loopback, private, link-local, CGNAT and cloud metadata addresses and `.local/.internal/.lan` hostnames are rejected, DNS is re-resolved and pinned for every request, and redirects are revalidated per hop without cross-origin following. Credentials are encrypted with `secret.key` and the API only reports whether they are configured. There is no connectivity test button: save the configuration and use "Back up now" to verify. Disabling the replica or changing the URL does not migrate or delete files in the old directory. `backup_succeeded` / `backup_failed` notification events are available but not subscribed by default.
+
+The admin UI does not offer restore, decryption or package download. Restore path: stop the service, retrieve the package, decrypt and verify it offline, then run `db-restore.mjs`:
+
+```bash
+# Read the passphrase from the environment or a hidden terminal prompt; do not pass it as an argument
+read -r -s BACKUP_PASSPHRASE; export BACKUP_PASSPHRASE
+node scripts/backup-decrypt.mjs <package.tar.gz.enc> <new-empty-directory>
+node scripts/db-restore.mjs --backup <new-empty-directory> --data-dir <DATA_DIR>
+```
+
+The CLI writes the decrypted stream to a `0600` temporary file with a `.partial` suffix inside the new `0700` output directory, and publishes the four final files only after GCM authentication, package structure, `SHA256SUMS`, database integrity and DB/key pairing have all passed. Wrong passphrase, tampering, missing entries or a non-empty output directory fails and removes the temporary plaintext together with the directory created for this run. It never accepts a command-line passphrase. `SIGINT`, `SIGTERM` and `SIGHUP` also remove the temporary file before exiting. If the process is killed with `SIGKILL` or the host loses power after decryption has started, a `.partial` plaintext archive can remain in the output directory (file `0600`, directory `0700`); delete that directory or any `.subdeck-restore-*` entry before retrying. The next run cleans a directory that contains only such temporary entries and reuses it. Unencrypted packages can be verified with `SHA256SUMS` and restored directly. Packages encrypted with an older passphrase still need that old passphrase. Rolling back to 4.7.0 only requires the previous image: this release has no new database migrations, automated backups stop, and existing local/remote files are kept.
+
 ## 6. Upgrade from 2.10.2 to 3.0
 
 3.0 does not read a 2.10.2 database in place. The default entry point fails fast with `DATABASE_NOT_EMPTY_UNMIGRATED` until the data is migrated.

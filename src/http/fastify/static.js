@@ -11,6 +11,8 @@ import fastifyStatic from '@fastify/static';
 import { isApiPath, MAX_PARAM_LENGTH, sendApiError } from './errors.js';
 
 const NO_CACHE_EXTENSIONS = new Set(['.html', '.js', '.mjs', '.css']);
+// 备份/密钥类产物绝不进入静态层：即使误放进 public/，也不得被直接下载。
+const BLOCKED_ARTIFACT_PATTERN = /(?:\.tar\.gz(?:\.enc)?|\.enc|\.db|\.key|^subdeck-backup-)/i;
 const PUBLIC_FAMILY_PREFIXES = [
   '/sub/',
   '/profile/',
@@ -58,6 +60,7 @@ function isSafeStaticPath(pathname, rootReal) {
   // 旧 /deck 前缀已移除；即使 public/deck/** 被误放入也不得经静态层命中。
   if (segments[0]?.toLowerCase() === 'deck') return false;
   if (segments[0]?.toLowerCase() === 'agent') return false;
+  if (segments.some((segment) => BLOCKED_ARTIFACT_PATTERN.test(segment))) return false;
   let current = rootReal;
   for (const segment of segments.slice(0, -1)) {
     current = path.join(current, segment);

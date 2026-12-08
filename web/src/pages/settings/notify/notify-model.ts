@@ -30,6 +30,8 @@ export const NOTIFICATION_EVENTS = [
   'service_cert_expiring',
   'aggregate_expiring',
   'aggregate_expired',
+  'backup_succeeded',
+  'backup_failed',
 ] as const;
 export type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];
 
@@ -53,11 +55,13 @@ export const NOTIFICATION_EVENT_LABELS: Record<string, string> = {
   service_cert_expiring: '服务证书即将到期',
   aggregate_expiring: '聚合即将到期',
   aggregate_expired: '聚合到期',
+  backup_succeeded: '备份成功',
+  backup_failed: '备份失败',
 };
 
 /**
- * 事件选择的三组展示（顺序即最终顺序，不重排既有 10 项）：
- * 分组展开必须覆盖全部 16 项且无重复/遗漏（由单测锁定）。
+ * 事件选择的四组展示（顺序即最终顺序，不重排既有 10 项）：
+ * 分组展开必须覆盖全部 18 项且无重复/遗漏（由单测锁定）。
  */
 export const NOTIFICATION_EVENT_GROUPS: ReadonlyArray<{
   title: string;
@@ -89,6 +93,10 @@ export const NOTIFICATION_EVENT_GROUPS: ReadonlyArray<{
       'aggregate_expiring',
       'aggregate_expired',
     ],
+  },
+  {
+    title: '备份',
+    events: ['backup_succeeded', 'backup_failed'],
   },
 ];
 
