@@ -10,6 +10,7 @@ import { ServiceNotifyNotice } from './service-notify-notice';
 import { ServicesStatusStrip } from './services-status-strip';
 import { ServicesToolbar } from './services-toolbar';
 import { StatusPageDialog } from './status-page-dialog';
+import { StatusEventsDialog } from './status-events-dialog';
 import { MONITOR_LIMIT } from './service-form-model';
 import { queryPatch } from './services-url-state';
 import type {
@@ -80,11 +81,13 @@ export function ServicesToolbarSection({
   createButtonRef,
   onCreate,
   onStatusPage,
+  onStatusEvents,
 }: {
   query: ServicesQuery;
   createButtonRef: ServicesDialogsState['createButtonRef'];
   onCreate: () => void;
   onStatusPage: () => void;
+  onStatusEvents: () => void;
 }) {
   const { filters, patch, groups, total, visible, monitorsQuery } = query;
   return (
@@ -102,6 +105,7 @@ export function ServicesToolbarSection({
       onSort={(value) => patch({ sort: value === 'default' ? null : value })}
       onRefresh={() => void monitorsQuery.refresh()}
       onStatusPage={onStatusPage}
+      onStatusEvents={onStatusEvents}
       onCreate={onCreate}
       createButtonRef={createButtonRef}
     />
@@ -174,13 +178,14 @@ export function ServicesDialogsSection({
   form: MonitorFormActions;
   rowActions: MonitorRowActions;
 }) {
-  const { editing, formOpen, deleteTarget, statusOpen } = dialogs;
+  const { editing, formOpen, deleteTarget, statusOpen, eventsOpen } = dialogs;
   return (
     <>
       <ServiceMonitorFormDialog
         open={formOpen}
         monitor={editing}
         initialTarget={target.editTarget}
+        initialAssertions={target.editAssertions}
         targetLoading={target.targetLoading}
         targetError={target.targetError}
         existingNames={query.monitors
@@ -197,6 +202,13 @@ export function ServicesDialogsSection({
         onConfirm={rowActions.confirmDelete}
       />
       <StatusPageDialog open={statusOpen} onClose={() => dialogs.setStatusOpen(false)} />
+      <StatusEventsDialog
+        open={eventsOpen}
+        onClose={() => dialogs.setEventsOpen(false)}
+        monitors={query.monitors}
+        groups={query.groups}
+        statusPageEnabled={Boolean(query.monitorsQuery.data?.meta.statusPage.enabled)}
+      />
     </>
   );
 }

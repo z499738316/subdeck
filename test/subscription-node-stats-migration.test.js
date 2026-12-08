@@ -34,6 +34,14 @@ function oldMigrationsDir(t, versions) {
   return dir;
 }
 
+const NEW_006_TABLES = [
+  'monitor_maintenance_windows',
+  'monitor_maintenance_notify_state',
+  'status_page_events',
+  'status_page_event_updates',
+  'resource_change_notify_state',
+];
+
 function tableNames(db) {
   return db
     .prepare(
@@ -55,7 +63,7 @@ test('M-01/M-04 空库应用 005：新表为空、幂等、SQL 无事务控制',
   const first = initDb({ dataDir });
   assert.deepEqual(
     first.applied.map((item) => item.version),
-    ['001', '002', '003', '004', '005'],
+    ['001', '002', '003', '004', '005', '006'],
   );
   assert.deepEqual(tableColumns(first.db, 'subscription_node_stats'), [
     'id',
@@ -92,7 +100,7 @@ test('M-01/M-04 空库应用 005：新表为空、幂等、SQL 无事务控制',
   assert.deepEqual(again.applied, []);
   assert.deepEqual(
     again.skipped.map((item) => item.version),
-    ['001', '002', '003', '004', '005'],
+    ['001', '002', '003', '004', '005', '006'],
   );
   again.db.close();
 });
@@ -127,11 +135,16 @@ test('M-02/M-03 4.8.0 状态库升级：只追加、既有数据不变、不回�
   const upgraded = initDb({ dataDir });
   assert.deepEqual(
     upgraded.applied.map((item) => item.version),
-    ['005'],
+    ['005', '006'],
   );
   assert.deepEqual(
     tableNames(upgraded.db),
-    [...oldTables, 'subscription_node_stats', 'subscription_node_stats_state'].sort(),
+    [
+      ...oldTables,
+      'subscription_node_stats',
+      'subscription_node_stats_state',
+      ...NEW_006_TABLES,
+    ].sort(),
   );
   assert.equal(
     upgraded.db.prepare("SELECT value FROM settings WHERE key = 'node_stats_probe'").get().value,
@@ -160,7 +173,7 @@ test('M-05 旧迁移集面对已迁移库：MIGRATION_FILE_MISSING fail-fast', (
   );
   const check = initDb({ dataDir });
   assert.equal(check.applied.length, 0);
-  assert.equal(check.skipped.length, 5);
+  assert.equal(check.skipped.length, 6);
   assert.equal(
     check.db.prepare("SELECT COUNT(*) AS c FROM schema_migrations WHERE version = '005'").get().c,
     1,
@@ -201,7 +214,7 @@ test('M-06 备份/恢复含新表：恢复后统计保留且可继续启动', (t
 
 test('M-07/M-08 无新增运行时依赖，版本与文档/契约位点一致', (t) => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '4.9.0');
+  assert.equal(pkg.version, '4.10.0');
   assert.deepEqual(Object.keys(pkg.dependencies).sort(), [
     '@fastify/cookie',
     '@fastify/cors',
@@ -218,11 +231,11 @@ test('M-07/M-08 无新增运行时依赖，版本与文档/契约位点一致', 
     'pino',
   ]);
   const read = (relative) => fs.readFileSync(path.join(ROOT, relative), 'utf8');
-  assert.match(read('README.md'), /当前版本：\*\*4\.9\.0\*\*/);
-  assert.match(read('README.en.md'), /Current version: \*\*4\.9\.0\*\*/);
-  assert.match(read('src/shared/agent-version.js'), /AGENT_VERSION = '4\.9\.0'/);
-  assert.equal(JSON.parse(read('contracts/openapi.json')).info.version, '4.9.0');
-  assert.match(read('CHANGELOG.md'), /### 4\.9\.0（\d{4}-\d{2}-\d{2}）/);
+  assert.match(read('README.md'), /当前版本：\*\*4\.10\.0\*\*/);
+  assert.match(read('README.en.md'), /Current version: \*\*4\.10\.0\*\*/);
+  assert.match(read('src/shared/agent-version.js'), /AGENT_VERSION = '4\.10\.0'/);
+  assert.equal(JSON.parse(read('contracts/openapi.json')).info.version, '4.10.0');
+  assert.match(read('CHANGELOG.md'), /### 4\.10\.0（\d{4}-\d{2}-\d{2}）/);
   assert.match(read('docs/usage.md'), /内容质量|节点骤降/);
   assert.match(read('docs/schema-3.0.md'), /subscription_node_stats/);
   assert.match(read('docs/architecture.md'), /subscription_node_stats|节点统计/);
@@ -236,10 +249,11 @@ test('M-07/M-08 无新增运行时依赖，版本与文档/契约位点一致', 
     '003_aggregate_access_keys.sql',
     '004_pat_tokens.sql',
     '005_subscription_node_stats.sql',
+    '006_monitoring_assertions_events.sql',
   ]);
   const applied = applyMigrations({
     databasePath: path.join(makeTempDir(t, 'cli'), 'subdeck.db'),
     migrationsDir: SQL_DIR,
   });
-  assert.equal(applied.applied.length, 5);
+  assert.equal(applied.applied.length, 6);
 });

@@ -28,6 +28,11 @@ export function SettingsSectionContent({
             ? data.data.settings.aggregateExpiryReminderDays
             : 7
         }
+        resourceChangeCooldownHours={
+          typeof data.data.settings.resourceChangeCooldownHours === 'number'
+            ? data.data.settings.resourceChangeCooldownHours
+            : 6
+        }
       />
     );
   }

@@ -26,6 +26,7 @@ export function makeSettings(overrides: Partial<SettingsView> = {}): SettingsVie
     bookSourceCheckIntervalHours: 24,
     notificationDedupeMinutes: 10,
     aggregateExpiryReminderDays: 7,
+    resourceChangeCooldownHours: 6,
     versionRetentionCount: 50,
     versionRetentionDays: 180,
     ...overrides,

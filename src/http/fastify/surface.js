@@ -20,6 +20,8 @@ import { registerB3cAiRoutes } from './routes/b3c-ai-routes.js';
 import { registerB4HostsRoutes } from './routes/b4-hosts-routes.js';
 import { registerB4MonitorsRoutes } from './routes/b4-monitors-routes.js';
 import { registerB4StatusPagesRoutes } from './routes/b4-status-pages-routes.js';
+import { registerB4MaintenanceRoutes } from './routes/b4-maintenance-routes.js';
+import { registerB4StatusEventRoutes } from './routes/b4-status-events-routes.js';
 import { registerB4ExternalRoutes } from './routes/b4-external-routes.js';
 import { registerB5aAiChatRoutes } from './routes/b5a-ai-chat-routes.js';
 import { registerB5bMcpRoutes } from './routes/b5b-mcp-routes.js';
@@ -62,6 +64,8 @@ export async function registerSurface(app, options = {}) {
       registerB4HostsRoutes(app, b4Context);
       registerB4MonitorsRoutes(app, b4Context);
       registerB4StatusPagesRoutes(app, b4Context);
+      registerB4MaintenanceRoutes(app, b4Context);
+      registerB4StatusEventRoutes(app, b4Context);
       // 外部冻结面逐方法显式注册（只注册 4.1 新路径）。
       registerB4ExternalRoutes(app, b4Context);
     }

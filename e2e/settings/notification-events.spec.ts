@@ -14,7 +14,7 @@ import {
 } from '../helpers/e2e-helpers';
 
 /*
- * 4.9.0 通知渠道事件 10 → 19 与「聚合到期提醒」设置（AC-05/AC-06 UI 部分）。
+ * 4.10.0 通知渠道事件 10 → 20 与「资源变更冷却」设置（AC-05/AC-06 UI 部分）。
  * 渠道通过 UI 自建并 afterAll 删除；不发真实通知；断言默认勾选、保存回显、
  * 非法天数就近报错与 390/深浅色布局。
  */
@@ -54,15 +54,15 @@ test.afterAll(async () => {
   await api.dispose();
 });
 
-test('1440 浅色：19 项、默认只勾 10 项、新事件保存后回显', async ({ page }) => {
+test('1440 浅色：20 项、默认只勾 10 项、新事件保存后回显', async ({ page }) => {
   await openNotify(page, { width: 1440, height: 900 }, 'light');
   await page.getByTestId('action-add-channel').click();
   const events = page.getByTestId('field-channel-events');
   await expect(events).toBeVisible();
-  await expect(events.getByRole('checkbox')).toHaveCount(19);
-  await expect(page.getByTestId('notify-events-count')).toHaveText('选中 10 / 19');
+  await expect(events.getByRole('checkbox')).toHaveCount(20);
+  await expect(page.getByTestId('notify-events-count')).toHaveText('选中 10 / 20');
   await expect(page.getByTestId('notify-events-hint')).toContainText(
-    '新增的订阅节点骤降、主机、证书、聚合与备份事件需手动勾选',
+    '新增的订阅节点骤降、资源内容变更、主机、证书、聚合与备份事件需手动勾选',
   );
   for (const label of [
     '订阅节点骤降',
@@ -86,7 +86,7 @@ test('1440 浅色：19 项、默认只勾 10 项、新事件保存后回显', as
     .getByTestId('field-channel-events')
     .getByRole('checkbox', { name: '主机离线' })
     .check();
-  await expect(page.getByTestId('notify-events-count')).toHaveText('选中 11 / 19');
+  await expect(page.getByTestId('notify-events-count')).toHaveText('选中 11 / 20');
   await page.getByTestId('action-save-channel').click();
   await expect(page.getByTestId('dialog-channel')).not.toBeVisible();
 
@@ -99,7 +99,7 @@ test('1440 浅色：19 项、默认只勾 10 项、新事件保存后回显', as
   await expect(
     page.getByTestId('field-channel-events').getByRole('checkbox', { name: '主机离线' }),
   ).toBeChecked();
-  await expect(page.getByTestId('notify-events-count')).toHaveText('选中 11 / 19');
+  await expect(page.getByTestId('notify-events-count')).toHaveText('选中 11 / 20');
   await page.getByRole('button', { name: '取消' }).click();
 });
 
@@ -126,7 +126,7 @@ test('390 深色：事件单列、无横向溢出', async ({ page }) => {
   const events = page.getByTestId('field-channel-events');
   await expect(events).toBeVisible();
   await expect(events).toHaveAttribute('data-testid', 'field-channel-events');
-  await expect(events.getByRole('checkbox')).toHaveCount(19);
+  await expect(events.getByRole('checkbox')).toHaveCount(20);
   await expectNoPageOverflow(page);
   await events.getByRole('checkbox', { name: '聚合到期' }).scrollIntoViewIfNeeded();
   await expect(events.getByRole('checkbox', { name: '聚合到期' })).not.toBeChecked();

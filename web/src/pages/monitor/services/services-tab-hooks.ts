@@ -50,11 +50,12 @@ export function useServicesDialogs() {
   const [editing, setEditing] = useState<MonitorItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MonitorItem | null>(null);
   const [statusOpen, setStatusOpen] = useState(false);
+  const [eventsOpen, setEventsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const createButtonRef = useRef<HTMLButtonElement>(null);
   // 历史对话框挂在展开详情内，必须与其它对话框一起屏蔽 Esc 收起详情，
   // 否则同一 Esc 会先收起详情，再让对话框的焦点归还目标被卸载。
-  const dialogsOpen = formOpen || Boolean(deleteTarget) || statusOpen || historyOpen;
+  const dialogsOpen = formOpen || Boolean(deleteTarget) || statusOpen || eventsOpen || historyOpen;
   const dialogsOpenRef = useRef(dialogsOpen);
   dialogsOpenRef.current = dialogsOpen;
   return {
@@ -66,6 +67,8 @@ export function useServicesDialogs() {
     setDeleteTarget,
     statusOpen,
     setStatusOpen,
+    eventsOpen,
+    setEventsOpen,
     historyOpen,
     setHistoryOpen,
     createButtonRef,
@@ -112,6 +115,7 @@ export function useExpandedRow(
 
 export function useMonitorTarget() {
   const [editTarget, setEditTarget] = useState<string | null>(null);
+  const [editAssertions, setEditAssertions] = useState<MonitorItem['assertions']>(null);
   const [targetLoading, setTargetLoading] = useState(false);
   const [targetError, setTargetError] = useState<string | null>(null);
   const editRequest = useRef(0);
@@ -121,9 +125,16 @@ export function useMonitorTarget() {
     setTargetLoading(true);
     setTargetError(null);
     setEditTarget(null);
+    setEditAssertions(null);
     try {
-      const result = await api.monitorTarget(monitor.id);
-      if (request === editRequest.current) setEditTarget(result.data.target);
+      const [result, detail] = await Promise.all([
+        api.monitorTarget(monitor.id),
+        api.monitorDetail(monitor.id).catch(() => null),
+      ]);
+      if (request === editRequest.current) {
+        setEditTarget(result.data.target);
+        setEditAssertions(detail?.data.assertions ?? null);
+      }
     } catch (error) {
       if (request === editRequest.current) setTargetError(errorMessage(error));
     } finally {
@@ -134,11 +145,12 @@ export function useMonitorTarget() {
   const resetTarget = useCallback(() => {
     editRequest.current += 1;
     setEditTarget(null);
+    setEditAssertions(null);
     setTargetError(null);
     setTargetLoading(false);
   }, []);
 
-  return { editTarget, targetLoading, targetError, loadTarget, resetTarget };
+  return { editTarget, editAssertions, targetLoading, targetError, loadTarget, resetTarget };
 }
 
 export function useMonitorFormActions(options: {

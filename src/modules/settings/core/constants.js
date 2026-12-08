@@ -39,6 +39,9 @@ export const CHECK_INTERVAL_HOURS = [6, 12, 24];
 export const CHECK_FLOW_THRESHOLD_DEFAULT = 80;
 export const CHECK_EXPIRE_DAYS_DEFAULT = 7;
 export const NOTIFY_DEDUPE_MINUTES_DEFAULT = 10;
+export const RESOURCE_CHANGE_COOLDOWN_HOURS_DEFAULT = 6;
+export const RESOURCE_CHANGE_COOLDOWN_HOURS_MIN = 1;
+export const RESOURCE_CHANGE_COOLDOWN_HOURS_MAX = 168;
 
 /*
  * 聚合到期提醒提前天数（4.5.0）。全局设置，只对启用且带到期时间的普通聚合与

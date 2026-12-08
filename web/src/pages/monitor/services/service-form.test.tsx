@@ -25,6 +25,10 @@ function makeMonitor(overrides: Partial<MonitorItem> = {}): MonitorItem {
     lastCheckedAt: null,
     lastResponseMs: 42,
     lastErrorType: '',
+    lastFailureReason: '',
+    assertionCount: 0,
+    assertions: null,
+    maintenance: null,
     lastHttpStatus: 200,
     certExpiresAt: null,
     availability24h: 100,
@@ -171,6 +175,30 @@ describe('服务监控表单 · 提交与目标变更', () => {
     const submitted = onSave.mock.calls[0][0] as MonitorMutationInput;
     expect(submitted.confirmTargetChange).toBeUndefined();
     expect(submitted.name).toBe('NAS 面板 2');
+  });
+});
+
+describe('服务监控表单 · 方法切换清空正文断言', () => {
+  it('GET→HEAD 清空正文断言时显式提交空断言对象', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    renderForm({
+      monitor: makeMonitor(),
+      initialTarget: 'https://nas.example.com:5001/health',
+      initialAssertions: { bodyContains: 'ok' },
+      onSave,
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('field-monitor-target')).toHaveValue(
+        'https://nas.example.com:5001/health',
+      ),
+    );
+    await user.selectOptions(screen.getByTestId('field-monitor-method'), 'HEAD');
+    await user.click(screen.getByTestId('action-save-monitor'));
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    const submitted = onSave.mock.calls[0][0] as MonitorMutationInput;
+    expect(submitted.method).toBe('HEAD');
+    expect(submitted.assertions).toEqual({});
   });
 });
 

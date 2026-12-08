@@ -49,51 +49,81 @@ function NotifyPolicyActions({ saving }: { saving: boolean }) {
   );
 }
 
+function PolicyNumberField({
+  form,
+  field,
+  id,
+  label,
+  hint,
+  min,
+  max,
+  unit,
+}: {
+  form: UseFormReturn<NotifyPolicyValues>;
+  field: 'dedupe' | 'aggregateDays' | 'resourceCooldown';
+  id: string;
+  label: string;
+  hint: string;
+  min: number;
+  max: number;
+  unit: string;
+}) {
+  return (
+    <FormField label={label} htmlFor={id} hint={hint} error={form.formState.errors[field]?.message}>
+      <div className="flex items-center gap-2">
+        <Input
+          id={id}
+          data-testid={`field-notify-${field === 'dedupe' ? 'dedupe' : field === 'aggregateDays' ? 'aggregate-days' : 'resource-cooldown'}`}
+          type="number"
+          inputMode="numeric"
+          min={min}
+          max={max}
+          step={1}
+          className="max-w-[160px]"
+          {...form.register(field)}
+        />
+        <span className="text-meta text-muted">{unit}</span>
+      </div>
+    </FormField>
+  );
+}
+
+const POLICY_FIELDS = [
+  {
+    field: 'dedupe',
+    id: 'notify-dedupe',
+    label: '去重窗口',
+    hint: '范围 1–60 分钟。订阅阈值另受每订阅 24 小时限制，来源同步失败另受每资源 24 小时限制，AI 聚合批量报错另受每聚合/模型 30 分钟限制。',
+    min: 1,
+    max: 60,
+    unit: '分钟',
+  },
+  {
+    field: 'aggregateDays',
+    id: 'notify-aggregate-days',
+    label: '聚合到期提醒',
+    hint: '提前提醒天数，范围 1–60 天，默认 7 天。',
+    min: 1,
+    max: 60,
+    unit: '天',
+  },
+  {
+    field: 'resourceCooldown',
+    id: 'notify-resource-cooldown',
+    label: '资源变更冷却',
+    hint: '1–168 小时；默认 6 小时。',
+    min: 1,
+    max: 168,
+    unit: '小时',
+  },
+] as const;
+
 function PolicyFields({ form }: { form: UseFormReturn<NotifyPolicyValues> }) {
   return (
     <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-      <FormField
-        label="去重窗口"
-        htmlFor="notify-dedupe"
-        hint="范围 1–60 分钟。订阅阈值另受每订阅 24 小时限制，来源同步失败另受每资源 24 小时限制，AI 聚合批量报错另受每聚合/模型 30 分钟限制。"
-        error={form.formState.errors.dedupe?.message}
-      >
-        <div className="flex items-center gap-2">
-          <Input
-            id="notify-dedupe"
-            data-testid="field-notify-dedupe"
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={60}
-            step={1}
-            className="max-w-[160px]"
-            {...form.register('dedupe')}
-          />
-          <span className="text-meta text-muted">分钟</span>
-        </div>
-      </FormField>
-      <FormField
-        label="聚合到期提醒"
-        htmlFor="notify-aggregate-days"
-        hint="提前提醒天数，范围 1–60 天，默认 7 天。"
-        error={form.formState.errors.aggregateDays?.message}
-      >
-        <div className="flex items-center gap-2">
-          <Input
-            id="notify-aggregate-days"
-            data-testid="field-notify-aggregate-days"
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={60}
-            step={1}
-            className="max-w-[160px]"
-            {...form.register('aggregateDays')}
-          />
-          <span className="text-meta text-muted">天</span>
-        </div>
-      </FormField>
+      {POLICY_FIELDS.map((item) => (
+        <PolicyNumberField key={item.field} form={form} {...item} />
+      ))}
     </div>
   );
 }
@@ -101,9 +131,11 @@ function PolicyFields({ form }: { form: UseFormReturn<NotifyPolicyValues> }) {
 export function NotifyPolicyPanel({
   defaultDedupe,
   defaultAggregateDays,
+  defaultResourceCooldown,
 }: {
   defaultDedupe: number;
   defaultAggregateDays: number;
+  defaultResourceCooldown: number;
 }) {
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<NotifyPolicyNote>(null);
@@ -112,6 +144,7 @@ export function NotifyPolicyPanel({
     defaultValues: {
       dedupe: String(defaultDedupe ?? 10),
       aggregateDays: String(defaultAggregateDays ?? 7),
+      resourceCooldown: String(defaultResourceCooldown ?? 6),
     },
   });
   const submit = useNotifyPolicySubmit({ form, setSaving, setNote });

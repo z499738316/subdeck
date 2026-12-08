@@ -26,7 +26,7 @@ const LEGACY_ROUTE_MARKERS = [
 ];
 const SCHEMA_NAMES = Object.keys(API_SCHEMAS);
 // B3a+B3b+B3c+B4+B5a 96 路径 / 120 操作；B5b MCP 管理面新增 24 路径 / 37 操作；
-// 4.8.0 备份自动化新增 3 路径 / 4 操作；共 137 路径 / 178 操作。
+// 4.8.0 备份自动化新增 3 路径 / 4 操作；共 143 路径 / 189 操作。
 const B3_PATHS = [
   '/api/v1/ai/chat',
   '/api/v1/settings/access-tokens',
@@ -48,6 +48,12 @@ const B3_PATHS = [
   '/api/v1/monitors/{id}/enabled',
   '/api/v1/monitors/{id}/metrics',
   '/api/v1/monitors/{id}/secrets/target/reveal',
+  '/api/v1/monitor-maintenance-windows',
+  '/api/v1/monitor-maintenance-windows/{id}',
+  '/api/v1/monitor-maintenance-windows/{id}/actions/end',
+  '/api/v1/status-page-events',
+  '/api/v1/status-page-events/{id}',
+  '/api/v1/status-page-events/{id}/actions/progress',
   '/api/v1/status-pages/current',
   '/api/v1/status-pages/current/actions/reset-slug',
   '/api/v1/status-pages/current/actions/rotate-token',
@@ -228,7 +234,7 @@ function assertOpenApiPaths(doc) {
     (sum, pathItem) => sum + Object.keys(pathItem).length,
     0,
   );
-  assert.equal(operationCount, 178, 'B3a+B3b+B3c+B4+B5a+B5b 必须恰有 178 条操作（137 条路径）');
+  assert.equal(operationCount, 189, 'B3a+B3b+B3c+B4+B5a+B5b 必须恰有 189 条操作（143 条路径）');
   assert.equal(
     Object.keys(doc.paths).some((path) => path.startsWith('/deck')),
     false,
@@ -316,7 +322,7 @@ function assertOpenApiComponents(doc) {
   assert.equal(quotaError.properties.retryAfter.maximum, 60);
 }
 
-test('OpenAPI 3.1 只包含 B3a+B3b+B3c+B4+B5a+B5b 178 条路由与错误契约', () => {
+test('OpenAPI 3.1 只包含 B3a+B3b+B3c+B4+B5a+B5b 189 条路由与错误契约', () => {
   const doc = JSON.parse(runs[0].openApiText);
   assertOpenApiPaths(doc);
   assertOpenApiComponents(doc);

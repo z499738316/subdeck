@@ -39,6 +39,49 @@ export interface MonitorRowProps {
   registerExpandButton?: (element: HTMLButtonElement | null) => void;
 }
 
+function formatWindowEnd(value: string): string {
+  const at = Date.parse(value);
+  if (!Number.isFinite(at)) return '—';
+  return new Intl.DateTimeFormat('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(new Date(at));
+}
+
+function RowThirdLine({ monitor, errorLabel }: { monitor: MonitorItem; errorLabel: string }) {
+  const maintenance = monitor.maintenance;
+  const showMaintenance =
+    Boolean(maintenance) && monitor.status !== 'paused' && monitor.status !== 'unsupported';
+  if (showMaintenance && errorLabel) {
+    return (
+      <>
+        <span className="text-warn">维护中</span>
+        <span aria-hidden> · </span>
+        <span className="text-danger">{errorLabel}</span>
+      </>
+    );
+  }
+  if (showMaintenance && maintenance) {
+    return <span className="text-warn">维护中 · 至 {formatWindowEnd(maintenance.endsAt)}</span>;
+  }
+  if (errorLabel) return <span className="text-danger">{errorLabel}</span>;
+  if (monitor.assertionCount > 0)
+    return <span className="text-dim">断言 {monitor.assertionCount} 项</span>;
+  return null;
+}
+
+function rowThirdLineTitle(monitor: MonitorItem, errorLabel: string): string | undefined {
+  if (monitor.maintenance && monitor.status !== 'paused' && monitor.status !== 'unsupported') {
+    return `维护中：${monitor.maintenance.title} · 结束 ${formatDateTime(monitor.maintenance.endsAt)}`;
+  }
+  if (errorLabel) return errorLabel;
+  if (monitor.assertionCount > 0) return `响应断言 ${monitor.assertionCount} 项`;
+  return undefined;
+}
+
 function RowIdentity({
   monitor,
   lastChecked,
@@ -71,8 +114,8 @@ function RowIdentity({
           <span title={lastCheckedTitle}>{lastChecked}</span>
         </span>
       </div>
-      <div className="msv-identity-error" title={errorLabel || undefined}>
-        {errorLabel}
+      <div className="msv-identity-error" title={rowThirdLineTitle(monitor, errorLabel)}>
+        <RowThirdLine monitor={monitor} errorLabel={errorLabel} />
       </div>
     </div>
   );

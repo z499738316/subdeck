@@ -81,6 +81,14 @@ import {
   ROUTES as B4_STATUS_PAGES_ROUTES,
 } from './b4-status-pages-contracts.js';
 import {
+  SCHEMAS as B4_MAINTENANCE_SCHEMAS,
+  ROUTES as B4_MAINTENANCE_ROUTES,
+} from './b4-maintenance-contracts.js';
+import {
+  SCHEMAS as B4_STATUS_EVENTS_SCHEMAS,
+  ROUTES as B4_STATUS_EVENTS_ROUTES,
+} from './b4-status-events-contracts.js';
+import {
   SCHEMAS as B5A_AI_CHAT_SCHEMAS,
   ROUTES as B5A_AI_CHAT_ROUTES,
 } from './b5a-ai-chat-contracts.js';
@@ -100,6 +108,8 @@ export const API_SCHEMAS = Object.freeze({
   ...B4_HOSTS_SCHEMAS,
   ...B4_MONITORS_SCHEMAS,
   ...B4_STATUS_PAGES_SCHEMAS,
+  ...B4_MAINTENANCE_SCHEMAS,
+  ...B4_STATUS_EVENTS_SCHEMAS,
   ...B5A_AI_CHAT_SCHEMAS,
   ...B5B_MCP_SCHEMAS,
   ...PAT_SCHEMAS,
@@ -371,7 +381,8 @@ export const API_ROUTES = Object.freeze([
   ...B4_HOSTS_ROUTES,
   ...B4_MONITORS_ROUTES,
   ...B4_STATUS_PAGES_ROUTES,
-
+  ...B4_MAINTENANCE_ROUTES,
+  ...B4_STATUS_EVENTS_ROUTES,
   ...B5A_AI_CHAT_ROUTES,
   ...B5B_MCP_ROUTES,
 ]);

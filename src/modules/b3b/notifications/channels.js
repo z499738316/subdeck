@@ -31,6 +31,7 @@ export const NOTIFICATION_EVENTS = Object.freeze([
   'backup_succeeded',
   'backup_failed',
   'subscription_nodes_dropped',
+  'resource_changed',
 ]);
 /**
  * 新建渠道的默认订阅集合：只包含 4.5.0 之前已有的 10 类事件。
@@ -75,6 +76,7 @@ export const EVENT_LABELS = Object.freeze({
   backup_succeeded: '备份成功',
   backup_failed: '备份失败',
   subscription_nodes_dropped: '订阅节点骤降',
+  resource_changed: '资源内容变更',
   test: '测试',
 });
 export const RESERVED_WEBHOOK_HEADERS = Object.freeze([

@@ -136,6 +136,11 @@ function applyCheckSettings(deps, input) {
     const value = parseBoundedInt(input.aggregateExpiryReminderDays, 1, 60);
     if (value !== null) setSetting('aggregate_expiry_reminder_days', String(value));
   }
+  if (input.resourceChangeCooldownHours !== undefined) {
+    // 4.10.0：资源变更摘要冷却（1–168 小时，默认 6），对下一轮同步生效。
+    const value = parseBoundedInt(input.resourceChangeCooldownHours, 1, 168);
+    if (value !== null) setSetting('resource_change_cooldown_hours', String(value));
+  }
   if (typeof input.bookSourceCheckAutoEnabled === 'boolean') {
     setSetting('book_source_check_auto', input.bookSourceCheckAutoEnabled ? '1' : '0');
   }

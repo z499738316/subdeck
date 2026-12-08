@@ -1,6 +1,12 @@
 import { HttpError } from '../../../infra/errors.js';
 import { conflict, validationFailed } from '../common/errors.js';
 import {
+  assertionCountOf,
+  hasBodyAssertions,
+  parseAssertionsJson,
+  validateAssertions,
+} from '../../monitor-services/assertions.js';
+import {
   formatTargetSummary,
   validateGroup,
   validateMonitorOptions,
@@ -95,10 +101,12 @@ function encryptFields(state, canonical, summary) {
   };
 }
 
-function buildMonitorItem(state, row) {
+function buildMonitorItem(state, row, { detail = false } = {}) {
   const now = nowMs(state);
   const day = new Date(now - 86400_000).toISOString();
   const month = new Date(now - 30 * 86400_000).toISOString();
+  const assertions = parseAssertionsJson(row.assertions_json);
+  const window = state.maintenance?.activeFor?.(row) || null;
   return {
     id: Number(row.id),
     name: row.name,
@@ -119,8 +127,13 @@ function buildMonitorItem(state, row) {
         ? null
         : Number(row.last_response_ms),
     lastErrorType: row.last_error_type || '',
+    lastFailureReason: row.last_failure_reason || '',
     lastHttpStatus: Number(row.last_http_status) || 0,
     certExpiresAt: row.cert_expires_at || null,
+    assertionCount: assertionCountOf(assertions),
+    // 断言值只在详情/编辑器返回；列表只给数量（prep SEC-05）。
+    assertions: detail ? assertions : null,
+    maintenance: window ? { title: window.title, endsAt: window.endsAt } : null,
     availability24h: state.store.availability(row.id, day),
     availability30d: state.store.availability(row.id, month),
     heartbeats: state.store.listRecentHeartbeats(row.id, 50),
@@ -179,7 +192,7 @@ function listMonitors(state, { pageSize, offset }) {
 function getMonitor(state, id) {
   const row = requireRow(state, id);
   return {
-    view: buildMonitorItem(state, row),
+    view: buildMonitorItem(state, row, { detail: true }),
     chart: state.store.chartSeries(row.id, nowMs(state)),
     lastNotification: lastNotificationOf(row),
     row,
@@ -195,6 +208,18 @@ async function createMonitor(state, input) {
   if (type.error) throw validationFailed(type.error, 'body.type', type.error);
   const options = validateMonitorOptions(input);
   if (options.errors.length) throw validationFailed(options.errors[0], 'body', options.errors[0]);
+  const assertions = validateAssertions(input.assertions, {
+    type: type.value,
+    method: options.value.method,
+    timeoutSeconds: options.value.timeoutSeconds,
+  });
+  if (assertions.errors.length) {
+    throw validationFailed(
+      assertions.errors[0].message,
+      assertions.errors[0].path,
+      assertions.errors[0].message,
+    );
+  }
   if (state.store.countMonitors() >= MAX_MONITORS) {
     throw validationFailed(`最多只能创建 ${MAX_MONITORS} 个监控项`, 'body', '超过监控数量上限');
   }
@@ -218,6 +243,7 @@ async function createMonitor(state, input) {
     enabled,
     status: enabled ? 'pending' : 'paused',
     targetVersion: 1,
+    assertionsJson: JSON.stringify(assertions.value),
     nowIso: nowIso(state),
   });
   const row = state.store.getMonitorRow(id);
@@ -260,7 +286,61 @@ function collectFieldChanges(state, input, row) {
     changes.notify_enabled = input.notifyEnabled ? 1 : 0;
     fields.push('notifyEnabled');
   }
+  if (input.assertions !== undefined) {
+    applyAssertionsChange(changes, fields, input, row);
+  } else {
+    // 未提交断言时，method/timeout 变更也必须重校验存量断言（SEC-04 / D2）。
+    assertExistingAssertionsCompatible(row, input, changes);
+  }
   return { changes, fields };
+}
+
+/** 校验并写入提交的断言；上下文取合并后的类型/方法/超时。 */
+function applyAssertionsChange(changes, fields, input, row) {
+  const type = input.type === undefined ? row.type : validateType(input.type).value || row.type;
+  const method = input.method === undefined ? row.method : input.method;
+  const timeoutSeconds =
+    input.timeoutSeconds === undefined ? row.timeout_seconds : Number(input.timeoutSeconds);
+  const assertions = validateAssertions(input.assertions, { type, method, timeoutSeconds });
+  if (assertions.errors.length) {
+    throw validationFailed(
+      assertions.errors[0].message,
+      assertions.errors[0].path,
+      assertions.errors[0].message,
+    );
+  }
+  changes.assertions_json = JSON.stringify(assertions.value);
+  fields.push('assertions');
+}
+
+/** method/timeout 变更时的存量断言一致性校验（HEAD 与阈值 < 超时）。 */
+function assertExistingAssertionsCompatible(row, input, changes) {
+  const nextType = input.type === undefined ? row.type : validateType(input.type).value || row.type;
+  if (nextType !== 'http') return;
+  const nextMethod = String(changes.method ?? row.method ?? 'GET').toUpperCase();
+  const nextTimeout = Number(changes.timeout_seconds ?? row.timeout_seconds);
+  const methodChanged = nextMethod !== String(row.method || 'GET').toUpperCase();
+  const timeoutChanged = nextTimeout !== Number(row.timeout_seconds);
+  if (!methodChanged && !timeoutChanged) return;
+  const existing = parseAssertionsJson(row.assertions_json);
+  if (methodChanged && nextMethod === 'HEAD' && hasBodyAssertions(existing)) {
+    throw validationFailed(
+      'HEAD 不支持正文断言，请显式清除正文断言后保存',
+      'body.assertions',
+      'HEAD 不支持正文断言',
+    );
+  }
+  if (
+    timeoutChanged &&
+    Number.isInteger(existing.maxResponseMs) &&
+    existing.maxResponseMs >= nextTimeout * 1000
+  ) {
+    throw validationFailed(
+      `响应时间阈值需小于超时 ${nextTimeout * 1000} ms`,
+      'body.assertions.maxResponseMs',
+      '响应时间阈值需小于超时',
+    );
+  }
 }
 
 async function prepareTargetChange(state, input, row) {
@@ -281,6 +361,7 @@ async function prepareTargetChange(state, input, row) {
     type: nextType,
     targetCipher: cipher.targetCipher,
     targetSummaryCipher: cipher.targetSummaryCipher,
+    clearAssertions: nextType !== row.type,
   };
 }
 
@@ -293,7 +374,9 @@ async function updateMonitor(state, id, input) {
   if (targetChange || hasFields) {
     state.store.withTransaction(() => {
       if (targetChange) {
+        // 类型切换（HTTP → TCP/Ping）清空断言；仅目标变更保留断言语义。
         state.store.replaceMonitorTarget(row.id, { ...targetChange, nowIso: nowIso(state) });
+        if (targetChange.clearAssertions) changes.assertions_json = '{}';
       }
       if (hasFields) state.store.updateMonitorRow(row.id, changes);
     });
@@ -335,6 +418,7 @@ export function createMonitorServices({
   crypto,
   clock = Date.now,
   statusPageStore,
+  maintenance = null,
   pingCapability = null,
   dnsLookup = undefined,
 }) {
@@ -342,7 +426,16 @@ export function createMonitorServices({
   if (!crypto) throw new Error('createMonitorServices 需要 crypto');
   if (!statusPageStore) throw new Error('createMonitorServices 需要 statusPageStore');
   const store = createMonitorStore({ db, crypto });
-  const state = { db, crypto, clock, statusPageStore, pingCapability, dnsLookup, store };
+  const state = {
+    db,
+    crypto,
+    clock,
+    statusPageStore,
+    maintenance,
+    pingCapability,
+    dnsLookup,
+    store,
+  };
   return {
     store,
     list: (query) => listMonitors(state, query),

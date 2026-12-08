@@ -87,6 +87,70 @@ function listRecentHeartbeats(db, id, limit = 50) {
   }));
 }
 
+function parseScopeIds(value) {
+  try {
+    const parsed = JSON.parse(value || '[]');
+    return Array.isArray(parsed) ? parsed.map(Number).filter((id) => Number.isInteger(id)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function maintenanceWindowRows(db, nowMs) {
+  const nowIso = new Date(nowMs).toISOString();
+  const lookaheadIso = new Date(nowMs + 24 * 60 * 60 * 1000).toISOString();
+  return db
+    .prepare(
+      `SELECT id, title, scope_type, scope_monitor_ids, scope_group, starts_at, ends_at
+         FROM monitor_maintenance_windows
+        WHERE ends_at > ? AND starts_at <= ?
+        ORDER BY starts_at ASC, id ASC`,
+    )
+    .all(nowIso, lookaheadIso)
+    .map((row) => ({
+      id: Number(row.id),
+      title: row.title,
+      scopeType: row.scope_type,
+      scopeMonitorIds: parseScopeIds(row.scope_monitor_ids),
+      scopeGroup: row.scope_group || '',
+      startsAt: row.starts_at,
+      endsAt: row.ends_at,
+      startsAtMs: Date.parse(row.starts_at),
+      endsAtMs: Date.parse(row.ends_at),
+    }));
+}
+
+function publicEventRows(db, nowMs) {
+  const cutoffIso = new Date(nowMs - 30 * 24 * 60 * 60 * 1000).toISOString();
+  return db
+    .prepare(
+      `SELECT e.id, e.title, e.status, e.scope_type, e.scope_monitor_ids, e.scope_group,
+              e.updated_at, e.resolved_at,
+              (SELECT u.note FROM status_page_event_updates u
+                WHERE u.event_id = e.id ORDER BY u.id DESC LIMIT 1) AS latest_note,
+              (SELECT u.created_at FROM status_page_event_updates u
+                WHERE u.event_id = e.id ORDER BY u.id DESC LIMIT 1) AS latest_at
+         FROM status_page_events e
+        WHERE e.status <> 'resolved' OR (e.resolved_at IS NOT NULL AND e.resolved_at >= ?)
+        ORDER BY CASE WHEN e.status = 'resolved' THEN 1 ELSE 0 END,
+                 e.updated_at DESC, e.id DESC
+        LIMIT 50`,
+    )
+    .all(cutoffIso)
+    .map((row) => ({
+      id: Number(row.id),
+      title: row.title,
+      status: row.status,
+      scopeType: row.scope_type,
+      scopeMonitorIds: parseScopeIds(row.scope_monitor_ids),
+      scopeGroup: row.scope_group || '',
+      updatedAt: row.updated_at,
+      resolvedAt: row.resolved_at || null,
+      latestNote: row.latest_note || '',
+      latestAt: row.latest_at || row.updated_at,
+    }));
+}
+
 function availabilityOf(db, id, sinceIso) {
   const row = db
     .prepare(
@@ -110,6 +174,8 @@ export function createStatusPageStore({ db, crypto }) {
     listStatusPageRows: () => listStatusPageRows(db),
     listRecentHeartbeats: (id, limit) => listRecentHeartbeats(db, id, limit),
     availability: (id, sinceIso) => availabilityOf(db, id, sinceIso),
+    listMaintenanceWindows: (nowMs) => maintenanceWindowRows(db, Number(nowMs)),
+    listPublicEvents: (nowMs) => publicEventRows(db, Number(nowMs)),
     /** 目标摘要不参与公开页；保留给测试断言“不读取目标”。 */
     targetSummaryOf(row) {
       const payload = row?.target_summary_cipher;

@@ -7,6 +7,44 @@ import { B4_STATUS_PAGE_VIEW } from './b4-common-contracts.js';
 const NULLABLE_NUMBER = { type: ['number', 'null'] };
 const NULLABLE_STRING = { type: ['string', 'null'] };
 
+export const B4_MONITOR_ASSERTIONS = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    bodyContains: { type: 'string', maxLength: 200 },
+    bodyNotContains: { type: 'string', maxLength: 200 },
+    json: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['path', 'mode'],
+      properties: {
+        path: { type: 'string', maxLength: 256 },
+        mode: { type: 'string', enum: ['exists', 'equals'] },
+        value: {
+          anyOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }, { type: 'null' }],
+        },
+      },
+    },
+    header: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['name'],
+      properties: {
+        name: { type: 'string', maxLength: 64 },
+        value: { type: 'string', maxLength: 200 },
+      },
+    },
+    maxResponseMs: { type: 'integer', minimum: 100, maximum: 60000 },
+  },
+};
+
+export const B4_MONITOR_MAINTENANCE = {
+  type: ['object', 'null'],
+  additionalProperties: false,
+  required: ['title', 'endsAt'],
+  properties: { title: { type: 'string' }, endsAt: { type: 'string' } },
+};
+
 export const B4_MONITOR_HEARTBEAT = {
   type: 'object',
   additionalProperties: false,
@@ -41,8 +79,12 @@ export const B4_MONITOR_VIEW = {
     'lastCheckedAt',
     'lastResponseMs',
     'lastErrorType',
+    'lastFailureReason',
     'lastHttpStatus',
     'certExpiresAt',
+    'assertionCount',
+    'assertions',
+    'maintenance',
     'availability24h',
     'availability30d',
     'heartbeats',
@@ -64,8 +106,12 @@ export const B4_MONITOR_VIEW = {
     lastCheckedAt: NULLABLE_STRING,
     lastResponseMs: NULLABLE_NUMBER,
     lastErrorType: { type: 'string' },
+    lastFailureReason: { type: 'string' },
     lastHttpStatus: { type: 'integer' },
     certExpiresAt: NULLABLE_STRING,
+    assertionCount: { type: 'integer', minimum: 0, maximum: 5 },
+    assertions: { ...B4_MONITOR_ASSERTIONS, type: ['object', 'null'] },
+    maintenance: { $ref: '#/components/schemas/B4MonitorMaintenance' },
     availability24h: NULLABLE_NUMBER,
     availability30d: NULLABLE_NUMBER,
     heartbeats: { type: 'array', items: { $ref: '#/components/schemas/B4MonitorHeartbeat' } },
@@ -165,6 +211,7 @@ export const B4_MONITOR_CREATE = {
     retries: { type: 'integer' },
     method: { type: 'string', enum: ['GET', 'HEAD'] },
     expectedStatus: { type: 'integer', minimum: 100, maximum: 599 },
+    assertions: B4_MONITOR_ASSERTIONS,
   },
 };
 
@@ -182,6 +229,7 @@ export const B4_MONITOR_UPDATE = {
     retries: { type: 'integer' },
     method: { type: 'string', enum: ['GET', 'HEAD'] },
     expectedStatus: { type: 'integer', minimum: 100, maximum: 599 },
+    assertions: B4_MONITOR_ASSERTIONS,
     confirmTargetChange: { type: 'boolean' },
   },
 };
@@ -235,6 +283,8 @@ const COMMON_ERRORS = [401, 403, 405, 413, 415, 422, 500];
 
 export const SCHEMAS = {
   B4MonitorHeartbeat: B4_MONITOR_HEARTBEAT,
+  B4MonitorAssertions: B4_MONITOR_ASSERTIONS,
+  B4MonitorMaintenance: B4_MONITOR_MAINTENANCE,
   B4MonitorView: B4_MONITOR_VIEW,
   B4MonitorDetailView: B4_MONITOR_DETAIL_VIEW,
   B4MonitorSummary: B4_MONITOR_SUMMARY,

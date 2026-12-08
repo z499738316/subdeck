@@ -12,6 +12,14 @@ import { initDb } from '../src/platform/db.js';
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const SQL_DIR = path.join(REPO_ROOT, 'src', 'platform', 'migrations', 'sql');
 
+const NEW_006_TABLES = [
+  'monitor_maintenance_windows',
+  'monitor_maintenance_notify_state',
+  'status_page_events',
+  'status_page_event_updates',
+  'resource_change_notify_state',
+];
+
 function makeTempDir(t, label) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `subdeck-pat-${label}-`));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -71,12 +79,17 @@ test('004 只新增表/索引：旧表/旧数据不变，重复执行幂等', (t
   const upgraded = initDb({ dataDir });
   assert.deepEqual(
     upgraded.applied.map((item) => item.version),
-    ['004', '005'],
+    ['004', '005', '006'],
   );
   assert.deepEqual(
     tableNames(upgraded.db).filter(
       (name) =>
-        !['pat_tokens', 'subscription_node_stats', 'subscription_node_stats_state'].includes(name),
+        ![
+          'pat_tokens',
+          'subscription_node_stats',
+          'subscription_node_stats_state',
+          ...NEW_006_TABLES,
+        ].includes(name),
     ),
     oldTables,
   );
@@ -116,7 +129,7 @@ test('004 只新增表/索引：旧表/旧数据不变，重复执行幂等', (t
   assert.deepEqual(again.applied, []);
   assert.deepEqual(
     again.skipped.map((item) => item.version),
-    ['001', '002', '003', '004', '005'],
+    ['001', '002', '003', '004', '005', '006'],
   );
   again.db.close();
 });
@@ -131,7 +144,7 @@ test('旧迁移集面对已迁移库：MIGRATION_FILE_MISSING fail-fast，不改
   );
   const check = initDb({ dataDir });
   assert.equal(check.applied.length, 0);
-  assert.equal(check.skipped.length, 5);
+  assert.equal(check.skipped.length, 6);
   assert.equal(
     check.db.prepare("SELECT COUNT(*) AS c FROM schema_migrations WHERE version = '004'").get().c,
     1,

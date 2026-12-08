@@ -21,6 +21,8 @@ const ERROR_LABELS = {
   reset: '连接被重置',
   tls: 'TLS 握手失败',
   http_status: '状态码不符合期望',
+  content_mismatch: '响应内容不符合断言',
+  slow: '响应时间超过阈值',
   redirect: '重定向异常',
   blocked_target: '目标被安全策略阻止',
   invalid_target: '目标无效',
@@ -87,7 +89,13 @@ export function decideNotification({
   return nextStatus === 'up' ? 'recovered' : 'down';
 }
 
-export function buildNotificationMessage({ monitor, targetStatus, result, nowMs }) {
+export function buildNotificationMessage({
+  monitor,
+  targetStatus,
+  result,
+  nowMs,
+  maintenanceEnded = false,
+}) {
   const lines = [
     `服务：${monitor.name}`,
     `分组：${monitor.group_name || '未分组'}`,
@@ -99,7 +107,14 @@ export function buildNotificationMessage({ monitor, targetStatus, result, nowMs 
     lines.push(`响应时间：${Number.isFinite(result?.responseMs) ? result.responseMs : '—'} ms`);
   } else {
     lines.push(`错误类型：${errorTypeLabel(result?.errorType)}`);
+    // slow 显示实际毫秒与阈值（数值可公开）；content_mismatch 不显示断言值。
+    if (result?.errorType === 'slow' && Number.isFinite(result.slowLimitMs)) {
+      lines.push(
+        `响应时间：${Number.isFinite(result.responseMs) ? result.responseMs : '—'} ms（阈值 ${result.slowLimitMs} ms）`,
+      );
+    }
   }
+  if (maintenanceEnded) lines.push('维护窗口已结束，服务仍离线');
   return lines.join('\n');
 }
 
@@ -145,7 +160,15 @@ function skipNotify(db, monitorId, detail) {
   return { result: 'skipped', detail };
 }
 
-function dispatchStatusChange({ db, notify, monitor, targetStatus, result, nowMs }) {
+function dispatchStatusChange({
+  db,
+  notify,
+  monitor,
+  targetStatus,
+  result,
+  nowMs,
+  maintenanceEnded = false,
+}) {
   const dispatch = dispatchOf(notify);
   if (!dispatch) return skipNotify(db, monitor.id, NO_CHANNEL_DETAIL);
   const payload = {
@@ -153,7 +176,7 @@ function dispatchStatusChange({ db, notify, monitor, targetStatus, result, nowMs
     eventKey: `service-${monitor.id}-${targetStatus}`,
     objectName: monitor.name,
     title: targetStatus === 'down' ? `服务离线：${monitor.name}` : `服务恢复：${monitor.name}`,
-    message: buildNotificationMessage({ monitor, targetStatus, result, nowMs }),
+    message: buildNotificationMessage({ monitor, targetStatus, result, nowMs, maintenanceEnded }),
     minIntervalMinutes: 0,
     onSettled: (outcome) => {
       if (outcome?.delivered) {
@@ -227,6 +250,25 @@ export function processStatusChange({
     }
     return { result: 'failed', detail: '通知处理异常' };
   }
+}
+
+/** 维护结束补发：仅在待补发且当前仍离线时调用；维护前已发离线不重复。 */
+export function sendMaintenanceEndedNotification({ db, notify, monitor, nowMs }) {
+  if (!monitor?.enabled || !monitor?.notify_enabled) {
+    return skipNotify(db, monitor.id, '监控项通知已关闭');
+  }
+  if (String(monitor.last_notified_status || '') === 'down') {
+    return { result: 'none', detail: '' };
+  }
+  return dispatchStatusChange({
+    db,
+    notify,
+    monitor,
+    targetStatus: 'down',
+    result: { errorType: monitor.last_error_type || '', responseMs: monitor.last_response_ms },
+    nowMs,
+    maintenanceEnded: true,
+  });
 }
 
 const NOTIFY_NAME_MAX = 60;

@@ -19,6 +19,8 @@ const FIELD_TO_FORM: Record<string, keyof NotifyPolicyValues> = {
   dedupe: 'dedupe',
   notificationDedupeMinutes: 'dedupe',
   aggregateExpiryReminderDays: 'aggregateDays',
+  resourceCooldown: 'resourceCooldown',
+  resourceChangeCooldownHours: 'resourceCooldown',
 };
 
 export function useNotifyPolicySubmit({ form, setSaving, setNote }: Options) {
@@ -31,11 +33,13 @@ export function useNotifyPolicySubmit({ form, setSaving, setNote }: Options) {
       const saved = await api.saveSettings({
         notificationDedupeMinutes: Number(values.dedupe),
         aggregateExpiryReminderDays: Number(values.aggregateDays),
+        resourceChangeCooldownHours: Number(values.resourceCooldown),
       });
       applySettingsResponse(queryClient, saved);
       form.reset({
         dedupe: String(saved.data.settings.notificationDedupeMinutes ?? 10),
         aggregateDays: String(saved.data.settings.aggregateExpiryReminderDays ?? 7),
+        resourceCooldown: String(saved.data.settings.resourceChangeCooldownHours ?? 6),
       });
       setNote({ tone: 'success', text: '通知设置保存成功' });
       toast.success('通知设置保存成功');

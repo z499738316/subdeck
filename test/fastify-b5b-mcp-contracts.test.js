@@ -107,7 +107,7 @@ function assertNoExternalGatewayPaths(paths) {
 
 test('B5b-AC-09：registry MCP 37 操作/24 路径，operationId 唯一且成功 schema 齐全', () => {
   const routes = mcpRoutes();
-  assert.equal(API_ROUTES.length, 178);
+  assert.equal(API_ROUTES.length, 189);
   assert.equal(routes.length, 37);
   assert.equal(new Set(routes.map((route) => route.path)).size, 24);
   assert.deepEqual(new Set(routes.map((route) => route.path)), new Set(MCP_PATHS));
@@ -132,11 +132,11 @@ test('B5b-AC-09：registry MCP 37 操作/24 路径，operationId 唯一且成功
   );
 });
 
-test('B5b-AC-09：OpenAPI 137 路径/178 操作，MCP 24/37，无外部/旧路径', () => {
+test('B5b-AC-09：OpenAPI 143 路径/189 操作，MCP 24/37，无外部/旧路径', () => {
   const doc = JSON.parse(repoFile('contracts/openapi.json'));
   const paths = Object.keys(doc.paths);
-  assert.equal(paths.length, 137);
-  assert.equal(countOperations(doc.paths), 178);
+  assert.equal(paths.length, 143);
+  assert.equal(countOperations(doc.paths), 189);
   const pkg = JSON.parse(repoFile('package.json'));
   assert.equal(doc.info.version, pkg.version);
   const mcpPaths = paths.filter((item) => item.startsWith(MCP_PREFIX));
@@ -192,8 +192,8 @@ test('B5b-AC-09：契约生成两次逐字节一致且与 committed 一致', () 
     );
     const doc = JSON.parse(runs[0].openapi);
     const paths = Object.keys(doc.paths);
-    assert.equal(paths.length, 137);
-    assert.equal(countOperations(doc.paths), 178);
+    assert.equal(paths.length, 143);
+    assert.equal(countOperations(doc.paths), 189);
     assert.equal(paths.filter((item) => item.startsWith(MCP_PREFIX)).length, 24);
     assert.deepEqual(
       new Set(paths.filter((item) => item.startsWith(MCP_PREFIX))),
@@ -205,17 +205,17 @@ test('B5b-AC-09：契约生成两次逐字节一致且与 committed 一致', () 
   }
 });
 
-test('B5b-AC-09：路由 manifest 管理面根 180（178 操作 + 2 HEAD 别名），MCP 37 路由/24 路径全受保护', async (t) => {
+test('B5b-AC-09：路由 manifest 管理面根 191（189 操作 + 2 HEAD 别名），MCP 37 路由/24 路径全受保护', async (t) => {
   const ctx = await createB5bApp();
   t.after(() => closeB5b(ctx));
   const manifest = ctx.app.routeManifest;
   const root = manifest.filter(
     (route) => route.url.startsWith('/api/v1/') && route.config?.external !== true,
   );
-  assert.equal(root.length, 178);
+  assert.equal(root.length, 189);
   assert.equal(
     root.flatMap((route) => route.methods.map((method) => String(method).toUpperCase())).length,
-    180,
+    191,
   );
   assert.equal(
     manifest.some((route) => route.url.startsWith('/deck')),

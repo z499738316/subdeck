@@ -33,6 +33,7 @@ export const NOTIFICATION_EVENTS = [
   'backup_succeeded',
   'backup_failed',
   'subscription_nodes_dropped',
+  'resource_changed',
 ] as const;
 export type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];
 
@@ -59,11 +60,12 @@ export const NOTIFICATION_EVENT_LABELS: Record<string, string> = {
   backup_succeeded: '备份成功',
   backup_failed: '备份失败',
   subscription_nodes_dropped: '订阅节点骤降',
+  resource_changed: '资源内容变更',
 };
 
 /**
  * 事件选择的四组展示（顺序即最终顺序，不重排既有 10 项）：
- * 分组展开必须覆盖全部 19 项且无重复/遗漏（由单测锁定）。
+ * 分组展开必须覆盖全部 20 项且无重复/遗漏（由单测锁定）。
  */
 export const NOTIFICATION_EVENT_GROUPS: ReadonlyArray<{
   title: string;
@@ -76,6 +78,7 @@ export const NOTIFICATION_EVENT_GROUPS: ReadonlyArray<{
       'subscription_threshold',
       'subscription_nodes_dropped',
       'book_source_check_failed',
+      'resource_changed',
     ],
   },
   {

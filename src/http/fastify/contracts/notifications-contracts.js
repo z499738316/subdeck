@@ -23,6 +23,7 @@ const EVENTS = [
   'backup_succeeded',
   'backup_failed',
   'subscription_nodes_dropped',
+  'resource_changed',
 ];
 const str = (extra = {}) => ({ type: 'string', ...extra });
 const int = (extra = {}) => ({ type: 'integer', ...extra });

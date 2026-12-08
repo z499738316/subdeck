@@ -1,0 +1,257 @@
+/*
+ * 4.10.0 维护窗口通知抑制与补发（B-2/B-3）。
+ *
+ * 用注入 httpRequest/clock 驱动 runMonitorCycle，断言四态补发、
+ * 重叠窗口并集、维护前已发离线不重复、证书提醒抑制与结束后补发。
+ */
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import test from 'node:test';
+import { runMonitorCycle } from '../src/modules/b6a/tasks-monitor.js';
+import { runCertNoticeCycle } from '../src/modules/b6a/cert-notices.js';
+import { closeB4, createB4App, json } from './helpers/b4-app.js';
+
+const TARGET = 'http://192.0.2.7:8080/';
+
+function fakeHttp(status = 200) {
+  return (options, callback) => {
+    const req = new EventEmitter();
+    req.destroy = () => {};
+    req.end = () => {
+      setImmediate(() => {
+        const res = new EventEmitter();
+        res.statusCode = status;
+        res.headers = {};
+        res.socket = { getPeerCertificate: () => null };
+        res.destroy = () => {};
+        callback(res);
+        setImmediate(() => {
+          res.emit('data', Buffer.from('ok'));
+          res.emit('end');
+        });
+      });
+    };
+    return req;
+  };
+}
+
+function makeCycle(ctx, clockRef, payloads) {
+  const statusRef = { value: 200 };
+  const dispatch = (payload) => {
+    payloads.push(payload);
+    payload.onSettled?.({ delivered: true, matched: 1, queued: 1 });
+    return { queued: 1, matched: 1 };
+  };
+  return {
+    ctx: {
+      db: ctx.db,
+      services: ctx.app.services,
+      dispatch,
+      clock: () => clockRef.value,
+      monitorProbeDeps: {
+        now: () => clockRef.value,
+        httpRequest: (_options, callback) => fakeHttp(statusRef.value)(_options, callback),
+        capability: { checked: true, supported: false },
+      },
+      log: { warn() {} },
+    },
+    status: statusRef,
+    advance: (ms = 61_000) => {
+      clockRef.value += ms;
+    },
+  };
+}
+
+async function start(t) {
+  const ctx = await createB4App();
+  t.after(() => closeB4(ctx));
+  const clockRef = { value: Date.now() };
+  const payloads = [];
+  return { ctx, clockRef, payloads, harness: makeCycle(ctx, clockRef, payloads) };
+}
+
+async function createMonitor(ctx, name = 'M') {
+  const res = await ctx.request('POST', '/api/v1/monitors', {
+    body: { name, type: 'http', target: TARGET, notifyEnabled: true },
+  });
+  assert.equal(res.statusCode, 201, res.payload);
+  return json(res).data.id;
+}
+
+async function createWindow(ctx, title = '维护') {
+  const now = Date.now();
+  const res = await ctx.request('POST', '/api/v1/monitor-maintenance-windows', {
+    body: {
+      title,
+      scopeType: 'all',
+      startsAt: new Date(now - 60_000).toISOString(),
+      endsAt: new Date(now + 3_600_000).toISOString(),
+    },
+  });
+  assert.equal(res.statusCode, 201, res.payload);
+  return json(res).data.id;
+}
+
+function endWindow(ctx, id) {
+  ctx.db
+    .prepare('UPDATE monitor_maintenance_windows SET ends_at = ? WHERE id = ?')
+    .run(new Date(Date.now() - 1_000).toISOString(), id);
+}
+
+test('维护中离线不通知；结束后仍离线补发一次并注明维护结束', async (t) => {
+  const { ctx, payloads, harness } = await start(t);
+  await createMonitor(ctx);
+  await createWindow(ctx);
+  harness.status.value = 500;
+  await runMonitorCycle(harness.ctx);
+  assert.equal(payloads.length, 0, '维护中离线不发通知');
+  assert.equal(
+    Number(
+      ctx.db.prepare('SELECT pending_down FROM monitor_maintenance_notify_state').get()
+        .pending_down,
+    ),
+    1,
+  );
+  assert.equal(
+    ctx.db.prepare('SELECT last_notified_status FROM service_monitors WHERE id = 1').get()
+      .last_notified_status,
+    '',
+  );
+  const [window] = ctx.db.prepare('SELECT id FROM monitor_maintenance_windows').all();
+  endWindow(ctx, window.id);
+  harness.advance();
+  await runMonitorCycle(harness.ctx);
+  assert.equal(payloads.length, 1, '维护结束仍离线补发一次');
+  assert.equal(payloads[0].eventType, 'service_down');
+  assert.match(payloads[0].message, /维护窗口已结束，服务仍离线/);
+  harness.advance();
+  await runMonitorCycle(harness.ctx);
+  assert.equal(payloads.length, 1, '不重复补发');
+});
+
+test('维护中恢复静默置正常；结束后不补发恢复', async (t) => {
+  const { ctx, payloads, harness } = await start(t);
+  await createMonitor(ctx);
+  await runMonitorCycle(harness.ctx);
+  harness.advance();
+  await createWindow(ctx);
+  harness.status.value = 500;
+  await runMonitorCycle(harness.ctx);
+  harness.advance();
+  harness.status.value = 200;
+  await runMonitorCycle(harness.ctx);
+  assert.equal(payloads.length, 0, '维护中恢复不发恢复');
+  const row = ctx.db
+    .prepare('SELECT last_notified_status FROM service_monitors WHERE id = 1')
+    .get();
+  assert.equal(row.last_notified_status, 'up', '静默置为正常');
+  const [window] = ctx.db.prepare('SELECT id FROM monitor_maintenance_windows').all();
+  endWindow(ctx, window.id);
+  harness.advance();
+  await runMonitorCycle(harness.ctx);
+  assert.equal(payloads.length, 0, '维护结束后不补发恢复');
+  assert.equal(
+    Number(ctx.db.prepare('SELECT COUNT(*) AS n FROM monitor_maintenance_notify_state').get().n),
+    0,
+  );
+});
+
+test('维护前已发离线、维护中恢复：不补发恢复；结束仍离线不重复发离线', async (t) => {
+  const first = await start(t);
+  await createMonitor(first.ctx);
+  first.harness.status.value = 500;
+  await runMonitorCycle(first.harness.ctx);
+  assert.equal(first.payloads.length, 1, '维护前离线正常通知');
+  await createWindow(first.ctx);
+  first.harness.advance();
+  first.harness.status.value = 200;
+  await runMonitorCycle(first.harness.ctx);
+  assert.equal(first.payloads.length, 1, '维护中恢复抑制');
+  const [window] = first.ctx.db.prepare('SELECT id FROM monitor_maintenance_windows').all();
+  endWindow(first.ctx, window.id);
+  first.harness.advance();
+  await runMonitorCycle(first.harness.ctx);
+  assert.equal(first.payloads.length, 1, '结束后不补发恢复');
+
+  const second = await start(t);
+  await createMonitor(second.ctx);
+  second.harness.status.value = 500;
+  await runMonitorCycle(second.harness.ctx);
+  assert.equal(second.payloads.length, 1);
+  await createWindow(second.ctx);
+  second.harness.advance();
+  await runMonitorCycle(second.harness.ctx);
+  const [secondWindow] = second.ctx.db.prepare('SELECT id FROM monitor_maintenance_windows').all();
+  endWindow(second.ctx, secondWindow.id);
+  second.harness.advance();
+  await runMonitorCycle(second.harness.ctx);
+  assert.equal(second.payloads.length, 1, '维护前已发离线、结束仍离线不重复');
+});
+
+test('重叠窗口：结束一个仍抑制，最后一个结束才补发', async (t) => {
+  const { ctx, payloads, harness } = await start(t);
+  await createMonitor(ctx);
+  const a = await createWindow(ctx, 'A');
+  const b = await createWindow(ctx, 'B');
+  harness.status.value = 500;
+  await runMonitorCycle(harness.ctx);
+  assert.equal(payloads.length, 0);
+  endWindow(ctx, a);
+  harness.advance();
+  await runMonitorCycle(harness.ctx);
+  assert.equal(payloads.length, 0, '仍有窗口覆盖');
+  endWindow(ctx, b);
+  harness.advance();
+  await runMonitorCycle(harness.ctx);
+  assert.equal(payloads.length, 1, '最后一个窗口结束补发');
+});
+
+test('维护中证书提醒抑制，结束后下一轮补发', async (t) => {
+  const { ctx, payloads } = await start(t);
+  await createMonitor(ctx);
+  const expiresAt = new Date(Date.now() + 5 * 86_400_000).toISOString();
+  ctx.db.prepare('UPDATE service_monitors SET cert_expires_at = ? WHERE id = 1').run(expiresAt);
+  const dispatch = (payload) => {
+    payloads.push(payload);
+    payload.onSettled?.({ delivered: true, matched: 1, queued: 1 });
+    return { queued: 1, matched: 1 };
+  };
+  const window = await createWindow(ctx);
+  const during = runCertNoticeCycle({ db: ctx.db, dispatch, nowMs: Date.now() });
+  assert.equal(during.dispatched, 0);
+  assert.equal(
+    Number(ctx.db.prepare('SELECT COUNT(*) AS n FROM service_cert_notice_state').get().n),
+    0,
+    '维护中不写 sent_at/last_attempt_at',
+  );
+  endWindow(ctx, window);
+  const after = runCertNoticeCycle({ db: ctx.db, dispatch, nowMs: Date.now() });
+  assert.equal(after.dispatched, 1);
+  assert.equal(payloads[0].eventType, 'service_cert_expiring');
+});
+
+test('维护范围：指定服务/分组只抑制覆盖对象，全部只覆盖启用监控', async (t) => {
+  const { ctx, payloads, harness } = await start(t);
+  await createMonitor(ctx, 'A');
+  await createMonitor(ctx, 'B');
+  ctx.db.prepare("UPDATE service_monitors SET group_name = 'g1' WHERE id = 1").run();
+  ctx.db.prepare("UPDATE service_monitors SET group_name = 'g2' WHERE id = 2").run();
+  const res = await ctx.request('POST', '/api/v1/monitor-maintenance-windows', {
+    body: {
+      title: '仅 A',
+      scopeType: 'monitors',
+      scopeMonitorIds: [1],
+      startsAt: new Date(Date.now() - 60_000).toISOString(),
+      endsAt: new Date(Date.now() + 3_600_000).toISOString(),
+    },
+  });
+  assert.equal(res.statusCode, 201, res.payload);
+  harness.status.value = 500;
+  await runMonitorCycle(harness.ctx);
+  const events = payloads.map((item) => item.eventKey);
+  assert.deepEqual(events, ['service-2-down'], '只通知未被覆盖的 B');
+  const covered = ctx.db
+    .prepare('SELECT pending_down FROM monitor_maintenance_notify_state WHERE monitor_id = 1')
+    .get();
+  assert.equal(Number(covered.pending_down), 1);
+});

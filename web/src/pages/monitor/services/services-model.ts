@@ -60,6 +60,8 @@ const ERROR_TYPE_LABEL: Record<string, string> = {
   reset: '连接被重置',
   tls: '证书错误',
   http_status: '状态码不符',
+  content_mismatch: '响应内容不符合断言',
+  slow: '响应时间超过阈值',
   redirect: '重定向异常',
   blocked_target: '目标被阻止',
   invalid_target: '目标无效',

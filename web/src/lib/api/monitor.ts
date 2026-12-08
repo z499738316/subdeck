@@ -5,11 +5,15 @@ import type {
   B4HostResponse,
   B4HostRotateResponse,
   B4HostTokenRevealResponse,
+  B4MaintenanceListResponse,
+  B4MaintenanceResponse,
   B4MetricsResponse,
   B4MonitorDetailResponse,
   B4MonitorListResponse,
   B4MonitorResponse,
   B4MonitorTargetRevealResponse,
+  B4StatusEventListResponse,
+  B4StatusEventResponse,
   B4StatusPageResponse,
   B4StatusPageTokenRevealResponse,
 } from '../contracts/generated';
@@ -113,6 +117,57 @@ export const monitorApi = {
       method: 'POST',
       params: { id },
       body: {},
+    }),
+
+  maintenanceWindows: (signal?: AbortSignal) =>
+    request<B4MaintenanceListResponse>('maintenanceList', { signal }),
+  createMaintenanceWindow: (input: Record<string, unknown>) =>
+    request<B4MaintenanceResponse>('maintenanceCreate', { method: 'POST', body: input }),
+  updateMaintenanceWindow: (id: Id, input: Record<string, unknown>) =>
+    request<B4MaintenanceResponse>('maintenanceUpdate', {
+      method: 'PUT',
+      params: { id },
+      body: input,
+    }),
+  endMaintenanceWindow: (id: Id, confirmTitle: string) =>
+    request<B4MaintenanceResponse>('maintenanceEnd', {
+      method: 'POST',
+      params: { id },
+      body: { confirmTitle },
+    }),
+  deleteMaintenanceWindow: (id: Id, confirmTitle: string) =>
+    request<void>('maintenanceDelete', {
+      method: 'DELETE',
+      params: { id },
+      query: { confirmTitle },
+    }),
+
+  statusEvents: (params: { page?: number; pageSize?: number } = {}, signal?: AbortSignal) =>
+    request<B4StatusEventListResponse>('statusEventsList', {
+      query: { page: params.page, pageSize: params.pageSize ?? 20 },
+      signal,
+    }),
+  statusEvent: (id: Id, signal?: AbortSignal) =>
+    request<B4StatusEventResponse>('statusEventsGet', { params: { id }, signal }),
+  createStatusEvent: (input: Record<string, unknown>) =>
+    request<B4StatusEventResponse>('statusEventsCreate', { method: 'POST', body: input }),
+  updateStatusEvent: (id: Id, input: Record<string, unknown>) =>
+    request<B4StatusEventResponse>('statusEventsUpdate', {
+      method: 'PUT',
+      params: { id },
+      body: input,
+    }),
+  progressStatusEvent: (id: Id, input: Record<string, unknown>) =>
+    request<B4StatusEventResponse>('statusEventsProgress', {
+      method: 'POST',
+      params: { id },
+      body: input,
+    }),
+  deleteStatusEvent: (id: Id, confirmTitle: string) =>
+    request<void>('statusEventsDelete', {
+      method: 'DELETE',
+      params: { id },
+      query: { confirmTitle },
     }),
 
   hostMetrics: (id: Id, range: MetricsRange, step?: number, signal?: AbortSignal) =>

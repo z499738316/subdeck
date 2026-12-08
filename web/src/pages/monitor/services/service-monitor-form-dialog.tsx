@@ -13,6 +13,7 @@ import {
 import { errorMessage } from '@/lib/errors';
 import {
   EMPTY_MONITOR_FORM,
+  assertionsAfterTypeChange,
   buildMonitorInput,
   hasFormErrors,
   monitorFormFromItem,
@@ -22,6 +23,7 @@ import {
   type MonitorFormErrors,
   type MonitorFormValues,
 } from './service-form-model';
+import { hasStoredBodyAssertions } from './service-assertion-model';
 import { ServiceMonitorFields } from './service-monitor-fields';
 import { ServiceTargetConfirmDialog } from './service-target-confirm-dialog';
 
@@ -29,6 +31,7 @@ export interface ServiceMonitorFormDialogProps {
   open: boolean;
   monitor: MonitorItem | null;
   initialTarget: string | null;
+  initialAssertions?: MonitorItem['assertions'];
   targetLoading: boolean;
   targetError: string | null;
   existingNames: string[];
@@ -42,24 +45,29 @@ function useMonitorFormState(
   open: boolean,
   monitor: MonitorItem | null,
   initialTarget: string | null,
+  initialAssertions: MonitorItem['assertions'] | undefined,
 ) {
   const [values, setValues] = useState<MonitorFormValues>(EMPTY_MONITOR_FORM);
   const [errors, setErrors] = useState<MonitorFormErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const formKey = `${open ? 'open' : 'closed'}:${monitor?.id ?? 'new'}:${initialTarget ?? ''}`;
+  const formKey = `${open ? 'open' : 'closed'}:${monitor?.id ?? 'new'}:${initialTarget ?? ''}:${initialAssertions ? 'a' : 'n'}`;
   const lastKey = useRef('');
 
   useEffect(() => {
     if (!open || lastKey.current === formKey) return;
     lastKey.current = formKey;
-    setValues(monitor ? monitorFormFromItem(monitor, initialTarget ?? '') : EMPTY_MONITOR_FORM);
+    setValues(
+      monitor
+        ? monitorFormFromItem(monitor, initialTarget ?? '', initialAssertions)
+        : EMPTY_MONITOR_FORM,
+    );
     setErrors({});
     setServerError(null);
     setSubmitting(false);
     setConfirmOpen(false);
-  }, [open, formKey, monitor, initialTarget]);
+  }, [open, formKey, monitor, initialTarget, initialAssertions]);
 
   return {
     values,
@@ -75,35 +83,70 @@ function useMonitorFormState(
   };
 }
 
+function useMonitorFieldUpdaters(state: ReturnType<typeof useMonitorFormState>) {
+  const { setValues, setErrors, setServerError } = state;
+  const update = <K extends keyof MonitorFormValues>(key: K, value: MonitorFormValues[K]) => {
+    setValues((previous) => {
+      if (key !== 'method') return { ...previous, [key]: value };
+      const method = value as MonitorFormValues['method'];
+      return {
+        ...previous,
+        method,
+        assertions: assertionsAfterTypeChange(previous.assertions, previous.type, method),
+      };
+    });
+    setErrors((previous) => ({ ...previous, [key]: undefined }));
+    setServerError(null);
+  };
+  const updateAssertions = (assertions: MonitorFormValues['assertions']) => {
+    setValues((previous) => ({ ...previous, assertions }));
+    setErrors((previous) => ({ ...previous, assertions: undefined }));
+    setServerError(null);
+  };
+  const changeType = (type: MonitorType) => {
+    setValues((previous) =>
+      previous.type === type
+        ? previous
+        : {
+            ...previous,
+            type,
+            target: '',
+            assertions: assertionsAfterTypeChange(previous.assertions, type, previous.method),
+          },
+    );
+    setErrors((previous) => ({ ...previous, target: undefined, assertions: undefined }));
+    setServerError(null);
+  };
+  return { update, updateAssertions, changeType };
+}
+
 function useMonitorFormActions(options: {
   state: ReturnType<typeof useMonitorFormState>;
   existingNames: string[];
   original: { type: MonitorType; target: string } | null;
+  initialAssertions: MonitorItem['assertions'] | undefined;
   disabled: boolean;
   onSave: (input: MonitorMutationInput) => Promise<void>;
 }) {
-  const { state, existingNames, original, disabled, onSave } = options;
-  const { values, setValues, setErrors, setServerError, setSubmitting, setConfirmOpen } = state;
-
-  const update = <K extends keyof MonitorFormValues>(key: K, value: MonitorFormValues[K]) => {
-    setValues((previous) => ({ ...previous, [key]: value }));
-    setErrors((previous) => ({ ...previous, [key]: undefined }));
-    setServerError(null);
-  };
-
-  const changeType = (type: MonitorType) => {
-    setValues((previous) =>
-      previous.type === type ? previous : { ...previous, type, target: '' },
-    );
-    setErrors((previous) => ({ ...previous, target: undefined }));
-    setServerError(null);
-  };
+  const { state, existingNames, original, initialAssertions, disabled, onSave } = options;
+  const { values, setErrors, setServerError, setSubmitting, setConfirmOpen } = state;
+  const updaters = useMonitorFieldUpdaters(state);
 
   const submit = async (confirmTargetChange: boolean) => {
     setSubmitting(true);
     setServerError(null);
     try {
       const input = buildMonitorInput(values);
+      // GET→HEAD 清空正文断言时显式提交空断言对象，避免服务端 422（D2 / 06-02）；
+      // 只在已读取到存量断言时这样做，详情读取失败时保持原配置不动。
+      if (
+        values.type === 'http' &&
+        values.method === 'HEAD' &&
+        input.assertions === undefined &&
+        hasStoredBodyAssertions(initialAssertions)
+      ) {
+        input.assertions = {};
+      }
       if (confirmTargetChange) input.confirmTargetChange = true;
       await onSave(input);
     } catch (error) {
@@ -125,7 +168,7 @@ function useMonitorFormActions(options: {
     void submit(false);
   };
 
-  return { update, changeType, submit, handleSubmit };
+  return { ...updaters, submit, handleSubmit };
 }
 
 function MonitorFormHeader({ editing }: { editing: boolean }) {
@@ -262,6 +305,8 @@ function MonitorFormBody({
           copy={copy}
           update={actions.update}
           onTypeChange={actions.changeType}
+          updateAssertions={actions.updateAssertions}
+          assertionErrors={state.errors.assertions ?? {}}
         />
       </DialogBody>
       <MonitorFormFooter
@@ -330,6 +375,7 @@ export function ServiceMonitorFormDialog({
   open,
   monitor,
   initialTarget,
+  initialAssertions,
   targetLoading,
   targetError,
   existingNames,
@@ -338,7 +384,7 @@ export function ServiceMonitorFormDialog({
   onClose,
   onSave,
 }: ServiceMonitorFormDialogProps) {
-  const state = useMonitorFormState(open, monitor, initialTarget);
+  const state = useMonitorFormState(open, monitor, initialTarget, initialAssertions);
   const editing = Boolean(monitor);
   const copy = targetFieldCopy(state.values.type);
   const original =
@@ -348,6 +394,7 @@ export function ServiceMonitorFormDialog({
     state,
     existingNames,
     original,
+    initialAssertions,
     disabled: saveDisabled,
     onSave,
   });

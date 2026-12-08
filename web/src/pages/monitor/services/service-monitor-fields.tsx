@@ -11,6 +11,8 @@ import {
   type MonitorFormErrors,
   type MonitorFormValues,
 } from './service-form-model';
+import type { AssertionFormErrors, AssertionFormValues } from './service-assertion-model';
+import { ServiceAssertionFields } from './service-assertion-fields';
 
 const TYPE_ICON: Record<MonitorType, typeof Link2> = {
   http: Link2,
@@ -26,6 +28,8 @@ interface MonitorFieldsProps {
   copy: { label: string; placeholder: string; hint: string };
   update: UpdateField;
   onTypeChange: (type: MonitorType) => void;
+  updateAssertions: (values: AssertionFormValues) => void;
+  assertionErrors: AssertionFormErrors;
 }
 
 function TypeSelector({
@@ -295,6 +299,8 @@ export function ServiceMonitorFields({
   copy,
   update,
   onTypeChange,
+  updateAssertions,
+  assertionErrors,
 }: MonitorFieldsProps) {
   return (
     <>
@@ -303,7 +309,15 @@ export function ServiceMonitorFields({
       <IdentityFields values={values} errors={errors} copy={copy} update={update} />
 
       {values.type === 'http' ? (
-        <HttpTargetFields values={values} errors={errors} update={update} />
+        <>
+          <HttpTargetFields values={values} errors={errors} update={update} />
+          <ServiceAssertionFields
+            values={values.assertions}
+            errors={assertionErrors}
+            method={values.method}
+            update={updateAssertions}
+          />
+        </>
       ) : null}
 
       <IntervalFields values={values} errors={errors} update={update} />

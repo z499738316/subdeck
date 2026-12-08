@@ -49,15 +49,20 @@ supersedes: []
 | `mcp_tokens` | asset | copy | MCP Token 哈希 |
 | `mcp_tool_cache` | derived | reset | MCP 工具缓存（重置） |
 | `mcp_tool_prefs` | asset | copy | 资源层工具开关 |
+| `monitor_maintenance_windows` | config | copy | 维护窗口（范围/时间/备注，4.10.0 新增） |
+| `monitor_maintenance_notify_state` | derived | reset | 维护期待补发通知状态（4.10.0 新增，重置） |
 | `notification_channels` | asset | copy | 通知渠道（密文配置） |
 | `notification_deliveries` | derived | reset | 通知投递历史（重置） |
 | `notification_event_state` | config | copy | 通知事件限频状态 |
 | `pat_tokens` | metadata | — | 管理 API 访问令牌（只存 SHA-256 与元数据，4.7.0 新增） |
+| `resource_change_notify_state` | config | copy | 资源变更摘要冷却状态（4.10.0 新增） |
 | `resource_versions` | asset | copy | 资源版本历史（密文 payload） |
 | `resources` | asset | copy | 资源资产 |
 | `service_heartbeats` | derived | reset | 服务心跳（重置） |
 | `service_monitors` | asset | copy | 服务监控资产（目标密文） |
 | `settings` | metadata | settings | 键值设置；密文只在登记键 |
+| `status_page_events` | config | copy | 状态页事件（4.10.0 新增） |
+| `status_page_event_updates` | config | copy | 状态页事件时间线（4.10.0 新增） |
 | `subscription_access_tokens` | config | copy | 订阅独立访问密钥（密文） |
 | `subscription_checks` | derived | reset | 订阅体检（重置） |
 | `subscription_content_cache` | derived | reset | 订阅内容快照（重置） |
@@ -77,7 +82,7 @@ supersedes: []
 - **derived**：可重建或有过期语义的数据，保留结构但迁移默认重置（见 §7）。
 - **metadata**：`app_meta`/`auth_sessions`/`settings`。`auth_sessions` 保存管理员会话的 token 哈希，进程重启后登录态仍有效。
 
-主要关系：`resources 1—N resource_versions / ai_upstream_keys / tvbox_cache`；`aggregates 1—N aggregate_versions / aggregate_tvbox_cache / subscription_content_cache`；`hosts 1—N host_samples / host_install_links`；`service_monitors 1—N service_heartbeats`；`mcp_aggregations 1—N mcp_aggregation_servers`。非外键弱引用列（`resources.merged_into`、`tvbox_checks.resource_id`、`notification_deliveries.channel_id`、`mcp_tokens.endpoint_id`、`mcp_tool_prefs.server_id`、`mcp_profile_tools.profile_key`、日志 `target_id`）在 §5 登记例外。
+主要关系：`resources 1—N resource_versions / ai_upstream_keys / tvbox_cache`；`aggregates 1—N aggregate_versions / aggregate_tvbox_cache / subscription_content_cache`；`hosts 1—N host_samples / host_install_links`；`service_monitors 1—N service_heartbeats`、`service_monitors 1—N monitor_maintenance_notify_state`、`status_page_events 1—N status_page_event_updates`；`mcp_aggregations 1—N mcp_aggregation_servers`。非外键弱引用列（`resources.merged_into`、`tvbox_checks.resource_id`、`notification_deliveries.channel_id`、`mcp_tokens.endpoint_id`、`mcp_tool_prefs.server_id`、`mcp_profile_tools.profile_key`、日志 `target_id`）在 §5 登记例外。
 
 ## 4. 表结构
 
@@ -877,9 +882,90 @@ supersedes: []
 | target_version | INTEGER | 是 | 1 | — |
 | created_at | TEXT | 是 | — | — |
 | updated_at | TEXT | 是 | — | — |
+| assertions_json | TEXT | 是 | '{}' | JSON：受限断言配置（4.10.0 追加） |
+| last_failure_reason | TEXT | 是 | '' | 固定原因码（4.10.0 追加） |
 
 索引：`idx_service_monitors_due` (enabled ASC, last_checked_at ASC)；`uq_service_monitors_name_key` (name_key ASC)
 外键：无
+
+### monitor_maintenance_windows
+
+> 领域：config；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| title | TEXT | 是 | — | — |
+| scope_type | TEXT | 是 | 'all' | CHECK：all / monitors / group |
+| scope_monitor_ids | TEXT | 是 | '[]' | JSON：监控 id 数组 |
+| scope_group | TEXT | 是 | '' | — |
+| starts_at | TEXT | 是 | — | UTC ISO |
+| ends_at | TEXT | 是 | — | UTC ISO |
+| note | TEXT | 是 | '' | 仅管理端可见 |
+| created_at | TEXT | 是 | — | — |
+| updated_at | TEXT | 是 | — | — |
+
+索引：`idx_maintenance_windows_time` (starts_at ASC, ends_at ASC)
+外键：无
+
+### monitor_maintenance_notify_state
+
+> 领域：derived；2.10.2 迁移：reset
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| monitor_id | INTEGER | 否 | — | PK；FK → service_monitors(id) ON DELETE CASCADE |
+| pending_down | INTEGER | 是 | 0 | CHECK：0 / 1 |
+| updated_at | TEXT | 是 | — | — |
+
+索引：无
+外键：`monitor_id` → `service_monitors`(id) ON DELETE CASCADE
+
+### status_page_events
+
+> 领域：config；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| title | TEXT | 是 | — | — |
+| status | TEXT | 是 | 'investigating' | CHECK：investigating / identified / monitoring / resolved |
+| scope_type | TEXT | 是 | 'all' | CHECK：all / monitors / group |
+| scope_monitor_ids | TEXT | 是 | '[]' | JSON：监控 id 数组 |
+| scope_group | TEXT | 是 | '' | — |
+| created_at | TEXT | 是 | — | — |
+| updated_at | TEXT | 是 | — | — |
+| resolved_at | TEXT | 否 | — | — |
+
+索引：`idx_status_page_events_status` (status ASC, resolved_at ASC)
+外键：无
+
+### status_page_event_updates
+
+> 领域：config；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| event_id | INTEGER | 是 | — | FK → status_page_events(id) ON DELETE CASCADE |
+| status | TEXT | 是 | 'investigating' | CHECK：investigating / identified / monitoring / resolved |
+| note | TEXT | 是 | '' | — |
+| created_at | TEXT | 是 | — | — |
+
+索引：`idx_status_page_event_updates_event` (event_id ASC, id ASC)
+外键：`event_id` → `status_page_events`(id) ON DELETE CASCADE
+
+### resource_change_notify_state
+
+> 领域：config；2.10.2 迁移：copy
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| resource_id | INTEGER | 否 | — | PK；FK → resources(id) ON DELETE CASCADE |
+| last_notified_at | TEXT | 是 | — | — |
+
+索引：无
+外键：`resource_id` → `resources`(id) ON DELETE CASCADE
 
 ### settings
 

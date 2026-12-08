@@ -219,7 +219,7 @@ const ORIGINAL_TEN_EVENTS = [
   'service_recovered',
 ];
 
-const NEW_NINE_EVENTS = [
+const NEW_TEN_EVENTS = [
   'host_offline',
   'host_recovered',
   'host_threshold_alert',
@@ -229,6 +229,7 @@ const NEW_NINE_EVENTS = [
   'backup_succeeded',
   'backup_failed',
   'subscription_nodes_dropped',
+  'resource_changed',
 ];
 
 const EVENT_LABEL_EXPECTATIONS = {
@@ -241,31 +242,32 @@ const EVENT_LABEL_EXPECTATIONS = {
   backup_succeeded: '备份成功',
   backup_failed: '备份失败',
   subscription_nodes_dropped: '订阅节点骤降',
+  resource_changed: '资源内容变更',
 };
 
-describe('通知事件 · 19 项与默认集合', () => {
-  it('共 19 项；原 10 项顺序不变，新 9 项追加在后且都有中文标签', async () => {
+describe('通知事件 · 20 项与默认集合', () => {
+  it('共 20 项；原 10 项顺序不变，新 10 项追加在后且都有中文标签', async () => {
     const { DEFAULT_CHANNEL_EVENTS, NOTIFICATION_EVENTS, NOTIFICATION_EVENT_LABELS } =
       await import('./notify-model');
-    expect(NOTIFICATION_EVENTS).toHaveLength(19);
+    expect(NOTIFICATION_EVENTS).toHaveLength(20);
     expect(NOTIFICATION_EVENTS.slice(0, 10)).toEqual(ORIGINAL_TEN_EVENTS);
-    expect(NOTIFICATION_EVENTS.slice(10)).toEqual(NEW_NINE_EVENTS);
+    expect(NOTIFICATION_EVENTS.slice(10)).toEqual(NEW_TEN_EVENTS);
     expect(DEFAULT_CHANNEL_EVENTS).toEqual(NOTIFICATION_EVENTS.slice(0, 10));
     expect(NOTIFICATION_EVENT_LABELS).toMatchObject(EVENT_LABEL_EXPECTATIONS);
   });
 
-  it('新建渠道默认只勾选原有 10 项，9 个新事件不自动订阅', async () => {
+  it('新建渠道默认只勾选原有 10 项，10 个新事件不自动订阅', async () => {
     const { channelFormDefaults, DEFAULT_CHANNEL_EVENTS } = await import('./notify-model');
     const defaults = channelFormDefaults(null);
     expect(defaults.events).toEqual([...DEFAULT_CHANNEL_EVENTS]);
-    for (const event of NEW_NINE_EVENTS) {
+    for (const event of NEW_TEN_EVENTS) {
       expect(defaults.events).not.toContain(event);
     }
   });
 });
 
 describe('通知事件 · 分组与默认集合', () => {
-  it('分组展开覆盖全部 19 项且无重复/遗漏', async () => {
+  it('分组展开覆盖全部 20 项且无重复/遗漏', async () => {
     const { NOTIFICATION_EVENTS, NOTIFICATION_EVENT_GROUPS } = await import('./notify-model');
     const flat = NOTIFICATION_EVENT_GROUPS.flatMap((group) => group.events);
     expect(flat).toHaveLength(NOTIFICATION_EVENTS.length);

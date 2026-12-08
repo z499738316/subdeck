@@ -43,6 +43,7 @@ function ServicesTabView({
         createButtonRef={dialogs.createButtonRef}
         onCreate={form.openCreate}
         onStatusPage={() => dialogs.setStatusOpen(true)}
+        onStatusEvents={() => dialogs.setEventsOpen(true)}
       />
       <ServicesListSection
         query={query}

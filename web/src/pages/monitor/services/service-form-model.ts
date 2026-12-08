@@ -1,4 +1,14 @@
 import type { MonitorItem, MonitorMutationInput, MonitorType } from '../monitor-types';
+import {
+  EMPTY_ASSERTIONS,
+  assertionFormFromItem,
+  buildAssertionsPayload,
+  validateAssertionsForm,
+  withoutBodyAssertions,
+  type AssertionFormErrors,
+  type AssertionFormValues,
+  type MonitorAssertions,
+} from './service-assertion-model';
 
 /** 服务监控表单：默认值、校验与提交载荷（02-ui §6.13）。 */
 
@@ -34,11 +44,12 @@ export interface MonitorFormValues {
   group: string;
   notifyEnabled: boolean;
   enabled: boolean;
+  assertions: AssertionFormValues;
 }
 
 export type MonitorFormErrors = Partial<
   Record<'name' | 'target' | 'expectedStatus' | 'timeoutSeconds' | 'retries' | 'group', string>
->;
+> & { assertions?: AssertionFormErrors };
 
 export const EMPTY_MONITOR_FORM: MonitorFormValues = {
   type: 'http',
@@ -52,9 +63,14 @@ export const EMPTY_MONITOR_FORM: MonitorFormValues = {
   group: '',
   notifyEnabled: false,
   enabled: true,
+  assertions: EMPTY_ASSERTIONS,
 };
 
-export function monitorFormFromItem(monitor: MonitorItem, target: string): MonitorFormValues {
+export function monitorFormFromItem(
+  monitor: MonitorItem,
+  target: string,
+  assertions: MonitorAssertions | null | undefined = monitor.assertions,
+): MonitorFormValues {
   return {
     type: monitor.type,
     name: monitor.name,
@@ -67,6 +83,7 @@ export function monitorFormFromItem(monitor: MonitorItem, target: string): Monit
     group: monitor.group,
     notifyEnabled: monitor.notifyEnabled,
     enabled: monitor.enabled,
+    assertions: assertionFormFromItem(assertions),
   };
 }
 
@@ -216,6 +233,13 @@ export function validateMonitorForm(
   if (timeoutError) errors.timeoutSeconds = timeoutError;
   const retriesError = validateRetries(values.retries);
   if (retriesError) errors.retries = retriesError;
+  if (values.type === 'http') {
+    const assertionErrors = validateAssertionsForm(values.assertions, {
+      method: values.method,
+      timeoutSeconds: Number(values.timeoutSeconds) || 10,
+    });
+    if (Object.keys(assertionErrors).length > 0) errors.assertions = assertionErrors;
+  }
   return errors;
 }
 
@@ -238,8 +262,21 @@ export function buildMonitorInput(values: MonitorFormValues): MonitorMutationInp
   if (values.type === 'http') {
     input.method = values.method;
     input.expectedStatus = Number(values.expectedStatus);
+    const assertions = buildAssertionsPayload(values.assertions, values.method);
+    if (assertions) input.assertions = assertions;
   }
   return input;
+}
+
+/** 类型/方法切换：HTTP→TCP/Ping 清空；GET→HEAD 清空正文。 */
+export function assertionsAfterTypeChange(
+  values: AssertionFormValues,
+  type: MonitorType,
+  method: 'GET' | 'HEAD',
+): AssertionFormValues {
+  if (type !== 'http') return EMPTY_ASSERTIONS;
+  if (method === 'HEAD') return withoutBodyAssertions(values);
+  return values;
 }
 
 /** 编辑时只有类型或目标变化才弹确认；仅改其他字段不弹。 */

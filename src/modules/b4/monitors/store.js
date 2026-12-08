@@ -38,6 +38,8 @@ const UPDATABLE_COLUMNS = new Set([
   'last_notify_result',
   'last_notify_detail',
   'target_version',
+  'assertions_json',
+  'last_failure_reason',
   'updated_at',
 ]);
 
@@ -85,8 +87,8 @@ export function insertMonitorRow(db, row) {
       `INSERT INTO service_monitors
         (name, name_key, type, group_name, target_cipher, target_summary_cipher,
          method, expected_status, interval_seconds, timeout_seconds, retries,
-         notify_enabled, enabled, status, target_version, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         notify_enabled, enabled, status, target_version, assertions_json, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       row.name,
@@ -104,6 +106,7 @@ export function insertMonitorRow(db, row) {
       row.enabled ? 1 : 0,
       row.status,
       row.targetVersion,
+      row.assertionsJson || '{}',
       row.nowIso,
       row.nowIso,
     );
@@ -125,6 +128,7 @@ export function updateMonitorRow(db, id, fields) {
 export function deleteMonitorRow(db, id) {
   return inTransaction(db, () => {
     db.prepare('DELETE FROM service_heartbeats WHERE monitor_id = ?').run(Number(id));
+    db.prepare('DELETE FROM monitor_maintenance_notify_state WHERE monitor_id = ?').run(Number(id));
     const info = db.prepare('DELETE FROM service_monitors WHERE id = ?').run(Number(id));
     return Number(info.changes) > 0;
   });
@@ -199,7 +203,11 @@ export function setMonitorEnabled(db, id, enabled, { status, nowIso }) {
   updateMonitorRow(db, id, fields);
 }
 
-export function replaceMonitorTarget(db, id, { type, targetCipher, targetSummaryCipher, nowIso }) {
+export function replaceMonitorTarget(
+  db,
+  id,
+  { type, targetCipher, targetSummaryCipher, nowIso, clearAssertions = false },
+) {
   db.prepare('DELETE FROM service_heartbeats WHERE monitor_id = ?').run(Number(id));
   db.prepare(
     `UPDATE service_monitors SET
@@ -208,9 +216,18 @@ export function replaceMonitorTarget(db, id, { type, targetCipher, targetSummary
        last_error_type = '', last_http_status = 0, cert_expires_at = NULL, last_redirects = 0,
        last_attempts = 0, last_notified_status = '', last_notified_at = NULL,
        last_notify_result = '', last_notify_detail = '',
+       last_failure_reason = '',
+       assertions_json = CASE WHEN ? THEN '{}' ELSE assertions_json END,
        target_version = target_version + 1, updated_at = ?
      WHERE id = ?`,
-  ).run(String(type), targetCipher, targetSummaryCipher, nowIso, Number(id));
+  ).run(
+    String(type),
+    targetCipher,
+    targetSummaryCipher,
+    clearAssertions ? 1 : 0,
+    nowIso,
+    Number(id),
+  );
 }
 
 export function replaceMonitorTargetTx(

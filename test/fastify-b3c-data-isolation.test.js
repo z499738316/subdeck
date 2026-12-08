@@ -61,7 +61,7 @@ test('baseline 49 表 + 体检表初始 0 行 + 不新增表', async (t) => {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  assert.equal(tableNames(db).length, 50);
+  assert.equal(tableNames(db).length, 55);
   assert.equal(tableNames(db).includes('check_runs'), false);
   for (const table of CHECK_TABLES) {
     assert.equal(Number(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n), 0, table);
@@ -122,8 +122,8 @@ test('双 DATA_DIR：A 的作业/导出在 B 不可见，A ID 在 B 404，表集
     Number(a.db.prepare('SELECT COUNT(*) AS n FROM notification_deliveries').get().n),
     0,
   );
-  assert.equal(tableNames(a.db).length, 50);
-  assert.equal(tableNames(b.db).length, 50);
+  assert.equal(tableNames(a.db).length, 55);
+  assert.equal(tableNames(b.db).length, 55);
 });
 
 test('GET /ai/usage 只读：不删不改计数、不写 aggregates/resources/settings', async (t) => {

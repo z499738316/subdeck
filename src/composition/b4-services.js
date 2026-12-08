@@ -16,6 +16,9 @@ import { createHostServices } from '../modules/b4/hosts/service.js';
 import { createInstallLinkStore } from '../modules/b4/install-links/store.js';
 import { createMetricsServices } from '../modules/b4/metrics/service.js';
 import { createMonitorServices } from '../modules/b4/monitors/service.js';
+import { createMaintenanceServices } from '../modules/b4/maintenance/service.js';
+import { createStatusEventServices } from '../modules/b4/status-events/service.js';
+import { validateWindowInput } from '../modules/monitor-services/maintenance.js';
 import { createReportServices } from '../modules/b4/report/service.js';
 import { buildUpgradeCommand } from '../modules/b4/report/upgrade.js';
 import { createStatusPageServices } from '../modules/b4/status-page/service.js';
@@ -65,6 +68,8 @@ function buildManagement({
   dnsLookup,
 }) {
   const statusPages = createStatusPageServices({ db, crypto: cryptoAdapter, clock });
+  const maintenance = createMaintenanceServices({ db, clock, validator: validateWindowInput });
+  const statusEvents = createStatusEventServices({ db, clock });
   const hosts = createHostServices({
     db,
     crypto: cryptoAdapter,
@@ -78,6 +83,7 @@ function buildManagement({
     crypto: cryptoAdapter,
     clock,
     statusPageStore: statusPages.store,
+    maintenance,
     pingCapability,
     dnsLookup,
   });
@@ -88,7 +94,7 @@ function buildManagement({
     fetchImpl,
     clock,
   });
-  return { statusPages, hosts, monitors, metrics };
+  return { statusPages, maintenance, statusEvents, hosts, monitors, metrics };
 }
 
 function buildReportLayer({

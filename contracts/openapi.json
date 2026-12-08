@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Subdeck API (v1)",
-    "version": "4.9.0",
+    "version": "4.10.0",
     "description": "管理 API 默认使用管理员 Cookie 会话；受保护 /api/v1 路由也接受 Authorization 请求头携带 pat_ 前缀的访问令牌。出现 Authorization 头即进入 PAT 通道，无效/过期/吊销统一 401 且不回落 Cookie；PAT 不用于公开端点。"
   },
   "paths": {
@@ -16003,6 +16003,1247 @@
         }
       }
     },
+    "/api/v1/monitor-maintenance-windows": {
+      "get": {
+        "operationId": "maintenanceList",
+        "summary": "维护窗口列表",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/B4MaintenanceListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "maintenanceCreate",
+        "summary": "创建维护窗口",
+        "responses": {
+          "201": {
+            "description": "已创建",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/B4MaintenanceResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/B4MaintenanceCreate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/monitor-maintenance-windows/{id}": {
+      "put": {
+        "operationId": "maintenanceUpdate",
+        "summary": "编辑维护窗口",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/B4MaintenanceResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/B4MaintenanceUpdate"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "maintenanceDelete",
+        "summary": "删除维护窗口（confirmTitle）",
+        "responses": {
+          "204": {
+            "description": "成功"
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          },
+          {
+            "name": "confirmTitle",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/monitor-maintenance-windows/{id}/actions/end": {
+      "post": {
+        "operationId": "maintenanceEnd",
+        "summary": "提前结束维护窗口（confirmTitle）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/B4MaintenanceResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/B4MaintenanceEndBody"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/status-page-events": {
+      "get": {
+        "operationId": "statusEventsList",
+        "summary": "状态页事件列表（分页）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/B4StatusEventListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "statusEventsCreate",
+        "summary": "创建状态页事件",
+        "responses": {
+          "201": {
+            "description": "已创建",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/B4StatusEventResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/B4StatusEventCreate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/status-page-events/{id}": {
+      "get": {
+        "operationId": "statusEventsGet",
+        "summary": "状态页事件详情（时间线）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/B4StatusEventResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "statusEventsUpdate",
+        "summary": "编辑未恢复事件标题/范围",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/B4StatusEventResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/B4StatusEventUpdateBody"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "statusEventsDelete",
+        "summary": "删除状态页事件（confirmTitle）",
+        "responses": {
+          "204": {
+            "description": "成功"
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          },
+          {
+            "name": "confirmTitle",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/status-page-events/{id}/actions/progress": {
+      "post": {
+        "operationId": "statusEventsProgress",
+        "summary": "推进事件状态或追加说明",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/B4StatusEventResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/B4StatusEventProgress"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/ai/chat": {
       "post": {
         "operationId": "aiChat",
@@ -31703,10 +32944,11 @@
                 "aggregate_expired",
                 "backup_succeeded",
                 "backup_failed",
-                "subscription_nodes_dropped"
+                "subscription_nodes_dropped",
+                "resource_changed"
               ]
             },
-            "maxItems": 19
+            "maxItems": 20
           },
           "url": {
             "type": "string",
@@ -31808,10 +33050,11 @@
                 "aggregate_expired",
                 "backup_succeeded",
                 "backup_failed",
-                "subscription_nodes_dropped"
+                "subscription_nodes_dropped",
+                "resource_changed"
               ]
             },
-            "maxItems": 19
+            "maxItems": 20
           },
           "url": {
             "type": "string",
@@ -31928,10 +33171,11 @@
                 "aggregate_expired",
                 "backup_succeeded",
                 "backup_failed",
-                "subscription_nodes_dropped"
+                "subscription_nodes_dropped",
+                "resource_changed"
               ]
             },
-            "maxItems": 19
+            "maxItems": 20
           },
           "url": {
             "type": "string",
@@ -32074,6 +33318,7 @@
                 "backup_succeeded",
                 "backup_failed",
                 "subscription_nodes_dropped",
+                "resource_changed",
                 "test"
               ]
             }
@@ -32216,6 +33461,7 @@
                       "backup_succeeded",
                       "backup_failed",
                       "subscription_nodes_dropped",
+                      "resource_changed",
                       "test"
                     ]
                   }
@@ -32364,6 +33610,7 @@
                         "backup_succeeded",
                         "backup_failed",
                         "subscription_nodes_dropped",
+                        "resource_changed",
                         "test"
                       ]
                     }
@@ -38849,6 +40096,84 @@
           }
         }
       },
+      "B4MonitorAssertions": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "bodyContains": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "bodyNotContains": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "json": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "mode"],
+            "properties": {
+              "path": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "mode": {
+                "type": "string",
+                "enum": ["exists", "equals"]
+              },
+              "value": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "header": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+              "name": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "value": {
+                "type": "string",
+                "maxLength": 200
+              }
+            }
+          },
+          "maxResponseMs": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 60000
+          }
+        }
+      },
+      "B4MonitorMaintenance": {
+        "type": ["object", "null"],
+        "additionalProperties": false,
+        "required": ["title", "endsAt"],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "endsAt": {
+            "type": "string"
+          }
+        }
+      },
       "B4MonitorView": {
         "type": "object",
         "additionalProperties": false,
@@ -38869,8 +40194,12 @@
           "lastCheckedAt",
           "lastResponseMs",
           "lastErrorType",
+          "lastFailureReason",
           "lastHttpStatus",
           "certExpiresAt",
+          "assertionCount",
+          "assertions",
+          "maintenance",
           "availability24h",
           "availability30d",
           "heartbeats"
@@ -38926,11 +40255,87 @@
           "lastErrorType": {
             "type": "string"
           },
+          "lastFailureReason": {
+            "type": "string"
+          },
           "lastHttpStatus": {
             "type": "integer"
           },
           "certExpiresAt": {
             "type": ["string", "null"]
+          },
+          "assertionCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "assertions": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "properties": {
+              "bodyContains": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "bodyNotContains": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "json": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["path", "mode"],
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": ["exists", "equals"]
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              "header": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name"],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "value": {
+                    "type": "string",
+                    "maxLength": 200
+                  }
+                }
+              },
+              "maxResponseMs": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 60000
+              }
+            }
+          },
+          "maintenance": {
+            "$ref": "#/components/schemas/B4MonitorMaintenance"
           },
           "availability24h": {
             "type": ["number", "null"]
@@ -38966,8 +40371,12 @@
           "lastCheckedAt",
           "lastResponseMs",
           "lastErrorType",
+          "lastFailureReason",
           "lastHttpStatus",
           "certExpiresAt",
+          "assertionCount",
+          "assertions",
+          "maintenance",
           "availability24h",
           "availability30d",
           "heartbeats",
@@ -39025,11 +40434,87 @@
           "lastErrorType": {
             "type": "string"
           },
+          "lastFailureReason": {
+            "type": "string"
+          },
           "lastHttpStatus": {
             "type": "integer"
           },
           "certExpiresAt": {
             "type": ["string", "null"]
+          },
+          "assertionCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "assertions": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "properties": {
+              "bodyContains": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "bodyNotContains": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "json": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["path", "mode"],
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": ["exists", "equals"]
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              "header": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name"],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "value": {
+                    "type": "string",
+                    "maxLength": 200
+                  }
+                }
+              },
+              "maxResponseMs": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 60000
+              }
+            }
+          },
+          "maintenance": {
+            "$ref": "#/components/schemas/B4MonitorMaintenance"
           },
           "availability24h": {
             "type": ["number", "null"]
@@ -39208,6 +40693,71 @@
             "type": "integer",
             "minimum": 100,
             "maximum": 599
+          },
+          "assertions": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "bodyContains": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "bodyNotContains": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "json": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["path", "mode"],
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": ["exists", "equals"]
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              "header": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name"],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "value": {
+                    "type": "string",
+                    "maxLength": 200
+                  }
+                }
+              },
+              "maxResponseMs": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 60000
+              }
+            }
           }
         }
       },
@@ -39253,6 +40803,71 @@
             "type": "integer",
             "minimum": 100,
             "maximum": 599
+          },
+          "assertions": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "bodyContains": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "bodyNotContains": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "json": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["path", "mode"],
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": ["exists", "equals"]
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              "header": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name"],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "value": {
+                    "type": "string",
+                    "maxLength": 200
+                  }
+                }
+              },
+              "maxResponseMs": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 60000
+              }
+            }
           },
           "confirmTargetChange": {
             "type": "boolean"
@@ -39380,6 +40995,458 @@
                 "type": "string"
               }
             }
+          }
+        }
+      },
+      "B4MaintenanceWindowView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "title",
+          "scopeType",
+          "scopeMonitorIds",
+          "scopeGroup",
+          "scopeLabel",
+          "startsAt",
+          "endsAt",
+          "note",
+          "status",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "scopeType": {
+            "type": "string",
+            "enum": ["all", "monitors", "group"]
+          },
+          "scopeMonitorIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxItems": 50
+          },
+          "scopeGroup": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "scopeLabel": {
+            "type": "string"
+          },
+          "startsAt": {
+            "type": "string"
+          },
+          "endsAt": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["active", "upcoming", "ended"]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        }
+      },
+      "B4MaintenanceListResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data", "meta"],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/B4MaintenanceWindowView"
+            }
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["active", "upcoming", "ended"],
+            "properties": {
+              "active": {
+                "type": "integer"
+              },
+              "upcoming": {
+                "type": "integer"
+              },
+              "ended": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      },
+      "B4MaintenanceResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/B4MaintenanceWindowView"
+          }
+        }
+      },
+      "B4MaintenanceCreate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "scopeType", "startsAt", "endsAt"],
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "scopeType": {
+            "type": "string",
+            "enum": ["all", "monitors", "group"]
+          },
+          "scopeMonitorIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxItems": 50
+          },
+          "scopeGroup": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "startsAt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "endsAt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 200
+          }
+        }
+      },
+      "B4MaintenanceUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "scopeType": {
+            "type": "string",
+            "enum": ["all", "monitors", "group"]
+          },
+          "scopeMonitorIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxItems": 50
+          },
+          "scopeGroup": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "startsAt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "endsAt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 200
+          }
+        }
+      },
+      "B4MaintenanceDeleteQuery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["confirmTitle"],
+        "properties": {
+          "confirmTitle": {
+            "type": "string",
+            "maxLength": 80
+          }
+        }
+      },
+      "B4MaintenanceEndBody": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["confirmTitle"],
+        "properties": {
+          "confirmTitle": {
+            "type": "string",
+            "maxLength": 80
+          }
+        }
+      },
+      "B4MaintenanceIdParams": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,11}$"
+          }
+        }
+      },
+      "B4StatusEventUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["status", "statusLabel", "note", "createdAt"],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["investigating", "identified", "monitoring", "resolved"]
+          },
+          "statusLabel": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          }
+        }
+      },
+      "B4StatusEventView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "title",
+          "status",
+          "statusLabel",
+          "scopeType",
+          "scopeMonitorIds",
+          "scopeGroup",
+          "scopeLabel",
+          "createdAt",
+          "updatedAt",
+          "resolvedAt",
+          "updates",
+          "updateCount",
+          "latestNote",
+          "latestAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["investigating", "identified", "monitoring", "resolved"]
+          },
+          "statusLabel": {
+            "type": "string"
+          },
+          "scopeType": {
+            "type": "string",
+            "enum": ["all", "monitors", "group"]
+          },
+          "scopeMonitorIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxItems": 50
+          },
+          "scopeGroup": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "scopeLabel": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "resolvedAt": {
+            "type": ["string", "null"]
+          },
+          "updates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/B4StatusEventUpdate"
+            }
+          },
+          "updateCount": {
+            "type": "integer"
+          },
+          "latestNote": {
+            "type": "string"
+          },
+          "latestAt": {
+            "type": "string"
+          }
+        }
+      },
+      "B4StatusEventListResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data", "pagination", "meta"],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/B4StatusEventView"
+            }
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["active", "resolved"],
+            "properties": {
+              "active": {
+                "type": "integer"
+              },
+              "resolved": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      },
+      "B4StatusEventResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/B4StatusEventView"
+          }
+        }
+      },
+      "B4StatusEventCreate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "scopeType"],
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "scopeType": {
+            "type": "string",
+            "enum": ["all", "monitors", "group"]
+          },
+          "scopeMonitorIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxItems": 50
+          },
+          "scopeGroup": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      },
+      "B4StatusEventUpdateBody": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "scopeType": {
+            "type": "string",
+            "enum": ["all", "monitors", "group"]
+          },
+          "scopeMonitorIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxItems": 50
+          },
+          "scopeGroup": {
+            "type": "string",
+            "maxLength": 20
+          }
+        }
+      },
+      "B4StatusEventProgress": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["investigating", "identified", "monitoring", "resolved"]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      },
+      "B4StatusEventDeleteQuery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["confirmTitle"],
+        "properties": {
+          "confirmTitle": {
+            "type": "string",
+            "maxLength": 80
+          }
+        }
+      },
+      "B4StatusEventIdParams": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,11}$"
           }
         }
       },
@@ -47250,6 +49317,7 @@
           "expireDays",
           "notificationDedupeMinutes",
           "aggregateExpiryReminderDays",
+          "resourceChangeCooldownHours",
           "bookSourceCheckAutoEnabled",
           "bookSourceCheckIntervalHours",
           "versionRetentionCount",
@@ -47311,6 +49379,9 @@
             "type": "integer"
           },
           "aggregateExpiryReminderDays": {
+            "type": "integer"
+          },
+          "resourceChangeCooldownHours": {
             "type": "integer"
           },
           "bookSourceCheckAutoEnabled": {
@@ -47396,6 +49467,11 @@
             "minimum": 1,
             "maximum": 60
           },
+          "resourceChangeCooldownHours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 168
+          },
           "bookSourceCheckAutoEnabled": {
             "type": "boolean"
           },
@@ -47463,6 +49539,7 @@
                   "expireDays",
                   "notificationDedupeMinutes",
                   "aggregateExpiryReminderDays",
+                  "resourceChangeCooldownHours",
                   "bookSourceCheckAutoEnabled",
                   "bookSourceCheckIntervalHours",
                   "versionRetentionCount",
@@ -47524,6 +49601,9 @@
                     "type": "integer"
                   },
                   "aggregateExpiryReminderDays": {
+                    "type": "integer"
+                  },
+                  "resourceChangeCooldownHours": {
                     "type": "integer"
                   },
                   "bookSourceCheckAutoEnabled": {

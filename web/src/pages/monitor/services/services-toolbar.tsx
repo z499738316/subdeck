@@ -1,5 +1,5 @@
-import type { Ref } from 'react';
-import { Link2, Loader2, Plus, RefreshCw } from 'lucide-react';
+import type { ReactNode, Ref } from 'react';
+import { CalendarClock, Link2, Loader2, Plus, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Select,
@@ -39,8 +39,70 @@ export interface ServicesToolbarProps {
   onSort: (value: MonitorSort) => void;
   onRefresh: () => void;
   onStatusPage: () => void;
+  onStatusEvents: () => void;
   onCreate: () => void;
   createButtonRef?: Ref<HTMLButtonElement>;
+}
+
+function ToolbarIconButton({
+  label,
+  testId,
+  orderClass,
+  onClick,
+  children,
+  primary = false,
+  disabled = false,
+  title,
+  buttonRef,
+}: {
+  label: string;
+  testId: string;
+  orderClass: string;
+  onClick: () => void;
+  children: ReactNode;
+  primary?: boolean;
+  disabled?: boolean;
+  title?: string;
+  buttonRef?: Ref<HTMLButtonElement>;
+}) {
+  return (
+    <Button
+      ref={buttonRef}
+      variant={primary ? 'primary' : 'secondary'}
+      className={`h-10 shrink-0 px-3 max-[719px]:size-11 max-[719px]:px-0 ${orderClass}`}
+      onClick={onClick}
+      disabled={disabled}
+      title={title}
+      aria-label={label}
+      data-testid={testId}
+    >
+      {children}
+      <span className="max-[719px]:sr-only">{label}</span>
+    </Button>
+  );
+}
+
+function ToolbarSearchInput({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: string;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <SearchInput
+      label="搜索监控"
+      placeholder="搜索名称或分组"
+      value={value}
+      onChange={onChange}
+      className={cn(
+        'min-w-0 flex-1 min-[720px]:order-1',
+        disabled && 'pointer-events-none opacity-50',
+      )}
+    />
+  );
 }
 
 function SearchActions({
@@ -49,6 +111,7 @@ function SearchActions({
   createDisabled,
   onQuery,
   onStatusPage,
+  onStatusEvents,
   onCreate,
   createButtonRef,
 }: Pick<
@@ -58,44 +121,41 @@ function SearchActions({
   | 'createDisabled'
   | 'onQuery'
   | 'onStatusPage'
+  | 'onStatusEvents'
   | 'onCreate'
   | 'createButtonRef'
 >) {
   return (
     <div className="flex w-full min-w-0 items-center gap-2 min-[720px]:contents">
-      <SearchInput
-        label="搜索监控"
-        placeholder="搜索名称或分组"
-        value={filters.q}
-        onChange={onQuery}
-        className={cn(
-          'min-w-0 flex-1 min-[720px]:order-1',
-          filtersDisabled && 'pointer-events-none opacity-50',
-        )}
-      />
-      <Button
-        variant="secondary"
-        className="h-10 shrink-0 px-3 max-[719px]:size-11 max-[719px]:px-0 min-[720px]:order-6"
+      <ToolbarSearchInput value={filters.q} disabled={filtersDisabled} onChange={onQuery} />
+      <ToolbarIconButton
+        label="事件与维护"
+        testId="action-status-events"
+        orderClass="min-[720px]:order-5"
+        onClick={onStatusEvents}
+      >
+        <CalendarClock aria-hidden className="size-4" />
+      </ToolbarIconButton>
+      <ToolbarIconButton
+        label="状态页设置"
+        testId="action-status-page"
+        orderClass="min-[720px]:order-6"
         onClick={onStatusPage}
-        aria-label="状态页设置"
-        data-testid="action-status-page"
       >
         <Link2 aria-hidden className="size-4" />
-        <span className="max-[719px]:sr-only">状态页设置</span>
-      </Button>
-      <Button
-        ref={createButtonRef}
-        variant="primary"
-        className="h-10 shrink-0 px-3 max-[719px]:size-11 max-[719px]:px-0 min-[720px]:order-8"
+      </ToolbarIconButton>
+      <ToolbarIconButton
+        label="新增监控"
+        testId="action-create-monitor"
+        orderClass="min-[720px]:order-8"
         onClick={onCreate}
+        primary
         disabled={createDisabled}
         title={createDisabled ? '最多 50 个监控项' : undefined}
-        aria-label="新增监控"
-        data-testid="action-create-monitor"
+        buttonRef={createButtonRef ?? undefined}
       >
         <Plus aria-hidden className="size-4" />
-        <span className="max-[719px]:sr-only">新增监控</span>
-      </Button>
+      </ToolbarIconButton>
     </div>
   );
 }
@@ -265,6 +325,7 @@ export function ServicesToolbar({
   onSort,
   onRefresh,
   onStatusPage,
+  onStatusEvents,
   onCreate,
   createButtonRef,
 }: ServicesToolbarProps) {
@@ -281,6 +342,7 @@ export function ServicesToolbar({
         createDisabled={createDisabled}
         onQuery={onQuery}
         onStatusPage={onStatusPage}
+        onStatusEvents={onStatusEvents}
         onCreate={onCreate}
         createButtonRef={createButtonRef}
       />

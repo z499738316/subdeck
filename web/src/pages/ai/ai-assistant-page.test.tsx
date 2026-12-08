@@ -48,6 +48,7 @@ function settings(partial: Partial<SettingsView> = {}): SettingsView {
     bookSourceCheckIntervalHours: 24,
     notificationDedupeMinutes: 10,
     aggregateExpiryReminderDays: 7,
+    resourceChangeCooldownHours: 6,
     versionRetentionCount: 50,
     versionRetentionDays: 180,
     ...partial,

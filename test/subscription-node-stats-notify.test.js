@@ -109,10 +109,10 @@ for (const [previous, current, expected, label] of [
   });
 }
 
-test('N-01 事件枚举 19 项、新事件在末尾、默认 10 项不变', async () => {
+test('N-01 事件枚举 20 项、新事件在末尾、默认 10 项不变', async () => {
   const { NOTIFICATION_EVENTS, DEFAULT_CHANNEL_EVENTS, EVENT_LABELS } =
     await import('../src/modules/b3b/notifications/channels.js');
-  assert.equal(NOTIFICATION_EVENTS.length, 19);
+  assert.equal(NOTIFICATION_EVENTS.length, 20);
   assert.equal(NOTIFICATION_EVENTS[18], 'subscription_nodes_dropped');
   assert.equal(EVENT_LABELS.subscription_nodes_dropped, '订阅节点骤降');
   assert.deepEqual([...DEFAULT_CHANNEL_EVENTS], NOTIFICATION_EVENTS.slice(0, 10));

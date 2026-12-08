@@ -17,10 +17,19 @@ import {
   getPingCapability,
   probePing,
 } from '../monitor-services/probe-ping.js';
+import { parseAssertionsJson } from '../monitor-services/assertions.js';
+import { activeWindowFor } from '../monitor-services/maintenance.js';
 import { probeHttp } from '../monitor-services/probe-http.js';
 import { probeTcp } from '../monitor-services/probe-tcp.js';
 import { enqueueServiceProbeMetrics } from '../vm-metrics/service.js';
 import { createDispatchSeam, processStatusChange } from './monitor-notify.js';
+import {
+  hasPendingDown,
+  loadActiveMaintenanceWindows,
+  processMaintenanceChange,
+  processMaintenanceEnding,
+  reconcileMaintenanceEndings,
+} from './maintenance-notify.js';
 import { iso, setTimer } from './tasks-support.js';
 
 const MAX_ROWS_PER_CYCLE = 10;
@@ -30,7 +39,7 @@ const TICK_MS = 5000;
 
 const ROW_COLUMNS = `id, name, group_name, type, target_cipher, method, expected_status,
   interval_seconds, timeout_seconds, retries, notify_enabled, enabled, status,
-  last_checked_at, target_version`;
+  last_checked_at, target_version, assertions_json`;
 
 function nowOf(ctx) {
   try {
@@ -112,6 +121,7 @@ function probeSpec(row, target, deps, capability) {
         expectedStatus: Number(row.expected_status) || 200,
         timeoutMs,
         deps,
+        assertions: parseAssertionsJson(row.assertions_json),
       },
     };
   }
@@ -194,6 +204,7 @@ export function applyProbeResultTx(db, input) {
       `UPDATE service_monitors SET
          status = ?, last_checked_at = ?, last_response_ms = ?, last_error_type = ?,
          last_http_status = ?, cert_expires_at = ?, last_redirects = ?, last_attempts = ?,
+         last_failure_reason = ?,
          last_up_at = CASE WHEN ? = 'up' THEN ? ELSE last_up_at END,
          last_down_at = CASE WHEN ? = 'down' THEN ? ELSE last_down_at END,
          updated_at = ?
@@ -207,6 +218,7 @@ export function applyProbeResultTx(db, input) {
       input.certExpiresAt || null,
       Number(input.redirects) || 0,
       Number(input.attempts) || 1,
+      String(input.failureReason || ''),
       input.status,
       input.checkedAt,
       input.status,
@@ -248,6 +260,37 @@ function logRowError(ctx, row, err) {
   }
 }
 
+async function notifyAfterProbe(cycle, applied, status, result) {
+  const window = activeWindowFor(applied.monitor, cycle.windows, cycle.nowMs);
+  if (window) {
+    return processMaintenanceChange({
+      db: cycle.db,
+      monitor: applied.monitor,
+      nextStatus: status,
+      nowMs: cycle.nowMs,
+    });
+  }
+  // 维护刚结束（窗口自然到期/提前结束/删除）：先按当前状态补发一次 pending 离线。
+  if (hasPendingDown(cycle.db, applied.monitor.id)) {
+    processMaintenanceEnding({
+      db: cycle.db,
+      notify: cycle.dispatch,
+      monitor: applied.monitor,
+      nowMs: cycle.nowMs,
+    });
+  }
+  return processStatusChange({
+    db: cycle.db,
+    notify: cycle.dispatch,
+    monitor: applied.monitor,
+    prevStatus: applied.prevStatus,
+    nextStatus: status,
+    result,
+    nowMs: cycle.nowMs,
+    log: cycle.ctx.log,
+  });
+}
+
 async function runOne(cycle, row) {
   const target = cycle.ctx.services?.b4?.monitors?.store?.decryptMonitorTarget?.(row);
   if (!target) return 0;
@@ -269,6 +312,7 @@ async function runOne(cycle, row) {
     httpStatus: result.httpStatus,
     certExpiresAt: result.certExpiresAt,
     redirects: result.redirects,
+    failureReason: result.failureReason,
   });
   if (!applied.applied) return 0;
   enqueueServiceProbeMetrics(
@@ -281,16 +325,7 @@ async function runOne(cycle, row) {
     result,
     checkedAt,
   );
-  processStatusChange({
-    db: cycle.db,
-    notify: cycle.dispatch,
-    monitor: applied.monitor,
-    prevStatus: applied.prevStatus,
-    nextStatus: status,
-    result,
-    nowMs: cycle.nowMs,
-    log: cycle.ctx.log,
-  });
+  notifyAfterProbe(cycle, applied, status, result);
   return 1;
 }
 
@@ -309,14 +344,22 @@ export async function runMonitorCycle(ctx) {
   const nowMs = nowOf(ctx);
   const deps = probeDepsOf(ctx);
   const capability = await resolveCapability(deps);
+  const dispatch = createDispatchSeam(ctx.services?.notificationDelivery) || ctx.dispatch || null;
   const cycle = {
     ctx,
     db: ctx.db,
     deps,
     capability,
     nowMs,
-    dispatch: createDispatchSeam(ctx.services?.notificationDelivery) || ctx.dispatch || null,
+    windows: loadActiveMaintenanceWindows(ctx.db, nowMs),
+    dispatch,
   };
+  // 维护窗口结束但监控未到期探测时，也能在本轮补发一次离线。
+  try {
+    reconcileMaintenanceEndings({ db: ctx.db, notify: dispatch, nowMs });
+  } catch (err) {
+    ctx.log?.warn?.('维护结束补发对账失败', { error: errText(err) });
+  }
   const due = dueRows(ctx).filter((row) => isDueBySchedule(row, nowMs));
   // 能力未检测的 Ping 行与 unsupported 行单独限流：前者本轮无法处理、后者只是
   // 能力复检，都不应挤占普通探测的 MAX_ROWS_PER_CYCLE 槽位。

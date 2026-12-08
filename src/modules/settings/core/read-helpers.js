@@ -14,6 +14,9 @@ import {
   DEFAULT_AI_BASE_URL,
   LOG_RETENTION_DAYS_DEFAULT,
   NOTIFY_DEDUPE_MINUTES_DEFAULT,
+  RESOURCE_CHANGE_COOLDOWN_HOURS_DEFAULT,
+  RESOURCE_CHANGE_COOLDOWN_HOURS_MAX,
+  RESOURCE_CHANGE_COOLDOWN_HOURS_MIN,
   VERSION_RETENTION_COUNT_DEFAULT,
   VERSION_RETENTION_COUNT_MAX,
   VERSION_RETENTION_COUNT_MIN,
@@ -68,6 +71,16 @@ export function readNotificationDedupeMinutes(getSetting) {
   return (
     parseBoundedInt(getSetting('notification_dedupe_minutes', ''), 1, 60) ??
     NOTIFY_DEDUPE_MINUTES_DEFAULT
+  );
+}
+
+export function readResourceChangeCooldownHours(getSetting) {
+  return (
+    parseBoundedInt(
+      getSetting('resource_change_cooldown_hours', ''),
+      RESOURCE_CHANGE_COOLDOWN_HOURS_MIN,
+      RESOURCE_CHANGE_COOLDOWN_HOURS_MAX,
+    ) ?? RESOURCE_CHANGE_COOLDOWN_HOURS_DEFAULT
   );
 }
 
@@ -179,6 +192,7 @@ export function getSettingsForClient(ctx) {
     ...readCheckSettings(getSetting),
     ...readBookSourceCheckSettings(getSetting),
     notificationDedupeMinutes: readNotificationDedupeMinutes(getSetting),
+    resourceChangeCooldownHours: readResourceChangeCooldownHours(getSetting),
     aggregateExpiryReminderDays: readAggregateExpiryReminderDays(getSetting),
     versionRetentionCount: readVersionRetention(getSetting).count,
     versionRetentionDays: readVersionRetention(getSetting).days,

@@ -14,6 +14,8 @@
  * db/crypto/store，避免 B4 递归 import 图命中旧单例。
  */
 import crypto from 'node:crypto';
+import { maintenanceCoverage, windowCoversMonitor, windowStatusOf } from './maintenance.js';
+import { eventScopeLabel, eventStatusLabel, selectPublicEvents } from './status-events.js';
 
 const SLUG_PREFIXES = ['/status/'];
 // 公开页聚合查询（每项 24h/30d COUNT + 50 条心跳）代价高；授权通过后缓存渲染结果
@@ -46,6 +48,15 @@ h2{font-size:16px;margin:24px 0 12px}.card{background:var(--card);border:1px sol
 .meta{color:var(--muted);font-size:13px}.bars{display:flex;gap:2px;margin-top:10px;min-height:12px}
 .hb{width:4px;height:12px;border-radius:1px;background:var(--line)}.hb.up{background:var(--up)}.hb.down{background:var(--down)}.hb.empty{background:var(--line)}
 .empty-state{color:var(--muted)}
+.banner{border-left:3px solid var(--pending);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:0 0 10px;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline}
+.banner .meta{margin-left:auto}
+.event .note{margin:8px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.status.maint{color:var(--fg);font-weight:600;display:inline-flex;align-items:center;gap:5px}
+.status.maint::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--pending)}
+.status.investigating::before,.status.identified::before,.status.monitoring::before{content:"";width:6px;height:6px;border-radius:50%;display:inline-block;margin-right:5px;background:var(--pending)}
+.status.investigating::before{background:var(--down)}
+.status.resolved::before{content:"";width:6px;height:6px;border-radius:50%;display:inline-block;margin-right:5px;background:var(--up)}
+.event .row .status{color:var(--fg)}
 `;
 
 function escapeHtml(value) {
@@ -100,15 +111,17 @@ function renderHeartbeatBars(heartbeats) {
   return bars.join('');
 }
 
-function renderItem(row, nowMs, dataStore) {
+function renderItem(row, nowMs, dataStore, maintenance) {
   const day = new Date(nowMs - 86400_000).toISOString();
   const month = new Date(nowMs - 30 * 86400_000).toISOString();
   const status = row.status === 'up' ? 'up' : row.status === 'down' ? 'down' : 'pending';
   const heartbeats = dataStore.listRecentHeartbeats(row.id, 50);
+  const mantenanceTag = maintenance ? '<span class="status maint">维护中</span>' : '';
   return (
     '<article class="card"><div class="row">' +
     `<span class="name">${escapeHtml(row.name)}</span>` +
     `<span class="status ${status}">${ITEM_STATUS_TEXT[status]}</span>` +
+    mantenanceTag +
     `<span class="meta">24h ${availabilityText(dataStore.availability(row.id, day))}</span>` +
     `<span class="meta">30d ${availabilityText(dataStore.availability(row.id, month))}</span>` +
     `<span class="meta">最近检查 ${escapeHtml(formatLocalTime(row.last_checked_at))}</span>` +
@@ -139,18 +152,86 @@ function sortItems(rows) {
   });
 }
 
-function overallText(rows) {
+function overallText(rows, coverage) {
   if (rows.length === 0) return '暂无监控';
-  if (rows.some((row) => row.status === 'down')) return '异常';
-  if (rows.some((row) => row.status === 'pending')) return '检测中';
-  return rows.some((row) => row.status === 'up') ? '正常' : '暂无监控';
+  const normal = rows.filter((row) => !coverage.has(Number(row.id)));
+  if (normal.some((row) => row.status === 'down')) return '异常';
+  if (normal.some((row) => row.status === 'pending')) return '检测中';
+  if (normal.length === 0) return '维护中';
+  return normal.some((row) => row.status === 'up') ? '正常' : '暂无监控';
+}
+
+function windowTouchesVisible(window, rows) {
+  return rows.some((row) => windowCoversMonitor(window, row));
+}
+
+function renderWindowBanners(windows, rows, nowMs) {
+  const active = [];
+  const planned = [];
+  for (const window of windows) {
+    if (!windowTouchesVisible(window, rows)) continue;
+    const status = windowStatusOf(Date.parse(window.startsAt), Date.parse(window.endsAt), nowMs);
+    if (status === 'active') {
+      active.push(
+        '<section class="banner maint" aria-label="维护中">' +
+          `<strong>维护中：${escapeHtml(window.title)}</strong>` +
+          `<span class="meta">至 ${escapeHtml(formatLocalTime(window.endsAt))}</span></section>`,
+      );
+    } else if (status === 'upcoming') {
+      planned.push(
+        '<section class="banner plan" aria-label="计划维护">' +
+          `<strong>计划维护：${escapeHtml(window.title)}</strong>` +
+          `<span class="meta">开始于 ${escapeHtml(formatLocalTime(window.startsAt))}</span></section>`,
+      );
+    }
+  }
+  return `${active.join('')}${planned.join('')}`;
+}
+
+function renderEventCard(event, rows, { resolved = false } = {}) {
+  const scope = eventScopeLabel(event, rows);
+  const timeText = resolved
+    ? `恢复于 ${formatLocalTime(event.resolvedAt)}`
+    : `更新于 ${formatLocalTime(event.latestAt)}`;
+  return (
+    '<article class="card event"><div class="row">' +
+    `<span class="name">${escapeHtml(event.title)}</span>` +
+    `<span class="status ${escapeHtml(event.status)}">${escapeHtml(eventStatusLabel(event.status))}</span>` +
+    '</div>' +
+    `<p class="meta">影响：${escapeHtml(scope)} · ${escapeHtml(timeText)}</p>` +
+    (event.latestNote ? `<p class="note">${escapeHtml(event.latestNote)}</p>` : '') +
+    '</article>'
+  );
+}
+
+function renderEvents(events, rows) {
+  const active = events.filter((event) => event.status !== 'resolved');
+  const resolved = events.filter((event) => event.status === 'resolved');
+  const activeBlock = active.length
+    ? `<section><h2>进行中事件</h2>${active.map((event) => renderEventCard(event, rows)).join('')}</section>`
+    : '';
+  const resolvedBlock = resolved.length
+    ? `<section><h2>已恢复事件</h2>${resolved
+        .map((event) => renderEventCard(event, rows, { resolved: true }))
+        .join('')}</section>`
+    : '';
+  return { activeBlock, resolvedBlock };
 }
 
 function renderPage(rows, nowMs, dataStore) {
+  const windows =
+    typeof dataStore.listMaintenanceWindows === 'function'
+      ? dataStore.listMaintenanceWindows(nowMs)
+      : [];
+  const coverage = maintenanceCoverage(rows, windows, nowMs);
+  const rawEvents =
+    typeof dataStore.listPublicEvents === 'function' ? dataStore.listPublicEvents(nowMs) : [];
+  const events = selectPublicEvents(rawEvents, nowMs);
+  const { activeBlock, resolvedBlock } = renderEvents(events, rows);
   const sections = groupRows(rows).map(
     ([group, items]) =>
       `<section><h2>${escapeHtml(group)}</h2>${sortItems(items)
-        .map((row) => renderItem(row, nowMs, dataStore))
+        .map((row) => renderItem(row, nowMs, dataStore, coverage.get(Number(row.id)) || null))
         .join('')}</section>`,
   );
   const content = rows.length === 0 ? '<p class="empty-state">暂无监控</p>' : sections.join('');
@@ -159,8 +240,12 @@ function renderPage(rows, nowMs, dataStore) {
     '<meta name="viewport" content="width=device-width, initial-scale=1">' +
     '<meta name="robots" content="noindex, nofollow"><title>服务状态</title>' +
     `<style>${STYLE}</style></head><body><main><h1>服务状态</h1>` +
-    `<p class="overall">整体状态：${escapeHtml(overallText(rows))}</p>` +
-    `${content}</main></body></html>`
+    `<p class="overall">整体状态：${escapeHtml(overallText(rows, coverage))}</p>` +
+    renderWindowBanners(windows, rows, nowMs) +
+    activeBlock +
+    content +
+    resolvedBlock +
+    '</main></body></html>'
   );
 }
 

@@ -10,6 +10,8 @@
  * - 正文只含名称、分组、类型、剩余天数、证书到期日、档位与本地时间。
  */
 import { errText } from '../../infra/logger.js';
+import { activeWindowFor } from '../monitor-services/maintenance.js';
+import { loadActiveMaintenanceWindows } from './maintenance-notify.js';
 import { setTimer } from './tasks-support.js';
 import { formatLocalTime } from './monitor-notify.js';
 
@@ -132,17 +134,20 @@ export function runCertNoticeCycle({ db, dispatch, nowMs = Date.now(), log = nul
   if (!db || typeof dispatch !== 'function') return { checked: 0, dispatched: 0 };
   const rows = db
     .prepare(
-      `SELECT id, name, group_name, cert_expires_at
+      `SELECT id, name, group_name, enabled, cert_expires_at
          FROM service_monitors
         WHERE enabled = 1 AND notify_enabled = 1 AND type = 'http'
           AND cert_expires_at IS NOT NULL AND cert_expires_at <> ''`,
     )
     .all();
   const ctx = { db, dispatch, nowMs, log, dispatches: 0 };
+  // 维护窗口内跳过证书提醒：不构建、不派发、不写 sent_at/last_attempt_at。
+  const windows = loadActiveMaintenanceWindows(db, nowMs);
   let checked = 0;
   for (const row of rows) {
     checked += 1;
     try {
+      if (activeWindowFor(row, windows, nowMs)) continue;
       const expiresAt = parseTime(row.cert_expires_at);
       if (!expiresAt) continue;
       // 续期后清理旧到期时间的档位状态，避免旧键无限增长。

@@ -19,7 +19,11 @@ vi.mock('@/lib/toast', () => ({ toast: toastMocks }));
 
 function renderPanel(defaultAggregateDays = 7) {
   renderWithProviders(
-    <NotifyPolicyPanel defaultDedupe={10} defaultAggregateDays={defaultAggregateDays} />,
+    <NotifyPolicyPanel
+      defaultDedupe={10}
+      defaultAggregateDays={defaultAggregateDays}
+      defaultResourceCooldown={6}
+    />,
   );
 }
 
@@ -65,6 +69,7 @@ describe('通知策略 · 聚合到期提醒校验与保存', () => {
       expect(apiMocks.saveSettings).toHaveBeenCalledWith({
         notificationDedupeMinutes: 20,
         aggregateExpiryReminderDays: 14,
+        resourceChangeCooldownHours: 6,
       }),
     );
     expect(await screen.findByRole('status')).toHaveTextContent('通知设置保存成功');

@@ -30,6 +30,12 @@ const B4_PATHS = [
   '/api/v1/monitors/:id/enabled',
   '/api/v1/monitors/:id/metrics',
   '/api/v1/monitors/:id/secrets/target/reveal',
+  '/api/v1/monitor-maintenance-windows',
+  '/api/v1/monitor-maintenance-windows/:id',
+  '/api/v1/monitor-maintenance-windows/:id/actions/end',
+  '/api/v1/status-page-events',
+  '/api/v1/status-page-events/:id',
+  '/api/v1/status-page-events/:id/actions/progress',
   '/api/v1/status-pages/current',
   '/api/v1/status-pages/current/actions/reset-slug',
   '/api/v1/status-pages/current/actions/rotate-token',
@@ -77,19 +83,20 @@ function generate(outDir) {
   });
 }
 
-test('registry：178 操作/137 路径，B4 恰 25 操作/18 路径，全部受保护', async (t) => {
-  assert.equal(API_ROUTES.length, 178);
+test('registry：189 操作/143 路径，B4 恰 36 操作/24 路径，全部受保护', async (t) => {
+  assert.equal(API_ROUTES.length, 189);
   const b4 = b4Routes();
-  assert.equal(b4.length, 25);
-  assert.equal(new Set(b4.map((route) => route.path)).size, 18);
+  assert.equal(b4.length, 36);
+  assert.equal(new Set(b4.map((route) => route.path)).size, 24);
   const context = await createB4App();
   t.after(() => closeB4(context));
   const management = context.app.routeManifest.filter(
     (route) =>
-      /\/api\/v1\/(?:hosts|monitors|status-pages)/.test(route.url) &&
-      route.url.startsWith('/api/v1/'),
+      /\/api\/v1\/(?:hosts|monitors|monitor-maintenance-windows|status-page-events|status-pages)/.test(
+        route.url,
+      ) && route.url.startsWith('/api/v1/'),
   );
-  assert.equal(management.length, 25);
+  assert.equal(management.length, 36);
   assert.equal(
     context.app.routeManifest.some((route) => route.url.startsWith('/deck')),
     false,
@@ -111,15 +118,15 @@ test('registry：178 操作/137 路径，B4 恰 25 操作/18 路径，全部受�
   }
 });
 
-test('OpenAPI 3.1 只含管理面：137 路径/178 操作，无 /deck、外部路径、旧内部路径', () => {
+test('OpenAPI 3.1 只含管理面：143 路径/189 操作，无 /deck、外部路径、旧内部路径', () => {
   const doc = JSON.parse(fs.readFileSync(path.join(ROOT, 'contracts/openapi.json'), 'utf8'));
   assert.match(doc.openapi, /^3\.1/);
-  assert.equal(Object.keys(doc.paths).length, 137);
+  assert.equal(Object.keys(doc.paths).length, 143);
   const operations = Object.values(doc.paths).reduce(
     (sum, item) => sum + Object.keys(item).length,
     0,
   );
-  assert.equal(operations, 178);
+  assert.equal(operations, 189);
   assert.equal(
     Object.keys(doc.paths).some((item) => item.startsWith('/deck')),
     false,
@@ -369,7 +376,9 @@ test('buildApp() 无 db 不注册 B4 路由', async () => {
   try {
     assert.equal(
       app.routeManifest.some((route) =>
-        /\/api\/v1\/(?:hosts|monitors|status-pages)/.test(route.url),
+        /\/api\/v1\/(?:hosts|monitors|monitor-maintenance-windows|status-page-events|status-pages)/.test(
+          route.url,
+        ),
       ),
       false,
     );

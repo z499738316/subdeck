@@ -70,7 +70,7 @@ function columns(db, table) {
 
 function assertBaseline(db) {
   const tables = tableNames(db);
-  assert.equal(tables.length, 50, tables.join(','));
+  assert.equal(tables.length, 55, tables.join(','));
   assert.ok(tables.includes('schema_migrations'));
   assert.equal(
     tables.some((name) => name.startsWith('b4_') || name.startsWith('family_')),
@@ -112,7 +112,7 @@ function assertBaseline(db) {
     'offline_notice_at_ms',
     'offline_attempt_at_ms',
   ]);
-  assert.equal(columns(db, 'service_monitors').length, 31);
+  assert.equal(columns(db, 'service_monitors').length, 33);
   assert.ok(columns(db, 'host_samples').includes('received_ms'));
   assert.ok(columns(db, 'host_install_links').includes('used_ms'));
   assert.ok(columns(db, 'service_heartbeats').includes('checked_at'));

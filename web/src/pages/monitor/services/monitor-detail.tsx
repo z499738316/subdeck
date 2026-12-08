@@ -1,5 +1,7 @@
 import type { MonitorItem } from '../monitor-types';
+import type { B4MonitorDetailView } from '@/lib/contracts/generated';
 import { MonitorDetailMetrics } from './monitor-detail-metrics';
+import { MonitorAssertionSummary, MonitorMaintenanceNote } from './monitor-assertion-summary';
 import { useMonitorTargetReveal } from './monitor-detail-hooks';
 import {
   MonitorDetailChartSection,
@@ -20,6 +22,39 @@ export interface MonitorDetailProps {
   /** 历史对话框 open 状态由 tab 持有，与其它对话框统一参与 Esc 协调。 */
   historyOpen: boolean;
   onHistoryOpenChange: (open: boolean) => void;
+}
+
+function MonitorDetailSections({
+  live,
+  detail,
+  detailData,
+  now,
+}: {
+  live: MonitorItem;
+  detail: ReturnType<typeof useMonitorDetail>;
+  detailData: B4MonitorDetailView | undefined;
+  now: number;
+}) {
+  return (
+    <>
+      <MonitorMaintenanceNote monitor={live} />
+      <MonitorDetailMetrics monitor={live} now={now} />
+      <MonitorAssertionSummary monitor={live} />
+      <MonitorDetailHeartbeatSection live={live} />
+      <MonitorDetailChartSection
+        live={live}
+        now={now}
+        isError={detail.isError}
+        isPending={detail.isPending}
+        chartPoints={detailData?.chart ?? []}
+        onRetry={() => void detail.refetch()}
+      />
+      <MonitorDetailNotification
+        notification={detailData?.lastNotification}
+        loading={detail.isPending}
+      />
+    </>
+  );
 }
 
 /** 行内详情展开区（02-ui §6.8）：紧贴 MonitorRow 下方，不改变行高。 */
@@ -64,21 +99,7 @@ export function MonitorDetail({
         downError={downError}
         successAt={successAt}
       />
-      <MonitorDetailMetrics monitor={live} now={now} />
-      <MonitorDetailHeartbeatSection live={live} />
-      <MonitorDetailChartSection
-        live={live}
-        now={now}
-        isError={detail.isError}
-        isPending={detail.isPending}
-        chartPoints={detailData?.chart ?? []}
-        onRetry={() => void detail.refetch()}
-      />
-
-      <MonitorDetailNotification
-        notification={detailData?.lastNotification}
-        loading={detail.isPending}
-      />
+      <MonitorDetailSections live={live} detail={detail} detailData={detailData} now={now} />
     </div>
   );
 }

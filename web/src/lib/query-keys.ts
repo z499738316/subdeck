@@ -91,6 +91,8 @@ export const queryKeys = {
   host: (id: number | string) => ['monitor', 'hosts', String(id)] as const,
   monitors: (params?: KeyParams) => withParams(['monitor', 'monitors'], params),
   monitorDetail: (id: number | string) => ['monitor', 'monitors', String(id)] as const,
+  maintenanceWindows: ['monitor', 'maintenance-windows'] as const,
+  statusEvents: (params?: KeyParams) => withParams(['monitor', 'status-events'], params),
   hostMetrics: (id: number | string, params?: KeyParams) =>
     withParams(['monitor', 'hosts', String(id), 'metrics'], params),
   monitorMetrics: (id: number | string, params?: KeyParams) =>

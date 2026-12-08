@@ -9,6 +9,7 @@ import {
   clearSourceSyncEventState,
   createDispatchSeam,
 } from './monitor-notify.js';
+import { maybeNotifyResourceChanged } from './resource-changed.js';
 import { startHostAlertScheduler } from './host-alerts.js';
 import { startCertNoticeScheduler } from './cert-notices.js';
 import {
@@ -102,6 +103,32 @@ export function resourceSyncDueRows(db, now = Date.now(), limit = 20) {
     .all(nowIso, SOURCE_SYNC_FAILURE_RETRY_MS, nowIso, limit);
 }
 
+/** 一轮资源自动同步（导出供测试注入；不依赖定时器/sleep）。 */
+export async function runResourceSyncCycle(ctx) {
+  const rows = resourceSyncDueRows(ctx.db, ctx.clock());
+  for (const row of rows) {
+    // 基线必须在同步写入前读取：首次成功同步只建立基线，不发送变更摘要。
+    const hasBaseline = Boolean(String(row.source_synced_at || '').trim());
+    try {
+      const result = await ctx.services.b3b.resources.sync(row.id, row.revision);
+      clearSourceSyncFailureState(ctx, row.id);
+      if (hasBaseline && !result?.conflict) {
+        maybeNotifyResourceChanged({
+          db: ctx.db,
+          dispatch: ctx.dispatch,
+          row,
+          result,
+          nowMs: Number(ctx.clock()),
+        });
+      }
+    } catch (err) {
+      ctx.log.warn('资源自动同步失败', { id: Number(row.id), error: errText(err) });
+      notifySourceSyncFailure(ctx, row, err);
+    }
+  }
+  return rows.length;
+}
+
 function startResourceSync(ctx) {
   if (ctx.stopped.has('resource-sync')) return;
   let running = false;
@@ -109,16 +136,7 @@ function startResourceSync(ctx) {
     if (running) return;
     running = true;
     try {
-      const rows = resourceSyncDueRows(ctx.db, ctx.clock());
-      for (const row of rows) {
-        try {
-          await ctx.services.b3b.resources.sync(row.id, row.revision);
-          clearSourceSyncFailureState(ctx, row.id);
-        } catch (err) {
-          ctx.log.warn('资源自动同步失败', { id: Number(row.id), error: errText(err) });
-          notifySourceSyncFailure(ctx, row, err);
-        }
-      }
+      await runResourceSyncCycle(ctx);
     } finally {
       running = false;
     }
