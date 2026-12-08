@@ -159,6 +159,18 @@ function staleResult(row, format, now = Date.now()) {
   };
 }
 
+/**
+ * 只有在真正调用订阅引擎并成功生成新鲜内容后才统计；异步、全路径兜底。
+ * 统计失败不影响公开响应、缓存与响应头。
+ */
+function scheduleNodeStats(ctx, aggregate, format, body, partial) {
+  try {
+    ctx.nodeStats?.schedule({ aggregate, formatId: format.id, body, partial });
+  } catch {
+    /* 统计调度不改变公开响应 */
+  }
+}
+
 /** 内容未变化时只续期 cached_at，避免每个公开请求全量重写 content。 */
 function persistSubContent(ctx, cache, format, body, cachedAt) {
   if (cache.matched && String(cache.row.content ?? '') === String(body)) {
@@ -216,12 +228,14 @@ async function buildSub(ctx, aggregate, format, options, now = Date.now()) {
   try {
     const result = await fetchSubBody(ctx, aggregate, format, options);
     persistSubContent(ctx, cache, format, result.body, new Date(now).toISOString());
+    scheduleNodeStats(ctx, aggregate, format, result.body, false);
     return { ...result, cache: 'fresh' };
   } catch (err) {
     if (!cache.matched) {
       const partial = await fetchPartialSub(ctx, aggregate, format, options, err);
       if (partial) {
         persistSubContent(ctx, cache, format, partial.body, new Date(now).toISOString());
+        scheduleNodeStats(ctx, aggregate, format, partial.body, true);
         moduleLogger('aggregate-public').warn('聚合订阅严格生成失败，已忽略失效成员生成', {
           slug: String(aggregate.slug || ''),
           status: Number(err?.status) || 0,
@@ -283,7 +297,16 @@ export function createPublicContent({ db, aggregates, resources, tvboxBuilder, p
     ruleTypeProxy: RULE_TYPE_PROXY,
     behaviors: BEHAVIORS,
   });
-  const ctx = { db, aggregates, resources, tvboxBuilder, publicSubstore, findResourceById, links };
+  const ctx = {
+    db,
+    aggregates,
+    resources,
+    tvboxBuilder,
+    publicSubstore,
+    findResourceById,
+    links,
+    nodeStats: aggregates.nodeStats,
+  };
   return {
     buildRules: (aggregate) => buildRules(ctx, aggregate),
     buildRuleFormat: (aggregate, format, strategy) =>

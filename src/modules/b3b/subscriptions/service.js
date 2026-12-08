@@ -180,7 +180,7 @@ async function update({ repo, engine }, id, input = {}) {
   };
 }
 
-async function remove({ repo, engine }, id) {
+async function remove({ repo, engine, onMembersRemoved }, id) {
   if (!engine.configured) throw unavailable();
   let name;
   let raw = null;
@@ -196,7 +196,14 @@ async function remove({ repo, engine }, id) {
   repo.setToken(name, '');
   repo.deleteCheckData(name);
   const hiddenIds = repo.deleteHiddenLinks(name);
+  const referencedAggregateIds = repo.listReferencedAggregateIds(name);
   const clearedAggregates = repo.clearReferencedContentCaches(name);
+  // 统计序列失效为 best-effort：失败不影响订阅删除。
+  try {
+    onMembersRemoved?.(referencedAggregateIds);
+  } catch {
+    /* 统计域失效失败不阻塞删除 */
+  }
   for (const aggregateId of hiddenIds) {
     try {
       await engine.deleteCollection(`__subdeck_agg_${aggregateId}`);
@@ -256,11 +263,18 @@ async function createLink({ repo, engine }, id, input = {}, baseUrl = '') {
   };
 }
 
-export function createSubscriptionsServices({ db, crypto, substore, clock = Date.now }) {
+export function createSubscriptionsServices({
+  db,
+  crypto,
+  substore,
+  clock = Date.now,
+  onMembersRemoved = null,
+}) {
   if (!db) throw new Error('createSubscriptionsServices 需要 db');
   const ctx = {
     repo: createSubscriptionRepository({ db, crypto, clock }),
     engine: createSubscriptionEngine(substore),
+    onMembersRemoved,
   };
   return {
     configured: ctx.engine.configured,

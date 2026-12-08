@@ -41,7 +41,9 @@ beforeEach(() => {
       },
     }),
   );
-  apiMocks.aggregate.mockResolvedValue({ data: { id: 12, contentCache: [] } });
+  apiMocks.aggregate.mockResolvedValue({
+    data: { id: 12, contentCache: [], quality: { latest: null, formats: [] } },
+  });
   apiMocks.clearAggregateContentCache.mockReset();
 });
 
@@ -281,7 +283,7 @@ describe('聚合订阅链接弹窗：默认排序', () => {
 });
 
 describe('聚合订阅链接弹窗：内容快照区入口', () => {
-  it('订阅聚合打开时取详情并显示内容快照区，复制与预览照常可用', async () => {
+  it('订阅聚合打开时取详情并显示内容质量与内容快照区，只发一次详情请求', async () => {
     renderWithProviders(
       <AggregateLinkDialog
         open
@@ -291,10 +293,15 @@ describe('聚合订阅链接弹窗：内容快照区入口', () => {
       />,
     );
     await waitFor(() => expect(apiMocks.aggregate).toHaveBeenCalledWith(12, expect.anything()));
+    expect(await screen.findByText('内容质量')).toBeInTheDocument();
+    expect(screen.getByTestId('aggregate-content-quality')).toBeInTheDocument();
+    expect(screen.getByText('暂无统计')).toBeInTheDocument();
     expect(await screen.findByText('内容快照')).toBeInTheDocument();
     expect(screen.getByText('暂无内容快照')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: /^复制链接：/ })).toHaveLength(14);
     expect(screen.getByRole('button', { name: '预览默认输出' })).toBeInTheDocument();
+    // 内容质量与内容快照共享同一次聚合详情查询。
+    expect(apiMocks.aggregate).toHaveBeenCalledTimes(1);
   });
 
   it('非订阅聚合不请求详情、不显示内容快照区', async () => {

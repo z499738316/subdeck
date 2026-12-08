@@ -22,6 +22,7 @@ import { createProfileVersionStore } from './versions.js';
 import { createAggregatePreview } from './preview.js';
 import { createSubstoreGateway } from './gateway.js';
 import { buildAggregateLink, getFormats, legacyAggregatePath } from './links.js';
+import { createNodeStatsService } from './node-stats/service.js';
 import { normalizeProfileConfigCore } from '../../profile/service.js';
 import { readVersionRetention } from '../service.js';
 import { createAggregateProfileService } from './service-profile.js';
@@ -313,7 +314,18 @@ function buildLink(ctx, id, input, baseUrl) {
   };
 }
 
-function createRuntime({ db, crypto, substore, clock, quotaState }) {
+/** 统计服务：视图通过可变 reader 读取，避免每请求解析正文。 */
+function createRuntimeNodeStats({ db, clock, repository, notificationDelivery }) {
+  return createNodeStatsService({
+    db,
+    clock,
+    isSubscriptionEnabled: (name) => repository.isSubscriptionEnabled(name),
+    dispatch:
+      typeof notificationDelivery?.dispatch === 'function' ? notificationDelivery.dispatch : null,
+  });
+}
+
+function createRuntime({ db, crypto, substore, clock, quotaState, notificationDelivery }) {
   const repository = Object.freeze({
     ...createAggregateRepository(db),
     ...createAggregateDataRepository(db),
@@ -327,6 +339,8 @@ function createRuntime({ db, crypto, substore, clock, quotaState }) {
   });
   const accessKeyAuth = createAccessKeyAuth({ repository: accessKeyRepository, crypto });
   const gateway = createSubstoreGateway(substore);
+  const nodeStats = createRuntimeNodeStats({ db, clock, repository, notificationDelivery });
+  const qualityReader = { read: (aggregate, options) => nodeStats.qualityView(aggregate, options) };
   const views = createAggregateViews(repository, {
     AGGREGATE_KINDS,
     DEFAULT_AGGREGATE_OPTIONS,
@@ -335,6 +349,7 @@ function createRuntime({ db, crypto, substore, clock, quotaState }) {
     normalizeProfileConfig: normalizeProfileConfigCore,
     BEHAVIORS: ['classical', 'domain', 'ipcidr'],
     FORMATS: ['text', 'yaml'],
+    qualityView: (aggregate, options) => qualityReader.read(aggregate, options),
   });
   const content = createProfileHelpers({ repository, views, crypto, clock });
   const versions = createProfileVersionStore({
@@ -354,6 +369,7 @@ function createRuntime({ db, crypto, substore, clock, quotaState }) {
     versions,
     gateway,
     clock,
+    nodeStats,
     normalizeDeps: buildAggregateNormalizeDeps({ repository, views }),
     preview: null,
   };
@@ -375,15 +391,7 @@ function requireDependencies(db, crypto) {
   if (!crypto) throw new Error('createAggregatesServices 需要 crypto');
 }
 
-export function createAggregatesServices({
-  db,
-  crypto,
-  substore,
-  clock = Date.now,
-  quotaState = null,
-} = {}) {
-  requireDependencies(db, crypto);
-  const ctx = createRuntime({ db, crypto, substore, clock, quotaState });
+function createChildServices({ db, ctx, clock }) {
   const profileService = createAggregateProfileService({
     db,
     repository: ctx.repository,
@@ -400,6 +408,20 @@ export function createAggregatesServices({
     clock,
     requireInternal: ctx.requireInternal,
   });
+  return { profileService, mutations };
+}
+
+export function createAggregatesServices({
+  db,
+  crypto,
+  substore,
+  clock = Date.now,
+  quotaState = null,
+  notificationDelivery = null,
+} = {}) {
+  requireDependencies(db, crypto);
+  const ctx = createRuntime({ db, crypto, substore, clock, quotaState, notificationDelivery });
+  const { profileService, mutations } = createChildServices({ db, ctx, clock });
   return {
     list: (...args) => list(ctx, ...args),
     get: (...args) => get(ctx, ...args),
@@ -431,7 +453,10 @@ export function createAggregatesServices({
     publicSubstore: {
       request: (pathname, options) => substore.request(pathname, options),
     },
+    nodeStats: ctx.nodeStats,
     repository: ctx.repository,
-    dispose() {},
+    dispose() {
+      ctx.nodeStats.dispose();
+    },
   };
 }

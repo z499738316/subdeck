@@ -2,6 +2,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Aggregate, Resource } from '@/pages/aggregates/aggregate-types';
+import { formatDateTime } from '@/lib/format';
 import { AggregateCard } from './aggregate-card';
 
 function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
@@ -86,6 +87,67 @@ function factsOf(aggregateId: number): Array<[string, string]> {
     item.querySelector('dd')?.textContent ?? '',
   ]);
 }
+
+describe('AggregateCard 代理订阅节点数事实（4.9.0）', () => {
+  const statsAt = '2026-11-30T10:00:00.000Z';
+
+  it('有最近成功统计时第二项为节点数，partial 前缀，title 给格式与时间', () => {
+    renderCard(
+      aggregate({
+        id: 101,
+        subscriptions: ['节点'],
+        quality: { latest: { format: 'mihomo', nodeCount: 128, statsAt, partial: true } },
+      }),
+      null,
+      NOW,
+    );
+    expect(factsOf(101)).toEqual([
+      ['订阅', '1'],
+      ['节点数', '部分结果 · 128'],
+      ['到期', '永久'],
+    ]);
+    const value = screen.getByTestId('card-facts-101').querySelectorAll('dd')[1];
+    expect(value?.getAttribute('title')).toBe(`mihomo · ${formatDateTime(statsAt)}`);
+  });
+
+  it('无统计摘要时回退格式事实', () => {
+    renderCard(
+      aggregate({
+        id: 102,
+        subscriptions: ['节点'],
+        stats: { formats: 2 },
+        quality: { latest: null, formats: [] },
+      }),
+      null,
+      NOW,
+    );
+    expect(factsOf(102)).toEqual([
+      ['订阅', '1'],
+      ['格式', '2'],
+      ['到期', '永久'],
+    ]);
+  });
+
+  it('统计为 0 时显示 0，不隐藏也不回退', () => {
+    renderCard(
+      aggregate({
+        id: 103,
+        subscriptions: ['节点'],
+        stats: { formats: 2 },
+        quality: { latest: { format: 'singbox', nodeCount: 0, statsAt, partial: false } },
+      }),
+      null,
+      NOW,
+    );
+    expect(factsOf(103)).toEqual([
+      ['订阅', '1'],
+      ['节点数', '0'],
+      ['到期', '永久'],
+    ]);
+    const value = screen.getByTestId('card-facts-103').querySelectorAll('dd')[1];
+    expect(value?.getAttribute('title')).toBe(`sing-box · ${formatDateTime(statsAt)}`);
+  });
+});
 
 describe('AggregateCard 规则聚合事实', () => {
   it('资源数/规则数/到期，规则数优先 aggregate.ruleCount', () => {

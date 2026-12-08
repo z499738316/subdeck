@@ -35,10 +35,17 @@ import {
   expiryPayload,
   type ExpiryFormValue,
 } from './aggregate-expiry-model';
+import {
+  nodeDropFieldErrors,
+  nodeDropFromConfig,
+  nodeDropPayload,
+  type NodeDropForm,
+} from './aggregate-node-drop-model';
 import { formatBytes } from '@/lib/format';
 
 export * from './aggregate-options';
 export * from './ai-aggregate-model';
+export type { NodeDropForm } from './aggregate-node-drop-model';
 export { bookSourceMemberCount, tvboxMemberStats } from './aggregate-member-stats';
 // 聚合选择器与单测统一从本模块取多模型派生函数，避免页面重复实现。
 export { aiModelRows, enabledModelCountOf, modelCountOf, modelTypesOf, typeSummaryOf };
@@ -86,6 +93,8 @@ export interface AggregateFormState {
   aiMode: AiAggregateMode;
   aiTargets: AiTargetForm[];
   budget: BudgetForm;
+  /** 订阅聚合：节点骤降通知（字符串编辑值，保存转数字）。 */
+  nodeDrop: NodeDropForm;
   profileConfig: JsonObject;
 }
 
@@ -254,6 +263,7 @@ export function createAggregateForm(
     aiMode: normalizeAiMode(config.mode),
     aiTargets: createAiTargets(config),
     budget: budgetFromConfig(config.budget),
+    nodeDrop: nodeDropFromConfig(config.nodeDrop),
     profileConfig: existing?.kind === 'profile' ? config : {},
   };
 }
@@ -314,6 +324,7 @@ function kindConfig(form: AggregateFormState, existing?: Aggregate | null): Json
       budget: budgetPayload(form.budget),
     };
   }
+  if (form.kind === 'substore') return { nodeDrop: nodeDropPayload(form.nodeDrop) };
   if (form.kind === 'profile') return form.profileConfig;
   return {};
 }
@@ -376,6 +387,14 @@ export function validateAggregateForm(
   else if (Array.from(name).length > 80) errors.push('名称不能超过 80 个字符');
   if (form.kind === 'substore' && !form.subscriptions.length) {
     errors.push('请至少选择一个代理订阅');
+  }
+  if (form.kind === 'substore') {
+    const nodeDropErrors = nodeDropFieldErrors(form.nodeDrop);
+    errors.push(
+      ...[nodeDropErrors.minCount, nodeDropErrors.minPercent, nodeDropErrors.cooldownHours].filter(
+        (message): message is string => Boolean(message),
+      ),
+    );
   }
   if (form.kind === 'file') errors.push(...fileValidationErrors(form, resources));
   if (form.kind === 'rules' && !form.ruleIds.length) {

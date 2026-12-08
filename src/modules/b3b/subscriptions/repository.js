@@ -180,6 +180,15 @@ function deleteHiddenLinks({ db }, name) {
   return ids;
 }
 
+/** 引用该订阅的非隐藏聚合 id（删除订阅时通知统计域使成员序列失效）。 */
+function listReferencedAggregateIds({ db }, name) {
+  return db
+    .prepare(`SELECT id, config FROM aggregates WHERE kind = 'substore' AND hidden = 0`)
+    .all()
+    .filter((row) => subscriptionNamesOf(row).includes(String(name)))
+    .map((row) => Number(row.id));
+}
+
 /** 清空仍引用该订阅名的普通聚合内容快照；返回受影响聚合数。 */
 function clearReferencedContentCaches({ db }, name) {
   const rows = db
@@ -246,6 +255,7 @@ export function createSubscriptionRepository({ db, crypto, clock = Date.now }) {
     deleteHiddenLink: (id) => deleteHiddenLink(ctx, id),
     syncHiddenToken: (name, token) => syncHiddenToken(ctx, name, token),
     deleteHiddenLinks: (name) => deleteHiddenLinks(ctx, name),
+    listReferencedAggregateIds: (name) => listReferencedAggregateIds(ctx, name),
     clearReferencedContentCaches: (name) => clearReferencedContentCaches(ctx, name),
     deleteCheckData: (name) => deleteCheckData(ctx, name),
     findNameById: (id) => findNameById(ctx, id),

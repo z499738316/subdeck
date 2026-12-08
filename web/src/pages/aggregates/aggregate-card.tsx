@@ -29,7 +29,7 @@ import {
   CardShell,
 } from '@/components/common/card-frame';
 import { useListBackState, type ListBackState } from '@/app/use-list-back-state';
-import { formatBytes, formatRelative } from '@/lib/format';
+import { formatBytes, formatDateTime, formatNumber, formatRelative } from '@/lib/format';
 import {
   aggregateMeta,
   bookSourceMemberCount,
@@ -47,6 +47,7 @@ import {
 import { ExpiryBadge } from './aggregate-expiry';
 import { effectiveEnabled, expiryBadgeView, expiryFact } from './aggregate-expiry-model';
 import { AiCardContent } from './ai-card-content';
+import { formatLabel } from './aggregate-quality-model';
 import { useAggregateLinkCopy } from './use-aggregate-link-copy';
 
 export interface AggregateCardProps {
@@ -192,9 +193,22 @@ function aggregateFacts(aggregate: Aggregate, resources?: Resource[] | null): Ca
   const config = aggregate.config || {};
   if (aggregate.kind === 'file') return fileFacts(aggregate);
   if (aggregate.kind === 'substore') {
+    const latest = aggregate.quality?.latest;
+    const nodeCount = latest?.nodeCount;
+    const hasStats =
+      latest != null &&
+      typeof nodeCount === 'number' &&
+      Number.isInteger(nodeCount) &&
+      nodeCount >= 0;
     return [
       { label: '订阅', value: String(aggregate.subscriptions.length) },
-      { label: '格式', value: String(numberStat(aggregate, 'formats') ?? 0) },
+      hasStats
+        ? {
+            label: '节点数',
+            value: `${latest.partial ? '部分结果 · ' : ''}${formatNumber(nodeCount)}`,
+            title: `${formatLabel(latest.format)} · ${formatDateTime(latest.statsAt)}`,
+          }
+        : { label: '格式', value: String(numberStat(aggregate, 'formats') ?? 0) },
       expiryFact(aggregate.expiresAt),
     ];
   }

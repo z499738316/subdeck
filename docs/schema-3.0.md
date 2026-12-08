@@ -61,6 +61,8 @@ supersedes: []
 | `subscription_access_tokens` | config | copy | 订阅独立访问密钥（密文） |
 | `subscription_checks` | derived | reset | 订阅体检（重置） |
 | `subscription_content_cache` | derived | reset | 订阅内容快照（重置） |
+| `subscription_node_stats` | derived | — | 订阅节点质量统计（只存计数摘要，4.9.0 新增，重置） |
+| `subscription_node_stats_state` | derived | — | 订阅节点统计失败/通知冷却状态（4.9.0 新增，重置） |
 | `subscription_states` | config | copy | 订阅启停 |
 | `tvbox_cache` | derived | reset | TVBox 缓存（重置） |
 | `tvbox_check_runs` | derived | reset | TVBox 体检批次（重置） |
@@ -949,6 +951,45 @@ supersedes: []
 | last_failed_at | TEXT | 否 | — | — |
 
 索引：无
+外键：`aggregate_id` → `aggregates`(id) ON DELETE CASCADE
+
+### subscription_node_stats
+
+> 领域：derived；2.10.2 迁移：reset
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| aggregate_id | INTEGER | 是 | — | FK → aggregates(id) ON DELETE CASCADE |
+| format | TEXT | 是 | 'mihomo' | mihomo / singbox |
+| member_sequence | TEXT | 是 | — | 启用成员 + collection 指纹，不含成员名 |
+| stats_at | TEXT | 是 | — | ISO 时间 |
+| node_count | INTEGER | 是 | — | 节点总数 |
+| dedupe_count | INTEGER | 是 | — | 去重后数量 |
+| duplicate_count | INTEGER | 是 | — | 多余副本数 |
+| protocol_counts | TEXT | 是 | '{}' | 协议计数 JSON，只含计数 |
+| region_counts | TEXT | 是 | '{}' | 地区计数 JSON，只含计数 |
+| partial | INTEGER | 是 | 0 | 部分结果标记 |
+| unchanged | INTEGER | 是 | 0 | 与上一点同摘要，仅更新时间 |
+| repeat_count | INTEGER | 是 | 0 | 同摘要重复次数 |
+
+索引：`idx_subscription_node_stats_series` (aggregate_id ASC, format ASC, member_sequence ASC, stats_at ASC)；`idx_subscription_node_stats_latest` (aggregate_id ASC, stats_at DESC, id DESC)
+外键：`aggregate_id` → `aggregates`(id) ON DELETE CASCADE
+
+### subscription_node_stats_state
+
+> 领域：derived；2.10.2 迁移：reset
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| aggregate_id | INTEGER | 是 | — | PK；FK → aggregates(id) ON DELETE CASCADE |
+| format | TEXT | 是 | 'mihomo' | PK；mihomo / singbox |
+| last_attempt_at | TEXT | 否 | — | 最近尝试时间 |
+| last_failure | TEXT | 否 | — | parse_failed / too_large / timeout / internal_error |
+| last_notified_at | TEXT | 否 | — | 骤降通知冷却起点（按聚合） |
+| member_epoch | INTEGER | 是 | 0 | 删除被引用代理订阅时递增；旧统计保留并标记成员已变更 |
+
+索引：`idx_subscription_node_stats_state_notified` (aggregate_id ASC, last_notified_at ASC)
 外键：`aggregate_id` → `aggregates`(id) ON DELETE CASCADE
 
 ### subscription_states

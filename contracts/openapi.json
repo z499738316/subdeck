@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Subdeck API (v1)",
-    "version": "4.8.0",
+    "version": "4.9.0",
     "description": "管理 API 默认使用管理员 Cookie 会话；受保护 /api/v1 路由也接受 Authorization 请求头携带 pat_ 前缀的访问令牌。出现 Authorization 头即进入 PAT 通道，无效/过期/吊销统一 401 且不回落 Cookie；PAT 不用于公开端点。"
   },
   "paths": {
@@ -26868,6 +26868,160 @@
                 }
               }
             }
+          },
+          "quality": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["latest"],
+            "properties": {
+              "latest": {
+                "type": ["object", "null"],
+                "additionalProperties": false,
+                "required": ["format", "nodeCount", "statsAt", "partial"],
+                "properties": {
+                  "format": {
+                    "type": "string"
+                  },
+                  "nodeCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "statsAt": {
+                    "type": "string"
+                  },
+                  "partial": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "formats": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "format",
+                    "latest",
+                    "failure",
+                    "change",
+                    "dropped",
+                    "seriesChanged",
+                    "trend"
+                  ],
+                  "properties": {
+                    "format": {
+                      "type": "string"
+                    },
+                    "latest": {
+                      "type": ["object", "null"],
+                      "additionalProperties": false,
+                      "required": [
+                        "format",
+                        "statsAt",
+                        "nodeCount",
+                        "dedupeCount",
+                        "duplicateCount",
+                        "protocolCounts",
+                        "regionCounts",
+                        "memberSequence",
+                        "partial"
+                      ],
+                      "properties": {
+                        "format": {
+                          "type": "string"
+                        },
+                        "statsAt": {
+                          "type": "string"
+                        },
+                        "nodeCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "dedupeCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "duplicateCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "protocolCounts": {},
+                        "regionCounts": {},
+                        "memberSequence": {
+                          "type": "string"
+                        },
+                        "partial": {
+                          "type": "boolean"
+                        },
+                        "repeatCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "failure": {
+                      "type": ["object", "null"],
+                      "additionalProperties": false,
+                      "required": ["category", "at"],
+                      "properties": {
+                        "category": {
+                          "type": "string"
+                        },
+                        "at": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "change": {
+                      "type": ["object", "null"],
+                      "additionalProperties": false,
+                      "required": ["kind"],
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": ["first", "same", "changed"]
+                        },
+                        "totalDelta": {
+                          "type": "integer"
+                        },
+                        "percent": {
+                          "type": ["number", "null"]
+                        },
+                        "previousCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "protocolDelta": {},
+                        "regionDelta": {}
+                      }
+                    },
+                    "dropped": {
+                      "type": "boolean"
+                    },
+                    "seriesChanged": {
+                      "type": "boolean"
+                    },
+                    "trend": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["at", "nodeCount"],
+                        "properties": {
+                          "at": {
+                            "type": "string"
+                          },
+                          "nodeCount": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       },
@@ -27011,6 +27165,160 @@
                       },
                       "lastError": {
                         "type": "string"
+                      }
+                    }
+                  }
+                },
+                "quality": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["latest"],
+                  "properties": {
+                    "latest": {
+                      "type": ["object", "null"],
+                      "additionalProperties": false,
+                      "required": ["format", "nodeCount", "statsAt", "partial"],
+                      "properties": {
+                        "format": {
+                          "type": "string"
+                        },
+                        "nodeCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "statsAt": {
+                          "type": "string"
+                        },
+                        "partial": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "formats": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "format",
+                          "latest",
+                          "failure",
+                          "change",
+                          "dropped",
+                          "seriesChanged",
+                          "trend"
+                        ],
+                        "properties": {
+                          "format": {
+                            "type": "string"
+                          },
+                          "latest": {
+                            "type": ["object", "null"],
+                            "additionalProperties": false,
+                            "required": [
+                              "format",
+                              "statsAt",
+                              "nodeCount",
+                              "dedupeCount",
+                              "duplicateCount",
+                              "protocolCounts",
+                              "regionCounts",
+                              "memberSequence",
+                              "partial"
+                            ],
+                            "properties": {
+                              "format": {
+                                "type": "string"
+                              },
+                              "statsAt": {
+                                "type": "string"
+                              },
+                              "nodeCount": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "dedupeCount": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "duplicateCount": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "protocolCounts": {},
+                              "regionCounts": {},
+                              "memberSequence": {
+                                "type": "string"
+                              },
+                              "partial": {
+                                "type": "boolean"
+                              },
+                              "repeatCount": {
+                                "type": "integer",
+                                "minimum": 0
+                              }
+                            }
+                          },
+                          "failure": {
+                            "type": ["object", "null"],
+                            "additionalProperties": false,
+                            "required": ["category", "at"],
+                            "properties": {
+                              "category": {
+                                "type": "string"
+                              },
+                              "at": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "change": {
+                            "type": ["object", "null"],
+                            "additionalProperties": false,
+                            "required": ["kind"],
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": ["first", "same", "changed"]
+                              },
+                              "totalDelta": {
+                                "type": "integer"
+                              },
+                              "percent": {
+                                "type": ["number", "null"]
+                              },
+                              "previousCount": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "protocolDelta": {},
+                              "regionDelta": {}
+                            }
+                          },
+                          "dropped": {
+                            "type": "boolean"
+                          },
+                          "seriesChanged": {
+                            "type": "boolean"
+                          },
+                          "trend": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": ["at", "nodeCount"],
+                              "properties": {
+                                "at": {
+                                  "type": "string"
+                                },
+                                "nodeCount": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                }
+                              }
+                            }
+                          }
+                        }
                       }
                     }
                   }
@@ -27217,6 +27525,160 @@
                     }
                   }
                 }
+              },
+              "quality": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["latest"],
+                "properties": {
+                  "latest": {
+                    "type": ["object", "null"],
+                    "additionalProperties": false,
+                    "required": ["format", "nodeCount", "statsAt", "partial"],
+                    "properties": {
+                      "format": {
+                        "type": "string"
+                      },
+                      "nodeCount": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "statsAt": {
+                        "type": "string"
+                      },
+                      "partial": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "formats": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "format",
+                        "latest",
+                        "failure",
+                        "change",
+                        "dropped",
+                        "seriesChanged",
+                        "trend"
+                      ],
+                      "properties": {
+                        "format": {
+                          "type": "string"
+                        },
+                        "latest": {
+                          "type": ["object", "null"],
+                          "additionalProperties": false,
+                          "required": [
+                            "format",
+                            "statsAt",
+                            "nodeCount",
+                            "dedupeCount",
+                            "duplicateCount",
+                            "protocolCounts",
+                            "regionCounts",
+                            "memberSequence",
+                            "partial"
+                          ],
+                          "properties": {
+                            "format": {
+                              "type": "string"
+                            },
+                            "statsAt": {
+                              "type": "string"
+                            },
+                            "nodeCount": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "dedupeCount": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "duplicateCount": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "protocolCounts": {},
+                            "regionCounts": {},
+                            "memberSequence": {
+                              "type": "string"
+                            },
+                            "partial": {
+                              "type": "boolean"
+                            },
+                            "repeatCount": {
+                              "type": "integer",
+                              "minimum": 0
+                            }
+                          }
+                        },
+                        "failure": {
+                          "type": ["object", "null"],
+                          "additionalProperties": false,
+                          "required": ["category", "at"],
+                          "properties": {
+                            "category": {
+                              "type": "string"
+                            },
+                            "at": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "change": {
+                          "type": ["object", "null"],
+                          "additionalProperties": false,
+                          "required": ["kind"],
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": ["first", "same", "changed"]
+                            },
+                            "totalDelta": {
+                              "type": "integer"
+                            },
+                            "percent": {
+                              "type": ["number", "null"]
+                            },
+                            "previousCount": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "protocolDelta": {},
+                            "regionDelta": {}
+                          }
+                        },
+                        "dropped": {
+                          "type": "boolean"
+                        },
+                        "seriesChanged": {
+                          "type": "boolean"
+                        },
+                        "trend": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["at", "nodeCount"],
+                            "properties": {
+                              "at": {
+                                "type": "string"
+                              },
+                              "nodeCount": {
+                                "type": "integer",
+                                "minimum": 0
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
               }
             }
           }
@@ -27365,6 +27827,160 @@
                         },
                         "lastError": {
                           "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "quality": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["latest"],
+                    "properties": {
+                      "latest": {
+                        "type": ["object", "null"],
+                        "additionalProperties": false,
+                        "required": ["format", "nodeCount", "statsAt", "partial"],
+                        "properties": {
+                          "format": {
+                            "type": "string"
+                          },
+                          "nodeCount": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "statsAt": {
+                            "type": "string"
+                          },
+                          "partial": {
+                            "type": "boolean"
+                          }
+                        }
+                      },
+                      "formats": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "format",
+                            "latest",
+                            "failure",
+                            "change",
+                            "dropped",
+                            "seriesChanged",
+                            "trend"
+                          ],
+                          "properties": {
+                            "format": {
+                              "type": "string"
+                            },
+                            "latest": {
+                              "type": ["object", "null"],
+                              "additionalProperties": false,
+                              "required": [
+                                "format",
+                                "statsAt",
+                                "nodeCount",
+                                "dedupeCount",
+                                "duplicateCount",
+                                "protocolCounts",
+                                "regionCounts",
+                                "memberSequence",
+                                "partial"
+                              ],
+                              "properties": {
+                                "format": {
+                                  "type": "string"
+                                },
+                                "statsAt": {
+                                  "type": "string"
+                                },
+                                "nodeCount": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "dedupeCount": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "duplicateCount": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "protocolCounts": {},
+                                "regionCounts": {},
+                                "memberSequence": {
+                                  "type": "string"
+                                },
+                                "partial": {
+                                  "type": "boolean"
+                                },
+                                "repeatCount": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                }
+                              }
+                            },
+                            "failure": {
+                              "type": ["object", "null"],
+                              "additionalProperties": false,
+                              "required": ["category", "at"],
+                              "properties": {
+                                "category": {
+                                  "type": "string"
+                                },
+                                "at": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "change": {
+                              "type": ["object", "null"],
+                              "additionalProperties": false,
+                              "required": ["kind"],
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": ["first", "same", "changed"]
+                                },
+                                "totalDelta": {
+                                  "type": "integer"
+                                },
+                                "percent": {
+                                  "type": ["number", "null"]
+                                },
+                                "previousCount": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "protocolDelta": {},
+                                "regionDelta": {}
+                              }
+                            },
+                            "dropped": {
+                              "type": "boolean"
+                            },
+                            "seriesChanged": {
+                              "type": "boolean"
+                            },
+                            "trend": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": ["at", "nodeCount"],
+                                "properties": {
+                                  "at": {
+                                    "type": "string"
+                                  },
+                                  "nodeCount": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  }
+                                }
+                              }
+                            }
+                          }
                         }
                       }
                     }
@@ -27876,6 +28492,160 @@
                         }
                       }
                     }
+                  },
+                  "quality": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["latest"],
+                    "properties": {
+                      "latest": {
+                        "type": ["object", "null"],
+                        "additionalProperties": false,
+                        "required": ["format", "nodeCount", "statsAt", "partial"],
+                        "properties": {
+                          "format": {
+                            "type": "string"
+                          },
+                          "nodeCount": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "statsAt": {
+                            "type": "string"
+                          },
+                          "partial": {
+                            "type": "boolean"
+                          }
+                        }
+                      },
+                      "formats": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "format",
+                            "latest",
+                            "failure",
+                            "change",
+                            "dropped",
+                            "seriesChanged",
+                            "trend"
+                          ],
+                          "properties": {
+                            "format": {
+                              "type": "string"
+                            },
+                            "latest": {
+                              "type": ["object", "null"],
+                              "additionalProperties": false,
+                              "required": [
+                                "format",
+                                "statsAt",
+                                "nodeCount",
+                                "dedupeCount",
+                                "duplicateCount",
+                                "protocolCounts",
+                                "regionCounts",
+                                "memberSequence",
+                                "partial"
+                              ],
+                              "properties": {
+                                "format": {
+                                  "type": "string"
+                                },
+                                "statsAt": {
+                                  "type": "string"
+                                },
+                                "nodeCount": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "dedupeCount": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "duplicateCount": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "protocolCounts": {},
+                                "regionCounts": {},
+                                "memberSequence": {
+                                  "type": "string"
+                                },
+                                "partial": {
+                                  "type": "boolean"
+                                },
+                                "repeatCount": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                }
+                              }
+                            },
+                            "failure": {
+                              "type": ["object", "null"],
+                              "additionalProperties": false,
+                              "required": ["category", "at"],
+                              "properties": {
+                                "category": {
+                                  "type": "string"
+                                },
+                                "at": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "change": {
+                              "type": ["object", "null"],
+                              "additionalProperties": false,
+                              "required": ["kind"],
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": ["first", "same", "changed"]
+                                },
+                                "totalDelta": {
+                                  "type": "integer"
+                                },
+                                "percent": {
+                                  "type": ["number", "null"]
+                                },
+                                "previousCount": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "protocolDelta": {},
+                                "regionDelta": {}
+                              }
+                            },
+                            "dropped": {
+                              "type": "boolean"
+                            },
+                            "seriesChanged": {
+                              "type": "boolean"
+                            },
+                            "trend": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": ["at", "nodeCount"],
+                                "properties": {
+                                  "at": {
+                                    "type": "string"
+                                  },
+                                  "nodeCount": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
                   }
                 }
               },
@@ -28083,6 +28853,160 @@
                         }
                       }
                     }
+                  },
+                  "quality": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["latest"],
+                    "properties": {
+                      "latest": {
+                        "type": ["object", "null"],
+                        "additionalProperties": false,
+                        "required": ["format", "nodeCount", "statsAt", "partial"],
+                        "properties": {
+                          "format": {
+                            "type": "string"
+                          },
+                          "nodeCount": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "statsAt": {
+                            "type": "string"
+                          },
+                          "partial": {
+                            "type": "boolean"
+                          }
+                        }
+                      },
+                      "formats": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "format",
+                            "latest",
+                            "failure",
+                            "change",
+                            "dropped",
+                            "seriesChanged",
+                            "trend"
+                          ],
+                          "properties": {
+                            "format": {
+                              "type": "string"
+                            },
+                            "latest": {
+                              "type": ["object", "null"],
+                              "additionalProperties": false,
+                              "required": [
+                                "format",
+                                "statsAt",
+                                "nodeCount",
+                                "dedupeCount",
+                                "duplicateCount",
+                                "protocolCounts",
+                                "regionCounts",
+                                "memberSequence",
+                                "partial"
+                              ],
+                              "properties": {
+                                "format": {
+                                  "type": "string"
+                                },
+                                "statsAt": {
+                                  "type": "string"
+                                },
+                                "nodeCount": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "dedupeCount": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "duplicateCount": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "protocolCounts": {},
+                                "regionCounts": {},
+                                "memberSequence": {
+                                  "type": "string"
+                                },
+                                "partial": {
+                                  "type": "boolean"
+                                },
+                                "repeatCount": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                }
+                              }
+                            },
+                            "failure": {
+                              "type": ["object", "null"],
+                              "additionalProperties": false,
+                              "required": ["category", "at"],
+                              "properties": {
+                                "category": {
+                                  "type": "string"
+                                },
+                                "at": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "change": {
+                              "type": ["object", "null"],
+                              "additionalProperties": false,
+                              "required": ["kind"],
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": ["first", "same", "changed"]
+                                },
+                                "totalDelta": {
+                                  "type": "integer"
+                                },
+                                "percent": {
+                                  "type": ["number", "null"]
+                                },
+                                "previousCount": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "protocolDelta": {},
+                                "regionDelta": {}
+                              }
+                            },
+                            "dropped": {
+                              "type": "boolean"
+                            },
+                            "seriesChanged": {
+                              "type": "boolean"
+                            },
+                            "trend": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": ["at", "nodeCount"],
+                                "properties": {
+                                  "at": {
+                                    "type": "string"
+                                  },
+                                  "nodeCount": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
                   }
                 }
               }
@@ -28266,6 +29190,7 @@
                 "type": "array",
                 "items": {}
               },
+              "nodeDrop": {},
               "options": {},
               "ruleType": {
                 "type": "string"
@@ -28385,6 +29310,7 @@
                 "type": "array",
                 "items": {}
               },
+              "nodeDrop": {},
               "options": {},
               "ruleType": {
                 "type": "string"
@@ -30776,10 +31702,11 @@
                 "aggregate_expiring",
                 "aggregate_expired",
                 "backup_succeeded",
-                "backup_failed"
+                "backup_failed",
+                "subscription_nodes_dropped"
               ]
             },
-            "maxItems": 18
+            "maxItems": 19
           },
           "url": {
             "type": "string",
@@ -30880,10 +31807,11 @@
                 "aggregate_expiring",
                 "aggregate_expired",
                 "backup_succeeded",
-                "backup_failed"
+                "backup_failed",
+                "subscription_nodes_dropped"
               ]
             },
-            "maxItems": 18
+            "maxItems": 19
           },
           "url": {
             "type": "string",
@@ -30999,10 +31927,11 @@
                 "aggregate_expiring",
                 "aggregate_expired",
                 "backup_succeeded",
-                "backup_failed"
+                "backup_failed",
+                "subscription_nodes_dropped"
               ]
             },
-            "maxItems": 18
+            "maxItems": 19
           },
           "url": {
             "type": "string",
@@ -31144,6 +32073,7 @@
                 "aggregate_expired",
                 "backup_succeeded",
                 "backup_failed",
+                "subscription_nodes_dropped",
                 "test"
               ]
             }
@@ -31285,6 +32215,7 @@
                       "aggregate_expired",
                       "backup_succeeded",
                       "backup_failed",
+                      "subscription_nodes_dropped",
                       "test"
                     ]
                   }
@@ -31432,6 +32363,7 @@
                         "aggregate_expired",
                         "backup_succeeded",
                         "backup_failed",
+                        "subscription_nodes_dropped",
                         "test"
                       ]
                     }

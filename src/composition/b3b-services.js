@@ -51,12 +51,14 @@ export function createB3bServices({
     fetchImpl,
     clock,
     quotaState,
+    notificationDelivery,
   });
   const subscriptions = createSubscriptionsServices({
     db,
     crypto: cryptoAdapter,
     substore,
     clock,
+    onMembersRemoved: (aggregateIds) => aggregates.nodeStats.invalidateMembers(aggregateIds),
   });
   const notifications = createNotificationsServices({
     db,

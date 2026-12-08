@@ -186,6 +186,11 @@ export const FIELD_LABELS: Record<string, string> = {
   method: '方法',
   path: '路径',
   previousStatus: '原状态',
+  nodeDrop: '节点骤降通知',
+  'nodeDrop.enabled': '节点骤降通知',
+  'nodeDrop.minCount': '最少减少节点数',
+  'nodeDrop.minPercent': '最少减少比例',
+  'nodeDrop.cooldownHours': '通知冷却',
 };
 
 export function fieldLabel(entry: AuditChange): string {

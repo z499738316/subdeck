@@ -85,13 +85,18 @@ test('路由：四个新接口全部 Cookie-only、无 auth/csrf 豁免、无新
     { cwd: REPO_ROOT, encoding: 'utf8' },
   );
   assert.equal(diff.status, 0);
-  assert.equal(diff.stdout.trim(), '', '不得新增/修改数据库迁移');
+  assert.equal(diff.stdout.trim(), '', '不得修改既有数据库迁移');
+  // 4.9.0 允许追加 005（订阅节点统计）；其他新增迁移仍阻断。
   const untracked = spawnSync(
     'git',
     ['ls-files', '--others', '--exclude-standard', 'src/platform/migrations'],
     { cwd: REPO_ROOT, encoding: 'utf8' },
   );
-  assert.equal(untracked.stdout.trim(), '');
+  const added = untracked.stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  assert.deepEqual(added, ['src/platform/migrations/sql/005_subscription_node_stats.sql']);
 });
 
 test('访问日志/错误体不回显远程密码与口令', async (t) => {

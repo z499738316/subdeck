@@ -17,6 +17,7 @@ import type { SubscriptionEngineEnvelope } from '@/lib/api/aggregates';
 import type { SubscriptionSummary } from './subscription-model';
 import { AggregateKindFields } from './aggregate-kind-fields';
 import { AggregateAccessKeySection } from './aggregate-access-key-section';
+import { AggregateNodeDropFields } from './aggregate-node-drop-fields';
 import { ExpiryField } from './aggregate-expiry-field';
 import { FilePublicLinkNote } from './kind-fields-file';
 import {
@@ -151,6 +152,7 @@ function GenericEditorBody({
           onChange={(expiry) => patch({ expiry })}
           showErrors={errors.length > 0}
         />
+        {form.kind === 'substore' ? <AggregateNodeDropFields form={form} patch={patch} /> : null}
         <label className="flex min-h-10 items-center justify-between gap-3 text-body text-text">
           <span>
             发布到公开链接

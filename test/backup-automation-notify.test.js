@@ -32,8 +32,8 @@ async function save(ctx, body) {
   assert.equal(res.statusCode, 200, res.payload);
 }
 
-test('AC-08 事件枚举：18 项、默认仍 10 项、两个备份事件有中文标签', () => {
-  assert.equal(NOTIFICATION_EVENTS.length, 18);
+test('AC-08 事件枚举：19 项、默认仍 10 项、两个备份事件有中文标签', () => {
+  assert.equal(NOTIFICATION_EVENTS.length, 19);
   assert.deepEqual([...DEFAULT_CHANNEL_EVENTS], NOTIFICATION_EVENTS.slice(0, 10));
   assert.ok(!DEFAULT_CHANNEL_EVENTS.includes('backup_succeeded'));
   assert.ok(!DEFAULT_CHANNEL_EVENTS.includes('backup_failed'));

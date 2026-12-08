@@ -129,6 +129,79 @@ describe('buildAggregatePayload', () => {
   });
 });
 
+const nodeDropDefaults = { enabled: false, minCount: '5', minPercent: '20', cooldownHours: '6' };
+
+describe('节点骤降通知表单与载荷（4.9.0）', () => {
+  it('新建默认关闭且为 5/20/6', () => {
+    expect(createAggregateForm(null, 'substore').nodeDrop).toEqual(nodeDropDefaults);
+  });
+
+  it('保存 payload 的 config.nodeDrop 为数字', () => {
+    const form = createAggregateForm(null, 'substore');
+    form.name = '订阅';
+    form.subscriptions = ['a'];
+    form.nodeDrop = { enabled: true, minCount: '7', minPercent: '30', cooldownHours: '12' };
+    expect(buildAggregatePayload(form).config).toEqual({
+      nodeDrop: { enabled: true, minCount: 7, minPercent: 30, cooldownHours: 12 },
+    });
+  });
+
+  it('开启时非法值进入 errors；关闭时不校验且保留数值', () => {
+    const form = createAggregateForm(null, 'substore');
+    form.name = '订阅';
+    form.subscriptions = ['a'];
+    form.nodeDrop = { enabled: true, minCount: '0', minPercent: '101', cooldownHours: '1.5' };
+    const errors = validateAggregateForm(form);
+    expect(errors).toContain('最少减少节点数需为 1–10000 的整数。');
+    expect(errors).toContain('最少减少比例需为 1–100% 的整数。');
+    expect(errors).toContain('通知冷却需为 1–168 小时的整数。');
+
+    form.nodeDrop.enabled = false;
+    expect(validateAggregateForm(form)).toEqual([]);
+    const config = buildAggregatePayload(form).config as Record<string, unknown>;
+    expect(config.nodeDrop).toEqual({
+      enabled: false,
+      minCount: 0,
+      minPercent: 101,
+      cooldownHours: 1.5,
+    });
+  });
+});
+
+describe('节点骤降通知回读（4.9.0）', () => {
+  it('回读兼容缺失、非法与字符串形式的已存值', () => {
+    expect(createAggregateForm(aggregate({ config: {} })).nodeDrop).toEqual(nodeDropDefaults);
+
+    const invalid = createAggregateForm(
+      aggregate({
+        config: {
+          nodeDrop: { enabled: true, minCount: 0, minPercent: 'x', cooldownHours: 200 },
+        },
+      }),
+    );
+    expect(invalid.nodeDrop).toEqual({
+      enabled: true,
+      minCount: '5',
+      minPercent: '20',
+      cooldownHours: '6',
+    });
+
+    const stored = createAggregateForm(
+      aggregate({
+        config: {
+          nodeDrop: { enabled: 'true', minCount: 10, minPercent: 25, cooldownHours: 12 },
+        },
+      }),
+    );
+    expect(stored.nodeDrop).toEqual({
+      enabled: false,
+      minCount: '10',
+      minPercent: '25',
+      cooldownHours: '12',
+    });
+  });
+});
+
 describe('AI 聚合载荷（phase 2）', () => {
   it('只写 mode/targets/budget，不写旧键与旧 scene', () => {
     const ai = createAggregateForm(

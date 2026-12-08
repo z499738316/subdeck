@@ -70,7 +70,7 @@ function columns(db, table) {
 
 function assertBaseline(db) {
   const tables = tableNames(db);
-  assert.equal(tables.length, 48, tables.join(','));
+  assert.equal(tables.length, 50, tables.join(','));
   assert.ok(tables.includes('schema_migrations'));
   assert.equal(
     tables.some((name) => name.startsWith('b4_') || name.startsWith('family_')),
@@ -164,7 +164,7 @@ function assertMigratedRows(db, fixture) {
   assert.ok(tableCount(db, 'audit_logs') > 0, '审计历史保留');
 }
 
-test('空 3.0 baseline：47 表、无新增表/列、integrity ok', () => {
+test('空 3.0 baseline：49 表、无新增表/列、integrity ok', () => {
   const dir = makeTempDir();
   try {
     const { db } = initDb({ dataDir: dir });

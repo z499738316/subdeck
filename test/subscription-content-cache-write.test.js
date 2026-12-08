@@ -48,6 +48,7 @@ async function createAndGet(slug) {
 
 function installContentWriteSpy() {
   const db = new Database(instance.dbPath);
+  db.exec('PRAGMA busy_timeout = 5000');
   db.exec('CREATE TABLE cache_write_spy (n INTEGER NOT NULL)');
   db.exec('INSERT INTO cache_write_spy (n) VALUES (0)');
   db.exec(

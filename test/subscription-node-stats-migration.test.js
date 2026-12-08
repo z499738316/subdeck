@@ -1,0 +1,245 @@
+/*
+ * 订阅节点统计迁移与升级（4.9.0，M-01～M-08）：
+ * 追加式迁移、4.8.0 状态库升级、幂等、旧迁移集 fail-fast、备份恢复、依赖/版本位点。
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { initDb } from '../src/platform/db.js';
+import { applyMigrations } from '../src/platform/migrations/runner.js';
+import { generateSecretKey } from '../src/platform/crypto.js';
+import { createBackup } from '../src/platform/backup.js';
+import { restoreBackup } from '../src/platform/restore.js';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const SQL_DIR = path.join(ROOT, 'src', 'platform', 'migrations', 'sql');
+
+function makeTempDir(t, label = 'data') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `subdeck-node-stats-${label}-`));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function oldMigrationsDir(t, versions) {
+  const dir = makeTempDir(t, 'migrations');
+  for (const version of versions) {
+    const name = fs
+      .readdirSync(SQL_DIR)
+      .find((entry) => entry.startsWith(`${version}_`) && entry.endsWith('.sql'));
+    assert.ok(name, `缺少迁移 ${version}`);
+    fs.copyFileSync(path.join(SQL_DIR, name), path.join(dir, name));
+  }
+  return dir;
+}
+
+function tableNames(db) {
+  return db
+    .prepare(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+    )
+    .all()
+    .map((row) => row.name);
+}
+
+function tableColumns(db, table) {
+  return db
+    .prepare(`PRAGMA table_info("${table}")`)
+    .all()
+    .map((row) => row.name);
+}
+
+test('M-01/M-04 空库应用 005：新表为空、幂等、SQL 无事务控制', (t) => {
+  const dataDir = makeTempDir(t);
+  const first = initDb({ dataDir });
+  assert.deepEqual(
+    first.applied.map((item) => item.version),
+    ['001', '002', '003', '004', '005'],
+  );
+  assert.deepEqual(tableColumns(first.db, 'subscription_node_stats'), [
+    'id',
+    'aggregate_id',
+    'format',
+    'member_sequence',
+    'stats_at',
+    'node_count',
+    'dedupe_count',
+    'duplicate_count',
+    'protocol_counts',
+    'region_counts',
+    'partial',
+    'unchanged',
+    'repeat_count',
+  ]);
+  assert.deepEqual(tableColumns(first.db, 'subscription_node_stats_state'), [
+    'aggregate_id',
+    'format',
+    'last_attempt_at',
+    'last_failure',
+    'last_notified_at',
+    'member_epoch',
+  ]);
+  assert.equal(first.db.prepare('SELECT COUNT(*) AS n FROM subscription_node_stats').get().n, 0);
+  assert.equal(
+    first.db.prepare('SELECT COUNT(*) AS n FROM subscription_node_stats_state').get().n,
+    0,
+  );
+  assert.equal(tableNames(first.db).includes('subscription_node_stats'), true);
+  first.db.close();
+
+  const again = initDb({ dataDir });
+  assert.deepEqual(again.applied, []);
+  assert.deepEqual(
+    again.skipped.map((item) => item.version),
+    ['001', '002', '003', '004', '005'],
+  );
+  again.db.close();
+});
+
+test('M-02/M-03 4.8.0 状态库升级：只追加、既有数据不变、不回填/不通知', (t) => {
+  const dataDir = makeTempDir(t);
+  generateSecretKey(path.join(dataDir, 'secret.key'));
+  const before = initDb({
+    dataDir,
+    migrationsDir: oldMigrationsDir(t, ['001', '002', '003', '004']),
+  });
+  assert.deepEqual(
+    before.applied.map((item) => item.version),
+    ['001', '002', '003', '004'],
+  );
+  const oldTables = tableNames(before.db);
+  before.db
+    .prepare('INSERT INTO settings (key, value) VALUES (?, ?)')
+    .run('node_stats_probe', 'keep-me');
+  before.db
+    .prepare(
+      "INSERT INTO aggregates (slug, name, kind, collection, config, created_at, updated_at) VALUES ('nqs-upgrade', '升级聚合', 'substore', '', '{\"subscriptions\":[\"nqs-source\"]}', datetime('now'), datetime('now'))",
+    )
+    .run();
+  before.db
+    .prepare(
+      "INSERT INTO subscription_content_cache (aggregate_id, format_id, signature, content, cached_at) VALUES (1, 'mihomo', 'sig', 'proxies: []', datetime('now'))",
+    )
+    .run();
+  before.db.close();
+
+  const upgraded = initDb({ dataDir });
+  assert.deepEqual(
+    upgraded.applied.map((item) => item.version),
+    ['005'],
+  );
+  assert.deepEqual(
+    tableNames(upgraded.db),
+    [...oldTables, 'subscription_node_stats', 'subscription_node_stats_state'].sort(),
+  );
+  assert.equal(
+    upgraded.db.prepare("SELECT value FROM settings WHERE key = 'node_stats_probe'").get().value,
+    'keep-me',
+  );
+  assert.equal(
+    upgraded.db.prepare('SELECT COUNT(*) AS n FROM subscription_content_cache').get().n,
+    1,
+  );
+  assert.equal(upgraded.db.prepare('SELECT COUNT(*) AS n FROM subscription_node_stats').get().n, 0);
+  assert.equal(upgraded.db.prepare('SELECT COUNT(*) AS n FROM notification_deliveries').get().n, 0);
+  assert.equal(
+    upgraded.db.prepare("SELECT COUNT(*) AS n FROM aggregates WHERE slug = 'nqs-upgrade'").get().n,
+    1,
+  );
+  upgraded.db.close();
+});
+
+test('M-05 旧迁移集面对已迁移库：MIGRATION_FILE_MISSING fail-fast', (t) => {
+  const dataDir = makeTempDir(t);
+  const initial = initDb({ dataDir });
+  initial.db.close();
+  assert.throws(
+    () => initDb({ dataDir, migrationsDir: oldMigrationsDir(t, ['001', '002', '003', '004']) }),
+    (error) => error?.code === 'MIGRATION_FILE_MISSING',
+  );
+  const check = initDb({ dataDir });
+  assert.equal(check.applied.length, 0);
+  assert.equal(check.skipped.length, 5);
+  assert.equal(
+    check.db.prepare("SELECT COUNT(*) AS c FROM schema_migrations WHERE version = '005'").get().c,
+    1,
+  );
+  check.db.close();
+});
+
+test('M-06 备份/恢复含新表：恢复后统计保留且可继续启动', (t) => {
+  const dataDir = makeTempDir(t);
+  generateSecretKey(path.join(dataDir, 'secret.key'));
+  const source = initDb({ dataDir });
+  source.db
+    .prepare(
+      "INSERT INTO aggregates (slug, name, kind, collection, config, created_at, updated_at) VALUES ('nqs-backup', '备份聚合', 'substore', '', '{}', datetime('now'), datetime('now'))",
+    )
+    .run();
+  source.db
+    .prepare(
+      "INSERT INTO subscription_node_stats (aggregate_id, format, member_sequence, stats_at, node_count, dedupe_count, duplicate_count, protocol_counts, region_counts) VALUES (1, 'mihomo', 'seq', '2026-12-08T00:00:00.000Z', 3, 3, 0, '{\"ss\":3}', '{\"香港\":3}')",
+    )
+    .run();
+  source.db.close();
+
+  const backupDir = path.join(makeTempDir(t, 'backup'), 'bundle');
+  const backup = createBackup({ dataDir, backupDir, appVersion: '4.9.0' });
+  assert.equal(backup.integrity.integrity, 'ok');
+  const target = path.join(makeTempDir(t, 'restore'), 'data');
+  fs.mkdirSync(target, { recursive: true });
+  restoreBackup({ backupDir, dataDir: target, force: true });
+  const restored = initDb({ dataDir: target });
+  assert.equal(restored.db.prepare('SELECT COUNT(*) AS n FROM subscription_node_stats').get().n, 1);
+  assert.equal(
+    restored.db.prepare('SELECT node_count FROM subscription_node_stats').get().node_count,
+    3,
+  );
+  restored.db.close();
+});
+
+test('M-07/M-08 无新增运行时依赖，版本与文档/契约位点一致', (t) => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.equal(pkg.version, '4.9.0');
+  assert.deepEqual(Object.keys(pkg.dependencies).sort(), [
+    '@fastify/cookie',
+    '@fastify/cors',
+    '@fastify/csrf-protection',
+    '@fastify/env',
+    '@fastify/error',
+    '@fastify/etag',
+    '@fastify/helmet',
+    '@fastify/multipart',
+    '@fastify/rate-limit',
+    '@fastify/request-context',
+    '@fastify/static',
+    'fastify',
+    'pino',
+  ]);
+  const read = (relative) => fs.readFileSync(path.join(ROOT, relative), 'utf8');
+  assert.match(read('README.md'), /当前版本：\*\*4\.9\.0\*\*/);
+  assert.match(read('README.en.md'), /Current version: \*\*4\.9\.0\*\*/);
+  assert.match(read('src/shared/agent-version.js'), /AGENT_VERSION = '4\.9\.0'/);
+  assert.equal(JSON.parse(read('contracts/openapi.json')).info.version, '4.9.0');
+  assert.match(read('CHANGELOG.md'), /### 4\.9\.0（\d{4}-\d{2}-\d{2}）/);
+  assert.match(read('docs/usage.md'), /内容质量|节点骤降/);
+  assert.match(read('docs/schema-3.0.md'), /subscription_node_stats/);
+  assert.match(read('docs/architecture.md'), /subscription_node_stats|节点统计/);
+  const migrations = fs
+    .readdirSync(SQL_DIR)
+    .filter((name) => name.endsWith('.sql'))
+    .sort();
+  assert.deepEqual(migrations, [
+    '001_baseline_3_0.sql',
+    '002_monitoring_alerts.sql',
+    '003_aggregate_access_keys.sql',
+    '004_pat_tokens.sql',
+    '005_subscription_node_stats.sql',
+  ]);
+  const applied = applyMigrations({
+    databasePath: path.join(makeTempDir(t, 'cli'), 'subdeck.db'),
+    migrationsDir: SQL_DIR,
+  });
+  assert.equal(applied.applied.length, 5);
+});

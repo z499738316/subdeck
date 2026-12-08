@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type {
   Aggregate,
   AggregateContentCacheEntry,
@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { EmptyState } from '@/components/common/empty-state';
 import { InlineError } from '@/components/common/inline-error';
+import { useAggregateDetailQuery } from './aggregate-detail-query';
 
 const LONG_ERROR_THRESHOLD = 40;
 const SECTION_TITLE_ID = 'aggregate-content-cache-title';
@@ -142,13 +143,7 @@ function CacheList({
 }
 
 function useContentCacheQuery(aggregateId: number) {
-  return useQuery({
-    queryKey: queryKeys.aggregate(aggregateId),
-    queryFn: ({ signal }) => api.aggregate(aggregateId, signal),
-    enabled: true,
-    staleTime: 0,
-    refetchOnMount: 'always',
-  });
+  return useAggregateDetailQuery(aggregateId);
 }
 
 function useClearContentCache(aggregateId: number) {

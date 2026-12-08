@@ -49,7 +49,7 @@ describe('通知渠道面板 · 新增表单', () => {
     apiMocks.notificationChannels.mockResolvedValue({ data: [] });
   });
 
-  it('新增 Webhook 渠道展示类型字段、18 类事件与测试请求', async () => {
+  it('新增 Webhook 渠道展示类型字段、19 类事件与测试请求', async () => {
     const user = userEvent.setup();
     apiMocks.testNotificationDraft.mockResolvedValue({
       data: { ok: true, message: '测试通知已发送' },
@@ -69,11 +69,11 @@ describe('通知渠道面板 · 新增表单', () => {
     expect(screen.getByTestId('field-channel-signing-secret')).toBeInTheDocument();
     expect(
       screen.getByTestId('field-channel-events').querySelectorAll('[role="checkbox"]'),
-    ).toHaveLength(18);
+    ).toHaveLength(19);
     expect(screen.getByTestId('notify-events-hint')).toHaveTextContent(
-      '新增的主机、证书、聚合与备份事件需手动勾选；主机资源告警按主机配置。',
+      '新增的订阅节点骤降、主机、证书、聚合与备份事件需手动勾选；主机资源告警按主机配置。',
     );
-    expect(screen.getByTestId('notify-events-count')).toHaveTextContent('选中 10 / 18');
+    expect(screen.getByTestId('notify-events-count')).toHaveTextContent('选中 10 / 19');
     expect(screen.getByRole('checkbox', { name: '主机离线' })).not.toBeChecked();
     expect(screen.getByRole('checkbox', { name: '服务证书即将到期' })).not.toBeChecked();
     expect(screen.getByRole('checkbox', { name: '聚合到期' })).not.toBeChecked();
@@ -183,7 +183,7 @@ describe('通知渠道面板 · 新事件默认不勾选', () => {
     const checkboxes = screen
       .getByTestId('field-channel-events')
       .querySelectorAll('[role="checkbox"]');
-    expect(checkboxes).toHaveLength(18);
+    expect(checkboxes).toHaveLength(19);
     expect(screen.getByRole('checkbox', { name: '来源同步失败' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'TVBox 体检失败' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'MCP 巡检失败' })).not.toBeChecked();

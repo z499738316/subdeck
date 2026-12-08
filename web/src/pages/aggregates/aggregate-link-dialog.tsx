@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button';
 import { NativeSelect } from '@/components/ui/input';
 import { CopyButton, ProtectedCopyButton } from '@/components/common/copy-button';
 import { AggregateContentCacheSection } from './aggregate-content-cache';
+import { AggregateContentQualitySection } from './aggregate-content-quality';
 import { DEFAULT_LINK_FORMAT_ID, orderLinkFormats } from './link-format';
 import { Alert, InlineNote } from './ui-bits';
 import { useAggregateLinkCopy } from './use-aggregate-link-copy';
@@ -191,6 +192,7 @@ function SubstoreFormats({ aggregate, formats }: { aggregate: Aggregate; formats
           <SubstoreOptionToggles options={options} onChange={setOptions} />
           <FormatRows aggregate={aggregate} formats={ordered} options={options} />
           <SubstorePreview aggregate={aggregate} />
+          <AggregateContentQualitySection aggregate={aggregate} formats={ordered} />
           <AggregateContentCacheSection aggregate={aggregate} formats={ordered} />
         </>
       )}

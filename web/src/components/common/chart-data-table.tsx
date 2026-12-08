@@ -7,14 +7,17 @@ function renderDataTable({
   data,
   series,
   xKey,
+  caption,
 }: {
   data: Record<string, unknown>[];
   series: ChartSeries[];
   xKey: string;
+  caption?: string;
 }) {
   return (
     <div className="sd-scroll-x mt-1">
       <table className="w-full min-w-[480px] text-meta">
+        {caption ? <caption className="sr-only">{caption}</caption> : null}
         <thead>
           <tr className="border-b border-border-soft text-left text-muted">
             <th scope="col" className="py-1.5 pr-2 font-medium">
@@ -48,10 +51,12 @@ export function ChartDataTable({
   data,
   series,
   xKey,
+  caption,
 }: {
   data: Record<string, unknown>[];
   series: ChartSeries[];
   xKey: string;
+  caption?: string;
 }) {
   const [open, setOpen] = React.useState(false);
   return (
@@ -72,7 +77,7 @@ export function ChartDataTable({
           数据表
         </span>
       </button>
-      {open ? renderDataTable({ data, series, xKey }) : null}
+      {open ? renderDataTable({ data, series, xKey, caption }) : null}
     </div>
   );
 }

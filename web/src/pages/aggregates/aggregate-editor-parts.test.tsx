@@ -413,3 +413,43 @@ describe('保存按钮文案（02 §2.3.3）', () => {
     expect(screen.getByRole('button', { name: '创建聚合' })).not.toBeNull();
   });
 });
+
+describe('订阅聚合节点骤降通知分区', () => {
+  it('substore 编辑器在有效期与发布开关之间显示分区，默认关闭', () => {
+    render(
+      <EditorBody
+        form={createAggregateForm(null, 'substore')}
+        patch={vi.fn()}
+        resources={[]}
+        subscriptions={[]}
+        errors={[]}
+      />,
+    );
+    const section = screen.getByTestId('node-drop-fields');
+    expect(section).not.toBeNull();
+    expect(screen.getByRole('switch', { name: '节点骤降通知' })).not.toBeChecked();
+    expect(screen.queryByLabelText('最少减少节点数（个）')).toBeNull();
+    const expiry = screen.getByRole('radiogroup', { name: '有效期' });
+    const publish = screen.getByLabelText('发布到公开链接');
+    expect(expiry.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      section.compareDocumentPosition(publish) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it('非订阅聚合编辑器不显示分区', () => {
+    for (const kind of ['rules', 'tvbox', 'book_source', 'file', 'profile', 'ai'] as const) {
+      const { unmount } = render(
+        <EditorBody
+          form={createAggregateForm(null, kind)}
+          patch={vi.fn()}
+          resources={[]}
+          subscriptions={[]}
+          errors={[]}
+        />,
+      );
+      expect(screen.queryByTestId('node-drop-fields')).toBeNull();
+      unmount();
+    }
+  });
+});

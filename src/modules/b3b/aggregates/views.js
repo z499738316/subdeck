@@ -169,6 +169,9 @@ function serializeView(ctx, aggregate, { detail = false } = {}) {
     stats,
     ruleCount: Array.isArray(aggregate.ruleIds) ? aggregate.ruleIds.length : 0,
   };
+  if (aggregate.kind === 'substore') {
+    view.quality = ctx.deps.qualityView?.(aggregate, { detail }) || { latest: null };
+  }
   if (aggregate.kind === 'tvbox') view.cache = ctx.repository.getTvboxCacheInfo(aggregate.id);
   if (detail && aggregate.kind === 'substore')
     view.contentCache = contentCacheInfo(ctx, aggregate.id);

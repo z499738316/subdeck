@@ -57,6 +57,65 @@ const CONTENT_CACHE_ITEM = obj({
   lastError: str(),
 });
 
+const nullable = (schema) => ({ ...schema, type: [schema.type, 'null'] });
+const QUALITY_SUMMARY = obj(
+  { format: str(), nodeCount: int({ minimum: 0 }), statsAt: str(), partial: bool() },
+  ['format', 'nodeCount', 'statsAt', 'partial'],
+);
+const QUALITY_POINT = obj(
+  {
+    format: str(),
+    statsAt: str(),
+    nodeCount: int({ minimum: 0 }),
+    dedupeCount: int({ minimum: 0 }),
+    duplicateCount: int({ minimum: 0 }),
+    protocolCounts: anyObject,
+    regionCounts: anyObject,
+    memberSequence: str(),
+    partial: bool(),
+    repeatCount: int({ minimum: 0 }),
+  },
+  [
+    'format',
+    'statsAt',
+    'nodeCount',
+    'dedupeCount',
+    'duplicateCount',
+    'protocolCounts',
+    'regionCounts',
+    'memberSequence',
+    'partial',
+  ],
+);
+const QUALITY_FAILURE = obj({ category: str(), at: str() }, ['category', 'at']);
+const QUALITY_CHANGE = obj(
+  {
+    kind: str({ enum: ['first', 'same', 'changed'] }),
+    totalDelta: int(),
+    percent: { type: ['number', 'null'] },
+    previousCount: int({ minimum: 0 }),
+    protocolDelta: anyObject,
+    regionDelta: anyObject,
+  },
+  ['kind'],
+);
+const QUALITY_TREND = arr(obj({ at: str(), nodeCount: int({ minimum: 0 }) }, ['at', 'nodeCount']));
+const QUALITY_FORMAT = obj(
+  {
+    format: str(),
+    latest: nullable(QUALITY_POINT),
+    failure: nullable(QUALITY_FAILURE),
+    change: nullable(QUALITY_CHANGE),
+    dropped: bool(),
+    seriesChanged: bool(),
+    trend: QUALITY_TREND,
+  },
+  ['format', 'latest', 'failure', 'change', 'dropped', 'seriesChanged', 'trend'],
+);
+const QUALITY = obj({ latest: nullable(QUALITY_SUMMARY), formats: arr(QUALITY_FORMAT) }, [
+  'latest',
+]);
+
 const AGGREGATE_VIEW = obj(
   {
     id: int(),
@@ -83,6 +142,7 @@ const AGGREGATE_VIEW = obj(
     ruleCount: int({ minimum: 0 }),
     cache: CACHE_INFO,
     contentCache: arr(CONTENT_CACHE_ITEM),
+    quality: QUALITY,
   },
   [
     'id',
@@ -174,6 +234,8 @@ const LIST_QUERY = obj({
 const CONFIG_KEYS = {
   // 整包 profile 的成员是 {name,interval} 对象（2.x 数据形态）；顶层 subscriptions 才是字符串。
   subscriptions: arr(anyObject),
+  // 订阅聚合的节点骤降通知配置（默认关闭）。
+  nodeDrop: anyObject,
   // 旧数据/详情回写时 config 可能带 options（TVBox 等），接受为自由对象。
   options: anyObject,
   ruleType: str(),

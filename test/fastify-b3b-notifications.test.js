@@ -373,10 +373,10 @@ test('旧 PATCH 方法 405 + Allow；无 PATCH 契约', async (t) => {
   assert.match(String(patched.headers.allow || ''), /PUT/);
 });
 
-test('4.8.0 事件枚举：18 项白名单、原 10 项顺序不变、新事件有中文标签', async () => {
+test('4.9.0 事件枚举：19 项白名单、原 10 项顺序不变、新事件有中文标签', async () => {
   const { NOTIFICATION_EVENTS, DEFAULT_CHANNEL_EVENTS, EVENT_LABELS } =
     await import('../src/modules/b3b/notifications/channels.js');
-  assert.equal(NOTIFICATION_EVENTS.length, 18);
+  assert.equal(NOTIFICATION_EVENTS.length, 19);
   assert.deepEqual([...DEFAULT_CHANNEL_EVENTS], NOTIFICATION_EVENTS.slice(0, 10));
   const newEvents = NOTIFICATION_EVENTS.slice(10);
   assert.deepEqual(newEvents, [
@@ -388,6 +388,7 @@ test('4.8.0 事件枚举：18 项白名单、原 10 项顺序不变、新事件�
     'aggregate_expired',
     'backup_succeeded',
     'backup_failed',
+    'subscription_nodes_dropped',
   ]);
   for (const event of newEvents) {
     assert.equal(typeof EVENT_LABELS[event], 'string', `${event} 缺中文标签`);

@@ -22,6 +22,7 @@ const EVENTS = [
   'aggregate_expired',
   'backup_succeeded',
   'backup_failed',
+  'subscription_nodes_dropped',
 ];
 const str = (extra = {}) => ({ type: 'string', ...extra });
 const int = (extra = {}) => ({ type: 'integer', ...extra });
