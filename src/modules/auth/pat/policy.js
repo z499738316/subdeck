@@ -3,6 +3,9 @@
  *
  * 只做纯判定，不依赖 Fastify/DB：
  * - 只读（readonly）：仅 GET/HEAD；其他已注册方法 403（不执行 handler）。
+ * - 只读拒绝面（06-decision-03 S-01）：只读 PAT 403，读写 PAT 与 Cookie 会话可用。
+ *   用于含费用等敏感聚合数据的只读 GET（AI 成本 CSV 导出）：方法本身是 GET，
+ *   不能归入 Cookie-only，也不能沿用“只读 GET 放行”的默认规则。
  * - Cookie-only 高敏面：所有 PAT（含 readwrite）403，仅浏览器 Cookie 会话可用：
  *   备份导出、所有 secrets reveal、所有 token/访问密钥的创建/轮换/删除
  *   （MCP、主机、聚合、状态页、PAT 本身）、主机安装脚本/离线包/安装链接/安装命令、
@@ -44,6 +47,11 @@ const COOKIE_ONLY = new Map(
     ['/api/v1/settings/2fa/setup', ALL_METHODS],
     ['/api/v1/settings/2fa/enable', ALL_METHODS],
     ['/api/v1/settings/2fa/disable', ALL_METHODS],
+    // AI 请求采样：配置/样本/清空全部仅 Cookie 会话（含只读 PAT 也不可查看）
+    ['/api/v1/ai/sampling/config', ALL_METHODS],
+    ['/api/v1/ai/sampling/samples', ALL_METHODS],
+    ['/api/v1/ai/sampling/samples/:id', ALL_METHODS],
+    ['/api/v1/ai/sampling/clear', ALL_METHODS],
     // 备份导出（含 subdeck.db + secret.key）
     ['/api/v1/settings/backup/export', ALL_METHODS],
     // 自动备份配置/状态/立即备份：可改变含 secret.key 的备份去向（外带通道）
@@ -114,6 +122,19 @@ const COOKIE_ONLY = new Map(
 
 export const COOKIE_ONLY_ROUTES = Object.freeze([...COOKIE_ONLY.keys()]);
 
+/**
+ * 只读拒绝面：只读 PAT 403，读写 PAT 放行（Cookie 会话不受 PAT 策略约束）。
+ * 06-decision-03：AI 成本 CSV 导出含费用聚合数据，按裁决收紧为读写 PAT 可用。
+ */
+const READONLY_DENIED = new Map(
+  [['/api/v1/ai/usage/export', new Set(['GET', 'HEAD'])]].map(([url, methods]) => [
+    routeShape(url),
+    methods,
+  ]),
+);
+
+export const READONLY_DENIED_ROUTES = Object.freeze([...READONLY_DENIED.keys()]);
+
 /** 方法统一大写；未知方法按原值参与匹配（非 GET/HEAD 即写方法）。 */
 export function normalizeMethod(method) {
   return String(method || '').toUpperCase();
@@ -132,6 +153,15 @@ export function isCookieOnlyRoute(routeUrl, method) {
   return methods.has(normalizeMethod(method));
 }
 
+/** 该路由 + 方法是否拒绝只读 PAT（读写 PAT 与 Cookie 会话放行）。 */
+export function isReadonlyDeniedRoute(routeUrl, method) {
+  if (typeof routeUrl !== 'string') return false;
+  const methods = READONLY_DENIED.get(routeShape(routeUrl));
+  if (methods === undefined) return false;
+  if (methods === ALL_METHODS) return true;
+  return methods.has(normalizeMethod(method));
+}
+
 /**
  * 评估 PAT 请求是否放行。
  * @returns {{allowed:true}|{allowed:false,status:403,reason:'readonly'|'cookie_only'}}
@@ -139,6 +169,9 @@ export function isCookieOnlyRoute(routeUrl, method) {
 export function evaluatePatAccess({ permission, method, routeUrl }) {
   if (isCookieOnlyRoute(routeUrl, method)) {
     return { allowed: false, status: 403, reason: 'cookie_only' };
+  }
+  if (permission !== 'readwrite' && isReadonlyDeniedRoute(routeUrl, method)) {
+    return { allowed: false, status: 403, reason: 'readonly' };
   }
   if (permission !== 'readwrite' && !isReadMethod(method)) {
     return { allowed: false, status: 403, reason: 'readonly' };

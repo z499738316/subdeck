@@ -8,6 +8,7 @@ import { createB5aGatewayRuntime } from '../modules/b5a/gateway/runtime.js';
 import { createCcAccessLogWriter } from '../modules/b5a/gateway/access-log.js';
 import { createCcDispatcher } from '../modules/b5a/gateway/dispatch.js';
 import { createB5aAiChatService } from '../modules/b5a/ai-chat/service.js';
+import { createSamplingService } from '../modules/ai-gateway/sampling/service.js';
 
 function resolveKeyPath(keyPath, dataDir) {
   if (keyPath) return keyPath;
@@ -43,28 +44,47 @@ export function createB5aServicesFromApp({
     subscriptions,
     loadHolidayCalendar,
     quotaState,
+    samplingRandom: options.b5aSamplingRandom,
+    samplingSink: options.b5aSamplingSink,
+    samplingStore: options.b5aSamplingStore,
   });
 }
 
-export function createB5aServices({
+function createGatewaySampling({
   db,
-  dataDir = '',
-  keyPath = '',
-  crypto = null,
-  fetchImpl = globalThis.fetch,
-  clock = Date.now,
-  getSetting = null,
-  notificationDelivery = null,
-  secretKey = undefined,
-  settingsService = null,
-  subscriptions = null,
-  loadHolidayCalendar = null,
-  quotaState = null,
-} = {}) {
-  if (!db) throw new Error('createB5aServices 需要 db');
-  const secret =
-    secretKey !== undefined ? secretKey : loadSecretKey(resolveKeyPath(keyPath, dataDir));
-  const runtime = createB5aGatewayRuntime({
+  dataDir,
+  clock,
+  samplingRandom,
+  samplingSink,
+  samplingStore,
+}) {
+  return createSamplingService({
+    db,
+    dataDir,
+    now: clock,
+    random: samplingRandom,
+    sink: samplingSink,
+    sampleStore: samplingStore,
+  });
+}
+
+export function createB5aServices(options = {}) {
+  if (!options.db) throw new Error('createB5aServices 需要 db');
+  const bundle = buildB5aBundle(options);
+  return { ...bundle, dispose: () => bundle.sampling.dispose() };
+}
+
+function createBundleRuntime({
+  db,
+  crypto,
+  fetchImpl,
+  clock,
+  getSetting,
+  notificationDelivery,
+  secretKey,
+  loadHolidayCalendar,
+}) {
+  return createB5aGatewayRuntime({
     db,
     crypto,
     fetchImpl,
@@ -76,11 +96,52 @@ export function createB5aServices({
         : typeof notificationDelivery?.handle === 'function'
           ? notificationDelivery.handle
           : null,
+    secretKey,
+    loadHolidayCalendar,
+  });
+}
+
+function buildB5aBundle(options) {
+  const {
+    db,
+    dataDir = '',
+    keyPath = '',
+    crypto = null,
+    fetchImpl = globalThis.fetch,
+    clock = Date.now,
+    getSetting = null,
+    notificationDelivery = null,
+    secretKey = undefined,
+    settingsService = null,
+    subscriptions = null,
+    loadHolidayCalendar = null,
+    quotaState = null,
+    samplingRandom = undefined,
+    samplingSink = undefined,
+    samplingStore = undefined,
+  } = options;
+  const secret =
+    secretKey !== undefined ? secretKey : loadSecretKey(resolveKeyPath(keyPath, dataDir));
+  const runtime = createBundleRuntime({
+    db,
+    crypto,
+    fetchImpl,
+    clock,
+    getSetting,
+    notificationDelivery,
     secretKey: secret,
     loadHolidayCalendar,
   });
   const accessLogWriter = createCcAccessLogWriter({ db, now: clock });
-  const dispatcher = createCcDispatcher({ runtime, accessLogWriter, quotaState });
+  const sampling = createGatewaySampling({
+    db,
+    dataDir,
+    clock,
+    samplingRandom,
+    samplingSink,
+    samplingStore,
+  });
+  const dispatcher = createCcDispatcher({ runtime, accessLogWriter, quotaState, sampling });
   const aiChat = createB5aAiChatService({
     db,
     runtime,
@@ -96,7 +157,7 @@ export function createB5aServices({
     dispatcher,
     // 与 dispatcher 共用同一配额实例；管理端删除密钥/关闭配额时直接清理。
     quotaState: dispatcher.quotaState,
+    sampling,
     aiChat,
-    dispose() {},
   };
 }

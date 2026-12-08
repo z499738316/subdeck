@@ -82,6 +82,7 @@ export async function streamOpenAiPassthrough(
     const data = await readUpstreamJson(response, { metrics, secrets, redactValues });
     metrics?.captureOpenAiUsage(data?.usage);
     metrics?.captureUpstreamModel(data?.model);
+    metrics?.captureStopReason(data?.choices?.[0]?.finish_reason);
     await writeSyntheticSse(res, openAiCompletionToSse(data, { includeUsage }));
     return;
   }

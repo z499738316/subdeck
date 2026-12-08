@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Subdeck API (v1)",
-    "version": "4.10.0",
+    "version": "4.11.0",
     "description": "管理 API 默认使用管理员 Cookie 会话；受保护 /api/v1 路由也接受 Authorization 请求头携带 pat_ 前缀的访问令牌。出现 Authorization 头即进入 PAT 通道，无效/过期/吊销统一 401 且不回落 Cookie；PAT 不用于公开端点。"
   },
   "paths": {
@@ -12947,6 +12947,150 @@
         }
       }
     },
+    "/api/v1/ai/usage/export": {
+      "get": {
+        "operationId": "aiUsageExport",
+        "summary": "导出 AI 用量聚合报表 CSV",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "$ref": "#/components/schemas/CsvExport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "section",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["budget", "channels"]
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["aggregate", "model"]
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["day", "month"]
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["24h", "7d", "30d"]
+            }
+          },
+          {
+            "name": "tzMinutes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": -1439,
+              "maximum": 1439
+            }
+          },
+          {
+            "name": "channel",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/ai/models/actions/fetch": {
       "post": {
         "operationId": "aiModelFetch",
@@ -13079,6 +13223,509 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/AiModelFetchRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/sampling/config": {
+      "get": {
+        "operationId": "aiSamplingConfigGet",
+        "summary": "AI 采样配置（Cookie-only）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSamplingConfigResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "aiSamplingConfigUpdate",
+        "summary": "保存 AI 采样配置（Cookie-only）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSamplingConfigResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiSamplingConfigUpdate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/sampling/samples": {
+      "get": {
+        "operationId": "aiSamplingSampleList",
+        "summary": "AI 采样列表（Cookie-only）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSamplingListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["1h", "6h", "24h", "72h", "all"]
+            }
+          },
+          {
+            "name": "aggregate",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120
+            }
+          },
+          {
+            "name": "model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120
+            }
+          },
+          {
+            "name": "result",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["all", "success", "failed", "aborted"]
+            }
+          },
+          {
+            "name": "errorCategory",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "stream_mid_error",
+                "upstream_rate_limited",
+                "upstream_rejected",
+                "upstream_auth_address",
+                "upstream_unavailable",
+                "gateway_internal",
+                "client_abort"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/ai/sampling/samples/{id}": {
+      "get": {
+        "operationId": "aiSamplingSampleGet",
+        "summary": "AI 采样详情（Cookie-only）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSamplingSampleResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/ai/sampling/clear": {
+      "post": {
+        "operationId": "aiSamplingClear",
+        "summary": "清空 AI 采样数据（Cookie-only）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSamplingClearResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyBody"
               }
             }
           }
@@ -38541,7 +39188,8 @@
                 "costUnknown",
                 "percent",
                 "status",
-                "lastAlertAt"
+                "lastAlertAt",
+                "prediction"
               ],
               "properties": {
                 "scope": {
@@ -38653,6 +39301,44 @@
                 },
                 "lastAlertAt": {
                   "type": "string"
+                },
+                "prediction": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "status",
+                    "percent",
+                    "projectedTokens",
+                    "projectedCost",
+                    "limitAt",
+                    "elapsedPercent"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": ["unavailable", "exhausted", "none", "zero", "ok"]
+                    },
+                    "percent": {
+                      "type": ["number", "null"],
+                      "minimum": 0
+                    },
+                    "projectedTokens": {
+                      "type": ["integer", "null"],
+                      "minimum": 0
+                    },
+                    "projectedCost": {
+                      "type": ["number", "null"],
+                      "minimum": 0
+                    },
+                    "limitAt": {
+                      "type": "string"
+                    },
+                    "elapsedPercent": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    }
+                  }
                 }
               }
             }
@@ -38702,6 +39388,41 @@
                 "type": "boolean"
               }
             }
+          }
+        }
+      },
+      "AiUsageExportQuery": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "section": {
+            "type": "string",
+            "enum": ["budget", "channels"]
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["aggregate", "model"]
+          },
+          "period": {
+            "type": "string",
+            "enum": ["day", "month"]
+          },
+          "range": {
+            "type": "string",
+            "enum": ["24h", "7d", "30d"]
+          },
+          "tzMinutes": {
+            "type": "integer",
+            "minimum": -1439,
+            "maximum": 1439
+          },
+          "channel": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 120
           }
         }
       },
@@ -39467,6 +40188,725 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {}
+      },
+      "AiSamplingConfigView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["enabled", "ratioPercent", "maxPerHour", "retentionHours", "maxTotal"],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "ratioPercent": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "maxPerHour": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "retentionHours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 72
+          },
+          "maxTotal": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "AiSamplingConfigUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["enabled", "ratioPercent", "maxPerHour", "retentionHours"],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "ratioPercent": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "maxPerHour": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "retentionHours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 72
+          }
+        }
+      },
+      "AiSamplingSampleView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "createdAt",
+          "requestId",
+          "aggregateId",
+          "aggregateName",
+          "resourceId",
+          "resourceName",
+          "clientModel",
+          "upstreamModel",
+          "protocol",
+          "endpointType",
+          "isStream",
+          "candidateIndex",
+          "attempts",
+          "upstreamStatus",
+          "clientStatus",
+          "responseType",
+          "usageSource",
+          "firstByteMs",
+          "durationMs",
+          "inputTokens",
+          "outputTokens",
+          "cacheReadTokens",
+          "cacheWriteTokens",
+          "messageCount",
+          "hasSystem",
+          "toolCount",
+          "maxTokens",
+          "stopReason",
+          "errorCategory",
+          "upstreamErrorStatus",
+          "streamError",
+          "abortStage"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "aggregateId": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "aggregateName": {
+            "type": "string"
+          },
+          "resourceId": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "resourceName": {
+            "type": "string"
+          },
+          "clientModel": {
+            "type": "string"
+          },
+          "upstreamModel": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "endpointType": {
+            "type": "string"
+          },
+          "isStream": {
+            "type": "boolean"
+          },
+          "candidateIndex": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "upstreamStatus": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "clientStatus": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "responseType": {
+            "type": "string"
+          },
+          "usageSource": {
+            "type": "string"
+          },
+          "firstByteMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "durationMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "inputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cacheReadTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cacheWriteTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "messageCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "hasSystem": {
+            "type": "boolean"
+          },
+          "toolCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maxTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "stopReason": {
+            "type": "string"
+          },
+          "errorCategory": {
+            "type": "string"
+          },
+          "upstreamErrorStatus": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "streamError": {
+            "type": "boolean"
+          },
+          "abortStage": {
+            "type": "string"
+          }
+        }
+      },
+      "AiSamplingListQuery": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "range": {
+            "type": "string",
+            "enum": ["1h", "6h", "24h", "72h", "all"]
+          },
+          "aggregate": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "result": {
+            "type": "string",
+            "enum": ["all", "success", "failed", "aborted"]
+          },
+          "errorCategory": {
+            "type": "string",
+            "enum": [
+              "stream_mid_error",
+              "upstream_rate_limited",
+              "upstream_rejected",
+              "upstream_auth_address",
+              "upstream_unavailable",
+              "gateway_internal",
+              "client_abort"
+            ]
+          },
+          "q": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        }
+      },
+      "AiSamplingListResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data", "pagination", "meta"],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "createdAt",
+                "requestId",
+                "aggregateId",
+                "aggregateName",
+                "resourceId",
+                "resourceName",
+                "clientModel",
+                "upstreamModel",
+                "protocol",
+                "endpointType",
+                "isStream",
+                "candidateIndex",
+                "attempts",
+                "upstreamStatus",
+                "clientStatus",
+                "responseType",
+                "usageSource",
+                "firstByteMs",
+                "durationMs",
+                "inputTokens",
+                "outputTokens",
+                "cacheReadTokens",
+                "cacheWriteTokens",
+                "messageCount",
+                "hasSystem",
+                "toolCount",
+                "maxTokens",
+                "stopReason",
+                "errorCategory",
+                "upstreamErrorStatus",
+                "streamError",
+                "abortStage"
+              ],
+              "properties": {
+                "id": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                },
+                "aggregateId": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "aggregateName": {
+                  "type": "string"
+                },
+                "resourceId": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "resourceName": {
+                  "type": "string"
+                },
+                "clientModel": {
+                  "type": "string"
+                },
+                "upstreamModel": {
+                  "type": "string"
+                },
+                "protocol": {
+                  "type": "string"
+                },
+                "endpointType": {
+                  "type": "string"
+                },
+                "isStream": {
+                  "type": "boolean"
+                },
+                "candidateIndex": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "attempts": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "upstreamStatus": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "clientStatus": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "responseType": {
+                  "type": "string"
+                },
+                "usageSource": {
+                  "type": "string"
+                },
+                "firstByteMs": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "durationMs": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "inputTokens": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "outputTokens": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "cacheReadTokens": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "cacheWriteTokens": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "messageCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "hasSystem": {
+                  "type": "boolean"
+                },
+                "toolCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "maxTokens": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "stopReason": {
+                  "type": "string"
+                },
+                "errorCategory": {
+                  "type": "string"
+                },
+                "upstreamErrorStatus": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "streamError": {
+                  "type": "boolean"
+                },
+                "abortStage": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "pagination": {
+            "type": "object",
+            "required": ["page", "pageSize", "total", "totalPages", "hasMore"],
+            "additionalProperties": false,
+            "properties": {
+              "page": {
+                "type": "integer"
+              },
+              "pageSize": {
+                "type": "integer"
+              },
+              "total": {
+                "type": "integer"
+              },
+              "totalPages": {
+                "type": "integer"
+              },
+              "hasMore": {
+                "type": "boolean"
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["total", "earliest", "retentionHours", "maxTotal", "facets"],
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "earliest": {
+                "type": "string"
+              },
+              "retentionHours": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 72
+              },
+              "maxTotal": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "facets": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["aggregates", "models"],
+                "properties": {
+                  "aggregates": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "models": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "AiSamplingSampleIdParams": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,11}$"
+          }
+        }
+      },
+      "AiSamplingSampleResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "createdAt",
+              "requestId",
+              "aggregateId",
+              "aggregateName",
+              "resourceId",
+              "resourceName",
+              "clientModel",
+              "upstreamModel",
+              "protocol",
+              "endpointType",
+              "isStream",
+              "candidateIndex",
+              "attempts",
+              "upstreamStatus",
+              "clientStatus",
+              "responseType",
+              "usageSource",
+              "firstByteMs",
+              "durationMs",
+              "inputTokens",
+              "outputTokens",
+              "cacheReadTokens",
+              "cacheWriteTokens",
+              "messageCount",
+              "hasSystem",
+              "toolCount",
+              "maxTokens",
+              "stopReason",
+              "errorCategory",
+              "upstreamErrorStatus",
+              "streamError",
+              "abortStage"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "requestId": {
+                "type": "string"
+              },
+              "aggregateId": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "aggregateName": {
+                "type": "string"
+              },
+              "resourceId": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "resourceName": {
+                "type": "string"
+              },
+              "clientModel": {
+                "type": "string"
+              },
+              "upstreamModel": {
+                "type": "string"
+              },
+              "protocol": {
+                "type": "string"
+              },
+              "endpointType": {
+                "type": "string"
+              },
+              "isStream": {
+                "type": "boolean"
+              },
+              "candidateIndex": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "attempts": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "upstreamStatus": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "clientStatus": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "responseType": {
+                "type": "string"
+              },
+              "usageSource": {
+                "type": "string"
+              },
+              "firstByteMs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "durationMs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "inputTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "outputTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "cacheReadTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "cacheWriteTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "messageCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "hasSystem": {
+                "type": "boolean"
+              },
+              "toolCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "maxTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "stopReason": {
+                "type": "string"
+              },
+              "errorCategory": {
+                "type": "string"
+              },
+              "upstreamErrorStatus": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "streamError": {
+                "type": "boolean"
+              },
+              "abortStage": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "AiSamplingConfigResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["enabled", "ratioPercent", "maxPerHour", "retentionHours", "maxTotal"],
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "ratioPercent": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "maxPerHour": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000
+              },
+              "retentionHours": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 72
+              },
+              "maxTotal": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      },
+      "AiSamplingClearResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["deleted"],
+            "properties": {
+              "deleted": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
       },
       "B4HostView": {
         "type": "object",

@@ -4,6 +4,8 @@
  * 路由级策略只能看到方法与路径；由 body/query 决定的凭据写入或明文导出必须在
  * handler 内拒绝：统一写 pat.write_denied（reason=cookie_only，受 60 秒节流），
  * 返回 403 且不执行后续业务/写库逻辑。仅作用于 PAT；Cookie 会话行为不变。
+ * 06-decision-03 S-01 另增“只读拒绝”兜底：读写 PAT 放行、只读 PAT 403
+ * （reason=readonly），与 Cookie-only 区分。
  */
 import { createApiError } from '../errors.js';
 import { writePatDenied } from '../pat-audit.js';
@@ -40,6 +42,23 @@ export async function denyPatCookieOnly(context, request) {
 export async function denyPatRequest(context, request) {
   if (!isPatRequest(request)) return;
   await denyPatCookieOnly(context, request);
+}
+
+/**
+ * 只读拒绝路由的 handler 级兜底（S-01）：读写 PAT 放行，只读 PAT 403。
+ * 用于方法为 GET/HEAD、但不能沿用“只读 PAT 可读”的敏感聚合导出。
+ */
+export async function denyPatReadOnlyRequest(context, request) {
+  if (!isPatRequest(request)) return;
+  if (request.auth?.permission === 'readwrite') return;
+  const username = await adminUsername(context);
+  writePatDenied({
+    auditWriter: context?.auditWriter,
+    getAdminUsername: () => username,
+    request,
+    reason: 'readonly',
+  });
+  throw createApiError(403, 'forbidden');
 }
 
 /** PAT 提交任一敏感 body 字段（如 accessToken/clearAccessToken）时 403。 */

@@ -258,6 +258,14 @@ export function makeAiUsage(overrides: Record<string, unknown> = {}): Record<str
         percent: 60,
         status: 'ok',
         lastAlertAt: '',
+        prediction: {
+          status: 'ok',
+          percent: 62.5,
+          projectedTokens: 1200,
+          projectedCost: 6.4,
+          limitAt: '',
+          elapsedPercent: 96,
+        },
       },
     ],
     pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1, hasMore: false },
@@ -388,5 +396,83 @@ export function makeTraffic(overrides: Record<string, unknown> = {}): Record<str
       ai: makeTrafficAi(),
       ...overrides,
     },
+  };
+}
+
+export function makeSamplingConfig(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    data: {
+      enabled: false,
+      ratioPercent: 10,
+      maxPerHour: 100,
+      retentionHours: 24,
+      maxTotal: 20_000,
+      ...overrides,
+    },
+  };
+}
+
+export function makeSamplingSample(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id: 1,
+    createdAt: '2026-12-08T04:00:00.000Z',
+    requestId: 'req-sample-1',
+    aggregateId: 1,
+    aggregateName: '聚合 A',
+    resourceId: 1,
+    resourceName: '资源 A',
+    clientModel: 'model-a',
+    upstreamModel: 'up-model-a',
+    protocol: 'openai',
+    endpointType: 'chat',
+    isStream: false,
+    candidateIndex: 1,
+    attempts: 1,
+    upstreamStatus: 200,
+    clientStatus: 200,
+    responseType: 'json',
+    usageSource: 'upstream',
+    firstByteMs: 30,
+    durationMs: 120,
+    inputTokens: 12,
+    outputTokens: 7,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    messageCount: 1,
+    hasSystem: false,
+    toolCount: 0,
+    maxTokens: 0,
+    stopReason: 'stop',
+    errorCategory: 'none',
+    upstreamErrorStatus: 0,
+    streamError: false,
+    abortStage: '',
+    ...overrides,
+  };
+}
+
+export function makeSamplingPage(count = 0, overrides: Record<string, unknown> = {}) {
+  const items = Array.from({ length: count }, (_, index) =>
+    makeSamplingSample({
+      id: index + 1,
+      requestId: `req-sample-${index + 1}`,
+      createdAt: new Date(Date.parse('2026-12-08T04:00:00.000Z') - index * 60_000).toISOString(),
+    }),
+  );
+  return {
+    data: items,
+    pagination: { page: 1, pageSize: 50, total: count, totalPages: 1, hasMore: false },
+    meta: {
+      total: count,
+      earliest: items.at(-1)?.createdAt ?? '',
+      retentionHours: 24,
+      maxTotal: 20_000,
+      facets: { aggregates: ['聚合 A'], models: ['model-a'] },
+    },
+    ...overrides,
   };
 }

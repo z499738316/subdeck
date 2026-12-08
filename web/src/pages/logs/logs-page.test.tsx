@@ -8,6 +8,8 @@ import {
   makeAiUsage,
   makeAuditPage,
   makeDeliveriesPage,
+  makeSamplingConfig,
+  makeSamplingPage,
   makeSettingsResponse,
   makeTraffic,
 } from './logs-fixtures';
@@ -20,6 +22,8 @@ const apiMocks = vi.hoisted(() => ({
   auditLogs: vi.fn(),
   notificationDeliveries: vi.fn(),
   settings: vi.fn(),
+  samplingConfig: vi.fn(),
+  samplingSamples: vi.fn(),
 }));
 
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
@@ -65,6 +69,8 @@ beforeEach(() => {
   apiMocks.auditLogs.mockResolvedValue(makeAuditPage({ items: [] }));
   apiMocks.notificationDeliveries.mockResolvedValue(makeDeliveriesPage(3));
   apiMocks.settings.mockResolvedValue(makeSettingsResponse());
+  apiMocks.samplingConfig.mockResolvedValue(makeSamplingConfig());
+  apiMocks.samplingSamples.mockResolvedValue(makeSamplingPage(0));
 });
 
 describe('统计与日志默认 tab', () => {
@@ -76,11 +82,16 @@ describe('统计与日志默认 tab', () => {
     expect(screen.getByTestId('location').textContent).toBe('');
   });
 
-  it('五个 tab 均可直达并从 URL 恢复', async () => {
+  it('六个 tab 均可直达并从 URL 恢复', async () => {
     const { unmount } = renderPage('/logs?tab=ai');
     expect(tab(/AI 用量/)).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByTestId('tab-ai')).toBeInTheDocument();
     unmount();
+
+    const sampling = renderPage('/logs?tab=sampling');
+    expect(tab(/AI 采样/)).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByTestId('tab-sampling')).toBeInTheDocument();
+    sampling.unmount();
 
     const access = renderPage('/logs?tab=access');
     expect(tab(/访问日志/)).toHaveAttribute('aria-selected', 'true');

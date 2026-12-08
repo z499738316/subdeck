@@ -18,6 +18,7 @@ import {
   handleGetServerTools,
   handleUpdateServerTools,
 } from '../src/http/fastify/routes/b5b-mcp-servers-handlers.js';
+import { denyPatReadOnlyRequest } from '../src/http/fastify/routes/pat-cookie-only.js';
 import { seedAiResource, seedResource } from './helpers/b3b-seed.js';
 import { PUBLIC_TEST_URL } from './helpers/b3b-resources-fixtures.js';
 import { createFetchStub, responseJson, responseText } from './helpers/b3c-stubs.js';
@@ -81,6 +82,12 @@ const COOKIE_ONLY_CASES = [
   ['POST', '/api/v1/settings/2fa/enable'],
   ['POST', '/api/v1/settings/2fa/disable'],
   ['POST', '/api/v1/settings/backup/export'],
+  // AI 请求采样：配置/样本/清空全部 Cookie-only
+  ['GET', '/api/v1/ai/sampling/config'],
+  ['PUT', '/api/v1/ai/sampling/config'],
+  ['GET', '/api/v1/ai/sampling/samples'],
+  ['GET', '/api/v1/ai/sampling/samples/1'],
+  ['POST', '/api/v1/ai/sampling/clear'],
   ['GET', '/api/v1/settings/backup/auto'],
   ['PUT', '/api/v1/settings/backup/auto'],
   ['GET', '/api/v1/settings/backup/auto/status'],
@@ -918,6 +925,32 @@ function handlerContextSpy() {
   };
   return { context, state };
 }
+
+test('S-01 handler 级兜底：只读 PAT 导出 403（reason=readonly），读写 PAT 与 Cookie 放行', async () => {
+  const { context, state } = handlerContextSpy();
+  const base = {
+    method: 'GET',
+    auth: { kind: 'pat', tokenId: 9101, tokenName: 'ro-export', permission: 'readonly' },
+    raw: { url: '/api/v1/ai/usage/export?section=budget', headers: {} },
+    headers: {},
+  };
+  await assert.rejects(
+    () => denyPatReadOnlyRequest(context, base),
+    (err) => err.status === 403 && err.extra?.code === 'forbidden',
+  );
+  assert.equal(state.audits.length, 1);
+  assert.equal(state.audits[0].action, 'pat.write_denied');
+  assert.equal(state.audits[0].detail.reason, 'readonly');
+  // 读写 PAT 放行（不写拒绝审计）。
+  await denyPatReadOnlyRequest(context, {
+    ...base,
+    auth: { ...base.auth, tokenId: 9102, permission: 'readwrite' },
+    raw: { url: '/api/v1/ai/usage/export', headers: {} },
+  });
+  // Cookie 会话没有 PAT auth，直接放行。
+  await denyPatReadOnlyRequest(context, { ...base, auth: undefined });
+  assert.equal(state.audits.length, 1);
+});
 
 test('S-09 handler 级兜底：PAT 在 tools 刷新/spawn 前 403，不触碰 tools 服务', async () => {
   const cases = [

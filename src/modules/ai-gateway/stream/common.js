@@ -76,6 +76,7 @@ function markOpenAiChunkMetrics(chunk, eventName, metrics) {
   }
   metrics.captureOpenAiUsage(chunk?.usage);
   metrics.captureUpstreamModel(chunk?.model);
+  metrics.captureStopReason(chunk?.choices?.[0]?.finish_reason);
 }
 
 export {

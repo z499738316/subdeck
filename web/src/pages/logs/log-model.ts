@@ -121,6 +121,15 @@ export interface NotifyLog {
   durationMs: number;
 }
 
+export interface AiBudgetPrediction {
+  status: 'unavailable' | 'exhausted' | 'none' | 'zero' | 'ok' | string;
+  percent: number | null;
+  projectedTokens: number | null;
+  projectedCost: number | null;
+  limitAt: string;
+  elapsedPercent: number;
+}
+
 export interface AiBudgetRow {
   scopeId: number;
   name: string;
@@ -143,6 +152,7 @@ export interface AiBudgetRow {
   percent: number | null;
   status: string;
   lastAlertAt: string;
+  prediction: AiBudgetPrediction | null;
 }
 
 export interface AiUsageData {
@@ -337,6 +347,21 @@ export function parseNotifyPage(raw: NotificationDeliveryListResponse): NotifyPa
   };
 }
 
+function parsePrediction(value: unknown): AiBudgetPrediction | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const raw = value as JsonObject;
+  const status = text(raw.status);
+  if (!status) return null;
+  return {
+    status,
+    percent: optNumber(raw.percent),
+    projectedTokens: optNumber(raw.projectedTokens),
+    projectedCost: optNumber(raw.projectedCost),
+    limitAt: text(raw.limitAt),
+    elapsedPercent: num(raw.elapsedPercent),
+  };
+}
+
 function parseBudgetItem(value: JsonObject): AiBudgetRow {
   const limits = record(value.limits);
   return {
@@ -361,6 +386,7 @@ function parseBudgetItem(value: JsonObject): AiBudgetRow {
     percent: optNumber(value.percent),
     status: text(value.status) || 'ok',
     lastAlertAt: text(value.lastAlertAt),
+    prediction: parsePrediction(value.prediction),
   };
 }
 

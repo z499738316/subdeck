@@ -97,6 +97,7 @@ const USAGE_ITEM_KEYS = [
   'percent',
   'status',
   'lastAlertAt',
+  'prediction',
 ];
 
 function assertUsageShape(body) {

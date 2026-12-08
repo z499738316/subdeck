@@ -67,6 +67,7 @@ export async function streamAnthropicUpstream(
     const message = await readUpstreamJson(response, { metrics, secrets, redactValues });
     metrics?.captureAnthropicUsage(message?.usage);
     metrics?.captureUpstreamModel(message?.model);
+    metrics?.captureStopReason(message?.stop_reason);
     await writeSyntheticSse(res, anthropicMessageToSse(message));
     return;
   }
@@ -137,6 +138,7 @@ export async function streamOpenAiUpstream(
     const data = await readUpstreamJson(response, { metrics, secrets, redactValues });
     metrics?.captureOpenAiUsage(data?.usage);
     metrics?.captureUpstreamModel(data?.model);
+    metrics?.captureStopReason(data?.choices?.[0]?.finish_reason);
     await writeSyntheticSse(res, anthropicMessageToSse(openAiResponseToAnthropic(data, { model })));
     return;
   }

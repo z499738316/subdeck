@@ -52,6 +52,7 @@ export const BACKGROUND_TASK_NAMES = Object.freeze([
   'startHolidayRefreshScheduler',
   'startLogRetention',
   'startBackupAuto',
+  'startAiSamplingRetention',
 ]);
 
 export function notifySourceSyncFailure(ctx, row, err) {
@@ -439,6 +440,20 @@ function startLogRetention(ctx) {
   );
 }
 
+function startAiSamplingRetention(ctx) {
+  if (ctx.stopped.has('ai-sampling-retention')) return;
+  const service = ctx.services?.b5a?.sampling;
+  if (!service || typeof service.runRetention !== 'function') return;
+  const run = () => service.runRetention();
+  // 启动即清理一次；之后每小时（失败只 warn，不影响其他保留任务与请求路径）。
+  guarded(ctx, 'AI 采样保留清理', run);
+  setTimer(
+    ctx,
+    'ai-sampling-retention',
+    setInterval(() => guarded(ctx, 'AI 采样保留清理', run), HOUR),
+  );
+}
+
 function startBackupAuto(ctx) {
   if (ctx.stopped.has('backup-auto')) return;
   const service = ctx.services?.backupAuto;
@@ -515,6 +530,8 @@ export function createBackgroundTasks({
     stopLogRetention: () => stopTask(ctx, 'log-retention'),
     startBackupAuto: () => startBackupAuto(ctx),
     stopBackupAuto: () => stopTask(ctx, 'backup-auto'),
+    startAiSamplingRetention: () => startAiSamplingRetention(ctx),
+    stopAiSamplingRetention: () => stopTask(ctx, 'ai-sampling-retention'),
     stopAll: () => {
       for (const name of [...ctx.timers.keys()]) clearTimer(ctx, name);
     },

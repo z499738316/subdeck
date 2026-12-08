@@ -6,6 +6,7 @@ import {
   evaluateBudgetUsage,
   normalizeAiBudget,
 } from '../../../shared/ai/budget-config.js';
+import { computeBudgetPrediction } from '../../../shared/ai/budget-forecast.js';
 import {
   aiBillingScopeForRow,
   aiEffectivePricingForRow,
@@ -133,6 +134,14 @@ function reportItem(db, item, periodType, now, enforcement) {
     { enforcement, tokenBudget: item.tokenBudget },
   );
   const lastAlertAt = [usage.softAlertAt, usage.hardAlertAt].filter(Boolean).sort().pop() || '';
+  const prediction = computeBudgetPrediction({
+    budget: item.budget,
+    usage: { tokens: usage.tokens, cost: usage.cost },
+    periodType,
+    tokenBudget: item.tokenBudget,
+    range,
+    now,
+  });
   return {
     scope: item.scopeType,
     scopeId: item.scopeId,
@@ -161,31 +170,45 @@ function reportItem(db, item, periodType, now, enforcement) {
     percent: evaluated.percent,
     status: evaluated.status,
     lastAlertAt,
+    prediction,
+  };
+}
+
+/** 全量报表（导出用）：不分页，保持与分页响应同一排序与口径。 */
+function buildReport(db, query, now) {
+  const scopeType = query.scope === 'model' ? 'model' : 'aggregate';
+  const periodType = query.period === 'month' ? 'month' : 'day';
+  const enforcement = readAiBudgetEnforcement(db);
+  const list = scopeType === 'model' ? configuredModels(db) : configuredAggregates(db);
+  const items = list.map((item) => reportItem(db, item, periodType, now, enforcement));
+  items.sort((a, b) => (b.percent ?? -1) - (a.percent ?? -1) || a.name.localeCompare(b.name));
+  const range = budgetPeriodRange(periodType, now);
+  return {
+    items,
+    meta: {
+      scope: scopeType,
+      period: periodType,
+      periodKey: range.key,
+      resetAt: new Date(range.resetAtMs).toISOString(),
+      enforcement,
+    },
   };
 }
 
 export function createAiUsageService({ db, clock = Date.now } = {}) {
   if (!db) throw new Error('AI 用量服务需要 db');
-  return function usageReport(query = {}) {
+  function usageReport(query = {}) {
     const now = clock();
-    const scopeType = query.scope === 'model' ? 'model' : 'aggregate';
-    const periodType = query.period === 'month' ? 'month' : 'day';
-    const enforcement = readAiBudgetEnforcement(db);
-    const list = scopeType === 'model' ? configuredModels(db) : configuredAggregates(db);
-    const items = list.map((item) => reportItem(db, item, periodType, now, enforcement));
-    items.sort((a, b) => (b.percent ?? -1) - (a.percent ?? -1) || a.name.localeCompare(b.name));
+    const report = buildReport(db, query, now);
     const { page, pageSize, offset } = readPagination(query);
-    const range = budgetPeriodRange(periodType, now);
     return {
-      items: items.slice(offset, offset + pageSize),
-      pagination: paginationOf({ page, pageSize, total: items.length }),
-      meta: {
-        scope: scopeType,
-        period: periodType,
-        periodKey: range.key,
-        resetAt: new Date(range.resetAtMs).toISOString(),
-        enforcement,
-      },
+      items: report.items.slice(offset, offset + pageSize),
+      pagination: paginationOf({ page, pageSize, total: report.items.length }),
+      meta: report.meta,
     };
+  }
+  usageReport.all = function usageReportAll(query = {}) {
+    return buildReport(db, query, clock()).items;
   };
+  return usageReport;
 }

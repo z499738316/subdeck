@@ -23,6 +23,8 @@ export interface RequestOptions {
 export interface FileResult {
   blob: Blob;
   filename: string;
+  /** 导出元数据：X-Export-Rows / X-Export-Truncated（非导出下载为 undefined）。 */
+  meta?: { rows: number; truncated: boolean };
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -327,5 +329,13 @@ export async function requestFile(
     filenameFromDisposition(response.headers.get('content-disposition') || ''),
     fallbackName,
   );
-  return { blob: await response.blob(), filename };
+  const rowsHeader = response.headers.get('x-export-rows');
+  const rows = rowsHeader === null ? Number.NaN : Number(rowsHeader);
+  const meta = Number.isFinite(rows)
+    ? {
+        rows,
+        truncated: response.headers.get('x-export-truncated') === 'true',
+      }
+    : undefined;
+  return { blob: await response.blob(), filename, meta };
 }

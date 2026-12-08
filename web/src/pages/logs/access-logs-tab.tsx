@@ -35,6 +35,7 @@ function AccessLogTable({
   onRetry,
   onRowOpen,
   onPageChange,
+  empty,
 }: {
   data: LogPage<AccessLog> | undefined;
   isLoading: boolean;
@@ -42,6 +43,7 @@ function AccessLogTable({
   onRetry: () => void;
   onRowOpen: (row: AccessLog) => void;
   onPageChange: (page: number) => void;
+  empty: React.ReactNode;
 }) {
   return (
     <div className="rounded-lg border border-border-soft bg-surface p-3">
@@ -54,7 +56,7 @@ function AccessLogTable({
         getRowId={(row) => String(row.id)}
         onRowOpen={onRowOpen}
         rowLabel={(row) => `访问日志 #${row.id}`}
-        empty={<span className="text-meta text-muted">当前筛选条件下没有访问记录。</span>}
+        empty={empty}
         ariaLabel="访问日志"
         caption="访问日志，包含类型、目标、访问密钥、摘要、状态、流量、耗时与来源"
         testId="access-logs-table"
@@ -107,6 +109,7 @@ const CLEAR_ACCESS_PATCH: LogsPatch = {
   combo: null,
   stream: null,
   accessKey: null,
+  fromSample: null,
   page: null,
 };
 
@@ -174,6 +177,7 @@ export function AccessLogsTab() {
   const stream = params.get('stream') === '1';
   const accessKeyId = positiveIntParam(params, 'accessKey');
   const page = pageParam(params);
+  const fromSample = params.get('fromSample') === '1';
   const [selected, setSelected] = React.useState<AccessLog | null>(null);
 
   const statsRange = range === '90d' ? '30d' : range;
@@ -207,6 +211,13 @@ export function AccessLogsTab() {
         onRetry={() => void query.refetch()}
         onRowOpen={setSelected}
         onPageChange={(next) => patch(pagePatch(next))}
+        empty={
+          <span className="text-meta text-muted">
+            {fromSample && q && data?.total === 0
+              ? '没有匹配的访问日志；该请求可能已超过访问日志保留期。'
+              : '当前筛选条件下没有访问记录。'}
+          </span>
+        }
       />
       <p className="text-meta text-muted">
         访问日志保留 {retentionDays} 天（可在「日志设置」调整）；查询参数不会记录， 公开链接中的

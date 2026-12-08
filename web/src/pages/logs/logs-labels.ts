@@ -1,7 +1,7 @@
 import type { AuditChange } from './log-model';
 import { text } from './logs-util';
 
-export const LOG_TABS = ['traffic', 'ai', 'access', 'audit', 'notify'] as const;
+export const LOG_TABS = ['traffic', 'ai', 'sampling', 'access', 'audit', 'notify'] as const;
 export type LogTab = (typeof LOG_TABS)[number];
 
 export const TRAFFIC_RANGES = ['24h', '7d', '30d'] as const;
@@ -12,9 +12,12 @@ export const AUDIT_RANGES = ['7d', '30d', '90d', 'all'] as const;
 export type AuditRange = (typeof AUDIT_RANGES)[number];
 
 const RANGE_LABELS: Record<string, string> = {
+  '1h': '1 小时',
+  '6h': '6 小时',
   '24h': '24 小时',
   '7d': '7 天',
   '30d': '30 天',
+  '72h': '72 小时',
   '90d': '90 天',
   all: '全部时间',
 };
@@ -73,6 +76,7 @@ const TARGET_TYPE_LABELS: Record<string, string> = {
   notification_channel: '通知渠道',
   pat_token: '访问令牌',
   backup: '备份',
+  ai: 'AI 用量',
 };
 
 export function targetTypeLabel(value: unknown): string {
@@ -129,6 +133,9 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   'pat.create': '创建访问令牌',
   'pat.revoke': '吊销访问令牌',
   'pat.write_denied': '访问令牌越权',
+  'ai_usage.export': '导出 AI 用量',
+  'ai_sampling.update': '更新 AI 采样配置',
+  'ai_sampling.clear': '清空 AI 采样数据',
 };
 
 export function auditActionLabel(action: string): string {

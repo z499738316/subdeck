@@ -70,7 +70,7 @@ function columns(db, table) {
 
 function assertBaseline(db) {
   const tables = tableNames(db);
-  assert.equal(tables.length, 55, tables.join(','));
+  assert.equal(tables.length, 56, tables.join(','));
   assert.ok(tables.includes('schema_migrations'));
   assert.equal(
     tables.some((name) => name.startsWith('b4_') || name.startsWith('family_')),

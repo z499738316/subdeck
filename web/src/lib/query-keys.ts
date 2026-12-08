@@ -104,6 +104,8 @@ export const queryKeys = {
   auditLogs: (params?: KeyParams) => withParams(['logs', 'audit'], params),
 
   aiUsage: (params?: KeyParams) => withParams(['ai', 'usage'], params),
+  aiSamplingConfig: ['ai', 'sampling', 'config'] as const,
+  aiSamplingSamples: (params?: KeyParams) => withParams(['ai', 'sampling', 'samples'], params),
   aiHolidays: ['ai', 'holidays'] as const,
 };
 

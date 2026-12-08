@@ -140,7 +140,7 @@ test('脱敏 41 表副本：计数/集合/源 SHA/完整性/清理', (t) => {
     assert.equal(targetDb.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
     assert.equal(targetDb.prepare('PRAGMA foreign_key_check').all().length, 0);
     const targetTables = listTables(targetDb);
-    assert.equal(targetTables.length, 55);
+    assert.equal(targetTables.length, 56);
     assert.equal(targetTables.includes('family_services'), false);
     for (const table of COPY_ORDER)
       assert.equal(countRows(targetDb, table), sourceCounts[table], table);

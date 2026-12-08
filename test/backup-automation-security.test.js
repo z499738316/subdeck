@@ -1,6 +1,6 @@
 /*
  * 安全红线接线：静态层拒绝备份扩展名、logger 脱敏 passphrase、新路由全部 Cookie-only、
- * CSRF/Origin 未豁免、无新增数据库迁移、访问日志不回显凭据。
+ * CSRF/Origin 未豁免、迁移清单固定（001–007，不依赖未跟踪状态）、访问日志不回显凭据。
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -65,7 +65,7 @@ test('logger：passphrase / BACKUP_PASSPHRASE 值不进入日志', () => {
   assert.ok(!text.includes('SENTINEL-PASSPHRASE'), text);
 });
 
-test('路由：四个新接口全部 Cookie-only、无 auth/csrf 豁免、无新增迁移', async (t) => {
+test('路由：四个新接口全部 Cookie-only、无 auth/csrf 豁免、迁移清单固定', async (t) => {
   const ctx = await createBackupApp({ env: {} });
   t.after(() => closeB3b(ctx));
   const routes = ctx.app.routeManifest.filter((route) =>
@@ -86,17 +86,21 @@ test('路由：四个新接口全部 Cookie-only、无 auth/csrf 豁免、无新
   );
   assert.equal(diff.status, 0);
   assert.equal(diff.stdout.trim(), '', '不得修改既有数据库迁移');
-  // 005 已在 base；允许追加 006（监控断言/维护/事件），其他新增迁移仍阻断。
-  const untracked = spawnSync(
-    'git',
-    ['ls-files', '--others', '--exclude-standard', 'src/platform/migrations'],
-    { cwd: REPO_ROOT, encoding: 'utf8' },
-  );
-  const added = untracked.stdout
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean);
-  assert.deepEqual(added, ['src/platform/migrations/sql/006_monitoring_assertions_events.sql']);
+  // AC-12：按实际迁移文件断言，不依赖“是否已提交”（git ls-files --others 在
+  // 提交后为空、干净检出即红）。001–006 已发布，本批允许追加 007，其他多余文件仍阻断。
+  const migrationFiles = fs
+    .readdirSync(path.join(REPO_ROOT, 'src/platform/migrations/sql'))
+    .filter((name) => name.endsWith('.sql'))
+    .sort();
+  assert.deepEqual(migrationFiles, [
+    '001_baseline_3_0.sql',
+    '002_monitoring_alerts.sql',
+    '003_aggregate_access_keys.sql',
+    '004_pat_tokens.sql',
+    '005_subscription_node_stats.sql',
+    '006_monitoring_assertions_events.sql',
+    '007_ai_request_samples.sql',
+  ]);
 });
 
 test('访问日志/错误体不回显远程密码与口令', async (t) => {

@@ -25,10 +25,12 @@ export async function sendOpenAiNonStreaming(
     // 转换会覆写 model 字段，实际模型名必须在转换前采集。
     metrics?.captureAnthropicUsage(data?.usage);
     metrics?.captureUpstreamModel(data?.model);
+    metrics?.captureStopReason(data?.stop_reason);
     data = anthropicResponseToOpenAi(data, { model });
   } else {
     metrics?.captureOpenAiUsage(data?.usage);
     metrics?.captureUpstreamModel(data?.model);
+    metrics?.captureStopReason(data?.choices?.[0]?.finish_reason);
   }
   res.writeHead(200, {
     'content-type': 'application/json; charset=utf-8',
@@ -57,10 +59,12 @@ export async function sendNonStreaming(
     // 转换会覆写 model 字段，实际模型名必须在转换前采集。
     metrics?.captureOpenAiUsage(data?.usage);
     metrics?.captureUpstreamModel(data?.model);
+    metrics?.captureStopReason(data?.choices?.[0]?.finish_reason);
     data = openAiResponseToAnthropic(data, { model });
   } else {
     metrics?.captureAnthropicUsage(data?.usage);
     metrics?.captureUpstreamModel(data?.model);
+    metrics?.captureStopReason(data?.stop_reason);
   }
   res.writeHead(200, {
     'content-type': 'application/json; charset=utf-8',

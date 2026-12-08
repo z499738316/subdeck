@@ -3,6 +3,7 @@ import { useIsFetching } from '@tanstack/react-query';
 import {
   Activity,
   Bell,
+  FlaskConical,
   RefreshCw,
   ScrollText,
   ShieldCheck,
@@ -14,6 +15,7 @@ import { PageHeader } from '@/components/common/page-header';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AccessLogsTab } from './access-logs-tab';
 import { AiUsageTab } from './ai-tab';
+import { AiSamplingTab } from './ai-sampling-tab';
 import { AuditLogsTab } from './audit-logs-tab';
 import { LogSettingsDialog } from './log-settings-dialog';
 import { LOG_TABS, type LogTab } from './logs-labels';
@@ -32,6 +34,11 @@ const TAB_META: { value: LogTab; label: string; icon: React.ReactNode }[] = [
     value: 'ai',
     label: 'AI 用量',
     icon: <Sparkles aria-hidden className="size-[18px]" />,
+  },
+  {
+    value: 'sampling',
+    label: 'AI 采样',
+    icon: <FlaskConical aria-hidden className="size-[18px]" />,
   },
   {
     value: 'access',
@@ -115,6 +122,9 @@ function logsTabs({
       <TabsContent value="ai">
         <AiUsageTab />
       </TabsContent>
+      <TabsContent value="sampling">
+        <AiSamplingTab />
+      </TabsContent>
       <TabsContent value="access">
         <AccessLogsTab />
       </TabsContent>
@@ -157,7 +167,7 @@ export default function LogsPage() {
     <div className="flex flex-col" data-testid="page-logs">
       <PageHeader
         title="统计与日志"
-        description="流量、AI 用量与访问/操作日志。"
+        description="流量、AI 用量、采样与访问/操作日志。"
         actions={
           <LogsHeaderActions
             fetching={fetching}

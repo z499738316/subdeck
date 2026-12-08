@@ -77,6 +77,7 @@ function createUsageMetrics({ isStream = false, requestType = 'messages' } = {})
     requestType,
     upstreamResponseModel: '',
     upstreamRequestId: '',
+    stopReason: '',
     inputTokens: 0,
     outputTokens: 0,
     cacheReadTokens: 0,
@@ -104,6 +105,12 @@ function createUsageMetrics({ isStream = false, requestType = 'messages' } = {})
     captureUpstreamModel(value) {
       captureUpstreamModel(this, value);
     },
+    /** 只记归一前的原始字段值（枚举归一在采样层做），不保留响应体引用。 */
+    captureStopReason(value) {
+      if (value === undefined || value === null) return;
+      const text = String(value).trim().slice(0, 64);
+      if (text) this.stopReason = text;
+    },
   };
   return metrics;
 }
@@ -126,6 +133,8 @@ function captureAnthropicSseBlock(block, metrics) {
       metrics.captureUpstreamModel(event.message?.model);
     } else if (event?.type === 'message_delta') {
       metrics.captureAnthropicUsage(event.usage);
+      // message_delta.delta.stop_reason：只取字符串枚举后立刻丢弃整帧。
+      metrics.captureStopReason(event.delta?.stop_reason);
     }
   } catch {
     /* 指标采集失败不影响流转发 */
@@ -168,6 +177,7 @@ function reportUsage(onUsage, metrics, { model = '', upstreamModel = '' } = {}) 
     if (metrics.noUsageFromUpstream) detail.no_usage_from_upstream = true;
     if (metrics.streamError) detail.stream_error = true;
     const payload = {
+      ...(metrics.stopReason ? { stopReason: metrics.stopReason } : {}),
       model,
       upstreamModel: sentModel,
       inputTokens: metrics.inputTokens,

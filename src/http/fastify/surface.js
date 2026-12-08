@@ -17,6 +17,7 @@ import { registerNotificationsRoutes } from './routes/notifications-routes.js';
 import { registerB3cCheckRunRoutes } from './routes/b3c-check-runs-routes.js';
 import { registerB3cCheckViewRoutes } from './routes/b3c-check-view-routes.js';
 import { registerB3cAiRoutes } from './routes/b3c-ai-routes.js';
+import { registerAiSamplingRoutes } from './routes/ai-sampling-routes.js';
 import { registerB4HostsRoutes } from './routes/b4-hosts-routes.js';
 import { registerB4MonitorsRoutes } from './routes/b4-monitors-routes.js';
 import { registerB4StatusPagesRoutes } from './routes/b4-status-pages-routes.js';
@@ -71,6 +72,7 @@ export async function registerSurface(app, options = {}) {
     }
     if (options.services.b5a) {
       registerB5aAiChatRoutes(app, { ...routeContext, b5a: options.services.b5a });
+      registerAiSamplingRoutes(app, routeContext);
     }
     if (options.services.b5b) {
       registerB5bMcpRoutes(app, { ...routeContext, b5b: options.services.b5b });

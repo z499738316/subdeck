@@ -11,6 +11,7 @@ import { DataTable } from '@/components/common/data-table';
 import type { dataTableFeatures } from '@/components/common/data-table-features';
 import { SectionPanel } from '@/components/common/section-panel';
 import { formatCompact, formatCost, formatMs, formatNumber, formatPercent } from '@/lib/format';
+import { AiUsageExportButton } from './ai-usage-export-button';
 import type { AiChannel } from './traffic-model';
 
 type ChannelColumn = ColumnDef<typeof dataTableFeatures, AiChannel>;
@@ -173,19 +174,38 @@ function ChannelSelect({
   );
 }
 
-export function AiChannelsTable({ channels }: { channels: AiChannel[] }) {
+export function AiChannelsTable({ channels, range }: { channels: AiChannel[]; range: string }) {
   const [selected, setSelected] = React.useState('');
   const effective = channels.some((channel) => channelKey(channel) === selected) ? selected : '';
   const filtered = effective
     ? channels.filter((channel) => channelKey(channel) === effective)
     : channels;
   const visible = filtered.slice(0, 12);
+  const selectedRow = effective
+    ? channels.find((channel) => channelKey(channel) === effective)
+    : undefined;
+  const canExport = channels.length > 0;
+  const rangeValue = ['7d', '30d'].includes(range) ? range : '24h';
 
   return (
     <SectionPanel
       title="渠道与模型明细"
-      meta={`${channels.length} 组 / 筛选后 ${filtered.length} / ${channels.length}`}
-      actions={<ChannelSelect channels={channels} value={effective} onChange={setSelected} />}
+      meta={`${channels.length} 组 / 筛选后 ${filtered.length} / ${channels.length}${canExport ? '' : ' · 当前筛选没有可导出的数据'}`}
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          <ChannelSelect channels={channels} value={effective} onChange={setSelected} />
+          <AiUsageExportButton
+            section="channels"
+            query={{
+              section: 'channels',
+              range: rangeValue as '24h' | '7d' | '30d',
+              ...(selectedRow ? { channel: selectedRow.channel, model: selectedRow.model } : {}),
+            }}
+            canExport={canExport}
+            sectionLabel="渠道与模型明细"
+          />
+        </div>
+      }
     >
       <DataTable
         columns={channelColumns}
@@ -197,7 +217,8 @@ export function AiChannelsTable({ channels }: { channels: AiChannel[] }) {
         testId="ai-channels-table"
       />
       <p className="mt-2 text-meta text-muted">
-        默认显示前 12 组；筛选只影响当前表格，不重新请求数据。未归属请求不进入渠道明细。
+        默认显示前 12 组；筛选只影响当前表格，不重新请求数据。未归属请求不进入渠道明细。 CSV
+        导出含全部渠道与模型组合（不受前 12 组限制），上限 20,000 行。
       </p>
     </SectionPanel>
   );

@@ -37,20 +37,20 @@ async function makeApp(t) {
   return ctx;
 }
 
-test('registry：189 操作/143 路径，B3c 恰 17，全部受保护、无 csrf:false/HEAD/accessLog', async (t) => {
-  assert.equal(API_ROUTES.length, 189);
+test('registry：195 操作/148 路径，B3c 恰 17，全部受保护、无 csrf:false/HEAD/accessLog', async (t) => {
+  assert.equal(API_ROUTES.length, 195);
   const b3c = API_ROUTES.filter((route) => isB3c(route.path));
-  assert.equal(b3c.length, 17);
-  assert.equal(new Set(b3c.map((route) => route.path)).size, 16);
+  assert.equal(b3c.length, 18);
+  assert.equal(new Set(b3c.map((route) => route.path)).size, 17);
   const ctx = await makeApp(t);
   const apiRoutes = ctx.app.routeManifest.filter(
     (route) => route.url.startsWith('/api/v1/') && route.config?.external !== true,
   );
-  assert.equal(apiRoutes.length, 189);
+  assert.equal(apiRoutes.length, 195);
   assert.equal(
     apiRoutes.flatMap((route) => route.methods.map((method) => String(method).toUpperCase()))
       .length,
-    191,
+    197,
   );
   assert.equal(
     ctx.app.routeManifest.some((route) => route.url.startsWith('/deck')),
@@ -82,7 +82,7 @@ test('registry：189 操作/143 路径，B3c 恰 17，全部受保护、无 csrf
   }
 });
 
-test('17 条 B3c 操作未登录 401；跨站写 403；GET 不因 CSRF 被拦', async (t) => {
+test('18 条 B3c 操作未登录 401；跨站写 403；GET 不因 CSRF 被拦', async (t) => {
   const ctx = await makeApp(t);
   for (const route of API_ROUTES.filter((item) => isB3c(item.path))) {
     const response = await ctx.app.inject({
@@ -159,15 +159,15 @@ test('Location 指向 /api/v1 当前前缀', async (t) => {
   await ctx.request('POST', `/api/v1/check-runs/${json(root).data.id}/actions/cancel`);
 });
 
-test('OpenAPI：143 路径/189 操作（B3c 16 路径/17 操作）、无 /deck、CSV content、pricing 恰一条', () => {
+test('OpenAPI：148 路径/195 操作（B3c 17 路径/18 操作）、无 /deck、CSV content、pricing 恰一条', () => {
   const doc = JSON.parse(fs.readFileSync(path.join(ROOT, 'contracts/openapi.json'), 'utf8'));
   assert.match(doc.openapi, /^3\.1/);
   const operations = Object.values(doc.paths).reduce(
     (sum, item) => sum + Object.keys(item).length,
     0,
   );
-  assert.equal(Object.keys(doc.paths).length, 143);
-  assert.equal(operations, 189);
+  assert.equal(Object.keys(doc.paths).length, 148);
+  assert.equal(operations, 195);
   assert.equal(
     Object.keys(doc.paths).some((item) => item.startsWith('/deck')),
     false,
@@ -184,7 +184,7 @@ test('OpenAPI：143 路径/189 操作（B3c 16 路径/17 操作）、无 /deck�
       relative.startsWith('/api/v1/ai/models/actions/')
     );
   });
-  assert.equal(b3cPaths.length, 16);
+  assert.equal(b3cPaths.length, 17);
   const exportResponse = doc.paths['/api/v1/check-runs/{id}/export'].get.responses['200'];
   assert.ok(exportResponse.content['text/csv']);
   const componentDetails = Object.keys(

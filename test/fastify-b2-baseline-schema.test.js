@@ -22,6 +22,7 @@ const NEW_TABLES = [
   'pat_tokens',
   'subscription_node_stats',
   'subscription_node_stats_state',
+  'ai_request_samples',
 ];
 const LEGACY_COLUMNS = [
   ['resources', 'ai_key'],
@@ -207,19 +208,20 @@ test('baseline：空库一次应用、schema_migrations 记录与完整性', (t)
   const result = initDb({ dataDir });
   const dbPath = path.join(dataDir, 'subdeck.db');
   try {
-    assert.equal(result.applied.length, 6);
+    assert.equal(result.applied.length, 7);
     assert.equal(result.applied[0].version, '001');
     assert.equal(result.applied[1].version, '002');
     assert.equal(result.applied[2].version, '003');
     assert.equal(result.applied[3].version, '004');
     assert.equal(result.applied[4].version, '005');
     assert.equal(result.applied[5].version, '006');
+    assert.equal(result.applied[6].version, '007');
     assert.equal(fs.statSync(dbPath).mode & 0o777, 0o600);
     assert.equal(fs.existsSync(path.join(dataDir, 'secret.key')), false);
     const record = result.db
       .prepare('SELECT version, name, checksum, applied_at FROM schema_migrations')
       .all();
-    assert.equal(record.length, 6);
+    assert.equal(record.length, 7);
     assert.equal(record[0].version, '001');
     assert.equal(record[0].name, 'baseline_3_0');
     assert.equal(record[1].version, '002');
@@ -230,6 +232,8 @@ test('baseline：空库一次应用、schema_migrations 记录与完整性', (t)
     assert.equal(record[4].name, 'subscription_node_stats');
     assert.equal(record[5].version, '006');
     assert.equal(record[5].name, 'monitoring_assertions_events');
+    assert.equal(record[6].version, '007');
+    assert.equal(record[6].name, 'ai_request_samples');
     assert.match(record[0].applied_at, /^\d{4}-\d{2}-\d{2}T/);
     const integrity = result.db.prepare('PRAGMA integrity_check').get();
     assert.equal(integrity.integrity_check, 'ok');
@@ -244,8 +248,8 @@ test('baseline：表集合/关键列/legacy 列/family_* 与三张新表', (t) =
   const result = initDb({ dataDir });
   try {
     const tables = listTables(result.db);
-    assert.equal(tables.length, 55);
-    assert.equal(tables.filter((name) => name !== 'schema_migrations').length, 54);
+    assert.equal(tables.length, 56);
+    assert.equal(tables.filter((name) => name !== 'schema_migrations').length, 55);
     for (const table of NEW_TABLES) assert.equal(tables.includes(table), true);
     assert.equal(tables.includes('family_services'), false);
     assert.equal(tables.includes('family_service_checks'), false);

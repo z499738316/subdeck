@@ -21,6 +21,7 @@ export function createAiAdminServices({
   });
   return {
     usageReport: (query) => usage(query),
+    usageReportAll: (query) => usage.all(query),
     testModel: (input) => models.test(input),
     fetchModels: (input) => models.fetchModels(input),
   };

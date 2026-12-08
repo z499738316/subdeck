@@ -179,6 +179,8 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
 - `/api/v1/stats/traffic` 的 `ai.units` 新增：`characters`、`audioSeconds`、`images`、`videoSeconds`、`requests`、`estimatedRequests`、`costUnknownRequests`。
 - `ai.channels[]` 新增 `modelType` 与 `units`（含上述字段）。
 - **统计只读定格费用（AI-3）**：渠道行费用 = 计费行合法定格 `cost` 之和；没有合法定格金额的计费行（`cost` 缺失或非法、`cost_unknown`、无键行）按「费用未知」计入 `costUnknownRequests` 与 `costTotalRequests`，不按当前价格回算；未计费行（`cost_unbilled`）在费用统计里视同不存在；非计费行即使带费用键也不计入。`costEvaluatedRequests` 是有合法定格金额的行数，`expressionErrorRequests` 固定 0。改价只影响之后的请求。统计接口不返回 `legacyCostRequests`、`holidayDataMissingYears` 与渠道行 `missingYears`；`holidayData` 保留。
+- **用量报表导出与预测（4.11.0）**：`GET /api/v1/ai/usage` 每行追加只读 `prediction`（status/percent/projectedTokens/projectedCost/limitAt/elapsedPercent），按北京时间自然日/月已过时间线性外推；percent 允许 >100%，与现有 0–100 截断的 `percent` 分开展示；不写库、不进通知/审计、不影响 429/warn。`GET /api/v1/ai/usage/export?section=budget|channels` 分别导出「预算与限额」与「渠道与模型明细」聚合报表：预算跨分页导出全部已配置预算作用域，渠道导出全部渠道·模型组合（可选 channel+model 只导一组）；UTF-8 BOM/CRLF/公式前缀防护，上限 20,000 行，`X-Export-Rows`/`X-Export-Truncated` 标记；不导出逐请求访问日志、采样数据、通知或审计。
+- **请求采样（4.11.0）**：默认关闭的管理端排障能力。只记录鉴权通过的 `/ai` 推理请求的脱敏摘要（计数、枚举、清洗后的名称与 token 数），不记录 prompt/响应正文/SSE/工具内容/密钥/IP/UA/URL；每小时上限与总量上限由数据库内事务保证，写入失败丢弃样本。采样数据不进入用量统计、预算计数、访问日志、审计或通知；详见 `docs/usage.md`。
 - **上线清理**：本版本上线时由发版任务在切完新镜像后清空既有 `access_logs`（AI 调用与订阅 / 公开链接访问）与 `ai_usage_counters`，保留 `audit_logs`；清理前先备份。统计从空开始，不回填、不兼容上线前的调用记录。
 - 统计页新增独立「按单位用量（非对话模型）」卡片与 10 列明细表（渠道、模型、类型、字符、音频秒、图片、视频秒、请求、估算·未知、预估费用），支持按渠道 · 模型筛选；原有 Token 表保持 10 列与旧汇总不变。
 - 单位用量只统计非对话推理 `POST` 且 2xx 的记录；GET 查询 / 下载、非 2xx、`stream_error` 不计入。

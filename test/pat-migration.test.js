@@ -79,7 +79,7 @@ test('004 只新增表/索引：旧表/旧数据不变，重复执行幂等', (t
   const upgraded = initDb({ dataDir });
   assert.deepEqual(
     upgraded.applied.map((item) => item.version),
-    ['004', '005', '006'],
+    ['004', '005', '006', '007'],
   );
   assert.deepEqual(
     tableNames(upgraded.db).filter(
@@ -89,6 +89,7 @@ test('004 只新增表/索引：旧表/旧数据不变，重复执行幂等', (t
           'subscription_node_stats',
           'subscription_node_stats_state',
           ...NEW_006_TABLES,
+          'ai_request_samples',
         ].includes(name),
     ),
     oldTables,
@@ -129,7 +130,7 @@ test('004 只新增表/索引：旧表/旧数据不变，重复执行幂等', (t
   assert.deepEqual(again.applied, []);
   assert.deepEqual(
     again.skipped.map((item) => item.version),
-    ['001', '002', '003', '004', '005', '006'],
+    ['001', '002', '003', '004', '005', '006', '007'],
   );
   again.db.close();
 });
@@ -144,7 +145,7 @@ test('旧迁移集面对已迁移库：MIGRATION_FILE_MISSING fail-fast，不改
   );
   const check = initDb({ dataDir });
   assert.equal(check.applied.length, 0);
-  assert.equal(check.skipped.length, 6);
+  assert.equal(check.skipped.length, 7);
   assert.equal(
     check.db.prepare("SELECT COUNT(*) AS c FROM schema_migrations WHERE version = '004'").get().c,
     1,

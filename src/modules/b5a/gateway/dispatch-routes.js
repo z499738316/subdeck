@@ -34,6 +34,17 @@ import { readJsonBody } from './body.js';
 
 const JSON_LIMIT = 32 * 1024 * 1024;
 
+function sampleUpstream(gw, upstream) {
+  gw.samplingCollector?.setSampleFields({
+    resourceId: upstream?.resource?.id || 0,
+    resourceName: upstream?.resource?.name || '',
+  });
+}
+
+function sampleUsage(gw, usage) {
+  gw.samplingCollector?.setUsage(usage);
+}
+
 export function notifyContext(gw) {
   return {
     applyUsage: (usage) => applyAiUsage(gw.res, usage, gw.log.setContext),
@@ -89,8 +100,10 @@ export async function runNonChat(gw, handler, options = {}) {
       onUpstream: (upstream) => {
         upstreamInfo = upstream;
         setUpstreamContext(res, upstream, log.setContext);
+        sampleUpstream(gw, upstream);
       },
       onUsage: (usage) => {
+        sampleUsage(gw, usage);
         recordQuotaUsage(gw, usage);
         if (clientAborted(controller, res)) return;
         usageReporter.applyUsage(usage);
@@ -135,6 +148,7 @@ export async function runJsonRoute(gw, path, handler) {
   }
   const body = await readRequestBody(gw, sendOpenAiError);
   if (body === undefined) return true;
+  gw.samplingCollector?.setRequestBody(body);
   recordGatewayRequestBody(gw.res, body, gw.log.setContext);
   await runNonChat(gw, handler, { body });
   return true;
@@ -264,8 +278,36 @@ export async function handleNonChatRoutes(gw) {
   return false;
 }
 
+function createOpenAiCallbacks(gw, { controller, notifyFailure }) {
+  const { res, aggregate, rest, runtime, log } = gw;
+  let upstreamInfo = null;
+  const onUpstream = (upstream) => {
+    upstreamInfo = upstream;
+    setUpstreamContext(res, upstream, log.setContext);
+    sampleUpstream(gw, upstream);
+  };
+  const onUsage = (usage) => {
+    sampleUsage(gw, usage);
+    recordQuotaUsage(gw, usage);
+    if (clientAborted(controller, res)) return;
+    applyAiUsage(res, usage, log.setContext);
+    recordGatewayUsage({
+      aggregate,
+      upstreamInfo,
+      usage,
+      path: rest,
+      setAccessContext: log.setContext,
+      recordUsage: runtime.recordAiUsage,
+    });
+    if (usage?.detail?.stream_error === true) {
+      notifyFailure({ streamError: true, clientStatus: 200, upstreamStatus: 0 });
+    }
+  };
+  return { onUpstream, onUsage, signal: controller.signal };
+}
+
 export async function runOpenAiRoute(gw, handler, extra = {}) {
-  const { req, res, aggregate, rest, requestId, runtime, log } = gw;
+  const { req, res, aggregate, requestId, runtime, log } = gw;
   if (req.method !== 'POST') {
     sendOpenAiError(res, 405, 'Method Not Allowed', {
       ...AI_CORS_HEADERS,
@@ -275,6 +317,7 @@ export async function runOpenAiRoute(gw, handler, extra = {}) {
   }
   const body = await readRequestBody(gw, sendOpenAiError);
   if (body === undefined) return;
+  gw.samplingCollector?.setRequestBody(body);
   recordGatewayRequestBody(res, body, log.setContext, { stream: body?.stream === true });
 
   const controller = new AbortController();
@@ -286,7 +329,7 @@ export async function runOpenAiRoute(gw, handler, extra = {}) {
     res,
     notifyFailure: runtime.recordGatewayFailure,
   });
-  let upstreamInfo = null;
+  const callbacks = createOpenAiCallbacks(gw, { controller, notifyFailure });
   try {
     await handler({
       res,
@@ -295,26 +338,8 @@ export async function runOpenAiRoute(gw, handler, extra = {}) {
       clientHeaders: req.headers,
       signal: controller.signal,
       runtime,
-      onUpstream: (upstream) => {
-        upstreamInfo = upstream;
-        setUpstreamContext(res, upstream, log.setContext);
-      },
-      onUsage: (usage) => {
-        recordQuotaUsage(gw, usage);
-        if (clientAborted(controller, res)) return;
-        applyAiUsage(res, usage, log.setContext);
-        recordGatewayUsage({
-          aggregate,
-          upstreamInfo,
-          usage,
-          path: rest,
-          setAccessContext: log.setContext,
-          recordUsage: runtime.recordAiUsage,
-        });
-        if (usage?.detail?.stream_error === true) {
-          notifyFailure({ streamError: true, clientStatus: 200, upstreamStatus: 0 });
-        }
-      },
+      onUpstream: callbacks.onUpstream,
+      onUsage: callbacks.onUsage,
       ...extra,
     });
   } catch (err) {
@@ -331,6 +356,7 @@ function createMessagesCallbacks(gw, { body, countTokensOnly, controller }) {
   const onUpstream = (upstream) => {
     upstreamInfo = upstream;
     setUpstreamContext(res, upstream, log.setContext, false);
+    sampleUpstream(gw, upstream);
   };
   const notifyFailure = countTokensOnly
     ? null
@@ -342,6 +368,7 @@ function createMessagesCallbacks(gw, { body, countTokensOnly, controller }) {
         notifyFailure: runtime.recordGatewayFailure,
       });
   const onUsage = (usage) => {
+    sampleUsage(gw, usage);
     recordQuotaUsage(gw, usage);
     if (clientAborted(controller, res)) return;
     applyAiUsage(res, usage, log.setContext);
@@ -378,6 +405,7 @@ export async function runMessagesRoute(gw) {
   }
   const body = await readRequestBody(gw, sendAnthropicError);
   if (body === undefined) return;
+  gw.samplingCollector?.setRequestBody(body);
   const countTokensOnly = rest.endsWith('/count_tokens');
   recordGatewayRequestBody(
     res,

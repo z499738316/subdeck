@@ -29,6 +29,7 @@ supersedes: []
 | `aggregate_versions` | asset | copy | 聚合版本历史 |
 | `aggregates` | asset | copy | 聚合资产（公开链接只属于聚合） |
 | `ai_upstream_keys` | asset | copy | AI 上游密钥池（密文） |
+| `ai_request_samples` | derived | — | AI 请求采样脱敏摘要（4.11.0 新增，重置） |
 | `ai_usage_counters` | config | copy | AI 用量计数 |
 | `app_meta` | metadata | metadata | schema 来源/源 SHA256 等元数据 |
 | `audit_logs` | history | copy | 审计历史（默认复制） |
@@ -1317,6 +1318,50 @@ supersedes: []
 
 索引：无
 外键：`aggregation_id` → `mcp_aggregations`
+
+### ai_request_samples
+
+> 领域：derived；4.11.0（007 迁移）新增：AI 请求采样的脱敏摘要（只存计数/枚举/名称，无正文/密钥/IP/UA/URL）。
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| created_at | TEXT | 是 | — | 记录时间（ISO 8601 UTC） |
+| request_id | TEXT | 是 | '' | 与访问日志 request_id 对应 |
+| aggregate_id | INTEGER | 是 | 0 | 聚合 id（不关联外键，聚合删除后保留） |
+| aggregate_name | TEXT | 是 | '' | 聚合名称（去控制字符/限长） |
+| resource_id | INTEGER | 是 | 0 | AI 资源 id |
+| resource_name | TEXT | 是 | '' | AI 资源名称 |
+| client_model | TEXT | 是 | '' | 客户端 model（清洗/限长） |
+| upstream_model | TEXT | 是 | '' | 上游 model（清洗/限长） |
+| protocol | TEXT | 是 | '' | anthropic/openai/空 |
+| endpoint_type | TEXT | 是 | '' | 固定端点枚举 |
+| is_stream | INTEGER | 是 | 0 | 0/1 CHECK |
+| candidate_index | INTEGER | 是 | 0 | 候选序号（0–999） |
+| attempts | INTEGER | 是 | 0 | 上游尝试次数（0–999） |
+| upstream_status | INTEGER | 是 | 0 | 上游状态码（0–999） |
+| client_status | INTEGER | 是 | 0 | 客户端状态码（499=客户端中断） |
+| response_type | TEXT | 是 | '' | json/sse/binary/空 |
+| usage_source | TEXT | 是 | '' | upstream/estimated/空 |
+| first_byte_ms | INTEGER | 是 | 0 | 首字节耗时（0–86400000） |
+| duration_ms | INTEGER | 是 | 0 | 总耗时（0–86400000） |
+| input_tokens | INTEGER | 是 | 0 | 输入 Token（非负） |
+| output_tokens | INTEGER | 是 | 0 | 输出 Token（非负） |
+| cache_read_tokens | INTEGER | 是 | 0 | 缓存读 Token（非负） |
+| cache_write_tokens | INTEGER | 是 | 0 | 缓存写 Token（非负） |
+| message_count | INTEGER | 是 | 0 | 消息条数（只存计数） |
+| has_system | INTEGER | 是 | 0 | 是否带 system（0/1 CHECK） |
+| tool_count | INTEGER | 是 | 0 | 工具数量（只存计数） |
+| max_tokens | INTEGER | 是 | 0 | max_tokens（非负） |
+| stop_reason | TEXT | 是 | '' | 固定枚举（未知归一 other） |
+| error_category | TEXT | 是 | 'none' | 固定错误类别枚举 |
+| upstream_error_status | INTEGER | 是 | 0 | 上游错误状态（0–999） |
+| stream_error | INTEGER | 是 | 0 | 流式中途错误布尔（0/1 CHECK） |
+| abort_stage | TEXT | 是 | '' | 中断阶段固定枚举 |
+
+索引：`idx_ai_request_samples_created` (created_at DESC, id DESC)；`idx_ai_request_samples_request` (request_id ASC)
+外键：无
+
 
 ## 7. 派生/可重建列与表
 

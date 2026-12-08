@@ -144,7 +144,7 @@ function AiUsageContent({
         aggregates={ai.aggregates}
         unattributed={ai.unattributedAggregateRequests}
       />
-      <AiChannelsTable channels={ai.channels} />
+      <AiChannelsTable channels={ai.channels} range={rangeValue} />
       <p className="text-meta text-muted">
         当前窗口 {rangeValue}；Token 不含 count_tokens
         请求，费用为估算值，预算明细以「预算与限额」为准。

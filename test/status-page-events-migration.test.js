@@ -33,7 +33,7 @@ function columns(db, table) {
 
 test('006 迁移文件：版本/名称与只加不删内容', () => {
   const migrations = readMigrations(SQL_DIR);
-  assert.equal(migrations.length, 6);
+  assert.equal(migrations.length, 7);
   const last = migrations[5];
   assert.equal(last.version, '006');
   assert.equal(last.name, 'monitoring_assertions_events');
@@ -55,7 +55,7 @@ test('空库应用迁移：新增表/列/索引，旧列默认空', (t) => {
   const applied = db.prepare('SELECT version FROM schema_migrations ORDER BY version').all();
   assert.deepEqual(
     applied.map((row) => row.version),
-    ['001', '002', '003', '004', '005', '006'],
+    ['001', '002', '003', '004', '005', '006', '007'],
   );
   const tables = tableNames(db);
   for (const table of [
@@ -88,5 +88,5 @@ test('幂等：二次初始化应用 0 个迁移，表数不变', (t) => {
   const second = initDb({ dataDir: dir });
   t.after(() => second.db.close());
   assert.equal(tableNames(second.db).length, before);
-  assert.equal(Number(second.db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get().n), 6);
+  assert.equal(Number(second.db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get().n), 7);
 });

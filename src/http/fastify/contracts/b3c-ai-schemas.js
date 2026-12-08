@@ -12,6 +12,33 @@ export const AI_USAGE_QUERY = {
   },
 };
 
+export const AI_USAGE_EXPORT_QUERY = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    section: str({ enum: ['budget', 'channels'] }),
+    scope: str({ enum: ['aggregate', 'model'] }),
+    period: str({ enum: ['day', 'month'] }),
+    range: str({ enum: ['24h', '7d', '30d'] }),
+    tzMinutes: int({ minimum: -1439, maximum: 1439 }),
+    channel: str({ maxLength: 200 }),
+    model: str({ maxLength: 120 }),
+  },
+};
+
+/** 预算预测（只读附加字段）：percent 允许 >100，不参与现有 percent/status 语义。 */
+const AI_USAGE_PREDICTION = obj(
+  {
+    status: str({ enum: ['unavailable', 'exhausted', 'none', 'zero', 'ok'] }),
+    percent: nullable(num({ minimum: 0 })),
+    projectedTokens: nullable(int({ minimum: 0 })),
+    projectedCost: nullable(num({ minimum: 0 })),
+    limitAt: str(),
+    elapsedPercent: num({ minimum: 0, maximum: 100 }),
+  },
+  ['status', 'percent', 'projectedTokens', 'projectedCost', 'limitAt', 'elapsedPercent'],
+);
+
 const AI_USAGE_LIMITS = obj(
   {
     tokens: nullable(int({ minimum: 0 })),
@@ -49,6 +76,7 @@ export const AI_USAGE_ITEM = obj(
     percent: nullable(num({ minimum: 0 })),
     status: str(),
     lastAlertAt: str(),
+    prediction: AI_USAGE_PREDICTION,
   },
   [
     'scope',
@@ -78,6 +106,7 @@ export const AI_USAGE_ITEM = obj(
     'percent',
     'status',
     'lastAlertAt',
+    'prediction',
   ],
 );
 

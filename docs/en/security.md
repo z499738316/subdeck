@@ -88,6 +88,7 @@ HTML responses additionally receive a Content Security Policy with `default-src 
 - Disabled, expired, missing or wrong-token public aggregates return `404` with `Cache-Control: no-store`; disabled MCP aggregates return `403 endpoint_disabled`. Public responses support ETag/304 for caching.
 - Subscription aggregates may contain node credentials; anyone with the link can read the content when no token is configured.
 - The AI gateway logs do not store upstream API keys, request bodies, prompts or authenticated upstream URLs; they do store metadata such as aggregate/model name, request ID, status and usage.
+- Optional AI request sampling (4.11.0) is off by default. When enabled it stores only whitelisted, redacted metadata (request ID, aggregate/resource names, models, protocol/endpoint, candidate/attempt counts, upstream/client status, latency, token counts, request counters, normalized stop reason and error category) with a 1–72 hour retention and a 20,000-row cap. It never stores prompts, response bodies, SSE frames, tool names/arguments, media bytes, Authorization/Cookie values, access keys, upstream key identifiers, IP addresses, User-Agents or upstream URLs. Configuration, samples and clear are Cookie-session only; PATs receive 403. Samples live in the main SQLite database and therefore remain in DB/WebDAV backups until overwritten; the retention window applies to the live database only.
 
 ## 8. SSRF and outbound request boundaries
 

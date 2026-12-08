@@ -16,10 +16,13 @@ function read(relative) {
 
 test('AC-11 版本位点：package.json / README / CHANGELOG / OpenAPI 一致', () => {
   const pkg = JSON.parse(read('package.json'));
-  assert.equal(pkg.version, '4.10.0');
+  assert.match(pkg.version, /^4\.11\.\d+$/);
   assert.match(read('README.md'), new RegExp(`当前版本：\\*\\*${pkg.version}\\*\\*`));
   assert.match(read('README.en.md'), new RegExp(`Current version: \\*\\*${pkg.version}\\*\\*`));
-  assert.match(read('CHANGELOG.md'), /### 4\.10\.0（\d{4}-\d{2}-\d{2}）/);
+  assert.match(
+    read('CHANGELOG.md'),
+    new RegExp(`### ${pkg.version.replaceAll('.', '\\.')}（\\d{4}-\\d{2}-\\d{2}）`),
+  );
   const doc = JSON.parse(read('contracts/openapi.json'));
   assert.equal(doc.info.version, pkg.version);
   assert.match(read('src/shared/agent-version.js'), new RegExp(`AGENT_VERSION = '${pkg.version}'`));
@@ -44,7 +47,7 @@ test('AC-11 文档覆盖：自动备份/WebDAV/加密口令/恢复 CLI/冷备边
   }
   const architecture = read('docs/architecture.md');
   assert.ok(architecture.includes('startBackupAuto'));
-  assert.ok(architecture.includes('17 项'));
+  assert.ok(architecture.includes('18 项'));
   const changelog = read('CHANGELOG.md');
   for (const term of [
     '备份自动化与异地副本',

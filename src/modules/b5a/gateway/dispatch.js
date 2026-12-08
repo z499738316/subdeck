@@ -338,6 +338,23 @@ async function handleTargetRequest(gw) {
   }
   gw.accessKey = key;
   gw.quotaTokenRoute = TOKEN_QUOTA_ROUTES.has(rest);
+  // 采样决策在鉴权通过后、预算/配额拒绝之前做：预算 429 也按网关拒绝类别采样。
+  gw.samplingCollector = null;
+  if (gw.sampling && typeof gw.sampling.begin === 'function') {
+    try {
+      gw.samplingCollector = gw.sampling.begin({
+        requestId: gw.requestId,
+        aggregateId: gw.aggregate?.id || 0,
+        aggregateName: gw.aggregate?.name || '',
+        rest,
+        method: req.method,
+        res: gw.res,
+        tracker: gw.tracker,
+      });
+    } catch {
+      gw.samplingCollector = null;
+    }
+  }
   if (key && isQuotaCountedRoute(rest)) {
     markAccessKey(gw);
     const rejection = enforceAccessQuota(gw);
@@ -388,6 +405,8 @@ async function handleRootRequest({
   log,
   fastifyRequest,
   quotaState,
+  tracker,
+  sampling,
 }) {
   if (pathname === '/ai' || pathname === '/ai/') {
     sendRootNotFound(res, requestId);
@@ -425,6 +444,8 @@ async function handleRootRequest({
     log,
     quotaState,
   });
+  gw.tracker = tracker;
+  gw.sampling = sampling;
   await handleTargetRequest(gw);
 }
 
@@ -439,63 +460,73 @@ function ccBaseHeaders(requestId) {
   };
 }
 
-export function createCcDispatcher({ runtime, accessLogWriter, quotaState = null }) {
+async function runDispatch(req, res, rawUrl, fastifyRequest, deps) {
+  const { runtime, accessLogWriter, quota, sampling } = deps;
+  const requestId = randomUUID();
+  for (const [key, value] of Object.entries(ccBaseHeaders(requestId))) {
+    res.setHeader(key, value);
+  }
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+  const log = createRequestLog({ request: req, res, writer: accessLogWriter, now: runtime.now });
+  log.setRequestId(requestId);
+  log.setContext({
+    kind: 'ai',
+    targetType: 'aggregate',
+    slug: '',
+    variant: 'unknown',
+    detail: { request_id: requestId },
+  });
+  const tracker = createAbortTracker({
+    onCandidate: (candidate) => recordGatewayCandidate(res, candidate, log.setContext),
+    onUpstreamKey: (key) => recordGatewayUpstreamKey(res, key, log.setContext),
+  });
+  log.setLifecycle(tracker);
+  tracker.enter();
+  try {
+    await runWithAbortTracker(tracker, () =>
+      handleRootRequest({
+        req,
+        res,
+        rawUrl,
+        pathname: rawPathname(rawUrl),
+        requestId,
+        runtime,
+        log,
+        fastifyRequest,
+        quotaState: quota,
+        tracker,
+        sampling,
+      }),
+    );
+  } catch {
+    if (!res.headersSent) {
+      const target = parseTarget(rawPathname(rawUrl));
+      const extra = { ...AI_CORS_HEADERS, 'request-id': requestId, 'x-request-id': requestId };
+      if (target && isOpenAiInbound(target.rest)) sendOpenAiError(res, 500, '网关内部错误', extra);
+      else sendAnthropicError(res, 500, '网关内部错误', extra);
+    } else if (!res.writableEnded) {
+      res.end();
+    }
+  }
+}
+
+export function createCcDispatcher({
+  runtime,
+  accessLogWriter,
+  quotaState = null,
+  sampling = null,
+}) {
   if (!runtime || typeof runtime.findAggregateBySlugAndKind !== 'function') {
     throw new Error('CC dispatcher 需要 B5a gateway runtime');
   }
   // 配额状态由组合根注入（管理端删除密钥/关闭配额时共用同一实例）；
   // 未注入时按 dispatcher 实例持有（单进程内固定窗口）；重启/重建实例即清零。
   const quota = quotaState || createGatewayQuota({ now: runtime.now });
-  const dispatch = async function dispatch(req, res, rawUrl, fastifyRequest) {
-    const requestId = randomUUID();
-    for (const [key, value] of Object.entries(ccBaseHeaders(requestId))) {
-      res.setHeader(key, value);
-    }
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204);
-      res.end();
-      return;
-    }
-    const log = createRequestLog({ request: req, res, writer: accessLogWriter, now: runtime.now });
-    log.setRequestId(requestId);
-    log.setContext({
-      kind: 'ai',
-      targetType: 'aggregate',
-      slug: '',
-      variant: 'unknown',
-      detail: { request_id: requestId },
-    });
-    const tracker = createAbortTracker({
-      onCandidate: (candidate) => recordGatewayCandidate(res, candidate, log.setContext),
-      onUpstreamKey: (key) => recordGatewayUpstreamKey(res, key, log.setContext),
-    });
-    log.setLifecycle(tracker);
-    tracker.enter();
-    try {
-      await runWithAbortTracker(tracker, () =>
-        handleRootRequest({
-          req,
-          res,
-          rawUrl,
-          pathname: rawPathname(rawUrl),
-          requestId,
-          runtime,
-          log,
-          fastifyRequest,
-          quotaState: quota,
-        }),
-      );
-    } catch {
-      if (!res.headersSent) {
-        const target = parseTarget(rawPathname(rawUrl));
-        const extra = { ...AI_CORS_HEADERS, 'request-id': requestId, 'x-request-id': requestId };
-        if (target && isOpenAiInbound(target.rest))
-          sendOpenAiError(res, 500, '网关内部错误', extra);
-        else sendAnthropicError(res, 500, '网关内部错误', extra);
-      } else if (!res.writableEnded) {
-        res.end();
-      }
-    }
-  };
+  const dispatch = (req, res, rawUrl, fastifyRequest) =>
+    runDispatch(req, res, rawUrl, fastifyRequest, { runtime, accessLogWriter, quota, sampling });
   return Object.assign(dispatch, { quotaState: quota });
 }

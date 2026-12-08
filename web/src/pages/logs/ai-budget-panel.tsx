@@ -9,9 +9,32 @@ import { ErrorState } from '@/components/common/error-state';
 import { FilterChip } from '@/components/common/filter-bar';
 import { LoadingState } from '@/components/common/loading-state';
 import { SectionPanel } from '@/components/common/section-panel';
-import { formatCompact, formatCost, formatDateTime, formatPercent } from '@/lib/format';
+import { formatCompact, formatCost, formatDateTime } from '@/lib/format';
+import { AiBudgetPredictionCell } from './ai-budget-prediction';
+import { AiBudgetScale } from './ai-budget-scale';
+import { AiUsageExportButton } from './ai-usage-export-button';
 import { BUDGET_STATUS_LABELS } from './logs-labels';
 import type { AiBudgetRow, AiUsageData } from './log-model';
+
+function budgetMeta(data: AiUsageData, canExport: boolean): string {
+  return `${data.items.length} 项 · 周期 ${data.periodKey || '—'}${
+    canExport ? '' : ' · 当前筛选没有可导出的数据'
+  }`;
+}
+
+function BudgetFootnotes() {
+  return (
+    <>
+      <p className="text-meta text-muted">
+        CSV 导出按当前筛选包含全部分页，上限 20,000 行；每次导出写入审计，不含明细内容。
+      </p>
+      <p className="text-meta text-muted">
+        预测按当前用量线性外推，仅供参考；不写库、不告警。50%
+        只做刻度提示，不发通知；告警仍按软阈值与 100% 硬限额。
+      </p>
+    </>
+  );
+}
 
 type BudgetColumn = ColumnDef<typeof dataTableFeatures, AiBudgetRow>;
 
@@ -26,10 +49,6 @@ const BILLING_ACTION_LABELS: Record<string, string> = {
   reject: '超限拒绝（429）',
   warn: '超限仅告警',
 };
-
-function percentWidth(percent: number | null): string {
-  return `${Math.min(100, Math.max(0, percent ?? 0))}%`;
-}
 
 const budgetColumns: BudgetColumn[] = [
   {
@@ -72,24 +91,25 @@ const budgetColumns: BudgetColumn[] = [
   {
     header: '使用率',
     meta: { mobileLabel: '使用率' },
+    cell: ({ row }) =>
+      row.original.percent === null ? (
+        <span className="text-meta text-muted">—</span>
+      ) : (
+        <AiBudgetScale
+          percent={row.original.percent}
+          softPercent={row.original.softPercent}
+          status={row.original.status}
+        />
+      ),
+  },
+  {
+    header: '预测',
+    meta: { mobileLabel: '预测' },
     cell: ({ row }) => (
-      <div className="flex min-w-[110px] items-center gap-2">
-        <span className="h-1.5 flex-1 overflow-hidden rounded-xs bg-surface-active" aria-hidden>
-          <span
-            className={
-              row.original.status === 'limit'
-                ? 'block h-full rounded-xs bg-danger'
-                : row.original.status === 'warn'
-                  ? 'block h-full rounded-xs bg-warn'
-                  : 'block h-full rounded-xs bg-accent'
-            }
-            style={{ width: percentWidth(row.original.percent) }}
-          />
-        </span>
-        <span className="text-meta text-muted num">
-          {row.original.percent === null ? '—' : formatPercent(row.original.percent)}
-        </span>
-      </div>
+      <AiBudgetPredictionCell
+        prediction={row.original.prediction}
+        softPercent={row.original.softPercent}
+      />
     ),
   },
   {
@@ -132,11 +152,13 @@ function budgetScopeActions({
   period,
   onScope,
   onPeriod,
+  canExport,
 }: {
   scope: 'aggregate' | 'model';
   period: 'day' | 'month';
   onScope: (value: 'aggregate' | 'model') => void;
   onPeriod: (value: 'day' | 'month') => void;
+  canExport: boolean;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-1">
@@ -153,6 +175,12 @@ function budgetScopeActions({
       <FilterChip active={period === 'month'} onClick={() => onPeriod('month')}>
         月
       </FilterChip>
+      <AiUsageExportButton
+        section="budget"
+        query={{ section: 'budget', scope, period }}
+        canExport={canExport}
+        sectionLabel="预算与限额"
+      />
     </div>
   );
 }
@@ -176,11 +204,13 @@ export function AiBudgetPanel({
   onScope: (value: 'aggregate' | 'model') => void;
   onPeriod: (value: 'day' | 'month') => void;
 }) {
+  const canExport = data !== undefined && !loading && data.items.length > 0;
+  const meta = data ? budgetMeta(data, canExport) : '已配置预算的作用域';
   return (
     <SectionPanel
       title="预算与限额"
-      meta={data ? `${data.items.length} 项 · 周期 ${data.periodKey || '—'}` : '已配置预算的作用域'}
-      actions={budgetScopeActions({ scope, period, onScope, onPeriod })}
+      meta={meta}
+      actions={budgetScopeActions({ scope, period, onScope, onPeriod, canExport })}
     >
       {loading ? <LoadingState variant="line" label="正在读取预算用量" /> : null}
       {error ? (
@@ -200,12 +230,13 @@ export function AiBudgetPanel({
               getRowId={(row) => String(row.scopeId)}
               empty={<BudgetEmpty />}
               ariaLabel="AI 预算用量"
-              caption="AI 预算用量，包含目标、Token、费用、使用率与状态"
+              caption="AI 预算用量，包含目标、Token、费用、使用率、预测与状态"
               testId="ai-budget-table"
             />
           ) : (
             <BudgetEmpty />
           )}
+          <BudgetFootnotes />
         </div>
       ) : null}
     </SectionPanel>
