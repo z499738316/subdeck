@@ -3,21 +3,9 @@ import { assertIfMatch, preconditionFailed } from '../../../modules/b3b/etag.js'
 import { readPagination } from '../../../modules/b3b/pagination.js';
 import { API_SCHEMAS } from '../contracts/index.js';
 import { SCHEMAS } from '../contracts/resources-contracts.js';
+import { RUNTIME_ID_PARAMS, RUNTIME_VERSION_PARAMS } from '../contracts/runtime-params.js';
 import { adminUsername, paramsId, sendData, setEtag, writeAudit } from './resources-route-utils.js';
 
-const ID = { type: 'string', pattern: '^[1-9][0-9]{0,11}$' };
-const ID_PARAMS = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['id'],
-  properties: { id: ID },
-};
-const VERSION_PARAMS = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['id', 'versionId'],
-  properties: { id: ID, versionId: ID },
-};
 const EMPTY = API_SCHEMAS.EmptyQuery;
 const EMPTY_BODY = API_SCHEMAS.EmptyBody;
 const S = SCHEMAS;
@@ -93,7 +81,7 @@ const VERSION_ROUTES = [
     path: '/api/v1/resources/:id/versions',
     schema: {
       querystring: S.ResourceVersionsQuery,
-      params: ID_PARAMS,
+      params: RUNTIME_ID_PARAMS,
       response: { 200: S.ResourceVersionListResponse },
     },
     handler: handleVersions,
@@ -103,7 +91,7 @@ const VERSION_ROUTES = [
     path: '/api/v1/resources/:id/versions/diff',
     schema: {
       querystring: S.ResourceVersionDiffQuery,
-      params: ID_PARAMS,
+      params: RUNTIME_ID_PARAMS,
       response: { 200: S.ResourceVersionDiffResponse },
     },
     handler: handleDiff,
@@ -113,7 +101,7 @@ const VERSION_ROUTES = [
     path: '/api/v1/resources/:id/versions/:versionId/actions/restore',
     schema: {
       querystring: EMPTY,
-      params: VERSION_PARAMS,
+      params: RUNTIME_VERSION_PARAMS,
       body: EMPTY_BODY,
       response: { 200: S.ResourceRestoreResponse },
     },

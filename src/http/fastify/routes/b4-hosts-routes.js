@@ -1,6 +1,7 @@
 import { paginationOf, readPagination } from '../../../modules/b3b/pagination.js';
 import { createOfflinePackageStream } from '../../../modules/monitor-hosts/offline-package.js';
 import { ROUTES } from '../contracts/b4-hosts-routes-contracts.js';
+import { isPositiveIdLiteral } from '../contracts/runtime-params.js';
 import {
   adminUsername,
   sendCreated,
@@ -21,14 +22,18 @@ const RATE_SCRIPT = { max: 20, windowMs: 60_000, key: 'ip' };
 const RATE_OFFLINE = { max: 5, windowMs: 60_000, key: 'ip' };
 const RATE_METRICS = { max: 60, windowMs: 60_000, key: 'ip' };
 
-const METRICS_RUNTIME_QUERY = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    range: { type: 'string' },
-    step: { type: 'string' },
-  },
-};
+/*
+ * 06-decision-01：metrics 先实体存在性（404）再 query 校验（422）。
+ * Fastify 的 AJV 校验在 preValidation 之后执行，因此这里提前查实体；
+ * 非法 id 不查实体，交给 params schema 返回 422（不改变既有接受集合）。
+ */
+function metricsPreValidation(context) {
+  return async (request) => {
+    const raw = request.params?.id;
+    if (!isPositiveIdLiteral(raw)) return;
+    context.b4.hosts.findRow(Number(raw));
+  };
+}
 
 function idOf(request) {
   return Number(request.params.id);
@@ -259,7 +264,7 @@ const HOST_OPERATIONS = {
   hostsMetrics: {
     handler: handleMetrics,
     config: { rateLimit: RATE_METRICS },
-    querySchema: METRICS_RUNTIME_QUERY,
+    preValidation: metricsPreValidation,
   },
 };
 
@@ -267,7 +272,11 @@ function operationsFor(context) {
   return Object.fromEntries(
     Object.entries(HOST_OPERATIONS).map(([key, value]) => [
       key,
-      { ...value, handler: (request, reply) => value.handler(context, request, reply) },
+      {
+        ...value,
+        ...(value.preValidation ? { preValidation: value.preValidation(context) } : {}),
+        handler: (request, reply) => value.handler(context, request, reply),
+      },
     ]),
   );
 }

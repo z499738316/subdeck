@@ -1,6 +1,7 @@
 /* B3b resources AI 路由：reveal / 预算 / 上游密钥 / 单密钥测试（顶层 handler）。 */
 import { API_SCHEMAS } from '../contracts/index.js';
 import { SCHEMAS } from '../contracts/resources-contracts.js';
+import { RUNTIME_ID_PARAMS, RUNTIME_KEY_PARAMS } from '../contracts/runtime-params.js';
 import {
   adminUsername,
   paramsId,
@@ -11,19 +12,6 @@ import {
   writeAudit,
 } from './resources-route-utils.js';
 
-const ID = { type: 'string', pattern: '^[1-9][0-9]{0,11}$' };
-const ID_PARAMS = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['id'],
-  properties: { id: ID },
-};
-const KEY_PARAMS = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['id', 'keyId'],
-  properties: { id: ID, keyId: ID },
-};
 const EMPTY = API_SCHEMAS.EmptyQuery;
 const EMPTY_BODY = API_SCHEMAS.EmptyBody;
 const S = SCHEMAS;
@@ -139,7 +127,7 @@ const AI_ROUTES = [
     config: { rateLimit: RATE_REVEAL },
     schema: {
       querystring: EMPTY,
-      params: ID_PARAMS,
+      params: RUNTIME_ID_PARAMS,
       body: EMPTY_BODY,
       response: { 200: S.ResourceAiKeyRevealResponse },
     },
@@ -150,7 +138,7 @@ const AI_ROUTES = [
     path: '/api/v1/resources/:id/ai-budget',
     schema: {
       querystring: EMPTY,
-      params: ID_PARAMS,
+      params: RUNTIME_ID_PARAMS,
       response: { 200: S.ResourceAiBudgetResponse },
     },
     handler: handleBudget,
@@ -160,7 +148,7 @@ const AI_ROUTES = [
     path: '/api/v1/resources/:id/ai-upstream-keys',
     schema: {
       querystring: EMPTY,
-      params: ID_PARAMS,
+      params: RUNTIME_ID_PARAMS,
       response: { 200: S.ResourceUpstreamKeyListResponse },
     },
     handler: handleListKeys,
@@ -170,7 +158,7 @@ const AI_ROUTES = [
     path: '/api/v1/resources/:id/ai-upstream-keys',
     schema: {
       querystring: EMPTY,
-      params: ID_PARAMS,
+      params: RUNTIME_ID_PARAMS,
       body: S.ResourceUpstreamKeyCreate,
       response: { 201: S.ResourceUpstreamKeyResponse },
     },
@@ -181,7 +169,7 @@ const AI_ROUTES = [
     path: '/api/v1/resources/:id/ai-upstream-keys/order',
     schema: {
       querystring: EMPTY,
-      params: ID_PARAMS,
+      params: RUNTIME_ID_PARAMS,
       body: S.ResourceUpstreamKeyOrder,
       response: { 200: S.ResourceUpstreamKeyListResponse },
     },
@@ -192,7 +180,7 @@ const AI_ROUTES = [
     path: '/api/v1/resources/:id/ai-upstream-keys/:keyId',
     schema: {
       querystring: EMPTY,
-      params: KEY_PARAMS,
+      params: RUNTIME_KEY_PARAMS,
       body: S.ResourceUpstreamKeyUpdate,
       response: { 200: S.ResourceUpstreamKeyResponse },
     },
@@ -201,7 +189,7 @@ const AI_ROUTES = [
   {
     method: 'delete',
     path: '/api/v1/resources/:id/ai-upstream-keys/:keyId',
-    schema: { querystring: EMPTY, params: KEY_PARAMS },
+    schema: { querystring: EMPTY, params: RUNTIME_KEY_PARAMS },
     handler: handleDeleteKey,
   },
   {
@@ -210,7 +198,7 @@ const AI_ROUTES = [
     config: { rateLimit: RATE_KEY_TEST },
     schema: {
       querystring: EMPTY,
-      params: KEY_PARAMS,
+      params: RUNTIME_KEY_PARAMS,
       body: S.ResourceUpstreamKeyTest,
       response: { 200: S.ResourceUpstreamKeyTestResponse },
     },

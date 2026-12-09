@@ -22,11 +22,9 @@ export function derefSchema(schema, store = API_SCHEMAS) {
   return schema;
 }
 
-export function schemaFor(route, operation = {}) {
+export function schemaFor(route) {
   const schema = {};
-  if (route.query) {
-    schema.querystring = derefSchema(operation.querySchema || API_SCHEMAS[route.query]);
-  }
+  if (route.query) schema.querystring = derefSchema(API_SCHEMAS[route.query]);
   if (route.params) schema.params = derefSchema(API_SCHEMAS[route.params]);
   if (route.body) schema.body = derefSchema(API_SCHEMAS[route.body]);
   const success = route.success;
@@ -46,7 +44,8 @@ export function registerContractRoutes(app, routes, operations) {
       method: methods,
       url: route.path,
       config: operation.config || {},
-      schema: schemaFor(route, operation),
+      schema: schemaFor(route),
+      ...(operation.preValidation ? { preValidation: operation.preValidation } : {}),
       handler: operation.handler,
     });
   }

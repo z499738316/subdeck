@@ -2,6 +2,7 @@
 import { assertIfMatch } from '../../../modules/b3b/etag.js';
 import { API_SCHEMAS } from '../contracts/index.js';
 import { SCHEMAS } from '../contracts/resources-contracts.js';
+import { RUNTIME_ID_PARAMS } from '../contracts/runtime-params.js';
 import {
   adminUsername,
   conflictOrThrow,
@@ -11,13 +12,6 @@ import {
   writeAudit,
 } from './resources-route-utils.js';
 
-const ID = { type: 'string', pattern: '^[1-9][0-9]{0,11}$' };
-const ID_PARAMS = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['id'],
-  properties: { id: ID },
-};
 const EMPTY = API_SCHEMAS.EmptyQuery;
 const S = SCHEMAS;
 const RATE_TVBOX_PREVIEW = { max: 10, windowMs: 60_000, key: 'ip' };
@@ -81,7 +75,7 @@ const TVBOX_ROUTES = [
     path: '/api/v1/resources/:id/tvbox-templates',
     schema: {
       querystring: EMPTY,
-      params: ID_PARAMS,
+      params: RUNTIME_ID_PARAMS,
       body: S.ResourceTvboxTemplates,
       response: { 200: S.ResourceTvboxUpdateResponse },
     },
@@ -93,7 +87,7 @@ const TVBOX_ROUTES = [
     config: { rateLimit: RATE_TVBOX_PREVIEW },
     schema: {
       querystring: EMPTY,
-      params: ID_PARAMS,
+      params: RUNTIME_ID_PARAMS,
       body: S.ResourceTvboxTemplates,
       response: { 200: S.ResourceTvboxPreviewResponse },
     },

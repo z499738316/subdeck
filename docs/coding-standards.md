@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-08
+updated: 2026-12-09
 canonical_for: ["coding-standards"]
 supersedes: []
 ---
@@ -216,6 +216,7 @@ async function handleCreateResource(request, reply) {
 
 - 管理 API 唯一前缀 `/api/v1`；旧 `/api` 与 4.0 的 `/deck/api/v1` 管理路径均 404（4.1 起 `/deck` 前缀整体移除）。公开文件路径与 API 路径不得互相遮蔽。
 - 路由以 Fastify 插件注册在 `src/http/fastify/routes/**`，契约与 OpenAPI schema 在 `src/http/fastify/contracts/**`；新增路由必须同时登记契约（method/path/operationId/schema）并通过 `npm run contract:check`。
+- `contracts/index.js` 的 `API_ROUTES`/`API_SCHEMAS` 是 `/api/v1` 契约单一事实来源；运行期路由 schema 必须引用 registry，不得在路由文件内联同义定义。全局 `coerceTypes:false` 下，资源路径参数使用 `contracts/runtime-params.js` 的共享字符串 pattern（语义等价 OpenAPI `integer ≥1`：规范十进制正整数、1–12 位、无前导零）；hosts/monitors 的 metrics 保留「未知 id 先 404、存在 id + 非法 query 才 422」的校验顺序（路由 `preValidation` 提前查实体），由 `test/fastify-contract-drift.test.js` 与 B4 路由测试锁定。
 - 路径参数用 Fastify schema `params`；禁止在 handler 里手工 `split('/')` 解析路径。
 - 响应格式（冻结）：
   - 成功：`200/201` + `{ data }`（列表加 `pagination { page, pageSize, total, totalPages }`）；AI chat 等既有协议端点保持顶层形状。

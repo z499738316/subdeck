@@ -1,5 +1,6 @@
 import { paginationOf, readPagination } from '../../../modules/b3b/pagination.js';
 import { ROUTES } from '../contracts/b4-monitors-contracts.js';
+import { isPositiveIdLiteral } from '../contracts/runtime-params.js';
 import {
   adminUsername,
   sendCreated,
@@ -15,14 +16,18 @@ import { registerContractRoutes } from './b4-route-utils.js';
 const RATE_WRITE = { max: 30, windowMs: 60_000, key: 'ip' };
 const RATE_METRICS = { max: 60, windowMs: 60_000, key: 'ip' };
 
-const METRICS_RUNTIME_QUERY = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    range: { type: 'string' },
-    step: { type: 'string' },
-  },
-};
+/*
+ * 06-decision-01：metrics 先实体存在性（404）再 query 校验（422）。
+ * Fastify 的 AJV 校验在 preValidation 之后执行，因此这里提前查实体；
+ * 非法 id 不查实体，交给 params schema 返回 422（不改变既有接受集合）。
+ */
+function metricsPreValidation(context) {
+  return async (request) => {
+    const raw = request.params?.id;
+    if (!isPositiveIdLiteral(raw)) return;
+    context.b4.monitors.requireRow(Number(raw));
+  };
+}
 
 function idOf(request) {
   return Number(request.params.id);
@@ -152,7 +157,7 @@ const MONITOR_OPERATIONS = {
   monitorsMetrics: {
     handler: handleMetrics,
     config: { rateLimit: RATE_METRICS },
-    querySchema: METRICS_RUNTIME_QUERY,
+    preValidation: metricsPreValidation,
   },
 };
 
@@ -160,7 +165,11 @@ function operationsFor(context) {
   return Object.fromEntries(
     Object.entries(MONITOR_OPERATIONS).map(([key, value]) => [
       key,
-      { ...value, handler: (request, reply) => value.handler(context, request, reply) },
+      {
+        ...value,
+        ...(value.preValidation ? { preValidation: value.preValidation(context) } : {}),
+        handler: (request, reply) => value.handler(context, request, reply),
+      },
     ]),
   );
 }

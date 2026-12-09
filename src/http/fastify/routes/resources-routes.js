@@ -2,6 +2,7 @@
 import { assertIfMatch } from '../../../modules/b3b/etag.js';
 import { API_SCHEMAS } from '../contracts/index.js';
 import { SCHEMAS } from '../contracts/resources-contracts.js';
+import { RUNTIME_ID_PARAMS } from '../contracts/runtime-params.js';
 import {
   adminUsername,
   conflictOrThrow,
@@ -17,13 +18,6 @@ import { registerResourceAiRoutes } from './resources-ai-routes.js';
 import { registerResourceTvboxRoutes } from './resources-tvbox-routes.js';
 import { registerResourceVersionRoutes } from './resources-version-routes.js';
 
-const ID = { type: 'string', pattern: '^[1-9][0-9]{0,11}$' };
-const ID_PARAMS = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['id'],
-  properties: { id: ID },
-};
 const EMPTY = API_SCHEMAS.EmptyQuery;
 const EMPTY_BODY = API_SCHEMAS.EmptyBody;
 const S = SCHEMAS;
@@ -258,7 +252,11 @@ const RESOURCE_ROUTES = [
   {
     method: 'get',
     path: '/api/v1/resources/:id',
-    schema: { querystring: EMPTY, params: ID_PARAMS, response: { 200: S.ResourceDetailResponse } },
+    schema: {
+      querystring: EMPTY,
+      params: RUNTIME_ID_PARAMS,
+      response: { 200: S.ResourceDetailResponse },
+    },
     handler: handleGet,
   },
   {
@@ -266,7 +264,7 @@ const RESOURCE_ROUTES = [
     path: '/api/v1/resources/:id',
     schema: {
       querystring: EMPTY,
-      params: ID_PARAMS,
+      params: RUNTIME_ID_PARAMS,
       body: S.ResourceUpdate,
       response: { 200: S.ResourceMutationResponse },
     },
@@ -275,7 +273,7 @@ const RESOURCE_ROUTES = [
   {
     method: 'delete',
     path: '/api/v1/resources/:id',
-    schema: { querystring: EMPTY, params: ID_PARAMS },
+    schema: { querystring: EMPTY, params: RUNTIME_ID_PARAMS },
     handler: handleDelete,
   },
   {
@@ -283,7 +281,7 @@ const RESOURCE_ROUTES = [
     path: '/api/v1/resources/:id/duplicate',
     schema: {
       querystring: EMPTY,
-      params: ID_PARAMS,
+      params: RUNTIME_ID_PARAMS,
       body: EMPTY_BODY,
       response: { 201: S.ResourceMutationResponse },
     },
@@ -294,7 +292,7 @@ const RESOURCE_ROUTES = [
     path: '/api/v1/resources/:id/availability',
     schema: {
       querystring: S.ResourceAvailabilityQuery,
-      params: ID_PARAMS,
+      params: RUNTIME_ID_PARAMS,
       response: { 200: S.ResourceAvailabilityResponse },
     },
     handler: handleAvailability,
@@ -305,7 +303,7 @@ const RESOURCE_ROUTES = [
     config: { rateLimit: RATE_SYNC },
     schema: {
       querystring: EMPTY,
-      params: ID_PARAMS,
+      params: RUNTIME_ID_PARAMS,
       body: EMPTY_BODY,
       response: { 200: S.ResourceSyncResponse },
     },

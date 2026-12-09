@@ -16,7 +16,7 @@ function read(relative) {
 
 test('AC-11 版本位点：package.json / README / CHANGELOG / OpenAPI 一致', () => {
   const pkg = JSON.parse(read('package.json'));
-  assert.match(pkg.version, /^4\.13\.\d+$/);
+  assert.match(pkg.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
   assert.match(read('README.md'), new RegExp(`当前版本：\\*\\*${pkg.version}\\*\\*`));
   assert.match(read('README.en.md'), new RegExp(`Current version: \\*\\*${pkg.version}\\*\\*`));
   assert.match(

@@ -13,6 +13,18 @@ supersedes: []
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
 
+### 4.14.0（2026-12-09）
+
+契约单一事实来源收口：`src/http/fastify/contracts/` 的 registry（`API_ROUTES`/`API_SCHEMAS`）本就是 `/api/v1` 契约唯一来源，本次把 6 个路由文件残留的内联 param/query schema 收敛回 registry 与共享运行时模块，并新增漂移测试锁定「运行期校验 = 已发布 OpenAPI」。外部契约、前端、DB、错误码与依赖均不变。
+
+- **运行期 schema 收口**：resources 的 `id`/`versionId`/`keyId` 路径参数不再各文件重复定义，统一引用 `contracts/runtime-params.js` 的共享字符串 pattern `^[1-9][0-9]{0,11}$`；hosts/monitors 的 metrics query 改用 registry 的 `B4_METRICS_QUERY`（`range` 枚举 `1h/24h/7d/30d`、`step` 整数 30–86400，query 严格转换仍由既有 query 语义负责）。registry/OpenAPI 的 resources params 仍为 `integer, minimum 1`，未改语义。
+- **404 优先保留（06-decision-01）**：metrics 仍先判实体存在性（未知 id → 404），再由 AJV 校验 query（存在 id + 非法 range/step → 422）。实现改为路由 `preValidation` 提前查实体（AJV 校验在其后执行），未知 id + 非法 query 不会变成 422。
+- **漂移测试**：新增 `test/fastify-contract-drift.test.js`，以 `routeManifest` 对本次 6 个文件注册的操作比较 `params`/`querystring`/`body`：query/body 与 registry 常量解引用后深度相等；路径参数断言运行期字符串 pattern 与 OpenAPI `integer ≥1` 语义等价（正整数 1–12 位、无前导零）。失败信息含 operationId/method/path/组件名/首个差异路径/期望/实际。
+- **行为变化（旧 → 新，均为内部校验对齐，不改变外部契约）**：① 资源 id 族接受集合不变（规范十进制正整数通过；`abc`、`0`、`1.5`、`+1`、`-1`、`01`、13 位及以上仍 422），仅 schema 来源从各路由内联改为共享模块；② metrics 非法 `range`/`step` 仍在存在实体时 422、未知 id 仍 404，错误体仍为 `validation_failed` + `fieldErrors` 指向 `query.range`/`query.step`，但错误 message 由业务文案改为统一校验文案（顶层 `请求参数校验未通过`、fieldErrors `字段校验未通过`）；空的 `step=` 由「按缺省处理 200」收紧为 422（`step` 声明为整数，空串不是合法整数）。
+- **保持不变**：API 路径/方法/operationId/参数与响应语义、公开链接、前端生成类型（`web/src/lib/contracts/generated.ts` 逐字节不变）、DB schema/迁移、错误码集合、运行时依赖（无新增）均不变；`contracts/openapi.json` 除 `info.version` 外无 diff（195 操作/148 路径）。
+- **文档**：`docs/architecture.md` 的契约计数纠正为 148 路径/195 操作并注明 registry 是单一事实来源；`docs/coding-standards.md` 登记运行期路径参数与 metrics 404 优先口径。
+- **回退**：代码整体 revert 到 4.13.0 即可；无数据迁移、无配置/依赖变更。
+
 ### 4.13.0（2026-12-09）
 
 SMTP 通知投递改用 nodemailer：用现成、仍在维护的 SMTP 客户端替换自研传输实现，配置字段与默认值、通知渠道契约、前端与 DB schema 不变。新增唯一运行时依赖 `nodemailer@10.6.5`（零传递依赖，MIT-0），运行时白名单 14 → 15 项。
