@@ -195,3 +195,22 @@ test('测试通知：成功与 SMTP 失败均返回结构化文案且不含密�
   assert.equal(failed.errorKind, 'connect');
   assert.ok(!failed.message.includes('secret-pass'));
 });
+
+test('测试通知：无 STARTTLS 且有密码返回 tls 固定文案，不发送凭据', async () => {
+  const stub = await startSmtpStub({ auth: { user: 'bot', password: 'secret-pass' } });
+  try {
+    const result = await sendTestNotification({
+      channel: {
+        type: 'email',
+        config: stubConfig(stub, { username: 'bot', password: 'secret-pass' }),
+      },
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.errorKind, 'tls');
+    assert.equal(result.message, '测试失败：SMTP 服务器不支持 STARTTLS，已拒绝明文发送密码');
+    assert.ok(!stub.sessions[0].commands.some((line) => line.startsWith('AUTH ')));
+    assert.ok(!JSON.stringify(result).includes('secret-pass'));
+  } finally {
+    await stub.close();
+  }
+});

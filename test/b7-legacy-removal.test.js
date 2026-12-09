@@ -235,6 +235,7 @@ test('运行时依赖白名单与 Docker healthcheck 不变', () => {
     '@fastify/request-context',
     '@fastify/static',
     'fastify',
+    'nodemailer',
     'pino',
     'undici',
   ]);

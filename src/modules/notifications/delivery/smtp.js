@@ -1,264 +1,116 @@
 /*
- * SMTP 通知投递（零第三方依赖）：隐式 TLS / STARTTLS、PLAIN / LOGIN 认证。
+ * SMTP 通知投递：4.13.0 起基于 nodemailer（MIT-0，零传递依赖）的 SMTP transport。
  * 只连接配置的 host:port，不跟随重定向；密码只参与 AUTH，不进入日志或错误文案。
- * 与 HTTP 渠道共享单次 deadline；失败归入现有投递错误类别，由通知 UI 直接展示。
+ * 与 HTTP 渠道共享单次 10 秒总 deadline；失败归入现有投递错误类别，由通知 UI 直接展示。
+ *
+ * 安全口径：
+ * - secure:true 只走隐式 TLS；secure:false 不因 465 端口自动切换。
+ * - 非 secure + 有密码 + 未显式 allowInsecureAuth 时 requireTLS，服务器无 STARTTLS 直接失败。
+ * - 不设置 rejectUnauthorized/ignoreTLS 跳过证书或明文降级；IP host 不发 SNI。
+ * - 认证只使用服务器通告的机制（nodemailer 默认协商）；未通告可用机制时不发送凭据。
+ * - 错误只保留固定类别与固定文案，nodemailer 原始 message/response 不透出。
  */
 import net from 'node:net';
-import tls from 'node:tls';
 import { randomUUID } from 'node:crypto';
-import { ERROR_MESSAGES, classifyFetchError, errorReason } from './errors.js';
+import nodemailer from 'nodemailer';
+import { classifyFetchError, errorReason } from './errors.js';
 
-const REPLY_LIMIT = 16 * 1024;
 const MAIL_LIMIT = 192 * 1024;
 const EMAIL_PATTERN =
   /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/;
 const EHLO_NAME = 'subdeck.local';
+const AUTH_FAILED_MESSAGE = 'SMTP 认证失败，请检查用户名与密码';
+const AUTH_UNAVAILABLE_MESSAGE = 'SMTP 服务器不支持可用的认证方式';
+const STARTTLS_REQUIRED_MESSAGE = 'SMTP 服务器不支持 STARTTLS，已拒绝明文发送密码';
+const INVALID_RESPONSE_MESSAGE = 'SMTP 响应格式错误';
+const PARTIAL_REJECT_MESSAGE = 'SMTP 部分收件人被拒绝';
 export const SMTP_TIMEOUT_MS = 10_000;
 
 function failure(kind, message = '') {
   return { ok: false, kind, status: 0, message: message || errorReason(kind) };
 }
 
-function asFailure(err) {
-  if (err && err.ok === false) return err;
-  const kind = String(err?.kind || '') || classifyFetchError(err);
-  const message = typeof err?.message === 'string' ? err.message : '';
-  return failure(kind, message.startsWith('SMTP') ? message : '');
-}
-
-function networkFailure(err) {
-  return failure(classifyFetchError(err));
-}
-
-function connect({ host, port, secure, deadline }) {
-  return new Promise((resolve, reject) => {
-    const socket = secure
-      ? tls.connect({ host, port, servername: net.isIP(host) ? undefined : host })
-      : net.connect({ host, port });
-    const timer = setTimeout(
-      () => {
-        socket.destroy();
-        reject(failure('timeout'));
-      },
-      Math.max(1, deadline - Date.now()),
-    );
-    socket.once(secure ? 'secureConnect' : 'connect', () => {
-      clearTimeout(timer);
-      resolve(socket);
-    });
-    socket.once('error', (err) => {
-      clearTimeout(timer);
-      reject(networkFailure(err));
-    });
-  });
-}
-
-/** STARTTLS：拆除明文监听，把底层 socket 交给 TLS 重新握手。 */
-function upgradeToTls(socket, host, deadline) {
-  return new Promise((resolve, reject) => {
-    socket.removeAllListeners('data');
-    socket.removeAllListeners('error');
-    socket.removeAllListeners('close');
-    const secure = tls.connect({ socket, servername: net.isIP(host) ? undefined : host });
-    const timer = setTimeout(
-      () => {
-        secure.destroy();
-        reject(failure('timeout'));
-      },
-      Math.max(1, deadline - Date.now()),
-    );
-    secure.once('secureConnect', () => {
-      clearTimeout(timer);
-      resolve(secure);
-    });
-    secure.once('error', (err) => {
-      clearTimeout(timer);
-      reject(networkFailure(err));
-    });
-  });
-}
-
-/** 单次 SMTP 会话的行读取器：按 CRLF 聚多行响应，所有等待共享 deadline。 */
-function rejectWaiter(state, err) {
-  state.failureState = err;
-  const current = state.waiter;
-  state.waiter = null;
-  if (current) {
-    clearTimeout(current.timer);
-    current.reject(err);
-  }
-}
-
-function finishResponse(state, code) {
-  const current = state.waiter;
-  state.waiter = null;
-  clearTimeout(current.timer);
-  current.resolve({ code, lines: state.lines });
-  state.lines = [];
-}
-
-function pumpReplies(state) {
-  if (!state.waiter || state.failureState) return;
-  let index = state.buffer.indexOf('\r\n');
-  while (index >= 0) {
-    const line = state.buffer.slice(0, index);
-    state.buffer = state.buffer.slice(index + 2);
-    const match = /^(\d{3})([ -])(.*)$/.exec(line);
-    if (!match) {
-      rejectWaiter(state, failure('invalid_response', 'SMTP 响应格式错误'));
-      state.socket.destroy();
+/** 认证：优先 PLAIN；服务器未通告可用机制时不发送凭据（保持旧实现的拒绝口径）。 */
+function plainAuthHandler(target) {
+  return ({ authMethods, sendCommand, resolve, reject }) => {
+    if (!authMethods.includes('PLAIN')) {
+      const error = new Error('SMTP authentication mechanism unavailable');
+      error.subdeckAuth = 'unavailable';
+      reject(error);
       return;
     }
-    state.lines.push(match[3]);
-    if (match[2] === ' ') {
-      finishResponse(state, Number(match[1]));
-      return;
-    }
-    index = state.buffer.indexOf('\r\n');
-  }
-}
-
-function onReaderData(state, chunk) {
-  if (state.failureState) return;
-  state.buffer += chunk;
-  if (state.buffer.length > REPLY_LIMIT) {
-    rejectWaiter(state, failure('invalid_response', 'SMTP 响应过大'));
-    state.socket.destroy();
-    return;
-  }
-  pumpReplies(state);
-}
-
-function readReply(state) {
-  if (state.failureState) return Promise.reject(state.failureState);
-  if (state.waiter) return Promise.reject(failure('invalid_response', 'SMTP 响应读取冲突'));
-  return new Promise((resolve, reject) => {
-    const remaining = state.deadline - Date.now();
-    if (remaining <= 0) {
-      reject(failure('timeout'));
-      return;
-    }
-    const timer = setTimeout(() => {
-      state.waiter = null;
-      reject(failure('timeout'));
-    }, remaining);
-    state.waiter = { resolve, reject, timer };
-    pumpReplies(state);
-  });
-}
-
-function createConnection(socket, deadline) {
-  const state = { socket, deadline, buffer: '', lines: [], waiter: null, failureState: null };
-  socket.setEncoding('utf8');
-  socket.on('data', (chunk) => onReaderData(state, chunk));
-  socket.once('error', (err) => rejectWaiter(state, networkFailure(err)));
-  socket.once('close', () => rejectWaiter(state, failure('connect', ERROR_MESSAGES.connect)));
-  const write = (data) => {
-    if (state.failureState) throw state.failureState;
-    socket.write(data);
-  };
-  return {
-    socket,
-    reply: () => readReply(state),
-    command: (line) => {
-      write(`${line}\r\n`);
-      return readReply(state);
-    },
-    send: (data) => {
-      write(data);
-      return readReply(state);
-    },
-    close: () => socket.destroy(),
-  };
-}
-
-function ensureReply(reply, allowed) {
-  if (allowed.includes(reply.code)) return;
-  if (reply.code === 534 || reply.code === 535) {
-    throw failure('auth', 'SMTP 认证失败，请检查用户名与密码');
-  }
-  throw failure('smtp', `SMTP 服务器返回 ${reply.code}`);
-}
-
-function authMechanisms(reply) {
-  const line = reply.lines.find((item) => /^AUTH[ =]/i.test(item));
-  if (!line) return [];
-  return line.slice(4).replace(/^=/, ' ').toUpperCase().split(/\s+/).filter(Boolean);
-}
-
-function supportsStartTls(reply) {
-  return reply.lines.some((line) => /^STARTTLS\b/i.test(line));
-}
-
-async function authenticate(conn, target, ehlo) {
-  if (!target.username) return;
-  const mechanisms = authMechanisms(ehlo);
-  if (mechanisms.includes('PLAIN')) {
     const token = Buffer.from(`\0${target.username}\0${target.password}`, 'utf8').toString(
       'base64',
     );
-    ensureReply(await conn.command(`AUTH PLAIN ${token}`), [235]);
-    return;
-  }
-  if (mechanisms.includes('LOGIN')) {
-    ensureReply(await conn.command('AUTH LOGIN'), [334]);
-    ensureReply(await conn.command(Buffer.from(target.username, 'utf8').toString('base64')), [334]);
-    ensureReply(await conn.command(Buffer.from(target.password, 'utf8').toString('base64')), [235]);
-    return;
-  }
-  throw failure('auth', 'SMTP 服务器不支持可用的认证方式');
+    sendCommand(`AUTH PLAIN ${token}`, (err, data) => {
+      if (err) {
+        reject(err);
+        return;
+      }
+      if (data.status === 235) resolve();
+      else reject(new Error(`SMTP authentication failed with status ${Number(data.status) || 0}`));
+    });
+  };
 }
 
-async function transact(conn, target, mail, deadline) {
-  ensureReply(await conn.reply(), [220]);
-  let ehlo = await conn.command(`EHLO ${EHLO_NAME}`);
-  ensureReply(ehlo, [250]);
-  if (!target.secure && supportsStartTls(ehlo)) {
-    ensureReply(await conn.command('STARTTLS'), [220]);
-    conn = createConnection(await upgradeToTls(conn.socket, target.host, deadline), deadline);
-    ehlo = await conn.command(`EHLO ${EHLO_NAME}`);
-    ensureReply(ehlo, [250]);
-  } else if (!target.secure && target.password && !target.allowInsecureAuth) {
-    throw failure('tls', 'SMTP 服务器不支持 STARTTLS，已拒绝明文发送密码');
-  }
-  await authenticate(conn, target, ehlo);
-  ensureReply(await conn.command(`MAIL FROM:<${target.from}>`), [250]);
-  for (const recipient of target.to) {
-    ensureReply(await conn.command(`RCPT TO:<${recipient}>`), [250, 251]);
-  }
-  ensureReply(await conn.command('DATA'), [354]);
-  ensureReply(await conn.send(`${mail}.\r\n`), [250]);
-  await conn.command('QUIT').catch(() => {});
-  return conn;
+function transportTimeouts(deadline) {
+  const remaining = Math.max(1, deadline - Date.now());
+  return Math.min(remaining, SMTP_TIMEOUT_MS);
 }
 
-function encodeSubject(value) {
+/** nodemailer transport 选项：TLS/认证/超时口径集中在此，供单测断言。 */
+export function buildTransportOptions(target, deadline = Date.now() + SMTP_TIMEOUT_MS) {
+  const timeout = transportTimeouts(deadline);
+  const options = {
+    host: target.host,
+    port: target.port,
+    secure: target.secure === true,
+    requireTLS: target.requireTLS === true,
+    ignoreTLS: false,
+    opportunisticTLS: false,
+    name: EHLO_NAME,
+    connectionTimeout: timeout,
+    greetingTimeout: timeout,
+    socketTimeout: timeout,
+    dnsTimeout: timeout,
+    socketCloseTimeout: 0,
+  };
+  // 非 IP host 用 host 做 SNI；IP host 不传 servername（Node 拒绝 IP SNI）。
+  if (!net.isIP(target.host)) options.tls = { servername: target.host };
+  if (target.username) {
+    options.auth = { user: target.username, pass: target.password };
+    // 服务器未通告 AUTH 时也要进入认证阶段，由 PLAIN handler 决定是否发送凭据。
+    options.forceAuth = true;
+    options.customAuth = { PLAIN: plainAuthHandler(target) };
+  }
+  return options;
+}
+
+function sanitizeSubject(value) {
   const text = String(value || '')
     .replace(/[\r\n]+/g, ' ')
     .slice(0, 200)
     .trim();
-  if (!text) return 'Sub-Deck';
-  if (/^[\x20-\x7e]+$/.test(text)) return text;
-  return `=?UTF-8?B?${Buffer.from(text, 'utf8').toString('base64')}?=`;
+  return text || 'Sub-Deck';
 }
 
-function buildMail({ from, to, subject, text }) {
-  const body = Buffer.from(text, 'utf8')
-    .toString('base64')
-    .replace(/(.{76})(?=.)/g, '$1\r\n');
-  return [
-    `Date: ${new Date().toUTCString()}`,
-    `From: <${from}>`,
-    `To: ${to.map((item) => `<${item}>`).join(', ')}`,
-    `Subject: ${encodeSubject(subject)}`,
-    `Message-ID: <${randomUUID()}@subdeck.local>`,
-    'MIME-Version: 1.0',
-    'Content-Type: text/plain; charset=UTF-8',
-    'Content-Transfer-Encoding: base64',
-    '',
-    body,
-    '',
-  ].join('\r\n');
+function composeText(title, message) {
+  return [String(title || '').trim(), String(message || '').trim()].filter(Boolean).join('\n\n');
+}
+
+/** 邮件内容：固定 base64 正文、单 Message-ID、无 Bcc/X-Mailer、不读取文件/URL。 */
+export function buildMailOptions(target, title, text) {
+  return {
+    from: target.from,
+    to: [...target.to],
+    subject: sanitizeSubject(title),
+    text,
+    encoding: 'base64',
+    messageId: `<${randomUUID()}@subdeck.local>`,
+    xMailer: false,
+    disableFileAccess: true,
+    disableUrlAccess: true,
+  };
 }
 
 function validAddress(value) {
@@ -266,33 +118,122 @@ function validAddress(value) {
   return text.length > 0 && text.length <= 254 && EMAIL_PATTERN.test(text);
 }
 
+function validHost(value) {
+  // 与渠道归一化同口径：拒绝空白/控制字符、协议与路径，避免命令注入或误解析。
+  // eslint-disable-next-line no-control-regex -- 有意拒绝 C0 控制字符和 DEL
+  return value.length > 0 && !/[\s\u0000-\u001f\u007f/\\@]/.test(value);
+}
+
 function readTarget(config) {
   const host = String(config?.host || '').trim();
   const port = Number(config?.port);
   const from = String(config?.from || '').trim();
   const to = Array.isArray(config?.to) ? config.to.map((item) => String(item).trim()) : [];
-  if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
+  if (!validHost(host) || !Number.isInteger(port) || port < 1 || port > 65535) {
     throw failure('invalid_url', 'SMTP 配置不完整');
   }
   // 传输层再校验一次地址：拒绝 CR/LF/空白与多余收件人，避免邮件头/命令注入。
   if (!validAddress(from) || to.length === 0 || to.length > 10 || !to.every(validAddress)) {
     throw failure('invalid_url', 'SMTP 地址无效');
   }
+  const password = String(config.password || '');
   return {
     host,
     port,
     secure: config.secure === true,
     allowInsecureAuth: config.allowInsecureAuth === true,
+    requireTLS: config.secure !== true && password !== '' && config.allowInsecureAuth !== true,
     username: String(config.username || ''),
-    password: String(config.password || ''),
+    password,
     from,
     to,
   };
 }
 
+function tlsFromError(err) {
+  return classifyFetchError({ code: String(err?.originalCode || err?.code || '') });
+}
+
+/** nodemailer 错误 → 既有投递类别；只保留固定文案，不透出服务器响应或凭据。 */
+function classifySmtpError(err, target) {
+  const code = String(err?.code || '').toUpperCase();
+  const responseCode = Number(err?.responseCode) || 0;
+  const command = String(err?.command || '').toUpperCase();
+  if (code === 'EAUTH') {
+    if (err?.subdeckAuth === 'unavailable')
+      return { kind: 'auth', message: AUTH_UNAVAILABLE_MESSAGE };
+    return { kind: 'auth', message: AUTH_FAILED_MESSAGE };
+  }
+  if (code === 'ETIMEDOUT') return { kind: 'timeout', message: '' };
+  // deadline 到点由 AbortController 中止；正常情况下外层已按 timeout 返回，这里兜底防误归类。
+  if (code === 'EABORT' || err?.name === 'AbortError') return { kind: 'timeout', message: '' };
+  if (code === 'EDNS') return { kind: 'dns', message: '' };
+  if (code === 'EPROTOCOL') {
+    return { kind: 'invalid_response', message: INVALID_RESPONSE_MESSAGE };
+  }
+  if (code === 'ETLS') {
+    // requireTLS 下服务器拒绝 STARTTLS：保持旧实现的精确文案（不降级明文）。
+    if (target?.requireTLS && !target.secure && responseCode >= 400 && command === 'STARTTLS') {
+      return { kind: 'tls', message: STARTTLS_REQUIRED_MESSAGE };
+    }
+    return { kind: 'tls', message: '' };
+  }
+  if (code === 'EENVELOPE' || code === 'EMESSAGE') {
+    return responseCode
+      ? { kind: 'smtp', message: `SMTP 服务器返回 ${responseCode}` }
+      : { kind: 'smtp', message: '' };
+  }
+  if (responseCode) {
+    // EHLO/连接阶段的 4xx/5xx 回复按服务器拒绝处理，与旧实现一致。
+    return { kind: 'smtp', message: `SMTP 服务器返回 ${responseCode}` };
+  }
+  return { kind: tlsFromError(err), message: '' };
+}
+
+function asFailure(err, target) {
+  if (err && err.ok === false) return err;
+  const { kind, message } = classifySmtpError(err, target);
+  return failure(kind, message);
+}
+
+/**
+ * 外层总 deadline：到点用 AbortSignal 中止在途 SMTP 连接（nodemailer 收到 abort 后关闭连接，
+ * socketCloseTimeout:0 时直接销毁 socket），再按超时返回；返回后 sendMail 不可能再以成功结算。
+ * transport.close() 只释放 transport 自身，不关闭 send() 持有的活动连接，因此不能替代 abort。
+ */
+async function sendWithDeadline(transport, mail, deadline) {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) return { timedOut: true, info: null };
+  const controller = new AbortController();
+  let timedOut = false;
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+      resolve({ timedOut: true, info: null });
+    }, remaining);
+  });
+  try {
+    const sending = transport.sendMail({ ...mail, signal: controller.signal }).then(
+      (info) => ({ timedOut: false, info }),
+      (err) => {
+        // abort 与 deadline 同一刻发生时以 deadline 为准，避免把中止误报成连接类错误。
+        if (timedOut) return { timedOut: true, info: null };
+        throw err;
+      },
+    );
+    // 外层 deadline 先到时要保证底层 promise 的拒绝不会变成 unhandled rejection。
+    sending.catch(() => {});
+    return await Promise.race([sending, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * 发送一封纯文本通知邮件。返回投递结果对象（不抛异常），与 HTTP 渠道结果同构。
- * 调用方负责把 title/message 收敛到上限；正文超限直接失败，避免撑爆服务器。
+ * 调用方负责把 title/message 收敛到上限；正文超限直接失败，不建立连接。
  */
 export async function sendSmtpMail({
   config,
@@ -304,22 +245,25 @@ export async function sendSmtpMail({
   let mail;
   try {
     target = readTarget(config);
-    const text = [String(title || '').trim(), String(message || '').trim()]
-      .filter(Boolean)
-      .join('\n\n');
+    const text = composeText(title, message);
     if (Buffer.byteLength(text, 'utf8') > MAIL_LIMIT) return failure('too_large');
-    mail = buildMail({ from: target.from, to: target.to, subject: title, text });
+    mail = buildMailOptions(target, title, text);
   } catch (err) {
-    return asFailure(err);
+    return asFailure(err, null);
   }
-  let conn = null;
+  if (deadline - Date.now() <= 0) return failure('timeout');
+  let transport = null;
   try {
-    conn = createConnection(await connect({ ...target, deadline }), deadline);
-    conn = await transact(conn, target, mail, deadline);
+    transport = nodemailer.createTransport(buildTransportOptions(target, deadline));
+    const outcome = await sendWithDeadline(transport, mail, deadline);
+    if (outcome.timedOut) return failure('timeout');
+    const rejected = Array.isArray(outcome.info?.rejected) ? outcome.info.rejected : [];
+    // 06-decision-01：多收件人部分被拒时已接受者可能收到；固定文案，不回显地址。
+    if (rejected.length > 0) return failure('smtp', PARTIAL_REJECT_MESSAGE);
     return { ok: true, kind: '', status: 0, message: '' };
   } catch (err) {
-    return asFailure(err);
+    return asFailure(err, target);
   } finally {
-    conn?.close();
+    transport?.close();
   }
 }

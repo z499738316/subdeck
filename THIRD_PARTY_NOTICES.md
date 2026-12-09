@@ -234,6 +234,7 @@ Sub-Deck 在构建镜像时从上述固定版本官方镜像复制 VictoriaMetri
 | `mime` | `3.0.0` | `MIT` |
 | `minimatch` | `11.0.9` | `BlueOak-1.0.0` |
 | `minipass` | `7.1.3` | `BlueOak-1.0.0` |
+| `nodemailer` | `10.6.5` | `MIT-0` |
 | `on-exit-leak-free` | `2.1.2` | `MIT` |
 | `path-scurry` | `3.0.3` | `BlueOak-1.0.0` |
 | `pino` | `10.4.0` | `MIT` |
@@ -292,6 +293,7 @@ Sub-Deck 在构建镜像时从上述固定版本官方镜像复制 VictoriaMetri
 | SPDX | 文件 |
 | --- | --- |
 | MIT | `licenses/MIT.txt` |
+| MIT-0 | `licenses/MIT-0.txt` |
 | ISC | `licenses/ISC.txt` |
 | Apache-2.0 | `licenses/Apache-2.0.txt` |
 | BSD-2-Clause | `licenses/BSD-2-Clause.txt` |

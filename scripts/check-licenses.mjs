@@ -45,11 +45,13 @@ const REQUIRED_PROD_DEPS = [
   '@fastify/rate-limit',
   '@fastify/request-context',
   '@fastify/static',
+  'nodemailer',
   'pino',
   'undici',
 ];
 const LICENSE_FILE_BY_ID = new Map([
   ['MIT', 'MIT.txt'],
+  ['MIT-0', 'MIT-0.txt'],
   ['ISC', 'ISC.txt'],
   ['Apache-2.0', 'Apache-2.0.txt'],
   ['BSD-2-Clause', 'BSD-2-Clause.txt'],

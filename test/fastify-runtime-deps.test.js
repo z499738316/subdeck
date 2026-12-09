@@ -36,6 +36,7 @@ test('package.json 直接运行时依赖精确等于白名单', () => {
     '@fastify/request-context',
     '@fastify/static',
     'fastify',
+    'nodemailer',
     'pino',
     'undici',
   ]);
@@ -54,6 +55,7 @@ test('package.json 直接运行时依赖精确等于白名单', () => {
       '@fastify/request-context',
       '@fastify/static',
       'fastify',
+      'nodemailer',
       'pino',
       'undici',
     ],

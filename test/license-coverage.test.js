@@ -48,6 +48,7 @@ test('运行时依赖符合白名单', () => {
     '@fastify/request-context',
     '@fastify/static',
     'fastify',
+    'nodemailer',
     'pino',
     'undici',
   ]);
@@ -62,6 +63,7 @@ test('LICENSE 保留 AGPL-3.0 原文并带项目版权行；镜像许可证目�
   assert.equal(license, read('licenses/Sub-Deck-AGPL-3.0.txt'));
   for (const file of [
     'MIT.txt',
+    'MIT-0.txt',
     'ISC.txt',
     'Apache-2.0.txt',
     'BSD-2-Clause.txt',
@@ -77,6 +79,7 @@ test('THIRD_PARTY_NOTICES 覆盖生产依赖、前端闭包、Sub-Store/VM/Node'
   for (const name of [
     'fastify',
     '@fastify/cookie',
+    'nodemailer',
     'react',
     'react-dom',
     '@radix-ui/react-dialog',
@@ -96,6 +99,8 @@ test('THIRD_PARTY_NOTICES 覆盖生产依赖、前端闭包、Sub-Store/VM/Node'
   assert.match(notices, /END LICENSE INVENTORY/);
   assert.match(notices, /\| `fastify` \| `[^`]+` \| `MIT` \|/);
   assert.match(notices, /\| `@fastify\/cookie` \| `[^`]+` \| `MIT` \|/);
+  assert.match(notices, /\| `nodemailer` \| `10\.6\.5` \| `MIT-0` \|/);
+  assert.match(notices, /\| MIT-0 \| `licenses\/MIT-0\.txt` \|/);
 });
 
 test('仅构建期 MPL-2.0 依赖有单列排除理由', () => {

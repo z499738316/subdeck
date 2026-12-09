@@ -1,6 +1,6 @@
 /*
  * 3.0 运行时依赖白名单契约（B0）。
- * 直接运行时依赖精确 13 项（见白名单）；锁文件根依赖一致；
+ * 直接运行时依赖精确 15 项（4.13.0 起，见白名单）；锁文件根依赖一致；
  * 运行时代码不得 import devDependency / 生成器 / 旧静态插件。
  */
 import assert from 'node:assert/strict';
@@ -20,6 +20,7 @@ export const RUNTIME_DEPENDENCY_WHITELIST = Object.freeze([
   '@fastify/request-context',
   '@fastify/static',
   'fastify',
+  'nodemailer',
   'pino',
   'undici',
 ]);

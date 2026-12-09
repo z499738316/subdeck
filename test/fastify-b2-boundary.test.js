@@ -100,6 +100,7 @@ test('web 前端不引用服务端平台层；B2 不新增源码依赖', () => {
     '@fastify/request-context',
     '@fastify/static',
     'fastify',
+    'nodemailer',
     'pino',
     'undici',
   ]);

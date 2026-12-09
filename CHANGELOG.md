@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-08
+updated: 2026-12-09
 canonical_for: ["changelog"]
 supersedes: []
 ---
@@ -12,6 +12,20 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
+
+### 4.13.0（2026-12-09）
+
+SMTP 通知投递改用 nodemailer：用现成、仍在维护的 SMTP 客户端替换自研传输实现，配置字段与默认值、通知渠道契约、前端与 DB schema 不变。新增唯一运行时依赖 `nodemailer@10.6.5`（零传递依赖，MIT-0），运行时白名单 14 → 15 项。
+
+- **行为等价**：隐式 TLS / STARTTLS、PLAIN / LOGIN（外加 nodemailer 默认协商的服务器通告机制）、明文密码保护（有密码且未启用 `allowInsecureAuth` 时要求 STARTTLS，缺失直接失败）、地址与邮件头注入防护（host/port/from/to、CR/LF、收件人上限 10、地址上限 254）、正文 192 KiB 上限、单次 10 秒总 deadline、错误类别 `invalid_url/auth/tls/timeout/dns/connect/invalid_response/too_large/smtp` 与固定文案保持；密码、AUTH token、服务器响应原文不进入结果、通知记录或日志。
+- **超时**：nodemailer 的连接/问候/套接字/解析超时都取剩余 deadline；外层 `Promise.race` 到点后用 `AbortSignal` 中止在途连接（`transport.close()` 不关闭活动连接，仅作补充清理），静默或持续发送数据的异常服务器都在 10 秒内返回 `timeout`，不再有 30/120/600 秒默认等待；中止后 socket 关闭，返回后无悬挂套接字，也不会在超时返回后再次完成投递。
+- **多收件人部分拒绝（旧 → 新）**：旧实现遇首个 RCPT 拒绝即失败、不投递；新实现按 nodemailer 语义可能已向已接受收件人投递，返回 `ok:false, kind:'smtp'`、固定文案「SMTP 部分收件人被拒绝」（不含地址）。单收件人/全部被拒仍不写入邮件（06-decision-01）。
+- **认证协商（旧 → 新）**：旧实现只使用服务器通告的 PLAIN/LOGIN，未通告可用机制即失败；新实现接受 nodemailer 默认协商（含 CRAM-MD5 等服务器通告机制），认证失败统一 `kind:'auth'`。服务器未通告任何可用机制时不发送凭据，仍返回 `auth`，文案保留「SMTP 服务器不支持可用的认证方式」；535/534 与其它认证失败文案统一为「SMTP 认证失败，请检查用户名与密码」。
+- **响应上限（旧 → 新）**：移除旧 16 KiB SMTP 响应硬上限，改由 nodemailer 1 MiB 单响应上限 + 分阶段超时 + 10 秒总 deadline 兜底；可识别的解析异常仍为 `invalid_response`（06-decision-01）。
+- **编码**：正文固定 `Content-Transfer-Encoding: base64`（纯 ASCII 亦然），字符集 `utf-8`；中文标题仍为 RFC 2047 `=?UTF-8?B?...?=`，长标题由 nodemailer 折行；`Message-ID` 保持 `<uuid@subdeck.local>`，EHLO 名 `subdeck.local`，不新增 X-Mailer/Bcc。
+- **依赖与许可证**：唯一新增运行时依赖 `nodemailer@10.6.5`（MIT-0，无传递依赖、无 `preinstall`/`install`/`postinstall` 安装脚本）；新增 `licenses/MIT-0.txt`、`THIRD_PARTY_NOTICES.md` 清单与 MIT-0 索引，`licenses:check` 覆盖 MIT-0；运行时白名单 14 → 15 项，`AGENTS.md`、`README.md`、`README.en.md`、`docs/architecture.md`、`docs/coding-standards.md` 同步。
+- **不兼容变更（旧 → 新）**：无用户可见的配置、接口、前端或公开链接变更；内部 SMTP 客户端由自研实现换为 nodemailer，含三处内部可观察行为变化：①多收件人部分 RCPT 拒绝（旧全有或全无 → 新可能已向接受者投递，仍返回失败与固定文案）；②默认认证协商（旧仅 PLAIN/LOGIN → 新按服务器通告机制，含 CRAM-MD5，失败统一 `auth`）；③去掉 16 KiB SMTP 响应硬上限（改为 nodemailer 1 MiB 单响应上限 + 超时兜底）。边界响应的错误类别可能在既有集合内换位（仍只含固定文案/数字）：EHLO/HELO 双失败、STARTTLS 454 拒绝、MAIL/RCPT/DATA 的 534/535 等。依赖白名单 14 → 15 项，版本 4.12.0 → 4.13.0。
+- **回退**：代码与依赖整体 revert 到 4.12.0 即可，无数据迁移、无配置变更，通知渠道数据不受影响。
 
 ### 4.12.0（2026-12-09）
 

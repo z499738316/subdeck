@@ -1,14 +1,42 @@
 /*
  * 本机假 SMTP 服务器：只用 127.0.0.1 随机端口，解析 EHLO/AUTH/MAIL/RCPT/DATA。
- * 测试覆盖 PLAIN/LOGIN、认证失败、收件人拒绝与连接关闭；不访问外网、不落盘。
+ * 支持明文、隐式 TLS（tls）与 STARTTLS 升级（starttls + tls 证书），
+ * 记录命令是否在 TLS 内以及 SNI；测试覆盖 PLAIN/LOGIN、认证失败、收件人拒绝、
+ * 连接关闭与异常问候；不访问外网、不落盘。
  */
 import net from 'node:net';
+import tls from 'node:tls';
 
-function send(socket, code, lines = ['']) {
+const DEFAULT_GREETING = '220 scf-smtp ESMTP\r\n';
+
+function send(ctx, code, lines = ['']) {
+  if (ctx.current.destroyed) return;
   const text = lines
     .map((line, index) => `${code}${index === lines.length - 1 ? ' ' : '-'}${line}`)
     .join('\r\n');
-  socket.write(`${text}\r\n`);
+  ctx.current.write(`${text}\r\n`);
+}
+
+/** 记录并清理每个会话的定时器：stub.close() 时一并清除，避免测试进程悬挂。 */
+function trackTimer(ctx, timer) {
+  if (typeof timer.unref === 'function') timer.unref();
+  ctx.timers.add(timer);
+  return timer;
+}
+
+function clearTimers(ctx) {
+  for (const timer of ctx.timers) clearInterval(timer);
+  ctx.timers.clear();
+}
+
+/** 异常服务器：问候后周期性发送空行，重置客户端 socket 不活动计时，使内部超时永不触发。 */
+function startChatty(ctx) {
+  if (!ctx.chatty) return;
+  ctx.noiseTimer = setInterval(() => {
+    if (ctx.current.destroyed) return;
+    ctx.current.write('\r\n');
+  }, ctx.chattyIntervalMs);
+  if (typeof ctx.noiseTimer.unref === 'function') ctx.noiseTimer.unref();
 }
 
 function decodeToken(value) {
@@ -23,10 +51,10 @@ function finishAuth(ctx, user, password) {
   const expected = ctx.auth;
   if (!ctx.failAuth && expected && user === expected.user && password === expected.password) {
     ctx.session.authenticated = true;
-    send(ctx.socket, 235, ['2.7.0 Authentication successful']);
+    send(ctx, 235, ['2.7.0 Authentication successful']);
     return;
   }
-  send(ctx.socket, 535, ['5.7.8 Authentication failed']);
+  send(ctx, ctx.authFailCode, [ctx.authFailText]);
 }
 
 function handleAuth(ctx, line) {
@@ -39,56 +67,17 @@ function handleAuth(ctx, line) {
   }
   if (mechanism === 'LOGIN') {
     ctx.authStage = 'username';
-    send(ctx.socket, 334, ['VXNlcm5hbWU6']);
+    send(ctx, 334, ['VXNlcm5hbWU6']);
     return;
   }
-  send(ctx.socket, 504, ['5.5.4 Unsupported authentication mechanism']);
-}
-
-function handleMailCommand(ctx, line) {
-  const upper = line.toUpperCase();
-  if (upper.startsWith('EHLO ') || upper.startsWith('HELO ')) {
-    send(ctx.socket, 250, ['scf-smtp', `AUTH ${ctx.mechanisms.join(' ')}`]);
-    return;
-  }
-  if (upper.startsWith('AUTH ')) {
-    handleAuth(ctx, line);
-    return;
-  }
-  if (upper.startsWith('MAIL FROM:')) {
-    ctx.session.mailFrom = line.slice(10).trim();
-    send(ctx.socket, 250, ['2.1.0 Ok']);
-    return;
-  }
-  if (upper.startsWith('RCPT TO:')) {
-    const recipient = line.slice(8).trim();
-    if (ctx.rejectRecipient && recipient.includes(ctx.rejectRecipient)) {
-      send(ctx.socket, 550, ['5.1.1 No such user']);
-    } else {
-      ctx.session.recipients.push(recipient);
-      send(ctx.socket, 250, ['2.1.5 Ok']);
-    }
-    return;
-  }
-  if (upper === 'DATA') {
-    ctx.inData = true;
-    ctx.dataLines = [];
-    send(ctx.socket, 354, ['End data with <CR><LF>.<CR><LF>']);
-    return;
-  }
-  if (upper === 'QUIT') {
-    send(ctx.socket, 221, ['2.0.0 Bye']);
-    ctx.socket.end();
-    return;
-  }
-  send(ctx.socket, 502, ['5.5.2 Command not implemented']);
+  send(ctx, 504, ['5.5.4 Unsupported authentication mechanism']);
 }
 
 function handleAuthStage(ctx, line) {
   if (ctx.authStage === 'username') {
     ctx.authUser = decodeToken(line);
     ctx.authStage = 'password';
-    send(ctx.socket, 334, ['UGFzc3dvcmQ6']);
+    send(ctx, 334, ['UGFzc3dvcmQ6']);
     return true;
   }
   if (ctx.authStage === 'password') {
@@ -105,59 +94,274 @@ function handleDataLine(ctx, line) {
     return;
   }
   ctx.inData = false;
+  ctx.session.finalDotAt = Date.now();
+  if (ctx.stallData) {
+    // 停滞在 DATA：不提交邮件（不写 session.mail），可在 deadline 之后补发 250，
+    // 用来验证客户端已中止连接、不会再完成投递。
+    if (ctx.lateDataReplyMs > 0) {
+      const timer = setTimeout(() => {
+        ctx.timers.delete(timer);
+        ctx.session.lateReplyAt = Date.now();
+        send(ctx, 250, ['2.0.0 Queued']);
+      }, ctx.lateDataReplyMs);
+      trackTimer(ctx, timer);
+    }
+    return;
+  }
   ctx.session.mail = ctx.dataLines.join('\r\n');
+  ctx.session.delivered = true;
   ctx.dataLines = [];
-  send(ctx.socket, 250, ['2.0.0 Queued']);
+  send(ctx, 250, ['2.0.0 Queued']);
 }
 
-function createSessionHandler(ctx, chunk) {
-  ctx.buffer += chunk;
-  let index = ctx.buffer.indexOf('\r\n');
-  while (index >= 0) {
-    const line = ctx.buffer.slice(0, index);
-    ctx.buffer = ctx.buffer.slice(index + 2);
-    if (ctx.inData) handleDataLine(ctx, line);
-    else if (!handleAuthStage(ctx, line)) {
-      ctx.session.commands.push(line);
-      handleMailCommand(ctx, line);
-    }
-    index = ctx.buffer.indexOf('\r\n');
+function isRejected(ctx, recipient) {
+  if (ctx.rejectRecipients.length > 0) {
+    return ctx.rejectRecipients.some((item) => recipient.includes(item));
   }
+  return Boolean(ctx.rejectRecipient) && recipient.includes(ctx.rejectRecipient);
+}
+
+function ehloLines(ctx) {
+  const lines = ['scf-smtp'];
+  if (ctx.starttls && !ctx.upgraded) lines.push('STARTTLS');
+  if (ctx.advertiseAuth) lines.push(`AUTH ${ctx.mechanisms.join(' ')}`);
+  return lines;
+}
+
+function upgradeToTls(ctx) {
+  const plain = ctx.current;
+  send(ctx, 220, ['Ready to start TLS']);
+  plain.removeListener('data', ctx.onData);
+  ctx.upgraded = true;
+  ctx.session.tls = true;
+  const secure = new tls.TLSSocket(plain, { isServer: true, secureContext: ctx.secureContext });
+  secure.on('secure', () => {
+    ctx.session.servername = secure.servername || '';
+  });
+  secure.on('error', () => {});
+  secure.on('close', () => ctx.sockets.delete(secure));
+  ctx.sockets.add(secure);
+  ctx.current = secure;
+  ctx.onData = attach(ctx, secure);
+  return 'detach';
+}
+
+function handleEnvelope(ctx, line, upper) {
+  if (upper.startsWith('AUTH ')) {
+    handleAuth(ctx, line);
+    return;
+  }
+  if (upper.startsWith('MAIL FROM:')) {
+    ctx.session.mailFrom = line.slice(10).trim();
+    if (ctx.rejectMail) send(ctx, 550, ['5.1.0 Sender rejected']);
+    else send(ctx, 250, ['2.1.0 Ok']);
+    return;
+  }
+  if (upper.startsWith('RCPT TO:')) {
+    const recipient = line.slice(8).trim();
+    if (isRejected(ctx, recipient)) send(ctx, 550, ['5.1.1 No such user']);
+    else {
+      ctx.session.recipients.push(recipient);
+      send(ctx, 250, ['2.1.5 Ok']);
+    }
+    return;
+  }
+  if (upper === 'DATA') {
+    if (!ctx.rejectData) {
+      ctx.inData = true;
+      ctx.dataLines = [];
+      send(ctx, 354, ['End data with <CR><LF>.<CR><LF>']);
+      return;
+    }
+    send(ctx, 554, ['5.5.1 Transaction failed']);
+    return;
+  }
+  if (upper === 'STARTTLS') {
+    if (ctx.starttls && !ctx.upgraded) {
+      upgradeToTls(ctx);
+      return;
+    }
+    send(ctx, 502, ['5.5.2 Command not implemented']);
+    return;
+  }
+  if (upper === 'QUIT') {
+    send(ctx, 221, ['2.0.0 Bye']);
+    ctx.current.end();
+    return;
+  }
+  send(ctx, 502, ['5.5.2 Command not implemented']);
+}
+
+function handleLine(ctx, line) {
+  if (ctx.inData) {
+    handleDataLine(ctx, line);
+    return;
+  }
+  if (handleAuthStage(ctx, line)) return;
+  ctx.session.commands.push(line);
+  ctx.session.commandLog.push({ line, tls: ctx.session.tls });
+  const upper = line.toUpperCase();
+  if (upper.startsWith('EHLO ')) {
+    ctx.session.heloName = line.slice(5).trim();
+    if (!ctx.stallEhlo) send(ctx, 250, ehloLines(ctx));
+    return;
+  }
+  if (upper.startsWith('HELO ')) {
+    ctx.session.heloName = line.slice(5).trim();
+    send(ctx, 250, ['scf-smtp']);
+    return;
+  }
+  handleEnvelope(ctx, line, upper);
+}
+
+/** 按 CRLF 切行的二进制读取器；STARTTLS 时把剩余字节交回 socket.unshift。 */
+function createReader(onLine) {
+  let buffer = Buffer.alloc(0);
+  return {
+    feed(chunk) {
+      buffer = Buffer.concat([buffer, chunk]);
+      let index;
+      while ((index = buffer.indexOf('\r\n')) >= 0) {
+        const line = buffer.subarray(0, index).toString('utf8');
+        buffer = buffer.subarray(index + 2);
+        if (onLine(line) === 'detach') {
+          const rest = buffer;
+          buffer = Buffer.alloc(0);
+          return rest;
+        }
+      }
+      return null;
+    },
+  };
+}
+
+function attach(ctx, sock) {
+  const reader = createReader((line) => handleLine(ctx, line));
+  const onData = (chunk) => {
+    const leftover = reader.feed(chunk);
+    // STARTTLS 的 ClientHello 可能与 STARTTLS 命令同一 TCP 段到达：必须回灌给 TLS socket。
+    if (leftover && leftover.length) sock.unshift(leftover);
+  };
+  sock.on('data', onData);
+  return onData;
+}
+
+function sessionContext(options, socket, sessions, sockets) {
+  const session = {
+    commands: [],
+    commandLog: [],
+    recipients: [],
+    mail: '',
+    authenticated: false,
+    mailFrom: '',
+    heloName: '',
+    tls: options.secure === true,
+    servername: '',
+    delivered: false,
+    finalDotAt: 0,
+    lateReplyAt: 0,
+    closedAt: 0,
+  };
+  sessions.push(session);
+  const ctx = {
+    auth: options.auth || null,
+    failAuth: options.failAuth === true,
+    mechanisms: options.mechanisms || ['PLAIN', 'LOGIN'],
+    advertiseAuth: options.advertiseAuth !== false,
+    rejectRecipient: options.rejectRecipient || '',
+    rejectRecipients: Array.isArray(options.rejectRecipients) ? options.rejectRecipients : [],
+    rejectMail: options.rejectMail === true,
+    rejectData: options.rejectData === true,
+    stallEhlo: options.stallEhlo === true,
+    chatty: options.chatty === true,
+    chattyIntervalMs: Number(options.chattyIntervalMs) || 20,
+    stallData: options.stallData === true,
+    lateDataReplyMs: Number(options.lateDataReplyMs) || 0,
+    timers: new Set(),
+    authFailCode: Number(options.authFailCode) || 535,
+    authFailText: options.authFailText || '5.7.8 Authentication failed',
+    starttls: options.starttls === true,
+    upgraded: false,
+    secureContext: options.tls
+      ? tls.createSecureContext({ key: options.tls.key, cert: options.tls.cert })
+      : null,
+    sockets,
+    session,
+    current: socket,
+    buffer: '',
+    inData: false,
+    dataLines: [],
+    authStage: '',
+    authUser: '',
+    onData: null,
+  };
+  return ctx;
+}
+
+/** 停服务并清理所有会话定时器/socket，保证测试进程可退出。 */
+function closeStub(server, sockets, contexts) {
+  return new Promise((resolve) => {
+    for (const ctx of contexts) {
+      clearTimers(ctx);
+      if (ctx.noiseTimer) clearInterval(ctx.noiseTimer);
+      ctx.noiseTimer = null;
+    }
+    for (const socket of sockets) socket.destroy();
+    server.close(() => resolve());
+  });
 }
 
 export async function startSmtpStub(options = {}) {
   const sessions = [];
   const sockets = new Set();
-  const server = net.createServer((socket) => {
+  const contexts = [];
+  const sni = [];
+
+  const handleConnection = (socket, secureConnection = false) => {
     sockets.add(socket);
-    socket.on('close', () => sockets.delete(socket));
-    const session = { commands: [], recipients: [], mail: '', authenticated: false, mailFrom: '' };
-    sessions.push(session);
-    const ctx = {
-      socket,
-      session,
-      auth: options.auth || null,
-      failAuth: options.failAuth === true,
-      mechanisms: options.mechanisms || ['PLAIN', 'LOGIN'],
-      rejectRecipient: options.rejectRecipient || '',
-      buffer: '',
-      inData: false,
-      dataLines: [],
-      authStage: '',
-      authUser: '',
-    };
-    socket.setEncoding('utf8');
-    if (!options.silent) socket.write('220 scf-smtp ESMTP\r\n');
-    socket.on('data', (chunk) => createSessionHandler(ctx, chunk));
-  });
+    const ctx = sessionContext(options, socket, sessions, sockets);
+    contexts.push(ctx);
+    socket.on('close', () => {
+      sockets.delete(socket);
+      ctx.session.closedAt = Date.now();
+      // 只停噪音；deadline 之后补发的响应要继续排队，用于验证客户端已中止连接。
+      if (ctx.noiseTimer) clearInterval(ctx.noiseTimer);
+      ctx.noiseTimer = null;
+    });
+    if (secureConnection) {
+      ctx.session.servername = socket.servername || '';
+    }
+    if (!options.silent) socket.write(options.greeting || DEFAULT_GREETING);
+    startChatty(ctx);
+    ctx.onData = attach(ctx, socket);
+  };
+
+  let server;
+  if (options.secure) {
+    if (!options.tls) throw new Error('startSmtpStub: secure 需要 tls {key, cert}');
+    server = tls.createServer(
+      {
+        key: options.tls.key,
+        cert: options.tls.cert,
+        SNICallback: (name, callback) => {
+          sni.push(name);
+          callback(null, tls.createSecureContext({ key: options.tls.key, cert: options.tls.cert }));
+        },
+      },
+      (socket) => handleConnection(socket, true),
+    );
+  } else {
+    if (options.starttls && !options.tls) {
+      throw new Error('startSmtpStub: starttls 需要 tls {key, cert}');
+    }
+    server = net.createServer((socket) => handleConnection(socket, false));
+  }
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   return {
     port: server.address().port,
     sessions,
-    close: () =>
-      new Promise((resolve) => {
-        for (const socket of sockets) socket.destroy();
-        server.close(() => resolve());
-      }),
+    sni,
+    openSockets: () => sockets.size,
+    close: () => closeStub(server, sockets, contexts),
   };
 }

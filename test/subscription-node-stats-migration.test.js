@@ -213,9 +213,9 @@ test('M-06 备份/恢复含新表：恢复后统计保留且可继续启动', (t
   restored.db.close();
 });
 
-test('M-07/M-08 仅新增 undici，版本与文档/契约位点一致', (t) => {
+test('M-07/M-08 版本与文档/契约位点一致', (t) => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^4\.12\.\d+$/);
+  assert.match(pkg.version, /^4\.13\.\d+$/);
   assert.deepEqual(Object.keys(pkg.dependencies).sort(), [
     '@fastify/cookie',
     '@fastify/cors',
@@ -229,6 +229,7 @@ test('M-07/M-08 仅新增 undici，版本与文档/契约位点一致', (t) => {
     '@fastify/request-context',
     '@fastify/static',
     'fastify',
+    'nodemailer',
     'pino',
     'undici',
   ]);
