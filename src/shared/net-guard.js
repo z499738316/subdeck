@@ -2,7 +2,11 @@
 // 只依赖 node:net，不得反向 import 领域模块（避免导入环）。
 import net from 'node:net';
 
-/** 取 URL 主机名并转小写；解析失败返回空串（S6-Opt-5 D7 单副本）。 */
+/**
+ * 取 URL 主机名并转小写；解析失败返回空串（S6-Opt-5 D7 单副本）。
+ * @param {unknown} value
+ * @returns {string}
+ */
 export function safeHost(value) {
   try {
     return new URL(String(value)).hostname.toLowerCase();
@@ -11,6 +15,10 @@ export function safeHost(value) {
   }
 }
 
+/**
+ * @param {unknown} value
+ * @returns {boolean}
+ */
 export function isBlockedHostname(value) {
   const host = String(value || '')
     .replace(/^\[|\]$/g, '')
@@ -25,7 +33,11 @@ export function isBlockedHostname(value) {
   );
 }
 
-/** 归一化主机名：去首尾空白、去方括号、转小写、去掉所有尾部点。 */
+/**
+ * 归一化主机名：去首尾空白、去方括号、转小写、去掉所有尾部点。
+ * @param {unknown} value
+ * @returns {string}
+ */
 export function normalizeHostname(value) {
   let host = String(value ?? '')
     .trim()
@@ -34,7 +46,11 @@ export function normalizeHostname(value) {
   return host.replace(/\.+$/, '');
 }
 
-/** IPv4 点分十进制解析；拒绝前导零等歧义写法。 */
+/**
+ * IPv4 点分十进制解析；拒绝前导零等歧义写法。
+ * @param {unknown} value
+ * @returns {number | null}
+ */
 export function parseIpv4(value) {
   const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(String(value ?? ''));
   if (!match) return null;
@@ -44,6 +60,10 @@ export function parseIpv4(value) {
   return ((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0;
 }
 
+/**
+ * @param {string} part
+ * @returns {number[] | null}
+ */
 function parseGroups(part) {
   if (!part) return [];
   const groups = [];
@@ -54,7 +74,11 @@ function parseGroups(part) {
   return groups;
 }
 
-/** IPv6 解析为 8 个 16 位分组；支持 `::` 压缩与内嵌 IPv4，拒绝 zone id。 */
+/**
+ * IPv6 解析为 8 个 16 位分组；支持 `::` 压缩与内嵌 IPv4，拒绝 zone id。
+ * @param {unknown} value
+ * @returns {number[] | null}
+ */
 export function parseIpv6(value) {
   let text = String(value ?? '')
     .trim()
@@ -77,9 +101,18 @@ export function parseIpv6(value) {
   return [...head, ...new Array(8 - head.length - tail.length).fill(0), ...tail];
 }
 
-/** 提取 IPv6 中内嵌的 IPv4（mapped / NAT64 / 6to4 / Teredo），返回去重点分地址。 */
+/**
+ * 提取 IPv6 中内嵌的 IPv4（mapped / NAT64 / 6to4 / Teredo），返回去重点分地址。
+ * @param {ReadonlyArray<number>} groups
+ * @returns {string[]}
+ */
 export function extractEmbeddedIpv4(groups) {
+  /** @type {string[]} */
   const found = [];
+  /**
+   * @param {number} hi
+   * @param {number} lo
+   */
   const push = (hi, lo) => {
     const ip = `${(hi >>> 8) & 255}.${hi & 255}.${(lo >>> 8) & 255}.${lo & 255}`;
     if (!found.includes(ip)) found.push(ip);
@@ -99,7 +132,11 @@ export function extractEmbeddedIpv4(groups) {
   return found;
 }
 
-/** IPv4 私网/保留段判定：段集合、边界与顺序与原实现逐项一致。 */
+/**
+ * IPv4 私网/保留段判定：段集合、边界与顺序与原实现逐项一致。
+ * @param {string} value
+ * @returns {boolean}
+ */
 function isPrivateIpv4(value) {
   const [a, b, c] = value.split('.').map(Number);
   if (a === 0 || a === 10 || a === 127) return true;
@@ -115,7 +152,11 @@ function isPrivateIpv4(value) {
   return false;
 }
 
-/** IPv6 私网/保留段判定；内嵌 IPv4（NAT64/6to4/Teredo）按其中嵌入的地址判定。 */
+/**
+ * IPv6 私网/保留段判定；内嵌 IPv4（NAT64/6to4/Teredo）按其中嵌入的地址判定。
+ * @param {string} value
+ * @returns {boolean}
+ */
 function isPrivateIpv6(value) {
   const groups = parseIpv6(value);
   if (!groups) return true;
@@ -138,6 +179,10 @@ function isPrivateIpv6(value) {
   return extractEmbeddedIpv4(groups).some((address) => isPrivateIpv4(address));
 }
 
+/**
+ * @param {unknown} address
+ * @returns {boolean}
+ */
 export function isPrivateIp(address) {
   const value = String(address || '')
     .trim()
@@ -154,6 +199,8 @@ export function isPrivateIp(address) {
  * Clash/mihomo TUN 的 fake-IP 段（198.18.0.0/15、fdfe:dcba:9876::/48）。
  * 只允许作为「域名解析结果」的例外；字面量 fake-IP 仍按私网拒绝。
  * 全仓唯一实现：tvbox/b3c 校验与统一出站层共用。
+ * @param {unknown} address
+ * @returns {boolean}
  */
 export function isFakeIp(address) {
   const value = String(address || '')

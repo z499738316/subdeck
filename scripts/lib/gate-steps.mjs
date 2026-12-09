@@ -33,7 +33,8 @@ const step = (name, cmd, args, when) =>
   Object.freeze({ name, cmd, args: Object.freeze(args), ...(when ? { when } : {}) });
 
 // git diff --check HEAD → docs:check → lint（变更集）→ lint:all（全量 eslint . 0 error）→ format:check
-// → contract:check → build:web（内含 typecheck）→ check:size → ui:check（仅改了 web/ 时；排在 build:web 之后）。
+// → contract:check → typecheck:backend（JSDoc 试点 3 文件）→ build:web（内含 typecheck）→ check:size
+// → ui:check（仅改了 web/ 时；排在 build:web 之后）。
 export const GATE_DEV_STEPS = Object.freeze([
   step('diff-check', 'git', ['diff', '--check', 'HEAD']),
   step('docs:check', 'npm', ['run', 'docs:check']),
@@ -41,6 +42,7 @@ export const GATE_DEV_STEPS = Object.freeze([
   step('lint:all', 'npm', ['run', 'lint:all']),
   step('format:check', 'npm', ['run', 'format:check']),
   step('contract:check', 'npm', ['run', 'contract:check']),
+  step('typecheck:backend', 'npm', ['run', 'typecheck:backend']),
   step('build:web', 'npm', ['run', 'build:web']),
   step('check:size', 'npm', ['run', 'check:size']),
   step('ui:check', 'npm', ['run', 'ui:check'], 'web-changed'),

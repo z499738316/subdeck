@@ -589,6 +589,7 @@ e2e/
 npm run lint          # ESLint（后端 + 前端）
 npm run format:check  # Prettier check
 npm run typecheck     # tsc --noEmit（web/）
+npm run typecheck:backend # tsc --noEmit（后端 JSDoc 试点 3 个 shared 文件）
 npm run build:web     # vite build（输出 public/）
 npm run check:size    # 文件/函数规模检查
 npm test              # 后端 node:test 全量
@@ -616,7 +617,7 @@ npm run e2e           # Playwright 真实 Chromium
 以上规则不变；本节只说明落地方式。
 
 - 工具：pinned devDependencies（ESLint flat config、Prettier、TypeScript、Vite、Vitest、React Testing Library、Playwright、espree、globals）+ `scripts/` 下的变更集/规模检查脚本；`npm ci` 可复现。
-- 门禁命令：`npm run gate:dev`（`scripts/gate-dev.mjs`）= `git diff --check HEAD` → `docs:check` → `lint`（变更集 0 error + 全图导入环 + 全图分层检查 + `src/**` + `web/src/**` 关键规则禁用注释拦截（含全部 `jsx-a11y/*`，例外仅 3 类带理由 next-line），口径见第 2.2 节；含 `src/**` 的 `no-console` 与 `max-statements-per-line: 1`，允许清单见第 10 节）→ `lint:all`（全量 `eslint .` 0 error，warning 不阻断）→ `format:check` → `contract:check` → `build:web`（内含 typecheck）→ `check:size`（含 size-exempt 只减不增，见第 5 章）→ `ui:check`（条件步骤，见下文“布局自检”）；`npm run gate:test`（`scripts/gate-test.mjs`）= gate:dev（或复用）→ `licenses:check` → `public:check` → 后端全量 `npm test` → 前端 `test:web` → `e2e`。步骤清单唯一来源 `scripts/lib/gate-steps.mjs`，契约测试按该清单做结构断言。流水线通过项目根内部门禁配置（不随公开仓库发布）opt-in，失败即阻断 `finish`。
+- 门禁命令：`npm run gate:dev`（`scripts/gate-dev.mjs`）= `git diff --check HEAD` → `docs:check` → `lint`（变更集 0 error + 全图导入环 + 全图分层检查 + `src/**` + `web/src/**` 关键规则禁用注释拦截（含全部 `jsx-a11y/*`，例外仅 3 类带理由 next-line），口径见第 2.2 节；含 `src/**` 的 `no-console` 与 `max-statements-per-line: 1`，允许清单见第 10 节）→ `lint:all`（全量 `eslint .` 0 error，warning 不阻断）→ `format:check` → `contract:check` → `typecheck:backend`（试点 3 个 `src/shared` 文件的 `checkJs + noImplicitAny`，`tsconfig.backend.json`）→ `build:web`（内含 typecheck）→ `check:size`（含 size-exempt 只减不增，见第 5 章）→ `ui:check`（条件步骤，见下文“布局自检”）；`npm run gate:test`（`scripts/gate-test.mjs`）= gate:dev（或复用）→ `licenses:check` → `public:check` → 后端全量 `npm test` → 前端 `test:web` → `e2e`。步骤清单唯一来源 `scripts/lib/gate-steps.mjs`，契约测试按该清单做结构断言。流水线通过项目根内部门禁配置（不随公开仓库发布）opt-in，失败即阻断 `finish`。
 - gate:dev 结果复用（S2a）：gate:dev 全部步骤成功且运行前后指纹不变时写 `.tmp-gate-dev.json`（被 `.tmp-*` 忽略；只含指纹哈希、HEAD、base ref、base commit、环境指纹（关键测试环境变量与 uid 的 sha256，不含明文）、时间戳）。指纹 = HEAD + 解析出的 base commit（S6-Opt-6b 归一化：`GATE_BASE_REF` 原值不参与指纹，同 commit 的完整/短 sha/tag/空=merge-base 写法等价；baseRef 仍写入记录供查）+ 关键测试环境指纹（`VM_ENABLED`、`VM_URL`、`VM_TEST_BINARY`、`SUBDECK_REALTEST_DIR`、`E2E_VM_URL`、`E2E_VM_ENABLED`、`E2E_SHARDS`、`HOST_AGENT_ASSET_DIR` 的值 sha256 与 uid，不含明文）+ 工作区相对 HEAD 的 diff + 暂存区 diff + 未跟踪且未忽略文件的路径与内容哈希；gitignored 文件不计入。gate:test 指纹一致时打印“复用 gate:dev 结果（HEAD、记录时间）”并跳过 gate:dev 步骤；HEAD、任一已跟踪/暂存/删除/未跟踪文件内容、解析出的 base commit 变化或记录缺失/损坏/失败未写时一律全跑。测试步骤任何情况下都不跳过，任一步失败即停止并返回非 0。`node scripts/gate-test.mjs --explain` 只打印判定。
 - gate:test 结果复用（S6-Opt-6）：全量 `gate:test` 全部步骤成功、运行前后指纹一致且 `git status --porcelain` 为空时写 `.tmp-gate-test.json`（同 dev 记录字段 + `logPath`，均 gitignored）；全量输出 tee 到内部流水线日志目录（不随公开仓库发布），记录里 `logPath` 为仓库根相对路径。复用前提 = 记录存在且格式/version 合法 + 指纹/HEAD/base 与当前一致 + 工作区干净（ignored 文件不算脏）；工作区脏时 `--explain` 明确输出“不复用（工作区不干净）”。记录缺失/损坏/版本不符/缺 `logPath`、上次失败、指纹无法计算（非 git 目录/无效 `GATE_BASE_REF`）一律不复用全跑且不抛异常；失败/工作区脏/指纹失败不写记录，退出码原样透传、后续步骤不执行。`--explain` 同时打印 gate:dev 与 gate:test 两级判定，exit 0，不执行步骤、不写记录、不建日志；复用路径不新建日志、不改记录。复用不跳过任何测试步骤：test 记录等价于该指纹下 `gate:test` 全量（含 `ui:check` 口径）已通过；`gate:dev` 记录与复用语义不变（仍含 `envHash`、无 `logPath`、脏工作区可写可用）。
 - 备份演练分级：L1/L2 定义、触发条件、观察窗口（L1 5 分钟 / L2 2 分钟）与产品定档责任见内部部署手册（不随公开仓库发布）；发布记录必须记录档位、依据与结果（本文不复述分级表）。
@@ -729,4 +730,4 @@ npm run e2e           # Playwright 真实 Chromium
 - [ ] 新功能有测试，bugfix 有回归用例；前端有 Vitest/Playwright 覆盖
 - [ ] 新功能已注册 AI 工具，并同时暴露给 AI 助手与内置 MCP；未暴露的有批准理由
 - [ ] 破坏性变更已列「旧 → 新」，数据变更可回滚
-- [ ] `npm run lint && npm run format:check && npm run typecheck && npm run build:web && npm run check:size && npm test && npm run test:web && npm run e2e` 通过
+- [ ] `npm run lint && npm run format:check && npm run typecheck && npm run typecheck:backend && npm run build:web && npm run check:size && npm test && npm run test:web && npm run e2e` 通过

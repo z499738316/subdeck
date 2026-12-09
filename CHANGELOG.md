@@ -13,6 +13,19 @@ supersedes: []
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
 
+### 4.15.0（2026-12-09）
+
+后端 JSDoc + checkJs 试点：为 `src/shared/net-guard.js`、`safe-target.js`、`csv.js` 三个纯函数模块补 JSDoc 类型，新增独立 `npm run typecheck:backend`（`tsconfig.backend.json`，allowJs + checkJs + noEmit + `noImplicitAny`）并接入 `gate:dev`。无运行期行为、契约、DB、前端、依赖与公开链接变化。
+
+- **试点范围**：仅 `src/shared/net-guard.js`、`src/shared/safe-target.js`、`src/shared/csv.js`（共 297 行）；`tsconfig.backend.json` 的 include 固定这 3 个文件，`strict: false` 且仅启用 `noImplicitAny: true`，`skipLibCheck: true`、`module/moduleResolution: nodenext`、`target: es2022`、`types: ["node"]`。其余 strict 家族选项逐个关闭（口径与理由见任务产物 03-dev.md；后续扩面建议 `noImplicitThis` → `strictNullChecks` 按模块分批）。
+- **门禁变化（旧 → 新）**：`gate:dev` 在 `contract:check` 与 `build:web` 之间新增 `typecheck:backend` 步骤（native tsc 7.0.2，单次实测约 0.2 秒）；试点文件出现新的隐式 any 会在提交前被阻断，需补 JSDoc。`npm run typecheck` 保持 web-only，不合并入口。
+- **零运行期变更**：3 个试点文件只有 JSDoc 注释新增，去注释后 AST 与 4.14.0 逐文件一致；`src/**` 除版本位点外无可执行代码 diff；无 `@ts-ignore`/`@ts-nocheck`/`@ts-expect-error`/`any` 压制。
+- **基线数据（任务产物 03-dev.md）**：试点 3 文件修复前 28 error（297 行）；`src/platform` 子集（db/errors/database-file 及传递依赖 6 文件 1000 行）124 error；全后端（733 文件 114,971 行）15,523 error，约 90.8% 为隐式 any；耗时均 <1 秒。扩面按模块分批，不一次性 `strict: true`。
+- **版本与文档**：`package.json`、`package-lock.json`、README、`README.en.md`、`src/modules/mcp-server/core/constants.js` 兜底与 `src/shared/agent-version.js` 统一 4.15.0；`contracts/openapi.json` 仅 `info.version` 变化；`AGENTS.md` 命令表与 `docs/coding-standards.md` §24 门禁清单登记 `typecheck:backend`。
+- **依赖**：无新增/变更，运行时依赖白名单仍 15 项。
+- **不兼容变更（旧 → 新）**：无运行期、接口、链接、配置与数据变更；仅开发门禁新增后端试点类型检查步骤。
+- **回退**：删除 `tsconfig.backend.json`、`scripts/typecheck-backend.mjs` 与 package script，移除 `GATE_DEV_STEPS` 的 `typecheck:backend` 条目并还原 JSDoc/版本/CHANGELOG 即可；无数据迁移、无配置变更。仅需解除门禁时可只移除该 gate 步骤（JSDoc 不影响运行期）。
+
 ### 4.14.0（2026-12-09）
 
 契约单一事实来源收口：`src/http/fastify/contracts/` 的 registry（`API_ROUTES`/`API_SCHEMAS`）本就是 `/api/v1` 契约唯一来源，本次把 6 个路由文件残留的内联 param/query schema 收敛回 registry 与共享运行时模块，并新增漂移测试锁定「运行期校验 = 已发布 OpenAPI」。外部契约、前端、DB、错误码与依赖均不变。

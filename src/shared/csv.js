@@ -7,13 +7,17 @@ export const CSV_CELL_MAX = 8000;
 // 控制字符（保留制表符，它在公式前缀检查里仍需可见；CR/LF 单独折叠）。
 const CONTROL_PATTERN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g; // eslint-disable-line no-control-regex
 
-/** 对象按 JSON 序列化后仍走同一清洗规则；CR/LF/孤立 CR 折叠为空格。 */
+/**
+ * 对象按 JSON 序列化后仍走同一清洗规则；CR/LF/孤立 CR 折叠为空格。
+ * @param {unknown} value
+ * @returns {string}
+ */
 export function csvCell(value) {
   let text =
     value === null || value === undefined
       ? ''
       : typeof value === 'object'
-        ? JSON.stringify(value)
+        ? /** @type {string} */ (JSON.stringify(value))
         : String(value);
   text = text
     .replace(/\r\n|\r|\n/g, ' ')
@@ -24,19 +28,31 @@ export function csvCell(value) {
   return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
-/** 一行 CSV（不含行尾）；调用方统一用 CRLF。 */
+/**
+ * 一行 CSV（不含行尾）；调用方统一用 CRLF。
+ * @param {ReadonlyArray<unknown>} values
+ * @returns {string}
+ */
 export function csvLine(values) {
   return values.map(csvCell).join(',');
 }
 
 export const CSV_BOM = '﻿';
 
-/** 数值：不缩写、不带千分位；空值留空。 */
+/**
+ * 数值：不缩写、不带千分位；空值留空。
+ * @param {unknown} value
+ * @returns {string}
+ */
 export function csvNumber(value) {
   return value === null || value === undefined || value === '' ? '' : String(Number(value));
 }
 
-/** 费用/金额：最多 6 位小数并去尾零；空值留空。 */
+/**
+ * 费用/金额：最多 6 位小数并去尾零；空值留空。
+ * @param {unknown} value
+ * @returns {string}
+ */
 export function csvAmount(value) {
   if (value === null || value === undefined || value === '') return '';
   const number = Number(value);
@@ -45,7 +61,11 @@ export function csvAmount(value) {
   return text === '-0' ? '0' : text;
 }
 
-/** 百分比：1 位小数；空值留空。 */
+/**
+ * 百分比：1 位小数；空值留空。
+ * @param {unknown} value
+ * @returns {string}
+ */
 export function csvPercent(value) {
   if (value === null || value === undefined || value === '') return '';
   const number = Number(value);
