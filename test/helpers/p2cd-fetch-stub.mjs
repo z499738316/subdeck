@@ -1,5 +1,9 @@
 // 测试进程 fetch 桩：只拦截合成测试域名，其余请求立即失败，避免测试触网。
 // 通过 NODE_OPTIONS=--import 注入到临时子进程，生产代码不感知。
+// 生产默认出站已改为 undici 统一传输（不读全局 fetch），因此这里同时替换
+// 统一传输的测试实现，保证合成实例仍零真实外呼。
+import { setOutboundFetchImpl } from '../../src/infra/outbound-http.js';
+
 const STUB_ORIGIN = 'https://stub.example.com';
 const nativeFetch = globalThis.fetch.bind(globalThis);
 const allowOrigin = (() => {
@@ -19,7 +23,8 @@ function respond(body, status = 200, headers = { 'content-type': 'text/plain' })
 globalThis.fetch = async (input, init = {}) => {
   let url;
   try {
-    url = new globalThis.URL(typeof input === 'string' ? input : input?.url);
+    const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input?.url;
+    url = new globalThis.URL(raw);
   } catch {
     return respond('', 400);
   }
@@ -40,3 +45,6 @@ globalThis.fetch = async (input, init = {}) => {
   }
   return respond('', 404);
 };
+
+// 统一出站传输默认实现替换（与上面的全局 fetch 桩共用同一处理函数）。
+setOutboundFetchImpl((input, init) => globalThis.fetch(input, init));

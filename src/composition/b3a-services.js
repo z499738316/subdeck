@@ -169,12 +169,13 @@ function buildBackupAutoService({
   });
 }
 
-function buildHolidayServices({ db, settings, holidaysFetchForYear }) {
+function buildHolidayServices({ db, settings, holidaysFetchForYear, fetchImpl }) {
   const holidayFetch = createHolidayFetchService({
     db,
     getSetting: settings.get,
     setSetting: settings.set,
     fetchForYear: holidaysFetchForYear,
+    fetchImpl,
     // source 拉取上限：3.0 实例 64KiB；旧 HTTP 门面仍为 1MB。
     maxSourceBytes: HOLIDAY_SOURCE_RESPONSE_MAX_BYTES,
   });
@@ -237,6 +238,7 @@ export function createB3aServices({
   staticRoot = '',
   notificationDelivery = null,
   backupAutoDeps = null,
+  fetchImpl = null,
 } = {}) {
   if (!db) throw new Error('createB3aServices 需要 db');
   const base = buildSettingsAndAuth({
@@ -251,6 +253,7 @@ export function createB3aServices({
     db,
     settings: base.settings,
     holidaysFetchForYear,
+    fetchImpl,
   });
   const tooling = buildLogsAndAi({
     db,

@@ -60,7 +60,7 @@ async function probeChannel(ctx, url, state, signal, deadlineAt) {
     } catch {
       return 'unknown';
     }
-    const hop = await fetchChannelHop(ctx, current, deadlineAt, signal);
+    const hop = await fetchChannelHop(ctx, safe, deadlineAt, signal);
     if (hop && typeof hop === 'object' && hop.redirect) {
       current = hop.redirect;
       redirects += 1;

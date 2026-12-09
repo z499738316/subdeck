@@ -94,6 +94,8 @@ HTML responses additionally receive a Content Security Policy with `default-src 
 
 Subdeck has several outbound request surfaces with different trust rules. The administrator is trusted to configure targets; the goal is to prevent a compromised or misconfigured target from reaching unexpected infrastructure, not to restrict the administrator's own choices.
 
+All fetch-based HTTP(S) egress goes through one undici transport (4.12.0). Address checks and the TCP/TLS connection share the same DNS answer: the validated address set is pinned to the connection via a per-request `lookup`, redirects are re-validated and pinned per hop, and a failed lookup or private result fails closed. TLS SNI/Host and certificate verification are preserved, URL hostnames are never rewritten to IPs, and no proxy agent or global dispatcher is installed.
+
 - **AI upstreams**: loopback and private-network addresses are explicitly allowed (for example a local Ollama or LM Studio server). Only `http`/`https` is accepted, URLs with credentials are rejected, and redirects are never followed automatically, so a provider key cannot be forwarded to another host. Every request revalidates the address.
 - **Notification channels**: webhook, ntfy, Bark and Gotify targets allow loopback/private addresses by default. Feishu/Lark and PushPlus are pinned to their official services and never allow private addresses; official hosted ntfy/Bark services always block private addresses even if DNS resolves to a private IP. Redirects are limited to 5 hops and validated per hop; cross-origin redirects for fixed-host channels fail.
 - **Third-party import and source sync**: link imports and scheduled source/TVBox/book-source updates block loopback, private, link-local, CGNAT, unspecified, multicast and broadcast addresses, including DNS results, and re-check every redirect.
@@ -140,6 +142,9 @@ Subdeck is licensed under AGPL-3.0-only. The corresponding source is available a
 - Public aggregate and AI gateway endpoints use CORS `*`.
 - Access tokens may be placed in URLs and can leak through logs, history or screenshots.
 - AI upstreams and some notification/MCP targets intentionally allow private-network access when configured; do not treat Subdeck as a network segmentation boundary.
+- MCP WebSocket (`ws`/`wss`) upstream handshakes are not covered by the pinned-address transport; a malicious MCP WebSocket hostname can still rebind between the check and the handshake. Use HTTP/SSE upstreams when the target is not fully trusted (tracked in `docs/tech-debt.md` §4).
+- An externally configured Sub-Store API URL (`SUBSTORE_API_URL`) is treated as administrator-trusted and is not subject to private-network rejection; it is still resolved once and pinned per request.
+- Outbound HTTP(S) proxy environment variables (`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`) are not supported or read; route traffic through a TUN/intercepting proxy if needed.
 - Per-key AI quota counters are in-process only; multiple replicas or restarts count independently, so quota is not a hard cross-instance guarantee.
 - Session state is in process memory; a restart logs everyone out, and horizontal scaling is not supported.
 - The web UI and built-in operational messages are currently Simplified Chinese only.

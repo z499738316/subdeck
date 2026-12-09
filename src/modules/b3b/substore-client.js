@@ -3,6 +3,7 @@
  * 不跟随重定向、响应体上限、固定安全错误文案；baseUrl/时钟/超时可注入。
  */
 import { HttpError } from '../../infra/errors.js';
+import { outboundFetch, trustedTarget } from '../../infra/outbound-http.js';
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
@@ -45,7 +46,10 @@ async function requestWith(ctx, path, opts = {}) {
   const headers = { Accept: 'application/json', ...(opts.headers || {}) };
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
   try {
-    const response = await ctx.fetchImpl(`${ctx.base}${path.startsWith('/') ? path : `/${path}`}`, {
+    // 管理员配置的 Sub-Store 地址按既有口径视为受信（可为本机/局域网）：
+    // 不做私网校验，但仍由统一传输单次解析并绑定连接。
+    const target = trustedTarget(`${ctx.base}${path.startsWith('/') ? path : `/${path}`}`);
+    const response = await ctx.fetchImpl(target, {
       method,
       headers,
       body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
@@ -53,10 +57,12 @@ async function requestWith(ctx, path, opts = {}) {
       redirect: 'manual',
     });
     if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
       throw new HttpError(502, '订阅引擎返回异常', { code: 'upstream_error' });
     }
     const declared = Number(response.headers?.get?.('content-length') || 0);
     if (declared > ctx.maxResponseBytes) {
+      await response.body?.cancel().catch(() => {});
       throw new HttpError(502, '订阅引擎返回内容过大', { code: 'upstream_error' });
     }
     const text = await response.text();
@@ -87,7 +93,7 @@ async function listNamed(ctx, path, label) {
 export function createSubstoreClient(options = {}) {
   const ctx = {
     base: trimBase(options.baseUrl || process.env.SUBSTORE_API_URL || ''),
-    fetchImpl: options.fetchImpl || globalThis.fetch,
+    fetchImpl: options.fetchImpl || outboundFetch,
     timeoutMs: Number(options.timeoutMs) || DEFAULT_TIMEOUT_MS,
     maxResponseBytes: Number(options.maxResponseBytes) || MAX_RESPONSE_BYTES,
   };

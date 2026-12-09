@@ -12,6 +12,7 @@ import { createBookSourceServices } from '../modules/b3c/book-source/service.js'
 import { createTvboxServices } from '../modules/b3c/tvbox/service.js';
 import { createAiAdminServices } from '../modules/b3c/ai/service.js';
 import { createCheckRunService } from '../modules/b3c/check-runs/service.js';
+import { outboundFetch } from '../infra/outbound-http.js';
 
 function resolveKeyPath(keyPath, dataDir) {
   if (keyPath) return keyPath;
@@ -66,7 +67,7 @@ export function createB3cServices({
   keyPath = '',
   substoreBaseUrl = '',
   substoreClient = null,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = outboundFetch,
   notificationDelivery = null,
   crypto = null,
   clock = Date.now,

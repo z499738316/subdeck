@@ -1,5 +1,6 @@
 /* B3b 资源 TVBox EPG/台标模板：校验、条件更新与预览（缓存优先，抓取可注入）。 */
 import { HttpError } from '../../../infra/errors.js';
+import { outboundFetch } from '../../../infra/outbound-http.js';
 import { fetchRemoteText, isTvboxMultiRepo, parseTvboxJson } from '../../tvbox/core/index.js';
 import {
   maskTemplateUrl,
@@ -147,7 +148,7 @@ export async function previewTemplates(
   db,
   resource,
   templates,
-  { fetchImpl = globalThis.fetch, clock = Date.now } = {},
+  { fetchImpl = outboundFetch, clock = Date.now } = {},
 ) {
   const cached = listCachedTvboxChannels(db, resource.id, clock());
   let result;

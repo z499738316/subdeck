@@ -165,7 +165,7 @@ async function requestHop(ctx) {
   else ctx.signal?.addEventListener('abort', onAbort, { once: true });
   let response;
   try {
-    response = await ctx.fetchImpl(ctx.current.href, {
+    response = await ctx.fetchImpl(ctx.current, {
       method: 'GET',
       redirect: 'manual',
       headers: { 'user-agent': ctx.userAgent },

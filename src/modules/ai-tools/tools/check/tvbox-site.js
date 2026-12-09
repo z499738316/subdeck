@@ -39,7 +39,7 @@ export async function fetchStageText(
     const timer = setTimeout(() => controller.abort(), remaining);
     let response;
     try {
-      response = await io.fetch(current.href, {
+      response = await io.fetch(current, {
         redirect: 'manual',
         headers: { 'user-agent': 'Sub-Deck-MCP/1.0', accept: '*/*' },
         signal: controller.signal,

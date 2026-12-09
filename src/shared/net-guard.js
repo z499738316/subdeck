@@ -149,3 +149,19 @@ export function isPrivateIp(address) {
 
   return true;
 }
+
+/**
+ * Clash/mihomo TUN 的 fake-IP 段（198.18.0.0/15、fdfe:dcba:9876::/48）。
+ * 只允许作为「域名解析结果」的例外；字面量 fake-IP 仍按私网拒绝。
+ * 全仓唯一实现：tvbox/b3c 校验与统一出站层共用。
+ */
+export function isFakeIp(address) {
+  const value = String(address || '')
+    .trim()
+    .toLowerCase();
+  if (net.isIPv4(value)) {
+    const [a, b] = value.split('.').map(Number);
+    return a === 198 && (b === 18 || b === 19);
+  }
+  return net.isIPv6(value) && value.startsWith('fdfe:dcba:9876:');
+}

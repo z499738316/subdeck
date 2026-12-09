@@ -6,6 +6,7 @@
  */
 import { upstreamRowOf } from '../config.js';
 import { sanitizeUpstreamMessage } from '../text.js';
+import { outboundFetch } from '../../../../infra/outbound-http.js';
 import { describeArgsForAudit } from './audit.js';
 import {
   parseToolScope,
@@ -361,7 +362,7 @@ export function createToolsCall({
   state,
   aiTools,
   toolData = null,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = outboundFetch,
   toolAssertSafeUrl = null,
   clock = Date.now,
 } = {}) {

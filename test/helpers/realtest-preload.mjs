@@ -11,6 +11,7 @@
 // 写入 SUBDECK_REALTEST_NET_LOG 指定文件，未设置时只阻断不落盘。
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import { setOutboundFetchImpl } from '../../src/infra/outbound-http.js';
 
 const require = createRequire(import.meta.url);
 // 避免依赖 ESLint 未为 test/**/*.mjs 声明的 process 全局；运行期仍然存在。
@@ -46,7 +47,8 @@ const ALLOW_ORIGIN = normalizeAllowOrigin();
 
 function requestOrigin(input) {
   try {
-    return new globalThis.URL(typeof input === 'string' ? input : input?.url).origin;
+    const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input?.url;
+    return new globalThis.URL(raw).origin;
   } catch {
     return '';
   }
@@ -78,6 +80,81 @@ function installFetchBlock() {
     }
     throw blockedNetworkError('fetch');
   };
+  // 生产默认出站是 undici 统一传输（不读全局 fetch）：同样替换为阻断实现，
+  // 确保真库副本实例零真实外呼；放行精确回环 origin 时走原生 fetch。
+  setOutboundFetchImpl((input, init) => globalThis.fetch(input, init));
+}
+
+function patchDnsLookup(dns, dnsPromises, guard) {
+  const originalLookup = dns.lookup;
+  dns.lookup = function guardedLookup(hostname, options, callback) {
+    const cb = typeof options === 'function' ? options : callback;
+    try {
+      guard(hostname);
+    } catch (err) {
+      if (typeof cb === 'function') {
+        process.nextTick(cb, err);
+        return {};
+      }
+      throw err;
+    }
+    return originalLookup.apply(dns, arguments);
+  };
+  const originalPromiseLookup = dnsPromises.lookup;
+  dnsPromises.lookup = function guardedPromiseLookup(hostname, options) {
+    try {
+      guard(hostname);
+    } catch (err) {
+      return Promise.reject(err);
+    }
+    return originalPromiseLookup.call(dnsPromises, hostname, options);
+  };
+}
+
+function patchDnsResolvers(dns, dnsPromises) {
+  const names = [
+    'resolve',
+    'resolve4',
+    'resolve6',
+    'resolveAny',
+    'resolveCaa',
+    'resolveCname',
+    'resolveMx',
+    'resolveNaptr',
+    'resolveNs',
+    'resolvePtr',
+    'resolveSoa',
+    'resolveSrv',
+    'resolveTxt',
+    'reverse',
+  ];
+  for (const name of names) {
+    if (typeof dns[name] !== 'function') continue;
+    dns[name] = function guardedResolve(_hostname, ...rest) {
+      const callback = rest.find((item) => typeof item === 'function');
+      const error = blockedNetworkError('DNS 解析');
+      if (callback) {
+        process.nextTick(callback, error);
+        return {};
+      }
+      throw error;
+    };
+    if (typeof dnsPromises[name] !== 'function') continue;
+    dnsPromises[name] = function guardedPromiseResolve() {
+      return Promise.reject(blockedNetworkError('DNS 解析'));
+    };
+  }
+}
+
+function installDnsBlock() {
+  const dns = require('node:dns');
+  const dnsPromises = require('node:dns/promises');
+  const guard = (hostname) => {
+    if (isLoopbackHost(hostname)) return;
+    throw blockedNetworkError('DNS 解析');
+  };
+  patchDnsLookup(dns, dnsPromises, guard);
+  patchDnsResolvers(dns, dnsPromises);
 }
 
 function installHttpClientBlock() {
@@ -167,4 +244,5 @@ function installTimerBlock() {
 installFetchBlock();
 installHttpClientBlock();
 installSocketConnectBlock();
+installDnsBlock();
 installTimerBlock();

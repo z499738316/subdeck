@@ -17,6 +17,7 @@ import { findResourceRow, resourceView } from '../../b3b/service.js';
 import { createAccessKeyAuth } from '../../b3b/aggregates/access-keys/auth.js';
 import { createAccessKeyRepository } from '../../b3b/aggregates/access-keys/repository.js';
 import { HttpError } from '../../../infra/errors.js';
+import { outboundFetch } from '../../../infra/outbound-http.js';
 
 const AI_UPSTREAM_KEY_MAX_ATTEMPTS = 3;
 const UPSTREAM_KEY_COOLDOWNS = Object.freeze({
@@ -232,7 +233,7 @@ function createAggregateAccess({ db, crypto, now }) {
 export function createB5aGatewayRuntime({
   db,
   crypto,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = outboundFetch,
   now = Date.now,
   getSetting,
   notifyFailure = null,

@@ -333,6 +333,10 @@
         "reason": "Teredo 保留前缀（RFC 4380），IP 阻断测试"
       },
       {
+        "pattern": "fdfe:dcba:9876::/48",
+        "reason": "mihomo fake-ip IPv6 段（校验/测试示例）"
+      },
+      {
         "pattern": "fec0::/10",
         "reason": "已废弃的站点本地前缀（RFC 3879），IP 阻断测试"
       },

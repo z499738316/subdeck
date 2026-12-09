@@ -299,10 +299,11 @@ export function buildUpstreamUrl(ai, endpoint, endpointPath) {
 }
 
 /**
- * 校验 URL 目标地址（SSRF 防护）。
+ * 校验 URL 目标地址（SSRF 防护）并返回携带本次解析结果的 URL。
  * 2026-11-26 用户口径：AI 上游恒允许本机/局域网（allowPrivate 恒 true）；
  * 协议仅 http/https、禁止 userinfo 等非私网校验仍由 assertSafeUrl 执行。
+ * 统一出站传输读取返回标记，把同一份解析结果绑定到连接。
  */
 export async function guardUpstreamUrl(ai, url) {
-  await assertSafeUrl(url, { allowPrivate: true });
+  return assertSafeUrl(url, { allowPrivate: true });
 }

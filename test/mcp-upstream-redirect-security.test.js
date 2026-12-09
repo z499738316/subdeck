@@ -315,13 +315,26 @@ test('fetchUpstream：下一跳被安全策略拒绝时该跳不发出，错误�
     return responseJson(res);
   });
   t.after(() => a.close());
-  const deps = makeDeps(calls);
+  // 首跳使用合成公网域名（注入解析结果）；连接桩把它路由到本机 A 服务，
+  // 这样 allowPrivate=false 下仍能验证「被拒绝的下一跳 0 请求」。
+  const publicHost = 'mcp-public.example.test';
+  const deps = {
+    ...makeDeps(calls),
+    dnsLookup: async (host) =>
+      host === publicHost ? [{ address: '93.184.216.34', family: 4 }] : [],
+  };
+  deps.fetchImpl = async (url, options) => {
+    calls.push({ url: String(url), options });
+    const parsed = new URL(String(url));
+    return fetch(`${a.url}${parsed.pathname}`, options);
+  };
+  const base = `http://${publicHost}:${a.port}`;
   for (const path of ['/private', '/loopback']) {
     calls.length = 0;
     a.hits.length = 0;
     await assert.rejects(
       () =>
-        fetchUpstream(deps, `${a.url}${path}`, {
+        fetchUpstream(deps, `${base}${path}`, {
           allowPrivate: false,
           method: 'POST',
           headers: {},

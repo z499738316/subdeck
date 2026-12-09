@@ -1,0 +1,149 @@
+/*
+ * 统一出站静态不变量（AC-09/AC-11/R04/R10）：
+ * 生产代码不得绕过统一传输直接使用全局 fetch；undici 只在统一入口导入；
+ * 不得引入代理/全局 dispatcher/关闭 TLS；不纳入路径保持原实现。
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function listFiles(dir, suffix = '.js') {
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...listFiles(full, suffix));
+    else if (entry.isFile() && entry.name.endsWith(suffix)) out.push(full);
+  }
+  return out;
+}
+
+function runtimeFiles() {
+  return [path.join(ROOT, 'server.js'), ...listFiles(path.join(ROOT, 'src'))];
+}
+
+function read(rel) {
+  return fs.readFileSync(path.join(ROOT, rel), 'utf8');
+}
+
+function scan(pattern) {
+  const regex = pattern instanceof RegExp ? pattern : new RegExp(pattern);
+  const hits = [];
+  for (const file of runtimeFiles()) {
+    const rel = path.relative(ROOT, file).split(path.sep).join('/');
+    const lines = fs.readFileSync(file, 'utf8').split('\n');
+    lines.forEach((line, index) => {
+      if (regex.test(line)) hits.push({ file: rel, line: index + 1, text: line.trim() });
+    });
+  }
+  return hits;
+}
+
+test('生产代码不得使用 globalThis.fetch / 全局 fetch 默认值或回退', () => {
+  const hits = scan(/globalThis\.fetch|\bglobalThis\s*\[['"]fetch['"]\]/);
+  assert.deepEqual(hits, [], hits.map((hit) => `${hit.file}:${hit.line}`).join('\n'));
+  const fallbacks = scan(/fetchImpl\s*(\|\||\?\?)\s*(globalThis\.)?fetch\b|=\s*fetch\b/);
+  assert.deepEqual(fallbacks, [], fallbacks.map((hit) => `${hit.file}:${hit.line}`).join('\n'));
+});
+
+test('裸 fetch( 调用只允许固定 127.0.0.1 探活豁免文件', () => {
+  const allowed = new Set(['src/infra/substore-embedded.js']);
+  const hits = scan(/(?<![\w.])fetch\s*\(/).filter((hit) => !allowed.has(hit.file));
+  assert.deepEqual(hits, [], hits.map((hit) => `${hit.file}:${hit.line} ${hit.text}`).join('\n'));
+});
+
+test('undici 只在统一出站入口导入；无代理/全局 dispatcher/关闭 TLS', () => {
+  const undici = scan(/from\s+['"]undici['"]|import\(\s*['"]undici['"]\s*\)/);
+  assert.deepEqual(
+    undici.map((hit) => hit.file),
+    ['src/infra/outbound-http.js'],
+    undici.map((hit) => `${hit.file}:${hit.line}`).join('\n'),
+  );
+  const forbidden = scan(
+    /setGlobalDispatcher|ProxyAgent|EnvHttpProxyAgent|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED|insecureHTTPParser|allowH2/,
+  );
+  assert.deepEqual(forbidden, [], forbidden.map((hit) => `${hit.file}:${hit.line}`).join('\n'));
+});
+
+test('不纳入路径保持原实现：服务探测/WebDAV/SMTP 不 import 统一出站', () => {
+  const files = [
+    'src/modules/monitor-services/probe-http.js',
+    'src/modules/backup/webdav/transport.js',
+    'src/modules/notifications/delivery/smtp.js',
+  ];
+  for (const rel of files) {
+    assert.ok(fs.existsSync(path.join(ROOT, rel)), `${rel} 必须存在`);
+    assert.equal(read(rel).includes('outbound-http'), false, `${rel} 不得改走统一出站`);
+  }
+});
+
+test('私网/fake-IP 判定单一事实来源：统一入口复用 net-guard，不新增副本', () => {
+  const outbound = read('src/infra/outbound-http.js');
+  assert.match(outbound, /from '\.\.\/shared\/net-guard\.js'/);
+  assert.match(outbound, /isFakeIp/);
+  const definitions = scan(/function\s+isFakeIp\s*\(/);
+  assert.deepEqual(
+    definitions.map((hit) => hit.file),
+    ['src/shared/net-guard.js'],
+  );
+  for (const rel of ['src/modules/tvbox/core/fetch.js', 'src/modules/b3c/safe-url.js']) {
+    const source = read(rel);
+    assert.equal(source.includes('resolveSafeTarget'), true, `${rel} 必须复用统一校验`);
+    assert.equal(
+      /function\s+isFakeIp\s*\(/.test(source),
+      false,
+      `${rel} 不得保留第二份 fake-IP 判定`,
+    );
+  }
+});
+
+test('trustedTarget 仅允许 3 个受信调用方；生产代码零 setOutboundFetchImpl 调用', () => {
+  // trustedTarget 跳过私网/DNS 校验，只能用于管理员配置的受信端点。
+  const allowed = new Set([
+    'src/modules/b3b/substore-client.js',
+    'src/modules/vm-metrics/client.js',
+    'src/modules/ai-assistant/chat-client.js',
+  ]);
+  const callers = scan(/\btrustedTarget\s*\(/)
+    .filter((hit) => hit.file !== 'src/shared/safe-target.js')
+    .map((hit) => hit.file);
+  assert.deepEqual([...new Set(callers)].sort(), [...allowed].sort(), callers.join('\n'));
+
+  // setOutboundFetchImpl 只允许测试 preload 调用；生产代码只保留定义本身。
+  const calls = scan(/setOutboundFetchImpl\s*\(/).filter(
+    (hit) => !/export function setOutboundFetchImpl/.test(hit.text),
+  );
+  assert.deepEqual(calls, [], calls.map((hit) => `${hit.file}:${hit.line}`).join('\n'));
+});
+
+test('组合根与模块默认 fetch 均指向统一实现，不存在全局 fetch 默认', () => {
+  const files = [
+    'src/composition/runtime-services.js',
+    'src/composition/b3b-services.js',
+    'src/composition/b3c-services.js',
+    'src/composition/b4-services.js',
+    'src/composition/b5a-services.js',
+    'src/composition/b5b-services.js',
+    'src/modules/tvbox/core/fetch.js',
+    'src/modules/ai-tools/io.js',
+    'src/modules/ai-assistant/chat-client.js',
+    'src/modules/ai-gateway/internal/upstream-fetch.js',
+    'src/modules/b3b/substore-client.js',
+    'src/modules/vm-metrics/client.js',
+    'src/modules/b5b/mcp/gateway/index.js',
+    'src/modules/b5b/mcp/gateway/tools-call.js',
+    'src/modules/b5a/gateway/runtime.js',
+    'src/modules/b5a/ai-chat/service.js',
+    'src/modules/b6a/notifications.js',
+    'src/modules/b3b/notifications/delivery.js',
+    'src/modules/holidays/fetch/document.js',
+  ];
+  for (const rel of files) {
+    const source = read(rel);
+    assert.equal(source.includes('outboundFetch'), true, `${rel} 必须接入统一实现`);
+    assert.equal(source.includes('globalThis.fetch'), false, `${rel} 不得默认全局 fetch`);
+  }
+});

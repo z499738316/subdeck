@@ -3,6 +3,7 @@
  * 只使用 3.0 db 与注入 crypto；复用 notifications 的纯投递链（不 import 旧 db）。
  */
 import { moduleLogger, errText } from '../../infra/logger.js';
+import { outboundFetch } from '../../infra/outbound-http.js';
 import { clampText } from '../b3b/text.js';
 import { buildChannelRequestWithDeps } from '../notifications/delivery/request.js';
 import { deliverOnceWithDeps } from '../notifications/delivery/deliver.js';
@@ -26,7 +27,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const NAME_MAX = 60;
 const TITLE_MAX = 160;
 
-const DELIVERY_DEPS = Object.freeze({ clampText });
+const DELIVERY_DEPS = Object.freeze({ clampText, fetchImpl: outboundFetch });
 
 function parseEvents(value) {
   try {

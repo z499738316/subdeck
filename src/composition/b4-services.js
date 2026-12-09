@@ -9,6 +9,7 @@ import { createAuditWriter } from '../modules/logs/audit/service.js';
 import { createFixedWindowLimiter } from '../modules/monitor-hosts/rate-limiter.js';
 import { createMonitorStatusPageHandler } from '../modules/monitor-services/public-status-page.js';
 import { readVmConfig } from '../modules/vm-metrics/config.js';
+import { outboundFetch } from '../infra/outbound-http.js';
 import { createAgentAssets } from '../modules/b4/agent/assets.js';
 import { createB4Crypto } from '../modules/b4/common/crypto.js';
 import { createSettingsStore } from '../modules/b4/common/settings.js';
@@ -135,7 +136,7 @@ export function createB4Services({
   agentVersion = AGENT_VERSION,
   agentAssetRoots = null,
   vmConfig = null,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = outboundFetch,
   pingCapability = null,
   dnsLookup = undefined,
   enqueueMetrics = null,

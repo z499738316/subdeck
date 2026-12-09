@@ -1,4 +1,5 @@
 import { moduleLogger } from '../../infra/logger.js';
+import { outboundFetch, trustedTarget } from '../../infra/outbound-http.js';
 
 /*
  * VictoriaMetrics 内部客户端：只允许两个固定路径
@@ -21,12 +22,13 @@ export class VmUnavailableError extends Error {
 
 function resolveFetch(injected) {
   if (typeof injected === 'function') return injected;
-  return globalThis.fetch;
+  return outboundFetch;
 }
 
 async function readLimited(response, limitBytes) {
   const declared = Number(response.headers?.get?.('content-length') || 0);
   if (Number.isFinite(declared) && declared > limitBytes) {
+    await response.body?.cancel().catch(() => {});
     throw new VmUnavailableError('too_large');
   }
   const reader = response.body?.getReader?.();
@@ -62,7 +64,7 @@ function categoryOfStatus(status) {
 export async function postPrometheusImport(config, body, { fetchImpl, timeoutMs } = {}) {
   const url = new URL('/api/v1/import/prometheus', config.baseUrl);
   try {
-    const response = await resolveFetch(fetchImpl)(url, {
+    const response = await resolveFetch(fetchImpl)(trustedTarget(url), {
       method: 'POST',
       redirect: 'error',
       headers: { 'Content-Type': 'text/plain; charset=utf-8' },
@@ -117,7 +119,7 @@ export async function vmQueryRange(config, { query, start, end, step, fetchImpl,
   url.searchParams.set('nocache', '1');
   let response;
   try {
-    response = await resolveFetch(fetchImpl)(url, {
+    response = await resolveFetch(fetchImpl)(trustedTarget(url), {
       method: 'GET',
       redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs ?? config.queryTimeoutMs ?? 3000),

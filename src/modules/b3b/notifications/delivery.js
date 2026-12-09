@@ -6,6 +6,7 @@
 import { deliverOnceWithDeps } from './delivery/deliver.js';
 import { errorReason } from './delivery/errors.js';
 import { clampText } from './channels.js';
+import { outboundFetch } from '../../../infra/outbound-http.js';
 import { redactPatTokens } from '../../../shared/pat-redact.js';
 
 export const TEST_NOTIFICATION_PAYLOAD = Object.freeze({
@@ -15,7 +16,7 @@ export const TEST_NOTIFICATION_PAYLOAD = Object.freeze({
   message: '这是一条来自订阅控制台（Sub-Deck）的测试通知。测试只尝试 1 次，最长 10 秒。',
 });
 
-const DELIVERY_DEPS = Object.freeze({ clampText });
+const DELIVERY_DEPS = Object.freeze({ clampText, fetchImpl: outboundFetch });
 
 const URL_PATTERN = /https?:\/\/\S+/gi;
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g; // eslint-disable-line no-control-regex -- 投递 reason 脱敏

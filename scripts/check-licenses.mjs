@@ -46,6 +46,7 @@ const REQUIRED_PROD_DEPS = [
   '@fastify/request-context',
   '@fastify/static',
   'pino',
+  'undici',
 ];
 const LICENSE_FILE_BY_ID = new Map([
   ['MIT', 'MIT.txt'],

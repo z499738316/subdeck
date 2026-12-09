@@ -4,6 +4,7 @@
  */
 import { HttpError } from '../../../infra/errors.js';
 import { createChatClient, runAiChat, AGENT_REQUEST_TIMEOUT_MS } from '../../ai-assistant/core.js';
+import { outboundFetch } from '../../../infra/outbound-http.js';
 import { createB5aToolData } from './tool-data.js';
 
 const MAX_ASSISTANT_RESPONSE_BYTES = 8 * 1024 * 1024;
@@ -12,7 +13,7 @@ export function createB5aAiChatService({
   db,
   runtime,
   settingsService,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = outboundFetch,
   clock = Date.now,
   getSetting = null,
   subscriptions = null,

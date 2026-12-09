@@ -43,7 +43,7 @@ export function withTimeout(ms) {
 
 export async function assertSafeTarget(
   url,
-  { allowPrivate, protocols = ['http:', 'https:'] } = {},
+  { allowPrivate, protocols = ['http:', 'https:'], lookup } = {},
 ) {
   let parsed;
   try {
@@ -64,7 +64,10 @@ export async function assertSafeTarget(
         ? `https://${parsed.host}${parsed.pathname}${parsed.search}`
         : parsed.toString();
   try {
-    await assertSafeUrl(probe, { allowPrivate: Boolean(allowPrivate) });
+    // 返回携带本次解析结果的 URL：HTTP/SSE 出站直接用它建立连接。
+    const options = { allowPrivate: Boolean(allowPrivate) };
+    if (typeof lookup === 'function') options.lookup = lookup;
+    return await assertSafeUrl(probe, options);
   } catch {
     throw new UpstreamError('upstream_unavailable', '上游地址被安全策略拒绝');
   }
@@ -122,7 +125,10 @@ export async function fetchUpstream(
   let request = { url, method, headers, body };
   let leftOrigin = crossOrigin;
   for (let redirects = 0; ; redirects += 1) {
-    const response = await fetchImpl(request.url, {
+    // 每一跳（含首跳与重连后的 POST）都在发出前独立校验并固定该跳地址：
+    // 不依赖建会话时的一次校验，DNS 在长会话中变化也不会连到新地址。
+    const target = await assertSafeTarget(request.url, { allowPrivate, lookup: deps.dnsLookup });
+    const response = await fetchImpl(target, {
       method: request.method,
       headers: request.headers,
       body: request.body,
@@ -136,23 +142,22 @@ export async function fetchUpstream(
     if (redirects >= MCP_REDIRECT_LIMIT) {
       throw new UpstreamError('upstream_protocol_error', '上游重定向次数过多');
     }
-    let target;
+    let nextUrl;
     try {
-      target = new URL(location, request.url).toString();
+      nextUrl = new URL(location, request.url).toString();
     } catch {
       throw new UpstreamError('upstream_unavailable', '上游 URL 不合法');
     }
-    await assertSafeTarget(target, { allowPrivate });
     const next = buildRedirectRequest({
       status: response.status,
       fromUrl: request.url,
-      toUrl: target,
+      toUrl: nextUrl,
       method: request.method,
       headers: request.headers,
       body: request.body,
       safeDefaults: systemHeaders(deps.MCP_PROTOCOL_VERSION),
     });
     if (next.crossOrigin) leftOrigin = true;
-    request = { url: target, method: next.method, headers: next.headers, body: next.body };
+    request = { url: nextUrl, method: next.method, headers: next.headers, body: next.body };
   }
 }

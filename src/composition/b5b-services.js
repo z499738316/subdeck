@@ -10,6 +10,7 @@ import { createMcpCrypto } from '../modules/b5b/mcp/crypto.js';
 import { createAdminService } from '../modules/b5b/mcp/admin-service.js';
 import { createMcpGateway } from '../modules/b5b/mcp/gateway/index.js';
 import { createMcpUpstream } from '../modules/b5b/mcp/upstream/index.js';
+import { outboundFetch } from '../infra/outbound-http.js';
 
 function defaultToolData(db, getSetting) {
   return {
@@ -196,7 +197,7 @@ export function createSettingsGetter(db) {
 export function createB5bServices({
   db,
   crypto = null,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = outboundFetch,
   clock = Date.now,
   dataDir = '',
   getSetting = null,
@@ -258,7 +259,7 @@ export function createB5bServices({
 export function buildB5bRuntime({
   db,
   crypto = null,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = outboundFetch,
   clock = Date.now,
   dataDir = '',
   notification = null,

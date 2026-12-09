@@ -236,6 +236,7 @@ test('运行时依赖白名单与 Docker healthcheck 不变', () => {
     '@fastify/static',
     'fastify',
     'pino',
+    'undici',
   ]);
   const dockerfile = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8');
   assert.match(dockerfile, /HEALTHCHECK[\s\S]*?\/health/);

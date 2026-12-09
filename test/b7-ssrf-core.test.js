@@ -107,7 +107,7 @@ test('fetchRemoteText：响应头返回后正文读取仍受 timeout 约束', as
 test('fetchRemoteText：重定向到私网会被逐跳重新校验并阻止，不发起第二跳请求', async () => {
   const calls = [];
   const fetchImpl = async (href) => {
-    calls.push(href);
+    calls.push(String(href));
     return response(302, { location: 'http://169.254.169.254/latest/meta-data/' });
   };
   await assert.rejects(

@@ -46,11 +46,11 @@ supersedes: []
 
 ## 4. 全项目审计待处理（2026-12-07）
 
-本轮已销项：12 条 ESLint 结构告警、`isPlainObject`/`clampText` 重复实现、资源自动同步 `LIMIT 20` 饿死与重入、列表刷新失败清空缓存、TVBox 失效 key、限流时钟注入失效、CI `gate-dev` 缺 Playwright、E2E 失败证据未上传、E2E teardown 所有权、访问日志 detail 裁剪、旧 `infra/crypto.js`/`infra/paths.js`、MCP/监控/versions 死副本、前端死组件与 8 个无引用夹具、文档版本漂移。以下为仍需单独立项处理的债务，按优先级排列。
+本轮已销项：出站 fetch 统一 undici 并固定已校验地址（DNS rebinding，4.12.0）、12 条 ESLint 结构告警、`isPlainObject`/`clampText` 重复实现、资源自动同步 `LIMIT 20` 饿死与重入、列表刷新失败清空缓存、TVBox 失效 key、限流时钟注入失效、CI `gate-dev` 缺 Playwright、E2E 失败证据未上传、E2E teardown 所有权、访问日志 detail 裁剪、旧 `infra/crypto.js`/`infra/paths.js`、MCP/监控/versions 死副本、前端死组件与 8 个无引用夹具、文档版本漂移。以下为仍需单独立项处理的债务，按优先级排列。
 
 | 优先级 | 项 | 位置 | 下一步 |
 | --- | --- | --- | --- |
-| 高 | 出站请求的 DNS rebinding 窗口：`assertSafeUrl` 解析并校验后，`fetch` 连接时会再次解析域名 | `src/shared/net-guard.js`、通知/订阅/书源/TVBox/节假日/AI 网关/MCP 的出站 fetch 封装与重定向处理 | 改用带固定 `lookup` 的 http(s) 客户端或 undici Agent，把校验后的 IP 绑定到连接；涉及全部出站请求、TLS SNI 与重定向，需单独立项与安全评审 |
+| 高 | MCP WebSocket（ws/wss）上游握手仍可能 DNS rebinding：`assertSafeTarget` 后由 WebSocket 运行时自行解析域名 | `src/modules/b5b/mcp/upstream/session-ws.js` | 4.12.0 的 fetch 固定 IP 改造不覆盖 WebSocket（06-decision-01 裁决）；单独立项评估固定连接/禁用 ws/wss 或改经本机代理 |
 | 高 | 公开 profile 读路径逐成员写库并反复全表扫描 | `src/modules/b6a/public/content.js`、`src/modules/b3b/aggregates/{content,repository-data}.js` | 请求内一次性加载链接/token 映射，仅在 token 变化时 UPDATE |
 | 高 | SQLite 未显式设置 `journal_mode`/`synchronous` | `src/platform/database-file.js`、`src/platform/db.js` | 评估 WAL + NORMAL，先补备份/恢复与并发测试 |
 | 高 | 访问日志逐请求同步 INSERT（文档已改为同步口径） | `src/modules/b6a/access-log.js`、`src/modules/b5a/gateway/access-log.js` | 评估有界队列 + 复用 prepared statement + 关闭前 flush |
@@ -66,6 +66,8 @@ supersedes: []
 | 中 | 全仓 size/format 无阻断式 full run；gate base 两套解析 | `scripts/check-size.js`、`scripts/check-format.js`、`scripts/lib/gate-common.js` 与 `gate-fingerprint.mjs` | 增加可阻断 full 检查；合并 `resolveBase` |
 | 中 | root-only、realdata、perf 用例默认跳过，标准 CI 无覆盖 | `test/dockerfile-open-source.test.js`、`test/monitor-install-*.test.js`、`test/*-realdata.test.js`、`test/fixture-perf.test.js` | root 容器 job + skip 基线；受控 nightly/manual job |
 | 中 | 依赖/运行时版本漂移 | `.npmrc` 的全局 `legacy-peer-deps`、CI/Dockerfile 的 Node 固定值、`@types/node` 26.6.7 | 收敛 `node-version-file`，类型版本对齐，复查 peer 兼容 |
+| 中 | 外置 Sub-Store API 免私网校验：`SUBSTORE_API_URL` 可为远程/内网，管理员配置视为受信 | `src/modules/b3b/substore-client.js` | 06-decision-01 裁决保持现状；4.12.0 只统一 HTTP 客户端（单次解析并绑定），如需私网校验单独立项 |
+| 低 | 不支持出站环境代理（`HTTP(S)_PROXY`/`ALL_PROXY`）：应用不读取也不新增代理开关 | `src/infra/outbound-http.js` | 06-decision-01 裁决按现状（TUN/fake-IP 由系统网络层处理）；如需环境代理另行立项 |
 | 低 | 子路径反代的登录 Cookie `Path` 固定为 `/`，同域其他应用共享 `cd_session` 名 | `src/http/fastify/auth-routes.js` | 如出现同域多应用冲突，增加 `COOKIE_PATH` 配置并补 Cookie 清理/测试；当前文档建议用独立子域名隔离 |
 | 低 | 本地 e2e 产物无保留策略 | `scripts/e2e-sharded.mjs`、`scripts/lib/gate-test-run.mjs` | 成功清理、失败保留最近 N 份；gate 日志轮转 |
 | 低 | 固定 `sleep` 做“未发生”负向断言 | `test/ai-gateway-alerts-e2e.test.js`、`test/fastify-b3c-check-runs.test.js` | 改为可等待 seam 或轮询到稳定态 |

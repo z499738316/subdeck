@@ -1,5 +1,6 @@
 /* B3b resources 导入/同步/规则格式预览（复用纯解析；外呼可注入 fetch）。 */
 import { HttpError } from '../../../infra/errors.js';
+import { outboundFetch } from '../../../infra/outbound-http.js';
 import {
   RULE_FORMAT_ADGUARD,
   RULE_FORMAT_INFO,
@@ -70,10 +71,7 @@ export function auditImportDetail(result) {
   return { host, kind: result.kind, bytes: Number(result.bytes) || 0 };
 }
 
-export async function importPreview(
-  { url, kind, ruleType },
-  { fetchImpl = globalThis.fetch } = {},
-) {
+export async function importPreview({ url, kind, ruleType }, { fetchImpl = outboundFetch } = {}) {
   const sourceUrl = String(url ?? '').trim();
   if (!sourceUrl) throw importError('请填写第三方链接');
   const resourceKind = String(kind ?? '');
@@ -125,7 +123,7 @@ export async function syncResource(
   db,
   row,
   expectedRevision,
-  { fetchImpl = globalThis.fetch, clock = Date.now } = {},
+  { fetchImpl = outboundFetch, clock = Date.now } = {},
 ) {
   const sourceUrl = String(row.source_url || '').trim();
   if (!sourceUrl) {

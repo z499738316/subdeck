@@ -334,7 +334,7 @@ async function fetchWithRedirectsWithDeps(deps, url, options) {
     const slotAborted = await reserveHostSlotForHop(deps, guard, safe, options, redirects);
     if (slotAborted) return slotAborted;
 
-    const request = await performHopRequest(deps, guard, current, userAgent, redirects);
+    const request = await performHopRequest(deps, guard, safe, userAgent, redirects);
     if (request.outcome) return request.outcome;
 
     try {

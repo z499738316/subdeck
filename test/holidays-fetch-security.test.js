@@ -3,7 +3,7 @@
  *
  * 目标实现：src/modules/holidays/fetch/document.js#fetchHolidayDocument。
  * 官方源只允许 https 的 cdn.jsdelivr.net / raw.githubusercontent.com（主源）与
- * timor.tech（备用源），测试不访问真实外网：用受控 globalThis.fetch 返回真实
+ * timor.tech（备用源），测试不访问真实外网：用注入的 deps.fetchImpl 返回真实
  * Response 对象，并在 t.after 恢复；assertSafeUrl 用真实 createSafeUrl + 假 DNS 表。
  * 覆盖：固定 host 拒绝、跨 source 混用、逐跳 manual/GET、白名单内跨 host 跟随、
  * 3 次重定向上限、payload_too_large（content-length/流式）与 not_published。
@@ -23,7 +23,10 @@ import {
 } from '../src/modules/holidays/constants.js';
 import { fetchHolidayDocument } from '../src/modules/holidays/fetch/document.js';
 
-const originalFetch = globalThis.fetch;
+const forbiddenFetch = async () => {
+  throw new Error('unexpected fetch');
+};
+let activeFetch = forbiddenFetch;
 const assertSafeUrl = createSafeUrl({
   lookup: async () => [{ address: '93.184.216.34', family: 4 }],
 });
@@ -43,7 +46,7 @@ const BASE_DEPS = Object.freeze({
 });
 
 function deps(overrides = {}) {
-  return { ...BASE_DEPS, ...overrides };
+  return { ...BASE_DEPS, fetchImpl: activeFetch, ...overrides };
 }
 
 function options() {
@@ -51,12 +54,12 @@ function options() {
 }
 
 test.after(() => {
-  globalThis.fetch = originalFetch;
+  activeFetch = forbiddenFetch;
 });
 
 function installFetch(handler) {
   const calls = [];
-  globalThis.fetch = async (url, init = {}) => {
+  activeFetch = async (url, init = {}) => {
     calls.push({ url: String(url), init });
     return handler(new URL(String(url)), init, calls.length);
   };
@@ -97,12 +100,12 @@ function assertRequestShape(calls) {
 
 test('初始 URL 回环/元数据/非 http(s)/userinfo 由真实 assertSafeUrl 拒绝且 0 请求', async (t) => {
   let calls = 0;
-  globalThis.fetch = async () => {
+  activeFetch = async () => {
     calls += 1;
     throw new Error('unexpected fetch');
   };
   t.after(() => {
-    globalThis.fetch = originalFetch;
+    activeFetch = forbiddenFetch;
   });
   const cases = [
     ['http://127.0.0.1:9/2026.json', 'blocked_private'],
@@ -130,7 +133,7 @@ test('302 指向非 https/带端口/userinfo/非白名单/跨 source host：bloc
   let location = '';
   const calls = installFetch(() => redirectResponse(302, location));
   t.after(() => {
-    globalThis.fetch = originalFetch;
+    activeFetch = forbiddenFetch;
   });
   const initial = 'https://cdn.jsdelivr.net/gh/NateScarlet/holiday-cn@master/2026.json';
   const cases = [
@@ -167,7 +170,7 @@ test('不允许跨 source 混用 host：备份源重定向到主源 host 也 blo
     redirectResponse(302, 'https://cdn.jsdelivr.net/gh/NateScarlet/holiday-cn@master/2026.json'),
   );
   t.after(() => {
-    globalThis.fetch = originalFetch;
+    activeFetch = forbiddenFetch;
   });
   const result = await fetchHolidayDocument(
     HOLIDAY_BACKUP_SOURCE,
@@ -189,7 +192,7 @@ test('每跳 GET/manual；302 到非白名单 host 为 blocked_redirect 且第�
     redirectResponse(302, 'https://evil.example/b7-sec-secret-token'),
   );
   t.after(() => {
-    globalThis.fetch = originalFetch;
+    activeFetch = forbiddenFetch;
   });
   const result = await fetchHolidayDocument(
     HOLIDAY_PRIMARY_SOURCE,
@@ -220,7 +223,7 @@ test('白名单内跨 host 跟随并逐跳 manual/GET，无凭据', async (t) =>
     return jsonResponse({ year: 2026, days: [] });
   });
   t.after(() => {
-    globalThis.fetch = originalFetch;
+    activeFetch = forbiddenFetch;
   });
   const result = await fetchHolidayDocument(
     HOLIDAY_PRIMARY_SOURCE,
@@ -248,7 +251,7 @@ test(`HOLIDAY_MAX_REDIRECTS=${HOLIDAY_MAX_REDIRECTS}：第 4 次 302 报 redirec
     );
   });
   t.after(() => {
-    globalThis.fetch = originalFetch;
+    activeFetch = forbiddenFetch;
   });
   const result = await fetchHolidayDocument(
     HOLIDAY_PRIMARY_SOURCE,
@@ -288,7 +291,7 @@ test('content-length 超上限：payload_too_large、body 被 cancel、不返回
   });
   installFetch(() => new Response(body, { status: 200, headers: { 'content-length': '9' } }));
   t.after(() => {
-    globalThis.fetch = originalFetch;
+    activeFetch = forbiddenFetch;
   });
   const result = await fetchHolidayDocument(
     HOLIDAY_PRIMARY_SOURCE,
@@ -316,7 +319,7 @@ test('流式累计超上限：payload_too_large、body 被 cancel、不返回半
   });
   installFetch(() => new Response(body, { status: 200 }));
   t.after(() => {
-    globalThis.fetch = originalFetch;
+    activeFetch = forbiddenFetch;
   });
   const result = await fetchHolidayDocument(
     HOLIDAY_PRIMARY_SOURCE,
@@ -334,7 +337,7 @@ test('流式累计超上限：payload_too_large、body 被 cancel、不返回半
 test('404 视为未发布 not_published', async (t) => {
   installFetch(() => new Response('', { status: 404 }));
   t.after(() => {
-    globalThis.fetch = originalFetch;
+    activeFetch = forbiddenFetch;
   });
   const result = await fetchHolidayDocument(
     HOLIDAY_PRIMARY_SOURCE,
@@ -352,7 +355,7 @@ test('404 视为未发布 not_published', async (t) => {
 test('失败结果只含 host 与固定 code，不含完整 URL/token', async (t) => {
   installFetch(() => redirectResponse(302, 'https://evil.example/b7-sec-token'));
   t.after(() => {
-    globalThis.fetch = originalFetch;
+    activeFetch = forbiddenFetch;
   });
   const token = 'b7-sec-token';
   const result = await fetchHolidayDocument(

@@ -602,7 +602,7 @@ test('06-03 补修：AI 模型拉取/资源同步/可用性仅 Cookie，PAT 403 
   t.after(() => {
     globalThis.fetch = originalFetch;
   });
-  const ctx = await createPatContext(t);
+  const ctx = await createPatContext(t, { fetchImpl: fetch.fetchImpl });
   const rw = await ctx.createToken({ name: 'W-outbound', permission: 'readwrite' });
   const ro = await ctx.createToken({ name: 'R-outbound' });
   const aiId = seedAiResource(ctx.db, { ai_base_url: 'http://1.1.1.1/v1', ai_auth: 'none' });

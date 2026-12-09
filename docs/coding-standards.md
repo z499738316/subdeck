@@ -32,7 +32,7 @@ supersedes: []
 
 - Node.js `>=26.13.0`，ESM（`"type": "module"`），只使用稳定 API。
 - 内置模块必须带 `node:` 前缀：`import fs from 'node:fs'`。
-- 后端生产运行时依赖白名单：`fastify`、`@fastify/cookie`、`@fastify/cors`、`@fastify/csrf-protection`、`@fastify/env`、`@fastify/error`、`@fastify/etag`、`@fastify/helmet`、`@fastify/multipart`、`@fastify/rate-limit`、`@fastify/request-context`、`@fastify/static`、`pino`（3.0.1 起）；白名单外新增运行时依赖必须单独评审（供应链、镜像体积、许可证）。有成熟 Fastify 生态插件时优先使用，自研需登记「为何优于现成方案」。
+- 后端生产运行时依赖白名单：`fastify`、`@fastify/cookie`、`@fastify/cors`、`@fastify/csrf-protection`、`@fastify/env`、`@fastify/error`、`@fastify/etag`、`@fastify/helmet`、`@fastify/multipart`、`@fastify/rate-limit`、`@fastify/request-context`、`@fastify/static`、`pino`（3.0.1 起）、`undici`（4.12.0 起）；白名单外新增运行时依赖必须单独评审（供应链、镜像体积、许可证）。有成熟 Fastify 生态插件时优先使用，自研需登记「为何优于现成方案」。
 - 前端依赖（React、Vite、Tailwind、shadcn/ui 等）只放 `devDependencies`，构建成静态资源；运行镜像只包含生产 `node_modules`（`npm ci --omit=dev`），不含前端 devDependencies，不需要 Node 运行前端构建。
 - 禁止 CommonJS `require` / `module.exports`；唯一例外是第三方 `.cjs` bundle（如 Sub-Store）。
 - 使用**命名导出**；禁止 `export default`。

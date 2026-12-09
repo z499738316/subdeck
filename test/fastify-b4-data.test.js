@@ -507,6 +507,7 @@ test('AC-10 边界：旧 HTTP/入口路径不存在；依赖白名单', () => {
     '@fastify/static',
     'fastify',
     'pino',
+    'undici',
   ]);
   const listed = run('npm', ['ls', '--omit=dev', '--depth=0', '--json']);
   assert.equal(listed.status, 0, listed.stderr);
@@ -525,5 +526,6 @@ test('AC-10 边界：旧 HTTP/入口路径不存在；依赖白名单', () => {
     '@fastify/static',
     'fastify',
     'pino',
+    'undici',
   ]);
 });

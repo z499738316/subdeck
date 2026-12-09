@@ -1,7 +1,5 @@
-import dns from 'node:dns/promises';
-import net from 'node:net';
 import { HttpError } from '../../../infra/errors.js';
-import { isBlockedHostname, isPrivateIp } from '../../../shared/net-guard.js';
+import { outboundFetch, resolveSafeTarget } from '../../../infra/outbound-http.js';
 import { isFollowableRedirect, stripCrossOriginHeaders } from '../../../shared/redirect-headers.js';
 import { MAX_REDIRECTS, TVBOX_FETCH_TIMEOUT_MS, TVBOX_MAX_BYTES } from './constants.js';
 
@@ -22,30 +20,24 @@ export async function fetchRemoteText(
     userAgent = 'Sub-Deck TVBoxAggregate',
     maxBytes = TVBOX_MAX_BYTES,
     timeoutMs = TVBOX_FETCH_TIMEOUT_MS,
-    fetchImpl = fetch,
+    fetchImpl = outboundFetch,
+    lookup,
   } = {},
 ) {
   const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? Math.round(maxBytes) : TVBOX_MAX_BYTES;
   const timeout =
     Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.round(timeoutMs) : TVBOX_FETCH_TIMEOUT_MS;
   const deadline = Date.now() + timeout;
-  let current = await assertSafeUrl(url);
+  let current = await assertSafeUrl(url, { lookup });
   let requestHeaders = { ...headers };
 
   for (let attempt = 0; attempt <= MAX_REDIRECTS; attempt += 1) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new HttpError(502, '源请求超时');
-    const hop = await fetchHop(
-      current.href,
-      userAgent,
-      requestHeaders,
-      remaining,
-      limit,
-      fetchImpl,
-    );
+    const hop = await fetchHop(current, userAgent, requestHeaders, remaining, limit, fetchImpl);
     if (!hop.redirect) return hop;
     if (attempt >= MAX_REDIRECTS) throw new HttpError(502, '源重定向次数过多');
-    const next = await assertSafeUrl(new URL(hop.redirect, current).href);
+    const next = await assertSafeUrl(new URL(hop.redirect, current).href, { lookup });
     requestHeaders = stripCrossOriginHeaders(current, next, requestHeaders);
     current = next;
   }
@@ -54,9 +46,9 @@ export async function fetchRemoteText(
 }
 
 /* 单跳读取：返回重定向目标或完整正文；timer 覆盖到正文读取结束。 */
-async function fetchHop(href, userAgent, requestHeaders, remaining, limit, fetchImpl) {
+async function fetchHop(target, userAgent, requestHeaders, remaining, limit, fetchImpl) {
   const { response, cleanup } = await requestOnce(
-    href,
+    target,
     userAgent,
     requestHeaders,
     remaining,
@@ -77,7 +69,7 @@ async function fetchHop(href, userAgent, requestHeaders, remaining, limit, fetch
     return {
       text: buffer.toString('utf8'),
       bytes: buffer.length,
-      finalUrl: href,
+      finalUrl: target.href,
       contentType: response.headers.get('content-type') || '',
     };
   } catch (err) {
@@ -89,11 +81,17 @@ async function fetchHop(href, userAgent, requestHeaders, remaining, limit, fetch
 }
 
 /* 单跳请求：deadline 内中断；timer 由调用方在正文读取/取消后清理。 */
-async function requestOnce(href, userAgent, requestHeaders, remaining, fetchImpl = fetch) {
+async function requestOnce(
+  target,
+  userAgent,
+  requestHeaders,
+  remaining,
+  fetchImpl = outboundFetch,
+) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), remaining);
   try {
-    const response = await fetchImpl(href, {
+    const response = await fetchImpl(target, {
       method: 'GET',
       redirect: 'manual',
       headers: {
@@ -123,6 +121,7 @@ async function readResponseLimited(response, limit = TVBOX_MAX_BYTES) {
   const maxBytes = Number.isFinite(limit) && limit > 0 ? limit : TVBOX_MAX_BYTES;
   const declared = Number(response.headers.get('content-length') || 0);
   if (declared > maxBytes) {
+    if (response.body) await response.body.cancel().catch(() => {});
     throw new HttpError(502, `源内容超过 ${formatByteLimit(maxBytes)}`);
   }
   if (!response.body) {
@@ -154,62 +153,13 @@ async function readResponseLimited(response, limit = TVBOX_MAX_BYTES) {
   return Buffer.concat(chunks);
 }
 
-export async function assertSafeUrl(value, { allowPrivate = false } = {}) {
-  let parsed;
-  try {
-    parsed = new URL(String(value));
-  } catch {
-    throw new HttpError(400, '来源 URL 不合法');
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new HttpError(400, '来源只支持 http/https 地址');
-  }
-  if (parsed.username || parsed.password) {
-    throw new HttpError(400, '来源 URL 不能包含账号密码');
-  }
-
-  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  if (!host) throw new HttpError(400, '来源 URL 缺少域名');
-  // AI 模型允许用户显式放行本机 / 局域网地址（Ollama、LM Studio 等）；
-  // 协议与账号密码检查仍然生效。
-  if (allowPrivate) return parsed;
-
-  if (isBlockedHostname(host)) {
-    throw new HttpError(400, `源地址 ${host} 指向本地网络，已阻止`);
-  }
-
-  const literalIp = net.isIP(host) > 0;
-  if (literalIp && isPrivateIp(host)) {
-    throw new HttpError(400, `源地址 ${host} 指向内网，已阻止`);
-  }
-
-  let addresses;
-  try {
-    addresses = await dns.lookup(host, { all: true, verbatim: true });
-  } catch {
-    throw new HttpError(502, `无法解析源域名 ${host}`);
-  }
-  if (!addresses.length) throw new HttpError(502, `无法解析源域名 ${host}`);
-  // Clash/mihomo TUN 的 fake-IP 会解析到 198.18.0.0/15 或 fdfe:dcba:9876::/48。
-  // 域名本身仍是公网域名，允许这类地址才能让采用 TUN 代理的部署正常拉取源；
-  // 其他私网地址仍会阻止，字面量私网 IP 也无法绕过。
-  const blocked = addresses.some(
-    (address) => isPrivateIp(address.address) && !(!literalIp && isFakeIp(address.address)),
-  );
-  if (blocked) {
-    throw new HttpError(400, `源地址 ${host} 指向内网，已阻止`);
-  }
-
-  return parsed;
-}
-
-function isFakeIp(address) {
-  const value = String(address || '')
-    .trim()
-    .toLowerCase();
-  if (net.isIPv4(value)) {
-    const [a, b] = value.split('.').map(Number);
-    return a === 198 && (b === 18 || b === 19);
-  }
-  return net.isIPv6(value) && value.startsWith('fdfe:dcba:9876:');
+/**
+ * 校验出站 URL 并返回携带本次解析结果的 URL（受信目标标记）。
+ * 解析/私网/fake-IP 语义与错误文案的唯一实现在 src/infra/outbound-http.js；
+ * 本函数保留 tvbox 的公开签名供既有调用方与测试使用。
+ */
+export async function assertSafeUrl(value, { allowPrivate = false, lookup } = {}) {
+  const options = { allowPrivate };
+  if (typeof lookup === 'function') options.lookup = lookup;
+  return resolveSafeTarget(value, options);
 }

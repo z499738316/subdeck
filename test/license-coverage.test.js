@@ -49,6 +49,7 @@ test('运行时依赖符合白名单', () => {
     '@fastify/static',
     'fastify',
     'pino',
+    'undici',
   ]);
   assert.equal(pkg.license, 'AGPL-3.0-only');
   assert.equal(pkg.private, true);

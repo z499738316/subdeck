@@ -278,6 +278,7 @@ Sub-Deck 在构建镜像时从上述固定版本官方镜像复制 VictoriaMetri
 | `toad-cache` | `3.7.4` | `MIT` |
 | `toidentifier` | `1.0.1` | `MIT` |
 | `tslib` | `2.9.1` | `0BSD` |
+| `undici` | `8.14.1` | `MIT` |
 | `use-callback-ref` | `1.3.3` | `MIT` |
 | `use-sidecar` | `1.1.3` | `MIT` |
 | `use-sync-external-store` | `1.7.0` | `MIT` |

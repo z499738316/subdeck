@@ -8,6 +8,7 @@
  * 307/308 保持当前跳的方法与 body；非 Webhook 保持原有 POST + 原 body 口径。
  */
 import { assertSafeUrl } from '../../../tvbox/core/index.js';
+import { outboundFetch } from '../../../../infra/outbound-http.js';
 import { timing } from './timing.js';
 import { ERROR_MESSAGES, classifyFetchError, classifySafeUrlError, errorReason } from './errors.js';
 import { buildChannelRequestWithDeps } from './request.js';
@@ -81,7 +82,7 @@ function interpretFinalResponse(status) {
 }
 
 /** 单跳 fetch：共享本次投递的剩余 deadline，超时/网络异常归类后原样返回。 */
-async function fetchHop({ url, method, headers, body, deadline }) {
+async function fetchHop({ target, method, headers, body, deadline, fetchImpl = outboundFetch }) {
   const remaining = deadline - Date.now();
   if (remaining <= 0) {
     return { error: { ok: false, kind: 'timeout', status: 0, message: ERROR_MESSAGES.timeout } };
@@ -90,7 +91,7 @@ async function fetchHop({ url, method, headers, body, deadline }) {
   const timer = setTimeout(() => controller.abort(), remaining);
   let response;
   try {
-    response = await fetch(url, {
+    response = await fetchImpl(target, {
       method,
       redirect: 'manual',
       headers,
@@ -108,7 +109,7 @@ async function fetchHop({ url, method, headers, body, deadline }) {
 }
 
 /** 3xx 跳处理：取消响应体、复检 Location SSRF、跨源剥离/阻断；返回下一跳或错误。 */
-async function resolveRedirectHop({ channel, request, hop, current, response, attempt }) {
+async function resolveRedirectHop({ channel, request, hop, current, response, attempt, deps }) {
   if (response.body) await response.body.cancel().catch(() => {});
   const location = response.headers.get('location');
   if (!location || attempt >= REDIRECT_LIMIT) {
@@ -127,7 +128,7 @@ async function resolveRedirectHop({ channel, request, hop, current, response, at
   const nextAllowPrivate = hop.allowPrivate && resolveAllowPrivate(channel);
   let next;
   try {
-    next = await assertSafeUrl(nextUrl, { allowPrivate: nextAllowPrivate });
+    next = await assertSafeUrl(nextUrl, { allowPrivate: nextAllowPrivate, lookup: deps.lookup });
   } catch (err) {
     const kind = classifySafeUrlError(err);
     return { error: { ok: false, kind, status: 0, message: errorReason(kind) } };
@@ -158,6 +159,11 @@ async function resolveRedirectHop({ channel, request, hop, current, response, at
   return { next, hop: { headers, method, body, allowPrivate: nextAllowPrivate } };
 }
 
+/** 单跳请求：把注入的 fetch/lookup 与共享 deadline 传给 fetchHop。 */
+function requestHop(deps, current, hop, deadline) {
+  return fetchHop({ target: current, ...hop, deadline, fetchImpl: deps.fetchImpl });
+}
+
 /** Webhook 默认放行内网/本机；邮件（SMTP）不经过 HTTP 投递链。 */
 function resolveAllowPrivate(channel) {
   return channel.type === 'webhook';
@@ -185,7 +191,7 @@ export async function deliverOnceWithDeps(deps, { channel, payload }) {
   const deadline = Date.now() + timing.timeoutMs;
   let current;
   try {
-    current = await assertSafeUrl(request.url, { allowPrivate });
+    current = await assertSafeUrl(request.url, { allowPrivate, lookup: deps.lookup });
   } catch (err) {
     const kind = classifySafeUrlError(err);
     return { ok: false, kind, status: 0, message: errorReason(kind) };
@@ -193,7 +199,7 @@ export async function deliverOnceWithDeps(deps, { channel, payload }) {
 
   let hop = { headers: { ...request.headers }, method: 'POST', body: request.body, allowPrivate };
   for (let attempt = 0; attempt <= REDIRECT_LIMIT; attempt += 1) {
-    const fetched = await fetchHop({ url: current.href, ...hop, deadline });
+    const fetched = await requestHop(deps, current, hop, deadline);
     if (fetched.error) return fetched.error;
     const response = fetched.response;
 
@@ -205,6 +211,7 @@ export async function deliverOnceWithDeps(deps, { channel, payload }) {
         current,
         response,
         attempt,
+        deps,
       });
       if (redirect.error) return redirect.error;
       current = redirect.next;

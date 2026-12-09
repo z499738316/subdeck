@@ -5,6 +5,7 @@
  */
 import { resolvePublicUrl } from '../infra/public-url.js';
 import { isTrustedProxyRequest } from '../infra/client-ip.js';
+import { outboundFetch } from '../infra/outbound-http.js';
 import { createB3aServices } from './b3a-services.js';
 import { createB3bServices } from './b3b-services.js';
 import { createB3cServices } from './b3c-services.js';
@@ -69,6 +70,7 @@ function buildB3aRuntime(db, options) {
     staticRoot: options.staticRoot,
     notificationDelivery: options.notificationDelivery,
     backupAutoDeps: options.backupAutoDeps,
+    fetchImpl: options.fetchImpl,
   });
 }
 
@@ -144,7 +146,7 @@ function coreRuntimeOptions(options) {
     aiTestTimeoutMs: options.aiTestTimeoutMs ?? 30000,
     substoreBaseUrl: options.substoreBaseUrl ?? '',
     substoreClient: options.substoreClient ?? null,
-    fetchImpl: options.fetchImpl ?? globalThis.fetch,
+    fetchImpl: options.fetchImpl ?? outboundFetch,
     notificationDelivery: options.notificationDelivery ?? null,
     b3bClock: options.b3bClock ?? Date.now,
     crypto: options.crypto ?? null,

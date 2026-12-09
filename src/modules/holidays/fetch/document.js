@@ -1,4 +1,5 @@
 /* S4-23 C2：单地址拉取；所有 host/SSRF、deadline 与缓存依赖由根门面冻结注入。 */
+import { outboundFetch } from '../../../infra/outbound-http.js';
 import { safeHost } from '../../../shared/net-guard.js';
 
 function allowedHosts(
@@ -122,7 +123,8 @@ async function fetchOnce(current, currentHost, controller, { source, cacheRow, s
     }
   }
   try {
-    const response = await fetch(current.href, {
+    const fetchImpl = typeof deps.fetchImpl === 'function' ? deps.fetchImpl : outboundFetch;
+    const response = await fetchImpl(current, {
       method: 'GET',
       redirect: 'manual',
       headers: {

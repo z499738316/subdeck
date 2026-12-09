@@ -150,6 +150,113 @@ test('AI 助手 3xx：502 已拒绝跟随，第二目标 0 请求，首跳 Autho
   assert.ok(source.requests[0].body.includes('对话哨兵'));
 });
 
+test('AI 助手连接失败：502 固定文案 + 固定类别，不含地址/端口/cause 原文', async () => {
+  const endpoint = 'http://ai-endpoint.example.test:8443/v1';
+  const cases = [
+    ['ENOTFOUND', '域名解析失败'],
+    ['EAI_AGAIN', '域名解析失败'],
+    ['ECONNREFUSED', '连接被拒绝'],
+    ['UND_ERR_CONNECT_TIMEOUT', '连接超时'],
+    ['CERT_HAS_EXPIRED', '证书或 TLS 校验失败'],
+    ['ECONNRESET', '其它网络错误'],
+  ];
+  for (const [code, label] of cases) {
+    const client = createChatClient({
+      readAiConfig: () => ({ apiKey: FAKE_KEY, model: 'b7-sec-model', baseUrl: endpoint }),
+      fetchImpl: async () => {
+        const cause = Object.assign(
+          new Error(`connect ECONNREFUSED 192.0.2.40:8443 upstream-body-sentinel (${code})`),
+          { code },
+        );
+        const error = new TypeError('fetch failed');
+        error.cause = cause;
+        throw error;
+      },
+    });
+    await assert.rejects(
+      () => client({ messages: [{ role: 'user', content: '对话哨兵' }], timeoutMs: 2000 }),
+      (err) => {
+        assert.ok(err instanceof HttpError);
+        assert.equal(err.status, 502);
+        assert.equal(err.message, `无法连接 AI 接口：${label}`);
+        for (const needle of [
+          '192.0.2.40',
+          '8443',
+          'ECONNREFUSED',
+          'fetch failed',
+          'connect ',
+          'upstream-body-sentinel',
+          FAKE_KEY,
+          'ai-endpoint.example.test',
+        ]) {
+          assert.equal(err.message.includes(needle), false, `502 文案不得包含 ${needle}`);
+        }
+        return true;
+      },
+    );
+  }
+});
+
+test('AI 助手受信目标非法协议：发出请求前拒绝，0 次 fetch', async () => {
+  let fetches = 0;
+  const client = createChatClient({
+    readAiConfig: () => ({ apiKey: FAKE_KEY, model: 'b7-sec-model', baseUrl: 'file:///tmp/ai' }),
+    fetchImpl: async () => {
+      fetches += 1;
+      throw new Error('非法受信目标不得发出请求');
+    },
+  });
+  await assert.rejects(
+    () => client({ messages: [{ role: 'user', content: 'hi' }], timeoutMs: 100 }),
+    (err) => {
+      assert.ok(err instanceof HttpError);
+      assert.equal(err.status, 502);
+      assert.equal(err.message, '无法连接 AI 接口：接口地址无效');
+      assert.equal(err.message.includes('file://'), false);
+      return true;
+    },
+  );
+  assert.equal(fetches, 0);
+});
+
+test('AI 助手超时仍 504 且文案不变；客户端断开仍 CLIENT_ABORTED', async () => {
+  const readAiConfig = () => ({
+    apiKey: FAKE_KEY,
+    model: 'b7-sec-model',
+    baseUrl: 'http://ai-endpoint.example.test/v1',
+  });
+  const timeoutClient = createChatClient({
+    readAiConfig,
+    fetchImpl: async () => {
+      const error = new Error('timed out');
+      error.name = 'TimeoutError';
+      throw error;
+    },
+  });
+  await assert.rejects(
+    () => timeoutClient({ messages: [{ role: 'user', content: 'hi' }], timeoutMs: 100 }),
+    (err) =>
+      err instanceof HttpError &&
+      err.status === 504 &&
+      err.message === 'AI 接口请求超时，请检查接口地址或网络',
+  );
+
+  const controller = new AbortController();
+  const abortClient = createChatClient({
+    readAiConfig,
+    fetchImpl: async () => {
+      controller.abort();
+      const error = new Error('aborted');
+      error.name = 'AbortError';
+      throw error;
+    },
+  });
+  await assert.rejects(
+    () => abortClient({ messages: [{ role: 'user', content: 'hi' }], signal: controller.signal }),
+    (err) => err.code === 'CLIENT_ABORTED',
+  );
+});
+
 /* --------------------------- fetchTextWithSafety / toolFetchRaw --------------------------- */
 
 test('fetch_raw 初始 URL：回环/元数据/非 http(s)/userinfo 由真实 assertSafeUrl 拒绝且 0 fetch', async (t) => {

@@ -87,7 +87,7 @@ async function checkHopPreconditions(current, redirects, hop, deps) {
   } catch {
     return { status: 'unknown', reasonCode: 'incomplete', httpStatus: 0, redirects };
   }
-  return null;
+  return { target: safe };
 }
 
 // FR2：发起单跳请求（timer/hopFlags 可变盒/onAbort），失败段内清理后返回 outcome。
@@ -285,9 +285,9 @@ export async function fetchTvboxWithRedirects(target, options, deps) {
   };
 
   while (true) {
-    const early = await checkHopPreconditions(current, redirects, hop, deps);
-    if (early) return early;
-    const requested = await performHopRequest(current, redirects, hop, deps);
+    const precondition = await checkHopPreconditions(current, redirects, hop, deps);
+    if (precondition && !precondition.target) return precondition;
+    const requested = await performHopRequest(precondition.target, redirects, hop, deps);
     if (!requested.response) return requested;
     const { response, timer, onAbort, controller, hopFlags } = requested;
     hop.controller = controller;

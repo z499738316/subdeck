@@ -160,6 +160,7 @@ export class SseSession {
       });
       if (response.status < 200 || response.status >= 300) {
         this.pending.delete(id);
+        await discardBody(response);
         throw new UpstreamError('upstream_unavailable', `上游消息接口返回 HTTP ${response.status}`);
       }
       // 部分上游会直接在 POST 响应里返回 JSON-RPC 结果。
@@ -171,6 +172,8 @@ export class SseSession {
           return parsed;
         }
       }
+      // 非 JSON POST 响应（常见 202）正文不再使用：取消后再等事件流结果，避免连接悬挂。
+      await discardBody(response);
       return await responsePromise;
     } catch (err) {
       this.pending.delete(id);

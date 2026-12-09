@@ -48,7 +48,7 @@ async function fetchWithDeadline(current, remaining, io) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), remaining);
   try {
-    const response = await io.fetch(current.href, {
+    const response = await io.fetch(current, {
       method: 'GET',
       redirect: 'manual',
       headers: {
@@ -284,7 +284,7 @@ async function fetchSearxngResponse(initial, io) {
   let headers = { ...SEARXNG_REQUEST_HEADERS };
   try {
     for (let attempt = 0; ; attempt += 1) {
-      const response = await io.fetch(current.href, {
+      const response = await io.fetch(current, {
         method: 'GET',
         redirect: 'manual',
         headers,

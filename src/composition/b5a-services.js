@@ -9,6 +9,7 @@ import { createCcAccessLogWriter } from '../modules/b5a/gateway/access-log.js';
 import { createCcDispatcher } from '../modules/b5a/gateway/dispatch.js';
 import { createB5aAiChatService } from '../modules/b5a/ai-chat/service.js';
 import { createSamplingService } from '../modules/ai-gateway/sampling/service.js';
+import { outboundFetch } from '../infra/outbound-http.js';
 
 function resolveKeyPath(keyPath, dataDir) {
   if (keyPath) return keyPath;
@@ -107,7 +108,7 @@ function buildB5aBundle(options) {
     dataDir = '',
     keyPath = '',
     crypto = null,
-    fetchImpl = globalThis.fetch,
+    fetchImpl = outboundFetch,
     clock = Date.now,
     getSetting = null,
     notificationDelivery = null,

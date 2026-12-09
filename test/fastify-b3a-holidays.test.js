@@ -379,31 +379,30 @@ test('source 拉取上限：3.0 实例 64KiB 拒绝，旧默认 1MB 仍按内容
     },
   };
 
-  const originalFetch = globalThis.fetch;
   const originalLookup = dns.lookup;
   dns.lookup = async () => [{ address: '93.184.216.34', family: 4 }];
   try {
     const oversized = 'x'.repeat(HOLIDAY_SOURCE_RESPONSE_MAX_BYTES + 1);
-    globalThis.fetch = async () =>
+    const oversizedFetch = async () =>
       new Response(oversized, { status: 200, headers: { 'content-type': 'application/json' } });
     const modern = createHolidayFetchService({
       db,
       ...store,
       maxSourceBytes: HOLIDAY_SOURCE_RESPONSE_MAX_BYTES,
+      fetchImpl: oversizedFetch,
     });
     const tooBig = await modern.refreshHolidayWindow({ years: [2026], trigger: 'auto' });
     assert.equal(tooBig.results[0].status, 'error');
     assert.equal(tooBig.results[0].code, 'payload_too_large');
 
     const blank = ' '.repeat(HOLIDAY_SOURCE_RESPONSE_MAX_BYTES + 1);
-    globalThis.fetch = async () =>
+    const blankFetch = async () =>
       new Response(blank, { status: 200, headers: { 'content-type': 'application/json' } });
-    const legacy = createHolidayFetchService({ db, ...store });
+    const legacy = createHolidayFetchService({ db, ...store, fetchImpl: blankFetch });
     const legacyResult = await legacy.refreshHolidayWindow({ years: [2027], trigger: 'auto' });
     assert.notEqual(legacyResult.results[0].code, 'payload_too_large');
     assert.equal(legacyResult.results[0].status, 'not_published');
   } finally {
-    globalThis.fetch = originalFetch;
     dns.lookup = originalLookup;
   }
 });

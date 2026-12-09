@@ -37,6 +37,7 @@ test('package.json 直接运行时依赖精确等于白名单', () => {
     '@fastify/static',
     'fastify',
     'pino',
+    'undici',
   ]);
   assert.deepEqual(
     [...RUNTIME_DEPENDENCY_WHITELIST],
@@ -54,6 +55,7 @@ test('package.json 直接运行时依赖精确等于白名单', () => {
       '@fastify/static',
       'fastify',
       'pino',
+      'undici',
     ],
   );
   assertRuntimeDependencyWhitelist(pkg);

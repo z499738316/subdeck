@@ -101,6 +101,7 @@ test('web 前端不引用服务端平台层；B2 不新增源码依赖', () => {
     '@fastify/static',
     'fastify',
     'pino',
+    'undici',
   ]);
   assert.match(pkg.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
 });

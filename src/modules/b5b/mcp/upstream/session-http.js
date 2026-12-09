@@ -1,4 +1,5 @@
 import {
+  discardBody,
   fetchUpstream,
   isTimeout,
   sanitizeMessage,
@@ -46,6 +47,7 @@ export class HttpSession {
       const sessionId = crossOrigin ? '' : response.headers.get('mcp-session-id');
       if (sessionId) this.sessionId = sessionId;
       if (response.status === 404 || response.status === 400) {
+        await discardBody(response);
         const err = new UpstreamError(
           'upstream_protocol_error',
           `上游返回 HTTP ${response.status}`,
@@ -54,6 +56,7 @@ export class HttpSession {
         throw err;
       }
       if (response.status < 200 || response.status >= 300) {
+        await discardBody(response);
         throw new UpstreamError('upstream_unavailable', `上游返回 HTTP ${response.status}`);
       }
       const contentType = String(response.headers.get('content-type') || '');

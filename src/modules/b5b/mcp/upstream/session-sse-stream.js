@@ -1,5 +1,6 @@
 import {
   assertSafeTarget,
+  discardBody,
   endpointTimeout,
   isTimeout,
   toUpstreamError,
@@ -171,19 +172,30 @@ export async function openSseStream(session, timeoutMs, reconnecting) {
   try {
     const headers = requestHeaders(session.deps, session.config, { accept: 'text/event-stream' });
     if (reconnecting && session.lastEventId) headers['last-event-id'] = session.lastEventId;
-    const response = await fetchImpl(session.target, {
+    // 事件流（含重连）每次建流前都重新校验并固定该次地址。
+    const target = await assertSafeTarget(session.target, {
+      allowPrivate: session.config.allowPrivate,
+      protocols: ['http:', 'https:'],
+      lookup: session.deps.dnsLookup,
+    });
+    const response = await fetchImpl(target, {
       headers,
       redirect: 'manual',
       signal: controller.signal,
     });
     if (response.status < 200 || response.status >= 300) {
+      await discardBody(response);
       throw new UpstreamError('upstream_unavailable', `上游事件流返回 HTTP ${response.status}`);
     }
     if (!String(response.headers.get('content-type') || '').includes('text/event-stream')) {
+      await discardBody(response);
       throw new UpstreamError('upstream_protocol_error', '上游没有返回事件流');
     }
     const reader = response.body?.getReader();
-    if (!reader) throw new UpstreamError('upstream_protocol_error', '上游事件流为空');
+    if (!reader) {
+      await discardBody(response);
+      throw new UpstreamError('upstream_protocol_error', '上游事件流为空');
+    }
     session.pump = pumpSseStream(session, reader, ctx);
     await Promise.race([endpointReady, endpointAborted]);
     if (session.streamFatal && session.streamFatal.generation === generation)

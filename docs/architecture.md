@@ -12,7 +12,7 @@ supersedes: []
 
 ## 1. 形态
 
-Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vite 构建的静态前端、公开资源/聚合端点、内置 MCP 与 AI 聚合；SQLite 持久化，无外部数据库或消息队列；运行时依赖白名单 `fastify`、`@fastify/cookie`、`@fastify/cors`、`@fastify/csrf-protection`、`@fastify/env`、`@fastify/error`、`@fastify/etag`、`@fastify/helmet`、`@fastify/multipart`、`@fastify/rate-limit`、`@fastify/request-context`、`@fastify/static`、`pino`（3.0.1 起）。单 Docker 镜像、单容器，适合个人/小团队。
+Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vite 构建的静态前端、公开资源/聚合端点、内置 MCP 与 AI 聚合；SQLite 持久化，无外部数据库或消息队列；运行时依赖白名单 `fastify`、`@fastify/cookie`、`@fastify/cors`、`@fastify/csrf-protection`、`@fastify/env`、`@fastify/error`、`@fastify/etag`、`@fastify/helmet`、`@fastify/multipart`、`@fastify/rate-limit`、`@fastify/request-context`、`@fastify/static`、`pino`（3.0.1 起）、`undici`（4.12.0 起）。单 Docker 镜像、单容器，适合个人/小团队。
 
 默认入口是 Fastify：`server.js` → `src/entry/fastify-entry.js`（`initDb` → `buildApp` → listen → 后台任务）；管理 API 为 `/api/v1`；旧 `/api` 与 4.0 的 `/deck/api/v1` 管理路径均 404（4.1 起 `/deck` 前缀整体移除，不做 301/308）。3.0 起旧 HTTP/旧装配/旧门面已删除，无回退开关；未迁移的 2.10.2 库由 `initDb` fail-fast（`DATABASE_NOT_EMPTY_UNMIGRATED`）。
 
@@ -70,7 +70,8 @@ src/http/fastify/        Fastify 横切与路由：auth/csrf/request-guards/rate
   routes/                按领域拆分的路由插件（b3c/b4/b5a/b5b/资源/聚合/订阅/通知/日志/设置）
 contracts/openapi.json   生成的 OpenAPI 契约（137 路径 / 178 操作）
 src/platform/            3.0 数据基线：db.js(initDb)、migrations、migrator、backup/restore、crypto
-src/infra/               配置、客户端 IP/TRUST_PROXY、日志、代理 socket、内嵌 Sub-Store、banners
+src/infra/               配置、客户端 IP/TRUST_PROXY、日志、代理 socket、内嵌 Sub-Store、banners、
+                         统一出站传输 outbound-http.js（undici + 已校验地址固定连接，4.12.0）
 src/modules/             领域模块
   b3b/ b3c/ b4/ b5a/ b5b/ b6a/  3.0 业务域（资源/聚合/订阅/设置/日志/体检/监控/AI/MCP/公开订阅）
   auth/ holidays/ logs/ notifications/ settings/ tvbox/ legado/ profile/ proxy/ rule-formats/ slug/

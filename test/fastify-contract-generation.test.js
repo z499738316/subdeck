@@ -389,5 +389,6 @@ test('生产依赖符合运行时白名单', () => {
     '@fastify/static',
     'fastify',
     'pino',
+    'undici',
   ]);
 });

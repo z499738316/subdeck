@@ -1,4 +1,5 @@
 import { HttpError } from '../../infra/errors.js';
+import { outboundFetch } from '../../infra/outbound-http.js';
 import { isFollowableRedirect, stripCrossOriginHeaders } from '../../shared/redirect-headers.js';
 import {
   TVBOX_FETCH_TIMEOUT_MS,
@@ -11,7 +12,8 @@ import { readResponseBuffer } from './read-limited.js';
 /*
  * AI 工具外部 HTTP / URL 校验注入端口（P5）。
  *
- * 生产默认与重构前完全一致：URL 校验用 tvbox.assertSafeUrl，HTTP 用全局 fetch。
+ * 生产默认与重构前行为一致：URL 校验用 tvbox.assertSafeUrl，HTTP 用统一出站
+ * 传输（src/infra/outbound-http.js，undici + 固定已校验地址）；不再读取全局 fetch。
  * 3.0 组合根注入 fetch/signal 后，所有工具调用（含 fetchRemoteText 包装）都走注入
  * 端口；测试装配只允许替换本对象，不读取 NODE_ENV，也不放宽 ai.allowPrivate。
  */
@@ -39,7 +41,7 @@ async function fetchOnce(current, remaining, userAgent, headers, io) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), remaining);
   try {
-    const response = await io.fetch(current.href, {
+    const response = await io.fetch(current, {
       method: 'GET',
       redirect: 'manual',
       headers: {
@@ -122,10 +124,7 @@ async function fetchRemoteTextWithIo(url, options, io) {
 
 export function createToolIo(overrides = {}) {
   const injectedSignal = overrides.signal || null;
-  const fetchImpl =
-    typeof overrides.fetch === 'function'
-      ? overrides.fetch
-      : (...args) => globalThis.fetch(...args);
+  const fetchImpl = typeof overrides.fetch === 'function' ? overrides.fetch : outboundFetch;
   const io = {
     assertSafeUrl: defaultAssertSafeUrl,
     fetch: (url, init) => fetchImpl(url, combineSignal(init, injectedSignal)),

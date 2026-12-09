@@ -1,4 +1,5 @@
 import { AiUpstreamError } from '../errors.js';
+import { outboundFetch } from '../../../infra/outbound-http.js';
 import { activeAbortTracker } from '../abort-tracker.js';
 import {
   ERROR_BODY_LIMIT,
@@ -64,7 +65,7 @@ async function fetchWithAbort(
       if (keyInfo) tracker.upstreamKeySelected(keyInfo);
       tracker.upstreamRequestSent();
     });
-    response = await (fetchImpl || fetch)(url, options);
+    response = await (fetchImpl || outboundFetch)(url, options);
   } catch (err) {
     if (signal?.aborted) throw err;
     if (state.timedOut) {
@@ -145,7 +146,7 @@ export async function fetchAiUpstream({
 }) {
   const url = buildUpstreamUrl(ai, endpoint, endpointPath);
   const redactValues = upstreamRedactValues(ai, url);
-  await guardUpstreamUrl(ai, url);
+  const target = await guardUpstreamUrl(ai, url);
 
   const abort = createUpstreamAbort(timeoutMs, signal);
   const httpMethod = String(method || 'POST').toUpperCase();
@@ -154,7 +155,7 @@ export async function fetchAiUpstream({
   if (hasBody) headers['content-type'] = 'application/json';
 
   const response = await fetchWithAbort(
-    url,
+    target,
     {
       method: httpMethod,
       headers,
@@ -236,7 +237,7 @@ export async function fetchAiUpstreamRaw({
   void clientHeaders;
   const url = buildUpstreamUrl(ai, 'messages', endpointPath);
   const redactValues = upstreamRedactValues(ai, url);
-  await guardUpstreamUrl(ai, url);
+  const target = await guardUpstreamUrl(ai, url);
 
   const abort = createUpstreamAbort(timeoutMs, signal);
   const httpMethod = String(method || 'POST').toUpperCase();
@@ -250,7 +251,7 @@ export async function fetchAiUpstreamRaw({
   });
 
   const response = await fetchWithAbort(
-    url,
+    target,
     {
       method: httpMethod,
       headers,

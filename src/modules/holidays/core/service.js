@@ -75,10 +75,11 @@ function validateDocument(source, rawText, requestedYear) {
   return validateFetchedDocumentWithSource(HOLIDAY_PRIMARY_SOURCE, source, rawText, requestedYear);
 }
 
-function buildFetchDomain(ctx, maxSourceBytes = HOLIDAY_MAX_BYTES) {
+function buildFetchDomain(ctx, maxSourceBytes = HOLIDAY_MAX_BYTES, fetchImpl = null) {
   return createHolidayFetchDomain(
     Object.freeze({
       ...ctx,
+      fetchImpl,
       HOLIDAY_PRIMARY_SOURCE,
       HOLIDAY_BACKUP_SOURCE,
       HOLIDAY_PRIMARY_HOSTS,
@@ -147,6 +148,7 @@ export function createHolidayFetchService(deps) {
     getSetting,
     setSetting,
     fetchForYear: injectedFetchForYear = null,
+    fetchImpl = null,
     // 3.0 组合根传 64KiB（constants.HOLIDAY_SOURCE_RESPONSE_MAX_BYTES）；
     // 旧门面不传，保持 HOLIDAY_MAX_BYTES(1MB) 行为。
     maxSourceBytes = HOLIDAY_MAX_BYTES,
@@ -161,7 +163,7 @@ export function createHolidayFetchService(deps) {
     setSetting,
     bumpCacheVersion: state.bumpCacheVersion,
   });
-  const fetchDomain = buildFetchDomain(state.ctx, maxSourceBytes);
+  const fetchDomain = buildFetchDomain(state.ctx, maxSourceBytes, fetchImpl);
   const windowDomain = buildWindowDomain(state.ctx, fetchDomain, {
     remoteConfig,
     injectedFetchForYear,

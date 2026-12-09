@@ -10,6 +10,7 @@ import { createResourcesServices } from '../modules/b3b/resources/service.js';
 import { createAggregatesServices } from '../modules/b3b/aggregates/service.js';
 import { createSubscriptionsServices } from '../modules/b3b/subscriptions/service.js';
 import { createNotificationsServices } from '../modules/b3b/notifications/service.js';
+import { outboundFetch } from '../infra/outbound-http.js';
 
 function resolveKeyPath(keyPath, dataDir) {
   if (keyPath) return keyPath;
@@ -30,7 +31,7 @@ export function createB3bServices({
   keyPath = '',
   substoreBaseUrl = '',
   substoreClient = null,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = outboundFetch,
   notificationDelivery = null,
   clock = Date.now,
   crypto = null,

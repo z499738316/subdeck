@@ -1,5 +1,6 @@
 /* B3b resources 管理服务装配：只建 ctx 与绑定操作，业务在 operations/。 */
 import { BEHAVIORS, FORMATS, KINDS } from './constants.js';
+import { outboundFetch } from '../../../infra/outbound-http.js';
 import {
   SOURCE_SYNC_DEFAULT_INTERVAL,
   normalizeInterval,
@@ -69,7 +70,7 @@ function buildContext({ db, crypto, fetchImpl, clock, aiTestTimeoutMs }) {
 export function createResourcesServices({
   db,
   crypto,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = outboundFetch,
   clock = Date.now,
   aiTestTimeoutMs = 30_000,
 } = {}) {

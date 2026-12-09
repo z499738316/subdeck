@@ -21,6 +21,7 @@ export const RUNTIME_DEPENDENCY_WHITELIST = Object.freeze([
   '@fastify/static',
   'fastify',
   'pino',
+  'undici',
 ]);
 
 export function runtimeDependencyKeys(pkg) {

@@ -8,13 +8,14 @@ import { createMessages } from './messages.js';
 import { createEndpointResolver } from './paths.js';
 import { createGatewayState } from './state.js';
 import { createToolsCall } from './tools-call.js';
+import { outboundFetch } from '../../../../infra/outbound-http.js';
 import { createToolsList } from './tools-list.js';
 
 export function createMcpGateway({
   admin,
   aiTools,
   toolData = null,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = outboundFetch,
   toolAssertSafeUrl = null,
   auditWriter = null,
   clock = Date.now,
