@@ -1,3 +1,5 @@
+import type { PlatformDatabase, SqlRow, SqlValue } from '../../../types/db.js';
+
 /*
  * 3.0-B4 维护窗口存取层（注入 db）。
  *
@@ -16,16 +18,53 @@ const WINDOW_COLUMNS = [
   'updated_at',
 ];
 
-function parseIds(value) {
+export interface MaintenanceWindow {
+  id: number;
+  title: string;
+  scopeType: string;
+  scopeMonitorIds: number[];
+  scopeGroup: string;
+  startsAt: string;
+  endsAt: string;
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface WindowRow extends SqlRow {
+  id: number;
+  title: string;
+  scope_type: string;
+  scope_monitor_ids: string;
+  scope_group: string;
+  starts_at: string;
+  ends_at: string;
+  note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface InsertWindowInput {
+  title: string;
+  scopeType: string;
+  scopeMonitorIds: number[];
+  scopeGroup: string;
+  startsAt: string;
+  endsAt: string;
+  note: string;
+  nowIso: string;
+}
+
+function parseIds(value: string): number[] {
   try {
-    const parsed = JSON.parse(value || '[]');
+    const parsed: unknown = JSON.parse(value || '[]');
     return Array.isArray(parsed) ? parsed.map(Number).filter((id) => Number.isInteger(id)) : [];
   } catch {
     return [];
   }
 }
 
-function rowToWindow(row) {
+function rowToWindow(row: WindowRow): MaintenanceWindow {
   const ids = parseIds(row.scope_monitor_ids);
   return {
     id: Number(row.id),
@@ -41,30 +80,34 @@ function rowToWindow(row) {
   };
 }
 
-export function listWindowRows(db) {
-  return db
-    .prepare('SELECT * FROM monitor_maintenance_windows ORDER BY starts_at DESC, id DESC')
-    .all()
-    .map(rowToWindow);
+export function listWindowRows(db: PlatformDatabase): MaintenanceWindow[] {
+  return (
+    db
+      .prepare('SELECT * FROM monitor_maintenance_windows ORDER BY starts_at DESC, id DESC')
+      .all() as WindowRow[]
+  ).map(rowToWindow);
 }
 
-export function activeWindowRows(db, nowIso) {
-  return db
-    .prepare(
-      `SELECT * FROM monitor_maintenance_windows
+export function activeWindowRows(db: PlatformDatabase, nowIso: unknown): MaintenanceWindow[] {
+  return (
+    db
+      .prepare(
+        `SELECT * FROM monitor_maintenance_windows
         WHERE starts_at <= ? AND ends_at > ?
         ORDER BY ends_at ASC, id ASC`,
-    )
-    .all(String(nowIso), String(nowIso))
-    .map(rowToWindow);
+      )
+      .all(String(nowIso), String(nowIso)) as WindowRow[]
+  ).map(rowToWindow);
 }
 
-export function findWindowRow(db, id) {
-  const row = db.prepare('SELECT * FROM monitor_maintenance_windows WHERE id = ?').get(Number(id));
+export function findWindowRow(db: PlatformDatabase, id: unknown): MaintenanceWindow | null {
+  const row = db
+    .prepare('SELECT * FROM monitor_maintenance_windows WHERE id = ?')
+    .get(Number(id)) as WindowRow | undefined;
   return row ? rowToWindow(row) : null;
 }
 
-export function insertWindow(db, window) {
+export function insertWindow(db: PlatformDatabase, window: InsertWindowInput): number {
   const info = db
     .prepare(
       `INSERT INTO monitor_maintenance_windows
@@ -86,7 +129,11 @@ export function insertWindow(db, window) {
   return Number(info.lastInsertRowid);
 }
 
-export function updateWindow(db, id, fields) {
+export function updateWindow(
+  db: PlatformDatabase,
+  id: unknown,
+  fields: Record<string, SqlValue>,
+): void {
   const entries = Object.entries(fields).filter(
     ([key, value]) => WINDOW_COLUMNS.includes(key) && value !== undefined,
   );
@@ -98,7 +145,7 @@ export function updateWindow(db, id, fields) {
   );
 }
 
-export function deleteWindow(db, id) {
+export function deleteWindow(db: PlatformDatabase, id: unknown): boolean {
   return (
     Number(
       db.prepare('DELETE FROM monitor_maintenance_windows WHERE id = ?').run(Number(id)).changes,
@@ -106,16 +153,16 @@ export function deleteWindow(db, id) {
   );
 }
 
-export function listMonitorIds(db) {
+export function listMonitorIds(db: PlatformDatabase): number[] {
   return db
     .prepare('SELECT id FROM service_monitors')
     .all()
     .map((row) => Number(row.id));
 }
 
-export function listGroups(db) {
+export function listGroups(db: PlatformDatabase): string[] {
   const rows = db
     .prepare("SELECT DISTINCT group_name FROM service_monitors WHERE group_name <> ''")
-    .all();
+    .all() as { group_name: string }[];
   return rows.map((row) => row.group_name);
 }

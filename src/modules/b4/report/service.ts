@@ -6,6 +6,7 @@ import {
   REPORT_MIN_INTERVAL_MS,
   parseReportPayload,
 } from '../../monitor-hosts/validation.js';
+import type { HostReportPayload, HostRow } from '../hosts/store.js';
 import { HOST_SECRET_MESSAGE } from '../hosts/token.js';
 
 /*
@@ -17,21 +18,94 @@ import { HOST_SECRET_MESSAGE } from '../hosts/token.js';
  * → 200（可选 upgrade）。401 对不存在/格式错/轮换/删除保持同一 body/headers。
  */
 
-function isStrictJsonRequest(raw) {
+/** 公开上报的原始请求：headers + 异步 body 流（路由 raw hijack 传入）。 */
+export interface ReportRawRequest {
+  headers: Record<string, string | string[] | undefined>;
+  [Symbol.asyncIterator](): AsyncIterableIterator<Buffer>;
+}
+
+export interface ReportResult {
+  status?: number;
+  message?: string;
+  retryAfterSec?: number;
+  upgrade?: unknown;
+}
+
+interface RateLimitDecision {
+  allowed: boolean;
+  retryAfterSec: number;
+}
+
+export interface ReportLimiter {
+  consume(ip: unknown, now: number): RateLimitDecision;
+}
+
+interface HostTokenLookup {
+  findByToken(token: string): HostRow | null;
+}
+
+interface ReportHostStore {
+  findHostRowById(id: number): HostRow | null;
+  recordHostReport(input: {
+    hostRow: HostRow;
+    payload: HostReportPayload;
+    receivedMs: number;
+  }): void;
+}
+
+export type BuildUpgradeFn = (args: {
+  request: unknown;
+  hostRow: HostRow;
+  reportedAgentVersion: unknown;
+  arch: unknown;
+}) => unknown;
+
+export type EnqueueMetricsFn = (
+  host: { id: number; name: string; group_name: string },
+  payload: HostReportPayload,
+) => void;
+
+interface ReportServiceState {
+  clock: () => unknown;
+  limiter: ReportLimiter;
+  tokens: HostTokenLookup;
+  store: ReportHostStore;
+  enqueueMetrics: EnqueueMetricsFn | null;
+  buildUpgrade: BuildUpgradeFn | null;
+  reportMinIntervalMs: number;
+}
+
+interface ReportAuthResult {
+  hostRow?: HostRow;
+  status?: number;
+  message?: string;
+}
+
+interface ReportServiceDeps {
+  clock?: () => unknown;
+  limiter: ReportLimiter;
+  tokens: HostTokenLookup;
+  store: ReportHostStore;
+  enqueueMetrics?: EnqueueMetricsFn | null;
+  buildUpgrade?: BuildUpgradeFn | null;
+  reportMinIntervalMs?: number;
+}
+
+function isStrictJsonRequest(raw: ReportRawRequest): boolean {
   const value = raw.headers['content-type'];
   if (typeof value !== 'string') return false;
   return value.split(';', 1)[0].trim().toLowerCase() === 'application/json';
 }
 
-function declaredLength(raw) {
+function declaredLength(raw: ReportRawRequest): number | null {
   const value = Number(raw.headers['content-length']);
   return Number.isFinite(value) ? value : null;
 }
 
 class PayloadTooLarge extends Error {}
 
-async function readLimitedJson(raw) {
-  const chunks = [];
+async function readLimitedJson(raw: ReportRawRequest): Promise<unknown> {
+  const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of raw) {
     size += chunk.length;
@@ -46,11 +120,14 @@ async function readLimitedJson(raw) {
   }
 }
 
-function unauthorized() {
+function unauthorized(): ReportResult {
   return { status: 401, message: '主机凭据无效' };
 }
 
-function rateLimitBeforeAuth(state, raw) {
+function rateLimitBeforeAuth(
+  state: ReportServiceState,
+  raw: ReportRawRequest,
+): ReportResult | null {
   const limited = state.limiter.consume(resolveClientIp(raw), Number(state.clock()));
   if (limited.allowed) return null;
   return {
@@ -60,10 +137,10 @@ function rateLimitBeforeAuth(state, raw) {
   };
 }
 
-function authenticate(state, raw) {
+function authenticate(state: ReportServiceState, raw: ReportRawRequest): ReportAuthResult {
   const token = extractBearerHostToken(raw);
   if (!token) return unauthorized();
-  let row;
+  let row: HostRow;
   try {
     row = state.tokens.findByToken(token);
   } catch (error) {
@@ -75,7 +152,11 @@ function authenticate(state, raw) {
   return row ? { hostRow: row } : unauthorized();
 }
 
-function reportTooFrequent(state, current, now) {
+function reportTooFrequent(
+  state: ReportServiceState,
+  current: HostRow,
+  now: number,
+): ReportResult | null {
   if (current.last_seen_ms <= 0) return null;
   const elapsed = now - current.last_seen_ms;
   if (elapsed >= state.reportMinIntervalMs) return null;
@@ -86,7 +167,12 @@ function reportTooFrequent(state, current, now) {
   };
 }
 
-function upgradeOrNull(state, raw, current, payload) {
+function upgradeOrNull(
+  state: ReportServiceState,
+  raw: ReportRawRequest,
+  current: HostRow,
+  payload: HostReportPayload,
+): unknown {
   if (typeof state.buildUpgrade !== 'function') return null;
   try {
     return state.buildUpgrade({
@@ -100,13 +186,17 @@ function upgradeOrNull(state, raw, current, payload) {
   }
 }
 
-function persistenceFailure(error) {
+function persistenceFailure(error: unknown): ReportResult {
   if (error instanceof PayloadTooLarge) return { status: 413, message: '请求体过大' };
   if (error instanceof HttpError) return { status: error.status, message: error.message };
   return { status: 500, message: '服务器内部错误' };
 }
 
-async function readAndValidate(state, raw, authRow) {
+async function readAndValidate(
+  state: ReportServiceState,
+  raw: ReportRawRequest,
+  authRow: HostRow,
+): Promise<ReportResult> {
   if (!isStrictJsonRequest(raw)) {
     return { status: 415, message: '内容类型必须是 application/json' };
   }
@@ -114,7 +204,7 @@ async function readAndValidate(state, raw, authRow) {
   if (length !== null && length > REPORT_BODY_LIMIT) {
     return { status: 413, message: '请求体过大' };
   }
-  let body;
+  let body: unknown;
   try {
     body = await readLimitedJson(raw);
   } catch (error) {
@@ -123,7 +213,7 @@ async function readAndValidate(state, raw, authRow) {
   const current = state.store.findHostRowById(authRow.id);
   if (!current || current.token_hash !== authRow.token_hash) return unauthorized();
   const now = Number(state.clock());
-  let payload;
+  let payload: HostReportPayload;
   try {
     payload = parseReportPayload(body, Math.floor(now / 1000));
   } catch (error) {
@@ -153,7 +243,10 @@ async function readAndValidate(state, raw, authRow) {
   return upgrade ? { status: 200, upgrade } : { status: 200 };
 }
 
-async function processReport(state, raw) {
+async function processReport(
+  state: ReportServiceState,
+  raw: ReportRawRequest,
+): Promise<ReportResult> {
   const limited = rateLimitBeforeAuth(state, raw);
   if (limited) return limited;
   const auth = authenticate(state, raw);
@@ -169,11 +262,11 @@ export function createReportServices({
   enqueueMetrics = null,
   buildUpgrade = null,
   reportMinIntervalMs = REPORT_MIN_INTERVAL_MS,
-}) {
+}: ReportServiceDeps) {
   if (!limiter) throw new Error('createReportServices 需要 limiter');
   if (!tokens) throw new Error('createReportServices 需要 tokens');
   if (!store) throw new Error('createReportServices 需要 store');
-  const state = {
+  const state: ReportServiceState = {
     clock,
     limiter,
     tokens,
@@ -182,5 +275,5 @@ export function createReportServices({
     buildUpgrade,
     reportMinIntervalMs,
   };
-  return { process: (raw) => processReport(state, raw), limiter };
+  return { process: (raw: ReportRawRequest) => processReport(state, raw), limiter };
 }

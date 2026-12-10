@@ -1,7 +1,10 @@
 import crypto from 'node:crypto';
+import type { PlatformDatabase } from '../../../types/db.js';
 import { HttpError } from '../../../infra/errors.js';
 import { conflict } from '../common/errors.js';
 import { randomBase62 } from '../../../shared/base62.js';
+import type { B4Crypto } from '../common/crypto.js';
+import type { StatusPageSettings, StatusPageStore } from './store.js';
 import { createStatusPageStore, STATUS_PAGE_KEYS, STATUS_PAGE_PATH_PREFIX } from './store.js';
 
 /*
@@ -14,19 +17,37 @@ import { createStatusPageStore, STATUS_PAGE_KEYS, STATUS_PAGE_PATH_PREFIX } from
  * - 先加密再写设置，key 不可用时 503 且不留下半套凭据。
  */
 
-function generateSlug(existing) {
-  let slug;
+export interface StatusPageView {
+  enabled: boolean;
+  tokenRequired: boolean;
+  path: string;
+  tokenHint: string;
+}
+
+interface StatusPageUpdateInput {
+  enabled?: unknown;
+  tokenRequired?: unknown;
+}
+
+interface StatusPageServiceDeps {
+  db: PlatformDatabase;
+  crypto: B4Crypto;
+  clock?: () => unknown;
+}
+
+function generateSlug(existing: string): string {
+  let slug: string;
   do {
     slug = `sp-${crypto.randomBytes(16).toString('hex')}`;
   } while (slug === existing);
   return slug;
 }
 
-function generateToken() {
+function generateToken(): string {
   return `spt_${randomBase62(32)}`;
 }
 
-function view(settings) {
+function view(settings: StatusPageSettings): StatusPageView {
   return {
     enabled: Boolean(settings.enabled),
     tokenRequired: Boolean(settings.tokenRequired),
@@ -35,7 +56,7 @@ function view(settings) {
   };
 }
 
-function assertCanEncrypt(store, cryptoAdapter) {
+function assertCanEncrypt(store: StatusPageStore, cryptoAdapter: B4Crypto): void {
   const sample = store.readStatusPageSettings().tokenCipher;
   if (!cryptoAdapter.keyPresent) throw new HttpError(503, '服务不可用', { code: 'unavailable' });
   if (sample && cryptoAdapter.decrypt(sample) === null) {
@@ -43,7 +64,11 @@ function assertCanEncrypt(store, cryptoAdapter) {
   }
 }
 
-function newCipher(store, cryptoAdapter, token) {
+function newCipher(
+  store: StatusPageStore,
+  cryptoAdapter: B4Crypto,
+  token: string,
+): { cipher: string; hint: string } {
   assertCanEncrypt(store, cryptoAdapter);
   return {
     cipher: cryptoAdapter.encrypt(token),
@@ -51,7 +76,11 @@ function newCipher(store, cryptoAdapter, token) {
   };
 }
 
-function applyUpdate(store, cryptoAdapter, { enabled, tokenRequired }) {
+function applyUpdate(
+  store: StatusPageStore,
+  cryptoAdapter: B4Crypto,
+  { enabled, tokenRequired }: StatusPageUpdateInput,
+) {
   const current = store.readStatusPageSettings();
   // 已有密文时先验证当前 key 可用；否则关闭再启用/改开关会把不可解密的密文留下并 200。
   if (current.tokenCipher) assertCanEncrypt(store, cryptoAdapter);
@@ -86,7 +115,7 @@ function applyUpdate(store, cryptoAdapter, { enabled, tokenRequired }) {
   };
 }
 
-function revealToken(store, cryptoAdapter) {
+function revealToken(store: StatusPageStore, cryptoAdapter: B4Crypto) {
   const settings = store.readStatusPageSettings();
   if (!settings.tokenCipher) throw conflict('状态页 Token 未启用');
   if (!cryptoAdapter.keyPresent) throw new HttpError(503, '服务不可用', { code: 'unavailable' });
@@ -97,7 +126,7 @@ function revealToken(store, cryptoAdapter) {
   return { token };
 }
 
-function rotateToken(store, cryptoAdapter) {
+function rotateToken(store: StatusPageStore, cryptoAdapter: B4Crypto) {
   const token = generateToken();
   const created = newCipher(store, cryptoAdapter, token);
   store.withTransaction(() => {
@@ -107,20 +136,24 @@ function rotateToken(store, cryptoAdapter) {
   return { view: view(store.readStatusPageSettings()) };
 }
 
-function resetSlug(store) {
+function resetSlug(store: StatusPageStore) {
   const settings = store.readStatusPageSettings();
   store.writeStatusPageSetting(STATUS_PAGE_KEYS.slug, generateSlug(settings.slug));
   return { view: view(store.readStatusPageSettings()) };
 }
 
-export function createStatusPageServices({ db, crypto: cryptoAdapter, clock = Date.now }) {
+export function createStatusPageServices({
+  db,
+  crypto: cryptoAdapter,
+  clock = Date.now,
+}: StatusPageServiceDeps) {
   if (!db) throw new Error('createStatusPageServices 需要 db');
   if (!cryptoAdapter) throw new Error('createStatusPageServices 需要 crypto');
   const store = createStatusPageStore({ db, crypto: cryptoAdapter });
   return {
     store,
     get: () => ({ view: view(store.readStatusPageSettings()) }),
-    update: (input) => applyUpdate(store, cryptoAdapter, input),
+    update: (input: StatusPageUpdateInput) => applyUpdate(store, cryptoAdapter, input),
     reveal: () => revealToken(store, cryptoAdapter),
     rotateToken: () => rotateToken(store, cryptoAdapter),
     resetSlug: () => resetSlug(store),

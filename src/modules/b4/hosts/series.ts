@@ -1,3 +1,4 @@
+import type { SqlRow } from '../../../types/db.js';
 import { UPGRADE_ERROR_CODES } from '../../monitor-hosts/validation.js';
 
 /*
@@ -11,14 +12,75 @@ export const BUCKET_COUNT = 60;
 export const RATE_MIN_INTERVAL_MS = 15_000;
 export const RATE_MAX_INTERVAL_MS = 300_000;
 
-export function round1(value) {
+export interface LastUpgrade {
+  result: 'success' | 'failed';
+  from: string;
+  to: string;
+  at: string;
+  error: string;
+}
+
+export interface LastSample {
+  cpuPct: number;
+  cpuCores: number | null;
+  memTotalBytes: number;
+  memUsedBytes: number;
+  diskTotalBytes: number;
+  diskUsedBytes: number;
+  netRxTotalBytes: number;
+  netTxTotalBytes: number;
+  load1: number;
+  load5: number;
+  load15: number;
+  uptimeSeconds: number;
+  os: string;
+  osVersion: string;
+  arch: string;
+  ip: string;
+  virt: string | null;
+  latencyMs: number | null;
+  packetLossPct: number | null;
+}
+
+export interface SampleRate {
+  up: number | null;
+  down: number | null;
+}
+
+/** 窗口/尾采样查询行（host_samples 只取这四个列）。 */
+export interface SeriesRow extends SqlRow {
+  host_id: number;
+  received_ms: number;
+  net_rx_total_bytes: number;
+  net_tx_total_bytes: number;
+}
+
+export interface HostSeries {
+  down: (number | null)[];
+  up: (number | null)[];
+}
+
+export interface SeriesEntry {
+  rateDown: number | null;
+  rateUp: number | null;
+  series: HostSeries;
+}
+
+interface BucketEntry {
+  sum: number;
+  count: number;
+}
+
+type HostStatus = 'pending' | 'online' | 'offline';
+
+export function round1(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
-export function parseTags(text) {
+export function parseTags(text: unknown): string[] {
   if (typeof text !== 'string' || !text) return [];
   try {
-    const parsed = JSON.parse(text);
+    const parsed: unknown = JSON.parse(text);
     return Array.isArray(parsed) ? parsed.filter((item) => typeof item === 'string') : [];
   } catch {
     return [];
@@ -27,7 +89,7 @@ export function parseTags(text) {
 
 const UPGRADE_VERSION_PATTERN = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
 
-export function parseLastUpgrade(row) {
+export function parseLastUpgrade(row: SqlRow): LastUpgrade | null {
   const result = row?.last_upgrade_status;
   if (result !== 'success' && result !== 'failed') return null;
   const from = typeof row.last_upgrade_from === 'string' ? row.last_upgrade_from : '';
@@ -40,18 +102,21 @@ export function parseLastUpgrade(row) {
   return { result, from, to, at, error };
 }
 
-export function parseLastSample(text) {
+export function parseLastSample(text: unknown): LastSample | null {
   if (typeof text !== 'string' || !text) return null;
-  let raw;
+  let raw: Record<string, unknown>;
   try {
     raw = JSON.parse(text);
   } catch {
     return null;
   }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const number = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
-  const nullable = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
-  const textValue = (value) => (typeof value === 'string' ? value : '');
+  // JSON.parse 结果在对象/数组守卫后按列形状接收；字段仍逐个 typeof/Number.isFinite 归一。
+  const number = (value: unknown) =>
+    typeof value === 'number' && Number.isFinite(value) ? value : 0;
+  const nullable = (value: unknown) =>
+    typeof value === 'number' && Number.isFinite(value) ? value : null;
+  const textValue = (value: unknown) => (typeof value === 'string' ? value : '');
   return {
     cpuPct: number(raw.cpuPct),
     cpuCores: nullable(raw.cpuCores),
@@ -75,12 +140,12 @@ export function parseLastSample(text) {
   };
 }
 
-export function hostStatus(lastSeenMs, nowMs) {
+export function hostStatus(lastSeenMs: number, nowMs: number): HostStatus {
   if (!lastSeenMs) return 'pending';
   return nowMs - lastSeenMs <= HOST_ONLINE_WINDOW_MS ? 'online' : 'offline';
 }
 
-export function sampleRate(older, newer) {
+export function sampleRate(older: SeriesRow, newer: SeriesRow): SampleRate {
   const interval = newer.received_ms - older.received_ms;
   if (interval < RATE_MIN_INTERVAL_MS || interval > RATE_MAX_INTERVAL_MS) {
     return { up: null, down: null };
@@ -93,8 +158,8 @@ export function sampleRate(older, newer) {
   };
 }
 
-export function groupByHost(rows) {
-  const grouped = new Map();
+export function groupByHost(rows: SeriesRow[]): Map<number, SeriesRow[]> {
+  const grouped = new Map<number, SeriesRow[]>();
   for (const row of rows) {
     const list = grouped.get(row.host_id);
     if (list) list.push(row);
@@ -103,7 +168,7 @@ export function groupByHost(rows) {
   return grouped;
 }
 
-export function accumulate(buckets, bucket, value) {
+export function accumulate(buckets: Map<number, BucketEntry>, bucket: number, value: number): void {
   const entry = buckets.get(bucket);
   if (entry) {
     entry.sum += value;
@@ -113,8 +178,11 @@ export function accumulate(buckets, bucket, value) {
   }
 }
 
-export function fillBuckets(buckets, lastBucket) {
-  const series = new Array(BUCKET_COUNT).fill(null);
+export function fillBuckets(
+  buckets: Map<number, BucketEntry>,
+  lastBucket: number,
+): (number | null)[] {
+  const series: (number | null)[] = new Array(BUCKET_COUNT).fill(null);
   for (const [bucket, entry] of buckets) {
     const index = BUCKET_COUNT - 1 - (lastBucket - bucket);
     if (index >= 0 && index < BUCKET_COUNT) series[index] = round1(entry.sum / entry.count);
@@ -122,18 +190,23 @@ export function fillBuckets(buckets, lastBucket) {
   return series;
 }
 
-export function emptySeries() {
+export function emptySeries(): HostSeries {
   return { down: new Array(BUCKET_COUNT).fill(null), up: new Array(BUCKET_COUNT).fill(null) };
 }
 
 /** 由窗口采样（含速率基准）与最近两条尾采样生成速率 + 60 桶曲线。 */
-export function buildSeriesEntry(window, tail, firstBucketStart, lastBucket) {
-  const rates = new Array(window.length).fill(null);
+export function buildSeriesEntry(
+  window: SeriesRow[],
+  tail: SeriesRow[],
+  firstBucketStart: number,
+  lastBucket: number,
+): SeriesEntry {
+  const rates: (SampleRate | null)[] = new Array(window.length).fill(null);
   for (let index = 1; index < window.length; index += 1) {
     rates[index] = sampleRate(window[index - 1], window[index]);
   }
-  const downBuckets = new Map();
-  const upBuckets = new Map();
+  const downBuckets = new Map<number, BucketEntry>();
+  const upBuckets = new Map<number, BucketEntry>();
   for (let index = 0; index < window.length; index += 1) {
     const sample = window[index];
     if (sample.received_ms < firstBucketStart) continue;

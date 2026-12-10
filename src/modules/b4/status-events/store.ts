@@ -1,3 +1,5 @@
+import type { PlatformDatabase, SqlRow, SqlValue } from '../../../types/db.js';
+
 /*
  * 3.0-B4 状态页事件存取层（注入 db）。
  *
@@ -5,16 +7,69 @@
  * 更新按 id 升序返回（时间线），删除事件显式删除时间线（不依赖 FK 开关）。
  */
 
-function parseIds(value) {
+export interface StatusEvent {
+  id: number;
+  title: string;
+  status: string;
+  scopeType: string;
+  scopeMonitorIds: number[];
+  scopeGroup: string;
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt: string | null;
+}
+
+export interface EventUpdate {
+  status: string;
+  note: string;
+  createdAt: string;
+}
+
+export interface InsertEventInput {
+  title: string;
+  status: string;
+  scopeType: string;
+  scopeMonitorIds: number[];
+  scopeGroup: string;
+  nowIso: string;
+}
+
+export interface InsertEventUpdateInput {
+  status: string;
+  note: string;
+  nowIso: string;
+}
+
+export type InsertEventUpdateResult = { ok: true } | { ok: false; reason: 'limit' };
+
+interface EventRow extends SqlRow {
+  id: number;
+  title: string;
+  status: string;
+  scope_type: string;
+  scope_monitor_ids: string;
+  scope_group: string;
+  created_at: string;
+  updated_at: string;
+  resolved_at: string | null;
+}
+
+interface EventUpdateRow extends SqlRow {
+  status: string;
+  note: string | null;
+  created_at: string;
+}
+
+function parseIds(value: string): number[] {
   try {
-    const parsed = JSON.parse(value || '[]');
+    const parsed: unknown = JSON.parse(value || '[]');
     return Array.isArray(parsed) ? parsed.map(Number).filter((id) => Number.isInteger(id)) : [];
   } catch {
     return [];
   }
 }
 
-function rowToEvent(row) {
+function rowToEvent(row: EventRow): StatusEvent {
   return {
     id: Number(row.id),
     title: row.title,
@@ -28,32 +83,39 @@ function rowToEvent(row) {
   };
 }
 
-export function listEventRows(db) {
-  return db
-    .prepare(
-      `SELECT * FROM status_page_events
+export function listEventRows(db: PlatformDatabase): StatusEvent[] {
+  return (
+    db
+      .prepare(
+        `SELECT * FROM status_page_events
         ORDER BY CASE WHEN status = 'resolved' THEN 1 ELSE 0 END, updated_at DESC, id DESC`,
-    )
-    .all()
-    .map(rowToEvent);
+      )
+      .all() as EventRow[]
+  ).map(rowToEvent);
 }
 
-export function findEventRow(db, id) {
-  const row = db.prepare('SELECT * FROM status_page_events WHERE id = ?').get(Number(id));
+export function findEventRow(db: PlatformDatabase, id: unknown): StatusEvent | null {
+  const row = db.prepare('SELECT * FROM status_page_events WHERE id = ?').get(Number(id)) as
+    EventRow | undefined;
   return row ? rowToEvent(row) : null;
 }
 
-export function listEventUpdates(db, eventId) {
-  return db
-    .prepare(
-      `SELECT status, note, created_at FROM status_page_event_updates
+export function listEventUpdates(db: PlatformDatabase, eventId: unknown): EventUpdate[] {
+  return (
+    db
+      .prepare(
+        `SELECT status, note, created_at FROM status_page_event_updates
         WHERE event_id = ? ORDER BY id ASC`,
-    )
-    .all(Number(eventId))
-    .map((row) => ({ status: row.status, note: row.note || '', createdAt: row.created_at }));
+      )
+      .all(Number(eventId)) as EventUpdateRow[]
+  ).map((row) => ({
+    status: row.status,
+    note: row.note || '',
+    createdAt: row.created_at,
+  }));
 }
 
-export function countEventUpdates(db, eventId) {
+export function countEventUpdates(db: PlatformDatabase, eventId: unknown): number {
   return Number(
     db
       .prepare('SELECT COUNT(*) AS count FROM status_page_event_updates WHERE event_id = ?')
@@ -61,7 +123,11 @@ export function countEventUpdates(db, eventId) {
   );
 }
 
-export function insertEvent(db, event, update) {
+export function insertEvent(
+  db: PlatformDatabase,
+  event: InsertEventInput,
+  update: { note?: string },
+): number {
   db.exec('BEGIN IMMEDIATE');
   try {
     const info = db
@@ -102,7 +168,13 @@ export function insertEvent(db, event, update) {
  * 事务内，避免并发下突破上限（SEC-23）；resolved 不受上限阻断（06-02）。
  * 返回 { ok: true } 或 { ok: false, reason: 'limit' }。
  */
-export function insertEventUpdate(db, eventId, update, resolvedAt, { maxUpdates = null } = {}) {
+export function insertEventUpdate(
+  db: PlatformDatabase,
+  eventId: unknown,
+  update: InsertEventUpdateInput,
+  resolvedAt: string | null,
+  { maxUpdates = null }: { maxUpdates?: number | null } = {},
+): InsertEventUpdateResult {
   db.exec('BEGIN IMMEDIATE');
   try {
     if (maxUpdates !== null) {
@@ -144,7 +216,11 @@ export function insertEventUpdate(db, eventId, update, resolvedAt, { maxUpdates 
   }
 }
 
-export function updateEventFields(db, id, fields) {
+export function updateEventFields(
+  db: PlatformDatabase,
+  id: unknown,
+  fields: Record<string, SqlValue>,
+): void {
   const entries = Object.entries(fields).filter(([, value]) => value !== undefined);
   if (!entries.length) return;
   const assignments = entries.map(([key]) => `${key} = ?`).join(', ');
@@ -154,7 +230,7 @@ export function updateEventFields(db, id, fields) {
   );
 }
 
-export function deleteEventRow(db, id) {
+export function deleteEventRow(db: PlatformDatabase, id: unknown): boolean {
   db.exec('BEGIN IMMEDIATE');
   try {
     db.prepare('DELETE FROM status_page_event_updates WHERE event_id = ?').run(Number(id));

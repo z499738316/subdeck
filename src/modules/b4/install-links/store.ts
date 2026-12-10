@@ -1,3 +1,4 @@
+import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
 import { randomBase62, safeEqualText, sha256Hex } from '../../../shared/base62.js';
 
 /*
@@ -13,7 +14,50 @@ export const INSTALL_LINK_TTL_MS = 30 * 60 * 1000;
 export const INSTALL_LINK_ID_LENGTH = 32;
 export const INSTALL_LINK_ID_PATTERN = /^[A-Za-z0-9]{16,64}$/;
 
-function rollbackQuietly(db) {
+export type RedeemFailureReason = 'not_found' | 'used' | 'expired' | 'token_mismatch';
+
+export interface RedeemSuccess {
+  ok: true;
+  hostId: number;
+  baseUrl: string;
+}
+
+export interface RedeemFailure {
+  ok: false;
+  reason: RedeemFailureReason;
+}
+
+export type RedeemResult = RedeemSuccess | RedeemFailure;
+
+export interface CreateInstallLinkInput {
+  hostId: number;
+  tokenHash: string;
+  baseUrl: string;
+}
+
+export interface CreatedInstallLink {
+  id: string;
+  expiresAtMs: number;
+}
+
+export interface InstallLinkStore {
+  deleteStaleInstallLinks(referenceMs?: number): number;
+  createInstallLinkRow(input: CreateInstallLinkInput): CreatedInstallLink;
+  redeemInstallLink(id: string): RedeemResult;
+  deleteInstallLinksForHost(hostId: number): void;
+  countLinks(): number;
+}
+
+interface RedeemRow extends SqlRow {
+  host_id: number;
+  token_hash: string;
+  base_url: string;
+  expires_ms: number;
+  used_ms: number | null;
+  host_token_hash: string;
+}
+
+function rollbackQuietly(db: PlatformDatabase): void {
   try {
     db.exec('ROLLBACK');
   } catch {
@@ -21,7 +65,7 @@ function rollbackQuietly(db) {
   }
 }
 
-export function deleteStaleInstallLinks(db, referenceMs) {
+export function deleteStaleInstallLinks(db: PlatformDatabase, referenceMs: number): number {
   const now = Math.floor(referenceMs);
   const result = db
     .prepare('DELETE FROM host_install_links WHERE used_ms IS NOT NULL OR expires_ms <= ?')
@@ -29,7 +73,11 @@ export function deleteStaleInstallLinks(db, referenceMs) {
   return Number(result.changes || 0);
 }
 
-export function createInstallLinkRow(db, nowMs, { hostId, tokenHash, baseUrl }) {
+export function createInstallLinkRow(
+  db: PlatformDatabase,
+  nowMs: number,
+  { hostId, tokenHash, baseUrl }: CreateInstallLinkInput,
+): CreatedInstallLink {
   const id = randomBase62(INSTALL_LINK_ID_LENGTH);
   const created = Math.floor(nowMs);
   const expires = created + INSTALL_LINK_TTL_MS;
@@ -50,12 +98,12 @@ export function createInstallLinkRow(db, nowMs, { hostId, tokenHash, baseUrl }) 
   return { id, expiresAtMs: expires };
 }
 
-function redeemFailure(db, reason) {
+function redeemFailure(db: PlatformDatabase, reason: RedeemFailureReason): RedeemFailure {
   rollbackQuietly(db);
   return { ok: false, reason };
 }
 
-function consumeRow(db, idHash, now) {
+function consumeRow(db: PlatformDatabase, idHash: string, now: number) {
   return db
     .prepare(
       `UPDATE host_install_links SET used_ms = ?
@@ -64,7 +112,7 @@ function consumeRow(db, idHash, now) {
     .run(now, idHash, now);
 }
 
-function findRedeemableRow(db, idHash) {
+function findRedeemableRow(db: PlatformDatabase, idHash: string): RedeemRow | null {
   return db
     .prepare(
       `SELECT l.host_id, l.token_hash, l.base_url, l.expires_ms, l.used_ms,
@@ -73,10 +121,10 @@ function findRedeemableRow(db, idHash) {
          JOIN hosts h ON h.id = l.host_id
         WHERE l.id_hash = ?`,
     )
-    .get(idHash);
+    .get(idHash) as RedeemRow | undefined;
 }
 
-export function redeemInstallLink(db, nowMs, id) {
+export function redeemInstallLink(db: PlatformDatabase, nowMs: number, id: string): RedeemResult {
   if (typeof id !== 'string' || !INSTALL_LINK_ID_PATTERN.test(id)) {
     return { ok: false, reason: 'not_found' };
   }
@@ -100,15 +148,21 @@ export function redeemInstallLink(db, nowMs, id) {
   }
 }
 
-export function deleteInstallLinksForHost(db, hostId) {
+export function deleteInstallLinksForHost(db: PlatformDatabase, hostId: number): void {
   db.prepare('DELETE FROM host_install_links WHERE host_id = ?').run(Number(hostId));
 }
 
-export function countInstallLinks(db) {
+export function countInstallLinks(db: PlatformDatabase): number {
   return Number(db.prepare('SELECT COUNT(*) AS count FROM host_install_links').get().count);
 }
 
-export function createInstallLinkStore({ db, clock = Date.now }) {
+export function createInstallLinkStore({
+  db,
+  clock = Date.now,
+}: {
+  db: PlatformDatabase;
+  clock?: () => unknown;
+}): InstallLinkStore {
   if (!db) throw new Error('createInstallLinkStore 需要 db');
   const nowMs = () => Number(clock());
   return {
@@ -121,7 +175,7 @@ export function createInstallLinkStore({ db, clock = Date.now }) {
 }
 
 /** 从服务器路径中取出链接 id；只接受 4.1 的 `/install/<id>`（旧 `/i/<id>` 已 404）。 */
-export function installLinkIdFromPath(pathname) {
+export function installLinkIdFromPath(pathname: unknown): string | null {
   if (typeof pathname !== 'string') return null;
   const match = /^\/install\/([^/]*)$/.exec(pathname);
   return match && INSTALL_LINK_ID_PATTERN.test(match[1]) ? match[1] : null;

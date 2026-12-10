@@ -1,4 +1,7 @@
+import type { AgentAssets } from '../agent/assets.js';
 import { isNewerVersion, mapReportArch } from '../agent/assets.js';
+import type { SettingsStore } from '../common/settings.js';
+import type { HostRow } from '../hosts/store.js';
 
 /*
  * 3.0-B4 上报响应中的升级指令（外部契约冻结）。
@@ -14,8 +17,42 @@ import { isNewerVersion, mapReportArch } from '../agent/assets.js';
  * - 不记录 URL/token/签名内容，异常一律 fail closed。
  */
 
-function resolveUpgradeBaseUrl(request, settings, publicUrl) {
-  let configured;
+export interface ResolvedPublicUrl {
+  publicUrlAvailable: boolean;
+  baseUrl?: string;
+  urlSource?: string;
+}
+
+export interface PublicUrlSeam {
+  resolvePublicUrl(request: unknown, options: { configured: string }): ResolvedPublicUrl;
+  isTrustedProxyRequest(request: unknown): boolean;
+}
+
+export interface UpgradeCommand {
+  version: string;
+  url: string;
+  sha256: string;
+  arch: string;
+  signature: string;
+}
+
+export interface BuildUpgradeCommandArgs {
+  request: unknown;
+  hostRow: HostRow | null;
+  reportedAgentVersion: unknown;
+  arch: unknown;
+  settings: SettingsStore | null;
+  assets: AgentAssets;
+  agentVersion: string;
+  publicUrl?: PublicUrlSeam | null;
+}
+
+function resolveUpgradeBaseUrl(
+  request: unknown,
+  settings: SettingsStore | null,
+  publicUrl: PublicUrlSeam,
+): string | null {
+  let configured: string;
   try {
     configured = String(settings?.get?.('public_base_url', '') || '').trim();
   } catch {
@@ -24,7 +61,7 @@ function resolveUpgradeBaseUrl(request, settings, publicUrl) {
   const resolved = publicUrl.resolvePublicUrl(request, { configured });
   if (!resolved.publicUrlAvailable || !resolved.baseUrl) return null;
   if (resolved.urlSource === 'request' && !publicUrl.isTrustedProxyRequest(request)) return null;
-  let parsed;
+  let parsed: URL;
   try {
     parsed = new URL(resolved.baseUrl);
   } catch {
@@ -51,7 +88,7 @@ export function buildUpgradeCommand({
   assets,
   agentVersion,
   publicUrl = null,
-}) {
+}: BuildUpgradeCommandArgs): UpgradeCommand | null {
   if (!publicUrl || typeof publicUrl.resolvePublicUrl !== 'function') return null;
   if (typeof publicUrl.isTrustedProxyRequest !== 'function') return null;
   if (!hostRow || hostRow.auto_update !== 1) return null;

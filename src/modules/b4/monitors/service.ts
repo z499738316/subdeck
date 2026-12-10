@@ -1,4 +1,6 @@
+import type { PlatformDatabase, SqlValue } from '../../../types/db.js';
 import { HttpError } from '../../../infra/errors.js';
+import type { B4Crypto } from '../common/crypto.js';
 import { conflict, validationFailed } from '../common/errors.js';
 import {
   assertionCountOf,
@@ -14,6 +16,9 @@ import {
   validateTargetForSave,
   validateType,
 } from '../../monitor-services/validation.js';
+import type { MaintenanceWindow } from '../maintenance/store.js';
+import type { StatusPageSettings } from '../status-page/store.js';
+import type { MonitorRow, MonitorStore } from './store.js';
 import { createMonitorStore } from './store.js';
 
 /*
@@ -29,17 +34,105 @@ import { createMonitorStore } from './store.js';
 export const MAX_MONITORS = 50;
 const LAST_NOTIFICATION_RESULTS = new Set(['success', 'failed', 'skipped', 'none']);
 
-function nameKeyOf(name) {
+export interface MonitorInput {
+  name?: unknown;
+  group?: unknown;
+  type?: unknown;
+  target?: unknown;
+  method?: string;
+  expectedStatus?: unknown;
+  intervalSeconds?: unknown;
+  timeoutSeconds?: unknown;
+  retries?: unknown;
+  notifyEnabled?: unknown;
+  enabled?: unknown;
+  assertions?: unknown;
+  confirmTargetChange?: unknown;
+}
+
+interface MaintenanceAccess {
+  activeFor(monitor: MonitorRow): MaintenanceWindow | null;
+}
+
+interface PingCapability {
+  supported: unknown;
+}
+
+interface StatusPageStoreAccess {
+  readStatusPageSettings(): StatusPageSettings;
+}
+
+interface MonitorServiceState {
+  db: PlatformDatabase;
+  crypto: B4Crypto;
+  clock: () => unknown;
+  statusPageStore: StatusPageStoreAccess;
+  maintenance: MaintenanceAccess | null;
+  pingCapability: PingCapability | null;
+  dnsLookup: unknown;
+  store: MonitorStore;
+}
+
+interface MonitorServiceDeps {
+  db: PlatformDatabase;
+  crypto: B4Crypto;
+  clock?: () => unknown;
+  statusPageStore: StatusPageStoreAccess;
+  maintenance?: MaintenanceAccess | null;
+  pingCapability?: PingCapability | null;
+  dnsLookup?: unknown;
+}
+
+interface TargetSaveResult {
+  ok: boolean;
+  canonical?: string;
+  message?: string;
+}
+
+interface TargetChange {
+  type: string;
+  targetCipher: string;
+  targetSummaryCipher: string;
+  clearAssertions: boolean;
+}
+
+interface MonitorListQuery {
+  pageSize: number;
+  offset: number;
+}
+
+interface MonitorOptionsValue {
+  intervalSeconds?: number;
+  timeoutSeconds?: number;
+  retries?: number;
+  method?: string;
+  expectedStatus?: number;
+  [key: string]: SqlValue | undefined;
+}
+
+interface MonitorOptionsResult {
+  value: MonitorOptionsValue;
+  errors: string[];
+}
+
+function nameKeyOf(name: unknown): string {
   return String(name).toLowerCase();
 }
 
-function effectiveStatus(row) {
+function effectiveStatus(row: MonitorRow): string {
   if (!row.enabled || row.status === 'paused') return 'paused';
   return row.status;
 }
 
-export function buildMonitorsSummary(rows) {
-  const summary = { total: rows.length, up: 0, down: 0, paused: 0, unsupported: 0, pending: 0 };
+export function buildMonitorsSummary(rows: MonitorRow[]) {
+  const summary: Record<string, number> = {
+    total: rows.length,
+    up: 0,
+    down: 0,
+    paused: 0,
+    unsupported: 0,
+    pending: 0,
+  };
   for (const row of rows) summary[effectiveStatus(row)] += 1;
   let overall = 'normal';
   if (summary.down > 0) overall = 'abnormal';
@@ -48,41 +141,47 @@ export function buildMonitorsSummary(rows) {
   return { ...summary, overall };
 }
 
-function targetValidation(error) {
+function targetValidation(error: string): HttpError {
   return validationFailed(error, 'body.target', error);
 }
 
-function nowMs(state) {
+function nowMs(state: MonitorServiceState): number {
   return Number(state.clock());
 }
 
-function nowIso(state) {
+function nowIso(state: MonitorServiceState): string {
   return new Date(nowMs(state)).toISOString();
 }
 
-function assertCanEncrypt(state) {
+function assertCanEncrypt(state: MonitorServiceState): void {
   const sample =
-    state.db
-      .prepare("SELECT target_cipher FROM service_monitors WHERE target_cipher <> '' LIMIT 1")
-      .get()?.target_cipher || state.statusPageStore.readStatusPageSettings().tokenCipher;
+    (
+      state.db
+        .prepare("SELECT target_cipher FROM service_monitors WHERE target_cipher <> '' LIMIT 1")
+        .get() as { target_cipher: string } | undefined
+    )?.target_cipher || state.statusPageStore.readStatusPageSettings().tokenCipher;
   if (!state.crypto.keyPresent) throw new HttpError(503, '服务不可用', { code: 'unavailable' });
   if (sample && state.crypto.decrypt(sample) === null) {
     throw new HttpError(503, '服务不可用', { code: 'unavailable' });
   }
 }
 
-function decryptExistingTarget(state, row) {
+function decryptExistingTarget(state: MonitorServiceState, row: MonitorRow): string {
   const target = state.store.decryptMonitorTarget(row);
   if (target === null) throw new HttpError(503, '服务不可用', { code: 'unavailable' });
   return target;
 }
 
-function ensurePingSupported(state) {
+function ensurePingSupported(state: MonitorServiceState): boolean {
   return Boolean(state.pingCapability?.supported);
 }
 
-async function resolveNewTarget(state, type, rawTarget) {
-  const result = await validateTargetForSave(type, String(rawTarget ?? ''), {
+async function resolveNewTarget(
+  state: MonitorServiceState,
+  type: string,
+  rawTarget: unknown,
+): Promise<{ canonical: string; summary: string }> {
+  const result: TargetSaveResult = await validateTargetForSave(type, String(rawTarget ?? ''), {
     resolver: state.dnsLookup,
   });
   if (!result.ok) throw targetValidation(result.message);
@@ -93,7 +192,11 @@ async function resolveNewTarget(state, type, rawTarget) {
   return { canonical: result.canonical, summary: formatTargetSummary(type, result.canonical) };
 }
 
-function encryptFields(state, canonical, summary) {
+function encryptFields(
+  state: MonitorServiceState,
+  canonical: string,
+  summary: string,
+): { targetCipher: string; targetSummaryCipher: string } {
   assertCanEncrypt(state);
   return {
     targetCipher: state.crypto.encrypt(String(canonical)),
@@ -101,7 +204,11 @@ function encryptFields(state, canonical, summary) {
   };
 }
 
-function buildMonitorItem(state, row, { detail = false } = {}) {
+function buildMonitorItem(
+  state: MonitorServiceState,
+  row: MonitorRow,
+  { detail = false }: { detail?: boolean } = {},
+) {
   const now = nowMs(state);
   const day = new Date(now - 86400_000).toISOString();
   const month = new Date(now - 30 * 86400_000).toISOString();
@@ -140,20 +247,20 @@ function buildMonitorItem(state, row, { detail = false } = {}) {
   };
 }
 
-function lastNotificationOf(row) {
+function lastNotificationOf(row: MonitorRow) {
   const result = LAST_NOTIFICATION_RESULTS.has(row.last_notify_result)
     ? row.last_notify_result
     : 'none';
   return { result, detail: row.last_notify_detail || '', at: row.last_notified_at || null };
 }
 
-function notifyMissing(state, rows) {
+function notifyMissing(state: MonitorServiceState, rows: MonitorRow[]): boolean {
   const anyNotify = rows.some((row) => row.enabled && row.notify_enabled);
   if (!anyNotify || !state.crypto.keyPresent) return false;
   return !state.store.hasServiceDownChannel();
 }
 
-function statusPageState(state) {
+function statusPageState(state: MonitorServiceState) {
   const settings = state.statusPageStore.readStatusPageSettings();
   return {
     enabled: Boolean(settings.enabled),
@@ -163,20 +270,24 @@ function statusPageState(state) {
   };
 }
 
-function requireRow(state, id) {
+function requireRow(state: MonitorServiceState, id: unknown): MonitorRow {
   const row = state.store.getMonitorRow(Number(id));
   if (!row) throw new HttpError(404, '监控项不存在', { code: 'not_found' });
   return row;
 }
 
-function assertNameAvailable(state, name, excludeId = null) {
+function assertNameAvailable(
+  state: MonitorServiceState,
+  name: string,
+  excludeId: unknown = null,
+): void {
   const existing = state.store.findMonitorByNameKey(nameKeyOf(name));
   if (existing && Number(existing.id) !== Number(excludeId)) {
     throw conflict('监控名称已存在（不区分大小写）');
   }
 }
 
-function listMonitors(state, { pageSize, offset }) {
+function listMonitors(state: MonitorServiceState, { pageSize, offset }: MonitorListQuery) {
   const rows = state.store.listMonitorRows();
   const items = rows.map((row) => buildMonitorItem(state, row));
   return {
@@ -189,7 +300,7 @@ function listMonitors(state, { pageSize, offset }) {
   };
 }
 
-function getMonitor(state, id) {
+function getMonitor(state: MonitorServiceState, id: unknown) {
   const row = requireRow(state, id);
   return {
     view: buildMonitorItem(state, row, { detail: true }),
@@ -199,14 +310,14 @@ function getMonitor(state, id) {
   };
 }
 
-async function createMonitor(state, input) {
+async function createMonitor(state: MonitorServiceState, input: MonitorInput) {
   const name = validateName(input.name);
   if (name.error) throw validationFailed(name.error, 'body.name', name.error);
   const group = validateGroup(input.group);
   if (group.error) throw validationFailed(group.error, 'body.group', group.error);
   const type = validateType(input.type);
   if (type.error) throw validationFailed(type.error, 'body.type', type.error);
-  const options = validateMonitorOptions(input);
+  const options: MonitorOptionsResult = validateMonitorOptions(input);
   if (options.errors.length) throw validationFailed(options.errors[0], 'body', options.errors[0]);
   const assertions = validateAssertions(input.assertions, {
     type: type.value,
@@ -250,9 +361,13 @@ async function createMonitor(state, input) {
   return { view: buildMonitorItem(state, row), row };
 }
 
-function collectFieldChanges(state, input, row) {
-  const changes = {};
-  const fields = [];
+function collectFieldChanges(
+  state: MonitorServiceState,
+  input: MonitorInput,
+  row: MonitorRow,
+): { changes: Record<string, SqlValue>; fields: string[] } {
+  const changes: Record<string, SqlValue> = {};
+  const fields: string[] = [];
   if (input.name !== undefined) {
     const name = validateName(input.name);
     if (name.error) throw validationFailed(name.error, 'body.name', name.error);
@@ -267,7 +382,7 @@ function collectFieldChanges(state, input, row) {
     changes.group_name = group.value;
     fields.push('group');
   }
-  const options = validateMonitorOptions(input, { partial: true });
+  const options: MonitorOptionsResult = validateMonitorOptions(input, { partial: true });
   if (options.errors.length) throw validationFailed(options.errors[0], 'body', options.errors[0]);
   const mapping = [
     ['intervalSeconds', 'interval_seconds'],
@@ -296,7 +411,12 @@ function collectFieldChanges(state, input, row) {
 }
 
 /** 校验并写入提交的断言；上下文取合并后的类型/方法/超时。 */
-function applyAssertionsChange(changes, fields, input, row) {
+function applyAssertionsChange(
+  changes: Record<string, SqlValue>,
+  fields: string[],
+  input: MonitorInput,
+  row: MonitorRow,
+): void {
   const type = input.type === undefined ? row.type : validateType(input.type).value || row.type;
   const method = input.method === undefined ? row.method : input.method;
   const timeoutSeconds =
@@ -314,7 +434,11 @@ function applyAssertionsChange(changes, fields, input, row) {
 }
 
 /** method/timeout 变更时的存量断言一致性校验（HEAD 与阈值 < 超时）。 */
-function assertExistingAssertionsCompatible(row, input, changes) {
+function assertExistingAssertionsCompatible(
+  row: MonitorRow,
+  input: MonitorInput,
+  changes: Record<string, SqlValue>,
+): void {
   const nextType = input.type === undefined ? row.type : validateType(input.type).value || row.type;
   if (nextType !== 'http') return;
   const nextMethod = String(changes.method ?? row.method ?? 'GET').toUpperCase();
@@ -343,7 +467,11 @@ function assertExistingAssertionsCompatible(row, input, changes) {
   }
 }
 
-async function prepareTargetChange(state, input, row) {
+async function prepareTargetChange(
+  state: MonitorServiceState,
+  input: MonitorInput,
+  row: MonitorRow,
+): Promise<TargetChange | null> {
   const typeResult = input.type === undefined ? null : validateType(input.type);
   if (typeResult?.error) throw validationFailed(typeResult.error, 'body.type', typeResult.error);
   const nextType = typeResult ? typeResult.value : row.type;
@@ -365,7 +493,7 @@ async function prepareTargetChange(state, input, row) {
   };
 }
 
-async function updateMonitor(state, id, input) {
+async function updateMonitor(state: MonitorServiceState, id: unknown, input: MonitorInput) {
   const row = requireRow(state, id);
   const { changes, fields } = collectFieldChanges(state, input, row);
   const targetChange = await prepareTargetChange(state, input, row);
@@ -386,7 +514,7 @@ async function updateMonitor(state, id, input) {
   return { view: buildMonitorItem(state, updated), row: updated, fields };
 }
 
-function removeMonitor(state, id, confirmName) {
+function removeMonitor(state: MonitorServiceState, id: unknown, confirmName: unknown): MonitorRow {
   const row = requireRow(state, id);
   if (confirmName !== row.name) {
     throw validationFailed('名称不一致，未删除监控项', 'query.confirmName', '名称不一致');
@@ -395,7 +523,7 @@ function removeMonitor(state, id, confirmName) {
   return row;
 }
 
-function setEnabled(state, id, enabled) {
+function setEnabled(state: MonitorServiceState, id: unknown, enabled: unknown) {
   const row = requireRow(state, id);
   const changed = enabled !== Boolean(row.enabled);
   if (changed) {
@@ -408,7 +536,7 @@ function setEnabled(state, id, enabled) {
   return { view: buildMonitorItem(state, updated), row: updated, changed };
 }
 
-function revealTarget(state, id) {
+function revealTarget(state: MonitorServiceState, id: unknown) {
   const row = requireRow(state, id);
   return { target: decryptExistingTarget(state, row), row };
 }
@@ -421,12 +549,12 @@ export function createMonitorServices({
   maintenance = null,
   pingCapability = null,
   dnsLookup = undefined,
-}) {
+}: MonitorServiceDeps) {
   if (!db) throw new Error('createMonitorServices 需要 db');
   if (!crypto) throw new Error('createMonitorServices 需要 crypto');
   if (!statusPageStore) throw new Error('createMonitorServices 需要 statusPageStore');
   const store = createMonitorStore({ db, crypto });
-  const state = {
+  const state: MonitorServiceState = {
     db,
     crypto,
     clock,
@@ -438,16 +566,16 @@ export function createMonitorServices({
   };
   return {
     store,
-    list: (query) => listMonitors(state, query),
-    get: (id) => getMonitor(state, id),
-    create: (input) => createMonitor(state, input),
-    update: (id, input) => updateMonitor(state, id, input),
-    remove: (id, confirmName) => removeMonitor(state, id, confirmName),
-    setEnabled: (id, enabled) => setEnabled(state, id, enabled),
-    revealTarget: (id) => revealTarget(state, id),
-    requireRow: (id) => requireRow(state, id),
-    buildMonitorItem: (row) => buildMonitorItem(state, row),
-    metricsEntity: (id) => store.getMonitorRow(Number(id)),
+    list: (query: MonitorListQuery) => listMonitors(state, query),
+    get: (id: unknown) => getMonitor(state, id),
+    create: (input: MonitorInput) => createMonitor(state, input),
+    update: (id: unknown, input: MonitorInput) => updateMonitor(state, id, input),
+    remove: (id: unknown, confirmName: unknown) => removeMonitor(state, id, confirmName),
+    setEnabled: (id: unknown, enabled: unknown) => setEnabled(state, id, enabled),
+    revealTarget: (id: unknown) => revealTarget(state, id),
+    requireRow: (id: unknown) => requireRow(state, id),
+    buildMonitorItem: (row: MonitorRow) => buildMonitorItem(state, row),
+    metricsEntity: (id: unknown) => store.getMonitorRow(Number(id)),
     buildMonitorsSummary,
     statusPageState: () => statusPageState(state),
   };

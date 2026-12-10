@@ -1,3 +1,4 @@
+import type { PlatformDatabase } from '../../../types/db.js';
 import { HttpError } from '../../../infra/errors.js';
 import { conflict, validationFailed } from '../common/errors.js';
 import {
@@ -7,6 +8,7 @@ import {
   validateEventInput,
   validateProgress,
 } from '../../monitor-services/status-events.js';
+import type { EventUpdate, StatusEvent } from './store.js';
 import {
   deleteEventRow,
   findEventRow,
@@ -26,28 +28,80 @@ import {
  * - 删除需 confirmTitle 完全匹配；事件不发通知、不进入 MCP/公开聚合。
  */
 
-function nowMsOf(state) {
+export interface EventInput {
+  title?: unknown;
+  scopeType?: unknown;
+  scopeMonitorIds?: unknown;
+  scopeGroup?: unknown;
+  note?: unknown;
+}
+
+export interface ProgressInput {
+  status?: unknown;
+  note?: unknown;
+}
+
+export interface EventValue {
+  title?: string;
+  scopeType?: string;
+  monitorIds?: number[];
+  group?: string;
+  note?: string;
+}
+
+export interface ValidationIssue {
+  message: string;
+  path: string;
+}
+
+interface EventValidationResult {
+  value: EventValue;
+  errors: ValidationIssue[];
+}
+
+interface ProgressResult {
+  status: string;
+  note: string;
+  errors: ValidationIssue[];
+}
+
+interface StatusEventState {
+  db: PlatformDatabase;
+  clock: () => unknown;
+}
+
+interface StatusEventListQuery {
+  pageSize: number;
+  offset: number;
+}
+
+function nowMsOf(state: StatusEventState): number {
   return Number(state.clock());
 }
 
-function validationError(errors) {
+function validationError(errors: ValidationIssue[]): HttpError {
   return validationFailed(errors[0].message, errors[0].path, errors[0].message);
 }
 
-function scopeContext(state) {
+function scopeContext(state: StatusEventState): {
+  monitorIds: Set<number>;
+  groups: Set<string>;
+  partial?: boolean;
+} {
   const ids = state.db
     .prepare('SELECT id FROM service_monitors')
     .all()
     .map((row) => Number(row.id));
-  const groups = state.db
-    .prepare("SELECT DISTINCT group_name FROM service_monitors WHERE group_name <> ''")
-    .all()
-    .map((row) => row.group_name);
+  const groups = (
+    state.db
+      .prepare("SELECT DISTINCT group_name FROM service_monitors WHERE group_name <> ''")
+      .all() as { group_name: string }[]
+  ).map((row) => row.group_name);
   return { monitorIds: new Set(ids), groups: new Set(groups) };
 }
 
-function updatesOf(state, eventId) {
-  return listEventUpdates(state.db, eventId).map((update) => ({
+function updatesOf(state: StatusEventState, eventId: unknown) {
+  return listEventUpdates(state.db, eventId).map((update: EventUpdate) => ({
     status: update.status,
     statusLabel: eventStatusLabel(update.status),
     note: update.note,
@@ -55,7 +109,7 @@ function updatesOf(state, eventId) {
   }));
 }
 
-function viewOf(state, event, visibleRows = null) {
+function viewOf(state: StatusEventState, event: StatusEvent, visibleRows: unknown[] | null = null) {
   const updates = updatesOf(state, event.id);
   const latest = updates[updates.length - 1] || null;
   return {
@@ -83,7 +137,7 @@ function viewOf(state, event, visibleRows = null) {
   };
 }
 
-function listEvents(state, { pageSize, offset }) {
+function listEvents(state: StatusEventState, { pageSize, offset }: StatusEventListQuery) {
   const rows = listEventRows(state.db);
   const items = rows.slice(offset, offset + pageSize).map((event) => viewOf(state, event));
   return {
@@ -94,8 +148,8 @@ function listEvents(state, { pageSize, offset }) {
   };
 }
 
-function createEvent(state, input) {
-  const { value, errors } = validateEventInput(input, scopeContext(state));
+function createEvent(state: StatusEventState, input: EventInput) {
+  const { value, errors }: EventValidationResult = validateEventInput(input, scopeContext(state));
   if (errors.length) throw validationError(errors);
   const nowIso = new Date(nowMsOf(state)).toISOString();
   const id = insertEvent(
@@ -113,23 +167,23 @@ function createEvent(state, input) {
   return { view: viewOf(state, findEventRow(state.db, id)) };
 }
 
-function requireOpenEvent(state, id) {
+function requireOpenEvent(state: StatusEventState, id: unknown): StatusEvent {
   const event = findEventRow(state.db, id);
   if (!event) throw new HttpError(404, '事件不存在', { code: 'not_found' });
   return event;
 }
 
-function updateEvent(state, id, input) {
+function updateEvent(state: StatusEventState, id: unknown, input: EventInput) {
   const event = requireOpenEvent(state, id);
   if (event.status === 'resolved') throw conflict('已恢复事件不可编辑');
-  const merged = {
+  const merged: EventInput = {
     title: input.title === undefined ? event.title : input.title,
     scopeType: input.scopeType === undefined ? event.scopeType : input.scopeType,
     scopeMonitorIds:
       input.scopeMonitorIds === undefined ? event.scopeMonitorIds : input.scopeMonitorIds,
     scopeGroup: input.scopeGroup === undefined ? event.scopeGroup : input.scopeGroup,
   };
-  const { value, errors } = validateEventInput(merged, scopeContext(state));
+  const { value, errors }: EventValidationResult = validateEventInput(merged, scopeContext(state));
   if (errors.length) throw validationError(errors);
   updateEventFields(state.db, id, {
     title: value.title,
@@ -141,9 +195,9 @@ function updateEvent(state, id, input) {
   return { view: viewOf(state, findEventRow(state.db, id)) };
 }
 
-function progressEvent(state, id, input) {
+function progressEvent(state: StatusEventState, id: unknown, input: ProgressInput) {
   const event = requireOpenEvent(state, id);
-  const result = validateProgress(event.status, input);
+  const result: ProgressResult = validateProgress(event.status, input);
   if (result.errors.length) throw validationError(result.errors);
   const nowIso = new Date(nowMsOf(state)).toISOString();
   // 计数与插入在同一事务内完成；resolved 不被 50 条上限阻断（06-02）。
@@ -160,7 +214,7 @@ function progressEvent(state, id, input) {
   return { view: viewOf(state, findEventRow(state.db, id)) };
 }
 
-function removeEvent(state, id, confirmTitle) {
+function removeEvent(state: StatusEventState, id: unknown, confirmTitle: unknown): StatusEvent {
   const event = requireOpenEvent(state, id);
   if (confirmTitle !== event.title) {
     throw validationFailed('标题不一致，未删除事件', 'query.confirmTitle', '标题不一致');
@@ -169,16 +223,22 @@ function removeEvent(state, id, confirmTitle) {
   return event;
 }
 
-export function createStatusEventServices({ db, clock = Date.now }) {
+export function createStatusEventServices({
+  db,
+  clock = Date.now,
+}: {
+  db: PlatformDatabase;
+  clock?: () => unknown;
+}) {
   if (!db) throw new Error('createStatusEventServices 需要 db');
-  const state = { db, clock };
+  const state: StatusEventState = { db, clock };
   return {
-    list: (query) => listEvents(state, query),
-    get: (id) => ({ view: viewOf(state, requireOpenEvent(state, id)) }),
-    create: (input) => createEvent(state, input),
-    update: (id, input) => updateEvent(state, id, input),
-    progress: (id, input) => progressEvent(state, id, input),
-    remove: (id, confirmTitle) => removeEvent(state, id, confirmTitle),
-    requireEvent: (id) => requireOpenEvent(state, id),
+    list: (query: StatusEventListQuery) => listEvents(state, query),
+    get: (id: unknown) => ({ view: viewOf(state, requireOpenEvent(state, id)) }),
+    create: (input: EventInput) => createEvent(state, input),
+    update: (id: unknown, input: EventInput) => updateEvent(state, id, input),
+    progress: (id: unknown, input: ProgressInput) => progressEvent(state, id, input),
+    remove: (id: unknown, confirmTitle: unknown) => removeEvent(state, id, confirmTitle),
+    requireEvent: (id: unknown) => requireOpenEvent(state, id),
   };
 }

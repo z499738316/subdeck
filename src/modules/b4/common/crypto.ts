@@ -13,8 +13,14 @@ import {
  * - encrypt：缺 key 抛 503 unavailable（固定安全文案，由 B1 错误出口输出）；
  * - decrypt：缺 key/密文损坏返回 null（调用方按固定文案处理，不泄漏原因）。
  */
-export function createB4Crypto(keyPath = '') {
-  let key = null;
+export interface B4Crypto {
+  keyPresent: boolean;
+  encrypt(plain: unknown): string;
+  decrypt(payload: string): string | null;
+}
+
+export function createB4Crypto(keyPath = ''): B4Crypto {
+  let key: Buffer = null;
   if (keyPath) {
     try {
       const state = inspectSecretKeyFile(keyPath);

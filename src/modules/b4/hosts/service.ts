@@ -1,6 +1,9 @@
 import fs from 'node:fs';
+import type { PlatformDatabase } from '../../../types/db.js';
 import { HttpError } from '../../../infra/errors.js';
 import { generateHostToken, hashHostToken } from '../../../shared/host-token.js';
+import type { AgentAssets } from '../agent/assets.js';
+import type { B4Crypto } from '../common/crypto.js';
 import { validationFailed } from '../common/errors.js';
 import {
   DEFAULT_PING_TARGET,
@@ -15,7 +18,10 @@ import {
 } from '../../monitor-hosts/install-script.js';
 import { prepareOfflinePackage } from '../../monitor-hosts/offline-package.js';
 import { normalizeHostCreate, normalizeHostUpdate } from '../../monitor-hosts/validation.js';
+import type { InstallLinkStore } from '../install-links/store.js';
+import type { HostItem, HostRow, HostStore, HostTokenParts, HostUpdateChanges } from './store.js';
 import { createHostStore } from './store.js';
+import type { HostTokenService } from './token.js';
 import { createHostTokenService } from './token.js';
 
 /*
@@ -27,19 +33,55 @@ import { createHostTokenService } from './token.js';
  * - 删除/轮换/重名/校验错误映射到 3.0 管理错误模型。
  */
 
-function round1(value) {
+export interface HostSummary {
+  total: number;
+  online: number;
+  offline: number;
+  pending: number;
+  avgCpu: number | null;
+  avgMemory: number | null;
+  netUp: number | null;
+  netDown: number | null;
+}
+
+interface HostServicesState {
+  store: HostStore;
+  tokens: HostTokenService;
+  clock: () => unknown;
+  agentVersion: string;
+  agentAssets: AgentAssets;
+  installLinkStore: InstallLinkStore;
+}
+
+interface HostListQuery {
+  pageSize: number;
+  offset: number;
+}
+
+interface HostServicesDeps {
+  db: PlatformDatabase;
+  crypto: B4Crypto;
+  clock?: () => unknown;
+  agentVersion: string;
+  agentAssets: AgentAssets;
+  installLinkStore: InstallLinkStore;
+}
+
+export type BaseNormalizer = (raw: unknown) => string;
+
+function round1(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
-function asValidationError(error) {
+function asValidationError(error: unknown): unknown {
   if (error instanceof HttpError && error.status === 400) {
     return validationFailed(error.message, 'body', error.message);
   }
   return error;
 }
 
-export function summarizeHosts(hosts) {
-  const summary = {
+export function summarizeHosts(hosts: HostItem[]): HostSummary {
+  const summary: HostSummary = {
     total: hosts.length,
     online: 0,
     offline: 0,
@@ -86,22 +128,22 @@ export function summarizeHosts(hosts) {
   return summary;
 }
 
-function nowMs(state) {
+function nowMs(state: HostServicesState): number {
   return Number(state.clock());
 }
 
-function requireRow(state, id) {
+function requireRow(state: HostServicesState, id: unknown): HostRow {
   const row = state.store.findHostRowById(Number(id));
   if (!row) throw new HttpError(404, '主机不存在', { code: 'not_found' });
   return row;
 }
 
-function viewOne(state, row) {
+function viewOne(state: HostServicesState, row: HostRow): HostItem {
   const entry = state.store.loadHostSeries([row.id], nowMs(state)).get(row.id);
   return state.store.toHostItem(row, nowMs(state), entry);
 }
 
-function listHosts(state, { pageSize, offset }) {
+function listHosts(state: HostServicesState, { pageSize, offset }: HostListQuery) {
   const rows = state.store.listHostRows();
   const now = nowMs(state);
   const series = state.store.loadHostSeries(
@@ -117,20 +159,20 @@ function listHosts(state, { pageSize, offset }) {
   };
 }
 
-function createHost(state, input) {
-  let normalized;
+function createHost(state: HostServicesState, input: unknown): HostItem {
+  let normalized: ReturnType<typeof normalizeHostCreate>;
   try {
     normalized = normalizeHostCreate(input);
   } catch (error) {
     throw asValidationError(error);
   }
-  const parts = state.tokens.protect(generateHostToken());
+  const parts: HostTokenParts = state.tokens.protect(generateHostToken());
   return viewOne(state, state.store.insertHostRow({ ...normalized, tokenParts: parts }));
 }
 
-function updateHost(state, id, input) {
+function updateHost(state: HostServicesState, id: unknown, input: unknown) {
   const row = requireRow(state, id);
-  let changes;
+  let changes: HostUpdateChanges;
   try {
     changes = normalizeHostUpdate(input);
   } catch (error) {
@@ -154,7 +196,7 @@ function updateHost(state, id, input) {
   };
 }
 
-function removeHost(state, id, confirmName) {
+function removeHost(state: HostServicesState, id: unknown, confirmName: unknown): HostRow {
   const row = requireRow(state, id);
   if (confirmName !== row.name) {
     throw validationFailed('主机名称不匹配，未删除', 'query.confirmName', '主机名称不匹配');
@@ -163,7 +205,7 @@ function removeHost(state, id, confirmName) {
   return row;
 }
 
-function rotateHost(state, id) {
+function rotateHost(state: HostServicesState, id: unknown) {
   const row = requireRow(state, id);
   const parts = state.tokens.protect(generateHostToken());
   const lastRotatedAt = new Date(nowMs(state)).toISOString();
@@ -171,12 +213,12 @@ function rotateHost(state, id) {
   return { lastRotatedAt, row };
 }
 
-function revealHost(state, id) {
+function revealHost(state: HostServicesState, id: unknown) {
   const row = requireRow(state, id);
   return { token: state.tokens.reveal(row), row };
 }
 
-function normalizedBase(builder, raw) {
+function normalizedBase(builder: BaseNormalizer, raw: unknown): string {
   try {
     return builder(raw);
   } catch (error) {
@@ -184,7 +226,7 @@ function normalizedBase(builder, raw) {
   }
 }
 
-function installCommandsFor(state, id, rawBase) {
+function installCommandsFor(state: HostServicesState, id: unknown, rawBase: unknown) {
   const row = requireRow(state, id);
   const base = normalizedBase(normalizeInstallBase, rawBase);
   const commands = buildInstallCommands({
@@ -195,7 +237,7 @@ function installCommandsFor(state, id, rawBase) {
   return { commands, row };
 }
 
-function installLinkFor(state, id, rawBase) {
+function installLinkFor(state: HostServicesState, id: unknown, rawBase: unknown) {
   const row = requireRow(state, id);
   const base = normalizedBase(normalizeAccessBase, rawBase);
   const token = state.tokens.reveal(row);
@@ -217,7 +259,7 @@ function installLinkFor(state, id, rawBase) {
   };
 }
 
-function readInstallScriptText(state) {
+function readInstallScriptText(state: HostServicesState): string {
   const asset = state.agentAssets.open(state.agentVersion, 'install.sh');
   if (!asset) throw new HttpError(503, '服务不可用', { code: 'unavailable' });
   try {
@@ -227,7 +269,12 @@ function readInstallScriptText(state) {
   }
 }
 
-function generatedScript(state, row, base, { offlinePackage = false } = {}) {
+function generatedScript(
+  state: HostServicesState,
+  row: HostRow,
+  base: string,
+  { offlinePackage = false }: { offlinePackage?: boolean } = {},
+): string {
   return buildStandaloneAgentScript({
     base,
     token: state.tokens.reveal(row),
@@ -238,20 +285,20 @@ function generatedScript(state, row, base, { offlinePackage = false } = {}) {
   });
 }
 
-function installScriptFor(state, id, rawBase) {
+function installScriptFor(state: HostServicesState, id: unknown, rawBase: unknown) {
   const row = requireRow(state, id);
   const base = normalizedBase(normalizeAccessBase, rawBase);
   const content = generatedScript(state, row, base);
   return { content, filename: `subdeck-agent-${safeHostFileBase(row)}.sh`, row };
 }
 
-function binaryPathOr503(state, name) {
+function binaryPathOr503(state: HostServicesState, name: string): string {
   const asset = state.agentAssets.open(state.agentVersion, name);
   if (!asset) throw new HttpError(503, '服务不可用', { code: 'unavailable' });
   return asset.filePath;
 }
 
-async function offlinePackageFor(state, id, rawBase) {
+async function offlinePackageFor(state: HostServicesState, id: unknown, rawBase: unknown) {
   const row = requireRow(state, id);
   const base = normalizedBase(normalizeAccessBase, rawBase);
   const installScript = generatedScript(state, row, base, { offlinePackage: true });
@@ -273,7 +320,7 @@ async function offlinePackageFor(state, id, rawBase) {
  * HEAD 只校验实体/基地址/三个产物文件可 stat，不生成脚本、不读取/哈希二进制；
  * 响应头与 GET 一致（Content-Type/Disposition/Cache-Control，无 Content-Length）。
  */
-function offlinePackageHeadFor(state, id, rawBase) {
+function offlinePackageHeadFor(state: HostServicesState, id: unknown, rawBase: unknown) {
   const row = requireRow(state, id);
   normalizedBase(normalizeAccessBase, rawBase);
   for (const name of ['install.sh', 'linux-amd64', 'linux-arm64']) {
@@ -294,30 +341,37 @@ export function createHostServices({
   agentVersion,
   agentAssets,
   installLinkStore,
-}) {
+}: HostServicesDeps) {
   if (!db) throw new Error('createHostServices 需要 db');
   if (!crypto) throw new Error('createHostServices 需要 crypto');
   if (!agentVersion) throw new Error('createHostServices 需要 agentVersion');
   if (!agentAssets) throw new Error('createHostServices 需要 agentAssets');
   const store = createHostStore({ db });
   const tokens = createHostTokenService({ db, crypto });
-  const state = { store, tokens, clock, agentVersion, agentAssets, installLinkStore };
+  const state: HostServicesState = {
+    store,
+    tokens,
+    clock,
+    agentVersion,
+    agentAssets,
+    installLinkStore,
+  };
   return {
     store,
     tokens,
-    list: (query) => listHosts(state, query),
-    get: (id) => viewOne(state, requireRow(state, id)),
-    findRow: (id) => requireRow(state, id),
-    create: (input) => createHost(state, input),
-    update: (id, input) => updateHost(state, id, input),
-    remove: (id, confirmName) => removeHost(state, id, confirmName),
-    rotate: (id) => rotateHost(state, id),
-    reveal: (id) => revealHost(state, id),
-    installCommands: (id, base) => installCommandsFor(state, id, base),
-    installLink: (id, base) => installLinkFor(state, id, base),
-    installScript: (id, base) => installScriptFor(state, id, base),
-    offlinePackage: (id, base) => offlinePackageFor(state, id, base),
-    offlinePackageHead: (id, base) => offlinePackageHeadFor(state, id, base),
+    list: (query: HostListQuery) => listHosts(state, query),
+    get: (id: unknown) => viewOne(state, requireRow(state, id)),
+    findRow: (id: unknown) => requireRow(state, id),
+    create: (input: unknown) => createHost(state, input),
+    update: (id: unknown, input: unknown) => updateHost(state, id, input),
+    remove: (id: unknown, confirmName: unknown) => removeHost(state, id, confirmName),
+    rotate: (id: unknown) => rotateHost(state, id),
+    reveal: (id: unknown) => revealHost(state, id),
+    installCommands: (id: unknown, base: unknown) => installCommandsFor(state, id, base),
+    installLink: (id: unknown, base: unknown) => installLinkFor(state, id, base),
+    installScript: (id: unknown, base: unknown) => installScriptFor(state, id, base),
+    offlinePackage: (id: unknown, base: unknown) => offlinePackageFor(state, id, base),
+    offlinePackageHead: (id: unknown, base: unknown) => offlinePackageHeadFor(state, id, base),
     summarizeHosts,
   };
 }

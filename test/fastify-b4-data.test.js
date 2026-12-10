@@ -469,7 +469,7 @@ test('B4 import 图 0 命中旧 db/crypto/paths/logs/auth/通知/旧 HTTP/旧监
 
 test('公开 URL seam：upgrade 模块不 import 旧 infra/public-url.js（C5）', () => {
   const upgradeSource = fs.readFileSync(
-    path.join(ROOT, 'src/modules/b4/report/upgrade.js'),
+    path.join(ROOT, 'src/modules/b4/report/upgrade.ts'),
     'utf8',
   );
   assert.doesNotMatch(upgradeSource, /from\s+['"][^'"]*infra\/(?:public-url|client-ip)\.js/);

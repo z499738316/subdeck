@@ -150,13 +150,13 @@ test('扫描集合覆盖 src/shared 顶层 25 + protocol 18 + holidays 4 + prici
   for (const name of aiTopLevelTs) {
     assert.ok(scanned.has(`src/shared/ai/${name}`), `src/shared/ai/${name} 必须进入出站扫描集合`);
   }
-  // 批次 4a/4b/4c：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 个 .ts
-  // 必须全部进入出站扫描集合（holidays 仅 fetch/document 经统一出站，其余零外呼）。
+  // 批次 4a/4b/4c/5a：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14
+  // + b4 20 个 .ts 必须全部进入出站扫描集合（holidays 仅 fetch/document 经统一出站；b4 零外呼）。
   assertModules4aScanned(scanned);
 });
 
 function assertModules4aScanned(scanned) {
-  // 批次 4a/4b/4c：66 个 modules .ts 必须全部进入出站扫描集合（仅统一出站，不裸 fetch）。
+  // 批次 4a/4b/4c/5a：86 个 modules .ts 必须全部进入出站扫描集合（仅统一出站，不裸 fetch）。
   for (const [dir, expected] of [
     ['auth', 10],
     ['settings', 9],
@@ -164,6 +164,7 @@ function assertModules4aScanned(scanned) {
     ['logs', 13],
     ['profile', 14],
     ['holidays', 14],
+    ['b4', 20],
   ]) {
     const moduleTs = listFiles(path.join(ROOT, 'src/modules', dir))
       .filter((file) => file.endsWith('.ts') && !path.basename(file).startsWith('__probe'))

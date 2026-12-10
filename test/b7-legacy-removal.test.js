@@ -273,6 +273,30 @@ const MIGRATED_HOLIDAY_JS = [
   'src/modules/holidays/window/refresh.js',
 ];
 
+// 批次 5a：b4 20 旧 .js 路径必须全部消失（同路径 .ts）。
+const MIGRATED_B4_JS = [
+  'src/modules/b4/agent/assets.js',
+  'src/modules/b4/common/crypto.js',
+  'src/modules/b4/common/errors.js',
+  'src/modules/b4/common/settings.js',
+  'src/modules/b4/hosts/series.js',
+  'src/modules/b4/hosts/service.js',
+  'src/modules/b4/hosts/store.js',
+  'src/modules/b4/hosts/token.js',
+  'src/modules/b4/install-links/store.js',
+  'src/modules/b4/maintenance/service.js',
+  'src/modules/b4/maintenance/store.js',
+  'src/modules/b4/metrics/service.js',
+  'src/modules/b4/monitors/service.js',
+  'src/modules/b4/monitors/store.js',
+  'src/modules/b4/report/service.js',
+  'src/modules/b4/report/upgrade.js',
+  'src/modules/b4/status-events/service.js',
+  'src/modules/b4/status-events/store.js',
+  'src/modules/b4/status-page/service.js',
+  'src/modules/b4/status-page/store.js',
+];
+
 function assertModuleDirTsOnly(dir, expectedTs) {
   const files = walk(path.join(root, 'src/modules', dir)).map((file) => rel(file));
   const js = files.filter((file) => file.endsWith('.js'));
@@ -359,12 +383,15 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
   assertModuleDirTsOnly('profile', 14);
   // 批次 4c：holidays 14 全部迁 .ts，递归 0 个 .js。
   assertModuleDirTsOnly('holidays', 14);
+  // 批次 5a：b4 20 全部迁 .ts，递归 0 个 .js。
+  assertModuleDirTsOnly('b4', 20);
   for (const old of [
     ...MIGRATED_AI_TOP_LEVEL_JS,
     ...MIGRATED_HOLIDAY_PRICING_JS,
     ...MIGRATED_MODULES_JS,
     ...MIGRATED_LOGS_PROFILE_JS,
     ...MIGRATED_HOLIDAY_JS,
+    ...MIGRATED_B4_JS,
   ]) {
     assert.equal(fs.existsSync(path.join(root, old)), false, `${old} 必须不存在`);
   }

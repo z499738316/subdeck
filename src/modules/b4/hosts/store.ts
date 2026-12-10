@@ -1,6 +1,8 @@
+import type { PlatformDatabase, SqlRow, SqlValue } from '../../../types/db.js';
 import { HttpError } from '../../../infra/errors.js';
 import { maskHostToken } from '../../../shared/host-token.js';
 import { hostNameKey } from '../../monitor-hosts/validation.js';
+import type { LastSample, LastUpgrade, SeriesEntry, SeriesRow } from './series.js';
 import {
   BUCKET_COUNT,
   BUCKET_MS,
@@ -22,7 +24,167 @@ import {
  * - 删除主机显式级联采样与短链；采样 + 最后摘要同一事务写入。
  */
 
-function upgradeUpdate(upgrade, receivedAt) {
+export interface HostRow extends SqlRow {
+  id: number;
+  name: string;
+  group_name: string;
+  token_cipher: string;
+  token_hash: string;
+  token_hint: string;
+  expires_at: string | null;
+  tags: string;
+  last_seen_at: string | null;
+  last_seen_ms: number;
+  last_ts: number;
+  last_sample_json: string;
+  last_agent_version: string;
+  last_rotated_at: string | null;
+  auto_update: number;
+  last_upgrade_status: string;
+  last_upgrade_from: string;
+  last_upgrade_to: string;
+  last_upgrade_error: string;
+  last_upgrade_at: string;
+  alert_enabled: number;
+  alert_cpu_pct: number;
+  alert_memory_pct: number;
+  alert_disk_pct: number;
+  alert_load_per_core: number;
+  alert_duration_minutes: number;
+}
+
+export interface HostTokenParts {
+  cipher: string;
+  hash: string;
+  hint: string;
+}
+
+export interface HostUpdateChanges {
+  name?: string;
+  group?: string;
+  expiresAt?: string | null;
+  tags?: string[];
+  autoUpdate?: boolean;
+  alertEnabled?: boolean;
+  alertCpuPct?: number;
+  alertMemoryPct?: number;
+  alertDiskPct?: number;
+  alertLoadPerCore?: number;
+  alertDurationMinutes?: number;
+  [field: string]: unknown;
+}
+
+export interface HostItem {
+  id: number;
+  name: string;
+  group: string;
+  status: string;
+  tokenHint: string;
+  expiresAt: string | null;
+  tags: string[];
+  lastSeenAt: string | null;
+  lastRotatedAt: string | null;
+  agentVersion: string;
+  autoUpdate: boolean;
+  alertEnabled: boolean;
+  alertCpuPct: number;
+  alertMemoryPct: number;
+  alertDiskPct: number;
+  alertLoadPerCore: number;
+  alertDurationMinutes: number;
+  lastUpgrade: LastUpgrade | null;
+  rateUp: number | null;
+  rateDown: number | null;
+  last: LastSample | null;
+  series: { down: (number | null)[]; up: (number | null)[] };
+}
+
+export interface ReportUpgradeResult {
+  status: 'success' | 'failed';
+  from: string;
+  to: string;
+  error: string;
+}
+
+export interface HostReportSample {
+  cpuPct: number;
+  memTotalBytes: number;
+  memUsedBytes: number;
+  diskTotalBytes: number;
+  diskUsedBytes: number;
+  netRxTotalBytes: number;
+  netTxTotalBytes: number;
+  load1: number;
+  load5: number;
+  load15: number;
+  uptimeSeconds: number;
+  ip: string;
+}
+
+export interface HostReportSnapshot {
+  cpuPct: number;
+  cpuCores: number | null;
+  memTotalBytes: number;
+  memUsedBytes: number;
+  diskTotalBytes: number;
+  diskUsedBytes: number;
+  netRxTotalBytes: number;
+  netTxTotalBytes: number;
+  load1: number;
+  load5: number;
+  load15: number;
+  uptimeSeconds: number;
+  os: string;
+  osVersion: string;
+  arch: string;
+  ip: string;
+  virt: string | null;
+  latencyMs: number | null;
+  packetLossPct: number | null;
+}
+
+export interface HostReportPayload {
+  ts: number;
+  agentVersion?: string;
+  upgradeResult: ReportUpgradeResult | null;
+  sample: HostReportSample;
+  snapshot: HostReportSnapshot;
+}
+
+interface InsertHostInput {
+  name: string;
+  group: string;
+  expiresAt: string | null;
+  tags: string[];
+  tokenParts: HostTokenParts;
+}
+
+interface RecordHostReportInput {
+  hostRow: HostRow;
+  payload: HostReportPayload;
+  receivedMs: number;
+}
+
+export interface HostStore {
+  listHostRows(): HostRow[];
+  findHostRowById(id: number): HostRow | null;
+  countHosts(): number;
+  insertHostRow(input: InsertHostInput): HostRow | null;
+  updateHostRow(id: number, changes: HostUpdateChanges): void;
+  rotateHostRow(id: number, parts: HostTokenParts, rotatedAt: string): void;
+  deleteHostRow(id: number): void;
+  loadHostSeries(ids: number[], nowMs: number): Map<number, SeriesEntry>;
+  toHostItem(row: HostRow, nowMs: number, entry?: SeriesEntry | null): HostItem;
+  recordHostReport(input: RecordHostReportInput): void;
+  deleteHostSamplesOlderThan(cutoff: number): number;
+  countSamples(hostId: number): number;
+  serializeHostTags(row: HostRow | null): string[];
+}
+
+function upgradeUpdate(
+  upgrade: ReportUpgradeResult | null,
+  receivedAt: string,
+): { columns: string; values: SqlValue[] } {
   if (!upgrade) return { columns: '', values: [] };
   return {
     columns:
@@ -32,7 +194,7 @@ function upgradeUpdate(upgrade, receivedAt) {
   };
 }
 
-function mapConstraintError(error) {
+function mapConstraintError(error: Error): Error {
   const message = String(error?.message || '');
   if (message.includes('UNIQUE constraint failed: hosts.name_key')) {
     return new HttpError(409, '主机名称已存在', { code: 'conflict' });
@@ -43,20 +205,23 @@ function mapConstraintError(error) {
   return error;
 }
 
-export function listHostRows(db) {
-  return db.prepare('SELECT * FROM hosts ORDER BY id ASC').all();
+export function listHostRows(db: PlatformDatabase): HostRow[] {
+  return db.prepare('SELECT * FROM hosts ORDER BY id ASC').all() as HostRow[];
 }
 
-export function findHostRowById(db, id) {
+export function findHostRowById(db: PlatformDatabase, id: number): HostRow | null {
   if (!Number.isSafeInteger(id) || id <= 0) return null;
-  return db.prepare('SELECT * FROM hosts WHERE id = ?').get(id) || null;
+  return (db.prepare('SELECT * FROM hosts WHERE id = ?').get(id) as HostRow | undefined) || null;
 }
 
-export function countHosts(db) {
+export function countHosts(db: PlatformDatabase): number {
   return Number(db.prepare('SELECT COUNT(*) AS count FROM hosts').get().count);
 }
 
-export function insertHostRow(db, { name, group, expiresAt, tags, tokenParts }) {
+export function insertHostRow(
+  db: PlatformDatabase,
+  { name, group, expiresAt, tags, tokenParts }: InsertHostInput,
+): HostRow | null {
   const now = new Date().toISOString();
   try {
     const result = db
@@ -84,7 +249,7 @@ export function insertHostRow(db, { name, group, expiresAt, tags, tokenParts }) 
   }
 }
 
-const ALERT_COLUMNS = Object.freeze({
+const ALERT_COLUMNS: Readonly<Record<string, string>> = Object.freeze({
   alertEnabled: 'alert_enabled',
   alertCpuPct: 'alert_cpu_pct',
   alertMemoryPct: 'alert_memory_pct',
@@ -93,20 +258,24 @@ const ALERT_COLUMNS = Object.freeze({
   alertDurationMinutes: 'alert_duration_minutes',
 });
 
-function alertAssignments(changes) {
-  const assignments = [];
-  const values = [];
+function alertAssignments(changes: HostUpdateChanges): {
+  assignments: string[];
+  values: SqlValue[];
+} {
+  const assignments: string[] = [];
+  const values: SqlValue[] = [];
   for (const [field, column] of Object.entries(ALERT_COLUMNS)) {
     if (!Object.hasOwn(changes, field)) continue;
     assignments.push(`${column} = ?`);
-    values.push(field === 'alertEnabled' ? (changes[field] ? 1 : 0) : changes[field]);
+    // 列名来自固定 allowlist；值先经 boolean→0/1 或既有数字归一。
+    values.push(field === 'alertEnabled' ? (changes[field] ? 1 : 0) : (changes[field] as SqlValue));
   }
   return { assignments, values };
 }
 
-export function updateHostRow(db, id, changes) {
-  const assignments = [];
-  const values = [];
+export function updateHostRow(db: PlatformDatabase, id: number, changes: HostUpdateChanges): void {
+  const assignments: string[] = [];
+  const values: SqlValue[] = [];
   if (Object.hasOwn(changes, 'name')) {
     assignments.push('name = ?', 'name_key = ?');
     values.push(changes.name, hostNameKey(changes.name));
@@ -130,7 +299,8 @@ export function updateHostRow(db, id, changes) {
   const alert = alertAssignments(changes);
   let resetAlert = false;
   if (Object.hasOwn(changes, 'alertEnabled')) {
-    const current = db.prepare('SELECT alert_enabled FROM hosts WHERE id = ?').get(id);
+    const current = db.prepare('SELECT alert_enabled FROM hosts WHERE id = ?').get(id) as
+      { alert_enabled: number } | undefined;
     const wasEnabled = Number(current?.alert_enabled) === 1;
     if (wasEnabled !== changes.alertEnabled) {
       // 开启/关闭都重新计时：开启后只统计开启时刻之后的样本，关闭时清掉冷却状态。
@@ -158,7 +328,12 @@ export function updateHostRow(db, id, changes) {
   }
 }
 
-export function rotateHostRow(db, id, tokenParts, rotatedAt) {
+export function rotateHostRow(
+  db: PlatformDatabase,
+  id: number,
+  tokenParts: HostTokenParts,
+  rotatedAt: string,
+): void {
   try {
     db.prepare(
       `UPDATE hosts
@@ -170,7 +345,7 @@ export function rotateHostRow(db, id, tokenParts, rotatedAt) {
   }
 }
 
-export function deleteHostRow(db, id) {
+export function deleteHostRow(db: PlatformDatabase, id: number): void {
   db.exec('BEGIN IMMEDIATE');
   try {
     db.prepare('DELETE FROM host_install_links WHERE host_id = ?').run(id);
@@ -187,8 +362,12 @@ export function deleteHostRow(db, id) {
   }
 }
 
-export function loadHostSeries(db, hostIds, nowMs) {
-  const result = new Map();
+export function loadHostSeries(
+  db: PlatformDatabase,
+  hostIds: number[],
+  nowMs: number,
+): Map<number, SeriesEntry> {
+  const result = new Map<number, SeriesEntry>();
   if (!hostIds.length) return result;
   const lastBucket = Math.floor(nowMs / BUCKET_MS);
   const firstBucketStart = (lastBucket - (BUCKET_COUNT - 1)) * BUCKET_MS;
@@ -200,7 +379,7 @@ export function loadHostSeries(db, hostIds, nowMs) {
         WHERE host_id IN (${placeholders}) AND received_ms >= ?
         ORDER BY host_id ASC, received_ms ASC, id ASC`,
     )
-    .all(...hostIds, firstBucketStart - RATE_MAX_INTERVAL_MS);
+    .all(...hostIds, firstBucketStart - RATE_MAX_INTERVAL_MS) as SeriesRow[];
   const tailRows = db
     .prepare(
       `SELECT host_id, received_ms, net_rx_total_bytes, net_tx_total_bytes
@@ -213,7 +392,7 @@ export function loadHostSeries(db, hostIds, nowMs) {
         WHERE rn <= 2
         ORDER BY host_id ASC, received_ms ASC`,
     )
-    .all(...hostIds);
+    .all(...hostIds) as SeriesRow[];
   const windowByHost = groupByHost(windowRows);
   const tailByHost = groupByHost(tailRows);
   for (const hostId of hostIds) {
@@ -230,7 +409,7 @@ export function loadHostSeries(db, hostIds, nowMs) {
   return result;
 }
 
-export function toHostItem(row, nowMs, entry) {
+export function toHostItem(row: HostRow, nowMs: number, entry?: SeriesEntry | null): HostItem {
   return {
     id: row.id,
     name: row.name,
@@ -259,7 +438,10 @@ export function toHostItem(row, nowMs, entry) {
   };
 }
 
-export function recordHostReport(db, { hostRow, payload, receivedMs }) {
+export function recordHostReport(
+  db: PlatformDatabase,
+  { hostRow, payload, receivedMs }: RecordHostReportInput,
+): void {
   const receivedAt = new Date(receivedMs).toISOString();
   const sampledAt = new Date(payload.ts * 1000).toISOString();
   const agentVersion =
@@ -317,22 +499,22 @@ export function recordHostReport(db, { hostRow, payload, receivedMs }) {
   }
 }
 
-export function deleteHostSamplesOlderThan(db, cutoffMs) {
+export function deleteHostSamplesOlderThan(db: PlatformDatabase, cutoffMs: number): number {
   const result = db.prepare('DELETE FROM host_samples WHERE received_ms < ?').run(cutoffMs);
   return Number(result.changes || 0);
 }
 
-export function countSamples(db, hostId) {
+export function countSamples(db: PlatformDatabase, hostId: number): number {
   return Number(
     db.prepare('SELECT COUNT(*) AS count FROM host_samples WHERE host_id = ?').get(hostId).count,
   );
 }
 
-export function serializeHostTags(row) {
+export function serializeHostTags(row: HostRow | null): string[] {
   return parseTags(row?.tags);
 }
 
-export function createHostStore({ db }) {
+export function createHostStore({ db }: { db: PlatformDatabase }): HostStore {
   if (!db) throw new Error('createHostStore 需要 db');
   return {
     listHostRows: () => listHostRows(db),

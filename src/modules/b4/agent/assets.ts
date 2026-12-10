@@ -22,7 +22,7 @@ export const ALLOWED_FILES = Object.freeze([
 ]);
 const ALLOWED_SET = new Set(ALLOWED_FILES);
 const UPGRADE_ARCHES = new Set(['linux-amd64', 'linux-arm64']);
-const CONTENT_TYPES = Object.freeze({
+const CONTENT_TYPES: Readonly<Record<string, string>> = Object.freeze({
   'install.sh': 'text/x-shellscript',
   SHA256SUMS: 'text/plain',
   'linux-amd64': 'application/octet-stream',
@@ -36,7 +36,50 @@ const CACHE_LIMIT = 8;
 
 const VERSION_PATTERN = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
 
-function isRegularFile(filePath) {
+type VersionParts = [number, number, number];
+
+export interface UpgradeFacts {
+  sha256: string;
+  signature: string;
+}
+
+export interface UpgradeAssets {
+  root: string;
+  binaryPath: string;
+  signaturePath: string;
+  manifestPath: string;
+}
+
+export interface AgentAssetFile {
+  filePath: string;
+  size: number;
+  contentType: string;
+  cacheControl: string;
+}
+
+interface CachedFacts {
+  stamps: string;
+  facts: UpgradeFacts;
+}
+
+interface AgentAssetsState {
+  rootList: string[];
+  cache: Map<string, CachedFacts>;
+}
+
+export interface AgentAssets {
+  roots: string[];
+  resolvePath(version: string, fileName: string): string | null;
+  open(version: string, fileName: string): AgentAssetFile | null;
+  resolveUpgradeAssets(version: string, arch: string): UpgradeAssets | null;
+  upgradeFacts(version: string, arch: string): UpgradeFacts | null;
+}
+
+interface AgentAssetsOptions {
+  roots?: unknown[];
+}
+
+function isRegularFile(filePath: string): boolean {
   try {
     const stat = fs.lstatSync(filePath);
     return stat.isFile() && !stat.isSymbolicLink();
@@ -45,7 +88,7 @@ function isRegularFile(filePath) {
   }
 }
 
-function isPlainDirectory(dirPath) {
+function isPlainDirectory(dirPath: string): boolean {
   try {
     const stat = fs.lstatSync(dirPath);
     return stat.isDirectory() && !stat.isSymbolicLink();
@@ -55,7 +98,7 @@ function isPlainDirectory(dirPath) {
 }
 
 /** 逐级拒绝符号链接 + realpath 根包含校验；返回真实文件路径或 null。 */
-function resolveInRoot(root, version, fileName) {
+function resolveInRoot(root: string, version: string, fileName: string): string | null {
   if (!path.isAbsolute(root)) return null;
   const rootReal = fs.existsSync(root) ? fs.realpathSync(root) : null;
   if (!rootReal) return null;
@@ -67,7 +110,7 @@ function resolveInRoot(root, version, fileName) {
   const candidate = path.join(versionDir, fileName);
   if (!candidate.startsWith(`${versionDir}${path.sep}`)) return null;
   if (!isRegularFile(candidate)) return null;
-  let real;
+  let real: string;
   try {
     real = fs.realpathSync(candidate);
   } catch {
@@ -77,14 +120,14 @@ function resolveInRoot(root, version, fileName) {
   return real;
 }
 
-function parseVersion(value) {
+function parseVersion(value: unknown): VersionParts | null {
   if (typeof value !== 'string' || value.length > 32) return null;
   const match = VERSION_PATTERN.exec(value);
   if (!match) return null;
   return [Number(match[1]), Number(match[2]), Number(match[3])];
 }
 
-export function compareVersions(left, right) {
+export function compareVersions(left: VersionParts, right: VersionParts): number {
   for (let index = 0; index < 3; index += 1) {
     if (left[index] !== right[index]) return left[index] - right[index];
   }
@@ -98,19 +141,19 @@ const ARCH_MAP = new Map([
   ['arm64', 'linux-arm64'],
 ]);
 
-export function mapReportArch(value) {
+export function mapReportArch(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   return ARCH_MAP.get(value.trim().toLowerCase()) || null;
 }
 
-export function isNewerVersion(reported, target) {
+export function isNewerVersion(reported: unknown, target: unknown): boolean {
   const current = parseVersion(reported);
   const expected = parseVersion(target);
   if (!current || !expected) return false;
   return compareVersions(current, expected) < 0;
 }
 
-function readSignatureText(file) {
+function readSignatureText(file: string): string | null {
   try {
     const text = fs.readFileSync(file, 'utf8').trim();
     if (!text || text.length > 128 || text.length % 4 !== 0) return null;
@@ -123,9 +166,9 @@ function readSignatureText(file) {
   }
 }
 
-function readManifestHash(file, arch) {
+function readManifestHash(file: string, arch: string): string | null {
   try {
-    const entries = new Map();
+    const entries = new Map<string, string>();
     for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
       if (!line) continue;
       const match = MANIFEST_LINE.exec(line);
@@ -139,12 +182,12 @@ function readManifestHash(file, arch) {
   }
 }
 
-function fileStamp(file) {
+function fileStamp(file: string): string {
   const stat = fs.lstatSync(file);
   return `${stat.ino}:${stat.size}:${stat.mtimeMs}`;
 }
 
-function computeFacts(assets, arch) {
+function computeFacts(assets: UpgradeAssets, arch: string): UpgradeFacts | null {
   try {
     const actual = createHash('sha256').update(fs.readFileSync(assets.binaryPath)).digest('hex');
     if (readManifestHash(assets.manifestPath, arch) !== actual) return null;
@@ -155,7 +198,7 @@ function computeFacts(assets, arch) {
   }
 }
 
-function resolvePathIn(state, version, fileName) {
+function resolvePathIn(state: AgentAssetsState, version: string, fileName: string): string | null {
   if (!isAgentVersion(version)) return null;
   if (typeof fileName !== 'string' || !ALLOWED_SET.has(fileName)) return null;
   for (const root of state.rootList) {
@@ -165,10 +208,10 @@ function resolvePathIn(state, version, fileName) {
   return null;
 }
 
-function openIn(state, version, fileName) {
+function openIn(state: AgentAssetsState, version: string, fileName: string): AgentAssetFile | null {
   const filePath = resolvePathIn(state, version, fileName);
   if (!filePath) return null;
-  let stat;
+  let stat: fs.Stats;
   try {
     stat = fs.lstatSync(filePath);
   } catch {
@@ -183,7 +226,11 @@ function openIn(state, version, fileName) {
   };
 }
 
-function resolveUpgradeIn(state, version, arch) {
+function resolveUpgradeIn(
+  state: AgentAssetsState,
+  version: string,
+  arch: string,
+): UpgradeAssets | null {
   if (!isAgentVersion(version)) return null;
   if (typeof arch !== 'string' || !UPGRADE_ARCHES.has(arch)) return null;
   for (const root of state.rootList) {
@@ -198,11 +245,15 @@ function resolveUpgradeIn(state, version, arch) {
   return null;
 }
 
-function upgradeFactsIn(state, version, arch) {
+function upgradeFactsIn(
+  state: AgentAssetsState,
+  version: string,
+  arch: string,
+): UpgradeFacts | null {
   const assets = resolveUpgradeIn(state, version, arch);
   if (!assets) return null;
   const key = `${version}/${arch}`;
-  let stamps;
+  let stamps: string;
   try {
     stamps = `${fileStamp(assets.binaryPath)}|${fileStamp(assets.signaturePath)}|${fileStamp(assets.manifestPath)}`;
   } catch {
@@ -220,13 +271,12 @@ function upgradeFactsIn(state, version, arch) {
   return facts;
 }
 
-/**
- * @param {object} options
- * @param {string[]} options.roots 绝对路径根（按优先级）；不读环境变量
- */
-export function createAgentAssets({ roots = [] } = {}) {
-  const state = {
-    rootList: roots.filter((root) => typeof root === 'string' && path.isAbsolute(root)),
+// roots：绝对路径根（按优先级）；不读环境变量。
+export function createAgentAssets({ roots = [] }: AgentAssetsOptions = {}): AgentAssets {
+  const state: AgentAssetsState = {
+    rootList: roots.filter(
+      (root): root is string => typeof root === 'string' && path.isAbsolute(root),
+    ),
     cache: new Map(),
   };
   return {

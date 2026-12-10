@@ -1,4 +1,6 @@
+import type { PlatformDatabase, SqlRow, SqlValue } from '../../../types/db.js';
 import { formatTargetSummary } from '../../monitor-services/validation.js';
+import type { B4Crypto } from '../common/crypto.js';
 
 /*
  * 3.0-B4 服务监控存取层（注入 db/crypto）。
@@ -8,6 +10,110 @@ import { formatTargetSummary } from '../../monitor-services/validation.js';
  */
 
 export const HEARTBEAT_RETENTION_DAYS = 30;
+
+export interface MonitorRow extends SqlRow {
+  id: number;
+  name: string;
+  name_key: string;
+  type: string;
+  group_name: string;
+  target_cipher: string;
+  target_summary_cipher: string;
+  method: string;
+  expected_status: number;
+  interval_seconds: number;
+  timeout_seconds: number;
+  retries: number;
+  notify_enabled: number;
+  enabled: number;
+  status: string;
+  last_checked_at: string | null;
+  last_up_at: string | null;
+  last_down_at: string | null;
+  last_response_ms: number | null;
+  last_error_type: string;
+  last_http_status: number;
+  cert_expires_at: string | null;
+  last_redirects: number;
+  last_attempts: number;
+  last_notified_status: string;
+  last_notified_at: string | null;
+  last_notify_result: string;
+  last_notify_detail: string;
+  target_version: number;
+  assertions_json: string;
+  last_failure_reason: string;
+}
+
+interface InsertMonitorInput {
+  name: string;
+  nameKey: string;
+  type: string;
+  group: string;
+  targetCipher: string;
+  targetSummaryCipher: string;
+  method: string;
+  expectedStatus: number;
+  intervalSeconds: number;
+  timeoutSeconds: number;
+  retries: number;
+  notifyEnabled: boolean;
+  enabled: unknown;
+  status: string;
+  targetVersion: number;
+  assertionsJson: string;
+  nowIso: string;
+}
+
+interface HeartbeatRow extends SqlRow {
+  status: string;
+  checked_at: string;
+  response_ms: number | null;
+  attempts: number;
+  error_type: string;
+  http_status: number;
+}
+
+interface ReplaceTargetInput {
+  type: string;
+  targetCipher: string;
+  targetSummaryCipher: string;
+  nowIso: string;
+  clearAssertions?: boolean;
+}
+
+export interface MonitorStore {
+  listMonitorRows(): MonitorRow[];
+  listEnabledMonitorRows(): MonitorRow[];
+  getMonitorRow(id: unknown): MonitorRow | null;
+  findMonitorByNameKey(nameKey: unknown): MonitorRow | null;
+  countMonitors(): number;
+  insertMonitorRow(row: InsertMonitorInput): number;
+  updateMonitorRow(id: unknown, fields: Record<string, SqlValue>): void;
+  deleteMonitorRow(id: unknown): boolean;
+  clearHeartbeats(id: unknown): void;
+  listRecentHeartbeats(id: unknown, limit?: number): unknown[];
+  availability(id: unknown, sinceIso: string): number | null;
+  chartSeries(
+    id: unknown,
+    nowMs: number,
+    options?: { hours?: number; bucketMs?: number },
+  ): { at: number; ms: number }[];
+  setMonitorEnabled(
+    id: unknown,
+    enabled: unknown,
+    options: { status: string; nowIso: string },
+  ): void;
+  withTransaction<T>(fn: () => T): T;
+  replaceMonitorTarget(id: unknown, input: ReplaceTargetInput): void;
+  replaceMonitorTargetTx(id: unknown, input: ReplaceTargetInput): void;
+  decryptMonitorTarget(row: MonitorRow): string | null;
+  decryptMonitorSummary(row: MonitorRow): string | null;
+  targetSummaryOf(row: MonitorRow): string;
+  listStatusPageRows(): SqlRow[];
+  countHeartbeats(monitorId: unknown): number;
+  hasServiceDownChannel(): boolean;
+}
 
 const UPDATABLE_COLUMNS = new Set([
   'name',
@@ -43,7 +149,7 @@ const UPDATABLE_COLUMNS = new Set([
   'updated_at',
 ]);
 
-function inTransaction(db, fn) {
+function inTransaction<T>(db: PlatformDatabase, fn: () => T): T {
   db.exec('BEGIN IMMEDIATE');
   try {
     const result = fn();
@@ -59,29 +165,31 @@ function inTransaction(db, fn) {
   }
 }
 
-export function listMonitorRows(db) {
-  return db.prepare('SELECT * FROM service_monitors ORDER BY id ASC').all();
+export function listMonitorRows(db: PlatformDatabase): MonitorRow[] {
+  return db.prepare('SELECT * FROM service_monitors ORDER BY id ASC').all() as MonitorRow[];
 }
 
-export function listEnabledMonitorRows(db) {
-  return db.prepare('SELECT * FROM service_monitors WHERE enabled = 1 ORDER BY id ASC').all();
+export function listEnabledMonitorRows(db: PlatformDatabase): MonitorRow[] {
+  return db
+    .prepare('SELECT * FROM service_monitors WHERE enabled = 1 ORDER BY id ASC')
+    .all() as MonitorRow[];
 }
 
-export function getMonitorRow(db, id) {
-  return db.prepare('SELECT * FROM service_monitors WHERE id = ?').get(Number(id)) || null;
+export function getMonitorRow(db: PlatformDatabase, id: unknown): MonitorRow | null {
+  return (db.prepare('SELECT * FROM service_monitors WHERE id = ?').get(Number(id)) ||
+    null) as MonitorRow | null;
 }
 
-export function findMonitorByNameKey(db, nameKey) {
-  return (
-    db.prepare('SELECT * FROM service_monitors WHERE name_key = ?').get(String(nameKey)) || null
-  );
+export function findMonitorByNameKey(db: PlatformDatabase, nameKey: unknown): MonitorRow | null {
+  return (db.prepare('SELECT * FROM service_monitors WHERE name_key = ?').get(String(nameKey)) ||
+    null) as MonitorRow | null;
 }
 
-export function countMonitors(db) {
+export function countMonitors(db: PlatformDatabase): number {
   return Number(db.prepare('SELECT COUNT(*) AS count FROM service_monitors').get().count);
 }
 
-export function insertMonitorRow(db, row) {
+export function insertMonitorRow(db: PlatformDatabase, row: InsertMonitorInput): number {
   const info = db
     .prepare(
       `INSERT INTO service_monitors
@@ -113,7 +221,11 @@ export function insertMonitorRow(db, row) {
   return Number(info.lastInsertRowid);
 }
 
-export function updateMonitorRow(db, id, fields) {
+export function updateMonitorRow(
+  db: PlatformDatabase,
+  id: unknown,
+  fields: Record<string, SqlValue>,
+): void {
   const entries = Object.entries(fields).filter(
     ([key, value]) => UPDATABLE_COLUMNS.has(key) && value !== undefined,
   );
@@ -125,7 +237,7 @@ export function updateMonitorRow(db, id, fields) {
   );
 }
 
-export function deleteMonitorRow(db, id) {
+export function deleteMonitorRow(db: PlatformDatabase, id: unknown): boolean {
   return inTransaction(db, () => {
     db.prepare('DELETE FROM service_heartbeats WHERE monitor_id = ?').run(Number(id));
     db.prepare('DELETE FROM monitor_maintenance_notify_state WHERE monitor_id = ?').run(Number(id));
@@ -134,11 +246,11 @@ export function deleteMonitorRow(db, id) {
   });
 }
 
-export function clearHeartbeats(db, id) {
+export function clearHeartbeats(db: PlatformDatabase, id: unknown): void {
   db.prepare('DELETE FROM service_heartbeats WHERE monitor_id = ?').run(Number(id));
 }
 
-export function listRecentHeartbeats(db, id, limit = 50) {
+export function listRecentHeartbeats(db: PlatformDatabase, id: unknown, limit = 50) {
   const rows = db
     .prepare(
       `SELECT status, checked_at, response_ms, attempts, error_type, http_status
@@ -147,7 +259,7 @@ export function listRecentHeartbeats(db, id, limit = 50) {
         ORDER BY checked_at DESC, id DESC
         LIMIT ?`,
     )
-    .all(Number(id), Number(limit));
+    .all(Number(id), Number(limit)) as HeartbeatRow[];
   return rows.reverse().map((row) => ({
     status: row.status,
     checkedAt: row.checked_at,
@@ -158,7 +270,7 @@ export function listRecentHeartbeats(db, id, limit = 50) {
   }));
 }
 
-export function availabilityOf(db, id, sinceIso) {
+export function availabilityOf(db: PlatformDatabase, id: unknown, sinceIso: string): number | null {
   const row = db
     .prepare(
       `SELECT COUNT(*) AS total,
@@ -166,13 +278,18 @@ export function availabilityOf(db, id, sinceIso) {
          FROM service_heartbeats
         WHERE monitor_id = ? AND checked_at >= ?`,
     )
-    .get(Number(id), String(sinceIso));
+    .get(Number(id), String(sinceIso)) as { total: number; up: number } | undefined;
   const total = Number(row?.total) || 0;
   if (total === 0) return null;
   return Math.round((Number(row.up) / total) * 10000) / 100;
 }
 
-export function chartSeries(db, id, nowMs, { hours = 24, bucketMs = 5 * 60_000 } = {}) {
+export function chartSeries(
+  db: PlatformDatabase,
+  id: unknown,
+  nowMs: number,
+  { hours = 24, bucketMs = 5 * 60_000 }: { hours?: number; bucketMs?: number } = {},
+) {
   const sinceIso = new Date(Number(nowMs) - hours * 3600_000).toISOString();
   const rows = db
     .prepare(
@@ -181,8 +298,8 @@ export function chartSeries(db, id, nowMs, { hours = 24, bucketMs = 5 * 60_000 }
         WHERE monitor_id = ? AND status = 'up' AND checked_at >= ? AND response_ms IS NOT NULL
         ORDER BY checked_at ASC`,
     )
-    .all(Number(id), sinceIso);
-  const buckets = new Map();
+    .all(Number(id), sinceIso) as { checked_at: string; response_ms: number }[];
+  const buckets = new Map<number, { total: number; count: number }>();
   for (const row of rows) {
     const time = Date.parse(row.checked_at);
     if (!Number.isFinite(time)) continue;
@@ -197,17 +314,22 @@ export function chartSeries(db, id, nowMs, { hours = 24, bucketMs = 5 * 60_000 }
     .map(([at, entry]) => ({ at, ms: Math.round(entry.total / entry.count) }));
 }
 
-export function setMonitorEnabled(db, id, enabled, { status, nowIso }) {
-  const fields = { enabled: enabled ? 1 : 0, status, updated_at: nowIso };
+export function setMonitorEnabled(
+  db: PlatformDatabase,
+  id: unknown,
+  enabled: unknown,
+  { status, nowIso }: { status: string; nowIso: string },
+): void {
+  const fields: Record<string, SqlValue> = { enabled: enabled ? 1 : 0, status, updated_at: nowIso };
   if (enabled) fields.last_checked_at = null;
   updateMonitorRow(db, id, fields);
 }
 
 export function replaceMonitorTarget(
-  db,
-  id,
-  { type, targetCipher, targetSummaryCipher, nowIso, clearAssertions = false },
-) {
+  db: PlatformDatabase,
+  id: unknown,
+  { type, targetCipher, targetSummaryCipher, nowIso, clearAssertions = false }: ReplaceTargetInput,
+): void {
   db.prepare('DELETE FROM service_heartbeats WHERE monitor_id = ?').run(Number(id));
   db.prepare(
     `UPDATE service_monitors SET
@@ -231,29 +353,29 @@ export function replaceMonitorTarget(
 }
 
 export function replaceMonitorTargetTx(
-  db,
-  id,
-  { type, targetCipher, targetSummaryCipher, nowIso },
-) {
+  db: PlatformDatabase,
+  id: unknown,
+  { type, targetCipher, targetSummaryCipher, nowIso }: ReplaceTargetInput,
+): void {
   return inTransaction(db, () =>
     replaceMonitorTarget(db, id, { type, targetCipher, targetSummaryCipher, nowIso }),
   );
 }
 
-function safeDecrypt(crypto, payload) {
+function safeDecrypt(crypto: B4Crypto, payload: string | null): string | null {
   if (!payload || !crypto.keyPresent) return null;
   return crypto.decrypt(payload);
 }
 
-export function decryptMonitorTarget(crypto, row) {
+export function decryptMonitorTarget(crypto: B4Crypto, row: MonitorRow): string | null {
   return safeDecrypt(crypto, row?.target_cipher);
 }
 
-export function decryptMonitorSummary(crypto, row) {
+export function decryptMonitorSummary(crypto: B4Crypto, row: MonitorRow): string | null {
   return safeDecrypt(crypto, row?.target_summary_cipher);
 }
 
-export function targetSummaryOf(crypto, row) {
+export function targetSummaryOf(crypto: B4Crypto, row: MonitorRow): string {
   const summary = decryptMonitorSummary(crypto, row);
   if (summary !== null) return summary;
   const target = decryptMonitorTarget(crypto, row);
@@ -261,7 +383,7 @@ export function targetSummaryOf(crypto, row) {
   return '无法解密';
 }
 
-export function listStatusPageRows(db) {
+export function listStatusPageRows(db: PlatformDatabase): SqlRow[] {
   return db
     .prepare(
       `SELECT id, name, group_name, status, enabled, last_checked_at
@@ -272,7 +394,7 @@ export function listStatusPageRows(db) {
     .all();
 }
 
-export function countHeartbeats(db, monitorId) {
+export function countHeartbeats(db: PlatformDatabase, monitorId: unknown): number {
   return Number(
     db
       .prepare('SELECT COUNT(*) AS count FROM service_heartbeats WHERE monitor_id = ?')
@@ -281,11 +403,13 @@ export function countHeartbeats(db, monitorId) {
 }
 
 /** 3.0 只读：是否存在启用且订阅 service_down/service_recovered 的通知渠道。 */
-export function hasServiceDownChannel(db) {
-  const rows = db.prepare('SELECT events FROM notification_channels WHERE enabled = 1').all();
+export function hasServiceDownChannel(db: PlatformDatabase): boolean {
+  const rows = db.prepare('SELECT events FROM notification_channels WHERE enabled = 1').all() as {
+    events: string;
+  }[];
   for (const row of rows) {
     try {
-      const events = JSON.parse(row.events);
+      const events: unknown = JSON.parse(row.events);
       if (
         Array.isArray(events) &&
         (events.includes('service_down') || events.includes('service_recovered'))
@@ -299,7 +423,13 @@ export function hasServiceDownChannel(db) {
   return false;
 }
 
-export function createMonitorStore({ db, crypto }) {
+export function createMonitorStore({
+  db,
+  crypto,
+}: {
+  db: PlatformDatabase;
+  crypto: B4Crypto;
+}): MonitorStore {
   if (!db) throw new Error('createMonitorStore 需要 db');
   if (!crypto) throw new Error('createMonitorStore 需要 crypto');
   return {

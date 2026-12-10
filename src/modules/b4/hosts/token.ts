@@ -1,3 +1,4 @@
+import type { PlatformDatabase } from '../../../types/db.js';
 import { HttpError } from '../../../infra/errors.js';
 import {
   HOST_TOKEN_PATTERN,
@@ -8,6 +9,8 @@ import {
   maskHostToken,
   safeEqualText,
 } from '../../../shared/host-token.js';
+import type { B4Crypto } from '../common/crypto.js';
+import type { HostRow, HostTokenParts } from './store.js';
 
 /*
  * 3.0-B4 主机上报凭据服务：注入 3.0 连接与平台 crypto，不 import 旧
@@ -30,23 +33,37 @@ export {
   maskHostToken,
 };
 
-function secretUnavailable() {
+export interface HostTokenService {
+  assertSecretKey(): void;
+  protect(token: string): HostTokenParts;
+  reveal(row: HostRow): string;
+  findByToken(token: string): HostRow | null;
+  validateTokenFormat(token: unknown): boolean;
+}
+
+interface HostTokenServiceDeps {
+  db: PlatformDatabase;
+  crypto: B4Crypto;
+}
+
+function secretUnavailable(): HttpError {
   return new HttpError(503, HOST_SECRET_MESSAGE, { code: 'unavailable' });
 }
 
-export function createHostTokenService({ db, crypto }) {
+export function createHostTokenService({ db, crypto }: HostTokenServiceDeps): HostTokenService {
   if (!db) throw new Error('createHostTokenService 需要 db');
   if (!crypto) throw new Error('createHostTokenService 需要 crypto');
 
-  function assertSecretKey() {
-    const sample = db
-      .prepare("SELECT token_cipher FROM hosts WHERE token_cipher <> '' LIMIT 1")
-      .get()?.token_cipher;
+  function assertSecretKey(): void {
+    const sample = (
+      db.prepare("SELECT token_cipher FROM hosts WHERE token_cipher <> '' LIMIT 1").get() as
+        { token_cipher: string } | undefined
+    )?.token_cipher;
     if (!crypto.keyPresent) throw secretUnavailable();
     if (sample && crypto.decrypt(sample) === null) throw secretUnavailable();
   }
 
-  function protect(token) {
+  function protect(token: string): HostTokenParts {
     assertSecretKey();
     return {
       cipher: crypto.encrypt(token),
@@ -55,21 +72,22 @@ export function createHostTokenService({ db, crypto }) {
     };
   }
 
-  function reveal(row) {
+  function reveal(row: HostRow): string {
     assertSecretKey();
     const plain = crypto.decrypt(row?.token_cipher);
     if (typeof plain !== 'string' || !plain) throw secretUnavailable();
     return plain;
   }
 
-  function findByToken(token) {
-    const row = db.prepare('SELECT * FROM hosts WHERE token_hash = ?').get(hashHostToken(token));
+  function findByToken(token: string): HostRow | null {
+    const row = db.prepare('SELECT * FROM hosts WHERE token_hash = ?').get(hashHostToken(token)) as
+      HostRow | undefined;
     if (!row) return null;
     const plain = reveal(row);
     return safeEqualText(plain, token) ? row : null;
   }
 
-  function validateTokenFormat(token) {
+  function validateTokenFormat(token: unknown): boolean {
     return typeof token === 'string' && HOST_TOKEN_PATTERN.test(token);
   }
 

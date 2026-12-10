@@ -124,7 +124,30 @@ const MIGRATED_HOLIDAY_TS = [
   'src/modules/holidays/window/snapshot.ts',
   'src/modules/holidays/window/refresh.ts',
 ];
-MIGRATED_MODULE_TS.push(...MIGRATED_LOGS_PROFILE_TS, ...MIGRATED_HOLIDAY_TS);
+// 批次 5a：b4 20 必须仍在本测试的扫描集合内（86 个 modules .ts）。
+const MIGRATED_B4_TS = [
+  'src/modules/b4/agent/assets.ts',
+  'src/modules/b4/common/crypto.ts',
+  'src/modules/b4/common/errors.ts',
+  'src/modules/b4/common/settings.ts',
+  'src/modules/b4/hosts/series.ts',
+  'src/modules/b4/hosts/service.ts',
+  'src/modules/b4/hosts/store.ts',
+  'src/modules/b4/hosts/token.ts',
+  'src/modules/b4/install-links/store.ts',
+  'src/modules/b4/maintenance/service.ts',
+  'src/modules/b4/maintenance/store.ts',
+  'src/modules/b4/metrics/service.ts',
+  'src/modules/b4/monitors/service.ts',
+  'src/modules/b4/monitors/store.ts',
+  'src/modules/b4/report/service.ts',
+  'src/modules/b4/report/upgrade.ts',
+  'src/modules/b4/status-events/service.ts',
+  'src/modules/b4/status-events/store.ts',
+  'src/modules/b4/status-page/service.ts',
+  'src/modules/b4/status-page/store.ts',
+];
+MIGRATED_MODULE_TS.push(...MIGRATED_LOGS_PROFILE_TS, ...MIGRATED_HOLIDAY_TS, ...MIGRATED_B4_TS);
 
 test('B7：旧入口/旧 HTTP/旧 DB 文件全部不存在；server.js 只保留 Fastify 默认入口', () => {
   for (const rel of REMOVED_PATHS) {
@@ -150,8 +173,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    66,
-    '批次 4a/4b/4c 的 66 个 modules .ts 必须全部被扫描',
+    86,
+    '批次 4a/4b/4c/5a 的 86 个 modules .ts 必须全部被扫描',
   );
   for (const rel of scanned) {
     const file = path.join(REPO_ROOT, rel);
