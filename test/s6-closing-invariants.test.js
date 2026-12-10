@@ -48,6 +48,29 @@ function assertAiTopLevelScanned(scannedRels) {
   }
 }
 
+function assertModules4aScanned(scannedRels) {
+  // 批次 4a：auth 10 + settings 9 + audit-detail 6 个 .ts 必须进入 800 行扫描集合。
+  for (const [dir, expected] of [
+    ['auth', 10],
+    ['settings', 9],
+    ['audit-detail', 6],
+  ]) {
+    const moduleTs = [...scannedRels]
+      .filter(
+        (rel) =>
+          rel.startsWith(`src/modules/${dir}/`) &&
+          rel.endsWith('.ts') &&
+          !path.basename(rel).startsWith('__probe'),
+      )
+      .sort();
+    assert.equal(
+      moduleTs.length,
+      expected,
+      `src/modules/${dir} 必须 ${expected} 个 .ts 进入 800 行扫描集合`,
+    );
+  }
+}
+
 function listRootFacades() {
   return fs
     .readdirSync(path.join(ROOT, 'src'))
@@ -109,6 +132,7 @@ test('AC-01/AC-03：src 无 >800 行文件，size-exempt 与 layer-allowlist 均
   }
   // 批次 3c：ai 顶层 6 个 .ts 必须进入 800 行扫描集合。
   assertAiTopLevelScanned(scannedRels);
+  assertModules4aScanned(scannedRels);
   const oversized = scanned
     .map((file) => ({
       rel: path.relative(ROOT, file).split(path.sep).join('/'),

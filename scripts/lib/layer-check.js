@@ -29,8 +29,8 @@ export const COMPOSITION_ROOTS = new Set(['server.js', 'src/entry/fastify-entry.
 
 // dir 必须以 / 结尾：避免 ai-config-x/ 之类同前缀目录被误判为目录内部。
 // B7：旧根门面删除后，域 core/index.js 与 service.js 即公共入口；只保留
-// "内部实现子目录"（由同域 core/shared-deps.js 桥接）与 composition 的私有限制。
-// 多数 core 已公开；auth/core 仍私有（owner service.js，唯一外部 importer 为
+// "内部实现子目录"（由同域 core/shared-deps 桥接）与 composition 的私有限制。
+// 多数 core 已公开；auth/core 仍私有（owner service.ts，唯一外部 importer 为
 // src/composition/b3a-services.js），按 06-decision-02「owner 改挂不删」登记。
 export const PRIVATE_DIRS = [
   { dir: 'src/modules/tvbox/config/', owner: 'src/modules/tvbox/core/shared-deps.js' },
@@ -40,8 +40,8 @@ export const PRIVATE_DIRS = [
   { dir: 'src/modules/holidays/fetch/', owner: 'src/modules/holidays/core/shared-deps.js' },
   { dir: 'src/modules/holidays/window/', owner: 'src/modules/holidays/core/shared-deps.js' },
   { dir: 'src/modules/legado/parse/', owner: 'src/modules/legado/core/shared-deps.js' },
-  { dir: 'src/modules/settings/update/', owner: 'src/modules/settings/core/shared-deps.js' },
-  { dir: 'src/modules/auth/core/', owner: 'src/modules/auth/core/service.js' },
+  { dir: 'src/modules/settings/update/', owner: 'src/modules/settings/core/shared-deps.ts' },
+  { dir: 'src/modules/auth/core/', owner: 'src/modules/auth/core/service.ts' },
   { dir: 'src/composition/', owner: 'src/composition/fastify-app.js' },
 ];
 

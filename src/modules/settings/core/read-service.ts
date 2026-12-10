@@ -21,12 +21,21 @@ import {
 } from './read-helpers.js';
 import { normalizeFilingNumber } from './parse.js';
 
-export function createSettingsReadService(deps) {
+type GetSetting = (key: string, fallback?: string) => string;
+
+interface SettingsReadServiceDeps {
+  getSetting: GetSetting;
+  decryptSecret: (payload: string) => string | null;
+  maskSecret?: (secret: string) => string;
+  env?: NodeJS.ProcessEnv;
+}
+
+export function createSettingsReadService(deps: SettingsReadServiceDeps) {
   const { getSetting, decryptSecret, maskSecret, env = process.env } = deps;
   if (typeof getSetting !== 'function' || typeof decryptSecret !== 'function') {
     throw new Error('createSettingsReadService 需要 getSetting/decryptSecret');
   }
-  const mask = typeof maskSecret === 'function' ? maskSecret : () => '';
+  const mask: (secret: string) => string = typeof maskSecret === 'function' ? maskSecret : () => '';
   const ctx = { getSetting, decryptSecret, maskSecret: mask };
   return {
     validateVersionRetention,

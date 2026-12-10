@@ -1,4 +1,6 @@
 import { AUDIT_DETAIL_BUDGET, AUDIT_DETAIL_MAX, AUDIT_DETAIL_VERSION } from './constants.js';
+import type { AuditChange } from './push.js';
+import type { AuditContent } from './sanitize.js';
 import {
   clampText,
   deriveSummary,
@@ -15,6 +17,34 @@ import {
  * 裁剪顺序、预算常量与急fallback 返回结构不变。
  */
 
+interface MaterializeInput {
+  summary: string;
+  snapshot: boolean;
+  changes: AuditChange[];
+  content: AuditContent | null;
+  extra: Record<string, unknown>;
+  omitted: number;
+  summaryCap: number;
+  truncated: boolean;
+}
+
+interface AuditDetail {
+  v: number;
+  summary: string;
+  snapshot?: boolean;
+  changes?: AuditChange[];
+  content?: AuditContent;
+  omitted?: number;
+  truncated?: boolean;
+  [key: string]: unknown;
+}
+
+interface BuiltDetail {
+  detail: AuditDetail;
+  json: string;
+  summaryClipped: boolean;
+}
+
 function materialize({
   summary,
   snapshot,
@@ -24,11 +54,11 @@ function materialize({
   omitted,
   summaryCap,
   truncated,
-}) {
+}: MaterializeInput): BuiltDetail {
   const fullText = `${summary}${omitted > 0 ? ` · 等 ${omitted} 项` : ''}`;
   const clipped = sliceCodePoints(fullText, summaryCap);
   const summaryClipped = clipped !== fullText;
-  const detail = { v: AUDIT_DETAIL_VERSION, summary: clipped || '无字段变化' };
+  const detail: AuditDetail = { v: AUDIT_DETAIL_VERSION, summary: clipped || '无字段变化' };
   if (snapshot) detail.snapshot = true;
   detail.changes = changes;
   if (content) detail.content = content;
@@ -40,14 +70,20 @@ function materialize({
   return { detail, json: JSON.stringify(detail), summaryClipped };
 }
 
-const VALUE_STEPS = [
+interface ValueCaps {
+  url: number;
+  text: number;
+  list: number;
+}
+
+const VALUE_STEPS: ReadonlyArray<ValueCaps> = [
   { url: 200, text: 120, list: 10 },
   { url: 120, text: 80, list: 6 },
   { url: 80, text: 60, list: 3 },
   { url: 40, text: 30, list: 1 },
 ];
 
-function shrinkValuesStep(changes, step) {
+function shrinkValuesStep(changes: AuditChange[], step: number): boolean {
   if (step >= VALUE_STEPS.length) return false;
   const caps = VALUE_STEPS[step];
   let changed = false;
@@ -80,7 +116,7 @@ function shrinkValuesStep(changes, step) {
   return changed;
 }
 
-function compressContentStep(content) {
+function compressContentStep(content: AuditContent | null): boolean {
   if (!content) return false;
   if (Array.isArray(content.changedFields) && content.changedFields.length > 6) {
     content.changedFields = content.changedFields.slice(0, 6);
@@ -107,7 +143,7 @@ function compressContentStep(content) {
   return false;
 }
 
-function findDropIndex(changes) {
+function findDropIndex(changes: AuditChange[]): number {
   let lowest = -1;
   for (const entry of changes) lowest = Math.max(lowest, entryPriority(entry));
   if (lowest > 0) {
@@ -117,6 +153,21 @@ function findDropIndex(changes) {
   }
   // 兜底：所有条目都是 P0 时仍保留前 12 条，防止病态输入突破 8KB。
   return changes.length > 12 ? changes.length - 1 : -1;
+}
+
+interface RenderState {
+  omitted: number;
+  summaryCap: number;
+  truncated: boolean;
+}
+
+interface BuildAuditDetailInput {
+  summary?: string;
+  snapshot?: boolean;
+  changes?: unknown;
+  content?: unknown;
+  extra?: unknown;
+  budget?: number;
 }
 
 /**
@@ -130,19 +181,19 @@ export function buildAuditDetail({
   content: rawContent = null,
   extra = {},
   budget = AUDIT_DETAIL_BUDGET,
-} = {}) {
+}: BuildAuditDetailInput = {}): AuditDetail {
   const state = createAuditState({ rawChanges, rawContent, extra });
   const { changes, extras } = state;
-  let { truncated } = state;
+  const { truncated } = state;
   const { content } = state;
   const totalChanges = changes.length;
   let omitted = 0;
-  let summaryCap = 200;
-  let valueStep = 0;
+  const summaryCap = 200;
+  const valueStep = 0;
 
   const customSummary = clampText(summary, 200).value;
 
-  const render = (next) =>
+  const render = (next: RenderState) =>
     materialize({
       summary: customSummary || deriveSummary(changes, content),
       snapshot,
@@ -174,7 +225,7 @@ export function buildAuditDetail({
   return built.detail;
 }
 
-function emergencyDetail(omitted, totalChanges) {
+function emergencyDetail(omitted: number, totalChanges: number): AuditDetail {
   return {
     v: AUDIT_DETAIL_VERSION,
     summary: '明细过长，已省略',
@@ -184,8 +235,21 @@ function emergencyDetail(omitted, totalChanges) {
   };
 }
 
-function createAuditState({ rawChanges, rawContent, extra }) {
-  const changes = [];
+interface AuditStateInput {
+  rawChanges?: unknown;
+  rawContent?: unknown;
+  extra?: unknown;
+}
+
+interface AuditState {
+  changes: AuditChange[];
+  content: AuditContent | null;
+  truncated: boolean;
+  extras: Record<string, unknown>;
+}
+
+function createAuditState({ rawChanges, rawContent, extra }: AuditStateInput): AuditState {
+  const changes: AuditChange[] = [];
   let truncated = false;
   for (const raw of Array.isArray(rawChanges) ? rawChanges : []) {
     const sanitized = sanitizeEntry(raw);
@@ -193,12 +257,32 @@ function createAuditState({ rawChanges, rawContent, extra }) {
     changes.push(sanitized.entry);
     if (sanitized.truncated) truncated = true;
   }
-  const content = sanitizeContent(rawContent);
+  const content = sanitizeContent(rawContent as Parameters<typeof sanitizeContent>[0]);
   if (rawContent && !content) truncated = true;
   return { changes, content, truncated, extras: sanitizeExtra(extra) };
 }
 
-function compressWithinBudget(state) {
+interface CompressState {
+  built: BuiltDetail;
+  render: (next: RenderState) => BuiltDetail;
+  changes: AuditChange[];
+  content: AuditContent | null;
+  budget: number;
+  omitted: number;
+  summaryCap: number;
+  valueStep: number;
+  truncated: boolean;
+}
+
+interface CompressResult {
+  built: BuiltDetail;
+  omitted: number;
+  summaryCap: number;
+  valueStep: number;
+  truncated: boolean;
+}
+
+function compressWithinBudget(state: CompressState): CompressResult {
   let { built, omitted, summaryCap, valueStep, truncated } = state;
   const { render, changes, content, budget } = state;
   while (built.json.length > budget) {

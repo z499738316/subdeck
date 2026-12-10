@@ -26,10 +26,37 @@ import {
   parseThinkingThreshold,
 } from './parse.js';
 import { updateSettingsWithDeps } from './shared-deps.js';
+import type { SettingsWriteDeps } from './shared-deps.js';
 
 export { validateUpdate };
 
-function buildWriterDeps(deps, reader) {
+type GetSetting = (key: string, fallback?: string) => string;
+type SettingsReader = ReturnType<typeof createSettingsReadService>;
+type PublicRequest = Parameters<typeof resolvePublicUrl>[0];
+
+interface SettingsServiceDeps {
+  getSetting: GetSetting;
+  setSetting: (key: string, value: string) => void;
+  encryptSecret: (plain: string) => string;
+  decryptSecret: (payload: string) => string | null;
+  maskSecret?: (secret: string) => string;
+  env?: NodeJS.ProcessEnv;
+  onRetentionChange?: (() => void) | null;
+  transaction?: (<T>(fn: () => T) => T) | null;
+}
+
+interface SettingsServiceContext {
+  reader: SettingsReader;
+  writerDeps: SettingsWriteDeps;
+  onRetentionChange: (() => void) | null;
+  encryptSecret: (plain: string) => string;
+  transaction: (<T>(fn: () => T) => T) | null;
+}
+
+function buildWriterDeps(
+  deps: Pick<SettingsServiceDeps, 'setSetting' | 'encryptSecret'>,
+  reader: SettingsReader,
+): SettingsWriteDeps {
   const { setSetting, encryptSecret } = deps;
   return Object.freeze({
     AI_THINKING_MODES,
@@ -53,7 +80,7 @@ function buildWriterDeps(deps, reader) {
   });
 }
 
-function publicBaseOf(reader, rawRequest) {
+function publicBaseOf(reader: SettingsReader, rawRequest: PublicRequest) {
   const info = resolvePublicUrl(rawRequest, { configured: reader.getPublicBaseUrl() });
   return {
     baseUrl: info.baseUrl,
@@ -64,7 +91,7 @@ function publicBaseOf(reader, rawRequest) {
   };
 }
 
-function applyUpdate(ctx, input) {
+function applyUpdate(ctx: SettingsServiceContext, input: unknown) {
   const validation = validateUpdate(input);
   if (!validation.ok) {
     throw new HttpError(422, '请求参数校验未通过', {
@@ -94,7 +121,7 @@ function applyUpdate(ctx, input) {
   return { before, after };
 }
 
-export function createSettingsService(deps) {
+export function createSettingsService(deps: SettingsServiceDeps) {
   const {
     getSetting,
     setSetting,
@@ -111,8 +138,8 @@ export function createSettingsService(deps) {
 
   return {
     view: reader.getSettingsForClient,
-    publicBase: (rawRequest) => publicBaseOf(reader, rawRequest),
-    update: (input) => applyUpdate(ctx, input),
+    publicBase: (rawRequest: PublicRequest) => publicBaseOf(reader, rawRequest),
+    update: (input: unknown) => applyUpdate(ctx, input),
     validateUpdate,
     revealAiKey: () => reader.readAiConfig().apiKey,
     readAiConfig: reader.readAiConfig,

@@ -108,7 +108,7 @@ supersedes: []
 | 维度 | 网页 AI 助手 | 内置 MCP |
 | --- | --- | --- |
 | 入口 | `POST /api/v1/ai/chat`（管理 API） | `POST/GET /mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` |
-| 认证 | 登录 session：`cd_session` Cookie（`HttpOnly` / `SameSite=Lax`，`src/modules/auth/core/service.js`） | 仅 `Authorization: Bearer sk-…`；拒绝 Cookie / 查询参数（`src/modules/b5b/mcp/token-service.js` 的 `authenticateMcpRequest`） |
+| 认证 | 登录 session：`cd_session` Cookie（`HttpOnly` / `SameSite=Lax`，`src/modules/auth/core/service.ts`） | 仅 `Authorization: Bearer sk-…`；拒绝 Cookie / 查询参数（`src/modules/b5b/mcp/token-service.js` 的 `authenticateMcpRequest`） |
 | 凭据形态 | 管理员登录会话，不暴露给模型 | `sk-` + 48 位 base62（共 51 字符），只存 SHA-256 哈希 + 12 位前缀，明文仅在创建 / 轮换响应出现一次；旧 `sdk_<8hex>_<48hex>` Token 继续有效 |
 | 绑定 | 无端点绑定；一次登录可访问全部管理 API | Token 的 `endpoint_type + endpoint_id` 在生命周期内不可变，必须与 `/mcp/s/<slug>`（resource）或 `/mcp/g/<slug>`（aggregation）匹配，否则 403 `token_endpoint_mismatch` |
 | Scope / Profile | 管理员权限，由路由与 handler 自行限制 | 当前 scope 创建时固定写入 `'read'`；Profile 固定 `readonly` / `builder` / `full` / `admin`，均无写能力；`toolScope` 可进一步限定工具名单。目标（§3.3）：增加显式 `write` scope 与可写 Profile，默认仍只读 |
@@ -192,7 +192,7 @@ Subdeck 生成的 `sk-` 令牌用于访问 Subdeck 自身（MCP 端点 / 公开�
 | MCP 巡检 / 工具 diff | `src/modules/b5b/mcp/check-service.js`：`createCheckService`、`sanitizeCheckError`、`computeToolDiff` |
 | MCP 后台巡检 | `src/modules/b6a/tasks.js`：`startMcpBackgroundRefresh`（首跑 30 秒、复用 5 分钟定时器）；`src/modules/b5b/mcp/check-service.js`：`checkResource`、`checkMember` |
 | 工具试调用 | `src/modules/b5b/mcp/test-call-service.js`：`handleTestCallMcpServer`；路由 `src/http/fastify/routes/b5b-mcp-servers-routes.js` |
-| AI 聊天路由与会话 | `src/http/fastify/routes/b5a-ai-chat-routes.js`、`src/modules/b5a/gateway/**`、`src/modules/auth/core/service.js`（`SESSION_COOKIE = 'cd_session'`） |
+| AI 聊天路由与会话 | `src/http/fastify/routes/b5a-ai-chat-routes.js`、`src/modules/b5a/gateway/**`、`src/modules/auth/core/service.ts`（`SESSION_COOKIE = 'cd_session'`） |
 | AI 助手任务预算 | `src/modules/ai-assistant/budgets.js`：`AI_TASK_BUDGETS`、`getAiTaskBudget` |
 | 联网工具 SSRF | `src/modules/ai-tools/io.js`（`assertSafeUrl` 来自 `src/modules/tvbox/core/index.js`） |
 | AI 网关计费 | `src/modules/ai-gateway/usage/counters-factory.js`：`recordAiUsage`（MCP 网关与 AI 助手均未调用） |

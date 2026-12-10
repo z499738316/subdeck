@@ -18,16 +18,16 @@ export const PAT_PATTERN = /^pat_[A-Za-z0-9]{48}$/;
 export const PAT_MASK = 'pat_****';
 
 /** 生成新令牌明文（只在创建响应返回一次）。 */
-export function generatePatToken() {
+export function generatePatToken(): string {
   return `${PAT_PREFIX}${randomBase62(PAT_BODY_LENGTH)}`;
 }
 
 /** 计算令牌哈希：仓库唯一算法，认证与落库都必须走这里。 */
-export function hashPatToken(token) {
+export function hashPatToken(token: unknown): string {
   return createHash('sha256').update(String(token)).digest('hex');
 }
 
 /** 严格格式校验：长度、前缀、字符集；不做 trim/大小写归一/URL 解码。 */
-export function isPatToken(value) {
+export function isPatToken(value: unknown): boolean {
   return typeof value === 'string' && value.length === PAT_LENGTH && PAT_PATTERN.test(value);
 }

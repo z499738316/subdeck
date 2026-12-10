@@ -158,7 +158,8 @@ function listJsFiles(target) {
   for (const entry of fs.readdirSync(absolute, { withFileTypes: true })) {
     const child = path.join(absolute, entry.name);
     if (entry.isDirectory()) files.push(...listJsFiles(path.relative(ROOT, child)));
-    else if (entry.name.endsWith('.js')) files.push(child);
+    // 全量 TS 迁移期：.ts 与 .js 一并扫描，避免 rename 后静默缩水（批次 4a）。
+    else if (entry.name.endsWith('.js') || entry.name.endsWith('.ts')) files.push(child);
   }
   return files;
 }
@@ -166,14 +167,15 @@ function listJsFiles(target) {
 const B3A_SERVICE_FILES = [
   'src/http/fastify',
   'src/composition/b3a-services.js',
-  'src/modules/auth/core/service.js',
-  'src/modules/auth/core/sessions.js',
-  'src/modules/auth/core/attempts.js',
-  'src/modules/settings/core/service.js',
-  'src/modules/settings/core/read-service.js',
-  'src/modules/settings/core/read-helpers.js',
-  'src/modules/settings/core/validate-update.js',
-  'src/modules/settings/pricing-service.js',
+  // 批次 4a：auth/settings/audit-detail 9 个已迁 .ts 的装配入口必须仍被扫描。
+  'src/modules/auth/core/service.ts',
+  'src/modules/auth/core/sessions.ts',
+  'src/modules/auth/core/attempts.ts',
+  'src/modules/settings/core/service.ts',
+  'src/modules/settings/core/read-service.ts',
+  'src/modules/settings/core/read-helpers.ts',
+  'src/modules/settings/core/validate-update.ts',
+  'src/modules/settings/pricing-service.ts',
   'src/modules/logs/queries/service.js',
   'src/modules/logs/audit/service.js',
   'src/modules/logs/traffic-stats/service.js',
@@ -184,7 +186,7 @@ const B3A_SERVICE_FILES = [
   'src/modules/holidays/remote-config.js',
   'src/modules/ai-assistant/chat-client.js',
   'src/modules/ai-assistant/test-service.js',
-  'src/modules/audit-detail/core/settings-only.js',
+  'src/modules/audit-detail/core/settings-only.ts',
 ];
 
 test('3.0 路由与服务不 import 旧 src/db.js', () => {
@@ -193,8 +195,19 @@ test('3.0 路由与服务不 import 旧 src/db.js', () => {
     /(?:from|import)\s+['"](?:\.\.\/)+db\.js['"]/,
     /['"][^'"]*\bsrc\/db\.js['"]/,
   ];
+  for (const target of B3A_SERVICE_FILES) {
+    assert.equal(
+      fs.existsSync(path.join(ROOT, target)),
+      true,
+      `${target} 必须存在（不得 rename 后漏扫）`,
+    );
+  }
   const files = B3A_SERVICE_FILES.flatMap((target) => listJsFiles(target));
   assert.ok(files.length > 20, `扫描文件过少：${files.length}`);
+  const scanned = files.map((file) => path.relative(ROOT, file).split(path.sep).join('/'));
+  for (const rel of B3A_SERVICE_FILES.filter((target) => target.endsWith('.ts'))) {
+    assert.ok(scanned.includes(rel), `${rel} 必须进入 3.0 隔离扫描集合（.ts walker 不得漏扫）`);
+  }
   for (const file of files) {
     const source = fs.readFileSync(file, 'utf8');
     for (const pattern of legacyPatterns) {

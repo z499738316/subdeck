@@ -37,6 +37,24 @@ function assertAiTopLevelScanned(scanned) {
   }
 }
 
+function assertModules4aScanned(scanned) {
+  // 批次 4a：auth 10 + settings 9 + audit-detail 6 个 .ts 必须全部进入扫描集合（25 文件不写 Cookie）。
+  for (const [dir, expected] of [
+    ['auth', 10],
+    ['settings', 9],
+    ['audit-detail', 6],
+  ]) {
+    const moduleTs = listJsFiles(path.join(ROOT, 'src/modules', dir))
+      .filter((file) => file.endsWith('.ts') && !path.basename(file).startsWith('__probe'))
+      .map((file) => path.relative(ROOT, file).split(path.sep).join('/'))
+      .sort();
+    assert.equal(moduleTs.length, expected, `src/modules/${dir} 必须 ${expected} 个 .ts`);
+    for (const rel of moduleTs) {
+      assert.ok(scanned.has(rel), `${rel} 必须进入 Cookie 扫描集合`);
+    }
+  }
+}
+
 function listJsFiles(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
@@ -115,6 +133,7 @@ test('生产代码只允许 reply.setCookie/clearCookie 写会话 Cookie（注�
   }
   // 批次 3c：ai 顶层 6 个 .ts 必须全部进入扫描集合（6 文件不写 Cookie）。
   assertAiTopLevelScanned(scanned);
+  assertModules4aScanned(scanned);
 });
 
 /* ---------- 行为断言 ---------- */

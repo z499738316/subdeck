@@ -9,7 +9,7 @@ export const TOTP_STEP_MS = 30_000;
 export const TOTP_DIGITS = 6;
 export const TOTP_ISSUER = 'Sub-Deck';
 
-export function base32Encode(buffer) {
+export function base32Encode(buffer: Uint8Array): string {
   let bits = 0;
   let value = 0;
   let output = '';
@@ -25,13 +25,13 @@ export function base32Encode(buffer) {
   return output;
 }
 
-export function base32Decode(text) {
+export function base32Decode(text: unknown): Buffer {
   const clean = String(text ?? '')
     .toUpperCase()
     .replace(/[\s=]+/g, '');
   let bits = 0;
   let value = 0;
-  const bytes = [];
+  const bytes: number[] = [];
   for (const char of clean) {
     const index = ALPHABET.indexOf(char);
     if (index < 0) throw new Error('invalid base32');
@@ -46,11 +46,11 @@ export function base32Decode(text) {
 }
 
 /** 生成 160 位随机密钥，Base32 编码后可直接录入验证器。 */
-export function generateTotpSecret() {
+export function generateTotpSecret(): string {
   return base32Encode(randomBytes(20));
 }
 
-function hotp(key, counter, digits) {
+function hotp(key: Buffer, counter: number, digits: number): string {
   const message = Buffer.alloc(8);
   message.writeBigUInt64BE(BigInt(Math.max(0, Math.trunc(counter))));
   const digest = createHmac('sha1', key).update(message).digest();
@@ -59,22 +59,37 @@ function hotp(key, counter, digits) {
   return String(code).padStart(digits, '0');
 }
 
+interface TotpOptions {
+  timestamp?: unknown;
+  stepMs?: number;
+  digits?: number;
+}
+
+interface FindTotpOptions extends TotpOptions {
+  window?: number;
+}
+
 export function totpCode(
-  secret,
-  { timestamp = Date.now(), stepMs = TOTP_STEP_MS, digits = TOTP_DIGITS } = {},
-) {
+  secret: unknown,
+  { timestamp = Date.now(), stepMs = TOTP_STEP_MS, digits = TOTP_DIGITS }: TotpOptions = {},
+): string {
   return hotp(base32Decode(secret), Math.floor(Number(timestamp) / stepMs), digits);
 }
 
 /** 返回命中的时间步（counter）；格式不符/未命中返回 null。 */
 export function findTotpStep(
-  secret,
-  code,
-  { timestamp = Date.now(), stepMs = TOTP_STEP_MS, digits = TOTP_DIGITS, window = 1 } = {},
-) {
+  secret: unknown,
+  code: unknown,
+  {
+    timestamp = Date.now(),
+    stepMs = TOTP_STEP_MS,
+    digits = TOTP_DIGITS,
+    window = 1,
+  }: FindTotpOptions = {},
+): number | null {
   const text = String(code ?? '').replace(/[\s-]/g, '');
   if (!new RegExp(`^\\d{${digits}}$`).test(text)) return null;
-  let key;
+  let key: Buffer;
   try {
     key = base32Decode(secret);
   } catch {
@@ -91,11 +106,19 @@ export function findTotpStep(
 }
 
 /** 允许 ±1 个时间步，吸收客户端时钟轻微偏移；格式不符直接 false。 */
-export function verifyTotp(secret, code, options = {}) {
+export function verifyTotp(secret: unknown, code: unknown, options: FindTotpOptions = {}): boolean {
   return findTotpStep(secret, code, options) !== null;
 }
 
-export function otpauthUrl({ issuer = TOTP_ISSUER, account, secret }) {
+export function otpauthUrl({
+  issuer = TOTP_ISSUER,
+  account,
+  secret,
+}: {
+  issuer?: string;
+  account?: unknown;
+  secret?: string;
+}): string {
   const label = `${encodeURIComponent(issuer)}:${encodeURIComponent(String(account || 'admin'))}`;
   const params = new URLSearchParams({
     secret: String(secret || ''),

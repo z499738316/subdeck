@@ -17,6 +17,11 @@ import {
   parseThinkingThreshold,
 } from './parse.js';
 
+interface SettingsFieldError {
+  path: string;
+  message: string;
+}
+
 export const WRITABLE_FIELDS = Object.freeze([
   'aiBaseUrl',
   'aiModel',
@@ -49,7 +54,7 @@ const AI_BASE_URL_MAX = 500;
  * AI 上游地址：只允许 http(s)、禁止 userinfo/空白/非法端口；空串表示回落默认值。
  * 回环/私网目标按产品设计保留（本机 Ollama 等内网 AI 上游），残余在 03 登记。
  */
-function isValidAiBaseUrl(value) {
+function isValidAiBaseUrl(value: string): boolean {
   if (value === '') return true;
   if (value.length > AI_BASE_URL_MAX || /\s/.test(value)) return false;
   let url;
@@ -68,23 +73,28 @@ function isValidAiBaseUrl(value) {
   return true;
 }
 
-function fieldError(path, message) {
+function fieldError(path: string, message: string): SettingsFieldError {
   return { path: `body.${path}`, message };
 }
 
-function typeError(field, expected) {
+function typeError(field: string, expected: string): SettingsFieldError {
   return fieldError(field, `类型不正确（需要 ${expected}）`);
 }
 
-function enumError(field, values) {
+function enumError(field: string, values: (string | number)[]): SettingsFieldError {
   return fieldError(field, `只允许 ${values.join(' / ')}`);
 }
 
-function rangeError(field, min, max) {
+function rangeError(field: string, min: number, max: number): SettingsFieldError {
   return fieldError(field, `需要 ${min}–${max} 的整数`);
 }
 
-function validateStringFields(body, mapped, fail, has) {
+function validateStringFields(
+  body: Record<string, unknown>,
+  mapped: Record<string, unknown>,
+  fail: (error: SettingsFieldError) => void,
+  has: (key: string) => boolean,
+) {
   if (has('aiBaseUrl')) {
     if (typeof body.aiBaseUrl !== 'string') {
       fail(typeError('aiBaseUrl', '字符串'));
@@ -127,14 +137,19 @@ function validateStringFields(body, mapped, fail, has) {
   }
 }
 
-function validateThinkingFields(body, mapped, fail, has) {
+function validateThinkingFields(
+  body: Record<string, unknown>,
+  mapped: Record<string, unknown>,
+  fail: (error: SettingsFieldError) => void,
+  has: (key: string) => boolean,
+) {
   if (has('aiThinkingOverride')) {
-    if (!AI_THINKING_OVERRIDES.includes(body.aiThinkingOverride)) {
+    if (!AI_THINKING_OVERRIDES.includes(body.aiThinkingOverride as string)) {
       fail(enumError('aiThinkingOverride', AI_THINKING_OVERRIDES));
     } else mapped.aiThinkingOverride = body.aiThinkingOverride;
   }
   if (has('aiThinkingMode')) {
-    if (body.aiThinkingMode !== '' && !AI_THINKING_MODES.includes(body.aiThinkingMode)) {
+    if (body.aiThinkingMode !== '' && !AI_THINKING_MODES.includes(body.aiThinkingMode as string)) {
       fail(enumError('aiThinkingMode', ['', ...AI_THINKING_MODES]));
     } else mapped.aiThinkingMode = body.aiThinkingMode;
   }
@@ -154,13 +169,18 @@ function validateThinkingFields(body, mapped, fail, has) {
   }
 }
 
-function validateCheckFields(body, mapped, fail, has) {
+function validateCheckFields(
+  body: Record<string, unknown>,
+  mapped: Record<string, unknown>,
+  fail: (error: SettingsFieldError) => void,
+  has: (key: string) => boolean,
+) {
   if (has('autoEnabled')) {
     if (typeof body.autoEnabled !== 'boolean') fail(typeError('autoEnabled', '布尔'));
     else mapped.checkAutoEnabled = body.autoEnabled;
   }
   if (has('intervalHours')) {
-    if (!CHECK_INTERVAL_HOURS.includes(body.intervalHours)) {
+    if (!CHECK_INTERVAL_HOURS.includes(body.intervalHours as number)) {
       fail(enumError('intervalHours', CHECK_INTERVAL_HOURS));
     } else mapped.checkIntervalHours = body.intervalHours;
   }
@@ -170,7 +190,7 @@ function validateCheckFields(body, mapped, fail, has) {
     ['notificationDedupeMinutes', 1, 60, 'notificationDedupeMinutes'],
     ['aggregateExpiryReminderDays', 1, 60, 'aggregateExpiryReminderDays'],
     ['resourceChangeCooldownHours', 1, 168, 'resourceChangeCooldownHours'],
-  ]) {
+  ] as Array<[string, number, number, string]>) {
     if (!has(field)) continue;
     const value = parseBoundedInt(body[field], min, max);
     if (typeof body[field] !== 'number' || value === null) fail(rangeError(field, min, max));
@@ -187,13 +207,18 @@ function validateCheckFields(body, mapped, fail, has) {
     else mapped.aiBudgetEnforcement = body.aiBudgetEnforcement;
   }
   if (has('bookSourceCheckIntervalHours')) {
-    if (!BOOK_SOURCE_CHECK_INTERVAL_HOURS.includes(body.bookSourceCheckIntervalHours)) {
+    if (!BOOK_SOURCE_CHECK_INTERVAL_HOURS.includes(body.bookSourceCheckIntervalHours as number)) {
       fail(enumError('bookSourceCheckIntervalHours', BOOK_SOURCE_CHECK_INTERVAL_HOURS));
     } else mapped.bookSourceCheckIntervalHours = body.bookSourceCheckIntervalHours;
   }
 }
 
-function validateSecretAndRetention(body, mapped, fail, has) {
+function validateSecretAndRetention(
+  body: Record<string, unknown>,
+  mapped: Record<string, unknown>,
+  fail: (error: SettingsFieldError) => void,
+  has: (key: string) => boolean,
+) {
   if (has('aiApiKey')) {
     if (typeof body.aiApiKey !== 'string') fail(typeError('aiApiKey', '字符串'));
     else mapped.aiApiKey = body.aiApiKey;
@@ -229,12 +254,15 @@ function validateSecretAndRetention(body, mapped, fail, has) {
 }
 
 /** 严格校验 SettingsUpdate；返回 { ok:true, mapped, retentionChanged } 或 fieldErrors。 */
-export function validateUpdate(input) {
-  const body = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
-  const errors = [];
-  const mapped = {};
-  const has = (key) => Object.prototype.hasOwnProperty.call(body, key);
-  const fail = (error) => errors.push(error);
+export function validateUpdate(input: unknown) {
+  const body: Record<string, unknown> =
+    input && typeof input === 'object' && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : {};
+  const errors: SettingsFieldError[] = [];
+  const mapped: Record<string, unknown> = {};
+  const has = (key: string) => Object.prototype.hasOwnProperty.call(body, key);
+  const fail = (error: SettingsFieldError) => errors.push(error);
 
   for (const key of Object.keys(body)) {
     if (!WRITABLE_FIELDS.includes(key)) fail(fieldError(key, '不支持的字段'));

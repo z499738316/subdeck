@@ -3,3 +3,4 @@
  * 同时是 src/modules/settings/update/ 的唯一 owner（PRIVATE_DIRS）。
  */
 export { updateSettingsWithDeps } from '../update/update.js';
+export type { SettingsWriteDeps } from '../update/update.js';

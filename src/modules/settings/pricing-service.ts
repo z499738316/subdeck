@@ -7,18 +7,19 @@
 import { ExpressionError, previewPricingExpression } from '../../shared/ai/pricing/index.js';
 import { codePointLength } from '../../shared/ai/pricing/expression-core.js';
 import { HttpError } from '../../infra/errors.js';
+import type { AiHolidayCalendar, AiUsageRow } from '../../types/ai.js';
 
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g; // eslint-disable-line no-control-regex -- 有意剥离 C0/DEL
 export const PRICING_EXPRESSION_MAX = 2000;
 
-function safeMessage(error) {
+function safeMessage(error: { message?: unknown }): string {
   return String(error?.message || '表达式无效')
     .replace(CONTROL_PATTERN, ' ')
     .trim()
     .slice(0, 200);
 }
 
-function detail(index, length) {
+function detail(index: number, length: number) {
   const i = Number(index);
   const l = Number(length);
   return {
@@ -27,8 +28,16 @@ function detail(index, length) {
   };
 }
 
-export function createPricingService({ loadHolidayCalendar }) {
-  function preview({ expression, usage, time } = {}) {
+export function createPricingService({
+  loadHolidayCalendar,
+}: {
+  loadHolidayCalendar: () => AiHolidayCalendar;
+}) {
+  function preview({
+    expression,
+    usage,
+    time,
+  }: { expression?: unknown; usage?: AiUsageRow; time?: unknown } = {}) {
     const text = String(expression ?? '');
     if (codePointLength(text) > PRICING_EXPRESSION_MAX) {
       throw new HttpError(422, '表达式长度不能超过 2000 个字符', {

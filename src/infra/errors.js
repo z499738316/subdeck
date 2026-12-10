@@ -4,6 +4,11 @@ import createError from '@fastify/error';
 const BaseHttpError = createError('HTTP_ERROR', '%s', 500);
 
 export class HttpError extends BaseHttpError {
+  /**
+   * @param {number} status
+   * @param {string} message
+   * @param {object} [extra]
+   */
   constructor(status, message, extra = {}) {
     super(message);
     this.name = 'HttpError';

@@ -31,6 +31,29 @@ function runtimeSources() {
   return files;
 }
 
+function assertModules4aScanned(scanned) {
+  // 批次 4a：auth 10 + settings 9 + audit-detail 6 个 .ts 必须全部进入扫描集合。
+  for (const [dir, expected] of [
+    ['auth', 10],
+    ['settings', 9],
+    ['audit-detail', 6],
+  ]) {
+    const moduleTs = [...scanned]
+      .filter(
+        (rel) =>
+          rel.startsWith(`src/modules/${dir}/`) &&
+          rel.endsWith('.ts') &&
+          !path.basename(rel).startsWith('__probe'),
+      )
+      .sort();
+    assert.equal(
+      moduleTs.length,
+      expected,
+      `src/modules/${dir} 必须 ${expected} 个 .ts 进入扫描集合`,
+    );
+  }
+}
+
 test('运行时源码不再 import/register compress/sensible/under-pressure', () => {
   for (const file of runtimeSources()) {
     const source = fs.readFileSync(file, 'utf8');
@@ -84,6 +107,8 @@ test('扫描集合覆盖 src/shared/ai protocol 18 + holidays 4 + pricing 9 个 
       `src/shared/ai/${name} 必须进入空转插件扫描集合`,
     );
   }
+  // 批次 4a：auth 10 + settings 9 + audit-detail 6 个 .ts 必须全部进入扫描集合。
+  assertModules4aScanned(scanned);
 });
 
 test('Accept-Encoding: gzip, br 不产生 content-encoding / vary: accept-encoding', async (t) => {

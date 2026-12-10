@@ -133,6 +133,26 @@ test('sqlite 调用点不显式传 undefined/void/可选链/布尔字面量', ()
   assert.deepEqual(offenders, []);
 });
 
+test('批次 4a：auth 10 + settings 9 + audit-detail 6 个 .ts 进入 sqlite 语义扫描集合', () => {
+  const scanned = new Set(collectSourceFiles());
+  for (const [dir, expected] of [
+    ['auth', 10],
+    ['settings', 9],
+    ['audit-detail', 6],
+  ]) {
+    const files = fs
+      .readdirSync(path.join(root, 'src/modules', dir), { recursive: true })
+      .map((entry) => String(entry).split(path.sep).join('/'))
+      .filter((rel) => rel.endsWith('.ts') && !path.basename(rel).startsWith('__probe'))
+      .sort();
+    assert.equal(files.length, expected, `src/modules/${dir} 必须 ${expected} 个 .ts`);
+    for (const rel of files) {
+      const fullRel = path.join('src', 'modules', dir, rel).split(path.sep).join('/');
+      assert.ok(scanned.has(fullRel), `${fullRel} 必须进入 sqlite 语义扫描集合`);
+    }
+  }
+});
+
 test('构造默认值与读取类型：外键开启、返回对象、BLOB 为 Uint8Array', () => {
   const db = new Database(':memory:');
   try {

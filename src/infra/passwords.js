@@ -9,11 +9,19 @@
  */
 import crypto from 'node:crypto';
 
+/**
+ * @param {number} [bytes]
+ * @returns {string}
+ */
 export function randomToken(bytes = 24) {
   return crypto.randomBytes(bytes).toString('base64url');
 }
 
-/** scrypt 密码哈希，存储格式：scrypt$<salt>$<hash> */
+/**
+ * scrypt 密码哈希，存储格式：scrypt$<salt>$<hash>
+ * @param {string} password
+ * @returns {Promise<string>}
+ */
 export async function hashPassword(password) {
   const salt = crypto.randomBytes(16);
   const hash = await new Promise((resolve, reject) => {
@@ -24,6 +32,11 @@ export async function hashPassword(password) {
   return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
 }
 
+/**
+ * @param {string} password
+ * @param {string} [stored]
+ * @returns {Promise<boolean>}
+ */
 export async function verifyPassword(password, stored) {
   if (!stored) return false;
   const [scheme, saltHex, hashHex] = String(stored).split('$');
@@ -39,6 +52,10 @@ export async function verifyPassword(password, stored) {
   return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
 }
 
+/**
+ * @param {string} [value]
+ * @returns {string}
+ */
 export function maskSecret(value) {
   if (!value) return '';
   if (value.length <= 8) return '****';

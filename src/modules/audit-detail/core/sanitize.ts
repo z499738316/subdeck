@@ -5,16 +5,17 @@
  * 中间结构在这里生成，函数体逐字保持，安全语义不变。
  */
 import { ALLOWED_TYPES, FIELD_LABELS, P0_FIELDS, P2_FIELDS, SECRET_STATUSES } from './constants.js';
+import type { AuditChange } from './push.js';
 
 /* ----------------------------- 基础清洗 ----------------------------- */
 
-export function sliceCodePoints(text, max) {
+export function sliceCodePoints(text: string, max: number): string {
   if (max <= 0) return '';
   const chars = Array.from(text);
   return chars.length > max ? chars.slice(0, max).join('') : text;
 }
 
-function normalizeText(value) {
+function normalizeText(value: unknown): string {
   return String(value == null ? '' : value)
     .replace(/\r\n?/g, '\n')
     .replace(/[\u0000-\u001f\u007f]/g, ' ') // eslint-disable-line no-control-regex -- 有意把 C0 控制字符和 DEL 清洗成空格
@@ -23,7 +24,12 @@ function normalizeText(value) {
     .trim();
 }
 
-export function clampText(value, max) {
+interface ClampedText {
+  value: string;
+  truncated: boolean;
+}
+
+export function clampText(value: unknown, max: number): ClampedText {
   const text = normalizeText(value);
   const chars = Array.from(text);
   if (chars.length > max) {
@@ -32,11 +38,19 @@ export function clampText(value, max) {
   return { value: text, truncated: false };
 }
 
-function clampExtra(value, max = 500) {
+function clampExtra(value: unknown, max = 500): string {
   return clampText(value, max).value;
 }
 
-function asFiniteInt(value, { min = null, max = null } = {}) {
+interface FiniteRange {
+  min?: number | null;
+  max?: number | null;
+}
+
+function asFiniteInt(
+  value: unknown,
+  { min = null, max = null }: FiniteRange = {},
+): number | undefined {
   const n = Number(value);
   if (!Number.isFinite(n)) return undefined;
   const int = Math.trunc(n);
@@ -45,10 +59,15 @@ function asFiniteInt(value, { min = null, max = null } = {}) {
   return int;
 }
 
-function sanitizeList(raw, maxItems, maxItem) {
-  const input = Array.isArray(raw) ? raw : [];
+interface SanitizedList {
+  values: string[];
+  truncated: boolean;
+}
+
+function sanitizeList(raw: unknown, maxItems: number, maxItem: number): SanitizedList {
+  const input: unknown[] = Array.isArray(raw) ? raw : [];
   let truncated = false;
-  const values = [];
+  const values: string[] = [];
   for (const item of input) {
     if (values.length >= maxItems) {
       truncated = true;
@@ -66,10 +85,10 @@ function sanitizeList(raw, maxItems, maxItem) {
 }
 
 /** URL 掩码：scheme://host[:port]/path；去 userinfo/query/fragment，疑似 token 路径段替换为 ***。 */
-export function maskUrl(raw) {
+export function maskUrl(raw: unknown): string {
   const text = String(raw == null ? '' : raw).trim();
   if (!text) return '';
-  let parsed;
+  let parsed: URL;
   try {
     parsed = new URL(text);
   } catch {
@@ -84,12 +103,12 @@ export function maskUrl(raw) {
 }
 
 /** 订阅来源只保留 host，多行去重，最多 5 个。 */
-export function maskHostList(raw) {
+export function maskHostList(raw: unknown): string {
   const lines = String(raw == null ? '' : raw)
     .split(/[\r\n,]+/)
     .map((line) => line.trim())
     .filter(Boolean);
-  const hosts = [];
+  const hosts: string[] = [];
   for (const line of lines) {
     try {
       const parsed = new URL(line);
@@ -103,7 +122,7 @@ export function maskHostList(raw) {
   return hosts.join('、');
 }
 
-export function maskHost(raw) {
+export function maskHost(raw: unknown): string {
   const text = String(raw == null ? '' : raw).trim();
   if (!text) return '';
   try {
@@ -115,7 +134,7 @@ export function maskHost(raw) {
 
 /* ----------------------------- 结构构建 ----------------------------- */
 
-export function entryPriority(entry) {
+export function entryPriority(entry: AuditChange): number {
   if (P0_FIELDS.has(entry.field)) return 0;
   // 模式变化比普通计费字段更重要，避免大额价格/表达式明细把它裁掉。
   if (entry.field === 'ai.pricing.mode') return 0;
@@ -124,12 +143,48 @@ export function entryPriority(entry) {
   return 1;
 }
 
-export function sanitizeEntry(raw) {
+export interface AuditContent {
+  bytes?: number;
+  bytesDelta?: number;
+  added?: number;
+  removed?: number;
+  modified?: number;
+  versionNo?: number;
+  previousVersionNo?: number;
+  hash?: string;
+  changedFields?: string[];
+  sourceHost?: string;
+  truncated?: boolean;
+  [key: string]: unknown;
+}
+
+interface AuditEntry extends AuditChange {
+  label: string;
+  type: string;
+}
+
+interface SanitizedEntry {
+  entry: AuditEntry;
+  truncated: boolean;
+}
+
+// 审计 entry 的外部输入形状：字段值一律 unknown，类型与取值仍由下方运行期守卫判定。
+interface AuditEntryInput {
+  field?: unknown;
+  label?: unknown;
+  type?: unknown;
+  secret?: unknown;
+  change?: unknown;
+  truncated?: unknown;
+  [key: string]: unknown;
+}
+
+export function sanitizeEntry(raw: AuditEntryInput | null | undefined): SanitizedEntry | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const field = clampText(raw.field, 120).value;
   if (!field) return null;
   const label = clampText(raw.label, 60).value || FIELD_LABELS[field] || field;
-  const type = ALLOWED_TYPES.has(raw.type) ? raw.type : 'text';
+  const type = ALLOWED_TYPES.has(raw.type as string) ? (raw.type as string) : 'text';
   if (type === 'secret' || raw.secret === true) {
     return {
       entry: {
@@ -137,13 +192,13 @@ export function sanitizeEntry(raw) {
         label,
         type: 'secret',
         secret: true,
-        change: SECRET_STATUSES.has(raw.change) ? raw.change : 'updated',
+        change: SECRET_STATUSES.has(raw.change as string) ? (raw.change as string) : 'updated',
       },
       truncated: false,
     };
   }
 
-  const entry = { field, label, type };
+  const entry: AuditEntry = { field, label, type };
   let truncated = Boolean(raw.truncated);
 
   truncated = sanitizeEntryValues(raw, entry, truncated);
@@ -151,7 +206,11 @@ export function sanitizeEntry(raw) {
   return { entry, truncated };
 }
 
-function sanitizeEntryValues(raw, entry, truncated) {
+function sanitizeEntryValues(
+  raw: Record<string, unknown>,
+  entry: AuditEntry,
+  truncated: boolean,
+): boolean {
   const type = entry.type;
   if (type === 'members') {
     const from = asFiniteInt(raw.from, { min: 0 });
@@ -198,9 +257,25 @@ function sanitizeEntryValues(raw, entry, truncated) {
   return truncated;
 }
 
-export function sanitizeContent(raw) {
+// 审计 content 的外部输入形状：字段值一律 unknown，类型与取值仍由下方运行期守卫判定。
+interface AuditContentInput {
+  bytes?: unknown;
+  bytesDelta?: unknown;
+  added?: unknown;
+  removed?: unknown;
+  modified?: unknown;
+  versionNo?: unknown;
+  previousVersionNo?: unknown;
+  hash?: unknown;
+  changedFields?: unknown;
+  sourceHost?: unknown;
+  truncated?: unknown;
+  [key: string]: unknown;
+}
+
+export function sanitizeContent(raw: AuditContentInput | null | undefined): AuditContent | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const content = {};
+  const content: AuditContent = {};
   const bytes = asFiniteInt(raw.bytes, { min: 0 });
   if (bytes !== undefined) content.bytes = bytes;
   const bytesDelta = asFiniteInt(raw.bytesDelta);
@@ -226,8 +301,8 @@ export function sanitizeContent(raw) {
   return Object.keys(content).length ? content : null;
 }
 
-export function sanitizeExtra(extra) {
-  const out = {};
+export function sanitizeExtra(extra: unknown): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
   if (!extra || typeof extra !== 'object' || Array.isArray(extra)) return out;
   for (const [key, value] of Object.entries(extra)) {
     if (!/^[A-Za-z][A-Za-z0-9_]{0,40}$/.test(key)) continue;
@@ -242,7 +317,7 @@ export function sanitizeExtra(extra) {
   return out;
 }
 
-function statusText(status) {
+function statusText(status: string): string {
   if (status === 'set') return '已设置';
   if (status === 'updated') return '已更新';
   if (status === 'cleared') return '已清除';
@@ -250,15 +325,15 @@ function statusText(status) {
   return '状态已记录';
 }
 
-function changeLabel(entry) {
+function changeLabel(entry: AuditChange): string {
   return entry.label || FIELD_LABELS[entry.field] || entry.field;
 }
 
-export function deriveSummary(changes, content) {
+export function deriveSummary(changes: AuditChange[], content: AuditContent | null): string {
   if (changes.length === 1 && changes[0].secret) {
     return `${changeLabel(changes[0])}${statusText(changes[0].change)}`;
   }
-  const labels = [];
+  const labels: string[] = [];
   for (const entry of changes) {
     const label = changeLabel(entry);
     labels.push(entry.secret ? `${label}${statusText(entry.change)}` : label);

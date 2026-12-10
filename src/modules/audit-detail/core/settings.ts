@@ -4,13 +4,28 @@
  * 只经 createSettingsAudit(deps) 注入 buildAuditDetail/pushValue/pushUrlChange/pushSecret/
  * secretStatus；本文件不 import 根门面，保证 core 单向依赖。
  */
-let buildAuditDetail;
-let pushValue;
-let pushUrlChange;
-let pushSecret;
-let secretStatus;
+import type { buildAuditDetail as BuildAuditDetail } from './detail-builder.js';
+import type { AuditChanges } from './push.js';
+import type { pushSecret as PushSecret } from './push.js';
+import type { pushUrlChange as PushUrlChange } from './push.js';
+import type { pushValue as PushValue } from './push.js';
+import type { secretStatus as SecretStatus } from './push.js';
 
-export function createSettingsAudit(deps) {
+interface SettingsAuditDeps {
+  buildAuditDetail: typeof BuildAuditDetail;
+  pushValue: typeof PushValue;
+  pushUrlChange: typeof PushUrlChange;
+  pushSecret: typeof PushSecret;
+  secretStatus: typeof SecretStatus;
+}
+
+let buildAuditDetail: typeof BuildAuditDetail;
+let pushValue: typeof PushValue;
+let pushUrlChange: typeof PushUrlChange;
+let pushSecret: typeof PushSecret;
+let secretStatus: typeof SecretStatus;
+
+export function createSettingsAudit(deps: SettingsAuditDeps) {
   ({ buildAuditDetail, pushValue, pushUrlChange, pushSecret, secretStatus } = deps);
   return { settingsUpdateAudit, credentialsUpdateAudit, setupAudit };
 }
@@ -21,14 +36,14 @@ export function createSettingsAudit(deps) {
  * 审计字段矩阵使用 checkAutoEnabled 等规范键名。这里只做审计侧只读归一化，
  * 不改变对外返回键名。规范键优先，缺失时回落到短键。
  */
-const SETTINGS_FIELD_ALIASES = {
+const SETTINGS_FIELD_ALIASES: Record<string, string> = {
   checkAutoEnabled: 'autoEnabled',
   checkIntervalHours: 'intervalHours',
   checkFlowThreshold: 'flowThreshold',
   checkExpireDays: 'expireDays',
 };
 
-function settingValue(settings, field) {
+function settingValue(settings: Record<string, unknown>, field: string): unknown {
   const value = settings[field];
   if (value !== undefined) return value;
   const alias = SETTINGS_FIELD_ALIASES[field];
@@ -68,14 +83,32 @@ const SETTINGS_REQUEST_FIELDS_B3A = new Set([
   ...Object.values(SETTINGS_FIELD_ALIASES),
 ]);
 
+interface SettingsAuditInput {
+  input?: Record<string, unknown>;
+  beforeApiKey?: unknown;
+  afterApiKey?: unknown;
+  acceptShortFieldNames?: boolean;
+}
+
 function settingsUpdateAudit(
-  beforeSettings,
-  afterSettings,
-  { input = {}, beforeApiKey = '', afterApiKey = '', acceptShortFieldNames = false } = {},
+  beforeSettings: unknown,
+  afterSettings: unknown,
+  {
+    input = {},
+    beforeApiKey = '',
+    afterApiKey = '',
+    acceptShortFieldNames = false,
+  }: SettingsAuditInput = {},
 ) {
-  const before = beforeSettings && typeof beforeSettings === 'object' ? beforeSettings : {};
-  const after = afterSettings && typeof afterSettings === 'object' ? afterSettings : {};
-  const changes = [];
+  const before: Record<string, unknown> =
+    beforeSettings && typeof beforeSettings === 'object'
+      ? (beforeSettings as Record<string, unknown>)
+      : {};
+  const after: Record<string, unknown> =
+    afterSettings && typeof afterSettings === 'object'
+      ? (afterSettings as Record<string, unknown>)
+      : {};
+  const changes: AuditChanges = [];
   for (const [field, label, type] of SETTINGS_FIELDS) {
     if (type === 'url') {
       pushUrlChange(changes, {
@@ -118,12 +151,18 @@ function settingsUpdateAudit(
 
 /* ----------------------------- 账号与初始化 ----------------------------- */
 
+interface CredentialsAuditInput {
+  oldUsername?: string;
+  newUsername?: string;
+  passwordChanged?: boolean;
+}
+
 function credentialsUpdateAudit({
   oldUsername = '',
   newUsername = '',
   passwordChanged = false,
-} = {}) {
-  const changes = [];
+}: CredentialsAuditInput = {}) {
+  const changes: AuditChanges = [];
   pushValue(changes, {
     field: 'username',
     label: '账号',
@@ -142,7 +181,13 @@ function credentialsUpdateAudit({
   });
 }
 
-function setupAudit({ username = '' } = {}) {
-  const changes = [{ field: 'username', label: '账号', type: 'text', to: String(username || '') }];
+interface SetupAuditInput {
+  username?: string;
+}
+
+function setupAudit({ username = '' }: SetupAuditInput = {}) {
+  const changes: AuditChanges = [
+    { field: 'username', label: '账号', type: 'text', to: String(username || '') },
+  ];
   return buildAuditDetail({ snapshot: true, changes });
 }

@@ -184,6 +184,75 @@ test('src/shared/ai 顶层 6 个 .ts 在运行时扫描集合，且只允许相�
   }
 });
 
+function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile) {
+  const scanned = [];
+  for (const [dir, expected] of [
+    ['auth', 10],
+    ['settings', 9],
+    ['audit-detail', 6],
+  ]) {
+    const allFiles = fs
+      .readdirSync(path.join(root, 'src/modules', dir), { recursive: true })
+      .map((entry) => String(entry).split(path.sep).join('/'))
+      .filter((rel) => rel.endsWith('.ts'))
+      .sort();
+    const files = allFiles.filter((rel) => !path.basename(rel).startsWith('__probe'));
+    assert.equal(
+      files.length,
+      expected,
+      `src/modules/${dir} 必须恰为 ${expected} 个 .ts（负向探针除外）`,
+    );
+    // 导入白名单对目录内全部 .ts 生效（含负向探针），确保 node:fs 等新增 import 必被报出。
+    for (const rel of allFiles) {
+      const fullRel = `src/modules/${dir}/${rel}`;
+      if (!path.basename(rel).startsWith('__probe')) scanned.push(fullRel);
+      assert.ok(runtime.has(fullRel), `${fullRel} 必须进入运行时依赖扫描集合`);
+      const source = fs.readFileSync(path.join(root, fullRel), 'utf8');
+      const specifiers = [...source.matchAll(/(?:from\s+|import\s+)['"]([^'"]+)['"]/g)].map(
+        (match) => match[1],
+      );
+      for (const specifier of specifiers) {
+        const allowed = nodeImportsByFile.get(fullRel) || [];
+        assert.ok(
+          specifier.startsWith('.') || allowed.includes(specifier),
+          `${fullRel} 不得 import ${specifier}（只允许既有相对模块与既有 node 内置）`,
+        );
+      }
+      assert.doesNotMatch(
+        source,
+        /\bfetch\s*\(|undici|zod|typebox|node:(net|http|https|child_process|sqlite)|\bconsole\./,
+        `${fullRel} 不得出现 fetch/undici/zod/typebox/白名单外内置模块/console`,
+      );
+      if (!processEnvAllowed.has(fullRel)) {
+        assert.doesNotMatch(source, /process\.env/, `${fullRel} 不得读取 process.env`);
+      }
+    }
+  }
+  return scanned;
+}
+
+test('src/modules auth 10 + settings 9 + audit-detail 6 个 .ts 在运行时扫描集合，且只允许既有相对 import 与 node:crypto/fs/path（批次 4a）', () => {
+  const runtime = new Set(
+    listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
+  );
+  // 25 文件只有这 3 处读取 process.env（既有默认），其余一律禁止。
+  const processEnvAllowed = new Set([
+    'src/modules/auth/core/service.ts',
+    'src/modules/settings/core/read-service.ts',
+    'src/modules/settings/core/service.ts',
+  ]);
+  // 既有 node:* 导入逐文件冻结：25 文件之外（含负向探针）一律只允许相对 import。
+  const nodeImportsByFile = new Map([
+    ['src/modules/auth/core/session-store.ts', ['node:crypto']],
+    ['src/modules/auth/core/totp.ts', ['node:crypto']],
+    ['src/modules/auth/core/two-factor.ts', ['node:crypto']],
+    ['src/modules/auth/core/service.ts', ['node:fs', 'node:path']],
+    ['src/modules/auth/pat/format.ts', ['node:crypto']],
+  ]);
+  const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
+  assert.equal(scanned.length, 25, '批次 4a 的 25 个 modules .ts 必须全部纳入运行时依赖扫描');
+});
+
 test('白名单 helper 反例：第三个运行时依赖必须失败', () => {
   assert.throws(
     () =>

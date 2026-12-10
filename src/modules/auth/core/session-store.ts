@@ -3,22 +3,42 @@
  * DB 只保存 token 的 SHA-256，明文 token 仅存在于 Cookie；滑动续期按 60 秒节流。
  */
 import { createHash, randomUUID } from 'node:crypto';
+import type { PlatformDatabase } from '../../../types/db.js';
 import { SESSION_TTL } from './sessions.js';
 
 const TOUCH_INTERVAL_MS = 60_000;
 
-function hashToken(token) {
+function hashToken(token: unknown): string {
   return createHash('sha256').update(String(token)).digest('hex');
 }
 
-function iso(ms) {
+function iso(ms: number): string {
   return new Date(ms).toISOString();
 }
 
-function lookupToken({ select, remove, touch, now }, token) {
+type SessionRow = {
+  username: string;
+  expires_at: string;
+  last_seen_at: string;
+};
+
+type SessionStatement = ReturnType<PlatformDatabase['prepare']>;
+
+interface LookupDeps {
+  select: SessionStatement;
+  remove: SessionStatement;
+  touch: SessionStatement;
+  now: () => number;
+}
+
+function lookupToken(
+  { select, remove, touch, now }: LookupDeps,
+  token: unknown,
+): { username: string; expires: number } | null {
   if (!token) return null;
   const hash = hashToken(token);
-  const row = select.get(hash);
+  // auth_sessions 的 username/expires_at/last_seen_at 均为 TEXT 列（SQL 行形状边界）。
+  const row = select.get(hash) as SessionRow | undefined;
   if (!row) return null;
   const nowMs = now();
   const expires = Date.parse(row.expires_at);
@@ -38,6 +58,11 @@ export function createDbSessions({
   now = () => Date.now(),
   randomToken,
   getUsername = () => '',
+}: {
+  db?: PlatformDatabase | null;
+  now?: () => number;
+  randomToken?: (bytes?: number) => string;
+  getUsername?: () => string;
 } = {}) {
   if (!db || typeof db.prepare !== 'function') throw new Error('createDbSessions 需要 db');
   const select = db.prepare(
@@ -65,8 +90,8 @@ export function createDbSessions({
       );
       return token;
     },
-    get: (token) => lookupToken({ select, remove, touch, now }, token),
-    destroy(token) {
+    get: (token: unknown) => lookupToken({ select, remove, touch, now }, token),
+    destroy(token: unknown) {
       if (token) remove.run(hashToken(token));
     },
     destroyAll() {

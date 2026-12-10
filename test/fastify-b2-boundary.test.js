@@ -42,11 +42,41 @@ function runtimeSourceFiles() {
     ...walkFiles(path.join(REPO_ROOT, 'src', 'http')),
     ...walkFiles(path.join(REPO_ROOT, 'src', 'modules')),
     ...walkFiles(path.join(REPO_ROOT, 'src')).filter(
-      (file) => path.dirname(file) === path.join(REPO_ROOT, 'src') && file.endsWith('.js'),
+      (file) => path.dirname(file) === path.join(REPO_ROOT, 'src') && /\.(js|ts)$/.test(file),
     ),
   ];
-  return files.filter((file) => /\.(js|mjs)$/.test(file));
+  // 全量 TS 迁移期：.ts 必须与 .js 一样被扫描，避免 rename 后静默漏扫（批次 4a）。
+  return files.filter((file) => /\.(js|mjs|ts)$/.test(file));
 }
+
+// 批次 4a：auth 10 + settings 9 + audit-detail 6 必须仍在本测试的扫描集合内。
+const MIGRATED_MODULE_TS = [
+  'src/modules/auth/core/attempts.ts',
+  'src/modules/auth/core/sessions.ts',
+  'src/modules/auth/core/session-store.ts',
+  'src/modules/auth/core/totp.ts',
+  'src/modules/auth/core/two-factor.ts',
+  'src/modules/auth/core/service.ts',
+  'src/modules/auth/pat/format.ts',
+  'src/modules/auth/pat/repository.ts',
+  'src/modules/auth/pat/service.ts',
+  'src/modules/auth/pat/policy.ts',
+  'src/modules/settings/core/shared-deps.ts',
+  'src/modules/settings/pricing-service.ts',
+  'src/modules/settings/core/parse.ts',
+  'src/modules/settings/core/read-service.ts',
+  'src/modules/settings/core/service.ts',
+  'src/modules/settings/core/constants.ts',
+  'src/modules/settings/core/read-helpers.ts',
+  'src/modules/settings/core/validate-update.ts',
+  'src/modules/settings/update/update.ts',
+  'src/modules/audit-detail/core/sanitize.ts',
+  'src/modules/audit-detail/core/push.ts',
+  'src/modules/audit-detail/core/detail-builder.ts',
+  'src/modules/audit-detail/core/settings-only.ts',
+  'src/modules/audit-detail/core/settings.ts',
+  'src/modules/audit-detail/core/constants.ts',
+];
 
 test('B7：旧入口/旧 HTTP/旧 DB 文件全部不存在；server.js 只保留 Fastify 默认入口', () => {
   for (const rel of REMOVED_PATHS) {
@@ -63,9 +93,20 @@ test('B7：旧入口/旧 HTTP/旧 DB 文件全部不存在；server.js 只保留
 
 test('业务代码不 import/引用平台层、schema_migrations；auth_sessions 仅限会话存储', () => {
   const forbidden = ['src/platform/', 'schema_migrations', 'auth_sessions'];
-  const authSessionsAllowed = new Set(['src/modules/auth/core/session-store.js']);
-  for (const file of runtimeSourceFiles()) {
-    const rel = path.relative(REPO_ROOT, file).split(path.sep).join('/');
+  const authSessionsAllowed = new Set(['src/modules/auth/core/session-store.ts']);
+  const scanned = runtimeSourceFiles().map((file) =>
+    path.relative(REPO_ROOT, file).split(path.sep).join('/'),
+  );
+  for (const rel of MIGRATED_MODULE_TS) {
+    assert.ok(scanned.includes(rel), `${rel} 必须进入 B2 边界扫描集合（.ts walker 不得漏扫）`);
+  }
+  assert.equal(
+    scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
+    25,
+    '批次 4a 的 25 个 modules .ts 必须全部被扫描',
+  );
+  for (const rel of scanned) {
+    const file = path.join(REPO_ROOT, rel);
     const text = fs.readFileSync(file, 'utf8');
     for (const needle of forbidden) {
       if (needle === 'auth_sessions' && authSessionsAllowed.has(rel)) continue;

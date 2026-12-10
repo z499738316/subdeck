@@ -195,6 +195,43 @@ const MIGRATED_HOLIDAY_PRICING_JS = [
   'src/shared/ai/pricing/variables.js',
 ];
 
+// 批次 4a：auth 10 + settings 9 + audit-detail 6 旧 .js 路径必须全部消失（同路径 .ts）。
+const MIGRATED_MODULES_JS = [
+  'src/modules/auth/core/attempts.js',
+  'src/modules/auth/core/sessions.js',
+  'src/modules/auth/core/session-store.js',
+  'src/modules/auth/core/totp.js',
+  'src/modules/auth/core/two-factor.js',
+  'src/modules/auth/core/service.js',
+  'src/modules/auth/pat/format.js',
+  'src/modules/auth/pat/repository.js',
+  'src/modules/auth/pat/service.js',
+  'src/modules/auth/pat/policy.js',
+  'src/modules/settings/core/shared-deps.js',
+  'src/modules/settings/pricing-service.js',
+  'src/modules/settings/core/parse.js',
+  'src/modules/settings/core/read-service.js',
+  'src/modules/settings/core/service.js',
+  'src/modules/settings/core/constants.js',
+  'src/modules/settings/core/read-helpers.js',
+  'src/modules/settings/core/validate-update.js',
+  'src/modules/settings/update/update.js',
+  'src/modules/audit-detail/core/sanitize.js',
+  'src/modules/audit-detail/core/push.js',
+  'src/modules/audit-detail/core/detail-builder.js',
+  'src/modules/audit-detail/core/settings-only.js',
+  'src/modules/audit-detail/core/settings.js',
+  'src/modules/audit-detail/core/constants.js',
+];
+
+function assertModuleDirTsOnly(dir, expectedTs) {
+  const files = walk(path.join(root, 'src/modules', dir)).map((file) => rel(file));
+  const js = files.filter((file) => file.endsWith('.js'));
+  const ts = files.filter((file) => file.endsWith('.ts'));
+  assert.deepEqual(js, [], `src/modules/${dir} 递归不得有 .js（无兼容文件/双轨）`);
+  assert.equal(ts.length, expectedTs, `src/modules/${dir} 必须恰为 ${expectedTs} 个 .ts`);
+}
+
 function assertSharedTopLevelTsOnly(expectedTs) {
   const entries = fs.readdirSync(path.join(root, 'src/shared'), { withFileTypes: true });
   const js = entries
@@ -264,7 +301,15 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
   // 批次 3c：ai 顶层 6 文件全部迁 .ts，src/shared 递归 62/62 全 .ts。
   assertAiTopLevelTsOnly(6);
   assertSharedTreeTsOnly(62);
-  for (const old of [...MIGRATED_AI_TOP_LEVEL_JS, ...MIGRATED_HOLIDAY_PRICING_JS]) {
+  // 批次 4a：auth 10 + settings 9 + audit-detail 6 全部迁 .ts，递归 0 个 .js。
+  assertModuleDirTsOnly('auth', 10);
+  assertModuleDirTsOnly('settings', 9);
+  assertModuleDirTsOnly('audit-detail', 6);
+  for (const old of [
+    ...MIGRATED_AI_TOP_LEVEL_JS,
+    ...MIGRATED_HOLIDAY_PRICING_JS,
+    ...MIGRATED_MODULES_JS,
+  ]) {
     assert.equal(fs.existsSync(path.join(root, old)), false, `${old} 必须不存在`);
   }
 });

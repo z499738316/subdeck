@@ -113,7 +113,43 @@ const PLATFORM_FILES = [
   'src/platform/migrator/verify.ts',
   'src/platform/migrator/migrator.ts',
 ];
-const CHECKED_FILES = [...SHARED_FILES, ...PLATFORM_FILES];
+// 批次 4a：src/modules auth 10 + settings 9 + audit-detail 6 已迁 .ts 并全部纳入检查。
+const MODULES_FILES = [
+  'src/modules/auth/core/attempts.ts',
+  'src/modules/auth/core/sessions.ts',
+  'src/modules/auth/core/session-store.ts',
+  'src/modules/auth/core/totp.ts',
+  'src/modules/auth/core/two-factor.ts',
+  'src/modules/auth/core/service.ts',
+  'src/modules/auth/pat/format.ts',
+  'src/modules/auth/pat/repository.ts',
+  'src/modules/auth/pat/service.ts',
+  'src/modules/auth/pat/policy.ts',
+  'src/modules/settings/core/shared-deps.ts',
+  'src/modules/settings/pricing-service.ts',
+  'src/modules/settings/core/parse.ts',
+  'src/modules/settings/core/read-service.ts',
+  'src/modules/settings/core/service.ts',
+  'src/modules/settings/core/constants.ts',
+  'src/modules/settings/core/read-helpers.ts',
+  'src/modules/settings/core/validate-update.ts',
+  'src/modules/settings/update/update.ts',
+  'src/modules/audit-detail/core/sanitize.ts',
+  'src/modules/audit-detail/core/push.ts',
+  'src/modules/audit-detail/core/detail-builder.ts',
+  'src/modules/audit-detail/core/settings-only.ts',
+  'src/modules/audit-detail/core/settings.ts',
+  'src/modules/audit-detail/core/constants.ts',
+];
+// 批次 4a：25 个 modules 文件传递 import 的 4 个 src/infra/*.js 会被 checkJs 纳入
+// program，但**不进 include**；pilot 显式登记，--listFiles 精确冻结 111。
+const TRANSITIVE_INFRA_JS = [
+  'src/infra/client-ip.js',
+  'src/infra/errors.js',
+  'src/infra/passwords.js',
+  'src/infra/public-url.js',
+];
+const CHECKED_FILES = [...SHARED_FILES, ...PLATFORM_FILES, ...MODULES_FILES];
 const DECLARATION_FILE = 'types/node-sqlite.d.ts';
 // 批次 0：共享类型层骨架只含类型，纳入后端类型检查。
 const TYPE_SKELETON_FILES = [
@@ -130,6 +166,9 @@ const EXCLUDED_PLATFORM_FILES = [];
 // 不得用「ai 整体前缀排除」掩盖覆盖，新增/删除必须同步 62 总数与 include。
 const EXCLUDED_SHARED_AI_FILES = [];
 const EXCLUDED_SHARED_AI_FILE_COUNT = EXCLUDED_SHARED_AI_FILES.length;
+// 批次 4a：auth 10 + settings 9 + audit-detail 6 全部纳入，排除清单为空并显式断言 0。
+const EXCLUDED_MODULE_FILES = [];
+const EXCLUDED_MODULE_FILE_COUNT = EXCLUDED_MODULE_FILES.length;
 const listPlatformSourceFiles = () =>
   fs
     .readdirSync(path.join(ROOT, 'src/platform'), { recursive: true })
@@ -162,6 +201,20 @@ const listSharedAiTopLevelFiles = () =>
       !rel.startsWith('src/shared/ai/holidays/') &&
       !rel.startsWith('src/shared/ai/pricing/'),
   );
+const listModuleSourceFiles = (dir) =>
+  fs
+    .readdirSync(path.join(ROOT, 'src/modules', dir), { recursive: true })
+    .map((entry) => String(entry).split(path.sep).join('/'))
+    // 保留 .js 枚举以锁定「递归 0 .js」口径。
+    .filter((rel) => rel.endsWith('.js') || rel.endsWith('.ts'))
+    .map((rel) => `src/modules/${dir}/${rel}`)
+    .sort();
+const listMigratedModuleSourceFiles = () =>
+  [
+    ...listModuleSourceFiles('auth'),
+    ...listModuleSourceFiles('settings'),
+    ...listModuleSourceFiles('audit-detail'),
+  ].sort();
 const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
 const readText = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const runTsc = (args) => spawnSync(TSC, args, { cwd: ROOT, encoding: 'utf8' });
@@ -196,7 +249,7 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assert.ok(fs.existsSync(path.join(ROOT, 'scripts/typecheck-backend.mjs')));
 });
 
-test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared TS（3 试点 + 22 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 本地声明 + src/types 骨架', () => {
+test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared TS（3 试点 + 22 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 25 modules TS + 本地声明 + src/types 骨架 = 107', () => {
   const raw = readJson('tsconfig.backend.json');
   assert.equal(raw.extends, './tsconfig.base.json', '后端配置必须继承 tsconfig.base.json');
   const shown = runTsc(['-p', 'tsconfig.backend.json', '--showConfig']);
@@ -223,6 +276,27 @@ test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared 
     [...raw.include].sort(),
     [...CHECKED_FILES, DECLARATION_FILE, ...TYPE_SKELETON_FILES].sort(),
   );
+  assert.equal(
+    raw.include.length,
+    107,
+    'include 必须恰为 107 = 102 受检 TS（62 shared + 15 platform + 25 modules）+ 4 src/types + 1 本地声明',
+  );
+  assert.equal(CHECKED_FILES.length, 102, '受检 TS 必须恰为 102（62 + 15 + 25）');
+  assert.equal(
+    MODULES_FILES.length,
+    25,
+    'modules 受检 TS 必须恰为 25（auth 10 + settings 9 + audit 6）',
+  );
+  assert.deepEqual(EXCLUDED_MODULE_FILES, [], 'modules 已全部纳入检查，排除清单必须为空');
+  assert.equal(EXCLUDED_MODULE_FILE_COUNT, 0, 'modules 排除数必须为 0');
+  assert.deepEqual(
+    [...MODULES_FILES].sort(),
+    listMigratedModuleSourceFiles().filter((rel) => !rel.startsWith('__probe')),
+    `src/modules auth/settings/audit-detail 下全部 .ts 必须在受检集合内，当前为 ${MODULES_FILES.length} 个`,
+  );
+  for (const dir of TRANSITIVE_INFRA_JS) {
+    assert.equal(raw.include.includes(dir), false, `${dir} 是传递依赖，不得加入 include`);
+  }
   for (const rel of PILOT_FILES) {
     assert.ok(raw.include.includes(rel), `试点文件 ${rel} 必须仍在检查范围内`);
   }
@@ -361,7 +435,23 @@ test(`node:sqlite 本地声明：等价上游 ${DATABASE_SYNC}，并写明复核
   assert.match(text, /移除条件/);
 });
 
-test('受检范围冻结：--listFiles = 62 shared TS（25 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 本地声明 + 4 个 src/types 骨架 = 82 项', () => {
+test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 全部 .ts，递归 0 个 .js', () => {
+  assertTsOnly(listModuleSourceFiles('auth'), 10, 'src/modules/auth');
+  assertTsOnly(listModuleSourceFiles('settings'), 9, 'src/modules/settings');
+  assertTsOnly(listModuleSourceFiles('audit-detail'), 6, 'src/modules/audit-detail');
+  assert.deepEqual(
+    listMigratedModuleSourceFiles().filter((rel) => rel.startsWith('__probe')),
+    [],
+    'modules 迁移目录不得残留探针文件',
+  );
+  assert.equal(
+    listMigratedModuleSourceFiles().filter((rel) => rel.endsWith('.js')).length,
+    0,
+    'auth/settings/audit-detail 递归不得残留 .js（批次 4a 后 25/25 全 .ts）',
+  );
+});
+
+test('受检范围冻结：--listFiles = 62 shared TS（25 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 25 modules TS + 4 个传递 src/infra/*.js + 本地声明 + 4 个 src/types 骨架 = 111 项', () => {
   const result = runTsc(['-p', 'tsconfig.backend.json', '--noEmit', '--listFiles']);
   assert.equal(result.status, 0, `${result.stderr}${result.stdout}`);
   const repoFiles = result.stdout
@@ -371,14 +461,24 @@ test('受检范围冻结：--listFiles = 62 shared TS（25 顶层 + 18 protocol 
     .map(normalize)
     .filter((rel) => !rel.startsWith('node_modules/'))
     .sort();
-  assert.deepEqual(repoFiles, [...CHECKED_FILES, DECLARATION_FILE, ...TYPE_SKELETON_FILES].sort());
+  assert.deepEqual(
+    repoFiles,
+    [...CHECKED_FILES, DECLARATION_FILE, ...TYPE_SKELETON_FILES, ...TRANSITIVE_INFRA_JS].sort(),
+  );
   assert.equal(
     repoFiles.length,
-    82,
-    '受检范围必须恰 82 项（62 shared + 15 platform + 4 types + 1 声明）',
+    111,
+    '受检范围必须恰 111 项（102 受检 TS + 4 types + 1 声明 + 4 个传递 infra JS）',
   );
+  for (const rel of TRANSITIVE_INFRA_JS) {
+    assert.ok(repoFiles.includes(rel), `${rel} 必须被 checkJs 纳入 program（--listFiles 登记）`);
+  }
   assert.deepEqual(EXCLUDED_PLATFORM_FILES, []);
   assert.deepEqual(EXCLUDED_SHARED_AI_FILES, [], 'ai 排除清单必须为空（0 个 ai .js）');
+  assert.deepEqual(EXCLUDED_MODULE_FILES, [], 'modules 排除清单必须为空（0 个 modules .js）');
+  for (const rel of MODULES_FILES) {
+    assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（modules 25/25 受检）`);
+  }
   for (const rel of SHARED_AI_TOP_LEVEL_FILES) {
     assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（ai 顶层 6/6 受检）`);
   }

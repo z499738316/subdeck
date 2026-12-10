@@ -150,7 +150,27 @@ test('扫描集合覆盖 src/shared 顶层 25 + protocol 18 + holidays 4 + prici
   for (const name of aiTopLevelTs) {
     assert.ok(scanned.has(`src/shared/ai/${name}`), `src/shared/ai/${name} 必须进入出站扫描集合`);
   }
+  // 批次 4a：auth 10 + settings 9 + audit-detail 6 个 .ts 必须全部进入出站扫描集合（25 文件零外呼）。
+  assertModules4aScanned(scanned);
 });
+
+function assertModules4aScanned(scanned) {
+  // 批次 4a：auth 10 + settings 9 + audit-detail 6 个 .ts 必须全部进入出站扫描集合（25 文件零外呼）。
+  for (const [dir, expected] of [
+    ['auth', 10],
+    ['settings', 9],
+    ['audit-detail', 6],
+  ]) {
+    const moduleTs = listFiles(path.join(ROOT, 'src/modules', dir))
+      .filter((file) => file.endsWith('.ts') && !path.basename(file).startsWith('__probe'))
+      .map((file) => path.relative(ROOT, file).split(path.sep).join('/'))
+      .sort();
+    assert.equal(moduleTs.length, expected, `src/modules/${dir} 必须 ${expected} 个 .ts`);
+    for (const rel of moduleTs) {
+      assert.ok(scanned.has(rel), `${rel} 必须进入出站扫描集合`);
+    }
+  }
+}
 
 test('trustedTarget 仅允许 3 个受信调用方；生产代码零 setOutboundFetchImpl 调用', () => {
   // trustedTarget 跳过私网/DNS 校验，只能用于管理员配置的受信端点。

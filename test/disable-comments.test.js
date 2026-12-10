@@ -249,6 +249,40 @@ test('扫描范围可显式收窄：只传 src 时不扫 web/src', (t) => {
   );
 });
 
+test('批次 4a：25 个 modules .ts 进入禁用注释扫描集合；4 处既有 no-control-regex 带理由保留', () => {
+  const scanned = new Set(
+    listSourceFiles(repoRoot, ['src']).map((file) =>
+      path.relative(repoRoot, file).split(path.sep).join('/'),
+    ),
+  );
+  const moduleFiles = [];
+  for (const dir of ['auth', 'settings', 'audit-detail']) {
+    for (const entry of fs.readdirSync(path.join(repoRoot, 'src/modules', dir), {
+      recursive: true,
+    })) {
+      const rel = path.join('src/modules', dir, String(entry)).split(path.sep).join('/');
+      if (!rel.endsWith('.ts') || path.basename(rel).startsWith('__probe')) continue;
+      moduleFiles.push(rel);
+      assert.ok(scanned.has(rel), `${rel} 必须进入禁用注释扫描集合`);
+    }
+  }
+  assert.equal(moduleFiles.length, 25, '批次 4a 的 25 个 modules .ts 必须全部被禁用注释扫描');
+  const allowed = [
+    'src/modules/auth/core/service.ts',
+    'src/modules/auth/pat/service.ts',
+    'src/modules/settings/pricing-service.ts',
+    'src/modules/audit-detail/core/sanitize.ts',
+  ];
+  for (const rel of allowed) {
+    const source = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+    assert.match(
+      source,
+      /eslint-disable-(?:line|next-line) no-control-regex -- \S/,
+      `${rel} 必须保留带理由的 no-control-regex disable`,
+    );
+  }
+});
+
 test('仓库现状：src + web/src 0 违规，10 处 jsx-a11y 例外全部放行', () => {
   const result = findDisableViolations(repoRoot);
   const srcOnly = findDisableViolations(repoRoot, ['src']);

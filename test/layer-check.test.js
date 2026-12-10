@@ -219,18 +219,18 @@ test('composition 私有：只有装配根与入口可引用', (t) => {
   );
 });
 
-test('auth/core 私有：owner service.js，仅 b3a-services 可外部引用', () => {
+test('auth/core 私有：owner service.ts，仅 b3a-services 可外部引用', () => {
   assert.equal(
-    privateDirViolation('src/modules/b5a/gateway/runtime.js', 'src/modules/auth/core/sessions.js')
+    privateDirViolation('src/modules/b5a/gateway/runtime.js', 'src/modules/auth/core/sessions.ts')
       ?.rule,
     'private src/modules/auth/core/',
   );
   assert.equal(
-    privateDirViolation('src/modules/auth/core/service.js', 'src/modules/auth/core/sessions.js'),
+    privateDirViolation('src/modules/auth/core/service.ts', 'src/modules/auth/core/sessions.ts'),
     null,
   );
   assert.equal(
-    privateDirViolation('src/composition/b3a-services.js', 'src/modules/auth/core/service.js'),
+    privateDirViolation('src/composition/b3a-services.js', 'src/modules/auth/core/service.ts'),
     null,
   );
 });

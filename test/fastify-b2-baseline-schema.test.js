@@ -326,7 +326,7 @@ test('auth_sessions 只允许会话存储模块与 schema/迁移/文档/测试�
       .flatMap((root) => walkFiles(path.join(REPO_ROOT, root)))
       .filter((file) => /\.(js|mjs|ts|tsx)$/.test(file)),
   ];
-  const allowed = new Set(['src/modules/auth/core/session-store.js']);
+  const allowed = new Set(['src/modules/auth/core/session-store.ts']);
   for (const file of files) {
     const rel = path.relative(REPO_ROOT, file).split(path.sep).join('/');
     if (rel.startsWith('test/') || rel.startsWith('src/platform/') || allowed.has(rel)) continue;

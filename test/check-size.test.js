@@ -640,6 +640,22 @@ test('纯 rename 按存量判定：git mv 后不再按新文件严判', (t) => {
   assert.ok(!result.output.includes('忽略豁免（新增文件不得豁免）'), result.output);
 });
 
+test('同一路径 .js → .ts 扩展名 rename 按存量判定（类型化后相似度跌破 90% 仍配对）', (t) => {
+  const { dir, base } = setupRepo({ 'src/legacy.js': RENAME_LEGACY });
+  t.after(() => cleanup(dir));
+  git(dir, ['rm', '-q', 'src/legacy.js']);
+  // 200 行改为类型注解形态：git 相似度低于 90%，但仍是同一路径的 .js→.ts 迁移。
+  const typed = `${codeLines(300)}${fillLines(
+    200,
+    (i) => `const typed${i}: number = ${i};`,
+  )}${functionSource('legacyFn', 68)}`;
+  write(dir, 'src/legacy.ts', typed);
+  git(dir, ['add', 'src/legacy.ts']);
+  const result = expectSize(dir, base, 0, '规模检查：1 个文件');
+  assert.ok(!result.output.includes('新文件上限'), result.output);
+  assert.ok(!result.output.includes('新文件函数上限'), result.output);
+});
+
 test('rename 后函数变长仍按存量拦截（被检查且按存量的探针）', (t) => {
   const { dir, base } = setupRepo({ 'src/legacy.js': RENAME_LEGACY });
   t.after(() => cleanup(dir));

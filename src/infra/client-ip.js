@@ -2,7 +2,11 @@ import { timingSafeEqual } from 'node:crypto';
 import dns from 'node:dns';
 import net from 'node:net';
 
-/** 去掉 IPv4-mapped IPv6 前缀、方括号、端口和 zone id，保留合法 IP。 */
+/**
+ * 去掉 IPv4-mapped IPv6 前缀、方括号、端口和 zone id，保留合法 IP。
+ * @param {unknown} value
+ * @returns {string}
+ */
 function normalizeIp(value) {
   let text = String(value || '').trim();
   if (!text) return '';
@@ -38,7 +42,12 @@ export const TRUSTED_PROXY_SOCKET = Symbol('subdeck.trustedProxySocket');
  */
 export const PROXY_SECRET_HEADER = 'x-subdeck-proxy-token';
 
-/** 常量时间比较请求头与配置的共享密钥，避免按字节泄露密钥。 */
+/**
+ * 常量时间比较请求头与配置的共享密钥，避免按字节泄露密钥。
+ * @param {{ headers?: Record<string, string | string[] | undefined> }} req
+ * @param {unknown} secret
+ * @returns {boolean}
+ */
 function matchesProxySecret(req, secret) {
   const expected = String(secret || '');
   if (!expected) return false;
@@ -51,14 +60,27 @@ function matchesProxySecret(req, secret) {
 }
 
 /**
+ * 可信代理地址集（net.BlockList 的只读结构类型）；用结构类型表达，避免 JSDoc 里出现
+ * `import(...)` 被静态导入图扫描误判为动态 import。
+ * @typedef {{ check: (address: string, version: 'ipv4' | 'ipv6') => boolean }} TrustBlockList
+ */
+
+/**
  * TRUST_PROXY 中主机名的解析结果：hostname -> 地址列表。
  * 由 refreshTrustProxyHosts() 维护，buildTrustList() 只读取缓存。
+ * @type {Map<string, string[]>}
  */
 const hostAddresses = new Map();
 let hostAddressesVersion = 0;
+/** @type {string | undefined} */
 let cachedTrustValue;
+/** @type {TrustBlockList | null | undefined} */
 let cachedTrustList;
 
+/**
+ * @param {unknown} value
+ * @returns {string[]}
+ */
 function splitTrustEntries(value) {
   return String(value || '')
     .split(',')
@@ -66,7 +88,13 @@ function splitTrustEntries(value) {
     .filter(Boolean);
 }
 
-/** 解析单个信任条目，返回 address / subnet / host / invalid。 */
+/**
+ * 解析单个信任条目，返回 address / subnet / host / invalid。
+ * @param {string} item
+ * @returns {{ kind: 'host', host: string } | { kind: 'invalid' } |
+ *   { kind: 'address', address: string, family: 'ipv4' | 'ipv6' } |
+ *   { kind: 'subnet', address: string, prefix: number, family: 'ipv4' | 'ipv6' }}
+ */
 function parseTrustEntry(item) {
   const slash = item.indexOf('/');
   const rawAddress = slash === -1 ? item : item.slice(0, slash);
@@ -91,6 +119,11 @@ function parseTrustEntry(item) {
  * Docker 部署里直接写容器名（如 `nginx`）比写容器 IP 稳定：容器重建后
  * Docker DNS 会给出新地址。服务启动时调用一次，之后定期调用即可跟随变化。
  * 解析失败的主机名会被移除，避免继续信任可能已经分配给其他容器的旧地址。
+ *
+ * @param {string} [value]
+ * @param {{ lookup?: (host: string, options: { all: true, verbatim: true }) =>
+ *   Promise<Array<{ address: string }>> }} [options]
+ * @returns {Promise<{ hosts: string[], unresolved: string[] }>}
  */
 export async function refreshTrustProxyHosts(
   value = process.env.TRUST_PROXY,
@@ -110,9 +143,11 @@ export async function refreshTrustProxyHosts(
     }
   }
 
+  /** @type {string[]} */
   const unresolved = [];
   await Promise.all(
     [...hosts].map(async (host) => {
+      /** @type {string[]} */
       let addresses = [];
       try {
         const result = await lookup(host, { all: true, verbatim: true });
@@ -142,7 +177,11 @@ export async function refreshTrustProxyHosts(
   return { hosts: [...hosts], unresolved };
 }
 
-/** 把 `TRUST_PROXY` 解析成 BlockList；空值或非法值表示不信任任何代理。 */
+/**
+ * 把 `TRUST_PROXY` 解析成 BlockList；空值或非法值表示不信任任何代理。
+ * @param {unknown} value
+ * @returns {TrustBlockList | null}
+ */
 function buildTrustList(value) {
   const key = `${String(value || '')}|${hostAddressesVersion}`;
   if (key === cachedTrustValue) return cachedTrustList;
@@ -168,6 +207,11 @@ function buildTrustList(value) {
   return cachedTrustList;
 }
 
+/**
+ * @param {TrustBlockList | null | undefined} list
+ * @param {string} address
+ * @returns {boolean}
+ */
 function isTrusted(list, address) {
   if (!list || !address) return false;
   const version = net.isIP(address);
@@ -176,9 +220,18 @@ function isTrusted(list, address) {
 }
 
 /**
+ * @typedef {{ socket?: { remoteAddress?: string, [key: symbol]: unknown },
+ *   connection?: { remoteAddress?: string },
+ *   headers?: Record<string, string | string[] | undefined> }} NodeRequestLike
+ */
+
+/**
  * 判断请求是否来自可信反向代理通道（与 resolveClientIp 使用同一套语义）。
  *
  * 只有可信代理发来的 `X-Forwarded-*` 才允许采信；普通直连一律忽略。
+ * @param {NodeRequestLike} req
+ * @param {{ trustProxy?: string, proxySecret?: string }} [options]
+ * @returns {boolean}
  */
 export function isTrustedProxyRequest(
   req,
@@ -195,6 +248,10 @@ export function isTrustedProxyRequest(
  * 已确认来自可信代理通道时解析客户端地址：
  * XFF 从右向左取第一个不在信任列表里的地址；不可解析项失败关闭；
  * 无 XFF 时回退 X-Real-IP，再回退 socket 地址。
+ * @param {NodeRequestLike} req
+ * @param {string} socketIp
+ * @param {TrustBlockList | null | undefined} list
+ * @returns {string}
  */
 function forwardedClientIp(req, socketIp, list) {
   const forwarded = String(req?.headers?.['x-forwarded-for'] || '')
@@ -233,6 +290,10 @@ function forwardedClientIp(req, socketIp, list) {
  * 不使用 Unix socket 时，可配置 `PROXY_SECRET` 并让 nginx 通过
  * `X-Subdeck-Proxy-Token` 携带同一密钥；密钥匹配的请求同样被视为代理通道。
  * 密钥只是“请求确实经过反向代理”的凭据，不会写入日志，也不会转发给上游。
+ *
+ * @param {NodeRequestLike} req
+ * @param {{ trustProxy?: string, proxySecret?: string }} [options]
+ * @returns {string}
  */
 export function resolveClientIp(
   req,

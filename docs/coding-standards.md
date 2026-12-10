@@ -94,7 +94,7 @@ public               # 只存构建产物，不手写页面代码
 - `shared/` 只放纯函数与常量：不读环境变量、不读写文件、不访问数据库、不打日志。
 - 分层检查（S3-6c 起，**已纳入门禁**）：`npm run lint` 每次对 `server.js` + `src/` 全图执行（`scripts/lib/layer-check.js`，与导入环同口径计边，不受变更集限制，不提供行内忽略注释）。
   - 分层：`src/shared/**`=shared、`src/infra/**`=infra、`src/http/**`=http、`src/modules/**`=modules；组装根 `server.js` 与 `src/entry/fastify-entry.js` 不受限制（`COMPOSITION_ROOTS`）。`src/composition/**` 是私有装配层，只给 `src/composition/fastify-app.js` 与入口。
-  - 目录私有（3.0 收敛）：只保留“内部实现子目录 + 同域 shared-deps 桥接”的限制；域 `core/index.js` 与 `service.js` 是公开入口，不再限制。当前 `PRIVATE_DIRS`：`src/modules/tvbox/{config,normalize,merge}/**` 只给 `src/modules/tvbox/core/shared-deps.js`；`src/modules/holidays/{parse,fetch,window}/**` 只给 `src/modules/holidays/core/shared-deps.js`；`src/modules/legado/parse/**` 只给 `src/modules/legado/core/shared-deps.js`；`src/modules/settings/update/**` 只给 `src/modules/settings/core/shared-deps.js`；`src/composition/**` 只给 `src/composition/fastify-app.js` 与入口。清单以 `scripts/lib/layer-check.js` 为准；owner 必须是最终树中存在的文件，不得用通配或注释绕过，该类违规不能登记白名单。
+  - 目录私有（3.0 收敛）：只保留“内部实现子目录 + 同域 shared-deps 桥接”的限制；域 `core/index.js` 与 `service.js` 是公开入口，不再限制。当前 `PRIVATE_DIRS`：`src/modules/tvbox/{config,normalize,merge}/**` 只给 `src/modules/tvbox/core/shared-deps.js`；`src/modules/holidays/{parse,fetch,window}/**` 只给 `src/modules/holidays/core/shared-deps.js`；`src/modules/legado/parse/**` 只给 `src/modules/legado/core/shared-deps.js`；`src/modules/settings/update/**` 只给 `src/modules/settings/core/shared-deps.ts`；`src/modules/auth/core/**` 只给 `src/modules/auth/core/service.ts`（额外 importer `src/composition/b3a-services.js`）；`src/composition/**` 只给 `src/composition/fastify-app.js` 与入口。清单以 `scripts/lib/layer-check.js` 为准；owner 必须是最终树中存在的文件，不得用通配或注释绕过，该类违规不能登记白名单。
   - 规则：shared 不得依赖 infra/modules/http；modules 不得依赖 http；infra 不得依赖 modules。infra 需要业务能力时由组合根注入（例：`src/infra/proxy-socket.js` 通过参数接收请求处理函数；内嵌 Sub-Store 只由入口编排）。
   - 永久例外：无。旧 HTTP 响应 helper 例外随 `src/http/public-content.js` 删除（3.0 删除旧层）；modules→http 必须为 0，外部面写响应只允许通过 `config.external === true` 的 Fastify 路由与 `src/http/fastify/external-framework.js`。
   - 白名单：存量违规按边登记在 `.quality/layer-allowlist.json`（`from`/`to`/`reason`/`task`），是临时债务（清单见 `docs/tech-debt.md`）：未登记的违规失败；条目对应的违规已消失（过期）失败，必须删除；与门禁 base 版本对比只减不增，base 无该文件时条目必须是 base 代码实测违规的子集。
@@ -590,7 +590,7 @@ e2e/
 npm run lint          # ESLint（后端 + 前端）
 npm run format:check  # Prettier check
 npm run typecheck     # tsc --noEmit（web/）
-npm run typecheck:backend # tsc --noEmit（后端类型检查：62 个 shared .ts（25 非 ai + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 个 platform .ts；81 个仓库 TS + 本地声明（--listFiles 82））
+npm run typecheck:backend # tsc --noEmit（后端类型检查：62 个 shared .ts（25 非 ai + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 个 platform .ts + 25 个 modules .ts（auth 10 + settings 9 + audit-detail 6）；102 个受检 TS + 4 个 src/types 骨架 = 106 个仓库 TS；--listFiles 111（4 个传递 src/infra/*.js））
 npm run build:web     # vite build（输出 public/）
 npm run build:backend # tsc -> dist（生产启动入口）
 npm run check:no-new-js # 批次 0 起：新增业务 JS 阻断

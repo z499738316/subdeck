@@ -3,7 +3,23 @@ export const SESSION_COOKIE = 'cd_session';
 export const SESSION_TTL = 7 * 24 * 3600 * 1000;
 export const SESSION_MAX_AGE = Math.floor(SESSION_TTL / 1000);
 
-function lookup(sessions, token, now) {
+export interface SessionRecord {
+  expires: number;
+}
+
+export interface SessionStore {
+  create(): string;
+  get(token: unknown): SessionRecord | null;
+  destroy(token: unknown): void;
+  destroyAll(): void;
+  prune(): number;
+}
+
+function lookup(
+  sessions: Map<unknown, SessionRecord>,
+  token: unknown,
+  now: number,
+): SessionRecord | null {
   if (!token) return null;
   const session = sessions.get(token);
   if (!session) return null;
@@ -15,8 +31,11 @@ function lookup(sessions, token, now) {
   return session;
 }
 
-export function createSessions({ now = () => Date.now(), randomToken } = {}) {
-  const sessions = new Map();
+export function createSessions({
+  now = () => Date.now(),
+  randomToken,
+}: { now?: () => number; randomToken?: (bytes?: number) => string } = {}): SessionStore {
+  const sessions: Map<unknown, SessionRecord> = new Map();
   return {
     create() {
       const token = randomToken(32);

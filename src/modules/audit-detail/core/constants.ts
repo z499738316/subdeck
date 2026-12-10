@@ -7,7 +7,7 @@ export const AUDIT_DETAIL_VERSION = 1;
 export const AUDIT_DETAIL_MAX = 8000;
 export const AUDIT_DETAIL_BUDGET = 7800;
 
-export const ALLOWED_TYPES = new Set([
+export const ALLOWED_TYPES: Set<string> = new Set([
   'text',
   'bool',
   'number',
@@ -20,10 +20,10 @@ export const ALLOWED_TYPES = new Set([
   'headers',
   'code',
 ]);
-export const SECRET_STATUSES = new Set(['set', 'updated', 'cleared', 'copied']);
+export const SECRET_STATUSES: Set<string> = new Set(['set', 'updated', 'cleared', 'copied']);
 
 // P0：裁剪时永不主动丢弃（内容摘要单独处理）。
-export const P0_FIELDS = new Set([
+export const P0_FIELDS: Set<string> = new Set([
   'name',
   'slug',
   'enabled',
@@ -37,7 +37,7 @@ export const P0_FIELDS = new Set([
   'gotifyToken',
 ]);
 // P2：最先丢弃的字段（计费、options、标签、事件、描述/备注长度、间隔）。
-export const P2_FIELDS = new Set([
+export const P2_FIELDS: Set<string> = new Set([
   'tag',
   'events',
   'process',
@@ -47,7 +47,7 @@ export const P2_FIELDS = new Set([
   'sourceInterval',
 ]);
 
-export const FIELD_LABELS = {
+export const FIELD_LABELS: Record<string, string> = {
   name: '名称',
   slug: '公开路径',
   kind: '类型',

@@ -17,18 +17,30 @@ const CONTROL_RE = /[\u0000-\u001f\u007f]/; // eslint-disable-line no-control-re
 const HOST_PORT_RE =
   /^(?:\[[0-9a-fA-F:.]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::(\d{1,5}))?$/;
 
+/**
+ * @param {unknown} value
+ * @returns {string}
+ */
 function firstHeader(value) {
   const raw = Array.isArray(value) ? value[0] : value;
   return typeof raw === 'string' ? raw.trim() : '';
 }
 
+/**
+ * @param {unknown} text
+ * @returns {boolean}
+ */
 function validPort(text) {
   if (text === undefined || text === null || text === '') return true;
   const port = Number(text);
   return Number.isInteger(port) && port >= 1 && port <= 65535;
 }
 
-/** 校验 Host（域名 / IPv4 / 方括号 IPv6，可带端口）。 */
+/**
+ * 校验 Host（域名 / IPv4 / 方括号 IPv6，可带端口）。
+ * @param {unknown} value
+ * @returns {boolean}
+ */
 export function isValidHost(value) {
   const text = String(value || '').trim();
   if (!text || text.length > 255) return false;
@@ -55,7 +67,11 @@ export function isValidHost(value) {
   );
 }
 
-/** 校验并归一化管理员配置的对外地址；返回 null 表示非法。 */
+/**
+ * 校验并归一化管理员配置的对外地址；返回 null 表示非法。
+ * @param {unknown} value
+ * @returns {string | null}
+ */
 export function normalizePublicBaseUrl(value) {
   const text = String(value ?? '').trim();
   if (!text || text.length > 255) return null;
@@ -79,6 +95,8 @@ export function normalizePublicBaseUrl(value) {
 /**
  * 解析 X-Forwarded-Prefix：必须以 / 开头，不能含 ..、//、?、#、控制字符；
  * 去掉尾部 /。非法返回空串（表示忽略前缀）。
+ * @param {unknown} value
+ * @returns {string}
  */
 export function normalizePrefix(value) {
   const text = firstHeader(value);
@@ -89,11 +107,19 @@ export function normalizePrefix(value) {
   return prefix === '/' ? '' : prefix;
 }
 
+/**
+ * @param {unknown} value
+ * @returns {string}
+ */
 function normalizeProto(value) {
   const proto = firstHeader(value).toLowerCase();
   return proto === 'http' || proto === 'https' ? proto : '';
 }
 
+/**
+ * @param {boolean} unavailable
+ * @returns {object | null}
+ */
 function warningFor(unavailable) {
   return unavailable ? { ...PUBLIC_URL_WARNING } : null;
 }
@@ -101,9 +127,9 @@ function warningFor(unavailable) {
 /**
  * 解析当前请求的公开地址。
  *
- * @param {object} req Node 请求对象。
- * @param {object} options
- * @param {string} options.configured 已保存的 public_base_url（可为空）。
+ * @param {{ headers?: Record<string, string | string[] | undefined>, socket?: { encrypted?: boolean } }} req Node 请求对象。
+ * @param {object} [options]
+ * @param {string} [options.configured] 已保存的 public_base_url（可为空）。
  * @param {string} [options.trustProxy] TRUST_PROXY 配置，默认读环境变量。
  * @param {string} [options.proxySecret] PROXY_SECRET 配置，默认读环境变量。
  * @returns {{baseUrl:string,urlSource:'configured'|'request'|'relative',
@@ -167,7 +193,12 @@ export function resolvePublicUrl(req, options = {}) {
   };
 }
 
-/** 把端点路径拼到公开地址上；没有绝对地址时返回相对路径。 */
+/**
+ * 把端点路径拼到公开地址上；没有绝对地址时返回相对路径。
+ * @param {string} [baseUrl]
+ * @param {string} [pathname]
+ * @returns {string}
+ */
 export function buildPublicUrl(baseUrl, pathname) {
   const path = String(pathname || '');
   return baseUrl ? `${baseUrl}${path}` : path;

@@ -4,7 +4,24 @@ const LOCK_MS = 60 * 1000;
 const ATTEMPT_TTL_MS = 15 * 60 * 1000;
 const MAX_ATTEMPT_ENTRIES = 10_000;
 
-function pruneAttemptEntries(attempts, now) {
+interface AttemptRecord {
+  count: number;
+  until: number;
+  lastSeen: number;
+  pending: number;
+}
+
+type AttemptMap = Map<string, AttemptRecord>;
+
+export interface LoginAttempts {
+  begin(ip: string): boolean;
+  finish(ip: string, success: boolean): void;
+  abandon(ip: string): void;
+  clear(ip: string): void;
+  prune(): number;
+}
+
+function pruneAttemptEntries(attempts: AttemptMap, now: number): number {
   let removed = 0;
   for (const [ip, record] of attempts) {
     if (Number(record?.pending) > 0) continue;
@@ -28,7 +45,7 @@ function pruneAttemptEntries(attempts, now) {
   return removed + extra;
 }
 
-function beginAttempt(attempts, ip, now) {
+function beginAttempt(attempts: AttemptMap, ip: string, now: number): boolean {
   const record = attempts.get(ip) || { count: 0, until: 0, lastSeen: now, pending: 0 };
   if (record.until > now) return false;
   if (record.count + record.pending >= MAX_ATTEMPTS) return false;
@@ -38,7 +55,7 @@ function beginAttempt(attempts, ip, now) {
   return true;
 }
 
-function finishAttempt(attempts, ip, success, now) {
+function finishAttempt(attempts: AttemptMap, ip: string, success: boolean, now: number): void {
   const record = attempts.get(ip);
   if (!record) return;
   record.pending = Math.max(0, Number(record.pending) - 1);
@@ -59,7 +76,7 @@ function finishAttempt(attempts, ip, success, now) {
   if (attempts.size > MAX_ATTEMPT_ENTRIES) pruneAttemptEntries(attempts, now);
 }
 
-function abandonAttempt(attempts, ip, now) {
+function abandonAttempt(attempts: AttemptMap, ip: string, now: number): void {
   const record = attempts.get(ip);
   if (!record) return;
   record.pending = Math.max(0, Number(record.pending) - 1);
@@ -68,7 +85,7 @@ function abandonAttempt(attempts, ip, now) {
   }
 }
 
-function clearFailures(attempts, ip) {
+function clearFailures(attempts: AttemptMap, ip: string): void {
   const record = attempts.get(ip);
   if (!record) return;
   if (Number(record.pending) > 0) {
@@ -79,8 +96,10 @@ function clearFailures(attempts, ip) {
   attempts.delete(ip);
 }
 
-export function createLoginAttempts({ now = () => Date.now() } = {}) {
-  const attempts = new Map();
+export function createLoginAttempts({
+  now = () => Date.now(),
+}: { now?: () => number } = {}): LoginAttempts {
+  const attempts: AttemptMap = new Map();
   return {
     begin: (ip) => beginAttempt(attempts, ip, now()),
     finish: (ip, success) => finishAttempt(attempts, ip, success, now()),

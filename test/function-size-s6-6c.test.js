@@ -91,62 +91,63 @@ function scanSrcRecords() {
   return listSrcFiles().map((file) => scanSourceFile(file));
 }
 
+function listScannedTs(dir, recursive = false) {
+  const prefix = path.relative(ROOT, dir).split(path.sep).join('/');
+  return fs
+    .readdirSync(dir, { recursive })
+    .map((entry) => String(entry).split(path.sep).join('/'))
+    .filter((rel) => rel.endsWith('.ts') && !path.basename(rel).startsWith('__probe'))
+    .sort()
+    .map((rel) => `${prefix}/${rel}`);
+}
+
+function assertScannedRange(scanned, dir, expected, label, recursive = false) {
+  const files = listScannedTs(dir, recursive);
+  assert.equal(files.length, expected, `${label} 必须 ${expected} 个 .ts`);
+  for (const rel of files) {
+    assert.ok(scanned.has(rel), `${rel} 必须进入 src 长函数扫描集合`);
+  }
+}
+
+function assertScannedCollections(scanned) {
+  // src/shared 顶层 25 + protocol 18 + holidays 4 + pricing 9 + ai 顶层 6（批次 2/3a/3b/3c）。
+  // 负向探针（__probe_*）也进入 scanned 并参与 fn>60 判定，但不计入存量覆盖断言。
+  assertScannedRange(scanned, path.join(ROOT, 'src/shared'), 25, 'src/shared 顶层');
+  assertScannedRange(
+    scanned,
+    path.join(ROOT, 'src/shared/ai/protocol'),
+    18,
+    'src/shared/ai/protocol',
+  );
+  assertScannedRange(
+    scanned,
+    path.join(ROOT, 'src/shared/ai/holidays'),
+    4,
+    'src/shared/ai/holidays',
+  );
+  assertScannedRange(scanned, path.join(ROOT, 'src/shared/ai/pricing'), 9, 'src/shared/ai/pricing');
+  assertScannedRange(scanned, path.join(ROOT, 'src/shared/ai'), 6, 'src/shared/ai 顶层');
+  // 批次 4a：auth 10 + settings 9 + audit-detail 6 个 .ts 必须进入长函数扫描集合
+  // （createAuthService/sanitizeEntryValues/settingsUpdateAudit/applyCheckSettings 等热点）。
+  for (const [dir, expected] of [
+    ['auth', 10],
+    ['settings', 9],
+    ['audit-detail', 6],
+  ]) {
+    assertScannedRange(
+      scanned,
+      path.join(ROOT, 'src/modules', dir),
+      expected,
+      `src/modules/${dir}`,
+      true,
+    );
+  }
+}
+
 test('src 全域 >60 行函数为 0，且解析失败为 0（AC-01/AC-08）', () => {
   const records = scanSrcRecords();
   assert.ok(records.length > 0, 'src 扫描结果不能为空');
-  const scanned = new Set(records.map((record) => record.file));
-  const sharedTs = fs
-    .readdirSync(path.join(ROOT, 'src/shared'))
-    .filter((name) => name.endsWith('.ts'))
-    .sort();
-  assert.equal(sharedTs.length, 25, 'src/shared 顶层必须 25 个 .ts');
-  for (const name of sharedTs) {
-    assert.ok(scanned.has(`src/shared/${name}`), `${name} 必须进入 src 长函数扫描集合`);
-  }
-  // 批次 3a：protocol 18 个 .ts 必须进入长函数扫描集合，不能因嵌套目录/rename 失去覆盖（F-04）。
-  // 负向探针（__probe_*）也进入 scanned 并参与 fn>60 判定，但不计入 18 个存量覆盖断言。
-  const protocolTs = fs
-    .readdirSync(path.join(ROOT, 'src/shared/ai/protocol'))
-    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
-    .sort();
-  assert.equal(protocolTs.length, 18, 'src/shared/ai/protocol 必须 18 个 .ts');
-  for (const name of protocolTs) {
-    assert.ok(
-      scanned.has(`src/shared/ai/protocol/${name}`),
-      `src/shared/ai/protocol/${name} 必须进入 src 长函数扫描集合`,
-    );
-  }
-  // 批次 3b：holidays 4 + pricing 9 个 .ts 必须进入长函数扫描集合（热点见 parsePrimary/
-  // previewPricingExpression/buildRequestVariables/validateYearList，类型签名不得推过 60 行）。
-  for (const [dir, expected] of [
-    ['holidays', 4],
-    ['pricing', 9],
-  ]) {
-    const nestedTs = fs
-      .readdirSync(path.join(ROOT, 'src/shared/ai', dir))
-      .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
-      .sort();
-    assert.equal(nestedTs.length, expected, `src/shared/ai/${dir} 必须 ${expected} 个 .ts`);
-    for (const name of nestedTs) {
-      assert.ok(
-        scanned.has(`src/shared/ai/${dir}/${name}`),
-        `src/shared/ai/${dir}/${name} 必须进入 src 长函数扫描集合`,
-      );
-    }
-  }
-  // 批次 3c：ai 顶层 6 个 .ts 必须进入长函数扫描集合（evaluateBudgetUsage/
-  // computeBudgetPrediction 等热点类型签名不得推过 60 行）。
-  const aiTopLevelTs = fs
-    .readdirSync(path.join(ROOT, 'src/shared/ai'))
-    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
-    .sort();
-  assert.equal(aiTopLevelTs.length, 6, 'src/shared/ai 顶层必须 6 个 .ts');
-  for (const name of aiTopLevelTs) {
-    assert.ok(
-      scanned.has(`src/shared/ai/${name}`),
-      `src/shared/ai/${name} 必须进入 src 长函数扫描集合`,
-    );
-  }
+  assertScannedCollections(new Set(records.map((record) => record.file)));
   assert.deepEqual(findFunctionViolations(records), []);
 });
 

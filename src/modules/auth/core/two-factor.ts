@@ -21,30 +21,124 @@ const KEYS = Object.freeze({
   lastStep: 'auth_2fa_last_step',
 });
 
-function iso(ms) {
+interface SettingsStore {
+  get(key: string): string;
+  set(key: string, value: string): void;
+  transaction?: (fn: () => void) => unknown;
+}
+
+export interface TwoFactorCrypto {
+  key?: string | Buffer;
+  encryptSecret(value: string): string;
+  decryptSecret(value: string): unknown;
+}
+
+export interface TwoFactorStatus {
+  available: boolean;
+  required: boolean;
+  enabled: boolean;
+  configured: boolean;
+  recoveryCodesRemaining: number;
+  pending: boolean;
+}
+
+export interface TwoFactorFailure {
+  ok: false;
+  reason: string;
+}
+
+export interface TwoFactorLoginSuccess {
+  ok: true;
+  recoveryUsed: boolean;
+  remaining: number;
+}
+
+export type TwoFactorLoginResult = TwoFactorFailure | TwoFactorLoginSuccess;
+
+export interface TwoFactorSetupSuccess {
+  ok: true;
+  secret: string;
+  otpauthUrl: string;
+}
+
+export type TwoFactorSetupResult = TwoFactorFailure | TwoFactorSetupSuccess;
+
+export interface TwoFactorConfirmSuccess {
+  ok: true;
+  recoveryCodes: string[];
+}
+
+export type TwoFactorConfirmResult = TwoFactorFailure | TwoFactorConfirmSuccess;
+
+export type TwoFactorDisableResult = TwoFactorFailure | { ok: true };
+
+export interface TwoFactorService {
+  status(): TwoFactorStatus;
+  createChallenge(): string;
+  verifyLogin(challenge: unknown, code: unknown): TwoFactorLoginResult;
+  beginSetup(account: unknown): TwoFactorSetupResult;
+  confirmSetup(code: unknown): TwoFactorConfirmResult;
+  disable(code: unknown): TwoFactorDisableResult;
+}
+
+interface TwoFactorBase {
+  settings: SettingsStore;
+  crypto: TwoFactorCrypto | null;
+  now: () => number;
+}
+
+interface FailureEntry {
+  count: number;
+  expires: number;
+}
+
+interface ChallengeContext extends TwoFactorBase {
+  used: Map<string, number>;
+  failures: Map<string, FailureEntry>;
+}
+
+interface ChallengeSuccess {
+  ok: true;
+  nonce: string;
+  expires: number;
+}
+
+type ChallengeResult = TwoFactorFailure | ChallengeSuccess;
+
+interface RecoveryCode {
+  hash: string;
+  usedAt?: string;
+}
+
+interface RecoverySuccess {
+  ok: true;
+  remaining: number;
+}
+
+function iso(ms: number): string {
   return new Date(ms).toISOString();
 }
 
-function normalizeRecovery(code) {
+function normalizeRecovery(code: unknown): string {
   return String(code ?? '')
     .toUpperCase()
     .replace(/[\s-]/g, '');
 }
 
-function hashRecovery(code, key) {
+function hashRecovery(code: unknown, key: string | Buffer): string {
   return createHmac('sha256', key || '')
     .update(normalizeRecovery(code))
     .digest('hex');
 }
 
-function sameHash(left, right) {
+function sameHash(left: string, right: string): boolean {
   const a = Buffer.from(String(left || ''), 'hex');
   const b = Buffer.from(String(right || ''), 'hex');
   return a.length > 0 && a.length === b.length && timingSafeEqual(a, b);
 }
 
-function createRecoveryCodes() {
-  const codes = [];
+function createRecoveryCodes(): string[] {
+  const codes: string[] = [];
   for (let index = 0; index < RECOVERY_COUNT; index += 1) {
     const bytes = randomBytes(RECOVERY_LENGTH);
     let text = '';
@@ -54,7 +148,7 @@ function createRecoveryCodes() {
   return codes;
 }
 
-function readRecovery(settings) {
+function readRecovery(settings: SettingsStore): RecoveryCode[] {
   try {
     const parsed = JSON.parse(settings.get(KEYS.recovery) || '[]');
     return Array.isArray(parsed)
@@ -65,11 +159,11 @@ function readRecovery(settings) {
   }
 }
 
-function remainingRecovery(settings) {
+function remainingRecovery(settings: SettingsStore): number {
   return readRecovery(settings).filter((item) => !item.usedAt).length;
 }
 
-function decryptSecret(crypto, cipher) {
+function decryptSecret(crypto: TwoFactorCrypto | null, cipher: string): string {
   if (!cipher) return '';
   try {
     return String(crypto.decryptSecret(cipher) || '');
@@ -78,11 +172,17 @@ function decryptSecret(crypto, cipher) {
   }
 }
 
-function readSecret({ settings, crypto }) {
+function readSecret({
+  settings,
+  crypto,
+}: {
+  settings: SettingsStore;
+  crypto: TwoFactorCrypto | null;
+}): string {
   return decryptSecret(crypto, settings.get(KEYS.secret));
 }
 
-function writeAll(settings, entries) {
+function writeAll(settings: SettingsStore, entries: string[][]): void {
   const apply = () => {
     for (const [key, value] of entries) settings.set(key, value);
   };
@@ -90,7 +190,11 @@ function writeAll(settings, entries) {
   else apply();
 }
 
-function pruneChallenges(used, failures, now) {
+function pruneChallenges(
+  used: Map<string, number>,
+  failures: Map<string, FailureEntry>,
+  now: number,
+): void {
   for (const [nonce, expires] of used) {
     if (expires <= now) used.delete(nonce);
   }
@@ -105,7 +209,7 @@ function pruneChallenges(used, failures, now) {
   }
 }
 
-function challengePayload(now) {
+function challengePayload(now: number): string {
   return Buffer.from(
     JSON.stringify({
       v: 1,
@@ -116,17 +220,20 @@ function challengePayload(now) {
   ).toString('base64url');
 }
 
-function signChallenge(key, body) {
+function signChallenge(key: string | Buffer, body: string): string {
   return createHmac('sha256', key).update(body).digest('base64url');
 }
 
-function createChallenge({ crypto, now }) {
+function createChallenge({ crypto, now }: TwoFactorBase): string {
   if (!crypto?.key) return '';
   const body = challengePayload(now());
   return `${body}.${signChallenge(crypto.key, body)}`;
 }
 
-function verifyChallenge({ crypto, used, failures, now }, token) {
+function verifyChallenge(
+  { crypto, used, failures, now }: ChallengeContext,
+  token: unknown,
+): ChallengeResult {
   if (!crypto?.key) return { ok: false, reason: 'unavailable' };
   const parts = String(token ?? '').split('.');
   if (parts.length !== 2 || !parts[0] || !parts[1]) {
@@ -139,9 +246,9 @@ function verifyChallenge({ crypto, used, failures, now }, token) {
   if (left.length !== right.length || !timingSafeEqual(left, right)) {
     return { ok: false, reason: 'invalid_challenge' };
   }
-  let data;
+  let data: Record<string, unknown> | undefined;
   try {
-    data = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    data = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as Record<string, unknown>;
   } catch {
     return { ok: false, reason: 'invalid_challenge' };
   }
@@ -154,7 +261,11 @@ function verifyChallenge({ crypto, used, failures, now }, token) {
   return { ok: true, nonce: data.n, expires: Number(data.e) };
 }
 
-function recordChallengeFailure({ used, failures, now }, nonce, expires) {
+function recordChallengeFailure(
+  { used, failures, now }: ChallengeContext,
+  nonce: string,
+  expires: number,
+): void {
   const current = failures.get(nonce) || { count: 0, expires };
   current.count += 1;
   current.expires = expires;
@@ -167,7 +278,10 @@ function recordChallengeFailure({ used, failures, now }, nonce, expires) {
   pruneChallenges(used, failures, now());
 }
 
-function consumeRecovery({ settings, crypto, now }, code) {
+function consumeRecovery(
+  { settings, crypto, now }: TwoFactorBase,
+  code: unknown,
+): TwoFactorFailure | RecoverySuccess {
   const list = readRecovery(settings);
   const target = hashRecovery(code, crypto?.key);
   let matched = false;
@@ -183,7 +297,15 @@ function consumeRecovery({ settings, crypto, now }, code) {
   return { ok: true, remaining: list.filter((item) => !item.usedAt).length };
 }
 
-function beginSetup({ settings, crypto, account }) {
+function beginSetup({
+  settings,
+  crypto,
+  account,
+}: {
+  settings: SettingsStore;
+  crypto: TwoFactorCrypto | null;
+  account: unknown;
+}): TwoFactorSetupResult {
   if (!crypto?.key) return { ok: false, reason: 'unavailable' };
   // 已启用时换绑必须走关闭流程（密码 + 现有验证码），避免会话被劫持后静默换绑。
   if (readSecret({ settings, crypto })) return { ok: false, reason: 'already_enabled' };
@@ -192,7 +314,10 @@ function beginSetup({ settings, crypto, account }) {
   return { ok: true, secret, otpauthUrl: otpauthUrl({ issuer: TOTP_ISSUER, account, secret }) };
 }
 
-function confirmSetup({ settings, crypto, now }, code) {
+function confirmSetup(
+  { settings, crypto, now }: TwoFactorBase,
+  code: unknown,
+): TwoFactorConfirmResult {
   const cipher = settings.get(KEYS.pending);
   if (!cipher) return { ok: false, reason: 'no_pending' };
   const secret = decryptSecret(crypto, cipher);
@@ -213,7 +338,7 @@ function confirmSetup({ settings, crypto, now }, code) {
   return { ok: true, recoveryCodes };
 }
 
-function disable({ settings, crypto, now }, code) {
+function disable({ settings, crypto, now }: TwoFactorBase, code: unknown): TwoFactorDisableResult {
   const secret = readSecret({ settings, crypto });
   if (!secret) return { ok: false, reason: 'not_enabled' };
   const valid = verifyTotp(secret, code, { timestamp: now() });
@@ -229,7 +354,7 @@ function disable({ settings, crypto, now }, code) {
   return { ok: true };
 }
 
-function status({ settings, crypto, used, failures, now }) {
+function status({ settings, crypto, used, failures, now }: ChallengeContext): TwoFactorStatus {
   pruneChallenges(used, failures, now());
   const secret = decryptSecret(crypto, settings.get(KEYS.secret));
   const flag = settings.get(KEYS.enabled) === '1';
@@ -243,10 +368,15 @@ function status({ settings, crypto, used, failures, now }) {
   };
 }
 
-function verifyLogin(ctx, challenge, code) {
+function verifyLogin(
+  ctx: ChallengeContext,
+  challenge: unknown,
+  code: unknown,
+): TwoFactorLoginResult {
   const { settings, crypto, used, failures, now } = ctx;
   const parsed = verifyChallenge(ctx, challenge);
-  if (!parsed.ok) return parsed;
+  // `!parsed.ok` 是既有运行期守卫；TS 对 `!ok` 不做字面量分支收窄，故此处仅做类型层收窄。
+  if (!parsed.ok) return parsed as TwoFactorFailure;
   const secret = readSecret({ settings, crypto });
   if (!secret) return { ok: false, reason: 'not_enabled' };
   const step = findTotpStep(secret, code, { timestamp: now() });
@@ -271,10 +401,18 @@ function verifyLogin(ctx, challenge, code) {
   return { ok: true, recoveryUsed: true, remaining: recovery.remaining };
 }
 
-export function createTwoFactor({ settings, crypto = null, now = () => Date.now() } = {}) {
-  const used = new Map();
-  const failures = new Map();
-  const ctx = { settings, crypto, used, failures, now };
+export function createTwoFactor({
+  settings,
+  crypto = null,
+  now = () => Date.now(),
+}: {
+  settings?: SettingsStore;
+  crypto?: TwoFactorCrypto | null;
+  now?: () => number;
+} = {}): TwoFactorService {
+  const used: Map<string, number> = new Map();
+  const failures: Map<string, FailureEntry> = new Map();
+  const ctx: ChallengeContext = { settings, crypto, used, failures, now };
   return {
     status: () => status(ctx),
     createChallenge: () => createChallenge(ctx),

@@ -26,9 +26,31 @@
  *   其他 trim 后 encryptSecret 保存；非法 publicBaseUrl 抛出前已写字段不回滚。
  */
 import { normalizePublicBaseUrl } from '../../../infra/public-url.js';
+import type { HttpError } from '../../../infra/errors.js';
+
+export interface SettingsWriteDeps {
+  AI_THINKING_MODES: string[];
+  AI_THINKING_OVERRIDES: string[];
+  BOOK_SOURCE_CHECK_INTERVAL_HOURS: number[];
+  CHECK_INTERVAL_HOURS: number[];
+  DEFAULT_AI_BASE_URL: string;
+  HttpError: typeof HttpError;
+  VERSION_RETENTION_COUNT_MAX: number;
+  VERSION_RETENTION_COUNT_MIN: number;
+  VERSION_RETENTION_DAYS_MAX: number;
+  VERSION_RETENTION_DAYS_MIN: number;
+  encryptSecret: (plain: string) => string;
+  getSettingsForClient: () => Record<string, unknown>;
+  normalizeFilingNumber: (raw: unknown) => string;
+  parseBoundedInt: (raw: unknown, min: number, max: number) => number | null;
+  parseLogRetentionDays: (raw: unknown) => number | null;
+  parseRetentionValue: (raw: unknown, min: number, max: number) => number | null;
+  parseThinkingThreshold: (raw: unknown) => number | null;
+  setSetting: (key: string, value: string) => void;
+}
 
 // aiBaseUrl → aiModel → publicBaseUrl → icpNumber → policeNumber。
-function applyPublicSettings(deps, input) {
+function applyPublicSettings(deps: SettingsWriteDeps, input: Record<string, unknown>) {
   const { DEFAULT_AI_BASE_URL, HttpError, normalizeFilingNumber, setSetting } = deps;
   if (typeof input.aiBaseUrl === 'string') {
     const value = input.aiBaseUrl.trim() || DEFAULT_AI_BASE_URL;
@@ -65,7 +87,7 @@ function applyPublicSettings(deps, input) {
 }
 
 // aiThinkingOverride → aiThinkingMode → aiThinkingMinMaxTokens → logRetentionDays。
-function applyThinkingAndLogSettings(deps, input) {
+function applyThinkingAndLogSettings(deps: SettingsWriteDeps, input: Record<string, unknown>) {
   const {
     AI_THINKING_MODES,
     AI_THINKING_OVERRIDES,
@@ -106,7 +128,7 @@ function applyThinkingAndLogSettings(deps, input) {
 }
 
 // checkAutoEnabled → … → bookSourceCheckIntervalHours（原顺序的体检/预算区间）。
-function applyCheckSettings(deps, input) {
+function applyCheckSettings(deps: SettingsWriteDeps, input: Record<string, unknown>) {
   const { BOOK_SOURCE_CHECK_INTERVAL_HOURS, CHECK_INTERVAL_HOURS, parseBoundedInt, setSetting } =
     deps;
   if (typeof input.checkAutoEnabled === 'boolean') {
@@ -158,7 +180,7 @@ function applyCheckSettings(deps, input) {
 }
 
 // aiApiKey → versionRetentionCount → versionRetentionDays（原顺序尾段）。
-function applyAiKeyAndRetention(deps, input) {
+function applyAiKeyAndRetention(deps: SettingsWriteDeps, input: Record<string, unknown>) {
   const {
     VERSION_RETENTION_COUNT_MAX,
     VERSION_RETENTION_COUNT_MIN,
@@ -200,7 +222,10 @@ function applyAiKeyAndRetention(deps, input) {
  * - 空字符串：清除
  * - 其他：加密保存
  */
-export function updateSettingsWithDeps(deps, input = {}) {
+export function updateSettingsWithDeps(
+  deps: SettingsWriteDeps,
+  input: Record<string, unknown> = {},
+) {
   applyPublicSettings(deps, input);
   applyThinkingAndLogSettings(deps, input);
   applyCheckSettings(deps, input);

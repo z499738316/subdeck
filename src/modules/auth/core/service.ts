@@ -7,24 +7,116 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { hashPassword, randomToken, verifyPassword } from '../../../infra/passwords.js';
+import type { PlatformDatabase } from '../../../types/db.js';
 import { createLoginAttempts } from './attempts.js';
+import type { LoginAttempts } from './attempts.js';
 import { createSessions, SESSION_COOKIE, SESSION_MAX_AGE } from './sessions.js';
+import type { SessionRecord, SessionStore } from './sessions.js';
 import { createDbSessions } from './session-store.js';
 import { createTwoFactor } from './two-factor.js';
+import type { TwoFactorCrypto } from './two-factor.js';
 
 export { SESSION_COOKIE, SESSION_MAX_AGE };
 
 const DEFAULT_USERNAME = 'admin';
 
-function normalizeUsername(value) {
+interface SettingsStore {
+  get(key: string): string;
+  set(key: string, value: string): void;
+}
+
+interface PasswordTools {
+  hashPassword(password: unknown): Promise<string>;
+  verifyPassword(password: unknown, stored?: string): Promise<boolean>;
+  randomToken(bytes?: number): string;
+}
+
+interface AuthState {
+  initializing: boolean;
+}
+
+interface AuthCtx {
+  settings: SettingsStore;
+  passwords: PasswordTools;
+  env: Record<string, string | undefined>;
+  dataDir: string;
+  sessions: SessionStore;
+  state: AuthState;
+}
+
+interface BuildSessionsOptions {
+  db?: PlatformDatabase | null;
+  settings: SettingsStore;
+  now: () => number;
+  passwords: PasswordTools;
+}
+
+interface BuildTwoFactorOptions {
+  settings: SettingsStore;
+  crypto: TwoFactorCrypto | null;
+  now: () => number;
+  twoFactorAttempts: LoginAttempts;
+}
+
+interface PruneInput {
+  sessions: SessionStore;
+  attempts: LoginAttempts;
+  twoFactorAttempts: LoginAttempts;
+}
+
+interface PruneResult {
+  sessions: number;
+  attempts: number;
+}
+
+interface CreateAuthServiceOptions {
+  settings?: SettingsStore;
+  db?: PlatformDatabase | null;
+  crypto?: TwoFactorCrypto | null;
+  passwords?: PasswordTools;
+  env?: Record<string, string | undefined>;
+  dataDir?: string;
+  now?: () => number;
+  pruneIntervalMs?: number;
+}
+
+interface AuthService {
+  isInitialized(): boolean;
+  ensureAdminPassword(log?: (message: string) => void): Promise<void>;
+  initializeAdmin(username: unknown, password: unknown): Promise<boolean>;
+  createSession(): string;
+  getSession(token: unknown): SessionRecord | null;
+  destroySession(token: unknown): void;
+  destroyAllSessions(): void;
+  verifyAdminPassword(password: unknown): Promise<boolean>;
+  getAdminUsername(): string;
+  normalizeAdminUsername(value: unknown): string;
+  isValidAdminUsername(value: unknown): boolean;
+  verifyAdminCredentials(username: unknown, password: unknown): Promise<boolean>;
+  setAdminUsername(username: unknown): void;
+  setAdminPassword(newPassword: unknown): Promise<void>;
+  beginLoginAttempt(ip: string): boolean;
+  finishLoginAttempt(ip: string, success: boolean): void;
+  abandonLoginAttempt(ip: string): void;
+  clearLoginFailures(ip: string): void;
+  prune(): PruneResult;
+  SESSION_COOKIE: string;
+  SESSION_MAX_AGE: number;
+  dispose?: () => void;
+}
+
+function normalizeUsername(value: unknown): string {
   return String(value || '').trim();
 }
 
-function isInitialized(settings) {
+function isInitialized(settings: SettingsStore): boolean {
   return Boolean(settings.get('password_hash'));
 }
 
-async function ensureAdminPassword(ctx, log = () => {}) {
+async function ensureAdminPassword(
+  ctx: AuthCtx,
+  log: (message: string) => void = () => {},
+): Promise<void> {
   const { settings, passwords, env } = ctx;
   const hash = settings.get('password_hash');
   const envPassword = env.ADMIN_PASSWORD;
@@ -44,7 +136,11 @@ async function ensureAdminPassword(ctx, log = () => {}) {
   }
 }
 
-async function initializeAdmin(ctx, username, password) {
+async function initializeAdmin(
+  ctx: AuthCtx,
+  username: unknown,
+  password: unknown,
+): Promise<boolean> {
   if (isInitialized(ctx.settings) || ctx.state.initializing) return false;
   ctx.state.initializing = true;
   try {
@@ -57,31 +153,35 @@ async function initializeAdmin(ctx, username, password) {
   }
 }
 
-async function verifyAdminPassword(ctx, password) {
+async function verifyAdminPassword(ctx: AuthCtx, password: unknown): Promise<boolean> {
   return ctx.passwords.verifyPassword(String(password || ''), ctx.settings.get('password_hash'));
 }
 
-function getAdminUsername(settings) {
+function getAdminUsername(settings: SettingsStore): string {
   return settings.get('admin_username') || DEFAULT_USERNAME;
 }
 
-function isValidAdminUsername(value) {
+function isValidAdminUsername(value: unknown): boolean {
   const username = normalizeUsername(value);
   return username.length >= 3 && username.length <= 32 && !/[\s\x00-\x1f]/.test(username); // eslint-disable-line no-control-regex -- 有意匹配空白和 C0 控制字符，用于拒绝管理员用户名中的这类字符
 }
 
-async function verifyAdminCredentials(ctx, username, password) {
+async function verifyAdminCredentials(
+  ctx: AuthCtx,
+  username: unknown,
+  password: unknown,
+): Promise<boolean> {
   const provided = normalizeUsername(username).toLowerCase();
   const expected = getAdminUsername(ctx.settings).toLowerCase();
   const passwordOk = await verifyAdminPassword(ctx, password);
   return provided === expected && passwordOk;
 }
 
-function setAdminUsername(ctx, username) {
+function setAdminUsername(ctx: AuthCtx, username: unknown): void {
   ctx.settings.set('admin_username', normalizeUsername(username));
 }
 
-async function setAdminPassword(ctx, newPassword) {
+async function setAdminPassword(ctx: AuthCtx, newPassword: unknown): Promise<void> {
   ctx.settings.set('password_hash', await ctx.passwords.hashPassword(newPassword));
   ctx.sessions.destroyAll();
   if (ctx.dataDir) {
@@ -93,7 +193,7 @@ async function setAdminPassword(ctx, newPassword) {
   }
 }
 
-function buildSessions({ db, settings, now, passwords }) {
+function buildSessions({ db, settings, now, passwords }: BuildSessionsOptions): SessionStore {
   // 3.0 组合根注入 db 后会话落库（重启不掉线）；无 db 的单测/旧门面继续用内存实现。
   if (!db) return createSessions({ now, randomToken: passwords.randomToken });
   return createDbSessions({
@@ -104,7 +204,7 @@ function buildSessions({ db, settings, now, passwords }) {
   });
 }
 
-function buildTwoFactorApi({ settings, crypto, now, twoFactorAttempts }) {
+function buildTwoFactorApi({ settings, crypto, now, twoFactorAttempts }: BuildTwoFactorOptions) {
   const twoFactor = createTwoFactor({ settings, crypto, now });
   return {
     beginTwoFactorAttempt: twoFactorAttempts.begin,
@@ -112,17 +212,19 @@ function buildTwoFactorApi({ settings, crypto, now, twoFactorAttempts }) {
     abandonTwoFactorAttempt: twoFactorAttempts.abandon,
     clearTwoFactorFailures: twoFactorAttempts.clear,
     twoFactorStatus: () => twoFactor.status(),
-    twoFactorBeginSetup: (account) => twoFactor.beginSetup(account || getAdminUsername(settings)),
-    twoFactorConfirmSetup: (code) => twoFactor.confirmSetup(code),
-    twoFactorDisable: (code) => twoFactor.disable(code),
+    twoFactorBeginSetup: (account: unknown) =>
+      twoFactor.beginSetup(account || getAdminUsername(settings)),
+    twoFactorConfirmSetup: (code: unknown) => twoFactor.confirmSetup(code),
+    twoFactorDisable: (code: unknown) => twoFactor.disable(code),
     twoFactorCreateChallenge: () => twoFactor.createChallenge(),
-    twoFactorVerifyLogin: (challenge, code) => twoFactor.verifyLogin(challenge, code),
+    twoFactorVerifyLogin: (challenge: unknown, code: unknown) =>
+      twoFactor.verifyLogin(challenge, code),
     twoFactorRequired: () => twoFactor.status().required,
     twoFactorEnabled: () => twoFactor.status().enabled,
   };
 }
 
-function pruneAuthState({ sessions, attempts, twoFactorAttempts }) {
+function pruneAuthState({ sessions, attempts, twoFactorAttempts }: PruneInput): PruneResult {
   twoFactorAttempts.prune();
   return { sessions: sessions.prune(), attempts: attempts.prune() };
 }
@@ -136,7 +238,7 @@ export function createAuthService({
   dataDir = '',
   now = () => Date.now(),
   pruneIntervalMs = 0,
-} = {}) {
+}: CreateAuthServiceOptions = {}): AuthService {
   if (!settings || typeof settings.get !== 'function' || typeof settings.set !== 'function') {
     throw new Error('createAuthService 需要 settings.get/set');
   }
@@ -144,7 +246,7 @@ export function createAuthService({
   const attempts = createLoginAttempts({ now });
   const twoFactorAttempts = createLoginAttempts({ now });
   const ctx = { settings, passwords, env, dataDir, sessions, state: { initializing: false } };
-  const service = {
+  const service: AuthService = {
     isInitialized: () => isInitialized(settings),
     ensureAdminPassword: (log) => ensureAdminPassword(ctx, log),
     initializeAdmin: (username, password) => initializeAdmin(ctx, username, password),
@@ -172,7 +274,7 @@ export function createAuthService({
    * 3.0 组合根传入 pruneIntervalMs（60s）按 TTL 清理，避免会话表无界增长；
    * 旧门面不传，继续由 core/index.js 的既有 interval 驱动，行为不变。
    */
-  let pruneTimer = null;
+  let pruneTimer: ReturnType<typeof setInterval> | null = null;
   if (Number.isFinite(pruneIntervalMs) && pruneIntervalMs > 0) {
     pruneTimer = setInterval(() => service.prune(), pruneIntervalMs);
     pruneTimer.unref?.();

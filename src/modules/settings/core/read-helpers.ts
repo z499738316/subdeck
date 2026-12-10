@@ -33,17 +33,25 @@ import {
   readBooleanSetting,
 } from './parse.js';
 
-export function readStoredLogRetentionDays(getSetting) {
+type GetSetting = (key: string, fallback?: string) => string;
+
+interface SettingsClientContext {
+  getSetting: GetSetting;
+  decryptSecret: (payload: string) => string | null;
+  maskSecret: (secret: string) => string;
+}
+
+export function readStoredLogRetentionDays(getSetting: GetSetting) {
   const value = String(getSetting('log_retention_days', '') || '').trim();
   return parseLogRetentionDays(value) === null ? '' : value;
 }
 
-export function readLogRetentionDays(getSetting) {
+export function readLogRetentionDays(getSetting: GetSetting) {
   const stored = parseLogRetentionDays(getSetting('log_retention_days', ''));
   return stored === null ? LOG_RETENTION_DAYS_DEFAULT : stored;
 }
 
-export function readCheckSettings(getSetting) {
+export function readCheckSettings(getSetting: GetSetting) {
   const rawInterval = parseBoundedInt(getSetting('subscription_check_interval_hours', ''), 1, 168);
   return {
     autoEnabled: readBooleanSetting(getSetting('subscription_check_auto', ''), true),
@@ -57,7 +65,7 @@ export function readCheckSettings(getSetting) {
   };
 }
 
-export function readBookSourceCheckSettings(getSetting) {
+export function readBookSourceCheckSettings(getSetting: GetSetting) {
   const rawInterval = parseBoundedInt(getSetting('book_source_check_interval_hours', ''), 1, 168);
   return {
     bookSourceCheckAutoEnabled: readBooleanSetting(getSetting('book_source_check_auto', ''), false),
@@ -67,14 +75,14 @@ export function readBookSourceCheckSettings(getSetting) {
   };
 }
 
-export function readNotificationDedupeMinutes(getSetting) {
+export function readNotificationDedupeMinutes(getSetting: GetSetting) {
   return (
     parseBoundedInt(getSetting('notification_dedupe_minutes', ''), 1, 60) ??
     NOTIFY_DEDUPE_MINUTES_DEFAULT
   );
 }
 
-export function readResourceChangeCooldownHours(getSetting) {
+export function readResourceChangeCooldownHours(getSetting: GetSetting) {
   return (
     parseBoundedInt(
       getSetting('resource_change_cooldown_hours', ''),
@@ -84,7 +92,7 @@ export function readResourceChangeCooldownHours(getSetting) {
   );
 }
 
-export function readAggregateExpiryReminderDays(getSetting) {
+export function readAggregateExpiryReminderDays(getSetting: GetSetting) {
   return (
     parseBoundedInt(
       getSetting('aggregate_expiry_reminder_days', ''),
@@ -94,7 +102,7 @@ export function readAggregateExpiryReminderDays(getSetting) {
   );
 }
 
-export function readVersionRetention(getSetting) {
+export function readVersionRetention(getSetting: GetSetting) {
   return {
     count:
       parseBoundedInt(
@@ -111,8 +119,8 @@ export function readVersionRetention(getSetting) {
   };
 }
 
-export function validateVersionRetention(input = {}) {
-  const value = {};
+export function validateVersionRetention(input: Record<string, unknown> = {}) {
+  const value: Record<string, number> = {};
   for (const [field, min, max, label] of [
     [
       'versionRetentionCount',
@@ -121,7 +129,7 @@ export function validateVersionRetention(input = {}) {
       '保留版本数',
     ],
     ['versionRetentionDays', VERSION_RETENTION_DAYS_MIN, VERSION_RETENTION_DAYS_MAX, '保留天数'],
-  ]) {
+  ] as Array<[string, number, number, string]>) {
     if (!Object.prototype.hasOwnProperty.call(input, field)) continue;
     const parsed = parseRetentionValue(input[field], min, max);
     if (parsed === null) {
@@ -132,22 +140,22 @@ export function validateVersionRetention(input = {}) {
   return { ok: true, value };
 }
 
-export function readAiThinkingOverride(getSetting) {
+export function readAiThinkingOverride(getSetting: GetSetting) {
   const value = String(getSetting('ai_thinking_override', 'none') || '').trim();
   return AI_THINKING_OVERRIDES.includes(value) ? value : 'none';
 }
 
-export function readStoredAiThinkingMode(getSetting) {
+export function readStoredAiThinkingMode(getSetting: GetSetting) {
   const value = String(getSetting('ai_thinking_mode', '') || '').trim();
   return AI_THINKING_MODES.includes(value) ? value : '';
 }
 
-export function readStoredAiThinkingMinMaxTokens(getSetting) {
+export function readStoredAiThinkingMinMaxTokens(getSetting: GetSetting) {
   const value = String(getSetting('ai_thinking_min_max_tokens', '') || '').trim();
   return parseThinkingThreshold(value) === null ? '' : value;
 }
 
-export function readAiThinkingMode(getSetting, env) {
+export function readAiThinkingMode(getSetting: GetSetting, env: NodeJS.ProcessEnv) {
   const stored = readStoredAiThinkingMode(getSetting);
   if (stored) return stored;
   const mode = String(env.AI_THINKING_MODE || '')
@@ -156,7 +164,7 @@ export function readAiThinkingMode(getSetting, env) {
   return mode === 'passthrough' ? 'passthrough' : 'off';
 }
 
-export function readAiThinkingMinMaxTokens(getSetting, env) {
+export function readAiThinkingMinMaxTokens(getSetting: GetSetting, env: NodeJS.ProcessEnv) {
   const stored = parseThinkingThreshold(getSetting('ai_thinking_min_max_tokens', ''));
   if (stored !== null) return stored;
   const fromEnv = parseThinkingThreshold(env.AI_THINKING_MIN_MAX_TOKENS);
@@ -164,7 +172,11 @@ export function readAiThinkingMinMaxTokens(getSetting, env) {
 }
 
 /** 解密后的 AI 配置；只允许 reveal/连接测试使用，不得整体写入响应/审计。 */
-export function readAiConfig({ getSetting, decryptSecret }) {
+export function readAiConfig({ getSetting, decryptSecret }: SettingsClientContext): {
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+} {
   const encrypted = getSetting('ai_api_key', '');
   return {
     baseUrl: getSetting('ai_base_url', '') || DEFAULT_AI_BASE_URL,
@@ -173,7 +185,7 @@ export function readAiConfig({ getSetting, decryptSecret }) {
   };
 }
 
-export function getSettingsForClient(ctx) {
+export function getSettingsForClient(ctx: SettingsClientContext) {
   const { getSetting, maskSecret } = ctx;
   const ai = readAiConfig(ctx);
   return {
