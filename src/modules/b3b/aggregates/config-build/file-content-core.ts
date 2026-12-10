@@ -17,20 +17,56 @@ import {
 export const FILE_AGGREGATE_MAX_BYTES = 4 * 1024 * 1024;
 export const FILE_AGGREGATE_MAX_FEEDS = 5000;
 
-const FILE_KIND_BY_FORMAT = { opml: OPML_KIND, raw: 'raw' };
+interface FileAggregateInput {
+  name?: unknown;
+  config?: { format?: string; resourceIds?: unknown } | null;
+}
+
+interface FileResource {
+  id?: unknown;
+  kind?: unknown;
+  enabled?: unknown;
+  content?: unknown;
+}
+
+interface FileAggregateDeps {
+  findResourceById(id: number): FileResource | null;
+}
+
+interface SkippedMember {
+  id?: unknown;
+  reason: string;
+}
+
+interface OpmlFeed {
+  title: string;
+  xmlUrl: string;
+  htmlUrl: string;
+  category: string;
+}
+
+export interface FileAggregateResult {
+  content: string;
+  contentType: string;
+  stats: Record<string, unknown>;
+  partial: boolean;
+  skipped: SkippedMember[];
+}
+
+const FILE_KIND_BY_FORMAT: Record<string, string> = { opml: OPML_KIND, raw: 'raw' };
 const RAW_CONTENT_TYPE = 'text/plain; charset=utf-8';
 
-function unavailable() {
+function unavailable(): HttpError {
   return new HttpError(502, '文件聚合没有可用内容', { code: 'file_aggregate_unavailable' });
 }
 
-function gatherMembers(aggregate, deps) {
+function gatherMembers(aggregate: FileAggregateInput, deps: FileAggregateDeps) {
   const format = aggregate?.config?.format;
   const expectedKind = FILE_KIND_BY_FORMAT[format];
   if (!expectedKind) throw unavailable();
   const ids = Array.isArray(aggregate?.config?.resourceIds) ? aggregate.config.resourceIds : [];
-  const members = [];
-  const skipped = [];
+  const members: FileResource[] = [];
+  const skipped: SkippedMember[] = [];
   for (const rawId of ids) {
     const id = Number(rawId);
     const resource = Number.isInteger(id) && id > 0 ? deps.findResourceById(id) : null;
@@ -51,7 +87,7 @@ function gatherMembers(aggregate, deps) {
   return { format, expectedKind, ids, members, skipped };
 }
 
-function opacityFeed(feed) {
+function opacityFeed(feed: Record<string, unknown> | null | undefined): OpmlFeed | null {
   if (!feed || typeof feed !== 'object' || Array.isArray(feed)) return null;
   const title = String(feed.title ?? '').trim();
   const xmlUrl = String(feed.xmlUrl ?? '').trim();
@@ -64,9 +100,9 @@ function opacityFeed(feed) {
   };
 }
 
-function mergeOpmlFeeds(members, skipped) {
-  const feeds = [];
-  const seen = new Set();
+function mergeOpmlFeeds(members: FileResource[], skipped: SkippedMember[]) {
+  const feeds: OpmlFeed[] = [];
+  const seen = new Set<string>();
   let parsedMembers = 0;
   for (const resource of members) {
     const parsed = parseOpmlContent(resource.content);
@@ -88,7 +124,11 @@ function mergeOpmlFeeds(members, skipped) {
   return { feeds, parsedMembers };
 }
 
-function buildOpmlContent(aggregate, members, skipped) {
+function buildOpmlContent(
+  aggregate: FileAggregateInput,
+  members: FileResource[],
+  skipped: SkippedMember[],
+) {
   const { feeds, parsedMembers } = mergeOpmlFeeds(members, skipped);
   if (!parsedMembers) throw unavailable();
   const normalized = JSON.stringify(
@@ -112,7 +152,7 @@ function buildOpmlContent(aggregate, members, skipped) {
   };
 }
 
-function joinRawSegments(segments) {
+function joinRawSegments(segments: string[]): string {
   let body = '';
   for (const segment of segments) {
     if (body && !body.endsWith('\n')) body += '\n';
@@ -124,7 +164,7 @@ function joinRawSegments(segments) {
   return body;
 }
 
-function buildRawContent(aggregate, members) {
+function buildRawContent(aggregate: FileAggregateInput, members: FileResource[]) {
   const body = joinRawSegments(members.map((resource) => String(resource.content ?? '')));
   return {
     content: body,
@@ -142,7 +182,10 @@ function buildRawContent(aggregate, members) {
  * 生成文件聚合公开内容。返回 `{ content, contentType, stats, partial, skipped }`；
  * 全部成员不可用时抛 502（调用方输出通用文案），部分跳过时 partial=true。
  */
-export function buildFileAggregateContentWithDeps(aggregate, deps) {
+export function buildFileAggregateContentWithDeps(
+  aggregate: FileAggregateInput,
+  deps: FileAggregateDeps,
+): FileAggregateResult {
   const { format, ids, members, skipped } = gatherMembers(aggregate, deps);
   if (!members.length) throw unavailable();
   const built =

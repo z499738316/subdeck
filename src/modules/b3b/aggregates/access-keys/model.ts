@@ -11,7 +11,61 @@ export const ACCESS_KEY_VALUE_MIN = 16;
 export const ACCESS_KEY_VALUE_MAX = 128;
 export const LEGACY_KEY_NAME = '默认密钥';
 
-export const QUOTA_LIMITS = Object.freeze({
+export type QuotaKey = 'rpm' | 'tpm' | 'concurrency';
+
+export interface QuotaValue {
+  enabled: boolean;
+  rpm: number | null;
+  tpm: number | null;
+  concurrency: number | null;
+}
+
+export interface QuotaInput {
+  enabled?: unknown;
+  rpm?: unknown;
+  tpm?: unknown;
+  concurrency?: unknown;
+}
+
+export interface AccessKeyRow {
+  id?: unknown;
+  aggregate_id?: unknown;
+  name?: string;
+  remark?: string;
+  key_cipher?: string | null;
+  key_hint?: unknown;
+  key_digest?: unknown;
+  enabled?: unknown;
+  is_legacy?: unknown;
+  last_used_at?: unknown;
+  request_count?: unknown;
+  quota_enabled?: unknown;
+  quota_rpm?: number | null;
+  quota_tpm?: number | null;
+  quota_concurrency?: number | null;
+  created_at?: unknown;
+  updated_at?: unknown;
+}
+
+export interface AccessKeyView {
+  id: number;
+  name: string;
+  remark: string;
+  mask: string;
+  enabled: boolean;
+  isLegacy: boolean;
+  lastUsedAt: unknown;
+  requestCount: number;
+  createdAt: unknown;
+  quota: QuotaValue | null;
+}
+
+interface QuotaLimit {
+  min: number;
+  max: number;
+}
+
+export const QUOTA_LIMITS: Readonly<Record<QuotaKey, Readonly<QuotaLimit>>> = Object.freeze({
   rpm: Object.freeze({ min: 1, max: 10_000 }),
   tpm: Object.freeze({ min: 1, max: 100_000_000 }),
   concurrency: Object.freeze({ min: 1, max: 1_000 }),
@@ -22,7 +76,7 @@ export const DEFAULT_QUOTA = Object.freeze({ rpm: 60, tpm: 200_000, concurrency:
 const CONTROL_PATTERN = /[\p{Cc}\p{Cf}]/u;
 const PRINTABLE_VALUE = /^[\x21-\x7e]+$/;
 
-export function fieldError(path, message, status = 422) {
+export function fieldError(path: string, message: string, status = 422): never {
   throw new HttpError(status, '请求参数校验未通过', {
     code: status === 409 ? 'conflict' : 'validation_failed',
     fieldErrors: [{ path, message }],
@@ -30,7 +84,7 @@ export function fieldError(path, message, status = 422) {
 }
 
 /** 掩码最多暴露末 4 位；短密钥只显示 ****，长密钥才允许前 4 + 末 4。 */
-export function maskSecret(value) {
+export function maskSecret(value: unknown): string {
   const text = String(value ?? '');
   if (text.length <= 8) return '****';
   const tail = text.slice(-4);
@@ -38,14 +92,14 @@ export function maskSecret(value) {
   return `${text.slice(0, 4)}****${tail}`;
 }
 
-export function cleanKeyName(value) {
+export function cleanKeyName(value: unknown): string {
   return String(value ?? '')
     .replace(/[\p{Cc}\p{Cf}]/gu, '')
     .trim()
     .slice(0, ACCESS_KEY_NAME_MAX);
 }
 
-export function validateName(value) {
+export function validateName(value: unknown): string {
   const raw = typeof value === 'string' ? value : '';
   const name = raw.trim();
   if (!name) fieldError('body.name', '名称不能为空');
@@ -55,7 +109,7 @@ export function validateName(value) {
   return name;
 }
 
-export function validateRemark(value) {
+export function validateRemark(value: unknown): string {
   if (value === undefined || value === null) return '';
   const remark = String(value);
   if (CONTROL_PATTERN.test(remark)) fieldError('body.remark', '备注不能包含控制字符');
@@ -65,7 +119,7 @@ export function validateRemark(value) {
 }
 
 /** 自定义密钥值：可打印 ASCII、无空白/C0、16–128 字符；留空表示服务端生成。 */
-export function validateValue(value) {
+export function validateValue(value: unknown): string {
   if (value === undefined || value === null || value === '') return '';
   const text = String(value);
   if (
@@ -80,7 +134,7 @@ export function validateValue(value) {
   return text;
 }
 
-function quotaInt(value, key) {
+function quotaInt(value: unknown, key: QuotaKey): number | null {
   if (value === undefined || value === null || value === '') return null;
   const text = String(value).trim();
   if (!/^\d+$/.test(text)) fieldError(`body.quota.${key}`, quotaMessage(key));
@@ -91,7 +145,7 @@ function quotaInt(value, key) {
   return number;
 }
 
-function quotaMessage(key) {
+function quotaMessage(key: QuotaKey): string {
   const limit = QUOTA_LIMITS[key];
   const label = key === 'rpm' ? 'RPM' : key === 'tpm' ? 'TPM' : '并发';
   return `${label} 需为 ${limit.min}–${limit.max} 的整数`;
@@ -101,7 +155,10 @@ function quotaMessage(key) {
  * 配额输入归一：开启时至少一项非空；关闭时不校验三项但保留能解析的数值。
  * 返回 { enabled, rpm, tpm, concurrency }。
  */
-export function normalizeQuota(input, { aggregateKind, required = false } = {}) {
+export function normalizeQuota(
+  input: QuotaInput | null | undefined,
+  { aggregateKind, required = false }: { aggregateKind?: unknown; required?: boolean } = {},
+): QuotaValue {
   if (input === undefined || input === null) {
     if (required) fieldError('body.quota', '只有 AI 聚合支持密钥配额');
     return { enabled: false, rpm: null, tpm: null, concurrency: null };
@@ -119,7 +176,7 @@ export function normalizeQuota(input, { aggregateKind, required = false } = {}) 
   return { enabled, rpm, tpm, concurrency };
 }
 
-function quotaFieldOrNull(value, key) {
+function quotaFieldOrNull(value: unknown, key: QuotaKey): number | null {
   try {
     return quotaInt(value, key);
   } catch {
@@ -128,8 +185,8 @@ function quotaFieldOrNull(value, key) {
 }
 
 /** 密钥视图：永不包含明文/密文；配额只对 AI 聚合返回。 */
-export function keyView(row, aggregateKind) {
-  const quota =
+export function keyView(row: AccessKeyRow, aggregateKind: unknown): AccessKeyView {
+  const quota: QuotaValue | null =
     aggregateKind === 'ai'
       ? {
           enabled: Boolean(row.quota_enabled),

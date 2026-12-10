@@ -2,13 +2,118 @@
  * 聚合访问密钥仓库：参数绑定 SQL、事务、默认密钥镜像与统计更新。
  * 只与 aggregate_access_keys / aggregates 两张表交互；不加密、不记录明文。
  */
+import type { PlatformDatabase, SqlRow } from '../../../../types/db.js';
+import type { AccessKeyRow, QuotaValue } from './model.js';
+
 const KEY_COLUMNS = `id, aggregate_id, name, remark, key_cipher, key_hint, key_digest,
   enabled, is_legacy, last_used_at, request_count,
   quota_enabled, quota_rpm, quota_tpm, quota_concurrency, created_at, updated_at`;
 
 const KEY_ORDER = 'is_legacy DESC, created_at ASC, id ASC';
 
-function transaction(db, fn) {
+export interface KeyInsertRow {
+  aggregateId: number;
+  name: string;
+  remark?: string;
+  keyCipher: string;
+  keyHint?: string;
+  keyDigest: string;
+  enabled?: boolean;
+  isLegacy?: boolean;
+  quotaEnabled?: boolean;
+  quotaRpm?: number | null;
+  quotaTpm?: number | null;
+  quotaConcurrency?: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface KeyDetailsPatch {
+  name: string;
+  remark?: string;
+  quota: QuotaValue;
+  updatedAt: string;
+}
+
+export interface KeySecretPatch {
+  keyCipher: string;
+  keyHint?: string;
+  keyDigest: string;
+  updatedAt: string;
+}
+
+export interface AggregateKeyRow extends SqlRow {
+  id: number;
+  slug: string;
+  name: string;
+  kind: string;
+  access_token: string | null;
+  hidden: number;
+  access_keys_migrated: number;
+}
+
+export interface AggregateLinkRow extends SqlRow {
+  id: number;
+  slug: string;
+  name: string;
+  kind: string;
+  config: string | null;
+  access_token: string | null;
+  enabled: number;
+  hidden: number;
+  expires_at: string | null;
+  revision: number;
+  updated_at: string;
+}
+
+export interface MigrationRow extends SqlRow {
+  hidden?: number;
+  id: number;
+  kind: string;
+  access_token: string | null;
+  access_keys_migrated: number;
+}
+
+export interface AggregateKeyCountRow extends SqlRow {
+  aggregate_id: number;
+  total: number | null;
+  enabled: number | null;
+}
+
+export interface AccessKeyRepository {
+  transaction<T>(fn: () => T): T;
+  listRows(aggregateId: unknown): AccessKeyRow[];
+  findRow(aggregateId: unknown, keyId: unknown): AccessKeyRow | null;
+  findRowById(keyId: unknown): AccessKeyRow | null;
+  countRows(aggregateId: unknown): number;
+  countEnabled(aggregateId: unknown): number;
+  findByName(
+    aggregateId: unknown,
+    name: unknown,
+    options?: { excludeId?: unknown },
+  ): AccessKeyRow | null;
+  findByDigest(
+    aggregateId: unknown,
+    digest: unknown,
+    options?: { excludeId?: unknown },
+  ): AccessKeyRow | null;
+  insertRow(row: KeyInsertRow): number;
+  updateDetails(id: unknown, patch: KeyDetailsPatch): void;
+  updateSecret(id: unknown, patch: KeySecretPatch): void;
+  updateEnabled(id: unknown, enabled: unknown, updatedAt: string): void;
+  deleteRow(id: unknown): number;
+  deleteForAggregate(aggregateId: unknown): number;
+  firstEnabledRow(aggregateId: unknown): AccessKeyRow | null;
+  setLegacyMirror(aggregateId: unknown, token: unknown): void;
+  setMigrated(aggregateId: unknown, migrated: unknown): void;
+  findAggregateRow(aggregateId: unknown): AggregateKeyRow | null;
+  findLinkRow(aggregateId: unknown): AggregateLinkRow | null;
+  listRowsToMigrate(): MigrationRow[];
+  countKeysForAggregates(): AggregateKeyCountRow[];
+  touchUsage(keyId: unknown, nowMs: number): unknown;
+}
+
+function transaction<T>(db: PlatformDatabase, fn: () => T): T {
   db.exec('BEGIN IMMEDIATE');
   try {
     const result = fn();
@@ -24,31 +129,31 @@ function transaction(db, fn) {
   }
 }
 
-function listRows(db, aggregateId) {
+function listRows(db: PlatformDatabase, aggregateId: unknown): AccessKeyRow[] {
   return db
     .prepare(
       `SELECT ${KEY_COLUMNS} FROM aggregate_access_keys WHERE aggregate_id = ? ORDER BY ${KEY_ORDER}`,
     )
-    .all(Number(aggregateId));
+    .all(Number(aggregateId)) as AccessKeyRow[];
 }
 
-function findRow(db, aggregateId, keyId) {
+function findRow(db: PlatformDatabase, aggregateId: unknown, keyId: unknown): AccessKeyRow | null {
   return (
-    db
+    (db
       .prepare(`SELECT ${KEY_COLUMNS} FROM aggregate_access_keys WHERE id = ? AND aggregate_id = ?`)
-      .get(Number(keyId), Number(aggregateId)) || null
+      .get(Number(keyId), Number(aggregateId)) as AccessKeyRow) || null
   );
 }
 
-function findRowById(db, keyId) {
+function findRowById(db: PlatformDatabase, keyId: unknown): AccessKeyRow | null {
   return (
-    db
+    (db
       .prepare(`SELECT ${KEY_COLUMNS} FROM aggregate_access_keys WHERE id = ?`)
-      .get(Number(keyId)) || null
+      .get(Number(keyId)) as AccessKeyRow) || null
   );
 }
 
-function countRows(db, aggregateId) {
+function countRows(db: PlatformDatabase, aggregateId: unknown): number {
   return Number(
     db
       .prepare('SELECT COUNT(*) AS n FROM aggregate_access_keys WHERE aggregate_id = ?')
@@ -56,7 +161,7 @@ function countRows(db, aggregateId) {
   );
 }
 
-function countEnabled(db, aggregateId) {
+function countEnabled(db: PlatformDatabase, aggregateId: unknown): number {
   return Number(
     db
       .prepare(
@@ -66,29 +171,41 @@ function countEnabled(db, aggregateId) {
   );
 }
 
-function findByName(db, aggregateId, name, { excludeId = null } = {}) {
+function findByName(
+  db: PlatformDatabase,
+  aggregateId: unknown,
+  name: unknown,
+  { excludeId = null }: { excludeId?: unknown } = {},
+): AccessKeyRow | null {
   return (
-    db
+    (db
       .prepare(
         `SELECT ${KEY_COLUMNS} FROM aggregate_access_keys
           WHERE aggregate_id = ? AND name = ? COLLATE NOCASE AND id <> ?`,
       )
-      .get(Number(aggregateId), String(name), excludeId === null ? -1 : Number(excludeId)) || null
+      .get(Number(aggregateId), String(name), excludeId === null ? -1 : Number(excludeId)) as
+      AccessKeyRow | undefined) || null
   );
 }
 
-function findByDigest(db, aggregateId, digest, { excludeId = null } = {}) {
+function findByDigest(
+  db: PlatformDatabase,
+  aggregateId: unknown,
+  digest: unknown,
+  { excludeId = null }: { excludeId?: unknown } = {},
+): AccessKeyRow | null {
   return (
-    db
+    (db
       .prepare(
         `SELECT ${KEY_COLUMNS} FROM aggregate_access_keys
           WHERE aggregate_id = ? AND key_digest = ? AND id <> ?`,
       )
-      .get(Number(aggregateId), String(digest), excludeId === null ? -1 : Number(excludeId)) || null
+      .get(Number(aggregateId), String(digest), excludeId === null ? -1 : Number(excludeId)) as
+      AccessKeyRow | undefined) || null
   );
 }
 
-function insertRow(db, row) {
+function insertRow(db: PlatformDatabase, row: KeyInsertRow): number {
   const result = db
     .prepare(
       `INSERT INTO aggregate_access_keys
@@ -116,7 +233,11 @@ function insertRow(db, row) {
   return Number(result.lastInsertRowid);
 }
 
-function updateDetails(db, id, { name, remark, quota, updatedAt }) {
+function updateDetails(
+  db: PlatformDatabase,
+  id: unknown,
+  { name, remark, quota, updatedAt }: KeyDetailsPatch,
+): void {
   db.prepare(
     `UPDATE aggregate_access_keys SET
        name = ?, remark = ?, quota_enabled = ?, quota_rpm = ?, quota_tpm = ?,
@@ -134,7 +255,11 @@ function updateDetails(db, id, { name, remark, quota, updatedAt }) {
   );
 }
 
-function updateSecret(db, id, { keyCipher, keyHint, keyDigest, updatedAt }) {
+function updateSecret(
+  db: PlatformDatabase,
+  id: unknown,
+  { keyCipher, keyHint, keyDigest, updatedAt }: KeySecretPatch,
+): void {
   db.prepare(
     `UPDATE aggregate_access_keys SET
        key_cipher = ?, key_hint = ?, key_digest = ?, last_used_at = NULL, updated_at = ?
@@ -142,7 +267,12 @@ function updateSecret(db, id, { keyCipher, keyHint, keyDigest, updatedAt }) {
   ).run(String(keyCipher), String(keyHint || ''), String(keyDigest), updatedAt, Number(id));
 }
 
-function updateEnabled(db, id, enabled, updatedAt) {
+function updateEnabled(
+  db: PlatformDatabase,
+  id: unknown,
+  enabled: unknown,
+  updatedAt: string,
+): void {
   db.prepare('UPDATE aggregate_access_keys SET enabled = ?, updated_at = ? WHERE id = ?').run(
     enabled ? 1 : 0,
     updatedAt,
@@ -150,77 +280,77 @@ function updateEnabled(db, id, enabled, updatedAt) {
   );
 }
 
-function deleteRow(db, id) {
+function deleteRow(db: PlatformDatabase, id: unknown): number {
   return Number(
     db.prepare('DELETE FROM aggregate_access_keys WHERE id = ?').run(Number(id)).changes,
   );
 }
 
-function deleteForAggregate(db, aggregateId) {
+function deleteForAggregate(db: PlatformDatabase, aggregateId: unknown): number {
   return Number(
     db.prepare('DELETE FROM aggregate_access_keys WHERE aggregate_id = ?').run(Number(aggregateId))
       .changes,
   );
 }
 
-function firstEnabledRow(db, aggregateId) {
+function firstEnabledRow(db: PlatformDatabase, aggregateId: unknown): AccessKeyRow | null {
   return (
-    db
+    (db
       .prepare(
         `SELECT ${KEY_COLUMNS} FROM aggregate_access_keys
           WHERE aggregate_id = ? AND enabled = 1
           ORDER BY ${KEY_ORDER} LIMIT 1`,
       )
-      .get(Number(aggregateId)) || null
+      .get(Number(aggregateId)) as AccessKeyRow) || null
   );
 }
 
-function setLegacyMirror(db, aggregateId, token) {
+function setLegacyMirror(db: PlatformDatabase, aggregateId: unknown, token: unknown): void {
   db.prepare('UPDATE aggregates SET access_token = ? WHERE id = ?').run(
     token === null || token === undefined || token === '' ? null : String(token),
     Number(aggregateId),
   );
 }
 
-function setMigrated(db, aggregateId, migrated) {
+function setMigrated(db: PlatformDatabase, aggregateId: unknown, migrated: unknown): void {
   db.prepare('UPDATE aggregates SET access_keys_migrated = ? WHERE id = ?').run(
     migrated ? 1 : 0,
     Number(aggregateId),
   );
 }
 
-function findAggregateRow(db, aggregateId) {
+function findAggregateRow(db: PlatformDatabase, aggregateId: unknown): AggregateKeyRow | null {
   return (
-    db
+    (db
       .prepare(
         'SELECT id, slug, name, kind, access_token, hidden, access_keys_migrated FROM aggregates WHERE id = ?',
       )
-      .get(Number(aggregateId)) || null
+      .get(Number(aggregateId)) as AggregateKeyRow) || null
   );
 }
 
-function findLinkRow(db, aggregateId) {
+function findLinkRow(db: PlatformDatabase, aggregateId: unknown): AggregateLinkRow | null {
   return (
-    db
+    (db
       .prepare(
         `SELECT id, slug, name, kind, config, access_token, enabled, hidden, expires_at,
                 revision, updated_at
            FROM aggregates WHERE id = ?`,
       )
-      .get(Number(aggregateId)) || null
+      .get(Number(aggregateId)) as AggregateLinkRow) || null
   );
 }
 
-function listRowsToMigrate(db) {
+function listRowsToMigrate(db: PlatformDatabase): MigrationRow[] {
   return db
     .prepare(
       `SELECT id, kind, access_token, access_keys_migrated FROM aggregates
         WHERE hidden = 0 AND access_keys_migrated = 0 ORDER BY id ASC`,
     )
-    .all();
+    .all() as MigrationRow[];
 }
 
-function countKeysForAggregates(db) {
+function countKeysForAggregates(db: PlatformDatabase): AggregateKeyCountRow[] {
   return db
     .prepare(
       `SELECT aggregate_id,
@@ -228,10 +358,10 @@ function countKeysForAggregates(db) {
               SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END) AS enabled
          FROM aggregate_access_keys GROUP BY aggregate_id`,
     )
-    .all();
+    .all() as AggregateKeyCountRow[];
 }
 
-function touchUsage(db, keyId, nowMs) {
+function touchUsage(db: PlatformDatabase, keyId: unknown, nowMs: number) {
   const current = new Date(nowMs).toISOString();
   const threshold = new Date(nowMs - 60_000).toISOString();
   return db
@@ -245,7 +375,7 @@ function touchUsage(db, keyId, nowMs) {
     .run(threshold, current, Number(keyId));
 }
 
-export function createAccessKeyRepository(db) {
+export function createAccessKeyRepository(db: PlatformDatabase): AccessKeyRepository {
   if (!db || typeof db.prepare !== 'function') throw new Error('访问密钥仓库需要数据库连接');
   return {
     transaction: (fn) => transaction(db, fn),

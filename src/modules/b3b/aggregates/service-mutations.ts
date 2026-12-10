@@ -7,8 +7,46 @@ import {
   normalizeAiBudget,
 } from '../../../shared/ai/budget-config.js';
 import { isAggregateExpired } from '../../../shared/aggregate-expiry.js';
+import type { PlatformDatabase } from '../../../types/db.js';
+import type { AggregateRow } from './repository.js';
+import type { InternalAggregate } from './views.js';
 
-function usageOf(db, aggregateId, period, now) {
+interface MutationRepository {
+  findRowById(id: unknown): AggregateRow | null;
+  updateBudgetCas(
+    id: unknown,
+    expectedRevision: unknown,
+    budgetValue: unknown,
+    hasBudget: unknown,
+    now: string,
+  ): { changes?: number | bigint };
+  setEnabledCas(
+    id: unknown,
+    expectedRevision: unknown,
+    enabled: unknown,
+    now: string,
+  ): { changes?: number | bigint };
+  clearSubscriptionContentCache(id: unknown): number;
+}
+
+interface MutationViews {
+  rowToAggregate(row: AggregateRow | null): InternalAggregate | null;
+  serializeView(aggregate: InternalAggregate | null, options?: { detail?: boolean }): unknown;
+}
+
+interface MutationContext {
+  db: PlatformDatabase;
+  repository: MutationRepository;
+  views: MutationViews;
+  clock: () => number;
+  requireInternal: (id: unknown) => InternalAggregate;
+}
+
+interface BudgetInput {
+  budget?: unknown;
+}
+
+function usageOf(db: PlatformDatabase, aggregateId: unknown, period: string, now: number) {
   const { key } = budgetPeriodRange(period, now);
   const row = db
     .prepare(
@@ -16,7 +54,7 @@ function usageOf(db, aggregateId, period, now) {
        WHERE scope_type = 'aggregate' AND scope_id = ? AND period_type = ? AND period_key = ?`,
     )
     .get(Number(aggregateId), period, key);
-  const num = (value) => {
+  const num = (value: unknown) => {
     const n = Number(value);
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
@@ -41,13 +79,13 @@ function usageOf(db, aggregateId, period, now) {
   };
 }
 
-function requireAi(aggregate) {
+function requireAi(aggregate: InternalAggregate): void {
   if (aggregate.kind !== 'ai') {
     throw new HttpError(400, '该聚合不是 AI 聚合', { code: 'validation_failed' });
   }
 }
 
-function aiBudgetGet(ctx, id) {
+function aiBudgetGet(ctx: MutationContext, id: unknown) {
   const aggregate = ctx.requireInternal(id);
   requireAi(aggregate);
   const now = ctx.clock();
@@ -57,7 +95,7 @@ function aiBudgetGet(ctx, id) {
   };
 }
 
-function validateBudget(input) {
+function validateBudget(input: BudgetInput) {
   if (!Object.prototype.hasOwnProperty.call(input, 'budget')) {
     throw new HttpError(422, '请求参数校验未通过', {
       code: 'validation_failed',
@@ -87,7 +125,7 @@ function validateBudget(input) {
  * A14 只改 config.budget：读当前 revision 后做字段级条件 UPDATE（JSON 原子更新），
  * 不再整份 config 读-改-写，也不在 CAS 失败后用旧快照重试覆盖其他配置。
  */
-function writeBudget(ctx, id, budgetValue) {
+function writeBudget(ctx: MutationContext, id: unknown, budgetValue: unknown): boolean {
   const now = new Date(ctx.clock()).toISOString();
   const hasBudget = budgetHasConfig(budgetValue);
   let current = ctx.repository.findRowById(id);
@@ -102,7 +140,7 @@ function writeBudget(ctx, id, budgetValue) {
   return Number(result.changes || 0) === 1;
 }
 
-function aiBudgetUpdate(ctx, id, input = {}) {
+function aiBudgetUpdate(ctx: MutationContext, id: unknown, input: BudgetInput = {}) {
   const aggregate = ctx.requireInternal(id);
   requireAi(aggregate);
   const value = validateBudget(input);
@@ -122,7 +160,12 @@ function aiBudgetUpdate(ctx, id, input = {}) {
   };
 }
 
-function setEnabled(ctx, id, enabled, expectedRevision) {
+function setEnabled(
+  ctx: MutationContext,
+  id: unknown,
+  enabled: unknown,
+  expectedRevision: unknown,
+) {
   const aggregate = ctx.requireInternal(id);
   if (enabled && isAggregateExpired(aggregate.expiresAt)) {
     throw new HttpError(409, '有效期已过，请先续期', { code: 'aggregate_expired' });
@@ -149,7 +192,7 @@ function setEnabled(ctx, id, enabled, expectedRevision) {
   };
 }
 
-function clearContentCache(ctx, id) {
+function clearContentCache(ctx: MutationContext, id: unknown) {
   const aggregate = ctx.requireInternal(id);
   if (aggregate.kind !== 'substore') {
     throw new HttpError(409, '只有订阅聚合支持内容快照', { code: 'conflict' });
@@ -158,12 +201,19 @@ function clearContentCache(ctx, id) {
   return { cleared, audit: { cleared } };
 }
 
-export function createAggregateMutationService({ db, repository, views, clock, requireInternal }) {
-  const ctx = { db, repository, views, clock, requireInternal };
+export function createAggregateMutationService({
+  db,
+  repository,
+  views,
+  clock,
+  requireInternal,
+}: MutationContext) {
+  const ctx: MutationContext = { db, repository, views, clock, requireInternal };
   return {
-    aiBudgetGet: (...args) => aiBudgetGet(ctx, ...args),
-    aiBudgetUpdate: (...args) => aiBudgetUpdate(ctx, ...args),
-    setEnabled: (...args) => setEnabled(ctx, ...args),
-    clearContentCache: (...args) => clearContentCache(ctx, ...args),
+    aiBudgetGet: (...args: [id: unknown]) => aiBudgetGet(ctx, ...args),
+    aiBudgetUpdate: (...args: [id: unknown, input?: BudgetInput]) => aiBudgetUpdate(ctx, ...args),
+    setEnabled: (...args: [id: unknown, enabled: unknown, expectedRevision: unknown]) =>
+      setEnabled(ctx, ...args),
+    clearContentCache: (...args: [id: unknown]) => clearContentCache(ctx, ...args),
   };
 }

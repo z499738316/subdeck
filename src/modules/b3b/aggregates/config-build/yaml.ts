@@ -9,14 +9,21 @@ import { quote, replaceBaseTemplate } from '../../../../shared/string.js';
 
 export { quote };
 
-export const AGGREGATE_GROUPS = {
+interface AggregateGroupNames {
+  proxy: string;
+  auto: string;
+  direct: string;
+  match: string;
+}
+
+export const AGGREGATE_GROUPS: AggregateGroupNames = {
   proxy: '🚀 节点选择',
   auto: '♻️ 自动选择',
   direct: '🎯 全球直连',
   match: '🐟 漏网之鱼',
 };
 
-export const AGGREGATE_POLICIES = [
+export const AGGREGATE_POLICIES: string[] = [
   AGGREGATE_GROUPS.proxy,
   AGGREGATE_GROUPS.auto,
   AGGREGATE_GROUPS.direct,
@@ -24,7 +31,7 @@ export const AGGREGATE_POLICIES = [
   'REJECT',
 ];
 
-const RESERVED_NODE_NAMES = new Set([
+const RESERVED_NODE_NAMES = new Set<string>([
   ...Object.values(AGGREGATE_GROUPS),
   'DIRECT',
   'REJECT',
@@ -32,18 +39,18 @@ const RESERVED_NODE_NAMES = new Set([
   'PASS',
 ]);
 
-export function comment(value) {
+export function comment(value: unknown): string {
   return String(value ?? '').replace(/[\r\n]+/g, ' ');
 }
 
-export function sanitizeProviderName(value) {
+export function sanitizeProviderName(value: unknown): string {
   const name = String(value || '')
     .replace(/[^A-Za-z0-9_-]/g, '_')
     .replace(/^_+/, '');
   return name || 'rules';
 }
 
-export function uniqueNodeName(original, used) {
+export function uniqueNodeName(original: unknown, used: Set<string>): string {
   let base = String(original || '').trim();
   if (!base) return '';
   if (RESERVED_NODE_NAMES.has(base)) base = `${base} (节点)`;
@@ -57,7 +64,13 @@ export function uniqueNodeName(original, used) {
   return candidate;
 }
 
-export function pushGroup(lines, name, type, proxies, extra = []) {
+export function pushGroup(
+  lines: string[],
+  name: unknown,
+  type: unknown,
+  proxies: unknown[],
+  extra: string[] = [],
+): void {
   lines.push(`  - name: ${quote(name)}`);
   lines.push(`    type: ${type}`);
   for (const line of extra) lines.push(`    ${line}`);
@@ -65,6 +78,6 @@ export function pushGroup(lines, name, type, proxies, extra = []) {
   for (const proxyName of proxies) lines.push(`      - ${quote(proxyName)}`);
 }
 
-export function renderAggregateContent(content, baseUrl) {
+export function renderAggregateContent(content: unknown, baseUrl: unknown): string {
   return replaceBaseTemplate(content, baseUrl);
 }

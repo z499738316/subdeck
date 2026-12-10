@@ -11,15 +11,133 @@ import {
   resolveAggregateTargets,
   resolveTargetRow,
 } from '../../../../shared/ai/aggregate-targets.js';
+import type { ProfileContentResult } from '../../../profile/content/core.js';
+import type { RulesContentResult } from './rules-content-core.js';
+import type { FileAggregateResult } from './file-content-core.js';
 
-function normalizeFailure(deps, errors, fieldErrors, warnings) {
+interface NormalizeFieldError {
+  field?: unknown;
+  message?: unknown;
+}
+
+export interface NormalizedAggregateValue {
+  id?: number;
+  kind: string;
+  slug: string;
+  name: string;
+  config?: Record<string, unknown>;
+  accessToken?: string | null;
+  ruleIds?: unknown[];
+  collection?: string;
+  options?: Record<string, unknown>;
+  updatedAt?: string;
+  enabled?: unknown;
+  [key: string]: unknown;
+}
+
+interface NormalizeResult {
+  errors: string[];
+  warnings: string[];
+  fieldErrors?: NormalizeFieldError[];
+  value: NormalizedAggregateValue;
+}
+
+interface PreviewResource {
+  kind?: unknown;
+  id?: unknown;
+  name?: unknown;
+  enabled?: unknown;
+  ai?: { protocol?: unknown; hasKey?: unknown; auth?: unknown };
+}
+
+interface BookSourcePreviewResult {
+  content: unknown;
+  contentType: unknown;
+  stats: Record<string, unknown>;
+  skipped: unknown[];
+  warnings: string[];
+}
+
+interface HealthPreview {
+  warnings?: string[];
+}
+
+interface TvboxPreview {
+  content: unknown;
+  warnings: string[];
+  multiRepo?: boolean;
+  [key: string]: unknown;
+}
+
+interface GeneratedAggregateConfig {
+  content: unknown;
+  stats: unknown;
+}
+
+export interface PreviewConfigDeps {
+  normalizeAggregateInput(input: unknown): NormalizeResult;
+  normalizeError?(
+    errors: string[],
+    fieldErrors: NormalizeFieldError[] | undefined,
+    warnings: string[],
+  ): unknown;
+  buildRulesAggregateContent(aggregate: NormalizedAggregateValue): RulesContentResult;
+  buildBookSourceAggregateContent(aggregate: NormalizedAggregateValue): BookSourcePreviewResult;
+  previewBookSourceHealthAggregate?(input: {
+    mode?: unknown;
+    resourceIds?: unknown;
+    healthFilter?: unknown;
+  }): HealthPreview | null;
+  previewTvboxAggregate(
+    config: unknown,
+    baseUrl: unknown,
+    aggregate: NormalizedAggregateValue,
+  ): TvboxPreview;
+  buildProfileContent(
+    aggregate: NormalizedAggregateValue,
+    options: { baseUrl?: unknown; maskTokens: boolean; createLinks: boolean },
+  ): ProfileContentResult;
+  buildFileAggregateContent(aggregate: NormalizedAggregateValue): FileAggregateResult;
+  buildAggregateConfig(
+    aggregate: NormalizedAggregateValue,
+    deps: PreviewConfigDeps,
+  ): Promise<GeneratedAggregateConfig>;
+  renderAggregateContent(content: unknown, baseUrl: unknown): string;
+  findResourceById(id: unknown): PreviewResource | null;
+}
+
+interface PreviewAiTarget {
+  id: unknown;
+  name: unknown;
+  model: string;
+  mappings: string[];
+  type: string;
+  priority: number;
+  weight: number;
+  protocol: unknown;
+  endpointTypes: unknown[];
+  enabled: boolean;
+  hasKey: boolean;
+  auth: unknown;
+}
+
+function normalizeFailure(
+  deps: PreviewConfigDeps,
+  errors: string[],
+  fieldErrors: NormalizeFieldError[] | undefined,
+  warnings: string[],
+): unknown {
   if (typeof deps.normalizeError === 'function') {
     return deps.normalizeError(errors, fieldErrors, warnings);
   }
   return new HttpError(400, errors[0], { errors });
 }
 
-function previewRulesConfig(value, warnings, deps) {
+function previewRulesConfig(
+  value: NormalizedAggregateValue,
+  warnings: string[],
+  deps: PreviewConfigDeps,
+) {
   const result = deps.buildRulesAggregateContent({
     ...value,
     id: 0,
@@ -36,8 +154,12 @@ function previewRulesConfig(value, warnings, deps) {
   };
 }
 
-function previewBookSourceConfig(value, warnings, deps) {
-  let result;
+function previewBookSourceConfig(
+  value: NormalizedAggregateValue,
+  warnings: string[],
+  deps: PreviewConfigDeps,
+) {
+  let result: BookSourcePreviewResult;
   try {
     result = deps.buildBookSourceAggregateContent({
       ...value,
@@ -71,9 +193,9 @@ function previewBookSourceConfig(value, warnings, deps) {
   };
 }
 
-function previewAiTargets(value, deps) {
+function previewAiTargets(value: NormalizedAggregateValue, deps: PreviewConfigDeps) {
   const resolved = resolveAggregateTargets(value.config, deps.findResourceById);
-  const targets = [];
+  const targets: PreviewAiTarget[] = [];
   for (const target of resolved.targets) {
     const resource = deps.findResourceById(target.resourceId);
     const hit = resolveTargetRow(target, resource);
@@ -98,7 +220,12 @@ function previewAiTargets(value, deps) {
   return { mode: resolved.mode, targets };
 }
 
-function previewAiConfig(value, warnings, deps, baseUrl) {
+function previewAiConfig(
+  value: NormalizedAggregateValue,
+  warnings: string[],
+  deps: PreviewConfigDeps,
+  baseUrl: unknown,
+) {
   const preview = previewAiTargets(value, deps);
   const models = preview.targets.flatMap((target) =>
     target.mappings.map((mapping) => ({ ...target, model: mapping })),
@@ -121,7 +248,12 @@ function previewAiConfig(value, warnings, deps, baseUrl) {
   };
 }
 
-function previewProfileConfig(value, warnings, deps, baseUrl) {
+function previewProfileConfig(
+  value: NormalizedAggregateValue,
+  warnings: string[],
+  deps: PreviewConfigDeps,
+  baseUrl: unknown,
+) {
   const generated = deps.buildProfileContent(
     { ...value, id: 0, name: value.name },
     { baseUrl, maskTokens: true, createLinks: false },
@@ -137,7 +269,11 @@ function previewProfileConfig(value, warnings, deps, baseUrl) {
   };
 }
 
-function previewFileConfig(value, warnings, deps) {
+function previewFileConfig(
+  value: NormalizedAggregateValue,
+  warnings: string[],
+  deps: PreviewConfigDeps,
+): Record<string, unknown> {
   try {
     const built = deps.buildFileAggregateContent(value);
     return {
@@ -160,7 +296,12 @@ function previewFileConfig(value, warnings, deps) {
   }
 }
 
-async function previewSubstoreConfig(value, warnings, baseUrl, deps) {
+async function previewSubstoreConfig(
+  value: NormalizedAggregateValue,
+  warnings: string[],
+  baseUrl: unknown,
+  deps: PreviewConfigDeps,
+) {
   const generated = await deps.buildAggregateConfig(value, deps);
   return {
     kind: 'substore',
@@ -170,7 +311,11 @@ async function previewSubstoreConfig(value, warnings, baseUrl, deps) {
   };
 }
 
-export async function previewConfigFromInput(input, baseUrl, deps) {
+export async function previewConfigFromInput(
+  input: unknown,
+  baseUrl: unknown,
+  deps: PreviewConfigDeps,
+): Promise<Record<string, unknown>> {
   const { errors, warnings, fieldErrors, value } = deps.normalizeAggregateInput(input);
   if (errors.length) throw normalizeFailure(deps, errors, fieldErrors, warnings);
 

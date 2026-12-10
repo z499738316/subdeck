@@ -2,25 +2,55 @@
 import { HttpError } from '../../../../infra/errors.js';
 import { buildAggregateLink } from '../links.js';
 import { LEGACY_KEY_NAME, maskSecret } from './model.js';
+import type {
+  AccessKeyRepository,
+  AggregateKeyRow,
+  AggregateLinkRow,
+  KeyInsertRow,
+} from './repository.js';
+import type { B3bCrypto } from '../../crypto.js';
+import type { AccessKeyRow } from './model.js';
 
-export function conflictError(field, message) {
+export interface AccessKeyQuotaState {
+  forget?(keyId: number): unknown;
+}
+
+export interface AccessKeyLogger {
+  warn(message: string, meta?: Record<string, unknown>): void;
+}
+
+export interface AccessKeyContext {
+  repository: AccessKeyRepository;
+  crypto: B3bCrypto;
+  clock: () => number;
+  quotaState: AccessKeyQuotaState | null;
+  logger: AccessKeyLogger;
+}
+
+export interface EncryptedValue {
+  keyCipher: string;
+  keyDigest: string;
+  keyHint: string;
+}
+
+export function conflictError(field: string, message: string): HttpError {
   return new HttpError(409, '资源冲突', {
     code: 'conflict',
     fieldErrors: [{ path: field, message }],
   });
 }
 
-export function keyNotFound() {
+export function keyNotFound(): HttpError {
   return new HttpError(404, '密钥不存在', { code: 'not_found' });
 }
 
-export function secretKeyMissing() {
+export function secretKeyMissing(): HttpError {
   return new HttpError(503, '服务器缺少 secret.key，无法保存访问密钥', {
     code: 'secret_key_missing',
   });
 }
 
-export function encryptValue(ctx, value) {
+export function encryptValue(ctx: AccessKeyContext, value: unknown): EncryptedValue {
   if (!ctx.crypto.keyPresent) throw secretKeyMissing();
   try {
     return {
@@ -33,7 +63,7 @@ export function encryptValue(ctx, value) {
   }
 }
 
-export function digestOf(ctx, value) {
+export function digestOf(ctx: AccessKeyContext, value: unknown): string {
   if (!ctx.crypto.keyPresent) throw secretKeyMissing();
   try {
     return ctx.crypto.digestSecret(value);
@@ -42,7 +72,7 @@ export function digestOf(ctx, value) {
   }
 }
 
-export function refreshMirror(ctx, aggregateId) {
+export function refreshMirror(ctx: AccessKeyContext, aggregateId: unknown): void {
   const row = ctx.repository.firstEnabledRow(aggregateId);
   let value = null;
   if (row) {
@@ -59,7 +89,7 @@ export function refreshMirror(ctx, aggregateId) {
  * 清理网关配额层中该密钥的窗口/并发状态（内存）。
  * 未接线（纯 b3b 装配）或清理异常不阻塞管理操作。
  */
-export function forgetQuota(ctx, keyId) {
+export function forgetQuota(ctx: AccessKeyContext, keyId: unknown): void {
   try {
     ctx.quotaState?.forget?.(Number(keyId));
   } catch {
@@ -67,7 +97,7 @@ export function forgetQuota(ctx, keyId) {
   }
 }
 
-export function requireAggregate(ctx, aggregateId) {
+export function requireAggregate(ctx: AccessKeyContext, aggregateId: unknown): AggregateKeyRow {
   const row = ctx.repository.findAggregateRow(aggregateId);
   if (!row || Number(row.hidden) === 1) {
     throw new HttpError(404, '聚合配置不存在', { code: 'not_found' });
@@ -75,13 +105,13 @@ export function requireAggregate(ctx, aggregateId) {
   return row;
 }
 
-export function aggregateForLink(ctx, aggregateId) {
+export function aggregateForLink(ctx: AccessKeyContext, aggregateId: unknown): AggregateLinkRow {
   const row = ctx.repository.findLinkRow(aggregateId);
   if (!row) throw new HttpError(404, '聚合配置不存在', { code: 'not_found' });
   return row;
 }
 
-function parseConfig(text) {
+function parseConfig(text: string): Record<string, unknown> {
   try {
     const parsed = JSON.parse(text || '{}');
     return parsed && typeof parsed === 'object' ? parsed : {};
@@ -91,7 +121,12 @@ function parseConfig(text) {
 }
 
 /** 用本次密钥生成完整链接；密钥值只存在于返回值，不写日志。 */
-export function keyUrl(ctx, aggregateId, value, baseUrl) {
+export function keyUrl(
+  ctx: AccessKeyContext,
+  aggregateId: unknown,
+  value: unknown,
+  baseUrl: unknown,
+): string {
   const aggregate = aggregateForLink(ctx, aggregateId);
   return buildAggregateLink({
     baseUrl: String(baseUrl || ''),
@@ -107,7 +142,12 @@ export function keyUrl(ctx, aggregateId, value, baseUrl) {
   }).url;
 }
 
-export function auditKey(row, aggregate, fields, extra = null) {
+export function auditKey(
+  row: AccessKeyRow,
+  aggregate: { kind?: unknown },
+  fields: string[],
+  extra: unknown = null,
+): Record<string, unknown> {
   return {
     keyId: Number(row.id),
     keyName: String(row.name || ''),
@@ -118,7 +158,11 @@ export function auditKey(row, aggregate, fields, extra = null) {
 }
 
 /** 预置的默认密钥行（迁移/旧字段同步共用）。 */
-export function legacyRowValues(aggregateId, encrypted, now) {
+export function legacyRowValues(
+  aggregateId: number,
+  encrypted: EncryptedValue,
+  now: string,
+): KeyInsertRow {
   return {
     aggregateId,
     name: LEGACY_KEY_NAME,

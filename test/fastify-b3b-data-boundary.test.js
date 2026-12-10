@@ -354,6 +354,31 @@ const B3B_TS = [
   'src/modules/b3b/subscription-id.ts',
   'src/modules/b3b/substore-client.ts',
   'src/modules/b3b/text.ts',
+  'src/modules/b3b/aggregates/access-keys/auth.ts',
+  'src/modules/b3b/aggregates/access-keys/migrate.ts',
+  'src/modules/b3b/aggregates/access-keys/model.ts',
+  'src/modules/b3b/aggregates/access-keys/repository.ts',
+  'src/modules/b3b/aggregates/access-keys/service.ts',
+  'src/modules/b3b/aggregates/access-keys/support.ts',
+  'src/modules/b3b/aggregates/bind.ts',
+  'src/modules/b3b/aggregates/config-build/collection-core.ts',
+  'src/modules/b3b/aggregates/config-build/file-content-core.ts',
+  'src/modules/b3b/aggregates/config-build/generate-core.ts',
+  'src/modules/b3b/aggregates/config-build/preview-core.ts',
+  'src/modules/b3b/aggregates/config-build/rules-content-core.ts',
+  'src/modules/b3b/aggregates/config-build/yaml.ts',
+  'src/modules/b3b/aggregates/content.ts',
+  'src/modules/b3b/aggregates/gateway.ts',
+  'src/modules/b3b/aggregates/links.ts',
+  'src/modules/b3b/aggregates/normalize.ts',
+  'src/modules/b3b/aggregates/preview.ts',
+  'src/modules/b3b/aggregates/repository-data.ts',
+  'src/modules/b3b/aggregates/repository.ts',
+  'src/modules/b3b/aggregates/service-mutations.ts',
+  'src/modules/b3b/aggregates/service-profile.ts',
+  'src/modules/b3b/aggregates/service.ts',
+  'src/modules/b3b/aggregates/versions.ts',
+  'src/modules/b3b/aggregates/views.ts',
 ];
 
 function assertB3bTsReachable(checked) {
@@ -403,7 +428,7 @@ test('新代码 import 图无旧 db/crypto/paths/门面；旧 HTTP/旧 DB 路径
   ]) {
     assert.ok(checked.includes(rel), `B3b import 图必须到达 ${rel}`);
   }
-  // 批次 5b：b3b 24 个迁移 .ts 必须在导入图中可达（清单见模块级 B3B_TS）。
+  // 批次 5b/5c：b3b 49 个迁移 .ts 必须在导入图中可达（清单见模块级 B3B_TS）。
   assertB3bTsReachable(checked);
   // 装配根静态 import 图同样不得携带旧 db/crypto/paths/门面；
   // B7 起 auth 只接受注入，不再有懒加载旧门面的动态 import。

@@ -1,11 +1,79 @@
 /* B3b aggregates profile 版本历史（config_json 快照，不含 token/URL）。 */
 import { HttpError } from '../../../infra/errors.js';
+import type {
+  AggregateVersionInsert,
+  AggregateVersionRow,
+  VersionCleanupRow,
+} from './repository-data.js';
+import type { InternalAggregate } from './views.js';
+import type { AggregateRow } from './repository.js';
 
 export const AGGREGATE_VERSION_NOTE =
   '版本只保存整包配置快照，不含访问密钥；恢复后会按当前成员重新生成。';
 const CLEANUP_BATCH_SIZE = 500;
 
-function parseJson(value, fallback) {
+interface VersionMetaOptions {
+  currentHash?: string;
+  currentVersionNo?: number | null;
+}
+
+interface VersionRecordOptions {
+  source?: string;
+  actor?: string;
+  previousConfig?: unknown;
+  restoredFromVersionNo?: unknown;
+}
+
+interface VersionRetention {
+  count?: unknown;
+  days?: unknown;
+}
+
+interface VersionContent {
+  normalizeProfileConfig(raw: unknown, options?: unknown): { config: unknown };
+  profileVersionHash(config: unknown): string;
+  profileVersionText(config: unknown): string;
+  summarizeProfileVersion(previous: unknown, next: unknown): unknown;
+}
+
+interface VersionRepository {
+  findAggregateVersionByHash(aggregateId: unknown, hash: unknown): AggregateVersionRow | null;
+  findAggregateVersionRow(id: unknown, aggregateId: unknown): AggregateVersionRow | null;
+  findLatestAggregateVersion(aggregateId: unknown): AggregateVersionRow | null;
+  insertAggregateVersion(row: AggregateVersionInsert): AggregateVersionRow;
+  listAggregateVersionRows(
+    aggregateId: unknown,
+    limit: unknown,
+    offset: unknown,
+  ): AggregateVersionRow[];
+  countAggregateVersions(aggregateId: unknown): number;
+  listAggregateVersionRowsForDiff(aggregateId: unknown): AggregateVersionRow[];
+  listAggregateVersionRowsForCleanup(aggregateId: unknown): VersionCleanupRow[];
+  deleteAggregateVersionRows(ids: number[]): { changes?: number | bigint };
+  updateConfigCas(
+    id: unknown,
+    expectedRevision: unknown,
+    config: unknown,
+    now: string,
+  ): { changes?: number | bigint };
+  findRowById(id: unknown): AggregateRow | null;
+}
+
+interface VersionStoreDeps {
+  repository: VersionRepository;
+  content: VersionContent;
+  clock?: () => number;
+  readRetention: () => VersionRetention;
+}
+
+interface VersionStoreContext {
+  repository: VersionRepository;
+  content: VersionContent;
+  clock: () => number;
+  readRetention: () => VersionRetention;
+}
+
+function parseJson(value: string | null | undefined, fallback: unknown) {
   try {
     const parsed = JSON.parse(value ?? '');
     return parsed && typeof parsed === 'object' ? parsed : fallback;
@@ -14,7 +82,10 @@ function parseJson(value, fallback) {
   }
 }
 
-function versionMeta(row, { currentHash = '', currentVersionNo = null } = {}) {
+function versionMeta(
+  row: AggregateVersionRow,
+  { currentHash = '', currentVersionNo = null }: VersionMetaOptions = {},
+) {
   return {
     id: Number(row.id),
     versionNo: Number(row.version_no),
@@ -36,7 +107,7 @@ function versionMeta(row, { currentHash = '', currentVersionNo = null } = {}) {
   };
 }
 
-function versionMetaForDiff(row) {
+function versionMetaForDiff(row: AggregateVersionRow) {
   return {
     id: Number(row.id),
     versionNo: Number(row.version_no),
@@ -49,22 +120,22 @@ function versionMetaForDiff(row) {
   };
 }
 
-function normalizedConfig(ctx, aggregate) {
+function normalizedConfig(ctx: VersionStoreContext, aggregate: InternalAggregate): unknown {
   return ctx.content.normalizeProfileConfig(aggregate?.config || {}, { strict: false }).config;
 }
 
-function currentVersion(ctx, aggregate) {
+function currentVersion(ctx: VersionStoreContext, aggregate: InternalAggregate) {
   const hash = ctx.content.profileVersionHash(normalizedConfig(ctx, aggregate));
   return { row: ctx.repository.findAggregateVersionByHash(aggregate.id, hash), hash };
 }
 
-function cleanup(ctx, aggregateId) {
+function cleanup(ctx: VersionStoreContext, aggregateId: unknown): number {
   const retention = ctx.readRetention();
   const count = Math.max(1, Number(retention?.count) || 50);
   const days = Math.max(1, Number(retention?.days) || 180);
   const cutoff = new Date(ctx.clock() - days * 86400_000).toISOString();
   const rows = ctx.repository.listAggregateVersionRowsForCleanup(aggregateId);
-  const removeIds = [];
+  const removeIds: number[] = [];
   rows.forEach((row, index) => {
     if (index === 0) return;
     if (index >= count || row.created_at < cutoff) removeIds.push(Number(row.id));
@@ -78,7 +149,11 @@ function cleanup(ctx, aggregateId) {
   return removed;
 }
 
-function record(ctx, aggregate, options = {}) {
+function record(
+  ctx: VersionStoreContext,
+  aggregate: InternalAggregate,
+  options: VersionRecordOptions = {},
+) {
   const source = options.source || 'manual';
   const config = normalizedConfig(ctx, aggregate);
   const text = ctx.content.profileVersionText(config);
@@ -108,7 +183,18 @@ function record(ctx, aggregate, options = {}) {
   return { created: true, version: versionMeta(row, { currentHash: hash }) };
 }
 
-function recordSafe(ctx, aggregate, options = {}) {
+interface VersionRecordResult {
+  created: boolean;
+  version?: ReturnType<typeof versionMeta>;
+  skipped?: string;
+  warning?: string;
+}
+
+function recordSafe(
+  ctx: VersionStoreContext,
+  aggregate: InternalAggregate,
+  options: VersionRecordOptions = {},
+): VersionRecordResult {
   try {
     const result = record(ctx, aggregate, options);
     try {
@@ -122,7 +208,11 @@ function recordSafe(ctx, aggregate, options = {}) {
   }
 }
 
-function list(ctx, aggregate, { page, pageSize }) {
+function list(
+  ctx: VersionStoreContext,
+  aggregate: InternalAggregate,
+  { page, pageSize }: { page: number; pageSize: number },
+) {
   const total = ctx.repository.countAggregateVersions(aggregate.id);
   const rows = ctx.repository.listAggregateVersionRows(
     aggregate.id,
@@ -140,11 +230,16 @@ function list(ctx, aggregate, { page, pageSize }) {
   };
 }
 
-function findRow(rows, id) {
+function findRow(rows: AggregateVersionRow[], id: unknown): AggregateVersionRow | null {
   return rows.find((row) => Number(row.id) === Number(id)) || null;
 }
 
-function diff(ctx, aggregate, fromId, toId) {
+function diff(
+  ctx: VersionStoreContext,
+  aggregate: InternalAggregate,
+  fromId: unknown,
+  toId: unknown,
+) {
   const rows = ctx.repository.listAggregateVersionRowsForDiff(aggregate.id);
   if (!rows.length) {
     return {
@@ -186,7 +281,12 @@ function diff(ctx, aggregate, fromId, toId) {
   };
 }
 
-function restore(ctx, aggregate, versionId, expectedRevision) {
+function restore(
+  ctx: VersionStoreContext,
+  aggregate: InternalAggregate,
+  versionId: unknown,
+  expectedRevision: unknown,
+) {
   const row = ctx.repository.findAggregateVersionRow(versionId, aggregate.id);
   if (!row) throw new HttpError(404, '版本不存在或已清理', { code: 'not_found' });
   const config = parseJson(row.config_json, null);
@@ -222,17 +322,23 @@ export function createProfileVersionStore({
   content,
   clock = Date.now,
   readRetention,
-}) {
-  const ctx = { repository, content, clock, readRetention };
+}: VersionStoreDeps) {
+  const ctx: VersionStoreContext = { repository, content, clock, readRetention };
   return {
     AGGREGATE_VERSION_NOTE,
-    normalizedConfig: (...args) => normalizedConfig(ctx, ...args),
-    currentVersion: (...args) => currentVersion(ctx, ...args),
-    record: (...args) => record(ctx, ...args),
-    recordSafe: (...args) => recordSafe(ctx, ...args),
-    list: (...args) => list(ctx, ...args),
-    diff: (...args) => diff(ctx, ...args),
-    restore: (...args) => restore(ctx, ...args),
-    cleanup: (...args) => cleanup(ctx, ...args),
+    normalizedConfig: (...args: [aggregate: InternalAggregate]) => normalizedConfig(ctx, ...args),
+    currentVersion: (...args: [aggregate: InternalAggregate]) => currentVersion(ctx, ...args),
+    record: (...args: [aggregate: InternalAggregate, options?: VersionRecordOptions]) =>
+      record(ctx, ...args),
+    recordSafe: (...args: [aggregate: InternalAggregate, options?: VersionRecordOptions]) =>
+      recordSafe(ctx, ...args),
+    list: (...args: [aggregate: InternalAggregate, options: { page: number; pageSize: number }]) =>
+      list(ctx, ...args),
+    diff: (...args: [aggregate: InternalAggregate, fromId: unknown, toId: unknown]) =>
+      diff(ctx, ...args),
+    restore: (
+      ...args: [aggregate: InternalAggregate, versionId: unknown, expectedRevision: unknown]
+    ) => restore(ctx, ...args),
+    cleanup: (...args: [aggregateId: unknown]) => cleanup(ctx, ...args),
   };
 }

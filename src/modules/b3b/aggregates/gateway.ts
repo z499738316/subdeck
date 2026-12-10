@@ -3,19 +3,32 @@
  * 内部组合订阅名称/确保成员/删除 + 节点读取。错误脱敏由 client 统一处理。
  */
 import { HttpError } from '../../../infra/errors.js';
+import type { SubstoreClient, UpstreamRecord } from '../substore-client.js';
 
-export function collectionName(aggregateId) {
+interface GatewayCollection {
+  name: string;
+  displayName: string;
+  subscriptions: string[];
+}
+
+interface GatewayContext {
+  client: SubstoreClient;
+  synced: Map<string, string>;
+  inflight: Map<string, Promise<string>>;
+}
+
+export function collectionName(aggregateId: unknown): string {
   const id = Number(aggregateId);
   return Number.isInteger(id) && id > 0 ? `__subdeck_agg_${id}` : '__subdeck_preview';
 }
 
-function readName(name) {
+function readName(name: unknown): string {
   const key = String(name ?? '').trim();
   if (!key) throw new HttpError(400, '组合订阅名称不能为空', { code: 'validation_failed' });
   return key;
 }
 
-async function listCollections(ctx) {
+async function listCollections(ctx: GatewayContext): Promise<GatewayCollection[]> {
   const rows = await ctx.client.parseList('/api/collections', '组合订阅');
   return rows
     .map((item) => ({
@@ -26,7 +39,12 @@ async function listCollections(ctx) {
     .filter((item) => item.name);
 }
 
-async function createCollection(ctx, name, displayName, subscriptions) {
+async function createCollection(
+  ctx: GatewayContext,
+  name: string,
+  displayName: unknown,
+  subscriptions: string[],
+): Promise<void> {
   await ctx.client.requestJson(
     '/api/collections',
     { method: 'POST', body: { name, displayName, subscriptions } },
@@ -34,7 +52,11 @@ async function createCollection(ctx, name, displayName, subscriptions) {
   );
 }
 
-async function updateCollection(ctx, name, subscriptions) {
+async function updateCollection(
+  ctx: GatewayContext,
+  name: string,
+  subscriptions: string[],
+): Promise<void> {
   await ctx.client.requestJson(
     `/api/collection/${encodeURIComponent(name)}`,
     { method: 'PATCH', body: { subscriptions } },
@@ -42,8 +64,8 @@ async function updateCollection(ctx, name, subscriptions) {
   );
 }
 
-function normalizeMemberNames(subscriptions) {
-  const names = [];
+function normalizeMemberNames(subscriptions: unknown): string[] {
+  const names: string[] = [];
   for (const item of Array.isArray(subscriptions) ? subscriptions : []) {
     const value = String(item ?? '').trim();
     if (!value) continue;
@@ -64,7 +86,12 @@ function normalizeMemberNames(subscriptions) {
   return names;
 }
 
-async function syncCollection(ctx, key, names, displayName) {
+async function syncCollection(
+  ctx: GatewayContext,
+  key: string,
+  names: string[],
+  displayName: unknown,
+): Promise<void> {
   const collections = await listCollections(ctx);
   const existing = collections.find((item) => item.name === key);
   if (!existing) {
@@ -83,18 +110,18 @@ async function syncCollection(ctx, key, names, displayName) {
 }
 
 async function ensureAggregateCollection(
-  ctx,
-  name,
-  subscriptions,
-  { displayName = '', force = false } = {},
-) {
+  ctx: GatewayContext,
+  name: unknown,
+  subscriptions: unknown,
+  { displayName = '', force = false }: { displayName?: unknown; force?: boolean } = {},
+): Promise<string> {
   const key = readName(name);
   const names = normalizeMemberNames(subscriptions);
   const signature = JSON.stringify(names);
   if (!force && ctx.synced.get(key) === signature) return key;
   const pending = ctx.inflight.get(key);
   if (pending) return pending;
-  const task = (async () => {
+  const task: Promise<string> = (async () => {
     await syncCollection(ctx, key, names, displayName);
     ctx.synced.set(key, signature);
     return key;
@@ -103,7 +130,7 @@ async function ensureAggregateCollection(
   return task;
 }
 
-async function deleteAggregateCollection(ctx, name) {
+async function deleteAggregateCollection(ctx: GatewayContext, name: unknown): Promise<void> {
   const key = String(name || '').trim();
   if (!key) return;
   ctx.synced.delete(key);
@@ -118,7 +145,7 @@ async function deleteAggregateCollection(ctx, name) {
   }
 }
 
-function parseProxyLine(line) {
+function parseProxyLine(line: string): UpstreamRecord | null {
   const trimmed = line.trim();
   if (!trimmed.startsWith('- ')) return null;
   try {
@@ -134,11 +161,14 @@ function parseProxyLine(line) {
   }
 }
 
-async function fetchCollectionProxies(ctx, name) {
+async function fetchCollectionProxies(
+  ctx: GatewayContext,
+  name: unknown,
+): Promise<UpstreamRecord[]> {
   const key = readName(name);
   const path = `/download/collection/${encodeURIComponent(key)}`;
   const options = { headers: { Accept: '*/*' } };
-  let text;
+  let text: string;
   try {
     text = await ctx.client.request(path, options);
   } catch (err) {
@@ -146,7 +176,7 @@ async function fetchCollectionProxies(ctx, name) {
     if (!(err instanceof HttpError) || err.status !== 502) throw err;
     text = await ctx.client.request(`${path}?ignoreFailedRemoteSub=true`, options);
   }
-  const proxies = [];
+  const proxies: UpstreamRecord[] = [];
   for (const line of String(text).replace(/\r\n?/g, '\n').split('\n')) {
     const proxy = parseProxyLine(line);
     if (proxy) proxies.push(proxy);
@@ -167,14 +197,21 @@ async function fetchCollectionProxies(ctx, name) {
   return proxies;
 }
 
-export function createSubstoreGateway(client) {
-  const ctx = { client, synced: new Map(), inflight: new Map() };
+export function createSubstoreGateway(client: SubstoreClient) {
+  const ctx: GatewayContext = { client, synced: new Map(), inflight: new Map() };
   return {
     configured: client.configured,
     aggregateCollectionName: collectionName,
     listCollections: () => listCollections(ctx),
-    ensureAggregateCollection: (...args) => ensureAggregateCollection(ctx, ...args),
-    deleteAggregateCollection: (...args) => deleteAggregateCollection(ctx, ...args),
-    fetchCollectionProxies: (...args) => fetchCollectionProxies(ctx, ...args),
+    ensureAggregateCollection: (
+      ...args: [
+        name: unknown,
+        subscriptions: unknown,
+        options?: { displayName?: unknown; force?: boolean },
+      ]
+    ) => ensureAggregateCollection(ctx, ...args),
+    deleteAggregateCollection: (...args: [name: unknown]) =>
+      deleteAggregateCollection(ctx, ...args),
+    fetchCollectionProxies: (...args: [name: unknown]) => fetchCollectionProxies(ctx, ...args),
   };
 }

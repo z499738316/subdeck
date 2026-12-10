@@ -194,7 +194,7 @@ function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFil
     ['profile', 14],
     ['holidays', 14],
     ['b4', 20],
-    ['b3b', 24],
+    ['b3b', 49],
   ]) {
     const allFiles = fs
       .readdirSync(path.join(root, 'src/modules', dir), { recursive: true })
@@ -245,18 +245,18 @@ function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFil
   return scanned;
 }
 
-test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 24 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b）', () => {
+test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 49 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c）', () => {
   const runtime = new Set(
     listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
   );
-  // 110 文件只有 auth/settings 的 3 处与 b3b substore-client 的 SUBSTORE_API_URL 读取 process.env（既有默认），其余一律禁止。
+  // 135 文件只有 auth/settings 的 3 处与 b3b substore-client 的 SUBSTORE_API_URL 读取 process.env（既有默认），其余一律禁止。
   const processEnvAllowed = new Set([
     'src/modules/auth/core/service.ts',
     'src/modules/settings/core/read-service.ts',
     'src/modules/settings/core/service.ts',
     'src/modules/b3b/substore-client.ts',
   ]);
-  // 既有 node:* 导入逐文件冻结：110 文件之外（含负向探针）一律只允许相对 import。
+  // 既有 node:* 导入逐文件冻结：135 文件之外（含负向探针）一律只允许相对 import。
   // 批次 5a：b4 只有 agent/assets（crypto/fs/path）、hosts/service（fs）、
   // status-page/service（crypto）三处既有 node 内置，逐文件登记、不全局放行。
   const nodeImportsByFile = new Map([
@@ -273,12 +273,16 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     ['src/modules/b3b/subscription-id.ts', ['node:crypto']],
     ['src/modules/b3b/notifications/delivery/request.ts', ['node:crypto']],
     ['src/modules/b3b/subscriptions/input.ts', ['node:net']],
+    // 批次 5c：aggregates 3 处既有 node:crypto 逐文件登记。
+    ['src/modules/b3b/aggregates/access-keys/auth.ts', ['node:crypto']],
+    ['src/modules/b3b/aggregates/content.ts', ['node:crypto']],
+    ['src/modules/b3b/aggregates/normalize.ts', ['node:crypto']],
   ]);
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
   assert.equal(
     scanned.length,
-    110,
-    '批次 4a/4b/4c/5a/5b 的 110 个 modules .ts 必须全部纳入运行时依赖扫描',
+    135,
+    '批次 4a/4b/4c/5a/5b/5c 的 135 个 modules .ts 必须全部纳入运行时依赖扫描',
   );
 });
 

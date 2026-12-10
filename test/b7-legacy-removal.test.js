@@ -323,6 +323,32 @@ const MIGRATED_B3B_JS = [
   'src/modules/b3b/subscription-id.js',
   'src/modules/b3b/substore-client.js',
   'src/modules/b3b/text.js',
+  // 批次 5c：aggregates 顶层 13 + access-keys 6 + config-build 6 旧 .js 路径。
+  'src/modules/b3b/aggregates/bind.js',
+  'src/modules/b3b/aggregates/content.js',
+  'src/modules/b3b/aggregates/gateway.js',
+  'src/modules/b3b/aggregates/links.js',
+  'src/modules/b3b/aggregates/normalize.js',
+  'src/modules/b3b/aggregates/preview.js',
+  'src/modules/b3b/aggregates/repository-data.js',
+  'src/modules/b3b/aggregates/repository.js',
+  'src/modules/b3b/aggregates/service-mutations.js',
+  'src/modules/b3b/aggregates/service-profile.js',
+  'src/modules/b3b/aggregates/service.js',
+  'src/modules/b3b/aggregates/versions.js',
+  'src/modules/b3b/aggregates/views.js',
+  'src/modules/b3b/aggregates/access-keys/auth.js',
+  'src/modules/b3b/aggregates/access-keys/migrate.js',
+  'src/modules/b3b/aggregates/access-keys/model.js',
+  'src/modules/b3b/aggregates/access-keys/repository.js',
+  'src/modules/b3b/aggregates/access-keys/service.js',
+  'src/modules/b3b/aggregates/access-keys/support.js',
+  'src/modules/b3b/aggregates/config-build/collection-core.js',
+  'src/modules/b3b/aggregates/config-build/file-content-core.js',
+  'src/modules/b3b/aggregates/config-build/generate-core.js',
+  'src/modules/b3b/aggregates/config-build/preview-core.js',
+  'src/modules/b3b/aggregates/config-build/rules-content-core.js',
+  'src/modules/b3b/aggregates/config-build/yaml.js',
 ];
 
 function assertModuleSubdirTsOnly(relDir, expectedTs) {
@@ -331,6 +357,32 @@ function assertModuleSubdirTsOnly(relDir, expectedTs) {
   const ts = files.filter((file) => file.endsWith('.ts'));
   assert.deepEqual(js, [], `${relDir} 递归不得有 .js（无兼容文件/双轨）`);
   assert.equal(ts.length, expectedTs, `${relDir} 必须恰为 ${expectedTs} 个 .ts`);
+}
+
+// 批次 5c：aggregates 是部分迁移目录，只断言第一层 13 个 .ts / 0 个 .js；
+// normalize/stats/node-stats/tvbox-index 子目录仍为 JS（5d–5f），不得递归断言 0 .js。
+function assertB3bAggregatesTopLevelTsOnly(expectedTs) {
+  const entries = fs.readdirSync(path.join(root, 'src/modules/b3b/aggregates'), {
+    withFileTypes: true,
+  });
+  const names = [];
+  for (const entry of entries) {
+    if (entry.isFile()) names.push(entry.name);
+  }
+  const js = [];
+  let ts = 0;
+  for (const name of names) {
+    if (name.endsWith('.js')) js.push(name);
+    if (name.endsWith('.ts')) ts += 1;
+  }
+  assert.deepEqual(js, [], 'src/modules/b3b/aggregates 顶层不得有 .js');
+  assert.equal(ts, expectedTs, `src/modules/b3b/aggregates 顶层必须恰为 ${expectedTs} 个 .ts`);
+}
+
+function assertB3bAggregatesMigratedTsOnly() {
+  assertB3bAggregatesTopLevelTsOnly(13);
+  assertModuleSubdirTsOnly('src/modules/b3b/aggregates/access-keys', 6);
+  assertModuleSubdirTsOnly('src/modules/b3b/aggregates/config-build', 6);
 }
 
 function assertB3bTopLevelTsOnly(expectedTs) {
@@ -431,10 +483,11 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
   assertModuleDirTsOnly('holidays', 14);
   // 批次 5a：b4 20 全部迁 .ts，递归 0 个 .js。
   assertModuleDirTsOnly('b4', 20);
-  // 批次 5b：b3b 只断言本批 24 个文件/子目录；aggregates/resources 仍为 JS（5c–5f）。
+  // 批次 5b/5c：b3b 只断言已迁移文件/子目录；aggregates 其余子目录与 resources 仍为 JS（5d–5f）。
   assertModuleSubdirTsOnly('src/modules/b3b/notifications', 10);
   assertModuleSubdirTsOnly('src/modules/b3b/subscriptions', 6);
   assertB3bTopLevelTsOnly(8);
+  assertB3bAggregatesMigratedTsOnly();
   for (const old of [
     ...MIGRATED_AI_TOP_LEVEL_JS,
     ...MIGRATED_HOLIDAY_PRICING_JS,

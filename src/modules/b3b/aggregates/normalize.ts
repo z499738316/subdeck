@@ -12,11 +12,13 @@ import { AGGREGATE_KINDS, DEFAULT_AGGREGATE_OPTIONS } from './normalize/constant
 import { normalizeAiModelWeights, normalizeAiStrategy } from './normalize/ai-weights.js';
 import { normalizeAggregateWithDeps } from './normalize/core.js';
 import { normalizeProfileConfigCore } from '../../profile/service.js';
+import type { ResourceRow } from './repository-data.js';
+import type { InternalAggregate, ResourceView } from './views.js';
 
 const SLUG_ERROR_MESSAGE = '公开链接只能包含小写字母、数字和短横线，且不超过 56 个字符';
 const BEHAVIORS = ['classical', 'domain', 'ipcidr'];
 const FORMATS = ['text', 'yaml'];
-const CONFIG_KEYS = Object.freeze({
+const CONFIG_KEYS: Readonly<Record<string, string[]>> = Object.freeze({
   substore: ['subscriptions', 'nodeDrop'],
   rules: ['ruleType', 'behavior', 'format'],
   ai: ['mode', 'targets', 'budget', 'modelIds', 'strategy', 'failover', 'modelWeights'],
@@ -25,11 +27,47 @@ const CONFIG_KEYS = Object.freeze({
   profile: ['subscriptions', 'rules', 'groups', 'settings', 'final'],
 });
 
-export function generateAccessToken() {
+export interface AggregateNormalizeInput {
+  slug?: unknown;
+  accessToken?: unknown;
+  kind?: unknown;
+  config?: Record<string, unknown> | null;
+  subscriptions?: unknown;
+  [key: string]: unknown;
+}
+
+interface NormalizeRepository {
+  slugTaken(candidate: unknown): boolean;
+  isSubscriptionEnabled(name: unknown): boolean;
+  listResourceRowsByKind(kind: unknown): ResourceRow[];
+}
+
+interface NormalizeViews {
+  findAggregateById(id: unknown): InternalAggregate | null;
+  findResourceById(id: unknown): ResourceView | null;
+  rowToResource(row: ResourceRow | null): ResourceView | null;
+}
+
+interface NormalizeDepsInput {
+  repository: NormalizeRepository;
+  views: NormalizeViews;
+}
+
+interface SlugOptions {
+  prefix: string;
+  exists: (candidate: string) => boolean;
+}
+
+interface NormalizeResultLike {
+  fieldErrors?: unknown;
+  errors?: string[];
+}
+
+export function generateAccessToken(): string {
   return `sk-${randomBytes(24).toString('base64url')}`;
 }
 
-function submittedSlug(input, errors) {
+function submittedSlug(input: AggregateNormalizeInput, errors: string[]): string {
   if (input.slug === undefined || input.slug === null) return '';
   const submitted = String(input.slug).trim();
   if (submitted && (!isValidSlug(submitted) || isReservedSlug(submitted))) {
@@ -38,7 +76,7 @@ function submittedSlug(input, errors) {
   return submitted;
 }
 
-function allocateOrConflict(options) {
+function allocateOrConflict(options: SlugOptions): string {
   try {
     return allocateSlug(options);
   } catch (err) {
@@ -51,8 +89,14 @@ function allocateOrConflict(options) {
   }
 }
 
-export function buildAggregateNormalizeDeps({ repository, views }) {
-  function resolveAggregateSlugInput(input, existing, kind, errors, knownKinds) {
+export function buildAggregateNormalizeDeps({ repository, views }: NormalizeDepsInput) {
+  function resolveAggregateSlugInput(
+    input: AggregateNormalizeInput,
+    existing: InternalAggregate | null,
+    kind: string,
+    errors: string[],
+    knownKinds: readonly string[],
+  ): string {
     const submitted = submittedSlug(input, errors);
     if (submitted) return submitted;
     let slug = existing?.slug ?? '';
@@ -66,8 +110,7 @@ export function buildAggregateNormalizeDeps({ repository, views }) {
     if (!slug) errors.push(SLUG_ERROR_MESSAGE);
     return slug;
   }
-
-  function readAggregateRow(id) {
+  function readAggregateRow(id: unknown) {
     const aggregate = views.findAggregateById(id);
     if (!aggregate) return null;
     return {
@@ -87,14 +130,17 @@ export function buildAggregateNormalizeDeps({ repository, views }) {
     readAggregateRow,
   });
 
-  function normalizeProfileConfig(raw, options) {
+  function normalizeProfileConfig(
+    raw: unknown,
+    options: { strict?: boolean; previous?: unknown } | undefined,
+  ) {
     return normalizeProfileConfigCore(raw, options, profileDeps);
   }
 
   return Object.freeze({
     resolveAggregateSlugInput,
     findResourceById: views.findResourceById,
-    listResourcesByKind: (kind) =>
+    listResourcesByKind: (kind: unknown) =>
       repository.listResourceRowsByKind(kind).map((row) => views.rowToResource(row)),
     generateAccessToken,
     normalizeProfileConfig,
@@ -104,7 +150,7 @@ export function buildAggregateNormalizeDeps({ repository, views }) {
   });
 }
 
-function fieldErrorsOf(result) {
+function fieldErrorsOf(result: NormalizeResultLike) {
   if (Array.isArray(result.fieldErrors) && result.fieldErrors.length) {
     return result.fieldErrors.map((item) => ({
       path: String(item.field || 'body').startsWith('body.')
@@ -119,14 +165,14 @@ function fieldErrorsOf(result) {
   }));
 }
 
-export function validationError(result) {
+export function validationError(result: NormalizeResultLike): HttpError {
   return new HttpError(422, '请求参数校验未通过', {
     code: 'validation_failed',
     fieldErrors: fieldErrorsOf(result),
   });
 }
 
-export function assertConfigKeys(kind, input) {
+export function assertConfigKeys(kind: string, input: AggregateNormalizeInput): void {
   const config = input?.config;
   if (!config || typeof config !== 'object' || Array.isArray(config)) return;
   const allowed = CONFIG_KEYS[kind];
@@ -141,7 +187,9 @@ export function assertConfigKeys(kind, input) {
   }
 }
 
-function liftSubscriptions(input) {
+function liftSubscriptions(
+  input: AggregateNormalizeInput | null | undefined,
+): AggregateNormalizeInput | null | undefined {
   if (!input || typeof input !== 'object') return input;
   if (input.subscriptions !== undefined) return input;
   const config = input.config;
@@ -150,7 +198,11 @@ function liftSubscriptions(input) {
   return { ...input, subscriptions: config.subscriptions };
 }
 
-export function normalizeAggregateInputV3(input, existing, deps) {
+export function normalizeAggregateInputV3(
+  input: AggregateNormalizeInput,
+  existing: InternalAggregate | null,
+  deps: unknown,
+) {
   const lifted = liftSubscriptions(input);
   const kind = String(existing ? existing.kind : (lifted?.kind ?? 'substore'));
   assertConfigKeys(kind, lifted);

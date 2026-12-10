@@ -1,8 +1,53 @@
 /* B3b aggregates 3.0 repository（聚合主表）：显式列、参数绑定、无 cached_*。 */
 import { allocateSlug } from '../../../shared/slug.js';
 import { bindRepo } from './bind.js';
+import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
 
-export function parseJson(value, fallback) {
+export interface AggregateRow extends SqlRow {
+  id: number;
+  slug: string;
+  name: string;
+  collection?: string;
+  rule_ids?: string;
+  rule_policies?: string;
+  options?: string;
+  access_token?: string | null;
+  access_keys_migrated?: number;
+  enabled?: number;
+  revision?: number;
+  expires_at?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  kind?: string;
+  config?: string;
+  hidden?: number;
+}
+
+export interface AggregateWriteValue {
+  slug: string;
+  name: string;
+  kind?: string;
+  collection?: string;
+  ruleIds?: unknown[];
+  rulePolicies?: Record<string, unknown>;
+  options?: Record<string, unknown>;
+  config?: Record<string, unknown>;
+  accessToken?: string | null;
+  enabled?: unknown;
+  hidden?: unknown;
+  expiresAt?: string | null;
+}
+
+export interface AggregateInsertValue extends AggregateWriteValue {
+  now: string;
+}
+
+export interface CasResult {
+  changes?: number | bigint;
+  lastInsertRowid?: number | bigint;
+}
+
+export function parseJson(value: string | null | undefined, fallback: unknown) {
   try {
     const parsed = JSON.parse(value ?? '');
     return parsed && typeof parsed === 'object' ? parsed : fallback;
@@ -11,7 +56,7 @@ export function parseJson(value, fallback) {
   }
 }
 
-export function parseJsonArray(value) {
+export function parseJsonArray(value: string | null | undefined): unknown[] {
   const parsed = parseJson(value, []);
   return Array.isArray(parsed) ? parsed : [];
 }
@@ -19,28 +64,35 @@ export function parseJsonArray(value) {
 const AGGREGATE_COLUMNS =
   'id, slug, name, collection, rule_ids, rule_policies, options, access_token, access_keys_migrated, enabled, revision, expires_at, created_at, updated_at, kind, config, hidden';
 
-function listRows(db) {
+function listRows(db: PlatformDatabase): AggregateRow[] {
   return db
     .prepare(
       `SELECT ${AGGREGATE_COLUMNS} FROM aggregates WHERE hidden = 0 ORDER BY updated_at DESC, id DESC`,
     )
-    .all();
+    .all() as AggregateRow[];
 }
 
-function findRowById(db, id) {
+function findRowById(db: PlatformDatabase, id: unknown): AggregateRow | null {
   return (
-    db.prepare(`SELECT ${AGGREGATE_COLUMNS} FROM aggregates WHERE id = ?`).get(Number(id)) || null
+    (db
+      .prepare(`SELECT ${AGGREGATE_COLUMNS} FROM aggregates WHERE id = ?`)
+      .get(Number(id)) as AggregateRow) || null
   );
 }
 
-function findRowBySlug(db, slug) {
+function findRowBySlug(db: PlatformDatabase, slug: unknown): AggregateRow | null {
   return (
-    db.prepare(`SELECT ${AGGREGATE_COLUMNS} FROM aggregates WHERE slug = ?`).get(String(slug)) ||
-    null
+    (db
+      .prepare(`SELECT ${AGGREGATE_COLUMNS} FROM aggregates WHERE slug = ?`)
+      .get(String(slug)) as AggregateRow) || null
   );
 }
 
-function slugTaken(db, slug, { excludeId = null } = {}) {
+function slugTaken(
+  db: PlatformDatabase,
+  slug: unknown,
+  { excludeId = null }: { excludeId?: unknown } = {},
+): boolean {
   const aggregate = db
     .prepare('SELECT id FROM aggregates WHERE slug = ? AND id <> ?')
     .get(String(slug), excludeId === null ? -1 : Number(excludeId));
@@ -48,7 +100,7 @@ function slugTaken(db, slug, { excludeId = null } = {}) {
   return Boolean(db.prepare('SELECT id FROM resources WHERE slug = ?').get(String(slug)));
 }
 
-function insertAggregate(db, value) {
+function insertAggregate(db: PlatformDatabase, value: AggregateInsertValue): number {
   const now = value.now;
   const result = db
     .prepare(
@@ -76,7 +128,13 @@ function insertAggregate(db, value) {
   return Number(result.lastInsertRowid);
 }
 
-function updateAggregateCas(db, id, expectedRevision, value, now) {
+function updateAggregateCas(
+  db: PlatformDatabase,
+  id: unknown,
+  expectedRevision: unknown,
+  value: AggregateWriteValue,
+  now: string,
+): CasResult {
   return db
     .prepare(
       `UPDATE aggregates SET
@@ -104,7 +162,13 @@ function updateAggregateCas(db, id, expectedRevision, value, now) {
     );
 }
 
-function setEnabledCas(db, id, expectedRevision, enabled, now) {
+function setEnabledCas(
+  db: PlatformDatabase,
+  id: unknown,
+  expectedRevision: unknown,
+  enabled: unknown,
+  now: string,
+): CasResult {
   return db
     .prepare(
       'UPDATE aggregates SET enabled = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?',
@@ -112,7 +176,13 @@ function setEnabledCas(db, id, expectedRevision, enabled, now) {
     .run(enabled ? 1 : 0, now, Number(id), Number(expectedRevision));
 }
 
-function updateConfigCas(db, id, expectedRevision, config, now) {
+function updateConfigCas(
+  db: PlatformDatabase,
+  id: unknown,
+  expectedRevision: unknown,
+  config: unknown,
+  now: string,
+): CasResult {
   return db
     .prepare(
       'UPDATE aggregates SET config = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?',
@@ -125,7 +195,14 @@ function updateConfigCas(db, id, expectedRevision, config, now) {
  * 读-改-写覆盖并发写入的其他配置键；revision 仍是 CAS 前置条件。
  * config 非法 JSON 时按空对象处理，防止一条坏行让预算更新永久失败。
  */
-function updateBudgetCas(db, id, expectedRevision, budgetValue, hasBudget, now) {
+function updateBudgetCas(
+  db: PlatformDatabase,
+  id: unknown,
+  expectedRevision: unknown,
+  budgetValue: unknown,
+  hasBudget: unknown,
+  now: string,
+): CasResult {
   if (hasBudget) {
     return db
       .prepare(
@@ -147,13 +224,17 @@ function updateBudgetCas(db, id, expectedRevision, budgetValue, hasBudget, now) 
     .run(now, Number(id), Number(expectedRevision));
 }
 
-function deleteAggregateCas(db, id, expectedRevision) {
+function deleteAggregateCas(
+  db: PlatformDatabase,
+  id: unknown,
+  expectedRevision: unknown,
+): CasResult {
   return db
     .prepare('DELETE FROM aggregates WHERE id = ? AND revision = ?')
     .run(Number(id), Number(expectedRevision));
 }
 
-function transaction(db, fn) {
+function transaction<T>(db: PlatformDatabase, fn: () => T): T {
   db.exec('BEGIN IMMEDIATE');
   try {
     const result = fn();
@@ -169,11 +250,11 @@ function transaction(db, fn) {
   }
 }
 
-function allocateSubscriptionSlug(db) {
+function allocateSubscriptionSlug(db: PlatformDatabase): string {
   return allocateSlug({ prefix: 'sub', exists: (candidate) => slugTaken(db, candidate) });
 }
 
-export function createAggregateRepository(db) {
+export function createAggregateRepository(db: PlatformDatabase) {
   if (!db) throw new Error('createAggregateRepository 需要 db');
   return bindRepo(db, {
     listRows,

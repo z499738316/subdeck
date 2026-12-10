@@ -9,8 +9,16 @@ import {
   requireAggregate,
   secretKeyMissing,
 } from './support.js';
+import type { AccessKeyContext } from './support.js';
+import type { AggregateKeyRow, MigrationRow } from './repository.js';
 
-function migrateOne(ctx, row) {
+interface MigrationError {
+  name?: unknown;
+  extra?: { code?: unknown };
+  code?: unknown;
+}
+
+function migrateOne(ctx: AccessKeyContext, row: MigrationRow): void {
   if (!row || Number(row.hidden) === 1 || Number(row.access_keys_migrated) === 1) return;
   const token = String(row.access_token || '');
   if (!token) {
@@ -31,7 +39,7 @@ function migrateOne(ctx, row) {
   });
 }
 
-function warnMigration(ctx, row, err) {
+function warnMigration(ctx: AccessKeyContext, row: MigrationRow, err: MigrationError): void {
   ctx.logger.warn('聚合访问密钥迁移失败，保留旧列回退', {
     aggregateId: Number(row.id),
     name: err?.name,
@@ -39,7 +47,10 @@ function warnMigration(ctx, row, err) {
   });
 }
 
-export function ensureMigrated(ctx, aggregateId) {
+export function ensureMigrated(
+  ctx: AccessKeyContext,
+  aggregateId: unknown,
+): AggregateKeyRow | null {
   const row = ctx.repository.findAggregateRow(aggregateId);
   if (!row || Number(row.hidden) === 1) return row;
   if (Number(row.access_keys_migrated) === 0) {
@@ -52,7 +63,7 @@ export function ensureMigrated(ctx, aggregateId) {
   return ctx.repository.findAggregateRow(aggregateId);
 }
 
-export function migrateAll(ctx) {
+export function migrateAll(ctx: AccessKeyContext): { migrated: number; failed: number } {
   let migrated = 0;
   let failed = 0;
   for (const row of ctx.repository.listRowsToMigrate()) {
@@ -67,11 +78,14 @@ export function migrateAll(ctx) {
   return { migrated, failed };
 }
 
-export function bootstrapAggregate(ctx, aggregateId) {
+export function bootstrapAggregate(
+  ctx: AccessKeyContext,
+  aggregateId: unknown,
+): AggregateKeyRow | null {
   return ensureMigrated(ctx, aggregateId);
 }
 
-function clearLegacyKeys(ctx, aggregateId) {
+function clearLegacyKeys(ctx: AccessKeyContext, aggregateId: unknown): void {
   const rows = ctx.repository.listRows(aggregateId);
   ctx.repository.transaction(() => {
     ctx.repository.deleteForAggregate(aggregateId);
@@ -82,7 +96,7 @@ function clearLegacyKeys(ctx, aggregateId) {
   for (const row of rows) forgetQuota(ctx, row.id);
 }
 
-function replaceLegacyKey(ctx, aggregate, text) {
+function replaceLegacyKey(ctx: AccessKeyContext, aggregate: AggregateKeyRow, text: string): void {
   const encrypted = encryptValue(ctx, text);
   const now = new Date(ctx.clock()).toISOString();
   ctx.repository.transaction(() => {
@@ -103,7 +117,7 @@ function replaceLegacyKey(ctx, aggregate, text) {
 }
 
 /** 旧接口显式提交 accessToken：等同轮换默认密钥（不含明文落库）。 */
-export function syncLegacyToken(ctx, aggregateId, token) {
+export function syncLegacyToken(ctx: AccessKeyContext, aggregateId: unknown, token: unknown): void {
   const aggregate = requireAggregate(ctx, aggregateId);
   const text = String(token ?? '');
   if (!text) {

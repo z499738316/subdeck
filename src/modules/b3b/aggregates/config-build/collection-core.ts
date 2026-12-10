@@ -5,10 +5,30 @@
  */
 import { HttpError } from '../../../../infra/errors.js';
 
+interface AggregateCollectionInput {
+  id?: unknown;
+  name?: unknown;
+  collection?: string;
+}
+
+interface AggregateCollectionDeps {
+  aggregateSubscriptionNames(aggregate: AggregateCollectionInput): string[];
+  isSubscriptionEnabled(name: string): boolean;
+  ensureAggregateCollection(
+    name: string,
+    subscriptions: string[],
+    options: { displayName?: unknown },
+  ): Promise<unknown>;
+  aggregateCollectionName(aggregateId: unknown): string;
+}
+
 /** 全停用错误来源标记：公开快照兜底按来源区分，不只看 503 状态码。 */
 export const ALL_MEMBERS_DISABLED_CODE = 'aggregate_members_all_disabled';
 
-export async function resolveAggregateCollectionWithDeps(aggregate, deps) {
+export async function resolveAggregateCollectionWithDeps(
+  aggregate: AggregateCollectionInput,
+  deps: AggregateCollectionDeps,
+): Promise<string> {
   const all = deps.aggregateSubscriptionNames(aggregate);
   const subscriptions = all.filter((name) => deps.isSubscriptionEnabled(name));
   if (subscriptions.length) {

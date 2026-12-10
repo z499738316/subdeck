@@ -3,21 +3,94 @@ import { HttpError } from '../../../infra/errors.js';
 import { readPagination, paginationOf } from '../service.js';
 import { readVersionRetention } from '../service.js';
 import { safeDownloadName } from './links.js';
+import type { PlatformDatabase } from '../../../types/db.js';
+import type { AggregateRow } from './repository.js';
+import type { InternalAggregate } from './views.js';
+import type { ProfileContentResult } from '../../profile/content/core.js';
 
-function parseOptionalInteger(value) {
+interface ProfileServiceRepository {
+  findRowById(id: unknown): AggregateRow | null;
+}
+
+interface ProfileServiceViews {
+  rowToAggregate(row: AggregateRow | null): InternalAggregate | null;
+  serializeView(aggregate: InternalAggregate | null, options?: { detail?: boolean }): unknown;
+}
+
+interface ProfileVersionApi {
+  AGGREGATE_VERSION_NOTE: string;
+  list(
+    aggregate: InternalAggregate,
+    options: { page: number; pageSize: number },
+  ): {
+    items: unknown[];
+    total: number;
+    currentVersionId: unknown;
+    currentVersionNo: unknown;
+  };
+  diff(aggregate: InternalAggregate, from: unknown, to: unknown): unknown;
+  restore(
+    aggregate: InternalAggregate,
+    versionId: number,
+    expectedRevision: unknown,
+  ): { conflict?: boolean; updated?: AggregateRow | null; versionNo?: number };
+  recordSafe(
+    aggregate: InternalAggregate,
+    options: unknown,
+  ): { version?: unknown; warning?: string };
+}
+
+interface ProfileContentApi {
+  linksPrepared(config: { subscriptions?: unknown } | null | undefined): boolean;
+  buildProfileContent(
+    aggregate: InternalAggregate,
+    options: { baseUrl?: unknown; maskTokens?: boolean; createLinks?: boolean },
+  ): ProfileContentResult;
+  missingLinks(config: { subscriptions?: unknown } | null | undefined): string[];
+  prepareLinks(config: { subscriptions?: unknown } | null | undefined): {
+    created: number;
+    links: unknown[];
+  };
+}
+
+interface ProfileAccessKeys {
+  defaultSecret(aggregateId: unknown): string;
+}
+
+interface ProfileServiceContext {
+  db: PlatformDatabase;
+  repository: ProfileServiceRepository;
+  views: ProfileServiceViews;
+  content: ProfileContentApi;
+  versions: ProfileVersionApi;
+  requireInternal: (id: unknown) => InternalAggregate;
+  accessKeys: ProfileAccessKeys;
+}
+
+interface ProfileServiceDeps {
+  db: PlatformDatabase;
+  repository: ProfileServiceRepository;
+  views: ProfileServiceViews;
+  content: ProfileContentApi;
+  versions: ProfileVersionApi;
+  requireInternal: (id: unknown) => InternalAggregate;
+  accessKeys: ProfileAccessKeys;
+}
+
+function parseOptionalInteger(value: unknown): number | null {
   if (value === undefined || value === null || value === '') return null;
   if (typeof value === 'number' && Number.isSafeInteger(value)) return value;
   if (typeof value === 'string' && /^\d+$/.test(value)) return Number(value);
   throw new HttpError(422, '版本参数无效', { code: 'invalid_range' });
 }
 
-function requireProfile(aggregate) {
+function requireProfile(aggregate: InternalAggregate): void {
   if (aggregate.kind !== 'profile') {
     throw new HttpError(400, '该聚合不是整包配置', { code: 'validation_failed' });
   }
 }
 
-function profilePreview(ctx, id, baseUrl) {
+function profilePreview(ctx: ProfileServiceContext, id: unknown, baseUrl: unknown) {
   const aggregate = ctx.requireInternal(id);
   requireProfile(aggregate);
   const linksPrepared = ctx.content.linksPrepared(aggregate.config);
@@ -41,7 +114,7 @@ function profilePreview(ctx, id, baseUrl) {
   };
 }
 
-function profileDownload(ctx, id, baseUrl) {
+function profileDownload(ctx: ProfileServiceContext, id: unknown, baseUrl: unknown) {
   const aggregate = ctx.requireInternal(id);
   requireProfile(aggregate);
   const missing = ctx.content.missingLinks(aggregate.config);
@@ -70,7 +143,7 @@ function profileDownload(ctx, id, baseUrl) {
   };
 }
 
-function prepareLinks(ctx, id) {
+function prepareLinks(ctx: ProfileServiceContext, id: unknown) {
   const aggregate = ctx.requireInternal(id);
   if (aggregate.kind !== 'profile') {
     throw new HttpError(409, '只有整包配置支持 prepare-links', { code: 'conflict' });
@@ -78,7 +151,11 @@ function prepareLinks(ctx, id) {
   return { ...ctx.content.prepareLinks(aggregate.config), aggregate };
 }
 
-function listProfileVersions(ctx, id, query) {
+function listProfileVersions(
+  ctx: ProfileServiceContext,
+  id: unknown,
+  query: { page?: unknown; pageSize?: unknown },
+) {
   const aggregate = ctx.requireInternal(id);
   requireProfile(aggregate);
   const { page, pageSize } = readPagination(query);
@@ -95,13 +172,18 @@ function listProfileVersions(ctx, id, query) {
   };
 }
 
-function diffProfileVersions(ctx, id, from, to) {
+function diffProfileVersions(ctx: ProfileServiceContext, id: unknown, from: unknown, to: unknown) {
   const aggregate = ctx.requireInternal(id);
   requireProfile(aggregate);
   return ctx.versions.diff(aggregate, parseOptionalInteger(from), parseOptionalInteger(to));
 }
 
-function restoreProfileVersion(ctx, id, versionId, expectedRevision) {
+function restoreProfileVersion(
+  ctx: ProfileServiceContext,
+  id: unknown,
+  versionId: unknown,
+  expectedRevision: unknown,
+) {
   const aggregate = ctx.requireInternal(id);
   requireProfile(aggregate);
   const targetVersionId = parseOptionalInteger(versionId);
@@ -133,14 +215,26 @@ export function createAggregateProfileService({
   versions,
   requireInternal,
   accessKeys,
-}) {
-  const ctx = { db, repository, views, content, versions, requireInternal, accessKeys };
+}: ProfileServiceDeps) {
+  const ctx: ProfileServiceContext = {
+    db,
+    repository,
+    views,
+    content,
+    versions,
+    requireInternal,
+    accessKeys,
+  };
   return {
-    profilePreview: (...args) => profilePreview(ctx, ...args),
-    profileDownload: (...args) => profileDownload(ctx, ...args),
-    prepareLinks: (...args) => prepareLinks(ctx, ...args),
-    listProfileVersions: (...args) => listProfileVersions(ctx, ...args),
-    diffProfileVersions: (...args) => diffProfileVersions(ctx, ...args),
-    restoreProfileVersion: (...args) => restoreProfileVersion(ctx, ...args),
+    profilePreview: (...args: [id: unknown, baseUrl: unknown]) => profilePreview(ctx, ...args),
+    profileDownload: (...args: [id: unknown, baseUrl: unknown]) => profileDownload(ctx, ...args),
+    prepareLinks: (...args: [id: unknown]) => prepareLinks(ctx, ...args),
+    listProfileVersions: (...args: [id: unknown, query: { page?: unknown; pageSize?: unknown }]) =>
+      listProfileVersions(ctx, ...args),
+    diffProfileVersions: (...args: [id: unknown, from: unknown, to: unknown]) =>
+      diffProfileVersions(ctx, ...args),
+    restoreProfileVersion: (
+      ...args: [id: unknown, versionId: unknown, expectedRevision: unknown]
+    ) => restoreProfileVersion(ctx, ...args),
   };
 }

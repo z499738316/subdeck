@@ -7,11 +7,52 @@ import { HttpError } from '../../../../infra/errors.js';
 import { AGGREGATE_GROUPS, comment, pushGroup, quote, uniqueNodeName } from './yaml.js';
 import { resolveAggregateCollectionWithDeps } from './collection-core.js';
 
-function collectProxyNodes(proxies, aggregate) {
-  const usedNames = new Set();
-  const nodes = [];
+interface AggregateConfigInput {
+  id?: unknown;
+  name?: unknown;
+  collection?: string;
+  options?: Record<string, unknown> | null;
+}
+
+type ProxyNode = Record<string, unknown>;
+
+interface GenerateConfigDeps {
+  fetchCollectionProxies(collection: string): Promise<ProxyNode[]>;
+  aggregateSubscriptionNames(aggregate: AggregateConfigInput): string[];
+  DEFAULT_AGGREGATE_OPTIONS: Record<string, unknown>;
+  isSubscriptionEnabled(name: string): boolean;
+  ensureAggregateCollection(
+    name: string,
+    subscriptions: string[],
+    options: { displayName?: unknown },
+  ): Promise<unknown>;
+  aggregateCollectionName(aggregateId: unknown): string;
+}
+
+interface GeneratedConfigStats {
+  proxies: number;
+  providers: number;
+  rules: number;
+  skipped: number;
+}
+
+interface GeneratedConfig {
+  content: string;
+  stats: GeneratedConfigStats;
+}
+
+interface ConfigHeaderInput {
+  aggregate: AggregateConfigInput;
+  nodes: ProxyNode[];
+  subscriptions: string[];
+  options: Record<string, unknown>;
+}
+
+function collectProxyNodes(proxies: ProxyNode[], aggregate: AggregateConfigInput): ProxyNode[] {
+  const usedNames = new Set<string>();
+  const nodes: ProxyNode[] = [];
   for (const rawProxy of proxies) {
-    const proxy = { ...rawProxy };
+    const proxy: ProxyNode = { ...rawProxy };
     for (const key of Object.keys(proxy)) {
       if (key.startsWith('_')) delete proxy[key];
     }
@@ -26,7 +67,7 @@ function collectProxyNodes(proxies, aggregate) {
   return nodes;
 }
 
-function pushDnsSection(lines) {
+function pushDnsSection(lines: string[]): void {
   lines.push('');
   lines.push('dns:');
   lines.push('  enable: true');
@@ -44,7 +85,10 @@ function pushDnsSection(lines) {
   lines.push('    - "https://8.8.8.8/dns-query"');
 }
 
-function pushConfigHeader(lines, { aggregate, nodes, subscriptions, options }) {
+function pushConfigHeader(
+  lines: string[],
+  { aggregate, nodes, subscriptions, options }: ConfigHeaderInput,
+): void {
   lines.push('# Sub-Deck 聚合配置');
   const sourceLabel = subscriptions.length
     ? `代理订阅 ${subscriptions.map((name) => `「${comment(name)}」`).join('、')}`
@@ -68,7 +112,7 @@ function pushConfigHeader(lines, { aggregate, nodes, subscriptions, options }) {
   lines.push('proxy-groups:');
 }
 
-function pushProxyGroups(lines, nodeNames) {
+function pushProxyGroups(lines: string[], nodeNames: unknown[]): void {
   pushGroup(lines, AGGREGATE_GROUPS.proxy, 'select', [
     AGGREGATE_GROUPS.auto,
     'DIRECT',
@@ -89,14 +133,17 @@ function pushProxyGroups(lines, nodeNames) {
  * 本生成器只服务预览。资源直链停用后不再生成 rule-providers：订阅聚合没有
  * ruleIds 成员语义，预览中保持只有策略组与 MATCH，避免输出资源直链/资源 token。
  */
-function appendRuleSection(lines) {
+function appendRuleSection(lines: string[]): void {
   lines.push('');
   lines.push('rules:');
   lines.push(`  - ${quote(`MATCH,${AGGREGATE_GROUPS.match}`)}`);
   lines.push('');
 }
 
-export async function buildAggregateConfigWithDeps(aggregate, deps) {
+export async function buildAggregateConfigWithDeps(
+  aggregate: AggregateConfigInput,
+  deps: GenerateConfigDeps,
+): Promise<GeneratedConfig> {
   const collection = await resolveAggregateCollectionWithDeps(aggregate, deps);
   const proxies = await deps.fetchCollectionProxies(collection);
   if (!proxies.length) {
@@ -105,8 +152,11 @@ export async function buildAggregateConfigWithDeps(aggregate, deps) {
 
   const nodes = collectProxyNodes(proxies, aggregate);
   const nodeNames = nodes.map((node) => node.name);
-  const options = { ...deps.DEFAULT_AGGREGATE_OPTIONS, ...(aggregate.options || {}) };
-  const lines = [];
+  const options: Record<string, unknown> = {
+    ...deps.DEFAULT_AGGREGATE_OPTIONS,
+    ...(aggregate.options || {}),
+  };
+  const lines: string[] = [];
   const subscriptions = deps.aggregateSubscriptionNames(aggregate);
   pushConfigHeader(lines, { aggregate, nodes, subscriptions, options });
   pushProxyGroups(lines, nodeNames);

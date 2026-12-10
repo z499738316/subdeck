@@ -5,7 +5,51 @@
 import { HttpError } from '../../../infra/errors.js';
 import { normalizeRuleType } from '../../legado/rules/index.js';
 
-export const AGGREGATE_FORMAT_LIST = Object.freeze([
+export interface AggregateFormat {
+  id: string;
+  label: string;
+  target: string;
+  ext: string;
+  contentType: string;
+  aggregate: boolean;
+  description: string;
+}
+
+export type LinkOptionKey = 'includeUnsupportedProxy' | 'prettyYaml' | 'noFlow';
+
+export interface LinkOptions {
+  [key: string]: boolean | undefined;
+  includeUnsupportedProxy?: boolean;
+  prettyYaml?: boolean;
+  noFlow?: boolean;
+}
+
+export interface LinkOptionsInput {
+  format?: unknown;
+  includeUnsupportedProxy?: unknown;
+  prettyYaml?: unknown;
+  noFlow?: unknown;
+}
+
+export interface AggregateLinkInput {
+  id?: unknown;
+  slug?: unknown;
+  kind?: unknown;
+  name?: unknown;
+  collection?: string;
+  config?: Record<string, unknown> | null;
+  accessToken?: unknown;
+}
+
+export interface AggregateLinkResult {
+  url: string;
+  publicPath: string;
+  kind: unknown;
+  format?: { id: string; label: string };
+  hasAccessToken: boolean;
+}
+
+export const AGGREGATE_FORMAT_LIST: ReadonlyArray<AggregateFormat> = Object.freeze([
   {
     id: 'json',
     label: 'Plain JSON',
@@ -135,8 +179,10 @@ export const AGGREGATE_FORMAT_LIST = Object.freeze([
   },
 ]);
 
-const FORMAT_BY_ID = new Map(AGGREGATE_FORMAT_LIST.map((format) => [format.id, format]));
-const FORMAT_ALIASES = new Map([
+const FORMAT_BY_ID = new Map<string, AggregateFormat>(
+  AGGREGATE_FORMAT_LIST.map((format): [string, AggregateFormat] => [format.id, format]),
+);
+const FORMAT_ALIASES = new Map<string, string>([
   ['', 'mihomo'],
   ['default', 'default'],
   ['base64', 'default'],
@@ -163,14 +209,14 @@ const FORMAT_ALIASES = new Map([
   ['json', 'json'],
 ]);
 
-function formatKey(value) {
+function formatKey(value: unknown): string {
   return String(value ?? '')
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9一-鿿]+/g, '');
 }
 
-export function resolveAggregateFormat(value) {
+export function resolveAggregateFormat(value: unknown): AggregateFormat | null {
   const key = formatKey(value);
   const id = FORMAT_ALIASES.get(key) || key;
   return FORMAT_BY_ID.get(id) || null;
@@ -188,7 +234,7 @@ export function getFormats() {
 }
 
 /** 聚合的公开路径（不改既有公开路由格式）。 */
-export function legacyAggregatePath(aggregate) {
+export function legacyAggregatePath(aggregate: AggregateLinkInput): string {
   if (aggregate?.kind === 'profile') return `/profile/${aggregate?.slug || ''}`;
   if (aggregate?.kind === 'rules') {
     const ruleType = normalizeRuleType(aggregate?.config?.ruleType);
@@ -207,14 +253,17 @@ export function legacyAggregatePath(aggregate) {
   return `/sub/${aggregate?.slug || ''}`;
 }
 
-function withToken(path, token) {
+function withToken(path: string, token: string | null | undefined): string {
   if (!token) return path;
   const separator = path.includes('?') ? '&' : '?';
   return `${path}${separator}token=${encodeURIComponent(token)}`;
 }
 
-function readOptions(input, kind) {
-  const keys = ['includeUnsupportedProxy', 'prettyYaml', 'noFlow'];
+function readOptions(
+  input: LinkOptionsInput,
+  kind: unknown,
+): { format: AggregateFormat; options: LinkOptions } {
+  const keys: LinkOptionKey[] = ['includeUnsupportedProxy', 'prettyYaml', 'noFlow'];
   const providedFormat = input?.format;
   const hasOptions = keys.some((key) => input?.[key] !== undefined);
   if (kind !== 'substore' && (providedFormat !== undefined || hasOptions)) {
@@ -223,7 +272,7 @@ function readOptions(input, kind) {
       fieldErrors: [{ path: 'body.format', message: '只有订阅聚合支持格式选项' }],
     });
   }
-  const options = {};
+  const options: LinkOptions = {};
   for (const key of keys) {
     const value = input?.[key];
     if (value === undefined) {
@@ -250,9 +299,13 @@ function readOptions(input, kind) {
   return { format, options };
 }
 
-function subscriptionPath(aggregate, format, options) {
+function subscriptionPath(
+  aggregate: AggregateLinkInput,
+  format: AggregateFormat,
+  options: LinkOptions,
+): string {
   const slug = String(aggregate.slug || '');
-  const query = [];
+  const query: string[] = [];
   if (format.id === 'mihomo') {
     for (const key of ['includeUnsupportedProxy', 'prettyYaml', 'noFlow']) {
       if (options[key]) query.push(`${key}=true`);
@@ -271,7 +324,15 @@ function subscriptionPath(aggregate, format, options) {
  * 生成完整公开链接。profile/ai 缺 token → 409 access_token_required；
  * file 配置损坏 → 409 aggregate_not_publishable。只读，不修改 revision。
  */
-export function buildAggregateLink({ baseUrl = '', aggregate, input = {} } = {}) {
+export function buildAggregateLink({
+  baseUrl = '',
+  aggregate,
+  input = {},
+}: {
+  baseUrl?: unknown;
+  aggregate?: AggregateLinkInput | null;
+  input?: LinkOptionsInput;
+} = {}): AggregateLinkResult {
   if (!aggregate) throw new HttpError(404, '聚合配置不存在', { code: 'not_found' });
   const kind = aggregate.kind;
   const token = String(aggregate.accessToken || '');
@@ -309,7 +370,7 @@ export function buildAggregateLink({ baseUrl = '', aggregate, input = {} } = {})
 }
 
 /** 下载文件名：只保留安全字符，回退 `profile`。 */
-export function safeDownloadName(slug) {
+export function safeDownloadName(slug: unknown): string {
   const safe = String(slug || '')
     .replace(/[^A-Za-z0-9._-]/g, '')
     .slice(0, 56);

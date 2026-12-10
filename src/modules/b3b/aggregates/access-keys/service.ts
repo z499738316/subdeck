@@ -18,6 +18,7 @@ import {
   validateRemark,
   validateValue,
 } from './model.js';
+import type { AccessKeyRow, QuotaInput, QuotaValue } from './model.js';
 import {
   auditKey,
   conflictError,
@@ -29,11 +30,87 @@ import {
   requireAggregate,
   secretKeyMissing,
 } from './support.js';
+import type { AccessKeyContext, AccessKeyQuotaState } from './support.js';
 import { bootstrapAggregate, ensureMigrated, migrateAll, syncLegacyToken } from './migrate.js';
+import type { AccessKeyRepository, AggregateKeyRow } from './repository.js';
+import type { B3bCrypto } from '../../crypto.js';
 
 const LOG_MODULE = 'aggregate-access-keys';
 
-function listKeys(ctx, aggregateId) {
+export interface KeyInput {
+  name?: unknown;
+  remark?: unknown;
+  value?: unknown;
+  quota?: QuotaInput | null;
+}
+
+interface KeyMutationOptions {
+  baseUrl?: unknown;
+}
+
+export interface AccessKeyServiceDeps {
+  repository?: AccessKeyRepository;
+  crypto?: B3bCrypto;
+  clock?: () => number;
+  quotaState?: AccessKeyQuotaState | null;
+}
+
+interface KeyListResult {
+  items: ReturnType<typeof keyView>[];
+  meta: { max: number; keyCount: number; enabledKeyCount: number };
+}
+
+interface KeyCreateResult {
+  key: ReturnType<typeof keyView>;
+  secret: string;
+  url: string;
+  audit: Record<string, unknown>;
+}
+
+interface KeyUpdateResult {
+  key: ReturnType<typeof keyView>;
+  audit: Record<string, unknown>;
+}
+
+interface KeyRotateResult {
+  key: ReturnType<typeof keyView>;
+  secret: string;
+  url: string;
+  audit: Record<string, unknown>;
+}
+
+interface KeyLinkResult {
+  url: string;
+  audit: Record<string, unknown>;
+}
+
+export interface AccessKeyService {
+  list(aggregateId: unknown): KeyListResult;
+  create(aggregateId: unknown, input: KeyInput, options?: KeyMutationOptions): KeyCreateResult;
+  update(aggregateId: unknown, keyId: unknown, input: KeyInput): KeyUpdateResult;
+  setEnabled(aggregateId: unknown, keyId: unknown, enabled: unknown): KeyUpdateResult;
+  rotate(
+    aggregateId: unknown,
+    keyId: unknown,
+    input: KeyInput,
+    options?: KeyMutationOptions,
+  ): KeyRotateResult;
+  remove(
+    aggregateId: unknown,
+    keyId: unknown,
+  ): { deleted: boolean; audit: Record<string, unknown> };
+  link(aggregateId: unknown, keyId: unknown, options?: KeyMutationOptions): KeyLinkResult;
+  refreshMirror(aggregateId: unknown): void;
+  migrateAll(): { migrated: number; failed: number };
+  ensureMigrated(aggregateId: unknown): AggregateKeyRow | null;
+  bootstrapAggregate(aggregateId: unknown): AggregateKeyRow | null;
+  syncLegacyToken(aggregateId: unknown, token: unknown): void;
+  defaultSecret(aggregateId: unknown): string;
+  countsForAggregates(): Map<number, { keyCount: number; enabledKeyCount: number }>;
+  recordUsage(keyId: unknown): void;
+}
+
+function listKeys(ctx: AccessKeyContext, aggregateId: unknown): KeyListResult {
   const aggregate = requireAggregate(ctx, aggregateId);
   ensureMigrated(ctx, aggregate.id);
   const rows = ctx.repository.listRows(aggregate.id);
@@ -47,11 +124,16 @@ function listKeys(ctx, aggregateId) {
   };
 }
 
-function limitReached() {
+function limitReached(): void {
   fieldError('body.name', `密钥上限 ${ACCESS_KEY_MAX} 枚，请先删除不用的密钥`);
 }
 
-function createKey(ctx, aggregateId, input, { baseUrl = '' } = {}) {
+function createKey(
+  ctx: AccessKeyContext,
+  aggregateId: unknown,
+  input: KeyInput,
+  { baseUrl = '' }: KeyMutationOptions = {},
+): KeyCreateResult {
   const aggregate = requireAggregate(ctx, aggregateId);
   ensureMigrated(ctx, aggregate.id);
   const name = validateName(input.name);
@@ -105,7 +187,7 @@ function createKey(ctx, aggregateId, input, { baseUrl = '' } = {}) {
   };
 }
 
-function currentQuota(row) {
+function currentQuota(row: AccessKeyRow): QuotaValue {
   return {
     enabled: Boolean(row.quota_enabled),
     rpm: row.quota_rpm,
@@ -114,7 +196,7 @@ function currentQuota(row) {
   };
 }
 
-function quotaChanged(row, quota) {
+function quotaChanged(row: AccessKeyRow, quota: QuotaValue): boolean {
   return (
     Boolean(row.quota_enabled) !== Boolean(quota.enabled) ||
     Number(row.quota_rpm) !== Number(quota.rpm) ||
@@ -123,7 +205,12 @@ function quotaChanged(row, quota) {
   );
 }
 
-function updateKey(ctx, aggregateId, keyId, input) {
+function updateKey(
+  ctx: AccessKeyContext,
+  aggregateId: unknown,
+  keyId: unknown,
+  input: KeyInput,
+): KeyUpdateResult {
   const aggregate = requireAggregate(ctx, aggregateId);
   const row = ctx.repository.findRow(aggregate.id, keyId);
   if (!row) throw keyNotFound();
@@ -136,7 +223,7 @@ function updateKey(ctx, aggregateId, keyId, input) {
   if (ctx.repository.findByName(aggregate.id, name, { excludeId: row.id })) {
     throw conflictError('body.name', '同名密钥已存在');
   }
-  const fields = [];
+  const fields: string[] = [];
   if (name !== row.name) fields.push('name');
   if (remark !== row.remark) fields.push('remark');
   const quotaToggled =
@@ -168,7 +255,12 @@ function updateKey(ctx, aggregateId, keyId, input) {
   };
 }
 
-function setEnabled(ctx, aggregateId, keyId, enabled) {
+function setEnabled(
+  ctx: AccessKeyContext,
+  aggregateId: unknown,
+  keyId: unknown,
+  enabled: unknown,
+): KeyUpdateResult {
   const aggregate = requireAggregate(ctx, aggregateId);
   const row = ctx.repository.findRow(aggregate.id, keyId);
   if (!row) throw keyNotFound();
@@ -183,7 +275,13 @@ function setEnabled(ctx, aggregateId, keyId, enabled) {
   };
 }
 
-function rotate(ctx, aggregateId, keyId, input, { baseUrl = '' } = {}) {
+function rotate(
+  ctx: AccessKeyContext,
+  aggregateId: unknown,
+  keyId: unknown,
+  input: KeyInput,
+  { baseUrl = '' }: KeyMutationOptions = {},
+): KeyRotateResult {
   const aggregate = requireAggregate(ctx, aggregateId);
   const row = ctx.repository.findRow(aggregate.id, keyId);
   if (!row) throw keyNotFound();
@@ -212,7 +310,11 @@ function rotate(ctx, aggregateId, keyId, input, { baseUrl = '' } = {}) {
   };
 }
 
-function remove(ctx, aggregateId, keyId) {
+function remove(
+  ctx: AccessKeyContext,
+  aggregateId: unknown,
+  keyId: unknown,
+): { deleted: boolean; audit: Record<string, unknown> } {
   const aggregate = requireAggregate(ctx, aggregateId);
   const row = ctx.repository.findRow(aggregate.id, keyId);
   if (!row) throw keyNotFound();
@@ -225,7 +327,12 @@ function remove(ctx, aggregateId, keyId) {
   return { deleted: true, audit: auditKey(row, aggregate, []) };
 }
 
-function link(ctx, aggregateId, keyId, { baseUrl = '' } = {}) {
+function link(
+  ctx: AccessKeyContext,
+  aggregateId: unknown,
+  keyId: unknown,
+  { baseUrl = '' }: KeyMutationOptions = {},
+): KeyLinkResult {
   const aggregate = requireAggregate(ctx, aggregateId);
   const row = ctx.repository.findRow(aggregate.id, keyId);
   if (!row) throw keyNotFound();
@@ -244,7 +351,7 @@ function link(ctx, aggregateId, keyId, { baseUrl = '' } = {}) {
   return { url: keyUrl(ctx, aggregate.id, value, baseUrl), audit: auditKey(row, aggregate, []) };
 }
 
-function defaultSecret(ctx, aggregateId) {
+function defaultSecret(ctx: AccessKeyContext, aggregateId: unknown): string {
   const row = ctx.repository.firstEnabledRow(aggregateId);
   if (row) {
     const value = ctx.crypto.decryptSecret(row.key_cipher);
@@ -258,8 +365,10 @@ function defaultSecret(ctx, aggregateId) {
   return '';
 }
 
-function countsForAggregates(ctx) {
-  const map = new Map();
+function countsForAggregates(
+  ctx: AccessKeyContext,
+): Map<number, { keyCount: number; enabledKeyCount: number }> {
+  const map = new Map<number, { keyCount: number; enabledKeyCount: number }>();
   for (const row of ctx.repository.countKeysForAggregates()) {
     map.set(Number(row.aggregate_id), {
       keyCount: Number(row.total) || 0,
@@ -269,7 +378,7 @@ function countsForAggregates(ctx) {
   return map;
 }
 
-function recordUsage(ctx, keyId) {
+function recordUsage(ctx: AccessKeyContext, keyId: unknown): void {
   try {
     ctx.repository.touchUsage(keyId, ctx.clock());
   } catch (err) {
@@ -286,9 +395,15 @@ export function createAccessKeyService({
   crypto,
   clock = Date.now,
   quotaState = null,
-} = {}) {
+}: AccessKeyServiceDeps = {}): AccessKeyService {
   if (!repository || !crypto) throw new Error('访问密钥服务需要 repository 与 crypto');
-  const ctx = { repository, crypto, clock, quotaState, logger: moduleLogger(LOG_MODULE) };
+  const ctx: AccessKeyContext = {
+    repository,
+    crypto,
+    clock,
+    quotaState,
+    logger: moduleLogger(LOG_MODULE),
+  };
   return {
     list: (aggregateId) => listKeys(ctx, aggregateId),
     create: (aggregateId, input, options) => createKey(ctx, aggregateId, input, options),
