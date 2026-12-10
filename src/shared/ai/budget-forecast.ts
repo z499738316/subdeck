@@ -5,21 +5,50 @@
  * 预测使用率允许 >100%，与页面现有 percent（0–100 截断）分开；
  * 只用于展示：不写库、不告警、不影响 429/warn 判定。
  */
+import type { AiBudgetUsage, AiBudgetValue } from '../../types/ai.js';
 
-function finiteNonNegative(value) {
+interface BudgetPrediction {
+  status: string;
+  percent: number | null;
+  projectedTokens: number | null;
+  projectedCost: number | null;
+  limitAt: string;
+  elapsedPercent: number;
+}
+
+interface BudgetMetric {
+  key: string;
+  limit: number;
+  used: number;
+}
+
+interface MappedBudgetMetric extends BudgetMetric {
+  projected: number;
+}
+
+interface BudgetPredictionInput {
+  budget?: AiBudgetValue | null;
+  usage?: AiBudgetUsage | null;
+  periodType?: unknown;
+  tokenBudget?: unknown;
+  range?: { startMs?: unknown; resetAtMs?: unknown } | null;
+  now?: unknown;
+}
+
+function finiteNonNegative(value: unknown) {
   const number = Number(value);
   return Number.isFinite(number) && number > 0 ? number : 0;
 }
 
-function round1(value) {
+function round1(value: unknown) {
   return Math.round(Number(value) * 10) / 10;
 }
 
-function round6(value) {
+function round6(value: unknown) {
   return Math.round(Number(value) * 1_000_000) / 1_000_000;
 }
 
-function unavailable(elapsedPercent) {
+function unavailable(elapsedPercent: number): BudgetPrediction {
   return {
     status: 'unavailable',
     percent: null,
@@ -30,7 +59,7 @@ function unavailable(elapsedPercent) {
   };
 }
 
-function emptyResult(status, elapsedPercent) {
+function emptyResult(status: string, elapsedPercent: number): BudgetPrediction {
   return {
     status,
     percent: null,
@@ -42,18 +71,28 @@ function emptyResult(status, elapsedPercent) {
 }
 
 /** 限额为 0 视为已耗尽（现有零额度语义），不显示过去时间。 */
-function isExhausted(metric) {
+function isExhausted(metric: BudgetMetric) {
   return metric.limit !== null && metric.limit !== undefined && metric.used >= metric.limit;
 }
 
-function applicableMetrics({ budget, usage, periodType, tokenBudget }) {
+function applicableMetrics({
+  budget,
+  usage,
+  periodType,
+  tokenBudget,
+}: {
+  budget?: AiBudgetValue | null;
+  usage: { tokens: number; cost: number };
+  periodType: unknown;
+  tokenBudget: unknown;
+}) {
   const tokenLimit = tokenBudget
     ? periodType === 'month'
       ? budget?.monthlyTokens
       : budget?.dailyTokens
     : null;
   const costLimit = periodType === 'month' ? budget?.monthlyCost : budget?.dailyCost;
-  const metrics = [];
+  const metrics: BudgetMetric[] = [];
   if (tokenLimit !== null && tokenLimit !== undefined) {
     metrics.push({ key: 'tokens', limit: finiteNonNegative(tokenLimit), used: usage.tokens });
   }
@@ -63,7 +102,7 @@ function applicableMetrics({ budget, usage, periodType, tokenBudget }) {
   return metrics;
 }
 
-function periodBounds(range) {
+function periodBounds(range: { startMs?: unknown; resetAtMs?: unknown } | null | undefined) {
   const startMs = Number(range?.startMs);
   const resetAtMs = Number(range?.resetAtMs);
   const span = resetAtMs - startMs;
@@ -71,12 +110,16 @@ function periodBounds(range) {
   return { startMs, resetAtMs, span };
 }
 
-function elapsedOf(bounds, nowMs) {
+function elapsedOf(bounds: { startMs: number; span: number }, nowMs: number) {
   const ratio = Number.isFinite(nowMs) ? (nowMs - bounds.startMs) / bounds.span : 0;
   return Math.min(1, Math.max(0, ratio));
 }
 
-function zeroResult(metrics, tokenBudget, elapsedPercent) {
+function zeroResult(
+  metrics: BudgetMetric[],
+  tokenBudget: unknown,
+  elapsedPercent: number,
+): BudgetPrediction {
   return {
     status: 'zero',
     percent: 0,
@@ -88,7 +131,10 @@ function zeroResult(metrics, tokenBudget, elapsedPercent) {
 }
 
 /** 预计达到限额 = 周期开始 + 已过时长 × (限额 ÷ 已用量)；取最先到达的指标。 */
-function firstLimitAt(metrics, { startMs, resetAtMs, nowMs }) {
+function firstLimitAt(
+  metrics: MappedBudgetMetric[],
+  { startMs, resetAtMs, nowMs }: { startMs: number; resetAtMs: number; nowMs: number },
+) {
   const elapsedMs = Math.max(0, Math.min(resetAtMs, nowMs) - startMs);
   let earliest = Infinity;
   for (const metric of metrics) {
@@ -103,13 +149,12 @@ function firstLimitAt(metrics, { startMs, resetAtMs, nowMs }) {
 }
 
 /**
- * @param {object} input
- * @param {object} input.budget 归一化后的预算（dailyTokens/monthlyTokens/dailyCost/monthlyCost）
- * @param {{tokens:number,cost:number}} input.usage 当前周期已用量
- * @param {'day'|'month'} input.periodType
- * @param {boolean} [input.tokenBudget] token 预算是否适用（非 token 计费为 false）
- * @param {{startMs:number, resetAtMs:number}} input.range 当前周期范围（绝对毫秒）
- * @param {number} input.now 当前时间（绝对毫秒）
+ * input.budget：归一化后的预算（dailyTokens/monthlyTokens/dailyCost/monthlyCost）。
+ * input.usage：当前周期已用量。
+ * input.periodType：day/month。
+ * input.tokenBudget：token 预算是否适用（非 token 计费为 false）。
+ * input.range：当前周期范围（绝对毫秒）。
+ * input.now：当前时间（绝对毫秒）。
  */
 export function computeBudgetPrediction({
   budget,
@@ -118,7 +163,7 @@ export function computeBudgetPrediction({
   tokenBudget = true,
   range,
   now,
-} = {}) {
+}: BudgetPredictionInput = {}): BudgetPrediction {
   const bounds = periodBounds(range);
   if (!bounds) return emptyResult('unavailable', 0);
   const { startMs, resetAtMs } = bounds;

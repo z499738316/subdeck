@@ -134,6 +134,19 @@ test('src 全域 >60 行函数为 0，且解析失败为 0（AC-01/AC-08）', ()
       );
     }
   }
+  // 批次 3c：ai 顶层 6 个 .ts 必须进入长函数扫描集合（evaluateBudgetUsage/
+  // computeBudgetPrediction 等热点类型签名不得推过 60 行）。
+  const aiTopLevelTs = fs
+    .readdirSync(path.join(ROOT, 'src/shared/ai'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(aiTopLevelTs.length, 6, 'src/shared/ai 顶层必须 6 个 .ts');
+  for (const name of aiTopLevelTs) {
+    assert.ok(
+      scanned.has(`src/shared/ai/${name}`),
+      `src/shared/ai/${name} 必须进入 src 长函数扫描集合`,
+    );
+  }
   assert.deepEqual(findFunctionViolations(records), []);
 });
 

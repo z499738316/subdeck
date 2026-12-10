@@ -168,6 +168,16 @@ function resolveSpecifier(fromFile, spec) {
   return null;
 }
 
+// 批次 3c：ai 顶层 6 旧 .js 路径必须全部消失（rename 后不得留兼容文件/转出口）。
+const MIGRATED_AI_TOP_LEVEL_JS = [
+  'src/shared/ai/aggregate-targets.js',
+  'src/shared/ai/billable-request.js',
+  'src/shared/ai/budget-config.js',
+  'src/shared/ai/budget-forecast.js',
+  'src/shared/ai/model-pricing.js',
+  'src/shared/ai/models.js',
+];
+
 // 批次 3b：holidays 4 + pricing 9 旧 .js 路径必须全部消失（rename 后不得留兼容文件/转出口）。
 const MIGRATED_HOLIDAY_PRICING_JS = [
   'src/shared/ai/holidays/builtin.js',
@@ -193,6 +203,24 @@ function assertSharedTopLevelTsOnly(expectedTs) {
   const ts = entries.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length;
   assert.deepEqual(js, [], 'src/shared 顶层不得有 .js');
   assert.equal(ts, expectedTs, `src/shared 顶层必须恰为 ${expectedTs} 个 .ts`);
+}
+
+function assertAiTopLevelTsOnly(expectedTs) {
+  const entries = fs.readdirSync(path.join(root, 'src/shared/ai'), { withFileTypes: true });
+  const js = entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
+    .map((entry) => entry.name);
+  const ts = entries.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length;
+  assert.deepEqual(js, [], 'src/shared/ai 顶层不得有 .js（无兼容文件/双轨）');
+  assert.equal(ts, expectedTs, `src/shared/ai 顶层必须恰为 ${expectedTs} 个 .ts`);
+}
+
+function assertSharedTreeTsOnly(expectedTs) {
+  const files = walk(path.join(root, 'src/shared'));
+  const js = files.map((file) => rel(file)).filter((file) => file.endsWith('.js'));
+  const ts = files.filter((file) => file.endsWith('.ts')).length;
+  assert.deepEqual(js, [], 'src/shared 递归不得有 .js');
+  assert.equal(ts, expectedTs, `src/shared 递归必须恰为 ${expectedTs} 个 .ts`);
 }
 
 function assertMigratedAiDir(dir, expectedTs) {
@@ -229,15 +257,14 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
     .readdirSync(path.join(root, 'src/shared/ai'), { recursive: true })
     .map((entry) => String(entry).split(path.sep).join('/'))
     .filter((rel) => rel.endsWith('.js'));
-  assert.equal(
-    aiJs.length,
-    6,
-    'src/shared/ai 剩余 .js 必须恰为 6 个（顶层 aggregate-targets/billable-request/budget-config/budget-forecast/model-pricing/models）',
-  );
+  assert.deepEqual(aiJs, [], 'src/shared/ai 递归不得残留 .js（批次 3c 后全 .ts）');
   // 批次 3b：holidays 4 + pricing 9 全部迁 .ts，不得保留 .js 兼容文件/转出口（F-03）。
   assertMigratedAiDir('holidays', 4);
   assertMigratedAiDir('pricing', 9);
-  for (const old of MIGRATED_HOLIDAY_PRICING_JS) {
+  // 批次 3c：ai 顶层 6 文件全部迁 .ts，src/shared 递归 62/62 全 .ts。
+  assertAiTopLevelTsOnly(6);
+  assertSharedTreeTsOnly(62);
+  for (const old of [...MIGRATED_AI_TOP_LEVEL_JS, ...MIGRATED_HOLIDAY_PRICING_JS]) {
     assert.equal(fs.existsSync(path.join(root, old)), false, `${old} 必须不存在`);
   }
 });

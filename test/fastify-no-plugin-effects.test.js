@@ -72,6 +72,18 @@ test('扫描集合覆盖 src/shared/ai protocol 18 + holidays 4 + pricing 9 个 
       );
     }
   }
+  // 批次 3c：ai 顶层 6 个 .ts 必须全部进入扫描集合。
+  const aiTopLevelTs = fs
+    .readdirSync(path.join(root, 'src/shared/ai'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(aiTopLevelTs.length, 6, 'src/shared/ai 顶层必须 6 个 .ts');
+  for (const name of aiTopLevelTs) {
+    assert.ok(
+      scanned.has(`src/shared/ai/${name}`),
+      `src/shared/ai/${name} 必须进入空转插件扫描集合`,
+    );
+  }
 });
 
 test('Accept-Encoding: gzip, br 不产生 content-encoding / vary: accept-encoding', async (t) => {

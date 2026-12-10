@@ -10,6 +10,14 @@ import { createFetchStub, createSubstoreStub, responseText } from './helpers/b3c
 import { bookSource, seedBookSourceResource, seedUsageCounter } from './helpers/b3c-seed.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const AI_TOP_LEVEL_FILES = [
+  'src/shared/ai/models.ts',
+  'src/shared/ai/model-pricing.ts',
+  'src/shared/ai/budget-config.ts',
+  'src/shared/ai/budget-forecast.ts',
+  'src/shared/ai/aggregate-targets.ts',
+  'src/shared/ai/billable-request.ts',
+];
 const CHECK_TABLES = [
   'subscription_checks',
   'book_source_check_runs',
@@ -208,6 +216,11 @@ test('import 图：新组合根/路由/服务不命中旧 db/crypto/paths/门面
     [...seen].map(rel).includes('src/shared/ai/holidays/index.ts'),
     'B3c import 图必须到达 src/shared/ai/holidays/index.ts',
   );
+  // 批次 3c：B3c 闭包实际可达 ai 顶层 6 个 .ts（.js 说明符解析到同路径 .ts）。
+  const reached = [...seen].map(rel);
+  for (const targetRel of AI_TOP_LEVEL_FILES) {
+    assert.ok(reached.includes(targetRel), `B3c import 图必须到达 ${targetRel}`);
+  }
 });
 
 test('B7：旧 HTTP/旧 DB 路径不存在；package 依赖白名单不变', () => {

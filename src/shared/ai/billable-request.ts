@@ -6,6 +6,7 @@
  * 访问日志落库收尾用它判断「这一行是否计费请求」，不是计费行就剥掉五个费用键。
  * 修改任一侧都必须同步另一侧，并由 `test/ai-billable-request-parity.test.js` 对拍。
  */
+import type { AiJsonObject } from '../../types/ai.js';
 
 const NONCHAT_SUFFIXES = [
   '/v1/embeddings',
@@ -18,7 +19,7 @@ const NONCHAT_SUFFIXES = [
 ];
 
 /* SQLite LIKE 对 ASCII 大小写不敏感；这里用小写比较保持同口径。 */
-function endsWithIgnoreCase(text, suffix) {
+function endsWithIgnoreCase(text: string, suffix: string) {
   if (text.length < suffix.length) return false;
   return text.slice(-suffix.length).toLowerCase() === suffix;
 }
@@ -28,18 +29,21 @@ function endsWithIgnoreCase(text, suffix) {
  * 缺失/null/false/数字 0 视为无 stream_error；true、非 0 数字、字符串、对象/数组
  * 都算「有」（SQLite 里文本与数字比较不相等）。
  */
-function streamErrorBlocks(value) {
+function streamErrorBlocks(value: unknown) {
   if (value === undefined || value === null || value === false) return false;
   if (value === true) return true;
   if (typeof value === 'number') return value !== 0;
   return true;
 }
 
-/**
- * @param {{ method?: string, status?: number, path?: string, detail?: Record<string, unknown> }} row
- * @returns {boolean}
- */
-export function isBillableAiRequest({ method, status, path, detail }) {
+interface BillableAiRequestRow {
+  method?: unknown;
+  status?: unknown;
+  path?: unknown;
+  detail?: AiJsonObject | null;
+}
+
+export function isBillableAiRequest({ method, status, path, detail }: BillableAiRequestRow) {
   if (method !== 'POST') return false;
   const code = Number(status) || 0;
   if (code < 200 || code >= 300) return false;

@@ -154,6 +154,36 @@ test('src/shared/ai/holidays 4 + pricing 9 个 .ts 在运行时扫描集合，�
   }
 });
 
+test('src/shared/ai 顶层 6 个 .ts 在运行时扫描集合，且只允许相对 import（批次 3c）', () => {
+  const runtime = new Set(
+    listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
+  );
+  const aiDir = path.join(root, 'src/shared/ai');
+  const allFiles = fs
+    .readdirSync(aiDir)
+    .filter((name) => name.endsWith('.ts'))
+    .sort();
+  const files = allFiles.filter((name) => !name.startsWith('__probe'));
+  assert.equal(files.length, 6, 'src/shared/ai 顶层必须恰为 6 个 .ts（负向探针除外）');
+  // 导入白名单对顶层全部 .ts 生效（含负向探针），确保 node:fs 等新增 import 必被报出。
+  for (const name of allFiles) {
+    const rel = `src/shared/ai/${name}`;
+    assert.ok(runtime.has(rel), `${rel} 必须进入运行时依赖扫描集合`);
+    const source = fs.readFileSync(path.join(root, rel), 'utf8');
+    const specifiers = [...source.matchAll(/(?:from\s+|import\s+)['"]([^'"]+)['"]/g)].map(
+      (match) => match[1],
+    );
+    for (const specifier of specifiers) {
+      assert.ok(specifier.startsWith('.'), `${rel} 不得 import ${specifier}（只允许相对模块）`);
+    }
+    assert.doesNotMatch(
+      source,
+      /console\.|process\.env|\bfetch\s*\(|undici|zod|typebox|node:(fs|net|http|https|child_process|sqlite|buffer)/,
+      `${rel} 不得出现 console/process.env/fetch/undici/白名单外内置模块`,
+    );
+  }
+});
+
 test('白名单 helper 反例：第三个运行时依赖必须失败', () => {
   assert.throws(
     () =>

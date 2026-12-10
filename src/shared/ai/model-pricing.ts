@@ -18,6 +18,12 @@ import {
   normalizeAiModelType,
 } from './protocol/index.js';
 import { isPlainObject } from '../object.js';
+import type {
+  AiBillingRow,
+  AiBillingScope,
+  AiEffectivePricing,
+  AiRowPricing,
+} from '../../types/ai.js';
 
 /** 行级 pricing 只允许的 12 个键（顺序即保存/快照归一顺序）。 */
 export const AI_ROW_PRICING_KEYS = Object.freeze([
@@ -35,22 +41,22 @@ export const AI_ROW_PRICING_KEYS = Object.freeze([
   'expression',
 ]);
 
-function pricingNumber(value, fallback = 0) {
+function pricingNumber(value: unknown, fallback = 0) {
   if (value === undefined || value === null || value === '') return fallback;
   const number = Number(value);
   return Number.isFinite(number) ? number : fallback;
 }
 
-function pricingMultiplier(value) {
+function pricingMultiplier(value: unknown) {
   return value === undefined || value === null ? 1 : pricingNumber(value, 0);
 }
 
-function pricingMode(value) {
+function pricingMode(value: unknown) {
   const text = typeof value === 'string' ? value.trim() : '';
   return text === 'per_request' || text === 'per_unit' || text === 'expression' ? text : 'usage';
 }
 
-function pricingExpression(value) {
+function pricingExpression(value: unknown) {
   return typeof value === 'string' ? value : '';
 }
 
@@ -58,9 +64,9 @@ function pricingExpression(value) {
  * 读取/序列化容错：只保留 12 个已知键，值原样保留（不填默认值）。
  * 空对象/非对象返回 null，表示行未配置计费。
  */
-export function aiStoredRowPricing(value) {
+export function aiStoredRowPricing(value: unknown): AiRowPricing | null {
   if (!isPlainObject(value)) return null;
-  const out = {};
+  const out: Record<string, unknown> = {};
   for (const key of AI_ROW_PRICING_KEYS) {
     if (value[key] !== undefined) out[key] = value[key];
   }
@@ -68,13 +74,13 @@ export function aiStoredRowPricing(value) {
 }
 
 /** 行是否显式启用计费（仅 configured === true 生效）。 */
-export function aiRowPricingConfigured(row) {
+export function aiRowPricingConfigured(row: AiBillingRow | null | undefined) {
   return isPlainObject(row?.pricing) && row.pricing.configured === true;
 }
 
-function rowScope(row) {
+function rowScope(row: AiBillingRow | null | undefined) {
   const rowType = normalizeAiModelType(row?.effectiveType || row?.type);
-  const pricing = isPlainObject(row?.pricing) ? row.pricing : {};
+  const pricing: Record<string, unknown> = isPlainObject(row?.pricing) ? row.pricing : {};
   return { rowType, pricing };
 }
 
@@ -83,7 +89,10 @@ function rowScope(row) {
  * - 行 configured === true：按行有效类型校验并采用行 unit/unitSize，未填/不兼容按类型默认；
  * - 行未计费：单位仍按类型默认（展示/单位用量用，不产生费用）。
  */
-export function aiBillingScopeForRow(ai, row) {
+export function aiBillingScopeForRow(
+  ai: unknown,
+  row: AiBillingRow | null | undefined,
+): AiBillingScope {
   void ai;
   const { rowType, pricing } = rowScope(row);
   const fallbackUnit = aiDefaultBillingUnit(rowType);
@@ -108,9 +117,12 @@ export function aiBillingScopeForRow(ai, row) {
  * - 行 configured === true → 行值 + 行级默认；
  * - 否则 configured=false（未配置计费），数值为 0、倍率 1、单位按类型默认。
  */
-export function aiEffectivePricingForRow(ai, row) {
+export function aiEffectivePricingForRow(
+  ai: unknown,
+  row: AiBillingRow | null | undefined,
+): AiEffectivePricing {
   const scope = aiBillingScopeForRow(ai, row);
-  const pricing = isPlainObject(row?.pricing) ? row.pricing : {};
+  const pricing: Record<string, unknown> = isPlainObject(row?.pricing) ? row.pricing : {};
   if (pricing.configured === true) {
     return {
       mode: pricingMode(pricing.mode),

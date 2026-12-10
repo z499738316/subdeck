@@ -23,6 +23,20 @@ const JSON_HEADERS = { 'content-type': 'application/json' };
 
 /* ---------- 静态扫描：只允许 reply.setCookie/clearCookie ---------- */
 
+function assertAiTopLevelScanned(scanned) {
+  const aiTopLevelTs = fs
+    .readdirSync(path.join(ROOT, 'src/shared/ai'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(aiTopLevelTs.length, 6, 'src/shared/ai 顶层必须 6 个 .ts');
+  for (const name of aiTopLevelTs) {
+    assert.ok(
+      scanned.has(`src/shared/ai/${name}`),
+      `src/shared/ai/${name} 必须进入 Cookie 扫描集合`,
+    );
+  }
+}
+
 function listJsFiles(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
@@ -99,6 +113,8 @@ test('生产代码只允许 reply.setCookie/clearCookie 写会话 Cookie（注�
       );
     }
   }
+  // 批次 3c：ai 顶层 6 个 .ts 必须全部进入扫描集合（6 文件不写 Cookie）。
+  assertAiTopLevelScanned(scanned);
 });
 
 /* ---------- 行为断言 ---------- */

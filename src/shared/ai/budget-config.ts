@@ -8,6 +8,7 @@
  */
 
 import { pad2 } from '../string.js';
+import type { AiBudgetUsage, AiBudgetValue } from '../../types/ai.js';
 
 export const AI_BUDGET_PERIODS = ['day', 'month'];
 export const AI_BUDGET_DEFAULT_SOFT_PERCENT = 80;
@@ -19,7 +20,7 @@ export const AI_BUDGET_LIMIT_KEYS = ['dailyTokens', 'monthlyTokens', 'dailyCost'
 
 const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
 
-export const DEFAULT_AI_BUDGET = Object.freeze({
+export const DEFAULT_AI_BUDGET: Readonly<AiBudgetValue> = Object.freeze({
   enabled: false,
   dailyTokens: null,
   monthlyTokens: null,
@@ -29,7 +30,41 @@ export const DEFAULT_AI_BUDGET = Object.freeze({
   hardAction: AI_BUDGET_DEFAULT_HARD_ACTION,
 });
 
-function beijingParts(nowMs) {
+type AiBudgetLimitKey = 'dailyTokens' | 'monthlyTokens' | 'dailyCost' | 'monthlyCost';
+
+interface AiBudgetNormalizeResult {
+  errors: string[];
+  errorDetails: Array<{ field: string; message: string }>;
+  value: AiBudgetValue;
+}
+
+interface AiBudgetMetric {
+  limit: number | null;
+  used: number;
+  percent: number | null;
+}
+
+interface AiBudgetMetrics {
+  tokens: AiBudgetMetric;
+  cost: AiBudgetMetric;
+}
+
+interface AiBudgetWorst extends AiBudgetMetric {
+  metric: string;
+}
+
+interface AiBudgetEvaluation {
+  active: boolean;
+  periodType: string;
+  costUnknown: number;
+  metrics: AiBudgetMetrics;
+  percent: number | null;
+  status: string;
+  worst: AiBudgetWorst | null;
+  exhausted: boolean;
+}
+
+function beijingParts(nowMs: unknown) {
   const date = new Date(Number(nowMs) + BEIJING_OFFSET_MS);
   return {
     year: date.getUTCFullYear(),
@@ -41,18 +76,18 @@ function beijingParts(nowMs) {
 }
 
 /** 北京时间自然日键：YYYY-MM-DD。 */
-export function beijingDayKey(nowMs = Date.now()) {
+export function beijingDayKey(nowMs: unknown = Date.now()) {
   const parts = beijingParts(nowMs);
   return `${parts.year}-${pad2(parts.month)}-${pad2(parts.day)}`;
 }
 
 /** 北京时间自然月键：YYYY-MM。 */
-export function beijingMonthKey(nowMs = Date.now()) {
+export function beijingMonthKey(nowMs: unknown = Date.now()) {
   const parts = beijingParts(nowMs);
   return `${parts.year}-${pad2(parts.month)}`;
 }
 
-export function budgetPeriodKey(periodType, nowMs = Date.now()) {
+export function budgetPeriodKey(periodType: unknown, nowMs: unknown = Date.now()) {
   return periodType === 'month' ? beijingMonthKey(nowMs) : beijingDayKey(nowMs);
 }
 
@@ -60,7 +95,7 @@ export function budgetPeriodKey(periodType, nowMs = Date.now()) {
  * 当前周期的开始与下一周期重置点（绝对毫秒时间戳，UTC 表示）。
  * 日：北京时间次日 00:00；月：北京时间次月 1 日 00:00。
  */
-export function budgetPeriodRange(periodType, nowMs = Date.now()) {
+export function budgetPeriodRange(periodType: unknown, nowMs: unknown = Date.now()) {
   const parts = beijingParts(nowMs);
   if (periodType === 'month') {
     const startMs = Date.UTC(parts.year, parts.month - 1, 1) - BEIJING_OFFSET_MS;
@@ -81,14 +116,14 @@ export function budgetPeriodRange(periodType, nowMs = Date.now()) {
 }
 
 /** Retry-After 秒数：向上取整，最小 1，最大 86400（契约上限）。 */
-export function budgetRetryAfterSeconds(resetAtMs, nowMs = Date.now()) {
+export function budgetRetryAfterSeconds(resetAtMs: unknown, nowMs: unknown = Date.now()) {
   const seconds = Math.ceil((Number(resetAtMs) - Number(nowMs)) / 1000);
   if (!Number.isFinite(seconds) || seconds <= 0) return 1;
   return Math.min(86_400, Math.max(1, seconds));
 }
 
 /** 13 个月保留的周期键下限：早于该键的行可删除。 */
-export function budgetRetentionCutoff(periodType, nowMs = Date.now()) {
+export function budgetRetentionCutoff(periodType: unknown, nowMs: unknown = Date.now()) {
   const parts = beijingParts(nowMs);
   let year = parts.year;
   let month = parts.month - 13;
@@ -99,7 +134,10 @@ export function budgetRetentionCutoff(periodType, nowMs = Date.now()) {
   return periodType === 'month' ? `${year}-${pad2(month)}` : `${year}-${pad2(month)}-01`;
 }
 
-function normalizeLimit(value, { field, integer = false, max }) {
+function normalizeLimit(
+  value: unknown,
+  { field, integer = false, max }: { field: string; integer?: boolean; max: number },
+) {
   if (value === undefined || value === null) return { value: null };
   if (typeof value === 'string') {
     const text = value.trim();
@@ -120,7 +158,7 @@ function normalizeLimit(value, { field, integer = false, max }) {
   return { value: number };
 }
 
-export function normalizeBool(value, fallback) {
+export function normalizeBool(value: unknown, fallback: boolean) {
   if (value === undefined || value === null) return fallback;
   if (typeof value === 'string') {
     const text = value.trim().toLowerCase();
@@ -130,26 +168,30 @@ export function normalizeBool(value, fallback) {
   return Boolean(value);
 }
 
-function budgetErrorCollector(strict) {
-  const errors = [];
-  const errorDetails = [];
-  const addError = (message, field) => {
+function budgetErrorCollector(strict: boolean) {
+  const errors: string[] = [];
+  const errorDetails: Array<{ field: string; message: string }> = [];
+  const addError = (message: string, field: string) => {
     errors.push(message);
     errorDetails.push({ field: `ai.budget.${field}`, message });
   };
-  const fallbackValue = (error, field) => {
+  const fallbackValue = (error: string, field: string) => {
     if (strict) addError(error, field);
   };
   return { errors, errorDetails, fallbackValue };
 }
 
-function normalizeBudgetLimits(value, raw, fallbackValue) {
+function normalizeBudgetLimits(
+  value: AiBudgetValue,
+  raw: Record<string, unknown>,
+  fallbackValue: (error: string, field: string) => void,
+) {
   for (const [key, integer, max] of [
     ['dailyTokens', true, AI_BUDGET_TOKEN_MAX],
     ['monthlyTokens', true, AI_BUDGET_TOKEN_MAX],
     ['dailyCost', false, AI_BUDGET_COST_MAX],
     ['monthlyCost', false, AI_BUDGET_COST_MAX],
-  ]) {
+  ] as Array<[AiBudgetLimitKey, boolean, number]>) {
     const result = normalizeLimit(raw[key], { field: key, integer, max });
     if (result.error) {
       const label = key === 'dailyTokens' || key === 'monthlyTokens' ? 'Token 限额' : '费用限额';
@@ -161,7 +203,10 @@ function normalizeBudgetLimits(value, raw, fallbackValue) {
   }
 }
 
-function normalizeSoftPercent(raw, fallbackValue) {
+function normalizeSoftPercent(
+  raw: Record<string, unknown>,
+  fallbackValue: (error: string, field: string) => void,
+) {
   if (raw.softPercent === undefined || raw.softPercent === null || raw.softPercent === '') {
     return AI_BUDGET_DEFAULT_SOFT_PERCENT;
   }
@@ -177,7 +222,10 @@ function normalizeSoftPercent(raw, fallbackValue) {
   return soft.value;
 }
 
-function normalizeHardAction(raw, fallbackValue) {
+function normalizeHardAction(
+  raw: Record<string, unknown>,
+  fallbackValue: (error: string, field: string) => void,
+) {
   if (raw.hardAction === undefined || raw.hardAction === null || raw.hardAction === '') {
     return AI_BUDGET_DEFAULT_HARD_ACTION;
   }
@@ -193,10 +241,16 @@ function normalizeHardAction(raw, fallbackValue) {
  * 归一化并校验预算。空值/缺省 = 不限制；0 是合法额度。
  * `strict=false` 用于读取旧数据：非法字段回退默认值而不是报错。
  */
-export function normalizeAiBudget(input = {}, { strict = true } = {}) {
-  const raw = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+export function normalizeAiBudget(
+  input: unknown = {},
+  { strict = true }: { strict?: boolean } = {},
+): AiBudgetNormalizeResult {
+  const raw = (input && typeof input === 'object' && !Array.isArray(input) ? input : {}) as Record<
+    string,
+    unknown
+  >;
   const { errors, errorDetails, fallbackValue } = budgetErrorCollector(strict);
-  const value = {
+  const value: AiBudgetValue = {
     enabled: normalizeBool(raw.enabled, false),
     dailyTokens: null,
     monthlyTokens: null,
@@ -212,9 +266,9 @@ export function normalizeAiBudget(input = {}, { strict = true } = {}) {
 }
 
 /** 从数据库 JSON 文本读取预算；损坏/空值按未配置处理，绝不抛错。 */
-export function parseAiBudget(text) {
+export function parseAiBudget(text: unknown): AiBudgetValue {
   if (!text) return { ...DEFAULT_AI_BUDGET };
-  let parsed = text;
+  let parsed: unknown = text;
   if (typeof text === 'string') {
     try {
       parsed = JSON.parse(text);
@@ -226,39 +280,47 @@ export function parseAiBudget(text) {
 }
 
 /** 序列化为数据库文本：未配置（无启用且无任何上限）时返回空串。 */
-export function serializeAiBudget(budget) {
+export function serializeAiBudget(budget: unknown) {
   const value = normalizeAiBudget(budget, { strict: false }).value;
   if (!budgetHasConfig(value)) return '';
   return JSON.stringify(value);
 }
 
-export function budgetHasConfig(budget) {
+export function budgetHasConfig(budget: unknown) {
   if (!budget || typeof budget !== 'object') return false;
   return (
-    Boolean(budget.enabled) ||
-    AI_BUDGET_LIMIT_KEYS.some((key) => budget[key] !== null && budget[key] !== undefined)
+    Boolean((budget as Record<string, unknown>).enabled) ||
+    AI_BUDGET_LIMIT_KEYS.some(
+      (key) =>
+        (budget as Record<string, unknown>)[key] !== null &&
+        (budget as Record<string, unknown>)[key] !== undefined,
+    )
   );
 }
 
 /* 资源与聚合预算响应共用：无有效预算配置时返回 null。 */
-export function budgetPayload(budget) {
+export function budgetPayload(budget: unknown): AiBudgetValue | null {
   const value = normalizeAiBudget(budget || {}, { strict: false }).value;
   return budgetHasConfig(value) ? value : null;
 }
 
-export function budgetIsActive(budget) {
+export function budgetIsActive(budget: unknown) {
   return Boolean(
     budget &&
-    budget.enabled &&
-    AI_BUDGET_LIMIT_KEYS.some((key) => budget[key] !== null && budget[key] !== undefined),
+    (budget as Record<string, unknown>).enabled &&
+    AI_BUDGET_LIMIT_KEYS.some(
+      (key) =>
+        (budget as Record<string, unknown>)[key] !== null &&
+        (budget as Record<string, unknown>)[key] !== undefined,
+    ),
   );
 }
 
-export function budgetPeriodLabel(periodType) {
+export function budgetPeriodLabel(periodType: unknown) {
   return periodType === 'month' ? '月' : '日';
 }
 
-function percentOf(used, limit) {
+function percentOf(used: number, limit: number | null | undefined) {
   if (limit === null || limit === undefined) return null;
   if (limit <= 0) return 100;
   return Math.min(100, (Math.max(0, used) / limit) * 100);
@@ -272,11 +334,12 @@ function percentOf(used, limit) {
  * 费用未知只做标记，不参与“未知金额”拦截；已知费用仍按限额判断。
  */
 export function evaluateBudgetUsage(
-  budget,
-  usage = {},
-  { enforcement = true, tokenBudget = true } = {},
-) {
-  const value = budget && typeof budget === 'object' ? budget : DEFAULT_AI_BUDGET;
+  budget: unknown,
+  usage: AiBudgetUsage = {},
+  { enforcement = true, tokenBudget = true }: { enforcement?: unknown; tokenBudget?: unknown } = {},
+): AiBudgetEvaluation {
+  const value: AiBudgetValue =
+    budget && typeof budget === 'object' ? (budget as AiBudgetValue) : DEFAULT_AI_BUDGET;
   const tokens = Math.max(0, Number(usage.tokens) || 0);
   const cost = Math.max(0, Number(usage.cost) || 0);
   const softPercent = Number(value.softPercent) || AI_BUDGET_DEFAULT_SOFT_PERCENT;
@@ -288,7 +351,7 @@ export function evaluateBudgetUsage(
       : value.dailyTokens
     : null;
   const costLimit = periodType === 'month' ? value.monthlyCost : value.dailyCost;
-  const metrics = {
+  const metrics: AiBudgetMetrics = {
     tokens: {
       limit: tokenLimit ?? null,
       used: tokens,
@@ -302,7 +365,7 @@ export function evaluateBudgetUsage(
   };
   const active = budgetIsActive(value);
   const relevant = Object.entries(metrics).filter(([, metric]) => metric.limit !== null);
-  let worst = null;
+  let worst: AiBudgetWorst | null = null;
   for (const [key, metric] of relevant) {
     if (!worst || (metric.percent ?? 0) > (worst.percent ?? 0)) {
       worst = { metric: key, ...metric };
@@ -331,26 +394,32 @@ export function evaluateBudgetUsage(
  * 告警决策：返回 soft / hard（含最差指标）或 null。
  * 全局执行关闭时不告警。每个周期每类告警由计数表时间戳去重。
  */
-export function budgetAlertLevel(budget, usage, { enforcement = true, tokenBudget = true } = {}) {
+export function budgetAlertLevel(
+  budget: unknown,
+  usage: AiBudgetUsage | null | undefined,
+  { enforcement = true, tokenBudget = true }: { enforcement?: unknown; tokenBudget?: unknown } = {},
+): (AiBudgetWorst & { level: string }) | null {
   if (!enforcement) return null;
   const evaluated = evaluateBudgetUsage(budget, usage, { enforcement, tokenBudget });
   if (!evaluated.active || !evaluated.worst) return null;
   if (evaluated.exhausted) return { level: 'hard', ...evaluated.worst };
-  const soft = Number(budget?.softPercent) || AI_BUDGET_DEFAULT_SOFT_PERCENT;
+  const soft =
+    Number((budget as AiBudgetValue | null | undefined)?.softPercent) ||
+    AI_BUDGET_DEFAULT_SOFT_PERCENT;
   if ((evaluated.worst.percent ?? 0) >= soft) {
     return { level: 'soft', ...evaluated.worst };
   }
   return null;
 }
 
-export function formatBudgetNumber(value) {
+export function formatBudgetNumber(value: unknown) {
   const number = Number(value);
   if (!Number.isFinite(number)) return '—';
   if (Number.isInteger(number)) return String(number);
   return number.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
 }
 
-export function formatBudgetPercent(percent) {
+export function formatBudgetPercent(percent: unknown) {
   if (percent === null || percent === undefined || !Number.isFinite(Number(percent))) {
     return '';
   }
@@ -358,7 +427,7 @@ export function formatBudgetPercent(percent) {
 }
 
 /** 北京时间展示：YYYY-MM-DD HH:mm。 */
-export function formatBeijingTime(value = Date.now()) {
+export function formatBeijingTime(value: string | number = Date.now()) {
   const parts = beijingParts(typeof value === 'number' ? value : Date.parse(value) || 0);
   return `${parts.year}-${pad2(parts.month)}-${pad2(parts.day)} ${pad2(parts.hour)}:${pad2(parts.minute)}`;
 }

@@ -34,6 +34,20 @@ function listJsFiles(dir) {
   return out;
 }
 
+function assertAiTopLevelScanned(scannedRels) {
+  const aiTopLevelTs = fs
+    .readdirSync(path.join(ROOT, 'src/shared/ai'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(aiTopLevelTs.length, 6, 'src/shared/ai 顶层必须 6 个 .ts');
+  for (const name of aiTopLevelTs) {
+    assert.ok(
+      scannedRels.has(`src/shared/ai/${name}`),
+      `src/shared/ai/${name} 必须进入 800 行扫描集合`,
+    );
+  }
+}
+
 function listRootFacades() {
   return fs
     .readdirSync(path.join(ROOT, 'src'))
@@ -93,6 +107,8 @@ test('AC-01/AC-03：src 无 >800 行文件，size-exempt 与 layer-allowlist 均
       );
     }
   }
+  // 批次 3c：ai 顶层 6 个 .ts 必须进入 800 行扫描集合。
+  assertAiTopLevelScanned(scannedRels);
   const oversized = scanned
     .map((file) => ({
       rel: path.relative(ROOT, file).split(path.sep).join('/'),

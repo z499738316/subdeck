@@ -141,6 +141,15 @@ test('扫描集合覆盖 src/shared 顶层 25 + protocol 18 + holidays 4 + prici
       );
     }
   }
+  // 批次 3c：ai 顶层 6 个 .ts 必须全部进入出站扫描集合（6 文件零外呼）。
+  const aiTopLevelTs = fs
+    .readdirSync(path.join(ROOT, 'src/shared/ai'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(aiTopLevelTs.length, 6, 'src/shared/ai 顶层必须 6 个 .ts');
+  for (const name of aiTopLevelTs) {
+    assert.ok(scanned.has(`src/shared/ai/${name}`), `src/shared/ai/${name} 必须进入出站扫描集合`);
+  }
 });
 
 test('trustedTarget 仅允许 3 个受信调用方；生产代码零 setOutboundFetchImpl 调用', () => {

@@ -171,6 +171,8 @@ export interface AiModelResource {
   endpoints?: unknown;
   protocol?: unknown;
   model?: unknown;
+  modelType?: unknown;
+  models?: unknown;
   typeConfig?: AiJsonObject;
   baseUrl?: unknown;
   auth?: unknown;
@@ -355,4 +357,117 @@ export interface AiHolidayDay {
   year: number;
   weekday: number;
   dateText: string;
+}
+
+/* ---------- AI 模型目录 / 预算 / 聚合目标（批次 3c） ---------- */
+
+/** 归一后的端点行；四个字段全部由 normalizeAiModelEndpoint 的运行期守卫产出。 */
+export interface AiModelEndpoint {
+  name: string;
+  type: string;
+  path: string;
+  method: string;
+}
+
+/**
+ * 行级 pricing 的 12 个已知键；值保持原样（unknown），
+ * 读取方继续用 Number()/typeof/isPlainObject 归一，本类型不替代校验。
+ */
+export interface AiRowPricing {
+  mode?: unknown;
+  unit?: unknown;
+  unitSize?: unknown;
+  unitPrice?: unknown;
+  input?: unknown;
+  output?: unknown;
+  cacheWrite?: unknown;
+  cacheRead?: unknown;
+  request?: unknown;
+  multiplier?: unknown;
+  configured?: unknown;
+  expression?: unknown;
+}
+
+/** 归一后的预算值（键顺序即 serializeAiBudget 的序列化顺序）；限额 null 表示不限制。 */
+export interface AiBudgetValue {
+  enabled: boolean;
+  dailyTokens: number | null;
+  monthlyTokens: number | null;
+  dailyCost: number | null;
+  monthlyCost: number | null;
+  softPercent: number;
+  hardAction: string;
+}
+
+/** 预算用量行：数值来自请求/DB JSON，读取方继续用 Number() 归一。 */
+export interface AiBudgetUsage {
+  tokens?: unknown;
+  cost?: unknown;
+  costUnknown?: unknown;
+  periodType?: unknown;
+}
+
+/** 归一后的模型行（resources.ai_models 元素）；未知字段已在归一阶段丢弃。 */
+export interface AiModelEntry {
+  model: string;
+  mappings: string[];
+  enabled: boolean;
+  type: string;
+  endpoints: AiModelEndpoint[];
+  pricing?: AiRowPricing;
+  budget?: AiBudgetValue;
+}
+
+/** 行级有效计费（12 键顺序即展示/导出顺序）。 */
+export interface AiEffectivePricing {
+  mode: string;
+  unit: string;
+  unitSize: number;
+  unitPrice: number;
+  input: number;
+  output: number;
+  cacheWrite: number;
+  cacheRead: number;
+  request: number;
+  multiplier: number;
+  configured: boolean;
+  expression: string;
+}
+
+/** 行级计费单位作用域。 */
+export interface AiBillingScope {
+  type: string;
+  unit: string;
+  unitSize: number;
+  usesResourceUnit: boolean;
+  usesRowUnit: boolean;
+}
+
+/** 行级计费读取形状：只看行有效类型与原始 pricing（字段来自动态行，读取方自行收窄）。 */
+export interface AiBillingRow {
+  effectiveType?: unknown;
+  type?: unknown;
+  pricing?: unknown;
+}
+
+/**
+ * 有效值视图行（aiModelRowView 返回值）：归一字段 + 派生字段。
+ * pricing/budget 在行内未配置时是空对象，读取方必须继续按行级规则判断。
+ */
+export interface AiModelRow {
+  model: string;
+  mappings: string[];
+  enabled: boolean;
+  type: string;
+  endpoints: AiModelEndpoint[];
+  index: number;
+  pricing: Record<string, unknown>;
+  budget: Record<string, unknown>;
+  effectivePricing: AiEffectivePricing;
+  pricingSource: string;
+  effectiveType: string;
+  effectiveEndpoints: AiModelEndpoint[];
+  endpointsInherited: boolean;
+  typeInherited: boolean;
+  mappingCount: number;
 }
