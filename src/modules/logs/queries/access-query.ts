@@ -5,11 +5,134 @@
  * requestId 由调用方注入。旧门面 access.js 用旧 db + 10–100/空 totalPages=0
  * 绑定默认实例；3.0 路由用 initDb 连接 + 1–200/空 totalPages=1/requestId。
  */
+import type { PlatformDatabase } from '../../../types/db.js';
 import { parseDetail } from '../../../infra/access-log-detail.js';
 import { accessFilters } from './filters.js';
 
+type AccessFilters = ReturnType<typeof accessFilters>;
+
+type ChannelOf = (detail: Record<string, unknown>) => string;
+
+/* resources 的 SQL 列形状（仅 AI 资源归属解析用到）。 */
+interface AiResourceRow {
+  id?: unknown;
+  slug?: unknown;
+  name?: unknown;
+}
+
+/* access_logs 的 SQL 列形状（SELECT 列见各查询的 columns；request_id 可选）。 */
+interface AccessLogRow {
+  id?: unknown;
+  created_at?: unknown;
+  kind?: unknown;
+  target_type?: unknown;
+  target_id?: unknown;
+  target_name?: unknown;
+  slug?: unknown;
+  variant?: unknown;
+  method?: unknown;
+  path?: unknown;
+  status?: unknown;
+  bytes?: unknown;
+  duration_ms?: unknown;
+  ip?: unknown;
+  user_agent?: unknown;
+  model?: string | null;
+  upstream_model?: string | null;
+  input_tokens?: unknown;
+  output_tokens?: unknown;
+  is_stream?: unknown;
+  first_byte_ms?: unknown;
+  detail?: unknown;
+  request_id?: unknown;
+}
+
+interface AccessLogItem {
+  id: number;
+  createdAt: unknown;
+  kind: unknown;
+  targetType: unknown;
+  targetId: number | null;
+  targetName: unknown;
+  slug: unknown;
+  variant: unknown;
+  method: unknown;
+  path: unknown;
+  status: number;
+  bytes: number;
+  durationMs: number;
+  ip: unknown;
+  userAgent: unknown;
+  model: string;
+  upstreamModel: string;
+  inputTokens: number;
+  outputTokens: number;
+  isStream: boolean;
+  firstByteMs: number;
+  channelName: string;
+  accessKeyId: number | null;
+  accessKeyName: string;
+  detail: Record<string, unknown>;
+  requestId?: string;
+}
+
+/* access_key 聚合行的 SQL 列形状。 */
+interface AccessKeySqlRow {
+  id?: unknown;
+  name?: unknown;
+  aggregate_id?: unknown;
+  aggregate_name?: unknown;
+}
+
+interface AccessKeyOption {
+  id: number;
+  name: string;
+  aggregateId: number | null;
+  aggregateName: string;
+}
+
+interface AccessQueryDeps {
+  db: PlatformDatabase;
+  pageSizeMin?: number;
+  pageSizeMax?: number;
+  emptyTotalPages?: number;
+  includeRequestId?: boolean;
+  readRetentionDays?: () => number;
+  now?: number;
+}
+
+/* HTTP query 原样进入本文件：字段一律 unknown，类型由下方运行期守卫判定。 */
+interface AccessQueryOptions {
+  page?: unknown;
+  pageSize?: unknown;
+  range?: unknown;
+  kind?: unknown;
+  status?: unknown;
+  q?: unknown;
+  model?: unknown;
+  stream?: unknown;
+  resourceId?: unknown;
+  resourceSlug?: unknown;
+  channel?: unknown;
+  accessKeyId?: unknown;
+  now?: number;
+}
+
+interface AccessPage {
+  filters: AccessFilters;
+  size: number;
+  total: number;
+  totalPages: number;
+  current: number;
+  offset: number;
+}
+
 /* 与 AI 消耗统计同一归属口径，供详情抽屉展示渠道名（不写进 model 列）。 */
-function channelNameOf(resourceById, resourceBySlug, detail) {
+function channelNameOf(
+  resourceById: Map<number, string>,
+  resourceBySlug: Map<string, string>,
+  detail: Record<string, unknown>,
+): string {
   if (!detail || typeof detail !== 'object') return '未记录渠道';
   const id = Number(detail.resource_id);
   if (Number.isInteger(id) && id > 0 && resourceById.has(id)) {
@@ -24,31 +147,38 @@ function channelNameOf(resourceById, resourceBySlug, detail) {
   return historical || '未记录渠道';
 }
 
-function channelResolver(db) {
+function channelResolver(db: PlatformDatabase): ChannelOf {
   const aiResources = db
     .prepare(`SELECT id, slug, name FROM resources WHERE kind = 'ai_model'`)
-    .all();
+    .all() as AiResourceRow[]; // SQL 列形状（id/slug/name）
   const resourceById = new Map(
-    aiResources.map((row) => [Number(row.id), String(row.name || '').trim()]),
+    aiResources.map((row): [number, string] => [Number(row.id), String(row.name || '').trim()]),
   );
   const resourceBySlug = new Map(
-    aiResources.map((row) => [String(row.slug || ''), String(row.name || '').trim()]),
+    aiResources.map((row): [string, string] => [
+      String(row.slug || ''),
+      String(row.name || '').trim(),
+    ]),
   );
   return (detail) => channelNameOf(resourceById, resourceBySlug, detail);
 }
 
 /* S6-Opt-3：只有 AI 行才解析 resources；非 AI 列表 0 次查询。 */
-function lazyChannelResolver(db) {
-  let resolveChannel = null;
+function lazyChannelResolver(db: PlatformDatabase): ChannelOf {
+  let resolveChannel: ChannelOf | null = null;
   return (detail) => {
     if (!resolveChannel) resolveChannel = channelResolver(db);
     return resolveChannel(detail);
   };
 }
 
-function mapAccessRow(row, channelOf, includeRequestId) {
-  const detail = parseDetail(row.detail);
-  const item = {
+function mapAccessRow(
+  row: AccessLogRow,
+  channelOf: ChannelOf,
+  includeRequestId: boolean,
+): AccessLogItem {
+  const detail = parseDetail(row.detail) as Record<string, unknown>; // 动态 JSON detail（parseDetail 只返回对象）
+  const item: AccessLogItem = {
     id: Number(row.id),
     createdAt: row.created_at,
     kind: row.kind,
@@ -81,7 +211,7 @@ function mapAccessRow(row, channelOf, includeRequestId) {
   return item;
 }
 
-function buildAccessPage(deps, options) {
+function buildAccessPage(deps: AccessQueryDeps, options: AccessQueryOptions): AccessPage {
   const {
     page = 1,
     pageSize = 50,
@@ -122,7 +252,7 @@ function buildAccessPage(deps, options) {
   return { filters, size, total, totalPages, current, offset: (current - 1) * size };
 }
 
-function fetchAccessItems(deps, page) {
+function fetchAccessItems(deps: AccessQueryDeps, page: AccessPage): AccessLogItem[] {
   const { db, includeRequestId = false } = deps;
   const { filters, size, offset } = page;
   const channelOf = lazyChannelResolver(db);
@@ -130,18 +260,22 @@ function fetchAccessItems(deps, page) {
               variant, method, path, status, bytes, duration_ms, ip, user_agent,
               model, upstream_model, input_tokens, output_tokens, is_stream, first_byte_ms,
               detail${includeRequestId ? ', request_id' : ''}`;
-  return db
-    .prepare(
-      `SELECT ${columns}
+  return (
+    (
+      db
+        .prepare(
+          `SELECT ${columns}
          FROM access_logs ${filters.where}
         ORDER BY created_at DESC, id DESC
         LIMIT ? OFFSET ?`,
-    )
-    .all(...filters.params, size, offset)
-    .map((row) => mapAccessRow(row, channelOf, includeRequestId));
+        )
+        // SQL 列形状（SELECT 列见上方 columns）。
+        .all(...filters.params, size, offset) as AccessLogRow[]
+    ).map((row) => mapAccessRow(row, channelOf, includeRequestId))
+  );
 }
 
-function accessKeyOptions(deps, options) {
+function accessKeyOptions(deps: AccessQueryDeps, options: AccessQueryOptions): AccessKeyOption[] {
   const { db, now = Date.now() } = deps;
   const filters = accessFilters({
     range: options.range,
@@ -157,9 +291,11 @@ function accessKeyOptions(deps, options) {
     now,
   });
   const where = filters.where ? `${filters.where} AND` : 'WHERE';
-  return db
-    .prepare(
-      `SELECT json_extract(detail, '$.access_key_id') AS id,
+  return (
+    (
+      db
+        .prepare(
+          `SELECT json_extract(detail, '$.access_key_id') AS id,
               MAX(json_extract(detail, '$.access_key_name')) AS name,
               target_id AS aggregate_id,
               MAX(target_name) AS aggregate_name,
@@ -167,17 +303,19 @@ function accessKeyOptions(deps, options) {
          FROM access_logs ${where} json_valid(detail)
               AND json_extract(detail, '$.access_key_id') IS NOT NULL
         GROUP BY id, aggregate_id ORDER BY n DESC LIMIT 100`,
-    )
-    .all(...filters.params)
-    .map((row) => ({
+        )
+        // SQL 列形状（结果列别名见上方 SELECT）。
+        .all(...filters.params) as AccessKeySqlRow[]
+    ).map((row) => ({
       id: Number(row.id),
       name: String(row.name || ''),
       aggregateId: row.aggregate_id == null ? null : Number(row.aggregate_id),
       aggregateName: String(row.aggregate_name || ''),
-    }));
+    }))
+  );
 }
 
-function runAccessQuery(deps, options = {}) {
+function runAccessQuery(deps: AccessQueryDeps, options: AccessQueryOptions = {}) {
   const page = buildAccessPage(deps, options);
   const retain = deps.readRetentionDays;
   return {
@@ -192,6 +330,6 @@ function runAccessQuery(deps, options = {}) {
   };
 }
 
-export function createAccessLogQuery(deps) {
-  return { queryAccessLogs: (options) => runAccessQuery(deps, options) };
+export function createAccessLogQuery(deps: AccessQueryDeps) {
+  return { queryAccessLogs: (options: AccessQueryOptions) => runAccessQuery(deps, options) };
 }

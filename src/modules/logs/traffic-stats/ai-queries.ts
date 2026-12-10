@@ -4,6 +4,9 @@
  * since 一律走 ? 绑定；模板插值只有 sql.js 的模块常量与 bucketExpression()
  * 用 clamp 过的整数拼出的分桶表达式。较长的 SQL 放在模块常量里，只为满足函数行数上限。
  */
+import type { PlatformDatabase } from '../../../types/db.js';
+import type { buildResourceMaps, groupAiChannels } from './ai-channels.js';
+import type { buildAggregateMaps, buildAiAggregateStats } from './ai-aggregates.js';
 import { AI_PROBE_EXCLUDED_CONDITION } from '../../../shared/access-log-stats.js';
 import {
   AI_BILLABLE_REQUEST_CONDITION,
@@ -19,6 +22,63 @@ import {
   AI_UNIT_REQUESTS_EXPR,
   AI_UNIT_SUM_EXPR,
 } from './sql.js';
+
+/* 各查询的 SQL 行形状：数值/计数由 SQL 聚合得出，读取方继续用 Number 归一。 */
+type AiChannelGroupRow = Parameters<typeof groupAiChannels>[0][number];
+type AiResourceRow = Parameters<typeof buildResourceMaps>[0][number];
+type AggregateCatalogRow = Parameters<typeof buildAggregateMaps>[0][number];
+type AiAggregateGroupRow = Parameters<typeof buildAiAggregateStats>[0][number];
+
+interface AiTotalsRow {
+  requests?: unknown;
+  input_tokens?: unknown;
+  output_tokens?: unknown;
+  billable_input_tokens?: unknown;
+  cache_read_tokens?: unknown;
+  cache_write_tokens?: unknown;
+  stream_requests?: unknown;
+  errors?: unknown;
+  avg_first_byte_ms?: unknown;
+  count_requests?: unknown;
+  unit_characters?: unknown;
+  unit_audio_seconds?: unknown;
+  unit_images?: unknown;
+  unit_video_seconds?: unknown;
+  unit_tokens?: unknown;
+  unit_requests?: unknown;
+  unit_estimated_requests?: unknown;
+  unit_cost_unknown_requests?: unknown;
+  billable_requests?: unknown;
+}
+
+interface AiModelSqlRow {
+  model?: string | null;
+  requests?: unknown;
+  input_tokens?: unknown;
+  output_tokens?: unknown;
+  errors?: unknown;
+  avg_first_byte_ms?: unknown;
+  stream_requests?: unknown;
+}
+
+interface AiModelStatsRow {
+  model: string;
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+  errors: number;
+  avgFirstByteMs: number;
+  streamRequests: number;
+}
+
+interface AiSeriesRow {
+  bucket?: string | null;
+  input_tokens?: unknown;
+  billable_input_tokens?: unknown;
+  output_tokens?: unknown;
+  cache_read_tokens?: unknown;
+  cache_write_tokens?: unknown;
+}
 
 /*
  * AI 消耗聚合（1.13.0）：与图表同一时间窗口、同一时区口径（since 已由
@@ -153,14 +213,16 @@ const AI_CHANNELS_SQL = `WITH ai_rows AS (
          FROM flags
         GROUP BY channel_key, model`;
 
-export function queryAiTotals(db, since) {
-  return db.prepare(AI_TOTALS_SQL).get(since);
+export function queryAiTotals(db: PlatformDatabase, since: string): AiTotalsRow {
+  return db.prepare(AI_TOTALS_SQL).get(since) as AiTotalsRow; // SQL 聚合行形状（列名见 AI_TOTALS_SQL）
 }
 
-export function queryAiModels(db, since) {
-  return db
-    .prepare(
-      `SELECT model,
+export function queryAiModels(db: PlatformDatabase, since: string): AiModelStatsRow[] {
+  return (
+    (
+      db
+        .prepare(
+          `SELECT model,
               COUNT(*) AS requests,
               COALESCE(SUM(CASE WHEN path NOT LIKE '%/count\\_tokens' ESCAPE '\\' THEN input_tokens ELSE 0 END), 0) AS input_tokens,
               COALESCE(SUM(CASE WHEN path NOT LIKE '%/count\\_tokens' ESCAPE '\\' THEN output_tokens ELSE 0 END), 0) AS output_tokens,
@@ -172,9 +234,10 @@ export function queryAiModels(db, since) {
         GROUP BY model
         ORDER BY requests DESC, model
         LIMIT 12`,
-    )
-    .all(since)
-    .map((row) => ({
+        )
+        // SQL 列形状（列名见上方 SELECT）。
+        .all(since) as AiModelSqlRow[]
+    ).map((row) => ({
       model: row.model || '',
       requests: Number(row.requests) || 0,
       inputTokens: Number(row.input_tokens) || 0,
@@ -182,11 +245,12 @@ export function queryAiModels(db, since) {
       errors: Number(row.errors) || 0,
       avgFirstByteMs: Math.round(Number(row.avg_first_byte_ms) || 0),
       streamRequests: Number(row.stream_requests) || 0,
-    }));
+    }))
+  );
 }
 
-export function queryAiChannels(db, since) {
-  return db.prepare(AI_CHANNELS_SQL).all(since);
+export function queryAiChannels(db: PlatformDatabase, since: string): AiChannelGroupRow[] {
+  return db.prepare(AI_CHANNELS_SQL).all(since) as AiChannelGroupRow[]; // SQL 列形状（列名见 AI_CHANNELS_SQL）
 }
 
 /*
@@ -251,19 +315,19 @@ const AI_AGGREGATES_SQL = `WITH ai_rows AS (
          FROM flags
         GROUP BY target_id, slug, target_name`;
 
-export function queryAiAggregateRows(db, since) {
-  return db.prepare(AI_AGGREGATES_SQL).all(since);
+export function queryAiAggregateRows(db: PlatformDatabase, since: string): AiAggregateGroupRow[] {
+  return db.prepare(AI_AGGREGATES_SQL).all(since) as AiAggregateGroupRow[]; // SQL 列形状（列名见 AI_AGGREGATES_SQL）
 }
 
 /*
  * 当前聚合目录（id / slug / name）。不过滤 kind / enabled / hidden：归一阶梯
  * 只做身份解析（06-decision 裁决），停用与隐藏聚合的流量仍要合并进各自行。
  */
-export function queryAggregates(db) {
-  return db.prepare('SELECT id, slug, name FROM aggregates').all();
+export function queryAggregates(db: PlatformDatabase): AggregateCatalogRow[] {
+  return db.prepare('SELECT id, slug, name FROM aggregates').all() as AggregateCatalogRow[]; // SQL 列形状（id/slug/name）
 }
 
-export function queryAiResources(db) {
+export function queryAiResources(db: PlatformDatabase): AiResourceRow[] {
   return db
     .prepare(
       `SELECT id, slug, name,
@@ -274,10 +338,14 @@ export function queryAiResources(db) {
               ai_billing_unit, ai_billing_unit_size, ai_billing_unit_price
          FROM resources WHERE kind = 'ai_model'`,
     )
-    .all();
+    .all() as AiResourceRow[]; // SQL 列形状（列名见上方 SELECT）
 }
 
-export function queryAiSeriesRows(db, bucketExpr, since) {
+export function queryAiSeriesRows(
+  db: PlatformDatabase,
+  bucketExpr: string,
+  since: string,
+): AiSeriesRow[] {
   return db
     .prepare(
       `SELECT ${bucketExpr} AS bucket,
@@ -290,5 +358,5 @@ export function queryAiSeriesRows(db, bucketExpr, since) {
         WHERE created_at >= ? AND kind = 'ai' AND ${AI_PROBE_EXCLUDED_CONDITION}
         GROUP BY bucket`,
     )
-    .all(since);
+    .all(since) as AiSeriesRow[]; // SQL 列形状（列名见上方 SELECT）
 }

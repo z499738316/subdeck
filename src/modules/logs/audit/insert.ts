@@ -3,19 +3,38 @@
  * 旧写入路径不写 request_id（2.10.2 表无该列）；3.0 路径显式写 request_id。
  * 本文件不 import 旧 db，由调用方注入连接。
  */
+import type { PlatformDatabase } from '../../../types/db.js';
 import { errText, moduleLogger } from '../../../infra/logger.js';
 import { safeDetail, truncate } from '../../../infra/access-log-detail.js';
 
 const LOG_MODULE = 'logs';
 const logsLogger = moduleLogger(LOG_MODULE);
 
-function targetId(value) {
+/* 审计写入的调用方输入：字段原样走 truncate/safeDetail 归一，保持 unknown。 */
+interface AuditLogInput {
+  createdAt?: string;
+  action?: unknown;
+  targetType?: string;
+  targetId?: unknown;
+  targetName?: string;
+  detail?: unknown;
+  username?: string;
+  ip?: string;
+  userAgent?: string;
+}
+
+interface AuditLogOptions {
+  requestId?: unknown;
+  logger?: unknown;
+}
+
+function targetId(value: unknown): number | null {
   const n = Number(value);
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
 export function insertAuditLog(
-  db,
+  db: PlatformDatabase,
   {
     createdAt = new Date().toISOString(),
     action,
@@ -26,11 +45,11 @@ export function insertAuditLog(
     username = '',
     ip = '',
     userAgent = '',
-  } = {},
-  { requestId = null, logger = logsLogger } = {},
-) {
+  }: AuditLogInput = {},
+  { requestId = null, logger = logsLogger }: AuditLogOptions = {},
+): void {
   if (!action) return;
-  const values = [
+  const values: Array<string | number | null> = [
     createdAt,
     truncate(action, 60),
     truncate(targetType, 24),

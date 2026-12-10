@@ -5,16 +5,34 @@
  */
 import { normalizeRuleType, RULE_TYPE_PROXY } from '../../legado/rules/index.js';
 import { MAX_SUBSCRIPTION_NAME, PROFILE_LIMITS } from '../constants.js';
+import type {
+  ProfileAddError,
+  ProfileNormalizeDeps,
+  ProfileReporter,
+  ProfileRule,
+  ProfileSubscription,
+} from '../constants.js';
 import {
   hasForbiddenNameChar,
   parseRuleEntry,
   parseSubscriptionEntry,
   textLength,
 } from './parse.js';
+import type { ParsedRuleEntry } from './parse.js';
 
-export function normalizeSubscriptions(rawSubscriptions, { addError, addWarning }, deps) {
-  const subscriptions = [];
-  const subscriptionNames = new Set();
+interface RuleTarget {
+  name: string;
+  enabled: boolean;
+  valid: boolean;
+}
+
+export function normalizeSubscriptions(
+  rawSubscriptions: unknown,
+  { addError, addWarning }: ProfileReporter,
+  deps: ProfileNormalizeDeps,
+): ProfileSubscription[] {
+  const subscriptions: ProfileSubscription[] = [];
+  const subscriptionNames = new Set<string>();
   if (rawSubscriptions !== undefined && rawSubscriptions !== null) {
     if (!Array.isArray(rawSubscriptions)) {
       addError('subscriptions', '代理订阅列表格式不正确');
@@ -22,7 +40,7 @@ export function normalizeSubscriptions(rawSubscriptions, { addError, addWarning 
       if (rawSubscriptions.length > PROFILE_LIMITS.subscriptions) {
         addError('subscriptions', `代理订阅最多 ${PROFILE_LIMITS.subscriptions} 个`);
       }
-      rawSubscriptions.slice(0, PROFILE_LIMITS.subscriptions).forEach((item, index) => {
+      rawSubscriptions.slice(0, PROFILE_LIMITS.subscriptions).forEach((item: unknown, index) => {
         const entry = parseSubscriptionEntry(item);
         if (!entry.name) {
           addError(`subscriptions.${index}.name`, '代理订阅名称不能为空');
@@ -55,7 +73,12 @@ export function normalizeSubscriptions(rawSubscriptions, { addError, addWarning 
 }
 
 /** 查找规则集引用的资源/聚合：不存在或不是代理规则时报错并返回 valid=false。 */
-function resolveRuleTarget(entry, index, addError, deps) {
+function resolveRuleTarget(
+  entry: ParsedRuleEntry,
+  index: number,
+  addError: ProfileAddError,
+  deps: ProfileNormalizeDeps,
+): RuleTarget {
   let name = entry.name;
   let enabled = true;
   let valid = true;
@@ -93,9 +116,13 @@ function resolveRuleTarget(entry, index, addError, deps) {
   return { name, enabled, valid };
 }
 
-export function normalizeRules(rawRules, { addError, addWarning }, deps) {
-  const rules = [];
-  const ruleKeys = new Set();
+export function normalizeRules(
+  rawRules: unknown,
+  { addError, addWarning }: ProfileReporter,
+  deps: ProfileNormalizeDeps,
+): ProfileRule[] {
+  const rules: ProfileRule[] = [];
+  const ruleKeys = new Set<string>();
   if (rawRules !== undefined && rawRules !== null) {
     if (!Array.isArray(rawRules)) {
       addError('rules', '规则集列表格式不正确');
@@ -103,7 +130,7 @@ export function normalizeRules(rawRules, { addError, addWarning }, deps) {
       if (rawRules.length > PROFILE_LIMITS.rules) {
         addError('rules', `规则集最多 ${PROFILE_LIMITS.rules} 个`);
       }
-      rawRules.slice(0, PROFILE_LIMITS.rules).forEach((item, index) => {
+      rawRules.slice(0, PROFILE_LIMITS.rules).forEach((item: unknown, index) => {
         const entry = parseRuleEntry(item);
         if (!Number.isInteger(entry.id) || entry.id <= 0) {
           addError(`rules.${index}.id`, '规则集引用无效');

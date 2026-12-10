@@ -3,12 +3,29 @@
  * 再决定最终规则与 RULE-SET 使用的策略。
  */
 import { PROFILE_BUILTIN_POLICIES } from '../constants.js';
+import type { NormalizedProfileConfig, ProfileGroup } from '../constants.js';
+import type { ProxyProvider } from './sources.js';
+
+export interface ResolvedGroupMembers {
+  proxies: string[];
+  use: string[];
+}
+
+export interface EmittedProfileGroup extends ResolvedGroupMembers {
+  group: ProfileGroup;
+}
+
+type MemberResolver = (group: ProfileGroup) => ResolvedGroupMembers;
 
 /** resolvedMembers 与剔除循环共享同一个 emitted 集合，emitted 只减不增。 */
-function createMemberResolver(groupByName, providerByName, emitted) {
+function createMemberResolver(
+  groupByName: Map<string, ProfileGroup>,
+  providerByName: Map<string, ProxyProvider>,
+  emitted: Set<string>,
+): MemberResolver {
   return (group) => {
-    const proxies = [];
-    const use = [];
+    const proxies: string[] = [];
+    const use: string[] = [];
     for (const member of group.members || []) {
       if (member.type === 'builtin') {
         proxies.push(member.name);
@@ -29,7 +46,11 @@ function createMemberResolver(groupByName, providerByName, emitted) {
   };
 }
 
-function pruneEmptyGroups(config, emitted, resolvedMembers) {
+function pruneEmptyGroups(
+  config: NormalizedProfileConfig,
+  emitted: Set<string>,
+  resolvedMembers: MemberResolver,
+): void {
   let changed = true;
   while (changed) {
     changed = false;
@@ -44,16 +65,24 @@ function pruneEmptyGroups(config, emitted, resolvedMembers) {
   }
 }
 
-export function planGroups(config, providers, warnings) {
-  const providerByName = new Map(providers.map((provider) => [provider.name, provider]));
-  const groupByName = new Map((config.groups || []).map((group) => [group.name, group]));
+export function planGroups(
+  config: NormalizedProfileConfig,
+  providers: ProxyProvider[],
+  warnings: string[],
+): { emitted: Set<string>; emittedGroups: EmittedProfileGroup[] } {
+  const providerByName = new Map<string, ProxyProvider>(
+    providers.map((provider) => [provider.name, provider]),
+  );
+  const groupByName = new Map<string, ProfileGroup>(
+    (config.groups || []).map((group) => [group.name, group]),
+  );
   const emitted = new Set(
     (config.groups || []).filter((group) => !group.builtin).map((group) => group.name),
   );
   const resolvedMembers = createMemberResolver(groupByName, providerByName, emitted);
   pruneEmptyGroups(config, emitted, resolvedMembers);
 
-  const emittedGroups = [];
+  const emittedGroups: EmittedProfileGroup[] = [];
   for (const group of config.groups || []) {
     if (group.builtin || !emitted.has(group.name)) continue;
     const members = resolvedMembers(group);
@@ -68,7 +97,11 @@ export function planGroups(config, providers, warnings) {
   return { emitted, emittedGroups };
 }
 
-export function resolvePolicies(config, emitted, warnings) {
+export function resolvePolicies(
+  config: NormalizedProfileConfig,
+  emitted: Set<string>,
+  warnings: string[],
+): { finalPolicy: string; rulePolicy: string } {
   let finalPolicy = config.final;
   if (!PROFILE_BUILTIN_POLICIES.includes(finalPolicy) && !emitted.has(finalPolicy)) {
     warnings.push(`最终规则引用的策略组「${finalPolicy}」不可用，已回退 DIRECT`);

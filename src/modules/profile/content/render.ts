@@ -3,10 +3,33 @@
  * rule-providers → rules。用户可控字符串一律经 quote；注释行经 commentText；设置经 yamlScalar。
  */
 import { PROFILE_DEFAULT_TEST_URL, PROFILE_SETTING_ORDER } from '../constants.js';
+import type {
+  NormalizedProfileConfig,
+  ProfileAggregateRow,
+  SkippedProfileItem,
+} from '../constants.js';
 import { normalizeInterval } from '../interval.js';
 import { commentText, quote, yamlScalar } from './format.js';
+import type { EmittedProfileGroup } from './groups.js';
+import type { ProxyProvider, RuleProvider } from './sources.js';
 
-function renderHeader(lines, aggregate, skipped, config) {
+interface RenderProfileOptions {
+  aggregate: ProfileAggregateRow | null;
+  skipped: SkippedProfileItem[];
+  config: NormalizedProfileConfig;
+  providers: ProxyProvider[];
+  emittedGroups: EmittedProfileGroup[];
+  ruleProviders: RuleProvider[];
+  rulePolicy: string;
+  finalPolicy: string;
+}
+
+function renderHeader(
+  lines: string[],
+  aggregate: ProfileAggregateRow | null,
+  skipped: SkippedProfileItem[],
+  config: NormalizedProfileConfig,
+): void {
   lines.push('# Sub-Deck 整包配置');
   lines.push(`# 名称：${commentText(aggregate?.name || '')}`);
   lines.push('# 由 Sub-Deck 自动生成，请勿手动修改');
@@ -21,7 +44,7 @@ function renderHeader(lines, aggregate, skipped, config) {
   }
 }
 
-function renderProxyProviders(lines, providers) {
+function renderProxyProviders(lines: string[], providers: ProxyProvider[]): void {
   if (providers.length) {
     lines.push('');
     lines.push('proxy-providers:');
@@ -39,7 +62,7 @@ function renderProxyProviders(lines, providers) {
   }
 }
 
-function renderProxyGroups(lines, emittedGroups) {
+function renderProxyGroups(lines: string[], emittedGroups: EmittedProfileGroup[]): void {
   if (emittedGroups.length) {
     lines.push('');
     lines.push('proxy-groups:');
@@ -68,7 +91,7 @@ function renderProxyGroups(lines, emittedGroups) {
   }
 }
 
-function renderRuleProviders(lines, ruleProviders) {
+function renderRuleProviders(lines: string[], ruleProviders: RuleProvider[]): void {
   if (ruleProviders.length) {
     lines.push('');
     lines.push('rule-providers:');
@@ -84,7 +107,12 @@ function renderRuleProviders(lines, ruleProviders) {
   }
 }
 
-function renderRules(lines, ruleProviders, rulePolicy, finalPolicy) {
+function renderRules(
+  lines: string[],
+  ruleProviders: RuleProvider[],
+  rulePolicy: string,
+  finalPolicy: string,
+): void {
   lines.push('');
   lines.push('rules:');
   for (const provider of ruleProviders) {
@@ -103,8 +131,8 @@ export function renderProfileLines({
   ruleProviders,
   rulePolicy,
   finalPolicy,
-}) {
-  const lines = [];
+}: RenderProfileOptions): string[] {
+  const lines: string[] = [];
   renderHeader(lines, aggregate, skipped, config);
   renderProxyProviders(lines, providers);
   renderProxyGroups(lines, emittedGroups);

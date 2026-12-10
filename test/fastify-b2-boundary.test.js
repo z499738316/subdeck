@@ -77,6 +77,37 @@ const MIGRATED_MODULE_TS = [
   'src/modules/audit-detail/core/settings.ts',
   'src/modules/audit-detail/core/constants.ts',
 ];
+// 批次 4b：logs 13 + profile 14 必须仍在本测试的扫描集合内（52 个 modules .ts）。
+const MIGRATED_LOGS_PROFILE_TS = [
+  'src/modules/logs/audit-export.ts',
+  'src/modules/logs/audit/insert.ts',
+  'src/modules/logs/audit/service.ts',
+  'src/modules/logs/queries/access-query.ts',
+  'src/modules/logs/queries/audit-query.ts',
+  'src/modules/logs/queries/filters.ts',
+  'src/modules/logs/queries/service.ts',
+  'src/modules/logs/traffic-stats/ai-aggregates.ts',
+  'src/modules/logs/traffic-stats/ai-channels.ts',
+  'src/modules/logs/traffic-stats/ai-queries.ts',
+  'src/modules/logs/traffic-stats/service.ts',
+  'src/modules/logs/traffic-stats/sql.ts',
+  'src/modules/logs/traffic-stats/window.ts',
+  'src/modules/profile/constants.ts',
+  'src/modules/profile/content/core.ts',
+  'src/modules/profile/content/format.ts',
+  'src/modules/profile/content/groups.ts',
+  'src/modules/profile/content/render.ts',
+  'src/modules/profile/content/sources.ts',
+  'src/modules/profile/interval.ts',
+  'src/modules/profile/normalize/core.ts',
+  'src/modules/profile/normalize/cycles.ts',
+  'src/modules/profile/normalize/entries.ts',
+  'src/modules/profile/normalize/groups.ts',
+  'src/modules/profile/normalize/parse.ts',
+  'src/modules/profile/normalize/settings.ts',
+  'src/modules/profile/service.ts',
+];
+MIGRATED_MODULE_TS.push(...MIGRATED_LOGS_PROFILE_TS);
 
 test('B7：旧入口/旧 HTTP/旧 DB 文件全部不存在；server.js 只保留 Fastify 默认入口', () => {
   for (const rel of REMOVED_PATHS) {
@@ -102,8 +133,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    25,
-    '批次 4a 的 25 个 modules .ts 必须全部被扫描',
+    52,
+    '批次 4a/4b 的 52 个 modules .ts 必须全部被扫描',
   );
   for (const rel of scanned) {
     const file = path.join(REPO_ROOT, rel);

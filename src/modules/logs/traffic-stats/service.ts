@@ -1,10 +1,11 @@
 /*
  * 流量统计 3.0 服务（B3a 参数化）：查询 SQL、分桶与汇总字段只有这一份实现。
  * 旧门面 index.js 用旧 db/节假日缓存绑定默认实例；3.0 路由用 initDb 连接，
- * 并禁用进程内统计缓存，避免与旧库在同一进程时跨库串值。
+ * 缓存按 cacheEnabled 启用；b3a-services 传 true（10 秒 TTL 只影响统计页刷新）。
  *
  * 本文件不 import 旧 src/db.js、src/logs.js、src/settings.js、src/holiday-fetch.js。
  */
+import type { PlatformDatabase } from '../../../types/db.js';
 import { nonNegInt } from '../../../infra/access-log-detail.js';
 import {
   TRAFFIC_RANGES,
@@ -35,8 +36,74 @@ import { buildAggregateMaps, buildAiAggregateStats } from './ai-aggregates.js';
 const STATS_CACHE_TTL_MS = 10_000;
 const STATS_CACHE_MAX_ENTRIES = 32;
 
-function createStatsCache() {
-  const statsCache = new Map();
+/* 统计查询的 SQL 行形状：数值/计数列由 SQL 聚合得出，读取方继续用 Number 归一。 */
+interface TrafficTotalsRow {
+  requests?: unknown;
+  bytes?: unknown;
+  errors?: unknown;
+  targets?: unknown;
+  ai_requests?: unknown;
+}
+
+interface SeriesSqlRow {
+  bucket?: string | null;
+  requests?: unknown;
+  bytes?: unknown;
+  errors?: unknown;
+}
+
+interface KindSqlRow {
+  kind?: string | null;
+  requests?: unknown;
+  bytes?: unknown;
+  errors?: unknown;
+}
+
+interface TargetSqlRow {
+  kind?: string | null;
+  target_type?: string | null;
+  target_id?: unknown;
+  target_name?: string | null;
+  slug?: string | null;
+  requests?: unknown;
+  bytes?: unknown;
+  errors?: unknown;
+  last_at?: string | null;
+}
+
+interface VariantSqlRow {
+  kind?: string | null;
+  variant?: string | null;
+  requests?: unknown;
+  bytes?: unknown;
+}
+
+/* 节假日描述里流量统计只读取 remote.years 的年度状态。 */
+interface HolidayCalendarYear {
+  year: number;
+  source?: unknown;
+  sourceLabel?: unknown;
+  status?: unknown;
+}
+
+interface HolidayCalendarDescription {
+  remote?: { years?: ReadonlyArray<HolidayCalendarYear> } | null;
+}
+
+interface StatsBucket {
+  key: string;
+  label: string;
+}
+
+type AiSeriesRow = ReturnType<typeof queryAiSeriesRows>[number];
+
+interface StatsCacheEntry<T> {
+  expiresAt: number;
+  value: T;
+}
+
+function createStatsCache<T>() {
+  const statsCache = new Map<string, StatsCacheEntry<T>>();
   return {
     info: () => ({
       ttlMs: STATS_CACHE_TTL_MS,
@@ -44,7 +111,7 @@ function createStatsCache() {
       size: statsCache.size,
     }),
     clear: () => statsCache.clear(),
-    read(key, nowMs) {
+    read(key: string, nowMs: number): T | null {
       const entry = statsCache.get(key);
       if (!entry) return null;
       if (entry.expiresAt <= nowMs) {
@@ -55,7 +122,7 @@ function createStatsCache() {
       statsCache.set(key, entry);
       return structuredClone(entry.value);
     },
-    write(key, value, nowMs) {
+    write(key: string, value: T, nowMs: number): void {
       statsCache.delete(key);
       statsCache.set(key, {
         expiresAt: nowMs + STATS_CACHE_TTL_MS,
@@ -68,7 +135,7 @@ function createStatsCache() {
   };
 }
 
-function queryTotals(db, since) {
+function queryTotals(db: PlatformDatabase, since: string): TrafficTotalsRow {
   return db
     .prepare(
       `SELECT
@@ -80,10 +147,15 @@ function queryTotals(db, since) {
        FROM access_logs
        WHERE created_at >= ? AND ${AI_PROBE_EXCLUDED_CONDITION}`,
     )
-    .get(since);
+    .get(since) as TrafficTotalsRow; // SQL 聚合行形状（列名见上方 SELECT）
 }
 
-function querySeries(db, buckets, bucketExpr, since) {
+function querySeries(
+  db: PlatformDatabase,
+  buckets: ReadonlyArray<StatsBucket>,
+  bucketExpr: string,
+  since: string,
+) {
   const seriesRows = db
     .prepare(
       `SELECT ${bucketExpr} AS bucket,
@@ -95,8 +167,8 @@ function querySeries(db, buckets, bucketExpr, since) {
         GROUP BY bucket
         ORDER BY bucket`,
     )
-    .all(since);
-  const byBucket = new Map(seriesRows.map((row) => [row.bucket, row]));
+    .all(since) as SeriesSqlRow[]; // SQL 列形状（bucket/requests/bytes/errors）
+  const byBucket = new Map(seriesRows.map((row): [string, SeriesSqlRow] => [row.bucket, row]));
   return buckets.map((bucket) => {
     const row = byBucket.get(bucket.key);
     return {
@@ -109,10 +181,12 @@ function querySeries(db, buckets, bucketExpr, since) {
   });
 }
 
-function queryKinds(db, since) {
-  return db
-    .prepare(
-      `SELECT kind,
+function queryKinds(db: PlatformDatabase, since: string) {
+  return (
+    (
+      db
+        .prepare(
+          `SELECT kind,
               COUNT(*) AS requests,
               COALESCE(SUM(bytes), 0) AS bytes,
               COALESCE(SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END), 0) AS errors
@@ -120,20 +194,24 @@ function queryKinds(db, since) {
         WHERE created_at >= ? AND ${AI_PROBE_EXCLUDED_CONDITION}
         GROUP BY kind
         ORDER BY requests DESC, kind`,
-    )
-    .all(since)
-    .map((row) => ({
+        )
+        // SQL 列形状（kind/requests/bytes/errors）。
+        .all(since) as KindSqlRow[]
+    ).map((row) => ({
       kind: row.kind,
       requests: Number(row.requests) || 0,
       bytes: Number(row.bytes) || 0,
       errors: Number(row.errors) || 0,
-    }));
+    }))
+  );
 }
 
-function queryTargets(db, since) {
-  return db
-    .prepare(
-      `SELECT kind, target_type, target_id, target_name, slug,
+function queryTargets(db: PlatformDatabase, since: string) {
+  return (
+    (
+      db
+        .prepare(
+          `SELECT kind, target_type, target_id, target_name, slug,
               COUNT(*) AS requests,
               COALESCE(SUM(bytes), 0) AS bytes,
               COALESCE(SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END), 0) AS errors,
@@ -143,9 +221,10 @@ function queryTargets(db, since) {
         GROUP BY kind, target_type, target_id, target_name, slug
         ORDER BY requests DESC, bytes DESC
         LIMIT 12`,
-    )
-    .all(since)
-    .map((row) => ({
+        )
+        // SQL 列形状（列名见上方 SELECT）。
+        .all(since) as TargetSqlRow[]
+    ).map((row) => ({
       kind: row.kind,
       targetType: row.target_type,
       targetId: row.target_id == null ? null : Number(row.target_id),
@@ -155,13 +234,16 @@ function queryTargets(db, since) {
       bytes: Number(row.bytes) || 0,
       errors: Number(row.errors) || 0,
       lastAt: row.last_at,
-    }));
+    }))
+  );
 }
 
-function queryVariants(db, since) {
-  return db
-    .prepare(
-      `SELECT kind, variant,
+function queryVariants(db: PlatformDatabase, since: string) {
+  return (
+    (
+      db
+        .prepare(
+          `SELECT kind, variant,
               COUNT(*) AS requests,
               COALESCE(SUM(bytes), 0) AS bytes
          FROM access_logs
@@ -169,17 +251,19 @@ function queryVariants(db, since) {
         GROUP BY kind, variant
         ORDER BY requests DESC, bytes DESC
         LIMIT 12`,
-    )
-    .all(since)
-    .map((row) => ({
+        )
+        // SQL 列形状（kind/variant/requests/bytes）。
+        .all(since) as VariantSqlRow[]
+    ).map((row) => ({
       kind: row.kind,
       variant: row.variant,
       requests: Number(row.requests) || 0,
       bytes: Number(row.bytes) || 0,
-    }));
+    }))
+  );
 }
 
-function holidayDataRows(describeHolidayCalendar) {
+function holidayDataRows(describeHolidayCalendar: () => HolidayCalendarDescription) {
   const holidayCalendar = describeHolidayCalendar();
   const currentHolidayYear = new Date(Date.now() + 8 * 3600_000).getUTCFullYear();
   return (holidayCalendar.remote?.years || [])
@@ -192,8 +276,11 @@ function holidayDataRows(describeHolidayCalendar) {
     }));
 }
 
-function buildAiSeries(buckets, aiSeriesRows) {
-  const aiByBucket = new Map(aiSeriesRows.map((row) => [row.bucket, row]));
+function buildAiSeries(
+  buckets: ReadonlyArray<StatsBucket>,
+  aiSeriesRows: ReadonlyArray<AiSeriesRow>,
+) {
+  const aiByBucket = new Map(aiSeriesRows.map((row): [string, AiSeriesRow] => [row.bucket, row]));
   return buckets.map((bucket) => {
     const row = aiByBucket.get(bucket.key);
     const input = nonNegInt(row?.billable_input_tokens);
@@ -214,7 +301,7 @@ function buildAiSeries(buckets, aiSeriesRows) {
   });
 }
 
-function aiTotalsFields(aiTotals) {
+function aiTotalsFields(aiTotals: ReturnType<typeof queryAiTotals>) {
   const aiRequests = Number(aiTotals?.requests) || 0;
   const aiStreamRequests = Number(aiTotals?.stream_requests) || 0;
   const aiBillableInput = nonNegInt(aiTotals?.billable_input_tokens);
@@ -249,7 +336,21 @@ function aiTotalsFields(aiTotals) {
   };
 }
 
-function buildAiStats({ db, since, buckets, bucketExpr, describeHolidayCalendar }) {
+interface BuildAiStatsInput {
+  db: PlatformDatabase;
+  since: string;
+  buckets: ReadonlyArray<StatsBucket>;
+  bucketExpr: string;
+  describeHolidayCalendar: () => HolidayCalendarDescription;
+}
+
+function buildAiStats({
+  db,
+  since,
+  buckets,
+  bucketExpr,
+  describeHolidayCalendar,
+}: BuildAiStatsInput) {
   const aiTotals = queryAiTotals(db, since);
   const aiModels = queryAiModels(db, since);
   const aiChannels = queryAiChannels(db, since);
@@ -285,7 +386,16 @@ function buildAiStats({ db, since, buckets, bucketExpr, describeHolidayCalendar 
   };
 }
 
-function computeStats({ db, range, since, now, tz, describeHolidayCalendar }) {
+interface ComputeStatsInput {
+  db: PlatformDatabase;
+  range: string;
+  since: string;
+  now: number;
+  tz: number;
+  describeHolidayCalendar: () => HolidayCalendarDescription;
+}
+
+function computeStats({ db, range, since, now, tz, describeHolidayCalendar }: ComputeStatsInput) {
   const buckets = buildBuckets(range, now, tz);
   const totals = queryTotals(db, since);
   const bucketExpr = bucketExpression(range, tz);
@@ -312,17 +422,33 @@ function computeStats({ db, range, since, now, tz, describeHolidayCalendar }) {
   };
 }
 
-/**
- * @param {object} deps
- * @param {object} deps.db 3.0 / 旧库连接
- * @param {() => object} deps.describeHolidayCalendar 节假日描述（3.0 路由注入 3.0 实例）
- * @param {boolean} [deps.cacheEnabled] 是否启用进程内统计缓存；3.0 路由传 false
- */
-export function createTrafficStatsService(deps) {
-  const { db, describeHolidayCalendar, cacheEnabled = false, now = () => Date.now() } = deps;
-  const cache = cacheEnabled ? createStatsCache() : null;
+interface TrafficStatsQuery {
+  range?: unknown;
+  now?: number;
+  tzMinutes?: unknown;
+}
 
-  function computeTrafficStats({ range: rawRange, now: inputNow, tzMinutes } = {}) {
+interface TrafficStatsServiceDeps {
+  db: PlatformDatabase;
+  describeHolidayCalendar: () => HolidayCalendarDescription;
+  cacheEnabled?: boolean;
+  now?: () => number;
+}
+
+/*
+ * 统计服务工厂：describeHolidayCalendar 由 3.0 路由注入 3.0 节假日实例；
+ * 缓存按 cacheEnabled 启用（默认 false），b3a-services 传 true，
+ * 10 秒 TTL 只影响统计页刷新，不改变落库数据。
+ */
+export function createTrafficStatsService(deps: TrafficStatsServiceDeps) {
+  const { db, describeHolidayCalendar, cacheEnabled = false, now = () => Date.now() } = deps;
+  const cache = cacheEnabled ? createStatsCache<ReturnType<typeof computeStats>>() : null;
+
+  function computeTrafficStats({
+    range: rawRange,
+    now: inputNow,
+    tzMinutes,
+  }: TrafficStatsQuery = {}) {
     const nowMs = inputNow === undefined ? now() : inputNow;
     const range = normalizeRange(rawRange, TRAFFIC_RANGES, '24h');
     const tz = normalizeTzMinutes(tzMinutes);

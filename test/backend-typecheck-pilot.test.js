@@ -1,8 +1,13 @@
 /**
- * 后端 JSDoc + checkJs 门禁契约：tsconfig、npm 脚本、gate:dev 步骤、检查范围与
- * `node:sqlite` 本地声明的必要性。
+ * 后端 TS-only 类型门禁契约（批次 4b 06-decision-01）：tsconfig、npm 脚本、gate:dev 步骤、
+ * 受检范围与 `node:sqlite` 本地声明的必要性。
+ *
+ * 批次 4b 起 `checkJs:false`：typecheck 只检查已迁移的 `.ts`；未迁移 JS 仍会被
+ * `allowJs:true` 作为模块依赖载入 program（`--listFiles` 可见），但不再被类型检查，
+ * 也不为传递 JS 补注解。批次 10 统一 `allowJs:false` + strict 收口。
+ *
  * 只读仓库文件；末段会实际运行 typecheck:backend（native tsc，约 0.2 秒）与
- * 两次小型探针编译（用于证明本地声明不可省略）。
+ * 三次小型探针编译（本地声明不可省略 + checkJs:false 只查 TS 的反证）。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -141,14 +146,72 @@ const MODULES_FILES = [
   'src/modules/audit-detail/core/settings.ts',
   'src/modules/audit-detail/core/constants.ts',
 ];
-// 批次 4a：25 个 modules 文件传递 import 的 4 个 src/infra/*.js 会被 checkJs 纳入
-// program，但**不进 include**；pilot 显式登记，--listFiles 精确冻结 111。
+// 批次 4b：src/modules/logs 13 + profile 14 已迁 .ts 并全部纳入检查。
+const LOGS_FILES = [
+  'src/modules/logs/audit-export.ts',
+  'src/modules/logs/audit/insert.ts',
+  'src/modules/logs/audit/service.ts',
+  'src/modules/logs/queries/access-query.ts',
+  'src/modules/logs/queries/audit-query.ts',
+  'src/modules/logs/queries/filters.ts',
+  'src/modules/logs/queries/service.ts',
+  'src/modules/logs/traffic-stats/ai-aggregates.ts',
+  'src/modules/logs/traffic-stats/ai-channels.ts',
+  'src/modules/logs/traffic-stats/ai-queries.ts',
+  'src/modules/logs/traffic-stats/service.ts',
+  'src/modules/logs/traffic-stats/sql.ts',
+  'src/modules/logs/traffic-stats/window.ts',
+];
+const PROFILE_FILES = [
+  'src/modules/profile/constants.ts',
+  'src/modules/profile/content/core.ts',
+  'src/modules/profile/content/format.ts',
+  'src/modules/profile/content/groups.ts',
+  'src/modules/profile/content/render.ts',
+  'src/modules/profile/content/sources.ts',
+  'src/modules/profile/interval.ts',
+  'src/modules/profile/normalize/core.ts',
+  'src/modules/profile/normalize/cycles.ts',
+  'src/modules/profile/normalize/entries.ts',
+  'src/modules/profile/normalize/groups.ts',
+  'src/modules/profile/normalize/parse.ts',
+  'src/modules/profile/normalize/settings.ts',
+  'src/modules/profile/service.ts',
+];
+MODULES_FILES.push(...LOGS_FILES, ...PROFILE_FILES);
+// 批次 4b 06-decision-01：checkJs:false 后下列 JS 不再被检查，仅作为 TS 的模块依赖
+// 由 allowJs:true 载入 program（--listFiles 可见）；转型完成前不得给它们补注解。
+// 7 个 src/infra（含 4a 的 4 个 JSDoc 保留项，但不再作为 checkJs 依赖）+ 18 个 modules。
 const TRANSITIVE_INFRA_JS = [
+  'src/infra/access-log-detail.js',
   'src/infra/client-ip.js',
   'src/infra/errors.js',
+  'src/infra/logger.js',
+  'src/infra/outbound-http.js',
   'src/infra/passwords.js',
   'src/infra/public-url.js',
 ];
+const TRANSITIVE_MODULE_JS = [
+  'src/modules/legado/rules/index.js',
+  'src/modules/tvbox/config/build.js',
+  'src/modules/tvbox/config/context.js',
+  'src/modules/tvbox/config/load.js',
+  'src/modules/tvbox/core/build.js',
+  'src/modules/tvbox/core/constants.js',
+  'src/modules/tvbox/core/fetch.js',
+  'src/modules/tvbox/core/index.js',
+  'src/modules/tvbox/core/json.js',
+  'src/modules/tvbox/core/shared-deps.js',
+  'src/modules/tvbox/core/validate.js',
+  'src/modules/tvbox/merge/sites.js',
+  'src/modules/tvbox/merge/top-level.js',
+  'src/modules/tvbox/normalize/multi-repo.js',
+  'src/modules/tvbox/normalize/spec.js',
+  'src/modules/tvbox/normalize/urls.js',
+  'src/modules/tvbox/normalize/warnings.js',
+  'src/modules/tvbox/service.js',
+];
+const TRANSITIVE_JS = [...TRANSITIVE_INFRA_JS, ...TRANSITIVE_MODULE_JS];
 const CHECKED_FILES = [...SHARED_FILES, ...PLATFORM_FILES, ...MODULES_FILES];
 const DECLARATION_FILE = 'types/node-sqlite.d.ts';
 // 批次 0：共享类型层骨架只含类型，纳入后端类型检查。
@@ -214,6 +277,8 @@ const listMigratedModuleSourceFiles = () =>
     ...listModuleSourceFiles('auth'),
     ...listModuleSourceFiles('settings'),
     ...listModuleSourceFiles('audit-detail'),
+    ...listModuleSourceFiles('logs'),
+    ...listModuleSourceFiles('profile'),
   ].sort();
 const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
 const readText = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -249,14 +314,19 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assert.ok(fs.existsSync(path.join(ROOT, 'scripts/typecheck-backend.mjs')));
 });
 
-test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared TS（3 试点 + 22 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 25 modules TS + 本地声明 + src/types 骨架 = 107', () => {
+test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared TS（3 试点 + 22 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 52 modules TS + 本地声明 + src/types 骨架 = 134', () => {
   const raw = readJson('tsconfig.backend.json');
   assert.equal(raw.extends, './tsconfig.base.json', '后端配置必须继承 tsconfig.base.json');
   const shown = runTsc(['-p', 'tsconfig.backend.json', '--showConfig']);
   assert.equal(shown.status, 0, shown.stderr);
   const options = JSON.parse(shown.stdout).compilerOptions;
   assert.equal(options.allowJs, true);
-  assert.equal(options.checkJs, true);
+  // 批次 4b 06-decision-01：未迁移 JS 不再被 checkJs 检查，仍由 allowJs 作为依赖载入。
+  assert.equal(
+    options.checkJs,
+    false,
+    'TS-only 检查期 checkJs 必须为 false（批次 10 再 allowJs:false）',
+  );
   assert.equal(options.noEmit, true);
   assert.equal(options.skipLibCheck, true);
   assert.equal(options.strict, false);
@@ -278,25 +348,33 @@ test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared 
   );
   assert.equal(
     raw.include.length,
-    107,
-    'include 必须恰为 107 = 102 受检 TS（62 shared + 15 platform + 25 modules）+ 4 src/types + 1 本地声明',
+    134,
+    'include 必须恰为 134 = 129 受检 TS（62 shared + 15 platform + 52 modules）+ 4 src/types + 1 本地声明',
   );
-  assert.equal(CHECKED_FILES.length, 102, '受检 TS 必须恰为 102（62 + 15 + 25）');
+});
+
+test('受检计数冻结：129 受检 TS = 62 shared + 15 platform + 52 modules；27 个 logs/profile 全在集合；25 个传递 JS 只载入不检查', () => {
+  const raw = readJson('tsconfig.backend.json');
+  assert.equal(CHECKED_FILES.length, 129, '受检 TS 必须恰为 129（62 + 15 + 52）');
   assert.equal(
     MODULES_FILES.length,
-    25,
-    'modules 受检 TS 必须恰为 25（auth 10 + settings 9 + audit 6）',
+    52,
+    'modules 受检 TS 必须恰为 52（auth 10 + settings 9 + audit 6 + logs 13 + profile 14）',
   );
+  assert.equal(LOGS_FILES.length, 13, 'logs 受检 TS 必须恰为 13');
+  assert.equal(PROFILE_FILES.length, 14, 'profile 受检 TS 必须恰为 14');
   assert.deepEqual(EXCLUDED_MODULE_FILES, [], 'modules 已全部纳入检查，排除清单必须为空');
   assert.equal(EXCLUDED_MODULE_FILE_COUNT, 0, 'modules 排除数必须为 0');
   assert.deepEqual(
     [...MODULES_FILES].sort(),
     listMigratedModuleSourceFiles().filter((rel) => !rel.startsWith('__probe')),
-    `src/modules auth/settings/audit-detail 下全部 .ts 必须在受检集合内，当前为 ${MODULES_FILES.length} 个`,
+    `src/modules 迁移目录下全部 .ts 必须在受检集合内，当前为 ${MODULES_FILES.length} 个`,
   );
-  for (const dir of TRANSITIVE_INFRA_JS) {
-    assert.equal(raw.include.includes(dir), false, `${dir} 是传递依赖，不得加入 include`);
+  for (const rel of TRANSITIVE_JS) {
+    assert.equal(raw.include.includes(rel), false, `${rel} 是传递依赖，不得加入 include`);
+    assert.equal(rel.endsWith('.js'), true, `${rel} 必须是未迁移 JS`);
   }
+  assert.equal(TRANSITIVE_JS.length, 25, '传递 JS 闭包必须恰为 25（7 infra + 18 modules）');
   for (const rel of PILOT_FILES) {
     assert.ok(raw.include.includes(rel), `试点文件 ${rel} 必须仍在检查范围内`);
   }
@@ -435,10 +513,12 @@ test(`node:sqlite 本地声明：等价上游 ${DATABASE_SYNC}，并写明复核
   assert.match(text, /移除条件/);
 });
 
-test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 全部 .ts，递归 0 个 .js', () => {
+test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 全部 .ts，递归 0 个 .js', () => {
   assertTsOnly(listModuleSourceFiles('auth'), 10, 'src/modules/auth');
   assertTsOnly(listModuleSourceFiles('settings'), 9, 'src/modules/settings');
   assertTsOnly(listModuleSourceFiles('audit-detail'), 6, 'src/modules/audit-detail');
+  assertTsOnly(listModuleSourceFiles('logs'), 13, 'src/modules/logs');
+  assertTsOnly(listModuleSourceFiles('profile'), 14, 'src/modules/profile');
   assert.deepEqual(
     listMigratedModuleSourceFiles().filter((rel) => rel.startsWith('__probe')),
     [],
@@ -447,11 +527,11 @@ test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 全
   assert.equal(
     listMigratedModuleSourceFiles().filter((rel) => rel.endsWith('.js')).length,
     0,
-    'auth/settings/audit-detail 递归不得残留 .js（批次 4a 后 25/25 全 .ts）',
+    'auth/settings/audit-detail/logs/profile 递归不得残留 .js（批次 4b 后 52/52 全 .ts）',
   );
 });
 
-test('受检范围冻结：--listFiles = 62 shared TS（25 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 25 modules TS + 4 个传递 src/infra/*.js + 本地声明 + 4 个 src/types 骨架 = 111 项', () => {
+test('受检范围冻结：--listFiles = 129 受检 TS（62 shared + 15 platform + 52 modules）+ 4 个 src/types 骨架 + 本地声明 + 25 个传递加载 JS（7 infra + 18 modules，checkJs:false 不检查）= 159 项', () => {
   const result = runTsc(['-p', 'tsconfig.backend.json', '--noEmit', '--listFiles']);
   assert.equal(result.status, 0, `${result.stderr}${result.stdout}`);
   const repoFiles = result.stdout
@@ -463,21 +543,23 @@ test('受检范围冻结：--listFiles = 62 shared TS（25 顶层 + 18 protocol 
     .sort();
   assert.deepEqual(
     repoFiles,
-    [...CHECKED_FILES, DECLARATION_FILE, ...TYPE_SKELETON_FILES, ...TRANSITIVE_INFRA_JS].sort(),
+    [...CHECKED_FILES, DECLARATION_FILE, ...TYPE_SKELETON_FILES, ...TRANSITIVE_JS].sort(),
   );
   assert.equal(
     repoFiles.length,
-    111,
-    '受检范围必须恰 111 项（102 受检 TS + 4 types + 1 声明 + 4 个传递 infra JS）',
+    159,
+    '受检范围必须恰 159 项（129 受检 TS + 4 types + 1 声明 + 25 个传递加载 JS）',
   );
-  for (const rel of TRANSITIVE_INFRA_JS) {
-    assert.ok(repoFiles.includes(rel), `${rel} 必须被 checkJs 纳入 program（--listFiles 登记）`);
+  // checkJs:false 下 JS 只作为模块依赖载入，不进 include、不被检查（不得再为它们补注解）。
+  for (const rel of TRANSITIVE_JS) {
+    assert.ok(repoFiles.includes(rel), `${rel} 必须由 allowJs 载入 program（--listFiles 登记）`);
+    assert.equal(rel.endsWith('.ts'), false, `${rel} 是未迁移 JS，不属于受检 TS`);
   }
   assert.deepEqual(EXCLUDED_PLATFORM_FILES, []);
   assert.deepEqual(EXCLUDED_SHARED_AI_FILES, [], 'ai 排除清单必须为空（0 个 ai .js）');
   assert.deepEqual(EXCLUDED_MODULE_FILES, [], 'modules 排除清单必须为空（0 个 modules .js）');
   for (const rel of MODULES_FILES) {
-    assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（modules 25/25 受检）`);
+    assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（modules 52/52 受检）`);
   }
   for (const rel of SHARED_AI_TOP_LEVEL_FILES) {
     assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（ai 顶层 6/6 受检）`);
@@ -562,4 +644,42 @@ test('本地声明不可省略：仅 @types/node 时 Database 解析失败，加
     '--noEmit',
   ]);
   assert.equal(withDeclaration.status, 0, `${withDeclaration.stderr}${withDeclaration.stdout}`);
+});
+
+test('checkJs:false 反证：TS 依赖的未迁移 JS 有隐式 any 也不报错；checkJs:true 时报错', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-checkjs-off-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dep = path.join(dir, 'dep.js');
+  fs.writeFileSync(dep, 'export function addOne(value) {\n  return value + 1;\n}\n');
+  const main = path.join(dir, 'main.ts');
+  // 说明符用变量拼接：避免 b7 的「相对 import 目标必须存在」静态扫描把本测试的
+  // 临时夹具字符串误判为仓库内 import（夹具只在临时目录生成、用后删除）。
+  const depSpecifier = `.${path.sep}dep.js`;
+  fs.writeFileSync(main, `import { addOne } from '${depSpecifier}';\nconsole.log(addOne(1));\n`);
+  const baseOptions = {
+    allowJs: true,
+    noEmit: true,
+    skipLibCheck: true,
+    strict: false,
+    noImplicitAny: true,
+    module: 'nodenext',
+    moduleResolution: 'nodenext',
+    target: 'es2022',
+    types: [],
+  };
+  const writeConfig = (name, checkJs) => {
+    const configPath = path.join(dir, name);
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({ compilerOptions: { ...baseOptions, checkJs }, files: [main] }, null, 2),
+    );
+    return configPath;
+  };
+  // 批次 4b 口径：只查 TS，传递 JS 的隐式 any 不进入 typecheck。
+  const off = runTsc(['-p', writeConfig('tsconfig-off.json', false), '--noEmit']);
+  assert.equal(off.status, 0, `${off.stderr}${off.stdout}`);
+  // 反证：同一输入若 checkJs:true 必须报隐式 any，证明上面的 0 error 来自 checkJs:false。
+  const on = runTsc(['-p', writeConfig('tsconfig-on.json', true), '--noEmit']);
+  assert.notEqual(on.status, 0, 'checkJs:true 时传递 JS 的隐式 any 必须报错');
+  assert.match(`${on.stdout}${on.stderr}`, /implicitly has an 'any' type/);
 });

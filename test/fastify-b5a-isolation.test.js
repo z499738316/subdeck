@@ -64,7 +64,17 @@ const IMPORT_PATTERN =
 function resolveImport(fromFile, specifier) {
   if (!specifier.startsWith('.')) return null;
   const base = path.resolve(path.dirname(fromFile), specifier);
-  for (const candidate of [base, `${base}.js`, path.join(base, 'index.js')]) {
+  // 全量 TS 迁移期：`./x.js` 说明符必须能解析到磁盘上的同路径 `.ts`（批次 4b），
+  // 否则 logs/profile rename 后会静默从可达集合消失、forbidden-prefix 检查失效。
+  const stripped = base.replace(/\.(js|mjs|cjs)$/, '');
+  for (const candidate of [
+    base,
+    `${base}.js`,
+    `${base}.ts`,
+    `${stripped}.ts`,
+    path.join(base, 'index.js'),
+    path.join(base, 'index.ts'),
+  ]) {
     try {
       if (fs.statSync(candidate).isFile()) return candidate;
     } catch {

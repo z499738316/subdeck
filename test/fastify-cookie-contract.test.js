@@ -38,11 +38,13 @@ function assertAiTopLevelScanned(scanned) {
 }
 
 function assertModules4aScanned(scanned) {
-  // 批次 4a：auth 10 + settings 9 + audit-detail 6 个 .ts 必须全部进入扫描集合（25 文件不写 Cookie）。
+  // 批次 4a/4b：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 个 .ts 必须全部进入扫描集合（52 文件不写 Cookie）。
   for (const [dir, expected] of [
     ['auth', 10],
     ['settings', 9],
     ['audit-detail', 6],
+    ['logs', 13],
+    ['profile', 14],
   ]) {
     const moduleTs = listJsFiles(path.join(ROOT, 'src/modules', dir))
       .filter((file) => file.endsWith('.ts') && !path.basename(file).startsWith('__probe'))

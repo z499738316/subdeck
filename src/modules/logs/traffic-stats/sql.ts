@@ -56,12 +56,12 @@ const AI_UNIT_ROW_CONDITION = `(
 export const AI_BILLABLE_REQUESTS_EXPR = `COALESCE(SUM(CASE
   WHEN ${AI_BILLABLE_REQUEST_CONDITION} THEN 1 ELSE 0 END), 0)`;
 
-const AI_ROW_UNIT_EXPR = (key) => `CASE
+const AI_ROW_UNIT_EXPR = (key: string) => `CASE
   WHEN json_valid(detail)
     THEN COALESCE(CAST(json_extract(detail, '$.units.${key}') AS REAL), 0)
   ELSE 0
 END`;
-export const AI_UNIT_SUM_EXPR = (key) => `COALESCE(SUM(CASE
+export const AI_UNIT_SUM_EXPR = (key: string) => `COALESCE(SUM(CASE
   WHEN ${AI_UNIT_ROW_CONDITION} THEN ${AI_ROW_UNIT_EXPR(key)} ELSE 0 END), 0)`;
 export const AI_UNIT_REQUESTS_EXPR = `COALESCE(SUM(CASE
   WHEN ${AI_UNIT_ROW_CONDITION} THEN 1 ELSE 0 END), 0)`;

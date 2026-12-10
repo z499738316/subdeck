@@ -6,6 +6,7 @@
  * 由本文件唯一决定，不得在改动时"顺手简化"（插值进 SQL、丢 ESCAPE、改
  * 白名单/截断/钳制都会同时改变过滤口径与资源耗尽上限）。
  */
+import type { PlatformDatabase } from '../../../types/db.js';
 import { normalizeRange } from '../traffic-stats/window.js';
 
 export const ACCESS_LOG_RANGES = ['24h', '7d', '30d', '90d'];
@@ -21,19 +22,55 @@ export const ACCESS_KINDS = [
   'family',
 ];
 
-const RANGE_MS = {
+const RANGE_MS: Record<string, number> = {
   '24h': 24 * 60 * 60 * 1000,
   '7d': 7 * 24 * 60 * 60 * 1000,
   '30d': 30 * 24 * 60 * 60 * 1000,
   '90d': 90 * 24 * 60 * 60 * 1000,
 };
 
-export function sinceFor(range, now) {
+type SqlParam = string | number;
+
+/* HTTP query 原样进入本文件：字段一律 unknown，类型由下方运行期守卫判定。 */
+interface ResourceChannelFilterInput {
+  resourceId?: unknown;
+  resourceSlug?: unknown;
+  channel?: unknown;
+  db: PlatformDatabase;
+}
+
+interface StatusKeywordFilterInput {
+  status?: unknown;
+  q?: unknown;
+}
+
+interface AccessFilterInput {
+  range?: unknown;
+  kind?: unknown;
+  status?: unknown;
+  q?: unknown;
+  model?: unknown;
+  stream?: unknown;
+  resourceId?: unknown;
+  resourceSlug?: unknown;
+  channel?: unknown;
+  accessKeyId?: unknown;
+  db: PlatformDatabase;
+  now: number;
+}
+
+interface AccessFilters {
+  where: string;
+  params: SqlParam[];
+  range: string;
+}
+
+export function sinceFor(range: string, now: number): string | null {
   const ms = RANGE_MS[range];
   return ms ? new Date(now - ms).toISOString() : null;
 }
 
-export function likePattern(q) {
+export function likePattern(q: unknown): string {
   return `%${String(q).replace(/[\\%_]/g, '\\$&')}%`;
 }
 
@@ -42,7 +79,11 @@ export function likePattern(q) {
  * resource_id / resource_slug / 历史名称三者只取一个生效；历史名称只在
  * 没有稳定 ID/slug 的行上匹配，避免把已绑定资源的记录重复算到历史渠道。
  */
-function applyResourceChannelFilters(clauses, params, { resourceId, resourceSlug, channel, db }) {
+function applyResourceChannelFilters(
+  clauses: string[],
+  params: SqlParam[],
+  { resourceId, resourceSlug, channel, db }: ResourceChannelFilterInput,
+): void {
   const wantedId = Number(resourceId);
   const slug = String(resourceSlug || '')
     .trim()
@@ -84,7 +125,7 @@ function applyResourceChannelFilters(clauses, params, { resourceId, resourceSlug
   );
 }
 
-function applyChannelNameFilters(clauses, params, channelName) {
+function applyChannelNameFilters(clauses: string[], params: SqlParam[], channelName: string): void {
   if (channelName === '__none__') {
     // 与消耗统计同一归属口径：只有无法解析到当前资源、且没有历史名称的行
     // 才算「未记录渠道」；已删除资源但保留历史名称的行仍归历史渠道。
@@ -127,7 +168,11 @@ function applyChannelNameFilters(clauses, params, channelName) {
   }
 }
 
-function applyStatusAndKeyword(clauses, params, { status, q }) {
+function applyStatusAndKeyword(
+  clauses: string[],
+  params: SqlParam[],
+  { status, q }: StatusKeywordFilterInput,
+): void {
   if (status === 'error') clauses.push('status >= 400');
   else if (status === 'success') clauses.push('status < 400');
   const keyword = String(q || '')
@@ -158,16 +203,17 @@ export function accessFilters({
   accessKeyId,
   db,
   now,
-}) {
-  const clauses = [];
-  const params = [];
+}: AccessFilterInput): AccessFilters {
+  const clauses: string[] = [];
+  const params: SqlParam[] = [];
   const normalizedRange = normalizeRange(range, ACCESS_LOG_RANGES, '7d');
   const since = sinceFor(normalizedRange, now);
   if (since) {
     clauses.push('created_at >= ?');
     params.push(since);
   }
-  const normalizedKind = ACCESS_KINDS.includes(kind) ? kind : '';
+  // includes 白名单是运行期守卫：unknown 只有在命中后才按字符串使用。
+  const normalizedKind = ACCESS_KINDS.includes(kind as string) ? (kind as string) : '';
   if (normalizedKind) {
     clauses.push('kind = ?');
     params.push(normalizedKind);

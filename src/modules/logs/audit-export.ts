@@ -1,6 +1,19 @@
 /* 操作日志 CSV 序列化：RFC 4180、UTF-8 BOM、公式注入防护；纯函数可单测。 */
 import { CSV_BOM, csvCell, csvLine } from '../../shared/csv.js';
 
+/* CSV 行只做列序映射，取值原样交给 csvCell 转义（内容为 DB 字段）。 */
+interface AuditCsvRow {
+  createdAt?: unknown;
+  action?: unknown;
+  targetType?: unknown;
+  targetId?: unknown;
+  targetName?: unknown;
+  username?: unknown;
+  ip?: unknown;
+  userAgent?: unknown;
+  detail?: unknown;
+}
+
 const HEADERS = [
   '时间',
   '操作',
@@ -13,7 +26,7 @@ const HEADERS = [
   '详情',
 ];
 
-export function auditRowsToCsv(rows) {
+export function auditRowsToCsv(rows: ReadonlyArray<AuditCsvRow> | null | undefined): string {
   const lines = [csvLine(HEADERS)];
   for (const row of rows || []) {
     lines.push(
@@ -35,7 +48,7 @@ export function auditRowsToCsv(rows) {
 
 export { csvCell };
 
-export function auditExportFilename(now = new Date()) {
+export function auditExportFilename(now: Date = new Date()): string {
   const stamp = now.toISOString().slice(0, 10).replaceAll('-', '');
   return `subdeck-audit-${stamp}.csv`;
 }

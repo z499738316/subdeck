@@ -249,14 +249,14 @@ test('扫描范围可显式收窄：只传 src 时不扫 web/src', (t) => {
   );
 });
 
-test('批次 4a：25 个 modules .ts 进入禁用注释扫描集合；4 处既有 no-control-regex 带理由保留', () => {
+test('批次 4a/4b：52 个 modules .ts 进入禁用注释扫描集合；6 处既有 no-control-regex 带理由保留', () => {
   const scanned = new Set(
     listSourceFiles(repoRoot, ['src']).map((file) =>
       path.relative(repoRoot, file).split(path.sep).join('/'),
     ),
   );
   const moduleFiles = [];
-  for (const dir of ['auth', 'settings', 'audit-detail']) {
+  for (const dir of ['auth', 'settings', 'audit-detail', 'logs', 'profile']) {
     for (const entry of fs.readdirSync(path.join(repoRoot, 'src/modules', dir), {
       recursive: true,
     })) {
@@ -266,12 +266,14 @@ test('批次 4a：25 个 modules .ts 进入禁用注释扫描集合；4 处既�
       assert.ok(scanned.has(rel), `${rel} 必须进入禁用注释扫描集合`);
     }
   }
-  assert.equal(moduleFiles.length, 25, '批次 4a 的 25 个 modules .ts 必须全部被禁用注释扫描');
+  assert.equal(moduleFiles.length, 52, '批次 4a/4b 的 52 个 modules .ts 必须全部被禁用注释扫描');
   const allowed = [
     'src/modules/auth/core/service.ts',
     'src/modules/auth/pat/service.ts',
     'src/modules/settings/pricing-service.ts',
     'src/modules/audit-detail/core/sanitize.ts',
+    'src/modules/profile/content/format.ts',
+    'src/modules/profile/normalize/parse.ts',
   ];
   for (const rel of allowed) {
     const source = fs.readFileSync(path.join(repoRoot, rel), 'utf8');

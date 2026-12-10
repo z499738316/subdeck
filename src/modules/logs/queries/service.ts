@@ -3,10 +3,25 @@
  * 返回 { data, pagination }；空集合 totalPages=1、hasMore=false；固定排序。
  * 本文件不 import 旧 src/db.js / src/logs.js / src/settings.js。
  */
+import type { PlatformDatabase } from '../../../types/db.js';
 import { createAccessLogQuery } from './access-query.js';
 import { createAuditLogQuery } from './audit-query.js';
 
-function envelope(result) {
+type AccessQueryOptions = Parameters<ReturnType<typeof createAccessLogQuery>['queryAccessLogs']>[0];
+type AuditQueryOptions = Parameters<ReturnType<typeof createAuditLogQuery>['queryAuditLogs']>[0];
+type AuditExportOptions = Parameters<ReturnType<typeof createAuditLogQuery>['exportAuditLogs']>[0];
+
+/* 列表与导出结果的公共分页形状；accessKeys 只有访问日志会提供。 */
+interface EnvelopeSource {
+  items: ReadonlyArray<unknown>;
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+  accessKeys?: ReadonlyArray<unknown>;
+}
+
+function envelope(result: EnvelopeSource) {
   return {
     data: result.items,
     pagination: {
@@ -20,7 +35,7 @@ function envelope(result) {
   };
 }
 
-export function createLogQueryService({ db }) {
+export function createLogQueryService({ db }: { db: PlatformDatabase }) {
   if (!db) throw new Error('createLogQueryService 需要 db');
   const access = createAccessLogQuery({
     db,
@@ -38,13 +53,13 @@ export function createLogQueryService({ db }) {
   });
 
   return {
-    listAccessLogs(options = {}) {
+    listAccessLogs(options: AccessQueryOptions = {}) {
       return envelope(access.queryAccessLogs(options));
     },
-    listAuditLogs(options = {}) {
+    listAuditLogs(options: AuditQueryOptions = {}) {
       return envelope(audit.queryAuditLogs(options));
     },
-    exportAuditLogs(options = {}) {
+    exportAuditLogs(options: AuditExportOptions = {}) {
       return audit.exportAuditLogs(options);
     },
   };

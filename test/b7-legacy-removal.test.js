@@ -224,6 +224,37 @@ const MIGRATED_MODULES_JS = [
   'src/modules/audit-detail/core/constants.js',
 ];
 
+// 批次 4b：logs 13 + profile 14 旧 .js 路径必须全部消失（同路径 .ts）。
+const MIGRATED_LOGS_PROFILE_JS = [
+  'src/modules/logs/audit-export.js',
+  'src/modules/logs/audit/insert.js',
+  'src/modules/logs/audit/service.js',
+  'src/modules/logs/queries/access-query.js',
+  'src/modules/logs/queries/audit-query.js',
+  'src/modules/logs/queries/filters.js',
+  'src/modules/logs/queries/service.js',
+  'src/modules/logs/traffic-stats/ai-aggregates.js',
+  'src/modules/logs/traffic-stats/ai-channels.js',
+  'src/modules/logs/traffic-stats/ai-queries.js',
+  'src/modules/logs/traffic-stats/service.js',
+  'src/modules/logs/traffic-stats/sql.js',
+  'src/modules/logs/traffic-stats/window.js',
+  'src/modules/profile/constants.js',
+  'src/modules/profile/content/core.js',
+  'src/modules/profile/content/format.js',
+  'src/modules/profile/content/groups.js',
+  'src/modules/profile/content/render.js',
+  'src/modules/profile/content/sources.js',
+  'src/modules/profile/interval.js',
+  'src/modules/profile/normalize/core.js',
+  'src/modules/profile/normalize/cycles.js',
+  'src/modules/profile/normalize/entries.js',
+  'src/modules/profile/normalize/groups.js',
+  'src/modules/profile/normalize/parse.js',
+  'src/modules/profile/normalize/settings.js',
+  'src/modules/profile/service.js',
+];
+
 function assertModuleDirTsOnly(dir, expectedTs) {
   const files = walk(path.join(root, 'src/modules', dir)).map((file) => rel(file));
   const js = files.filter((file) => file.endsWith('.js'));
@@ -305,10 +336,14 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
   assertModuleDirTsOnly('auth', 10);
   assertModuleDirTsOnly('settings', 9);
   assertModuleDirTsOnly('audit-detail', 6);
+  // 批次 4b：logs 13 + profile 14 全部迁 .ts，递归 0 个 .js。
+  assertModuleDirTsOnly('logs', 13);
+  assertModuleDirTsOnly('profile', 14);
   for (const old of [
     ...MIGRATED_AI_TOP_LEVEL_JS,
     ...MIGRATED_HOLIDAY_PRICING_JS,
     ...MIGRATED_MODULES_JS,
+    ...MIGRATED_LOGS_PROFILE_JS,
   ]) {
     assert.equal(fs.existsSync(path.join(root, old)), false, `${old} 必须不存在`);
   }

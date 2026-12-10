@@ -9,6 +9,7 @@
  * 计费行按 01 §4.4 归四类：合法定格金额（known）、定格未知（invalid +
  * unknown_key + no_key）、未计费（视同不存在）。无键行不回算。
  */
+import type { AiModelEntry } from '../../../types/ai.js';
 import { aiDefaultBillingUnitSize } from '../../../shared/ai/protocol/index.js';
 import {
   aiEffectivePricingForRow,
@@ -19,8 +20,144 @@ import {
 const UNKNOWN_MESSAGE = '存在费用未知的请求，未计入总计';
 const PARTIAL_MESSAGE = '部分请求费用未知，实际费用可能更高';
 
+/* resources 行的 SQL 列形状：文本/枚举列按列类型标注，数值字段经 Number 归一。 */
+interface AiResourceRow {
+  id?: unknown;
+  slug?: unknown;
+  name?: unknown;
+  ai_model?: unknown;
+  ai_models?: unknown;
+  ai_model_type?: unknown;
+  ai_pricing_configured?: unknown;
+  ai_billing_mode?: string | null;
+  ai_billing_expression?: unknown;
+  ai_price_input?: unknown;
+  ai_price_output?: unknown;
+  ai_price_cache_write?: unknown;
+  ai_price_cache_read?: unknown;
+  ai_price_request?: unknown;
+  ai_multiplier?: unknown;
+  ai_billing_unit?: unknown;
+  ai_billing_unit_size?: unknown;
+  ai_billing_unit_price?: unknown;
+}
+
+interface PricingView {
+  slug: string;
+  configured: boolean;
+  mode: string;
+  expression: string;
+  input: number;
+  output: number;
+  cacheWrite: number;
+  cacheRead: number;
+  request: number;
+  multiplier: number;
+  modelType: string;
+  models: AiModelEntry[];
+  modelMirror: string;
+  unit: string;
+  unitSize: number;
+  unitPrice: number;
+}
+
+interface ResourceBySlugEntry {
+  id: number;
+  name: string;
+}
+
+interface ResourceMaps {
+  resourceById: Map<number, string>;
+  resourceBySlug: Map<string, ResourceBySlugEntry>;
+  pricingById: Map<number, PricingView>;
+}
+
+interface ResolvedChannel {
+  key: string;
+  name: string;
+  resourceId: number | null;
+}
+
+interface UnitTotals {
+  characters: number;
+  audio_seconds: number;
+  images: number;
+  video_seconds: number;
+}
+
+interface ChannelGroup {
+  channelKey: string;
+  channel: string;
+  resourceId: number | null;
+  model: string;
+  requests: number;
+  inputTokens: number;
+  billableInputTokens: number;
+  outputTokens: number;
+  cacheWriteTokens: number;
+  cacheReadTokens: number;
+  errors: number;
+  streamRequests: number;
+  billableRequests: number;
+  latencySamples: number;
+  latencyTotal: number;
+  units: UnitTotals;
+  unitTokens: number;
+  unitRequests: number;
+  estimatedRequests: number;
+  costUnknownRequests: number;
+  snapshotCost: number;
+  snapshotKnownRequests: number;
+  snapshotInvalidRequests: number;
+  snapshotUnknownRequests: number;
+  snapshotNoKeyRequests: number;
+}
+
+/* ai-queries 渠道分组行的 SQL 列形状（分组键与历史名称由 SQL 产出）。 */
+interface AiChannelRow {
+  channel_key?: string | null;
+  hist_name?: string | null;
+  hist_model_name?: string | null;
+  model?: string | null;
+  requests?: unknown;
+  input_tokens?: unknown;
+  billable_input_tokens?: unknown;
+  output_tokens?: unknown;
+  cache_write_tokens?: unknown;
+  cache_read_tokens?: unknown;
+  errors?: unknown;
+  stream_requests?: unknown;
+  billable_requests?: unknown;
+  unit_characters?: unknown;
+  unit_audio_seconds?: unknown;
+  unit_images?: unknown;
+  unit_video_seconds?: unknown;
+  unit_tokens?: unknown;
+  unit_requests?: unknown;
+  unit_estimated_requests?: unknown;
+  unit_cost_unknown_requests?: unknown;
+  snapshot_cost?: unknown;
+  snapshot_known_requests?: unknown;
+  snapshot_invalid_requests?: unknown;
+  snapshot_unknown_requests?: unknown;
+  snapshot_no_key_requests?: unknown;
+  latency_samples?: unknown;
+  avg_first_byte_ms?: unknown;
+}
+
+interface ChannelCostFields {
+  costStatus: string;
+  estimatedCost: number | null;
+  costEvaluatedRequests: number;
+  costTotalRequests: number;
+  expressionErrorRequests: number;
+  costPartial: boolean;
+  costUnknownRequests: number;
+  costMessage: string;
+}
+
 /* 费用按当前资源配置展示状态；找不到当前资源的分组无法判断是否已配置。 */
-function pricingFromRow(row) {
+function pricingFromRow(row: AiResourceRow): PricingView {
   const modelType = String(row.ai_model_type || 'chat');
   const models = parseAiModelsColumn(row.ai_models) || [];
   return {
@@ -55,7 +192,7 @@ function pricingFromRow(row) {
  * 按分组的对外名（映射）解析命中行的有效定价（2026-11-26 契约）：
  * 行 configured=true 整份使用行内价格/单位；否则未计费；单位按行类型默认。
  */
-function pricingForGroupModel(pricing, model) {
+function pricingForGroupModel(pricing: PricingView | null, model: unknown): PricingView {
   if (!pricing) return pricing;
   const ai = {
     modelType: pricing.modelType,
@@ -88,17 +225,19 @@ function pricingForGroupModel(pricing, model) {
   };
 }
 
-export function buildResourceMaps(aiResources) {
+export function buildResourceMaps(aiResources: ReadonlyArray<AiResourceRow>): ResourceMaps {
   const resourceById = new Map(
-    aiResources.map((row) => [Number(row.id), String(row.name || '').trim()]),
+    aiResources.map((row): [number, string] => [Number(row.id), String(row.name || '').trim()]),
   );
   const resourceBySlug = new Map(
-    aiResources.map((row) => [
+    aiResources.map((row): [string, ResourceBySlugEntry] => [
       String(row.slug || ''),
       { id: Number(row.id), name: String(row.name || '').trim() },
     ]),
   );
-  const pricingById = new Map(aiResources.map((row) => [Number(row.id), pricingFromRow(row)]));
+  const pricingById = new Map(
+    aiResources.map((row): [number, PricingView] => [Number(row.id), pricingFromRow(row)]),
+  );
   return { resourceById, resourceBySlug, pricingById };
 }
 
@@ -108,7 +247,12 @@ export function buildResourceMaps(aiResources) {
  *   因不同版本写入 ID 或 slug 而被拆成两行；
  * - 资源已删除时回退历史名称，仍无法归属才归入「未记录渠道」。
  */
-function resolveChannel({ resourceById, resourceBySlug }, key, histName, histModelName) {
+function resolveChannel(
+  { resourceById, resourceBySlug }: ResourceMaps,
+  key: string,
+  histName: string,
+  histModelName: string,
+): ResolvedChannel {
   if (key.startsWith('id:')) {
     const id = Number(key.slice(3));
     const current = resourceById.get(id);
@@ -124,7 +268,7 @@ function resolveChannel({ resourceById, resourceBySlug }, key, histName, histMod
   return { key: '', name: '未记录渠道', resourceId: null };
 }
 
-function emptyChannelGroup(resolved, model) {
+function emptyChannelGroup(resolved: ResolvedChannel, model: string): ChannelGroup {
   return {
     channelKey: resolved.key,
     channel: resolved.name,
@@ -155,7 +299,7 @@ function emptyChannelGroup(resolved, model) {
   };
 }
 
-function addChannelRow(group, row) {
+function addChannelRow(group: ChannelGroup, row: AiChannelRow): void {
   group.requests += Number(row.requests) || 0;
   group.inputTokens += Number(row.input_tokens) || 0;
   group.billableInputTokens += Number(row.billable_input_tokens) || 0;
@@ -183,8 +327,11 @@ function addChannelRow(group, row) {
   group.latencyTotal += (Number(row.avg_first_byte_ms) || 0) * samples;
 }
 
-export function groupAiChannels(aiChannels, maps) {
-  const channelGroups = new Map();
+export function groupAiChannels(
+  aiChannels: ReadonlyArray<AiChannelRow>,
+  maps: ResourceMaps,
+): Map<string, ChannelGroup> {
+  const channelGroups = new Map<string, ChannelGroup>();
   for (const row of aiChannels) {
     const resolved = resolveChannel(
       maps,
@@ -209,7 +356,7 @@ export function groupAiChannels(aiChannels, maps) {
  * - 未计费行视同不存在，不进入任何费用计数；
  * - 没有合法定格金额的回算路径。
  */
-function channelCostFields(group, pricing) {
+function channelCostFields(group: ChannelGroup, pricing: PricingView | null): ChannelCostFields {
   const known = Number(group.snapshotKnownRequests) || 0;
   const unknown =
     (Number(group.snapshotInvalidRequests) || 0) +
@@ -217,8 +364,8 @@ function channelCostFields(group, pricing) {
     (Number(group.snapshotNoKeyRequests) || 0);
   const total = known + unknown;
   const configured = Boolean(pricing?.configured);
-  let costStatus;
-  let estimatedCost;
+  let costStatus: string;
+  let estimatedCost: number | null;
   let costMessage = '';
   if (known > 0) {
     estimatedCost = Number(group.snapshotCost) || 0;
@@ -248,7 +395,7 @@ function channelCostFields(group, pricing) {
   };
 }
 
-function channelRow(group, pricing) {
+function channelRow(group: ChannelGroup, pricing: PricingView | null) {
   return {
     channelKey: group.channelKey,
     channel: group.channel,
@@ -284,11 +431,16 @@ function channelRow(group, pricing) {
   };
 }
 
+type ChannelRow = ReturnType<typeof channelRow>;
+
 /*
  * 每个渠道行只读 SQL 聚合出的定格计数；当前 pricing 只用于展示
  * pricingConfigured / billingMode / modelType，不参与费用计算。
  */
-export function buildAiChannelRows(channelGroups, pricingById) {
+export function buildAiChannelRows(
+  channelGroups: Map<string, ChannelGroup>,
+  pricingById: Map<number, PricingView>,
+): ChannelRow[] {
   return [...channelGroups.values()]
     .map((group) => {
       const basePricing = group.resourceId == null ? null : pricingById.get(group.resourceId);
@@ -309,7 +461,7 @@ export function buildAiChannelRows(channelGroups, pricingById) {
  * 总计参与行 = 当前已配置计费、有定格已知金额、或有定格未知的渠道行；
  * 只有未计费行的渠道行不参与（01 §4.5）。
  */
-export function summarizeAiCost(allAiChannelRows) {
+export function summarizeAiCost(allAiChannelRows: ReadonlyArray<ChannelRow>) {
   const aiChannelRows = allAiChannelRows.filter((row) => row.channelKey !== '');
   const unattributedRequests = allAiChannelRows
     .filter((row) => row.channelKey === '')

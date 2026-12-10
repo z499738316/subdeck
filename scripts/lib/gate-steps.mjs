@@ -34,8 +34,9 @@ const step = (name, cmd, args, when) =>
 
 // git diff --check HEAD → docs:check → lint（变更集）→ lint:all（全量 eslint . 0 error）→ format:check
 // → contract:check → check:no-new-js（全量 TS 迁移期：新增业务 JS 阻断）→ typecheck:backend
-// （62 个 shared `.ts`（25 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 个 platform `.ts`
-// + 25 个 modules `.ts`（auth 10 + settings 9 + audit-detail 6）= 102 个受检 TS；--listFiles 111）
+// （批次 4b 起 TS-only：62 个 shared `.ts`（25 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）
+// + 15 个 platform `.ts` + 52 个 modules `.ts`（auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14）
+// = 129 个受检 TS；include 134；--listFiles 159（25 个传递加载 JS 不检查））
 // → build:web（内含 typecheck）
 // → build:backend（tsc -> dist）→ check:size → ui:check（仅改了 web/ 时；排在 build:web 之后）。
 export const GATE_DEV_STEPS = Object.freeze([

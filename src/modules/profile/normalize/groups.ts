@@ -10,9 +10,33 @@ import {
   PROFILE_GROUP_TYPES,
   PROFILE_LIMITS,
 } from '../constants.js';
+import type { ProfileAddError, ProfileGroup, ProfileReporter } from '../constants.js';
 import { hasForbiddenNameChar, normalizeTestUrl, parseMemberEntry, textLength } from './parse.js';
+import type { ParsedMemberEntry } from './parse.js';
 
-function defaultGroupShells(groupShells, groupIndexByName) {
+export interface GroupShell extends ProfileGroup {
+  rawMembers?: unknown[];
+  rawMembersValid?: boolean;
+  rawIndex?: number;
+}
+
+interface GroupRefs {
+  groupNames: Set<string>;
+  subscriptionNameSet: Set<string>;
+}
+
+interface RawGroupShape {
+  name?: unknown;
+  type?: unknown;
+  testUrl?: unknown;
+  interval?: unknown;
+  members?: unknown;
+}
+
+function defaultGroupShells(
+  groupShells: GroupShell[],
+  groupIndexByName: Map<string, number>,
+): void {
   const template = defaultProfileGroups();
   template.forEach((group, index) => {
     groupShells.push({
@@ -27,12 +51,17 @@ function defaultGroupShells(groupShells, groupIndexByName) {
 }
 
 /** 校验策略组外壳与名称；不合法时报错并返回 null。 */
-function checkGroupName(rawGroup, index, groupIndexByName, addError) {
+function checkGroupName(
+  rawGroup: unknown,
+  index: number,
+  groupIndexByName: Map<string, number>,
+  addError: ProfileAddError,
+): string | null {
   if (!rawGroup || typeof rawGroup !== 'object' || Array.isArray(rawGroup)) {
     addError(`groups.${index}.name`, '策略组配置格式不正确');
     return null;
   }
-  const name = String(rawGroup.name ?? '').trim();
+  const name = String((rawGroup as RawGroupShape).name ?? '').trim(); // 边界：object+非数组守卫后的策略组输入
   if (!name) {
     addError(`groups.${index}.name`, '策略组名称不能为空');
     return null;
@@ -52,12 +81,19 @@ function checkGroupName(rawGroup, index, groupIndexByName, addError) {
   return name;
 }
 
-function customGroupShell(rawGroup, index, name, addError) {
-  const type = PROFILE_GROUP_TYPES.includes(rawGroup.type) ? rawGroup.type : 'select';
+function customGroupShell(
+  rawGroup: RawGroupShape,
+  index: number,
+  name: string,
+  addError: ProfileAddError,
+): GroupShell {
+  const type = PROFILE_GROUP_TYPES.includes(rawGroup.type as string) // 边界：非字符串恒不命中类型白名单
+    ? (rawGroup.type as string) // 同上：命中白名单即为该字符串
+    : 'select';
   if (
     rawGroup.type !== undefined &&
     rawGroup.type !== null &&
-    !PROFILE_GROUP_TYPES.includes(rawGroup.type)
+    !PROFILE_GROUP_TYPES.includes(rawGroup.type as string) // 边界：非字符串恒不命中类型白名单
   ) {
     addError(`groups.${index}.type`, `策略组类型必须是 ${PROFILE_GROUP_TYPES.join(' / ')}`);
   }
@@ -78,9 +114,12 @@ function customGroupShell(rawGroup, index, name, addError) {
   };
 }
 
-export function buildGroupShells(rawGroups, { addError }) {
-  const groupShells = [];
-  const groupIndexByName = new Map();
+export function buildGroupShells(
+  rawGroups: unknown,
+  { addError }: ProfileReporter,
+): { groupShells: GroupShell[]; groupIndexByName: Map<string, number> } {
+  const groupShells: GroupShell[] = [];
+  const groupIndexByName = new Map<string, number>();
   if (rawGroups === undefined || rawGroups === null) {
     defaultGroupShells(groupShells, groupIndexByName);
   } else if (!Array.isArray(rawGroups)) {
@@ -89,7 +128,7 @@ export function buildGroupShells(rawGroups, { addError }) {
     if (rawGroups.length > PROFILE_LIMITS.groups) {
       addError('groups', `策略组最多 ${PROFILE_LIMITS.groups} 个`);
     }
-    rawGroups.slice(0, PROFILE_LIMITS.groups).forEach((rawGroup, index) => {
+    rawGroups.slice(0, PROFILE_LIMITS.groups).forEach((rawGroup: unknown, index) => {
       const name = checkGroupName(rawGroup, index, groupIndexByName, addError);
       if (name === null) return;
       const builtin = PROFILE_BUILTIN_POLICIES.includes(name);
@@ -106,7 +145,9 @@ export function buildGroupShells(rawGroups, { addError }) {
         groupIndexByName.set(name, groupShells.length - 1);
         return;
       }
-      groupShells.push(customGroupShell(rawGroup, index, name, addError));
+      groupShells.push(
+        customGroupShell(rawGroup as RawGroupShape, index, name, addError), // 边界：checkGroupName 已完成 object+非数组守卫
+      );
       groupIndexByName.set(name, groupShells.length - 1);
     });
   }
@@ -114,7 +155,10 @@ export function buildGroupShells(rawGroups, { addError }) {
 }
 
 /** 推断成员类型：内置策略优先，未声明类型时组名优先于订阅名。 */
-function memberType(member, { groupNames, subscriptionNameSet }) {
+function memberType(
+  member: ParsedMemberEntry,
+  { groupNames, subscriptionNameSet }: GroupRefs,
+): string {
   let type = member.type;
   if (PROFILE_BUILTIN_POLICIES.includes(member.name)) type = 'builtin';
   else if (!type) {
@@ -125,7 +169,14 @@ function memberType(member, { groupNames, subscriptionNameSet }) {
 }
 
 /** 校验成员引用是否存在；不存在时报错并返回 false。 */
-function memberExists(group, memberIndex, member, type, refs, addError) {
+function memberExists(
+  group: GroupShell,
+  memberIndex: number,
+  member: ParsedMemberEntry,
+  type: string,
+  refs: GroupRefs,
+  addError: ProfileAddError,
+): boolean {
   const { groupNames, subscriptionNameSet } = refs;
   if (type === 'builtin') {
     if (!PROFILE_BUILTIN_POLICIES.includes(member.name)) {
@@ -161,7 +212,7 @@ function memberExists(group, memberIndex, member, type, refs, addError) {
   return true;
 }
 
-function resolveMembersOf(group, refs, addError) {
+function resolveMembersOf(group: GroupShell, refs: GroupRefs, addError: ProfileAddError): void {
   const rawMembers = group.rawMembers || [];
   if (!group.rawMembersValid) {
     addError(`groups.${group.rawIndex}.members`, '策略组成员列表格式不正确');
@@ -173,7 +224,7 @@ function resolveMembersOf(group, refs, addError) {
       `每个策略组最多 ${PROFILE_LIMITS.membersPerGroup} 个成员`,
     );
   }
-  const seen = new Set();
+  const seen = new Set<string>();
   for (let memberIndex = 0; memberIndex < rawMembers.length; memberIndex += 1) {
     if (group.members.length >= PROFILE_LIMITS.membersPerGroup) break;
     const member = parseMemberEntry(rawMembers[memberIndex]);
@@ -191,7 +242,11 @@ function resolveMembersOf(group, refs, addError) {
 }
 
 /** 解析自定义策略组的成员引用（写回 group.members）；内置组跳过。 */
-export function resolveGroupMembers(groupShells, refs, { addError }) {
+export function resolveGroupMembers(
+  groupShells: GroupShell[],
+  refs: GroupRefs,
+  { addError }: ProfileReporter,
+): void {
   for (let index = 0; index < groupShells.length; index += 1) {
     const group = groupShells[index];
     if (group.builtin) continue;
@@ -199,7 +254,7 @@ export function resolveGroupMembers(groupShells, refs, { addError }) {
   }
 }
 
-export function outputGroups(groupShells) {
+export function outputGroups(groupShells: GroupShell[]): ProfileGroup[] {
   return groupShells.map((group) => ({
     name: group.name,
     type: group.type,

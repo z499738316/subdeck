@@ -9,9 +9,15 @@ import {
   PROFILE_SETTING_ORDER,
   PROFILE_SETTINGS,
 } from '../constants.js';
+import type { ProfileAddError, ProfileReporter, ProfileSettings } from '../constants.js';
 import { normalizeBoolean, normalizePort } from './parse.js';
 
-function applySetting(settings, rawSettings, key, addError) {
+function applySetting(
+  settings: ProfileSettings,
+  rawSettings: Record<string, unknown>,
+  key: string,
+  addError: ProfileAddError,
+): void {
   const spec = PROFILE_SETTINGS[key];
   if (spec.type === 'port') {
     const port = normalizePort(rawSettings[key]);
@@ -37,16 +43,20 @@ function applySetting(settings, rawSettings, key, addError) {
   }
 }
 
-export function normalizeSettings(raw, before, { addError }) {
-  const rawSettings =
+export function normalizeSettings(
+  raw: Record<string, unknown>,
+  before: Record<string, unknown>,
+  { addError }: ProfileReporter,
+): ProfileSettings {
+  const rawSettings: Record<string, unknown> =
     raw.settings && typeof raw.settings === 'object' && !Array.isArray(raw.settings)
-      ? raw.settings
+      ? (raw.settings as Record<string, unknown>) // 边界：object+非数组守卫后的本次 settings
       : {};
-  const previousSettings =
+  const previousSettings: ProfileSettings =
     before.settings && typeof before.settings === 'object' && !Array.isArray(before.settings)
-      ? before.settings
+      ? (before.settings as ProfileSettings) // 边界：object+非数组守卫后的 previous settings，值不校验直接沿用
       : {};
-  const settings = { ...defaultProfileSettings() };
+  const settings: ProfileSettings = { ...defaultProfileSettings() };
   for (const key of PROFILE_SETTING_ORDER) {
     if (previousSettings[key] !== undefined) settings[key] = previousSettings[key];
   }
@@ -54,13 +64,17 @@ export function normalizeSettings(raw, before, { addError }) {
     if (rawSettings[key] === undefined) continue;
     applySetting(settings, rawSettings, key, addError);
   }
-  const normalizedSettings = {};
+  const normalizedSettings: ProfileSettings = {};
   for (const key of PROFILE_SETTING_ORDER) normalizedSettings[key] = settings[key];
   return normalizedSettings;
 }
 
-export function normalizeFinal(rawFinal, groupNames, { addError, addWarning }) {
-  let final;
+export function normalizeFinal(
+  rawFinal: unknown,
+  groupNames: Set<string>,
+  { addError, addWarning }: ProfileReporter,
+): string {
+  let final: string;
   if (rawFinal === undefined || rawFinal === null || String(rawFinal).trim() === '') {
     final = groupNames.has(PROFILE_DEFAULT_FINAL) ? PROFILE_DEFAULT_FINAL : 'DIRECT';
     if (!groupNames.has(PROFILE_DEFAULT_FINAL)) {

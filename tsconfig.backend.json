@@ -2,7 +2,7 @@
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "allowJs": true,
-    "checkJs": true,
+    "checkJs": false,
     "noEmit": true
   },
   "include": [
@@ -112,6 +112,33 @@
     "src/modules/audit-detail/core/detail-builder.ts",
     "src/modules/audit-detail/core/settings-only.ts",
     "src/modules/audit-detail/core/settings.ts",
-    "src/modules/audit-detail/core/constants.ts"
+    "src/modules/audit-detail/core/constants.ts",
+    "src/modules/logs/audit-export.ts",
+    "src/modules/logs/audit/insert.ts",
+    "src/modules/logs/audit/service.ts",
+    "src/modules/logs/queries/access-query.ts",
+    "src/modules/logs/queries/audit-query.ts",
+    "src/modules/logs/queries/filters.ts",
+    "src/modules/logs/queries/service.ts",
+    "src/modules/logs/traffic-stats/ai-aggregates.ts",
+    "src/modules/logs/traffic-stats/ai-channels.ts",
+    "src/modules/logs/traffic-stats/ai-queries.ts",
+    "src/modules/logs/traffic-stats/service.ts",
+    "src/modules/logs/traffic-stats/sql.ts",
+    "src/modules/logs/traffic-stats/window.ts",
+    "src/modules/profile/constants.ts",
+    "src/modules/profile/content/core.ts",
+    "src/modules/profile/content/format.ts",
+    "src/modules/profile/content/groups.ts",
+    "src/modules/profile/content/render.ts",
+    "src/modules/profile/content/sources.ts",
+    "src/modules/profile/interval.ts",
+    "src/modules/profile/normalize/core.ts",
+    "src/modules/profile/normalize/cycles.ts",
+    "src/modules/profile/normalize/entries.ts",
+    "src/modules/profile/normalize/groups.ts",
+    "src/modules/profile/normalize/parse.ts",
+    "src/modules/profile/normalize/settings.ts",
+    "src/modules/profile/service.ts"
   ]
 }

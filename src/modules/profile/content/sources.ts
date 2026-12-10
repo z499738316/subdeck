@@ -9,8 +9,44 @@ import {
   aggregateProviderName,
 } from '../../../shared/aggregate-provider-key.js';
 import { publicUrl, sanitizeFilePart } from './format.js';
+import type {
+  NormalizedProfileConfig,
+  ProfileAggregateRow,
+  ProfileContentDeps,
+  ProfileRule,
+  SkippedProfileItem,
+} from '../constants.js';
 
-function resolveRuleSource(entry, deps) {
+export interface ProxyProvider {
+  name: string;
+  interval: number;
+  path: string;
+  url: string;
+}
+
+export interface RuleProvider {
+  name: string;
+  behavior: string;
+  format: string;
+  interval: number;
+  path: string;
+  url: string;
+}
+
+export interface ProfileContentReport {
+  warnings: string[];
+  skipped: SkippedProfileItem[];
+}
+
+interface RuleSource {
+  enabled: boolean;
+  name: string;
+  behavior: string;
+  format: string;
+  interval: number;
+}
+
+function resolveRuleSource(entry: ProfileRule, deps: ProfileContentDeps): RuleSource | null {
   if (entry.type === 'aggregate') {
     const aggregate = deps.readAggregateRow(entry.id);
     if (
@@ -46,13 +82,17 @@ function resolveRuleSource(entry, deps) {
 }
 
 export function buildProxyProviders(
-  config,
-  { baseUrl, maskTokens, createLinks },
-  { warnings, skipped },
-  deps,
-) {
-  const providers = [];
-  const usedProviderPaths = new Set();
+  config: NormalizedProfileConfig,
+  {
+    baseUrl,
+    maskTokens,
+    createLinks,
+  }: { baseUrl?: unknown; maskTokens?: boolean; createLinks?: boolean },
+  { warnings, skipped }: ProfileContentReport,
+  deps: ProfileContentDeps,
+): { providers: ProxyProvider[]; usedProviderPaths: Set<string> } {
+  const providers: ProxyProvider[] = [];
+  const usedProviderPaths = new Set<string>();
   for (const subscription of config.subscriptions || []) {
     if (!deps.isSubscriptionEnabled(subscription.name)) {
       skipped.push({ type: 'subscription', name: subscription.name, reason: '已停用' });
@@ -78,7 +118,11 @@ export function buildProxyProviders(
 }
 
 /** 规则源不可用（已删除/非代理规则）或处于停用状态时记录跳过并返回 true。 */
-function skipRuleSource(entry, source, { warnings, skipped }) {
+function skipRuleSource(
+  entry: ProfileRule,
+  source: RuleSource | null,
+  { warnings, skipped }: ProfileContentReport,
+): boolean {
   if (!source) {
     skipped.push({
       type: 'rule',
@@ -97,7 +141,11 @@ function skipRuleSource(entry, source, { warnings, skipped }) {
 }
 
 /** provider 名称与落盘路径：key 不透明（不含资源 slug/id），名称按 _N 后缀去重。 */
-function allocateRuleProviderName(key, usedProviderNames, usedPaths) {
+function allocateRuleProviderName(
+  key: string,
+  usedProviderNames: Set<string>,
+  usedPaths: Set<string>,
+): { providerName: string; path: string } {
   const base = aggregateProviderName(key) || 'rules_provider';
   let providerName = base;
   let suffix = 2;
@@ -117,15 +165,19 @@ function allocateRuleProviderName(key, usedProviderNames, usedPaths) {
 }
 
 export function buildRuleProviders(
-  config,
-  usedProviderPaths,
-  { baseUrl, maskTokens, aggregate },
-  report,
-  deps,
-) {
-  const ruleProviders = [];
-  const usedProviderNames = new Set();
-  const usedPaths = new Set(usedProviderPaths);
+  config: NormalizedProfileConfig,
+  usedProviderPaths: Set<string>,
+  {
+    baseUrl,
+    maskTokens,
+    aggregate,
+  }: { baseUrl?: unknown; maskTokens?: boolean; aggregate?: ProfileAggregateRow | null },
+  report: ProfileContentReport,
+  deps: ProfileContentDeps,
+): RuleProvider[] {
+  const ruleProviders: RuleProvider[] = [];
+  const usedProviderNames = new Set<string>();
+  const usedPaths = new Set<string>(usedProviderPaths);
   // 预览态（未保存）没有 id，用 slug 作为稳定 scope，仅用于展示同一路径形态；
   // 正式保存后 id 固定，生成与公开路由使用同一 id scope。
   const profileScope =
