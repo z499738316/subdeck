@@ -10,13 +10,20 @@ import {
   inspectSecretKeyFile,
 } from '../../platform/crypto.js';
 
-function loadKey(keyPath) {
+function loadKey(keyPath: string): Buffer | null {
   if (!keyPath) return null;
   const state = inspectSecretKeyFile(keyPath);
   return state.present && state.valid ? state.key : null;
 }
 
-export function createB3bCrypto(keyPath = '') {
+export interface B3bCrypto {
+  keyPresent: boolean;
+  encryptSecret(plain: unknown): string;
+  decryptSecret(payload: string): string | null;
+  digestSecret(plain: unknown): string;
+}
+
+export function createB3bCrypto(keyPath = ''): B3bCrypto {
   const key = loadKey(keyPath);
   return {
     keyPresent: Boolean(key),

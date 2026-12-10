@@ -150,7 +150,7 @@ test('fetchRemoteText：响应大小超过 maxBytes 报错，不返回部分内�
 
 test('生产调用方只 import modules/tvbox/core（不再有根门面 src/tvbox.js）', () => {
   const files = [
-    'src/modules/b3b/notifications/delivery/deliver.js',
+    'src/modules/b3b/notifications/delivery/deliver.ts',
     'src/modules/b5b/mcp/upstream/upstream-http.js',
     'src/modules/ai-tools/io.js',
     'src/modules/b3b/resources/import.js',

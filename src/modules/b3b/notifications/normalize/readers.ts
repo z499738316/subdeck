@@ -2,8 +2,34 @@
  * 渠道输入读取 helper（S4-15 自 src/notifications.js 原样移出）。
  * 只保留 Webhook 与邮件（SMTP）所需字段；判定顺序、边界值与错误文案保持不变。
  */
+import type { ChannelInput } from './index.js';
 
-export function readHttpUrl(raw, { required = true, defaultValue = '', forbidQuery = false } = {}) {
+export interface ReadResult<T> {
+  error?: string;
+  value?: T;
+}
+
+export interface ReadHttpUrlOptions {
+  required?: boolean;
+  defaultValue?: string;
+  forbidQuery?: boolean;
+}
+
+export interface ReadSecretOptions {
+  clear?: boolean;
+  label?: string;
+  min?: number;
+  max?: number;
+}
+
+export interface ReadOptionalSecretOptions {
+  clear?: boolean;
+}
+
+export function readHttpUrl(
+  raw: unknown,
+  { required = true, defaultValue = '', forbidQuery = false }: ReadHttpUrlOptions = {},
+): ReadResult<string> {
   let text = String(raw ?? '').trim();
   if (!text) text = defaultValue;
   if (!text) {
@@ -11,7 +37,7 @@ export function readHttpUrl(raw, { required = true, defaultValue = '', forbidQue
     return { value: '' };
   }
   if (text.length > 2048) return { error: '服务器地址不能超过 2048 个字符' };
-  let parsed;
+  let parsed: URL;
   try {
     parsed = new URL(text);
   } catch {
@@ -31,11 +57,11 @@ export function readHttpUrl(raw, { required = true, defaultValue = '', forbidQue
 }
 
 export function readSecretValue(
-  input,
-  key,
-  existingValue,
-  { clear = false, label, min = 1, max = 512 } = {},
-) {
+  input: ChannelInput,
+  key: string,
+  existingValue: string | undefined,
+  { clear = false, label, min = 1, max = 512 }: ReadSecretOptions = {},
+): ReadResult<string> {
   const raw = input[key];
   if (typeof raw === 'string' && raw.trim()) {
     const value = raw.trim();
@@ -52,7 +78,13 @@ export function readSecretValue(
   return { value: existingValue || '' };
 }
 
-export function readOptionalText(input, key, existingValue, max, label) {
+export function readOptionalText(
+  input: ChannelInput,
+  key: string,
+  existingValue: string | undefined,
+  max: number,
+  label: string,
+): ReadResult<string> {
   const raw = input[key] === undefined ? existingValue : input[key];
   if (raw === undefined || raw === null) return { value: '' };
   const text = String(raw).trim();
@@ -60,7 +92,12 @@ export function readOptionalText(input, key, existingValue, max, label) {
   return { value: text };
 }
 
-export function readOptionalSecret(input, key, existingValue, { clear = false } = {}) {
+export function readOptionalSecret(
+  input: ChannelInput,
+  key: string,
+  existingValue: string | undefined,
+  { clear = false }: ReadOptionalSecretOptions = {},
+): string {
   const raw = input[key];
   if (typeof raw === 'string' && raw.trim()) return raw.trim();
   if (clear) return '';
@@ -70,7 +107,7 @@ export function readOptionalSecret(input, key, existingValue, { clear = false } 
 const EMAIL_PATTERN =
   /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/;
 
-export function readSmtpHost(raw) {
+export function readSmtpHost(raw: unknown): ReadResult<string> {
   const host = String(raw ?? '').trim();
   if (!host) return { error: 'SMTP 服务器地址不能为空' };
   if (host.length > 255) return { error: 'SMTP 服务器地址不能超过 255 个字符' };
@@ -81,7 +118,7 @@ export function readSmtpHost(raw) {
   return { value: host };
 }
 
-export function readSmtpPort(raw, existingValue) {
+export function readSmtpPort(raw: unknown, existingValue: unknown): ReadResult<number> {
   const value = raw === undefined ? existingValue : raw;
   if (value === undefined || value === null || String(value).trim() === '') return { value: 25 };
   const port = Number(value);
@@ -91,7 +128,7 @@ export function readSmtpPort(raw, existingValue) {
   return { value: port };
 }
 
-export function readEmailAddress(raw, label) {
+export function readEmailAddress(raw: unknown, label: string): ReadResult<string> {
   const text = String(raw ?? '').trim();
   if (!text) return { error: `${label}不能为空` };
   if (text.length > 254) return { error: `${label}不能超过 254 个字符` };
@@ -99,12 +136,12 @@ export function readEmailAddress(raw, label) {
   return { value: text };
 }
 
-export function readEmailList(raw) {
-  let list;
+export function readEmailList(raw: unknown): ReadResult<string[]> {
+  let list: unknown[];
   if (Array.isArray(raw)) list = raw;
   else if (typeof raw === 'string') list = raw.split(/[,，;；\s]+/);
   else list = [];
-  const addresses = [];
+  const addresses: string[] = [];
   for (const item of list) {
     if (item === undefined || item === null) continue;
     const text = String(item).trim();

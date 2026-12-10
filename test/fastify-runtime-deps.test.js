@@ -194,6 +194,7 @@ function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFil
     ['profile', 14],
     ['holidays', 14],
     ['b4', 20],
+    ['b3b', 24],
   ]) {
     const allFiles = fs
       .readdirSync(path.join(root, 'src/modules', dir), { recursive: true })
@@ -215,17 +216,26 @@ function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFil
       const specifiers = [...source.matchAll(/(?:from\s+|import\s+)['"]([^'"]+)['"]/g)].map(
         (match) => match[1],
       );
+      const allowed = nodeImportsByFile.get(fullRel) || [];
       for (const specifier of specifiers) {
-        const allowed = nodeImportsByFile.get(fullRel) || [];
         assert.ok(
           specifier.startsWith('.') || allowed.includes(specifier),
           `${fullRel} 不得 import ${specifier}（只允许既有相对模块与既有 node 内置）`,
         );
       }
+      // 批次 5b：node 内置按文件白名单放行（如 subscriptions/input.ts 的 node:net），
+      // 未登记文件出现任一 node:* 仍报错；不全局放行 node:net、不删负向探针。
+      const nodeSpecifiers = [...source.matchAll(/\bnode:[a-z_]+/g)].map((match) => match[0]);
+      for (const specifier of nodeSpecifiers) {
+        assert.ok(
+          allowed.includes(specifier),
+          `${fullRel} 不得 import ${specifier}（只允许既有相对模块与逐文件登记的 node 内置）`,
+        );
+      }
       assert.doesNotMatch(
         source,
-        /\bfetch\s*\(|undici|zod|typebox|node:(net|http|https|child_process|sqlite)|\bconsole\./,
-        `${fullRel} 不得出现 fetch/undici/zod/typebox/白名单外内置模块/console`,
+        /\bfetch\s*\(|undici|zod|typebox|\bconsole\./,
+        `${fullRel} 不得出现 fetch/undici/zod/typebox/console`,
       );
       if (!processEnvAllowed.has(fullRel)) {
         assert.doesNotMatch(source, /process\.env/, `${fullRel} 不得读取 process.env`);
@@ -235,17 +245,18 @@ function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFil
   return scanned;
 }
 
-test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 个 .ts 在运行时扫描集合，且只允许既有相对 import 与既有 node 内置（批次 4a/4b/4c/5a）', () => {
+test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 24 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b）', () => {
   const runtime = new Set(
     listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
   );
-  // 86 文件只有 auth/settings 的 3 处读取 process.env（既有默认），其余一律禁止。
+  // 110 文件只有 auth/settings 的 3 处与 b3b substore-client 的 SUBSTORE_API_URL 读取 process.env（既有默认），其余一律禁止。
   const processEnvAllowed = new Set([
     'src/modules/auth/core/service.ts',
     'src/modules/settings/core/read-service.ts',
     'src/modules/settings/core/service.ts',
+    'src/modules/b3b/substore-client.ts',
   ]);
-  // 既有 node:* 导入逐文件冻结：86 文件之外（含负向探针）一律只允许相对 import。
+  // 既有 node:* 导入逐文件冻结：110 文件之外（含负向探针）一律只允许相对 import。
   // 批次 5a：b4 只有 agent/assets（crypto/fs/path）、hosts/service（fs）、
   // status-page/service（crypto）三处既有 node 内置，逐文件登记、不全局放行。
   const nodeImportsByFile = new Map([
@@ -257,12 +268,17 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     ['src/modules/b4/agent/assets.ts', ['node:crypto', 'node:fs', 'node:path']],
     ['src/modules/b4/hosts/service.ts', ['node:fs']],
     ['src/modules/b4/status-page/service.ts', ['node:crypto']],
+    // 批次 5b：b3b 既有 node 内置逐文件登记（node:net 只在 subscriptions/input.ts 放行）。
+    ['src/modules/b3b/crypto.ts', ['node:crypto']],
+    ['src/modules/b3b/subscription-id.ts', ['node:crypto']],
+    ['src/modules/b3b/notifications/delivery/request.ts', ['node:crypto']],
+    ['src/modules/b3b/subscriptions/input.ts', ['node:net']],
   ]);
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
   assert.equal(
     scanned.length,
-    86,
-    '批次 4a/4b/4c/5a 的 86 个 modules .ts 必须全部纳入运行时依赖扫描',
+    110,
+    '批次 4a/4b/4c/5a/5b 的 110 个 modules .ts 必须全部纳入运行时依赖扫描',
   );
 });
 

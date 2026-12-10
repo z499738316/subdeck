@@ -9,8 +9,16 @@ import { HttpError } from '../../infra/errors.js';
 const ETAG_PATTERN = /^"rev-([1-9][0-9]{0,15})"$/;
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/; // eslint-disable-line no-control-regex -- 拒绝控制字符
 
+interface HeaderSink {
+  header(name: string, value: string): unknown;
+}
+
+interface IfMatchRequest {
+  headers?: Record<string, unknown>;
+}
+
 /** 由 revision 派生强 ETag。 */
-export function etagForRevision(revision) {
+export function etagForRevision(revision: unknown): string {
   const value = Number(revision);
   if (!Number.isSafeInteger(value) || value < 1) return '"rev-1"';
   return `"rev-${value}"`;
@@ -20,7 +28,7 @@ export function etagForRevision(revision) {
  * 严格解析 If-Match：只接受 `"rev-<正整数>"`。
  * 返回 revision 整数；缺失/非法/弱/多值/通配一律返回 null。
  */
-export function parseIfMatch(header) {
+export function parseIfMatch(header: unknown): number | null {
   if (typeof header !== 'string' || !header) return null;
   if (CONTROL_PATTERN.test(header)) return null;
   const text = header.trim();
@@ -35,7 +43,11 @@ export function parseIfMatch(header) {
 }
 
 /** 412 统一出口：设置当前 ETag 后抛错（不写库/审计）。 */
-export function preconditionFailed(reply, currentRevision, message = '请求前置条件不满足') {
+export function preconditionFailed(
+  reply: HeaderSink,
+  currentRevision: unknown,
+  message = '请求前置条件不满足',
+): HttpError {
   reply.header('ETag', etagForRevision(currentRevision));
   return new HttpError(412, message, { code: 'precondition_failed' });
 }
@@ -44,7 +56,11 @@ export function preconditionFailed(reply, currentRevision, message = '请求前�
  * 校验 If-Match 与当前 revision 一致；不一致/缺失抛 412。
  * 注意：这只是前置校验，真正防丢更新必须配合条件 UPDATE（WHERE revision = ?）。
  */
-export function assertIfMatch(request, reply, currentRevision) {
+export function assertIfMatch(
+  request: IfMatchRequest,
+  reply: HeaderSink,
+  currentRevision: unknown,
+): number {
   const revision = parseIfMatch(request.headers?.['if-match']);
   if (revision === null || revision !== Number(currentRevision)) {
     throw preconditionFailed(reply, currentRevision);

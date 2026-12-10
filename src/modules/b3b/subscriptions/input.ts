@@ -18,14 +18,43 @@ const TOKEN_MIN = 16;
 const TOKEN_MAX = 128;
 const MERGE_SOURCES = new Set(['', 'localFirst', 'remoteFirst']);
 
-function fail(field, message) {
+export type SubscriptionPayload = {
+  [key: string]: unknown;
+  name?: string;
+  displayName?: string;
+  remark?: string;
+  source?: string;
+  url?: string;
+  content?: string;
+  ua?: string;
+  subUserinfo?: string;
+  noCache?: boolean;
+  noFlow?: boolean;
+  mergeSources?: string;
+  tag?: string[];
+  process?: unknown[];
+};
+
+export type AccessTokenChange = { clear?: boolean; token?: string };
+
+interface ReadTextOptions {
+  trim?: boolean;
+  allowNewlines?: boolean;
+}
+
+function fail(field: string, message: string): HttpError {
   return new HttpError(422, '请求参数校验未通过', {
     code: 'validation_failed',
     fieldErrors: [{ path: `body.${field}`, message }],
   });
 }
 
-function readText(input, field, max, { trim = false, allowNewlines = false } = {}) {
+function readText(
+  input: Record<string, unknown>,
+  field: string,
+  max: number,
+  { trim = false, allowNewlines = false }: ReadTextOptions = {},
+): string | undefined {
   if (input[field] === undefined) return undefined;
   if (typeof input[field] !== 'string') throw fail(field, '必须是字符串');
   const value = trim ? input[field].trim() : input[field];
@@ -37,7 +66,10 @@ function readText(input, field, max, { trim = false, allowNewlines = false } = {
   return value;
 }
 
-export function readSubscriptionName(input, { required = false } = {}) {
+export function readSubscriptionName(
+  input: Record<string, unknown>,
+  { required = false }: { required?: boolean } = {},
+): string | undefined {
   if (input.name === undefined) {
     if (required) throw fail('name', '订阅名称不能为空');
     return undefined;
@@ -51,7 +83,7 @@ export function readSubscriptionName(input, { required = false } = {}) {
   return name;
 }
 
-function assertSubscriptionUrls(value) {
+function assertSubscriptionUrls(value: string): string[] {
   const lines = String(value || '')
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -60,7 +92,7 @@ function assertSubscriptionUrls(value) {
     if (line.length > URL_LINE_MAX) {
       throw fail('url', `订阅地址第 ${index + 1} 行不能超过 ${URL_LINE_MAX} 个字符`);
     }
-    let parsed;
+    let parsed: URL;
     try {
       parsed = new URL(line);
     } catch {
@@ -84,27 +116,31 @@ function assertSubscriptionUrls(value) {
   return lines;
 }
 
-function readBoolean(input, field) {
+function readBoolean(input: Record<string, unknown>, field: string): boolean | undefined {
   if (input[field] === undefined) return undefined;
   if (typeof input[field] !== 'boolean') throw fail(field, '必须是布尔值');
   return input[field];
 }
 
-function readStringArray(input, field, maxItems) {
+function readStringArray(
+  input: Record<string, unknown>,
+  field: string,
+  maxItems: number,
+): string[] | undefined {
   if (input[field] === undefined) return undefined;
   if (!Array.isArray(input[field])) throw fail(field, '必须是数组');
   if (input[field].length > maxItems) throw fail(field, `最多 ${maxItems} 项`);
   return input[field].map((item) => String(item ?? '').trim()).filter(Boolean);
 }
 
-function readMergeSources(input) {
+function readMergeSources(input: Record<string, unknown>): string | undefined {
   if (input.mergeSources === undefined) return undefined;
   const value = String(input.mergeSources ?? '').trim();
   if (!MERGE_SOURCES.has(value)) throw fail('mergeSources', '未知的合并来源方式');
   return value;
 }
 
-function applyCommon(data, input) {
+function applyCommon(data: SubscriptionPayload, input: Record<string, unknown>): void {
   const displayName = readText(input, 'displayName', DISPLAY_NAME_MAX, { trim: true });
   if (displayName !== undefined) data.displayName = displayName;
   const remark = readText(input, 'remark', REMARK_MAX, { allowNewlines: true });
@@ -146,8 +182,11 @@ function applyCommon(data, input) {
 }
 
 /** 创建/更新共用的归一化；create 时必须带 name，且远程订阅需 url/mergeSources。 */
-export function normalizeSubscriptionInput(input = {}, { create = false } = {}) {
-  const data = {};
+export function normalizeSubscriptionInput(
+  input: Record<string, unknown> = {},
+  { create = false }: { create?: boolean } = {},
+): SubscriptionPayload {
+  const data: SubscriptionPayload = {};
   const name = readSubscriptionName(input, { required: create });
   if (name !== undefined) data.name = name;
   applyCommon(data, input);
@@ -162,7 +201,9 @@ export function normalizeSubscriptionInput(input = {}, { create = false } = {}) 
 }
 
 /** token 写语义：clearAccessToken 优先；空/未提供=保留；非空须 6–128。 */
-export function readAccessTokenChange(input = {}) {
+export function readAccessTokenChange(
+  input: Record<string, unknown> = {},
+): AccessTokenChange | null {
   if (input.clearAccessToken === true) return { clear: true };
   if (input.accessToken === undefined || input.accessToken === null) return null;
   if (typeof input.accessToken !== 'string') throw fail('accessToken', '访问密钥必须是字符串');

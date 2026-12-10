@@ -2,13 +2,65 @@
  * B3b 订阅视图投影：只按 01 §6.3 白名单输出；列表不返回 url/content/UA/process，
  * 详情返回编辑字段但 no-store；token 只以 hasAccessToken 暴露。
  */
+import type { UpstreamRecord } from '../substore-client.js';
+import type { SubscriptionLinkRecord } from './repository.js';
 import { subscriptionIdForName } from '../service.js';
 
-function text(value) {
+export interface LinkView {
+  id: number;
+  slug: string;
+  name: string;
+  publicPath: string;
+}
+
+export interface SubscriptionContext {
+  enabled: boolean;
+  link: SubscriptionLinkRecord | null;
+  hasAccessToken: boolean;
+}
+
+export interface SubscriptionFields {
+  id: string;
+  name: string;
+  displayName: string;
+  remark: string;
+  source: string;
+  host: string;
+  tag: string[];
+  noCache: boolean;
+  noFlow: boolean;
+  mergeSources: string;
+  processCount: number;
+  enabled: boolean;
+  link: LinkView | null;
+  hasAccessToken: boolean;
+}
+
+export interface SubscriptionDetail extends SubscriptionFields {
+  url: string;
+  content: string;
+  ua: string;
+  subUserinfo: string;
+  process: unknown[];
+}
+
+export interface CollectionView {
+  name: string;
+  displayName: string;
+  remark: string;
+  subscriptions: string[];
+}
+
+export interface SubscriptionListItem {
+  raw: UpstreamRecord;
+  view: SubscriptionFields;
+}
+
+function text(value: unknown): string {
   return String(value ?? '').trim();
 }
 
-export function hostOf(value) {
+export function hostOf(value: unknown): string {
   try {
     const url = new URL(String(value || ''));
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
@@ -18,7 +70,7 @@ export function hostOf(value) {
   }
 }
 
-export function linkView(link) {
+export function linkView(link: SubscriptionLinkRecord | null): LinkView | null {
   if (!link) return null;
   return {
     id: Number(link.id),
@@ -28,7 +80,10 @@ export function linkView(link) {
   };
 }
 
-function baseFields(raw, { enabled, link, hasAccessToken }) {
+function baseFields(
+  raw: UpstreamRecord,
+  { enabled, link, hasAccessToken }: SubscriptionContext,
+): SubscriptionFields {
   const name = text(raw?.name);
   const source = raw?.source === 'local' ? 'local' : 'remote';
   const mergeSources =
@@ -53,11 +108,17 @@ function baseFields(raw, { enabled, link, hasAccessToken }) {
   };
 }
 
-export function subscriptionSummary(raw, context) {
+export function subscriptionSummary(
+  raw: UpstreamRecord,
+  context: SubscriptionContext,
+): SubscriptionFields {
   return baseFields(raw, context);
 }
 
-export function subscriptionDetail(raw, context) {
+export function subscriptionDetail(
+  raw: UpstreamRecord,
+  context: SubscriptionContext,
+): SubscriptionDetail {
   return {
     ...baseFields(raw, context),
     url: text(raw?.url),
@@ -68,7 +129,7 @@ export function subscriptionDetail(raw, context) {
   };
 }
 
-function matches(raw, view, needle) {
+function matches(raw: UpstreamRecord, view: SubscriptionFields, needle: string): boolean {
   if (!needle) return true;
   return [raw?.name, raw?.displayName, raw?.remark, view.host]
     .map((value) => text(value).toLowerCase())
@@ -76,7 +137,10 @@ function matches(raw, view, needle) {
 }
 
 /** 列表过滤 + 固定排序（名称 zh-CN）。 */
-export function filterSubscriptions(items, query = {}) {
+export function filterSubscriptions(
+  items: SubscriptionListItem[],
+  query: Record<string, unknown> = {},
+): SubscriptionListItem[] {
   const needle = text(query.q).slice(0, 100).toLowerCase();
   return items
     .map(({ raw, view }) => ({ raw, view }))
@@ -84,7 +148,7 @@ export function filterSubscriptions(items, query = {}) {
     .sort((a, b) => a.view.name.localeCompare(b.view.name, 'zh-CN'));
 }
 
-export function collectionView(raw) {
+export function collectionView(raw: UpstreamRecord): CollectionView {
   return {
     name: text(raw?.name),
     displayName: text(raw?.displayName || raw?.['display-name']),

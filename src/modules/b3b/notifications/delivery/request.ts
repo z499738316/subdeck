@@ -5,6 +5,34 @@
  */
 import { createHmac } from 'node:crypto';
 import { buildWebhookBody } from '../../../../shared/webhook-body.js';
+import type { ChannelConfig } from '../normalize/index.js';
+
+export interface NotificationPayload {
+  eventType?: string;
+  objectName?: string;
+  title?: string;
+  message?: string;
+}
+
+export interface NotificationChannel {
+  id?: number | null;
+  name?: string;
+  type: string;
+  config?: ChannelConfig | null;
+}
+
+export interface ChannelRequest {
+  url: string;
+  headers: Record<string, string>;
+  authHeaders: string[];
+  signatureHeaders: string[];
+  body: string;
+  parsedBody: Record<string, unknown>;
+}
+
+export interface RequestDeps {
+  clampText: (value: unknown, max?: number) => string;
+}
 
 /* 固定签名头名称：不允许用户在自定义鉴权头中复用（大小写不敏感）。 */
 export const SIGNATURE_HEADER = 'X-SubDeck-Signature';
@@ -12,7 +40,14 @@ export const TIMESTAMP_HEADER = 'X-SubDeck-Timestamp';
 export const MAX_TITLE_LENGTH = 200;
 export const MAX_MESSAGE_LENGTH = 1000;
 
-function buildWebhookRequest(config, payload, title, message, headers, authHeaders) {
+function buildWebhookRequest(
+  config: ChannelConfig,
+  payload: NotificationPayload,
+  title: string,
+  message: string,
+  headers: Record<string, string>,
+  authHeaders: string[],
+): { url: string; body: Record<string, unknown> } {
   const url = String(config.url || '');
   const body = buildWebhookBody(config, payload, title, message);
   if (config.headerName && config.headerValue) {
@@ -22,7 +57,13 @@ function buildWebhookRequest(config, payload, title, message, headers, authHeade
   return { url, body };
 }
 
-function applyWebhookSignature(channel, config, headers, signatureHeaders, rawBody) {
+function applyWebhookSignature(
+  channel: NotificationChannel,
+  config: ChannelConfig,
+  headers: Record<string, string>,
+  signatureHeaders: string[],
+  rawBody: string,
+): void {
   if (channel.type !== 'webhook' || !config.signingSecret) return;
   const timestamp = Math.floor(Date.now() / 1000);
   headers[TIMESTAMP_HEADER] = String(timestamp);
@@ -34,20 +75,24 @@ function applyWebhookSignature(channel, config, headers, signatureHeaders, rawBo
 }
 
 /** 请求构造（S4-15 起实现移入本域）；公共入口由根门面保持。 */
-export function buildChannelRequestWithDeps(deps, channel, payload) {
+export function buildChannelRequestWithDeps(
+  deps: RequestDeps,
+  channel: NotificationChannel,
+  payload: NotificationPayload,
+): ChannelRequest {
   const { clampText } = deps;
   const config = channel.config || {};
   const title = clampText(payload.title, MAX_TITLE_LENGTH);
   const message = clampText(payload.message, MAX_MESSAGE_LENGTH);
-  const headers = {
+  const headers: Record<string, string> = {
     'content-type': 'application/json',
     accept: 'application/json',
     'user-agent': 'Sub-Deck-Notify/1.22.0',
   };
-  const authHeaders = [];
-  const signatureHeaders = [];
+  const authHeaders: string[] = [];
+  const signatureHeaders: string[] = [];
   let url = '';
-  let body = {};
+  let body: Record<string, unknown> = {};
 
   if (channel.type === 'webhook') {
     ({ url, body } = buildWebhookRequest(config, payload, title, message, headers, authHeaders));

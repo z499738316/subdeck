@@ -13,18 +13,83 @@ import {
   readSmtpHost,
   readSmtpPort,
 } from './readers.js';
+import type { ReadResult } from './readers.js';
 import { WEBHOOK_BODY_FORMATS, validateWebhookTemplate } from '../../../../shared/webhook-body.js';
+
+export interface ChannelInput {
+  [key: string]: unknown;
+}
+
+export interface ChannelConfig {
+  type?: string;
+  url?: string;
+  headerName?: string;
+  headerValue?: string;
+  signingSecret?: string;
+  bodyFormat?: string;
+  bodyTemplate?: string;
+  host?: string;
+  port?: number;
+  secure?: boolean;
+  allowInsecureAuth?: boolean;
+  username?: string;
+  password?: string;
+  from?: string;
+  to?: string[];
+}
+
+export interface ExistingChannel {
+  type?: string;
+  name?: string;
+  enabled?: boolean;
+  events?: string[];
+  config?: ChannelConfig | null;
+}
+
+export interface NormalizeDeps {
+  NOTIFICATION_EVENTS: readonly string[];
+  DEFAULT_CHANNEL_EVENTS: readonly string[];
+  clampText: (value: unknown, max?: number) => string;
+  isSupportedType: (type: string) => boolean;
+  reservedWebhookHeaders: readonly string[];
+}
+
+export interface NormalizedChannelValue {
+  name: string;
+  type: string;
+  enabled: boolean;
+  events: string[];
+  config: ChannelConfig;
+}
+
+export interface NormalizeResult {
+  errors: string[];
+  value: NormalizedChannelValue | null;
+}
+
+interface CommonChannelFields {
+  name: string;
+  events: string[];
+  enabled: boolean;
+}
 
 export const SIGNING_SECRET_MIN = 16;
 export const SIGNING_SECRET_MAX = 256;
 export const NEW_CHANNEL_TYPES = new Set(['email']);
 
-function readCommonChannelFields(input, existing, type, converting, errors, deps) {
+function readCommonChannelFields(
+  input: ChannelInput,
+  existing: ExistingChannel | null,
+  type: string,
+  converting: boolean,
+  errors: string[],
+  deps: NormalizeDeps,
+): CommonChannelFields {
   const { NOTIFICATION_EVENTS, DEFAULT_CHANNEL_EVENTS, clampText } = deps;
   const name = clampText(input.name !== undefined ? input.name : existing?.name, 64);
   if (!name) errors.push('渠道名称不能为空');
 
-  let events;
+  let events: string[];
   if (input.events === undefined) {
     // 新建渠道只默认勾选 4.5.0 之前的 10 类事件；新事件必须手动勾选。
     events = existing?.events || [...DEFAULT_CHANNEL_EVENTS];
@@ -47,14 +112,25 @@ function readCommonChannelFields(input, existing, type, converting, errors, deps
   return { name, events, enabled };
 }
 
-function applyChannelConfig(input, type, oldConfig, errors, deps) {
-  const config = { type };
+function applyChannelConfig(
+  input: ChannelInput,
+  type: string,
+  oldConfig: ChannelConfig | null,
+  errors: string[],
+  deps: NormalizeDeps,
+): ChannelConfig {
+  const config: ChannelConfig = { type };
   if (type === 'webhook') applyWebhookChannel(config, input, oldConfig, errors, deps);
   else if (type === 'email') applyEmailChannel(config, input, oldConfig, errors);
   return config;
 }
 
-function applyWebhookBody(config, input, oldConfig, errors) {
+function applyWebhookBody(
+  config: ChannelConfig,
+  input: ChannelInput,
+  oldConfig: ChannelConfig | null,
+  errors: string[],
+): void {
   const formatRaw = input.bodyFormat === undefined ? oldConfig?.bodyFormat : input.bodyFormat;
   const bodyFormat = WEBHOOK_BODY_FORMATS.includes(String(formatRaw || ''))
     ? String(formatRaw)
@@ -66,7 +142,7 @@ function applyWebhookBody(config, input, oldConfig, errors) {
   if (bodyFormat !== 'custom') return;
   const templateRaw = typeof input.bodyTemplate === 'string' ? input.bodyTemplate.trim() : '';
   if (templateRaw) {
-    const result = validateWebhookTemplate(templateRaw);
+    const result: ReadResult<string> = validateWebhookTemplate(templateRaw);
     if (result.error) errors.push(result.error);
     else config.bodyTemplate = result.value;
   } else if (input.clearBodyTemplate) {
@@ -78,7 +154,13 @@ function applyWebhookBody(config, input, oldConfig, errors) {
   }
 }
 
-function applyWebhookChannel(config, input, oldConfig, errors, deps) {
+function applyWebhookChannel(
+  config: ChannelConfig,
+  input: ChannelInput,
+  oldConfig: ChannelConfig | null,
+  errors: string[],
+  deps: NormalizeDeps,
+): void {
   const { clampText, reservedWebhookHeaders } = deps;
   const urlInput = input.url;
   const urlBlank = urlInput === undefined || String(urlInput).trim() === '';
@@ -122,7 +204,12 @@ function applyWebhookChannel(config, input, oldConfig, errors, deps) {
   applyWebhookBody(config, input, oldConfig, errors);
 }
 
-function applyEmailChannel(config, input, oldConfig, errors) {
+function applyEmailChannel(
+  config: ChannelConfig,
+  input: ChannelInput,
+  oldConfig: ChannelConfig | null,
+  errors: string[],
+): void {
   const hostResult = readSmtpHost(input.host !== undefined ? input.host : oldConfig?.host);
   if (hostResult.error) errors.push(hostResult.error);
   else config.host = hostResult.value;
@@ -180,9 +267,13 @@ function applyEmailChannel(config, input, oldConfig, errors) {
  * 校验并归一化渠道输入。existing 为解密后的旧配置；类型切换时不继承旧字段。
  * 返回 { errors, value }，value 是可直接加密保存的配置对象。
  */
-export function normalizeChannelFields(input, existing, deps) {
+export function normalizeChannelFields(
+  input: ChannelInput,
+  existing: ExistingChannel | null,
+  deps: NormalizeDeps,
+): NormalizeResult {
   const { isSupportedType } = deps;
-  const errors = [];
+  const errors: string[] = [];
   const existingType = existing?.type || '';
   // 旧类型没有可沿用的类型：未显式传 type 时不能把旧 key 当作新类型，
   // 必须让用户明确选择，转换流程才不会误报「类型已下线」。

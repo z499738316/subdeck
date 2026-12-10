@@ -147,7 +147,39 @@ const MIGRATED_B4_TS = [
   'src/modules/b4/status-page/service.ts',
   'src/modules/b4/status-page/store.ts',
 ];
-MIGRATED_MODULE_TS.push(...MIGRATED_LOGS_PROFILE_TS, ...MIGRATED_HOLIDAY_TS, ...MIGRATED_B4_TS);
+// 批次 5b：b3b notifications 10 + subscriptions 6 + 顶层 8（24 个 .ts）必须仍在本测试的扫描集合内。
+const MIGRATED_B3B_TS = [
+  'src/modules/b3b/notifications/channels.ts',
+  'src/modules/b3b/notifications/delivery.ts',
+  'src/modules/b3b/notifications/delivery/deliver.ts',
+  'src/modules/b3b/notifications/delivery/errors.ts',
+  'src/modules/b3b/notifications/delivery/request.ts',
+  'src/modules/b3b/notifications/delivery/timing.ts',
+  'src/modules/b3b/notifications/normalize/index.ts',
+  'src/modules/b3b/notifications/normalize/readers.ts',
+  'src/modules/b3b/notifications/repository.ts',
+  'src/modules/b3b/notifications/service.ts',
+  'src/modules/b3b/subscriptions/engine.ts',
+  'src/modules/b3b/subscriptions/input.ts',
+  'src/modules/b3b/subscriptions/links.ts',
+  'src/modules/b3b/subscriptions/repository.ts',
+  'src/modules/b3b/subscriptions/service.ts',
+  'src/modules/b3b/subscriptions/views.ts',
+  'src/modules/b3b/crypto.ts',
+  'src/modules/b3b/etag.ts',
+  'src/modules/b3b/pagination.ts',
+  'src/modules/b3b/service.ts',
+  'src/modules/b3b/settings.ts',
+  'src/modules/b3b/subscription-id.ts',
+  'src/modules/b3b/substore-client.ts',
+  'src/modules/b3b/text.ts',
+];
+MIGRATED_MODULE_TS.push(
+  ...MIGRATED_LOGS_PROFILE_TS,
+  ...MIGRATED_HOLIDAY_TS,
+  ...MIGRATED_B4_TS,
+  ...MIGRATED_B3B_TS,
+);
 
 test('B7：旧入口/旧 HTTP/旧 DB 文件全部不存在；server.js 只保留 Fastify 默认入口', () => {
   for (const rel of REMOVED_PATHS) {
@@ -173,8 +205,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    86,
-    '批次 4a/4b/4c/5a 的 86 个 modules .ts 必须全部被扫描',
+    110,
+    '批次 4a/4b/4c/5a/5b 的 110 个 modules .ts 必须全部被扫描',
   );
   for (const rel of scanned) {
     const file = path.join(REPO_ROOT, rel);

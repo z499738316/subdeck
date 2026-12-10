@@ -1,27 +1,87 @@
 /* B3b notifications 3.0 repository：参数化 SQL（注入 3.0 baseline db）。 */
+import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
 import { nowIso, parseEvents } from './channels.js';
+import type { ChannelRow, Clock } from './channels.js';
 
-function getRow(db, id) {
-  return db.prepare('SELECT * FROM notification_channels WHERE id = ?').get(Number(id)) || null;
+export interface ChannelWrite {
+  name: unknown;
+  type: unknown;
+  enabled: unknown;
+  events?: unknown;
+  configCipher?: unknown;
 }
 
-function listRows(db) {
-  return db.prepare('SELECT * FROM notification_channels ORDER BY id ASC').all();
+export interface DeliveryInsert {
+  eventType?: unknown;
+  objectName?: unknown;
+  channelId?: unknown;
+  channelName?: unknown;
+  result?: unknown;
+  reason?: unknown;
+  attempts?: unknown;
+  durationMs?: unknown;
 }
 
-function countChannels(db) {
-  return Number(db.prepare('SELECT COUNT(*) AS n FROM notification_channels').get().n);
+export interface PruneOptions {
+  cutoff: unknown;
+  keep?: unknown;
 }
 
-function findByName(db, name, excludeId) {
+export interface DeliveryRow extends SqlRow {
+  id: number;
+  created_at: string;
+  event_type: string;
+  object_name: string;
+  channel_id: number | null;
+  channel_name: string;
+  result: string;
+  reason: string;
+  attempts: number;
+  duration_ms: number;
+}
+
+export interface NotificationRepository {
+  listRows(): ChannelRow[];
+  getRow(id: unknown): ChannelRow | null;
+  countChannels(): number;
+  findByName(name: unknown, excludeId?: unknown): ChannelRow | null;
+  insertChannel(row: ChannelWrite): number;
+  updateChannelRow(id: unknown, row: ChannelWrite): ChannelRow | null;
+  setEnabled(id: unknown, enabled: unknown): ChannelRow | null;
+  deleteRow(id: unknown): unknown;
+  touchLastTestAt(id: unknown): void;
+  insertDelivery(row: DeliveryInsert): number;
+  pruneDeliveries(options: PruneOptions): void;
+  countDeliveries(cutoff: unknown): number;
+  listDeliveryRows(cutoff: unknown, limit: number, offset: number): DeliveryRow[];
+  deliveryEventCount(events: unknown): number;
+}
+
+function getRow(db: PlatformDatabase, id: unknown): ChannelRow | null {
   return (
-    db
-      .prepare('SELECT * FROM notification_channels WHERE name = ? AND id <> ?')
-      .get(String(name), Number(excludeId) || -1) || null
+    (db
+      .prepare('SELECT * FROM notification_channels WHERE id = ?')
+      .get(Number(id)) as ChannelRow) || null
   );
 }
 
-function insertChannel(db, clock, row) {
+function listRows(db: PlatformDatabase): ChannelRow[] {
+  return db.prepare('SELECT * FROM notification_channels ORDER BY id ASC').all() as ChannelRow[];
+}
+
+function countChannels(db: PlatformDatabase): number {
+  return Number(db.prepare('SELECT COUNT(*) AS n FROM notification_channels').get().n);
+}
+
+function findByName(db: PlatformDatabase, name: unknown, excludeId: unknown): ChannelRow | null {
+  return (
+    (db
+      .prepare('SELECT * FROM notification_channels WHERE name = ? AND id <> ?')
+      .get(String(name), Number(excludeId) || -1) as ChannelRow) || null
+  );
+}
+
+function insertChannel(db: PlatformDatabase, clock: Clock, row: ChannelWrite): number {
   const now = nowIso(clock);
   const result = db
     .prepare(
@@ -41,7 +101,12 @@ function insertChannel(db, clock, row) {
   return Number(result.lastInsertRowid);
 }
 
-function updateChannelRow(db, clock, id, row) {
+function updateChannelRow(
+  db: PlatformDatabase,
+  clock: Clock,
+  id: unknown,
+  row: ChannelWrite,
+): ChannelRow | null {
   db.prepare(
     `UPDATE notification_channels
         SET name = ?, type = ?, enabled = ?, events = ?, config_encrypted = ?, updated_at = ?
@@ -58,7 +123,12 @@ function updateChannelRow(db, clock, id, row) {
   return getRow(db, id);
 }
 
-function setEnabled(db, clock, id, enabled) {
+function setEnabled(
+  db: PlatformDatabase,
+  clock: Clock,
+  id: unknown,
+  enabled: unknown,
+): ChannelRow | null {
   db.prepare('UPDATE notification_channels SET enabled = ?, updated_at = ? WHERE id = ?').run(
     enabled ? 1 : 0,
     nowIso(clock),
@@ -67,18 +137,18 @@ function setEnabled(db, clock, id, enabled) {
   return getRow(db, id);
 }
 
-function deleteRow(db, id) {
+function deleteRow(db: PlatformDatabase, id: unknown) {
   return db.prepare('DELETE FROM notification_channels WHERE id = ?').run(Number(id));
 }
 
-function touchLastTestAt(db, clock, id) {
+function touchLastTestAt(db: PlatformDatabase, clock: Clock, id: unknown): void {
   db.prepare('UPDATE notification_channels SET last_test_at = ? WHERE id = ?').run(
     nowIso(clock),
     Number(id),
   );
 }
 
-function insertDelivery(db, clock, row) {
+function insertDelivery(db: PlatformDatabase, clock: Clock, row: DeliveryInsert): number {
   const info = db
     .prepare(
       `INSERT INTO notification_deliveries
@@ -100,7 +170,7 @@ function insertDelivery(db, clock, row) {
   return Number(info.lastInsertRowid);
 }
 
-function pruneDeliveries(db, { cutoff, keep = 200 }) {
+function pruneDeliveries(db: PlatformDatabase, { cutoff, keep = 200 }: PruneOptions): void {
   db.prepare('DELETE FROM notification_deliveries WHERE created_at < ?').run(String(cutoff));
   db.prepare(
     `DELETE FROM notification_deliveries
@@ -108,7 +178,7 @@ function pruneDeliveries(db, { cutoff, keep = 200 }) {
   ).run(Number(keep));
 }
 
-function countDeliveries(db, cutoff) {
+function countDeliveries(db: PlatformDatabase, cutoff: unknown): number {
   return Number(
     db
       .prepare('SELECT COUNT(*) AS n FROM notification_deliveries WHERE created_at >= ?')
@@ -116,20 +186,28 @@ function countDeliveries(db, cutoff) {
   );
 }
 
-function listDeliveryRows(db, cutoff, limit, offset) {
+function listDeliveryRows(
+  db: PlatformDatabase,
+  cutoff: unknown,
+  limit: number,
+  offset: number,
+): DeliveryRow[] {
   return db
     .prepare(
       `SELECT * FROM notification_deliveries
         WHERE created_at >= ?
         ORDER BY id DESC LIMIT ? OFFSET ?`,
     )
-    .all(String(cutoff), Number(limit), Number(offset));
+    .all(String(cutoff), Number(limit), Number(offset)) as DeliveryRow[];
 }
 
-export function createNotificationRepository(db, clock = Date.now) {
+export function createNotificationRepository(
+  db: PlatformDatabase,
+  clock: Clock = Date.now,
+): NotificationRepository {
   const bind =
-    (fn) =>
-    (...args) =>
+    <A extends unknown[], R>(fn: (db: PlatformDatabase, clock: Clock, ...args: A) => R) =>
+    (...args: A): R =>
       fn(db, clock, ...args);
   return {
     listRows: () => listRows(db),

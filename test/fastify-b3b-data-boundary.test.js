@@ -329,6 +329,39 @@ function scanImportGraph(roots, { allowDynamic = false } = {}) {
   return { checked: [...seen], forbidden };
 }
 
+const B3B_TS = [
+  'src/modules/b3b/notifications/channels.ts',
+  'src/modules/b3b/notifications/delivery.ts',
+  'src/modules/b3b/notifications/delivery/deliver.ts',
+  'src/modules/b3b/notifications/delivery/errors.ts',
+  'src/modules/b3b/notifications/delivery/request.ts',
+  'src/modules/b3b/notifications/delivery/timing.ts',
+  'src/modules/b3b/notifications/normalize/index.ts',
+  'src/modules/b3b/notifications/normalize/readers.ts',
+  'src/modules/b3b/notifications/repository.ts',
+  'src/modules/b3b/notifications/service.ts',
+  'src/modules/b3b/subscriptions/engine.ts',
+  'src/modules/b3b/subscriptions/input.ts',
+  'src/modules/b3b/subscriptions/links.ts',
+  'src/modules/b3b/subscriptions/repository.ts',
+  'src/modules/b3b/subscriptions/service.ts',
+  'src/modules/b3b/subscriptions/views.ts',
+  'src/modules/b3b/crypto.ts',
+  'src/modules/b3b/etag.ts',
+  'src/modules/b3b/pagination.ts',
+  'src/modules/b3b/service.ts',
+  'src/modules/b3b/settings.ts',
+  'src/modules/b3b/subscription-id.ts',
+  'src/modules/b3b/substore-client.ts',
+  'src/modules/b3b/text.ts',
+];
+
+function assertB3bTsReachable(checked) {
+  for (const rel of B3B_TS) {
+    assert.ok(checked.includes(rel), `B3b import 图必须到达 ${rel}`);
+  }
+}
+
 test('新代码 import 图无旧 db/crypto/paths/门面；旧 HTTP/旧 DB 路径不存在', () => {
   const roots = [
     'src/composition/b3b-services.js',
@@ -370,6 +403,8 @@ test('新代码 import 图无旧 db/crypto/paths/门面；旧 HTTP/旧 DB 路径
   ]) {
     assert.ok(checked.includes(rel), `B3b import 图必须到达 ${rel}`);
   }
+  // 批次 5b：b3b 24 个迁移 .ts 必须在导入图中可达（清单见模块级 B3B_TS）。
+  assertB3bTsReachable(checked);
   // 装配根静态 import 图同样不得携带旧 db/crypto/paths/门面；
   // B7 起 auth 只接受注入，不再有懒加载旧门面的动态 import。
   const composition = scanImportGraph([path.join(ROOT, 'src/composition/fastify-app.js')]);

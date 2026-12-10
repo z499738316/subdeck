@@ -4,12 +4,34 @@
  * notificationDelivery 以证明 0 真实外网。响应/投递 reason 只含固定文案。
  */
 import { deliverOnceWithDeps } from './delivery/deliver.js';
+import type { DeliveryResult } from './delivery/deliver.js';
 import { errorReason } from './delivery/errors.js';
 import { clampText } from './channels.js';
+import type { NotificationChannel, NotificationPayload } from './delivery/request.js';
 import { outboundFetch } from '../../../infra/outbound-http.js';
 import { redactPatTokens } from '../../../shared/pat-redact.js';
 
-export const TEST_NOTIFICATION_PAYLOAD = Object.freeze({
+export type TestDelivery = (
+  channel: NotificationChannel,
+  payload: NotificationPayload,
+) => Partial<DeliveryResult> | Promise<Partial<DeliveryResult>>;
+
+export interface TestNotificationInput {
+  delivery?: TestDelivery | null;
+  channel: NotificationChannel;
+  payload?: NotificationPayload;
+}
+
+export interface TestNotificationResult {
+  ok: boolean;
+  kind: string;
+  status: number;
+  message: string;
+  errorKind: string;
+  durationMs: number;
+}
+
+export const TEST_NOTIFICATION_PAYLOAD: NotificationPayload = Object.freeze({
   eventType: 'test',
   objectName: '',
   title: '订阅控制台（Sub-Deck）· 测试通知',
@@ -22,7 +44,7 @@ const URL_PATTERN = /https?:\/\/\S+/gi;
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g; // eslint-disable-line no-control-regex -- 投递 reason 脱敏
 
 /** 投递失败原因脱敏：去 URL/控制字符、裸 PAT、限长 200；不含上游响应体。 */
-export function sanitizeReason(value, max = 200) {
+export function sanitizeReason(value: unknown, max = 200): string {
   return redactPatTokens(String(value ?? ''))
     .replace(URL_PATTERN, '[url]')
     .replace(CONTROL_PATTERN, ' ')
@@ -30,7 +52,7 @@ export function sanitizeReason(value, max = 200) {
     .slice(0, max);
 }
 
-function successMessage() {
+function successMessage(): string {
   return '测试通知已发送';
 }
 
@@ -42,9 +64,9 @@ export async function sendTestNotification({
   delivery,
   channel,
   payload = TEST_NOTIFICATION_PAYLOAD,
-}) {
+}: TestNotificationInput): Promise<TestNotificationResult> {
   const started = Date.now();
-  let result;
+  let result: Partial<DeliveryResult>;
   if (typeof delivery === 'function') {
     result = await delivery(channel, payload);
   } else {

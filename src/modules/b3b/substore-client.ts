@@ -7,15 +7,69 @@ import { outboundFetch, trustedTarget } from '../../infra/outbound-http.js';
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
-const STATUS_MAP = { 400: 400, 404: 404, 409: 409, 413: 413, 422: 400 };
+const STATUS_MAP: Record<number, number> = { 400: 400, 404: 404, 409: 409, 413: 413, 422: 400 };
 
-function trimBase(value) {
+/** 上游 Sub-Store 返回的 JSON 记录；字段由调用方按白名单投影。 */
+export type UpstreamRecord = { [key: string]: unknown };
+
+export interface SubstoreRequestOptions {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: unknown;
+  timeout?: number;
+}
+
+export interface SubstoreClient {
+  configured: boolean;
+  baseUrl: string;
+  request(path: string, opts?: SubstoreRequestOptions): Promise<string>;
+  requestJson(path: string, opts?: SubstoreRequestOptions, label?: string): Promise<UpstreamRecord>;
+  parseList(path: string, label: string): Promise<UpstreamRecord[]>;
+  listSubscriptions(): Promise<UpstreamRecord[]>;
+  listCollections(): Promise<UpstreamRecord[]>;
+  subscriptionNames(): Promise<Set<string>>;
+  collectionNames(): Promise<Set<string>>;
+}
+
+interface FetchResponse {
+  status: number;
+  ok: boolean;
+  headers?: { get?: (name: string) => string | null };
+  text(): Promise<string>;
+  body?: { cancel(): Promise<void> };
+}
+
+interface FetchInit {
+  method: string;
+  headers: Record<string, string>;
+  body?: string;
+  signal: AbortSignal;
+  redirect: 'manual';
+}
+
+type FetchImpl = (input: URL, init: FetchInit) => Promise<FetchResponse>;
+
+interface ClientContext {
+  base: string;
+  fetchImpl: FetchImpl;
+  timeoutMs: number;
+  maxResponseBytes: number;
+}
+
+interface SubstoreClientOptions {
+  baseUrl?: string;
+  fetchImpl?: FetchImpl;
+  timeoutMs?: number;
+  maxResponseBytes?: number;
+}
+
+function trimBase(value: unknown): string {
   return String(value || '')
     .trim()
     .replace(/\/+$/, '');
 }
 
-function fixedStatusError(status) {
+function fixedStatusError(status: number): HttpError {
   const mapped = STATUS_MAP[status] || 502;
   if (mapped === 400)
     return new HttpError(400, '订阅引擎返回参数错误', { code: 'validation_failed' });
@@ -25,7 +79,7 @@ function fixedStatusError(status) {
   return new HttpError(502, '订阅引擎返回异常', { code: 'upstream_error' });
 }
 
-function parseEnvelope(text, label) {
+function parseEnvelope(text: string, label: string): UpstreamRecord {
   let parsed;
   try {
     parsed = JSON.parse(text);
@@ -38,12 +92,16 @@ function parseEnvelope(text, label) {
   return parsed.data;
 }
 
-async function requestWith(ctx, path, opts = {}) {
+async function requestWith(
+  ctx: ClientContext,
+  path: string,
+  opts: SubstoreRequestOptions = {},
+): Promise<string> {
   if (!ctx.base) throw new HttpError(503, '订阅引擎尚未启动', { code: 'unavailable' });
   const method = String(opts.method || 'GET').toUpperCase();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Number(opts.timeout) || ctx.timeoutMs);
-  const headers = { Accept: 'application/json', ...(opts.headers || {}) };
+  const headers: Record<string, string> = { Accept: 'application/json', ...(opts.headers || {}) };
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
   try {
     // 管理员配置的 Sub-Store 地址按既有口径视为受信（可为本机/局域网）：
@@ -82,7 +140,7 @@ async function requestWith(ctx, path, opts = {}) {
   }
 }
 
-async function listNamed(ctx, path, label) {
+async function listNamed(ctx: ClientContext, path: string, label: string): Promise<Set<string>> {
   const data = parseEnvelope(await requestWith(ctx, path), label);
   if (!Array.isArray(data)) {
     throw new HttpError(502, `${label}返回格式异常`, { code: 'upstream_error' });
@@ -90,17 +148,21 @@ async function listNamed(ctx, path, label) {
   return new Set(data.map((item) => String(item?.name || '').trim()).filter(Boolean));
 }
 
-export function createSubstoreClient(options = {}) {
-  const ctx = {
+export function createSubstoreClient(options: SubstoreClientOptions = {}): SubstoreClient {
+  const ctx: ClientContext = {
     base: trimBase(options.baseUrl || process.env.SUBSTORE_API_URL || ''),
     fetchImpl: options.fetchImpl || outboundFetch,
     timeoutMs: Number(options.timeoutMs) || DEFAULT_TIMEOUT_MS,
     maxResponseBytes: Number(options.maxResponseBytes) || MAX_RESPONSE_BYTES,
   };
-  const request = (path, opts) => requestWith(ctx, path, opts);
-  const requestJson = async (path, opts, label = '订阅引擎') =>
-    parseEnvelope(await requestWith(ctx, path, opts), label);
-  const parseList = async (path, label) => {
+  const request = (path: string, opts?: SubstoreRequestOptions): Promise<string> =>
+    requestWith(ctx, path, opts);
+  const requestJson = async (
+    path: string,
+    opts?: SubstoreRequestOptions,
+    label = '订阅引擎',
+  ): Promise<UpstreamRecord> => parseEnvelope(await requestWith(ctx, path, opts), label);
+  const parseList = async (path: string, label: string): Promise<UpstreamRecord[]> => {
     const data = parseEnvelope(await requestWith(ctx, path), label);
     if (!Array.isArray(data)) {
       throw new HttpError(502, `${label}返回格式异常`, { code: 'upstream_error' });

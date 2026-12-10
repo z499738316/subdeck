@@ -38,7 +38,7 @@ function assertAiTopLevelScanned(scanned) {
 }
 
 function assertModules4aScanned(scanned) {
-  // 批次 4a/4b/4c/5a：86 个 modules .ts 必须全部进入扫描集合（不写 Cookie）。
+  // 批次 4a/4b/4c/5a/5b：110 个 modules .ts 必须全部进入扫描集合（不写 Cookie）。
   for (const [dir, expected] of [
     ['auth', 10],
     ['settings', 9],
@@ -47,6 +47,7 @@ function assertModules4aScanned(scanned) {
     ['profile', 14],
     ['holidays', 14],
     ['b4', 20],
+    ['b3b', 24],
   ]) {
     const moduleTs = listJsFiles(path.join(ROOT, 'src/modules', dir))
       .filter((file) => file.endsWith('.ts') && !path.basename(file).startsWith('__probe'))

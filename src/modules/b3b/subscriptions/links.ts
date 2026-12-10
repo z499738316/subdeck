@@ -3,11 +3,33 @@
  * 完整 URL 只在响应体返回，审计/日志不写 token/URL。格式与旧 /sub 路径保持一致。
  */
 import { HttpError } from '../../../infra/errors.js';
+import type { SubscriptionEngine } from './engine.js';
+import type { SubscriptionLinkRecord, SubscriptionRepository } from './repository.js';
 
-const OPTION_KEYS = ['includeUnsupportedProxy', 'prettyYaml', 'noFlow'];
+export interface SubscriptionFormat {
+  id: string;
+  label: string;
+  target: string;
+}
+
+export interface LinkOptions {
+  includeUnsupportedProxy?: boolean;
+  prettyYaml?: boolean;
+  noFlow?: boolean;
+}
+
+export interface EnsureSubscriptionLinkOptions {
+  repo: SubscriptionRepository;
+  engine: SubscriptionEngine;
+  name: string;
+  token: string;
+  displayName: unknown;
+}
+
+const OPTION_KEYS: Array<keyof LinkOptions> = ['includeUnsupportedProxy', 'prettyYaml', 'noFlow'];
 
 /** 与聚合格式表一致的 target 映射（S9 只接受这些 id）。 */
-const FORMATS = [
+const FORMATS: Array<[string, string, string]> = [
   ['json', 'Plain JSON', 'JSON'],
   ['stash', 'Stash', 'Stash'],
   ['mihomo', 'Clash.Meta (mihomo)', 'ClashMeta'],
@@ -23,7 +45,9 @@ const FORMATS = [
   ['uri', 'V2Ray URI', 'URI'],
   ['default', '通用订阅', ''],
 ];
-const FORMAT_BY_ID = new Map(FORMATS.map(([id, label, target]) => [id, { id, label, target }]));
+const FORMAT_BY_ID = new Map<string, SubscriptionFormat>(
+  FORMATS.map(([id, label, target]): [string, SubscriptionFormat] => [id, { id, label, target }]),
+);
 const FORMAT_ALIASES = new Map([
   ['', 'mihomo'],
   ['mihomo', 'mihomo'],
@@ -38,21 +62,21 @@ const FORMAT_ALIASES = new Map([
 ]);
 const DEFAULT_FORMAT = FORMAT_BY_ID.get('mihomo');
 
-function formatKey(value) {
+function formatKey(value: unknown): string {
   return String(value ?? '')
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9一-鿿]+/g, '');
 }
 
-export function resolveSubscriptionFormat(value) {
+export function resolveSubscriptionFormat(value: unknown): SubscriptionFormat | null {
   const key = formatKey(value);
   const id = FORMAT_ALIASES.get(key) || key;
   return FORMAT_BY_ID.get(id) || null;
 }
 
-export function readFormatOptions(input = {}) {
-  const options = {};
+export function readFormatOptions(input: Record<string, unknown> = {}): LinkOptions {
+  const options: LinkOptions = {};
   for (const key of OPTION_KEYS) {
     const value = input[key];
     if (value === undefined) {
@@ -70,7 +94,7 @@ export function readFormatOptions(input = {}) {
   return options;
 }
 
-export function resolveLinkFormat(input = {}) {
+export function resolveLinkFormat(input: Record<string, unknown> = {}): SubscriptionFormat {
   const target = input.target;
   if (target === undefined || target === null || target === '') return DEFAULT_FORMAT;
   if (typeof target !== 'string') {
@@ -90,9 +114,13 @@ export function resolveLinkFormat(input = {}) {
 }
 
 /** 公开路径：默认 mihomo 无 target；其他格式 `?target=<target>`。 */
-export function subscriptionLinkPath(link, format, options = {}) {
+export function subscriptionLinkPath(
+  link: SubscriptionLinkRecord,
+  format: SubscriptionFormat,
+  options: LinkOptions = {},
+): string {
   const slug = String(link?.slug || '');
-  const query = [];
+  const query: string[] = [];
   if (format.id !== 'mihomo') query.push(`target=${encodeURIComponent(format.id)}`);
   for (const key of OPTION_KEYS) {
     if (options[key]) query.push(`${key}=true`);
@@ -101,7 +129,13 @@ export function subscriptionLinkPath(link, format, options = {}) {
   return query.length ? `${path}?${query.join('&')}` : path;
 }
 
-export function subscriptionLinkUrl(base, link, token, format, options = {}) {
+export function subscriptionLinkUrl(
+  base: string,
+  link: SubscriptionLinkRecord,
+  token: string,
+  format: SubscriptionFormat,
+  options: LinkOptions = {},
+): string {
   const root = String(base || '').replace(/\/+$/, '');
   const path = subscriptionLinkPath(link, format, options);
   const separator = path.includes('?') ? '&' : '?';
@@ -112,7 +146,13 @@ export function subscriptionLinkUrl(base, link, token, format, options = {}) {
  * 首次创建隐藏链接；建引擎集合失败会回滚本地行，避免半写。
  * 已存在的链接直接复用（token 由调用方 sync）。
  */
-export async function ensureSubscriptionLink({ repo, engine, name, token, displayName }) {
+export async function ensureSubscriptionLink({
+  repo,
+  engine,
+  name,
+  token,
+  displayName,
+}: EnsureSubscriptionLinkOptions): Promise<{ link: SubscriptionLinkRecord; created: boolean }> {
   const existing = repo.findHiddenLink(name);
   if (existing) return { link: existing, created: false };
   const link = repo.createHiddenLink(name, token);
@@ -126,7 +166,7 @@ export async function ensureSubscriptionLink({ repo, engine, name, token, displa
   return { link, created: true };
 }
 
-export function isSubscriptionDisabled(repo, name) {
+export function isSubscriptionDisabled(repo: SubscriptionRepository, name: string): boolean {
   return repo.isEnabled(name) === false;
 }
 

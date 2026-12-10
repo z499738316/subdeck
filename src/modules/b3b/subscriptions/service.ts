@@ -2,6 +2,18 @@
  * B3b subscriptions 3.0 管理服务：不可变 ID、引擎 CRUD、本地状态/密钥与隐藏链接。
  * 只使用注入 db/crypto/substore；所有 ID→名称在请求内解析；响应白名单在 views.js。
  */
+import type { PlatformDatabase } from '../../../types/db.js';
+import type { SubstoreClient, UpstreamRecord } from '../substore-client.js';
+import type { PreviewResult, SubscriptionEngine } from './engine.js';
+import type { AccessTokenChange, SubscriptionPayload } from './input.js';
+import type { LinkOptions, SubscriptionFormat } from './links.js';
+import type { SubscriptionCrypto, SubscriptionRepository } from './repository.js';
+import type {
+  CollectionView,
+  SubscriptionContext,
+  SubscriptionDetail,
+  SubscriptionFields,
+} from './views.js';
 import { HttpError } from '../../../infra/errors.js';
 import { paginationOf, readPagination } from '../service.js';
 import { resolveSubscriptionName } from '../service.js';
@@ -25,28 +37,123 @@ import {
   subscriptionLinkUrl,
 } from './links.js';
 
-function unavailable() {
+interface ServiceContext {
+  repo: SubscriptionRepository;
+  engine: SubscriptionEngine;
+  onMembersRemoved?: ((aggregateIds: number[]) => void) | null;
+}
+
+export interface SubscriptionsOverview {
+  configured: boolean;
+  reachable: boolean;
+  collections: CollectionView[];
+  subscriptions: SubscriptionFields[];
+  error: string;
+}
+
+export interface SubscriptionsListResult {
+  items: SubscriptionFields[];
+  pagination: ReturnType<typeof paginationOf>;
+}
+
+export interface SubscriptionMutationResult {
+  subscription: SubscriptionFields;
+  audit: {
+    enabled: boolean;
+    source: 'local' | 'remote';
+    accessTokenChange: string;
+  };
+}
+
+export interface SubscriptionUpdateResult {
+  subscription: SubscriptionFields;
+  audit: {
+    accessTokenChange: string;
+    accessTokenRequested: boolean;
+    displayNameChanged: boolean;
+  };
+}
+
+export interface SubscriptionRemoveResult {
+  name: string;
+  displayName: string;
+  clearedAggregates: number;
+  hiddenIds: number[];
+}
+
+export interface SubscriptionEnabledResult {
+  subscription: SubscriptionFields;
+  audit: { enabled: boolean };
+}
+
+export interface SubscriptionLinkResult {
+  url: string;
+  hasAccessToken: boolean;
+  link: {
+    id: number;
+    slug: string;
+    name: string;
+    publicPath: string;
+  };
+  format: { id: string; label: string };
+  audit: {
+    created: boolean;
+    hasAccessToken: boolean;
+    target: string;
+    includeUnsupportedProxy: boolean;
+    prettyYaml: boolean;
+    noFlow: boolean;
+  };
+}
+
+export interface CreateSubscriptionsServicesOptions {
+  db: PlatformDatabase;
+  crypto: SubscriptionCrypto;
+  substore: SubstoreClient;
+  clock?: () => number;
+  onMembersRemoved?: ((aggregateIds: number[]) => void) | null;
+}
+
+export interface SubscriptionsServices {
+  configured: boolean;
+  overview(): Promise<SubscriptionsOverview>;
+  list(query: Record<string, unknown>): Promise<SubscriptionsListResult>;
+  create(input: Record<string, unknown>): Promise<SubscriptionMutationResult>;
+  preview(input: Record<string, unknown>): Promise<PreviewResult>;
+  get(id: string): Promise<SubscriptionDetail>;
+  update(id: string, input: Record<string, unknown>): Promise<SubscriptionUpdateResult>;
+  remove(id: string): Promise<SubscriptionRemoveResult>;
+  setEnabled(id: string, enabled: boolean): Promise<SubscriptionEnabledResult>;
+  createLink(
+    id: string,
+    input: Record<string, unknown>,
+    baseUrl: string,
+  ): Promise<SubscriptionLinkResult>;
+  dispose(): void;
+}
+
+function unavailable(): HttpError {
   return new HttpError(503, '订阅引擎尚未启动', { code: 'unavailable' });
 }
 
-function notFound() {
+function notFound(): HttpError {
   return new HttpError(404, '订阅不存在', { code: 'not_found' });
 }
 
-function nameImmutable() {
+function nameImmutable(): HttpError {
   return new HttpError(422, '订阅名称不可修改', {
     code: 'subscription_name_immutable',
     fieldErrors: [{ path: 'body.name', message: '订阅名称创建后不可修改，请改用 displayName' }],
   });
 }
 
-function disabled() {
+function disabled(): HttpError {
   return new HttpError(409, '代理订阅停用，请先启用后再创建公开链接', {
     code: 'subscription_disabled',
   });
 }
 
-function contextOf(repo, raw) {
+function contextOf(repo: SubscriptionRepository, raw: UpstreamRecord): SubscriptionContext {
   const name = String(raw?.name || '');
   return {
     enabled: repo.isEnabled(name),
@@ -55,31 +162,38 @@ function contextOf(repo, raw) {
   };
 }
 
-function summaryOf(repo, raw) {
+function summaryOf(repo: SubscriptionRepository, raw: UpstreamRecord): SubscriptionFields {
   return subscriptionSummary(raw, contextOf(repo, raw));
 }
 
-function applyTokenChange(repo, name, change) {
+function applyTokenChange(
+  repo: SubscriptionRepository,
+  name: string,
+  change: AccessTokenChange | null,
+): void {
   if (!change) return;
   const token = change.clear ? '' : change.token || '';
   repo.setToken(name, token);
   repo.syncHiddenToken(name, token);
 }
 
-function tokenChangeLabel(before, after) {
+function tokenChangeLabel(before: string, after: string): string {
   if (before === after) return '';
   if (!before) return 'set';
   if (!after) return 'cleared';
   return 'updated';
 }
 
-async function resolveRaw({ engine }, id) {
+async function resolveRaw(
+  { engine }: ServiceContext,
+  id: string,
+): Promise<{ name: string; raw: UpstreamRecord }> {
   const name = resolveSubscriptionName(id, await engine.names());
   if (!name) throw notFound();
   return { name, raw: await engine.requireRaw(name) };
 }
 
-async function overview({ repo, engine }) {
+async function overview({ repo, engine }: ServiceContext): Promise<SubscriptionsOverview> {
   if (!engine.configured) {
     return { configured: false, reachable: false, collections: [], subscriptions: [], error: '' };
   }
@@ -107,7 +221,10 @@ async function overview({ repo, engine }) {
   };
 }
 
-async function list({ repo, engine }, query = {}) {
+async function list(
+  { repo, engine }: ServiceContext,
+  query: Record<string, unknown> = {},
+): Promise<SubscriptionsListResult> {
   if (!engine.configured) throw unavailable();
   const { page, pageSize } = readPagination(query);
   const raws = (await engine.listRaw()).filter((raw) => raw?.name);
@@ -119,9 +236,12 @@ async function list({ repo, engine }, query = {}) {
   return { items: slice, pagination: paginationOf({ page, pageSize, total: items.length }) };
 }
 
-async function create({ repo, engine }, input = {}) {
+async function create(
+  { repo, engine }: ServiceContext,
+  input: Record<string, unknown> = {},
+): Promise<SubscriptionMutationResult> {
   if (!engine.configured) throw unavailable();
-  const body = normalizeSubscriptionInput(input, { create: true });
+  const body: SubscriptionPayload = normalizeSubscriptionInput(input, { create: true });
   if ((await engine.names()).has(body.name)) {
     throw new HttpError(409, `订阅「${body.name}」已存在`, { code: 'conflict' });
   }
@@ -129,7 +249,7 @@ async function create({ repo, engine }, input = {}) {
   const data = await engine.create(body);
   const name = String(data?.name || body.name);
   applyTokenChange(repo, name, change);
-  const raw = { ...data, name };
+  const raw: UpstreamRecord = { ...data, name };
   return {
     subscription: summaryOf(repo, raw),
     audit: {
@@ -140,27 +260,34 @@ async function create({ repo, engine }, input = {}) {
   };
 }
 
-async function preview({ engine }, input = {}) {
+async function preview(
+  { engine }: ServiceContext,
+  input: Record<string, unknown> = {},
+): Promise<PreviewResult> {
   if (!engine.configured) throw unavailable();
   return engine.preview(normalizeSubscriptionInput(input, { create: true }));
 }
 
-async function get({ repo, engine }, id) {
+async function get({ repo, engine }: ServiceContext, id: string): Promise<SubscriptionDetail> {
   if (!engine.configured) throw unavailable();
   const { raw } = await resolveRaw({ repo, engine }, id);
   return subscriptionDetail(raw, contextOf(repo, raw));
 }
 
-function assertSubmittedName(input, name) {
+function assertSubmittedName(input: Record<string, unknown>, name: string): void {
   if (input.name === undefined) return;
   if (readSubscriptionName(input, { required: true }) !== name) throw nameImmutable();
 }
 
-async function update({ repo, engine }, id, input = {}) {
+async function update(
+  { repo, engine }: ServiceContext,
+  id: string,
+  input: Record<string, unknown> = {},
+): Promise<SubscriptionUpdateResult> {
   if (!engine.configured) throw unavailable();
   const { name, raw } = await resolveRaw({ repo, engine }, id);
   assertSubmittedName(input, name);
-  const body = normalizeSubscriptionInput(input, { create: false });
+  const body: SubscriptionPayload = normalizeSubscriptionInput(input, { create: false });
   delete body.name;
   const change = readAccessTokenChange(input);
   const beforeToken = repo.getToken(name);
@@ -169,7 +296,7 @@ async function update({ repo, engine }, id, input = {}) {
     throw new HttpError(409, '订阅名称已被外部修改，请刷新后重试', { code: 'conflict' });
   }
   applyTokenChange(repo, name, change);
-  const merged = { ...raw, ...data, name };
+  const merged: UpstreamRecord = { ...raw, ...data, name };
   return {
     subscription: summaryOf(repo, merged),
     audit: {
@@ -180,10 +307,13 @@ async function update({ repo, engine }, id, input = {}) {
   };
 }
 
-async function remove({ repo, engine, onMembersRemoved }, id) {
+async function remove(
+  { repo, engine, onMembersRemoved }: ServiceContext,
+  id: string,
+): Promise<SubscriptionRemoveResult> {
   if (!engine.configured) throw unavailable();
-  let name;
-  let raw = null;
+  let name: string;
+  let raw: UpstreamRecord | null = null;
   try {
     ({ name, raw } = await resolveRaw({ repo, engine }, id));
   } catch (err) {
@@ -219,20 +349,29 @@ async function remove({ repo, engine, onMembersRemoved }, id) {
   };
 }
 
-async function setEnabled({ repo, engine }, id, enabled) {
+async function setEnabled(
+  { repo, engine }: ServiceContext,
+  id: string,
+  enabled: boolean,
+): Promise<SubscriptionEnabledResult> {
   if (!engine.configured) throw unavailable();
   const { name, raw } = await resolveRaw({ repo, engine }, id);
   repo.setState(name, enabled);
   return { subscription: summaryOf(repo, raw), audit: { enabled: Boolean(enabled) } };
 }
 
-async function createLink({ repo, engine }, id, input = {}, baseUrl = '') {
+async function createLink(
+  { repo, engine }: ServiceContext,
+  id: string,
+  input: Record<string, unknown> = {},
+  baseUrl = '',
+): Promise<SubscriptionLinkResult> {
   if (!engine.configured) throw unavailable();
   const { name, raw } = await resolveRaw({ repo, engine }, id);
   if (!repo.isEnabled(name)) throw disabled();
   // 格式/选项必须在任何写操作之前校验，错误请求不得产生副作用。
-  const format = resolveLinkFormat(input);
-  const options = readFormatOptions(input);
+  const format: SubscriptionFormat = resolveLinkFormat(input);
+  const options: LinkOptions = readFormatOptions(input);
   const token = repo.getToken(name);
   const { link, created } = await ensureSubscriptionLink({
     repo,
@@ -269,9 +408,9 @@ export function createSubscriptionsServices({
   substore,
   clock = Date.now,
   onMembersRemoved = null,
-}) {
+}: CreateSubscriptionsServicesOptions): SubscriptionsServices {
   if (!db) throw new Error('createSubscriptionsServices 需要 db');
-  const ctx = {
+  const ctx: ServiceContext = {
     repo: createSubscriptionRepository({ db, crypto, clock }),
     engine: createSubscriptionEngine(substore),
     onMembersRemoved,

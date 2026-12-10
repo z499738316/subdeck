@@ -14,7 +14,7 @@ export const SUBSCRIPTION_ID_PATTERN = new RegExp(
 );
 
 /** 同一名称永远同一 ID；名称原始 UTF-8 字节参与哈希。 */
-export function subscriptionIdForName(name) {
+export function subscriptionIdForName(name: unknown): string {
   const digest = createHash('sha256')
     .update(String(name ?? ''), 'utf8')
     .digest('base64url');
@@ -22,7 +22,7 @@ export function subscriptionIdForName(name) {
 }
 
 /** 在给定名称集合中按 ID 反解名称；未知/非法 ID 返回 null。 */
-export function resolveSubscriptionName(id, names) {
+export function resolveSubscriptionName(id: unknown, names: Iterable<string>): string | null {
   const text = String(id ?? '');
   if (!SUBSCRIPTION_ID_PATTERN.test(text)) return null;
   for (const name of names) {

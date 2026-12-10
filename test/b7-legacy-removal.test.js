@@ -297,6 +297,52 @@ const MIGRATED_B4_JS = [
   'src/modules/b4/status-page/store.js',
 ];
 
+// 批次 5b：b3b notifications 10 + subscriptions 6 + 顶层 8 旧 .js 路径必须全部消失。
+const MIGRATED_B3B_JS = [
+  'src/modules/b3b/notifications/channels.js',
+  'src/modules/b3b/notifications/delivery.js',
+  'src/modules/b3b/notifications/delivery/deliver.js',
+  'src/modules/b3b/notifications/delivery/errors.js',
+  'src/modules/b3b/notifications/delivery/request.js',
+  'src/modules/b3b/notifications/delivery/timing.js',
+  'src/modules/b3b/notifications/normalize/index.js',
+  'src/modules/b3b/notifications/normalize/readers.js',
+  'src/modules/b3b/notifications/repository.js',
+  'src/modules/b3b/notifications/service.js',
+  'src/modules/b3b/subscriptions/engine.js',
+  'src/modules/b3b/subscriptions/input.js',
+  'src/modules/b3b/subscriptions/links.js',
+  'src/modules/b3b/subscriptions/repository.js',
+  'src/modules/b3b/subscriptions/service.js',
+  'src/modules/b3b/subscriptions/views.js',
+  'src/modules/b3b/crypto.js',
+  'src/modules/b3b/etag.js',
+  'src/modules/b3b/pagination.js',
+  'src/modules/b3b/service.js',
+  'src/modules/b3b/settings.js',
+  'src/modules/b3b/subscription-id.js',
+  'src/modules/b3b/substore-client.js',
+  'src/modules/b3b/text.js',
+];
+
+function assertModuleSubdirTsOnly(relDir, expectedTs) {
+  const files = walk(path.join(root, relDir)).map((file) => rel(file));
+  const js = files.filter((file) => file.endsWith('.js'));
+  const ts = files.filter((file) => file.endsWith('.ts'));
+  assert.deepEqual(js, [], `${relDir} 递归不得有 .js（无兼容文件/双轨）`);
+  assert.equal(ts.length, expectedTs, `${relDir} 必须恰为 ${expectedTs} 个 .ts`);
+}
+
+function assertB3bTopLevelTsOnly(expectedTs) {
+  const entries = fs.readdirSync(path.join(root, 'src/modules/b3b'), { withFileTypes: true });
+  const js = entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
+    .map((entry) => entry.name);
+  const ts = entries.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length;
+  assert.deepEqual(js, [], 'src/modules/b3b 顶层不得有 .js（aggregates/resources 目录仍是 .js）');
+  assert.equal(ts, expectedTs, `src/modules/b3b 顶层必须恰为 ${expectedTs} 个 .ts`);
+}
+
 function assertModuleDirTsOnly(dir, expectedTs) {
   const files = walk(path.join(root, 'src/modules', dir)).map((file) => rel(file));
   const js = files.filter((file) => file.endsWith('.js'));
@@ -385,6 +431,10 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
   assertModuleDirTsOnly('holidays', 14);
   // 批次 5a：b4 20 全部迁 .ts，递归 0 个 .js。
   assertModuleDirTsOnly('b4', 20);
+  // 批次 5b：b3b 只断言本批 24 个文件/子目录；aggregates/resources 仍为 JS（5c–5f）。
+  assertModuleSubdirTsOnly('src/modules/b3b/notifications', 10);
+  assertModuleSubdirTsOnly('src/modules/b3b/subscriptions', 6);
+  assertB3bTopLevelTsOnly(8);
   for (const old of [
     ...MIGRATED_AI_TOP_LEVEL_JS,
     ...MIGRATED_HOLIDAY_PRICING_JS,
@@ -392,6 +442,7 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
     ...MIGRATED_LOGS_PROFILE_JS,
     ...MIGRATED_HOLIDAY_JS,
     ...MIGRATED_B4_JS,
+    ...MIGRATED_B3B_JS,
   ]) {
     assert.equal(fs.existsSync(path.join(root, old)), false, `${old} 必须不存在`);
   }
