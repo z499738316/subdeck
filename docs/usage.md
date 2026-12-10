@@ -120,7 +120,7 @@ rm -rf substore-data && cp -a "backups/substore-$STAMP" substore-data
 docker compose up -d
 ```
 
-> 含 schema 迁移的版本不能只靠旧镜像降级：必须同时恢复与旧镜像匹配的 DB 与 `secret.key`。命令行恢复方式与路径限制见 [`docs/migrations/3.0-upgrade.md`](migrations/3.0-upgrade.md) 与 `scripts/db-restore.mjs`。
+> 含 schema 迁移的版本不能只靠旧镜像降级：必须同时恢复与旧镜像匹配的 DB 与 `secret.key`。命令行恢复方式与路径限制见 [`docs/migrations/3.0-upgrade.md`](migrations/3.0-upgrade.md) 与 `dist/scripts/db-restore.mjs`。
 
 内置转换核心固定在上游发布版本，升级时修改 `Dockerfile`（build args）中的 `SUBSTORE_VERSION` 和 `SUBSTORE_BUNDLE_SHA256`，重新构建镜像后再启动 `docker compose up -d`。构建阶段会校验 bundle 哈希，避免使用被替换的文件。
 
@@ -136,7 +136,7 @@ DATA_DIR=/tmp/subdeck-data npm start
 
 访问 `http://localhost:8787`，首次打开会进入初始化页面，设置管理员账号和密码后即可登录工作台。
 
-开发时可直接跑源码：`npm run dev`（修改后端代码后自动重启）或 `npm run start:src`（单次，不读 `dist/`）；前端开发使用 `npm run dev:web`（Vite 开发服务器，代理 `/api` 到本地后端）。运行自动化测试：
+开发时先用 `npm run build:backend` 构建，再运行 `npm run dev`（构建后运行 `dist/server.js`，无源码直跑）；前端开发使用 `npm run dev:web`（Vite 开发服务器，代理 `/api` 到本地后端）。运行自动化测试：
 
 ```bash
 npm test          # 后端：Node 内置测试，使用临时 DATA_DIR
@@ -177,7 +177,7 @@ npm start
 | `ADMIN_PASSWORD` | 空 | 设置后每次启动同步管理员密码；为空则沿用数据库中的密码 |
 | `SUBSTORE_EMBEDDED` | `true` | 是否在容器内启动 Sub-Store 转换核心；设为 `false` 时使用 `SUBSTORE_API_URL` |
 | `SUBSTORE_EMBED_PORT` | `3100` | 内置转换核心的回环端口，只监听 `127.0.0.1` |
-| `SUBSTORE_BUNDLE_PATH` | `dist/substore/sub-store.bundle.cjs`（源码直跑时 `substore/sub-store.bundle.cjs`） | 转换核心文件路径 |
+| `SUBSTORE_BUNDLE_PATH` | `dist/substore/sub-store.bundle.cjs` | 转换核心文件路径 |
 | `SUBSTORE_DATA_DIR` | `<DATA_DIR>/substore` | 订阅引擎数据目录 |
 | `SUBSTORE_EMBEDDED_VERBOSE` | 空 | 设为 `1` 时把转换核心日志输出到容器日志 |
 | `SUBSTORE_API_URL` | 空 | 外部 Sub-Store 后端地址；仅在关闭内置引擎时使用 |
@@ -1298,13 +1298,13 @@ location / {
 - 加密默认关闭。开启后口令只从环境变量 `BACKUP_PASSPHRASE` 读取（页面不收集、不保存）；包为单个 `.tar.gz.enc`（AES-256-GCM + scrypt，每包新 salt/nonce）。口令丢失即无法恢复，旧包不会重新加密；关闭加密只影响之后生成的包。未加密包包含 `secret.key` 与管理员密码哈希，拿到包即可解密全部已保存凭据，请只在可信位置保存。
 - 异地副本本期只支持 WebDAV（HTTPS + Basic Auth）。地址必须指向已存在的目录，不自动创建；只接受公网 HTTPS，环回、私网、链路本地、CGNAT、云元数据与 `.local/.internal/.lan` 等内部地址会被拒绝，重定向逐跳复检且不跨源。用户名/密码用 `secret.key` 加密存储，接口只返回是否已配置；没有「测试连接」按钮，保存后用「立即备份」验证。关闭异地副本或修改地址不会迁移/删除旧目录中的文件。
 - 通知：新增「备份成功」「备份失败」事件，默认不订阅，需到「通知」分区手动勾选；失败通知 6 小时内只发一次。通知内容不含 URL、用户名、口令、绝对路径或响应体。
-- 管理端不提供备份浏览、下载、删除、重命名、恢复或解密；自动备份文件只能从本地/远程存储取回。恢复步骤：停止服务 → 取回备份包 → 加密包用离线 CLI 解密/校验 → `scripts/db-restore.mjs` → 启动检查。解密 CLI 口令只从 `BACKUP_PASSPHRASE` 或终端隐藏输入读取，不接受命令行参数，失败时不留下明文：
+- 管理端不提供备份浏览、下载、删除、重命名、恢复或解密；自动备份文件只能从本地/远程存储取回。恢复步骤：停止服务 → 取回备份包 → 加密包用离线 CLI 解密/校验 → `dist/scripts/db-restore.mjs` → 启动检查。解密 CLI 口令只从 `BACKUP_PASSPHRASE` 或终端隐藏输入读取，不接受命令行参数，失败时不留下明文：
 
 ```bash
 # 口令只从当前 shell 环境读取；不要把口令写进命令参数或 shell 历史
 read -r -s BACKUP_PASSPHRASE; export BACKUP_PASSPHRASE
-node scripts/backup-decrypt.mjs <备份包.tar.gz.enc> <新建空目录>
-node scripts/db-restore.mjs --backup <新建空目录> --data-dir <DATA_DIR>
+node dist/scripts/backup-decrypt.mjs <备份包.tar.gz.enc> <新建空目录>
+node dist/scripts/db-restore.mjs --backup <新建空目录> --data-dir <DATA_DIR>
 ```
 
 解密 CLI 会先验证 GCM 认证、包结构、`SHA256SUMS`、数据库完整性与 DB/key 配对，再写出 `subdeck.db`、`secret.key`、`manifest.json`、`SHA256SUMS`（0600）。错误口令、篡改、缺文件或输出目录已存在都会失败且不留半成品。未加密包无需解密，校验 `SHA256SUMS` 后可直接用 `db-restore.mjs` 恢复。换过口令的旧包必须使用当时的旧口令；丢失口令没有找回或后门。

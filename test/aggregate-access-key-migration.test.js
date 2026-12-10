@@ -11,7 +11,7 @@ import { decryptCiphertext, generateSecretKey } from '../src/platform/crypto.js'
 import { buildApp } from '../src/composition/fastify-app.js';
 import { setupAdmin } from './helpers/b3b-app.js';
 
-const MIGRATIONS_DIR = path.resolve(import.meta.dirname, '..', 'src/platform/migrations/sql');
+const MIGRATIONS_DIR = path.resolve(import.meta.dirname, '..', 'dist/src/platform/migrations/sql');
 const NOW = '2026-01-02T03:04:05.000Z';
 
 function tempDir(t) {

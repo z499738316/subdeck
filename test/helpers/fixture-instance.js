@@ -171,7 +171,7 @@ function prepareDataDir(fixtureDir) {
 
 function startChild({ dataDir, port, password, env }) {
   const logs = [];
-  const child = spawn(process.execPath, ['server.js'], {
+  const child = spawn(process.execPath, ['dist/server.js'], {
     cwd: root,
     env: { ...buildChildEnv({ dataDir, port, password }), ...env },
     stdio: ['ignore', 'pipe', 'pipe'],

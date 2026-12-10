@@ -140,7 +140,7 @@ test.before(async () => {
   await new Promise((resolve) => mock.listen(0, '127.0.0.1', resolve));
   mockPort = mock.address().port;
   const port = await freePort();
-  child = spawn(process.execPath, ['server.js'], {
+  child = spawn(process.execPath, ['dist/server.js'], {
     cwd: root,
     env: {
       ...process.env,

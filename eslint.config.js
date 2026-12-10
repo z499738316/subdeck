@@ -112,7 +112,7 @@ export default [
     // 不含 web/*.ts、e2e/**、scripts/**、test/**、tools/**；不对存量做文件级豁免或 disable。
     // 阈值按 01 D4 程序上调：15/4 实测新增 380（233+147）>30，取使合计 ≤30 的最小阈值组合
     // complexity 30 + max-params 6；2026-12-06 清理后实测 0+0=0，保留 warn 防回潮。
-    files: ['src/**/*.js', 'web/src/**/*.{ts,tsx}'],
+    files: ['src/**/*.js', 'src/**/*.ts', 'web/src/**/*.{ts,tsx}'],
     rules: {
       complexity: ['warn', 30],
       'max-params': ['warn', 6],
@@ -121,7 +121,7 @@ export default [
   {
     // 运行期日志统一走 src/infra/logger.js（coding-standards 第 10 章）；scripts/tools/test 不受影响。
     // 一行一条语句（coding-standards 第 5 章）：禁止为规模门禁压行，不得用 disable 绕过。
-    files: ['src/**/*.js'],
+    files: ['src/**/*.js', 'src/**/*.ts'],
     rules: {
       'no-console': 'error',
       'max-statements-per-line': ['error', { max: 1 }],

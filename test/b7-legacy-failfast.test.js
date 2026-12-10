@@ -75,7 +75,7 @@ test('2.10.2 库 + SUB_DECK_LEGACY_HTTP=1：默认入口 fail-fast，不创建 s
   const dbSha = sha256File(dbPath);
   const keySha = sha256File(keyPath);
   const port = await freePort();
-  const child = spawnNode(['server.js'], {
+  const child = spawnNode(['dist/server.js'], {
     DATA_DIR: fixtureDir,
     PORT: String(port),
     HOST: '127.0.0.1',
@@ -107,7 +107,7 @@ test('空 DATA_DIR + SUB_DECK_LEGACY_HTTP=1：开关被忽略，默认 Fastify /
   const dataDir = makeTempDir();
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
   const port = await freePort();
-  const child = spawnNode(['server.js'], {
+  const child = spawnNode(['dist/server.js'], {
     DATA_DIR: dataDir,
     PORT: String(port),
     HOST: '127.0.0.1',

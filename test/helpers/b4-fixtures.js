@@ -4,9 +4,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { encryptCiphertext, sha256Hex } from '../../src/platform/crypto.js';
-import { hashHostToken } from '../../src/shared/host-token.js';
-import { sha256Hex as sha256Text } from '../../src/shared/base62.js';
+import { encryptCiphertext, sha256Hex } from '../../dist/src/platform/crypto.js';
+import { hashHostToken } from '../../dist/src/shared/host-token.js';
+import { sha256Hex as sha256Text } from '../../dist/src/shared/base62.js';
 
 export const FIXTURE_TOKEN = `hk_${'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6'.slice(0, 32)}`;
 export const FIXTURE_STATUS_TOKEN = `spt_${'Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4'.slice(0, 32)}`;

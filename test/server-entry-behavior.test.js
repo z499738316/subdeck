@@ -117,7 +117,7 @@ function rawRequest(pathname, method, headers = {}) {
 test.before(async () => {
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;
-  child = spawn(process.execPath, ['server.js'], {
+  child = spawn(process.execPath, ['dist/server.js'], {
     cwd: root,
     env: buildChildEnv({ dataDir, port, password }),
     stdio: ['ignore', 'ignore', 'ignore'],

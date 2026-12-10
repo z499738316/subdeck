@@ -17,7 +17,7 @@ import { sqlWords } from '../src/platform/migrations/sql-guard.js';
  * CLI 退出码与 import 无副作用。
  */
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const CLI_PATH = path.join(REPO_ROOT, 'scripts', 'db-migrate.mjs');
+const CLI_PATH = path.join(REPO_ROOT, 'dist', 'scripts', 'db-migrate.mjs');
 
 function makeTempDir(t, prefix = 'subdeck-b2-runner-') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -405,9 +405,9 @@ test('非 3.0 且无 schema_migrations 的库：拒绝自动迁移且不新增�
   assert.equal(tableExists(dbPath, 'legacy_table'), true);
 });
 
-test('import src/platform/db.js 无副作用：不建库、不迁移、不写文件', (t) => {
+test('import dist/src/platform/db.js 无副作用：不建库、不迁移、不写文件', (t) => {
   const cwd = makeTempDir(t);
-  const script = `await import(${JSON.stringify(new URL('../src/platform/db.js', import.meta.url).href)});`;
+  const script = `await import(${JSON.stringify(new URL('../dist/src/platform/db.js', import.meta.url).href)});`;
   const result = spawnSync(
     process.execPath,
     ['--no-warnings', '--input-type=module', '-e', script],

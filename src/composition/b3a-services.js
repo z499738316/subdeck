@@ -6,9 +6,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import { VERSION } from '../infra/config.js';
 import { HttpError } from '../infra/errors.js';
+import { REPO_ROOT } from '../platform/database-file.js';
 import { createBackup } from '../platform/backup.js';
 import { decryptCiphertext, encryptCiphertext, inspectSecretKeyFile } from '../platform/crypto.js';
 import { createAuthService } from '../modules/auth/core/service.js';
@@ -27,8 +27,6 @@ import { HOLIDAY_OVERRIDE_STORE_MAX_BYTES } from '../shared/ai/holidays/index.js
 import { createAiTestService } from '../modules/ai-assistant/test-service.js';
 import { createPricingService } from '../modules/settings/pricing-service.js';
 import { createBackupAutoService } from '../modules/backup/service.js';
-
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 function createSettingsStore(db) {
   return {

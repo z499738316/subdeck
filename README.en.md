@@ -54,13 +54,13 @@ npm run build:web       # frontend bundle into public/
 npm run build:backend   # tsc -> dist (production entry)
 DATA_DIR=/tmp/subdeck-data ADMIN_PASSWORD='<strong-password>' npm start
 
-# backend watch mode (runs source directly, no build)
+# backend dev mode (builds backend first, then runs dist; no source-only run)
 DATA_DIR=/tmp/subdeck-data npm run dev
 # frontend dev server
 npm run dev:web
 ```
 
-3.0 refuses to run with the repository `data/` directory. Always point `DATA_DIR` at a directory outside the repository, for example `/tmp/subdeck-data`; the container uses the mounted `/data`. Production runs the compiled `dist/server.js` (`npm run start:src` runs the source directly); the runtime image contains only build output (`dist/` plus `public/`), production `node_modules` and runtime assets, not source code. The default entry point is Fastify, and there is no legacy HTTP fallback.
+3.0 refuses to run with the repository `data/` directory. Always point `DATA_DIR` at a directory outside the repository, for example `/tmp/subdeck-data`; the container uses the mounted `/data`. Production runs the compiled `dist/server.js` (`npm run dev` builds first and also runs `dist/`); the runtime image contains only build output (`dist/` plus `public/`), production `node_modules` and runtime assets, not source code. The default entry point is Fastify, and there is no legacy HTTP fallback.
 
 A 2.10.2 database must be migrated before the first 3.0+ start; see [`docs/en/deployment.md`](docs/en/deployment.md) and the Chinese source document [`docs/migrations/3.0-upgrade.md`](docs/migrations/3.0-upgrade.md).
 

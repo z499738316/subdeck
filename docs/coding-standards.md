@@ -245,7 +245,7 @@ async function handleCreateResource(request, reply) {
 - 时间统一存 ISO 8601 UTC 字符串；展示层再转本地时区。
 - 布尔值存 `0/1`，在 repository 边界转换为 `boolean`。
 - 不新增无索引的高频查询条件；新表必须说明主键、唯一约束与索引。
-- 3.0 数据入口：只经 `src/platform/db.js` 的显式 `initDb()`/CLI 建库与迁移，import 不得建库/迁移/写文件；baseline 与表/列契约以 `docs/schema-3.0.md` 为准，`schema_migrations` 记录 version/name/checksum/applied_at，checksum 为迁移文件原始字节 SHA-256。
+- 3.0 数据入口：只经 `src/platform/db.ts` 的显式 `initDb()`/CLI 建库与迁移，import 不得建库/迁移/写文件；baseline 与表/列契约以 `docs/schema-3.0.md` 为准，`schema_migrations` 记录 version/name/checksum/applied_at，checksum 为迁移文件原始字节 SHA-256。
 - 迁移每步 `BEGIN IMMEDIATE` + `busy_timeout`，失败整体回滚；迁移 SQL 禁止事务控制/ATTACH/PRAGMA 等语句；未知源表/源列必须失败，不得静默丢弃。
 - `secret.key` 与数据库必须成对备份；有密文时缺 key/长度异常/样例解密失败必须 fail-fast，禁止在导入既有密文时静默生成新 key。备份用 `VACUUM INTO` + `integrity_check` + SHA-256 + manifest（不写绝对生产路径），恢复前自动留 pre-restore 备份并清理陈旧 `-wal`/`-shm`；升级/回滚步骤见 `docs/migrations/3.0-upgrade.md`。
 
@@ -720,7 +720,7 @@ npm run e2e           # Playwright 真实 Chromium
 
 ### 27.1 构建与启动（唯一路径）
 
-- 生产与 Docker 只运行构建产物：`npm run build:backend`（固定 tsc 7.0.2 → `dist/`）后 `npm start`（`node --no-warnings dist/server.js`）；Dockerfile 的 backend 阶段与运行阶段 `CMD` 必须一致。开发与排障可用 `npm run start:src` / `npm run dev` 直跑源码，但不得再引入第三套运行路径（如运行期类型剥离），测试路径在批次 1 前固定为源码，批次 1 起按任务产物登记的单一策略执行。
+- 生产与 Docker 只运行构建产物：`npm run build:backend`（固定 tsc 7.0.2 → `dist/`）后 `npm start`（`node --no-warnings dist/server.js`）；Dockerfile 的 backend 阶段与运行阶段 `CMD` 必须一致。开发/排障同样只有 build+dist 一条路径（`npm run dev` 先 build:backend 再运行 `dist/server.js`）；`start:src`/`node server.js` 源码直跑已删除，不得再引入第三套运行路径（如运行期类型剥离）。测试唯一路径：`npm test` 先 build:backend，再用 `test/helpers/dist-register.mjs` 把测试对 `src/**` 的运行期 import 映射到 `dist/src/**`（失败关闭，不回落源码）；测试子进程、运行期 SQL/资产读取、e2e 与 ui:check 同样走 dist。DB CLI 只支持 `dist/scripts/*.mjs`（需先 build:backend），仓库内源码 CLI 入口不再支持。
 - `build-backend.mjs` 的 `--out` 仅供测试/隔离构建：只允许默认 `dist`、仓库内 `dist` 子目录（含 `.tmp-*/dist` 测试隔离目录）与系统临时目录子目录；空值、文件系统根、仓库根、仓库祖先目录与仓库内非 `dist` 路径在递归删除前拒绝。CI/流水线使用默认 `dist`，不得设置 `GATE_JS_BASELINE_REF`。
 - `dist/` 是构建产物：`.gitignore`、ESLint、Prettier、check-size、public-check 均排除；构建前先清理，`noEmitOnError` 失败即非 0 且不得留下可启动旧产物；不依赖全局 `tsc`，构建脚本自校验版本。
 - 运行期资产与源码同构：`package.json`、`public/`、`licenses/`、迁移 SQL、DB 维护 CLI、Sub-Store bundle 必须进入 `dist`；source map 保留但不内嵌源码（`inlineSources: false`），默认不开启 `--enable-source-maps`。

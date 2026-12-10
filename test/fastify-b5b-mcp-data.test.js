@@ -17,7 +17,7 @@ import { closeB5b, createB5bApp } from './helpers/b5b-app.js';
 import { createFixture, removeDir, sha256File, sha256Text } from './fixtures/2.10.2/seed.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const MIGRATION_CLI = path.join(ROOT, 'scripts', 'migrate-2.10.2-to-3.0.mjs');
+const MIGRATION_CLI = path.join(ROOT, 'dist', 'scripts', 'migrate-2.10.2-to-3.0.mjs');
 
 // 3.0 baseline 的 9 张 mcp 表与列数（PRAGMA table_info 口径）。
 const MCP_TABLE_COLUMNS = Object.freeze({

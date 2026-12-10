@@ -11,7 +11,7 @@
 // 写入 SUBDECK_REALTEST_NET_LOG 指定文件，未设置时只阻断不落盘。
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
-import { setOutboundFetchImpl } from '../../src/infra/outbound-http.js';
+import { setOutboundFetchImpl } from '../../dist/src/infra/outbound-http.js';
 
 const require = createRequire(import.meta.url);
 // 避免依赖 ESLint 未为 test/**/*.mjs 声明的 process 全局；运行期仍然存在。

@@ -213,7 +213,7 @@ export async function startHostsWorld({ providedDataDir = '', env = {} } = {}) {
   const dataDir = providedDataDir || fs.mkdtempSync(path.join(os.tmpdir(), 'R2-T-H-world-'));
   const port = await freePort();
   const logs = [];
-  const child = spawn(process.execPath, ['--no-warnings', 'server.js'], {
+  const child = spawn(process.execPath, ['--no-warnings', 'dist/server.js'], {
     cwd: root,
     env: buildServerEnv(dataDir, port, env),
     stdio: ['ignore', 'pipe', 'pipe'],

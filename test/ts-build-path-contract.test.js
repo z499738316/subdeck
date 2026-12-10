@@ -18,13 +18,36 @@ const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const readJson = (rel) => JSON.parse(read(rel));
 const runtimeStage = (text) => text.slice(text.lastIndexOf('\nFROM ') + 1);
 
-test('npm 脚本：start 走 dist，start:src/dev 保留源码路径，build:backend 独立入口', () => {
+test('npm 脚本：start 走 dist，start:src 删除，dev 为 build+dist，build:backend 独立入口', () => {
   const pkg = readJson('package.json');
   assert.equal(pkg.scripts.start, 'node --no-warnings dist/server.js');
-  assert.equal(pkg.scripts['start:src'], 'node --no-warnings server.js');
-  assert.equal(pkg.scripts.dev, 'node --no-warnings --watch server.js');
+  assert.equal(pkg.scripts['start:src'], undefined, 'start:src 已删除，不保留源码直跑');
+  assert.equal(
+    pkg.scripts.dev,
+    'npm run build:backend && node --no-warnings dist/server.js',
+    'dev 必须先 build:backend 再运行 dist/server.js（无源码 watch）',
+  );
   assert.equal(pkg.scripts['build:backend'], 'node --no-warnings scripts/build-backend.mjs');
   assert.ok(fs.existsSync(path.join(ROOT, 'scripts/build-backend.mjs')));
+  assert.equal(pkg.scripts.test, 'node --no-warnings scripts/run-backend-tests.mjs');
+  const runner = read('scripts/run-backend-tests.mjs');
+  assert.match(runner, /build-backend\.mjs/, 'npm test 必须先执行 build:backend');
+  assert.match(runner, /dist-register\.mjs/, 'npm test 必须加载 dist loader');
+});
+
+test('唯一测试路径：e2e/ui:check 从 dist 启动，sharded 构建 backend 一次', () => {
+  const playwright = read('e2e/playwright.config.ts');
+  assert.match(playwright, /node --no-warnings dist\/server\.js/);
+  assert.doesNotMatch(playwright, /node --no-warnings server\.js/);
+  const uiCheck = read('e2e/ui-check.config.ts');
+  assert.match(uiCheck, /npm run build:backend && node --no-warnings dist\/server\.js/);
+  assert.doesNotMatch(uiCheck, /node --no-warnings server\.js/);
+  const sharded = read('scripts/e2e-sharded.mjs');
+  assert.match(sharded, /\['run', 'build:backend'\]/);
+  const spec = read('e2e/monitor/status-page-b4.spec.ts');
+  assert.match(spec, /\.\.\/\.\.\/dist\/src\/platform\/db\.js/);
+  assert.doesNotMatch(spec, /\.\.\/\.\.\/src\/platform\//);
+  assert.match(read('test/helpers/b4-fixtures.js'), /\.\.\/\.\.\/dist\/src\/platform\/crypto\.js/);
 });
 
 function fakeRoot() {

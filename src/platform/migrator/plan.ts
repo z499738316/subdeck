@@ -6,16 +6,21 @@
  * - SOURCE_TABLES / SOURCE_COLUMN_COUNTS：2.10.2 指纹（41 表 + 关键列数）。
  */
 
-/** @typedef {string} JsonColumnKind 期望的 JSON 形状：'array'、'object' 或 'any'（其余按任意合法 JSON） */
-/** @typedef {{ column: string, kind: JsonColumnKind, allowNull?: boolean, allowEmpty?: boolean }} JsonColumnSpec */
+export type JsonColumnKind = 'array' | 'object' | 'any';
 
-/**
- * @param {string} column 列名
- * @param {JsonColumnKind} kind 期望的 JSON 形状
- * @param {{ allowNull?: boolean, allowEmpty?: boolean }} [extra] 允许 NULL/空串
- * @returns {Readonly<JsonColumnSpec>}
- */
-const json = (column, kind, extra = {}) => Object.freeze({ column, kind, ...extra });
+export type JsonColumnSpec = {
+  column: string;
+  kind: JsonColumnKind;
+  allowNull?: boolean;
+  allowEmpty?: boolean;
+};
+
+const json = (
+  column: string,
+  kind: JsonColumnKind,
+  extra: { allowNull?: boolean; allowEmpty?: boolean } = {},
+): Readonly<JsonColumnSpec> => Object.freeze({ column, kind, ...extra });
+
 export const RESET_TABLES = Object.freeze([
   'tvbox_cache',
   'aggregate_tvbox_cache',
@@ -47,27 +52,27 @@ export const LEGACY_SETTING_MARKERS = Object.freeze([
 
 /**
  * 派生 JSON 抽样扫描：失败只计数并重置（不阻断）。
- * @type {Readonly<Record<string, readonly JsonColumnSpec[]>>}
  */
-export const DERIVED_JSON_COLUMNS = Object.freeze({
-  tvbox_cache: [json('content', 'any')],
-  aggregate_tvbox_cache: [json('content', 'any')],
-  book_source_check_runs: [
-    json('scope_resource_ids', 'array'),
-    json('scope_names', 'array'),
-    json('skipped_resources', 'array'),
-  ],
-  tvbox_check_runs: [json('scope_resource_ids', 'array'), json('scope_names', 'array')],
-  mcp_tool_cache: [json('tools_json', 'array')],
-  holiday_cache: [
-    json('source_years', 'array'),
-    json('holidays_json', 'array'),
-    json('workdays_json', 'array'),
-    json('papers_json', 'array'),
-    json('warnings_json', 'array'),
-  ],
-  access_logs: [json('detail', 'object')],
-});
+export const DERIVED_JSON_COLUMNS: Readonly<Record<string, readonly JsonColumnSpec[]>> =
+  Object.freeze({
+    tvbox_cache: [json('content', 'any')],
+    aggregate_tvbox_cache: [json('content', 'any')],
+    book_source_check_runs: [
+      json('scope_resource_ids', 'array'),
+      json('scope_names', 'array'),
+      json('skipped_resources', 'array'),
+    ],
+    tvbox_check_runs: [json('scope_resource_ids', 'array'), json('scope_names', 'array')],
+    mcp_tool_cache: [json('tools_json', 'array')],
+    holiday_cache: [
+      json('source_years', 'array'),
+      json('holidays_json', 'array'),
+      json('workdays_json', 'array'),
+      json('papers_json', 'array'),
+      json('warnings_json', 'array'),
+    ],
+    access_logs: [json('detail', 'object')],
+  });
 
 /** 2.10.2 表集合指纹（41 张，含 family_*；schema_migrations 不得存在）。 */
 export const SOURCE_TABLES = Object.freeze([
@@ -115,7 +120,7 @@ export const SOURCE_TABLES = Object.freeze([
 ]);
 
 /** 2.10.2 关键列数指纹；漂移的源库必须拒绝，防止假夹具或未知版本。 */
-export const SOURCE_COLUMN_COUNTS = Object.freeze({
+export const SOURCE_COLUMN_COUNTS: Readonly<Record<string, number>> = Object.freeze({
   resources: 51,
   aggregates: 18,
   access_logs: 22,

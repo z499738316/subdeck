@@ -24,25 +24,48 @@ function normalize(file) {
   return file.split(path.sep).join('/');
 }
 
-function scriptImportClosure(entry) {
+// 源码闭包：scripts 仍为 .mjs，平台已迁 .ts；`./x.js` 说明符按 TS ESM 规则解析到 `./x.ts`。
+export function resolveRelativeModule(fromAbsolute, specifier) {
+  const base = path.resolve(path.dirname(fromAbsolute), specifier);
+  const candidates = [
+    base,
+    `${base}.js`,
+    `${base}.mjs`,
+    `${base}.ts`,
+    path.join(base, 'index.js'),
+    path.join(base, 'index.ts'),
+  ];
+  if (/\.(js|mjs|cjs)$/.test(base)) {
+    const stripped = base.replace(/\.(js|mjs|cjs)$/, '');
+    candidates.push(`${stripped}.ts`);
+  }
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+  }
+  return null;
+}
+
+function scriptImportClosure(entry, baseDir = root, prefix = 'scripts/') {
   const seen = new Set();
-  const visit = (relative) => {
-    const absolute = path.resolve(root, relative);
+  const visit = (absolute) => {
     if (seen.has(absolute)) return;
     seen.add(absolute);
     const source = fs.readFileSync(absolute, 'utf8');
     for (const match of source.matchAll(/from\s+'([^']+)'/g)) {
       const specifier = match[1];
       if (!specifier.startsWith('.')) continue;
-      let target = path.resolve(path.dirname(absolute), specifier);
-      if (!fs.existsSync(target) && fs.existsSync(`${target}.js`)) target = `${target}.js`;
-      visit(normalize(path.relative(root, target)));
+      const target = resolveRelativeModule(absolute, specifier);
+      if (!target)
+        throw new Error(
+          `${normalize(path.relative(baseDir, absolute))} 的导入无法解析：${specifier}`,
+        );
+      visit(target);
     }
   };
-  visit(entry);
+  visit(path.join(baseDir, entry));
   return [...seen]
-    .map((file) => normalize(path.relative(root, file)))
-    .filter((file) => file.startsWith('scripts/'))
+    .map((file) => normalize(path.relative(baseDir, file)))
+    .filter((file) => file.startsWith(prefix))
     .sort();
 }
 
@@ -90,4 +113,26 @@ test('Dockerfile 不再复制已移除的 slug 重随机迁移', () => {
   const dockerfile = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8');
   assert.doesNotMatch(dockerfile, /migrate-slug-rerandom|rerandom-/);
   assert.doesNotMatch(dockerfile, /migrate-slugs|migrate-access-tokens/);
+});
+
+test('dist/scripts 闭包：5 个 CLI 的相对 import 全部解析到 dist/src，运行期不引用源码', () => {
+  const distRoot = path.join(root, 'dist');
+  assert.ok(fs.existsSync(distRoot), 'dist 缺失时测试必须失败（npm test 先 build:backend）');
+  for (const entry of ENTRIES) {
+    const closure = scriptImportClosure(entry, distRoot, '');
+    assert.ok(closure.includes(entry), `${entry} 的 dist 闭包缺少入口自身`);
+    for (const rel of closure) {
+      assert.ok(
+        rel.startsWith('scripts/') || rel.startsWith('src/'),
+        `${entry} 闭包出现越界路径：${rel}`,
+      );
+      assert.ok(fs.existsSync(path.join(distRoot, rel)), `${entry} 闭包目标缺失：${rel}`);
+    }
+    assert.ok(
+      closure.some((rel) => rel.startsWith('src/platform/')),
+      `${entry} 必须解析到 dist/src/platform`,
+    );
+  }
+  assert.ok(fs.existsSync(path.join(distRoot, 'src', 'platform', 'db.js')));
+  assert.ok(fs.existsSync(path.join(distRoot, 'src', 'platform', 'crypto.js')));
 });

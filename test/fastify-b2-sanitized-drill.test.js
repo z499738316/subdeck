@@ -24,7 +24,7 @@ import { RESET_TABLES } from '../src/platform/migrator/plan.js';
  * 夹具与测试不含真实值，临时目录 finally 清理。
  */
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const MIGRATE_CLI = path.join(REPO_ROOT, 'scripts', 'migrate-2.10.2-to-3.0.mjs');
+const MIGRATE_CLI = path.join(REPO_ROOT, 'dist', 'scripts', 'migrate-2.10.2-to-3.0.mjs');
 const FIXTURE_DIR = path.join(REPO_ROOT, 'test', 'fixtures', '2.10.2');
 
 function makeTempDir(prefix = 'subdeck-b2-drill-') {

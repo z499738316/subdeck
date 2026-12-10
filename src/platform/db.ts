@@ -11,6 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { MigrationEntry, PlatformDatabase } from '../types/db.js';
 import { PlatformError } from './errors.js';
 import {
   assertAbsolutePath,
@@ -27,18 +28,28 @@ export const DEFAULT_MIGRATIONS_DIR = path.join(PLATFORM_DIR, 'migrations', 'sql
 export const DB_FILE_NAME = 'subdeck.db';
 export const SECRET_KEY_FILE_NAME = 'secret.key';
 
-/** @param {string} dataDir 已解析的 dataDir 绝对路径 */
-function makeDataDir(dataDir) {
+export type InitDbOptions = {
+  dataDir?: string;
+  migrationsDir?: string;
+  busyTimeoutMs?: number;
+  keyPath?: string;
+  allowDataRoot?: boolean;
+};
+
+export type InitDbResult = {
+  db: PlatformDatabase;
+  dbPath: string;
+  dataDir: string;
+  applied: MigrationEntry[];
+  skipped: MigrationEntry[];
+};
+
+function makeDataDir(dataDir: string): void {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   fs.chmodSync(dataDir, 0o700);
 }
 
-/**
- * @param {string} dataDir 调用方传入的 dataDir 绝对路径
- * @param {boolean} [allowDataRoot] 是否允许容器标准 DATA_DIR=/data
- * @returns {string} realpath 解析后的 dataDir
- */
-function resolveDataDir(dataDir, allowDataRoot) {
+function resolveDataDir(dataDir: string, allowDataRoot: boolean): string {
   const { literal, existed } = assertAllowedDataDirPath(dataDir, {
     label: 'dataDir',
     // 运行时允许容器标准 DATA_DIR=/data；CLI 通过 --allow-data-root 显式开启。
@@ -48,22 +59,13 @@ function resolveDataDir(dataDir, allowDataRoot) {
   return fs.realpathSync(literal);
 }
 
-/** @param {string} keyPath secret.key 绝对路径 */
-function validateKeyPath(keyPath) {
+function validateKeyPath(keyPath: string): void {
   assertAbsolutePath(keyPath, 'keyPath');
 }
 
 /**
  * 初始化 3.0 数据库：校验参数与 key，应用基线/迁移，返回打开的连接。
  * 调用方负责关闭返回的 db。
- * @param {{ dataDir?: string, migrationsDir?: string, busyTimeoutMs?: number, keyPath?: string, allowDataRoot?: boolean }} [options]
- * @returns {{
- *   db: NodeSqliteDatabase,
- *   dbPath: string,
- *   dataDir: string,
- *   applied: Array<{ version: string, name: string }>,
- *   skipped: Array<{ version: string, name: string }>,
- * }}
  */
 export function initDb({
   dataDir,
@@ -71,7 +73,7 @@ export function initDb({
   busyTimeoutMs,
   keyPath,
   allowDataRoot = true,
-} = {}) {
+}: InitDbOptions = {}): InitDbResult {
   const timeout = validateBusyTimeout(busyTimeoutMs);
   const resolvedDataDir = resolveDataDir(dataDir, allowDataRoot);
   const resolvedMigrationsDir =
@@ -80,7 +82,7 @@ export function initDb({
   const resolvedKeyPath = keyPath ?? path.join(resolvedDataDir, SECRET_KEY_FILE_NAME);
   validateKeyPath(resolvedKeyPath);
 
-  let check;
+  let check: { db: PlatformDatabase } | undefined;
   try {
     check = openPlatformDatabase(dbPath, { busyTimeoutMs: timeout });
     assertSecretKeyMatchesDatabase({ db: check.db, keyPath: resolvedKeyPath });

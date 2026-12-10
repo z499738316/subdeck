@@ -7,25 +7,26 @@
  * - reset：派生/历史，目标保持空表；
  * - skip：旧版遗留（family_*），只留在 2.10.2 备份。
  */
+import type { JsonColumnSpec, JsonColumnKind } from './plan.js';
 
-/** @typedef {string} JsonColumnKind 期望的 JSON 形状：'array'、'object' 或 'any'（其余按任意合法 JSON） */
-/** @typedef {{ column: string, kind: JsonColumnKind, allowNull?: boolean, allowEmpty?: boolean }} JsonColumnSpec */
-/**
- * @typedef {object} CopyTableSpec
- * @property {'copy'} mode
- * @property {readonly string[]} columns 显式复制的列
- * @property {readonly string[]} dropped 明确丢弃的旧列
- * @property {readonly JsonColumnSpec[]} json 需要校验/重置的 JSON 列
- * @property {readonly string[]} derivedColumns 派生列（如 hosts.last_sample_json）
- */
-/** @typedef {{ mode: 'settings', columns: readonly string[] }} SettingsTableSpec */
+export type CopyTableSpec = {
+  mode: 'copy';
+  columns: readonly string[];
+  dropped: readonly string[];
+  json: readonly JsonColumnSpec[];
+  derivedColumns: readonly string[];
+};
 
-/**
- * @param {readonly string[]} columns 显式复制的列
- * @param {{ dropped?: readonly string[], json?: readonly JsonColumnSpec[], derivedColumns?: readonly string[] }} [options] 丢弃列/JSON 列/派生列
- * @returns {Readonly<CopyTableSpec>}
- */
-function table(columns, options = {}) {
+export type SettingsTableSpec = { mode: 'settings'; columns: readonly string[] };
+
+function table(
+  columns: readonly string[],
+  options: {
+    dropped?: readonly string[];
+    json?: readonly JsonColumnSpec[];
+    derivedColumns?: readonly string[];
+  } = {},
+): Readonly<CopyTableSpec> {
   return Object.freeze({
     mode: 'copy',
     columns: Object.freeze(columns),
@@ -35,19 +36,16 @@ function table(columns, options = {}) {
   });
 }
 
-/**
- * @param {string} column 列名
- * @param {JsonColumnKind} kind 期望的 JSON 形状
- * @param {{ allowNull?: boolean, allowEmpty?: boolean }} [extra] 允许 NULL/空串
- * @returns {Readonly<JsonColumnSpec>}
- */
-const json = (column, kind, extra = {}) => Object.freeze({ column, kind, ...extra });
+const json = (
+  column: string,
+  kind: JsonColumnKind,
+  extra: { allowNull?: boolean; allowEmpty?: boolean } = {},
+): Readonly<JsonColumnSpec> => Object.freeze({ column, kind, ...extra });
 
 /**
  * 唯一映射事实源：表名 → 复制规格（只复制显式列出的列）。
- * @type {Readonly<Record<string, Readonly<CopyTableSpec>>>}
  */
-export const COPY_TABLES = Object.freeze({
+export const COPY_TABLES: Readonly<Record<string, Readonly<CopyTableSpec>>> = Object.freeze({
   resources: table(
     [
       'id',
@@ -382,13 +380,12 @@ export const COPY_TABLES = Object.freeze({
   subscription_access_tokens: table(['name', 'secret_encrypted', 'updated_at']),
 });
 
-/** @type {Readonly<SettingsTableSpec>} */
-export const SETTINGS_TABLE = Object.freeze({
+export const SETTINGS_TABLE: Readonly<SettingsTableSpec> = Object.freeze({
   mode: 'settings',
   columns: Object.freeze(['key', 'value']),
 });
 
-export const COPY_ORDER = Object.freeze([
+export const COPY_ORDER: readonly string[] = Object.freeze([
   'resources',
   'resource_versions',
   'aggregates',

@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { PlatformDatabase } from '../../types/db.js';
 import { PlatformError } from '../errors.js';
 import { assertAbsolutePath, openPlatformDatabase, validateBusyTimeout } from '../database-file.js';
 import { applyMigrations } from '../migrations/runner.js';
@@ -18,6 +19,7 @@ import {
   preflightTarget,
 } from './preflight.js';
 import { copyAssets, scanDerivedJson, writeAppMeta } from './etl.js';
+import type { CopyResult, DerivedJsonSummary } from './etl.js';
 import { verifyAutoincrement, verifyCounts, verifySets, verifyTargetIntegrity } from './verify.js';
 import { buildReport, writeReport } from './report.js';
 
@@ -30,38 +32,62 @@ const DEFAULT_MIGRATIONS_DIR = path.resolve(
 
 export const MIGRATOR_VERSION = '3.0-b2';
 
-/** @typedef {ReturnType<typeof preflightSource> & { sourceDbPath: string, size: number }} MigratorSource */
-/** @typedef {ReturnType<typeof preflightTarget>} MigratorTarget */
-/** @typedef {ReturnType<typeof copyAssets>} CopyResult */
-/** @typedef {{ invalid: number, byTable: Record<string, number> }} DerivedJsonSummary */
-/** @typedef {{ status: string, source_sha256: string, report_path: string | null }} MigrateSummary */
-/** @typedef {{ status: string, source_sha256: string, database_file: string, counts: Record<string, number>, hashes: Record<string, string | number>, report_path: string | null }} MigratedSummary */
+export type MigratorSource = ReturnType<typeof preflightSource> & {
+  sourceDbPath: string;
+  size: number;
+};
 
-/**
- * @param {{ sourceDb: string, keyFile: string, dataDir: string, reportPath?: string }} params 输入路径
- * @returns {void}
- */
-function assertInputPaths({ sourceDb, keyFile, dataDir, reportPath }) {
+export type MigratorTarget = ReturnType<typeof preflightTarget>;
+
+export type MigrateSummary = {
+  status: string;
+  source_sha256: string;
+  report_path: string | null;
+};
+
+export type MigratedSummary = {
+  status: string;
+  source_sha256: string;
+  database_file: string;
+  counts: Record<string, number>;
+  hashes: Record<string, string | number>;
+  report_path: string | null;
+};
+
+export type MigrateOptions = {
+  sourceDb?: string;
+  keyFile?: string;
+  dataDir?: string;
+  reportPath?: string;
+  busyTimeoutMs?: number;
+  migrationsDir?: string;
+  appVersion?: string;
+  allowDataRoot?: boolean;
+};
+
+function assertInputPaths({
+  sourceDb,
+  keyFile,
+  dataDir,
+  reportPath,
+}: {
+  sourceDb: string;
+  keyFile: string;
+  dataDir: string;
+  reportPath?: string;
+}): void {
   assertAbsolutePath(sourceDb, 'sourceDb');
   assertAbsolutePath(keyFile, 'keyFile');
   assertAbsolutePath(dataDir, 'dataDir');
   if (reportPath !== undefined) assertAbsolutePath(reportPath, 'reportPath');
 }
 
-/**
- * @param {string} targetDir 目标数据目录绝对路径
- * @returns {string} 临时数据库绝对路径
- */
-function tempDatabasePath(targetDir) {
+function tempDatabasePath(targetDir: string): string {
   const stamp = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
   return path.join(targetDir, `.subdeck.db.migrate-${stamp}`);
 }
 
-/**
- * @param {string} filePath 待删除文件绝对路径
- * @returns {void}
- */
-function removeFileQuietly(filePath) {
+function removeFileQuietly(filePath: string): void {
   try {
     fs.rmSync(filePath, { force: true });
   } catch {
@@ -69,11 +95,7 @@ function removeFileQuietly(filePath) {
   }
 }
 
-/**
- * @param {string | null} tempPath 临时数据库绝对路径
- * @returns {void}
- */
-function cleanupTemp(tempPath) {
+function cleanupTemp(tempPath: string | null): void {
   if (!tempPath) return;
   removeFileQuietly(tempPath);
   removeFileQuietly(`${tempPath}-wal`);
@@ -81,11 +103,7 @@ function cleanupTemp(tempPath) {
   removeFileQuietly(`${tempPath}-journal`);
 }
 
-/**
- * @param {string} dirPath 目录绝对路径
- * @returns {void}
- */
-function removeEmptyDir(dirPath) {
+function removeEmptyDir(dirPath: string): void {
   try {
     if (fs.readdirSync(dirPath).length === 0) fs.rmdirSync(dirPath);
   } catch {
@@ -93,11 +111,17 @@ function removeEmptyDir(dirPath) {
   }
 }
 
-/**
- * @param {{ sourceDb: NodeSqliteDatabase, targetDb: NodeSqliteDatabase, sourceSha256: string, appVersion: string }} params 事务复制参数
- * @returns {CopyResult} 复制摘要
- */
-function copyTransaction({ sourceDb, targetDb, sourceSha256, appVersion }) {
+function copyTransaction({
+  sourceDb,
+  targetDb,
+  sourceSha256,
+  appVersion,
+}: {
+  sourceDb: PlatformDatabase;
+  targetDb: PlatformDatabase;
+  sourceSha256: string;
+  appVersion: string;
+}): CopyResult {
   targetDb.exec('BEGIN IMMEDIATE');
   try {
     targetDb.exec('PRAGMA defer_foreign_keys = ON');
@@ -123,11 +147,24 @@ function copyTransaction({ sourceDb, targetDb, sourceSha256, appVersion }) {
   }
 }
 
-/**
- * @param {{ sourceDb: NodeSqliteDatabase, tempPath: string, sourceSha256: string, busyTimeoutMs: number, appVersion: string }} params ETL 参数
- * @returns {{ copy: CopyResult, hashes: Record<string, string | number>, autoincrementTables: string[], derivedJson: DerivedJsonSummary }} ETL 与校验结果
- */
-function runEtl({ sourceDb, tempPath, sourceSha256, busyTimeoutMs, appVersion }) {
+function runEtl({
+  sourceDb,
+  tempPath,
+  sourceSha256,
+  busyTimeoutMs,
+  appVersion,
+}: {
+  sourceDb: PlatformDatabase;
+  tempPath: string;
+  sourceSha256: string;
+  busyTimeoutMs: number;
+  appVersion: string;
+}): {
+  copy: CopyResult;
+  hashes: Record<string, string | number>;
+  autoincrementTables: string[];
+  derivedJson: DerivedJsonSummary;
+} {
   const derived = scanDerivedJson(sourceDb);
   const { db } = openPlatformDatabase(tempPath, { busyTimeoutMs });
   try {
@@ -151,12 +188,7 @@ function runEtl({ sourceDb, tempPath, sourceSha256, busyTimeoutMs, appVersion })
   }
 }
 
-/**
- * @param {string} tempPath 临时数据库绝对路径
- * @param {string} targetDir 目标数据目录绝对路径
- * @returns {string} 已发布数据库绝对路径
- */
-function publish(tempPath, targetDir) {
+function publish(tempPath: string, targetDir: string): string {
   cleanupTempSidecars(tempPath);
   fs.chmodSync(tempPath, 0o600);
   const published = path.join(targetDir, 'subdeck.db');
@@ -168,39 +200,33 @@ function publish(tempPath, targetDir) {
   return published;
 }
 
-/**
- * @param {string} tempPath 临时数据库绝对路径
- * @returns {void}
- */
-function cleanupTempSidecars(tempPath) {
+function cleanupTempSidecars(tempPath: string): void {
   for (const suffix of ['-wal', '-shm', '-journal']) removeFileQuietly(`${tempPath}${suffix}`);
 }
 
-/**
- * @param {string | undefined} reportPath 报告绝对路径
- * @param {ReturnType<typeof buildReport>} report 报告内容
- * @returns {string | null} 已写入的报告路径
- */
-function writeReportIfNeeded(reportPath, report) {
+function writeReportIfNeeded(
+  reportPath: string | undefined,
+  report: ReturnType<typeof buildReport>,
+): string | null {
   if (reportPath === undefined) return null;
   writeReport(reportPath, report);
   return reportPath;
 }
 
-/**
- * @param {string} sourceDb 源数据库绝对路径
- * @returns {number} 源库主文件字节数
- */
-function sourceMeta(sourceDb) {
+function sourceMeta(sourceDb: string): number {
   const stat = fs.statSync(sourceDb);
   return stat.size;
 }
 
-/**
- * @param {{ source: MigratorSource, target: MigratorTarget, reportPath: string | undefined }} params 已迁移目标
- * @returns {MigrateSummary} 幂等迁移摘要
- */
-function finishAlreadyMigrated({ source, target, reportPath }) {
+function finishAlreadyMigrated({
+  source,
+  target,
+  reportPath,
+}: {
+  source: MigratorSource;
+  target: MigratorTarget;
+  reportPath: string | undefined;
+}): MigrateSummary {
   const checkDb = openImmutableReadOnly(path.join(target.targetDir, 'subdeck.db'));
   try {
     verifyTargetIntegrity(checkDb);
@@ -221,11 +247,17 @@ function finishAlreadyMigrated({ source, target, reportPath }) {
   };
 }
 
-/**
- * @param {{ source: MigratorSource, target: MigratorTarget, timeout: number, migrationsDir: string | undefined, appVersion: string, reportPath: string | undefined }} params 迁移参数
- * @returns {MigratedSummary} 迁移摘要
- */
-function migrateToNewTarget({ source, target, timeout, migrationsDir, appVersion, reportPath }) {
+// 迁移参数形状；短别名让解构签名保持单行，避免类型标注把函数行数推过 60 行上限。
+type P = {
+  source: MigratorSource;
+  target: MigratorTarget;
+  timeout: number;
+  migrationsDir: string | undefined;
+  appVersion: string;
+  reportPath: string | undefined;
+};
+
+function migrateToNewTarget({ source, target, timeout, migrationsDir, appVersion, reportPath }: P) {
   const tempPath = tempDatabasePath(target.targetDir);
   try {
     applyMigrations({
@@ -259,7 +291,7 @@ function migrateToNewTarget({ source, target, timeout, migrationsDir, appVersion
       },
     });
     const writtenReport = writeReportIfNeeded(reportPath, report);
-    let published;
+    let published: string;
     try {
       published = publish(tempPath, target.targetDir);
     } catch (err) {
@@ -283,8 +315,6 @@ function migrateToNewTarget({ source, target, timeout, migrationsDir, appVersion
 /**
  * 执行迁移。所有路径必须为绝对路径；失败时目标不发布、源库不变。
  * 返回 { status: 'migrated'|'already_migrated', ...摘要 }。
- * @param {{ sourceDb?: string, keyFile?: string, dataDir?: string, reportPath?: string, busyTimeoutMs?: number, migrationsDir?: string, appVersion?: string, allowDataRoot?: boolean }} [options] 迁移参数（缺省时由平台参数校验拒绝）
- * @returns {MigrateSummary | MigratedSummary} 迁移摘要
  */
 export function migrate2102To30({
   sourceDb,
@@ -295,14 +325,14 @@ export function migrate2102To30({
   migrationsDir,
   appVersion = '',
   allowDataRoot = false,
-} = {}) {
+}: MigrateOptions = {}): MigrateSummary | MigratedSummary {
   assertInputPaths({ sourceDb, keyFile, dataDir, reportPath });
   const timeout = validateBusyTimeout(busyTimeoutMs);
-  const source = /** @type {MigratorSource} */ (preflightSource({ sourceDb, keyFile }));
+  // preflightSource 只返回连接/key/指纹；迁移摘要需要的路径与字节数在边界补上。
+  const source = preflightSource({ sourceDb, keyFile }) as MigratorSource;
   source.sourceDbPath = sourceDb;
   source.size = sourceMeta(sourceDb);
-  /** @type {string | null} */
-  let createdDir = null;
+  let createdDir: string | null = null;
   try {
     const target = preflightTarget({
       dataDir,

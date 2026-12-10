@@ -14,7 +14,7 @@ import { createBackup } from '../src/platform/backup.js';
 import { restoreBackup } from '../src/platform/restore.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const SQL_DIR = path.join(ROOT, 'src', 'platform', 'migrations', 'sql');
+const SQL_DIR = path.join(ROOT, 'dist', 'src', 'platform', 'migrations', 'sql');
 
 function makeTempDir(t, label = 'data') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `subdeck-node-stats-${label}-`));

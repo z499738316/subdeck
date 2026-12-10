@@ -16,25 +16,24 @@ Subdeck（订阅控制台）是自托管的订阅聚合与 AI 网关管理台：
 npm ci                  # 安装依赖
 npm run build:backend   # tsc -> dist（生产启动入口；失败先清理旧 dist）
 npm start               # 运行 dist/server.js（需先 build:backend + build:web）
-npm run start:src       # 源码直跑（开发/排障；不读 dist）
-npm run dev             # 后端开发服务（长驻，后台运行）
+npm run dev             # 后端开发：先 build:backend 再运行 dist/server.js（无源码直跑）
 npm run dev:web         # 前端开发服务（长驻，后台运行）
 npm run gate:dev        # 提交前门禁：diff/docs/lint/format/contract/禁新增JS/typecheck:backend/build:web/build:backend/size；改了 web/ 时加跑 ui:check
 npm run gate:test       # 全量门禁：gate:dev + 后端/前端/e2e
-npm run typecheck:backend # 后端 JSDoc 类型检查（tsc --noEmit，25 个 shared 顶层 + 15 个 platform 全部 + 4 个 src/types 骨架；共 40 个仓库 JS + 4 个 TS + 本地声明；剩余 37 个 src/shared/ai 未纳入）
-npm test                # 后端单测（node:test，自动发现 test/*.test.js）
+npm run typecheck:backend # 后端类型检查（tsc --noEmit：25 个 shared JS + 15 个 platform TS + 4 个 src/types 骨架，共 25 个仓库 JS + 19 个 TS + 本地声明；剩余 37 个 src/shared/ai 未纳入）
+npm test                # 后端单测：先 build:backend，再用 dist loader 跑 dist（需先 build:web 产出 public/；全量测试必须走此入口）
 npm run test:web        # 前端单测（Vitest）
 npm run e2e             # Playwright（串行，调试单文件用）
 npm run e2e:sharded     # 并行 e2e：构建一次 + 默认 2 个独立 shard（E2E_SHARDS=1..4）；gate:test 用它
 npm run docs:check      # 文档/规范/链接/密钥/行数/DESIGN token 校验
 npm run licenses:check  # 生产依赖 + 前端打包闭包许可证覆盖
 npm run public:check    # 公开树构建、docs:check 与脱敏扫描（末行 scanned=n hits=0）
-node scripts/db-migrate.mjs apply --data-dir <绝对目录>   # 3.0 显式初始化/迁移
-node scripts/db-backup.mjs --data-dir <绝对目录>          # VACUUM INTO 备份 + manifest/SHA256
-node scripts/db-restore.mjs --backup <目录> --data-dir <绝对目录> [--force]
+node dist/scripts/db-migrate.mjs apply --data-dir <绝对目录>   # 3.0 显式初始化/迁移（需先 build:backend）
+node dist/scripts/db-backup.mjs --data-dir <绝对目录>          # VACUUM INTO 备份 + manifest/SHA256
+node dist/scripts/db-restore.mjs --backup <目录> --data-dir <绝对目录> [--force]
 ```
 
-单测示例：`node --test test/xxx.test.js`、`npx vitest run web/src/...`、`npx playwright test e2e/xxx.spec.ts`。
+单测示例：先 `npm run build:backend`，再 `node --import ./test/helpers/dist-register.mjs --test test/xxx.test.js`（或直接 `npm test`）；`npx vitest run web/src/...`、`npx playwright test e2e/xxx.spec.ts`。
 
 ## 硬约束（必须）
 

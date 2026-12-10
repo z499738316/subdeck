@@ -12,11 +12,11 @@ import test from 'node:test';
 import { closeB3b } from './helpers/b3b-app.js';
 import { createBackupApp } from './helpers/backup-app.js';
 import { initDb } from '../src/platform/db.js';
-import { createTempRegistry, installSignalCleanup } from '../scripts/backup-decrypt.mjs';
+import { createTempRegistry, installSignalCleanup } from '../dist/scripts/backup-decrypt.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
-const CLI = path.join(REPO_ROOT, 'scripts', 'backup-decrypt.mjs');
-const RESTORE = path.join(REPO_ROOT, 'scripts', 'db-restore.mjs');
+const CLI = path.join(REPO_ROOT, 'dist', 'scripts', 'backup-decrypt.mjs');
+const RESTORE = path.join(REPO_ROOT, 'dist', 'scripts', 'db-restore.mjs');
 const PASS = 'test-passphrase-123456';
 const PARTIAL_NAME = '.subdeck-restore-archive-deadbeef.tar.gz.partial';
 

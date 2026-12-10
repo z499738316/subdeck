@@ -391,7 +391,7 @@ function handleNonChatUpstreamChat(req, res) {
 async function startNonChatHttpServer() {
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;
-  child = spawn(process.execPath, ['--no-warnings', 'server.js'], {
+  child = spawn(process.execPath, ['--no-warnings', 'dist/server.js'], {
     cwd: root,
     env: {
       ...process.env,

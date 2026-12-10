@@ -12,13 +12,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Database } from 'node:sqlite';
+import type { PlatformDatabase } from '../types/db.js';
 import { PlatformError } from './errors.js';
 
 export const DEFAULT_BUSY_TIMEOUT_MS = 5000;
 
 const PLATFORM_DIR = path.dirname(fileURLToPath(import.meta.url));
-export const REPO_ROOT = path.resolve(PLATFORM_DIR, '../..');
+// 源码布局 <repo>/src/platform 与构建布局 <repo>/dist/src/platform 都要解析到真实仓库根：
+// 否则 dist 下 REPO_DATA_DIR 会漂移成 <repo>/dist/data，仓库 data 守卫失去保护。
+const IS_DIST_LAYOUT = path.basename(path.dirname(path.dirname(PLATFORM_DIR))) === 'dist';
+export const REPO_ROOT = path.resolve(PLATFORM_DIR, IS_DIST_LAYOUT ? '../../..' : '../..');
 export const REPO_DATA_DIR = path.join(REPO_ROOT, 'data');
+// 构建产物目录下的 data 同样不得作为 DATA_DIR：dist 布局的默认入口会算到 <repo>/dist/data，
+// 必须与源码布局一样 fail-fast，避免把运行数据写进构建产物。
+export const DIST_DATA_DIR = path.join(REPO_ROOT, 'dist', 'data');
 /*
  * B6a 裁决 2：运行时 initDb 允许容器标准 DATA_DIR=/data（显式 opt-in）；
  * 迁移/备份/恢复 CLI 仍默认禁止 /data，除非显式 --allow-data-root。
@@ -38,22 +45,13 @@ export const FORBIDDEN_DATA_DIR_PREFIXES = Object.freeze([
 ]);
 export const CONTAINER_DATA_ROOT = '/data';
 
-/**
- * @param {unknown} value 待校验的路径
- * @param {string} label 错误文案中的参数名
- * @returns {void}
- */
-export function assertAbsolutePath(value, label) {
+export function assertAbsolutePath(value: unknown, label: string): void {
   if (typeof value !== 'string' || value.length === 0 || !path.isAbsolute(value)) {
     throw new PlatformError('INVALID_ARGUMENTS', `${label} 必须是绝对路径`);
   }
 }
 
-/**
- * @param {number | undefined} value 调用方传入的 busyTimeoutMs
- * @returns {number} 生效的 busy_timeout（毫秒）
- */
-export function validateBusyTimeout(value) {
+export function validateBusyTimeout(value: number | undefined): number {
   if (value === undefined) return DEFAULT_BUSY_TIMEOUT_MS;
   if (!Number.isInteger(value) || value < 0) {
     throw new PlatformError('INVALID_ARGUMENTS', 'busyTimeoutMs 必须是非负整数');
@@ -63,13 +61,11 @@ export function validateBusyTimeout(value) {
 
 /**
  * 解析 realpath；路径尾部不存在时逐级向上解析，再拼回缺失段。
- * @param {string} target 待解析路径
- * @param {string} label 错误文案中的参数名
- * @returns {string}
+ * 参数与返回值都是绝对路径；错误码稳定，不回显路径。
  */
-function realpathAllowMissing(target, label) {
+function realpathAllowMissing(target: string, label: string): string {
   let current = target;
-  const missing = [];
+  const missing: string[] = [];
   for (;;) {
     try {
       return path.join(fs.realpathSync(current), ...missing.reverse());
@@ -87,23 +83,25 @@ function realpathAllowMissing(target, label) {
   }
 }
 
-/**
- * @param {string} candidate 已解析的路径
- * @param {string} base 允许范围基准目录
- * @returns {boolean}
- */
-function isSameOrInside(candidate, base) {
+function isSameOrInside(candidate: string, base: string): boolean {
   const normalized = path.resolve(base);
   return candidate === normalized || candidate.startsWith(`${normalized}${path.sep}`);
 }
 
-/**
- * @param {string} candidate 待校验的 dataDir 路径
- * @param {string} label 错误文案中的参数名
- * @param {{ allowDataRoot?: boolean }} [options] 是否允许容器数据根 /data
- * @returns {void}
- */
-function assertNotForbiddenDataDir(candidate, label, { allowDataRoot = false } = {}) {
+/** realpath；路径不存在时返回字面路径（仅在比较历史/构建目录时使用）。 */
+function realExistingPath(target: string): string {
+  try {
+    return fs.realpathSync(target);
+  } catch {
+    return target;
+  }
+}
+
+function assertNotForbiddenDataDir(
+  candidate: string,
+  label: string,
+  { allowDataRoot = false }: { allowDataRoot?: boolean } = {},
+): void {
   if (candidate === path.parse(candidate).root) {
     throw new PlatformError('DATA_DIR_INVALID', `${label} 不能是文件系统根目录`);
   }
@@ -118,34 +116,27 @@ function assertNotForbiddenDataDir(candidate, label, { allowDataRoot = false } =
       `${label} 不能指向 /data（需显式允许容器数据根）`,
     );
   }
-  if (isSameOrInside(candidate, REPO_DATA_DIR) || isSameOrInside(candidate, realRepoDataDir())) {
+  if (
+    isSameOrInside(candidate, REPO_DATA_DIR) ||
+    isSameOrInside(candidate, realExistingPath(REPO_DATA_DIR)) ||
+    isSameOrInside(candidate, DIST_DATA_DIR) ||
+    isSameOrInside(candidate, realExistingPath(DIST_DATA_DIR))
+  ) {
     throw new PlatformError('DATA_DIR_FORBIDDEN', `${label} 不能指向仓库 data`);
-  }
-}
-
-/** @returns {string} */
-function realRepoDataDir() {
-  try {
-    return fs.realpathSync(REPO_DATA_DIR);
-  } catch {
-    return REPO_DATA_DIR;
   }
 }
 
 /**
  * 校验 dataDir 的字面路径与 realpath 均落在允许范围；不创建目录、不写文件系统。
  * 返回 { literal, real, existed }，调用方负责建目录并再次 realpath。
- * @param {string} dataDir dataDir 绝对路径
- * @param {{ label?: string, allowDataRoot?: boolean }} [options]
- * @returns {{ literal: string, real: string, existed: boolean }}
  */
 export function assertAllowedDataDirPath(
-  dataDir,
-  { label = 'dataDir', allowDataRoot = false } = {},
-) {
+  dataDir: string,
+  { label = 'dataDir', allowDataRoot = false }: { label?: string; allowDataRoot?: boolean } = {},
+): { literal: string; real: string; existed: boolean } {
   assertAbsolutePath(dataDir, label);
   const literal = path.resolve(dataDir);
-  let stat = null;
+  let stat: fs.Stats | null = null;
   try {
     stat = fs.lstatSync(literal);
   } catch (err) {
@@ -166,19 +157,15 @@ export function assertAllowedDataDirPath(
   return { literal, real, existed: Boolean(stat) };
 }
 
-/**
- * @param {string} databasePath 数据库文件绝对路径
- * @returns {string} 父目录 realpath
- */
-function resolveParentDir(databasePath) {
+function resolveParentDir(databasePath: string): string {
   const parent = path.dirname(databasePath);
-  let real;
+  let real: string;
   try {
     real = fs.realpathSync(parent);
   } catch {
     throw new PlatformError('DATABASE_TARGET_INVALID', '数据库父目录不存在或不可访问');
   }
-  let stat;
+  let stat: fs.Stats;
   try {
     stat = fs.statSync(real);
   } catch {
@@ -190,12 +177,8 @@ function resolveParentDir(databasePath) {
   return real;
 }
 
-/**
- * @param {string} databasePath 数据库文件绝对路径
- * @returns {{ existed: boolean }}
- */
-function inspectTarget(databasePath) {
-  let stat;
+function inspectTarget(databasePath: string): { existed: boolean } {
+  let stat: fs.Stats;
   try {
     stat = fs.lstatSync(databasePath);
   } catch (err) {
@@ -211,23 +194,14 @@ function inspectTarget(databasePath) {
   return { existed: true };
 }
 
-/**
- * 只做路径校验，不打开连接。
- * @param {string} databasePath 数据库文件绝对路径
- * @returns {{ existed: boolean }}
- */
-export function assertDatabaseTarget(databasePath) {
+/** 只做路径校验，不打开连接。 */
+export function assertDatabaseTarget(databasePath: string): { existed: boolean } {
   assertAbsolutePath(databasePath, 'databasePath');
   resolveParentDir(databasePath);
   return inspectTarget(databasePath);
 }
 
-/**
- * @param {NodeSqliteDatabase} db 已打开的数据库连接
- * @param {number} busyTimeoutMs busy_timeout 毫秒数
- * @returns {void}
- */
-function setBusyTimeout(db, busyTimeoutMs) {
+function setBusyTimeout(db: PlatformDatabase, busyTimeoutMs: number): void {
   try {
     db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
   } catch (err) {
@@ -240,14 +214,14 @@ function setBusyTimeout(db, busyTimeoutMs) {
 /**
  * 打开平台数据库。是否建库/迁移由调用方决定；本函数只做目标校验、
  * 新文件 0600 与 busy_timeout，不执行任何迁移。
- * @param {string} databasePath 数据库文件绝对路径
- * @param {{ busyTimeoutMs?: number, readOnly?: boolean }} [options]
- * @returns {{ db: NodeSqliteDatabase, existed: boolean }}
  */
-export function openPlatformDatabase(databasePath, { busyTimeoutMs, readOnly = false } = {}) {
+export function openPlatformDatabase(
+  databasePath: string,
+  { busyTimeoutMs, readOnly = false }: { busyTimeoutMs?: number; readOnly?: boolean } = {},
+): { db: PlatformDatabase; existed: boolean } {
   const timeout = validateBusyTimeout(busyTimeoutMs);
   const { existed } = assertDatabaseTarget(databasePath);
-  let db;
+  let db: PlatformDatabase;
   try {
     db = readOnly ? new Database(databasePath, { readOnly: true }) : new Database(databasePath);
   } catch (err) {

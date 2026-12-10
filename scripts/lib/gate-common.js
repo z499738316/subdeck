@@ -108,6 +108,31 @@ export function listRenames(cwd, base) {
     if (Number(match[1]) < 90) continue;
     renames.set(toPosix(parts[2]), toPosix(parts[1]));
   }
+  // 全量 TS 迁移期：同一路径 .js → .ts 的扩展名改写在类型化后相似度可能跌破 90%，
+  // 但对门禁应按存量迁移处理（否则 backup/mapping 等存量 >400 行文件会被误判为新文件）。
+  // 只认同一个 diff 内“旧 .js → 同路径 .ts”的精确配对（R/A+D 两种呈现都接受），
+  // 不放宽其他 rename，也不改 git 默认 rename 阈值。
+  const status = runGit(cwd, ['diff', '--name-status', base, '--']);
+  if (!status.ok) return { ok: false, error: status.stderr.trim() || 'git diff 失败' };
+  const added = [];
+  const deleted = new Set();
+  for (const line of status.stdout.split('\n')) {
+    const parts = line.trim().split('\t');
+    if (parts.length === 2 && parts[0] === 'A') added.push(toPosix(parts[1]));
+    else if (parts.length === 2 && parts[0] === 'D') deleted.add(toPosix(parts[1]));
+    else if (parts.length === 3 && /^R\d{3}$/.test(parts[0])) {
+      const previous = toPosix(parts[1]);
+      const next = toPosix(parts[2]);
+      if (next === previous.replace(/\.js$/, '.ts') && next.endsWith('.ts')) {
+        renames.set(next, previous);
+      }
+    }
+  }
+  for (const file of added) {
+    if (!file.endsWith('.ts') || renames.has(file)) continue;
+    const previous = file.replace(/\.ts$/, '.js');
+    if (deleted.has(previous)) renames.set(file, previous);
+  }
   return { ok: true, renames };
 }
 

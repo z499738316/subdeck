@@ -67,9 +67,9 @@ function seedStatusFixtures(db: unknown, key: Buffer): { slug: string; token: st
 async function startHarness(): Promise<Harness> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-b4-e2e-'));
   fs.chmodSync(dir, 0o700);
-  const { initDb } = await import('../../src/platform/db.js');
-  const { generateSecretKey } = await import('../../src/platform/crypto.js');
-  const { buildApp } = await import('../../src/composition/fastify-app.js');
+  const { initDb } = await import('../../dist/src/platform/db.js');
+  const { generateSecretKey } = await import('../../dist/src/platform/crypto.js');
+  const { buildApp } = await import('../../dist/src/composition/fastify-app.js');
   const key = generateSecretKey(path.join(dir, 'secret.key'));
   const { db } = initDb({ dataDir: dir });
   const app = await buildApp({

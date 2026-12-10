@@ -11,9 +11,17 @@
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import type { PlatformDatabase, SqlValue } from '../types/db.js';
 import { PlatformError } from './errors.js';
 
 export const RECOVERY_GUIDANCE = '从与数据库成对的备份恢复 secret.key，不要生成新 key';
+
+export type CiphertextSample = { table: string; column: string; values: string[] };
+
+export type SecretKeyState =
+  { present: false } | { present: true; key: Buffer; valid: boolean; length: number };
+
+export type KeyCheckSummary = { checked: boolean; locations: number; samples: number };
 
 export const CIPHERTEXT_COLUMNS = Object.freeze([
   Object.freeze({ table: 'resource_versions', column: 'payload_encrypted' }),
@@ -39,41 +47,21 @@ export const SETTINGS_CIPHERTEXT_KEYS = Object.freeze([
 
 const SAMPLE_LIMIT = 5;
 
-/** @typedef {{ table: string, column: string, values: string[] }} CiphertextSample */
-
-/**
- * @param {string | Uint8Array} value 待摘要内容（字符串或 Buffer/TypedArray）
- * @returns {string} 小写十六进制 SHA-256
- */
-export function sha256Hex(value) {
+export function sha256Hex(value: string | Uint8Array): string {
   return crypto.createHash('sha256').update(value).digest('hex');
 }
 
-/**
- * @param {string} filePath 文件路径
- * @returns {string} 文件字节的小写十六进制 SHA-256
- */
-export function sha256File(filePath) {
+export function sha256File(filePath: string): string {
   return sha256Hex(fs.readFileSync(filePath));
 }
 
-/**
- * @param {NodeSqliteDatabase} db 数据库连接
- * @param {string} table 表名
- * @returns {boolean}
- */
-function tableExists(db, table) {
+function tableExists(db: PlatformDatabase, table: string): boolean {
   return Boolean(
     db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?").get(table),
   );
 }
 
-/**
- * @param {NodeSqliteDatabase} db 数据库连接
- * @param {string} table 表名
- * @returns {Set<NodeSqliteOutputValue>} 列名集合
- */
-function tableColumns(db, table) {
+function tableColumns(db: PlatformDatabase, table: string): Set<SqlValue> {
   return new Set(
     db
       .prepare(`PRAGMA table_info("${table}")`)
@@ -82,49 +70,32 @@ function tableColumns(db, table) {
   );
 }
 
-/**
- * @param {NodeSqliteDatabase} db 数据库连接
- * @param {string} table 表名
- * @param {string} column 列名
- * @returns {string[]} 该列的非空字符串样本（最多 SAMPLE_LIMIT 条）
- */
-function columnSamples(db, table, column) {
+function columnSamples(db: PlatformDatabase, table: string, column: string): string[] {
   const sql = `SELECT "${column}" AS value FROM "${table}" WHERE "${column}" IS NOT NULL AND "${column}" <> '' LIMIT ${SAMPLE_LIMIT}`;
   // filter 已保证只剩非空字符串；SQLOutputValue[] 在此收窄为 string[]。
-  return /** @type {string[]} */ (
-    db
-      .prepare(sql)
-      .all()
-      .map((row) => row.value)
-      .filter((value) => typeof value === 'string' && value.length > 0)
-  );
+  return db
+    .prepare(sql)
+    .all()
+    .map((row) => row.value)
+    .filter((value): value is string => typeof value === 'string' && value.length > 0);
 }
 
-/**
- * @param {NodeSqliteDatabase} db 数据库连接
- * @param {string} key settings 键名
- * @returns {string[]} 该键的非空字符串值样本
- */
-function settingsSamples(db, key) {
+function settingsSamples(db: PlatformDatabase, key: string): string[] {
   // filter 已保证只剩非空字符串；SQLOutputValue[] 在此收窄为 string[]。
-  return /** @type {string[]} */ (
-    db
-      .prepare("SELECT value FROM settings WHERE key = ? AND value <> '' LIMIT 1")
-      .all(key)
-      .map((row) => row.value)
-      .filter((value) => typeof value === 'string' && value.length > 0)
-  );
+  return db
+    .prepare("SELECT value FROM settings WHERE key = ? AND value <> '' LIMIT 1")
+    .all(key)
+    .map((row) => row.value)
+    .filter((value): value is string => typeof value === 'string' && value.length > 0);
 }
 
 /**
  * 枚举“实际存在的密文样例”：只对非空值取样，settings 只认登记的密文键，
  * 不把整个 settings.value 当密文。
  * 返回 [{ table, column, values }]，values 最多 5 条。
- * @param {NodeSqliteDatabase} db 数据库连接
- * @returns {CiphertextSample[]}
  */
-export function collectCiphertextSamples(db) {
-  const samples = [];
+export function collectCiphertextSamples(db: PlatformDatabase): CiphertextSample[] {
+  const samples: CiphertextSample[] = [];
   for (const location of CIPHERTEXT_COLUMNS) {
     if (!tableExists(db, location.table)) continue;
     if (!tableColumns(db, location.table).has(location.column)) continue;
@@ -142,11 +113,8 @@ export function collectCiphertextSamples(db) {
 
 /**
  * AES-256-GCM 解密（v1 格式）；任何格式/密钥错误返回 null，不抛错。
- * @param {Buffer} key 32 字节密钥
- * @param {string} payload `v1.<iv>.<tag>.<data>` 密文
- * @returns {string | null} 明文；格式/密钥错误时为 null
  */
-export function decryptCiphertext(key, payload) {
+export function decryptCiphertext(key: Buffer, payload: string): string | null {
   try {
     const [version, ivB64, tagB64, dataB64] = String(payload).split('.');
     if (version !== 'v1' || !ivB64 || !tagB64 || !dataB64) return null;
@@ -164,11 +132,8 @@ export function decryptCiphertext(key, payload) {
 
 /**
  * AES-256-GCM 加密（v1 格式）。仅供夹具/测试与未来平台写入复用，不读取/生成 key。
- * @param {Buffer} key 32 字节密钥
- * @param {string} plain 明文
- * @returns {string} `v1.<iv>.<tag>.<data>` 密文
  */
-export function encryptCiphertext(key, plain) {
+export function encryptCiphertext(key: Buffer, plain: string): string {
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   const encrypted = Buffer.concat([cipher.update(String(plain), 'utf8'), cipher.final()]);
@@ -182,11 +147,9 @@ export function encryptCiphertext(key, plain) {
  * - { present: true, key, valid: true }
  * - { present: true, key, valid: false, length }
  * 符号链接/非普通文件视为 SECRET_KEY_UNREADABLE（不跟随读取目标）。
- * @param {string} keyPath secret.key 绝对路径
- * @returns {{ present: false } | { present: true, key: Buffer, valid: boolean, length: number }}
  */
-export function inspectSecretKeyFile(keyPath) {
-  let stat;
+export function inspectSecretKeyFile(keyPath: string): SecretKeyState {
+  let stat: fs.Stats;
   try {
     stat = fs.lstatSync(keyPath);
   } catch (err) {
@@ -196,7 +159,7 @@ export function inspectSecretKeyFile(keyPath) {
   if (stat.isSymbolicLink() || !stat.isFile()) {
     throw new PlatformError('SECRET_KEY_UNREADABLE', 'secret.key 必须是普通文件（不允许符号链接）');
   }
-  let key;
+  let key: Buffer;
   try {
     key = fs.readFileSync(keyPath);
   } catch (err) {
@@ -208,23 +171,16 @@ export function inspectSecretKeyFile(keyPath) {
   return { present: true, key, valid: true, length: 32 };
 }
 
-/**
- * @param {CiphertextSample[]} samples 密文样例
- * @param {number} index 优先展示的样例下标
- * @returns {{ table?: string, column?: string }}
- */
-function firstLocation(samples, index) {
+function firstLocation(
+  samples: CiphertextSample[],
+  index: number,
+): { table?: string; column?: string } {
   const sample = samples[index] ?? samples[0];
   if (!sample) return {};
   return { table: sample.table, column: sample.column };
 }
 
-/**
- * @param {CiphertextSample[]} samples 密文样例
- * @param {number} index 优先展示的样例下标
- * @returns {PlatformError}
- */
-function missingKeyError(samples, index) {
+function missingKeyError(samples: CiphertextSample[], index: number): PlatformError {
   const location = firstLocation(samples, index);
   return new PlatformError(
     'SECRET_KEY_MISSING',
@@ -233,12 +189,7 @@ function missingKeyError(samples, index) {
   );
 }
 
-/**
- * @param {CiphertextSample[]} samples 密文样例
- * @param {number} index 优先展示的样例下标
- * @returns {PlatformError}
- */
-function invalidKeyError(samples, index) {
+function invalidKeyError(samples: CiphertextSample[], index: number): PlatformError {
   const location = firstLocation(samples, index);
   return new PlatformError(
     'SECRET_KEY_INVALID',
@@ -247,11 +198,7 @@ function invalidKeyError(samples, index) {
   );
 }
 
-/**
- * @param {CiphertextSample} sample 解密失败的密文样例
- * @returns {PlatformError}
- */
-function mismatchKeyError(sample) {
+function mismatchKeyError(sample: CiphertextSample): PlatformError {
   return new PlatformError(
     'SECRET_KEY_MISMATCH',
     `secret.key 与数据库密文不匹配（表 ${sample.table}，列 ${sample.column}）；${RECOVERY_GUIDANCE}`,
@@ -259,14 +206,12 @@ function mismatchKeyError(sample) {
   );
 }
 
-/**
- * 用显式 key 校验数据库密文样例；无密文时返回 { checked: false }。
- * @param {NodeSqliteDatabase} db 数据库连接
- * @param {Buffer} key 32 字节密钥
- * @param {CiphertextSample[]} [samples] 密文样例（缺省时现场枚举）
- * @returns {{ checked: boolean, locations: number, samples: number }}
- */
-export function assertKeyBufferMatchesDatabase(db, key, samples = collectCiphertextSamples(db)) {
+/** 用显式 key 校验数据库密文样例；无密文时返回 { checked: false }。 */
+export function assertKeyBufferMatchesDatabase(
+  db: PlatformDatabase,
+  key: Buffer,
+  samples: CiphertextSample[] = collectCiphertextSamples(db),
+): KeyCheckSummary {
   if (!samples.length) return { checked: false, locations: 0, samples: 0 };
   for (const sample of samples) {
     for (const value of sample.values) {
@@ -284,13 +229,17 @@ export function assertKeyBufferMatchesDatabase(db, key, samples = collectCiphert
  * 初始化/恢复前的 fail-fast：
  * - 无密文：允许无 key（不生成 key）；
  * - 有密文：缺 key / 长度非 32 / 样例解密失败均抛 PlatformError（库不修改）。
- * @param {{ db: NodeSqliteDatabase, keyPath: string }} params 打开的库与 secret.key 路径
- * @returns {{ checked: boolean, locations: number, samples: number }}
  */
-export function assertSecretKeyMatchesDatabase({ db, keyPath }) {
+export function assertSecretKeyMatchesDatabase({
+  db,
+  keyPath,
+}: {
+  db: PlatformDatabase;
+  keyPath: string;
+}): KeyCheckSummary {
   const samples = collectCiphertextSamples(db);
   if (!samples.length) return { checked: false, locations: 0, samples: 0 };
-  let state;
+  let state: SecretKeyState;
   try {
     state = inspectSecretKeyFile(keyPath);
   } catch (err) {
@@ -307,10 +256,8 @@ export function assertSecretKeyMatchesDatabase({ db, keyPath }) {
 /**
  * 显式生成 secret.key（0600）。不覆盖已有有效 key；已有异常长度 key 时拒绝。
  * 初始化路径不得调用本函数：空库无 key 必须保持无 key。
- * @param {string} keyPath secret.key 绝对路径
- * @returns {Buffer} 32 字节密钥
  */
-export function generateSecretKey(keyPath) {
+export function generateSecretKey(keyPath: string): Buffer {
   const state = inspectSecretKeyFile(keyPath);
   if (state.present) {
     if (!state.valid) throw invalidKeyError([], 0);

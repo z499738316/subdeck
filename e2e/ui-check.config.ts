@@ -61,7 +61,8 @@ export default defineConfig({
     locale: 'zh-CN',
   },
   webServer: {
-    command: 'npm run build:web && node --no-warnings server.js',
+    // 唯一测试路径：布局自检从构建产物 dist 启动，不跑源码入口。
+    command: 'npm run build:web && npm run build:backend && node --no-warnings dist/server.js',
     cwd: root,
     url: `${baseURL}/health`,
     reuseExistingServer: false,

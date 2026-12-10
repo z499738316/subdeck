@@ -52,6 +52,15 @@ function run(cmd, args, env) {
     console.error('[e2e] build:web 失败，未启动 shard');
     process.exit(build.status || 1);
   }
+  const backend = spawnSync('npm', ['run', 'build:backend'], {
+    cwd: root,
+    stdio: 'inherit',
+    env: process.env,
+  });
+  if (backend.status !== 0) {
+    console.error('[e2e] build:backend 失败，未启动 shard');
+    process.exit(backend.status || 1);
+  }
 
   const jobs = [];
   for (let i = 0; i < shards; i += 1) {

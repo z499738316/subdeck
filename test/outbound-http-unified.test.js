@@ -11,12 +11,13 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-function listFiles(dir, suffix = '.js') {
+function listFiles(dir, suffixes = ['.js', '.ts']) {
   const out = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...listFiles(full, suffix));
-    else if (entry.isFile() && entry.name.endsWith(suffix)) out.push(full);
+    if (entry.isDirectory()) out.push(...listFiles(full, suffixes));
+    else if (entry.isFile() && suffixes.some((suffix) => entry.name.endsWith(suffix)))
+      out.push(full);
   }
   return out;
 }

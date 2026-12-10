@@ -143,6 +143,10 @@ const SPEC_RE = /(?:from\s+|import\(\s*)['"](\.[^'"]+)['"]/g;
 
 function resolveSpecifier(fromFile, spec) {
   const abs = path.resolve(path.dirname(fromFile), spec);
+  // dist/ 是构建产物，公开导出树不包含；其存在性由 npm test 的 dist 契约用例校验。
+  if (abs === path.join(root, 'dist') || abs.startsWith(`${path.join(root, 'dist')}${path.sep}`)) {
+    return abs;
+  }
   for (const candidate of [
     abs,
     `${abs}.js`,
@@ -150,8 +154,16 @@ function resolveSpecifier(fromFile, spec) {
     `${abs}.ts`,
     `${abs}.tsx`,
     path.join(abs, 'index.js'),
+    path.join(abs, 'index.ts'),
   ]) {
     if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+  }
+  // TS ESM 写法：源码里的 `./x.js` 指向磁盘上的 `./x.ts`。
+  if (/\.(js|mjs|cjs)$/.test(abs)) {
+    const stripped = abs.replace(/\.(js|mjs|cjs)$/, '');
+    for (const ext of ['.ts', '.tsx']) {
+      if (fs.existsSync(`${stripped}${ext}`)) return `${stripped}${ext}`;
+    }
   }
   return null;
 }

@@ -83,7 +83,7 @@ test('AC-09/10 本地目录边界：相对/根/数据目录/仓库/静态根/系
     '/',
     ctx.dir,
     REPO_ROOT,
-    path.join(REPO_ROOT, 'public'),
+    path.join(REPO_ROOT, 'dist', 'public'),
     '/etc/backups',
     symlink,
     unwritable,

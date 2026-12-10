@@ -9,7 +9,7 @@ import test from 'node:test';
 import { initDb } from '../src/platform/db.js';
 import { readMigrations } from '../src/platform/migrations/runner.js';
 
-const SQL_DIR = path.join(process.cwd(), 'src', 'platform', 'migrations', 'sql');
+const SQL_DIR = path.join(process.cwd(), 'dist', 'src', 'platform', 'migrations', 'sql');
 
 function tempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-006-'));

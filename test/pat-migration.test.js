@@ -10,7 +10,7 @@ import test from 'node:test';
 import { initDb } from '../src/platform/db.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
-const SQL_DIR = path.join(REPO_ROOT, 'src', 'platform', 'migrations', 'sql');
+const SQL_DIR = path.join(REPO_ROOT, 'dist', 'src', 'platform', 'migrations', 'sql');
 
 const NEW_006_TABLES = [
   'monitor_maintenance_windows',

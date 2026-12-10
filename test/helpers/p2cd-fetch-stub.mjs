@@ -2,7 +2,7 @@
 // 通过 NODE_OPTIONS=--import 注入到临时子进程，生产代码不感知。
 // 生产默认出站已改为 undici 统一传输（不读全局 fetch），因此这里同时替换
 // 统一传输的测试实现，保证合成实例仍零真实外呼。
-import { setOutboundFetchImpl } from '../../src/infra/outbound-http.js';
+import { setOutboundFetchImpl } from '../../dist/src/infra/outbound-http.js';
 
 const STUB_ORIGIN = 'https://stub.example.com';
 const nativeFetch = globalThis.fetch.bind(globalThis);

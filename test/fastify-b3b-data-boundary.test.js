@@ -84,7 +84,7 @@ function assertBaseline(db) {
 
 function migrateFixture(fixture, target) {
   const result = run(process.execPath, [
-    'scripts/migrate-2.10.2-to-3.0.mjs',
+    'dist/scripts/migrate-2.10.2-to-3.0.mjs',
     '--source-db',
     fixture.dbPath,
     '--key-file',
@@ -100,9 +100,19 @@ function migrateFixture(fixture, target) {
 test('空 3.0 baseline：db-migrate apply 幂等、49 表、无 legacy 列、integrity ok', () => {
   const dir = makeTempDir();
   try {
-    const first = run(process.execPath, ['scripts/db-migrate.mjs', 'apply', '--data-dir', dir]);
+    const first = run(process.execPath, [
+      'dist/scripts/db-migrate.mjs',
+      'apply',
+      '--data-dir',
+      dir,
+    ]);
     assert.equal(first.status, 0, first.stderr || first.stdout);
-    const second = run(process.execPath, ['scripts/db-migrate.mjs', 'apply', '--data-dir', dir]);
+    const second = run(process.execPath, [
+      'dist/scripts/db-migrate.mjs',
+      'apply',
+      '--data-dir',
+      dir,
+    ]);
     assert.equal(second.status, 0, second.stderr || second.stdout);
     const db = new Database(path.join(dir, 'subdeck.db'));
     try {

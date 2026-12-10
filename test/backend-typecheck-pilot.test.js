@@ -41,21 +41,21 @@ const SHARED_TOP_LEVEL_FILES = [
 ];
 const SHARED_FILES = [...PILOT_FILES, ...SHARED_TOP_LEVEL_FILES];
 const PLATFORM_FILES = [
-  'src/platform/db.js',
-  'src/platform/errors.js',
-  'src/platform/database-file.js',
-  'src/platform/crypto.js',
-  'src/platform/backup.js',
-  'src/platform/restore.js',
-  'src/platform/migrations/runner.js',
-  'src/platform/migrations/sql-guard.js',
-  'src/platform/migrator/plan.js',
-  'src/platform/migrator/mapping.js',
-  'src/platform/migrator/report.js',
-  'src/platform/migrator/preflight.js',
-  'src/platform/migrator/etl.js',
-  'src/platform/migrator/verify.js',
-  'src/platform/migrator/migrator.js',
+  'src/platform/db.ts',
+  'src/platform/errors.ts',
+  'src/platform/database-file.ts',
+  'src/platform/crypto.ts',
+  'src/platform/backup.ts',
+  'src/platform/restore.ts',
+  'src/platform/migrations/runner.ts',
+  'src/platform/migrations/sql-guard.ts',
+  'src/platform/migrator/plan.ts',
+  'src/platform/migrator/mapping.ts',
+  'src/platform/migrator/report.ts',
+  'src/platform/migrator/preflight.ts',
+  'src/platform/migrator/etl.ts',
+  'src/platform/migrator/verify.ts',
+  'src/platform/migrator/migrator.ts',
 ];
 const CHECKED_FILES = [...SHARED_FILES, ...PLATFORM_FILES];
 const DECLARATION_FILE = 'types/node-sqlite.d.ts';
@@ -77,7 +77,7 @@ const listPlatformSourceFiles = () =>
   fs
     .readdirSync(path.join(ROOT, 'src/platform'), { recursive: true })
     .map((entry) => String(entry).split(path.sep).join('/'))
-    .filter((rel) => rel.endsWith('.js'))
+    .filter((rel) => rel.endsWith('.ts'))
     .map((rel) => `src/platform/${rel}`)
     .sort();
 const listSharedSourceFiles = () =>
@@ -149,7 +149,7 @@ test('tsconfig.backend.json：extends base，选项冻结、include = 3 shared �
   assert.deepEqual(
     [...PLATFORM_FILES].sort(),
     listPlatformSourceFiles(),
-    `src/platform 下全部 JS 文件必须在受检集合内，当前为 ${PLATFORM_FILES.length} 个`,
+    `src/platform 下全部 TS 文件必须在受检集合内，当前为 ${PLATFORM_FILES.length} 个`,
   );
 });
 

@@ -200,8 +200,8 @@ The admin UI does not offer restore, decryption or package download. Restore pat
 ```bash
 # Read the passphrase from the environment or a hidden terminal prompt; do not pass it as an argument
 read -r -s BACKUP_PASSPHRASE; export BACKUP_PASSPHRASE
-node scripts/backup-decrypt.mjs <package.tar.gz.enc> <new-empty-directory>
-node scripts/db-restore.mjs --backup <new-empty-directory> --data-dir <DATA_DIR>
+node dist/scripts/backup-decrypt.mjs <package.tar.gz.enc> <new-empty-directory>
+node dist/scripts/db-restore.mjs --backup <new-empty-directory> --data-dir <DATA_DIR>
 ```
 
 The CLI writes the decrypted stream to a `0600` temporary file with a `.partial` suffix inside the new `0700` output directory, and publishes the four final files only after GCM authentication, package structure, `SHA256SUMS`, database integrity and DB/key pairing have all passed. Wrong passphrase, tampering, missing entries or a non-empty output directory fails and removes the temporary plaintext together with the directory created for this run. It never accepts a command-line passphrase. `SIGINT`, `SIGTERM` and `SIGHUP` also remove the temporary file before exiting. If the process is killed with `SIGKILL` or the host loses power after decryption has started, a `.partial` plaintext archive can remain in the output directory (file `0600`, directory `0700`); delete that directory or any `.subdeck-restore-*` entry before retrying. The next run cleans a directory that contains only such temporary entries and reuses it. Unencrypted packages can be verified with `SHA256SUMS` and restored directly. Packages encrypted with an older passphrase still need that old passphrase. Rolling back to 4.7.0 only requires the previous image: this release has no new database migrations, automated backups stop, and existing local/remote files are kept.
@@ -214,7 +214,7 @@ The CLI writes the decrypted stream to a `0600` temporary file with a `.partial`
 2. Cold-back up the database and `secret.key`:
 
 ```bash
-node scripts/db-backup.mjs --data-dir <OLD_DATA_DIR> --out <BACKUP_DIR>
+node dist/scripts/db-backup.mjs --data-dir <OLD_DATA_DIR> --out <BACKUP_DIR>
 ```
 
 3. Use a copy for the migration; keep the original untouched:
@@ -247,7 +247,7 @@ Verification and exit codes:
 
 ```bash
 # Host-side restore (data directory outside the repository)
-node scripts/db-restore.mjs --backup <BACKUP_DIR> --data-dir <DATA_DIR> --force
+node dist/scripts/db-restore.mjs --backup <BACKUP_DIR> --data-dir <DATA_DIR> --force
 
 # Inside the default Compose layout (/data) run as the node user and allow the data root
 docker exec -u node <container> node /app/scripts/db-restore.mjs \

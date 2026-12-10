@@ -6,6 +6,7 @@ import { Database, Statement } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as espree from 'espree';
+import { parser as typescriptParser } from 'typescript-eslint';
 
 /*
  * Node 26 `node:sqlite` 语义回归（22.20 → 26.13 差异）。
@@ -34,7 +35,7 @@ function collectSourceFiles() {
     for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
       const rel = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(rel);
-      else if (/\.m?js$/.test(entry.name) && rel !== 'test/node26-sqlite-semantics.test.js') {
+      else if (/\.(m?js|ts)$/.test(entry.name) && rel !== 'test/node26-sqlite-semantics.test.js') {
         files.push(rel);
       }
     }
@@ -45,6 +46,17 @@ function collectSourceFiles() {
 
 function parse(rel) {
   const source = fs.readFileSync(path.join(root, rel), 'utf8');
+  if (rel.endsWith('.ts')) {
+    return {
+      source,
+      ast: typescriptParser.parseForESLint(source, {
+        ecmaVersion: 'latest',
+        sourceType: 'module',
+        range: true,
+        loc: true,
+      }).ast,
+    };
+  }
   return { source, ast: espree.parse(source, { ecmaVersion: 'latest', sourceType: 'module' }) };
 }
 

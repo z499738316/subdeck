@@ -4,8 +4,8 @@
 
 ## 测试形态
 
-- `npm test` → `node --no-warnings --test`，自动发现 `test/*.test.js`；文件数量以实际发现为准，不写死。
-- 每个测试用 `fs.mkdtempSync()` 临时 `DATA_DIR`；HTTP 测试 spawn 临时 `server.js`，随机端口 + mock 上游。
+- `npm test` → 先 `build:backend`，再用 `test/helpers/dist-register.mjs` 把测试对 `src/**` 的运行期 import 映射到 `dist/src/**` 跑 `node --test`；自动发现 `test/*.test.js`，文件数量以实际发现为准，不写死。
+- 每个测试用 `fs.mkdtempSync()` 临时 `DATA_DIR`；HTTP 测试 spawn 临时 `dist/server.js`，随机端口 + mock 上游。
 - 前端：Vitest + RTL + Playwright（真实 Chromium）；`npm run build:web` 必须成功。
 - 重点域：资源/聚合、规则、Legado、TVBox、Sub-Store、AI 网关/协议/工具、认证、日志、公开路径、React 页面/组件/e2e。
 
@@ -13,11 +13,12 @@
 
 ```bash
 npm test
-node --no-warnings --test test/aggregates.test.js
+npm run build:backend && node --no-warnings --import ./test/helpers/dist-register.mjs --test test/aggregates.test.js
 npm run test:web
 npm run e2e
 npm run build:web
-DATA_DIR=$(mktemp -d) PORT=8788 node --no-warnings server.js &
+npm run build:backend
+DATA_DIR=$(mktemp -d) PORT=8788 node --no-warnings dist/server.js &
 curl -fsS http://127.0.0.1:8788/health
 ```
 

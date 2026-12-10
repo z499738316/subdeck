@@ -75,7 +75,9 @@ export default defineConfig({
     locale: 'zh-CN',
   },
   webServer: {
-    command: `${skipBuild ? '' : 'npm run build:web && '}node --no-warnings server.js`,
+    // 唯一测试路径：webServer 从 dist 启动；sharded 模式由 scripts/e2e-sharded.mjs
+    // 统一构建 backend 后置 E2E_SKIP_BUILD=1，避免每个 shard 重复构建。
+    command: `${skipBuild ? '' : 'npm run build:web && npm run build:backend && '}node --no-warnings dist/server.js`,
     cwd: root,
     url: `${baseURL}/health`,
     reuseExistingServer: false,

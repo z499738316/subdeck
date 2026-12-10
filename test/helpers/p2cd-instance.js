@@ -256,7 +256,7 @@ export async function startSyntheticInstance({
     netLogPath,
     env,
   });
-  const child = spawn(process.execPath, ['server.js'], {
+  const child = spawn(process.execPath, ['dist/server.js'], {
     cwd,
     env: childEnv,
     stdio: silent ? ['ignore', 'ignore', 'ignore'] : ['ignore', 'pipe', 'pipe'],

@@ -38,7 +38,7 @@ function freePort() {
 }
 
 function startServer(dataDir, port, onLog) {
-  const child = spawn(process.execPath, ['--no-warnings', 'server.js'], {
+  const child = spawn(process.execPath, ['--no-warnings', 'dist/server.js'], {
     cwd: root,
     env: {
       ...process.env,

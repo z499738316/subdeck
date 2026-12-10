@@ -14,12 +14,12 @@ supersedes: []
 
 Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vite 构建的静态前端、公开资源/聚合端点、内置 MCP 与 AI 聚合；SQLite 持久化，无外部数据库或消息队列；运行时依赖白名单 `fastify`、`@fastify/cookie`、`@fastify/cors`、`@fastify/csrf-protection`、`@fastify/env`、`@fastify/error`、`@fastify/etag`、`@fastify/helmet`、`@fastify/multipart`、`@fastify/rate-limit`、`@fastify/request-context`、`@fastify/static`、`nodemailer`（4.13.0 起）、`pino`（3.0.1 起）、`undici`（4.12.0 起）。单 Docker 镜像、单容器，适合个人/小团队。
 
-默认入口是 Fastify：源码 `server.js` → `src/entry/fastify-entry.js`（`initDb` → `buildApp` → listen → 后台任务）；4.18.0 起生产与 Docker 运行 `tsc` 构建产物 `dist/server.js`（源码结构不变），开发仍可 `npm run start:src` / `npm run dev` 直跑源码；管理 API 为 `/api/v1`；旧 `/api` 与 4.0 的 `/deck/api/v1` 管理路径均 404（4.1 起 `/deck` 前缀整体移除，不做 301/308）。3.0 起旧 HTTP/旧装配/旧门面已删除，无回退开关；未迁移的 2.10.2 库由 `initDb` fail-fast（`DATABASE_NOT_EMPTY_UNMIGRATED`）。
+默认入口是 Fastify：源码 `server.js` → `src/entry/fastify-entry.js`（`initDb` → `buildApp` → listen → 后台任务）；4.18.0 起生产、Docker、开发与测试都运行 `tsc` 构建产物 `dist/`（源码结构不变；`npm run dev` 先构建再运行 `dist/server.js`，不保留源码直跑）；管理 API 为 `/api/v1`；旧 `/api` 与 4.0 的 `/deck/api/v1` 管理路径均 404（4.1 起 `/deck` 前缀整体移除，不做 301/308）。3.0 起旧 HTTP/旧装配/旧门面已删除，无回退开关；未迁移的 2.10.2 库由 `initDb` fail-fast（`DATABASE_NOT_EMPTY_UNMIGRATED`）。
 
 ### 1.1 3.0 横切与数据基线（3.0 基线）
 
 - Fastify 入口已装配 3.0 横切：requestId（`x-request-id` 与 `error.requestId`）、统一错误体 `{error:{code,message,fieldErrors,requestId,details?}}`、认证/Cookie/登录限流、PAT Bearer 认证与路由级权限、CSRF Origin 校验、访问日志/499/hijack、安全头、404/405+`Allow`、body/query 语义与限流骨架。`server.js` 默认加载该入口，不再经过旧 HTTP 层；迁移期骨架与测试已在 3.0 中替换。
-- 3.0 数据入口是 `src/platform/db.js` 的 `initDb()`：默认入口启动时显式调用；只在显式调用/CLI 时建库、校验 `secret.key` 并应用 baseline；`docs/schema-3.0.md` 是 3.0 schema 唯一契约；2.10.2→3.0 用 `scripts/migrate-2.10.2-to-3.0.mjs`，备份/恢复用 `scripts/db-backup.mjs`/`scripts/db-restore.mjs`。旧 HTTP/旧 DB 已删除，不再承担默认读写；2.10.2 数据必须先迁移，未迁移库由默认入口 fail-fast。
+- 3.0 数据入口是 `src/platform/db.ts` 的 `initDb()`：默认入口启动时显式调用；只在显式调用/CLI 时建库、校验 `secret.key` 并应用 baseline；`docs/schema-3.0.md` 是 3.0 schema 唯一契约；2.10.2→3.0 用 `dist/scripts/migrate-2.10.2-to-3.0.mjs`，备份/恢复用 `dist/scripts/db-backup.mjs`/`dist/scripts/db-restore.mjs`（需先 `npm run build:backend`）。旧 HTTP/旧 DB 已删除，不再承担默认读写；2.10.2 数据必须先迁移，未迁移库由默认入口 fail-fast。
 - requestId 在 `access_logs.request_id`/`audit_logs.request_id` 使用同名列；`auth_sessions` 保存会话 token 的 SHA-256，进程重启/升级后登录态仍有效（从 2.10.2 首次切换仍需重新登录一次）。
 
 ## 2. 进程与端口
@@ -36,7 +36,7 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 
 | 路径 | 内容 |
 | --- | --- |
-| `DATA_DIR` | 运行数据根目录；进程默认解析为仓库 `data/`，但 3.0 `initDb` 拒绝仓库 `data/`，本地运行必须显式指定仓库外目录；容器内标准路径为 `/data` |
+| `DATA_DIR` | 运行数据根目录；未显式设置时按运行入口解析（源码直跑为仓库 `data/`，dist 运行为仓库 `dist/data`），两者都会被 3.0 `initDb` 拒绝；本地/容器运行必须显式指定仓库外目录，容器内标准路径为 `/data` |
 | `DATA_DIR/subdeck.db` | 资源、聚合、版本历史、设置、体检、主机与服务监控、MCP、AI 用量、通知等 SQLite 数据；3.0 baseline 共 56 张表（含 `app_meta` / `auth_sessions`，4.6.0 新增 `aggregate_access_keys`，4.7.0 新增 `pat_tokens`，4.9.0 新增 `subscription_node_stats` / `subscription_node_stats_state`，4.10.0 新增 `monitor_maintenance_windows` / `monitor_maintenance_notify_state` / `status_page_events` / `status_page_event_updates` / `resource_change_notify_state`，4.11.0 新增 `ai_request_samples`；`family_services` / `family_service_checks` 只在 2.10.2 备份中，迁移跳过）；监控表为 `hosts` / `host_samples` / `host_install_links` / `service_monitors` / `service_heartbeats`，状态页设置键为 `monitor_status_page_*`；服务监控还保存 `assertions_json`/`last_failure_reason` 追加列；维护窗口与状态页事件只存范围类型/监控 id/分组名，不存目标；`host_install_links` 只存短链接 id 的 SHA-256、token 哈希、基地址、TTL 与已用时间 |
 | `DATA_DIR/secret.key` | AES-256-GCM 密钥，解密 AI Key、通知配置、MCP 配置、主机 token、服务监控目标、服务状态页 token 等；2.10.2 备份中的旧家庭服务 URL 不迁移到 3.0；必须与 DB 一起备份 |
 | `DATA_DIR/substore/` | 内置订阅转换引擎数据；Compose 可额外映射到 `./substore-data` |
@@ -69,7 +69,7 @@ src/http/fastify/        Fastify 横切与路由：auth/csrf/request-guards/rate
   contracts/             /api/v1 路由契约模块（195 操作；API_ROUTES/API_SCHEMAS 是契约单一事实来源）
   routes/                按领域拆分的路由插件（b3c/b4/b5a/b5b/资源/聚合/订阅/通知/日志/设置）
 contracts/openapi.json   生成的 OpenAPI 契约（148 路径 / 195 操作）
-src/platform/            3.0 数据基线：db.js(initDb)、migrations、migrator、backup/restore、crypto
+src/platform/            3.0 数据基线：db.ts(initDb)、migrations、migrator、backup/restore、crypto
 src/infra/               配置、客户端 IP/TRUST_PROXY、日志、代理 socket、内嵌 Sub-Store、banners、
                          统一出站传输 outbound-http.js（undici + 已校验地址固定连接，4.12.0）
 src/modules/             领域模块
@@ -96,7 +96,7 @@ DESIGN.md                 视觉契约（值以 web/src/styles/tokens.css 为准
 npm ci
 npm run dev                 # 后端，长驻
 npm run dev:web             # 前端 Vite，长驻
-npm test                    # 后端 node:test
+npm test                    # 后端 node:test：先 build:backend，再用 dist loader 跑 dist（需先 build:web）
 npm run test:web            # 前端 Vitest
 npm run e2e                 # Playwright
 npm run lint                # 变更文件 ESLint
@@ -110,7 +110,7 @@ npm run gate:test           # gate:dev + 后端/前端/e2e
 npm run docs:check          # 文档治理校验
 ```
 
-本地隔离实例（dist）：`npm run build:web && npm run build:backend`，然后 `DATA_DIR=$(mktemp -d) PORT=8788 node --no-warnings dist/server.js`，`curl -fsS http://127.0.0.1:8788/health`；开发可改用 `npm run dev`（源码直跑，无构建）。
+本地隔离实例（dist）：`npm run build:web && npm run build:backend`，然后 `DATA_DIR=$(mktemp -d) PORT=8788 node --no-warnings dist/server.js`，`curl -fsS http://127.0.0.1:8788/health`；开发用 `npm run dev`（先构建 backend，再运行 dist）。
 
 ## 7. 角色边界
 

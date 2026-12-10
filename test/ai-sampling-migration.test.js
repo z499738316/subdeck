@@ -14,7 +14,7 @@ import { generateSecretKey } from '../src/platform/crypto.js';
 import { applyMigrations, readMigrations } from '../src/platform/migrations/runner.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SQL_DIR = path.join(ROOT, 'src/platform/migrations/sql');
+const SQL_DIR = path.join(ROOT, 'dist/src/platform/migrations/sql');
 
 function makeTempDir(prefix) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));

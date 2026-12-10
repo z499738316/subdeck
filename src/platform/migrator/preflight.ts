@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Database } from 'node:sqlite';
+import type { PlatformDatabase } from '../../types/db.js';
 import { PlatformError } from '../errors.js';
 import { assertAllowedDataDirPath } from '../database-file.js';
 import {
@@ -22,43 +23,27 @@ import { SOURCE_COLUMN_COUNTS, SOURCE_TABLES } from './plan.js';
 // -journal 与 -wal/-shm 同口径：源库可能处于未完成事务，immutable 只读会忽略回滚。
 const SOURCE_SIDECARS = Object.freeze(['-wal', '-shm', '-journal']);
 
-/**
- * @param {NodeSqliteDatabase} db 源库连接
- * @returns {string[]} 用户表名（sqlite_master.name 为 TEXT）
- */
-function listTables(db) {
+function listTables(db: PlatformDatabase): string[] {
   // sqlite_master.name 是 TEXT 列；SQLOutputValue[] 在此收窄为 string[]。
-  return /** @type {string[]} */ (
-    db
-      .prepare(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
-      )
-      .all()
-      .map((row) => row.name)
-  );
+  return db
+    .prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+    )
+    .all()
+    .map((row) => row.name) as string[];
 }
 
-/**
- * @param {NodeSqliteDatabase} db 数据库连接
- * @param {string} table 表名
- * @returns {string[]} 列名（PRAGMA table_info 的 name 为 TEXT）
- */
-function tableColumns(db, table) {
+function tableColumns(db: PlatformDatabase, table: string): string[] {
   // table_info 的 name 列是 TEXT；SQLOutputValue[] 在此收窄为 string[]。
-  return /** @type {string[]} */ (
-    db
-      .prepare(`PRAGMA table_info("${table}")`)
-      .all()
-      .map((row) => row.name)
-  );
+  return db
+    .prepare(`PRAGMA table_info("${table}")`)
+    .all()
+    .map((row) => row.name) as string[];
 }
 
-/**
- * @param {string} filePath 源数据库绝对路径
- * @returns {NodeSqliteDatabase} 只读连接（调用方负责 close）
- */
-export function openImmutableReadOnly(filePath) {
-  let db;
+/** 只读连接（调用方负责 close），不创建 -wal/-shm。 */
+export function openImmutableReadOnly(filePath: string): PlatformDatabase {
+  let db: PlatformDatabase;
   try {
     db = new Database(`${pathToFileURL(filePath).href}?immutable=1`, { readOnly: true });
   } catch (err) {
@@ -73,9 +58,8 @@ export function openImmutableReadOnly(filePath) {
   return db;
 }
 
-/** @param {string} sourceDb 源数据库路径 */
-function assertSourceFile(sourceDb) {
-  let stat;
+function assertSourceFile(sourceDb: string): void {
+  let stat: fs.Stats;
   try {
     stat = fs.lstatSync(sourceDb);
   } catch {
@@ -95,12 +79,8 @@ function assertSourceFile(sourceDb) {
   }
 }
 
-/**
- * @param {string} keyFile secret.key 绝对路径
- * @returns {Buffer} 32 字节密钥
- */
-function readKeyFile(keyFile) {
-  let stat;
+function readKeyFile(keyFile: string): Buffer {
+  let stat: fs.Stats;
   try {
     stat = fs.lstatSync(keyFile);
   } catch {
@@ -116,8 +96,7 @@ function readKeyFile(keyFile) {
   return state.key;
 }
 
-/** @param {NodeSqliteDatabase} db 只读源库连接 */
-function assertTableFingerprint(db) {
+function assertTableFingerprint(db: PlatformDatabase): void {
   const actual = listTables(db);
   const expected = new Set(SOURCE_TABLES);
   const extra = actual.filter((name) => !expected.has(name));
@@ -141,8 +120,7 @@ function assertTableFingerprint(db) {
   }
 }
 
-/** @param {NodeSqliteDatabase} db 只读源库连接 */
-function checkIntegrity(db) {
+function checkIntegrity(db: PlatformDatabase): void {
   const integrity = db
     .prepare('PRAGMA integrity_check')
     .all()
@@ -155,10 +133,13 @@ function checkIntegrity(db) {
 
 /**
  * 预检源库 + key；返回只读连接与主库 SHA256。连接由调用方关闭。
- * @param {{ sourceDb: string, keyFile: string }} params 源库与 secret.key 绝对路径
- * @returns {{ db: NodeSqliteDatabase, key: Buffer, sourceSha256: string, ciphertextLocations: number }}
  */
-export function preflightSource({ sourceDb, keyFile }) {
+export function preflightSource({ sourceDb, keyFile }: { sourceDb: string; keyFile: string }): {
+  db: PlatformDatabase;
+  key: Buffer;
+  sourceSha256: string;
+  ciphertextLocations: number;
+} {
   assertSourceFile(sourceDb);
   const key = readKeyFile(keyFile);
   const sourceSha256 = sha256File(sourceDb);
@@ -175,13 +156,10 @@ export function preflightSource({ sourceDb, keyFile }) {
   }
 }
 
-/**
- * @param {string} targetDir 目标数据目录
- * @returns {string | null} 已迁移目标记录的源 SHA256；不适用时为 null
- */
-function migratedSourceSha(targetDir) {
+/** 已迁移目标记录的源 SHA256；不适用时为 null。 */
+function migratedSourceSha(targetDir: string): string | null {
   const dbPath = path.join(targetDir, 'subdeck.db');
-  let db;
+  let db: PlatformDatabase;
   try {
     db = openImmutableReadOnly(dbPath);
   } catch {
@@ -202,11 +180,22 @@ function migratedSourceSha(targetDir) {
 /**
  * 目标预检：新/空目录；若已有 subdeck.db 且是同一源的迁移结果，则幂等。
  * dataDir 先做字面 + realpath 策略检查（拒绝符号链接/根/`/data`/仓库 data）。
- * @param {{ dataDir: string, sourceSha256: string, allowDataRoot?: boolean }} params
- * @returns {{ targetDir: string, created: boolean, alreadyMigrated: boolean, previousSourceSha256: string | null }}
  */
-export function preflightTarget({ dataDir, sourceSha256, allowDataRoot = false }) {
-  let resolved;
+export function preflightTarget({
+  dataDir,
+  sourceSha256,
+  allowDataRoot = false,
+}: {
+  dataDir: string;
+  sourceSha256: string;
+  allowDataRoot?: boolean;
+}): {
+  targetDir: string;
+  created: boolean;
+  alreadyMigrated: boolean;
+  previousSourceSha256: string | null;
+} {
+  let resolved: { literal: string; real: string; existed: boolean };
   try {
     resolved = assertAllowedDataDirPath(dataDir, { label: 'dataDir', allowDataRoot });
   } catch (err) {
@@ -247,9 +236,14 @@ export function preflightTarget({ dataDir, sourceSha256, allowDataRoot = false }
 
 /**
  * 迁移结束后确认源主库未被改动、且没有生成 -wal/-shm/-journal。
- * @param {{ sourceDb: string, sourceSha256: string }} params
  */
-export function assertSourceUnchanged({ sourceDb, sourceSha256 }) {
+export function assertSourceUnchanged({
+  sourceDb,
+  sourceSha256,
+}: {
+  sourceDb: string;
+  sourceSha256: string;
+}): void {
   for (const suffix of SOURCE_SIDECARS) {
     if (fs.existsSync(`${sourceDb}${suffix}`)) {
       throw new PlatformError(

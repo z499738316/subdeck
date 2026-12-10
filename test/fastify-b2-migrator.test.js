@@ -16,7 +16,7 @@ import { CIPHERTEXT_COLUMNS, SETTINGS_CIPHERTEXT_KEYS } from '../src/platform/cr
  * 幂等/不同源、失败不发布、app_meta 与报告脱敏。
  */
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const CLI_PATH = path.join(REPO_ROOT, 'scripts', 'migrate-2.10.2-to-3.0.mjs');
+const CLI_PATH = path.join(REPO_ROOT, 'dist', 'scripts', 'migrate-2.10.2-to-3.0.mjs');
 
 function makeTempDir(prefix = 'subdeck-b2-migrator-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));

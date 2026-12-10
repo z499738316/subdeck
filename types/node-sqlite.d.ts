@@ -13,15 +13,10 @@
  * - 移除条件：上游 `@types/node` 一旦声明 `Database`，删除本文件并从 `tsconfig.backend.json`
  *   的 include 移除；契约测试与 `npm run typecheck:backend` 会验证缺口仍被补齐。
  * - 纯类型声明，不改变运行期 import（仍是 `import { Database } from 'node:sqlite'`）。
- * - JSDoc 侧另提供三个全局类型别名（仅类型，不是运行期导出）：`NodeSqliteDatabase`
- *   （`Database` 实例）、`NodeSqliteOutputValue`（SQL 结果值联合）与 `NodeFsDirent`
- *   （`fs.Dirent`），供 `src/platform` 的 JSDoc 引用，避免业务注释里出现 `import(...)`
- *   写法被导入图扫描误判为动态 import。
+ * - 批次 1 起 `src/platform/**` 已迁 TS，不再需要 JSDoc 全局别名；原
+ *   `NodeSqliteDatabase`/`NodeSqliteOutputValue`/`NodeFsDirent` 三个别名已删除，
+ *   平台类型统一由 `src/types/db.ts` 以 `import type` 提供。
  */
 declare module 'node:sqlite' {
   export { DatabaseSync as Database };
 }
-
-declare type NodeSqliteDatabase = import('node:sqlite').Database;
-declare type NodeSqliteOutputValue = import('node:sqlite').SQLOutputValue;
-declare type NodeFsDirent = import('node:fs').Dirent;

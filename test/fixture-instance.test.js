@@ -139,7 +139,7 @@ async function runLegacyFixtureFailFast() {
     fs.copyFileSync(path.join(FIXTURE_DIR, 'subdeck.db'), path.join(dataDir, 'subdeck.db'));
     fs.copyFileSync(path.join(FIXTURE_DIR, 'secret.key'), path.join(dataDir, 'secret.key'));
     fs.chmodSync(path.join(dataDir, 'secret.key'), 0o600);
-    const child = spawn(process.execPath, ['--no-warnings', 'server.js'], {
+    const child = spawn(process.execPath, ['--no-warnings', 'dist/server.js'], {
       cwd: path.join(import.meta.dirname, '..'),
       env: {
         ...process.env,

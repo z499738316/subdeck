@@ -96,7 +96,7 @@ async function startFakeBundle(dataDir, options = {}) {
 }
 
 async function spawnServer(env) {
-  const child = spawn(process.execPath, ['--no-warnings', 'server.js'], {
+  const child = spawn(process.execPath, ['--no-warnings', 'dist/server.js'], {
     cwd: root,
     env: { ...process.env, ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
