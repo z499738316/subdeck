@@ -39,29 +39,41 @@ const NAME_RE = /^[a-z][a-z0-9_]{1,63}$/;
 
 /**
  * 工具记录：一条记录同时驱动声明、执行、时间线与 MCP 元数据。
- * @typedef {object} ToolRecord
- * @property {string} name 工具名（NAME_RE）
- * @property {string} title 展示标题
- * @property {string} description 发给模型的说明
- * @property {(...args: unknown[]) => unknown} handler 执行入口
- * @property {string} category TOOL_CATEGORIES 之一
- * @property {string} risk TOOL_RISKS 之一
- * @property {readonly string[]} scopes TOOL_SCOPES 子集
- * @property {Record<string, unknown>} inputSchema OpenAI function 参数 schema
- * @property {(...args: unknown[]) => string} label 时间线展示
- * @property {(...args: unknown[]) => string} describe 时间线详情
- * @property {(...args: unknown[]) => unknown} summarize 结果摘要
- * @property {boolean} [defaultEnabled] 默认开关，缺省视为开启
- * @property {boolean} [mcpExposed] 是否对 MCP 暴露，缺省视为暴露
  */
+interface ToolRecord {
+  /** 工具名（NAME_RE） */
+  name: string;
+  /** 展示标题 */
+  title: string;
+  /** 发给模型的说明 */
+  description: string;
+  /** 执行入口 */
+  handler: (...args: unknown[]) => unknown;
+  /** TOOL_CATEGORIES 之一 */
+  category: string;
+  /** TOOL_RISKS 之一 */
+  risk: string;
+  /** TOOL_SCOPES 子集 */
+  scopes: readonly string[];
+  /** OpenAI function 参数 schema */
+  inputSchema: Record<string, unknown>;
+  /** 时间线展示 */
+  label: (...args: unknown[]) => string;
+  /** 时间线详情 */
+  describe: (...args: unknown[]) => string;
+  /** 结果摘要 */
+  summarize: (...args: unknown[]) => unknown;
+  /** 默认开关，缺省视为开启 */
+  defaultEnabled?: boolean;
+  /** 是否对 MCP 暴露，缺省视为暴露 */
+  mcpExposed?: boolean;
+}
 
 /**
  * 校验并冻结工具记录。任何字段缺失都在启动/测试阶段直接报错，
  * 避免出现“声明了但执行不到”或 MCP 展示与执行不一致。
- * @param {ToolRecord[]} records
- * @returns {readonly ToolRecord[]}
  */
-export function createToolRegistry(records) {
+export function createToolRegistry(records: ToolRecord[]): readonly ToolRecord[] {
   const errors = validateToolRegistry(records);
   if (errors.length) {
     throw new Error(`工具注册表无效：${errors.join('；')}`);
@@ -80,11 +92,9 @@ export function createToolRegistry(records) {
 
 /**
  * 校验工具记录集合；返回错误文案数组，空数组表示合法。
- * @param {unknown} records
- * @returns {string[]}
  */
-export function validateToolRegistry(records) {
-  const errors = [];
+export function validateToolRegistry(records: unknown): string[] {
+  const errors: string[] = [];
   if (!Array.isArray(records) || !records.length) {
     return ['工具记录不能为空'];
   }
@@ -112,7 +122,8 @@ export function validateToolRegistry(records) {
     if (!Array.isArray(record.scopes) || !record.scopes.length) {
       errors.push(`${record.name} scopes 不能为空`);
     } else if (
-      /** @type {readonly string[]} */ (record.scopes).some((scope) => !TOOL_SCOPES.includes(scope))
+      // 边界：已通过 Array.isArray + 非空校验，这里只恢复数组元素类型。
+      (record.scopes as readonly string[]).some((scope) => !TOOL_SCOPES.includes(scope))
     ) {
       errors.push(`${record.name} scopes 含未知值`);
     }
@@ -130,10 +141,8 @@ export function validateToolRegistry(records) {
 
 /**
  * 生成 OpenAI Chat Completions 的 function 声明。
- * @param {ToolRecord} record
- * @returns {Record<string, unknown>}
  */
-export function toOpenAiSpec(record) {
+export function toOpenAiSpec(record: ToolRecord): Record<string, unknown> {
   return {
     type: 'function',
     function: {
@@ -150,10 +159,8 @@ export function toOpenAiSpec(record) {
 
 /**
  * MCP tools/list 的声明（比 OpenAI 少 function 包装，多 annotations）。
- * @param {ToolRecord} record
- * @returns {Record<string, unknown>}
  */
-export function toMcpTool(record) {
+export function toMcpTool(record: ToolRecord): Record<string, unknown> {
   return {
     name: record.name,
     title: record.title,

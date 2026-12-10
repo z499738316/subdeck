@@ -46,7 +46,7 @@ const FIXTURE = {
   'README.en.md': '# Sub-Deck\n\nCurrent version: **1.2.3** (source of truth: `package.json`).\n',
   'src/modules/mcp-server/core/constants.js':
     "// 1.2.3 起新增兜底（历史注释不改）\nexport const V = packageInfo.version || '1.2.3';\n",
-  'src/shared/agent-version.js':
+  'src/shared/agent-version.ts':
     "export const AGENT_VERSION_PATTERN = /^\\d+\\.\\d+\\.\\d+$/;\nexport const AGENT_VERSION = '1.2.3';\n",
   'CHANGELOG.md': [
     '# 版本历史',

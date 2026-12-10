@@ -10,10 +10,8 @@ const BASE62_MIN = Math.floor(256 / BASE62_ALPHABET.length) * BASE62_ALPHABET.le
 
 /**
  * 拒绝采样生成 base62；结果只含字母数字。
- * @param {number} length 目标长度（正整数）
- * @returns {string}
  */
-export function randomBase62(length) {
+export function randomBase62(length: number): string {
   const size = Number(length);
   if (!Number.isSafeInteger(size) || size <= 0) throw new RangeError('length 必须是正整数');
   let out = '';
@@ -30,20 +28,15 @@ export function randomBase62(length) {
 
 /**
  * 字符串的 SHA-256 十六进制摘要。
- * @param {unknown} value
- * @returns {string}
  */
-export function sha256Hex(value) {
+export function sha256Hex(value: unknown): string {
   return crypto.createHash('sha256').update(String(value)).digest('hex');
 }
 
 /**
  * 常量时间比较；长度不同直接 false。
- * @param {unknown} left
- * @param {unknown} right
- * @returns {boolean}
  */
-export function safeEqualText(left, right) {
+export function safeEqualText(left: unknown, right: unknown): boolean {
   const a = Buffer.from(String(left ?? ''));
   const b = Buffer.from(String(right ?? ''));
   if (a.length !== b.length) return false;

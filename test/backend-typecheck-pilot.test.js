@@ -14,30 +14,30 @@ import { GATE_DEV_STEPS } from '../scripts/lib/gate-steps.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const TSC = path.join(ROOT, 'node_modules', '.bin', 'tsc');
-const PILOT_FILES = ['src/shared/net-guard.js', 'src/shared/safe-target.js', 'src/shared/csv.js'];
+const PILOT_FILES = ['src/shared/net-guard.ts', 'src/shared/safe-target.ts', 'src/shared/csv.ts'];
 const SHARED_TOP_LEVEL_FILES = [
-  'src/shared/access-context.js',
-  'src/shared/access-log-stats.js',
-  'src/shared/access-path.js',
-  'src/shared/agent-version.js',
-  'src/shared/aggregate-expiry.js',
-  'src/shared/aggregate-node-drop.js',
-  'src/shared/aggregate-provider-key.js',
-  'src/shared/async.js',
-  'src/shared/base62.js',
-  'src/shared/host-token.js',
-  'src/shared/number.js',
-  'src/shared/object.js',
-  'src/shared/opml.js',
-  'src/shared/pat-redact.js',
-  'src/shared/redirect-headers.js',
-  'src/shared/resource-aggregate-links.js',
-  'src/shared/security-headers.js',
-  'src/shared/slug.js',
-  'src/shared/string.js',
-  'src/shared/token-format.js',
-  'src/shared/tool-registry.js',
-  'src/shared/webhook-body.js',
+  'src/shared/access-context.ts',
+  'src/shared/access-log-stats.ts',
+  'src/shared/access-path.ts',
+  'src/shared/agent-version.ts',
+  'src/shared/aggregate-expiry.ts',
+  'src/shared/aggregate-node-drop.ts',
+  'src/shared/aggregate-provider-key.ts',
+  'src/shared/async.ts',
+  'src/shared/base62.ts',
+  'src/shared/host-token.ts',
+  'src/shared/number.ts',
+  'src/shared/object.ts',
+  'src/shared/opml.ts',
+  'src/shared/pat-redact.ts',
+  'src/shared/redirect-headers.ts',
+  'src/shared/resource-aggregate-links.ts',
+  'src/shared/security-headers.ts',
+  'src/shared/slug.ts',
+  'src/shared/string.ts',
+  'src/shared/token-format.ts',
+  'src/shared/tool-registry.ts',
+  'src/shared/webhook-body.ts',
 ];
 const SHARED_FILES = [...PILOT_FILES, ...SHARED_TOP_LEVEL_FILES];
 const PLATFORM_FILES = [
@@ -84,7 +84,8 @@ const listSharedSourceFiles = () =>
   fs
     .readdirSync(path.join(ROOT, 'src/shared'), { recursive: true })
     .map((entry) => String(entry).split(path.sep).join('/'))
-    .filter((rel) => rel.endsWith('.js'))
+    // 批次 2 起顶层为 .ts；src/shared/ai/** 仍是 .js，两类都应被枚举以锁定 62 个源文件口径。
+    .filter((rel) => rel.endsWith('.js') || rel.endsWith('.ts'))
     .map((rel) => `src/shared/${rel}`)
     .sort();
 const listSharedTopLevelFiles = () =>
@@ -115,7 +116,7 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assert.ok(fs.existsSync(path.join(ROOT, 'scripts/typecheck-backend.mjs')));
 });
 
-test('tsconfig.backend.json：extends base，选项冻结、include = 3 shared 试点 + 22 shared 顶层 + 15 platform + 本地声明 + src/types 骨架', () => {
+test('tsconfig.backend.json：extends base，选项冻结、include = 25 shared TS（3 试点 + 22 顶层）+ 15 platform TS + 本地声明 + src/types 骨架', () => {
   const raw = readJson('tsconfig.backend.json');
   assert.equal(raw.extends, './tsconfig.base.json', '后端配置必须继承 tsconfig.base.json');
   const shown = runTsc(['-p', 'tsconfig.backend.json', '--showConfig']);
@@ -158,11 +159,18 @@ test('src/shared 范围冻结：顶层 25 个全部纳入、ai/** 37 个显式�
   assert.deepEqual(
     [...SHARED_FILES].sort(),
     listSharedTopLevelFiles(),
-    `src/shared 顶层 ${SHARED_FILES.length} 个 JS 必须全部纳入检查`,
+    `src/shared 顶层 ${SHARED_FILES.length} 个 TS 必须全部纳入检查`,
   );
   for (const rel of SHARED_FILES) {
     assert.ok(config.include.includes(rel), `${rel} 必须在 include 内`);
   }
+  assert.equal(
+    listSharedSourceFiles().filter(
+      (rel) => !rel.startsWith(EXCLUDED_SHARED_AI_PREFIX) && rel.endsWith('.ts'),
+    ).length,
+    SHARED_FILES.length,
+    'src/shared 顶层必须恰好 25 个 .ts，不得残留 .js 双轨/兼容文件',
+  );
   assert.equal(
     listSharedSourceFiles().filter((rel) => rel.startsWith(EXCLUDED_SHARED_AI_PREFIX)).length,
     EXCLUDED_SHARED_AI_FILE_COUNT,
@@ -171,7 +179,12 @@ test('src/shared 范围冻结：顶层 25 个全部纳入、ai/** 37 个显式�
   assert.equal(
     listSharedSourceFiles().length,
     SHARED_FILES.length + EXCLUDED_SHARED_AI_FILE_COUNT,
-    'src/shared 全部 JS 必须等于「已纳入顶层 25 + 排除 ai 37」',
+    'src/shared 源文件必须等于「已纳入顶层 25 个 .ts + 排除 ai 37 个 .js」',
+  );
+  assert.deepEqual(
+    fs.readdirSync(path.join(ROOT, 'src/shared')).filter((name) => name.endsWith('.js')),
+    [],
+    'src/shared 顶层不得残留 .js（批次 2 已全部迁 .ts）',
   );
 });
 
@@ -185,6 +198,13 @@ test('受检文件、本地声明与 src/types 骨架不含 @ts-ignore/@ts-noche
       `${rel} JSDoc 不得使用 any`,
     );
     assert.doesNotMatch(text, /:\s*any\b/, `${rel} 不得使用 any 类型`);
+    if (rel.endsWith('.ts') && !rel.endsWith('.d.ts') && !rel.startsWith('src/types/')) {
+      assert.doesNotMatch(
+        text,
+        /@(?:param|returns|type|typedef|property)\b/,
+        `${rel} 迁移后的 TS 文件不得保留 JSDoc 类型标签`,
+      );
+    }
   }
 });
 
@@ -196,7 +216,7 @@ test(`node:sqlite 本地声明：等价上游 ${DATABASE_SYNC}，并写明复核
   assert.match(text, /移除条件/);
 });
 
-test('受检范围冻结：--listFiles = 3 shared 试点 + 22 shared 顶层 + 15 platform + 本地声明 + 4 个 src/types 骨架，无 shared/ai 或 platform 文件在范围外', () => {
+test('受检范围冻结：--listFiles = 25 shared TS + 15 platform TS + 本地声明 + 4 个 src/types 骨架，无 shared/ai 或 platform 文件在范围外', () => {
   const result = runTsc(['-p', 'tsconfig.backend.json', '--noEmit', '--listFiles']);
   assert.equal(result.status, 0, `${result.stderr}${result.stdout}`);
   const repoFiles = result.stdout

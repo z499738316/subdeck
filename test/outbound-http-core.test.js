@@ -446,8 +446,12 @@ test('AC-06 超时/中止映射与连接拒绝：不悬挂、错误类别可识�
 
 test('AC-06 无悬挂句柄：一次超时请求后子进程自然退出', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-outbound-child-'));
+  // 子进程不经 dist loader：显式 import 构建产物，与 npm test 的唯一测试路径一致。
   const moduleUrl = pathToFileURL(
-    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/infra/outbound-http.js'),
+    path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../dist/src/infra/outbound-http.js',
+    ),
   ).href;
   const script = path.join(dir, 'run.mjs');
   fs.writeFileSync(

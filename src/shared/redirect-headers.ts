@@ -22,22 +22,35 @@ const REQUEST_BODY_HEADERS = Object.freeze([
   'content-location',
 ]);
 
+interface RedirectRequestOptions {
+  status: unknown;
+  fromUrl: unknown;
+  toUrl: unknown;
+  method?: string;
+  headers?: unknown;
+  body?: unknown;
+  safeDefaults?: Record<string, string>;
+}
+
+interface RedirectRequest {
+  method: string;
+  headers: Record<string, string>;
+  body: unknown;
+  crossOrigin: boolean;
+}
+
 /**
  * 是否跟随该重定向状态码。
- * @param {unknown} status
- * @returns {boolean}
  */
-export function isFollowableRedirect(status) {
+export function isFollowableRedirect(status: unknown): boolean {
   return FOLLOWABLE_REDIRECT_STATUSES.includes(Number(status));
 }
 
 /**
  * 归一化 origin：ws:/wss: 先映射为 http:/https:；不透明 origin 与无法解析的 URL 返回 null。
- * @param {unknown} url
- * @returns {string | null}
  */
-export function redirectOrigin(url) {
-  let parsed;
+export function redirectOrigin(url: unknown): string | null {
+  let parsed: URL;
   try {
     parsed = url instanceof URL ? url : new URL(String(url));
   } catch {
@@ -59,11 +72,8 @@ export function redirectOrigin(url) {
 
 /**
  * 两个 URL 是否同源；任一无法判定（解析失败/不透明 origin）一律视为跨源。
- * @param {unknown} a
- * @param {unknown} b
- * @returns {boolean}
  */
-export function isSameOrigin(a, b) {
+export function isSameOrigin(a: unknown, b: unknown): boolean {
   const left = redirectOrigin(a);
   const right = redirectOrigin(b);
   return Boolean(left && right && left === right);
@@ -71,20 +81,16 @@ export function isSameOrigin(a, b) {
 
 /**
  * 把普通对象 / Headers / [[k, v]] 数组归一化为新的普通对象（不修改入参）。
- * @param {unknown} headers
- * @returns {Record<string, string>}
  */
-export function toHeaderObject(headers) {
-  /** @type {Record<string, string>} */
-  const result = {};
+export function toHeaderObject(headers: unknown): Record<string, string> {
+  const result: Record<string, string> = {};
   if (!headers) return result;
   const entries =
-    typeof (/** @type {{ entries?: unknown }} */ (headers).entries) === 'function' &&
-    !Array.isArray(headers)
-      ? /** @type {{ entries: () => Iterable<[string, string]> }} */ (headers).entries()
+    typeof (headers as { entries?: unknown }).entries === 'function' && !Array.isArray(headers)
+      ? (headers as { entries: () => Iterable<[string, string]> }).entries() // 边界：已确认是 Headers 形态
       : Array.isArray(headers)
         ? headers
-        : Object.entries(/** @type {Record<string, unknown>} */ (headers));
+        : Object.entries(headers as Record<string, unknown>); // 边界：普通对象头表
   for (const entry of entries) {
     if (!Array.isArray(entry) || entry.length < 2) continue;
     const [key, value] = entry;
@@ -96,14 +102,13 @@ export function toHeaderObject(headers) {
 
 /**
  * 去掉指定名称的头（大小写不敏感）。
- * @param {Record<string, string>} headers
- * @param {readonly string[]} names
- * @returns {Record<string, string>}
  */
-function withoutKeys(headers, names) {
+function withoutKeys(
+  headers: Record<string, string>,
+  names: readonly string[],
+): Record<string, string> {
   const drop = new Set(names);
-  /** @type {Record<string, string>} */
-  const result = {};
+  const result: Record<string, string> = {};
   for (const [key, value] of Object.entries(headers)) {
     if (!drop.has(key.toLowerCase())) result[key] = value;
   }
@@ -113,16 +118,15 @@ function withoutKeys(headers, names) {
 /**
  * 跨源时只保留白名单头，且值取自 safeDefaults（系统默认值）；同源时原样复制。
  * 返回新对象，不修改入参。
- * @param {unknown} prevUrl
- * @param {unknown} nextUrl
- * @param {unknown} headers
- * @param {Record<string, string>} [safeDefaults]
- * @returns {Record<string, string>}
  */
-export function stripCrossOriginHeaders(prevUrl, nextUrl, headers, safeDefaults = {}) {
+export function stripCrossOriginHeaders(
+  prevUrl: unknown,
+  nextUrl: unknown,
+  headers: unknown,
+  safeDefaults: Record<string, string> = {},
+): Record<string, string> {
   if (isSameOrigin(prevUrl, nextUrl)) return toHeaderObject(headers);
-  /** @type {Record<string, string>} */
-  const result = {};
+  const result: Record<string, string> = {};
   for (const [key, value] of Object.entries(toHeaderObject(safeDefaults))) {
     const name = key.toLowerCase();
     if (CROSS_ORIGIN_SAFE_HEADERS.includes(name)) result[name] = value;
@@ -133,11 +137,11 @@ export function stripCrossOriginHeaders(prevUrl, nextUrl, headers, safeDefaults 
 /**
  * 按 fetch 规范改写重定向后的方法：303 的非 GET/HEAD、301/302 的 POST 改为 GET 并丢弃 body；
  * 307/308 保持方法与 body。
- * @param {unknown} status
- * @param {string} [method]
- * @returns {{ method: string, dropBody: boolean }}
  */
-export function rewriteRedirectMethod(status, method = 'GET') {
+export function rewriteRedirectMethod(
+  status: unknown,
+  method = 'GET',
+): { method: string; dropBody: boolean } {
   const code = Number(status);
   const upper = String(method || 'GET').toUpperCase();
   const toGet =
@@ -149,16 +153,6 @@ export function rewriteRedirectMethod(status, method = 'GET') {
 /**
  * 计算下一跳请求：先按状态码改写方法/body，再按跨源规则剥离请求头。
  * headers 应传“当前跳”实际使用的头（已剥离过的头继续往下传，剥离后不恢复）。
- * @param {{
- *   status: unknown,
- *   fromUrl: unknown,
- *   toUrl: unknown,
- *   method?: string,
- *   headers?: unknown,
- *   body?: unknown,
- *   safeDefaults?: Record<string, string>,
- * }} options
- * @returns {{ method: string, headers: Record<string, string>, body: unknown, crossOrigin: boolean }}
  */
 export function buildRedirectRequest({
   status,
@@ -168,7 +162,7 @@ export function buildRedirectRequest({
   headers,
   body,
   safeDefaults,
-}) {
+}: RedirectRequestOptions): RedirectRequest {
   const { method: nextMethod, dropBody } = rewriteRedirectMethod(status, method);
   const crossOrigin = !isSameOrigin(fromUrl, toUrl);
   let nextHeaders = crossOrigin

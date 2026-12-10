@@ -279,6 +279,10 @@ function resolveLocal(fromFile, specifier) {
   const resolved = path.resolve(path.dirname(fromFile), specifier);
   if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) return resolved;
   if (fs.existsSync(`${resolved}.js`)) return `${resolved}.js`;
+  // TS ESM 写法：源码 `./x.js` 在磁盘上是 `./x.ts`；漏掉会让图在 shared 边界静默截断。
+  if (/\.js$/.test(resolved) && fs.existsSync(resolved.replace(/\.js$/, '.ts'))) {
+    return resolved.replace(/\.js$/, '.ts');
+  }
   return null;
 }
 
@@ -336,6 +340,11 @@ test('新代码 import 图无旧 db/crypto/paths/门面；旧 HTTP/旧 DB 路径
   const { checked, forbidden } = scanImportGraph(roots);
   assert.ok(checked.length > 40, `扫描文件过少：${checked.length}`);
   assert.deepEqual(forbidden, []);
+  // 批次 2：相对 .js 说明符必须解析到 shared 顶层 .ts，证明图未在 shared 边界截断。
+  assert.ok(
+    checked.some((rel) => rel.startsWith('src/shared/') && rel.endsWith('.ts')),
+    'B3b import 图必须到达 shared 顶层 .ts',
+  );
   // 装配根静态 import 图同样不得携带旧 db/crypto/paths/门面；
   // B7 起 auth 只接受注入，不再有懒加载旧门面的动态 import。
   const composition = scanImportGraph([path.join(ROOT, 'src/composition/fastify-app.js')]);

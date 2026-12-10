@@ -34,7 +34,7 @@ test('采集器版本为严格三段且与应用版本解耦', () => {
 });
 
 test('AGENT_VERSION 不读取 package.json / 不与应用版本混用', () => {
-  const source = read('src/shared/agent-version.js');
+  const source = read('src/shared/agent-version.ts');
   assert.doesNotMatch(source, /readFileSync|from ['"][^'"]*infra\/config\.js/);
   assert.match(source, /export const AGENT_VERSION = '\d+\.\d+\.\d+'/);
 });
@@ -72,5 +72,10 @@ test('采集器相关模块与构建脚本统一使用 AGENT_VERSION', () => {
   const buildAgent = read('scripts/build-agent.mjs');
   assert.match(buildAgent, /AGENT_VERSION/);
   assert.doesNotMatch(buildAgent, /pkg\.version|packageVersion/);
+  // 批次 2：版本单一来源为 dist 产物（agent-version.ts 经 tsc 生成），
+  // 不得直接 import 源码 .ts 或保留源码 .js 兜底。
+  assert.match(buildAgent, /\.\.\/dist\/src\/shared\/agent-version\.js/);
+  assert.doesNotMatch(buildAgent, /\.\.\/src\/shared\/agent-version/);
+  assert.match(buildAgent, /npm run build:backend/);
   assert.equal(read('src/infra/config.js').includes('AGENT_VERSION'), false);
 });

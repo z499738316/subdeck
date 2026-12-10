@@ -184,6 +184,20 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
     .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
     .map((entry) => entry.name);
   assert.deepEqual(rootJs, [], 'src 根不得有 .js');
+  // 批次 2：shared 顶层 25 个文件全部迁 .ts，不得保留 .js 兼容文件/转出口（F-15）。
+  const sharedEntries = fs.readdirSync(path.join(root, 'src/shared'), { withFileTypes: true });
+  assert.deepEqual(
+    sharedEntries
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
+      .map((e) => e.name),
+    [],
+    'src/shared 顶层不得有 .js',
+  );
+  assert.equal(
+    sharedEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length,
+    25,
+    'src/shared 顶层必须恰为 25 个 .ts',
+  );
 });
 
 test('相对 import 目标真实存在，且不指向已删除路径（文件+行号）', () => {

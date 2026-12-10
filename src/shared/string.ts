@@ -5,20 +5,15 @@
 
 /**
  * JSON 字符串转义，用作 YAML 双引号标量。
- * @param {unknown} value
- * @returns {string}
  */
-export function quote(value) {
+export function quote(value: unknown): string {
   return JSON.stringify(String(value ?? ''));
 }
 
 /**
  * 把 {{BASE}} 占位符替换为实际公开地址（尾部斜杠归并）。
- * @param {unknown} content
- * @param {unknown} baseUrl
- * @returns {string}
  */
-export function replaceBaseTemplate(content, baseUrl) {
+export function replaceBaseTemplate(content: unknown, baseUrl: unknown): string {
   const base = String(baseUrl || '')
     .trim()
     .replace(/\/+$/, '');
@@ -27,11 +22,8 @@ export function replaceBaseTemplate(content, baseUrl) {
 
 /**
  * 清洗 C0/DEL 控制字符、trim 并截断到 max。
- * @param {unknown} value
- * @param {number} [max]
- * @returns {string}
  */
-export function clampText(value, max = 200) {
+export function clampText(value: unknown, max = 200): string {
   return (
     String(value ?? '')
       // eslint-disable-next-line no-control-regex -- 有意匹配 C0 控制字符与 DEL，替换/拒绝不可见字符
@@ -43,9 +35,7 @@ export function clampText(value, max = 200) {
 
 /**
  * 两位数补零。
- * @param {unknown} value
- * @returns {string}
  */
-export function pad2(value) {
+export function pad2(value: unknown): string {
   return String(value).padStart(2, '0');
 }

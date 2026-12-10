@@ -51,6 +51,10 @@ function localImports(file, seen) {
     if (!spec.startsWith('.')) continue;
     const resolved = path.resolve(path.dirname(file), spec);
     if (fs.existsSync(resolved)) localImports(resolved, seen);
+    // TS ESM 写法：源码 `./x.js` 在磁盘上是 `./x.ts`；漏掉会让图在 shared 边界静默截断。
+    else if (/\.js$/.test(resolved) && fs.existsSync(resolved.replace(/\.js$/, '.ts'))) {
+      localImports(resolved.replace(/\.js$/, '.ts'), seen);
+    }
   }
 }
 
@@ -185,6 +189,11 @@ test('import 图：新组合根/路由/服务不命中旧 db/crypto/paths/门面
   const hits = [...seen].map(rel).filter((file) => forbidden.includes(file));
   assert.deepEqual(hits, []);
   assert.ok([...seen].length > 20);
+  // 批次 2：相对 .js 说明符必须解析到 shared 顶层 .ts，证明图未在 shared 边界截断。
+  assert.ok(
+    [...seen].map(rel).some((file) => file.startsWith('src/shared/') && file.endsWith('.ts')),
+    'B3c import 图必须到达 shared 顶层 .ts',
+  );
 });
 
 test('B7：旧 HTTP/旧 DB 路径不存在；package 依赖白名单不变', () => {

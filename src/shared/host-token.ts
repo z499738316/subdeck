@@ -20,43 +20,39 @@ export const HOST_TOKEN_BODY_LENGTH = 32;
 export const HOST_TOKEN_PATTERN = /^hk_[A-Za-z0-9]{32}$/;
 
 /** 拒绝采样生成 base62；结果只含字母数字。 */
-export function generateHostToken() {
+export function generateHostToken(): string {
   return `${HOST_TOKEN_PREFIX}${randomBase62(HOST_TOKEN_BODY_LENGTH)}`;
 }
 
 /**
  * 主机 token 的查找哈希（SHA-256 hex）。
- * @param {unknown} token
- * @returns {string}
  */
-export function hashHostToken(token) {
+export function hashHostToken(token: unknown): string {
   return sha256Hex(token);
 }
 
 /**
  * 取 token 末 4 位作为展示提示。
- * @param {unknown} token
- * @returns {string}
  */
-export function hostTokenHint(token) {
+export function hostTokenHint(token: unknown): string {
   return String(token).slice(-4);
 }
 
 /**
  * 列表/卡片只展示 `hk_••••1a2b`，完整 token 不进列表响应。
- * @param {unknown} hint
- * @returns {string}
  */
-export function maskHostToken(hint) {
+export function maskHostToken(hint: unknown): string {
   return `${HOST_TOKEN_PREFIX}••••${String(hint || '')}`;
+}
+
+interface HostTokenRequest {
+  headers?: { authorization?: string | string[] };
 }
 
 /**
  * 只接受 `Authorization: Bearer hk_...`；Cookie/query/其他头一律不认。
- * @param {{ headers?: { authorization?: string | string[] } }} [req]
- * @returns {string | null}
  */
-export function extractBearerHostToken(req) {
+export function extractBearerHostToken(req?: HostTokenRequest): string | null {
   const raw = req?.headers?.authorization;
   const header = Array.isArray(raw) ? raw[0] : raw;
   if (typeof header !== 'string') return null;

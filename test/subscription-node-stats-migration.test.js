@@ -236,7 +236,7 @@ test('M-07/M-08 版本与文档/契约位点一致', (t) => {
   const read = (relative) => fs.readFileSync(path.join(ROOT, relative), 'utf8');
   assert.match(read('README.md'), new RegExp(`当前版本：\\*\\*${pkg.version}\\*\\*`));
   assert.match(read('README.en.md'), new RegExp(`Current version: \\*\\*${pkg.version}\\*\\*`));
-  assert.match(read('src/shared/agent-version.js'), new RegExp(`AGENT_VERSION = '${pkg.version}'`));
+  assert.match(read('src/shared/agent-version.ts'), new RegExp(`AGENT_VERSION = '${pkg.version}'`));
   assert.equal(JSON.parse(read('contracts/openapi.json')).info.version, pkg.version);
   assert.match(
     read('CHANGELOG.md'),

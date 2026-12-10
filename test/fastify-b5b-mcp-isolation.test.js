@@ -43,8 +43,8 @@ const FORBIDDEN_FILES = new Set([
 ]);
 
 const ALLOWED_PURE_MODULES = [
-  'src/shared/token-format.js',
-  'src/shared/aggregate-expiry.js',
+  'src/shared/token-format.ts',
+  'src/shared/aggregate-expiry.ts',
   'src/modules/ai-tools/core.js',
 ];
 
@@ -60,7 +60,16 @@ function toRepoPath(absolutePath) {
 
 function resolveRelativeSpecifier(specifier, fromFile) {
   const base = path.resolve(ROOT, path.dirname(fromFile), specifier);
-  for (const candidate of [base, `${base}.js`, path.join(base, 'index.js')]) {
+  // TS ESM 写法：源码 `./x.js` 在磁盘上是 `./x.ts`；两种候选都要尝试。
+  const jsToTs = /\.js$/.test(base) ? base.replace(/\.js$/, '.ts') : null;
+  for (const candidate of [
+    base,
+    `${base}.js`,
+    jsToTs,
+    path.join(base, 'index.js'),
+    path.join(base, 'index.ts'),
+  ]) {
+    if (!candidate) continue;
     try {
       if (fs.statSync(candidate).isFile()) return toRepoPath(candidate);
     } catch {
@@ -108,7 +117,8 @@ function listSourceFiles(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) files.push(...listSourceFiles(full));
-    else if (entry.isFile() && entry.name.endsWith('.js')) files.push(toRepoPath(full));
+    else if (entry.isFile() && (entry.name.endsWith('.js') || entry.name.endsWith('.ts')))
+      files.push(toRepoPath(full));
   }
   return files.sort();
 }

@@ -28,7 +28,8 @@ function listJsFiles(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) out.push(...listJsFiles(full));
-    else if (entry.isFile() && entry.name.endsWith('.js')) out.push(full);
+    else if (entry.isFile() && (entry.name.endsWith('.js') || entry.name.endsWith('.ts')))
+      out.push(full);
   }
   return out;
 }
@@ -56,7 +57,12 @@ test('B7-AC-02：src 根目录 0 个 .js（旧门面不得回流）', () => {
 });
 
 test('AC-01/AC-03：src 无 >800 行文件，size-exempt 与 layer-allowlist 均 0 条', () => {
-  const oversized = listJsFiles(path.join(ROOT, 'src'))
+  const scanned = listJsFiles(path.join(ROOT, 'src'));
+  assert.ok(
+    scanned.some((file) => file.endsWith('src/shared/opml.ts')),
+    'src/shared 顶层 .ts 必须进入 800 行扫描集合',
+  );
+  const oversized = scanned
     .map((file) => ({
       rel: path.relative(ROOT, file).split(path.sep).join('/'),
       lines: lineCount(fs.readFileSync(file, 'utf8')),

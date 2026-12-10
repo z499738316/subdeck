@@ -23,7 +23,8 @@ function runtimeSources() {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(full);
-      else if (entry.isFile() && entry.name.endsWith('.js')) files.push(full);
+      else if (entry.isFile() && (entry.name.endsWith('.js') || entry.name.endsWith('.ts')))
+        files.push(full);
     }
   };
   walk(path.join(root, 'src'));

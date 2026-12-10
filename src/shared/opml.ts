@@ -18,60 +18,73 @@ export const OPML_MAX_URL = 1000;
 
 /**
  * 校验错误明细（field 相对资源内容根）。
- * @typedef {object} OpmlErrorDetail
- * @property {string} field
- * @property {number} [index]
- * @property {string} message
  */
+interface OpmlErrorDetail {
+  field: string;
+  index?: number;
+  message: string;
+}
 
 /**
  * 规范化后的单个 feed。
- * @typedef {object} OpmlFeed
- * @property {string} title
- * @property {string} xmlUrl
- * @property {string} [htmlUrl]
- * @property {string} [category]
  */
+interface OpmlFeed {
+  title: string;
+  xmlUrl: string;
+  htmlUrl?: string;
+  category?: string;
+}
 
 /**
  * 容错解析后的 OPML 内容：只保证对象且 feeds 为数组，字段仍可能是任意值。
- * @typedef {object} OpmlParsedContent
- * @property {unknown} [version]
- * @property {unknown} [title]
- * @property {Array<Record<string, unknown>>} [feeds]
  */
+interface OpmlParsedContent {
+  version?: unknown;
+  title?: unknown;
+  feeds?: unknown;
+}
 
 /**
  * 单次归一化校验的累积状态。
- * @typedef {object} OpmlValidationState
- * @property {string[]} errors
- * @property {OpmlErrorDetail[]} errorDetails
- * @property {OpmlFeed[]} feeds
- * @property {Set<string>} seen
  */
+interface OpmlValidationState {
+  errors: string[];
+  errorDetails: OpmlErrorDetail[];
+  feeds: OpmlFeed[];
+  seen: Set<string>;
+}
+
+interface CheckHttpUrlOptions {
+  field: string;
+  label: string;
+  errors: string[];
+  errorDetails: OpmlErrorDetail[];
+  index?: number;
+}
+
+interface OpmlNormalizeResult {
+  errors: string[];
+  errorDetails: OpmlErrorDetail[];
+  warnings: string[];
+  value: string | null;
+  parsed?: Record<string, unknown>;
+  duplicates?: number;
+}
 
 /**
  * 文本字段归一：只接受字符串并 trim。
- * @param {unknown} value
- * @returns {string}
  */
-function normalizeText(value) {
+function normalizeText(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
 /**
  * 校验 http(s) URL 并记录错误明细。
- * @param {string} value
- * @param {{
- *   field: string,
- *   label: string,
- *   errors: string[],
- *   errorDetails: OpmlErrorDetail[],
- *   index?: number,
- * }} options
- * @returns {void}
  */
-function checkHttpUrl(value, { field, label, errors, errorDetails, index }) {
+function checkHttpUrl(
+  value: string,
+  { field, label, errors, errorDetails, index }: CheckHttpUrlOptions,
+): void {
   if (!value) {
     errors.push(`${label}不能为空`);
     errorDetails.push({ field, index, message: `${label}不能为空` });
@@ -82,7 +95,7 @@ function checkHttpUrl(value, { field, label, errors, errorDetails, index }) {
     errorDetails.push({ field, index, message: `${label}不能超过 ${OPML_MAX_URL} 个字符` });
     return;
   }
-  let parsed;
+  let parsed: URL;
   try {
     parsed = new URL(value);
   } catch {
@@ -103,13 +116,13 @@ function checkHttpUrl(value, { field, label, errors, errorDetails, index }) {
 
 /**
  * 读取清单标题（raw.title 优先，其次 fallbackTitle）。
- * @param {Record<string, unknown>} parsed
- * @param {unknown} fallbackTitle
- * @param {string[]} errors
- * @param {OpmlErrorDetail[]} errorDetails
- * @returns {string}
  */
-function readListTitle(parsed, fallbackTitle, errors, errorDetails) {
+function readListTitle(
+  parsed: Record<string, unknown>,
+  fallbackTitle: unknown,
+  errors: string[],
+  errorDetails: OpmlErrorDetail[],
+): string {
   const title = normalizeText(parsed.title) || normalizeText(fallbackTitle);
   if (!title) {
     errors.push('清单标题不能为空');
@@ -123,14 +136,14 @@ function readListTitle(parsed, fallbackTitle, errors, errorDetails) {
 
 /**
  * 校验并归一 feed 标题。
- * @param {Record<string, unknown>} feed
- * @param {number} index
- * @param {string} field
- * @param {string[]} errors
- * @param {OpmlErrorDetail[]} errorDetails
- * @returns {string}
  */
-function checkFeedTitle(feed, index, field, errors, errorDetails) {
+function checkFeedTitle(
+  feed: Record<string, unknown>,
+  index: number,
+  field: string,
+  errors: string[],
+  errorDetails: OpmlErrorDetail[],
+): string {
   const feedTitle = normalizeText(feed.title);
   if (!feedTitle) {
     errors.push(`第 ${index + 1} 个 feed 标题不能为空`);
@@ -148,14 +161,14 @@ function checkFeedTitle(feed, index, field, errors, errorDetails) {
 
 /**
  * 读取并校验 feed 分类；缺省返回空串。
- * @param {Record<string, unknown>} feed
- * @param {number} index
- * @param {string} field
- * @param {string[]} errors
- * @param {OpmlErrorDetail[]} errorDetails
- * @returns {string}
  */
-function readFeedCategory(feed, index, field, errors, errorDetails) {
+function readFeedCategory(
+  feed: Record<string, unknown>,
+  index: number,
+  field: string,
+  errors: string[],
+  errorDetails: OpmlErrorDetail[],
+): string {
   if (feed.category === undefined || feed.category === null) return '';
   if (typeof feed.category !== 'string') {
     errors.push(`第 ${index + 1} 个 feed 的分类必须是字符串`);
@@ -179,13 +192,11 @@ function readFeedCategory(feed, index, field, errors, errorDetails) {
 }
 
 /** 校验单个 feed 并（在合法且非重复时）追加到 state.feeds；返回去重计数 0/1。 */
-/**
- * @param {Record<string, unknown>} feed
- * @param {number} index
- * @param {OpmlValidationState} state
- * @returns {number}
- */
-function collectFeedItem(feed, index, state) {
+function collectFeedItem(
+  feed: Record<string, unknown>,
+  index: number,
+  state: OpmlValidationState,
+): number {
   const { errors, errorDetails, feeds, seen } = state;
   const field = `feeds[${index}]`;
   if (!isPlainObject(feed)) {
@@ -216,8 +227,7 @@ function collectFeedItem(feed, index, state) {
   if (!xmlUrl || !feedTitle) return 0;
   if (seen.has(xmlUrl)) return 1;
   seen.add(xmlUrl);
-  /** @type {OpmlFeed} */
-  const item = { title: feedTitle, xmlUrl };
+  const item: OpmlFeed = { title: feedTitle, xmlUrl };
   if (htmlUrl) item.htmlUrl = htmlUrl;
   if (category) item.category = category;
   feeds.push(item);
@@ -226,11 +236,15 @@ function collectFeedItem(feed, index, state) {
 
 /**
  * 校验 feeds 数组结构并逐条归一化；feeds 非数组时返回 null。
- * @param {Record<string, unknown>} parsed
- * @param {{ errors: string[], errorDetails: OpmlErrorDetail[], warnings: string[] }} options
- * @returns {{ feeds: OpmlFeed[], duplicates: number } | null}
  */
-function collectNormalizedFeeds(parsed, { errors, errorDetails, warnings }) {
+function collectNormalizedFeeds(
+  parsed: Record<string, unknown>,
+  {
+    errors,
+    errorDetails,
+    warnings,
+  }: { errors: string[]; errorDetails: OpmlErrorDetail[]; warnings: string[] },
+): { feeds: OpmlFeed[]; duplicates: number } | null {
   if (!Array.isArray(parsed.feeds)) {
     errors.push('feeds 字段必须是数组');
     errorDetails.push({ field: 'feeds', message: 'feeds 字段必须是数组' });
@@ -243,8 +257,7 @@ function collectNormalizedFeeds(parsed, { errors, errorDetails, warnings }) {
     errors.push(`订阅清单最多支持 ${OPML_MAX_FEEDS} 个 feed`);
     errorDetails.push({ field: 'feeds', message: `订阅清单最多支持 ${OPML_MAX_FEEDS} 个 feed` });
   }
-  /** @type {OpmlValidationState} */
-  const state = { errors, errorDetails, feeds: [], seen: new Set() };
+  const state: OpmlValidationState = { errors, errorDetails, feeds: [], seen: new Set() };
   let duplicates = 0;
   parsed.feeds.forEach((feed, index) => {
     duplicates += collectFeedItem(feed, index, state);
@@ -258,26 +271,16 @@ function collectNormalizedFeeds(parsed, { errors, errorDetails, warnings }) {
 /**
  * 校验并归一化 OPML 资源内容。
  * 返回 value 为规范化 JSON 字符串；校验失败时 errors 非空、value 为 null。
- * @param {unknown} raw
- * @param {{ fallbackTitle?: unknown }} [options]
- * @returns {{
- *   errors: string[],
- *   errorDetails: OpmlErrorDetail[],
- *   warnings: string[],
- *   value: string | null,
- *   parsed?: Record<string, unknown>,
- *   duplicates?: number,
- * }}
  */
-export function normalizeOpmlContent(raw, { fallbackTitle = '' } = {}) {
-  /** @type {string[]} */
-  const errors = [];
-  /** @type {OpmlErrorDetail[]} */
-  const errorDetails = [];
-  /** @type {string[]} */
-  const warnings = [];
+export function normalizeOpmlContent(
+  raw: unknown,
+  { fallbackTitle = '' }: { fallbackTitle?: unknown } = {},
+): OpmlNormalizeResult {
+  const errors: string[] = [];
+  const errorDetails: OpmlErrorDetail[] = [];
+  const warnings: string[] = [];
 
-  let parsed;
+  let parsed: unknown;
   try {
     parsed = JSON.parse(String(raw ?? ''));
   } catch {
@@ -317,10 +320,8 @@ export function normalizeOpmlContent(raw, { fallbackTitle = '' } = {}) {
 
 /**
  * 容错解析已保存内容；损坏时返回空清单，公开地址仍输出合法 OPML。
- * @param {unknown} raw
- * @returns {OpmlParsedContent | null}
  */
-export function parseOpmlContent(raw) {
+export function parseOpmlContent(raw: unknown): OpmlParsedContent | null {
   try {
     const parsed = JSON.parse(String(raw ?? ''));
     if (!isPlainObject(parsed) || !Array.isArray(parsed.feeds)) return null;
@@ -332,13 +333,12 @@ export function parseOpmlContent(raw) {
 
 /**
  * 统计可用 feed 数与分类数。
- * @param {unknown} raw
- * @returns {{ feeds: number, categories: number, entries: number }}
  */
-export function opmlStats(raw) {
+export function opmlStats(raw: unknown): { feeds: number; categories: number; entries: number } {
   const parsed = parseOpmlContent(raw);
   if (!parsed) return { feeds: 0, categories: 0, entries: 0 };
-  const feeds = parsed.feeds.filter(
+  // 边界：parseOpmlContent 已保证 feeds 是数组，这里仅恢复元素类型。
+  const feeds = (parsed.feeds as Array<Record<string, unknown>>).filter(
     (feed) => isPlainObject(feed) && normalizeText(feed.title) && normalizeText(feed.xmlUrl),
   );
   const categories = new Set();
@@ -351,10 +351,8 @@ export function opmlStats(raw) {
 
 /**
  * 按 XML 1.0 规则去掉非法控制字符；Tab / LF / CR 保留。
- * @param {unknown} value
- * @returns {string}
  */
-export function stripXmlControlCharacters(value) {
+export function stripXmlControlCharacters(value: unknown): string {
   return String(value ?? '').replace(
     /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, // eslint-disable-line no-control-regex -- 有意删除 XML 1.0 非法控制字符与 U+FFFE/U+FFFF
     '',
@@ -363,10 +361,8 @@ export function stripXmlControlCharacters(value) {
 
 /**
  * XML 文本转义（含控制字符剥离）。
- * @param {unknown} value
- * @returns {string}
  */
-export function escapeXml(value) {
+export function escapeXml(value: unknown): string {
   return stripXmlControlCharacters(value)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -377,10 +373,8 @@ export function escapeXml(value) {
 
 /**
  * 拼接 outline 属性；跳过 undefined/null/空串。
- * @param {Record<string, unknown>} attrs
- * @returns {string}
  */
-function outlineAttrs(attrs) {
+function outlineAttrs(attrs: Record<string, unknown>): string {
   return Object.entries(attrs)
     .filter(([, value]) => value !== undefined && value !== null && value !== '')
     .map(([key, value]) => `${key}="${escapeXml(value)}"`)
@@ -389,13 +383,10 @@ function outlineAttrs(attrs) {
 
 /**
  * 收集可渲染 feed（跳过坏条目）。
- * @param {OpmlParsedContent | null} [parsed]
- * @returns {OpmlFeed[]}
  */
-function collectRenderFeeds(parsed) {
+function collectRenderFeeds(parsed?: OpmlParsedContent | null): OpmlFeed[] {
   const rawFeeds = Array.isArray(parsed?.feeds) ? parsed.feeds : [];
-  /** @type {OpmlFeed[]} */
-  const feeds = [];
+  const feeds: OpmlFeed[] = [];
   for (const feed of rawFeeds) {
     if (!isPlainObject(feed)) continue;
     const feedTitle = normalizeText(feed.title);
@@ -413,15 +404,15 @@ function collectRenderFeeds(parsed) {
 
 /**
  * 按分类分组：无分类在前，分类按首次出现顺序，组内保持源顺序。
- * @param {OpmlFeed[]} feeds
- * @returns {{ uncategorized: OpmlFeed[], categoryOrder: string[], byCategory: Map<string, OpmlFeed[]> }}
  */
-function groupFeedsByCategory(feeds) {
+function groupFeedsByCategory(feeds: OpmlFeed[]): {
+  uncategorized: OpmlFeed[];
+  categoryOrder: string[];
+  byCategory: Map<string, OpmlFeed[]>;
+} {
   const uncategorized = feeds.filter((feed) => !feed.category);
-  /** @type {string[]} */
-  const categoryOrder = [];
-  /** @type {Map<string, OpmlFeed[]>} */
-  const byCategory = new Map();
+  const categoryOrder: string[] = [];
+  const byCategory = new Map<string, OpmlFeed[]>();
   for (const feed of feeds) {
     if (!feed.category) continue;
     if (!byCategory.has(feed.category)) {
@@ -435,11 +426,8 @@ function groupFeedsByCategory(feeds) {
 
 /**
  * 渲染单个 feed 的 outline 行。
- * @param {OpmlFeed} feed
- * @param {string} indent
- * @returns {string}
  */
-function feedOutline(feed, indent) {
+function feedOutline(feed: OpmlFeed, indent: string): string {
   const attrs = outlineAttrs({
     type: 'rss',
     text: feed.title,
@@ -452,11 +440,8 @@ function feedOutline(feed, indent) {
 
 /**
  * 渲染分类分组行（分类 outline 包裹 feed）。
- * @param {string} category
- * @param {OpmlFeed[]} feeds
- * @returns {string[]}
  */
-function categoryOutlineLines(category, feeds) {
+function categoryOutlineLines(category: string, feeds: OpmlFeed[]): string[] {
   const lines = [`    <outline ${outlineAttrs({ text: category, title: category })}>`];
   for (const feed of feeds) lines.push(feedOutline(feed, '      '));
   lines.push('    </outline>');
@@ -466,11 +451,11 @@ function categoryOutlineLines(category, feeds) {
 /**
  * 渲染 OPML 2.0。category 相同的 feed 归入同一个嵌套 outline；
  * 首个分类出现的顺序决定分类顺序，分类内部保持源顺序，无分类 feed 排在最前。
- * @param {unknown} raw
- * @param {{ fallbackTitle?: unknown }} [options]
- * @returns {string}
  */
-export function renderOpmlXml(raw, { fallbackTitle = '' } = {}) {
+export function renderOpmlXml(
+  raw: unknown,
+  { fallbackTitle = '' }: { fallbackTitle?: unknown } = {},
+): string {
   const parsed = parseOpmlContent(raw);
   const title = normalizeText(parsed?.title) || normalizeText(fallbackTitle) || '订阅清单';
   const { uncategorized, categoryOrder, byCategory } = groupFeedsByCategory(

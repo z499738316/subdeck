@@ -24,10 +24,8 @@ const REJECTION_LIMIT = Math.floor(256 / BASE62) * BASE62;
 
 /**
  * 生成 length 位 base62 随机串（拒绝采样，无取模偏差）。
- * @param {number} length
- * @returns {string}
  */
-export function randomBase62(length) {
+export function randomBase62(length: number): string {
   const size = Number(length);
   if (!Number.isInteger(size) || size < 0) {
     throw new RangeError('base62 长度必须是非负整数');
@@ -45,6 +43,6 @@ export function randomBase62(length) {
 }
 
 /** 生成统一格式访问令牌：`sk-` + 48 位 base62（总长 51）。 */
-export function generateAccessToken() {
+export function generateAccessToken(): string {
   return `${ACCESS_TOKEN_PREFIX}${randomBase62(ACCESS_TOKEN_BODY_LENGTH)}`;
 }

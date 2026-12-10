@@ -77,22 +77,55 @@ export const SLUG_PREFIXES = Object.freeze([
 
 const DEFAULT_RESERVED_SLUGS = new Set(RESERVED_SLUGS);
 
+interface BuildSlugOptions {
+  name?: unknown;
+  prefix?: string;
+  id?: number;
+  maxLength?: number;
+  reserved?: readonly string[] | Set<string>;
+}
+
+/** 迁移计划中的一行（只读取 id/name/oldSlug）。 */
+interface SlugPlanRow {
+  id: number;
+  name?: unknown;
+  oldSlug?: string;
+}
+
+interface SlugPlanEntry {
+  id: number;
+  oldSlug: string;
+  newSlug: string;
+  action: string;
+  reason: string;
+}
+
+interface SlugPlanOptions {
+  rows?: SlugPlanRow[];
+  prefix?: string | ((row: SlugPlanRow) => string);
+  maxLength?: number;
+  used?: Set<string>;
+}
+
+interface AllocateSlugOptions {
+  prefix?: string;
+  exists?: (candidate: string) => boolean;
+  maxLength?: number;
+  randomSuffix?: () => string;
+  attempts?: number;
+}
+
 /**
  * 去掉首尾连字符。
- * @param {string} value
- * @returns {string}
  */
-function trimEdgeHyphens(value) {
+function trimEdgeHyphens(value: string): string {
   return value.replace(EDGE_HYPHENS, '');
 }
 
 /**
  * 校验并返回 maxLength（3–56 的整数）。
- * @param {number} maxLength
- * @param {string} label
- * @returns {number}
  */
-function resolveMaxLength(maxLength, label) {
+function resolveMaxLength(maxLength: number, label: string): number {
   if (!Number.isInteger(maxLength) || maxLength < MIN_MAX_LENGTH || maxLength > FINAL_MAX_LENGTH) {
     throw new TypeError(`${label} 的 maxLength 必须是 3 到 56 的整数`);
   }
@@ -101,10 +134,8 @@ function resolveMaxLength(maxLength, label) {
 
 /**
  * 校验前缀形状并返回。
- * @param {unknown} prefix
- * @returns {string}
  */
-function assertPrefix(prefix) {
+function assertPrefix(prefix: unknown): string {
   // 前缀只校验形状（小写字母/数字，可用单连字符分段）；SLUG_PREFIXES
   // 是各对象的映射表，不是 buildSlug 的封闭枚举，测试/内部调用允许自定义前缀。
   if (typeof prefix !== 'string' || !PREFIX_SHAPE.test(prefix)) {
@@ -115,11 +146,8 @@ function assertPrefix(prefix) {
 
 /**
  * 校验正整数 id 并返回。
- * @param {number} id
- * @param {string} label
- * @returns {number}
  */
-function assertPositiveId(id, label) {
+function assertPositiveId(id: number, label: string): number {
   if (!Number.isInteger(id) || id <= 0) {
     throw new TypeError(`${label} 的 id 必须是正整数`);
   }
@@ -129,11 +157,8 @@ function assertPositiveId(id, label) {
 /**
  * 把任意名称转成 slug 片段；无法表示的字符（中文、符号）会被丢弃。
  * maxLength 默认为基础长度 48，调用方最长只能显式放宽到 56。
- * @param {unknown} name
- * @param {number} [maxLength]
- * @returns {string}
  */
-export function slugifyName(name, maxLength = BASE_MAX_LENGTH) {
+export function slugifyName(name: unknown, maxLength: number = BASE_MAX_LENGTH): string {
   const limit = resolveMaxLength(maxLength, 'slugifyName');
   if (name === null || name === undefined || name === '') return '';
   const normalized = String(name)
@@ -149,10 +174,8 @@ export function slugifyName(name, maxLength = BASE_MAX_LENGTH) {
 
 /**
  * 是否为全局路由保留字（与 isValidSlug 的语法校验相互独立）。
- * @param {unknown} slug
- * @returns {boolean}
  */
-export function isReservedSlug(slug) {
+export function isReservedSlug(slug: unknown): boolean {
   return typeof slug === 'string' && DEFAULT_RESERVED_SLUGS.has(slug);
 }
 
@@ -163,11 +186,8 @@ export function isReservedSlug(slug) {
  * 保留字（api/subdeck/tvbox 等）本身语法合法，因此返回 true；
  * 保留字只影响 buildSlug 的生成结果与 ensureUnique/allocateSlug 的入参校验，
  * 不得把“是否保留字”混进合法性定义。
- * @param {unknown} slug
- * @param {number} [maxLength]
- * @returns {boolean}
  */
-export function isValidSlug(slug, maxLength = FINAL_MAX_LENGTH) {
+export function isValidSlug(slug: unknown, maxLength: number = FINAL_MAX_LENGTH): boolean {
   const limit = resolveMaxLength(maxLength, 'isValidSlug');
   return (
     typeof slug === 'string' && slug.length > 0 && slug.length <= limit && SLUG_SHAPE.test(slug)
@@ -182,16 +202,8 @@ export function isValidSlug(slug, maxLength = FINAL_MAX_LENGTH) {
  * 始终生效（两者取并集）；即使传 reserved: [] 或空 Set，也无法放行
  * RESERVED_SLUGS，例如 { name: 'api', prefix: 'x', id: 1, reserved: [] }
  * 必然回退为 'x-1'。
- * @param {{
- *   name?: unknown,
- *   prefix?: string,
- *   id?: number,
- *   maxLength?: number,
- *   reserved?: readonly string[] | Set<string>,
- * }} options
- * @returns {string}
  */
-export function buildSlug(options) {
+export function buildSlug(options: BuildSlugOptions): string {
   if (options === null || typeof options !== 'object') {
     throw new TypeError('buildSlug 需要 options 对象');
   }
@@ -217,12 +229,12 @@ export function buildSlug(options) {
  * 契约：调用方必须先经 buildSlug 生成 base；base 必须是语法合法、≤maxLength
  * 且非保留字的 slug。保留字检查独立于 isValidSlug（后者只看语法）。
  * 冲突后缀为 -2 … -999；搜索耗尽抛 SLUG_COLLISION_EXHAUSTED。
- * @param {string} base
- * @param {(candidate: string) => boolean} exists
- * @param {{ maxLength?: number }} [options]
- * @returns {string}
  */
-export function ensureUnique(base, exists, options = {}) {
+export function ensureUnique(
+  base: string,
+  exists: (candidate: string) => boolean,
+  options: { maxLength?: number } = {},
+): string {
   if (options === null || typeof options !== 'object') {
     throw new TypeError('ensureUnique 的 options 必须是对象');
   }
@@ -247,13 +259,13 @@ export function ensureUnique(base, exists, options = {}) {
     const candidate = buildUniqueCandidate(base, suffix, maxLength);
     if (candidate !== null && !exists(candidate)) return candidate;
   }
-  const error = new Error(`slug 冲突搜索耗尽：${base}`);
-  /** @type {{ code?: string }} */ (error).code = 'SLUG_COLLISION_EXHAUSTED';
+  const error: Error & { code?: string } = new Error(`slug 冲突搜索耗尽：${base}`);
+  error.code = 'SLUG_COLLISION_EXHAUSTED';
   throw error;
 }
 
 /** 默认随机源：8 位小写 base36（36^8 < 2^48，randomInt 可均匀覆盖）。 */
-function defaultRandomSuffix() {
+function defaultRandomSuffix(): string {
   return randomInt(RANDOM_SUFFIX_SPACE).toString(36).padStart(RANDOM_SUFFIX_LENGTH, '0');
 }
 
@@ -265,14 +277,6 @@ function defaultRandomSuffix() {
  * 冲突时重新生成，最多 attempts 次（默认 8），耗尽抛
  * SLUG_COLLISION_EXHAUSTED，不再追加 -2…-999。
  * randomSuffix 可注入，测试用它得到确定候选。
- * @param {{
- *   prefix?: string,
- *   exists?: (candidate: string) => boolean,
- *   maxLength?: number,
- *   randomSuffix?: () => string,
- *   attempts?: number,
- * }} [options]
- * @returns {string}
  */
 export function allocateSlug({
   prefix,
@@ -280,7 +284,7 @@ export function allocateSlug({
   maxLength = FINAL_MAX_LENGTH,
   randomSuffix = defaultRandomSuffix,
   attempts = DEFAULT_ALLOCATE_ATTEMPTS,
-} = {}) {
+}: AllocateSlugOptions = {}): string {
   const limit = resolveMaxLength(maxLength, 'allocateSlug');
   assertPrefix(prefix);
   if (typeof exists !== 'function') {
@@ -310,18 +314,17 @@ export function allocateSlug({
     if (!exists(candidate)) return candidate;
   }
 
-  const error = new Error(`slug 随机分配冲突耗尽：${prefix}（已尝试 ${attempts} 次）`);
-  /** @type {{ code?: string }} */ (error).code = 'SLUG_COLLISION_EXHAUSTED';
+  const error: Error & { code?: string } = new Error(
+    `slug 随机分配冲突耗尽：${prefix}（已尝试 ${attempts} 次）`,
+  );
+  error.code = 'SLUG_COLLISION_EXHAUSTED';
   throw error;
 }
 
 /**
  * 资源类型 → 公开链接前缀（计划 §7.2）。未知 kind 抛 TypeError。
- * @param {string} kind
- * @param {string} [ruleType]
- * @returns {string}
  */
-export function resourceSlugPrefix(kind, ruleType) {
+export function resourceSlugPrefix(kind: string, ruleType?: string): string {
   switch (kind) {
     case 'rules':
       if (ruleType === 'replace') return 'rules-replace';
@@ -344,11 +347,8 @@ export function resourceSlugPrefix(kind, ruleType) {
 
 /**
  * 聚合类型 → 公开链接前缀（计划 §7.2）。未知 kind 抛 TypeError。
- * @param {string} kind
- * @param {string} [ruleType]
- * @returns {string}
  */
-export function aggregateSlugPrefix(kind, ruleType) {
+export function aggregateSlugPrefix(kind: string, ruleType?: string): string {
   switch (kind) {
     case 'substore':
       return 'sub';
@@ -370,42 +370,23 @@ export function aggregateSlugPrefix(kind, ruleType) {
 }
 
 /**
- * 迁移计划中的一行（只读取 id/name/oldSlug）。
- * @typedef {object} SlugPlanRow
- * @property {number} id
- * @property {unknown} [name]
- * @property {string} [oldSlug]
- */
-
-/**
  * 迁移用的纯函数：给定行集（id 升序）与命名空间 used 集合，计算目标 slug。
  *
  * - 不读写 DB、不使用 Date/Math.random；相同输入必然得到相同输出。
  * - rows 在函数内仍会按 id 升序稳定排序；prefix 可为字符串或 (row) => string。
  * - 每行 buildSlug + ensureUnique，结果写入 used 后继续处理下一行。
  * - reason：name（名称直接可用）/ fallback（名称不可用回退）/ conflict（冲突加后缀）。
- * @param {{
- *   rows?: SlugPlanRow[],
- *   prefix?: string | ((row: SlugPlanRow) => string),
- *   maxLength?: number,
- *   used?: Set<string>,
- * }} [options]
- * @returns {{
- *   entries: Array<{ id: number, oldSlug: string, newSlug: string, action: string, reason: string }>,
- *   used: Set<string>,
- * }}
  */
 export function planSlugAssignments({
   rows,
   prefix,
   maxLength = FINAL_MAX_LENGTH,
   used = new Set(),
-} = {}) {
+}: SlugPlanOptions = {}): { entries: SlugPlanEntry[]; used: Set<string> } {
   const limit = resolveMaxLength(maxLength, 'planSlugAssignments');
   if (!Array.isArray(rows)) throw new TypeError('planSlugAssignments 的 rows 必须是数组');
   if (!(used instanceof Set)) throw new TypeError('planSlugAssignments 的 used 必须是 Set');
-  /** @type {(row: SlugPlanRow) => string} */
-  let prefixFor;
+  let prefixFor: (row: SlugPlanRow) => string;
   if (typeof prefix === 'function') {
     prefixFor = prefix;
   } else if (typeof prefix === 'string') {
@@ -416,7 +397,7 @@ export function planSlugAssignments({
   }
 
   const sorted = [...rows].sort((left, right) => left.id - right.id);
-  const entries = [];
+  const entries: SlugPlanEntry[] = [];
   for (const row of sorted) {
     if (row === null || typeof row !== 'object') {
       throw new TypeError('planSlugAssignments 的 row 必须是对象');
@@ -450,10 +431,8 @@ export function planSlugAssignments({
 
 /**
  * 合并默认保留字与调用方自定义保留字；传 [] 或空 Set 只表示“没有额外保留字”。
- * @param {readonly string[] | Set<string>} [reserved]
- * @returns {Set<string>}
  */
-function toReservedSet(reserved) {
+function toReservedSet(reserved?: readonly string[] | Set<string>): Set<string> {
   // SEC-P1-08：自定义 reserved 与默认保留字取并集；传 [] 或空 Set
   // 只是“没有额外保留字”，不能关闭默认保留字。
   if (reserved === undefined) return DEFAULT_RESERVED_SLUGS;
@@ -464,12 +443,8 @@ function toReservedSet(reserved) {
 
 /**
  * 冲突候选：base 截断后追加 -N；拼不出合法 slug 时返回 null。
- * @param {string} base
- * @param {number} sequence
- * @param {number} maxLength
- * @returns {string | null}
  */
-function buildUniqueCandidate(base, sequence, maxLength) {
+function buildUniqueCandidate(base: string, sequence: number, maxLength: number): string | null {
   const suffix = `-${sequence}`;
   const stemLength = maxLength - suffix.length;
   // 后缀已占满长度时拼不出合法 slug，直接跳过，绝不返回非法值。

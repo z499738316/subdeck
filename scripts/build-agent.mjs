@@ -8,6 +8,8 @@
  * - 默认构建；`--test` 只运行 `go test ./...`。
  *
  * 注意：public/ 会被 Vite 的 emptyOutDir 清空，发布流程必须在 build:web 之后执行本脚本。
+ * 版本来源只有构建后的 dist 产物（src/shared/agent-version.ts 由 tsc 生成），
+ * 不直接 import TS 源码；正式构建前必须已运行 `npm run build:backend`。
  */
 import { createHash, createPrivateKey, createPublicKey, sign } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -16,7 +18,6 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
-import { AGENT_VERSION, isAgentVersion } from '../src/shared/agent-version.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const AGENT_DIR = path.join(ROOT, 'agent');
@@ -42,7 +43,21 @@ function sha256File(file) {
   return hash.digest('hex');
 }
 
-function agentVersion() {
+const AGENT_VERSION_MODULE = '../dist/src/shared/agent-version.js';
+
+// 版本单一来源：只读 tsc 构建产物，不直接 import .ts、不保留源码 JS 兜底。
+// 缺 dist 时失败关闭并提示先构建，避免静默回落到 package.json 或旧产物。
+async function loadAgentVersionModule() {
+  if (!fs.existsSync(new URL(AGENT_VERSION_MODULE, import.meta.url))) {
+    throw new Error(
+      `缺少构建产物 dist/src/shared/agent-version.js；请先运行 npm run build:backend`,
+    );
+  }
+  return import(AGENT_VERSION_MODULE);
+}
+
+async function agentVersion() {
+  const { AGENT_VERSION, isAgentVersion } = await loadAgentVersionModule();
   // 与产物下载路由/安装命令同一口径：只接受严格 x.y.z，且与应用版本解耦。
   if (!isAgentVersion(AGENT_VERSION)) {
     throw new Error('AGENT_VERSION 必须是 x.y.z（采集器产物路径不支持预发布/构建元数据）');
@@ -327,7 +342,7 @@ async function main() {
     console.log('go test ./... 通过');
     return;
   }
-  await build(agentVersion());
+  await build(await agentVersion());
 }
 
 main().catch((error) => {

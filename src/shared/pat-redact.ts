@@ -11,10 +11,11 @@ export const PAT_TOKEN_REPLACEMENT = 'pat_[REDACTED]';
 
 /**
  * 替换文本中的完整 PAT；非字符串原样返回。
- * @param {unknown} value
- * @returns {unknown}
+ * 字符串入参保持 string 返回，调用方可直接当字符串使用。
  */
-export function redactPatTokens(value) {
+export function redactPatTokens(value: string): string;
+export function redactPatTokens(value: unknown): unknown;
+export function redactPatTokens(value: unknown): unknown {
   if (typeof value !== 'string' || value.length === 0) return value;
   return value.replace(PAT_TOKEN_PATTERN, PAT_TOKEN_REPLACEMENT);
 }

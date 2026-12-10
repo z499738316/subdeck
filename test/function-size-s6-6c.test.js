@@ -1,8 +1,8 @@
 /**
  * S6-6c src 长函数清零静态守护（AC-01/AC-04/AC-08）。
  *
- * - 用 `git ls-files -z src`（与 check:size 同源）枚举
- *   src/**\/*.{js,mjs,cjs}，全量 `parseFunctions`：>60 = 0、解析失败 0；
+ * - 用 `git ls-files -z --cached --others --exclude-standard src`（与 check:size 同源）
+ *   枚举 src/**\/*.{js,mjs,cjs,ts}（含未跟踪文件），全量 `parseFunctions`：>60 = 0、解析失败 0；
  * - 3 个改造文件所有函数 ≤60（B7 删除 source-eval 后的保留项）；
  * - 6 个具名原函数仍可定位（opml 的 feeds.forEach 匿名回调已提为命名 helper，不按匿名 key 断言）；
  * - 本测试自身函数 ≤60。
@@ -19,28 +19,34 @@ import test from 'node:test';
 import { parseFunctions } from '../scripts/lib/function-size.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const SRC_FILE_RE = /\.(js|mjs|cjs)$/;
+const SRC_FILE_RE = /\.(js|mjs|cjs|ts)$/;
 const MAX_FUNCTION_LINES = 60;
 
 const REFACTORED_FILES = [
-  'src/shared/opml.js',
+  'src/shared/opml.ts',
   'src/modules/rule-formats/service.js',
   'src/modules/proxy/service.js',
 ];
 
 const REQUIRED_FUNCTIONS = {
-  'src/shared/opml.js': ['normalizeOpmlContent', 'renderOpmlXml'],
+  'src/shared/opml.ts': ['normalizeOpmlContent', 'renderOpmlXml'],
   'src/modules/rule-formats/service.js': ['renderAdGuard', 'parseRuleSource'],
   'src/modules/proxy/service.js': ['analyzeProxyRules'],
 };
 
-// R-08/§0.7 口径：git ls-files 枚举受版本控制的 src 源码（与 check:size 同源）。
-// git 不可用/命令失败时 execFileSync 抛错 → 用例失败，不静默跳过。
+// R-08/§0.7 口径：git ls-files 枚举 src 源码（与 check:size 同源）。
+// 全量 TS 迁移期必须同时包含未跟踪的新 .ts（`--others --exclude-standard`）：
+// 否则 rename 未暂存时负向探针会被静默漏检。git 不可用/命令失败时 execSync 抛错
+// → 用例失败，不静默跳过。
 function listSrcFiles() {
-  const output = execFileSync('git', ['ls-files', '-z', 'src'], {
-    cwd: ROOT,
-    encoding: 'utf8',
-  });
+  const output = execFileSync(
+    'git',
+    ['ls-files', '-z', '--cached', '--others', '--exclude-standard', 'src'],
+    {
+      cwd: ROOT,
+      encoding: 'utf8',
+    },
+  );
   return (
     output
       .split('\0')
@@ -88,6 +94,15 @@ function scanSrcRecords() {
 test('src 全域 >60 行函数为 0，且解析失败为 0（AC-01/AC-08）', () => {
   const records = scanSrcRecords();
   assert.ok(records.length > 0, 'src 扫描结果不能为空');
+  const scanned = new Set(records.map((record) => record.file));
+  const sharedTs = fs
+    .readdirSync(path.join(ROOT, 'src/shared'))
+    .filter((name) => name.endsWith('.ts'))
+    .sort();
+  assert.equal(sharedTs.length, 25, 'src/shared 顶层必须 25 个 .ts');
+  for (const name of sharedTs) {
+    assert.ok(scanned.has(`src/shared/${name}`), `${name} 必须进入 src 长函数扫描集合`);
+  }
   assert.deepEqual(findFunctionViolations(records), []);
 });
 

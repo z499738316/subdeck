@@ -75,8 +75,8 @@ const SITES = [
 
 // 采集器版本跟随正式应用版本；预发布（--strict 关闭）不更新，保持最近正式版。
 const AGENT_SITE = {
-  id: 'src/shared/agent-version.js AGENT_VERSION',
-  file: 'src/shared/agent-version.js',
+  id: 'src/shared/agent-version.ts AGENT_VERSION',
+  file: 'src/shared/agent-version.ts',
   pattern: () => /^export const AGENT_VERSION = '\d+\.\d+\.\d+';$/,
   transform: (line, versions) => line.replace(/'\d+\.\d+\.\d+'/, `'${versions.next}'`),
 };

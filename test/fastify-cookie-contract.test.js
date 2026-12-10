@@ -27,7 +27,8 @@ function listJsFiles(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) listJsFiles(full, out);
-    else if (entry.isFile() && entry.name.endsWith('.js')) out.push(full);
+    else if (entry.isFile() && (entry.name.endsWith('.js') || entry.name.endsWith('.ts')))
+      out.push(full);
   }
   return out;
 }
@@ -48,7 +49,9 @@ const FORBIDDEN_SET_COOKIE = [
 test('生产代码只允许 reply.setCookie/clearCookie 写会话 Cookie（注释豁免）', () => {
   const hits = [];
   let setCookieUses = 0;
+  const scanned = new Set();
   for (const file of listJsFiles(path.join(ROOT, 'src'))) {
+    scanned.add(path.relative(ROOT, file).split(path.sep).join('/'));
     const code = stripComments(fs.readFileSync(file, 'utf8'));
     if (/\breply\s*\.\s*(?:setCookie|clearCookie)\s*\(/.test(code)) setCookieUses += 1;
     const lines = code.split('\n');
@@ -62,6 +65,11 @@ test('生产代码只允许 reply.setCookie/clearCookie 写会话 Cookie（注�
   }
   assert.deepEqual(hits, [], `发现手写 Set-Cookie：\n${hits.join('\n')}`);
   assert.ok(setCookieUses > 0, '应存在 reply.setCookie/clearCookie 的写入路径');
+  // 批次 2：shared 顶层 .ts 必须进入扫描集合，防止 rename 后静默失去覆盖。
+  assert.ok(
+    scanned.has('src/shared/access-path.ts'),
+    'src/shared 顶层 .ts 必须进入 Cookie 扫描集合',
+  );
 });
 
 /* ---------- 行为断言 ---------- */

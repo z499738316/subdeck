@@ -8,12 +8,12 @@ import { createHash } from 'node:crypto';
  */
 /**
  * 计算聚合内 provider / 子地址的不透明 key；非法入参返回空串。
- * @param {string | number} scopeId
- * @param {string} entryType
- * @param {unknown} entryId
- * @returns {string}
  */
-export function aggregateProviderKey(scopeId, entryType, entryId) {
+export function aggregateProviderKey(
+  scopeId: string | number,
+  entryType: string,
+  entryId: unknown,
+): string {
   const scope = typeof scopeId === 'number' ? String(scopeId) : String(scopeId ?? '').trim();
   const id = Number(entryId);
   if (!scope || (typeof scopeId === 'number' && (!Number.isInteger(scopeId) || scopeId <= 0))) {
@@ -29,9 +29,7 @@ export function aggregateProviderKey(scopeId, entryType, entryId) {
 
 /**
  * YAML 里的 provider 名称/落盘文件名：不暴露来源 slug；非法 key 返回空串。
- * @param {unknown} key
- * @returns {string}
  */
-export function aggregateProviderName(key) {
+export function aggregateProviderName(key: unknown): string {
   return /^[a-z0-9]{8,32}$/.test(String(key || '')) ? `rules_${key}` : '';
 }

@@ -38,7 +38,7 @@ const OLD_HTTP_PATHS = [
   'src/db.js',
   'src/infra/crypto.js',
   'src/infra/paths.js',
-  'src/shared/agent-version.js',
+  'src/shared/agent-version.ts',
   'src/platform/migrations',
 ];
 
@@ -325,7 +325,8 @@ function listFiles(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) out.push(...listFiles(full));
-    else if (entry.isFile() && entry.name.endsWith('.js')) out.push(full);
+    else if (entry.isFile() && (entry.name.endsWith('.js') || entry.name.endsWith('.ts')))
+      out.push(full);
   }
   return out;
 }
@@ -360,6 +361,10 @@ function resolveLocal(fromFile, specifier) {
   const resolved = path.resolve(path.dirname(fromFile), specifier);
   if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) return resolved;
   if (fs.existsSync(`${resolved}.js`)) return `${resolved}.js`;
+  // TS ESM 写法：源码 `./x.js` 在磁盘上是 `./x.ts`；漏掉会让图在 shared 边界静默截断。
+  if (/\.js$/.test(resolved) && fs.existsSync(resolved.replace(/\.js$/, '.ts'))) {
+    return resolved.replace(/\.js$/, '.ts');
+  }
   return null;
 }
 
@@ -407,6 +412,7 @@ test('B4 import 图 0 命中旧 db/crypto/paths/logs/auth/通知/旧 HTTP/旧监
   const queue = [...b4Roots()];
   const forbidden = [];
   const nodeHttp = [];
+  const unresolved = [];
   while (queue.length) {
     const file = queue.shift();
     const rel = path.relative(ROOT, file).split(path.sep).join('/');
@@ -425,10 +431,21 @@ test('B4 import 图 0 命中旧 db/crypto/paths/logs/auth/通知/旧 HTTP/旧监
       }
       const next = resolveLocal(file, specifier);
       if (next) queue.push(next);
+      else if (specifier.startsWith('.')) unresolved.push(`${rel} -> ${specifier}`);
     }
   }
   assert.deepEqual(forbidden, [], `B4 import 图命中旧模块：\n${forbidden.join('\n')}`);
   assert.deepEqual(nodeHttp, [], `B4 新文件不得使用 node:http：\n${nodeHttp.join('\n')}`);
+  // 批次 2：相对 .js 说明符必须能解析到磁盘 .ts，否则图会在 shared 边界静默截断。
+  assert.deepEqual(
+    unresolved,
+    [],
+    `B4 import 图存在无法解析的相对 import：\n${unresolved.join('\n')}`,
+  );
+  assert.ok(
+    [...seen].some((rel) => rel.startsWith('src/shared/') && rel.endsWith('.ts')),
+    'B4 import 图必须到达 shared 顶层 .ts（证明未被 rename 截断）',
+  );
   assert.equal(
     seen.has('src/infra/public-url.js'),
     false,

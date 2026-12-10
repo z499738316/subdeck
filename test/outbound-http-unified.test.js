@@ -88,7 +88,7 @@ test('私网/fake-IP 判定单一事实来源：统一入口复用 net-guard，�
   const definitions = scan(/function\s+isFakeIp\s*\(/);
   assert.deepEqual(
     definitions.map((hit) => hit.file),
-    ['src/shared/net-guard.js'],
+    ['src/shared/net-guard.ts'],
   );
   for (const rel of ['src/modules/tvbox/core/fetch.js', 'src/modules/b3c/safe-url.js']) {
     const source = read(rel);
@@ -101,6 +101,20 @@ test('私网/fake-IP 判定单一事实来源：统一入口复用 net-guard，�
   }
 });
 
+test('扫描集合覆盖 src/shared 顶层 25 个 .ts（批次 2 不得只扫 .js）', () => {
+  const scanned = new Set(
+    runtimeFiles().map((file) => path.relative(ROOT, file).split(path.sep).join('/')),
+  );
+  const sharedTs = fs
+    .readdirSync(path.join(ROOT, 'src/shared'))
+    .filter((name) => name.endsWith('.ts'))
+    .sort();
+  assert.equal(sharedTs.length, 25, 'src/shared 顶层必须 25 个 .ts');
+  for (const name of sharedTs) {
+    assert.ok(scanned.has(`src/shared/${name}`), `src/shared/${name} 必须进入出站扫描集合`);
+  }
+});
+
 test('trustedTarget 仅允许 3 个受信调用方；生产代码零 setOutboundFetchImpl 调用', () => {
   // trustedTarget 跳过私网/DNS 校验，只能用于管理员配置的受信端点。
   const allowed = new Set([
@@ -109,7 +123,7 @@ test('trustedTarget 仅允许 3 个受信调用方；生产代码零 setOutbound
     'src/modules/ai-assistant/chat-client.js',
   ]);
   const callers = scan(/\btrustedTarget\s*\(/)
-    .filter((hit) => hit.file !== 'src/shared/safe-target.js')
+    .filter((hit) => hit.file !== 'src/shared/safe-target.ts')
     .map((hit) => hit.file);
   assert.deepEqual([...new Set(callers)].sort(), [...allowed].sort(), callers.join('\n'));
 

@@ -25,7 +25,7 @@ test('AC-11 版本位点：package.json / README / CHANGELOG / OpenAPI 一致', 
   );
   const doc = JSON.parse(read('contracts/openapi.json'));
   assert.equal(doc.info.version, pkg.version);
-  assert.match(read('src/shared/agent-version.js'), new RegExp(`AGENT_VERSION = '${pkg.version}'`));
+  assert.match(read('src/shared/agent-version.ts'), new RegExp(`AGENT_VERSION = '${pkg.version}'`));
 });
 
 test('AC-11 文档覆盖：自动备份/WebDAV/加密口令/恢复 CLI/冷备边界/回退', () => {

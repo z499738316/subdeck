@@ -9,15 +9,13 @@ const CONTROL_PATTERN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g; // es
 
 /**
  * 对象按 JSON 序列化后仍走同一清洗规则；CR/LF/孤立 CR 折叠为空格。
- * @param {unknown} value
- * @returns {string}
  */
-export function csvCell(value) {
+export function csvCell(value: unknown): string {
   let text =
     value === null || value === undefined
       ? ''
       : typeof value === 'object'
-        ? /** @type {string} */ (JSON.stringify(value))
+        ? JSON.stringify(value)
         : String(value);
   text = text
     .replace(/\r\n|\r|\n/g, ' ')
@@ -30,10 +28,8 @@ export function csvCell(value) {
 
 /**
  * 一行 CSV（不含行尾）；调用方统一用 CRLF。
- * @param {ReadonlyArray<unknown>} values
- * @returns {string}
  */
-export function csvLine(values) {
+export function csvLine(values: ReadonlyArray<unknown>): string {
   return values.map(csvCell).join(',');
 }
 
@@ -41,19 +37,15 @@ export const CSV_BOM = '﻿';
 
 /**
  * 数值：不缩写、不带千分位；空值留空。
- * @param {unknown} value
- * @returns {string}
  */
-export function csvNumber(value) {
+export function csvNumber(value: unknown): string {
   return value === null || value === undefined || value === '' ? '' : String(Number(value));
 }
 
 /**
  * 费用/金额：最多 6 位小数并去尾零；空值留空。
- * @param {unknown} value
- * @returns {string}
  */
-export function csvAmount(value) {
+export function csvAmount(value: unknown): string {
   if (value === null || value === undefined || value === '') return '';
   const number = Number(value);
   if (!Number.isFinite(number)) return '';
@@ -63,10 +55,8 @@ export function csvAmount(value) {
 
 /**
  * 百分比：1 位小数；空值留空。
- * @param {unknown} value
- * @returns {string}
  */
-export function csvPercent(value) {
+export function csvPercent(value: unknown): string {
   if (value === null || value === undefined || value === '') return '';
   const number = Number(value);
   return Number.isFinite(number) ? number.toFixed(1) : '';

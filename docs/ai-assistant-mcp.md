@@ -185,7 +185,7 @@ Subdeck 生成的 `sk-` 令牌用于访问 Subdeck 自身（MCP 端点 / 公开�
 | AI 工具定义与注册表 | `src/modules/ai-tools/registry.js`：`AI_TOOL_REGISTRY`、`AI_TOOL_SPECS`、`HANDLERS` |
 | AI 助手 function calling | `src/modules/ai-assistant/chat.js`：`AI_TOOL_SPECS`、`executeAiTool`、`requestAgentResponse`、`runAgentLoop`、`runLegacyAiChat` |
 | 工具执行器 | `src/modules/ai-tools/executor.js`：`executeAiTool`、`createAiToolContext` |
-| 注册表 / MCP schema | `src/shared/tool-registry.js`：`createToolRegistry`、`toOpenAiSpec`、`toMcpTool` |
+| 注册表 / MCP schema | `src/shared/tool-registry.ts`：`createToolRegistry`、`toOpenAiSpec`、`toMcpTool` |
 | 内置 MCP 工具过滤 | `src/modules/b5b/mcp/builtin-config.js`/`profiles.js`：`getEffectiveTools`、`profileAllows`、`isToolEnabled`、`toolDependencyStatus`、`builtinToolStats`、`getMcpToolConfigForClient` |
 | MCP 端点与调用 | `src/modules/b5b/mcp/gateway/**`：`parseMcpPath`、`handleMcpEndpoint`、`listBuiltinTools`、`executeBuiltinCall`（调用 `executeAiTool`） |
 | MCP Token | `src/modules/b5b/mcp/token-service.js`：`generateToken`、`authenticateMcpRequest`、`normalizeMcpRateLimit`、`normalizeToolScope`、`MCP_TOKEN_RATE_*` |

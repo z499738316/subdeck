@@ -8,22 +8,27 @@ const PLACEHOLDER_NAMES = Object.freeze(['event', 'object', 'title', 'message', 
 const PLACEHOLDER_RE = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g;
 const PLACEHOLDER_FULL_RE = /\{\{([\s\S]*?)\}\}/g;
 
+interface WebhookBodyConfig {
+  bodyFormat?: string;
+  bodyTemplate?: string;
+}
+
+interface WebhookPayload {
+  eventType?: string;
+  objectName?: string;
+}
+
 /**
  * 按 JSON 字符串规则转义（去掉首尾引号）。
- * @param {unknown} value
- * @returns {string}
  */
-function escapeForJson(value) {
+function escapeForJson(value: unknown): string {
   return JSON.stringify(String(value ?? '')).slice(1, -1);
 }
 
 /**
  * 替换模板中的白名单占位符；未知占位符原样保留。
- * @param {unknown} template
- * @param {Record<string, unknown>} values
- * @returns {string}
  */
-export function renderWebhookTemplate(template, values) {
+export function renderWebhookTemplate(template: unknown, values: Record<string, unknown>): string {
   return String(template ?? '').replace(PLACEHOLDER_RE, (_, key) =>
     PLACEHOLDER_NAMES.includes(key) ? escapeForJson(values[key]) : `{{${key}}}`,
   );
@@ -31,10 +36,8 @@ export function renderWebhookTemplate(template, values) {
 
 /**
  * 校验自定义模板：合法 JSON、占位符在白名单、渲染后仍是合法 JSON。
- * @param {unknown} template
- * @returns {{ error: string } | { value: string }}
  */
-export function validateWebhookTemplate(template) {
+export function validateWebhookTemplate(template: unknown): { error: string } | { value: string } {
   const text = String(template ?? '').trim();
   if (!text) return { error: '自定义模板不能为空' };
   if (text.length > WEBHOOK_TEMPLATE_MAX) {
@@ -62,13 +65,13 @@ export function validateWebhookTemplate(template) {
 
 /**
  * 按配置生成 Webhook 请求体；未知/损坏配置回退标准 JSON，避免通知丢失。
- * @param {{ bodyFormat?: string, bodyTemplate?: string } | null} [config]
- * @param {{ eventType?: string, objectName?: string } | null} [payload]
- * @param {unknown} [title]
- * @param {unknown} [message]
- * @returns {Record<string, unknown>}
  */
-export function buildWebhookBody(config, payload, title, message) {
+export function buildWebhookBody(
+  config?: WebhookBodyConfig | null,
+  payload?: WebhookPayload | null,
+  title?: unknown,
+  message?: unknown,
+): Record<string, unknown> {
   const format = WEBHOOK_BODY_FORMATS.includes(config?.bodyFormat) ? config.bodyFormat : 'standard';
   const timestamp = new Date().toISOString();
   if (format === 'feishu') {
