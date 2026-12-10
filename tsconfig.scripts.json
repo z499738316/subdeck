@@ -1,0 +1,20 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true
+  },
+  "include": ["scripts/**/*.js", "scripts/**/*.mjs", "tools/**/*.mjs", "types/**/*.d.ts"],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "test",
+    "web",
+    "e2e",
+    "public",
+    ".testdata",
+    "data",
+    "coverage"
+  ]
+}

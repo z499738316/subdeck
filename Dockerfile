@@ -68,6 +68,31 @@ ARG VITE_BASE_PATH=/
 RUN VITE_BASE_PATH="$VITE_BASE_PATH" npm run build:web
 
 # ---------------------------------------------------------------------------
+# 后端构建（tsc -> dist；运行镜像只复制构建产物与运行期资产，不含 src）
+# 与 web 阶段共用固定 Node 基础镜像与 npm ci 缓存；tsc 版本由构建脚本校验 7.0.2。
+# ---------------------------------------------------------------------------
+FROM node:26.13.0-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS backend
+
+WORKDIR /app
+COPY package.json package-lock.json .npmrc ./
+RUN npm ci
+COPY tsconfig.base.json tsconfig.build.json ./
+COPY server.js ./
+COPY src ./src
+COPY types ./types
+COPY --from=web /app/public ./public
+COPY licenses ./licenses
+COPY LICENSE THIRD_PARTY_NOTICES.md ./
+COPY scripts/build-backend.mjs \
+     scripts/db-migrate.mjs \
+     scripts/db-backup.mjs \
+     scripts/db-restore.mjs \
+     scripts/backup-decrypt.mjs \
+     scripts/migrate-2.10.2-to-3.0.mjs \
+     ./scripts/
+RUN node --no-warnings scripts/build-backend.mjs
+
+# ---------------------------------------------------------------------------
 # Go 采集器（构建期下载固定工具链并校验 SHA-256；运行镜像不含 Go）
 # ---------------------------------------------------------------------------
 FROM node:26.13.0-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS agent
@@ -130,7 +155,7 @@ ENV NODE_ENV=production \
     DATA_DIR=/data \
     SUBSTORE_EMBEDDED=true \
     SUBSTORE_EMBED_PORT=3100 \
-    SUBSTORE_BUNDLE_PATH=/app/substore/sub-store.bundle.cjs \
+    SUBSTORE_BUNDLE_PATH=/app/dist/substore/sub-store.bundle.cjs \
     SUBSTORE_DATA_DIR=/data/substore \
     VM_ENABLED=1 \
     VM_RETENTION_PERIOD=90d \
@@ -143,23 +168,23 @@ WORKDIR /app
 
 # su-exec 用于修复数据目录权限后以非 root 用户运行应用
 RUN apk add --no-cache su-exec \
- && mkdir -p /data/substore /app/substore \
+ && mkdir -p /data/substore \
  && chown node:node /data /data/substore
 
-COPY package.json server.js ./
-COPY src ./src
+COPY package.json ./
+# 后端构建产物：dist/server.js 为生产入口，dist/src 为编译后实现；
+# dist/package.json 供 src/infra/config.js 与 MCP 常量按相对路径读取版本。
+COPY --from=backend /app/dist/server.js ./dist/server.js
+COPY --from=backend /app/dist/src ./dist/src
+# 数据库维护 CLI：备份/恢复/初始化迁移/2.10.2→3.0 一次性迁移。
+# 脚本按 ../src/platform|modules 引用实现，运行镜像只保留 dist；/app/scripts 链接保持既有命令入口。
+COPY --from=backend /app/dist/scripts ./dist/scripts
+RUN ln -s /app/dist/scripts /app/scripts
+COPY --from=backend /app/dist/package.json ./dist/package.json
 # 生产依赖：白名单 fastify + @fastify/cookie 及其传递依赖；不含前端 devDependencies。
 COPY --from=deps /app/node_modules ./node_modules
-# 数据库维护 CLI：备份/恢复/初始化迁移/2.10.2→3.0 一次性迁移。
-# 只复制这些入口；它们依赖的实现在 ./src/platform 内，随上面的 COPY src 一起进入镜像。
-COPY scripts/db-migrate.mjs \
-     scripts/db-backup.mjs \
-     scripts/backup-decrypt.mjs \
-     scripts/db-restore.mjs \
-     scripts/migrate-2.10.2-to-3.0.mjs \
-     ./scripts/
-COPY --from=web /app/public ./public
-COPY --from=agent /app/public/agent ./public/agent
+COPY --from=web /app/public ./dist/public
+COPY --from=agent /app/public/agent ./dist/public/agent
 # 内置 VictoriaMetrics：官方二进制原样复制（root:root 0755），运行时不下载。
 COPY --from=vm /victoria-metrics-prod /usr/local/bin/victoria-metrics
 COPY docker-entrypoint.sh /usr/local/bin/sub-deck-entrypoint
@@ -169,7 +194,7 @@ RUN chmod +x /usr/local/bin/sub-deck-entrypoint \
 
 # 容器内转换核心与许可证（不对外暴露端口）
 # .cjs：上游 bundle 是 CommonJS，避免被本项目的 "type": "module" 当作 ESM
-COPY --from=substore /sub-store.bundle.js ./substore/sub-store.bundle.cjs
+COPY --from=substore /sub-store.bundle.js ./dist/substore/sub-store.bundle.cjs
 # 许可证目录与仓库保持一致（licenses/ 整目录复制）；Sub-Store 许可在构建阶段下载。
 COPY licenses/ ./licenses/
 COPY THIRD_PARTY_NOTICES.md ./licenses/THIRD_PARTY_NOTICES.md
@@ -183,4 +208,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8787)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
 ENTRYPOINT ["sub-deck-entrypoint"]
-CMD ["node", "--no-warnings", "server.js"]
+CMD ["node", "--no-warnings", "dist/server.js"]

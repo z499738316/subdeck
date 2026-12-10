@@ -34,7 +34,7 @@ supersedes: []
 | `CHANGELOG.md` | 版本历史 | 按版本记录变更；只追加，不改写已发布版本 |
 | `docs/README.md` | 文档索引 | 本页 |
 | `docs/architecture.md` | runtime-architecture（运行架构） | 进程/端口/目录/数据流/仓库地图/公开端点摘要 |
-| `docs/coding-standards.md` | 代码规范 | v3.3；后端/前端/测试/门禁/AI 研发约定 |
+| `docs/coding-standards.md` | 代码规范 | v3.4；后端/前端/测试/门禁/AI 研发约定 |
 | `docs/usage.md` | 使用说明 | 部署、初始化、资源/聚合/监控/MCP/AI 网关、反代、备份等操作说明 |
 | `docs/en/deployment.md` | en-deployment（英文部署） | Docker/compose、反代、备份、升级、回滚、多架构与签名路径 |
 | `docs/en/security.md` | en-security（英文安全） | 威胁模型、单管理员、HTTPS、`secret.key`、披露与已知限制 |

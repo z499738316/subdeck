@@ -1,6 +1,6 @@
 {
   "name": "sub-deck",
-  "version": "4.17.0",
+  "version": "4.18.0",
   "description": "订阅控制台（Sub-Deck）— 自托管配置管理：规则、TVBox 源、Legado 书源、Sub-Store 订阅聚合、AI 网关与 AI 助手",
   "private": true,
   "license": "AGPL-3.0-only",
@@ -29,11 +29,13 @@
     "node": ">=26.13.0"
   },
   "scripts": {
-    "start": "node --no-warnings server.js",
+    "start": "node --no-warnings dist/server.js",
+    "start:src": "node --no-warnings server.js",
     "dev": "node --no-warnings --watch server.js",
     "dev:web": "vite --config web/vite.config.ts",
     "typecheck": "node --no-warnings scripts/typecheck-web.mjs",
     "typecheck:backend": "node --no-warnings scripts/typecheck-backend.mjs",
+    "build:backend": "node --no-warnings scripts/build-backend.mjs",
     "build:web": "npm run typecheck && vite build --config web/vite.config.ts",
     "test": "sh -c 't=$(mktemp -d \"${TMPDIR:-/tmp}/subdeck-test-XXXXXX\") || exit 1; DATA_DIR=\"${DATA_DIR:-$t}\" SUB_DECK_HOLIDAY_SCHEDULER=0 node --no-warnings --test --test-concurrency=4 \"$@\" test/*.test.js; rc=$?; rm -rf \"$t\"; exit $rc' sh",
     "test:web": "vitest run --config web/vitest.config.ts",
@@ -56,6 +58,7 @@
     "build:agent": "node --no-warnings scripts/build-agent.mjs",
     "contract:generate": "node --no-warnings scripts/contract/generate.mjs",
     "contract:check": "node --no-warnings scripts/contract/check.mjs",
+    "check:no-new-js": "node --no-warnings scripts/check-no-new-js.mjs",
     "db:migrate": "node --no-warnings scripts/db-migrate.mjs",
     "db:backup": "node --no-warnings scripts/db-backup.mjs",
     "db:restore": "node --no-warnings scripts/db-restore.mjs",

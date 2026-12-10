@@ -20,18 +20,67 @@ const JSX_A11Y_RULES = Object.fromEntries(
 const NODE_FILES = [
   'server.js',
   'src/**/*.js',
+  'src/**/*.ts',
   'scripts/**/*.js',
   'scripts/**/*.mjs',
+  'scripts/**/*.ts',
   'test/**/*.js',
   'test/**/*.mjs',
+  'test/**/*.ts',
   '.claude/hooks/**/*.mjs',
+  '.claude/hooks/**/*.ts',
   'tools/**/*.mjs',
+  'tools/**/*.ts',
 ];
+
+// 全量 TS 迁移期（批次 0 起）：.ts 文件禁止 JSDoc 类型标签（类型直接写在 TS 中）。
+// 不引入 eslint-plugin-jsdoc 依赖，用本地规则实现同等拦截。
+const TYPESCRIPT_MIGRATION_PLUGIN = {
+  rules: {
+    'no-jsdoc-types': {
+      meta: {
+        type: 'problem',
+        docs: {
+          description: 'TS 文件禁止 JSDoc 类型标签（@type/@param/@returns/@typedef/@property）',
+        },
+        schema: [],
+        messages: {
+          unexpected: 'TS 文件禁止 JSDoc 类型标签 {{tag}}；类型直接写在 TypeScript 中',
+        },
+      },
+      create(context) {
+        const sourceCode = context.sourceCode ?? context.getSourceCode();
+        return {
+          Program() {
+            for (const comment of sourceCode.getAllComments()) {
+              if (comment.type !== 'Block') continue;
+              const match = /@(type|param|returns|typedef|property)\b/.exec(comment.value);
+              if (!match) continue;
+              context.report({
+                loc: comment.loc,
+                messageId: 'unexpected',
+                data: { tag: `@${match[1]}` },
+              });
+            }
+          },
+        };
+      },
+    },
+  },
+};
+
+const TYPESCRIPT_MIGRATION_RULES = {
+  '@typescript-eslint/no-explicit-any': 'error',
+  '@typescript-eslint/ban-ts-comment': 'error',
+  'ts-migration/no-jsdoc-types': 'error',
+};
 
 export default [
   {
     ignores: [
       'node_modules/**',
+      'dist/**',
+      '**/*.tsbuildinfo',
       '.deploy-tmp/**',
       'substore/**',
       'substore-data/**',
@@ -51,6 +100,12 @@ export default [
       sourceType: 'module',
       globals: globals.node,
     },
+  },
+  {
+    // 全量 TS 迁移期规则只作用于后端/测试/脚本 .ts；不改变现有 .js 与 web/src 的检查口径。
+    files: ['src/**/*.ts', 'scripts/**/*.ts', 'test/**/*.ts', 'tools/**/*.ts'],
+    plugins: { 'ts-migration': TYPESCRIPT_MIGRATION_PLUGIN },
+    rules: TYPESCRIPT_MIGRATION_RULES,
   },
   {
     // S6-补漏-1-4：结构提示规则（warn 不阻断）只作用于后端 src 与前端源码（含 web/src 测试）；

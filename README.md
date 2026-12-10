@@ -10,7 +10,7 @@ supersedes: []
 
 Sub-Deck 是自托管的订阅聚合与 AI 聚合管理台：集中管理规则、TVBox 源、Legado 书源、代理订阅和 AI 模型，在聚合中创建固定公开地址；客户端按最新聚合地址接入 Nikki/mihomo、TVBox、Legado/阅读、Claude Code/CC Switch。
 
-当前版本：**4.17.0**（以 `package.json` 为准）
+当前版本：**4.18.0**（以 `package.json` 为准）
 
 - 单实例、单镜像、SQLite；运行时依赖白名单 `fastify`、`@fastify/cookie`、`@fastify/cors`、`@fastify/csrf-protection`、`@fastify/env`、`@fastify/error`、`@fastify/etag`、`@fastify/helmet`、`@fastify/multipart`、`@fastify/rate-limit`、`@fastify/request-context`、`@fastify/static`、`nodemailer`（4.13.0 起）、`pino`（3.0.1 起）、`undici`（4.12.0 起）。
 - 前端 React 19 + Vite + Tailwind CSS v4，深色/浅色主题，390px 移动端可用。
@@ -59,13 +59,15 @@ rm -rf "$KEY_DIR"
 
 ```bash
 npm ci
+npm run build:web       # 前端产物 public/
+npm run build:backend   # tsc -> dist（生产入口）
 DATA_DIR=/tmp/subdeck-data ADMIN_PASSWORD='<强口令>' npm start
-# 开发模式
+# 开发模式（源码直跑，无构建）
 DATA_DIR=/tmp/subdeck-data npm run dev
 npm run dev:web
 ```
 
-3.0 的 `initDb` 拒绝仓库内 `data/`，本地运行必须用仓库外目录（上例 `/tmp/subdeck-data`）；容器内使用挂载的 `/data`。前端构建：`npm run build:web`，产物写入 `public/`；运行镜像只包含构建产物、后端源码与生产 `node_modules`。默认入口是 Fastify（`server.js` → `src/entry/fastify-entry.js`），无旧 HTTP 回退；2.10.2 数据需先经 `npm run db:migrate:2.10.2` 迁移到 3.0（未迁移库由入口 fail-fast）。
+3.0 的 `initDb` 拒绝仓库内 `data/`，本地运行必须用仓库外目录（上例 `/tmp/subdeck-data`）；容器内使用挂载的 `/data`。生产启动运行 `dist/server.js`（`npm run start:src` 可源码直跑），运行镜像只包含构建产物（`dist/` + `public/`）、生产 `node_modules` 与运行期资产，不含源码；默认入口仍是 Fastify（源码 `server.js` → `src/entry/fastify-entry.js`），无旧 HTTP 回退；2.10.2 数据需先经 `npm run db:migrate:2.10.2` 迁移到 3.0（未迁移库由入口 fail-fast）。
 
 ### 环境变量（常用）
 
@@ -142,7 +144,7 @@ npm run public:check    # 公开树构建、docs:check 与脱敏扫描（末行 
 - 后端测试：`npm test`（`node:test`，测试文件数量以脚本发现为准）
 - 前端测试：`npm run test:web`（Vitest + RTL）
 - 端到端：`npm run e2e`（Playwright）
-- 代码规范：[`docs/coding-standards.md`](docs/coding-standards.md) v3.3
+- 代码规范：[`docs/coding-standards.md`](docs/coding-standards.md) v3.4
 - 文档入口：[`AGENTS.md`](AGENTS.md) → [`docs/README.md`](docs/README.md)
 
 ## 公开端点（摘要）
@@ -179,7 +181,7 @@ npm run public:check    # 公开树构建、docs:check 与脱敏扫描（末行 
 | [`docs/open-source.md`](docs/open-source.md) | 公开树、脱敏允许占位与公开前确认项 |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | 贡献指南、CLA 与门禁命令 |
 | [`SECURITY.md`](SECURITY.md) | 漏洞私密报告与支持范围 |
-| [`docs/coding-standards.md`](docs/coding-standards.md) | 代码规范 v3.3 |
+| [`docs/coding-standards.md`](docs/coding-standards.md) | 代码规范 v3.4 |
 | [`DESIGN.md`](DESIGN.md) | UI 设计契约 |
 | [`CHANGELOG.md`](CHANGELOG.md) | 版本历史 |
 

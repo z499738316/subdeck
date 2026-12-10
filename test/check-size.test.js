@@ -214,11 +214,33 @@ test('mjs/根 src 分类矩阵：仅 test/**/*.mjs 归 test，其余阈值不放
   }
 });
 
+test('批次 0：src/**/*.ts 归 backend（401 行/61 行函数失败），test/**/*.ts 归 test（不限行数）', (t) => {
+  const { dir, base } = setupRepo();
+  t.after(() => cleanup(dir));
+  write(dir, 'src/module.ts', codeLines(400));
+  expectSize(dir, base, 0);
+  write(dir, 'src/module.ts', codeLines(401));
+  expectSize(dir, base, 1, 'src/module.ts:1 file-lines 401 > 400');
+  fs.rmSync(path.join(dir, 'src/module.ts'));
+  write(dir, 'src/fn.ts', tsFunctionSource('smallFn', 58));
+  expectSize(dir, base, 0);
+  write(dir, 'src/fn.ts', tsFunctionSource('smallFn', 59));
+  expectSize(dir, base, 1, 'smallFn 61 > 60');
+  fs.rmSync(path.join(dir, 'src/fn.ts'));
+  write(dir, 'test/huge.test.ts', codeLines(1200));
+  expectSize(dir, base, 0);
+  write(dir, 'test/huge.test.ts', tsFunctionSource('bigFn', 59));
+  expectSize(dir, base, 1, 'bigFn 61 > 60');
+});
+
 test('生成目录与构建产物不参与规模检查，但非根目录同名路径不再按路径段排除', (t) => {
   const { dir, base } = setupRepo();
   t.after(() => cleanup(dir));
   write(dir, 'data/generated.js', codeLines(1200));
   write(dir, 'substore/vendor.js', codeLines(1200));
+  write(dir, 'dist/server.js', codeLines(1200));
+  write(dir, 'coverage/report.js', codeLines(1200));
+  write(dir, 'x.tsbuildinfo', codeLines(1200));
   write(dir, 'public/js/app.min.js', codeLines(1200));
   write(dir, 'public/js/legacy-page.js', codeLines(1200));
   write(dir, 'public/css/legacy.css', cssLines(1200));

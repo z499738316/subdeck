@@ -29,7 +29,7 @@ function stageSlice(dockerfile, stageName) {
 
 export function assertDockerRuntimeContract(dockerfile) {
   const froms = dockerfileFromLines(dockerfile);
-  assert.equal(froms.length, 6, '构建阶段数量与官方镜像基线一致');
+  assert.equal(froms.length, 7, '构建阶段数量：6 个基线 + 批次 0 backend 构建阶段');
   for (const line of froms) assert.match(line, FROM_RE, `基础镜像必须固定 digest：${line}`);
 
   const deps = stageSlice(dockerfile, 'deps');

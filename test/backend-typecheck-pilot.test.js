@@ -59,6 +59,13 @@ const PLATFORM_FILES = [
 ];
 const CHECKED_FILES = [...SHARED_FILES, ...PLATFORM_FILES];
 const DECLARATION_FILE = 'types/node-sqlite.d.ts';
+// 批次 0：共享类型层骨架只含类型，纳入后端类型检查。
+const TYPE_SKELETON_FILES = [
+  'src/types/contracts.ts',
+  'src/types/db.ts',
+  'src/types/ai.ts',
+  'src/types/mcp.ts',
+];
 // node26-sqlite-semantics 扫描 src/scripts/tools/test 时禁止旧类名字面量；这里同样拆分拼接。
 const DATABASE_SYNC = ['Database', 'Sync'].join('');
 // src/platform 已全部纳入检查：排除清单保留为空，并配合下方磁盘扫描断言防止新文件被静默漏检。
@@ -108,27 +115,12 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assert.ok(fs.existsSync(path.join(ROOT, 'scripts/typecheck-backend.mjs')));
 });
 
-test('tsconfig.backend.json：选项冻结、include = 3 shared 试点 + 22 shared 顶层 + 15 platform + 本地声明', () => {
-  const config = readJson('tsconfig.backend.json');
-  const options = config.compilerOptions;
-  assert.deepEqual(Object.keys(options).sort(), [
-    'allowJs',
-    'checkJs',
-    'module',
-    'moduleResolution',
-    'noEmit',
-    'noImplicitAny',
-    'noImplicitThis',
-    'skipLibCheck',
-    'strict',
-    'strictBindCallApply',
-    'strictFunctionTypes',
-    'strictNullChecks',
-    'strictPropertyInitialization',
-    'target',
-    'types',
-    'useUnknownInCatchVariables',
-  ]);
+test('tsconfig.backend.json：extends base，选项冻结、include = 3 shared 试点 + 22 shared 顶层 + 15 platform + 本地声明 + src/types 骨架', () => {
+  const raw = readJson('tsconfig.backend.json');
+  assert.equal(raw.extends, './tsconfig.base.json', '后端配置必须继承 tsconfig.base.json');
+  const shown = runTsc(['-p', 'tsconfig.backend.json', '--showConfig']);
+  assert.equal(shown.status, 0, shown.stderr);
+  const options = JSON.parse(shown.stdout).compilerOptions;
   assert.equal(options.allowJs, true);
   assert.equal(options.checkJs, true);
   assert.equal(options.noEmit, true);
@@ -144,10 +136,14 @@ test('tsconfig.backend.json：选项冻结、include = 3 shared 试点 + 22 shar
   assert.equal(options.module, 'nodenext');
   assert.equal(options.moduleResolution, 'nodenext');
   assert.equal(options.target, 'es2022');
+  assert.equal(options.verbatimModuleSyntax, true);
   assert.deepEqual(options.types, ['node']);
-  assert.deepEqual([...config.include].sort(), [...CHECKED_FILES, DECLARATION_FILE].sort());
+  assert.deepEqual(
+    [...raw.include].sort(),
+    [...CHECKED_FILES, DECLARATION_FILE, ...TYPE_SKELETON_FILES].sort(),
+  );
   for (const rel of PILOT_FILES) {
-    assert.ok(config.include.includes(rel), `试点文件 ${rel} 必须仍在检查范围内`);
+    assert.ok(raw.include.includes(rel), `试点文件 ${rel} 必须仍在检查范围内`);
   }
   assert.deepEqual(EXCLUDED_PLATFORM_FILES, [], 'platform 已全部纳入检查，排除清单必须为空');
   assert.deepEqual(
@@ -179,8 +175,8 @@ test('src/shared 范围冻结：顶层 25 个全部纳入、ai/** 37 个显式�
   );
 });
 
-test('受检文件与本地声明不含 @ts-ignore/@ts-nocheck/@ts-expect-error 与 any 压制', () => {
-  for (const rel of [...CHECKED_FILES, DECLARATION_FILE]) {
+test('受检文件、本地声明与 src/types 骨架不含 @ts-ignore/@ts-nocheck/@ts-expect-error 与 any 压制', () => {
+  for (const rel of [...CHECKED_FILES, DECLARATION_FILE, ...TYPE_SKELETON_FILES]) {
     const text = readText(rel);
     assert.doesNotMatch(text, /@ts-(?:nocheck|ignore|expect-error)/, `${rel} 不得使用 TS 压制指令`);
     assert.doesNotMatch(
@@ -200,7 +196,7 @@ test(`node:sqlite 本地声明：等价上游 ${DATABASE_SYNC}，并写明复核
   assert.match(text, /移除条件/);
 });
 
-test('受检范围冻结：--listFiles = 3 shared 试点 + 22 shared 顶层 + 15 platform + 本地声明，无 shared/ai 或 platform 文件在范围外', () => {
+test('受检范围冻结：--listFiles = 3 shared 试点 + 22 shared 顶层 + 15 platform + 本地声明 + 4 个 src/types 骨架，无 shared/ai 或 platform 文件在范围外', () => {
   const result = runTsc(['-p', 'tsconfig.backend.json', '--noEmit', '--listFiles']);
   assert.equal(result.status, 0, `${result.stderr}${result.stdout}`);
   const repoFiles = result.stdout
@@ -210,7 +206,7 @@ test('受检范围冻结：--listFiles = 3 shared 试点 + 22 shared 顶层 + 15
     .map(normalize)
     .filter((rel) => !rel.startsWith('node_modules/'))
     .sort();
-  assert.deepEqual(repoFiles, [...CHECKED_FILES, DECLARATION_FILE].sort());
+  assert.deepEqual(repoFiles, [...CHECKED_FILES, DECLARATION_FILE, ...TYPE_SKELETON_FILES].sort());
   assert.deepEqual(EXCLUDED_PLATFORM_FILES, []);
   assert.ok(
     repoFiles.every((rel) => !rel.startsWith(EXCLUDED_SHARED_AI_PREFIX)),

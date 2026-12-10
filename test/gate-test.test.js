@@ -295,6 +295,7 @@ test('gate:test 复用：同指纹第二次直接复用，不执行步骤、不�
   const first = runCli(repo, runner);
   assert.equal(first.status, 0, first.stderr);
   assert.deepEqual(shimCalls(runner), [
+    'check:no-new-js',
     'licenses:check',
     'public:check',
     'test',
@@ -321,11 +322,12 @@ test('gate:test 复用：同指纹第二次直接复用，不执行步骤、不�
   const logFile = path.join(repo.cwd, raw.logPath);
   assert.ok(fs.existsSync(logFile), '记录 logPath 指向的日志应存在');
   const logText = fs.readFileSync(logFile, 'utf8');
-  assert.match(logText, /\[gate:test\] 1\/5 licenses:check: npm run licenses:check/);
-  assert.match(logText, /\[gate:test\] 2\/5 public:check: npm run public:check/);
-  assert.match(logText, /\[gate:test\] 3\/5 test: npm test/);
-  assert.match(logText, /\[gate:test\] 4\/5 test:web: npm run test:web/);
-  assert.match(logText, /\[gate:test\] 5\/5 e2e: npm run e2e:sharded/);
+  assert.match(logText, /\[gate:test\] 1\/6 check:no-new-js: npm run check:no-new-js/);
+  assert.match(logText, /\[gate:test\] 2\/6 licenses:check: npm run licenses:check/);
+  assert.match(logText, /\[gate:test\] 3\/6 public:check: npm run public:check/);
+  assert.match(logText, /\[gate:test\] 4\/6 test: npm test/);
+  assert.match(logText, /\[gate:test\] 5\/6 test:web: npm run test:web/);
+  assert.match(logText, /\[gate:test\] 6\/6 e2e: npm run e2e:sharded/);
   assert.equal(git(repo.cwd, 'status', '--porcelain'), '', '记录与日志被 gitignore 覆盖');
   const snap = {
     log: logText,
@@ -405,7 +407,13 @@ test('gate:test 失败：退出码透传、后续不跑、不写记录，修复�
   seedDevRecord(repo);
   const failed = runCli(repo, runner, { env: { NPM_SHIM_FAIL: 'test:web' } });
   assert.equal(failed.status, 7, failed.stderr);
-  assert.deepEqual(shimCalls(runner), ['licenses:check', 'public:check', 'test', 'test:web']);
+  assert.deepEqual(shimCalls(runner), [
+    'check:no-new-js',
+    'licenses:check',
+    'public:check',
+    'test',
+    'test:web',
+  ]);
   assert.equal(fs.existsSync(testRecordFile(repo)), false, '失败不写记录');
   const entries = logEntries(repo);
   assert.equal(entries.length, 1, '失败也保留日志');

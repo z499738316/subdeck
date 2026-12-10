@@ -10,6 +10,9 @@ backups
 .shots
 docs
 node_modules
+dist
+*.tsbuildinfo
+coverage
 public
 test
 e2e

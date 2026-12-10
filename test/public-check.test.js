@@ -207,6 +207,9 @@ test('敏感文件类进入发布集即命中（含 .env.example 例外）', () 
   const files = [
     'data/subdeck.db',
     'public/index.html',
+    'dist/server.js',
+    'dist/src/app.js',
+    'server.tsbuildinfo',
     '.testdata/master/subdeck.db',
     'node_modules/fastify/index.js',
     'secret.key',
@@ -219,7 +222,7 @@ test('敏感文件类进入发布集即命中（含 .env.example 例外）', () 
   ];
   const violations = sensitivePathViolations(files);
   const flagged = new Set(violations.map((item) => item.file));
-  for (const file of files.slice(0, 9)) assert.ok(flagged.has(file), `${file} 应命中`);
+  for (const file of files.slice(0, 12)) assert.ok(flagged.has(file), `${file} 应命中`);
   assert.ok(!flagged.has('docs/usage.md'));
   assert.ok(!flagged.has('.env.example'), '.env.example 是公开占位，不应命中');
   assert.deepEqual(sensitivePathViolations(listTrackedFiles()), [], '当前仓库发布集无敏感文件');

@@ -6,7 +6,7 @@ canonical_for: ["coding-standards"]
 supersedes: []
 ---
 
-# Sub-Deck 代码规范 v3.3
+# Sub-Deck 代码规范 v3.4
 
 - 生效日期：2026-11-11
 - 适用范围：`server.js`、`src/`、`web/`、`public/`（构建产物）、`scripts/`、`test/`
@@ -16,6 +16,7 @@ supersedes: []
 - v3.1 变更（2026-11-11）：新增第 26 节「AI 工具注册与双入口暴露」硬规则
 - v3.2 变更（2026-11-25）：S6-7b 把单 render 函数上限由 80 收紧为 60，与单函数统一取严（`scripts/check-size.js`、`test/check-size.test.js` 同批；第 5 节）
 - v3.3 变更（2026-11-25）：S6-7c 把 `tools/**` 单函数上限由 90 收紧为 60，与单函数统一取严（`scripts/check-size.js`、`test/check-size.test.js`、`test/function-size-s6-7b.test.js` 同批；第 5 节）
+- v3.4 变更（2026-12-10）：全量 TS 批次 0；生产构建改为 tsc → `dist/`，新增「新代码必须 `.ts`」与冻结期规则（第 27 节）
 - 继承：v2 的后端模块边界、密钥强制、slug 唯一实现、不兼容变更清单、质量门禁原则继续有效
 
 ---
@@ -591,6 +592,8 @@ npm run format:check  # Prettier check
 npm run typecheck     # tsc --noEmit（web/）
 npm run typecheck:backend # tsc --noEmit（后端 JSDoc：25 个 shared 顶层（3 试点 + 22 本批）+ 15 个 platform 全部；40 个仓库 JS + 本地声明）
 npm run build:web     # vite build（输出 public/）
+npm run build:backend # tsc -> dist（生产启动入口）
+npm run check:no-new-js # 批次 0 起：新增业务 JS 阻断
 npm run check:size    # 文件/函数规模检查
 npm test              # 后端 node:test 全量
 npm run test:web      # Vitest + RTL
@@ -617,7 +620,7 @@ npm run e2e           # Playwright 真实 Chromium
 以上规则不变；本节只说明落地方式。
 
 - 工具：pinned devDependencies（ESLint flat config、Prettier、TypeScript、Vite、Vitest、React Testing Library、Playwright、espree、globals）+ `scripts/` 下的变更集/规模检查脚本；`npm ci` 可复现。
-- 门禁命令：`npm run gate:dev`（`scripts/gate-dev.mjs`）= `git diff --check HEAD` → `docs:check` → `lint`（变更集 0 error + 全图导入环 + 全图分层检查 + `src/**` + `web/src/**` 关键规则禁用注释拦截（含全部 `jsx-a11y/*`，例外仅 3 类带理由 next-line），口径见第 2.2 节；含 `src/**` 的 `no-console` 与 `max-statements-per-line: 1`，允许清单见第 10 节）→ `lint:all`（全量 `eslint .` 0 error，warning 不阻断）→ `format:check` → `contract:check` → `typecheck:backend`（25 个 `src/shared` 顶层（3 个试点 + 22 个本批；剩余 37 个 `src/shared/ai/**` 未纳入，契约测试按前缀排除并锁定文件数）+ 15 个 `src/platform` 文件（全部 platform）的 `checkJs + noImplicitAny`，`tsconfig.backend.json`）→ `build:web`（内含 typecheck）→ `check:size`（含 size-exempt 只减不增，见第 5 章）→ `ui:check`（条件步骤，见下文“布局自检”）；`npm run gate:test`（`scripts/gate-test.mjs`）= gate:dev（或复用）→ `licenses:check` → `public:check` → 后端全量 `npm test` → 前端 `test:web` → `e2e`。步骤清单唯一来源 `scripts/lib/gate-steps.mjs`，契约测试按该清单做结构断言。流水线通过项目根内部门禁配置（不随公开仓库发布）opt-in，失败即阻断 `finish`。
+- 门禁命令：`npm run gate:dev`（`scripts/gate-dev.mjs`）= `git diff --check HEAD` → `docs:check` → `lint`（变更集 0 error + 全图导入环 + 全图分层检查 + `src/**` + `web/src/**` 关键规则禁用注释拦截（含全部 `jsx-a11y/*`，例外仅 3 类带理由 next-line），口径见第 2.2 节；含 `src/**` 的 `no-console` 与 `max-statements-per-line: 1`，允许清单见第 10 节）→ `lint:all`（全量 `eslint .` 0 error，warning 不阻断）→ `format:check` → `contract:check` → `check:no-new-js`（批次 0 起；仓库根、`src/**`、`web/src/**` 新增业务 JS 阻断，固定基线 `79df9c73`）→ `typecheck:backend`（25 个 `src/shared` 顶层（3 个试点 + 22 个本批；剩余 37 个 `src/shared/ai/**` 未纳入，契约测试按前缀排除并锁定文件数）+ 15 个 `src/platform` 文件（全部 platform）+ 4 个 `src/types` 骨架的 `checkJs + noImplicitAny`，`tsconfig.backend.json`）→ `build:web`（内含 typecheck）→ `build:backend`（tsc → `dist`）→ `check:size`（含 size-exempt 只减不增，见第 5 章）→ `ui:check`（条件步骤，见下文“布局自检”）；`npm run gate:test`（`scripts/gate-test.mjs`）= gate:dev（或复用）→ `check:no-new-js`（复用路径也重跑）→ `licenses:check` → `public:check` → 后端全量 `npm test` → 前端 `test:web` → `e2e`。步骤清单唯一来源 `scripts/lib/gate-steps.mjs`，契约测试按该清单做结构断言。流水线通过项目根内部门禁配置（不随公开仓库发布）opt-in，失败即阻断 `finish`。
 - gate:dev 结果复用（S2a）：gate:dev 全部步骤成功且运行前后指纹不变时写 `.tmp-gate-dev.json`（被 `.tmp-*` 忽略；只含指纹哈希、HEAD、base ref、base commit、环境指纹（关键测试环境变量与 uid 的 sha256，不含明文）、时间戳）。指纹 = HEAD + 解析出的 base commit（S6-Opt-6b 归一化：`GATE_BASE_REF` 原值不参与指纹，同 commit 的完整/短 sha/tag/空=merge-base 写法等价；baseRef 仍写入记录供查）+ 关键测试环境指纹（`VM_ENABLED`、`VM_URL`、`VM_TEST_BINARY`、`SUBDECK_REALTEST_DIR`、`E2E_VM_URL`、`E2E_VM_ENABLED`、`E2E_SHARDS`、`HOST_AGENT_ASSET_DIR` 的值 sha256 与 uid，不含明文）+ 工作区相对 HEAD 的 diff + 暂存区 diff + 未跟踪且未忽略文件的路径与内容哈希；gitignored 文件不计入。gate:test 指纹一致时打印“复用 gate:dev 结果（HEAD、记录时间）”并跳过 gate:dev 步骤；HEAD、任一已跟踪/暂存/删除/未跟踪文件内容、解析出的 base commit 变化或记录缺失/损坏/失败未写时一律全跑。测试步骤任何情况下都不跳过，任一步失败即停止并返回非 0。`node scripts/gate-test.mjs --explain` 只打印判定。
 - 后端本地类型声明维护：`types/node-sqlite.d.ts` 只补 `@types/node` 缺失的 `node:sqlite` `Database`（运行期等价 `DatabaseSync`），不复制上游签名，不用 `any`/压制指令；Node 或 `@types/node` 升级后按声明头复核（复核基线 Node v26.13.0、@types/node 26.6.7），上游一旦声明 `Database` 即删除该文件与 `tsconfig.backend.json` 的 include。契约测试 `test/backend-typecheck-pilot.test.js` 锁定声明必须存在、不可省略（移除后类型检查必须失败）与受检范围。
 - gate:test 结果复用（S6-Opt-6）：全量 `gate:test` 全部步骤成功、运行前后指纹一致且 `git status --porcelain` 为空时写 `.tmp-gate-test.json`（同 dev 记录字段 + `logPath`，均 gitignored）；全量输出 tee 到内部流水线日志目录（不随公开仓库发布），记录里 `logPath` 为仓库根相对路径。复用前提 = 记录存在且格式/version 合法 + 指纹/HEAD/base 与当前一致 + 工作区干净（ignored 文件不算脏）；工作区脏时 `--explain` 明确输出“不复用（工作区不干净）”。记录缺失/损坏/版本不符/缺 `logPath`、上次失败、指纹无法计算（非 git 目录/无效 `GATE_BASE_REF`）一律不复用全跑且不抛异常；失败/工作区脏/指纹失败不写记录，退出码原样透传、后续步骤不执行。`--explain` 同时打印 gate:dev 与 gate:test 两级判定，exit 0，不执行步骤、不写记录、不建日志；复用路径不新建日志、不改记录。复用不跳过任何测试步骤：test 记录等价于该指纹下 `gate:test` 全量（含 `ui:check` 口径）已通过；`gate:dev` 记录与复用语义不变（仍含 `envHash`、无 `logPath`、脏工作区可写可用）。
@@ -710,6 +713,38 @@ npm run e2e           # Playwright 真实 Chromium
 - 助手对话能看到新工具被调用（或契约测试等价覆盖）；MCP `tools/list` 能列出新工具。
 - 只读 Token 的 `tools/list` 不含写工具；新增写工具后，`write` Token 含写工具且调用成功、破坏性操作二次确认生效。
 - 附录 A 自检项：新功能已注册 AI 工具，并同时暴露给 AI 助手与内置 MCP，或已批准例外。
+
+---
+
+## 27. 全量 TypeScript 迁移（4.18.0 起，冻结期）
+
+### 27.1 构建与启动（唯一路径）
+
+- 生产与 Docker 只运行构建产物：`npm run build:backend`（固定 tsc 7.0.2 → `dist/`）后 `npm start`（`node --no-warnings dist/server.js`）；Dockerfile 的 backend 阶段与运行阶段 `CMD` 必须一致。开发与排障可用 `npm run start:src` / `npm run dev` 直跑源码，但不得再引入第三套运行路径（如运行期类型剥离），测试路径在批次 1 前固定为源码，批次 1 起按任务产物登记的单一策略执行。
+- `build-backend.mjs` 的 `--out` 仅供测试/隔离构建：只允许默认 `dist`、仓库内 `dist` 子目录（含 `.tmp-*/dist` 测试隔离目录）与系统临时目录子目录；空值、文件系统根、仓库根、仓库祖先目录与仓库内非 `dist` 路径在递归删除前拒绝。CI/流水线使用默认 `dist`，不得设置 `GATE_JS_BASELINE_REF`。
+- `dist/` 是构建产物：`.gitignore`、ESLint、Prettier、check-size、public-check 均排除；构建前先清理，`noEmitOnError` 失败即非 0 且不得留下可启动旧产物；不依赖全局 `tsc`，构建脚本自校验版本。
+- 运行期资产与源码同构：`package.json`、`public/`、`licenses/`、迁移 SQL、DB 维护 CLI、Sub-Store bundle 必须进入 `dist`；source map 保留但不内嵌源码（`inlineSources: false`），默认不开启 `--enable-source-maps`。
+
+### 27.2 tsconfig 分层
+
+- `tsconfig.base.json`：`module/moduleResolution: nodenext`、`target: es2022`、`verbatimModuleSyntax: true`、`noImplicitAny: true`；`backend` 继承并只做 `checkJs` 类型检查，`build` 用 `allowJs + noEmitOnError + sourceMap` 产出 `dist`；`test`/`scripts` 为骨架（本批 `checkJs: false`，批次 8/9 纳入）。
+- 禁止一次性 `strict: true`、禁止全局 `any`/`@ts-ignore`/`@ts-nocheck`；`.ts` 文件禁用 JSDoc 类型标签（`@type`/`@param`/`@returns`/`@typedef`/`@property`）与补充类型的注释。
+- `src/types/{contracts,db,ai,mcp}.ts` 只放共享类型：不得 import 运行期模块、不得有副作用；批次 3/6/7 随领域迁移填充，不得各域重复手写两套。
+
+### 27.3 新代码必须 `.ts`
+
+- 冻结期内仓库根（含 `server.*`）、`src/**`、`web/src/**` 不得新增 `.js`/`.jsx`/`.mjs`/`.cjs`；判定固定以批次 0 基线 `79df9c73`（4.17.0）为准，不随门禁 base/CI push 事件漂移，基线中已存在的根配置（如 `eslint.config.js`）允许修改；`npm run check:no-new-js` 在 `gate:dev` 与 `gate:test` 中阻断（含 `.gitignore` 隐藏文件与符号链接），基线不可解析时 fail closed。`GATE_JS_BASELINE_REF` 仅供测试夹具覆盖基线，流水线与 CI 不得设置。
+- 存量 JS 可以修改、可以 rename 为 `.ts`；`.d.ts`、`.mts`、`.cts` 与生成物放行；`test/**`、`scripts/**`、`tools/**` 豁免到批次 8/9，豁免只减不增。
+- JSDoc 类型标注只在把该文件迁移到 `.ts` 时删除；未迁移 JS 的 JSDoc 保留（`checkJs` 仍依赖）。
+
+### 27.4 冻结期
+
+- 开始：4.18.0 批次 0 合入；结束：方案 Definition of Done 全部满足，且全量 TS 版本观察一个发布周期无回滚、无类型相关线上故障后由用户解冻。
+- 禁止：新功能、新页面、新 API、新业务能力、新运行时依赖、无关重构、非必要 schema 变更、UI 改版。
+- 允许：TS 迁移与类型化、测试/文档/门禁/CI 调整、必要 bug 修复与安全修复（最小改动、恢复既有行为）、发布与回滚。
+- 例外只有用户能批准，并在任务产物记录批准来源；新需求登记 backlog（`docs/tech-debt.md` §6）不实现；紧急安全修复单独任务、单独发布、写回滚。
+- 迁移规则：先 rename 再补类型；不改行为/文案/契约；每批独立发布、行为等价、可回滚；测试与业务同批迁移，最晚批次 8。
+- 门禁步骤清单唯一来源是 `scripts/lib/gate-steps.mjs`；新增/删除步骤必须同步契约测试，防止静默删除。
 
 ---
 

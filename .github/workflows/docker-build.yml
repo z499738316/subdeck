@@ -47,3 +47,29 @@ jobs:
             -t sub-deck:dev-test .
       - name: Verify licenses in image
         run: docker run --rm --entrypoint ls sub-deck:dev-test /app/licenses
+      - name: Verify dist-only runtime layout
+        run: |
+          docker run --rm --entrypoint sh sub-deck:dev-test -c '
+            test ! -e /app/src &&
+            test ! -e /app/server.js &&
+            test -d /app/dist/src &&
+            test -d /app/dist/public &&
+            test -f /app/dist/scripts/db-migrate.mjs &&
+            test -f /app/dist/src/platform/migrations/sql/001_baseline_3_0.sql &&
+            test ! -e /app/node_modules/.bin/tsc'
+      - name: Smoke test runtime image (no registry push)
+        run: |
+          set -euo pipefail
+          DATA_DIR="$(mktemp -d)"
+          trap 'docker rm -f subdeck-ci-smoke >/dev/null 2>&1 || true; rm -rf "$DATA_DIR"' EXIT
+          docker run -d --name subdeck-ci-smoke \
+            -e VM_ENABLED=0 -v "$DATA_DIR":/data -p 127.0.0.1:18788:8787 sub-deck:dev-test
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18788/health; then
+              curl -fsS -o /dev/null http://127.0.0.1:18788/
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs subdeck-ci-smoke
+          exit 1

@@ -1,0 +1,197 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { GATE_DEV_STEPS, GATE_TEST_STEPS } from '../scripts/lib/gate-steps.mjs';
+import { resolveDistDir } from '../scripts/build-backend.mjs';
+
+/*
+ * 批次 0 构建路径契约（选 B：tsc -> dist）：
+ * 锁定 npm 脚本、gate 步骤、tsconfig、Docker CMD/ENV、compose 路径与忽略规则，
+ * 防止后续批次静默漂移回源码直跑或漏掉 dist 隔离。
+ */
+const ROOT = path.resolve(import.meta.dirname, '..');
+const BUILD = path.join(ROOT, 'scripts', 'build-backend.mjs');
+const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const readJson = (rel) => JSON.parse(read(rel));
+const runtimeStage = (text) => text.slice(text.lastIndexOf('\nFROM ') + 1);
+
+test('npm 脚本：start 走 dist，start:src/dev 保留源码路径，build:backend 独立入口', () => {
+  const pkg = readJson('package.json');
+  assert.equal(pkg.scripts.start, 'node --no-warnings dist/server.js');
+  assert.equal(pkg.scripts['start:src'], 'node --no-warnings server.js');
+  assert.equal(pkg.scripts.dev, 'node --no-warnings --watch server.js');
+  assert.equal(pkg.scripts['build:backend'], 'node --no-warnings scripts/build-backend.mjs');
+  assert.ok(fs.existsSync(path.join(ROOT, 'scripts/build-backend.mjs')));
+});
+
+function fakeRoot() {
+  return path.join(os.tmpdir(), `subdeck-out-guard-${process.pid}-${Date.now()}`);
+}
+
+test('build:backend --out 护栏：默认 dist、仓库内 dist 子目录与 /tmp 放行', () => {
+  const root = fakeRoot();
+  assert.equal(resolveDistDir([], root), path.join(root, 'dist'));
+  assert.equal(resolveDistDir(['--out', 'dist'], root), path.join(root, 'dist'));
+  assert.equal(resolveDistDir(['--out', 'dist/nested'], root), path.join(root, 'dist/nested'));
+  assert.equal(
+    resolveDistDir(['--out', '.tmp-build/dist'], root),
+    path.join(root, '.tmp-build', 'dist'),
+  );
+  assert.equal(
+    resolveDistDir(['--out', '.tmp-build/dist/nested'], root),
+    path.join(root, '.tmp-build', 'dist', 'nested'),
+  );
+  const tmpOut = path.join(os.tmpdir(), `subdeck-out-allowed-${process.pid}-${Date.now()}`);
+  assert.equal(resolveDistDir(['--out', tmpOut], root), tmpOut);
+});
+
+test('build:backend --out 护栏：拒绝空/./文件系统根/仓库根/祖先/仓库内非 dist', () => {
+  const root = fakeRoot();
+  const cases = [
+    [['--out'], /--out 缺少参数值/],
+    [['--out', ''], /--out 缺少参数值/],
+    [['--out', '--watch'], /--out 缺少参数值/],
+    [['--out', '.'], /--out 不能是仓库根目录/],
+    [['--out', '..'], /--out 不能是仓库祖先目录/],
+    [['--out', path.parse(root).root], /--out 不能是文件系统根目录/],
+    [['--out', root], /--out 不能是仓库根目录/],
+    [['--out', path.dirname(root)], /--out 不能是仓库祖先目录/],
+    [['--out', 'src'], /--out 在仓库内只允许 dist/],
+    [['--out', 'public'], /--out 在仓库内只允许 dist/],
+    [['--out', 'dist/../src'], /--out 在仓库内只允许 dist/],
+  ];
+  for (const [args, needle] of cases) {
+    assert.throws(() => resolveDistDir(args, root), needle, `应拒绝：${args.join(' ')}`);
+  }
+  const outside = path.join(path.parse(root).root, `subdeck-out-outside-${process.pid}`);
+  assert.throws(() => resolveDistDir(['--out', outside], root), /--out 在仓库外只允许临时目录/);
+});
+
+test('build:backend --out 拒绝时不删除目标（spawn 实测）', (t) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-out-spawn-'));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const sentinel = path.join(repo, 'keep.txt');
+  fs.writeFileSync(sentinel, 'keep');
+  const cases = [
+    { args: ['--out', '.'], needle: /--out 不能是仓库根目录/ },
+    { args: ['--out', '..'], needle: /--out 不能是仓库祖先目录/ },
+    { args: ['--out', 'src'], needle: /--out 在仓库内只允许 dist/ },
+  ];
+  for (const { args, needle } of cases) {
+    const result = spawnSync(process.execPath, ['--no-warnings', BUILD, ...args], {
+      cwd: repo,
+      encoding: 'utf8',
+    });
+    const output = `${result.stdout || ''}${result.stderr || ''}`;
+    assert.equal(result.status, 1, output);
+    assert.match(output, needle);
+    assert.equal(fs.readFileSync(sentinel, 'utf8'), 'keep', `目标被误删：${args.join(' ')}`);
+  }
+});
+
+test('build:backend --out 放行的 /tmp 与仓库内 dist 子目录只会在后续构建步骤失败', (t) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-out-allow-spawn-'));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const outs = [
+    path.join(repo, '.tmp-build', 'dist'),
+    path.join(os.tmpdir(), `subdeck-out-allow-${process.pid}-${Date.now()}`),
+  ];
+  for (const out of outs) {
+    const result = spawnSync(process.execPath, ['--no-warnings', BUILD, '--out', out], {
+      cwd: repo,
+      encoding: 'utf8',
+    });
+    const output = `${result.stdout || ''}${result.stderr || ''}`;
+    assert.equal(result.status, 1, output);
+    assert.match(output, /TypeScript 7\.0\.2|无法执行 tsc/);
+    assert.doesNotMatch(output, /--out/);
+  }
+});
+
+test('gate:dev 必含非条件 build:backend，且排在 build:web 之后、check:size 之前', () => {
+  const matched = GATE_DEV_STEPS.filter((item) => item.name === 'build:backend');
+  assert.equal(matched.length, 1);
+  assert.deepEqual([matched[0].cmd, ...matched[0].args], ['npm', 'run', 'build:backend']);
+  assert.equal(matched[0].when, undefined);
+  const names = GATE_DEV_STEPS.map((item) => item.name);
+  assert.ok(names.indexOf('build:backend') > names.indexOf('build:web'));
+  assert.ok(names.indexOf('build:backend') < names.indexOf('check:size'));
+  assert.equal(
+    GATE_TEST_STEPS.some((item) => item.name === 'build:backend'),
+    false,
+  );
+  assert.equal(
+    GATE_TEST_STEPS.some((item) => item.name === 'check:no-new-js'),
+    true,
+  );
+});
+
+test('tsconfig：base/build/test/scripts 存在且构建配置锁死在 dist', () => {
+  for (const name of ['base', 'build', 'test', 'scripts', 'backend']) {
+    assert.ok(
+      fs.existsSync(path.join(ROOT, `tsconfig.${name}.json`)),
+      `缺少 tsconfig.${name}.json`,
+    );
+  }
+  const base = readJson('tsconfig.base.json').compilerOptions;
+  assert.equal(base.module, 'nodenext');
+  assert.equal(base.moduleResolution, 'nodenext');
+  assert.equal(base.target, 'es2022');
+  assert.equal(base.verbatimModuleSyntax, true);
+  assert.equal(base.noImplicitAny, true);
+  const build = readJson('tsconfig.build.json');
+  assert.equal(build.extends, './tsconfig.base.json');
+  const options = build.compilerOptions;
+  assert.equal(options.allowJs, true);
+  assert.equal(options.checkJs, false);
+  assert.equal(options.noEmit, false);
+  assert.equal(options.outDir, 'dist');
+  assert.equal(options.rootDir, '.');
+  assert.equal(options.sourceMap, true);
+  assert.equal(options.inlineSources, false);
+  assert.equal(options.noEmitOnError, true);
+  for (const entry of ['server.js', 'src/**/*.js', 'src/**/*.ts']) {
+    assert.ok(build.include.includes(entry), `build include 缺少 ${entry}`);
+  }
+  for (const cli of ['db-migrate.mjs', 'db-backup.mjs', 'db-restore.mjs', 'backup-decrypt.mjs']) {
+    assert.ok(
+      build.include.some((entry) => entry.endsWith(cli)),
+      `build include 缺少 ${cli}`,
+    );
+  }
+});
+
+test('Docker/compose：运行阶段以 dist 启动，bundle 路径指向 dist', () => {
+  const dockerfile = read('Dockerfile');
+  assert.match(dockerfile, /^CMD \["node", "--no-warnings", "dist\/server\.js"\]$/m);
+  assert.match(
+    dockerfile,
+    /^ {4}SUBSTORE_BUNDLE_PATH=\/app\/dist\/substore\/sub-store\.bundle\.cjs \\$/m,
+  );
+  assert.doesNotMatch(runtimeStage(dockerfile), /^COPY src \.\/src$/m, '运行阶段不得再复制 src');
+  assert.match(dockerfile, /AS backend$/m, 'Dockerfile 缺少 backend 构建阶段');
+  const compose = read('docker-compose.yml');
+  assert.match(compose, /SUBSTORE_BUNDLE_PATH: \/app\/dist\/substore\/sub-store\.bundle\.cjs/);
+});
+
+test('dist 隔离：gitignore / prettierignore / dockerignore / eslint 均排除 dist', () => {
+  assert.match(read('.gitignore'), /^\/dist\/$/m);
+  assert.match(read('.gitignore'), /^\*\.tsbuildinfo$/m);
+  assert.match(read('.prettierignore'), /^dist\/$/m);
+  assert.match(read('.prettierignore'), /^\*\.tsbuildinfo$/m);
+  assert.match(read('.dockerignore'), /^dist$/m);
+  assert.match(read('.dockerignore'), /^\*\.tsbuildinfo$/m);
+  assert.match(read('eslint.config.js'), /'dist\/\*\*'/);
+  assert.match(read('eslint.config.js'), /\*\*\/\*\.tsbuildinfo/);
+});
+
+test('文档登记构建/启动方式（architecture 为唯一事实来源）', () => {
+  assert.match(read('docs/architecture.md'), /npm run build:backend/);
+  assert.match(read('docs/architecture.md'), /dist\/server\.js/);
+  assert.match(read('docs/coding-standards.md'), /冻结/);
+  assert.match(read('docs/coding-standards.md'), /新增.*\.ts/);
+  assert.match(read('AGENTS.md'), /build:backend/);
+});

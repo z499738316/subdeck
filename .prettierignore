@@ -1,5 +1,7 @@
 # 生成物、运行数据与第三方内容不参与格式化
 node_modules/
+dist/
+*.tsbuildinfo
 substore/
 substore-data/
 data/

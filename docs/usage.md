@@ -126,15 +126,17 @@ docker compose up -d
 
 ### 方式二：本地运行
 
-需要 Node.js **26.13.0 或更高版本**（使用了内置 `node:sqlite`）。运行时必须把 `DATA_DIR` 指向仓库外目录：
+需要 Node.js **26.13.0 或更高版本**（使用了内置 `node:sqlite`）。生产入口是构建产物，先构建再启动；运行时必须把 `DATA_DIR` 指向仓库外目录：
 
 ```bash
+npm run build:web
+npm run build:backend
 DATA_DIR=/tmp/subdeck-data npm start
 ```
 
 访问 `http://localhost:8787`，首次打开会进入初始化页面，设置管理员账号和密码后即可登录工作台。
 
-开发时可使用 `npm run dev`，修改后端代码后自动重启；前端开发使用 `npm run dev:web`（Vite 开发服务器，代理 `/api` 到本地后端）。运行自动化测试：
+开发时可直接跑源码：`npm run dev`（修改后端代码后自动重启）或 `npm run start:src`（单次，不读 `dist/`）；前端开发使用 `npm run dev:web`（Vite 开发服务器，代理 `/api` 到本地后端）。运行自动化测试：
 
 ```bash
 npm test          # 后端：Node 内置测试，使用临时 DATA_DIR
@@ -148,10 +150,10 @@ npm run e2e       # 端到端：Playwright 真实 Chromium，自动构建前端�
 mkdir -p substore
 curl -fL -o substore/sub-store.bundle.cjs \
   https://github.com/sub-store-org/Sub-Store/releases/download/2.44.2/sub-store.bundle.js
-DATA_DIR=/tmp/subdeck-data npm start
+DATA_DIR=/tmp/subdeck-data SUBSTORE_BUNDLE_PATH="$PWD/substore/sub-store.bundle.cjs" npm start
 ```
 
-也可以设置 `SUBSTORE_BUNDLE_PATH` 指向任意位置的 bundle。调试时可以设置 `SUBSTORE_EMBEDDED_VERBOSE=1` 查看转换核心日志。
+也可以设置 `SUBSTORE_BUNDLE_PATH` 指向任意位置的 bundle（默认路径在源码运行时为 `substore/sub-store.bundle.cjs`，构建产物运行时为 `dist/substore/sub-store.bundle.cjs`）。调试时可以设置 `SUBSTORE_EMBEDDED_VERBOSE=1` 查看转换核心日志。
 
 如果已有独立运行的 Sub-Store 后端，可关闭内置引擎并连接它：
 
@@ -175,7 +177,7 @@ npm start
 | `ADMIN_PASSWORD` | 空 | 设置后每次启动同步管理员密码；为空则沿用数据库中的密码 |
 | `SUBSTORE_EMBEDDED` | `true` | 是否在容器内启动 Sub-Store 转换核心；设为 `false` 时使用 `SUBSTORE_API_URL` |
 | `SUBSTORE_EMBED_PORT` | `3100` | 内置转换核心的回环端口，只监听 `127.0.0.1` |
-| `SUBSTORE_BUNDLE_PATH` | `substore/sub-store.bundle.cjs` | 转换核心文件路径 |
+| `SUBSTORE_BUNDLE_PATH` | `dist/substore/sub-store.bundle.cjs`（源码直跑时 `substore/sub-store.bundle.cjs`） | 转换核心文件路径 |
 | `SUBSTORE_DATA_DIR` | `<DATA_DIR>/substore` | 订阅引擎数据目录 |
 | `SUBSTORE_EMBEDDED_VERBOSE` | 空 | 设为 `1` 时把转换核心日志输出到容器日志 |
 | `SUBSTORE_API_URL` | 空 | 外部 Sub-Store 后端地址；仅在关闭内置引擎时使用 |

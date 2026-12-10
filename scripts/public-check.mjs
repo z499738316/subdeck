@@ -191,6 +191,7 @@ export function copyTree(files, target) {
 export const SENSITIVE_PATH_RULES = [
   { label: '内部数据目录', test: (file) => file === 'data' || file.startsWith('data/') },
   { label: '前端构建产物目录', test: (file) => file === 'public' || file.startsWith('public/') },
+  { label: '后端构建产物目录', test: (file) => file === 'dist' || file.startsWith('dist/') },
   {
     label: '测试数据目录',
     test: (file) =>
@@ -207,7 +208,7 @@ export const SENSITIVE_PATH_RULES = [
   },
   {
     label: '敏感文件扩展名',
-    test: (file) => /\.(?:db|sqlite|sqlite3|pem|key|crt|p12|pfx|p8)$/i.test(file),
+    test: (file) => /\.(?:db|sqlite|sqlite3|pem|key|crt|p12|pfx|p8|tsbuildinfo)$/i.test(file),
   },
 ];
 

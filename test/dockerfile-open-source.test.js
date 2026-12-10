@@ -63,11 +63,12 @@ test('运行阶段六个 OCI 标签，版本/修订只来自构建参数', () =>
 
 test('基础镜像按 digest 固定，禁止浮动 tag', () => {
   const froms = dockerfile.split('\n').filter((line) => line.startsWith('FROM '));
-  assert.equal(froms.length, 6, '构建阶段数量应与基线一致');
+  assert.equal(froms.length, 7, '构建阶段数量应为 7（新增 backend 构建阶段）');
   for (const line of froms) {
     assert.match(line, /@sha256:[0-9a-f]{64}(?: AS [a-z]+)?$/, `基础镜像必须固定 digest：${line}`);
   }
   assert.match(dockerfile, /^FROM node:26\.13\.0-alpine@sha256:[0-9a-f]{64} AS substore$/m);
+  assert.match(dockerfile, /^FROM node:26\.13\.0-alpine@sha256:[0-9a-f]{64} AS backend$/m);
   assert.match(
     dockerfile,
     /^FROM victoriametrics\/victoria-metrics:v1\.157\.0@sha256:[0-9a-f]{64} AS vm$/m,
@@ -358,6 +359,8 @@ test('.dockerignore 排除密钥/内部目录，但保留构建所需许可证�
     '.quality/logs',
     '.quality/visual',
     'data',
+    'dist',
+    '*.tsbuildinfo',
     'substore-data',
     '.testdata',
     'test',

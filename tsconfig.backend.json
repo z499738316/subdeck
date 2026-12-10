@@ -1,24 +1,16 @@
 {
+  "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "allowJs": true,
     "checkJs": true,
-    "noEmit": true,
-    "skipLibCheck": true,
-    "strict": false,
-    "noImplicitAny": true,
-    "strictNullChecks": false,
-    "strictFunctionTypes": false,
-    "strictBindCallApply": false,
-    "strictPropertyInitialization": false,
-    "noImplicitThis": false,
-    "useUnknownInCatchVariables": false,
-    "module": "nodenext",
-    "moduleResolution": "nodenext",
-    "target": "es2022",
-    "types": ["node"]
+    "noEmit": true
   },
   "include": [
     "types/node-sqlite.d.ts",
+    "src/types/contracts.ts",
+    "src/types/db.ts",
+    "src/types/ai.ts",
+    "src/types/mcp.ts",
     "src/shared/net-guard.js",
     "src/shared/safe-target.js",
     "src/shared/csv.js",

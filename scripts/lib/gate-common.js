@@ -5,7 +5,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 // 只按仓库根相对前缀排除，避免 src/data/foo.js 之类的新文件借“任意路径段”逃过门禁。
-const EXCLUDED_PREFIXES = ['node_modules/', 'substore/', 'substore-data/', 'data/', '.git/'];
+const EXCLUDED_PREFIXES = [
+  'node_modules/',
+  'substore/',
+  'substore-data/',
+  'data/',
+  '.git/',
+  'dist/',
+  'coverage/',
+];
 // 内部工具目录（隐藏目录，不随公开仓库发布）下的流水线运行产物不参与变更集门禁。
 const INTERNAL_PIPELINE_DIR = /^\.[^/]+\/pipeline\//;
 

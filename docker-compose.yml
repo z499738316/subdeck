@@ -25,7 +25,7 @@ services:
       # 转换核心在容器内以 127.0.0.1:3100 运行，不占用或暴露额外端口
       SUBSTORE_EMBEDDED: 'true'
       SUBSTORE_EMBED_PORT: '3100'
-      SUBSTORE_BUNDLE_PATH: /app/substore/sub-store.bundle.cjs
+      SUBSTORE_BUNDLE_PATH: /app/dist/substore/sub-store.bundle.cjs
       SUBSTORE_DATA_DIR: /data/substore
       # 内置 VictoriaMetrics：默认开启，只监听容器内 127.0.0.1:8428，不额外映射端口。
       # 不需要时序库时设 VM_ENABLED=0 完全回到单进程行为。

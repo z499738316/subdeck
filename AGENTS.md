@@ -5,7 +5,7 @@ Subdeck（订阅控制台）是自托管的订阅聚合与 AI 网关管理台：
 ## 技术栈
 
 - 运行时：Node.js 26（以 `package.json` 的 `engines` 为准），ESM；运行时依赖白名单 `fastify`、`@fastify/cookie`、`@fastify/cors`、`@fastify/csrf-protection`、`@fastify/env`、`@fastify/error`、`@fastify/etag`、`@fastify/helmet`、`@fastify/multipart`、`@fastify/rate-limit`、`@fastify/request-context`、`@fastify/static`、`nodemailer`（4.13.0 起）、`pino`（3.0.1 起）、`undici`（4.12.0 起）。默认入口是 Fastify（`server.js` → `src/entry/fastify-entry.js` → `src/composition/fastify-app.js`），无旧 HTTP 回退。
-- 后端：`server.js`、`src/entry/`、`src/composition/`、`src/http/fastify/`（路由/插件）、`src/platform/`（DB/迁移/密钥）、`src/shared/`、`src/infra/`、`src/modules/`（领域模块）、`node:sqlite`。
+- 后端：`server.js`、`src/entry/`、`src/composition/`、`src/http/fastify/`（路由/插件）、`src/platform/`（DB/迁移/密钥）、`src/shared/`、`src/infra/`、`src/modules/`（领域模块）、`node:sqlite`。全量 TS 迁移冻结期（4.18.0 起）：生产用 `npm run build:backend` 的 `dist/` 产物启动，新业务源文件必须 `.ts`；细则见 `docs/coding-standards.md` §27。
 - 前端：`web/`（Vite + React 19 + TypeScript + Tailwind CSS v4 + shadcn/ui/Radix），构建产物写入 `public/`。
 - 测试：`node:test`、Vitest + React Testing Library、Playwright。
 - 数据：SQLite `subdeck.db` + `secret.key`；测试必须用临时 `DATA_DIR`，不得碰仓库 `data/`。
@@ -14,11 +14,14 @@ Subdeck（订阅控制台）是自托管的订阅聚合与 AI 网关管理台：
 
 ```bash
 npm ci                  # 安装依赖
+npm run build:backend   # tsc -> dist（生产启动入口；失败先清理旧 dist）
+npm start               # 运行 dist/server.js（需先 build:backend + build:web）
+npm run start:src       # 源码直跑（开发/排障；不读 dist）
 npm run dev             # 后端开发服务（长驻，后台运行）
 npm run dev:web         # 前端开发服务（长驻，后台运行）
-npm run gate:dev        # 提交前门禁：diff/docs/lint/format/contract/typecheck:backend/build（含 typecheck）/size；改了 web/ 时加跑 ui:check
+npm run gate:dev        # 提交前门禁：diff/docs/lint/format/contract/禁新增JS/typecheck:backend/build:web/build:backend/size；改了 web/ 时加跑 ui:check
 npm run gate:test       # 全量门禁：gate:dev + 后端/前端/e2e
-npm run typecheck:backend # 后端 JSDoc 类型检查（tsc --noEmit，25 个 shared 顶层（3 试点 + 22 本批）+ 15 个 platform 全部；共 40 个仓库 JS + 本地声明；剩余 37 个 src/shared/ai 未纳入）
+npm run typecheck:backend # 后端 JSDoc 类型检查（tsc --noEmit，25 个 shared 顶层 + 15 个 platform 全部 + 4 个 src/types 骨架；共 40 个仓库 JS + 4 个 TS + 本地声明；剩余 37 个 src/shared/ai 未纳入）
 npm test                # 后端单测（node:test，自动发现 test/*.test.js）
 npm run test:web        # 前端单测（Vitest）
 npm run e2e             # Playwright（串行，调试单文件用）
@@ -41,6 +44,7 @@ node scripts/db-restore.mjs --backup <目录> --data-dir <绝对目录> [--force
 - 跨主机破坏性操作（PVE/CT 销毁、存储销毁、NAS 系统变更）必须先向用户确认命令、影响、回滚方式。
 - 不删除历史文档；只归档。`docs/archive/` 下的内容不得作为当前规范。
 - 不手改构建产物；不 force-push；不做旧版兼容，替代旧功能时在产物与汇报中列「不兼容变更（旧 → 新）」。
+- 全量 TS 迁移冻结期：全量 TS 完成前不做新功能/新页面/新 API/新业务能力；仓库根（含 `server.*`，基线中已有根配置除外）、`src/**`、`web/src/**` 不得新增 `.js/.jsx/.mjs/.cjs`（`test/scripts/tools` 到批次 8/9）；`dist/` 不提交、不进公开树。
 - 公开仓库前必须通过 `npm run public:check`（0 命中）、`npm run licenses:check` 与 `docs:check`；不公开真实域名/IP/邮箱/凭据路径。
 
 ## 仓库地图
@@ -81,7 +85,7 @@ node scripts/db-restore.mjs --backup <目录> --data-dir <绝对目录> [--force
 | 测试文件数量 | `npm test` / `ls test/*.test.js` 实际发现，不写死 |
 | 进程/端口/目录/数据流/仓库地图/命令/端点摘要 | `docs/architecture.md` |
 | 产品定位/硬规则/流程索引 | 本文件 |
-| 代码规范 | `docs/coding-standards.md`（v3.3） |
+| 代码规范 | `docs/coding-standards.md`（v3.4） |
 | AI 助手/MCP 契约 | `docs/ai-assistant-mcp.md` |
 | 视觉意图/token/动效预算 | `DESIGN.md`；值以 `tokens.css` 为准 |
 | 公开树/脱敏口径 | `docs/open-source.md` + `scripts/open-source-manifest.json` |

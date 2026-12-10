@@ -8,9 +8,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as prettier from 'prettier';
-import { API_ROUTES, API_SCHEMAS } from '../../src/http/fastify/contracts/index.js';
+import { loadContractRegistry } from './load-registry.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+// 契约 registry 可能是 index.js（当前）或 index.ts（批次 7 改名后）；无法处理时明确失败。
+const { API_ROUTES, API_SCHEMAS } = await loadContractRegistry(REPO_ROOT);
 const OPENAPI_REL_PATH = 'contracts/openapi.json';
 const TYPES_REL_PATH = 'web/src/lib/contracts/generated.ts';
 const API_TITLE = 'Subdeck API (v1)';

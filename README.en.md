@@ -2,7 +2,7 @@
 
 Subdeck is a self-hosted subscription aggregation and AI gateway console. It manages proxy rules, TVBox sources, Legado book sources, proxy subscriptions, AI models, MCP endpoints and host/service monitoring in one instance, and publishes fixed public URLs for clients such as Nikki/mihomo, TVBox, Legado/Reader and Claude Code/CC Switch.
 
-Current version: **4.17.0** (source of truth: `package.json`).
+Current version: **4.18.0** (source of truth: `package.json`).
 
 - One Node.js process, one Docker image, SQLite storage. Runtime dependencies are limited to `fastify`, `@fastify/cookie`, `@fastify/cors`, `@fastify/csrf-protection`, `@fastify/env`, `@fastify/error`, `@fastify/etag`, `@fastify/helmet`, `@fastify/multipart`, `@fastify/rate-limit`, `@fastify/request-context`, `@fastify/static`, `nodemailer`, `pino`, and `undici`; the default entry point is Fastify.
 - React 19 + Vite + Tailwind CSS v4 frontend with dark/light themes and a usable 390px mobile layout.
@@ -50,15 +50,17 @@ Node.js **26.13 or newer** is required (`engines` in `package.json` uses `>=26.1
 
 ```bash
 npm ci
+npm run build:web       # frontend bundle into public/
+npm run build:backend   # tsc -> dist (production entry)
 DATA_DIR=/tmp/subdeck-data ADMIN_PASSWORD='<strong-password>' npm start
 
-# backend watch mode
+# backend watch mode (runs source directly, no build)
 DATA_DIR=/tmp/subdeck-data npm run dev
 # frontend dev server
 npm run dev:web
 ```
 
-3.0 refuses to run with the repository `data/` directory. Always point `DATA_DIR` at a directory outside the repository, for example `/tmp/subdeck-data`; the container uses the mounted `/data`. The production frontend is built with `npm run build:web` into `public/`. The default entry point is Fastify, and there is no legacy HTTP fallback.
+3.0 refuses to run with the repository `data/` directory. Always point `DATA_DIR` at a directory outside the repository, for example `/tmp/subdeck-data`; the container uses the mounted `/data`. Production runs the compiled `dist/server.js` (`npm run start:src` runs the source directly); the runtime image contains only build output (`dist/` plus `public/`), production `node_modules` and runtime assets, not source code. The default entry point is Fastify, and there is no legacy HTTP fallback.
 
 A 2.10.2 database must be migrated before the first 3.0+ start; see [`docs/en/deployment.md`](docs/en/deployment.md) and the Chinese source document [`docs/migrations/3.0-upgrade.md`](docs/migrations/3.0-upgrade.md).
 

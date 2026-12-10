@@ -33,8 +33,9 @@ const step = (name, cmd, args, when) =>
   Object.freeze({ name, cmd, args: Object.freeze(args), ...(when ? { when } : {}) });
 
 // git diff --check HEAD → docs:check → lint（变更集）→ lint:all（全量 eslint . 0 error）→ format:check
-// → contract:check → typecheck:backend（JSDoc 3 shared 试点 + 22 shared 顶层 + 15 platform 文件）→ build:web（内含 typecheck）→ check:size
-// → ui:check（仅改了 web/ 时；排在 build:web 之后）。
+// → contract:check → check:no-new-js（全量 TS 迁移期：新增业务 JS 阻断）→ typecheck:backend
+// （JSDoc 3 shared 试点 + 22 shared 顶层 + 15 platform 文件）→ build:web（内含 typecheck）
+// → build:backend（tsc -> dist）→ check:size → ui:check（仅改了 web/ 时；排在 build:web 之后）。
 export const GATE_DEV_STEPS = Object.freeze([
   step('diff-check', 'git', ['diff', '--check', 'HEAD']),
   step('docs:check', 'npm', ['run', 'docs:check']),
@@ -42,15 +43,19 @@ export const GATE_DEV_STEPS = Object.freeze([
   step('lint:all', 'npm', ['run', 'lint:all']),
   step('format:check', 'npm', ['run', 'format:check']),
   step('contract:check', 'npm', ['run', 'contract:check']),
+  step('check:no-new-js', 'npm', ['run', 'check:no-new-js']),
   step('typecheck:backend', 'npm', ['run', 'typecheck:backend']),
   step('build:web', 'npm', ['run', 'build:web']),
+  step('build:backend', 'npm', ['run', 'build:backend']),
   step('check:size', 'npm', ['run', 'check:size']),
   step('ui:check', 'npm', ['run', 'ui:check'], 'web-changed'),
 ]);
 
 // 测试步骤任何情况下都不跳过；npm test 不追加参数，保留其临时 DATA_DIR 行为。
 // 许可证与公开树检查放在 gate:test：内部流水线以它作为发布前门禁，避免只在 CI 暴露。
+// check:no-new-js 在 gate:test 复用 gate:dev 时仍再跑一次（毫秒级），保证冻结规则不因复用跳过。
 export const GATE_TEST_STEPS = Object.freeze([
+  step('check:no-new-js', 'npm', ['run', 'check:no-new-js']),
   step('licenses:check', 'npm', ['run', 'licenses:check']),
   step('public:check', 'npm', ['run', 'public:check']),
   step('test', 'npm', ['test']),

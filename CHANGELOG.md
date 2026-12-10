@@ -13,6 +13,22 @@ supersedes: []
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
 
+### 4.18.0（2026-12-10）
+
+全量 TypeScript 迁移批次 0（基建，不迁业务代码）：A/B 构建 spike 后选定 **B（tsc → `dist/`）**，生产与 Docker 改为运行构建产物；建立 tsconfig 分层与 `src/types/` 骨架，工具链支持 `.ts`，新增「禁止新增业务 JS」门禁，并进入全量 TS 完成的冻结期。无运行期行为、公开链接、API/字段/错误体、数据库 schema/迁移 SQL、前端与依赖变化。
+
+- **构建方式（批次 0 定死，不中途更换）**：A（Node 26 type stripping）启动中位数本地 +34.6% / 容器 +19.2%，超 +10% 硬门槛且 enum/namespace/参数属性不可擦除、迁移期需改写 2,905 处说明符，淘汰；B 重复构建逐文件 SHA-256 一致，本地启动 +3.6%、容器 +1.6%，镜像 +1.65%，`gate:dev` 增量约 +1.1 秒，迁移 SQL/public/agent/licenses/Sub-Store/DB CLI 资产齐全，通过全部硬门槛。生产 `npm start` → `node --no-warnings dist/server.js`；开发保留 `npm run start:src` / `npm run dev`（源码直跑）。`npm run build:backend` 先清理 `dist`，`noEmitOnError` 失败即非 0 且不留可启动旧产物，并镜像 `package.json`、`public/`、`licenses/`、迁移 SQL、5 个 DB CLI 与 Sub-Store bundle（若存在）。
+- **tsconfig 分层**：新增 `tsconfig.base.json`（nodenext / es2022 / `verbatimModuleSyntax` / `noImplicitAny`）、`tsconfig.build.json`（allowJs、`outDir: dist`、sourceMap、`inlineSources: false`、noEmitOnError）、`tsconfig.test.json`、`tsconfig.scripts.json` 骨架；`tsconfig.backend.json` 改为继承 base，受检集合保持 3 shared 试点 + 22 shared 顶层 + 15 platform + `types/node-sqlite.d.ts`，并新增 4 个 `src/types` 骨架（`--listFiles` 共 45 项）。未开 `strict`，未放宽既有 40 个 JS。
+- **类型共享层骨架**：新增 `src/types/contracts.ts`、`db.ts`、`ai.ts`、`mcp.ts`，只含类型与归属说明，无运行期 import/副作用，不被运行代码引用。
+- **工具链 `.ts` 支持**：ESLint 解析后端/测试/脚本 `.ts` 并带 Node globals，`no-explicit-any`、`ban-ts-comment` 与本地 `ts-migration/no-jsdoc-types` 为 error（不新增依赖）；Prettier 覆盖 `.ts`；check-size 把 `src/**/*.ts` 归 backend（新文件 400 行/函数 60 行）、`test/**/*.ts` 归 test，dist/tsbuildinfo 不参与；contract registry 支持 `.ts` 入口（`.js` 说明符映射，遇到不可剥离语法明确失败）。
+- **禁止新增业务 JS（新门禁）**：`npm run check:no-new-js` 接入 `gate:dev`（contract:check 之后、typecheck:backend 之前）与 `gate:test`；阻断仓库根（含 `server.*`，基线中已有根配置除外）、`src/**`、`web/src/**` 新增 `.js/.jsx/.mjs/.cjs`。判定固定以批次 0 基线 `79df9c73`（4.17.0）为准，不随门禁 base/CI push 事件漂移（push-to-main 不再空转），按基线路径集合 + 文件系统扫描（含 `.gitignore` 隐藏文件与符号链接），rename 为 `.ts` 放行、rename 成新路径 JS 失败，基线不可解析时 fail closed；`test/**`、`scripts/**`、`tools/**` 豁免到批次 8/9。`gate:dev` 新增 `build:backend`，`typecheck:backend` 位置不变。`build-backend.mjs --out` 只允许默认 `dist`、仓库内 `dist` 子目录与系统临时目录子目录，拒绝文件系统根/仓库根/仓库祖先与仓库内非 `dist` 路径，避免递归误删。
+- **Docker 多阶段**：新增 backend 构建阶段（共 7 阶段），运行镜像只带 `dist/`（server/src/scripts/package.json）、`dist/public`（含 agent 资产）、`/app/licenses`、生产 `node_modules`、VM 二进制与入口脚本；不含 `src`、`server.js`、测试、源码密钥、devDependencies 或 `tsc`。`SUBSTORE_BUNDLE_PATH` 与 compose 改为 `/app/dist/substore/sub-store.bundle.cjs`；`/app/scripts` 链接到 `dist/scripts` 保持 DB CLI 命令入口；非 root、端口/健康检查/数据挂载/签名 secret 边界不变。Docker CI 增加 dist-only 布局检查与启动容器 `/health` 冒烟。
+- **文档与冻结**：`AGENTS.md`、`docs/coding-standards.md`（v3.4 §27）、`docs/architecture.md`、README/README.en、`docs/usage.md`、`docs/tech-debt.md` §6 登记构建/启动方式、新代码必须 `.ts` 的范围与豁免、JSDoc 只在迁移到 TS 时删除、冻结期允许/禁止/例外/backlog 与解冻条件。
+- **零运行期变更**：未改 `server.js`、`src/**` 业务逻辑、前端、契约、DB schema/迁移 SQL、环境变量语义与运行时依赖；`contracts/openapi.json` 仅 `info.version` 变化；数据库与 4.17.0 互通，无数据迁移。
+- **不兼容变更（旧 → 新）**：生产启动由 `node --no-warnings server.js` → 先 `npm run build:backend` 后 `node --no-warnings dist/server.js`（`npm start`）；镜像内部布局 `src/**`、`server.js`、`public/**`、`substore/**` → `dist/src/**`、`dist/server.js`、`dist/public/**`、`dist/substore/**`（`/app/licenses`、`/app/scripts` 命令入口保留）；开发门禁新增「禁止新增业务 JS」与后端构建步骤；进入全量 TS 冻结期（新功能/新页面/新 API/新业务能力暂停）。
+- **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.js` 兜底、`README.md`、`README.en.md` 统一为 4.18.0，采集器 `AGENT_VERSION` 同步 4.18.0；`/health` 返回 `{"status":"ok","version":"4.18.0"}`，MCP `serverInfo.version` 同步。
+- **回退**：批次 0 可整体 revert 到 4.17.0；若已发布，换回 4.17.0 镜像 + 发布前 `subdeck.db`/`secret.key` 备份，无数据迁移；回滚不使用 4.18.0 生成的 `dist`。
+
 ### 4.17.0（2026-12-10）
 
 platform 类型化收口 + shared 类型化第一批：`src/platform` 剩余 5 个文件（`backup.js`、`restore.js`、`migrator/etl.js`、`migrator/verify.js`、`migrator/migrator.js`，约 1,350 行）纳入 `checkJs + noImplicitAny`（217 → 0 error，4.16.0 同口径 219），`src/platform` 全部 15 个文件纳入检查；随后把 `src/shared` 非 ai 顶层 22 个文件（1,668 行）纳入同一检查，190 → 0 error，`src/shared` 顶层 25 个 JS 全部纳入。无运行期行为、契约、DB、前端、依赖与公开链接变化。**4.16.0 未单独发布，本版本一并包含其 platform 基线扩面与 `node:sqlite` 本地声明改动；发布版本以 `package.json` 4.17.0 为准，上一已发布版本为 4.15.0。**
