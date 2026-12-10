@@ -6,24 +6,34 @@
  * 避免不同入口对“静默去重”理解不一致。停用资源允许保留在成员里（生成时跳过）。
  */
 import { FILE_FORMATS } from './constants.js';
+import type {
+  AggregateNormalizeInputLike,
+  ExistingAggregateLike,
+  NormalizeContext,
+} from './common.js';
 
-export const FILE_FORMAT_RESOURCE_KIND = {
+export const FILE_FORMAT_RESOURCE_KIND: Readonly<Record<string, string>> = {
   opml: 'opml',
   raw: 'raw',
 };
 
-export const FILE_FORMAT_LABELS = {
+export const FILE_FORMAT_LABELS: Readonly<Record<string, string>> = {
   opml: 'OPML',
   raw: 'raw',
 };
 
-function fileFormatError(ctx, message) {
+function fileFormatError(ctx: NormalizeContext, message: string): void {
   ctx.errors.push(message);
   ctx.fieldErrors.push({ field: 'config.format', message });
 }
 
-function resolveFormat(input, existing, ctx) {
-  const inputConfig = input.config && typeof input.config === 'object' ? input.config : {};
+function resolveFormat(
+  input: AggregateNormalizeInputLike,
+  existing: ExistingAggregateLike | null,
+  ctx: NormalizeContext,
+): string {
+  const inputConfig: Record<string, unknown> =
+    input.config && typeof input.config === 'object' ? input.config : {};
   const existingFormat = existing?.kind === 'file' ? existing.config?.format : '';
   if (FILE_FORMATS.has(existingFormat)) {
     const submitted = inputConfig.format ?? input.format;
@@ -42,8 +52,12 @@ function resolveFormat(input, existing, ctx) {
   return raw;
 }
 
-function readIds(input, existing) {
-  const inputConfig = input.config && typeof input.config === 'object' ? input.config : {};
+function readIds(
+  input: AggregateNormalizeInputLike,
+  existing: ExistingAggregateLike | null,
+): unknown[] | null {
+  const inputConfig: Record<string, unknown> =
+    input.config && typeof input.config === 'object' ? input.config : {};
   const rawIds =
     inputConfig.resourceIds ??
     input.resourceIds ??
@@ -51,7 +65,11 @@ function readIds(input, existing) {
   return Array.isArray(rawIds) ? rawIds : null;
 }
 
-function collectResourceIds(rawIds, format, ctx) {
+function collectResourceIds(
+  rawIds: unknown[] | null,
+  format: string,
+  ctx: NormalizeContext,
+): number[] {
   const { errors, fieldErrors } = ctx;
   if (rawIds === null) {
     errors.push('文件资源列表格式不正确');
@@ -60,8 +78,8 @@ function collectResourceIds(rawIds, format, ctx) {
   }
   const expectedKind = FILE_FORMAT_RESOURCE_KIND[format];
   const formatLabel = FILE_FORMAT_LABELS[format] || format;
-  const seen = new Set();
-  const resourceIds = [];
+  const seen = new Set<number>();
+  const resourceIds: number[] = [];
   for (const raw of rawIds) {
     const id = Number(raw);
     if (!Number.isInteger(id) || id <= 0) continue;
@@ -94,7 +112,11 @@ function collectResourceIds(rawIds, format, ctx) {
   return resourceIds;
 }
 
-export function normalizeFile(input, existing, ctx) {
+export function normalizeFile(
+  input: AggregateNormalizeInputLike,
+  existing: ExistingAggregateLike | null,
+  ctx: NormalizeContext,
+): void {
   const format = resolveFormat(input, existing, ctx);
   const rawIds = readIds(input, existing);
   const resourceIds = collectResourceIds(rawIds, format, ctx);

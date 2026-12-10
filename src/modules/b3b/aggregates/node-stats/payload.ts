@@ -5,20 +5,51 @@
 
 export const NODE_DROP_EVENT = 'subscription_nodes_dropped';
 
-export const FORMAT_LABELS = Object.freeze({ mihomo: 'mihomo', singbox: 'sing-box' });
+export const FORMAT_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  mihomo: 'mihomo',
+  singbox: 'sing-box',
+});
 
-export function formatLabel(formatId) {
+export function formatLabel(formatId: unknown): string {
   return FORMAT_LABELS[String(formatId)] || String(formatId || '');
 }
 
-function cleanName(value) {
+function cleanName(value: unknown): string {
   return String(value ?? '')
     .replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-export function buildNodeDropPayload({ aggregate, formatId, previous, current, percent, at }) {
+interface PayloadAggregate {
+  id?: unknown;
+  name?: unknown;
+  [key: string]: unknown;
+}
+
+interface PayloadPoint {
+  nodeCount?: number;
+  statsAt?: unknown;
+  [key: string]: unknown;
+}
+
+interface NodeDropPayloadInput {
+  aggregate?: PayloadAggregate | null;
+  formatId?: unknown;
+  previous: PayloadPoint;
+  current: PayloadPoint;
+  percent?: number | null;
+  at?: unknown;
+}
+
+export function buildNodeDropPayload({
+  aggregate,
+  formatId,
+  previous,
+  current,
+  percent,
+  at,
+}: NodeDropPayloadInput) {
   const name = cleanName(aggregate?.name) || '未命名聚合';
   const dropped = previous.nodeCount - current.nodeCount;
   const ratio = Number.isFinite(percent) ? Math.round(percent) : 0;

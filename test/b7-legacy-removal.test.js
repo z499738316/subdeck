@@ -349,6 +349,36 @@ const MIGRATED_B3B_JS = [
   'src/modules/b3b/aggregates/config-build/preview-core.js',
   'src/modules/b3b/aggregates/config-build/rules-content-core.js',
   'src/modules/b3b/aggregates/config-build/yaml.js',
+  // 批次 5d：aggregates node-stats 12 + normalize 11 + stats 3 + tvbox-index 3 旧 .js 路径。
+  'src/modules/b3b/aggregates/node-stats/decision.js',
+  'src/modules/b3b/aggregates/node-stats/parse-singbox.js',
+  'src/modules/b3b/aggregates/node-stats/parse-yaml.js',
+  'src/modules/b3b/aggregates/node-stats/parser.js',
+  'src/modules/b3b/aggregates/node-stats/payload.js',
+  'src/modules/b3b/aggregates/node-stats/record.js',
+  'src/modules/b3b/aggregates/node-stats/regions.js',
+  'src/modules/b3b/aggregates/node-stats/repository.js',
+  'src/modules/b3b/aggregates/node-stats/sequence.js',
+  'src/modules/b3b/aggregates/node-stats/service.js',
+  'src/modules/b3b/aggregates/node-stats/summarize.js',
+  'src/modules/b3b/aggregates/node-stats/view.js',
+  'src/modules/b3b/aggregates/normalize/ai-weights.js',
+  'src/modules/b3b/aggregates/normalize/ai.js',
+  'src/modules/b3b/aggregates/normalize/book-source.js',
+  'src/modules/b3b/aggregates/normalize/common.js',
+  'src/modules/b3b/aggregates/normalize/constants.js',
+  'src/modules/b3b/aggregates/normalize/core.js',
+  'src/modules/b3b/aggregates/normalize/file.js',
+  'src/modules/b3b/aggregates/normalize/profile.js',
+  'src/modules/b3b/aggregates/normalize/rules.js',
+  'src/modules/b3b/aggregates/normalize/substore.js',
+  'src/modules/b3b/aggregates/normalize/tvbox.js',
+  'src/modules/b3b/aggregates/stats/formats.js',
+  'src/modules/b3b/aggregates/stats/rows.js',
+  'src/modules/b3b/aggregates/stats/stats.js',
+  'src/modules/b3b/aggregates/tvbox-index/build.js',
+  'src/modules/b3b/aggregates/tvbox-index/entries.js',
+  'src/modules/b3b/aggregates/tvbox-index/resources.js',
 ];
 
 function assertModuleSubdirTsOnly(relDir, expectedTs) {
@@ -359,8 +389,7 @@ function assertModuleSubdirTsOnly(relDir, expectedTs) {
   assert.equal(ts.length, expectedTs, `${relDir} 必须恰为 ${expectedTs} 个 .ts`);
 }
 
-// 批次 5c：aggregates 是部分迁移目录，只断言第一层 13 个 .ts / 0 个 .js；
-// normalize/stats/node-stats/tvbox-index 子目录仍为 JS（5d–5f），不得递归断言 0 .js。
+// 批次 5c/5d：aggregates 顶层 13 个 .ts / 0 个 .js；5d 后整目录递归 54/54 .ts、0 个 .js。
 function assertB3bAggregatesTopLevelTsOnly(expectedTs) {
   const entries = fs.readdirSync(path.join(root, 'src/modules/b3b/aggregates'), {
     withFileTypes: true,
@@ -381,8 +410,9 @@ function assertB3bAggregatesTopLevelTsOnly(expectedTs) {
 
 function assertB3bAggregatesMigratedTsOnly() {
   assertB3bAggregatesTopLevelTsOnly(13);
-  assertModuleSubdirTsOnly('src/modules/b3b/aggregates/access-keys', 6);
-  assertModuleSubdirTsOnly('src/modules/b3b/aggregates/config-build', 6);
+  // 批次 5d：aggregates 递归 54 个 .ts（13 + access-keys 6 + config-build 6 + 5d 29）、0 个 .js；
+  // resources/** 仍为 .js，不在该断言内。
+  assertModuleDirTsOnly('b3b/aggregates', 54);
 }
 
 function assertB3bTopLevelTsOnly(expectedTs) {
@@ -483,7 +513,7 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
   assertModuleDirTsOnly('holidays', 14);
   // 批次 5a：b4 20 全部迁 .ts，递归 0 个 .js。
   assertModuleDirTsOnly('b4', 20);
-  // 批次 5b/5c：b3b 只断言已迁移文件/子目录；aggregates 其余子目录与 resources 仍为 JS（5d–5f）。
+  // 批次 5b/5c/5d：b3b 只断言已迁移文件/子目录；resources 仍为 JS（5e/5f）。
   assertModuleSubdirTsOnly('src/modules/b3b/notifications', 10);
   assertModuleSubdirTsOnly('src/modules/b3b/subscriptions', 6);
   assertB3bTopLevelTsOnly(8);

@@ -4,9 +4,24 @@
  */
 import { createHash } from 'node:crypto';
 
-export function enabledMemberNames(aggregate, isSubscriptionEnabled) {
+interface SequenceConfig {
+  subscriptions?: unknown;
+}
+
+interface SequenceAggregate {
+  collection?: unknown;
+  config?: SequenceConfig | null;
+  [key: string]: unknown;
+}
+
+type SubscriptionEnabled = ((name: string) => boolean) | null | undefined;
+
+export function enabledMemberNames(
+  aggregate: SequenceAggregate | null | undefined,
+  isSubscriptionEnabled: SubscriptionEnabled,
+): string[] {
   const raw = Array.isArray(aggregate?.config?.subscriptions) ? aggregate.config.subscriptions : [];
-  const names = [];
+  const names: string[] = [];
   for (const item of raw) {
     const name = String(item && typeof item === 'object' ? (item.name ?? '') : (item ?? '')).trim();
     if (!name || names.includes(name)) continue;
@@ -17,7 +32,11 @@ export function enabledMemberNames(aggregate, isSubscriptionEnabled) {
 }
 
 /** 删除被引用代理订阅时由订阅服务递增 epoch，使旧序列失效、下一次成功生成换新序列。 */
-export function memberSequence(aggregate, isSubscriptionEnabled, memberEpoch = 0) {
+export function memberSequence(
+  aggregate: SequenceAggregate | null | undefined,
+  isSubscriptionEnabled: SubscriptionEnabled,
+  memberEpoch: unknown = 0,
+): string {
   const epoch = Math.max(0, Math.floor(Number(memberEpoch) || 0));
   const payload = JSON.stringify({
     collection: String(aggregate?.collection || ''),

@@ -51,12 +51,9 @@ type AggregateServiceRepository = ReturnType<typeof createAggregateRepository> &
   ReturnType<typeof createAggregateDataRepository>;
 
 interface NotificationDeliveryLike {
-  dispatch?: (...args: unknown[]) => unknown;
+  dispatch?: (...args: unknown[]) => { queued?: unknown } | null | undefined;
 }
 
-type NodeStatsCreateOptions = Parameters<typeof createNodeStatsService>[0] & {
-  db: PlatformDatabase;
-};
 type NodeStatsApi = Pick<ReturnType<typeof createNodeStatsService>, 'qualityView' | 'dispose'>;
 interface AggregateRuntimeContext {
   db: PlatformDatabase;
@@ -424,15 +421,13 @@ function createRuntimeNodeStats({
   repository: AggregateServiceRepository;
   notificationDelivery: NotificationDeliveryLike | null;
 }): NodeStatsApi {
-  // 边界：createNodeStatsService 是 checkJs:false 的 JS，其 JSDoc 参数表未列 db，
-  // 但实现启动时以 db 建仓库；断言仅补齐 seam 参数形状，dist 擦除后调用不变。
   return createNodeStatsService({
     db,
     clock,
     isSubscriptionEnabled: (name: string) => repository.isSubscriptionEnabled(name),
     dispatch:
       typeof notificationDelivery?.dispatch === 'function' ? notificationDelivery.dispatch : null,
-  } as NodeStatsCreateOptions);
+  });
 }
 
 // 启动时把存量 access_token 回填为默认密钥；失败保持标记 0，旧列继续回退。

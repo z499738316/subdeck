@@ -379,6 +379,36 @@ const B3B_TS = [
   'src/modules/b3b/aggregates/service.ts',
   'src/modules/b3b/aggregates/versions.ts',
   'src/modules/b3b/aggregates/views.ts',
+  // 批次 5d：aggregates node-stats 12 + normalize 11 + stats 3 + tvbox-index 3。
+  'src/modules/b3b/aggregates/node-stats/decision.ts',
+  'src/modules/b3b/aggregates/node-stats/parse-singbox.ts',
+  'src/modules/b3b/aggregates/node-stats/parse-yaml.ts',
+  'src/modules/b3b/aggregates/node-stats/parser.ts',
+  'src/modules/b3b/aggregates/node-stats/payload.ts',
+  'src/modules/b3b/aggregates/node-stats/record.ts',
+  'src/modules/b3b/aggregates/node-stats/regions.ts',
+  'src/modules/b3b/aggregates/node-stats/repository.ts',
+  'src/modules/b3b/aggregates/node-stats/sequence.ts',
+  'src/modules/b3b/aggregates/node-stats/service.ts',
+  'src/modules/b3b/aggregates/node-stats/summarize.ts',
+  'src/modules/b3b/aggregates/node-stats/view.ts',
+  'src/modules/b3b/aggregates/normalize/ai-weights.ts',
+  'src/modules/b3b/aggregates/normalize/ai.ts',
+  'src/modules/b3b/aggregates/normalize/book-source.ts',
+  'src/modules/b3b/aggregates/normalize/common.ts',
+  'src/modules/b3b/aggregates/normalize/constants.ts',
+  'src/modules/b3b/aggregates/normalize/core.ts',
+  'src/modules/b3b/aggregates/normalize/file.ts',
+  'src/modules/b3b/aggregates/normalize/profile.ts',
+  'src/modules/b3b/aggregates/normalize/rules.ts',
+  'src/modules/b3b/aggregates/normalize/substore.ts',
+  'src/modules/b3b/aggregates/normalize/tvbox.ts',
+  'src/modules/b3b/aggregates/stats/formats.ts',
+  'src/modules/b3b/aggregates/stats/rows.ts',
+  'src/modules/b3b/aggregates/stats/stats.ts',
+  'src/modules/b3b/aggregates/tvbox-index/build.ts',
+  'src/modules/b3b/aggregates/tvbox-index/entries.ts',
+  'src/modules/b3b/aggregates/tvbox-index/resources.ts',
 ];
 
 function assertB3bTsReachable(checked) {
@@ -428,7 +458,7 @@ test('新代码 import 图无旧 db/crypto/paths/门面；旧 HTTP/旧 DB 路径
   ]) {
     assert.ok(checked.includes(rel), `B3b import 图必须到达 ${rel}`);
   }
-  // 批次 5b/5c：b3b 49 个迁移 .ts 必须在导入图中可达（清单见模块级 B3B_TS）。
+  // 批次 5b/5c/5d：b3b 78 个迁移 .ts 必须在导入图中可达（清单见模块级 B3B_TS）。
   assertB3bTsReachable(checked);
   // 装配根静态 import 图同样不得携带旧 db/crypto/paths/门面；
   // B7 起 auth 只接受注入，不再有懒加载旧门面的动态 import。

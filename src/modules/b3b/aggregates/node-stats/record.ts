@@ -6,6 +6,13 @@ import { readNodeDropConfig } from '../../../../shared/aggregate-node-drop.js';
 import { shouldDrop } from './decision.js';
 import { buildNodeDropPayload } from './payload.js';
 import { sameSummary } from './summarize.js';
+import type { NodeSummaryLike } from './summarize.js';
+import type {
+  NodeStatsFailureInput,
+  NodeStatsNotifyInput,
+  NodeStatsPoint,
+  NodeStatsPointInput,
+} from './repository.js';
 
 const COOLDOWN_MS_PER_HOUR = 60 * 60 * 1000;
 const FAILURE_CATEGORIES = new Set([
@@ -16,29 +23,117 @@ const FAILURE_CATEGORIES = new Set([
   'aborted',
 ]);
 
-function categoryOf(error) {
+interface ErrorLike {
+  code?: unknown;
+  name?: unknown;
+  message?: unknown;
+}
+
+interface RecordLogger {
+  info?(message: string, meta?: Record<string, unknown>): void;
+  warn(message: string, meta?: Record<string, unknown>): void;
+}
+
+type NodeDropDispatch =
+  ((payload: Record<string, unknown>) => { queued?: unknown } | null | undefined) | null;
+
+interface RecordRepository {
+  latestForFormat(aggregateId: unknown, format: unknown): NodeStatsPoint | null;
+  touchPoint(point: NodeStatsPoint, statsAt: unknown, repeatCount: number): void;
+  clearFailure(aggregateId: unknown, format: unknown, at: unknown): void;
+  insertPoint(point: NodeStatsPointInput): number;
+  prunePoints(aggregateId: unknown, format: unknown): void;
+  recordFailure(input: NodeStatsFailureInput): void;
+  lastNotifiedAt(aggregateId: unknown): string;
+  markNotified(input: NodeStatsNotifyInput): void;
+}
+
+interface RecordAggregate {
+  id?: number;
+  config?: unknown;
+  [key: string]: unknown;
+}
+
+interface RecordContext {
+  repo: RecordRepository;
+  dispatch?: NodeDropDispatch;
+  logger: RecordLogger;
+  clock: () => number;
+}
+
+interface NodeDropConfigLike {
+  enabled?: unknown;
+  cooldownHours?: unknown;
+  [key: string]: unknown;
+}
+
+interface NotifyInput {
+  aggregate: RecordAggregate;
+  formatId: unknown;
+  previous: NodeStatsPoint;
+  current: NodeStatsPointLike;
+  config: NodeDropConfigLike;
+}
+
+interface InsertChangedInput {
+  aggregate: RecordAggregate;
+  formatId: unknown;
+  sequence: string;
+  summary: NodeSummaryLike;
+  partial: unknown;
+  at: unknown;
+}
+
+interface RecordSuccessInput {
+  aggregate: RecordAggregate;
+  formatId: unknown;
+  sequence: string;
+  summary: NodeSummaryLike;
+  partial: unknown;
+  at: unknown;
+}
+
+interface RecordFailureInput {
+  aggregate: RecordAggregate;
+  formatId: unknown;
+  at: unknown;
+  error: ErrorLike | null | undefined;
+}
+
+interface NodeStatsPointLike {
+  nodeCount?: number;
+  statsAt?: unknown;
+  [key: string]: unknown;
+}
+
+function categoryOf(error: ErrorLike | null | undefined): string {
   const code = String(error?.code || '');
   return FAILURE_CATEGORIES.has(code) && code !== 'aborted' ? code : 'internal_error';
 }
 
-function summaryOf(summary, partial) {
+function summaryOf(summary: NodeSummaryLike, partial: unknown): NodeSummaryLike {
   return { ...summary, partial: Boolean(partial) };
 }
 
-function isSamePoint(latest, summary) {
+function isSamePoint(latest: NodeStatsPoint | null, summary: NodeSummaryLike): boolean {
   return Boolean(latest) && sameSummary(latest, summary);
 }
 
-function withinCooldown(repo, aggregateId, config, now) {
+function withinCooldown(
+  repo: RecordRepository,
+  aggregateId: unknown,
+  config: NodeDropConfigLike,
+  now: number,
+): boolean {
   const last = Date.parse(repo.lastNotifiedAt(aggregateId) || '');
   if (!Number.isFinite(last)) return false;
   return now - last < Number(config.cooldownHours) * COOLDOWN_MS_PER_HOUR;
 }
 
 function notify(
-  { repo, dispatch, logger, clock },
-  { aggregate, formatId, previous, current, config },
-) {
+  { repo, dispatch, logger, clock }: RecordContext,
+  { aggregate, formatId, previous, current, config }: NotifyInput,
+): void {
   if (!config.enabled || typeof dispatch !== 'function') return;
   if (!shouldDrop({ previous, current, config, sameSequence: true })) return;
   try {
@@ -66,7 +161,10 @@ function notify(
   }
 }
 
-function insertChanged({ repo, logger }, { aggregate, formatId, sequence, summary, partial, at }) {
+function insertChanged(
+  { repo, logger }: RecordContext,
+  { aggregate, formatId, sequence, summary, partial, at }: InsertChangedInput,
+) {
   repo.insertPoint({
     aggregateId: aggregate.id,
     format: formatId,
@@ -90,7 +188,10 @@ function insertChanged({ repo, logger }, { aggregate, formatId, sequence, summar
  * 记录一次成功解析。返回 { changed, current, previous } 供调用方（测试）断言。
  * 写库失败转成失败状态；失败状态也写不进时只记内部日志。
  */
-export function recordSuccess(ctx, { aggregate, formatId, sequence, summary, partial, at }) {
+export function recordSuccess(
+  ctx: RecordContext,
+  { aggregate, formatId, sequence, summary, partial, at }: RecordSuccessInput,
+) {
   const { repo } = ctx;
   const currentSummary = summaryOf(summary, partial);
   try {
@@ -107,7 +208,7 @@ export function recordSuccess(ctx, { aggregate, formatId, sequence, summary, par
     insertChanged(ctx, { aggregate, formatId, sequence, summary, partial, at });
     repo.clearFailure(aggregate.id, formatId, at);
     const sameSequence = Boolean(latest && latest.memberSequence === sequence);
-    const currentPoint = {
+    const currentPoint: NodeStatsPointLike = {
       ...currentSummary,
       statsAt: at,
       unchanged: false,
@@ -130,7 +231,10 @@ export function recordSuccess(ctx, { aggregate, formatId, sequence, summary, par
 }
 
 /** 记录一次失败尝试；保留上次成功统计，不新增历史点、不通知。 */
-export function recordFailure(ctx, { aggregate, formatId, at, error }) {
+export function recordFailure(
+  ctx: RecordContext,
+  { aggregate, formatId, at, error }: RecordFailureInput,
+): void {
   const { repo, logger } = ctx;
   const category = categoryOf(error);
   try {

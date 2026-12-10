@@ -6,13 +6,20 @@ import { NodeStatsParseError, parseYamlProxies } from './parse-yaml.js';
 import { parseSingboxOutbounds } from './parse-singbox.js';
 import { summarizeNodes } from './summarize.js';
 
-export const SUPPORTED_FORMATS = Object.freeze(['mihomo', 'singbox']);
+export const SUPPORTED_FORMATS: readonly string[] = Object.freeze(['mihomo', 'singbox']);
 
-export function isSupportedFormat(formatId) {
+export function isSupportedFormat(formatId: unknown): boolean {
   return SUPPORTED_FORMATS.includes(String(formatId ?? ''));
 }
 
-function createCheckpoint({ clock, timeoutMs, isClosed }) {
+interface ParseOptions {
+  format?: unknown;
+  clock?: () => number;
+  timeoutMs?: unknown;
+  isClosed?: (() => boolean) | null;
+}
+
+function createCheckpoint({ clock, timeoutMs, isClosed }: ParseOptions) {
   const deadline = Number(clock()) + Number(timeoutMs);
   return async () => {
     if (typeof isClosed === 'function' && isClosed()) {
@@ -24,7 +31,7 @@ function createCheckpoint({ clock, timeoutMs, isClosed }) {
 }
 
 /** 解析正文 → 摘要。超时抛 NodeStatsParseError('timeout')，结构不支持抛 parse_failed。 */
-export async function parseSubscriptionContent(body, options = {}) {
+export async function parseSubscriptionContent(body: unknown, options: ParseOptions = {}) {
   const formatId = String(options.format ?? '');
   if (!isSupportedFormat(formatId)) throw new NodeStatsParseError('暂不支持解析', 'unsupported');
   const checkpoint = createCheckpoint(options);

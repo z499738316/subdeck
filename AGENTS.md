@@ -20,7 +20,7 @@ npm run dev             # 后端开发：先 build:backend 再运行 dist/server
 npm run dev:web         # 前端开发服务（长驻，后台运行）
 npm run gate:dev        # 提交前门禁：diff/docs/lint/format/contract/禁新增JS/typecheck:backend/build:web/build:backend/size；改了 web/ 时加跑 ui:check
 npm run gate:test       # 全量门禁：gate:dev + 后端/前端/e2e
-npm run typecheck:backend # 后端类型检查（tsc --noEmit，批次 4b 起 TS-only：62 个 shared TS（25 非 ai + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 个 platform TS + 135 个 modules TS（auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 49）= 212 个受检 TS；+4 个 src/types 骨架 = 216 个仓库 TS；include 217；--listFiles 306（含 89 个传递加载 JS：7 infra + 82 modules，checkJs:false 不检查）；src/shared 62/62、src/modules 基础域/资源监控域/b3b 通知订阅顶层与 aggregates 迁移区 135/135 全部 .ts）
+npm run typecheck:backend # 后端类型检查（tsc --noEmit，批次 4b 起 TS-only：62 个 shared TS（25 非 ai + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 个 platform TS + 164 个 modules TS（auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 78）= 241 个受检 TS；+4 个 src/types 骨架 = 245 个仓库 TS；include 246；--listFiles 306（含 60 个传递加载 JS：7 infra + 53 modules，checkJs:false 不检查）；src/shared 62/62、src/modules 基础域/资源监控域/b3b（含 aggregates 递归 54/54）164/164 全部 .ts）
 npm test                # 后端单测：先 build:backend，再用 dist loader 跑 dist（需先 build:web 产出 public/；全量测试必须走此入口）
 npm run test:web        # 前端单测（Vitest）
 npm run e2e             # Playwright（串行，调试单文件用）

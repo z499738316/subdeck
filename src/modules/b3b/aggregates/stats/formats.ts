@@ -5,12 +5,21 @@
  * AGGREGATE_FORMATS 与 aggregateStats 同目录，避免双私有目录互引。
  */
 
+export interface AggregateFormat {
+  id: string;
+  label: string;
+  target: string;
+  ext: string;
+  contentType: string;
+  description: string;
+}
+
 /**
  * 对外订阅格式。顺序与 Sub-Store 的「预览/拷贝订阅」保持一致。
  * - target 为 Sub-Store 的下载目标；
  * - 所有格式都原样输出 Sub-Store 内容，Sub-Deck 不注入规则或代理组。
  */
-export const AGGREGATE_FORMATS = [
+export const AGGREGATE_FORMATS: AggregateFormat[] = [
   {
     id: 'json',
     label: 'Plain JSON',

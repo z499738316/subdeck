@@ -4,8 +4,13 @@
  */
 import { normalizeNodeDropConfig } from '../../../../shared/aggregate-node-drop.js';
 import { DEFAULT_AGGREGATE_OPTIONS } from './constants.js';
+import type {
+  AggregateNormalizeInputLike,
+  ExistingAggregateLike,
+  NormalizeContext,
+} from './common.js';
 
-function applySubstoreSource(ctx) {
+function applySubstoreSource(ctx: NormalizeContext): void {
   const { errors, subscriptions, collectionInput } = ctx;
   if (subscriptions !== null) {
     if (!subscriptions.length) errors.push('请至少选择一个代理订阅');
@@ -22,9 +27,14 @@ function applySubstoreSource(ctx) {
   }
 }
 
-function normalizeSubstoreOptions(input, existing, warnings) {
-  const rawOptions = input.options ?? existing?.options ?? {};
-  const sourceOptions =
+function normalizeSubstoreOptions(
+  input: AggregateNormalizeInputLike,
+  existing: ExistingAggregateLike | null,
+  warnings: string[],
+): Record<string, unknown> {
+  const rawOptions: Record<string, unknown> | null | undefined =
+    input.options ?? existing?.options ?? {};
+  const sourceOptions: Record<string, unknown> =
     rawOptions && typeof rawOptions === 'object' && !Array.isArray(rawOptions) ? rawOptions : {};
   const mixedPortRaw = Number(sourceOptions.mixedPort ?? DEFAULT_AGGREGATE_OPTIONS.mixedPort);
   const mixedPort =
@@ -52,7 +62,11 @@ function normalizeSubstoreOptions(input, existing, warnings) {
 }
 
 /** 节点骤降通知配置：随聚合保存；关闭时保留合法值、非法值回落默认。 */
-function applyNodeDropConfig(input, existing, ctx) {
+function applyNodeDropConfig(
+  input: AggregateNormalizeInputLike,
+  existing: ExistingAggregateLike | null,
+  ctx: NormalizeContext,
+): void {
   const raw =
     input?.config?.nodeDrop === undefined ? existing?.config?.nodeDrop : input.config.nodeDrop;
   const { value, errors } = normalizeNodeDropConfig(raw, { strict: false });
@@ -63,7 +77,11 @@ function applyNodeDropConfig(input, existing, ctx) {
   ctx.config = { ...ctx.config, nodeDrop: value };
 }
 
-export function normalizeSubstore(input, existing, ctx) {
+export function normalizeSubstore(
+  input: AggregateNormalizeInputLike,
+  existing: ExistingAggregateLike | null,
+  ctx: NormalizeContext,
+): void {
   applySubstoreSource(ctx);
   applyNodeDropConfig(input, existing, ctx);
   ctx.options = normalizeSubstoreOptions(input, existing, ctx.warnings);

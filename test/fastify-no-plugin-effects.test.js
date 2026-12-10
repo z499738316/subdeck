@@ -32,7 +32,7 @@ function runtimeSources() {
 }
 
 function assertModules4aScanned(scanned) {
-  // 批次 4a/4b/4c/5a/5b：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 49 个 .ts 必须全部进入扫描集合。
+  // 批次 4a/4b/4c/5a/5b/5c/5d：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 78 个 .ts 必须全部进入扫描集合。
   for (const [dir, expected] of [
     ['auth', 10],
     ['settings', 9],
@@ -41,7 +41,7 @@ function assertModules4aScanned(scanned) {
     ['profile', 14],
     ['holidays', 14],
     ['b4', 20],
-    ['b3b', 49],
+    ['b3b', 78],
   ]) {
     const moduleTs = [...scanned]
       .filter(

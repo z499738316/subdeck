@@ -75,8 +75,12 @@ interface AggregateViewsDeps {
   AGGREGATE_KINDS: readonly string[];
   DEFAULT_AGGREGATE_OPTIONS: Record<string, unknown>;
   normalizeAiStrategy(value: unknown): unknown;
-  normalizeAiModelWeights(value: unknown): unknown;
-  normalizeProfileConfig(raw: unknown, options: unknown, deps: unknown): { config?: unknown };
+  normalizeAiModelWeights(modelIds: unknown[], rawWeights: unknown): Record<string, number>;
+  normalizeProfileConfig(
+    raw: unknown,
+    options?: unknown,
+    deps?: unknown,
+  ): { config: Record<string, unknown> };
   BEHAVIORS: unknown[];
   FORMATS: unknown[];
   qualityView?(aggregate: InternalAggregate, options: { detail: boolean }): unknown;

@@ -10,7 +10,7 @@ export const MAX_NODE_COUNT = 5000;
 export const MAX_LABEL_LENGTH = 256;
 const SUMMARIZE_YIELD_EVERY = 64;
 
-const PROTOCOL_ALIASES = Object.freeze({
+const PROTOCOL_ALIASES: Readonly<Record<string, string>> = Object.freeze({
   shadowsocks: 'ss',
   ss: 'ss',
   socks: 'socks5',
@@ -33,21 +33,80 @@ const PROTOCOL_ALIASES = Object.freeze({
 });
 
 /** 策略组/选择器/直连/拦截/DNS 不计入节点（两种格式共用）。 */
-export const NON_NODE_TYPES = Object.freeze(
+export const NON_NODE_TYPES: ReadonlySet<string> = Object.freeze(
   new Set(['selector', 'urltest', 'url-test', 'direct', 'block', 'dns', 'reject']),
 );
 
-export function normalizeProtocol(type) {
+interface TransportOptions {
+  path?: unknown;
+  serviceName?: unknown;
+  'grpc-service-name'?: unknown;
+  service_name?: unknown;
+}
+
+interface NodeLike {
+  name?: unknown;
+  tag?: unknown;
+  type?: unknown;
+  path?: unknown;
+  'grpc-service-name'?: unknown;
+  'ws-opts'?: TransportOptions | null;
+  'h2-opts'?: TransportOptions | null;
+  'http-opts'?: TransportOptions | null;
+  'grpc-opts'?: TransportOptions | null;
+  transport?: TransportOptions | null;
+  uuid?: unknown;
+  password?: unknown;
+  auth?: unknown;
+  auth_str?: unknown;
+  token?: unknown;
+  psk?: unknown;
+  username?: unknown;
+  server?: unknown;
+  port?: unknown;
+  server_port?: unknown;
+  servername?: unknown;
+  sni?: unknown;
+  server_name?: unknown;
+  'server-name'?: unknown;
+}
+
+export interface NodeSummary {
+  nodeCount: number;
+  dedupeCount: number;
+  duplicateCount: number;
+  protocolCounts: Record<string, number>;
+  regionCounts: Record<string, number>;
+}
+
+export interface NodeSummaryLike {
+  nodeCount?: number;
+  dedupeCount?: number;
+  duplicateCount?: number;
+  protocolCounts?: Record<string, unknown> | null;
+  regionCounts?: Record<string, unknown> | null;
+  partial?: unknown;
+}
+
+type Checkpoint = () => unknown | Promise<unknown>;
+
+export function normalizeProtocol(type: unknown): string {
   const key = String(type ?? '')
     .trim()
     .toLowerCase();
   return PROTOCOL_ALIASES[key] || '其他';
 }
 
-function readPath(node) {
+function readPath(node: NodeLike): string {
   const direct = node.path ?? node['grpc-service-name'];
   if (direct !== undefined && direct !== null && String(direct).trim()) return String(direct);
-  const keys = ['ws-opts', 'h2-opts', 'http-opts', 'grpc-opts', 'transport'];
+  const keys: Array<'ws-opts' | 'h2-opts' | 'http-opts' | 'grpc-opts' | 'transport'> = [
+    'ws-opts',
+    'h2-opts',
+    'http-opts',
+    'grpc-opts',
+    'transport',
+  ];
   for (const key of keys) {
     const opts = node[key];
     if (!opts || typeof opts !== 'object') continue;
@@ -57,7 +116,7 @@ function readPath(node) {
   return '';
 }
 
-function readAuth(node) {
+function readAuth(node: NodeLike): string {
   const candidates = [node.uuid, node.password, node.auth, node.auth_str, node.token, node.psk];
   for (const value of candidates) {
     if (value !== undefined && value !== null && String(value).trim() !== '') return String(value);
@@ -71,7 +130,7 @@ function readAuth(node) {
  * 连接身份：协议 + 服务器 + 端口 + 认证标识 + 路径 + SNI。
  * 缺服务器/端口/认证标识（且无路径）时返回空串，表示不参与重复判定。
  */
-export function nodeIdentity(node) {
+export function nodeIdentity(node: NodeLike): string {
   const type = normalizeProtocol(node.type);
   const server = String(node.server ?? '').trim();
   const port = String(node.port ?? node.server_port ?? '').trim();
@@ -84,7 +143,7 @@ export function nodeIdentity(node) {
   return [type, server, port, auth, path, sni].join('\u0001');
 }
 
-function bump(map, key) {
+function bump(map: Record<string, number>, key: string): void {
   map[key] = (map[key] || 0) + 1;
 }
 
@@ -92,11 +151,14 @@ function bump(map, key) {
  * 节点数组 → 摘要计数；协议/地区和均等于 nodeCount。
  * 逐节点循环定期 checkpoint（deadline/关闭检查并让出事件循环），最坏输入受 5 秒预算约束。
  */
-export async function summarizeNodes(nodes, { checkpoint } = {}) {
-  const list = Array.isArray(nodes) ? nodes : [];
-  const protocolCounts = {};
-  const regionCounts = {};
-  const identities = new Set();
+export async function summarizeNodes(
+  nodes: unknown,
+  { checkpoint }: { checkpoint?: Checkpoint } = {},
+): Promise<NodeSummary> {
+  const list: NodeLike[] = Array.isArray(nodes) ? nodes : [];
+  const protocolCounts: Record<string, number> = {};
+  const regionCounts: Record<string, number> = {};
+  const identities = new Set<string>();
   let nodeCount = 0;
   let duplicateCount = 0;
   for (let index = 0; index < list.length; index += 1) {
@@ -134,8 +196,8 @@ export async function summarizeNodes(nodes, { checkpoint } = {}) {
   };
 }
 
-function stableCounts(counts) {
-  const source = counts && typeof counts === 'object' ? counts : {};
+function stableCounts(counts: Record<string, unknown> | null | undefined): string {
+  const source: Record<string, unknown> = counts && typeof counts === 'object' ? counts : {};
   return Object.keys(source)
     .sort()
     .map((key) => `${key}:${Number(source[key]) || 0}`)
@@ -143,7 +205,10 @@ function stableCounts(counts) {
 }
 
 /** 摘要等价比较（键序无关；partial 单独由存储层处理）。 */
-export function sameSummary(left, right) {
+export function sameSummary(
+  left: NodeSummaryLike | null | undefined,
+  right: NodeSummaryLike | null | undefined,
+): boolean {
   if (!left || !right) return false;
   return (
     left.nodeCount === right.nodeCount &&

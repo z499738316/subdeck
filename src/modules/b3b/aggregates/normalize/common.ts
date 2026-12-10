@@ -9,13 +9,120 @@
 import { normalizeExpiryInput } from '../../../../shared/aggregate-expiry.js';
 import { AGGREGATE_KINDS, DEFAULT_AGGREGATE_OPTIONS } from './constants.js';
 
-function readSubscriptionNames(value, errors) {
+export type AggregateConfigLike = Record<string, unknown> & { format?: string };
+
+export interface AggregateNormalizeInputLike {
+  slug?: unknown;
+  name?: unknown;
+  kind?: unknown;
+  enabled?: unknown;
+  hidden?: unknown;
+  accessToken?: unknown;
+  collection?: unknown;
+  expiresAt?: unknown;
+  subscriptions?: unknown;
+  config?: AggregateConfigLike | null;
+  options?: Record<string, unknown> | null;
+  content?: unknown;
+  [key: string]: unknown;
+}
+
+export interface ExistingAggregateLike {
+  slug?: string;
+  name?: string;
+  kind?: string;
+  enabled?: unknown;
+  hidden?: unknown;
+  accessToken?: string | null;
+  collection?: string;
+  expiresAt?: string | null;
+  config?: AggregateConfigLike | null;
+  ruleIds?: unknown[];
+  rulePolicies?: Record<string, unknown> | null;
+  options?: Record<string, unknown> | null;
+  [key: string]: unknown;
+}
+
+export interface FieldErrorLike {
+  field?: string;
+  index?: number;
+  message?: string;
+  [key: string]: unknown;
+}
+
+export interface ResourceLike {
+  id?: number;
+  name?: string;
+  kind?: unknown;
+  enabled?: unknown;
+  ruleType?: unknown;
+  behavior?: unknown;
+  content?: unknown;
+  sourceUrl?: unknown;
+  ai?: { auth?: unknown; hasKey?: unknown } | null;
+}
+
+export interface NormalizeDepsLike {
+  resolveAggregateSlugInput(
+    input: AggregateNormalizeInputLike,
+    existing: ExistingAggregateLike | null,
+    kind: string,
+    errors: string[],
+    knownKinds: readonly string[],
+  ): string;
+  findResourceById(id: unknown): ResourceLike | null;
+  listResourcesByKind(kind: unknown): unknown[];
+  generateAccessToken(): string;
+  normalizeProfileConfig(raw: unknown, options?: unknown): { config: Record<string, unknown> };
+  normalizeTvboxSpec(raw: unknown): {
+    errors: string[];
+    warnings: string[];
+    value: Record<string, unknown>;
+  };
+  BEHAVIORS: unknown[];
+  FORMATS: unknown[];
+  [key: string]: unknown;
+}
+
+export interface NormalizeContext {
+  deps: NormalizeDepsLike;
+  errors: string[];
+  warnings: string[];
+  fieldErrors: FieldErrorLike[];
+  slug: string;
+  name: string;
+  kind: string;
+  enabled: unknown;
+  hidden: unknown;
+  accessToken: string;
+  collectionInput: string;
+  expiresAt: string | null;
+  subscriptions: string[] | null;
+  collection: string;
+  ruleIds: unknown[];
+  rulePolicies: Record<string, unknown>;
+  options: Record<string, unknown>;
+  config: Record<string, unknown>;
+}
+
+interface NormalizeFields {
+  name: string;
+  kind: string;
+  enabled: unknown;
+  accessToken: string;
+  hidden: unknown;
+  collectionInput: string;
+  expiresAt: string | null;
+  subscriptions: string[] | null;
+}
+
+function readSubscriptionNames(value: unknown, errors: string[]): string[] | null {
   if (value === undefined || value === null) return null;
   if (!Array.isArray(value)) {
     errors.push('代理订阅列表格式不正确');
     return null;
   }
-  const names = [];
+  const names: string[] = [];
   for (const raw of value) {
     const name = String(raw ?? '').trim();
     if (!name) continue;
@@ -33,7 +140,11 @@ function readSubscriptionNames(value, errors) {
   return names;
 }
 
-function readExpiry(input, existing, errors) {
+function readExpiry(
+  input: AggregateNormalizeInputLike,
+  existing: ExistingAggregateLike | null,
+  errors: string[],
+): string | null {
   const raw =
     input.expiresAt === undefined ? (existing ? existing.expiresAt : null) : input.expiresAt;
   const result = normalizeExpiryInput(raw);
@@ -41,7 +152,11 @@ function readExpiry(input, existing, errors) {
   return result.value;
 }
 
-function readNormalizeFields(input, existing, errors) {
+function readNormalizeFields(
+  input: AggregateNormalizeInputLike,
+  existing: ExistingAggregateLike | null,
+  errors: string[],
+): NormalizeFields {
   return {
     name: String(input.name ?? existing?.name ?? '').trim(),
     // 聚合类型创建后不可变更，避免公开路径在客户端使用期间发生变化。
@@ -60,11 +175,15 @@ function readNormalizeFields(input, existing, errors) {
 }
 
 /** 公共校验：错误顺序为 代理订阅 → 名称 → slug → 未知类型 → 访问密钥长度。 */
-export function createNormalizeContext(input, existing, deps = null) {
+export function createNormalizeContext(
+  input: AggregateNormalizeInputLike,
+  existing: ExistingAggregateLike | null,
+  deps: NormalizeDepsLike | null = null,
+): NormalizeContext {
   if (!deps) throw new Error('createNormalizeContext 需要 deps');
-  const errors = [];
-  const warnings = [];
-  const fieldErrors = [];
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const fieldErrors: FieldErrorLike[] = [];
 
   const { name, kind, enabled, hidden, accessToken, collectionInput, expiresAt, subscriptions } =
     readNormalizeFields(input, existing, errors);
@@ -101,7 +220,7 @@ export function createNormalizeContext(input, existing, deps = null) {
 }
 
 /** 按原键序组装返回值（value 的唯一出口）。 */
-export function buildNormalizeResult(ctx) {
+export function buildNormalizeResult(ctx: NormalizeContext) {
   return {
     errors: ctx.errors,
     warnings: ctx.warnings,

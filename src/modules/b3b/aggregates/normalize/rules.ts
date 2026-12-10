@@ -10,16 +10,35 @@ import {
   normalizeRuleType,
 } from '../../../legado/rules/index.js';
 import { DEFAULT_RULES_AGGREGATE_CONFIG } from './constants.js';
+import type {
+  AggregateNormalizeInputLike,
+  ExistingAggregateLike,
+  NormalizeContext,
+} from './common.js';
 
-function readRulesConfig(input, existing, ctx) {
+interface RulesConfig {
+  ruleType: string;
+  typeLabel: string;
+  behavior: string;
+  format: string;
+}
+
+function readRulesConfig(
+  input: AggregateNormalizeInputLike,
+  existing: ExistingAggregateLike | null,
+  ctx: NormalizeContext,
+): RulesConfig {
   const { errors, warnings } = ctx;
   const rawConfig = input.config ?? {};
   if (rawConfig && (typeof rawConfig !== 'object' || Array.isArray(rawConfig))) {
     errors.push('规则聚合配置格式不正确');
   }
-  const sourceConfig = rawConfig && typeof rawConfig === 'object' ? rawConfig : {};
+  const sourceConfig: Record<string, unknown> =
+    rawConfig && typeof rawConfig === 'object' ? rawConfig : {};
   // 规则子类型创建后不可变更；旧聚合没有 ruleType，按代理规则处理。
-  const ruleType = normalizeRuleType(existing ? existing.config?.ruleType : sourceConfig.ruleType);
+  const ruleType: string = normalizeRuleType(
+    existing ? existing.config?.ruleType : sourceConfig.ruleType,
+  );
   if (
     !existing &&
     sourceConfig.ruleType !== undefined &&
@@ -28,7 +47,7 @@ function readRulesConfig(input, existing, ctx) {
   ) {
     warnings.push('未知的规则子类型，已使用代理规则');
   }
-  const typeLabel = legadoRuleLabel(ruleType);
+  const typeLabel: string = legadoRuleLabel(ruleType);
   let behavior = DEFAULT_RULES_AGGREGATE_CONFIG.behavior;
   let format = DEFAULT_RULES_AGGREGATE_CONFIG.format;
   if (ruleType === RULE_TYPE_PROXY) {
@@ -48,12 +67,17 @@ function readRulesConfig(input, existing, ctx) {
   return { ruleType, typeLabel, behavior, format };
 }
 
-function collectRuleIds(input, existing, ctx, { ruleType, typeLabel, behavior }) {
+function collectRuleIds(
+  input: AggregateNormalizeInputLike,
+  existing: ExistingAggregateLike | null,
+  ctx: NormalizeContext,
+  { ruleType, typeLabel, behavior }: RulesConfig,
+): number[] {
   const { errors, warnings } = ctx;
   const rawRuleIds = input.ruleIds ?? existing?.ruleIds ?? [];
   if (!Array.isArray(rawRuleIds)) errors.push('规则资源列表格式不正确');
-  const seen = new Set();
-  const ruleIds = [];
+  const seen = new Set<number>();
+  const ruleIds: number[] = [];
   for (const raw of Array.isArray(rawRuleIds) ? rawRuleIds : []) {
     const id = Number(raw);
     if (!Number.isInteger(id) || id <= 0 || seen.has(id)) continue;
@@ -84,7 +108,11 @@ function collectRuleIds(input, existing, ctx, { ruleType, typeLabel, behavior })
   return ruleIds;
 }
 
-export function normalizeRules(input, existing, ctx) {
+export function normalizeRules(
+  input: AggregateNormalizeInputLike,
+  existing: ExistingAggregateLike | null,
+  ctx: NormalizeContext,
+): void {
   const rulesConfig = readRulesConfig(input, existing, ctx);
   const { ruleType, behavior, format } = rulesConfig;
   ctx.ruleIds = collectRuleIds(input, existing, ctx, rulesConfig);

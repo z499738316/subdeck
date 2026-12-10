@@ -32,13 +32,14 @@ export interface ProfileRule {
   interval: number;
 }
 
-export interface NormalizedProfileConfig {
+// 类型别名（非 interface）：使归一化结果可按结构赋值给通用 config 记录类型。
+export type NormalizedProfileConfig = {
   subscriptions: ProfileSubscription[];
   rules: ProfileRule[];
   groups: ProfileGroup[];
   settings: ProfileSettings;
   final: string;
-}
+};
 
 export interface SkippedProfileItem {
   type: 'subscription' | 'rule';

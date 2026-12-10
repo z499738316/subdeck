@@ -6,17 +6,52 @@ import { HttpError } from '../../../../infra/errors.js';
 import { normalizeTvboxSpec } from '../../../tvbox/core/index.js';
 import { addEntry, createIndexContext } from './entries.js';
 import { addIndexResource } from './resources.js';
+import type {
+  IndexAggregateLike,
+  IndexContext,
+  IndexEntry,
+  IndexResourceLike,
+  IndexSource,
+  NormalizedTvboxSpec,
+  SourceError,
+} from './entries.js';
+
+export interface TvboxIndexStats {
+  sources: number;
+  resources: number;
+  enabledResources: number;
+  singleResources: number;
+  multiRepoResources: number;
+  multiRepoChildren: number;
+  urls: number;
+  bytes: number;
+  sourceErrors: number;
+}
+
+export interface TvboxIndexResult {
+  config: { urls: Array<{ name: string; url: string }> };
+  body: string;
+  entries: IndexEntry[];
+  stats: TvboxIndexStats;
+  warnings: string[];
+  sourceErrors: SourceError[];
+  sources: IndexSource[];
+}
+
+export interface TvboxIndexDeps {
+  resolveResource?: ((id: unknown) => IndexResourceLike | null | undefined) | null;
+  publicBaseUrl?: string;
+  aggregate?: IndexAggregateLike | null;
+}
 
 /**
  * 生成 TVBox 多仓索引。只读取本地资源，不访问任何上游地址。
- *
- * @returns {{ config: { urls: Array<{ name: string, url: string }> }, entries: Array<object>, stats: object, warnings: string[], sourceErrors: object[], sources: object[] }}
  */
 export function buildTvboxIndex(
-  spec,
-  { resolveResource, publicBaseUrl = '', aggregate = null } = {},
-) {
-  const normalized = normalizeTvboxSpec(spec);
+  spec: unknown,
+  { resolveResource, publicBaseUrl = '', aggregate = null }: TvboxIndexDeps = {},
+): TvboxIndexResult {
+  const normalized: NormalizedTvboxSpec = normalizeTvboxSpec(spec);
   if (normalized.errors.length) {
     throw new HttpError(400, normalized.errors[0], {
       errors: normalized.errors,
@@ -46,7 +81,7 @@ export function buildTvboxIndex(
  * 旧版聚合允许直接在聚合里填写远程地址。字段已从界面移除，但已有配置
  * 仍然原样输出，避免升级后公开链接少源。
  */
-function addLegacySources(ctx) {
+function addLegacySources(ctx: IndexContext): void {
   for (const source of ctx.value.sources) {
     if (!source.enabled) continue;
     if (
@@ -68,7 +103,7 @@ function addLegacySources(ctx) {
   }
 }
 
-function finishIndex(ctx) {
+function finishIndex(ctx: IndexContext): TvboxIndexResult {
   const { entries, warnings, sourceErrors, sources, counts } = ctx;
   if (!entries.length) {
     const message = sourceErrors.length ? '没有可用的 TVBox 多仓地址' : '没有启用中的 TVBox 源';
@@ -83,7 +118,7 @@ function finishIndex(ctx) {
     urls: entries.map((entry) => ({ name: entry.name, url: entry.url })),
   };
   const body = JSON.stringify(config);
-  const stats = {
+  const stats: TvboxIndexStats = {
     sources: sources.length,
     resources: counts.selectedResources,
     enabledResources: counts.enabledResources,

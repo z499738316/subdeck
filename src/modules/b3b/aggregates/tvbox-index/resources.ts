@@ -9,16 +9,17 @@ import {
   validateTvboxConfig,
 } from '../../../tvbox/core/index.js';
 import { addEntry, aggregateResourceUrl } from './entries.js';
+import type { IndexContext, IndexResourceLike } from './entries.js';
 
 /** 读取一个本机资源；不可用或已停用时记录错误/警告并返回 undefined。 */
-function resolveIndexResource(ctx, id) {
+function resolveIndexResource(ctx: IndexContext, id: unknown): IndexResourceLike | undefined {
   const { resolveResource, sourceErrors } = ctx;
   if (typeof resolveResource !== 'function') {
     sourceErrors.push({ name: `TVBox 源 #${id}`, message: '当前环境无法读取本地资源' });
     return undefined;
   }
 
-  let resource;
+  let resource: IndexResourceLike | null | undefined;
   try {
     resource = resolveResource(id);
   } catch (err) {
@@ -51,9 +52,14 @@ function resolveIndexResource(ctx, id) {
   return resource;
 }
 
-function addMultiRepoResource(ctx, resource, parsed, bytes) {
+function addMultiRepoResource(
+  ctx: IndexContext,
+  resource: IndexResourceLike,
+  parsed: { urls?: unknown },
+  bytes: number,
+): void {
   ctx.counts.multiRepoResources += 1;
-  const childWarnings = [];
+  const childWarnings: string[] = [];
   const children = normalizeTvboxMultiRepoUrls(parsed.urls, {
     baseUrl: resource.sourceUrl || '',
     label: `TVBox 源「${resource.name}」`,
@@ -91,7 +97,12 @@ function addMultiRepoResource(ctx, resource, parsed, bytes) {
   });
 }
 
-function addSingleResource(ctx, resource, parsed, bytes) {
+function addSingleResource(
+  ctx: IndexContext,
+  resource: IndexResourceLike,
+  parsed: Record<string, unknown>,
+  bytes: number,
+): void {
   try {
     validateTvboxConfig(parsed, `TVBox 源「${resource.name}」`);
   } catch (err) {
@@ -135,13 +146,13 @@ function addSingleResource(ctx, resource, parsed, bytes) {
 }
 
 /** 处理 customResourceIds 中的一个本机 TVBox 源。 */
-export function addIndexResource(ctx, id) {
+export function addIndexResource(ctx: IndexContext, id: unknown): void {
   ctx.counts.selectedResources += 1;
   const resource = resolveIndexResource(ctx, id);
   if (!resource) return;
 
   ctx.counts.enabledResources += 1;
-  let parsed;
+  let parsed: Record<string, unknown>;
   try {
     parsed = parseTvboxJson(resource.content, `TVBox 源「${resource.name}」`);
   } catch (err) {

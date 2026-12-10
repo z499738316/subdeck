@@ -10,6 +10,7 @@ import { recordFailure, recordSuccess } from './record.js';
 import { createNodeStatsRepository, NODE_STATS_RETENTION } from './repository.js';
 import { memberSequence } from './sequence.js';
 import { qualityView } from './view.js';
+import type { PlatformDatabase } from '../../../../types/db.js';
 
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
 const PARSE_TIMEOUT_MS = 5000;
@@ -17,7 +18,87 @@ const MIN_INTERVAL_MS = 30 * 1000;
 const MAX_CONCURRENCY = 2;
 const KEY_LIMIT = 2000;
 
-function nowIso(clock) {
+interface NodeStatsLogger {
+  info?(message: string, meta?: Record<string, unknown>): void;
+  warn(message: string, meta?: Record<string, unknown>): void;
+}
+
+type NodeDropDispatch =
+  ((payload: Record<string, unknown>) => { queued?: unknown } | null | undefined) | null;
+
+interface NodeStatsAggregate {
+  id?: number;
+  kind?: unknown;
+  hidden?: unknown;
+  collection?: unknown;
+  config?: Record<string, unknown> | null;
+  [key: string]: unknown;
+}
+
+interface NodeStatsRunInput {
+  aggregate: NodeStatsAggregate;
+  formatId: unknown;
+  body: unknown;
+  partial?: unknown;
+}
+
+interface ScheduleInput {
+  aggregate?: NodeStatsAggregate | null;
+  formatId?: unknown;
+  body?: unknown;
+  partial?: unknown;
+}
+
+type NodeStatsRepository = ReturnType<typeof createNodeStatsRepository>;
+type ParseSubscriptionContent = typeof parseSubscriptionContent;
+
+interface SchedulerContext {
+  clock: () => number;
+  minIntervalMs: number;
+  keyLimit: number;
+  maxConcurrency: number;
+  schedule: (task: () => void) => unknown;
+  logger: NodeStatsLogger;
+  run?: (input: NodeStatsRunInput) => Promise<void> | undefined;
+}
+
+interface NodeStatsContext extends SchedulerContext {
+  repo: NodeStatsRepository;
+  isSubscriptionEnabled: ((name: string) => boolean) | null;
+  dispatch: NodeDropDispatch;
+  parse: ParseSubscriptionContent;
+  maxBytes: number;
+  parseTimeoutMs: number;
+  retention: number;
+  isClosed: () => boolean;
+}
+
+export interface NodeStatsServiceApi {
+  schedule(input?: ScheduleInput): boolean;
+  qualityView(aggregate: NodeStatsAggregate, options: { detail?: boolean }): unknown;
+  readConfig(aggregate: NodeStatsAggregate): Record<string, unknown>;
+  invalidateMembers(aggregateIds: unknown): void;
+  flush(): Promise<void>;
+  dispose(): void;
+}
+
+interface NodeStatsServiceOptions {
+  db?: PlatformDatabase;
+  clock?: () => number;
+  isSubscriptionEnabled?: ((name: string) => boolean) | null;
+  dispatch?: NodeDropDispatch;
+  parse?: ParseSubscriptionContent;
+  maxBytes?: number;
+  parseTimeoutMs?: number;
+  minIntervalMs?: number;
+  maxConcurrency?: number;
+  keyLimit?: number;
+  retention?: number;
+  schedule?: (task: () => void) => unknown;
+  logger?: NodeStatsLogger;
+}
+
+function nowIso(clock: () => number): string {
   return new Date(Number(clock())).toISOString();
 }
 
@@ -25,7 +106,12 @@ function nowIso(clock) {
  * 限频表按 TTL 清理已过期项；仍超上限时淘汰最旧项（环形），
  * 不整体 clear，避免短暂绕过 30 秒限频。
  */
-function evictRateEntries(lastStarted, now, minIntervalMs, keyLimit) {
+function evictRateEntries(
+  lastStarted: Map<string, number>,
+  now: number,
+  minIntervalMs: number,
+  keyLimit: number,
+): void {
   if (lastStarted.size < keyLimit) return;
   const expiry = now - minIntervalMs;
   for (const [entryKey, startedAt] of lastStarted) {
@@ -39,7 +125,13 @@ function evictRateEntries(lastStarted, now, minIntervalMs, keyLimit) {
   }
 }
 
-function shouldSkipKey(state, runningKeys, lastStarted, key, ctx) {
+function shouldSkipKey(
+  state: { closed: boolean; running: number },
+  runningKeys: Set<string>,
+  lastStarted: Map<string, number>,
+  key: string,
+  ctx: { maxConcurrency: number; clock: () => number; minIntervalMs: number },
+): boolean {
   if (state.closed) return true;
   if (runningKeys.has(key)) return true;
   if (state.running >= ctx.maxConcurrency) return true;
@@ -47,14 +139,14 @@ function shouldSkipKey(state, runningKeys, lastStarted, key, ctx) {
   return last !== undefined && Number(ctx.clock()) - last < ctx.minIntervalMs;
 }
 
-function createScheduler(ctx) {
+function createScheduler(ctx: SchedulerContext) {
   const { clock, minIntervalMs, keyLimit, schedule, logger } = ctx;
-  const lastStarted = new Map();
-  const runningKeys = new Set();
-  const pending = new Set();
+  const lastStarted = new Map<string, number>();
+  const runningKeys = new Set<string>();
+  const pending = new Set<Promise<void>>();
   const state = { running: 0, closed: false };
 
-  function remember(key) {
+  function remember(key: string): void {
     const now = Number(clock());
     evictRateEntries(lastStarted, now, minIntervalMs, keyLimit);
     lastStarted.set(key, now);
@@ -62,18 +154,18 @@ function createScheduler(ctx) {
     state.running += 1;
   }
 
-  function finish(key, task) {
+  function finish(key: string, task: Promise<void>): void {
     runningKeys.delete(key);
     state.running -= 1;
     pending.delete(task);
   }
 
-  function scheduleStats(input) {
+  function scheduleStats(input: NodeStatsRunInput): boolean {
     const key = `${input.aggregate.id}:${input.formatId}`;
     if (shouldSkipKey(state, runningKeys, lastStarted, key, ctx)) return false;
     remember(key);
-    let start;
-    const task = new Promise((resolve, reject) => {
+    let start: () => void;
+    const task = new Promise<void>((resolve, reject) => {
       start = () => {
         Promise.resolve(ctx.run(input)).then(resolve, reject);
       };
@@ -84,11 +176,11 @@ function createScheduler(ctx) {
     return true;
   }
 
-  async function flush() {
+  async function flush(): Promise<void> {
     await Promise.allSettled([...pending]);
   }
 
-  function dispose() {
+  function dispose(): void {
     state.closed = true;
     pending.clear();
     runningKeys.clear();
@@ -99,10 +191,15 @@ function createScheduler(ctx) {
   return { scheduleStats, flush, dispose, isClosed: () => state.closed, logger };
 }
 
-function createRunner(ctx) {
-  return async function run({ aggregate, formatId, body, partial = false }) {
+function createRunner(ctx: NodeStatsContext) {
+  return async function run({
+    aggregate,
+    formatId,
+    body,
+    partial = false,
+  }: NodeStatsRunInput): Promise<void> {
     const at = nowIso(ctx.clock);
-    let sequence;
+    let sequence: string;
     try {
       sequence = memberSequence(
         aggregate,
@@ -134,7 +231,11 @@ function createRunner(ctx) {
   };
 }
 
-function invalidateMemberEpochs(repo, aggregateIds, logger) {
+function invalidateMemberEpochs(
+  repo: NodeStatsRepository,
+  aggregateIds: unknown,
+  logger: NodeStatsLogger,
+): void {
   try {
     const ids = Array.isArray(aggregateIds) ? aggregateIds : [aggregateIds];
     for (const id of ids) {
@@ -158,11 +259,11 @@ export function createNodeStatsService({
   maxConcurrency = MAX_CONCURRENCY,
   keyLimit = KEY_LIMIT,
   retention = NODE_STATS_RETENTION,
-  schedule = (task) => setImmediate(task),
+  schedule = (task: () => void) => setImmediate(task),
   logger = moduleLogger('node-stats'),
-} = {}) {
+}: NodeStatsServiceOptions = {}): NodeStatsServiceApi {
   if (!db) throw new Error('createNodeStatsService 需要 db');
-  const ctx = {
+  const ctx: NodeStatsContext = {
     repo: createNodeStatsRepository(db),
     clock,
     isSubscriptionEnabled,
@@ -183,7 +284,7 @@ export function createNodeStatsService({
   ctx.run = createRunner(ctx);
   return {
     /** 公开订阅成功生成后调用；不等待、不抛错。只接受 mihomo/singbox。 */
-    schedule({ aggregate, formatId, body, partial } = {}) {
+    schedule({ aggregate, formatId, body, partial }: ScheduleInput = {}) {
       try {
         if (!aggregate?.id || !isSupportedFormat(formatId)) return false;
         if (aggregate.kind && aggregate.kind !== 'substore') return false;

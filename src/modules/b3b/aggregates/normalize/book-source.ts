@@ -3,10 +3,21 @@
  * mode / resourceIds / healthFilter 按字段回落 existing.config（仅 existing 同为 book_source）。
  */
 import { LEGADO_BOOK_SOURCE_KIND } from '../../../legado/core/index.js';
+import type {
+  AggregateNormalizeInputLike,
+  ExistingAggregateLike,
+  NormalizeContext,
+} from './common.js';
 
-function collectBookSources(mode, input, existing, sourceConfig, ctx) {
+function collectBookSources(
+  mode: string,
+  input: AggregateNormalizeInputLike,
+  existing: ExistingAggregateLike | null,
+  sourceConfig: Record<string, unknown>,
+  ctx: NormalizeContext,
+): number[] {
   const { errors, warnings } = ctx;
-  const resourceIds = [];
+  const resourceIds: number[] = [];
   if (mode === 'all') {
     // 自动模式不需要预先勾选：公开链接生成时动态读取全部书源合集。
     if (!ctx.deps.listResourcesByKind(LEGADO_BOOK_SOURCE_KIND).length) {
@@ -18,7 +29,7 @@ function collectBookSources(mode, input, existing, sourceConfig, ctx) {
       sourceConfig.resourceIds ??
       (existing?.kind === 'book_source' ? existing.config?.resourceIds : []);
     if (!Array.isArray(rawIds)) errors.push('书源合集列表格式不正确');
-    const seenSources = new Set();
+    const seenSources = new Set<number>();
     for (const raw of Array.isArray(rawIds) ? rawIds : []) {
       const id = Number(raw);
       if (!Number.isInteger(id) || id <= 0 || seenSources.has(id)) continue;
@@ -42,7 +53,12 @@ function collectBookSources(mode, input, existing, sourceConfig, ctx) {
   return resourceIds;
 }
 
-function resolveHealthFilter(input, existing, sourceConfig, warnings) {
+function resolveHealthFilter(
+  input: AggregateNormalizeInputLike,
+  existing: ExistingAggregateLike | null,
+  sourceConfig: Record<string, unknown>,
+  warnings: string[],
+): string {
   const rawHealthFilter =
     input.healthFilter ??
     sourceConfig.healthFilter ??
@@ -58,13 +74,17 @@ function resolveHealthFilter(input, existing, sourceConfig, warnings) {
   return healthFilter;
 }
 
-export function normalizeBookSource(input, existing, ctx) {
+export function normalizeBookSource(
+  input: AggregateNormalizeInputLike,
+  existing: ExistingAggregateLike | null,
+  ctx: NormalizeContext,
+): void {
   const { errors, warnings } = ctx;
   const rawConfig = input.config ?? {};
   if (rawConfig && (typeof rawConfig !== 'object' || Array.isArray(rawConfig))) {
     errors.push('书源订阅配置格式不正确');
   }
-  const sourceConfig =
+  const sourceConfig: Record<string, unknown> =
     rawConfig && typeof rawConfig === 'object' && !Array.isArray(rawConfig) ? rawConfig : {};
   const rawMode =
     input.mode ??

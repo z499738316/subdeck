@@ -10,13 +10,13 @@ import {
   MIN_AI_MODEL_WEIGHT,
 } from './constants.js';
 
-export function normalizeAiStrategy(value, fallback = 'weighted') {
+export function normalizeAiStrategy(value: unknown, fallback = 'weighted'): unknown {
   if (AI_STRATEGIES.has(value)) return value;
   if (LEGACY_AI_STRATEGIES.has(value)) return 'weighted';
   return fallback;
 }
 
-export function isLegacyAiStrategy(value) {
+export function isLegacyAiStrategy(value: unknown): boolean {
   return LEGACY_AI_STRATEGIES.has(value);
 }
 
@@ -25,7 +25,7 @@ export function isLegacyAiStrategy(value) {
  * 其余不合法的数字（0、负数、小数、>100、非数字、布尔、对象等）同样回退 10，
  * 但会标记 invalid 供写入路径生成 warning。
  */
-function readAiModelWeight(value) {
+function readAiModelWeight(value: unknown): { weight: number; invalid: boolean } {
   if (value === undefined || value === null) {
     return { weight: DEFAULT_AI_MODEL_WEIGHT, invalid: false };
   }
@@ -52,6 +52,11 @@ function readAiModelWeight(value) {
   return { weight: DEFAULT_AI_MODEL_WEIGHT, invalid: true };
 }
 
+interface WeightOptions {
+  modelNames?: Map<unknown, string> | null;
+  warn?: ((message: string) => void) | null;
+}
+
 /**
  * 按 modelIds 生成有效权重表：
  * - 只为已选模型保留条目，未选中的权重静默丢弃；
@@ -59,12 +64,12 @@ function readAiModelWeight(value) {
  * - 传入 warn 时才输出 warning，读取路径保持静默。
  */
 export function normalizeAiModelWeights(
-  modelIds,
-  rawWeights,
-  { modelNames = null, warn = null } = {},
-) {
-  const weights = {};
-  let source = {};
+  modelIds: unknown[],
+  rawWeights: Record<string, unknown> | null | undefined,
+  { modelNames = null, warn = null }: WeightOptions = {},
+): Record<string, number> {
+  const weights: Record<string, number> = {};
+  let source: Record<string, unknown> = {};
   if (rawWeights !== undefined && rawWeights !== null) {
     if (typeof rawWeights !== 'object' || Array.isArray(rawWeights)) {
       if (warn) warn('模型权重格式不正确，已使用默认权重 10');

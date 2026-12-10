@@ -20,8 +20,24 @@ import {
   resolveTargetRow,
   targetKeyOf,
 } from '../../../../shared/ai/aggregate-targets.js';
+import type {
+  AggregateNormalizeInputLike,
+  ExistingAggregateLike,
+  NormalizeContext,
+  ResourceLike,
+} from './common.js';
 
-function readAiSourceConfig(input, existing, errors) {
+type AiTarget = ReturnType<typeof normalizeTarget>['target'];
+
+interface NormalizeDeps {
+  findResourceById(id: unknown): ResourceLike | null;
+}
+
+function readAiSourceConfig(
+  input: AggregateNormalizeInputLike,
+  existing: ExistingAggregateLike | null,
+  errors: string[],
+): Record<string, unknown> {
   const rawConfig = input.config ?? (existing?.kind === 'ai' ? existing.config : {});
   if (rawConfig && !isPlainObject(rawConfig)) {
     errors.push('AI 聚合配置格式不正确');
@@ -29,7 +45,11 @@ function readAiSourceConfig(input, existing, errors) {
   return isPlainObject(rawConfig) ? rawConfig : {};
 }
 
-function legacyIdsOf(input, sourceConfig, existing) {
+function legacyIdsOf(
+  input: AggregateNormalizeInputLike,
+  sourceConfig: Record<string, unknown>,
+  existing: ExistingAggregateLike | null,
+): { invalid: boolean; ids: unknown[] } {
   const rawIds =
     input.modelIds ??
     sourceConfig.modelIds ??
@@ -38,20 +58,20 @@ function legacyIdsOf(input, sourceConfig, existing) {
   return { invalid: false, ids: Array.isArray(rawIds) ? rawIds : [] };
 }
 
-const TARGET_REASON_LABELS = {
+const TARGET_REASON_LABELS: Readonly<Record<string, string>> = {
   'resource-missing': '资源不存在或不是 AI 模型',
   'row-missing': '模型行不存在或类型不匹配',
   ambiguous: '存在多条同模型同类型行，无法唯一定位',
 };
 
-function targetInvalidMessage(index, reasons) {
+function targetInvalidMessage(index: number, reasons: string[]): string {
   const text = reasons.map((reason) => TARGET_REASON_LABELS[reason] || reason).join('，');
   return `目标 #${index + 1} 已失效，请移除或修复${text ? `（${text}）` : ''}`;
 }
 
-function collectTargetWarnings(targets, warnings, deps) {
-  const resourceWarned = new Set();
-  const disabledRowWarned = new Set();
+function collectTargetWarnings(targets: AiTarget[], warnings: string[], deps: NormalizeDeps): void {
+  const resourceWarned = new Set<unknown>();
+  const disabledRowWarned = new Set<string>();
   let enabledTargets = 0;
   for (const target of targets) {
     const resource = deps.findResourceById(target.resourceId);
@@ -91,9 +111,15 @@ function collectTargetWarnings(targets, warnings, deps) {
  * 结构性失效目标不进入 targets（保存前必须移除或修复）。
  * 主备下 priority/weight 界面隐藏：非法值不产生阻断错误，静默归一到默认 10。
  */
-function normalizeNewTargets(rawTargets, mode, errors, warnings, deps) {
-  const targets = [];
-  const seen = new Set();
+function normalizeNewTargets(
+  rawTargets: unknown[],
+  mode: unknown,
+  errors: string[],
+  warnings: string[],
+  deps: NormalizeDeps,
+): AiTarget[] {
+  const targets: AiTarget[] = [];
+  const seen = new Set<string>();
   rawTargets.forEach((raw, index) => {
     const { target, errors: fieldErrors, reasons } = normalizeTarget(raw, { mode });
     errors.push(...fieldErrors);
@@ -119,7 +145,12 @@ function normalizeNewTargets(rawTargets, mode, errors, warnings, deps) {
   return targets;
 }
 
-function resolveMode(input, sourceConfig, fallback, errors) {
+function resolveMode(
+  input: AggregateNormalizeInputLike,
+  sourceConfig: Record<string, unknown>,
+  fallback: string,
+  errors: string[],
+): unknown {
   const rawMode = input.mode ?? sourceConfig.mode ?? fallback;
   if (rawMode === undefined || rawMode === null || rawMode === '') return 'primary_backup';
   if (!isAiAggregateMode(rawMode)) {
@@ -130,7 +161,11 @@ function resolveMode(input, sourceConfig, fallback, errors) {
 }
 
 // D8：预算未提交时保留已有配置；提交空对象视为清空。
-function resolveAiBudget(existing, sourceConfig, errors) {
+function resolveAiBudget(
+  existing: ExistingAggregateLike | null,
+  sourceConfig: Record<string, unknown>,
+  errors: string[],
+): unknown {
   let budget = existing?.kind === 'ai' ? existing.config?.budget || null : null;
   if (sourceConfig.budget !== undefined) {
     if (
@@ -150,7 +185,14 @@ function resolveAiBudget(existing, sourceConfig, errors) {
   return budget;
 }
 
-function legacyTargetsPath(input, existing, sourceConfig, errors, warnings, deps) {
+function legacyTargetsPath(
+  input: AggregateNormalizeInputLike,
+  existing: ExistingAggregateLike | null,
+  sourceConfig: Record<string, unknown>,
+  errors: string[],
+  warnings: string[],
+  deps: NormalizeDeps,
+): { mode: string; targets: AiTarget[] } {
   const ids = legacyIdsOf(input, sourceConfig, existing);
   const derived = deriveTargetsFromLegacyConfig(
     { ...sourceConfig, modelIds: ids.ids },
@@ -164,12 +206,16 @@ function legacyTargetsPath(input, existing, sourceConfig, errors, warnings, deps
   return { mode: derived.mode, targets: derived.targets };
 }
 
-export function normalizeAi(input, existing, ctx) {
+export function normalizeAi(
+  input: AggregateNormalizeInputLike,
+  existing: ExistingAggregateLike | null,
+  ctx: NormalizeContext,
+): void {
   const { errors, warnings, deps } = ctx;
   const sourceConfig = readAiSourceConfig(input, existing, errors);
   const submittedTargets = input.targets ?? sourceConfig.targets;
-  let mode;
-  let targets;
+  let mode: unknown;
+  let targets: AiTarget[];
   if (Array.isArray(submittedTargets)) {
     mode = resolveMode(input, sourceConfig, 'primary_backup', errors);
     if (!submittedTargets.length) {

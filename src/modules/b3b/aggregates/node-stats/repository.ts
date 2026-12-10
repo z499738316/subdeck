@@ -3,14 +3,84 @@
  * 所有 SQL 参数化；不保存节点名/服务器/端口/凭据/路径/完整节点/身份哈希。
  */
 import { parseJson } from '../repository.js';
+import type { PlatformDatabase, SqlRow } from '../../../../types/db.js';
 
-export const NODE_STATS_FORMATS = Object.freeze(['mihomo', 'singbox']);
+export const NODE_STATS_FORMATS: readonly string[] = Object.freeze(['mihomo', 'singbox']);
 export const NODE_STATS_RETENTION = 30;
 
 const POINT_COLUMNS = `id, aggregate_id, format, member_sequence, stats_at, node_count,
   dedupe_count, duplicate_count, protocol_counts, region_counts, partial, unchanged, repeat_count`;
 
-function rowToPoint(row) {
+interface StatsPointRow extends SqlRow {
+  id: number;
+  aggregate_id: number;
+  format: string;
+  member_sequence: string;
+  stats_at: string;
+  node_count: number;
+  dedupe_count: number;
+  duplicate_count: number;
+  protocol_counts?: string | null;
+  region_counts?: string | null;
+  partial?: number;
+  unchanged?: number;
+  repeat_count?: number;
+}
+
+interface StatsStateRow extends SqlRow {
+  member_epoch?: number;
+  last_failure?: string | null;
+  last_attempt_at?: string | null;
+  last_notified_at?: string | null;
+}
+
+export interface NodeStatsPoint {
+  id: number;
+  aggregateId: number;
+  format: string;
+  memberSequence: string;
+  statsAt: string;
+  nodeCount: number;
+  dedupeCount: number;
+  duplicateCount: number;
+  protocolCounts: Record<string, unknown>;
+  regionCounts: Record<string, unknown>;
+  partial: boolean;
+  unchanged: boolean;
+  repeatCount: number;
+  [key: string]: unknown;
+}
+
+export interface NodeStatsPointInput {
+  id?: unknown;
+  aggregateId?: unknown;
+  format?: unknown;
+  memberSequence?: unknown;
+  statsAt?: unknown;
+  nodeCount?: unknown;
+  dedupeCount?: unknown;
+  duplicateCount?: unknown;
+  protocolCounts?: unknown;
+  regionCounts?: unknown;
+  partial?: unknown;
+  unchanged?: unknown;
+  repeatCount?: unknown;
+}
+
+export interface NodeStatsFailureInput {
+  aggregateId?: unknown;
+  format?: unknown;
+  category?: unknown;
+  at?: unknown;
+}
+
+export interface NodeStatsNotifyInput {
+  aggregateId?: unknown;
+  format?: unknown;
+  at?: unknown;
+}
+
+function rowToPoint(row: StatsPointRow | null | undefined): NodeStatsPoint | null {
   if (!row) return null;
   return {
     id: Number(row.id),
@@ -29,18 +99,22 @@ function rowToPoint(row) {
   };
 }
 
-function latestForFormat(db, aggregateId, format) {
+function latestForFormat(
+  db: PlatformDatabase,
+  aggregateId: unknown,
+  format: unknown,
+): NodeStatsPoint | null {
   const row = db
     .prepare(
       `SELECT ${POINT_COLUMNS} FROM subscription_node_stats
         WHERE aggregate_id = ? AND format = ?
         ORDER BY stats_at DESC, id DESC LIMIT 1`,
     )
-    .get(Number(aggregateId), String(format));
+    .get(Number(aggregateId), String(format)) as StatsPointRow | undefined;
   return rowToPoint(row);
 }
 
-function latestAnyFormat(db, aggregateId) {
+function latestAnyFormat(db: PlatformDatabase, aggregateId: unknown): NodeStatsPoint | null {
   const row = db
     .prepare(
       `SELECT ${POINT_COLUMNS} FROM subscription_node_stats
@@ -49,11 +123,11 @@ function latestAnyFormat(db, aggregateId) {
                  CASE format WHEN 'mihomo' THEN 0 ELSE 1 END,
                  id DESC LIMIT 1`,
     )
-    .get(Number(aggregateId));
+    .get(Number(aggregateId)) as StatsPointRow | undefined;
   return rowToPoint(row);
 }
 
-function previousPoint(db, point) {
+function previousPoint(db: PlatformDatabase, point: NodeStatsPointInput): NodeStatsPoint | null {
   const row = db
     .prepare(
       `SELECT ${POINT_COLUMNS} FROM subscription_node_stats
@@ -68,27 +142,32 @@ function previousPoint(db, point) {
       String(point.statsAt),
       String(point.statsAt),
       Number(point.id),
-    );
+    ) as StatsPointRow | undefined;
   return rowToPoint(row);
 }
 
-function seriesPoints(db, point, limit = NODE_STATS_RETENTION) {
-  return db
-    .prepare(
-      `SELECT ${POINT_COLUMNS} FROM subscription_node_stats
+function seriesPoints(
+  db: PlatformDatabase,
+  point: NodeStatsPointInput,
+  limit: unknown = NODE_STATS_RETENTION,
+): NodeStatsPoint[] {
+  return (
+    db
+      .prepare(
+        `SELECT ${POINT_COLUMNS} FROM subscription_node_stats
         WHERE aggregate_id = ? AND format = ? AND member_sequence = ?
         ORDER BY stats_at ASC, id ASC LIMIT ?`,
-    )
-    .all(
-      Number(point.aggregateId),
-      String(point.format),
-      String(point.memberSequence),
-      Number(limit),
-    )
-    .map(rowToPoint);
+      )
+      .all(
+        Number(point.aggregateId),
+        String(point.format),
+        String(point.memberSequence),
+        Number(limit),
+      ) as StatsPointRow[]
+  ).map(rowToPoint);
 }
 
-function insertPoint(db, point) {
+function insertPoint(db: PlatformDatabase, point: NodeStatsPointInput): number {
   const result = db
     .prepare(
       `INSERT INTO subscription_node_stats
@@ -113,7 +192,12 @@ function insertPoint(db, point) {
   return Number(result.lastInsertRowid);
 }
 
-function touchPoint(db, point, statsAt, repeatCount) {
+function touchPoint(
+  db: PlatformDatabase,
+  point: NodeStatsPointInput,
+  statsAt: unknown,
+  repeatCount: unknown,
+): void {
   db.prepare(
     `UPDATE subscription_node_stats
         SET stats_at = ?, unchanged = 1, repeat_count = ?
@@ -121,7 +205,12 @@ function touchPoint(db, point, statsAt, repeatCount) {
   ).run(String(statsAt), Number(repeatCount), Number(point.id));
 }
 
-function prunePoints(db, aggregateId, format, retention = NODE_STATS_RETENTION) {
+function prunePoints(
+  db: PlatformDatabase,
+  aggregateId: unknown,
+  format: unknown,
+  retention: unknown = NODE_STATS_RETENTION,
+): void {
   db.prepare(
     `DELETE FROM subscription_node_stats
       WHERE aggregate_id = ? AND format = ? AND id NOT IN (
@@ -138,20 +227,27 @@ function prunePoints(db, aggregateId, format, retention = NODE_STATS_RETENTION) 
   );
 }
 
-function stateRow(db, aggregateId, format) {
+function stateRow(
+  db: PlatformDatabase,
+  aggregateId: unknown,
+  format: unknown,
+): StatsStateRow | null {
   return (
-    db
+    (db
       .prepare('SELECT * FROM subscription_node_stats_state WHERE aggregate_id = ? AND format = ?')
-      .get(Number(aggregateId), String(format)) || null
+      .get(Number(aggregateId), String(format)) as StatsStateRow | undefined) || null
   );
 }
 
-function failureOf(row) {
+function failureOf(row: StatsStateRow | null | undefined): { category: string; at: string } | null {
   if (!row?.last_failure) return null;
   return { category: String(row.last_failure), at: String(row.last_attempt_at || '') };
 }
 
-function recordFailure(db, { aggregateId, format, category, at }) {
+function recordFailure(
+  db: PlatformDatabase,
+  { aggregateId, format, category, at }: NodeStatsFailureInput,
+): void {
   db.prepare(
     `INSERT INTO subscription_node_stats_state
        (aggregate_id, format, last_attempt_at, last_failure)
@@ -162,7 +258,12 @@ function recordFailure(db, { aggregateId, format, category, at }) {
   ).run(Number(aggregateId), String(format), String(at), String(category));
 }
 
-function clearFailure(db, aggregateId, format, at) {
+function clearFailure(
+  db: PlatformDatabase,
+  aggregateId: unknown,
+  format: unknown,
+  at: unknown,
+): void {
   db.prepare(
     `INSERT INTO subscription_node_stats_state
        (aggregate_id, format, last_attempt_at, last_failure)
@@ -173,17 +274,17 @@ function clearFailure(db, aggregateId, format, at) {
   ).run(Number(aggregateId), String(format), String(at));
 }
 
-function memberEpoch(db, aggregateId, format) {
+function memberEpoch(db: PlatformDatabase, aggregateId: unknown, format: unknown): number {
   const row = db
     .prepare(
       'SELECT member_epoch FROM subscription_node_stats_state WHERE aggregate_id = ? AND format = ?',
     )
-    .get(Number(aggregateId), String(format));
+    .get(Number(aggregateId), String(format)) as { member_epoch?: unknown } | undefined;
   return Number(row?.member_epoch) || 0;
 }
 
 /** 删除被引用代理订阅：两种受支持格式的成员序列同时换代（旧统计保留）。 */
-function bumpMemberEpoch(db, aggregateId) {
+function bumpMemberEpoch(db: PlatformDatabase, aggregateId: unknown): void {
   const statement = db.prepare(
     `INSERT INTO subscription_node_stats_state (aggregate_id, format, member_epoch)
      VALUES (?, ?, 1)
@@ -192,17 +293,20 @@ function bumpMemberEpoch(db, aggregateId) {
   for (const format of NODE_STATS_FORMATS) statement.run(Number(aggregateId), format);
 }
 
-function lastNotifiedAt(db, aggregateId) {
+function lastNotifiedAt(db: PlatformDatabase, aggregateId: unknown): string {
   const row = db
     .prepare(
       `SELECT MAX(last_notified_at) AS last FROM subscription_node_stats_state
         WHERE aggregate_id = ?`,
     )
-    .get(Number(aggregateId));
+    .get(Number(aggregateId)) as { last?: unknown } | undefined;
   return row?.last ? String(row.last) : '';
 }
 
-function markNotified(db, { aggregateId, format, at }) {
+function markNotified(
+  db: PlatformDatabase,
+  { aggregateId, format, at }: NodeStatsNotifyInput,
+): void {
   db.prepare(
     `INSERT INTO subscription_node_stats_state
        (aggregate_id, format, last_attempt_at, last_notified_at)
@@ -212,23 +316,27 @@ function markNotified(db, { aggregateId, format, at }) {
   ).run(Number(aggregateId), String(format), String(at), String(at));
 }
 
-export function createNodeStatsRepository(db) {
+export function createNodeStatsRepository(db: PlatformDatabase) {
   if (!db) throw new Error('createNodeStatsRepository 需要 db');
   return {
-    latestForFormat: (aggregateId, format) => latestForFormat(db, aggregateId, format),
-    latestAnyFormat: (aggregateId) => latestAnyFormat(db, aggregateId),
-    previousPoint: (point) => previousPoint(db, point),
-    seriesPoints: (point, limit) => seriesPoints(db, point, limit),
-    insertPoint: (point) => insertPoint(db, point),
-    touchPoint: (point, statsAt, repeatCount) => touchPoint(db, point, statsAt, repeatCount),
-    prunePoints: (aggregateId, format, retention) =>
+    latestForFormat: (aggregateId: unknown, format: unknown) =>
+      latestForFormat(db, aggregateId, format),
+    latestAnyFormat: (aggregateId: unknown) => latestAnyFormat(db, aggregateId),
+    previousPoint: (point: NodeStatsPointInput) => previousPoint(db, point),
+    seriesPoints: (point: NodeStatsPointInput, limit?: unknown) => seriesPoints(db, point, limit),
+    insertPoint: (point: NodeStatsPointInput) => insertPoint(db, point),
+    touchPoint: (point: NodeStatsPointInput, statsAt: unknown, repeatCount: unknown) =>
+      touchPoint(db, point, statsAt, repeatCount),
+    prunePoints: (aggregateId: unknown, format: unknown, retention?: unknown) =>
       prunePoints(db, aggregateId, format, retention),
-    failureOf: (aggregateId, format) => failureOf(stateRow(db, aggregateId, format)),
-    recordFailure: (input) => recordFailure(db, input),
-    clearFailure: (aggregateId, format, at) => clearFailure(db, aggregateId, format, at),
-    memberEpoch: (aggregateId, format) => memberEpoch(db, aggregateId, format),
-    bumpMemberEpoch: (aggregateId) => bumpMemberEpoch(db, aggregateId),
-    lastNotifiedAt: (aggregateId) => lastNotifiedAt(db, aggregateId),
-    markNotified: (input) => markNotified(db, input),
+    failureOf: (aggregateId: unknown, format: unknown) =>
+      failureOf(stateRow(db, aggregateId, format)),
+    recordFailure: (input: NodeStatsFailureInput) => recordFailure(db, input),
+    clearFailure: (aggregateId: unknown, format: unknown, at: unknown) =>
+      clearFailure(db, aggregateId, format, at),
+    memberEpoch: (aggregateId: unknown, format: unknown) => memberEpoch(db, aggregateId, format),
+    bumpMemberEpoch: (aggregateId: unknown) => bumpMemberEpoch(db, aggregateId),
+    lastNotifiedAt: (aggregateId: unknown) => lastNotifiedAt(db, aggregateId),
+    markNotified: (input: NodeStatsNotifyInput) => markNotified(db, input),
   };
 }

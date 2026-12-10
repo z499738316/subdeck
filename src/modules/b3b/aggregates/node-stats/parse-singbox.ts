@@ -14,22 +14,22 @@ const NON_NODE_TYPES = new Set([
   'reject',
 ]);
 
-function fail(message) {
+function fail(message: string): never {
   throw new NodeStatsParseError(message);
 }
 
 /** 读取 outbounds 中的代理出站（过滤选择器/直连/拦截/DNS 等非节点出站）。 */
-export function parseSingboxOutbounds(text) {
-  let parsed;
+export function parseSingboxOutbounds(text: unknown): Array<Record<string, unknown>> {
+  let parsed: Record<string, unknown>;
   try {
     parsed = JSON.parse(String(text ?? ''));
   } catch {
     fail('JSON 无法解析');
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) fail('JSON 根不是对象');
-  const outbounds = parsed.outbounds;
+  const outbounds: unknown = parsed.outbounds;
   if (!Array.isArray(outbounds)) fail('缺少 outbounds 数组');
-  const nodes = [];
+  const nodes: Array<Record<string, unknown>> = [];
   for (const item of outbounds) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) fail('出站不是对象');
     const type = typeof item.type === 'string' ? item.type.trim().toLowerCase() : '';

@@ -12,8 +12,29 @@ import {
   normalizeTarget,
   resolveAggregateTargets,
 } from '../../../../shared/ai/aggregate-targets.js';
+import type { AggregateRow } from '../repository.js';
 
-function parseJson(value, fallback) {
+interface RowsResourceLike {
+  kind?: unknown;
+  id?: unknown;
+  name?: unknown;
+  enabled?: unknown;
+  content?: unknown;
+  ai?: { auth?: unknown; hasKey?: unknown } | null;
+}
+
+export interface RowsDeps {
+  AGGREGATE_KINDS: readonly string[];
+  DEFAULT_AGGREGATE_OPTIONS: Record<string, unknown>;
+  normalizeAiStrategy(value: unknown): unknown;
+  normalizeAiModelWeights(modelIds: unknown[], rawWeights: unknown): Record<string, number>;
+  findResourceById(id: unknown): RowsResourceLike | null;
+  normalizeProfileConfig(raw: unknown, options?: unknown): { config: Record<string, unknown> };
+  BEHAVIORS: unknown[];
+  FORMATS: unknown[];
+}
+
+function parseJson(value: string | null | undefined, fallback: unknown) {
   try {
     const parsed = JSON.parse(value);
     return parsed === null || parsed === undefined ? fallback : parsed;
@@ -22,7 +43,7 @@ function parseJson(value, fallback) {
   }
 }
 
-function normalizeAiRowConfig(config, deps) {
+function normalizeAiRowConfig(config: Record<string, unknown>, deps: RowsDeps) {
   // 读取路径只读不写：未迁移旧 config 用共享派生函数补 mode/targets，
   // 旧键仍按现状归一保留（供旧代码/回滚与展示），新代码不以旧键为事实源。
   const resolved = resolveAggregateTargets(config, deps.findResourceById);
@@ -43,7 +64,7 @@ function normalizeAiRowConfig(config, deps) {
     };
   }
   const modelIds = Array.isArray(config.modelIds)
-    ? [...new Set(config.modelIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))]
+    ? [...new Set(config.modelIds.map(Number).filter((n: number) => Number.isInteger(n) && n > 0))]
     : [];
   return {
     mode: resolved.mode,
@@ -57,8 +78,12 @@ function normalizeAiRowConfig(config, deps) {
   };
 }
 
-function normalizeRowConfig(kind, configRaw, deps) {
-  let config =
+function normalizeRowConfig(
+  kind: string,
+  configRaw: Record<string, unknown> | null | undefined,
+  deps: RowsDeps,
+) {
+  let config: Record<string, unknown> =
     configRaw && typeof configRaw === 'object' && !Array.isArray(configRaw) ? configRaw : {};
   if (kind === 'profile') {
     // 读取时只做宽松归一化，不因旧数据/成员删除产生噪音；保存前再严格校验。
@@ -78,7 +103,11 @@ function normalizeRowConfig(kind, configRaw, deps) {
     config = {
       mode: config.mode === 'all' ? 'all' : 'selected',
       resourceIds: Array.isArray(config.resourceIds)
-        ? [...new Set(config.resourceIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))]
+        ? [
+            ...new Set(
+              config.resourceIds.map(Number).filter((n: number) => Number.isInteger(n) && n > 0),
+            ),
+          ]
         : [],
       healthFilter: config.healthFilter === 'reachable' ? 'reachable' : 'all',
     };
@@ -87,14 +116,18 @@ function normalizeRowConfig(kind, configRaw, deps) {
     config = {
       format: config.format === 'opml' || config.format === 'raw' ? config.format : '',
       resourceIds: Array.isArray(config.resourceIds)
-        ? [...new Set(config.resourceIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))]
+        ? [
+            ...new Set(
+              config.resourceIds.map(Number).filter((n: number) => Number.isInteger(n) && n > 0),
+            ),
+          ]
         : [],
     };
   }
   return config;
 }
 
-export function mapRowToAggregate(row, deps) {
+export function mapRowToAggregate(row: AggregateRow | null, deps: RowsDeps) {
   if (!row) return null;
   const ruleIdsRaw = parseJson(row.rule_ids, []);
   const policiesRaw = parseJson(row.rule_policies, {});
@@ -109,7 +142,7 @@ export function mapRowToAggregate(row, deps) {
     kind,
     collection: row.collection || '',
     config,
-    ruleIds: Array.isArray(ruleIdsRaw) ? ruleIdsRaw.map(Number).filter((n) => n > 0) : [],
+    ruleIds: Array.isArray(ruleIdsRaw) ? ruleIdsRaw.map(Number).filter((n: number) => n > 0) : [],
     rulePolicies:
       policiesRaw && typeof policiesRaw === 'object' && !Array.isArray(policiesRaw)
         ? policiesRaw

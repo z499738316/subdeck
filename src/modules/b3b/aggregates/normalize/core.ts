@@ -13,8 +13,17 @@ import { normalizeProfile } from './profile.js';
 import { normalizeRules } from './rules.js';
 import { normalizeSubstore } from './substore.js';
 import { normalizeTvbox } from './tvbox.js';
+import type {
+  AggregateNormalizeInputLike,
+  ExistingAggregateLike,
+  NormalizeDepsLike,
+} from './common.js';
 
-export function normalizeAggregateWithDeps(input = {}, existing = null, deps = null) {
+export function normalizeAggregateWithDeps(
+  input: AggregateNormalizeInputLike = {},
+  existing: ExistingAggregateLike | null = null,
+  deps: NormalizeDepsLike | null = null,
+) {
   if (!deps) throw new Error('normalizeAggregateWithDeps 需要 deps');
   const ctx = createNormalizeContext(input, existing, deps);
   const { kind } = ctx;

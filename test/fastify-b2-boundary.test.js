@@ -147,7 +147,7 @@ const MIGRATED_B4_TS = [
   'src/modules/b4/status-page/service.ts',
   'src/modules/b4/status-page/store.ts',
 ];
-// 批次 5b/5c：b3b notifications 10 + subscriptions 6 + 顶层 8 + aggregates 25（49 个 .ts）
+// 批次 5b/5c/5d：b3b notifications 10 + subscriptions 6 + 顶层 8 + aggregates 54（78 个 .ts）
 // 必须仍在本测试的扫描集合内。
 const MIGRATED_B3B_TS = [
   'src/modules/b3b/notifications/channels.ts',
@@ -199,6 +199,36 @@ const MIGRATED_B3B_TS = [
   'src/modules/b3b/aggregates/service.ts',
   'src/modules/b3b/aggregates/versions.ts',
   'src/modules/b3b/aggregates/views.ts',
+  // 批次 5d：aggregates node-stats 12 + normalize 11 + stats 3 + tvbox-index 3。
+  'src/modules/b3b/aggregates/node-stats/decision.ts',
+  'src/modules/b3b/aggregates/node-stats/parse-singbox.ts',
+  'src/modules/b3b/aggregates/node-stats/parse-yaml.ts',
+  'src/modules/b3b/aggregates/node-stats/parser.ts',
+  'src/modules/b3b/aggregates/node-stats/payload.ts',
+  'src/modules/b3b/aggregates/node-stats/record.ts',
+  'src/modules/b3b/aggregates/node-stats/regions.ts',
+  'src/modules/b3b/aggregates/node-stats/repository.ts',
+  'src/modules/b3b/aggregates/node-stats/sequence.ts',
+  'src/modules/b3b/aggregates/node-stats/service.ts',
+  'src/modules/b3b/aggregates/node-stats/summarize.ts',
+  'src/modules/b3b/aggregates/node-stats/view.ts',
+  'src/modules/b3b/aggregates/normalize/ai-weights.ts',
+  'src/modules/b3b/aggregates/normalize/ai.ts',
+  'src/modules/b3b/aggregates/normalize/book-source.ts',
+  'src/modules/b3b/aggregates/normalize/common.ts',
+  'src/modules/b3b/aggregates/normalize/constants.ts',
+  'src/modules/b3b/aggregates/normalize/core.ts',
+  'src/modules/b3b/aggregates/normalize/file.ts',
+  'src/modules/b3b/aggregates/normalize/profile.ts',
+  'src/modules/b3b/aggregates/normalize/rules.ts',
+  'src/modules/b3b/aggregates/normalize/substore.ts',
+  'src/modules/b3b/aggregates/normalize/tvbox.ts',
+  'src/modules/b3b/aggregates/stats/formats.ts',
+  'src/modules/b3b/aggregates/stats/rows.ts',
+  'src/modules/b3b/aggregates/stats/stats.ts',
+  'src/modules/b3b/aggregates/tvbox-index/build.ts',
+  'src/modules/b3b/aggregates/tvbox-index/entries.ts',
+  'src/modules/b3b/aggregates/tvbox-index/resources.ts',
 ];
 MIGRATED_MODULE_TS.push(
   ...MIGRATED_LOGS_PROFILE_TS,
@@ -231,8 +261,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    135,
-    '批次 4a/4b/4c/5a/5b/5c 的 135 个 modules .ts 必须全部被扫描',
+    164,
+    '批次 4a/4b/4c/5a/5b/5c/5d 的 164 个 modules .ts 必须全部被扫描',
   );
   for (const rel of scanned) {
     const file = path.join(REPO_ROOT, rel);

@@ -2,8 +2,22 @@
  * TVBox 聚合归一化分支（S4-3 从 src/aggregates.js 搬移）：
  * config 依次取 input.config → input.content → existing.config；本机源只告警不阻断。
  */
+import type {
+  AggregateNormalizeInputLike,
+  ExistingAggregateLike,
+  NormalizeContext,
+} from './common.js';
 
-function warnTvboxCustomResources(config, warnings, ctx) {
+interface TvboxConfigLike {
+  customResourceIds?: unknown[];
+  [key: string]: unknown;
+}
+
+function warnTvboxCustomResources(
+  config: TvboxConfigLike,
+  warnings: string[],
+  ctx: NormalizeContext,
+): void {
   for (const id of config.customResourceIds || []) {
     const resource = ctx.deps.findResourceById(id);
     if (!resource) {
@@ -16,9 +30,13 @@ function warnTvboxCustomResources(config, warnings, ctx) {
   }
 }
 
-export function normalizeTvbox(input, existing, ctx) {
+export function normalizeTvbox(
+  input: AggregateNormalizeInputLike,
+  existing: ExistingAggregateLike | null,
+  ctx: NormalizeContext,
+): void {
   const { errors, warnings } = ctx;
-  let rawConfig = input.config ?? input.content ?? existing?.config ?? {};
+  let rawConfig: unknown = input.config ?? input.content ?? existing?.config ?? {};
   if (typeof rawConfig === 'string') {
     try {
       rawConfig = JSON.parse(rawConfig);

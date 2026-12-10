@@ -18,7 +18,39 @@ import {
 } from '../../../../shared/ai/aggregate-targets.js';
 import { AGGREGATE_FORMATS } from './formats.js';
 
-function profileStats(aggregate, deps) {
+interface StatsResourceLike {
+  id?: number;
+  name?: string;
+  kind?: unknown;
+  ruleType?: unknown;
+  behavior?: unknown;
+  enabled?: unknown;
+  content?: unknown;
+  ai?: { auth?: unknown; hasKey?: unknown } | null;
+}
+
+interface StatsAggregateLike {
+  id?: number;
+  slug?: string;
+  name?: string;
+  kind?: string;
+  config?: Record<string, unknown> | null;
+  ruleIds?: unknown[];
+  accessToken?: unknown;
+  enabled?: unknown;
+  [key: string]: unknown;
+}
+
+interface StatsDeps {
+  findAggregateById(id: unknown): StatsAggregateLike | null;
+  aggregateSubscriptionNames(aggregate: { config?: Record<string, unknown> | null }): string[];
+  listBookSourceAggregateResources(aggregate: StatsAggregateLike): StatsResourceLike[];
+  normalizeAiStrategy(value: unknown): unknown;
+  findResourceById(id: unknown): StatsResourceLike | null;
+  isSubscriptionEnabled(name: unknown): boolean;
+}
+
+function profileStats(aggregate: StatsAggregateLike, deps: StatsDeps) {
   const config = aggregate.config || {};
   const subscriptions = Array.isArray(config.subscriptions) ? config.subscriptions : [];
   const rules = Array.isArray(config.rules) ? config.rules : [];
@@ -59,7 +91,7 @@ function profileStats(aggregate, deps) {
   };
 }
 
-function rulesStats(aggregate, deps) {
+function rulesStats(aggregate: StatsAggregateLike, deps: StatsDeps) {
   const ruleType = normalizeRuleType(aggregate.config?.ruleType);
   let enabledRules = 0;
   for (const id of aggregate.ruleIds) {
@@ -73,7 +105,7 @@ function rulesStats(aggregate, deps) {
       enabledRules += 1;
     }
   }
-  const stats = {
+  const stats: Record<string, unknown> = {
     ruleType,
     ruleTypeLabel: legadoRuleLabel(ruleType),
     rules: aggregate.ruleIds.length,
@@ -86,7 +118,7 @@ function rulesStats(aggregate, deps) {
   return stats;
 }
 
-function tvboxStats(aggregate, deps) {
+function tvboxStats(aggregate: StatsAggregateLike, deps: StatsDeps) {
   const sources = Array.isArray(aggregate.config?.sources) ? aggregate.config.sources : [];
   const customResourceIds = Array.isArray(aggregate.config?.customResourceIds)
     ? aggregate.config.customResourceIds
@@ -106,7 +138,7 @@ function tvboxStats(aggregate, deps) {
   };
 }
 
-function bookSourceStats(aggregate, deps) {
+function bookSourceStats(aggregate: StatsAggregateLike, deps: StatsDeps) {
   const resources = deps.listBookSourceAggregateResources(aggregate);
   return {
     mode: aggregate.config?.mode === 'all' ? 'all' : 'selected',
@@ -124,9 +156,9 @@ function bookSourceStats(aggregate, deps) {
  * - healthy：enabledTargets 且资源有可用密钥（auth=none 视为可用）；
  * - mode：读取归一后的模式；scene 不再读取/输出。
  */
-function aiStats(aggregate, deps) {
+function aiStats(aggregate: StatsAggregateLike, deps: StatsDeps) {
   const resolved = resolveAggregateTargets(aggregate.config || {}, deps.findResourceById);
-  const names = new Set();
+  const names = new Set<string>();
   let enabledTargets = 0;
   let healthy = 0;
   for (const target of resolved.targets) {
@@ -147,7 +179,7 @@ function aiStats(aggregate, deps) {
   };
 }
 
-function fileStats(aggregate, deps) {
+function fileStats(aggregate: StatsAggregateLike, deps: StatsDeps) {
   const format =
     aggregate.config?.format === 'opml' || aggregate.config?.format === 'raw'
       ? aggregate.config.format
@@ -158,7 +190,7 @@ function fileStats(aggregate, deps) {
   let feeds = 0;
   let bytes = 0;
   if (format === 'opml') {
-    const seen = new Set();
+    const seen = new Set<string>();
     for (const id of ids) {
       const resource = deps.findResourceById(id);
       if (!resource || resource.kind !== expectedKind) continue;
@@ -186,7 +218,7 @@ function fileStats(aggregate, deps) {
   return { format: '', resources: ids.length, enabledResources: 0 };
 }
 
-export function aggregateStats(aggregate, deps) {
+export function aggregateStats(aggregate: StatsAggregateLike, deps: StatsDeps) {
   if (aggregate.kind === 'profile') {
     return profileStats(aggregate, deps);
   }

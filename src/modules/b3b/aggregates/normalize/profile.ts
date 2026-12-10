@@ -3,10 +3,19 @@
  * 非对象 config 同时写 errors 与 fieldErrors 并回落 existing.config；
  * previous 只在 existing 同为 profile 时传入；访问密钥先回落 existing 再自动生成。
  */
+import type {
+  AggregateNormalizeInputLike,
+  ExistingAggregateLike,
+  NormalizeContext,
+} from './common.js';
 
-export function normalizeProfile(input, existing, ctx) {
+export function normalizeProfile(
+  input: AggregateNormalizeInputLike,
+  existing: ExistingAggregateLike | null,
+  ctx: NormalizeContext,
+): void {
   const { errors, warnings, fieldErrors } = ctx;
-  let rawConfig = input.config;
+  let rawConfig: unknown = input.config;
   if (rawConfig === undefined) rawConfig = existing?.config ?? {};
   if (rawConfig && (typeof rawConfig !== 'object' || Array.isArray(rawConfig))) {
     errors.push('整包配置格式不正确');

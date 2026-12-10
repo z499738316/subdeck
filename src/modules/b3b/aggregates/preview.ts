@@ -109,31 +109,12 @@ function buildBookSourceContent(
   };
 }
 
-interface TvboxIndexDeps {
-  resolveResource: (id: unknown) => ResourceView | null;
-  publicBaseUrl: string;
-  aggregate: Record<string, unknown>;
-}
-
-interface TvboxIndexResult {
-  config: { urls: Array<{ name: string; url: string }> };
-  entries: object[];
-  stats: { multiRepoResources?: unknown } & Record<string, unknown>;
-  warnings: string[];
-  sourceErrors: object[];
-  sources: object[];
-  body: string;
-}
-
 function buildTvboxPreview(value: Record<string, unknown>, baseUrl: string, views: PreviewViews) {
-  // 边界：buildTvboxIndex 是 checkJs:false 的 JS，其 JSDoc 返回注解未列 body/stats 明细；
-  // 运行期返回含 body 与 stats.multiRepoResources，这里仅补齐 seam 返回值形状。
-  // 边界：同上，JS 的 JSDoc 参数表未列 resolveResource。
   const result = buildTvboxIndex(value.config || {}, {
     resolveResource: (id: unknown) => views.findResourceById(id),
     publicBaseUrl: baseUrl,
     aggregate: value,
-  } as TvboxIndexDeps) as TvboxIndexResult;
+  });
   return {
     content: result.body,
     contentType: 'application/json; charset=utf-8',

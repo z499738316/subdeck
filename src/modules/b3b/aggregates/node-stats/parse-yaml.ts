@@ -7,7 +7,9 @@
  */
 
 export class NodeStatsParseError extends Error {
-  constructor(message, code = 'parse_failed') {
+  declare name: string;
+  declare code: string;
+  constructor(message: string, code = 'parse_failed') {
     super(message);
     this.name = 'NodeStatsParseError';
     this.code = code;
@@ -17,20 +19,44 @@ export class NodeStatsParseError extends Error {
 const MAX_DEPTH = 32;
 const YIELD_EVERY = 256;
 
-function fail(message) {
+type Checkpoint = () => unknown | Promise<unknown>;
+
+interface ValueState {
+  steps: number;
+  checkpoint?: Checkpoint;
+}
+
+interface FlowState {
+  text: string;
+  pos: number;
+  steps: number;
+  checkpoint?: Checkpoint;
+}
+
+interface YamlLine {
+  indent: number;
+  content: string;
+}
+
+interface KeyValuePair {
+  key: string;
+  value: string;
+}
+
+function fail(message: string): never {
   throw new NodeStatsParseError(message);
 }
 
-function stripBom(text) {
+function stripBom(text: string): string {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
 
-function isQuote(char) {
+function isQuote(char: string): boolean {
   return char === "'" || char === '"';
 }
 
 /** 去掉引号外的行内注释：`#` 必须是行首或前一个字符是空白。 */
-function stripComment(line) {
+function stripComment(line: string): string {
   let quote = '';
   for (let index = 0; index < line.length; index += 1) {
     const char = line[index];
@@ -50,9 +76,9 @@ function stripComment(line) {
   return line;
 }
 
-function toLines(text) {
+function toLines(text: unknown): YamlLine[] {
   const normalized = stripBom(String(text ?? '')).replace(/\r\n?/g, '\n');
-  const lines = [];
+  const lines: YamlLine[] = [];
   for (const raw of normalized.split('\n')) {
     const leading = raw.match(/^[ \t]*/)[0];
     if (leading.includes('\t')) fail('制表符缩进');
@@ -66,7 +92,7 @@ function toLines(text) {
   return lines;
 }
 
-function unquote(text) {
+function unquote(text: string): string | null {
   const trimmed = text.trim();
   const quote = trimmed[0];
   if (!isQuote(quote)) return null;
@@ -80,7 +106,7 @@ function unquote(text) {
   }
 }
 
-function parsePlain(text) {
+function parsePlain(text: string): string | boolean | null {
   const value = text.trim();
   if (!value) return null;
   if (value === '~' || /^null$/i.test(value)) return null;
@@ -89,30 +115,30 @@ function parsePlain(text) {
   return value;
 }
 
-function assertSupportedScalar(text) {
+function assertSupportedScalar(text: unknown): void {
   const first = String(text).trim()[0] || '';
   if (first === '&' || first === '*') fail('锚点/别名');
   if (first === '!') fail('标签');
   if (first === '|' || first === '>') fail('块标量');
 }
 
-function parseScalar(text) {
+function parseScalar(text: string): string | boolean | null {
   assertSupportedScalar(text);
   const quoted = unquote(text);
   return quoted === null ? parsePlain(text) : quoted;
 }
 
-async function tick(state) {
+async function tick(state: ValueState): Promise<void> {
   state.steps += 1;
   if (state.steps % YIELD_EVERY !== 0) return;
   if (typeof state.checkpoint === 'function') await state.checkpoint();
 }
 
-function skipSpaces(state) {
+function skipSpaces(state: FlowState): void {
   while (state.pos < state.text.length && /\s/.test(state.text[state.pos])) state.pos += 1;
 }
 
-function parseFlowQuoted(state) {
+function parseFlowQuoted(state: FlowState): string {
   const quote = state.text[state.pos];
   const start = state.pos;
   let end = state.pos + 1;
@@ -144,7 +170,7 @@ function parseFlowQuoted(state) {
   return '';
 }
 
-async function parseFlowValue(state, depth = 0) {
+async function parseFlowValue(state: FlowState, depth = 0): Promise<unknown> {
   if (depth > MAX_DEPTH) fail('嵌套过深');
   skipSpaces(state);
   await tick(state);
@@ -163,9 +189,9 @@ async function parseFlowValue(state, depth = 0) {
   return parseScalar(raw);
 }
 
-async function parseFlowSequence(state, depth) {
+async function parseFlowSequence(state: FlowState, depth: number): Promise<unknown[]> {
   state.pos += 1;
-  const items = [];
+  const items: unknown[] = [];
   for (;;) {
     skipSpaces(state);
     await tick(state);
@@ -187,7 +213,7 @@ async function parseFlowSequence(state, depth) {
   }
 }
 
-async function parseFlowKey(state) {
+async function parseFlowKey(state: FlowState): Promise<string> {
   skipSpaces(state);
   const char = state.text[state.pos];
   if (isQuote(char)) return String(parseFlowQuoted(state));
@@ -199,9 +225,9 @@ async function parseFlowKey(state) {
   return key;
 }
 
-async function parseFlowMapping(state, depth) {
+async function parseFlowMapping(state: FlowState, depth: number): Promise<Record<string, unknown>> {
   state.pos += 1;
-  const result = {};
+  const result: Record<string, unknown> = {};
   for (;;) {
     skipSpaces(state);
     await tick(state);
@@ -228,8 +254,8 @@ async function parseFlowMapping(state, depth) {
   }
 }
 
-async function parseFlow(text, checkpoint) {
-  const state = { text: String(text).trim(), pos: 0, steps: 0, checkpoint };
+async function parseFlow(text: unknown, checkpoint?: Checkpoint): Promise<unknown> {
+  const state: FlowState = { text: String(text).trim(), pos: 0, steps: 0, checkpoint };
   const value = await parseFlowValue(state);
   skipSpaces(state);
   if (state.pos < state.text.length) fail('流式值后存在多余内容');
@@ -237,7 +263,7 @@ async function parseFlow(text, checkpoint) {
 }
 
 /** 找到引号外的第一个 `: `（键值分隔）。 */
-function splitKeyValue(content) {
+function splitKeyValue(content: string): KeyValuePair | null {
   let quote = '';
   for (let index = 0; index < content.length; index += 1) {
     const char = content[index];
@@ -262,17 +288,24 @@ function splitKeyValue(content) {
   return null;
 }
 
-function isItem(content) {
+function isItem(content: string): boolean {
   return content === '-' || content.startsWith('- ');
 }
 
-function skipBlanks(lines, index) {
+function skipBlanks(lines: YamlLine[], index: number): number {
   let next = index;
   while (next < lines.length && !lines[next].content) next += 1;
   return next;
 }
 
-async function assignPair(result, pair, lines, index, indent, state) {
+async function assignPair(
+  result: Record<string, unknown>,
+  pair: KeyValuePair,
+  lines: YamlLine[],
+  index: number,
+  indent: number,
+  state: ValueState,
+): Promise<number> {
   if (pair.key === '<<') fail('合并键');
   if (pair.value !== '') {
     result[pair.key] = await parseValue(pair.value, state);
@@ -288,13 +321,25 @@ async function assignPair(result, pair, lines, index, indent, state) {
   return index;
 }
 
-async function parseMappingItem(lines, index, indent, firstPair, state) {
-  const result = {};
-  let current = await assignPair(result, firstPair, lines, index, indent, state);
+async function parseMappingItem(
+  lines: YamlLine[],
+  index: number,
+  indent: number,
+  firstPair: KeyValuePair,
+  state: ValueState,
+): Promise<{ value: Record<string, unknown>; next: number }> {
+  const result: Record<string, unknown> = {};
+  const current = await assignPair(result, firstPair, lines, index, indent, state);
   return parseMappingInto(result, lines, current, indent, state);
 }
 
-async function parseMappingInto(result, lines, index, indent, state) {
+async function parseMappingInto(
+  result: Record<string, unknown>,
+  lines: YamlLine[],
+  index: number,
+  indent: number,
+  state: ValueState,
+): Promise<{ value: Record<string, unknown>; next: number }> {
   let current = index;
   while (current < lines.length) {
     const line = lines[current];
@@ -308,9 +353,15 @@ async function parseMappingInto(result, lines, index, indent, state) {
   return { value: result, next: current };
 }
 
-async function parseSequence(lines, index, indent, state, depth) {
+async function parseSequence(
+  lines: YamlLine[],
+  index: number,
+  indent: number,
+  state: ValueState,
+  depth: number,
+): Promise<{ value: unknown[]; next: number }> {
   if (depth > MAX_DEPTH) fail('嵌套过深');
-  const items = [];
+  const items: unknown[] = [];
   let current = index;
   while (current < lines.length) {
     const line = lines[current];
@@ -342,7 +393,13 @@ async function parseSequence(lines, index, indent, state, depth) {
   return { value: items, next: current };
 }
 
-async function parseNode(lines, index, indent, state, depth) {
+async function parseNode(
+  lines: YamlLine[],
+  index: number,
+  indent: number,
+  state: ValueState,
+  depth: number,
+): Promise<{ value: unknown; next: number }> {
   if (depth > MAX_DEPTH) fail('嵌套过深');
   await tick(state);
   return isItem(lines[index].content)
@@ -350,7 +407,7 @@ async function parseNode(lines, index, indent, state, depth) {
     : parseMappingInto({}, lines, index, indent, state);
 }
 
-async function parseValue(text, state) {
+async function parseValue(text: unknown, state: ValueState): Promise<unknown> {
   const trimmed = String(text).trim();
   if (!trimmed) return null;
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
@@ -360,9 +417,12 @@ async function parseValue(text, state) {
 }
 
 /** 读取顶层 proxies 数组；无法安全解析时抛出 NodeStatsParseError。 */
-export async function parseYamlProxies(text, { checkpoint } = {}) {
+export async function parseYamlProxies(
+  text: unknown,
+  { checkpoint }: { checkpoint?: Checkpoint } = {},
+): Promise<unknown[]> {
   const lines = toLines(text);
-  const state = { steps: 0, checkpoint };
+  const state: ValueState = { steps: 0, checkpoint };
   let keyIndex = -1;
   for (let index = 0; index < lines.length; index += 1) {
     if (lines[index].indent !== 0) continue;
@@ -375,7 +435,7 @@ export async function parseYamlProxies(text, { checkpoint } = {}) {
   }
   if (keyIndex < 0) fail('缺少 proxies');
   const pair = splitKeyValue(lines[keyIndex].content);
-  let value;
+  let value: unknown;
   if (pair.value !== '') {
     value = await parseValue(pair.value, state);
     if (!Array.isArray(value)) fail('proxies 不是数组');
@@ -389,7 +449,7 @@ export async function parseYamlProxies(text, { checkpoint } = {}) {
   return validateNodes(value);
 }
 
-function validateNodes(items) {
+function validateNodes(items: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
   for (const item of items) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) fail('节点不是映射');
     const type = item.type;

@@ -6,8 +6,36 @@ import { readNodeDropConfig } from '../../../../shared/aggregate-node-drop.js';
 import { computeChange, shouldDrop } from './decision.js';
 import { SUPPORTED_FORMATS } from './parser.js';
 import { memberSequence } from './sequence.js';
+import type { NodeStatsPoint } from './repository.js';
 
-function minimal(point) {
+interface QualityViewRepository {
+  latestForFormat(aggregateId: unknown, format: string): NodeStatsPoint | null;
+  failureOf(aggregateId: unknown, format: string): { category: string; at: string } | null;
+  previousPoint(point: NodeStatsPoint | null): NodeStatsPoint | null;
+  seriesPoints(point: NodeStatsPoint | null, retention: unknown): NodeStatsPoint[];
+  latestAnyFormat(aggregateId: unknown): NodeStatsPoint | null;
+  memberEpoch(aggregateId: unknown, format: string): number;
+}
+
+interface QualityViewAggregate {
+  id?: number;
+  kind?: unknown;
+  hidden?: unknown;
+  config?: unknown;
+  [key: string]: unknown;
+}
+
+interface QualityViewContext {
+  repo: QualityViewRepository;
+  retention: unknown;
+  isSubscriptionEnabled: ((name: string) => boolean) | null;
+}
+
+interface NodeDropConfigLike {
+  [key: string]: unknown;
+}
+
+function minimal(point: NodeStatsPoint | null) {
   if (!point) return null;
   return {
     format: point.format,
@@ -17,7 +45,7 @@ function minimal(point) {
   };
 }
 
-function fullPoint(point) {
+function fullPoint(point: NodeStatsPoint | null) {
   if (!point) return null;
   return {
     format: point.format,
@@ -33,12 +61,20 @@ function fullPoint(point) {
   };
 }
 
-function failureAfterSuccess(failure, point) {
+function failureAfterSuccess(
+  failure: { at?: unknown } | null,
+  point: NodeStatsPoint | null,
+): boolean {
   if (!failure || !point) return false;
   return String(failure.at || '') > String(point.statsAt || '');
 }
 
-function formatView(ctx, aggregate, format, config) {
+function formatView(
+  ctx: QualityViewContext,
+  aggregate: QualityViewAggregate,
+  format: string,
+  config: NodeDropConfigLike,
+) {
   const { repo, retention } = ctx;
   const point = repo.latestForFormat(aggregate.id, format);
   const failure = repo.failureOf(aggregate.id, format);
@@ -54,7 +90,7 @@ function formatView(ctx, aggregate, format, config) {
     };
   }
   const previous = repo.previousPoint(point);
-  let currentSequence;
+  let currentSequence: string;
   try {
     currentSequence = memberSequence(
       aggregate,
@@ -83,12 +119,18 @@ function formatView(ctx, aggregate, format, config) {
 }
 
 /** 聚合统计视图；detail=false 时只返回最小 latest 摘要（卡片用）。 */
-export function qualityView(ctx, aggregate, { detail = false } = {}) {
+export function qualityView(
+  ctx: QualityViewContext,
+  aggregate: QualityViewAggregate | null | undefined,
+  { detail = false }: { detail?: boolean } = {},
+) {
   if (!aggregate || aggregate.kind !== 'substore' || aggregate.hidden) {
     return { latest: null, ...(detail ? { formats: [] } : {}) };
   }
   const latest = ctx.repo.latestAnyFormat(aggregate.id);
-  const view = { latest: minimal(latest) };
+  const view: { latest: ReturnType<typeof minimal>; formats?: unknown[] } = {
+    latest: minimal(latest),
+  };
   if (!detail) return view;
   const config = readNodeDropConfig(aggregate.config);
   view.formats = SUPPORTED_FORMATS.map((format) => formatView(ctx, aggregate, format, config));

@@ -6,7 +6,7 @@
 const UNKNOWN = '未知';
 
 // 旗帜 emoji 的两位区域指示符 → 中文地区名（内置 40+ 常见地区）。
-const FLAG_REGIONS = Object.freeze({
+const FLAG_REGIONS: Readonly<Record<string, string>> = Object.freeze({
   HK: '香港',
   TW: '台湾',
   MO: '澳门',
@@ -57,7 +57,7 @@ const FLAG_REGIONS = Object.freeze({
 });
 
 // 关键词/别名：同一地区内按「长词优先」匹配；ASCII 代码要求两侧不是字母。
-const REGION_ALIASES = Object.freeze([
+const REGION_ALIASES: ReadonlyArray<readonly [string, readonly string[]]> = Object.freeze([
   ['香港', ['香港', 'Hong Kong', 'HongKong', 'HKG', 'HK']],
   ['台湾', ['台湾', '台灣', 'Taiwan', 'Taipei', 'TPE', 'TW']],
   ['澳门', ['澳门', '澳門', 'Macau', 'Macao', 'MO']],
@@ -126,7 +126,7 @@ const REGION_ALIASES = Object.freeze([
 const FLAG_START = 0x1f1e6;
 const FLAG_END = 0x1f1ff;
 
-function flagCodeOf(points) {
+function flagCodeOf(points: Array<number | undefined>): string {
   let code = '';
   let count = 0;
   for (const point of points) {
@@ -139,13 +139,18 @@ function flagCodeOf(points) {
 
 const ASCII_ALIAS = /^[A-Za-z0-9]+$/;
 
+interface RegionMatcher {
+  lower: string;
+  boundary: RegExp | null;
+}
+
 // 模块加载时预排序/预编译，避免每个节点重复排序与小写/正则构造（最坏输入性能）。
-const REGION_MATCHERS = Object.freeze(
-  REGION_ALIASES.map(([label, aliases]) => [
+const REGION_MATCHERS: ReadonlyArray<readonly [string, RegionMatcher[]]> = Object.freeze(
+  REGION_ALIASES.map(([label, aliases]): readonly [string, RegionMatcher[]] => [
     label,
     [...aliases]
       .sort((left, right) => right.length - left.length)
-      .map((alias) => ({
+      .map((alias): RegionMatcher => ({
         lower: alias.toLowerCase(),
         boundary: ASCII_ALIAS.test(alias)
           ? new RegExp(`(?<![A-Za-z])${alias}(?![A-Za-z])`, 'i')
@@ -155,7 +160,7 @@ const REGION_MATCHERS = Object.freeze(
 );
 
 /** 名称 → 地区中文名；无法识别返回「未知」。 */
-export function detectRegion(name) {
+export function detectRegion(name: unknown): string {
   const text = String(name ?? '');
   const flag = FLAG_REGIONS[flagCodeOf(Array.from(text).map((char) => char.codePointAt(0)))];
   if (flag) return flag;

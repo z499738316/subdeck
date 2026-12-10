@@ -11,6 +11,7 @@ import { normalizeTvboxSpec } from '../../tvbox/core/index.js';
 import { AGGREGATE_KINDS, DEFAULT_AGGREGATE_OPTIONS } from './normalize/constants.js';
 import { normalizeAiModelWeights, normalizeAiStrategy } from './normalize/ai-weights.js';
 import { normalizeAggregateWithDeps } from './normalize/core.js';
+import type { NormalizeDepsLike } from './normalize/common.js';
 import { normalizeProfileConfigCore } from '../../profile/service.js';
 import type { ResourceRow } from './repository-data.js';
 import type { InternalAggregate, ResourceView } from './views.js';
@@ -32,6 +33,7 @@ export interface AggregateNormalizeInput {
   accessToken?: unknown;
   kind?: unknown;
   config?: Record<string, unknown> | null;
+  options?: Record<string, unknown> | null;
   subscriptions?: unknown;
   [key: string]: unknown;
 }
@@ -201,7 +203,7 @@ function liftSubscriptions(
 export function normalizeAggregateInputV3(
   input: AggregateNormalizeInput,
   existing: InternalAggregate | null,
-  deps: unknown,
+  deps: NormalizeDepsLike,
 ) {
   const lifted = liftSubscriptions(input);
   const kind = String(existing ? existing.kind : (lifted?.kind ?? 'substore'));
