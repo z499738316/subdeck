@@ -168,6 +168,43 @@ function resolveSpecifier(fromFile, spec) {
   return null;
 }
 
+// 批次 3b：holidays 4 + pricing 9 旧 .js 路径必须全部消失（rename 后不得留兼容文件/转出口）。
+const MIGRATED_HOLIDAY_PRICING_JS = [
+  'src/shared/ai/holidays/builtin.js',
+  'src/shared/ai/holidays/dates.js',
+  'src/shared/ai/holidays/index.js',
+  'src/shared/ai/holidays/validate.js',
+  'src/shared/ai/pricing/cost.js',
+  'src/shared/ai/pricing/evaluate.js',
+  'src/shared/ai/pricing/expression-core.js',
+  'src/shared/ai/pricing/expression.js',
+  'src/shared/ai/pricing/index.js',
+  'src/shared/ai/pricing/lexer.js',
+  'src/shared/ai/pricing/parser.js',
+  'src/shared/ai/pricing/validate.js',
+  'src/shared/ai/pricing/variables.js',
+];
+
+function assertSharedTopLevelTsOnly(expectedTs) {
+  const entries = fs.readdirSync(path.join(root, 'src/shared'), { withFileTypes: true });
+  const js = entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
+    .map((entry) => entry.name);
+  const ts = entries.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length;
+  assert.deepEqual(js, [], 'src/shared 顶层不得有 .js');
+  assert.equal(ts, expectedTs, `src/shared 顶层必须恰为 ${expectedTs} 个 .ts`);
+}
+
+function assertMigratedAiDir(dir, expectedTs) {
+  const entries = fs.readdirSync(path.join(root, 'src/shared/ai', dir), { withFileTypes: true });
+  const js = entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
+    .map((entry) => entry.name);
+  const ts = entries.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length;
+  assert.deepEqual(js, [], `src/shared/ai/${dir} 不得有 .js（无兼容文件/双轨）`);
+  assert.equal(ts, expectedTs, `src/shared/ai/${dir} 必须恰为 ${expectedTs} 个 .ts`);
+}
+
 test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
   for (const file of REMOVED_FILES) {
     assert.equal(fs.existsSync(path.join(root, file)), false, `${file} 必须不存在`);
@@ -185,43 +222,24 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
     .map((entry) => entry.name);
   assert.deepEqual(rootJs, [], 'src 根不得有 .js');
   // 批次 2：shared 顶层 25 个文件全部迁 .ts，不得保留 .js 兼容文件/转出口（F-15）。
-  const sharedEntries = fs.readdirSync(path.join(root, 'src/shared'), { withFileTypes: true });
-  assert.deepEqual(
-    sharedEntries
-      .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
-      .map((e) => e.name),
-    [],
-    'src/shared 顶层不得有 .js',
-  );
-  assert.equal(
-    sharedEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length,
-    25,
-    'src/shared 顶层必须恰为 25 个 .ts',
-  );
+  assertSharedTopLevelTsOnly(25);
   // 批次 3a：src/shared/ai/protocol 18 个文件全部迁 .ts，不得保留 .js 兼容文件/转出口（F-03）。
-  const protocolDir = path.join(root, 'src/shared/ai/protocol');
-  const protocolEntries = fs.readdirSync(protocolDir, { withFileTypes: true });
-  assert.deepEqual(
-    protocolEntries
-      .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
-      .map((e) => e.name),
-    [],
-    'src/shared/ai/protocol 不得有 .js（无兼容文件/双轨）',
-  );
-  assert.equal(
-    protocolEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length,
-    18,
-    'src/shared/ai/protocol 必须恰为 18 个 .ts',
-  );
+  assertMigratedAiDir('protocol', 18);
   const aiJs = fs
     .readdirSync(path.join(root, 'src/shared/ai'), { recursive: true })
     .map((entry) => String(entry).split(path.sep).join('/'))
     .filter((rel) => rel.endsWith('.js'));
   assert.equal(
     aiJs.length,
-    19,
-    'src/shared/ai 剩余 .js 必须恰为 19 个（holidays 4 + pricing 9 + 顶层 6）',
+    6,
+    'src/shared/ai 剩余 .js 必须恰为 6 个（顶层 aggregate-targets/billable-request/budget-config/budget-forecast/model-pricing/models）',
   );
+  // 批次 3b：holidays 4 + pricing 9 全部迁 .ts，不得保留 .js 兼容文件/转出口（F-03）。
+  assertMigratedAiDir('holidays', 4);
+  assertMigratedAiDir('pricing', 9);
+  for (const old of MIGRATED_HOLIDAY_PRICING_JS) {
+    assert.equal(fs.existsSync(path.join(root, old)), false, `${old} 必须不存在`);
+  }
 });
 
 test('相对 import 目标真实存在，且不指向已删除路径（文件+行号）', () => {

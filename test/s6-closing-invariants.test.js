@@ -73,6 +73,26 @@ test('AC-01/AC-03：src 无 >800 行文件，size-exempt 与 layer-allowlist 均
     18,
     'src/shared/ai/protocol 18 个 .ts 必须进入 800 行扫描集合',
   );
+  // 批次 3b：holidays 4 + pricing 9 个 .ts 必须进入 800 行扫描集合。
+  const scannedRels = new Set(
+    scanned.map((file) => path.relative(ROOT, file).split(path.sep).join('/')),
+  );
+  for (const [dir, expected] of [
+    ['holidays', 4],
+    ['pricing', 9],
+  ]) {
+    const nestedTs = fs
+      .readdirSync(path.join(ROOT, 'src/shared/ai', dir))
+      .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+      .sort();
+    assert.equal(nestedTs.length, expected, `src/shared/ai/${dir} 必须 ${expected} 个 .ts`);
+    for (const name of nestedTs) {
+      assert.ok(
+        scannedRels.has(`src/shared/ai/${dir}/${name}`),
+        `src/shared/ai/${dir}/${name} 必须进入 800 行扫描集合`,
+      );
+    }
+  }
   const oversized = scanned
     .map((file) => ({
       rel: path.relative(ROOT, file).split(path.sep).join('/'),

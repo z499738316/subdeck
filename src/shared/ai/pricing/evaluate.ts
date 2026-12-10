@@ -1,3 +1,4 @@
+import type { AiExprNode, AiHolidayCalendar, AiUsageRow } from '../../../types/ai.js';
 import { BUILTIN_HOLIDAY_CALENDAR } from '../holidays/index.js';
 import {
   EXPRESSION_MAX_RESULT,
@@ -8,21 +9,27 @@ import { buildRequestVariables } from './variables.js';
 
 /* ----------------------------- 求值 ----------------------------- */
 
-function assertRuntimeNumber(value, node) {
+interface ExpressionEvaluationContext {
+  variables: Record<string, number | boolean>;
+  steps: number;
+  tier: string | number;
+}
+
+function assertRuntimeNumber(value: unknown, node: AiExprNode): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     throw new ExpressionEvaluationError('结果不是有限数字', node.index, node.length);
   }
   return value;
 }
 
-function evaluateUnary(node, context) {
+function evaluateUnary(node: AiExprNode, context: ExpressionEvaluationContext) {
   const value = evaluateNode(node.arg, context);
   if (node.op === '!') return !value;
   assertRuntimeNumber(value, node.arg);
-  return node.op === '-' ? -value : value;
+  return node.op === '-' ? -(value as number) : value;
 }
 
-function evaluateNumericBinary(node, left, right) {
+function evaluateNumericBinary(node: AiExprNode, left: number, right: number): number | boolean {
   switch (node.op) {
     case '+':
       return assertRuntimeNumber(left + right, node);
@@ -57,7 +64,7 @@ function evaluateNumericBinary(node, left, right) {
   }
 }
 
-function evaluateBinary(node, context) {
+function evaluateBinary(node: AiExprNode, context: ExpressionEvaluationContext) {
   if (node.op === '&&') {
     const left = evaluateNode(node.left, context);
     if (!left) return false;
@@ -70,10 +77,12 @@ function evaluateBinary(node, context) {
   }
   const left = evaluateNode(node.left, context);
   const right = evaluateNode(node.right, context);
-  return evaluateNumericBinary(node, left, right);
+  // 边界：parser 已保证数值二元节点的两侧是数字节点；断言只把求值联合类型收窄为
+  // 数值二元运算所需的 number，擦除后与迁移前源码一致。
+  return evaluateNumericBinary(node, left as number, right as number);
 }
 
-function evaluateCall(node, context) {
+function evaluateCall(node: AiExprNode, context: ExpressionEvaluationContext) {
   const name = node.name;
   if (name === 'tier') {
     const value = evaluateNode(node.args[1], context);
@@ -81,7 +90,9 @@ function evaluateCall(node, context) {
     return assertRuntimeNumber(value, node.args[1]);
   }
   if (name === 'fixed') return node.args[0].value;
-  const args = node.args.map((arg) => evaluateNode(arg, context));
+  // 边界：parser 已校验通用函数的参数 nodeType 为 number；断言只把求值联合类型
+  // 收窄为 Math.* 所需的 number[]，擦除后与迁移前源码一致。
+  const args = node.args.map((arg) => evaluateNode(arg, context)) as number[];
   switch (name) {
     case 'max':
       return Math.max(args[0], args[1]);
@@ -98,7 +109,10 @@ function evaluateCall(node, context) {
   }
 }
 
-function evaluateNode(node, context) {
+function evaluateNode(
+  node: AiExprNode,
+  context: ExpressionEvaluationContext,
+): number | string | boolean {
   context.steps += 1;
   if (context.steps > EXPRESSION_MAX_STEPS) {
     throw new ExpressionEvaluationError(
@@ -130,7 +144,7 @@ function evaluateNode(node, context) {
 }
 
 /** 求值并检查最终结果；tier 为最后一次执行的 tier() 档位名。 */
-export function evaluateAst(ast, variables) {
+export function evaluateAst(ast: AiExprNode, variables: Record<string, number | boolean>) {
   const context = { variables, steps: 0, tier: '' };
   const value = evaluateNode(ast, context);
   if (typeof value !== 'number' || !Number.isFinite(value)) {
@@ -151,10 +165,10 @@ export function evaluateAst(ast, variables) {
 
 /** 用一条真实/样例请求求值；任何异常都转成 {ok:false}，供统计降级使用。 */
 export function evaluateRequestExpression(
-  ast,
-  usage,
-  createdAt,
-  calendar = BUILTIN_HOLIDAY_CALENDAR,
+  ast: AiExprNode,
+  usage: AiUsageRow,
+  createdAt: unknown,
+  calendar: AiHolidayCalendar = BUILTIN_HOLIDAY_CALENDAR,
 ) {
   try {
     const built = buildRequestVariables(usage, createdAt, calendar);

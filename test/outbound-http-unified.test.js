@@ -101,7 +101,7 @@ test('私网/fake-IP 判定单一事实来源：统一入口复用 net-guard，�
   }
 });
 
-test('扫描集合覆盖 src/shared 顶层 25 + protocol 18 个 .ts（批次 2/3a 不得只扫 .js）', () => {
+test('扫描集合覆盖 src/shared 顶层 25 + protocol 18 + holidays 4 + pricing 9 个 .ts（批次 2/3a/3b 不得只扫 .js）', () => {
   const scanned = new Set(
     runtimeFiles().map((file) => path.relative(ROOT, file).split(path.sep).join('/')),
   );
@@ -123,6 +123,23 @@ test('扫描集合覆盖 src/shared 顶层 25 + protocol 18 个 .ts（批次 2/3
       scanned.has(`src/shared/ai/protocol/${name}`),
       `src/shared/ai/protocol/${name} 必须进入出站扫描集合`,
     );
+  }
+  // 批次 3b：holidays 4 + pricing 9 个 .ts 必须全部进入出站扫描集合（13 文件零外呼）。
+  for (const [dir, expected] of [
+    ['holidays', 4],
+    ['pricing', 9],
+  ]) {
+    const nestedTs = fs
+      .readdirSync(path.join(ROOT, 'src/shared/ai', dir))
+      .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+      .sort();
+    assert.equal(nestedTs.length, expected, `src/shared/ai/${dir} 必须 ${expected} 个 .ts`);
+    for (const name of nestedTs) {
+      assert.ok(
+        scanned.has(`src/shared/ai/${dir}/${name}`),
+        `src/shared/ai/${dir}/${name} 必须进入出站扫描集合`,
+      );
+    }
   }
 });
 

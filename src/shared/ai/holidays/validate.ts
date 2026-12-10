@@ -5,17 +5,67 @@ import {
 } from './builtin.js';
 import { MAX_YEAR, MIN_YEAR, dateFromString } from './dates.js';
 
-function validateJsonSize(raw) {
+interface HolidayOverrideError {
+  message: string;
+  index?: number;
+  length?: number;
+  year?: string;
+  date?: string;
+}
+
+/** 单年覆盖配置：字段来自管理员 JSON，读取前仍由本文件做完整运行期校验。 */
+interface HolidayYearInput {
+  holidays?: unknown;
+  workdays?: unknown;
+  [key: string]: unknown;
+}
+
+/** 顶层覆盖 JSON：parse 后先确认是非 null 非数组对象，再按此形状读取。 */
+interface HolidayOverrideData {
+  version?: unknown;
+  source?: unknown;
+  years?: Record<string, HolidayYearInput>;
+  [key: string]: unknown;
+}
+
+interface HolidayOverrideYear {
+  holidays: string[];
+  workdays: string[];
+}
+
+interface HolidayOverrideValue {
+  version: string;
+  source: string;
+  years: Record<string, HolidayOverrideYear>;
+}
+
+type OverrideParseResult = {
+  ok: boolean;
+  parsed?: HolidayOverrideData;
+  errors?: HolidayOverrideError[];
+};
+
+type HolidayOverridesValidation = {
+  ok: boolean;
+  value?: HolidayOverrideValue;
+  errors?: HolidayOverrideError[];
+  warnings?: string[];
+};
+
+function validateJsonSize(raw: string): number {
   return Buffer.byteLength(raw, 'utf8');
 }
 
-function jsonErrorIndex(error) {
+function jsonErrorIndex(error: { message?: unknown } | null): number {
   const text = String(error?.message || '');
   const match = text.match(/position\s+(\d+)/i);
   return match ? Number(match[1]) : 0;
 }
 
-function parseOverrideText(text, maxBytes = HOLIDAY_OVERRIDE_MAX_BYTES) {
+function parseOverrideText(
+  text: string,
+  maxBytes: number = HOLIDAY_OVERRIDE_MAX_BYTES,
+): OverrideParseResult {
   const bytes = validateJsonSize(text);
   if (bytes > maxBytes) {
     return {
@@ -30,7 +80,7 @@ function parseOverrideText(text, maxBytes = HOLIDAY_OVERRIDE_MAX_BYTES) {
     };
   }
 
-  let parsed;
+  let parsed: HolidayOverrideData;
   try {
     parsed = JSON.parse(text);
   } catch (error) {
@@ -51,7 +101,7 @@ function parseOverrideText(text, maxBytes = HOLIDAY_OVERRIDE_MAX_BYTES) {
   return { ok: true, parsed };
 }
 
-function validateMeta(parsed, errors) {
+function validateMeta(parsed: HolidayOverrideData, errors: HolidayOverrideError[]): string {
   const version = typeof parsed.version === 'string' ? parsed.version.trim() : '';
   if (!version) {
     errors.push({ message: 'version 必须是非空字符串', index: 0, length: 1 });
@@ -66,7 +116,7 @@ function validateMeta(parsed, errors) {
   return version;
 }
 
-function validateYearKey(yearKey, errors) {
+function validateYearKey(yearKey: string, errors: HolidayOverrideError[]): boolean {
   if (!/^\d{4}$/.test(yearKey)) {
     errors.push({ message: `${yearKey}：年份必须是四位数字`, year: yearKey });
     return false;
@@ -79,7 +129,12 @@ function validateYearKey(yearKey, errors) {
   return true;
 }
 
-function validateYearList(yearKey, kind, input, errors) {
+function validateYearList(
+  yearKey: string,
+  kind: string,
+  input: unknown,
+  errors: HolidayOverrideError[],
+): { ok: boolean; set: Set<string> } {
   const list = input === undefined ? [] : input;
   if (!Array.isArray(list)) {
     errors.push({ message: `${yearKey}：${kind} 必须是数组`, year: yearKey });
@@ -93,7 +148,7 @@ function validateYearList(yearKey, kind, input, errors) {
     });
     ok = false;
   }
-  const seen = new Set();
+  const seen = new Set<string>();
   for (const dateText of list) {
     if (typeof dateText !== 'string') {
       errors.push({ message: `${yearKey}：${kind} 中的日期必须是字符串`, year: yearKey });
@@ -129,7 +184,12 @@ function validateYearList(yearKey, kind, input, errors) {
   return { ok, set: seen };
 }
 
-function validateYearConfig(yearKey, value, warnings, errors) {
+function validateYearConfig(
+  yearKey: string,
+  value: HolidayYearInput,
+  warnings: string[],
+  errors: HolidayOverrideError[],
+): HolidayOverrideYear | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     errors.push({ message: `${yearKey}：配置必须是对象`, year: yearKey });
     return null;
@@ -139,7 +199,7 @@ function validateYearConfig(yearKey, value, warnings, errors) {
       warnings.push(`${yearKey}：已忽略未知字段 ${field}`);
     }
   }
-  const sets = {};
+  const sets: { holidays?: Set<string>; workdays?: Set<string>; [key: string]: unknown } = {};
   let yearOk = true;
   for (const kind of ['holidays', 'workdays']) {
     const result = validateYearList(yearKey, kind, value[kind], errors);
@@ -162,8 +222,12 @@ function validateYearConfig(yearKey, value, warnings, errors) {
   };
 }
 
-function validateYears(yearsInput, errors, warnings) {
-  const years = {};
+function validateYears(
+  yearsInput: Record<string, HolidayYearInput>,
+  errors: HolidayOverrideError[],
+  warnings: string[],
+): Record<string, HolidayOverrideYear> {
+  const years: Record<string, HolidayOverrideYear> = {};
   for (const yearKey of Object.keys(yearsInput)) {
     if (!validateYearKey(yearKey, errors)) continue;
     const value = validateYearConfig(yearKey, yearsInput[yearKey], warnings, errors);
@@ -177,14 +241,17 @@ function validateYears(yearsInput, errors, warnings) {
  * 返回 { ok:true, value, warnings } 或 { ok:false, errors }。
  * errors[] 尽量带 index/length（JSON 语法错误）或 year/date（业务错误）。
  */
-export function validateHolidayOverrides(rawText, { maxBytes = HOLIDAY_OVERRIDE_MAX_BYTES } = {}) {
+export function validateHolidayOverrides(
+  rawText: unknown,
+  { maxBytes = HOLIDAY_OVERRIDE_MAX_BYTES }: { maxBytes?: number } = {},
+): HolidayOverridesValidation {
   const text = String(rawText == null ? '' : rawText);
   const parsed = parseOverrideText(text, maxBytes);
   if (!parsed.ok) return { ok: false, errors: parsed.errors };
 
   const data = parsed.parsed;
-  const errors = [];
-  const warnings = [];
+  const errors: HolidayOverrideError[] = [];
+  const warnings: string[] = [];
   const version = validateMeta(data, errors);
   const yearsInput = data.years;
   if (!yearsInput || typeof yearsInput !== 'object' || Array.isArray(yearsInput)) {

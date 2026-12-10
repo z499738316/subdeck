@@ -82,6 +82,23 @@ test('生产代码只允许 reply.setCookie/clearCookie 写会话 Cookie（注�
       `src/shared/ai/protocol/${name} 必须进入 Cookie 扫描集合`,
     );
   }
+  // 批次 3b：holidays 4 + pricing 9 个 .ts 必须全部进入扫描集合（13 文件不写 Cookie）。
+  for (const [dir, expected] of [
+    ['holidays', 4],
+    ['pricing', 9],
+  ]) {
+    const nestedTs = fs
+      .readdirSync(path.join(ROOT, 'src/shared/ai', dir))
+      .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+      .sort();
+    assert.equal(nestedTs.length, expected, `src/shared/ai/${dir} 必须 ${expected} 个 .ts`);
+    for (const name of nestedTs) {
+      assert.ok(
+        scanned.has(`src/shared/ai/${dir}/${name}`),
+        `src/shared/ai/${dir}/${name} 必须进入 Cookie 扫描集合`,
+      );
+    }
+  }
 });
 
 /* ---------- 行为断言 ---------- */

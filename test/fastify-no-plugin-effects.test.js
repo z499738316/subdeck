@@ -40,7 +40,7 @@ test('运行时源码不再 import/register compress/sensible/under-pressure', (
   }
 });
 
-test('扫描集合覆盖 src/shared/ai/protocol 18 个 .ts（批次 3a 不得漏扫）', () => {
+test('扫描集合覆盖 src/shared/ai protocol 18 + holidays 4 + pricing 9 个 .ts（批次 3a/3b 不得漏扫）', () => {
   const scanned = new Set(
     runtimeSources().map((file) => path.relative(root, file).split(path.sep).join('/')),
   );
@@ -54,6 +54,23 @@ test('扫描集合覆盖 src/shared/ai/protocol 18 个 .ts（批次 3a 不得漏
       scanned.has(`src/shared/ai/protocol/${name}`),
       `src/shared/ai/protocol/${name} 必须进入空转插件扫描集合`,
     );
+  }
+  // 批次 3b：holidays 4 + pricing 9 个 .ts 必须全部进入扫描集合。
+  for (const [dir, expected] of [
+    ['holidays', 4],
+    ['pricing', 9],
+  ]) {
+    const nestedTs = fs
+      .readdirSync(path.join(root, 'src/shared/ai', dir))
+      .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+      .sort();
+    assert.equal(nestedTs.length, expected, `src/shared/ai/${dir} 必须 ${expected} 个 .ts`);
+    for (const name of nestedTs) {
+      assert.ok(
+        scanned.has(`src/shared/ai/${dir}/${name}`),
+        `src/shared/ai/${dir}/${name} 必须进入空转插件扫描集合`,
+      );
+    }
   }
 });
 

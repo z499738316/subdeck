@@ -116,6 +116,24 @@ test('src 全域 >60 行函数为 0，且解析失败为 0（AC-01/AC-08）', ()
       `src/shared/ai/protocol/${name} 必须进入 src 长函数扫描集合`,
     );
   }
+  // 批次 3b：holidays 4 + pricing 9 个 .ts 必须进入长函数扫描集合（热点见 parsePrimary/
+  // previewPricingExpression/buildRequestVariables/validateYearList，类型签名不得推过 60 行）。
+  for (const [dir, expected] of [
+    ['holidays', 4],
+    ['pricing', 9],
+  ]) {
+    const nestedTs = fs
+      .readdirSync(path.join(ROOT, 'src/shared/ai', dir))
+      .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+      .sort();
+    assert.equal(nestedTs.length, expected, `src/shared/ai/${dir} 必须 ${expected} 个 .ts`);
+    for (const name of nestedTs) {
+      assert.ok(
+        scanned.has(`src/shared/ai/${dir}/${name}`),
+        `src/shared/ai/${dir}/${name} 必须进入 src 长函数扫描集合`,
+      );
+    }
+  }
   assert.deepEqual(findFunctionViolations(records), []);
 });
 

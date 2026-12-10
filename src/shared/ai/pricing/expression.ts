@@ -5,6 +5,7 @@
  * 不把用户字符串交给任何解释器；变量、函数、运算符全部白名单。
  * 保存、试算、统计共用这里的解析与求值逻辑，避免多套语法漂移。
  */
+import type { AiExprNode } from '../../../types/ai.js';
 import { lex } from './lexer.js';
 import { Parser } from './parser.js';
 import { ExpressionError, codePointLength } from './expression-core.js';
@@ -22,7 +23,10 @@ export const EXPRESSION_MAX_STEPS = 20000;
 export const EXPRESSION_MAX_RESULT = 1_000_000;
 
 export class ExpressionEvaluationError extends Error {
-  constructor(message, index = 0, length = 1) {
+  declare index: number;
+  declare length: number;
+
+  constructor(message: string, index: number = 0, length: number = 1) {
     super(message);
     this.name = 'ExpressionEvaluationError';
     this.index = Math.max(0, Number(index) || 0);
@@ -85,7 +89,7 @@ export const EXPRESSION_SAMPLE_LABELS = [
   ...TIME_SAMPLE_VECTORS.map((item) => item[1]),
 ];
 
-export function parseExpression(source) {
+export function parseExpression(source: unknown): AiExprNode {
   const text = String(source ?? '');
   if (!text.trim()) throw new ExpressionError('表达式不能为空', 0, 1);
   if (codePointLength(text.trim()) > EXPRESSION_MAX_CHARS) {
@@ -100,6 +104,6 @@ export function parseExpression(source) {
   return parser.parse();
 }
 
-export function compileExpression(source) {
+export function compileExpression(source: unknown): AiExprNode {
   return parseExpression(source);
 }

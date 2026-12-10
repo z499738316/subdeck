@@ -1,3 +1,9 @@
+import type {
+  AiExprIdentToken,
+  AiExprNode,
+  AiExprOpToken,
+  AiExprToken,
+} from '../../../types/ai.js';
 import {
   EXPRESSION_MAX_DEPTH,
   EXPRESSION_MAX_LITERAL,
@@ -10,11 +16,11 @@ import {
 
 /* ----------------------------- 语法分析 ----------------------------- */
 
-function typeOfNode(node) {
+function typeOfNode(node: AiExprNode): string | null {
   return node ? node.nodeType : null;
 }
 
-export function hasForbiddenTierChar(label) {
+export function hasForbiddenTierChar(label: string): boolean {
   for (const ch of label) {
     const code = ch.codePointAt(0);
     if (code <= 0x1f || code === 0x7f) return true;
@@ -23,7 +29,12 @@ export function hasForbiddenTierChar(label) {
   return false;
 }
 
-function binaryResultType(op, left, right, token) {
+function binaryResultType(
+  op: string,
+  left: AiExprNode,
+  right: AiExprNode,
+  token: AiExprOpToken,
+): 'number' | 'boolean' {
   const lt = typeOfNode(left);
   const rt = typeOfNode(right);
   if (['+', '-', '*', '/', '%'].includes(op)) {
@@ -62,24 +73,29 @@ function binaryResultType(op, left, right, token) {
 }
 
 export class Parser {
-  constructor(tokens) {
+  declare tokens: AiExprToken[];
+  declare pos: number;
+  declare nodes: number;
+  declare depth: number;
+
+  constructor(tokens: AiExprToken[]) {
     this.tokens = tokens;
     this.pos = 0;
     this.nodes = 0;
     this.depth = 0;
   }
 
-  current() {
+  current(): AiExprToken {
     return this.tokens[this.pos];
   }
 
-  advance() {
+  advance(): AiExprToken {
     const token = this.tokens[this.pos];
     this.pos += 1;
     return token;
   }
 
-  matchOp(value) {
+  matchOp(value: string): AiExprOpToken | null {
     const token = this.current();
     if (token.type === 'op' && token.value === value) {
       this.pos += 1;
@@ -88,7 +104,7 @@ export class Parser {
     return null;
   }
 
-  expectOp(value, message) {
+  expectOp(value: string, message: string): AiExprOpToken {
     const token = this.matchOp(value);
     if (!token) {
       const current = this.current();
@@ -97,7 +113,12 @@ export class Parser {
     return token;
   }
 
-  addNode(type, props, nodeType, token) {
+  addNode(
+    type: AiExprNode['type'],
+    props: Partial<AiExprNode>,
+    nodeType: AiExprNode['nodeType'],
+    token: AiExprToken,
+  ): AiExprNode {
     this.nodes += 1;
     if (this.nodes > EXPRESSION_MAX_NODES) {
       throw new ExpressionError(
@@ -109,7 +130,7 @@ export class Parser {
     return { type, ...props, nodeType, index: token.index, length: token.length };
   }
 
-  withDepth(token, fn) {
+  withDepth<T>(token: AiExprToken, fn: () => T): T {
     this.depth += 1;
     if (this.depth > EXPRESSION_MAX_DEPTH) {
       this.depth -= 1;
@@ -126,7 +147,7 @@ export class Parser {
     }
   }
 
-  parse() {
+  parse(): AiExprNode {
     const node = this.parseTernary();
     const token = this.current();
     if (token.type !== 'eof') {
@@ -141,8 +162,8 @@ export class Parser {
     return node;
   }
 
-  parseTernary() {
-    let test = this.parseOr();
+  parseTernary(): AiExprNode {
+    const test = this.parseOr();
     const question = this.matchOp('?');
     if (!question) return test;
     if (test.nodeType !== 'boolean') {
@@ -160,7 +181,7 @@ export class Parser {
     return this.addNode('ternary', { test, consequent, alternate }, consequent.nodeType, question);
   }
 
-  parseOr() {
+  parseOr(): AiExprNode {
     let node = this.parseAnd();
     while (true) {
       const token = this.matchOp('||');
@@ -171,7 +192,7 @@ export class Parser {
     }
   }
 
-  parseAnd() {
+  parseAnd(): AiExprNode {
     let node = this.parseEquality();
     while (true) {
       const token = this.matchOp('&&');
@@ -182,7 +203,7 @@ export class Parser {
     }
   }
 
-  parseEquality() {
+  parseEquality(): AiExprNode {
     let node = this.parseComparison();
     while (true) {
       const token = this.matchOp('==') || this.matchOp('!=');
@@ -193,7 +214,7 @@ export class Parser {
     }
   }
 
-  parseComparison() {
+  parseComparison(): AiExprNode {
     let node = this.parseAdditive();
     while (true) {
       const token =
@@ -205,7 +226,7 @@ export class Parser {
     }
   }
 
-  parseAdditive() {
+  parseAdditive(): AiExprNode {
     let node = this.parseMultiplicative();
     while (true) {
       const token = this.matchOp('+') || this.matchOp('-');
@@ -216,7 +237,7 @@ export class Parser {
     }
   }
 
-  parseMultiplicative() {
+  parseMultiplicative(): AiExprNode {
     let node = this.parseUnary();
     while (true) {
       const token = this.matchOp('*') || this.matchOp('/') || this.matchOp('%');
@@ -227,7 +248,7 @@ export class Parser {
     }
   }
 
-  parseUnary() {
+  parseUnary(): AiExprNode {
     const token = this.current();
     if (token.type === 'op' && ['!', '+', '-'].includes(token.value)) {
       this.advance();
@@ -258,7 +279,7 @@ export class Parser {
     return node;
   }
 
-  parsePrimary() {
+  parsePrimary(): AiExprNode {
     const token = this.current();
     if (token.type === 'number') {
       this.advance();
@@ -309,7 +330,7 @@ export class Parser {
     throw new ExpressionError(`无法识别的标记 \`${token.value}\``, token.index, token.length);
   }
 
-  parseTierCall() {
+  parseTierCall(): AiExprNode[] {
     const close = this.current();
     const labelToken = this.current();
     if (labelToken.type !== 'string') {
@@ -342,7 +363,7 @@ export class Parser {
     return args;
   }
 
-  parseFixedCall() {
+  parseFixedCall(): AiExprNode[] {
     const close = this.current();
     const arg = this.withDepth(close, () => this.parseTernary());
     if (arg.type !== 'number') {
@@ -352,9 +373,9 @@ export class Parser {
     return [arg];
   }
 
-  parseGenericCall() {
+  parseGenericCall(): AiExprNode[] {
     const close = this.current();
-    const args = [];
+    const args: AiExprNode[] = [];
     while (true) {
       const token = this.current();
       if (token.type === 'op' && token.value === ')') break;
@@ -366,13 +387,13 @@ export class Parser {
     return args;
   }
 
-  parseCall(nameToken) {
+  parseCall(nameToken: AiExprIdentToken): AiExprNode {
     const name = nameToken.value;
     if (!Object.prototype.hasOwnProperty.call(FUNCTION_ARITY, name)) {
       throw new ExpressionError(`未知函数 \`${name}\``, nameToken.index, nameToken.length);
     }
     this.expectOp('(', '函数调用缺少 `(`');
-    let args;
+    let args: AiExprNode[];
     if (name === 'tier') args = this.parseTierCall();
     else if (name === 'fixed') args = this.parseFixedCall();
     else args = this.parseGenericCall();

@@ -233,3 +233,126 @@ export interface AiOpenAiChunk {
   choices?: unknown;
   usage?: AiOpenAiUsage | null;
 }
+
+/* ---------- AI 计费表达式与节假日（批次 3b） ---------- */
+
+/** 表达式词法 token 公共字段（手写 lexer 产出；index/length 按码点计）。 */
+export interface AiExprTokenBase {
+  index: number;
+  length: number;
+}
+
+export interface AiExprNumberToken extends AiExprTokenBase {
+  type: 'number';
+  value: number;
+}
+
+export interface AiExprStringToken extends AiExprTokenBase {
+  type: 'string';
+  value: string;
+}
+
+export interface AiExprIdentToken extends AiExprTokenBase {
+  type: 'ident';
+  value: string;
+}
+
+export interface AiExprOpToken extends AiExprTokenBase {
+  type: 'op';
+  value: string;
+}
+
+export interface AiExprEofToken extends AiExprTokenBase {
+  type: 'eof';
+  value: '';
+}
+
+export type AiExprToken =
+  AiExprNumberToken | AiExprStringToken | AiExprIdentToken | AiExprOpToken | AiExprEofToken;
+
+/**
+ * 表达式 AST 节点。parser 按节点类型只填对应字段，evaluate/validate 只读；
+ * 运行期类型检查由 parser 的 nodeType 与 evaluate 的 typeof 守卫负责，本类型不替代校验。
+ */
+export interface AiExprNode {
+  type: 'number' | 'string' | 'variable' | 'unary' | 'binary' | 'ternary' | 'call';
+  nodeType: 'number' | 'boolean' | 'string';
+  index: number;
+  length: number;
+  value?: number | string;
+  name?: string;
+  op?: string;
+  arg?: AiExprNode;
+  left?: AiExprNode;
+  right?: AiExprNode;
+  test?: AiExprNode;
+  consequent?: AiExprNode;
+  alternate?: AiExprNode;
+  args?: AiExprNode[];
+}
+
+/**
+ * 计费/用量行：网关 detail、访问日志行与试算请求体共用。字段全部来自 JSON，
+ * 读取方必须继续用 Number()/typeof/Array.isArray 归一，本类型只描述读取形状。
+ */
+export interface AiUsageRow {
+  [key: string]: unknown;
+  input?: unknown;
+  output?: unknown;
+  cacheRead?: unknown;
+  cacheWrite?: unknown;
+  protocol?: unknown;
+  path?: unknown;
+  units?: unknown;
+  billingUnit?: unknown;
+  unit?: unknown;
+  billingUnits?: unknown;
+  characters?: unknown;
+  audioSeconds?: unknown;
+  audio_seconds?: unknown;
+  images?: unknown;
+  videoSeconds?: unknown;
+  video_seconds?: unknown;
+  requests?: unknown;
+}
+
+/** 北京时间解析结果（固定 UTC+8，不随宿主时区变化）。 */
+export interface AiHolidayParts {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  weekday: number;
+  date: number;
+  dateText: string;
+}
+
+/** 严格 YYYY-MM-DD 校验结果。 */
+export interface AiHolidayDate {
+  year: number;
+  month: number;
+  day: number;
+  weekday: number;
+}
+
+/** 单年节假日/调休集合（内置快照与覆盖/远程合并结果共用）。 */
+export interface AiHolidayCalendarYear {
+  holidays: Set<string>;
+  workdays: Set<string>;
+}
+
+/** 可求值日历：年份 -> 集合；内置快照与覆盖合并结果结构一致。 */
+export interface AiHolidayCalendar {
+  years: Map<number, AiHolidayCalendarYear>;
+}
+
+/** 北京时间某天的节假日判定结果。 */
+export interface AiHolidayDay {
+  holiday: boolean;
+  workday: boolean;
+  missingYear: number | null;
+  year: number;
+  weekday: number;
+  dateText: string;
+}

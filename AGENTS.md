@@ -20,7 +20,7 @@ npm run dev             # 后端开发：先 build:backend 再运行 dist/server
 npm run dev:web         # 前端开发服务（长驻，后台运行）
 npm run gate:dev        # 提交前门禁：diff/docs/lint/format/contract/禁新增JS/typecheck:backend/build:web/build:backend/size；改了 web/ 时加跑 ui:check
 npm run gate:test       # 全量门禁：gate:dev + 后端/前端/e2e
-npm run typecheck:backend # 后端类型检查（tsc --noEmit：43 个 shared TS（25 非 ai + 18 protocol）+ 15 个 platform TS + 4 个 src/types 骨架，共 62 个仓库 TS + 本地声明（--listFiles 63）；剩余 19 个 ai（holidays 4 + pricing 9 + 顶层 6）未纳入）
+npm run typecheck:backend # 后端类型检查（tsc --noEmit：56 个 shared TS（25 非 ai + 18 protocol + 13 holidays/pricing）+ 15 个 platform TS + 4 个 src/types 骨架，共 75 个仓库 TS + 本地声明（--listFiles 76）；剩余 6 个 ai 顶层 .js 未纳入）
 npm test                # 后端单测：先 build:backend，再用 dist loader 跑 dist（需先 build:web 产出 public/；全量测试必须走此入口）
 npm run test:web        # 前端单测（Vitest）
 npm run e2e             # Playwright（串行，调试单文件用）

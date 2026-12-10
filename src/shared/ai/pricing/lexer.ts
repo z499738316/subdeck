@@ -1,26 +1,31 @@
+import type { AiExprToken } from '../../../types/ai.js';
 import { ExpressionError } from './expression-core.js';
 
 /* ----------------------------- 词法分析 ----------------------------- */
 
 const PUNCTUATION = new Set(['+', '-', '*', '/', '%', '<', '>', '!', '?', ':', '(', ')', ',']);
 
-function isControlChar(ch) {
+function isControlChar(ch: string): boolean {
   const code = ch.codePointAt(0);
   return code <= 0x1f || code === 0x7f;
 }
 
-export function lex(source) {
+export function lex(source: unknown): AiExprToken[] {
   return new Lexer(source).run();
 }
 
 class Lexer {
-  constructor(source) {
+  declare chars: string[];
+  declare tokens: AiExprToken[];
+  declare i: number;
+
+  constructor(source: unknown) {
     this.chars = Array.from(String(source ?? ''));
     this.tokens = [];
     this.i = 0;
   }
 
-  run() {
+  run(): AiExprToken[] {
     while (this.i < this.chars.length) this.readNext();
     this.tokens.push({ type: 'eof', value: '', index: this.chars.length, length: 1 });
     return this.tokens;
@@ -52,7 +57,7 @@ class Lexer {
     this.readOperator(ch);
   }
 
-  readComment(ch) {
+  readComment(ch: string): boolean {
     const index = this.i;
     if (ch === '/' && this.chars[this.i + 1] === '/') {
       throw new ExpressionError('不支持注释', index, 2);
@@ -146,7 +151,7 @@ class Lexer {
     this.tokens.push({ type: 'ident', value: name, index, length: this.i - index });
   }
 
-  readOperator(ch) {
+  readOperator(ch: string) {
     const index = this.i;
     if (ch === '=' || ch === '&' || ch === '|') {
       this.readLogicalOperator(ch);
@@ -175,7 +180,7 @@ class Lexer {
     this.readUnsupportedSymbol(ch);
   }
 
-  readLogicalOperator(ch) {
+  readLogicalOperator(ch: string) {
     const index = this.i;
     const next = this.chars[this.i + 1];
     if (ch === '=') {
@@ -199,7 +204,7 @@ class Lexer {
     throw new ExpressionError('不支持按位运算', index, 1);
   }
 
-  readUnsupportedSymbol(ch) {
+  readUnsupportedSymbol(ch: string) {
     const index = this.i;
     if (ch === '[' || ch === ']') {
       throw new ExpressionError('不支持下标访问', index, 1);
@@ -213,7 +218,7 @@ class Lexer {
     throw new ExpressionError(`无法识别的字符 \`${ch}\``, index, 1);
   }
 
-  pushOp(value, index) {
+  pushOp(value: string, index: number) {
     this.tokens.push({ type: 'op', value, index, length: value.length });
     this.i += value.length;
   }

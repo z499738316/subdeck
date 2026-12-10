@@ -6,14 +6,26 @@ export const BILLING_MODE_LABELS = {
   expression: '表达式',
 };
 
+/** 计费配置行：字段来自资源 JSON/DB，读取前仍由本文件的 Number/isFinite 守卫归一。 */
+interface BillingPricingConfig {
+  input?: unknown;
+  output?: unknown;
+  cacheWrite?: unknown;
+  cacheRead?: unknown;
+  request?: unknown;
+  multiplier?: unknown;
+  unitSize?: unknown;
+  unitPrice?: unknown;
+}
+
 /* ----------------------------- 费用计算 ----------------------------- */
 
-export function normalizeBillingMode(value) {
+export function normalizeBillingMode(value: unknown): string {
   const text = String(value ?? '').trim();
   return BILLING_MODES.includes(text) ? text : 'usage';
 }
 
-export function isValidBillingMode(value) {
+export function isValidBillingMode(value: unknown): boolean {
   return BILLING_MODES.includes(String(value ?? '').trim());
 }
 
@@ -21,7 +33,7 @@ export function isValidBillingMode(value) {
  * 按量模式费用 =（token 费 + 计费请求数 × 请求附加费）× 倍率。
  * 服务端保留未舍入值；调用方负责格式化。
  */
-export function usageModeCost(pricing, totals = {}) {
+export function usageModeCost(pricing: BillingPricingConfig, totals: Record<string, unknown> = {}) {
   const input = Math.max(0, Number(totals.billableInputTokens) || 0);
   const output = Math.max(0, Number(totals.outputTokens) || 0);
   const cacheRead = Math.max(0, Number(totals.cacheReadTokens) || 0);
@@ -41,7 +53,7 @@ export function usageModeCost(pricing, totals = {}) {
   return (tokenCost + requestCost) * multiplier;
 }
 
-export function perRequestModeCost(pricing, billableRequests) {
+export function perRequestModeCost(pricing: BillingPricingConfig, billableRequests: unknown) {
   return Math.max(0, Number(billableRequests) || 0) * (Number(pricing?.request) || 0);
 }
 
@@ -56,7 +68,7 @@ export const MAX_BILLING_COST = 1_000_000_000_000;
  * 统一保留 6 位小数，避免浮点尾差进入预算与报表。
  * 非 finite/负数用量或超上限费用返回 null，由调用方标记 costUnknown。
  */
-export function perUnitModeCost(pricing, units) {
+export function perUnitModeCost(pricing: BillingPricingConfig, units: unknown): number | null {
   const quantity = Number(units);
   if (!Number.isFinite(quantity) || quantity < 0) return null;
   const unitSize = Number(pricing?.unitSize);

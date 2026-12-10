@@ -8,7 +8,7 @@
 export const EXPRESSION_MAX_NODES = 500;
 export const EXPRESSION_MAX_DEPTH = 32;
 export const EXPRESSION_MAX_LITERAL = 1_000_000_000;
-export const VARIABLES = {
+export const VARIABLES: Record<string, 'number' | 'boolean'> = {
   p: 'number',
   c: 'number',
   cr: 'number',
@@ -30,7 +30,7 @@ export const VARIABLES = {
   workday: 'boolean',
 };
 
-export const FUNCTION_ARITY = {
+export const FUNCTION_ARITY: Record<string, number> = {
   tier: 2,
   fixed: 1,
   max: 2,
@@ -40,12 +40,16 @@ export const FUNCTION_ARITY = {
   floor: 1,
 };
 
-export function codePointLength(text) {
+export function codePointLength(text: unknown): number {
   return Array.from(String(text)).length;
 }
 
 export class ExpressionError extends Error {
-  constructor(message, index = 0, length = 1) {
+  declare code: string;
+  declare index: number;
+  declare length: number;
+
+  constructor(message: string, index: number = 0, length: number = 1) {
     super(message);
     this.name = 'ExpressionError';
     this.code = 'invalid_expression';

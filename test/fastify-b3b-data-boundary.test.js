@@ -350,6 +350,15 @@ test('新代码 import 图无旧 db/crypto/paths/门面；旧 HTTP/旧 DB 路径
     checked.includes('src/shared/ai/protocol/index.ts'),
     'B3b import 图必须到达 src/shared/ai/protocol/index.ts',
   );
+  // 批次 3b：B3b 闭包必须可达 pricing/index.ts 与 holidays/index.ts（经 ai-config → pricing → variables）。
+  assert.ok(
+    checked.includes('src/shared/ai/pricing/index.ts'),
+    'B3b import 图必须到达 src/shared/ai/pricing/index.ts',
+  );
+  assert.ok(
+    checked.includes('src/shared/ai/holidays/index.ts'),
+    'B3b import 图必须到达 src/shared/ai/holidays/index.ts',
+  );
   // 装配根静态 import 图同样不得携带旧 db/crypto/paths/门面；
   // B7 起 auth 只接受注入，不再有懒加载旧门面的动态 import。
   const composition = scanImportGraph([path.join(ROOT, 'src/composition/fastify-app.js')]);

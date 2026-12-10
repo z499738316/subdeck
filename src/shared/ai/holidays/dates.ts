@@ -1,13 +1,19 @@
+import type {
+  AiHolidayCalendar,
+  AiHolidayDate,
+  AiHolidayDay,
+  AiHolidayParts,
+} from '../../../types/ai.js';
 import { pad2 } from '../../string.js';
 
 export const MIN_YEAR = 2000;
 export const MAX_YEAR = 2100;
 
-export function formatDateParts(year, month, day) {
+export function formatDateParts(year: number, month: number, day: number): string {
   return `${year}-${pad2(month)}-${pad2(day)}`;
 }
 
-export function dateFromString(text) {
+export function dateFromString(text: unknown): AiHolidayDate | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(text || ''))) return null;
   const [year, month, day] = String(text).split('-').map(Number);
   const utc = new Date(Date.UTC(year, month - 1, day));
@@ -21,12 +27,12 @@ export function dateFromString(text) {
   return { year, month, day, weekday: utc.getUTCDay() };
 }
 
-function shiftToBeijingParts(epochMs) {
+function shiftToBeijingParts(epochMs: number): AiHolidayParts {
   const shifted = new Date(epochMs + 8 * 60 * 60 * 1000);
   return partsFromUtc(shifted);
 }
 
-function partsFromUtc(date) {
+function partsFromUtc(date: Date): AiHolidayParts {
   const year = date.getUTCFullYear();
   const month = date.getUTCMonth() + 1;
   const day = date.getUTCDate();
@@ -43,7 +49,7 @@ function partsFromUtc(date) {
 }
 
 /** 只接受 ISO 8601 或「YYYY-MM-DD HH:mm」；后者按北京时间解释。 */
-export function parseBeijingTime(input) {
+export function parseBeijingTime(input: unknown): AiHolidayParts {
   if (input instanceof Date) {
     if (!Number.isFinite(input.getTime())) throw new Error('时间无效');
     return shiftToBeijingParts(input.getTime());
@@ -79,7 +85,7 @@ export function parseBeijingTime(input) {
   return shiftToBeijingParts(parsed.getTime());
 }
 
-export function formatBeijingMinute(parts) {
+export function formatBeijingMinute(parts: AiHolidayParts): string {
   if (!parts || !Number.isFinite(Number(parts.year))) return '';
   return `${parts.dateText || formatDateParts(parts.year, parts.month, parts.day)} ${pad2(
     parts.hour,
@@ -90,7 +96,10 @@ export function formatBeijingMinute(parts) {
  * 按北京时间解析某天的 holiday / workday。
  * 返回 { holiday, workday, missingYear, year, weekday, dateText }。
  */
-export function resolveHolidayDay(calendar, parts) {
+export function resolveHolidayDay(
+  calendar: AiHolidayCalendar,
+  parts: AiHolidayParts,
+): AiHolidayDay {
   const year = Number(parts.year);
   const weekday = Number(parts.weekday);
   const dateText = parts.dateText || formatDateParts(parts.year, parts.month, parts.day);

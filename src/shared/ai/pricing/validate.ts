@@ -1,3 +1,4 @@
+import type { AiHolidayCalendar, AiUsageRow } from '../../../types/ai.js';
 import { BUILTIN_HOLIDAY_CALENDAR, formatBeijingMinute } from '../holidays/index.js';
 import {
   ExpressionError,
@@ -9,7 +10,7 @@ import {
 import { evaluateAst } from './evaluate.js';
 import { buildRequestVariables } from './variables.js';
 
-function scenarioMessage(error, label) {
+function scenarioMessage(error: { message?: unknown } | null, label: string): string {
   const message = String(error?.message || '表达式求值失败');
   if (message.includes('结果不是有限数字')) {
     return `试算结果不是有限数字（场景：${label}）`;
@@ -27,11 +28,14 @@ function scenarioMessage(error, label) {
  * 保存校验：语法/白名单/类型/复杂度 + 固定样例试算。
  * 返回 { ast, length, warnings }；失败抛出 ExpressionError（带 index/length）。
  */
-export function validateExpression(source, calendar = BUILTIN_HOLIDAY_CALENDAR) {
+export function validateExpression(
+  source: unknown,
+  calendar: AiHolidayCalendar = BUILTIN_HOLIDAY_CALENDAR,
+) {
   const text = String(source ?? '');
   const ast = parseExpression(text);
-  const warnings = new Set();
-  const sample = (usage, time, label) => {
+  const warnings = new Set<string>();
+  const sample = (usage: AiUsageRow, time: unknown, label: string) => {
     const built = buildRequestVariables(usage, time, calendar);
     if (built.missingYear) {
       warnings.add(`${built.missingYear} 年节假日数据缺失，已按非节假日/周一至周五处理`);
@@ -62,15 +66,16 @@ export function validateExpression(source, calendar = BUILTIN_HOLIDAY_CALENDAR) 
 
 /* ----------------------------- 试算 ----------------------------- */
 
-function normalizePreviewUsage(usage) {
-  const source = usage && typeof usage === 'object' ? usage : {};
-  const output = {};
+function normalizePreviewUsage(usage: AiUsageRow): Record<string, unknown> {
+  const source: Record<string, unknown> = usage && typeof usage === 'object' ? usage : {};
+  const output: Record<string, unknown> = {};
+  // 边界：字段表是静态类型注解，擦除后与迁移前源码一致；取值仍逐项 Number/校验。
   for (const [key, fallback] of [
     ['input', 0],
     ['output', 0],
     ['cacheRead', 0],
     ['cacheWrite', 0],
-  ]) {
+  ] as Array<[string, number]>) {
     const raw = source[key] === undefined || source[key] === '' ? fallback : source[key];
     const value = Number(raw);
     if (!Number.isSafeInteger(value) || value < 0 || value > 1_000_000_000_000) {
@@ -86,7 +91,7 @@ function normalizePreviewUsage(usage) {
     ['videoSeconds', false, '视频秒'],
     ['units', false, '计费单位用量'],
     ['requests', true, '请求次数'],
-  ]) {
+  ] as Array<[string, boolean, string]>) {
     const raw = source[key] === undefined || source[key] === '' ? 0 : source[key];
     const value = Number(raw);
     if (
@@ -108,7 +113,10 @@ function normalizePreviewUsage(usage) {
   return output;
 }
 
-function previewVariables(built, includesUnitSample) {
+function previewVariables(
+  built: ReturnType<typeof buildRequestVariables>,
+  includesUnitSample: boolean,
+) {
   return {
     p: built.variables.p,
     c: built.variables.c,
@@ -138,13 +146,17 @@ function previewVariables(built, includesUnitSample) {
  * 只返回本次试算实际使用年份缺失的 warning。
  * validateExpression 内部的 2028 样例向量仅用于保存校验，不能把样例噪声带进试算结果。
  */
-function previewWarnings(built) {
+function previewWarnings(built: ReturnType<typeof buildRequestVariables>): string[] {
   return built.missingYear
     ? [`${built.missingYear} 年节假日数据缺失，已按非节假日/周一至周五处理`]
     : [];
 }
 
-function previewUsage(normalizedUsage, billableInput, protocol) {
+function previewUsage(
+  normalizedUsage: Record<string, unknown>,
+  billableInput: number,
+  protocol: string,
+) {
   return {
     input: normalizedUsage.input,
     output: normalizedUsage.output,
@@ -166,12 +178,17 @@ export function previewPricingExpression({
   usage,
   time,
   calendar = BUILTIN_HOLIDAY_CALENDAR,
+}: {
+  expression?: unknown;
+  usage?: AiUsageRow;
+  time?: unknown;
+  calendar?: AiHolidayCalendar;
 } = {}) {
   const validated = validateExpression(expression, calendar);
   const normalizedUsage = normalizePreviewUsage(usage);
   // 兼容 1.32.2 的试算响应：未提交单位样例时，variables 保持原有 11 个键，
   // 避免旧客户端/测试因新增键产生差异；传入任一单位样例后再展开 6 个新变量。
-  const rawPreviewUsage = usage && typeof usage === 'object' ? usage : {};
+  const rawPreviewUsage: Record<string, unknown> = usage && typeof usage === 'object' ? usage : {};
   const includesUnitSample = [
     'characters',
     'audioSeconds',
@@ -180,15 +197,15 @@ export function previewPricingExpression({
     'units',
     'requests',
   ].some((key) => rawPreviewUsage[key] !== undefined);
-  let createdAt = time;
+  let createdAt: unknown = time;
   if (!createdAt) createdAt = new Date();
-  let built;
+  let built: ReturnType<typeof buildRequestVariables>;
   try {
     built = buildRequestVariables(normalizedUsage, createdAt, calendar);
   } catch (error) {
     throw new ExpressionError(String(error?.message || '时间无效'), 0, 1);
   }
-  let result;
+  let result: ReturnType<typeof evaluateAst>;
   try {
     result = evaluateAst(validated.ast, built.variables);
   } catch (error) {

@@ -1,3 +1,4 @@
+import type { AiHolidayCalendar, AiUsageRow } from '../../../types/ai.js';
 import {
   BUILTIN_HOLIDAY_CALENDAR,
   parseBeijingTime,
@@ -5,7 +6,7 @@ import {
 } from '../holidays/index.js';
 import { AI_BILLING_UNIT_INFO } from '../protocol/index.js';
 
-export function normalizeBillingProtocol(protocol, path) {
+export function normalizeBillingProtocol(protocol: unknown, path: unknown): 'openai' | 'anthropic' {
   const value = String(protocol || '')
     .trim()
     .toLowerCase();
@@ -17,7 +18,12 @@ export function normalizeBillingProtocol(protocol, path) {
   return 'anthropic';
 }
 
-export function billableInputTokens({ input, cacheRead, protocol, path } = {}) {
+export function billableInputTokens({
+  input,
+  cacheRead,
+  protocol,
+  path,
+}: { input?: unknown; cacheRead?: unknown; protocol?: unknown; path?: unknown } = {}): number {
   const inputTokens = Math.max(0, Number(input) || 0);
   const cacheReadTokens = Math.max(0, Number(cacheRead) || 0);
   return normalizeBillingProtocol(protocol, path) === 'openai'
@@ -25,7 +31,7 @@ export function billableInputTokens({ input, cacheRead, protocol, path } = {}) {
     : inputTokens;
 }
 
-function unitQuantity(value, { integer = false } = {}) {
+function unitQuantity(value: unknown, { integer = false }: { integer?: boolean } = {}): number {
   const number = Number(value);
   if (!Number.isFinite(number) || number <= 0) return 0;
   return integer ? Math.floor(number) : number;
@@ -35,10 +41,12 @@ function unitQuantity(value, { integer = false } = {}) {
  * 单位用量既可能来自 `usage.units`（网关 detail），也可能直接平铺在 usage 上
  * （日志按行重建表达式变量时）。tokens 单位沿用计费输入 token 口径。
  */
-function unitUsageOf(usage = {}, billableInput = 0, output = 0) {
+function unitUsageOf(usage: AiUsageRow = {}, billableInput = 0, output = 0) {
+  // 边界：units 来自 JSON，先经对象判定；其字段与平铺用量同形，读取时仍逐项
+  // 用 Number/Number.isFinite/Math.floor 归一，类型断言只描述读取形状。
   const source =
     usage.units && typeof usage.units === 'object' && !Array.isArray(usage.units)
-      ? usage.units
+      ? (usage.units as Record<string, unknown>)
       : usage;
   const characters = unitQuantity(source.characters, { integer: true });
   const audioSeconds = unitQuantity(
@@ -69,7 +77,11 @@ function unitUsageOf(usage = {}, billableInput = 0, output = 0) {
  * 构造单请求表达式变量。createdAt 是访问日志 created_at（ISO UTC）；
  * 所有时间字段固定按 Asia/Shanghai 解释。
  */
-export function buildRequestVariables(usage = {}, createdAt, calendar = BUILTIN_HOLIDAY_CALENDAR) {
+export function buildRequestVariables(
+  usage: AiUsageRow = {},
+  createdAt: unknown,
+  calendar: AiHolidayCalendar = BUILTIN_HOLIDAY_CALENDAR,
+) {
   const input = Math.max(0, Number(usage.input) || 0);
   const output = Math.max(0, Number(usage.output) || 0);
   const cacheRead = Math.max(0, Number(usage.cacheRead) || 0);
